@@ -21,7 +21,7 @@ impl Journal {
         let mut writer = self
             .writer
             .lock()
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "journal writer lock poisoned"))?;
+            .map_err(|_| std::io::Error::other("journal writer lock poisoned"))?;
         writer.flush_batch()?;
         let file_len = writer.file.metadata()?.len();
 

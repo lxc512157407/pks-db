@@ -1,4 +1,5 @@
 /// PKS-DB 引擎 v0.5 - 自研 Bitcask 存储引擎
+use crate::cache::CacheManager;
 use crate::entity::{EntityDef, RelationGraph};
 use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
@@ -43,6 +44,8 @@ pub struct PksDb {
     config_holder: config_holder::ConfigHolder,
     /// 表级组合句柄（Plan 5 S5.14/S5.15）
     table_handles: dashmap::DashMap<String, Arc<TableHandle>>,
+    /// S-3 修复：实例级缓存管理器（替代全局静态缓存）
+    pub(crate) cache_manager: Arc<CacheManager>,
 }
 
 impl PksDb {
@@ -58,10 +61,14 @@ impl PksDb {
         // 这样 create_table 写入的 schema 在 storage 层的 get_field_names /
         // deserialize_row_with_graph 查询中可见，修复 entity_graph 不同步问题。
         storage.inject_entity_graph(Arc::clone(&entity_graph));
+        // F6: 创建唯一的实例级 CacheManager，同时注入 executor 与 PksDb，
+        // 确保主执行器与衍生执行器（async/backup/restore）共享同一份结果缓存。
+        let cache_manager = Arc::new(CacheManager::with_defaults());
         let executor = Arc::new(
             DsqpExecutor::new(Arc::clone(&storage))
                 .with_entity_graph(Arc::clone(&entity_graph))
                 .with_relation_graph(Arc::clone(&relation_graph))
+                .with_cache_manager(Arc::clone(&cache_manager))
                 .with_saga_journal_dir_opt(persist_dir.clone()),
         );
         Ok(Self {
@@ -73,6 +80,7 @@ impl PksDb {
             registry,
             config_holder: config_holder::ConfigHolder::default(),
             table_handles: dashmap::DashMap::new(),
+            cache_manager,
         })
     }
 
@@ -92,34 +100,75 @@ impl PksDb {
     /// 创建持久化数据库（自动加载向量索引 + entity 定义）
     pub fn open_path(path: &std::path::Path) -> PksResult<Self> {
         let db = PksDbBuilder::persistent(path).build()?;
-        vector_persist::load_vector_stores(&db.persist_dir, &db.executor);
+        // F8/F18: 恢复逻辑提取为 recover_from_disk，与 open_with_config 共用，
+        // 杜绝「两条打开路径恢复行为不对等」。
+        db.recover_from_disk()?;
+        Ok(db)
+    }
+
+    /// 从持久化目录恢复向量索引 / entity_graph / storage 表注册 / AUTO_ID。
+    ///
+    /// F8/F18: `open_path` 与 `open_with_config` 共用此方法，保证两条打开路径的
+    /// 恢复行为完全对等（此前 open_with_config 完全缺失恢复 → 表丢失、AUTO_ID 归零覆盖既有数据）。
+    pub(crate) fn recover_from_disk(&self) -> PksResult<()> {
+        // F9: load_vector_stores 内部失败现已记录日志，不阻塞启动
+        vector_persist::load_vector_stores(&self.persist_dir, &self.executor);
         // P4.R1: 恢复 entity_graph + storage 注册 + AUTO_ID（reopen 后表可查、id 不覆盖）
-        entity_persist::load_entity_graph(&db.persist_dir, &db.entity_graph, &db.relation_graph)?;
+        entity_persist::load_entity_graph(&self.persist_dir, &self.entity_graph, &self.relation_graph)?;
+
+        let path = match self.persist_dir.as_ref() {
+            Some(p) => p.as_path(),
+            None => return Ok(()),
+        };
+
+        // 优先从持久化文件恢复 AUTO_ID，避免全表扫描
+        let auto_id_loaded = crate::executor::load_auto_id_from_file(path);
+        if auto_id_loaded.is_some() {
+            tracing::debug!(auto_id = ?auto_id_loaded, "从 auto_id.dat 恢复 AUTO_ID");
+        }
+
         let mut mx = 0u64;
-        for e in db
+        for e in self
             .entity_graph
             .iter()
             .map(|e| e.value().clone())
             .collect::<Vec<_>>()
         {
-            let _ = db.storage.create_table(&e);
-            if let Ok(r) = db.execute(&DsqpRequest {
-                operation: crate::protocol::DsqpOperation::Select,
-                table: e.table_name,
-                ..Default::default()
-            }) {
-                mx = mx.max(
-                    r.data
-                        .iter()
-                        .filter_map(|v| v.get("id").and_then(|x| x.as_i64()))
-                        .map(|i| i as u64)
-                        .max()
-                        .unwrap_or(0),
-                );
+            // F1: create_table 恢复时，Bitcask 后端对已注册表返回 ValidationError（正常恢复），
+            // 此类错误容忍；其他真实错误（IO/损坏）必须传播，否则 entity_graph 有表而 storage 无注册。
+            match self.storage.create_table(&e) {
+                Ok(()) => {}
+                Err(crate::error::PksError::ValidationError(_)) => {} // 已注册，正常恢复路径
+                Err(e) => return Err(e),
+            }
+            // 仅在 auto_id 文件不存在时才扫描表数据
+            if auto_id_loaded.is_none() {
+                if let Ok(r) = self.execute(&DsqpRequest {
+                    operation: crate::protocol::DsqpOperation::Select,
+                    table: e.table_name,
+                    ..Default::default()
+                }) {
+                    mx = mx.max(
+                        r.data
+                            .iter()
+                            .filter_map(|v| v.get("id").and_then(|x| x.as_i64()))
+                            .map(|i| i as u64)
+                            .max()
+                            .unwrap_or(0),
+                    );
+                }
             }
         }
-        crate::executor::recover_auto_id(mx);
-        Ok(db)
+        // 如果文件不存在，用扫描结果恢复
+        if auto_id_loaded.is_none() {
+            crate::executor::recover_auto_id(mx);
+            // 持久化到文件，下次启动可直接加载
+            // F10: 持久化失败不再静默吞掉 —— AUTO_ID 丢失会导致重启后覆盖既有数据。
+            crate::executor::save_auto_id_to_file(path).map_err(|e| {
+                crate::error::PksError::IoError(format!("持久化 auto_id.dat 失败: {}", e))
+            })?;
+        }
+        Ok(())
     }
 
     /// 创建 PAX 内存数据库（PAX 存储引擎，读写都快）
@@ -137,8 +186,18 @@ impl PksDb {
         crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity.clone());
         self.register_table_handle(entity.clone());
         self.executor.clear_plan_cache();
+        // DDL 变更后联动失效所有缓存（结果缓存 + 过滤计划缓存）
+        // F6: 迁移到实例级 cache_manager（原全局 crate::cache::* 已移除）
+        self.cache_manager.invalidate_on_ddl(&entity.table_name);
         // 持久化 entity_graph 到磁盘（reopen 时恢复）
         entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
+        // 持久化 AUTO_ID，避免下次启动全表扫描
+        // F10: 持久化失败不再静默吞掉（原 let _ 会掩盖磁盘满/权限错误）。
+        if let Some(ref dir) = self.persist_dir {
+            crate::executor::save_auto_id_to_file(dir).map_err(|e| {
+                crate::error::PksError::IoError(format!("持久化 auto_id.dat 失败: {}", e))
+            })?;
+        }
         crate::protocol::audit_log::audit(
             "system",
             crate::protocol::audit_log::AuditInput {
@@ -157,7 +216,7 @@ impl PksDb {
     /// 删除表（同时清理内存和持久化）
     ///
     /// P4.R1：删除 entity_graph 和 relation_graph 中的记录，
-    /// 同时删除 schema 文件，reopen 后不会重现。
+    /// 同时更新 entity_graph.json，reopen 后不会重现。
     pub fn drop_table(&self, table: &str) -> PksResult<()> {
         // Bug 修复: 检查表是否存在，删除不存在的表应该返回错误
         if !self.entity_graph.contains_key(table) {
@@ -170,8 +229,11 @@ impl PksDb {
         crate::entity::remove_entity(&self.entity_graph, &self.relation_graph, table);
         self.remove_table_handle(table);
         self.executor.clear_plan_cache();
-        // 删除持久化的 schema 文件
-        entity_persist::delete_entity_schema(&self.persist_dir, table);
+        // DDL 变更后联动失效所有缓存（结果缓存 + 过滤计划缓存）
+        // F6: 迁移到实例级 cache_manager
+        self.cache_manager.invalidate_on_ddl(table);
+        // 持久化更新后的 entity_graph（覆盖写入最新快照）
+        entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         crate::protocol::audit_log::audit(
             "system",
             crate::protocol::audit_log::AuditInput {
@@ -228,12 +290,14 @@ impl PksDb {
 
     /// 获取缓存统计
     pub fn cache_stats(&self) -> crate::cache::CacheStats {
-        crate::cache::stats()
+        // F6: 迁移到实例级 cache_manager
+        self.cache_manager.result_stats()
     }
 
     /// 清空缓存
     pub fn clear_cache(&self) {
-        crate::cache::clear();
+        // F6: 迁移到实例级 cache_manager
+        self.cache_manager.clear_all();
     }
 
     /// 列出本实例已注册的所有实体表名（实例隔离，Plan 6 P6.R19）
@@ -279,7 +343,8 @@ impl PksDb {
         };
         let executor = DsqpExecutor::new(Arc::clone(&self.storage))
             .with_entity_graph(Arc::clone(&self.entity_graph))
-            .with_relation_graph(Arc::clone(&self.relation_graph));
+            .with_relation_graph(Arc::clone(&self.relation_graph))
+            .with_cache_manager(Arc::clone(&self.cache_manager));
         executor.execute(&request)
     }
 
@@ -292,7 +357,8 @@ impl PksDb {
         };
         let executor = DsqpExecutor::new(Arc::clone(&self.storage))
             .with_entity_graph(Arc::clone(&self.entity_graph))
-            .with_relation_graph(Arc::clone(&self.relation_graph));
+            .with_relation_graph(Arc::clone(&self.relation_graph))
+            .with_cache_manager(Arc::clone(&self.cache_manager));
         executor.execute(&request)
     }
 
@@ -304,10 +370,12 @@ impl PksDb {
         let storage = Arc::clone(&self.storage);
         let entity_graph = Arc::clone(&self.entity_graph);
         let relation_graph = Arc::clone(&self.relation_graph);
+        let cache_manager = Arc::clone(&self.cache_manager);
         tokio::task::spawn_blocking(move || {
             let executor = DsqpExecutor::new(storage)
                 .with_entity_graph(entity_graph)
-                .with_relation_graph(relation_graph);
+                .with_relation_graph(relation_graph)
+                .with_cache_manager(cache_manager);
             executor.execute(&request)
         })
         .await
@@ -327,6 +395,7 @@ impl PksDb {
         let storage = Arc::clone(&self.storage);
         let entity_graph = Arc::clone(&self.entity_graph);
         let relation_graph = Arc::clone(&self.relation_graph);
+        let cache_manager = Arc::clone(&self.cache_manager);
         let mut join_set = JoinSet::new();
         let total = requests.len();
 
@@ -334,13 +403,51 @@ impl PksDb {
             let storage = Arc::clone(&storage);
             let eg = Arc::clone(&entity_graph);
             let rg = Arc::clone(&relation_graph);
+            let cm = Arc::clone(&cache_manager);
             join_set.spawn_blocking(move || {
                 let executor = DsqpExecutor::new(storage)
                     .with_entity_graph(eg)
-                    .with_relation_graph(rg);
-                let resp = executor
-                    .execute(&req)
-                    .unwrap_or_else(|e| Self::error_response(&req, e));
+                    .with_relation_graph(rg)
+                    .with_cache_manager(cm);
+                // F12: 用 catch_unwind 捕获执行体 panic，保证失败项仍携带原始 idx。
+                // 原实现若闭包 panic，JoinSet 返回 JoinError 会丢失 idx，
+                // collect_batch_results 只能用 expected（=总数）作索引 →
+                // 多失败项同索引，排序后丢结果、整体顺序错乱。
+                let op_str = req.operation.to_string();
+                let table_str = req.table.clone();
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    executor.execute(&req)
+                }));
+                let resp = match result {
+                    Ok(Ok(r)) => r,
+                    Ok(Err(e)) => Self::error_response(&req, e),
+                    Err(panic_payload) => {
+                        // panic 后用预先克隆的 op/table 构造错误响应（req 在闭包内被借用）。
+                        let msg = panic_payload
+                            .downcast_ref::<&'static str>()
+                            .copied()
+                            .map(String::from)
+                            .or_else(|| panic_payload.downcast_ref::<String>().cloned())
+                            .unwrap_or_else(|| "unknown panic".to_string());
+                        tracing::error!(
+                            idx,
+                            op = %op_str,
+                            table = %table_str,
+                            panic = %msg,
+                            "F12: 批量执行任务 panic，已转为错误响应并保留原始 idx"
+                        );
+                        crate::protocol::DsqpResponse {
+                            status: "error".into(),
+                            data: vec![],
+                            total: None,
+                            operation: op_str,
+                            table: table_str,
+                            error: Some(format!("任务执行 panic: {}", msg)),
+                            error_code: None,
+                            ..Default::default()
+                        }
+                    }
+                };
                 (idx, resp)
             });
         }
@@ -366,6 +473,10 @@ impl PksDb {
     }
 
     /// 收集批量执行结果（按原始索引排序，记录 JoinError 而非静默丢弃）
+    ///
+    /// F12: 任务 panic 已在 spawn_blocking 闭包内被 catch_unwind 转为带 idx 的错误响应，
+    /// 故此处的 Err(JoinError) 分支仅在运行时取消（如 shutdown）时触发——此时任务未执行、
+    /// idx 不可恢复，只能以 expected（=总数）作占位索引排到末尾。
     async fn collect_batch_results(
         join_set: &mut JoinSet<(usize, crate::protocol::DsqpResponse)>,
         expected: usize,
@@ -376,7 +487,7 @@ impl PksDb {
             match res {
                 Ok(r) => indexed.push(r),
                 Err(e) => {
-                    tracing::error!("批量执行任务失败: {}", e);
+                    tracing::error!(error = %e, "批量执行任务被运行时取消（panic 已上游捕获）");
                     indexed.push((
                         expected,
                         crate::protocol::DsqpResponse {
@@ -406,10 +517,12 @@ impl PksDb {
         let storage = Arc::clone(&self.storage);
         let entity_graph = Arc::clone(&self.entity_graph);
         let relation_graph = Arc::clone(&self.relation_graph);
+        let cache_manager = Arc::clone(&self.cache_manager);
         tokio::task::spawn_blocking(move || {
             let executor = DsqpExecutor::new(storage)
                 .with_entity_graph(entity_graph)
-                .with_relation_graph(relation_graph);
+                .with_relation_graph(relation_graph)
+                .with_cache_manager(cache_manager);
             executor.execute_batch_transaction(&batch)
         })
         .await

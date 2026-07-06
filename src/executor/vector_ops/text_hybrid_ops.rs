@@ -73,50 +73,29 @@ impl DsqpExecutor {
     }
 
     /// 执行混合搜索（向量 + 文本 RRF 融合）
+    ///
+    /// 智能降级策略（AI 原生最佳实践）：
+    /// 1. 用户提供 vector → 完整混合搜索（BM25 + HNSW）
+    /// 2. 用户未提供 vector → 自动用 AutoEmbed 从 query_text 生成向量
+    /// 3. AutoEmbed 也失败 → 降级到纯 BM25 搜索
+    ///
+    /// 响应中 `search_mode` 字段告诉用户实际使用了什么策略：
+    /// - "hybrid": 完整混合搜索
+    /// - "hybrid_auto_embed": 自动生成向量后混合搜索
+    /// - "text_only_fallback": 降级到纯 BM25
     pub fn execute_hybrid_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let query_text = req
             .query_text
             .as_ref()
             .ok_or_else(|| PksError::ValidationError("HybridSearch 需要 query_text 字段".into()))?;
-        let query_vector = req
-            .vector
-            .as_ref()
-            .ok_or_else(|| PksError::ValidationError("HybridSearch 需要 vector 字段".into()))?;
         let k = req.top_k.unwrap_or(10);
         let rrf_k = req.rrf_k.unwrap_or(60);
         let _index_read_guard = self.index_rebuild_lock().read();
 
-        // BM25 稀疏检索
-        // B32: TextPostingIndex.search 现已 &self，使用读锁避免阻塞并发文本检索
-        let sparse = {
-            let indexes = self
-                .text_indexes()
-                .read()
-                .map_err(|e| PksError::Internal(format!("获取文本索引读锁失败: {}", e)))?;
-            match indexes.get(&req.table) {
-                Some(idx) => idx.search(query_text, k * 3),
-                None => vec![],
-            }
-        };
+        let sparse = self.bm25_search(&req.table, query_text, k)?;
+        let (query_vector, search_mode) = self.resolve_query_vector(req, query_text)?;
+        let dense = self.dense_search(&req.table, &query_vector, k)?;
 
-        // HNSW 稠密检索
-        let dense: Vec<(u64, f32)> = {
-            let stores = self
-                .vector_stores()
-                .read()
-                .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
-            match stores.get(&req.table) {
-                Some(store) => store
-                    .lock()
-                    .search(query_vector, k * 3)
-                    .into_iter()
-                    .map(|r| (r.id, r.score))
-                    .collect(),
-                None => vec![],
-            }
-        };
-
-        // RRF 融合
         let fused = reciprocal_rank_fusion(
             &sparse,
             &dense,
@@ -145,7 +124,75 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            search_mode: Some(search_mode.to_string()),
             ..Default::default()
         })
+    }
+
+    fn bm25_search(&self, table: &str, query_text: &str, k: usize) -> PksResult<Vec<(u64, f32)>> {
+        let indexes = self
+            .text_indexes()
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取文本索引读锁失败: {}", e)))?;
+        Ok(match indexes.get(table) {
+            Some(idx) => idx.search(query_text, k * 3),
+            None => vec![],
+        })
+    }
+
+    fn resolve_query_vector<'a>(
+        &self,
+        req: &'a DsqpRequest,
+        query_text: &str,
+    ) -> PksResult<(Option<Vec<f32>>, &'a str)> {
+        if let Some(v) = req.vector.as_ref() {
+            return Ok((Some(v.clone()), "hybrid"));
+        }
+
+        match self.embed_manager().read() {
+            Ok(mgr) if mgr.is_enabled() => match mgr.try_embed(query_text) {
+                Ok(embedding) => {
+                    tracing::info!(
+                        "HybridSearch: 用户未提供 vector，已通过 AutoEmbed({}) 自动生成",
+                        mgr.provider_name()
+                    );
+                    Ok((Some(embedding), "hybrid_auto_embed"))
+                }
+                Err(e) => {
+                    tracing::warn!("HybridSearch: AutoEmbed 生成向量失败({})，降级到纯 BM25", e);
+                    Ok((None, "text_only_fallback"))
+                }
+            },
+            _ => {
+                tracing::info!("HybridSearch: AutoEmbed 未启用，降级到纯 BM25");
+                Ok((None, "text_only_fallback"))
+            }
+        }
+    }
+
+    fn dense_search(
+        &self,
+        table: &str,
+        query_vector: &Option<Vec<f32>>,
+        k: usize,
+    ) -> PksResult<Vec<(u64, f32)>> {
+        match query_vector {
+            Some(vector) => {
+                let stores = self
+                    .vector_stores()
+                    .read()
+                    .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
+                Ok(match stores.get(table) {
+                    Some(store) => store
+                        .lock()
+                        .search(vector, k * 3)
+                        .into_iter()
+                        .map(|r| (r.id, r.score))
+                        .collect(),
+                    None => vec![],
+                })
+            }
+            None => Ok(vec![]),
+        }
     }
 }

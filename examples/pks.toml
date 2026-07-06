@@ -54,3 +54,147 @@ dsqp_enabled = true
 bitcask_enabled = true
 pax_enabled = true
 crypto_enabled = true
+
+# ========================================================================
+# 自动向量化配置（AI 原生核心功能）
+# ========================================================================
+
+[embed]
+# 默认 provider（全局）
+# 可选值：passthrough / dummy / zhipu / tongyi / volcengine / qwen / moonshot / baidu / hunyuan / siliconflow / ollama / localai / openai / cohere
+provider = "passthrough"  # 默认不自动向量化，用户显式启用
+dimension = 0
+
+# per-table 覆盖（可选）
+# [embed.tables.articles]
+# provider = "zhipu"
+# dimension = 2048
+# vectorize_fields = ["title", "content"]  # 只向量化这些字段
+# skip_fields = ["id", "created_at"]       # 跳过这些字段
+
+# ── 国内服务 ──
+
+[embed.zhipu]
+api_key = ""
+model = "embedding-3"
+dimension = 2048
+base_url = "https://open.bigmodel.cn/api/paas/v4/embeddings"
+batch_size = 32
+timeout_ms = 10000
+max_retries = 3
+
+[embed.tongyi]
+api_key = ""
+model = "text-embedding-v3"
+dimension = 1024
+base_url = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding"
+batch_size = 32
+timeout_ms = 10000
+max_retries = 3
+
+[embed.moonshot]
+api_key = ""
+model = "moonshot-v1-8k-embedding"
+dimension = 1024
+base_url = "https://api.moonshot.cn/v1/embeddings"
+batch_size = 32
+timeout_ms = 10000
+max_retries = 3
+
+[embed.baidu]
+api_key = ""
+secret_key = ""
+model = "bge-large-zh"
+dimension = 1024
+base_url = "https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/embeddings"
+batch_size = 16
+timeout_ms = 15000
+max_retries = 3
+
+[embed.volcengine]
+api_key = ""
+model = "doubao-embedding"
+dimension = 2048
+base_url = "https://ark.cn-beijing.volces.com/api/v3/embeddings"
+batch_size = 32
+timeout_ms = 10000
+max_retries = 3
+
+[embed.qwen]
+api_key = ""
+model = "text-embedding-v3"
+dimension = 1024
+base_url = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding"
+batch_size = 32
+timeout_ms = 10000
+max_retries = 3
+
+[embed.hunyuan]
+api_key = ""
+model = "hunyuan-embedding"
+dimension = 1024
+base_url = "https://api.hunyuan.cloud.tencent.com/v1/embeddings"
+batch_size = 32
+timeout_ms = 10000
+max_retries = 3
+
+[embed.siliconflow]
+api_key = ""
+model = "BAAI/bge-large-zh-v1.5"
+dimension = 1024
+base_url = "https://api.siliconflow.cn/v1/embeddings"
+batch_size = 32
+timeout_ms = 10000
+max_retries = 3
+
+# ── 本地服务 ──
+
+[embed.ollama]
+endpoint = "http://localhost:11434/api/embeddings"
+model = "nomic-embed-text"
+dimension = 768
+batch_size = 16
+timeout_ms = 30000
+max_retries = 1
+
+[embed.localai]
+endpoint = "http://localhost:8080/v1/embeddings"
+model = "text-embedding-ada-002"
+dimension = 1536
+batch_size = 16
+timeout_ms = 30000
+max_retries = 1
+
+# ── 海外服务 ──
+
+[embed.openai]
+api_key = ""
+model = "text-embedding-3-small"
+dimension = 1536
+base_url = "https://api.openai.com/v1/embeddings"
+batch_size = 100
+timeout_ms = 30000
+max_retries = 3
+
+[embed.cohere]
+api_key = ""
+model = "embed-multilingual-v3.0"
+dimension = 1024
+base_url = "https://api.cohere.ai/v1/embed"
+batch_size = 96
+timeout_ms = 30000
+max_retries = 3
+
+# ── 缓存配置 ──
+
+[embed.cache]
+enabled = true
+capacity = 10000
+ttl_secs = 3600
+
+# ── 降级配置 ──
+
+[embed.fallback]
+enabled = true
+strategy = "bm25"  # 降级策略：bm25 / error
+warn_user = true

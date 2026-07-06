@@ -23,7 +23,12 @@ Configure MCP: `{"mcpServers":{"pks-db":{"command":"pks-db","args":["--mcp"]}}}`
 4. get_stats — Database-wide statistics (query_count, error_count, latency, cache_hit_rate, uptime)
 5. admin — Admin operations (backup, restore, flush, compact)
 
-## Key DSQP Operations (23 high-level operations covering 63 low-level ops)
+## MCP-Exposed Operations (9 high-level operations)
+
+The MCP server exposes 9 high-level operations to AI Agents. Internally, these are intelligently routed to 65+ specialized implementations based on query context and data characteristics.
+
+### Core Operations (exposed via MCP)
+query, insert, update, delete, aggregate, transact, memory, watch, graph, actuate
 
 Core: query, insert, update, delete, aggregate, drop_table
 Transactions: begin, commit, rollback, saga, pipeline, call

@@ -29,6 +29,7 @@ impl super::McpServer {
     /// dsqp_execute：统一使用 operation 字段
     /// - 9 个高层操作（insert/query/...）→ 智能路由
     /// - 旧底层操作（select/vector_search/...）→ legacy 直通
+    #[allow(clippy::cognitive_complexity)] // MCP 工具路由包含多个操作分支（9个高层操作+legacy直通），拆分会破坏业务完整性
     pub fn call_dsqp(&self, args: &Value) -> Result<String, String> {
         let op_str = args
             .get("operation")

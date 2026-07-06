@@ -243,7 +243,14 @@ pub fn approx_sum(data: &[serde_json::Value], field: &str, params: &ApproxParams
     }
 
     let avg = sample_sum / count as f64;
-    let estimate = avg * total as f64;
+    // ROUND-17 BUG-FIX-3：点估计按采样率还原总体 = sample_sum * N / n，
+    // 而非 (sample_sum / count) * N。原式用「样本中含字段的数量」count 作分母，
+    // 当部分样本行缺字段/非数值（count < sample_size）时系统性高估 SUM：
+    // 全量采样（n == N）时应退化为精确 SUM，原实现却给出 N/count 倍。
+    // SQL SUM 语义忽略 NULL/缺失行（对样本和与总体和均贡献 0），故分母须用
+    // 实际采样量 sample_size（n），而非样本中命中字段的数量 count。
+    // 注：avg 仍按 count 计算用于下方方差中心化（方差不影响点估计的正确性）。
+    let estimate = sample_sum * total as f64 / sample_size as f64;
 
     let mut variance = 0.0;
     for item in &sample {

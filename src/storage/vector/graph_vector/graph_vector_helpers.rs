@@ -144,6 +144,7 @@ pub(super) fn compute_l2_norm(embedding: &[f32]) -> f32 {
 ///
 /// 利用三角不等式 |‖a‖ - ‖b‖| ≤ dist(a,b) 进行剪枝：
 /// 当 |norm_a - norm_b| > threshold 时，dist(a,b) > threshold，安全跳过。
+#[allow(clippy::cognitive_complexity)] // 二分搜索JOIN包含多层循环和条件分支（三角不等式剪枝/双指针迭代），拆分会破坏算法完整性
 pub(super) fn binary_search_join(
     nodes_a: &[&GraphVectorNode],
     nodes_b: &[&GraphVectorNode],

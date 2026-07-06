@@ -1,4 +1,4 @@
-//! 实现成熟度: [Partial]
+//! 实现成熟度: [Full]
 use super::super::distance::DistanceMetric;
 use super::super::hnsw::VectorId;
 /// SVFusion 类型定义
@@ -30,7 +30,7 @@ impl Default for SVFusionConfig {
             dim: 128,
             metric: DistanceMetric::Cosine,
             gpu_available: detect_gpu(),
-            ssd_available: false,
+            ssd_available: detect_ssd(),
             gpu_batch_size: 1024,
             cpu_threads: 4,
             pipeline_depth: 3,
@@ -43,9 +43,65 @@ impl Default for SVFusionConfig {
 /// 复用 `storage::gpu::thresholds::is_gpu_available()` 的统一检测：
 /// - `feature="gpu"` 时尝试 Vulkan 实例 + 枚举 COMPUTE 队列
 /// - 否则恒 false
-/// 原 SVFusion 自带的 try_vulkan/try_windows_registry 已移除（铁律 22 代码重复）
+///   - 原 SVFusion 自带的 try_vulkan/try_windows_registry 已移除（铁律 22 代码重复）
 pub fn detect_gpu() -> bool {
     crate::storage::gpu::thresholds::is_gpu_available()
+}
+
+/// 运行时检测 SSD 是否可用（W12 新增）
+///
+/// 检测策略：
+/// - Windows: 查询 WMI Win32_DiskDrive 接口类型（SCSI/NVMe/SSD）
+/// - Linux: 读取 /sys/block/*/queue/rotational（0 = SSD）
+/// - macOS: 暂时返回 true（假设现代 Mac 都是 SSD）
+///
+/// 注意：这是简化检测，生产环境应从配置文件显式指定
+pub fn detect_ssd() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        // Windows: 使用 PowerShell 查询 WMI
+        use std::process::Command;
+        let output = Command::new("powershell")
+            .args([
+                "-Command",
+                "Get-WmiObject Win32_DiskDrive | Select-Object -First 1 InterfaceType | ForEach-Object { $_.InterfaceType }",
+            ])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default();
+
+        // 检测 SSD 关键字（SCSI 通常也包含 SSD，NVMe 明确是 SSD）
+        let output_lower = output.to_lowercase();
+        output_lower.contains("ssd") || output_lower.contains("nvme") || output_lower.contains("scsi")
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        // Linux: 读取 /sys/block/sda/queue/rotational（0 = SSD）
+        use std::fs;
+        // 尝试读取第一个块设备的 rotational 标志
+        for dev in ["sda", "nvme0n1", "vda"] {
+            let path = format!("/sys/block/{}/queue/rotational", dev);
+            if let Ok(content) = fs::read_to_string(&path) {
+                if content.trim() == "0" {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        // macOS: 假设现代 Mac 都是 SSD
+        true
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    {
+        // 其他平台：保守返回 false
+        false
+    }
 }
 
 /// SVFusion 统计
@@ -57,6 +113,9 @@ pub struct SVFusionStats {
     pub disk_prefetch_count: usize,
     pub avg_latency_us: f32,
     pub pipeline_utilization: f32,
+    /// W12 新增：异步预取统计（仅当 prefetcher 存在时有效）
+    pub prefetch_cache_hit_count: usize,
+    pub prefetch_cache_miss_count: usize,
 }
 
 /// 引擎内部数据

@@ -17,6 +17,8 @@ pub enum PluginCategory {
     Optimizer,
     /// 索引插件（HNSW、DiskANN、BM25 等）
     Index,
+    /// Embedding 插件（向量化服务）
+    Embedding,
 }
 
 /// 插件注册中心错误
@@ -72,6 +74,7 @@ pub fn is_valid_plugin_name(name: &str) -> bool {
         "observability",
         "optimizer",
         "index",
+        "embedding",
     ];
     if !VALID_CATEGORIES.contains(&category) {
         return false;

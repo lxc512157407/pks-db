@@ -173,7 +173,7 @@ pub unsafe extern "C" fn pks_db_close(handle: PksDbHandle) {
         storage.remove(&handle)
     };
 
-    // db_box 会在离开作用域时自动 drop，无需手动释放
+    // _db_box 会在离开作用域时自动 drop，无需手动释放
     // 这防止了 double-free，因为第二次调用时 handle 已经不在存储中
 }
 

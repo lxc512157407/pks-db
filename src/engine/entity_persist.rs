@@ -28,7 +28,12 @@ pub fn save_entity_graph(
             if d.is_file() {
                 match d.parent() {
                     Some(p) => p.to_path_buf(),
-                    None => return Ok(()),
+                    None => {
+                        return Err(crate::error::PksError::IoError(format!(
+                            "persist_dir 是文件路径但无法获取父目录: {:?}",
+                            d
+                        )));
+                    }
                 }
             } else {
                 d.clone()
@@ -59,9 +64,25 @@ pub fn save_entity_graph(
     let json = serde_json::to_string_pretty(&snapshot).map_err(|e| {
         crate::error::PksError::Internal(format!("序列化 entity_graph 失败: {}", e))
     })?;
-    std::fs::write(&path, json).map_err(|e| {
-        crate::error::PksError::IoError(format!("写入 entity_graph.json 失败: {}", e))
-    })?;
+
+    // F3: 原子写入 — 先写临时文件再 rename，避免写入中途崩溃导致 entity_graph.json
+    // 半写损坏（重启 load_entity_graph 解析失败 → 全部 schema 丢失）。
+    // 复用 executor/backup_ops.rs 的 tmp+rename 范式：临时文件必须与目标在同一目录
+    // （同一文件系统）才能保证 rename 的原子性。
+    let tmp_path = schema_dir.join("entity_graph.json.tmp");
+    if let Err(e) = std::fs::write(&tmp_path, &json) {
+        return Err(crate::error::PksError::IoError(format!(
+            "写入 entity_graph.json.tmp 失败: {}",
+            e
+        )));
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, &path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(crate::error::PksError::IoError(format!(
+            "原子替换 entity_graph.json 失败: {}",
+            e
+        )));
+    }
 
     Ok(())
 }
@@ -78,7 +99,12 @@ pub fn load_entity_graph(
             if d.is_file() {
                 match d.parent() {
                     Some(p) => p.to_path_buf(),
-                    None => return Ok(()),
+                    None => {
+                        return Err(crate::error::PksError::IoError(format!(
+                            "persist_dir 是文件路径但无法获取父目录: {:?}",
+                            d
+                        )));
+                    }
                 }
             } else {
                 d.clone()
@@ -108,24 +134,6 @@ pub fn load_entity_graph(
     Ok(())
 }
 
-/// 删除单个 entity 的 schema 文件
-pub fn delete_entity_schema(persist_dir: &Option<std::path::PathBuf>, table: &str) {
-    let dir = match persist_dir {
-        Some(d) => {
-            if d.is_file() {
-                match d.parent() {
-                    Some(p) => p.to_path_buf(),
-                    None => return,
-                }
-            } else {
-                d.clone()
-            }
-        }
-        None => return,
-    };
-    let schema_path = dir.join("schemas").join(format!("{}.json", table));
-    let _ = std::fs::remove_file(&schema_path);
-}
 
 /// 清空所有 entity 的 schema 文件
 ///
@@ -139,7 +147,10 @@ pub fn clear_entity_schemas(persist_dir: &Option<std::path::PathBuf>) {
             if d.is_file() {
                 match d.parent() {
                     Some(p) => p.to_path_buf(),
-                    None => return,
+                    None => {
+                        tracing::warn!("persist_dir 是文件路径但无法获取父目录: {:?}", d);
+                        return;
+                    }
                 }
             } else {
                 d.clone()
@@ -149,6 +160,15 @@ pub fn clear_entity_schemas(persist_dir: &Option<std::path::PathBuf>) {
     };
     let schemas_dir = dir.join("schemas");
     if schemas_dir.exists() {
-        let _ = std::fs::remove_dir_all(&schemas_dir);
+        // F11: 不再静默吞错。remove_dir_all 失败会导致磁盘 schema 残留，
+        // 重启后 load_entity_graph 恢复幽灵表。记录 error 日志供运维定位根因。
+        // （保留 () 返回签名以维持 clear_all_schemas 公开 API 稳定）
+        if let Err(e) = std::fs::remove_dir_all(&schemas_dir) {
+            tracing::error!(
+                schemas_dir = %schemas_dir.display(),
+                error = %e,
+                "F11: 清空 schemas 目录失败，重启可能重现已清除的幽灵表 schema"
+            );
+        }
     }
 }

@@ -15,7 +15,6 @@
 use pks_db::entity::EntityDef;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::storage::wal::reader::crc32;
 use pks_db::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
 use std::io::ErrorKind;
 use std::time::Duration;
@@ -50,6 +49,20 @@ fn encode_record(spec: &RecordSpec) -> Vec<u8> {
     cksum_input.extend_from_slice(&spec.data);
     let checksum = crc32(&cksum_input);
 
+///            + table_len(2) + table(N) + key(8) + data_len(4) + data(N) + checksum(4)
+fn encode_record(spec: &RecordSpec) -> Vec<u8> {
+    let table_bytes = spec.table.as_bytes();
+    let record_len: u32 = 8 + 8 + 8 + 1 + 2 + table_bytes.len() as u32 + 8 + 4 + spec.data.len() as u32 + 4;
+    // crc32fast checksum 覆盖所有字段（与 writer/reader 一致）
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&1u64.to_le_bytes()); // lsn
+    hasher.update(&0u64.to_le_bytes()); // txn_id
+    hasher.update(&0u64.to_le_bytes()); // prev_lsn
+    hasher.update(&[spec.op_byte]);
+    hasher.update(table_bytes);
+    hasher.update(&spec.key.to_le_bytes());
+    hasher.update(&spec.data);
+    let checksum = hasher.finalize();
     let mut buf = Vec::with_capacity(4 + record_len as usize);
     buf.extend_from_slice(&record_len.to_le_bytes());
     buf.extend_from_slice(&1u64.to_le_bytes()); // 固定 lsn=1（解码测试不依赖具体值）
@@ -101,6 +114,13 @@ fn wal_replay_round_trip_preserves_all_op_types() {
     let mut expected: Vec<(WalOpType, u64, i64, Vec<u8>)> = Vec::new();
     for (op, key, data) in &cases {
         let entry = WalEntry::new(0, 0, 0, *op, "replay_tbl".to_string(), *key, data.clone());
+        let entry = WalEntry::new(
+            0, 0, 0,
+            *op,
+            "replay_tbl".to_string(),
+            *key,
+            data.clone(),
+        );
         // write 内部会覆盖 lsn/checksum，返回真实分配的 lsn
         let lsn = wal.write(entry).expect("WAL 写入失败");
         expected.push((*op, lsn, *key, data.clone()));
@@ -133,6 +153,9 @@ fn wal_replay_round_trip_preserves_all_op_types() {
 /// 用非法 op type（8=刚超 ARIES 上界 7、255=u8 上界）构造记录，
 /// WalReader 应返回 InvalidData 错误而非 panic 或静默跳过。
 /// 注：W13 后合法范围为 0..=7（Begin/Insert/Update/Delete/Commit/Checkpoint/CLR/Abort）。
+/// 用非法 op type（8=刚超上界、255=u8 上界）构造记录，
+/// WalReader 应返回 InvalidData 错误而非 panic 或静默跳过。
+/// 注：op=0 (Begin) 和 op=6 (CLR) 现在是合法的（ARIES 扩展），所以用 8 和 255 测试。
 #[test]
 fn wal_invalid_op_type_boundaries_return_invalid_data() {
     for &bad_op in &[8u8, 255u8] {
@@ -180,6 +203,7 @@ fn wal_checksum_tamper_detected_on_read() {
     });
     // ARIES: data 起始偏移 = record_len(4) + lsn(8) + txn_id(8) + prev_lsn(8)
     //   + op(1) + table_len(2) + "t1"(2) + key(8) + data_len(4)
+    // data 起始偏移 = record_len(4) + lsn(8) + txn_id(8) + prev_lsn(8) + op(1) + table_len(2) + "t1"(2) + key(8) + data_len(4)
     let data_start = 4 + 8 + 8 + 8 + 1 + 2 + "t1".len() + 8 + 4;
     buf[data_start] ^= 0xFF; // 篡改首个 data 字节，record_len 与字段长度均不变
 
@@ -269,11 +293,13 @@ fn wal_record_truncated_returns_unexpected_eof_and_terminates() {
 /// （"table string truncated"），且 pos 推进至 end 后终止。
 #[test]
 fn wal_field_truncated_returns_unexpected_eof_and_advances() {
-    // Arrange — 构造 record_len=11 的 body：lsn(8)+op(1)+table_len_field(2)=11，
+    // Arrange — 构造 record_len=27 的 body：lsn(8)+txn_id(8)+prev_lsn(8)+op(1)+table_len_field(2)=27，
     // 但 table_len 值=50（实际无 table 字符串跟在后面）
     let mut buf = Vec::new();
-    buf.extend_from_slice(&11u32.to_le_bytes()); // record_len = 11（与 body 等长）
+    buf.extend_from_slice(&27u32.to_le_bytes()); // record_len = 27（与 body 等长）
     buf.extend_from_slice(&1u64.to_le_bytes()); // lsn
+    buf.extend_from_slice(&0u64.to_le_bytes()); // txn_id
+    buf.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
     buf.push(1u8); // op = Insert（合法）
     buf.extend_from_slice(&50u16.to_le_bytes()); // table_len=50（撒谎，无后续字节）
 

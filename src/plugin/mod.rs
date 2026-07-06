@@ -11,6 +11,8 @@
 //!
 //! 论文参考：Anarchy in the Database (PVLDB 2025)
 
+pub mod embedding;
+pub mod embedding_impl;
 pub mod index;
 pub mod observability;
 pub mod optimizer;
@@ -20,6 +22,11 @@ pub mod security;
 pub mod storage;
 pub mod types;
 
+pub use embedding::{ContentType, EmbeddingPlugin, EmbeddingPluginConfig};
+pub use embedding_impl::{
+    CohereEmbeddingPlugin, TongyiEmbeddingPlugin, VolcEngineEmbeddingPlugin,
+    ZhipuEmbeddingPlugin, OpenAIEmbeddingPlugin, OllamaEmbeddingPlugin,
+};
 pub use index::IndexPlugin;
 pub use observability::ObservabilityPlugin;
 pub use protocol::DsqpProtocolPlugin;

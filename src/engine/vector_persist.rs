@@ -39,6 +39,17 @@ pub fn save_vector_stores(
     for (key, store) in stores.iter() {
         let store = store.lock();
         let file_name = format!("{}.pksv", key.replace("::", "__"));
+        // BugHunt 修复（CWE-22 写入穿越）：key 仅替换 "::"，未滤 / \ .. \0，
+        // `dir/vectors/{file_name}` 可穿越到父目录写任意 .pksv（恶意 key 源于未校验的表/字段名）。
+        // 含路径字符的 key 跳过持久化（合法 key 形如 "table__field"，无路径字符，不受影响）。
+        if file_name.contains('/')
+            || file_name.contains('\\')
+            || file_name.contains("..")
+            || file_name.contains('\0')
+        {
+            tracing::warn!("跳过可疑向量存储 key（含路径字符，防穿越）: {}", key);
+            continue;
+        }
         let path = vec_dir.join(&file_name);
         if let Err(e) = crate::storage::vector::save_store(&store, &path) {
             tracing::warn!("向量索引 {} 持久化失败: {}", key, e);
@@ -58,27 +69,49 @@ pub fn load_vector_stores(persist_dir: &Option<std::path::PathBuf>, executor: &D
         return;
     }
 
+    // F9: 锁中毒此前静默 return，运维无法感知向量索引加载被跳过。
+    // 记录 error 后返回（加载失败不阻塞启动，但必须可观测）。
     let mut stores = match executor.vector_stores().write() {
         Ok(s) => s,
-        Err(_) => return,
+        Err(e) => {
+            tracing::error!(error = %e, "F9: vector_stores 写锁中毒，跳过向量索引加载");
+            return;
+        }
     };
 
     let entries = match std::fs::read_dir(&vec_dir) {
         Ok(e) => e,
-        Err(_) => return,
+        Err(e) => {
+            tracing::error!(
+                vec_dir = %vec_dir.display(),
+                error = %e,
+                "F9: 读取向量目录失败，向量索引不会被恢复"
+            );
+            return;
+        }
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|e| e == "pksv")
-            && let Ok(store) = crate::storage::vector::load_store(&path)
-        {
-            let key = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .replace("__", "::");
-            let store = Arc::new(PLMutex::new(store));
-            stores.insert(key, store);
+        if path.extension().is_some_and(|e| e == "pksv") {
+            match crate::storage::vector::load_store(&path) {
+                Ok(store) => {
+                    let key = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .replace("__", "::");
+                    let store = Arc::new(PLMutex::new(store));
+                    stores.insert(key, store);
+                }
+                // F9: 单个向量文件加载失败此前静默跳过，损坏/不兼容文件被无感丢弃。
+                Err(e) => {
+                    tracing::warn!(
+                        path = %path.display(),
+                        error = %e,
+                        "F9: 加载向量索引文件失败，已跳过（文件损坏或版本不兼容？）"
+                    );
+                }
+            }
         }
     }
 }

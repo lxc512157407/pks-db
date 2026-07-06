@@ -173,7 +173,16 @@ impl CompactValue {
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             CompactValue::I64(v) => Some(*v),
-            CompactValue::U64(v) => Some(*v as i64),
+            // BUG-2 修复：U64(v) 的 `as i64` 在 v > i64::MAX 时静默 wrapping
+            // 到负值（release）或 panic（debug overflow_checks）。
+            // 修复：仅当值在 i64 范围内才转换，否则返回 None。
+            CompactValue::U64(v) => {
+                if *v <= i64::MAX as u64 {
+                    Some(*v as i64)
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }

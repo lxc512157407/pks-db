@@ -4,8 +4,8 @@
 //! 减少 core.rs 主文件体积。
 
 impl super::core::SelfLearningEngine {
-    /// FewShot 适应与元训练反馈
-    pub(super) fn feedback_few_shot(&mut self, features: &[f32], accuracy: f32) -> f32 {
+    /// FewShot 适应与损失曲线监控
+    pub(super) fn feedback_few_shot_with_loss(&mut self, features: &[f32], accuracy: f32) -> (f32, Vec<f32>) {
         let fs_samples = vec![(features.to_vec(), accuracy)];
         // 使用带损失曲线的快速适应：loss 曲线用于验证 MAML 5 步收敛性，
         // 并作为早停/发散告警的信号（论文核心结论）。
@@ -33,12 +33,13 @@ impl super::core::SelfLearningEngine {
         let (meta_steps, adapted_count) = self.few_shot.stats();
         tracing::debug!(
             few_shot_pred = fs_pred,
+            loss_curve = ?losses,
             meta_train_steps = meta_steps,
             adapted_count,
             loss_curve = ?losses,
             "FewShot: 适应与元训练"
         );
-        fs_pred
+        (fs_pred, losses)
     }
 
     /// Lethe 持续学习反馈
@@ -69,7 +70,7 @@ mod core_helpers_tests {
     fn feedback_few_shot_returns_prediction() {
         let mut engine = SelfLearningEngine::new();
         let features = vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
-        let pred = engine.feedback_few_shot(&features, 0.9);
+        let pred = engine.feedback_few_shot_with_loss(&features, 0.9).0;
         assert!(pred.is_finite(), "预测值应为有限数");
     }
 
@@ -78,7 +79,7 @@ mod core_helpers_tests {
     fn feedback_few_shot_zero_features() {
         let mut engine = SelfLearningEngine::new();
         let features = vec![0.0; 4];
-        let pred = engine.feedback_few_shot(&features, 0.5);
+        let pred = engine.feedback_few_shot_with_loss(&features, 0.5).0;
         assert!(pred.is_finite());
     }
 
@@ -87,7 +88,7 @@ mod core_helpers_tests {
     fn feedback_few_shot_all_ones() {
         let mut engine = SelfLearningEngine::new();
         let features = vec![1.0; 4];
-        let pred = engine.feedback_few_shot(&features, 1.0);
+        let pred = engine.feedback_few_shot_with_loss(&features, 1.0).0;
         assert!(pred.is_finite());
     }
 
@@ -129,7 +130,7 @@ mod core_helpers_tests {
         let mut engine = SelfLearningEngine::new();
         for i in 0..10 {
             let features = vec![i as f32 * 0.1; 4];
-            let pred = engine.feedback_few_shot(&features, 0.5 + i as f32 * 0.05);
+            let pred = engine.feedback_few_shot_with_loss(&features, 0.5 + i as f32 * 0.05).0;
             assert!(pred.is_finite(), "第{}次调用预测值应为有限数", i);
         }
     }
@@ -149,7 +150,7 @@ mod core_helpers_tests {
     fn feedback_few_shot_tiny_features() {
         let mut engine = SelfLearningEngine::new();
         let features = vec![f32::MIN_POSITIVE; 4];
-        let pred = engine.feedback_few_shot(&features, 0.5);
+        let pred = engine.feedback_few_shot_with_loss(&features, 0.5).0;
         assert!(pred.is_finite());
     }
 
@@ -166,7 +167,7 @@ mod core_helpers_tests {
     fn feedback_few_shot_large_features() {
         let mut engine = SelfLearningEngine::new();
         let features = vec![1e6; 4];
-        let pred = engine.feedback_few_shot(&features, 0.9);
+        let pred = engine.feedback_few_shot_with_loss(&features, 0.9).0;
         assert!(pred.is_finite());
     }
 

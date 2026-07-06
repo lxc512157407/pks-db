@@ -24,20 +24,9 @@ pub struct PlanCache<T: Clone + Send + Sync + 'static = CachedQueryPlan> {
     cache: Cache<String, Arc<T>>,
 }
 
-/// 全局查询计划缓存
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static PLAN_CACHE: once_cell::sync::Lazy<PlanCache<CachedQueryPlan>> =
-    once_cell::sync::Lazy::new(|| PlanCache::new(512));
-
-/// 获取全局缓存的查询计划
-pub fn get_plan(pattern_fp: &str) -> Option<CachedQueryPlan> {
-    PLAN_CACHE.get_plan(pattern_fp)
-}
-
-/// 存入全局查询计划缓存
-pub fn put_plan(pattern_fp: String, plan: CachedQueryPlan) {
-    PLAN_CACHE.insert_plan(pattern_fp, plan);
-}
+// F6 收尾：移除全局 PLAN_CACHE static 及 free fn get_plan/put_plan。
+// 生产已迁移到 CacheManager.plan_cache（实例级）；plan_cache 全局单例是多实例污染源。
+// 泛型 PlanCache<T> 类型本身保留（DsqpExecutor.plan_cache、planner 等用作实例容器）。
 
 impl<T: Clone + Send + Sync + 'static> PlanCache<T> {
     /// 创建指定容量的计划缓存

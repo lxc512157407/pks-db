@@ -78,8 +78,10 @@ fn approx_sum_with_nulls_and_missing_fields() {
         json!({"v": 20}),
     ];
     let r = approx_sum(&data, "v", &ApproxParams::default());
-    // 仅 10 + 20 = 30，总大小 4，sample 2 → 点估计 30 * 4 / 2 = 60
-    assert_eq!(r.estimate, 60.0);
+    // ROUND-17 BUG-FIX-3 修正：SQL SUM 忽略 NULL/缺失行，精确值 = 10 + 20 = 30。
+    // 默认参数下 total=4 → calculate_sample_size 退化为全量普查（sample_size=4），
+    // 点估计必须等于精确 SUM=30。原断言 60 祝福了 bug（误用 count 作分母 → 4/2 倍）。
+    assert_eq!(r.estimate, 30.0);
 }
 
 #[test]
@@ -259,8 +261,9 @@ fn approx_sum_mixed_numeric_and_non_numeric() {
         json!({"v": 30}),
     ];
     let r = approx_sum(&data, "v", &ApproxParams::default());
-    // 仅 10 + 30 = 40，count=2，total=3 → 估计 40 * 3 / 2 = 60
-    assert_eq!(r.estimate, 60.0);
+    // ROUND-17 BUG-FIX-3 修正：非数值行跳过，精确 SUM = 10 + 30 = 40。
+    // total=3 → 全量普查，点估计必须等于精确值 40。原断言 60 祝福了 bug。
+    assert_eq!(r.estimate, 40.0);
 }
 
 // ──────────────────────────────────────────────

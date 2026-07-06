@@ -71,10 +71,19 @@ impl PksDbBuilder {
             && let Some(ref path) = self.path
         {
             let cfg_path = path.join("pks.toml");
-            if cfg_path.exists()
-                && let Ok(config) = crate::config::PksConfig::load(&cfg_path)
-            {
-                self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+            if cfg_path.exists() {
+                match crate::config::PksConfig::load(&cfg_path) {
+                    Ok(config) => {
+                        self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            config_path = %cfg_path.display(),
+                            error = %e,
+                            "加载 pks.toml 配置失败，使用默认插件注册"
+                        );
+                    }
+                }
             }
         }
         let storage = self.create_storage()?;

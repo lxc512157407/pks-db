@@ -1,4 +1,4 @@
-/// 智能路由层 — 9 个 DSQP 操作 → 60 个内部 DsqpOperation
+/// 智能路由层 — 9 个 DSQP 操作 → 65 个内部 DsqpOperation
 ///
 /// 根据高层操作名和参数上下文自动选择最优内部操作。
 use crate::protocol::DsqpOperation;
@@ -152,6 +152,10 @@ pub fn route_graph(args: &Value) -> Result<DsqpOperation, String> {
     let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
 
     if args.get("subject").is_some() || action.starts_with("kg") {
+        // kg_add：添加知识图谱三元组（DSQP 规范要求）
+        if action == "kg_add" {
+            return Ok(DsqpOperation::KgAddTriple);
+        }
         if args.get("predicates").is_some() || action == "kg_path" {
             return Ok(DsqpOperation::KgPathQuery);
         }

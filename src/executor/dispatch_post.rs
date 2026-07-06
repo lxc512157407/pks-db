@@ -54,7 +54,6 @@ use dashmap::DashMap;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// 记录查询模式到 LAI AdaptiveRouter
 fn record_lai_query(
@@ -112,31 +111,28 @@ fn classify_lai_query_type(filters: &HashMap<String, Value>) -> QueryType {
 /// 1. `row.id` / `row._id`（Insert/Update 标准路径，支持 i64/u64/字符串数字）
 /// 2. `row.id.$eq`（过滤器形式 `{"id": {"$eq": 42}}`）
 /// 3. **Delete fallback**：`req.filters.id`（Delete response 通常不含行 id，必须从 filters 取）
+#[allow(clippy::cognitive_complexity)] // ID 提取逻辑包含多层条件分支处理不同路径（row._id/row.id/过滤器/Delete fallback），拆分会破坏业务完整性
 fn extract_change_id(req: &DsqpRequest, row: &HashMap<String, Value>) -> Option<i64> {
     // 尝试 "id" / "_id" 字段
     for key in &["id", "_id"] {
         if let Some(val) = row.get(*key) {
-            if let Some(n) = val.as_i64() {
-                return Some(n);
-            }
-            if let Some(n) = val.as_u64() {
-                return Some(n as i64);
-            }
-            if let Some(s) = val.as_str() {
-                if let Ok(n) = s.parse::<i64>() {
-                    return Some(n);
-                }
+            let n = val.as_i64().or_else(|| val.as_u64().map(|n| n as i64)).or_else(|| {
+                val.as_str().and_then(|s| s.parse::<i64>().ok())
+            });
+            if let Some(id) = n {
+                return Some(id);
             }
         }
     }
     // 过滤器形式：{"id": {"$eq": 42}} 或 {"id": 42}
     if let Some(val) = row.get("id") {
         if let Some(obj) = val.as_object() {
-            if let Some(eq) = obj.get("$eq") {
-                if let Some(n) = eq.as_i64() {
-                    return Some(n);
-                }
+            let n = obj.get("$eq").and_then(|eq| eq.as_i64());
+            if let Some(id) = n {
+                return Some(id);
             }
+        } else if let Some(n) = val.as_i64() {
+            return Some(n);
         }
     }
     // Delete fallback：Delete 操作的 response.data 通常为空，从 req.filters 提取 id。
@@ -144,11 +140,9 @@ fn extract_change_id(req: &DsqpRequest, row: &HashMap<String, Value>) -> Option<
     if matches!(req.operation, DsqpOperation::Delete) {
         for key in &["id", "_id"] {
             if let Some(val) = req.filters.get(*key) {
-                if let Some(n) = val.as_i64() {
-                    return Some(n);
-                }
-                if let Some(n) = val.as_u64() {
-                    return Some(n as i64);
+                let n = val.as_i64().or_else(|| val.as_u64().map(|n| n as i64));
+                if let Some(id) = n {
+                    return Some(id);
                 }
             }
         }
@@ -191,12 +185,8 @@ impl DsqpExecutor {
                 &req.filters,
                 &req.fields,
             );
-            let arc = cache::put(
-                fp,
-                response.clone(),
-                Some(Duration::from_secs(60)),
-                &cache_table,
-            );
+            // F6: 迁移到实例级 cache_manager（原全局 cache::put 已移除；TTL 由 ResultCache 内置）
+            let arc = self.cache_manager.put_result(fp, response.clone(), &cache_table);
             // S-3: 使用实例级 approx_cache，并用 req.table（非 cache_table）
             // 因为缓存已是实例隔离，无需 instance_id 前缀；这也修复了原先
             // cache_get 用 req.table 但 cache_put 用 cache_table 导致键不匹配、
@@ -225,7 +215,9 @@ impl DsqpExecutor {
                 | DsqpOperation::BulkInsert
                 | DsqpOperation::BulkUpsert
         ) {
-            cache::invalidate_table(&self.cache_table_key(&req.table));
+            // F6: 迁移到实例级 cache_manager
+            self.cache_manager
+                .invalidate_table(&self.cache_table_key(&req.table));
         }
 
         if matches!(

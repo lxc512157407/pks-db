@@ -103,7 +103,7 @@ impl CpAbeMasterKey {
     /// 返回公开参数（可分发给加密方）
     pub fn public_key(&self) -> CpAbePublicKey {
         CpAbePublicKey {
-            g_alpha: self.g_alpha.clone(),
+            g_alpha: self.g_alpha,
         }
     }
 

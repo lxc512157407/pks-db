@@ -5,8 +5,8 @@
 /// 2. 构造函数 new()
 /// 3. 实例字段访问器方法
 use crate::entity::{EntityDef, RelationGraph};
-use crate::error::PksResult;
-use crate::protocol::{DsqpBatchTransaction, DsqpRequest, DsqpResponse};
+use crate::error::{PksError, PksResult};
+use crate::protocol::{DsqpBatchTransaction, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::ChangeBus;
 use crate::storage::alt_index::AltIndexManager;
 use crate::storage::approx_query_cache::ApproxQueryCache;
@@ -94,6 +94,9 @@ pub struct DsqpExecutor {
     pub(crate) metrics: crate::metrics::PksMetrics,
     /// B81: 实例级查询计划缓存（替代全局 PLAN_CACHE_VALUE）
     pub(crate) plan_cache: Arc<crate::cache::PlanCache<Value>>,
+    /// F6: 实例级结果缓存 + 过滤计划缓存（替代全局 QUERY_CACHE / FILTER_PLAN_CACHE）。
+    /// 由 PksDb 注入同一份 Arc，确保主执行器与衍生执行器（async/backup/restore）共享缓存。
+    pub(crate) cache_manager: Arc<crate::cache::CacheManager>,
     /// B81: 实例级全局二级索引（替代全局 GSI）
     pub(crate) gsi: parking_lot::Mutex<crate::storage::secondary_index::GlobalSecondaryIndex>,
     /// B126: 实例级观察者系统（替代全局 observer statics）
@@ -152,6 +155,8 @@ impl DsqpExecutor {
             learning_state: super::learning::TableLearningState::new(),
             metrics: crate::metrics::PksMetrics::new(),
             plan_cache: Arc::new(crate::cache::PlanCache::new(512)),
+            // F6: 默认创建独立 CacheManager；PksDb 会通过 with_cache_manager 注入共享实例。
+            cache_manager: Arc::new(crate::cache::CacheManager::with_defaults()),
             gsi: parking_lot::Mutex::new(
                 crate::storage::secondary_index::GlobalSecondaryIndex::new(),
             ),
@@ -183,6 +188,15 @@ impl DsqpExecutor {
     /// 注入共享关系图实例（构造器模式，Plan 4 P4.R1 实例隔离）
     pub fn with_relation_graph(mut self, relation_graph: Arc<RelationGraph>) -> Self {
         self.relation_graph = relation_graph;
+        self
+    }
+
+    /// 注入共享 CacheManager（构造器模式，F6 实例级缓存隔离）
+    ///
+    /// PksDb 持有唯一的 `CacheManager`，所有衍生执行器（backup/restore/async）
+    /// 必须调用此方法绑定同一份 Arc，否则结果缓存不共享、DDL 失效跨执行器漏失效。
+    pub fn with_cache_manager(mut self, cache_manager: Arc<crate::cache::CacheManager>) -> Self {
+        self.cache_manager = cache_manager;
         self
     }
 
@@ -232,20 +246,98 @@ impl DsqpExecutor {
             .collect()
     }
 
-    /// 批量事务执行（EXEC-004 注意：当前实现无回滚，非真正原子性）
+    /// 批量事务执行（F4：接入真实 KV 层原子性）
+    ///
+    /// 复用 storage 的 begin/commit/rollback + 事务快照机制：服务端生成 txn_id
+    /// （M7：防伪造），给每个 op 注入 `via["transaction_id"]`，executor 写路径会
+    /// 自动调 `_with_txn(..., Some(txn_id))`，快照归属该事务。任一失败 → rollback
+    /// 恢复 KV 数据；全部成功 → commit。
+    ///
+    /// **已知限制（预存，交互式事务 execute_rollback 同样存在）**：二级索引 / 向量 /
+    /// 文本 / dedup / graph 索引不在存储快照回滚范围内，仅 KV 行可保证原子。
+    /// 涉及这些索引的批量若中途失败，KV 行回滚但索引可能残留不一致。
     pub fn execute_batch_transaction(
         &self,
         batch: &DsqpBatchTransaction,
     ) -> PksResult<Vec<DsqpResponse>> {
-        let mut responses = Vec::new();
+        // F4: 服务端生成 txn_id，开事务并登记开始时间（与 execute_begin 对称）
+        let txn_id = {
+            let id = super::TXN_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
+            format!("txn_batch_{}", id)
+        };
+        self.storage.begin(&txn_id)?;
+        self.txn_start_times()
+            .write()
+            .map_err(|e| {
+                PksError::TransactionError(format!("获取事务时间表锁失败（batch begin）: {}", e))
+            })?
+            .insert(txn_id.clone(), std::time::Instant::now());
+
+        let mut responses = Vec::with_capacity(batch.operations.len());
         for op in &batch.operations {
-            let resp = self.execute(op)?;
+            // 拒绝事务管理类 op：注入外层 txn_id 会与隐式事务语义冲突
+            if matches!(
+                op.operation,
+                DsqpOperation::Begin | DsqpOperation::Commit | DsqpOperation::Rollback
+            ) {
+                let _ = self.storage.rollback(&txn_id);
+                self.remove_batch_txn_start(&txn_id);
+                return Err(PksError::InvalidOperation(format!(
+                    "批量事务不允许包含 Begin/Commit/Rollback 操作（事务由批量隐式管理），违规 op: {}",
+                    op.operation
+                )));
+            }
+            // 注入 txn_id，使该 op 的写操作归属到本批量事务（覆盖客户端可能伪造的 id）
+            let mut tagged = op.clone();
+            tagged.via.insert("transaction_id".into(), txn_id.clone());
+            // 同时处理两种失败：execute 返回 Err（如 TableNotFound/校验失败）或 Ok(resp.error)。
+            // 任一失败都必须回滚 + 清理，否则会泄漏事务快照与 txn_start_times 记录。
+            let resp = match self.execute(&tagged) {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!(txn_id = %txn_id, error = %e, "批量事务因执行错误而回滚");
+                    if let Err(re) = self.storage.rollback(&txn_id) {
+                        tracing::error!(
+                            txn_id = %txn_id, error = %re,
+                            "F4: 批量事务回滚失败，KV 数据可能不一致（索引回滚本就有限制）"
+                        );
+                    }
+                    self.remove_batch_txn_start(&txn_id);
+                    return Err(e);
+                }
+            };
             if resp.error.is_some() {
+                // 任一失败 → 回滚整个批量，恢复 KV 数据
+                tracing::warn!(txn_id = %txn_id, "批量事务因操作返回错误状态而回滚");
+                if let Err(re) = self.storage.rollback(&txn_id) {
+                    tracing::error!(
+                        txn_id = %txn_id, error = %re,
+                        "F4: 批量事务回滚失败，KV 数据可能不一致（索引回滚本就有限制）"
+                    );
+                }
+                self.remove_batch_txn_start(&txn_id);
                 return Ok(vec![resp]);
             }
             responses.push(resp);
         }
+
+        // 全部成功 → 提交
+        self.storage.commit(&txn_id)?;
+        self.remove_batch_txn_start(&txn_id);
         Ok(responses)
+    }
+
+    /// F4: 批量事务结束（提交/回滚/拒绝）后清理 txn_start_times 记录。
+    /// 锁失败只记日志不传播，避免掩盖原始业务错误。
+    fn remove_batch_txn_start(&self, txn_id: &str) {
+        match self.txn_start_times().write() {
+            Ok(mut times) => {
+                times.remove(txn_id);
+            }
+            Err(e) => {
+                tracing::error!(txn_id = %txn_id, error = %e, "F4: 清理批量事务开始时间失败");
+            }
+        }
     }
 
     /// 获取向量存储实例映射的引用

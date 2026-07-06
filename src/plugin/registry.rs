@@ -33,6 +33,13 @@ pub trait Plugin: Send + Sync {
     fn as_storage_engine(&self) -> Option<&dyn crate::plugin::StorageEnginePlugin> {
         None
     }
+
+    /// 如果此插件也是 Embedding 插件，返回 EmbeddingPlugin 引用。
+    /// 默认返回 None（非 Embedding 插件）。
+    /// 子 trait 实现者应重写此方法返回 Some(self)。
+    fn as_embedding_plugin(&self) -> Option<&dyn crate::plugin::EmbeddingPlugin> {
+        None
+    }
 }
 
 #[cfg(test)]

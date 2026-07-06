@@ -264,10 +264,8 @@ impl DsqpExecutor {
             Some(result) => {
                 let mut resp = build_view_query_response(result, &req.table);
                 // 附加 ZSetView 增量统计
-                if !resp.data.is_empty() {
-                    if let Some(map) = resp.data.get_mut(0) {
-                        map.insert("zset_cardinality".into(), json!(zset_cardinality));
-                    }
+                if let Some(map) = resp.data.get_mut(0) {
+                    map.insert("zset_cardinality".into(), json!(zset_cardinality));
                 }
                 Ok(resp)
             }

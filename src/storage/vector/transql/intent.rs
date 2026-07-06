@@ -179,6 +179,12 @@ impl IntentWeights {
             features.dot(&self.weights[2]),
         ];
 
+        // BUG-9 修复：极端特征值（Inf/NaN）导致 softmax 产生 NaN
+        // 当 scores 含 Inf 时 (Inf-Inf).exp() = NaN，返回均匀分布作为安全回退
+        if scores.iter().any(|&s| !s.is_finite()) {
+            return [1.0 / 3.0; 3];
+        }
+
         // softmax
         let max_score = scores.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         let exps: [f32; 3] = scores.map(|s| (s - max_score).exp());
@@ -190,6 +196,11 @@ impl IntentWeights {
     ///
     /// target: 0=Exact, 1=Exploratory, 2=Fuzzy
     pub fn update(&mut self, features: &FeatureVector, target: usize, lr: f32) {
+        // BUG-10 修复：极端特征值（Inf/NaN）导致梯度溢出，直接跳过更新
+        if features.0.iter().any(|&f| !f.is_finite()) {
+            return;
+        }
+
         let probs = self.predict(features);
 
         // softmax 梯度: ∂loss/∂w_i = (prob_i - target_i) * feature
@@ -197,7 +208,9 @@ impl IntentWeights {
             let target_val = if i == target { 1.0 } else { 0.0 };
             let gradient = prob - target_val;
             for (w, &feat) in weight_row.iter_mut().zip(features.0.iter()) {
-                *w -= lr * gradient * feat;
+                let new_w = *w - lr * gradient * feat;
+                // 防止数值溢出：更新后非有限则保持原值
+                *w = if new_w.is_finite() { new_w } else { *w };
             }
         }
     }

@@ -29,6 +29,7 @@ fn test_wal_basic_write() {
         0,
         0,
         0,
+        0, 0, 0,
         WalOpType::Insert,
         "test_table".to_string(),
         1,
@@ -61,6 +62,7 @@ fn test_wal_multiple_op_types() {
             0,
             0,
             0,
+            0, 0, 0,
             op_type,
             "test_table".to_string(),
             i as i64,
@@ -88,6 +90,12 @@ fn test_wal_lsn_increment() {
         1,
         b"data".to_vec(),
     );
+            0, 0, 0,
+            WalOpType::Insert,
+            "test".to_string(),
+            1,
+            b"data".to_vec(),
+        );
 
     let lsn1 = wal.write(entry.clone()).unwrap();
     let lsn2 = wal.write(entry).unwrap();
@@ -107,6 +115,13 @@ fn test_wal_empty_data() {
     let wal = GroupCommitWal::new(config).unwrap();
 
     let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "test".to_string(), 1, vec![]);
+    let entry = WalEntry::new(
+            0, 0, 0,
+            WalOpType::Insert,
+            "test".to_string(),
+            1,
+            vec![],
+        );
 
     let result = wal.write(entry);
     assert!(result.is_ok());
@@ -130,6 +145,12 @@ fn test_wal_large_data() {
         1,
         large_data,
     );
+            0, 0, 0,
+            WalOpType::Insert,
+            "test".to_string(),
+            1,
+            large_data,
+        );
 
     let result = wal.write(entry);
     assert!(result.is_ok());
@@ -153,6 +174,12 @@ fn test_wal_long_table_name() {
         1,
         b"data".to_vec(),
     );
+            0, 0, 0,
+            WalOpType::Insert,
+            long_table_name,
+            1,
+            b"data".to_vec(),
+        );
 
     let result = wal.write(entry);
     assert!(result.is_ok());
@@ -175,6 +202,12 @@ fn test_wal_negative_key() {
         -1,
         b"data".to_vec(),
     );
+            0, 0, 0,
+            WalOpType::Delete,
+            "test".to_string(),
+            -1,
+            b"data".to_vec(),
+        );
 
     let result = wal.write(entry);
     assert!(result.is_ok());
@@ -197,6 +230,12 @@ fn test_wal_zero_key() {
         0,
         b"data".to_vec(),
     );
+            0, 0, 0,
+            WalOpType::Insert,
+            "test".to_string(),
+            0,
+            b"data".to_vec(),
+        );
 
     let result = wal.write(entry);
     assert!(result.is_ok());
@@ -223,6 +262,12 @@ fn test_wal_write_async() {
         1,
         b"async_data".to_vec(),
     );
+            0, 0, 0,
+            WalOpType::Insert,
+            "test".to_string(),
+            1,
+            b"async_data".to_vec(),
+        );
 
     let result = wal.write_async(entry);
     assert!(result.is_ok());
@@ -241,6 +286,7 @@ fn test_wal_batch_write() {
             0,
             0,
             0,
+            0, 0, 0,
             WalOpType::Insert,
             format!("table_{}", i % 10),
             i,
@@ -296,6 +342,7 @@ fn test_wal_concurrent_write() {
                     0,
                     0,
                     0,
+                    0, 0, 0,
                     WalOpType::Insert,
                     format!("table_{}", i),
                     i * 100 + j,
@@ -334,6 +381,7 @@ fn test_wal_concurrent_async_write() {
                     0,
                     0,
                     0,
+                    0, 0, 0,
                     WalOpType::Insert,
                     "async_test".to_string(),
                     i * 100 + j,
@@ -376,6 +424,12 @@ fn test_wal_full_workflow() {
         tx_id,
         b"BEGIN".to_vec(),
     );
+            0, 0, 0,
+            WalOpType::Checkpoint,
+            "transaction".to_string(),
+            tx_id,
+            b"BEGIN".to_vec(),
+        );
     wal.write(begin_entry).unwrap();
 
     // INSERT
@@ -388,6 +442,12 @@ fn test_wal_full_workflow() {
         tx_id,
         b"user_data".to_vec(),
     );
+            0, 0, 0,
+            WalOpType::Insert,
+            "users".to_string(),
+            tx_id,
+            b"user_data".to_vec(),
+        );
     wal.write(insert_entry).unwrap();
 
     // UPDATE
@@ -400,6 +460,12 @@ fn test_wal_full_workflow() {
         tx_id,
         b"updated_data".to_vec(),
     );
+            0, 0, 0,
+            WalOpType::Update,
+            "users".to_string(),
+            tx_id,
+            b"updated_data".to_vec(),
+        );
     wal.write(update_entry).unwrap();
 
     // COMMIT
@@ -412,6 +478,12 @@ fn test_wal_full_workflow() {
         tx_id,
         b"COMMIT".to_vec(),
     );
+            0, 0, 0,
+            WalOpType::Commit,
+            "transaction".to_string(),
+            tx_id,
+            b"COMMIT".to_vec(),
+        );
     let result = wal.write(commit_entry);
     assert!(result.is_ok());
 }
@@ -432,6 +504,7 @@ fn test_wal_multi_table_operations() {
                 0,
                 0,
                 0,
+                0, 0, 0,
                 WalOpType::Insert,
                 table.to_string(),
                 i,
@@ -464,6 +537,18 @@ fn test_wal_continuous_write() {
             } else {
                 WalOpType::Insert
             },
+        let op = if i % 4 == 0 {
+            WalOpType::Update
+        } else if i % 4 == 1 {
+            WalOpType::Delete
+        } else if i % 4 == 2 {
+            WalOpType::Commit
+        } else {
+            WalOpType::Insert
+        };
+        let entry = WalEntry::new(
+            0, 0, 0,
+            op,
             "continuous_test".to_string(),
             i,
             format!("continuous_data_{}", i).into_bytes(),

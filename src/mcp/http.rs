@@ -206,6 +206,13 @@ async fn handle_request(
             }
             handle_mcp_delete(req, sessions).await
         }
+        // DSQP 规范：SSE 推送订阅端点 /dsqp/events/:subscription_id
+        (Method::GET, path) if path.starts_with("/dsqp/events/") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            handle_sse_events(req, server).await
+        }
         _ => Ok(not_found_response()),
     }
 }
@@ -403,4 +410,78 @@ fn extract_or_create_session(
         }
     }
     sessions.create()
+}
+
+/// GET /dsqp/events/:subscription_id — SSE 推送端点
+///
+/// DSQP 规范要求：watch 操作的 push 模式通过 SSE 推送事件。
+/// 客户端通过 GET /dsqp/events/{subscription_id} 建立 SSE 连接，
+/// 服务端持续推送该订阅的事件。
+async fn handle_sse_events(
+    req: Request<hyper::body::Incoming>,
+    server: &McpServer,
+) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    // 从路径中提取 subscription_id（/dsqp/events/42）
+    let path = req.uri().path();
+    let subscription_id = match path.strip_prefix("/dsqp/events/") {
+        Some(id_str) => match id_str.parse::<u64>() {
+            Ok(id) => id,
+            Err(_) => {
+                return Ok(json_response(
+                    StatusCode::BAD_REQUEST,
+                    &json!({
+                        "error": "Invalid subscription ID",
+                        "path": path
+                    }),
+                ));
+            }
+        },
+        None => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({"error": "Invalid events path"}),
+            ));
+        }
+    };
+
+    // 获取待推送的事件（通过 executor 的 observers）
+    let events = {
+        let db = server.db_ref();
+        let exec = db.executor();
+        exec.observers.drain_push_events(subscription_id)
+    };
+
+    // 构建事件数据
+    let event_data: Vec<String> = events
+        .iter()
+        .map(|e| {
+            let event_json = json!({
+                "event_type": match e.op {
+                    crate::storage::observe::ChangeOp::Insert => "insert",
+                    crate::storage::observe::ChangeOp::Update => "update",
+                    crate::storage::observe::ChangeOp::Delete => "delete",
+                },
+                "table": e.table,
+                "id": format!("{:?}", e.key), // 简化 key 显示
+                "lsn": e.lsn,
+            });
+            format_sse_event("message", &event_json.to_string())
+        })
+        .collect();
+
+    // 如果没有事件，返回空 SSE heartbeat
+    let body = if event_data.is_empty() {
+        format_sse_event("heartbeat", "{}")
+    } else {
+        event_data.join("\n")
+    };
+
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "text/event-stream")
+        .header("Cache-Control", "no-cache")
+        .header("Connection", "keep-alive")
+        .header("Access-Control-Allow-Origin", "*")
+        .body(Full::new(Bytes::from(body)))
+        .unwrap())
 }

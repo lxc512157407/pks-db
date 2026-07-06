@@ -190,45 +190,8 @@ impl VectorStore {
         ef_search: Option<usize>,
     ) {
         let result_count = results.len();
-        if result_count > 0 {
-            // M41 修复：使用实例字段替代全局 static
-            let dim = query.len();
-            // M42 修复：第一个特征使用 k（搜索的 top_k）而非硬编码 0.0，
-            // 使查询指纹能区分不同 k 值的查询
-            let features: Vec<f32> = vec![
-                k as f32,
-                dim as f32,
-                query.iter().sum::<f32>() / dim.max(1) as f32,
-                query.iter().map(|x| x * x).sum::<f32>().sqrt(),
-            ];
-            self.query_region_qf
-                .insert(&query_features_fingerprint(&features));
-        }
-        // A-50/A-53 修复：估算 recall 下界，替代原先硬编码的 1.0。
-        // 估算策略（双信号融合）：
-        // 1. result_count 信号：结果不足 k 个 → 召回不完整，recall < 1.0
-        // 2. ef_search 信号：ef_search 是 HNSW 搜索预算（探索的候选节点数上界），
-        //    k/ef_search 比例反映搜索预算充裕度——ef 远大于 k 时召回更可靠。
-        // 双信号融合公式：
-        //   recall ≈ completeness × confidence
-        //   completeness = min(result_count, k) / k   （结果完整性）
-        //   confidence = 1 - exp(-(ef/k - 1))          （预算充裕度，ef=k 时 confidence≈0）
-        //   最终 recall = completeness × (0.5 + 0.5 × confidence)
-        //                ↑ 保底 50% 置信（避免 ef=k 时 recall 归零）
-        // 当 ef_search 不可用（None）时回退到纯 completeness 估算。
-        let completeness = if k > 0 {
-            (result_count.min(k) as f32) / (k as f32)
-        } else {
-            1.0
-        };
-        let confidence = match ef_search {
-            Some(ef) if ef > 0 && k > 0 => {
-                let ratio = ef as f32 / k as f32;
-                1.0 - (-((ratio - 1.0).max(0.0))).exp()
-            }
-            _ => 1.0, // 无 ef 信号时 confidence 默认 1.0（回退到原行为）
-        };
-        let estimated_recall = completeness * (0.5 + 0.5 * confidence);
+        self.update_query_region_qf(query, k, result_count);
+        let estimated_recall = self.estimate_recall(result_count, k, ef_search);
         let actual_strategy = match self.engine_type() {
             crate::storage::vector::engine_router::EngineType::Hnsw => "hnsw",
             crate::storage::vector::engine_router::EngineType::IvfPq => "ivf_pq_search",
@@ -246,11 +209,63 @@ impl VectorStore {
                 total_vectors: self.len(),
             });
         self.record_search(false);
+        self.check_adwin_drift();
+        self.update_recent_query_features(query, k, latency_us, result_count, estimated_recall);
+        self.log_self_learning_diagnosis();
+    }
+
+    fn update_query_region_qf(&mut self, query: &[f32], k: usize, result_count: usize) {
+        if result_count > 0 {
+            let dim = query.len();
+            let features: Vec<f32> = vec![
+                k as f32,
+                dim as f32,
+                query.iter().sum::<f32>() / dim.max(1) as f32,
+                query.iter().map(|x| x * x).sum::<f32>().sqrt(),
+            ];
+            self.query_region_qf
+                .insert(&query_features_fingerprint(&features));
+        }
+    }
+
+    fn estimate_recall(&self, result_count: usize, k: usize, ef_search: Option<usize>) -> f32 {
+        let completeness = if k > 0 {
+            (result_count.min(k) as f32) / (k as f32)
+        } else {
+            1.0
+        };
+        let confidence = match ef_search {
+            Some(ef) if ef > 0 && k > 0 => {
+                let ratio = ef as f32 / k as f32;
+                1.0 - (-((ratio - 1.0).max(0.0))).exp()
+            }
+            _ => 1.0,
+        };
+        completeness * (0.5 + 0.5 * confidence)
+    }
+
+    fn check_adwin_drift(&self) {
+        if self.self_learning.adwin_drift_stats().0 > 0 {
+            let (drift_count, window_mean) = self.adwin_drift_stats();
+            if drift_count > 0 {
+                tracing::warn!(
+                    drift_count,
+                    window_mean,
+                    "W10: ADWIN drift detected in query feedback"
+                );
+            }
+        }
+    }
+
+    fn update_recent_query_features(
+        &mut self,
+        query: &[f32],
+        k: usize,
+        latency_us: u64,
+        result_count: usize,
+        estimated_recall: f32,
+    ) {
         let dim = query.len();
-        // M42 修复（2026-06-18）：第二处特征向量 qf_feat 也使用 k（top_k）作为
-        // 第一个元素，与 QUERY_REGION_QF 的 features 保持一致。
-        // 否则进入 recent_query_features 的样本永远携带 0.0，
-        // 训练 bloom_oracles 时无法区分不同 k 值的查询。
         let qf_feat: Vec<f32> = vec![
             k as f32,
             dim as f32,
@@ -268,6 +283,13 @@ impl VectorStore {
                 recall: estimated_recall,
                 query_count: result_count,
             });
+        }
+    }
+
+    fn log_self_learning_diagnosis(&mut self) {
+        if self.total_search_count.is_multiple_of(100) && self.total_search_count > 0 {
+            let diagnosis = self.diagnose_self_learning();
+            tracing::debug!(diagnosis = %diagnosis, "W10: 自学习引擎诊断");
         }
     }
 

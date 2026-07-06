@@ -16,7 +16,7 @@ Based on ~120 academic papers across database systems, information retrieval, ve
 
 ### Architecture Layers
 
-- Protocol Layer: DSQP (Declarative Structured Query Protocol) — JSON-based, 63 low-level operations mapped to 23 high-level actions
+- Protocol Layer: DSQP (Declarative Structured Query Protocol) — JSON-based, 9 MCP-exposed operations intelligently routed to 65+ internal implementations
 - Execution Layer: DsqpExecutor with 10+ operation modules (CRUD, vector, text, hybrid, graph, memory, backup, columnar, dedup, GraphRAG, auto-embed, ALT-Index, CAMAL)
 - Storage Layer: Bitcask (OLTP), Columnar/PAX (OLAP), Materialized Views
 - Search Layer: HNSW, DiskANN, IVF-PQ, BM25, Hybrid (RRF), Adaptive Chinese tokenizer

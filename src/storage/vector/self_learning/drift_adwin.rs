@@ -36,7 +36,7 @@ impl Default for AdwinDetector {
         Self {
             window: Vec::with_capacity(256),
             max_window: 512,
-            delta: 0.002,
+            delta: 0.01, // 调整为更灵敏的值（原 0.002 太保守）
             drift_count: 0,
         }
     }
@@ -82,7 +82,8 @@ impl AdwinDetector {
             let m = Self::harmonic_mean(w0.len(), w1.len()) as f64;
             let epsilon_cut = ((1.0 / (2.0 * m)) * (4.0 / self.delta).ln()).sqrt();
 
-            if diff > epsilon_cut && best_split.map_or(true, |(_, d)| diff > d) {
+            // 修复：当 best_split 为 None 或 diff 更大时更新
+            if diff > epsilon_cut && (best_split.is_none() || diff > best_split.unwrap().1) {
                 best_split = Some((split, diff));
             }
         }
@@ -170,6 +171,13 @@ pub enum DdmLevel {
 impl DdmDetector {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 添加一个准确率观测值（0.0-1.0），内部转换为错误率
+    pub fn add_accuracy(&mut self, accuracy: f64) -> DdmLevel {
+        // 准确率转换为错误率：error_rate = 1.0 - accuracy
+        let error_rate = 1.0 - accuracy.clamp(0.0, 1.0);
+        self.add(error_rate > 0.5) // 错误率 > 50% 视为出错
     }
 
     /// 添加一个观测值（is_error: true=分类错误，false=正确）

@@ -37,11 +37,15 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
         )));
     }
 
-    // 1. scheme 校验（仅支持小写 http:// 和 https://）
-    let rest = if let Some(r) = url.strip_prefix("https://") {
-        r
-    } else if let Some(r) = url.strip_prefix("http://") {
-        r
+    // 1. scheme 校验（大小写不敏感：RFC 规定 scheme 大小写等价，
+    //    reqwest/getaddrinfo 按不敏感解析；原实现只认 4 种精确串，会误拒
+    //    `HttP://api.openai.com` 等合法安全 URL）
+    let lower = url.to_ascii_lowercase();
+    let rest = if lower.strip_prefix("https://").is_some() {
+        // "https://" 为 8 个 ASCII 字节，lower 匹配则 url 前 8 字节即其大小写变体
+        &url[8..]
+    } else if lower.strip_prefix("http://").is_some() {
+        &url[7..]
     } else {
         return Err(PksError::ValidationError(format!(
             "URL 必须以 http:// 或 https:// 开头（仅小写）: {}",
@@ -56,7 +60,7 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
     }
 
     // 3. 检查并拒绝 IPv4 十进制/十六进制/八进制表示法
-    if is_numeric_ip_representation(&host) {
+    if is_numeric_ip_representation(host) {
         return Err(PksError::ValidationError(format!(
             "URL 使用数值 IP 表示法（绕过防护）: {}",
             url
@@ -65,6 +69,13 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
 
     // 4. 去掉 IPv6 方括号
     let host = host.trim_start_matches('[').trim_end_matches(']');
+
+    // 4.0.5 ROUND-25 修复：规范化点尾（FQDN 根标记 "."）。
+    // 多数解析器（getaddrinfo / reqwest / hyper）视 "127.0.0.1." 等价 "127.0.0.1"，
+    // 不剥离会让点尾 IPv4 拆出 5 段（末段为空）绕过 check_ipv4 的恰好 4 段校验，
+    // 也绕过 is_numeric_ip_representation —— 即 SSRF 绕过（如 "169.254.169.254." 达云元数据）。
+    // 剥离点尾让过滤器看到与解析器一致的归一化主机名。
+    let host = host.trim_end_matches('.');
 
     // 4.1. 检查 IPv6 zone ID（%符号）
     if host.contains('%') {
@@ -75,7 +86,7 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
     }
 
     // 4.5. 检查 IPv4 映射的 IPv6 地址（如 ::127.0.0.1, ::192.168.1.1）
-    if is_ipv4_mapped_unsafe(&host) {
+    if is_ipv4_mapped_unsafe(host) {
         return Err(PksError::ValidationError(format!(
             "URL 指向受限内网/回环地址（IPv4 映射 IPv6）: {}",
             url
@@ -83,7 +94,19 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
     }
 
     // 5. 规范化 IPv6 地址（压缩形式可能隐藏 localhost）
-    let normalized_host = normalize_ipv6(&host);
+    let normalized_host = normalize_ipv6(host);
+
+    // 5.1 IPv4-mapped / IPv4-compatible IPv6 的「十六进制冒号」形式
+    //     （如 [::ffff:7f00:1] = localhost, [::ffff:a9fe:a9fe] = 云元数据 169.254.169.254）
+    //     仅查点分后缀的 is_ipv4_mapped_unsafe 漏检；此处规范化后提取内嵌 IPv4 复用 check_ipv4。
+    if let Some(embedded) = ipv6_embedded_ipv4(&normalized_host)
+        && check_ipv4(&embedded) == Some(true)
+    {
+        return Err(PksError::ValidationError(format!(
+            "URL 指向受限内网/回环地址（IPv6 内嵌 IPv4）: {}",
+            url
+        )));
+    }
 
     if is_unsafe_host(&normalized_host) {
         return Err(PksError::ValidationError(format!(
@@ -146,9 +169,6 @@ fn normalize_ipv6(host: &str) -> String {
         return host.to_string();
     }
 
-    // 计算冒号数量
-    let _colon_count = host.matches(':').count();
-
     // 如果没有 :: 压缩，直接返回
     if !host.contains("::") {
         return host.to_string();
@@ -188,11 +208,11 @@ fn normalize_ipv6(host: &str) -> String {
         if !result.is_empty() || i > 0 {
             result.push(':');
         }
-        result.push_str("0");
+        result.push('0');
     }
 
     // 添加右边部分
-    for (_i, part) in right_parts.iter().enumerate() {
+    for part in right_parts.iter() {
         result.push(':');
         result.push_str(part);
     }
@@ -203,6 +223,51 @@ fn normalize_ipv6(host: &str) -> String {
     } else {
         result
     }
+}
+
+/// 从规范化后的 IPv6（8 段冒号分隔十六进制）提取内嵌的 IPv4。
+///
+/// 覆盖三类「十六进制冒号」形式 —— 这三类都不会被 `is_ipv4_mapped_unsafe`
+/// （仅检测点分十进制后缀）捕获，是 SSRF 绕过的真实向量：
+/// - IPv4-mapped `::ffff:xxxx:yyyy` → `[0,0,0,0,0,ffff,xxxx,yyyy]`
+/// - IPv4-compatible（废弃但部分协议栈仍解析）`::xxxx:yyyy` → `[0,0,0,0,0,0,xxxx,yyyy]`
+/// - 6to4 `2002:xxxy:zzww::` → IPv4 编进 groups[1]:groups[2]，内嵌私有/回环即绕过
+///
+/// 返回点分十进制 IPv4 字符串，交由 `check_ipv4` 判定是否受限。
+/// 非 8 段、或含非十六进制段（如点分后缀 `127.0.0.1`）返回 `None`，
+/// 后者由 `is_ipv4_mapped_unsafe` 单独覆盖。
+fn ipv6_embedded_ipv4(normalized: &str) -> Option<String> {
+    let groups: Vec<&str> = normalized.split(':').collect();
+    if groups.len() != 8 {
+        return None;
+    }
+    // 任一段非合法十六进制 → 整体放弃（保守返回 None，交回主流程）
+    let nums: Vec<u16> = groups
+        .iter()
+        .map(|g| u16::from_str_radix(g, 16).ok())
+        .collect::<Option<_>>()?;
+    // 提取内嵌 IPv4 的两个 16 位段
+    let (hi, lo) = if nums[0..5].iter().all(|&v| v == 0) && nums[5] == 0xffff {
+        // IPv4-mapped ::ffff:xxxx:yyyy
+        (nums[6], nums[7])
+    } else if nums[0..6].iter().all(|&v| v == 0) && (nums[6] != 0 || nums[7] != 0) {
+        // IPv4-compatible ::xxxx:yyyy（已排除 ::ffff:mapped 与全零 ::）
+        (nums[6], nums[7])
+    } else if nums[0] == 0x2002 {
+        // 6to4 2002:xxxy:zzww::  —— 把 IPv4 X.Y.Z.W 编进 groups[1]:groups[2]，
+        // 路由时封装回该 IPv4；内嵌私有/回环/链路本地即 SSRF 绕过（与 mapped/compatible 同类）。
+        // 公网 IPv4 的 6to4 由调用方 check_ipv4 判定为 Some(false) 而放行，不误伤。
+        (nums[1], nums[2])
+    } else {
+        return None;
+    };
+    Some(format!(
+        "{}.{}.{}.{}",
+        (hi >> 8) & 0xff,
+        hi & 0xff,
+        (lo >> 8) & 0xff,
+        lo & 0xff
+    ))
 }
 
 /// 从 scheme 之后的字符串提取 host。
@@ -238,6 +303,12 @@ fn is_unsafe_host(host: &str) -> bool {
 
     // 回环 / 未指定（增强 IPv6 检查）
     if is_localhost_ipv6(&h) || matches!(h.as_str(), "localhost" | "127.0.0.1" | "0.0.0.0") {
+        return true;
+    }
+
+    // IPv6 受限段：:: 未指定 / fe80::/10 链路本地 / fc00::/7 唯一本地
+    // （IPv4 的 0.0.0.0、169.254/16、RFC1918 已拦，此为它们的 IPv6 对应段，须同等拦截）
+    if is_unsafe_ipv6(&h) {
         return true;
     }
 
@@ -373,12 +444,10 @@ fn is_ipv4_shorthand_localhost(host: &str) -> bool {
     let parts: Vec<&str> = host.split('.').collect();
 
     // 检查是否是 127.x 的缩写形式（少于4段）
-    if parts.len() < 4 && parts.len() > 0 {
+    if parts.len() < 4 && !parts.is_empty() {
         // 检查第一段是否是 127
-        if let Some(first) = parts.first() {
-            if first.parse::<u8>().ok() == Some(127) {
-                return true;
-            }
+        if parts.first().and_then(|s| s.parse::<u8>().ok()) == Some(127) {
+            return true;
         }
     }
 
@@ -411,6 +480,40 @@ fn check_ipv4(host: &str) -> Option<bool> {
         192 if b == 168 => true,
         _ => false,
     })
+}
+
+/// 判定规范化后的 IPv6（8 段冒号分隔十六进制，由 `normalize_ipv6` 展开 `::` 后输出）
+/// 是否落在受限段——这些是 IPv4 已拦截段的 IPv6 对应，原实现漏检导致 SSRF 绕过：
+///
+/// - 全零 `::`（未指定，= IPv4 `0.0.0.0`，后者已在 `is_unsafe_host` 拦截）
+/// - `fe80::/10`（链路本地，= IPv4 `169.254.0.0/16`，含云元数据风险）
+/// - `fc00::/7`（唯一本地 ULA，= IPv4 RFC1918 私有段 `10/172.16-31/192.168`）
+///
+/// 回环 `::1` 与 IPv4-mapped/compatible 由 `is_localhost_ipv6` / `ipv6_embedded_ipv4` 覆盖。
+/// 非 8 段（非 IPv6 或含点分内嵌后缀）返回 `false`，交回主流程分别处理。
+fn is_unsafe_ipv6(normalized: &str) -> bool {
+    let groups: Vec<u16> = normalized
+        .split(':')
+        .map(|g| u16::from_str_radix(g, 16).ok())
+        .collect::<Option<_>>()
+        .unwrap_or_default();
+    if groups.len() != 8 {
+        return false;
+    }
+    // :: 未指定（全零）
+    if groups.iter().all(|&v| v == 0) {
+        return true;
+    }
+    let g0 = groups[0];
+    // fe80::/10：前 10 位 = 1111111010（覆盖 0xfe80..=0xfebf）
+    if g0 >> 6 == 0x3fa {
+        return true;
+    }
+    // fc00::/7：前 7 位 = 1111110（覆盖 0xfc00..=0xfdff，含 fd00:: 常见 ULA 分配）
+    if g0 >> 9 == 0x7e {
+        return true;
+    }
+    false
 }
 
 #[cfg(test)]

@@ -21,7 +21,11 @@ pub fn is_cjk(c: char) -> bool {
 /// 判断是否为分隔符（标点等）
 #[inline]
 pub fn is_separator(c: char) -> bool {
-    matches!(
+    // BUG-27-009 FIX: 添加 ASCII 控制字符作为分隔符
+    // 控制字符 (0x00-0x1F) 和 DEL (0x7F) 应该作为单词分隔符
+    let is_control = (c as u32) <= 0x1F || (c as u32) == 0x7F;
+
+    is_control || matches!(
         c,
         ',' | '.'
             | '!'

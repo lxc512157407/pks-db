@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/protocol-DSQP%20v1-green" alt="DSQP">
   <img src="https://img.shields.io/badge/storage-Bitcask%20(自研)-purple" alt="Bitcask">
   <img src="https://img.shields.io/badge/cache-moka%20TinyLFU-yellow" alt="moka">
-  <img src="https://img.shields.io/badge/version-v0.8.2-blueviolet" alt="Version">
+  <img src="https://img.shields.io/badge/version-v0.8.3-blueviolet" alt="Version">
 </p>
 
 ---
@@ -33,7 +33,16 @@
 
 ## 什么是 PKS-DB？
 
-PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它直接执行 **DSQP (Dynamic-Static Query Protocol)** 声明式 JSON 指令，**不经过 SQL 解析层**，零 SQL 开销。
+PKS-DB 是一款专为 AI Agent 设计的**主存储数据库**。它直接执行 **DSQP (Dynamic-Static Query Protocol)** 声明式 JSON 指令，**不经过 SQL 解析层**，零 SQL 开销。
+
+### 核心定位
+
+**PKS-DB 是主存储，不是缓存。**
+
+| 组件 | 角色 | 说明 |
+|------|------|------|
+| **PKS-DB** | 主存储 | 完整数据、向量索引、文本索引、事务日志 |
+| **传统数据库** | 备份 | 数据备份、未命中查询回退、数据恢复 |
 
 ### 和传统数据库的区别
 
@@ -41,6 +50,16 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它直接执
 传统路径:  DSQP JSON → 生成SQL → SQL解析 → 查询规划 → 执行 → 返回
 PKS-DB:    DSQP JSON → 校验 → Bitcask直操作 → 返回
 ```
+
+### 和 Redis 的区别
+
+| 维度 | Redis | PKS-DB |
+|------|-------|--------|
+| **定位** | 缓存层 | 主存储层 |
+| **持久化** | 可选 | 必须 |
+| **数据完整性** | 不保证 | 保证 |
+| **索引能力** | 无 | 向量 + 文本 |
+| **查询能力** | KV | DSQP 全功能 |
 
 ---
 

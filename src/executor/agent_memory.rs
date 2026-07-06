@@ -42,6 +42,9 @@ impl DsqpExecutor {
             "transport".into(),
             json!("stdio=MCP notification, http=SSE"),
         );
+        // DSQP 规范要求：SSE 推送模式返回 push_url
+        data.insert("push_url".into(), json!(format!("/dsqp/events/{}", sub_id)));
+        data.insert("status".into(), json!("active"));
         Ok(DsqpResponse {
             status: "success".into(),
             data: vec![data],

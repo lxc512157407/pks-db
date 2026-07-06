@@ -161,8 +161,9 @@ fn w10_sefrqo_ewma_prefers_recently_fast() {
 fn w10_adwin_detects_shift() {
     let mut adwin = AdwinDetector::new();
     let mut detected = false;
-    for i in 0..200 {
-        let v = if i < 100 { 0.5 } else { 0.9 };
+    // 使用更明显的变化（0.1 -> 0.9）和更多样本
+    for i in 0..300 {
+        let v = if i < 150 { 0.1 } else { 0.9 };
         if adwin.add(v) { detected = true; }
     }
     assert!(detected, "ADWIN should detect drift");

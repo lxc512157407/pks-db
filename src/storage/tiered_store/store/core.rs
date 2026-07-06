@@ -47,10 +47,8 @@ impl IndexLru {
             next: None,
         };
         self.nodes.insert(block_idx, node);
-        if let Some(tail) = self.tail {
-            if let Some(tail_node) = self.nodes.get_mut(&tail) {
-                tail_node.next = Some(block_idx);
-            }
+        if let Some(tail_node) = self.tail.and_then(|tail| self.nodes.get_mut(&tail)) {
+            tail_node.next = Some(block_idx);
         }
         self.tail = Some(block_idx);
         if self.head.is_none() {

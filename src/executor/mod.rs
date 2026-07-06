@@ -41,6 +41,8 @@ mod join;
 pub use join::JoinSpec;
 mod kg_ops;
 mod kg_reasoning;
+/// 统一学习器接口 — BugHunt-19 深度边界测试需要访问
+pub mod learner;
 /// 表级学习状态管理 — 集成测试通过 pks_db::executor::learning 访问
 pub mod learning;
 mod paper_ops;
@@ -79,6 +81,42 @@ static AUTO_ID: AtomicU64 = AtomicU64::new(1);
 /// 传 0 或小于当前值的值无效果（fetch_max 只增不减）。
 pub fn recover_auto_id(max_existing: u64) {
     AUTO_ID.fetch_max(max_existing.saturating_add(1), Ordering::SeqCst);
+}
+
+/// 获取当前 AUTO_ID 值（用于持久化）
+pub fn current_auto_id() -> u64 {
+    AUTO_ID.load(Ordering::SeqCst)
+}
+
+/// 从持久化文件恢复 AUTO_ID，避免启动时全表扫描
+///
+/// 如果文件存在且值有效，直接恢复；否则返回 None，调用方需走全表扫描逻辑。
+pub fn load_auto_id_from_file(persist_dir: &std::path::Path) -> Option<u64> {
+    let path = persist_dir.join("auto_id.dat");
+    if !path.exists() {
+        return None;
+    }
+    match std::fs::read_to_string(&path) {
+        Ok(content) => {
+            let val = content.trim().parse::<u64>().ok()?;
+            if val > 0 {
+                recover_auto_id(val);
+                Some(val)
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+/// 将当前 AUTO_ID 值持久化到文件
+///
+/// 在 create_table / drop_table / insert 等变更操作后调用，确保重启后不丢失。
+pub fn save_auto_id_to_file(persist_dir: &std::path::Path) -> std::io::Result<()> {
+    let path = persist_dir.join("auto_id.dat");
+    let current = current_auto_id();
+    std::fs::write(&path, current.to_string())
 }
 // STATIC_OK: 原子事务ID计数器，线程安全递增
 static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);

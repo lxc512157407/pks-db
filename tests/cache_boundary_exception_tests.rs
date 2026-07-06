@@ -9,24 +9,21 @@
 //! - src/cache/ttl_bridge.rs
 //!
 //! 本文件聚焦边界值与异常值（0/MAX/空/特殊字符/溢出），避免与已有覆盖率/
-//! 不变量测试重复 happy-path。全局状态经 Mutex 串行化（铁律 17 测试独立性）。
+//! 不变量测试重复 happy-path。
+//!
+//! S-3 迁移：全局 static 缓存已改为实例级 CacheManager，每个用例使用独立 cm 实例，
+//! 无需 GLOBAL_GUARD 串行化锁。
 
 use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
-use pks_db::cache::filter_plan::{FilterOp, FilterPlan, get_filter_plan, prepare_filter};
+use pks_db::cache::filter_plan::{FilterOp, FilterPlan};
 use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
-use pks_db::cache::result_cache;
 use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
+use pks_db::cache::CacheManager;
 use pks_db::protocol::DsqpResponse;
 use rstest::rstest;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-// ============================================================================
-// 串行化锁：全局静态缓存（QUERY_CACHE / ROW_CACHE / EXPIRY_MAP 等）无法重置，
-// 故所有触及全局状态的用例经此锁串行化，避免并行污染。
-// ============================================================================
-static GLOBAL_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 /// 全局递增计数器，为每个用例生成唯一标识，隔离全局缓存累积状态。
 static UNIQ: AtomicU64 = AtomicU64::new(0);
@@ -45,17 +42,19 @@ fn unique(prefix: &str) -> String {
 /// 这覆盖 compute_filter_fingerprint 中 format! 对含 NUL 字符串的 Display 序列化。
 #[test]
 fn prepare_filter_handles_nul_char_in_keys() {
+    let cm = CacheManager::with_defaults();
+
     // Arrange — 键含 NUL 字节
     let mut filters = HashMap::new();
     filters.insert("key\x00with\x00null".into(), json!("val\x00"));
 
     // Act
-    let id1 = prepare_filter(&filters);
-    let id2 = prepare_filter(&filters);
+    let id1 = cm.prepare_filter(&filters);
+    let id2 = cm.prepare_filter(&filters);
 
     // Assert — 不 panic，确定性保持
     assert_eq!(id1, id2, "含 NUL 的键指纹应保持确定性");
-    assert!(get_filter_plan(&id1).is_some(), "plan 应可命中");
+    assert!(cm.get_filter_plan(&id1).is_some(), "plan 应可命中");
 
     // Assert — 含 NUL 的内容应出现在指纹中
     assert!(
@@ -67,13 +66,15 @@ fn prepare_filter_handles_nul_char_in_keys() {
 /// 键值含换行符与制表符时 prepare_filter 不 panic 且确定性保持。
 #[test]
 fn prepare_filter_handles_newline_and_tab_in_values() {
+    let cm = CacheManager::with_defaults();
+
     // Arrange
     let mut filters = HashMap::new();
     filters.insert("multiline".into(), json!("line1\nline2\ttab"));
 
     // Act
-    let id = prepare_filter(&filters);
-    let plan = get_filter_plan(&id).expect("plan 应命中");
+    let id = cm.prepare_filter(&filters);
+    let plan = cm.get_filter_plan(&id).expect("plan 应命中");
 
     // Assert — 编译为 Eq，值保留换行符
     assert_eq!(
@@ -332,106 +333,95 @@ fn plan_cache_duplicate_put_overwrites_value() {
 }
 
 // ============================================================================
-// result_cache.rs 边界
+// result_cache.rs 边界（实例级 CacheManager）
 // ============================================================================
 
 /// 空字符串作为指纹 key 时 put/get 正常工作。
 #[test]
 fn result_cache_empty_string_key_roundtrip() {
-    let _g = GLOBAL_GUARD.lock();
+    let cm = CacheManager::with_defaults();
 
     // Arrange — 唯一表名，避免全局污染
     let table = unique("empty_key");
-    result_cache::clear();
 
     // Act — 空 key put
     let response = DsqpResponse::ok("select", &table, vec![], None);
-    let arc = result_cache::put(String::new(), response, None, &table);
+    let arc = cm.put_result(String::new(), response, &table);
 
     // Assert — 空 key 可 get
     assert_eq!(arc.table, table);
     assert!(
-        result_cache::get("").is_some(),
+        cm.get_result("").is_some(),
         "空字符串 key 应可命中"
     );
-
-    result_cache::clear();
 }
 
 /// 超大 key（64KB 字符串）时 put/get 正常工作，不 panic。
 #[test]
 fn result_cache_huge_key_roundtrip() {
-    let _g = GLOBAL_GUARD.lock();
+    let cm = CacheManager::with_defaults();
 
     // Arrange — 64KB key
     let table = unique("huge_key");
     let huge_key = "x".repeat(64 * 1024);
-    result_cache::clear();
 
     // Act
     let response = DsqpResponse::ok("select", &table, vec![], None);
-    result_cache::put(huge_key.clone(), response, None, &table);
+    cm.put_result(huge_key.clone(), response, &table);
 
     // Assert
     assert!(
-        result_cache::get(&huge_key).is_some(),
+        cm.get_result(&huge_key).is_some(),
         "64KB key 应可命中"
     );
-
-    result_cache::clear();
 }
 
 /// invalidate_table 对不存在的表是 no-op，不 panic 且不影响其他表。
 #[test]
 fn result_cache_invalidate_nonexistent_table_is_noop() {
-    let _g = GLOBAL_GUARD.lock();
+    let cm = CacheManager::with_defaults();
 
     // Arrange — 插入表 A 的数据
     let table_a = unique("inv_exist");
     let table_ghost = unique("inv_ghost");
     let fp_a = fingerprint("select", &table_a, &HashMap::new(), &HashMap::new());
-    result_cache::clear();
-    result_cache::put(
+    cm.put_result(
         fp_a.clone(),
         DsqpResponse::ok("select", &table_a, vec![], None),
-        None,
         &table_a,
     );
 
     // Act — 失效不存在的表
-    result_cache::invalidate_table(&table_ghost);
+    cm.invalidate_table(&table_ghost);
 
     // Assert — 表 A 数据不受影响
     assert!(
-        result_cache::get(&fp_a).is_some(),
+        cm.get_result(&fp_a).is_some(),
         "失效不存在的表不应影响已存在的表 A"
     );
-
-    result_cache::clear();
 }
 
 /// clear 后所有 key 返回 None。
 #[test]
 fn result_cache_clear_evicts_all_entries() {
-    let _g = GLOBAL_GUARD.lock();
+    let cm = CacheManager::with_defaults();
 
     // Arrange
     let table = unique("clr");
     let fp = fingerprint("select", &table, &HashMap::new(), &HashMap::new());
-    result_cache::put(
+    cm.put_result(
         fp.clone(),
         DsqpResponse::ok("select", &table, vec![], None),
-        None,
         &table,
     );
-    assert!(result_cache::get(&fp).is_some(), "前置：应命中");
+    assert!(cm.get_result(&fp).is_some(), "前置：应命中");
 
     // Act
-    result_cache::clear();
+    cm.clear_results();
 
     // Assert
     assert!(
-        result_cache::get(&fp).is_none(),
+        cm.get_result(&fp).is_none(),
         "clear 后应返回 None"
     );
 }

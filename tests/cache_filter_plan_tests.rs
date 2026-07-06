@@ -7,12 +7,25 @@
 /// - get_filter_plan 命中/未命中
 /// - clear_filter_plan_cache 清空后 get 返回 None
 /// - compute_filter_fingerprint 排序 + 前缀 + 多键拼接
-use pks_db::cache::{
-    FilterOp, FilterPlan, clear_filter_plan_cache, get_filter_plan, prepare_filter,
-};
-use serde_json::json;
+use pks_db::cache::{CacheManager, FilterOp, FilterPlan};
+use serde_json::{Value, json};
 use serial_test::serial;
 use std::collections::HashMap;
+
+// F6: filter_plan 全局 free fn（prepare_filter/get_filter_plan/clear_filter_plan_cache）已移除，
+// 生产迁移到实例级 CacheManager。本文件原测全局缓存语义，故用测试专用共享 CacheManager +
+// 本地同名包装函数保持原语义（#[serial] 串行化排除跨测试并发）。
+static FILTER_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn prepare_filter(filters: &HashMap<String, Value>) -> String {
+    FILTER_CM.prepare_filter(filters)
+}
+fn get_filter_plan(filter_id: &str) -> Option<FilterPlan> {
+    FILTER_CM.get_filter_plan(filter_id)
+}
+fn clear_filter_plan_cache() {
+    FILTER_CM.clear_filter_plans();
+}
 
 // =========================================================================
 // 辅助

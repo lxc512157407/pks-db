@@ -5,9 +5,22 @@
 use dashmap::DashMap;
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
-use pks_db::cache::filter_plan::{get_filter_plan, prepare_filter};
+use pks_db::cache::filter_plan::FilterPlan;
 use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
 use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
+use pks_db::cache::CacheManager;
+// F6: filter_plan 全局 free fn 已移除（实例化到 CacheManager）。用测试专用共享 CM + 本地包装。
+static MISC_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn prepare_filter(filters: &std::collections::HashMap<String, serde_json::Value>) -> String {
+    MISC_CM.prepare_filter(filters)
+}
+fn get_filter_plan(filter_id: &str) -> Option<FilterPlan> {
+    MISC_CM.get_filter_plan(filter_id)
+}
+fn clear_filter_plan_cache() {
+    MISC_CM.clear_filter_plans();
+}
 use pks_db::entity::{
     AccessLevel, EntityDef, FieldDef, FieldType, NamespaceMode, RelationDef, RelationGraph,
     deserialize_entity, find_join_path, get_entity, register_entity, remove_entity, serialize_entity,
@@ -173,8 +186,8 @@ fn filter_plan_empty_filters_cache_and_clear_are_idempotent() {
     // Act
     let filter_id = prepare_filter(&filters);
     let plan = get_filter_plan(&filter_id).expect("空过滤条件也应产生可缓存计划");
-    pks_db::cache::clear_filter_plan_cache();
-    pks_db::cache::clear_filter_plan_cache();
+    clear_filter_plan_cache();
+    clear_filter_plan_cache();
 
     // Assert
     assert_eq!(filter_id, "filter:", "空过滤条件指纹应为稳定边界值");

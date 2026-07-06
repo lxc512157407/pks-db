@@ -10,7 +10,7 @@ use super::DsqpExecutor;
 /// - 职责链模式：按顺序执行多个处理步骤
 /// - 短路优化：遇到主键点查直接返回
 use super::field_security::FieldSecurity;
-use crate::cache::{get_filter_plan, prepare_filter};
+// F6: get_filter_plan / prepare_filter 迁移到实例级 self.cache_manager（见 resolve_filters）
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
@@ -78,14 +78,14 @@ impl DsqpExecutor {
     /// OPT-7: 优先从预编译缓存获取过滤条件，命中则跳过解析；否则解析并编译缓存。
     fn resolve_filters(&self, req: &DsqpRequest) -> HashMap<String, Value> {
         if let Some(ref fid) = req.filter_id {
-            if let Some(fp) = get_filter_plan(fid) {
+            if let Some(fp) = self.cache_manager.get_filter_plan(fid) {
                 tracing::debug!(filter_id = %fid, "OPT-7: filter plan 命中缓存");
                 return fp.to_filters_map();
             }
             // 缓存未命中，回退到正常解析并编译缓存
             let f = self.extract_table_filters(&req.filters, &req.table);
             if !f.is_empty() {
-                let new_fid = prepare_filter(&f);
+                let new_fid = self.cache_manager.prepare_filter(&f);
                 tracing::debug!(filter_id = %new_fid, "OPT-7: 缓存未命中，已编译");
             }
             return f;
@@ -93,7 +93,7 @@ impl DsqpExecutor {
         // 无 filter_id，正常解析并预编译缓存供后续复用
         let f = self.extract_table_filters(&req.filters, &req.table);
         if !f.is_empty() {
-            let fid = prepare_filter(&f);
+            let fid = self.cache_manager.prepare_filter(&f);
             tracing::debug!(filter_id = %fid, "OPT-7: 过滤条件已编译缓存");
         }
         f

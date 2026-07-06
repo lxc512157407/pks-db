@@ -11,7 +11,7 @@
 //! 故触及全局状态的用例经 GLOBAL_GUARD 串行化，并用唯一 key 隔离累积状态。
 
 use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
-use pks_db::cache::result_cache;
+use pks_db::cache::CacheManager;
 use pks_db::mcp::server::jsonrpc::{self, JsonRpcResponse};
 use pks_db::mcp::server::tools_route::route_operation;
 use pks_db::protocol::{DsqpError, DsqpErrorCode, DsqpOperation, DsqpResponse, DsqpSuggestion};
@@ -24,12 +24,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 // ============================================================================
-// 串行化锁：全局静态缓存无法重置，所有触及全局状态的用例经此锁串行化。
+// 唯一标识生成：CacheManager 已是实例级（无全局共享状态），仅需唯一 key 隔离。
 // ============================================================================
 
-static GLOBAL_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-
-/// 全局递增计数器，为每个用例生成唯一标识，隔离全局缓存累积状态。
+/// 全局递增计数器，为每个用例生成唯一标识。
 static UNIQ: AtomicU64 = AtomicU64::new(0);
 
 /// 生成跨用例/跨进程唯一的标识串。
@@ -65,105 +63,79 @@ fn make_plan(tag: &str) -> CachedQueryPlan {
 /// get 对不存在的 cache key 返回 None。
 #[test]
 fn result_cache_get_missing_key_returns_none() {
-    let _g = GLOBAL_GUARD.lock();
-    result_cache::clear();
-
+    let cm = CacheManager::with_defaults();
     // Act
-    let got = result_cache::get(&unique("res_miss"));
-
+    let got = cm.get_result(&unique("res_miss"));
     // Assert
     assert!(got.is_none(), "未 put 的 key 应返回 None");
-
-    result_cache::clear();
 }
 
 /// put 后 get 返回 Some，且响应内容（table/operation）完整保留。
 #[test]
 fn result_cache_put_then_get_returns_some_with_correct_response() {
-    let _g = GLOBAL_GUARD.lock();
-    result_cache::clear();
-
+    let cm = CacheManager::with_defaults();
     // Arrange
     let table = unique("res_put");
     let fp = unique("res_fp");
     let response = DsqpResponse::ok("select", &table, vec![], Some(0));
-
     // Act
-    let arc = result_cache::put(fp.clone(), response, None, &table);
-    let got = result_cache::get(&fp);
-
+    let arc = cm.put_result(fp.clone(), response, &table);
+    let got = cm.get_result(&fp);
     // Assert
     assert_eq!(arc.table, table, "put 返回的 Arc 应携带原 table");
     let got = got.expect("put 后 get 应返回 Some");
     assert_eq!(got.table, table, "取回响应 table 应一致");
     assert_eq!(got.operation, "select", "取回响应 operation 应一致");
-
-    result_cache::clear();
 }
 
 /// invalidate_table 失效指定表的全部缓存，其他表不受影响。
 #[test]
 fn result_cache_invalidate_table_clears_only_target_table() {
-    let _g = GLOBAL_GUARD.lock();
-    result_cache::clear();
-
+    let cm = CacheManager::with_defaults();
     // Arrange — 两个表各一条缓存
     let table_a = unique("res_inv_a");
     let table_b = unique("res_inv_b");
     let fp_a = unique("fp_a");
     let fp_b = unique("fp_b");
-    result_cache::put(
+    cm.put_result(
         fp_a.clone(),
         DsqpResponse::ok("select", &table_a, vec![], None),
-        None,
         &table_a,
     );
-    result_cache::put(
+    cm.put_result(
         fp_b.clone(),
         DsqpResponse::ok("select", &table_b, vec![], None),
-        None,
         &table_b,
     );
-
     // Act — 仅失效表 A
-    result_cache::invalidate_table(&table_a);
-
+    cm.invalidate_table(&table_a);
     // Assert
-    assert!(
-        result_cache::get(&fp_a).is_none(),
-        "表 A 缓存应被失效"
-    );
-    assert!(
-        result_cache::get(&fp_b).is_some(),
-        "表 B 缓存不应受影响"
-    );
-
-    result_cache::clear();
+    assert!(cm.get_result(&fp_a).is_none(), "表 A 缓存应被失效");
+    assert!(cm.get_result(&fp_b).is_some(), "表 B 缓存不应受影响");
 }
 
 // ============================================================================
 // plan_cache.rs 边界
 // ============================================================================
 
-/// 全局 get_plan 对未缓存的指纹返回 None。
+/// get_plan 对未缓存的指纹返回 None。
 #[test]
 fn plan_cache_global_get_missing_returns_none() {
+    let cm = CacheManager::with_defaults();
     // Act + Assert — 唯一指纹确保不命中
-    let result = pks_db::cache::plan_cache::get_plan(&unique("plan_miss"));
+    let result = cm.get_plan(&unique("plan_miss"));
     assert!(result.is_none(), "未缓存的指纹应返回 None");
 }
 
-/// 全局 put_plan 后 get_plan 返回 Some，且计划字段完整保留。
+/// put_plan 后 get_plan 返回 Some，且计划字段完整保留。
 #[test]
 fn plan_cache_global_put_then_get_returns_some() {
-    // Arrange — 全局缓存无法重置，用唯一指纹隔离
+    let cm = CacheManager::with_defaults();
     let fp = unique("plan_put");
     let plan = make_plan("plan_tbl");
-
     // Act
-    pks_db::cache::plan_cache::put_plan(fp.clone(), plan);
-    let got = pks_db::cache::plan_cache::get_plan(&fp);
-
+    cm.put_plan(fp.clone(), plan);
+    let got = cm.get_plan(&fp);
     // Assert
     let got = got.expect("put 后 get 应返回 Some");
     assert_eq!(

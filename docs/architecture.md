@@ -15,7 +15,7 @@ PKS-DB 是一个 **AI 原生嵌入式数据库**，需要同时满足：
 
 ```
 ┌─────────────────────────────────────────────────┐
-│  L5  DSQP Protocol  — 结构化查询协议（19 种操作）  │
+│  L5  DSQP Protocol  — 9 个 MCP 暴露操作，智能路由到 65+ 内部实现  │
 ├─────────────────────────────────────────────────┤
 │  L4  Features       — Agent Memory / CRDT / Saga │
 ├─────────────────────────────────────────────────┤
@@ -91,21 +91,21 @@ PKS-DB 是一个 **AI 原生嵌入式数据库**，需要同时满足：
 
 ### L5 — DSQP Protocol（查询协议）
 
-**19 种操作**：
+**9 个 MCP 暴露的操作**，智能路由到 65+ 内部实现：
 
-| 分类 | 操作 |
-|:---|:---|
-| 查询 | Select, Aggregate, VectorSearch, TextSearch, HybridSearch |
-| 写入 | Insert, Upsert, Update, Delete |
-| 事务 | Begin, Commit, Rollback, BatchTransaction, Saga |
-| 工作流 | Pipeline, Call |
-| 实时 | Observe, Subscribe, Actuate |
-| 记忆 | Remember, Recall |
+| 分类 | MCP 操作 | 内部路由目标（示例） |
+|:---|:---|---|
+| 核心 | query, insert, update, delete | Select / Insert / Update / Delete / DropTable |
+| 事务 | transact | Saga / Pipeline / Begin / Commit / Rollback |
+| AI 记忆 | memory | Remember / Recall / Forget |
+| 实时 | watch | Observe / Subscribe |
+| 知识图谱 | graph | KgAddTriple / KgQuery / GraphAddEdge / GraphRAG* |
+| 受控 | actuate | Actuate |
 
 **设计原则**：
 - JSON 格式，AI Agent 可直接构造
-- 协议层验证，防止注入攻击
-- 统一响应格式 `{operation, table, data, count}`
+- MCP 暴露 9 个高层操作，内部智能路由到最优实现
+- 协议层验证 + 沙箱防护，防止注入攻击
 
 ## 存储格式
 

@@ -9,50 +9,54 @@
 //! 5. 逻辑漏洞测试（TOCTOU, double-check locking）
 //! 6. 错误路径压力测试
 //!
+//! S-3 迁移：全局 static 缓存已改为实例级 CacheManager。并发测试通过 Arc<CacheManager>
+//! 在线程间共享同一实例，保留竞态测试语义。
+//!
 //! 禁止注水测试 - 每个测试都有明确的 bug 发现目标
 
 use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
-use pks_db::cache::filter_plan::{FilterOp, FilterPlan, get_filter_plan, prepare_filter};
+use pks_db::cache::filter_plan::FilterOp;
 use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
-use pks_db::cache::result_cache;
 use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
+use pks_db::cache::CacheManager;
 use pks_db::protocol::DsqpResponse;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use serde_json::{json, Value};
+use serde_json::json;
 use rstest::rstest;
 
 // ============================================================================
-// 并发竞态条件测试 - 针对全局静态变量的 race condition
+// 并发竞态条件测试 - 针对实例级缓存的 race condition
 // ============================================================================
 
-/// BUG HUNT #1: 测试 record_table_fp 的并发竞态条件
+/// BUG HUNT #1: 测试内部 record_table_fp 的并发竞态条件
 ///
-/// **目标Bug**: 在 result_cache.rs:115-122，record_table_fp 存在竞态：
-/// ```rust
-/// if !fps.iter().any(|existing| existing == fp) {
-///     fps.push(fp.to_string());  // 两个线程可能同时通过检查，都 push
-/// }
-/// ```
+/// **目标Bug**: ResultCache 内部 record_table_fp（put_result 调用）存在竞态：
+/// 两个线程可能同时通过去重检查并 push，导致重复指纹记录。
 ///
-/// **攻击方式**: 100 个线程并发调用 record_table_fp，检查是否产生重复指纹
+/// **攻击方式**: 100 个线程并发 put_result 相同 table+fp，检查是否产生重复/panic。
+/// 注：record_table_fp 不再是公共 API，通过 put_result 触发内部调用以保留竞态语义。
 #[test]
 fn race_concurrent_record_table_fp_creates_duplicates() {
-    result_cache::clear();
+    let cm = Arc::new(CacheManager::with_defaults());
 
-    let table = "race_table_fp_duplicates";
+    let table = "race_table_fp_duplicates".to_string();
+    let same_fp = "same_fingerprint_for_race_test".to_string();
     let thread_count = 100;
-    let same_fp = "same_fingerprint_for_race_test";
 
     // 启动 100 个并发线程
     let handles: Vec<_> = (0..thread_count)
         .map(|_| {
-            thread::spawn(|| {
-                // 每个线程都尝试记录相同的 table-fp 关系
-                result_cache::record_table_fp(table, same_fp);
+            let cm = Arc::clone(&cm);
+            let table = table.clone();
+            let fp = same_fp.clone();
+            thread::spawn(move || {
+                // 每个线程都通过 put_result 触发内部 record_table_fp
+                let response = DsqpResponse::ok("select", &table, vec![], None);
+                cm.put_result(fp.clone(), response, &table);
             })
         })
         .collect();
@@ -64,7 +68,7 @@ fn race_concurrent_record_table_fp_creates_duplicates() {
 
     // 验证：通过 invalidate_table 触发内部映射访问，检查是否有异常行为
     // 如果存在竞态 bug，可能导致重复记录或内存泄漏
-    result_cache::invalidate_table(table);
+    cm.invalidate_table(&table);
 
     // 测试通过 = 竞态被正确处理（无 panic，无数据损坏）
     // 如果这里 panic 或产生意外行为，说明发现了真实的并发 bug
@@ -72,29 +76,32 @@ fn race_concurrent_record_table_fp_creates_duplicates() {
 
 /// BUG HUNT #2: 测试 invalidate_table 与 record_table_fp 之间的竞态
 ///
-/// **目标Bug**: result_cache.rs:98-112 存在 read-write 竞态窗口：
-/// 1. Thread A 读取 TABLE_FP_MAPPING.get(table) - 获得快照
-/// 2. Thread B 调用 record_table_fp 添加新 fp
+/// **目标Bug**: ResultCache 内部 read-write 竞态窗口：
+/// 1. Thread A 读取 table_fp_mapping（invalidate 路径）
+/// 2. Thread B 通过 put_result 添加新 fp（record_table_fp 路径）
 /// 3. Thread A 删除 table - 丢失 Thread B 添加的新 fp
 ///
-/// **攻击方式**: 并发交替调用 invalidate_table 和 record_table_fp
+/// **攻击方式**: 并发交替调用 invalidate_table 和 put_result（触发 record）
 #[test]
 fn race_invalidate_table_interleaved_with_record() {
-    let table = "race_invalidate_interleave";
-    result_cache::clear();
+    let cm = Arc::new(CacheManager::with_defaults());
+    let table = "race_invalidate_interleave".to_string();
 
     let start = Arc::new(Instant::now());
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
-    // Thread A: 持续记录新 fp
+    // Thread A: 持续 put_result（触发内部 record_table_fp）
     let recorder = thread::spawn({
+        let cm = Arc::clone(&cm);
+        let table = table.clone();
         let start = Arc::clone(&start);
         let stop = Arc::clone(&stop);
         move || {
             let mut counter = 0;
             while !stop.load(Ordering::Relaxed) && start.elapsed() < Duration::from_millis(500) {
                 let fp = format!("fp_{}", counter);
-                result_cache::record_table_fp(table, &fp);
+                let response = DsqpResponse::ok("select", &table, vec![], None);
+                cm.put_result(fp, response, &table);
                 counter += 1;
                 thread::yield_now();
             }
@@ -103,11 +110,13 @@ fn race_invalidate_table_interleaved_with_record() {
 
     // Thread B: 持续失效表
     let invalidator = thread::spawn({
+        let cm = Arc::clone(&cm);
+        let table = table.clone();
         let start = Arc::clone(&start);
         let stop = Arc::clone(&stop);
         move || {
             while !stop.load(Ordering::Relaxed) && start.elapsed() < Duration::from_millis(500) {
-                result_cache::invalidate_table(table);
+                cm.invalidate_table(&table);
                 thread::yield_now();
             }
         }
@@ -119,7 +128,7 @@ fn race_invalidate_table_interleaved_with_record() {
 
     recorder.join().expect("recorder should complete");
     invalidator.join().expect("invalidator should complete");
-    result_cache::clear();
+    cm.clear_results();
 
     // 测试通过 = 即使在高并发下也不会 panic 或死锁
     // 如果发现内存泄漏或数据不一致，说明发现了 bug
@@ -127,16 +136,17 @@ fn race_invalidate_table_interleaved_with_record() {
 
 /// BUG HUNT #3: 测试 prepare_filter 的 TOCTOU 竞态
 ///
-/// **目标Bug**: filter_plan.rs:87-102 存在 Time-Of-Check-Time-Of-Use 竞态：
+/// **目标Bug**: prepare_filter_with_cache 存在 Time-Of-Check-Time-Of-Use 竞态：
 /// ```rust
-/// if FILTER_PLAN_CACHE.get_plan(&fp).is_some() { return fp; }  // Check
+/// if cache.get_plan(&fp).is_some() { return fp; }  // Check
 /// // ... 编译 plan ...
-/// FILTER_PLAN_CACHE.insert_plan(fp.clone(), plan);  // Use
+/// cache.insert_plan(fp.clone(), plan);  // Use
 /// ```
 ///
 /// **攻击方式**: 多个线程同时 prepare_filter 相同的 filters，检查是否重复编译
 #[test]
 fn race_prepare_filter_toctou_duplicate_compilation() {
+    let cm = Arc::new(CacheManager::with_defaults());
     let thread_count = 50;
     let filters = {
         let mut f = HashMap::new();
@@ -148,14 +158,15 @@ fn race_prepare_filter_toctou_duplicate_compilation() {
 
     let handles: Vec<_> = (0..thread_count)
         .map(|_| {
+            let cm = Arc::clone(&cm);
             let filters = filters.clone();
             let compilation_count = Arc::clone(&compilation_count);
             thread::spawn(move || {
                 // 每个 thread 都调用 prepare_filter
-                let fp = prepare_filter(&filters);
+                let fp = cm.prepare_filter(&filters);
 
                 // 检查是否是新编译的（通过 get_filter_plan 验证一致性）
-                if let Some(plan) = get_filter_plan(&fp) {
+                if let Some(_plan) = cm.get_filter_plan(&fp) {
                     compilation_count.fetch_add(1, Ordering::Relaxed);
                 }
 
@@ -180,34 +191,35 @@ fn race_prepare_filter_toctou_duplicate_compilation() {
 
 /// BUG HUNT #4: 测试 get 与 put 之间的内存竞态
 ///
-/// **目标Bug**: result_cache.rs:39-50 的 get 函数中，HIT_COUNT.fetch_add 可能与其他操作产生竞态
+/// **目标Bug**: get 函数中 hit_count.fetch_add 可能与其他操作产生竞态
 ///
 /// **攻击方式**: 高频并发调用 get/put，测试计数器的准确性和数据一致性
 #[test]
 fn race_high_frequency_get_put_stress() {
+    let cm = Arc::new(CacheManager::with_defaults());
     let table = "race_stress_table";
-    result_cache::clear();
-
     let fp = fingerprint("select", table, &HashMap::new(), &HashMap::new());
     let response = DsqpResponse::ok("select", table, vec![], None);
 
     // 先 put 一次
-    result_cache::put(fp.clone(), response.clone(), None, table);
+    cm.put_result(fp.clone(), response.clone(), table);
 
     let thread_count = 100;
     let operations_per_thread = 1000;
 
     let handles: Vec<_> = (0..thread_count)
         .map(|_| {
+            let cm = Arc::clone(&cm);
             let fp = fp.clone();
             let response = response.clone();
+            let table = table.to_string();
             thread::spawn(move || {
                 for i in 0..operations_per_thread {
                     if i % 2 == 0 {
                         // 交替 get/put
-                        let _ = result_cache::get(&fp);
+                        let _ = cm.get_result(&fp);
                     } else {
-                        result_cache::put(fp.clone(), response.clone(), None, table);
+                        cm.put_result(fp.clone(), response.clone(), &table);
                     }
                 }
             })
@@ -219,8 +231,8 @@ fn race_high_frequency_get_put_stress() {
     }
 
     // 验证：最终数据应该是可获取的
-    assert!(result_cache::get(&fp).is_some(), "高频操作后数据应仍可获取");
-    result_cache::clear();
+    assert!(cm.get_result(&fp).is_some(), "高频操作后数据应仍可获取");
+    cm.clear_results();
 
     // 如果这里 panic 或数据丢失，说明发现了竞态 bug
 }
@@ -231,7 +243,7 @@ fn race_high_frequency_get_put_stress() {
 
 /// BUG HUNT #5: 测试 cache 容量边界的整数溢出
 ///
-/// **目标Bug**: plan_cache.rs:47 的 `max_capacity as u64` 可能在极端值下产生意外行为
+/// **目标Bug**: plan_cache.rs 的 `max_capacity as u64` 可能在极端值下产生意外行为
 ///
 /// **攻击方式**: 创建极端容量的 cache，测试是否 panic 或产生错误行为
 #[test]
@@ -254,12 +266,13 @@ fn resource_extreme_cache_capacity_overflow() {
 
 /// BUG HUNT #6: 测试 TABLE_FP_MAPPING 的内存耗尽
 ///
-/// **目标Bug**: result_cache.rs 中的 TABLE_FP_MAPPING 可能被恶意填满
+/// **目标Bug**: ResultCache 内部 TABLE_FP_MAPPING 可能被恶意填满
 ///
-/// **攻击方式**: 为大量不同的 table 记录大量不同的 fp
+/// **攻击方式**: 通过 put_result 为大量不同的 table 记录大量不同的 fp
+/// 注：record_table_fp 不再是公共 API，put_result 内部自动记录映射。
 #[test]
 fn resource_table_fp_mapping_memory_exhaustion() {
-    result_cache::clear();
+    let cm = CacheManager::with_defaults();
 
     let table_count = 1000;
     let fp_per_table = 100;
@@ -269,17 +282,16 @@ fn resource_table_fp_mapping_memory_exhaustion() {
         let table = format!("mem_exhaust_table_{}", table_id);
         for fp_id in 0..fp_per_table {
             let fp = format!("fp_{}_{}", table_id, fp_id);
-            result_cache::record_table_fp(&table, &fp);
+            let response = DsqpResponse::ok("select", &table, vec![], None);
+            cm.put_result(fp, response, &table);
         }
     }
 
     // 验证：调用 invalidate_table 不应 panic
     for table_id in 0..table_count {
         let table = format!("mem_exhaust_table_{}", table_id);
-        result_cache::invalidate_table(&table);
+        cm.invalidate_table(&table);
     }
-
-    result_cache::clear();
 
     // 如果这里 panic 或内存泄漏，说明发现了资源管理 bug
 }
@@ -440,6 +452,7 @@ fn boundary_extreme_key_value_lengths() {
     }
 
     // 如果这里 panic 或性能极差，说明发现了字符串处理的 bug
+    let _ = empty_key; // 抑制 unused
 }
 
 /// BUG HUNT #11: 测试 FilterOp 极端值的边界
@@ -449,6 +462,8 @@ fn boundary_extreme_key_value_lengths() {
 /// **攻击方式**: 使用 i64::MAX, i64::MIN, f64::MAX 等极端值
 #[test]
 fn boundary_filter_op_extreme_values() {
+    let cm = CacheManager::with_defaults();
+
     let test_cases = vec![
         (json!(i64::MIN), json!(i64::MAX)),
         (json!(-1e308), json!(1e308)),
@@ -460,8 +475,8 @@ fn boundary_filter_op_extreme_values() {
         let mut filters = HashMap::new();
         filters.insert("range".to_string(), json!({"$gte": lo, "$lte": hi}));
 
-        let fp = prepare_filter(&filters);
-        let plan = get_filter_plan(&fp).expect("plan 应存在");
+        let fp = cm.prepare_filter(&filters);
+        let plan = cm.get_filter_plan(&fp).expect("plan 应存在");
 
         // 验证编译的正确性
         assert_eq!(plan.filters.len(), 1, "应编译为 1 个过滤条件");
@@ -493,3 +508,5 @@ fn make_test_plan(tag: &str) -> CachedQueryPlan {
         pk_value: None,
     }
 }
+
+// 注：FilterPlan 类型在 filter_plan 模块中仍存在，但本文件未直接引用，故未导入。

@@ -6,9 +6,48 @@ use std::sync::Arc;
 use crate::config::PksConfig;
 use crate::error::PksResult;
 use crate::plugin::PluginRegistry;
+use crate::storage::auto_embed::{EmbedPreset, AutoEmbedManager};
 
 use super::PksDb;
-use super::vector_persist;
+use std::str::FromStr;
+
+/// 从配置初始化 AutoEmbedManager
+fn init_embed_manager(config: &PksConfig) -> AutoEmbedManager {
+    let embed_config = &config.embed;
+
+    // 尝试解析 provider
+    if let Ok(preset) = EmbedPreset::from_str(&embed_config.provider) {
+        match preset {
+            EmbedPreset::Dummy => {
+                return AutoEmbedManager::new_dummy(embed_config.dimension.max(256));
+            }
+            EmbedPreset::Passthrough => {
+                return AutoEmbedManager::new();
+            }
+            _ => {
+                // 远程服务预设
+                if let Some(service_config) = embed_config.get_service_config(&embed_config.provider) {
+                    match service_config.to_remote_config() {
+                        Ok(remote_config) => {
+                            let mut mgr = AutoEmbedManager::new();
+                            mgr.set_provider(Box::new(
+                                crate::storage::auto_embed::RemoteProvider::new(remote_config)
+                            ));
+                            return mgr;
+                        }
+                        Err(e) => {
+                            tracing::warn!("初始化向量服务 {} 失败: {}, 使用 Dummy", embed_config.provider, e);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 默认使用 Dummy
+    tracing::info!("未配置向量服务，使用 DummyProvider (dim={})", embed_config.dimension.max(256));
+    AutoEmbedManager::new_dummy(embed_config.dimension.max(256))
+}
 
 impl PksDb {
     /// 使用指定配置打开持久化数据库
@@ -22,11 +61,38 @@ impl PksDb {
         let relation_graph = Arc::new(crate::entity::RelationGraph::new());
         // P4.R1：把 entity_graph 注入到 storage 后端，使其与 PksDb 共享同一份注册表
         storage.inject_entity_graph(Arc::clone(&entity_graph));
-        let executor = Arc::new(
-            crate::executor::DsqpExecutor::new(Arc::clone(&storage))
-                .with_entity_graph(Arc::clone(&entity_graph))
-                .with_relation_graph(Arc::clone(&relation_graph)),
-        );
+        // F6: 实例级 CacheManager，与 executor 共享同一份 Arc
+        let cache_manager = Arc::new(crate::cache::CacheManager::with_defaults());
+        let executor = crate::executor::DsqpExecutor::new(Arc::clone(&storage))
+            .with_entity_graph(Arc::clone(&entity_graph))
+            .with_relation_graph(Arc::clone(&relation_graph))
+            .with_cache_manager(Arc::clone(&cache_manager));
+
+        // 从配置初始化 AutoEmbed
+        let embed_manager = init_embed_manager(&config);
+        let embed_config = crate::storage::auto_embed::EmbedConfig {
+            enabled: embed_manager.is_enabled(),
+            provider_type: config.embed.provider.clone(),
+            dimension: embed_manager.dimension(),
+            target_fields: Vec::new(),
+            remote_endpoint: None,
+        };
+
+        // 更新 executor 的 embed 状态
+        {
+            let mut mgr = executor.embed_manager().write().map_err(|e| {
+                crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
+            })?;
+            *mgr = embed_manager;
+        }
+        {
+            let mut cfg = executor.embed_config().write().map_err(|e| {
+                crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e))
+            })?;
+            *cfg = embed_config;
+        }
+
+        let executor = Arc::new(executor);
         let db = Self {
             storage,
             executor,
@@ -36,9 +102,13 @@ impl PksDb {
             registry,
             config_holder: super::config_holder::ConfigHolder::new(config.clone()),
             table_handles: dashmap::DashMap::new(),
+            cache_manager,
         };
         db.apply_config(&config)?;
-        vector_persist::load_vector_stores(&db.persist_dir, &db.executor);
+        // F8/F18: 与 open_path 共用 recover_from_disk，恢复 entity_graph / 向量索引 / AUTO_ID。
+        // 此前 open_with_config 完全缺失恢复，通过 config 打开已有库时表全部丢失、
+        // AUTO_ID 归零导致新插入覆盖既有数据。
+        db.recover_from_disk()?;
         Ok(db)
     }
 
@@ -76,13 +146,7 @@ impl PksDb {
     /// 将配置应用到存储后端
     ///
     /// S1.24 未消费配置清单（待对应 Plan 接入）：
-    /// 以下配置段已定义但尚未在运行时消费：
-    /// - `config.hnsw`（HnswConfig）→ 待 HNSW 模块重构（Plan 5/后续）
-    /// - `config.bm25`（Bm25Config）→ 待 BM25 模块重构
-    /// - `config.semantic_cache`（SemanticCacheConfig）→ 待语义缓存重构
-    /// - `config.learning`（LearningConfig）→ 待自学习引擎实例化（Plan 4）
-    /// - `config.security`（SecurityConfig）→ 待安全模块接入（Plan 2）
-    /// - `config.bitcask.batch_buffer_kb` → 待 JournalWriter 接入
+    /// 以下配置段已定义但尚未在运行时消费，会输出 warn 日志提醒用户。
     fn apply_config(&self, config: &PksConfig) -> PksResult<()> {
         self.storage
             .set_region_size_mb(config.bitcask.region_size_mb)?;
@@ -90,6 +154,34 @@ impl PksDb {
             .set_flush_interval_ms(config.bitcask.flush_interval_ms)?;
         self.storage
             .set_gc_threshold(config.bitcask.gc_threshold_regions)?;
+
+        // 对未消费的配置段输出警告，提醒用户这些配置当前不会生效
+        let mut unapplied = Vec::new();
+        if config.hnsw.ef_construction > 0 || config.hnsw.m > 0 {
+            unapplied.push("hnsw");
+        }
+        if config.bm25.k1 > 0.0 || config.bm25.b > 0.0 {
+            unapplied.push("bm25");
+        }
+        if config.semantic_cache.similarity_threshold > 0.0 || config.semantic_cache.max_entries > 0 {
+            unapplied.push("semantic_cache");
+        }
+        if config.learning.unified_learning_rate > 0.0 || config.learning.gnn_learning_rate > 0.0 {
+            unapplied.push("learning");
+        }
+        if !config.security.actuate_whitelist.is_empty() || !config.security.tls_min_version.is_empty() {
+            unapplied.push("security");
+        }
+        if config.bitcask.batch_buffer_kb > 0 {
+            unapplied.push("bitcask.batch_buffer_kb");
+        }
+        if !unapplied.is_empty() {
+            tracing::warn!(
+                sections = %unapplied.join(", "),
+                "以下配置段已设置但尚未接入运行时，当前不会生效"
+            );
+        }
+
         Ok(())
     }
 }

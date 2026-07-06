@@ -404,9 +404,9 @@ pub fn from_env() -> Option<Self> {
 
 ```rust
 /// 职责：
-/// 1. 将 AI 传入的 9 个高层操作（operation）路由到 60 个内部 DsqpOperation
+/// 1. 将 AI 传入的 9 个高层操作（operation）路由到 65 个内部 DsqpOperation
 /// 2. 翻译 DSQP 数学运算符（> >= < <= = !=）为内部 $ 运算符
-/// 3. 向后兼容旧的底层操作名称（select, vector_search 等 51 个）
+/// 3. 向后兼容旧的底层操作名称（select, vector_search 等）
 ```
 
 提供 5 个工具：`dsqp_execute`、`create_table`、`list_tables`、`get_stats`、`admin`。

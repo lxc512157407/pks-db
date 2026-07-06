@@ -73,7 +73,16 @@ impl BlockDirtyMap {
         } else {
             self.bits.fetch_or(!0u64, Ordering::Relaxed);
             let mut ext = self.extended.write();
-            ext.resize(total_blocks - 64, true);
+            // ROUND-27 修复：扩展区 [0, total_blocks-64) 必须全部置脏。
+            // 原 `ext.resize(need, true)` 只给 resize 新增的槽填 true，已存在的 clean 槽
+            // 会残留，导致 mark_all_dirty 漏标先前 clean 的扩展块——例如先 mark 64/66
+            // （留 block 65 = ext[1] 为 clean），再 mark_all_dirty(70)：resize(6,true) 不改
+            // 已有的 ext[1]=false，block 65 漏标，dirty_count 也偏小（69 而非 70）。
+            let need = total_blocks - 64;
+            ext.resize(need, false);
+            for slot in ext.iter_mut() {
+                *slot = true;
+            }
         }
     }
 

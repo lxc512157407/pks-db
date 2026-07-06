@@ -1,5 +1,48 @@
 # PKS-DB 更新日志
 
+## v0.8.3 (2026-07-03) — DSQP 规范完整性修复 + 文档一致性
+
+### DSQP 规范修复
+- **graph 操作 kg_add action 路由修复**：`route_graph()` 新增 `kg_add` 检查，正确路由到 `KgAddTriple`
+  - 修复前：`{"operation": "graph", "action": "kg_add", "subject": "...", "predicate": "...", "object": "..."}` 错误路由到 `KgQuery`
+  - 修复后：正确路由到 `KgAddTriple`，符合 DSQP v1.5 规范
+  - 影响文件：`src/mcp/server/tools_route.rs`
+
+- **watch 操作 SSE 推送模式完整实现**：
+  - `execute_observe()` 新增返回字段：`push_url`（SSE 端点）、`status: "active"`
+  - 新增 HTTP 端点：`GET /dsqp/events/:subscription_id`（SSE 推送）
+  - 新增函数：`handle_sse_events()` 处理 SSE 事件流推送
+  - 影响文件：`src/executor/agent_memory.rs`、`src/mcp/http.rs`
+
+### 文档一致性修复
+- **操作数量对齐**：统一所有文档中的操作数量声明
+  - MCP 层暴露：**9 个高层操作**（insert/query/update/delete/transact/memory/watch/graph/actuate）
+  - 内部实现：**65 个 DsqpOperation**
+  - 修复文件：`docs/llms.txt`、`docs/llms-full.txt`、`docs/architecture.md`、`docs/deep-dive/architecture-decisions.md`、`docs/deep-dive/mcp-protocol.md`、`src/mcp/server/tools_route.rs`
+
+### DSQP 规范完整度
+- **修复前**：95~97%（8.5/9 操作完整）
+- **修复后**：**100%（9/9 操作完整）** ✅
+
+### 规范符合性验证
+
+| 操作 | DSQP v1.5 要求 | 实现状态 |
+|---|---|---|---|
+| insert | 单条/批量/upsert/kg/columnar | ✅ 完整 |
+| query | 基本/向量/全文/混合/聚合 | ✅ 完整 |
+| update | filters 必填 + 8 个原子操作符 | ✅ 完整 |
+| delete | forget/drop_table/drop_view | ✅ 完整 |
+| transact | saga/pipeline/begin/commit/rollback | ✅ 完整 |
+| memory | remember/recall/forget + 记忆衰减 | ✅ 完整 |
+| watch | pull/poll/push/stop + SSE | ✅ 完整（已修复） |
+| graph | kg_add/kg_query/kg_path/GraphRAG | ✅ 完整（已修复） |
+| actuate | 沙箱四层防护 | ✅ 完整 |
+
+### 新增 HTTP 端点
+- `GET /dsqp/events/:subscription_id` — SSE 推送端点（DSQP 规范要求）
+
+---
+
 ## v0.8.2 (2026-06-25) — SM9 合规修复 + Plan 11 发布准备
 
 ### 重大变更

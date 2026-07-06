@@ -76,6 +76,23 @@ fn encode_wal_entry(lsn: u64, op: u8, table: &str, key: i64, entry_data: &[u8]) 
     cksum_input.extend_from_slice(&key.to_le_bytes());
     cksum_input.extend_from_slice(entry_data);
     let checksum = crc32(&cksum_input);
+/// ARIES 格式（record_len 之后）：
+///   lsn: u64 LE (8) | txn_id: u64 LE (8) | prev_lsn: u64 LE (8)
+///   | op: u8 (1) | table_len: u16 LE (2) | table: UTF-8
+///   | key: i64 LE (8) | data_len: u32 LE (4) | entry_data | checksum: u32 LE (4)
+fn encode_wal_entry(lsn: u64, op: u8, table: &str, key: i64, entry_data: &[u8]) -> Vec<u8> {
+    let table_bytes = table.as_bytes();
+    let record_len: u32 = (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry_data.len() + 4) as u32;
+    // crc32fast checksum 覆盖所有字段（与 writer/reader 一致）
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&lsn.to_le_bytes());
+    hasher.update(&0u64.to_le_bytes()); // txn_id
+    hasher.update(&0u64.to_le_bytes()); // prev_lsn
+    hasher.update(&[op]);
+    hasher.update(table_bytes);
+    hasher.update(&key.to_le_bytes());
+    hasher.update(entry_data);
+    let checksum = hasher.finalize();
 
     let mut buf = Vec::with_capacity(4 + record_len as usize);
 
@@ -89,6 +106,10 @@ fn encode_wal_entry(lsn: u64, op: u8, table: &str, key: i64, entry_data: &[u8]) 
     buf.extend_from_slice(&0u64.to_le_bytes());
 
     // prev_lsn (8 bytes LE) — ARIES
+    // txn_id (8 bytes LE)
+    buf.extend_from_slice(&0u64.to_le_bytes());
+
+    // prev_lsn (8 bytes LE)
     buf.extend_from_slice(&0u64.to_le_bytes());
 
     // op type (1 byte)
@@ -221,6 +242,16 @@ fn wal_reader_entry_with_binary_data() {
     cksum_input.extend_from_slice(&0i64.to_le_bytes()); // key
     cksum_input.extend_from_slice(&payload);
     assert_eq!(e.checksum, crc32(&cksum_input));
+    // checksum 应正确（crc32fast 覆盖所有字段）
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&7u64.to_le_bytes()); // lsn
+    hasher.update(&0u64.to_le_bytes()); // txn_id
+    hasher.update(&0u64.to_le_bytes()); // prev_lsn
+    hasher.update(&[WalOpType::Insert as u8]);
+    hasher.update(b"bin");
+    hasher.update(&0i64.to_le_bytes()); // key
+    hasher.update(&payload);
+    assert_eq!(e.checksum, hasher.finalize());
 }
 
 /// 空表名
@@ -281,10 +312,10 @@ fn wal_reader_record_len_exceeds_data() {
     assert!(entries[0].is_err(), "声明长度超实际应报错");
 }
 
-/// 无效 op type（>5）
+/// 无效 op type（>7，有效范围 0-7）
 #[test]
 fn wal_reader_invalid_op_type() {
-    let data = encode_wal_entry(1, 99, "t", 0, &[]); // op=99 非法
+    let data = encode_wal_entry(1, 99, "t", 0, &[]); // op=99 非法（有效范围 0-7）
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
     assert_eq!(entries.len(), 1);
     assert!(entries[0].is_err(), "非法 op type 应报错");
@@ -296,6 +327,13 @@ fn wal_reader_op_type_above_max_is_invalid() {
     let data = encode_wal_entry(1, 8, "t", 0, &[]);
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
     assert!(entries[0].is_err(), "op=8 应报错");
+/// op type = 0（Begin，现在是合法的 ARIES 操作）
+#[test]
+fn wal_reader_op_type_zero_is_begin() {
+    let data = encode_wal_entry(1, 0, "t", 0, &[]);
+    let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
+    assert!(entries[0].is_ok(), "op=0 (Begin) 现在是合法操作，应解析成功");
+    assert_eq!(entries[0].as_ref().unwrap().op_type, WalOpType::Begin);
 }
 
 /// checksum 不匹配

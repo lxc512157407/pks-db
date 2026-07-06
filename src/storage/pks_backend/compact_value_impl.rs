@@ -30,10 +30,22 @@ impl PartialEq for CompactValue {
             // 修复：仅当 I64 值非负且转换后相等才返回 true。
             (CompactValue::I64(a), CompactValue::U64(b)) => *a >= 0 && (*a as u64) == *b,
             (CompactValue::U64(a), CompactValue::I64(b)) => *b >= 0 && *a == (*b as u64),
-            (CompactValue::I64(a), CompactValue::F64(b)) => (*a as f64) == *b,
-            (CompactValue::U64(a), CompactValue::F64(b)) => (*a as f64) == *b,
-            (CompactValue::F64(a), CompactValue::I64(b)) => *a == (*b as f64),
-            (CompactValue::F64(a), CompactValue::U64(b)) => *a == (*b as f64),
+            // BUG-4 修复：I64/U64 与 F64 跨类型比较时，`as f64` 在值 > 2^53 时
+            // 丢失精度，导致 I64(2^53+1) == F64(2^53) 返回 true（假阳性）。
+            // 修复策略：仅当 F64 是有限整数（fract()==0）时，在 i128/u128 空间
+            // 做精确比较，避免 f64 精度丢失。
+            (CompactValue::I64(a), CompactValue::F64(b)) => {
+                b.is_finite() && b.fract() == 0.0 && *a as i128 == *b as i128
+            }
+            (CompactValue::U64(a), CompactValue::F64(b)) => {
+                b.is_finite() && b.fract() == 0.0 && *b >= 0.0 && *a as u128 == *b as u128
+            }
+            (CompactValue::F64(a), CompactValue::I64(b)) => {
+                a.is_finite() && a.fract() == 0.0 && *a as i128 == *b as i128
+            }
+            (CompactValue::F64(a), CompactValue::U64(b)) => {
+                a.is_finite() && a.fract() == 0.0 && *a >= 0.0 && *a as u128 == *b as u128
+            }
             _ => false,
         }
     }

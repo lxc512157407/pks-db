@@ -110,6 +110,16 @@ impl VectorRbac {
 
     /// 将向量分配到命名空间
     pub fn assign_vector(&mut self, vector_id: VectorId, namespace: &str) {
+        // ROUND-26 修复：重分配时先从旧命名空间移除向量。原实现只往新 ns 插入、
+        // 覆写 vector_namespace，但不清理旧 ns.vectors —— 旧 ns 残留该向量后，
+        // get_searchable_vectors / make_search_filter 会把「已移入受限 ns 的向量」
+        // 仍算进「仅有旧 ns 权限的用户」的可搜索集，造成权限泄漏。
+        if let Some(old_ns_name) = self.vector_namespace.get(&vector_id).cloned()
+            && old_ns_name != namespace
+            && let Some(old_ns) = self.namespaces.get_mut(&old_ns_name)
+        {
+            old_ns.vectors.remove(&vector_id);
+        }
         if let Some(ns) = self.namespaces.get_mut(namespace) {
             ns.vectors.insert(vector_id);
             self.vector_namespace

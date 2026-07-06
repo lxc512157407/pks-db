@@ -20,7 +20,9 @@ impl StorageBackend for BitcaskBackend {
         self.ensure_namespace(&entity.table_name)?;
         // Bug修复：重复 create_table 应报错，而非静默覆盖 schema。
         // 修复前用 eg.insert 直接覆盖，会导致旧数据与新 schema 不一致（数据损坏风险）。
-        let eg = self.entity_graph.read();
+        // F7: 改用写锁保证「存在性检查 + 插入」原子。原 read() 下两线程可并发
+        // 双过 contains_key 检查后都 insert，后者静默覆盖前者 schema（TOCTOU）。
+        let eg = self.entity_graph.write();
         if eg.contains_key(&entity.table_name) {
             return Err(crate::error::PksError::ValidationError(format!(
                 "表 {} 已存在，create_table 拒绝覆盖（如需重建请先 drop_table）",
@@ -33,11 +35,39 @@ impl StorageBackend for BitcaskBackend {
     }
 
     fn drop_table(&self, table: &str) -> PksResult<()> {
+        // F2: 物理删除该 namespace 的全部 key（逐个打 Remove tombstone）。
+        // 修复前只删 entity_graph + record_cache，物理数据残留 —— 更糟的是 compact()
+        // 会把残留表的 Insert 记录重新写回（ns 未注销 → latest 保留），空间永不回收。
+        // tombstone 后：下次 compact() 构造 latest 时 Remove 胜出 → 这些 key 被丢弃 →
+        // 物理回收；Remove 记录持久且 reopen 时重放，故重启安全。
+        //
+        // 只取 live_keys 的 key 快照（不读 value），避免大表 drop 时把全部 value 读进内存。
+        // namespace 不存在（表未在 engine 注册）时记 warn 后跳过。
+        match self.engine.get_ns_runtime(table) {
+            Ok(ns) => {
+                let keys: Vec<Vec<u8>> = ns.live_keys.read().iter().cloned().collect();
+                for key in keys {
+                    if let Err(e) = self.engine.remove(table, &key) {
+                        tracing::warn!(
+                            table = %table,
+                            error = %e,
+                            "F2: drop_table 删除单个 key 失败，继续清理其余 key"
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    table = %table,
+                    error = %e,
+                    "F2: drop_table 取 namespace 失败（namespace 未注册？），跳过物理删除"
+                );
+            }
+        }
         // 清理 entity_graph 注册（Plan 4 核心：删除实例级 schema 记录）
         self.entity_graph.read().remove(table);
         // 清理行缓存，防止已删除表的残留查询
         self.record_cache.write().remove(table);
-        // 注意：物理数据由 compaction/GC 回收，PksEngine 不提供 drop_namespace
         Ok(())
     }
 

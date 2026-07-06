@@ -18,19 +18,28 @@ impl DsqpExecutor {
         // 支持串行(steps 数组)和并行(steps Map)两种模式
         let has_serial = !req.pipeline_steps.is_empty();
         let has_parallel = req.pipeline_steps_parallel.is_some();
-        if !has_serial && !has_parallel && req.on_error.is_empty() {
+
+        // BUG-18-001 修复：空步骤应该被拒绝，无论 on_error 是否为空
+        // on_error 只在有步骤失败时才会执行，空步骤时无法触发
+        if !has_serial && !has_parallel {
             return Err(PksError::ValidationError("pipeline 步骤不能为空".into()));
         }
 
-        // §10.3.4: 批量操作步数上限
+        // §10.3.4: 批量操作步数上限（仅适用于串行模式）
+        // 并行模式的限制由 parallel.rs 中的 MAX_PIPELINE_STEPS (100) 控制
         const MAX_BATCH_STEPS: usize = 20;
+
+        // BUG-18-002 修复：并行步骤应该跳过 mod.rs 的步数检查
+        // 因为 parallel.rs 有自己的 MAX_PIPELINE_STEPS = 100 限制
         let total_steps = req.pipeline_steps.len()
             + req
                 .pipeline_steps_parallel
                 .as_ref()
                 .map(|m| m.len())
                 .unwrap_or(0);
-        if total_steps > MAX_BATCH_STEPS {
+
+        // 只有在有串行步骤时才应用 MAX_BATCH_STEPS 限制
+        if has_serial && total_steps > MAX_BATCH_STEPS {
             return Ok(DsqpResponse {
                 status: "error".into(),
                 data: vec![],

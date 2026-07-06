@@ -92,4 +92,40 @@ impl VectorStore {
     pub(crate) fn estimated_growth_rate(&self) -> usize {
         self.insert_timestamps.len()
     }
+
+    // ── W10: 自学习引擎监控接口 ──
+
+    /// 获取 ADWIN 漂移检测统计：(drift_count, window_mean)
+    pub(crate) fn adwin_drift_stats(&self) -> (u64, f64) {
+        self.self_learning.adwin_drift_stats()
+    }
+
+    /// 快速适配新任务（MAML 元学习），返回每步损失曲线
+    pub(crate) fn fast_adapt(&mut self, samples: &[(Vec<f32>, f32)]) -> Vec<f32> {
+        self.self_learning.fast_adapt(samples)
+    }
+
+    /// 诊断自学习引擎状态
+    pub(crate) fn diagnose_self_learning(&mut self) -> String {
+        let (drift_count, window_mean) = self.adwin_drift_stats();
+        let lethe_stats = self.self_learning.lethe_stats();
+
+        // 使用 fast_adapt 进行诊断性适配
+        let diagnostic_samples = vec![
+            (vec![1.0, 0.0, 0.0], 0.9),
+            (vec![0.0, 1.0, 0.0], 0.8),
+            (vec![0.0, 0.0, 1.0], 0.7),
+        ];
+        let losses = self.fast_adapt(&diagnostic_samples);
+        let final_loss = losses.last().unwrap_or(&0.0);
+
+        format!(
+            "drift={}, window_mean={:.3}, lethe_units={}/{}, adapt_loss={:.4}",
+            drift_count,
+            window_mean,
+            lethe_stats.0,
+            lethe_stats.1,
+            final_loss
+        )
+    }
 }

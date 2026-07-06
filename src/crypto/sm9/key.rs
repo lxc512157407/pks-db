@@ -171,9 +171,47 @@ impl Sm9MasterKey {
     }
 
     /// 从字节恢复主密钥
+    ///
+    /// 安全检查：
+    /// - 拒绝空字节输入（会导致零私钥）
+    /// - 拒绝短于 32 字节的输入（左侧填充零会导致弱私钥）
+    /// - 拒绝零私钥（会导致恒等点主公钥，破坏安全性）
+    /// - 拒绝大于或等于曲线阶数的私钥（不在有效范围内）
     pub fn from_private_key(bytes: &[u8]) -> PksResult<Self> {
+        // 安全检查 1：拒绝空字节输入
+        if bytes.is_empty() {
+            return Err(PksError::ValidationError(
+                "SM9: from_private_key 拒绝空字节输入（会导致零私钥）".to_string(),
+            ));
+        }
+
+        // 安全检查 2：拒绝短于 32 字节的输入（左侧填充零会导致弱私钥）
+        if bytes.len() < 32 {
+            return Err(PksError::ValidationError(
+                format!(
+                    "SM9: from_private_key 拒绝短字节输入（{} 字节 < 32 字节，会导致弱私钥）",
+                    bytes.len()
+                ),
+            ));
+        }
+
         let curve = Sm9Curve::params();
         let ks = U256::from_bytes_be(bytes)?;
+
+        // 安全检查 3：拒绝零私钥（会导致恒等点主公钥，破坏安全性）
+        if ks.is_zero() {
+            return Err(PksError::ValidationError(
+                "SM9: from_private_key 拒绝零私钥（会导致恒等点主公钥，破坏安全性）".to_string(),
+            ));
+        }
+
+        // 安全检查 4：拒绝大于或等于曲线阶数的私钥（不在有效范围内）
+        if !ks.lt(&curve.n) {
+            return Err(PksError::ValidationError(
+                "SM9: from_private_key 拒绝无效私钥（私钥必须小于曲线阶数 n）".to_string(),
+            ));
+        }
+
         let p2 = g2_generator(&curve);
         // Ppub = [ks]·P2（G2 上的点）
         let ppub = ec2_scalar_mul(&ks, &p2, &curve);

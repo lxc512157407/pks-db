@@ -95,6 +95,7 @@ impl DsqpResponse {
             valid: Some(valid),
             trace_id: None,
             has_more: None,
+            search_mode: None,
         }
     }
 
@@ -118,6 +119,7 @@ impl DsqpResponse {
             valid: None,
             trace_id: None,
             has_more: None,
+            search_mode: None,
         }
     }
 }

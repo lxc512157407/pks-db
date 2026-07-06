@@ -13,7 +13,6 @@ use pks_db::PksError;
 use pks_db::entity::EntityDef;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::storage::wal::reader::crc32;
 use pks_db::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
 use serde_json::json;
 use std::collections::HashMap;
@@ -157,6 +156,13 @@ fn wal19_file_rotation_creates_old_file() {
     // Act — 写入多条 entry 触发轮转
     for i in 0..30 {
         let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "rotate_test".to_string(), i, vec![b'x'; 128]);
+        let entry = WalEntry::new(
+            0, 0, 0,
+            WalOpType::Insert,
+            "rotate_test".to_string(),
+            i,
+            vec![b'x'; 128],
+        );
         wal.write(entry).expect("WAL 写入失败");
     }
     drop(wal);
@@ -194,6 +200,13 @@ fn wal20_drop_flushes_pending_writes_to_disk() {
 
     // Act — 写入数据后 drop（触发 Drop 清理：关闭通道 + join 后台线程）
     let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "drop_test".to_string(), 42, b"persistent_data".to_vec());
+    let entry = WalEntry::new(
+        0, 0, 0,
+        WalOpType::Insert,
+        "drop_test".to_string(),
+        42,
+        b"persistent_data".to_vec(),
+    );
     let lsn = wal.write(entry).expect("WAL 写入失败");
     drop(wal);
     std::thread::sleep(Duration::from_millis(100));
@@ -224,6 +237,21 @@ fn wal22_invalid_op_type_returns_invalid_data() {
     let record_len: u32 =
         8 + 8 + 8 + 1 + 2 + table_str.len() as u32 + 8 + 4 + data.len() as u32 + 4;
     let checksum = crc32(&data);
+    // Arrange — 构造最小合法记录，但 op type 设为非法值 99（ARIES 格式）
+    // 记录格式：record_len(4B) + lsn(8B) + txn_id(8B) + prev_lsn(8B) + op(1B)
+    //           + table_len(2B) + table(NB) + key(8B) + data_len(4B) + data(NB) + checksum(4B)
+    let table_str = "t1";
+    let data: Vec<u8> = vec![];
+    let record_len: u32 = 8 + 8 + 8 + 1 + 2 + table_str.len() as u32 + 8 + 4 + data.len() as u32 + 4;
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&1u64.to_le_bytes()); // lsn
+    hasher.update(&0u64.to_le_bytes()); // txn_id
+    hasher.update(&0u64.to_le_bytes()); // prev_lsn
+    hasher.update(&[99u8]); // op_type
+    hasher.update(table_str.as_bytes());
+    hasher.update(&42i64.to_le_bytes()); // key
+    hasher.update(&data);
+    let checksum = hasher.finalize();
 
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());

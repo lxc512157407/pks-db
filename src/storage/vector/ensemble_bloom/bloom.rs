@@ -98,6 +98,7 @@ impl EnsembleLearnedBloomFilter {
     }
 
     /// 在线训练 oracle
+    #[allow(clippy::cognitive_complexity)] // Oracle 训练包含多层循环和条件分支（不同特征维度/阈值训练），拆分会破坏算法完整性
     pub fn train_oracles(&mut self, negatives: &[Vec<f32>]) {
         // 读取 feature_dim 字段用于训练诊断
         tracing::debug!(

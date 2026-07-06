@@ -250,7 +250,7 @@ impl GpuContext {
     /// 首次上传时分配 HOST_VISIBLE|HOST_COHERENT 内存并绑定。
     pub(crate) fn upload_buffer_u32(&self, buf: vk::Buffer, data: &[u32]) -> Result<(), String> {
         let raw = buf.as_raw();
-        let data_bytes = (data.len() * std::mem::size_of::<u32>()) as u64;
+        let data_bytes = std::mem::size_of_val(data) as u64;
         // 池化复用：buffer 已绑定 memory 时直接 map 写入，零分配开销
         let existing = self.buffer_mem.read().get(&raw).copied();
         let memory = if let Some(m) = existing {

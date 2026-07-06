@@ -40,38 +40,42 @@ pub struct ConfigOverride {
     /// 插件覆盖
     #[serde(default)]
     pub plugins: Option<PluginConfigOverride>,
+    /// 自动向量化配置覆盖（暂不支持，沿用 base）
+    #[serde(default, skip)]
+    pub embed: Option<crate::storage::auto_embed::EmbedGlobalConfig>,
 }
 
-/// 生成顶层 `ConfigOverride::apply`（S1.19 宏消除重复）
-///
-/// `version` 直接透传 base（顶层版本不受覆盖影响），
-/// 其余字段走 `Some(覆盖).apply(base) / None(沿用 base)` 模式。
-/// 这样顶层 apply 不再手写 40 行样板代码，函数长度合规。
-macro_rules! impl_config_override_apply {
-    ($override:ty, $base:path, { $($field:ident),+ $(,)? }) => {
-        impl $override {
-            /// 将覆盖应用到 base，Some 字段采用覆盖值，None 字段沿用 base
-            pub fn apply(&self, base: &$base) -> $base {
-                $base {
-                    version: base.version,
-                    $($field: self.$field.as_ref()
-                        .map(|o| o.apply(&base.$field))
-                        .unwrap_or_else(|| base.$field.clone()),)+
-                }
-            }
+impl ConfigOverride {
+    /// 将覆盖应用到 base，Some 字段采用覆盖值，None 字段沿用 base
+    pub fn apply(&self, base: &super::PksConfig) -> super::PksConfig {
+        super::PksConfig {
+            version: base.version,
+            bitcask: self.bitcask.as_ref()
+                .map(|o| o.apply(&base.bitcask))
+                .unwrap_or_else(|| base.bitcask.clone()),
+            hnsw: self.hnsw.as_ref()
+                .map(|o| o.apply(&base.hnsw))
+                .unwrap_or_else(|| base.hnsw.clone()),
+            bm25: self.bm25.as_ref()
+                .map(|o| o.apply(&base.bm25))
+                .unwrap_or_else(|| base.bm25.clone()),
+            semantic_cache: self.semantic_cache.as_ref()
+                .map(|o| o.apply(&base.semantic_cache))
+                .unwrap_or_else(|| base.semantic_cache.clone()),
+            learning: self.learning.as_ref()
+                .map(|o| o.apply(&base.learning))
+                .unwrap_or_else(|| base.learning.clone()),
+            security: self.security.as_ref()
+                .map(|o| o.apply(&base.security))
+                .unwrap_or_else(|| base.security.clone()),
+            plugins: self.plugins.as_ref()
+                .map(|o| o.apply(&base.plugins))
+                .unwrap_or_else(|| base.plugins.clone()),
+            // embed 配置暂不支持覆盖，直接沿用 base
+            embed: base.embed.clone(),
         }
-    };
+    }
 }
-
-impl_config_override_apply!(ConfigOverride, super::PksConfig, {
-    bitcask,
-    hnsw,
-    bm25,
-    semantic_cache,
-    learning,
-    security,
-    plugins,
-});
 
 /// 为子配置 Override 生成 `apply` 实现（S1.19 宏消除重复）
 ///

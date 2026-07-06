@@ -113,6 +113,10 @@ impl SVFusionEngine {
 
     fn update_batch_stats(&mut self, start: std::time::Instant, n: usize) {
         let elapsed = start.elapsed().as_micros() as f32;
+        // BUG-8 修复：n=0 时 elapsed/0.0 = Inf 污染 avg_latency_us，直接跳过统计更新
+        if n == 0 {
+            return;
+        }
         self.data.stats.total_queries += n;
         self.data.stats.avg_latency_us = if self.data.stats.total_queries <= n {
             elapsed / n as f32

@@ -218,6 +218,8 @@ pub(crate) struct EcBuffers {
 /// px_buf/py_buf 固定 32 字节（256-bit 点坐标），永不扩容。
 /// scalar_buf / rx_buf / ry_buf / inf_buf 按 batch 大小扩容，只增不减。
 #[cfg(feature = "gpu")]
+#[cfg(feature = "gpu")]
+#[derive(Default)]
 pub(crate) struct EcBufferPool {
     /// 当前池化的 buffer 集合（首次调用或扩容后建立）
     pub(crate) bufs: Option<EcBuffers>,
@@ -227,16 +229,4 @@ pub(crate) struct EcBufferPool {
     pub(crate) result_cap: u64,
     /// inf_buf 当前容量（字节）
     pub(crate) inf_cap: u64,
-}
-
-#[cfg(feature = "gpu")]
-impl Default for EcBufferPool {
-    fn default() -> Self {
-        Self {
-            bufs: None,
-            scalar_cap: 0,
-            result_cap: 0,
-            inf_cap: 0,
-        }
-    }
 }

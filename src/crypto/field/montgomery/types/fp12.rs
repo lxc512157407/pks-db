@@ -272,6 +272,7 @@ impl Fp12Mont {
     ///
     /// 算法：从高位到低位扫描，2-bit 窗口预计算 f¹、f²、f³，每 2 bit 做 2 次
     /// cyclotomic_sqr + 至多 1 次 mul，相比朴素 square-and-multiply 约 1.5-2x 加速。
+    #[allow(clippy::cognitive_complexity)] // 密码学核心算法：指数运算包含多层条件分支（窗口预计算/循环展开/特殊值处理），拆分会破坏算法完整性
     pub fn cyclotomic_pow(&self, exp: &U256) -> Self {
         // 全零指数 → 单位元
         if exp.is_zero() {

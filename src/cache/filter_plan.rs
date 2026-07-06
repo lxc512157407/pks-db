@@ -6,7 +6,7 @@
 //! 设计：
 //! - FilterPlan：已编译的过滤条件（字段名 + 操作符 + 值）
 //! - 复用 PlanCache<T> 泛型缓存（moka TinyLFU，300s TTL）
-//! - 全局 FILTER_PLAN_CACHE 实例，容量 1000
+//! - S-3 修复：支持实例级缓存
 
 use super::plan_cache::PlanCache;
 use serde_json::Value;
@@ -50,18 +50,13 @@ impl FilterPlan {
                 }
                 FilterOp::Gt(lo) => serde_json::json!({ "$gte": lo }),
                 FilterOp::Lt(hi) => serde_json::json!({ "$lte": hi }),
-                FilterOp::In(items) => Value::Array(items.clone()),
+                FilterOp::In(items) => serde_json::json!({ "$in": items }),
             };
             map.insert(field.clone(), v);
         }
         map
     }
 }
-
-/// 全局 Filter Plan 缓存（容量 1000，300s TTL）
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static FILTER_PLAN_CACHE: once_cell::sync::Lazy<PlanCache<FilterPlan>> =
-    once_cell::sync::Lazy::new(|| PlanCache::new(1000));
 
 /// 计算过滤条件的指纹（用于 cache key）
 ///
@@ -77,14 +72,17 @@ fn compute_filter_fingerprint(filters: &HashMap<String, Value>) -> String {
     format!("filter:{}", parts.join("|"))
 }
 
-/// 预编译过滤条件，返回 filter_id（可缓存复用）
+/// 使用指定 PlanCache 预编译过滤条件，返回 filter_id
 ///
 /// 相同过滤条件多次调用返回相同 filter_id，计划只编译一次。
-pub fn prepare_filter(filters: &HashMap<String, Value>) -> String {
+pub fn prepare_filter_with_cache(
+    cache: &PlanCache<FilterPlan>,
+    filters: &HashMap<String, Value>,
+) -> String {
     let fp = compute_filter_fingerprint(filters);
 
     // 已缓存则直接返回
-    if FILTER_PLAN_CACHE.get_plan(&fp).is_some() {
+    if cache.get_plan(&fp).is_some() {
         return fp;
     }
 
@@ -98,20 +96,8 @@ pub fn prepare_filter(filters: &HashMap<String, Value>) -> String {
         filters: compiled,
         fingerprint: fp.clone(),
     };
-    FILTER_PLAN_CACHE.insert_plan(fp.clone(), plan);
+    cache.insert_plan(fp.clone(), plan);
     fp
-}
-
-/// 获取已编译的过滤计划（零解析路径）
-///
-/// 返回 None 表示 filter_id 未命中缓存，调用方需回退到正常解析路径。
-pub fn get_filter_plan(filter_id: &str) -> Option<FilterPlan> {
-    FILTER_PLAN_CACHE.get_plan(filter_id)
-}
-
-/// A-81 S-2: 清空全部过滤计划缓存。
-pub fn clear_filter_plan_cache() {
-    FILTER_PLAN_CACHE.clear();
 }
 
 /// 编译单个过滤条件为 FilterOp

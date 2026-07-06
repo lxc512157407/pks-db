@@ -13,9 +13,21 @@
 //! 插入是叠加性的，互不覆盖；故并行线程下 prepare→get 无竞态。破坏性的 clear
 //! 生命周期测试隔离在独立文件 `filter_plan_cache_clear_tests.rs`（独立进程）。
 
-use pks_db::cache::filter_plan::{FilterOp, FilterPlan, get_filter_plan, prepare_filter};
+use pks_db::cache::filter_plan::{FilterOp, FilterPlan};
+use pks_db::cache::CacheManager;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+
+// F6: filter_plan 全局 free fn 已移除（实例化到 CacheManager）。本文件原测全局缓存语义，
+// 故用测试专用共享 CacheManager + 本地同名包装保持原语义（唯一 field 名隔离 key）。
+static FILTER_COV_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn prepare_filter(filters: &HashMap<String, Value>) -> String {
+    FILTER_COV_CM.prepare_filter(filters)
+}
+fn get_filter_plan(filter_id: &str) -> Option<FilterPlan> {
+    FILTER_COV_CM.get_filter_plan(filter_id)
+}
 
 // ------------------------------------------------------------------------
 // 辅助：直接构造 FilterPlan，隔离测试 to_filters_map（不经全局缓存）

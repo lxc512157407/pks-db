@@ -44,6 +44,20 @@ fn encode_wal_record(entry: &WalEntry) -> Vec<u8> {
     let table_bytes = entry.table.as_bytes();
     let record_len: u32 =
         (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
+    WalEntry::new(
+        lsn, 0, 0,
+        op,
+        table.to_string(),
+        key,
+        data,
+    )
+}
+
+/// 手工编码一条 WAL 记录字节流（与 write_record ARIES 格式一致）
+fn encode_wal_record(entry: &WalEntry) -> Vec<u8> {
+    let table_bytes = entry.table.as_bytes();
+    // ARIES: +8 txn_id +8 prev_lsn
+    let record_len: u32 = (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
     buf.extend_from_slice(&entry.lsn.to_le_bytes());
@@ -419,6 +433,15 @@ fn wal_reader_checksum_mismatch_returns_invalid_data() {
 fn wal_reader_invalid_op_type_returns_invalid_data() {
     // Arrange — 手工构造（ARIES 新格式）：lsn + txn_id + prev_lsn 后跟非法 op_type=99
     // op_type 校验在 checksum 校验之前触发，故 checksum 字段值任意
+    // Arrange — 手工构造：ARIES 格式，非法 op_type=99
+    let data: Vec<u8> = vec![];
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&1u64.to_le_bytes()); // lsn
+    hasher.update(&0u64.to_le_bytes()); // txn_id
+    hasher.update(&0u64.to_le_bytes()); // prev_lsn
+    hasher.update(&[99u8]); // 非法 op_type
+    hasher.update(&0i64.to_le_bytes()); // key
+    let checksum = hasher.finalize();
     let record_len: u32 = (8 + 8 + 8 + 1 + 2 + 0 + 8 + 4 + 0 + 4) as u32;
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
@@ -451,6 +474,16 @@ fn wal_reader_invalid_utf8_table_returns_invalid_data() {
     // Arrange — table 字段含非法 UTF-8 序列 0xFF 0xFE（ARIES 新格式）
     // UTF-8 校验在 checksum 校验之前触发，故 checksum 字段值任意
     let bad_table: Vec<u8> = vec![0xFF, 0xFE];
+    // Arrange — table 字段含非法 UTF-8 序列 0xFF 0xFE（ARIES 格式）
+    let bad_table: Vec<u8> = vec![0xFF, 0xFE];
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&1u64.to_le_bytes()); // lsn
+    hasher.update(&0u64.to_le_bytes()); // txn_id
+    hasher.update(&0u64.to_le_bytes()); // prev_lsn
+    hasher.update(&[WalOpType::Insert as u8]);
+    hasher.update(&bad_table);
+    hasher.update(&0i64.to_le_bytes()); // key
+    let checksum = hasher.finalize();
     let record_len: u32 = (8 + 8 + 8 + 1 + 2 + bad_table.len() + 8 + 4 + 0 + 4) as u32;
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
@@ -458,6 +491,7 @@ fn wal_reader_invalid_utf8_table_returns_invalid_data() {
     buf.extend_from_slice(&0u64.to_le_bytes()); // txn_id
     buf.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
     buf.push(WalOpType::Insert as u8); // op
+    buf.push(WalOpType::Insert as u8);
     buf.extend_from_slice(&(bad_table.len() as u16).to_le_bytes());
     buf.extend_from_slice(&bad_table);
     buf.extend_from_slice(&0i64.to_le_bytes()); // key

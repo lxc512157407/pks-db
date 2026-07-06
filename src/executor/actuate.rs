@@ -208,8 +208,10 @@ impl DsqpExecutor {
                 name
             )));
         }
+        // BUG-17-2 FIX: 大小写不敏感危险脚本检测
         let dangerous = ["rm", "del", "format", "shutdown", "reboot", "kill", "halt"];
-        if dangerous.contains(&name) {
+        let name_lower = name.to_lowercase();
+        if dangerous.contains(&name_lower.as_str()) {
             return Err(PksError::ValidationError(format!(
                 "禁止执行危险脚本: {}",
                 name

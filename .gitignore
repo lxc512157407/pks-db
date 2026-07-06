@@ -73,3 +73,13 @@ mutants.out.old/
 
 # jscpd / 存储克隆分析产物（生成的报告，不应入库）
 /report/
+
+# 测试运行产物 / 备份文件（F6 清理：避免提交到仓库）
+*.wal
+*.wal.old
+*.pksb
+备份*
+backup*
+r21_*.txt
+test21_*.txt
+/test/

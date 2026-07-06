@@ -16,9 +16,14 @@
 
 mod config;
 mod manager;
+mod presets;
 mod provider;
 pub use config::EmbedConfig;
 pub use manager::AutoEmbedManager;
+pub use presets::{
+    EmbedCacheConfig, EmbedFallbackConfig, EmbedGlobalConfig, EmbedPreset, EmbedServiceConfig,
+    TableEmbedConfig,
+};
 pub use provider::{
     DummyProvider, EmbeddingProvider, PassthroughProvider, RemoteProvider, RemoteProviderConfig,
 };

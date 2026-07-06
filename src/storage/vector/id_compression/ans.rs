@@ -93,6 +93,7 @@ impl CompressedInvertedList {
             let take = code.len().min(code_len);
             pq_codes.extend_from_slice(&code[..take]);
             // 短码用 0 填充至 code_len
+            #[allow(clippy::same_item_push)] // ANS 算法：循环中逐条填充，不能用 resize 替代
             for _ in take..code_len {
                 pq_codes.push(0);
             }

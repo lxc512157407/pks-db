@@ -79,7 +79,14 @@ pub fn sm9_kdf(z: &[u8], klen: usize) -> Vec<u8> {
         let hash = hasher.finalize();
         let take = (klen - output.len()).min(32);
         output.extend_from_slice(&hash[..take]);
-        ct += 1;
+        // BUG-1 修复：ct += 1 在 ct=u32::MAX 时溢出（debug panic / release wrapping
+        // 导致重复计数器值和弱密钥）。SM9 规范限制 klen ≤ (2^32-1)*32。
+        // 使用 saturating_add 防止溢出；达到 u32::MAX 时停止扩展（防止无限循环）。
+        let prev_ct = ct;
+        ct = ct.saturating_add(1);
+        if ct == prev_ct {
+            break;
+        }
     }
     output
 }

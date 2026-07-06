@@ -190,11 +190,22 @@ fn update_aggregate(
     let record_id = extract_record_id(data);
     match event_type {
         ChangeEventType::Insert => {
+            // BugHunt-18 修复（铁律 9 真修）：始终登记 record_values，保持
+            // `count == record_values.len()` 不变量——Delete/Update 都依赖它精确调整计数。
+            //
+            // 原实现仅在聚合字段为数值时登记 record_values，但 `*count += 1` 无条件执行。
+            // 当插入行缺少/非数值聚合字段时：count 计了该行，record_values 却没有它的条目，
+            // 二者不一致导致后续腐败：
+            //   - Delete 该行 → record_values.remove 返回 None → noop → count 永久虚高（漂移）；
+            //   - Update 该行 → record_values.insert 返回 None → 误判新记录 → count 再 +1（单行双计）；
+            //   - avg = sum / count 分母被无字段行抬高 → 失真。
+            //
+            // 修复：缺失/非数值字段按 0.0 登记并计入 sum（对 sum 无影响），count 语义不变
+            // （= 未删除记录数），仅消除不一致。既有行为「无字段行 count=1, sum=0」保留。
+            let v = data.get(field).and_then(|val| val.as_f64()).unwrap_or(0.0);
             *count += 1;
-            if let Some(v) = data.get(field).and_then(|v| v.as_f64()) {
-                *sum += v;
-                record_values.insert(record_id, v);
-            }
+            *sum += v;
+            record_values.insert(record_id, v);
         }
         ChangeEventType::Delete => {
             if let Some(old_val) = record_values.remove(&record_id) {

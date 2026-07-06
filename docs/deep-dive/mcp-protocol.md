@@ -32,7 +32,7 @@ src/mcp/
 │   ├── mod.rs          # McpServer 主结构，JSON-RPC over stdin/stdout
 │   ├── handlers.rs     # 方法处理器（initialize/tools/resources/prompts）
 │   ├── registry.rs     # Tool/Resource/Prompt 静态定义
-│   ├── tools.rs        # DSQP v1.5 路由层（9 ops → 60+ 内部操作）
+│   ├── tools.rs        # DSQP v1.5 路由层（9 ops → 65+ 内部操作）
 │   ├── tools_route.rs  # 9 个 DSQP 操作 → DsqpOperation 智能路由
 │   ├── tools_translate.rs # 过滤器翻译、select 解析、聚合函数解析
 │   ├── tools_transact.rs  # 事务（saga/pipeline）字段填充
@@ -108,7 +108,7 @@ PKS-DB MCP 服务端实现 **2025-11-25** 协议版本，相比旧版 2024-11-05
 
 **源码位置**: [`server/tools.rs`](../../src/mcp/server/tools.rs) · [`tools_route.rs`](../../src/mcp/server/tools_route.rs) · [`tools_translate.rs`](../../src/mcp/server/tools_translate.rs)
 
-这是 MCP 层最核心的设计：将 AI 友好的 9 个高层操作智能路由到 60+ 个内部 `DsqpOperation`。
+这是 MCP 层最核心的设计：将 AI 友好的 9 个高层操作智能路由到 65+ 个内部 `DsqpOperation`。
 
 ### 统一入口：`call_dsqp`
 

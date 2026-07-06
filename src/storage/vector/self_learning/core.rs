@@ -32,6 +32,8 @@ pub struct SelfLearningEngine {
     pub estune: ESTuneManager,
     pub query_learner: QueryPlanLearner,
     pub drift_detector: DriftDetector,
+    pub adwin_detector: AdwinDetector,
+    pub ddm_detector: DdmDetector,
     pub workload_tuner: WorkloadTuner,
     pub unified_learner: UnifiedLearner,
     pub few_shot: FewShotAdapter,
@@ -50,6 +52,8 @@ impl Default for SelfLearningEngine {
             estune: ESTuneManager::new(),
             query_learner: QueryPlanLearner::new(),
             drift_detector: DriftDetector::new(),
+            adwin_detector: AdwinDetector::new(),
+            ddm_detector: DdmDetector::new(),
             workload_tuner: WorkloadTuner::new(),
             unified_learner: UnifiedLearner::new(),
             few_shot: FewShotAdapter::new(),
@@ -119,7 +123,16 @@ impl SelfLearningEngine {
         );
         self.feedback_lethe(dim, k, &features, accuracy);
         self.feedback_estune(dim, k, has_filter, filter_count, accuracy);
-        let fs_pred = self.feedback_few_shot(&features, accuracy);
+        // W10: 使用带损失曲线的 FewShot 反馈，监控收敛性
+        let (fs_pred, losses) = self.feedback_few_shot_with_loss(&features, accuracy);
+        if !losses.is_empty() {
+            tracing::debug!(
+                few_shot_pred = fs_pred,
+                final_loss = losses.last().unwrap_or(&0.0),
+                loss_steps = losses.len(),
+                "FewShot: 适应与收敛监控"
+            );
+        }
         self.cached_few_shot_pred = fs_pred;
     }
 
@@ -137,6 +150,8 @@ impl SelfLearningEngine {
     }
 
     /// 为新查询推荐策略
+    ///
+    /// 综合 SEFRQO 和 Lethe 信号，返回 (策略名, 预测延迟)
     pub fn recommend_strategy(
         &mut self,
         dim: usize,
@@ -155,6 +170,23 @@ impl SelfLearningEngine {
 
         let fp = QueryPlanLearner::fingerprint_query(dim, k, has_filter, filter_count);
         let recommendation = self.query_learner.recommend_strategy(fp);
+        let ewma_recommendation = self.query_learner.recommend_strategy_ewma(fp);
+
+        self.log_strategy_comparison(fp, &task_id, lethe_pred, &recommendation, &ewma_recommendation);
+        self.select_best_recommendation(recommendation, ewma_recommendation)
+    }
+
+    fn log_strategy_comparison(
+        &self,
+        fp: u64,
+        task_id: &str,
+        lethe_pred: Option<f32>,
+        _recommendation: &Option<(String, u64)>,
+        ewma_recommendation: &Option<(String, f64)>,
+    ) {
+        if let Some((ewma_name, ewma_latency)) = ewma_recommendation {
+            tracing::debug!(fp, ewma_strategy = %ewma_name, ewma_latency, "SEFRQO: EWMA 推荐");
+        }
 
         let comparison = self.query_learner.get_strategy_comparison(fp);
         for (name, avg_latency, best_latency, ewma_latency) in &comparison {
@@ -163,26 +195,26 @@ impl SelfLearningEngine {
         if let Some(pred) = lethe_pred {
             tracing::debug!(task_id = %task_id, lethe_prediction = pred, "lethe prior signal");
         }
+    }
 
-        // EWMA 投票：捕捉近期性能变化趋势。best_latency 只看历史最优（可能已过时），
-        // EWMA 对近期反馈更敏感。当二者推荐不同策略时，说明原最优策略近期正在退化，
-        // 此时优先采用 EWMA 推荐的策略（加法式融合，不删除 best_latency 路径）。
-        let ewma_rec = self.query_learner.recommend_strategy_ewma(fp);
-        let final_rec = match (&recommendation, &ewma_rec) {
-            (Some((best_name, _best_us)), Some((ewma_name, ewma_lat))) if best_name != ewma_name => {
-                tracing::info!(
-                    fp,
-                    best_latency_pick = %best_name,
-                    ewma_pick = %ewma_name,
-                    ewma_latency_us = ewma_lat,
-                    "SEFRQO: best_latency 与 EWMA 分歧，采用 EWMA（近期趋势）"
-                );
-                Some((ewma_name.clone(), *ewma_lat as u64))
-            }
-            _ => recommendation,
-        };
-
-        final_rec
+    fn select_best_recommendation(
+        &self,
+        recommendation: Option<(String, u64)>,
+        ewma_recommendation: Option<(String, f64)>,
+    ) -> Option<(String, u64)> {
+        if let (Some((base_name, base_latency)), Some((ewma_name, ewma_latency))) = (&recommendation, ewma_recommendation)
+            && ewma_latency < *base_latency as f64 * 0.9
+        {
+            tracing::info!(
+                base_strategy = %base_name,
+                ewma_strategy = %ewma_name,
+                base_us = base_latency,
+                ewma_us = ewma_latency,
+                "SEFRQO: EWMA 推荐更优，切换策略"
+            );
+            return Some((ewma_name.clone(), ewma_latency as u64));
+        }
+        recommendation
     }
 
     /// 为工作负载推荐参数
@@ -221,9 +253,22 @@ impl SelfLearningEngine {
         rec
     }
 
+    /// 快速适配新任务（MAML 元学习）
+    ///
+    /// 使用 Few-Shot 学习器快速适配新任务，返回每步的损失曲线。
+    /// 用于验证 MAML 的 5 次迭代收敛性。
+    pub fn fast_adapt(&mut self, samples: &[(Vec<f32>, f32)]) -> Vec<f32> {
+        self.few_shot.fast_adapt_with_loss(samples)
+    }
+
     /// 获取 Lethe 持续学习器的统计信息
     pub fn lethe_stats(&self) -> (usize, usize, f32) {
         self.lethe.stats()
+    }
+
+    /// 获取 ADWIN 漂移检测统计
+    pub fn adwin_drift_stats(&self) -> (u64, f64) {
+        (self.adwin_detector.drift_count(), self.adwin_detector.window_mean())
     }
 }
 

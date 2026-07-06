@@ -97,7 +97,7 @@ impl DsqpExecutor {
                 &req.filters,
                 &req.fields,
             );
-            if let Some(cached) = cache::get(&fp) {
+            if let Some(cached) = self.cache_manager.get_result(&fp) {
                 return Ok(Some((*cached).clone()));
             }
             // 近似查询缓存：命中时直接解码返回，跳过执行
@@ -139,6 +139,10 @@ impl DsqpExecutor {
                 | DsqpOperation::QueryView
                 | DsqpOperation::DropTable
                 | DsqpOperation::Metrics
+                | DsqpOperation::Actuate    // BUG-17-1 FIX: Actuate 需跳过表验证，否则安全检查会被绕过
+                | DsqpOperation::GraphAddEdge   // BUG-24-001 FIX: Graph操作跳过表验证，因为graph index动态创建
+                | DsqpOperation::GraphQueryEdge
+                | DsqpOperation::GraphQueryDegree
         ) {
             return true;
         }

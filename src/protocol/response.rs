@@ -56,6 +56,10 @@ pub struct DsqpResponse {
     // ── 分页更多标记 ──
     #[serde(skip_serializing_if = "Option::is_none")]
     pub has_more: Option<bool>,
+    // ── 搜索模式（AI 原生智能降级）──
+    // "hybrid" | "hybrid_auto_embed" | "text_only_fallback"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_mode: Option<String>,
 }
 
 impl Default for DsqpResponse {
@@ -78,6 +82,7 @@ impl Default for DsqpResponse {
             valid: None,
             trace_id: None,
             has_more: None,
+            search_mode: None,
         }
     }
 }
@@ -108,6 +113,7 @@ impl DsqpResponse {
             valid: None,
             trace_id: None,
             has_more: None,
+            search_mode: None,
         }
     }
 
@@ -132,6 +138,7 @@ impl DsqpResponse {
             valid: None,
             trace_id: None,
             has_more: None,
+            search_mode: None,
         }
     }
 
@@ -162,6 +169,7 @@ impl DsqpResponse {
             valid: None,
             trace_id: None,
             has_more: None,
+            search_mode: None,
         }
     }
 

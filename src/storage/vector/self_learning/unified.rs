@@ -188,6 +188,7 @@ impl UnifiedLearner {
     /// 5. 归一化数据量 (log10(total_vectors + 1) / 7.0)
     /// 6. 是否有过滤 (0 or 1)
     /// 7. 归一化过滤数 (log10(filter_count + 1) / 4.0)
+    #[allow(clippy::too_many_arguments)] // W10 self_learning：8 参数均为业务语义独立字段，不适合合并为结构体
     pub fn encode_task(
         dim: usize,
         k: usize,

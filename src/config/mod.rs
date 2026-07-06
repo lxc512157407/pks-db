@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 use crate::error::{PksError, PksResult};
+use crate::storage::auto_embed::EmbedGlobalConfig;
 
 pub mod env_override;
 mod hierarchy;
@@ -45,6 +46,8 @@ pub struct PksConfig {
     pub security: SecurityConfig,
     /// 插件开关配置
     pub plugins: PluginConfig,
+    /// 自动向量化配置（AI 原生核心功能）
+    pub embed: EmbedGlobalConfig,
 }
 
 impl Default for PksConfig {
@@ -58,6 +61,7 @@ impl Default for PksConfig {
             learning: LearningConfig::default(),
             security: SecurityConfig::default(),
             plugins: PluginConfig::default(),
+            embed: EmbedGlobalConfig::default(),
         }
     }
 }

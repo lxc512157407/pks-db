@@ -1158,6 +1158,7 @@ mod wal_tests {
 /// ARIES 格式（W13）: lsn(8B) + txn_id(8B) + prev_lsn(8B) + op_type(1B)
 ///                     + table_len(2B) + table + key(8B) + data_len(4B) + data + checksum(4B)
 /// checksum 由 WalEntry::new 用 crc32fast 覆盖 lsn..data 全字段计算（与 writer/reader 一致）。
+/// ARIES 格式: lsn(8B) + txn_id(8B) + prev_lsn(8B) + op_type(1B) + table_len(2B) + table + key(8B) + data_len(4B) + data + checksum(4B)
 fn build_wal_record_bytes(
     lsn: u64,
     op_type: WalOpType,
@@ -1194,6 +1195,9 @@ fn build_wal_record_bytes_full(
     // ARIES: 事务字段
     body.extend_from_slice(&txn_id.to_le_bytes());
     body.extend_from_slice(&prev_lsn.to_le_bytes());
+    // ARIES: txn_id + prev_lsn
+    body.extend_from_slice(&0u64.to_le_bytes());
+    body.extend_from_slice(&0u64.to_le_bytes());
     // op_type
     body.push(op_type as u8);
     // table string
@@ -1207,6 +1211,17 @@ fn build_wal_record_bytes_full(
     body.extend_from_slice(entry_data);
     // checksum (crc32fast over lsn..data，由 WalEntry::new 计算)
     body.extend_from_slice(&entry.checksum.to_le_bytes());
+    // checksum (crc32fast over all fields except checksum itself)
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&lsn.to_le_bytes());
+    hasher.update(&0u64.to_le_bytes()); // txn_id
+    hasher.update(&0u64.to_le_bytes()); // prev_lsn
+    hasher.update(&[op_type as u8]);
+    hasher.update(table_bytes);
+    hasher.update(&key.to_le_bytes());
+    hasher.update(entry_data);
+    let cs = hasher.finalize();
+    body.extend_from_slice(&cs.to_le_bytes());
     body
 }
 

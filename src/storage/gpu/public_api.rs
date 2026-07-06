@@ -70,7 +70,7 @@ pub(crate) fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec
         return vec![];
     }
     // BUG-15: data.len() 必须是 dim 的倍数，否则切片越界
-    if data.len() % dim != 0 {
+    if !data.len().is_multiple_of(dim) {
         return vec![];
     }
     let count = data.len() / dim;
@@ -110,7 +110,7 @@ pub fn batch_sm2_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
 /// CPU 回退：SM2 逐个标量乘法
 fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm2MulResult {
     // BugHunt-R2 FIX (BUG-16): SM2 私钥为 256 位 = 8 u32，未对齐时返回零
-    if scalars.len() % 8 != 0 {
+    if !scalars.len().is_multiple_of(8) {
         return Sm2MulResult {
             result_x: vec![],
             result_y: vec![],
@@ -223,7 +223,7 @@ pub fn batch_sm3_hash(messages: &[u32]) -> Vec<u32> {
 /// CPU 回退：逐个 SM3 哈希计算
 fn batch_sm3_hash_cpu(messages: &[u32]) -> Vec<u32> {
     // BugHunt-R2 FIX (BUG-17): SM3 512 位块 = 16 u32，未对齐时返回零
-    if messages.len() % 16 != 0 {
+    if !messages.len().is_multiple_of(16) {
         return vec![];
     }
     let count = messages.len() / 16;

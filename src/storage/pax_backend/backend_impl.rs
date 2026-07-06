@@ -94,7 +94,8 @@ impl StorageBackend for PaxBackend {
         let mut tables = write_tables(&self.tables)?;
         tables.insert(entity.table_name.clone(), PaxTable::new(entity));
         // 注册到 entity_graph（PAX backend 层也需要维护 entity 注册表）
-        let eg = self.entity_graph.read();
+        // F7: 改用写锁，与 bitcask 后端一致，消除并发 create_table 的 TOCTOU 覆盖。
+        let eg = self.entity_graph.write();
         eg.insert(entity.table_name.clone(), entity.clone());
         // P4.R1 修复：同步持久化 entity 定义到 data_dir/schemas/（支持 WAL replay 无需 save）
         if !self.data_dir.as_os_str().is_empty() {

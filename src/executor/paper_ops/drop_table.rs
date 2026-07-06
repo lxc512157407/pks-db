@@ -139,10 +139,25 @@ impl crate::executor::DsqpExecutor {
 
         // B62: 执行删除 + 级联清理索引
         self.storage.drop_table(table)?;
-        self.entity_graph.remove(table);
+        // F-new: remove_entity 已同时清理 entity_graph + relation_graph，
+        // 原先额外的 self.entity_graph.remove(table) 冗余，已移除。
         crate::entity::remove_entity(&self.entity_graph, &self.relation_graph, table);
+        // F-new: 与 PksDb::drop_table 行为对齐 —— DDL 后联动失效所有缓存。
+        // 原先仅清实例级 plan_cache，删表后该表旧查询结果仍可能命中。
+        // F6: 迁移到实例级 cache_manager（原全局 crate::cache::* 已移除）
         self.clear_plan_cache();
+        self.cache_manager.invalidate_on_ddl(table);
         self.cascade_cleanup_indexes(table);
+
+        // F-new: 持久化 schema 快照，否则重启后 entity_graph.json 仍含已删表 → 幽灵表重现。
+        // saga_journal_dir 由 PksDb::from_components 注入 persist_dir（二者同源），复用为 schema 目录。
+        // save_entity_graph 已是原子写（F3），失败时传播错误，与 PksDb::drop_table 行为一致。
+        crate::engine::entity_persist::save_entity_graph(&self.saga_journal_dir, &self.entity_graph)?;
+
+        // TODO(F-new-b): 被删表的向量索引 .pksv 文件仍残留在 {dir}/vectors/ 下，
+        // 重启后 load_vector_stores 会作为幽灵索引重新加载。需按 table 前缀删除
+        // {dir}/vectors/{table}__*.pksv（注意复用 save_vector_stores 的 CWE-22 路径校验）。
+        // 属同源幽灵数据问题，单独 PR 处理。
 
         let mut result = HashMap::new();
         result.insert("table".into(), json!(table));

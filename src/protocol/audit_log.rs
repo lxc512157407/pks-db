@@ -66,6 +66,12 @@ impl AuditLogBuffer {
 
     /// 写入一条审计日志
     pub fn push(&mut self, entry: AuditEntry) {
+        // 防御：零容量时无副作用返回，避免 `entries[0]` 越界与 `% 0` 除零 panic。
+        // capacity 由 #[doc(hidden)] pub 字段暴露（测试可构造任意值），
+        // 故必须对 0 做防御，不能假设恒为 new() 的 10000。
+        if self.capacity == 0 {
+            return;
+        }
         if self.len < self.capacity {
             self.entries.push(entry);
             self.len += 1;

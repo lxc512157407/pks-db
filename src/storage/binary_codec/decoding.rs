@@ -202,7 +202,14 @@ fn skip_object_values_depth(bytes: &[u8], depth: u32) -> Option<usize> {
         }
         pos += 1; // 跳过 0x05 tag
         let key_len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().ok()?) as usize;
-        pos += 4 + key_len;
+        pos += 4;
+        // ROUND-17 BUG-FIX-1：声明的 key_len 越界时必须返回 None。否则 pos += key_len
+        // 后 &bytes[pos..] 越界 panic（畸形/损坏输入下的拒绝服务）。守卫与
+        // decode_object_value 的对应分支保持一致。
+        if pos + key_len > bytes.len() {
+            return None;
+        }
+        pos += key_len;
         let sz = skip_value_depth(&bytes[pos..], depth)?;
         pos += sz;
     }

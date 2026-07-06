@@ -6,12 +6,16 @@
 //! 2. 内存泄漏和资源清理问题
 //! 3. 逻辑错误和边界条件
 //! 4. 数据一致性的隐蔽问题
+//!
+//! S-3 迁移：全局 static 缓存已改为实例级 CacheManager。并发测试通过 Arc<CacheManager>
+//! 在线程间共享同一实例。
 
 use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
-use pks_db::cache::filter_plan::{FilterOp, get_filter_plan, prepare_filter};
-use pks_db::cache::result_cache;
+use pks_db::cache::filter_plan::FilterOp;
+use pks_db::cache::CacheManager;
 use pks_db::protocol::DsqpResponse;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::thread;
 use serde_json::json;
 
@@ -116,7 +120,7 @@ fn bug_array_order_sensitivity() {
 /// **攻击方式**: 进行大量的 put/clear 循环，检查内存是否持续增长
 #[test]
 fn bug_memory_leak_repeated_put_clear() {
-    result_cache::clear();
+    let cm = CacheManager::with_defaults();
 
     let iterations = 1000;
     let table = "mem_leak_test";
@@ -126,16 +130,16 @@ fn bug_memory_leak_repeated_put_clear() {
         for j in 0..100 {
             let fp = format!("fp_{}_{}", i, j);
             let response = DsqpResponse::ok("select", table, vec![], None);
-            result_cache::put(fp, response, None, table);
+            cm.put_result(fp, response, table);
         }
 
         // 每 100 次清理一次
         if i % 100 == 0 {
-            result_cache::clear();
+            cm.clear_results();
         }
     }
 
-    result_cache::clear();
+    cm.clear_results();
 
     // 如果这里内存使用异常高，说明发现了内存泄漏
     // （Rust 通常不会有这个问题，但如果存在 Arc 循环引用等，仍可能泄漏）
@@ -145,29 +149,34 @@ fn bug_memory_leak_repeated_put_clear() {
 /// BUG HUNT: 测试 TABLE_FP_MAPPING 的清理问题
 ///
 /// **潜在Bug**: invalidate_table 后，TABLE_FP_MAPPING 中可能残留数据
+///
+/// 注：record_table_fp 不再是公共 API，put_result 内部自动记录映射。
+/// 通过 put_result 建立映射，再 invalidate_table 验证清理，语义等价。
 #[test]
 fn bug_table_fp_mapping_cleanup_residual() {
-    result_cache::clear();
+    let cm = CacheManager::with_defaults();
 
     let table = "cleanup_test";
 
-    // 记录多个 fp
+    // 通过 put_result 记录多个 fp（内部自动 record_table_fp）
     for i in 0..10 {
         let fp = format!("fp_{}", i);
-        result_cache::record_table_fp(table, &fp);
+        let response = DsqpResponse::ok("select", table, vec![], None);
+        cm.put_result(fp, response, table);
     }
 
     // invalidate_table 应该清理所有数据
-    result_cache::invalidate_table(table);
+    cm.invalidate_table(table);
 
     // 再次记录相同表的新 fp，应该不会有残留
     for i in 100..110 {
         let fp = format!("fp_{}", i);
-        result_cache::record_table_fp(table, &fp);
+        let response = DsqpResponse::ok("select", table, vec![], None);
+        cm.put_result(fp, response, table);
     }
 
     // 再次 invalidate
-    result_cache::invalidate_table(table);
+    cm.invalidate_table(table);
 
     // 如果这里发现残留数据（通过内部状态检查），说明发现了清理 bug
     // 但由于 TABLE_FP_MAPPING 是私有的，我们无法直接检查
@@ -185,6 +194,8 @@ fn bug_table_fp_mapping_cleanup_residual() {
 /// **攻击方式**: 使用各种奇怪的 JSON 结构，看是否能触发编译错误
 #[test]
 fn bug_compile_filter_edge_cases() {
+    let cm = CacheManager::with_defaults();
+
     let test_cases = vec![
         // 空对象
         (json!({}), "应编译为 Eq"),
@@ -205,10 +216,10 @@ fn bug_compile_filter_edge_cases() {
         filters.insert("test".to_string(), value);
 
         // 不应该 panic
-        let fp = prepare_filter(&filters);
+        let fp = cm.prepare_filter(&filters);
 
         // 应该能获取到 plan
-        let plan = get_filter_plan(&fp);
+        let plan = cm.get_filter_plan(&fp);
         assert!(plan.is_some(), "{}: 应能编译成功", desc);
 
         // 验证 plan 不为空
@@ -222,6 +233,8 @@ fn bug_compile_filter_edge_cases() {
 /// **潜在Bug**: Range(lo, hi) 在 lo > hi 时可能有问题
 #[test]
 fn bug_filter_range_with_reversed_bounds() {
+    let cm = CacheManager::with_defaults();
+
     // 这是一个边界情况：下限 > 上限
     let lo = json!(100);
     let hi = json!(10);
@@ -229,8 +242,8 @@ fn bug_filter_range_with_reversed_bounds() {
     let mut filters = HashMap::new();
     filters.insert("range".to_string(), json!({"$gte": lo, "$lte": hi}));
 
-    let fp = prepare_filter(&filters);
-    let plan = get_filter_plan(&fp).expect("应编译成功");
+    let fp = cm.prepare_filter(&filters);
+    let plan = cm.get_filter_plan(&fp).expect("应编译成功");
 
     match &plan.filters[0].1 {
         FilterOp::Range(actual_lo, actual_hi) => {
@@ -291,26 +304,24 @@ fn bug_unicode_normalization_fingerprint_collision() {
 /// **攻击方式**: 并发 put 相同的 key 但不同的 value，验证最终一致性
 #[test]
 fn bug_concurrent_put_same_key_different_values() {
-    let table = "concurrent_put_test";
-    result_cache::clear();
-
-    let fp = "same_fp_different_values";
+    let cm = Arc::new(CacheManager::with_defaults());
+    let table = "concurrent_put_test".to_string();
+    let fp = "same_fp_different_values".to_string();
     let thread_count = 10;
 
     let handles: Vec<_> = (0..thread_count)
         .map(|i| {
-            thread::spawn({
-                let table = table.to_string();
-                let fp = fp.to_string();
-                move || {
-                    let response = DsqpResponse::ok(
-                        "select",
-                        &table,
-                        vec![],
-                        Some(i as u64), // 修复：使用 u64 而不是 String
-                    );
-                    result_cache::put(fp.clone(), response, None, &table);
-                }
+            let cm = Arc::clone(&cm);
+            let table = table.clone();
+            let fp = fp.clone();
+            thread::spawn(move || {
+                let response = DsqpResponse::ok(
+                    "select",
+                    &table,
+                    vec![],
+                    Some(i as u64), // 修复：使用 u64 而不是 String
+                );
+                cm.put_result(fp.clone(), response, &table);
             })
         })
         .collect();
@@ -320,7 +331,7 @@ fn bug_concurrent_put_same_key_different_values() {
     }
 
     // 验证：最终应该有一个确定的值（后写入者胜出）
-    let result = result_cache::get(fp);
+    let result = cm.get_result(&fp);
     assert!(result.is_some(), "应该能获取到值");
 
     // 注意：我们无法预测哪个值会胜出（这是竞态条件）
@@ -328,8 +339,6 @@ fn bug_concurrent_put_same_key_different_values() {
     let result = result.unwrap();
     // 验证有某个 total 值（不一定是哪个具体值）
     let _total = result.total; // 修复：使用 total 字段而不是 transaction_id
-
-    result_cache::clear();
 }
 
 /// BUG HUNT: 测试 TTL 过期时的竞态条件

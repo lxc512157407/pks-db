@@ -4,9 +4,40 @@
 
 use std::time::Duration;
 
-use pks_db::cache::result_cache;
+use pks_db::cache::CacheManager;
 use pks_db::protocol::DsqpResponse;
 use serial_test::serial;
+
+// F6: result_cache 全局 free fn 已移除（实例化到 CacheManager）。本文件原测全局缓存语义，
+// 故用测试专用共享 CacheManager + 本地 result_cache 模块垫片保持 result_cache:: 调用不变。
+static SEMANTICS_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+
+#[allow(non_snake_case)]
+mod result_cache {
+    use super::SEMANTICS_CM;
+    use pks_db::protocol::DsqpResponse;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    pub fn clear() {
+        SEMANTICS_CM.clear_results();
+    }
+    pub fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
+        SEMANTICS_CM.get_result(fp)
+    }
+    pub fn put(
+        fp: String,
+        response: DsqpResponse,
+        _ttl: Option<Duration>,
+        table_key: &str,
+    ) -> Arc<DsqpResponse> {
+        SEMANTICS_CM.put_result(fp, response, table_key)
+    }
+    pub fn invalidate_table(table: &str) {
+        SEMANTICS_CM.invalidate_table(table);
+    }
+}
 
 fn response(table: &str, operation: &str) -> DsqpResponse {
     DsqpResponse {
