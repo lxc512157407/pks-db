@@ -6,16 +6,38 @@
 //! - plan_cache.rs: 60.00% → 98%+
 //! - ttl_bridge.rs: 31.25% → 98%+
 
-use pks_db::cache::filter_plan::{
-    prepare_filter, get_filter_plan, clear_filter_plan_cache, FilterOp, FilterPlan,
-};
+use pks_db::cache::filter_plan::{FilterOp, FilterPlan};
 use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint, hex_encode};
-use pks_db::cache::plan_cache::{PlanCache, CachedQueryPlan, get_plan, put_plan};
+use pks_db::cache::plan_cache::{PlanCache, CachedQueryPlan};
 use pks_db::cache::ttl_bridge::{register_ttl, has_ttl, is_expired};
+use pks_db::cache::CacheManager;
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use serde_json::json;
 use std::collections::HashMap;
+
+// F6: filter_plan / plan_cache 全局 free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
+static FP_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> String {
+    FP_CM.prepare_filter(f)
+}
+fn get_filter_plan(id: &str) -> Option<FilterPlan> {
+    FP_CM.get_filter_plan(id)
+}
+fn clear_filter_plan_cache() {
+    FP_CM.clear_filter_plans();
+}
+
+static PC_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn get_plan(fp: &str) -> Option<CachedQueryPlan> {
+    PC_CM.get_plan(fp)
+}
+fn put_plan(fp: String, plan: CachedQueryPlan) {
+    PC_CM.put_plan(fp, plan);
+}
 
 // ============================================================================
 // filter_plan.rs 补充测试

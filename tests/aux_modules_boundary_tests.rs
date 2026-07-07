@@ -18,20 +18,33 @@
 //! 访问；其边界（IPv6 / 0.0.0.0 / localhost / userinfo@）已由 src/net_guard.rs 内嵌
 //! `#[cfg(test)] mod tests` 覆盖（铁律 16 例外：安全关键代码私有测试内嵌），此处不重复。
 
-use pks_db::cache::filter_plan::{
-    FilterPlan, clear_filter_plan_cache, get_filter_plan, prepare_filter,
-};
+use pks_db::cache::filter_plan::FilterPlan;
 use pks_db::cache::fingerprint::{fingerprint, hex_encode, pattern_fingerprint};
 use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
 use pks_db::error::PksError;
 use pks_db::lock_util::{lock_err, lock_or_recover, read_or_recover, write_or_recover};
 use pks_db::metrics::{MetricsSnapshot, PksMetrics};
+use pks_db::cache::CacheManager;
 use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
+
+// F6: filter_plan 全局 free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
+static FP_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> String {
+    FP_CM.prepare_filter(f)
+}
+fn get_filter_plan(id: &str) -> Option<FilterPlan> {
+    FP_CM.get_filter_plan(id)
+}
+fn clear_filter_plan_cache() {
+    FP_CM.clear_filter_plans();
+}
 
 // ============================================================================
 // fingerprint.rs — hex_encode 边界

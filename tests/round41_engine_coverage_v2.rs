@@ -13,7 +13,7 @@
 //! 覆盖率驱动：针对公共API的深度测试（避免文件锁问题）
 
 use pks_db::engine::{PksDb, PksDbBuilder};
-use pks_db::engine::entity_persist::{clear_entity_schemas, delete_entity_schema};
+use pks_db::engine::entity_persist::clear_entity_schemas;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpRequest, DsqpOperation};
 use std::path::PathBuf;
@@ -113,15 +113,8 @@ mod entity_management_tests {
         assert!(true, "None路径清空应该成功");
     }
 
-    /// 测试：delete_entity_schema with None path
-    #[test]
-    fn test_delete_entity_schema_none_path() {
-        // Act: 删除None路径的schema
-        delete_entity_schema(&None, "test_table");
-
-        // Assert: 不应该panic
-        assert!(true, "None路径删除应该成功");
-    }
+    // F6/entity_persist WIP: delete_entity_schema 已移除（drop_table 改用 save_entity_graph 快照），
+    // 原 test_delete_entity_schema_none_path 测试的函数已不存在，删除该用例。
 
     /// 测试：创建多个entity
     #[test]

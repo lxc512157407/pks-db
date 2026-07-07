@@ -1,9 +1,21 @@
 /// 第9轮：Cache 缓存层测试
-use pks_db::cache::{self, fingerprint, pattern_fingerprint};
+use pks_db::cache::{self, fingerprint, pattern_fingerprint, CacheManager, CacheStats};
 use pks_db::storage::pks_backend::types::{CompactValue, Row};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+// F6: result_cache 全局 clear/stats free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
+// cache::register_ttl / has_ttl / is_expired 仍可用，保留 cache:: 前缀调用。
+static RC_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn clear() {
+    RC_CM.clear_results();
+}
+fn stats() -> CacheStats {
+    RC_CM.result_stats()
+}
 
 #[test]
 fn test_fingerprint_deterministic() {
@@ -95,7 +107,7 @@ fn test_ttl_not_expired() {
 
 #[test]
 fn test_cache_stats() {
-    let stats = cache::stats();
+    let stats = stats();
     // stats.entries >= 0 (always true, just smoke test)
     let _ = stats.entries;
     let _ = stats.total_hits;
@@ -104,7 +116,7 @@ fn test_cache_stats() {
 
 #[test]
 fn test_cache_clear_smoke() {
-    cache::clear();
+    clear();
 }
 
 #[test]

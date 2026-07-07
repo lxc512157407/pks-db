@@ -8,10 +8,22 @@
 //!
 //! 全局缓存按内容指纹寻址，固定 field 名安全（相同内容→相同 plan，无竞态）。
 
-use pks_db::cache::filter_plan::{FilterOp, FilterPlan, get_filter_plan, prepare_filter};
+use pks_db::cache::filter_plan::{FilterOp, FilterPlan};
+use pks_db::cache::CacheManager;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+
+// F6: filter_plan 全局 free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
+static FP_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> String {
+    FP_CM.prepare_filter(f)
+}
+fn get_filter_plan(id: &str) -> Option<FilterPlan> {
+    FP_CM.get_filter_plan(id)
+}
 
 // ------------------------------------------------------------------------
 

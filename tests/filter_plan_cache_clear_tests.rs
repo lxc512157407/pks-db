@@ -5,9 +5,24 @@
 //! 测试隔离在此文件，绝不会污染 `filter_plan_cov_tests.rs` 等并行测试（铁律 17）。
 //! 本文件仅 1 个测试，进程内无并行 peer，亦无 clear 竞态。
 
-use pks_db::cache::filter_plan::{clear_filter_plan_cache, get_filter_plan, prepare_filter};
+use pks_db::cache::filter_plan::FilterPlan;
+use pks_db::cache::CacheManager;
 use serde_json::json;
 use std::collections::HashMap;
+
+// F6: filter_plan 全局 free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
+static FP_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> String {
+    FP_CM.prepare_filter(f)
+}
+fn get_filter_plan(id: &str) -> Option<FilterPlan> {
+    FP_CM.get_filter_plan(id)
+}
+fn clear_filter_plan_cache() {
+    FP_CM.clear_filter_plans();
+}
 
 /// clear 移除已 prepare 的 plan；重新 prepare 后可再次命中（id 不变）。
 #[test]

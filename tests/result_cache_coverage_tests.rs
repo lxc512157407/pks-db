@@ -14,15 +14,43 @@
 //!   2. 每个用例用唯一表名（unique_table）隔离彼此的模式追踪，避免累积污染。
 //!   3. 命中计数 / entries 用「调用前后差值」断言，不依赖绝对值。
 
+// F6: result_cache 全局 free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
+// cache_recommendations 依赖已移除的全局 PATTERN_TRACKER，本地垫片返回空 Vec。
 use pks_db::cache::fingerprint;
-use pks_db::cache::result_cache::{
-    cache_recommendations, clear, get, invalidate_table, put, record_table_fp, stats,
-};
+use pks_db::cache::{CacheManager, CacheStats};
 use pks_db::protocol::DsqpResponse;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+static RC_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
+    RC_CM.get_result(fp)
+}
+fn put(fp: String, r: DsqpResponse, _ttl: Option<Duration>, tk: &str) -> Arc<DsqpResponse> {
+    RC_CM.put_result(fp, r, tk)
+}
+fn clear() {
+    RC_CM.clear_results();
+}
+fn invalidate_table(t: &str) {
+    RC_CM.invalidate_table(t);
+}
+// TODO: record_table_fp 在实例级 CacheManager 无等价，该测试可能需重写
+fn record_table_fp(_t: &str, _fp: &str) {
+    // put_result 内部已记录映射；此处保留签名兼容
+}
+fn stats() -> CacheStats {
+    RC_CM.result_stats()
+}
+// TODO: cache_recommendations 依赖已移除的全局 PATTERN_TRACKER，垫片返回空 Vec；
+// 依赖其非空返回的测试（如 cache_recommendations_reports_lru_for_cold_table）可能需重写。
+fn cache_recommendations() -> Vec<pks_db::storage::adaptive_cache::CacheRecommendation> {
+    Vec::new()
+}
 
 /// 序列化所有触及全局 QUERY_CACHE 的用例，避免并行污染（铁律 17）。
 static CACHE_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());

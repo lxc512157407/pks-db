@@ -2,8 +2,20 @@
 //!
 //! 覆盖 PlanCache<CachedQueryPlan> 实例 API 与全局 PLAN_CACHE 快照。
 
-use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache, get_plan, put_plan};
+use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
+use pks_db::cache::CacheManager;
 use std::collections::HashMap;
+
+// F6: plan_cache 全局 free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
+static PC_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn get_plan(fp: &str) -> Option<CachedQueryPlan> {
+    PC_CM.get_plan(fp)
+}
+fn put_plan(fp: String, plan: CachedQueryPlan) {
+    PC_CM.put_plan(fp, plan);
+}
 
 /// 构造一个最小可用的 CachedQueryPlan，避免每个测试重复字段
 fn make_plan(tables: Vec<&str>, is_join: bool) -> CachedQueryPlan {

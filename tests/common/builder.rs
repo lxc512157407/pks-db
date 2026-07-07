@@ -25,11 +25,18 @@
 //! ```
 
 use parking_lot::{Mutex, MutexGuard};
+use pks_db::cache::CacheManager;
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
+
+// F6: result_cache 全局 clear free fn 已移除（实例化到 CacheManager）。
+// build() 原用于清空全局缓存以保证干净起点；现缓存实例化到 PksDb，
+// 新建实例自带空缓存，此处保留共享 CM 清空调用以维持语义。
+static BUILDER_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
 
 /// 全局测试互斥锁
 ///
@@ -232,7 +239,7 @@ impl TestDbBuilder {
 
         // 2. 清空全局缓存（Plan 4 P4.R1：entity_graph 已实例化到 PksDb，无需清全局）
         if self.clear_caches {
-            pks_db::cache::clear();
+            BUILDER_CM.clear_results();
             // 注意：approx_query_cache::invalidate_table 需要逐表调用，
             // 由于 PksDb 实例隔离，此处仅清空整体缓存即可
         }

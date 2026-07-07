@@ -10,7 +10,6 @@ use pks_db::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType};
 
 /// 构造最小 WalEntry（lsn/checksum 由 write 内部覆盖）。
 fn make_entry(op: WalOpType, key: i64, data: Vec<u8>) -> WalEntry {
-    WalEntry::new(0, 0, 0, op, "test_table".to_string(), key, data)
     WalEntry::new(
         0, 0, 0,
         op,

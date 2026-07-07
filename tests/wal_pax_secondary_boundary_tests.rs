@@ -37,23 +37,6 @@ fn make_wal_entry(lsn: u64, op: WalOpType, table: &str, key: i64, data: Vec<u8>)
 }
 
 /// 手工编码一条 WAL 记录字节流（与 write_record ARIES 格式一致）
-///
-/// 格式：frame_len(4) + lsn(8) + txn_id(8) + prev_lsn(8) + op(1)
-///       + table_len(2) + table + key(8) + data_len(4) + data + crc(4)
-fn encode_wal_record(entry: &WalEntry) -> Vec<u8> {
-    let table_bytes = entry.table.as_bytes();
-    let record_len: u32 =
-        (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
-    WalEntry::new(
-        lsn, 0, 0,
-        op,
-        table.to_string(),
-        key,
-        data,
-    )
-}
-
-/// 手工编码一条 WAL 记录字节流（与 write_record ARIES 格式一致）
 fn encode_wal_record(entry: &WalEntry) -> Vec<u8> {
     let table_bytes = entry.table.as_bytes();
     // ARIES: +8 txn_id +8 prev_lsn

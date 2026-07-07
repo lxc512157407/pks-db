@@ -2,9 +2,22 @@
 //!
 //! 覆盖 Prepared Filter Plan Cache（OPT-7）的预编译、复用与 FilterOp 编译路径。
 
-use pks_db::cache::filter_plan::{FilterOp, get_filter_plan, prepare_filter};
+use pks_db::cache::filter_plan::FilterOp;
+use pks_db::cache::filter_plan::FilterPlan;
+use pks_db::cache::CacheManager;
 use serde_json::Value;
 use std::collections::HashMap;
+
+// F6: filter_plan 全局 free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
+static FP_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> String {
+    FP_CM.prepare_filter(f)
+}
+fn get_filter_plan(id: &str) -> Option<FilterPlan> {
+    FP_CM.get_filter_plan(id)
+}
 
 #[test]
 fn filter_plan_prepare_and_get() {

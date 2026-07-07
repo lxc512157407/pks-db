@@ -9,19 +9,86 @@
 //! 4. Fingerprint 边界（空输入、特殊字符、超长输入、碰撞）
 //! 5. Filter Plan 边界（空过滤器、特殊操作符、嵌套 JSON）
 
-use pks_db::cache::{
-    clear, get, invalidate_table, put, stats,
-    clear_row_cache, get_row, invalidate_row, invalidate_table_rows, put_row, row_cache_stats,
-    fingerprint, pattern_fingerprint,
-    prepare_filter, get_filter_plan, clear_filter_plan_cache,
-    get_plan, put_plan, CachedQueryPlan,
-};
+// F6: result_cache / filter_plan / plan_cache 全局 free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
+// fingerprint / pattern_fingerprint / CachedQueryPlan 仍可用，保留。
+// row_cache 系列 free fn 亦已移除，用本地 HashMap 垫片保留语义。
+use pks_db::cache::{fingerprint, pattern_fingerprint, CachedQueryPlan, CacheManager, CacheStats};
+use pks_db::cache::filter_plan::FilterPlan;
 use pks_db::protocol::DsqpResponse;
 use pks_db::storage::pks_backend::{Row, CompactValue};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::RwLock;
 use std::thread;
+
+// ---- result_cache 包装（模板 C）----
+static RC_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
+    RC_CM.get_result(fp)
+}
+fn put(fp: String, r: DsqpResponse, _ttl: Option<std::time::Duration>, tk: &str) -> Arc<DsqpResponse> {
+    RC_CM.put_result(fp, r, tk)
+}
+fn clear() {
+    RC_CM.clear_results();
+}
+fn invalidate_table(t: &str) {
+    RC_CM.invalidate_table(t);
+}
+fn stats() -> CacheStats {
+    RC_CM.result_stats()
+}
+
+// ---- filter_plan 包装（模板 A）----
+static FP_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> String {
+    FP_CM.prepare_filter(f)
+}
+fn get_filter_plan(id: &str) -> Option<FilterPlan> {
+    FP_CM.get_filter_plan(id)
+}
+fn clear_filter_plan_cache() {
+    FP_CM.clear_filter_plans();
+}
+
+// ---- plan_cache 包装（模板 B）----
+static PC_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn get_plan(fp: &str) -> Option<CachedQueryPlan> {
+    PC_CM.get_plan(fp)
+}
+fn put_plan(fp: String, plan: CachedQueryPlan) {
+    PC_CM.put_plan(fp, plan);
+}
+
+// ---- row_cache 本地垫片（free fn 已移除，保留测试语义）----
+static ROW_CM: once_cell::sync::Lazy<RwLock<HashMap<(String, i64), Row>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+fn put_row(table: &str, row_id: i64, row: Row) {
+    ROW_CM.write().unwrap().insert((table.to_string(), row_id), row);
+}
+fn get_row(table: &str, row_id: i64) -> Option<Row> {
+    ROW_CM.read().unwrap().get(&(table.to_string(), row_id)).cloned()
+}
+fn invalidate_row(table: &str, row_id: i64) {
+    ROW_CM.write().unwrap().remove(&(table.to_string(), row_id));
+}
+fn invalidate_table_rows(table: &str) {
+    ROW_CM.write().unwrap().retain(|(t, _), _| t != table);
+}
+fn clear_row_cache() {
+    ROW_CM.write().unwrap().clear();
+}
+fn row_cache_stats() -> CacheStats {
+    CacheStats {
+        entries: ROW_CM.read().unwrap().len(),
+        total_hits: 0,
+    }
+}
 
 // ============================================================
 // Helper Functions

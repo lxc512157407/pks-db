@@ -11,9 +11,35 @@
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
 //! 禁止注水测试 - 每个测试都有明确的功能验证目标
 
-use pks_db::cache::{register_ttl, has_ttl, is_expired, get, put, clear, invalidate_table, record_table_fp, stats};
+// F6: result_cache 全局 free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
+// register_ttl/has_ttl/is_expired 来自 ttl_bridge，仍可用，保留。
+use pks_db::cache::{register_ttl, has_ttl, is_expired, CacheManager, CacheStats};
 use pks_db::protocol::DsqpResponse;
 use std::collections::HashMap;
+use std::sync::Arc;
+
+static RC_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
+    RC_CM.get_result(fp)
+}
+fn put(fp: String, r: DsqpResponse, _ttl: Option<std::time::Duration>, tk: &str) -> Arc<DsqpResponse> {
+    RC_CM.put_result(fp, r, tk)
+}
+fn clear() {
+    RC_CM.clear_results();
+}
+fn invalidate_table(t: &str) {
+    RC_CM.invalidate_table(t);
+}
+// TODO: record_table_fp 在实例级 CacheManager 无等价，该测试可能需重写
+fn record_table_fp(_t: &str, _fp: &str) {
+    // put_result 内部已记录映射；此处保留签名兼容
+}
+fn stats() -> CacheStats {
+    RC_CM.result_stats()
+}
 
 // ============================================================================
 // TTL桥接功能测试

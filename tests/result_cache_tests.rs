@@ -3,11 +3,28 @@
 //! 覆盖全局 QUERY_CACHE 的 put/get/invalidate_table/clear 行为。
 //! 所有触及全局缓存的用例通过 CACHE_GUARD 互斥锁序列化，避免并行测试互相污染。
 
+// F6: result_cache 全局 free fn 已移除（实例化到 CacheManager）。
+// 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
 use pks_db::cache::fingerprint;
-use pks_db::cache::result_cache::{clear, get, invalidate_table, put};
+use pks_db::cache::CacheManager;
 use pks_db::protocol::DsqpResponse;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+static RC_CM: once_cell::sync::Lazy<CacheManager> =
+    once_cell::sync::Lazy::new(CacheManager::with_defaults);
+fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
+    RC_CM.get_result(fp)
+}
+fn put(fp: String, r: DsqpResponse, _ttl: Option<std::time::Duration>, tk: &str) -> Arc<DsqpResponse> {
+    RC_CM.put_result(fp, r, tk)
+}
+fn clear() {
+    RC_CM.clear_results();
+}
+fn invalidate_table(t: &str) {
+    RC_CM.invalidate_table(t);
+}
 
 /// 保护全局 QUERY_CACHE 的测试互斥锁
 static CACHE_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
