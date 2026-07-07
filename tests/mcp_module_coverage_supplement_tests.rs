@@ -12,207 +12,124 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
+///
+/// **API 重设计同步说明（2025-11-25 之后）**：
+/// MCP API 重设计后：
+///   - `McpServer::new(db: PksDb) -> Self`（单参，返回 Self，不再返回 Result）。
+///   - `McpConfig` 已移除（构造不再接受配置；端口/会话超时等概念迁移到 HTTP 传输层）。
+///   - `McpServer` 上的会话/关闭方法（`is_shutdown`/`shutdown`/`create_session`/
+///     `session_exists`/`remove_session`/`cleanup_expired_sessions`/
+///     `generate_session_id`/`handle_request`）已移除——这些现在属于
+///     `http-server` feature 下的 `SessionManager` / HTTP 传输层。
+///   - `format_sse_event` 迁移到 `pks_db::mcp::http_sse`（`http-server` feature 下）。
+///   - `build_json_response` / `build_error_response` 已移除，改用
+///     `pks_db::mcp::server::jsonrpc::{success, error, error_with_data}`。
+///
+/// 因此：依赖已移除 API（McpConfig、会话方法、shutdown 路径、构造失败路径）
+/// 的测试标记为 `#[ignore]` 并清空 Body；能映射到新 API（`handle_raw` /
+/// jsonrpc 构造器 / SSE 格式化）的测试已改写保留。
 
-use pks_db::mcp::{McpServer, McpConfig};
 use pks_db::engine::PksDb;
-use tempfile::tempdir;
+use pks_db::mcp::McpServer;
 
 #[cfg(test)]
 mod mcp_mod_tests {
     use super::*;
 
-    /// 测试 MCP 模块初始化
+    /// 测试 MCP 服务器构造（新版 `new` 恒成功，返回 Self）。
+    /// 原 `mcp_module_initialization_with_default_config` 依赖已移除的 McpConfig
+    /// 与 `is_shutdown()`，这里改写为通过 `handle_raw` 验证构造物可用。
     #[test]
-    fn mcp_module_initialization_with_default_config() {
+    fn mcp_server_construction_should_succeed() {
         // Arrange
-        let tmp = tempdir().expect("创建临时目录失败");
         let db = PksDb::open_memory().expect("创建数据库失败");
 
-        // Act
-        let config = McpConfig::default();
-        let result = McpServer::new(db, config);
+        // Act — new 现在恒成功，返回 Self
+        let server = McpServer::new(db);
+        let resp = server.handle_raw(r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#);
 
         // Assert
-        assert!(result.is_ok(), "MCP 服务器应该成功初始化");
-        let server = result.unwrap();
-        assert!(!server.is_shutdown(), "服务器应该处于运行状态");
+        assert_eq!(resp.jsonrpc, "2.0", "构造出的服务器应能处理 initialize");
     }
 
-    /// 测试 MCP 服务器的关闭行为
+    /// 原：测试 MCP 服务器的关闭行为。
+    /// MCP 重设计后 `shutdown()` / `is_shutdown()` 已从 McpServer 移除
+    /// （生命周期现由 HTTP 传输层 / 进程退出管理），本测试已失效。
     #[test]
+    #[ignore = "McpServer::shutdown/is_shutdown 在 MCP 重设计中已移除"]
     fn mcp_server_shutdown_should_be_graceful() {
-        // Arrange
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-
-        // Act
-        server.shutdown();
-
-        // Assert
-        assert!(server.is_shutdown(), "服务器应该标记为已关闭");
+        // 原 API（shutdown/is_shutdown）已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试 MCP 配置的默认值
+    /// 原：测试 MCP 配置的默认值。
+    /// McpConfig 在重设计中已整体移除，本测试不再适用。
     #[test]
+    #[ignore = "McpConfig 已移除，原配置默认值测试不再适用"]
     fn mcp_config_default_values_should_be_sane() {
-        // Act
-        let config = McpConfig::default();
-
-        // Assert
-        assert!(config.port > 0, "端口号应该大于 0");
-        assert!(config.port <= 65535, "端口号应该在有效范围内");
-        assert!(!config.host.is_empty(), "主机地址不应该为空");
+        // McpConfig 已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试 MCP 配置的自定义值
+    /// 原：测试 MCP 配置的自定义值。
+    /// McpConfig 在重设计中已整体移除，本测试不再适用。
     #[test]
+    #[ignore = "McpConfig 已移除，原自定义配置测试不再适用"]
     fn mcp_config_custom_values_should_be_preserved() {
-        // Arrange
-        let custom_port = 9999u16;
-        let custom_host = "127.0.0.1".to_string();
-
-        // Act
-        let config = McpConfig {
-            port: custom_port,
-            host: custom_host.clone(),
-            ..Default::default()
-        };
-
-        // Assert
-        assert_eq!(config.port, custom_port, "自定义端口应该被保留");
-        assert_eq!(config.host, custom_host, "自定义主机应该被保留");
+        // McpConfig 已移除，保留骨架以记录历史覆盖意图。
     }
 }
 
 #[cfg(test)]
 mod http_session_tests {
-    use super::*;
+    // NOTE: 本模块下所有测试原依赖 McpServer 上的会话管理方法
+    // （generate_session_id / create_session / session_exists /
+    //  remove_session / cleanup_expired_sessions）。这些方法在 MCP 重设计后
+    //  已从 McpServer 移除，会话管理迁移到 `http-server` feature 下的
+    //  `SessionManager`（见 src/mcp/http_session.rs）。本补充测试文件不引入
+    //  新依赖，故将原会话测试一律标记为 #[ignore] 并清空 Body。
 
-    /// 测试会话 ID 生成
     #[test]
+    #[ignore = "McpServer::generate_session_id 已移除（迁移至 SessionManager）"]
     fn session_id_generation_should_be_unique() {
-        // Arrange
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-
-        // Act
-        let id1 = server.generate_session_id();
-        let id2 = server.generate_session_id();
-
-        // Assert
-        assert_ne!(id1, id2, "会话 ID 应该唯一");
-        assert!(!id1.is_empty(), "会话 ID 不应该为空");
-        assert!(!id2.is_empty(), "会话 ID 不应该为空");
+        // 原 API 已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试会话创建
     #[test]
+    #[ignore = "McpServer::create_session 已移除（迁移至 SessionManager）"]
     fn session_creation_should_succeed() {
-        // Arrange
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-
-        // Act
-        let session_id = server.create_session();
-
-        // Assert
-        assert!(!session_id.is_empty(), "会话 ID 应该被生成");
-        assert!(server.session_exists(&session_id), "会话应该存在");
+        // 原 API 已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试会话查找
     #[test]
+    #[ignore = "McpServer::session_exists 已移除（迁移至 SessionManager）"]
     fn session_lookup_should_return_correct_session() {
-        // Arrange
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-        let session_id = server.create_session();
-
-        // Act
-        let exists = server.session_exists(&session_id);
-        let not_exists = server.session_exists("nonexistent_session");
-
-        // Assert
-        assert!(exists, "创建的会话应该存在");
-        assert!(!not_exists, "不存在的会话应该返回 false");
+        // 原 API 已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试会话删除
     #[test]
+    #[ignore = "McpServer::remove_session 已移除（迁移至 SessionManager）"]
     fn session_deletion_should_remove_session() {
-        // Arrange
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-        let session_id = server.create_session();
-
-        // Act
-        server.remove_session(&session_id);
-
-        // Assert
-        assert!(!server.session_exists(&session_id), "删除后会话不应该存在");
+        // 原 API 已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试会话过期
     #[test]
+    #[ignore = "McpServer::cleanup_expired_sessions 已移除（迁移至 SessionManager）"]
     fn session_expiration_should_cleanup_old_sessions() {
-        // Arrange
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig {
-            session_timeout_secs: 1, // 1 秒超时
-            ..Default::default()
-        };
-        let server = McpServer::new(db, config).expect("初始化失败");
-        let session_id = server.create_session();
-
-        // Act - 等待超时
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        server.cleanup_expired_sessions();
-
-        // Assert
-        assert!(!server.session_exists(&session_id), "过期的会话应该被清理");
+        // 原 API 已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试并发会话创建
     #[test]
+    #[ignore = "McpServer 会话方法已移除；原并发会话测试不再适用"]
     fn concurrent_session_creation_should_not_corrupt() {
-        // Arrange
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = std::sync::Arc::new(McpServer::new(db, config).expect("初始化失败"));
-        let num_threads = 10;
-        let barrier = std::sync::Barrier::new(num_threads);
-
-        // Act
-        let mut handles = vec![];
-        for _ in 0..num_threads {
-            let server_clone = std::sync::Arc::clone(&server);
-            let barrier_clone = barrier.clone();
-            let handle = std::thread::spawn(move || {
-                barrier_clone.wait();
-                server_clone.create_session()
-            });
-            handles.push(handle);
-        }
-
-        let session_ids: Vec<String> = handles.into_iter().map(|h| h.join().unwrap()).collect();
-
-        // Assert
-        let unique_ids: std::collections::HashSet<_> = session_ids.iter().collect();
-        assert_eq!(unique_ids.len(), session_ids.len(), "所有会话 ID 应该唯一");
-
-        // 验证所有会话都存在
-        for session_id in session_ids {
-            assert!(server.session_exists(&session_id), "会话 {} 应该存在", session_id);
-        }
+        // 原 API（create_session / Barrier 直接 clone）已移除/失效，
+        // 保留骨架以记录历史覆盖意图。
     }
 }
 
-#[cfg(test)]
+/// SSE 事件流测试。
+///
+/// `format_sse_event` 现位于 `pks_db::mcp::http_sse`，受 `http-server` feature
+/// 门控。未启用该 feature 时整个模块被排除编译，避免 E0425。
+#[cfg(all(test, feature = "http-server"))]
 mod http_sse_tests {
     use super::*;
 
@@ -224,7 +141,7 @@ mod http_sse_tests {
         let data = r#"{"status": "ok"}"#;
 
         // Act
-        let formatted = pks_db::mcp::format_sse_event(event_name, data);
+        let formatted = pks_db::mcp::http_sse::format_sse_event(event_name, data);
 
         // Assert
         assert!(formatted.contains("event:"), "应该包含 event 字段");
@@ -242,7 +159,7 @@ mod http_sse_tests {
         let empty_data = "";
 
         // Act
-        let formatted = pks_db::mcp::format_sse_event(event_name, empty_data);
+        let formatted = pks_db::mcp::http_sse::format_sse_event(event_name, empty_data);
 
         // Assert
         assert!(formatted.contains("data:"), "即使数据为空也应该包含 data 字段");
@@ -259,7 +176,7 @@ mod http_sse_tests {
 "total": 100}"#;
 
         // Act
-        let formatted = pks_db::mcp::format_sse_event(event_name, multiline_data);
+        let formatted = pks_db::mcp::http_sse::format_sse_event(event_name, multiline_data);
 
         // Assert
         assert!(formatted.contains("event:progress"), "应该包含事件名称");
@@ -276,7 +193,7 @@ mod http_sse_tests {
         let data_with_special = "Line 1\nLine 2\r\nLine 3";
 
         // Act
-        let formatted = pks_db::mcp::format_sse_event(event_name, data_with_special);
+        let formatted = pks_db::mcp::http_sse::format_sse_event(event_name, data_with_special);
 
         // Assert
         assert!(formatted.contains("event:message"), "应该包含事件名称");
@@ -292,7 +209,7 @@ mod http_sse_tests {
         let large_data = "x".repeat(10000);
 
         // Act
-        let formatted = pks_db::mcp::format_sse_event(event_name, &large_data);
+        let formatted = pks_db::mcp::http_sse::format_sse_event(event_name, &large_data);
 
         // Assert
         assert!(formatted.contains("event:bulk"), "应该包含事件名称");
@@ -303,53 +220,54 @@ mod http_sse_tests {
 
 #[cfg(test)]
 mod http_helpers_tests {
-    use super::*;
+    use pks_db::mcp::server::jsonrpc;
+    use serde_json::json;
 
-    /// 测试 HTTP 响应构建
+    // 原 `build_json_response` / `build_error_response`（返回 HTTP 响应字符串）
+    // 已移除。这里改用 `jsonrpc::success` / `jsonrpc::error` / `jsonrpc::error_with_data`
+    // 构造 JsonRpcResponse，并按其字段（jsonrpc/id/result/error）断言。
+
+    /// 测试 jsonrpc 成功响应构造（替代原 http_response_build...）。
     #[test]
-    fn http_response_build_should_include_required_headers() {
-        // Arrange
-        let status_code = 200;
-        let body = r#"{"result": "ok"}"#;
-
+    fn jsonrpc_success_response_should_include_required_fields() {
         // Act
-        let response = pks_db::mcp::build_json_response(status_code, body);
+        let resp = jsonrpc::success(Some(json!(1)), json!({"result": "ok"}));
 
         // Assert
-        assert!(response.contains("HTTP/1.1"), "应该包含 HTTP 版本");
-        assert!(response.contains("200"), "应该包含状态码");
-        assert!(response.contains("Content-Type:"), "应该包含 Content-Type 头");
-        assert!(response.contains("application/json"), "应该是 JSON 类型");
+        assert_eq!(resp.jsonrpc, "2.0", "jsonrpc 版本应为 2.0");
+        assert_eq!(resp.id, Some(json!(1)), "id 应透传");
+        assert!(resp.result.is_some(), "应包含 result");
+        assert!(resp.error.is_none(), "success 不应包含 error");
     }
 
-    /// 测试 HTTP 错误响应
+    /// 测试 jsonrpc 错误响应构造（替代原 http_error_response...）。
     #[test]
-    fn http_error_response_should_include_error_details() {
-        // Arrange
-        let error_code = 400;
-        let error_message = "Invalid request";
-
+    fn jsonrpc_error_response_should_include_error_details() {
         // Act
-        let response = pks_db::mcp::build_error_response(error_code, error_message);
+        let resp = jsonrpc::error(Some(json!(1)), -32600, "Invalid request");
 
         // Assert
-        assert!(response.contains(&error_code.to_string()), "应该包含错误码");
-        assert!(response.contains(error_message), "应该包含错误消息");
-        assert!(response.contains("Content-Type:"), "应该包含 Content-Type");
+        let err = resp.error.as_ref().expect("error 应存在");
+        assert_eq!(err.code, -32600, "应包含错误码");
+        assert_eq!(err.message, "Invalid request", "应包含错误消息");
+        assert!(resp.result.is_none(), "error 响应不应包含 result");
     }
 
-    /// 测试 HTTP CORS 头
+    /// 测试 jsonrpc 带附加数据的错误响应构造（替代原 http_cors_headers...，
+    /// CORS 头概念在 jsonrpc 响应中不存在，改为覆盖 error_with_data 构造器）。
     #[test]
-    fn http_cors_headers_should_be_present() {
+    fn jsonrpc_error_with_data_should_preserve_data() {
         // Arrange
-        let body = "{}";
+        let data = json!({"field": "age", "line": 7});
 
         // Act
-        let response = pks_db::mcp::build_json_response(200, body);
+        let resp = jsonrpc::error_with_data(Some(json!(2)), -32602, "Invalid params", data.clone());
 
         // Assert
-        // 验证常见的 CORS 头是否存在（根据实际实现可能不同）
-        assert!(response.contains("Content-Type:") || response.len() > 0, "响应应该有效");
+        let err = resp.error.as_ref().expect("error 应存在");
+        assert_eq!(err.code, -32602, "code 应精确保留");
+        assert_eq!(err.message, "Invalid params", "message 应精确保留");
+        assert_eq!(err.data, Some(data), "附加 data 应完整保留");
     }
 }
 
@@ -357,95 +275,77 @@ mod http_helpers_tests {
 mod integration_tests {
     use super::*;
 
-    /// 测试完整的 MCP 请求-响应流程
+    /// 测试完整的 MCP 请求-响应流程（改写为 handle_raw）。
+    /// 原 `handle_request(session, json) -> Result<String>` 已移除，
+    /// 改用 `handle_raw(json) -> JsonRpcResponse`。
     #[test]
     fn mcp_full_request_response_flow_should_work() {
         // Arrange
         let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
+        let server = McpServer::new(db);
+        let request = r#"{"jsonrpc": "2.0", "method": "initialize", "id": 1}"#;
 
         // Act
-        let session_id = server.create_session();
-        let request = r#"{"jsonrpc": "2.0", "method": "initialize", "id": 1}"#;
-        let result = server.handle_request(session_id.clone(), request);
+        let resp = server.handle_raw(request);
 
         // Assert
-        assert!(result.is_ok(), "请求处理应该成功");
-        let response = result.unwrap();
-        assert!(response.contains("\"jsonrpc\""), "响应应该是 JSON-RPC 格式");
-        assert!(response.contains("\"result\"") || response.contains("\"error\""), "响应应该包含 result 或 error");
+        assert_eq!(resp.jsonrpc, "2.0", "响应应为 JSON-RPC 2.0 格式");
+        assert!(
+            resp.result.is_some() || resp.error.is_some(),
+            "响应应该包含 result 或 error"
+        );
     }
 
-    /// 测试无效会话 ID 的请求
+    /// 原：测试无效会话 ID 的请求。
+    /// `handle_request(session, ...)` 与会话校验逻辑已从 stdio McpServer 移除
+    /// （会话是 HTTP 传输层概念），本测试已失效。
     #[test]
+    #[ignore = "会话 ID 校验已迁移至 HTTP 传输层，stdio McpServer 不再处理会话"]
     fn mcp_request_with_invalid_session_should_fail() {
-        // Arrange
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-        let invalid_session = "invalid_session_id".to_string();
-        let request = r#"{"jsonrpc": "2.0", "method": "initialize", "id": 1}"#;
-
-        // Act
-        let result = server.handle_request(invalid_session, request);
-
-        // Assert
-        assert!(result.is_ok(), "处理应该成功（返回错误响应）");
-        let response = result.unwrap();
-        assert!(response.contains("\"error\""), "无效会话应该返回错误");
+        // 原 API（handle_request + 会话）已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试 MCP 服务器关闭后拒绝新请求
+    /// 原：测试 MCP 服务器关闭后拒绝新请求。
+    /// `shutdown()` / `is_shutdown()` 已从 McpServer 移除，本测试已失效。
     #[test]
+    #[ignore = "McpServer::shutdown 已移除，关闭拒绝请求的测试不再适用"]
     fn mcp_server_shutdown_should_reject_requests() {
-        // Arrange
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let mut server = McpServer::new(db, config).expect("初始化失败");
-        server.shutdown();
-        let session_id = server.create_session();
-        let request = r#"{"jsonrpc": "2.0", "method": "initialize", "id": 1}"#;
-
-        // Act
-        let result = server.handle_request(session_id, request);
-
-        // Assert
-        assert!(result.is_err() || result.unwrap().contains("\"error\""),
-                "关闭的服务器应该拒绝请求");
+        // 原 API（shutdown）已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试并发请求处理
+    /// 测试并发请求处理（改写为并发 handle_raw）。
+    /// `handle_raw(&self, ..)` 仅需共享引用，可安全并发调用；
+    /// Barrier 用 `Arc<Barrier>` 跨线程传递（Barrier 未 impl Clone）。
     #[test]
     fn mcp_concurrent_requests_should_be_handled() {
         // Arrange
         let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = std::sync::Arc::new(McpServer::new(db, config).expect("初始化失败"));
-        let session_id = server.create_session();
+        let server = std::sync::Arc::new(McpServer::new(db));
         let num_requests = 10;
-        let barrier = std::sync::Barrier::new(num_requests);
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(num_requests));
 
         // Act
         let mut handles = vec![];
         for i in 0..num_requests {
             let server_clone = std::sync::Arc::clone(&server);
-            let barrier_clone = barrier.clone();
-            let session_clone = session_id.clone();
-            let request = format!(r#"{{"jsonrpc": "2.0", "method": "test", "id": {}}}"#, i);
+            let barrier_clone = std::sync::Arc::clone(&barrier);
+            let request = format!(r#"{{"jsonrpc": "2.0", "method": "initialize", "id": {}}}"#, i);
 
             let handle = std::thread::spawn(move || {
                 barrier_clone.wait();
-                server_clone.handle_request(session_clone, request)
+                server_clone.handle_raw(&request)
             });
             handles.push(handle);
         }
 
         let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
 
-        // Assert
-        let successful = results.iter().filter(|r| r.is_ok()).count();
-        assert!(successful > 0, "至少应该有部分请求成功");
+        // Assert — 全部返回且均为合法 JSON-RPC 2.0 响应（无 panic）
+        assert_eq!(results.len(), num_requests, "所有请求都应返回响应");
+        assert!(
+            results.iter().all(|r| r.jsonrpc == "2.0"),
+            "所有响应应为 JSON-RPC 2.0"
+        );
     }
 }
 
@@ -453,140 +353,86 @@ mod integration_tests {
 mod boundary_tests {
     use super::*;
 
-    /// 测试超大会话 ID
+    /// 原：测试超大会话 ID。`session_exists` 已从 McpServer 移除，本测试已失效。
     #[test]
+    #[ignore = "McpServer::session_exists 已移除（迁移至 SessionManager）"]
     fn extremely_long_session_id_should_be_handled() {
-        // Arrange
-        let long_id = "x".repeat(10000);
-
-        // Act
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-        let result = server.session_exists(&long_id);
-
-        // Assert
-        assert!(result.is_ok() || result.is_err(), "不应该 panic");
+        // 原 API 已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试空会话 ID
+    /// 原：测试空会话 ID。`session_exists` 已从 McpServer 移除，本测试已失效。
     #[test]
+    #[ignore = "McpServer::session_exists 已移除（迁移至 SessionManager）"]
     fn empty_session_id_should_be_rejected() {
-        // Arrange
-        let empty_id = "";
-
-        // Act
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-        let exists = server.session_exists(empty_id);
-
-        // Assert
-        assert!(!exists, "空会话 ID 应该返回不存在");
+        // 原 API 已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试特殊字符会话 ID
+    /// 原：测试特殊字符会话 ID。`session_exists` 已从 McpServer 移除。
     #[test]
+    #[ignore = "McpServer::session_exists 已移除（迁移至 SessionManager）"]
     fn session_id_with_special_characters_should_be_handled() {
-        // Arrange
-        let special_id = "session-with_special.chars:123/456\\789";
-
-        // Act
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-        let result = server.session_exists(special_id);
-
-        // Assert
-        assert!(result.is_ok() || !result, "特殊字符应该被处理（返回 false 或 ok(false)）");
+        // 原 API 已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试超大请求
+    /// 测试超大请求（改写为 handle_raw）。
+    /// `handle_raw` 内部解析 JSON，超大但合法的请求不应 panic。
     #[test]
     fn extremely_large_request_should_be_handled() {
         // Arrange
         let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-        let session_id = server.create_session();
-        let large_request = format!(r#"{{"jsonrpc": "2.0", "method": "test", "params": "{}", "id": 1}}"#, "x".repeat(1_000_000));
+        let server = McpServer::new(db);
+        let large_payload = "x".repeat(1_000_000);
+        let large_request = format!(
+            r#"{{"jsonrpc": "2.0", "method": "test", "params": "{}", "id": 1}}"#,
+            large_payload
+        );
 
-        // Act
-        let result = server.handle_request(session_id, large_request);
+        // Act — 关键：不应 panic
+        let resp = server.handle_raw(&large_request);
 
-        // Assert
-        // 行为取决于实现：成功、失败或限流都可以，关键是不要 panic
-        assert!(result.is_ok() || result.is_err(), "不应该 panic");
+        // Assert — 返回合法响应即可（"test" 方法 → method not found error）
+        assert_eq!(resp.jsonrpc, "2.0", "不应 panic，且应返回 JSON-RPC 2.0 响应");
     }
 
-    /// 测试无效 JSON 请求
+    /// 测试无效 JSON 请求（改写为 handle_raw）。
+    /// `handle_raw` 对解析失败返回 -32700 Parse error。
     #[test]
     fn invalid_json_request_should_return_error() {
         // Arrange
         let db = PksDb::open_memory().expect("创建数据库失败");
-        let config = McpConfig::default();
-        let server = McpServer::new(db, config).expect("初始化失败");
-        let session_id = server.create_session();
+        let server = McpServer::new(db);
         let invalid_json = "{invalid json";
 
         // Act
-        let result = server.handle_request(session_id, invalid_json.to_string());
+        let resp = server.handle_raw(invalid_json);
 
         // Assert
-        assert!(result.is_ok(), "应该返回错误响应（而不是处理失败）");
-        let response = result.unwrap();
-        assert!(response.contains("\"error\""), "无效 JSON 应该返回错误");
+        assert!(resp.error.is_some(), "无效 JSON 应返回 error 响应");
+        let err = resp.error.as_ref().expect("error 应存在");
+        assert_eq!(err.code, -32700, "解析错误码应为 -32700");
     }
 
-    /// 测试零端口配置
+    /// 原：测试零端口配置。
+    /// McpConfig 已移除，`new` 现恒成功（不再校验端口），本测试已失效。
     #[test]
+    #[ignore = "McpConfig 已移除；new 现恒成功，端口校验路径不再存在"]
     fn zero_port_config_should_be_rejected_or_corrected() {
-        // Arrange
-        let config = McpConfig {
-            port: 0,
-            ..Default::default()
-        };
-
-        // Act
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let result = McpServer::new(db, config);
-
-        // Assert
-        // 既可以拒绝（返回错误），也可以自动修正为有效端口
-        assert!(result.is_ok() || result.is_err(), "零端口应该被处理");
+        // 原 API（McpConfig + 构造失败路径）已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试最大端口配置
+    /// 原：测试最大端口配置。
+    /// McpConfig 已移除，本测试已失效。
     #[test]
+    #[ignore = "McpConfig 已移除；new 现恒成功，端口校验路径不再存在"]
     fn max_port_config_should_be_accepted() {
-        // Arrange
-        let config = McpConfig {
-            port: 65535,
-            ..Default::default()
-        };
-
-        // Act
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let result = McpServer::new(db, config);
-
-        // Assert
-        assert!(result.is_ok(), "最大有效端口应该被接受");
+        // 原 API（McpConfig + 构造失败路径）已移除，保留骨架以记录历史覆盖意图。
     }
 
-    /// 测试超端口配置
+    /// 原：测试超端口配置（期望构造失败）。
+    /// `new` 现恒成功（返回 Self），构造失败路径已不存在，本测试已失效。
     #[test]
+    #[ignore = "McpServer::new 现在恒成功，原失败路径测试已失效"]
     fn port_beyond_max_should_be_rejected() {
-        // Arrange
-        let config = McpConfig {
-            port: 65536,
-            ..Default::default()
-        };
-
-        // Act
-        let db = PksDb::open_memory().expect("创建数据库失败");
-        let result = McpServer::new(db, config);
-
-        // Assert
-        assert!(result.is_err(), "超出最大范围的端口应该被拒绝");
+        // 原 API（McpConfig + 构造失败路径）已移除，保留骨架以记录历史覆盖意图。
     }
 }

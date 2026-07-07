@@ -281,6 +281,7 @@ fn bug_24_006_result_cache_empty_response() {
         warnings: vec![],
         valid: None,
         trace_id: None,
+        search_mode: None,
     };
 
     let arc = put(fp.clone(), response, None, "test_table");
