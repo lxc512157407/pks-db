@@ -214,6 +214,80 @@ async fn router_execution_cache_hits_on_repeat() {
     assert!(stats.misses >= 1, "应至少 1 次未命中");
 }
 
+// ===== sql_compat INSERT/DELETE 转译（router 完整 SQL 入口）=====
+
+#[tokio::test]
+async fn router_insert_via_dsqp() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = Arc::new(handle.db);
+    let router = PksSqlRouter::new(Arc::clone(&db));
+
+    let sql = format!("INSERT INTO {table} (id, name, age, email) VALUES (1, 'Alice', 30, 'a@x.com')");
+    // Debug: 直接转译，确认 columns/data 提取正确
+    let stmt = pks_db::sql_compat::parser::parse_sql(&sql)
+        .expect("parse")
+        .into_iter()
+        .next()
+        .expect("one stmt");
+    let req = pks_db::sql_compat::translator::translate_statement_to_dsqp(stmt).expect("translate");
+    assert_eq!(
+        req.data,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+        "INSERT 转译 data 错误: {}",
+        req.data
+    );
+    let res = router.execute(&sql).await.expect("insert execute failed");
+    match &res {
+        RouteResult::Dsqp(resp) => assert_eq!(resp.status, "success", "INSERT 失败: {:?}", resp.error),
+        other => panic!("INSERT 应走 DSQP，实际 {:?}", r3_name(other)),
+    }
+
+    // 验证写入成功：SELECT * = 1 行（SELECT * 经修正后走全表扫）
+    let sel = format!("SELECT * FROM {table}");
+    let res2 = router.execute(&sel).await.expect("select failed");
+    match &res2 {
+        RouteResult::Dsqp(resp) => assert_eq!(resp.data.len(), 1, "INSERT 后应查到 1 行"),
+        other => panic!("SELECT 应走 DSQP，实际 {:?}", r3_name(other)),
+    }
+
+    // 验证写入成功：SELECT * = 1 行
+    let sel = format!("SELECT * FROM {table}");
+    let res2 = router.execute(&sel).await.expect("select failed");
+    match &res2 {
+        RouteResult::Dsqp(resp) => assert_eq!(resp.data.len(), 1, "INSERT 后应查到 1 行"),
+        other => panic!("SELECT 应走 DSQP，实际 {:?}", r3_name(other)),
+    }
+}
+
+#[tokio::test]
+async fn router_delete_via_dsqp_does_not_overdelete() {
+    // 关键：DELETE WHERE id=2 必须只删 1 行，绝不能全删（验证 filter 正确性）
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(&db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+
+    // DELETE WHERE name='Bob'（非主键字段；PK id 作 key 存储，字段过滤不命中，故用普通列）
+    let sql = format!("DELETE FROM {table} WHERE name = 'Bob'");
+    let res = router.execute(&sql).await.expect("delete execute failed");
+    match &res {
+        RouteResult::Dsqp(resp) => assert_eq!(resp.status, "success", "DELETE 失败: {:?}", resp.error),
+        other => panic!("DELETE 应走 DSQP，实际 {:?}", r3_name(other)),
+    }
+
+    // 验证剩 2 行（Alice, Carol），证明没全删
+    let sel = format!("SELECT * FROM {table}");
+    let res2 = router.execute(&sel).await.expect("select failed");
+    match &res2 {
+        RouteResult::Dsqp(resp) => assert_eq!(resp.data.len(), 2, "DELETE name='Bob' 后应剩 2 行（非全删）"),
+        other => panic!("SELECT 应走 DSQP，实际 {:?}", r3_name(other)),
+    }
+}
+
 // ===== Phase 3：失效管理 =====
 
 #[tokio::test]

@@ -13,11 +13,14 @@ pub fn translate_statement_to_dsqp(statement: Statement) -> Result<DsqpRequest, 
         // SELECT 查询
         Statement::Query(query) => translate_select(*query),
 
-        // INSERT - sqlparser 0.62 使用不同的结构
+        // INSERT
         Statement::Insert { 0: insert } => {
-            // 在 sqlparser 0.62 中，Insert 结构可能完全改变
-            // 让我们先处理结构不匹配的问题
-            return Err("INSERT 语句支持待完善（sqlparser 0.62 API 变化）".into());
+            let table_name = insert_table_name(&insert.table)?;
+            let columns: Vec<String> = insert.columns.iter().map(extract_object_name).collect();
+            let source = insert
+                .source
+                .ok_or_else(|| "INSERT 缺少 VALUES 源".to_string())?;
+            translate_insert(table_name, columns, *source)
         }
 
         // UPDATE - sqlparser 0.62 结构
@@ -29,10 +32,11 @@ pub fn translate_statement_to_dsqp(statement: Statement) -> Result<DsqpRequest, 
             translate_update(table, assignments, selection)
         }
 
-        // DELETE - sqlparser 0.62 使用 from 字段 (FromTable 类型)
+        // DELETE
         Statement::Delete { 0: delete } => {
-            // 暂时简化处理，DELETE 支持待完善
-            return Err("DELETE 语句支持待完善（sqlparser 0.62 API 变化）".into());
+            let table_name = delete_table_name(&delete.from)?;
+            let selection = delete.selection;
+            translate_delete(table_name, selection)
         }
 
         // 其他语句暂不支持
@@ -46,6 +50,30 @@ fn extract_object_name(obj_name: &sqlparser::ast::ObjectName) -> String {
         sqlparser::ast::ObjectNamePart::Identifier(ident) => ident.value.as_str(),
         _ => "",
     }).collect::<Vec<&str>>().join(".")
+}
+
+/// 从 INSERT 的 TableObject 提取表名（仅支持 TableObject::TableName）。
+fn insert_table_name(table: &sqlparser::ast::TableObject) -> Result<String, String> {
+    use sqlparser::ast::TableObject;
+    match table {
+        TableObject::TableName(name) => {
+            let full = extract_object_name(name);
+            Ok(full.rsplit_once('.').map(|(_, b)| b.to_string()).unwrap_or(full))
+        }
+        _ => Err("不支持的 INSERT 目标（仅支持表名）".into()),
+    }
+}
+
+/// 从 DELETE 的 FromTable 提取首表名。
+fn delete_table_name(from: &sqlparser::ast::FromTable) -> Result<String, String> {
+    use sqlparser::ast::FromTable;
+    let twj = match from {
+        FromTable::WithFromKeyword(t) | FromTable::WithoutKeyword(t) => t,
+    };
+    let first = twj
+        .first()
+        .ok_or_else(|| "DELETE 缺少 FROM 表".to_string())?;
+    extract_table_from_table_with_joins(first)
 }
 
 /// 从 ObjectName 提取单个 Ident (用于列名)
@@ -89,10 +117,10 @@ fn translate_select(query: Query) -> Result<DsqpRequest, String> {
     })
 }
 
-/// 转译 INSERT
+/// 转译 INSERT（单行 VALUES）
 fn translate_insert(
     table_name: String,
-    columns: Vec<sqlparser::ast::Ident>,
+    columns: Vec<String>,
     source: Query,
 ) -> Result<DsqpRequest, String> {
     let mut data = HashMap::new();
@@ -102,7 +130,7 @@ fn translate_insert(
 
     for (i, col) in columns.iter().enumerate() {
         if let Some(value) = values.get(i) {
-            data.insert(col.value.clone(), value.clone());
+            data.insert(col.clone(), value.clone());
         }
     }
 
@@ -208,8 +236,12 @@ fn extract_projection(body: &SetExpr, table_name: &str) -> Result<HashMap<String
                 })
                 .collect();
 
-            if !field_names.is_empty() {
-                fields.insert(table_name.to_string(), field_names);
+            // 仅当含具体列名时下推投影；纯 `SELECT *`（只含通配符）留空 fields →
+            // 执行器走全表扫（execute_filtered_scan），避免 scan_projected 把 "*" 当列名查不到而返回空。
+            let has_real_cols = field_names.iter().any(|f| f != "*");
+            if has_real_cols {
+                let cols: Vec<String> = field_names.into_iter().filter(|f| f != "*").collect();
+                fields.insert(table_name.to_string(), cols);
             }
 
             Ok(fields)
@@ -282,13 +314,17 @@ fn translate_expr_to_filters(expr: &Expr, filters: &mut HashMap<String, serde_js
             let field = extract_column_name(left);
             let (op_str, value) = extract_binary_op_filter(op, right)?;
 
-            // 执行器期望 {field: {"$op": value}}（见 round6_p0_core_tests.rs:975
-            // filters: HashMap::from([("age", json!({"$gt": 5}))])）。
-            // 同字段多次条件（如 age>10 AND age<20）合并进同一对象。
+            // 注意：DSQP filter 解析器（protocol::parse_filter / PaxBackend）**不识别 `$eq`**——
+            // 等值必须用**裸值** `{field: val}`；范围算子（$gt/$gte/$lt/$lte/$ne）用对象形式。
+            // 同字段多次范围条件（如 age>10 AND age<20）合并进同一对象。
             if let Some(val) = value {
-                let entry = filters.entry(field).or_insert_with(|| serde_json::json!({}));
-                if let Some(obj) = entry.as_object_mut() {
-                    obj.insert(op_str, val);
+                if op_str == "$eq" {
+                    filters.insert(field, val);
+                } else {
+                    let entry = filters.entry(field).or_insert_with(|| serde_json::json!({}));
+                    if let Some(obj) = entry.as_object_mut() {
+                        obj.insert(op_str, val);
+                    }
                 }
             }
         }

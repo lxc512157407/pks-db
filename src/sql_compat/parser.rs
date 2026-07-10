@@ -38,10 +38,14 @@ pub fn extract_table_name(statement: &Statement) -> Option<String> {
             extract_table_from_body(&query.body)
         }
         Statement::Insert { 0: insert } => {
-            // sqlparser 0.62: Insert 结构体字段重新组织，表名在 table_name 字段中
-            // 但从编译错误看，需要查看实际的字段名
-            // 让我们先使用错误提示中的字段信息
-            None // 临时返回 None，待修复
+            // sqlparser 0.62: insert.table 是 TableObject
+            match &insert.table {
+                sqlparser::ast::TableObject::TableName(name) => {
+                    let full = extract_object_name(name);
+                    Some(full.rsplit_once('.').map(|(_, b)| b.to_string()).unwrap_or(full))
+                }
+                _ => None,
+            }
         }
         Statement::Update { 0: update } => {
             // sqlparser 0.62: update.table 是 TableWithJoins
@@ -83,11 +87,13 @@ pub fn extract_table_from_table_factor(table: &sqlparser::ast::TableFactor) -> O
     }
 }
 
-/// 从 FromTable 提取表名
+/// 从 FromTable 提取首表名（DELETE FROM ... 用）
 pub fn extract_table_from_from_table(from_table: &sqlparser::ast::FromTable) -> Option<String> {
-    // FromTable 可能有不同的变体，这里暂时简化处理
-    // 由于不知道确切的变体名，先返回 None
-    None
+    use sqlparser::ast::FromTable;
+    let twj = match from_table {
+        FromTable::WithFromKeyword(t) | FromTable::WithoutKeyword(t) => t,
+    };
+    twj.first().and_then(|t| extract_table_from_table_factor(&t.relation))
 }
 
 /// 辅助函数：从查询体中提取表名
