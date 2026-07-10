@@ -39,6 +39,12 @@ use super::http_session::SessionManager;
 use super::http_sse;
 use super::server::McpServer;
 
+#[cfg(feature = "sql-compat")]
+use crate::sql_compat::{SqlRequest, SqlResponse};
+
+#[cfg(feature = "sql-compat")]
+use crate::sql_compat::handler::handle_sql_post;
+
 /// 最大请求体大小（32MB）
 const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 
@@ -91,6 +97,8 @@ pub async fn serve_http(
     eprintln!("  GET  /mcp     → SSE notification stream");
     eprintln!("  DELETE /mcp   → Close session");
     eprintln!("  GET  /health  → Health check");
+    #[cfg(feature = "sql-compat")]
+    eprintln!("  POST /sql     → SQL compatibility (PostgreSQL/MySQL dialect)");
 
     // B39: Semaphore 限制最大并发连接数，防止无限 spawn 导致 OOM
     let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
@@ -205,6 +213,14 @@ async fn handle_request(
                 return Ok(unauthorized_response());
             }
             handle_mcp_delete(req, sessions).await
+        }
+        // SQL 兼容插件端点（复用现有HTTP服务）
+        #[cfg(feature = "sql-compat")]
+        (Method::POST, "/sql") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            handle_sql_post_internal(req, server).await
         }
         // DSQP 规范：SSE 推送订阅端点 /dsqp/events/:subscription_id
         (Method::GET, path) if path.starts_with("/dsqp/events/") => {
@@ -446,26 +462,19 @@ async fn handle_sse_events(
 
     // 获取待推送的事件（通过 executor 的 observers）
     let events = {
-        let db = server.db_ref();
-        let exec = db.executor();
-        exec.observers.drain_push_events(subscription_id)
+        // server.db 是 Arc<PksDb>，PksDb 有 pub(crate) executor: Arc<DsqpExecutor>
+        // 需要通过 PksDb 访问 executor
+        let exec = &server.db;
+        // 由于 executor 是 pub(crate)，在 server 模块中可以访问
+        exec.executor.observers.drain_push_events(subscription_id)
     };
 
     // 构建事件数据
     let event_data: Vec<String> = events
         .iter()
         .map(|e| {
-            let event_json = json!({
-                "event_type": match e.op {
-                    crate::storage::observe::ChangeOp::Insert => "insert",
-                    crate::storage::observe::ChangeOp::Update => "update",
-                    crate::storage::observe::ChangeOp::Delete => "delete",
-                },
-                "table": e.table,
-                "id": format!("{:?}", e.key), // 简化 key 显示
-                "lsn": e.lsn,
-            });
-            format_sse_event("message", &event_json.to_string())
+            // 使用 ChangeEvent 的 to_value() 方法
+            format_sse_event("message", &e.to_value().to_string())
         })
         .collect();
 
@@ -484,4 +493,50 @@ async fn handle_sse_events(
         .header("Access-Control-Allow-Origin", "*")
         .body(Full::new(Bytes::from(body)))
         .unwrap())
+}
+
+/// 格式化 SSE 事件（辅助函数）
+fn format_sse_event(event_type: &str, data: &str) -> String {
+    format!("event: {}\ndata: {}\n\n", event_type, data)
+}
+
+/// POST /sql 内部处理函数
+#[cfg(feature = "sql-compat")]
+async fn handle_sql_post_internal(
+    req: Request<hyper::body::Incoming>,
+    server: &McpServer,
+) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    use http_body_util::BodyExt;
+
+    // 读取请求体
+    let whole_body = match req.collect().await {
+        Ok(b) => b,
+        Err(e) => {
+            let error_resp = SqlResponse::error(format!("请求体读取失败: {}", e));
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &serde_json::to_value(&error_resp).unwrap_or_else(|_| json!({"error": "序列化失败"})),
+            ));
+        }
+    };
+
+    let body_bytes = whole_body.to_bytes();
+    let sql_request = match serde_json::from_slice::<SqlRequest>(&body_bytes) {
+        Ok(req) => req,
+        Err(e) => {
+            let error_resp = SqlResponse::error(format!("JSON 解析失败: {}", e));
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &serde_json::to_value(&error_resp).unwrap_or_else(|_| json!({"error": "序列化失败"})),
+            ));
+        }
+    };
+
+    // 执行 SQL 查询
+    let response = handle_sql_post(sql_request, &server.db).await;
+
+    Ok(json_response(
+        StatusCode::OK,
+        &serde_json::to_value(&response).unwrap_or_else(|_| json!({"error": "响应序列化失败"})),
+    ))
 }

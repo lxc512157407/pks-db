@@ -48,6 +48,7 @@ manual-bench = []
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = []
 remote-embed = ["dep:reqwest"]
+sql-compat = ["dep:sqlparser"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
 sec-xinchuang = []
 # SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2）— 待完成：der/pem 依赖待添加
@@ -146,6 +147,9 @@ reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 # SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2，可选）
 der = { version = "0.7", optional = true }
 pem = { version = "3", optional = true }
+
+# SQL 兼容插件（Plan 18 Phase 9，可选）
+sqlparser = { version = "0.62", optional = true }
 
 # CPU 特性检测（RustCrypto 维护），用于 SM9 Fp2 AVX2 优化（Plan 21 §S21.9）
 cpufeatures = "0.2.12"

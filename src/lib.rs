@@ -43,6 +43,10 @@ pub mod plugin;
 pub mod protocol;
 pub mod storage;
 
+// SQL 兼容插件（feature gate 控制）
+#[cfg(feature = "sql-compat")]
+pub mod sql_compat;
+
 pub use engine::PksDb;
 pub use error::{PksError, PksResult};
 pub use protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
