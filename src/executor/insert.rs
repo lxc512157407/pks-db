@@ -11,7 +11,6 @@ use super::AUTO_ID;
 /// - 单一职责：只负责写入，不关心查询
 /// - 自动化：ID 生成和索引自动完成
 use super::DsqpExecutor;
-use crate::cache;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::bm25::TextPostingIndex;
@@ -60,7 +59,7 @@ impl DsqpExecutor {
             // Bug 修复：检查主键是否已存在
             // 如果用户提供的主键值对应的数据已存在，应该返回主键冲突错误
             if pk_field_name.is_some() && row_data.contains_key(pk_field_name.as_ref().unwrap()) {
-                if let Some(existing_row) = self.storage.get(&req.table, key)? {
+                if let Some(_existing_row) = self.storage.get(&req.table, key)? {
                     return Err(PksError::ValidationError(
                         format!("Duplicate primary key '{}': key {} already exists",
                                 pk_field_name.as_ref().unwrap(), key)
@@ -98,7 +97,7 @@ impl DsqpExecutor {
             if let Some(ttl_secs) = req.ttl
                 && ttl_secs > 0
             {
-                cache::register_ttl(&req.table, *key, ttl_secs);
+                self.ttl_manager.register(&req.table, *key, ttl_secs);
             }
             self.index_vector_if_present(&req.table, *key, values)?;
             self.index_text_if_present(&req.table, *key, values);

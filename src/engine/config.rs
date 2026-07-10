@@ -63,10 +63,13 @@ impl PksDb {
         storage.inject_entity_graph(Arc::clone(&entity_graph));
         // F6: 实例级 CacheManager，与 executor 共享同一份 Arc
         let cache_manager = Arc::new(crate::cache::CacheManager::with_defaults());
+        // S-3 修复：实例级TTL管理器，与executor共享同一份Arc
+        let ttl_manager = Arc::new(crate::storage::ttl::TtlManager::new());
         let executor = crate::executor::DsqpExecutor::new(Arc::clone(&storage))
             .with_entity_graph(Arc::clone(&entity_graph))
             .with_relation_graph(Arc::clone(&relation_graph))
-            .with_cache_manager(Arc::clone(&cache_manager));
+            .with_cache_manager(Arc::clone(&cache_manager))
+            .with_ttl_manager(Arc::clone(&ttl_manager));
 
         // 从配置初始化 AutoEmbed
         let embed_manager = init_embed_manager(&config);
@@ -103,6 +106,7 @@ impl PksDb {
             config_holder: super::config_holder::ConfigHolder::new(config.clone()),
             table_handles: dashmap::DashMap::new(),
             cache_manager,
+            ttl_manager,
         };
         db.apply_config(&config)?;
         // F8/F18: 与 open_path 共用 recover_from_disk，恢复 entity_graph / 向量索引 / AUTO_ID。

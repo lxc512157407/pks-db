@@ -124,6 +124,8 @@ pub struct DsqpExecutor {
     pub(crate) crypto_guard: std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
     /// A58: 最近一次 SM3 完整性哈希（实例级隔离）
     pub(crate) last_integrity_hash: std::sync::RwLock<[u8; 32]>,
+    /// S-3 修复：实例级TTL管理器（替代全局静态TTL）
+    pub(crate) ttl_manager: Arc<crate::storage::ttl::TtlManager>,
 }
 
 impl DsqpExecutor {
@@ -172,6 +174,8 @@ impl DsqpExecutor {
                     .expect("B2: CryptoGuard 配置非法，禁止静默降级为未启用状态"),
             ),
             last_integrity_hash: std::sync::RwLock::new([0u8; 32]),
+            // S-3 修复：默认创建独立TtlManager；PksDb会通过with_ttl_manager注入共享实例
+            ttl_manager: Arc::new(crate::storage::ttl::TtlManager::new()),
         }
     }
 
@@ -197,6 +201,15 @@ impl DsqpExecutor {
     /// 必须调用此方法绑定同一份 Arc，否则结果缓存不共享、DDL 失效跨执行器漏失效。
     pub fn with_cache_manager(mut self, cache_manager: Arc<crate::cache::CacheManager>) -> Self {
         self.cache_manager = cache_manager;
+        self
+    }
+
+    /// 注入共享TtlManager（构造器模式，S-3 实例级TTL隔离）
+    ///
+    /// PksDb 持有唯一的 `TtlManager`，所有衍生执行器（backup/restore/async）
+    /// 必须调用此方法绑定同一份 Arc，否则TTL状态不共享、过期清理不一致。
+    pub fn with_ttl_manager(mut self, ttl_manager: Arc<crate::storage::ttl::TtlManager>) -> Self {
+        self.ttl_manager = ttl_manager;
         self
     }
 

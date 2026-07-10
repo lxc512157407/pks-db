@@ -125,7 +125,7 @@ impl DsqpExecutor {
         self.storage.insert(&req.table, key, values.clone())?;
 
         if let Some(ttl_secs) = req.ttl {
-            crate::cache::register_ttl(&req.table, key, ttl_secs);
+            self.ttl_manager.register(&req.table, key, ttl_secs);
         }
 
         if memory_type == agent_memory::MemoryType::LongTerm {

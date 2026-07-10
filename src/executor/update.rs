@@ -6,7 +6,6 @@
 //! 3. 处理 TTL 过期数据
 
 use super::DsqpExecutor;
-use crate::cache;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 
@@ -49,7 +48,7 @@ impl DsqpExecutor {
         let rows: Vec<_> = rows
             .into_iter()
             .filter(|row| {
-                !cache::has_ttl(&req.table, row.key) || !cache::is_expired(&req.table, row.key)
+                !self.ttl_manager.has_ttl(&req.table, row.key) || !self.ttl_manager.is_expired(&req.table, row.key)
             })
             .collect();
 

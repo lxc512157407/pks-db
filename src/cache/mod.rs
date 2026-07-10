@@ -150,4 +150,5 @@ pub use fingerprint::{fingerprint, pattern_fingerprint};
 // planner 等多处用作实例级计划缓存容器。实例化只迁移「全局缓存单例」到 CacheManager，
 // PlanCache 类型本身的 re-export 必须保留。
 pub use plan_cache::{CachedQueryPlan, PlanCache};
-pub use ttl_bridge::{has_ttl, is_expired, register_ttl};
+// S-3 修复：TTL 现在是实例方法，不再通过 cache 模块导出全局函数
+// pub use ttl_bridge::{has_ttl, is_expired, register_ttl}; // 已废弃

@@ -8,6 +8,7 @@ use crate::protocol::DsqpRequest;
 use crate::storage::pipeline_core::builder::PipelineBuilder;
 use crate::storage::pks_backend::StorageBackend;
 use crate::storage::table::TableHandle;
+use crate::storage::ttl::TtlManager;
 use std::sync::Arc;
 use tokio::task::JoinSet;
 
@@ -46,6 +47,8 @@ pub struct PksDb {
     table_handles: dashmap::DashMap<String, Arc<TableHandle>>,
     /// S-3 修复：实例级缓存管理器（替代全局静态缓存）
     pub(crate) cache_manager: Arc<CacheManager>,
+    /// S-3 修复：实例级TTL管理器（替代全局静态TTL）
+    ttl_manager: Arc<TtlManager>,
 }
 
 impl PksDb {
@@ -64,11 +67,14 @@ impl PksDb {
         // F6: 创建唯一的实例级 CacheManager，同时注入 executor 与 PksDb，
         // 确保主执行器与衍生执行器（async/backup/restore）共享同一份结果缓存。
         let cache_manager = Arc::new(CacheManager::with_defaults());
+        // S-3 修复：创建实例级TTL管理器
+        let ttl_manager = Arc::new(TtlManager::new());
         let executor = Arc::new(
             DsqpExecutor::new(Arc::clone(&storage))
                 .with_entity_graph(Arc::clone(&entity_graph))
                 .with_relation_graph(Arc::clone(&relation_graph))
                 .with_cache_manager(Arc::clone(&cache_manager))
+                .with_ttl_manager(Arc::clone(&ttl_manager))
                 .with_saga_journal_dir_opt(persist_dir.clone()),
         );
         Ok(Self {
@@ -81,6 +87,7 @@ impl PksDb {
             config_holder: config_holder::ConfigHolder::default(),
             table_handles: dashmap::DashMap::new(),
             cache_manager,
+            ttl_manager,
         })
     }
 
@@ -548,8 +555,8 @@ impl Drop for PksDb {
         if let Err(e) = self.flush() {
             tracing::error!(error = %e, "B56: PksDb drop flush 失败，可能丢数据");
         }
-        // B46: 显式关闭全局后台线程（TTL worker 是全局单例，不会被 Arc 引用计数释放）
+        // S-3 修复：关闭实例级TTL worker（B46：显式关闭后台线程）
         // GC worker / WAL 由 storage 内部管理，Arc 归零时自然 Drop
-        crate::storage::ttl::shutdown();
+        self.ttl_manager.shutdown();
     }
 }

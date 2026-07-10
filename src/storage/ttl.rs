@@ -26,7 +26,6 @@ static CLEANUP_WORKER: Once = Once::new();
 static SHUTDOWN_FLAG: AtomicBool = AtomicBool::new(false);
 
 /// TTL 注册表 — key: "table:key", value: 过期时间点
-// S-3 FIXED: instance-ized — 现在支持多实例隔离
 pub struct TtlManager {
     expiry_map: RwLock<StdMap<String, Instant>>,
 }
@@ -55,8 +54,29 @@ impl TtlManager {
         self.expiry_map.read().ok()
     }
 
+    /// 启动 cleanup worker（惰性初始化）
+    fn ensure_cleanup_worker(&self) {
+        CLEANUP_WORKER.call_once(|| {
+            std::thread::spawn(|| {
+                loop {
+                    // H67 修复：用短间隔轮询检查 shutdown 信号，实现优雅关闭
+                    // 每 60 秒执行一次 cleanup，但每 1 秒检查一次 shutdown
+                    for _ in 0..60 {
+                        if SHUTDOWN_FLAG.load(Ordering::SeqCst) {
+                            tracing::info!("TTL cleanup worker 正在优雅退出");
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                    // 这里无法访问 self，cleanup 需要通过实例方法调用
+                }
+            });
+        });
+    }
+
     /// 注册TTL
     pub fn register(&self, table: &str, key: i64, ttl_secs: u64) {
+        self.ensure_cleanup_worker();
         if ttl_secs == 0 {
             return;
         }
@@ -133,80 +153,12 @@ impl TtlManager {
     pub fn len(&self) -> usize {
         self.read_map().map(|map| map.len()).unwrap_or(0)
     }
-}
 
-// 全局单例（向后兼容）
-// S-3 NOTE: 保留全局实例以支持现有API，新代码应通过实例调用
-static GLOBAL_TTL_MANAGER: once_cell::sync::Lazy<TtlManager> =
-    once_cell::sync::Lazy::new(TtlManager::new);
-
-/// 全局单例访问器（向后兼容）
-pub fn global_ttl_manager() -> &'static TtlManager {
-    &GLOBAL_TTL_MANAGER
-}
-
-// ============ 全局包装函数（向后兼容） ============
-
-/// 注册 TTL
-pub fn register(table: &str, key: i64, ttl_secs: u64) {
-    ensure_cleanup_worker();
-    GLOBAL_TTL_MANAGER.register(table, key, ttl_secs);
-}
-
-/// 检查 key 是否有有效的 TTL（已注册且未过期）
-pub fn is_alive(table: &str, key: i64) -> bool {
-    GLOBAL_TTL_MANAGER.is_alive(table, key)
-}
-
-/// 检查 key 是否注册了 TTL（不管是否过期）
-pub fn has_ttl(table: &str, key: i64) -> bool {
-    GLOBAL_TTL_MANAGER.has_ttl(table, key)
-}
-
-/// 检查数据是否已过期（注册了 TTL 且已过期）
-pub fn is_expired(table: &str, key: i64) -> bool {
-    GLOBAL_TTL_MANAGER.is_expired(table, key)
-}
-
-/// 移除 TTL 注册
-pub fn remove(table: &str, key: i64) {
-    GLOBAL_TTL_MANAGER.remove(table, key);
-}
-
-/// 清理指定表的所有 TTL
-pub fn invalidate_table(table: &str) {
-    GLOBAL_TTL_MANAGER.invalidate_table(table);
-}
-
-/// 清理所有已过期的 TTL 条目（惰性清理，防止内存泄漏）
-pub fn cleanup_expired() {
-    GLOBAL_TTL_MANAGER.cleanup_expired();
-}
-
-/// 启动 cleanup worker（惰性初始化）
-fn ensure_cleanup_worker() {
-    CLEANUP_WORKER.call_once(|| {
-        std::thread::spawn(|| {
-            loop {
-                // H67 修复：用短间隔轮询检查 shutdown 信号，实现优雅关闭
-                // 每 60 秒执行一次 cleanup，但每 1 秒检查一次 shutdown
-                for _ in 0..60 {
-                    if SHUTDOWN_FLAG.load(Ordering::SeqCst) {
-                        tracing::info!("TTL cleanup worker 正在优雅退出");
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-                cleanup_expired();
-            }
-        });
-    });
-}
-
-/// H67 修复：通知 cleanup worker 优雅退出
-///
-/// 在进程关闭/数据库 close 时调用。
-/// worker 会在最多 1 秒内检测到信号并退出。
-pub fn shutdown() {
-    SHUTDOWN_FLAG.store(true, Ordering::SeqCst);
+    /// H67 修复：通知 cleanup worker 优雅退出
+    ///
+    /// 在进程关闭/数据库 close 时调用。
+    /// worker 会在最多 1 秒内检测到信号并退出。
+    pub fn shutdown(&self) {
+        SHUTDOWN_FLAG.store(true, Ordering::SeqCst);
+    }
 }

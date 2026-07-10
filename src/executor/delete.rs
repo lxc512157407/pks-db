@@ -9,7 +9,6 @@
 /// - 空过滤条件拒绝删除全表（防止误操作）
 /// - TTL 过期数据自动跳过
 use super::DsqpExecutor;
-use crate::cache;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::{Value, json};
@@ -75,7 +74,7 @@ impl DsqpExecutor {
         let rows: Vec<_> = rows
             .into_iter()
             .filter(|row| {
-                !cache::has_ttl(&req.table, row.key) || !cache::is_expired(&req.table, row.key)
+                !self.ttl_manager.has_ttl(&req.table, row.key) || !self.ttl_manager.is_expired(&req.table, row.key)
             })
             .collect();
 
