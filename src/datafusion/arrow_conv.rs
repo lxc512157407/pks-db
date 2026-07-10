@@ -8,7 +8,7 @@
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::{CompactValue, Row};
 use datafusion::arrow::array::{
-    ArrayRef, BinaryArray, BooleanArray, Float64Array, Int64Array, StringArray,
+    Array, ArrayRef, BinaryArray, BooleanArray, Float64Array, Int64Array, StringArray,
 };
 use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use datafusion::arrow::error::{ArrowError, Result as ArrowResult};
@@ -129,6 +129,48 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
                 .collect();
             Arc::new(v.into_iter().collect::<BinaryArray>())
         }
+    }
+}
+
+// ===== Arrow → JSON 行（用于 HTTP/外部响应）=====
+
+/// 把 `RecordBatch` 列表转为 JSON 对象行（与 `rows_to_record_batch` 互逆）。
+/// 支持基础标量类型（Int64/Float64/Utf8/Boolean/Binary）+ null；未知类型取字符串形式。
+pub fn record_batches_to_rows(batches: &[RecordBatch]) -> Vec<serde_json::Value> {
+    let mut rows = Vec::new();
+    for batch in batches {
+        let schema = batch.schema();
+        let fields = schema.fields();
+        for i in 0..batch.num_rows() {
+            let mut obj = serde_json::Map::new();
+            for (j, field) in fields.iter().enumerate() {
+                obj.insert(field.name().clone(), array_value_to_json(batch.column(j), i));
+            }
+            rows.push(serde_json::Value::Object(obj));
+        }
+    }
+    rows
+}
+
+/// 取 Arrow `Array` 第 `i` 行的 JSON 值。
+fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Value {
+    if col.is_null(i) {
+        return serde_json::Value::Null;
+    }
+    let any = col.as_any();
+    if let Some(a) = any.downcast_ref::<Int64Array>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<Float64Array>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<StringArray>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<BooleanArray>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<BinaryArray>() {
+        serde_json::json!(a.value(i))
+    } else {
+        // 未知类型：兜底用 Debug 字符串，避免丢列
+        serde_json::json!(format!("{:?}", col.data_type()))
     }
 }
 

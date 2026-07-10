@@ -335,7 +335,12 @@ fn translate_expr_to_filters(expr: &Expr, filters: &mut HashMap<String, serde_js
             translate_expr_to_filters(e, filters)?;
         }
 
-        _ => {} // 忽略不支持的表达式
+        // 不支持的 WHERE 表达式（IN 列表 / IS NULL / LIKE / NOT / 函数 等）：返回 Err，
+        // 让上层 translate 失败 → router 兜底到 DataFusion。
+        // （此前是 `_ => {}` 静默丢弃，导致这些过滤被忽略、错误返回全表。）
+        _ => {
+            return Err("不支持的 WHERE 表达式（IN/IS NULL/LIKE/函数等），交 DataFusion 处理".into());
+        }
     }
     Ok(())
 }

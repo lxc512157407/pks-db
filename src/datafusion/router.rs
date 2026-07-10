@@ -64,6 +64,23 @@ impl PksSqlRouter {
         &self.cache
     }
 
+    /// 执行 SQL 并返回 JSON 行（统一 DSQP 与 DataFusion 两种结果，供 HTTP/外部消费）。
+    ///
+    /// - DSQP 结果：`DsqpResponse.data`（已是 `HashMap`）→ JSON 对象。
+    /// - DataFusion 结果：`RecordBatch` → JSON 行（`record_batches_to_rows`）。
+    pub async fn execute_rows(&self, sql: &str) -> Result<Vec<serde_json::Value>, RouterError> {
+        match self.execute(sql).await? {
+            RouteResult::Dsqp(resp) => Ok(resp
+                .data
+                .into_iter()
+                .map(|m| serde_json::Value::Object(m.into_iter().collect()))
+                .collect()),
+            RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => {
+                Ok(crate::datafusion::arrow_conv::record_batches_to_rows(&batches))
+            }
+        }
+    }
+
     /// 路由执行一条 SQL。
     ///
     /// - 简单 SQL（可转译 DSQP，含 UPDATE）→ [`RouteResult::Dsqp`]

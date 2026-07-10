@@ -576,3 +576,135 @@ async fn router_subquery_in_where_goes_datafusion() {
     };
     assert_eq!(n, 1, "仅有订单的 Alice 应返回 1 行");
 }
+
+// ===== SQL 边界覆盖：CAST / CASE / 函数 / 算术 / OR / IN / IS NULL =====
+
+/// 从 RouteResult 取行数。
+fn route_row_count(r: &RouteResult) -> usize {
+    match r {
+        RouteResult::Dsqp(resp) => resp.data.len(),
+        RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => total_rows(b),
+    }
+}
+
+/// 建 users 表 + 3 行（Alice 30 / Bob 25 / Carol 40）+ router。
+fn setup_users_router() -> (PksSqlRouter, String) {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(&db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    (PksSqlRouter::new(db), table)
+}
+
+#[tokio::test]
+async fn sql_function_upper() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT UPPER(name) FROM {table}")).await.expect("exec");
+    assert_eq!(route_row_count(&r), 3, "UPPER(name) 应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_cast() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT CAST(age AS BIGINT) FROM {table}")).await.expect("exec");
+    assert_eq!(route_row_count(&r), 3, "CAST 应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_case_when() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!(
+        "SELECT CASE WHEN age > 30 THEN 'old' ELSE 'young' END FROM {table}"
+    ))
+    .await
+    .expect("exec");
+    assert_eq!(route_row_count(&r), 3, "CASE WHEN 应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_arithmetic() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT age + 1 FROM {table}")).await.expect("exec");
+    assert_eq!(route_row_count(&r), 3, "age+1 应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_or_condition() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT * FROM {table} WHERE age = 30 OR age = 40"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 2, "age=30 OR age=40 应返回 2 行（Alice, Carol）");
+}
+
+#[tokio::test]
+async fn sql_in_list() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT * FROM {table} WHERE id IN (1, 3)"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 2, "id IN (1,3) 应返回 2 行");
+}
+
+#[tokio::test]
+async fn sql_is_null() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT * FROM {table} WHERE email IS NULL"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 0, "email 均非 NULL，应返回 0 行");
+}
+
+#[tokio::test]
+async fn sql_abs_function() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT ABS(age) FROM {table}")).await.expect("exec");
+    assert_eq!(route_row_count(&r), 3, "ABS(age) 应返回 3 行");
+}
+
+// ===== HTTP /sql 接 router（execute_rows + handle_sql_post）=====
+
+#[tokio::test]
+async fn router_execute_rows_json() {
+    let (router, table) = setup_users_router();
+    let rows = router
+        .execute_rows(&format!("SELECT name, age FROM {table} WHERE age > 28"))
+        .await
+        .expect("execute_rows");
+    assert_eq!(rows.len(), 2, "age>28 → Alice, Carol 共 2 行");
+    assert!(rows.iter().all(|r| r.is_object()), "每行应为 JSON 对象");
+}
+
+#[tokio::test]
+async fn http_sql_handler_returns_rows() {
+    use pks_db::sql_compat::SqlRequest;
+    use pks_db::sql_compat::handler::handle_sql_post;
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    // POST /sql → handle_sql_post → 经 PksSqlRouter（缓存+DataFusion 兜底）
+    let resp = handle_sql_post(SqlRequest { sql: format!("SELECT * FROM {table}") }, &db).await;
+    assert!(resp.success, "handler 应成功: {:?}", resp.message);
+    assert_eq!(resp.rows.len(), 2, "应返回 2 行");
+}
+
+#[tokio::test]
+async fn http_sql_handler_complex_via_datafusion() {
+    // 复杂查询（JOIN）经 handler → router → DataFusion，验证 HTTP 路径也走 DataFusion 兜底
+    use pks_db::sql_compat::SqlRequest;
+    use pks_db::sql_compat::handler::handle_sql_post;
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    let sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
+    let resp = handle_sql_post(SqlRequest { sql }, &db).await;
+    assert!(resp.success, "JOIN handler 应成功: {:?}", resp.message);
+    assert_eq!(resp.rows.len(), 1, "JOIN 应返回 1 行");
+}
