@@ -1,0 +1,234 @@
+//! Arrow 类型转换层（纯函数，无副作用）
+//!
+//! 把 PKS 存储类型（`FieldType` / `CompactValue` / `Row`）映射到 Arrow 内存格式。
+//! 建立在 `datafusion::arrow` re-export 之上，**不单独依赖 arrow crate**，杜绝版本错配。
+//!
+//! 设计：ColumnValue/CompactValue 与 Arrow 类型一一对应，按 `EntityDef` 字段类型选 builder。
+
+use crate::entity::{EntityDef, FieldType};
+use crate::storage::pks_backend::{CompactValue, Row};
+use datafusion::arrow::array::{
+    ArrayRef, BinaryArray, BooleanArray, Float64Array, Int64Array, StringArray,
+};
+use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+use datafusion::arrow::error::{ArrowError, Result as ArrowResult};
+use datafusion::arrow::record_batch::RecordBatch;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// `FieldType` → Arrow `DataType`
+pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
+    match ft {
+        FieldType::I64 => DataType::Int64,
+        FieldType::F64 => DataType::Float64,
+        FieldType::String => DataType::Utf8,
+        FieldType::Bool => DataType::Boolean,
+        FieldType::Bytes => DataType::Binary,
+        // JSON 没有原生 Arrow 类型，序列化为字符串存储（读出后再解析）
+        FieldType::Json => DataType::Utf8,
+    }
+}
+
+/// `EntityDef` → Arrow `Schema`（字段顺序、nullability 对齐 EntityDef）
+pub fn entity_to_arrow_schema(entity: &EntityDef) -> SchemaRef {
+    let fields: Vec<Field> = entity
+        .fields
+        .iter()
+        .map(|f| Field::new(&f.name, field_type_to_arrow(&f.field_type), f.nullable))
+        .collect();
+    Arc::new(Schema::new(fields))
+}
+
+/// 从一组 `Row` 构建一个全列 `RecordBatch`。
+///
+/// - schema 取自 `entity_to_arrow_schema(entity)`。
+/// - 同表所有行共享同一份 `Arc<Vec<String>> field_names`（见 `Row` 文档），
+///   因此字段名→值索引的映射只构建一次。
+/// - 某字段在某行缺失或为 `CompactValue::Null` → 写入 Arrow null。
+pub fn rows_to_record_batch(rows: &[Row], entity: &EntityDef) -> ArrowResult<RecordBatch> {
+    let schema = entity_to_arrow_schema(entity);
+
+    // 字段名 → 值索引（同表行共享 field_names，取首行建立一次即可）
+    let index_map: HashMap<&str, usize> = rows
+        .first()
+        .map(|r| {
+            r.field_names
+                .iter()
+                .map(|n| n.as_str())
+                .enumerate()
+                .map(|(i, n)| (n, i))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let columns: Vec<ArrayRef> = entity
+        .fields
+        .iter()
+        .map(|f| {
+            let idx = index_map.get(f.name.as_str()).copied();
+            // 收集该列所有行（按 EntityDef 字段顺序）
+            let col_vals: Vec<Option<&CompactValue>> = rows
+                .iter()
+                .map(|row| {
+                    idx.and_then(|i| row.values.get(i))
+                        .filter(|v| !v.is_null())
+                })
+                .collect();
+            build_column(&f.field_type, &col_vals)
+        })
+        .collect();
+
+    RecordBatch::try_new(schema, columns)
+}
+
+/// 按字段类型把一列 `CompactValue` 引用构建成 Arrow `ArrayRef`。
+fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
+    match ft {
+        FieldType::I64 => {
+            let v: Vec<Option<i64>> = values.iter().map(|opt| opt.and_then(|c| c.as_i64())).collect();
+            Arc::new(Int64Array::from(v))
+        }
+        FieldType::F64 => {
+            let v: Vec<Option<f64>> = values.iter().map(|opt| opt.and_then(|c| c.as_f64())).collect();
+            Arc::new(Float64Array::from(v))
+        }
+        FieldType::String | FieldType::Json => {
+            // arrow 55 移除了 StringArray::From<Vec<...>>，改用 FromIterator（collect）。
+            let v: Vec<Option<String>> = values
+                .iter()
+                .map(|opt| {
+                    opt.map(|c| match c {
+                        CompactValue::SmallStr(s) => s.as_str().to_string(),
+                        CompactValue::String(s) => s.clone(),
+                        CompactValue::Json(j) => j.to_string(),
+                        other => other.to_string(),
+                    })
+                })
+                .collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Bool => {
+            let v: Vec<Option<bool>> = values.iter().map(|opt| opt.and_then(|c| c.as_bool())).collect();
+            Arc::new(BooleanArray::from(v))
+        }
+        FieldType::Bytes => {
+            // CompactValue 无原生二进制变体，字符串类型按 UTF-8 字节退化处理。
+            let v: Vec<Option<Vec<u8>>> = values
+                .iter()
+                .map(|opt| {
+                    opt.map(|c| match c {
+                        CompactValue::SmallStr(s) => s.as_bytes().to_vec(),
+                        CompactValue::String(s) => s.clone().into_bytes(),
+                        other => other.to_string().into_bytes(),
+                    })
+                })
+                .collect();
+            Arc::new(v.into_iter().collect::<BinaryArray>())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+    use crate::storage::pks_backend::{CompactValue, Row};
+    use datafusion::arrow::array::Array;
+    use std::sync::Arc;
+
+    fn demo_entity() -> EntityDef {
+        EntityDef {
+            table_name: "users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "age".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn row(key: i64, field_names: Arc<Vec<String>>, values: Vec<CompactValue>) -> Row {
+        Row {
+            key,
+            field_names,
+            values: smallvec::SmallVec::from_vec(values),
+        }
+    }
+
+    fn small_str(s: &str) -> CompactValue {
+        CompactValue::SmallStr(crate::storage::pks_backend::SmallStr::new(s).unwrap())
+    }
+
+    #[test]
+    fn builds_schema_from_entity() {
+        let entity = demo_entity();
+        let schema = entity_to_arrow_schema(&entity);
+        assert_eq!(schema.fields().len(), 3);
+        assert_eq!(schema.field(0).data_type(), &DataType::Int64);
+        assert_eq!(schema.field(2).data_type(), &DataType::Utf8);
+    }
+
+    #[test]
+    fn converts_rows_to_batch_with_nulls() {
+        let entity = demo_entity();
+        let names = Arc::new(vec!["id".into(), "age".into(), "name".into()]);
+        let rows = vec![
+            row(1, Arc::clone(&names), vec![
+                CompactValue::I64(1),
+                CompactValue::I64(30),
+                small_str("Alice"),
+            ]),
+            row(2, Arc::clone(&names), vec![
+                CompactValue::I64(2),
+                CompactValue::Null, // null → Arrow null
+                small_str("Bob"),
+            ]),
+        ];
+        let batch = rows_to_record_batch(&rows, &entity).unwrap();
+        assert_eq!(batch.num_rows(), 2);
+        assert_eq!(batch.num_columns(), 3);
+        // age 列第 2 行应为 null
+        let age = batch
+            .column(1)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap();
+        assert_eq!(age.value(0), 30);
+        // arrow 55：通过 nulls() 取 NullBuffer 判空
+        assert!(age.nulls().map(|n| n.is_null(1)).unwrap_or(false));
+    }
+
+    #[test]
+    fn empty_rows_produces_zero_row_batch() {
+        let entity = demo_entity();
+        let batch = rows_to_record_batch(&[], &entity).unwrap();
+        assert_eq!(batch.num_rows(), 0);
+        assert_eq!(batch.num_columns(), 3);
+    }
+
+    #[test]
+    fn missing_field_becomes_null_column() {
+        // EntityDef 有 3 字段，但行里只有 2 字段 → 缺失列全 null
+        let entity = demo_entity();
+        let names = Arc::new(vec!["id".into(), "age".into()]);
+        let rows = vec![row(1, names, vec![CompactValue::I64(1), CompactValue::I64(30)])];
+        let batch = rows_to_record_batch(&rows, &entity).unwrap();
+        let name_col = batch.column(2).as_any().downcast_ref::<StringArray>().unwrap();
+        assert!(name_col.nulls().map(|n| n.is_null(0)).unwrap_or(false));
+    }
+}

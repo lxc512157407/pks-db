@@ -47,6 +47,11 @@ pub mod storage;
 #[cfg(feature = "sql-compat")]
 pub mod sql_compat;
 
+// DataFusion 集成插件（docs/plan-datafusion-integration.md）：
+// 与 sql_compat 平行的可选模块，只读复用 PksDb 公开访问器（storage()/entity_graph()），不改底层存储/执行核心。
+#[cfg(feature = "datafusion-integration")]
+pub mod datafusion;
+
 pub use engine::PksDb;
 pub use error::{PksError, PksResult};
 pub use protocol::{DsqpOperation, DsqpRequest, DsqpResponse};

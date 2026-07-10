@@ -1,0 +1,329 @@
+//! DataFusion 集成插件 — 集成测试（feature `sql-full`：sql-compat + datafusion-integration）
+//!
+//! 覆盖两条路径：
+//! 1. **DataFusion 直查**（`PksSessionContext`）：SELECT / WHERE / 投影 / 聚合 / JOIN。
+//! 2. **双路由**（`PksSqlRouter`）：简单 SQL → DSQP；复杂 SQL（JOIN）→ DataFusion。
+//!
+//! 全程只读复用 PksDb 公开 API（execute / storage / entity_graph），不改底层。
+
+#![cfg(feature = "sql-full")]
+
+mod common;
+
+use common::TestDbBuilder;
+use datafusion::arrow::array::Int64Array;
+use datafusion::catalog::TableProvider;
+use datafusion::common::stats::Precision;
+use pks_db::datafusion::{PksSessionContext, PksSqlRouter, PksTableProvider, RouteResult};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::PksDb;
+use serde_json::json;
+use std::sync::Arc;
+
+/// 通过 DSQP 插入一行（也顺便验证 DSQP 写入路径与 DataFusion 读路径解耦）。
+fn insert_row(db: &PksDb, table: &str, row: serde_json::Value) {
+    let req = DsqpRequest {
+        operation: DsqpOperation::Insert,
+        table: table.to_string(),
+        data: row,
+        ..Default::default()
+    };
+    let resp = db.execute(&req).expect("insert failed");
+    assert_eq!(resp.status, "success", "insert error: {:?}", resp.error);
+}
+
+fn total_rows(batches: &[datafusion::arrow::record_batch::RecordBatch]) -> usize {
+    batches.iter().map(|b| b.num_rows()).sum()
+}
+
+// ===== DataFusion 直查路径（PksSessionContext）=====
+
+#[tokio::test]
+async fn datafusion_simple_select() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = &handle.db;
+    insert_row(db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+
+    let ctx = PksSessionContext::new(db);
+    let batches = ctx.sql(&format!("SELECT * FROM {table}")).await.expect("sql failed");
+    assert_eq!(total_rows(&batches), 3, "应读回全部 3 行");
+}
+
+#[tokio::test]
+async fn datafusion_where_filter() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = &handle.db;
+    insert_row(db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+
+    let ctx = PksSessionContext::new(db);
+    let batches = ctx
+        .sql(&format!("SELECT * FROM {table} WHERE age > 28"))
+        .await
+        .expect("sql failed");
+    // age > 28 → Alice(30), Carol(40)
+    assert_eq!(total_rows(&batches), 2, "WHERE age>28 应命中 2 行");
+}
+
+#[tokio::test]
+async fn datafusion_projection() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = &handle.db;
+    insert_row(db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+
+    let ctx = PksSessionContext::new(db);
+    let batches = ctx
+        .sql(&format!("SELECT name, age FROM {table}"))
+        .await
+        .expect("sql failed");
+    assert!(!batches.is_empty(), "应至少返回一个 batch");
+    assert_eq!(batches[0].num_columns(), 2, "投影应只返回 name, age 两列");
+}
+
+#[tokio::test]
+async fn datafusion_aggregation() {
+    // 聚合是 DSQP 路径做不到、必须靠 DataFusion 的能力——本测试证明其价值。
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = &handle.db;
+    insert_row(db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+
+    let ctx = PksSessionContext::new(db);
+    let batches = ctx
+        .sql(&format!("SELECT count(*) FROM {table}"))
+        .await
+        .expect("sql failed");
+    let count = batches[0]
+        .column(0)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .expect("count(*) 应为 Int64")
+        .value(0);
+    assert_eq!(count, 3, "count(*) 应为 3");
+}
+
+#[tokio::test]
+async fn datafusion_join() {
+    // JOIN 是双路由里典型的「复杂查询 → DataFusion」场景。
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = &handle.db;
+    insert_row(db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(db, &users, json!({"id": 2, "name": "Bob", "age": 25}));
+    insert_row(db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(db, &orders, json!({"id": 101, "user_id": 1, "product": "pen", "amount": 3.0}));
+    insert_row(db, &orders, json!({"id": 102, "user_id": 2, "product": "lamp", "amount": 20.0}));
+
+    let ctx = PksSessionContext::new(db);
+    let sql = format!(
+        "SELECT u.name, o.product FROM {users} u JOIN {orders} o ON u.id = o.user_id"
+    );
+    let batches = ctx.sql(&sql).await.expect("join sql failed");
+    assert_eq!(total_rows(&batches), 3, "3 条订单应各 join 出一行");
+}
+
+// ===== 双路由（PksSqlRouter）=====
+
+#[tokio::test]
+async fn router_simple_sql_goes_dsqp() {
+    // 简单 SELECT（可转译 DSQP）→ DSQP 路径
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    let res = router
+        .execute(&format!("SELECT * FROM {table} WHERE age > 20"))
+        .await
+        .expect("router failed");
+    match res {
+        RouteResult::Dsqp(resp) => {
+            assert_eq!(resp.data.len(), 2, "DSQP 路径应返回 2 行");
+        }
+        RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
+            panic!("简单查询应走 DSQP，而非 DataFusion")
+        }
+    }
+}
+
+#[tokio::test]
+async fn router_join_goes_datafusion() {
+    // JOIN（无法转译 DSQP）→ DataFusion 兜底
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    let sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
+    let res = router.execute(&sql).await.expect("router failed");
+    match res {
+        RouteResult::DataFusion(batches) => {
+            assert_eq!(total_rows(&batches), 1, "JOIN 应返回 1 行");
+        }
+        RouteResult::DataFusionCacheHit(_) => panic!("首次执行不应命中缓存"),
+        RouteResult::Dsqp(_) => panic!("JOIN 应兜底到 DataFusion，而非走 DSQP"),
+    }
+}
+
+#[tokio::test]
+async fn router_execution_cache_hits_on_repeat() {
+    // Phase 2：复杂查询首次走 DataFusion，二次命中执行缓存。
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    let sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
+
+    // 首次：缓存未命中 → DataFusion 执行
+    let res1 = router.execute(&sql).await.expect("first execute failed");
+    match &res1 {
+        RouteResult::DataFusion(_) => {}
+        other => panic!("首次复杂查询应走 DataFusion，实际 {:?}", other),
+    }
+
+    // 二次：缓存命中 → DataFusionCacheHit
+    let res2 = router.execute(&sql).await.expect("second execute failed");
+    let cached_rows = match &res2 {
+        RouteResult::DataFusionCacheHit(b) => total_rows(b),
+        other => panic!("二次复杂查询应命中缓存，实际 {:?}", other),
+    };
+    assert_eq!(cached_rows, 1, "缓存命中结果行数应与首次一致");
+
+    // 命中/未命中统计
+    let stats = router.cache().stats();
+    assert!(stats.hits >= 1, "应至少 1 次命中");
+    assert!(stats.misses >= 1, "应至少 1 次未命中");
+}
+
+// ===== Phase 3：失效管理 =====
+
+#[tokio::test]
+async fn router_update_invalidates_cached_complex_read() {
+    // 经 router 的写（UPDATE）应失效涉及该表的缓存复杂查询。
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    let join_sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
+
+    // 首次 JOIN → DataFusion + 写缓存
+    let r1 = router.execute(&join_sql).await.expect("join failed");
+    assert!(matches!(&r1, RouteResult::DataFusion(_)), "首次应走 DataFusion");
+    // 二次 → 缓存命中
+    let r2 = router.execute(&join_sql).await.expect("join repeat failed");
+    assert!(matches!(&r2, RouteResult::DataFusionCacheHit(_)), "二次应命中缓存");
+
+    // UPDATE users（经 router）→ 自动失效涉及 users 的缓存
+    let upd = format!("UPDATE {users} SET age = 31 WHERE id = 1");
+    router.execute(&upd).await.expect("update failed");
+
+    // 再次 JOIN → 缓存已被失效，重新走 DataFusion（而非 CacheHit）
+    let r3 = router.execute(&join_sql).await.expect("join after update failed");
+    assert!(
+        matches!(&r3, RouteResult::DataFusion(_)),
+        "UPDATE 后缓存应失效、重新执行，实际 {:?}",
+        r3_name(&r3)
+    );
+}
+
+#[tokio::test]
+async fn explicit_invalidate_for_sql_after_external_delete() {
+    // 外部直写 PksDb 后，显式调用 invalidate_for_sql 失效（DDL/DELETE 都能识别）。
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    let join_sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
+    router.execute(&join_sql).await.expect("fill cache");
+    assert!(
+        matches!(&router.execute(&join_sql).await.unwrap(), RouteResult::DataFusionCacheHit(_)),
+        "应已命中缓存"
+    );
+
+    // 模拟外部 DELETE 后显式失效
+    router.invalidate_for_sql(&format!("DELETE FROM {users} WHERE id = 1"));
+    let r = router.execute(&join_sql).await.expect("re-execute failed");
+    assert!(
+        matches!(&r, RouteResult::DataFusion(_)),
+        "DELETE 失效后应重新执行，实际 {:?}",
+        r3_name(&r)
+    );
+}
+
+#[tokio::test]
+async fn ddl_invalidates_all_cache() {
+    // DDL（DROP/CREATE/ALTER）→ schema 变更 → 清空全部缓存。
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    let join_sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
+    router.execute(&join_sql).await.expect("fill cache");
+    router.execute(&join_sql).await.expect("hit cache");
+
+    // DDL → invalidate_all
+    router.invalidate_for_sql("DROP TABLE irrelevant");
+    let r = router.execute(&join_sql).await.expect("after ddl failed");
+    assert!(
+        matches!(&r, RouteResult::DataFusion(_)),
+        "DDL 后应清空全部缓存、重新执行，实际 {:?}",
+        r3_name(&r)
+    );
+}
+
+/// 测试断言用的变体名（仅用于 panic 信息）。
+fn r3_name(r: &RouteResult) -> &'static str {
+    match r {
+        RouteResult::Dsqp(_) => "Dsqp",
+        RouteResult::DataFusion(_) => "DataFusion",
+        RouteResult::DataFusionCacheHit(_) => "DataFusionCacheHit",
+    }
+}
+
+// ===== Phase 4：统计信息（CBO）=====
+
+#[test]
+fn table_provider_reports_exact_row_count() {
+    // statistics() 向 DataFusion 报告精确行数，供 CBO 选计划。
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = &handle.db;
+    insert_row(db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+
+    let entity = Arc::new(db.get_entity(&table).expect("entity 应存在"));
+    let provider = PksTableProvider::new(db.storage(), &table, entity);
+    let stats = provider.statistics().expect("应返回统计");
+    assert_eq!(stats.num_rows, Precision::Exact(3), "行数应为精确值 3");
+}

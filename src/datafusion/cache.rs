@@ -1,0 +1,160 @@
+//! DataFusion 查询结果缓存（Phase 2：执行层缓存）。
+//!
+//! 设计目标（docs/plan-datafusion-integration.md §2.2）：
+//! 复杂查询（JOIN/聚合，无法走 DSQP）**首次**经 DataFusion 执行后，结果按精确 SQL 键缓存；
+//! 后续相同查询命中缓存直接返回，避免重复执行昂贵的 JOIN/聚合。
+//!
+//! 实现：moka TinyLFU + 内置 TTL + 容量淘汰（复用 PKS-DB 已有依赖，零新增 crate）。
+//! `RecordBatch` 内部 Arc 引用计数，克隆零拷贝，缓存代价低。
+//!
+//! > 缓存只作用于 DataFusion（复杂查询）路径；简单 DSQP 查询由引擎自身的 `CacheManager` 负责，
+//! > 两层职责分离，互不侵入。失效管理（DELETE 事件）见 Phase 3。
+
+use datafusion::arrow::record_batch::RecordBatch;
+use moka::sync::Cache;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+/// 默认 TTL（秒）：复杂查询结果默认缓存 5 分钟。
+pub const DEFAULT_TTL_SECS: u64 = 300;
+/// 默认最大条目数。
+pub const DEFAULT_MAX_ENTRIES: u64 = 1024;
+
+/// 缓存命中/未命中统计（观测用）。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CacheStats {
+    pub hits: u64,
+    pub misses: u64,
+}
+
+/// DataFusion 执行结果缓存。
+pub struct DataFusionCache {
+    /// 精确 SQL → 结果批次（Arc 包裹，克隆廉价）。
+    execution: Cache<String, Arc<Vec<RecordBatch>>>,
+    /// 表 → 缓存键的反查映射（供 Phase 3 按表失效；Phase 2 仅记录）。
+    table_keys: RwLock<std::collections::HashMap<String, Vec<String>>>,
+    hits: AtomicU64,
+    misses: AtomicU64,
+}
+
+impl DataFusionCache {
+    /// 用默认 TTL / 容量创建。
+    pub fn new() -> Self {
+        Self::with_config(DEFAULT_TTL_SECS, DEFAULT_MAX_ENTRIES)
+    }
+
+    /// 自定义 TTL（秒）与最大条目数。
+    pub fn with_config(ttl_secs: u64, max_entries: u64) -> Self {
+        Self {
+            execution: Cache::builder()
+                .max_capacity(max_entries)
+                .time_to_live(Duration::from_secs(ttl_secs))
+                .initial_capacity(128)
+                .build(),
+            table_keys: RwLock::new(std::collections::HashMap::new()),
+            hits: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
+        }
+    }
+
+    /// 查询执行缓存。命中计 hits，未命中计 misses。
+    pub fn get_execution(&self, sql: &str) -> Option<Arc<Vec<RecordBatch>>> {
+        let v = self.execution.get(sql);
+        if v.is_some() {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+        }
+        v
+    }
+
+    /// 写入执行缓存，并记录涉及的表（供 Phase 3 按表失效）。
+    pub fn put_execution(&self, sql: &str, batches: Arc<Vec<RecordBatch>>, tables: &[String]) {
+        self.execution.insert(sql.to_string(), batches);
+        if let Ok(mut map) = self.table_keys.write() {
+            for t in tables {
+                map.entry(t.clone()).or_default().push(sql.to_string());
+            }
+        }
+    }
+
+    /// 清空全部缓存。
+    pub fn invalidate_all(&self) {
+        self.execution.invalidate_all();
+        self.execution.run_pending_tasks();
+        if let Ok(mut map) = self.table_keys.write() {
+            map.clear();
+        }
+    }
+
+    /// 失效涉及指定表的全部缓存（Phase 3 DELETE 事件调用）。
+    pub fn invalidate_table(&self, table: &str) {
+        let keys: Vec<String> = self
+            .table_keys
+            .read()
+            .ok()
+            .and_then(|m| m.get(table).cloned())
+            .unwrap_or_default();
+        for k in &keys {
+            self.execution.invalidate(k);
+        }
+        if let Ok(mut map) = self.table_keys.write() {
+            map.remove(table);
+        }
+    }
+
+    /// 当前命中/未命中统计。
+    pub fn stats(&self) -> CacheStats {
+        CacheStats {
+            hits: self.hits.load(Ordering::Relaxed),
+            misses: self.misses.load(Ordering::Relaxed),
+        }
+    }
+}
+
+impl Default for DataFusionCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use datafusion::arrow::array::Int64Array;
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::arrow::record_batch::RecordBatch;
+
+    fn dummy_batch(n: i64) -> RecordBatch {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int64, false)]));
+        RecordBatch::try_new(schema, vec![Arc::new(Int64Array::from(vec![n]))]).unwrap()
+    }
+
+    #[test]
+    fn cache_hit_and_miss_stats() {
+        let cache = DataFusionCache::new();
+        assert!(cache.get_execution("SELECT 1").is_none());
+        cache.put_execution(
+            "SELECT 1",
+            Arc::new(vec![dummy_batch(1)]),
+            &["t".to_string()],
+        );
+        assert!(cache.get_execution("SELECT 1").is_some());
+        assert!(cache.get_execution("SELECT 2").is_none()); // 不同键 → miss
+        let s = cache.stats();
+        assert_eq!(s.misses, 2);
+        assert_eq!(s.hits, 1);
+    }
+
+    #[test]
+    fn invalidate_table_drops_related_entries() {
+        let cache = DataFusionCache::new();
+        cache.put_execution("Q1", Arc::new(vec![dummy_batch(1)]), &["users".to_string()]);
+        cache.put_execution("Q2", Arc::new(vec![dummy_batch(2)]), &["orders".to_string()]);
+        assert!(cache.get_execution("Q1").is_some());
+        cache.invalidate_table("users");
+        assert!(cache.get_execution("Q1").is_none(), "Q1 涉及 users 应被失效");
+        assert!(cache.get_execution("Q2").is_some(), "Q2 涉及 orders 应保留");
+    }
+}

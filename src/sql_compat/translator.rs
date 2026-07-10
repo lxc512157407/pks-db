@@ -71,7 +71,7 @@ fn translate_select(query: Query) -> Result<DsqpRequest, String> {
         .ok_or("无法从 SELECT 中提取表名")?;
 
     // 提取字段
-    let fields = extract_projection(&query.body)?;
+    let fields = extract_projection(&query.body, &table_name)?;
 
     // 转译 WHERE 条件为 filters
     let filters = extract_filters_from_query(&query)?;
@@ -183,7 +183,11 @@ fn extract_table_from_table_factor(table: &sqlparser::ast::TableFactor) -> Resul
 }
 
 /// 提取字段列表
-fn extract_projection(body: &SetExpr) -> Result<HashMap<String, Vec<String>>, String> {
+///
+/// 执行器按 `req.fields.get(&req.table)` 取投影列（见 executor/select.rs fetch_rows），
+/// 故投影必须以**表名**为 key，而非字面量 "select"（否则执行器把 "select" 当成关联表名，
+/// 触发「找不到关联路径」错误）。
+fn extract_projection(body: &SetExpr, table_name: &str) -> Result<HashMap<String, Vec<String>>, String> {
     match body {
         SetExpr::Select(select) => {
             let mut fields = HashMap::new();
@@ -205,14 +209,14 @@ fn extract_projection(body: &SetExpr) -> Result<HashMap<String, Vec<String>>, St
                 .collect();
 
             if !field_names.is_empty() {
-                fields.insert("select".to_string(), field_names);
+                fields.insert(table_name.to_string(), field_names);
             }
 
             Ok(fields)
         }
         _ => {
             let mut fields = HashMap::new();
-            fields.insert("select".to_string(), vec!["*".to_string()]);
+            fields.insert(table_name.to_string(), vec!["*".to_string()]);
             Ok(fields)
         }
     }
@@ -263,20 +267,7 @@ fn extract_filters_from_expr(expr: &Expr) -> Result<HashMap<String, serde_json::
 /// 递归转译表达式为 filters
 fn translate_expr_to_filters(expr: &Expr, filters: &mut HashMap<String, serde_json::Value>) -> Result<(), String> {
     match expr {
-        // 二元比较：age > 18
-        Expr::BinaryOp { left, op, right } => {
-            let field = extract_column_name(left);
-            let (op_str, value) = extract_binary_op_filter(op, right)?;
-
-            // 构建过滤器：field = {"$gt": 18}
-            filters.insert(field.clone(), serde_json::json!(op_str));
-
-            if let Some(val) = value {
-                filters.insert(format!("{}_value", field), val);
-            }
-        }
-
-        // 逻辑运算：AND / OR
+        // 逻辑运算 AND：必须先于通用 BinaryOp 臂匹配，否则会被下面的比较臂吞掉。
         Expr::BinaryOp {
             op: sqlparser::ast::BinaryOperator::And,
             left,
@@ -284,6 +275,22 @@ fn translate_expr_to_filters(expr: &Expr, filters: &mut HashMap<String, serde_js
         } => {
             translate_expr_to_filters(left, filters)?;
             translate_expr_to_filters(right, filters)?;
+        }
+
+        // 二元比较：age > 18
+        Expr::BinaryOp { left, op, right } => {
+            let field = extract_column_name(left);
+            let (op_str, value) = extract_binary_op_filter(op, right)?;
+
+            // 执行器期望 {field: {"$op": value}}（见 round6_p0_core_tests.rs:975
+            // filters: HashMap::from([("age", json!({"$gt": 5}))])）。
+            // 同字段多次条件（如 age>10 AND age<20）合并进同一对象。
+            if let Some(val) = value {
+                let entry = filters.entry(field).or_insert_with(|| serde_json::json!({}));
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.insert(op_str, val);
+                }
+            }
         }
 
         Expr::Nested(e) => {
