@@ -235,6 +235,10 @@ fn is_complex_statement(stmt: &sqlparser::ast::Statement) -> bool {
     let Statement::Query(query) = stmt else {
         return false; // INSERT/UPDATE/DELETE 由转译器处理
     };
+    // CTE（WITH ...）→ DataFusion
+    if query.with.is_some() {
+        return true;
+    }
     match &*query.body {
         SetExpr::Select(select) => {
             // JOIN / 多表 FROM
@@ -251,13 +255,35 @@ fn is_complex_statement(stmt: &sqlparser::ast::Statement) -> bool {
             if select.having.is_some() {
                 return true;
             }
-            // 投影含函数调用（count/sum 等聚合）→ DSQP 不支持
+            // 投影含函数调用（聚合 / 窗口函数也是 Expr::Function）→ DSQP 不支持
             if select.projection.iter().any(proj_has_function) {
+                return true;
+            }
+            // WHERE 含子查询（IN (SELECT...) / EXISTS / (SELECT...)）→ DataFusion
+            if select
+                .selection
+                .as_ref()
+                .is_some_and(expr_has_subquery)
+            {
                 return true;
             }
             false
         }
         SetExpr::Query(_) | SetExpr::SetOperation { .. } => true, // 子查询 / UNION/INTERSECT/EXCEPT
+        _ => false,
+    }
+}
+
+/// 表达式是否含子查询（递归 BinaryOp/UnaryOp/Nested）。
+fn expr_has_subquery(e: &sqlparser::ast::Expr) -> bool {
+    use sqlparser::ast::Expr;
+    match e {
+        Expr::Subquery(_) | Expr::Exists { .. } | Expr::InSubquery { .. } => true,
+        Expr::BinaryOp { left, right, .. } => {
+            expr_has_subquery(left) || expr_has_subquery(right)
+        }
+        Expr::UnaryOp { expr, .. } => expr_has_subquery(expr),
+        Expr::Nested(e) => expr_has_subquery(e),
         _ => false,
     }
 }

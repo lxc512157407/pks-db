@@ -83,21 +83,21 @@ impl super::PaxTable {
     /// 过滤扫描 — 调度子函数完成 Aeris 筛选、块扫描（SIMD/标量）和缓冲区扫描
     pub fn scan_filtered(&self, filters: &HashMap<String, Value>) -> Vec<Row> {
         let candidates = self.aeris_candidate_blocks(filters);
-        let filter_cols = self.precompute_filter_cols(filters);
+        let filter_specs = self.precompute_filter_specs(filters);
         let field_names_arc = Arc::new(self.field_names.clone());
         let num_fields = self.field_names.len();
 
         let threshold = adaptive_threshold();
         let mut rows = if candidates.len() >= threshold {
             parallel_scan_filtered_blocks(&candidates, |i| {
-                self.scan_single_block(i, &filter_cols, filters, &field_names_arc, num_fields)
+                self.scan_single_block(i, &filter_specs, filters, &field_names_arc, num_fields)
             })
         } else {
             let mut r = Vec::new();
             for &bi in &candidates {
                 r.extend(self.scan_single_block(
                     bi,
-                    &filter_cols,
+                    &filter_specs,
                     filters,
                     &field_names_arc,
                     num_fields,

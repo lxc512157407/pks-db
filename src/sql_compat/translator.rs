@@ -3,7 +3,7 @@
 //! 将 sqlparser-rs 的 Statement 转换为 PKS-DB 的 DsqpRequest。
 //! 支持简单 CRUD 操作，复杂查询暂不支持。
 
-use crate::protocol::{DsqpOperation, DsqpRequest, Pagination};
+use crate::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
 use sqlparser::ast::{Expr, Query, SetExpr, Statement, Value};
 use std::collections::HashMap;
 
@@ -104,8 +104,9 @@ fn translate_select(query: Query) -> Result<DsqpRequest, String> {
     // 转译 WHERE 条件为 filters
     let filters = extract_filters_from_query(&query)?;
 
-    // 提取分页信息
+    // 提取分页 + ORDER BY
     let pagination = extract_pagination(&query);
+    let order_by = extract_order_by(&query);
 
     Ok(DsqpRequest {
         operation: DsqpOperation::Select,
@@ -113,6 +114,7 @@ fn translate_select(query: Query) -> Result<DsqpRequest, String> {
         filters,
         fields,
         pagination,
+        order_by,
         ..Default::default()
     })
 }
@@ -381,16 +383,63 @@ fn extract_expr_value(expr: &Expr) -> Result<Option<serde_json::Value>, String> 
     }
 }
 
-/// 提取分页信息
+/// 提取分页信息（LIMIT / OFFSET）
 fn extract_pagination(query: &Query) -> Option<Pagination> {
-    // 检查 LIMIT - sqlparser 0.62 使用 limit_clause (LimitClause 类型)
-    if let Some(limit_clause) = &query.limit_clause {
-        // LimitClause 可能包含 Expr 或其他结构
-        // 这里暂时返回 None，待完善
-        None
-    } else {
-        None
+    let lc = query.limit_clause.as_ref()?;
+    let sqlparser::ast::LimitClause::LimitOffset { limit, offset, .. } = lc else {
+        return None;
+    };
+    let has_limit = limit.is_some();
+    let has_offset = offset.is_some();
+    if !has_limit && !has_offset {
+        return None;
     }
+    let limit_val = limit
+        .as_ref()
+        .and_then(expr_to_u64)
+        .unwrap_or(u64::MAX); // 仅 OFFSET 时无上限
+    let offset_val = offset
+        .as_ref()
+        .and_then(|o| expr_to_u64(&o.value))
+        .unwrap_or(0);
+    Some(Pagination {
+        limit: limit_val,
+        offset: offset_val,
+    })
+}
+
+/// 提取 ORDER BY 列表
+fn extract_order_by(query: &Query) -> Vec<OrderBy> {
+    let Some(ob) = &query.order_by else {
+        return Vec::new();
+    };
+    let sqlparser::ast::OrderByKind::Expressions(exprs) = &ob.kind else {
+        return Vec::new(); // ORDER BY ALL 不支持
+    };
+    exprs
+        .iter()
+        .filter_map(|obe| {
+            let field = extract_column_name(&obe.expr);
+            if field.is_empty() || field == "*" {
+                return None;
+            }
+            let direction = match obe.options.asc {
+                Some(false) => SortDirection::Desc,
+                _ => SortDirection::Asc, // Some(true) 或 None（默认）→ Asc
+            };
+            Some(OrderBy { field, direction })
+        })
+        .collect()
+}
+
+/// Expr → u64（仅字面量数字；其它返回 None）
+fn expr_to_u64(expr: &Expr) -> Option<u64> {
+    if let Expr::Value(v) = expr
+        && let Value::Number(n, _) = &v.value
+    {
+        return n.parse::<u64>().ok();
+    }
+    None
 }
 
 /// 提取 VALUES 中的值

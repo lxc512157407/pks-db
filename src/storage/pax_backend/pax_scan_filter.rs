@@ -28,24 +28,21 @@ impl super::PaxTable {
 
     // ---- 预计算过滤列索引 ----
 
-    /// 将过滤条件中的字段名映射为列索引，值转换为 ColumnValue
+    /// 将过滤条件中的字段名映射为列索引，值经 `protocol::parse_filter` 解析为 `FilterOp`。
     ///
-    /// 仅保留相等类过滤（Number/String/Bool）。Object 形式的范围算子
-    /// （`{"$gte": n}` / `{"$lt": n}`）被排除——块级快路径只支持等值比较，
-    /// 键范围由 Aeris Filter 精确剪枝、非键数值范围由 ZoneMap 块级剪枝负责。
-    /// 若将范围 Object 转成 ColumnValue 再做等值比较，会与列内 Int64 永远不相等，
-    /// 导致键范围查询错误返回 0 行（Bug 修复：铁律 9 真正修复）。
-    pub(super) fn precompute_filter_cols(
+    /// **等值与范围都保留**：裸值 `{col: v}` → `Eq`，对象 `{col: {"$gte": n}}` → `Ge` 等。
+    /// （此前仅保留等值、范围交 ZoneMap 块级剪枝——但块剪枝只跳块、不在块内逐行过滤，
+    ///  导致范围查询整块返回 = 错误全表。现统一在 `scalar_scan_block` 逐行 eval。）
+    pub(super) fn precompute_filter_specs(
         &self,
         filters: &HashMap<String, Value>,
-    ) -> Vec<(usize, ColumnValue)> {
+    ) -> Vec<(usize, crate::protocol::FilterOp)> {
         filters
             .iter()
-            .filter(|(_, val)| !val.is_object())
             .filter_map(|(name, val)| {
                 self.field_index
                     .get(name)
-                    .map(|&idx| (idx, super::utils::json_to_column_value(val)))
+                    .map(|&idx| (idx, crate::protocol::parse_filter(name, val)))
             })
             .collect()
     }
@@ -121,10 +118,11 @@ impl super::PaxTable {
 
     // ---- 标量回退过滤路径 ----
 
-    /// 逐行检查所有过滤条件，适用于多条件或非 Int64 类型
+    /// 逐行检查所有过滤条件（等值 + 范围），适用于多条件或非 Int64 类型。
+    /// 每个过滤条件经 `eval_filter_op` 对列内 `ColumnValue`（转 CompactValue）求值。
     fn scalar_scan_block(
         block: &super::pax_blocks::PaxBlock,
-        filter_cols: &[(usize, ColumnValue)],
+        filter_specs: &[(usize, crate::protocol::FilterOp)],
         field_names_arc: &Arc<Vec<String>>,
         num_fields: usize,
     ) -> Vec<Row> {
@@ -133,9 +131,10 @@ impl super::PaxTable {
             if block.deleted[offset] {
                 continue;
             }
-            let matched = filter_cols.iter().all(|(col_idx, filter_cv)| {
+            let matched = filter_specs.iter().all(|(col_idx, op)| {
                 if *col_idx < block.columns.len() && offset < block.columns[*col_idx].data.len() {
-                    block.columns[*col_idx].data[offset] == *filter_cv
+                    let cv = super::utils::column_value_to_compact(&block.columns[*col_idx].data[offset]);
+                    crate::storage::pks_backend::utils::eval_filter_op(&cv, op)
                 } else {
                     false
                 }
@@ -157,7 +156,7 @@ impl super::PaxTable {
     pub(super) fn scan_single_block(
         &self,
         block_idx: usize,
-        filter_cols: &[(usize, ColumnValue)],
+        filter_specs: &[(usize, crate::protocol::FilterOp)],
         filters: &HashMap<String, Value>,
         field_names_arc: &Arc<Vec<String>>,
         num_fields: usize,
@@ -169,17 +168,18 @@ impl super::PaxTable {
         if Self::bloom_rejects_block(block, filters) {
             return Vec::new();
         }
-        // 尝试 SIMD 路径
-        if filter_cols.len() == 1 {
-            let (col_idx, ref filter_cv) = filter_cols[0];
-            if let ColumnValue::Int64(target) = filter_cv
+        // SIMD 快路径：单个 Int64 等值
+        if filter_specs.len() == 1 {
+            let (col_idx, op) = &filter_specs[0];
+            if let crate::protocol::FilterOp::Eq(v) = op
+                && let Some(target) = v.as_i64()
                 && let Some(rows) =
-                    Self::simd_scan_block(block, col_idx, *target, field_names_arc, num_fields)
+                    Self::simd_scan_block(block, *col_idx, target, field_names_arc, num_fields)
             {
                 return rows;
             }
         }
-        Self::scalar_scan_block(block, filter_cols, field_names_arc, num_fields)
+        Self::scalar_scan_block(block, filter_specs, field_names_arc, num_fields)
     }
 
     // ---- 缓冲区过滤扫描 ----

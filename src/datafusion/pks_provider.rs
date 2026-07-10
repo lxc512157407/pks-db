@@ -120,11 +120,9 @@ impl TableProvider for PksTableProvider {
 
     /// 声明哪些 filter 可在 scan 期间由本 provider 应用。
     ///
-    /// **仅等值（`列 = 字面量`）返回 Exact** —— 跨后端兼容：
-    /// - BitcaskBackend 与 PaxBackend 的 filter 解析器都接受「裸值等值」`{col: val}`；
-    /// - PaxBackend 不识别 `{$eq: val}`（只接受裸值），故必须用裸值；
-    /// - 范围/其它算子不下推：BitcaskBackend 的 scan_filtered 本就是「全扫+过滤」无剪枝收益，
-    ///   PaxBackend 的数值范围过滤不稳妥，故统一交 DataFusion 兜底过滤。
+    /// `列 op 字面量`（=,!=,<,<=,>,>=）返回 Exact —— 等值用裸值、范围用对象形式，
+    /// 两后端（BitcaskBackend scan_all+过滤、PaxBackend 块剪枝+逐行过滤）都正确处理。
+    /// 其它形式（字面量在左、列 op 列、函数等）返回 Unsupported，交 DataFusion 兜底过滤。
     fn supports_filters_pushdown(
         &self,
         filters: &[&Expr],
@@ -132,7 +130,7 @@ impl TableProvider for PksTableProvider {
         Ok(filters
             .iter()
             .map(|f| {
-                if try_push_eq(f).is_some() {
+                if try_push_filter(f).is_some() {
                     TableProviderFilterPushDown::Exact
                 } else {
                     TableProviderFilterPushDown::Unsupported
@@ -156,35 +154,50 @@ impl TableProvider for PksTableProvider {
     }
 }
 
-/// 把可下推的等值 filter 收集为 DSQP 过滤格式。
+/// 把可下推的 filter（等值 + 范围）收集为 DSQP 过滤格式。
 ///
-/// 等值用**裸值** `{col: val}`（跨后端兼容：BitcaskBackend 与 PaxBackend 都接受裸值等值；
-/// PaxBackend 不识别 `{$eq}`）。范围/其它算子不下推（见 `supports_filters_pushdown` 文档）。
+/// - 等值用**裸值** `{col: val}`（两后端都接受裸值等值；PaxBackend 不识别 `{$eq}`）。
+/// - 范围用对象形式 `{col: {"$gte": n}}`（两后端经 `protocol::parse_filter` 都识别 $gt/$gte/$lt/$lte/$ne）。
+///   PaxBackend 范围逐行过滤已修复（此前整块返回），故范围下推现可安全启用。
+/// 同列多范围条件（如 `age>10 AND age<20`）合并进同一对象。
 fn build_push_filters(filters: &[Expr]) -> HashMap<String, serde_json::Value> {
     let mut map = HashMap::new();
     for f in filters {
-        if let Some((col, val)) = try_push_eq(f) {
-            map.insert(col, val); // 裸值等值
+        if let Some((col, op, val)) = try_push_filter(f) {
+            if op == "$eq" {
+                map.insert(col, val); // 裸值等值
+            } else {
+                let entry = map.entry(col).or_insert_with(|| serde_json::json!({}));
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.insert(op, val);
+                }
+            }
         }
     }
     map
 }
 
-/// 尝试把单个 DataFusion `Expr` 等值谓词翻成 `(列名, 值)`。
-/// 仅 `列 = 字面量`（列在左、字面量在右）；其它形式（范围、字面量在左、列 op 列）返回 None。
-fn try_push_eq(expr: &Expr) -> Option<(String, serde_json::Value)> {
+/// 尝试把单个 DataFusion `Expr` 比较谓词翻成 `(列名, "$op", 值)`。
+/// 支持 `列 op 字面量`（=,!=,<,<=,>,>=）；字面量在左 / 列 op 列 / 其它返回 None（DataFusion 兜底）。
+fn try_push_filter(expr: &Expr) -> Option<(String, String, serde_json::Value)> {
     let Expr::BinaryExpr(be) = expr else {
         return None;
     };
-    if !matches!(be.op, Operator::Eq) {
-        return None;
-    }
-    let (col, scalar) = match (be.left.as_ref(), be.right.as_ref()) {
-        (Expr::Column(c), Expr::Literal(s)) => (c.name.clone(), s),
+    let op_str = match be.op {
+        Operator::Eq => "$eq",
+        Operator::NotEq => "$ne",
+        Operator::Lt => "$lt",
+        Operator::LtEq => "$lte",
+        Operator::Gt => "$gt",
+        Operator::GtEq => "$gte",
         _ => return None,
     };
+    let (col, scalar) = match (be.left.as_ref(), be.right.as_ref()) {
+        (Expr::Column(c), Expr::Literal(s)) => (c.name.clone(), s),
+        _ => return None, // 字面量在左 / 非列-字面量 → 不下推
+    };
     let value = scalar_to_json(scalar)?;
-    Some((col, value))
+    Some((col, op_str.to_string(), value))
 }
 
 /// `ScalarValue` → JSON（仅常见标量类型且非 NULL；NULL/其它 → None 不下推）。

@@ -462,8 +462,8 @@ fn table_provider_reports_exact_row_count() {
 }
 
 #[test]
-fn filter_pushdown_marks_eq_exact() {
-    // #1 filter 下推：仅等值（列 = 字面量）→ Exact（裸值跨后端兼容）；范围/列op列 → Unsupported。
+fn filter_pushdown_marks_comparison_exact() {
+    // filter 下推：列 op 字面量（=,>,>=,<,<=,!=）→ Exact；列 op 列 → Unsupported。
     use datafusion::logical_expr::{TableProviderFilterPushDown, col, lit};
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
@@ -475,8 +475,104 @@ fn filter_pushdown_marks_eq_exact() {
     let d1 = provider.supports_filters_pushdown(&[&eq]).expect("pushdown decision");
     assert_eq!(d1, vec![TableProviderFilterPushDown::Exact], "等值应可下推");
 
-    // age > 28 → 范围不下推（Bitcask scan_filtered 无剪枝收益、Pax 数值范围不稳妥）
-    let gt = col("age").gt(lit(28i64));
-    let d2 = provider.supports_filters_pushdown(&[&gt]).expect("pushdown decision");
-    assert_eq!(d2, vec![TableProviderFilterPushDown::Unsupported], "范围不下推");
+    // age >= 28 → 范围可下推（PaxBackend 范围过滤已修复）
+    let gte = col("age").gt_eq(lit(28i64));
+    let d2 = provider.supports_filters_pushdown(&[&gte]).expect("pushdown decision");
+    assert_eq!(d2, vec![TableProviderFilterPushDown::Exact], "范围应可下推");
+
+    // age > id（列 op 列）→ 不可下推
+    let col_op_col = col("age").gt(col("id"));
+    let d3 = provider.supports_filters_pushdown(&[&col_op_col]).expect("pushdown decision");
+    assert_eq!(d3, vec![TableProviderFilterPushDown::Unsupported], "列 op 列不下推");
+}
+
+// ===== SQL 覆盖扩展：ORDER BY / LIMIT / CTE / 子查询 =====
+
+#[tokio::test]
+async fn router_order_by_via_dsqp() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(&db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    let res = router
+        .execute(&format!("SELECT * FROM {table} ORDER BY age DESC"))
+        .await
+        .expect("execute");
+    match &res {
+        RouteResult::Dsqp(resp) => {
+            assert_eq!(resp.data.len(), 3, "应返回 3 行");
+            let ages: Vec<i64> = resp
+                .data
+                .iter()
+                .map(|r| r.get("age").and_then(|v| v.as_i64()).unwrap_or(0))
+                .collect();
+            assert_eq!(ages, vec![40, 30, 25], "ORDER BY age DESC 应降序，实际 {:?}", ages);
+        }
+        other => panic!("ORDER BY 应走 DSQP，实际 {:?}", r3_name(other)),
+    }
+}
+
+#[tokio::test]
+async fn router_limit_via_dsqp() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = Arc::new(handle.db);
+    for i in 1..=5i64 {
+        insert_row(&db, &table, json!({"id": i, "name": format!("u{i}"), "age": i, "email": format!("u{i}@x")}));
+    }
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    let res = router
+        .execute(&format!("SELECT * FROM {table} LIMIT 2"))
+        .await
+        .expect("execute");
+    match &res {
+        RouteResult::Dsqp(resp) => assert_eq!(resp.data.len(), 2, "LIMIT 2 应返回 2 行"),
+        other => panic!("LIMIT 应走 DSQP，实际 {:?}", r3_name(other)),
+    }
+}
+
+#[tokio::test]
+async fn router_cte_goes_datafusion() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(&db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    // WITH young AS (... age<35) → DataFusion 处理 CTE；young = Alice(30),Bob(25) = 2 行
+    let res = router
+        .execute(&format!("WITH young AS (SELECT * FROM {table} WHERE age < 35) SELECT * FROM young"))
+        .await
+        .expect("execute");
+    let n = match &res {
+        RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => total_rows(b),
+        other => panic!("CTE 应走 DataFusion，实际 {:?}", r3_name(other)),
+    };
+    assert_eq!(n, 2, "CTE young(age<35) 应返回 2 行");
+}
+
+#[tokio::test]
+async fn router_subquery_in_where_goes_datafusion() {
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(&db, &users, json!({"id": 2, "name": "Bob", "age": 25}));
+    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    // WHERE id IN (SELECT user_id FROM orders) → DataFusion；仅 Alice(1) 有订单
+    let res = router
+        .execute(&format!("SELECT * FROM {users} WHERE id IN (SELECT user_id FROM {orders})"))
+        .await
+        .expect("execute");
+    let n = match &res {
+        RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => total_rows(b),
+        other => panic!("子查询应走 DataFusion，实际 {:?}", r3_name(other)),
+    };
+    assert_eq!(n, 1, "仅有订单的 Alice 应返回 1 行");
 }

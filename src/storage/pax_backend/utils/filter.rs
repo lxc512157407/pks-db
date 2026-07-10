@@ -186,13 +186,16 @@ fn number_to_filter_value(v: &Value) -> Option<FilterValue> {
     }
 }
 
-/// 行级过滤
+/// 行级过滤（等值 + 范围）。经 `protocol::parse_filter` + `eval_filter_op` 求值，
+/// 支持 `{col: v}` 等值与 `{col: {"$gte": n}}` 等范围算子（此前用 `eq_json` 只支持等值，
+/// 范围对象被当整体比较恒不命中→错误过滤）。
 pub fn row_matches_filters(row: &Row, filters: &HashMap<String, Value>) -> bool {
     for (field_name, filter_value) in filters {
-        if let Some(cv) = row.get(field_name)
-            && !cv.eq_json(filter_value)
-        {
-            return false;
+        if let Some(cv) = row.get(field_name) {
+            let op = crate::protocol::parse_filter(field_name, filter_value);
+            if !crate::storage::pks_backend::utils::eval_filter_op(cv, &op) {
+                return false;
+            }
         }
     }
     true
