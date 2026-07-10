@@ -708,3 +708,157 @@ async fn http_sql_handler_complex_via_datafusion() {
     assert!(resp.success, "JOIN handler 应成功: {:?}", resp.message);
     assert_eq!(resp.rows.len(), 1, "JOIN 应返回 1 行");
 }
+
+// ===== SQL 边界批次 2：DISTINCT / LEFT JOIN / BETWEEN / LIKE / 聚合 / 集合 / 自连接 / 子查询 =====
+
+fn setup_users_dup_router() -> (PksSqlRouter, String) {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(&db, &table, json!({"id": 3, "name": "Ann", "age": 30, "email": "c@x.com"}));
+    insert_row(&db, &table, json!({"id": 4, "name": "Carol", "age": 40, "email": "d@x.com"}));
+    (PksSqlRouter::new(db), table)
+}
+
+#[tokio::test]
+async fn sql_distinct() {
+    let (router, table) = setup_users_dup_router();
+    let r = router.execute(&format!("SELECT DISTINCT age FROM {table}")).await.expect("exec");
+    assert_eq!(route_row_count(&r), 3, "DISTINCT age 应去重为 3");
+}
+
+#[tokio::test]
+async fn sql_between() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT * FROM {table} WHERE age BETWEEN 26 AND 35"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 1, "BETWEEN 26..35 应只命中 Alice(30)");
+}
+
+#[tokio::test]
+async fn sql_like() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT * FROM {table} WHERE name LIKE 'A%'"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 1, "LIKE 'A%' 应只命中 Alice");
+}
+
+#[tokio::test]
+async fn sql_not_in() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT * FROM {table} WHERE id NOT IN (1, 2)"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 1, "NOT IN (1,2) 应只命中 Carol(id=3)");
+}
+
+#[tokio::test]
+async fn sql_sum_avg() {
+    let (router, table) = setup_users_router();
+    let rows = router
+        .execute_rows(&format!("SELECT SUM(age) FROM {table}"))
+        .await
+        .expect("exec");
+    assert_eq!(rows.len(), 1);
+    let sum = rows[0].as_object().and_then(|o| o.values().next()).and_then(|v| v.as_f64());
+    assert_eq!(sum, Some(95.0), "SUM(age)=95，实际 {:?}", rows[0]);
+}
+
+#[tokio::test]
+async fn sql_group_by_having() {
+    let (router, table) = setup_users_dup_router();
+    let rows = router
+        .execute_rows(&format!("SELECT age, COUNT(*) FROM {table} GROUP BY age HAVING COUNT(*) >= 2"))
+        .await
+        .expect("exec");
+    assert_eq!(rows.len(), 1, "GROUP BY age HAVING count>=2 应只返回 age=30 一组");
+}
+
+#[tokio::test]
+async fn sql_coalesce() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT COALESCE(email, 'none') FROM {table}"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 3, "COALESCE 应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_union_all() {
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT id FROM {table} WHERE age > 28 UNION ALL SELECT id FROM {table} WHERE age < 28"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 3, "UNION ALL 应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_self_join() {
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT a.name FROM {table} a JOIN {table} b ON a.age = b.age AND a.id <> b.id"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 0, "无同龄人对，自连接应返回 0 行");
+}
+
+#[tokio::test]
+async fn sql_scalar_subquery() {
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT name, (SELECT MAX(age) FROM {table}) AS mx FROM {table}"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 3, "标量子查询应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_multi_col_order_by() {
+    let (router, table) = setup_users_dup_router();
+    let r = router
+        .execute(&format!("SELECT * FROM {table} ORDER BY age ASC, name DESC"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 4, "多列 ORDER BY 应返回全部 4 行");
+}
+
+#[tokio::test]
+async fn sql_limit_offset() {
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT * FROM {table} LIMIT 1 OFFSET 1"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 1, "LIMIT 1 OFFSET 1 应返回 1 行");
+}
+
+#[tokio::test]
+async fn sql_nested_and_or() {
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT * FROM {table} WHERE (age > 28 AND age < 35) OR age = 40"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 2, "嵌套 AND/OR 应命中 Alice(30), Carol(40)");
+}
+
+#[tokio::test]
+async fn sql_left_join() {
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(&db, &users, json!({"id": 2, "name": "Bob", "age": 25}));
+    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    let router = PksSqlRouter::new(db);
+    let r = router
+        .execute(&format!("SELECT u.name FROM {users} u LEFT JOIN {orders} o ON u.id = o.user_id"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 2, "LEFT JOIN 应保留无订单的 Bob，共 2 行");
+}

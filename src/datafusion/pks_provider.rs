@@ -120,17 +120,27 @@ impl TableProvider for PksTableProvider {
 
     /// 声明哪些 filter 可在 scan 期间由本 provider 应用。
     ///
-    /// `列 op 字面量`（=,!=,<,<=,>,>=）返回 Exact —— 等值用裸值、范围用对象形式，
-    /// 两后端（BitcaskBackend scan_all+过滤、PaxBackend 块剪枝+逐行过滤）都正确处理。
-    /// 其它形式（字面量在左、列 op 列、函数等）返回 Unsupported，交 DataFusion 兜底过滤。
+    /// `列 op 字面量`（=,!=,<,<=,>,>=）返回 Exact —— 但**仅当该列在所有可下推 filter 中只出现一次**。
+    /// 因为 DSQP 过滤格式 `{col: {"$op": v}}` 一列只能表达一个算子；同列多算子（如 BETWEEN 展开成
+    /// `age>=26 AND age<=35`、或 NOT IN 展开成多个 `<>`）合并后存储层只读首个算子 → 丢条件 → 错误。
+    /// 故同列多 filter 一律 Unsupported，交 DataFusion 兜底（正确）。其它形式（字面量在左、列 op 列、函数）同样 Unsupported。
     fn supports_filters_pushdown(
         &self,
         filters: &[&Expr],
     ) -> Result<Vec<TableProviderFilterPushDown>> {
-        Ok(filters
+        let parsed: Vec<Option<String>> = filters
             .iter()
-            .map(|f| {
-                if try_push_filter(f).is_some() {
+            .map(|f| try_push_filter(f).map(|(c, _, _)| c))
+            .collect();
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for c in parsed.iter().flatten() {
+            *counts.entry(c.as_str()).or_default() += 1;
+        }
+        Ok(parsed
+            .iter()
+            .map(|c| {
+                let pushable = c.as_ref().is_some_and(|col| counts.get(col.as_str()) == Some(&1));
+                if pushable {
                     TableProviderFilterPushDown::Exact
                 } else {
                     TableProviderFilterPushDown::Unsupported
@@ -159,19 +169,27 @@ impl TableProvider for PksTableProvider {
 /// - 等值用**裸值** `{col: val}`（两后端都接受裸值等值；PaxBackend 不识别 `{$eq}`）。
 /// - 范围用对象形式 `{col: {"$gte": n}}`（两后端经 `protocol::parse_filter` 都识别 $gt/$gte/$lt/$lte/$ne）。
 ///   PaxBackend 范围逐行过滤已修复（此前整块返回），故范围下推现可安全启用。
-/// 同列多范围条件（如 `age>10 AND age<20`）合并进同一对象。
+///
+/// **同列多 filter 一律跳过**（与 `supports_filters_pushdown` 一致）：DSQP 格式一列只能一个算子，
+/// 合并会丢条件（BETWEEN→`$gte`+`$lte`、NOT IN→多个 `$ne`）。同列多 filter 交 DataFusion 兜底。
 fn build_push_filters(filters: &[Expr]) -> HashMap<String, serde_json::Value> {
+    let parsed: Vec<Option<(String, String, serde_json::Value)>> =
+        filters.iter().map(try_push_filter).collect();
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for p in &parsed {
+        if let Some((c, _, _)) = p {
+            *counts.entry(c.clone()).or_default() += 1;
+        }
+    }
     let mut map = HashMap::new();
-    for f in filters {
-        if let Some((col, op, val)) = try_push_filter(f) {
-            if op == "$eq" {
-                map.insert(col, val); // 裸值等值
-            } else {
-                let entry = map.entry(col).or_insert_with(|| serde_json::json!({}));
-                if let Some(obj) = entry.as_object_mut() {
-                    obj.insert(op, val);
-                }
-            }
+    for (col, op, val) in parsed.into_iter().flatten() {
+        if counts.get(&col) != Some(&1) {
+            continue; // 同列多 op：存储无法表达，跳过（DataFusion 兜底）
+        }
+        if op == "$eq" {
+            map.insert(col, val); // 裸值等值
+        } else {
+            map.insert(col, serde_json::json!({ op: val }));
         }
     }
     map

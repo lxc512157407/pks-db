@@ -262,6 +262,10 @@ fn is_complex_statement(stmt: &sqlparser::ast::Statement) -> bool {
             if select.from.iter().any(|twj| !twj.joins.is_empty()) || select.from.len() > 1 {
                 return true;
             }
+            // DISTINCT —— DSQP 转译器不处理去重，交 DataFusion
+            if select.distinct.is_some() {
+                return true;
+            }
             // GROUP BY
             match &select.group_by {
                 GroupByExpr::Expressions(e, _) if !e.is_empty() => return true,
