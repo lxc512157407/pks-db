@@ -3,17 +3,19 @@
 //! 实现 [`TableProvider`]，**只读**消费 `StorageBackend`（通过 `PksDb::storage()` 访问器），
 //! 不修改任何存储/执行核心。schema 取自 `EntityDef`；scan 全量行后交给 DataFusion 做投影/过滤/聚合。
 
-use crate::datafusion::arrow_conv::{entity_to_arrow_schema, rows_to_record_batch};
-use crate::entity::EntityDef;
+use crate::datafusion::arrow_conv::{entity_to_arrow_schema, fields_to_schema, rows_to_record_batch};
+use crate::entity::{EntityDef, FieldDef};
 use crate::storage::pks_backend::StorageBackend;
 use async_trait::async_trait;
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::catalog::{Session, TableProvider};
 use datafusion::common::{DataFusionError, Result, Statistics};
 use datafusion::datasource::MemTable;
-use datafusion::logical_expr::{Expr, TableType};
+use datafusion::logical_expr::{Expr, Operator, TableProviderFilterPushDown, TableType};
 use datafusion::physical_plan::ExecutionPlan;
+use datafusion::scalar::ScalarValue;
 use std::any::Any;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// PKS 表的 DataFusion 数据源。
@@ -68,17 +70,75 @@ impl TableProvider for PksTableProvider {
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        // Phase 1：全量扫描 PKS 存储为单个 RecordBatch，复用 DataFusion 自带 MemTable
-        // 生成执行计划（投影/limit 由 MemTable/DataFusion 优化器处理）。
-        // filter 下推留待后续 Phase（可改走 scan_filtered 做存储层剪枝）。
-        let rows = self
-            .storage
-            .scan(&self.table)
-            .map_err(|e| DataFusionError::External(format!("PKS scan failed: {e}").into()))?;
-        let batch = rows_to_record_batch(&rows, &self.entity)
+        // 投影子集（仅 Some 非空才下推；None/Some([]) 交 MemTable）。
+        let projected: Option<Vec<FieldDef>> = projection.and_then(|idx| {
+            if idx.is_empty() {
+                return None;
+            }
+            let f: Vec<FieldDef> = idx
+                .iter()
+                .filter_map(|&i| self.entity.fields.get(i).cloned())
+                .collect();
+            // 所有索引必须命中，否则放弃下推、回退保安全
+            if f.len() == idx.len() {
+                Some(f)
+            } else {
+                None
+            }
+        });
+
+        // filter 下推（#1）：col-op-literal 谓词 → DSQP 过滤格式，存储层剪枝减行。
+        let push_filters = build_push_filters(filters);
+
+        // 读数据：filter 下推优先（减行）→ 投影下推（减列）→ 全扫
+        let rows = if !push_filters.is_empty() {
+            self.storage
+                .scan_filtered(&self.table, &push_filters)
+                .map_err(|e| DataFusionError::External(format!("PKS scan_filtered failed: {e}").into()))?
+        } else if let Some(fields) = &projected {
+            let names: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
+            self.storage
+                .scan_projected(&self.table, &names)
+                .map_err(|e| DataFusionError::External(format!("PKS scan_projected failed: {e}").into()))?
+        } else {
+            self.storage
+                .scan(&self.table)
+                .map_err(|e| DataFusionError::External(format!("PKS scan failed: {e}").into()))?
+        };
+
+        // 目标列：投影子集（rows_to_record_batch 用 index_map 从 rows 里挑，无视 rows 实际列集）。
+        let (target_fields, schema, mem_projection) = match &projected {
+            Some(fields) => (fields.as_slice(), fields_to_schema(fields), None),
+            None => (self.entity.fields.as_slice(), self.schema(), projection),
+        };
+        let batch = rows_to_record_batch(&rows, target_fields)
             .map_err(|e| DataFusionError::External(format!("Arrow conversion failed: {e}").into()))?;
-        let mem_table = MemTable::try_new(self.schema(), vec![vec![batch]])?;
-        mem_table.scan(state, projection, filters, limit).await
+        // filter 已在 scan_filtered 应用（Exact，DataFusion 不再过滤）→ MemTable 不传 filter。
+        let mem_table = MemTable::try_new(schema, vec![vec![batch]])?;
+        mem_table.scan(state, mem_projection, &[], limit).await
+    }
+
+    /// 声明哪些 filter 可在 scan 期间由本 provider 应用。
+    ///
+    /// **仅等值（`列 = 字面量`）返回 Exact** —— 跨后端兼容：
+    /// - BitcaskBackend 与 PaxBackend 的 filter 解析器都接受「裸值等值」`{col: val}`；
+    /// - PaxBackend 不识别 `{$eq: val}`（只接受裸值），故必须用裸值；
+    /// - 范围/其它算子不下推：BitcaskBackend 的 scan_filtered 本就是「全扫+过滤」无剪枝收益，
+    ///   PaxBackend 的数值范围过滤不稳妥，故统一交 DataFusion 兜底过滤。
+    fn supports_filters_pushdown(
+        &self,
+        filters: &[&Expr],
+    ) -> Result<Vec<TableProviderFilterPushDown>> {
+        Ok(filters
+            .iter()
+            .map(|f| {
+                if try_push_eq(f).is_some() {
+                    TableProviderFilterPushDown::Exact
+                } else {
+                    TableProviderFilterPushDown::Unsupported
+                }
+            })
+            .collect())
     }
 
     /// Phase 4：向 DataFusion 提供精确行数（`storage.count`），让 CBO 优化器选择更好的计划
@@ -93,5 +153,48 @@ impl TableProvider for PksTableProvider {
         let mut stats = Statistics::new_unknown(self.schema().as_ref());
         stats.num_rows = num_rows;
         Some(stats)
+    }
+}
+
+/// 把可下推的等值 filter 收集为 DSQP 过滤格式。
+///
+/// 等值用**裸值** `{col: val}`（跨后端兼容：BitcaskBackend 与 PaxBackend 都接受裸值等值；
+/// PaxBackend 不识别 `{$eq}`）。范围/其它算子不下推（见 `supports_filters_pushdown` 文档）。
+fn build_push_filters(filters: &[Expr]) -> HashMap<String, serde_json::Value> {
+    let mut map = HashMap::new();
+    for f in filters {
+        if let Some((col, val)) = try_push_eq(f) {
+            map.insert(col, val); // 裸值等值
+        }
+    }
+    map
+}
+
+/// 尝试把单个 DataFusion `Expr` 等值谓词翻成 `(列名, 值)`。
+/// 仅 `列 = 字面量`（列在左、字面量在右）；其它形式（范围、字面量在左、列 op 列）返回 None。
+fn try_push_eq(expr: &Expr) -> Option<(String, serde_json::Value)> {
+    let Expr::BinaryExpr(be) = expr else {
+        return None;
+    };
+    if !matches!(be.op, Operator::Eq) {
+        return None;
+    }
+    let (col, scalar) = match (be.left.as_ref(), be.right.as_ref()) {
+        (Expr::Column(c), Expr::Literal(s)) => (c.name.clone(), s),
+        _ => return None,
+    };
+    let value = scalar_to_json(scalar)?;
+    Some((col, value))
+}
+
+/// `ScalarValue` → JSON（仅常见标量类型且非 NULL；NULL/其它 → None 不下推）。
+fn scalar_to_json(sv: &ScalarValue) -> Option<serde_json::Value> {
+    match sv {
+        ScalarValue::Int64(Some(v)) => Some(serde_json::json!(v)),
+        ScalarValue::Int32(Some(v)) => Some(serde_json::json!(v)),
+        ScalarValue::Float64(Some(v)) => Some(serde_json::json!(v)),
+        ScalarValue::Utf8(Some(v)) | ScalarValue::LargeUtf8(Some(v)) => Some(serde_json::json!(v)),
+        ScalarValue::Boolean(Some(v)) => Some(serde_json::json!(v)),
+        _ => None,
     }
 }

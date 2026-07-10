@@ -11,7 +11,7 @@
 use crate::datafusion::cache::DataFusionCache;
 use crate::datafusion::context::PksSessionContext;
 use crate::engine::PksDb;
-use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::protocol::DsqpResponse;
 use datafusion::arrow::record_batch::RecordBatch;
 use std::sync::Arc;
 use thiserror::Error;
@@ -66,30 +66,53 @@ impl PksSqlRouter {
 
     /// 路由执行一条 SQL。
     ///
-    /// - 简单 SQL（可转译 DSQP）→ [`RouteResult::Dsqp`]
+    /// - 简单 SQL（可转译 DSQP，含 UPDATE）→ [`RouteResult::Dsqp`]
     /// - 复杂 SQL（无法转译）→ [`RouteResult::DataFusion`]（首次）/ [`RouteResult::DataFusionCacheHit`]（命中）
-    /// - 写/DDL 成功后自动失效相关表缓存（Phase 3 事件失效）
+    /// - 写/DDL 成功后自动失效相关表缓存
+    ///
+    /// **#3 优化**：SQL 只解析一次，AST 复用于复杂度判定 / 表名提取 / 写失效 / 转译
+    /// （原先最多解析 4 次：转译 + 表名 + 失效 + DataFusion 内部）。
     pub async fn execute(&self, sql: &str) -> Result<RouteResult, RouterError> {
-        let result = self.execute_inner(sql).await?;
-        // Phase 3：写/DDL 执行成功 → 失效相关缓存（读 SQL 为 no-op）。
-        // 经 router 的写（如 UPDATE）在此自动失效；外部直写 PksDb 后应显式调用 invalidate_for_sql。
-        self.invalidate_for_sql(sql);
-        Ok(result)
-    }
-
-    /// 路由执行内核（缓存查询 → DSQP → DataFusion 兜底 + 写缓存）。
-    async fn execute_inner(&self, sql: &str) -> Result<RouteResult, RouterError> {
-        // 0. 执行缓存命中（复杂查询重复）→ 直接返回
+        // 0. 执行缓存命中（复杂查询重复）→ 直接返回，不解析
         if let Some(cached) = self.cache.get_execution(sql) {
             return Ok(RouteResult::DataFusionCacheHit((*cached).clone()));
         }
-        // 1. 尝试 DSQP 路径（简单查询/写）
-        if let Some(req) = self.try_translate_dsqp(sql) {
-            let resp = self.db.execute_async(req).await?;
-            return Ok(RouteResult::Dsqp(resp));
+        // 1. 解析一次
+        let parsed = crate::sql_compat::parser::parse_sql(sql).ok();
+        let stmt = parsed
+            .as_ref()
+            .and_then(|s| if s.len() == 1 { Some(&s[0]) } else { None });
+
+        // 2. 从同一 AST 预计算写/DDL 失效范围
+        let write_scope = stmt.and_then(write_invalidation_for_stmt);
+
+        // 3. 路由执行（简单→DSQP，复杂/失败→DataFusion）
+        let result = self.route(sql, stmt).await?;
+
+        // 4. 写/DDL 成功 → 失效（无重复解析）
+        self.apply_invalidation(write_scope);
+        Ok(result)
+    }
+
+    /// 路由内核：简单查询（含 UPDATE 等可转译写）→ DSQP 转译执行；否则 DataFusion 兜底 + 写缓存。
+    async fn route(
+        &self,
+        sql: &str,
+        stmt: Option<&sqlparser::ast::Statement>,
+    ) -> Result<RouteResult, RouterError> {
+        // 简单查询 → 尝试 DSQP 转译
+        if let Some(stmt) = stmt {
+            if !is_complex_statement(stmt) {
+                if let Ok(req) =
+                    crate::sql_compat::translator::translate_statement_to_dsqp(stmt.clone())
+                {
+                    let resp = self.db.execute_async(req).await?;
+                    return Ok(RouteResult::Dsqp(resp));
+                }
+            }
         }
-        // 2. 复杂查询 → DataFusion 执行 + 写缓存（记录涉及的表，供失效）
-        let tables = extract_table_names(sql);
+        // 复杂查询 / 转译失败 / 解析失败 → DataFusion
+        let tables = stmt.map(statement_table_names).unwrap_or_default();
         let batches = self.ctx.sql(sql).await?;
         self.cache
             .put_execution(sql, Arc::new(batches.clone()), &tables);
@@ -105,7 +128,15 @@ impl PksSqlRouter {
     /// **应用直写 `PksDb`（不经 router）后应调用此方法**，保证缓存一致性；
     /// 否则依赖 TTL 自然过期（安全网）。
     pub fn invalidate_for_sql(&self, sql: &str) {
-        match write_invalidation(sql) {
+        let stmt = crate::sql_compat::parser::parse_sql(sql)
+            .ok()
+            .and_then(|mut s| if s.len() == 1 { s.pop() } else { None });
+        self.apply_invalidation(stmt.as_ref().and_then(write_invalidation_for_stmt));
+    }
+
+    /// 应用失效范围（execute / invalidate_for_sql 共用）。
+    fn apply_invalidation(&self, scope: Option<InvalidationScope>) {
+        match scope {
             Some(InvalidationScope::Tables(ts)) => {
                 for t in &ts {
                     self.cache.invalidate_table(t);
@@ -115,41 +146,21 @@ impl PksSqlRouter {
             None => {}
         }
     }
-
-    /// 尝试把 SQL 转译为 DSQP 请求；失败（复杂查询或解析错误）返回 `None`，触发 DataFusion 兜底。
-    fn try_translate_dsqp(&self, sql: &str) -> Option<DsqpRequest> {
-        let statements = crate::sql_compat::parser::parse_sql(sql).ok()?;
-        // 仅处理单语句
-        if statements.len() != 1 {
-            return None;
-        }
-        let statement = statements.into_iter().next()?;
-        // 复杂查询（JOIN/聚合/子查询/UNION 等）DSQP 无法正确处理 → 交 DataFusion。
-        // （转译器对 JOIN 只取左表、对聚合当通配符，会静默丢失语义，故必须在转译前拦截。）
-        if is_complex_statement(&statement) {
-            return None;
-        }
-        crate::sql_compat::translator::translate_statement_to_dsqp(statement).ok()
-    }
 }
 
-/// 提取 SQL 涉及的全部表名（FROM 主表 + JOIN 表），供执行缓存按表失效（Phase 3）。
-/// 解析失败或无可识别表名时返回空 Vec。
-fn extract_table_names(sql: &str) -> Vec<String> {
-    use sqlparser::ast::{SetExpr, Statement, TableFactor};
-    let Ok(statements) = crate::sql_compat::parser::parse_sql(sql) else {
+/// 提取 SELECT 涉及的全部表名（FROM 主表 + JOIN 表），供执行缓存按表失效。
+/// 直接消费已解析的 AST（#3：避免重复解析）。
+fn statement_table_names(stmt: &sqlparser::ast::Statement) -> Vec<String> {
+    use sqlparser::ast::{SetExpr, Statement};
+    let Statement::Query(query) = stmt else {
         return Vec::new();
     };
     let mut tables = Vec::new();
-    for stmt in &statements {
-        if let Statement::Query(query) = stmt {
-            if let SetExpr::Select(select) = &*query.body {
-                for twj in &select.from {
-                    collect_table(&twj.relation, &mut tables);
-                    for join in &twj.joins {
-                        collect_table(&join.relation, &mut tables);
-                    }
-                }
+    if let SetExpr::Select(select) = &*query.body {
+        for twj in &select.from {
+            collect_table(&twj.relation, &mut tables);
+            for join in &twj.joins {
+                collect_table(&join.relation, &mut tables);
             }
         }
     }
@@ -177,12 +188,10 @@ enum InvalidationScope {
     All,
 }
 
-/// 解析 SQL，判定写/DDL 的失效范围。读 SQL 返回 `None`。
-fn write_invalidation(sql: &str) -> Option<InvalidationScope> {
+/// 判定写/DDL 的失效范围（直接消费 AST，#3：避免重复解析）。读 SQL 返回 `None`。
+fn write_invalidation_for_stmt(stmt: &sqlparser::ast::Statement) -> Option<InvalidationScope> {
     use sqlparser::ast::{FromTable, Statement, TableObject};
-    let stmts = crate::sql_compat::parser::parse_sql(sql).ok()?;
-    let stmt = stmts.into_iter().next()?;
-    match &stmt {
+    match stmt {
         Statement::Insert(ins) => {
             let tables = match &ins.table {
                 TableObject::TableName(name) => vec![leaf_name(name)],

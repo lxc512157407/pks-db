@@ -5,7 +5,7 @@
 //!
 //! 设计：ColumnValue/CompactValue 与 Arrow 类型一一对应，按 `EntityDef` 字段类型选 builder。
 
-use crate::entity::{EntityDef, FieldType};
+use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::{CompactValue, Row};
 use datafusion::arrow::array::{
     ArrayRef, BinaryArray, BooleanArray, Float64Array, Int64Array, StringArray,
@@ -29,24 +29,29 @@ pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
     }
 }
 
-/// `EntityDef` → Arrow `Schema`（字段顺序、nullability 对齐 EntityDef）
-pub fn entity_to_arrow_schema(entity: &EntityDef) -> SchemaRef {
-    let fields: Vec<Field> = entity
-        .fields
+/// `&[FieldDef]` → Arrow `Schema`（字段顺序、nullability 对齐）。
+/// 支持任意列子集，便于投影下推（#2）。
+pub fn fields_to_schema(fields: &[FieldDef]) -> SchemaRef {
+    let arrow_fields: Vec<Field> = fields
         .iter()
         .map(|f| Field::new(&f.name, field_type_to_arrow(&f.field_type), f.nullable))
         .collect();
-    Arc::new(Schema::new(fields))
+    Arc::new(Schema::new(arrow_fields))
 }
 
-/// 从一组 `Row` 构建一个全列 `RecordBatch`。
+/// `EntityDef` → Arrow `Schema`（全字段）。
+pub fn entity_to_arrow_schema(entity: &EntityDef) -> SchemaRef {
+    fields_to_schema(&entity.fields)
+}
+
+/// 从一组 `Row` 构建 `RecordBatch`，列由 `fields` 显式指定（支持投影子集，#2）。
 ///
-/// - schema 取自 `entity_to_arrow_schema(entity)`。
+/// - schema 取自 `fields_to_schema(fields)`。
 /// - 同表所有行共享同一份 `Arc<Vec<String>> field_names`（见 `Row` 文档），
-///   因此字段名→值索引的映射只构建一次。
+///   因此字段名→值索引的映射只构建一次；即便 `Row.field_names` 顺序与 `fields` 不同也能正确对齐。
 /// - 某字段在某行缺失或为 `CompactValue::Null` → 写入 Arrow null。
-pub fn rows_to_record_batch(rows: &[Row], entity: &EntityDef) -> ArrowResult<RecordBatch> {
-    let schema = entity_to_arrow_schema(entity);
+pub fn rows_to_record_batch(rows: &[Row], fields: &[FieldDef]) -> ArrowResult<RecordBatch> {
+    let schema = fields_to_schema(fields);
 
     // 字段名 → 值索引（同表行共享 field_names，取首行建立一次即可）
     let index_map: HashMap<&str, usize> = rows
@@ -61,12 +66,11 @@ pub fn rows_to_record_batch(rows: &[Row], entity: &EntityDef) -> ArrowResult<Rec
         })
         .unwrap_or_default();
 
-    let columns: Vec<ArrayRef> = entity
-        .fields
+    let columns: Vec<ArrayRef> = fields
         .iter()
         .map(|f| {
             let idx = index_map.get(f.name.as_str()).copied();
-            // 收集该列所有行（按 EntityDef 字段顺序）
+            // 收集该列所有行（按 fields 顺序）
             let col_vals: Vec<Option<&CompactValue>> = rows
                 .iter()
                 .map(|row| {
@@ -199,7 +203,7 @@ mod tests {
                 small_str("Bob"),
             ]),
         ];
-        let batch = rows_to_record_batch(&rows, &entity).unwrap();
+        let batch = rows_to_record_batch(&rows, &entity.fields).unwrap();
         assert_eq!(batch.num_rows(), 2);
         assert_eq!(batch.num_columns(), 3);
         // age 列第 2 行应为 null
@@ -227,7 +231,7 @@ mod tests {
         let entity = demo_entity();
         let names = Arc::new(vec!["id".into(), "age".into()]);
         let rows = vec![row(1, names, vec![CompactValue::I64(1), CompactValue::I64(30)])];
-        let batch = rows_to_record_batch(&rows, &entity).unwrap();
+        let batch = rows_to_record_batch(&rows, &entity.fields).unwrap();
         let name_col = batch.column(2).as_any().downcast_ref::<StringArray>().unwrap();
         assert!(name_col.nulls().map(|n| n.is_null(0)).unwrap_or(false));
     }

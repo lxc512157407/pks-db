@@ -10,8 +10,8 @@
 //! 运行：`cargo bench --features manual-bench,sql-full --bench datafusion_benchmark`
 
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
-use pks_db::datafusion::PksSqlRouter;
-use pks_db::engine::PksDb;
+use pks_db::datafusion::{PksSessionContext, PksSqlRouter};
+use pks_db::engine::{PksDb, PksDbBuilder};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
@@ -110,5 +110,88 @@ fn bench_datafusion_join_cache_hit(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_dsqp_simple, bench_datafusion_join_first, bench_datafusion_join_cache_hit);
+const LARGE_ROWS: i64 = 5000;
+
+/// 投影下推（#2）验证：直接经 PksSessionContext（不经 router），对比单列投影 vs 全列扫描。
+/// BitcaskBackend 的 scan_projected 用 deserialize_row_projected_opt 只反序列化所需字段，
+/// 故单列查询应明显快于全列扫描。filter 下推的行级剪枝收益需 PaxBackend（列存+zone map），此处不体现。
+fn bench_projection_pushdown(c: &mut Criterion) {
+    let rt = Runtime::new().expect("tokio rt");
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    db.create_table(users_entity()).expect("create users");
+    for i in 1..=LARGE_ROWS {
+        db.execute(&DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "users".into(),
+            data: json!({"id": i, "name": format!("user{i}"), "age": i, "email": format!("u{i}@x.com")}),
+            ..Default::default()
+        })
+        .expect("insert");
+    }
+    let ctx = PksSessionContext::new(&db);
+    let one_col = "SELECT email FROM users";
+    let all_cols = "SELECT * FROM users";
+    c.bench_function("projection_1col_scan_projected", |b| {
+        b.iter(|| {
+            let _ = rt.block_on(ctx.sql(black_box(one_col))).expect("sql");
+        });
+    });
+    c.bench_function("projection_all_cols_full_scan", |b| {
+        b.iter(|| {
+            let _ = rt.block_on(ctx.sql(black_box(all_cols))).expect("sql");
+        });
+    });
+}
+
+/// filter 下推（#1）在 PaxBackend 列存上的收益验证。
+/// status 为 indexed 字符串列（10 个 distinct 值）；flush 后数据封存入块（带 bloom/zone map）。
+/// `WHERE status='s5'`（等值下推，~1/10 行）应比全表扫快——若 PaxBackend 块级 bloom 剪枝生效。
+fn bench_pax_filter_pushdown(c: &mut Criterion) {
+    let rt = Runtime::new().expect("tokio rt");
+    let db = PksDbBuilder::memory()
+        .with_engine("pax")
+        .build()
+        .expect("pax build");
+    db.create_table(EntityDef {
+        table_name: "users".into(),
+        fields: vec![
+            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
+            FieldDef { name: "status".into(), field_type: FieldType::String, indexed: true, ..Default::default() },
+        ],
+        ..Default::default()
+    })
+    .expect("create");
+    for i in 0..LARGE_ROWS {
+        db.execute(&DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "users".into(),
+            data: json!({"id": i, "status": format!("s{}", i % 10)}),
+            ..Default::default()
+        })
+        .expect("insert");
+    }
+    db.flush().expect("flush"); // 封存入块，让块级过滤可见
+    let ctx = PksSessionContext::new(&db);
+    let selective = "SELECT count(*) FROM users WHERE status = 's5'";
+    let full = "SELECT count(*) FROM users";
+    c.bench_function("pax_eq_pushdown_selective", |b| {
+        b.iter(|| {
+            let _ = rt.block_on(ctx.sql(black_box(selective))).expect("sql");
+        });
+    });
+    c.bench_function("pax_full_scan", |b| {
+        b.iter(|| {
+            let _ = rt.block_on(ctx.sql(black_box(full))).expect("sql");
+        });
+    });
+}
+
+criterion_group!(
+    benches,
+    bench_dsqp_simple,
+    bench_datafusion_join_first,
+    bench_datafusion_join_cache_hit,
+    bench_projection_pushdown,
+    bench_pax_filter_pushdown
+);
 criterion_main!(benches);

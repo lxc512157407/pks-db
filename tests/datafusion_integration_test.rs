@@ -18,6 +18,7 @@ use pks_db::datafusion::{PksSessionContext, PksSqlRouter, PksTableProvider, Rout
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::PksDb;
 use serde_json::json;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// 通过 DSQP 插入一行（也顺便验证 DSQP 写入路径与 DataFusion 读路径解耦）。
@@ -310,6 +311,64 @@ fn r3_name(r: &RouteResult) -> &'static str {
     }
 }
 
+// ===== PaxBackend：filter 下推真实剪枝验证 =====
+
+#[tokio::test]
+async fn pax_backend_smoke_with_datafusion() {
+    // 决定性测试：复现 PaxBackend 自带 test_pax_scan_filtered 的用法（裸值等值过滤），
+    // 但走 PksDbBuilder.with_engine("pax") 路径，确认后端 + DataFusion 集成。
+    use pks_db::engine::PksDbBuilder;
+    use pks_db::entity::{EntityDef, FieldDef, FieldType};
+    let db = PksDbBuilder::memory()
+        .with_engine("pax")
+        .build()
+        .expect("pax build");
+    db.create_table(EntityDef {
+        table_name: "users".into(),
+        fields: vec![
+            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
+            FieldDef { name: "status".into(), field_type: FieldType::String, indexed: true, ..Default::default() },
+        ],
+        ..Default::default()
+    })
+    .expect("create_table");
+    for i in 0..100i64 {
+        let status = if i % 2 == 0 { "inactive" } else { "active" };
+        insert_row(&db, "users", json!({"id": i, "status": status}));
+    }
+
+    // 直接 scan_filtered，裸值等值（PaxBackend 支持的格式）
+    let mut f = HashMap::new();
+    f.insert("status".to_string(), json!("inactive"));
+    let rows = db.storage().scan_filtered("users", &f).expect("scan_filtered");
+    assert_eq!(rows.len(), 50, "PaxBackend 裸值等值过滤应返回 50 行，实际 {}", rows.len());
+
+    // DataFusion 路径全扫（无过滤）
+    let ctx = PksSessionContext::new(&db);
+    let total = ctx
+        .sql("SELECT count(*) FROM users")
+        .await
+        .expect("total sql failed")[0]
+        .column(0)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .expect("count Int64")
+        .value(0);
+    assert_eq!(total, 100, "全表 count 应为 100");
+
+    // DataFusion 等值过滤：经 my-pushdown 翻成裸值 {status: "inactive"} → PaxBackend scan_filtered（索引/bloom 剪枝）
+    let matched = ctx
+        .sql("SELECT count(*) FROM users WHERE status = 'inactive'")
+        .await
+        .expect("eq sql failed")[0]
+        .column(0)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .expect("count Int64")
+        .value(0);
+    assert_eq!(matched, 50, "status='inactive' 经等值下推应命中 50 行");
+}
+
 // ===== Phase 4：统计信息（CBO）=====
 
 #[test]
@@ -326,4 +385,24 @@ fn table_provider_reports_exact_row_count() {
     let provider = PksTableProvider::new(db.storage(), &table, entity);
     let stats = provider.statistics().expect("应返回统计");
     assert_eq!(stats.num_rows, Precision::Exact(3), "行数应为精确值 3");
+}
+
+#[test]
+fn filter_pushdown_marks_eq_exact() {
+    // #1 filter 下推：仅等值（列 = 字面量）→ Exact（裸值跨后端兼容）；范围/列op列 → Unsupported。
+    use datafusion::logical_expr::{TableProviderFilterPushDown, col, lit};
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let table = handle.first_table().to_string();
+    let entity = Arc::new(handle.db.get_entity(&table).expect("entity 应存在"));
+    let provider = PksTableProvider::new(handle.db.storage(), &table, entity);
+
+    // age = 28 → 等值可下推
+    let eq = col("age").eq(lit(28i64));
+    let d1 = provider.supports_filters_pushdown(&[&eq]).expect("pushdown decision");
+    assert_eq!(d1, vec![TableProviderFilterPushDown::Exact], "等值应可下推");
+
+    // age > 28 → 范围不下推（Bitcask scan_filtered 无剪枝收益、Pax 数值范围不稳妥）
+    let gt = col("age").gt(lit(28i64));
+    let d2 = provider.supports_filters_pushdown(&[&gt]).expect("pushdown decision");
+    assert_eq!(d2, vec![TableProviderFilterPushDown::Unsupported], "范围不下推");
 }
