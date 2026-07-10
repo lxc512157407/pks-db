@@ -82,6 +82,47 @@
 >
 > **4 个 Phase 全部完成** 🎉。累计 **15 集成测试 + 6 单元测试全绿**（唯一失败是预存 `test_builder_persisted` Windows 权限问题）。
 > 三套 build 配置全绿，默认零回归。datafusion 模块全部文件 ≤400 行（铁律达标）。
+>
+> ---
+>
+> ## Phase 4 之后的优化 + 边界测试（2026-07-11）
+>
+> ### 性能优化（#1/#2/#3 + PaxBackend 核心修复）
+>
+> | 优化 | 实测 | 说明 |
+> |------|------|------|
+> | #3 单次解析 | 消除 3~4× 冗余 sqlparser 解析 | router.rs 重构，AST 复用 |
+> | #2 投影下推 | `SELECT email`(1列) **1.71ms** vs `SELECT *`(4列) **2.17ms**（5000行）→ 省 21% | scan_projected 只读所需列 |
+> | #1 filter 下推 eq | PaxBackend 列存 **402µs** vs 全扫 **1.74ms** → **快 4.3×** | bloom 块级剪枝 |
+> | #1 filter 下推 range | PaxBackend **306µs** vs **1.60ms** → **快 5.2×** | zone-map 块级剪枝 |
+>
+> **filter 下推安全约束**：仅对「该列只出现一次」的 filter 下推（同列多算子——如 BETWEEN 展开为 `$gte`+`$lte`——存储格式无法表达，交 DataFusion 兜底）。
+>
+> **附带修 PaxBackend 范围过滤核心 bug**：`scan_filtered` 的 `$gte/$gt/$lte` 返回全表（precompute_filter_cols 排除范围、scalar_scan_block 只做等值）→ 修复为 `protocol::parse_filter + eval_filter_op` 逐行过滤。
+>
+> **附带修 Bitcask 持久化模式核心 bug**（`test_builder_persisted` 转绿，项目首次 100% 全绿）：路径语义冲突——上层把 path 当目录、Bitcask engine 把 base 当文件。修复：path 保持为目录，engine 在目录内开 `pks.data`。
+>
+> ### SQL 完整 CRUD + 边界测试
+>
+> **sql_compat 完整化**：补全 INSERT/DELETE 转译（原为 stub）、修 `$eq` 零命中（裸值跨后端兼容）、修 `SELECT *` 零行（纯通配符留空 fields → 全表扫）、修 ORDER BY/LIMIT 静默丢弃、CTE/子查询路由到 DataFusion。
+>
+> **HTTP `/sql` 接 router**：`handle_sql_post` 启用 `datafusion-integration` 时走 `PksSqlRouter`（双路由+缓存+DataFusion 兜底），`execute_rows` 统一 RouteResult → JSON 行。
+>
+> **三批 SQL 边界测试（62 测试全绿，挖出 + 修了 7 个静默正确性 bug）**：
+>
+> | 批次 | 覆盖 | 修的 bug |
+> |------|------|---------|
+> | 1（8 测试）| CAST/CASE/函数/算术/OR/IN/IS NULL | IN/IS NULL WHERE 静默丢弃 → `_=>Err` 交 DataFusion |
+> | 2（14 测试）| DISTINCT/JOIN/BETWEEN/LIKE/NOT IN/聚合/GROUP BY/HAVING/COALESCE/UNION/自连接/子查询/ORDER BY/LIMIT/OFFSET | ① 下推同列多算子丢条件 ② DISTINCT 被忽略 |
+> | 3（13 测试）| 窗口函数/递归 CTE/INTERSECT/EXCEPT/EXISTS/FROM 子查询/多聚合/NULL 逻辑/类型/字符串/数学函数 | NULL `=NULL` 静默丢弃（三值逻辑错误）|
+>
+> SQL 覆盖面：**DML + WHERE(eq/range/IN/IS NULL/BETWEEN/LIKE/NOT IN/OR/AND/嵌套) + ORDER BY(多列) + LIMIT/OFFSET + JOIN(INNER/LEFT/自/3表) + 聚合(GROUP BY/HAVING/多聚合) + DISTINCT + 集合(UNION/INTERSECT/EXCEPT) + 子查询(IN/EXISTS/标量/FROM) + CTE(含递归) + 窗口函数(RANK/ROW_NUMBER) + CAST/CASE/函数(字符串/数学/COALESCE) + NULL 三值逻辑 + 类型转换**。
+>
+> ### 最终状态
+>
+> - **62 集成测试 + 6 单元测试，全部全绿**（含修好的 `test_builder_persisted`）
+> - 四套 build 配置全绿（default / datafusion-integration / sql-compat / sql-full）
+> - datafusion 模块全部文件 ≤400 行（铁律达标）
 
 **架构原则**：
 - 两层参数化（翻译时 + 查询时）
