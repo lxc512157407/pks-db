@@ -24,7 +24,15 @@ impl Journal {
             .open(path)?;
 
         let write_pos = file.metadata()?.len();
-        let mmap = unsafe { Mmap::map(&file)? };
+        // Windows 无法 mmap 0 字节文件（新建 region journal 时为空，CreateFileMapping 报
+        // access denied / os error 5）。空 journal 改用临时文件占位映射，后续 ensure_mmap
+        // 会在首次读取时用 writer.file 重新映射真实文件（与 VLogSegment::open 一致）。
+        let mmap = if write_pos > 0 {
+            unsafe { Mmap::map(&file)? }
+        } else {
+            let empty_file = tempfile::tempfile()?;
+            unsafe { Mmap::map(&empty_file)? }
+        };
 
         Ok(Self {
             path: path.to_path_buf(),
