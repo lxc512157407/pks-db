@@ -154,10 +154,11 @@ impl crate::executor::DsqpExecutor {
         // save_entity_graph 已是原子写（F3），失败时传播错误，与 PksDb::drop_table 行为一致。
         crate::engine::entity_persist::save_entity_graph(&self.saga_journal_dir, &self.entity_graph)?;
 
-        // TODO(F-new-b): 被删表的向量索引 .pksv 文件仍残留在 {dir}/vectors/ 下，
-        // 重启后 load_vector_stores 会作为幽灵索引重新加载。需按 table 前缀删除
-        // {dir}/vectors/{table}__*.pksv（注意复用 save_vector_stores 的 CWE-22 路径校验）。
-        // 属同源幽灵数据问题，单独 PR 处理。
+        // BUG-NEW-B FIX: 清理被删表的向量索引 .pksv 文件，防止重启后幽灵索引重现
+        // 删除 {dir}/vectors/{table}__*.pksv（复用 save_vector_stores 的 CWE-22 路径校验）
+        if let Err(e) = self.cleanup_vector_index_files(table) {
+            tracing::warn!("删除表 {} 的向量索引文件失败: {}", table, e);
+        }
 
         let mut result = HashMap::new();
         result.insert("table".into(), json!(table));
@@ -174,5 +175,75 @@ impl crate::executor::DsqpExecutor {
             error_code: None,
             ..Default::default()
         })
+    }
+
+    /// 清理被删表的向量索引文件，防止重启后幽灵索引重现。
+    ///
+    /// 删除 {dir}/vectors/{table}__*.pksv 文件，复用 save_vector_stores 的 CWE-22 路径校验。
+    /// table 名需通过路径穿越检查：不含 / \ .. \0 等危险字符。
+    fn cleanup_vector_index_files(&self, table: &str) -> PksResult<()> {
+        // CWE-22 路径穿越校验：确保表名安全
+        if table.is_empty()
+            || table.contains('/')
+            || table.contains('\\')
+            || table.contains("..")
+            || table.contains('\0')
+        {
+            return Err(crate::error::PksError::IoError(format!(
+                "拒绝删除向量索引：表名含危险字符 '{}'",
+                table
+            )));
+        }
+
+        let persist_dir = match &self.saga_journal_dir {
+            Some(dir) => dir,
+            None => return Ok(()), // 内存模式，无向量索引文件
+        };
+
+        let vec_dir = persist_dir.join("vectors");
+        if !vec_dir.exists() {
+            return Ok(()); // 向量目录不存在，无需清理
+        }
+
+        // 构造文件名前缀：table__*
+        let prefix = format!("{}__", table.replace("::", "__"));
+
+        // 读取目录并删除匹配的文件
+        let entries = std::fs::read_dir(&vec_dir)?;
+        let mut deleted_count = 0;
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
+                // 检查文件名是否以 table__ 开头且以 .pksv 结尾
+                if file_name.starts_with(&prefix) && file_name.ends_with(".pksv") {
+                    // 二次安全检查：防止目录遍历攻击
+                    if file_name.contains('/')
+                        || file_name.contains('\\')
+                        || file_name.contains("..")
+                        || file_name.contains('\0')
+                    {
+                        tracing::warn!("跳过可疑向量文件（含路径字符）: {}", file_name);
+                        continue;
+                    }
+
+                    match std::fs::remove_file(&path) {
+                        Ok(()) => {
+                            deleted_count += 1;
+                            tracing::debug!("删除向量索引文件: {}", path.display());
+                        }
+                        Err(e) => {
+                            tracing::warn!("删除向量索引文件失败: {} - {}", path.display(), e);
+                        }
+                    }
+                }
+            }
+        }
+
+        if deleted_count > 0 {
+            tracing::info!("已删除表 {} 的 {} 个向量索引文件", table, deleted_count);
+        }
+
+        Ok(())
     }
 }

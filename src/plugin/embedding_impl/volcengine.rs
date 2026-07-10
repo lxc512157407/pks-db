@@ -9,20 +9,26 @@ use crate::plugin::embedding::EmbeddingPluginConfig;
 
 /// 火山引擎 Embedding 插件
 pub struct VolcEngineEmbeddingPlugin {
-    api_key: String,
-    text_model: String,
-    image_model: String,
     dimension: usize,
+    #[cfg(feature = "remote-embed")]
+    api_key: String,
+    #[cfg(feature = "remote-embed")]
+    text_model: String,
+    #[cfg(feature = "remote-embed")]
+    image_model: String,
 }
 
 impl VolcEngineEmbeddingPlugin {
     /// 从配置创建插件
     pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
         Self {
-            api_key: config.api_key.clone().unwrap_or_default(),
-            text_model: config.text_model.clone().unwrap_or_else(|| "doubao-embedding".into()),
-            image_model: config.image_model.clone().unwrap_or_else(|| "doubao-embedding-vision".into()),
             dimension: 2048,
+            #[cfg(feature = "remote-embed")]
+            api_key: config.api_key.clone().unwrap_or_default(),
+            #[cfg(feature = "remote-embed")]
+            text_model: config.text_model.clone().unwrap_or_else(|| "doubao-embedding".into()),
+            #[cfg(feature = "remote-embed")]
+            image_model: config.image_model.clone().unwrap_or_else(|| "doubao-embedding-vision".into()),
         }
     }
 }
@@ -65,22 +71,127 @@ impl EmbeddingPlugin for VolcEngineEmbeddingPlugin {
 
 impl VolcEngineEmbeddingPlugin {
     fn embed_text(&self, text: &str) -> Result<Vec<f32>, String> {
-        // TODO: 实现火山引擎文本向量化 API 调用
-        // POST https://ark.cn-beijing.volces.com/api/v3/embeddings
-        // {
-        //     "model": "doubao-embedding",
-        //     "input": [text]
-        // }
-        Err("火山引擎文本向量化未实现".into())
+        let endpoint = "https://ark.cn-beijing.volces.com/api/v3/embeddings";
+
+        // SSRF 防护
+        crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
+
+        #[cfg(not(feature = "remote-embed"))]
+        {
+            let _text = text;
+            return Err("火山引擎向量化需要启用remote-embed feature".to_string());
+        }
+
+        #[cfg(feature = "remote-embed")]
+        {
+            let body = serde_json::json!({
+                "model": self.text_model,
+                "input": [text]
+            });
+
+            let client = reqwest::blocking::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
+
+            let resp = client
+                .post(endpoint)
+                .header("Authorization", format!("Bearer {}", self.api_key))
+                .header("Content-Type", "application/json")
+                .json(&body)
+                .send()
+                .map_err(|e| format!("HTTP请求失败: {}", e))?;
+
+            if !resp.status().is_success() {
+                return Err(format!("API返回错误状态: {}", resp.status()));
+            }
+
+            let resp_json: serde_json::Value = resp
+                .json()
+                .map_err(|e| format!("解析响应失败: {}", e))?;
+
+            let embedding = resp_json
+                .get("data")
+                .and_then(|d| d.get(0))
+                .and_then(|d| d.get("embedding"))
+                .and_then(|e| e.as_array())
+                .ok_or_else(|| "无效的响应格式".to_string())?;
+
+            let vec: Vec<f32> = embedding
+                .iter()
+                .filter_map(|v| v.as_f64())
+                .map(|v| v as f32)
+                .collect();
+
+            if vec.is_empty() {
+                return Err("向量化结果为空".to_string());
+            }
+
+            Ok(vec)
+        }
     }
 
     fn embed_image(&self, image_url: &str) -> Result<Vec<f32>, String> {
-        // TODO: 实现火山引擎图片向量化 API 调用
-        // POST https://ark.cn-beijing.volces.com/api/v3/embeddings
-        // {
-        //     "model": "doubao-embedding-vision",
-        //     "input": {"image": image_url}
-        // }
-        Err("火山引擎图片向量化未实现".into())
+        let endpoint = "https://ark.cn-beijing.volces.com/api/v3/embeddings";
+
+        // SSRF 防护
+        crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
+        crate::net_guard::validate_safe_url(image_url).map_err(|e| e.to_string())?;
+
+        #[cfg(not(feature = "remote-embed"))]
+        {
+            let _image_url = image_url;
+            return Err("火山引擎图片向量化需要启用remote-embed feature".to_string());
+        }
+
+        #[cfg(feature = "remote-embed")]
+        {
+            let body = serde_json::json!({
+                "model": self.image_model,
+                "input": {
+                    "image": image_url
+                }
+            });
+
+            let client = reqwest::blocking::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
+
+            let resp = client
+                .post(endpoint)
+                .header("Authorization", format!("Bearer {}", self.api_key))
+                .header("Content-Type", "application/json")
+                .json(&body)
+                .send()
+                .map_err(|e| format!("HTTP请求失败: {}", e))?;
+
+            if !resp.status().is_success() {
+                return Err(format!("API返回错误状态: {}", resp.status()));
+            }
+
+            let resp_json: serde_json::Value = resp
+                .json()
+                .map_err(|e| format!("解析响应失败: {}", e))?;
+
+            let embedding = resp_json
+                .get("data")
+                .and_then(|d| d.get(0))
+                .and_then(|d| d.get("embedding"))
+                .and_then(|e| e.as_array())
+                .ok_or_else(|| "无效的响应格式".to_string())?;
+
+            let vec: Vec<f32> = embedding
+                .iter()
+                .filter_map(|v| v.as_f64())
+                .map(|v| v as f32)
+                .collect();
+
+            if vec.is_empty() {
+                return Err("向量化结果为空".to_string());
+            }
+
+            Ok(vec)
+        }
     }
 }

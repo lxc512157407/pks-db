@@ -172,3 +172,63 @@ pub fn clear_entity_schemas(persist_dir: &Option<std::path::PathBuf>) {
         }
     }
 }
+
+/// 删除单个表的 schema 文件（带路径穿越防护）
+///
+/// 从 `schemas/{table}.json` 删除指定表的 schema 文件。
+/// 此函数包含路径穿越防护：拒绝包含 `/`、`\`、`..`、`\0` 或为空的 `table`。
+///
+/// ## 参数
+/// - `persist_dir`: 持久化目录（可能为 None、文件路径或目录路径）
+/// - `table`: 表名（必须通过安全校验）
+///
+/// ## 安全
+/// 表名必须满足：非空、不包含路径分隔符、不包含父目录引用、不包含空字节。
+/// 否则函数静默返回（不删除任何文件），防止路径穿越攻击。
+///
+/// 调用方：PksDb::drop_table()
+pub fn delete_entity_schema(persist_dir: &Option<std::path::PathBuf>, table: &str) {
+    // 安全校验：路径穿越防护
+    if table.is_empty()
+        || table.contains('/')
+        || table.contains('\\')
+        || table.contains("..")
+        || table.contains('\0')
+    {
+        tracing::warn!(
+            table = %table,
+            "delete_entity_schema 拒绝不安全的表名（路径穿越防护）"
+        );
+        return;
+    }
+
+    let dir = match persist_dir {
+        Some(d) => {
+            if d.is_file() {
+                match d.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => {
+                        tracing::warn!("persist_dir 是文件路径但无法获取父目录: {:?}", d);
+                        return;
+                    }
+                }
+            } else {
+                d.clone()
+            }
+        }
+        None => return,
+    };
+
+    // 构造 schema 文件路径并删除（不存在则静默忽略）
+    let schema_file = dir.join("schemas").join(format!("{}.json", table));
+    if let Err(e) = std::fs::remove_file(&schema_file) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::debug!(
+                schema_file = %schema_file.display(),
+                error = %e,
+                "删除 schema 文件失败（可能不存在）"
+            );
+        }
+        // NotFound 不报错，因为不存在文件也算"已删除"
+    }
+}

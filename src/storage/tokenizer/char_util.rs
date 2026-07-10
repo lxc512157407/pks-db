@@ -21,9 +21,11 @@ pub fn is_cjk(c: char) -> bool {
 /// 判断是否为分隔符（标点等）
 #[inline]
 pub fn is_separator(c: char) -> bool {
-    // BUG-27-009 FIX: 添加 ASCII 控制字符作为分隔符
-    // 控制字符 (0x00-0x1F) 和 DEL (0x7F) 应该作为单词分隔符
-    let is_control = (c as u32) <= 0x1F || (c as u32) == 0x7F;
+    // BUG-27-009 FIX: 控制字符作为分隔符，但排除空白字符
+    // 控制字符 (0x00-0x1F, 0x7F) 应该作为单词分隔符
+    // 但制表符(0x09)、换行(0x0A)、回车(0x0D)等是空白字符，不应作为分隔符
+    let code = c as u32;
+    let is_control = (code <= 0x1F || code == 0x7F) && !matches!(c, '\t' | '\n' | '\r');
 
     is_control || matches!(
         c,

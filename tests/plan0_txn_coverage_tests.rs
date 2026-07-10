@@ -229,14 +229,6 @@ fn wal20_drop_flushes_pending_writes_to_disk() {
 /// 用 WalReader 读取应返回 InvalidData 错误。
 #[test]
 fn wal22_invalid_op_type_returns_invalid_data() {
-    // Arrange — 构造最小合法记录，但 op type 设为非法值 99
-    // ARIES 新格式：record_len(4B) + lsn(8B) + txn_id(8B) + prev_lsn(8B) + op(1B)
-    //   + table_len(2B) + table(NB) + key(8B) + data_len(4B) + data(NB) + checksum(4B)
-    let table_str = "t1";
-    let data: Vec<u8> = vec![];
-    let record_len: u32 =
-        8 + 8 + 8 + 1 + 2 + table_str.len() as u32 + 8 + 4 + data.len() as u32 + 4;
-    let checksum = crc32(&data);
     // Arrange — 构造最小合法记录，但 op type 设为非法值 99（ARIES 格式）
     // 记录格式：record_len(4B) + lsn(8B) + txn_id(8B) + prev_lsn(8B) + op(1B)
     //           + table_len(2B) + table(NB) + key(8B) + data_len(4B) + data(NB) + checksum(4B)

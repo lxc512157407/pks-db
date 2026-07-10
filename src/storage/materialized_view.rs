@@ -82,88 +82,134 @@ pub(crate) enum ViewData {
     },
 }
 
-/// 全局视图注册表
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static VIEWS: once_cell::sync::Lazy<RwLock<HashMap<String, MaterializedViewState>>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
-
-/// 创建物化视图
-pub fn create_view(
-    observers: &Arc<ObserverSystem>,
-    definition: ViewDefinition,
-) -> Result<String, String> {
-    let view_name = definition.name.clone();
-    let source_table = definition.source_table.clone();
-    let view_type = definition.view_type.clone();
-
-    // 初始化视图数据
-    let initial_data = match &view_type {
-        ViewType::Projection { .. } | ViewType::Filter { .. } => ViewData::Rows(Vec::new()),
-        ViewType::Aggregate { .. } => ViewData::Aggregate {
-            count: 0,
-            sum: 0.0,
-            record_values: HashMap::new(),
-        },
-    };
-
-    // 注册 observer：源表变更时增量更新视图
-    let obs_name = view_name.clone();
-    let obs_view_type = view_type.clone();
-    let observer_id = observers.register_observer(&source_table, move |event| {
-        if let Ok(mut views) = VIEWS.write()
-            && let Some(state) = views.get_mut(&obs_name)
-        {
-            incremental_update(&mut state.data, &obs_view_type, event);
-        }
-    });
-
-    let state = MaterializedViewState {
-        definition,
-        observer_id,
-        data: initial_data,
-    };
-
-    if let Ok(mut views) = VIEWS.write() {
-        views.insert(view_name.clone(), state);
-    }
-
-    Ok(format!(
-        "物化视图 '{}' 创建成功，监听表 '{}'",
-        view_name, source_table
-    ))
+/// S-3 FIXED: 实例级物化视图管理器 — 支持多实例隔离
+pub struct MaterializedViewManager {
+    views: Arc<RwLock<HashMap<String, MaterializedViewState>>>,
 }
 
-/// 查询物化视图
-///
-/// H68: 查询输出时将 CompactValue 转回 serde_json::Value（输出边界转换）
-pub fn query_view(name: &str) -> Option<ViewQueryResult> {
-    match VIEWS.read() {
-        Ok(views) => {
-            views.get(name).map(|state| match &state.data {
-                ViewData::Rows(rows) => {
-                    // H68: CompactValue → Value（输出边界）
-                    let json_rows: Vec<HashMap<String, Value>> = rows
-                        .iter()
-                        .map(|row| {
-                            row.iter()
-                                .map(|(k, cv)| (k.clone(), cv.to_json_value()))
-                                .collect()
-                        })
-                        .collect();
-                    ViewQueryResult::Rows(json_rows)
-                }
-                ViewData::Aggregate { count, sum, .. } => {
-                    let mut result = HashMap::new();
-                    result.insert("count".into(), Value::from(*count));
-                    result.insert("sum".into(), Value::from(*sum));
-                    if *count > 0 {
-                        result.insert("avg".into(), Value::from(*sum / *count as f64));
-                    }
-                    ViewQueryResult::Aggregate(result)
-                }
-            })
+impl Default for MaterializedViewManager {
+    fn default() -> Self {
+        Self {
+            views: Arc::new(RwLock::new(HashMap::new())),
         }
-        _ => None,
+    }
+}
+
+impl MaterializedViewManager {
+    /// 创建新的物化视图管理器
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 创建物化视图
+    pub fn create_view(
+        &self,
+        observers: &Arc<ObserverSystem>,
+        definition: ViewDefinition,
+    ) -> Result<String, String> {
+        let view_name = definition.name.clone();
+        let source_table = definition.source_table.clone();
+        let view_type = definition.view_type.clone();
+
+        // 初始化视图数据
+        let initial_data = match &view_type {
+            ViewType::Projection { .. } | ViewType::Filter { .. } => ViewData::Rows(Vec::new()),
+            ViewType::Aggregate { .. } => ViewData::Aggregate {
+                count: 0,
+                sum: 0.0,
+                record_values: HashMap::new(),
+            },
+        };
+
+        // 注册 observer：源表变更时增量更新视图
+        let obs_name = view_name.clone();
+        let obs_view_type = view_type.clone();
+        let views_lock = Arc::clone(&self.views);
+        let observer_id = observers.register_observer(&source_table, move |event| {
+            if let Ok(mut views) = views_lock.write()
+                && let Some(state) = views.get_mut(&obs_name)
+            {
+                incremental_update(&mut state.data, &obs_view_type, event);
+            }
+        });
+
+        let state = MaterializedViewState {
+            definition,
+            observer_id,
+            data: initial_data,
+        };
+
+        if let Ok(mut views) = self.views.write() {
+            views.insert(view_name.clone(), state);
+        }
+
+        Ok(format!(
+            "物化视图 '{}' 创建成功，监听表 '{}'",
+            view_name, source_table
+        ))
+    }
+
+    /// 查询物化视图
+    ///
+    /// H68: 查询输出时将 CompactValue 转回 serde_json::Value（输出边界转换）
+    pub fn query_view(&self, name: &str) -> Option<ViewQueryResult> {
+        match self.views.read() {
+            Ok(views) => {
+                views.get(name).map(|state| match &state.data {
+                    ViewData::Rows(rows) => {
+                        // H68: CompactValue → Value（输出边界）
+                        let json_rows: Vec<HashMap<String, Value>> = rows
+                            .iter()
+                            .map(|row| {
+                                row.iter()
+                                    .map(|(k, cv)| (k.clone(), cv.to_json_value()))
+                                    .collect()
+                            })
+                            .collect();
+                        ViewQueryResult::Rows(json_rows)
+                    }
+                    ViewData::Aggregate { count, sum, .. } => {
+                        let mut result = HashMap::new();
+                        result.insert("count".into(), Value::from(*count));
+                        result.insert("sum".into(), Value::from(*sum));
+                        if *count > 0 {
+                            result.insert("avg".into(), Value::from(*sum / *count as f64));
+                        }
+                        ViewQueryResult::Aggregate(result)
+                    }
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// 删除物化视图
+    pub fn drop_view(&self, observers: &Arc<ObserverSystem>, name: &str) -> bool {
+        match self.views.write() {
+            Ok(mut views) => {
+                if let Some(state) = views.remove(name) {
+                    observers.unregister_observer(state.observer_id);
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(e) => {
+                tracing::error!(error = ?e, view = name, "B122: drop_view 写锁中毒，视图未删除");
+                false
+            }
+        }
+    }
+
+    /// 列出所有视图
+    pub fn list_views(&self) -> Vec<ViewDefinition> {
+        match self.views.read() {
+            Ok(views) => views.values().map(|s| s.definition.clone()).collect(),
+            Err(e) => {
+                tracing::error!(error = ?e, "B122: list_views 读锁中毒，返回空列表");
+                vec![]
+            }
+        }
     }
 }
 
@@ -174,31 +220,36 @@ pub enum ViewQueryResult {
     Aggregate(HashMap<String, Value>),
 }
 
-/// 删除物化视图
-pub fn drop_view(observers: &Arc<ObserverSystem>, name: &str) -> bool {
-    match VIEWS.write() {
-        Ok(mut views) => {
-            if let Some(state) = views.remove(name) {
-                observers.unregister_observer(state.observer_id);
-                true
-            } else {
-                false
-            }
-        }
-        Err(e) => {
-            tracing::error!(error = ?e, view = name, "B122: drop_view 写锁中毒，视图未删除");
-            false
-        }
-    }
+// ============ 全局单例（向后兼容） ============
+// S-3 NOTE: 保留全局实例以支持现有API，新代码应通过MaterializedViewManager实例调用
+
+static GLOBAL_VIEW_MANAGER: once_cell::sync::Lazy<MaterializedViewManager> =
+    once_cell::sync::Lazy::new(MaterializedViewManager::new);
+
+/// 全局视图管理器访问器（向后兼容）
+pub fn global_view_manager() -> &'static MaterializedViewManager {
+    &GLOBAL_VIEW_MANAGER
 }
 
-/// 列出所有视图
+/// 创建物化视图（全局函数，向后兼容）
+pub fn create_view(
+    observers: &Arc<ObserverSystem>,
+    definition: ViewDefinition,
+) -> Result<String, String> {
+    GLOBAL_VIEW_MANAGER.create_view(observers, definition)
+}
+
+/// 查询物化视图（全局函数，向后兼容）
+pub fn query_view(name: &str) -> Option<ViewQueryResult> {
+    GLOBAL_VIEW_MANAGER.query_view(name)
+}
+
+/// 删除物化视图（全局函数，向后兼容）
+pub fn drop_view(observers: &Arc<ObserverSystem>, name: &str) -> bool {
+    GLOBAL_VIEW_MANAGER.drop_view(observers, name)
+}
+
+/// 列出所有视图（全局函数，向后兼容）
 pub fn list_views() -> Vec<ViewDefinition> {
-    match VIEWS.read() {
-        Ok(views) => views.values().map(|s| s.definition.clone()).collect(),
-        Err(e) => {
-            tracing::error!(error = ?e, "B122: list_views 读锁中毒，返回空列表");
-            vec![]
-        }
-    }
+    GLOBAL_VIEW_MANAGER.list_views()
 }

@@ -124,6 +124,7 @@ fn create_simple_response(table: &str, id: i64) -> DsqpResponse {
         warnings: vec![],
         valid: None,
         trace_id: None,
+        search_mode: None,
     }
 }
 

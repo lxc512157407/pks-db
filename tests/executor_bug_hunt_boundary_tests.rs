@@ -85,7 +85,8 @@ mod transaction_integrity_tests {
         let result = db.execute(&begin_req);
         assert!(result.is_ok(), "开始事务应该成功");
 
-        let txn_id = result.unwrap().data[0].get("transaction_id")
+        let result = result.unwrap();
+        let txn_id = result.data[0].get("transaction_id")
             .and_then(|v| v.as_str())
             .expect("应该返回事务ID");
 
@@ -111,7 +112,7 @@ mod transaction_integrity_tests {
         let req_via = DsqpRequest {
             operation: DsqpOperation::Commit,
             table: "test_table".to_string(),
-            via: Some(vec![("transaction_id".to_string(), json!("placeholder"))]),
+            via: vec![("transaction_id".to_string(), "placeholder".to_string())].into_iter().collect(),
             ..Default::default()
         };
 
@@ -268,8 +269,8 @@ mod update_delete_boundary_tests {
         let update_req = DsqpRequest {
             operation: DsqpOperation::Update,
             table: "any_table".to_string(),
-            filters: vec![],  // 空filters
-            data: vec![json!({"name": "test"})],
+            filters: std::collections::HashMap::new(),  // 空filters
+            data: json!({"name": "test"}),
             ..Default::default()
         };
 
@@ -294,7 +295,7 @@ mod update_delete_boundary_tests {
         let delete_req = DsqpRequest {
             operation: DsqpOperation::Delete,
             table: "test_table".to_string(),
-            filters: vec![],  // 空filters
+            filters: std::collections::HashMap::new(),  // 空filters
             ..Default::default()
         };
 
@@ -319,7 +320,7 @@ mod update_delete_boundary_tests {
         let delete_req = DsqpRequest {
             operation: DsqpOperation::Delete,
             table: "test_table".to_string(),
-            filters: vec![json!({"invalid": "filter"})],  // 无效filter
+            filters: vec![("invalid".to_string(), json!("filter"))].into_iter().collect(),
             ..Default::default()
         };
 

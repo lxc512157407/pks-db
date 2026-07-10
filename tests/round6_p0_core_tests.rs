@@ -29,8 +29,7 @@ static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 fn setup_test_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let guard = TEST_LOCK.lock();
     // Plan 4 P4.R1：实例隔离，open_memory 自带空 entity_graph
-    pks_db::cache::clear(); // 清空全局查询缓存，避免跨测试数据泄漏
-    // S-3: approx_cache 已实例化，open_memory 自带空缓存，无需手动清空
+    // S-3: approx_cache 已实例化，open_memory 自带空缓存，无需手动清空（新设计已通过实例隔离解决）
 
     let db = PksDb::open_memory().expect("open_memory failed");
     let entity = EntityDef {
@@ -1915,7 +1914,7 @@ fn test_extract_table_filters_empty() {
 fn test_pksdb_memory_db_convenience() {
     let _guard = TEST_LOCK.lock();
     // Plan 4 P4.R1：实例隔离，memory_db 自带空 entity_graph
-    pks_db::cache::clear();
+    // 新设计通过实例隔离解决缓存泄漏问题，无需手动清空
     let db = pks_db::memory_db().expect("memory_db 应成功");
     assert!(db.list_tables().is_empty());
 }
@@ -2034,7 +2033,7 @@ fn test_absolute_max_limit_value() {
 fn test_integration_multi_table_isolation() {
     let guard = TEST_LOCK.lock();
     // Plan 4 P4.R1：实例隔离，open_memory 自带空 entity_graph
-    pks_db::cache::clear();
+    // 新设计通过实例隔离解决缓存泄漏问题，无需手动清空
     // S-3: approx_cache 已实例化，open_memory 自带空缓存，无需手动清空
     let db = PksDb::open_memory().expect("open_memory failed");
 

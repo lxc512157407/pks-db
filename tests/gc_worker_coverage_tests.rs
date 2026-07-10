@@ -3,6 +3,8 @@
 //! 测试 GcWorker 的启动/停止生命周期、回调模式、gc_trigger_count。
 //! 由于 GcWorker 依赖全局配置 global_config()，使用 set_global_config
 //! 在测试开始时强制启用 GC 线程（仅首次有效，后续 catch_unwind 忽略）。
+//!
+//! S-3 注：gc_trigger_count 现在是实例方法而非全局静态方法。
 
 use pks_db::storage::gc_worker::GcWorker;
 use pks_db::storage::storage_strategy::{
@@ -47,9 +49,20 @@ fn make_empty_managers()
 /// gc_trigger_count 始终返回 u64 值（即使从未触发 GC）
 #[test]
 fn gc_trigger_count_returns_u64() {
-    let count = GcWorker::gc_trigger_count();
+    if !ensure_gc_enabled() {
+        return;
+    }
+    let managers = make_empty_managers();
+    let noop: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_| {});
+    let worker = GcWorker::start(managers, noop).expect("Server profile 应启动");
+
+    // S-3 FIXED: 现在是实例方法而非静态方法
+    let count = worker.gc_trigger_count();
     // 仅验证返回类型正确且不 panic
     let _ = count;
+
+    worker.shutdown();
+    drop(worker);
 }
 
 // ═══════════════════════════════════════════════════════════════════════

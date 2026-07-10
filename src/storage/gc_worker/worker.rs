@@ -6,15 +6,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-// A49: 使用 GCounter CRDT 记录 GC 触发次数（支持多副本合并统计）
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static GC_COUNTER: once_cell::sync::Lazy<Mutex<crate::storage::crdt::GCounter>> =
-    once_cell::sync::Lazy::new(|| Mutex::new(crate::storage::crdt::GCounter::new()));
-
 /// Background GC worker handle. Dropping this stops the worker.
 pub struct GcWorker {
     shutdown: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    // S-3 FIXED: instance-ized GC counter — 支持多实例隔离
+    gc_counter: Arc<Mutex<crate::storage::crdt::GCounter>>,
 }
 
 impl GcWorker {
@@ -34,6 +31,10 @@ impl GcWorker {
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_clone = shutdown.clone();
 
+        // S-3 FIXED: 每个 worker 实例独立的 GC counter
+        let gc_counter = Arc::new(Mutex::new(crate::storage::crdt::GCounter::new()));
+        let gc_counter_clone = gc_counter.clone();
+
         let thread = std::thread::Builder::new()
             .name("pks-gc-worker".into())
             .spawn(move || {
@@ -43,6 +44,7 @@ impl GcWorker {
                     interval,
                     threshold,
                     shutdown_clone,
+                    gc_counter_clone,
                 );
             })
             .ok()?;
@@ -50,6 +52,7 @@ impl GcWorker {
         Some(Self {
             shutdown,
             thread: Some(thread),
+            gc_counter,
         })
     }
 
@@ -60,6 +63,7 @@ impl GcWorker {
         interval: Duration,
         threshold: f64,
         shutdown: Arc<AtomicBool>,
+        gc_counter: Arc<Mutex<crate::storage::crdt::GCounter>>,
     ) {
         tracing::info!(
             interval_secs = interval.as_secs(),
@@ -97,7 +101,8 @@ impl GcWorker {
                 tracing::info!(table = %table, regions = ?region_ids, "GC triggered");
                 compact_fn(&table);
                 // A49: 用 GCounter CRDT 记录 GC 触发次数（按表名作为副本维度）
-                if let Ok(mut counter) = GC_COUNTER.lock() {
+                // S-3 FIXED: 使用实例 counter 而非全局静态变量
+                if let Ok(mut counter) = gc_counter.lock() {
                     counter.increment(&table);
                 }
             }
@@ -124,16 +129,21 @@ impl GcWorker {
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_clone = shutdown.clone();
 
+        // S-3 FIXED: 每个 worker 实例独立的 GC counter
+        let gc_counter = Arc::new(Mutex::new(crate::storage::crdt::GCounter::new()));
+        let gc_counter_clone = gc_counter.clone();
+
         let thread = std::thread::Builder::new()
             .name("pks-gc-worker".into())
             .spawn(move || {
-                Self::run_callbacks(check_fn, compact_fn, interval, shutdown_clone);
+                Self::run_callbacks(check_fn, compact_fn, interval, shutdown_clone, gc_counter_clone);
             })
             .ok()?;
 
         Some(Self {
             shutdown,
             thread: Some(thread),
+            gc_counter,
         })
     }
 
@@ -143,6 +153,7 @@ impl GcWorker {
         compact_fn: Arc<dyn Fn() + Send + Sync>,
         interval: Duration,
         shutdown: Arc<AtomicBool>,
+        gc_counter: Arc<Mutex<crate::storage::crdt::GCounter>>,
     ) {
         tracing::info!(
             interval_secs = interval.as_secs(),
@@ -162,7 +173,8 @@ impl GcWorker {
                 tracing::info!("GC triggered (callback mode)");
                 compact_fn();
                 // A49: 用 GCounter CRDT 记录 GC 触发次数（回调模式）
-                if let Ok(mut counter) = GC_COUNTER.lock() {
+                // S-3 FIXED: 使用实例 counter 而非全局静态变量
+                if let Ok(mut counter) = gc_counter.lock() {
                     counter.increment("callback");
                 }
             }
@@ -180,8 +192,9 @@ impl GcWorker {
     }
 
     /// A49: 获取 GC 触发总次数（GCounter CRDT 聚合值，可跨副本合并）
-    pub fn gc_trigger_count() -> u64 {
-        match GC_COUNTER.lock() {
+    /// S-3 FIXED: 实例方法而非全局静态方法
+    pub fn gc_trigger_count(&self) -> u64 {
+        match self.gc_counter.lock() {
             Ok(counter) => counter.value(),
             Err(_) => 0,
         }

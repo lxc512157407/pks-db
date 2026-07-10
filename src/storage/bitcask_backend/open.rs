@@ -108,6 +108,11 @@ impl BitcaskBackend {
     }
 
     pub fn open_path(path: &Path) -> PksResult<Self> {
+        // 确保目录存在（与 PaxBackend::open_path 行为一致）
+        std::fs::create_dir_all(path).map_err(|e| {
+            PksError::StorageError(format!("创建目录失败 {}: {}", path.display(), e))
+        })?;
+
         let engine =
             Arc::new(PksEngine::open(path).map_err(|e| PksError::StorageError(e.to_string()))?);
 

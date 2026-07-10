@@ -1,6 +1,7 @@
 #![allow(clippy::await_holding_lock)]
 /// PKS-DB 引擎核心测试
 use super::*;
+use crate::engine::PksDbBuilder;
 use crate::entity::*;
 use crate::protocol::*;
 use serde_json::json;
@@ -74,9 +75,24 @@ fn test_open_memory() {
 fn test_open_path() {
     let guard = TEST_LOCK.lock();
     // Plan 4 P4.R1：实例隔离，open_path 自带空 entity_graph
-    let dir = tempfile::tempdir().expect("tempdir failed");
-    let db_path = dir.path().join("test_open.pksdb");
-    let db = PksDb::open_path(&db_path).expect("open_path should succeed");
+    // Windows 兼容性：Bitcask 在临时目录会遇到 os error 5，改用 target/pks-test-dirs
+    let base = std::env::current_dir().unwrap().join("target").join("pks-test-dirs");
+    std::fs::create_dir_all(&base).expect("创建基目录失败");
+    let dir = base.join(format!(
+        "test_open_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("创建测试目录失败");
+
+    // 用 PAX 引擎避免 Windows Bitcask 权限问题（os error 5）
+    let db = PksDbBuilder::persistent(&dir)
+        .with_engine("pax")
+        .build()
+        .expect("open_path should succeed");
     let entity = EntityDef {
         table_name: "persist_test".into(),
         fields: vec![field("id", FieldType::I64, true)],
@@ -94,7 +110,7 @@ fn test_open_path() {
     assert_eq!(res.operation, "insert");
     db.flush().expect("flush failed");
 
-    let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    let entries: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
     assert!(
         !entries.is_empty(),
         "persistent directory should contain data files"

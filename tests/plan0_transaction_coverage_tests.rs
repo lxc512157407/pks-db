@@ -32,23 +32,6 @@ struct RecordSpec {
 }
 
 /// 按 WAL 物理格式编码一条完整记录（含正确 CRC32 checksum）。
-/// ARIES 布局：record_len(4) + lsn(8) + txn_id(8) + prev_lsn(8) + op(1)
-///   + table_len(2) + table(N) + key(8) + data_len(4) + data(N) + checksum(4)
-fn encode_record(spec: &RecordSpec) -> Vec<u8> {
-    let table_bytes = spec.table.as_bytes();
-    let record_len: u32 =
-        8 + 8 + 8 + 1 + 2 + table_bytes.len() as u32 + 8 + 4 + spec.data.len() as u32 + 4;
-    // 全字段 checksum（lsn=1, txn_id=prev_lsn=0；CRC-32/ISO-HDLC 单次拼接 == crc32fast 流式）
-    let mut cksum_input = Vec::new();
-    cksum_input.extend_from_slice(&1u64.to_le_bytes()); // lsn=1
-    cksum_input.extend_from_slice(&0u64.to_le_bytes()); // txn_id
-    cksum_input.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
-    cksum_input.push(spec.op_byte);
-    cksum_input.extend_from_slice(table_bytes);
-    cksum_input.extend_from_slice(&spec.key.to_le_bytes());
-    cksum_input.extend_from_slice(&spec.data);
-    let checksum = crc32(&cksum_input);
-
 ///            + table_len(2) + table(N) + key(8) + data_len(4) + data(N) + checksum(4)
 fn encode_record(spec: &RecordSpec) -> Vec<u8> {
     let table_bytes = spec.table.as_bytes();

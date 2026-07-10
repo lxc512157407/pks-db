@@ -12,7 +12,7 @@
 //! 覆盖率驱动：针对公共API的深度测试
 
 use pks_db::engine::{PksDb, PksDbBuilder};
-use pks_db::engine::entity_persist::{clear_entity_schemas, delete_entity_schema};
+use pks_db::engine::entity_persist::clear_entity_schemas;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpRequest, DsqpOperation};
 use std::path::PathBuf;

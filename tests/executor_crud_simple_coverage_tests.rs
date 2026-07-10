@@ -16,6 +16,7 @@ use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+use std::collections::HashMap;
 
 /// 创建带users表的内存数据库
 fn setup_users_db() -> PksDb {
@@ -603,7 +604,7 @@ mod select_tests {
         let select_req = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
-            limit: Some(2),
+            pagination: Some(pks_db::protocol::Pagination { limit: 2, offset: 0 }),
             ..Default::default()
         };
 
@@ -641,7 +642,8 @@ mod transaction_tests {
         // Assert
         assert!(result.is_ok());
         let resp = result.unwrap();
-        assert!(resp.data.get("transaction_id").is_some());
+        // data 是 Vec<HashMap<String, Value>>，需要先访问第一个元素
+        assert!(resp.data.get(0).and_then(|map| map.get("transaction_id")).is_some());
     }
 
     #[test]
@@ -651,7 +653,7 @@ mod transaction_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Commit,
             table: "users".to_string(),
-            transaction_id: Some("invalid_txn_id".to_string()),
+            via: HashMap::from([("transaction_id".to_string(), "invalid_txn_id".to_string())]),
             ..Default::default()
         };
 
@@ -669,7 +671,7 @@ mod transaction_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Rollback,
             table: "users".to_string(),
-            transaction_id: Some("invalid_txn_id".to_string()),
+            via: HashMap::from([("transaction_id".to_string(), "invalid_txn_id".to_string())]),
             ..Default::default()
         };
 
@@ -691,7 +693,8 @@ mod transaction_tests {
             ..Default::default()
         };
         let begin_result = db.execute(&begin_req).unwrap();
-        let txn_id = begin_result.data.get("transaction_id")
+        let txn_id = begin_result.data.get(0)
+            .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .unwrap().to_string();
 
@@ -699,7 +702,7 @@ mod transaction_tests {
         let commit_req1 = DsqpRequest {
             operation: DsqpOperation::Commit,
             table: "users".to_string(),
-            transaction_id: Some(txn_id.clone()),
+            via: HashMap::from([("transaction_id".to_string(), txn_id.clone())]),
             ..Default::default()
         };
         db.execute(&commit_req1).unwrap();
@@ -708,7 +711,7 @@ mod transaction_tests {
         let commit_req2 = DsqpRequest {
             operation: DsqpOperation::Commit,
             table: "users".to_string(),
-            transaction_id: Some(txn_id),
+            via: HashMap::from([("transaction_id".to_string(), txn_id)]),
             ..Default::default()
         };
 
@@ -730,7 +733,8 @@ mod transaction_tests {
             ..Default::default()
         };
         let begin_result = db.execute(&begin_req).unwrap();
-        let txn_id = begin_result.data.get("transaction_id")
+        let txn_id = begin_result.data.get(0)
+            .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .unwrap().to_string();
 
@@ -738,7 +742,7 @@ mod transaction_tests {
         let rollback_req1 = DsqpRequest {
             operation: DsqpOperation::Rollback,
             table: "users".to_string(),
-            transaction_id: Some(txn_id.clone()),
+            via: HashMap::from([("transaction_id".to_string(), txn_id.clone())]),
             ..Default::default()
         };
         db.execute(&rollback_req1).unwrap();
@@ -747,7 +751,7 @@ mod transaction_tests {
         let rollback_req2 = DsqpRequest {
             operation: DsqpOperation::Rollback,
             table: "users".to_string(),
-            transaction_id: Some(txn_id),
+            via: HashMap::from([("transaction_id".to_string(), txn_id)]),
             ..Default::default()
         };
 
@@ -769,7 +773,8 @@ mod transaction_tests {
             ..Default::default()
         };
         let begin_result = db.execute(&begin_req).unwrap();
-        let txn_id = begin_result.data.get("transaction_id")
+        let txn_id = begin_result.data.get(0)
+            .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .unwrap().to_string();
 
@@ -777,7 +782,7 @@ mod transaction_tests {
         let rollback_req = DsqpRequest {
             operation: DsqpOperation::Rollback,
             table: "users".to_string(),
-            transaction_id: Some(txn_id.clone()),
+            via: HashMap::from([("transaction_id".to_string(), txn_id.clone())]),
             ..Default::default()
         };
         db.execute(&rollback_req).unwrap();
@@ -786,7 +791,7 @@ mod transaction_tests {
         let commit_req = DsqpRequest {
             operation: DsqpOperation::Commit,
             table: "users".to_string(),
-            transaction_id: Some(txn_id),
+            via: HashMap::from([("transaction_id".to_string(), txn_id)]),
             ..Default::default()
         };
 

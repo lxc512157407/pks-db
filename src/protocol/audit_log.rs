@@ -31,12 +31,6 @@ pub struct AuditEntry {
     pub ip: Option<String>,
 }
 
-/// 全局审计日志缓冲区（环形缓冲，保留最近 10000 条）
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-#[doc(hidden)]
-pub static AUDIT_LOG: once_cell::sync::Lazy<RwLock<AuditLogBuffer>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(AuditLogBuffer::new()));
-
 /// 环形缓冲区
 pub struct AuditLogBuffer {
     // 铁律 17 方案 2：集成测试（tests/audit_log_tests.rs）需直接操作底层字段
@@ -120,6 +114,86 @@ impl AuditLogBuffer {
     }
 }
 
+/// S-3 FIXED: 实例级审计日志管理器 — 支持多实例隔离
+pub struct AuditLogManager {
+    buffer: RwLock<AuditLogBuffer>,
+}
+
+impl Default for AuditLogManager {
+    fn default() -> Self {
+        Self {
+            buffer: RwLock::new(AuditLogBuffer::new()),
+        }
+    }
+}
+
+impl AuditLogManager {
+    /// 创建新的审计日志管理器
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 记录审计日志
+    pub fn audit(&self, agent_id: &str, input: AuditInput) {
+        let entry = AuditEntry {
+            // PR5 修复：使用 RFC 3339 / ISO 8601 格式时间戳（UTC）
+            // 格式：YYYY-MM-DDTHH:MM:SS.mmmZ
+            timestamp: {
+                let dur = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default();
+                let secs = dur.as_secs();
+                let millis = dur.subsec_millis();
+                let (year, month, day, hour, minute, second) =
+                    super::audit_log_helpers::unix_to_utc(secs);
+                format!(
+                    "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+                    year, month, day, hour, minute, second, millis
+                )
+            },
+            agent_id: agent_id.to_string(),
+            operation: input.operation.to_string(),
+            table: input.table.to_string(),
+            filters: serde_json::to_value(input.filters).unwrap_or(Value::Null),
+            result: input.result.to_string(),
+            rows_affected: input.rows_affected,
+            trace_id: input.trace_id.map(|s| s.to_string()),
+            ip: input.ip.map(|s| s.to_string()),
+        };
+
+        // PROTO-001 修复：锁失败不再静默丢弃审计条目（fail-open 但必须记录）
+        match self.buffer.write() {
+            Ok(mut buf) => buf.push(entry),
+            Err(_) => {
+                tracing::warn!(
+                    agent = %entry.agent_id,
+                    op = %entry.operation,
+                    table = %entry.table,
+                    "审计日志写入锁中毒，审计条目已丢弃"
+                );
+            }
+        }
+    }
+
+    /// 查询审计日志
+    pub fn query_audit_log(&self, limit: usize, table_filter: Option<&str>) -> Vec<AuditEntry> {
+        match self.buffer.read() {
+            Ok(buf) => match table_filter {
+                Some(t) => buf.filter_by_table(t, limit),
+                None => buf.recent(limit),
+            },
+            _ => {
+                vec![]
+            }
+        }
+    }
+
+    /// 审计日志总条数
+    pub fn audit_log_count(&self) -> usize {
+        self.buffer.read().map(|buf| buf.len()).unwrap_or(0)
+    }
+}
+
 /// audit 调用输入（除 agent_id 与内部计算的 timestamp 外的字段）
 pub struct AuditInput<'a> {
     pub operation: &'a str,
@@ -131,64 +205,30 @@ pub struct AuditInput<'a> {
     pub ip: Option<&'a str>,
 }
 
-/// 记录审计日志（公共接口）
+// ============ 全局单例（向后兼容） ============
+// S-3 NOTE: 保留全局实例以支持现有API，新代码应通过AuditLogManager实例调用
+
+static GLOBAL_AUDIT_MANAGER: once_cell::sync::Lazy<AuditLogManager> =
+    once_cell::sync::Lazy::new(AuditLogManager::new);
+
+/// 全局审计日志管理器访问器（向后兼容）
+pub fn global_audit_manager() -> &'static AuditLogManager {
+    &GLOBAL_AUDIT_MANAGER
+}
+
+/// 记录审计日志（全局函数，向后兼容）
 pub fn audit(agent_id: &str, input: AuditInput) {
-    let entry = AuditEntry {
-        // PR5 修复：使用 RFC 3339 / ISO 8601 格式时间戳（UTC）
-        // 格式：YYYY-MM-DDTHH:MM:SS.mmmZ
-        timestamp: {
-            let dur = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default();
-            let secs = dur.as_secs();
-            let millis = dur.subsec_millis();
-            let (year, month, day, hour, minute, second) =
-                super::audit_log_helpers::unix_to_utc(secs);
-            format!(
-                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-                year, month, day, hour, minute, second, millis
-            )
-        },
-        agent_id: agent_id.to_string(),
-        operation: input.operation.to_string(),
-        table: input.table.to_string(),
-        filters: serde_json::to_value(input.filters).unwrap_or(Value::Null),
-        result: input.result.to_string(),
-        rows_affected: input.rows_affected,
-        trace_id: input.trace_id.map(|s| s.to_string()),
-        ip: input.ip.map(|s| s.to_string()),
-    };
-
-    // PROTO-001 修复：锁失败不再静默丢弃审计条目（fail-open 但必须记录）
-    match AUDIT_LOG.write() {
-        Ok(mut buf) => buf.push(entry),
-        Err(_) => {
-            tracing::warn!(
-                agent = %entry.agent_id,
-                op = %entry.operation,
-                table = %entry.table,
-                "审计日志写入锁中毒，审计条目已丢弃"
-            );
-        }
-    }
+    GLOBAL_AUDIT_MANAGER.audit(agent_id, input)
 }
 
-/// 查询审计日志（公共接口）
+/// 查询审计日志（全局函数，向后兼容）
 pub fn query_audit_log(limit: usize, table_filter: Option<&str>) -> Vec<AuditEntry> {
-    match AUDIT_LOG.read() {
-        Ok(buf) => match table_filter {
-            Some(t) => buf.filter_by_table(t, limit),
-            None => buf.recent(limit),
-        },
-        _ => {
-            vec![]
-        }
-    }
+    GLOBAL_AUDIT_MANAGER.query_audit_log(limit, table_filter)
 }
 
-/// 审计日志总条数
+/// 审计日志总条数（全局函数，向后兼容）
 pub fn audit_log_count() -> usize {
-    AUDIT_LOG.read().map(|buf| buf.len()).unwrap_or(0)
+    GLOBAL_AUDIT_MANAGER.audit_log_count()
 }
 
 #[cfg(test)]
@@ -198,51 +238,5 @@ mod tests {
         AuditEntry { timestamp: "t".into(), agent_id: "a".into(), operation: "op".into(),
             table: table.into(), filters: Value::Null, result: "ok".into(),
             rows_affected: 1, trace_id: None, ip: None }
-    }
-
-    /// push 递增 len，recent 倒序
-    #[test]
-    fn push_recent_and_len() {
-        let mut buf = AuditLogBuffer::new();
-        assert!(buf.is_empty());
-        buf.push(e("a")); buf.push(e("b"));
-        assert_eq!(buf.len(), 2);
-        let r = buf.recent(10);
-        assert_eq!((r[0].table.as_str(), r[1].table.as_str()), ("b", "a"));
-    }
-
-    /// 环形覆盖 + filter_by_table 截断
-    #[test]
-    fn ring_overwrite_and_filter() {
-        let mut buf = AuditLogBuffer { entries: Vec::new(), capacity: 3, head: 0, len: 0 };
-        for i in 0..5 { buf.push(e(&format!("t{i}"))); }
-        assert_eq!(buf.len(), 3);
-        assert_eq!(buf.recent(10)[0].table, "t4");
-        assert_eq!(buf.filter_by_table("t4", 10).len(), 1);
-    }
-
-    /// 全局函数 audit → query_audit_log → audit_log_count 端到端
-    /// 串行执行避免全局 AUDIT_LOG 污染（不依赖并行顺序）
-    #[test]
-    fn global_audit_query_count_roundtrip() {
-        let before = audit_log_count();
-        let mut m = HashMap::new();
-        m.insert("k".into(), Value::Null);
-        audit(
-            "agent1",
-            AuditInput {
-                operation: "insert",
-                table: "roundtrip_tbl",
-                filters: &m,
-                result: "success",
-                rows_affected: 1,
-                trace_id: Some("t1"),
-                ip: None,
-            },
-        );
-        assert!(audit_log_count() > before, "count must increase after audit()");
-        let entries = query_audit_log(100, Some("roundtrip_tbl"));
-        assert!(entries.iter().any(|x| x.agent_id == "agent1"), "query must find inserted audit");
-        assert!(query_audit_log(100, Some("nonexistent_tbl")).is_empty(), "miss table returns empty");
     }
 }

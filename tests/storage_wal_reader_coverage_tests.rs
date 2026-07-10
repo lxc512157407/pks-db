@@ -17,25 +17,6 @@ use pks_db::storage::wal::{WalOpType, WalReader};
 /// 手工编码一条完整 WAL 记录（不含外层 record_len 帧），返回 record_len 之后的 payload。
 ///
 /// 当前 WAL 帧格式（ARIES）：
-///   lsn(8) + txn_id(8) + prev_lsn(8) + op(1) + table_len(2) + table(N)
-///   + key(8) + data_len(4) + data(M) + checksum(4)
-/// checksum 用 `crc32fast` 流式哈希覆盖除 checksum 字段外的所有字段，与 src 中
-/// `WalEntry::compute_checksum` 完全一致（reader/ writer 共用同一算法）。
-fn encode_record_payload(
-    lsn: u64,
-    txn_id: u64,
-    prev_lsn: u64,
-    op: WalOpType,
-    table: &str,
-    key: i64,
-    data: &[u8],
-) -> Vec<u8> {
-    let table_bytes = table.as_bytes();
-    let checksum = wal_crc32(lsn, txn_id, prev_lsn, op, table_bytes, key, data);
-    let mut buf = Vec::new();
-    buf.extend_from_slice(&lsn.to_le_bytes());
-    buf.extend_from_slice(&txn_id.to_le_bytes()); // ARIES
-    buf.extend_from_slice(&prev_lsn.to_le_bytes()); // ARIES
 /// ARIES 格式: lsn(8) + txn_id(8) + prev_lsn(8) + op(1) + table_len(2) + table + key(8) + data_len(4) + data + checksum(4)
 fn encode_record_payload(lsn: u64, op: WalOpType, table: &str, key: i64, data: &[u8]) -> Vec<u8> {
     let table_bytes = table.as_bytes();
@@ -96,7 +77,7 @@ fn wal_crc32(
 /// 构造一条完整 WAL 记录帧（record_len + payload）。
 /// 默认 txn_id=0 / prev_lsn=0（系统操作），与既有测试的语义一致。
 fn make_frame(lsn: u64, op: WalOpType, table: &str, key: i64, data: &[u8]) -> Vec<u8> {
-    frame_record(&encode_record_payload(lsn, 0, 0, op, table, key, data))
+    frame_record(&encode_record_payload(lsn, op, table, key, data))
 }
 
 /// WalReader 迭代单条记录 roundtrip：lsn/op/table/key/data 全字段精确。
@@ -177,19 +158,6 @@ fn reader_record_len_exceeds_data_returns_unexpected_eof() {
     assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof);
 }
 
-/// 无效 op type（0 不在合法范围）：InvalidData 错误。
-#[test]
-fn reader_invalid_op_type_returns_invalid_data() {
-    // Arrange — op=0 非法（checksum 不参与 op 解析，写 0 即可）
-    let mut payload = Vec::new();
-    payload.extend_from_slice(&1u64.to_le_bytes()); // lsn
-    payload.extend_from_slice(&0u64.to_le_bytes()); // txn_id (ARIES)
-    payload.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn (ARIES)
-    payload.push(0); // 非法 op
-    payload.extend_from_slice(&0u16.to_le_bytes()); // table_len=0
-    payload.extend_from_slice(&0i64.to_le_bytes()); // key
-    payload.extend_from_slice(&0u32.to_le_bytes()); // data_len=0
-    payload.extend_from_slice(&0u32.to_le_bytes()); // checksum（任意）
 /// 无效 op type（0x55 不在有效范围 0-7）：InvalidData 错误。
 /// 注：op=0 (Begin) 现在是合法的，所以用 0x55 测试非法 op。
 #[test]
@@ -265,7 +233,7 @@ fn reader_invalid_utf8_table_returns_invalid_data() {
 #[test]
 fn reader_checksum_mismatch_returns_invalid_data() {
     // Arrange — 构造正确 payload 但篡改 checksum
-    let mut payload = encode_record_payload(1, 0, 0, WalOpType::Insert, "t", 1, &[10, 20]);
+    let mut payload = encode_record_payload(1, WalOpType::Insert, "t", 1, &[10, 20]);
     // 最后 4 字节是 checksum，篡改为 0
     let len = payload.len();
     payload[len - 4..len].copy_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
@@ -426,7 +394,7 @@ fn reader_large_data_roundtrip_exact() {
 #[test]
 fn reader_error_advances_pos_to_end() {
     // Arrange — 第一条损坏（checksum 错），第二条正常
-    let mut bad_payload = encode_record_payload(1, 0, 0, WalOpType::Insert, "t", 1, &[1]);
+    let mut bad_payload = encode_record_payload(1, WalOpType::Insert, "t", 1, &[1]);
     let plen = bad_payload.len();
     bad_payload[plen - 4..plen].copy_from_slice(&0u32.to_le_bytes()); // 篡改 checksum
     let mut data = frame_record(&bad_payload);
@@ -452,16 +420,6 @@ fn reader_roundtrip_with_group_commit_wal() {
     let wal =
         pks_db::storage::wal::GroupCommitWal::new(pks_db::storage::wal::WalConfig::new(&wal_path))
             .expect("创建 WAL 失败");
-    wal.write(pks_db::storage::wal::WalEntry {
-        lsn: 0,
-        txn_id: 0,
-        prev_lsn: 0,
-        op_type: WalOpType::Insert,
-        table: "e2e".to_string(),
-        key: 55,
-        data: vec![0xAA; 10],
-        checksum: 0,
-    })
     wal.write(pks_db::storage::wal::WalEntry::new(
         0, 0, 0,
         WalOpType::Insert,

@@ -52,30 +52,6 @@ fn crc32_long_data_does_not_panic() {
 // WAL 二进制格式构造辅助
 // ═══════════════════════════════════════════════════════════════════
 
-/// 构造单条 WAL 条目的二进制表示
-///
-/// 格式（ARIES，record_len 之后）：
-///   lsn: u64 LE (8) | txn_id: u64 LE (8) | prev_lsn: u64 LE (8) | op: u8 (1)
-///   | table_len: u16 LE (2) | table: UTF-8 | key: i64 LE (8)
-///   | data_len: u32 LE (4) | entry_data | checksum: u32 LE (4)
-///
-/// checksum 覆盖除 record_len 与 checksum 自身外的所有字段（与 writer/reader 一致）。
-/// CRC-32/ISO-HDLC 单次拼接与 crc32fast 流式结果等价，故可复用本地 crc32。
-fn encode_wal_entry(lsn: u64, op: u8, table: &str, key: i64, entry_data: &[u8]) -> Vec<u8> {
-    let table_bytes = table.as_bytes();
-    let record_len: u32 =
-        (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry_data.len() + 4) as u32;
-
-    // 全字段 checksum（txn_id=0, prev_lsn=0，与本测试构造的条目一致）
-    let mut cksum_input = Vec::new();
-    cksum_input.extend_from_slice(&lsn.to_le_bytes());
-    cksum_input.extend_from_slice(&0u64.to_le_bytes()); // txn_id
-    cksum_input.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
-    cksum_input.push(op);
-    cksum_input.extend_from_slice(table_bytes);
-    cksum_input.extend_from_slice(&key.to_le_bytes());
-    cksum_input.extend_from_slice(entry_data);
-    let checksum = crc32(&cksum_input);
 /// ARIES 格式（record_len 之后）：
 ///   lsn: u64 LE (8) | txn_id: u64 LE (8) | prev_lsn: u64 LE (8)
 ///   | op: u8 (1) | table_len: u16 LE (2) | table: UTF-8
@@ -327,6 +303,8 @@ fn wal_reader_op_type_above_max_is_invalid() {
     let data = encode_wal_entry(1, 8, "t", 0, &[]);
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
     assert!(entries[0].is_err(), "op=8 应报错");
+}
+
 /// op type = 0（Begin，现在是合法的 ARIES 操作）
 #[test]
 fn wal_reader_op_type_zero_is_begin() {

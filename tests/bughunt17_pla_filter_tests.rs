@@ -221,7 +221,6 @@ fn filter_stats_pruning_rate() {
 // ──────────────────────────────────────────────
 
 fn make_wal_entry(lsn: u64, data: Vec<u8>) -> WalEntry {
-    WalEntry::new(lsn, 0, 0, WalOpType::Insert, "test".to_string(), 0, data)
     WalEntry::new(
         lsn, 0, 0,
         WalOpType::Insert,

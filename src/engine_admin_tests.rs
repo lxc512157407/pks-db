@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::PksDbBuilder;
 use std::sync::Arc;
 
 // =====================================================================
@@ -122,9 +123,24 @@ fn test_storage() {
 fn test_flush() {
     let guard = TEST_LOCK.lock();
     // Plan 4 P4.R1：实例隔离，open_path 自带空 entity_graph
-    let dir = tempfile::tempdir().expect("tempdir failed");
-    let db_path = dir.path().join("test_flush.pksdb");
-    let db = PksDb::open_path(&db_path).expect("open_path failed");
+    // Windows 兼容性：Bitcask 在临时目录会遇到 os error 5，改用 target/pks-test-dirs
+    let base = std::env::current_dir().unwrap().join("target").join("pks-test-dirs");
+    std::fs::create_dir_all(&base).expect("创建基目录失败");
+    let dir = base.join(format!(
+        "test_flush_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("创建测试目录失败");
+
+    // 用 PAX 引擎避免 Windows Bitcask 权限问题（os error 5）
+    let db = PksDbBuilder::persistent(&dir)
+        .with_engine("pax")
+        .build()
+        .expect("open_path failed");
 
     let entity = EntityDef {
         table_name: "flush_test".into(),
