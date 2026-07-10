@@ -123,6 +123,54 @@
 > - **62 集成测试 + 6 单元测试，全部全绿**（含修好的 `test_builder_persisted`）
 > - 四套 build 配置全绿（default / datafusion-integration / sql-compat / sql-full）
 > - datafusion 模块全部文件 ≤400 行（铁律达标）
+>
+> ---
+>
+> ## 已知缺口与后续路线（2026-07-11 评估）
+>
+> ### 🔴 类型系统（vs PG/SQLite/DuckDB）
+>
+> 当前 FieldType 仅 6 种：`I64 / F64 / String / Bool / Bytes / Json`。
+>
+> | 缺的类型 | 变通 | 代价 | 优先级 |
+> |----------|------|------|--------|
+> | **Date/Timestamp** | String(ISO) 或 I64(时间戳) | 日期函数/算术不能用 | P0 |
+> | **Decimal/Numeric** | F64 | 浮点精度（金融不敢用）| P0 |
+> | **Enum** | String 或 I64 | 无值约束（非法值能写入）| P1 |
+> | **Array/List** | Json | 无法向量化操作 | P2 |
+> | **Struct/Map（有类型）** | Json（无类型）| 无 schema 校验 | P2 |
+> | **UUID** | String | 无 16 字节原生存储 | P3 |
+> | **Serial/Identity** | I64 + 隐式 AUTO_ID | 非声明式类型 | P3 |
+>
+> ### 🟡 SQL DDL
+>
+> | 缺的能力 | 影响 |
+> |----------|------|
+> | CREATE INDEX（运行时加索引）| 索引只能在 EntityDef 预设 |
+> | ALTER TABLE（加列/删列）| schema 建表时固定 |
+> | CREATE VIEW | 不支持 |
+> | GRANT/REVOKE（SQL 级权限）| RBAC 在 vector 模块有，未接 SQL |
+>
+> ### 🟡 SQL DML
+>
+> | 缺的能力 | 影响 | 类型 |
+> |----------|------|------|
+> | **多行 INSERT** | `VALUES (..),(..)` 只插第一行（`extract_values_from_query` 只取 `rows.first()`），后续行**静默丢失** | 🔴 bug |
+> | UPSERT / INSERT ON CONFLICT | 不能"存在则更新" | 功能缺口 |
+> | UPDATE...FROM (JOIN) | 不能跨表更新 | 功能缺口 |
+> | SQL 级事务（BEGIN/COMMIT）| API 层有事务，SQL 不支持 BEGIN | 功能缺口 |
+>
+> ### 🟢 SQL 查询（覆盖面好，复杂查询走 DataFusion）
+>
+> 三批边界测试验证：JOIN/聚合/GROUP BY/HAVING/DISTINCT/UNION/INTERSECT/EXCEPT/子查询/CTE/递归 CTE/窗口函数/CAST/CASE/函数/NULL 逻辑 — 全通。未测（大概率经 DataFusion 能用）：LAG/LEAP/NTILE、正则、JSON 操作符、深度嵌套子查询。
+>
+> ### 建议后续优先级
+>
+> 1. **修多行 INSERT 静默丢行 bug**（`extract_values_from_query` → 循环所有行）
+> 2. **加 Date/Timestamp 类型**（FieldType + Arrow Date32/Timestamp + ColumnValue + CompactValue）
+> 3. **加 Decimal 类型**（金融场景必需）
+> 4. **加 Enum 类型**（值约束）
+> 5. 其余按需
 
 **架构原则**：
 - 两层参数化（翻译时 + 查询时）
