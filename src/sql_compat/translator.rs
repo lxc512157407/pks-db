@@ -318,15 +318,13 @@ fn translate_expr_to_filters(expr: &Expr, filters: &mut HashMap<String, serde_js
 
             // 注意：DSQP filter 解析器（protocol::parse_filter / PaxBackend）**不识别 `$eq`**——
             // 等值必须用**裸值** `{field: val}`；范围算子（$gt/$gte/$lt/$lte/$ne）用对象形式。
-            // 同字段多次范围条件（如 age>10 AND age<20）合并进同一对象。
-            if let Some(val) = value {
-                if op_str == "$eq" {
-                    filters.insert(field, val);
-                } else {
-                    let entry = filters.entry(field).or_insert_with(|| serde_json::json!({}));
-                    if let Some(obj) = entry.as_object_mut() {
-                        obj.insert(op_str, val);
-                    }
+            // value 在 extract_binary_op_filter 中保证为 Some（NULL/非常量 → Err → DataFusion）。
+            if op_str == "$eq" {
+                filters.insert(field, value);
+            } else {
+                let entry = filters.entry(field).or_insert_with(|| serde_json::json!({}));
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.insert(op_str, value);
                 }
             }
         }
@@ -345,23 +343,24 @@ fn translate_expr_to_filters(expr: &Expr, filters: &mut HashMap<String, serde_js
     Ok(())
 }
 
-/// 提取二元操作的过滤器
+/// 提取二元操作的过滤器。
+/// 右侧值无法提取（NULL/非常量）时返回 Err → 交 DataFusion 处理（正确处理 NULL 三值逻辑）。
 fn extract_binary_op_filter(
     op: &sqlparser::ast::BinaryOperator,
     right: &Expr,
-) -> Result<(String, Option<serde_json::Value>), String> {
+) -> Result<(String, serde_json::Value), String> {
     let op_str = match op {
         sqlparser::ast::BinaryOperator::Eq => "$eq",
         sqlparser::ast::BinaryOperator::NotEq => "$ne",
         sqlparser::ast::BinaryOperator::Lt => "$lt",
         sqlparser::ast::BinaryOperator::Gt => "$gt",
-        // sqlparser 0.62 不再有 Le/Ge，使用 LtEq/GtEq
         sqlparser::ast::BinaryOperator::LtEq => "$lte",
         sqlparser::ast::BinaryOperator::GtEq => "$gte",
         _ => return Err(format!("暂不支持运算符: {:?}", op)),
     };
 
-    let value = extract_expr_value(right)?;
+    let value = extract_expr_value(right)?
+        .ok_or_else(|| "WHERE 条件含 NULL 或非常量值，交 DataFusion 处理".to_string())?;
     Ok((op_str.to_string(), value))
 }
 

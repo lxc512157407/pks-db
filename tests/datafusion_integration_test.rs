@@ -862,3 +862,163 @@ async fn sql_left_join() {
         .expect("exec");
     assert_eq!(route_row_count(&r), 2, "LEFT JOIN 应保留无订单的 Bob，共 2 行");
 }
+
+// ===== SQL 边界批次 3：窗口/递归 CTE/集合运算/EXISTS/FROM子查询/NULL逻辑/类型/函数 =====
+
+#[tokio::test]
+async fn sql_window_rank() {
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT name, RANK() OVER (ORDER BY age DESC) AS rk FROM {table}"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 3, "RANK 窗口函数应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_window_row_number() {
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT name, ROW_NUMBER() OVER (ORDER BY age) AS rn FROM {table}"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 3, "ROW_NUMBER 窗口函数应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_recursive_cte() {
+    let (router, _table) = setup_users_router();
+    let r = router
+        .execute("WITH RECURSIVE seq(n) AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM seq WHERE n < 5) SELECT * FROM seq")
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 5, "递归 CTE 应生成 1..5 = 5 行");
+}
+
+#[tokio::test]
+async fn sql_intersect() {
+    let (router, table) = setup_users_router(); // ages 30,25,40
+    let r = router
+        .execute(&format!(
+            "SELECT age FROM {table} WHERE age > 20 INTERSECT SELECT age FROM {table} WHERE age < 35"
+        ))
+        .await
+        .expect("exec");
+    // age>20: (30,25,40); age<35: {30,25} → INTERSECT: {30,25} = 2
+    assert_eq!(route_row_count(&r), 2, "INTERSECT 应返回 (25,30) = 2 行");
+}
+
+#[tokio::test]
+async fn sql_except() {
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT age FROM {table} EXCEPT SELECT age FROM {table} WHERE age = 30"))
+        .await
+        .expect("exec");
+    // (30,25,40) EXCEPT (30) = (25,40) = 2
+    assert_eq!(route_row_count(&r), 2, "EXCEPT 应返回 (25,40) = 2 行");
+}
+
+#[tokio::test]
+async fn sql_exists() {
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = Arc::new(handle.db);
+    insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(&db, &users, json!({"id": 2, "name": "Bob", "age": 25})); // 无订单
+    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    let router = PksSqlRouter::new(db);
+    let r = router
+        .execute(&format!(
+            "SELECT name FROM {users} WHERE EXISTS (SELECT 1 FROM {orders} WHERE user_id = {users}.id)"
+        ))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 1, "EXISTS 应只返回有订单的 Alice");
+}
+
+#[tokio::test]
+async fn sql_subquery_in_from() {
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT * FROM (SELECT name, age FROM {table} WHERE age > 28) sub"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 2, "FROM 子查询 age>28 → Alice,Carol = 2 行");
+}
+
+#[tokio::test]
+async fn sql_multi_aggregation() {
+    let (router, table) = setup_users_router();
+    let rows = router
+        .execute_rows(&format!(
+            "SELECT COUNT(*), SUM(age), AVG(age), MIN(age), MAX(age) FROM {table}"
+        ))
+        .await
+        .expect("exec");
+    assert_eq!(rows.len(), 1, "多聚合应返回 1 行");
+    let obj = rows[0].as_object().expect("行应为对象");
+    assert_eq!(obj.len(), 5, "应有 5 个聚合列");
+}
+
+#[tokio::test]
+async fn sql_null_comparison() {
+    // SQL 三值逻辑：age = NULL 恒为 unknown → 0 行（不能静默丢弃返回全表）
+    let (router, table) = setup_users_router();
+    let r = router.execute(&format!("SELECT * FROM {table} WHERE age = NULL"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 0, "age = NULL 应返回 0 行（三值逻辑），实际可能静默丢弃返回全表");
+}
+
+#[tokio::test]
+async fn sql_float_literal_where() {
+    // 浮点字面量在 WHERE（经聚合→DataFusion→下推）：age > 25.5
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT SUM(age) FROM {table} WHERE age > 25.5"))
+        .await
+        .expect("exec");
+    // age>25.5: Alice(30),Carol(40) → SUM=70
+    assert_eq!(route_row_count(&r), 1, "聚合应返回 1 行");
+}
+
+#[tokio::test]
+async fn sql_string_functions() {
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT LENGTH(name), UPPER(name), LOWER(name) FROM {table}"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 3, "字符串函数应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_math_functions() {
+    let (router, table) = setup_users_router();
+    let r = router
+        .execute(&format!("SELECT ROUND(age * 1.5), FLOOR(age / 7.0) FROM {table}"))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 3, "数学函数应返回 3 行");
+}
+
+#[tokio::test]
+async fn sql_three_table_join() {
+    let handle = TestDbBuilder::new().with_users_orders().build();
+    let users = handle.tables[0].clone();
+    let orders = handle.tables[1].clone();
+    let db = Arc::new(handle.db);
+    // 借 users 做 3 表自连接（users × users × orders 等价）
+    insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
+    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    let router = PksSqlRouter::new(db);
+    let r = router
+        .execute(&format!(
+            "SELECT a.name FROM {users} a JOIN {users} b ON a.id = b.id JOIN {orders} o ON a.id = o.user_id"
+        ))
+        .await
+        .expect("exec");
+    assert_eq!(route_row_count(&r), 1, "3 表 JOIN 应返回 1 行");
+}
