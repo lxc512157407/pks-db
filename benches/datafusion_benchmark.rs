@@ -186,12 +186,56 @@ fn bench_pax_filter_pushdown(c: &mut Criterion) {
     });
 }
 
+/// range filter 下推在 PaxBackend 列存上的收益验证（zone-map 块剪枝路径，区别于 eq 的 bloom）。
+/// val 为数值 zone_map 列、顺序写入（每块覆盖连续区间，zone map min/max 可剪枝）。
+/// `WHERE val >= 4950`（选择性范围，~50/5000 行）应比全表扫快——若 zone-map 块级剪枝 + 逐行过滤生效。
+fn bench_pax_range_pushdown(c: &mut Criterion) {
+    let rt = Runtime::new().expect("tokio rt");
+    let db = PksDbBuilder::memory()
+        .with_engine("pax")
+        .build()
+        .expect("pax build");
+    db.create_table(EntityDef {
+        table_name: "metrics".into(),
+        fields: vec![
+            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
+            FieldDef { name: "val".into(), field_type: FieldType::I64, zone_map: true, ..Default::default() },
+        ],
+        ..Default::default()
+    })
+    .expect("create");
+    for i in 0..LARGE_ROWS {
+        db.execute(&DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "metrics".into(),
+            data: json!({"id": i, "val": i}), // 顺序值：每块覆盖连续区间
+            ..Default::default()
+        })
+        .expect("insert");
+    }
+    db.flush().expect("flush");
+    let ctx = PksSessionContext::new(&db);
+    let selective = "SELECT count(*) FROM metrics WHERE val >= 4950";
+    let full = "SELECT count(*) FROM metrics";
+    c.bench_function("pax_range_pushdown_selective", |b| {
+        b.iter(|| {
+            let _ = rt.block_on(ctx.sql(black_box(selective))).expect("sql");
+        });
+    });
+    c.bench_function("pax_range_full_scan", |b| {
+        b.iter(|| {
+            let _ = rt.block_on(ctx.sql(black_box(full))).expect("sql");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_dsqp_simple,
     bench_datafusion_join_first,
     bench_datafusion_join_cache_hit,
     bench_projection_pushdown,
-    bench_pax_filter_pushdown
+    bench_pax_filter_pushdown,
+    bench_pax_range_pushdown
 );
 criterion_main!(benches);
