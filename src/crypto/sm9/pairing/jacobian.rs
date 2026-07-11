@@ -117,6 +117,89 @@ impl G1Jacobian {
             z: z3,
         }
     }
+
+    /// Jacobian + Jacobian 常量时间加法（add-2007-bl + Z=0 无分支纠正）。
+    /// 镜像 SM2 `JacobianPoint::add`。SM9 G1 为 a=0 曲线，加法公式与 a 无关
+    /// （仅 double 依赖 a，已由 double() 用 a=0 公式处理）。供变基 Montgomery ladder 用。
+    pub fn add(&self, other: &Self) -> Self {
+        let z1z1 = self.z.sqr();
+        let z2z2 = other.z.sqr();
+        let u1 = self.x.mul(&z2z2);
+        let u2 = other.x.mul(&z1z1);
+        let s1 = self.y.mul(&other.z).mul(&z2z2);
+        let s2 = other.y.mul(&self.z).mul(&z1z1);
+        let h = u2.sub(&u1);
+        let hh = h.sqr();
+        let i = hh.add(&hh).add(&hh).add(&hh);
+        let j = h.mul(&i);
+        let s_diff = s2.sub(&s1);
+        let r = s_diff.add(&s_diff);
+        let v = u1.mul(&i);
+        let x3 = r.sqr().sub(&j).sub(&v).sub(&v);
+        let s1j = s1.mul(&j);
+        let y3 = r.mul(&v.sub(&x3)).sub(&s1j).sub(&s1j);
+        let z3 = self.z.add(&other.z).sqr().sub(&z1z1).sub(&z2z2).mul(&h);
+        let formula = Self { x: x3, y: y3, z: z3 };
+
+        // CT 纠正 Z=0（infinity）：self=O → other；否则 other=O → self；否则 formula
+        let self_id = crate::crypto::ec_ct::z_is_zero_mask(&self.z);
+        let other_id = crate::crypto::ec_ct::z_is_zero_mask(&other.z);
+        let t = ct_select_g1_jacobian(other_id, &formula, self);
+        ct_select_g1_jacobian(self_id, &t, other)
+    }
+}
+
+/// CT 选择 G1Jacobian：mask=全1 返回 b，mask=0 返回 a（镜像 ec_ct::ct_select_jacobian）。
+fn ct_select_g1_jacobian(mask: u64, a: &G1Jacobian, b: &G1Jacobian) -> G1Jacobian {
+    G1Jacobian {
+        x: crate::crypto::ec_ct::ct_select_fp(mask, &a.x, &b.x),
+        y: crate::crypto::ec_ct::ct_select_fp(mask, &a.y, &b.y),
+        z: crate::crypto::ec_ct::ct_select_fp(mask, &a.z, &b.z),
+    }
+}
+
+/// CT 交换 G1Jacobian：bit=1 交换 a/b（镜像 ec_ct::ct_swap_jacobian）。
+fn ct_swap_g1_jacobian(bit: u8, a: &mut G1Jacobian, b: &mut G1Jacobian) {
+    let mask = (0u64).wrapping_sub(bit as u64);
+    for i in 0..4 {
+        let tx = mask & (a.x.v.words[i] ^ b.x.v.words[i]);
+        a.x.v.words[i] ^= tx;
+        b.x.v.words[i] ^= tx;
+        let ty = mask & (a.y.v.words[i] ^ b.y.v.words[i]);
+        a.y.v.words[i] ^= ty;
+        b.y.v.words[i] ^= ty;
+        let tz = mask & (a.z.v.words[i] ^ b.z.v.words[i]);
+        a.z.v.words[i] ^= tz;
+        b.z.v.words[i] ^= tz;
+    }
+}
+
+/// G1 变基常量时间标量乘 [k]·P（Montgomery ladder，秘密标量专用，CRYPTO-002 变基路径）。
+///
+/// 镜像 SM2 `ec_ct::scalar_mul_jacobian_ct`。维护不变量 R1 = R0 + P，每轮恒执行
+/// 1 次 add + 1 次 double（无数据依赖分支），抗 SPA/timing。循环内 0 次模逆，仅末尾 1 次。
+/// 用于 SM9 签名 S = [l]·dB（l 是签名 nonce 秘密，dB 变基点）。
+pub fn scalar_mul_g1_var_ct(
+    k: &crate::crypto::big_int::U256,
+    p: &EcPoint,
+    modulus: crate::crypto::big_int::U256,
+) -> EcPoint {
+    let mut r0 = G1Jacobian::identity(modulus);
+    let mut r1 = G1Jacobian::from_affine(p);
+
+    for i in (0..256).rev() {
+        let word_idx = i / 64;
+        let bit_idx = i % 64;
+        let bit = ((k.words[word_idx] >> bit_idx) & 1) as u8;
+
+        ct_swap_g1_jacobian(bit, &mut r0, &mut r1);
+        let sum = r0.add(&r1);
+        r0 = r0.double();
+        r1 = sum;
+        ct_swap_g1_jacobian(bit, &mut r0, &mut r1);
+    }
+
+    r0.to_affine()
 }
 
 /// G2 Jacobian 射影坐标点 (X:Y:Z)，Z=0 表示无穷远点
@@ -297,5 +380,33 @@ impl G2Jacobian {
             },
             line,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::big_int::U256;
+    use crate::crypto::ec::Sm9Curve;
+    use crate::crypto::sm9::pairing::{g1_generator, scalar_mul_ec};
+
+    /// C3 正确性：CT 变基 ladder（scalar_mul_g1_var_ct）与非 CT oracle（scalar_mul_ec）
+    /// 逐标量结果一致。覆盖不同位模式（小值、边界、混合），确保 add-2007-bl + Montgomery
+    /// ladder 从 SM2 移植到 G1（a=0）无误。
+    #[test]
+    fn scalar_mul_g1_var_ct_matches_non_ct_oracle() {
+        let curve = Sm9Curve::params();
+        let p = g1_generator(&curve);
+        for k in [1u64, 2, 3, 7, 255, 0x1234_5678, 0xdead_beef_cafe, u64::MAX] {
+            let scalar = U256::new(k, 0, 0, 0);
+            let ct = scalar_mul_g1_var_ct(&scalar, &p, curve.p);
+            let oracle = scalar_mul_ec(&scalar, &p, &curve);
+            assert_eq!(
+                ct.to_uncompressed_bytes(),
+                oracle.to_uncompressed_bytes(),
+                "CT ladder 与非 CT oracle 不一致 (k = {:#x})",
+                k
+            );
+        }
     }
 }

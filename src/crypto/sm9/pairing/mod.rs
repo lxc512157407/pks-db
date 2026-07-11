@@ -81,6 +81,8 @@ pub use g1_scalar::{ec_add, scalar_mul_ec, scalar_mul_ec_public};
 /// G1 鍥哄畾鍩烘爣閲忎箻涓庣敓鎴愬厓锛堟祴璇曞彲瑙侊紝閾佸緥17 鏂规2锛?
 #[doc(hidden)]
 pub use g1_scalar::{g1_generator, scalar_mul_p1_public, scalar_mul_p1_secret_window};
+/// G1 变基常量时间标量乘（Montgomery ladder，签名 nonce 专用，CRYPTO-002 变基路径）
+pub use jacobian::scalar_mul_g1_var_ct;
 pub(crate) use precomputed::{
     MillerLineTable, cached_miller_lines, multi_miller_pairing_with_precomputed_lines,
     multi_miller_pairing_with_precomputed_second, pairing_with_precomputed_g2,

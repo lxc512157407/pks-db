@@ -175,7 +175,8 @@ impl Sm9Signature {
             }
 
             // 5. S = [l] · dB（GB/T 38635 标准：S = [r-h]·dB，无需取逆）
-            let s = super::pairing::scalar_mul_ec(&l, &user_key.private_key, &curve);
+            // l 是签名 nonce 秘密，dB 变基点，走常量时间 Montgomery ladder（CRYPTO-002 变基路径修复）
+            let s = super::pairing::scalar_mul_g1_var_ct(&l, &user_key.private_key, curve.p);
 
             return Ok(Self { h, s });
         }
