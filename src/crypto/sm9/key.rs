@@ -11,7 +11,7 @@ use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp12;
 use super::super::rng;
-use super::g2::{EcPoint2, ec2_scalar_mul, g2_generator};
+use super::g2::{EcPoint2, ec2_scalar_mul_p2_ct};
 use super::pairing::g1_generator;
 use crate::error::{PksError, PksResult};
 use std::sync::{Mutex, OnceLock};
@@ -104,7 +104,6 @@ impl Sm9MasterKey {
     /// 生成新的 SM9 主密钥对
     pub fn generate() -> PksResult<Self> {
         let curve = Sm9Curve::params();
-        let p2 = g2_generator(&curve);
 
         loop {
             let mut ks_bytes = [0u8; 32];
@@ -114,8 +113,8 @@ impl Sm9MasterKey {
                 continue;
             }
 
-            // 主公钥 Ppub = [ks]·P2（G2 上的点）
-            let ppub = ec2_scalar_mul(&ks, &p2, &curve);
+            // 主公钥 Ppub = [ks]·P2（G2 上的点，ks 主密钥走常量时间窗口标量乘，CRYPTO-003 修复）
+            let ppub = ec2_scalar_mul_p2_ct(&ks, &curve);
 
             // 预计算 g = e(P₁, P_pub)，签名时跳过配对
             let g_precomp = compute_g_precomp(&curve, &ppub);
@@ -140,7 +139,6 @@ impl Sm9MasterKey {
     /// 国标要求 h1 = H1(ID || hid)，hid=0x01 为签名标识（GB/T 38635.1-2020 §6.2）
     pub fn generate_user_key(&self, id: &[u8]) -> PksResult<Sm9UserKey> {
         let curve = &self.curve;
-        let g = g1_generator(curve);
 
         // h1 = H1(ID || hid)，hid=0x01 为签名场景标识
         let mut h1_input = id.to_vec();
@@ -158,8 +156,8 @@ impl Sm9MasterKey {
         // t2 = ks * t1^{-1} mod n（GB/T 38635：dB = [ks/(ks+h1)]·P1）
         let t2 = self.master_private.mul_mod(&t1.inv_mod(&curve.n), &curve.n);
 
-        // dB = [t2]·G
-        let private_point = super::pairing::scalar_mul_ec(&t2, &g, curve);
+        // dB = [t2]·P1（t2 是秘密用户私钥标量，P1 固定基，走常量时间窗口标量乘，CRYPTO-002 修复）
+        let private_point = super::pairing::scalar_mul_p1_secret_window(&t2, curve);
 
         Ok(Sm9UserKey {
             user_id: id.to_vec(),
@@ -212,9 +210,8 @@ impl Sm9MasterKey {
             ));
         }
 
-        let p2 = g2_generator(&curve);
-        // Ppub = [ks]·P2（G2 上的点）
-        let ppub = ec2_scalar_mul(&ks, &p2, &curve);
+        // Ppub = [ks]·P2（G2 上的点，ks 主密钥走常量时间窗口标量乘，CRYPTO-003 修复）
+        let ppub = ec2_scalar_mul_p2_ct(&ks, &curve);
         let g_precomp = compute_g_precomp(&curve, &ppub);
         Ok(Self {
             master_public: ppub,

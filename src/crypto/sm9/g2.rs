@@ -49,6 +49,22 @@ impl EcPoint2 {
         self.infinity
     }
 
+    /// 无分支选择：mask 全 1 选 a，全 0 选 b（CT 窗口查表用，镜像 EcPoint::select）。
+    pub fn select(a: &EcPoint2, b: &EcPoint2, mask: u64) -> Self {
+        let mut result = *b;
+        for w in 0..4 {
+            result.x.a.v.words[w] = (a.x.a.v.words[w] & mask) | (b.x.a.v.words[w] & !mask);
+            result.x.b.v.words[w] = (a.x.b.v.words[w] & mask) | (b.x.b.v.words[w] & !mask);
+            result.y.a.v.words[w] = (a.y.a.v.words[w] & mask) | (b.y.a.v.words[w] & !mask);
+            result.y.b.v.words[w] = (a.y.b.v.words[w] & mask) | (b.y.b.v.words[w] & !mask);
+        }
+        // 无分支选择 infinity 标志
+        let inf_xor = (a.infinity as u64) ^ (b.infinity as u64);
+        let inf_mask = inf_xor & mask;
+        result.infinity = ((b.infinity as u64) ^ inf_mask) != 0;
+        result
+    }
+
     /// 将有限仿射点按未压缩格式写入调用方缓冲区。
     pub fn to_uncompressed_bytes_into(&self, out: &mut [u8; 129]) {
         out[0] = 0x04;
@@ -223,6 +239,49 @@ pub(crate) fn ec2_scalar_mul_p2_public(k: &U256, curve: &Sm9Curve) -> EcPoint2 {
     }
 
     result.to_affine()
+}
+
+/// 固定基 P2 的常量时间标量乘 [k]·P2（k 秘密，CRYPTO-003 修复主密钥 ks 路径）。
+///
+/// 镜像 G1 的 scalar_mul_p1_secret_window：每个窗口用 EcPoint2::select 无分支选点
+/// （扫描全 16 项），digit=0 选 table[0]=infinity（add_affine 早退 no-op），无条件累加，
+/// 消除原 ec2_scalar_mul_p2_public 的 `if digit != 0` 零窗口泄漏。
+/// 注：add_affine 内部仍有 h/r 是否为零的细粒度分支，完整恒时需 branchless 点加（后续）。
+pub(crate) fn ec2_scalar_mul_p2_ct(k: &U256, curve: &Sm9Curve) -> EcPoint2 {
+    let table = p2_fixed_base_table(curve);
+    let mut result = G2Jacobian::from_affine(&EcPoint2::infinity(curve.p));
+
+    for (window_idx, window_table) in table.iter().enumerate() {
+        let bit = window_idx * G2_FIXED_WINDOW_BITS;
+        let word_idx = bit / 64;
+        let bit_idx = bit % 64;
+        let digit = ((k.words[word_idx] >> bit_idx) & 0xF) as usize;
+        let selected = select_ec2_window_point(window_table, digit, curve.p);
+        result = result.add_affine(&selected);
+    }
+
+    result.to_affine()
+}
+
+/// CT 相等掩码：a==b 返回全 1，否则全 0。
+fn ct_eq_mask_usize(a: usize, b: usize) -> u64 {
+    let x = (a ^ b) as u64;
+    let is_nonzero = (x | x.wrapping_neg()) >> 63;
+    0u64.wrapping_sub(is_nonzero ^ 1)
+}
+
+/// 扫描窗口表 CT 选出第 digit 项（digit=0 选 table[0]=infinity）。
+fn select_ec2_window_point(
+    window_table: &[EcPoint2; G2_FIXED_TABLE_SIZE],
+    digit: usize,
+    p: U256,
+) -> EcPoint2 {
+    let mut selected = EcPoint2::infinity(p);
+    for (idx, candidate) in window_table.iter().enumerate() {
+        let mask = ct_eq_mask_usize(idx, digit);
+        selected = EcPoint2::select(candidate, &selected, mask);
+    }
+    selected
 }
 
 static SM9_G2_GENERATOR: OnceLock<EcPoint2> = OnceLock::new();
