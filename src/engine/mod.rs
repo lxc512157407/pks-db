@@ -193,6 +193,11 @@ impl PksDb {
     ///
     /// P4.R1：写入实例级 entity_graph + relation_graph，替代全局 registry。
     /// P4.R1 修复：同时持久化 entity_graph 到磁盘，reopen 时恢复。
+    /// 查询某 (table, key) 是否注册了 TTL（委托 executor.ttl_manager；供集成测试/运维查询）
+    pub fn has_ttl(&self, table: &str, key: i64) -> bool {
+        self.executor.ttl_manager.has_ttl(table, key)
+    }
+
     pub fn create_table(&self, entity: EntityDef) -> PksResult<()> {
         self.storage.create_table(&entity)?;
         // 实例级注册：entity_graph + relation_graph 同步更新

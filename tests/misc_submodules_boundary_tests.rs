@@ -7,7 +7,7 @@ use pretty_assertions::assert_eq;
 use proptest::prelude::*;
 use pks_db::cache::filter_plan::FilterPlan;
 use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
-use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
+use pks_db::storage::ttl::TtlManager;
 use pks_db::cache::CacheManager;
 // F6: filter_plan 全局 free fn 已移除（实例化到 CacheManager）。用测试专用共享 CM + 本地包装。
 static MISC_CM: once_cell::sync::Lazy<CacheManager> =
@@ -199,31 +199,33 @@ fn filter_plan_empty_filters_cache_and_clear_are_idempotent() {
 /// TTL=0 应按约定忽略注册，空表名也不应留下 TTL 条目。
 #[test]
 fn ttl_bridge_zero_ttl_does_not_register_even_for_empty_table() {
-    // Arrange
+    // Arrange（ttl_bridge 中间层已删，直接测 TtlManager 实例）
+    let ttl = TtlManager::new();
     let table = "";
     let key = i64::MIN;
 
     // Act
-    register_ttl(table, key, 0);
+    ttl.register(table, key, 0);
 
     // Assert
-    assert!(!has_ttl(table, key), "TTL=0 不应注册条目");
-    assert!(!is_expired(table, key), "未注册 TTL 的 key 不应被视为过期");
+    assert!(!ttl.has_ttl(table, key), "TTL=0 不应注册条目");
+    assert!(!ttl.is_expired(table, key), "未注册 TTL 的 key 不应被视为过期");
 }
 
 /// TTL=u64::MAX 不应因 Instant 溢出 panic，并应被视为未过期的有效 TTL。
 #[test]
 fn ttl_bridge_max_ttl_registers_without_immediate_expiry() {
-    // Arrange
+    // Arrange（ttl_bridge 中间层已删，直接测 TtlManager 实例）
+    let ttl = TtlManager::new();
     let table = unique("ttl_max");
     let key = i64::MAX;
 
     // Act
-    register_ttl(&table, key, u64::MAX);
+    ttl.register(&table, key, u64::MAX);
 
     // Assert
-    assert!(has_ttl(&table, key), "u64::MAX TTL 应成功注册");
-    assert!(!is_expired(&table, key), "超大 TTL 不应立即过期");
+    assert!(ttl.has_ttl(&table, key), "u64::MAX TTL 应成功注册");
+    assert!(!ttl.is_expired(&table, key), "超大 TTL 不应立即过期");
 }
 
 /// 重复字段名时 find_field 按当前契约返回第一个匹配字段，避免后续字段静默覆盖查询语义。

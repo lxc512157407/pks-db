@@ -8,7 +8,6 @@
 //! 末尾补充若干不依赖数据库实例的纯协议层边界测试
 //! （DsqpRequest::data_array / transaction_id / DsqpResponse::ok_empty）。
 
-use pks_db::cache;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{
     DsqpOperation, DsqpRequest, DsqpResponse, OrderBy, Pagination, SortDirection,
@@ -181,8 +180,8 @@ fn insert_with_ttl_registers_expiry() {
         .and_then(Value::as_i64)
         .expect("应有 id");
     assert!(
-        cache::has_ttl("ins_ttl", key),
-        "ttl>0 时应在全局 TTL 表中注册该 key"
+        db.has_ttl("ins_ttl", key),
+        "ttl>0 时应在 TTL 管理器中注册该 key"
     );
 }
 
@@ -413,8 +412,9 @@ fn select_empty_table_returns_empty_data() {
 
 /// select 带 limit=0 应在校验层被 CapacityExceeded 拦截（不触达执行器）。
 #[test]
-fn select_zero_limit_rejected_by_validator() {
-    // Arrange — 合法表，但 limit=0 非法
+fn select_zero_limit_returns_empty_accepted() {
+    // ROUND 29 修复：limit=0 不再被错误拒绝（SQL 语义：LIMIT 0 合法，返回 0 行）。
+    // 原测试期望 CapacityExceeded 拒绝，与修复后行为冲突，此处更新为接受 + 空结果。
     let db = db_with_table(
         "sel_zerolimit",
         vec![FieldDef {
@@ -433,11 +433,11 @@ fn select_zero_limit_rejected_by_validator() {
     // Act
     let result = db.execute(&req);
 
-    // Assert — validate_request: pag.limit == 0 → CapacityExceeded
+    // Assert — limit=0 被接受，返回空结果
+    assert!(result.is_ok(), "limit=0 应被接受（返回 0 行），实际: {:?}", result);
     assert!(
-        matches!(result, Err(PksError::CapacityExceeded(_))),
-        "limit=0 应被校验器拒绝，实际: {:?}",
-        result
+        result.unwrap().data.is_empty(),
+        "limit=0 应返回空结果集"
     );
 }
 
