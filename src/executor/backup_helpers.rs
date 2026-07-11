@@ -174,12 +174,28 @@ impl DsqpExecutor {
     ///
     /// 接收 `&self` 以访问实例级 entity_graph / relation_graph（Plan 4 P4.R1）。
     pub(super) fn read_entity_section<R: Read>(&self, r: &mut R) -> PksResult<()> {
+        // EXEC-003（E2）：恢复时长度上限校验，防止恶意/损坏备份 OOM
+        const MAX_ENTITIES: usize = 100_000;
+        const MAX_ENTITY_JSON: usize = 64 * 1024 * 1024; // 64 MB
+
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let count = u32::from_le_bytes(buf4) as usize;
+        if count > MAX_ENTITIES {
+            return Err(PksError::CapacityExceeded(format!(
+                "Entity 数 {} 超过上限 {}（EXEC-003 防护）",
+                count, MAX_ENTITIES
+            )));
+        }
         for _ in 0..count {
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let len = u32::from_le_bytes(buf4) as usize;
+            if len > MAX_ENTITY_JSON {
+                return Err(PksError::CapacityExceeded(format!(
+                    "Entity JSON 长度 {} 超过上限 {}（EXEC-003 防护）",
+                    len, MAX_ENTITY_JSON
+                )));
+            }
             let mut json = vec![0u8; len];
             r.read_exact(&mut json).map_err(Self::io_err)?;
             let def: crate::entity::EntityDef = serde_json::from_slice(&json)
@@ -191,25 +207,55 @@ impl DsqpExecutor {
 
     /// 从主备份文件读取并恢复 KV 行数据段
     pub(super) fn read_kv_section<R: Read>(&self, r: &mut R) -> PksResult<u64> {
+        // EXEC-003（E2）：恢复时长度上限校验，防止恶意/损坏备份 OOM
+        const MAX_TABLES: usize = 100_000;
+        const MAX_NAME_LEN: usize = 256;
+        const MAX_ROWS_PER_TABLE: usize = 100_000_000;
+        const MAX_ROW_LEN: usize = 64 * 1024 * 1024; // 64 MB
+
         let mut total = 0u64;
         let mut buf4 = [0u8; 4];
         let mut buf8 = [0u8; 8];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let table_count = u32::from_le_bytes(buf4) as usize;
+        if table_count > MAX_TABLES {
+            return Err(PksError::CapacityExceeded(format!(
+                "KV 表数 {} 超过上限 {}（EXEC-003 防护）",
+                table_count, MAX_TABLES
+            )));
+        }
         for _ in 0..table_count {
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let name_len = u32::from_le_bytes(buf4) as usize;
+            if name_len > MAX_NAME_LEN {
+                return Err(PksError::CapacityExceeded(format!(
+                    "KV 表名长度 {} 超过上限 {}（EXEC-003 防护）",
+                    name_len, MAX_NAME_LEN
+                )));
+            }
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let table_name = String::from_utf8(name_buf)
                 .map_err(|e| PksError::Internal(format!("表名解码失败: {}", e)))?;
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let row_count = u32::from_le_bytes(buf4) as usize;
+            if row_count > MAX_ROWS_PER_TABLE {
+                return Err(PksError::CapacityExceeded(format!(
+                    "KV 行数 {} 超过上限 {}（EXEC-003 防护）",
+                    row_count, MAX_ROWS_PER_TABLE
+                )));
+            }
             for _ in 0..row_count {
                 r.read_exact(&mut buf8).map_err(Self::io_err)?;
                 let key = i64::from_le_bytes(buf8);
                 r.read_exact(&mut buf4).map_err(Self::io_err)?;
                 let row_len = u32::from_le_bytes(buf4) as usize;
+                if row_len > MAX_ROW_LEN {
+                    return Err(PksError::CapacityExceeded(format!(
+                        "KV 行长度 {} 超过上限 {}（EXEC-003 防护）",
+                        row_len, MAX_ROW_LEN
+                    )));
+                }
                 let mut row_bytes = vec![0u8; row_len];
                 r.read_exact(&mut row_bytes).map_err(Self::io_err)?;
                 // P10/B4 修复：必须用 deserialize_row_with_graph 恢复字段名。

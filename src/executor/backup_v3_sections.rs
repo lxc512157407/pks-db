@@ -156,14 +156,30 @@ impl DsqpExecutor {
     /// 读取备份时记录的表名列表，然后扫描每个表的所有行，
     /// 提取文本字段重建 BM25 索引。
     pub(super) fn rebuild_text_indexes<R: Read>(&self, r: &mut R) -> PksResult<u32> {
+        // EXEC-003（E2）：恢复时长度上限校验，防止恶意/损坏备份 OOM
+        const MAX_TABLES: usize = 100_000;
+        const MAX_NAME_LEN: usize = 256;
+
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let num_tables = u32::from_le_bytes(buf4) as usize;
+        if num_tables > MAX_TABLES {
+            return Err(PksError::CapacityExceeded(format!(
+                "Text 索引表数 {} 超过上限 {}（EXEC-003 防护）",
+                num_tables, MAX_TABLES
+            )));
+        }
 
         let mut rebuilt = 0u32;
         for _ in 0..num_tables {
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let name_len = u32::from_le_bytes(buf4) as usize;
+            if name_len > MAX_NAME_LEN {
+                return Err(PksError::CapacityExceeded(format!(
+                    "Text 索引表名长度 {} 超过上限 {}（EXEC-003 防护）",
+                    name_len, MAX_NAME_LEN
+                )));
+            }
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let table_name = String::from_utf8(name_buf)
@@ -212,9 +228,20 @@ impl DsqpExecutor {
 
     /// B14: 读取图流索引边段并恢复
     pub(super) fn read_graph_edges<R: Read>(&self, r: &mut R) -> PksResult<u64> {
+        // EXEC-003（E2）：恢复时长度上限校验，防止恶意/损坏备份 OOM
+        const MAX_TABLES: usize = 100_000;
+        const MAX_NAME_LEN: usize = 256;
+        const MAX_JSON_LEN: usize = 256 * 1024 * 1024; // 256 MB
+
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let num_tables = u32::from_le_bytes(buf4) as usize;
+        if num_tables > MAX_TABLES {
+            return Err(PksError::CapacityExceeded(format!(
+                "Graph 边表数 {} 超过上限 {}（EXEC-003 防护）",
+                num_tables, MAX_TABLES
+            )));
+        }
         let mut total = 0u64;
 
         let mut indexes = self
@@ -225,6 +252,12 @@ impl DsqpExecutor {
         for _ in 0..num_tables {
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let name_len = u32::from_le_bytes(buf4) as usize;
+            if name_len > MAX_NAME_LEN {
+                return Err(PksError::CapacityExceeded(format!(
+                    "Graph 边表名长度 {} 超过上限 {}（EXEC-003 防护）",
+                    name_len, MAX_NAME_LEN
+                )));
+            }
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let table_name = String::from_utf8(name_buf)
@@ -232,6 +265,12 @@ impl DsqpExecutor {
 
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let json_len = u32::from_le_bytes(buf4) as usize;
+            if json_len > MAX_JSON_LEN {
+                return Err(PksError::CapacityExceeded(format!(
+                    "Graph 边 JSON 长度 {} 超过上限 {}（EXEC-003 防护）",
+                    json_len, MAX_JSON_LEN
+                )));
+            }
             let mut json_buf = vec![0u8; json_len];
             r.read_exact(&mut json_buf).map_err(Self::io_err)?;
 

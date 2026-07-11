@@ -51,6 +51,10 @@ static LAST_HANDLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUs
 static NEXT_HANDLE_ID: Lazy<std::sync::atomic::AtomicUsize> =
     Lazy::new(|| std::sync::atomic::AtomicUsize::new(1));
 
+/// E1（ENGINE-016）：FFI 入参长度上限。恶意/越界 *_len 触发的 from_raw_parts/分配
+/// 在此截断，防 OOM/越界读。64MB 足以覆盖合法 path/json/DSQP 请求。
+const MAX_FFI_INPUT_LEN: usize = 64 * 1024 * 1024;
+
 /// 打开数据库，返回句柄
 ///
 /// `path_ptr` 为 `NULL` / 长度 0 → 内存模式
@@ -62,6 +66,9 @@ static NEXT_HANDLE_ID: Lazy<std::sync::atomic::AtomicUsize> =
 /// `path_ptr` 必须为 `NULL` 或指向长度为 `path_len` 的有效 UTF-8 字节序列
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> PksDbHandle {
+    if path_len > MAX_FFI_INPUT_LEN {
+        return 0; // E1：超长 path 拒绝（防 OOM）
+    }
     let result = if path_ptr.is_null() || path_len == 0 {
         PksDb::open_memory()
     } else {
@@ -110,7 +117,7 @@ pub unsafe extern "C" fn pks_db_execute(
     input_ptr: *const u8,
     input_len: usize,
 ) -> *const u8 {
-    if handle == 0 || input_ptr.is_null() || input_len == 0 {
+    if handle == 0 || input_ptr.is_null() || input_len == 0 || input_len > MAX_FFI_INPUT_LEN {
         return std::ptr::null();
     }
 
@@ -148,7 +155,7 @@ pub unsafe extern "C" fn pks_db_create_table(
     json_ptr: *const u8,
     json_len: usize,
 ) -> i32 {
-    if handle == 0 || json_ptr.is_null() || json_len == 0 {
+    if handle == 0 || json_ptr.is_null() || json_len == 0 || json_len > MAX_FFI_INPUT_LEN {
         return -1;
     }
 
