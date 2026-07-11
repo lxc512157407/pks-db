@@ -106,9 +106,9 @@ const MAX_CONCURRENT_CONNECTIONS: usize = 1024;
 
 **测试证据：**
 ```
-✅ POST /mcp HTTP/1.1 with Content-Length 检查
-✅ POST /../mcp HTTP/1.1 路径遍历被阻止
-✅ POST /%252e%252e/mcp HTTP/1.1 双重编码被阻止
+✅ POST /dsqp HTTP/1.1 with Content-Length 检查
+✅ POST /../dsqp HTTP/1.1 路径遍历被阻止
+✅ POST /%252e%252e/dsqp HTTP/1.1 双重编码被阻止
 ✅ POST /m%c%p%2081 HTTP/1.1 编码混淆被正确处理
 ```
 
@@ -216,7 +216,7 @@ X-Forwarded-For: attacker.com
 ✅ get, post, delete, options - 小写方法被拒绝
 ✅ Get, Post, Delete - 混合大小写被拒绝
 ✅ PUT, PATCH, HEAD, TRACE, CONNECT - 危险方法被拒绝
-✅ "GET /mcp HTTP/1.1" (包含空格，请求行注入) 被检测
+✅ "GET /dsqp HTTP/1.1" (包含空格，请求行注入) 被检测
 ```
 
 ---
@@ -256,7 +256,7 @@ X-Forwarded-For: attacker.com
 
 **防护机制：**
 ```rust
-// 只允许: /mcp 和 /health
+// 只允许: /dsqp 和 /health
 // 严格路径验证
 ```
 
@@ -269,7 +269,7 @@ X-Forwarded-For: attacker.com
 **测试证据：**
 ```
 ✅ /mcp, /mcp/ - 允许的路径正确处理
-✅ //mcp - 路径混淆被正确检测
+✅ //dsqp - 路径混淆被正确检测
 ```
 
 ---

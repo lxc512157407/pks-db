@@ -79,7 +79,7 @@
 | src/entity | 77.78% | 90% | normal | ❌ FAIL |
 | src/execution | 0.00% | 90% | normal | ❌ FAIL |
 | src/executor | 11.46% | 99% | core | ❌ FAIL |
-| src/mcp | 10.27% | 90% | normal | ❌ FAIL |
+| src/dsqp | 10.27% | 90% | normal | ❌ FAIL |
 | src/plugin | 43.80% | 95% | plan6 | ❌ FAIL |
 | src/protocol | 47.56% | 99% | core | ❌ FAIL |
 | src/storage | 39.24% | 90% | normal | ❌ FAIL |

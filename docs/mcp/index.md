@@ -49,7 +49,7 @@ PKS-DB：  用户 → 对话 → MCP → 数据库
 | 模式 | 启动命令 | 适用场景 |
 |------|---------|----------|
 | stdio | `pks-db --mcp` | 编辑器内置（Trae/VS Code/Cursor） |
-| HTTP | `pks-db --mcp-http 127.0.0.1:3000` | 远程服务、框架接入 |
+| HTTP | `pks-db --server 127.0.0.1:3000` | 远程服务、框架接入 |
 
 ---
 

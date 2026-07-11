@@ -26,7 +26,7 @@
 
 ```bash
 # 启动本地 HTTP 服务（仅 loopback，无需 API Key）
-pks-db --mcp-http 127.0.0.1:3000
+pks-db --server 127.0.0.1:3000
 ```
 
 验证：
@@ -40,7 +40,7 @@ curl http://127.0.0.1:3000/health
 
 ```bash
 $env:PKS_MCP_API_KEY = "your-secret-key"
-pks-db --mcp-http 0.0.0.0:8080
+pks-db --server 0.0.0.0:8080
 ```
 
 ---

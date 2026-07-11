@@ -201,7 +201,7 @@ let results = ns.index.replace_batch(&index_items, move |old_offset| unsafe {
 |------|------------|--------|
 | src/executor | 52/52 | **100%** |
 | src/entity | 7/7 | **100%** |
-| src/mcp | 13/13 | **100%** |
+| src/dsqp | 13/13 | **100%** |
 | src/protocol | 14/14 | 100% |
 | src/storage/bitcask (engine) | 5/11 | 45% |
 | src/storage/bitcask (total) | 28/50+ | 56% |
@@ -398,7 +398,7 @@ fn fill_time_fallback(buf: &mut [u8]) {
 |------|------------|--------|
 | src/executor | 52/52 | **100%** |
 | src/entity | 7/7 | **100%** |
-| src/mcp | 13/13 | **100%** |
+| src/dsqp | 13/13 | **100%** |
 | src/protocol | 14/14 | 100% |
 | src/storage/bitcask | 42/50+ | **84%** |
 | src/storage/pks_backend | 3/9 | 33% |
@@ -616,7 +616,7 @@ if s.starts_with('{') || s.starts_with('[') {
 |------|------------|--------|
 | src/executor | 52/52 | **100%** |
 | src/entity | 7/7 | **100%** |
-| src/mcp | 13/13 | **100%** |
+| src/dsqp | 13/13 | **100%** |
 | src/protocol | 14/14 | **100%** |
 | src/crypto | 24/24 | **100%** |
 | src/storage/vector | ~60/~60 | **100%** |

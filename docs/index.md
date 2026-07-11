@@ -84,10 +84,10 @@ PKS-DB 同时支持两种 MCP 传输层：
 === "HTTP（远程 / Web）"
 
     ```bash
-    pks-db --mcp-http 0.0.0.0:3000
+    pks-db --server 0.0.0.0:3000
     ```
 
-    MCP Client 指向 `http://localhost:3000/mcp` 即可。
+    启动后，AI Client 连接到 `http://localhost:3000/mcp`（MCP 协议端点）。
 
 连接后，AI Agent 自动获得 5 个 MCP 工具：
 

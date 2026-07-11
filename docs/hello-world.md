@@ -26,16 +26,16 @@ cargo build --release
 
     ```bash
     # 启动 HTTP MCP 服务，监听 3000 端口
-    ./target/release/pks-db --mcp-http 0.0.0.0:3000
+    ./target/release/pks-db --server 0.0.0.0:3000
     ```
 
     看到以下输出表示启动成功：
 
     ```
-    PKS-DB MCP Server (Streamable HTTP) listening on http://0.0.0.0:3000
-      POST /mcp     → JSON-RPC MCP requests (JSON/SSE)
-      GET  /mcp     → SSE notification stream
-      DELETE /mcp   → Close session
+    PKS-DB Unified Server (Streamable HTTP) listening on http://0.0.0.0:3000
+      POST /mcp     → AI Agent (MCP protocol)
+      POST /dsqp    → Machine/Microservice (DSQP direct)
+      POST /sql     → Human/BI Tool (SQL analysis)
       GET  /health  → Health check
     ```
 
@@ -82,7 +82,7 @@ cargo build --release
 保存后重启 Claude Desktop，你会看到工具栏出现 PKS-DB 的工具。
 
 !!! tip "HTTP 模式连接"
-    如果你用的是 HTTP 模式，MCP Client 只需指向 `http://localhost:3000/mcp` 即可。
+    如果你用的是 HTTP 模式，MCP Client 只需指向 `http://localhost:3000/dsqp` 即可。
     也可以用 curl 直接调用（见下方）。
 
 ---
@@ -172,17 +172,17 @@ Claude 回复：*"根据记忆，用户偏好中文交流。"*
 
 ```bash
 # 建表
-curl -X POST http://localhost:3000/mcp \
+curl -X POST http://localhost:3000/dsqp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_table","arguments":{"table_name":"users","fields":[{"name":"id","field_type":"i64","primary_key":true},{"name":"name","field_type":"string"},{"name":"age","field_type":"i64"}]}}}'
 
 # 插入
-curl -X POST http://localhost:3000/mcp \
+curl -X POST http://localhost:3000/dsqp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"dsqp_execute","arguments":{"operation":"insert","table":"users","data":{"name":"Alice","age":28}}}}'
 
 # 查询
-curl -X POST http://localhost:3000/mcp \
+curl -X POST http://localhost:3000/dsqp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dsqp_execute","arguments":{"operation":"query","table":"users","select":["name","age"],"filters":{"age":{">":25}}}}}'
 ```

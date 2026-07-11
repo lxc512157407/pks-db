@@ -49,7 +49,7 @@
 |------|------|----------|
 | 3.1 | 启动 `pks-db --mcp-http 127.0.0.1:3000` | 服务启动，监听 3000 端口 |
 | 3.2 | `curl http://127.0.0.1:3000/health` | 返回 `{"status":"ok","server":"pks-db-mcp"}` |
-| 3.3 | `curl -X POST http://127.0.0.1:3000/mcp -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"initialize",...}'` | 初始化成功 |
+| 3.3 | `curl -X POST http://127.0.0.1:3000/dsqp -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"initialize",...}'` | 初始化成功 |
 
 **验证 mcp-integration.md 内容**：
 - [ ] `/health` 端点存在且正确

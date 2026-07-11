@@ -820,7 +820,7 @@ vec![
 | src/crypto | ~20 | 3 | 15% |
 | src/cache | ~6 | 3 | 50% |
 | src/entity | ~7 | 3 | 43% |
-| src/mcp | ~10 | 3 | 30% |
+| src/dsqp | ~10 | 3 | 30% |
 
 ### 改进后总可测试性评分: **25/100**
 额外扣分：
@@ -997,7 +997,7 @@ vec![
 | src/crypto | ~20 | 3 | 15% |
 | src/cache | ~6 | 3 | 50% |
 | src/entity | ~7 | 3 | 43% |
-| src/mcp | ~10 | 5 | 50% |
+| src/dsqp | ~10 | 5 | 50% |
 
 ### 改进后总可测试性评分: **22/100**
 额外扣分：
@@ -1197,7 +1197,7 @@ vec![
 | src/storage/vector/ivf_pq | 5/5 | **100%** |
 | src/crypto/sm2+sm3+sm4+sm9 | 18/25 | 72% |
 | src/entity | 6/7 | 86% |
-| src/mcp | 8/10 | 80% |
+| src/dsqp | 8/10 | 80% |
 
 ### 改进后总可测试性评分: **20/100** (持平)
 
@@ -1759,7 +1759,7 @@ pub fn append(&self, offset: u64) -> i64 {
 | src/storage/vector/ivf_pq | 5/5 | **100%** |
 | src/crypto/sm2+sm3+sm4+sm9 | 18/25 | 72% |
 | src/entity | 6/7 | 86% |
-| src/mcp | 8/10 | 80% |
+| src/dsqp | 8/10 | 80% |
 
 ### 改进后总可测试性评分: **22/100**（持平）
 加分: GPU 模块 trait 抽象合理（+2）, WAL group commit 设计正确（+2）
@@ -2120,7 +2120,7 @@ let normalized = ((val >> 32) as f64) / (u32::MAX as f64);
 | src/storage/vector (其他) | ~10/~20 | 50% |
 | src/crypto | 18/25 | 72% |
 | src/entity | 6/7 | 86% |
-| src/mcp | 8/10 | 80% |
+| src/dsqp | 8/10 | 80% |
 
 ### 改进后总可测试性评分: **24/100**（+2）
 加分: 向量子系统模块化设计合理（+2），PDX 列式布局 SIMD 友好（+1）
@@ -2548,7 +2548,7 @@ let mut _improved = false;  // L33
 | src/storage/vector (其他) | ~20/~20 | **100%** |
 | src/crypto | 18/25 | 72% |
 | src/entity | 6/7 | 86% |
-| src/mcp | 8/10 | 80% |
+| src/dsqp | 8/10 | 80% |
 
 ### 改进后总可测试性评分: **24/100**（持平）
 加分: SIMD 距离计算模块化设计合理（+2），向量子系统 100% 覆盖（+2）
@@ -2910,7 +2910,7 @@ if p1.y == zero || p2.y == zero || p1.y.v.add_mod(&p2.y.v, &self.p) == U256::ZER
 | src/crypto/sm9 | 5/5 | **100%** |
 | src/crypto | **24/24** | **100%** |
 | src/entity | 6/7 | 86% |
-| src/mcp | 8/10 | 80% |
+| src/dsqp | 8/10 | 80% |
 
 ### 改进后总可测试性评分: **28/100**（+4）
 加分: crypto 模块全自研零依赖（+3），SM3/SM4 测试覆盖完整（+2），SM9 配对实现完整架构（+1）
@@ -3212,7 +3212,7 @@ let deleted = warm.deleted.clone();
 | src/storage (根目录) | 22/22 | **100%** |
 | src/crypto | 24/24 | 100% |
 | src/entity | 6/7 | 86% |
-| src/mcp | 8/10 | 80% |
+| src/dsqp | 8/10 | 80% |
 
 ### 第十一轮总可测试性评分: **30/100**（+2）
 加分: 存储辅助模块全覆盖（+2），FilterOptimizer 四级瀑布架构设计良好（+1）

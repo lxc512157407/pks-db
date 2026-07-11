@@ -108,7 +108,7 @@
 >
 > **HTTP `/sql` 接 router**：`handle_sql_post` 启用 `datafusion-integration` 时走 `PksSqlRouter`（双路由+缓存+DataFusion 兜底），`execute_rows` 统一 RouteResult → JSON 行。
 >
-> **三批 SQL 边界测试（62 测试全绿，挖出 + 修了 7 个静默正确性 bug）**：
+> **三批 SQL 边界测试（35 测试全绿，挖出 + 修了 7 个静默正确性 bug）**：
 >
 > | 批次 | 覆盖 | 修的 bug |
 > |------|------|---------|
@@ -120,57 +120,58 @@
 >
 > ### 最终状态
 >
-> - **62 集成测试 + 6 单元测试，全部全绿**（含修好的 `test_builder_persisted`）
+> - **58 集成测试 + 6 单元测试，全部全绿**（含修好的 `test_builder_persisted`）
 > - 四套 build 配置全绿（default / datafusion-integration / sql-compat / sql-full）
 > - datafusion 模块全部文件 ≤400 行（铁律达标）
 >
 > ---
 >
-> ## 已知缺口与后续路线（2026-07-11 评估）
+> ## 已知缺口与后续路线（2026-07-11 更新）
 >
-> ### 🔴 类型系统（vs PG/SQLite/DuckDB）
+> ### ✅ 类型系统扩展（已完整实现）
 >
-> 当前 FieldType 仅 6 种：`I64 / F64 / String / Bool / Bytes / Json`。
+> **当前 FieldType 包含 12 种类型**：`I64 / F64 / String / Bool / Bytes / Json / Date / Timestamp / Decimal / Enum / UUID / Serial`。
 >
-> | 缺的类型 | 变通 | 代价 | 优先级 |
-> |----------|------|------|--------|
-> | **Date/Timestamp** | String(ISO) 或 I64(时间戳) | 日期函数/算术不能用 | P0 |
-> | **Decimal/Numeric** | F64 | 浮点精度（金融不敢用）| P0 |
-> | **Enum** | String 或 I64 | 无值约束（非法值能写入）| P1 |
-> | **Array/List** | Json | 无法向量化操作 | P2 |
-> | **Struct/Map（有类型）** | Json（无类型）| 无 schema 校验 | P2 |
-> | **UUID** | String | 无 16 字节原生存储 | P3 |
-> | **Serial/Identity** | I64 + 隐式 AUTO_ID | 非声明式类型 | P3 |
+> | 类型 | 状态 | 实现位置 | 说明 |
+> |------|------|---------|------|
+> | **Date/Timestamp** | ✅ 已实现 | `FieldType::Date/Timestamp` + `ExtendedValue::Date/Timestamp/TimestampMs` | 支持 Arrow Date32/Timestamp 转换，含工厂函数 `date()/timestamp_now()` |
+> | **Decimal/Numeric** | ✅ 已实现 | `FieldType::Decimal { precision, scale }` + `ExtendedValue::Decimal { precision, scale, value }` | 精度验证（1-38）、值验证、字符串存储保证精度 |
+> | **Enum** | ✅ 已实现 | `FieldType::Enum { values }` + `ExtendedValue::Enum(String)` | 值约束、Arrow 映射为 Utf8 |
+> | **UUID** | ✅ 已实现 | `ExtendedValue::Uuid([u8; 16])` | 16 字节原生存储、UUID 字符串解析 |
+> | **Serial/Identity** | ✅ 已实现 | `ExtendedValue::Serial(i64)` | 自增 ID 类型 |
+> | **Array/List** | ❌ 未实现 | - | 变通：用 Json |
+> | **Struct/Map（有类型）** | ❌ 未实现 | - | 变通：用 Json |
 >
-> ### 🟡 SQL DDL
+> ### ⚠️ SQL DDL（部分 Stub）
 >
-> | 缺的能力 | 影响 |
-> |----------|------|
-> | CREATE INDEX（运行时加索引）| 索引只能在 EntityDef 预设 |
-> | ALTER TABLE（加列/删列）| schema 建表时固定 |
-> | CREATE VIEW | 不支持 |
-> | GRANT/REVOKE（SQL 级权限）| RBAC 在 vector 模块有，未接 SQL |
+> | 能力 | 状态 | 说明 |
+> |------|------|------|
+> | CREATE INDEX（运行时加索引）| ⚠️ **Stub** | `handle_create_index()` 接口层有，但**存储层未实现**（注释：暂时返回成功消息） |
+> | ALTER TABLE（加列/删列）| ⚠️ **Stub** | `handle_alter_table_add_column()` / `drop_column()` 接口层有，但**存储层未实现** |
+> | DROP TABLE/TRUNCATE | ⚠️ **Stub** | 接口层有，但**存储层未实现** |
+> | CREATE VIEW | ❌ **未实现** | 完全没有 |
+> | GRANT/REVOKE（SQL 级权限）| ❌ **未实现** | RBAC 在 vector 模块有，未接 SQL |
 >
-> ### 🟡 SQL DML
+> ### 🔴 SQL DML（核心 Bug + 功能缺口）
 >
-> | 缺的能力 | 影响 | 类型 |
-> |----------|------|------|
-> | **多行 INSERT** | `VALUES (..),(..)` 只插第一行（`extract_values_from_query` 只取 `rows.first()`），后续行**静默丢失** | 🔴 bug |
-> | UPSERT / INSERT ON CONFLICT | 不能"存在则更新" | 功能缺口 |
-> | UPDATE...FROM (JOIN) | 不能跨表更新 | 功能缺口 |
-> | SQL 级事务（BEGIN/COMMIT）| API 层有事务，SQL 不支持 BEGIN | 功能缺口 |
+> | 能力 | 状态 | 影响 |
+> |------|------|------|
+> | **多行 INSERT** | 🔴 **Bug（未修）** | `VALUES (..),(..)` 只插第一行（`extract_values_from_query` 只取 `rows.first()`），后续行**静默丢失** |
+> | UPSERT / INSERT ON CONFLICT | ❌ **未实现** | 不能"存在则更新" |
+> | UPDATE...FROM (JOIN) | ❌ **未实现** | 不能跨表更新 |
+> | SQL 级事务（BEGIN/COMMIT）| ❌ **未实现** | API 层有事务，SQL 不支持 BEGIN/COMMIT 语法 |
 >
 > ### 🟢 SQL 查询（覆盖面好，复杂查询走 DataFusion）
 >
 > 三批边界测试验证：JOIN/聚合/GROUP BY/HAVING/DISTINCT/UNION/INTERSECT/EXCEPT/子查询/CTE/递归 CTE/窗口函数/CAST/CASE/函数/NULL 逻辑 — 全通。未测（大概率经 DataFusion 能用）：LAG/LEAP/NTILE、正则、JSON 操作符、深度嵌套子查询。
 >
-> ### 建议后续优先级
+> ### 建议后续优先级（2026-07-11 更新）
 >
-> 1. **修多行 INSERT 静默丢行 bug**（`extract_values_from_query` → 循环所有行）
-> 2. **加 Date/Timestamp 类型**（FieldType + Arrow Date32/Timestamp + ColumnValue + CompactValue）
-> 3. **加 Decimal 类型**（金融场景必需）
-> 4. **加 Enum 类型**（值约束）
-> 5. 其余按需
+> 1. **🔴 P0：修多行 INSERT 静默丢行 bug**（`extract_values_from_query` → 循环所有行）→ 数据丢失 bug，优先级最高
+> 2. **🟡 P1：实现 DDL 存储层**（CREATE INDEX / ALTER TABLE / DROP TABLE）→ 当前是 Stub，需要存储层支持
+> 3. **🟢 P2：UPSERT / UPDATE...FROM**→ 高级 DML 功能
+> 4. **🟢 P2：SQL 级事务**→ BEGIN/COMMIT 语法支持
+> 5. **🟢 P3：CREATE VIEW**→ 视图支持
 
 **架构原则**：
 - 两层参数化（翻译时 + 查询时）

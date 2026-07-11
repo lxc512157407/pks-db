@@ -38,7 +38,7 @@ src/mcp/
 │   ├── tools_transact.rs  # 事务（saga/pipeline）字段填充
 │   ├── tools_admin.rs     # 管理工具（create_table/list_tables/get_stats/admin）
 │   └── jsonrpc.rs      # JSON-RPC 2.0 类型
-├── http.rs             # Streamable HTTP 传输（POST/GET/DELETE /mcp）
+├── http.rs             # Streamable HTTP 传输（POST/GET/DELETE /dsqp）
 ├── http_session.rs     # 会话管理（Mcp-Session-Id）
 └── http_sse.rs         # SSE（Server-Sent Events）流式响应
 ```
@@ -214,7 +214,7 @@ let fields = parse_select(arr, &table);
 
 ### 响应模式协商
 
-`POST /mcp` 根据 `Accept` Header 选择响应模式：
+`POST /dsqp` 根据 `Accept` Header 选择响应模式：
 
 ```rust
 let want_sse = accept.contains("text/event-stream");
@@ -242,7 +242,7 @@ fn extract_or_create_session(req, sessions) -> String {
 
 ### 批量请求
 
-`POST /mcp` 支持批量 JSON-RPC（数组形式），每条请求独立处理后聚合返回：
+`POST /dsqp` 支持批量 JSON-RPC（数组形式），每条请求独立处理后聚合返回：
 
 ```rust
 fn handle_batch(body_str: &str, server: &McpServer) -> Value {
@@ -274,7 +274,7 @@ GET /health
 | 模式 | 命令 | 适用场景 |
 |------|------|----------|
 | **stdio** | `pks-db --mcp` | CLI / Agent 子进程（逐行 JSON-RPC） |
-| **Streamable HTTP** | `pks-db --mcp-http 0.0.0.0:3000` | 网络服务 / 多客户端 / SSE 流式 |
+| **Streamable HTTP** | `pks-db --server 0.0.0.0:3000` | 网络服务 / 多客户端 / SSE 流式 |
 
 stdio 模式零网络开销，适合作为 AI Agent 的子进程嵌入；HTTP 模式支持远程连接、会话管理和 SSE 流式推送，适合生产部署。
 

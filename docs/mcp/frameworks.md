@@ -11,7 +11,7 @@ PKS-DB 支持任何 MCP 兼容的 AI 框架，接入方式只有两种：
 | 接入方式 | 配置 | 适用场景 |
 |----------|------|----------|
 | **stdio** | `command: "pks-db", args: ["--mcp"]` | 本地开发，框架启动子进程 |
-| **HTTP** | `url: "http://127.0.0.1:3000/mcp"` | 远程/多客户端共享（需 `http-server` feature） |
+| **HTTP** | `url: "http://127.0.0.1:3000/dsqp"` | 远程/多客户端共享（需 `http-server` feature） |
 
 不管用哪个框架，AI 能调用的工具都一样：
 
@@ -68,7 +68,7 @@ import requests
 def pksdb_dsqp(query: dict) -> str:
     """执行 DSQP 操作。query 字段必须包含 operation 和 table。
     支持：query/insert/update/delete/transact/memory/watch/graph/actuate"""
-    resp = requests.post("http://127.0.0.1:3000/mcp", json={
+    resp = requests.post("http://127.0.0.1:3000/dsqp", json={
         "jsonrpc": "2.0", "method": "tools/call",
         "params": {"name": "dsqp_execute", "arguments": query}
     })
@@ -94,7 +94,7 @@ mcp_spec = McpToolSpec(
 tools = mcp_spec.to_tool_list()
 
 # 或 HTTP 模式
-mcp_spec = McpToolSpec(url="http://127.0.0.1:3000/mcp")
+mcp_spec = McpToolSpec(url="http://127.0.0.1:3000/dsqp")
 tools = mcp_spec.to_tool_list()
 
 # 嵌入 Agent 使用
@@ -225,7 +225,7 @@ import json, subprocess
 class PksDbClient:
     """任何 Python 代码都能用的最小 PKS-DB MCP 客户端"""
 
-    def __init__(self, server_url="http://127.0.0.1:3000/mcp"):
+    def __init__(self, server_url="http://127.0.0.1:3000/dsqp"):
         self.url = server_url
 
     def _call(self, tool: str, args: dict):
