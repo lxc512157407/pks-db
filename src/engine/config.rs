@@ -69,13 +69,17 @@ impl PksDb {
         let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
         let view_manager = Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
+        // D3：实例级 CAMAL 调优缓存，同步注入存储层
+        let camal_cache = Arc::new(crate::storage::camal_tuner::CamalParamsCache::new());
+        storage.set_camal_cache(Arc::clone(&camal_cache));
         let executor = crate::executor::DsqpExecutor::new(Arc::clone(&storage))
             .with_entity_graph(Arc::clone(&entity_graph))
             .with_relation_graph(Arc::clone(&relation_graph))
             .with_cache_manager(Arc::clone(&cache_manager))
             .with_ttl_manager(Arc::clone(&ttl_manager))
             .with_audit_manager(audit_manager)
-            .with_view_manager(view_manager);
+            .with_view_manager(view_manager)
+            .with_camal_cache(camal_cache);
 
         // 从配置初始化 AutoEmbed
         let embed_manager = init_embed_manager(&config);

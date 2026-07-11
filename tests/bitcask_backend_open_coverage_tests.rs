@@ -234,9 +234,9 @@ fn insert_without_schema_uses_self_describing_format() {
         .expect("未注册 schema 的 insert 应成功");
 }
 
-/// 重复 create_table 同一表名（幂等性）
+/// 重复 create_table 同一表名应拒绝（ROUND 29 修复：不再静默覆盖，须先 drop_table）
 #[test]
-fn create_table_idempotent_same_name() {
+fn create_table_duplicate_same_name_rejected() {
     let backend = BitcaskBackend::open_memory().expect("open_memory 应成功");
 
     let entity = EntityDef {
@@ -249,9 +249,12 @@ fn create_table_idempotent_same_name() {
         ..Default::default()
     };
     backend.create_table(&entity).expect("第 1 次 create_table");
-    backend
-        .create_table(&entity)
-        .expect("第 2 次 create_table 应幂等成功");
+    let dup = backend.create_table(&entity);
+    assert!(
+        dup.is_err(),
+        "重复 create_table 应拒绝（不再静默覆盖，须先 drop_table），实际: {:?}",
+        dup
+    );
 }
 
 /// create_table 后 drop_table 清理 schema

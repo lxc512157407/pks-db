@@ -85,42 +85,8 @@ impl CamalParamsCache {
     }
 }
 
-// ============ 全局单例（向后兼容） ============
-// S-3 NOTE: 保留全局实例以支持现有API，新代码应通过CamalParamsCache实例调用
-
-static GLOBAL_CAMAL_CACHE: once_cell::sync::Lazy<CamalParamsCache> =
-    once_cell::sync::Lazy::new(CamalParamsCache::new);
-
-/// 全局 CAMAL 参数缓存访问器（向后兼容）
-pub fn global_camal_cache() -> &'static CamalParamsCache {
-    &GLOBAL_CAMAL_CACHE
-}
-
-/// 将调优后的 best_params 存入全局缓存（全局函数，向后兼容）
-///
-/// 由 executor 层在 auto_tune 完成后调用。
-pub fn store_camal_params(table: &str, params: BitcaskParams) {
-    GLOBAL_CAMAL_CACHE.store_camal_params(table, params);
-}
-
-/// 读取指定表的 CAMAL 调优参数（全局函数，向后兼容）
-///
-/// 供存储层（RegionManager / JournalWriter）在 rotate/flush 时调用，
-/// 以获取最新的调优结果并应用到运行时配置。
-pub fn get_camal_params(table: &str) -> Option<BitcaskParams> {
-    GLOBAL_CAMAL_CACHE.get_camal_params(table)
-}
-
-/// 读取全局最新的 CAMAL 调优参数（任意表）（全局函数，向后兼容）
-///
-/// 供不持有 table 上下文的底层组件（如 RegionManager）使用，
-/// 返回缓存中最后写入的一组参数。
-///
-/// H64 修复：之前用 HashMap::values().last()，迭代顺序不确定，
-/// 现在通过 LATEST_CAMAL_TABLE 跟踪最近写入的表名，返回确定结果。
-pub fn get_latest_camal_params() -> Option<BitcaskParams> {
-    GLOBAL_CAMAL_CACHE.get_latest_camal_params()
-}
+// D3：CAMAL 全局单例已删除——实例级 CamalParamsCache 由 executor 持有，经
+// StorageBackend::set_camal_cache 注入 bitcask PksEngine/RegionManager（消除多实例调优串扰）。
 
 #[cfg(test)]
 mod tests;

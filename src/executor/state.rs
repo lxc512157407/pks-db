@@ -132,6 +132,9 @@ pub struct DsqpExecutor {
     /// D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER，消除多实例视图定义/数据串扰）。
     /// 内部已自带 Arc<RwLock>，外层只 Arc 共享。
     pub(crate) view_manager: Arc<crate::storage::materialized_view::MaterializedViewManager>,
+    /// D3：实例级 CAMAL 调优参数缓存（替代全局 GLOBAL_CAMAL_CACHE）。
+    /// 经 StorageBackend::set_camal_cache 注入到 bitcask PksEngine/RegionManager，与存储层共享同一份。
+    pub(crate) camal_cache: Arc<crate::storage::camal_tuner::CamalParamsCache>,
 }
 
 impl DsqpExecutor {
@@ -186,6 +189,8 @@ impl DsqpExecutor {
             audit_manager: Arc::new(crate::protocol::audit_log::AuditLogManager::new()),
             // D3：默认独立 MaterializedViewManager；PksDb 通过 with_view_manager 注入共享实例
             view_manager: Arc::new(crate::storage::materialized_view::MaterializedViewManager::new()),
+            // D3：默认独立 CamalParamsCache；PksDb 通过 with_camal_cache 注入并同步到存储层
+            camal_cache: Arc::new(crate::storage::camal_tuner::CamalParamsCache::new()),
         }
     }
 
@@ -241,6 +246,15 @@ impl DsqpExecutor {
         view_manager: Arc<crate::storage::materialized_view::MaterializedViewManager>,
     ) -> Self {
         self.view_manager = view_manager;
+        self
+    }
+
+    /// 注入共享 CamalParamsCache（构造器模式，D3 实例级 CAMAL 隔离）
+    pub fn with_camal_cache(
+        mut self,
+        camal_cache: Arc<crate::storage::camal_tuner::CamalParamsCache>,
+    ) -> Self {
+        self.camal_cache = camal_cache;
         self
     }
 

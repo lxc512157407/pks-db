@@ -87,6 +87,9 @@ pub struct PksEngine {
     /// A62: 策略切换统计（用于在线学习调整阈值）
     /// 记录两种策略的相对性能采样，平滑更新阈值
     pub(crate) zone_map_stats: std::sync::Mutex<ZoneMapStrategyStats>,
+    /// D3：CAMAL 调优参数缓存（实例级，替代全局 GLOBAL_CAMAL_CACHE）。OnceLock 由
+    /// executor 经 StorageBackend::set_camal_cache 注入；未注入时 get 返回 None（无调优）。
+    pub(crate) camal_cache: std::sync::OnceLock<Arc<crate::storage::camal_tuner::CamalParamsCache>>,
 }
 
 impl PksEngine {

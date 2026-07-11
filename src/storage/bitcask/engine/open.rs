@@ -30,6 +30,7 @@ impl PksEngine {
             // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
+            camal_cache: std::sync::OnceLock::new(),
         };
         engine.recover_runtime_state()?;
         Ok(engine)
@@ -162,6 +163,7 @@ impl PksEngine {
             // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
+            camal_cache: std::sync::OnceLock::new(),
         })
     }
 }

@@ -295,4 +295,13 @@ pub trait StorageBackend: Send + Sync {
     ) {
         // 默认空实现
     }
+
+    /// D3：注入实例级 CAMAL 调优缓存（默认空；BitcaskBackend 转发给 PksEngine，
+    /// 消除多实例下调优参数跨实例串扰）。
+    fn set_camal_cache(
+        &self,
+        _cache: std::sync::Arc<crate::storage::camal_tuner::CamalParamsCache>,
+    ) {
+        // 默认空实现
+    }
 }

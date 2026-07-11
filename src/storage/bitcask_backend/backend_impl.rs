@@ -82,6 +82,14 @@ impl StorageBackend for BitcaskBackend {
         *self.entity_graph.write() = entity_graph;
     }
 
+    fn set_camal_cache(
+        &self,
+        cache: std::sync::Arc<crate::storage::camal_tuner::CamalParamsCache>,
+    ) {
+        // D3：转发给 PksEngine（及其内部 RegionManager），实例级 CAMAL 缓存
+        self.engine.set_camal_cache(cache);
+    }
+
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
         self.ensure_namespace(table)?;
         let field_names = get_field_names(table, &self.entity_graph_arc());

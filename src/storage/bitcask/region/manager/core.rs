@@ -20,6 +20,8 @@ pub struct RegionManager {
     /// Region 封存阈值（bytes），运行时可被 CAMAL 调整
     pub(crate) max_region_bytes: AtomicU64,
     pub(crate) memory: bool,
+    /// D3：CAMAL 调优参数缓存（实例级）。由 PksEngine::set_camal_cache 转发注入。
+    pub(crate) camal_cache: std::sync::OnceLock<Arc<crate::storage::camal_tuner::CamalParamsCache>>,
 }
 
 impl RegionManager {
@@ -40,6 +42,7 @@ impl RegionManager {
             sync_policy,
             max_region_bytes: AtomicU64::new(DEFAULT_MAX_REGION_BYTES),
             memory: false,
+            camal_cache: std::sync::OnceLock::new(),
         })
     }
 
@@ -115,6 +118,7 @@ impl RegionManager {
             sync_policy: SyncPolicy::OnFlush,
             max_region_bytes: AtomicU64::new(DEFAULT_MAX_REGION_BYTES),
             memory: true,
+            camal_cache: std::sync::OnceLock::new(),
         })
     }
 

@@ -13,11 +13,21 @@ use super::error::EngineResult;
 use crate::storage::bitcask::region::RegionState;
 
 impl super::PksEngine {
+    /// D3：注入实例级 CAMAL 缓存（由 executor 经 StorageBackend::set_camal_cache 调用）。
+    /// 同时转发给 regions（RegionManager 的 sync_camal_region_size 也需读取）。
+    pub(crate) fn set_camal_cache(
+        &self,
+        cache: std::sync::Arc<crate::storage::camal_tuner::CamalParamsCache>,
+    ) {
+        let _ = self.camal_cache.set(std::sync::Arc::clone(&cache));
+        let _ = self.regions.camal_cache.set(cache);
+    }
+
     /// A35: sync CAMAL batch_buffer/flush_interval to JournalWriter
     ///
     /// flush 前调用，将 CAMAL tuner 最新计算的参数同步到所有 region 的 JournalWriter。
     pub(super) fn sync_camal_writer_params(&self) {
-        if let Some(params) = crate::storage::camal_tuner::get_latest_camal_params() {
+        if let Some(params) = self.camal_cache.get().and_then(|c| c.get_latest_camal_params()) {
             let batch_bytes = params.batch_buffer_kb as usize * 1024;
             let batch_count = (batch_bytes / 256).clamp(64, 8192);
             let flush_interval_ms = params.flush_interval_ms;
