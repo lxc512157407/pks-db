@@ -222,7 +222,7 @@ impl PksDb {
                 trace_id: None,
                 ip: None,
             },
-        );
+        )?;
         Ok(())
     }
 
@@ -258,7 +258,7 @@ impl PksDb {
                 trace_id: None,
                 ip: None,
             },
-        );
+        )?;
         Ok(())
     }
 
@@ -277,7 +277,7 @@ impl PksDb {
         self.executor.clear_plan_cache();
         // 清空持久化的 schema 目录
         entity_persist::clear_entity_schemas(&self.persist_dir);
-        self.executor.audit_manager.audit(
+        let _ = self.executor.audit_manager.audit(
             "system",
             crate::protocol::audit_log::AuditInput {
                 operation: "clear_all_schemas",

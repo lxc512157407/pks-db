@@ -134,7 +134,7 @@ impl AuditLogManager {
     }
 
     /// 记录审计日志
-    pub fn audit(&self, agent_id: &str, input: AuditInput) {
+    pub fn audit(&self, agent_id: &str, input: AuditInput) -> crate::error::PksResult<()> {
         let entry = AuditEntry {
             // PR5 修复：使用 RFC 3339 / ISO 8601 格式时间戳（UTC）
             // 格式：YYYY-MM-DDTHH:MM:SS.mmmZ
@@ -161,16 +161,24 @@ impl AuditLogManager {
             ip: input.ip.map(|s| s.to_string()),
         };
 
-        // PROTO-001 修复：锁失败不再静默丢弃审计条目（fail-open 但必须记录）
+        // PROTO-001 / E3：锁中毒不再静默丢弃——返回 Err，由调用方决定 fail-closed。
+        // DDL（create/drop_table）propagate 拒绝操作；已提交写 / clear 用 `let _ =` 忽略
+        // （audit 内部已 tracing::error，避免对已落盘操作返回假错误致客户端误重试）。
         match self.buffer.write() {
-            Ok(mut buf) => buf.push(entry),
+            Ok(mut buf) => {
+                buf.push(entry);
+                Ok(())
+            }
             Err(_) => {
-                tracing::warn!(
+                tracing::error!(
                     agent = %entry.agent_id,
                     op = %entry.operation,
                     table = %entry.table,
-                    "审计日志写入锁中毒，审计条目已丢弃"
+                    "审计日志写入锁中毒，审计条目丢失（PROTO-001：返回 Err）"
                 );
+                Err(crate::error::PksError::Internal(
+                    "审计日志锁中毒，无法写入审计条目".into(),
+                ))
             }
         }
     }
