@@ -39,8 +39,25 @@ pub fn translate_statement_to_dsqp(statement: Statement) -> Result<DsqpRequest, 
             translate_delete(table_name, selection)
         }
 
+        // 🎯 DDL 语句支持（返回特殊标记，交由 DDL 处理器处理）
+        Statement::CreateTable { .. } => {
+            Err("DDL_STATEMENT:CREATE_TABLE".into())
+        }
+        Statement::CreateIndex { .. } => {
+            Err("DDL_STATEMENT:CREATE_INDEX".into())
+        }
+        Statement::AlterTable { .. } => {
+            Err("DDL_STATEMENT:ALTER_TABLE".into())
+        }
+        Statement::Drop { .. } => {
+            Err("DDL_STATEMENT:DROP".into())
+        }
+        Statement::Truncate { .. } => {
+            Err("DDL_STATEMENT:TRUNCATE".into())
+        }
+
         // 其他语句暂不支持
-        _ => Err("暂不支持的 SQL 类型（仅支持 SELECT/INSERT/UPDATE/DELETE）".into()),
+        _ => Err("暂不支持的 SQL 类型（仅支持 SELECT/INSERT/UPDATE/DELETE + DDL）".into()),
     }
 }
 
@@ -119,29 +136,52 @@ fn translate_select(query: Query) -> Result<DsqpRequest, String> {
     })
 }
 
-/// 转译 INSERT（单行 VALUES）
+/// 转译 INSERT（支持单行和多行 VALUES）
 fn translate_insert(
     table_name: String,
     columns: Vec<String>,
     source: Query,
 ) -> Result<DsqpRequest, String> {
-    let mut data = HashMap::new();
+    // 从 source 中提取所有行 VALUES
+    let all_rows = extract_values_from_query(source)?;
 
-    // 从 source 中提取 VALUES
-    let values = extract_values_from_query(source)?;
-
-    for (i, col) in columns.iter().enumerate() {
-        if let Some(value) = values.get(i) {
-            data.insert(col.clone(), value.clone());
+    if all_rows.len() == 1 {
+        // 单行：保持向后兼容，用 Value::Object
+        let mut data = HashMap::new();
+        let values = &all_rows[0];
+        for (i, col) in columns.iter().enumerate() {
+            if let Some(value) = values.get(i) {
+                data.insert(col.clone(), value.clone());
+            }
         }
-    }
+        Ok(DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: table_name,
+            data: serde_json::json!(data),
+            ..Default::default()
+        })
+    } else {
+        // 多行：构造 Value::Array 批量数据
+        let rows: Vec<HashMap<String, serde_json::Value>> = all_rows
+            .iter()
+            .map(|row_values| {
+                let mut row_map = HashMap::new();
+                for (i, col) in columns.iter().enumerate() {
+                    if let Some(value) = row_values.get(i) {
+                        row_map.insert(col.clone(), value.clone());
+                    }
+                }
+                row_map
+            })
+            .collect();
 
-    Ok(DsqpRequest {
-        operation: DsqpOperation::Insert,
-        table: table_name,
-        data: serde_json::json!(data),
-        ..Default::default()
-    })
+        Ok(DsqpRequest {
+            operation: DsqpOperation::BulkInsert,  // 多行用 BulkInsert
+            table: table_name,
+            data: serde_json::json!(rows),
+            ..Default::default()
+        })
+    }
 }
 
 /// 转译 UPDATE
@@ -226,7 +266,7 @@ fn extract_projection(body: &SetExpr, table_name: &str) -> Result<HashMap<String
                 .iter()
                 .map(|item| match item {
                     sqlparser::ast::SelectItem::UnnamedExpr(expr) => extract_column_name(expr),
-                    sqlparser::ast::SelectItem::ExprWithAlias { expr, alias } => {
+                    sqlparser::ast::SelectItem::ExprWithAlias { expr: _, alias } => {
                         alias.value.clone()
                     }
                     sqlparser::ast::SelectItem::ExprWithAliases { .. } => {
@@ -447,18 +487,20 @@ fn expr_to_u64(expr: &Expr) -> Option<u64> {
 }
 
 /// 提取 VALUES 中的值
-fn extract_values_from_query(query: Query) -> Result<Vec<serde_json::Value>, String> {
+fn extract_values_from_query(query: Query) -> Result<Vec<Vec<serde_json::Value>>, String> {
     match *query.body {
         SetExpr::Values(values) => {
-            // 提取第一行 VALUES - sqlparser 0.62 使用 rows 字段
-            if let Some(first_row) = values.rows.first() {
-                first_row
-                    .iter()
-                    .map(|expr| extract_expr_value(expr).map(|v| v.unwrap_or(serde_json::json!(null))))
-                    .collect()
-            } else {
-                Ok(vec![])
-            }
+            // 修复：提取所有行 VALUES，而非只取 first()
+            // sqlparser 0.62 使用 rows 字段
+            values
+                .rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|expr| extract_expr_value(expr).map(|v| v.unwrap_or(serde_json::json!(null))))
+                        .collect()
+                })
+                .collect()
         }
         _ => Err("INSERT-SELECT 暂不支持".into()),
     }

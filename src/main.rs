@@ -13,7 +13,7 @@ fn main() {
     }
     #[cfg(feature = "http-server")]
     {
-        if run_mcp_http_mode(&args) {
+        if run_server_mode(&args) {
             return;
         }
     }
@@ -23,7 +23,7 @@ fn main() {
 /// MCP stdio 模式：启动 JSON-RPC over stdio
 // A-81 S-1 fix: 移除 expect，改用错误日志 + 退出，避免进程崩溃 trace 不友好。
 fn run_mcp_mode(args: &[String]) -> bool {
-    if !args.iter().any(|a| a == "--mcp") {
+    if !args.iter().any(|a| a == "--dsqp") {
         return false;
     }
     eprintln!(
@@ -40,21 +40,27 @@ fn run_mcp_mode(args: &[String]) -> bool {
     true
 }
 
-/// MCP HTTP 模式：启动 Hyper HTTP Server
+/// HTTP 服务器模式：启动 HTTP Server（三足鼎立架构）
+///
+/// 架构说明：
+/// - POST /mcp  → AI Agent (MCP协议)
+/// - POST /dsqp → 机器/微服务 (DSQP直通)
+/// - POST /sql  → 人类/BI工具 (SQL分析)
+/// 三者共享统一的内核执行器和缓存
 // A-81 S-1 fix: 移除 expect，改用错误日志 + 退出。
 #[cfg(feature = "http-server")]
-fn run_mcp_http_mode(args: &[String]) -> bool {
-    let http_arg = match args.iter().find(|a| a.starts_with("--mcp-http")) {
+fn run_server_mode(args: &[String]) -> bool {
+    let http_arg = match args.iter().find(|a| a.starts_with("--server")) {
         Some(a) => a,
         None => return false,
     };
-    let env_addr = std::env::var("PKS_MCP_HOST").ok();
+    let env_addr = std::env::var("PKS_SERVER_HOST").ok();
     let addr_str = parse_http_addr(http_arg, args)
         .or(env_addr.as_deref())
         .unwrap_or("127.0.0.1:3000");
     let addr: std::net::SocketAddr = addr_str.parse().unwrap_or_else(|e| {
-        tracing::error!(error = %e, addr = addr_str, "A-81 S-1: 无效的 --mcp-http 地址");
-        eprintln!("致命错误: 无效的 --mcp-http 地址 '{}': {}", addr_str, e);
+        tracing::error!(error = %e, addr = addr_str, "A-81 S-1: 无效的 --server 地址");
+        eprintln!("致命错误: 无效的 --server 地址 '{}': {}", addr_str, e);
         std::process::exit(1);
     });
     let db = PksDb::open_memory().unwrap_or_else(|e| {
@@ -79,7 +85,7 @@ fn run_mcp_http_mode(args: &[String]) -> bool {
     true
 }
 
-/// 解析 --mcp-http 的地址参数
+/// 解析 --server 的地址参数
 #[cfg(feature = "http-server")]
 fn parse_http_addr<'a>(http_arg: &'a str, args: &'a [String]) -> Option<&'a str> {
     if http_arg.contains('=') {

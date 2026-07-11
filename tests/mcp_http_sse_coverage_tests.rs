@@ -175,7 +175,7 @@ mod build_sse_response_tests {
                    "Content-Type 应为 text/event-stream");
 
         // 验证 Mcp-Session-Id header
-        let session_header = response.headers().get("mcp-session-id")
+        let session_header = response.headers().get("dsqp-session-id")
             .and_then(|v| v.to_str().ok());
         assert_eq!(session_header, Some(valid_session.as_str()),
                    "应包含正确的 session ID");

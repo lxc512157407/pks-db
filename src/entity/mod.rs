@@ -5,6 +5,11 @@
 //! - EntityDef 新增 `mode`（region / legacy），用于 Region 分区策略
 //! - RelationGraph: 邻接表 + 按需 BFS（替代 Floyd-Warshall）
 //! - Schema 自存储: entity 定义持久化到 `__schema` 命名空间
+//!
+//! 🎯 新增类型系统（Phase 3）：
+//! - 扩展 FieldType 枚举：Date/Timestamp、Decimal、Enum、Array、Struct、UUID、Serial
+//! - 扩展值表示：ExtendedValue 和类型转换工具
+//! - 完善类型校验、序列化、反序列化逻辑
 
 pub mod entity_def;
 pub mod field;
@@ -12,6 +17,7 @@ pub mod graph;
 pub mod registry;
 pub mod relation;
 pub mod schema;
+pub mod extended_types;
 
 // 重新导出所有公共类型和函数，保持外部 crate::entity::* 引用兼容
 pub use entity_def::EntityDef;
@@ -20,3 +26,6 @@ pub use graph::{JoinHop, RelationEdge, RelationGraph, find_join_path, find_join_
 pub use registry::{clear_entities, get_entity, list_entities, register_entity, remove_entity};
 pub use relation::{AccessLevel, NamespaceMode, RelationDef};
 pub use schema::{SCHEMA_NAMESPACE, deserialize_entity, serialize_entity};
+
+// 🎯 新增：扩展类型系统导出
+pub use extended_types::{ExtendedValue, TypeConverter};

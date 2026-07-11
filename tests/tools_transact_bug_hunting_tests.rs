@@ -1,6 +1,6 @@
 /// Tools Transact Bug Hunting Tests
 ///
-/// **目的**：为覆盖率 99.17% 的 `src/mcp/server/tools_transact.rs` 进行深度边界和错误处理测试
+/// **目的**：为覆盖率 99.17% 的 `src/dsqp/server/tools_transact.rs` 进行深度边界和错误处理测试
 ///
 /// **测试重点**：
 /// - JSON 解析边界条件和恶意输入

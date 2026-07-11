@@ -1,6 +1,6 @@
 //! mcp::server::tools_route 覆盖率驱动集成测试
 //!
-//! 对标源文件：src/mcp/server/tools_route.rs（9 高层 op → 60 内部 DsqpOperation 路由）
+//! 对标源文件：src/dsqp/server/tools_route.rs（9 高层 op → 60 内部 DsqpOperation 路由）
 //! 覆盖全部 9 个路由函数的所有分支：
 //! - route_operation（9 op + 未知 op 错误）
 //! - route_insert（KgAddTriple / GraphAddEdge / Upsert / ColumnarInsert / Insert）

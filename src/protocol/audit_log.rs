@@ -213,8 +213,26 @@ pub struct AuditInput<'a> {
     pub ip: Option<&'a str>,
 }
 
-// D1：全局审计单例已删除——审计管理器现由 DsqpExecutor 持有（with_audit_manager 注入），
-// 消除多实例审计串扰。所有调用方已改为 `self.{executor.}audit_manager.<method>()`。
+// D1：生产路径审计管理器已实例化（DsqpExecutor.audit_manager，消除多实例审计串扰）。
+// 下列全局 free fn 保留为**测试兼容 shim**（委托静态 AuditLogManager），仅供遗留单实例测试使用；
+// 生产代码已全部改走 `self.{executor.}audit_manager.<method>()`。同 RESULT_BUFFER 模式。
+static GLOBAL_AUDIT_MANAGER: once_cell::sync::Lazy<AuditLogManager> =
+    once_cell::sync::Lazy::new(AuditLogManager::new);
+
+/// 记录审计日志（测试兼容 shim，委托全局实例；生产用 executor.audit_manager）
+pub fn audit(agent_id: &str, input: AuditInput) {
+    let _ = GLOBAL_AUDIT_MANAGER.audit(agent_id, input);
+}
+
+/// 查询审计日志（测试兼容 shim）
+pub fn query_audit_log(limit: usize, table_filter: Option<&str>) -> Vec<AuditEntry> {
+    GLOBAL_AUDIT_MANAGER.query_audit_log(limit, table_filter)
+}
+
+/// 审计日志总条数（测试兼容 shim）
+pub fn audit_log_count() -> usize {
+    GLOBAL_AUDIT_MANAGER.audit_log_count()
+}
 
 #[cfg(test)]
 mod tests {

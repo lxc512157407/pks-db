@@ -1,6 +1,6 @@
-﻿//! src/mcp/server/jsonrpc.rs 覆盖率驱动测试
+﻿//! src/dsqp/server/jsonrpc.rs 覆盖率驱动测试
 //!
-//! 对标源文件：src/mcp/server/jsonrpc.rs（78 行）。
+//! 对标源文件：src/dsqp/server/jsonrpc.rs（78 行）。
 //! 覆盖 3 个结构体（JsonRpcRequest/JsonRpcResponse/JsonRpcError）+ 3 个 pub fn（success/error/error_with_data）。
 //!
 //! 分支覆盖：

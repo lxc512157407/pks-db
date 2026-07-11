@@ -1,6 +1,6 @@
 //! MCP HTTP Session 管理器的集成测试
 //!
-//! 迁移自 src/mcp/http_session.rs 内嵌测试块（铁律 16：测试代码分离）。
+//! 迁移自 src/dsqp/http_session.rs 内嵌测试块（铁律 16：测试代码分离）。
 //! 覆盖 session 创建/查询/删除的完整生命周期，以及 session ID 的格式约定（mcp- 前缀 + 长度）。
 //!
 //! 注意：`generate_session_id` 为私有函数，但集成测试需独立验证 ID 格式，

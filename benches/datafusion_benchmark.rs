@@ -229,9 +229,55 @@ fn bench_pax_range_pushdown(c: &mut Criterion) {
     });
 }
 
+/// 工作项2：同一简单查询（无过滤全表扫 + 单列投影）的 DSQP 路 vs DataFusion 路 A/B 对比。
+///
+/// 每 iter 清两路缓存（db.clear_cache() 清 DSQP result/plan 缓存；router.cache()
+/// .invalidate_all() 清 DF 执行缓存），强制测"首次执行"成本。在多档行数下跑出交叉点，
+/// 交叉点即为 router 成本感知路由的 ROW_THRESHOLD——超过该行数则不转 DSQP（DSQP 走
+/// Bitcask 行存逐行扫，DF 走列存向量化，大表上 DF 更快）。
+///
+/// 运行：`cargo bench --features manual-bench,sql-full --bench datafusion_benchmark -- dsqp_vs_datafusion`
+fn bench_dsqp_vs_datafusion(c: &mut Criterion) {
+    let rt = Runtime::new().expect("tokio rt");
+    let mut group = c.benchmark_group("dsqp_vs_datafusion_full_scan");
+    for &rows in &[500i64, 5_000, 50_000] {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        db.create_table(users_entity()).expect("create users");
+        for i in 1..=rows {
+            db.execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: json!({"id": i, "name": format!("user{i}"), "age": i, "email": format!("u{i}@x.com")}),
+                ..Default::default()
+            })
+            .expect("insert");
+        }
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        let ctx = PksSessionContext::new(&db);
+        // 无过滤全表扫 + 单列投影：DSQP 转 scan_projected，DF 走 TableProvider scan
+        let sql = "SELECT email FROM users";
+
+        group.bench_function(format!("rows_{rows}/dsqp_path"), |b| {
+            b.iter(|| {
+                db.clear_cache(); // 清 DSQP result/plan 缓存 → 强制首次执行
+                router.cache().invalidate_all(); // 清 DF 缓存，避免跨路污染
+                let _ = rt.block_on(router.execute(black_box(sql))).expect("dsqp path");
+            });
+        });
+        group.bench_function(format!("rows_{rows}/datafusion_path"), |b| {
+            b.iter(|| {
+                router.cache().invalidate_all(); // 清 DF 执行缓存 → 强制首次执行
+                let _ = rt.block_on(ctx.sql(black_box(sql))).expect("df path");
+            });
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_dsqp_simple,
+    bench_dsqp_vs_datafusion,
     bench_datafusion_join_first,
     bench_datafusion_join_cache_hit,
     bench_projection_pushdown,

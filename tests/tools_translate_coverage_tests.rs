@@ -1,6 +1,6 @@
 //! mcp/server/tools_translate.rs 覆盖率测试 — 过滤器翻译与 Select 解析
 //!
-//! 对标 src/mcp/server/tools_translate.rs：
+//! 对标 src/dsqp/server/tools_translate.rs：
 //! - translate_filters / translate_filter_value：数学运算符 → $运算符，$and/$or/$nor/$not 递归
 //! - parse_select：点号跨表语法 → fields HashMap
 //! - parse_agg_func：聚合函数名 → AggregateFunction 枚举

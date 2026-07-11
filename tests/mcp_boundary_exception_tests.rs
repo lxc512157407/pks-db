@@ -1,10 +1,10 @@
 //! mcp 模块边界值与异常值测试（阶段 2 深度加固）
 //!
 //! 对标源文件：
-//! - src/mcp/server/jsonrpc.rs
-//! - src/mcp/server/tools_route.rs
-//! - src/mcp/server/tools_translate.rs
-//! - src/mcp/http.rs（feature = "http-server" 时编译）
+//! - src/dsqp/server/jsonrpc.rs
+//! - src/dsqp/server/tools_route.rs
+//! - src/dsqp/server/tools_translate.rs
+//! - src/dsqp/http.rs（feature = "http-server" 时编译）
 //!
 //! 本文件聚焦边界值与异常值（空输入/非法 JSON/未知操作/类型边界），
 //! 避免与已有覆盖率测试重复 happy-path。
@@ -565,7 +565,7 @@ fn parse_agg_func_known_functions(#[case] case: &str, #[case] expected: Aggregat
 // http.rs 边界（feature = "http-server" 时编译）
 // ============================================================================
 //
-// 注意：src/mcp/http.rs 的 pub API 仅 `serve_http`（async 服务器启动函数），
+// 注意：src/dsqp/http.rs 的 pub API 仅 `serve_http`（async 服务器启动函数），
 // 其余函数（handle_request / handle_mcp_post / check_auth 等）均为私有或
 // pub(super)，且 MAX_BODY_SIZE / MAX_BATCH_COUNT 为私有/ pub(super) 常量。
 // 端到端 HTTP 测试（空 body / 超大 body / 非法 Content-Type）需要 feature gate

@@ -90,19 +90,22 @@ fn test_pattern_fp_diff_fields() {
 
 #[test]
 fn test_ttl_register() {
-    cache::register_ttl("ttl_t", 1, 60);
-    assert!(cache::has_ttl("ttl_t", 1));
+    let ttl = pks_db::storage::ttl::TtlManager::new();
+    ttl.register("ttl_t", 1, 60);
+    assert!(ttl.has_ttl("ttl_t", 1));
 }
 
 #[test]
 fn test_no_ttl() {
-    assert!(!cache::has_ttl("ttl_miss", 999));
+    let ttl = pks_db::storage::ttl::TtlManager::new();
+    assert!(!ttl.has_ttl("ttl_miss", 999));
 }
 
 #[test]
 fn test_ttl_not_expired() {
-    cache::register_ttl("ttl_t2", 1, 3600);
-    assert!(!cache::is_expired("ttl_t2", 1));
+    let ttl = pks_db::storage::ttl::TtlManager::new();
+    ttl.register("ttl_t2", 1, 3600);
+    assert!(!ttl.is_expired("ttl_t2", 1));
 }
 
 #[test]

@@ -1,0 +1,60 @@
+//! PKS-DB 增强监控系统
+//!
+//! 提供企业级可观测性：
+//! 1. 性能指标收集（P50/P95/P99延迟、QPS、错误率）
+//! 2. 缓存效率监控（命中率、预热统计）
+//! 3. 系统资源监控（内存、CPU、I/O）
+//! 4. 分布式追踪支持
+//! 5. 指标导出（Prometheus格式）
+
+pub mod metrics;
+pub mod histogram;
+pub mod logger;
+pub mod tracer;
+pub mod api;
+
+// 重新导出核心类型
+pub use metrics::{PerformanceMetrics, MonitoringSystem};
+pub use histogram::{Histogram, LatencyHistogram};
+pub use logger::StructuredLogger;
+pub use tracer::{QueryTracer, TraceContext};
+
+// 导出快照类型
+pub use metrics::{PerformanceSnapshot, HealthStatus, HealthStatusValue};
+
+// 导出API类型
+pub use api::{MonitoringRequest, MonitoringResponse, MonitoringRequestType, PerformanceMetricsData, HealthStatusData};
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// 监控系统配置
+#[derive(Debug, Clone)]
+pub struct MonitoringConfig {
+    /// 是否启用性能监控
+    pub enable_performance: bool,
+    /// 是否启用缓存监控
+    pub enable_cache: bool,
+    /// 是否启用结构化日志
+    pub enable_logging: bool,
+    /// 是否启用分布式追踪
+    pub enable_tracing: bool,
+    /// 指标保留时间（秒）
+    pub metrics_retention_secs: u64,
+    /// 直方图精度（百分位数）
+    pub histogram_percentiles: Vec<f64>,
+}
+
+impl Default for MonitoringConfig {
+    fn default() -> Self {
+        Self {
+            enable_performance: true,
+            enable_cache: true,
+            enable_logging: true,
+            enable_tracing: false, // 默认关闭，需要时开启
+            metrics_retention_secs: 3600, // 1小时
+            histogram_percentiles: vec![0.5, 0.95, 0.99], // P50, P95, P99
+        }
+    }
+}
+

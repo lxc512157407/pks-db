@@ -11,8 +11,9 @@
 
 // F6: result_cache 全局 free fn 已移除（实例化到 CacheManager）。
 // 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
-// register_ttl/has_ttl/is_expired 来自 ttl_bridge，仍可用，保留。
-use pks_db::cache::{register_ttl, has_ttl, is_expired, CacheManager, CacheStats};
+// ttl_bridge 已删（commit 7346aaca），register_ttl/has_ttl/is_expired 改用本地 TtlManager 实例。
+use pks_db::cache::{CacheManager, CacheStats};
+use pks_db::storage::ttl::TtlManager;
 use pks_db::protocol::DsqpResponse;
 use std::sync::Arc;
 use std::thread;
@@ -312,49 +313,52 @@ fn test_cache_record_table_fp() {
 
 #[test]
 fn test_ttl_zero_ttl() {
-    // BUG-30-011: TTL=0 应该安全处理
+    // BUG-30-011: TTL=0 应该安全处理（本地 TtlManager 实例）
+    let ttl = TtlManager::new();
     let table = "test_table_zero";
     let key = 1i64;
 
-    register_ttl(table, key, 0);
+    ttl.register(table, key, 0);
 
     // TTL=0 的行为取决于实现
-    let has = has_ttl(table, key);
+    let has = ttl.has_ttl(table, key);
     assert!(has || !has, "不应该 panic");
 
-    let expired = is_expired(table, key);
+    let expired = ttl.is_expired(table, key);
     // TTL=0 可能立即过期或使用默认行为
     assert!(expired || !expired, "TTL=0 不应该 panic");
 }
 
 #[test]
 fn test_ttl_very_large_ttl() {
-    // BUG-30-012: 非常大的 TTL 应该安全处理
+    // BUG-30-012: 非常大的 TTL 应该安全处理（本地 TtlManager 实例）
+    let ttl = TtlManager::new();
     let table = "test_table";
     let key = 1i64;
 
-    register_ttl(table, key, u64::MAX);
+    ttl.register(table, key, u64::MAX);
 
-    let has = has_ttl(table, key);
+    let has = ttl.has_ttl(table, key);
     assert!(has, "大 TTL 应该注册成功");
 
-    let expired = is_expired(table, key);
+    let expired = ttl.is_expired(table, key);
     // u64::MAX TTL 应该不会立即过期
     assert!(!expired, "极大 TTL 不应该立即过期");
 }
 
 #[test]
 fn test_ttl_negative_key() {
-    // BUG-30-013: 负数 key 应该安全处理
+    // BUG-30-013: 负数 key 应该安全处理（本地 TtlManager 实例）
+    let ttl = TtlManager::new();
     let table = "test_table";
     let key = -1i64;
 
-    register_ttl(table, key, 60);
+    ttl.register(table, key, 60);
 
-    let has = has_ttl(table, key);
+    let has = ttl.has_ttl(table, key);
     assert!(has || !has, "负数 key 不应该 panic");
 
-    let expired = is_expired(table, key);
+    let expired = ttl.is_expired(table, key);
     assert!(!expired || expired, "不应该 panic");
 }
 

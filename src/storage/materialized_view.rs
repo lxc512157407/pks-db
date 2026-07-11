@@ -220,5 +220,31 @@ pub enum ViewQueryResult {
     Aggregate(HashMap<String, Value>),
 }
 
-// D3：全局视图单例已删除——生产路径走 executor.view_manager 实例（消除多实例串扰），
-// 测试（bughunt18）改用本地 MaterializedViewManager::new() 实例。
+// D3：生产路径物化视图已实例化（executor.view_manager，消除多实例串扰）。
+// 下列 free fn 保留为**测试兼容 shim**（委托静态 MaterializedViewManager），仅供遗留单实例测试；
+// 生产代码已改走 `self.{executor.}view_manager.<method>()`。同 audit/RESULT_BUFFER 模式。
+static GLOBAL_VIEW_MANAGER: once_cell::sync::Lazy<MaterializedViewManager> =
+    once_cell::sync::Lazy::new(MaterializedViewManager::new);
+
+/// 创建物化视图（测试兼容 shim）
+pub fn create_view(
+    observers: &Arc<ObserverSystem>,
+    definition: ViewDefinition,
+) -> Result<String, String> {
+    GLOBAL_VIEW_MANAGER.create_view(observers, definition)
+}
+
+/// 查询物化视图（测试兼容 shim）
+pub fn query_view(name: &str) -> Option<ViewQueryResult> {
+    GLOBAL_VIEW_MANAGER.query_view(name)
+}
+
+/// 删除物化视图（测试兼容 shim）
+pub fn drop_view(observers: &Arc<ObserverSystem>, name: &str) -> bool {
+    GLOBAL_VIEW_MANAGER.drop_view(observers, name)
+}
+
+/// 列出所有视图（测试兼容 shim）
+pub fn list_views() -> Vec<ViewDefinition> {
+    GLOBAL_VIEW_MANAGER.list_views()
+}

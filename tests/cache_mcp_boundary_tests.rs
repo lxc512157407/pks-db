@@ -3,8 +3,8 @@
 //! 对标源文件：
 //! - src/cache/result_cache.rs  — 全局查询结果缓存（get/put/invalidate_table）
 //! - src/cache/plan_cache.rs    — 查询计划缓存（PlanCache 实例 + 全局 get/put）
-//! - src/mcp/server/jsonrpc.rs  — JSON-RPC 2.0 响应构造
-//! - src/mcp/server/tools_route.rs — 9 操作智能路由
+//! - src/dsqp/server/jsonrpc.rs  — JSON-RPC 2.0 响应构造
+//! - src/dsqp/server/tools_route.rs — 9 操作智能路由
 //! - src/protocol/response_error.rs — DsqpSuggestion 修正建议
 //!
 //! 全局静态缓存（ROW_CACHE / QUERY_CACHE）进程内无法重置命中计数，
@@ -263,7 +263,7 @@ fn dsqp_error_with_suggestion_carries_suggestion_and_delegates_retryable() {
 }
 
 // ============================================================================
-// jsonrpc 响应构建边界（src/mcp/server/jsonrpc.rs）
+// jsonrpc 响应构建边界（src/dsqp/server/jsonrpc.rs）
 // ============================================================================
 
 /// success 构造的响应 result=Some、error=None，jsonrpc 版本固定为 "2.0"。
@@ -346,7 +346,7 @@ fn jsonrpc_direct_construction_does_not_enforce_exclusion() {
 }
 
 // ============================================================================
-// tools_route 路由边界（src/mcp/server/tools_route.rs）
+// tools_route 路由边界（src/dsqp/server/tools_route.rs）
 // ============================================================================
 
 /// route_operation 对未知操作返回错误，且错误消息回显未知操作名并列出合法操作。

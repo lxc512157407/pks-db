@@ -9,8 +9,9 @@ use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::{CompactValue, Row};
 use datafusion::arrow::array::{
     Array, ArrayRef, BinaryArray, BooleanArray, Float64Array, Int64Array, StringArray,
+    Date32Array, TimestampSecondArray,
 };
-use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef, Fields};
 use datafusion::arrow::error::{ArrowError, Result as ArrowResult};
 use datafusion::arrow::record_batch::RecordBatch;
 use std::collections::HashMap;
@@ -19,13 +20,30 @@ use std::sync::Arc;
 /// `FieldType` → Arrow `DataType`
 pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
     match ft {
+        // 原有基础类型
         FieldType::I64 => DataType::Int64,
         FieldType::F64 => DataType::Float64,
         FieldType::String => DataType::Utf8,
         FieldType::Bool => DataType::Boolean,
         FieldType::Bytes => DataType::Binary,
-        // JSON 没有原生 Arrow 类型，序列化为字符串存储（读出后再解析）
-        FieldType::Json => DataType::Utf8,
+        FieldType::Json => DataType::Utf8, // JSON 序列化为字符串存储
+
+        // 🎯 新增类型的 Arrow 映射
+        FieldType::Date => DataType::Date32,           // Date 类型映射到 Arrow Date32
+        FieldType::Timestamp => DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Second, None), // 秒级时间戳
+        FieldType::Decimal { precision, scale } => {
+            // Decimal 类型映射到 Arrow Decimal128
+            DataType::Decimal128(*precision as u8, *scale as i8)
+        }
+        FieldType::Enum { .. } => DataType::Utf8,      // Enum 作为字符串存储
+        FieldType::Array { .. } => DataType::List(
+            Arc::new(datafusion::arrow::datatypes::Field::new("item", DataType::Utf8, true)),  // 简化：数组字段
+        ),
+        FieldType::Struct { .. } => DataType::Struct(
+            Fields::empty(),  // 简化：空字段集合
+        ),
+        FieldType::Uuid => DataType::FixedSizeBinary(16),  // UUID 固定16字节
+        FieldType::Serial => DataType::Int64,               // Serial 映射到 Int64
     }
 }
 
@@ -87,6 +105,20 @@ pub fn rows_to_record_batch(rows: &[Row], fields: &[FieldDef]) -> ArrowResult<Re
 
 /// 按字段类型把一列 `CompactValue` 引用构建成 Arrow `ArrayRef`。
 fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
+    // 🎯 辅助函数：解析UUID字符串为字节
+    let parse_uuid_from_string = |hex_str: &str| -> Option<Vec<u8>> {
+        let hex_str: String = hex_str.chars().filter(|c| *c != '-').collect();
+        if hex_str.len() != 32 {
+            return None;
+        }
+        let mut bytes = [0u8; 16];
+        for i in 0..16 {
+            let byte_str = &hex_str[i * 2..i * 2 + 2];
+            bytes[i] = u8::from_str_radix(byte_str, 16).ok()?;
+        }
+        Some(bytes.to_vec())
+    };
+
     match ft {
         FieldType::I64 => {
             let v: Vec<Option<i64>> = values.iter().map(|opt| opt.and_then(|c| c.as_i64())).collect();
@@ -128,6 +160,52 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
                 })
                 .collect();
             Arc::new(v.into_iter().collect::<BinaryArray>())
+        }
+
+        // 🎯 新增类型的 Arrow 数组构建（简化处理）
+        FieldType::Date => {
+            // Date 类型作为 Int32 存储
+            let v: Vec<Option<i32>> = values.iter().map(|opt| opt.and_then(|c| c.as_i64().map(|d| d as i32))).collect();
+            Arc::new(datafusion::arrow::array::Date32Array::from(v))
+        }
+        FieldType::Timestamp => {
+            // Timestamp 类型作为 Int64 存储
+            let v: Vec<Option<i64>> = values.iter().map(|opt| opt.and_then(|c| c.as_i64())).collect();
+            Arc::new(datafusion::arrow::array::TimestampSecondArray::from(v))
+        }
+        FieldType::Decimal { .. } => {
+            // Decimal 类型暂时作为字符串存储
+            let v: Vec<Option<String>> = values.iter().map(|opt| opt.map(|c| c.to_string())).collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Enum { .. } => {
+            // Enum 类型作为字符串存储
+            let v: Vec<Option<String>> = values.iter().map(|opt| opt.map(|c| c.to_string())).collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Array { .. } => {
+            // Array 类型暂时作为 JSON 字符串存储
+            let v: Vec<Option<String>> = values.iter().map(|opt| opt.map(|c| format!("{:?}", c))).collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Struct { .. } => {
+            // Struct 类型暂时作为 JSON 字符串存储
+            let v: Vec<Option<String>> = values.iter().map(|opt| opt.map(|c| c.to_string())).collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Uuid => {
+            // UUID 类型作为 16字节固定二进制存储
+            let v: Vec<Option<Vec<u8>>> = values.iter().map(|opt| opt.and_then(|c| {
+                let hex_str = c.to_string();
+                // 尝试解析为UUID字符串
+                parse_uuid_from_string(&hex_str)
+            })).collect();
+            Arc::new(v.into_iter().collect::<BinaryArray>())
+        }
+        FieldType::Serial => {
+            // Serial 类型作为 Int64 存储
+            let v: Vec<Option<i64>> = values.iter().map(|opt| opt.and_then(|c| c.as_i64())).collect();
+            Arc::new(Int64Array::from(v))
         }
     }
 }
@@ -262,7 +340,7 @@ mod tests {
     #[test]
     fn empty_rows_produces_zero_row_batch() {
         let entity = demo_entity();
-        let batch = rows_to_record_batch(&[], &entity).unwrap();
+        let batch = rows_to_record_batch(&[], &entity.fields).unwrap();
         assert_eq!(batch.num_rows(), 0);
         assert_eq!(batch.num_columns(), 3);
     }

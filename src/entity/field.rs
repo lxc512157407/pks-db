@@ -1,15 +1,86 @@
 /// 字段与类型定义
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FieldType {
+    // 原有基础类型
     I64,
     F64,
     String,
     Bool,
     Bytes,
     Json,
+
+    // 🎯 新增：日期时间类型（P0 优先级）
+    /// 日期类型（YYYY-MM-DD）
+    Date,
+    /// 时间戳类型（支持秒级和毫秒级）
+    Timestamp,
+
+    // 🎯 新增：精确数值类型（P0 优先级）
+    /// 定点数类型（高精度数值，金融场景）
+    /// 参数：精度（总位数）和 标度（小数位数）
+    #[serde(rename = "decimal")]
+    Decimal {
+        precision: u8,  // 总位数，如 38
+        scale: u8,      // 小数位数，如 4
+    },
+
+    // 🎯 新增：枚举类型（P1 优先级）
+    /// 枚举类型（有限值集合，约束性）
+    #[serde(rename = "enum")]
+    Enum {
+        values: Vec<String>,  // 允许的枚举值
+    },
+
+    // 🎯 新增：数组类型（P2 优先级）
+    /// 数组类型（同类型元素的有序集合）
+    #[serde(rename = "array")]
+    Array {
+        element_type: Box<FieldType>,  // 元素类型
+        length: Option<usize>,        // 可选的长度限制
+    },
+
+    // 🎯 新增：结构体类型（P2 优先级）
+    /// 结构体类型（命名字段集合，有 schema 校验）
+    #[serde(rename = "struct")]
+    Struct {
+        fields: Vec<FieldDef>,  // 结构体字段定义
+    },
+
+    // 🎯 新增：UUID 类型（P3 优先级）
+    /// UUID 类型（16 字节原生存储）
+    Uuid,
+
+    // 🎯 新增：序列类型（P3 优先级）
+    /// 序列类型（自增 ID，声明式）
+    Serial,
+}
+
+// 手动实现 PartialEq，因为包含 Vec<FieldDef> 的变体
+impl PartialEq for FieldType {
+    fn eq(&self, other: &Self) -> bool {
+        use FieldType::*;
+        match (self, other) {
+            (I64, I64) | (F64, F64) | (String, String) | (Bool, Bool) | (Bytes, Bytes) | (Json, Json) => true,
+            (Date, Date) | (Timestamp, Timestamp) | (Uuid, Uuid) | (Serial, Serial) => true,
+            (Decimal { precision: p1, scale: s1 }, Decimal { precision: p2, scale: s2 }) => {
+                p1 == p2 && s1 == s2
+            }
+            (Enum { values: v1 }, Enum { values: v2 }) => {
+                v1.len() == v2.len() && v1.iter().zip(v2.iter()).all(|(a, b)| a == b)
+            }
+            (Array { element_type: e1, length: l1 }, Array { element_type: e2, length: l2 }) => {
+                e1 == e2 && l1 == l2
+            }
+            (Struct { fields: f1 }, Struct { fields: f2 }) => {
+                // 简化比较：只比较字段数量和名称
+                f1.len() == f2.len() && f1.iter().zip(f2.iter()).all(|(a, b)| a.name == b.name && a.field_type == b.field_type)
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

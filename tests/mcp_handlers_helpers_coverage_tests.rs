@@ -1,6 +1,6 @@
 //! handlers_helpers.rs 补充覆盖率测试
 //!
-//! 对标 src/mcp/server/handlers_helpers.rs：
+//! 对标 src/dsqp/server/handlers_helpers.rs：
 //! - resource_schema：含 entity 字段的表（覆盖 fields 迭代 + primary_key 提取分支）
 //! - prompt_search_similar：缺 "table" 参数 → 走 unwrap_or("default") 默认
 //! - prompt_insert_and_remember：缺 "table" 参数 → 走 unwrap_or("default") 默认

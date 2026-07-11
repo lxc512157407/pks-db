@@ -1,8 +1,13 @@
-//! DataFusion 查询结果缓存（Phase 2：执行层缓存）。
+//! DataFusion 查询结果缓存（Phase 2：执行层缓存 + SQL模式缓存）。
 //!
 //! 设计目标（docs/plan-datafusion-integration.md §2.2）：
 //! 复杂查询（JOIN/聚合，无法走 DSQP）**首次**经 DataFusion 执行后，结果按精确 SQL 键缓存；
 //! 后续相同查询命中缓存直接返回，避免重复执行昂贵的 JOIN/聚合。
+//!
+//! 🎯 SQL模式缓存（新增）：
+//! - 缓存解析后的SQL结构（AST），相同结构不同参数的查询复用解析结果
+//! - 避免重复解析相同SQL模式的性能开销
+//! - 与结果缓存分层：模式缓存（解析层）+ 结果缓存（执行层）
 //!
 //! 实现：moka TinyLFU + 内置 TTL + 容量淘汰（复用 PKS-DB 已有依赖，零新增 crate）。
 //! `RecordBatch` 内部 Arc 引用计数，克隆零拷贝，缓存代价低。
@@ -16,6 +21,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+// 为AST模式缓存导入sqlparser
+use sqlparser::ast::Statement;
+
 /// 默认 TTL（秒）：复杂查询结果默认缓存 5 分钟。
 pub const DEFAULT_TTL_SECS: u64 = 300;
 /// 默认最大条目数。
@@ -26,16 +34,20 @@ pub const DEFAULT_MAX_ENTRIES: u64 = 1024;
 pub struct CacheStats {
     pub hits: u64,
     pub misses: u64,
+    pub ast_hits: u64,  // 🎯 新增：AST模式缓存命中统计
 }
 
-/// DataFusion 执行结果缓存。
+/// DataFusion 执行结果缓存 + SQL模式缓存。
 pub struct DataFusionCache {
     /// 精确 SQL → 结果批次（Arc 包裹，克隆廉价）。
     execution: Cache<String, Arc<Vec<RecordBatch>>>,
+    /// SQL模式 → 解析后的AST（复用解析结果）
+    ast_pattern: Cache<String, Arc<sqlparser::ast::Statement>>,
     /// 表 → 缓存键的反查映射（供 Phase 3 按表失效；Phase 2 仅记录）。
     table_keys: RwLock<std::collections::HashMap<String, Vec<String>>>,
     hits: AtomicU64,
     misses: AtomicU64,
+    ast_hits: AtomicU64,  // 模式缓存命中统计
 }
 
 impl DataFusionCache {
@@ -52,9 +64,15 @@ impl DataFusionCache {
                 .time_to_live(Duration::from_secs(ttl_secs))
                 .initial_capacity(128)
                 .build(),
+            ast_pattern: Cache::builder()
+                .max_capacity(max_entries / 2)  // 模式缓存容量较小
+                .time_to_live(Duration::from_secs(ttl_secs * 2))  // 模式缓存TTL更长
+                .initial_capacity(64)
+                .build(),
             table_keys: RwLock::new(std::collections::HashMap::new()),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
+            ast_hits: AtomicU64::new(0),
         }
     }
 
@@ -79,10 +97,12 @@ impl DataFusionCache {
         }
     }
 
-    /// 清空全部缓存。
+    /// 清空全部缓存（包括执行缓存和模式缓存）。
     pub fn invalidate_all(&self) {
         self.execution.invalidate_all();
+        self.ast_pattern.invalidate_all();
         self.execution.run_pending_tasks();
+        self.ast_pattern.run_pending_tasks();
         if let Ok(mut map) = self.table_keys.write() {
             map.clear();
         }
@@ -104,11 +124,26 @@ impl DataFusionCache {
         }
     }
 
+    /// 🎯 新增：获取AST模式缓存
+    pub fn get_ast_pattern(&self, pattern: &str) -> Option<Arc<Statement>> {
+        let v = self.ast_pattern.get(pattern);
+        if v.is_some() {
+            self.ast_hits.fetch_add(1, Ordering::Relaxed);
+        }
+        v
+    }
+
+    /// 🎯 新增：存入AST模式缓存
+    pub fn put_ast_pattern(&self, pattern: String, stmt: Arc<Statement>) {
+        self.ast_pattern.insert(pattern, stmt);
+    }
+
     /// 当前命中/未命中统计。
     pub fn stats(&self) -> CacheStats {
         CacheStats {
             hits: self.hits.load(Ordering::Relaxed),
             misses: self.misses.load(Ordering::Relaxed),
+            ast_hits: self.ast_hits.load(Ordering::Relaxed),
         }
     }
 }

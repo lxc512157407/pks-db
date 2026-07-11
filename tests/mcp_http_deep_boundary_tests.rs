@@ -519,11 +519,11 @@ mod mcp_http_boundary_tests {
     fn test_path_traversal_attempts() {
         // Arrange: 路径遍历攻击尝试
         let malicious_paths = vec![
-            "/mcp/../../../etc/passwd",
-            "/mcp/..\\..\\..\\windows\\system32\\config\\sam",
-            "/mcp/%2e%2e%2fetc%2fpasswd",
-            "/mcp/....//....//etc/passwd",
-            "/mcp//etc/passwd",
+            "/dsqp/../../../etc/passwd",
+            "/dsqp/..\\..\\..\\windows\\system32\\config\\sam",
+            "/dsqp/%2e%2e%2fetc%2fpasswd",
+            "/dsqp/....//....//etc/passwd",
+            "/dsqp//etc/passwd",
         ];
 
         // Act & Assert: 路径遍历尝试应该被安全处理

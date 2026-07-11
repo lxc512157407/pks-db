@@ -3,7 +3,7 @@
 //! 对标源文件：
 //! - src/engine/config.rs / builder.rs / entity_persist.rs / table_handles.rs
 //! - src/entity/{entity_def,field,graph,registry,relation,schema}.rs
-//! - src/mcp/server/{jsonrpc,handlers,registry,tools_route}.rs
+//! - src/dsqp/server/{jsonrpc,handlers,registry,tools_route}.rs
 //!
 //! 本文件聚焦边界值与异常路径（不重复已有 coverage 测试的 happy path）：
 //! - config::validate() 的 7 条 Err 分支边界（version / region_size 上下界 / hnsw.m / bm25 / semantic_cache）

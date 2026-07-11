@@ -37,6 +37,8 @@ pub mod ffi;
 pub mod lock_util;
 pub mod mcp;
 pub mod metrics;
+// 🎯 新增：监控系统（Task #12）
+pub mod monitoring;
 // SSRF 防护：出站 URL 安全校验（A-72/A-76/A-84-1 公共收敛点）
 pub mod net_guard;
 pub mod plugin;

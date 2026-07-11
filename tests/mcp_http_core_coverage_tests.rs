@@ -104,7 +104,7 @@ async fn test_get_health_returns_ok() {
 #[tokio::test]
 async fn test_options_mcp_returns_no_content() {
     // Arrange
-    let req = build_test_request(Method::OPTIONS, "/mcp", None, vec![]);
+    let req = build_test_request(Method::OPTIONS, "/dsqp", None, vec![]);
 
     // Act
     let (status, _body) = handle_request_helper(req, &None).await;
@@ -117,7 +117,7 @@ async fn test_options_mcp_returns_no_content() {
 async fn test_post_mcp_without_auth_when_required_returns_unauthorized() {
     // Arrange
     let body = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
-    let req = build_test_request(Method::POST, "/mcp", Some(body), vec![]);
+    let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
     let (status, body) = handle_request_helper(req, &Some("secret-key".to_string())).await;
@@ -133,7 +133,7 @@ async fn test_post_mcp_with_valid_bearer_token_succeeds() {
     let body = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
     let req = build_test_request(
         Method::POST,
-        "/mcp",
+        "/dsqp",
         Some(body),
         vec![("Authorization", "Bearer secret-key")],
     );
@@ -153,7 +153,7 @@ async fn test_post_mcp_with_raw_api_key_succeeds() {
     let body = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
     let req = build_test_request(
         Method::POST,
-        "/mcp",
+        "/dsqp",
         Some(body),
         vec![("Authorization", "secret-key")],
     );
@@ -170,7 +170,7 @@ async fn test_post_mcp_with_raw_api_key_succeeds() {
 async fn test_post_mcp_without_api_key_in_dev_mode_succeeds() {
     // Arrange
     let body = r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#;
-    let req = build_test_request(Method::POST, "/mcp", Some(body), vec![]);
+    let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
     let (status, body) = handle_request_helper(req, &None).await;
@@ -183,7 +183,7 @@ async fn test_post_mcp_without_api_key_in_dev_mode_succeeds() {
 #[tokio::test]
 async fn test_get_mcp_without_session_returns_not_found() {
     // Arrange
-    let req = build_test_request(Method::GET, "/mcp", None, vec![]);
+    let req = build_test_request(Method::GET, "/dsqp", None, vec![]);
 
     // Act
     let (status, body) = handle_request_helper(req, &None).await;
@@ -200,7 +200,7 @@ async fn test_get_mcp_with_valid_session_returns_heartbeat() {
     let session_id = sessions.create();
     let req = build_test_request(
         Method::GET,
-        "/mcp",
+        "/dsqp",
         None,
         vec![("Mcp-Session-Id", &session_id)],
     );
@@ -223,7 +223,7 @@ async fn test_delete_mcp_removes_session() {
 
     let req = build_test_request(
         Method::DELETE,
-        "/mcp",
+        "/dsqp",
         None,
         vec![("Mcp-Session-Id", &session_id)],
     );
@@ -242,7 +242,7 @@ async fn test_delete_mcp_with_invalid_session_still_succeeds() {
     // Arrange
     let req = build_test_request(
         Method::DELETE,
-        "/mcp",
+        "/dsqp",
         None,
         vec![("Mcp-Session-Id", "nonexistent-session")],
     );
@@ -279,7 +279,7 @@ async fn test_batch_request_with_valid_commands() {
         {"jsonrpc":"2.0","method":"tools/list","id":1},
         {"jsonrpc":"2.0","method":"resources/list","id":2}
     ]"#;
-    let req = build_test_request(Method::POST, "/mcp", Some(body), vec![]);
+    let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
     let (status, body) = handle_request_helper(req, &None).await;
@@ -294,7 +294,7 @@ async fn test_batch_request_with_valid_commands() {
 async fn test_batch_request_with_invalid_json_returns_parse_error() {
     // Arrange
     let body = r#"[invalid json]"#;
-    let req = build_test_request(Method::POST, "/mcp", Some(body), vec![]);
+    let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
     let (status, body) = handle_request_helper(req, &None).await;
@@ -314,7 +314,7 @@ async fn test_batch_request_exceeding_limit_returns_error() {
         batch.push(json!({"jsonrpc":"2.0","method":"tools/list","id":i}));
     }
     let body = serde_json::to_string(&batch).unwrap();
-    let req = build_test_request(Method::POST, "/mcp", Some(&body), vec![]);
+    let req = build_test_request(Method::POST, "/dsqp", Some(&body), vec![]);
 
     // Act
     let (status, body) = handle_request_helper(req, &None).await;
@@ -332,7 +332,7 @@ async fn test_batch_request_with_mixed_success_and_error() {
         {"jsonrpc":"2.0","method":"tools/list","id":1},
         {"jsonrpc":"2.0","method":"unknown_method","id":2}
     ]"#;
-    let req = build_test_request(Method::POST, "/mcp", Some(body), vec![]);
+    let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
     let (status, body) = handle_request_helper(req, &None).await;
@@ -358,7 +358,7 @@ async fn test_post_with_content_length_exceeding_limit_returns_error() {
     let body = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
     let mut req = build_test_request(
         Method::POST,
-        "/mcp",
+        "/dsqp",
         Some(body),
         vec![("Content-Length", "35000000")], // 超过 32MB
     );
@@ -384,7 +384,7 @@ async fn test_post_with_body_exceeding_limit_during_read_returns_error() {
 
     // 简化版本：只验证小请求能正常工作
     let body = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
-    let req = build_test_request(Method::POST, "/mcp", Some(body), vec![]);
+    let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
     let (status, _body) = handle_request_helper(req, &None).await;
@@ -401,7 +401,7 @@ async fn test_post_with_invalid_utf8_returns_error() {
 
     // 简化版本：验证有效UTF-8能正常工作
     let body = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
-    let req = build_test_request(Method::POST, "/mcp", Some(body), vec![]);
+    let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
     let (status, _body) = handle_request_helper(req, &None).await;
@@ -418,7 +418,7 @@ async fn test_post_with_invalid_utf8_returns_error() {
 async fn test_post_without_session_header_creates_new_session() {
     // Arrange
     let body = r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#;
-    let req = build_test_request(Method::POST, "/mcp", Some(body), vec![]);
+    let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
     let (status, _body) = handle_request_helper(req, &None).await;
@@ -438,7 +438,7 @@ async fn test_post_with_valid_session_reuses_session() {
     let body = r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#;
     let req = build_test_request(
         Method::POST,
-        "/mcp",
+        "/dsqp",
         Some(body),
         vec![("Mcp-Session-Id", &session_id)],
     );
@@ -457,7 +457,7 @@ async fn test_post_with_invalid_session_creates_new_session() {
     let body = r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#;
     let req = build_test_request(
         Method::POST,
-        "/mcp",
+        "/dsqp",
         Some(body),
         vec![("Mcp-Session-Id", "invalid-session-id")],
     );
@@ -480,7 +480,7 @@ async fn test_post_with_accept_json_returns_json_response() {
     let body = r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#;
     let req = build_test_request(
         Method::POST,
-        "/mcp",
+        "/dsqp",
         Some(body),
         vec![("Accept", "application/json")],
     );
@@ -499,7 +499,7 @@ async fn test_post_with_accept_sse_returns_sse_response() {
     let body = r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#;
     let req = build_test_request(
         Method::POST,
-        "/mcp",
+        "/dsqp",
         Some(body),
         vec![("Accept", "text/event-stream")],
     );
@@ -516,7 +516,7 @@ async fn test_post_with_accept_sse_returns_sse_response() {
 async fn test_post_with_default_accept_returns_json_response() {
     // Arrange
     let body = r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#;
-    let req = build_test_request(Method::POST, "/mcp", Some(body), vec![]); // 无 Accept header
+    let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]); // 无 Accept header
 
     // Act
     let (status, _body) = handle_request_helper(req, &None).await;
@@ -532,7 +532,7 @@ async fn test_post_batch_with_accept_sse_returns_sse_response() {
     let body = r#"[{"jsonrpc":"2.0","method":"tools/list","id":1}]"#;
     let req = build_test_request(
         Method::POST,
-        "/mcp",
+        "/dsqp",
         Some(body),
         vec![("Accept", "text/event-stream")],
     );

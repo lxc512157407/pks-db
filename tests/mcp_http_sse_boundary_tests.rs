@@ -333,7 +333,7 @@ fn build_sse_response_valid_session_single_returns_sse() {
     // Mcp-Session-Id header 应回传
     let sid = resp
         .headers()
-        .get("mcp-session-id")
+        .get("dsqp-session-id")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert_eq!(

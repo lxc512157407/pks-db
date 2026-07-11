@@ -3,10 +3,10 @@
 /// **目的**：为覆盖率仅 45.41% 的 MCP 模块补充关键测试
 ///
 /// **覆盖重点**：
-/// - src/mcp/mod.rs 中的公共 API
-/// - src/mcp/http.rs 的 HTTP 处理逻辑
-/// - src/mcp/http_session.rs 的会话管理
-/// - src/mcp/http_sse.rs 的 SSE 事件流
+/// - src/dsqp/mod.rs 中的公共 API
+/// - src/dsqp/http.rs 的 HTTP 处理逻辑
+/// - src/dsqp/http_session.rs 的会话管理
+/// - src/dsqp/http_sse.rs 的 SSE 事件流
 ///
 /// **铁律 17 合规**：
 /// - AAA 三段式结构
@@ -84,7 +84,7 @@ mod http_session_tests {
     // （generate_session_id / create_session / session_exists /
     //  remove_session / cleanup_expired_sessions）。这些方法在 MCP 重设计后
     //  已从 McpServer 移除，会话管理迁移到 `http-server` feature 下的
-    //  `SessionManager`（见 src/mcp/http_session.rs）。本补充测试文件不引入
+    //  `SessionManager`（见 src/dsqp/http_session.rs）。本补充测试文件不引入
     //  新依赖，故将原会话测试一律标记为 #[ignore] 并清空 Body。
 
     #[test]

@@ -346,23 +346,24 @@ fn bug_concurrent_put_same_key_different_values() {
 /// **潜在Bug**: 在 TTL 即将过期时访问，可能存在竞态窗口
 #[test]
 fn bug_ttl_expiration_race_condition() {
-    use pks_db::cache::ttl_bridge::{register_ttl, is_expired};
+    use pks_db::storage::ttl::TtlManager;
 
+    let ttl = TtlManager::new();
     let table = "ttl_race_test";
     let key = 9999;
 
     // 注册 1 秒 TTL
-    register_ttl(table, key, 1);
+    ttl.register(table, key, 1);
 
     // 在即将过期时（900ms）频繁检查
     let start = std::time::Instant::now();
     while start.elapsed() < std::time::Duration::from_millis(1100) {
-        let _ = is_expired(table, key);
+        let _ = ttl.is_expired(table, key);
         // 不要 sleep，高频访问
     }
 
     // 最终应该过期
-    assert!(is_expired(table, key), "应该最终过期");
+    assert!(ttl.is_expired(table, key), "应该最终过期");
 
     // 如果这里 panic 或行为不一致，说明发现了 TTL 过期的竞态 bug
 }

@@ -1,0 +1,361 @@
+//! 性能指标收集模块
+//!
+//! 收集系统运行的关键性能指标
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use std::collections::HashMap;
+use crate::monitoring::histogram::LatencyHistogram;
+
+/// 性能指标收集器
+pub struct PerformanceMetrics {
+    /// 总查询数
+    total_queries: AtomicU64,
+    /// 总错误数
+    total_errors: AtomicU64,
+    /// 总延迟（微秒）
+    total_latency_us: AtomicU64,
+    /// 按查询类型统计
+    query_type_stats: RwLock<HashMap<String, QueryTypeStats>>,
+    /// 缓存命中数
+    cache_hits: AtomicU64,
+    /// 缓存未命中数
+    cache_misses: AtomicU64,
+    /// 延迟直方图
+    latency_histogram: LatencyHistogram,
+}
+
+/// 查询类型统计
+#[derive(Debug, Clone)]
+pub struct QueryTypeStats {
+    /// 查询次数
+    pub count: u64,
+    /// 错误次数
+    pub errors: u64,
+    /// 总延迟（微秒）
+    pub total_latency_us: u64,
+}
+
+impl PerformanceMetrics {
+    /// 创建新的性能指标收集器
+    pub fn new() -> Self {
+        Self {
+            total_queries: AtomicU64::new(0),
+            total_errors: AtomicU64::new(0),
+            total_latency_us: AtomicU64::new(0),
+            query_type_stats: RwLock::new(HashMap::new()),
+            cache_hits: AtomicU64::new(0),
+            cache_misses: AtomicU64::new(0),
+            latency_histogram: LatencyHistogram::new(
+                "query_latency".to_string(),
+                10000, // 最多保存10000个样本
+                vec![0.5, 0.95, 0.99], // P50, P95, P99
+            ),
+        }
+    }
+
+    /// 记录查询完成
+    pub fn record_query(&self, query_type: &str, success: bool, latency_us: u64) {
+        // 更新全局统计
+        self.total_queries.fetch_add(1, Ordering::Relaxed);
+        self.total_latency_us.fetch_add(latency_us, Ordering::Relaxed);
+
+        if !success {
+            self.total_errors.fetch_add(1, Ordering::Relaxed);
+        }
+
+        // 更新查询类型统计
+        let mut stats = self.query_type_stats.write().unwrap();
+        let type_stat = stats.entry(query_type.to_string()).or_insert_with(|| QueryTypeStats {
+            count: 0,
+            errors: 0,
+            total_latency_us: 0,
+        });
+
+        type_stat.count += 1;
+        if !success {
+            type_stat.errors += 1;
+        }
+        type_stat.total_latency_us += latency_us;
+
+        // 记录到直方图
+        self.latency_histogram.record_latency(std::time::Duration::from_micros(latency_us));
+    }
+
+    /// 记录缓存访问
+    pub fn record_cache_hit(&self, cache_type: &str, hit: bool) {
+        if hit {
+            self.cache_hits.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.cache_misses.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// 获取性能快照
+    pub fn snapshot(&self) -> super::PerformanceSnapshot {
+        let query_stats = self.query_type_stats.read().unwrap();
+        let mut type_stats_summary = HashMap::new();
+
+        for (query_type, stats) in query_stats.iter() {
+            type_stats_summary.insert(query_type.clone(), (stats.count, stats.errors));
+        }
+
+        super::PerformanceSnapshot {
+            total_queries: self.total_queries.load(Ordering::Relaxed),
+            total_errors: self.total_errors.load(Ordering::Relaxed),
+            total_latency_us: self.total_latency_us.load(Ordering::Relaxed),
+            latency_percentiles: self.latency_histogram.percentiles(),
+            cache_hits: self.cache_hits.load(Ordering::Relaxed),
+            cache_misses: self.cache_misses.load(Ordering::Relaxed),
+        }
+    }
+
+    /// 按查询类型获取统计
+    pub fn query_type_stats(&self) -> HashMap<String, QueryTypeStats> {
+        self.query_type_stats.read().unwrap().iter().map(|(k, v)| {
+            (k.clone(), v.clone())
+        }).collect()
+    }
+
+    /// 清空所有统计数据
+    pub fn clear(&self) {
+        self.total_queries.store(0, Ordering::Relaxed);
+        self.total_errors.store(0, Ordering::Relaxed);
+        self.total_latency_us.store(0, Ordering::Relaxed);
+        self.cache_hits.store(0, Ordering::Relaxed);
+        self.cache_misses.store(0, Ordering::Relaxed);
+        self.latency_histogram.clear();
+
+        if let Ok(mut stats) = self.query_type_stats.write() {
+            stats.clear();
+        }
+    }
+}
+
+impl Default for PerformanceMetrics {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 性能指标快照
+#[derive(Debug, Clone)]
+pub struct PerformanceSnapshot {
+    /// 总查询数
+    pub total_queries: u64,
+    /// 总错误数
+    pub total_errors: u64,
+    /// 总延迟（微秒）
+    pub total_latency_us: u64,
+    /// 延迟百分位数（P50, P95, P99）(秒)
+    pub latency_percentiles: Vec<(f64, u64)>,
+    /// 缓存命中数
+    pub cache_hits: u64,
+    /// 缓存未命中数
+    pub cache_misses: u64,
+}
+
+/// 系统健康状态
+#[derive(Debug, Clone, PartialEq)]
+pub enum HealthStatusValue {
+    Healthy,
+    Warning,
+    Critical,
+}
+
+/// 健康状态详细信息
+#[derive(Debug, Clone)]
+pub struct HealthStatus {
+    /// 整体状态
+    pub status: HealthStatusValue,
+    /// 运行时长（秒）
+    pub uptime_secs: u64,
+    /// 总查询数
+    pub total_queries: u64,
+    /// 错误率（0-1）
+    pub error_rate: f64,
+    /// 平均延迟（毫秒）
+    pub avg_latency_ms: f64,
+    /// 缓存命中率（0-1）
+    pub cache_hit_rate: f64,
+}
+
+/// 监控系统主结构
+pub struct MonitoringSystem {
+    /// 性能指标
+    performance: PerformanceMetrics,
+    /// 配置
+    config: super::MonitoringConfig,
+    /// 结构化日志器
+    logger: Option<Arc<super::StructuredLogger>>,
+    /// 分布式追踪器
+    tracer: Option<Arc<super::QueryTracer>>,
+    /// 启动时间
+    start_time: std::time::Instant,
+}
+
+impl MonitoringSystem {
+    /// 创建新的监控系统
+    pub fn new(config: super::MonitoringConfig) -> Self {
+        let logger = if config.enable_logging {
+            Some(Arc::new(super::StructuredLogger::new()))
+        } else {
+            None
+        };
+
+        let tracer = if config.enable_tracing {
+            Some(Arc::new(super::QueryTracer::new()))
+        } else {
+            None
+        };
+
+        Self {
+            performance: PerformanceMetrics::new(),
+            config,
+            logger,
+            tracer,
+            start_time: std::time::Instant::now(),
+        }
+    }
+
+    /// 使用默认配置创建
+    pub fn with_defaults() -> Self {
+        Self::new(super::MonitoringConfig::default())
+    }
+
+    /// 记录查询完成
+    pub fn record_query(&self, query_type: &str, success: bool, latency_us: u64) {
+        if self.config.enable_performance {
+            self.performance.record_query(query_type, success, latency_us);
+
+            // 记录到结构化日志
+            if let Some(ref logger) = self.logger {
+                logger.log_query(query_type, success, latency_us);
+            }
+        }
+    }
+
+    /// 记录缓存命中
+    pub fn record_cache_hit(&self, cache_type: &str, hit: bool) {
+        if self.config.enable_cache {
+            self.performance.record_cache_hit(cache_type, hit);
+
+            // 记录到结构化日志
+            if let Some(ref logger) = self.logger {
+                logger.log_cache_access(cache_type, hit);
+            }
+        }
+    }
+
+    /// 创建新的追踪上下文
+    pub fn create_trace_context(&self, query: &str) -> Option<super::TraceContext> {
+        if let Some(ref tracer) = self.tracer {
+            Some(tracer.create_context(query))
+        } else {
+            None
+        }
+    }
+
+    /// 获取性能指标快照
+    pub fn performance_snapshot(&self) -> PerformanceSnapshot {
+        self.performance.snapshot()
+    }
+
+    /// 获取系统健康状态
+    pub fn health_status(&self) -> HealthStatus {
+        let perf = self.performance_snapshot();
+
+        // 计算错误率
+        let error_rate = if perf.total_queries > 0 {
+            perf.total_errors as f64 / perf.total_queries as f64
+        } else {
+            0.0
+        };
+
+        // 计算平均延迟
+        let avg_latency_ms = if perf.total_queries > 0 {
+            (perf.total_latency_us / perf.total_queries) as f64 / 1000.0
+        } else {
+            0.0
+        };
+
+        // 计算缓存命中率
+        let cache_hit_rate = if perf.cache_hits + perf.cache_misses > 0 {
+            perf.cache_hits as f64 / (perf.cache_hits + perf.cache_misses) as f64
+        } else {
+            0.0
+        };
+
+        let status = match (error_rate, avg_latency_ms) {
+            (rate, _) if rate > 0.05 => HealthStatusValue::Critical,
+            (_, latency) if latency > 1000.0 => HealthStatusValue::Warning,
+            _ => HealthStatusValue::Healthy,
+        };
+
+        HealthStatus {
+            status,
+            uptime_secs: self.uptime_secs(),
+            total_queries: perf.total_queries,
+            error_rate,
+            avg_latency_ms,
+            cache_hit_rate,
+        }
+    }
+
+    /// 获取系统运行时间（秒）
+    pub fn uptime_secs(&self) -> u64 {
+        self.start_time.elapsed().as_secs()
+    }
+
+    /// 导出 Prometheus 格式指标
+    pub fn export_prometheus_metrics(&self) -> String {
+        let mut output = String::new();
+
+        // 系统运行时间
+        let uptime = self.uptime_secs();
+        output.push_str(&format!("# HELP pks_uptime_seconds Uptime in seconds\n"));
+        output.push_str(&format!("# TYPE pks_uptime_seconds gauge\n"));
+        output.push_str(&format!("pks_uptime_seconds {}\n\n", uptime));
+
+        // 性能指标
+        let perf = self.performance_snapshot();
+        output.push_str(&format!("# HELP pks_queries_total Total number of queries\n"));
+        output.push_str(&format!("# TYPE pks_queries_total counter\n"));
+        output.push_str(&format!("pks_queries_total {}\n\n", perf.total_queries));
+
+        output.push_str(&format!("# HELP pks_query_errors_total Total number of query errors\n"));
+        output.push_str(&format!("# TYPE pks_query_errors_total counter\n"));
+        output.push_str(&format!("pks_query_errors_total {}\n\n", perf.total_errors));
+
+        output.push_str(&format!("# HELP pks_query_latency_seconds Query latency in seconds\n"));
+        output.push_str(&format!("# TYPE pks_query_latency_seconds histogram\n"));
+        output.push_str(&format!("pks_query_latency_seconds_sum {}\n", perf.total_latency_us as f64 / 1_000_000.0));
+        output.push_str(&format!("pks_query_latency_seconds_count {}\n\n", perf.total_queries));
+
+        // 延迟百分位数
+        for (percentile, value) in perf.latency_percentiles.iter() {
+            let label = (percentile * 100.0) as u64;
+            let value_as_sec = (*value as f64) / 1_000_000.0;
+            output.push_str(&format!("pks_query_latency_seconds{{percentile=\"P{}\"}} {}\n", label, value_as_sec));
+        }
+
+        output.push_str(&format!("# HELP pks_cache_hits_total Total cache hits\n"));
+        output.push_str(&format!("# TYPE pks_cache_hits_total counter\n"));
+        output.push_str(&format!("pks_cache_hits_total {}\n\n", perf.cache_hits));
+
+        output.push_str(&format!("# HELP pks_cache_misses_total Total cache misses\n"));
+        output.push_str(&format!("# TYPE pks_cache_misses_total counter\n"));
+        output.push_str(&format!("pks_cache_misses_total {}\n\n", perf.cache_misses));
+
+        // 缓存命中率
+        let total_cache_accesses = perf.cache_hits + perf.cache_misses;
+        if total_cache_accesses > 0 {
+            let hit_rate = perf.cache_hits as f64 / total_cache_accesses as f64;
+            output.push_str(&format!("# HELP pks_cache_hit_rate Cache hit rate (0-1)\n"));
+            output.push_str(&format!("# TYPE pks_cache_hit_rate gauge\n"));
+            output.push_str(&format!("pks_cache_hit_rate {:.4}\n\n", hit_rate));
+        }
+
+        output
+    }
+}

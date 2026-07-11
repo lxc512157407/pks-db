@@ -36,6 +36,13 @@ impl QueryPlanner {
     /// Build a query plan for the given DSQP request.
     /// Checks plan cache first; if miss, builds and caches.
     pub fn plan(&self, req: &DsqpRequest, region_mgr: Option<&RegionManager>) -> QueryPlan {
+        // 工作项4：先查计划缓存，命中则直接复用，跳过 extract_tables / fast_path /
+        // join_hops / region 剪枝的重建。计划缓存经工作项3（executor 复用）已跨请求
+        // 共享——此前 plan() 只写不读（cached_plan() 从未被调用），现在激活读取。
+        if let Some(cached) = self.cached_plan(req) {
+            tracing::debug!("查询计划缓存命中，跳过重建");
+            return cached;
+        }
         let tables = self.extract_tables(req);
         let fast_path = self.is_fast_path(req, &tables);
         let join_hops = self.derive_join_hops(req, &tables);
@@ -50,7 +57,7 @@ impl QueryPlanner {
         );
 
         let fingerprint = cache::fingerprint(
-            &format!("{:?}", req.operation),
+            &req.operation.to_string(),
             &req.table,
             &req.filters,
             &req.fields,
@@ -80,7 +87,7 @@ impl QueryPlanner {
     /// Try to get a cached plan for this request.
     pub fn cached_plan(&self, req: &DsqpRequest) -> Option<QueryPlan> {
         let fingerprint = cache::fingerprint(
-            &format!("{:?}", req.operation),
+            &req.operation.to_string(),
             &req.table,
             &req.filters,
             &req.fields,
@@ -349,5 +356,71 @@ impl QueryPlanner {
             }
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::RelationGraph;
+    use crate::protocol::DsqpOperation;
+    use dashmap::DashMap;
+
+    fn make_planner() -> QueryPlanner {
+        QueryPlanner::new(
+            Arc::new(PlanCache::<Value>::new(64)),
+            Arc::new(DashMap::new()),
+            Arc::new(RelationGraph::new()),
+        )
+    }
+
+    /// 工作项5：锁死 `plan()` 用 `req.operation.to_string()`（Display）而非
+    /// `format!("{:?}", ...)`（Debug）。`dispatch.rs:121` 的结果缓存键同样用
+    /// `to_string()`（dispatch.rs:116）—— 两套缓存的 operation 序列化必须一致，
+    /// 否则同一查询算出不同指纹，跨缓存关联（计划缓存 ↔ 结果缓存）失效。
+    #[test]
+    fn plan_fingerprint_uses_operation_display_not_debug() {
+        let planner = make_planner();
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            ..Default::default()
+        };
+        let plan = planner.plan(&req, None);
+        let expected = cache::fingerprint(
+            &req.operation.to_string(),
+            &req.table,
+            &req.filters,
+            &req.fields,
+        );
+        assert_eq!(
+            plan.fingerprint, expected,
+            "plan() 必须用 to_string() 序列化 operation，与 dispatch 结果缓存键保持一致"
+        );
+    }
+
+    /// 工作项4：验证计划缓存激活——首次 plan() 写缓存，再次 plan() 命中缓存路径。
+    #[test]
+    fn plan_cache_hit_on_second_plan_call() {
+        use serde_json::json;
+        let planner = make_planner();
+        let mut filters = std::collections::HashMap::new();
+        filters.insert("users".to_string(), json!({"id": {"$eq": 1}}));
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            filters,
+            ..Default::default()
+        };
+        let plan1 = planner.plan(&req, None);
+        assert!(
+            planner.cached_plan(&req).is_some(),
+            "首次 plan() 后 cached_plan 应命中"
+        );
+        // 第二次 plan() 应走缓存命中路径（plan 首行 cached_plan 返回 Some 直接 return）
+        let plan2 = planner.plan(&req, None);
+        assert_eq!(plan1.fingerprint, plan2.fingerprint);
+        assert_eq!(plan1.fast_path, plan2.fast_path);
+        assert_eq!(plan1.involved_tables, plan2.involved_tables);
     }
 }

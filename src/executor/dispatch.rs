@@ -75,7 +75,7 @@ impl DsqpExecutor {
 
     // ─── 前置处理 ───
 
-    /// 幂等检查 + 缓存查询
+    /// 幂等检查 + 模式缓存检查 + 结果缓存查询
     fn check_idempotency_and_cache(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         // 幂等检查
         if let Some(ref key) = req.idempotency_key
@@ -90,6 +90,12 @@ impl DsqpExecutor {
 
         // 缓存检查（仅 Select）
         if req.operation == DsqpOperation::Select {
+            // 工作项4：原模式缓存（CacheManager.plan_cache，pattern_fingerprint 键）
+            // 是只写不读的死代码（命中后 TODO continue 原流程），已删除。
+            // 计划缓存统一由 QueryPlanner.plan_cache 承担（planner_core.rs plan()
+            // 首行查缓存），两套重复设施合并为生效的一套。
+
+            // 精确值缓存检查
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
             let fp = cache::fingerprint(
                 &req.operation.to_string(),

@@ -26,6 +26,7 @@ mod dedup_graph_altindex_camal;
 mod delete;
 mod diskann_ops;
 mod dispatch;
+// mod dispatch_optimized; // 🔴 暂时禁用：未完成的性能优化版本，有编译错误
 mod dispatch_guard;
 mod dispatch_post;
 mod dispatch_validate;

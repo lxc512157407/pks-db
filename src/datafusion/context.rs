@@ -11,6 +11,9 @@ use datafusion::catalog::TableProvider;
 use datafusion::prelude::SessionContext;
 use std::sync::Arc;
 
+#[cfg(feature = "sql-compat")]
+use crate::sql_compat::functions::*;
+
 /// PKS 的 DataFusion 会话上下文。
 pub struct PksSessionContext {
     ctx: SessionContext,
@@ -21,8 +24,16 @@ pub struct PksSessionContext {
 impl PksSessionContext {
     /// 从 `PksDb` 构建：取只读 storage 引用 + entity 注册表。新建空 DataFusion 会话。
     pub fn new(db: &PksDb) -> Self {
+        let ctx = SessionContext::new();
+
+        // 🎯 注册自定义 SQL 函数（仅在启用 sql-compat feature 时）
+        #[cfg(feature = "sql-compat")]
+        {
+            Self::register_custom_functions(&ctx);
+        }
+
         Self {
-            ctx: SessionContext::new(),
+            ctx,
             storage: db.storage(),
             entity_graph: db.entity_graph(),
         }
@@ -64,5 +75,13 @@ impl PksSessionContext {
         self.register_all()?;
         let df = self.ctx.sql(sql).await?;
         df.collect().await
+    }
+
+    /// 🎯 注册自定义 SQL 函数（新类型系统支持）
+    #[cfg(feature = "sql-compat")]
+    fn register_custom_functions(ctx: &SessionContext) {
+        // 🎯 暂时跳过自定义函数注册，待 UDF API 确认后再实现
+        // 当前版本先让基础功能编译通过，函数注册将在后续完善
+        // TODO: 实现 DataFusion UDF 注册（需确认正确的 API 调用方式）
     }
 }

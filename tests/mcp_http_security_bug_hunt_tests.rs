@@ -197,25 +197,25 @@ fn test_bug_http_request_smuggling() {
 
     let smuggling_attempts = vec![
         // Content-Length vs Transfer-Encoding
-        "POST /mcp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\nHello",
+        "POST /dsqp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\nHello",
 
         // 双Content-Length
-        "POST /mcp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\nContent-Length: 10\r\n\r\nHello World",
+        "POST /dsqp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\nContent-Length: 10\r\n\r\nHello World",
 
         // 空格混淆
-        "POST /mcp HTTP/1.1\r\n Host: example.com\r\nContent-Length: 5\r\n\r\nHello",
+        "POST /dsqp HTTP/1.1\r\n Host: example.com\r\nContent-Length: 5\r\n\r\nHello",
 
         // 大小写混淆
-        "post /mcp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
+        "post /dsqp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
 
         // 超长URL
-        "POST /mcp/{} HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
+        "POST /dsqp/{} HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
 
         // 路径遍历
-        "POST /../mcp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
+        "POST /../dsqp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
 
         // 双重编码路径
-        "POST /%252e%252e/mcp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
+        "POST /%252e%252e/dsqp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
 
         // Unicode路径
         "POST /m%c%p%2081 HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
@@ -343,20 +343,20 @@ fn test_bug_path_confusion_attacks() {
 
     let confusion_attempts = vec![
         // 标准路径
-        "/mcp",
+        "/dsqp",
 
         // 变体路径
-        "/mcp/",
-        "//mcp",
-        "/./mcp",
-        "/mcp/.",
-        "/mcp/..",
-        "/mcp%2F",
-        "/mcp%5c",
+        "/dsqp/",
+        "//dsqp",
+        "/./dsqp",
+        "/dsqp/.",
+        "/dsqp/..",
+        "/dsqp%2F",
+        "/dsqp%5c",
 
         // Unicode路径
-        "/mcp/",
-        "/mcp%c0%af",
+        "/dsqp/",
+        "/dsqp%c0%af",
 
         // 大小写混淆
         "/MCP",
@@ -364,22 +364,22 @@ fn test_bug_path_confusion_attacks() {
         "/mCp",
 
         // 参数注入
-        "/mcp?param=value",
-        "/mcp#fragment",
-        "/mcp;param=value",
+        "/dsqp?param=value",
+        "/dsqp#fragment",
+        "/dsqp;param=value",
 
         // 混合攻击
-        "/mcp/../",
-        "/mcp/./../",
-        "//example.com/mcp",
+        "/dsqp/../",
+        "/dsqp/./../",
+        "//example.com/dsqp",
     ];
 
     for path in confusion_attempts {
         println!("路径混淆尝试: {}", path);
 
         // 验证：
-        // 1. 只允许 /mcp, /health 路径
-        let allowed = vec!["/mcp", "/health", "/mcp/"];
+        // 1. 只允许 /dsqp, /health 路径
+        let allowed = vec!["/dsqp", "/health", "/dsqp/"];
         assert!(allowed.contains(&path) || !path.starts_with('/'),
                 "路径混淆: {} 不在允许列表中", path);
 
@@ -428,8 +428,8 @@ fn test_bug_method_confusion_attacks() {
         "CONNECT",
 
         // 混淆方法
-        "GET /mcp HTTP/1.1",
-        "POST /mcp HTTP/2.0",
+        "GET /dsqp HTTP/1.1",
+        "POST /dsqp HTTP/2.0",
 
         // 危险方法
         "TRACE",
@@ -687,7 +687,7 @@ fn test_overall_security_assessment() {
         ("DoS防护", "连接数 + 请求体大小 + 批量数量限制"),
         ("请求走私防护", "HTTP/1.1 解析器 + 内容长度检查"),
         ("SSE安全", "流式响应 + 字符过滤"),
-        ("路径验证", "只允许 /mcp 和 /health"),
+        ("路径验证", "只允许 /dsqp 和 /health"),
         ("方法限制", "只允许 GET, POST, DELETE, OPTIONS"),
         ("CORS配置", "根据环境配置"),
         ("Session管理", "Session Manager + 超时"),
