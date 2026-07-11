@@ -6,6 +6,7 @@
 //! 修复 A-72 / A-76 / A-84-1：3 处同源 SSRF 漏洞统一收敛至此。
 
 use crate::error::{PksError, PksResult};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 
 /// 校验用户提供的 URL 是否指向安全（非内网）目标。
 ///
@@ -115,6 +116,109 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
         )));
     }
     Ok(())
+}
+
+/// 在 [`validate_safe_url`] 文本防护之上，对 host 做 DNS 解析并逐 IP 复检，堵 DNS rebinding。
+///
+/// 流程：先 `validate_safe_url`（拦文本层绕过——进制 IP、IPv4 映射 IPv6、`.local` 后缀等），
+/// 再把 host 解析为 IP，每个用 [`is_ip_unsafe`] 复检；任一命中内网即拒绝。
+///
+/// **已知限制（TOCTOU）**：解析与实际连接之间存在窗口（解析时合法、连接时被改）。
+/// 彻底修复需把已校验 IP 固定进连接（自定义 `connect` / reqwest `resolve`），属后续工作。
+/// 本函数覆盖最常见的 rebinding（解析阶段即拦截）。
+pub fn resolve_and_validate(url: &str) -> PksResult<()> {
+    validate_safe_url(url)?;
+    let lower = url.trim().to_ascii_lowercase();
+    let rest = if lower.strip_prefix("https://").is_some() {
+        &url.trim()[8..]
+    } else {
+        // validate_safe_url 已确保 scheme 合法；此处必为 http://
+        &url.trim()[7..]
+    };
+    let raw_host = extract_host(rest);
+    // 去方括号（IPv6 字面量），与 validate_safe_url 内部一致
+    let host = raw_host.trim_start_matches('[').trim_end_matches(']');
+
+    // host 已是 IP 字面量时直接判定（validate_safe_url 已过滤不安全者，此处双保险且跳过 DNS）
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_ip_unsafe(ip) {
+            return Err(PksError::ValidationError(format!(
+                "URL 指向受限地址 {}（IP 字面量复检）: {}",
+                ip, url
+            )));
+        }
+        return Ok(());
+    }
+
+    // 域名：DNS 解析后逐 IP 复检（端口仅用于触发解析，取 scheme 默认值）
+    let port: u16 = if lower.starts_with("https://") { 443 } else { 80 };
+    match (host, port).to_socket_addrs() {
+        Ok(addrs) => {
+            let mut resolved = false;
+            for addr in addrs {
+                resolved = true;
+                if is_ip_unsafe(addr.ip()) {
+                    return Err(PksError::ValidationError(format!(
+                        "URL 解析到受限内网地址 {}（DNS rebinding 防护）: {}",
+                        addr.ip(), url
+                    )));
+                }
+            }
+            if !resolved {
+                return Err(PksError::ValidationError(format!(
+                    "URL host 无 DNS 记录: {}",
+                    url
+                )));
+            }
+            Ok(())
+        }
+        Err(e) => Err(PksError::ValidationError(format!(
+            "URL DNS 解析失败 {}: {}",
+            url, e
+        ))),
+    }
+}
+
+/// 判定已解析的 IP 是否指向受限内网/回环/link-local（DNS rebinding 防护层）。
+/// 语义对齐 [`is_unsafe_host`] / [`check_ipv4`] / [`is_unsafe_ipv6`]，但作用于 `IpAddr`。
+fn is_ip_unsafe(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_ipv4_unsafe_addr(v4),
+        IpAddr::V6(v6) => is_ipv6_unsafe_addr(&v6),
+    }
+}
+
+fn is_ipv4_unsafe_addr(v4: Ipv4Addr) -> bool {
+    let [a, _b, _c, _d] = v4.octets();
+    v4.is_loopback() // 127.0.0.0/8
+        || v4.is_unspecified() // 0.0.0.0
+        || v4.is_private() // 10 / 172.16-31 / 192.168
+        || v4.is_link_local() // 169.254（含云元数据 169.254.169.254）
+        || a == 0 // 0.0.0.0/8 本网络（std is_unspecified 仅判全 0）
+}
+
+fn is_ipv6_unsafe_addr(v6: &Ipv6Addr) -> bool {
+    if v6.is_loopback() || v6.is_unspecified() {
+        return true;
+    }
+    let s = v6.segments();
+    // fe80::/10 链路本地（含云元数据风险）
+    if (s[0] & 0xffc0) == 0xfe80 {
+        return true;
+    }
+    // fc00::/7 唯一本地 ULA（= IPv4 RFC1918 私有段）
+    if (s[0] & 0xfe00) == 0xfc00 {
+        return true;
+    }
+    // ::ffff:a.b.c.d IPv4 映射：o[10..12] == 0xffff，内嵌 IPv4 复用 IPv4 判定
+    let o = v6.octets();
+    if o[0..10].iter().all(|&x| x == 0) && o[10] == 0xff && o[11] == 0xff {
+        let embedded = Ipv4Addr::new(o[12], o[13], o[14], o[15]);
+        if is_ipv4_unsafe_addr(embedded) {
+            return true;
+        }
+    }
+    false
 }
 
 /// 检查是否为数值 IP 表示法（十进制、十六进制、八进制）
@@ -519,6 +623,42 @@ fn is_unsafe_ipv6(normalized: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_ip_unsafe_flags_internal_and_allows_public() {
+        // IPv4 受限
+        assert!(is_ip_unsafe("127.0.0.1".parse().unwrap()));
+        assert!(is_ip_unsafe("10.0.0.1".parse().unwrap()));
+        assert!(is_ip_unsafe("192.168.1.1".parse().unwrap()));
+        assert!(is_ip_unsafe("172.20.0.1".parse().unwrap()));
+        assert!(is_ip_unsafe("169.254.169.254".parse().unwrap())); // 云元数据
+        assert!(is_ip_unsafe("0.0.0.0".parse().unwrap()));
+        // IPv4 公网安全
+        assert!(!is_ip_unsafe("93.184.216.34".parse().unwrap())); // example.com
+        assert!(!is_ip_unsafe("8.8.8.8".parse().unwrap()));
+        // IPv6 受限
+        assert!(is_ip_unsafe("::1".parse().unwrap()));
+        assert!(is_ip_unsafe("::".parse().unwrap()));
+        assert!(is_ip_unsafe("fe80::1".parse().unwrap())); // 链路本地
+        assert!(is_ip_unsafe("fd00::1".parse().unwrap())); // ULA
+        assert!(is_ip_unsafe("::ffff:169.254.169.254".parse().unwrap())); // 映射云元数据
+        assert!(is_ip_unsafe("::ffff:127.0.0.1".parse().unwrap())); // 映射回环
+        // IPv6 公网安全
+        assert!(!is_ip_unsafe("2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()));
+        assert!(!is_ip_unsafe("::ffff:93.184.216.34".parse().unwrap())); // 映射公网 IP 安全
+    }
+
+    #[test]
+    fn resolve_and_validate_ip_literal_skips_dns() {
+        // IP 字面量分支不走 DNS（无网络依赖）
+        assert!(resolve_and_validate("http://127.0.0.1/x").is_err());
+        assert!(resolve_and_validate("http://169.254.169.254/latest").is_err());
+        assert!(resolve_and_validate("http://[::1]/").is_err());
+        assert!(resolve_and_validate("http://[fe80::1]/").is_err());
+        assert!(resolve_and_validate("http://[::ffff:127.0.0.1]/").is_err());
+        // 公网 IP 字面量通过（不触发 DNS）
+        assert!(resolve_and_validate("http://93.184.216.34/").is_ok());
+    }
 
     #[test]
     #[allow(clippy::cognitive_complexity)]

@@ -41,8 +41,8 @@ impl DsqpExecutor {
     /// HTTP URL：用 std::net::TcpStream 发送原始 HTTP 请求（零额外依赖）
     /// HTTPS URL：当启用 `remote-embed` feature 时用 reqwest，否则返回明确错误
     pub(crate) fn execute_webhook(&self, url: &str, payload: &Value) -> PksResult<Value> {
-        // A-72：SSRF 防护——拦截内网/回环/云元数据地址
-        crate::net_guard::validate_safe_url(url)?;
+        // A-72 + A4：SSRF 防护——文本校验 + DNS 解析复检（堵 DNS rebinding）
+        crate::net_guard::resolve_and_validate(url)?;
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err(PksError::ValidationError("无效的 Webhook URL".into()));
         }
@@ -139,6 +139,7 @@ impl DsqpExecutor {
     fn webhook_https_via_reqwest(&self, url: &str, body: &str) -> PksResult<Value> {
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none()) // A4：禁跟随重定向，堵 redirect SSRF
             .build()
             .map_err(|e| PksError::Internal(format!("HTTP 客户端构建失败: {}", e)))?;
 

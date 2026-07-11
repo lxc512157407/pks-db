@@ -250,6 +250,7 @@ impl RemoteProvider {
             #[cfg(feature = "remote-embed")]
             client: reqwest::blocking::Client::builder()
                 .timeout(Duration::from_millis(timeout_ms))
+                .redirect(reqwest::redirect::Policy::none()) // A4：禁跟随重定向，堵 redirect SSRF
                 .build()
                 .unwrap_or_default(),
             degraded: std::sync::atomic::AtomicBool::new(false),
@@ -265,8 +266,8 @@ impl RemoteProvider {
     fn call_remote_api(&self, text: &str) -> Result<Vec<f32>, String> {
         use serde_json::json;
 
-        // A-76：SSRF 防护——拦截内网/回环/云元数据地址
-        crate::net_guard::validate_safe_url(&self.config.endpoint).map_err(|e| e.to_string())?;
+        // A-76 + A4：SSRF 防护——文本校验 + DNS 解析复检（堵 DNS rebinding）
+        crate::net_guard::resolve_and_validate(&self.config.endpoint).map_err(|e| e.to_string())?;
 
         let body = json!({
             "input": text,

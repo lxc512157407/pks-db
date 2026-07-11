@@ -99,8 +99,8 @@ impl DsqpExecutor {
             )));
         }
 
-        // A-84-1：SSRF 防护——拦截内网/回环/云元数据地址
-        crate::net_guard::validate_safe_url(url)?;
+        // A-84-1 + A4：SSRF 防护——文本校验 + DNS 解析复检（堵 DNS rebinding）
+        crate::net_guard::resolve_and_validate(url)?;
 
         #[cfg(feature = "remote-embed")]
         {
@@ -108,6 +108,7 @@ impl DsqpExecutor {
 
             let client = reqwest::blocking::Client::builder()
                 .timeout(Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none()) // A4：禁跟随重定向，堵 redirect SSRF
                 .build()
                 .map_err(|e| PksError::Internal(format!("创建 HTTP 客户端失败: {}", e)))?;
 
