@@ -167,13 +167,5 @@ fn fill_insecure_fallback(bytes: &mut [u8; 16]) {
     }
 }
 
-// ============ 全局单例（向后兼容） ============
-// S-3 NOTE: 保留全局实例以支持现有API，新代码应通过SessionManager实例调用
-
-static GLOBAL_SESSION_MANAGER: once_cell::sync::Lazy<SessionManager> =
-    once_cell::sync::Lazy::new(SessionManager::new);
-
-/// 全局 Session 管理器访问器（向后兼容）
-pub fn global_session_manager() -> &'static SessionManager {
-    &GLOBAL_SESSION_MANAGER
-}
+// D3：全局 Session 单例已删除——零调用方（http.rs 各自用 SessionManager::new() 本地实例）。
+// 消除多实例下 MCP session 跨实例共享的潜在串扰。
