@@ -146,7 +146,9 @@ impl super::McpServer {
 
         let req = DsqpRequest {
             operation,
-            data: json!({"path": path}),
+            // EPMC-002 修复：执行器读 backup_path（非 data.path）。原写 data.path 导致
+            // execute_backup/restore 拿不到路径必报错，且连带绕过 validate_backup_path 路径校验。
+            backup_path: Some(path.to_string()),
             ..Default::default()
         };
 
