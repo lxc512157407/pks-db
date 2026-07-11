@@ -126,6 +126,9 @@ pub struct DsqpExecutor {
     pub(crate) last_integrity_hash: std::sync::RwLock<[u8; 32]>,
     /// S-3 修复：实例级TTL管理器（替代全局静态TTL）
     pub(crate) ttl_manager: Arc<crate::storage::ttl::TtlManager>,
+    /// D1：实例级审计日志管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）。
+    /// 内部已自带 RwLock，外层只 Arc 共享。PksDb 注入同一份，确保衍生执行器审计一致。
+    pub(crate) audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
 }
 
 impl DsqpExecutor {
@@ -176,6 +179,8 @@ impl DsqpExecutor {
             last_integrity_hash: std::sync::RwLock::new([0u8; 32]),
             // S-3 修复：默认创建独立TtlManager；PksDb会通过with_ttl_manager注入共享实例
             ttl_manager: Arc::new(crate::storage::ttl::TtlManager::new()),
+            // D1：默认独立 AuditLogManager；PksDb 通过 with_audit_manager 注入共享实例
+            audit_manager: Arc::new(crate::protocol::audit_log::AuditLogManager::new()),
         }
     }
 
@@ -210,6 +215,18 @@ impl DsqpExecutor {
     /// 必须调用此方法绑定同一份 Arc，否则TTL状态不共享、过期清理不一致。
     pub fn with_ttl_manager(mut self, ttl_manager: Arc<crate::storage::ttl::TtlManager>) -> Self {
         self.ttl_manager = ttl_manager;
+        self
+    }
+
+    /// 注入共享 AuditLogManager（构造器模式，D1 实例级审计隔离）
+    ///
+    /// PksDb 持有唯一的 `AuditLogManager`，所有衍生执行器（backup/restore/async）
+    /// 必须调用此方法绑定同一份 Arc，否则审计日志跨执行器不共享、多实例串扰。
+    pub fn with_audit_manager(
+        mut self,
+        audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
+    ) -> Self {
+        self.audit_manager = audit_manager;
         self
     }
 

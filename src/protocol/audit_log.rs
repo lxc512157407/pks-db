@@ -205,31 +205,8 @@ pub struct AuditInput<'a> {
     pub ip: Option<&'a str>,
 }
 
-// ============ 全局单例（向后兼容） ============
-// S-3 NOTE: 保留全局实例以支持现有API，新代码应通过AuditLogManager实例调用
-
-static GLOBAL_AUDIT_MANAGER: once_cell::sync::Lazy<AuditLogManager> =
-    once_cell::sync::Lazy::new(AuditLogManager::new);
-
-/// 全局审计日志管理器访问器（向后兼容）
-pub fn global_audit_manager() -> &'static AuditLogManager {
-    &GLOBAL_AUDIT_MANAGER
-}
-
-/// 记录审计日志（全局函数，向后兼容）
-pub fn audit(agent_id: &str, input: AuditInput) {
-    GLOBAL_AUDIT_MANAGER.audit(agent_id, input)
-}
-
-/// 查询审计日志（全局函数，向后兼容）
-pub fn query_audit_log(limit: usize, table_filter: Option<&str>) -> Vec<AuditEntry> {
-    GLOBAL_AUDIT_MANAGER.query_audit_log(limit, table_filter)
-}
-
-/// 审计日志总条数（全局函数，向后兼容）
-pub fn audit_log_count() -> usize {
-    GLOBAL_AUDIT_MANAGER.audit_log_count()
-}
+// D1：全局审计单例已删除——审计管理器现由 DsqpExecutor 持有（with_audit_manager 注入），
+// 消除多实例审计串扰。所有调用方已改为 `self.{executor.}audit_manager.<method>()`。
 
 #[cfg(test)]
 mod tests {

@@ -69,12 +69,15 @@ impl PksDb {
         let cache_manager = Arc::new(CacheManager::with_defaults());
         // S-3 修复：创建实例级TTL管理器
         let ttl_manager = Arc::new(TtlManager::new());
+        // D1：实例级审计管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）
+        let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
         let executor = Arc::new(
             DsqpExecutor::new(Arc::clone(&storage))
                 .with_entity_graph(Arc::clone(&entity_graph))
                 .with_relation_graph(Arc::clone(&relation_graph))
                 .with_cache_manager(Arc::clone(&cache_manager))
                 .with_ttl_manager(Arc::clone(&ttl_manager))
+                .with_audit_manager(audit_manager)
                 .with_saga_journal_dir_opt(persist_dir.clone()),
         );
         Ok(Self {
@@ -205,7 +208,7 @@ impl PksDb {
                 crate::error::PksError::IoError(format!("持久化 auto_id.dat 失败: {}", e))
             })?;
         }
-        crate::protocol::audit_log::audit(
+        self.executor.audit_manager.audit(
             "system",
             crate::protocol::audit_log::AuditInput {
                 operation: "create_table",
@@ -241,7 +244,7 @@ impl PksDb {
         self.cache_manager.invalidate_on_ddl(table);
         // 持久化更新后的 entity_graph（覆盖写入最新快照）
         entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
-        crate::protocol::audit_log::audit(
+        self.executor.audit_manager.audit(
             "system",
             crate::protocol::audit_log::AuditInput {
                 operation: "drop_table",
@@ -271,7 +274,7 @@ impl PksDb {
         self.executor.clear_plan_cache();
         // 清空持久化的 schema 目录
         entity_persist::clear_entity_schemas(&self.persist_dir);
-        crate::protocol::audit_log::audit(
+        self.executor.audit_manager.audit(
             "system",
             crate::protocol::audit_log::AuditInput {
                 operation: "clear_all_schemas",
@@ -348,11 +351,9 @@ impl PksDb {
             backup_path: Some(path.to_string()),
             ..Default::default()
         };
-        let executor = DsqpExecutor::new(Arc::clone(&self.storage))
-            .with_entity_graph(Arc::clone(&self.entity_graph))
-            .with_relation_graph(Arc::clone(&self.relation_graph))
-            .with_cache_manager(Arc::clone(&self.cache_manager));
-        executor.execute(&request)
+        // 工作项3：复用主执行器——backup/restore 此前新建空执行器，
+        // 导致导出的向量索引/GSI 为空（ENGINE-001 数据正确性问题）。复用修正之。
+        self.executor.execute(&request)
     }
 
     /// 从备份恢复数据库（向量索引重建）
@@ -362,11 +363,9 @@ impl PksDb {
             backup_path: Some(path.to_string()),
             ..Default::default()
         };
-        let executor = DsqpExecutor::new(Arc::clone(&self.storage))
-            .with_entity_graph(Arc::clone(&self.entity_graph))
-            .with_relation_graph(Arc::clone(&self.relation_graph))
-            .with_cache_manager(Arc::clone(&self.cache_manager));
-        executor.execute(&request)
+        // 工作项3：复用主执行器——backup/restore 此前新建空执行器，
+        // 导致导出的向量索引/GSI 为空（ENGINE-001 数据正确性问题）。复用修正之。
+        self.executor.execute(&request)
     }
 
     /// 异步执行 DSQP 请求（通过 spawn_blocking 避免阻塞 tokio 运行时）
@@ -374,19 +373,11 @@ impl PksDb {
         &self,
         request: DsqpRequest,
     ) -> PksResult<crate::protocol::DsqpResponse> {
-        let storage = Arc::clone(&self.storage);
-        let entity_graph = Arc::clone(&self.entity_graph);
-        let relation_graph = Arc::clone(&self.relation_graph);
-        let cache_manager = Arc::clone(&self.cache_manager);
-        let persist_dir = self.persist_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            let executor = DsqpExecutor::new(storage)
-                .with_entity_graph(entity_graph)
-                .with_relation_graph(relation_graph)
-                .with_cache_manager(cache_manager)
-                .with_saga_journal_dir_opt(persist_dir);
-            executor.execute(&request)
-        })
+        // 复用主执行器（self.executor）：避免每请求新建空执行器导致
+        // plan_cache/gsi/metrics/vector_stores/text_indexes 等实例级状态跨请求丢失
+        // （ENGINE-001）。所有可变状态已是 RwLock/Mutex，并发由锁保护。
+        let executor = Arc::clone(&self.executor);
+        tokio::task::spawn_blocking(move || executor.execute(&request))
         .await
         .unwrap_or_else(|e| {
             Err(crate::error::PksError::DatabaseError(format!(
@@ -401,26 +392,13 @@ impl PksDb {
         &self,
         requests: Vec<DsqpRequest>,
     ) -> Vec<crate::protocol::DsqpResponse> {
-        let storage = Arc::clone(&self.storage);
-        let entity_graph = Arc::clone(&self.entity_graph);
-        let relation_graph = Arc::clone(&self.relation_graph);
-        let cache_manager = Arc::clone(&self.cache_manager);
-        let persist_dir = self.persist_dir.clone();
         let mut join_set = JoinSet::new();
         let total = requests.len();
 
         for (idx, req) in requests.into_iter().enumerate() {
-            let storage = Arc::clone(&storage);
-            let eg = Arc::clone(&entity_graph);
-            let rg = Arc::clone(&relation_graph);
-            let cm = Arc::clone(&cache_manager);
-            let pdir = persist_dir.clone();
+            // 工作项3：复用主执行器，消除每请求新建空执行器导致的实例级状态丢失
+            let executor = Arc::clone(&self.executor);
             join_set.spawn_blocking(move || {
-                let executor = DsqpExecutor::new(storage)
-                    .with_entity_graph(eg)
-                    .with_relation_graph(rg)
-                    .with_cache_manager(cm)
-                    .with_saga_journal_dir_opt(pdir);
                 // F12: 用 catch_unwind 捕获执行体 panic，保证失败项仍携带原始 idx。
                 // 原实现若闭包 panic，JoinSet 返回 JoinError 会丢失 idx，
                 // collect_batch_results 只能用 expected（=总数）作索引 →
@@ -526,19 +504,9 @@ impl PksDb {
         &self,
         batch: crate::protocol::DsqpBatchTransaction,
     ) -> PksResult<Vec<crate::protocol::DsqpResponse>> {
-        let storage = Arc::clone(&self.storage);
-        let entity_graph = Arc::clone(&self.entity_graph);
-        let relation_graph = Arc::clone(&self.relation_graph);
-        let cache_manager = Arc::clone(&self.cache_manager);
-        let persist_dir = self.persist_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            let executor = DsqpExecutor::new(storage)
-                .with_entity_graph(entity_graph)
-                .with_relation_graph(relation_graph)
-                .with_cache_manager(cache_manager)
-                .with_saga_journal_dir_opt(persist_dir);
-            executor.execute_batch_transaction(&batch)
-        })
+        // 工作项3：复用主执行器（含完整事务/saga 状态）
+        let executor = Arc::clone(&self.executor);
+        tokio::task::spawn_blocking(move || executor.execute_batch_transaction(&batch))
         .await
         .unwrap_or_else(|e| {
             Err(crate::error::PksError::DatabaseError(format!(

@@ -236,7 +236,7 @@ impl DsqpExecutor {
                 | DsqpOperation::DropTable
                 | DsqpOperation::VectorCompact
         ) {
-            crate::protocol::audit_log::audit(
+            self.audit_manager.audit(
                 "mcp-agent",
                 crate::protocol::audit_log::AuditInput {
                     operation: &req.operation.to_string(),

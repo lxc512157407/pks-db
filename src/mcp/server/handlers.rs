@@ -142,9 +142,9 @@ impl super::McpServer {
             "pks://info" => self.resource_info(),
             "pks://schema" => self.resource_schema(),
             "pks://audit" => {
-                let entries = crate::protocol::audit_log::query_audit_log(100, None);
+                let entries = self.db.executor.audit_manager.query_audit_log(100, None);
                 json!({
-                    "total": crate::protocol::audit_log::audit_log_count(),
+                    "total": self.db.executor.audit_manager.audit_log_count(),
                     "entries": entries,
                 })
             }

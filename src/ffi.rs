@@ -32,9 +32,20 @@ pub type PksDbHandle = usize;
 // S-3: C ABI 必须的共享缓冲区，多实例场景下共享（遗留兼容）
 static RESULT_BUFFER: Lazy<Mutex<Vec<u8>>> = Lazy::new(|| Mutex::new(Vec::new()));
 
-// 全局句柄存储：将句柄 ID 映射到实际的数据库实例
-static HANDLE_STORAGE: Lazy<Mutex<std::collections::HashMap<PksDbHandle, Box<PksDb>>>> =
+/// per-handle 条目：数据库实例 + 该 handle 专属的返回缓冲（D2：消除并发 UAF/数据串扰）。
+struct HandleEntry {
+    db: Box<PksDb>,
+    result: Vec<u8>,
+}
+
+// 全局句柄存储：句柄 ID → (数据库实例, 专属结果缓冲)。
+// D2：返回缓冲从进程级单一 RESULT_BUFFER 改为 per-handle，不同 handle 的 execute 不再互相覆盖。
+static HANDLE_STORAGE: Lazy<Mutex<std::collections::HashMap<PksDbHandle, HandleEntry>>> =
     Lazy::new(|| Mutex::new(std::collections::HashMap::new()));
+
+// 最近一次 pks_db_execute 的 handle（供无参的 pks_db_result_len 定位缓冲；0=无）。
+// 仍是一个全局标量，但实际数据缓冲已 per-handle 隔离——核心安全收益达成。
+static LAST_HANDLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 // 生成唯一句柄 ID (使用原子操作避免 Mutex)
 static NEXT_HANDLE_ID: Lazy<std::sync::atomic::AtomicUsize> =
@@ -69,7 +80,9 @@ pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> Pk
         Ok(db) => {
             // BugHunt-17 修复：生成唯一句柄 ID 并存储映射
             let handle_id = NEXT_HANDLE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            HANDLE_STORAGE.lock().insert(handle_id, Box::new(db));
+            HANDLE_STORAGE
+                .lock()
+                .insert(handle_id, HandleEntry { db: Box::new(db), result: Vec::new() });
             handle_id
         }
         Err(_) => 0, // 返回 0 表示无效句柄
@@ -86,10 +99,11 @@ pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> Pk
 ///
 /// # 线程安全约束
 ///
-/// 返回的指针指向**线程局部缓冲区**，不跨线程共享。调用方必须：
-/// - 在同一线程中先调 `pks_db_execute`，再调 `pks_db_result_len` 获取长度
-/// - 中间不得在同一线程调用其他 `pks_db_*` 函数（会覆写缓冲区）
-/// - 多线程并发调用由内部全局 Mutex 串行化，但返回指针不可跨线程传递
+/// 返回的指针指向**该 handle 专属的结果缓冲**（D2：per-handle，不再全局共享）。调用方必须：
+/// - 在同一 handle 的下一次 `pks_db_execute` / `pks_db_close` 之前把结果复制走（否则被覆盖/释放）
+/// - 不要释放此指针（Rust 拥有所有权）
+///
+/// 不同 handle 的 execute 互不影响，消除原全局缓冲下的并发数据串扰/use-after-free。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pks_db_execute(
     handle: PksDbHandle,
@@ -106,12 +120,21 @@ pub unsafe extern "C" fn pks_db_execute(
     let response = {
         let storage = HANDLE_STORAGE.lock();
         match storage.get(&handle) {
-            Some(db_box) => execute_on_db(db_box.as_ref(), input),
+            Some(entry) => execute_on_db(entry.db.as_ref(), input),
             None => return std::ptr::null(), // 句柄无效
         }
     };
 
-    store_result(response)
+    // D2：写入本 handle 专属缓冲（不再用全局 RESULT_BUFFER，消除并发覆盖/UAF）
+    LAST_HANDLE.store(handle, std::sync::atomic::Ordering::SeqCst);
+    let mut storage = HANDLE_STORAGE.lock();
+    match storage.get_mut(&handle) {
+        Some(entry) => {
+            entry.result = response;
+            entry.result.as_ptr()
+        }
+        None => std::ptr::null(), // 极端：两次锁之间 handle 被 close（C 侧契约禁止）
+    }
 }
 
 /// 通过句柄创建表
@@ -139,7 +162,7 @@ pub unsafe extern "C" fn pks_db_create_table(
     let result = {
         let storage = HANDLE_STORAGE.lock();
         match storage.get(&handle) {
-            Some(db_box) => db_box.create_table(entity),
+            Some(entry) => entry.db.create_table(entity),
             None => return -1, // 句柄无效
         }
     };
@@ -181,12 +204,20 @@ pub unsafe extern "C" fn pks_db_close(handle: PksDbHandle) {
 ///
 /// # Safety（结果一致性）
 ///
-/// 返回的长度对应**当前**全局缓冲区内容。与 [`pks_db_execute`] 返回的指针一样，
-/// 必须在同一线程内、未发起下一次 `pks_db_*` / `dsqp_*` 调用前读取，否则可能
-/// 反映新结果而非旧结果的长度。
+/// 返回最近一次 [`pks_db_execute`] 对应 handle 的专属缓冲长度（D2：per-handle）。
+/// 必须在同一 handle 的下一次 `pks_db_execute` / `pks_db_close` 之前读取，
+/// 否则可能反映新结果或 handle 已关闭（返回 0）。
 #[unsafe(no_mangle)]
 pub extern "C" fn pks_db_result_len() -> usize {
-    RESULT_BUFFER.lock().len()
+    let last = LAST_HANDLE.load(std::sync::atomic::Ordering::SeqCst);
+    if last == 0 {
+        return 0;
+    }
+    HANDLE_STORAGE
+        .lock()
+        .get(&last)
+        .map(|e| e.result.len())
+        .unwrap_or(0)
 }
 
 /// 在指定数据库上执行请求并返回序列化字节数组
