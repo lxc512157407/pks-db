@@ -186,7 +186,7 @@ impl DsqpExecutor {
 
     /// 创建增量物化视图（DBSP, VLDB 2025）
     pub fn execute_create_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        use crate::storage::materialized_view::{self, ViewDefinition};
+        use crate::storage::materialized_view::ViewDefinition;
         let data = req.data_map();
         let (view_name, view_type_str) = match parse_create_view_params(&data) {
             Some(p) => p,
@@ -211,7 +211,7 @@ impl DsqpExecutor {
             source_table: req.table.clone(),
             view_type: vt,
         };
-        match materialized_view::create_view(&self.observers, def) {
+        match self.view_manager.create_view(&self.observers, def) {
             Ok(_) => Ok(build_view_created_response(
                 &view_name,
                 &view_type_str,
@@ -223,10 +223,9 @@ impl DsqpExecutor {
 
     /// 删除物化视图
     pub fn execute_drop_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        use crate::storage::materialized_view;
         let data = req.data_map();
         let view_name = data.get("view_name").and_then(|v| v.as_str()).unwrap_or("");
-        let dropped = materialized_view::drop_view(&self.observers, view_name);
+        let dropped = self.view_manager.drop_view(&self.observers, view_name);
         let mut result = HashMap::new();
         result.insert("view_name".into(), json!(view_name));
         result.insert("dropped".into(), json!(dropped));
@@ -249,7 +248,6 @@ impl DsqpExecutor {
     /// 回退到 ZSetView 提供表级基数统计（O(1)）。同时为所有查询附加
     /// zset_cardinality 字段。
     pub fn execute_query_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        use crate::storage::materialized_view;
         let data = req.data_map();
         let view_name = data.get("view_name").and_then(|v| v.as_str()).unwrap_or("");
 
@@ -260,7 +258,7 @@ impl DsqpExecutor {
             .map(|zv| zv.cardinality(&req.table))
             .unwrap_or(0);
 
-        match materialized_view::query_view(view_name) {
+        match self.view_manager.query_view(view_name) {
             Some(result) => {
                 let mut resp = build_view_query_response(result, &req.table);
                 // 附加 ZSetView 增量统计

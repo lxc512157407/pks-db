@@ -222,6 +222,8 @@ pub enum ViewQueryResult {
 
 // ============ 全局单例（向后兼容） ============
 // S-3 NOTE: 保留全局实例以支持现有API，新代码应通过MaterializedViewManager实例调用
+// D3: 生产路径（executor paper_ops）已迁至 executor.view_manager 实例（消除多实例串扰）；
+//     本全局仅供遗留单实例测试（bughunt18）使用，待测试迁移后可删除。
 
 static GLOBAL_VIEW_MANAGER: once_cell::sync::Lazy<MaterializedViewManager> =
     once_cell::sync::Lazy::new(MaterializedViewManager::new);

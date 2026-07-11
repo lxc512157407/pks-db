@@ -201,8 +201,10 @@ fn bench_cache_hit(
 fn run_materialized_view(f: &mut std::fs::File) -> super::BenchResult {
     super::print_section(f, "6. 物化视图查询 (DBSP, VLDB 2025)");
     println!("[6/7] 物化视图查询...");
+    // D3：物化视图管理器已实例化（无全局单例），bench 用本地实例测"视图不存在"快路径
+    let view_manager = pks_db::storage::materialized_view::MaterializedViewManager::new();
     let r_mv = super::run_bench("Materialized view query (O(1))", 1000, 50, || {
-        let _ = pks_db::storage::materialized_view::query_view("bench_agg_view");
+        let _ = view_manager.query_view("bench_agg_view");
     });
     super::print_result(f, &r_mv);
     r_mv

@@ -129,6 +129,9 @@ pub struct DsqpExecutor {
     /// D1：实例级审计日志管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）。
     /// 内部已自带 RwLock，外层只 Arc 共享。PksDb 注入同一份，确保衍生执行器审计一致。
     pub(crate) audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
+    /// D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER，消除多实例视图定义/数据串扰）。
+    /// 内部已自带 Arc<RwLock>，外层只 Arc 共享。
+    pub(crate) view_manager: Arc<crate::storage::materialized_view::MaterializedViewManager>,
 }
 
 impl DsqpExecutor {
@@ -181,6 +184,8 @@ impl DsqpExecutor {
             ttl_manager: Arc::new(crate::storage::ttl::TtlManager::new()),
             // D1：默认独立 AuditLogManager；PksDb 通过 with_audit_manager 注入共享实例
             audit_manager: Arc::new(crate::protocol::audit_log::AuditLogManager::new()),
+            // D3：默认独立 MaterializedViewManager；PksDb 通过 with_view_manager 注入共享实例
+            view_manager: Arc::new(crate::storage::materialized_view::MaterializedViewManager::new()),
         }
     }
 
@@ -227,6 +232,15 @@ impl DsqpExecutor {
         audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
     ) -> Self {
         self.audit_manager = audit_manager;
+        self
+    }
+
+    /// 注入共享 MaterializedViewManager（构造器模式，D3 实例级物化视图隔离）
+    pub fn with_view_manager(
+        mut self,
+        view_manager: Arc<crate::storage::materialized_view::MaterializedViewManager>,
+    ) -> Self {
+        self.view_manager = view_manager;
         self
     }
 

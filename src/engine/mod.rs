@@ -71,6 +71,8 @@ impl PksDb {
         let ttl_manager = Arc::new(TtlManager::new());
         // D1：实例级审计管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）
         let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
+        // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
+        let view_manager = Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
         let executor = Arc::new(
             DsqpExecutor::new(Arc::clone(&storage))
                 .with_entity_graph(Arc::clone(&entity_graph))
@@ -78,6 +80,7 @@ impl PksDb {
                 .with_cache_manager(Arc::clone(&cache_manager))
                 .with_ttl_manager(Arc::clone(&ttl_manager))
                 .with_audit_manager(audit_manager)
+                .with_view_manager(view_manager)
                 .with_saga_journal_dir_opt(persist_dir.clone()),
         );
         Ok(Self {
