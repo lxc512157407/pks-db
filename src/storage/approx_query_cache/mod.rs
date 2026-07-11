@@ -11,8 +11,5 @@
 mod api;
 mod cache;
 
-pub use api::{
-    cache_clear, cache_configure, cache_get, cache_put, cache_stats, invalidate_table,
-    query_fingerprint, ApproxQueryCache,
-};
+pub use api::{query_fingerprint, ApproxQueryCache};
 pub use cache::decode_rows_binary;

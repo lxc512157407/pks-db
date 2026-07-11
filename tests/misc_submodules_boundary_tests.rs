@@ -32,9 +32,7 @@ use pks_db::mcp::server::tools_route::{route_operation, route_transact};
 use pks_db::mcp::server::tools_translate::{parse_select, translate_filter_value};
 use pks_db::metrics::{MetricsSnapshot, PksMetrics};
 use pks_db::protocol::{AggregateFunction, DsqpOperation};
-use pks_db::storage::approx_query_cache::{
-    cache_clear, cache_configure, cache_get, cache_put, query_fingerprint,
-};
+use pks_db::storage::approx_query_cache::{ApproxQueryCache, query_fingerprint};
 use pks_db::storage::approximate_query::{
     SamplingStrategy, calculate_sample_size, reservoir_sample_with_seed, sample_with_strategy,
     stratified_sample_with_seed, uniform_sample_with_seed,
@@ -791,21 +789,22 @@ fn approx_query_cache_fingerprint_empty_inputs_has_stable_shape() {
 #[test]
 #[serial]
 fn approx_query_cache_put_under_ten_rows_skips_storage() {
-    // Arrange
-    cache_clear();
-    cache_configure(60, 10);
+    // Arrange（D3：用本地 ApproxQueryCache 实例，不再依赖全局 global_cache）
+    let cache = ApproxQueryCache::new();
+    cache.clear();
+    cache.configure(60, 10);
     let observers = Arc::new(ObserverSystem::new());
     let table = unique("approx_small");
     let query_filters = filters(&[("age", json!({"$gte": 18}))]);
     let fields = vec!["id".to_string()];
 
     // Act
-    cache_put(&observers, &table, &query_filters, &fields, rows(9), 9);
-    let got = cache_get(&table, &query_filters, &fields);
+    cache.put(&observers, &table, &query_filters, &fields, rows(9), 9);
+    let got = cache.get(&table, &query_filters, &fields);
 
     // Assert
     assert!(got.is_none(), "少于 10 行的结果不应进入近似缓存");
-    cache_clear();
+    cache.clear();
 }
 
 /// calculate_sample_size 在 population=0 时应返回 0，避免对空输入制造虚假样本量。

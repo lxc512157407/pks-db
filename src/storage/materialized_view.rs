@@ -220,38 +220,5 @@ pub enum ViewQueryResult {
     Aggregate(HashMap<String, Value>),
 }
 
-// ============ 全局单例（向后兼容） ============
-// S-3 NOTE: 保留全局实例以支持现有API，新代码应通过MaterializedViewManager实例调用
-// D3: 生产路径（executor paper_ops）已迁至 executor.view_manager 实例（消除多实例串扰）；
-//     本全局仅供遗留单实例测试（bughunt18）使用，待测试迁移后可删除。
-
-static GLOBAL_VIEW_MANAGER: once_cell::sync::Lazy<MaterializedViewManager> =
-    once_cell::sync::Lazy::new(MaterializedViewManager::new);
-
-/// 全局视图管理器访问器（向后兼容）
-pub fn global_view_manager() -> &'static MaterializedViewManager {
-    &GLOBAL_VIEW_MANAGER
-}
-
-/// 创建物化视图（全局函数，向后兼容）
-pub fn create_view(
-    observers: &Arc<ObserverSystem>,
-    definition: ViewDefinition,
-) -> Result<String, String> {
-    GLOBAL_VIEW_MANAGER.create_view(observers, definition)
-}
-
-/// 查询物化视图（全局函数，向后兼容）
-pub fn query_view(name: &str) -> Option<ViewQueryResult> {
-    GLOBAL_VIEW_MANAGER.query_view(name)
-}
-
-/// 删除物化视图（全局函数，向后兼容）
-pub fn drop_view(observers: &Arc<ObserverSystem>, name: &str) -> bool {
-    GLOBAL_VIEW_MANAGER.drop_view(observers, name)
-}
-
-/// 列出所有视图（全局函数，向后兼容）
-pub fn list_views() -> Vec<ViewDefinition> {
-    GLOBAL_VIEW_MANAGER.list_views()
-}
+// D3：全局视图单例已删除——生产路径走 executor.view_manager 实例（消除多实例串扰），
+// 测试（bughunt18）改用本地 MaterializedViewManager::new() 实例。

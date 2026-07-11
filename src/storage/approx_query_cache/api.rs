@@ -1,6 +1,6 @@
 //! 近似查询缓存公共 API
 //!
-//! 提供实例级缓存操作，同时保留旧全局函数兼容入口。
+//! 提供实例级缓存操作（executor.approx_cache 实例）。
 //!
 //! 实现成熟度: [Partial]
 
@@ -8,7 +8,7 @@ use super::cache::{ApproxCache, encode_rows_binary};
 use crate::storage::observer::ObserverSystem;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// 实例级近似查询缓存。
 pub struct ApproxQueryCache {
@@ -121,11 +121,6 @@ impl Default for ApproxQueryCache {
     }
 }
 
-fn global_cache() -> &'static ApproxQueryCache {
-    static CACHE: OnceLock<ApproxQueryCache> = OnceLock::new();
-    CACHE.get_or_init(ApproxQueryCache::new)
-}
-
 /// 生成查询指纹（纯函数，无状态依赖）。
 pub fn query_fingerprint(
     table: &str,
@@ -139,43 +134,6 @@ pub fn query_fingerprint(
     format!("{}:{}:{}", table, filter_str, fields_str)
 }
 
-/// 兼容旧全局 API：查询默认近似缓存。
-pub fn cache_get(
-    table: &str,
-    filters: &HashMap<String, Value>,
-    fields: &[String],
-) -> Option<(Vec<u8>, u64)> {
-    global_cache().get(table, filters, fields)
-}
-
-/// 兼容旧全局 API：写入默认近似缓存。
-pub fn cache_put(
-    observers: &Arc<ObserverSystem>,
-    table: &str,
-    filters: &HashMap<String, Value>,
-    fields: &[String],
-    data: Vec<HashMap<String, Value>>,
-    total: u64,
-) {
-    global_cache().put(observers, table, filters, fields, data, total);
-}
-
-/// 兼容旧全局 API：失效指定表缓存。
-pub fn invalidate_table(table: &str) {
-    global_cache().invalidate_table(table);
-}
-
-/// 兼容旧全局 API：缓存统计。
-pub fn cache_stats() -> (usize, u64) {
-    global_cache().stats()
-}
-
-/// 兼容旧全局 API：配置默认近似缓存。
-pub fn cache_configure(ttl_secs: u64, max_entries: usize) {
-    global_cache().configure(ttl_secs, max_entries);
-}
-
-/// 兼容旧全局 API：清空默认近似缓存。
-pub fn cache_clear() {
-    global_cache().clear();
-}
+// D3：近似缓存全局单例（global_cache + cache_get/put/invalidate_table/stats/configure/clear）
+// 已删除——生产走 executor.approx_cache 实例，测试改用本地 ApproxQueryCache::new() 实例。
+// query_fingerprint 是纯函数无状态，保留。
