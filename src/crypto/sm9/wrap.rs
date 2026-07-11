@@ -205,10 +205,10 @@ pub(crate) fn gt_fixed_pow_secret(g: &Fp12, exp: &U256) -> Fp12 {
         let word_idx = bit / 64;
         let bit_idx = bit % 64;
         let digit = ((exp.words[word_idx] >> bit_idx) & 0xF) as usize;
-        if digit != 0 {
-            let selected = select_gt_window_value(window_table, digit, p);
-            result = result.mul(&selected);
-        }
+        // CRYPTO-006 修复：无条件选值并乘。digit=0 时 select_gt_window_value 返回 one（GT 表 table[0]=Fp12Mont::one，乘法单位），
+        // mul(&one) 是 no-op，但每个窗口恒执行「选值+乘」，消除零窗口分支泄漏（原 if digit!=0 泄漏 ~25% bit 信息）。
+        let selected = select_gt_window_value(window_table, digit, p);
+        result = result.mul(&selected);
     }
 
     fp12_from_mont(&result)

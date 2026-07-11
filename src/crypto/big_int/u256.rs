@@ -124,7 +124,7 @@ impl U256 {
     }
 
     /// 固定路径条件选择：mask=全 1 选 a，mask=0 选 b。
-    fn select_words(a: &[u64; 4], b: &[u64; 4], mask: u64) -> [u64; 4] {
+    pub(crate) fn select_words(a: &[u64; 4], b: &[u64; 4], mask: u64) -> [u64; 4] {
         [
             (a[0] & mask) | (b[0] & !mask),
             (a[1] & mask) | (b[1] & !mask),
@@ -135,15 +135,11 @@ impl U256 {
 
     /// 比较：self < other
     pub fn lt(&self, other: &Self) -> bool {
-        for i in (0..4).rev() {
-            if self.words[i] < other.words[i] {
-                return true;
-            }
-            if self.words[i] > other.words[i] {
-                return false;
-            }
-        }
-        false
+        // CRYPTO-005 修复：常量时间。self < other ⟺ (self - other) 在 256-bit 下借位。
+        // sub_words 遍历全部 4 word 无 short-circuit，不泄漏首个差异 word 位置（原实现按 word 早退）。
+        // 用于 nonce k / 私钥 d / 主密钥 ks 的范围检查（< n）。
+        let (_, borrow) = Self::sub_words(&self.words, &other.words);
+        borrow != 0
     }
 
     /// 比较：self <= other

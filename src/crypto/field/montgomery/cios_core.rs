@@ -162,11 +162,13 @@ pub(super) fn subtract_p_with_head(x: [u64; 4], head: u64, p: &U256) -> U256 {
     // REDC 输出可能携带 1-bit head。此时即使低 256 位小于 p，真实值也是
     // head·2^256 + x，必须减 p。gmsm 的 gfpCarry 用 `borrow &^ head`
     // 做同样判断，这里保持一致，避免边界值在 Fp6/Fp12 中间态才暴露错误。
-    if (borrow & !head) != 0 {
-        U256::new(x[0], x[1], x[2], x[3])
-    } else {
-        U256::new(diff[0], diff[1], diff[2], diff[3])
-    }
+    //
+    // CRYPTO-008 修复：常量时间选择。keep_x = (borrow & !head) != 0 时真实值已 < p 返回 x，
+    // 否则返回 diff（约减后）。borrow/head 均为公开模约简中间值；用 select_words mask 选择消除分支。
+    let keep_x = (borrow & !head) != 0;
+    let mask = 0u64.wrapping_sub(keep_x as u64); // keep_x → 全 1 选 x，否则 0 选 diff
+    let selected = U256::select_words(&x, &diff, mask);
+    U256::new(selected[0], selected[1], selected[2], selected[3])
 }
 
 fn montgomery_r_mod_p(p: &U256) -> U256 {

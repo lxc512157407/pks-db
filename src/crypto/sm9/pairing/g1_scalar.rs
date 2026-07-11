@@ -108,10 +108,11 @@ pub fn scalar_mul_p1_secret_window(k: &U256, curve: &Sm9Curve) -> EcPoint {
         let word_idx = bit / 64;
         let bit_idx = bit % 64;
         let digit = ((k.words[word_idx] >> bit_idx) & 0xF) as usize;
-        if digit != 0 {
-            let selected = select_g1_window_point(window_table, digit, curve.p);
-            result = result.add_affine(&selected);
-        }
+        // CRYPTO-006 修复：无条件选点并累加。digit=0 时 select_g1_window_point 返回 identity（G1 表 table[0]=infinity），
+        // add_affine(&identity) 是 no-op（jacobian.rs add_affine 首行 q.is_infinity 早退返回 self），每个窗口恒执行「选值+点加」，
+        // 消除零窗口分支泄漏。注：add_affine 内部仍有 h/r 是否为零的细粒度分支，完整恒时需 branchless 点加（后续 crypto 硬化项）。
+        let selected = select_g1_window_point(window_table, digit, curve.p);
+        result = result.add_affine(&selected);
     }
 
     result.to_affine()

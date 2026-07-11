@@ -53,7 +53,6 @@ impl Sm2KeyPair {
     /// 生成新的 SM2 密钥对
     pub fn generate() -> PksResult<Self> {
         let curve = Sm2Curve::params();
-        let g = curve.generator();
 
         // 生成随机私钥 d ∈ [1, n-1]
         let mut key_bytes = [0u8; 32];
@@ -61,7 +60,8 @@ impl Sm2KeyPair {
             rng::fill_random(&mut key_bytes)?;
             let d = U256::from_bytes_be(&key_bytes)?;
             if !d.is_zero() && d.lt(&curve.n) {
-                let pk = curve.scalar_mul(&d, &g);
+                // dG：d 是秘密私钥，固定基 G，走常量时间 8-bit comb 表，CRYPTO-001 修复
+                let pk = curve.scalar_mul_g_8bit_ct(&d);
                 return Ok(Self {
                     private_key: d,
                     public_key: pk,
@@ -86,7 +86,8 @@ impl Sm2KeyPair {
                 "SM2 私钥不在有效范围 [1, n-1]".into(),
             ));
         }
-        let pk = curve.scalar_mul(&d, &curve.generator());
+        // dG：d 是秘密私钥，固定基 G，走常量时间 8-bit comb 表，CRYPTO-001 修复
+        let pk = curve.scalar_mul_g_8bit_ct(&d);
         Ok(Self {
             private_key: d,
             public_key: pk,

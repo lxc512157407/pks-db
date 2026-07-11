@@ -16,7 +16,6 @@ use crate::error::PksResult;
 /// SM2 公钥加密
 pub fn sm2_encrypt(public_key: &EcPoint, plaintext: &[u8]) -> PksResult<Vec<u8>> {
     let curve = Sm2Curve::params();
-    let g = curve.generator();
 
     // H48 修复：添加最大重试次数，防止 CSPRNG 故障时无限循环
     const MAX_RETRIES: usize = 100;
@@ -32,11 +31,11 @@ pub fn sm2_encrypt(public_key: &EcPoint, plaintext: &[u8]) -> PksResult<Vec<u8>>
             continue;
         }
 
-        // C1 = kG
-        let c1 = curve.scalar_mul(&k, &g);
+        // C1 = kG（k 是秘密 nonce，固定基 G，走常量时间 8-bit comb 表，CRYPTO-001 修复）
+        let c1 = curve.scalar_mul_g_8bit_ct(&k);
 
-        // S = kP（共享点）
-        let s = curve.scalar_mul(&k, public_key);
+        // S = kP（k 是秘密 nonce，变基点 P，走常量时间 Montgomery ladder，CRYPTO-001 修复）
+        let s = curve.scalar_mul_ct(&k, public_key);
 
         // KDF(Sx || Sy, klen) 派生密钥
         let kdf_input = [s.x.v.to_bytes_be().to_vec(), s.y.v.to_bytes_be().to_vec()].concat();
@@ -90,8 +89,8 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> PksResult<Vec<u8>
     let c1_y = U256::from_bytes_be(&ciphertext[33..65])?;
     let c1 = EcPoint::new(Fp::new(c1_x, curve.p), Fp::new(c1_y, curve.p));
 
-    // S = d * C1
-    let s = curve.scalar_mul(&keypair.private_key, &c1);
+    // S = d * C1（d 是秘密长期私钥，走常量时间 Montgomery ladder，CRYPTO-001 修复）
+    let s = curve.scalar_mul_ct(&keypair.private_key, &c1);
 
     // 解析 C3 和 C2
     let c3 = &ciphertext[65..97];
@@ -128,7 +127,8 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> PksResult<Vec<u8>
 /// SM2 密钥交换（简化版 ECDH）
 pub fn sm2_ecdh(keypair: &Sm2KeyPair, peer_public: &EcPoint) -> [u8; 32] {
     let curve = Sm2Curve::params();
-    let shared = curve.scalar_mul(&keypair.private_key, peer_public);
+    // d 是秘密长期私钥，走常量时间 Montgomery ladder，CRYPTO-001 修复
+    let shared = curve.scalar_mul_ct(&keypair.private_key, peer_public);
     // 用 SM3 哈希共享点作为会话密钥
     let mut hasher = Sm3Hash::new();
     hasher.update(&shared.x.v.to_bytes_be());
