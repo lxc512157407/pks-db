@@ -553,7 +553,7 @@ fn default_registry_is_empty() {
 #[test]
 fn register_increments_count_and_updates_contains() {
     let reg = PluginRegistry::new();
-    reg.register(make_plugin("index:pks.test1", (1, 0, 0)))
+    reg.register(Arc::new(make_plugin("index:pks.test1", (1, 0, 0), PluginCategory::Index)))
         .expect("注册应成功");
     assert_eq!(reg.count(), 1);
     assert!(reg.contains("index:pks.test1"));
@@ -564,11 +564,11 @@ fn register_increments_count_and_updates_contains() {
 #[test]
 fn register_same_name_same_version_is_idempotent() {
     let reg = PluginRegistry::new();
-    reg.register(make_plugin("index:pks.dup", (1, 0, 0)))
+    reg.register(Arc::new(make_plugin("index:pks.dup", (1, 0, 0), PluginCategory::Index)))
         .expect("首次注册应成功");
     assert_eq!(reg.count(), 1);
 
-    let result = reg.register(make_plugin("index:pks.dup", (1, 0, 0)));
+    let result = reg.register(Arc::new(make_plugin("index:pks.dup", (1, 0, 0), PluginCategory::Index)));
     assert!(result.is_ok(), "同名同版本应幂等成功");
     assert_eq!(reg.count(), 1, "幂等注册不应重复计数");
 }
@@ -577,10 +577,10 @@ fn register_same_name_same_version_is_idempotent() {
 #[test]
 fn register_same_name_different_version_returns_conflict() {
     let reg = PluginRegistry::new();
-    reg.register(make_plugin("index:pks.conflict", (1, 0, 0)))
+    reg.register(Arc::new(make_plugin("index:pks.conflict", (1, 0, 0), PluginCategory::Index)))
         .expect("首次注册应成功");
 
-    let result = reg.register(make_plugin("index:pks.conflict", (2, 0, 0)));
+    let result = reg.register(Arc::new(make_plugin("index:pks.conflict", (2, 0, 0), PluginCategory::Index)));
     assert!(result.is_err(), "同名异版本应返回错误");
 }
 
@@ -593,6 +593,17 @@ fn register_empty_name_returns_error() {
         fn name(&self) -> &str {
             ""
         }
+        fn version(&self) -> (u32, u32, u32) {
+            (1, 0, 0)
+        }
+        fn category(&self) -> PluginCategory {
+            PluginCategory::Storage
+        }
+    }
+
+    let result = reg.register(Arc::new(EmptyPlugin));
+    assert!(result.is_err(), "空名称应返回错误");
+}
 
 /// 不满足铁律 25 格式的名称注册应返回 InvalidName，且不污染注册表。
 #[test]
@@ -603,12 +614,24 @@ fn register_invalid_format_name_returns_invalid_name() {
         fn name(&self) -> &str {
             "bad-name"
         }
+        fn version(&self) -> (u32, u32, u32) {
+            (1, 0, 0)
+        }
+        fn category(&self) -> PluginCategory {
+            PluginCategory::Storage
+        }
+    }
+
+    let result = reg.register(Arc::new(BadNamePlugin));
+    assert!(result.is_err(), "无效格式名称应返回错误");
+    assert_eq!(reg.count(), 0, "无效插件不应污染注册表");
+}
 
 /// 注销已注册插件 → count 减 1
 #[test]
 fn unregister_removes_plugin() {
     let reg = PluginRegistry::new();
-    reg.register(make_plugin("index:pks.rm", (1, 0, 0)))
+    reg.register(Arc::new(make_plugin("index:pks.rm", (1, 0, 0), PluginCategory::Index)))
         .unwrap();
     assert_eq!(reg.count(), 1);
 
@@ -629,11 +652,11 @@ fn unregister_not_found_returns_error() {
 #[test]
 fn unregister_then_reregister_same_name_works() {
     let reg = PluginRegistry::new();
-    reg.register(make_plugin("index:pks.recycle", (1, 0, 0)))
+    reg.register(Arc::new(make_plugin("index:pks.recycle", (1, 0, 0), PluginCategory::Index)))
         .unwrap();
     reg.unregister("index:pks.recycle").unwrap();
     // 重新注册应成功
-    let result = reg.register(make_plugin("index:pks.recycle", (2, 0, 0)));
+    let result = reg.register(Arc::new(make_plugin("index:pks.recycle", (2, 0, 0), PluginCategory::Index)));
     assert!(result.is_ok());
     assert_eq!(reg.count(), 1);
 }
@@ -642,7 +665,7 @@ fn unregister_then_reregister_same_name_works() {
 #[test]
 fn version_returns_registered_version() {
     let reg = PluginRegistry::new();
-    reg.register(make_plugin("index:pks.ver", (3, 2, 1)))
+    reg.register(Arc::new(make_plugin("index:pks.ver", (3, 2, 1), PluginCategory::Index)))
         .unwrap();
     assert_eq!(reg.version("index:pks.ver"), Some((3, 2, 1)));
     assert_eq!(reg.version("index:pks.nonexist"), None);
@@ -652,8 +675,8 @@ fn version_returns_registered_version() {
 #[test]
 fn category_of_returns_category() {
     let reg = PluginRegistry::new();
-    let plugin = make_plugin("index:pks.cat", (1, 0, 0));
-    reg.register(plugin).unwrap();
+    let plugin = make_plugin("index:pks.cat", (1, 0, 0), PluginCategory::Index);
+    reg.register(Arc::new(plugin)).unwrap();
     assert_eq!(
         reg.category_of("index:pks.cat"),
         Some(PluginCategory::Index)
@@ -669,6 +692,28 @@ fn get_by_category_filters_by_category() {
     struct StoragePlugin {
         name: &'static str,
     }
+
+    impl Plugin for StoragePlugin {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn version(&self) -> (u32, u32, u32) {
+            (1, 0, 0)
+        }
+        fn category(&self) -> PluginCategory {
+            PluginCategory::Storage
+        }
+    }
+
+    reg.register(Arc::new(StoragePlugin { name: "storage:pks.test" })).unwrap();
+    reg.register(Arc::new(make_plugin("index:pks.test", (1, 0, 0), PluginCategory::Index))).unwrap();
+
+    let storage_plugins = reg.get_by_category(PluginCategory::Storage);
+    assert_eq!(storage_plugins.len(), 1, "应返回1个存储插件");
+
+    let index_plugins = reg.get_by_category(PluginCategory::Index);
+    assert_eq!(index_plugins.len(), 1, "应返回1个索引插件");
+}
 
 /// get_by_category 空注册中心返回空列表
 #[test]
