@@ -785,5 +785,6 @@ fn aeris_filter_clone_independent() {
 #[test]
 fn aeris_filter_debug_does_not_panic() {
     let f = AerisFilter::build(vec![10, 30], vec![20, 40]);
-    let s = format!("{:?}
-
+    let s = format!("{:?}", f);
+    assert!(s.contains("AerisFilter"), "debug output should contain type name");
+}

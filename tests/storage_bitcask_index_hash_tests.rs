@@ -1,6 +1,6 @@
 //! hash 模块单元测试
 
-use pks_db::storage::bitcask::index::hash::hash_key;
+use pks_db::storage::bitcask::index::hash_key;
 
 #[test]
 fn test_hash_distribution() {

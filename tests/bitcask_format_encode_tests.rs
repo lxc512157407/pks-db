@@ -5,6 +5,7 @@
 //! 包括正常路径、加密/非加密 tag 分支、空输入边界、超长错误路径，
 //! 并通过 decode_record round-trip 验证编码正确性。
 
+use pks_db::storage::bitcask::format::{FRAME_HEADER_SIZE, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_DELETE, TAG_UPDATE, TAG_REMOVE, TAG_VLOG_INSERT, TAG_NAMESPACE, MAGIC, PAYLOAD_OFFSET};
 use pks_db::storage::bitcask::format::Record;
 use pks_db::storage::bitcask::format::{
     MAGIC, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_NAMESPACE, TAG_REMOVE, TAG_VLOG_INSERT,

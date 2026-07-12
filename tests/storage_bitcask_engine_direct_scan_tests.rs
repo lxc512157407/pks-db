@@ -16,6 +16,7 @@
 //!
 //! 对标铁律 16（集成测试放 tests/）+ 铁律 17（AAA + 精确断言 + proptest 不变量）。
 
+use pks_db::storage::bitcask::format::{FRAME_HEADER_SIZE, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_DELETE, TAG_UPDATE, TAG_REMOVE, TAG_VLOG_INSERT, TAG_NAMESPACE, MAGIC, PAYLOAD_OFFSET};
 use pks_db::storage::bitcask::engine::{EngineError, PksEngine};
 
 // ====================================================================
