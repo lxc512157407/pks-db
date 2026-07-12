@@ -667,6 +667,10 @@ fn pipeline_parallel_with_when_condition_rejected() {
         "operation": "insert",
         "table": "users",
         "data": {"id": 1, "name": "alice", "age": 30}
+    }"#;
+
+    let result = pipeline_req_from_json(&step_json);
+    assert!(result.is_err(), "缺少when条件应返回错误");
 
 /// 单步 Pipeline：最小有效场景
 #[test]

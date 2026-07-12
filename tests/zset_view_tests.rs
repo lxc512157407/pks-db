@@ -1146,5 +1146,6 @@ fn zset_debug_format_does_not_panic() {
     z.add_weight("a", 1);
 
     // Act
-    let debug_str = format!("{:?}
-
+    let debug_str = format!("{:?}", z);
+    assert!(debug_str.contains("ZSet"), "debug output should contain type name");
+}
