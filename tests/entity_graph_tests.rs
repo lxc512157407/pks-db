@@ -7,8 +7,8 @@
 use dashmap::DashMap;
 use pks_db::entity::entity_def::EntityDef;
 use pks_db::entity::field::{FieldDef, FieldType};
-use pks_db::entity::graph::{RelationGraph, find_join_path, find_join_paths};
-use pks_db::entity::registry::{get_entity, register_entity, remove_entity};
+use pks_db::entity::graph::{RelationGraph, find_join_path, find_join_paths, JoinHop};
+use pks_db::entity::registry::{clear_entities, get_entity, register_entity, remove_entity};
 use pks_db::entity::relation::{AccessLevel, NamespaceMode, RelationDef};
 use pks_db::entity::schema::{deserialize_entity, serialize_entity};
 use std::collections::HashMap;
@@ -359,7 +359,8 @@ fn test_relation_graph_adjacency_structure() {
         target_table: "orders".to_string(),
         source_key: "user_id".to_string(),
         target_key: "id".to_string(),
-    }
+    };
+}
 
 #[test]
 fn test_join_hop_structure() {
@@ -368,7 +369,8 @@ fn test_join_hop_structure() {
         table: "orders".to_string(),
         source_key: "user_id".to_string(),
         target_key: "id".to_string(),
-    }
+    };
+}
 
 #[test]
 fn test_find_join_path_direct_connection() {
@@ -718,7 +720,12 @@ fn test_relation_def_structure() {
         key: "user_id".to_string(),
         target_key: "id".to_string(),
         access: AccessLevel::Auto,
-    }
+    };
+
+    assert_eq!(relation.target_table, "orders");
+    assert_eq!(relation.key, "user_id");
+    assert_eq!(relation.target_key, "id");
+}
 
 #[test]
 fn test_access_level_variants() {
@@ -730,5 +737,40 @@ fn test_access_level_variants() {
     assert_eq!(auto, AccessLevel::Auto);
     assert_eq!(explicit, AccessLevel::Explicit);
     assert_eq!(private, AccessLevel::Private);
+}
+
+/// 辅助函数：创建空图实例
+fn setup() -> (DashMap<String, EntityDef>, RelationGraph) {
+    let eg: DashMap<String, EntityDef> = DashMap::new();
+    let rg = RelationGraph::new();
+    (eg, rg)
+}
+
+/// 辅助函数：创建实体定义
+fn create_entity_def(table: &str, relations: Vec<(&str, &str, &str)>) -> EntityDef {
+    let mut rel_map = HashMap::new();
+    for (target, key, target_key) in relations {
+        rel_map.insert(
+            target.to_string(),
+            RelationDef {
+                target_table: target.to_string(),
+                key: key.to_string(),
+                target_key: target_key.to_string(),
+                access: AccessLevel::Auto,
+            },
+        );
+    }
+
+    EntityDef {
+        table_name: table.to_string(),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: rel_map,
+        ..Default::default()
+    }
 }
 

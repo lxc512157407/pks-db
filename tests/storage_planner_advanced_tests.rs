@@ -1,6 +1,8 @@
+use dashmap::DashMap;
 use pks_db::cache::PlanCache;
 use pks_db::entity::FieldType;
 use pks_db::entity::{clear_entities, register_entity, AccessLevel, EntityDef, FieldDef, RelationDef};
+use pks_db::entity::graph::RelationGraph;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::planner::planner_core::QueryPlanner;
 use serde_json::{json, Value};
@@ -10,8 +12,23 @@ use std::sync::Arc;
 /// 保护全局实体图的测试互斥锁（避免并行测试互相干扰）
 static ENTITY_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
-fn make_planner() -> QueryPlanner {
-    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)))
+/// 构造本地 entity_graph + relation_graph 实例
+fn setup() -> (Arc<DashMap<String, EntityDef>>, Arc<RelationGraph>) {
+    let eg: DashMap<String, EntityDef> = DashMap::new();
+    let rg = RelationGraph::new();
+    (Arc::new(eg), Arc::new(rg))
+}
+
+fn make_planner(
+    entity_graph: Arc<DashMap<String, EntityDef>>,
+    relation_graph: Arc<RelationGraph>,
+) -> QueryPlanner {
+    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)), entity_graph, relation_graph)
+}
+
+/// 为了方便简单测试，创建空的 entity graph
+fn setup_empty_graphs() -> (Arc<DashMap<String, EntityDef>>, Arc<RelationGraph>) {
+    (Arc::new(DashMap::new()), Arc::new(RelationGraph::new()))
 }
 
 fn make_request(
@@ -31,7 +48,8 @@ fn make_request(
 #[test]
 fn test_bfs_join_path_derivation() {
     let _guard = ENTITY_GUARD.lock();
-    clear_entities();
+    let (entity_graph, relation_graph) = setup();
+    clear_entities(&*entity_graph, &*relation_graph);
 
     let users = EntityDef {
         table_name: "users".into(),
@@ -65,10 +83,10 @@ fn test_bfs_join_path_derivation() {
         ..Default::default()
     };
 
-    register_entity(users);
-    register_entity(orders);
+    register_entity(&entity_graph, &relation_graph, users);
+    register_entity(&entity_graph, &relation_graph, orders);
 
-    let planner = make_planner();
+    let planner = make_planner(entity_graph.clone(), relation_graph.clone());
     let req = make_request(
         DsqpOperation::Select,
         "users",
@@ -85,14 +103,15 @@ fn test_bfs_join_path_derivation() {
     assert_eq!(hop.source_key, "id");
     assert_eq!(hop.target_key, "user_id");
 
-    clear_entities();
+    clear_entities(&*entity_graph, &*relation_graph);
 }
 
 // 16. 多表 JOIN 查询规划 — 三表链式关联
 #[test]
 fn test_multi_table_join_planning() {
     let _guard = ENTITY_GUARD.lock();
-    clear_entities();
+    let (entity_graph, relation_graph) = setup();
+    clear_entities(&*entity_graph, &*relation_graph);
 
     let users = EntityDef {
         table_name: "users".into(),
@@ -146,11 +165,11 @@ fn test_multi_table_join_planning() {
         ..Default::default()
     };
 
-    register_entity(users);
-    register_entity(orders);
-    register_entity(products);
+    register_entity(&*entity_graph, &*relation_graph, users);
+    register_entity(&*entity_graph, &*relation_graph, orders);
+    register_entity(&*entity_graph, &*relation_graph, products);
 
-    let planner = make_planner();
+    let planner = make_planner(entity_graph.clone(), relation_graph.clone());
     let req = make_request(
         DsqpOperation::Select,
         "users",
@@ -168,13 +187,14 @@ fn test_multi_table_join_planning() {
     assert!(plan.involved_tables.contains(&"products".to_string()));
     assert_eq!(plan.join_hops.len(), 3);
 
-    clear_entities();
+    clear_entities(&*entity_graph, &*relation_graph);
 }
 
 // 17. 复杂 filters 组合 — 混合等值和比较运算符
 #[test]
 fn test_complex_filters_combination() {
-    let planner = make_planner();
+    let (entity_graph, relation_graph) = setup();
+    let planner = make_planner(entity_graph, relation_graph);
     let req = make_request(
         DsqpOperation::Select,
         "users",
@@ -196,7 +216,8 @@ fn test_complex_filters_combination() {
 // 18. sort + limit 处理
 #[test]
 fn test_sort_and_limit_handling() {
-    let planner = make_planner();
+    let (entity_graph, relation_graph) = setup();
+    let planner = make_planner(entity_graph, relation_graph);
     let mut req = make_request(
         DsqpOperation::Select,
         "users",
@@ -218,7 +239,8 @@ fn test_sort_and_limit_handling() {
 // 19. project 投影处理 — fields 影响 fingerprint
 #[test]
 fn test_project_fields_handling() {
-    let planner = make_planner();
+    let (entity_graph, relation_graph) = setup();
+    let planner = make_planner(entity_graph, relation_graph);
     let mut req1 = make_request(
         DsqpOperation::Select,
         "users",

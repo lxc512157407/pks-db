@@ -38,20 +38,30 @@ fn snapshot_default_lsn_none() {
 /// 构造带 lsn
 #[test]
 fn snapshot_with_lsn() {
-    let s = Snapshot { lsn: Some(42) }
+    let s = Snapshot { lsn: Some(42) };
+    assert_eq!(s.lsn, Some(42));
+}
 
 /// 构造无 lsn
 #[test]
 fn snapshot_without_lsn() {
-    let s = Snapshot { lsn: None }
+    let s = Snapshot { lsn: None };
+    assert_eq!(s.lsn, None);
+}
 
 /// PartialEq：等 lsn 相等
 #[test]
 fn snapshot_partial_eq() {
-    let a = Snapshot { lsn: Some(1) }
+    let a = Snapshot { lsn: Some(1) };
+    let b = Snapshot { lsn: Some(1) };
+    assert_eq!(a, b);
+}
 
 /// Debug 输出
 #[test]
 fn snapshot_debug_output() {
-    let s = Snapshot { lsn: Some(7) }
+    let s = Snapshot { lsn: Some(7) };
+    let debug_str = format!("{:?}", s);
+    assert!(debug_str.contains("Snapshot"));
+}
 

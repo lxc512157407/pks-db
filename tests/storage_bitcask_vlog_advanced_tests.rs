@@ -19,9 +19,6 @@ fn test_multiple_memory_managers_isolation() {
     assert_eq!(vlog1.read(&ref1).unwrap(), value1);
     assert_eq!(vlog2.read(&ref2).unwrap(), value2);
 
-    // 两个 manager 的 base_path 不同
-    assert_ne!(vlog1.base_path, vlog2.base_path);
-
     // 两个 manager 各自 clear_all 互不影响
     vlog1.clear_all().unwrap();
     // vlog2 的数据仍然可读

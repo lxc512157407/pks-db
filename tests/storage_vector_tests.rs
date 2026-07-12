@@ -184,6 +184,7 @@ fn test_l2_metric() {
     let mut idx = HnswIndex::new(HnswConfig {
         dim: 2, m: 4, m0: 8, ef_construction: 20, ef_search: 20,
         level_mult: 1.0 / (4.0f64).ln(), metric: DistanceMetric::L2, pq_m: 0,
+        search_patience: 5,
     });
     idx.insert(1, vec![0.0, 0.0]);
     idx.insert(2, vec![1.0, 0.0]);
@@ -207,6 +208,7 @@ fn test_bench_10k_insert_and_search() {
 
     let config = HnswConfig {
         dim, m: 16, m0: 32, ef_construction: 100, ef_search: 100,
+        search_patience: 5,
         level_mult: 1.0 / (16.0f64).ln(), metric: DistanceMetric::Cosine, pq_m: 0,
     };
     let mut index = HnswIndex::new(config);
@@ -258,6 +260,7 @@ fn test_bench_50k_insert_and_search() {
 
     let config = HnswConfig {
         dim, m: 16, m0: 32, ef_construction: 100, ef_search: 100,
+        search_patience: 5,
         level_mult: 1.0 / (16.0f64).ln(), metric: DistanceMetric::Cosine, pq_m: 0,
     };
     let mut index = HnswIndex::new(config);
@@ -414,7 +417,8 @@ fn test_bench_l2_10k() {
 
     let config = HnswConfig {
         dim, m: 16, m0: 32, ef_construction: 100, ef_search: 100,
-        level_mult: 1.0 / (16.0f64).ln(), metric: DistanceMetric::L2, pq_m: 0,
+        search_patience: 5,
+        level_mult: 1.0 / (4.0f64).ln(), metric: DistanceMetric::L2, pq_m: 0,
     };
     let mut index = HnswIndex::new(config);
 
@@ -477,6 +481,7 @@ fn test_search_dabs_vs_standard_recall() {
 
     let config = HnswConfig {
         dim, m: 16, m0: 32, ef_construction: 100, ef_search: 100,
+        search_patience: 5,
         level_mult: 1.0 / (16.0f64).ln(), metric: DistanceMetric::Cosine, pq_m: 0,
     };
     let mut index = HnswIndex::new(config);
@@ -586,6 +591,7 @@ fn test_advantage_report() {
 
     let config = HnswConfig {
         dim, m: 16, m0: 32, ef_construction: 100, ef_search: 100,
+        search_patience: 5,
         level_mult: 1.0 / (16.0f64).ln(), metric: DistanceMetric::Cosine, pq_m: 0,
     };
     let mut index = HnswIndex::new(config);
@@ -907,6 +913,7 @@ fn test_v5_advantage_report() {
     // 构建索引
     let config = HnswConfig {
         dim, m: 16, m0: 32, ef_construction: 100, ef_search: 100,
+        search_patience: 5,
         level_mult: 1.0 / (16.0f64).ln(), metric: DistanceMetric::Cosine, pq_m: 0,
     };
     let mut index = HnswIndex::new(config);

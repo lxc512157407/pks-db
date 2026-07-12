@@ -5,7 +5,10 @@
 
 use pks_db::storage::materialized_view::*;
 use pks_db::storage::observer::ObserverSystem;
+use pks_db::protocol::{ChangeEvent, ChangeEventType};
+use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 fn new_observers() -> Arc<ObserverSystem> {
@@ -246,10 +249,13 @@ fn mv_projection_insert_appends_projected_fields_only() {
             assert_eq!(rows[0].get("name"), Some(&json!("alice")));
             assert!(rows[0].get("extra").is_none(), "投影应只保留指定字段");
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
-/// fields 不匹配 data 任何键时，projected 为空 → 不追加行
+/// 投影空结果：不存在的字段返回空 Rows（而非追加新行）
 #[test]
-fn mv_projection_insert_empty_projection_skips() {
+fn mv_projection_nonexistent_field_returns_empty_rows() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("proj_empty");
     create_view(&observers, proj_def(&name, "users", &["nonexistent_field"])).unwrap();
@@ -264,6 +270,9 @@ fn mv_projection_insert_empty_projection_skips() {
         Some(ViewQueryResult::Rows(rows)) => {
             assert!(rows.is_empty(), "空投影不应追加行");
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Delete 按 id 移除匹配行，保留其他行
 #[test]
@@ -293,6 +302,9 @@ fn mv_projection_delete_removes_matching_id() {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].get("id"), Some(&json!(2)));
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Delete 无 id 字段 → noop（update_projection 中 data.get("id") 返回 None）
 #[test]
@@ -317,6 +329,9 @@ fn mv_projection_delete_without_id_is_noop() {
         Some(ViewQueryResult::Rows(rows)) => {
             assert_eq!(rows.len(), 1, "无 id 的 Delete 应为 noop");
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Update 命中已有行 → 逐字段更新投影字段
 #[test]
@@ -341,6 +356,9 @@ fn mv_projection_update_existing_row_modifies_fields() {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].get("name"), Some(&json!("new")));
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Update 不在视图中的 id → 按 Insert 处理（projection_update 走 else 分支）
 #[test]
@@ -360,6 +378,9 @@ fn mv_projection_update_absent_row_inserts() {
             assert_eq!(rows.len(), 1, "Update 不存在的行应按 Insert 追加");
             assert_eq!(rows[0].get("id"), Some(&json!(99)));
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Update 无 id 字段 → noop（projection_update 中 data.get("id") 返回 None）
 #[test]
@@ -389,6 +410,9 @@ fn mv_projection_update_without_id_is_noop() {
                 "无 id Update 不应修改"
             );
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Insert 满足条件 → 追加全字段行
 #[test]
@@ -417,6 +441,9 @@ fn mv_filter_insert_matching_appends_full_row() {
             // 过滤视图保留全字段（非投影）
             assert_eq!(rows[0].get("amount"), Some(&json!(100)));
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Insert 不满足条件 → 跳过
 #[test]
@@ -439,6 +466,9 @@ fn mv_filter_insert_non_matching_skips() {
         Some(ViewQueryResult::Rows(rows)) => {
             assert!(rows.is_empty(), "不匹配条件不应追加");
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Update (now_matches=true, existed=true) → replace_row_by_id 替换全行
 #[test]
@@ -475,6 +505,9 @@ fn mv_filter_update_still_matching_replaces_row() {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].get("amount"), Some(&json!(200)), "应替换为新数据");
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Update (now_matches=true, existed=false) → push 新行
 #[test]
@@ -503,6 +536,9 @@ fn mv_filter_update_now_matching_inserts_row() {
             assert_eq!(rows.len(), 1, "Update 使行变为匹配应插入");
             assert_eq!(rows[0].get("id"), Some(&json!(1)));
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Update (now_matches=false, existed=true) → delete_row_by_id 移除
 #[test]
@@ -513,6 +549,7 @@ fn mv_filter_update_no_longer_matching_removes_row() {
         &observers,
         filter_def(&name, "orders", vec![("status", json!("active"))]),
     )
+    .unwrap();
     .unwrap();
 
     observers.dispatch_event(make_event(
@@ -530,6 +567,9 @@ fn mv_filter_update_no_longer_matching_removes_row() {
         Some(ViewQueryResult::Rows(rows)) => {
             assert!(rows.is_empty(), "Update 使行不再匹配应移除");
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Update (now_matches=false, existed=false) → noop
 #[test]
@@ -559,6 +599,9 @@ fn mv_filter_update_neither_matched_is_noop() {
             assert_eq!(rows.len(), 1, "noop 不应改变行数");
             assert_eq!(rows[0].get("id"), Some(&json!(1)));
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Update 无 id 字段 → filter_update early return（noop）
 #[test]
@@ -587,6 +630,9 @@ fn mv_filter_update_without_id_is_noop() {
         Some(ViewQueryResult::Rows(rows)) => {
             assert_eq!(rows.len(), 1, "无 id Update 应为 noop");
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Delete 按 id 移除匹配行
 #[test]
@@ -614,6 +660,9 @@ fn mv_filter_delete_removes_matching_id() {
         Some(ViewQueryResult::Rows(rows)) => {
             assert!(rows.is_empty());
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// Insert 递增 count 并累加 sum，查询时计算 avg
 #[test]
@@ -639,6 +688,9 @@ fn mv_aggregate_insert_increments_count_and_sum() {
             assert_eq!(map.get("sum").and_then(|v| v.as_f64()), Some(150.0));
             assert_eq!(map.get("avg").and_then(|v| v.as_f64()), Some(75.0));
         }
+        _ => panic!("应返回 Aggregate"),
+    }
+}
 
 /// Insert data 无聚合字段 → count 递增但 sum 不变（field 的 as_f64 返回 None）
 #[test]
@@ -666,6 +718,9 @@ fn mv_aggregate_insert_without_field_only_increments_count() {
                 "无字段值 sum 不变"
             );
         }
+        _ => panic!("应返回 Aggregate"),
+    }
+}
 
 /// Delete 通过 record_values 获取旧值，精确递减 count 与 sum
 #[test]
@@ -695,6 +750,9 @@ fn mv_aggregate_delete_decrements_using_record_values() {
             assert_eq!(map.get("count").and_then(|v| v.as_u64()), Some(1));
             assert_eq!(map.get("sum").and_then(|v| v.as_f64()), Some(50.0));
         }
+        _ => panic!("应返回 Aggregate"),
+    }
+}
 
 /// Delete 未知 id（record_values 中无记录）→ noop
 #[test]
@@ -716,13 +774,12 @@ fn mv_aggregate_delete_unknown_id_is_noop() {
 
     match query_view(&name) {
         Some(ViewQueryResult::Aggregate(map)) => {
-            assert_eq!(
-                map.get("count").and_then(|v| v.as_u64()),
-                Some(1),
-                "未知 id 删除不应改变 count"
-            );
+            assert_eq!(map.get("count").and_then(|v| v.as_u64()), Some(1));
             assert_eq!(map.get("sum").and_then(|v| v.as_f64()), Some(100.0));
         }
+        _ => panic!("应返回 Aggregate"),
+    }
+}
 
 /// Update 已有记录 → record_values.insert 返回旧值，sum 精确调整
 #[test]
@@ -755,6 +812,9 @@ fn mv_aggregate_update_existing_record_adjusts_sum() {
                 "sum 应从 100 调整为 200"
             );
         }
+        _ => panic!("应返回 Aggregate"),
+    }
+}
 
 /// Update 新记录（record_values 中无）→ count 递增，sum 累加
 #[test]
@@ -778,6 +838,9 @@ fn mv_aggregate_update_new_record_increments_count() {
             );
             assert_eq!(map.get("sum").and_then(|v| v.as_f64()), Some(30.0));
         }
+        _ => panic!("应返回 Aggregate"),
+    }
+}
 
 /// count=0 时查询结果不应包含 avg 键
 #[test]
@@ -794,6 +857,9 @@ fn mv_aggregate_zero_count_has_no_avg() {
                 "count=0 时不应有 avg（源码 if *count > 0 守卫）"
             );
         }
+        _ => panic!("应返回 Aggregate"),
+    }
+}
 
 /// drop_view 存在的视图返回 true，且注销 observer，之后查询为 None
 #[test]
@@ -861,6 +927,9 @@ fn mv_dispatch_to_wrong_table_does_not_update_view() {
         Some(ViewQueryResult::Rows(rows)) => {
             assert!(rows.is_empty(), "非源表事件不应更新视图");
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 
 /// 多次 Insert 同 id 在投影视图中追加多行（无去重——投影按行追加）
 #[test]
@@ -884,4 +953,7 @@ fn mv_projection_multiple_inserts_same_id_appends_multiple_rows() {
         Some(ViewQueryResult::Rows(rows)) => {
             assert_eq!(rows.len(), 2, "投影 Insert 无去重，同 id 应追加两行");
         }
+        _ => panic!("应返回 Rows"),
+    }
+}
 

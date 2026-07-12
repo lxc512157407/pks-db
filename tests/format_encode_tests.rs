@@ -11,12 +11,11 @@
 //! - encode_insert_payload 的 value 超 u32::MAX（需 >4GB value）
 //! - encode_namespace_payload 的 serde_json 失败降级（Vec<String> 序列化总成功）
 
-use pks_db::storage::bitcask::format::{FRAME_HEADER_SIZE, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_DELETE, TAG_UPDATE, TAG_REMOVE, TAG_VLOG_INSERT, TAG_NAMESPACE, MAGIC, PAYLOAD_OFFSET};
 use pks_db::error::PksError;
 use pks_db::storage::bitcask::format::{
-    FRAME_HEADER_SIZE, MAGIC, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_NAMESPACE, TAG_REMOVE,
-    TAG_VLOG_INSERT, encode_frame, encode_insert_payload, encode_namespace_payload,
-    encode_remove_payload, encode_vlog_insert_payload,
+    encode_frame, encode_insert_payload, encode_namespace_payload,
+    encode_remove_payload, encode_vlog_insert_payload, FRAME_HEADER_SIZE, MAGIC, TAG_ENCRYPTED_BIT,
+    TAG_INSERT, TAG_NAMESPACE, TAG_REMOVE, TAG_VLOG_INSERT, PAYLOAD_OFFSET,
 };
 
 // ════════════════════════════════════════════════════════════════════════

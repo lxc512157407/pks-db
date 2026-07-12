@@ -1,5 +1,7 @@
+use dashmap::DashMap;
 use pks_db::cache::PlanCache;
-use pks_db::entity::clear_entities;
+use pks_db::entity::{clear_entities, EntityDef};
+use pks_db::entity::graph::RelationGraph;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::planner::planner_core::QueryPlanner;
 use serde_json::{json, Value};
@@ -9,8 +11,16 @@ use std::sync::Arc;
 /// 保护全局实体图的测试互斥锁（避免并行测试互相干扰）
 static ENTITY_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
+/// 构造本地 entity_graph + relation_graph 实例
+fn setup() -> (Arc<DashMap<String, EntityDef>>, Arc<RelationGraph>) {
+    let eg: DashMap<String, EntityDef> = DashMap::new();
+    let rg = RelationGraph::new();
+    (Arc::new(eg), Arc::new(rg))
+}
+
 fn make_planner() -> QueryPlanner {
-    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)))
+    let (entity_graph, relation_graph) = setup();
+    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)), entity_graph, relation_graph)
 }
 
 fn make_request(
@@ -30,7 +40,8 @@ fn make_request(
 #[test]
 fn test_invalid_table_no_indexed_fields() {
     let _guard = ENTITY_GUARD.lock();
-    clear_entities();
+    let (entity_graph, relation_graph) = setup();
+    clear_entities(&*entity_graph, &*relation_graph);
 
     let planner = make_planner();
     let req = make_request(
@@ -83,7 +94,8 @@ fn test_extract_tables_dedup() {
 // 23. Plan Cache 容量压力测试
 #[test]
 fn test_plan_cache_eviction() {
-    let planner = QueryPlanner::new(Arc::new(PlanCache::<Value>::new(2)));
+    let (entity_graph, relation_graph) = setup();
+    let planner = QueryPlanner::new(Arc::new(PlanCache::<Value>::new(2)), entity_graph, relation_graph);
     let req1 = make_request(
         DsqpOperation::Select,
         "table1",

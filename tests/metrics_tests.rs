@@ -10,7 +10,7 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::metrics::PksMetrics;
+use pks_db::metrics::{MetricsSnapshot, PksMetrics};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::sync::Arc;
@@ -219,7 +219,11 @@ fn metrics_snapshot_fields_accessible() {
         query_count: 100,
         error_count: 5,
         total_latency_us: 50_000,
-    }
+    };
+    assert_eq!(snap.query_count, 100);
+    assert_eq!(snap.error_count, 5);
+    assert_eq!(snap.total_latency_us, 50_000);
+}
 
 /// Default 为全零。
 #[test]
@@ -237,7 +241,14 @@ fn metrics_snapshot_partial_eq() {
         query_count: 1,
         error_count: 0,
         total_latency_us: 100,
-    }
+    };
+    let b = MetricsSnapshot {
+        query_count: 1,
+        error_count: 0,
+        total_latency_us: 100,
+    };
+    assert_eq!(a, b);
+}
 
 /// 不同值不相等。
 #[test]
@@ -246,7 +257,14 @@ fn metrics_snapshot_partial_eq_different() {
         query_count: 1,
         error_count: 0,
         total_latency_us: 0,
-    }
+    };
+    let b = MetricsSnapshot {
+        query_count: 0,
+        error_count: 0,
+        total_latency_us: 0,
+    };
+    assert_ne!(a, b);
+}
 
 /// 除零防护：无查询时返回 0。
 #[test]
@@ -262,7 +280,9 @@ fn avg_latency_normal_calculation() {
         query_count: 10,
         error_count: 0,
         total_latency_us: 1000,
-    }
+    };
+    assert_eq!(snap.avg_latency_us(), 100);
+}
 
 /// 平均延迟整数除法截断。
 #[test]
@@ -271,7 +291,9 @@ fn avg_latency_integer_division_truncation() {
         query_count: 3,
         error_count: 0,
         total_latency_us: 10,
-    }
+    };
+    assert_eq!(snap.avg_latency_us(), 3); // 10 / 3 = 3 (截断)
+}
 
 /// new() 创建全零计数器。
 #[test]
@@ -333,11 +355,18 @@ fn record_query_multiple_accumulates() {
 fn debug_contains_field_names() {
     let m = PksMetrics::new();
     m.record_query(true, 100);
-    let s = format!("{:?}
+    let s = format!("{:?}", m.snapshot());
+    assert!(s.contains("query_count"));
+    assert!(s.contains("error_count"));
+    assert!(s.contains("total_latency_us"));
+}
 
 /// Debug 零值正确显示 0。
 #[test]
 fn debug_zero_values() {
     let m = PksMetrics::new();
-    let s = format!("{:?}
+    let s = format!("{:?}", m.snapshot());
+    assert!(s.contains("query_count"));
+    assert!(s.contains("0"));
+}
 

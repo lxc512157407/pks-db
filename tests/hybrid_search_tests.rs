@@ -3,7 +3,7 @@
 //! 迁移自 src/executor/hybrid_search.rs 内嵌测试块（铁律 16：测试代码分离）。
 //! 覆盖 fuse_rrf 的重叠/空输入/top_k 截断路径，以及 oversample_count 的边界。
 
-use pks_db::executor::hybrid_search::{HybridSearchParams, fuse_rrf, oversample_count};
+use pks_db::executor::hybrid_search::{HybridSearchResult, HybridSearchParams, fuse_rrf, oversample_count};
 
 /// 验证 RRF 对同时出现在稀疏/稠密列表的文档给予更高排名
 #[test]
@@ -93,7 +93,20 @@ fn hybrid_search_params_custom_clone_debug() {
         top_k: 50,
         rrf_k: 30,
         oversample: 5,
-    }
+    };
+
+    // Act - Clone
+    let params2 = params.clone();
+
+    // Assert - Compare fields individually since HybridSearchParams doesn't implement PartialEq
+    assert_eq!(params.top_k, params2.top_k);
+    assert_eq!(params.rrf_k, params2.rrf_k);
+    assert_eq!(params.oversample, params2.oversample);
+
+    // Debug 输出应包含关键字段
+    let debug_str = format!("{:?}", params);
+    assert!(debug_str.contains("top_k"));
+}
 
 /// HybridSearchResult 构造 + PartialEq + Debug
 #[test]
@@ -102,7 +115,18 @@ fn hybrid_search_result_construction_eq_debug() {
     let r1 = HybridSearchResult {
         id: 42,
         score: 0.95,
-    }
+    };
+
+    // Act - Clone
+    let r2 = r1.clone();
+
+    // Assert
+    assert_eq!(r1, r2);
+
+    // Debug 输出应包含 id 和 score
+    let debug_str = format!("{:?}", r1);
+    assert!(debug_str.contains("42") && debug_str.contains("0.95"));
+}
 
 /// fuse_rrf 两端皆空返回空 Vec
 #[test]
@@ -174,7 +198,17 @@ fn fuse_rrf_same_id_accumulates_score() {
     let params = HybridSearchParams {
         rrf_k: 60,
         ..Default::default()
-    }
+    };
+
+    // Act
+    let result = fuse_rrf(&sparse, &dense, &params);
+
+    // Assert — id=1 应出现且分数 > 0
+    assert!(!result.is_empty());
+    let first = &result[0];
+    assert_eq!(first.id, 1);
+    assert!(first.score > 0.0, "RRF 分数应累加");
+}
 
 /// fuse_rrf top_k 截断
 #[test]
@@ -190,7 +224,14 @@ fn fuse_rrf_top_k_truncation() {
     let params = HybridSearchParams {
         top_k: 2,
         ..Default::default()
-    }
+    };
+
+    // Act
+    let result = fuse_rrf(&sparse, &sparse, &params);
+
+    // Assert — 应只返回 top 2
+    assert_eq!(result.len(), 2);
+}
 
 /// fuse_rrf 自定义 rrf_k 影响分数计算
 #[test]
@@ -201,7 +242,26 @@ fn fuse_rrf_custom_rrf_k_changes_score() {
         rrf_k: 60,
         top_k: 10,
         oversample: 3,
-    }
+    };
+
+    let params_k100 = HybridSearchParams {
+        rrf_k: 100,
+        top_k: 10,
+        oversample: 3,
+    };
+
+    // Act
+    let result_k60 = fuse_rrf(&sparse, &sparse, &params_k60);
+    let result_k100 = fuse_rrf(&sparse, &sparse, &params_k100);
+
+    // Assert — 不同 rrf_k 应产生不同分数
+    assert!(!result_k60.is_empty());
+    assert!(!result_k100.is_empty());
+    // RRF 分数公式：1/(k+rank)，k 不同则分数不同
+    let score_k60 = result_k60[0].score;
+    let score_k100 = result_k100[0].score;
+    assert_ne!(score_k60, score_k100);
+}
 
 /// oversample_count 基本乘法
 #[test]
@@ -243,5 +303,16 @@ fn fuse_rrf_mixed_intersection_sorted_by_score() {
         top_k: 10,
         rrf_k: 60,
         oversample: 1,
+    };
+
+    // Act
+    let result = fuse_rrf(&sparse, &dense, &params);
+
+    // Assert
+    assert_eq!(result.len(), 4);
+    // 验证排序（RRF 分数递减）
+    for i in 1..result.len() {
+        assert!(result[i - 1].score >= result[i].score, "结果应按分数降序排列");
     }
+}
 

@@ -6,7 +6,7 @@
 //! 注：saga::executor 是私有模块，测试通过 `pks_db::storage::saga` re-export 的
 //! `SagaExecutor` / `SagaJournalEntry` public API 访问（铁律 17 方案 1）。
 
-use pks_db::storage::saga::{SagaExecutor, SagaJournalEntry};
+use pks_db::storage::saga::{SagaExecutor, SagaJournalEntry, SagaResult, SagaStepResult};
 use std::path::PathBuf;
 
 /// 构造独立的临时 WAL 路径（带 pid 防并发冲突）
@@ -213,7 +213,16 @@ fn journal_multiple_entries_preserved_in_order() {
     let path = tmp.path().join("journal_multi.jrl");
 
     for i in 0..5 {
-        let entry = make_entry("saga-2", &format!("step-{i}
+        let entry = make_entry("saga-2", &format!("step-{i}"), i, false);
+        SagaExecutor::write_journal_entry(&path, &entry).expect("追加失败");
+    }
+
+    let recovered = SagaExecutor::recover_incomplete(&path).expect("读取失败");
+    assert_eq!(recovered.len(), 5);
+    for (i, entry) in recovered.iter().enumerate() {
+        assert_eq!(entry.step_index as usize, i);
+    }
+}
 
 /// 同一文件多次写入使用缓存的文件句柄（追加模式）。
 #[test]
@@ -299,7 +308,9 @@ fn recover_oversized_entry_returns_error() {
     let err = result.unwrap_err();
     assert!(
         err.contains("超出上限") || err.contains("损坏"),
-        "错误信息应提及超限/损坏，实际: {err}
+        "错误信息应提及超限/损坏,实际: {err}"
+    );
+}
 
 /// recover_incomplete 对损坏的记录体（反序列化失败）返回错误。
 #[test]
@@ -418,5 +429,11 @@ fn empty_step_result_construction() {
         success: true,
         rows_affected: 0,
         error: None,
-    }
+    };
+
+    assert_eq!(step.name, "noop");
+    assert_eq!(step.success, true);
+    assert_eq!(step.rows_affected, 0);
+    assert!(step.error.is_none());
+}
 

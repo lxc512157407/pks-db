@@ -1,4 +1,7 @@
+use dashmap::DashMap;
 use pks_db::cache::PlanCache;
+use pks_db::entity::graph::RelationGraph;
+use pks_db::entity::EntityDef;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::planner::planner_core::QueryPlanner;
 use pks_db::storage::planner::types::QueryPlan;
@@ -7,7 +10,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 fn make_planner() -> QueryPlanner {
-    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)))
+    let entity_graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
+    let relation_graph: Arc<RelationGraph> = Arc::new(RelationGraph::new());
+    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)), entity_graph, relation_graph)
+}
+
+fn make_planner_with_cache(cache: Arc<PlanCache<Value>>) -> QueryPlanner {
+    let entity_graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
+    let relation_graph: Arc<RelationGraph> = Arc::new(RelationGraph::new());
+    QueryPlanner::new(cache, entity_graph, relation_graph)
 }
 
 fn make_request(
@@ -27,7 +38,7 @@ fn make_request(
 #[test]
 fn test_query_planner_new() {
     let cache = Arc::new(PlanCache::<Value>::new(64));
-    let planner = QueryPlanner::new(cache);
+    let planner = make_planner_with_cache(cache);
     let req = make_request(DsqpOperation::Select, "users", HashMap::new());
     let cached = planner.cached_plan(&req);
     assert!(cached.is_none());

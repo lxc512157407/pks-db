@@ -158,13 +158,17 @@ fn observer_system_default() {
 #[test]
 fn register_observer_returns_incrementing_id() {
     let sys = ObserverSystem::new();
-    let id1 = sys.register_observer("users", |_| {}
+    let id1 = sys.register_observer("users", |_| {});
+    assert!(id1 > 0);
+}
 
 /// unregister_observer：命中 → true。
 #[test]
 fn unregister_observer_hit_returns_true() {
     let sys = ObserverSystem::new();
-    let id = sys.register_observer("users", |_| {}
+    let id = sys.register_observer("users", |_| {});
+    assert!(sys.unregister_observer(id), "应成功注销");
+}
 
 /// unregister_observer：未命中 → false。
 #[test]
@@ -181,7 +185,17 @@ fn dispatch_event_triggers_matching_callback() {
     let c = Arc::clone(&counter);
     sys.register_observer("users", move |_| {
         c.fetch_add(1, Ordering::Relaxed);
-    }
+    });
+
+    let event = ObserverEvent {
+        table: "users".to_string(),
+        change_type: ChangeEventType::Insert,
+        data: vec![],
+    };
+    sys.dispatch_event(event);
+
+    assert_eq!(counter.load(Ordering::Relaxed), 1);
+}
 
 /// dispatch_event 不触发不匹配表的回调。
 #[test]
@@ -191,7 +205,17 @@ fn dispatch_event_skips_non_matching_table() {
     let c = Arc::clone(&counter);
     sys.register_observer("users", move |_| {
         c.fetch_add(1, Ordering::Relaxed);
-    }
+    });
+
+    let event = ObserverEvent {
+        table: "orders".to_string(),
+        change_type: ChangeEventType::Insert,
+        data: vec![],
+    };
+    sys.dispatch_event(event);
+
+    assert_eq!(counter.load(Ordering::Relaxed), 0);
+}
 
 /// dispatch_event 无过滤观察者收到所有匹配表事件。
 #[test]
@@ -201,7 +225,29 @@ fn dispatch_event_no_filter_receives_all() {
     let c = Arc::clone(&counter);
     sys.register_observer("users", move |_| {
         c.fetch_add(1, Ordering::Relaxed);
-    }
+    });
+
+    let event1 = ObserverEvent {
+        table: "users".to_string(),
+        change_type: ChangeEventType::Insert,
+        data: vec![],
+    };
+    sys.dispatch_event(event1);
+
+    let event2 = ObserverEvent {
+        table: "users".to_string(),
+        change_type: ChangeEventType::Update,
+        data: vec![],
+    };
+    sys.dispatch_event(event2);
+
+    assert_eq!(counter.load(Ordering::Relaxed), 2);
+}
+
+/// 带过滤条件的观察者：data 匹配时触发。
+#[test]
+fn dispatch_event_filtered_observer_match() {
+    let sys = ObserverSystem::new();
 
 /// 带过滤条件的观察者：data 匹配时触发。
 #[test]

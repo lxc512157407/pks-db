@@ -396,9 +396,7 @@ proptest! {
 
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
-
-use pks_db::storage::ttl::TtlManager;
+use std::time::Instant;
 
 // 由于 TTL 模块使用全局静态变量，我们通过其公开API进行测试
 // TTL 模块的函数：register, is_alive, is_expired, has_ttl, remove

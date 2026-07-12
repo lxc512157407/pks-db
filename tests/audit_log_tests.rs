@@ -128,7 +128,17 @@ fn audit_log_buffer_ring_overwrite() {
         capacity: 3,
         head: 0,
         len: 0,
+    };
+
+    // Act — 写入 5 条（超过 capacity）
+    for i in 0..5 {
+        buf.push(make_entry("test", "insert", "ok", i));
     }
+
+    // Assert — recent(5) 仅返回 3 条
+    let recent = buf.recent(5);
+    assert_eq!(recent.len(), 3, "应仅保留最新 3 条");
+}
 
 /// filter_by_table 仅返回匹配表名的条目。
 #[test]
@@ -184,7 +194,17 @@ fn audit_and_query_roundtrip() {
             rows_affected: 1,
             trace_id: None,
             ip: None,
-        }
+        },
+    );
+
+    let after = audit_log_count();
+    assert!(after > before, "audit 后 count 应递增");
+
+    let entries = query_audit_log(10, Some("test_tbl"));
+    assert!(!entries.is_empty(), "应能查到刚写入的审计日志");
+    assert_eq!(entries[0].operation, "delete");
+    assert_eq!(entries[0].table, "test_tbl");
+}
 
 /// query_audit_log 无 table_filter 返回所有表。
 #[test]
@@ -199,7 +219,13 @@ fn query_audit_log_without_table_filter() {
             rows_affected: 0,
             trace_id: None,
             ip: None,
-        }
+        },
+    );
+
+    let entries = query_audit_log(10, None);
+    assert!(!entries.is_empty(), "无过滤应返回所有表的日志");
+    assert!(entries.iter().any(|e| e.table == "multi_tbl"));
+}
 
 /// audit_log_count 与 query 长度一致。
 #[test]

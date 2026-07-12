@@ -8,11 +8,10 @@
 //! - encode_namespace 空/非空 fields 长度守恒
 //! - 与 decode 的编解码往返一致性（encode 端契约）
 
-use pks_db::storage::bitcask::format::{FRAME_HEADER_SIZE, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_DELETE, TAG_UPDATE, TAG_REMOVE, TAG_VLOG_INSERT, TAG_NAMESPACE, MAGIC, PAYLOAD_OFFSET};
 use pks_db::storage::bitcask::format::{
-    FRAME_HEADER_SIZE, TAG_ENCRYPTED_BIT, TAG_INSERT, decode_record, encode_frame,
+    decode_record, encode_frame,
     encode_insert_payload, encode_namespace_payload, encode_remove_payload,
-    encode_vlog_insert_payload,
+    encode_vlog_insert_payload, FRAME_HEADER_SIZE, TAG_ENCRYPTED_BIT, TAG_INSERT,
 };
 use proptest::prelude::*;
 

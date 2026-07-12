@@ -446,7 +446,9 @@ fn validate_depth_node_count_at_exact_limit_ok() {
     // Assert — 边界值合法，应通过
     assert!(
         result.is_ok(),
-        "节点数恰好 100_000 (== MAX_VALUE_NODES) 不应触发拒绝, 实际: {result:?}
+        "节点数恰好 100_000 (== MAX_VALUE_NODES) 不应触发拒绝, 实际: {result:?}"
+    );
+}
 
 /// limit = 1 时（最小合法值）配合自定义 max_limit = 1，必须通过。
 /// 这同时覆盖 `pag.limit == 0 || pag.limit > effective_limit` 的两个 false 分支。
@@ -457,7 +459,14 @@ fn validate_limit_one_with_max_limit_one_ok() {
     req.pagination = Some(Pagination {
         limit: 1,
         offset: 0,
-    }
+    });
+
+    // Act
+    let result = validate_request_default(&req);
+
+    // Assert
+    assert!(result.is_ok(), "limit=1, max_limit=1 应通过");
+}
 
 /// 自定义 max_limit = 0 时，任何 limit >= 1 都应被拒绝——
 /// 极端边界：effective_limit = 0，limit = 1 > 0。
@@ -468,7 +477,14 @@ fn validate_max_limit_zero_rejects_any_positive_limit() {
     req.pagination = Some(Pagination {
         limit: 1,
         offset: 0,
-    }
+    });
+
+    // Act
+    let result = validate_request_default(&req);
+
+    // Assert
+    assert!(result.is_err(), "max_limit=0 应拒绝任何 limit >= 1");
+}
 
 /// offset = ABSOLUTE_MAX_LIMIT 恰好不触发 offset 防护（边界 `>`）。
 #[test]
@@ -478,7 +494,14 @@ fn validate_offset_at_exact_absolute_max_ok() {
     req.pagination = Some(Pagination {
         limit: 1,
         offset: ABSOLUTE_MAX_LIMIT,
-    }
+    });
+
+    // Act
+    let result = validate_request_default(&req);
+
+    // Assert
+    assert!(result.is_ok(), "offset = ABSOLUTE_MAX_LIMIT 应通过");
+}
 
 /// 同时存在 _ 前缀（跳过）、$ 前缀（跳过）、普通键（深度合法）时整体通过。
 /// 覆盖 filter 循环中 `continue` 与正常 `validate_value_depth` 调用并存的路径。
@@ -489,7 +512,25 @@ fn validate_mixed_prefix_keys_only_regular_validated() {
     // 深度 5 的 _ 前缀键：跳过，不应触发错误
     req.filters.insert(
         "_internal".into(),
-        json!({"a": {"b": {"c": {"d": {"e": "deep"}
+        json!({"a": {"b": {"c": {"d": {"e": "deep"}}}}}),
+    );
+    // 深度 1 的 $ 前缀键：跳过，不应触发错误
+    req.filters.insert(
+        "$schema".into(),
+        json!({"type": "string"}),
+    );
+    // 深度 2 的普通键：正常验证
+    req.filters.insert(
+        "user".into(),
+        json!({"name": "alice"}),
+    );
+
+    // Act
+    let result = validate_request_default(&req);
+
+    // Assert
+    assert!(result.is_ok(), "混合前缀键应通过");
+}
 
 /// 深度超限错误在多个 filter 中由第一个非法的非前缀键触发，且短路返回。
 /// 覆盖 filter 循环中 `validate_value_depth(val, 4)?` 的 `?` 早返回语义。
@@ -501,7 +542,17 @@ fn validate_filter_depth_error_short_circuits_on_first_offending_key() {
     req.filters.insert("aaa_shallow".into(), json!("ok"));
     req.filters.insert(
         "zzz_deep".into(),
-        json!({"a": {"b": {"c": {"d": {"e": "too_deep"}
+        json!({"a": {"b": {"c": {"d": {"e": "too_deep"}}}}}),
+    );
+
+    // Act
+    let result = validate_request_default(&req);
+
+    // Assert — 应返回深度错误，且错误信息提到第一个非法键
+    assert!(result.is_err());
+    let err = result.unwrap_err();
+    assert!(err.to_string().contains("zzz_deep"), "错误应提到触发超限的键名");
+}
 
 /// data payload 大小恰好等于 16MB 上限的等价 JSON 不触发拒绝——
 /// 由于很难精确控制 serde_json::to_vec 输出大小到 byte 精度，
@@ -511,7 +562,14 @@ fn validate_filter_depth_error_short_circuits_on_first_offending_key() {
 fn validate_data_payload_empty_object_no_overflow_ok() {
     // Arrange — 空对象 data
     let mut req = valid_select();
-    req.data = json!({}
+    req.data = json!({});
+
+    // Act
+    let result = validate_request_default(&req);
+
+    // Assert
+    assert!(result.is_ok(), "空 data 对象不应触发容量错误");
+}
 
 /// data 为 null（默认值）时也走 `serde_json::to_vec` 序列化路径并返回 Ok。
 #[test]
@@ -525,5 +583,6 @@ fn validate_data_payload_null_value_ok() {
     // Assert — null data 合法
     assert!(
         result.is_ok(),
-        "null data 不应触发容量错误, 实际: {result:?}
-
+        "null data 不应触发容量错误, 实际: {result:?}"
+    );
+}

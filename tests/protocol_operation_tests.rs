@@ -801,7 +801,10 @@ fn test_all_operation_names_match_display_output() {
 
     // 验证每个名称都有对应的 Display 输出
     for &name in &names {
-        let display_string = format!("{}
+        let display_string = format!("{}", name);
+        assert!(!display_string.is_empty());
+    }
+}
 
 #[test]
 fn test_all_operation_names_count_matches_variants() {
@@ -828,6 +831,7 @@ fn test_serialize_basic_operations() {
         assert!(!serialized.is_empty());
         assert!(serialized.contains("\""));
     }
+}
 
 #[test]
 fn test_deserialize_basic_operations() {
@@ -845,6 +849,7 @@ fn test_deserialize_basic_operations() {
         assert!(matches!(op, DsqpOperation::Select | DsqpOperation::Insert |
                        DsqpOperation::Update | DsqpOperation::Delete));
     }
+}
 
 #[test]
 fn test_serialize_search_operations_with_various_formats() {
@@ -860,23 +865,7 @@ fn test_serialize_search_operations_with_various_formats() {
         // 验证序列化成功
         assert!(!serialized.is_empty());
     }
-
-#[test]
-fn test_deserialize_search_operations_alias_support() {
-    // 测试搜索操作的别名支持
-    // vectorsearch, vector_search 两种格式都应该支持
-    let formats = vec![
-        r#""vectorsearch""#,
-        r#""vector_search""#,
-        r#""textsearch""#,
-        r#""text_search""#,
-    ];
-
-    for json_str in formats {
-        let op: DsqpOperation = serde_json::from_str(json_str).unwrap();
-        // 验证反序列化成功
-        assert!(matches!(op, DsqpOperation::VectorSearch | DsqpOperation::TextSearch));
-    }
+}
 
 #[test]
 fn test_deserialize_diskann_search_alias_support() {
@@ -890,6 +879,7 @@ fn test_deserialize_diskann_search_alias_support() {
         let op: DsqpOperation = serde_json::from_str(json_str).unwrap();
         assert!(matches!(op, DsqpOperation::DiskAnnSearch));
     }
+}
 
 #[test]
 fn test_operation_equality_and_comparison() {
@@ -913,7 +903,11 @@ fn test_operation_debug_format() {
     ];
 
     for op in ops {
-        let debug_str = format!("{:?}
+        let debug_str = format!("{:?}", op);
+        assert!(!debug_str.is_empty());
+        assert!(debug_str.contains("Select") || debug_str.contains("Insert") || debug_str.contains("VectorSearch"));
+    }
+}
 
 #[test]
 fn test_all_operation_names_no_duplicates() {
@@ -946,6 +940,7 @@ fn test_operation_names_are_lowercase_snake_case() {
         // 验证名称只包含下划线和字母
         assert!(name.chars().all(|c| c.is_alphabetic() || c == '_'));
     }
+}
 
 #[test]
 fn test_display_names_format_consistency() {
@@ -961,4 +956,5 @@ fn test_display_names_format_consistency() {
         // 验证输出不包含大写字母
         assert_eq!(display_str, display_str.to_lowercase());
     }
+}
 

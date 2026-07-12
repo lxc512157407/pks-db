@@ -310,7 +310,15 @@ fn lock_or_recover_recovers_from_poison() {
     let handle = std::thread::spawn(move || {
         let _guard = m2.lock().unwrap();
         panic!("故意中毒");
-    }
+    });
+
+    let _ = handle.join();
+
+    // 恢复后应能获取锁
+    let guard = m.lock().map_err(lock_err("中毒锁"));
+    assert!(guard.is_ok(), "恢复后应能正常获取锁");
+    assert_eq!(*guard.unwrap(), 0);
+}
 
 #[test]
 fn read_or_recover_recovers_from_poison() {
@@ -320,7 +328,15 @@ fn read_or_recover_recovers_from_poison() {
     let handle = std::thread::spawn(move || {
         let _guard = rw2.write().unwrap();
         panic!("故意中毒 RwLock");
-    }
+    });
+
+    // 等待线程完成并panic
+    let _ = handle.join();
+
+    // 现在尝试读操作应通过read_or_recover恢复
+    let value = read_or_recover(&rw);
+    assert_eq!(*value, 55);
+}
 
 #[test]
 fn write_or_recover_recovers_from_poison() {
@@ -330,11 +346,20 @@ fn write_or_recover_recovers_from_poison() {
     let handle = std::thread::spawn(move || {
         let _guard = rw2.write().unwrap();
         panic!("故意中毒 RwLock 写锁");
-    }
+    });
+
+    // 等待线程完成并panic
+    let _ = handle.join();
+
+    // 现在尝试写操作应通过write_or_recover恢复
+    let mut value = write_or_recover(&rw);
+    assert_eq!(*value, 77);
+    *value = 90;
+}
 
 #[test]
 fn lock_err_produces_internal_error() {
-    
+    use pks_db::lock_util::lock_err;
 
     let m = std::sync::Arc::new(Mutex::new(0i32));
     let m2 = m.clone();
@@ -342,7 +367,14 @@ fn lock_err_produces_internal_error() {
     let handle = std::thread::spawn(move || {
         let _guard = m2.lock().unwrap();
         panic!("中毒");
-    }
+    });
+
+    let _ = handle.join();
+
+    // 中毒后的Mutex应返回内部错误
+    let result = m.lock().map_err(lock_err("中毒锁"));
+    assert!(result.is_err());
+}
 
 #[test]
 fn lock_err_returns_ok_on_non_poisoned() {
@@ -361,5 +393,14 @@ fn write_or_recover_after_poison_allows_mutation() {
     let handle = std::thread::spawn(move || {
         let _g = rw2.write().unwrap();
         panic!("中毒");
-    }
+    });
+
+    let _ = handle.join();
+
+    // 恢复后应允许修改值
+    let mut w = write_or_recover(&rw);
+    assert_eq!(*w, 1);
+    *w = 200;
+    assert_eq!(*w, 200);
+}
 

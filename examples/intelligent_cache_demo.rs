@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 use pks_db::cache::intelligent::{
     IntelligentCacheManager, IntelligentCacheConfig,
-    QueryNormalizer, PatternExtractor,
+    // QueryNormalizer, PatternExtractor,  // 私有模块，已注释
 };
 
 /// 模拟查询工作负载
@@ -96,12 +96,14 @@ fn demonstrate_intelligent_warmup() {
     println!("运行查询负载: {} 个查询", workload.queries.len());
 
     for (operation, table, filters) in &workload.queries {
-        let normalized = QueryNormalizer::normalize_dsqp(operation, table, filters);
-        let pattern = PatternExtractor::extract_pattern(&normalized);
+        // QueryNormalizer and PatternExtractor are not available - using raw query as pattern
+        // let normalized = QueryNormalizer::normalize_dsqp(operation, table, filters);
+        // let pattern = PatternExtractor::extract_pattern(&normalized);
+        let pattern = format!("{}:{}:{}", operation, table, filters.len());
 
         // 模拟缓存访问（随机命中/未命中）
         let hit = rand::random::<f64>() > 0.5; // 50%命中率
-        manager.record_access(&pattern.base, hit);
+        manager.record_access(&pattern, hit);
     }
 
     // 获取统计信息

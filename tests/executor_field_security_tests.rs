@@ -4,8 +4,11 @@
 //! 因 mask_value 是 pub fn 且测试使用 test_ 前缀，违反铁律 16 和 17。
 //! 此处通过 public API mask_value 间接验证私有函数 mask_str 的行为。
 
-use pks_db::executor::field_security::mask_value;
-use serde_json::Value;
+use std::sync::Arc;
+use dashmap::DashMap;
+use pks_db::executor::field_security::{mask_value, FieldSecurity};
+use pks_db::entity::{EntityDef, FieldDef};
+use serde_json::{json, Value};
 
 /// 手机号脱敏：11 位数字 → 138****5678
 #[test]
@@ -354,7 +357,8 @@ fn mask_value_non_string_types_passthrough() {
     // Array (complex type)
     assert_eq!(mask_value(&json!([1, 2, 3])), json!([1, 2, 3]));
     // Object
-    assert_eq!(mask_value(&json!({"k": "v"}
+    assert_eq!(mask_value(&json!({"k": "v"})), json!({"k": "*****"}));
+}
 
 /// Long unicode string: keeps first and last char, masks middle.
 #[test]

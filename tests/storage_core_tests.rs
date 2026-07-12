@@ -227,6 +227,7 @@ fn put_batch_all_keys_readable() {
     for (k, v) in &entries {
         assert_eq!(core.get_raw(k).unwrap(), Some(v.to_vec()));
     }
+}
 
 /// put_batch_raw 中途失败：默认实现不回滚（逐条 put，失败即返回 Err）。
 #[test]
@@ -272,7 +273,11 @@ fn scan_raw_default_returns_not_implemented() {
     assert!(result.is_err());
     match result.unwrap_err() {
         PksError::NotImplemented(msg) => {
-            assert!(msg.contains("scan_raw"), "错误应提及 scan_raw，实际: {msg}
+            assert!(msg.contains("scan_raw"), "错误应提及 scan_raw，实际: {msg}");
+        }
+        _ => panic!("expected NotImplemented error"),
+    }
+}
 
 /// scan_range_raw 默认实现返回 NotImplemented 错误。
 #[test]
@@ -289,7 +294,12 @@ fn scan_range_raw_default_returns_not_implemented() {
         PksError::NotImplemented(msg) => {
             assert!(
                 msg.contains("scan_range_raw"),
-                "错误应提及 scan_range_raw，实际: {msg}
+                "错误应提及 scan_range_raw,实际: {msg}"
+            );
+        }
+        _ => panic!("expected NotImplemented error"),
+    }
+}
 
 /// scan_raw 错误消息包含引擎名。
 #[test]
@@ -305,6 +315,9 @@ fn scan_raw_error_mentions_method_name() {
         PksError::NotImplemented(msg) => {
             assert!(msg.contains("test-engine"), "错误应含引擎名");
         }
+        _ => panic!("expected NotImplemented error"),
+    }
+}
 
 /// scan_range_raw 错误消息包含引擎名。
 #[test]
@@ -320,6 +333,9 @@ fn scan_range_raw_error_mentions_method_name() {
         PksError::NotImplemented(msg) => {
             assert!(msg.contains("range-engine"), "错误应含引擎名");
         }
+        _ => panic!("expected NotImplemented error"),
+    }
+}
 
 /// flush 返回 Ok。
 #[test]
@@ -372,6 +388,8 @@ fn storage_core_is_send_sync() {
 
     // Act + Assert — 编译期验证 Send + Sync
     fn assert_send_sync<T: Send + Sync>(_: &T) {}
+    assert_send_sync(&core);
+}
 
 /// 多个实现器可通过 Arc<dyn StorageCore> 共享（验证 Send + Sync 可跨线程）。
 #[test]

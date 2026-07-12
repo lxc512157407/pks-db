@@ -1,4 +1,6 @@
+use dashmap::DashMap;
 use pks_db::cache::PlanCache;
+use pks_db::entity::{EntityDef, graph::RelationGraph};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::planner::planner_core::QueryPlanner;
 use pks_db::storage::region::RegionManager;
@@ -7,7 +9,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 fn make_planner() -> QueryPlanner {
-    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)))
+    let entity_graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
+    let relation_graph: Arc<RelationGraph> = Arc::new(RelationGraph::new());
+    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)), entity_graph, relation_graph)
 }
 
 fn make_request(

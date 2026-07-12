@@ -484,7 +484,7 @@ fn serialize_error_response_includes_error_fields() {
     assert!(v.get("page").is_none(), "错误响应不应序列化 page 字段");
 }
 
-/// warnings 为空 Vec 时不应序列化（skip_serializing_if = "Vec::is_empty"）。
+/// warnings 为空 Vec 时不应序列化（skip_serializing_if）
 #[test]
 fn serialize_skips_empty_warnings_vec() {
     let r = DsqpResponse::ok_empty("op", "t");
@@ -494,7 +494,9 @@ fn serialize_skips_empty_warnings_vec() {
 
     assert!(
         v.get("warnings").is_none(),
-        "空 warnings Vec 不应序列化，实际: {json_str}
+        "空 warnings Vec 不应序列化,实际: {json_str}"
+    );
+}
 
 /// 带警告的响应序列化后 warnings 应出现。
 #[test]
@@ -557,7 +559,15 @@ fn serde_roundtrip_preserves_all_fields() {
 fn deserialize_from_json_value_constructs_response() {
     let v = json!({
         "status": "success",
-        "data": [{"id": 1}
+        "data": [{"id": 1}],
+        "operation": "select",
+        "table": "t"
+    });
+
+    let r: DsqpResponse = serde_json::from_value(v).expect("反序列化失败");
+
+    assert_eq!(r.status, "success");
+}
 
 /// Clone 后的响应应在所有字段上与原响应相等。
 #[test]
@@ -584,6 +594,7 @@ fn clone_produces_equal_response_all_fields() {
         1,
         "Clone 应为深拷贝，修改 clone 不应影响原对象"
     );
+}
 }
 
 /// Debug 输出应包含关键字段名。
