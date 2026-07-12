@@ -1,0 +1,258 @@
+# PKS-DB 生产环境配置模板
+# 针对 high-load 和 high-availability 优化
+
+# ================================
+# 全局配置
+# ================================
+
+[general]
+version = 1
+data_dir = "/var/lib/pks-db"
+bind_address = "0.0.0.0:8080"
+log_level = "info"  # 生产环境使用 info，避免 trace/debug
+
+# 生产环境连接数配置（根据服务器规格调整）
+max_connections = 10000
+
+# 启用性能监控
+metrics_enabled = true
+metrics_port = 9090
+
+# ================================
+# Bitcask 存储引擎 - 生产优化
+# ================================
+
+[bitcask]
+data_dir = "bitcask"
+wal_dir = "wal"
+
+# 生产环境：every_n_bytes 平衡性能和数据安全
+sync_strategy = "every_n_bytes"
+
+# Group Commit 优化（提高吞吐量）
+group_commit_size = 1000  # 提高到 1000
+group_commit_timeout_ms = 5  # 降低延迟
+
+# 高并发文件句柄配置
+max_open_files = 10000  # Linux 默认 1024，建议调高
+
+# 内存映射限制（根据服务器内存调整）
+mmap_size_limit = 107374182400  # 100GB
+
+# 审计日志（生产环境必须启用）
+audit_enabled = true
+audit_log_path = "/var/log/pks-db/audit.log"
+
+# WAL 轮换策略
+wal_rotation_size_mb = 100
+wal_retention_hours = 168  # 7天
+
+# ================================
+# HNSW 向量索引 - 生产优化
+# ================================
+
+[hnsw]
+# 高召回率配置
+m = 64  # 提高连接数
+ef_construction = 400  # 提高构建质量
+ef_search = 200  # 提高搜索召回率
+
+# 根据实际模型维度调整
+dim = 1536
+distance_metric = "cosine"
+
+# 持久化目录（建议使用高性能磁盘）
+persist_dir = "/ssd/hnsw_indexes"
+
+# 索引缓存
+index_cache_enabled = true
+index_cache_size_mb = 4096
+
+# ================================
+# BM25 全文检索 - 生产配置
+# ================================
+
+[bm25]
+# 生产环境推荐参数
+k1 = 1.2  # 降低词频影响
+b = 0.75  # 标准长度归一化
+
+# 持久化目录
+persist_dir = "/ssd/bm25_indexes"
+
+# 倒排索引缓存
+index_cache_enabled = true
+index_cache_size_mb = 2048
+
+# ================================
+# 语义缓存 - 生产优化
+# ================================
+
+[semantic_cache]
+enabled = true
+
+# 大缓存配置（根据服务器内存调整）
+max_size_mb = 10240  # 10GB
+
+# TTL 配置
+ttl_seconds = 7200  # 2小时
+
+# LRU 驱逐阈值
+eviction_threshold = 0.9
+
+# 模式缓存
+pattern_cache_size = 100000
+
+# 缓存统计（监控用）
+stats_enabled = true
+
+# ================================
+# 自学习引擎 - 生产配置
+# ================================
+
+[learning]
+# 生产环境启用高级学习
+mode = "advanced"
+
+# 学习间隔
+interval_seconds = 600  # 10分钟
+
+# 成本模型更新
+cost_model_update_interval = 1200  # 20分钟
+
+# 自适应调优
+auto_tuning_enabled = true
+
+# ================================
+# 安全配置 - 生产必须
+# ================================
+
+[security]
+# 生产环境必须启用 TLS
+tls_enabled = true
+
+# TLS 证书配置
+tls_cert = "/etc/pks/tls/cert.pem"
+tls_key = "/etc/pks/tls/key.pem"
+tls_ca_cert = "/etc/pks/tls/ca.pem"
+
+# 加密算法
+encryption_algorithm = "sm4-gcm"
+
+# 密钥轮换
+key_rotation_interval_days = 30
+
+# 审计日志
+audit_enabled = true
+audit_log_path = "/var/log/pks-db/audit.log"
+
+# 审计日志轮换
+audit_log_max_size_mb = 100
+audit_log_retention_days = 90
+
+# 访问控制
+access_control_enabled = true
+access_control_config = "/etc/pks/access_control.toml"
+
+# ================================
+# 插件配置
+# ================================
+
+[plugins]
+# 生产环境插件配置
+mcp_enabled = true
+datafusion_enabled = false  # 根据需要启用
+gpu_enabled = true
+sm_crypto_acceleration = "hardware"  # 使用硬件加速
+
+# ================================
+# 自动向量化 - 生产配置
+# ================================
+
+[embed]
+# 生产环境使用本地模型（减少延迟）
+default_provider = "local"
+
+# 本地模型配置
+[embed.local]
+model_path = "/models/embedding"
+device = "cuda"  # 使用 GPU 加速
+batch_size = 128  # 提高批处理大小
+
+# 备用云服务（降级用）
+[embed.openai]
+api_key = "${OPENAI_API_KEY}"  # 从环境变量读取
+model = "text-embedding-3-large"
+base_url = "https://api.openai.com/v1"
+timeout_seconds = 30
+
+# 重试配置
+max_retries = 3
+retry_backoff_ms = 1000
+
+# ================================
+# 性能优化 - 生产专用
+# ================================
+
+[performance]
+# 线程池配置
+worker_threads = 16  # 根据 CPU 核心数调整
+max_blocking_threads = 512
+
+# 内存配置
+max_memory_mb = 32768  # 32GB
+
+# I/O 配置
+io_threads = 8
+max_io_buffer_size_mb = 128
+
+# 批处理配置
+max_batch_size = 1000
+batch_timeout_ms = 10
+
+# ================================
+# 监控和告警
+# ================================
+
+[monitoring]
+# Prometheus 指标导出
+prometheus_enabled = true
+prometheus_port = 9090
+
+# 健康检查
+health_check_enabled = true
+health_check_port = 8081
+
+# 告警阈值
+alert_cpu_usage_percent = 80
+alert_memory_usage_percent = 85
+alert_disk_usage_percent = 90
+alert_latency_ms_p99 = 1000
+
+# ================================
+# 备份和恢复
+# ================================
+
+[backup]
+# 自动备份
+auto_backup_enabled = true
+backup_interval_hours = 24
+backup_retention_days = 30
+backup_dir = "/backup/pks-db"
+
+# 压缩
+compression_enabled = true
+compression_level = 6
+
+# ================================
+# 环境变量建议
+# ================================
+#
+# 生产环境必须通过环境变量设置：
+#
+# export PKS_DATA_DIR="/var/lib/pks-db"
+# export PKS_LOG_LEVEL="info"
+# export PKS_SECURITY_TLS_CERT="/etc/pks/tls/cert.pem"
+# export PKS_SECURITY_TLS_KEY="/etc/pks/tls/key.pem"
+# export PKS_EMBED_OPENAI_API_KEY="sk-xxx"
+# export PKS_MAX_CONNECTIONS="10000"

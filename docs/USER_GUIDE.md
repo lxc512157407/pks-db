@@ -1,0 +1,347 @@
+# PKS-DB 用户手册
+
+完整的 PKS-DB 使用指南，涵盖所有核心功能和高级特性。
+
+---
+
+## 目录
+
+- [基本概念](#基本概念)
+- [核心操作](#核心操作)
+- [高级功能](#高级功能)
+- [配置管理](#配置管理)
+- [性能优化](#性能优化)
+- [安全最佳实践](#安全最佳实践)
+
+---
+
+## 基本概念
+
+### 什么是 PKS-DB？
+
+PKS-DB 是一款 **AI Agent 原生嵌入式数据库**，采用 **DSQP（Declarative System Query Protocol）** 协议，直接执行 JSON 格式的声明式指令。
+
+### 核心特性
+
+- ✅ **零 SQL 注入**：协议层验证，无 SQL 解析
+- ✅ **多模态查询**：向量、全文、结构化数据混合搜索
+- ✅ **AI 原生**：内置自动向量和语义缓存
+- ✅ **嵌入式**：单文件部署，无外部依赖
+- ✅ **高性能**：自研 Bitcask 引擎，支持 GPU 加速
+
+### 架构概览
+
+```
+┌─────────────┐
+│  AI Agent   │
+└──────┬──────┘
+       │ DSQP (JSON)
+       ▼
+┌─────────────────┐
+│   PKS-DB Core   │
+│  ┌───────────┐  │
+│  │ Bitcask   │  │ ← 存储引擎
+│  ├───────────┤  │
+│  │   HNSW    │  │ ← 向量索引
+│  ├───────────┤  │
+│  │   BM25    │  │ ← 全文检索
+│  └───────────┘  │
+└─────────────────┘
+```
+
+---
+
+## 核心操作
+
+### 1. 数据插入
+
+#### 单行插入
+
+```json
+{
+  "operation": "insert",
+  "table": "users",
+  "data": {
+    "id": 1,
+    "name": "Alice",
+    "age": 30
+  }
+}
+```
+
+#### 批量插入
+
+```json
+{
+  "operation": "insert",
+  "table": "users",
+  "data": [
+    {"id": 1, "name": "Alice", "age": 30},
+    {"id": 2, "name": "Bob", "age": 25},
+    {"id": 3, "name": "Charlie", "age": 35}
+  ]
+}
+```
+
+### 2. 数据查询
+
+#### 全表查询
+
+```json
+{
+  "operation": "select",
+  "table": "users"
+}
+```
+
+#### 条件查询
+
+```json
+{
+  "operation": "select",
+  "table": "users",
+  "filter": {
+    "age": {"$gt": 25, "$lte": 35}
+  }
+}
+```
+
+#### 投影查询
+
+```json
+{
+  "operation": "select",
+  "table": "users",
+  "fields": ["name", "age"],
+  "filter": {"city": "北京"}
+}
+```
+
+### 3. 数据更新
+
+```json
+{
+  "operation": "update",
+  "table": "users",
+  "filter": {"id": 1},
+  "data": {
+    "age": 31
+  }
+}
+```
+
+### 4. 数据删除
+
+```json
+{
+  "operation": "delete",
+  "table": "users",
+  "filter": {"id": 1}
+}
+```
+
+---
+
+## 高级功能
+
+### 1. 向量搜索
+
+#### 准备向量数据
+
+```json
+{
+  "operation": "insert",
+  "table": "docs",
+  "data": {
+    "id": 1,
+    "title": "机器学习入门",
+    "embedding": [0.1, 0.2, 0.3, ...]
+  }
+}
+```
+
+#### 向量搜索
+
+```json
+{
+  "operation": "vector_search",
+  "table": "docs",
+  "query_vector": [0.15, 0.25, 0.35, ...],
+  "top_k": 10,
+  "ef_search": 100
+}
+```
+
+### 2. 全文检索
+
+#### 创建全文索引
+
+```json
+{
+  "operation": "create_fulltext_index",
+  "table": "articles",
+  "fields": ["title", "content"]
+}
+```
+
+#### BM25 搜索
+
+```json
+{
+  "operation": "fulltext_search",
+  "table": "articles",
+  "query": "机器学习 深度学习",
+  "top_k": 10
+}
+```
+
+### 3. 混合搜索（RRF）
+
+```json
+{
+  "operation": "hybrid_search",
+  "table": "docs",
+  "text_query": "机器学习算法",
+  "query_vector": [0.1, 0.2, ...],
+  "top_k": 10,
+  "rrf_k": 60
+}
+```
+
+### 4. 聚合查询
+
+```json
+{
+  "operation": "aggregate",
+  "table": "orders",
+  "group_by": "category",
+  "aggregations": {
+    "total_amount": {"$sum": "amount"},
+    "avg_amount": {"$avg": "amount"},
+    "count": {"$count": "*"}
+  }
+}
+```
+
+### 5. 事务支持
+
+#### 开始事务
+
+```json
+{
+  "operation": "begin_transaction"
+}
+```
+
+#### 提交事务
+
+```json
+{
+  "operation": "commit",
+  "transaction_id": "txn_123"
+}
+```
+
+#### 回滚事务
+
+```json
+{
+  "operation": "rollback",
+  "transaction_id": "txn_123"
+}
+```
+
+---
+
+## 配置管理
+
+### 环境变量
+
+| 变量名 | 说明 | 默认值 |
+|--------|------|--------|
+| `PKS_DATA_DIR` | 数据目录 | `./data` |
+| `PKS_LOG_LEVEL` | 日志级别 | `info` |
+| `PKS_MAX_CONNECTIONS` | 最大连接数 | `1000` |
+| `PKS_CACHE_SIZE_MB` | 缓存大小 | `1024` |
+
+### 配置文件
+
+复制模板并修改：
+
+```bash
+cp config/pks.toml.example ~/pks.toml
+# 编辑配置
+pks-db --config ~/pks.toml
+```
+
+---
+
+## 性能优化
+
+### 1. 索引优化
+
+```json
+{
+  "operation": "create_index",
+  "table": "users",
+  "fields": ["age", "city"]
+}
+```
+
+### 2. 批处理
+
+```bash
+# 批量插入比单次插入快 10-100 倍
+pks-cli bulk-insert users data.json
+```
+
+### 3. 连接池
+
+```toml
+[performance]
+max_connections = 1000
+worker_threads = 16
+```
+
+---
+
+## 安全最佳实践
+
+### 1. 启用 TLS
+
+```toml
+[security]
+tls_enabled = true
+tls_cert = "/etc/pks/tls/cert.pem"
+tls_key = "/etc/pks/tls/key.pem"
+```
+
+### 2. 访问控制
+
+```toml
+[security.access_control]
+enabled = true
+config_file = "/etc/pks/access_control.toml"
+```
+
+### 3. 审计日志
+
+```toml
+[security]
+audit_enabled = true
+audit_log_path = "/var/log/pks-db/audit.log"
+```
+
+---
+
+## 更多信息
+
+- [完整 API 参考](docs/API_REFERENCE.md)
+- [部署指南](docs/DEPLOYMENT.md)
+- [故障排查](docs/TROUBLESHOOTING.md)
+- [FAQ](FAQ.md)
+
+---
+
+**最后更新**：2026-07-12
+**适用版本**：v0.8.3+

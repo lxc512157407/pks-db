@@ -28,9 +28,15 @@ ALLOW_PATTERNS=(
     'CONTRIBUTING.md'
     'LICENSE'
     'FAQ.md'
+    'INSTALL.md'
+    'QUICKSTART.md'
+    'SECURITY.md'
     'justfile'
     'mkdocs.yml'
     '.gitignore'
+    '.dockerignore'
+    'Dockerfile'
+    'docker-compose.yml'
     # benchmark 引用的数据文件（硬编码相对路径，暂留根目录）
     'test_data_*'
     # benchmark 结果输出（非入库，本地参考）
@@ -66,10 +72,24 @@ done < <(find . -maxdepth 1 -type f -not -name '.*' -print0)
 while IFS= read -r -d '' fpath; do
     fname="$(basename "$fpath")"
     case "$fname" in
-        .gitignore|.unimplemented-ignore) ;;  # 允许
+        .gitignore|.dockerignore|.unimplemented-ignore) ;;  # 允许
         *) illegal_files+=("$fname") ;;
     esac
 done < <(find . -maxdepth 1 -type f -name '.*' -print0)
+
+# 检查根目录下的目录（允许标准项目目录）
+while IFS= read -r -d '' dpath; do
+    dname="$(basename "$dpath")"
+    case "$dname" in
+        # 标准Rust项目目录
+        src|tests|benches|examples|docs|scripts) ;;  # 核心项目目录
+        # 开发相关目录
+        fuzz|memory|plans|plugins|questions|sbom|sdk|shaders|target) ;;  # 开发目录
+        # 配置目录
+        config|.cargo|github|.trae) ;;  # 配置目录
+        *) illegal_files+=("$dname/") ;;
+    esac
+done < <(find . -maxdepth 1 -type d -not -name '.*' -not -name '.' -not -name '.git' -print0)
 
 if [ "${#illegal_files[@]}" -gt 0 ]; then
     echo "::error::根目录存在非法文件（铁律 28），必须归位到对应目录："

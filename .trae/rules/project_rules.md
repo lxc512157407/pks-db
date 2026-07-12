@@ -586,6 +586,8 @@ cargo duplicates --threshold 80 --min-lines 5 src/
 |------|-----------|------|
 | 构建配置 | `Cargo.toml`、`Cargo.lock`、`build.rs`、`rust-toolchain.toml`、`clippy.toml`、`deny.toml`、`.cargo/` | Cargo 标准 |
 | 文档入口 | `README.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`LICENSE`、`FAQ.md`、`mkdocs.yml` | 顶级文档 |
+| 容器化 | `Dockerfile`、`docker-compose.yml`、`.dockerignore` | Docker 部署配置 |
+| 配置模板 | `config/` | 配置文件模板目录 |
 | 构建工具 | `justfile` | 任务运行器 |
 | 版本控制 | `.gitignore`、`.git/`、`.github/`、`.trae/` | VCS |
 | 项目数据 | `test_data_*`（被 benchmark 引用） | 仅限被代码硬编码引用的数据文件 |

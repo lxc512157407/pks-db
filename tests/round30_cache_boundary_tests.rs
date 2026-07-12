@@ -365,28 +365,30 @@ fn test_ttl_negative_key() {
 #[test]
 fn test_ttl_empty_table() {
     // BUG-30-014: 空表名应该安全处理
+    let ttl = TtlManager::new();
     let table = "";
     let key = 1i64;
 
-    register_ttl(table, key, 60);
+    ttl.register(table, key, 60);
 
-    let has = has_ttl(table, key);
+    let has = ttl.has_ttl(table, key);
     assert!(has || !has, "空表名不应该 panic");
 
-    let expired = is_expired(table, key);
+    let expired = ttl.is_expired(table, key);
     assert!(!expired || expired, "不应该 panic");
 }
 
 #[test]
 fn test_ttl_nonexistent_key() {
     // BUG-30-015: 不存在的 key 应该安全处理
+    let ttl = TtlManager::new();
     let table = "test_table";
     let key = 999999i64;
 
-    let has = has_ttl(table, key);
+    let has = ttl.has_ttl(table, key);
     assert!(!has, "不存在的 key 应该返回 false");
 
-    let expired = is_expired(table, key);
+    let expired = ttl.is_expired(table, key);
     // 不存在的 key 可能被视为已过期或不存在
     assert!(!expired || expired, "不应该 panic");
 }

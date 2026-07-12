@@ -1,0 +1,213 @@
+# PKS-DB 配置文件模板
+# 复制此文件为 pks.toml 并根据需要调整
+
+# ================================
+# 全局配置
+# ================================
+
+[general]
+# 配置版本号（请勿修改）
+version = 1
+
+# 数据目录
+data_dir = "/var/lib/pks-db"
+
+# 监听地址
+bind_address = "0.0.0.0:8080"
+
+# 日志级别：trace, debug, info, warn, error
+log_level = "info"
+
+# 最大并发连接数
+max_connections = 1000
+
+# ================================
+# Bitcask 存储引擎配置
+# ================================
+
+[bitcask]
+# 数据目录（相对于 general.data_dir）
+data_dir = "bitcask"
+
+# WAL 目录
+wal_dir = "wal"
+
+# Sync 策略：always, never, every_n_bytes
+sync_strategy = "always"
+
+# Group Commit 大小（条目）
+group_commit_size = 100
+
+# Group Commit 超时（毫秒）
+group_commit_timeout_ms = 10
+
+# 最大打开文件数
+max_open_files = 1000
+
+# 内存映射大小限制（字节，0 = 不限制）
+mmap_size_limit = 0
+
+# 合规性：审计日志启用
+audit_enabled = true
+
+# ================================
+# HNSW 向量索引配置
+# ================================
+
+[hnsw]
+# M: 每个节点的最大连接数
+# 范围：2-200，推荐值：16-64
+# 值越大，召回率越高，但内存和计算开销越大
+m = 32
+
+# ef_construction: 构建时的搜索宽度
+# 范围：10-1000，推荐值：100-200
+# 值越大，索引质量越高，但构建时间越长
+ef_construction = 200
+
+# ef_search: 搜索时的搜索宽度
+# 范围：10-1000，推荐值：50-100
+# 值越大，召回率越高，但查询速度越慢
+ef_search = 100
+
+# 向量维度（根据实际使用场景设置）
+dim = 1536
+
+# 距离度量：cosine, l2, dot
+distance_metric = "cosine"
+
+# 索引持久化目录
+persist_dir = "hnsw_indexes"
+
+# ================================
+# BM25 全文检索配置
+# ================================
+
+[bm25]
+# 默认 k1 参数（词频饱和度）
+# 范围：0.0-3.0，推荐值：1.2-2.0
+# 值越大，词频对相关性影响越大
+k1 = 1.5
+
+# 默认 b 参数（长度归一化）
+# 范围：0.0-1.0，推荐值：0.75
+# 值越大，文档长度对相关性影响越大
+b = 0.75
+
+# 倒排索引持久化目录
+persist_dir = "bm25_indexes"
+
+# ================================
+# 语义缓存配置
+# ================================
+
+[semantic_cache]
+# 缓存启用
+enabled = true
+
+# 最大缓存大小（MB）
+max_size_mb = 1024
+
+# TTL（秒）
+ttl_seconds = 3600
+
+# LRU 驱逐阈值（0.0-1.0）
+eviction_threshold = 0.8
+
+# 模式指纹缓存大小
+pattern_cache_size = 10000
+
+# ================================
+# 自学习引擎配置
+# ================================
+
+[learning]
+# 学习模式：disabled, basic, advanced
+mode = "basic"
+
+# 学习间隔（秒）
+interval_seconds = 300
+
+# 成本模型更新间隔
+cost_model_update_interval = 600
+
+# ================================
+# 安全配置
+# ================================
+
+[security]
+# TLS 启用
+tls_enabled = false
+
+# TLS 证书路径
+# tls_cert = "/etc/pks/tls/cert.pem"
+# tls_key = "/etc/pks/tls/key.pem"
+
+# 加密算法：sm4-gcm, aes-256-gcm
+encryption_algorithm = "sm4-gcm"
+
+# 密钥轮换间隔（天）
+key_rotation_interval_days = 90
+
+# 审计日志启用
+audit_enabled = true
+
+# 审计日志路径
+audit_log_path = "audit.log"
+
+# ================================
+# 插件配置
+# ================================
+
+[plugins]
+# MCP 插件
+mcp_enabled = true
+
+# DataFusion 集成
+datafusion_enabled = false
+
+# GPU 加速
+gpu_enabled = true
+
+# 国密加速
+sm_crypto_acceleration = "auto"
+
+# ================================
+# 自动向量化配置
+# ================================
+
+[embed]
+# 默认嵌入模型：openai, cohere, local
+default_provider = "openai"
+
+# OpenAI API 配置
+# [embed.openai]
+# api_key = "sk-xxx"
+# model = "text-embedding-3-small"
+# base_url = "https://api.openai.com/v1"
+
+# Cohere API 配置
+# [embed.cohere]
+# api_key = "xxx"
+# model = "embed-multilingual-v3.0"
+
+# 本地模型配置
+# [embed.local]
+# model_path = "/models/embedding"
+# device = "cpu"  # cpu, cuda, mps
+
+# 批处理大小
+batch_size = 32
+
+# ================================
+# 环境变量覆盖（优先级更高）
+# ================================
+#
+# PKS_DATA_DIR="/data"
+# PKS_LOG_LEVEL="debug"
+# PKS_BITCASK_SYNC_STRATEGY="never"
+# PKS_HNSW_M=64
+# PKS_BM25_K1=2.0
+# PKS_CACHE_MAX_SIZE_MB=2048
+# PKS_SECURITY_TLS_ENABLED=true
+# PKS_EMBED_OPENAI_API_KEY="sk-xxx"

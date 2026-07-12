@@ -1,0 +1,150 @@
+# PKS-DB Docker Compose 配置
+# 提供开箱即用的完整部署方案
+
+version: '3.8'
+
+services:
+  # ================================
+  # 主数据库服务
+  # ================================
+  pks-db:
+    image: pksdb/pks-db:latest
+    container_name: pks-db
+    restart: unless-stopped
+
+    # 端口映射
+    ports:
+      - "8080:8080"  # HTTP API
+      # - "8443:8443"  # HTTPS (如需启用)
+
+    # 环境变量
+    environment:
+      - PKS_LOG_LEVEL=info
+      - PKS_DATA_DIR=/data
+      - PKS_MAX_CONNECTIONS=1000
+      - PKS_CACHE_SIZE=1GB
+      # - PKS_ENABLE_TLS=true
+      # - PKS_TLS_CERT=/etc/pks/tls/cert.pem
+      # - PKS_TLS_KEY=/etc/pks/tls/key.pem
+
+    # 数据卷
+    volumes:
+      - pks-data:/data
+      - ./config/pks.toml:/etc/pks/pks.toml:ro  # 配置文件（只读）
+      # - ./tls:/etc/pks/tls:ro  # TLS 证书（如需启用）
+
+    # 资源限制
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 4G
+        reservations:
+          cpus: '1'
+          memory: 512M
+
+    # 健康检查
+    healthcheck:
+      test: ["CMD", "pks-cli", "ping"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+    # 网络
+    networks:
+      - pks-network
+
+    # 日志配置
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ================================
+  # 可选：监控服务（Prometheus）
+  # ================================
+  # prometheus:
+  #   image: prom/prometheus:latest
+  #   container_name: pks-prometheus
+  #   restart: unless-stopped
+  #   ports:
+  #     - "9090:9090"
+  #   volumes:
+  #     - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+  #     - prometheus-data:/prometheus
+  #   networks:
+  #     - pks-network
+  #   profiles:
+  #     - monitoring
+
+  # ================================
+  # 可选：Grafana 可视化
+  # ================================
+  # grafana:
+  #   image: grafana/grafana:latest
+  #   container_name: pks-grafana
+  #   restart: unless-stopped
+  #   ports:
+  #     - "3000:3000"
+  #   environment:
+  #     - GF_SECURITY_ADMIN_PASSWORD=admin
+  #   volumes:
+  #     - grafana-data:/var/lib/grafana
+  #     - ./config/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+  #   networks:
+  #     - pks-network
+  #   depends_on:
+  #     - prometheus
+  #   profiles:
+  #     - monitoring
+
+# ================================
+# 数据卷定义
+# ================================
+volumes:
+  pks-data:
+    driver: local
+  # prometheus-data:
+  #   driver: local
+  # grafana-data:
+  #   driver: local
+
+# ================================
+# 网络定义
+# ================================
+networks:
+  pks-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+# ================================
+# 使用说明
+# ================================
+#
+# 1. 启动服务：
+#    docker-compose up -d
+#
+# 2. 查看日志：
+#    docker-compose logs -f pks-db
+#
+# 3. 停止服务：
+#    docker-compose down
+#
+# 4. 启用监控：
+#    docker-compose --profile monitoring up -d
+#
+# 5. 查看健康状态：
+#    docker-compose ps
+#
+# 6. 进入容器：
+#    docker-compose exec pks-db bash
+#
+# 7. 备份数据：
+#    docker-compose exec pks-db pks-cli backup /backup/backup.tar.gz
+#
+# 8. 恢复数据：
+#    docker-compose exec pks-db pks-cli restore /backup/backup.tar.gz

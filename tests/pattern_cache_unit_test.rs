@@ -2,11 +2,13 @@
 ///
 /// 测试 SQL 和 DSQP 模式缓存的核心功能
 
+#[cfg(feature = "datafusion-integration")]
 use pks_db::datafusion::router::PksSqlRouter;
+#[cfg(feature = "datafusion-integration")]
 use pks_db::datafusion::cache::DataFusionCache;
 use std::sync::Arc;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "datafusion-integration"))]
 mod pattern_cache_tests {
     use super::*;
 
@@ -102,10 +104,9 @@ mod pattern_cache_tests {
             assert_eq!(is_pk_equality, expected_bool || expected_pk.is_some());
         }
     }
-}
 
-// 辅助函数：模拟 SQL 模式提取
-fn extract_pattern_from_sql(sql: &str) -> String {
+    // 辅助函数：模拟 SQL 模式提取
+    fn extract_pattern_from_sql(sql: &str) -> String {
     let mut result = sql.to_string();
     let mut chars = result.chars().peekable();
     let mut output = String::new();
@@ -158,10 +159,11 @@ fn generate_dsqp_fingerprint(operation: &str, table: &str, filters: &[(String, S
         key.hash(&mut hasher);
     }
 
-    format!("{}-{}-{:x}", operation, table, hasher.finish())
+        format!("{}-{}-{:x}", operation, table, hasher.finish())
+    }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "datafusion-integration"))]
 mod integration_tests {
     use super::*;
 
