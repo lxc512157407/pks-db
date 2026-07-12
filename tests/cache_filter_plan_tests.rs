@@ -477,3 +477,87 @@ proptest! {
         prop_assert_ne!(id1, id2);
     }
 }
+
+// ==================== 从 cache_filter_plan_coverage_tests.rs 合并的测试 ====================
+
+/// 空 filters map 经 prepare_filter 后指纹应为 `"filter:"`（无 parts）。
+///
+/// 这覆盖 `compute_filter_fingerprint` 的 `parts.join("|")` 在空 Vec 时返回空字符串，
+/// 以及 `format!("filter:{}", "")` = `"filter:"`。
+#[test]
+fn prepare_filter_with_empty_map_produces_bare_prefix_fingerprint() {
+    // Arrange — 空filters map
+    let filters: HashMap<String, Value> = HashMap::new();
+
+    // Act
+    let id = prepare_filter(&filters);
+
+    // Assert — 指纹仅 "filter:" 前缀，无任何 key=value
+    assert_eq!(
+        id, "filter:",
+        "空 filters map 应产生纯 'filter:' 指纹, 实际: {id}
+
+/// 空 filters map 重复 prepare 返回同一 id（确定性 + 缓存命中）。
+#[test]
+fn prepare_filter_empty_map_twice_returns_same_id() {
+    // Arrange
+    let filters: HashMap<String, Value> = HashMap::new();
+
+    // Act
+    let id1 = prepare_filter(&filters);
+    let id2 = prepare_filter(&filters);
+
+    // Assert
+    assert_eq!(id1, id2, "空 map 重复 prepare 应返回相同 id");
+}
+
+/// `$in` 字段为非 Array（标量）时，`as_array()` 返回 None，
+/// 程序应落入 fallthrough 路径返回 `Eq(整个对象)`。
+#[test]
+fn compile_in_with_scalar_value_falls_back_to_eq() {
+    // Arrange — $in 为标量字符串而非数组
+    let filters = single_field("fp_in_scalar", json!({"$in": "not_an_array"}
+
+/// `$in` 字段为 Object（非 Array）时同样落入 Eq。
+#[test]
+fn compile_in_with_object_value_falls_back_to_eq() {
+    // Arrange
+    let filters = single_field("fp_in_obj", json!({"$in": {"a": 1}
+
+/// `$in` 为空数组 → 编译为 `In(vec![])`。
+#[test]
+fn compile_in_empty_array_becomes_in_empty_vec() {
+    // Arrange
+    let filters = single_field("fp_in_empty", json!({"$in": []}
+
+/// 对象含 `$in`（数组）和无关 key（如 `$ne`）时，`$in` 仍生效（因 gte/lte 均为 None）。
+#[test]
+fn compile_in_with_unrelated_key_still_uses_in() {
+    // Arrange — $in 数组 + 无关 $ne 字段
+    let filters = single_field("fp_in_and_ne", json!({"$in": [1, 2], "$ne": 3}
+
+/// 字段名/值含 `=` 或 `|` 字符时指纹仍可生成（不影响程序运行）。
+/// 这同时覆盖 `format!("{}={}", k, v)` 中 Value Display 对包含特殊字符字符串的处理。
+#[test]
+fn fingerprint_handles_special_chars_in_keys_and_values() {
+    // Arrange — 键值都含 `=` 和 `|`
+    let mut filters = HashMap::new();
+    filters.insert("a=b|c".into(), json!("x=y|z"));
+
+    // Act
+    let id = prepare_filter(&filters);
+
+    // Assert — 指纹可正常生成且唯一标识该 filter（含特殊字符）
+    assert!(
+        id.starts_with("filter:") && id.contains("a=b|c"),
+        "指纹应保留键的特殊字符, 实际: {id}
+
+/// `to_filters_map` 对 `In(vec![])` 输出空数组 `Value::Array(vec![])`。
+#[test]
+fn to_filters_map_in_empty_vec_emits_empty_array() {
+    // Arrange
+    let plan = FilterPlan {
+        filters: vec![("role".into(), FilterOp::In(vec![]))],
+        fingerprint: "fp_empty_in".into(),
+    }
+

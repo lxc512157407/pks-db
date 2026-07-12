@@ -111,3 +111,186 @@ fn agent_memory_recall_result_empty_construction() {
 fn agent_memory_entry_struct_is_constructivable_from_tests() {
     let _entry: MemoryEntry = create_memory("x", MemoryType::LongTerm, 0.1, HashMap::new());
 }
+
+// ==================== 从 agent_memory_coverage_tests.rs 合并的测试 ====================
+
+/// 无 filters 的 observe 应返回 subscription_id 和 push_mode。
+#[test]
+fn observe_without_filters_returns_subscription() {
+    // Arrange
+    let exec = make_executor();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Observe,
+        table: "events".into(),
+        ..Default::default()
+    }
+
+/// 有 filters 的 observe 应注册带条件的订阅。
+#[test]
+fn observe_with_filters_returns_subscription() {
+    // Arrange
+    let exec = make_executor();
+    let mut filters = HashMap::new();
+    filters.insert("type".into(), json!("alert"));
+    let req = DsqpRequest {
+        operation: DsqpOperation::Observe,
+        table: "events".into(),
+        filters,
+        ..Default::default()
+    }
+
+/// 默认 subscribe（无 watch_action）应走 pull 模式。
+#[test]
+fn subscribe_default_returns_pull_mode() {
+    // Arrange
+    let exec = make_executor();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Subscribe,
+        table: "events".into(),
+        ..Default::default()
+    }
+
+/// watch_action=push 应路由到 push 拉取模式。
+#[test]
+fn subscribe_with_push_action_routes_to_push() {
+    // Arrange — 先 observe 获取 subscription_id
+    let exec = make_executor();
+    let observe_req = DsqpRequest {
+        operation: DsqpOperation::Observe,
+        table: "push_events".into(),
+        ..Default::default()
+    }
+
+/// watch_action=stop 应取消订阅。
+#[test]
+fn subscribe_with_stop_action_cancels_subscription() {
+    // Arrange — 先 observe 获取 subscription_id
+    let exec = make_executor();
+    let observe_req = DsqpRequest {
+        operation: DsqpOperation::Observe,
+        table: "events".into(),
+        ..Default::default()
+    }
+
+/// 空 content 应返回 ValidationError。
+#[test]
+fn remember_empty_content_returns_error() {
+    // Arrange
+    let exec = make_executor();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Remember,
+        table: "memories".into(),
+        data: json!({"content": ""}
+
+/// 无 content 字段也应返回 ValidationError（unwrap_or("") 得到空字符串）。
+#[test]
+fn remember_missing_content_returns_error() {
+    // Arrange
+    let exec = make_executor();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Remember,
+        table: "memories".into(),
+        ..Default::default()
+    }
+
+/// 有 ttl 的 remember 应存储为 ShortTerm 记忆。
+#[test]
+fn remember_with_ttl_stores_short_term_memory() {
+    // Arrange
+    let exec = make_executor();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Remember,
+        table: "memories".into(),
+        data: json!({"content": "临时提醒", "importance": 0.8}
+
+/// 无 ttl 的 remember 应存储为 LongTerm 记忆。
+#[test]
+fn remember_without_ttl_stores_long_term_memory() {
+    // Arrange
+    let exec = make_executor();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Remember,
+        table: "memories".into(),
+        data: json!({"content": "永久知识"}
+
+/// 有 scope 的 remember 应在数据中包含 scope 字段。
+#[test]
+fn remember_with_scope_includes_scope_field() {
+    // Arrange
+    let exec = make_executor();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Remember,
+        table: "memories".into(),
+        data: json!({"content": "项目笔记"}
+
+/// 无 importance 字段应使用默认值 0.5。
+#[test]
+fn remember_without_importance_uses_default() {
+    // Arrange
+    let exec = make_executor();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Remember,
+        table: "memories".into(),
+        data: json!({"content": "默认重要性"}
+
+/// recall 应返回匹配的记忆（通过 TextSearch 或 Select 降级）。
+#[test]
+fn recall_returns_matching_memories() {
+    // Arrange — 先存入记忆
+    let exec = make_executor();
+    let remember_req = DsqpRequest {
+        operation: DsqpOperation::Remember,
+        table: "memories".into(),
+        data: json!({"content": "Rust 是一门系统编程语言"}
+
+/// recall 在无匹配时不应 panic（空结果也是合法的）。
+#[test]
+fn recall_no_match_returns_empty_without_panic() {
+    // Arrange
+    let exec = make_executor();
+    let remember_req = DsqpRequest {
+        operation: DsqpOperation::Remember,
+        table: "memories".into(),
+        data: json!({"content": "完全不同的内容"}
+
+/// recall 带 scope 过滤应只返回匹配作用域的记忆。
+#[test]
+fn recall_with_scope_filters_results() {
+    // Arrange — 存入两条不同 scope 的记忆
+    let exec = make_executor();
+    for (content, scope) in [("项目A笔记", "project_a"), ("项目B笔记", "project_b")] {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Remember,
+            table: "scoped_memories".into(),
+            data: json!({"content": content}
+
+/// recall 默认 top_k 应为 10（无 top_k 字段时）。
+#[test]
+fn recall_uses_default_top_k_when_unspecified() {
+    // Arrange
+    let exec = make_executor();
+    let remember_req = DsqpRequest {
+        operation: DsqpOperation::Remember,
+        table: "memories".into(),
+        data: json!({"content": "默认 top_k 测试"}
+
+/// 有有效 id 的 forget 应成功删除记忆。
+#[test]
+fn forget_with_valid_id_succeeds() {
+    // Arrange — 先 remember 一条记忆获取 id
+    let exec = make_executor();
+    let remember_req = DsqpRequest {
+        operation: DsqpOperation::Remember,
+        table: "memories".into(),
+        data: json!({"content": "待删除的记忆"}
+
+/// 无 id 字段的 forget 应返回 ValidationError。
+#[test]
+fn forget_without_id_returns_error() {
+    // Arrange
+    let exec = make_executor();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Forget,
+        table: "memories".into(),
+        data: json!({}
+

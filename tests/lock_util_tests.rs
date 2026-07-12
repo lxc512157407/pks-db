@@ -277,3 +277,89 @@ proptest! {
         prop_assert_eq!(*guard, val);
     }
 }
+
+// ==================== 从 lock_util_coverage_tests.rs 合并的测试 ====================
+
+#[test]
+fn lock_or_recover_normal_path() {
+    let m = Mutex::new(42);
+    let guard = lock_or_recover(&m);
+    assert_eq!(*guard, 42, "应获取到 Mutex 内部值");
+}
+
+#[test]
+fn read_or_recover_normal_path() {
+    let rw = RwLock::new(100);
+    let guard = read_or_recover(&rw);
+    assert_eq!(*guard, 100, "应获取到 RwLock 读锁值");
+}
+
+#[test]
+fn write_or_recover_normal_path() {
+    let rw = RwLock::new(200);
+    let guard = write_or_recover(&rw);
+    assert_eq!(*guard, 200, "应获取到 RwLock 写锁值");
+}
+
+#[test]
+fn lock_or_recover_recovers_from_poison() {
+    let m = std::sync::Arc::new(Mutex::new(0i32));
+    let m2 = m.clone();
+
+    // 在子线程中持锁 panic 制造中毒
+    let handle = std::thread::spawn(move || {
+        let _guard = m2.lock().unwrap();
+        panic!("故意中毒");
+    }
+
+#[test]
+fn read_or_recover_recovers_from_poison() {
+    let rw = std::sync::Arc::new(RwLock::new(55i32));
+    let rw2 = rw.clone();
+
+    let handle = std::thread::spawn(move || {
+        let _guard = rw2.write().unwrap();
+        panic!("故意中毒 RwLock");
+    }
+
+#[test]
+fn write_or_recover_recovers_from_poison() {
+    let rw = std::sync::Arc::new(RwLock::new(77i32));
+    let rw2 = rw.clone();
+
+    let handle = std::thread::spawn(move || {
+        let _guard = rw2.write().unwrap();
+        panic!("故意中毒 RwLock 写锁");
+    }
+
+#[test]
+fn lock_err_produces_internal_error() {
+    
+
+    let m = std::sync::Arc::new(Mutex::new(0i32));
+    let m2 = m.clone();
+
+    let handle = std::thread::spawn(move || {
+        let _guard = m2.lock().unwrap();
+        panic!("中毒");
+    }
+
+#[test]
+fn lock_err_returns_ok_on_non_poisoned() {
+    let m = Mutex::new(123);
+    // 未中毒的 Mutex 不触发 lock_err
+    let result = m.lock().map_err(lock_err("正常锁"));
+    assert!(result.is_ok(), "未中毒 Mutex 应正常获取锁");
+    assert_eq!(*result.unwrap(), 123);
+}
+
+#[test]
+fn write_or_recover_after_poison_allows_mutation() {
+    let rw = std::sync::Arc::new(RwLock::new(1i32));
+    let rw2 = rw.clone();
+
+    let handle = std::thread::spawn(move || {
+        let _g = rw2.write().unwrap();
+        panic!("中毒");
+    }
+

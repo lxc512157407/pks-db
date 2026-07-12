@@ -209,3 +209,135 @@ fn extract_count(resp: &pks_db::protocol::DsqpResponse, key: &str) -> u64 {
         .and_then(|v| v.as_u64())
         .unwrap_or_else(|| panic!("metrics 响应缺少字段 {} 或非 u64", key))
 }
+
+// ==================== 从 metrics_coverage_tests.rs 合并的测试 ====================
+
+/// MetricsSnapshot 字段可构造与读取。
+#[test]
+fn metrics_snapshot_fields_accessible() {
+    let snap = MetricsSnapshot {
+        query_count: 100,
+        error_count: 5,
+        total_latency_us: 50_000,
+    }
+
+/// Default 为全零。
+#[test]
+fn metrics_snapshot_default_is_all_zero() {
+    let snap = MetricsSnapshot::default();
+    assert_eq!(snap.query_count, 0);
+    assert_eq!(snap.error_count, 0);
+    assert_eq!(snap.total_latency_us, 0);
+}
+
+/// PartialEq 应生效。
+#[test]
+fn metrics_snapshot_partial_eq() {
+    let a = MetricsSnapshot {
+        query_count: 1,
+        error_count: 0,
+        total_latency_us: 100,
+    }
+
+/// 不同值不相等。
+#[test]
+fn metrics_snapshot_partial_eq_different() {
+    let a = MetricsSnapshot {
+        query_count: 1,
+        error_count: 0,
+        total_latency_us: 0,
+    }
+
+/// 除零防护：无查询时返回 0。
+#[test]
+fn avg_latency_no_queries_returns_zero() {
+    let snap = MetricsSnapshot::default();
+    assert_eq!(snap.avg_latency_us(), 0);
+}
+
+/// 正常平均延迟。
+#[test]
+fn avg_latency_normal_calculation() {
+    let snap = MetricsSnapshot {
+        query_count: 10,
+        error_count: 0,
+        total_latency_us: 1000,
+    }
+
+/// 平均延迟整数除法截断。
+#[test]
+fn avg_latency_integer_division_truncation() {
+    let snap = MetricsSnapshot {
+        query_count: 3,
+        error_count: 0,
+        total_latency_us: 10,
+    }
+
+/// new() 创建全零计数器。
+#[test]
+fn pks_metrics_new_is_zero() {
+    let m = PksMetrics::new();
+    let snap = m.snapshot();
+    assert_eq!(snap.query_count, 0);
+    assert_eq!(snap.error_count, 0);
+    assert_eq!(snap.total_latency_us, 0);
+}
+
+/// Default 等于 new()。
+#[test]
+fn pks_metrics_default_equals_new() {
+    let a = PksMetrics::new();
+    let b = PksMetrics::default();
+    assert_eq!(a.snapshot(), b.snapshot());
+}
+
+/// 成功查询仅增加 query_count 和 latency。
+#[test]
+fn record_query_success_increments_query_count_only() {
+    let m = PksMetrics::new();
+    m.record_query(true, 500);
+    let snap = m.snapshot();
+    assert_eq!(snap.query_count, 1);
+    assert_eq!(snap.error_count, 0);
+    assert_eq!(snap.total_latency_us, 500);
+}
+
+/// 失败查询同时增加 error_count。
+#[test]
+fn record_query_failure_increments_both_counts() {
+    let m = PksMetrics::new();
+    m.record_query(false, 200);
+    let snap = m.snapshot();
+    assert_eq!(snap.query_count, 1);
+    assert_eq!(snap.error_count, 1);
+    assert_eq!(snap.total_latency_us, 200);
+}
+
+/// 多次记录后 snapshot 反映累计值。
+#[test]
+fn record_query_multiple_accumulates() {
+    let m = PksMetrics::new();
+    m.record_query(true, 100);
+    m.record_query(false, 200);
+    m.record_query(true, 300);
+    let snap = m.snapshot();
+    assert_eq!(snap.query_count, 3);
+    assert_eq!(snap.error_count, 1);
+    assert_eq!(snap.total_latency_us, 600);
+    // 验证平均
+    assert_eq!(snap.avg_latency_us(), 200);
+}
+
+/// Debug 应包含各字段名。
+#[test]
+fn debug_contains_field_names() {
+    let m = PksMetrics::new();
+    m.record_query(true, 100);
+    let s = format!("{:?}
+
+/// Debug 零值正确显示 0。
+#[test]
+fn debug_zero_values() {
+    let m = PksMetrics::new();
+    let s = format!("{:?}
+

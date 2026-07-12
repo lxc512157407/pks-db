@@ -614,3 +614,176 @@ fn query_range_prediction_negative_slope() {
     // Assert: 不 panic 即为通过
     assert!(!result.is_empty());
 }
+
+// ==================== 从 aeris_filter_coverage_tests.rs 合并的测试 ====================
+
+/// new() 创建空过滤器
+#[test]
+fn aeris_filter_new_is_empty() {
+    let f = AerisFilter::new();
+    assert_eq!(f.num_blocks(), 0);
+    assert_eq!(f.query_range(0, 100).len(), 0);
+}
+
+/// Default 等价于 new()
+#[test]
+fn aeris_filter_default_equals_new() {
+    let f1 = AerisFilter::new();
+    let f2 = AerisFilter::default();
+    assert_eq!(f1.num_blocks(), 0);
+    assert_eq!(f2.num_blocks(), 0);
+}
+
+/// build 空块 → 无段，查询返回所有块
+#[test]
+fn build_empty_blocks() {
+    let f = AerisFilter::build(vec![], vec![]);
+    assert_eq!(f.num_blocks(), 0);
+    assert!(f.query_range(0, 100).is_empty());
+}
+
+/// build 单块 → 查询命中返回该块
+#[test]
+fn build_single_block() {
+    let f = AerisFilter::build(vec![10], vec![20]);
+    assert_eq!(f.num_blocks(), 1);
+    let blocks = f.query_range(15, 15);
+    assert_eq!(blocks, vec![0]);
+}
+
+/// build 单块 → 查询不命中返回空
+#[test]
+fn build_single_block_query_miss() {
+    let f = AerisFilter::build(vec![10], vec![20]);
+    // 查询超出块范围
+    let blocks = f.query_range(25, 30);
+    assert!(blocks.is_empty());
+}
+
+/// build 两个不相交块
+#[test]
+fn build_two_blocks() {
+    let f = AerisFilter::build(vec![10, 30], vec![20, 40]);
+    assert_eq!(f.num_blocks(), 2);
+
+    // 命中 block 0
+    assert_eq!(f.query_range(10, 15), vec![0]);
+    // 命中 block 1
+    assert_eq!(f.query_range(35, 40), vec![1]);
+    // 跨块范围查询命中两块
+    let mut result = f.query_range(15, 35);
+    result.sort();
+    assert_eq!(result, vec![0, 1]);
+}
+
+/// build 三个块
+#[test]
+fn build_three_blocks() {
+    let f = AerisFilter::build(vec![10, 30, 50], vec![20, 40, 60]);
+    assert_eq!(f.num_blocks(), 3);
+
+    let mut result = f.query_range(15, 55);
+    result.sort();
+    assert_eq!(result, vec![0, 1, 2]);
+}
+
+/// 空过滤器 → 空结果
+#[test]
+fn query_range_empty_filter() {
+    let f = AerisFilter::new();
+    assert!(f.query_range(0, 1000).is_empty());
+}
+
+/// low > high 仍可执行（不会 panic）
+#[test]
+fn query_range_inverted_bounds() {
+    let f = AerisFilter::build(vec![10], vec![20]);
+    let blocks = f.query_range(30, 5);
+    assert!(blocks.is_empty());
+}
+
+/// 相邻块边界：key 跨块
+#[test]
+fn query_range_cross_block_boundary() {
+    let f = AerisFilter::build(vec![0, 100], vec![50, 150]);
+    // 查询 [48, 102] 跨两块的边界
+    let mut result = f.query_range(48, 102);
+    result.sort();
+    assert_eq!(result, vec![0, 1]);
+}
+
+/// 范围完全在一个块内
+#[test]
+fn query_range_fully_within_block() {
+    let f = AerisFilter::build(vec![100, 200, 300], vec![150, 250, 350]);
+    let result = f.query_range(210, 240);
+    assert_eq!(result, vec![1]);
+}
+
+/// 大量块 → query_range 正确剪枝
+#[test]
+fn query_range_large_filter() {
+    let mins: Vec<i64> = (0..50).map(|i| i * 10).collect();
+    let maxs: Vec<i64> = (0..50).map(|i| i * 10 + 5).collect();
+    let f = AerisFilter::build(mins, maxs);
+    assert_eq!(f.num_blocks(), 50);
+
+    // 查询中间一块
+    let result = f.query_range(200, 205);
+    assert_eq!(result, vec![20]);
+}
+
+/// query_point 等价于 query_range(key, key)
+#[test]
+fn query_point_returns_correct_block() {
+    let f = AerisFilter::build(vec![10, 30], vec![20, 40]);
+    assert_eq!(f.query_point(15), vec![0]);
+    assert_eq!(f.query_point(35), vec![1]);
+    assert_eq!(f.query_point(25).len(), 0);
+}
+
+/// 增量 add_block 后 num_blocks 递增
+#[test]
+fn add_block_increases_count() {
+    let mut f = AerisFilter::new();
+    assert_eq!(f.num_blocks(), 0);
+
+    f.add_block(10, 20);
+    assert_eq!(f.num_blocks(), 1);
+
+    f.add_block(30, 40);
+    assert_eq!(f.num_blocks(), 2);
+}
+
+/// add_block 后旧块查询不受影响
+#[test]
+fn add_block_preserves_previous_blocks() {
+    let mut f = AerisFilter::new();
+    f.add_block(100, 200);
+    f.add_block(300, 400);
+    f.add_block(500, 600);
+
+    // 中间块仍命中
+    assert_eq!(f.query_point(350), vec![1]);
+}
+
+/// Clone 独立副本
+#[test]
+fn aeris_filter_clone_independent() {
+    let mut original = AerisFilter::build(vec![10], vec![20]);
+    let cloned = original.clone();
+
+    assert_eq!(cloned.num_blocks(), 1);
+    assert_eq!(cloned.query_point(15), vec![0]);
+
+    // 修改原对象不影响 clone
+    original.add_block(30, 40);
+    assert_eq!(cloned.num_blocks(), 1, "clone 不受原对象变更影响");
+}
+
+/// Debug 不 panic
+#[test]
+fn aeris_filter_debug_does_not_panic() {
+    let f = AerisFilter::build(vec![10, 30], vec![20, 40]);
+    let s = format!("{:?}
+

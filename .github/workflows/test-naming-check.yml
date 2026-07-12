@@ -1,0 +1,62 @@
+name: Test Naming Convention Check (铁律 17)
+
+on:
+  push:
+    branches: [ master, main, develop ]
+  pull_request:
+    branches: [ master, main, develop ]
+
+jobs:
+  test-naming-check:
+    name: 检查测试文件命名规范
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Check test file naming (铁律 17)
+      run: |
+        chmod +x scripts/check-test-naming.sh
+        ./scripts/check-test-naming.sh
+      shell: bash
+
+    - name: Report violations
+      if: failure()
+      run: |
+        echo "::warning::测试文件命名不符合铁律 17 规范"
+        echo "请参考：.trae/rules/test_naming_conventions.md"
+        echo "常见问题："
+        echo "  - 使用了 _coverage_tests.rs 后缀（应为 _tests.rs）"
+        echo "  - 使用了缩写 _cov_tests.rs（应为 _tests.rs）"
+        echo "  - 文件名不符合 snake_case 规范"
+        echo "  - 文件名长度不在 20-50 字符范围内"
+      shell: bash
+
+  test-file-conflict-check:
+    name: 检查测试文件冲突
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Check for conflicting test files
+      run: |
+        python scripts/analyze-test-naming-v2.py || true
+        echo "检查是否有 *_coverage_tests.rs 和 *_tests.rs 冲突"
+        find tests -name "*_coverage_tests.rs" -o -name "*_cov_tests.rs" | while read file; do
+          base=$(echo "$file" | sed 's/_coverage_tests.rs$//' | sed 's/_cov_tests.rs$//')
+          if [ -f "${base}_tests.rs" ]; then
+            echo "::warning::发现冲突：$file 和 ${base}_tests.rs"
+            echo "  建议：合并两个文件的内容，删除冗余的coverage版本"
+          fi
+        done
+      shell: bash
+
+    - name: Generate conflict report
+      if: failure()
+      run: |
+        echo "::error::发现测试文件冲突，需要手动合并"
+        echo "详细处理指南：docs/reports/TEST_CONFLICT_MERGE_GUIDE.md"
+      shell: bash

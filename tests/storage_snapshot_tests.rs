@@ -25,3 +25,33 @@ fn snapshot_clone_preserves_lsn() {
     let cloned = snap.clone();
     assert_eq!(snap, cloned);
 }
+
+// ==================== 从 storage_snapshot_coverage_tests.rs 合并的测试 ====================
+
+/// Default：lsn = None
+#[test]
+fn snapshot_default_lsn_none() {
+    let s = Snapshot::default();
+    assert_eq!(s.lsn, None);
+}
+
+/// 构造带 lsn
+#[test]
+fn snapshot_with_lsn() {
+    let s = Snapshot { lsn: Some(42) }
+
+/// 构造无 lsn
+#[test]
+fn snapshot_without_lsn() {
+    let s = Snapshot { lsn: None }
+
+/// PartialEq：等 lsn 相等
+#[test]
+fn snapshot_partial_eq() {
+    let a = Snapshot { lsn: Some(1) }
+
+/// Debug 输出
+#[test]
+fn snapshot_debug_output() {
+    let s = Snapshot { lsn: Some(7) }
+
