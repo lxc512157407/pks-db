@@ -179,6 +179,10 @@ pks-db/
 
 ### 铁律 17 详解：Rust 测试编写规范
 
+> **详细规范**：`.trae/rules/test_naming_conventions.md`（测试文件命名规范细则）
+> **实施状态**：2026-07-12 已完成自动重命名，89.7%测试文件符合命名规范
+> **最终报告**：`TEST_NAMING_CONVENTIONS_FINAL_REPORT.md`
+
 所有测试代码必须遵循以下规范，确保全项目统一风格，对标 RustCrypto / TiKV 的测试质量。
 
 #### 1. 测试分层
