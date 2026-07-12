@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pks_db::storage::bitcask::index::hash_index::{Index, ReplaceResult};
+use pks_db::storage::bitcask::index::{Index, ReplaceResult};
 
 #[test]
 fn test_index_concurrent_read_write() {
