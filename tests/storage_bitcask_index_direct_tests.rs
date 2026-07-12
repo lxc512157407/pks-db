@@ -1,6 +1,6 @@
 //! DirectIndex 单元测试
 
-use pks_db::storage::bitcask::index::direct_index::DirectIndex;
+use pks_db::storage::bitcask::index::DirectIndex;
 
 #[test]
 fn test_direct_index_append() {

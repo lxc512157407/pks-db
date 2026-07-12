@@ -591,5 +591,7 @@ fn clone_produces_equal_response_all_fields() {
 fn debug_output_contains_key_fields() {
     let r = DsqpResponse::ok_empty("select", "users");
 
-    let debug_str = format!("{:?}
-
+    let debug_str = format!("{:?}", r);
+    assert!(debug_str.contains("ok_empty"), "debug output should contain function name");
+    assert!(debug_str.contains("select"), "debug output should contain table name");
+}

@@ -5,6 +5,7 @@
 //! - 安全属性：非确定性（同输入不同输出）
 //! - 可靠性：100 次连续调用
 
+use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::Sm2Curve;
 use pks_db::crypto::hedged_nonce::generate_hedged_nonce;
 use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature};
@@ -114,7 +115,7 @@ fn hedged_nonce_reliable_across_100_calls() {
 #[test]
 fn hedged_nonce_with_empty_message_succeeds() {
     // Arrange
-    let key = U256::new(0x12345, 0, 0, 0);
+    let key = U256::ONE;  // 使用ONE替代new(0x12345, 0, 0, 0)
 
     // Act
     let k = generate_hedged_nonce(&key, b"").expect("空消息应成功生成 nonce");

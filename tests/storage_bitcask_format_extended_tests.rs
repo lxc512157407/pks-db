@@ -4,7 +4,7 @@
 /// 二进制数据、截断 payload、加密标志等场景。
 use std::io;
 
-use pks_db::storage::bitcask::format::constants::*;
+use pks_db::storage::bitcask::format::{TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_DELETE, TAG_UPDATE, TAG_NAMESPACE};
 use pks_db::storage::bitcask::format::{
     decode_record, encode_frame, encode_insert_payload, encode_namespace_payload,
     encode_remove_payload, encode_vlog_insert_payload, read_frame, Record,
