@@ -4,6 +4,7 @@
 //! 铁律 17：所有测试遵循 Arrange-Act-Assert 三段式，不做模糊断言。
 //! 铁律 16：测试 public API 的代码放在 tests/ 目录（不在 src/ 内嵌）。
 
+use pks_db::config::PluginConfig;
 use pks_db::plugin::registry::{Plugin, PluginCategory, PluginRegistry, RegistryError};
 use std::error::Error;
 use std::sync::Arc;
@@ -720,5 +721,169 @@ fn get_by_category_filters_by_category() {
 fn get_by_category_empty_registry() {
     let reg = PluginRegistry::new();
     assert!(reg.get_by_category(PluginCategory::Protocol).is_empty());
+}
+
+// === 覆盖率补缺：trait 默认方法 / from_config 冲突恢复 / 统一后端工厂 ===
+
+/// 非 Embedding 插件调用 `as_embedding_plugin()` 返回默认 None。
+///
+/// 覆盖 `Plugin::as_embedding_plugin` 默认实现（registry.rs L40-42）。
+/// 六个 Embedding 插件各自 override 返回 Some(self)，默认分支只能由
+/// 不 override 的普通插件触发。
+#[test]
+fn non_embedding_plugin_returns_none_from_as_embedding_plugin() {
+    // Arrange — 一个未 override as_embedding_plugin 的普通插件
+    let plugin: Arc<dyn Plugin> = Arc::new(make_plugin(
+        "index:pks.plain",
+        (1, 0, 0),
+        PluginCategory::Index,
+    ));
+
+    // Act & Assert — 走 trait 默认实现，返回 None
+    assert!(
+        plugin.as_embedding_plugin().is_none(),
+        "非 Embedding 插件应返回默认 None"
+    );
+}
+
+/// `from_config` 默认配置（四个开关全开）成功注册四个核心插件。
+///
+/// 覆盖 `from_config` 的正常路径（registry.rs L150-172 每个核心插件注册成功分支）。
+/// 注：L155/160/165/170 四个 tracing::error 分支是防御性死代码 —— `from_config`
+/// 内部恒以 `Self::new()` 起新空表，硬编码核心插件名合法且互不冲突，注册必成功，
+/// 错误分支不可达（铁律 10，不写假测试覆盖）。
+#[test]
+fn from_config_with_defaults_registers_all_core_plugins() {
+    // Arrange
+    let cfg = PluginConfig::default();
+
+    // Act
+    let reg = PluginRegistry::from_config(&cfg);
+
+    // Assert — 四个核心插件均以真实版本注册成功
+    assert_eq!(reg.count(), 4, "默认配置应注册四个核心插件");
+    assert_eq!(reg.version("protocol:pks.dsqp"), Some((0, 5, 0)));
+    assert_eq!(reg.version("storage:pks.bitcask"), Some((0, 6, 0)));
+    assert_eq!(reg.version("storage:pks.pax"), Some((0, 6, 0)));
+    assert_eq!(reg.version("security:pks.sm_crypto"), Some((0, 1, 0)));
+}
+
+/// `from_config` 全部开关关闭时不注册任何核心插件（空表）。
+#[test]
+fn from_config_with_all_disabled_registers_nothing() {
+    // Arrange — 四个开关全关
+    let cfg = PluginConfig {
+        dsqp_enabled: false,
+        bitcask_enabled: false,
+        pax_enabled: false,
+        crypto_enabled: false,
+    };
+
+    // Act
+    let reg = PluginRegistry::from_config(&cfg);
+
+    // Assert
+    assert_eq!(reg.count(), 0, "全关时应注册零个插件");
+    assert!(reg.list().is_empty());
+}
+
+/// `register_core_plugins` 在已存在同名异版本冲突时记录 error 并跳过该核心插件。
+///
+/// 覆盖 `register_core_plugins` 四个核心插件注册失败的 tracing::error 容错分支
+/// （原 from_config 内不可达：from_config 恒起新空表）。预置四个冲突占位插件，
+/// 再在已冲突的注册中心上注册核心插件，驱动每个 `let Err(e) = ...` 分支。
+#[test]
+fn register_core_plugins_skips_conflicting_core_plugin() {
+    // Arrange — 预注册四个核心插件名，使用冲突版本 (99,0,0)
+    let reg = PluginRegistry::new();
+    reg.register(Arc::new(make_plugin(
+        "protocol:pks.dsqp",
+        (99, 0, 0),
+        PluginCategory::Protocol,
+    )))
+    .expect("预注册 dsqp 占位插件应成功");
+    reg.register(Arc::new(make_plugin(
+        "storage:pks.bitcask",
+        (99, 0, 0),
+        PluginCategory::Storage,
+    )))
+    .expect("预注册 bitcask 占位插件应成功");
+    reg.register(Arc::new(make_plugin(
+        "storage:pks.pax",
+        (99, 0, 0),
+        PluginCategory::Storage,
+    )))
+    .expect("预注册 pax 占位插件应成功");
+    reg.register(Arc::new(make_plugin(
+        "security:pks.sm_crypto",
+        (99, 0, 0),
+        PluginCategory::Security,
+    )))
+    .expect("预注册 crypto 占位插件应成功");
+
+    // Act — 在冲突注册中心上注册核心插件（四个均因版本冲突被跳过并记录 error）
+    reg.register_core_plugins(&PluginConfig::default());
+
+    // Assert — 占位插件保留，真实核心插件未被覆盖注册（版本仍为 99.0.0）
+    assert_eq!(reg.count(), 4, "冲突时真实核心插件应被跳过");
+    assert_eq!(reg.version("protocol:pks.dsqp"), Some((99, 0, 0)));
+    assert_eq!(reg.version("storage:pks.bitcask"), Some((99, 0, 0)));
+    assert_eq!(reg.version("storage:pks.pax"), Some((99, 0, 0)));
+    assert_eq!(reg.version("security:pks.sm_crypto"), Some((99, 0, 0)));
+}
+
+/// `create_storage_backend` 在 path=None 时委托给内存后端工厂。
+///
+/// 覆盖统一入口的 else 分支（registry.rs L386-388）。
+#[test]
+fn create_storage_backend_without_path_creates_memory_backend() {
+    // Arrange — 默认注册中心含 bitcask/pax 存储插件
+    let reg = PluginRegistry::with_defaults();
+
+    // Act — path=None → 内存后端
+    let backend = reg.create_storage_backend("bitcask", None);
+
+    // Assert
+    assert!(backend.is_ok(), "path=None 应创建内存后端: {:?}", backend.err());
+}
+
+/// `create_storage_backend` 在 path=Some 时委托给持久化后端工厂。
+///
+/// 覆盖统一入口的 Some 分支（registry.rs L384-385）。PAX 持久后端在本仓库
+/// 已被 engine_plugin_impl_tests 验证可用，此处复用该路径。
+#[test]
+fn create_storage_backend_with_path_creates_persistent_backend() {
+    // Arrange
+    let reg = PluginRegistry::with_defaults();
+    let tmp = tempfile::tempdir().expect("创建临时目录失败");
+
+    // Act — path=Some → 持久化后端
+    let backend = reg.create_storage_backend("pax", Some(tmp.path()));
+
+    // Assert
+    assert!(backend.is_ok(), "path=Some 应创建持久化后端: {:?}", backend.err());
+}
+
+/// `RegistryError::LockPoisoned` 的 Display 输出用户可读信息。
+///
+/// 覆盖 types.rs Display 的 LockPoisoned 分支（L47）。其余变体已在
+/// `registry_error_display_is_user_friendly` 等用例覆盖。
+#[test]
+fn registry_error_lockpoisoned_display_is_user_friendly() {
+    // Arrange
+    let err = RegistryError::LockPoisoned("rwlock poisoned during register".into());
+
+    // Act
+    let display = err.to_string();
+
+    // Assert — Display 说明锁中毒且不含源码路径
+    assert!(
+        display.contains("锁中毒"),
+        "Display 应说明锁中毒，实际: {display}"
+    );
+    assert!(
+        !display.contains("src\\") && !display.contains("src/"),
+        "Display 不应暴露源码路径"
+    );
 }
 

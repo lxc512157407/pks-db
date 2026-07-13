@@ -105,24 +105,7 @@ impl ZhipuEmbeddingPlugin {
                 .json()
                 .map_err(|e| format!("解析响应失败: {}", e))?;
 
-            let embedding = resp_json
-                .get("data")
-                .and_then(|d| d.get(0))
-                .and_then(|d| d.get("embedding"))
-                .and_then(|e| e.as_array())
-                .ok_or_else(|| "无效的响应格式".to_string())?;
-
-            let vec: Vec<f32> = embedding
-                .iter()
-                .filter_map(|v| v.as_f64())
-                .map(|v| v as f32)
-                .collect();
-
-            if vec.is_empty() {
-                return Err("向量化结果为空".to_string());
-            }
-
-            Ok(vec)
+            crate::plugin::embedding_impl::response_parse::parse_data_embedding(&resp_json)
         }
     }
 }

@@ -10,6 +10,7 @@ pub mod volcengine;
 pub mod zhipu;
 pub mod openai;
 pub mod ollama;
+pub mod response_parse;
 
 pub use cohere::CohereEmbeddingPlugin;
 pub use tongyi::TongyiEmbeddingPlugin;

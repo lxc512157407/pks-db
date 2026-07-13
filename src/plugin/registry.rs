@@ -149,27 +149,37 @@ impl PluginRegistry {
     /// 根据配置启用/禁用核心插件构建注册中心。
     pub fn from_config(config: &crate::config::PluginConfig) -> Self {
         let registry = Self::new();
+        registry.register_core_plugins(config);
+        registry
+    }
+
+    /// 按配置在当前注册中心上注册核心插件。
+    ///
+    /// 每个核心插件独立注册：若某插件因名称冲突（同名异版本）等原因注册失败，
+    /// 记录 error 后继续，不中断其余插件注册（容错）。拆为独立 `&self` 方法，
+    /// 便于针对已存在冲突的注册中心测试容错路径（from_config 恒起新空表，
+    /// 冲突分支无法经其触发）。
+    pub fn register_core_plugins(&self, config: &crate::config::PluginConfig) {
         if config.dsqp_enabled
-            && let Err(e) = registry.register(Arc::new(crate::plugin::DsqpProtocolPlugin))
+            && let Err(e) = self.register(Arc::new(crate::plugin::DsqpProtocolPlugin))
         {
             tracing::error!("核心插件 DsqpProtocolPlugin 注册失败: {:?}", e);
         }
         if config.bitcask_enabled
-            && let Err(e) = registry.register(Arc::new(crate::plugin::BitcaskEnginePlugin))
+            && let Err(e) = self.register(Arc::new(crate::plugin::BitcaskEnginePlugin))
         {
             tracing::error!("核心插件 BitcaskEnginePlugin 注册失败: {:?}", e);
         }
         if config.pax_enabled
-            && let Err(e) = registry.register(Arc::new(crate::plugin::PaxEnginePlugin))
+            && let Err(e) = self.register(Arc::new(crate::plugin::PaxEnginePlugin))
         {
             tracing::error!("核心插件 PaxEnginePlugin 注册失败: {:?}", e);
         }
         if config.crypto_enabled
-            && let Err(e) = registry.register(Arc::new(crate::plugin::SmCryptoPlugin))
+            && let Err(e) = self.register(Arc::new(crate::plugin::SmCryptoPlugin))
         {
             tracing::error!("核心插件 SmCryptoPlugin 注册失败: {:?}", e);
         }
-        registry
     }
 
     /// 注册插件

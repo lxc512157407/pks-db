@@ -23,7 +23,7 @@ impl OllamaEmbeddingPlugin {
         Self {
             endpoint: config.extra.get("endpoint")
                 .cloned()
-                .unwrap_or_else(|| "http://localhost:11434".into()),
+                .unwrap_or_else(|| "http://localhost:11434/api/embeddings".into()),
             dimension: 768,
             #[cfg(feature = "remote-embed")]
             text_model: config.text_model.clone().unwrap_or_else(|| "nomic-embed-text".into()),
@@ -71,7 +71,7 @@ impl EmbeddingPlugin for OllamaEmbeddingPlugin {
 
 impl OllamaEmbeddingPlugin {
     fn embed_text(&self, text: &str) -> Result<Vec<f32>, String> {
-        let endpoint = "http://localhost:11434/api/embeddings";
+        let endpoint = self.endpoint.as_str();
 
         // SSRF 防护：验证URL安全性（本地localhost除外）
         if !endpoint.starts_with("http://localhost:") && !endpoint.starts_with("http://127.0.0.1:") {
@@ -114,27 +114,12 @@ impl OllamaEmbeddingPlugin {
                 .map_err(|e| format!("解析响应失败: {}", e))?;
 
             // 解析Ollama格式: {"embedding": [...]}
-            let embedding = resp_json
-                .get("embedding")
-                .and_then(|e| e.as_array())
-                .ok_or_else(|| "无效的响应格式".to_string())?;
-
-            let vec: Vec<f32> = embedding
-                .iter()
-                .filter_map(|v| v.as_f64())
-                .map(|v| v as f32)
-                .collect();
-
-            if vec.is_empty() {
-                return Err("向量化结果为空".to_string());
-            }
-
-            Ok(vec)
+            crate::plugin::embedding_impl::response_parse::parse_ollama(&resp_json)
         }
     }
 
     fn embed_image(&self, image_path: &str) -> Result<Vec<f32>, String> {
-        let endpoint = "http://localhost:11434/api/embeddings";
+        let endpoint = self.endpoint.as_str();
 
         // SSRF 防护：本地URL允许
         if !endpoint.starts_with("http://localhost:") && !endpoint.starts_with("http://127.0.0.1:") {
@@ -178,22 +163,7 @@ impl OllamaEmbeddingPlugin {
                 .map_err(|e| format!("解析响应失败: {}", e))?;
 
             // 解析Ollama格式: {"embedding": [...]}
-            let embedding = resp_json
-                .get("embedding")
-                .and_then(|e| e.as_array())
-                .ok_or_else(|| "无效的响应格式".to_string())?;
-
-            let vec: Vec<f32> = embedding
-                .iter()
-                .filter_map(|v| v.as_f64())
-                .map(|v| v as f32)
-                .collect();
-
-            if vec.is_empty() {
-                return Err("向量化结果为空".to_string());
-            }
-
-            Ok(vec)
+            crate::plugin::embedding_impl::response_parse::parse_ollama(&resp_json)
         }
     }
 }
