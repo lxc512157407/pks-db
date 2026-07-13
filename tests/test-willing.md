@@ -3819,3 +3819,158 @@ echo "done"
   - 添加 `use std::error::Error` 导入以使用 source() 方法
 
 **ROUND-37 最终结果**：35/35 测试通过 ✅
+
+---
+
+## 低覆盖率纯函数模块测试批次（2026-07-13）
+
+> **铁律 16/17/29**：为 5 个确认的真缺口（低覆盖率 + 无现有直接测试）模块生成集成测试。
+> 排除了大量"全局批测量假象"（模块已有测试但全局聚合显示低覆盖）——交叉验证覆盖率报告与 tests/ 现有文件后选定。
+
+| src 路径 | 状态 | 测试文件 | 测试数 | 阶段 |
+|----------|------|---------|--------|------|
+| src/storage/pax_backend/utils/filter.rs（39.83%） | ✅ 已完成 — 2026-07-13 | tests/pax_filter_utils_tests.rs + tests/pax_filter_utils_invariant_tests.rs | 38 + 6 proptest | 阶段 1-2 完成 |
+| src/executor/kg_reasoning.rs（20.51%） | ✅ 已完成 — 2026-07-13 | tests/executor_kg_reasoning_wrapper_tests.rs | 12 | 阶段 1-2 完成 |
+| src/storage/bitcask_backend/serialize/types.rs（48.96%） | ✅ 已完成 — 2026-07-13 | tests/bitcask_self_describing_tests.rs | 12 | 阶段 1-2 完成 |
+| src/storage/bitcask_backend/serialize/field_match.rs（57.29%） | ✅ 已完成 — 2026-07-13 | tests/bitcask_field_match_tests.rs | 9 | 阶段 1-2 完成 |
+| src/storage/bitcask/region/helpers.rs（38.97%） | ✅ 已完成 — 2026-07-13 | tests/bitcask_region_helpers_tests.rs | 9（含 2 proptest） | 阶段 1-2 完成 |
+
+**总计：86 个测试全绿，1 个真实 bug 修复。**
+
+### 可见性改动（铁律 17 §4 方案 2，#[doc(hidden)] pub 暴露给集成测试）
+- `serialize/mod.rs`：`types` / `field_match` 模块由 `pub(crate) mod` 改为 `#[doc(hidden)] pub mod`（与已有 fast_scan/row_codec 同模式，无破坏性）。
+- `serialize/types.rs`、`serialize/field_match.rs`：4 + 3 个纯函数由 `pub(crate) fn` 改为 `pub fn`。
+
+### 🐛 真实 bug 修复（铁律 9）
+**`decode_self_describing_payload` shared_fn 匹配分支越界 panic**（src/storage/bitcask_backend/serialize/types.rs）
+- **现象**：当 shared_fn 长度 == num_fields（use_shared=true）时，循环内 `pos += 2 + name_len` 后无越界检查；损坏/截断 payload（name_len 声称很大但 data 不足）导致 `&data[pos..]` 越界 panic。
+- **对照**：non-shared 分支已有 `if pos + name_len > data.len() { return None }` 检查，shared 分支遗漏。
+- **修复**：shared 分支补一致的越界检查，损坏 payload 优雅返回 None 而非 panic。
+- **回归测试**：`self_describing_decode_truncated_payload_returns_none` 固化该边界。
+- **影响**：bitcask 读取路径遇损坏/截断 vlog payload 不再 panic，提升健壮性。
+
+### 零回归验证
+- 6 个关键现有测试套件全绿：row_codec(20) + pks_backend_serialize(16) + fast_scan(19) + bitcask_insert(19) + bitcask_update(28) + region_basic(24) = **126 passed**。
+- 可见性放宽（pub(crate)→pub）不破坏任何现有调用。
+
+---
+
+## 第二批低覆盖率纯函数模块测试（2026-07-13）
+
+> 基于 Explore agent 交叉验证（排除测量假象：kg_reasoner/query+batch、region/types、vector/store/features 均已有测试或 VectorStore 耦合），选定 3 个真缺口。
+
+| src 路径 | 状态 | 测试文件 | 测试数 | 阶段 |
+|----------|------|---------|--------|------|
+| src/executor/compound/helpers.rs（22.66%） | ✅ 已完成 — 2026-07-13 | tests/executor_compound_helpers_tests.rs | 24 | 阶段 1-2 完成 |
+| src/storage/region/zone_map.rs（0%） | ✅ 已完成 — 2026-07-13 | tests/region_zone_map_tests.rs | 11 | 阶段 1-2 完成 |
+| src/storage/pax_backend/pax_table_tiered.rs（26.97%） | ✅ 已完成 — 2026-07-13 | tests/pax_table_tiered_tests.rs | 5 | 阶段 1-2 完成 |
+
+**总计：40 个测试全绿。**
+
+### 可见性改动（铁律 17 §4 方案 2）
+- `executor/compound/helpers.rs`：5 个 `pub(super)` 关联函数 → `#[doc(hidden)] pub`（value_matches_filter_op 等，参照 row_codec 先例，DsqpExecutor 已 pub）。
+
+### 覆盖亮点
+- `value_matches_filter_op`：13 种 FilterOp 全语义（Eq/Ne/Gt/Gte/Lt/Lte/In/Nin/Like/NotLike/IsNull/Exists/Regex/Between/Contains）+ Like 的 H76 ReDoS 防护（regex::escape 元字符字面化）+ Contains 字符串/数组双语义 + 非法正则/非数值错误路径。
+- `ZoneMapCondition::might_match`：补全既有 storage_region_storage_tests 遗漏的 Gte/Lt/Lte 分支 + compare_values 字符串字典序比较分支 + 不兼容类型保守不裁剪。
+- `PaxTable::estimate_block_size`：纯算术公式精确验证（列 data×12 + null_bitmap + 64 固定开销 + keys×8 + deleted.len）+ 缺失块返回 0。
+
+### 零回归验证
+- 现有相关测试全绿：storage_region_storage(27) + pax_table(16) + executor_compound(12) = **55 passed**。
+
+---
+
+## 第三批低覆盖率模块测试（2026-07-13）—— 严格区分单元/集成测试放置（铁律 16）
+
+> 本批核心：按铁律 16 区分 **src/ 内嵌单元测试**（私有/pub(crate)/pub(super) 纯函数，用
+> `#[cfg(test)] #[path = "xxx_tests.rs"] mod tests;`，**不改可见性**）与 **tests/ 集成测试**（public API）。
+> 前两批倾向改可见性放 tests/，本批对私有纯函数优先 src/ 内嵌（更符合铁律 16）。
+
+| src 路径 | 状态 | 放置 | 测试文件 | 测试数 | 阶段 |
+|----------|------|------|---------|--------|------|
+| src/executor/aggregate/aggregate_helpers.rs（63.90%） | ✅ — 2026-07-13 | **src/ 内嵌** | src/executor/aggregate/aggregate_helpers_tests.rs | 15 | 阶段 1-2 |
+| src/executor/paper_ops/helpers.rs（16.60%） | ✅ — 2026-07-13 | **src/ 内嵌** | src/executor/paper_ops/paper_ops_helpers_tests.rs | 15 | 阶段 1-2 |
+| src/storage/pks_backend/compact_value_impl.rs（64.86%） | ✅ — 2026-07-13 | **src/ 内嵌** | src/storage/pks_backend/compact_value_impl_tests.rs | 21 | 阶段 1-2 |
+| src/storage/filter_optimizer/conditions.rs（92.22%） | ✅ — 2026-07-13 | **tests/ 集成** | tests/filter_optimizer_numeric_range_tests.rs | 14 | 阶段 1-2 |
+| src/storage/tiered_store/store/core.rs（85.96%） | ✅ — 2026-07-13 | **src/ 内嵌** | src/storage/tiered_store/store/core_tests.rs | 16 | 阶段 1-2 |
+
+**总计：81 个测试全绿，1 个真实 bug 修复。**
+
+### 🐛 真实 bug 修复（铁律 9）
+**`IndexLru::touch` 节点孤立**（src/storage/tiered_store/store/core.rs）
+- **现象**：touch 调 detach（保留 nodes 条目）后调 push_back，但 push_back 开头 `if contains_key { return }` 跳过重链，导致被 touch 的节点从 LRU 链表**孤立**（to_vec 迭代不到），破坏淘汰顺序——最近使用的块在 LRU 顺序中"消失"。
+- **根因**：detach 设计"不删 nodes"，push_back 设计"去重"，两者在 touch 场景语义冲突。
+- **修复**：touch 手动重新链接尾部（prev=tail、更新 tail_node.next、insert node、设 tail），不调 push_back。
+- **回归测试**：touch_head_moves_to_tail / touch_middle_moves_to_tail / lru_order_reflects_touch_history 固化。
+- **零回归**：storage_tiered_store_tests（31）全绿。
+
+### 覆盖亮点
+- compact_value_impl：A-75（I64↔U64 负数补码假相等）+ BUG-4（I64/U64↔F64 >2^53 精度丢失假相等）两处数据完整性关键修复的回归测试。
+- aggregate_helpers：6 种聚合（Count/CountDistinct/Sum/Avg/Max/Min）+ SQL/MongoDB 风格 HAVING 运算符（>=/$gte/=/$eq 等）。
+- conditions：补全既有遗漏的 Lte 全部分支 + Gt/Lt/Gte 的 f64 路径 + INFINITY/NaN 非有限守卫。
+
+---
+
+## 第四批：文件级 0% 覆盖率核实与测试（2026-07-13）
+
+> 用户纠正：应看**文件级**覆盖率（0% 不可能是"假象"——有测试就不会 0%），而非模块聚合。
+> 用 awk 精确按 Lines Cover% 列 == "0.00%" 提取，排除 bench/bin/GPU/平台门控，逐个核实根因。
+
+### 0% 文件根因核实
+| 文件 | 根因 | 处理 |
+|------|------|------|
+| executor/compound/join.rs（21 fn） | **虚假认领**：bughunt19 的 30 测试全走 single_table（JOIN 需第二张表才触发），从未覆盖 join.rs | ✅ 补 17 测试 |
+| kg_reasoner/batch.rs | 部分假象（CGU 归属）+ execute_op 的 PathQuery/TransitiveClosure/BackwardChain/CountDistinct/Collect 臂真零覆盖 | ✅ 补 8 测试 |
+| pax_backend/mod_helpers.rs | 5000 行运行时阈值门控，小数据测试永不进 GPU 路径 | ✅ 补 9 测试 |
+| secure_record/gmcrypto_provider.rs | 全代码库零测试 | ✅ 补 7 测试 |
+| vector/store/search_alt.rs | 现有测试调 HNSW 同名方法，非 VectorStore 包装层；需完整 VectorStore fixture | 未做（重资源，低 ROI） |
+| cache/row_cache.rs | **文件不存在**（覆盖率报表幽灵/陈旧条目，已删除/改名） | N/A |
+
+### 新增测试（4 模块，全 src/ 内嵌，零可见性改动）
+| src 路径 | 测试文件 | 测试数 |
+|----------|---------|--------|
+| src/storage/pax_backend/mod_helpers.rs | mod_helpers_tests.rs | 9 |
+| src/executor/compound/join.rs | join_tests.rs | 17 |
+| src/storage/secure_record/gmcrypto_provider.rs | gmcrypto_provider_tests.rs | 7 |
+| src/storage/kg_reasoner/batch.rs | batch_tests.rs | 8 |
+
+**总计：41 个测试全绿。**
+
+### ⚠️ 注释/实现不一致（疑似 bug，待维护者核实）
+**compare_join_order_values 缺失字段排序**（compound/join.rs:185）：源码 B16 注释称"缺失字段排在最后（非 desc 时）"，但实现 `(Some, None)` asc 分支返回 `Greater`（with_val > missing → 缺失排**前**），与注释相反。测试 `compare_missing_field_treated_as_smallest_ascending` 固化实际行为，未改源码——由维护者核实注释意图 vs 实现。
+
+### 零回归
+- 全量 lib 内嵌 **530 passed**（前批 489 + 本批 41），0 failed。
+
+---
+
+## 第五批：实测覆盖率（cargo llvm-cov）+ 真缺口测试（2026-07-13）
+
+> 用户纠正：用覆盖率工具实测文件级（旧 07-04 报告陈旧，row_cache 幽灵已证）。拉最新代码
+> a34213e6（远程测试重构 tests→src）。全量 llvm-cov 被远程 bug + 慢测试阻塞，改用 --lib 实测。
+
+### 工具与方法
+- cargo-llvm-cov 0.8.7；profdata 在 `D:/pks-cache/pks-db/target/llvm-cov-target/`
+- `cargo llvm-cov --lib` 实测 src 行覆盖 **36.72%**（仅内嵌测试，不含 tests/ 集成）
+- 全量 llvm-cov 阻塞原因：(1) `blast_*` 性能测试 60s+/个；(2) 远程重构引入 5 个 tests/ 编译 bug
+
+### 🐛 远程重构（a34213e6）引入 5 个 tests/ 编译 bug（阻塞全量覆盖率）
+| 文件 | 错误数 | 类型 |
+|------|--------|------|
+| tests/storage_materialized_view_tests.rs | 91 | E0425/E0433 移动后 import 未更新 |
+| tests/result_cache_tests.rs | 17 | E0425/E0433 |
+| tests/storage_vector_tests.rs | 5 | E0063 字段不匹配 |
+| tests/protocol_response_tests.rs | 4 | E0765 未终止字符串 |
+| tests/sqlparser_tests.rs | 2 | E0433 |
+
+这些是远程"重构测试组织结构"提交的真实缺陷，已恢复到 tests/（未删除），需修复才能跑全量覆盖率。
+
+### 第五批测试（2 个完全无测试的真缺口，src 内嵌）
+基于 --lib 0% × tests/ 0 × src 内嵌 0 三重交叉验证筛选。
+
+| src 路径 | 测试文件 | 测试数 |
+|----------|---------|--------|
+| src/storage/vector/hybrid_optimizer/scan.rs（100行，纯函数） | scan_tests.rs | 7 |
+| src/storage/graph_rag/rerank.rs（104行，graph_rerank+has_path） | rerank_tests.rs | 10 |
+
+**总计：17 个测试全绿。** 含 scan BugHunt-11 回归（空 queries + vectors OOB）。全量 lib **547 passed**。

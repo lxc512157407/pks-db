@@ -152,3 +152,7 @@ impl SharedPartitionScan {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "scan_tests.rs"]
+mod tests;

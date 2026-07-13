@@ -183,3 +183,7 @@ pub(crate) fn has_path(kg: &KnowledgeGraph, start: &str, target: &str, max_depth
 
     false
 }
+
+#[cfg(test)]
+#[path = "rerank_tests.rs"]
+mod tests;

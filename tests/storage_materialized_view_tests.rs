@@ -6,7 +6,7 @@
 use pks_db::storage::materialized_view::*;
 use pks_db::storage::observer::ObserverSystem;
 use pks_db::protocol::{ChangeEvent, ChangeEventType};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -549,7 +549,6 @@ fn mv_filter_update_no_longer_matching_removes_row() {
         &observers,
         filter_def(&name, "orders", vec![("status", json!("active"))]),
     )
-    .unwrap();
     .unwrap();
 
     observers.dispatch_event(make_event(

@@ -10,7 +10,8 @@ use std::collections::HashMap;
 
 impl DsqpExecutor {
     /// 从复合条件值中解析条件列表（用于 Row 级匹配）
-    pub(super) fn parse_compound_conditions(value: &Value, table: &str) -> Vec<(String, FilterOp)> {
+    #[doc(hidden)]
+    pub fn parse_compound_conditions(value: &Value, table: &str) -> Vec<(String, FilterOp)> {
         let mut conditions = Vec::new();
         if let Some(obj) = value.as_object() {
             for (key, val) in obj {
@@ -31,7 +32,8 @@ impl DsqpExecutor {
     }
 
     /// 从复合条件值中解析条件列表（用于 HashMap<String, Value> 行匹配）
-    pub(super) fn parse_compound_conditions_from_value(value: &Value) -> Vec<(String, FilterOp)> {
+    #[doc(hidden)]
+    pub fn parse_compound_conditions_from_value(value: &Value) -> Vec<(String, FilterOp)> {
         let mut conditions = Vec::new();
         if let Some(obj) = value.as_object() {
             for (key, val) in obj {
@@ -43,7 +45,8 @@ impl DsqpExecutor {
     }
 
     /// 检查 Row 是否匹配条件列表（AND 语义：全部满足）
-    pub(super) fn row_matches_conditions(
+    #[doc(hidden)]
+    pub fn row_matches_conditions(
         row: &crate::storage::pks_backend::Row,
         conditions: &[(String, FilterOp)],
     ) -> bool {
@@ -57,7 +60,8 @@ impl DsqpExecutor {
     }
 
     /// 检查 HashMap<String, Value> 行是否匹配条件列表（AND 语义）
-    pub(super) fn data_row_matches_conditions(
+    #[doc(hidden)]
+    pub fn data_row_matches_conditions(
         row: &HashMap<String, Value>,
         conditions: &[(String, FilterOp)],
     ) -> bool {
@@ -71,7 +75,8 @@ impl DsqpExecutor {
     }
 
     /// 通用 FilterOp 匹配
-    pub(super) fn value_matches_filter_op(val: &Value, op: &FilterOp) -> bool {
+    #[doc(hidden)]
+    pub fn value_matches_filter_op(val: &Value, op: &FilterOp) -> bool {
         match op {
             FilterOp::Eq(expected) => val == expected,
             FilterOp::Ne(expected) => val != expected,

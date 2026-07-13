@@ -14,7 +14,7 @@ use super::types::match_field_in_self_describing;
 
 /// JSON 字段匹配回退
 #[cold]
-pub(crate) fn raw_field_matches_json(
+pub fn raw_field_matches_json(
     bytes: &[u8],
     field: &str,
     _filter_cv: &CompactValue,
@@ -31,7 +31,7 @@ pub(crate) fn raw_field_matches_json(
 ///
 /// 返回 Some(bool) 表示确定匹配/不匹配，None 表示此操作不支持二进制匹配
 /// （如 In/Regex/Like 等），调用方应回退到反序列化+JSON 匹配。
-pub(crate) fn raw_field_matches_binary_opt(
+pub fn raw_field_matches_binary_opt(
     bytes: &[u8],
     field: &str,
     filter_cv: &CompactValue,
@@ -102,7 +102,7 @@ pub(crate) fn raw_field_matches_binary_opt(
 }
 
 /// 原始二进制字段匹配（兼容接口）
-pub(crate) fn raw_field_matches_binary(
+pub fn raw_field_matches_binary(
     bytes: &[u8],
     field: &str,
     filter_cv: &CompactValue,

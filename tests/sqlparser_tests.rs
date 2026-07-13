@@ -1,3 +1,4 @@
+#![cfg(feature = "sql-compat")]
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::parser::Parser;
 

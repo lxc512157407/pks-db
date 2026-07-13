@@ -220,3 +220,7 @@ pub(super) fn build_view_query_response(
         },
     }
 }
+
+#[cfg(test)]
+#[path = "paper_ops_helpers_tests.rs"]
+mod tests;

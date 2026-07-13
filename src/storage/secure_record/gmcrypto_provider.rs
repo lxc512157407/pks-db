@@ -130,3 +130,7 @@ fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
     }
     Some(out)
 }
+
+#[cfg(test)]
+#[path = "gmcrypto_provider_tests.rs"]
+mod tests;

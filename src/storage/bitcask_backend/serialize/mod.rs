@@ -11,11 +11,14 @@
 
 #[doc(hidden)]
 pub mod fast_scan;
-pub(crate) mod field_match;
-// 铁律 17 §4：通过 #[doc(hidden)] pub 暴露给集成测试，与 fast_scan 同模式
+// 铁律 17 §4：通过 #[doc(hidden)] pub 暴露给集成测试，与 fast_scan/row_codec 同模式
+#[doc(hidden)]
+pub mod field_match;
 #[doc(hidden)]
 pub mod row_codec;
-pub(crate) mod types;
+// 铁律 17 §4：通过 #[doc(hidden)] pub 暴露给集成测试，与 fast_scan/row_codec 同模式
+#[doc(hidden)]
+pub mod types;
 
 // 从 types 重导出
 pub(crate) use types::decode_self_describing_payload;

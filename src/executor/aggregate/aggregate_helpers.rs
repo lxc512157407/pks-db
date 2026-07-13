@@ -260,3 +260,7 @@ pub(super) fn build_grouped_results(
     }
     result_data
 }
+
+#[cfg(test)]
+#[path = "aggregate_helpers_tests.rs"]
+mod tests;

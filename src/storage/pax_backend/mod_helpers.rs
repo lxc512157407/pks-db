@@ -105,3 +105,7 @@ impl PaxBackend {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "mod_helpers_tests.rs"]
+mod tests;

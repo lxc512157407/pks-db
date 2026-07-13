@@ -65,10 +65,25 @@ impl IndexLru {
         if self.tail == Some(block_idx) {
             return;
         }
-        // 从当前位置摘除
+        // 从当前位置摘除（detach 保留 nodes 条目，仅断开链表连接）。
         self.detach(block_idx);
-        // 重新插入尾部
-        self.push_back(block_idx);
+        // 重新链接到尾部。修复：不能用 push_back —— 它会因 contains_key(block_idx)
+        // 为 true 而提前返回，导致 detach 后节点从链表孤立（to_vec 迭代不到），
+        // 使被 touch 的块在 LRU 顺序中"消失"，破坏淘汰正确性。必须手动重链。
+        let node = LruNode {
+            prev: self.tail,
+            next: None,
+        };
+        if let Some(tail_idx) = self.tail {
+            if let Some(tail_node) = self.nodes.get_mut(&tail_idx) {
+                tail_node.next = Some(block_idx);
+            }
+        }
+        self.nodes.insert(block_idx, node);
+        self.tail = Some(block_idx);
+        if self.head.is_none() {
+            self.head = Some(block_idx);
+        }
     }
 
     /// 移除并返回头部（最近最少使用）
@@ -247,3 +262,7 @@ impl TieredStore {
         size_bytes <= available / 2
     }
 }
+
+#[cfg(test)]
+#[path = "core_tests.rs"]
+mod tests;

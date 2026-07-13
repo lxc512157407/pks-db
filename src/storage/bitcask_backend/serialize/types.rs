@@ -20,7 +20,7 @@ use std::sync::Arc;
 /// 编码自描述行 payload（不含格式标识和 key，与 V2 格式对齐）
 ///
 /// Row 的序列化结果：`[FORMAT_BINCODE][key 8B][此函数返回的 payload]`
-pub(crate) fn encode_self_describing_payload(row: &Row) -> Vec<u8> {
+pub fn encode_self_describing_payload(row: &Row) -> Vec<u8> {
     let mut buf = Vec::with_capacity(48);
     // num_fields
     let num_fields = row.field_names.len().min(u32::MAX as usize) as u32;
@@ -41,7 +41,7 @@ pub(crate) fn encode_self_describing_payload(row: &Row) -> Vec<u8> {
 /// 解码自描述行 payload（key 由调用方传入）
 ///
 /// payload 不含格式标识和 key，与 V2 格式的 bitmap+values 对齐。
-pub(crate) fn decode_self_describing_payload(
+pub fn decode_self_describing_payload(
     key: i64,
     data: &[u8],
     shared_fn: &Arc<Vec<String>>,
@@ -61,7 +61,13 @@ pub(crate) fn decode_self_describing_payload(
                 return None;
             }
             let name_len = u16::from_le_bytes(data[pos..pos + 2].try_into().ok()?) as usize;
-            pos += 2 + name_len;
+            pos += 2;
+            // 越界检查：损坏 payload 声称大 name_len 但 data 不足时优雅返回 None，
+            // 与下方 non-shared 分支保持一致，避免 &data[pos..] 越界 panic（铁律 9）。
+            if pos + name_len > data.len() {
+                return None;
+            }
+            pos += name_len;
             let (val, consumed) = decode_value_from_bytes(&data[pos..])?;
             values.push(val);
             pos += consumed;
@@ -102,7 +108,7 @@ pub(crate) fn decode_self_describing_payload(
 ///
 /// data 是 payload（不含格式标识和 key）。
 /// 返回 true 表示匹配。
-pub(crate) fn match_field_in_self_describing(
+pub fn match_field_in_self_describing(
     data: &[u8],
     target_field: &str,
     filter_cv: &CompactValue,
@@ -146,7 +152,7 @@ pub(crate) fn match_field_in_self_describing(
 /// 在自描述行 payload 中投影指定字段
 ///
 /// data 是 payload（不含格式标识和 key）。
-pub(crate) fn project_fields_from_self_describing(
+pub fn project_fields_from_self_describing(
     key: i64,
     data: &[u8],
     field_indices: &[usize],

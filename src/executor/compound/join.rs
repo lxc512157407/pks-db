@@ -257,3 +257,7 @@ impl DsqpExecutor {
         Value::Object(object)
     }
 }
+
+#[cfg(test)]
+#[path = "join_tests.rs"]
+mod tests;

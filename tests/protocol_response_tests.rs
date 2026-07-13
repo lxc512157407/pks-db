@@ -9,7 +9,8 @@ use pks_db::PksError;
 /// - err_simple() 简单错误 + retryable 恒 false
 /// - from_error() 5 分支 match（TableNotFound/PermissionDenied/InvalidOperation/ValidationError/fallback）
 use pks_db::protocol::response_error_code::DsqpErrorCode;
-use pks_db::protocol::{DsqpError, DsqpResponse, DsqpSuggestion};
+use pks_db::protocol::{DsqpError, DsqpResponse, DsqpSuggestion, DsqpWarning};
+use serde_json::Value;
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -467,7 +468,9 @@ fn serialize_skips_none_optional_fields() {
     // skip_serializing_if = "Option::is_none" 的字段不应出现
     assert!(
         v.get("total").is_none(),
-        "None 的 total 不应序列化，实际 JSON: {json_str}
+        "None 的 total 不应序列化，实际 JSON: {json_str}"
+    );
+}
 
 /// 错误响应序列化后，error/error_code/retryable 应出现，成功专属字段不应出现。
 #[test]
@@ -594,7 +597,6 @@ fn clone_produces_equal_response_all_fields() {
         1,
         "Clone deep copy: source remains unchanged after modification"
     );
-}
 }
 
 /// Debug 输出应包含关键字段名。

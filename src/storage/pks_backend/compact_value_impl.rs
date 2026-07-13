@@ -191,3 +191,7 @@ impl Row {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "compact_value_impl_tests.rs"]
+mod tests;
