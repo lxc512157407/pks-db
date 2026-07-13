@@ -6,13 +6,13 @@
 //! - src/storage/vector/id_compression/ans.rs（CompressedInvertedList）
 //! - src/storage/vector/ivf_pq/train.rs（IvfPqIndex::train）
 
+use pks_db::storage::vector::DistanceMetric;
+use pks_db::storage::vector::IvfPqConfig;
+use pks_db::storage::vector::IvfPqIndex;
 use pks_db::storage::vector::id_compression::{
     CompressedIdList, CompressedInvertedList, CompressedNeighborList,
 };
 use pks_db::storage::vector::turbo_quant::TurboQuantizer;
-use pks_db::storage::vector::DistanceMetric;
-use pks_db::storage::vector::IvfPqConfig;
-use pks_db::storage::vector::IvfPqIndex;
 
 // ──────────────────────────────────────────────
 // 1. TurboQuantizer 边界测试
@@ -34,9 +34,15 @@ fn quantize_zero_vector_returns_zero() {
     let tq = TurboQuantizer::new(8);
     let (codes, norm) = tq.quantize(&[0.0f32; 8]);
     assert_eq!(norm, 0.0, "【边界】零向量范数应为 0");
-    assert!(codes.iter().all(|&c| c == 0), "【边界】零向量量化码应全为 0");
+    assert!(
+        codes.iter().all(|&c| c == 0),
+        "【边界】零向量量化码应全为 0"
+    );
     let restored = tq.dequantize(&codes, norm);
-    assert!(restored.iter().all(|&x| x == 0.0), "【边界】零向量重建后应全为 0");
+    assert!(
+        restored.iter().all(|&x| x == 0.0),
+        "【边界】零向量重建后应全为 0"
+    );
 }
 
 #[test]
@@ -61,9 +67,8 @@ fn dequantize_oob_code_no_panic() {
     // 修复后：越界码值返回 0.0 而非 panic
     let tq = TurboQuantizer::new(8);
     let codes = vec![8u8, 9u8, 255u8, 0u8, 1u8];
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        tq.dequantize(&codes, 1.0)
-    }));
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tq.dequantize(&codes, 1.0)));
     assert!(result.is_ok(), "【异常】越界码值不应 panic");
 }
 
@@ -73,7 +78,10 @@ fn asymmetric_distance_oob_code_returns_max() {
     let query = (0..8).map(|i| i as f32).collect::<Vec<_>>();
     let codes = vec![8u8; 8];
     let dist = tq.asymmetric_distance(&query, &codes, 1.0);
-    assert!(dist >= f32::MAX * 0.999, "【异常】全越界码值应返回 f32::MAX");
+    assert!(
+        dist >= f32::MAX * 0.999,
+        "【异常】全越界码值应返回 f32::MAX"
+    );
 }
 
 #[test]
@@ -82,7 +90,10 @@ fn asymmetric_distance_dim_mismatch_returns_max() {
     let query = vec![0.0f32; 4];
     let codes = vec![0u8; 8];
     let dist = tq.asymmetric_distance(&query, &codes, 1.0);
-    assert!(dist >= f32::MAX * 0.999, "【异常】维度不匹配应返回 f32::MAX");
+    assert!(
+        dist >= f32::MAX * 0.999,
+        "【异常】维度不匹配应返回 f32::MAX"
+    );
 }
 
 #[test]
@@ -113,7 +124,10 @@ fn compress_decompress_roundtrip_normal() {
     let decompressed = compressed.decompress();
     let mut sorted: Vec<u64> = ids.clone();
     sorted.sort_unstable();
-    assert_eq!(decompressed, sorted, "【功能】往返压缩应保留所有 ID（排序后）");
+    assert_eq!(
+        decompressed, sorted,
+        "【功能】往返压缩应保留所有 ID（排序后）"
+    );
 }
 
 #[test]
@@ -151,8 +165,14 @@ fn get_out_of_bounds_returns_zero() {
 #[test]
 fn get_range_start_ge_end_returns_empty() {
     let compressed = CompressedIdList::compress(&[10, 20, 30]);
-    assert!(compressed.get_range(2, 2).is_empty(), "【边界】start=end 应返回空");
-    assert!(compressed.get_range(3, 1).is_empty(), "【边界】start>end 应返回空");
+    assert!(
+        compressed.get_range(2, 2).is_empty(),
+        "【边界】start=end 应返回空"
+    );
+    assert!(
+        compressed.get_range(3, 1).is_empty(),
+        "【边界】start>end 应返回空"
+    );
 }
 
 #[test]
@@ -163,7 +183,10 @@ fn get_range_full_range_matches_decompress() {
     let compressed = CompressedIdList::compress(&ids);
     let decompressed = compressed.decompress();
     let range = compressed.get_range(0, compressed.len());
-    assert_eq!(range, decompressed, "【边界】get_range(0, len) 应等于 decompress()");
+    assert_eq!(
+        range, decompressed,
+        "【边界】get_range(0, len) 应等于 decompress()"
+    );
 }
 
 #[test]
@@ -173,7 +196,10 @@ fn get_range_partial_matches_decompress_slice() {
     let decompressed = compressed.decompress();
     let range = compressed.get_range(10, 30);
     let expected = &decompressed[10..30];
-    assert_eq!(range, expected, "【边界】get_range 部分范围应与 decompress 切片一致");
+    assert_eq!(
+        range, expected,
+        "【边界】get_range 部分范围应与 decompress 切片一致"
+    );
 }
 
 #[test]
@@ -232,7 +258,10 @@ fn compressed_neighbor_list_empty() {
 #[test]
 fn compressed_neighbor_list_oob_layer() {
     let cnl = CompressedNeighborList::compress_neighbors(&[vec![1u32, 2, 3]]);
-    assert!(cnl.decompress_layer(99).is_empty(), "【边界】越界层应返回空");
+    assert!(
+        cnl.decompress_layer(99).is_empty(),
+        "【边界】越界层应返回空"
+    );
     assert_eq!(cnl.layer_len(99), 0, "【边界】越界层长度应为 0");
 }
 
@@ -277,18 +306,18 @@ fn compressed_inverted_list_single_entry_empty_code() {
 fn compressed_inverted_list_get_code_oob() {
     let entries: Vec<(u64, Vec<u8>)> = (0..5).map(|i| (i, vec![i as u8; 4])).collect();
     let cil = CompressedInvertedList::compress(&entries);
-    assert!(cil.get_code(99).is_empty(), "【边界】越界 get_code 应返回空");
+    assert!(
+        cil.get_code(99).is_empty(),
+        "【边界】越界 get_code 应返回空"
+    );
 }
 
 #[test]
 fn compressed_inverted_list_mixed_code_lengths_no_panic() {
     // BugHunt-10 BUG-3: 不一致的码长导致静默数据错位
     // 修复后：截断/填充至一致长度，不再 panic 或数据错位
-    let entries: Vec<(u64, Vec<u8>)> = vec![
-        (1, vec![0, 1, 2]),
-        (2, vec![3, 4]),
-        (3, vec![5, 6, 7, 8]),
-    ];
+    let entries: Vec<(u64, Vec<u8>)> =
+        vec![(1, vec![0, 1, 2]), (2, vec![3, 4]), (3, vec![5, 6, 7, 8])];
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         CompressedInvertedList::compress(&entries)
     }));
@@ -305,11 +334,7 @@ fn compressed_inverted_list_mixed_code_lengths_no_panic() {
 
 fn make_training_data(dim: usize, count: usize) -> Vec<Vec<f32>> {
     (0..count)
-        .map(|i| {
-            (0..dim)
-                .map(|j| ((i * 7 + j * 13) % 100) as f32)
-                .collect()
-        })
+        .map(|i| (0..dim).map(|j| ((i * 7 + j * 13) % 100) as f32).collect())
         .collect()
 }
 
@@ -405,14 +430,20 @@ fn train_normal_then_search() {
 
     // 搜索（不应 panic）
     let results = idx.search(&v, 1);
-    assert!(results.is_empty() || results.len() <= 1, "【功能】搜索不应 panic");
+    assert!(
+        results.is_empty() || results.len() <= 1,
+        "【功能】搜索不应 panic"
+    );
 }
 
 #[test]
 fn insert_before_train_returns_false() {
     let config = IvfPqConfig::default();
     let mut idx = IvfPqIndex::new(config);
-    assert!(!idx.insert(1, vec![0.0f32; 128]), "【边界】未训练时插入应返回 false");
+    assert!(
+        !idx.insert(1, vec![0.0f32; 128]),
+        "【边界】未训练时插入应返回 false"
+    );
 }
 
 #[test]
@@ -428,7 +459,10 @@ fn insert_wrong_dim_returns_false() {
     let mut idx = IvfPqIndex::new(config);
     let data = make_training_data(64, 100);
     idx.train(&data);
-    assert!(!idx.insert(1, vec![0.0f32; 32]), "【边界】维度不匹配插入应返回 false");
+    assert!(
+        !idx.insert(1, vec![0.0f32; 32]),
+        "【边界】维度不匹配插入应返回 false"
+    );
 }
 
 #[test]

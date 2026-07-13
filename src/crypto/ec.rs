@@ -298,7 +298,6 @@ impl Sm2Curve {
         }
         EcPoint::new(p.x, p.y.neg())
     }
-
 }
 /// SM9 曲线参数（GM/T 0044-2025）
 #[derive(Debug)]

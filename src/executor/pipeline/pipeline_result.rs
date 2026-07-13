@@ -152,9 +152,18 @@ mod tests {
     #[test]
     fn pipeline_status_serde_string_values() {
         use crate::storage::pipeline::PipelineStatus;
-        assert_eq!(serde_json::to_string(&PipelineStatus::Completed).unwrap(), "\"completed\"");
-        assert_eq!(serde_json::to_string(&PipelineStatus::Failed).unwrap(), "\"failed\"");
-        assert_eq!(serde_json::to_string(&PipelineStatus::PartiallyCompleted).unwrap(), "\"partially_completed\"");
+        assert_eq!(
+            serde_json::to_string(&PipelineStatus::Completed).unwrap(),
+            "\"completed\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PipelineStatus::Failed).unwrap(),
+            "\"failed\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PipelineStatus::PartiallyCompleted).unwrap(),
+            "\"partially_completed\""
+        );
     }
 }
 

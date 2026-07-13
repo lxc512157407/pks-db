@@ -8,13 +8,13 @@
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA + 精确断言
 
-use pks_db::mcp::server::{JsonRpcRequest, McpServer};
-use pks_db::mcp::server::jsonrpc::{success, error};
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::FieldType;
-use serde_json::{json, Value};
+use pks_db::mcp::server::jsonrpc::{error, success};
+use pks_db::mcp::server::{JsonRpcRequest, McpServer};
 use rstest::rstest;
+use serde_json::{Value, json};
 
 /// 创建测试数据库实例
 fn setup_test_db() -> PksDb {
@@ -60,10 +60,7 @@ fn setup_test_table(db: &PksDb) {
 #[case(Some(json!(i64::MIN)), "min i64 ID")]
 #[case(Some(json!("")), "empty string ID")]
 #[case(Some(json!("test")), "normal string ID")]
-fn test_jsonrpc_request_id_boundary(
-    #[case] id: Option<Value>,
-    #[case] _description: &str
-) {
+fn test_jsonrpc_request_id_boundary(#[case] id: Option<Value>, #[case] _description: &str) {
     let server = McpServer::new(setup_test_db());
     let id_clone = id.clone();
 
@@ -88,10 +85,7 @@ fn test_jsonrpc_request_id_boundary(
 #[case("method with spaces", "method with spaces")]
 #[case("method\nwith\nnewlines", "method with newlines")]
 #[case("method\twith\ttabs", "method with tabs")]
-fn test_jsonrpc_method_boundary(
-    #[case] method: &str,
-    #[case] _description: &str
-) {
+fn test_jsonrpc_method_boundary(#[case] method: &str, #[case] _description: &str) {
     let server = McpServer::new(setup_test_db());
 
     let raw_request = json!({
@@ -133,10 +127,7 @@ fn test_very_long_method_name() {
 #[case(Some(json!(0)), "number params")]
 #[case(Some(json!("")), "string params")]
 #[case(Some(json!(false)), "boolean params")]
-fn test_jsonrpc_params_boundary(
-    #[case] params: Option<Value>,
-    #[case] _description: &str
-) {
+fn test_jsonrpc_params_boundary(#[case] params: Option<Value>, #[case] _description: &str) {
     let db = setup_test_db();
     setup_test_table(&db);
     let server = McpServer::new(db);
@@ -165,10 +156,7 @@ fn test_jsonrpc_params_boundary(
 #[case(i64::MAX, "max i64")]
 #[case(i64::MIN, "min i64")]
 #[case(-1, "negative one")]
-fn test_numeric_boundary(
-    #[case] value: i64,
-    #[case] _description: &str
-) {
+fn test_numeric_boundary(#[case] value: i64, #[case] _description: &str) {
     let db = setup_test_db();
     setup_test_table(&db);
     let server = McpServer::new(db);
@@ -199,10 +187,7 @@ fn test_numeric_boundary(
 #[case(f64::NEG_INFINITY, "negative infinity")]
 #[case(1e-10, "very small")]
 #[case(1e10, "very large")]
-fn test_float_boundary(
-    #[case] value: f64,
-    #[case] _description: &str
-) {
+fn test_float_boundary(#[case] value: f64, #[case] _description: &str) {
     let db = setup_test_db();
     setup_test_table(&db);
     let server = McpServer::new(db);
@@ -246,9 +231,9 @@ fn test_error_path_invalid_json_formats() {
 
     let invalid_inputs = vec![
         r#"{"jsonrpc":"2.0","id":1,"method":"test",}"#, // trailing comma
-        r#"{"jsonrpc":"2.0","id":1,"method":}"#,          // missing value
-        r#"{"jsonrpc":"2.0","id":1,method:"test"}"#,       // missing quote
-        r#"{"jsonrpc":"2.0","id":1,"method":null}"#,        // null method
+        r#"{"jsonrpc":"2.0","id":1,"method":}"#,        // missing value
+        r#"{"jsonrpc":"2.0","id":1,method:"test"}"#,    // missing quote
+        r#"{"jsonrpc":"2.0","id":1,"method":null}"#,    // null method
     ];
 
     for input in invalid_inputs {
@@ -307,11 +292,11 @@ fn test_error_path_special_characters() {
     let server = McpServer::new(setup_test_db());
 
     let special_methods = vec![
-        "\u{0000}",       // null byte
-        "\u{1F4A9}",      // emoji (💊)
-        "\u{FEFF}",       // zero-width no-break space
-        "\u{200B}",       // zero-width space
-        "\u{202E}",       // right-to-left override
+        "\u{0000}",  // null byte
+        "\u{1F4A9}", // emoji (💊)
+        "\u{FEFF}",  // zero-width no-break space
+        "\u{200B}",  // zero-width space
+        "\u{202E}",  // right-to-left override
     ];
 
     for method in special_methods {
@@ -379,10 +364,7 @@ fn test_json_array_as_root() {
 #[case(0.0, "float zero")]
 #[case(-1.5, "negative float")]
 #[case(999999.999, "large float")]
-fn test_float_id_boundary(
-    #[case] id_value: f64,
-    #[case] _description: &str
-) {
+fn test_float_id_boundary(#[case] id_value: f64, #[case] _description: &str) {
     let server = McpServer::new(setup_test_db());
 
     let raw_request = json!({

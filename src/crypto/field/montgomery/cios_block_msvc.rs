@@ -37,79 +37,79 @@ pub(super) unsafe fn add_mul_vvw_4_at_msvc_asm_unchecked(
 
     unsafe {
         std::arch::asm!(
-        // rdx 作为 MULX 隐式源操作数，装入单 limb y。
-        "mov rdx, {y}",
-        // r8 = 运行 carry（全 u64），初始 0。
-        "xor r8d, r8d",
+            // rdx 作为 MULX 隐式源操作数，装入单 limb y。
+            "mov rdx, {y}",
+            // r8 = 运行 carry（全 u64），初始 0。
+            "xor r8d, r8d",
 
-        // ============================================================
-        // limb 0: carry_prev = 0
-        //   t[0] = lo0 + t[0]_old
-        //   carry = hi0 + c0
-        // ============================================================
-        // xor 必须在 add 之前：mulx 不碰 CF，xor 清 CF 无害，add 会重设 CF。
-        "xor r10d, r10d",
-        "mulx rax, r9, qword ptr [{x} + 0]",   // (rax=hi0, r9=lo0) = y*x[0]
-        "add r9, qword ptr [{t} + 0]",         // r9 = lo0 + t[0]; CF=c0
-        "adc r10, 0",                          // r10 = c0
-        "mov qword ptr [{t} + 0], r9",
-        "add rax, r10",                        // rax = hi0 + c0 = carry1
-        "mov r8, rax",
+            // ============================================================
+            // limb 0: carry_prev = 0
+            //   t[0] = lo0 + t[0]_old
+            //   carry = hi0 + c0
+            // ============================================================
+            // xor 必须在 add 之前：mulx 不碰 CF，xor 清 CF 无害，add 会重设 CF。
+            "xor r10d, r10d",
+            "mulx rax, r9, qword ptr [{x} + 0]",   // (rax=hi0, r9=lo0) = y*x[0]
+            "add r9, qword ptr [{t} + 0]",         // r9 = lo0 + t[0]; CF=c0
+            "adc r10, 0",                          // r10 = c0
+            "mov qword ptr [{t} + 0], r9",
+            "add rax, r10",                        // rax = hi0 + c0 = carry1
+            "mov r8, rax",
 
-        // ============================================================
-        // limb 1: carry_prev = r8
-        //   t[1] = lo1 + t[1]_old + carry_prev
-        //   carry = hi1 + c0 + c1
-        // ============================================================
-        "xor r10d, r10d",
-        "mulx rax, r9, qword ptr [{x} + 8]",   // (rax=hi1, r9=lo1)
-        "add r9, qword ptr [{t} + 8]",         // r9 = lo1 + t[1]; CF=c0
-        "adc r10, 0",                          // r10 = c0
-        "add r9, r8",                          // r9 += carry_prev; CF=c1
-        "adc r10, 0",                          // r10 = c0 + c1 = overflow
-        "mov qword ptr [{t} + 8], r9",
-        "add rax, r10",                        // rax = hi1 + overflow = carry2
-        "mov r8, rax",
+            // ============================================================
+            // limb 1: carry_prev = r8
+            //   t[1] = lo1 + t[1]_old + carry_prev
+            //   carry = hi1 + c0 + c1
+            // ============================================================
+            "xor r10d, r10d",
+            "mulx rax, r9, qword ptr [{x} + 8]",   // (rax=hi1, r9=lo1)
+            "add r9, qword ptr [{t} + 8]",         // r9 = lo1 + t[1]; CF=c0
+            "adc r10, 0",                          // r10 = c0
+            "add r9, r8",                          // r9 += carry_prev; CF=c1
+            "adc r10, 0",                          // r10 = c0 + c1 = overflow
+            "mov qword ptr [{t} + 8], r9",
+            "add rax, r10",                        // rax = hi1 + overflow = carry2
+            "mov r8, rax",
 
-        // ============================================================
-        // limb 2: 同 limb 1
-        // ============================================================
-        "xor r10d, r10d",
-        "mulx rax, r9, qword ptr [{x} + 16]",
-        "add r9, qword ptr [{t} + 16]",
-        "adc r10, 0",
-        "add r9, r8",
-        "adc r10, 0",
-        "mov qword ptr [{t} + 16], r9",
-        "add rax, r10",
-        "mov r8, rax",
+            // ============================================================
+            // limb 2: 同 limb 1
+            // ============================================================
+            "xor r10d, r10d",
+            "mulx rax, r9, qword ptr [{x} + 16]",
+            "add r9, qword ptr [{t} + 16]",
+            "adc r10, 0",
+            "add r9, r8",
+            "adc r10, 0",
+            "mov qword ptr [{t} + 16], r9",
+            "add rax, r10",
+            "mov r8, rax",
 
-        // ============================================================
-        // limb 3: 同 limb 1
-        // ============================================================
-        "xor r10d, r10d",
-        "mulx rax, r9, qword ptr [{x} + 24]",
-        "add r9, qword ptr [{t} + 24]",
-        "adc r10, 0",
-        "add r9, r8",
-        "adc r10, 0",
-        "mov qword ptr [{t} + 24], r9",
-        "add rax, r10",
-        "mov r8, rax",
+            // ============================================================
+            // limb 3: 同 limb 1
+            // ============================================================
+            "xor r10d, r10d",
+            "mulx rax, r9, qword ptr [{x} + 24]",
+            "add r9, qword ptr [{t} + 24]",
+            "adc r10, 0",
+            "add r9, r8",
+            "adc r10, 0",
+            "mov qword ptr [{t} + 24], r9",
+            "add rax, r10",
+            "mov r8, rax",
 
-        y = in(reg) y,
-        x = in(reg) x_ptr,
-        t = in(reg) t_ptr,
-        // r8 最终值即返回的 carry。
-        out("r8") carry,
-        out("rax") _,
-        out("rdx") _,
-        out("r9") _,
-        out("r10") _,
-        options(nostack),
-    );
+            y = in(reg) y,
+            x = in(reg) x_ptr,
+            t = in(reg) t_ptr,
+            // r8 最终值即返回的 carry。
+            out("r8") carry,
+            out("rax") _,
+            out("rdx") _,
+            out("r9") _,
+            out("r10") _,
+            options(nostack),
+        );
 
-    carry
+        carry
     }
 }
 

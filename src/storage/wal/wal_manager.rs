@@ -7,9 +7,9 @@
 //! - 自动维护 prev_lsn 链
 //! - 与 AriesRecovery 配合实现崩溃恢复
 
-use super::checkpoint::{encode_checkpoint, CheckpointDirtyPage, CheckpointTxn};
-use super::types::{WalEntry, WalOpType};
+use super::checkpoint::{CheckpointDirtyPage, CheckpointTxn, encode_checkpoint};
 use super::group_commit::GroupCommitWal;
+use super::types::{WalEntry, WalOpType};
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -46,9 +46,9 @@ impl WalTxnManager {
 
         // 写入 Begin 记录
         let entry = WalEntry::new(
-            0,           // lsn: 由 WAL 分配
-            txn_id,      // txn_id
-            0,           // prev_lsn: 事务开始，无前驱
+            0,      // lsn: 由 WAL 分配
+            txn_id, // txn_id
+            0,      // prev_lsn: 事务开始，无前驱
             WalOpType::Begin,
             String::new(),
             0,
@@ -113,9 +113,9 @@ impl WalTxnManager {
         finalize: bool,
     ) -> io::Result<u64> {
         let entry = WalEntry::new(
-            0,              // lsn: 由 WAL 分配
-            ctx.txn_id,     // txn_id
-            ctx.last_lsn,   // prev_lsn: 指向上一条日志
+            0,            // lsn: 由 WAL 分配
+            ctx.txn_id,   // txn_id
+            ctx.last_lsn, // prev_lsn: 指向上一条日志
             op_type,
             table,
             key,
@@ -163,13 +163,7 @@ impl WalTxnManager {
 
     /// 写入空检查点（仅触发 WAL 轮转信号，不含恢复快照）
     pub fn checkpoint(&self) -> io::Result<u64> {
-        let entry = WalEntry::new(
-            0, 0, 0,
-            WalOpType::Checkpoint,
-            String::new(),
-            0,
-            Vec::new(),
-        );
+        let entry = WalEntry::new(0, 0, 0, WalOpType::Checkpoint, String::new(), 0, Vec::new());
         self.wal.write(entry)
     }
 
@@ -185,13 +179,7 @@ impl WalTxnManager {
         dirty_pages: &[CheckpointDirtyPage],
     ) -> io::Result<u64> {
         let data = encode_checkpoint(active_txns, dirty_pages);
-        let entry = WalEntry::new(
-            0, 0, 0,
-            WalOpType::Checkpoint,
-            String::new(),
-            0,
-            data,
-        );
+        let entry = WalEntry::new(0, 0, 0, WalOpType::Checkpoint, String::new(), 0, data);
         self.wal.write(entry)
     }
 
@@ -274,24 +262,12 @@ mod tests {
 
         // 写入多个操作，验证 prev_lsn 链
         let lsn1 = manager
-            .write_operation(
-                &mut ctx,
-                WalOpType::Insert,
-                "t".to_string(),
-                1,
-                vec![1],
-            )
+            .write_operation(&mut ctx, WalOpType::Insert, "t".to_string(), 1, vec![1])
             .unwrap();
         assert_eq!(ctx.last_lsn, lsn1);
 
         let lsn2 = manager
-            .write_operation(
-                &mut ctx,
-                WalOpType::Update,
-                "t".to_string(),
-                1,
-                vec![2],
-            )
+            .write_operation(&mut ctx, WalOpType::Update, "t".to_string(), 1, vec![2])
             .unwrap();
         assert_eq!(ctx.last_lsn, lsn2);
         assert!(lsn2 > lsn1);

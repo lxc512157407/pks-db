@@ -9,11 +9,11 @@
 //!
 //! 铁律 9: 真实诊断，不伪造 bug
 
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use std::collections::HashMap;
 use serde_json::json;
+use std::collections::HashMap;
 
 /// 创建测试存储和表
 fn setup_storage_with_table() -> (BitcaskBackend, EntityDef) {
@@ -153,7 +153,9 @@ mod hash_collision_tests {
         let mut new_data = HashMap::new();
         new_data.insert("id".to_string(), json!(1));
         new_data.insert("value".to_string(), json!("updated"));
-        storage.insert("test_table", 1, new_data).expect("重新插入失败");
+        storage
+            .insert("test_table", 1, new_data)
+            .expect("重新插入失败");
 
         // 验证新值
         let get_result = storage.get("test_table", 1);
@@ -182,9 +184,7 @@ mod hash_collision_tests {
         let handles: Vec<_> = (1..=10)
             .map(|i| {
                 let storage_clone = storage.clone();
-                std::thread::spawn(move || {
-                    storage_clone.delete("test_table", i)
-                })
+                std::thread::spawn(move || storage_clone.delete("test_table", i))
             })
             .collect();
 

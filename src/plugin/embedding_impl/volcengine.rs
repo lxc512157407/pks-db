@@ -3,9 +3,9 @@
 //! 支持火山引擎方舟平台 API，支持文本和图片向量化。
 //! API 地址：https://ark.cn-beijing.volces.com/api/v3/embeddings
 
-use crate::plugin::registry::{Plugin, PluginCategory};
-use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
 use crate::plugin::embedding::EmbeddingPluginConfig;
+use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
+use crate::plugin::registry::{Plugin, PluginCategory};
 
 /// 火山引擎 Embedding 插件
 pub struct VolcEngineEmbeddingPlugin {
@@ -26,9 +26,15 @@ impl VolcEngineEmbeddingPlugin {
             #[cfg(feature = "remote-embed")]
             api_key: config.api_key.clone().unwrap_or_default(),
             #[cfg(feature = "remote-embed")]
-            text_model: config.text_model.clone().unwrap_or_else(|| "doubao-embedding".into()),
+            text_model: config
+                .text_model
+                .clone()
+                .unwrap_or_else(|| "doubao-embedding".into()),
             #[cfg(feature = "remote-embed")]
-            image_model: config.image_model.clone().unwrap_or_else(|| "doubao-embedding-vision".into()),
+            image_model: config
+                .image_model
+                .clone()
+                .unwrap_or_else(|| "doubao-embedding-vision".into()),
         }
     }
 }
@@ -106,9 +112,8 @@ impl VolcEngineEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_data_embedding(&resp_json)
         }
@@ -153,9 +158,8 @@ impl VolcEngineEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_data_embedding(&resp_json)
         }

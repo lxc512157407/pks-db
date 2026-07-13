@@ -13,13 +13,13 @@
 
 #![allow(clippy::cognitive_complexity)]
 
+use pks_db::config::env_override::{EnvReader, apply_env_overrides_with};
 use pks_db::config::{
     BitcaskConfig, BitcaskConfigOverride, Bm25Config, Bm25ConfigOverride, Bm25Variant,
     ConfigHierarchy, ConfigOverride, HnswConfig, HnswConfigOverride, LearningConfig,
-    LearningConfigOverride, PluginConfig, PluginConfigOverride, PksConfig, SecurityConfig,
+    LearningConfigOverride, PksConfig, PluginConfig, PluginConfigOverride, SecurityConfig,
     SecurityConfigOverride, SemanticCacheConfig, SemanticCacheConfigOverride,
 };
-use pks_db::config::env_override::{EnvReader, apply_env_overrides_with};
 use pks_db::storage::binary_codec;
 use pks_db::storage::vector::DistanceMetric;
 use std::collections::HashMap;
@@ -406,7 +406,11 @@ mod override_types {
             ..Default::default()
         };
         let s = format!("{:?}", d);
-        assert!(s.contains("BitcaskConfigOverride"), "Debug 输出应包含 struct 名，实际：{}", s);
+        assert!(
+            s.contains("BitcaskConfigOverride"),
+            "Debug 输出应包含 struct 名，实际：{}",
+            s
+        );
         assert!(s.contains("region_size_mb") && s.contains("256"));
     }
 
@@ -1092,7 +1096,9 @@ mod hierarchy {
         std::fs::create_dir(&dir).expect("创建目录失败");
 
         // 设置为只读
-        let mut perms = std::fs::metadata(&dir).expect("获取元数据失败").permissions();
+        let mut perms = std::fs::metadata(&dir)
+            .expect("获取元数据失败")
+            .permissions();
         perms.set_readonly(true);
         std::fs::set_permissions(&dir, perms).expect("设置权限失败");
 
@@ -1419,13 +1425,28 @@ mod subconfigs {
         let security_dbg = format!("{:?}", SecurityConfig::default());
         let plugin_dbg = format!("{:?}", PluginConfig::default());
 
-        assert!(bitcask_dbg.contains("BitcaskConfig"), "BitcaskConfig Debug 缺失");
+        assert!(
+            bitcask_dbg.contains("BitcaskConfig"),
+            "BitcaskConfig Debug 缺失"
+        );
         assert!(hnsw_dbg.contains("HnswConfig"), "HnswConfig Debug 缺失");
         assert!(bm25_dbg.contains("Bm25Config"), "Bm25Config Debug 缺失");
-        assert!(semcache_dbg.contains("SemanticCacheConfig"), "SemanticCacheConfig Debug 缺失");
-        assert!(learning_dbg.contains("LearningConfig"), "LearningConfig Debug 缺失");
-        assert!(security_dbg.contains("SecurityConfig"), "SecurityConfig Debug 缺失");
-        assert!(plugin_dbg.contains("PluginConfig"), "PluginConfig Debug 缺失");
+        assert!(
+            semcache_dbg.contains("SemanticCacheConfig"),
+            "SemanticCacheConfig Debug 缺失"
+        );
+        assert!(
+            learning_dbg.contains("LearningConfig"),
+            "LearningConfig Debug 缺失"
+        );
+        assert!(
+            security_dbg.contains("SecurityConfig"),
+            "SecurityConfig Debug 缺失"
+        );
+        assert!(
+            plugin_dbg.contains("PluginConfig"),
+            "PluginConfig Debug 缺失"
+        );
     }
 
     /// 所有子配置的 Clone 创建相等副本
@@ -1597,7 +1618,10 @@ mod env_override {
         let mut cfg = PksConfig::default();
         let env = MockEnv::new().set("PKS_HNSW_METRIC", "manhattan");
         let result = apply_env_overrides_with(&mut cfg, &env);
-        assert!(result.is_err(), "非法 metric 'manhattan' 应返回 ConfigError");
+        assert!(
+            result.is_err(),
+            "非法 metric 'manhattan' 应返回 ConfigError"
+        );
     }
 
     // ---------- BM25 环境变量 ----------
@@ -1653,7 +1677,10 @@ mod env_override {
         let mut cfg = PksConfig::default();
         let env = MockEnv::new().set("PKS_BM25_VARIANT", "bm25turbo");
         let result = apply_env_overrides_with(&mut cfg, &env);
-        assert!(result.is_err(), "非法 variant 'bm25turbo' 应返回 ConfigError");
+        assert!(
+            result.is_err(),
+            "非法 variant 'bm25turbo' 应返回 ConfigError"
+        );
     }
 
     // ---------- Security 环境变量 ----------
@@ -1908,7 +1935,11 @@ mod edge_cases {
     fn unknown_toml_section_is_ignored() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("unknown_section.toml");
-        std::fs::write(&path, "[bitcask]\nregion_size_mb = 128\n[future_section]\noption1 = 42").unwrap();
+        std::fs::write(
+            &path,
+            "[bitcask]\nregion_size_mb = 128\n[future_section]\noption1 = 42",
+        )
+        .unwrap();
 
         let cfg = PksConfig::load(&path).expect("未知 section 应被忽略不报错");
         assert_eq!(cfg.bitcask.region_size_mb, 128, "已知字段应正常解析");
@@ -1919,7 +1950,11 @@ mod edge_cases {
     fn unknown_toml_field_in_section_is_ignored() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("unknown_field.toml");
-        std::fs::write(&path, "[bitcask]\nregion_size_mb = 256\nunknown_field = \"value\"\nnew_option = 99").unwrap();
+        std::fs::write(
+            &path,
+            "[bitcask]\nregion_size_mb = 256\nunknown_field = \"value\"\nnew_option = 99",
+        )
+        .unwrap();
 
         let cfg = PksConfig::load(&path).expect("section 内未知字段应被忽略");
         assert_eq!(cfg.bitcask.region_size_mb, 256, "已知字段应正常解析");
@@ -1976,7 +2011,10 @@ mod edge_cases {
         let h = ConfigHierarchy::new(global);
 
         let cfg = h.get(Some("nonexistent_instance"), None);
-        assert_eq!(cfg.hnsw.ef_search, 100, "不存在的 instance 应 fallback 到 global");
+        assert_eq!(
+            cfg.hnsw.ef_search, 100,
+            "不存在的 instance 应 fallback 到 global"
+        );
         assert!((cfg.bm25.k1 - 1.5).abs() < f32::EPSILON);
     }
 
@@ -1998,7 +2036,10 @@ mod edge_cases {
         h.set_instance("inst1", instance_override);
 
         let cfg = h.get(Some("inst1"), Some("nonexistent_table"));
-        assert_eq!(cfg.hnsw.ef_search, 100, "不存在的 table 应 fallback 到 instance");
+        assert_eq!(
+            cfg.hnsw.ef_search, 100,
+            "不存在的 table 应 fallback 到 instance"
+        );
     }
 
     /// 多级覆盖中部分字段覆盖、部分继承的复杂场景
@@ -2040,13 +2081,22 @@ mod edge_cases {
         let cfg = h.get(Some("inst1"), Some("tbl1"));
 
         // Table 覆盖的值
-        assert!((cfg.bm25.k1 - 2.0).abs() < f32::EPSILON, "bm25.k1 应来自 table 覆盖");
+        assert!(
+            (cfg.bm25.k1 - 2.0).abs() < f32::EPSILON,
+            "bm25.k1 应来自 table 覆盖"
+        );
         // Instance 覆盖的值
-        assert_eq!(cfg.bitcask.region_size_mb, 128, "region_size_mb 应来自 instance 覆盖");
+        assert_eq!(
+            cfg.bitcask.region_size_mb, 128,
+            "region_size_mb 应来自 instance 覆盖"
+        );
         assert_eq!(cfg.hnsw.ef_search, 200, "ef_search 应来自 instance 覆盖");
         // Global 继承的值
         assert_eq!(cfg.hnsw.m, 16, "hnsw.m 应来自 global（未被覆盖）");
-        assert!((cfg.bm25.b - 0.75).abs() < f32::EPSILON, "bm25.b 应来自 global（未被覆盖）");
+        assert!(
+            (cfg.bm25.b - 0.75).abs() < f32::EPSILON,
+            "bm25.b 应来自 global（未被覆盖）"
+        );
     }
 
     // ---------- ConfigOverride 边缘场景 ----------
@@ -2062,7 +2112,10 @@ mod edge_cases {
         assert_eq!(result.bitcask.region_size_mb, base.bitcask.region_size_mb);
         assert_eq!(result.hnsw.ef_search, base.hnsw.ef_search);
         assert_eq!(result.bm25.k1, base.bm25.k1);
-        assert_eq!(result.semantic_cache.max_entries, base.semantic_cache.max_entries);
+        assert_eq!(
+            result.semantic_cache.max_entries,
+            base.semantic_cache.max_entries
+        );
         assert_eq!(result.plugins.dsqp_enabled, base.plugins.dsqp_enabled);
     }
 
@@ -2084,7 +2137,10 @@ mod edge_cases {
         cfg.semantic_cache.max_entries = 1;
         // 源码 validate 函数只检查 max_entries == 0，因此 max_entries = 1 被接受
         let result = cfg.validate();
-        assert!(result.is_ok(), "max_entries = 1 应被接受（源码只拒绝 max_entries == 0）");
+        assert!(
+            result.is_ok(),
+            "max_entries = 1 应被接受（源码只拒绝 max_entries == 0）"
+        );
     }
 
     /// Learning 学习率设置为极小值
@@ -2156,7 +2212,10 @@ mod edge_cases {
         let result2 = override_cfg.apply(&result1);
 
         assert_eq!(result1.bitcask.region_size_mb, 256);
-        assert_eq!(result2.bitcask.region_size_mb, 256, "多次 apply 同一 override 结果应相同");
+        assert_eq!(
+            result2.bitcask.region_size_mb, 256,
+            "多次 apply 同一 override 结果应相同"
+        );
         assert_eq!(result1, result2, "结果应完全相同");
     }
 

@@ -7,8 +7,8 @@
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::Sm2Curve;
 use pks_db::crypto::ec_jacobian::{
-    scalar_mul_fixed_g, scalar_mul_fixed_g_ct, scalar_mul_jacobian, scalar_mul_shamir,
-    JacobianPoint,
+    JacobianPoint, scalar_mul_fixed_g, scalar_mul_fixed_g_ct, scalar_mul_jacobian,
+    scalar_mul_shamir,
 };
 use rstest::rstest;
 
@@ -46,10 +46,7 @@ fn jacobian_identity_is_z_zero() {
 #[test]
 fn jacobian_identity_to_affine_returns_none() {
     let id = JacobianPoint::identity(curve().p);
-    assert!(
-        id.to_affine().is_none(),
-        "无穷远点归一化应返回 None"
-    );
+    assert!(id.to_affine().is_none(), "无穷远点归一化应返回 None");
 }
 
 #[test]
@@ -79,10 +76,7 @@ fn scalar_mul_zero_returns_infinity() {
     let c = curve();
     let g = c.generator();
     let result = scalar_mul_jacobian(&scalar(0), &g, c.p);
-    assert!(
-        result.is_infinity(),
-        "0 * G 应为无穷远点"
-    );
+    assert!(result.is_infinity(), "0 * G 应为无穷远点");
 }
 
 #[test]
@@ -90,10 +84,7 @@ fn scalar_mul_one_returns_generator() {
     let c = curve();
     let g = c.generator();
     let result = scalar_mul_jacobian(&scalar(1), &g, c.p);
-    assert!(
-        points_equal(&result, &g),
-        "1 * G 应等于 G"
-    );
+    assert!(points_equal(&result, &g), "1 * G 应等于 G");
 }
 
 #[test]
@@ -114,10 +105,7 @@ fn scalar_mul_three_equals_add_chain() {
     let g = c.generator();
     let via_jac = scalar_mul_jacobian(&scalar(3), &g, c.p);
     let via_affine = c.add(&c.double(&g), &g);
-    assert!(
-        points_equal(&via_jac, &via_affine),
-        "3*G 应等于 2*G + G"
-    );
+    assert!(points_equal(&via_jac, &via_affine), "3*G 应等于 2*G + G");
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -145,10 +133,7 @@ fn scalar_mul_jacobian_matches_affine_reference(#[case] k: u64) {
         "Jacobian 标量乘({k}) 应与仿射参考实现一致"
     );
     // 结果应在曲线上
-    assert!(
-        c.is_on_curve(&via_jac),
-        "{k}*G 应在 SM2 曲线上"
-    );
+    assert!(c.is_on_curve(&via_jac), "{k}*G 应在 SM2 曲线上");
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -239,10 +224,7 @@ fn point_plus_negation_is_infinity() {
     // 通过标量乘验证：(1*P) 然后... 用 add_affine 验证 P + (-P)
     let jac_p = JacobianPoint::from_affine(&g);
     let result = jac_p.add_affine(&neg_g);
-    assert!(
-        result.is_identity(),
-        "P + (-P) 应为无穷远点"
-    );
+    assert!(result.is_identity(), "P + (-P) 应为无穷远点");
 }
 
 #[test]
@@ -255,28 +237,19 @@ fn jacobian_add_identity_returns_other() {
     // O + G = G (Jacobian add)
     let sum = id.add(&jac_g);
     let back = sum.to_affine().expect("应为有限点");
-    assert!(
-        points_equal(&back, &g),
-        "O + G 应等于 G"
-    );
+    assert!(points_equal(&back, &g), "O + G 应等于 G");
 
     // G + O = G
     let sum2 = jac_g.add(&id);
     let back2 = sum2.to_affine().expect("应为有限点");
-    assert!(
-        points_equal(&back2, &g),
-        "G + O 应等于 G"
-    );
+    assert!(points_equal(&back2, &g), "G + O 应等于 G");
 }
 
 #[test]
 fn jacobian_double_identity_is_identity() {
     let id = JacobianPoint::identity(curve().p);
     let doubled = id.double();
-    assert!(
-        doubled.is_identity(),
-        "2 * O 应为无穷远点"
-    );
+    assert!(doubled.is_identity(), "2 * O 应为无穷远点");
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -297,10 +270,7 @@ fn scalar_mul_distributive_law() {
     let t_g = scalar_mul_jacobian(&t, &g, c.p);
     let rhs = c.add(&s_g, &t_g);
 
-    assert!(
-        points_equal(&lhs, &rhs),
-        "(s+t)*G 应等于 s*G + t*G"
-    );
+    assert!(points_equal(&lhs, &rhs), "(s+t)*G 应等于 s*G + t*G");
 }
 
 // ═══════════════════════════════════════════════════════════════

@@ -19,7 +19,8 @@ impl super::PksEngine {
                 let di_guard = ns.direct_index.read();
                 if let Some(ref di) = *di_guard {
                     // Safe: key.len() == 8 ensures try_into() to [u8; 8] always succeeds
-                    let k = i64::from_le_bytes(key.try_into().expect("key length verified as 8 bytes"));
+                    let k =
+                        i64::from_le_bytes(key.try_into().expect("key length verified as 8 bytes"));
                     di.mark_removed(k);
                 }
             }

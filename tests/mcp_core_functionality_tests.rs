@@ -11,12 +11,12 @@
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
 //! 禁止注水测试 - 每个测试都有明确的功能验证目标
 
-use pks_db::mcp::server::McpServer;
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use serde_json::{json, Value};
-use tempfile::TempDir;
+use pks_db::mcp::server::McpServer;
+use serde_json::{Value, json};
 use std::sync::Arc;
+use tempfile::TempDir;
 
 // ============================================================================
 // 测试辅助函数
@@ -212,7 +212,8 @@ fn test_mcp_notification_initialized() {
     let server = McpServer::new(db);
 
     // Arrange: 创建 initialized 通知
-    let notif_json = r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{},"id":null}"#;
+    let notif_json =
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{},"id":null}"#;
 
     // Act: 处理通知
     let response = server.handle_raw(notif_json);
@@ -346,7 +347,8 @@ fn test_mcp_resources_read_invalid_uri() {
     let server = McpServer::new(db);
 
     // Arrange: 创建无效 URI 请求
-    let read_json = r#"{"jsonrpc":"2.0","method":"resources/read","params":{"uri":"invalid://format"},"id":1}"#;
+    let read_json =
+        r#"{"jsonrpc":"2.0","method":"resources/read","params":{"uri":"invalid://format"},"id":1}"#;
 
     // Act: 处理请求
     let response = server.handle_raw(read_json);
@@ -427,13 +429,17 @@ fn test_mpc_request_id_preservation() {
     let server = McpServer::new(db);
 
     // Arrange: 创建带自定义 ID 的请求
-    let custom_id_json = r#"{"jsonrpc":"2.0","method":"tools/list","params":{},"id":"custom-request-id"}"#;
+    let custom_id_json =
+        r#"{"jsonrpc":"2.0","method":"tools/list","params":{},"id":"custom-request-id"}"#;
 
     // Act: 处理请求
     let response = server.handle_raw(custom_id_json);
 
     // Assert: ID 应被保留
-    assert_eq!(response.id, Some(Value::String("custom-request-id".to_string())));
+    assert_eq!(
+        response.id,
+        Some(Value::String("custom-request-id".to_string()))
+    );
 }
 
 #[test]
@@ -449,10 +455,7 @@ fn test_mcp_batch_request_simulation() {
     ];
 
     // Act: 处理每个请求
-    let responses: Vec<_> = requests
-        .iter()
-        .map(|raw| server.handle_raw(raw))
-        .collect();
+    let responses: Vec<_> = requests.iter().map(|raw| server.handle_raw(raw)).collect();
 
     // Assert: 所有请求都应成功处理
     assert_eq!(responses.len(), 2);

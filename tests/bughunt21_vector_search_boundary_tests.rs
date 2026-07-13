@@ -16,9 +16,9 @@
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
-use serde_json::json;
 
 /// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
@@ -631,10 +631,7 @@ fn bug_21_2929_vector_search_operations_consistency() {
     let executor = create_test_executor();
 
     // 测试各操作的 operation 字段
-    let operations = vec![
-        DsqpOperation::VectorRangeSearch,
-        DsqpOperation::DedupVector,
-    ];
+    let operations = vec![DsqpOperation::VectorRangeSearch, DsqpOperation::DedupVector];
 
     for operation in operations {
         let req = DsqpRequest {

@@ -15,11 +15,11 @@
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use serde_json::json;
 
 /// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
@@ -81,11 +81,7 @@ fn bug_21_2703_begin_with_unicode_table() {
     /// 测试目标：验证系统对 Unicode 表名的处理能力
     let executor = create_test_executor();
 
-    let unicode_tables = vec![
-        "表名",
-        "テーブル名",
-        "😀🚀💫",
-    ];
+    let unicode_tables = vec!["表名", "テーブル名", "😀🚀💫"];
 
     for table in unicode_tables {
         let req = DsqpRequest {
@@ -262,11 +258,7 @@ fn bug_21_2711_commit_with_unicode_transaction_id() {
     /// 测试目标：验证系统对 Unicode transaction_id 的处理能力
     let executor = create_test_executor();
 
-    let unicode_txn_ids = vec![
-        "事务",
-        "トランザクション",
-        "😀🚀💫",
-    ];
+    let unicode_txn_ids = vec!["事务", "トランザクション", "😀🚀💫"];
 
     for txn_id in unicode_txn_ids {
         let req = DsqpRequest {
@@ -301,7 +293,8 @@ fn bug_21_2712_commit_response_structure() {
     let begin_result = executor.execute_begin(&begin_req);
 
     if let Ok(begin_response) = begin_result {
-        let txn_id = begin_response.data[0].get("transaction_id")
+        let txn_id = begin_response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .unwrap();
 
@@ -444,7 +437,8 @@ fn bug_21_2718_rollback_response_structure() {
     let begin_result = executor.execute_begin(&begin_req);
 
     if let Ok(begin_response) = begin_result {
-        let txn_id = begin_response.data[0].get("transaction_id")
+        let txn_id = begin_response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .unwrap();
 
@@ -487,7 +481,8 @@ fn bug_21_2719_double_commit() {
     let begin_result = executor.execute_begin(&begin_req);
 
     if let Ok(begin_response) = begin_result {
-        let txn_id = begin_response.data[0].get("transaction_id")
+        let txn_id = begin_response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .unwrap();
 
@@ -535,7 +530,8 @@ fn bug_21_2720_double_rollback() {
     let begin_result = executor.execute_begin(&begin_req);
 
     if let Ok(begin_response) = begin_result {
-        let txn_id = begin_response.data[0].get("transaction_id")
+        let txn_id = begin_response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .unwrap();
 
@@ -583,7 +579,8 @@ fn bug_21_2721_commit_after_rollback() {
     let begin_result = executor.execute_begin(&begin_req);
 
     if let Ok(begin_response) = begin_result {
-        let txn_id = begin_response.data[0].get("transaction_id")
+        let txn_id = begin_response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .unwrap();
 
@@ -631,7 +628,8 @@ fn bug_21_2722_rollback_after_commit() {
     let begin_result = executor.execute_begin(&begin_req);
 
     if let Ok(begin_response) = begin_result {
-        let txn_id = begin_response.data[0].get("transaction_id")
+        let txn_id = begin_response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .unwrap();
 
@@ -723,7 +721,8 @@ fn bug_21_2725_transaction_id_generation_consistency() {
         let result = executor.execute_begin(&req);
 
         if let Ok(response) = result {
-            let txn_id = response.data[0].get("transaction_id")
+            let txn_id = response.data[0]
+                .get("transaction_id")
                 .and_then(|v| v.as_str())
                 .unwrap();
 

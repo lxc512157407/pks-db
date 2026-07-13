@@ -1,12 +1,12 @@
 use pks_db::storage::bloom::FieldBloomFilters;
 use pks_db::storage::columnar_store::ColumnValue;
 use pks_db::storage::filter_optimizer::{
-    estimate_selectivity, filter_rows, order_by_selectivity, select_strategy, FilterCondition,
-    FilterGroup, FilterStats, FilterStrategy, TableFilterContext,
+    FilterCondition, FilterGroup, FilterStats, FilterStrategy, TableFilterContext,
+    estimate_selectivity, filter_rows, order_by_selectivity, select_strategy,
 };
 use pks_db::storage::zone_map::ZoneMap;
 use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn zm(min: i64, max: i64, distinct_count: usize) -> ZoneMap {
     ZoneMap {
@@ -47,7 +47,10 @@ fn numeric_range_does_not_panic_on_i64_boundaries() {
 
     for cond in cases {
         let result = catch_unwind(AssertUnwindSafe(|| cond.numeric_range()));
-        assert!(result.is_ok(), "numeric_range must not overflow-panic for {cond:?}");
+        assert!(
+            result.is_ok(),
+            "numeric_range must not overflow-panic for {cond:?}"
+        );
     }
 }
 

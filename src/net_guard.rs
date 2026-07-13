@@ -25,7 +25,9 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
 
     // 0.5. 检查原始URL是否有前导或尾部空白（防止 trim 后绕过）
     if url != trimmed_url {
-        return Err(PksError::ValidationError("URL 包含前导或尾部空白字符".into()));
+        return Err(PksError::ValidationError(
+            "URL 包含前导或尾部空白字符".into(),
+        ));
     }
 
     let url = trimmed_url;
@@ -151,7 +153,11 @@ pub fn resolve_and_validate(url: &str) -> PksResult<()> {
     }
 
     // 域名：DNS 解析后逐 IP 复检（端口仅用于触发解析，取 scheme 默认值）
-    let port: u16 = if lower.starts_with("https://") { 443 } else { 80 };
+    let port: u16 = if lower.starts_with("https://") {
+        443
+    } else {
+        80
+    };
     match (host, port).to_socket_addrs() {
         Ok(addrs) => {
             let mut resolved = false;
@@ -160,7 +166,8 @@ pub fn resolve_and_validate(url: &str) -> PksResult<()> {
                 if is_ip_unsafe(addr.ip()) {
                     return Err(PksError::ValidationError(format!(
                         "URL 解析到受限内网地址 {}（DNS rebinding 防护）: {}",
-                        addr.ip(), url
+                        addr.ip(),
+                        url
                     )));
                 }
             }
@@ -255,7 +262,10 @@ fn is_numeric_ip_representation(host: &str) -> bool {
                     return true;
                 }
                 // 检查是否为八进制（0开头且长度>1）
-                if part.starts_with('0') && part.len() > 1 && part.chars().skip(1).all(|c| c.is_ascii_digit()) {
+                if part.starts_with('0')
+                    && part.len() > 1
+                    && part.chars().skip(1).all(|c| c.is_ascii_digit())
+                {
                     return true;
                 }
             }
@@ -427,7 +437,11 @@ fn is_unsafe_host(host: &str) -> bool {
     }
 
     // 内网域名后缀（修复Bug #4: 添加.localdomain）
-    if h.ends_with(".internal") || h.ends_with(".local") || h.ends_with(".localhost") || h.ends_with(".localdomain") {
+    if h.ends_with(".internal")
+        || h.ends_with(".local")
+        || h.ends_with(".localhost")
+        || h.ends_with(".localdomain")
+    {
         return true;
     }
 
@@ -448,14 +462,21 @@ fn is_localhost_ipv6(host: &str) -> bool {
     }
 
     // 去掉前导零并重新检查
-    let stripped_host = host.split(':').map(|part| {
-        if part.is_empty() {
-            String::new()
-        } else {
-            // 尝试解析为数字以去掉前导零
-            part.parse::<u128>().ok().map(|n| n.to_string()).unwrap_or(part.to_string())
-        }
-    }).collect::<Vec<_>>().join(":");
+    let stripped_host = host
+        .split(':')
+        .map(|part| {
+            if part.is_empty() {
+                String::new()
+            } else {
+                // 尝试解析为数字以去掉前导零
+                part.parse::<u128>()
+                    .ok()
+                    .map(|n| n.to_string())
+                    .unwrap_or(part.to_string())
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(":");
 
     if stripped_host == "::1" || stripped_host == "0::1" {
         return true;
@@ -465,19 +486,26 @@ fn is_localhost_ipv6(host: &str) -> bool {
     let normalized = normalize_ipv6(host);
 
     // 再次去掉规范化结果的前导零
-    let normalized_stripped = normalized.split(':').map(|part| {
-        if part.is_empty() {
-            String::new()
-        } else {
-            part.parse::<u128>().ok().map(|n| n.to_string()).unwrap_or(part.to_string())
-        }
-    }).collect::<Vec<_>>().join(":");
+    let normalized_stripped = normalized
+        .split(':')
+        .map(|part| {
+            if part.is_empty() {
+                String::new()
+            } else {
+                part.parse::<u128>()
+                    .ok()
+                    .map(|n| n.to_string())
+                    .unwrap_or(part.to_string())
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(":");
 
     // 检查标准化的 localhost 格式
     let localhost_patterns = vec![
-        "0:0:0:0:0:0:0:1",    // 完整形式
-        "::1",                 // 压缩形式
-        "0:0:0:0:0:0:0:0:1",  // 额外段
+        "0:0:0:0:0:0:0:1",   // 完整形式
+        "::1",               // 压缩形式
+        "0:0:0:0:0:0:0:0:1", // 额外段
     ];
 
     for pattern in localhost_patterns {
@@ -513,7 +541,9 @@ fn is_ipv4_mapped_unsafe(host: &str) -> bool {
     // 提取可能的 IPv4 地址部分
     let ipv4_part = if host.contains("::ffff:") || host.contains("::FFFF:") {
         // ::ffff:192.168.1.1 格式
-        host.split("::ffff:").last().or_else(|| host.split("::FFFF:").last())
+        host.split("::ffff:")
+            .last()
+            .or_else(|| host.split("::FFFF:").last())
     } else if host.starts_with("::") && !host.contains("::ffff:") && !host.contains("::FFFF:") {
         // ::192.168.1.1 格式
         host.strip_prefix("::")
@@ -644,7 +674,9 @@ mod tests {
         assert!(is_ip_unsafe("::ffff:169.254.169.254".parse().unwrap())); // 映射云元数据
         assert!(is_ip_unsafe("::ffff:127.0.0.1".parse().unwrap())); // 映射回环
         // IPv6 公网安全
-        assert!(!is_ip_unsafe("2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()));
+        assert!(!is_ip_unsafe(
+            "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()
+        ));
         assert!(!is_ip_unsafe("::ffff:93.184.216.34".parse().unwrap())); // 映射公网 IP 安全
     }
 
@@ -709,71 +741,95 @@ mod tests {
     }
 }
 
-	// ─── BugHunt-17 深度 SSRF 边界测试 ───
+// ─── BugHunt-17 深度 SSRF 边界测试 ───
 
-	#[test]
-	#[allow(clippy::cognitive_complexity)]
-	fn bughunt17_ipv6_compression_bypass() {
-		let ipv6_tricks = vec![
-			"http://[::0:1]", "http://[0::1]", "http://[::127.0.0.1]",
-			"http://[::ffff:127.0.0.1]", "http://[0:0::0:0:0:0:1]", "http://[0000::0001]",
-		];
-		for url in ipv6_tricks {
-			if validate_safe_url(url).is_ok() {
-				panic!("SSRF 绕过: IPv6 压缩被接受: {}", url);
-			}
-		}
-	}
+#[test]
+#[allow(clippy::cognitive_complexity)]
+fn bughunt17_ipv6_compression_bypass() {
+    let ipv6_tricks = vec![
+        "http://[::0:1]",
+        "http://[0::1]",
+        "http://[::127.0.0.1]",
+        "http://[::ffff:127.0.0.1]",
+        "http://[0:0::0:0:0:0:1]",
+        "http://[0000::0001]",
+    ];
+    for url in ipv6_tricks {
+        if validate_safe_url(url).is_ok() {
+            panic!("SSRF 绕过: IPv6 压缩被接受: {}", url);
+        }
+    }
+}
 
-	#[test]
-	#[allow(clippy::cognitive_complexity)]
-	fn bughunt17_ipv4_decimal_notation() {
-		let decimal_tricks = vec![
-			"http://2130706433", "http://3232235521", "http://2886729728",
-			"http://0x7F000001", "http://017700000001", "http://0x7F.0.0.1",
-		];
-		for url in decimal_tricks {
-			if validate_safe_url(url).is_ok() {
-				panic!("SSRF 绕过: IPv4 十进制被接受: {}", url);
-			}
-		}
-	}
+#[test]
+#[allow(clippy::cognitive_complexity)]
+fn bughunt17_ipv4_decimal_notation() {
+    let decimal_tricks = vec![
+        "http://2130706433",
+        "http://3232235521",
+        "http://2886729728",
+        "http://0x7F000001",
+        "http://017700000001",
+        "http://0x7F.0.0.1",
+    ];
+    for url in decimal_tricks {
+        if validate_safe_url(url).is_ok() {
+            panic!("SSRF 绕过: IPv4 十进制被接受: {}", url);
+        }
+    }
+}
 
-	#[test]
-	#[allow(clippy::cognitive_complexity)]
-	fn bughunt17_protocol_bypass() {
-		let protocol_tricks = vec![
-			"ftp://127.0.0.1", "file:///etc/passwd", "file://localhost/etc/passwd",
-			"gopher://127.0.0.1", "dict://127.0.0.1",
-		];
-		for url in protocol_tricks {
-			if validate_safe_url(url).is_ok() {
-				panic!("SSRF 绕过: 协议被接受: {}", url);
-			}
-		}
-	}
+#[test]
+#[allow(clippy::cognitive_complexity)]
+fn bughunt17_protocol_bypass() {
+    let protocol_tricks = vec![
+        "ftp://127.0.0.1",
+        "file:///etc/passwd",
+        "file://localhost/etc/passwd",
+        "gopher://127.0.0.1",
+        "dict://127.0.0.1",
+    ];
+    for url in protocol_tricks {
+        if validate_safe_url(url).is_ok() {
+            panic!("SSRF 绕过: 协议被接受: {}", url);
+        }
+    }
+}
 
-	#[test]
-	#[allow(clippy::cognitive_complexity)]
-	fn bughunt17_mixed_case_protocol() {
-		let mixed_protocol = vec![
-			"HTTP://127.0.0.1", "HtTp://127.0.0.1", "hTtP://127.0.0.1",
-			"HTTPS://127.0.0.1", "HtTpS://127.0.0.1",
-		];
-		for url in mixed_protocol {
-			if validate_safe_url(url).is_ok() {
-				panic!("SSRF 绕过: 大小写混合被接受: {}", url);
-			}
-		}
-	}
+#[test]
+#[allow(clippy::cognitive_complexity)]
+fn bughunt17_mixed_case_protocol() {
+    let mixed_protocol = vec![
+        "HTTP://127.0.0.1",
+        "HtTp://127.0.0.1",
+        "hTtP://127.0.0.1",
+        "HTTPS://127.0.0.1",
+        "HtTpS://127.0.0.1",
+    ];
+    for url in mixed_protocol {
+        if validate_safe_url(url).is_ok() {
+            panic!("SSRF 绕过: 大小写混合被接受: {}", url);
+        }
+    }
+}
 
-	#[test]
-	#[allow(clippy::cognitive_complexity)]
-	fn bughunt17_empty_and_invalid_urls() {
-		let invalid_urls = vec![
-			"", " ", "  ", "http://", "http:// ", "http:///", "http://:8080",
-		];
-		for url in invalid_urls {
-			assert!(validate_safe_url(url).is_err(), "无效 URL 应被拒绝: '{}'", url);
-		}
-	}
+#[test]
+#[allow(clippy::cognitive_complexity)]
+fn bughunt17_empty_and_invalid_urls() {
+    let invalid_urls = vec![
+        "",
+        " ",
+        "  ",
+        "http://",
+        "http:// ",
+        "http:///",
+        "http://:8080",
+    ];
+    for url in invalid_urls {
+        assert!(
+            validate_safe_url(url).is_err(),
+            "无效 URL 应被拒绝: '{}'",
+            url
+        );
+    }
+}

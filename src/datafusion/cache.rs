@@ -34,7 +34,7 @@ pub const DEFAULT_MAX_ENTRIES: u64 = 1024;
 pub struct CacheStats {
     pub hits: u64,
     pub misses: u64,
-    pub ast_hits: u64,  // 🎯 新增：AST模式缓存命中统计
+    pub ast_hits: u64, // 🎯 新增：AST模式缓存命中统计
 }
 
 /// DataFusion 执行结果缓存 + SQL模式缓存。
@@ -47,7 +47,7 @@ pub struct DataFusionCache {
     table_keys: RwLock<std::collections::HashMap<String, Vec<String>>>,
     hits: AtomicU64,
     misses: AtomicU64,
-    ast_hits: AtomicU64,  // 模式缓存命中统计
+    ast_hits: AtomicU64, // 模式缓存命中统计
 }
 
 impl DataFusionCache {
@@ -65,8 +65,8 @@ impl DataFusionCache {
                 .initial_capacity(128)
                 .build(),
             ast_pattern: Cache::builder()
-                .max_capacity(max_entries / 2)  // 模式缓存容量较小
-                .time_to_live(Duration::from_secs(ttl_secs * 2))  // 模式缓存TTL更长
+                .max_capacity(max_entries / 2) // 模式缓存容量较小
+                .time_to_live(Duration::from_secs(ttl_secs * 2)) // 模式缓存TTL更长
                 .initial_capacity(64)
                 .build(),
             table_keys: RwLock::new(std::collections::HashMap::new()),
@@ -186,10 +186,17 @@ mod tests {
     fn invalidate_table_drops_related_entries() {
         let cache = DataFusionCache::new();
         cache.put_execution("Q1", Arc::new(vec![dummy_batch(1)]), &["users".to_string()]);
-        cache.put_execution("Q2", Arc::new(vec![dummy_batch(2)]), &["orders".to_string()]);
+        cache.put_execution(
+            "Q2",
+            Arc::new(vec![dummy_batch(2)]),
+            &["orders".to_string()],
+        );
         assert!(cache.get_execution("Q1").is_some());
         cache.invalidate_table("users");
-        assert!(cache.get_execution("Q1").is_none(), "Q1 涉及 users 应被失效");
+        assert!(
+            cache.get_execution("Q1").is_none(),
+            "Q1 涉及 users 应被失效"
+        );
         assert!(cache.get_execution("Q2").is_some(), "Q2 涉及 orders 应保留");
     }
 }

@@ -7,8 +7,8 @@
 use pks_db::storage::columnar_store::{ColumnBlock, ColumnValue, Encoding, ZoneMap};
 use pks_db::storage::learned_index_pla::PiecewiseLinearIndex;
 use pks_db::storage::pax_compress::{
-    compress_column, decompress_column, decompress_column_with_config, deserialize_column,
-    serialize_column, CompressConfig, CompressedColumn, CompressStats,
+    CompressConfig, CompressStats, CompressedColumn, compress_column, decompress_column,
+    decompress_column_with_config, deserialize_column, serialize_column,
 };
 
 // ========================================================================
@@ -760,7 +760,10 @@ fn bughunt_zone_map_overlaps_range_nan() {
     // BUG-13 修复：NaN 比较全部返回 false 会导致假阴性（漏剪枝 → 数据丢失），
     // 修复后语义：检测到 NaN 保守返回 true（宁可多扫描，不可漏数据）。
     // 故 NaN 查询区间与任意 ZoneMap 视为有交集（保守不剪枝）。
-    assert!(zm.overlaps_range(&ColumnValue::Float64(f64::NAN), &ColumnValue::Float64(f64::NAN)));
+    assert!(zm.overlaps_range(
+        &ColumnValue::Float64(f64::NAN),
+        &ColumnValue::Float64(f64::NAN)
+    ));
 }
 
 #[test]
@@ -784,7 +787,7 @@ fn bughunt_zone_map_overlaps_range_string_conservative() {
 
 #[test]
 fn bughunt_manager_create_and_get() {
-    use pks_db::storage::columnar_store::{ColumnarManager, ColumnarSchema, ColumnDef, ColumnType};
+    use pks_db::storage::columnar_store::{ColumnDef, ColumnType, ColumnarManager, ColumnarSchema};
     let mut mgr = ColumnarManager::new();
     let schema = ColumnarSchema {
         table_name: "test".to_string(),

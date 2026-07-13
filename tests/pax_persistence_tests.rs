@@ -53,7 +53,10 @@ fn make_user_values(id: i64) -> HashMap<String, serde_json::Value> {
     let mut m = HashMap::new();
     m.insert("name".into(), serde_json::json!(format!("user_{id}")));
     m.insert("age".into(), serde_json::json!(20 + id));
-    m.insert("salary".into(), serde_json::json!(50000.0 + id as f64 * 1000.0));
+    m.insert(
+        "salary".into(),
+        serde_json::json!(50000.0 + id as f64 * 1000.0),
+    );
     m.insert("status".into(), serde_json::json!("active"));
     m
 }
@@ -73,9 +76,7 @@ fn plugin_pax_persistent_backend_creates_and_works() {
     let backend = plugin
         .create_persistent_backend(tmp.path())
         .expect("PAX 持久化后端创建应成功");
-    backend
-        .create_table(&entity)
-        .expect("create_table 应成功");
+    backend.create_table(&entity).expect("create_table 应成功");
     backend
         .insert("users", 1, make_user_values(1))
         .expect("insert 应成功");
@@ -99,8 +100,7 @@ fn pax_backend_save_reopen_data_consistency() {
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let entity = make_test_entity();
     {
-        let backend = PaxBackend::new_with_wal(tmp.path())
-            .expect("创建 WAL 后端应成功");
+        let backend = PaxBackend::new_with_wal(tmp.path()).expect("创建 WAL 后端应成功");
         backend.create_table(&entity).expect("create_table 应成功");
         for i in 0..5i64 {
             backend
@@ -113,8 +113,7 @@ fn pax_backend_save_reopen_data_consistency() {
     // 后端已 drop，.pax 文件在磁盘上
 
     // Act — 第二个会话：通过 open_path 一步重新打开并加载数据
-    let backend = PaxBackend::open_path(tmp.path())
-        .expect("open_path 应成功");
+    let backend = PaxBackend::open_path(tmp.path()).expect("open_path 应成功");
 
     // Assert — 所有行数据完整
     for i in 0..5i64 {
@@ -143,8 +142,7 @@ fn pax_backend_open_empty_directory_succeeds() {
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
 
     // Act — 首次打开空目录（open_path 自动创建 dir + WAL）
-    let backend = PaxBackend::open_path(tmp.path())
-        .expect("空目录 open_path 应成功");
+    let backend = PaxBackend::open_path(tmp.path()).expect("空目录 open_path 应成功");
 
     // Assert — 可正常创建表和插入
     let entity = make_test_entity();
@@ -195,10 +193,13 @@ fn pax_backend_multiple_tables_persist_and_reload() {
 
     // Act — 会话 1：创建两张表并写入
     {
-        let backend = PaxBackend::new_with_wal(tmp.path())
-            .expect("创建后端应成功");
-        backend.create_table(&users_entity).expect("users 表创建应成功");
-        backend.create_table(&orders_entity).expect("orders 表创建应成功");
+        let backend = PaxBackend::new_with_wal(tmp.path()).expect("创建后端应成功");
+        backend
+            .create_table(&users_entity)
+            .expect("users 表创建应成功");
+        backend
+            .create_table(&orders_entity)
+            .expect("orders 表创建应成功");
         backend
             .insert("users", 1, make_user_values(1))
             .expect("users insert 应成功");
@@ -213,8 +214,7 @@ fn pax_backend_multiple_tables_persist_and_reload() {
     }
 
     // Act — 会话 2：通过 open_path 重新打开
-    let backend = PaxBackend::open_path(tmp.path())
-        .expect("重新打开应成功");
+    let backend = PaxBackend::open_path(tmp.path()).expect("重新打开应成功");
 
     // Assert — 两张表数据均完整
     let user_row = backend

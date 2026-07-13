@@ -153,7 +153,10 @@ fn w10_sefrqo_ewma_prefers_recently_fast() {
     learner.record_execution(fp, "b", 200, 10);
     let rec = learner.recommend_strategy_ewma(fp).unwrap();
     // b 的 EWMA 最终低于 a
-    assert_eq!(rec.0, "b", "EWMA should prefer strategy b (trending faster)");
+    assert_eq!(
+        rec.0, "b",
+        "EWMA should prefer strategy b (trending faster)"
+    );
 }
 
 /// ADWIN 检测分布突变
@@ -164,7 +167,9 @@ fn w10_adwin_detects_shift() {
     // 使用更明显的变化（0.1 -> 0.9）和更多样本
     for i in 0..300 {
         let v = if i < 150 { 0.1 } else { 0.9 };
-        if adwin.add(v) { detected = true; }
+        if adwin.add(v) {
+            detected = true;
+        }
     }
     assert!(detected, "ADWIN should detect drift");
 }
@@ -173,7 +178,9 @@ fn w10_adwin_detects_shift() {
 #[test]
 fn w10_adwin_no_false_positive() {
     let mut adwin = AdwinDetector::new();
-    for _ in 0..300 { adwin.add(0.5); }
+    for _ in 0..300 {
+        adwin.add(0.5);
+    }
     assert_eq!(adwin.drift_count(), 0);
 }
 
@@ -185,7 +192,9 @@ fn w10_ddm_detects_error_spike() {
     for i in 0..200 {
         let is_error = if i < 100 { i % 10 == 0 } else { i % 2 == 0 };
         let level = ddm.add(is_error);
-        if level as i32 > max_level as i32 { max_level = level; }
+        if level as i32 > max_level as i32 {
+            max_level = level;
+        }
     }
     assert!(max_level != DdmLevel::Stable);
 }
@@ -194,18 +203,42 @@ fn w10_ddm_detects_error_spike() {
 #[test]
 fn w10_workload_classifier() {
     use super::super::workload::WorkloadProfile;
-    let ht = WorkloadProfile { avg_dim: 128, avg_k: 10, filter_ratio: 0.1, qps: 80.0, total_vectors: 100_000, read_ratio: 0.9 };
-    assert_eq!(super::super::workload::WorkloadTuner::classify_workload(&ht), WorkloadClass::HighThroughput);
-    let hf = WorkloadProfile { avg_dim: 256, avg_k: 20, filter_ratio: 0.6, qps: 10.0, total_vectors: 500_000, read_ratio: 0.8 };
-    assert_eq!(super::super::workload::WorkloadTuner::classify_workload(&hf), WorkloadClass::HeavyFilter);
+    let ht = WorkloadProfile {
+        avg_dim: 128,
+        avg_k: 10,
+        filter_ratio: 0.1,
+        qps: 80.0,
+        total_vectors: 100_000,
+        read_ratio: 0.9,
+    };
+    assert_eq!(
+        super::super::workload::WorkloadTuner::classify_workload(&ht),
+        WorkloadClass::HighThroughput
+    );
+    let hf = WorkloadProfile {
+        avg_dim: 256,
+        avg_k: 20,
+        filter_ratio: 0.6,
+        qps: 10.0,
+        total_vectors: 500_000,
+        read_ratio: 0.8,
+    };
+    assert_eq!(
+        super::super::workload::WorkloadTuner::classify_workload(&hf),
+        WorkloadClass::HeavyFilter
+    );
 }
 
 /// Gen-DBA 统一编码器
 #[test]
 fn w10_gen_dba_encoder() {
-    let enc = super::super::unified::UnifiedLearner::encode_task(128, 10, 5000, 100, 0.85, 100_000, true, 5);
+    let enc = super::super::unified::UnifiedLearner::encode_task(
+        128, 10, 5000, 100, 0.85, 100_000, true, 5,
+    );
     assert_eq!(enc.len(), 8);
-    for &v in &enc { assert!((0.0..=1.0).contains(&v)); }
+    for &v in &enc {
+        assert!((0.0..=1.0).contains(&v));
+    }
 }
 
 /// MAML 5 步收敛验证
@@ -228,8 +261,12 @@ fn w10_maml_convergence() {
 #[test]
 fn w10_lethe_replay_buffer() {
     let mut lethe = super::super::super::ensemble_bloom::LetheContinualLearner::new();
-    for _ in 0..10 { lethe.learn_task("a", &[1.0, 0.0, 0.0], 0.9); }
-    for _ in 0..3 { lethe.learn_task("b", &[0.0, 1.0, 0.0], 0.5); }
+    for _ in 0..10 {
+        lethe.learn_task("a", &[1.0, 0.0, 0.0], 0.9);
+    }
+    for _ in 0..3 {
+        lethe.learn_task("b", &[0.0, 1.0, 0.0], 0.5);
+    }
     lethe.learn_task("c", &[0.0, 0.0, 1.0], 0.3);
     let replay = lethe.sample_replay(2);
     assert_eq!(replay.len(), 2);
@@ -281,7 +318,10 @@ fn w10_estune_empty_stats_are_defaults() {
 fn w10_query_plan_unknown_fingerprint_returns_none() {
     let learner = QueryPlanLearner::new();
     let unknown_fp = QueryPlanLearner::fingerprint_query(999, 1, false, 0);
-    assert!(learner.recommend_strategy(unknown_fp).is_none(), "未记录的 fingerprint 应返回 None");
+    assert!(
+        learner.recommend_strategy(unknown_fp).is_none(),
+        "未记录的 fingerprint 应返回 None"
+    );
 }
 
 /// DriftDetector 边界：稳定准确率无漂移。
@@ -293,7 +333,11 @@ fn w10_drift_stable_accuracy_no_drift() {
         dd.record_accuracy(0.99);
     }
     let result = dd.detect();
-    assert_eq!(result.action, DriftAction::None, "稳定高准确率不应检测到漂移");
+    assert_eq!(
+        result.action,
+        DriftAction::None,
+        "稳定高准确率不应检测到漂移"
+    );
 }
 
 /// WorkloadTuner 边界：极端小数据集也应返回有效参数。

@@ -27,9 +27,10 @@ pub fn is_separator(c: char) -> bool {
     let code = c as u32;
     let is_control = (code <= 0x1F || code == 0x7F) && !matches!(c, '\t' | '\n' | '\r');
 
-    is_control || matches!(
-        c,
-        ',' | '.'
+    is_control
+        || matches!(
+            c,
+            ',' | '.'
             | '!'
             | '?'
             | ';'
@@ -84,7 +85,7 @@ pub fn is_separator(c: char) -> bool {
             | '\u{300D}'
             | '\u{300E}'
             | '\u{300F}'
-    )
+        )
 }
 
 /// 判断字符是否为拉丁字母或数字（ASCII only）
@@ -112,21 +113,21 @@ mod char_util_tests {
     #[test]
     fn is_cjk_basic_range_boundaries() {
         assert!(!is_cjk('\u{4DFF}')); // 范围前
-        assert!(is_cjk('\u{4E00}'));  // 范围开始
-        assert!(is_cjk('\u{7777}'));  // 范围中间
-        assert!(is_cjk('\u{9FFF}'));  // 范围结束
+        assert!(is_cjk('\u{4E00}')); // 范围开始
+        assert!(is_cjk('\u{7777}')); // 范围中间
+        assert!(is_cjk('\u{9FFF}')); // 范围结束
         assert!(!is_cjk('\u{10000}')); // 范围后
     }
 
     #[test]
     fn is_cjk_extension_boundaries() {
-        assert!(is_cjk('\u{3400}'));  // 扩展A开始
-        assert!(is_cjk('\u{4DBF}'));  // 扩展A结束
+        assert!(is_cjk('\u{3400}')); // 扩展A开始
+        assert!(is_cjk('\u{4DBF}')); // 扩展A结束
         assert!(is_cjk('\u{20000}')); // 扩展B开始
         assert!(is_cjk('\u{2A700}')); // 扩展C开始
-        assert!(is_cjk('\u{F900}'));  // 兼容汉字
-        assert!(is_cjk('\u{3000}'));  // CJK符号
-        assert!(is_cjk('\u{FF00}'));  // 全角形式
+        assert!(is_cjk('\u{F900}')); // 兼容汉字
+        assert!(is_cjk('\u{3000}')); // CJK符号
+        assert!(is_cjk('\u{FF00}')); // 全角形式
     }
 
     #[test]
@@ -151,9 +152,10 @@ mod char_util_tests {
     #[test]
     fn is_separator_ascii_punctuation() {
         // 注意：源代码中包含 '_' 作为分隔符
-        let ascii_punct = [',', '.', '!', '?', ';', ':', '"', '\'', '(', ')', '[', ']',
-            '{', '}', '<', '>', '/', '\\', '|', '-', '+', '=', '@', '#', '$', '%', '^',
-            '&', '*', '~', '`', '_'];
+        let ascii_punct = [
+            ',', '.', '!', '?', ';', ':', '"', '\'', '(', ')', '[', ']', '{', '}', '<', '>', '/',
+            '\\', '|', '-', '+', '=', '@', '#', '$', '%', '^', '&', '*', '~', '`', '_',
+        ];
 
         for c in ascii_punct {
             assert!(is_separator(c), "ASCII标点 '{}' 应是分隔符", c);
@@ -302,9 +304,8 @@ mod char_util_tests {
     #[test]
     fn is_separator_ascii_punctuation_invariant() {
         let ascii_punct = [
-            '!', '"', '#', '$', '%', '&', '\'', '(', ')', '*', '+', ',', '-', '.', '/',
-            ':', ';', '<', '=', '>', '?', '@', '[', '\\', ']', '^', '`', '{', '|', '}',
-            '~',
+            '!', '"', '#', '$', '%', '&', '\'', '(', ')', '*', '+', ',', '-', '.', '/', ':', ';',
+            '<', '=', '>', '?', '@', '[', '\\', ']', '^', '`', '{', '|', '}', '~',
         ];
         for c in ascii_punct {
             assert!(is_separator(c), "ASCII标点 '{}' 应是分隔符", c);

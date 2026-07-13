@@ -161,7 +161,11 @@ mod der_util_tests {
     fn encode_der_length_long_form_65536() {
         let mut out = Vec::new();
         encode_der_length(&mut out, 65536);
-        assert_eq!(out, vec![0x83, 0x01, 0x00, 0x00], "长度65536应编码为3字节长格式");
+        assert_eq!(
+            out,
+            vec![0x83, 0x01, 0x00, 0x00],
+            "长度65536应编码为3字节长格式"
+        );
     }
 
     // ==================== decode_der_length 边界值测试 ====================
@@ -273,7 +277,12 @@ mod der_util_tests {
             let mut encoded = Vec::new();
             encode_der_length(&mut encoded, len);
             let decoded = decode_der_length(&encoded);
-            assert_eq!(decoded, Some((len, encoded.len())), "长度 {} roundtrip 失败", len);
+            assert_eq!(
+                decoded,
+                Some((len, encoded.len())),
+                "长度 {} roundtrip 失败",
+                len
+            );
         }
     }
 
@@ -335,8 +344,11 @@ mod der_util_tests {
         let mut encoded = Vec::new();
         encode_der_length(&mut encoded, 256);
         // 256 = 0x00000100，有效字节是 [0x01, 0x00]
-        assert_eq!(encoded, vec![0x82, 0x01, 0x00],
-            "256 应编码为 0x82 0x01 0x00（跳过前导零）");
+        assert_eq!(
+            encoded,
+            vec![0x82, 0x01, 0x00],
+            "256 应编码为 0x82 0x01 0x00（跳过前导零）"
+        );
     }
 
     /// bug猎杀：如果 position 找不到非零字节（全零），unwrap_or 的回退
@@ -400,8 +412,10 @@ mod der_util_tests {
         // 但 data.len() = 4，所以返回的 pos 越界
         // 这可能是一个 bug：skip_der_field 不验证结果是否越界
         if let Some(next_pos) = result {
-            assert!(next_pos > data.len(),
-                "skip_der_field 对不完整数据应返回越界位置（调用者需检查）");
+            assert!(
+                next_pos > data.len(),
+                "skip_der_field 对不完整数据应返回越界位置（调用者需检查）"
+            );
         }
     }
 
@@ -432,7 +446,7 @@ mod der_util_tests {
         // tag(1) + length编码 + unused_bits(1) + data(100)
         // length = 101 = 0x65
         assert_eq!(result[0], 0x03); // BIT STRING tag
-        assert_eq!(result[1], 101);  // length = 100 + 1
+        assert_eq!(result[1], 101); // length = 100 + 1
         assert_eq!(result[2], 0x00); // unused bits
         assert_eq!(result.len(), 103); // 1 + 1 + 1 + 100
     }
@@ -457,8 +471,7 @@ mod der_util_tests {
     fn der_context_constructed_tag_range() {
         for number in 0..=15 {
             let result = der_context_constructed(number, &[0x01]);
-            assert_eq!(result[0], 0xA0 | number,
-                "tag 应为 0xA0 | {}", number);
+            assert_eq!(result[0], 0xA0 | number, "tag 应为 0xA0 | {}", number);
         }
     }
 
@@ -528,8 +541,12 @@ mod der_util_tests {
         let pos = skip_der_field(&malicious, 0);
         assert!(pos.is_some(), "skip_der_field 应返回 Some");
         let bad_pos = pos.unwrap();
-        assert!(bad_pos > malicious.len(),
-            "BUG 确认：skip_der_field 返回越界 pos {} > data.len() {}", bad_pos, malicious.len());
+        assert!(
+            bad_pos > malicious.len(),
+            "BUG 确认：skip_der_field 返回越界 pos {} > data.len() {}",
+            bad_pos,
+            malicious.len()
+        );
     }
 
     /// 🔴 BUG：der_field_content 在 pos > der.len() 时 panic（切片越界 DoS）
@@ -539,13 +556,14 @@ mod der_util_tests {
         let data = [0x30u8, 0x83, 0x00, 0x10, 0x00]; // 声明 length=4096
         if let Some(bad_pos) = skip_der_field(&data, 0) {
             assert!(bad_pos > data.len());
-            let result = std::panic::catch_unwind(|| {
-                der_field_content(&data, bad_pos, 0x04)
-            });
+            let result = std::panic::catch_unwind(|| der_field_content(&data, bad_pos, 0x04));
             // 修复前：result 是 Err(panic)；修复后：result 是 Ok(None)
-            assert!(result.is_ok(),
+            assert!(
+                result.is_ok(),
                 "BUG: der_field_content 在 pos={} > len={} 时 panic（DoS），应优雅返回 None",
-                bad_pos, data.len());
+                bad_pos,
+                data.len()
+            );
             if let Ok(opt) = result {
                 assert!(opt.is_none(), "越界 pos 应返回 None");
             }

@@ -25,7 +25,7 @@ use pks_db::crypto::ec::{EcPoint, Sm2Curve};
 use pks_db::crypto::ec_ct::{scalar_mul_fixed_g_8bit_ct, scalar_mul_jacobian_ct};
 use pks_db::crypto::hedged_nonce::generate_hedged_nonce;
 use pks_db::crypto::kdf::kdf;
-use pks_db::crypto::retry::{crypto_retry, MAX_RETRIES};
+use pks_db::crypto::retry::{MAX_RETRIES, crypto_retry};
 use pks_db::crypto::rng::{fill_random, random_bytes};
 use pks_db::crypto::safegcd::safegcd_modinv;
 use pks_db::crypto::sm3::Sm3Hash;
@@ -90,11 +90,7 @@ fn sm2_p() -> U256 {
 #[case(0x00u8, 0xFFu8, false)]
 #[case(0x01u8, 0x02u8, false)]
 #[case(0x7Fu8, 0x80u8, false)]
-fn constant_time_eq_single_byte_table_driven(
-    #[case] a: u8,
-    #[case] b: u8,
-    #[case] expected: bool,
-) {
+fn constant_time_eq_single_byte_table_driven(#[case] a: u8, #[case] b: u8, #[case] expected: bool) {
     // Arrange
     let sa = [a];
     let sb = [b];
@@ -121,7 +117,12 @@ fn constant_time_eq_unequal_length_returns_false(#[case] a: &[u8], #[case] b: &[
     let result = constant_time_eq(a, b);
 
     // Assert — 长度不等直接 false，不依赖内容
-    assert!(!result, "长度不等（{} vs {}）必须返回 false", a.len(), b.len());
+    assert!(
+        !result,
+        "长度不等（{} vs {}）必须返回 false",
+        a.len(),
+        b.len()
+    );
 }
 
 /// 仅一个字节位差异的 32 字节切片：每个位置差异都应被检出
@@ -196,9 +197,9 @@ fn crypto_retry_backoff_zero_no_sleep() {
 
 /// backoff 上限 rstest：验证 1ms 封顶行为（10/20/40/100 次重试都应被 cap）
 #[rstest]
-#[case(10)]  // 2^10 - 1 = 1023，被 cap 到 1000
-#[case(20)]  // 2^20 远超 1000，被 cap 到 1000
-#[case(40)]  // saturating_pow 上限
+#[case(10)] // 2^10 - 1 = 1023，被 cap 到 1000
+#[case(20)] // 2^20 远超 1000，被 cap 到 1000
+#[case(40)] // saturating_pow 上限
 #[case(100)] // 极大值仍安全
 fn crypto_retry_backoff_capped_at_one_millisecond(#[case] retry: usize) {
     // Arrange
@@ -228,24 +229,17 @@ fn crypto_retry_fatal_error_preserves_exact_type_and_message() {
     let fatal_msg = "CSPRNG 不可用";
 
     // Act
-    let result: Result<i32, PksError> =
-        crypto_retry(10, "SM2 签名", || {
-            Err(Some(PksError::Internal(fatal_msg.to_string())))
-        });
+    let result: Result<i32, PksError> = crypto_retry(10, "SM2 签名", || {
+        Err(Some(PksError::Internal(fatal_msg.to_string())))
+    });
 
     // Assert — 必须是 Internal 变体且消息原样保留
     assert!(result.is_err());
     match result {
         Err(PksError::Internal(msg)) => {
-            assert_eq!(
-                msg, fatal_msg,
-                "致命错误消息应原样传播，不应被包装"
-            );
+            assert_eq!(msg, fatal_msg, "致命错误消息应原样传播，不应被包装");
         }
-        Err(other) => panic!(
-            "错误类型应为 PksError::Internal，实际 {:?}",
-            other
-        ),
+        Err(other) => panic!("错误类型应为 PksError::Internal，实际 {:?}", other),
         Ok(_) => panic!("致命错误不应返回 Ok"),
     }
 }
@@ -257,8 +251,7 @@ fn crypto_retry_exhausted_error_contains_context_and_count() {
     let max = 7usize;
 
     // Act
-    let result: Result<i32, PksError> =
-        crypto_retry(max, "SM9 密钥封装", || Err(None));
+    let result: Result<i32, PksError> = crypto_retry(max, "SM9 密钥封装", || Err(None));
 
     // Assert — CryptoError 消息必须含上下文 "SM9 密钥封装" 和次数 "7"
     assert!(result.is_err());
@@ -497,11 +490,11 @@ fn kdf_zero_out_len_returns_empty() {
 #[rstest]
 #[case(0)]
 #[case(1)]
-#[case(31)]  // 块内截断
-#[case(32)]  // 恰好一块
-#[case(33)]  // 跨块边界
-#[case(64)]  // 两块
-#[case(96)]  // 三块
+#[case(31)] // 块内截断
+#[case(32)] // 恰好一块
+#[case(33)] // 跨块边界
+#[case(64)] // 两块
+#[case(96)] // 三块
 #[case(100)] // 三块 + 4 字节截断
 fn kdf_output_length_matches_out_len(#[case] out_len: usize) {
     // Act
@@ -595,8 +588,8 @@ proptest! {
 
 /// safegcd 边界值 rstest：1 / 2 / p-1 都应有逆元
 #[rstest]
-#[case(u256_one())]                            // 1 的逆元 = 1
-#[case(u256_two())]                            // 2 的逆元
+#[case(u256_one())] // 1 的逆元 = 1
+#[case(u256_two())] // 2 的逆元
 #[case(h("00000000000000000000000000000000000000000000000000000000FFFFFFFF"))] // 小值
 fn safegcd_modinv_coprime_inputs_have_inverse(#[case] a: U256) {
     // Arrange
@@ -606,11 +599,7 @@ fn safegcd_modinv_coprime_inputs_have_inverse(#[case] a: U256) {
     let inv = safegcd_modinv(&a, &p).expect("互素非零输入应有逆元");
 
     // Assert — inv * a ≡ 1 (mod p)
-    assert_eq!(
-        inv.mul_mod(&a, &p),
-        u256_one(),
-        "inv * a mod p 应为 1"
-    );
+    assert_eq!(inv.mul_mod(&a, &p), u256_one(), "inv * a mod p 应为 1");
 }
 
 /// safegcd a=p-1 的逆元满足 (p-1)² ≡ 1 (mod p)（p-1 是自逆元）
@@ -637,11 +626,7 @@ fn safegcd_modinv_p_minus_one_is_self_inverse() {
 #[case(sm2_p(), sm2_p(), "a == p 等价 0 mod p")]
 #[case(u256_one(), u256_two(), "偶数模数（2）非法")]
 #[case(u256_one(), U256::new(0x10, 0, 0, 0), "偶数模数（16）非法")]
-fn safegcd_modinv_error_paths_return_none(
-    #[case] a: U256,
-    #[case] p: U256,
-    #[case] reason: &str,
-) {
+fn safegcd_modinv_error_paths_return_none(#[case] a: U256, #[case] p: U256, #[case] reason: &str) {
     // Act
     let result = safegcd_modinv(&a, &p);
 
@@ -681,7 +666,8 @@ fn safegcd_modinv_satisfies_definition_independently() {
 
     // Assert — 以逆元定义 inv * a ≡ 1 (mod p) 为准
     assert_eq!(
-        product, u256_one(),
+        product,
+        u256_one(),
         "safegcd 逆元应满足 inv * a ≡ 1 (mod p)"
     );
 }
@@ -750,9 +736,8 @@ fn hedged_nonce_boundary_inputs_succeed(
     #[case] label: &str,
 ) {
     // Act
-    let k = generate_hedged_nonce(&key, msg).unwrap_or_else(|e| {
-        panic!("{} 应成功生成 nonce，错误：{:?}", label, e)
-    });
+    let k = generate_hedged_nonce(&key, msg)
+        .unwrap_or_else(|e| panic!("{} 应成功生成 nonce，错误：{:?}", label, e));
 
     // Assert — nonce 必须非零（k=0 概率 2^-256，被替换为 1）
     assert!(!k.is_zero(), "{}：nonce 不应为零", label);
@@ -1024,8 +1009,8 @@ fn ec_point_to_uncompressed_bytes_into_matches_standalone() {
 
 /// EcPoint::select mask rstest：全 0 / 全 1 / 混合 mask
 #[rstest]
-#[case(0u64)]      // 全 0 → 返回 b
-#[case(!0u64)]     // 全 1 → 返回 a
+#[case(0u64)] // 全 0 → 返回 b
+#[case(!0u64)] // 全 1 → 返回 a
 #[case(0xFFFF_FFFF_FFFF_FFFF)] // 低 64 位全 1（高 64 位不存在，等同全 1）
 fn ec_point_select_mask_boundaries(#[case] mask: u64) {
     // Arrange
@@ -1076,10 +1061,7 @@ fn scalar_mul_fixed_g_8bit_ct_one_scalar_is_generator() {
     let result = scalar_mul_fixed_g_8bit_ct(&k);
 
     // Assert — 1 * G = G
-    assert_eq!(
-        result, g,
-        "scalar_mul_fixed_g_8bit_ct(1) 应等于生成元 G"
-    );
+    assert_eq!(result, g, "scalar_mul_fixed_g_8bit_ct(1) 应等于生成元 G");
 }
 
 /// scalar_mul_fixed_g_8bit_ct(k=2) 与 scalar_mul_jacobian_ct(k=2, G) 两种独立 CT 实现一致
@@ -1117,10 +1099,7 @@ fn scalar_mul_jacobian_ct_one_scalar_is_generator() {
     let result = scalar_mul_jacobian_ct(&k, &g, curve.p);
 
     // Assert
-    assert_eq!(
-        result, g,
-        "scalar_mul_jacobian_ct(1, G) 应等于生成元 G"
-    );
+    assert_eq!(result, g, "scalar_mul_jacobian_ct(1, G) 应等于生成元 G");
 }
 
 /// scalar_mul_jacobian_ct(k=0, G) = O（Montgomery ladder 零元）
@@ -1178,16 +1157,8 @@ fn u256_from_bytes_be_over_length_returns_validation_error_with_count() {
     assert!(result.is_err());
     match result {
         Err(PksError::ValidationError(msg)) => {
-            assert!(
-                msg.contains("32"),
-                "消息应含期望长度 32，实际 '{}'",
-                msg
-            );
-            assert!(
-                msg.contains("33"),
-                "消息应含实际长度 33，实际 '{}'",
-                msg
-            );
+            assert!(msg.contains("32"), "消息应含期望长度 32，实际 '{}'", msg);
+            assert!(msg.contains("33"), "消息应含实际长度 33，实际 '{}'", msg);
         }
         Err(other) => panic!("应为 ValidationError，实际 {:?}", other),
         Ok(_) => panic!("超长输入应返回错误"),
@@ -1212,27 +1183,16 @@ fn u256_from_bytes_be_length_boundaries(
 
     // Assert
     if should_succeed {
-        assert!(
-            result.is_ok(),
-            "{}：应成功构造 U256",
-            label
-        );
+        assert!(result.is_ok(), "{}：应成功构造 U256", label);
         let u = result.unwrap();
         // round-trip：成功时 to_bytes_be 应给出 32 字节（高位补零）
         assert_eq!(u.to_bytes_be().len(), 32);
     } else {
-        assert!(
-            result.is_err(),
-            "{}：应返回错误",
-            label
-        );
+        assert!(result.is_err(), "{}：应返回错误", label);
         // 错误必须是 ValidationError
         match &result {
             Err(PksError::ValidationError(_)) => {}
-            Err(other) => panic!(
-                "{}：错误类型应为 ValidationError，实际 {:?}",
-                label, other
-            ),
+            Err(other) => panic!("{}：错误类型应为 ValidationError，实际 {:?}", label, other),
             Ok(_) => unreachable!(),
         }
     }
@@ -1251,16 +1211,8 @@ fn u256_from_u32_slice_too_few_returns_validation_error() {
     assert!(result.is_err());
     match result {
         Err(PksError::ValidationError(msg)) => {
-            assert!(
-                msg.contains("8"),
-                "消息应含期望 u32 数 8，实际 '{}'",
-                msg
-            );
-            assert!(
-                msg.contains("7"),
-                "消息应含实际 u32 数 7，实际 '{}'",
-                msg
-            );
+            assert!(msg.contains("8"), "消息应含期望 u32 数 8，实际 '{}'", msg);
+            assert!(msg.contains("7"), "消息应含实际 u32 数 7，实际 '{}'", msg);
         }
         Err(other) => panic!("应为 ValidationError，实际 {:?}", other),
         Ok(_) => panic!("短切片应返回错误"),
@@ -1271,8 +1223,10 @@ fn u256_from_u32_slice_too_few_returns_validation_error() {
 #[test]
 fn u256_from_u32_slice_exact_eight_succeeds_and_roundtrips() {
     // Arrange
-    let input: [u32; 8] = [0x11111111, 0x22222222, 0x33333333, 0x44444444,
-                          0x55555555, 0x66666666, 0x77777777, 0x88888888];
+    let input: [u32; 8] = [
+        0x11111111, 0x22222222, 0x33333333, 0x44444444, 0x55555555, 0x66666666, 0x77777777,
+        0x88888888,
+    ];
 
     // Act
     let u = U256::from_u32_slice(&input).expect("8 个 u32 应成功");
@@ -1298,11 +1252,7 @@ fn u256_to_u32_slice_short_buffer_returns_error() {
     assert!(result.is_err());
     match result {
         Err(PksError::ValidationError(msg)) => {
-            assert!(
-                msg.contains("8"),
-                "消息应含期望 u32 数 8，实际 '{}'",
-                msg
-            );
+            assert!(msg.contains("8"), "消息应含期望 u32 数 8，实际 '{}'", msg);
         }
         Err(other) => panic!("应为 ValidationError，实际 {:?}", other),
         Ok(_) => panic!("短缓冲区应返回错误"),

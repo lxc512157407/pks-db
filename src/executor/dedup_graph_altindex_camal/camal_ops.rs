@@ -85,7 +85,8 @@ impl DsqpExecutor {
         let summary = tuner.summary();
 
         // A35/D3：将 best_params 存入实例级缓存（替代全局），供存储层 rotate/flush 时读取
-        self.camal_cache.store_camal_params(&req.table, best.clone());
+        self.camal_cache
+            .store_camal_params(&req.table, best.clone());
 
         // 将 Bitcask 参数应用到存储引擎
         self.apply_bitcask_params(best);

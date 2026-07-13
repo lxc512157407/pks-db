@@ -5,9 +5,13 @@
 //! - vector::crack_ivf（CrackIvfConfig / CrackIvfIndex / partitioning / search）
 //! - alt_index（ART / GPL / AltIndex / AltIndexManager）
 
-use pks_db::storage::vector::{CrackIvfConfig, CrackIvfIndex, DistanceMetric, IvfPqConfig, IvfPqIndex};
 use pks_db::storage::alt_index::art::ArtNode;
-use pks_db::storage::alt_index::{AltIndex, AltIndexConfig, AltIndexManager, LinearSegment, gpl_segment};
+use pks_db::storage::alt_index::{
+    AltIndex, AltIndexConfig, AltIndexManager, LinearSegment, gpl_segment,
+};
+use pks_db::storage::vector::{
+    CrackIvfConfig, CrackIvfIndex, DistanceMetric, IvfPqConfig, IvfPqIndex,
+};
 
 // ═══════════════════════════════════════════════════════════════
 // 1. IVF-PQ 边界
@@ -25,7 +29,11 @@ fn ivfpq_config_default() {
 #[test]
 fn ivfpq_new_with_invalid_config() {
     // dim 不能被 m 整除 → 不 panic
-    let config = IvfPqConfig { dim: 10, m: 3, ..Default::default() };
+    let config = IvfPqConfig {
+        dim: 10,
+        m: 3,
+        ..Default::default()
+    };
     let index = IvfPqIndex::new(config);
     assert!(!index.is_trained());
     assert_eq!(index.len(), 0);
@@ -35,7 +43,12 @@ fn ivfpq_new_with_invalid_config() {
 #[test]
 fn ivfpq_train_nlist_zero() {
     // nlist=0 → 不 panic，不 trained
-    let config = IvfPqConfig { nlist: 0, dim: 8, m: 4, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 0,
+        dim: 8,
+        m: 4,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     let data: Vec<Vec<f32>> = (0..10).map(|i| vec![i as f32; 8]).collect();
     index.train(&data);
@@ -45,7 +58,12 @@ fn ivfpq_train_nlist_zero() {
 #[test]
 fn ivfpq_train_insufficient_data() {
     // 训练数据 < nlist → 不 panic，不 trained
-    let config = IvfPqConfig { nlist: 16, dim: 8, m: 4, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 16,
+        dim: 8,
+        m: 4,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     let data: Vec<Vec<f32>> = (0..5).map(|i| vec![i as f32; 8]).collect();
     index.train(&data);
@@ -55,7 +73,12 @@ fn ivfpq_train_insufficient_data() {
 #[test]
 fn ivfpq_train_dim_not_divisible() {
     // dim 不能整除 m → 不 panic，不 trained
-    let config = IvfPqConfig { nlist: 4, dim: 10, m: 3, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        dim: 10,
+        m: 3,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     let data: Vec<Vec<f32>> = (0..100).map(|i| vec![i as f32; 10]).collect();
     index.train(&data);
@@ -65,7 +88,12 @@ fn ivfpq_train_dim_not_divisible() {
 #[test]
 fn ivfpq_train_empty_data() {
     // 空训练数据 → 不 panic
-    let config = IvfPqConfig { nlist: 4, dim: 8, m: 4, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        dim: 8,
+        m: 4,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     index.train(&[]);
     assert!(!index.is_trained());
@@ -73,7 +101,14 @@ fn ivfpq_train_empty_data() {
 
 #[test]
 fn ivfpq_train_then_insert_search() {
-    let config = IvfPqConfig { nlist: 4, nprobe: 2, dim: 8, m: 4, kmeans_iters: 5, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        nprobe: 2,
+        dim: 8,
+        m: 4,
+        kmeans_iters: 5,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
 
     let data: Vec<Vec<f32>> = (0..40).map(|i| vec![i as f32; 8]).collect();
@@ -102,7 +137,13 @@ fn ivfpq_insert_before_train() {
 
 #[test]
 fn ivfpq_insert_wrong_dim() {
-    let config = IvfPqConfig { nlist: 4, dim: 8, m: 4, kmeans_iters: 5, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        dim: 8,
+        m: 4,
+        kmeans_iters: 5,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     let data: Vec<Vec<f32>> = (0..40).map(|i| vec![i as f32; 8]).collect();
     index.train(&data);
@@ -121,7 +162,14 @@ fn ivfpq_search_before_train() {
 
 #[test]
 fn ivfpq_search_k_zero() {
-    let config = IvfPqConfig { nlist: 4, nprobe: 2, dim: 8, m: 4, kmeans_iters: 5, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        nprobe: 2,
+        dim: 8,
+        m: 4,
+        kmeans_iters: 5,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     let data: Vec<Vec<f32>> = (0..40).map(|i| vec![i as f32; 8]).collect();
     index.train(&data);
@@ -134,7 +182,14 @@ fn ivfpq_search_k_zero() {
 
 #[test]
 fn ivfpq_batch_search() {
-    let config = IvfPqConfig { nlist: 4, nprobe: 2, dim: 8, m: 4, kmeans_iters: 5, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        nprobe: 2,
+        dim: 8,
+        m: 4,
+        kmeans_iters: 5,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     let data: Vec<Vec<f32>> = (0..40).map(|i| vec![i as f32; 8]).collect();
     index.train(&data);
@@ -148,7 +203,14 @@ fn ivfpq_batch_search() {
 
 #[test]
 fn ivfpq_search_tribase() {
-    let config = IvfPqConfig { nlist: 4, nprobe: 2, dim: 8, m: 4, kmeans_iters: 5, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        nprobe: 2,
+        dim: 8,
+        m: 4,
+        kmeans_iters: 5,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     let data: Vec<Vec<f32>> = (0..40).map(|i| vec![i as f32; 8]).collect();
     index.train(&data);
@@ -169,7 +231,13 @@ fn ivfpq_search_tribase_before_train() {
 
 #[test]
 fn ivfpq_search_tribase_empty() {
-    let config = IvfPqConfig { nlist: 4, dim: 8, m: 4, kmeans_iters: 5, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        dim: 8,
+        m: 4,
+        kmeans_iters: 5,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     let data: Vec<Vec<f32>> = (0..40).map(|i| vec![i as f32; 8]).collect();
     index.train(&data);
@@ -179,7 +247,13 @@ fn ivfpq_search_tribase_empty() {
 
 #[test]
 fn ivfpq_remove() {
-    let config = IvfPqConfig { nlist: 4, dim: 8, m: 4, kmeans_iters: 5, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        dim: 8,
+        m: 4,
+        kmeans_iters: 5,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     let data: Vec<Vec<f32>> = (0..40).map(|i| vec![i as f32; 8]).collect();
     index.train(&data);
@@ -194,7 +268,13 @@ fn ivfpq_remove() {
 
 #[test]
 fn ivfpq_set_nprobe() {
-    let config = IvfPqConfig { nlist: 4, dim: 8, m: 4, kmeans_iters: 5, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        dim: 8,
+        m: 4,
+        kmeans_iters: 5,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     index.set_nprobe(16);
     // 不应 panic
@@ -209,7 +289,13 @@ fn ivfpq_set_nprobe_zero() {
 
 #[test]
 fn ivfpq_check_quake_actions() {
-    let config = IvfPqConfig { nlist: 4, dim: 8, m: 4, kmeans_iters: 5, ..Default::default() };
+    let config = IvfPqConfig {
+        nlist: 4,
+        dim: 8,
+        m: 4,
+        kmeans_iters: 5,
+        ..Default::default()
+    };
     let mut index = IvfPqIndex::new(config);
     let data: Vec<Vec<f32>> = (0..40).map(|i| vec![i as f32; 8]).collect();
     index.train(&data);
@@ -235,7 +321,10 @@ fn crackivf_config_default() {
 
 #[test]
 fn crackivf_new() {
-    let config = CrackIvfConfig { dim: 4, ..Default::default() };
+    let config = CrackIvfConfig {
+        dim: 4,
+        ..Default::default()
+    };
     let index = CrackIvfIndex::new(config);
     assert_eq!(index.len(), 0);
     assert!(index.is_empty());
@@ -245,7 +334,10 @@ fn crackivf_new() {
 
 #[test]
 fn crackivf_insert_first_vector() {
-    let config = CrackIvfConfig { dim: 4, ..Default::default() };
+    let config = CrackIvfConfig {
+        dim: 4,
+        ..Default::default()
+    };
     let mut index = CrackIvfIndex::new(config);
     index.insert(0, vec![1.0, 2.0, 3.0, 4.0]);
     assert_eq!(index.len(), 1);
@@ -255,7 +347,10 @@ fn crackivf_insert_first_vector() {
 
 #[test]
 fn crackivf_insert_wrong_dim() {
-    let config = CrackIvfConfig { dim: 4, ..Default::default() };
+    let config = CrackIvfConfig {
+        dim: 4,
+        ..Default::default()
+    };
     let mut index = CrackIvfIndex::new(config);
     index.insert(0, vec![1.0, 2.0]); // 维度错误
     assert_eq!(index.len(), 0);
@@ -264,7 +359,12 @@ fn crackivf_insert_wrong_dim() {
 
 #[test]
 fn crackivf_insert_multiple() {
-    let config = CrackIvfConfig { dim: 4, split_threshold: 10, max_partitions: 16, ..Default::default() };
+    let config = CrackIvfConfig {
+        dim: 4,
+        split_threshold: 10,
+        max_partitions: 16,
+        ..Default::default()
+    };
     let mut index = CrackIvfIndex::new(config);
     for i in 0..20u64 {
         index.insert(i, vec![i as f32; 4]);
@@ -296,7 +396,7 @@ fn art_insert_overwrite() {
 #[test]
 fn art_multiple_keys_creates_inner() {
     let mut node = ArtNode::new();
-    node.insert(0, 10, 0);   // bytes: [0,0,0,0,0,0,0,0]
+    node.insert(0, 10, 0); // bytes: [0,0,0,0,0,0,0,0]
     node.insert(256, 20, 0); // bytes: [0,0,0,0,0,0,1,0]
     assert_eq!(node.lookup(0, 0), Some(10));
     assert_eq!(node.lookup(256, 0), Some(20));

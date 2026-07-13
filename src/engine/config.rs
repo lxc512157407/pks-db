@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::config::PksConfig;
 use crate::error::PksResult;
 use crate::plugin::PluginRegistry;
-use crate::storage::auto_embed::{EmbedPreset, AutoEmbedManager};
+use crate::storage::auto_embed::{AutoEmbedManager, EmbedPreset};
 
 use super::PksDb;
 use std::str::FromStr;
@@ -26,17 +26,23 @@ fn init_embed_manager(config: &PksConfig) -> AutoEmbedManager {
             }
             _ => {
                 // 远程服务预设
-                if let Some(service_config) = embed_config.get_service_config(&embed_config.provider) {
+                if let Some(service_config) =
+                    embed_config.get_service_config(&embed_config.provider)
+                {
                     match service_config.to_remote_config() {
                         Ok(remote_config) => {
                             let mut mgr = AutoEmbedManager::new();
                             mgr.set_provider(Box::new(
-                                crate::storage::auto_embed::RemoteProvider::new(remote_config)
+                                crate::storage::auto_embed::RemoteProvider::new(remote_config),
                             ));
                             return mgr;
                         }
                         Err(e) => {
-                            tracing::warn!("初始化向量服务 {} 失败: {}, 使用 Dummy", embed_config.provider, e);
+                            tracing::warn!(
+                                "初始化向量服务 {} 失败: {}, 使用 Dummy",
+                                embed_config.provider,
+                                e
+                            );
                         }
                     }
                 }
@@ -45,7 +51,10 @@ fn init_embed_manager(config: &PksConfig) -> AutoEmbedManager {
     }
 
     // 默认使用 Dummy
-    tracing::info!("未配置向量服务，使用 DummyProvider (dim={})", embed_config.dimension.max(256));
+    tracing::info!(
+        "未配置向量服务，使用 DummyProvider (dim={})",
+        embed_config.dimension.max(256)
+    );
     AutoEmbedManager::new_dummy(embed_config.dimension.max(256))
 }
 
@@ -68,7 +77,8 @@ impl PksDb {
         // D1：实例级审计管理器（替代全局 GLOBAL_AUDIT_MANAGER）
         let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
-        let view_manager = Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
+        let view_manager =
+            Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
         // D3：实例级 CAMAL 调优缓存，同步注入存储层
         let camal_cache = Arc::new(crate::storage::camal_tuner::CamalParamsCache::new());
         storage.set_camal_cache(Arc::clone(&camal_cache));
@@ -177,13 +187,16 @@ impl PksDb {
         if config.bm25.k1 > 0.0 || config.bm25.b > 0.0 {
             unapplied.push("bm25");
         }
-        if config.semantic_cache.similarity_threshold > 0.0 || config.semantic_cache.max_entries > 0 {
+        if config.semantic_cache.similarity_threshold > 0.0 || config.semantic_cache.max_entries > 0
+        {
             unapplied.push("semantic_cache");
         }
         if config.learning.unified_learning_rate > 0.0 || config.learning.gnn_learning_rate > 0.0 {
             unapplied.push("learning");
         }
-        if !config.security.actuate_whitelist.is_empty() || !config.security.tls_min_version.is_empty() {
+        if !config.security.actuate_whitelist.is_empty()
+            || !config.security.tls_min_version.is_empty()
+        {
             unapplied.push("security");
         }
         if config.bitcask.batch_buffer_kb > 0 {

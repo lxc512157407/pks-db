@@ -158,11 +158,12 @@ impl VectorStore {
         // 读取头信息
         let mut header_buf = [0u8; 64];
         file.read_exact(&mut header_buf).await?;
-        let header = VectorStoreHeader::from_bytes(&header_buf)
-            .ok_or_else(|| std::io::Error::new(
+        let header = VectorStoreHeader::from_bytes(&header_buf).ok_or_else(|| {
+            std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "Invalid SVFUSION file format",
-            ))?;
+            )
+        })?;
 
         // 读取索引区域
         let mut index = HashMap::new();
@@ -203,13 +204,18 @@ impl VectorStore {
         if vector.len() != self.dim {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                format!("Vector dimension mismatch: expected {}, got {}", self.dim, vector.len()),
+                format!(
+                    "Vector dimension mismatch: expected {}, got {}",
+                    self.dim,
+                    vector.len()
+                ),
             ));
         }
 
-        let writer = self.writer.as_mut().ok_or_else(|| {
-            std::io::Error::other("Store opened in read-only mode")
-        })?;
+        let writer = self
+            .writer
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("Store opened in read-only mode"))?;
 
         // 计算当前写入偏移
         let data_size = (self.dim * 4) as u64;
@@ -319,7 +325,9 @@ impl VectorStore {
             writer.write_all(&self.header.to_bytes()).await?;
 
             // 写入索引区域（顺序存储，避免哈希冲突）
-            writer.seek(SeekFrom::Start(self.header.index_offset)).await?;
+            writer
+                .seek(SeekFrom::Start(self.header.index_offset))
+                .await?;
             let mut index_buf = vec![0u8; INDEX_REGION_SIZE as usize];
             let mut pos = 0;
             for (&id, &offset) in &self.index {
@@ -329,7 +337,8 @@ impl VectorStore {
                     size: (self.dim * 4) as u64,
                 };
                 if pos + INDEX_ENTRY_SIZE as usize <= index_buf.len() {
-                    index_buf[pos..pos + INDEX_ENTRY_SIZE as usize].copy_from_slice(&entry.to_bytes());
+                    index_buf[pos..pos + INDEX_ENTRY_SIZE as usize]
+                        .copy_from_slice(&entry.to_bytes());
                     pos += INDEX_ENTRY_SIZE as usize;
                 }
             }

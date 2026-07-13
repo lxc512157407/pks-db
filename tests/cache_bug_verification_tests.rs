@@ -14,19 +14,19 @@
 //!
 //! 禁止注水测试 - 每个测试都有明确的 bug 发现目标
 
-use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
+use pks_db::cache::CacheManager;
 use pks_db::cache::filter_plan::FilterOp;
+use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
 use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
 use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
-use pks_db::cache::CacheManager;
 use pks_db::protocol::DsqpResponse;
+use rstest::rstest;
+use serde_json::json;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
-use serde_json::json;
-use rstest::rstest;
 
 // ============================================================================
 // 并发竞态条件测试 - 针对实例级缓存的 race condition
@@ -176,13 +176,17 @@ fn race_prepare_filter_toctou_duplicate_compilation() {
         .collect();
 
     // 等待所有线程完成
-    let fps: Vec<_> = handles.into_iter()
+    let fps: Vec<_> = handles
+        .into_iter()
         .map(|h| h.join().expect("thread should complete"))
         .collect();
 
     // 验证：所有线程应该得到相同的 fp
     let first_fp = &fps[0];
-    assert!(fps.iter().all(|fp| fp == first_fp), "所有线程应产生相同的指纹");
+    assert!(
+        fps.iter().all(|fp| fp == first_fp),
+        "所有线程应产生相同的指纹"
+    );
 
     // 如果 compilation_count > 1，说明可能存在重复编译（但不一定是 bug，
     // 因为 moka cache 可能也有内部竞态）
@@ -254,12 +258,18 @@ fn resource_extreme_cache_capacity_overflow() {
 
     let cache_one = PlanCache::new(1);
     cache_one.insert_plan("k1".into(), make_test_plan("t1"));
-    assert!(cache_one.get_plan("k1").is_some(), "容量 1 应能插入 1 个元素");
+    assert!(
+        cache_one.get_plan("k1").is_some(),
+        "容量 1 应能插入 1 个元素"
+    );
 
     // 大容量测试（不要用 usize::MAX，可能导致内存耗尽）
     let cache_large = PlanCache::new(1_000_000);
     cache_large.insert_plan("k2".into(), make_test_plan("t2"));
-    assert!(cache_large.get_plan("k2").is_some(), "大容量 cache 应正常工作");
+    assert!(
+        cache_large.get_plan("k2").is_some(),
+        "大容量 cache 应正常工作"
+    );
 
     // 如果这里 panic，说明容量处理有 bug
 }
@@ -352,9 +362,7 @@ fn consistency_fingerprint_concurrent_calculation() {
     let handles: Vec<_> = (0..thread_count)
         .map(|_| {
             let (operation, table, filters) = (operation, table, filters.clone());
-            thread::spawn(move || {
-                fingerprint(operation, table, &filters, &HashMap::new())
-            })
+            thread::spawn(move || fingerprint(operation, table, &filters, &HashMap::new()))
         })
         .collect();
 
@@ -439,9 +447,9 @@ fn boundary_extreme_key_value_lengths() {
 
     // Unicode 边界：emoji, 组合字符, 零宽字符
     let unicode_cases = vec![
-        "🎉🎊🎈",  // emoji
-        "e\u{0301}",  // 组合字符 (é)
-        "\u{200B}\u{FEFF}",  // 零宽字符
+        "🎉🎊🎈",           // emoji
+        "e\u{0301}",        // 组合字符 (é)
+        "\u{200B}\u{FEFF}", // 零宽字符
     ];
 
     for unicode_str in unicode_cases {

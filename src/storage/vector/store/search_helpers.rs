@@ -53,8 +53,8 @@ impl VectorStore {
             } else {
                 result_count as f32 / k.max(1) as f32
             };
-            self.self_learning
-                .feedback_query(crate::storage::vector::self_learning::QueryOutcome {
+            self.self_learning.feedback_query(
+                crate::storage::vector::self_learning::QueryOutcome {
                     dim: queries[i].len(),
                     k,
                     has_filter: false,
@@ -64,7 +64,8 @@ impl VectorStore {
                     result_count,
                     accuracy,
                     total_vectors,
-                });
+                },
+            );
             final_results.push(
                 raw.into_iter()
                     .map(|(id, score)| SearchResult { id, score })

@@ -11,11 +11,11 @@
 //! - 压缩后长度 ≤ 原长度或标记为未压缩
 //! - 奇数长度输入不 panic
 
-use pks_db::storage::pipeline_core::compress::{
-    Compressor, CompressionLayer, NoopCompressor, RleCompressor,
-};
-use pks_db::storage::core::StorageCore;
 use pks_db::error::PksError;
+use pks_db::storage::core::StorageCore;
+use pks_db::storage::pipeline_core::compress::{
+    CompressionLayer, Compressor, NoopCompressor, RleCompressor,
+};
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
 use rstest::rstest;
@@ -209,8 +209,7 @@ fn rle_compressor_compress_no_repeats_marks_uncompressed() {
 fn rle_compressor_compress_partial_repeats() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0x41; 10] // 10 个 'A'
+    let input = vec![0x41; 10] // 10 个 'A'
         .into_iter()
         .chain((0..20).map(|x| x)) // 20 个不重复字节
         .collect::<Vec<u8>>();
@@ -234,8 +233,7 @@ fn rle_compressor_compress_partial_repeats() {
 fn rle_compressor_compress_count_255() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0x42; 255];
+    let input = vec![0x42; 255];
 
     // Act
     let result = compressor.compress(&input);
@@ -253,8 +251,7 @@ fn rle_compressor_compress_count_255() {
 fn rle_compressor_compress_count_exceeds_255_splits() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0x42; 300]; // 超过 255
+    let input = vec![0x42; 300]; // 超过 255
 
     // Act
     let result = compressor.compress(&input);
@@ -264,7 +261,11 @@ fn rle_compressor_compress_count_exceeds_255_splits() {
     let compressed = result.unwrap();
     assert_eq!(compressed[0], 0x00, "应标记为已压缩");
     // 应分成两段：[255, 0x42] + [45, 0x42]
-    assert_eq!(compressed.len(), 5, "应为 5 字节：flag + [count1, byte1] + [count2, byte2]");
+    assert_eq!(
+        compressed.len(),
+        5,
+        "应为 5 字节：flag + [count1, byte1] + [count2, byte2]"
+    );
     assert_eq!(compressed[1], 255, "第一段计数应为 255");
     assert_eq!(compressed[2], 0x42, "第一段字节应为 0x42");
     assert_eq!(compressed[3], 45, "第二段计数应为 45");
@@ -294,16 +295,18 @@ fn rle_compressor_decompress_empty_returns_empty() {
 fn rle_compressor_decompress_uncompressed_marker() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0xFF, 0x41, 0x42, 0x43]; // flag + data
+    let input = vec![0xFF, 0x41, 0x42, 0x43]; // flag + data
 
     // Act
     let result = compressor.decompress(&input);
 
     // Assert
     assert!(result.is_ok(), "未压缩数据解压应成功");
-    assert_eq!(result.unwrap(), vec
-![0x41, 0x42, 0x43], "应原样返回数据部分");
+    assert_eq!(
+        result.unwrap(),
+        vec![0x41, 0x42, 0x43],
+        "应原样返回数据部分"
+    );
 }
 
 /// RleCompressor 解压正常 RLE 数据
@@ -311,16 +314,18 @@ fn rle_compressor_decompress_uncompressed_marker() {
 fn rle_compressor_decompress_normal_rle() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0x00, 3, 0x42, 2, 0x43]; // flag + [count=3, byte=0x42] + [count=2, byte=0x43]
+    let input = vec![0x00, 3, 0x42, 2, 0x43]; // flag + [count=3, byte=0x42] + [count=2, byte=0x43]
 
     // Act
     let result = compressor.decompress(&input);
 
     // Assert
     assert!(result.is_ok(), "正常 RLE 解压应成功");
-    assert_eq!(result.unwrap(), vec
-![0x42, 0x42, 0x42, 0x43, 0x43], "应正确解压");
+    assert_eq!(
+        result.unwrap(),
+        vec![0x42, 0x42, 0x42, 0x43, 0x43],
+        "应正确解压"
+    );
 }
 
 /// RleCompressor 解压计数字节溢出（count = 255）
@@ -328,8 +333,7 @@ fn rle_compressor_decompress_normal_rle() {
 fn rle_compressor_decompress_count_255() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0x00, 255, 0x41]; // flag + [count=255, byte=0x41]
+    let input = vec![0x00, 255, 0x41]; // flag + [count=255, byte=0x41]
 
     // Act
     let result = compressor.decompress(&input);
@@ -346,8 +350,7 @@ fn rle_compressor_decompress_count_255() {
 fn rle_compressor_decompress_odd_length_returns_error() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0x00, 3, 0x42, 5]; // flag + 奇数长度（3 对 count-byte）
+    let input = vec![0x00, 3, 0x42, 5]; // flag + 奇数长度（3 对 count-byte）
 
     // Act
     let result = compressor.decompress(&input);
@@ -372,8 +375,7 @@ fn rle_compressor_decompress_odd_length_returns_error() {
 fn rle_compressor_decompress_invalid_marker_returns_error() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0x42, 0x00, 0x00]; // 无效标记 0x42
+    let input = vec![0x42, 0x00, 0x00]; // 无效标记 0x42
 
     // Act
     let result = compressor.decompress(&input);
@@ -384,10 +386,7 @@ fn rle_compressor_decompress_invalid_marker_returns_error() {
     // 验证错误类型和消息
     match err {
         PksError::StorageError(msg) => {
-            assert!(
-                msg.contains("无效的压缩标记"),
-                "错误消息应说明标记无效"
-            );
+            assert!(msg.contains("无效的压缩标记"), "错误消息应说明标记无效");
             assert!(msg.contains("0x42"), "错误消息应包含无效标记值");
         }
         _ => panic!("错误类型应为 StorageError"),
@@ -403,8 +402,7 @@ fn rle_compressor_decompress_invalid_marker_returns_error() {
 fn rle_compressor_roundtrip_empty() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![];
+    let input = vec![];
 
     // Act
     let compressed = compressor.compress(&input).unwrap();
@@ -419,8 +417,7 @@ fn rle_compressor_roundtrip_empty() {
 fn rle_compressor_roundtrip_single_byte() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0x42];
+    let input = vec![0x42];
 
     // Act
     let compressed = compressor.compress(&input).unwrap();
@@ -435,8 +432,7 @@ fn rle_compressor_roundtrip_single_byte() {
 fn rle_compressor_roundtrip_repeated_data() {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0x41; 100];
+    let input = vec![0x41; 100];
 
     // Act
     let compressed = compressor.compress(&input).unwrap();
@@ -469,8 +465,7 @@ fn rle_compressor_roundtrip_mixed_data() {
     let input: Vec<u8> = (0..50)
         .flat_map(|i| {
             if i % 2 == 0 {
-                vec
-![i as u8; 10] // 偶数：10 个重复
+                vec![i as u8; 10] // 偶数：10 个重复
             } else {
                 vec![i as u8] // 奇数：单个
             }
@@ -641,8 +636,7 @@ fn compression_layer_with_noop_compressor() {
 fn rle_compressor_compress_various_repeat_counts(#[case] count: u8) {
     // Arrange
     let compressor = RleCompressor::new();
-    let input = vec
-![0x42; count as usize];
+    let input = vec![0x42; count as usize];
 
     // Act
     let result = compressor.compress(&input);
@@ -713,7 +707,10 @@ fn rle_compressor_decompress_various_markers(#[case] marker: u8, #[case] label: 
         let err = result.unwrap_err();
         match err {
             PksError::StorageError(msg) => {
-                assert!(msg.contains("RLE 压缩数据长度非法"), "错误消息应说明长度非法");
+                assert!(
+                    msg.contains("RLE 压缩数据长度非法"),
+                    "错误消息应说明长度非法"
+                );
             }
             _ => panic!("错误类型应为 StorageError"),
         }

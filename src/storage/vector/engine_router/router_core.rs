@@ -200,7 +200,10 @@ impl VectorEngineRouter {
                 // 防止快照中被删的向量在替换后"复活"。
                 let tombstones = std::mem::take(&mut self.optimization_tombstone_log);
                 if !tombstones.is_empty() {
-                    tracing::debug!(replayed = tombstones.len(), "重放优化期间的前台删除到新索引");
+                    tracing::debug!(
+                        replayed = tombstones.len(),
+                        "重放优化期间的前台删除到新索引"
+                    );
                     for id in tombstones {
                         new_hnsw.remove(id);
                     }

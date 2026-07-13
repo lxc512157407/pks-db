@@ -9,8 +9,9 @@ use dashmap::DashMap;
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
 use rstest::rstest;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
+use pks_db::PksDb;
 use pks_db::entity::{AccessLevel, EntityDef, FieldDef, FieldType, RelationDef};
 use pks_db::error::PksError;
 use pks_db::executor::DsqpExecutor;
@@ -20,7 +21,6 @@ use pks_db::storage::pipeline::{PipelineStep, RetryPolicy};
 use pks_db::storage::pipeline_condition::WhenCondition;
 use pks_db::storage::pks_backend::StorageBackend;
 use pks_db::storage::saga::SagaStep;
-use pks_db::PksDb;
 
 fn field(name: &str, field_type: FieldType, primary_key: bool) -> FieldDef {
     FieldDef {

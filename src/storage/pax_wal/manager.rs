@@ -84,12 +84,7 @@ impl PaxWalManager {
     }
 
     /// 追加单条 PAX WAL 条目的完整逻辑（编码 + 写入 + 通知）
-    fn append_single_entry(
-        &self,
-        table: &str,
-        key: i64,
-        op: PaxWalOp,
-    ) -> io::Result<u64> {
+    fn append_single_entry(&self, table: &str, key: i64, op: PaxWalOp) -> io::Result<u64> {
         let Some(ref wal) = self.wal else {
             return Ok(0);
         };
@@ -100,9 +95,7 @@ impl PaxWalManager {
         };
         let data = entry.encode();
         let wal_op = Self::map_pax_op_to_wal(&entry.op);
-        let lsn = wal.write_async(WalEntry::new(
-            0, 0, 0, wal_op, table.to_string(), key, data,
-        ))?;
+        let lsn = wal.write_async(WalEntry::new(0, 0, 0, wal_op, table.to_string(), key, data))?;
         if !self.subscribers.is_empty() {
             let n = ChangeNotification {
                 table: table.to_string(),
@@ -232,7 +225,13 @@ impl PaxWalManager {
     pub fn checkpoint(&self) -> io::Result<()> {
         if let Some(ref wal) = self.wal {
             let lsn = wal.write(WalEntry::new(
-                0, 0, 0, WalOpType::Checkpoint, String::new(), 0, Vec::new(),
+                0,
+                0,
+                0,
+                WalOpType::Checkpoint,
+                String::new(),
+                0,
+                Vec::new(),
             ))?;
             self.last_checkpoint_lsn.store(lsn, Ordering::Relaxed);
             // 不再在主线程 rename：由 GroupCommitWal 后台线程在 flush_batch 内

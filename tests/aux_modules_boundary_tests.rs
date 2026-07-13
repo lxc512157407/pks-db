@@ -18,13 +18,13 @@
 //! 访问；其边界（IPv6 / 0.0.0.0 / localhost / userinfo@）已由 src/net_guard.rs 内嵌
 //! `#[cfg(test)] mod tests` 覆盖（铁律 16 例外：安全关键代码私有测试内嵌），此处不重复。
 
+use pks_db::cache::CacheManager;
 use pks_db::cache::filter_plan::FilterPlan;
 use pks_db::cache::fingerprint::{fingerprint, hex_encode, pattern_fingerprint};
 use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
 use pks_db::error::PksError;
 use pks_db::lock_util::{lock_err, lock_or_recover, read_or_recover, write_or_recover};
 use pks_db::metrics::{MetricsSnapshot, PksMetrics};
-use pks_db::cache::CacheManager;
 use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::json;
@@ -87,7 +87,8 @@ fn hex_encode_output_is_lowercase_hex_only(#[case] input: &[u8]) {
 
     // Assert — 每个字符都在 0-9a-f 范围
     assert!(
-        s.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+        s.chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
         "hex 输出应仅含小写十六进制字符，实际: {}",
         s
     );
@@ -187,9 +188,15 @@ fn fingerprint_changes_with_table() {
 fn fingerprint_fields_change_alters_hash_and_order_independent() {
     // Arrange — 同一字段集，两种插入顺序
     let mut fa = HashMap::new();
-    fa.insert("users".to_string(), vec!["name".to_string(), "age".to_string()]);
+    fa.insert(
+        "users".to_string(),
+        vec!["name".to_string(), "age".to_string()],
+    );
     let mut fb = HashMap::new();
-    fb.insert("users".to_string(), vec!["age".to_string(), "name".to_string()]);
+    fb.insert(
+        "users".to_string(),
+        vec!["age".to_string(), "name".to_string()],
+    );
     let empty_filters: HashMap<String, serde_json::Value> = HashMap::new();
     let _empty_fields: HashMap<String, Vec<String>> = HashMap::new();
 
@@ -198,10 +205,7 @@ fn fingerprint_fields_change_alters_hash_and_order_independent() {
     let fp_reversed = fingerprint("select", "t", &empty_filters, &fb);
 
     // Assert — 字段内部排序，顺序无关 → 相同指纹
-    assert_eq!(
-        fp_ordered, fp_reversed,
-        "fields 内部排序应保证插入顺序无关"
-    );
+    assert_eq!(fp_ordered, fp_reversed, "fields 内部排序应保证插入顺序无关");
 
     // 不同字段集应产生不同指纹
     let mut fc = HashMap::new();
@@ -298,7 +302,11 @@ fn prepare_filter_id_contains_field_name() {
     let id = prepare_filter(&filters);
 
     // Assert — 指纹包含 "age=18" 片段
-    assert!(id.contains("age=18"), "filter_id 应含字段名与值，实际: {}", id);
+    assert!(
+        id.contains("age=18"),
+        "filter_id 应含字段名与值，实际: {}",
+        id
+    );
     assert!(id.starts_with("filter:"), "应保留 filter: 前缀");
 }
 
@@ -311,8 +319,7 @@ fn compile_gte_only_round_trips_to_filters_map() {
 
     // Act
     let id = prepare_filter(&filters);
-    let plan: FilterPlan =
-        get_filter_plan(&id).expect("刚 prepare 的 plan 应可 get");
+    let plan: FilterPlan = get_filter_plan(&id).expect("刚 prepare 的 plan 应可 get");
     let map = plan.to_filters_map();
 
     // Assert — Gt(60) 还原为 {"$gte": 60}
@@ -474,10 +481,7 @@ fn record_query_max_latency_wraps_on_overflow() {
 #[case::all_fail(0, 10)]
 #[case::half(5, 5)]
 #[case::one_fail(9, 1)]
-fn record_query_success_failure_ratio(
-    #[case] success_n: u32,
-    #[case] fail_n: u32,
-) {
+fn record_query_success_failure_ratio(#[case] success_n: u32, #[case] fail_n: u32) {
     // Arrange
     let m = PksMetrics::new();
 
@@ -512,11 +516,7 @@ fn metrics_instances_are_isolated() {
     // Assert — m2 不受影响
     assert_eq!(m1.snapshot().query_count, 1, "m1 应有 1 次记录");
     assert_eq!(m2.snapshot().query_count, 0, "m2 不应被串扰");
-    assert_eq!(
-        m2.snapshot().total_latency_us,
-        0,
-        "m2 延迟不应累加"
-    );
+    assert_eq!(m2.snapshot().total_latency_us, 0, "m2 延迟不应累加");
 }
 
 /// avg_latency 应等于 total_latency / query_count，且 query_count=0 时返回 0（除零保护）。
@@ -524,11 +524,7 @@ fn metrics_instances_are_isolated() {
 #[case::zero_queries(0, 0, 0)]
 #[case::normal(1000, 10, 100)]
 #[case::single(500, 1, 500)]
-fn avg_latency_division_contract(
-    #[case] total: u64,
-    #[case] count: u64,
-    #[case] expected: u64,
-) {
+fn avg_latency_division_contract(#[case] total: u64, #[case] count: u64, #[case] expected: u64) {
     // Arrange — 直接构造 snapshot 绕过累加，精确控制字段
     let snap = MetricsSnapshot {
         query_count: count,
@@ -720,14 +716,8 @@ fn register_ttl_negative_key_works() {
     register_ttl(&table, key, 3600);
 
     // Assert
-    assert!(
-        has_ttl(&table, key),
-        "负数 key 应能正常注册并查询"
-    );
-    assert!(
-        !is_expired(&table, key),
-        "刚注册的负数 key 不应过期"
-    );
+    assert!(has_ttl(&table, key), "负数 key 应能正常注册并查询");
+    assert!(!is_expired(&table, key), "刚注册的负数 key 不应过期");
 }
 
 /// register_ttl 对 i64::MIN 极值 key 应正常工作（不溢出、不 panic）。

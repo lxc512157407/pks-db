@@ -12,7 +12,8 @@ impl StorageBackend for BitcaskBackend {
     fn open(&self, _path: &Path) -> PksResult<()> {
         // BitcaskBackend 不走 trait open() 路径，应使用 open_path() 或 open_memory()
         Err(PksError::InvalidOperation(
-            "BitcaskBackend::open() 不可用，请使用 BitcaskBackend::open_path() 或 open_memory()".into(),
+            "BitcaskBackend::open() 不可用，请使用 BitcaskBackend::open_path() 或 open_memory()"
+                .into(),
         ))
     }
 

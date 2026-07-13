@@ -12,16 +12,16 @@
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
 #![cfg(feature = "http-server")]
 
+use http_body_util::{BodyExt, Full};
+use hyper::Method;
+use hyper::Request;
+use hyper::StatusCode;
+use hyper::body::Bytes;
+use hyper::body::Incoming;
 use pks_db::engine::PksDb;
 use pks_db::mcp::http_session::SessionManager;
 use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
 use pks_db::mcp::server::McpServer;
-use hyper::Request;
-use hyper::body::Incoming;
-use http_body_util::{BodyExt, Full};
-use hyper::body::Bytes;
-use hyper::Method;
-use hyper::StatusCode;
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -64,15 +64,30 @@ mod http_helpers_tests {
         // Assert
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            response.headers().get("Content-Type").unwrap().to_str().unwrap(),
+            response
+                .headers()
+                .get("Content-Type")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "text/event-stream"
         );
         assert_eq!(
-            response.headers().get("Cache-Control").unwrap().to_str().unwrap(),
+            response
+                .headers()
+                .get("Cache-Control")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "no-cache"
         );
         assert_eq!(
-            response.headers().get("Connection").unwrap().to_str().unwrap(),
+            response
+                .headers()
+                .get("Connection")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "keep-alive"
         );
 
@@ -123,17 +138,29 @@ mod http_helpers_tests {
         // Assert
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            response.headers().get("Content-Type").unwrap().to_str().unwrap(),
+            response
+                .headers()
+                .get("Content-Type")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "application/json"
         );
         assert_eq!(
-            response.headers().get("Access-Control-Allow-Origin").unwrap().to_str().unwrap(),
+            response
+                .headers()
+                .get("Access-Control-Allow-Origin")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "*"
         );
-        assert!(response
-            .headers()
-            .get("Access-Control-Allow-Methods")
-            .is_some());
+        assert!(
+            response
+                .headers()
+                .get("Access-Control-Allow-Methods")
+                .is_some()
+        );
     }
 
     #[test]
@@ -146,7 +173,12 @@ mod http_helpers_tests {
         // Assert
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            response.headers().get("Mcp-Session-Id").unwrap().to_str().unwrap(),
+            response
+                .headers()
+                .get("Mcp-Session-Id")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             session_id
         );
     }
@@ -403,11 +435,21 @@ mod http_sse_tests {
         // Assert
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            response.headers().get("Content-Type").unwrap().to_str().unwrap(),
+            response
+                .headers()
+                .get("Content-Type")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "text/event-stream"
         );
         assert_eq!(
-            response.headers().get("Mcp-Session-Id").unwrap().to_str().unwrap(),
+            response
+                .headers()
+                .get("Mcp-Session-Id")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             session_id
         );
     }
@@ -444,7 +486,12 @@ mod http_sse_tests {
         // Assert
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            response.headers().get("Content-Type").unwrap().to_str().unwrap(),
+            response
+                .headers()
+                .get("Content-Type")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "text/event-stream"
         );
     }
@@ -477,9 +524,7 @@ fn build_test_request(
 ) -> Request<hyper::body::Incoming> {
     use hyper::body::Bytes;
 
-    let mut req_builder = Request::builder()
-        .method(method)
-        .uri(path);
+    let mut req_builder = Request::builder().method(method).uri(path);
 
     for (key, value) in headers {
         req_builder = req_builder.header(key, value);
@@ -488,9 +533,7 @@ fn build_test_request(
     if let Some(body_str) = body {
         req_builder = req_builder.header("Content-Type", "application/json");
         // 使用 UnsharedBody 构建请求体
-        let mut req = req_builder
-            .body(hyper::body::Incoming::new())
-            .unwrap();
+        let mut req = req_builder.body(hyper::body::Incoming::new()).unwrap();
 
         // 设置请求体数据（简化处理，实际可能需要更复杂的构造）
         // 这里我们返回一个空body的请求，然后在测试中直接传递body字符串

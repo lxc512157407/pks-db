@@ -36,7 +36,16 @@ const U256_MAX: U256 = U256 {
 
 /// U512 最大值（所有 word 都是 u64::MAX）
 const U512_MAX: U512 = U512 {
-    words: [u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX],
+    words: [
+        u64::MAX,
+        u64::MAX,
+        u64::MAX,
+        u64::MAX,
+        u64::MAX,
+        u64::MAX,
+        u64::MAX,
+        u64::MAX,
+    ],
 };
 
 /// 小素数用于模运算测试
@@ -66,11 +75,7 @@ fn u256_add_zero_plus_max_equals_max() {
 fn u256_add_max_plus_one_wraps_to_zero() {
     let one = U256::new(1, 0, 0, 0);
     let result = U256_MAX.add_mod256(&one);
-    assert_eq!(
-        result,
-        U256::ZERO,
-        "MAX + 1 mod 2^256 应回绕到 0"
-    );
+    assert_eq!(result, U256::ZERO, "MAX + 1 mod 2^256 应回绕到 0");
 }
 
 /// 边界：0 - 1 = MAX（下溢回绕）
@@ -78,11 +83,7 @@ fn u256_add_max_plus_one_wraps_to_zero() {
 fn u256_sub_zero_minus_one_wraps_to_max() {
     let one = U256::new(1, 0, 0, 0);
     let result = U256::ZERO.sub_mod256(&one);
-    assert_eq!(
-        result,
-        U256_MAX,
-        "0 - 1 mod 2^256 应回绕到 MAX"
-    );
+    assert_eq!(result, U256_MAX, "0 - 1 mod 2^256 应回绕到 MAX");
 }
 
 /// 边界：0 * 任何 = 0
@@ -130,11 +131,7 @@ fn u256_pow_mod_zero_exponent_returns_one() {
 #[test]
 fn u256_pow_mod_zero_base_zero_exponent_returns_one() {
     let result = U256::ZERO.pow_mod(&U256::ZERO, &P17);
-    assert_eq!(
-        result,
-        U256::ONE,
-        "0^0 应等于 1（数学惯例）"
-    );
+    assert_eq!(result, U256::ONE, "0^0 应等于 1（数学惯例）");
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -180,11 +177,7 @@ fn u256_from_bytes_be_all_zero_kat() {
 fn u256_from_bytes_be_all_ff_kat() {
     let bytes = [0xFFu8; 32];
     let result = U256::from_bytes_be(&bytes).unwrap();
-    assert_eq!(
-        result,
-        U256_MAX,
-        "全 FF 字节应解析为 U256_MAX"
-    );
+    assert_eq!(result, U256_MAX, "全 FF 字节应解析为 U256_MAX");
 }
 
 /// KAT: NIST P-256 曲线阶标准向量
@@ -192,9 +185,9 @@ fn u256_from_bytes_be_all_ff_kat() {
 fn u256_from_bytes_be_nist_p256_order_kat() {
     // NIST P-256 曲线阶 n = FFFFFFFF 00000000 FFFFFFFF FFFFFFFF BCE6FAAD A7179E84 F3B9CAC2 FC632551
     let nist_order: [u8; 32] = [
-        0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-        0xFF, 0xFF, 0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17, 0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2,
-        0xFC, 0x63, 0x25, 0x51,
+        0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17, 0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63,
+        0x25, 0x51,
     ];
     let result = U256::from_bytes_be(&nist_order).unwrap();
     // 验证最低字（小端序）
@@ -216,11 +209,7 @@ fn u256_from_bytes_be_empty_array() {
 fn u256_from_bytes_be_short_input() {
     let bytes = [0xABu8; 1];
     let result = U256::from_bytes_be(&bytes).unwrap();
-    assert_eq!(
-        result.words[0],
-        0xAB,
-        "1 字节输入应放在最低位"
-    );
+    assert_eq!(result.words[0], 0xAB, "1 字节输入应放在最低位");
     assert_eq!(result.words[1], 0, "高位 word 应为 0");
     assert_eq!(result.words[2], 0, "高位 word 应为 0");
     assert_eq!(result.words[3], 0, "高位 word 应为 0");
@@ -234,18 +223,9 @@ fn u256_from_bytes_be_too_long_returns_error() {
     assert!(result.is_err(), "33 字节输入应返回错误");
     match result.unwrap_err() {
         PksError::ValidationError(msg) => {
-            assert!(
-                msg.contains("too long"),
-                "错误消息应包含 'too long'"
-            );
-            assert!(
-                msg.contains("32"),
-                "错误消息应包含预期长度 32"
-            );
-            assert!(
-                msg.contains("33"),
-                "错误消息应包含实际长度 33"
-            );
+            assert!(msg.contains("too long"), "错误消息应包含 'too long'");
+            assert!(msg.contains("32"), "错误消息应包含预期长度 32");
+            assert!(msg.contains("33"), "错误消息应包含实际长度 33");
         }
         _ => panic!("应返回 ValidationError"),
     }
@@ -281,14 +261,8 @@ fn u256_from_u32_slice_too_short_returns_error() {
     assert!(result.is_err(), "7 个 u32 应返回错误");
     match result.unwrap_err() {
         PksError::ValidationError(msg) => {
-            assert!(
-                msg.contains("at least 8"),
-                "错误消息应包含 'at least 8'"
-            );
-            assert!(
-                msg.contains("7"),
-                "错误消息应包含实际长度 7"
-            );
+            assert!(msg.contains("at least 8"), "错误消息应包含 'at least 8'");
+            assert!(msg.contains("7"), "错误消息应包含实际长度 7");
         }
         _ => panic!("应返回 ValidationError"),
     }
@@ -315,10 +289,7 @@ fn u256_to_u32_slice_output_too_short_returns_error() {
     assert!(result.is_err(), "7 个元素的缓冲区应返回错误");
     match result.unwrap_err() {
         PksError::ValidationError(msg) => {
-            assert!(
-                msg.contains("at least 8"),
-                "错误消息应包含 'at least 8'"
-            );
+            assert!(msg.contains("at least 8"), "错误消息应包含 'at least 8'");
         }
         _ => panic!("应返回 ValidationError"),
     }
@@ -351,10 +322,7 @@ fn u512_from_bytes_be_too_long_returns_error() {
     assert!(result.is_err(), "65 字节输入应返回错误");
     match result.unwrap_err() {
         PksError::ValidationError(msg) => {
-            assert!(
-                msg.contains("too long"),
-                "错误消息应包含 'too long'"
-            );
+            assert!(msg.contains("too long"), "错误消息应包含 'too long'");
         }
         _ => panic!("应返回 ValidationError"),
     }
@@ -382,14 +350,8 @@ fn u512_bit_highest_position() {
 #[test]
 fn u512_bit_out_of_bounds_returns_false() {
     let value = U512_MAX; // 所有位都是 1
-    assert!(
-        !value.bit(512),
-        "bit(512) 越界应返回 false"
-    );
-    assert!(
-        !value.bit(1000),
-        "bit(1000) 越界应返回 false"
-    );
+    assert!(!value.bit(512), "bit(512) 越界应返回 false");
+    assert!(!value.bit(1000), "bit(1000) 越界应返回 false");
 }
 
 /// U512 边界：bit_len 全 0

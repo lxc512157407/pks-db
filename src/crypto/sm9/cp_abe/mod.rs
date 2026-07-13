@@ -328,9 +328,7 @@ pub fn cp_abe_decrypt(
         .iter()
         .find(|(a, _)| a == first_policy)
         .map(|(_, pt)| pt)
-        .ok_or_else(|| {
-            PksError::CryptoError("CP-ABE 解密：内部错误——密文缺少策略属性份".into())
-        })?;
+        .ok_or_else(|| PksError::CryptoError("CP-ABE 解密：内部错误——密文缺少策略属性份".into()))?;
 
     // 3. 配对计算
     // e(D_{p_1}, C_{p_1}) = e([(α+r)·H1⁻¹]·P1, [s·H1]·P2) = e(P1,P2)^(s(α+r))

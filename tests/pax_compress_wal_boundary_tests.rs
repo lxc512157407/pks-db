@@ -45,7 +45,11 @@ fn column_of(values: Vec<ColumnValue>) -> ColumnBlock {
 
 /// 构造高压缩比列（重复字符串），用于稳定触发压缩 Some 分支。
 fn highly_compressible_column(n: usize) -> ColumnBlock {
-    column_of((0..n).map(|_| ColumnValue::String("padding-value".to_string())).collect())
+    column_of(
+        (0..n)
+            .map(|_| ColumnValue::String("padding-value".to_string()))
+            .collect(),
+    )
 }
 
 /// 始终压缩配置：min_size=1 + min_ratio=f64::MAX，确保非空列一定返回 Some。
@@ -118,11 +122,18 @@ fn deserialize_empty_bytes_returns_empty_vec() {
 /// serialize/deserialize 全 Null 列 roundtrip 一致。
 #[test]
 fn serialize_deserialize_all_null_column_roundtrip() {
-    let original = column_of(vec![ColumnValue::Null, ColumnValue::Null, ColumnValue::Null]);
+    let original = column_of(vec![
+        ColumnValue::Null,
+        ColumnValue::Null,
+        ColumnValue::Null,
+    ]);
 
     let decoded = deserialize_column(&serialize_column(&original)).expect("全 Null 应可解码");
 
-    assert_eq!(decoded, vec![ColumnValue::Null, ColumnValue::Null, ColumnValue::Null]);
+    assert_eq!(
+        decoded,
+        vec![ColumnValue::Null, ColumnValue::Null, ColumnValue::Null]
+    );
 }
 
 // ── deserialize 错误路径深度断言（步骤 G）──
@@ -136,7 +147,10 @@ fn deserialize_truncated_int64_returns_unexpected_eof_with_message() {
 
     let err = result.expect_err("截断 Int64 应返回 Err");
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(err.to_string().contains("Int64"), "消息应提及 Int64，实际：{err}");
+    assert!(
+        err.to_string().contains("Int64"),
+        "消息应提及 Int64，实际：{err}"
+    );
 }
 
 /// deserialize 截断的 Float64（tag 后不足 8 字节）→ UnexpectedEof 且消息含 "Float64"。
@@ -147,7 +161,10 @@ fn deserialize_truncated_float64_returns_unexpected_eof_with_message() {
     let err = deserialize_column(&data).expect_err("截断 Float64 应返回 Err");
 
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(err.to_string().contains("Float64"), "消息应提及 Float64，实际：{err}");
+    assert!(
+        err.to_string().contains("Float64"),
+        "消息应提及 Float64，实际：{err}"
+    );
 }
 
 /// deserialize 截断的 String 长度字段（u32 不足 4 字节）→ UnexpectedEof 含 "String len"。
@@ -158,7 +175,10 @@ fn deserialize_truncated_string_length_field_returns_eof() {
     let err = deserialize_column(&data).expect_err("截断 String len 应返回 Err");
 
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(err.to_string().contains("String len"), "消息应提及 String len，实际：{err}");
+    assert!(
+        err.to_string().contains("String len"),
+        "消息应提及 String len，实际：{err}"
+    );
 }
 
 /// deserialize String 声明长度但数据截断 → UnexpectedEof 含 "String data"。
@@ -171,7 +191,10 @@ fn deserialize_truncated_string_data_returns_eof() {
     let err = deserialize_column(&data).expect_err("截断 String data 应返回 Err");
 
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(err.to_string().contains("String data"), "消息应提及 String data，实际：{err}");
+    assert!(
+        err.to_string().contains("String data"),
+        "消息应提及 String data，实际：{err}"
+    );
 }
 
 /// deserialize Bool tag 后无数据字节 → UnexpectedEof 含 "Bool"。
@@ -182,7 +205,10 @@ fn deserialize_truncated_bool_returns_eof() {
     let err = deserialize_column(&data).expect_err("截断 Bool 应返回 Err");
 
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(err.to_string().contains("Bool"), "消息应提及 Bool，实际：{err}");
+    assert!(
+        err.to_string().contains("Bool"),
+        "消息应提及 Bool，实际：{err}"
+    );
 }
 
 /// deserialize 未知 tag（0xFF）→ InvalidData 且消息含 "Unknown column value tag: 255"。
@@ -194,7 +220,10 @@ fn deserialize_unknown_tag_returns_invalid_data_with_tag_value() {
 
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     let msg = err.to_string();
-    assert!(msg.contains("Unknown column value tag"), "消息应含 Unknown column value tag，实际：{msg}");
+    assert!(
+        msg.contains("Unknown column value tag"),
+        "消息应含 Unknown column value tag，实际：{msg}"
+    );
     assert!(msg.contains("255"), "消息应含 tag 值 255，实际：{msg}");
 }
 
@@ -267,12 +296,13 @@ fn compress_column_highly_compressible_returns_some_with_consistent_metadata() {
     let n = 64;
     let col = highly_compressible_column(n);
 
-    let compressed = compress_column(&col, &always_compress_config())
-        .expect("高压缩比列应返回 Some");
+    let compressed =
+        compress_column(&col, &always_compress_config()).expect("高压缩比列应返回 Some");
 
     assert_eq!(compressed.row_count, n, "row_count 应等于原始行数");
     assert_eq!(
-        compressed.compressed_size, compressed.data.len(),
+        compressed.compressed_size,
+        compressed.data.len(),
         "compressed_size 应等于 data 长度"
     );
     assert!(
@@ -291,13 +321,10 @@ fn compress_column_highly_compressible_returns_some_with_consistent_metadata() {
 /// compress→depress roundtrip 还原全部原始值。
 #[test]
 fn compress_decompress_roundtrip_restores_all_values() {
-    let original: Vec<ColumnValue> = (0..50)
-        .map(|i| ColumnValue::Int64(i * 1000))
-        .collect();
+    let original: Vec<ColumnValue> = (0..50).map(|i| ColumnValue::Int64(i * 1000)).collect();
     let col = column_of(original.clone());
 
-    let compressed = compress_column(&col, &always_compress_config())
-        .expect("应可压缩");
+    let compressed = compress_column(&col, &always_compress_config()).expect("应可压缩");
     let decoded = decompress_column(&compressed).expect("应可解压");
 
     assert_eq!(decoded, original, "compress→decompress 应无损还原");
@@ -307,8 +334,7 @@ fn compress_decompress_roundtrip_restores_all_values() {
 #[test]
 fn decompress_corrupted_data_returns_invalid_data() {
     let col = highly_compressible_column(32);
-    let mut compressed = compress_column(&col, &always_compress_config())
-        .expect("应可压缩");
+    let mut compressed = compress_column(&col, &always_compress_config()).expect("应可压缩");
 
     // 用无效字节替换压缩数据，original_size 保持不变 → zstd 解码失败
     compressed.data = vec![0xDE, 0xAD, 0xBE, 0xEF];
@@ -322,8 +348,7 @@ fn decompress_corrupted_data_returns_invalid_data() {
 #[test]
 fn decompress_size_mismatch_returns_invalid_data() {
     let col = highly_compressible_column(32);
-    let mut compressed = compress_column(&col, &always_compress_config())
-        .expect("应可压缩");
+    let mut compressed = compress_column(&col, &always_compress_config()).expect("应可压缩");
 
     // 数据合法但 original_size 被篡改 → zstd 解码成功后长度校验失败
     compressed.original_size += 1;
@@ -352,8 +377,7 @@ fn decompress_with_config_exceeding_limit_returns_invalid_data() {
         ..always_compress_config()
     };
 
-    let err = decompress_column_with_config(&oversized, &strict)
-        .expect_err("超限应返回 Err");
+    let err = decompress_column_with_config(&oversized, &strict).expect_err("超限应返回 Err");
 
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(
@@ -366,8 +390,7 @@ fn decompress_with_config_exceeding_limit_returns_invalid_data() {
 #[test]
 fn decompress_with_config_default_limit_succeeds() {
     let col = highly_compressible_column(16);
-    let compressed = compress_column(&col, &always_compress_config())
-        .expect("应可压缩");
+    let compressed = compress_column(&col, &always_compress_config()).expect("应可压缩");
 
     let decoded = decompress_column_with_config(&compressed, &CompressConfig::default())
         .expect("默认限额应可解压");
@@ -403,8 +426,15 @@ fn compress_stats_from_empty_results_has_default_ratios() {
     assert_eq!(stats.original_bytes, 0);
     assert_eq!(stats.compressed_bytes, 0);
     // 空 iter fold 返回初始值 f64::MAX（有限值，非 INFINITY）
-    assert_eq!(stats.best_ratio, f64::MAX, "空输入 best_ratio 应为 fold 初始值 f64::MAX");
-    assert!((stats.avg_ratio - 1.0).abs() < f64::EPSILON, "空输入 avg_ratio 应为 1.0");
+    assert_eq!(
+        stats.best_ratio,
+        f64::MAX,
+        "空输入 best_ratio 应为 fold 初始值 f64::MAX"
+    );
+    assert!(
+        (stats.avg_ratio - 1.0).abs() < f64::EPSILON,
+        "空输入 avg_ratio 应为 1.0"
+    );
 }
 
 /// CompressStats::from_results 对全 None 输入：compressed_columns=0，avg_ratio=1.0。
@@ -444,7 +474,10 @@ fn compress_stats_from_mixed_results_aggregates_bytes_correctly() {
     assert_eq!(stats.compressed_columns, 2);
     assert_eq!(stats.original_bytes, 300);
     assert_eq!(stats.compressed_bytes, 30);
-    assert!((stats.avg_ratio - 0.10).abs() < 1e-9, "avg_ratio 应为 30/300=0.1");
+    assert!(
+        (stats.avg_ratio - 0.10).abs() < 1e-9,
+        "avg_ratio 应为 30/300=0.1"
+    );
     assert!((stats.best_ratio - 0.10).abs() < 1e-9);
 }
 
@@ -458,7 +491,10 @@ fn pax_wal_decode_empty_input_returns_tlen_eof() {
     let err = PaxWalEntry::decode(&[]).expect_err("空输入应返回 Err");
 
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(err.to_string().contains("tlen"), "消息应含 tlen，实际：{err}");
+    assert!(
+        err.to_string().contains("tlen"),
+        "消息应含 tlen，实际：{err}"
+    );
 }
 
 /// decode 声明表名长度但字节不足 → UnexpectedEof 含 "tbl"。
@@ -525,7 +561,10 @@ fn pax_wal_decode_insert_truncated_field_name_returns_name_eof() {
     let err = PaxWalEntry::decode(&data).expect_err("截断字段名应返回 Err");
 
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(err.to_string().contains("name"), "消息应含 name，实际：{err}");
+    assert!(
+        err.to_string().contains("name"),
+        "消息应含 name，实际：{err}"
+    );
 }
 
 // ── rstest 参数化：PaxWalOp 三变体 Debug/Clone 一致性（铁律 22）──
@@ -689,9 +728,7 @@ fn pax_wal_manager_batch_append_then_replay_counts_all_entries() {
 
     std::thread::sleep(std::time::Duration::from_millis(200));
 
-    let count = m
-        .wal_replay(|_, _, _| Ok(()))
-        .expect("replay 应成功");
+    let count = m.wal_replay(|_, _, _| Ok(())).expect("replay 应成功");
 
     assert_eq!(count, 3, "应回放全部 3 条");
 }

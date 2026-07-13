@@ -68,7 +68,6 @@ impl FromStr for EmbedPreset {
 }
 
 impl EmbedPreset {
-
     /// 获取预设的默认配置
     pub fn default_config(&self) -> Option<RemoteProviderConfig> {
         match self {
@@ -81,7 +80,9 @@ impl EmbedPreset {
                 cache_capacity: 10000,
             }),
             Self::Tongyi => Some(RemoteProviderConfig {
-                endpoint: "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding".into(),
+                endpoint:
+                    "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding"
+                        .into(),
                 api_key: String::new(),
                 model: "text-embedding-v3".into(),
                 dimension: 1024,
@@ -97,7 +98,9 @@ impl EmbedPreset {
                 cache_capacity: 10000,
             }),
             Self::Qwen => Some(RemoteProviderConfig {
-                endpoint: "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding".into(),
+                endpoint:
+                    "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding"
+                        .into(),
                 api_key: String::new(),
                 model: "text-embedding-v3".into(),
                 dimension: 1024,
@@ -113,7 +116,8 @@ impl EmbedPreset {
                 cache_capacity: 10000,
             }),
             Self::Baidu => Some(RemoteProviderConfig {
-                endpoint: "https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/embeddings".into(),
+                endpoint: "https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/embeddings"
+                    .into(),
                 api_key: String::new(),
                 model: "bge-large-zh".into(),
                 dimension: 1024,
@@ -259,7 +263,8 @@ impl EmbedServiceConfig {
         let preset = EmbedPreset::from_str(&self.provider)
             .map_err(|e| format!("未知的 provider: {} ({})", self.provider, e))?;
 
-        let mut config = preset.default_config()
+        let mut config = preset
+            .default_config()
             .ok_or_else(|| format!("provider {} 不支持远程配置", self.provider))?;
 
         // 覆盖预设默认值
@@ -395,12 +400,15 @@ impl Default for EmbedGlobalConfig {
 impl EmbedGlobalConfig {
     /// 获取指定表的配置
     pub fn get_table_config(&self, table: &str) -> TableEmbedConfig {
-        self.tables.get(table).cloned().unwrap_or_else(|| TableEmbedConfig {
-            provider: self.provider.clone(),
-            dimension: self.dimension,
-            vectorize_fields: Vec::new(),
-            skip_fields: Vec::new(),
-        })
+        self.tables
+            .get(table)
+            .cloned()
+            .unwrap_or_else(|| TableEmbedConfig {
+                provider: self.provider.clone(),
+                dimension: self.dimension,
+                vectorize_fields: Vec::new(),
+                skip_fields: Vec::new(),
+            })
     }
 
     /// 获取指定服务的配置

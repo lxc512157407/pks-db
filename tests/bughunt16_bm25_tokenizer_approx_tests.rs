@@ -1,15 +1,15 @@
 //! ROUND-BugHunt-16：BM25 + Tokenizer + ApproximateQuery 边界/异常 bug 猎杀
 
+use pks_db::storage::approximate_query::{
+    ApproxParams, SamplingStrategy, approx_avg, approx_count, approx_count_distinct, approx_sum,
+    calculate_sample_size, reservoir_sample, sample_with_strategy, stratified_sample,
+    uniform_sample,
+};
 use pks_db::storage::bm25::{
-    TextPostingIndex, Bm25Params, Bm25Variant, QueryPredictor,
-    HybridMode, RrfParams, auto_select_mode, reciprocal_rank_fusion,
+    Bm25Params, Bm25Variant, HybridMode, QueryPredictor, RrfParams, TextPostingIndex,
+    auto_select_mode, reciprocal_rank_fusion,
 };
 use pks_db::storage::tokenizer::tokenize;
-use pks_db::storage::approximate_query::{
-    ApproxParams, SamplingStrategy, calculate_sample_size, uniform_sample,
-    reservoir_sample, stratified_sample, sample_with_strategy,
-    approx_count, approx_sum, approx_avg, approx_count_distinct,
-};
 
 // ──────────────────────────────────────────────
 // 1. Tokenizer 边界
@@ -174,7 +174,10 @@ fn predictor_window_eviction() {
 fn predictor_window_zero() {
     let mut p = QueryPredictor::new(0);
     p.record("hello");
-    assert!(p.predict_top_terms(5).is_empty(), "窗口=0 不应记录任何 term");
+    assert!(
+        p.predict_top_terms(5).is_empty(),
+        "窗口=0 不应记录任何 term"
+    );
 }
 
 // ──────────────────────────────────────────────
@@ -209,7 +212,10 @@ fn rrf_disjoint_results() {
 
 #[test]
 fn rrf_custom_k() {
-    let params = RrfParams { k: 0, ..Default::default() };
+    let params = RrfParams {
+        k: 0,
+        ..Default::default()
+    };
     let sparse = vec![(1u64, 1.0f32)];
     let dense = vec![(1u64, 1.0f32)];
     let result = reciprocal_rank_fusion(&sparse, &dense, &params);
@@ -218,26 +224,11 @@ fn rrf_custom_k() {
 
 #[test]
 fn auto_select_mode_all_combinations() {
-    assert_eq!(
-        auto_select_mode(0.5, true, true),
-        HybridMode::Fusion
-    );
-    assert_eq!(
-        auto_select_mode(0.1, true, true),
-        HybridMode::PostFilter
-    );
-    assert_eq!(
-        auto_select_mode(0.5, true, false),
-        HybridMode::PreFilter
-    );
-    assert_eq!(
-        auto_select_mode(0.5, false, true),
-        HybridMode::PostFilter
-    );
-    assert_eq!(
-        auto_select_mode(0.5, false, false),
-        HybridMode::Fusion
-    );
+    assert_eq!(auto_select_mode(0.5, true, true), HybridMode::Fusion);
+    assert_eq!(auto_select_mode(0.1, true, true), HybridMode::PostFilter);
+    assert_eq!(auto_select_mode(0.5, true, false), HybridMode::PreFilter);
+    assert_eq!(auto_select_mode(0.5, false, true), HybridMode::PostFilter);
+    assert_eq!(auto_select_mode(0.5, false, false), HybridMode::Fusion);
 }
 
 // ──────────────────────────────────────────────
@@ -268,16 +259,17 @@ fn uniform_sample_empty() {
 
 #[test]
 fn uniform_sample_zero_size() {
-    let data: Vec<serde_json::Value> = vec![
-        serde_json::json!({"x": 1}),
-        serde_json::json!({"x": 2}),
-    ];
+    let data: Vec<serde_json::Value> =
+        vec![serde_json::json!({"x": 1}), serde_json::json!({"x": 2})];
     // BugHunt-R2 FIX (BUG-12): uniform_sample 中 sample_size=0 会触发除零 panic，
     // 修复后语义改为「sample_size=0 = 不采样」→ 返回全部数据（而非空）。
     // 此处验证修复后不再 panic 且返回全部数据。
     let sampled = uniform_sample(&data, 0);
-    assert_eq!(sampled.len(), data.len(),
-        "sample_size=0 语义为「不采样」，应返回全部数据（BUG-12 修复）");
+    assert_eq!(
+        sampled.len(),
+        data.len(),
+        "sample_size=0 语义为「不采样」，应返回全部数据（BUG-12 修复）"
+    );
 }
 
 #[test]
@@ -298,10 +290,13 @@ fn stratified_sample_empty() {
 
 #[test]
 fn sample_with_strategy_unknown_field() {
-    let data: Vec<serde_json::Value> = (0..100)
-        .map(|i| serde_json::json!({"x": i % 3}))
-        .collect();
-    let result = sample_with_strategy(&data, 20, &SamplingStrategy::Stratified, Some("nonexistent"));
+    let data: Vec<serde_json::Value> = (0..100).map(|i| serde_json::json!({"x": i % 3})).collect();
+    let result = sample_with_strategy(
+        &data,
+        20,
+        &SamplingStrategy::Stratified,
+        Some("nonexistent"),
+    );
     assert!(!result.is_empty());
 }
 
@@ -338,7 +333,9 @@ fn approx_sum_with_values() {
     // 固定 seed 的简单打散（不依赖测试随机性，避免 flaky）
     let mut seed: u64 = 0x9E3779B97F4A7C15;
     for i in (1..pairs.len()).rev() {
-        seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
         let j = (seed as usize) % (i + 1);
         pairs.swap(i, j);
     }
@@ -348,8 +345,11 @@ fn approx_sum_with_values() {
         .collect();
     let result = approx_sum(&data, "val", &params);
     // 真值 SUM(0..99) = 4950；打散后系统性采样估计应落在合理区间。
-    assert!(result.estimate > 4000.0 && result.estimate < 6000.0,
-        "SUM 0..99=4950, 估计应接近: {}", result.estimate);
+    assert!(
+        result.estimate > 4000.0 && result.estimate < 6000.0,
+        "SUM 0..99=4950, 估计应接近: {}",
+        result.estimate
+    );
 }
 
 #[test]
@@ -366,7 +366,9 @@ fn approx_avg_with_values() {
     let mut pairs: Vec<(usize, f64)> = (0..100).map(|i| (i, i as f64)).collect();
     let mut seed: u64 = 0xD1B54A32D192ED03;
     for i in (1..pairs.len()).rev() {
-        seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
         let j = (seed as usize) % (i + 1);
         pairs.swap(i, j);
     }
@@ -376,8 +378,11 @@ fn approx_avg_with_values() {
         .collect();
     let result = approx_avg(&data, "val", &params);
     // 真值 AVG(0..99) = 49.5；打散后系统性采样估计应落在合理区间。
-    assert!(result.estimate > 40.0 && result.estimate < 60.0,
-        "AVG 0..99=49.5, 估计应接近: {}", result.estimate);
+    assert!(
+        result.estimate > 40.0 && result.estimate < 60.0,
+        "AVG 0..99=49.5, 估计应接近: {}",
+        result.estimate
+    );
 }
 
 #[test]
@@ -394,6 +399,9 @@ fn approx_count_distinct_with_values() {
         .map(|i| serde_json::json!({"val": i % 50}))
         .collect();
     let result = approx_count_distinct(&data, "val", &params);
-    assert!(result.estimate > 30.0 && result.estimate < 70.0,
-        "HLL 应估计 ~50 个不同值: {}", result.estimate);
+    assert!(
+        result.estimate > 30.0 && result.estimate < 70.0,
+        "HLL 应估计 ~50 个不同值: {}",
+        result.estimate
+    );
 }

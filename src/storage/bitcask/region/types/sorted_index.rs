@@ -30,12 +30,14 @@ impl Clone for SortedFieldIndex {
             pla_index: self.pla_index.clone(),
             lipp_index: self.lipp_index.clone(),
             walden_index: self.walden_index.clone(),
-            hire_index: self.hire_index.as_ref().and_then(|h| {
-                h.read().ok().map(|guard| RwLock::new(guard.clone()))
-            }),
-            self_designing_index: self.self_designing_index.as_ref().and_then(|s| {
-                s.read().ok().map(|guard| RwLock::new(guard.clone()))
-            }),
+            hire_index: self
+                .hire_index
+                .as_ref()
+                .and_then(|h| h.read().ok().map(|guard| RwLock::new(guard.clone()))),
+            self_designing_index: self
+                .self_designing_index
+                .as_ref()
+                .and_then(|s| s.read().ok().map(|guard| RwLock::new(guard.clone()))),
             learned_trained: self.learned_trained,
         }
     }
@@ -95,7 +97,9 @@ impl SortedFieldIndex {
                     let search_range = search_range.max(64);
                     let search_start = pred_start.saturating_sub(search_range / 2);
                     let search_end = std::cmp::min(search_start + search_range, self.entries.len());
-                    if search_start < search_end && search_end - search_start < self.entries.len() / 2 {
+                    if search_start < search_end
+                        && search_end - search_start < self.entries.len() / 2
+                    {
                         return self.entries[search_start..search_end]
                             .iter()
                             .filter(|(v, _)| *v >= low && *v < high)

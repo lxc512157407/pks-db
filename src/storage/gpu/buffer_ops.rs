@@ -5,13 +5,13 @@
 use super::types::GpuContext;
 
 #[cfg(feature = "gpu")]
-use ash::vk;
-#[cfg(feature = "gpu")]
-use ash::vk::Handle;
-#[cfg(feature = "gpu")]
 use super::buffer_pool::PooledGpuBuffer;
 #[cfg(feature = "gpu")]
 use super::types::pooled_buffer_usage;
+#[cfg(feature = "gpu")]
+use ash::vk;
+#[cfg(feature = "gpu")]
+use ash::vk::Handle;
 
 #[cfg(feature = "gpu")]
 impl GpuContext {
@@ -84,7 +84,9 @@ impl GpuContext {
         if data_bytes_u64 > mem_reqs.size {
             return Err(format!(
                 "upload_buffer data size {} bytes exceeds buffer capacity {} bytes ({} elements)",
-                data_bytes_u64, mem_reqs.size, data.len()
+                data_bytes_u64,
+                mem_reqs.size,
+                data.len()
             ));
         }
 

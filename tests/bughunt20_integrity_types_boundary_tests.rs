@@ -218,7 +218,9 @@ mod compact_value_as_i64_boundary_tests {
 
     #[test]
     fn as_i64_from_string_returns_none() {
-        let v = CompactValue::SmallStr(pks_db::storage::pks_backend::types::SmallStr::new("42").unwrap());
+        let v = CompactValue::SmallStr(
+            pks_db::storage::pks_backend::types::SmallStr::new("42").unwrap(),
+        );
         assert_eq!(v.as_i64(), None);
     }
 
@@ -254,12 +256,18 @@ mod compact_value_as_f64_boundary_tests {
 
     #[test]
     fn as_f64_from_f64_infinity() {
-        assert_eq!(CompactValue::F64(f64::INFINITY).as_f64(), Some(f64::INFINITY));
+        assert_eq!(
+            CompactValue::F64(f64::INFINITY).as_f64(),
+            Some(f64::INFINITY)
+        );
     }
 
     #[test]
     fn as_f64_from_f64_neg_infinity() {
-        assert_eq!(CompactValue::F64(f64::NEG_INFINITY).as_f64(), Some(f64::NEG_INFINITY));
+        assert_eq!(
+            CompactValue::F64(f64::NEG_INFINITY).as_f64(),
+            Some(f64::NEG_INFINITY)
+        );
     }
 
     #[test]
@@ -411,7 +419,7 @@ mod compact_value_partial_eq_boundary_tests {
         // CompactValue::I64(2^53 + 1) == CompactValue::F64(2^53 as f64) 应为 false
         // 但当前实现用 `(*a as f64) == *b` 会返回 true（精度丢失导致假阳性）
         let a = CompactValue::I64(9_007_199_254_740_993i64); // 2^53 + 1
-        let b = CompactValue::F64(9_007_199_254_740_992.0);   // 2^53
+        let b = CompactValue::F64(9_007_199_254_740_992.0); // 2^53
         // 这两个值数学上不相等，但 f64 表示相同
         // 当前实现（BUG）：返回 true（假阳性）
         // 正确实现：应返回 false
@@ -426,7 +434,7 @@ mod compact_value_partial_eq_boundary_tests {
     fn eq_cross_type_u64_f64_precision_loss_false_positive() {
         // BUG-4: U64(2^53 + 1) == F64(2^53) 应为 false，但当前实现返回 true
         let a = CompactValue::U64(9_007_199_254_740_993u64); // 2^53 + 1
-        let b = CompactValue::F64(9_007_199_254_740_992.0);    // 2^53
+        let b = CompactValue::F64(9_007_199_254_740_992.0); // 2^53
         let result = a == b;
         assert!(
             !result,
@@ -437,8 +445,8 @@ mod compact_value_partial_eq_boundary_tests {
     #[test]
     fn eq_cross_type_f64_i64_large_value() {
         // 反向也应有同样问题
-        let a = CompactValue::F64(9_007_199_254_740_992.0);   // 2^53 as f64
-        let b = CompactValue::I64(9_007_199_254_740_993i64);   // 2^53 + 1
+        let a = CompactValue::F64(9_007_199_254_740_992.0); // 2^53 as f64
+        let b = CompactValue::I64(9_007_199_254_740_993i64); // 2^53 + 1
         let result = a == b;
         assert!(
             !result,
@@ -451,10 +459,7 @@ mod compact_value_partial_eq_boundary_tests {
         let a = CompactValue::F64(9_007_199_254_740_992.0);
         let b = CompactValue::U64(9_007_199_254_740_993u64);
         let result = a == b;
-        assert!(
-            !result,
-            "BUG: F64(2^53) 不应等于 U64(2^53+1)"
-        );
+        assert!(!result, "BUG: F64(2^53) 不应等于 U64(2^53+1)");
     }
 
     // I64/U64 vs F64 边界值
@@ -507,12 +512,18 @@ mod compact_value_partial_eq_boundary_tests {
 
     #[test]
     fn eq_cross_type_i64_f64_infinity_never_equal() {
-        assert_ne!(CompactValue::I64(i64::MAX), CompactValue::F64(f64::INFINITY));
+        assert_ne!(
+            CompactValue::I64(i64::MAX),
+            CompactValue::F64(f64::INFINITY)
+        );
     }
 
     #[test]
     fn eq_cross_type_u64_f64_infinity_never_equal() {
-        assert_ne!(CompactValue::U64(u64::MAX), CompactValue::F64(f64::INFINITY));
+        assert_ne!(
+            CompactValue::U64(u64::MAX),
+            CompactValue::F64(f64::INFINITY)
+        );
     }
 
     // 其他类型 PartialEq

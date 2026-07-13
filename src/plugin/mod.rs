@@ -24,8 +24,8 @@ pub mod types;
 
 pub use embedding::{ContentType, EmbeddingPlugin, EmbeddingPluginConfig};
 pub use embedding_impl::{
-    CohereEmbeddingPlugin, TongyiEmbeddingPlugin, VolcEngineEmbeddingPlugin,
-    ZhipuEmbeddingPlugin, OpenAIEmbeddingPlugin, OllamaEmbeddingPlugin,
+    CohereEmbeddingPlugin, OllamaEmbeddingPlugin, OpenAIEmbeddingPlugin, TongyiEmbeddingPlugin,
+    VolcEngineEmbeddingPlugin, ZhipuEmbeddingPlugin,
 };
 pub use index::IndexPlugin;
 pub use observability::ObservabilityPlugin;

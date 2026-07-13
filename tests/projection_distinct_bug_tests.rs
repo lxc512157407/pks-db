@@ -10,12 +10,27 @@ fn make_db() -> PksDb {
     db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "name".to_string(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("创建表失败");
+    })
+    .expect("创建表失败");
     let rows = vec![(1, "Alice", 25), (2, "Bob", 30), (3, "Alice", 25)];
     for (id, name, age) in rows {
         db.execute(&DsqpRequest {
@@ -23,7 +38,8 @@ fn make_db() -> PksDb {
             table: "t".to_string(),
             data: json!({"id": id, "name": name, "age": age}),
             ..Default::default()
-        }).expect("插入失败");
+        })
+        .expect("插入失败");
     }
     db
 }
@@ -36,12 +52,14 @@ fn fields_of(fs: &[&str]) -> HashMap<String, Vec<String>> {
 #[test]
 fn project_single_field() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        fields: fields_of(&["name"]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            fields: fields_of(&["name"]),
+            ..Default::default()
+        })
+        .expect("查询失败");
     assert_eq!(resp.data.len(), 3);
 }
 
@@ -71,14 +89,17 @@ fn set_null_value() {
         data: json!({"name": null}),
         filters: HashMap::from([("id".to_string(), json!(1))]),
         ..Default::default()
-    }).expect("update失败");
+    })
+    .expect("update失败");
 
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     let name = resp.data.first().and_then(|r| r.get("name")).cloned();
     println!("$set null 后 name = {:?}", name);
@@ -105,14 +126,19 @@ fn unset_field() {
 #[test]
 fn distinct_query() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        distinct: true,
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            distinct: true,
+            ..Default::default()
+        })
+        .expect("查询失败");
     // 有3行，其中2行完全相同(Alice,25)，distinct后应去重为2行
-    println!("distinct 返回 {} 行（期望2，因Alice/25重复）", resp.data.len());
+    println!(
+        "distinct 返回 {} 行（期望2，因Alice/25重复）",
+        resp.data.len()
+    );
 }
 
 /// 按可能null的字段排序（不panic）
@@ -122,11 +148,22 @@ fn sort_with_null_values() {
     db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "age".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("创建表失败");
+    })
+    .expect("创建表失败");
 
     for id in 1..=5 {
         let data = if id % 2 == 0 {
@@ -139,13 +176,17 @@ fn sort_with_null_values() {
             table: "t".to_string(),
             data,
             ..Default::default()
-        }).expect("插入失败");
+        })
+        .expect("插入失败");
     }
 
     let result = db.execute(&DsqpRequest {
         operation: DsqpOperation::Select,
         table: "t".to_string(),
-        order_by: vec![OrderBy { field: "age".to_string(), direction: SortDirection::Asc }],
+        order_by: vec![OrderBy {
+            field: "age".to_string(),
+            direction: SortDirection::Asc,
+        }],
         ..Default::default()
     });
     match result {
@@ -158,13 +199,15 @@ fn sort_with_null_values() {
 #[test]
 fn projection_with_filter() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        fields: fields_of(&["id", "age"]),
-        filters: HashMap::from([("name".to_string(), json!("Alice"))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            fields: fields_of(&["id", "age"]),
+            filters: HashMap::from([("name".to_string(), json!("Alice"))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     assert_eq!(resp.data.len(), 2, "Alice有2条");
     for row in &resp.data {

@@ -32,8 +32,14 @@ fn zone_map_may_contain_out_of_range() {
         null_count: 0,
         distinct_count: 91,
     };
-    assert!(!zm.may_contain(&ColumnValue::Int64(9)), "低于 min 应返回 false");
-    assert!(!zm.may_contain(&ColumnValue::Int64(101)), "高于 max 应返回 false");
+    assert!(
+        !zm.may_contain(&ColumnValue::Int64(9)),
+        "低于 min 应返回 false"
+    );
+    assert!(
+        !zm.may_contain(&ColumnValue::Int64(101)),
+        "高于 max 应返回 false"
+    );
 }
 
 /// may_contain Float64 类型
@@ -72,7 +78,10 @@ fn zone_map_may_contain_null_with_nulls() {
         null_count: 5,
         distinct_count: 91,
     };
-    assert!(zm.may_contain(&ColumnValue::Null), "有 null 时 Null 值应返回 true");
+    assert!(
+        zm.may_contain(&ColumnValue::Null),
+        "有 null 时 Null 值应返回 true"
+    );
 }
 
 /// may_contain null 值——无 null_count 时返回 false
@@ -99,7 +108,10 @@ fn zone_map_may_contain_string_conservative_true() {
         null_count: 0,
         distinct_count: 91,
     };
-    assert!(zm.may_contain(&ColumnValue::String("hello".to_string())), "String 类型保守返回 true");
+    assert!(
+        zm.may_contain(&ColumnValue::String("hello".to_string())),
+        "String 类型保守返回 true"
+    );
 }
 
 /// may_contain Bool 类型保守返回 true
@@ -111,7 +123,10 @@ fn zone_map_may_contain_bool_conservative_true() {
         null_count: 0,
         distinct_count: 91,
     };
-    assert!(zm.may_contain(&ColumnValue::Bool(true)), "Bool 类型保守返回 true");
+    assert!(
+        zm.may_contain(&ColumnValue::Bool(true)),
+        "Bool 类型保守返回 true"
+    );
 }
 
 /// may_contain i64 极端值
@@ -152,8 +167,14 @@ fn zone_map_overlaps_no_overlap() {
         null_count: 0,
         distinct_count: 101,
     };
-    assert!(!zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(99)), "查询范围完全在 zone 之下");
-    assert!(!zm.overlaps_range(&ColumnValue::Int64(201), &ColumnValue::Int64(300)), "查询范围完全在 zone 之上");
+    assert!(
+        !zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(99)),
+        "查询范围完全在 zone 之下"
+    );
+    assert!(
+        !zm.overlaps_range(&ColumnValue::Int64(201), &ColumnValue::Int64(300)),
+        "查询范围完全在 zone 之上"
+    );
 }
 
 /// overlaps_range 精确边界接触
@@ -166,9 +187,15 @@ fn zone_map_overlaps_boundary_touch() {
         distinct_count: 101,
     };
     // zone [100,200] 与 [200,300] 在 200 点接触
-    assert!(zm.overlaps_range(&ColumnValue::Int64(200), &ColumnValue::Int64(300)), "边界 200 接触应有交集");
+    assert!(
+        zm.overlaps_range(&ColumnValue::Int64(200), &ColumnValue::Int64(300)),
+        "边界 200 接触应有交集"
+    );
     // zone [100,200] 与 [0,100] 在 100 点接触
-    assert!(zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(100)), "边界 100 接触应有交集");
+    assert!(
+        zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(100)),
+        "边界 100 接触应有交集"
+    );
 }
 
 /// overlaps_range 查询范围完全包含 zone
@@ -204,7 +231,10 @@ fn zone_map_overlaps_non_numeric_conservative() {
         null_count: 0,
         distinct_count: 101,
     };
-    assert!(zm.overlaps_range(&ColumnValue::String("a".to_string()), &ColumnValue::String("z".to_string())));
+    assert!(zm.overlaps_range(
+        &ColumnValue::String("a".to_string()),
+        &ColumnValue::String("z".to_string())
+    ));
 }
 
 // ────────────────────── QueryLearner ──────────────────────
@@ -290,14 +320,16 @@ fn learner_recommend_correct_index_type() {
     let mut learner = QueryLearner::new();
     for _ in 0..10 {
         learner.learn("t", "low_sel", QueryType::PointLookup, 0.05); // FieldIndex
-        learner.learn("t", "high_sel", QueryType::PointLookup, 0.5);  // BloomFilter
-        learner.learn("t", "range", QueryType::RangeScan, 0.3);       // ZoneMap
-        learner.learn("t", "vec", QueryType::VectorSearch, 0.5);      // HnswVector
-        learner.learn("t", "text", QueryType::TextSearch, 0.5);       // Bm25Text
+        learner.learn("t", "high_sel", QueryType::PointLookup, 0.5); // BloomFilter
+        learner.learn("t", "range", QueryType::RangeScan, 0.3); // ZoneMap
+        learner.learn("t", "vec", QueryType::VectorSearch, 0.5); // HnswVector
+        learner.learn("t", "text", QueryType::TextSearch, 0.5); // Bm25Text
     }
     let recs = learner.recommend(5);
-    let by_field: std::collections::HashMap<_, _> =
-        recs.iter().map(|r| (r.field.as_str(), &r.index_type)).collect();
+    let by_field: std::collections::HashMap<_, _> = recs
+        .iter()
+        .map(|r| (r.field.as_str(), &r.index_type))
+        .collect();
 
     assert_eq!(by_field.get("low_sel"), Some(&&IndexType::FieldIndex));
     assert_eq!(by_field.get("high_sel"), Some(&&IndexType::BloomFilter));
@@ -319,12 +351,14 @@ fn learner_recommend_empty_returns_empty() {
 fn learner_full_scan_index_selection() {
     let mut learner = QueryLearner::new();
     for _ in 0..10 {
-        learner.learn("t", "low", QueryType::FullScan, 0.1);  // FieldIndex
-        learner.learn("t", "high", QueryType::FullScan, 0.5);  // ZoneMap
+        learner.learn("t", "low", QueryType::FullScan, 0.1); // FieldIndex
+        learner.learn("t", "high", QueryType::FullScan, 0.5); // ZoneMap
     }
     let recs = learner.recommend(5);
-    let by_field: std::collections::HashMap<_, _> =
-        recs.iter().map(|r| (r.field.as_str(), &r.index_type)).collect();
+    let by_field: std::collections::HashMap<_, _> = recs
+        .iter()
+        .map(|r| (r.field.as_str(), &r.index_type))
+        .collect();
     assert_eq!(by_field.get("low"), Some(&&IndexType::FieldIndex));
     assert_eq!(by_field.get("high"), Some(&&IndexType::ZoneMap));
 }

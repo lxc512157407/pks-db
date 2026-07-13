@@ -8,11 +8,11 @@
 //!
 //! 遵循：铁律 17（测试规范）、铁律 22（无重复代码）
 
+use hex;
+use pks_db::crypto::big_int::U256;
+use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature, sm2_decrypt, sm2_encrypt};
 use pks_db::crypto::sm3::Sm3Hash;
 use pks_db::crypto::sm4::{Sm4Cipher, gcm};
-use pks_db::crypto::sm2::{Sm2Signature, Sm2KeyPair, sm2_encrypt, sm2_decrypt};
-use pks_db::crypto::big_int::U256;
-use hex;
 
 /// SM2 标准默认用户标识（GB/T 32918.1-2016）
 const DEFAULT_ID: &[u8] = b"1234567812345678";
@@ -147,7 +147,10 @@ mod sm3_boundary {
         let hasher = Sm3Hash::new();
         let empty_stream = hasher.finalize();
         let empty_one_shot = Sm3Hash::hash(b"");
-        assert_eq!(empty_stream, empty_one_shot, "无更新的流式哈希应等于空串哈希");
+        assert_eq!(
+            empty_stream, empty_one_shot,
+            "无更新的流式哈希应等于空串哈希"
+        );
     }
 }
 
@@ -217,12 +220,17 @@ mod sm4_kat {
         let ciphertext1 = cipher.encrypt_block(&plaintext1);
         let ciphertext2 = cipher.encrypt_block(&plaintext2);
 
-        let diff_bytes: usize = ciphertext1.iter()
+        let diff_bytes: usize = ciphertext1
+            .iter()
             .zip(ciphertext2.iter())
             .filter(|(a, b)| a != b)
             .count();
 
-        assert!(diff_bytes >= 8, "翻转1比特应至少改变8字节（雪崩效应），实际改变了 {} 字节", diff_bytes);
+        assert!(
+            diff_bytes >= 8,
+            "翻转1比特应至少改变8字节（雪崩效应），实际改变了 {} 字节",
+            diff_bytes
+        );
     }
 }
 
@@ -400,8 +408,8 @@ mod sm4_gcm_boundary {
         let plaintext = b"";
         let aad = b"";
 
-        let (ciphertext, tag) = gcm::sm4_gcm_encrypt(&key, &nonce, aad, plaintext)
-            .expect("GCM 加密不应失败");
+        let (ciphertext, tag) =
+            gcm::sm4_gcm_encrypt(&key, &nonce, aad, plaintext).expect("GCM 加密不应失败");
 
         assert_eq!(ciphertext.len(), 0, "空明文密文长度应为 0");
         assert_eq!(tag.len(), 16, "标签长度应为 16 字节");
@@ -418,8 +426,8 @@ mod sm4_gcm_boundary {
         let plaintext = b"test";
         let aad = vec![0xAAu8; 1024];
 
-        let (ciphertext, tag) = gcm::sm4_gcm_encrypt(&key, &nonce, &aad, plaintext)
-            .expect("GCM 加密不应失败");
+        let (ciphertext, tag) =
+            gcm::sm4_gcm_encrypt(&key, &nonce, &aad, plaintext).expect("GCM 加密不应失败");
 
         let decrypted = gcm::sm4_gcm_decrypt(&key, &nonce, &aad, &ciphertext, &tag);
         assert_eq!(decrypted, Some(plaintext.to_vec()), "大 AAD 应正确解密");
@@ -434,8 +442,8 @@ mod sm4_gcm_boundary {
         let aad_correct = b"correct";
         let aad_wrong = b"wrong!";
 
-        let (ciphertext, tag) = gcm::sm4_gcm_encrypt(&key, &nonce, aad_correct, plaintext)
-            .expect("GCM 加密不应失败");
+        let (ciphertext, tag) =
+            gcm::sm4_gcm_encrypt(&key, &nonce, aad_correct, plaintext).expect("GCM 加密不应失败");
 
         let decrypted = gcm::sm4_gcm_decrypt(&key, &nonce, aad_wrong, &ciphertext, &tag);
         assert_eq!(decrypted, None, "错误 AAD 应验证失败");
@@ -450,8 +458,8 @@ mod sm4_gcm_boundary {
         let plaintext = b"test";
         let aad = b"";
 
-        let (ciphertext, tag) = gcm::sm4_gcm_encrypt(&key1, &nonce, aad, plaintext)
-            .expect("GCM 加密不应失败");
+        let (ciphertext, tag) =
+            gcm::sm4_gcm_encrypt(&key1, &nonce, aad, plaintext).expect("GCM 加密不应失败");
 
         let decrypted = gcm::sm4_gcm_decrypt(&key2, &nonce, aad, &ciphertext, &tag);
         assert_eq!(decrypted, None, "错误密钥应解密失败");
@@ -465,8 +473,8 @@ mod sm4_gcm_boundary {
         let plaintext = b"test message";
         let aad = b"";
 
-        let (mut ciphertext, tag) = gcm::sm4_gcm_encrypt(&key, &nonce, aad, plaintext)
-            .expect("GCM 加密不应失败");
+        let (mut ciphertext, tag) =
+            gcm::sm4_gcm_encrypt(&key, &nonce, aad, plaintext).expect("GCM 加密不应失败");
 
         ciphertext[0] ^= 0x01; // 翻转第 1 字节最低位
 
@@ -482,8 +490,8 @@ mod sm4_gcm_boundary {
         let plaintext = b"test message";
         let aad = b"";
 
-        let (ciphertext, mut tag) = gcm::sm4_gcm_encrypt(&key, &nonce, aad, plaintext)
-            .expect("GCM 加密不应失败");
+        let (ciphertext, mut tag) =
+            gcm::sm4_gcm_encrypt(&key, &nonce, aad, plaintext).expect("GCM 加密不应失败");
 
         tag[0] ^= 0x01; // 翻转标签第 1 字节最低位
 
@@ -523,8 +531,7 @@ mod sm2_sign_boundary {
         let keypair = Sm2KeyPair::generate().expect("密钥生成应成功");
         let mut message = b"test message".to_vec();
 
-        let sig = Sm2Signature::sign(&keypair, &message)
-            .expect("签名应成功");
+        let sig = Sm2Signature::sign(&keypair, &message).expect("签名应成功");
 
         message[0] ^= 0x01; // 翻转 1 比特
 
@@ -570,18 +577,14 @@ mod sm2_sign_boundary {
         let keypair = Sm2KeyPair::generate().expect("密钥生成应成功");
         let message = b"test message";
 
-        let sig = Sm2Signature::sign(&keypair, message)
-            .expect("签名应成功");
+        let sig = Sm2Signature::sign(&keypair, message).expect("签名应成功");
 
         // 翻转 r 的最低位
         let mut r_bytes = sig.r.to_bytes_be();
         r_bytes[31] ^= 0x01;
         let bad_r = U256::from_bytes_be(&r_bytes).expect("r 字节应有效");
 
-        let bad_sig = Sm2Signature {
-            r: bad_r,
-            s: sig.s,
-        };
+        let bad_sig = Sm2Signature { r: bad_r, s: sig.s };
 
         let verified = Sm2Signature::verify(&keypair.public_key, message, &bad_sig);
         assert!(!verified, "篡改 r 后验签必须失败");
@@ -593,18 +596,14 @@ mod sm2_sign_boundary {
         let keypair = Sm2KeyPair::generate().expect("密钥生成应成功");
         let message = b"test message";
 
-        let sig = Sm2Signature::sign(&keypair, message)
-            .expect("签名应成功");
+        let sig = Sm2Signature::sign(&keypair, message).expect("签名应成功");
 
         // 翻转 s 的最低位
         let mut s_bytes = sig.s.to_bytes_be();
         s_bytes[31] ^= 0x01;
         let bad_s = U256::from_bytes_be(&s_bytes).expect("s 字节应有效");
 
-        let bad_sig = Sm2Signature {
-            r: sig.r,
-            s: bad_s,
-        };
+        let bad_sig = Sm2Signature { r: sig.r, s: bad_s };
 
         let verified = Sm2Signature::verify(&keypair.public_key, message, &bad_sig);
         assert!(!verified, "篡改 s 后验签必须失败");
@@ -712,8 +711,7 @@ mod sm2_encrypt_boundary {
     #[test]
     fn encrypt_empty_plaintext_succeeds() {
         let keypair = Sm2KeyPair::generate().expect("密钥生成应成功");
-        let ciphertext = sm2_encrypt(&keypair.public_key, b"")
-            .expect("空明文加密应成功");
+        let ciphertext = sm2_encrypt(&keypair.public_key, b"").expect("空明文加密应成功");
 
         // C1(65) + C3(32) = 97 字节（C2 长度为 0）
         assert_eq!(ciphertext.len(), 97, "空明文密文应为 97 字节");
@@ -726,8 +724,7 @@ mod sm2_encrypt_boundary {
         let keypair = Sm2KeyPair::generate().expect("密钥生成应成功");
         let plaintext = b"A";
 
-        let ciphertext = sm2_encrypt(&keypair.public_key, plaintext)
-            .expect("1 字节明文加密应成功");
+        let ciphertext = sm2_encrypt(&keypair.public_key, plaintext).expect("1 字节明文加密应成功");
 
         assert_eq!(ciphertext.len(), 98, "1 字节明文密文应为 98 字节");
         assert_eq!(ciphertext[0], 0x04, "密文首字节应为 0x04");
@@ -739,8 +736,8 @@ mod sm2_encrypt_boundary {
         let keypair = Sm2KeyPair::generate().expect("密钥生成应成功");
         let plaintext = [0x42u8; 64];
 
-        let ciphertext = sm2_encrypt(&keypair.public_key, &plaintext)
-            .expect("64 字节明文加密应成功");
+        let ciphertext =
+            sm2_encrypt(&keypair.public_key, &plaintext).expect("64 字节明文加密应成功");
 
         assert_eq!(ciphertext.len(), 161, "64 字节明文密文应为 161 字节");
         assert_eq!(ciphertext[0], 0x04, "密文首字节应为 0x04");
@@ -762,8 +759,7 @@ mod sm2_encrypt_boundary {
         let keypair = Sm2KeyPair::generate().expect("密钥生成应成功");
 
         // 先加密得到合法密文，再篡改首字节
-        let mut ciphertext = sm2_encrypt(&keypair.public_key, b"test")
-            .expect("加密应成功");
+        let mut ciphertext = sm2_encrypt(&keypair.public_key, b"test").expect("加密应成功");
         ciphertext[0] = 0x03; // 改成非 0x04
 
         let result = sm2_decrypt(&keypair, &ciphertext);
@@ -776,8 +772,7 @@ mod sm2_encrypt_boundary {
         let keypair = Sm2KeyPair::generate().expect("密钥生成应成功");
         let plaintext = b"test message";
 
-        let mut ciphertext = sm2_encrypt(&keypair.public_key, plaintext)
-            .expect("加密应成功");
+        let mut ciphertext = sm2_encrypt(&keypair.public_key, plaintext).expect("加密应成功");
 
         // 篡改 C2 部分（从第 97 字节开始）
         ciphertext[97] ^= 0x01;
@@ -792,8 +787,7 @@ mod sm2_encrypt_boundary {
         let keypair = Sm2KeyPair::generate().expect("密钥生成应成功");
         let plaintext = b"test message";
 
-        let mut ciphertext = sm2_encrypt(&keypair.public_key, plaintext)
-            .expect("加密应成功");
+        let mut ciphertext = sm2_encrypt(&keypair.public_key, plaintext).expect("加密应成功");
 
         // 篡改 C3 部分（从第 65 字节开始，32 字节）
         ciphertext[65] ^= 0x01;

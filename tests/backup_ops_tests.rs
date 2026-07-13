@@ -100,9 +100,7 @@ fn backup_response_contains_v3_stats_fields() {
     let db = setup_db_with_tables();
 
     // Act
-    let resp = db
-        .execute(&confirmed_backup(&path))
-        .expect("backup 失败");
+    let resp = db.execute(&confirmed_backup(&path)).expect("backup 失败");
 
     // Assert — v3 字段必须存在
     assert_eq!(resp.status, "success");
@@ -133,8 +131,7 @@ fn restore_response_contains_v3_recovery_fields() {
     let tmp = setup_tmp();
     let path = rel_path(&tmp, "restore-v3.pksb");
     let src = setup_db_with_tables();
-    src.execute(&confirmed_backup(&path))
-        .expect("backup 失败");
+    src.execute(&confirmed_backup(&path)).expect("backup 失败");
 
     // Act — 新实例 restore
     let dst = PksDb::open_memory().expect("打开目标库失败");
@@ -172,9 +169,7 @@ fn backup_overwrites_existing_file() {
     let db = setup_db_with_tables();
 
     // Act — backup 应覆盖旧文件
-    let resp = db
-        .execute(&confirmed_backup(&path))
-        .expect("backup 失败");
+    let resp = db.execute(&confirmed_backup(&path)).expect("backup 失败");
 
     // Assert — 新文件以 PKSB 开头，旧内容已被替换
     assert_eq!(resp.status, "success");
@@ -219,8 +214,7 @@ fn restore_preserves_table_count() {
     let path = rel_path(&tmp, "tables.pksb");
     let src = setup_db_with_tables();
     let src_tables = src.list_tables().len();
-    src.execute(&confirmed_backup(&path))
-        .expect("backup 失败");
+    src.execute(&confirmed_backup(&path)).expect("backup 失败");
 
     // Act
     let dst = PksDb::open_memory().expect("打开目标库失败");
@@ -245,8 +239,7 @@ fn restore_reports_kv_rows_count() {
     let tmp = setup_tmp();
     let path = rel_path(&tmp, "kvcount.pksb");
     let src = setup_db_with_tables();
-    src.execute(&confirmed_backup(&path))
-        .expect("backup 失败");
+    src.execute(&confirmed_backup(&path)).expect("backup 失败");
 
     // Act
     let dst = PksDb::open_memory().expect("打开目标库失败");

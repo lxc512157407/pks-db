@@ -13,10 +13,10 @@
 use std::collections::HashMap;
 
 use pks_db::config::PksConfig;
-use pks_db::engine::entity_persist;
 use pks_db::engine::ConfigHolder;
 use pks_db::engine::PksDb;
 use pks_db::engine::PksDbBuilder;
+use pks_db::engine::entity_persist;
 use pks_db::entity::field::{FieldDef, FieldType};
 use pks_db::entity::{EntityDef, RelationGraph};
 use pks_db::error::PksError;
@@ -26,7 +26,7 @@ use pks_db::storage::pks_backend::Row;
 
 use proptest::prelude::*;
 use rstest::rstest;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tempfile::tempdir;
 
 // ---------------------------------------------------------------------------
@@ -633,7 +633,9 @@ fn builder_with_pax_engine_build_succeeds() {
 #[test]
 fn builder_unknown_engine_returns_plugin_error() {
     // Act
-    let result = PksDbBuilder::memory().with_engine("nonexistent_engine").build();
+    let result = PksDbBuilder::memory()
+        .with_engine("nonexistent_engine")
+        .build();
 
     // Assert — 未知引擎在 registry 找不到对应创建器
     assert!(result.is_err(), "未知引擎应返回 Err");
@@ -749,7 +751,10 @@ fn pksdb_create_table_visible_in_list_entity_and_handle() {
 
     // Assert — 三条查询路径一致
     let tables = db.list_tables();
-    assert!(tables.contains(&"users".to_string()), "list_tables 应含 users");
+    assert!(
+        tables.contains(&"users".to_string()),
+        "list_tables 应含 users"
+    );
     assert!(db.get_entity("users").is_some(), "get_entity 应返回 Some");
     assert!(
         db.get_table_handle("users").is_some(),
@@ -842,8 +847,7 @@ fn entity_persist_load_nonexistent_schema_returns_ok() {
     let relation_graph = std::sync::Arc::new(RelationGraph::new());
 
     // Act
-    let result =
-        entity_persist::load_entity_graph(&Some(dir), &entity_graph, &relation_graph);
+    let result = entity_persist::load_entity_graph(&Some(dir), &entity_graph, &relation_graph);
 
     // Assert
     assert!(result.is_ok(), "不存在的 schema 文件应返回 Ok（无数据）");
@@ -857,15 +861,17 @@ fn entity_persist_load_corrupted_json_returns_error() {
     let dir = tmp.path().join("corrupt_db");
     let schema_dir = dir.join("schemas");
     std::fs::create_dir_all(&schema_dir).expect("create schema dir failed");
-    std::fs::write(schema_dir.join("entity_graph.json"), "{ this is not valid json")
-        .expect("write corrupt json failed");
+    std::fs::write(
+        schema_dir.join("entity_graph.json"),
+        "{ this is not valid json",
+    )
+    .expect("write corrupt json failed");
 
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::<String, EntityDef>::new());
     let relation_graph = std::sync::Arc::new(RelationGraph::new());
 
     // Act
-    let result =
-        entity_persist::load_entity_graph(&Some(dir), &entity_graph, &relation_graph);
+    let result = entity_persist::load_entity_graph(&Some(dir), &entity_graph, &relation_graph);
 
     // Assert — 反序列化失败应返回 Err（IoError 或 Internal）
     let err = result.expect_err("损坏 JSON 应返回 Err");
@@ -886,8 +892,7 @@ fn entity_persist_save_load_roundtrip_preserves_entities() {
     let src_graph = std::sync::Arc::new(src_graph);
 
     // Act — save
-    entity_persist::save_entity_graph(&Some(dir.clone()), &src_graph)
-        .expect("save failed");
+    entity_persist::save_entity_graph(&Some(dir.clone()), &src_graph).expect("save failed");
 
     // Act — load 到新 graph
     let dst_graph = std::sync::Arc::new(dashmap::DashMap::<String, EntityDef>::new());

@@ -164,16 +164,8 @@ fn load_huge_value_rejected_by_load_inherent_validate() {
     // Assert — validate 阶段报错
     let err = result.expect_err("超大 region 应被 validate 拒绝");
     let msg = format!("{}", err);
-    assert!(
-        msg.contains("4096"),
-        "错误应含上限 4096: {}",
-        msg
-    );
-    assert!(
-        msg.contains(&huge.to_string()),
-        "错误应含实际值: {}",
-        msg
-    );
+    assert!(msg.contains("4096"), "错误应含上限 4096: {}", msg);
+    assert!(msg.contains(&huge.to_string()), "错误应含实际值: {}", msg);
 }
 
 // ========================================================================
@@ -392,7 +384,10 @@ fn hierarchy_get_falls_back_to_global_when_no_overrides() {
     let effective = hierarchy.get(None, None);
 
     // Assert
-    assert_eq!(effective.bitcask.region_size_mb, 64, "无覆盖时应回退 global");
+    assert_eq!(
+        effective.bitcask.region_size_mb, 64,
+        "无覆盖时应回退 global"
+    );
     assert_eq!(effective, global, "应与 global 完全相等");
 }
 
@@ -416,10 +411,7 @@ fn hierarchy_instance_overrides_global() {
     let effective = hierarchy.get(Some("node-1"), None);
 
     // Assert
-    assert_eq!(
-        effective.bitcask.region_size_mb, 128,
-        "instance 覆盖应生效"
-    );
+    assert_eq!(effective.bitcask.region_size_mb, 128, "instance 覆盖应生效");
 }
 
 /// ConfigHierarchy::get table 优先级高于 instance 和 global
@@ -518,10 +510,7 @@ fn pipeline_toml_then_env_override_boundary_validates() {
     apply_env_overrides_with(&mut cfg, &env).expect("env 覆盖失败");
 
     // Assert — env 值胜出，validate 通过
-    assert_eq!(
-        cfg.bitcask.region_size_mb, 1,
-        "env 应覆盖 TOML 到边界值 1"
-    );
+    assert_eq!(cfg.bitcask.region_size_mb, 1, "env 应覆盖 TOML 到边界值 1");
     cfg.validate().expect("边界值应通过 validate");
 }
 
@@ -563,7 +552,10 @@ fn save_load_roundtrip_preserves_explicit_zero_values() {
 
     // Assert — 零值跨 roundtrip 精确保留
     assert!(loaded.bm25.b.abs() < f32::EPSILON, "bm25.b=0.0 应保留");
-    assert_eq!(loaded.bitcask.flush_interval_ms, 0, "flush_interval_ms=0 应保留");
+    assert_eq!(
+        loaded.bitcask.flush_interval_ms, 0,
+        "flush_interval_ms=0 应保留"
+    );
     assert_eq!(loaded.semantic_cache.max_entries, 1, "max_entries=1 应保留");
     loaded.validate().expect("roundtrip 后应通过 validate");
 }

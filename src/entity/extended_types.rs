@@ -3,9 +3,9 @@
 //! 为新增的类型（Date/Timestamp、Decimal、Enum、Array、Struct、UUID、Serial）
 //! 提供值表示、序列化、反序列化和操作逻辑。
 
+use super::field::FieldType;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use super::field::FieldType;
 
 /// 扩展值类型 - 支持所有新类型
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -105,7 +105,10 @@ impl ExtendedValue {
 
         // 验证数值格式
         if !Self::is_valid_decimal(value, scale) {
-            return Err(format!("Invalid decimal value: {} for scale {}", value, scale));
+            return Err(format!(
+                "Invalid decimal value: {} for scale {}",
+                value, scale
+            ));
         }
 
         Ok(ExtendedValue::Decimal {
@@ -142,10 +145,7 @@ impl ExtendedValue {
 
     /// 解析 UUID 字符串
     fn parse_uuid(uuid_str: &str) -> Result<[u8; 16], String> {
-        let hex_str: String = uuid_str
-            .chars()
-            .filter(|c| *c != '-')
-            .collect();
+        let hex_str: String = uuid_str.chars().filter(|c| *c != '-').collect();
 
         if hex_str.len() != 32 {
             return Err(format!("Invalid UUID length: {}", hex_str.len()));
@@ -171,26 +171,36 @@ impl ExtendedValue {
             ExtendedValue::Date(days) => {
                 // 简化：天数转回日期
                 let year = 1970 + (days / 365);
-                format!("{}-{:02}-{:02}", year, (days % 365 / 30) + 1, (days % 30) + 1)
+                format!(
+                    "{}-{:02}-{:02}",
+                    year,
+                    (days % 365 / 30) + 1,
+                    (days % 30) + 1
+                )
             }
             ExtendedValue::Timestamp(secs) => {
-                use std::time::{UNIX_EPOCH, Duration};
+                use std::time::{Duration, UNIX_EPOCH};
                 let datetime = UNIX_EPOCH + Duration::from_secs(*secs as u64);
                 format!("{:?}", datetime) // 简化格式
             }
             ExtendedValue::TimestampMs(ms) => {
-                use std::time::{UNIX_EPOCH, Duration};
+                use std::time::{Duration, UNIX_EPOCH};
                 let datetime = UNIX_EPOCH + Duration::from_millis(*ms as u64);
                 format!("{:?}", datetime) // 简化格式
             }
-            ExtendedValue::Decimal { precision: _, scale: _, value } => value.clone(),
+            ExtendedValue::Decimal {
+                precision: _,
+                scale: _,
+                value,
+            } => value.clone(),
             ExtendedValue::Enum(v) => v.clone(),
             ExtendedValue::Array(arr) => {
                 let inner: Vec<String> = arr.iter().map(|v| v.to_display_string()).collect();
                 format!("[{}]", inner.join(", "))
             }
             ExtendedValue::Struct(fields) => {
-                let inner: Vec<String> = fields.iter()
+                let inner: Vec<String> = fields
+                    .iter()
                     .map(|(k, v)| format!("{}: {}", k, v.to_display_string()))
                     .collect();
                 format!("{{{}}}", inner.join(", "))
@@ -203,11 +213,22 @@ impl ExtendedValue {
                 }
                 format!(
                     "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-                    bytes[0], bytes[1], bytes[2], bytes[3],
-                    bytes[4], bytes[5],
-                    bytes[6], bytes[7],
-                    bytes[8], bytes[9],
-                    bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+                    bytes[0],
+                    bytes[1],
+                    bytes[2],
+                    bytes[3],
+                    bytes[4],
+                    bytes[5],
+                    bytes[6],
+                    bytes[7],
+                    bytes[8],
+                    bytes[9],
+                    bytes[10],
+                    bytes[11],
+                    bytes[12],
+                    bytes[13],
+                    bytes[14],
+                    bytes[15]
                 )
             }
             ExtendedValue::Serial(v) => v.to_string(),
@@ -227,9 +248,12 @@ impl ExtendedValue {
             ExtendedValue::Json(_) => FieldType::Json,
             ExtendedValue::Date(_) => FieldType::Date,
             ExtendedValue::Timestamp(_) | ExtendedValue::TimestampMs(_) => FieldType::Timestamp,
-            ExtendedValue::Decimal { precision, scale, .. } => {
-                FieldType::Decimal { precision: *precision, scale: *scale }
-            }
+            ExtendedValue::Decimal {
+                precision, scale, ..
+            } => FieldType::Decimal {
+                precision: *precision,
+                scale: *scale,
+            },
             ExtendedValue::Enum(_) => FieldType::Enum { values: vec![] }, // 需要外部提供
             ExtendedValue::Array(_) => FieldType::Array {
                 element_type: Box::new(FieldType::String), // 默认
@@ -253,7 +277,10 @@ pub struct TypeConverter;
 
 impl TypeConverter {
     /// 从 serde_json::Value 转换为 ExtendedValue
-    pub fn from_json_value(value: &serde_json::Value, target_type: &FieldType) -> Result<ExtendedValue, String> {
+    pub fn from_json_value(
+        value: &serde_json::Value,
+        target_type: &FieldType,
+    ) -> Result<ExtendedValue, String> {
         match (value, target_type) {
             // 原有基础类型的转换
             (serde_json::Value::Number(n), FieldType::I64) => {
@@ -265,9 +292,7 @@ impl TypeConverter {
             (serde_json::Value::String(s), FieldType::String) => {
                 Ok(ExtendedValue::String(s.clone()))
             }
-            (serde_json::Value::Bool(b), FieldType::Bool) => {
-                Ok(ExtendedValue::Bool(*b))
-            }
+            (serde_json::Value::Bool(b), FieldType::Bool) => Ok(ExtendedValue::Bool(*b)),
 
             // 🎯 新增：日期时间类型转换
             (serde_json::Value::String(s), FieldType::Date) => {
@@ -284,20 +309,20 @@ impl TypeConverter {
                 Ok(ExtendedValue::Enum(s.clone()))
             }
             (serde_json::Value::Array(arr), FieldType::Array { .. }) => {
-                let converted: Result<Vec<_>, _> = arr.iter()
+                let converted: Result<Vec<_>, _> = arr
+                    .iter()
                     .map(|v| Self::from_json_value(v, &FieldType::String))
                     .collect();
                 Ok(ExtendedValue::Array(converted.map_err(|e| e.to_string())?))
             }
             (serde_json::Value::Object(obj), FieldType::Struct { .. }) => {
-                let converted: Result<Vec<(String, ExtendedValue)>, String> = obj.iter()
+                let converted: Result<Vec<(String, ExtendedValue)>, String> = obj
+                    .iter()
                     .map(|(k, v)| Ok((k.clone(), Self::from_json_value(v, &FieldType::String)?)))
                     .collect();
                 Ok(ExtendedValue::Struct(converted.map_err(|e| e.to_string())?))
             }
-            (serde_json::Value::String(s), FieldType::Uuid) => {
-                ExtendedValue::uuid(s)
-            }
+            (serde_json::Value::String(s), FieldType::Uuid) => ExtendedValue::uuid(s),
             (serde_json::Value::Number(n), FieldType::Serial) => {
                 Ok(ExtendedValue::Serial(n.as_i64().unwrap_or(0)))
             }
@@ -314,9 +339,15 @@ impl TypeConverter {
             return Err(format!("Invalid date format: {}, expected YYYY-MM-DD", s));
         }
 
-        let year: i32 = parts[0].parse().map_err(|_| format!("Invalid year: {}", parts[0]))?;
-        let month: u32 = parts[1].parse().map_err(|_| format!("Invalid month: {}", parts[1]))?;
-        let day: u32 = parts[2].parse().map_err(|_| format!("Invalid day: {}", parts[2]))?;
+        let year: i32 = parts[0]
+            .parse()
+            .map_err(|_| format!("Invalid year: {}", parts[0]))?;
+        let month: u32 = parts[1]
+            .parse()
+            .map_err(|_| format!("Invalid month: {}", parts[1]))?;
+        let day: u32 = parts[2]
+            .parse()
+            .map_err(|_| format!("Invalid day: {}", parts[2]))?;
 
         ExtendedValue::date(year, month, day)
     }
@@ -351,13 +382,13 @@ impl TypeConverter {
             }
             ExtendedValue::Enum(v) => serde_json::json!(v),
             ExtendedValue::Array(arr) => {
-                let converted: Vec<serde_json::Value> = arr.iter()
-                    .map(Self::to_json_value)
-                    .collect();
+                let converted: Vec<serde_json::Value> =
+                    arr.iter().map(Self::to_json_value).collect();
                 serde_json::json!(converted)
             }
             ExtendedValue::Struct(fields) => {
-                let converted: serde_json::Map<String, serde_json::Value> = fields.iter()
+                let converted: serde_json::Map<String, serde_json::Value> = fields
+                    .iter()
                     .map(|(k, v)| (k.clone(), Self::to_json_value(v)))
                     .collect();
                 serde_json::json!(converted)
@@ -370,9 +401,7 @@ impl TypeConverter {
             ExtendedValue::Serial(v) => serde_json::json!(v),
             ExtendedValue::Bytes(bytes) => {
                 // 转换为十六进制编码的字符串（避免base64依赖）
-                let hex_string: String = bytes.iter()
-                    .map(|b| format!("{:02x}", b))
-                    .collect();
+                let hex_string: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
                 serde_json::json!(hex_string)
             }
             ExtendedValue::Json(value) => value.clone(),
@@ -409,7 +438,12 @@ mod tests {
         let decimal = ExtendedValue::decimal(10, 2, "123.45").unwrap();
         assert!(matches!(decimal, ExtendedValue::Decimal { .. }));
 
-        if let ExtendedValue::Decimal { precision, scale, value } = decimal {
+        if let ExtendedValue::Decimal {
+            precision,
+            scale,
+            value,
+        } = decimal
+        {
             assert_eq!(precision, 10);
             assert_eq!(scale, 2);
             assert_eq!(value, "123.45");

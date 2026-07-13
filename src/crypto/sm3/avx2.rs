@@ -200,21 +200,12 @@ macro_rules! sm3_simd_round {
         let a12 = rotl256!($a, 12);
         // ROTATED_T_J[j] 已编译期预计算 rotl(T_j, j%32)
         let rotated_t = _mm256_set1_epi32(ROTATED_T_J[$j] as i32);
-        let ss1 = rotl256!(
-            _mm256_add_epi32(_mm256_add_epi32(a12, $e), rotated_t),
-            7
-        );
+        let ss1 = rotl256!(_mm256_add_epi32(_mm256_add_epi32(a12, $e), rotated_t), 7);
         let ss2 = _mm256_xor_si256(ss1, a12);
         // W'[j] = W[j] ⊕ W[j+4]，即时算（HI-SM3 合并思路）
         let wp = _mm256_xor_si256($w[$j], $w[$j + 4]);
-        let tt1 = _mm256_add_epi32(
-            _mm256_add_epi32(_mm256_add_epi32($ff, $d), ss2),
-            wp,
-        );
-        let tt2 = _mm256_add_epi32(
-            _mm256_add_epi32(_mm256_add_epi32($gg, $h), ss1),
-            $w[$j],
-        );
+        let tt1 = _mm256_add_epi32(_mm256_add_epi32(_mm256_add_epi32($ff, $d), ss2), wp);
+        let tt2 = _mm256_add_epi32(_mm256_add_epi32(_mm256_add_epi32($gg, $h), ss1), $w[$j]);
         $d = $c;
         $c = rotl256!($b, 9);
         $b = $a;
@@ -262,17 +253,11 @@ pub unsafe fn compress_8_blocks(states: &mut [[u32; 8]; 8], blocks: &[&[u8; 64];
         for j in 16..64 {
             // FF = (X&Y)|(X&Z)|(Y&Z)
             let ff = _mm256_or_si256(
-                _mm256_or_si256(
-                    _mm256_and_si256(sa, sb),
-                    _mm256_and_si256(sa, sc),
-                ),
+                _mm256_or_si256(_mm256_and_si256(sa, sb), _mm256_and_si256(sa, sc)),
                 _mm256_and_si256(sb, sc),
             );
             // GG = (X&Y) | (~X&Z)；VANDNPS(a,b) = ~a & b
-            let gg = _mm256_or_si256(
-                _mm256_and_si256(se, sf),
-                _mm256_andnot_si256(se, sg),
-            );
+            let gg = _mm256_or_si256(_mm256_and_si256(se, sf), _mm256_andnot_si256(se, sg));
             sm3_simd_round!(sa, sb, sc, sd, se, sf, sg, sh, j, ff, gg, w);
         }
 

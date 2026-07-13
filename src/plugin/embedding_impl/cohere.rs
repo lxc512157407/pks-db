@@ -3,9 +3,9 @@
 //! 支持 Cohere Embed v3 API，支持文本和图片向量化。
 //! API 地址：https://api.cohere.com/v1/embed
 
-use crate::plugin::registry::{Plugin, PluginCategory};
-use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
 use crate::plugin::embedding::EmbeddingPluginConfig;
+use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
+use crate::plugin::registry::{Plugin, PluginCategory};
 
 /// Cohere Embedding 插件
 pub struct CohereEmbeddingPlugin {
@@ -26,9 +26,15 @@ impl CohereEmbeddingPlugin {
             #[cfg(feature = "remote-embed")]
             api_key: config.api_key.clone().unwrap_or_default(),
             #[cfg(feature = "remote-embed")]
-            text_model: config.text_model.clone().unwrap_or_else(|| "embed-english-v3.0".into()),
+            text_model: config
+                .text_model
+                .clone()
+                .unwrap_or_else(|| "embed-english-v3.0".into()),
             #[cfg(feature = "remote-embed")]
-            image_model: config.image_model.clone().unwrap_or_else(|| "embed-english-v3.0".into()),
+            image_model: config
+                .image_model
+                .clone()
+                .unwrap_or_else(|| "embed-english-v3.0".into()),
         }
     }
 }
@@ -109,9 +115,8 @@ impl CohereEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             // 解析Cohere格式: {"responses": [{"embedding": [...]}]}
             crate::plugin::embedding_impl::response_parse::parse_cohere(&resp_json)
@@ -160,9 +165,8 @@ impl CohereEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             // 解析Cohere格式: {"responses": [{"embedding": [...]}]}
             crate::plugin::embedding_impl::response_parse::parse_cohere(&resp_json)

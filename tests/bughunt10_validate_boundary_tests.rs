@@ -6,8 +6,8 @@
 use pks_db::protocol::operation::DsqpOperation;
 use pks_db::protocol::request::DsqpRequest;
 use pks_db::protocol::types::{AggregateField, AggregateFunction, AggregateSpec, Pagination};
-use pks_db::protocol::validate::{validate_request, validate_request_default, ABSOLUTE_MAX_LIMIT};
-use serde_json::{json, Value};
+use pks_db::protocol::validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 // ══════════════════════════════════════════════════════════════
@@ -71,8 +71,14 @@ fn bughunt10_empty_table_with_backup_restore_operations() {
         ..Default::default()
     };
 
-    assert!(validate_request_default(&backup_req).is_ok(), "Backup 应允许空 table");
-    assert!(validate_request_default(&restore_req).is_ok(), "Restore 应允许空 table");
+    assert!(
+        validate_request_default(&backup_req).is_ok(),
+        "Backup 应允许空 table"
+    );
+    assert!(
+        validate_request_default(&restore_req).is_ok(),
+        "Restore 应允许空 table"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -120,7 +126,10 @@ fn bughunt10_pagination_limit_exceeds_absolute_max() {
     };
 
     let result = validate_request_default(&req);
-    assert!(result.is_err(), "pagination limit > ABSOLUTE_MAX_LIMIT 应返回错误");
+    assert!(
+        result.is_err(),
+        "pagination limit > ABSOLUTE_MAX_LIMIT 应返回错误"
+    );
 }
 
 /// pagination limit = u64::MAX 应返回错误（会被 clamp 到 ABSOLUTE_MAX_LIMIT）。
@@ -184,7 +193,10 @@ fn bughunt10_pagination_offset_exceeds_absolute_max() {
     };
 
     let result = validate_request_default(&req);
-    assert!(result.is_err(), "pagination offset > ABSOLUTE_MAX_LIMIT 应返回错误");
+    assert!(
+        result.is_err(),
+        "pagination offset > ABSOLUTE_MAX_LIMIT 应返回错误"
+    );
 }
 
 /// pagination offset = u64::MAX 应返回错误。
@@ -224,7 +236,10 @@ fn bughunt10_pagination_offset_at_absolute_max() {
     };
 
     let result = validate_request_default(&req);
-    assert!(result.is_ok(), "pagination offset=ABSOLUTE_MAX_LIMIT 应允许");
+    assert!(
+        result.is_ok(),
+        "pagination offset=ABSOLUTE_MAX_LIMIT 应允许"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -248,7 +263,10 @@ fn bughunt10_validate_request_max_limit_u64_max() {
     };
 
     let result = validate_request(&req, u64::MAX);
-    assert!(result.is_ok(), "max_limit=u64::MAX 应被 clamp 到 ABSOLUTE_MAX_LIMIT");
+    assert!(
+        result.is_ok(),
+        "max_limit=u64::MAX 应被 clamp 到 ABSOLUTE_MAX_LIMIT"
+    );
 }
 
 /// max_limit=0 时，limit 只要 >0 且 ≤ABSOLUTE_MAX_LIMIT 就应允许。
@@ -439,7 +457,10 @@ fn bughunt10_aggregate_requires_spec() {
     };
 
     let result = validate_request_default(&req);
-    assert!(result.is_err(), "operation=Aggregate 但 aggregate=None 应返回错误");
+    assert!(
+        result.is_err(),
+        "operation=Aggregate 但 aggregate=None 应返回错误"
+    );
 }
 
 /// operation=Aggregate 且 aggregate=Some(...) 应返回 Ok。
@@ -464,7 +485,10 @@ fn bughunt10_aggregate_with_spec_ok() {
     };
 
     let result = validate_request_default(&req);
-    assert!(result.is_ok(), "operation=Aggregate 且 aggregate=Some(...) 应允许");
+    assert!(
+        result.is_ok(),
+        "operation=Aggregate 且 aggregate=Some(...) 应允许"
+    );
 }
 
 /// operation!=Aggregate 时 aggregate 字段无校验。
@@ -481,7 +505,10 @@ fn bughunt10_non_aggregate_no_spec_validation() {
     };
 
     let result = validate_request_default(&req);
-    assert!(result.is_ok(), "operation!=Aggregate 时 aggregate 字段无校验");
+    assert!(
+        result.is_ok(),
+        "operation!=Aggregate 时 aggregate 字段无校验"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════

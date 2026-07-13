@@ -14,9 +14,9 @@
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use serde_json::{json, Value};
 
 /// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
@@ -98,11 +98,7 @@ fn bug_21_2404_metrics_with_unicode_table() {
     /// 测试目标：验证系统对 Unicode 表名的处理能力
     let executor = create_test_executor();
 
-    let unicode_tables = vec![
-        "表名",
-        "テーブル名",
-        "😀🚀💫",
-    ];
+    let unicode_tables = vec!["表名", "テーブル名", "😀🚀💫"];
 
     for table in unicode_tables {
         let req = DsqpRequest {
@@ -214,7 +210,7 @@ fn bug_21_2408_metrics_query_count_type() {
     if let Some(count) = metrics_row.get("query_count") {
         // 应该是数值
         match count {
-            Value::Number(_) => {},
+            Value::Number(_) => {}
             _ => panic!("query_count should be a number"),
         }
     }
@@ -242,7 +238,7 @@ fn bug_21_2409_metrics_error_count_type() {
     if let Some(count) = metrics_row.get("error_count") {
         // 应该是数值
         match count {
-            Value::Number(_) => {},
+            Value::Number(_) => {}
             _ => panic!("error_count should be a number"),
         }
     }
@@ -271,7 +267,7 @@ fn bug_21_2410_metrics_latency_values_type() {
     for field in ["total_latency_us", "avg_latency_us"] {
         if let Some(value) = metrics_row.get(field) {
             match value {
-                Value::Number(_) => {},
+                Value::Number(_) => {}
                 _ => panic!("{} should be a number", field),
             }
         }
@@ -424,12 +420,7 @@ fn bug_21_2417_metrics_with_whitespace_table() {
     /// 测试目标：验证系统对空白字符的处理能力
     let executor = create_test_executor();
 
-    let whitespace_tables = vec![
-        "table name",
-        "table\tname",
-        "table\nname",
-        "  table  ",
-    ];
+    let whitespace_tables = vec!["table name", "table\tname", "table\nname", "  table  "];
 
     for table in whitespace_tables {
         let req = DsqpRequest {
@@ -451,12 +442,7 @@ fn bug_21_2418_metrics_case_sensitivity() {
     /// 测试目标：验证系统对大小写的处理能力
     let executor = create_test_executor();
 
-    let case_tables = vec![
-        "TableName",
-        "tablename",
-        "TABLENAME",
-        "TaBLeNaME",
-    ];
+    let case_tables = vec!["TableName", "tablename", "TABLENAME", "TaBLeNaME"];
 
     for table in case_tables {
         let req = DsqpRequest {
@@ -478,12 +464,7 @@ fn bug_21_2419_metrics_with_dots_table() {
     /// 测试目标：验证系统对包含点的表名的处理能力
     let executor = create_test_executor();
 
-    let dot_tables = vec![
-        "table.name",
-        ".table",
-        "table.",
-        "..",
-    ];
+    let dot_tables = vec!["table.name", ".table", "table.", ".."];
 
     for table in dot_tables {
         let req = DsqpRequest {
@@ -570,12 +551,7 @@ fn bug_21_2423_metrics_with_backslashes_table() {
     /// 测试目标：验证系统对反斜杠的处理能力
     let executor = create_test_executor();
 
-    let backslash_tables = vec![
-        "table\\name",
-        "table\\\\name",
-        "\\table",
-        "table\\",
-    ];
+    let backslash_tables = vec!["table\\name", "table\\\\name", "\\table", "table\\"];
 
     for table in backslash_tables {
         let req = DsqpRequest {
@@ -625,12 +601,7 @@ fn bug_21_2425_metrics_with_brackets_table() {
     /// 测试目标：验证系统对括号的处理能力
     let executor = create_test_executor();
 
-    let bracket_tables = vec![
-        "table[name]",
-        "table(name)",
-        "table{value}",
-        "[table]",
-    ];
+    let bracket_tables = vec!["table[name]", "table(name)", "table{value}", "[table]"];
 
     for table in bracket_tables {
         let req = DsqpRequest {

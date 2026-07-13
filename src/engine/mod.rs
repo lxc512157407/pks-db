@@ -72,7 +72,8 @@ impl PksDb {
         // D1：实例级审计管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）
         let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
-        let view_manager = Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
+        let view_manager =
+            Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
         // D3：实例级 CAMAL 调优缓存（替代全局 GLOBAL_CAMAL_CACHE），同步注入存储层
         let camal_cache = Arc::new(crate::storage::camal_tuner::CamalParamsCache::new());
         storage.set_camal_cache(Arc::clone(&camal_cache));
@@ -131,7 +132,11 @@ impl PksDb {
         // F9: load_vector_stores 内部失败现已记录日志，不阻塞启动
         vector_persist::load_vector_stores(&self.persist_dir, &self.executor);
         // P4.R1: 恢复 entity_graph + storage 注册 + AUTO_ID（reopen 后表可查、id 不覆盖）
-        entity_persist::load_entity_graph(&self.persist_dir, &self.entity_graph, &self.relation_graph)?;
+        entity_persist::load_entity_graph(
+            &self.persist_dir,
+            &self.entity_graph,
+            &self.relation_graph,
+        )?;
 
         let path = match self.persist_dir.as_ref() {
             Some(p) => p.as_path(),
@@ -390,13 +395,13 @@ impl PksDb {
         // （ENGINE-001）。所有可变状态已是 RwLock/Mutex，并发由锁保护。
         let executor = Arc::clone(&self.executor);
         tokio::task::spawn_blocking(move || executor.execute(&request))
-        .await
-        .unwrap_or_else(|e| {
-            Err(crate::error::PksError::DatabaseError(format!(
-                "异步执行失败: {}",
-                e
-            )))
-        })
+            .await
+            .unwrap_or_else(|e| {
+                Err(crate::error::PksError::DatabaseError(format!(
+                    "异步执行失败: {}",
+                    e
+                )))
+            })
     }
 
     /// 异步批量执行（每个请求独立 spawn_blocking，真正并行）
@@ -519,13 +524,13 @@ impl PksDb {
         // 工作项3：复用主执行器（含完整事务/saga 状态）
         let executor = Arc::clone(&self.executor);
         tokio::task::spawn_blocking(move || executor.execute_batch_transaction(&batch))
-        .await
-        .unwrap_or_else(|e| {
-            Err(crate::error::PksError::DatabaseError(format!(
-                "异步事务执行失败: {}",
-                e
-            )))
-        })
+            .await
+            .unwrap_or_else(|e| {
+                Err(crate::error::PksError::DatabaseError(format!(
+                    "异步事务执行失败: {}",
+                    e
+                )))
+            })
     }
 }
 

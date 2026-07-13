@@ -8,8 +8,8 @@
 
 #![allow(clippy::cognitive_complexity)]
 
-use pks_db::config::env_override::{EnvReader, apply_env_overrides_with};
 use pks_db::config::PksConfig;
+use pks_db::config::env_override::{EnvReader, apply_env_overrides_with};
 use pks_db::error::PksError;
 use rstest::rstest;
 use std::collections::HashMap;
@@ -214,11 +214,7 @@ fn validate_bm25_k1_non_positive_message_contains_field() {
 
     // Assert
     let msg = format!("{}", err);
-    assert!(
-        msg.contains("k1"),
-        "错误消息应包含字段名 k1: {}",
-        msg
-    );
+    assert!(msg.contains("k1"), "错误消息应包含字段名 k1: {}", msg);
 }
 
 /// validate bm25.b 越界错误消息包含范围说明
@@ -253,9 +249,7 @@ fn validate_max_entries_zero_message_contains_field() {
     cfg.semantic_cache.max_entries = 0;
 
     // Act
-    let err = cfg
-        .validate()
-        .expect_err("max_entries=0 应被拒绝");
+    let err = cfg.validate().expect_err("max_entries=0 应被拒绝");
 
     // Assert
     let msg = format!("{}", err);
@@ -280,10 +274,7 @@ fn validate_max_entries_zero_message_contains_field() {
 #[case::non_bool("PKS_PLUGIN_DSQP_ENABLED", "yes")]
 #[case::bool_one("PKS_PLUGIN_DSQP_ENABLED", "1")]
 #[case::empty_flush("PKS_BITCASK_FLUSH_INTERVAL_MS", " ")]
-fn env_invalid_value_returns_config_error(
-    #[case] key: &str,
-    #[case] val: &str,
-) {
+fn env_invalid_value_returns_config_error(#[case] key: &str, #[case] val: &str) {
     // Arrange
     let mut cfg = PksConfig::default();
     let env = MockEnv::new().set(key, val);
@@ -325,11 +316,7 @@ fn env_u64_negative_value_returns_error() {
         "错误消息应包含变量名: {}",
         msg
     );
-    assert!(
-        msg.contains("-5"),
-        "错误消息应包含非法原值: {}",
-        msg
-    );
+    assert!(msg.contains("-5"), "错误消息应包含非法原值: {}", msg);
 }
 
 // ========================================================================
@@ -347,8 +334,7 @@ fn env_hnsw_metric_invalid_returns_error(#[case] val: &str) {
     let env = MockEnv::new().set("PKS_HNSW_METRIC", val);
 
     // Act
-    let err = apply_env_overrides_with(&mut cfg, &env)
-        .expect_err("非法 metric 应返回错误");
+    let err = apply_env_overrides_with(&mut cfg, &env).expect_err("非法 metric 应返回错误");
 
     // Assert
     let msg = format!("{}", err);
@@ -375,8 +361,7 @@ fn env_bm25_variant_invalid_returns_error(#[case] val: &str) {
     let env = MockEnv::new().set("PKS_BM25_VARIANT", val);
 
     // Act
-    let err = apply_env_overrides_with(&mut cfg, &env)
-        .expect_err("非法 variant 应返回错误");
+    let err = apply_env_overrides_with(&mut cfg, &env).expect_err("非法 variant 应返回错误");
 
     // Assert
     let msg = format!("{}", err);
@@ -408,8 +393,7 @@ fn env_actuate_whitelist_invalid_char_returns_error(#[case] val: &str) {
     let env = MockEnv::new().set("PKS_SECURITY_ACTUATE_WHITELIST", val);
 
     // Act
-    let err = apply_env_overrides_with(&mut cfg, &env)
-        .expect_err("含非法字符的白名单应返回错误");
+    let err = apply_env_overrides_with(&mut cfg, &env).expect_err("含非法字符的白名单应返回错误");
 
     // Assert
     let msg = format!("{}", err);
@@ -418,11 +402,7 @@ fn env_actuate_whitelist_invalid_char_returns_error(#[case] val: &str) {
         "错误消息应包含字段名 actuate_whitelist: {}",
         msg
     );
-    assert!(
-        msg.contains("非法元素"),
-        "错误消息应说明非法元素: {}",
-        msg
-    );
+    assert!(msg.contains("非法元素"), "错误消息应说明非法元素: {}", msg);
 }
 
 /// actuate_whitelist 合法字符组合通过（字母/数字/下划线/连字符/点号/逗号）
@@ -461,8 +441,7 @@ fn env_parse_error_display_contains_full_context() {
     let env = MockEnv::new().set("PKS_HNSW_EF_SEARCH", "not_a_number");
 
     // Act
-    let err = apply_env_overrides_with(&mut cfg, &env)
-        .expect_err("非数字 ef_search 应返回错误");
+    let err = apply_env_overrides_with(&mut cfg, &env).expect_err("非数字 ef_search 应返回错误");
 
     // Assert — ConfigError 是叶子错误，source 为 None，但 Display 完整
     let msg = format!("{}", err);
@@ -476,11 +455,7 @@ fn env_parse_error_display_contains_full_context() {
         "Display 应包含非法原值: {}",
         msg
     );
-    assert!(
-        msg.contains("解析失败"),
-        "Display 应说明解析失败: {}",
-        msg
-    );
+    assert!(msg.contains("解析失败"), "Display 应说明解析失败: {}", msg);
 }
 
 /// TOML 解析错误的 Debug 输出比 Display 更详细（铁律 19 分离）

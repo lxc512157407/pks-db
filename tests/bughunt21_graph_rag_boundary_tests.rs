@@ -16,9 +16,9 @@
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use serde_json::{json, Value};
 
 /// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
@@ -256,11 +256,7 @@ fn bug_21_2612_graph_rag_search_with_unicode_query() {
     /// 测试目标：验证系统对 Unicode 查询的处理能力
     let executor = create_test_executor();
 
-    let unicode_queries = vec![
-        "查询",
-        "クエリ",
-        "🚀query💫",
-    ];
+    let unicode_queries = vec!["查询", "クエリ", "🚀query💫"];
 
     for query in unicode_queries {
         let req = DsqpRequest {
@@ -396,11 +392,7 @@ fn bug_21_2618_graph_rag_insert_with_unicode_table() {
     /// 测试目标：验证系统对 Unicode 表名的处理能力
     let executor = create_test_executor();
 
-    let unicode_tables = vec![
-        "表名",
-        "テーブル名",
-        "😀🚀💫",
-    ];
+    let unicode_tables = vec!["表名", "テーブル名", "😀🚀💫"];
 
     for table in unicode_tables {
         let req = DsqpRequest {

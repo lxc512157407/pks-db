@@ -6,11 +6,13 @@
 //! - BUG-13: approx_count 的 sampling_rate 在 total > sample_size > 0 时
 //!   variance 公式 total * (1-p) / p 当 p 极小时可能溢出为 inf
 
-use pks_db::storage::quotient_filter::QuotientFilter;
+use pks_db::storage::approximate_query::{
+    ApproxParams, SamplingStrategy, calculate_sample_size, uniform_sample, uniform_sample_with_seed,
+};
 use pks_db::storage::approximate_query::{
     approx_avg, approx_count, approx_count_distinct, approx_sum,
 };
-use pks_db::storage::approximate_query::{ApproxParams, calculate_sample_size, uniform_sample, uniform_sample_with_seed, SamplingStrategy};
+use pks_db::storage::quotient_filter::QuotientFilter;
 use pks_db::storage::value_compress;
 
 // ========================================================================
@@ -380,24 +382,28 @@ fn bughunt_approx_count_distinct_field_missing() {
 
 #[test]
 fn bughunt_approx_count_distinct_all_same() {
-    let data: Vec<serde_json::Value> = (0..100)
-        .map(|_| serde_json::json!({"id": 42}))
-        .collect();
+    let data: Vec<serde_json::Value> = (0..100).map(|_| serde_json::json!({"id": 42})).collect();
     let params = ApproxParams::default();
     let result = approx_count_distinct(&data, "id", &params);
     // 所有值相同 → distinct ≈ 1
-    assert!(result.estimate < 5.0, "全相同值 distinct 应 ≈ 1, got {}", result.estimate);
+    assert!(
+        result.estimate < 5.0,
+        "全相同值 distinct 应 ≈ 1, got {}",
+        result.estimate
+    );
 }
 
 #[test]
 fn bughunt_approx_count_distinct_all_unique() {
-    let data: Vec<serde_json::Value> = (0..100)
-        .map(|i| serde_json::json!({"id": i}))
-        .collect();
+    let data: Vec<serde_json::Value> = (0..100).map(|i| serde_json::json!({"id": i})).collect();
     let params = ApproxParams::default();
     let result = approx_count_distinct(&data, "id", &params);
     // 全唯一 → distinct ≈ 100
-    assert!(result.estimate > 50.0, "全唯一 distinct 应 ≈ 100, got {}", result.estimate);
+    assert!(
+        result.estimate > 50.0,
+        "全唯一 distinct 应 ≈ 100, got {}",
+        result.estimate
+    );
 }
 
 // ========================================================================
@@ -422,14 +428,15 @@ fn bughunt_approx_sum_field_missing() {
 
 #[test]
 fn bughunt_approx_sum_basic() {
-    let data: Vec<serde_json::Value> = (0..100)
-        .map(|i| serde_json::json!({"val": i}))
-        .collect();
+    let data: Vec<serde_json::Value> = (0..100).map(|i| serde_json::json!({"val": i})).collect();
     let params = ApproxParams::default();
     let result = approx_sum(&data, "val", &params);
     // sum(0..100) = 4950
-    assert!(result.estimate > 3000.0 && result.estimate < 7000.0,
-        "sum 估计应在合理范围, got {}", result.estimate);
+    assert!(
+        result.estimate > 3000.0 && result.estimate < 7000.0,
+        "sum 估计应在合理范围, got {}",
+        result.estimate
+    );
 }
 
 #[test]
@@ -442,26 +449,28 @@ fn bughunt_approx_avg_empty() {
 
 #[test]
 fn bughunt_approx_avg_basic() {
-    let data: Vec<serde_json::Value> = (0..100)
-        .map(|i| serde_json::json!({"val": i}))
-        .collect();
+    let data: Vec<serde_json::Value> = (0..100).map(|i| serde_json::json!({"val": i})).collect();
     let params = ApproxParams::default();
     let result = approx_avg(&data, "val", &params);
     // avg(0..100) = 49.5
-    assert!((result.estimate - 49.5).abs() < 20.0,
-        "avg 估计应在合理范围, got {}", result.estimate);
+    assert!(
+        (result.estimate - 49.5).abs() < 20.0,
+        "avg 估计应在合理范围, got {}",
+        result.estimate
+    );
 }
 
 #[test]
 fn bughunt_approx_avg_with_negative_values() {
-    let data: Vec<serde_json::Value> = (-50..50)
-        .map(|i| serde_json::json!({"val": i}))
-        .collect();
+    let data: Vec<serde_json::Value> = (-50..50).map(|i| serde_json::json!({"val": i})).collect();
     let params = ApproxParams::default();
     let result = approx_avg(&data, "val", &params);
     // avg(-50..50) = -0.5
-    assert!((result.estimate - (-0.5)).abs() < 20.0,
-        "含负数 avg 估计应在合理范围, got {}", result.estimate);
+    assert!(
+        (result.estimate - (-0.5)).abs() < 20.0,
+        "含负数 avg 估计应在合理范围, got {}",
+        result.estimate
+    );
 }
 
 #[test]

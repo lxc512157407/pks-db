@@ -17,9 +17,9 @@
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use serde_json::{json, Value};
 
 /// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
@@ -202,11 +202,7 @@ fn bug_21_2509_call_with_unicode_target() {
     /// 测试目标：验证系统对 Unicode target 的处理能力
     let executor = create_test_executor();
 
-    let unicode_targets = vec![
-        "internal:函数",
-        "internal:関数",
-        "internal:🚀target💫",
-    ];
+    let unicode_targets = vec!["internal:函数", "internal:関数", "internal:🚀target💫"];
 
     for target in unicode_targets {
         let req = DsqpRequest {
@@ -314,7 +310,9 @@ fn bug_21_2514_call_with_http_methods() {
     /// 测试目标：验证系统对各种 HTTP 方法的处理能力
     let executor = create_test_executor();
 
-    let http_methods = vec!["GET", "POST", "PUT", "DELETE", "PATCH", "get", "post", "put", "delete", "patch"];
+    let http_methods = vec![
+        "GET", "POST", "PUT", "DELETE", "PATCH", "get", "post", "put", "delete", "patch",
+    ];
 
     for method in http_methods {
         let req = DsqpRequest {
@@ -536,7 +534,10 @@ fn bug_21_2524_call_unknown_internal_function() {
     // 应该返回错误
     assert!(result.is_err());
     let error = result.unwrap_err();
-    assert!(error.to_string().contains("未知的内部函数") || error.to_string().contains("Unknown internal function"));
+    assert!(
+        error.to_string().contains("未知的内部函数")
+            || error.to_string().contains("Unknown internal function")
+    );
 }
 
 #[test]

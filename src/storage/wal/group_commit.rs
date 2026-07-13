@@ -156,7 +156,15 @@ impl Drop for GroupCommitWal {
         // BUG-FIX: 用 try_send 替代 send，避免 bounded channel 满（10000 积压）
         // 且后台 fsync 线程 hang 时 Drop 永久阻塞、进程无法退出。
         let _ = self.tx.try_send(WalWriteRequest {
-            entries: vec![WalEntry::new(0, 0, 0, WalOpType::Checkpoint, String::new(), 0, Vec::new())],
+            entries: vec![WalEntry::new(
+                0,
+                0,
+                0,
+                WalOpType::Checkpoint,
+                String::new(),
+                0,
+                Vec::new(),
+            )],
             done_tx: None,
         });
         // WAL5 修复：关闭发送通道，使 drain_remaining 中的 recv() 能正确排空后退出。

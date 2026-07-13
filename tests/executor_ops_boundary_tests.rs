@@ -20,15 +20,15 @@ use dashmap::DashMap;
 use rstest::rstest;
 use serde_json::{Value, json};
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::executor::DsqpExecutor;
 use pks_db::executor::columnar_ops::columnar_join;
 use pks_db::executor::field_security::{FieldSecurity, mask_value};
-use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pipeline::PipelineStep;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::PksDb;
 
 // ============================================================
 // 辅助构造函数
@@ -256,13 +256,12 @@ fn field_security_detects_sensitive_schema_field() {
 #[test]
 fn field_security_request_sensitive_merges_into_hidden() {
     let graph = make_entity_graph_with_security_fields();
-    let policy = FieldSecurity::from_table(
-        "accounts",
-        &["token".into(), "secret".into()],
-        &graph,
-    );
+    let policy = FieldSecurity::from_table("accounts", &["token".into(), "secret".into()], &graph);
 
-    assert!(policy.is_hidden("token"), "请求层 sensitive 的 token 应被隐藏");
+    assert!(
+        policy.is_hidden("token"),
+        "请求层 sensitive 的 token 应被隐藏"
+    );
     assert!(policy.is_hidden("secret"));
 }
 
@@ -354,10 +353,7 @@ fn columnar_hash_join_i64_duplicate_keys_cartesian() {
 /// 字符串 key JOIN 单匹配。
 #[test]
 fn columnar_hash_join_str_single_match() {
-    let matches = columnar_join::columnar_hash_join_str(
-        &["a".into(), "b".into()],
-        &["b".into()],
-    );
+    let matches = columnar_join::columnar_hash_join_str(&["a".into(), "b".into()], &["b".into()]);
 
     assert_eq!(matches, vec![(1, 0)]);
 }
@@ -365,10 +361,7 @@ fn columnar_hash_join_str_single_match() {
 /// 字符串 key 无匹配。
 #[test]
 fn columnar_hash_join_str_no_match() {
-    let matches = columnar_join::columnar_hash_join_str(
-        &["a".into()],
-        &["z".into()],
-    );
+    let matches = columnar_join::columnar_hash_join_str(&["a".into()], &["z".into()]);
 
     assert!(matches.is_empty());
 }
@@ -380,7 +373,10 @@ fn columnar_left_hash_join_i64_unmatched_left_marked_max() {
 
     // 左索引 0 (key=1) 无匹配 → (0, usize::MAX)；左索引 1 (key=2) 匹配右 0
     assert_eq!(matches.len(), 2, "LEFT JOIN 左表每行都应保留");
-    assert!(matches.contains(&(0, usize::MAX)), "无匹配左行应用 usize::MAX 标记");
+    assert!(
+        matches.contains(&(0, usize::MAX)),
+        "无匹配左行应用 usize::MAX 标记"
+    );
 }
 
 /// LEFT JOIN 全匹配时不出现 usize::MAX。
@@ -585,7 +581,11 @@ fn columnar_filter_unknown_op_matches_zero() {
         })
         .expect("未知 op 应以 Ok 返回");
 
-    assert_eq!(resp.data[0]["matched_count"], json!(0), "未知运算符应匹配 0 行");
+    assert_eq!(
+        resp.data[0]["matched_count"],
+        json!(0),
+        "未知运算符应匹配 0 行"
+    );
 }
 
 /// 列存过滤各合法运算符均能正确计算 matched_count。
@@ -794,8 +794,7 @@ fn pipeline_continue_policy_does_not_abort_on_failure() {
 
     // Continue mode: failed steps produce warnings, status reflects partial success
     assert_eq!(
-        resp.status,
-        "partial_success",
+        resp.status, "partial_success",
         "Continue policy with failures should report partial_success"
     );
     let total = resp.data[0]
@@ -821,10 +820,7 @@ fn pipeline_exactly_max_steps_not_exceeds() {
     });
 
     // 20 步是上限，不应返回 BatchLimitExceeded
-    assert!(
-        result.is_ok(),
-        "20 步应在上限内，不应返回 Err"
-    );
+    assert!(result.is_ok(), "20 步应在上限内，不应返回 Err");
     if let Ok(resp) = result {
         assert_ne!(
             resp.error_code,

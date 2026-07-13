@@ -49,11 +49,9 @@ impl ZoneMap {
             return true;
         }
         // BUG-13: 检测 NaN，保守返回 true
-        if let (Some(v), Some(min), Some(max)) = (
-            value.as_f64(),
-            self.min.as_f64(),
-            self.max.as_f64(),
-        ) {
+        if let (Some(v), Some(min), Some(max)) =
+            (value.as_f64(), self.min.as_f64(), self.max.as_f64())
+        {
             // 如果任何值是 NaN，保守返回 true（假阴性是严重错误）
             if v.is_nan() || min.is_nan() || max.is_nan() {
                 return true;

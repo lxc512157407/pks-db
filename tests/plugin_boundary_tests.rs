@@ -114,7 +114,9 @@ fn builtin_plugin_names_match_rule_25_format() {
         assert!(
             !vendor.is_empty()
                 && vendor.chars().next().unwrap().is_ascii_lowercase()
-                && vendor.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+                && vendor
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
             "name '{}' 的 vendor '{}' 不合法",
             name,
             vendor
@@ -444,10 +446,7 @@ fn empty_registry_get_by_category_returns_empty() {
     let names = registry.get_by_category(PluginCategory::Storage);
 
     // Assert
-    assert!(
-        names.is_empty(),
-        "空注册表 get_by_category() 应返回空 Vec"
-    );
+    assert!(names.is_empty(), "空注册表 get_by_category() 应返回空 Vec");
 }
 
 /// 空注册表的 version() 对任意名称应返回 None。
@@ -576,9 +575,7 @@ fn unregister_existing_plugin_succeeds() {
     // Arrange
     let registry = PluginRegistry::new();
     let name = "index:pks.removable";
-    registry
-        .register(stub_valid(name))
-        .expect("注册应成功");
+    registry.register(stub_valid(name)).expect("注册应成功");
 
     // Act
     let result = registry.unregister(name);
@@ -682,10 +679,7 @@ fn get_by_category_filters_correctly() {
         "应包含 beta"
     );
     assert_eq!(index_names.len(), 1, "Index 类应有 1 个插件");
-    assert!(
-        optimizer_names.is_empty(),
-        "Optimizer 类应为空"
-    );
+    assert!(optimizer_names.is_empty(), "Optimizer 类应为空");
 }
 
 // =========================================================================
@@ -780,7 +774,10 @@ fn registry_error_implements_std_error_trait() {
     // Act & Assert — 编译期验证 trait bound
     fn assert_error<E: std::error::Error>(_e: &E) {}
     assert_error(&err);
-    assert!(std::error::Error::source(&err).is_none(), "leaf error source should be None");
+    assert!(
+        std::error::Error::source(&err).is_none(),
+        "leaf error source should be None"
+    );
 }
 
 // =========================================================================
@@ -896,10 +893,7 @@ fn create_memory_backend_by_unknown_engine_returns_error() {
     let result = registry.create_memory_backend_by("nonexistent_engine");
 
     // Assert
-    assert!(
-        result.is_err(),
-        "未知引擎类型应返回 Err"
-    );
+    assert!(result.is_err(), "未知引擎类型应返回 Err");
 }
 
 /// create_persistent_backend_by 对未知引擎类型应返回 Err。
@@ -909,8 +903,7 @@ fn create_persistent_backend_by_unknown_engine_returns_error() {
     let registry = PluginRegistry::with_defaults();
 
     // Act
-    let result =
-        registry.create_persistent_backend_by("ghost_engine", Path::new("/tmp/ghost"));
+    let result = registry.create_persistent_backend_by("ghost_engine", Path::new("/tmp/ghost"));
 
     // Assert
     assert!(result.is_err(), "未知引擎类型应返回 Err");

@@ -19,7 +19,9 @@ fn gf_mul(mut a: u8, mut b: u8) -> u8 {
 }
 
 fn gf_inv(x: u8) -> u8 {
-    if x == 0 { return 0; }
+    if x == 0 {
+        return 0;
+    }
     let x2 = gf_mul(x, x);
     let x4 = gf_mul(x2, x2);
     let x8 = gf_mul(x4, x4);
@@ -27,7 +29,7 @@ fn gf_inv(x: u8) -> u8 {
     let x32 = gf_mul(x16, x16);
     let x64 = gf_mul(x32, x32);
     let x128 = gf_mul(x64, x64);
-    
+
     let r1 = gf_mul(x128, x64);
     let r2 = gf_mul(r1, x32);
     let r3 = gf_mul(r2, x16);
@@ -37,8 +39,14 @@ fn gf_inv(x: u8) -> u8 {
 }
 
 const T_FORWARD: [[u8; 8]; 8] = [
-    [1,0,1,1,0,0,1,1], [1,1,0,1,1,0,0,1], [0,1,1,0,1,1,0,0], [1,0,1,1,0,1,1,0],
-    [0,1,0,1,1,0,1,1], [1,0,1,0,1,1,0,1], [1,1,0,1,0,1,1,0], [0,1,1,0,1,0,1,1],
+    [1, 0, 1, 1, 0, 0, 1, 1],
+    [1, 1, 0, 1, 1, 0, 0, 1],
+    [0, 1, 1, 0, 1, 1, 0, 0],
+    [1, 0, 1, 1, 0, 1, 1, 0],
+    [0, 1, 0, 1, 1, 0, 1, 1],
+    [1, 0, 1, 0, 1, 1, 0, 1],
+    [1, 1, 0, 1, 0, 1, 1, 0],
+    [0, 1, 1, 0, 1, 0, 1, 1],
 ];
 
 fn affine_a(x: u8) -> u8 {
@@ -48,7 +56,7 @@ fn affine_a(x: u8) -> u8 {
         let mut parity = 0;
         let mut j = 0;
         while j < 8 {
-            parity ^= ((T_FORWARD[i as usize][j] & ((x >> (7-j)) & 1)) != 0) as u8;
+            parity ^= ((T_FORWARD[i as usize][j] & ((x >> (7 - j)) & 1)) != 0) as u8;
             j += 1;
         }
         out |= parity << (7 - i);
@@ -109,16 +117,16 @@ fn tau_table(a: u32) -> u32 {
 fn main() {
     println!("🔥 SM4 S-box 性能对比实测");
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    
+
     const ITERATIONS: u32 = 1_000_000;
     let test_val: u32 = 0x12345678;
-    
+
     // 预热
     for _ in 0..1000 {
         let _ = tau_bitsliced(test_val);
         let _ = tau_table(test_val);
     }
-    
+
     // 测试 bitsliced
     let start = Instant::now();
     let mut sum = 0u32;
@@ -128,11 +136,11 @@ fn main() {
     let duration = start.elapsed();
     let ns_per_op = duration.as_nanos() / ITERATIONS as u128;
     let ops_per_sec = ITERATIONS as f64 / duration.as_secs_f64();
-    
+
     println!("\n📊 bitsliced S-box（安全，恒时）：");
     println!("  单 tau 操作: {} ns", ns_per_op);
     println!("  吞吐量: {:.0} ops/sec", ops_per_sec);
-    
+
     // 测试查表
     let start = Instant::now();
     let mut sum2 = 0u32;
@@ -142,11 +150,11 @@ fn main() {
     let duration = start.elapsed();
     let ns_per_op_table = duration.as_nanos() / ITERATIONS as u128;
     let ops_per_sec_table = ITERATIONS as f64 / duration.as_secs_f64();
-    
+
     println!("\n📊 查表 S-box（高性能）：");
     println!("  单 tau 操作: {} ns", ns_per_op_table);
     println!("  吞吐量: {:.0} ops/sec", ops_per_sec_table);
-    
+
     // 计算加速比
     let speedup = ops_per_sec_table / ops_per_sec;
     println!("\n🎯 性能提升对比：");
@@ -154,7 +162,7 @@ fn main() {
     println!("  bitsliced: 基准 (1.0x)");
     println!("  查表 S-box: {:.1}x 提升", speedup);
     println!();
-    
+
     // 验证正确性
     let mut correct = true;
     for i in 0..=255u32 {
@@ -165,17 +173,23 @@ fn main() {
             break;
         }
     }
-    
+
     if correct {
         println!("✅ 正确性验证：两种实现结果完全一致！");
     }
-    
+
     // 换算 SM4 加密性能
     println!("\n📈 SM4 加密性能推算：");
-    println!("  bitsliced: {:.2} MB/s", (16.0 * ops_per_sec) / 1_000_000.0);
-    println!("  查表 S-box: {:.2} MB/s", (16.0 * ops_per_sec_table) / 1_000_000.0);
+    println!(
+        "  bitsliced: {:.2} MB/s",
+        (16.0 * ops_per_sec) / 1_000_000.0
+    );
+    println!(
+        "  查表 S-box: {:.2} MB/s",
+        (16.0 * ops_per_sec_table) / 1_000_000.0
+    );
     println!("  (基于 tau 操作 × 加密轮次估算)");
-    
+
     // 防止编译器优化掉
     if sum == 0 || sum2 == 0 {
         println!("\n(dummy output: {})", sum ^ sum2);

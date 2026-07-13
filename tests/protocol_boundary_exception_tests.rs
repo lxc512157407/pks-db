@@ -18,6 +18,7 @@
 //! - audit_log.rs / helpers：unix_to_utc 已知时间戳参数化、is_leap_year 边界。
 //! - types.rs：枚举全变体 serde roundtrip（参数化）、SortDirection 小写序列化。
 
+use pks_db::PksError;
 use pks_db::protocol::audit_log::AuditLogBuffer;
 use pks_db::protocol::audit_log_helpers::{is_leap_year, unix_to_utc};
 use pks_db::protocol::filter::{FilterOp, parse_filter};
@@ -28,11 +29,8 @@ use pks_db::protocol::response_batch::DsqpBatchTransaction;
 use pks_db::protocol::response_error::{DsqpError, DsqpSuggestion};
 use pks_db::protocol::response_error_code::DsqpErrorCode;
 use pks_db::protocol::response_warning::DsqpWarning;
-use pks_db::protocol::types::{
-    AggregateFunction, Pagination, SortDirection, UpdateOperation,
-};
+use pks_db::protocol::types::{AggregateFunction, Pagination, SortDirection, UpdateOperation};
 use pks_db::protocol::validate::{ABSOLUTE_MAX_LIMIT, validate_request};
-use pks_db::PksError;
 use rstest::rstest;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -250,9 +248,9 @@ fn parse_filter_nested_or_and_nor_combination() {
     match op {
         FilterOp::Or(groups) => {
             assert_eq!(groups.len(), 1, "顶层 Or 应包含 1 组条件");
-            let and_found = groups[0].iter().any(|(k, inner)| {
-                k == "$and" && matches!(inner, FilterOp::And(_))
-            });
+            let and_found = groups[0]
+                .iter()
+                .any(|(k, inner)| k == "$and" && matches!(inner, FilterOp::And(_)));
             assert!(and_found, "$or 内应嵌套 $and 变体");
         }
         other => panic!("期望 Or，实际 {:?}", other),
@@ -305,7 +303,11 @@ fn validate_limit_u64_max_rejected_by_absolute_cap() {
     let err = result.expect_err("u64::MAX limit 应被拒绝");
     match err {
         PksError::CapacityExceeded(msg) => {
-            assert!(msg.contains("limit must be 1-"), "错误消息应说明上限，实际: {}", msg);
+            assert!(
+                msg.contains("limit must be 1-"),
+                "错误消息应说明上限，实际: {}",
+                msg
+            );
         }
         other => panic!("期望 CapacityExceeded，实际 {:?}", other),
     }
@@ -328,7 +330,11 @@ fn validate_data_payload_exactly_16mb_passes() {
     // Act — 仅当序列化大小恰好 <= 16MB 时断言通过；否则跳过断言（环境差异保护）
     if serialized.len() <= TARGET_SIZE {
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-        assert!(result.is_ok(), "恰好 16MB 应通过，序列化大小 {}", serialized.len());
+        assert!(
+            result.is_ok(),
+            "恰好 16MB 应通过，序列化大小 {}",
+            serialized.len()
+        );
     }
 }
 
@@ -348,8 +354,16 @@ fn validate_data_payload_one_byte_over_16mb_rejected() {
     let err = result.expect_err("超过 16MB 应被拒绝");
     match err {
         PksError::CapacityExceeded(msg) => {
-            assert!(msg.contains("data payload size"), "错误消息应说明 data 大小，实际: {}", msg);
-            assert!(msg.contains("exceeds limit"), "错误消息应说明超限，实际: {}", msg);
+            assert!(
+                msg.contains("data payload size"),
+                "错误消息应说明 data 大小，实际: {}",
+                msg
+            );
+            assert!(
+                msg.contains("exceeds limit"),
+                "错误消息应说明超限，实际: {}",
+                msg
+            );
         }
         other => panic!("期望 CapacityExceeded，实际 {:?}", other),
     }
@@ -372,7 +386,11 @@ fn validate_single_filter_value_over_100k_nodes_rejected() {
     let err = result.expect_err("单个 val 超 100_000 节点应被拒绝");
     match err {
         PksError::ValidationError(msg) => {
-            assert!(msg.contains("node count"), "错误消息应说明节点数，实际: {}", msg);
+            assert!(
+                msg.contains("node count"),
+                "错误消息应说明节点数，实际: {}",
+                msg
+            );
         }
         other => panic!("期望 ValidationError，实际 {:?}", other),
     }
@@ -408,7 +426,10 @@ fn validate_whitespace_only_table_not_caught_by_empty_check() {
 
     // Assert — 当前实现仅检查 is_empty，空白串应通过 table 校验（记录为已知行为）
     // 这验证了"未做 trim"的实际行为，若未来加 trim 此测试需更新
-    assert!(result.is_ok(), "当前实现不 trim table，空白串通过校验（记录实际行为）");
+    assert!(
+        result.is_ok(),
+        "当前实现不 trim table，空白串通过校验（记录实际行为）"
+    );
 }
 
 // ===========================================================================
@@ -443,8 +464,16 @@ fn operation_from_str_surrounding_whitespace_rejected() {
     // Assert — 实现不做 trim，带空格的字符串落入未知分支
     assert!(result.is_err(), "前后空格应被拒绝（实现不做 trim）");
     let err = result.unwrap_err();
-    assert!(err.contains("未知操作"), "错误消息应说明未知操作，实际: {}", err);
-    assert!(err.contains("  select  "), "错误消息应包含原始输入，实际: {}", err);
+    assert!(
+        err.contains("未知操作"),
+        "错误消息应说明未知操作，实际: {}",
+        err
+    );
+    assert!(
+        err.contains("  select  "),
+        "错误消息应包含原始输入，实际: {}",
+        err
+    );
 }
 
 /// FromStr 未知操作错误消息应包含原始输入字符串。
@@ -493,7 +522,12 @@ fn operation_display_from_str_roundtrip(#[case] op: DsqpOperation) {
     let parsed = DsqpOperation::from_str(&display);
 
     // Assert
-    assert_eq!(parsed.unwrap(), op, "Display/FromStr 双向不一致: {}", display);
+    assert_eq!(
+        parsed.unwrap(),
+        op,
+        "Display/FromStr 双向不一致: {}",
+        display
+    );
 }
 
 /// Display 输出应与 all_operation_names() 中的规范名一一对应。
@@ -513,7 +547,9 @@ fn operation_display_matches_canonical_name(#[case] op: DsqpOperation, #[case] c
     assert_eq!(display, canonical, "Display 输出与规范名不一致");
     // 同时验证该规范名确实在 all_operation_names 列表中
     assert!(
-        DsqpOperation::all_operation_names().iter().any(|n| *n == canonical),
+        DsqpOperation::all_operation_names()
+            .iter()
+            .any(|n| *n == canonical),
         "规范名 {} 不在 all_operation_names 中",
         canonical
     );
@@ -624,7 +660,10 @@ fn response_from_error_table_not_found_maps_correctly() {
     assert_eq!(resp.status, "error");
     assert_eq!(resp.error_code, Some(DsqpErrorCode::TableNotFound));
     assert_eq!(resp.retryable, Some(false));
-    assert!(resp.error.as_ref().unwrap().contains("users"), "错误消息应含表名");
+    assert!(
+        resp.error.as_ref().unwrap().contains("users"),
+        "错误消息应含表名"
+    );
 }
 
 /// from_error 对 PksError::PermissionDenied 应映射为 DsqpErrorCode::ActionNotAllowed。
@@ -689,8 +728,16 @@ fn dsqp_error_display_includes_code_and_message() {
     let display = err.to_string();
 
     // Assert
-    assert!(display.contains("NOT_FOUND"), "Display 应含错误码，实际: {}", display);
-    assert!(display.contains("用户 123 不存在"), "Display 应含消息，实际: {}", display);
+    assert!(
+        display.contains("NOT_FOUND"),
+        "Display 应含错误码，实际: {}",
+        display
+    );
+    assert!(
+        display.contains("用户 123 不存在"),
+        "Display 应含消息，实际: {}",
+        display
+    );
 }
 
 /// DsqpSuggestion 序列化时应省略 None 的 corrected_query 字段。
@@ -707,7 +754,11 @@ fn dsqp_suggestion_serialize_omits_none_corrected_query() {
 
     // Assert
     assert!(json.contains("请检查字段名"));
-    assert!(!json.contains("corrected_query"), "None 字段应被省略，实际: {}", json);
+    assert!(
+        !json.contains("corrected_query"),
+        "None 字段应被省略，实际: {}",
+        json
+    );
 }
 
 /// DsqpWarning 通过结构体字面量构造自定义 code/message 应保留原值。
@@ -774,7 +825,10 @@ fn response_batch_empty_operations_roundtrip() {
     let parsed: DsqpBatchTransaction = serde_json::from_str(&json).expect("反序列化失败");
 
     // Assert
-    assert!(parsed.operations.is_empty(), "空 operations 应 roundtrip 为空");
+    assert!(
+        parsed.operations.is_empty(),
+        "空 operations 应 roundtrip 为空"
+    );
     assert!(parsed.isolation_level.is_none());
     assert!(parsed.timeout_ms.is_none());
 }
@@ -830,11 +884,24 @@ fn dry_run_result_exactly_five_errors_no_truncation() {
 
     // Assert — 5 条恰好不截断，无 "(…+N more)" 后缀
     let error_msg = resp.error.as_ref().expect("应有错误消息");
-    assert!(error_msg.contains("5 errors"), "应显示 5 errors（复数），实际: {}", error_msg);
-    assert!(!error_msg.contains("more"), "5 条恰好不截断，实际: {}", error_msg);
+    assert!(
+        error_msg.contains("5 errors"),
+        "应显示 5 errors（复数），实际: {}",
+        error_msg
+    );
+    assert!(
+        !error_msg.contains("more"),
+        "5 条恰好不截断，实际: {}",
+        error_msg
+    );
     // 每条 issue 都应出现
     for i in 0..5 {
-        assert!(error_msg.contains(&format!("问题{}", i)), "应包含问题{}，实际: {}", i, error_msg);
+        assert!(
+            error_msg.contains(&format!("问题{}", i)),
+            "应包含问题{}，实际: {}",
+            i,
+            error_msg
+        );
     }
 }
 
@@ -862,8 +929,8 @@ fn response_default_is_success_with_empty_data() {
 #[test]
 fn change_event_id_i64_max_preserved_in_to_value() {
     // Arrange
-    use pks_db::protocol::event::ChangeEvent;
     use pks_db::protocol::ChangeEventType;
+    use pks_db::protocol::event::ChangeEvent;
     let event = ChangeEvent {
         event_type: ChangeEventType::Insert,
         table: "users".into(),
@@ -885,8 +952,8 @@ fn change_event_id_i64_max_preserved_in_to_value() {
 #[test]
 fn change_event_id_i64_min_negative_preserved() {
     // Arrange
-    use pks_db::protocol::event::ChangeEvent;
     use pks_db::protocol::ChangeEventType;
+    use pks_db::protocol::event::ChangeEvent;
     let event = ChangeEvent {
         event_type: ChangeEventType::Delete,
         table: "logs".into(),
@@ -924,7 +991,10 @@ fn change_event_id_i64_min_negative_preserved() {
 #[case(68_169_600, (1972, 2, 29, 0, 0, 0))]
 // 68_173_261 = 68_169_600 + 3661（1h1m1s）→ 1972-02-29 01:01:01
 #[case(68_173_261, (1972, 2, 29, 1, 1, 1))]
-fn unix_to_utc_known_timestamps(#[case] secs: u64, #[case] expected: (u32, u32, u32, u32, u32, u32)) {
+fn unix_to_utc_known_timestamps(
+    #[case] secs: u64,
+    #[case] expected: (u32, u32, u32, u32, u32, u32),
+) {
     // Act
     let result = unix_to_utc(secs);
 
@@ -1030,9 +1100,13 @@ fn sort_direction_serializes_to_lowercase(#[case] dir: SortDirection, #[case] ex
 #[rstest]
 #[case("asc", SortDirection::Asc)]
 #[case("desc", SortDirection::Desc)]
-fn sort_direction_deserializes_from_lowercase(#[case] input: &str, #[case] expected: SortDirection) {
+fn sort_direction_deserializes_from_lowercase(
+    #[case] input: &str,
+    #[case] expected: SortDirection,
+) {
     // Act
-    let result: SortDirection = serde_json::from_str(&format!("\"{}\"", input)).expect("反序列化失败");
+    let result: SortDirection =
+        serde_json::from_str(&format!("\"{}\"", input)).expect("反序列化失败");
 
     // Assert
     assert_eq!(result, expected);
@@ -1214,7 +1288,8 @@ fn validate_value_exactly_100k_nodes_passes() {
     let mut req = DsqpRequest::default();
     req.operation = DsqpOperation::Select;
     req.table = "users".into();
-    req.filters.insert("data".into(), serde_json::Value::Array(arr));
+    req.filters
+        .insert("data".into(), serde_json::Value::Array(arr));
 
     // Act
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);

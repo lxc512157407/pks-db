@@ -268,8 +268,8 @@ impl PaxBackend {
                 let path = entry.path();
                 if path.extension().and_then(|e| e.to_str()) == Some("json") {
                     let json = std::fs::read_to_string(&path)?;
-                    let entity: crate::entity::EntityDef = serde_json::from_str(&json)
-                        .map_err(|e| {
+                    let entity: crate::entity::EntityDef =
+                        serde_json::from_str(&json).map_err(|e| {
                             PksError::StorageError(format!(
                                 "反序列化 schema {} 失败: {}",
                                 path.display(),
@@ -299,14 +299,9 @@ impl PaxBackend {
                 Some(e) => e.clone(),
                 None => continue, // schema 被并发删除，跳过
             };
-            let table = utils::load_table_from_file(&pax_path, &entity)
-                .map_err(|e| {
-                    PksError::StorageError(format!(
-                        "加载 PAX 文件 {} 失败: {}",
-                        pax_path.display(),
-                        e
-                    ))
-                })?;
+            let table = utils::load_table_from_file(&pax_path, &entity).map_err(|e| {
+                PksError::StorageError(format!("加载 PAX 文件 {} 失败: {}", pax_path.display(), e))
+            })?;
             tables.insert(name.clone(), table);
         }
         drop(tables);

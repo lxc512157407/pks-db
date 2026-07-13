@@ -13,13 +13,32 @@ fn make_db() -> PksDb {
     db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "age".to_string(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "name".to_string(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "active".to_string(), field_type: FieldType::Bool, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "active".to_string(),
+                field_type: FieldType::Bool,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("创建表失败");
+    })
+    .expect("创建表失败");
     db
 }
 
@@ -36,12 +55,14 @@ fn insert_string_into_i64_field() {
     match result {
         Ok(resp) => {
             // 如果成功，读回来检查
-            let r = db.execute(&DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "t".to_string(),
-                filters: HashMap::from([("id".to_string(), json!(1))]),
-                ..Default::default()
-            }).expect("查询失败");
+            let r = db
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "t".to_string(),
+                    filters: HashMap::from([("id".to_string(), json!(1))]),
+                    ..Default::default()
+                })
+                .expect("查询失败");
             println!("插入字符串到i64字段：data={:?}", r.data);
             // 如果存了 "twenty"，说明类型验证缺失
         }
@@ -59,12 +80,14 @@ fn insert_number_into_string_field() {
         data: json!({"id": 1, "name": 12345}),
         ..Default::default()
     });
-    let r = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let r = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
     let name = r.data.first().and_then(|row| row.get("name"));
     println!("数字插入String字段: {:?}", name);
 }
@@ -79,12 +102,14 @@ fn insert_string_into_bool_field() {
         data: json!({"id": 1, "active": "yes"}),
         ..Default::default()
     });
-    let r = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let r = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
     let active = r.data.first().and_then(|row| row.get("active"));
     println!("字符串插入Bool字段: {:?}", active);
 }
@@ -99,12 +124,14 @@ fn insert_float_into_i64_field() {
         data: json!({"id": 1, "age": 25.9}),
         ..Default::default()
     });
-    let r = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let r = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
     let age = r.data.first().and_then(|row| row.get("age")).cloned();
     println!("浮点25.9插入i64字段: {:?}", age);
     // 如果静默截断为25或存为25.9，都是潜在问题
@@ -138,12 +165,14 @@ fn insert_unknown_field() {
         data: json!({"id": 1, "unknown_field": "value", "another": 999}),
         ..Default::default()
     });
-    let r = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let r = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
     println!("未知字段插入后行: {:?}", r.data.first());
     // 未知字段是否被存储？是否被忽略？
 }
@@ -160,13 +189,18 @@ fn insert_array_into_scalar_field() {
     });
     match result {
         Ok(_) => {
-            let r = db.execute(&DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "t".to_string(),
-                filters: HashMap::from([("id".to_string(), json!(1))]),
-                ..Default::default()
-            }).expect("查询失败");
-            println!("数组插入i64字段: {:?}", r.data.first().and_then(|row| row.get("age")));
+            let r = db
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "t".to_string(),
+                    filters: HashMap::from([("id".to_string(), json!(1))]),
+                    ..Default::default()
+                })
+                .expect("查询失败");
+            println!(
+                "数组插入i64字段: {:?}",
+                r.data.first().and_then(|row| row.get("age"))
+            );
         }
         Err(e) => println!("正确拒绝数组: {}", e),
     }
@@ -182,11 +216,16 @@ fn insert_object_into_scalar_field() {
         data: json!({"id": 1, "age": {"nested": "object"}}),
         ..Default::default()
     });
-    let r = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
-    println!("对象插入i64字段: {:?}", r.data.first().and_then(|row| row.get("age")).cloned());
+    let r = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
+    println!(
+        "对象插入i64字段: {:?}",
+        r.data.first().and_then(|row| row.get("age")).cloned()
+    );
 }

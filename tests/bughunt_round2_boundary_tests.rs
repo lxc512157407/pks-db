@@ -175,10 +175,7 @@ fn bughunt_bloom_count_after_many_inserts() {
 fn bughunt_murmur3_empty_key() {
     let h = murmur3_64(b"", 0);
     // 空 key 不应产生 0（finalize 有非零常量加成）
-    assert_ne!(
-        h, 0,
-        "空 key 不应产生 0 哈希值（finalize 有非零常量保护）"
-    );
+    assert_ne!(h, 0, "空 key 不应产生 0 哈希值（finalize 有非零常量保护）");
 }
 
 /// 边界：1 字节 key
@@ -307,10 +304,7 @@ fn bughunt_aeris_query_range_inverted() {
     let result = f.query_range(200, 0);
     // 反转范围可能仍返回 block（因为 segment 匹配是 key_end >= low || key_start <= high）
     // 这是一个边界行为验证
-    assert!(
-        result.len() <= 3,
-        "反转范围查询不应返回超范围结果"
-    );
+    assert!(result.len() <= 3, "反转范围查询不应返回超范围结果");
 }
 
 /// 边界：单块 filter 查询
@@ -332,10 +326,7 @@ fn bughunt_aeris_query_range_negative_keys() {
     let f = AerisFilter::build(mins, maxs);
 
     let result = f.query_range(-150, -50);
-    assert!(
-        !result.is_empty(),
-        "负数范围 [-150, -50] 应匹配到 block"
-    );
+    assert!(!result.is_empty(), "负数范围 [-150, -50] 应匹配到 block");
 }
 
 /// 边界：查询完全在范围外
@@ -427,10 +418,7 @@ fn bughunt_aeris_extreme_keys() {
 
     // 查询不应 panic
     let result = f.query_range(i64::MIN, i64::MAX);
-    assert!(
-        !result.is_empty(),
-        "全范围查询应返回 block"
-    );
+    assert!(!result.is_empty(), "全范围查询应返回 block");
 }
 
 // =========================================================================
@@ -572,11 +560,7 @@ fn bughunt_mask_email_invalid_domain_long_local() {
     let masked = result.as_str().unwrap();
     // 这是一个逻辑问题：无效 domain 的邮箱走通用掩码时丢失了 '@'
     // 测试记录当前行为（可能需要修复以保留 '@'）
-    assert!(
-        masked.contains('*'),
-        "掩码值应包含 *: got {}",
-        masked
-    );
+    assert!(masked.contains('*'), "掩码值应包含 *: got {}", masked);
 }
 
 /// 边界：正常邮箱
@@ -673,11 +657,7 @@ fn bughunt_mask_multiple_at_signs() {
     // 第一个 @ 处分割：local="a", domain="@b@c.com"
     // domain.len() > 1, local.chars().count()=1 <= 1
     // 返回 "*@b@c.com"
-    assert!(
-        masked.contains("*"),
-        "多 @ 字符串应被掩码: got {}",
-        masked
-    );
+    assert!(masked.contains("*"), "多 @ 字符串应被掩码: got {}", masked);
 }
 
 /// 边界：只有 @ 符号
@@ -713,10 +693,7 @@ fn bughunt_field_bloom_empty_query() {
 fn bughunt_field_bloom_insert_then_query() {
     let mut fbf = FieldBloomFilters::new();
     fbf.insert("name", "Alice", 100);
-    assert!(
-        fbf.might_contain("name", "Alice"),
-        "已插入的值应被检测到"
-    );
+    assert!(fbf.might_contain("name", "Alice"), "已插入的值应被检测到");
 }
 
 /// 边界：has_field

@@ -124,9 +124,7 @@ fn kg_triple_backup_restore_roundtrip() {
     }
 
     // Act — backup
-    let backup_resp = db
-        .execute(&confirmed_backup(&path))
-        .expect("backup 失败");
+    let backup_resp = db.execute(&confirmed_backup(&path)).expect("backup 失败");
 
     // Assert — backup 响应 kg_triples 应 ≥ 2
     let kg_in_backup = backup_resp.data[0]["kg_triples"]
@@ -190,9 +188,7 @@ fn graph_edge_backup_restore_roundtrip() {
     }
 
     // Act — backup
-    let backup_resp = db
-        .execute(&confirmed_backup(&path))
-        .expect("backup 失败");
+    let backup_resp = db.execute(&confirmed_backup(&path)).expect("backup 失败");
 
     // Assert — graph_edges 应 ≥ 3（注意：heavy_edges 可能过滤部分边，至少应 > 0）
     let edges_in_backup = backup_resp.data[0]["graph_edges"]
@@ -235,9 +231,7 @@ fn text_index_backup_restore_roundtrip() {
     let db = db_with_text_table();
 
     // Act — backup
-    let backup_resp = db
-        .execute(&confirmed_backup(&path))
-        .expect("backup 失败");
+    let backup_resp = db.execute(&confirmed_backup(&path)).expect("backup 失败");
 
     // Assert — text_tables 应 ≥ 1（docs 表有文本索引）
     let text_in_backup = backup_resp.data[0]["text_tables"]

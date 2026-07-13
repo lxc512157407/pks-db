@@ -9,17 +9,23 @@ fn make_db_with_data() -> PksDb {
     let db = PksDb::open_memory().expect("创建DB失败");
     db.create_table(EntityDef {
         table_name: "t".to_string(),
-        fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-        ],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
-    }).expect("创建表失败");
+    })
+    .expect("创建表失败");
     db.execute(&DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "t".to_string(),
         data: json!({"id": 1}),
         ..Default::default()
-    }).expect("插入失败");
+    })
+    .expect("插入失败");
     db
 }
 
@@ -32,7 +38,8 @@ fn select_after_drop_table() {
         confirm: Some("force".to_string()),
         table: "t".to_string(),
         ..Default::default()
-    }).expect("drop_table失败");
+    })
+    .expect("drop_table失败");
 
     let result = db.execute(&DsqpRequest {
         operation: DsqpOperation::Select,
@@ -54,7 +61,8 @@ fn insert_after_drop_table() {
         confirm: Some("force".to_string()),
         table: "t".to_string(),
         ..Default::default()
-    }).expect("drop失败");
+    })
+    .expect("drop失败");
 
     let result = db.execute(&DsqpRequest {
         operation: DsqpOperation::Insert,
@@ -62,7 +70,10 @@ fn insert_after_drop_table() {
         data: json!({"id": 99}),
         ..Default::default()
     });
-    assert!(result.is_err() || result.unwrap().status == "error", "drop后insert应失败");
+    assert!(
+        result.is_err() || result.unwrap().status == "error",
+        "drop后insert应失败"
+    );
 }
 
 /// drop 不存在的表
@@ -91,17 +102,29 @@ fn recreate_after_drop() {
         confirm: Some("force".to_string()),
         table: "t".to_string(),
         ..Default::default()
-    }).expect("drop失败");
+    })
+    .expect("drop失败");
 
     // 重建
     db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "new_field".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "new_field".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("重建应成功");
+    })
+    .expect("重建应成功");
 
     // 插入新数据
     db.execute(&DsqpRequest {
@@ -109,13 +132,16 @@ fn recreate_after_drop() {
         table: "t".to_string(),
         data: json!({"id": 1, "new_field": "fresh"}),
         ..Default::default()
-    }).expect("插入失败");
+    })
+    .expect("插入失败");
 
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     // drop后重建应清空旧数据
     assert_eq!(resp.data.len(), 1, "drop后重建应只有新插入的1条");

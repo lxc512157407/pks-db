@@ -153,11 +153,7 @@ impl FewShotAdapter {
             .map(|(p, f)| p * f)
             .sum();
         // f32 溢出（如大输入相乘得 inf、inf+-inf 得 NaN）兜底为 0，保证预测有限
-        if sum.is_finite() {
-            sum
-        } else {
-            0.0
-        }
+        if sum.is_finite() { sum } else { 0.0 }
     }
 
     /// 返回统计信息：(元训练轮数, 已适应工作负载数)

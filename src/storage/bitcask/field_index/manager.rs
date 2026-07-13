@@ -5,9 +5,9 @@
 /// 以及 clear / rebuild_from_records 等操作。
 use std::collections::{HashMap, HashSet};
 
-use crate::storage::binary_codec::{decode_value_from_bytes, skip_value};
 use super::normalize::normalize_field_value;
 use super::posting::FieldPostingIndex;
+use crate::storage::binary_codec::{decode_value_from_bytes, skip_value};
 
 /// 多字段索引管理器
 ///

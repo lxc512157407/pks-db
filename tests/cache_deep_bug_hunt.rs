@@ -10,14 +10,14 @@
 //! S-3 迁移：全局 static 缓存已改为实例级 CacheManager。并发测试通过 Arc<CacheManager>
 //! 在线程间共享同一实例。
 
-use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
-use pks_db::cache::filter_plan::FilterOp;
 use pks_db::cache::CacheManager;
+use pks_db::cache::filter_plan::FilterOp;
+use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
 use pks_db::protocol::DsqpResponse;
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::thread;
-use serde_json::json;
 
 // ============================================================================
 // BUG HUNT #12: JSON 序列化非确定性导致的指纹不一致
@@ -264,8 +264,8 @@ fn bug_filter_range_with_reversed_bounds() {
 #[test]
 fn bug_unicode_normalization_fingerprint_collision() {
     // é 可以有两种形式：组合字符 (e + ́) 和预组合字符 (é)
-    let composed = "é";  // U+00E9
-    let decomposed = "e\u{0301}";  // e + combining acute
+    let composed = "é"; // U+00E9
+    let decomposed = "e\u{0301}"; // e + combining acute
 
     let mut filters1 = HashMap::new();
     filters1.insert("text".to_string(), json!(composed));

@@ -84,10 +84,7 @@ impl AriesRecovery {
     /// # Returns
     /// - `Vec<WalEntry>`: 需要重放的 Redo 条目（已过滤已提交事务的更新）
     /// - `Vec<WalEntry>`: 需要回滚的 Undo 条目（未提交事务的逆序）
-    pub fn recover(
-        &mut self,
-        entries: &[WalEntry],
-    ) -> (Vec<WalEntry>, Vec<WalEntry>) {
+    pub fn recover(&mut self, entries: &[WalEntry]) -> (Vec<WalEntry>, Vec<WalEntry>) {
         // Phase 1: Analysis
         self.analysis(entries);
 
@@ -187,9 +184,8 @@ impl AriesRecovery {
                     txn.last_lsn = entry.lsn;
                     // CLR 的 data 中存储了被撤销操作的 prev_lsn
                     if entry.data.len() >= 8 {
-                        let undone_lsn = u64::from_le_bytes(
-                            entry.data[0..8].try_into().unwrap_or([0; 8]),
-                        );
+                        let undone_lsn =
+                            u64::from_le_bytes(entry.data[0..8].try_into().unwrap_or([0; 8]));
                         txn.undo_next_lsn = undone_lsn;
                     }
                 }

@@ -40,12 +40,19 @@ impl PksSessionContext {
     }
 
     /// 注册单张表（若已注册则跳过）。
-    pub fn register_table(&self, table: &str, entity: Arc<EntityDef>) -> datafusion::common::Result<()> {
+    pub fn register_table(
+        &self,
+        table: &str,
+        entity: Arc<EntityDef>,
+    ) -> datafusion::common::Result<()> {
         if self.ctx.table_exist(table)? {
             return Ok(());
         }
         let provider = PksTableProvider::new(Arc::clone(&self.storage), table, entity);
-        let _replaced = self.ctx.register_table(table.to_string(), Arc::new(provider) as Arc<dyn TableProvider>)?;
+        let _replaced = self.ctx.register_table(
+            table.to_string(),
+            Arc::new(provider) as Arc<dyn TableProvider>,
+        )?;
         Ok(())
     }
 
@@ -60,9 +67,10 @@ impl PksSessionContext {
             }
             let entity = Arc::new(entry.value().clone());
             let provider = PksTableProvider::new(Arc::clone(&self.storage), entry.key(), entity);
-            let _replaced = self
-                .ctx
-                .register_table(entry.key().to_string(), Arc::new(provider) as Arc<dyn TableProvider>)?;
+            let _replaced = self.ctx.register_table(
+                entry.key().to_string(),
+                Arc::new(provider) as Arc<dyn TableProvider>,
+            )?;
         }
         Ok(())
     }
@@ -71,7 +79,10 @@ impl PksSessionContext {
     ///
     /// 自动确保所有已建表注册进 DataFusion 后再执行。复杂查询（JOIN/子查询/聚合）由
     /// DataFusion 执行引擎承担——这是 DSQP 路径做不到的能力。
-    pub async fn sql(&self, sql: &str) -> datafusion::common::Result<Vec<datafusion::arrow::record_batch::RecordBatch>> {
+    pub async fn sql(
+        &self,
+        sql: &str,
+    ) -> datafusion::common::Result<Vec<datafusion::arrow::record_batch::RecordBatch>> {
         self.register_all()?;
         let df = self.ctx.sql(sql).await?;
         df.collect().await

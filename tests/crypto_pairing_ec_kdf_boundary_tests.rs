@@ -29,8 +29,8 @@ use pks_db::crypto::hedged_nonce::generate_hedged_nonce;
 use pks_db::crypto::kdf::kdf;
 use pks_db::crypto::sm3::Sm3Hash;
 use pks_db::crypto::sm9::{
-    ec2_is_on_curve, ec2_scalar_mul, g2_frobenius_p, g2_frobenius_p2_neg, g2_generator, gt_pow_mont,
-    scalar_mul_ec, sm9_pairing, sm9_pairing_available, sm9_pairing_g1, G1Jacobian, G2Jacobian,
+    G1Jacobian, G2Jacobian, ec2_is_on_curve, ec2_scalar_mul, g2_frobenius_p, g2_frobenius_p2_neg,
+    g2_generator, gt_pow_mont, scalar_mul_ec, sm9_pairing, sm9_pairing_available, sm9_pairing_g1,
 };
 use rstest::rstest;
 
@@ -194,10 +194,7 @@ fn frobenius_p2_neg_preserves_on_twist_curve() {
     let q2 = g2_frobenius_p2_neg(&g2, curve.p);
 
     // Assert
-    assert!(
-        ec2_is_on_curve(&q2, &curve),
-        "-π_p²(Q) 必须仍在扭转曲线上"
-    );
+    assert!(ec2_is_on_curve(&q2, &curve), "-π_p²(Q) 必须仍在扭转曲线上");
     assert!(!q2.is_infinity(), "-π_p²(生成元) 不应为无穷远点");
 }
 
@@ -369,7 +366,10 @@ fn g2_jacobian_infinity_construction_is_infinity() {
     let j = G2Jacobian::from_affine(&g2_inf);
 
     // Assert
-    assert!(j.is_infinity(), "从 G2 无穷远点构造的 Jacobian 应为 identity");
+    assert!(
+        j.is_infinity(),
+        "从 G2 无穷远点构造的 Jacobian 应为 identity"
+    );
 }
 
 // ============================================================================
@@ -486,7 +486,11 @@ fn sm2_scalar_mul_pub_g_one_yields_generator() {
     let result = curve.scalar_mul_pub_g(&U256::ONE);
 
     // Assert
-    assert_eq!(result, curve.generator(), "scalar_mul_pub_g(1) 必须等于生成元 G");
+    assert_eq!(
+        result,
+        curve.generator(),
+        "scalar_mul_pub_g(1) 必须等于生成元 G"
+    );
 }
 
 /// 验证 SM2 scalar_mul_pub_g(0) = O（零标量边界，公开路径）。
@@ -614,7 +618,10 @@ fn sm2_infinity_point_flag_correct() {
     let inf = EcPoint::infinity(curve.p);
 
     // Act + Assert
-    assert!(inf.is_infinity(), "infinity() 创建的点必须 is_infinity=true");
+    assert!(
+        inf.is_infinity(),
+        "infinity() 创建的点必须 is_infinity=true"
+    );
     assert!(!curve.generator().is_infinity(), "生成元不应是无穷远点");
 }
 
@@ -640,7 +647,10 @@ fn sm2_curve_params_basic_consistency() {
     // Act + Assert — 参数基本不变量
     assert!(!curve.p.is_zero(), "p 不能为零");
     assert!(!curve.n.is_zero(), "n 不能为零");
-    assert!(!curve.gx.is_zero() || !curve.gy.is_zero(), "生成元坐标不能全零");
+    assert!(
+        !curve.gx.is_zero() || !curve.gy.is_zero(),
+        "生成元坐标不能全零"
+    );
 }
 
 // ============================================================================
@@ -833,7 +843,10 @@ fn kdf_one_byte_is_first_byte_of_sm3_counter_one() {
 
     // Assert
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0], expected_full[0], "单字节输出应为 SM3(z||ct=1) 首字节");
+    assert_eq!(
+        out[0], expected_full[0],
+        "单字节输出应为 SM3(z||ct=1) 首字节"
+    );
 }
 
 /// 验证 KDF 空密钥材料仍正常派生（空输入边界）。
@@ -962,10 +975,8 @@ fn hedged_nonce_different_message_different_output() {
     let priv_key = U256::new(0xAAAABBBBCCCCDDDD, 0, 0, 0);
 
     // Act
-    let k1 = generate_hedged_nonce(&priv_key, b"message-one")
-        .expect("msg1 生成失败");
-    let k2 = generate_hedged_nonce(&priv_key, b"message-two")
-        .expect("msg2 生成失败");
+    let k1 = generate_hedged_nonce(&priv_key, b"message-one").expect("msg1 生成失败");
+    let k2 = generate_hedged_nonce(&priv_key, b"message-two").expect("msg2 生成失败");
 
     // Assert — prefix 吸收了消息，不同消息的前缀不同
     assert_ne!(k1, k2, "不同消息应产生不同的 hedged nonce 前缀");

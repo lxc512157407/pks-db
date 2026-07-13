@@ -10,9 +10,7 @@
 use pks_db::storage::vector::litune::{
     DotKnobSelector, LiTuneConfig, LiTuneOptimizer, QueryObservation, TunableParam,
 };
-use pks_db::storage::vector::quake_adaptive::partition::{
-    PartitionAction, QuakePartitionManager,
-};
+use pks_db::storage::vector::quake_adaptive::partition::{PartitionAction, QuakePartitionManager};
 use pks_db::storage::vector::quake_adaptive::predictor::{QueryRange, QueryWorkloadPredictor};
 use pks_db::storage::vector::quake_adaptive::selector::{IndexCandidate, UTuneIndexSelector};
 
@@ -26,8 +24,14 @@ fn predictor_ewma_newest_query_highest_weight() {
     // 最新数据应获得最大权重，但原代码给最旧数据最大权重
     let mut p = QueryWorkloadPredictor::new();
     // 记录：第一个是 [0, 10]，第二个（最新）是 [100, 110]
-    p.record_query(QueryRange { low: 0.0, high: 10.0 });
-    p.record_query(QueryRange { low: 100.0, high: 110.0 });
+    p.record_query(QueryRange {
+        low: 0.0,
+        high: 10.0,
+    });
+    p.record_query(QueryRange {
+        low: 100.0,
+        high: 110.0,
+    });
 
     let pred = p.predict().expect("应返回预测");
     // 最新数据 (100, 110) 应有更大权重，预测值应偏向 100 而非 0
@@ -53,7 +57,10 @@ fn predictor_predict_empty_returns_none() {
 #[test]
 fn predictor_predict_single_query() {
     let mut p = QueryWorkloadPredictor::new();
-    p.record_query(QueryRange { low: 5.0, high: 15.0 });
+    p.record_query(QueryRange {
+        low: 5.0,
+        high: 15.0,
+    });
     let pred = p.predict().expect("单条记录应返回预测");
     // 单条记录 EWMA 应等于该记录
     assert!((pred.low - 5.0).abs() < 0.5, "单条预测 low 应接近 5.0");
@@ -63,20 +70,32 @@ fn predictor_predict_single_query() {
 #[test]
 fn predictor_check_prediction_hit() {
     let mut p = QueryWorkloadPredictor::new();
-    p.record_query(QueryRange { low: 0.0, high: 10.0 });
+    p.record_query(QueryRange {
+        low: 0.0,
+        high: 10.0,
+    });
     let _pred = p.predict().expect("应有预测");
     // 实际查询与预测重叠 → 命中
-    p.check_prediction(QueryRange { low: 5.0, high: 15.0 });
+    p.check_prediction(QueryRange {
+        low: 5.0,
+        high: 15.0,
+    });
     assert!(p.accuracy() > 0.0, "应命中");
 }
 
 #[test]
 fn predictor_check_prediction_miss() {
     let mut p = QueryWorkloadPredictor::new();
-    p.record_query(QueryRange { low: 0.0, high: 10.0 });
+    p.record_query(QueryRange {
+        low: 0.0,
+        high: 10.0,
+    });
     p.predict();
     // 完全不重叠
-    p.check_prediction(QueryRange { low: 100.0, high: 200.0 });
+    p.check_prediction(QueryRange {
+        low: 100.0,
+        high: 200.0,
+    });
     assert_eq!(p.accuracy(), 0.0, "不应命中");
 }
 
@@ -98,9 +117,15 @@ fn predictor_window_overflow_no_panic() {
 #[test]
 fn predictor_check_without_predict_no_crash() {
     let mut p = QueryWorkloadPredictor::new();
-    p.record_query(QueryRange { low: 0.0, high: 10.0 });
+    p.record_query(QueryRange {
+        low: 0.0,
+        high: 10.0,
+    });
     // 不调用 predict 直接 check，predicted_range = None
-    p.check_prediction(QueryRange { low: 0.0, high: 10.0 });
+    p.check_prediction(QueryRange {
+        low: 0.0,
+        high: 10.0,
+    });
     assert_eq!(p.accuracy(), 0.0);
 }
 
@@ -181,10 +206,7 @@ fn litune_epsilon_decays() {
         final_epsilon,
         initial_epsilon
     );
-    assert!(
-        final_epsilon >= 0.05,
-        "epsilon 不应低于 min_epsilon (0.05)"
-    );
+    assert!(final_epsilon >= 0.05, "epsilon 不应低于 min_epsilon (0.05)");
 }
 
 #[test]
@@ -330,9 +352,7 @@ fn quake_boundary_size_keeps() {
     }
     let actions = mgr.decide_actions();
     assert!(
-        actions
-            .iter()
-            .any(|(_, a)| *a == PartitionAction::Keep),
+        actions.iter().any(|(_, a)| *a == PartitionAction::Keep),
         "恰好等于 split 阈值应 Keep"
     );
 }
@@ -416,10 +436,7 @@ fn utune_record_and_exploit() {
             break;
         }
     }
-    assert!(
-        found_hnsw_exploit,
-        "足够观测后应利用 Hnsw（最优索引）"
-    );
+    assert!(found_hnsw_exploit, "足够观测后应利用 Hnsw（最优索引）");
 }
 
 #[test]
@@ -427,9 +444,7 @@ fn utune_record_nan_recall_no_panic() {
     let mut sel = UTuneIndexSelector::new();
     sel.record_result(IndexCandidate::Hnsw, 10, f32::NAN);
     sel.record_result(IndexCandidate::Hnsw, 20, 0.9);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        sel.select()
-    }));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sel.select()));
     assert!(result.is_ok(), "【异常】NaN recall 不应 panic");
 }
 
@@ -507,8 +522,5 @@ fn utune_uncertainty_decreases_with_data() {
     }
     let final_unc = sel.uncertainty();
     // epsilon 随不确定性降低 → 可能降低
-    assert!(
-        final_unc <= 0.5 + 0.001,
-        "不确定性应不超 max_epsilon"
-    );
+    assert!(final_unc <= 0.5 + 0.001, "不确定性应不超 max_epsilon");
 }

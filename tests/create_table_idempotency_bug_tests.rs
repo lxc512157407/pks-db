@@ -16,18 +16,39 @@ fn duplicate_create_table_silent_overwrite() {
     db.create_table(EntityDef {
         table_name: "t1".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "a".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "a".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("第一次创建应成功");
+    })
+    .expect("第一次创建应成功");
 
     // 第二次：同表名 t1，但字段变成 b（不同schema）
     let result = db.create_table(EntityDef {
         table_name: "t1".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "b".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "b".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     });
@@ -37,7 +58,10 @@ fn duplicate_create_table_silent_overwrite() {
             println!("BUG: 重复 create_table 静默覆盖成功（应报错）");
             // 验证 schema 是否被覆盖
             let entity = db.get_entity("t1").expect("应能获取entity");
-            println!("覆盖后字段: {:?}", entity.fields.iter().map(|f| &f.name).collect::<Vec<_>>());
+            println!(
+                "覆盖后字段: {:?}",
+                entity.fields.iter().map(|f| &f.name).collect::<Vec<_>>()
+            );
         }
         Err(e) => println!("正确拒绝重复创建: {}", e),
     }
@@ -49,14 +73,28 @@ fn different_table_names_ok() {
     let db = PksDb::open_memory().expect("创建DB失败");
     db.create_table(EntityDef {
         table_name: "t1".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
-    }).expect("t1应成功");
+    })
+    .expect("t1应成功");
     db.create_table(EntityDef {
         table_name: "t2".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
-    }).expect("t2应成功");
+    })
+    .expect("t2应成功");
 }
 
 /// Bug验证：覆盖后旧数据是否还在（schema不一致风险）
@@ -67,11 +105,22 @@ fn overwrite_schema_data_consistency() {
     db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "old_field".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "old_field".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("第一次创建");
+    })
+    .expect("第一次创建");
 
     // 插入数据
     db.execute(&DsqpRequest {
@@ -79,24 +128,37 @@ fn overwrite_schema_data_consistency() {
         table: "t".to_string(),
         data: json!({"id": 1, "old_field": "data"}),
         ..Default::default()
-    }).expect("插入失败");
+    })
+    .expect("插入失败");
 
     // 覆盖 schema（去掉 old_field，加 new_field）
     let _ = db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "new_field".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "new_field".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     });
 
     // 查询旧数据
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     println!("schema覆盖后旧数据: {:?}", resp.data);
     // 旧数据可能用旧schema写入，新schema读取，可能不一致

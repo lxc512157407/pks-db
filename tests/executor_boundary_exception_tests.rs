@@ -30,31 +30,42 @@ fn make_entity(table: &str, extra: Vec<FieldDef>) -> EntityDef {
         ..Default::default()
     }];
     fields.extend(extra);
-    EntityDef { table_name: table.into(), fields, ..Default::default() }
+    EntityDef {
+        table_name: table.into(),
+        fields,
+        ..Default::default()
+    }
 }
 
 fn db_with_table(table: &str, extra: Vec<FieldDef>) -> PksDb {
     let db = create_db();
-    db.create_table(make_entity(table, extra)).expect("create_table 失败");
+    db.create_table(make_entity(table, extra))
+        .expect("create_table 失败");
     db
 }
 
 /// 建一张含 id + name:String 字段的表。
 fn str_db(table: &str) -> PksDb {
-    db_with_table(table, vec![FieldDef {
-        name: "name".into(),
-        field_type: FieldType::String,
-        ..Default::default()
-    }])
+    db_with_table(
+        table,
+        vec![FieldDef {
+            name: "name".into(),
+            field_type: FieldType::String,
+            ..Default::default()
+        }],
+    )
 }
 
 /// 建一张含 id + score:I64 字段的表。
 fn i64_db(table: &str) -> PksDb {
-    db_with_table(table, vec![FieldDef {
-        name: "score".into(),
-        field_type: FieldType::I64,
-        ..Default::default()
-    }])
+    db_with_table(
+        table,
+        vec![FieldDef {
+            name: "score".into(),
+            field_type: FieldType::I64,
+            ..Default::default()
+        }],
+    )
 }
 
 /// 构造深度为 depth 的嵌套 JSON：nested_value(4) = {"x":{"x":{"x":{"x":1}}}}。
@@ -68,7 +79,10 @@ fn nested_value(depth: usize) -> Value {
 
 /// 从 insert 响应提取自动生成的 id（AUTO_ID 为进程全局计数器，不可硬编码）。
 fn inserted_id(resp: &pks_db::protocol::DsqpResponse) -> i64 {
-    resp.data[0].get("id").and_then(Value::as_i64).expect("应有 id")
+    resp.data[0]
+        .get("id")
+        .and_then(Value::as_i64)
+        .expect("应有 id")
 }
 
 // ============================ Insert 边界与异常 ============================
@@ -108,7 +122,11 @@ fn insert_null_value_field_preserved() {
     // Assert — null 值应原样保留
     assert_eq!(resp.status, "success");
     assert_eq!(resp.data.len(), 1);
-    assert_eq!(resp.data[0].get("name"), Some(&Value::Null), "null 字段应保留为 JSON null");
+    assert_eq!(
+        resp.data[0].get("name"),
+        Some(&Value::Null),
+        "null 字段应保留为 JSON null"
+    );
 }
 
 /// insert 携带大字符串值（1KB / 10KB / 100KB）应成功写入且长度精确往返。
@@ -130,7 +148,10 @@ fn insert_large_string_value_roundtrips(#[case] size: usize) {
     let resp = db.execute(&req).expect("大字符串 insert 应成功");
     // Assert
     assert_eq!(resp.status, "success");
-    let got = resp.data[0].get("name").and_then(Value::as_str).expect("应有 name 字段");
+    let got = resp.data[0]
+        .get("name")
+        .and_then(Value::as_str)
+        .expect("应有 name 字段");
     assert_eq!(got.len(), size, "大字符串长度应精确往返");
 }
 
@@ -151,7 +172,10 @@ fn insert_empty_table_name_rejected_by_validator() {
     let err = result.expect_err("空表名应被校验器拒绝");
     match err {
         PksError::ValidationError(msg) => {
-            assert!(msg.contains("table is empty"), "错误消息应说明表名为空，实际: {msg}");
+            assert!(
+                msg.contains("table is empty"),
+                "错误消息应说明表名为空，实际: {msg}"
+            );
         }
         other => panic!("期望 ValidationError，实际 {other:?}"),
     }
@@ -173,7 +197,11 @@ fn filter_nesting_at_limit_accepted() {
     // Act
     let result = db.execute(&req);
     // Assert — 深度 4 应通过校验（可能返回空数据但不报错）
-    assert!(result.is_ok(), "嵌套深度 4 应通过校验，实际: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "嵌套深度 4 应通过校验，实际: {:?}",
+        result.err()
+    );
 }
 
 /// 过滤值嵌套深度超过上限 4（depth=5）应被 ValidationError 拒绝，消息含 "nesting"。
@@ -195,7 +223,10 @@ fn filter_nesting_exceeds_limit_rejected() {
     let err = result.expect_err("嵌套深度 5 应被拒绝");
     match err {
         PksError::ValidationError(msg) => {
-            assert!(msg.contains("nesting"), "错误消息应含 nesting 关键词，实际: {msg}");
+            assert!(
+                msg.contains("nesting"),
+                "错误消息应含 nesting 关键词，实际: {msg}"
+            );
         }
         other => panic!("期望 ValidationError，实际 {other:?}"),
     }
@@ -213,7 +244,8 @@ fn select_nonexistent_key_returns_empty() {
         table: "sel_ghost".into(),
         data: json!([{"name": "a"}, {"name": "b"}]),
         ..Default::default()
-    }).expect("预置数据失败");
+    })
+    .expect("预置数据失败");
     let mut filters = HashMap::new();
     filters.insert("id".into(), json!(999999));
     let req = DsqpRequest {
@@ -240,11 +272,15 @@ fn select_limit_one_returns_single_row() {
         table: "sel_lim1".into(),
         data: json!([{"score": 1}, {"score": 2}, {"score": 3}]),
         ..Default::default()
-    }).expect("预置数据失败");
+    })
+    .expect("预置数据失败");
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "sel_lim1".into(),
-        pagination: Some(Pagination { limit: 1, offset: 0 }),
+        pagination: Some(Pagination {
+            limit: 1,
+            offset: 0,
+        }),
         ..Default::default()
     };
     // Act
@@ -265,11 +301,15 @@ fn select_offset_beyond_total_returns_empty() {
         table: "sel_offset".into(),
         data: json!([{"score": 1}, {"score": 2}]),
         ..Default::default()
-    }).expect("预置数据失败");
+    })
+    .expect("预置数据失败");
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "sel_offset".into(),
-        pagination: Some(Pagination { limit: 10, offset: 10 }),
+        pagination: Some(Pagination {
+            limit: 10,
+            offset: 10,
+        }),
         ..Default::default()
     };
     // Act
@@ -290,7 +330,8 @@ fn select_empty_filter_and_match_all_yield_different_totals() {
         table: "sel_filter_cmp".into(),
         data: json!([{"score": 1}, {"score": 2}, {"score": 3}]),
         ..Default::default()
-    }).expect("预置数据失败");
+    })
+    .expect("预置数据失败");
     // 空过滤（scan 全表）
     let req_empty = DsqpRequest {
         operation: DsqpOperation::Select,
@@ -328,7 +369,8 @@ fn update_nonexistent_key_returns_zero_updated() {
         table: "upd_ghost".into(),
         data: json!([{"name": "a"}]),
         ..Default::default()
-    }).expect("预置数据失败");
+    })
+    .expect("预置数据失败");
     let mut filters = HashMap::new();
     filters.insert("id".into(), json!(999999));
     let req = DsqpRequest {
@@ -358,12 +400,17 @@ fn update_without_filters_rejected_as_error() {
         ..Default::default()
     };
     // Act
-    let resp = db.execute(&req).expect("无 filters update 返回 Ok(error response)");
+    let resp = db
+        .execute(&req)
+        .expect("无 filters update 返回 Ok(error response)");
     // Assert — execute_update 安全分支：Ok 但 status=error
     assert_eq!(resp.status, "error", "无 filters 的 update 必须被拒绝");
     assert!(
-        resp.error.as_ref().is_some_and(|m| m.contains("empty filters")),
-        "错误消息应说明空过滤保护，实际: {:?}", resp.error
+        resp.error
+            .as_ref()
+            .is_some_and(|m| m.contains("empty filters")),
+        "错误消息应说明空过滤保护，实际: {:?}",
+        resp.error
     );
     assert_eq!(resp.total, Some(0));
 }
@@ -377,12 +424,14 @@ fn update_without_filters_rejected_as_error() {
 fn update_atomic_op_on_non_numeric_field_rejected(#[case] op: &str, #[case] op_val: Value) {
     // Arrange — name 字段为 String，对其执行数值原子操作
     let db = str_db("upd_type_err");
-    let ins = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Insert,
-        table: "upd_type_err".into(),
-        data: json!([{"name": "text"}]),
-        ..Default::default()
-    }).expect("预置数据失败");
+    let ins = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "upd_type_err".into(),
+            data: json!([{"name": "text"}]),
+            ..Default::default()
+        })
+        .expect("预置数据失败");
     let id = inserted_id(&ins);
     let mut filters = HashMap::new();
     filters.insert("id".into(), json!(id));
@@ -401,7 +450,10 @@ fn update_atomic_op_on_non_numeric_field_rejected(#[case] op: &str, #[case] op_v
     let err = result.expect_err("$op 作用于非数字字段应返回 Err");
     match err {
         PksError::ValidationError(msg) => {
-            assert!(msg.contains("不支持的原子操作类型"), "错误消息应说明类型不支持，实际: {msg}（op={op}）");
+            assert!(
+                msg.contains("不支持的原子操作类型"),
+                "错误消息应说明类型不支持，实际: {msg}（op={op}）"
+            );
         }
         other => panic!("期望 ValidationError（op={op}），实际 {other:?}"),
     }
@@ -412,12 +464,14 @@ fn update_atomic_op_on_non_numeric_field_rejected(#[case] op: &str, #[case] op_v
 fn update_div_by_zero_rejected() {
     // Arrange — score 为 I64 数值字段
     let db = i64_db("upd_divz");
-    let ins = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Insert,
-        table: "upd_divz".into(),
-        data: json!([{"score": 10}]),
-        ..Default::default()
-    }).expect("预置数据失败");
+    let ins = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "upd_divz".into(),
+            data: json!([{"score": 10}]),
+            ..Default::default()
+        })
+        .expect("预置数据失败");
     let id = inserted_id(&ins);
     let mut filters = HashMap::new();
     filters.insert("id".into(), json!(id));
@@ -434,7 +488,10 @@ fn update_div_by_zero_rejected() {
     let err = result.expect_err("$div 0 应返回 Err");
     match err {
         PksError::ValidationError(msg) => {
-            assert!(msg.contains("除数不能为零"), "错误消息应说明除零，实际: {msg}");
+            assert!(
+                msg.contains("除数不能为零"),
+                "错误消息应说明除零，实际: {msg}"
+            );
         }
         other => panic!("期望 ValidationError，实际 {other:?}"),
     }
@@ -445,12 +502,14 @@ fn update_div_by_zero_rejected() {
 fn update_sub_resulting_negative_rejected() {
     // Arrange — score=5，减去 10 应为负
     let db = i64_db("upd_subneg");
-    let ins = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Insert,
-        table: "upd_subneg".into(),
-        data: json!([{"score": 5}]),
-        ..Default::default()
-    }).expect("预置数据失败");
+    let ins = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "upd_subneg".into(),
+            data: json!([{"score": 5}]),
+            ..Default::default()
+        })
+        .expect("预置数据失败");
     let id = inserted_id(&ins);
     let mut filters = HashMap::new();
     filters.insert("id".into(), json!(id));
@@ -467,7 +526,10 @@ fn update_sub_resulting_negative_rejected() {
     let err = result.expect_err("$sub 结果为负应返回 Err");
     match err {
         PksError::ValidationError(msg) => {
-            assert!(msg.contains("不能为负数"), "错误消息应说明结果不能为负，实际: {msg}");
+            assert!(
+                msg.contains("不能为负数"),
+                "错误消息应说明结果不能为负，实际: {msg}"
+            );
         }
         other => panic!("期望 ValidationError，实际 {other:?}"),
     }
@@ -485,7 +547,8 @@ fn delete_nonexistent_key_returns_zero() {
         table: "del_ghost".into(),
         data: json!([{"name": "keep"}]),
         ..Default::default()
-    }).expect("预置数据失败");
+    })
+    .expect("预置数据失败");
     let mut filters = HashMap::new();
     filters.insert("id".into(), json!(999999));
     let req = DsqpRequest {
@@ -507,39 +570,51 @@ fn delete_nonexistent_key_returns_zero() {
 fn delete_then_select_verifies_removal() {
     // Arrange — 写入 2 条
     let db = str_db("del_verify");
-    let ins_resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Insert,
-        table: "del_verify".into(),
-        data: json!([{"name": "del_me"}, {"name": "keep_me"}]),
-        ..Default::default()
-    }).expect("预置数据失败");
+    let ins_resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "del_verify".into(),
+            data: json!([{"name": "del_me"}, {"name": "keep_me"}]),
+            ..Default::default()
+        })
+        .expect("预置数据失败");
     let id_to_del = inserted_id(&ins_resp);
     // Act — 删除第一条
     let mut filters = HashMap::new();
     filters.insert("id".into(), json!(id_to_del));
-    let del_resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Delete,
-        table: "del_verify".into(),
-        filters: filters.clone(),
-        ..Default::default()
-    }).expect("delete 应成功");
+    let del_resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: "del_verify".into(),
+            filters: filters.clone(),
+            ..Default::default()
+        })
+        .expect("delete 应成功");
     // Assert — delete 返回 1 条
     assert_eq!(del_resp.status, "success");
     assert_eq!(del_resp.total, Some(1));
     // 再次查询该 id 应不存在
-    let sel_resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "del_verify".into(),
-        filters,
-        ..Default::default()
-    }).expect("delete 后查询应成功");
+    let sel_resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "del_verify".into(),
+            filters,
+            ..Default::default()
+        })
+        .expect("delete 后查询应成功");
     assert!(sel_resp.data.is_empty(), "被删除的行不应再可查询到");
     // 全表查询应仅剩 1 条（keep_me）
-    let all_resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "del_verify".into(),
-        ..Default::default()
-    }).expect("全表查询应成功");
+    let all_resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "del_verify".into(),
+            ..Default::default()
+        })
+        .expect("全表查询应成功");
     assert_eq!(all_resp.total, Some(1), "删除后全表应仅剩 1 条");
-    assert_eq!(all_resp.data[0].get("name"), Some(&json!("keep_me")), "保留的行应是未删除的 keep_me");
+    assert_eq!(
+        all_resp.data[0].get("name"),
+        Some(&json!("keep_me")),
+        "保留的行应是未删除的 keep_me"
+    );
 }

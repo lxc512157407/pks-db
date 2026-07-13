@@ -6,9 +6,9 @@
 //! - 新操作名触发 ChangeEvent 分发（Z-set 基数更新）
 //! - 枚举序列化/反序列化 roundtrip
 
+use pks_db::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::json;
 
 /// 构造最小测试 entity
@@ -50,8 +50,14 @@ fn bulk_upsert_serializes_to_snake_case() {
 #[test]
 fn bulk_operations_in_all_operation_names() {
     let names = DsqpOperation::all_operation_names();
-    assert!(names.contains(&"bulk_insert"), "all_operation_names 应包含 bulk_insert");
-    assert!(names.contains(&"bulk_upsert"), "all_operation_names 应包含 bulk_upsert");
+    assert!(
+        names.contains(&"bulk_insert"),
+        "all_operation_names 应包含 bulk_insert"
+    );
+    assert!(
+        names.contains(&"bulk_upsert"),
+        "all_operation_names 应包含 bulk_upsert"
+    );
 }
 
 // ============================================================
@@ -77,7 +83,10 @@ fn bulk_insert_writes_multiple_rows() {
 
     let resp = db.execute(&req).expect("bulk_insert 应成功");
     assert_eq!(resp.total, Some(3), "应写入 3 条");
-    assert_eq!(resp.operation, "insert", "response.operation 应为底层 insert");
+    assert_eq!(
+        resp.operation, "insert",
+        "response.operation 应为底层 insert"
+    );
 }
 
 /// bulk_insert 空数组返回 total=0。

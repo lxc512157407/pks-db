@@ -175,8 +175,11 @@ mod params_tests {
     fn workload_profile_default_ratios_sum_to_one() {
         let wp = WorkloadProfile::default();
         let sum = wp.write_ratio + wp.read_ratio + wp.range_ratio;
-        assert!((sum - 1.0).abs() < f64::EPSILON,
-            "默认比率之和应为1.0，实际: {}", sum);
+        assert!(
+            (sum - 1.0).abs() < f64::EPSILON,
+            "默认比率之和应为1.0，实际: {}",
+            sum
+        );
     }
 
     /// bug猎杀：WorkloadProfile 的边界值

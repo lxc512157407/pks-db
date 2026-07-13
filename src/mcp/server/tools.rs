@@ -56,30 +56,24 @@ impl super::McpServer {
         // 必需字段验证（安全关键）：防止误操作导致数据丢失
         // B54: 必需字段不能为 null，防止 null 值绕过验证导致静默全表操作
         match op_str {
-            "insert" => {
-                match args.get("data") {
-                    None | Some(serde_json::Value::Null) => {
-                        return Err("Missing required 'data' field for insert operation".to_string());
-                    }
-                    _ => {}
+            "insert" => match args.get("data") {
+                None | Some(serde_json::Value::Null) => {
+                    return Err("Missing required 'data' field for insert operation".to_string());
                 }
-            }
-            "update" => {
-                match args.get("filters") {
-                    None | Some(serde_json::Value::Null) => {
-                        return Err("Missing required 'filters' field for update operation. Without filters, all rows would be updated, which is unsafe".to_string());
-                    }
-                    _ => {}
+                _ => {}
+            },
+            "update" => match args.get("filters") {
+                None | Some(serde_json::Value::Null) => {
+                    return Err("Missing required 'filters' field for update operation. Without filters, all rows would be updated, which is unsafe".to_string());
                 }
-            }
-            "delete" => {
-                match args.get("filters") {
-                    None | Some(serde_json::Value::Null) => {
-                        return Err("Missing required 'filters' field for delete operation. Without filters, all rows would be deleted, which is catastrophic".to_string());
-                    }
-                    _ => {}
+                _ => {}
+            },
+            "delete" => match args.get("filters") {
+                None | Some(serde_json::Value::Null) => {
+                    return Err("Missing required 'filters' field for delete operation. Without filters, all rows would be deleted, which is catastrophic".to_string());
                 }
-            }
+                _ => {}
+            },
             _ => {}
         }
 

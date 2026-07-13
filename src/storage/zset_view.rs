@@ -93,7 +93,11 @@ impl<K: std::hash::Hash + Eq + Clone> ZSet<K> {
     /// saturating_neg(i64::MIN) = i64::MAX，导致 MIN + MAX = -1 ≠ 0。
     pub fn neg(&self) -> Self {
         Self {
-            inner: self.inner.iter().map(|(k, &w)| (k.clone(), w.wrapping_neg())).collect(),
+            inner: self
+                .inner
+                .iter()
+                .map(|(k, &w)| (k.clone(), w.wrapping_neg()))
+                .collect(),
         }
     }
 

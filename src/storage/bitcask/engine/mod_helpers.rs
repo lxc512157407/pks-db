@@ -27,7 +27,11 @@ impl super::PksEngine {
     ///
     /// flush 前调用，将 CAMAL tuner 最新计算的参数同步到所有 region 的 JournalWriter。
     pub(super) fn sync_camal_writer_params(&self) {
-        if let Some(params) = self.camal_cache.get().and_then(|c| c.get_latest_camal_params()) {
+        if let Some(params) = self
+            .camal_cache
+            .get()
+            .and_then(|c| c.get_latest_camal_params())
+        {
             let batch_bytes = params.batch_buffer_kb as usize * 1024;
             let batch_count = (batch_bytes / 256).clamp(64, 8192);
             let flush_interval_ms = params.flush_interval_ms;

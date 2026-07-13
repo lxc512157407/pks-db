@@ -139,7 +139,11 @@ impl G1Jacobian {
         let s1j = s1.mul(&j);
         let y3 = r.mul(&v.sub(&x3)).sub(&s1j).sub(&s1j);
         let z3 = self.z.add(&other.z).sqr().sub(&z1z1).sub(&z2z2).mul(&h);
-        let formula = Self { x: x3, y: y3, z: z3 };
+        let formula = Self {
+            x: x3,
+            y: y3,
+            z: z3,
+        };
 
         // CT 纠正 Z=0（infinity）：self=O → other；否则 other=O → self；否则 formula
         let self_id = crate::crypto::ec_ct::z_is_zero_mask(&self.z);

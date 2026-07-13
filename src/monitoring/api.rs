@@ -2,7 +2,7 @@
 //!
 //! 提供 HTTP 接口访问监控指标和健康状态
 
-use crate::monitoring::{MonitoringSystem, HealthStatusValue};
+use crate::monitoring::{HealthStatusValue, MonitoringSystem};
 use serde::{Deserialize, Serialize};
 
 /// 监控 API 请求
@@ -119,15 +119,18 @@ impl MonitoringSystem {
                 };
 
                 // 提取百分位数
-                let p50_latency_us = snapshot.latency_percentiles
+                let p50_latency_us = snapshot
+                    .latency_percentiles
                     .iter()
                     .find(|(p, _)| *p == 0.5)
                     .map(|(_, v)| *v);
-                let p95_latency_us = snapshot.latency_percentiles
+                let p95_latency_us = snapshot
+                    .latency_percentiles
                     .iter()
                     .find(|(p, _)| *p == 0.95)
                     .map(|(_, v)| *v);
-                let p99_latency_us = snapshot.latency_percentiles
+                let p99_latency_us = snapshot
+                    .latency_percentiles
                     .iter()
                     .find(|(p, _)| *p == 0.99)
                     .map(|(_, v)| *v);
@@ -154,7 +157,9 @@ impl MonitoringSystem {
                     qps,
                 };
 
-                MonitoringResponse::success(serde_json::to_value(metrics_data).unwrap_or(serde_json::Value::Null))
+                MonitoringResponse::success(
+                    serde_json::to_value(metrics_data).unwrap_or(serde_json::Value::Null),
+                )
             }
 
             MonitoringRequestType::Health => {
@@ -174,7 +179,9 @@ impl MonitoringSystem {
                     cache_hit_rate: health.cache_hit_rate,
                 };
 
-                MonitoringResponse::success(serde_json::to_value(health_data).unwrap_or(serde_json::Value::Null))
+                MonitoringResponse::success(
+                    serde_json::to_value(health_data).unwrap_or(serde_json::Value::Null),
+                )
             }
 
             MonitoringRequestType::Prometheus => {

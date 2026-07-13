@@ -11,11 +11,11 @@
 //! 铁律 16/17：集成测试放 tests/，AAA 三段式，精确断言
 //! 铁律 29 阶段 1：提升覆盖率到 98%+
 
-use pks_db::executor::DsqpExecutor;
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::FieldType;
-use pks_db::protocol::{DsqpRequest, DsqpOperation, DsqpBatchTransaction};
+use pks_db::executor::DsqpExecutor;
+use pks_db::protocol::{DsqpBatchTransaction, DsqpOperation, DsqpRequest};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -28,8 +28,7 @@ fn setup_executor() -> (PksDb, DsqpExecutor, TempDir) {
     let temp_dir = TempDir::new().unwrap();
     let db_path = temp_dir.path().join("test.db");
     let db = PksDb::open_path(&db_path).unwrap();
-    let executor = DsqpExecutor::new(db.storage())
-        .with_entity_graph(db.entity_graph());
+    let executor = DsqpExecutor::new(db.storage()).with_entity_graph(db.entity_graph());
     (db, executor, temp_dir)
 }
 
@@ -93,7 +92,10 @@ mod executor_crud_tests {
         // Assert
         assert!(result.is_ok(), "insert 应该成功");
         let response = result.unwrap();
-        assert!(!response.data.is_empty() || response.error.is_none(), "应该有 data 或无 error");
+        assert!(
+            !response.data.is_empty() || response.error.is_none(),
+            "应该有 data 或无 error"
+        );
     }
 
     /// 测试：execute_select 成功查询数据
@@ -276,8 +278,14 @@ mod executor_batch_tests {
         // Assert
         assert_eq!(results.len(), 2, "应该返回 2 个结果");
         // 每个结果应该有明确状态
-        assert!(!results[0].data.is_empty() || results[0].error.is_some(), "第一个结果应该有 data 或 error");
-        assert!(!results[1].data.is_empty() || results[1].error.is_some(), "第二个结果应该有 data 或 error");
+        assert!(
+            !results[0].data.is_empty() || results[0].error.is_some(),
+            "第一个结果应该有 data 或 error"
+        );
+        assert!(
+            !results[1].data.is_empty() || results[1].error.is_some(),
+            "第二个结果应该有 data 或 error"
+        );
     }
 
     /// 测试：execute_batch 处理空请求列表
@@ -319,7 +327,9 @@ mod executor_batch_tests {
             isolation_level: None,
             timeout_ms: None,
         };
-        let results = executor.execute_batch_transaction(&batch).expect("execute_batch_transaction 应该成功");
+        let results = executor
+            .execute_batch_transaction(&batch)
+            .expect("execute_batch_transaction 应该成功");
 
         // Assert
         assert_eq!(results.len(), 2, "应该返回 2 个结果");
@@ -421,7 +431,10 @@ mod executor_vector_tests {
 
         // Assert
         // 可能因为没有索引而失败，但不应该 panic
-        assert!(result.is_ok() || result.is_err(), "vector_range_search 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "vector_range_search 应该有明确结果"
+        );
     }
 
     /// 测试：execute_vector_dedup 向量去重
@@ -439,7 +452,10 @@ mod executor_vector_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "vector_dedup 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "vector_dedup 应该有明确结果"
+        );
     }
 }
 
@@ -466,7 +482,10 @@ mod executor_graph_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "kg_add_triple 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "kg_add_triple 应该有明确结果"
+        );
     }
 
     /// 测试：execute_kg_query 图查询
@@ -638,7 +657,10 @@ mod executor_auto_embed_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "auto_embed_config 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "auto_embed_config 应该有明确结果"
+        );
     }
 
     /// 测试：execute_auto_embed_status 查询嵌入状态
@@ -656,7 +678,10 @@ mod executor_auto_embed_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "auto_embed_status 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "auto_embed_status 应该有明确结果"
+        );
     }
 
     /// 测试：execute_auto_embed 执行嵌入
@@ -674,7 +699,10 @@ mod executor_auto_embed_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "auto_embed 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "auto_embed 应该有明确结果"
+        );
     }
 }
 
@@ -701,7 +729,10 @@ mod executor_view_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "create_view 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "create_view 应该有明确结果"
+        );
     }
 
     /// 测试：execute_drop_view 删除视图
@@ -719,7 +750,10 @@ mod executor_view_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "drop_view 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "drop_view 应该有明确结果"
+        );
     }
 
     /// 测试：execute_query_view 查询视图
@@ -737,7 +771,10 @@ mod executor_view_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "query_view 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "query_view 应该有明确结果"
+        );
     }
 }
 
@@ -764,7 +801,10 @@ mod executor_diskann_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "diskann_search 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "diskann_search 应该有明确结果"
+        );
     }
 }
 
@@ -785,7 +825,7 @@ mod executor_error_handling_tests {
         let request = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "".to_string(), // 空 table
-            data: json!(null), // 空 data
+            data: json!(null),     // 空 data
             ..Default::default()
         };
 
@@ -814,7 +854,10 @@ mod executor_error_handling_tests {
 
         // Assert
         // 可能返回空结果或错误，但不应该 panic
-        assert!(result.is_ok() || result.is_err(), "不存在的表应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "不存在的表应该有明确结果"
+        );
     }
 
     /// 测试：execute_batch 处理空请求
@@ -842,8 +885,14 @@ mod executor_error_handling_tests {
         // Assert
         assert_eq!(results.len(), 2, "应该返回 2 个结果");
         // 第一个应该成功，第二个可能失败
-        assert!(!results[0].data.is_empty() || results[0].error.is_some(), "第一个结果应该有 data 或 error");
-        assert!(!results[1].data.is_empty() || results[1].error.is_some(), "第二个结果应该有 data 或 error");
+        assert!(
+            !results[0].data.is_empty() || results[0].error.is_some(),
+            "第一个结果应该有 data 或 error"
+        );
+        assert!(
+            !results[1].data.is_empty() || results[1].error.is_some(),
+            "第二个结果应该有 data 或 error"
+        );
     }
 
     /// 测试：重复执行相同操作
@@ -929,7 +978,10 @@ mod executor_advanced_search_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "text_search 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "text_search 应该有明确结果"
+        );
     }
 
     /// 测试：HybridSearch 操作
@@ -947,7 +999,10 @@ mod executor_advanced_search_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "hybrid_search 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "hybrid_search 应该有明确结果"
+        );
     }
 }
 
@@ -974,7 +1029,10 @@ mod executor_altindex_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "alt_index_build 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "alt_index_build 应该有明确结果"
+        );
     }
 
     /// 测试：AltIndexLookup 操作
@@ -992,7 +1050,10 @@ mod executor_altindex_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "alt_index_lookup 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "alt_index_lookup 应该有明确结果"
+        );
     }
 
     /// 测试：AltIndexStats 操作
@@ -1010,7 +1071,10 @@ mod executor_altindex_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "alt_index_stats 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "alt_index_stats 应该有明确结果"
+        );
     }
 }
 
@@ -1037,7 +1101,10 @@ mod executor_camal_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "camal_tune 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "camal_tune 应该有明确结果"
+        );
     }
 
     /// 测试：CamalStatus 操作
@@ -1055,6 +1122,9 @@ mod executor_camal_tests {
         let result = executor.execute(&request);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "camal_status 应该有明确结果");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "camal_status 应该有明确结果"
+        );
     }
 }

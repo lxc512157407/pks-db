@@ -120,7 +120,15 @@ pub(crate) fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
     // 后 48 轮：FF = Maj(X,Y,Z)，GG = (X∧Y)∨(¬X∧Z)（无分支）
     for j in 16..64 {
         sm3_round!(
-            a, b, c, d, e, f, g, h, j,
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            g,
+            h,
+            j,
             (a & b) | (a & c) | (b & c),
             (e & f) | (!e & g),
             w

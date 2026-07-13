@@ -3,9 +3,9 @@
 //! 支持 DashScope API，支持文本、图片、音频、视频向量化。
 //! API 地址：https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding
 
-use crate::plugin::registry::{Plugin, PluginCategory};
-use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
 use crate::plugin::embedding::EmbeddingPluginConfig;
+use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
+use crate::plugin::registry::{Plugin, PluginCategory};
 
 /// 阿里通义千问 Embedding 插件
 pub struct TongyiEmbeddingPlugin {
@@ -30,13 +30,25 @@ impl TongyiEmbeddingPlugin {
             #[cfg(feature = "remote-embed")]
             api_key: config.api_key.clone().unwrap_or_default(),
             #[cfg(feature = "remote-embed")]
-            text_model: config.text_model.clone().unwrap_or_else(|| "text-embedding-v3".into()),
+            text_model: config
+                .text_model
+                .clone()
+                .unwrap_or_else(|| "text-embedding-v3".into()),
             #[cfg(feature = "remote-embed")]
-            image_model: config.image_model.clone().unwrap_or_else(|| "multimodal-embedding-v1".into()),
+            image_model: config
+                .image_model
+                .clone()
+                .unwrap_or_else(|| "multimodal-embedding-v1".into()),
             #[cfg(feature = "remote-embed")]
-            audio_model: config.audio_model.clone().unwrap_or_else(|| "qwen-audio".into()),
+            audio_model: config
+                .audio_model
+                .clone()
+                .unwrap_or_else(|| "qwen-audio".into()),
             #[cfg(feature = "remote-embed")]
-            video_model: config.video_model.clone().unwrap_or_else(|| "qwen-vl".into()),
+            video_model: config
+                .video_model
+                .clone()
+                .unwrap_or_else(|| "qwen-vl".into()),
         }
     }
 }
@@ -126,16 +138,16 @@ impl TongyiEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_tongyi(&resp_json)
         }
     }
 
     fn embed_image(&self, image_url: &str) -> Result<Vec<f32>, String> {
-        let endpoint = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding";
+        let endpoint =
+            "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding";
 
         // SSRF 防护
         crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
@@ -173,9 +185,8 @@ impl TongyiEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_tongyi(&resp_json)
         }
@@ -220,9 +231,8 @@ impl TongyiEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_tongyi(&resp_json)
         }
@@ -267,9 +277,8 @@ impl TongyiEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_tongyi(&resp_json)
         }

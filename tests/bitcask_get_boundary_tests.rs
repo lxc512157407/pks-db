@@ -196,7 +196,10 @@ fn get_consecutive_8byte_keys() {
     for id in &test_data {
         let row = get_row(&db, "test_table", *id);
         assert!(row.is_some(), "应能获取id={}的行", id);
-        assert_eq!(row.unwrap().get("value"), Some(&json!(format!("val_{}", id))));
+        assert_eq!(
+            row.unwrap().get("value"),
+            Some(&json!(format!("val_{}", id)))
+        );
     }
 }
 
@@ -213,13 +216,14 @@ fn get_many_returns_all_existing_keys() {
     insert_row(&db, "test_table", 3, "v3");
 
     // Act
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test_table".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    })
-    .expect("查询应成功");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test_table".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询应成功");
 
     // Assert
     assert_eq!(resp.data.len(), 1, "应返回1条记录");
@@ -234,13 +238,14 @@ fn get_many_skips_nonexistent_keys() {
     insert_row(&db, "test_table", 3, "v3");
 
     // Act: 查询id=2（不存在）
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test_table".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(2))]),
-        ..Default::default()
-    })
-    .expect("查询应成功");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test_table".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(2))]),
+            ..Default::default()
+        })
+        .expect("查询应成功");
 
     // Assert
     assert_eq!(resp.data.len(), 0, "不存在的key应返回空结果");

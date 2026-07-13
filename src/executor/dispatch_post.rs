@@ -116,9 +116,10 @@ fn extract_change_id(req: &DsqpRequest, row: &HashMap<String, Value>) -> Option<
     // 尝试 "id" / "_id" 字段
     for key in &["id", "_id"] {
         if let Some(val) = row.get(*key) {
-            let n = val.as_i64().or_else(|| val.as_u64().map(|n| n as i64)).or_else(|| {
-                val.as_str().and_then(|s| s.parse::<i64>().ok())
-            });
+            let n = val
+                .as_i64()
+                .or_else(|| val.as_u64().map(|n| n as i64))
+                .or_else(|| val.as_str().and_then(|s| s.parse::<i64>().ok()));
             if let Some(id) = n {
                 return Some(id);
             }
@@ -186,7 +187,9 @@ impl DsqpExecutor {
                 &req.fields,
             );
             // F6: 迁移到实例级 cache_manager（原全局 cache::put 已移除；TTL 由 ResultCache 内置）
-            let arc = self.cache_manager.put_result(fp, response.clone(), &cache_table);
+            let arc = self
+                .cache_manager
+                .put_result(fp, response.clone(), &cache_table);
             // S-3: 使用实例级 approx_cache，并用 req.table（非 cache_table）
             // 因为缓存已是实例隔离，无需 instance_id 前缀；这也修复了原先
             // cache_get 用 req.table 但 cache_put 用 cache_table 导致键不匹配、
@@ -314,13 +317,12 @@ impl DsqpExecutor {
 
         // Delete 操作的 response.data 通常为空（response 只含删除计数，不含行 id），
         // 用 req.filters 作为 fallback row，使 extract_change_id 能从 filters.id 提取。
-        let effective_rows: Vec<&HashMap<String, Value>> = if response.data.is_empty()
-            && matches!(req.operation, DsqpOperation::Delete)
-        {
-            vec![&req.filters]
-        } else {
-            response.data.iter().collect()
-        };
+        let effective_rows: Vec<&HashMap<String, Value>> =
+            if response.data.is_empty() && matches!(req.operation, DsqpOperation::Delete) {
+                vec![&req.filters]
+            } else {
+                response.data.iter().collect()
+            };
         let mut dispatched = false;
         for row in effective_rows {
             if let Some(id) = extract_change_id(req, row) {

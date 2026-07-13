@@ -11,5 +11,5 @@
 mod api;
 mod cache;
 
-pub use api::{query_fingerprint, ApproxQueryCache};
+pub use api::{ApproxQueryCache, query_fingerprint};
 pub use cache::decode_rows_binary;

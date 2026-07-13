@@ -187,7 +187,13 @@ impl DsqpExecutor {
         // 1. 排序
         let sorted_rows = match self.apply_sorting(rows, req) {
             Ok(r) => r,
-            Err(_) => return DsqpResponse::from_error("select", &req.table, &crate::error::PksError::Internal("排序失败".into())),
+            Err(_) => {
+                return DsqpResponse::from_error(
+                    "select",
+                    &req.table,
+                    &crate::error::PksError::Internal("排序失败".into()),
+                );
+            }
         };
         // 2. 投影（A69: 提前到分页前，以便 distinct 在分页前去重）
         let security = FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);

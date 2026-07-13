@@ -7,20 +7,23 @@
 //! 4. FFX 位图预过滤选择性
 //! 5. execute_vectorized_join 集成（含位图预过滤）
 
+use pks_db::execution::ffx_engine::batch_evaluate_hashmap;
+use pks_db::executor::DsqpExecutor;
 use pks_db::executor::columnar_ops::columnar_join::{
     columnar_hash_join_i64, columnar_hash_join_str, columnar_left_hash_join_i64,
 };
-use pks_db::execution::ffx_engine::batch_evaluate_hashmap;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::executor::DsqpExecutor;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// 辅助：从 (&str, Value) 对构建 HashMap<String, Value>
 fn row(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
 }
 
 // ── 列式 Hash Join 算法测试 ─────────────────────────────────────
@@ -167,8 +170,16 @@ fn vectorized_join_inner_basic() {
     );
 
     assert_eq!(result.len(), 2);
-    assert!(result.iter().any(|r| r.get("name") == Some(&json!("alice"))));
-    assert!(result.iter().any(|r| r.get("name") == Some(&json!("carol"))));
+    assert!(
+        result
+            .iter()
+            .any(|r| r.get("name") == Some(&json!("alice")))
+    );
+    assert!(
+        result
+            .iter()
+            .any(|r| r.get("name") == Some(&json!("carol")))
+    );
 }
 
 #[test]
@@ -192,7 +203,10 @@ fn vectorized_join_left_with_nulls() {
     );
 
     assert_eq!(result.len(), 3);
-    let bob = result.iter().find(|r| r.get("name") == Some(&json!("bob"))).unwrap();
+    let bob = result
+        .iter()
+        .find(|r| r.get("name") == Some(&json!("bob")))
+        .unwrap();
     assert!(bob.get("dept.id").map(|v| v.is_null()).unwrap_or(true));
 }
 
@@ -201,8 +215,16 @@ fn vectorized_join_with_target_filters() {
     let executor = make_executor();
     let main = make_rows(&[(1, "alice"), (2, "bob")]);
     let target = vec![
-        row(&[("id", json!(1)), ("name", json!("Eng")), ("active", json!(true))]),
-        row(&[("id", json!(2)), ("name", json!("Sales")), ("active", json!(false))]),
+        row(&[
+            ("id", json!(1)),
+            ("name", json!("Eng")),
+            ("active", json!(true)),
+        ]),
+        row(&[
+            ("id", json!(2)),
+            ("name", json!("Sales")),
+            ("active", json!(false)),
+        ]),
     ];
 
     let mut filters = HashMap::new();

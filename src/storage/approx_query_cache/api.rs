@@ -72,7 +72,10 @@ impl ApproxQueryCache {
             cache.put_binary(key, binary, total, feature_vec);
         }
 
-        let mut tables = self.registered_tables.lock().expect("registered tables lock poisoned");
+        let mut tables = self
+            .registered_tables
+            .lock()
+            .expect("registered tables lock poisoned");
         if !tables.iter().any(|t| t == table) {
             let cache_arc = Arc::clone(&self.cache);
             let _observer_id = observers.register_observer(table, move |event| {

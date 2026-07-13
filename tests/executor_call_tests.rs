@@ -11,9 +11,9 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
-use std::collections::HashMap;
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+use std::collections::HashMap;
 
 // ============================================================================
 // 辅助函数
@@ -67,7 +67,10 @@ fn call_target_http_url_parsing() {
 
     let result = db.execute(&call_request);
     // HTTP URL应该被正确解析
-    assert!(result.is_ok() || result.is_err(), "HTTP URL解析应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "HTTP URL解析应该有明确处理"
+    );
 }
 
 #[test]
@@ -88,7 +91,10 @@ fn call_target_https_url_parsing() {
 
     let result = db.execute(&call_request);
     // HTTPS URL应该被正确解析
-    assert!(result.is_ok() || result.is_err(), "HTTPS URL解析应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "HTTPS URL解析应该有明确处理"
+    );
 }
 
 #[test]
@@ -109,7 +115,10 @@ fn call_target_internal_function_parsing() {
 
     let result = db.execute(&call_request);
     // 内部函数应该被正确解析
-    assert!(result.is_ok() || result.is_err(), "内部函数解析应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "内部函数解析应该有明确处理"
+    );
 }
 
 #[test]
@@ -130,7 +139,10 @@ fn call_target_procedure_parsing() {
 
     let result = db.execute(&call_request);
     // 存储过程应该被正确解析
-    assert!(result.is_ok() || result.is_err(), "存储过程解析应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "存储过程解析应该有明确处理"
+    );
 }
 
 #[test]
@@ -151,7 +163,10 @@ fn call_target_default_internal_parsing() {
 
     let result = db.execute(&call_request);
     // 默认应该解析为内部函数
-    assert!(result.is_ok() || result.is_err(), "默认函数解析应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "默认函数解析应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -176,7 +191,10 @@ fn http_call_with_get_method() {
 
     let result = db.execute(&call_request);
     // GET方法应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "HTTP GET方法应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "HTTP GET方法应该有明确处理"
+    );
 }
 
 #[test]
@@ -197,7 +215,10 @@ fn http_call_with_post_method() {
 
     let result = db.execute(&call_request);
     // POST方法应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "HTTP POST方法应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "HTTP POST方法应该有明确处理"
+    );
 }
 
 #[test]
@@ -218,7 +239,10 @@ fn http_call_with_put_method() {
 
     let result = db.execute(&call_request);
     // PUT方法应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "HTTP PUT方法应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "HTTP PUT方法应该有明确处理"
+    );
 }
 
 #[test]
@@ -239,7 +263,10 @@ fn http_call_with_delete_method() {
 
     let result = db.execute(&call_request);
     // DELETE方法应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "HTTP DELETE方法应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "HTTP DELETE方法应该有明确处理"
+    );
 }
 
 #[test]
@@ -260,7 +287,10 @@ fn http_call_with_patch_method() {
 
     let result = db.execute(&call_request);
     // PATCH方法应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "HTTP PATCH方法应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "HTTP PATCH方法应该有明确处理"
+    );
 }
 
 #[test]
@@ -281,7 +311,10 @@ fn http_call_with_invalid_method() {
 
     let result = db.execute(&call_request);
     // 无效方法应该被明确处理
-    assert!(result.is_ok() || result.is_err(), "无效HTTP方法应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "无效HTTP方法应该有明确处理"
+    );
 }
 
 #[test]
@@ -302,7 +335,10 @@ fn http_call_with_lowercase_method() {
 
     let result = db.execute(&call_request);
     // 小写方法应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "小写HTTP方法应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "小写HTTP方法应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -421,7 +457,10 @@ fn call_with_missing_target() {
 
     let result = db.execute(&call_request);
     // 缺少target应该被明确处理
-    assert!(result.is_ok() || result.is_err(), "缺少target应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "缺少target应该有明确处理"
+    );
 }
 
 #[test]
@@ -465,7 +504,10 @@ fn call_with_very_long_target() {
 
     let result = db.execute(&call_request);
     // 超长target应该被明确处理
-    assert!(result.is_ok() || result.is_err(), "超长target应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "超长target应该有明确处理"
+    );
 }
 
 #[test]
@@ -494,7 +536,10 @@ fn call_with_special_characters_in_target() {
 
         let result = db.execute(&call_request);
         // 特殊字符target应该被正确处理
-        assert!(result.is_ok() || result.is_err(), "特殊字符target应该有明确处理");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "特殊字符target应该有明确处理"
+        );
     }
 }
 
@@ -515,7 +560,10 @@ fn call_with_missing_method() {
 
     let result = db.execute(&call_request);
     // 缺少method应该使用默认值
-    assert!(result.is_ok() || result.is_err(), "缺少method应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "缺少method应该有明确处理"
+    );
 }
 
 #[test]

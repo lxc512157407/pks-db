@@ -15,13 +15,13 @@
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
 #![cfg(feature = "http-server")]
 
+use http_body_util::{BodyExt, Full};
+use hyper::body::Bytes;
+use hyper::body::Incoming;
+use hyper::{Method, Request, StatusCode};
 use pks_db::engine::PksDb;
 use pks_db::mcp::http_session::SessionManager;
 use pks_db::mcp::server::McpServer;
-use hyper::{Request, StatusCode, Method};
-use hyper::body::Incoming;
-use http_body_util::{BodyExt, Full};
-use hyper::body::Bytes;
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -42,9 +42,7 @@ fn build_test_request(
     body: Option<&str>,
     headers: Vec<(&str, &str)>,
 ) -> Request<Incoming> {
-    let mut req_builder = Request::builder()
-        .method(method)
-        .uri(path);
+    let mut req_builder = Request::builder().method(method).uri(path);
 
     for (key, value) in headers {
         req_builder = req_builder.header(key, value);
@@ -322,7 +320,12 @@ async fn test_batch_request_exceeding_limit_returns_error() {
     // Assert
     assert_eq!(status, StatusCode::OK);
     assert!(body["error"].is_object());
-    assert!(body["error"]["message"].as_str().unwrap().contains("Batch too large"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Batch too large")
+    );
 }
 
 #[tokio::test]
@@ -368,7 +371,12 @@ async fn test_post_with_content_length_exceeding_limit_returns_error() {
 
     // Assert
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(body["error"]["message"].as_str().unwrap().contains("Body too large"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Body too large")
+    );
 }
 
 #[tokio::test]

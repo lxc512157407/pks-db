@@ -121,7 +121,10 @@ impl GCounter {
     /// 获取总值
     pub fn value(&self) -> u64 {
         // 边界保护：多副本求和可能溢出，饱和到 u64::MAX 而非 panic。
-        self.counts.values().copied().fold(0u64, |acc, v| acc.saturating_add(v))
+        self.counts
+            .values()
+            .copied()
+            .fold(0u64, |acc, v| acc.saturating_add(v))
     }
 
     /// 合并另一个 G-Counter（取各副本的最大值）
@@ -207,10 +210,7 @@ impl OrSet {
         self.remove_tombstone(tag);
         // 添加新 tag（去重：同一 tag 对同一元素重复 add 应幂等，
         // 否则 remove 会把重复 tag 全部入墓碑，导致 tombstone_count 虚高）
-        let entry = self
-            .elements
-            .entry(element.to_string())
-            .or_default();
+        let entry = self.elements.entry(element.to_string()).or_default();
         if !entry.contains(&tag.to_string()) {
             entry.push(tag.to_string());
         }

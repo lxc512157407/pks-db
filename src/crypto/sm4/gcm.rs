@@ -45,7 +45,11 @@ impl Sm4Cipher {
         incr_counter(&mut counter);
 
         // AVX2 批量路径：≥8 完整块时 8 块并行加密计数器
-        #[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
+        #[cfg(all(
+            feature = "sm4-avx2",
+            feature = "sm4-table-sbox",
+            target_arch = "x86_64"
+        ))]
         if let Some(out) = self.encrypt_ctr_avx2(&counter, data) {
             return out;
         }
@@ -72,7 +76,11 @@ impl Sm4Cipher {
     /// AVX2 批量 CTR 加密：8 块计数器并行加密。
     ///
     /// 返回 `None` 当 AVX2 不可用或数据 < 128 字节（8 块）。
-    #[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
+    #[cfg(all(
+        feature = "sm4-avx2",
+        feature = "sm4-table-sbox",
+        target_arch = "x86_64"
+    ))]
     fn encrypt_ctr_avx2(&self, counter: &[u8; 16], data: &[u8]) -> Option<(Vec<u8>, [u8; 16])> {
         if !super::avx2::has_avx2() || data.len() < 128 {
             return None;
@@ -85,8 +93,7 @@ impl Sm4Cipher {
         while offset + 128 <= data.len() {
             let counters = Self::gen_8_counters(&counter);
             // 8 块计数器并行加密（ECB，同一轮密钥）
-            let keystreams =
-                unsafe { super::avx2::encrypt_8blocks_avx2(&self.rk, &counters) };
+            let keystreams = unsafe { super::avx2::encrypt_8blocks_avx2(&self.rk, &counters) };
             // keystream XOR 明文（8 块 = 128 字节）
             for (idx, ks) in keystreams.iter().enumerate() {
                 let base = offset + idx * 16;
@@ -112,7 +119,11 @@ impl Sm4Cipher {
     }
 
     /// 从起始计数器生成 8 个连续计数器（每块递增 1）。
-    #[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
+    #[cfg(all(
+        feature = "sm4-avx2",
+        feature = "sm4-table-sbox",
+        target_arch = "x86_64"
+    ))]
     fn gen_8_counters(start: &[u8; 16]) -> [[u8; 16]; 8] {
         let mut counters = [[0u8; 16]; 8];
         let mut c = *start;

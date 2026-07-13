@@ -264,11 +264,18 @@ impl PiecewiseLinearIndex {
 
     /// LAI v2: 预测下一个查询范围（用于预构建索引区域）
     pub fn predict_next_range(&self) -> Option<QueryRange> {
-        self.predictor.write().ok().and_then(|mut pred| pred.predict())
+        self.predictor
+            .write()
+            .ok()
+            .and_then(|mut pred| pred.predict())
     }
 
     /// LAI v2: 获取预测准确率
     pub fn prediction_accuracy(&self) -> f32 {
-        self.predictor.read().ok().map(|pred| pred.accuracy()).unwrap_or(0.0)
+        self.predictor
+            .read()
+            .ok()
+            .map(|pred| pred.accuracy())
+            .unwrap_or(0.0)
     }
 }

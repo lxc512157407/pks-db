@@ -4,11 +4,155 @@
 
 ---
 
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+
+
 ## 项目概述
 
 PKS-DB 是纯 Rust 编写的嵌入式数据库，核心特点是零 SQL 开销（DSQP 协议直译执行）、自研 Bitcask + PAX 双引擎、国密 SM2/SM3/SM4/SM9 全栈加密、HNSW 向量检索和 BM25 全文检索。它面向 AI Agent 场景设计，通过 C ABI 支持多语言 FFI 调用。
 
 ---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+
 
 ## 开发环境搭建
 
@@ -55,6 +199,78 @@ just ci    # 等价于 CI 流水线的全部检查
 
 ---
 
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+
+
 ## 28 条工程铁律
 
 PKS-DB 遵循 **28 条工程铁律**，完整定义见 [`.trae/rules/project_rules.md`](.trae/rules/project_rules.md)。以下为分组速查摘要，不在此重复全部条款。
@@ -62,7 +278,295 @@ PKS-DB 遵循 **28 条工程铁律**，完整定义见 [`.trae/rules/project_rul
 ### 核心规则速查
 
 | 规则 | 说明 |
-|------|------|
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|
 | 文件长度 | 核心逻辑文件 ≤ 400 行；纯数据结构/枚举文件 ≤ 600 行（铁律 2） |
 | 函数长度 | ≤ 50 行 **AND** 圈复杂度 ≤ 10（铁律 3） |
 | 错误处理 | 使用 `PksResult<T>`，禁止 `unwrap()` / `panic!()`（铁律 1） |
@@ -81,7 +585,439 @@ PKS-DB 遵循 **28 条工程铁律**，完整定义见 [`.trae/rules/project_rul
 ### 铁律分组
 
 | 组 | 铁律编号 | 主题 |
-|----|----------|------|
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+-|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+-|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|
 | A 编码 | 2, 3, 21, 22 | 文件/函数长度、注释密度、代码重复度 |
 | B 预防 | 15 | 写代码前查余量 |
 | C 流程 | 5, 6, 7, 24 | 备份、拆分验证、持久化验证、全量编译 |
@@ -93,12 +1029,588 @@ PKS-DB 遵循 **28 条工程铁律**，完整定义见 [`.trae/rules/project_rul
 
 ---
 
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+
+
 ## 代码风格要求
 
 ### 文件与函数长度
 
 | 类型 | 限制 | 自动化检查 |
-|------|------|-----------|
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+--|
 | 核心逻辑文件 | ≤ 400 行 | `bash scripts/check-file-length.sh` |
 | 纯数据结构/枚举文件 | ≤ 600 行 | 同上 |
 | 函数行数 | ≤ 50 行 | `pwsh scripts/check-function-complexity.ps1` |
@@ -123,6 +1635,78 @@ cargo clippy --all-targets -- -D warnings   # Clippy 零容忍（CI 阻断）
 `clippy.toml` 配置了 `cognitive-complexity-threshold = 10`（铁律 3）。
 
 ---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+
 
 ## Git 工作流
 
@@ -167,12 +1751,588 @@ chore: 升级 dashmap 到 6.0
 
 ---
 
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+
+
 ## 测试要求
 
 ### 测试分离（铁律 16）
 
 | 测试类型 | 位置 | 条件 |
-|---------|------|------|
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|
 | 集成测试 | `tests/<module>_tests.rs` | 必须放此处 |
 | 私有单元测试 | `src/` 内嵌 `#[cfg(test)]` | 仅测私有函数、不依赖外部资源、≤ 正式代码行数 30% |
 | Benchmark | `benches/` | 标准位置 |
@@ -217,6 +2377,78 @@ fn config_preserves_zero_bm25_b() {
 
 ---
 
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+
+
 ## CI 门禁
 
 PKS-DB CI 流水线由 **4 个 workflow** 组成，覆盖跨平台编译、性能回归、API 稳定性和安全审计。
@@ -224,7 +2456,655 @@ PKS-DB CI 流水线由 **4 个 workflow** 组成，覆盖跨平台编译、性�
 ### Workflow 总览
 
 | Workflow | 文件 | 触发 | 说明 |
-|----------|------|------|------|
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+-|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|
 | **CI** | [`ci.yml`](.github/workflows/ci.yml) | push/PR | 跨平台矩阵（Linux/Windows/macOS）：fmt + clippy + test + 质量脚本 |
 | **Benchmark** | [`benchmark.yml`](.github/workflows/benchmark.yml) | push main | criterion 性能基准回归检测（>20% 下降即 failure） |
 | **API Stability** | [`api-stability.yml`](.github/workflows/api-stability.yml) | push/PR | cargo-semver-checks API 兼容性 + 公开 API 文档覆盖 |
@@ -235,7 +3115,439 @@ PKS-DB CI 流水线由 **4 个 workflow** 组成，覆盖跨平台编译、性�
 跨平台矩阵在 Linux / Windows / macOS 三平台运行。macOS 禁用 GPU feature（`--no-default-features`，无 Vulkan）。
 
 | 门禁 | 命令 | 说明 |
-|------|------|------|
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|
 | 格式化 | `cargo fmt --check` | 格式必须符合 rustfmt 标准 |
 | Clippy | `cargo clippy --all-targets -- -D warnings` | 零 warning 零容忍 |
 | 编译 | `cargo check --all-targets` | 全量编译通过 |
@@ -248,7 +3560,439 @@ PKS-DB CI 流水线由 **4 个 workflow** 组成，覆盖跨平台编译、性�
 ### API 稳定性门禁
 
 | 门禁 | 工具 | 说明 |
-|------|------|------|
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|
 | SemVer 兼容 | `cargo-semver-checks` | 检测公开 API 破坏性变更（参数/返回值/trait/类型） |
 | 文档覆盖 | `cargo doc --no-deps` | 所有 `pub` 项必须有 `///` 文档注释（零 warning） |
 
@@ -257,7 +4001,439 @@ PKS-DB CI 流水线由 **4 个 workflow** 组成，覆盖跨平台编译、性�
 ### 安全审计门禁
 
 | 门禁 | 工具 | 说明 |
-|------|------|------|
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+|
 | 依赖漏洞 | `cargo audit` | RustSec 公告数据库扫描（305+ 依赖） |
 | 许可证合规 | `cargo deny check licenses` | 检查 `deny.toml` 白名单 |
 | 禁用 crate | `cargo deny check bans` | 重复版本/禁用 crate 检测 |
@@ -285,6 +4461,78 @@ cargo deny check
 常见 CI 工具链问题排查见 [FAQ Q27-Q32](FAQ.md#ci-与工具链)。
 
 ---
+
+## 测试组织标准
+
+PKS-DB 遵循**顶级开源Rust项目**（Rust标准库、Tokio、Serde）的测试组织最佳实践。
+
+### 单元测试 vs 集成测试
+
+| 类型 | 位置 | 权限 | 目的 | 命名规范 |
+|------|------|------|------|----------|
+| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
+| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
+
+### 测试文件组织结构
+
+```
+pks-db/
+├── src/
+│   ├── storage/
+│   │   ├── cache.rs
+│   │   ├── cache_tests.rs          # 单元测试 ✅
+│   │   └── ...
+│   ├── executor/
+│   │   ├── dispatch.rs
+│   │   └── dispatch_tests.rs        # 单元测试 ✅
+│   └── ...
+├── tests/
+│   ├── integration/                # 真正的集成测试
+│   ├── e2e/                       # 端到端测试
+│   └── benchmarks/                # 性能测试
+└── TEST_STANDARDS.md               # 详细测试规范
+```
+
+### 测试编写规范
+
+**AAA三段式测试**（铁律 17）：
+```rust
+#[test]
+fn test_cache_insert_retrieves_value() {
+    // Arrange: 准备测试数据和环境
+    let mut cache = Cache::new(10);
+    let key = "test_key";
+    let value = b"test_value";
+    
+    // Act: 执行被测试的操作
+    cache.insert(key, value);
+    
+    // Assert: 验证结果符合预期
+    assert_eq!(cache.get(key), Some(value));
+}
+```
+
+**Import语句规范**：
+- 单元测试使用：`use crate::module::;`
+- 集成测试使用：`use pks_db::module::;`
+
+### 测试运行命令
+
+```bash
+# 运行所有单元测试
+cargo test --package pks-db --lib
+
+# 运行特定模块测试
+cargo test --package pks-db --lib storage::cache
+
+# 运行所有集成测试
+cargo test --package pks-db --test integration
+```
+
+*详细测试规范请参阅 [`TEST_STANDARDS.md`](TEST_STANDARDS.md)*
+
+---
+
 
 ## PR 流程
 

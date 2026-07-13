@@ -30,8 +30,8 @@
 //! 8 个块共享轮密钥广播，32 轮 Feistel 循环完全并行。
 
 pub mod gcm;
-pub mod xts;
 pub mod sbox_bitsliced;
+pub mod xts;
 
 #[cfg(feature = "sm4-table-sbox")]
 pub mod sbox_table;
@@ -39,7 +39,11 @@ pub mod sbox_table;
 #[cfg(feature = "sm4-table-sbox")]
 pub mod ttable;
 
-#[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
+#[cfg(all(
+    feature = "sm4-avx2",
+    feature = "sm4-table-sbox",
+    target_arch = "x86_64"
+))]
 pub mod avx2;
 
 #[cfg(all(feature = "sm4-avx2-ct", target_arch = "x86_64"))]
@@ -186,7 +190,11 @@ impl Sm4Cipher {
     /// # Panics
     ///
     /// 输入长度必须是 16 的整数倍。
-    #[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
+    #[cfg(all(
+        feature = "sm4-avx2",
+        feature = "sm4-table-sbox",
+        target_arch = "x86_64"
+    ))]
     pub fn batch_encrypt_blocks(&self, plaintext: &[u8]) -> Vec<u8> {
         assert!(
             plaintext.len().is_multiple_of(16),
@@ -231,7 +239,11 @@ impl Sm4Cipher {
     /// # Panics
     ///
     /// 输入长度必须是 16 的整数倍。
-    #[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
+    #[cfg(all(
+        feature = "sm4-avx2",
+        feature = "sm4-table-sbox",
+        target_arch = "x86_64"
+    ))]
     pub fn batch_decrypt_blocks(&self, ciphertext: &[u8]) -> Vec<u8> {
         assert!(
             ciphertext.len().is_multiple_of(16),

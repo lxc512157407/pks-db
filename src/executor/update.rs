@@ -48,7 +48,8 @@ impl DsqpExecutor {
         let rows: Vec<_> = rows
             .into_iter()
             .filter(|row| {
-                !self.ttl_manager.has_ttl(&req.table, row.key) || !self.ttl_manager.is_expired(&req.table, row.key)
+                !self.ttl_manager.has_ttl(&req.table, row.key)
+                    || !self.ttl_manager.is_expired(&req.table, row.key)
             })
             .collect();
 

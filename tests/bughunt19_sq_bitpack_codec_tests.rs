@@ -7,8 +7,8 @@
 //! - binary_codec（encode_i64_ordered / compare_encoded / decode_batch_* / pks_codec）
 
 use pks_db::storage::binary_codec::{
-    compare_encoded, decode_batch_f64, decode_batch_i64, deserialize_from_cursor,
-    encode_i64_ordered, serialize, deserialize,
+    compare_encoded, decode_batch_f64, decode_batch_i64, deserialize, deserialize_from_cursor,
+    encode_i64_ordered, serialize,
 };
 use pks_db::storage::vector::id_compression::bitpack::{bitpack, bitunpack};
 use pks_db::storage::vector::id_compression::{
@@ -35,7 +35,11 @@ fn sq_encode_decode_roundtrip() {
 
     // 量化误差应小于维度范围 / 256 ≈ 0.004~0.02
     for (orig, dec) in original.iter().zip(decoded.iter()) {
-        assert!((orig - dec).abs() < 0.05, "error={} too large", (orig - dec).abs());
+        assert!(
+            (orig - dec).abs() < 0.05,
+            "error={} too large",
+            (orig - dec).abs()
+        );
     }
 }
 
@@ -178,7 +182,11 @@ fn sq_asymmetric_distance() {
 fn sq_untrained_asymmetric_distance_returns_err() {
     let config = SqConfig::new(4, DistanceMetric::L2);
     let codec = SqCodec::new(config);
-    assert!(codec.asymmetric_distance(&[1.0, 2.0, 3.0, 4.0], &[0, 128, 255, 64]).is_err());
+    assert!(
+        codec
+            .asymmetric_distance(&[1.0, 2.0, 3.0, 4.0], &[0, 128, 255, 64])
+            .is_err()
+    );
 }
 
 #[test]
@@ -225,7 +233,11 @@ fn sq_compression_ratio() {
 
 #[test]
 fn sq_three_metric_variants() {
-    for metric in &[DistanceMetric::Cosine, DistanceMetric::L2, DistanceMetric::InnerProduct] {
+    for metric in &[
+        DistanceMetric::Cosine,
+        DistanceMetric::L2,
+        DistanceMetric::InnerProduct,
+    ] {
         let config = SqConfig::new(4, *metric);
         let mut codec = SqCodec::new(config);
         codec.train(&[vec![0.0, 1.0, 2.0, 3.0], vec![1.0, 2.0, 3.0, 4.0]]);
@@ -557,8 +569,8 @@ fn cil2_empty_entries() {
 fn cil2_inconsistent_code_lengths() {
     // 不同码长 → 用第一个码长截断/填充
     let entries = vec![
-        (1u64, vec![0xAB, 0xCD]),  // code_len = 2
-        (2u64, vec![0x12]),         // 被填充到 2
+        (1u64, vec![0xAB, 0xCD]),       // code_len = 2
+        (2u64, vec![0x12]),             // 被填充到 2
         (3u64, vec![0xFF, 0xEE, 0x00]), // 被截断到 2
     ];
     let cil = CompressedInvertedList::compress(&entries);
@@ -569,7 +581,11 @@ fn cil2_inconsistent_code_lengths() {
 
 #[test]
 fn cil2_get_id_and_code() {
-    let entries = vec![(10u64, vec![0xAA]), (20u64, vec![0xBB]), (30u64, vec![0xCC])];
+    let entries = vec![
+        (10u64, vec![0xAA]),
+        (20u64, vec![0xBB]),
+        (30u64, vec![0xCC]),
+    ];
     let cil = CompressedInvertedList::compress(&entries);
     assert_eq!(cil.get_id(0), 10);
     assert_eq!(cil.get_id(2), 30);
@@ -619,7 +635,17 @@ fn encode_i64_ordered_boundaries() {
 
 #[test]
 fn encode_i64_ordered_roundtrip() {
-    for v in &[i64::MIN, -1, 0, 1, i64::MAX, 42, -42, i32::MIN as i64, i32::MAX as i64] {
+    for v in &[
+        i64::MIN,
+        -1,
+        0,
+        1,
+        i64::MAX,
+        42,
+        -42,
+        i32::MIN as i64,
+        i32::MAX as i64,
+    ] {
         let encoded = encode_i64_ordered(*v);
         let decoded = (encoded ^ 0x8000000000000000) as i64;
         assert_eq!(decoded, *v);
@@ -638,7 +664,10 @@ fn compare_encoded_empty() {
 
 #[test]
 fn compare_encoded_null_equal() {
-    assert_eq!(compare_encoded(&[0x00], &[0x00]), Some(std::cmp::Ordering::Equal));
+    assert_eq!(
+        compare_encoded(&[0x00], &[0x00]),
+        Some(std::cmp::Ordering::Equal)
+    );
 }
 
 #[test]
@@ -682,7 +711,10 @@ fn decode_batch_i64_empty() {
 #[test]
 fn decode_batch_i64_values() {
     let values = [i64::MIN, -1i64, 0, 1, i64::MAX];
-    let bytes: Vec<u8> = values.iter().flat_map(|v| (encode_i64_ordered(*v)).to_le_bytes()).collect();
+    let bytes: Vec<u8> = values
+        .iter()
+        .flat_map(|v| (encode_i64_ordered(*v)).to_le_bytes())
+        .collect();
     let mut results = Vec::new();
     decode_batch_i64(&bytes, &mut results);
     assert_eq!(results, values.to_vec());
@@ -707,11 +739,14 @@ fn decode_batch_f64_empty() {
 #[test]
 fn decode_batch_f64_values() {
     let values = [0.0f64, -0.0, 1.0, -1.0, f64::INFINITY, f64::NEG_INFINITY];
-    let bytes: Vec<u8> = values.iter().flat_map(|f| {
-        let bits = f.to_bits();
-        let signed_bits = bits ^ (((bits >> 63) * 0xFFFFFFFFFFFFFFFF) | (1u64 << 63));
-        signed_bits.to_le_bytes()
-    }).collect();
+    let bytes: Vec<u8> = values
+        .iter()
+        .flat_map(|f| {
+            let bits = f.to_bits();
+            let signed_bits = bits ^ (((bits >> 63) * 0xFFFFFFFFFFFFFFFF) | (1u64 << 63));
+            signed_bits.to_le_bytes()
+        })
+        .collect();
     let mut results = Vec::new();
     decode_batch_f64(&bytes, &mut results);
     assert_eq!(results.len(), 6);
@@ -765,7 +800,7 @@ fn pks_codec_deserialize_from_cursor() {
 
 #[test]
 fn pks_codec_roundtrip_nested_struct() {
-    use serde::{Serialize, Deserialize};
+    use serde::{Deserialize, Serialize};
     #[derive(Serialize, Deserialize, PartialEq, Debug)]
     struct TestData {
         id: u64,

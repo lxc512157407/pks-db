@@ -12,12 +12,12 @@
 //! - 完善类型校验、序列化、反序列化逻辑
 
 pub mod entity_def;
+pub mod extended_types;
 pub mod field;
 pub mod graph;
 pub mod registry;
 pub mod relation;
 pub mod schema;
-pub mod extended_types;
 
 // 重新导出所有公共类型和函数，保持外部 crate::entity::* 引用兼容
 pub use entity_def::EntityDef;

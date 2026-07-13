@@ -57,9 +57,11 @@ mod optimization_tests {
         for j in 0..64 {
             let t = if j < 16 { T_J_0_15 } else { T_J_16_63 };
             let expected = t.rotate_left((j as u32) & 31);
-            assert_eq!(ROTATED_T_J[j], expected,
+            assert_eq!(
+                ROTATED_T_J[j], expected,
                 "BUG: ROTATED_T_J[{}] = {:#010x} 与期望 {:#010x} 不符（SM3 正确性破坏）",
-                j, ROTATED_T_J[j], expected);
+                j, ROTATED_T_J[j], expected
+            );
         }
     }
 
@@ -85,30 +87,40 @@ mod optimization_tests {
         for j in 0..16 {
             let t = T_J_0_15;
             let expected = t.rotate_left((j as u32) & 31);
-            assert_eq!(ROTATED_T_J[j], expected,
-                "BUG: j={} (<16) 应使用 T_J_0_15", j);
+            assert_eq!(
+                ROTATED_T_J[j], expected,
+                "BUG: j={} (<16) 应使用 T_J_0_15",
+                j
+            );
         }
         for j in 16..64 {
             let t = T_J_16_63;
             let expected = t.rotate_left((j as u32) & 31);
-            assert_eq!(ROTATED_T_J[j], expected,
-                "BUG: j={} (>=16) 应使用 T_J_16_63", j);
+            assert_eq!(
+                ROTATED_T_J[j], expected,
+                "BUG: j={} (>=16) 应使用 T_J_16_63",
+                j
+            );
         }
     }
 
     /// 🔴 变异攻击：边界 j=0（rotate_left 0 = 原值）
     #[test]
     fn rotated_t_j_at_j_zero_is_identity() {
-        assert_eq!(ROTATED_T_J[0], T_J_0_15,
-            "BUG: j=0 时 rotate_left(0) 应等于 T_J_0_15 原值");
+        assert_eq!(
+            ROTATED_T_J[0], T_J_0_15,
+            "BUG: j=0 时 rotate_left(0) 应等于 T_J_0_15 原值"
+        );
     }
 
     /// 🔴 变异攻击：边界 j=16（切换常量点）
     #[test]
     fn rotated_t_j_at_j_16_switches_constant() {
         let expected = T_J_16_63.rotate_left(16 & 31);
-        assert_eq!(ROTATED_T_J[16], expected,
-            "BUG: j=16 应切换到 T_J_16_63 并 rotate 16");
+        assert_eq!(
+            ROTATED_T_J[16], expected,
+            "BUG: j=16 应切换到 T_J_16_63 并 rotate 16"
+        );
     }
 
     /// 🔴 变异攻击：j=31 与 j=63（rotate 31 = rotate -1）
@@ -127,8 +139,10 @@ mod optimization_tests {
     #[test]
     fn rotated_t_j_period_32() {
         // j=32: rotate_left(32 & 31) = rotate_left(0) = 原值
-        assert_eq!(ROTATED_T_J[32], T_J_16_63,
-            "BUG: j=32 时 rotate_left(0) 应等于 T_J_16_63 原值");
+        assert_eq!(
+            ROTATED_T_J[32], T_J_16_63,
+            "BUG: j=32 时 rotate_left(0) 应等于 T_J_16_63 原值"
+        );
     }
 
     /// 表中无零值（防御性：若某项未初始化会是0）

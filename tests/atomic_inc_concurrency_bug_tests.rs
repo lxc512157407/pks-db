@@ -3,13 +3,13 @@
 //! Bug: update_atomic_with_txn_impl 的 Read-Modify-Write 不是原子的
 //! 即使是 $inc 操作，在并发下也会丢失更新
 
-use std::sync::Arc;
-use std::thread;
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::thread;
 
 /// 验证 $inc 原子操作在并发下是否真的原子
 #[test]
@@ -19,8 +19,18 @@ fn bug_inc_atomicity_concurrent() {
     let entity = EntityDef {
         table_name: "counter".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "count".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "count".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -32,7 +42,8 @@ fn bug_inc_atomicity_concurrent() {
         table: "counter".to_string(),
         data: json!({"id": 1, "count": 0}),
         ..Default::default()
-    }).expect("初始插入失败");
+    })
+    .expect("初始插入失败");
 
     let num_threads = 10;
     let incs_per_thread = 100;
@@ -60,14 +71,18 @@ fn bug_inc_atomicity_concurrent() {
     }
 
     // 查询最终值
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "counter".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "counter".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
-    let final_count: f64 = resp.data.first()
+    let final_count: f64 = resp
+        .data
+        .first()
         .and_then(|row| row.get("count"))
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
@@ -77,13 +92,21 @@ fn bug_inc_atomicity_concurrent() {
 
     // 如果 $inc 是原子的，final_count 应该等于 expected
     if final_count < expected {
-        println!("BUG确认: $inc 原子操作丢失了 {} 次更新！", expected - final_count);
+        println!(
+            "BUG确认: $inc 原子操作丢失了 {} 次更新！",
+            expected - final_count
+        );
     }
 
     // 这是真实bug：$inc 不原子，丢失更新
-    assert_eq!(final_count, expected,
+    assert_eq!(
+        final_count,
+        expected,
         "BUG: $inc 应该是原子的，期望 {} 实际 {}（丢失 {} 次更新）",
-        expected, final_count, expected - final_count);
+        expected,
+        final_count,
+        expected - final_count
+    );
 }
 
 /// 验证 $inc 在串行下正常工作（对照测试）
@@ -94,8 +117,18 @@ fn inc_serial_works() {
     let entity = EntityDef {
         table_name: "counter".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "count".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "count".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -106,7 +139,8 @@ fn inc_serial_works() {
         table: "counter".to_string(),
         data: json!({"id": 1, "count": 0}),
         ..Default::default()
-    }).expect("初始插入失败");
+    })
+    .expect("初始插入失败");
 
     // 串行 $inc 1000 次
     for _ in 0..1000 {
@@ -116,17 +150,22 @@ fn inc_serial_works() {
             data: json!({"count": {"$inc": 1}}),
             filters: HashMap::from([("id".to_string(), json!(1))]),
             ..Default::default()
-        }).expect("更新失败");
+        })
+        .expect("更新失败");
     }
 
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "counter".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "counter".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
-    let final_count: f64 = resp.data.first()
+    let final_count: f64 = resp
+        .data
+        .first()
         .and_then(|row| row.get("count"))
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);

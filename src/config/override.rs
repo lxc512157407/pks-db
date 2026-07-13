@@ -50,25 +50,39 @@ impl ConfigOverride {
     pub fn apply(&self, base: &super::PksConfig) -> super::PksConfig {
         super::PksConfig {
             version: base.version,
-            bitcask: self.bitcask.as_ref()
+            bitcask: self
+                .bitcask
+                .as_ref()
                 .map(|o| o.apply(&base.bitcask))
                 .unwrap_or_else(|| base.bitcask.clone()),
-            hnsw: self.hnsw.as_ref()
+            hnsw: self
+                .hnsw
+                .as_ref()
                 .map(|o| o.apply(&base.hnsw))
                 .unwrap_or_else(|| base.hnsw.clone()),
-            bm25: self.bm25.as_ref()
+            bm25: self
+                .bm25
+                .as_ref()
                 .map(|o| o.apply(&base.bm25))
                 .unwrap_or_else(|| base.bm25.clone()),
-            semantic_cache: self.semantic_cache.as_ref()
+            semantic_cache: self
+                .semantic_cache
+                .as_ref()
                 .map(|o| o.apply(&base.semantic_cache))
                 .unwrap_or_else(|| base.semantic_cache.clone()),
-            learning: self.learning.as_ref()
+            learning: self
+                .learning
+                .as_ref()
                 .map(|o| o.apply(&base.learning))
                 .unwrap_or_else(|| base.learning.clone()),
-            security: self.security.as_ref()
+            security: self
+                .security
+                .as_ref()
                 .map(|o| o.apply(&base.security))
                 .unwrap_or_else(|| base.security.clone()),
-            plugins: self.plugins.as_ref()
+            plugins: self
+                .plugins
+                .as_ref()
                 .map(|o| o.apply(&base.plugins))
                 .unwrap_or_else(|| base.plugins.clone()),
             // embed 配置暂不支持覆盖，直接沿用 base

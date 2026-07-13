@@ -70,7 +70,8 @@ fn f_new_drop_table_op_updates_persisted_schema() {
 
     // 建表后文件应包含 ghost_t，且为合法 JSON（F3）
     let before = read_entity_graph_json(dir.path());
-    serde_json::from_str::<serde_json::Value>(&before).expect("F3: entity_graph.json 应为合法 JSON");
+    serde_json::from_str::<serde_json::Value>(&before)
+        .expect("F3: entity_graph.json 应为合法 JSON");
     assert!(before.contains("ghost_t"), "建表后应持久化 ghost_t");
 
     // 通过 DSQP 操作删表（有数据 → 需要 confirm=force）
@@ -159,7 +160,12 @@ async fn f12_batch_async_preserves_order_and_count() {
     let resp = db.execute_batch_async(reqs).await;
     assert_eq!(resp.len(), 5, "F12: 批量结果数量应等于请求数");
     for (i, r) in resp.iter().enumerate() {
-        assert!(r.error.is_none(), "F12: 第 {} 项不应有错误: {:?}", i, r.error);
+        assert!(
+            r.error.is_none(),
+            "F12: 第 {} 项不应有错误: {:?}",
+            i,
+            r.error
+        );
     }
 }
 

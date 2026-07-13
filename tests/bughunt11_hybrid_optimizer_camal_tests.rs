@@ -40,9 +40,11 @@ fn scan_vectors_shorter_than_expected_no_panic() {
     // BugHunt-11 BUG-2: vectors 数据不足 ids.len() * dim 时 slice OOB panic
     let queries = vec![vec![1.0f32, 2.0, 3.0, 4.0]]; // dim=4
     // ids 有 3 个，但 vectors 只有 8 个 f32（需要 3*4=12）
-    let partition_data: Vec<(usize, Vec<u64>, Vec<f32>)> = vec![
-        (0, vec![1, 2, 3], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]),
-    ];
+    let partition_data: Vec<(usize, Vec<u64>, Vec<f32>)> = vec![(
+        0,
+        vec![1, 2, 3],
+        vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
+    )];
     let query_partitions = vec![vec![0]];
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         SharedPartitionScan::scan(&queries, &partition_data, &query_partitions, 1)
@@ -67,9 +69,7 @@ fn scan_normal_returns_topk() {
 #[test]
 fn scan_k_zero_returns_empty_per_query() {
     let queries = vec![vec![1.0f32]];
-    let partition_data: Vec<(usize, Vec<u64>, Vec<f32>)> = vec![
-        (0, vec![1], vec![1.0]),
-    ];
+    let partition_data: Vec<(usize, Vec<u64>, Vec<f32>)> = vec![(0, vec![1], vec![1.0])];
     let query_partitions = vec![vec![0]];
     let results = SharedPartitionScan::scan(&queries, &partition_data, &query_partitions, 0);
     assert_eq!(results.len(), 1);
@@ -79,9 +79,8 @@ fn scan_k_zero_returns_empty_per_query() {
 #[test]
 fn scan_multiple_queries_shared_partition() {
     let queries = vec![vec![1.0f32, 0.0], vec![0.0f32, 1.0]];
-    let partition_data: Vec<(usize, Vec<u64>, Vec<f32>)> = vec![
-        (0, vec![1, 2], vec![1.0, 0.0, 0.0, 1.0]),
-    ];
+    let partition_data: Vec<(usize, Vec<u64>, Vec<f32>)> =
+        vec![(0, vec![1, 2], vec![1.0, 0.0, 0.0, 1.0])];
     let query_partitions = vec![vec![0], vec![0]];
     let results = SharedPartitionScan::scan(&queries, &partition_data, &query_partitions, 1);
     assert_eq!(results.len(), 2);
@@ -122,9 +121,7 @@ fn partition_assign_single_vector() {
 
 #[test]
 fn partition_assign_balanced_distribution() {
-    let assignments: Vec<(u64, Vec<f32>)> = (0..100)
-        .map(|i| (i, vec![i as f32 % 4.0]))
-        .collect();
+    let assignments: Vec<(u64, Vec<f32>)> = (0..100).map(|i| (i, vec![i as f32 % 4.0])).collect();
     let result = BalancedPartition::assign(&assignments, 4, 100);
     assert_eq!(result.len(), 100, "所有向量应被分配");
     // 验证每个分区不超过 max_per_partition

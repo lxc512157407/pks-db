@@ -8,10 +8,10 @@
 //! 5. rollback 清理活跃事务
 //! 6. 事务写入提交可见性 + 回滚恢复
 
-use pks_db::storage::pks_backend::{TimestampOracle, Transaction, TransactionStatus};
+use pks_db::entity::EntityDef;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::entity::EntityDef;
+use pks_db::storage::pks_backend::{TimestampOracle, Transaction, TransactionStatus};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -58,7 +58,11 @@ fn oracle_min_active_ts_tracks_oldest() {
     let t2 = oracle.begin();
     let _t3 = oracle.begin();
 
-    assert_eq!(oracle.min_active_ts(), t1, "min_active_ts 应为最早 begin 的 t1");
+    assert_eq!(
+        oracle.min_active_ts(),
+        t1,
+        "min_active_ts 应为最早 begin 的 t1"
+    );
     assert_eq!(oracle.active_count(), 3);
 
     oracle.commit(t1);
@@ -155,7 +159,10 @@ fn bitcask_concurrent_txns_different_begin_ts() {
 
     // 重新开启 T3，begin_ts 应继续递增
     let t3 = backend.begin("t3").expect("T3 begin 应成功");
-    assert!(t3.begin_ts > t2.begin_ts, "新事务 begin_ts 必须大于之前的最大值");
+    assert!(
+        t3.begin_ts > t2.begin_ts,
+        "新事务 begin_ts 必须大于之前的最大值"
+    );
 }
 
 #[test]
@@ -164,8 +171,9 @@ fn bitcask_transactional_write_commit_visibility() {
 
     // 开启事务并写入数据
     let _txn = backend.begin("write_txn").expect("begin 应成功");
-    let data: HashMap<String, serde_json::Value> =
-        vec![("name".to_string(), json!("alice"))].into_iter().collect();
+    let data: HashMap<String, serde_json::Value> = vec![("name".to_string(), json!("alice"))]
+        .into_iter()
+        .collect();
     backend
         .insert_with_txn("vis_test", 1, data, Some("write_txn"))
         .expect("事务写入应成功");
@@ -186,8 +194,9 @@ fn bitcask_transactional_rollback_restores_state() {
     let backend = make_table("rb_test");
 
     // 先写入初始数据（非事务模式）
-    let initial: HashMap<String, serde_json::Value> =
-        vec![("name".to_string(), json!("original"))].into_iter().collect();
+    let initial: HashMap<String, serde_json::Value> = vec![("name".to_string(), json!("original"))]
+        .into_iter()
+        .collect();
     backend
         .insert("rb_test", 1, initial)
         .expect("初始写入应成功");
@@ -195,8 +204,9 @@ fn bitcask_transactional_rollback_restores_state() {
     // 开启事务，修改数据
     let _txn = backend.begin("modify_txn").expect("begin 应成功");
 
-    let updated: HashMap<String, serde_json::Value> =
-        vec![("name".to_string(), json!("modified"))].into_iter().collect();
+    let updated: HashMap<String, serde_json::Value> = vec![("name".to_string(), json!("modified"))]
+        .into_iter()
+        .collect();
     backend
         .update_with_txn("rb_test", 1, updated, Some("modify_txn"))
         .expect("事务更新应成功");

@@ -189,12 +189,8 @@ impl LetheContinualLearner {
             .take(n)
             .map(|u| {
                 // 用权重点积作为 target（近似重建原始学习信号）
-                let target: f32 = u
-                    .weights
-                    .iter()
-                    .map(|w| w.abs())
-                    .sum::<f32>()
-                    / u.weights.len().max(1) as f32;
+                let target: f32 =
+                    u.weights.iter().map(|w| w.abs()).sum::<f32>() / u.weights.len().max(1) as f32;
                 (u.task_id.clone(), u.weights.clone(), target)
             })
             .collect()

@@ -14,9 +14,9 @@ use common::TestDbBuilder;
 use datafusion::arrow::array::Int64Array;
 use datafusion::catalog::TableProvider;
 use datafusion::common::stats::Precision;
+use pks_db::PksDb;
 use pks_db::datafusion::{PksSessionContext, PksSqlRouter, PksTableProvider, RouteResult};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -44,12 +44,27 @@ async fn datafusion_simple_select() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = &handle.db;
-    insert_row(db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
-    insert_row(db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    insert_row(
+        db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
+    insert_row(
+        db,
+        &table,
+        json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}),
+    );
 
     let ctx = PksSessionContext::new(db);
-    let batches = ctx.sql(&format!("SELECT * FROM {table}")).await.expect("sql failed");
+    let batches = ctx
+        .sql(&format!("SELECT * FROM {table}"))
+        .await
+        .expect("sql failed");
     assert_eq!(total_rows(&batches), 3, "应读回全部 3 行");
 }
 
@@ -58,9 +73,21 @@ async fn datafusion_where_filter() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = &handle.db;
-    insert_row(db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
-    insert_row(db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    insert_row(
+        db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
+    insert_row(
+        db,
+        &table,
+        json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}),
+    );
 
     let ctx = PksSessionContext::new(db);
     let batches = ctx
@@ -76,7 +103,11 @@ async fn datafusion_projection() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = &handle.db;
-    insert_row(db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
+    insert_row(
+        db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
 
     let ctx = PksSessionContext::new(db);
     let batches = ctx
@@ -93,9 +124,21 @@ async fn datafusion_aggregation() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = &handle.db;
-    insert_row(db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
-    insert_row(db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    insert_row(
+        db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
+    insert_row(
+        db,
+        &table,
+        json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}),
+    );
 
     let ctx = PksSessionContext::new(db);
     let batches = ctx
@@ -120,14 +163,25 @@ async fn datafusion_join() {
     let db = &handle.db;
     insert_row(db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
     insert_row(db, &users, json!({"id": 2, "name": "Bob", "age": 25}));
-    insert_row(db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
-    insert_row(db, &orders, json!({"id": 101, "user_id": 1, "product": "pen", "amount": 3.0}));
-    insert_row(db, &orders, json!({"id": 102, "user_id": 2, "product": "lamp", "amount": 20.0}));
+    insert_row(
+        db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
+    insert_row(
+        db,
+        &orders,
+        json!({"id": 101, "user_id": 1, "product": "pen", "amount": 3.0}),
+    );
+    insert_row(
+        db,
+        &orders,
+        json!({"id": 102, "user_id": 2, "product": "lamp", "amount": 20.0}),
+    );
 
     let ctx = PksSessionContext::new(db);
-    let sql = format!(
-        "SELECT u.name, o.product FROM {users} u JOIN {orders} o ON u.id = o.user_id"
-    );
+    let sql =
+        format!("SELECT u.name, o.product FROM {users} u JOIN {orders} o ON u.id = o.user_id");
     let batches = ctx.sql(&sql).await.expect("join sql failed");
     assert_eq!(total_rows(&batches), 3, "3 条订单应各 join 出一行");
 }
@@ -140,8 +194,16 @@ async fn router_simple_sql_goes_dsqp() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = Arc::new(handle.db);
-    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
 
     let router = PksSqlRouter::new(Arc::clone(&db));
     let res = router
@@ -166,7 +228,11 @@ async fn router_join_goes_datafusion() {
     let orders = handle.tables[1].clone();
     let db = Arc::new(handle.db);
     insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
-    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(
+        &db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
 
     let router = PksSqlRouter::new(Arc::clone(&db));
     let sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
@@ -188,7 +254,11 @@ async fn router_execution_cache_hits_on_repeat() {
     let orders = handle.tables[1].clone();
     let db = Arc::new(handle.db);
     insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
-    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(
+        &db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
 
     let router = PksSqlRouter::new(Arc::clone(&db));
     let sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
@@ -223,7 +293,8 @@ async fn router_insert_via_dsqp() {
     let db = Arc::new(handle.db);
     let router = PksSqlRouter::new(Arc::clone(&db));
 
-    let sql = format!("INSERT INTO {table} (id, name, age, email) VALUES (1, 'Alice', 30, 'a@x.com')");
+    let sql =
+        format!("INSERT INTO {table} (id, name, age, email) VALUES (1, 'Alice', 30, 'a@x.com')");
     // Debug: 直接转译，确认 columns/data 提取正确
     let stmt = pks_db::sql_compat::parser::parse_sql(&sql)
         .expect("parse")
@@ -239,7 +310,9 @@ async fn router_insert_via_dsqp() {
     );
     let res = router.execute(&sql).await.expect("insert execute failed");
     match &res {
-        RouteResult::Dsqp(resp) => assert_eq!(resp.status, "success", "INSERT 失败: {:?}", resp.error),
+        RouteResult::Dsqp(resp) => {
+            assert_eq!(resp.status, "success", "INSERT 失败: {:?}", resp.error)
+        }
         other => panic!("INSERT 应走 DSQP，实际 {:?}", r3_name(other)),
     }
 
@@ -266,16 +339,30 @@ async fn router_delete_via_dsqp_does_not_overdelete() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = Arc::new(handle.db);
-    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
-    insert_row(&db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}),
+    );
     let router = PksSqlRouter::new(Arc::clone(&db));
 
     // DELETE WHERE name='Bob'（非主键字段；PK id 作 key 存储，字段过滤不命中，故用普通列）
     let sql = format!("DELETE FROM {table} WHERE name = 'Bob'");
     let res = router.execute(&sql).await.expect("delete execute failed");
     match &res {
-        RouteResult::Dsqp(resp) => assert_eq!(resp.status, "success", "DELETE 失败: {:?}", resp.error),
+        RouteResult::Dsqp(resp) => {
+            assert_eq!(resp.status, "success", "DELETE 失败: {:?}", resp.error)
+        }
         other => panic!("DELETE 应走 DSQP，实际 {:?}", r3_name(other)),
     }
 
@@ -283,7 +370,11 @@ async fn router_delete_via_dsqp_does_not_overdelete() {
     let sel = format!("SELECT * FROM {table}");
     let res2 = router.execute(&sel).await.expect("select failed");
     match &res2 {
-        RouteResult::Dsqp(resp) => assert_eq!(resp.data.len(), 2, "DELETE name='Bob' 后应剩 2 行（非全删）"),
+        RouteResult::Dsqp(resp) => assert_eq!(
+            resp.data.len(),
+            2,
+            "DELETE name='Bob' 后应剩 2 行（非全删）"
+        ),
         other => panic!("SELECT 应走 DSQP，实际 {:?}", r3_name(other)),
     }
 }
@@ -298,24 +389,37 @@ async fn router_update_invalidates_cached_complex_read() {
     let orders = handle.tables[1].clone();
     let db = Arc::new(handle.db);
     insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
-    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(
+        &db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
 
     let router = PksSqlRouter::new(Arc::clone(&db));
     let join_sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
 
     // 首次 JOIN → DataFusion + 写缓存
     let r1 = router.execute(&join_sql).await.expect("join failed");
-    assert!(matches!(&r1, RouteResult::DataFusion(_)), "首次应走 DataFusion");
+    assert!(
+        matches!(&r1, RouteResult::DataFusion(_)),
+        "首次应走 DataFusion"
+    );
     // 二次 → 缓存命中
     let r2 = router.execute(&join_sql).await.expect("join repeat failed");
-    assert!(matches!(&r2, RouteResult::DataFusionCacheHit(_)), "二次应命中缓存");
+    assert!(
+        matches!(&r2, RouteResult::DataFusionCacheHit(_)),
+        "二次应命中缓存"
+    );
 
     // UPDATE users（经 router）→ 自动失效涉及 users 的缓存
     let upd = format!("UPDATE {users} SET age = 31 WHERE id = 1");
     router.execute(&upd).await.expect("update failed");
 
     // 再次 JOIN → 缓存已被失效，重新走 DataFusion（而非 CacheHit）
-    let r3 = router.execute(&join_sql).await.expect("join after update failed");
+    let r3 = router
+        .execute(&join_sql)
+        .await
+        .expect("join after update failed");
     assert!(
         matches!(&r3, RouteResult::DataFusion(_)),
         "UPDATE 后缓存应失效、重新执行，实际 {:?}",
@@ -331,13 +435,20 @@ async fn explicit_invalidate_for_sql_after_external_delete() {
     let orders = handle.tables[1].clone();
     let db = Arc::new(handle.db);
     insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
-    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(
+        &db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
 
     let router = PksSqlRouter::new(Arc::clone(&db));
     let join_sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
     router.execute(&join_sql).await.expect("fill cache");
     assert!(
-        matches!(&router.execute(&join_sql).await.unwrap(), RouteResult::DataFusionCacheHit(_)),
+        matches!(
+            &router.execute(&join_sql).await.unwrap(),
+            RouteResult::DataFusionCacheHit(_)
+        ),
         "应已命中缓存"
     );
 
@@ -359,7 +470,11 @@ async fn ddl_invalidates_all_cache() {
     let orders = handle.tables[1].clone();
     let db = Arc::new(handle.db);
     insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
-    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(
+        &db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
 
     let router = PksSqlRouter::new(Arc::clone(&db));
     let join_sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
@@ -400,8 +515,19 @@ async fn pax_backend_smoke_with_datafusion() {
     db.create_table(EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "status".into(), field_type: FieldType::String, indexed: true, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "status".into(),
+                field_type: FieldType::String,
+                indexed: true,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     })
@@ -414,8 +540,16 @@ async fn pax_backend_smoke_with_datafusion() {
     // 直接 scan_filtered，裸值等值（PaxBackend 支持的格式）
     let mut f = HashMap::new();
     f.insert("status".to_string(), json!("inactive"));
-    let rows = db.storage().scan_filtered("users", &f).expect("scan_filtered");
-    assert_eq!(rows.len(), 50, "PaxBackend 裸值等值过滤应返回 50 行，实际 {}", rows.len());
+    let rows = db
+        .storage()
+        .scan_filtered("users", &f)
+        .expect("scan_filtered");
+    assert_eq!(
+        rows.len(),
+        50,
+        "PaxBackend 裸值等值过滤应返回 50 行，实际 {}",
+        rows.len()
+    );
 
     // DataFusion 路径全扫（无过滤）
     let ctx = PksSessionContext::new(&db);
@@ -451,9 +585,21 @@ fn table_provider_reports_exact_row_count() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = &handle.db;
-    insert_row(db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
-    insert_row(db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    insert_row(
+        db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
+    insert_row(
+        db,
+        &table,
+        json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}),
+    );
 
     let entity = Arc::new(db.get_entity(&table).expect("entity 应存在"));
     let provider = PksTableProvider::new(db.storage(), &table, entity);
@@ -472,18 +618,28 @@ fn filter_pushdown_marks_comparison_exact() {
 
     // age = 28 → 等值可下推
     let eq = col("age").eq(lit(28i64));
-    let d1 = provider.supports_filters_pushdown(&[&eq]).expect("pushdown decision");
+    let d1 = provider
+        .supports_filters_pushdown(&[&eq])
+        .expect("pushdown decision");
     assert_eq!(d1, vec![TableProviderFilterPushDown::Exact], "等值应可下推");
 
     // age >= 28 → 范围可下推（PaxBackend 范围过滤已修复）
     let gte = col("age").gt_eq(lit(28i64));
-    let d2 = provider.supports_filters_pushdown(&[&gte]).expect("pushdown decision");
+    let d2 = provider
+        .supports_filters_pushdown(&[&gte])
+        .expect("pushdown decision");
     assert_eq!(d2, vec![TableProviderFilterPushDown::Exact], "范围应可下推");
 
     // age > id（列 op 列）→ 不可下推
     let col_op_col = col("age").gt(col("id"));
-    let d3 = provider.supports_filters_pushdown(&[&col_op_col]).expect("pushdown decision");
-    assert_eq!(d3, vec![TableProviderFilterPushDown::Unsupported], "列 op 列不下推");
+    let d3 = provider
+        .supports_filters_pushdown(&[&col_op_col])
+        .expect("pushdown decision");
+    assert_eq!(
+        d3,
+        vec![TableProviderFilterPushDown::Unsupported],
+        "列 op 列不下推"
+    );
 }
 
 // ===== SQL 覆盖扩展：ORDER BY / LIMIT / CTE / 子查询 =====
@@ -493,9 +649,21 @@ async fn router_order_by_via_dsqp() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = Arc::new(handle.db);
-    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
-    insert_row(&db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}),
+    );
     let router = PksSqlRouter::new(Arc::clone(&db));
     let res = router
         .execute(&format!("SELECT * FROM {table} ORDER BY age DESC"))
@@ -509,7 +677,12 @@ async fn router_order_by_via_dsqp() {
                 .iter()
                 .map(|r| r.get("age").and_then(|v| v.as_i64()).unwrap_or(0))
                 .collect();
-            assert_eq!(ages, vec![40, 30, 25], "ORDER BY age DESC 应降序，实际 {:?}", ages);
+            assert_eq!(
+                ages,
+                vec![40, 30, 25],
+                "ORDER BY age DESC 应降序，实际 {:?}",
+                ages
+            );
         }
         other => panic!("ORDER BY 应走 DSQP，实际 {:?}", r3_name(other)),
     }
@@ -521,7 +694,11 @@ async fn router_limit_via_dsqp() {
     let table = handle.first_table().to_string();
     let db = Arc::new(handle.db);
     for i in 1..=5i64 {
-        insert_row(&db, &table, json!({"id": i, "name": format!("u{i}"), "age": i, "email": format!("u{i}@x")}));
+        insert_row(
+            &db,
+            &table,
+            json!({"id": i, "name": format!("u{i}"), "age": i, "email": format!("u{i}@x")}),
+        );
     }
     let router = PksSqlRouter::new(Arc::clone(&db));
     let res = router
@@ -539,13 +716,27 @@ async fn router_cte_goes_datafusion() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = Arc::new(handle.db);
-    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
-    insert_row(&db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}),
+    );
     let router = PksSqlRouter::new(Arc::clone(&db));
     // WITH young AS (... age<35) → DataFusion 处理 CTE；young = Alice(30),Bob(25) = 2 行
     let res = router
-        .execute(&format!("WITH young AS (SELECT * FROM {table} WHERE age < 35) SELECT * FROM young"))
+        .execute(&format!(
+            "WITH young AS (SELECT * FROM {table} WHERE age < 35) SELECT * FROM young"
+        ))
         .await
         .expect("execute");
     let n = match &res {
@@ -563,11 +754,17 @@ async fn router_subquery_in_where_goes_datafusion() {
     let db = Arc::new(handle.db);
     insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
     insert_row(&db, &users, json!({"id": 2, "name": "Bob", "age": 25}));
-    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(
+        &db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
     let router = PksSqlRouter::new(Arc::clone(&db));
     // WHERE id IN (SELECT user_id FROM orders) → DataFusion；仅 Alice(1) 有订单
     let res = router
-        .execute(&format!("SELECT * FROM {users} WHERE id IN (SELECT user_id FROM {orders})"))
+        .execute(&format!(
+            "SELECT * FROM {users} WHERE id IN (SELECT user_id FROM {orders})"
+        ))
         .await
         .expect("execute");
     let n = match &res {
@@ -592,57 +789,85 @@ fn setup_users_router() -> (PksSqlRouter, String) {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = Arc::new(handle.db);
-    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
-    insert_row(&db, &table, json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}));
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 3, "name": "Carol", "age": 40, "email": "c@x.com"}),
+    );
     (PksSqlRouter::new(db), table)
 }
 
 #[tokio::test]
 async fn sql_function_upper() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT UPPER(name) FROM {table}")).await.expect("exec");
+    let r = router
+        .execute(&format!("SELECT UPPER(name) FROM {table}"))
+        .await
+        .expect("exec");
     assert_eq!(route_row_count(&r), 3, "UPPER(name) 应返回 3 行");
 }
 
 #[tokio::test]
 async fn sql_cast() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT CAST(age AS BIGINT) FROM {table}")).await.expect("exec");
+    let r = router
+        .execute(&format!("SELECT CAST(age AS BIGINT) FROM {table}"))
+        .await
+        .expect("exec");
     assert_eq!(route_row_count(&r), 3, "CAST 应返回 3 行");
 }
 
 #[tokio::test]
 async fn sql_case_when() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!(
-        "SELECT CASE WHEN age > 30 THEN 'old' ELSE 'young' END FROM {table}"
-    ))
-    .await
-    .expect("exec");
+    let r = router
+        .execute(&format!(
+            "SELECT CASE WHEN age > 30 THEN 'old' ELSE 'young' END FROM {table}"
+        ))
+        .await
+        .expect("exec");
     assert_eq!(route_row_count(&r), 3, "CASE WHEN 应返回 3 行");
 }
 
 #[tokio::test]
 async fn sql_arithmetic() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT age + 1 FROM {table}")).await.expect("exec");
+    let r = router
+        .execute(&format!("SELECT age + 1 FROM {table}"))
+        .await
+        .expect("exec");
     assert_eq!(route_row_count(&r), 3, "age+1 应返回 3 行");
 }
 
 #[tokio::test]
 async fn sql_or_condition() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT * FROM {table} WHERE age = 30 OR age = 40"))
+    let r = router
+        .execute(&format!("SELECT * FROM {table} WHERE age = 30 OR age = 40"))
         .await
         .expect("exec");
-    assert_eq!(route_row_count(&r), 2, "age=30 OR age=40 应返回 2 行（Alice, Carol）");
+    assert_eq!(
+        route_row_count(&r),
+        2,
+        "age=30 OR age=40 应返回 2 行（Alice, Carol）"
+    );
 }
 
 #[tokio::test]
 async fn sql_in_list() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT * FROM {table} WHERE id IN (1, 3)"))
+    let r = router
+        .execute(&format!("SELECT * FROM {table} WHERE id IN (1, 3)"))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 2, "id IN (1,3) 应返回 2 行");
@@ -651,7 +876,8 @@ async fn sql_in_list() {
 #[tokio::test]
 async fn sql_is_null() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT * FROM {table} WHERE email IS NULL"))
+    let r = router
+        .execute(&format!("SELECT * FROM {table} WHERE email IS NULL"))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 0, "email 均非 NULL，应返回 0 行");
@@ -660,7 +886,10 @@ async fn sql_is_null() {
 #[tokio::test]
 async fn sql_abs_function() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT ABS(age) FROM {table}")).await.expect("exec");
+    let r = router
+        .execute(&format!("SELECT ABS(age) FROM {table}"))
+        .await
+        .expect("exec");
     assert_eq!(route_row_count(&r), 3, "ABS(age) 应返回 3 行");
 }
 
@@ -684,10 +913,24 @@ async fn http_sql_handler_returns_rows() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = Arc::new(handle.db);
-    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
     // POST /sql → handle_sql_post → 经 PksSqlRouter（缓存+DataFusion 兜底）
-    let resp = handle_sql_post(SqlRequest { sql: format!("SELECT * FROM {table}") }, &db).await;
+    let resp = handle_sql_post(
+        SqlRequest {
+            sql: format!("SELECT * FROM {table}"),
+        },
+        &db,
+    )
+    .await;
     assert!(resp.success, "handler 应成功: {:?}", resp.message);
     assert_eq!(resp.rows.len(), 2, "应返回 2 行");
 }
@@ -702,7 +945,11 @@ async fn http_sql_handler_complex_via_datafusion() {
     let orders = handle.tables[1].clone();
     let db = Arc::new(handle.db);
     insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
-    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(
+        &db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
     let sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
     let resp = handle_sql_post(SqlRequest { sql }, &db).await;
     assert!(resp.success, "JOIN handler 应成功: {:?}", resp.message);
@@ -715,24 +962,46 @@ fn setup_users_dup_router() -> (PksSqlRouter, String) {
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = Arc::new(handle.db);
-    insert_row(&db, &table, json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}));
-    insert_row(&db, &table, json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}));
-    insert_row(&db, &table, json!({"id": 3, "name": "Ann", "age": 30, "email": "c@x.com"}));
-    insert_row(&db, &table, json!({"id": 4, "name": "Carol", "age": 40, "email": "d@x.com"}));
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 1, "name": "Alice", "age": 30, "email": "a@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 2, "name": "Bob", "age": 25, "email": "b@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 3, "name": "Ann", "age": 30, "email": "c@x.com"}),
+    );
+    insert_row(
+        &db,
+        &table,
+        json!({"id": 4, "name": "Carol", "age": 40, "email": "d@x.com"}),
+    );
     (PksSqlRouter::new(db), table)
 }
 
 #[tokio::test]
 async fn sql_distinct() {
     let (router, table) = setup_users_dup_router();
-    let r = router.execute(&format!("SELECT DISTINCT age FROM {table}")).await.expect("exec");
+    let r = router
+        .execute(&format!("SELECT DISTINCT age FROM {table}"))
+        .await
+        .expect("exec");
     assert_eq!(route_row_count(&r), 3, "DISTINCT age 应去重为 3");
 }
 
 #[tokio::test]
 async fn sql_between() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT * FROM {table} WHERE age BETWEEN 26 AND 35"))
+    let r = router
+        .execute(&format!(
+            "SELECT * FROM {table} WHERE age BETWEEN 26 AND 35"
+        ))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 1, "BETWEEN 26..35 应只命中 Alice(30)");
@@ -741,7 +1010,8 @@ async fn sql_between() {
 #[tokio::test]
 async fn sql_like() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT * FROM {table} WHERE name LIKE 'A%'"))
+    let r = router
+        .execute(&format!("SELECT * FROM {table} WHERE name LIKE 'A%'"))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 1, "LIKE 'A%' 应只命中 Alice");
@@ -750,7 +1020,8 @@ async fn sql_like() {
 #[tokio::test]
 async fn sql_not_in() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT * FROM {table} WHERE id NOT IN (1, 2)"))
+    let r = router
+        .execute(&format!("SELECT * FROM {table} WHERE id NOT IN (1, 2)"))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 1, "NOT IN (1,2) 应只命中 Carol(id=3)");
@@ -764,7 +1035,10 @@ async fn sql_sum_avg() {
         .await
         .expect("exec");
     assert_eq!(rows.len(), 1);
-    let sum = rows[0].as_object().and_then(|o| o.values().next()).and_then(|v| v.as_f64());
+    let sum = rows[0]
+        .as_object()
+        .and_then(|o| o.values().next())
+        .and_then(|v| v.as_f64());
     assert_eq!(sum, Some(95.0), "SUM(age)=95，实际 {:?}", rows[0]);
 }
 
@@ -772,16 +1046,23 @@ async fn sql_sum_avg() {
 async fn sql_group_by_having() {
     let (router, table) = setup_users_dup_router();
     let rows = router
-        .execute_rows(&format!("SELECT age, COUNT(*) FROM {table} GROUP BY age HAVING COUNT(*) >= 2"))
+        .execute_rows(&format!(
+            "SELECT age, COUNT(*) FROM {table} GROUP BY age HAVING COUNT(*) >= 2"
+        ))
         .await
         .expect("exec");
-    assert_eq!(rows.len(), 1, "GROUP BY age HAVING count>=2 应只返回 age=30 一组");
+    assert_eq!(
+        rows.len(),
+        1,
+        "GROUP BY age HAVING count>=2 应只返回 age=30 一组"
+    );
 }
 
 #[tokio::test]
 async fn sql_coalesce() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT COALESCE(email, 'none') FROM {table}"))
+    let r = router
+        .execute(&format!("SELECT COALESCE(email, 'none') FROM {table}"))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 3, "COALESCE 应返回 3 行");
@@ -791,7 +1072,9 @@ async fn sql_coalesce() {
 async fn sql_union_all() {
     let (router, table) = setup_users_router();
     let r = router
-        .execute(&format!("SELECT id FROM {table} WHERE age > 28 UNION ALL SELECT id FROM {table} WHERE age < 28"))
+        .execute(&format!(
+            "SELECT id FROM {table} WHERE age > 28 UNION ALL SELECT id FROM {table} WHERE age < 28"
+        ))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 3, "UNION ALL 应返回 3 行");
@@ -801,7 +1084,9 @@ async fn sql_union_all() {
 async fn sql_self_join() {
     let (router, table) = setup_users_router();
     let r = router
-        .execute(&format!("SELECT a.name FROM {table} a JOIN {table} b ON a.age = b.age AND a.id <> b.id"))
+        .execute(&format!(
+            "SELECT a.name FROM {table} a JOIN {table} b ON a.age = b.age AND a.id <> b.id"
+        ))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 0, "无同龄人对，自连接应返回 0 行");
@@ -811,7 +1096,9 @@ async fn sql_self_join() {
 async fn sql_scalar_subquery() {
     let (router, table) = setup_users_router();
     let r = router
-        .execute(&format!("SELECT name, (SELECT MAX(age) FROM {table}) AS mx FROM {table}"))
+        .execute(&format!(
+            "SELECT name, (SELECT MAX(age) FROM {table}) AS mx FROM {table}"
+        ))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 3, "标量子查询应返回 3 行");
@@ -821,7 +1108,9 @@ async fn sql_scalar_subquery() {
 async fn sql_multi_col_order_by() {
     let (router, table) = setup_users_dup_router();
     let r = router
-        .execute(&format!("SELECT * FROM {table} ORDER BY age ASC, name DESC"))
+        .execute(&format!(
+            "SELECT * FROM {table} ORDER BY age ASC, name DESC"
+        ))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 4, "多列 ORDER BY 应返回全部 4 行");
@@ -830,7 +1119,8 @@ async fn sql_multi_col_order_by() {
 #[tokio::test]
 async fn sql_limit_offset() {
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT * FROM {table} LIMIT 1 OFFSET 1"))
+    let r = router
+        .execute(&format!("SELECT * FROM {table} LIMIT 1 OFFSET 1"))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 1, "LIMIT 1 OFFSET 1 应返回 1 行");
@@ -840,10 +1130,16 @@ async fn sql_limit_offset() {
 async fn sql_nested_and_or() {
     let (router, table) = setup_users_router();
     let r = router
-        .execute(&format!("SELECT * FROM {table} WHERE (age > 28 AND age < 35) OR age = 40"))
+        .execute(&format!(
+            "SELECT * FROM {table} WHERE (age > 28 AND age < 35) OR age = 40"
+        ))
         .await
         .expect("exec");
-    assert_eq!(route_row_count(&r), 2, "嵌套 AND/OR 应命中 Alice(30), Carol(40)");
+    assert_eq!(
+        route_row_count(&r),
+        2,
+        "嵌套 AND/OR 应命中 Alice(30), Carol(40)"
+    );
 }
 
 #[tokio::test]
@@ -854,13 +1150,23 @@ async fn sql_left_join() {
     let db = Arc::new(handle.db);
     insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
     insert_row(&db, &users, json!({"id": 2, "name": "Bob", "age": 25}));
-    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(
+        &db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
     let router = PksSqlRouter::new(db);
     let r = router
-        .execute(&format!("SELECT u.name FROM {users} u LEFT JOIN {orders} o ON u.id = o.user_id"))
+        .execute(&format!(
+            "SELECT u.name FROM {users} u LEFT JOIN {orders} o ON u.id = o.user_id"
+        ))
         .await
         .expect("exec");
-    assert_eq!(route_row_count(&r), 2, "LEFT JOIN 应保留无订单的 Bob，共 2 行");
+    assert_eq!(
+        route_row_count(&r),
+        2,
+        "LEFT JOIN 应保留无订单的 Bob，共 2 行"
+    );
 }
 
 // ===== SQL 边界批次 3：窗口/递归 CTE/集合运算/EXISTS/FROM子查询/NULL逻辑/类型/函数 =====
@@ -869,7 +1175,9 @@ async fn sql_left_join() {
 async fn sql_window_rank() {
     let (router, table) = setup_users_router();
     let r = router
-        .execute(&format!("SELECT name, RANK() OVER (ORDER BY age DESC) AS rk FROM {table}"))
+        .execute(&format!(
+            "SELECT name, RANK() OVER (ORDER BY age DESC) AS rk FROM {table}"
+        ))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 3, "RANK 窗口函数应返回 3 行");
@@ -879,7 +1187,9 @@ async fn sql_window_rank() {
 async fn sql_window_row_number() {
     let (router, table) = setup_users_router();
     let r = router
-        .execute(&format!("SELECT name, ROW_NUMBER() OVER (ORDER BY age) AS rn FROM {table}"))
+        .execute(&format!(
+            "SELECT name, ROW_NUMBER() OVER (ORDER BY age) AS rn FROM {table}"
+        ))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 3, "ROW_NUMBER 窗口函数应返回 3 行");
@@ -912,7 +1222,9 @@ async fn sql_intersect() {
 async fn sql_except() {
     let (router, table) = setup_users_router();
     let r = router
-        .execute(&format!("SELECT age FROM {table} EXCEPT SELECT age FROM {table} WHERE age = 30"))
+        .execute(&format!(
+            "SELECT age FROM {table} EXCEPT SELECT age FROM {table} WHERE age = 30"
+        ))
         .await
         .expect("exec");
     // (30,25,40) EXCEPT (30) = (25,40) = 2
@@ -927,7 +1239,11 @@ async fn sql_exists() {
     let db = Arc::new(handle.db);
     insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
     insert_row(&db, &users, json!({"id": 2, "name": "Bob", "age": 25})); // 无订单
-    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(
+        &db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
     let router = PksSqlRouter::new(db);
     let r = router
         .execute(&format!(
@@ -942,10 +1258,16 @@ async fn sql_exists() {
 async fn sql_subquery_in_from() {
     let (router, table) = setup_users_router();
     let r = router
-        .execute(&format!("SELECT * FROM (SELECT name, age FROM {table} WHERE age > 28) sub"))
+        .execute(&format!(
+            "SELECT * FROM (SELECT name, age FROM {table} WHERE age > 28) sub"
+        ))
         .await
         .expect("exec");
-    assert_eq!(route_row_count(&r), 2, "FROM 子查询 age>28 → Alice,Carol = 2 行");
+    assert_eq!(
+        route_row_count(&r),
+        2,
+        "FROM 子查询 age>28 → Alice,Carol = 2 行"
+    );
 }
 
 #[tokio::test]
@@ -966,10 +1288,15 @@ async fn sql_multi_aggregation() {
 async fn sql_null_comparison() {
     // SQL 三值逻辑：age = NULL 恒为 unknown → 0 行（不能静默丢弃返回全表）
     let (router, table) = setup_users_router();
-    let r = router.execute(&format!("SELECT * FROM {table} WHERE age = NULL"))
+    let r = router
+        .execute(&format!("SELECT * FROM {table} WHERE age = NULL"))
         .await
         .expect("exec");
-    assert_eq!(route_row_count(&r), 0, "age = NULL 应返回 0 行（三值逻辑），实际可能静默丢弃返回全表");
+    assert_eq!(
+        route_row_count(&r),
+        0,
+        "age = NULL 应返回 0 行（三值逻辑），实际可能静默丢弃返回全表"
+    );
 }
 
 #[tokio::test]
@@ -988,7 +1315,9 @@ async fn sql_float_literal_where() {
 async fn sql_string_functions() {
     let (router, table) = setup_users_router();
     let r = router
-        .execute(&format!("SELECT LENGTH(name), UPPER(name), LOWER(name) FROM {table}"))
+        .execute(&format!(
+            "SELECT LENGTH(name), UPPER(name), LOWER(name) FROM {table}"
+        ))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 3, "字符串函数应返回 3 行");
@@ -998,7 +1327,9 @@ async fn sql_string_functions() {
 async fn sql_math_functions() {
     let (router, table) = setup_users_router();
     let r = router
-        .execute(&format!("SELECT ROUND(age * 1.5), FLOOR(age / 7.0) FROM {table}"))
+        .execute(&format!(
+            "SELECT ROUND(age * 1.5), FLOOR(age / 7.0) FROM {table}"
+        ))
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 3, "数学函数应返回 3 行");
@@ -1012,7 +1343,11 @@ async fn sql_three_table_join() {
     let db = Arc::new(handle.db);
     // 借 users 做 3 表自连接（users × users × orders 等价）
     insert_row(&db, &users, json!({"id": 1, "name": "Alice", "age": 30}));
-    insert_row(&db, &orders, json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}));
+    insert_row(
+        &db,
+        &orders,
+        json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
+    );
     let router = PksSqlRouter::new(db);
     let r = router
         .execute(&format!(

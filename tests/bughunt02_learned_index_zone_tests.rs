@@ -133,7 +133,11 @@ fn bughunt02_learner_selectivity_ema() {
     let features = learner.get_features();
     assert_eq!(features.len(), 1);
     let f = features[0];
-    assert!(f.selectivity < 0.3, "EMA 应趋近于 0，实际: {}", f.selectivity);
+    assert!(
+        f.selectivity < 0.3,
+        "EMA 应趋近于 0，实际: {}",
+        f.selectivity
+    );
     assert_eq!(f.query_count, 3);
 }
 
@@ -166,5 +170,8 @@ fn bughunt02_learner_recommend_sorted_by_priority() {
     let recs = learner.recommend(3);
     assert!(recs.len() >= 2);
     // 按优先级降序
-    assert!(recs[0].priority >= recs[1].priority, "推荐应按优先级降序排列");
+    assert!(
+        recs[0].priority >= recs[1].priority,
+        "推荐应按优先级降序排列"
+    );
 }

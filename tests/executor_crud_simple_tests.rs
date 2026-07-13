@@ -352,7 +352,12 @@ mod update_tests {
         assert!(result.is_ok());
         let resp = result.unwrap();
         assert_eq!(resp.status, "error");
-        assert!(resp.error.as_ref().unwrap().contains("不允许 update 修改主键"));
+        assert!(
+            resp.error
+                .as_ref()
+                .unwrap()
+                .contains("不允许 update 修改主键")
+        );
     }
 
     #[test]
@@ -604,7 +609,10 @@ mod select_tests {
         let select_req = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
-            pagination: Some(pks_db::protocol::Pagination { limit: 2, offset: 0 }),
+            pagination: Some(pks_db::protocol::Pagination {
+                limit: 2,
+                offset: 0,
+            }),
             ..Default::default()
         };
 
@@ -643,7 +651,12 @@ mod transaction_tests {
         assert!(result.is_ok());
         let resp = result.unwrap();
         // data 是 Vec<HashMap<String, Value>>，需要先访问第一个元素
-        assert!(resp.data.get(0).and_then(|map| map.get("transaction_id")).is_some());
+        assert!(
+            resp.data
+                .get(0)
+                .and_then(|map| map.get("transaction_id"))
+                .is_some()
+        );
     }
 
     #[test]
@@ -693,10 +706,13 @@ mod transaction_tests {
             ..Default::default()
         };
         let begin_result = db.execute(&begin_req).unwrap();
-        let txn_id = begin_result.data.get(0)
+        let txn_id = begin_result
+            .data
+            .get(0)
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
-            .unwrap().to_string();
+            .unwrap()
+            .to_string();
 
         // 第一次commit
         let commit_req1 = DsqpRequest {
@@ -733,10 +749,13 @@ mod transaction_tests {
             ..Default::default()
         };
         let begin_result = db.execute(&begin_req).unwrap();
-        let txn_id = begin_result.data.get(0)
+        let txn_id = begin_result
+            .data
+            .get(0)
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
-            .unwrap().to_string();
+            .unwrap()
+            .to_string();
 
         // 第一次rollback
         let rollback_req1 = DsqpRequest {
@@ -773,10 +792,13 @@ mod transaction_tests {
             ..Default::default()
         };
         let begin_result = db.execute(&begin_req).unwrap();
-        let txn_id = begin_result.data.get(0)
+        let txn_id = begin_result
+            .data
+            .get(0)
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
-            .unwrap().to_string();
+            .unwrap()
+            .to_string();
 
         // 先rollback
         let rollback_req = DsqpRequest {

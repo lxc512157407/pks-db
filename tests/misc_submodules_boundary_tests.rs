@@ -3,12 +3,12 @@
 //! 覆盖 cache / entity / ffi / metrics / mcp / approximate_query 等阶段 2 步骤 B+G 盲区。
 
 use dashmap::DashMap;
-use pretty_assertions::assert_eq;
-use proptest::prelude::*;
+use pks_db::cache::CacheManager;
 use pks_db::cache::filter_plan::FilterPlan;
 use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
 use pks_db::storage::ttl::TtlManager;
-use pks_db::cache::CacheManager;
+use pretty_assertions::assert_eq;
+use proptest::prelude::*;
 // F6: filter_plan 全局 free fn 已移除（实例化到 CacheManager）。用测试专用共享 CM + 本地包装。
 static MISC_CM: once_cell::sync::Lazy<CacheManager> =
     once_cell::sync::Lazy::new(CacheManager::with_defaults);
@@ -23,7 +23,8 @@ fn clear_filter_plan_cache() {
 }
 use pks_db::entity::{
     AccessLevel, EntityDef, FieldDef, FieldType, NamespaceMode, RelationDef, RelationGraph,
-    deserialize_entity, find_join_path, get_entity, register_entity, remove_entity, serialize_entity,
+    deserialize_entity, find_join_path, get_entity, register_entity, remove_entity,
+    serialize_entity,
 };
 use pks_db::ffi;
 use pks_db::mcp::McpServer;
@@ -148,9 +149,15 @@ fn fingerprint_canonicalizes_field_order_within_each_table() {
     // Arrange
     let filters = HashMap::new();
     let mut fields_a = HashMap::new();
-    fields_a.insert("users".to_string(), vec!["name".to_string(), "id".to_string()]);
+    fields_a.insert(
+        "users".to_string(),
+        vec!["name".to_string(), "id".to_string()],
+    );
     let mut fields_b = HashMap::new();
-    fields_b.insert("users".to_string(), vec!["id".to_string(), "name".to_string()]);
+    fields_b.insert(
+        "users".to_string(),
+        vec!["id".to_string(), "name".to_string()],
+    );
 
     // Act
     let fp_a = fingerprint("select", "users", &filters, &fields_a);
@@ -209,7 +216,10 @@ fn ttl_bridge_zero_ttl_does_not_register_even_for_empty_table() {
 
     // Assert
     assert!(!ttl.has_ttl(table, key), "TTL=0 不应注册条目");
-    assert!(!ttl.is_expired(table, key), "未注册 TTL 的 key 不应被视为过期");
+    assert!(
+        !ttl.is_expired(table, key),
+        "未注册 TTL 的 key 不应被视为过期"
+    );
 }
 
 /// TTL=u64::MAX 不应因 Instant 溢出 panic，并应被视为未过期的有效 TTL。
@@ -251,7 +261,10 @@ fn entity_def_find_field_returns_first_when_duplicate_field_names() {
 
     // Assert
     assert_eq!(found.field_type, FieldType::I64, "应返回第一个重复字段");
-    assert!(!found.primary_key, "第一个重复字段的 primary_key 标记应保留");
+    assert!(
+        !found.primary_key,
+        "第一个重复字段的 primary_key 标记应保留"
+    );
 }
 
 /// 同一字段同时标记 hidden 与 sensitive 时，应同时出现在两个安全字段集合中。
@@ -322,8 +335,14 @@ fn entity_schema_deserialize_empty_bytes_reports_schema_context() {
     // Assert
     match result {
         Err(pks_db::PksError::Internal(message)) => {
-            assert!(message.contains("schema"), "错误应说明 schema 上下文: {message}");
-            assert!(message.contains("反序列化"), "错误应说明反序列化失败: {message}");
+            assert!(
+                message.contains("schema"),
+                "错误应说明 schema 上下文: {message}"
+            );
+            assert!(
+                message.contains("反序列化"),
+                "错误应说明反序列化失败: {message}"
+            );
         }
         Ok(entity) => panic!("空字节不应反序列化成功: {entity:?}"),
         Err(other) => panic!("期望 Internal 错误，实际为 {other:?}"),
@@ -345,7 +364,10 @@ fn entity_schema_deserialize_corrupt_bytes_reports_internal_error(#[case] bytes:
     // Assert
     match result {
         Err(pks_db::PksError::Internal(message)) => {
-            assert!(message.contains("schema 反序列化失败"), "错误上下文不完整: {message}");
+            assert!(
+                message.contains("schema 反序列化失败"),
+                "错误上下文不完整: {message}"
+            );
         }
         Ok(entity) => panic!("损坏字节不应反序列化成功: {entity:?}"),
         Err(other) => panic!("期望 Internal 错误，实际为 {other:?}"),
@@ -436,7 +458,10 @@ fn entity_graph_find_join_path_prefers_matching_via_key() {
 
     // Assert
     assert_eq!(path.len(), 1, "直接边应返回单跳路径");
-    assert_eq!(path[0].source_key, "tenant_id", "via key 应优先匹配 tenant_id");
+    assert_eq!(
+        path[0].source_key, "tenant_id",
+        "via key 应优先匹配 tenant_id"
+    );
     assert_eq!(path[0].target_key, "tenant_id", "target_key 应来自匹配边");
 }
 
@@ -451,7 +476,10 @@ fn entity_schema_roundtrip_preserves_missing_primary_key() {
     let restored = deserialize_entity(&bytes).expect("无主键实体反序列化应成功");
 
     // Assert
-    assert!(restored.primary_key().is_none(), "无主键语义应在 roundtrip 后保留");
+    assert!(
+        restored.primary_key().is_none(),
+        "无主键语义应在 roundtrip 后保留"
+    );
     assert_eq!(restored.fields.len(), 1, "字段数量应保持一致");
 }
 
@@ -472,7 +500,10 @@ fn ffi_execute_invalid_utf8_input_returns_structured_error_response() {
     assert!(!ptr.is_null(), "解析错误也应返回错误响应指针");
     assert_eq!(response["status"], json!("error"), "status 应为 error");
     assert!(
-        response["error"].as_str().unwrap_or_default().contains("JSON 解析错误"),
+        response["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("JSON 解析错误"),
         "错误消息应包含 JSON 解析错误，实际: {}",
         response["error"]
     );
@@ -490,7 +521,8 @@ fn ffi_result_len_tracks_latest_execute_response() {
     // Act
     let first_ptr = unsafe { ffi::pks_db_execute(handle, bad_json.as_ptr(), bad_json.len()) };
     let first_len = ffi::pks_db_result_len();
-    let second_ptr = unsafe { ffi::pks_db_execute(handle, select_missing.as_ptr(), select_missing.len()) };
+    let second_ptr =
+        unsafe { ffi::pks_db_execute(handle, select_missing.as_ptr(), select_missing.len()) };
     let second_len = ffi::pks_db_result_len();
 
     // Assert
@@ -500,7 +532,11 @@ fn ffi_result_len_tracks_latest_execute_response() {
     assert!(second_len > 0, "第二次响应长度应大于 0");
     let latest = unsafe { std::slice::from_raw_parts(second_ptr, second_len) };
     let parsed: Value = serde_json::from_slice(latest).expect("最新响应应为 JSON");
-    assert_eq!(parsed["table"], json!("missing_table"), "长度应对应最新响应");
+    assert_eq!(
+        parsed["table"],
+        json!("missing_table"),
+        "长度应对应最新响应"
+    );
     unsafe { ffi::pks_db_close(handle) };
 }
 
@@ -593,7 +629,10 @@ fn metrics_record_query_latency_wraps_without_corrupting_counts() {
     // Assert
     assert_eq!(snapshot.query_count, 2, "两次记录都应计入 query_count");
     assert_eq!(snapshot.error_count, 1, "第二次失败应计入 error_count");
-    assert_eq!(snapshot.total_latency_us, 0, "u64::MAX + 1 应按 AtomicU64 回绕为 0");
+    assert_eq!(
+        snapshot.total_latency_us, 0,
+        "u64::MAX + 1 应按 AtomicU64 回绕为 0"
+    );
 }
 
 /// jsonrpc::error_with_data 应保留空消息和 object data，便于上层精确诊断。
@@ -628,7 +667,10 @@ fn mcp_handle_raw_empty_method_returns_method_not_found_error() {
     // Assert
     let err = response.error.expect("空 method 应返回 JSON-RPC error");
     assert_eq!(err.code, -32601, "空 method 应走 Method not found");
-    assert!(err.message.contains("Method not found"), "错误消息应说明方法不存在");
+    assert!(
+        err.message.contains("Method not found"),
+        "错误消息应说明方法不存在"
+    );
 }
 
 /// tools/call 的 params 非 object 时应返回 Missing tool name 的参数错误。
@@ -642,9 +684,14 @@ fn mcp_handle_raw_tools_call_non_object_params_reports_missing_tool_name() {
     let response = server.handle_raw(raw);
 
     // Assert
-    let err = response.error.expect("非 object params 应返回 JSON-RPC error");
+    let err = response
+        .error
+        .expect("非 object params 应返回 JSON-RPC error");
     assert_eq!(err.code, -32602, "参数错误码应为 -32602");
-    assert!(err.message.contains("Missing tool name"), "错误消息应指出缺少工具名");
+    assert!(
+        err.message.contains("Missing tool name"),
+        "错误消息应指出缺少工具名"
+    );
 }
 
 /// 未知 tool 名称应返回 available_tools，帮助调用方修正。
@@ -660,10 +707,15 @@ fn mcp_handle_raw_unknown_tool_reports_available_tools() {
     // Assert
     let err = response.error.expect("未知 tool 应返回 JSON-RPC error");
     assert_eq!(err.code, -32602, "未知 tool 当前归类为参数错误");
-    assert!(err.message.contains("Unknown tool: ghost"), "错误消息应包含未知 tool 名");
+    assert!(
+        err.message.contains("Unknown tool: ghost"),
+        "错误消息应包含未知 tool 名"
+    );
     let data = err.data.expect("错误 data 应包含 available_tools");
     assert!(
-        data["available_tools"].as_array().is_some_and(|tools| tools.contains(&json!("dsqp_execute"))),
+        data["available_tools"]
+            .as_array()
+            .is_some_and(|tools| tools.contains(&json!("dsqp_execute"))),
         "available_tools 应列出 dsqp_execute"
     );
 }
@@ -678,8 +730,14 @@ fn mcp_route_operation_empty_operation_reports_expected_operations() {
     let err = route_operation("", &args).expect_err("空 operation 不应被路由");
 
     // Assert
-    assert!(err.contains("unknown operation"), "错误应说明未知 operation: {err}");
-    assert!(err.contains("insert|query|update"), "错误应包含允许操作列表: {err}");
+    assert!(
+        err.contains("unknown operation"),
+        "错误应说明未知 operation: {err}"
+    );
+    assert!(
+        err.contains("insert|query|update"),
+        "错误应包含允许操作列表: {err}"
+    );
 }
 
 /// route_operation 在 args 非 object 时仍应安全降级，query 默认路由到 Select。
@@ -706,20 +764,34 @@ fn mcp_route_transact_unknown_mode_reports_specific_error() {
 
     // Assert
     assert!(err.contains("two_phase"), "错误应包含非法 mode: {err}");
-    assert!(err.contains("saga|pipeline|begin|commit|rollback"), "错误应包含期望列表: {err}");
+    assert!(
+        err.contains("saga|pipeline|begin|commit|rollback"),
+        "错误应包含期望列表: {err}"
+    );
 }
 
 /// parse_select 应忽略空字符串、非字符串和不完整点号字段，仅保留合法选择项。
 #[test]
 fn mcp_parse_select_ignores_empty_non_string_and_incomplete_dot_fields() {
     // Arrange
-    let select = vec![json!(""), json!(42), json!("orders."), json!(".amount"), json!("name"), json!("orders.total")];
+    let select = vec![
+        json!(""),
+        json!(42),
+        json!("orders."),
+        json!(".amount"),
+        json!("name"),
+        json!("orders.total"),
+    ];
 
     // Act
     let fields = parse_select(&select, "users");
 
     // Assert
-    assert_eq!(fields.len(), 2, "仅 users/name 与 orders/total 两组字段有效");
+    assert_eq!(
+        fields.len(),
+        2,
+        "仅 users/name 与 orders/total 两组字段有效"
+    );
     assert_eq!(fields.get("users"), Some(&vec!["name".to_string()]));
     assert_eq!(fields.get("orders"), Some(&vec!["total".to_string()]));
 }
@@ -769,8 +841,14 @@ fn approx_query_cache_fingerprint_sorts_filters_but_preserves_field_order() {
     let different_fields = query_fingerprint("users", &filters_b, &fields_ba);
 
     // Assert
-    assert_eq!(same_filters_a, same_filters_b, "filters key 顺序不应影响指纹");
-    assert_ne!(same_filters_b, different_fields, "fields 顺序当前应参与指纹语义");
+    assert_eq!(
+        same_filters_a, same_filters_b,
+        "filters key 顺序不应影响指纹"
+    );
+    assert_ne!(
+        same_filters_b, different_fields,
+        "fields 顺序当前应参与指纹语义"
+    );
 }
 
 /// query_fingerprint 对空 table/filters/fields 应给出稳定的冒号分隔边界值。
@@ -834,7 +912,10 @@ fn approximate_calculate_sample_size_extreme_precision_is_bounded(
 
     // Assert
     assert!(sample_size <= population, "样本量不应超过总体大小");
-    assert!(sample_size >= 30 || population < 30, "非空总体应遵守最小样本量下界");
+    assert!(
+        sample_size >= 30 || population < 30,
+        "非空总体应遵守最小样本量下界"
+    );
 }
 
 /// 显式 u64::MAX 种子的均匀/水塘/分层采样应可复现且不 panic。
@@ -853,8 +934,14 @@ fn approximate_sampling_with_u64_max_seed_is_reproducible() {
 
     // Assert
     assert_eq!(uniform_a, uniform_b, "u64::MAX 种子的 uniform 采样应可复现");
-    assert_eq!(reservoir_a, reservoir_b, "u64::MAX 种子的 reservoir 采样应可复现");
-    assert_eq!(stratified_a, stratified_b, "u64::MAX 种子的 stratified 采样应可复现");
+    assert_eq!(
+        reservoir_a, reservoir_b,
+        "u64::MAX 种子的 reservoir 采样应可复现"
+    );
+    assert_eq!(
+        stratified_a, stratified_b,
+        "u64::MAX 种子的 stratified 采样应可复现"
+    );
     assert_eq!(uniform_a.len(), 12, "uniform 样本大小应符合请求");
     assert_eq!(reservoir_a.len(), 12, "reservoir 样本大小应符合请求");
     assert_eq!(stratified_a.len(), 12, "stratified 样本大小应符合请求");
@@ -870,7 +957,11 @@ fn approximate_sample_with_strategy_stratified_without_field_falls_back_to_unifo
     let sample = sample_with_strategy(&data, 7, &SamplingStrategy::Stratified, None);
 
     // Assert
-    assert_eq!(sample.len(), 7, "无 stratify_field 时应回退均匀采样并保持请求大小");
+    assert_eq!(
+        sample.len(),
+        7,
+        "无 stratify_field 时应回退均匀采样并保持请求大小"
+    );
 }
 
 proptest! {

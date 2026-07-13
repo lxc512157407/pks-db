@@ -35,7 +35,8 @@ struct RecordSpec {
 ///            + table_len(2) + table(N) + key(8) + data_len(4) + data(N) + checksum(4)
 fn encode_record(spec: &RecordSpec) -> Vec<u8> {
     let table_bytes = spec.table.as_bytes();
-    let record_len: u32 = 8 + 8 + 8 + 1 + 2 + table_bytes.len() as u32 + 8 + 4 + spec.data.len() as u32 + 4;
+    let record_len: u32 =
+        8 + 8 + 8 + 1 + 2 + table_bytes.len() as u32 + 8 + 4 + spec.data.len() as u32 + 4;
     // crc32fast checksum 覆盖所有字段（与 writer/reader 一致）
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(&1u64.to_le_bytes()); // lsn
@@ -97,13 +98,7 @@ fn wal_replay_round_trip_preserves_all_op_types() {
     let mut expected: Vec<(WalOpType, u64, i64, Vec<u8>)> = Vec::new();
     for (op, key, data) in &cases {
         let entry = WalEntry::new(0, 0, 0, *op, "replay_tbl".to_string(), *key, data.clone());
-        let entry = WalEntry::new(
-            0, 0, 0,
-            *op,
-            "replay_tbl".to_string(),
-            *key,
-            data.clone(),
-        );
+        let entry = WalEntry::new(0, 0, 0, *op, "replay_tbl".to_string(), *key, data.clone());
         // write 内部会覆盖 lsn/checksum，返回真实分配的 lsn
         let lsn = wal.write(entry).expect("WAL 写入失败");
         expected.push((*op, lsn, *key, data.clone()));

@@ -1,11 +1,11 @@
+#[cfg(feature = "datafusion-integration")]
+use pks_db::datafusion::cache::DataFusionCache;
 /// 模式缓存单元测试
 ///
 /// 测试 SQL 和 DSQP 模式缓存的核心功能
 
 #[cfg(feature = "datafusion-integration")]
 use pks_db::datafusion::router::PksSqlRouter;
-#[cfg(feature = "datafusion-integration")]
-use pks_db::datafusion::cache::DataFusionCache;
 use std::sync::Arc;
 
 #[cfg(all(test, feature = "datafusion-integration"))]
@@ -43,10 +43,26 @@ mod pattern_cache_tests {
     fn test_dsqp_pattern_fingerprint() {
         // 测试 DSQP 请求的模式指纹生成
         let requests = vec![
-            ("query", "users", vec![("age".to_string(), ">25".to_string())]),
-            ("query", "users", vec![("age".to_string(), ">30".to_string())]),
-            ("query", "users", vec![("city".to_string(), "北京".to_string())]),
-            ("query", "users", vec![("city".to_string(), "上海".to_string())]),
+            (
+                "query",
+                "users",
+                vec![("age".to_string(), ">25".to_string())],
+            ),
+            (
+                "query",
+                "users",
+                vec![("age".to_string(), ">30".to_string())],
+            ),
+            (
+                "query",
+                "users",
+                vec![("city".to_string(), "北京".to_string())],
+            ),
+            (
+                "query",
+                "users",
+                vec![("city".to_string(), "上海".to_string())],
+            ),
         ];
 
         // 前2个请求应该生成相同的模式指纹
@@ -95,8 +111,13 @@ mod pattern_cache_tests {
     fn test_query_plan_extraction() {
         // 测试查询计划提取功能
         let test_cases = vec![
-            (vec![], false, false, None),  // 简单查询
-            (vec![("id".to_string(), "123".to_string())], true, false, Some(123)),
+            (vec![], false, false, None), // 简单查询
+            (
+                vec![("id".to_string(), "123".to_string())],
+                true,
+                false,
+                Some(123),
+            ),
         ];
 
         for (filters, is_pk_equality, expected_bool, expected_pk) in test_cases {
@@ -107,57 +128,61 @@ mod pattern_cache_tests {
 
     // 辅助函数：模拟 SQL 模式提取
     fn extract_pattern_from_sql(sql: &str) -> String {
-    let mut result = sql.to_string();
-    let mut chars = result.chars().peekable();
-    let mut output = String::new();
-    let mut in_string = false;
-    let mut string_char = ' ';
+        let mut result = sql.to_string();
+        let mut chars = result.chars().peekable();
+        let mut output = String::new();
+        let mut in_string = false;
+        let mut string_char = ' ';
 
-    while let Some(c) = chars.next() {
-        match c {
-            '\'' | '"' => {
-                if in_string && c == string_char {
-                    in_string = false;
-                    output.push(c);
-                } else if !in_string {
-                    in_string = true;
-                    string_char = c;
-                    output.push(c);
-                } else {
+        while let Some(c) = chars.next() {
+            match c {
+                '\'' | '"' => {
+                    if in_string && c == string_char {
+                        in_string = false;
+                        output.push(c);
+                    } else if !in_string {
+                        in_string = true;
+                        string_char = c;
+                        output.push(c);
+                    } else {
+                        output.push(c);
+                    }
+                }
+                '0'..='9' if !in_string => {
+                    output.push('?');
+                    while chars.peek().map(|&ch| ch.is_ascii_digit()).unwrap_or(false) {
+                        chars.next();
+                    }
+                }
+                _ if in_string => {
                     output.push(c);
                 }
-            }
-            '0'..='9' if !in_string => {
-                output.push('?');
-                while chars.peek().map(|&ch| ch.is_ascii_digit()).unwrap_or(false) {
-                    chars.next();
+                _ => {
+                    output.push(c);
                 }
-            }
-            _ if in_string => {
-                output.push(c);
-            }
-            _ => {
-                output.push(c);
             }
         }
+
+        output.to_lowercase()
     }
 
-    output.to_lowercase()
-}
+    // 辅助函数：生成 DSQP 指纹
+    fn generate_dsqp_fingerprint(
+        operation: &str,
+        table: &str,
+        filters: &[(String, String)],
+    ) -> String {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
 
-// 辅助函数：生成 DSQP 指纹
-fn generate_dsqp_fingerprint(operation: &str, table: &str, filters: &[(String, String)]) -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        operation.hash(&mut hasher);
+        table.hash(&mut hasher);
 
-    let mut hasher = DefaultHasher::new();
-    operation.hash(&mut hasher);
-    table.hash(&mut hasher);
-
-    // 只对过滤器键进行哈希，忽略值
-    for (key, _) in filters {
-        key.hash(&mut hasher);
-    }
+        // 只对过滤器键进行哈希，忽略值
+        for (key, _) in filters {
+            key.hash(&mut hasher);
+        }
 
         format!("{}-{}-{:x}", operation, table, hasher.finish())
     }

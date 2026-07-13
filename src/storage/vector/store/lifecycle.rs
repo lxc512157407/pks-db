@@ -121,11 +121,7 @@ impl VectorStore {
 
         format!(
             "drift={}, window_mean={:.3}, lethe_units={}/{}, adapt_loss={:.4}",
-            drift_count,
-            window_mean,
-            lethe_stats.0,
-            lethe_stats.1,
-            final_loss
+            drift_count, window_mean, lethe_stats.0, lethe_stats.1, final_loss
         )
     }
 }

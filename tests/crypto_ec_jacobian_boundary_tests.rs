@@ -8,12 +8,12 @@
 //!
 //! 铁律 16/17：AAA + 精确断言 + rstest 参数化 + proptest 不变量
 
-use pks_db::crypto::ec_jacobian::{
-    scalar_mul_fixed_g, scalar_mul_fixed_g_ct, scalar_mul_jacobian, scalar_mul_shamir,
-    JacobianPoint,
-};
-use pks_db::crypto::ec::{EcPoint, Sm2Curve};
 use pks_db::crypto::big_int::U256;
+use pks_db::crypto::ec::{EcPoint, Sm2Curve};
+use pks_db::crypto::ec_jacobian::{
+    JacobianPoint, scalar_mul_fixed_g, scalar_mul_fixed_g_ct, scalar_mul_jacobian,
+    scalar_mul_shamir,
+};
 use pks_db::crypto::field::Fp;
 
 // ==================== 辅助函数 ====================
@@ -108,7 +108,10 @@ fn test_jacobian_from_affine_infinity() {
     let jacobian = JacobianPoint::from_affine(&affine_infinity);
 
     // Assert: 应正确映射为 Jacobian 无穷远点
-    assert!(jacobian.is_identity(), "仿射无穷远点应映射为 Jacobian 无穷远点");
+    assert!(
+        jacobian.is_identity(),
+        "仿射无穷远点应映射为 Jacobian 无穷远点"
+    );
     assert!(jacobian.z.is_zero(), "仿射无穷远点的 Z 应为 0");
 }
 
@@ -144,9 +147,7 @@ fn test_jacobian_to_affine_zero_z_no_panic() {
     let identity = JacobianPoint::identity(p);
 
     // Act + Assert: 不应 panic
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        identity.to_affine()
-    }));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| identity.to_affine()));
 
     assert!(result.is_ok(), "to_affine 不应 panic");
     assert!(result.unwrap().is_none(), "Z=0 应返回 None");
@@ -321,14 +322,22 @@ fn test_scalar_mul_fixed_g_consistency() {
     // BUG-6 验证: 4-bit 窗口方法应与朴素方法结果一致
     let (_, g) = curve_params();
     // 使用较小的标量以确保两种方法都正确
-    let test_scalar = U256::new(0x1234567890ABCDEF, 0xFEDCBA0987654321, 0x5555555555555555, 0xAAAAAAAAAAAAAAAA);
+    let test_scalar = U256::new(
+        0x1234567890ABCDEF,
+        0xFEDCBA0987654321,
+        0x5555555555555555,
+        0xAAAAAAAAAAAAAAAA,
+    );
 
     // Act: 两种方法
     let result_window = scalar_mul_fixed_g(&test_scalar);
     let result_naive = scalar_mul_jacobian(&test_scalar, &g, g.x.p);
 
     // Assert: 结果应一致
-    assert_eq!(result_window.x, result_naive.x, "4-bit 窗口方法应与朴素方法一致");
+    assert_eq!(
+        result_window.x, result_naive.x,
+        "4-bit 窗口方法应与朴素方法一致"
+    );
     assert_eq!(result_window.y, result_naive.y);
 }
 
@@ -338,7 +347,12 @@ fn test_scalar_mul_fixed_g_consistency() {
 fn test_scalar_mul_fixed_g_ct_consistency() {
     // BUG-7 验证: 常量时间版本应与非常量时间版本结果一致
     let (_, _g) = curve_params();
-    let test_scalar = U256::new(0xDEADBEEFCAFEBABE, 0x0123456789ABCDEF, 0xF09F8B9199999999, 0x0000000000000001);
+    let test_scalar = U256::new(
+        0xDEADBEEFCAFEBABE,
+        0x0123456789ABCDEF,
+        0xF09F8B9199999999,
+        0x0000000000000001,
+    );
 
     // Act: 常量和非常量版本
     let result_ct = scalar_mul_fixed_g_ct(&test_scalar);
@@ -607,10 +621,30 @@ fn test_scalar_mul_fixed_g_window_boundary() {
 
     // 测试边界值
     let test_cases = vec![
-        U256::new(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000), // 全 0
-        U256::new(0x000000000000000F, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000), // 最低窗口 0xF
-        U256::new(0x00000000000000F0, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000), // 窗口边界
-        U256::new(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF), // 全 1
+        U256::new(
+            0x0000000000000000,
+            0x0000000000000000,
+            0x0000000000000000,
+            0x0000000000000000,
+        ), // 全 0
+        U256::new(
+            0x000000000000000F,
+            0x0000000000000000,
+            0x0000000000000000,
+            0x0000000000000000,
+        ), // 最低窗口 0xF
+        U256::new(
+            0x00000000000000F0,
+            0x0000000000000000,
+            0x0000000000000000,
+            0x0000000000000000,
+        ), // 窗口边界
+        U256::new(
+            0xFFFFFFFFFFFFFFFF,
+            0xFFFFFFFFFFFFFFFF,
+            0xFFFFFFFFFFFFFFFF,
+            0xFFFFFFFFFFFFFFFF,
+        ), // 全 1
     ];
 
     for scalar in test_cases {
@@ -642,15 +676,29 @@ fn test_jacobian_performance_large_scalar() {
     let duration = start.elapsed();
 
     // Assert: 应在 100ms 内完成
-    assert!(duration.as_millis() < 100, "大标量乘法应在 100ms 内完成，实际: {:?}", duration);
+    assert!(
+        duration.as_millis() < 100,
+        "大标量乘法应在 100ms 内完成，实际: {:?}",
+        duration
+    );
 }
 
 #[test]
 fn test_shamir_performance() {
     // 性能验证: 双基标量乘应比分开计算快
     let (_, _g) = curve_params();
-    let s = U256::new(0x1234567890ABCDEF, 0xFEDCBA0987654321, 0x5555555555555555, 0xAAAAAAAAAAAAAAAA);
-    let t = U256::new(0xABCDEF1234567890, 0x0987654321FEDCBA, 0xAAAAAAAAAAAAAAAA, 0x5555555555555555);
+    let s = U256::new(
+        0x1234567890ABCDEF,
+        0xFEDCBA0987654321,
+        0x5555555555555555,
+        0xAAAAAAAAAAAAAAAA,
+    );
+    let t = U256::new(
+        0xABCDEF1234567890,
+        0x0987654321FEDCBA,
+        0xAAAAAAAAAAAAAAAA,
+        0x5555555555555555,
+    );
     let p = make_valid_affine_point(100, 200);
 
     // Act: Shamir

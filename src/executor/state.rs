@@ -11,7 +11,6 @@ use crate::storage::ChangeBus;
 use crate::storage::alt_index::AltIndexManager;
 use crate::storage::approx_query_cache::ApproxQueryCache;
 use crate::storage::bm25::TextPostingIndex;
-use crate::storage::zset_view::ZSetView;
 use crate::storage::camal_tuner::CamalTuner;
 use crate::storage::columnar_store::ColumnarManager;
 use crate::storage::graph_stream::GraphStreamIndex;
@@ -20,6 +19,7 @@ use crate::storage::learned_index::AdaptiveRouter;
 use crate::storage::pks_backend::StorageBackend;
 use crate::storage::text_dedup::TextDedupIndex;
 use crate::storage::vector::VectorStore;
+use crate::storage::zset_view::ZSetView;
 use dashmap::DashMap;
 use parking_lot::Mutex as PLMutex;
 use serde_json::Value;
@@ -188,7 +188,9 @@ impl DsqpExecutor {
             // D1：默认独立 AuditLogManager；PksDb 通过 with_audit_manager 注入共享实例
             audit_manager: Arc::new(crate::protocol::audit_log::AuditLogManager::new()),
             // D3：默认独立 MaterializedViewManager；PksDb 通过 with_view_manager 注入共享实例
-            view_manager: Arc::new(crate::storage::materialized_view::MaterializedViewManager::new()),
+            view_manager: Arc::new(
+                crate::storage::materialized_view::MaterializedViewManager::new(),
+            ),
             // D3：默认独立 CamalParamsCache；PksDb 通过 with_camal_cache 注入并同步到存储层
             camal_cache: Arc::new(crate::storage::camal_tuner::CamalParamsCache::new()),
         }

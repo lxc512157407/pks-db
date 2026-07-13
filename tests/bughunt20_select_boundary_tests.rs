@@ -18,11 +18,13 @@
 //! - 分页边界（offset/limit）
 
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpOperation, DsqpRequest, DsqpResponse, Pagination, OrderBy, SortDirection};
+use pks_db::protocol::{
+    DsqpOperation, DsqpRequest, DsqpResponse, OrderBy, Pagination, SortDirection,
+};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
-use serde_json::json;
 
 /// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
@@ -104,11 +106,7 @@ fn bug_20_2004_select_with_unicode_table() {
     /// 测试目标：验证系统对 Unicode 表名的处理能力
     let executor = create_test_executor();
 
-    let unicode_tables = vec![
-        "表名",
-        "テーブル名",
-        "😀🚀💫",
-    ];
+    let unicode_tables = vec!["表名", "テーブル名", "😀🚀💫"];
 
     for table in unicode_tables {
         let req = DsqpRequest {
@@ -196,12 +194,7 @@ fn bug_20_2008_select_with_whitespace_table() {
     /// 测试目标：验证系统对空白字符的处理能力
     let executor = create_test_executor();
 
-    let whitespace_tables = vec![
-        "table name",
-        "table\tname",
-        "table\nname",
-        "  table  ",
-    ];
+    let whitespace_tables = vec!["table name", "table\tname", "table\nname", "  table  "];
 
     for table in whitespace_tables {
         let req = DsqpRequest {
@@ -451,11 +444,7 @@ fn bug_20_2017_select_with_unicode_field() {
     /// 测试目标：验证系统对 Unicode 字段名的处理能力
     let executor = create_test_executor();
 
-    let unicode_fields = vec![
-        "字段_名",
-        "フィールド名",
-        "🚀field💫",
-    ];
+    let unicode_fields = vec!["字段_名", "フィールド名", "🚀field💫"];
 
     for field in unicode_fields {
         let mut filters = HashMap::new();
@@ -672,12 +661,10 @@ fn bug_20_2026_select_with_sorting() {
         operation: DsqpOperation::Select,
         filters: HashMap::new(),
         fields: HashMap::new(),
-        order_by: vec![
-            OrderBy {
-                field: "field1".to_string(),
-                direction: SortDirection::Asc,
-            },
-        ],
+        order_by: vec![OrderBy {
+            field: "field1".to_string(),
+            direction: SortDirection::Asc,
+        }],
         ..Default::default()
     };
 
@@ -724,7 +711,10 @@ fn bug_20_2028_select_with_projection() {
     let executor = create_test_executor();
 
     let mut fields = HashMap::new();
-    fields.insert("test_table".to_string(), vec!["field1".to_string(), "field2".to_string()]);
+    fields.insert(
+        "test_table".to_string(),
+        vec!["field1".to_string(), "field2".to_string()],
+    );
 
     let req = DsqpRequest {
         table: "test_table".to_string(),
@@ -762,4 +752,3 @@ fn bug_20_2029_select_with_empty_projection() {
     // 空投影不应该 panic
     assert!(result.is_ok() || result.is_err());
 }
-

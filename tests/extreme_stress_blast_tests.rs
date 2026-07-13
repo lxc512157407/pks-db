@@ -9,14 +9,14 @@
 //! 6. 恶意输入 - 超长字符串、特殊字符
 //! 7. 快速创建销毁 - 资源泄漏检测
 
-use std::sync::{Arc, Barrier};
-use std::thread;
-use std::time::{Duration, Instant};
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::{Arc, Barrier};
+use std::thread;
+use std::time::{Duration, Instant};
 
 // ============================================================================
 // 爆破1: 内存压力测试
@@ -31,8 +31,18 @@ fn blast_memory_pressure_insert_until_oom() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "data".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "data".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -89,8 +99,18 @@ fn blast_many_small_inserts() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -113,12 +133,14 @@ fn blast_many_small_inserts() {
 
     // 验证随机查询
     for i in [0, 500_000, 999_999] {
-        let resp = db.execute(&DsqpRequest {
-            operation: DsqpOperation::Select,
-            table: "test".to_string(),
-            filters: HashMap::from([("id".to_string(), json!(i))]),
-            ..Default::default()
-        }).expect("查询失败");
+        let resp = db
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "test".to_string(),
+                filters: HashMap::from([("id".to_string(), json!(i))]),
+                ..Default::default()
+            })
+            .expect("查询失败");
 
         assert_eq!(resp.data.len(), 1, "id={}应存在", i);
     }
@@ -136,9 +158,23 @@ fn blast_100_threads_concurrent_insert() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "thread_id".to_string(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "iteration".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "thread_id".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "iteration".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -177,11 +213,13 @@ fn blast_100_threads_concurrent_insert() {
     }
 
     // 验证总数
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     println!("100线程并发插入后总记录数: {}", resp.data.len());
     // 由于并发，可能有重复插入失败，但不应该panic
@@ -195,8 +233,18 @@ fn blast_concurrent_read_write_mixed() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "counter".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "counter".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -209,7 +257,8 @@ fn blast_concurrent_read_write_mixed() {
             table: "test".to_string(),
             data: json!({"id": i, "counter": 0}),
             ..Default::default()
-        }).expect("初始化失败");
+        })
+        .expect("初始化失败");
     }
 
     let mut handles = vec![];
@@ -253,12 +302,14 @@ fn blast_concurrent_read_write_mixed() {
 
     // 验证数据库一致性
     for i in 0..10 {
-        let resp = db.execute(&DsqpRequest {
-            operation: DsqpOperation::Select,
-            table: "test".to_string(),
-            filters: HashMap::from([("id".to_string(), json!(i))]),
-            ..Default::default()
-        }).expect("查询失败");
+        let resp = db
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "test".to_string(),
+                filters: HashMap::from([("id".to_string(), json!(i))]),
+                ..Default::default()
+            })
+            .expect("查询失败");
 
         assert_eq!(resp.data.len(), 1, "id={}应存在且唯一", i);
     }
@@ -278,9 +329,13 @@ fn blast_rapid_db_create_drop() {
 
         let entity = EntityDef {
             table_name: "test".to_string(),
-            fields: vec![
-                FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            }],
             ..Default::default()
         };
         db.create_table(entity).expect("创建表失败");
@@ -310,9 +365,13 @@ fn blast_rapid_table_create_drop() {
     for i in 0..1000 {
         let entity = EntityDef {
             table_name: format!("temp_table_{}", i),
-            fields: vec![
-                FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            }],
             ..Default::default()
         };
 
@@ -344,8 +403,18 @@ fn blast_insert_nan_infinity_values() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "float_val".to_string(), field_type: FieldType::F64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "float_val".to_string(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -386,8 +455,18 @@ fn blast_insert_very_long_strings() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "data".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "data".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -420,8 +499,18 @@ fn blast_insert_special_characters() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "data".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "data".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -456,12 +545,14 @@ fn blast_insert_special_characters() {
         match result {
             Ok(_) => {
                 // 验证可以读回来
-                let resp = db.execute(&DsqpRequest {
-                    operation: DsqpOperation::Select,
-                    table: "test".to_string(),
-                    filters: HashMap::from([("id".to_string(), json!(i as i64))]),
-                    ..Default::default()
-                }).expect("查询失败");
+                let resp = db
+                    .execute(&DsqpRequest {
+                        operation: DsqpOperation::Select,
+                        table: "test".to_string(),
+                        filters: HashMap::from([("id".to_string(), json!(i as i64))]),
+                        ..Default::default()
+                    })
+                    .expect("查询失败");
 
                 if let Some(row) = resp.data.first() {
                     let read_back = row.get("data").and_then(|v| v.as_str()).unwrap_or("");
@@ -485,8 +576,18 @@ fn blast_large_batch_select() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "group_id".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "group_id".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -504,14 +605,20 @@ fn blast_large_batch_select() {
 
     // 查询所有记录
     let start = Instant::now();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            ..Default::default()
+        })
+        .expect("查询失败");
     let duration = start.elapsed();
 
-    println!("查询10000条记录耗时: {:?}，返回{}条", duration, resp.data.len());
+    println!(
+        "查询10000条记录耗时: {:?}，返回{}条",
+        duration,
+        resp.data.len()
+    );
     assert_eq!(resp.data.len(), 10000);
 }
 
@@ -523,8 +630,18 @@ fn blast_complex_filter_query() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -574,8 +691,18 @@ fn blast_insert_delete_cycle() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "data".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "data".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -605,11 +732,13 @@ fn blast_insert_delete_cycle() {
     }
 
     // 验证数据库仍然可用
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     println!("100轮插入删除后剩余记录数: {}", resp.data.len());
 }
@@ -626,22 +755,24 @@ fn blast_boundary_id_values() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
     db.create_table(entity).expect("创建表失败");
 
-    let boundary_ids = vec![
-        i64::MIN,
-        i64::MIN + 1,
-        -1,
-        0,
-        1,
-        i64::MAX - 1,
-        i64::MAX,
-    ];
+    let boundary_ids = vec![i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
 
     for id in boundary_ids {
         let result = db.execute(&DsqpRequest {
@@ -654,12 +785,14 @@ fn blast_boundary_id_values() {
         assert!(result.is_ok(), "插入id={}应该成功", id);
 
         // 验证可以查询
-        let resp = db.execute(&DsqpRequest {
-            operation: DsqpOperation::Select,
-            table: "test".to_string(),
-            filters: HashMap::from([("id".to_string(), json!(id))]),
-            ..Default::default()
-        }).expect("查询失败");
+        let resp = db
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "test".to_string(),
+                filters: HashMap::from([("id".to_string(), json!(id))]),
+                ..Default::default()
+            })
+            .expect("查询失败");
 
         assert_eq!(resp.data.len(), 1, "id={}应存在", id);
     }
@@ -676,9 +809,13 @@ fn blast_rapid_operations() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
-        fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-        ],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
     };
     db.create_table(entity).expect("创建表失败");
@@ -739,9 +876,13 @@ fn blast_error_recovery_stress() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
-        fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-        ],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
     };
     db.create_table(entity).expect("创建表失败");
@@ -796,10 +937,28 @@ fn blast_mixed_type_operations() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "str_val".to_string(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "int_val".to_string(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "float_val".to_string(), field_type: FieldType::F64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "str_val".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "int_val".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "float_val".to_string(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -837,12 +996,14 @@ fn blast_mixed_type_operations() {
 
     // 验证
     for i in 0..100 {
-        let resp = db.execute(&DsqpRequest {
-            operation: DsqpOperation::Select,
-            table: "test".to_string(),
-            filters: HashMap::from([("id".to_string(), json!(i))]),
-            ..Default::default()
-        }).expect("查询失败");
+        let resp = db
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "test".to_string(),
+                filters: HashMap::from([("id".to_string(), json!(i))]),
+                ..Default::default()
+            })
+            .expect("查询失败");
 
         assert_eq!(resp.data.len(), 1);
     }

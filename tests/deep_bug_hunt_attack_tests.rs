@@ -13,11 +13,11 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use serde_json::json;
 
 // ============================================================================
 // 辅助函数
@@ -100,8 +100,10 @@ fn create_test_db_for_bug_hunt() -> PksDb {
         ..Default::default()
     };
 
-    db.create_table(user_entity).expect("create users table failed");
-    db.create_table(transaction_entity).expect("create transactions table failed");
+    db.create_table(user_entity)
+        .expect("create users table failed");
+    db.create_table(transaction_entity)
+        .expect("create transactions table failed");
 
     // 插入初始数据
     for i in 1..=5 {
@@ -117,7 +119,8 @@ fn create_test_db_for_bug_hunt() -> PksDb {
             }),
             ..Default::default()
         };
-        db.execute(&insert).expect(&format!("insert user {} failed", i));
+        db.execute(&insert)
+            .expect(&format!("insert user {} failed", i));
     }
 
     db
@@ -153,7 +156,11 @@ fn concurrent_update_same_primary_key() {
         handles.push(handle);
     }
 
-    let success_count = handles.into_iter().filter_map(|h| h.join().ok()).filter(|&b| b).count();
+    let success_count = handles
+        .into_iter()
+        .filter_map(|h| h.join().ok())
+        .filter(|&b| b)
+        .count();
 
     // 验证：至少应该有一些操作成功，不应该panic或崩溃
     assert!(success_count >= 0, "并发UPDATE不应该导致系统崩溃");
@@ -254,7 +261,10 @@ fn concurrent_delete_and_update_same_record() {
 
     // 验证：所有操作都应该有明确结果，不应该hang或panic
     for result in results {
-        assert!(result.is_ok() || result.is_err(), "并发DELETE+UPDATE应该有明确处理");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "并发DELETE+UPDATE应该有明确处理"
+        );
     }
 }
 
@@ -272,7 +282,7 @@ fn update_primary_key_field() {
         operation: DsqpOperation::Update,
         table: "users".to_string(),
         filters: HashMap::from([("users".to_string(), json!({"id": 1}))]),
-        data: json!({"id": 9999}),  // 尝试修改主键
+        data: json!({"id": 9999}), // 尝试修改主键
         ..Default::default()
     };
 
@@ -310,7 +320,10 @@ fn update_primary_key_field() {
             let old_has_data = old_data.total.unwrap_or(0) > 0;
             let new_has_data = new_data.total.unwrap_or(0) > 0;
 
-            assert!(!(old_has_data && new_has_data), "发现索引不一致bug：新旧ID都能查到数据");
+            assert!(
+                !(old_has_data && new_has_data),
+                "发现索引不一致bug：新旧ID都能查到数据"
+            );
         }
     }
 }
@@ -367,7 +380,10 @@ fn insert_with_type_mismatch() {
 
     let result = db.execute(&insert_wrong_type);
     // 验证：类型不匹配应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "类型不匹配应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "类型不匹配应该有明确处理"
+    );
 }
 
 // ============================================================================

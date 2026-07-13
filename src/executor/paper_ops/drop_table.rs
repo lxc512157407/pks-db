@@ -152,7 +152,10 @@ impl crate::executor::DsqpExecutor {
         // F-new: 持久化 schema 快照，否则重启后 entity_graph.json 仍含已删表 → 幽灵表重现。
         // saga_journal_dir 由 PksDb::from_components 注入 persist_dir（二者同源），复用为 schema 目录。
         // save_entity_graph 已是原子写（F3），失败时传播错误，与 PksDb::drop_table 行为一致。
-        crate::engine::entity_persist::save_entity_graph(&self.saga_journal_dir, &self.entity_graph)?;
+        crate::engine::entity_persist::save_entity_graph(
+            &self.saga_journal_dir,
+            &self.entity_graph,
+        )?;
 
         // BUG-NEW-B FIX: 清理被删表的向量索引 .pksv 文件，防止重启后幽灵索引重现
         // 删除 {dir}/vectors/{table}__*.pksv（复用 save_vector_stores 的 CWE-22 路径校验）

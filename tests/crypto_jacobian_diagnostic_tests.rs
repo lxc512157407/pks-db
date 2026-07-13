@@ -2,9 +2,9 @@
 //!
 //! 目标：确定测试失败是测试代码问题还是源码bug
 
-use pks_db::crypto::ec_jacobian::{scalar_mul_jacobian, JacobianPoint};
-use pks_db::crypto::ec::Sm2Curve;
 use pks_db::crypto::big_int::U256;
+use pks_db::crypto::ec::Sm2Curve;
+use pks_db::crypto::ec_jacobian::{JacobianPoint, scalar_mul_jacobian};
 
 #[test]
 fn test_basic_multiplication() {
@@ -43,7 +43,10 @@ fn test_3g_vs_2g_plus_g() {
     let two_g_plus_g = two_g_j.add_affine(&g).to_affine().unwrap();
 
     println!("3G (scalar): x={:?}, y={:?}", three_g.x.v, three_g.y.v);
-    println!("2G+G (add): x={:?}, y={:?}", two_g_plus_g.x.v, two_g_plus_g.y.v);
+    println!(
+        "2G+G (add): x={:?}, y={:?}",
+        two_g_plus_g.x.v, two_g_plus_g.y.v
+    );
 
     assert_eq!(three_g.x, two_g_plus_g.x, "3G 应该等于 2G+G");
     assert_eq!(three_g.y, two_g_plus_g.y);

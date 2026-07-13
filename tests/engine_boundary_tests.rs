@@ -10,8 +10,8 @@
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA + 精确断言 + rstest 参数化
 
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::engine::PksDb;
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::DsqpRequest;
 use pks_db::protocol::operation::DsqpOperation;
 use pks_db::protocol::types::Pagination;
@@ -487,7 +487,10 @@ fn engine_insert_integer_extremes() {
 fn engine_insert_string_edge_cases() {
     let db = setup_memory_db();
     let _ = db.create_table(create_user_table());
-    let _ = db.execute(&make_insert_request("users", json!({"id": 1, "name": "", "age": 20})));
+    let _ = db.execute(&make_insert_request(
+        "users",
+        json!({"id": 1, "name": "", "age": 20}),
+    ));
     let long_str = "x".repeat(100_000);
     let _ = db.execute(&make_insert_request(
         "users",
@@ -584,7 +587,10 @@ fn engine_concurrent_create_same_table() {
 fn engine_full_crud_lifecycle() {
     let db = setup_memory_db();
     let _ = db.create_table(create_user_table());
-    let _ = db.execute(&make_insert_request("users", json!({"id": 1, "name": "Alice", "age": 30})));
+    let _ = db.execute(&make_insert_request(
+        "users",
+        json!({"id": 1, "name": "Alice", "age": 30}),
+    ));
     let result = db.execute(&make_select_request("users"));
     assert!(result.is_ok(), "查询应成功");
     let mut filters = HashMap::new();

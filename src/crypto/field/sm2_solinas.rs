@@ -186,7 +186,8 @@ fn solinas_reduce_wide(wide: [u64; 8]) -> U256 {
         + limbs[13] as i64
         + 2 * limbs[14] as i64
         + 2 * limbs[15] as i64;
-    r[2] = limbs[2] as i64 - limbs[8] as i64 - limbs[9] as i64 - limbs[13] as i64 - limbs[14] as i64;
+    r[2] =
+        limbs[2] as i64 - limbs[8] as i64 - limbs[9] as i64 - limbs[13] as i64 - limbs[14] as i64;
     r[3] = limbs[3] as i64
         + limbs[8] as i64
         + limbs[11] as i64
@@ -200,7 +201,11 @@ fn solinas_reduce_wide(wide: [u64; 8]) -> U256 {
         + limbs[13] as i64
         + 2 * limbs[14] as i64
         + limbs[15] as i64;
-    r[5] = limbs[5] as i64 + limbs[10] as i64 + limbs[13] as i64 + limbs[14] as i64 + 2 * limbs[15] as i64;
+    r[5] = limbs[5] as i64
+        + limbs[10] as i64
+        + limbs[13] as i64
+        + limbs[14] as i64
+        + 2 * limbs[15] as i64;
     r[6] = limbs[6] as i64 + limbs[11] as i64 + limbs[14] as i64 + limbs[15] as i64;
     r[7] = limbs[7] as i64
         + limbs[8] as i64

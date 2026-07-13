@@ -9,11 +9,11 @@
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA + 精确断言
 
-use std::collections::HashMap;
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation, Pagination, OrderBy, SortDirection};
-use serde_json::{json, Value};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
+use serde_json::{Value, json};
+use std::collections::HashMap;
 use tempfile::TempDir;
 
 /// 创建测试数据库
@@ -152,7 +152,10 @@ mod executor_pagination_tests {
         let req1 = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
-            pagination: Some(Pagination { limit: 5, offset: 0 }),
+            pagination: Some(Pagination {
+                limit: 5,
+                offset: 0,
+            }),
             ..Default::default()
         };
         let result1 = db.execute(&req1);
@@ -162,7 +165,10 @@ mod executor_pagination_tests {
         let req2 = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
-            pagination: Some(Pagination { limit: 5, offset: 5 }),
+            pagination: Some(Pagination {
+                limit: 5,
+                offset: 5,
+            }),
             ..Default::default()
         };
         let result2 = db.execute(&req2);
@@ -179,7 +185,10 @@ mod executor_pagination_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
-            pagination: Some(Pagination { limit: 0, offset: 0 }),
+            pagination: Some(Pagination {
+                limit: 0,
+                offset: 0,
+            }),
             ..Default::default()
         };
 
@@ -198,7 +207,10 @@ mod executor_pagination_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
-            pagination: Some(Pagination { limit: 10, offset: 100 }),
+            pagination: Some(Pagination {
+                limit: 10,
+                offset: 100,
+            }),
             ..Default::default()
         };
 

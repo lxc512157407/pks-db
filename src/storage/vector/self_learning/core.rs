@@ -119,7 +119,14 @@ impl SelfLearningEngine {
         self.feedback_drift(accuracy, latency_us, total_vectors);
         self.feedback_workload(dim, k, has_filter, filter_count, total_vectors, latency_us);
         self.feedback_unified(
-            dim, k, latency_us, result_count, accuracy, total_vectors, has_filter, filter_count,
+            dim,
+            k,
+            latency_us,
+            result_count,
+            accuracy,
+            total_vectors,
+            has_filter,
+            filter_count,
         );
         self.feedback_lethe(dim, k, &features, accuracy);
         self.feedback_estune(dim, k, has_filter, filter_count, accuracy);
@@ -172,7 +179,13 @@ impl SelfLearningEngine {
         let recommendation = self.query_learner.recommend_strategy(fp);
         let ewma_recommendation = self.query_learner.recommend_strategy_ewma(fp);
 
-        self.log_strategy_comparison(fp, &task_id, lethe_pred, &recommendation, &ewma_recommendation);
+        self.log_strategy_comparison(
+            fp,
+            &task_id,
+            lethe_pred,
+            &recommendation,
+            &ewma_recommendation,
+        );
         self.select_best_recommendation(recommendation, ewma_recommendation)
     }
 
@@ -202,7 +215,8 @@ impl SelfLearningEngine {
         recommendation: Option<(String, u64)>,
         ewma_recommendation: Option<(String, f64)>,
     ) -> Option<(String, u64)> {
-        if let (Some((base_name, base_latency)), Some((ewma_name, ewma_latency))) = (&recommendation, ewma_recommendation)
+        if let (Some((base_name, base_latency)), Some((ewma_name, ewma_latency))) =
+            (&recommendation, ewma_recommendation)
             && ewma_latency < *base_latency as f64 * 0.9
         {
             tracing::info!(
@@ -268,7 +282,10 @@ impl SelfLearningEngine {
 
     /// 获取 ADWIN 漂移检测统计
     pub fn adwin_drift_stats(&self) -> (u64, f64) {
-        (self.adwin_detector.drift_count(), self.adwin_detector.window_mean())
+        (
+            self.adwin_detector.drift_count(),
+            self.adwin_detector.window_mean(),
+        )
     }
 }
 

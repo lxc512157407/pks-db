@@ -10,12 +10,12 @@
 //! 铁律 16/17：集成测试放 tests/，AAA + 精确断言
 #![cfg(feature = "http-server")]
 
-use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
-use pks_db::mcp::http_session::SessionManager;
-use pks_db::mcp::server::McpServer;
-use pks_db::engine::PksDb;
-use tempfile::TempDir;
 use hyper::StatusCode;
+use pks_db::engine::PksDb;
+use pks_db::mcp::http_session::SessionManager;
+use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
+use pks_db::mcp::server::McpServer;
+use tempfile::TempDir;
 
 /// 创建测试数据库实例
 fn setup_test_db() -> (PksDb, TempDir) {
@@ -44,7 +44,10 @@ mod format_sse_event_tests {
         let result = format_sse_event(event, data);
 
         assert!(result.contains("event: message"), "应包含 event 行");
-        assert!(result.contains("data: {\"status\":\"ok\"}"), "应包含 data 行");
+        assert!(
+            result.contains("data: {\"status\":\"ok\"}"),
+            "应包含 data 行"
+        );
         assert!(result.ends_with("\n\n"), "应以双换行结束");
     }
 
@@ -63,7 +66,10 @@ mod format_sse_event_tests {
         let result = format_sse_event("message", "");
 
         assert!(result.contains("event: message"), "应包含 event 行");
-        assert!(result.contains("data: "), "空 data 应生成 data: 后跟空字符串");
+        assert!(
+            result.contains("data: "),
+            "空 data 应生成 data: 后跟空字符串"
+        );
     }
 
     /// 测试：多行 data
@@ -84,8 +90,10 @@ mod format_sse_event_tests {
         let data = r#"{"text":"Hello \"World\""}"#;
         let result = format_sse_event("message", data);
 
-        assert!(result.contains("data: {\"text\":\"Hello \\\"World\\\"\"}"),
-                "应正确转义引号");
+        assert!(
+            result.contains("data: {\"text\":\"Hello \\\"World\\\"\"}"),
+            "应正确转义引号"
+        );
     }
 
     /// 测试：非常长的 data
@@ -94,8 +102,10 @@ mod format_sse_event_tests {
         let long_data = "x".repeat(10000);
         let result = format_sse_event("message", &long_data);
 
-        assert!(result.contains(&format!("data: {}", long_data)),
-                "应正确处理长 data");
+        assert!(
+            result.contains(&format!("data: {}", long_data)),
+            "应正确处理长 data"
+        );
     }
 
     /// 测试：包含换行符的复杂 JSON
@@ -109,14 +119,18 @@ mod format_sse_event_tests {
 
         // 验证每一行都有 data: 前缀
         let lines: Vec<&str> = result.split('\n').collect();
-        let data_lines: Vec<&str> = lines.iter()
+        let data_lines: Vec<&str> = lines
+            .iter()
             .filter(|line| line.starts_with("data:"))
             .cloned()
             .collect();
 
         assert!(data_lines.len() > 1, "多行 JSON 应生成多个 data: 行");
         assert!(result.contains("data: {\"users\":["), "第一行应正确");
-        assert!(result.contains("data:     {\"name\":\"Alice\""), "嵌套行应正确");
+        assert!(
+            result.contains("data:     {\"name\":\"Alice\""),
+            "嵌套行应正确"
+        );
     }
 }
 
@@ -135,8 +149,11 @@ mod build_sse_response_tests {
         assert!(result.is_ok(), "应返回成功响应");
 
         let response = result.unwrap();
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED,
-                   "无效 session 应返回 401");
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "无效 session 应返回 401"
+        );
     }
 
     /// 测试：空 session_id 应返回 401
@@ -147,8 +164,11 @@ mod build_sse_response_tests {
         let result = build_sse_response("test data", false, &server, "");
 
         assert!(result.is_ok(), "应返回成功响应");
-        assert_eq!(result.unwrap().status(), StatusCode::UNAUTHORIZED,
-                   "空 session 应返回 401");
+        assert_eq!(
+            result.unwrap().status(),
+            StatusCode::UNAUTHORIZED,
+            "空 session 应返回 401"
+        );
     }
 
     /// 测试：有效的单条 SSE 响应
@@ -169,16 +189,26 @@ mod build_sse_response_tests {
         assert_eq!(response.status(), StatusCode::OK, "应返回 200 OK");
 
         // 验证 Content-Type
-        let content_type = response.headers().get("content-type")
+        let content_type = response
+            .headers()
+            .get("content-type")
             .and_then(|v| v.to_str().ok());
-        assert_eq!(content_type, Some("text/event-stream"),
-                   "Content-Type 应为 text/event-stream");
+        assert_eq!(
+            content_type,
+            Some("text/event-stream"),
+            "Content-Type 应为 text/event-stream"
+        );
 
         // 验证 Mcp-Session-Id header
-        let session_header = response.headers().get("dsqp-session-id")
+        let session_header = response
+            .headers()
+            .get("dsqp-session-id")
             .and_then(|v| v.to_str().ok());
-        assert_eq!(session_header, Some(valid_session.as_str()),
-                   "应包含正确的 session ID");
+        assert_eq!(
+            session_header,
+            Some(valid_session.as_str()),
+            "应包含正确的 session ID"
+        );
 
         // 验证响应状态和headers
         assert_eq!(response.status(), StatusCode::OK);
@@ -220,14 +250,20 @@ mod build_sse_response_tests {
         let response = result.unwrap();
 
         // 验证 CORS headers
-        let access_control_origin = response.headers().get("access-control-allow-origin")
+        let access_control_origin = response
+            .headers()
+            .get("access-control-allow-origin")
             .and_then(|v| v.to_str().ok());
         assert_eq!(access_control_origin, Some("*"), "应允许所有源");
 
-        let access_control_headers = response.headers().get("access-control-allow-headers")
+        let access_control_headers = response
+            .headers()
+            .get("access-control-allow-headers")
             .and_then(|v| v.to_str().ok());
-        assert!(access_control_headers.unwrap().contains("Content-Type"),
-                "应允许 Content-Type header");
+        assert!(
+            access_control_headers.unwrap().contains("Content-Type"),
+            "应允许 Content-Type header"
+        );
     }
 
     /// 测试：验证 Cache-Control header
@@ -244,7 +280,9 @@ mod build_sse_response_tests {
 
         let response = result.unwrap();
 
-        let cache_control = response.headers().get("cache-control")
+        let cache_control = response
+            .headers()
+            .get("cache-control")
             .and_then(|v| v.to_str().ok());
         assert_eq!(cache_control, Some("no-cache"), "应设置 no-cache");
     }
@@ -282,7 +320,10 @@ mod session_manager_tests {
     fn test_has_invalid_session() {
         let session_mgr = SessionManager::new();
 
-        assert!(!session_mgr.has("invalid_session"), "无效 session 应返回 false");
+        assert!(
+            !session_mgr.has("invalid_session"),
+            "无效 session 应返回 false"
+        );
         assert!(!session_mgr.has(""), "空 session 应返回 false");
     }
 
@@ -305,8 +346,10 @@ mod session_manager_tests {
         let session_id = session_mgr.create();
 
         // 验证 session ID 格式（假设为 mcp- 前缀 + hex 字符串）
-        assert!(session_id.starts_with("mcp-") || session_id.len() >= 10,
-                "session ID 应有有效格式");
+        assert!(
+            session_id.starts_with("mcp-") || session_id.len() >= 10,
+            "session ID 应有有效格式"
+        );
     }
 
     /// 测试：多个 session 管理

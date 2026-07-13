@@ -238,8 +238,16 @@ pub fn audit_log_count() -> usize {
 mod tests {
     use super::*;
     fn e(table: &str) -> AuditEntry {
-        AuditEntry { timestamp: "t".into(), agent_id: "a".into(), operation: "op".into(),
-            table: table.into(), filters: Value::Null, result: "ok".into(),
-            rows_affected: 1, trace_id: None, ip: None }
+        AuditEntry {
+            timestamp: "t".into(),
+            agent_id: "a".into(),
+            operation: "op".into(),
+            table: table.into(),
+            filters: Value::Null,
+            result: "ok".into(),
+            rows_affected: 1,
+            trace_id: None,
+            ip: None,
+        }
     }
 }

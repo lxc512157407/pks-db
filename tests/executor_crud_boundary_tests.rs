@@ -8,13 +8,13 @@
 //! 末尾补充若干不依赖数据库实例的纯协议层边界测试
 //! （DsqpRequest::data_array / transaction_id / DsqpResponse::ok_empty）。
 
+use pks_db::PksDb;
+use pks_db::PksError;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{
     DsqpOperation, DsqpRequest, DsqpResponse, OrderBy, Pagination, SortDirection,
 };
-use pks_db::PksDb;
-use pks_db::PksError;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 // ======================================================================
@@ -241,10 +241,7 @@ fn upsert_existing_row_returns_updated_action() {
         data: json!([json!({"qty": 10})]),
         ..Default::default()
     };
-    let id = db
-        .execute(&insert_req)
-        .expect("预置 insert 失败")
-        .data[0]
+    let id = db.execute(&insert_req).expect("预置 insert 失败").data[0]
         .get("id")
         .and_then(Value::as_i64)
         .expect("应有 id");
@@ -349,7 +346,9 @@ fn delete_without_filters_rejected_as_error() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("无 filters delete 返回 Ok(error response)");
+    let resp = db
+        .execute(&req)
+        .expect("无 filters delete 返回 Ok(error response)");
 
     // Assert — execute_delete 第一个安全分支：Ok 但 status=error
     assert_eq!(resp.status, "error", "无 filters 的 delete 必须被拒绝");
@@ -426,7 +425,10 @@ fn select_zero_limit_returns_empty_accepted() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "sel_zerolimit".into(),
-        pagination: Some(Pagination { limit: 0, offset: 0 }),
+        pagination: Some(Pagination {
+            limit: 0,
+            offset: 0,
+        }),
         ..Default::default()
     };
 
@@ -434,11 +436,12 @@ fn select_zero_limit_returns_empty_accepted() {
     let result = db.execute(&req);
 
     // Assert — limit=0 被接受，返回空结果
-    assert!(result.is_ok(), "limit=0 应被接受（返回 0 行），实际: {:?}", result);
     assert!(
-        result.unwrap().data.is_empty(),
-        "limit=0 应返回空结果集"
+        result.is_ok(),
+        "limit=0 应被接受（返回 0 行），实际: {:?}",
+        result
     );
+    assert!(result.unwrap().data.is_empty(), "limit=0 应返回空结果集");
 }
 
 /// select 带 limit 超过 max_limit(1000) 应被校验层拦截。
@@ -498,7 +501,10 @@ fn select_valid_pagination_returns_correct_page() {
     let page1 = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "sel_page".into(),
-        pagination: Some(Pagination { limit: 2, offset: 0 }),
+        pagination: Some(Pagination {
+            limit: 2,
+            offset: 0,
+        }),
         order_by: vec![OrderBy {
             field: "idx".into(),
             direction: SortDirection::Asc,
@@ -508,7 +514,10 @@ fn select_valid_pagination_returns_correct_page() {
     let page2 = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "sel_page".into(),
-        pagination: Some(Pagination { limit: 2, offset: 4 }),
+        pagination: Some(Pagination {
+            limit: 2,
+            offset: 4,
+        }),
         order_by: vec![OrderBy {
             field: "idx".into(),
             direction: SortDirection::Asc,

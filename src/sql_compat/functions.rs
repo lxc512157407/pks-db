@@ -12,9 +12,9 @@ use datafusion::arrow::datatypes::DataType;
 #[cfg(feature = "datafusion-integration")]
 use datafusion::error::DataFusionError as Error;
 #[cfg(feature = "datafusion-integration")]
-use datafusion::logical_expr::{Volatility};
-#[cfg(feature = "datafusion-integration")]
 use datafusion::logical_expr::ScalarUDF;
+#[cfg(feature = "datafusion-integration")]
+use datafusion::logical_expr::Volatility;
 #[cfg(feature = "datafusion-integration")]
 use datafusion::scalar::ScalarValue;
 use std::sync::Arc;
@@ -34,15 +34,15 @@ fn exec_error(msg: String) -> Error {
 pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 2 {
         return Err(exec_error(
-            "DATE_ADD requires exactly 2 arguments".to_string()
+            "DATE_ADD requires exactly 2 arguments".to_string(),
         ));
     }
 
     let result = match &args[0] {
         ScalarValue::Utf8(date_str) => {
-            let date_str = date_str.as_ref().ok_or_else(|| {
-                exec_error("DATE_ADD first argument cannot be NULL".to_string())
-            })?;
+            let date_str = date_str
+                .as_ref()
+                .ok_or_else(|| exec_error("DATE_ADD first argument cannot be NULL".to_string()))?;
 
             // 解析日期字符串 (YYYY-MM-DD 格式)
             let date_parts: Vec<&str> = date_str.split('-').collect();
@@ -50,18 +50,19 @@ pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
                 return Ok(ScalarValue::Utf8(Some(date_str.clone())));
             }
 
-            let year: i32 = date_parts[0].parse().map_err(|_| {
-                exec_error(format!("Invalid year: {}", date_parts[0]))
-            })?;
-            let month: u32 = date_parts[1].parse().map_err(|_| {
-                exec_error(format!("Invalid month: {}", date_parts[1]))
-            })?;
-            let day: u32 = date_parts[2].parse().map_err(|_| {
-                exec_error(format!("Invalid day: {}", date_parts[2]))
-            })?;
+            let year: i32 = date_parts[0]
+                .parse()
+                .map_err(|_| exec_error(format!("Invalid year: {}", date_parts[0])))?;
+            let month: u32 = date_parts[1]
+                .parse()
+                .map_err(|_| exec_error(format!("Invalid month: {}", date_parts[1])))?;
+            let day: u32 = date_parts[2]
+                .parse()
+                .map_err(|_| exec_error(format!("Invalid day: {}", date_parts[2])))?;
 
             // 计算天数（简化版本）
-            let days_since_epoch = (year as i64 - 1970) * 365 + (month as i64 - 1) * 30 + (day - 1) as i64;
+            let days_since_epoch =
+                (year as i64 - 1970) * 365 + (month as i64 - 1) * 30 + (day - 1) as i64;
 
             // 处理第二个参数 (INTERVAL expr unit)
             match &args[1] {
@@ -92,9 +93,10 @@ pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
                     let new_month = ((new_days % 365) / 30) + 1;
                     let new_day = (new_days % 30) + 1;
 
-                    Ok(ScalarValue::Utf8(Some(
-                        format!("{}-{:02}-{:02}", new_year, new_month, new_day)
-                    )))
+                    Ok(ScalarValue::Utf8(Some(format!(
+                        "{}-{:02}-{:02}",
+                        new_year, new_month, new_day
+                    ))))
                 }
                 _ => Ok(ScalarValue::Utf8(Some(date_str.clone()))),
             }
@@ -110,15 +112,15 @@ pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn date_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 2 {
         return Err(exec_error(
-            "DATE_SUB requires exactly 2 arguments".to_string()
+            "DATE_SUB requires exactly 2 arguments".to_string(),
         ));
     }
 
     let result = match &args[1] {
         ScalarValue::Utf8(interval_str) => {
-            let interval_str = interval_str.as_ref().ok_or_else(|| {
-                exec_error("DATE_SUB second argument cannot be NULL".to_string())
-            })?;
+            let interval_str = interval_str
+                .as_ref()
+                .ok_or_else(|| exec_error("DATE_SUB second argument cannot be NULL".to_string()))?;
 
             let interval_parts: Vec<&str> = interval_str.split_whitespace().collect();
             if interval_parts.len() != 2 {
@@ -146,7 +148,7 @@ pub fn date_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn date_format_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 2 {
         return Err(exec_error(
-            "DATE_FORMAT requires exactly 2 arguments".to_string()
+            "DATE_FORMAT requires exactly 2 arguments".to_string(),
         ));
     }
 
@@ -179,7 +181,7 @@ pub fn date_format_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
             Ok(ScalarValue::Utf8(Some(result)))
         }
         _ => Err(exec_error(
-            "DATE_FORMAT requires string arguments".to_string()
+            "DATE_FORMAT requires string arguments".to_string(),
         )),
     }
 }
@@ -188,9 +190,7 @@ pub fn date_format_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 #[cfg(feature = "datafusion-integration")]
 pub fn now_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if !args.is_empty() {
-        return Err(exec_error(
-            "NOW() requires no arguments".to_string()
-        ));
+        return Err(exec_error("NOW() requires no arguments".to_string()));
     }
 
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -198,16 +198,17 @@ pub fn now_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
 
-    Ok(ScalarValue::TimestampSecond(Some(duration.as_secs() as i64), None))
+    Ok(ScalarValue::TimestampSecond(
+        Some(duration.as_secs() as i64),
+        None,
+    ))
 }
 
 #[cfg(feature = "datafusion-integration")]
 /// CURRENT_DATE 函数：返回当前日期
 pub fn current_date_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if !args.is_empty() {
-        return Err(exec_error(
-            "CURRENT_DATE requires no arguments".to_string()
-        ));
+        return Err(exec_error("CURRENT_DATE requires no arguments".to_string()));
     }
 
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -220,7 +221,9 @@ pub fn current_date_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     let month = ((days % 365) / 30) + 1;
     let day = (days % 30) + 1;
 
-    Ok(ScalarValue::Date32(Some((year * 10000 + month as i32 * 100 + day as i32) as i32)))
+    Ok(ScalarValue::Date32(Some(
+        (year * 10000 + month as i32 * 100 + day as i32) as i32,
+    )))
 }
 
 /// 🎯 Decimal 数学函数实现
@@ -229,7 +232,7 @@ pub fn current_date_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn decimal_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 2 {
         return Err(exec_error(
-            "DECIMAL_ADD requires exactly 2 arguments".to_string()
+            "DECIMAL_ADD requires exactly 2 arguments".to_string(),
         ));
     }
 
@@ -249,7 +252,7 @@ pub fn decimal_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
             Ok(ScalarValue::Utf8(Some(format!("{}", result))))
         }
         _ => Err(exec_error(
-            "DECIMAL_ADD requires string arguments".to_string()
+            "DECIMAL_ADD requires string arguments".to_string(),
         )),
     }
 }
@@ -257,7 +260,7 @@ pub fn decimal_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn decimal_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 2 {
         return Err(exec_error(
-            "DECIMAL_SUB requires exactly 2 arguments".to_string()
+            "DECIMAL_SUB requires exactly 2 arguments".to_string(),
         ));
     }
 
@@ -277,7 +280,7 @@ pub fn decimal_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
             Ok(ScalarValue::Utf8(Some(format!("{}", result))))
         }
         _ => Err(exec_error(
-            "DECIMAL_SUB requires string arguments".to_string()
+            "DECIMAL_SUB requires string arguments".to_string(),
         )),
     }
 }
@@ -285,7 +288,7 @@ pub fn decimal_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn decimal_mul_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 2 {
         return Err(exec_error(
-            "DECIMAL_MUL requires exactly 2 arguments".to_string()
+            "DECIMAL_MUL requires exactly 2 arguments".to_string(),
         ));
     }
 
@@ -305,7 +308,7 @@ pub fn decimal_mul_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
             Ok(ScalarValue::Utf8(Some(format!("{}", result))))
         }
         _ => Err(exec_error(
-            "DECIMAL_MUL requires string arguments".to_string()
+            "DECIMAL_MUL requires string arguments".to_string(),
         )),
     }
 }
@@ -314,7 +317,7 @@ pub fn decimal_mul_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn decimal_div_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 2 {
         return Err(exec_error(
-            "DECIMAL_DIV requires exactly 2 arguments".to_string()
+            "DECIMAL_DIV requires exactly 2 arguments".to_string(),
         ));
     }
 
@@ -331,16 +334,14 @@ pub fn decimal_div_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
             let b_f64 = b.parse::<f64>().unwrap_or(0.0);
 
             if b_f64 == 0.0 {
-                return Err(exec_error(
-                    "Division by zero in DECIMAL_DIV".to_string()
-                ));
+                return Err(exec_error("Division by zero in DECIMAL_DIV".to_string()));
             }
 
             let result = a_f64 / b_f64;
             Ok(ScalarValue::Utf8(Some(format!("{}", result))))
         }
         _ => Err(exec_error(
-            "DECIMAL_DIV requires string arguments".to_string()
+            "DECIMAL_DIV requires string arguments".to_string(),
         )),
     }
 }
@@ -351,7 +352,7 @@ pub fn decimal_div_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn is_valid_enum_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 2 {
         return Err(exec_error(
-            "IS_VALID_ENUM requires exactly 2 arguments".to_string()
+            "IS_VALID_ENUM requires exactly 2 arguments".to_string(),
         ));
     }
 
@@ -370,8 +371,8 @@ pub fn is_valid_enum_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
             Ok(ScalarValue::Boolean(Some(is_valid)))
         }
         _ => Err(exec_error(
-#[cfg(feature = "datafusion-integration")]
-            "IS_VALID_ENUM requires string arguments".to_string()
+            #[cfg(feature = "datafusion-integration")]
+            "IS_VALID_ENUM requires string arguments".to_string(),
         )),
     }
 }
@@ -382,23 +383,22 @@ pub fn is_valid_enum_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn array_length_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 1 {
         return Err(exec_error(
-            "ARRAY_LENGTH requires exactly 1 argument".to_string()
+            "ARRAY_LENGTH requires exactly 1 argument".to_string(),
         ));
     }
 
     match &args[0] {
         ScalarValue::Utf8(array_str) => {
-            let array_str = array_str.as_ref().ok_or_else(|| {
-                exec_error("ARRAY_LENGTH argument cannot be NULL".to_string())
-            })?;
+            let array_str = array_str
+                .as_ref()
+                .ok_or_else(|| exec_error("ARRAY_LENGTH argument cannot be NULL".to_string()))?;
 
             if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str) {
                 if let serde_json::Value::Array(arr) = json_array {
                     return Ok(ScalarValue::Int64(Some(arr.len() as i64)));
                 }
             }
-#[cfg(feature = "datafusion-integration")]
-
+            #[cfg(feature = "datafusion-integration")]
             let parts: Vec<&str> = array_str.split(',').collect();
             Ok(ScalarValue::Int64(Some(parts.len() as i64)))
         }
@@ -410,15 +410,15 @@ pub fn array_length_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn array_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 2 {
         return Err(exec_error(
-            "ARRAY_GET requires exactly 2 arguments".to_string()
+            "ARRAY_GET requires exactly 2 arguments".to_string(),
         ));
     }
 
     match (&args[0], &args[1]) {
         (ScalarValue::Utf8(array_str), ScalarValue::Int64(index)) => {
-            let array_str = array_str.as_ref().ok_or_else(|| {
-                exec_error("ARRAY_GET first argument cannot be NULL".to_string())
-            })?;
+            let array_str = array_str
+                .as_ref()
+                .ok_or_else(|| exec_error("ARRAY_GET first argument cannot be NULL".to_string()))?;
             let index = index.ok_or_else(|| {
                 exec_error("ARRAY_GET second argument cannot be NULL".to_string())
             })?;
@@ -428,9 +428,9 @@ pub fn array_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
                     let idx = index as usize;
                     if idx < arr.len() {
                         let element = &arr[idx];
-                        return Ok(ScalarValue::Utf8(
-                            Some(serde_json::to_string(element).unwrap_or_default())
-                        ));
+                        return Ok(ScalarValue::Utf8(Some(
+                            serde_json::to_string(element).unwrap_or_default(),
+                        )));
                     }
                 }
             }
@@ -444,7 +444,7 @@ pub fn array_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
             }
         }
         _ => Err(exec_error(
-            "ARRAY_GET requires Utf8 and Int64 arguments".to_string()
+            "ARRAY_GET requires Utf8 and Int64 arguments".to_string(),
         )),
     }
 }
@@ -452,7 +452,7 @@ pub fn array_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn array_contains_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if args.len() != 2 {
         return Err(exec_error(
-            "ARRAY_CONTAINS requires exactly 2 arguments".to_string()
+            "ARRAY_CONTAINS requires exactly 2 arguments".to_string(),
         ));
     }
 
@@ -467,11 +467,9 @@ pub fn array_contains_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
             if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str) {
                 if let serde_json::Value::Array(arr) = json_array {
-                    let contains = arr.iter().any(|element| {
-                        match element {
-                            serde_json::Value::String(s) => s == search_value,
-                            _ => false,
-                        }
+                    let contains = arr.iter().any(|element| match element {
+                        serde_json::Value::String(s) => s == search_value,
+                        _ => false,
                     });
                     return Ok(ScalarValue::Boolean(Some(contains)));
                 }
@@ -480,7 +478,7 @@ pub fn array_contains_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
             Ok(ScalarValue::Boolean(Some(array_str.contains(search_value))))
         }
         _ => Err(exec_error(
-            "ARRAY_CONTAINS requires Utf8 arguments".to_string()
+            "ARRAY_CONTAINS requires Utf8 arguments".to_string(),
         )),
     }
 }
@@ -489,7 +487,7 @@ pub fn array_contains_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 pub fn generate_uuid_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     if !args.is_empty() {
         return Err(exec_error(
-            "GENERATE_UUID requires no arguments".to_string()
+            "GENERATE_UUID requires no arguments".to_string(),
         ));
     }
 
@@ -506,10 +504,22 @@ pub fn generate_uuid_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
     Ok(ScalarValue::Utf8(Some(format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        uuid_bytes[0], uuid_bytes[1], uuid_bytes[2], uuid_bytes[3],
-        uuid_bytes[4], uuid_bytes[5], uuid_bytes[6], uuid_bytes[7],
-        uuid_bytes[8], uuid_bytes[9], uuid_bytes[10], uuid_bytes[11],
-        uuid_bytes[12], uuid_bytes[13], uuid_bytes[14], uuid_bytes[15]
+        uuid_bytes[0],
+        uuid_bytes[1],
+        uuid_bytes[2],
+        uuid_bytes[3],
+        uuid_bytes[4],
+        uuid_bytes[5],
+        uuid_bytes[6],
+        uuid_bytes[7],
+        uuid_bytes[8],
+        uuid_bytes[9],
+        uuid_bytes[10],
+        uuid_bytes[11],
+        uuid_bytes[12],
+        uuid_bytes[13],
+        uuid_bytes[14],
+        uuid_bytes[15]
     ))))
 }
 

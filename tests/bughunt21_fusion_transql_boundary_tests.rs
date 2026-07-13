@@ -71,7 +71,8 @@ mod svfusion_empty_query_tests {
         assert!(
             after.is_finite(),
             "BUG: 正常查询后 avg_latency_us={} 有限，空查询后变 {}（除零污染）",
-            before, after
+            before,
+            after
         );
     }
 
@@ -95,7 +96,8 @@ mod svfusion_empty_query_tests {
         let mut engine = make_engine();
         engine.batch_search(&[], 5, 100);
         assert_eq!(
-            engine.stats().total_queries, 0,
+            engine.stats().total_queries,
+            0,
             "空查询时 total_queries 不应增加"
         );
     }
@@ -187,10 +189,7 @@ mod intent_weights_predict_tests {
         let feats = FeatureVector([f32::INFINITY, f32::NEG_INFINITY, 0.0, f32::INFINITY, 0.0]);
         let probs = weights.predict(&feats);
         for &p in &probs {
-            assert!(
-                !p.is_nan(),
-                "BUG: 混合 Inf 特征时 predict 不应返回 NaN"
-            );
+            assert!(!p.is_nan(), "BUG: 混合 Inf 特征时 predict 不应返回 NaN");
         }
     }
 
@@ -263,10 +262,7 @@ mod intent_weights_update_tests {
 
         for row in &weights.weights {
             for &w in row {
-                assert!(
-                    !w.is_nan(),
-                    "BUG: Inf 特征更新后权重不应为 NaN"
-                );
+                assert!(!w.is_nan(), "BUG: Inf 特征更新后权重不应为 NaN");
                 assert!(
                     w.is_finite(),
                     "BUG: Inf 特征更新后权重应保持有限，实际 {}",

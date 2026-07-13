@@ -144,7 +144,8 @@ pub fn reservoir_sample_with_seed(
 
     // Algorithm R：前 k 个直接填入水塘，第 i>k 个以 k/i 概率随机替换
     let mut reservoir: Vec<serde_json::Value> = data[..sample_size].to_vec();
-    #[allow(clippy::needless_range_loop)] // Knuth 水库采样算法R的标准实现：i 从 sample_size 递增生成 j ∈ [0, i] 映射区间，用于从 data[i] 替换 reservoir[j]
+    #[allow(clippy::needless_range_loop)]
+    // Knuth 水库采样算法R的标准实现：i 从 sample_size 递增生成 j ∈ [0, i] 映射区间，用于从 data[i] 替换 reservoir[j]
     for i in sample_size..total {
         seed = splitmix64(seed);
         // j ∈ [0, i]（含 i），i 从 sample_size 开始，对应 0-based 元素索引

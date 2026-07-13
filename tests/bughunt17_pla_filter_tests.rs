@@ -1,12 +1,12 @@
 //! ROUND-BugHunt-17：learned_index_pla + filter_optimizer + wal 边界/异常 bug 猎杀
 
-use pks_db::storage::learned_index_pla::PiecewiseLinearIndex;
+use pks_db::storage::columnar_store::ColumnValue;
 use pks_db::storage::filter_optimizer::{
     FilterCondition, FilterGroup, FilterOptimizer, TableFilterContext,
 };
+use pks_db::storage::learned_index_pla::PiecewiseLinearIndex;
 use pks_db::storage::wal::group_commit::GroupCommitWal;
 use pks_db::storage::wal::types::{WalConfig, WalEntry, WalOpType};
-use pks_db::storage::columnar_store::ColumnValue;
 use pks_db::storage::zone_map::ZoneMap;
 
 // ──────────────────────────────────────────────
@@ -58,7 +58,11 @@ fn pla_predict_outside_range() {
     // slope=(100-0)/(20-10)=10/单位，pos(1000)≈0+10*(1000-10)=9900（线性外推，非异常）。
     // 核心不变量：不应 panic；返回有限 u64 位置即可（外推值由调用方结合误差带判断）。
     let (pos, _err) = idx.predict(1000.0);
-    assert!(pos <= 10_000_000, "外推位置应为有限值且不 panic，实际: {}", pos);
+    assert!(
+        pos <= 10_000_000,
+        "外推位置应为有限值且不 panic，实际: {}",
+        pos
+    );
 }
 
 #[test]
@@ -86,9 +90,11 @@ fn pla_update_reaches_threshold() {
     for i in 0..100 {
         idx.update(i as f64, i as u64 * 10);
     }
-    assert!(idx.pending_update_count() < 64,
+    assert!(
+        idx.pending_update_count() < 64,
         "100 次 update 应已触发自动重建（阈值 64），pending 应 < 64，实际: {}",
-        idx.pending_update_count());
+        idx.pending_update_count()
+    );
     assert!(idx.segment_count() >= 1);
 }
 
@@ -141,24 +147,36 @@ fn filter_full_scan_no_meta() {
 fn filter_with_zone_map_eq() {
     let mut opt = FilterOptimizer::new();
     let mut ctx = TableFilterContext::new(3);
-    ctx.set_block_zone_map(0, "x", ZoneMap {
-        min: ColumnValue::Int64(1),
-        max: ColumnValue::Int64(10),
-        null_count: 0,
-        distinct_count: 5,
-    });
-    ctx.set_block_zone_map(1, "x", ZoneMap {
-        min: ColumnValue::Int64(20),
-        max: ColumnValue::Int64(30),
-        null_count: 0,
-        distinct_count: 5,
-    });
-    ctx.set_block_zone_map(2, "x", ZoneMap {
-        min: ColumnValue::Int64(5),
-        max: ColumnValue::Int64(15),
-        null_count: 0,
-        distinct_count: 5,
-    });
+    ctx.set_block_zone_map(
+        0,
+        "x",
+        ZoneMap {
+            min: ColumnValue::Int64(1),
+            max: ColumnValue::Int64(10),
+            null_count: 0,
+            distinct_count: 5,
+        },
+    );
+    ctx.set_block_zone_map(
+        1,
+        "x",
+        ZoneMap {
+            min: ColumnValue::Int64(20),
+            max: ColumnValue::Int64(30),
+            null_count: 0,
+            distinct_count: 5,
+        },
+    );
+    ctx.set_block_zone_map(
+        2,
+        "x",
+        ZoneMap {
+            min: ColumnValue::Int64(5),
+            max: ColumnValue::Int64(15),
+            null_count: 0,
+            distinct_count: 5,
+        },
+    );
     let group = FilterGroup::eq("x", ColumnValue::Int64(7));
     let (candidates, _stats) = opt.filter(&group, &ctx);
     // 块 1 (max=30, min=20) 不包含 7 → 被剪枝
@@ -172,18 +190,26 @@ fn filter_with_zone_map_eq() {
 fn filter_with_zone_map_range() {
     let mut opt = FilterOptimizer::new();
     let mut ctx = TableFilterContext::new(3);
-    ctx.set_block_zone_map(0, "x", ZoneMap {
-        min: ColumnValue::Int64(1),
-        max: ColumnValue::Int64(10),
-        null_count: 0,
-        distinct_count: 5,
-    });
-    ctx.set_block_zone_map(1, "x", ZoneMap {
-        min: ColumnValue::Int64(20),
-        max: ColumnValue::Int64(30),
-        null_count: 0,
-        distinct_count: 5,
-    });
+    ctx.set_block_zone_map(
+        0,
+        "x",
+        ZoneMap {
+            min: ColumnValue::Int64(1),
+            max: ColumnValue::Int64(10),
+            null_count: 0,
+            distinct_count: 5,
+        },
+    );
+    ctx.set_block_zone_map(
+        1,
+        "x",
+        ZoneMap {
+            min: ColumnValue::Int64(20),
+            max: ColumnValue::Int64(30),
+            null_count: 0,
+            distinct_count: 5,
+        },
+    );
     let group = FilterGroup::new().and(FilterCondition::Gte {
         field: "x".to_string(),
         value: ColumnValue::Int64(15),
@@ -221,13 +247,7 @@ fn filter_stats_pruning_rate() {
 // ──────────────────────────────────────────────
 
 fn make_wal_entry(lsn: u64, data: Vec<u8>) -> WalEntry {
-    WalEntry::new(
-        lsn, 0, 0,
-        WalOpType::Insert,
-        "test".to_string(),
-        0,
-        data,
-    )
+    WalEntry::new(lsn, 0, 0, WalOpType::Insert, "test".to_string(), 0, data)
 }
 
 #[test]

@@ -217,7 +217,10 @@ mod tests {
         prefetcher.prefetch_from_store(&store, &candidates).await;
         let stats_after = prefetcher.stats().await;
 
-        assert_eq!(stats_after.cache_hit_count, stats_before.cache_hit_count + 1);
+        assert_eq!(
+            stats_after.cache_hit_count,
+            stats_before.cache_hit_count + 1
+        );
     }
 
     #[tokio::test]

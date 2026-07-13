@@ -45,7 +45,11 @@ pub struct ConditionNode {
     /// lessThanOrEqual / contains / exists / isEmpty
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operator: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_some_value", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some_value",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub value: Option<Value>,
 }
 
@@ -56,7 +60,9 @@ where
     D: serde::Deserializer<'de>,
 {
     use serde::Deserialize;
-    Ok(Some(Option::<Value>::deserialize(deserializer)?.unwrap_or(Value::Null)))
+    Ok(Some(
+        Option::<Value>::deserialize(deserializer)?.unwrap_or(Value::Null),
+    ))
 }
 
 impl WhenCondition {

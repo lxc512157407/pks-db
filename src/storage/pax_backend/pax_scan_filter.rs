@@ -133,7 +133,9 @@ impl super::PaxTable {
             }
             let matched = filter_specs.iter().all(|(col_idx, op)| {
                 if *col_idx < block.columns.len() && offset < block.columns[*col_idx].data.len() {
-                    let cv = super::utils::column_value_to_compact(&block.columns[*col_idx].data[offset]);
+                    let cv = super::utils::column_value_to_compact(
+                        &block.columns[*col_idx].data[offset],
+                    );
                     crate::storage::pks_backend::utils::eval_filter_op(&cv, op)
                 } else {
                     false

@@ -8,10 +8,10 @@
 use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use std::str::FromStr;
-use crate::storage::auto_embed::{EmbedConfig, EmbedPreset, AutoEmbedManager};
+use crate::storage::auto_embed::{AutoEmbedManager, EmbedConfig, EmbedPreset};
 use serde_json::json;
 use std::collections::HashMap;
+use std::str::FromStr;
 
 /// 从配置创建 AutoEmbedManager
 fn create_manager_from_config(
@@ -31,18 +31,18 @@ fn create_manager_from_config(
             }
             _ => {
                 // 远程服务预设
-                let mut config = preset.default_config()
-                    .ok_or_else(|| crate::error::PksError::ConfigError(
-                        format!("预设 {} 不支持远程配置", provider)
-                    ))?;
+                let mut config = preset.default_config().ok_or_else(|| {
+                    crate::error::PksError::ConfigError(format!("预设 {} 不支持远程配置", provider))
+                })?;
 
                 // 设置 API Key
                 if let Some(key) = api_key {
                     config.api_key = key.to_string();
                 } else if config.api_key.is_empty() && preset.is_remote() {
-                    return Err(crate::error::PksError::ConfigError(
-                        format!("provider {} 需要 api_key", provider)
-                    ));
+                    return Err(crate::error::PksError::ConfigError(format!(
+                        "provider {} 需要 api_key",
+                        provider
+                    )));
                 }
 
                 // 覆盖维度
@@ -56,18 +56,19 @@ fn create_manager_from_config(
                 }
 
                 let mut mgr = AutoEmbedManager::new();
-                mgr.set_provider(Box::new(
-                    crate::storage::auto_embed::RemoteProvider::new(config)
-                ));
+                mgr.set_provider(Box::new(crate::storage::auto_embed::RemoteProvider::new(
+                    config,
+                )));
                 return Ok(mgr);
             }
         }
     }
 
     // 未知 provider，返回错误
-    Err(crate::error::PksError::ConfigError(
-        format!("未知的 provider: {}，支持的值：dummy/passthrough/zhipu/tongyi/moonshot/baidu/ollama/localai/openai/cohere", provider)
-    ))
+    Err(crate::error::PksError::ConfigError(format!(
+        "未知的 provider: {}，支持的值：dummy/passthrough/zhipu/tongyi/moonshot/baidu/ollama/localai/openai/cohere",
+        provider
+    )))
 }
 
 impl DsqpExecutor {
@@ -91,7 +92,9 @@ impl DsqpExecutor {
 
         let api_key = req.data.get("api_key").and_then(|v| v.as_str());
 
-        let endpoint = req.data.get("endpoint")
+        let endpoint = req
+            .data
+            .get("endpoint")
             .or_else(|| req.data.get("base_url"))
             .and_then(|v| v.as_str());
 

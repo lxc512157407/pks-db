@@ -164,7 +164,10 @@ fn test_execute_pipeline_mixed_serial_parallel() {
 
     // 并行步骤
     let mut parallel_steps = HashMap::new();
-    parallel_steps.insert("parallel1".to_string(), make_basic_step("parallel1", "select"));
+    parallel_steps.insert(
+        "parallel1".to_string(),
+        make_basic_step("parallel1", "select"),
+    );
 
     let req = DsqpRequest {
         operation: DsqpOperation::Pipeline,
@@ -201,7 +204,10 @@ fn test_execute_pipeline_only_on_error() {
     // 源码允许仅有 on_error 步骤的情况（pipeline_ops.rs L21）
     // 当 !has_serial && !has_parallel && req.on_error.is_empty() 时才返回错误
     // 因此这里应返回 Ok，不是 Err
-    assert!(result.is_ok(), "仅有 on_error 步骤应被允许（无需 pipeline_steps）");
+    assert!(
+        result.is_ok(),
+        "仅有 on_error 步骤应被允许（无需 pipeline_steps）"
+    );
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -233,7 +239,11 @@ fn test_parse_operation_case_insensitive() {
 
     for op_str in variations {
         let result = DsqpExecutor::parse_operation(op_str);
-        assert!(result.is_ok(), "Failed to parse case-insensitive operation: {}", op_str);
+        assert!(
+            result.is_ok(),
+            "Failed to parse case-insensitive operation: {}",
+            op_str
+        );
         assert_eq!(result.unwrap(), DsqpOperation::Insert);
     }
 }
@@ -245,7 +255,11 @@ fn test_parse_operation_invalid_operation() {
 
     for op_str in invalid_ops {
         let result = DsqpExecutor::parse_operation(op_str);
-        assert!(result.is_err(), "Should fail for invalid operation: {}", op_str);
+        assert!(
+            result.is_err(),
+            "Should fail for invalid operation: {}",
+            op_str
+        );
     }
 }
 
@@ -258,7 +272,11 @@ fn test_parse_operation_unknown_operation() {
     let err = result.unwrap_err();
     let err_msg = err.to_string();
     // B13: 应返回明确的错误而不是默认为 Select
-    assert!(err_msg.contains("未知") || err_msg.contains("unknown") || err_msg.contains("ValidationError"));
+    assert!(
+        err_msg.contains("未知")
+            || err_msg.contains("unknown")
+            || err_msg.contains("ValidationError")
+    );
 }
 
 #[test]
@@ -299,9 +317,18 @@ fn test_reverse_operation_unknown_defaults_to_delete() {
 #[test]
 fn test_reverse_operation_case_insensitive() {
     // 边界：逆操作大小写不敏感
-    assert_eq!(DsqpExecutor::reverse_operation("INSERT"), DsqpOperation::Delete);
-    assert_eq!(DsqpExecutor::reverse_operation("Delete"), DsqpOperation::Insert);
-    assert_eq!(DsqpExecutor::reverse_operation("UPDATE"), DsqpOperation::Update);
+    assert_eq!(
+        DsqpExecutor::reverse_operation("INSERT"),
+        DsqpOperation::Delete
+    );
+    assert_eq!(
+        DsqpExecutor::reverse_operation("Delete"),
+        DsqpOperation::Insert
+    );
+    assert_eq!(
+        DsqpExecutor::reverse_operation("UPDATE"),
+        DsqpOperation::Update
+    );
 }
 
 #[test]
@@ -457,16 +484,15 @@ fn test_pipeline_step_construction_invariant() {
 fn test_reverse_operation_default_invariant() {
     // 不变量：所有操作的逆操作都能产生有效的 DsqpOperation
     let operations = vec![
-        "insert", "delete", "update", "upsert", "select", "unknown", "foobar", ""
+        "insert", "delete", "update", "upsert", "select", "unknown", "foobar", "",
     ];
 
     for op_str in operations {
         let reverse = DsqpExecutor::reverse_operation(op_str);
         // 所有逆操作都应该是有效的 DsqpOperation
         match reverse {
-            DsqpOperation::Insert | DsqpOperation::Delete | DsqpOperation::Update => {},
-            _ => {}, // 其他操作也是有效的
+            DsqpOperation::Insert | DsqpOperation::Delete | DsqpOperation::Update => {}
+            _ => {} // 其他操作也是有效的
         }
     }
 }
-

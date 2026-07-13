@@ -107,7 +107,8 @@ impl TtlManager {
     /// 检查 key 是否注册了 TTL（不管是否过期）
     pub fn has_ttl(&self, table: &str, key: i64) -> bool {
         let cache_key = format!("{}:{}", table, key);
-        self.read_map().is_some_and(|map| map.contains_key(&cache_key))
+        self.read_map()
+            .is_some_and(|map| map.contains_key(&cache_key))
     }
 
     /// 检查数据是否已过期（注册了 TTL 且已过期）

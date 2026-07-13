@@ -2,8 +2,8 @@
 //!
 //! 目标：精确定位sm2_modmul_fused中Solinas约简的错误
 
-use pks_db::crypto::field::Fp;
 use pks_db::crypto::big_int::U256;
+use pks_db::crypto::field::Fp;
 
 #[test]
 fn diagnose_sm2_multiplication_error() {

@@ -2,8 +2,8 @@
 //!
 //! 运行方式: cargo run --example pattern_cache_benchmark
 
-use std::time::Instant;
 use std::collections::HashMap;
+use std::time::Instant;
 
 /// 模拟 SQL 查询模式提取
 fn extract_sql_pattern(sql: &str) -> String {
@@ -46,7 +46,11 @@ fn extract_sql_pattern(sql: &str) -> String {
 }
 
 /// 模拟 DSQP 模式指纹生成
-fn generate_dsqp_fingerprint(operation: &str, table: &str, filters: &HashMap<String, String>) -> String {
+fn generate_dsqp_fingerprint(
+    operation: &str,
+    table: &str,
+    filters: &HashMap<String, String>,
+) -> String {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
@@ -116,7 +120,11 @@ fn benchmark_sql_pattern_cache() {
     println!("无缓存时间: {:?}", no_cache_time);
     println!("有缓存时间: {:?}", with_cache_time);
     println!("时间节省: {:?}", no_cache_time - with_cache_time);
-    println!("性能提升: {:.2}%", (no_cache_time.as_secs_f64() - with_cache_time.as_secs_f64()) / no_cache_time.as_secs_f64() * 100.0);
+    println!(
+        "性能提升: {:.2}%",
+        (no_cache_time.as_secs_f64() - with_cache_time.as_secs_f64()) / no_cache_time.as_secs_f64()
+            * 100.0
+    );
     println!("缓存命中率: {:.2}%", cache_hit_ratio * 100.0);
     println!("缓存条目数: {}", cache.len());
 
@@ -125,7 +133,10 @@ fn benchmark_sql_pattern_cache() {
     let mut pattern_groups: HashMap<String, Vec<String>> = HashMap::new();
     for query in &test_queries {
         let pattern = extract_sql_pattern(query);
-        pattern_groups.entry(pattern).or_default().push(query.to_string());
+        pattern_groups
+            .entry(pattern)
+            .or_default()
+            .push(query.to_string());
     }
 
     for (pattern, queries) in pattern_groups {
@@ -142,13 +153,41 @@ fn benchmark_dsqp_pattern_cache() {
     println!("\n=== DSQP 模式缓存性能测试 ===\n");
 
     let test_requests = vec![
-        ("query", "users", vec![("age".to_string(), ">25".to_string())]),
-        ("query", "users", vec![("age".to_string(), ">30".to_string())]),
-        ("query", "users", vec![("age".to_string(), ">35".to_string())]),
-        ("query", "users", vec![("city".to_string(), "北京".to_string())]),
-        ("query", "users", vec![("city".to_string(), "上海".to_string())]),
-        ("query", "orders", vec![("total".to_string(), ">1000".to_string())]),
-        ("query", "orders", vec![("total".to_string(), ">2000".to_string())]),
+        (
+            "query",
+            "users",
+            vec![("age".to_string(), ">25".to_string())],
+        ),
+        (
+            "query",
+            "users",
+            vec![("age".to_string(), ">30".to_string())],
+        ),
+        (
+            "query",
+            "users",
+            vec![("age".to_string(), ">35".to_string())],
+        ),
+        (
+            "query",
+            "users",
+            vec![("city".to_string(), "北京".to_string())],
+        ),
+        (
+            "query",
+            "users",
+            vec![("city".to_string(), "上海".to_string())],
+        ),
+        (
+            "query",
+            "orders",
+            vec![("total".to_string(), ">1000".to_string())],
+        ),
+        (
+            "query",
+            "orders",
+            vec![("total".to_string(), ">2000".to_string())],
+        ),
     ];
 
     let iterations = 1000;
@@ -187,7 +226,11 @@ fn benchmark_dsqp_pattern_cache() {
     println!("无缓存时间: {:?}", no_cache_time);
     println!("有缓存时间: {:?}", with_cache_time);
     println!("时间节省: {:?}", no_cache_time - with_cache_time);
-    println!("性能提升: {:.2}%", (no_cache_time.as_secs_f64() - with_cache_time.as_secs_f64()) / no_cache_time.as_secs_f64() * 100.0);
+    println!(
+        "性能提升: {:.2}%",
+        (no_cache_time.as_secs_f64() - with_cache_time.as_secs_f64()) / no_cache_time.as_secs_f64()
+            * 100.0
+    );
 
     // 验证指纹分组
     println!("\n指纹分组:");
@@ -195,8 +238,16 @@ fn benchmark_dsqp_pattern_cache() {
     for (op, table, filters) in &test_requests {
         let filter_map: HashMap<String, String> = filters.iter().cloned().collect();
         let fp = generate_dsqp_fingerprint(op, table, &filter_map);
-        let desc = format!("{}-{}-{}", op, table,
-            filters.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(","));
+        let desc = format!(
+            "{}-{}-{}",
+            op,
+            table,
+            filters
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
         fp_groups.entry(fp).or_default().push(desc);
     }
 
@@ -215,9 +266,9 @@ fn benchmark_overall_performance() {
 
     // 模拟不同负载模式
     let scenarios = vec![
-        ("高频参数化查询", 100, 5),      // 100个查询，5种模式
-        ("中频混合查询", 50, 20),         // 50个查询，20种模式
-        ("低频唯一查询", 10, 50),          // 10个查询，50种模式
+        ("高频参数化查询", 100, 5), // 100个查询，5种模式
+        ("中频混合查询", 50, 20),   // 50个查询，20种模式
+        ("低频唯一查询", 10, 50),   // 10个查询，50种模式
     ];
 
     for (name, total_queries, unique_patterns) in scenarios {
@@ -233,7 +284,7 @@ fn benchmark_overall_performance() {
 
         // 估算性能提升
         let parsing_overhead = 3.0; // ms (假设解析+优化开销)
-        let execution_time = 10.0;   // ms (假设执行时间)
+        let execution_time = 10.0; // ms (假设执行时间)
 
         let no_cache_avg = parsing_overhead + execution_time;
         let with_cache_avg = if hit_ratio > 0.0 {

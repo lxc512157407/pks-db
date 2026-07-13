@@ -318,7 +318,11 @@ impl Fp12Mont {
         };
 
         // 主循环：从 highest-2（或 highest-1）向下，每次处理 2 bit
-        let mut bit = if highest % 2 == 0 { highest - 2 } else { highest - 1 };
+        let mut bit = if highest % 2 == 0 {
+            highest - 2
+        } else {
+            highest - 1
+        };
         while bit >= 1 {
             result = result.cyclotomic_sqr();
             result = result.cyclotomic_sqr();

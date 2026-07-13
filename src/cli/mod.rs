@@ -145,7 +145,8 @@ pub fn cmd_stats(args: &[String]) -> Result<(), CliError> {
     if !db_path.exists() {
         return Err(CliError::Exec(format!(
             "数据库不存在: {}",
-            db_path.file_name()
+            db_path
+                .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("<invalid filename>")
         )));

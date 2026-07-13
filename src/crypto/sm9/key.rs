@@ -185,12 +185,10 @@ impl Sm9MasterKey {
 
         // 安全检查 2：拒绝短于 32 字节的输入（左侧填充零会导致弱私钥）
         if bytes.len() < 32 {
-            return Err(PksError::ValidationError(
-                format!(
-                    "SM9: from_private_key 拒绝短字节输入（{} 字节 < 32 字节，会导致弱私钥）",
-                    bytes.len()
-                ),
-            ));
+            return Err(PksError::ValidationError(format!(
+                "SM9: from_private_key 拒绝短字节输入（{} 字节 < 32 字节，会导致弱私钥）",
+                bytes.len()
+            )));
         }
 
         let curve = Sm9Curve::params();

@@ -40,21 +40,11 @@ pub fn translate_statement_to_dsqp(statement: Statement) -> Result<DsqpRequest, 
         }
 
         // 🎯 DDL 语句支持（返回特殊标记，交由 DDL 处理器处理）
-        Statement::CreateTable { .. } => {
-            Err("DDL_STATEMENT:CREATE_TABLE".into())
-        }
-        Statement::CreateIndex { .. } => {
-            Err("DDL_STATEMENT:CREATE_INDEX".into())
-        }
-        Statement::AlterTable { .. } => {
-            Err("DDL_STATEMENT:ALTER_TABLE".into())
-        }
-        Statement::Drop { .. } => {
-            Err("DDL_STATEMENT:DROP".into())
-        }
-        Statement::Truncate { .. } => {
-            Err("DDL_STATEMENT:TRUNCATE".into())
-        }
+        Statement::CreateTable { .. } => Err("DDL_STATEMENT:CREATE_TABLE".into()),
+        Statement::CreateIndex { .. } => Err("DDL_STATEMENT:CREATE_INDEX".into()),
+        Statement::AlterTable { .. } => Err("DDL_STATEMENT:ALTER_TABLE".into()),
+        Statement::Drop { .. } => Err("DDL_STATEMENT:DROP".into()),
+        Statement::Truncate { .. } => Err("DDL_STATEMENT:TRUNCATE".into()),
 
         // 其他语句暂不支持
         _ => Err("暂不支持的 SQL 类型（仅支持 SELECT/INSERT/UPDATE/DELETE + DDL）".into()),
@@ -63,10 +53,15 @@ pub fn translate_statement_to_dsqp(statement: Statement) -> Result<DsqpRequest, 
 
 /// 从 ObjectName 提取字符串表名/列名
 fn extract_object_name(obj_name: &sqlparser::ast::ObjectName) -> String {
-    obj_name.0.iter().map(|part| match part {
-        sqlparser::ast::ObjectNamePart::Identifier(ident) => ident.value.as_str(),
-        _ => "",
-    }).collect::<Vec<&str>>().join(".")
+    obj_name
+        .0
+        .iter()
+        .map(|part| match part {
+            sqlparser::ast::ObjectNamePart::Identifier(ident) => ident.value.as_str(),
+            _ => "",
+        })
+        .collect::<Vec<&str>>()
+        .join(".")
 }
 
 /// 从 INSERT 的 TableObject 提取表名（仅支持 TableObject::TableName）。
@@ -75,7 +70,10 @@ fn insert_table_name(table: &sqlparser::ast::TableObject) -> Result<String, Stri
     match table {
         TableObject::TableName(name) => {
             let full = extract_object_name(name);
-            Ok(full.rsplit_once('.').map(|(_, b)| b.to_string()).unwrap_or(full))
+            Ok(full
+                .rsplit_once('.')
+                .map(|(_, b)| b.to_string())
+                .unwrap_or(full))
         }
         _ => Err("不支持的 INSERT 目标（仅支持表名）".into()),
     }
@@ -176,7 +174,7 @@ fn translate_insert(
             .collect();
 
         Ok(DsqpRequest {
-            operation: DsqpOperation::BulkInsert,  // 多行用 BulkInsert
+            operation: DsqpOperation::BulkInsert, // 多行用 BulkInsert
             table: table_name,
             data: serde_json::json!(rows),
             ..Default::default()
@@ -217,10 +215,7 @@ fn translate_update(
 }
 
 /// 转译 DELETE
-fn translate_delete(
-    table_name: String,
-    selection: Option<Expr>,
-) -> Result<DsqpRequest, String> {
+fn translate_delete(table_name: String, selection: Option<Expr>) -> Result<DsqpRequest, String> {
     let filters = if let Some(sel) = selection {
         extract_filters_from_expr(&sel)?
     } else {
@@ -238,16 +233,16 @@ fn translate_delete(
 // ===== 辅助函数 =====
 
 /// 从 TableWithJoins 提取表名
-fn extract_table_from_table_with_joins(twj: &sqlparser::ast::TableWithJoins) -> Result<String, String> {
+fn extract_table_from_table_with_joins(
+    twj: &sqlparser::ast::TableWithJoins,
+) -> Result<String, String> {
     extract_table_from_table_factor(&twj.relation)
 }
 
 /// 从 TableFactor 提取表名
 fn extract_table_from_table_factor(table: &sqlparser::ast::TableFactor) -> Result<String, String> {
     match table {
-        sqlparser::ast::TableFactor::Table { name, .. } => {
-            Ok(extract_object_name(name))
-        }
+        sqlparser::ast::TableFactor::Table { name, .. } => Ok(extract_object_name(name)),
         _ => Err("不支持的表引用格式".into()),
     }
 }
@@ -257,7 +252,10 @@ fn extract_table_from_table_factor(table: &sqlparser::ast::TableFactor) -> Resul
 /// 执行器按 `req.fields.get(&req.table)` 取投影列（见 executor/select.rs fetch_rows），
 /// 故投影必须以**表名**为 key，而非字面量 "select"（否则执行器把 "select" 当成关联表名，
 /// 触发「找不到关联路径」错误）。
-fn extract_projection(body: &SetExpr, table_name: &str) -> Result<HashMap<String, Vec<String>>, String> {
+fn extract_projection(
+    body: &SetExpr,
+    table_name: &str,
+) -> Result<HashMap<String, Vec<String>>, String> {
     match body {
         SetExpr::Select(select) => {
             let mut fields = HashMap::new();
@@ -300,9 +298,11 @@ fn extract_projection(body: &SetExpr, table_name: &str) -> Result<HashMap<String
 fn extract_column_name(expr: &Expr) -> String {
     match expr {
         Expr::Identifier(ident) => ident.value.clone(),
-        Expr::CompoundIdentifier(idents) => {
-            idents.iter().map(|id| id.value.as_str()).collect::<Vec<&str>>().join(".")
-        }
+        Expr::CompoundIdentifier(idents) => idents
+            .iter()
+            .map(|id| id.value.as_str())
+            .collect::<Vec<&str>>()
+            .join("."),
         _ => "*".to_string(),
     }
 }
@@ -310,9 +310,7 @@ fn extract_column_name(expr: &Expr) -> String {
 /// 提取目标列名
 fn extract_target_column(target: &sqlparser::ast::AssignmentTarget) -> Result<String, String> {
     match target {
-        sqlparser::ast::AssignmentTarget::ColumnName(obj_name) => {
-            Ok(extract_object_name(obj_name))
-        }
+        sqlparser::ast::AssignmentTarget::ColumnName(obj_name) => Ok(extract_object_name(obj_name)),
         _ => Err("不支持的赋值目标".into()),
     }
 }
@@ -339,7 +337,10 @@ fn extract_filters_from_expr(expr: &Expr) -> Result<HashMap<String, serde_json::
 }
 
 /// 递归转译表达式为 filters
-fn translate_expr_to_filters(expr: &Expr, filters: &mut HashMap<String, serde_json::Value>) -> Result<(), String> {
+fn translate_expr_to_filters(
+    expr: &Expr,
+    filters: &mut HashMap<String, serde_json::Value>,
+) -> Result<(), String> {
     match expr {
         // 逻辑运算 AND：必须先于通用 BinaryOp 臂匹配，否则会被下面的比较臂吞掉。
         Expr::BinaryOp {
@@ -362,7 +363,9 @@ fn translate_expr_to_filters(expr: &Expr, filters: &mut HashMap<String, serde_js
             if op_str == "$eq" {
                 filters.insert(field, value);
             } else {
-                let entry = filters.entry(field).or_insert_with(|| serde_json::json!({}));
+                let entry = filters
+                    .entry(field)
+                    .or_insert_with(|| serde_json::json!({}));
                 if let Some(obj) = entry.as_object_mut() {
                     obj.insert(op_str, value);
                 }
@@ -377,7 +380,9 @@ fn translate_expr_to_filters(expr: &Expr, filters: &mut HashMap<String, serde_js
         // 让上层 translate 失败 → router 兜底到 DataFusion。
         // （此前是 `_ => {}` 静默丢弃，导致这些过滤被忽略、错误返回全表。）
         _ => {
-            return Err("不支持的 WHERE 表达式（IN/IS NULL/LIKE/函数等），交 DataFusion 处理".into());
+            return Err(
+                "不支持的 WHERE 表达式（IN/IS NULL/LIKE/函数等），交 DataFusion 处理".into(),
+            );
         }
     }
     Ok(())
@@ -438,10 +443,7 @@ fn extract_pagination(query: &Query) -> Option<Pagination> {
     if !has_limit && !has_offset {
         return None;
     }
-    let limit_val = limit
-        .as_ref()
-        .and_then(expr_to_u64)
-        .unwrap_or(u64::MAX); // 仅 OFFSET 时无上限
+    let limit_val = limit.as_ref().and_then(expr_to_u64).unwrap_or(u64::MAX); // 仅 OFFSET 时无上限
     let offset_val = offset
         .as_ref()
         .and_then(|o| expr_to_u64(&o.value))
@@ -497,7 +499,9 @@ fn extract_values_from_query(query: Query) -> Result<Vec<Vec<serde_json::Value>>
                 .iter()
                 .map(|row| {
                     row.iter()
-                        .map(|expr| extract_expr_value(expr).map(|v| v.unwrap_or(serde_json::json!(null))))
+                        .map(|expr| {
+                            extract_expr_value(expr).map(|v| v.unwrap_or(serde_json::json!(null)))
+                        })
                         .collect()
                 })
                 .collect()

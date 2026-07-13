@@ -124,7 +124,7 @@ fn err_basic_sets_error_fields() {
 #[test]
 fn err_retryable_inherited_from_code() {
     // Timeout 是 retryable = true 的错误码
-    let e = DsqpError::new(DsqpErrorCode::Timeout, "timed out");
+    let e = DsqpError::new(DsqpErrorCode::Timeout, "timed_out");
     let r = DsqpResponse::err("select", "t", e);
     assert_eq!(r.retryable, Some(true));
 }
@@ -213,7 +213,7 @@ fn err_simple_sets_code_and_message() {
 #[test]
 fn err_simple_retryable_always_false() {
     // 即使错误码本身是 retryable（如 Timeout），err_simple 也恒设 false
-    let r = DsqpResponse::err_simple("select", "t", DsqpErrorCode::Timeout, "timed out");
+    let r = DsqpResponse::err_simple("select", "t", DsqpErrorCode::Timeout, "timed_out");
     assert_eq!(r.retryable, Some(false));
 }
 
@@ -472,16 +472,16 @@ fn serialize_skips_none_optional_fields() {
 /// 错误响应序列化后，error/error_code/retryable 应出现，成功专属字段不应出现。
 #[test]
 fn serialize_error_response_includes_error_fields() {
-    let e = DsqpError::new(DsqpErrorCode::Timeout, "timed out");
+    let e = DsqpError::new(DsqpErrorCode::Timeout, "timed_out");
     let r = DsqpResponse::err("select", "t", e);
 
     let json_str = serde_json::to_string(&r).expect("序列化失败");
     let v: Value = serde_json::from_str(&json_str).expect("解析失败");
 
-    assert_eq!(v["status"], "error", "错误响应 status 应为 error");
-    assert_eq!(v["error"], "timed out", "error 消息应出现");
-    assert_eq!(v["retryable"], true, "retryable 应为 true");
-    assert!(v.get("page").is_none(), "错误响应不应序列化 page 字段");
+    assert_eq!(v["status"], "error", "错误响应状态应为error");
+    assert_eq!(v["error"], "timed_out", "error消息应出现");
+    assert_eq!(v["retryable"], true, "retryable应为true");
+    assert!(v.get("page").is_none(), "错误响应不应序列化page字段");
 }
 
 /// warnings 为空 Vec 时不应序列化（skip_serializing_if）
@@ -507,7 +507,7 @@ fn serialize_includes_non_empty_warnings() {
     let json_str = serde_json::to_string(&r).expect("序列化失败");
     let v: Value = serde_json::from_str(&json_str).expect("解析失败");
 
-    assert!(v.get("warnings").is_some(), "非空 warnings 应序列化");
+    assert!(v.get("warnings").is_some(), "非空warnings应序列化");
     assert_eq!(v["warnings"][0]["code"], "RESULT_TRUNCATED");
 }
 
@@ -518,7 +518,7 @@ fn serde_roundtrip_preserves_all_fields() {
     original.page = Some(1);
     original.page_size = Some(10);
     original.has_more = Some(true);
-    original.trace_id = Some("trace-abc".into());
+    original.trace_id = Some("trace_abc".into());
     original.integrity_hash = Some("deadbeef".into());
     original
         .warnings
@@ -529,28 +529,28 @@ fn serde_roundtrip_preserves_all_fields() {
     let decoded: DsqpResponse = serde_json::from_str(&json_str).expect("反序列化失败");
 
     // Assert — 逐字段精确比对
-    assert_eq!(decoded.status, original.status, "status 往返不一致");
+    assert_eq!(decoded.status, original.status, "status往返不一致");
     assert_eq!(
         decoded.operation, original.operation,
-        "operation 往返不一致"
+        "operation往返不一致"
     );
-    assert_eq!(decoded.table, original.table, "table 往返不一致");
-    assert_eq!(decoded.total, original.total, "total 往返不一致");
-    assert_eq!(decoded.page, original.page, "page 往返不一致");
+    assert_eq!(decoded.table, original.table, "table往返不一致");
+    assert_eq!(decoded.total, original.total, "total往返不一致");
+    assert_eq!(decoded.page, original.page, "page往返不一致");
     assert_eq!(
         decoded.page_size, original.page_size,
-        "page_size 往返不一致"
+        "page_size往返不一致"
     );
-    assert_eq!(decoded.has_more, original.has_more, "has_more 往返不一致");
-    assert_eq!(decoded.trace_id, original.trace_id, "trace_id 往返不一致");
+    assert_eq!(decoded.has_more, original.has_more, "has_more往返不一致");
+    assert_eq!(decoded.trace_id, original.trace_id, "trace_id往返不一致");
     assert_eq!(
         decoded.integrity_hash, original.integrity_hash,
-        "integrity_hash 往返不一致"
+        "integrity_hash往返不一致"
     );
     assert_eq!(
         decoded.warnings.len(),
         original.warnings.len(),
-        "warnings 数量往返不一致"
+        "warnings数量往返不一致"
     );
 }
 
@@ -592,7 +592,7 @@ fn clone_produces_equal_response_all_fields() {
     assert_eq!(
         original.warnings.len(),
         1,
-        "Clone 应为深拷贝，修改 clone 不应影响原对象"
+        "Clone deep copy: source remains unchanged after modification"
     );
 }
 }
@@ -603,6 +603,6 @@ fn debug_output_contains_key_fields() {
     let r = DsqpResponse::ok_empty("select", "users");
 
     let debug_str = format!("{:?}", r);
-    assert!(debug_str.contains("ok_empty"), "debug output should contain function name");
-    assert!(debug_str.contains("select"), "debug output should contain table name");
+    assert!(debug_str.contains("ok_empty"), "debug output verification");
+    assert!(debug_str.contains("select"), "debug output contains expected data");
 }

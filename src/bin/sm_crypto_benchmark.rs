@@ -5,12 +5,12 @@
 //! 输出: sm_crypto_bench_result.txt
 //! 两部分: [单次延迟] 逐次计时取中位数; [批量吞吐] N 次总时间算 ops/sec 或 MB/s
 
-#[path = "sm_crypto_bench/utils.rs"]
-mod utils;
-#[path = "sm_crypto_bench/single.rs"]
-mod single;
 #[path = "sm_crypto_bench/batch.rs"]
 mod batch;
+#[path = "sm_crypto_bench/single.rs"]
+mod single;
+#[path = "sm_crypto_bench/utils.rs"]
+mod utils;
 
 use std::io::Write;
 use utils::BENCH_BUILD_TAG;

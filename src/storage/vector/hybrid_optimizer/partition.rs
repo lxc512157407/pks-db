@@ -129,11 +129,7 @@ mod partition_tests {
     /// 单分区
     #[test]
     fn assign_single_partition() {
-        let assignments = vec![
-            (0, vec![1.0]),
-            (1, vec![2.0]),
-            (2, vec![3.0]),
-        ];
+        let assignments = vec![(0, vec![1.0]), (1, vec![2.0]), (2, vec![3.0])];
         let result = BalancedPartition::assign(&assignments, 1, 10);
         assert_eq!(result.len(), 3);
         // 所有向量应分配到分区0
@@ -192,10 +188,7 @@ mod partition_tests {
     /// 距离为NaN的处理
     #[test]
     fn assign_nan_distances() {
-        let assignments = vec![
-            (0, vec![f32::NAN, 2.0]),
-            (1, vec![1.0, f32::NAN]),
-        ];
+        let assignments = vec![(0, vec![f32::NAN, 2.0]), (1, vec![1.0, f32::NAN])];
         let result = BalancedPartition::assign(&assignments, 2, 1);
         assert_eq!(result.len(), 2);
     }
@@ -203,10 +196,7 @@ mod partition_tests {
     /// 距离为无穷大的处理
     #[test]
     fn assign_infinite_distances() {
-        let assignments = vec![
-            (0, vec![f32::INFINITY, 2.0]),
-            (1, vec![1.0, f32::INFINITY]),
-        ];
+        let assignments = vec![(0, vec![f32::INFINITY, 2.0]), (1, vec![1.0, f32::INFINITY])];
         let result = BalancedPartition::assign(&assignments, 2, 1);
         assert_eq!(result.len(), 2);
     }
@@ -214,10 +204,7 @@ mod partition_tests {
     /// 距离为负数的处理
     #[test]
     fn assign_negative_distances() {
-        let assignments = vec![
-            (0, vec![-1.0, -2.0]),
-            (1, vec![-3.0, -1.0]),
-        ];
+        let assignments = vec![(0, vec![-1.0, -2.0]), (1, vec![-3.0, -1.0])];
         let result = BalancedPartition::assign(&assignments, 2, 1);
         assert_eq!(result.len(), 2);
     }
@@ -250,10 +237,7 @@ mod partition_tests {
     /// 距离为空的向量
     #[test]
     fn assign_empty_distances() {
-        let assignments = vec![
-            (0, vec![]),
-            (1, vec![]),
-        ];
+        let assignments = vec![(0, vec![]), (1, vec![])];
         let result = BalancedPartition::assign(&assignments, 2, 1);
         assert_eq!(result.len(), 2);
     }

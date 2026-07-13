@@ -112,7 +112,10 @@ fn compound_or_two_names_returns_union() {
         .iter()
         .filter_map(|m| m["name"].as_str().map(|s| s.to_string()))
         .collect();
-    assert!(names.contains(&"Alice".to_string()), "应含 Alice: {names:?}");
+    assert!(
+        names.contains(&"Alice".to_string()),
+        "应含 Alice: {names:?}"
+    );
     assert!(names.contains(&"Bob".to_string()), "应含 Bob: {names:?}");
 }
 

@@ -12,7 +12,7 @@ use pks_db::protocol::operation::DsqpOperation;
 use pks_db::protocol::request::DsqpRequest;
 use pks_db::protocol::response_error_code::DsqpErrorCode;
 use pks_db::protocol::types::{AggregateFunction, AggregateSpec, Pagination, UpdateOperation};
-use pks_db::protocol::validate::{validate_request_default, ABSOLUTE_MAX_LIMIT};
+use pks_db::protocol::validate::{ABSOLUTE_MAX_LIMIT, validate_request_default};
 use rstest::rstest;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -112,14 +112,14 @@ fn parse_filter_depth_exceeded_degrades_to_eq_null() {
     // MAX_FILTER_DEPTH = 32，depth >= 32 时降级
     // 每次 parse_filter_depth 调用时先检查深度，然后递归时传递 depth + 1
     // 递归路径：$or 数组 -> 数组元素对象 -> 对象中的 $or 键值对 -> 下一层 $or 数组
-    // 
+    //
     // 为了在某个递归调用中 depth >= 32，我们需要足够深的嵌套
     // 顶层调用 depth = 0
     // 第一层 $or 数组中的元素递归时 depth = 1
     // 第二层 $or 数组中的元素递归时 depth = 2
     // ...
     // 第 32 层 depth = 32，应该触发降级
-    
+
     // 构造深度嵌套：{ "$or": [{ "$or": [{ "$or": [... 共 100 层 ...]}]}]}
     let mut nested = serde_json::json!({ "field": "value" });
     for _ in 0..100 {
@@ -249,7 +249,10 @@ fn validate_request_limit_zero_error() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test_table".to_string(),
-        pagination: Some(Pagination { limit: 0, offset: 0 }),
+        pagination: Some(Pagination {
+            limit: 0,
+            offset: 0,
+        }),
         ..Default::default()
     };
 
@@ -769,14 +772,10 @@ fn dsqp_request_is_bulk_correctly_detects() {
 #[case(AggregateFunction::Avg, "avg")]
 #[case(AggregateFunction::Max, "max")]
 #[case(AggregateFunction::Min, "min")]
-fn aggregate_function_serde_roundtrip(
-    #[case] func: AggregateFunction,
-    #[case] expected_str: &str,
-) {
+fn aggregate_function_serde_roundtrip(#[case] func: AggregateFunction, #[case] expected_str: &str) {
     // Act
     let serialized = serde_json::to_string(&func).expect("序列化失败");
-    let deserialized: AggregateFunction =
-        serde_json::from_str(&serialized).expect("反序列化失败");
+    let deserialized: AggregateFunction = serde_json::from_str(&serialized).expect("反序列化失败");
 
     // Assert
     assert_eq!(deserialized, func);

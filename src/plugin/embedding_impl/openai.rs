@@ -3,9 +3,9 @@
 //! 支持 OpenAI Embedding API，支持文本向量化。
 //! API 地址：https://api.openai.com/v1/embeddings
 
-use crate::plugin::registry::{Plugin, PluginCategory};
-use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
 use crate::plugin::embedding::EmbeddingPluginConfig;
+use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
+use crate::plugin::registry::{Plugin, PluginCategory};
 
 /// OpenAI Embedding 插件
 pub struct OpenAIEmbeddingPlugin {
@@ -24,7 +24,10 @@ impl OpenAIEmbeddingPlugin {
             #[cfg(feature = "remote-embed")]
             api_key: config.api_key.clone().unwrap_or_default(),
             #[cfg(feature = "remote-embed")]
-            text_model: config.text_model.clone().unwrap_or_else(|| "text-embedding-3-small".into()),
+            text_model: config
+                .text_model
+                .clone()
+                .unwrap_or_else(|| "text-embedding-3-small".into()),
             dimension: 1536,
             endpoint: "https://api.openai.com/v1/embeddings".to_string(),
         }
@@ -105,9 +108,8 @@ impl OpenAIEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             // 解析OpenAI格式: {"data": [{"embedding": [...]}]}
             crate::plugin::embedding_impl::response_parse::parse_data_embedding(&resp_json)

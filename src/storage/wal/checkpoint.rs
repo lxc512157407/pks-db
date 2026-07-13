@@ -60,9 +60,7 @@ pub fn encode_checkpoint(
 ///
 /// 返回 `None` 表示载荷格式损坏（截断/越界/非法 UTF-8），
 /// 调用方应忽略该检查点、回退为全日志 Analysis。
-pub fn decode_checkpoint(
-    data: &[u8],
-) -> Option<(Vec<CheckpointTxn>, Vec<CheckpointDirtyPage>)> {
+pub fn decode_checkpoint(data: &[u8]) -> Option<(Vec<CheckpointTxn>, Vec<CheckpointDirtyPage>)> {
     let mut r = CpReader { data, pos: 0 };
 
     let txn_count = r.read_u32()? as usize;
@@ -134,8 +132,7 @@ impl<'a> CpReader<'a> {
         if self.pos + 2 > self.data.len() {
             return None;
         }
-        let len =
-            u16::from_le_bytes([self.data[self.pos], self.data[self.pos + 1]]) as usize;
+        let len = u16::from_le_bytes([self.data[self.pos], self.data[self.pos + 1]]) as usize;
         self.pos += 2;
         if self.pos + len > self.data.len() {
             return None;

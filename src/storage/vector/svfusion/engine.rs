@@ -71,7 +71,8 @@ impl SVFusionEngine {
     pub async fn persist_all(&mut self) -> Result<(), std::io::Error> {
         if let Some(path) = &self.store_path {
             // 创建临时存储并写入所有向量
-            let mut temp_store = VectorStore::create(path.with_extension("svf.tmp"), self.data.config.dim).await?;
+            let mut temp_store =
+                VectorStore::create(path.with_extension("svf.tmp"), self.data.config.dim).await?;
             for (id, vector) in &self.data.vectors {
                 temp_store.put(*id, vector).await?;
             }
@@ -170,10 +171,7 @@ impl SVFusionEngine {
         let distances = crate::storage::gpu::batch_distance(query, &flat_data, dim);
 
         // 组装 (id, distance) 结果
-        valid_ids
-            .into_iter()
-            .zip(distances)
-            .collect()
+        valid_ids.into_iter().zip(distances).collect()
     }
 
     /// CPU 路径：中等批量，逐元素迭代（模拟 CPU 缓存行友好访问）
@@ -220,7 +218,8 @@ impl SVFusionEngine {
         for chunk in candidates.chunks(batch) {
             for &id in chunk {
                 // W12: 优先从磁盘预取结果读取，回退到预取缓存，最后回退到内存
-                let vector_opt = vectors_from_disk.get(&id)
+                let vector_opt = vectors_from_disk
+                    .get(&id)
                     .cloned()
                     .or_else(|| self.prefetcher.as_ref().and_then(|p| p.get_cached(id)))
                     .or_else(|| self.data.vectors.get(&id).cloned());

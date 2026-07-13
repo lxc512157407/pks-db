@@ -12,7 +12,7 @@
 // cargo bench --bench sm3_sm4_optimization --features "manual-bench,sm4-table-sbox" --  # 查表 S-box
 // cargo bench --bench sm3_sm4_optimization --features "manual-bench,sm4-table-sbox,sm4-avx2" --  # AVX2 gather
 
-use criterion::{black_box, criterion_group, criterion_main, Criterion, BenchmarkId};
+use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
 use pks_db::crypto::sm3::Sm3Hash;
 use pks_db::crypto::sm4::Sm4Cipher;
 
@@ -43,7 +43,7 @@ fn sm3_batch_hash(c: &mut Criterion) {
         b"message1",
         b"message2_with_longer_content",
         b"msg3",
-        b"第四个测试消息",
+        b"fourth_test_message",
         b"fifth test message here",
     ];
 
@@ -120,7 +120,8 @@ fn sm4_batch_encrypt(c: &mut Criterion) {
 
     c.bench_function("SM4 批量加密（100块）", |b| {
         b.iter(|| {
-            blocks.iter()
+            blocks
+                .iter()
                 .map(|block| cipher.encrypt_block(black_box(block)))
                 .collect::<Vec<_>>()
         })
@@ -246,16 +247,9 @@ criterion_group!(
     sm4_batch_encrypt
 );
 
-criterion_group!(
-    throughput_benches,
-    sm3_throughput,
-    sm4_throughput
-);
+criterion_group!(throughput_benches, sm3_throughput, sm4_throughput);
 
-criterion_group!(
-    sm4_comparison_benches,
-    sm4_implementation_comparison
-);
+criterion_group!(sm4_comparison_benches, sm4_implementation_comparison);
 
 criterion_group!(
     gcm_benches,

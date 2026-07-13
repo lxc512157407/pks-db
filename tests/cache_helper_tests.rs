@@ -6,12 +6,12 @@
 //! - plan_cache.rs: 60.00% → 98%+
 //! - ttl_bridge.rs: 31.25% → 98%+
 
-use pks_db::cache::filter_plan::{FilterOp, FilterPlan};
-use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint, hex_encode};
-use pks_db::cache::plan_cache::{PlanCache, CachedQueryPlan};
-use pks_db::cache::ttl_bridge::{register_ttl, has_ttl, is_expired};
-use pks_db::cache::CacheManager;
 use pks_db::PksDb;
+use pks_db::cache::CacheManager;
+use pks_db::cache::filter_plan::{FilterOp, FilterPlan};
+use pks_db::cache::fingerprint::{fingerprint, hex_encode, pattern_fingerprint};
+use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
+use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
 use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use serde_json::json;
 use std::collections::HashMap;
@@ -220,7 +220,10 @@ fn test_hex_encode() {
     assert_eq!(hex_encode(&[0x0A]), "0a".to_string());
 
     // 测试多字节
-    assert_eq!(hex_encode(&[0x12, 0x34, 0x56, 0x78]), "12345678".to_string());
+    assert_eq!(
+        hex_encode(&[0x12, 0x34, 0x56, 0x78]),
+        "12345678".to_string()
+    );
 
     // 测试完整的哈希输出（32字节）
     let hash_bytes = vec![0xAB; 32];
@@ -252,7 +255,10 @@ fn test_fingerprint_deterministic() {
     let mut filters = HashMap::new();
     filters.insert("amount".to_string(), json!(100));
     let mut fields = HashMap::new();
-    fields.insert("orders".to_string(), vec!["id".to_string(), "amount".to_string()]);
+    fields.insert(
+        "orders".to_string(),
+        vec!["id".to_string(), "amount".to_string()],
+    );
 
     let fp1 = fingerprint(operation, table, &filters, &fields);
     let fp2 = fingerprint(operation, table, &filters, &fields);
@@ -414,9 +420,14 @@ fn test_plan_cache_insert_get() {
     let cache: PlanCache<CachedQueryPlan> = PlanCache::new(10);
 
     let mut join_paths = HashMap::new();
-    join_paths.insert("target_table".to_string(), vec![
-        ("hop_table".to_string(), "source_key".to_string(), "target_key".to_string())
-    ]);
+    join_paths.insert(
+        "target_table".to_string(),
+        vec![(
+            "hop_table".to_string(),
+            "source_key".to_string(),
+            "target_key".to_string(),
+        )],
+    );
 
     let plan = CachedQueryPlan {
         join_paths,
@@ -499,9 +510,10 @@ fn test_plan_cache_capacity() {
 #[test]
 fn test_global_plan_cache() {
     let mut join_paths = HashMap::new();
-    join_paths.insert("table_b".to_string(), vec![
-        ("table_a".to_string(), "id".to_string(), "a_id".to_string())
-    ]);
+    join_paths.insert(
+        "table_b".to_string(),
+        vec![("table_a".to_string(), "id".to_string(), "a_id".to_string())],
+    );
 
     let plan = CachedQueryPlan {
         join_paths,
@@ -542,14 +554,21 @@ fn test_plan_cache_complex_scenarios() {
 
     // 测试多表 JOIN 场景
     let mut multi_join_paths = HashMap::new();
-    multi_join_paths.insert("table_c".to_string(), vec![
-        ("table_a".to_string(), "id".to_string(), "a_id".to_string()),
-        ("table_b".to_string(), "id".to_string(), "b_id".to_string()),
-    ]);
+    multi_join_paths.insert(
+        "table_c".to_string(),
+        vec![
+            ("table_a".to_string(), "id".to_string(), "a_id".to_string()),
+            ("table_b".to_string(), "id".to_string(), "b_id".to_string()),
+        ],
+    );
 
     let multi_join_plan = CachedQueryPlan {
         join_paths: multi_join_paths,
-        involved_tables: vec!["table_a".to_string(), "table_b".to_string(), "table_c".to_string()],
+        involved_tables: vec![
+            "table_a".to_string(),
+            "table_b".to_string(),
+            "table_c".to_string(),
+        ],
         is_join: true,
         is_pk_equality: false,
         pk_value: None,
@@ -572,20 +591,18 @@ fn test_ttl_bridge_register_and_has() {
     // 创建一个测试表
     let entity = pks_db::entity::EntityDef {
         table_name: "ttl_test".to_string(),
-        fields: vec![
-            pks_db::entity::FieldDef {
-                name: "id".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                sensitive: false,
-                hidden: false,
-                default: None,
-                indexed: false,
-                zone_map: false,
-                embed: false,
-            },
-        ],
+        fields: vec![pks_db::entity::FieldDef {
+            name: "id".to_string(),
+            field_type: pks_db::entity::FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+        }],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
     };
@@ -606,20 +623,18 @@ fn test_ttl_bridge_is_expired() {
 
     let entity = pks_db::entity::EntityDef {
         table_name: "ttl_expire_test".to_string(),
-        fields: vec![
-            pks_db::entity::FieldDef {
-                name: "id".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                sensitive: false,
-                hidden: false,
-                default: None,
-                indexed: false,
-                zone_map: false,
-                embed: false,
-            },
-        ],
+        fields: vec![pks_db::entity::FieldDef {
+            name: "id".to_string(),
+            field_type: pks_db::entity::FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+        }],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
     };
@@ -651,20 +666,18 @@ fn test_ttl_bridge_boundary_values() {
 
     let entity = pks_db::entity::EntityDef {
         table_name: "ttl_boundary_test".to_string(),
-        fields: vec![
-            pks_db::entity::FieldDef {
-                name: "id".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                sensitive: false,
-                hidden: false,
-                default: None,
-                indexed: false,
-                zone_map: false,
-                embed: false,
-            },
-        ],
+        fields: vec![pks_db::entity::FieldDef {
+            name: "id".to_string(),
+            field_type: pks_db::entity::FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+        }],
         relations: HashMap::new(),
         mode: pks_db::entity::NamespaceMode::Region,
     };

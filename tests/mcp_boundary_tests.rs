@@ -1,3 +1,7 @@
+use pks_db::engine::PksDb;
+use pks_db::entity::EntityDef;
+use pks_db::entity::field::FieldType;
+use pks_db::mcp::server::JsonRpcRequest;
 /// MCP 模块边界测试 — 铁律 29 阶段 2 深度加固
 ///
 /// 测试目标：发现 MCP 模块的边界值和异常处理漏洞
@@ -10,12 +14,8 @@
 ///   - 错误信息泄露
 ///
 /// 铁律 16/17：集成测试放 tests/，AAA + 精确断言
-use pks_db::mcp::server::jsonrpc::{success, error, error_with_data};
-use pks_db::mcp::server::JsonRpcRequest;
-use pks_db::engine::PksDb;
-use pks_db::entity::EntityDef;
-use pks_db::entity::field::FieldType;
-use serde_json::{json, Value};
+use pks_db::mcp::server::jsonrpc::{error, error_with_data, success};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 /// 创建测试数据库实例
@@ -133,7 +133,8 @@ mod jsonrpc_parsing_tests {
     #[test]
     fn test_parse_deeply_nested_json() {
         let mut value = json!(0);
-        for _ in 0..100 {  // 减少嵌套深度避免栈溢出
+        for _ in 0..100 {
+            // 减少嵌套深度避免栈溢出
             value = json!({ "nested": value });
         }
 
@@ -152,18 +153,15 @@ mod jsonrpc_parsing_tests {
     #[test]
     fn test_parse_unicode_boundaries() {
         let unicode_strings = vec![
-            ("\\u0000", "\u{0}"),       // null 字符
+            ("\\u0000", "\u{0}"),            // null 字符
             ("\\U0010FFFF", "\u{10FFFF}"),   // 最大 Unicode 码点
-            ("🚀🌟🎯", "🚀🌟🎯"),       // emoji
+            ("🚀🌟🎯", "🚀🌟🎯"),            // emoji
             ("\\u202Etest", "\u{202E}test"), // 右到左覆盖
             ("\\u200Btest", "\u{200B}test"), // 零宽空格
         ];
 
         for (escaped, _raw) in unicode_strings {
-            let raw_json = format!(
-                r#"{{"jsonrpc":"2.0","id":1,"method":"{}"}}"#,
-                escaped
-            );
+            let raw_json = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{}"}}"#, escaped);
             let req = serde_json::from_str::<JsonRpcRequest>(&raw_json);
             // 不应该 panic
             let _ = req;
@@ -665,8 +663,8 @@ mod numeric_boundary_tests {
             f64::EPSILON,
             f64::MIN,
             f64::MAX,
-            1.0e-308,  // 接近下溢
-            1.0e308,   // 接近上溢
+            1.0e-308, // 接近下溢
+            1.0e308,  // 接近上溢
         ];
 
         for float_val in special_floats {
@@ -700,8 +698,12 @@ mod authorization_tests {
         // 持有锁全程，杜绝与其他鉴权测试的 env 竞态
         let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 先清理环境变量状态（防止其他测试污染）
-        unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
-        unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", "query,select"); }
+        unsafe {
+            std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+        }
+        unsafe {
+            std::env::set_var("PKS_MCP_ALLOWED_OPS", "query,select");
+        }
 
         let (db, _temp_dir) = setup_test_db();
         setup_test_table(&db);
@@ -736,7 +738,9 @@ mod authorization_tests {
         assert!(result2.is_err());
         assert!(result2.unwrap_err().contains("不在 MCP 允许列表中"));
 
-        unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
+        unsafe {
+            std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+        }
     }
 
     /// 测试：鉴权绕过 - 大小写变体
@@ -744,8 +748,12 @@ mod authorization_tests {
     fn test_authorization_bypass_case_variation() {
         let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 先清理环境变量状态
-        unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
-        unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", "query"); }
+        unsafe {
+            std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+        }
+        unsafe {
+            std::env::set_var("PKS_MCP_ALLOWED_OPS", "query");
+        }
 
         let (db, _temp_dir) = setup_test_db();
         setup_test_table(&db);
@@ -765,7 +773,9 @@ mod authorization_tests {
             let _ = result;
         }
 
-        unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
+        unsafe {
+            std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+        }
     }
 
     /// 测试：鉴权绕过 - Unicode 变体
@@ -773,8 +783,12 @@ mod authorization_tests {
     fn test_authorization_bypass_unicode_variation() {
         let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 先清理环境变量状态
-        unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
-        unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", "query"); }
+        unsafe {
+            std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+        }
+        unsafe {
+            std::env::set_var("PKS_MCP_ALLOWED_OPS", "query");
+        }
 
         let (db, _temp_dir) = setup_test_db();
         setup_test_table(&db);
@@ -782,10 +796,10 @@ mod authorization_tests {
 
         // Unicode 看起来像 ASCII 的情况
         let unicode_variations = vec![
-            "q\u{0131}ery",  // ı (dotless i)
-            "qu\u{0131}ry",  // ı
-            "quer\u{0131}",  // ı
-            "q\u{03B1}ery",  // α (alpha)
+            "q\u{0131}ery", // ı (dotless i)
+            "qu\u{0131}ry", // ı
+            "quer\u{0131}", // ı
+            "q\u{03B1}ery", // α (alpha)
         ];
 
         for op in unicode_variations {
@@ -799,7 +813,9 @@ mod authorization_tests {
             let _ = result;
         }
 
-        unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
+        unsafe {
+            std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+        }
     }
 
     /// 测试：鉴权绕过 - 空格注入
@@ -807,20 +823,21 @@ mod authorization_tests {
     fn test_authorization_bypass_whitespace_injection() {
         let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 先清理环境变量状态
-        unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
-        unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", "query"); }
+        unsafe {
+            std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+        }
+        unsafe {
+            std::env::set_var("PKS_MCP_ALLOWED_OPS", "query");
+        }
 
         let (db, _temp_dir) = setup_test_db();
         setup_test_table(&db);
         let server = pks_db::mcp::server::McpServer::new(db);
 
         let space_variations = vec![
-            " query",
-            "query ",
-            " query ",
-            "qu\tery",   // tab
-            "qu\nery",   // newline
-            "query\r",   // carriage return
+            " query", "query ", " query ", "qu\tery", // tab
+            "qu\nery", // newline
+            "query\r", // carriage return
         ];
 
         for op in space_variations {
@@ -834,7 +851,9 @@ mod authorization_tests {
             assert!(result.is_err());
         }
 
-        unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
+        unsafe {
+            std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+        }
     }
 
     /// 测试：空白名单 = 全开放（向后兼容）
@@ -842,8 +861,12 @@ mod authorization_tests {
     fn test_empty_whitelist_allows_all() {
         let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 先清理环境变量状态
-        unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
-        unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", ""); }
+        unsafe {
+            std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+        }
+        unsafe {
+            std::env::set_var("PKS_MCP_ALLOWED_OPS", "");
+        }
 
         let (db, _temp_dir) = setup_test_db();
         setup_test_table(&db);
@@ -860,7 +883,9 @@ mod authorization_tests {
         // 应该被允许（因为白名单为空）
         let _ = result;
 
-        unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
+        unsafe {
+            std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+        }
     }
 }
 
@@ -1451,12 +1476,7 @@ mod dsqp_v15_field_tests {
         let server = pks_db::mcp::server::McpServer::new(db);
 
         let long_key = "a".repeat(1000);
-        let test_cases = vec![
-            "",
-            &long_key,
-            "\x00",
-            "🔥key",
-        ];
+        let test_cases = vec!["", &long_key, "\x00", "🔥key"];
 
         for key in test_cases {
             let args = json!({
@@ -1548,12 +1568,12 @@ mod select_syntax_tests {
         let long_field = "a".repeat(1000);
         let test_cases = vec![
             vec!["name"],
-            vec!["orders.amount"],          // 跨表
-            vec!["orders.items.price"],     // 深度嵌套
-            vec![""],                        // 空字段
-            vec!["\x00"],                    // null 字符
-            vec!["field\nwith\nnewlines"],  // 换行符
-            vec![&long_field],               // 超长字段
+            vec!["orders.amount"],         // 跨表
+            vec!["orders.items.price"],    // 深度嵌套
+            vec![""],                      // 空字段
+            vec!["\x00"],                  // null 字符
+            vec!["field\nwith\nnewlines"], // 换行符
+            vec![&long_field],             // 超长字段
         ];
 
         for select in test_cases {
@@ -1637,9 +1657,22 @@ mod filter_operator_tests {
         let server = pks_db::mcp::server::McpServer::new(db);
 
         let operators = vec![
-            "$eq", "$gt", "$gte", "$lt", "$lte", "$ne",
-            "$in", "$nin", "$contains", "$regex", "$like",
-            "$between", "$or", "$and", "$not", "$exists"
+            "$eq",
+            "$gt",
+            "$gte",
+            "$lt",
+            "$lte",
+            "$ne",
+            "$in",
+            "$nin",
+            "$contains",
+            "$regex",
+            "$like",
+            "$between",
+            "$or",
+            "$and",
+            "$not",
+            "$exists",
         ];
 
         for op in operators {
@@ -1695,12 +1728,12 @@ mod filter_operator_tests {
         let server = pks_db::mcp::server::McpServer::new(db);
 
         let test_cases: Vec<Vec<Value>> = vec![
-            vec![],                              // 空数组
-            vec![json!(1)],                      // 单元素
-            vec![json!(1), json!(2), json!(3)],  // 多元素
+            vec![],                                                 // 空数组
+            vec![json!(1)],                                         // 单元素
+            vec![json!(1), json!(2), json!(3)],                     // 多元素
             (0..100).map(|i| json!(i)).collect(), // 大数组（减少数量避免编译时间）
             vec![json!(1), json!(2), json!(1), json!(2), json!(1)], // 重复元素
-            vec![json!(null)],                  // 包含 null
+            vec![json!(null)],                    // 包含 null
             vec![json!(1), json!("string"), json!(true)], // 混合类型
         ];
 
@@ -1726,10 +1759,10 @@ mod filter_operator_tests {
         let server = pks_db::mcp::server::McpServer::new(db);
 
         let test_cases: Vec<Vec<Value>> = vec![
-            vec![json!(0), json!(1)],                      // 两个元素
-            vec![json!(1)],                                // 一个元素
-            vec![json!(0), json!(1), json!(2)],            // 三个元素
-            vec![json!(10), json!(5)],                     // 反序
+            vec![json!(0), json!(1)],                             // 两个元素
+            vec![json!(1)],                                       // 一个元素
+            vec![json!(0), json!(1), json!(2)],                   // 三个元素
+            vec![json!(10), json!(5)],                            // 反序
             vec![json!(f64::INFINITY), json!(f64::NEG_INFINITY)], // 无穷大
         ];
 
@@ -1755,13 +1788,13 @@ mod filter_operator_tests {
         let server = pks_db::mcp::server::McpServer::new(db);
 
         let test_cases = vec![
-            "",                              // 空字符串
-            ".*",                            // 匹配所有
-            "^[a-z]*$",                      // 有效正则
-            "(?P<name>.*)",                  // 命名组
-            "((((((((((((a)))))))))))",      // 深度嵌套
-            "a{10000}",                     // 大量重复
-            "((aaaaaaaaaaaaaaaaaaaaa)",      // 不完整组
+            "",                         // 空字符串
+            ".*",                       // 匹配所有
+            "^[a-z]*$",                 // 有效正则
+            "(?P<name>.*)",             // 命名组
+            "((((((((((((a)))))))))))", // 深度嵌套
+            "a{10000}",                 // 大量重复
+            "((aaaaaaaaaaaaaaaaaaaaa)", // 不完整组
         ];
 
         for regex in test_cases {
@@ -1825,10 +1858,10 @@ mod ttl_and_since_tests {
         let server = pks_db::mcp::server::McpServer::new(db);
 
         let test_cases = vec![
-            0u64,                // 0（立即过期）
-            1u64,                // 1秒
-            3600u64,             // 1小时
-            86400u64,            // 1天
+            0u64,                    // 0（立即过期）
+            1u64,                    // 1秒
+            3600u64,                 // 1小时
+            86400u64,                // 1天
             18446744073709551615u64, // u64::MAX
         ];
 
@@ -1854,8 +1887,8 @@ mod ttl_and_since_tests {
         let server = pks_db::mcp::server::McpServer::new(db);
 
         let test_cases = vec![
-            0u64,                // Unix epoch
-            1609459200u64,       // 2021-01-01
+            0u64,                    // Unix epoch
+            1609459200u64,           // 2021-01-01
             18446744073709551615u64, // u64::MAX（未来）
         ];
 

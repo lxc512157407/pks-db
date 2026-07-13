@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use proptest::prelude::*;
 use rstest::rstest;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use pks_db::config::PluginConfig;
 use pks_db::engine::PksDbBuilder;
@@ -102,10 +102,7 @@ fn open_pax_memory_succeeds() {
 
     // Assert
     let registry = db.registry();
-    assert!(
-        registry.contains("storage:pks.pax"),
-        "PAX 引擎应已注册"
-    );
+    assert!(registry.contains("storage:pks.pax"), "PAX 引擎应已注册");
 }
 
 /// 全新内存数据库的 list_tables 返回空 vec（零表边界）。
@@ -210,7 +207,10 @@ fn pax_engine_supports_persistent_mode() {
 #[test]
 fn open_path_succeeds_with_valid_tempdir() {
     // Arrange — 用 PAX 引擎打开持久化数据库
-    let base = std::env::current_dir().unwrap().join("target").join("pks-test-dirs");
+    let base = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join("pks-test-dirs");
     std::fs::create_dir_all(&base).expect("创建基目录失败");
     let dir = base.join(format!(
         "open_ok_{}_{}",
@@ -223,16 +223,11 @@ fn open_path_succeeds_with_valid_tempdir() {
     std::fs::create_dir_all(&dir).expect("创建测试目录失败");
 
     // Act — 用 builder 显式指定 PAX 引擎（绕过 Bitcask Windows 限制）
-    let db = PksDbBuilder::persistent(&dir)
-        .with_engine("pax")
-        .build();
+    let db = PksDbBuilder::persistent(&dir).with_engine("pax").build();
 
     // Assert
     let db = db.expect("PAX 持久化应成功打开");
-    assert!(
-        db.list_tables().is_empty(),
-        "全新持久化数据库不应有表"
-    );
+    assert!(db.list_tables().is_empty(), "全新持久化数据库不应有表");
 
     // 清理（db drop 后）
     drop(db);
@@ -243,7 +238,10 @@ fn open_path_succeeds_with_valid_tempdir() {
 #[test]
 fn open_path_reopen_with_no_schemas_recovers_cleanly() {
     // Arrange — 第一次打开，立即关闭
-    let base = std::env::current_dir().unwrap().join("target").join("pks-test-dirs");
+    let base = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join("pks-test-dirs");
     std::fs::create_dir_all(&base).expect("创建基目录失败");
     let dir = base.join(format!(
         "reopen_{}_{}",
@@ -262,9 +260,7 @@ fn open_path_reopen_with_no_schemas_recovers_cleanly() {
     } // db drop 后 flush
 
     // Act — reopen
-    let db = PksDbBuilder::persistent(&dir)
-        .with_engine("pax")
-        .build();
+    let db = PksDbBuilder::persistent(&dir).with_engine("pax").build();
 
     // Assert
     let db = db.expect("reopen 应成功");
@@ -309,10 +305,7 @@ fn builder_with_all_disabled_plugin_config_produces_empty_registry() {
 
     // Assert — build 失败因为无存储引擎
     let result = builder.build();
-    assert!(
-        result.is_err(),
-        "全部插件禁用后应无法构建数据库"
-    );
+    assert!(result.is_err(), "全部插件禁用后应无法构建数据库");
 }
 
 // ===========================================================================
@@ -406,10 +399,7 @@ fn register_invalid_plugin_name_returns_invalid_name_error(
     let err = result.expect_err("非法名称应被拒绝：{reason}");
     match err {
         RegistryError::InvalidName(returned_name) => {
-            assert_eq!(
-                returned_name, bad_name,
-                "错误应回传被拒绝的名称"
-            );
+            assert_eq!(returned_name, bad_name, "错误应回传被拒绝的名称");
         }
         other => panic!("期望 InvalidName（{reason}），实际 {other:?}"),
     }
@@ -511,11 +501,7 @@ fn get_by_category_returns_matching_plugins() {
     let storage_plugins = registry.get_by_category(PluginCategory::Storage);
 
     // Assert — with_defaults 有 bitcask + pax 两个 Storage 插件
-    assert_eq!(
-        storage_plugins.len(),
-        2,
-        "应有 2 个 Storage 类插件"
-    );
+    assert_eq!(storage_plugins.len(), 2, "应有 2 个 Storage 类插件");
     assert!(storage_plugins.contains(&"storage:pks.bitcask".to_string()));
     assert!(storage_plugins.contains(&"storage:pks.pax".to_string()));
 }
@@ -537,10 +523,7 @@ fn create_memory_backend_by_unknown_engine_returns_database_error() {
                 msg.contains("unknown_engine"),
                 "错误消息应含引擎名，实际：{msg}"
             );
-            assert!(
-                msg.contains("未注册"),
-                "错误消息应说明未注册，实际：{msg}"
-            );
+            assert!(msg.contains("未注册"), "错误消息应说明未注册，实际：{msg}");
         }
         other => panic!("期望 DatabaseError，实际 {other:?}"),
     }
@@ -633,10 +616,7 @@ fn official_plugin_version_in_valid_range(#[case] plugin: Arc<dyn Plugin>) {
 #[case("optimizer:pks.cost_based")]
 #[case("protocol:vendor3.hnsw_idx")]
 fn is_valid_plugin_name_accepts_compliant_names(#[case] name: &str) {
-    assert!(
-        is_valid_plugin_name(name),
-        "合法名 '{name}' 应通过校验"
-    );
+    assert!(is_valid_plugin_name(name), "合法名 '{name}' 应通过校验");
 }
 
 /// is_valid_plugin_name 对各种非法格式返回 false。
@@ -653,10 +633,7 @@ fn is_valid_plugin_name_accepts_compliant_names(#[case] name: &str) {
 #[case("", "空字符串")]
 #[case("protocol:pks.dsqp.extra", "多余分段")]
 fn is_valid_plugin_name_rejects_non_compliant_names(#[case] name: &str, #[case] _reason: &str) {
-    assert!(
-        !is_valid_plugin_name(name),
-        "非法名 '{name}' 应被拒绝"
-    );
+    assert!(!is_valid_plugin_name(name), "非法名 '{name}' 应被拒绝");
 }
 
 // ===========================================================================

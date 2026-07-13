@@ -187,8 +187,11 @@ mod gptuner_helpers_tests {
     fn bug_format_count_round_up_overflow() {
         let r = format_count(999_999);
         // "1000K" 是 bug：K 值达到 1000 应晋升为 M
-        assert!(!r.starts_with("1000K"),
-            "BUG: 999_999 → '{}' 不应是 '1000K'，应晋升为 '1.0M'", r);
+        assert!(
+            !r.starts_with("1000K"),
+            "BUG: 999_999 → '{}' 不应是 '1000K'，应晋升为 '1.0M'",
+            r
+        );
     }
 
     /// 🔴 BUG：format_count 大数精度丢失（as f32 只有 24 位尾数）
@@ -209,19 +212,36 @@ mod gptuner_helpers_tests {
         let r_at = format_count(1_000_000);
         // 999_999 < 1_000_000，显示的数值不应让前者看起来更大
         // "1000K" vs "1.0M"：1000 > 1.0，违反单调性
-        let below_val: f64 = r_below.trim_end_matches("K")
+        let below_val: f64 = r_below
+            .trim_end_matches("K")
             .trim_end_matches("M")
             .parse()
             .unwrap_or(0.0);
-        let at_val: f64 = r_at.trim_end_matches("K")
+        let at_val: f64 = r_at
+            .trim_end_matches("K")
             .trim_end_matches("M")
             .parse()
             .unwrap_or(0.0);
-        let below_m = if r_below.contains("M") { below_val } else { below_val / 1000.0 };
-        let at_m = if r_at.contains("M") { at_val } else { at_val / 1000.0 };
-        assert!(below_m <= at_m,
+        let below_m = if r_below.contains("M") {
+            below_val
+        } else {
+            below_val / 1000.0
+        };
+        let at_m = if r_at.contains("M") {
+            at_val
+        } else {
+            at_val / 1000.0
+        };
+        assert!(
+            below_m <= at_m,
             "BUG: 单调性违反 — {} ('{}' = {}M) > {} ('{}' = {}M)",
-            999_999, r_below, below_m, 1_000_000, r_at, at_m);
+            999_999,
+            r_below,
+            below_m,
+            1_000_000,
+            r_at,
+            at_m
+        );
     }
 
     /// bug猎杀：DatasetProfile 的零值

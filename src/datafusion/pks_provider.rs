@@ -3,7 +3,9 @@
 //! 实现 [`TableProvider`]，**只读**消费 `StorageBackend`（通过 `PksDb::storage()` 访问器），
 //! 不修改任何存储/执行核心。schema 取自 `EntityDef`；scan 全量行后交给 DataFusion 做投影/过滤/聚合。
 
-use crate::datafusion::arrow_conv::{entity_to_arrow_schema, fields_to_schema, rows_to_record_batch};
+use crate::datafusion::arrow_conv::{
+    entity_to_arrow_schema, fields_to_schema, rows_to_record_batch,
+};
 use crate::entity::{EntityDef, FieldDef};
 use crate::storage::pks_backend::StorageBackend;
 use async_trait::async_trait;
@@ -40,7 +42,11 @@ impl std::fmt::Debug for PksTableProvider {
 }
 
 impl PksTableProvider {
-    pub fn new(storage: Arc<dyn StorageBackend>, table: impl Into<String>, entity: Arc<EntityDef>) -> Self {
+    pub fn new(
+        storage: Arc<dyn StorageBackend>,
+        table: impl Into<String>,
+        entity: Arc<EntityDef>,
+    ) -> Self {
         Self {
             storage,
             table: table.into(),
@@ -80,11 +86,7 @@ impl TableProvider for PksTableProvider {
                 .filter_map(|&i| self.entity.fields.get(i).cloned())
                 .collect();
             // 所有索引必须命中，否则放弃下推、回退保安全
-            if f.len() == idx.len() {
-                Some(f)
-            } else {
-                None
-            }
+            if f.len() == idx.len() { Some(f) } else { None }
         });
 
         // filter 下推（#1）：col-op-literal 谓词 → DSQP 过滤格式，存储层剪枝减行。
@@ -94,12 +96,16 @@ impl TableProvider for PksTableProvider {
         let rows = if !push_filters.is_empty() {
             self.storage
                 .scan_filtered(&self.table, &push_filters)
-                .map_err(|e| DataFusionError::External(format!("PKS scan_filtered failed: {e}").into()))?
+                .map_err(|e| {
+                    DataFusionError::External(format!("PKS scan_filtered failed: {e}").into())
+                })?
         } else if let Some(fields) = &projected {
             let names: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
             self.storage
                 .scan_projected(&self.table, &names)
-                .map_err(|e| DataFusionError::External(format!("PKS scan_projected failed: {e}").into()))?
+                .map_err(|e| {
+                    DataFusionError::External(format!("PKS scan_projected failed: {e}").into())
+                })?
         } else {
             self.storage
                 .scan(&self.table)
@@ -111,8 +117,9 @@ impl TableProvider for PksTableProvider {
             Some(fields) => (fields.as_slice(), fields_to_schema(fields), None),
             None => (self.entity.fields.as_slice(), self.schema(), projection),
         };
-        let batch = rows_to_record_batch(&rows, target_fields)
-            .map_err(|e| DataFusionError::External(format!("Arrow conversion failed: {e}").into()))?;
+        let batch = rows_to_record_batch(&rows, target_fields).map_err(|e| {
+            DataFusionError::External(format!("Arrow conversion failed: {e}").into())
+        })?;
         // filter 已在 scan_filtered 应用（Exact，DataFusion 不再过滤）→ MemTable 不传 filter。
         let mem_table = MemTable::try_new(schema, vec![vec![batch]])?;
         mem_table.scan(state, mem_projection, &[], limit).await
@@ -139,7 +146,9 @@ impl TableProvider for PksTableProvider {
         Ok(parsed
             .iter()
             .map(|c| {
-                let pushable = c.as_ref().is_some_and(|col| counts.get(col.as_str()) == Some(&1));
+                let pushable = c
+                    .as_ref()
+                    .is_some_and(|col| counts.get(col.as_str()) == Some(&1));
                 if pushable {
                     TableProviderFilterPushDown::Exact
                 } else {

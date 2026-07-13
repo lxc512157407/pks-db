@@ -13,14 +13,13 @@
 use std::collections::HashMap;
 
 use pks_db::storage::camal_tuner::{
-    BitcaskParams, CamalTuner, CostModel, CostWeights,
-    WorkloadProfile,
+    BitcaskParams, CamalTuner, CostModel, CostWeights, WorkloadProfile,
 };
 use pks_db::storage::columnar_store::block::ColumnBlock;
 use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
 use pks_db::storage::columnar_store::{
-    Aggregation, ColumnDef, ColumnType, ColumnValue, ColumnarManager, ColumnarSchema,
-    ColumnarTable, Encoding, ZoneMap, BLOCK_SIZE,
+    Aggregation, BLOCK_SIZE, ColumnDef, ColumnType, ColumnValue, ColumnarManager, ColumnarSchema,
+    ColumnarTable, Encoding, ZoneMap,
 };
 use pks_db::storage::wal::reader::WalReader;
 use pks_db::storage::wal::{WalEntry, WalOpType};
@@ -330,7 +329,10 @@ mod column_block_tests {
             block.push(ColumnValue::Int64(i % 8));
         }
         block.auto_encode();
-        assert!(matches!(block.encoding, Encoding::BitPacked { bit_width: _ }));
+        assert!(matches!(
+            block.encoding,
+            Encoding::BitPacked { bit_width: _ }
+        ));
         if let Encoding::BitPacked { bit_width } = block.encoding {
             assert!(bit_width < 56, "bit_width={bit_width} 应 < 56");
         }

@@ -78,8 +78,10 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
         )));
     }
     // PROTO-002 修复：Backup/Restore 的 backup_path 路径遍历校验
-    if matches!(req.operation, DsqpOperation::Backup | DsqpOperation::Restore)
-        && let Some(path) = req.backup_path.as_deref()
+    if matches!(
+        req.operation,
+        DsqpOperation::Backup | DsqpOperation::Restore
+    ) && let Some(path) = req.backup_path.as_deref()
     {
         validate_backup_path(path)?;
     }

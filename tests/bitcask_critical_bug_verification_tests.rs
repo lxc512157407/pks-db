@@ -7,14 +7,14 @@
 //! 4. 数据一致性 - 索引与数据不匹配
 //! 5. 资源泄漏 - 文件句柄、内存
 
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 // ============================================================================
 // Bug猎杀1: 并发竞态条件
@@ -28,8 +28,18 @@ fn bug_hunt_concurrent_insert_same_key() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -57,14 +67,21 @@ fn bug_hunt_concurrent_insert_same_key() {
     }
 
     // 验证：应该只有一条记录（最后一个插入的）
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
-    assert_eq!(resp.data.len(), 1, "应该只有一条记录，实际: {}", resp.data.len());
+    assert_eq!(
+        resp.data.len(),
+        1,
+        "应该只有一条记录，实际: {}",
+        resp.data.len()
+    );
 }
 
 #[test]
@@ -75,8 +92,18 @@ fn bug_hunt_concurrent_insert_delete_same_key() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -88,7 +115,8 @@ fn bug_hunt_concurrent_insert_delete_same_key() {
         table: "test".to_string(),
         data: json!({"id": 1, "value": "initial"}),
         ..Default::default()
-    }).expect("初始插入失败");
+    })
+    .expect("初始插入失败");
 
     let mut handles = vec![];
 
@@ -125,12 +153,14 @@ fn bug_hunt_concurrent_insert_delete_same_key() {
     }
 
     // 最终状态应该是确定的：要么存在，要么不存在
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     // 不应该panic或返回错误
     println!("最终记录数: {}", resp.data.len());
@@ -144,8 +174,18 @@ fn bug_hunt_concurrent_update_same_key() {
     let entity = EntityDef {
         table_name: "counter".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "count".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "count".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -157,7 +197,8 @@ fn bug_hunt_concurrent_update_same_key() {
         table: "counter".to_string(),
         data: json!({"id": 1, "count": 0}),
         ..Default::default()
-    }).expect("初始插入失败");
+    })
+    .expect("初始插入失败");
 
     let mut handles = vec![];
 
@@ -167,17 +208,17 @@ fn bug_hunt_concurrent_update_same_key() {
         handles.push(thread::spawn(move || {
             for _ in 0..100 {
                 // 读取当前值
-                let resp = db_clone.execute(&DsqpRequest {
-                    operation: DsqpOperation::Select,
-                    table: "counter".to_string(),
-                    filters: HashMap::from([("id".to_string(), json!(1))]),
-                    ..Default::default()
-                }).expect("查询失败");
+                let resp = db_clone
+                    .execute(&DsqpRequest {
+                        operation: DsqpOperation::Select,
+                        table: "counter".to_string(),
+                        filters: HashMap::from([("id".to_string(), json!(1))]),
+                        ..Default::default()
+                    })
+                    .expect("查询失败");
 
                 if let Some(row) = resp.data.first() {
-                    let current: i64 = row.get("count")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(0);
+                    let current: i64 = row.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
 
                     // 更新
                     let _ = db_clone.execute(&DsqpRequest {
@@ -197,14 +238,18 @@ fn bug_hunt_concurrent_update_same_key() {
     }
 
     // 验证最终值
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "counter".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "counter".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
-    let final_count: i64 = resp.data.first()
+    let final_count: i64 = resp
+        .data
+        .first()
         .and_then(|row| row.get("count"))
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
@@ -229,8 +274,18 @@ fn bug_hunt_insert_max_i64_id() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -247,12 +302,14 @@ fn bug_hunt_insert_max_i64_id() {
     assert!(result.is_ok(), "插入i64::MAX应该成功");
 
     // 查询
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(i64::MAX))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(i64::MAX))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     assert_eq!(resp.data.len(), 1, "应该能查询到i64::MAX");
 }
@@ -265,8 +322,18 @@ fn bug_hunt_insert_min_i64_id() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -290,8 +357,18 @@ fn bug_hunt_batch_insert_stress() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "data".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "data".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -312,12 +389,14 @@ fn bug_hunt_batch_insert_stress() {
     println!("插入10000条记录耗时: {:?}", duration);
 
     // 验证可以查询
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(5000))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(5000))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     assert_eq!(resp.data.len(), 1);
 }
@@ -334,8 +413,18 @@ fn bug_hunt_insert_then_delete_then_insert() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "version".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "version".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -347,7 +436,8 @@ fn bug_hunt_insert_then_delete_then_insert() {
         table: "test".to_string(),
         data: json!({"id": 1, "version": 1}),
         ..Default::default()
-    }).expect("第一次插入失败");
+    })
+    .expect("第一次插入失败");
 
     // 删除
     db.execute(&DsqpRequest {
@@ -355,7 +445,8 @@ fn bug_hunt_insert_then_delete_then_insert() {
         table: "test".to_string(),
         filters: HashMap::from([("id".to_string(), json!(1))]),
         ..Default::default()
-    }).expect("删除失败");
+    })
+    .expect("删除失败");
 
     // 第二次插入（相同id，不同version）
     db.execute(&DsqpRequest {
@@ -363,19 +454,25 @@ fn bug_hunt_insert_then_delete_then_insert() {
         table: "test".to_string(),
         data: json!({"id": 1, "version": 2}),
         ..Default::default()
-    }).expect("第二次插入失败");
+    })
+    .expect("第二次插入失败");
 
     // 查询
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     assert_eq!(resp.data.len(), 1, "应该只有一条记录");
 
-    let version = resp.data[0].get("version").and_then(|v| v.as_i64()).unwrap_or(0);
+    let version = resp.data[0]
+        .get("version")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
     assert_eq!(version, 2, "应该是version=2，实际: {}", version);
 }
 
@@ -387,25 +484,41 @@ fn bug_hunt_update_nonexistent_key() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
     db.create_table(entity).expect("创建表失败");
 
     // 更新不存在的记录
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Update,
-        table: "test".to_string(),
-        data: json!({"value": "updated"}),
-        filters: HashMap::from([("id".to_string(), json!(999))]),
-        ..Default::default()
-    }).expect("更新应成功");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Update,
+            table: "test".to_string(),
+            data: json!({"value": "updated"}),
+            filters: HashMap::from([("id".to_string(), json!(999))]),
+            ..Default::default()
+        })
+        .expect("更新应成功");
 
     // 应该返回affected=0
     let total = resp.total.unwrap_or(0);
-    assert_eq!(total, 0, "更新不存在的记录应返回affected=0，实际: {}", total);
+    assert_eq!(
+        total, 0,
+        "更新不存在的记录应返回affected=0，实际: {}",
+        total
+    );
 }
 
 // ============================================================================
@@ -454,8 +567,18 @@ fn bug_hunt_null_bytes_in_data() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -473,12 +596,14 @@ fn bug_hunt_null_bytes_in_data() {
     match result {
         Ok(_) => {
             // 查询回来
-            let resp = db.execute(&DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "test".to_string(),
-                filters: HashMap::from([("id".to_string(), json!(1))]),
-                ..Default::default()
-            }).expect("查询失败");
+            let resp = db
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "test".to_string(),
+                    filters: HashMap::from([("id".to_string(), json!(1))]),
+                    ..Default::default()
+                })
+                .expect("查询失败");
 
             if let Some(row) = resp.data.first() {
                 let value = row.get("value").and_then(|v| v.as_str()).unwrap_or("");
@@ -505,9 +630,13 @@ fn bug_hunt_rapid_open_close() {
 
         let entity = EntityDef {
             table_name: "test".to_string(),
-            fields: vec![
-                FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            }],
             ..Default::default()
         };
         db.create_table(entity).expect("创建表失败");
@@ -535,9 +664,13 @@ fn bug_hunt_many_tables() {
     for i in 0..100 {
         let entity = EntityDef {
             table_name: format!("table_{}", i),
-            fields: vec![
-                FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            }],
             ..Default::default()
         };
         db.create_table(entity).expect("创建表失败");
@@ -555,12 +688,14 @@ fn bug_hunt_many_tables() {
 
     // 验证
     for i in 0..100 {
-        let resp = db.execute(&DsqpRequest {
-            operation: DsqpOperation::Select,
-            table: format!("table_{}", i),
-            filters: HashMap::from([("id".to_string(), json!(1))]),
-            ..Default::default()
-        }).expect("查询失败");
+        let resp = db
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: format!("table_{}", i),
+                filters: HashMap::from([("id".to_string(), json!(1))]),
+                ..Default::default()
+            })
+            .expect("查询失败");
 
         assert_eq!(resp.data.len(), 1, "表table_{}应有1条记录", i);
     }
@@ -577,9 +712,13 @@ fn bug_hunt_error_recovery() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
-        fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-        ],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
     };
     db.create_table(entity).expect("创建表失败");

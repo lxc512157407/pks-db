@@ -60,8 +60,10 @@ fn create_isolated_db(table_name: &str) -> PksDb {
 #[test]
 fn bug_verify_commit_after_commit_rejected() {
     // 目标：验证已commit的事务不能再commit（状态管理Bug）
-    let unique_table = format!("bug_test_commit_001_{}",
-        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst));
+    let unique_table = format!(
+        "bug_test_commit_001_{}",
+        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    );
     let db = create_isolated_db(&unique_table);
 
     // Arrange: 创建事务并commit
@@ -73,7 +75,10 @@ fn bug_verify_commit_after_commit_rejected() {
 
     let begin_result = db.execute(&begin_req);
     assert!(begin_result.is_ok(), "Begin should succeed");
-    let txn_id = begin_result.unwrap().data.get(0)
+    let txn_id = begin_result
+        .unwrap()
+        .data
+        .get(0)
         .and_then(|map| map.get("transaction_id"))
         .and_then(|v| v.as_str())
         .expect("transaction_id should exist")
@@ -109,8 +114,10 @@ fn bug_verify_commit_after_commit_rejected() {
 #[test]
 fn bug_verify_rollback_after_commit_rejected() {
     // 目标：验证已commit的事务不能rollback（状态管理Bug）
-    let unique_table = format!("bug_test_commit_002_{}",
-        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst));
+    let unique_table = format!(
+        "bug_test_commit_002_{}",
+        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    );
     let db = create_isolated_db(&unique_table);
 
     // Arrange: 创建事务并commit
@@ -122,7 +129,10 @@ fn bug_verify_rollback_after_commit_rejected() {
 
     let begin_result = db.execute(&begin_req);
     assert!(begin_result.is_ok());
-    let txn_id = begin_result.unwrap().data.get(0)
+    let txn_id = begin_result
+        .unwrap()
+        .data
+        .get(0)
         .and_then(|map| map.get("transaction_id"))
         .and_then(|v| v.as_str())
         .expect("transaction_id should exist")
@@ -152,7 +162,10 @@ fn bug_verify_rollback_after_commit_rejected() {
     let rollback_result = db.execute(&rollback_req);
 
     // Assert: Rollback应该被拒绝
-    assert!(rollback_result.is_err(), "Rollback after commit should be rejected");
+    assert!(
+        rollback_result.is_err(),
+        "Rollback after commit should be rejected"
+    );
 }
 
 // ============================================================================
@@ -162,8 +175,10 @@ fn bug_verify_rollback_after_commit_rejected() {
 #[test]
 fn bug_verify_double_rollback_rejected() {
     // 目标：验证已rollback的事务不能再rollback（状态管理Bug）
-    let unique_table = format!("bug_test_rollback_001_{}",
-        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst));
+    let unique_table = format!(
+        "bug_test_rollback_001_{}",
+        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    );
     let db = create_isolated_db(&unique_table);
 
     // Arrange: 创建事务
@@ -175,7 +190,10 @@ fn bug_verify_double_rollback_rejected() {
 
     let begin_result = db.execute(&begin_req);
     assert!(begin_result.is_ok());
-    let txn_id = begin_result.unwrap().data.get(0)
+    let txn_id = begin_result
+        .unwrap()
+        .data
+        .get(0)
         .and_then(|map| map.get("transaction_id"))
         .and_then(|v| v.as_str())
         .expect("transaction_id should exist")
@@ -205,7 +223,10 @@ fn bug_verify_double_rollback_rejected() {
     let rollback_result2 = db.execute(&rollback_req2);
 
     // Assert: 第二次rollback应该被拒绝
-    assert!(rollback_result2.is_err(), "Second rollback should be rejected");
+    assert!(
+        rollback_result2.is_err(),
+        "Second rollback should be rejected"
+    );
 }
 
 // ============================================================================
@@ -215,8 +236,10 @@ fn bug_verify_double_rollback_rejected() {
 #[test]
 fn bug_verify_delete_clears_cache() {
     // 目标：验证delete操作会清理缓存（缓存失效Bug）
-    let unique_table = format!("bug_test_cache_001_{}",
-        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst));
+    let unique_table = format!(
+        "bug_test_cache_001_{}",
+        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    );
     let backend = BitcaskBackend::open_memory().expect("open_memory failed");
 
     let entity = EntityDef {
@@ -262,22 +285,25 @@ fn bug_verify_delete_clears_cache() {
         .expect("row should exist");
 
     // Act: 删除数据
-    backend
-        .delete(&unique_table, 1)
-        .expect("delete failed");
+    backend.delete(&unique_table, 1).expect("delete failed");
 
     // Assert: 删除后再次get应该找不到（缓存应被清理）
     let after_delete = backend.get(&unique_table, 1);
 
     assert!(after_delete.is_ok(), "Get after delete should not error");
-    assert!(after_delete.unwrap().is_none(), "Row should not exist (cache cleared)");
+    assert!(
+        after_delete.unwrap().is_none(),
+        "Row should not exist (cache cleared)"
+    );
 }
 
 #[test]
 fn bug_verify_delete_specific_key_not_affect_other_cache() {
     // 目标：验证删除特定key不影响其他key的缓存（缓存隔离Bug）
-    let unique_table = format!("bug_test_cache_002_{}",
-        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst));
+    let unique_table = format!(
+        "bug_test_cache_002_{}",
+        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    );
     let backend = BitcaskBackend::open_memory().expect("open_memory failed");
 
     let entity = EntityDef {
@@ -324,18 +350,25 @@ fn bug_verify_delete_specific_key_not_affect_other_cache() {
         .expect("insert row2 failed");
 
     // 预热两个key的缓存
-    let _row1 = backend.get(&unique_table, 1).expect("get row1 failed").expect("row1 should exist");
-    let _row2 = backend.get(&unique_table, 2).expect("get row2 failed").expect("row2 should exist");
+    let _row1 = backend
+        .get(&unique_table, 1)
+        .expect("get row1 failed")
+        .expect("row1 should exist");
+    let _row2 = backend
+        .get(&unique_table, 2)
+        .expect("get row2 failed")
+        .expect("row2 should exist");
 
     // Act: 删除key=1
     backend.delete(&unique_table, 1).expect("delete failed");
 
     // Assert: key=2应该仍然可访问（缓存隔离）
-    let row2_after = backend
-        .get(&unique_table, 2)
-        .expect("get row2 failed");
+    let row2_after = backend.get(&unique_table, 2).expect("get row2 failed");
 
-    assert!(row2_after.is_some(), "Row2 should still exist (cache isolation works)");
+    assert!(
+        row2_after.is_some(),
+        "Row2 should still exist (cache isolation works)"
+    );
     assert_eq!(row2_after.unwrap().key, 2, "Row2 key should still be 2");
 }
 
@@ -346,8 +379,10 @@ fn bug_verify_delete_specific_key_not_affect_other_cache() {
 #[test]
 fn bug_verify_atomic_mixed_inc_and_plain() {
     // 目标：验证原子操作$inc与plain value混合处理（原子操作Bug）
-    let unique_table = format!("bug_test_atomic_mixed_001_{}",
-        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst));
+    let unique_table = format!(
+        "bug_test_atomic_mixed_001_{}",
+        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    );
     let backend = BitcaskBackend::open_memory().expect("open_memory failed");
 
     let entity = EntityDef {
@@ -391,7 +426,7 @@ fn bug_verify_atomic_mixed_inc_and_plain() {
 
     // Act: 混合操作 - age使用$inc递增，name使用plain value
     let mut ops = std::collections::HashMap::new();
-    ops.insert("age".to_string(), json!({"$inc": null}));  // 递增
+    ops.insert("age".to_string(), json!({"$inc": null})); // 递增
     ops.insert("name".to_string(), json!("Charlie")); // 直接赋值
 
     backend
@@ -406,18 +441,28 @@ fn bug_verify_atomic_mixed_inc_and_plain() {
 
     // age应该从30递增到31
     let age_value = row.get("age").expect("age field should exist");
-    assert_eq!(age_value, &CompactValue::I64(31), "Age should be incremented to 31");
+    assert_eq!(
+        age_value,
+        &CompactValue::I64(31),
+        "Age should be incremented to 31"
+    );
 
     // name应该是"Charlie"
     let name_value = row.get("name").expect("name field should exist");
-    assert_eq!(name_value, &CompactValue::String("Charlie".into()), "Name should be updated to Charlie");
+    assert_eq!(
+        name_value,
+        &CompactValue::String("Charlie".into()),
+        "Name should be updated to Charlie"
+    );
 }
 
 #[test]
 fn bug_verify_atomic_set_operator_and_plain_value() {
     // 目标：验证原子操作$set与plain value混合处理（原子操作Bug）
-    let unique_table = format!("bug_test_atomic_set_001_{}",
-        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst));
+    let unique_table = format!(
+        "bug_test_atomic_set_001_{}",
+        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    );
     let backend = BitcaskBackend::open_memory().expect("open_memory failed");
 
     let entity = EntityDef {
@@ -480,5 +525,9 @@ fn bug_verify_atomic_set_operator_and_plain_value() {
 
     // name应该保持null（$set正确生效）
     let name_value = row.get("name").expect("name field should exist");
-    assert_eq!(name_value, &CompactValue::Null, "Name should be null (set operator worked)");
+    assert_eq!(
+        name_value,
+        &CompactValue::Null,
+        "Name should be null (set operator worked)"
+    );
 }

@@ -246,7 +246,12 @@ mod http_sse_tests {
         // Assert
         assert_eq!(response.status(), hyper::StatusCode::OK);
         assert_eq!(
-            response.headers().get("Content-Type").unwrap().to_str().unwrap(),
+            response
+                .headers()
+                .get("Content-Type")
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "text/event-stream"
         );
     }

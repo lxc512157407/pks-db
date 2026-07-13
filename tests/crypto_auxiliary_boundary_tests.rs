@@ -17,7 +17,7 @@ use pks_db::crypto::big_int::{U256, U512};
 use pks_db::crypto::constant_time::{constant_time_eq, crypto_retry_backoff};
 use pks_db::crypto::hedged_nonce::generate_hedged_nonce;
 use pks_db::crypto::kdf::kdf;
-use pks_db::crypto::retry::{crypto_retry, MAX_RETRIES};
+use pks_db::crypto::retry::{MAX_RETRIES, crypto_retry};
 use pks_db::crypto::rng::{fill_random, random_bytes};
 use pks_db::crypto::safegcd::safegcd_modinv;
 use pks_db::error::PksError;
@@ -91,7 +91,7 @@ fn constant_time_eq_single_bit_flip_at_msb_differs() {
 
 /// rstest 参数化：标量长度 32 字节，不同位置单字节差异均应返回 false。
 #[rstest]
-#[case(0)]  // 首字节
+#[case(0)] // 首字节
 #[case(15)] // 中间字节
 #[case(31)] // 末字节
 fn constant_time_eq_single_byte_diff_at_any_position_returns_false(#[case] pos: usize) {
@@ -176,13 +176,13 @@ fn safegcd_kat_small_prime_exact_inverse(
     let expected = U256::new(expected_inv, 0, 0, 0);
 
     // Act
-    let inv = safegcd_modinv(&a_u, &p_u).unwrap_or_else(|| {
-        panic!("KAT 失败：{desc} 应有逆元，但返回 None")
-    });
+    let inv = safegcd_modinv(&a_u, &p_u)
+        .unwrap_or_else(|| panic!("KAT 失败：{desc} 应有逆元，但返回 None"));
 
     // Assert — 精确值断言（非仅 inv*a≡1）
     assert_eq!(
-        inv, expected,
+        inv,
+        expected,
         "KAT {desc}：期望 {expected_inv}，实际 {:?}",
         inv.to_hex()
     );
@@ -498,15 +498,17 @@ fn crypto_retry_exhaustion_calls_equal_max_retries(#[case] max: usize) {
 #[test]
 fn crypto_retry_exhaustion_error_contains_context_and_count() {
     // Arrange & Act
-    let result: Result<i32, PksError> = crypto_retry(7, "SM9 签名", || {
-        Err(None)
-    });
+    let result: Result<i32, PksError> = crypto_retry(7, "SM9 签名", || Err(None));
 
     // Assert
     let err = result.unwrap_err();
     match err {
         PksError::CryptoError(msg) => {
-            assert!(msg.contains("SM9 签名"), "错误消息应含上下文，实际 '{}'", msg);
+            assert!(
+                msg.contains("SM9 签名"),
+                "错误消息应含上下文，实际 '{}'",
+                msg
+            );
             assert!(msg.contains('7'), "错误消息应含次数 7，实际 '{}'", msg);
         }
         other => panic!("应为 CryptoError，实际 {:?}", other),
@@ -778,11 +780,11 @@ fn u512_try_div_rem_1024_small_known_values() {
 /// rstest 参数化：验证 backoff 微秒值公式 2^retry - 1（cap 1000）。
 /// 不直接断言 sleep 时长（受调度抖动影响），而是断言函数不 panic + 快速返回。
 #[rstest]
-#[case(0)]   // 2^0-1 = 0us
-#[case(1)]   // 2^1-1 = 1us
-#[case(3)]   // 2^3-1 = 7us
-#[case(10)]  // 2^10-1=1023, cap 1000us
-#[case(50)]  // 极大值，仍 cap 1000us
+#[case(0)] // 2^0-1 = 0us
+#[case(1)] // 2^1-1 = 1us
+#[case(3)] // 2^3-1 = 7us
+#[case(10)] // 2^10-1=1023, cap 1000us
+#[case(50)] // 极大值，仍 cap 1000us
 #[case(100)] // 极大值，仍 cap 1000us
 fn crypto_retry_backoff_never_panics_and_completes_quickly(#[case] retry: usize) {
     // Arrange

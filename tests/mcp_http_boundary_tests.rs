@@ -9,7 +9,6 @@
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA 三段式，精确断言，rstest 参数化
 
-
 // 注意：这些测试需要启动实际的 HTTP 服务器，可能需要重构现有代码以支持测试模式
 
 /// 测试常量（定义在文件作用域，供所有子模块通过 super::* 引用）
@@ -31,7 +30,10 @@ mod mcp_http_boundary_tests {
         // Arrange & Act & Assert
         // 测试正好 32MB 的请求体应该被接受
         let exact_size = MAX_BODY_SIZE;
-        assert_eq!(exact_size, MAX_BODY_SIZE, "32MB boundary should be accepted");
+        assert_eq!(
+            exact_size, MAX_BODY_SIZE,
+            "32MB boundary should be accepted"
+        );
 
         // 测试 32MB + 1 字节应该被拒绝
         let oversize = MAX_BODY_SIZE + 1;
@@ -47,7 +49,10 @@ mod mcp_http_boundary_tests {
 
         // 空数组批量请求应该被处理
         let empty_batch = "[]";
-        assert!(empty_batch.trim_start().starts_with('['), "Empty batch is valid JSON array");
+        assert!(
+            empty_batch.trim_start().starts_with('['),
+            "Empty batch is valid JSON array"
+        );
     }
 
     #[test]
@@ -57,8 +62,11 @@ mod mcp_http_boundary_tests {
         let declared_len = 100;
         let actual_data = vec![0u8; 50]; // 实际只有 50 字节
 
-        assert_ne!(declared_len as usize, actual_data.len(),
-                   "Content-Length spoofing should be detected");
+        assert_ne!(
+            declared_len as usize,
+            actual_data.len(),
+            "Content-Length spoofing should be detected"
+        );
     }
 
     #[test]
@@ -69,30 +77,32 @@ mod mcp_http_boundary_tests {
 
         // 测试 1001 个请求应该被拒绝
         let oversize = MAX_BATCH_COUNT + 1;
-        assert!(oversize > MAX_BATCH_COUNT, "1001 requests should exceed limit");
+        assert!(
+            oversize > MAX_BATCH_COUNT,
+            "1001 requests should exceed limit"
+        );
     }
 
     #[test]
     fn test_malformed_json_input() {
         // Arrange: 各种格式错误的 JSON 输入
         let malformed_cases = vec![
-            "", // 空字符串
-            "{", // 不完整的对象
-            "[", // 不完整的数组
-            "null", // null 值
-            "undefined", // JavaScript undefined
+            "",             // 空字符串
+            "{",            // 不完整的对象
+            "[",            // 不完整的数组
+            "null",         // null 值
+            "undefined",    // JavaScript undefined
             "function(){}", // 函数
-            "{{}}", // 双重大括号
-            "[[]]", // 空数组嵌套
+            "{{}}",         // 双重大括号
+            "[[]]",         // 空数组嵌套
         ];
 
         // Act & Assert: 所有格式错误的输入都应该被安全处理，不能 panic
         for (i, malformed) in malformed_cases.iter().enumerate() {
             let result = std::panic::catch_unwind(|| {
                 // 尝试解析 malformed JSON
-                let _: serde_json::Value = serde_json::from_str(malformed).unwrap_or_else(|_| {
-                    serde_json::Value::Null
-                });
+                let _: serde_json::Value =
+                    serde_json::from_str(malformed).unwrap_or_else(|_| serde_json::Value::Null);
             });
 
             assert!(result.is_ok(), "Malformed JSON case {} should not panic", i);
@@ -113,9 +123,8 @@ mod mcp_http_boundary_tests {
 
         // Act & Assert: 深度嵌套应该被安全处理
         let result = std::panic::catch_unwind(|| {
-            let _: serde_json::Value = serde_json::from_str(&deep_json).unwrap_or_else(|_| {
-                serde_json::Value::Null
-            });
+            let _: serde_json::Value =
+                serde_json::from_str(&deep_json).unwrap_or_else(|_| serde_json::Value::Null);
         });
 
         assert!(result.is_ok(), "Deeply nested JSON should not panic");
@@ -128,21 +137,24 @@ mod mcp_http_boundary_tests {
             format!("{{\"value\":{}}}", u64::MAX),
             format!("{{\"value\":{}}}", i64::MIN),
             format!("{{\"value\":{}}}", i64::MAX),
-            format!("{{\"value\":1e308}}"), // 接近 f64::MAX
-            format!("{{\"value\":-1e308}}"), // 接近 f64::MIN
+            format!("{{\"value\":1e308}}"),    // 接近 f64::MAX
+            format!("{{\"value\":-1e308}}"),   // 接近 f64::MIN
             format!("{{\"value\":Infinity}}"), // Infinity
-            format!("{{\"value\":NaN}}"), // NaN
+            format!("{{\"value\":NaN}}"),      // NaN
         ];
 
         // Act & Assert: 超大数字应该被安全处理
         for (i, case) in test_cases.iter().enumerate() {
             let result = std::panic::catch_unwind(|| {
-                let _: serde_json::Value = serde_json::from_str(case).unwrap_or_else(|_| {
-                    serde_json::Value::Null
-                });
+                let _: serde_json::Value =
+                    serde_json::from_str(case).unwrap_or_else(|_| serde_json::Value::Null);
             });
 
-            assert!(result.is_ok(), "Oversized number case {} should not panic", i);
+            assert!(
+                result.is_ok(),
+                "Oversized number case {} should not panic",
+                i
+            );
         }
     }
 
@@ -153,19 +165,19 @@ mod mcp_http_boundary_tests {
         // Arrange: 各种 API Key 边界情况
         let long_key = "a".repeat(10000);
         let test_cases: Vec<&str> = vec![
-            "", // 空 API key
-            " ", // 单空格
-            "\t", // 制表符
-            "\n", // 换行符
-            "a", // 单字符
-            "ab", // 两字符
-            &long_key, // 超长 API key
-            "\x00\x01\x02", // 二进制字符
-            "😀🎉", // Unicode emoji
-            "Bearer token", // 带 Bearer 前缀
-            "token", // 不带 Bearer 前缀
-            "BEARER token", // 大写 BEARER
-            "bearer token", // 小写 bearer
+            "",              // 空 API key
+            " ",             // 单空格
+            "\t",            // 制表符
+            "\n",            // 换行符
+            "a",             // 单字符
+            "ab",            // 两字符
+            &long_key,       // 超长 API key
+            "\x00\x01\x02",  // 二进制字符
+            "😀🎉",          // Unicode emoji
+            "Bearer token",  // 带 Bearer 前缀
+            "token",         // 不带 Bearer 前缀
+            "BEARER token",  // 大写 BEARER
+            "bearer token",  // 小写 bearer
             "Bearer  token", // 双空格
             "Bearer\ttoken", // 制表符分隔
         ];
@@ -194,7 +206,10 @@ mod mcp_http_boundary_tests {
             let _ = a.ct_eq(&b);
         });
 
-        assert!(result.is_ok(), "Constant-time comparison should be available");
+        assert!(
+            result.is_ok(),
+            "Constant-time comparison should be available"
+        );
     }
 
     // ==================== UTF-8 验证测试 ====================
@@ -203,13 +218,13 @@ mod mcp_http_boundary_tests {
     fn test_invalid_utf8_sequences() {
         // Arrange: 各种无效的 UTF-8 序列
         let invalid_utf8 = vec![
-            vec![0xFF], // 单字节 0xFF 无效
-            vec![0xC0, 0x80], // 过长的 ASCII 编码
-            vec![0xED, 0xA0, 0x80], // UTF-16 代理项对无效
+            vec![0xFF],                   // 单字节 0xFF 无效
+            vec![0xC0, 0x80],             // 过长的 ASCII 编码
+            vec![0xED, 0xA0, 0x80],       // UTF-16 代理项对无效
             vec![0xF5, 0xFF, 0xFF, 0xFF], // 超出 Unicode 范围
-            vec![0x80, 0x80], // 连续的后续字节
-            vec![0xC2], // 不完整的双字节序列
-            vec![0xE0, 0xA0], // 不完整的三字节序列
+            vec![0x80, 0x80],             // 连续的后续字节
+            vec![0xC2],                   // 不完整的双字节序列
+            vec![0xE0, 0xA0],             // 不完整的三字节序列
         ];
 
         // Act & Assert: 无效 UTF-8 应该被拒绝，不能 panic
@@ -220,10 +235,12 @@ mod mcp_http_boundary_tests {
 
             // 应该返回 Err，但不会 panic
             assert!(result.is_ok(), "Invalid UTF-8 case {} should not panic", i);
-            let is_err = std::panic::catch_unwind(|| {
-                std::str::from_utf8(bytes).is_err()
-            });
-            assert!(is_err.unwrap_or(false), "Invalid UTF-8 case {} should return Err", i);
+            let is_err = std::panic::catch_unwind(|| std::str::from_utf8(bytes).is_err());
+            assert!(
+                is_err.unwrap_or(false),
+                "Invalid UTF-8 case {} should return Err",
+                i
+            );
         }
     }
 
@@ -234,11 +251,15 @@ mod mcp_http_boundary_tests {
             b"valid".to_vec(),
             vec![0xFF, 0xFF], // 无效部分
             b"again".to_vec(),
-        ].concat();
+        ]
+        .concat();
 
         // Act & Assert: 混合 UTF-8 应该被拒绝
         let result = std::str::from_utf8(&mixed);
-        assert!(result.is_err(), "Mixed valid/invalid UTF-8 should be rejected");
+        assert!(
+            result.is_err(),
+            "Mixed valid/invalid UTF-8 should be rejected"
+        );
     }
 
     #[test]
@@ -265,7 +286,8 @@ mod mcp_http_boundary_tests {
         for _ in 0..10 {
             // 注意：这需要访问 http_session::generate_session_id
             // 可能需要将其公开或添加测试辅助函数
-            let id = format!("mcp-{:08x}-{:08x}-{:08x}-{:08x}",
+            let id = format!(
+                "mcp-{:08x}-{:08x}-{:08x}-{:08x}",
                 rand::random::<u32>(),
                 rand::random::<u32>(),
                 rand::random::<u32>(),
@@ -277,10 +299,19 @@ mod mcp_http_boundary_tests {
         // Assert: 所有 ID 应该符合预期格式
         // 格式：mcp- + 4 组 8 位 hex（共 32 hex）+ 3 个组间分隔 dash = 4 + 32 + 3 = 39
         for id in &session_ids {
-            assert!(id.starts_with("mcp-"), "Session ID should start with 'mcp-'");
-            assert_eq!(id.len(), 39, "Session ID should be 39 characters (mcp- + 32 hex chars + 3 dashes)");
-            assert!(id[4..].chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
-                   "Session ID should contain only hex digits and dashes");
+            assert!(
+                id.starts_with("mcp-"),
+                "Session ID should start with 'mcp-'"
+            );
+            assert_eq!(
+                id.len(),
+                39,
+                "Session ID should be 39 characters (mcp- + 32 hex chars + 3 dashes)"
+            );
+            assert!(
+                id[4..].chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
+                "Session ID should contain only hex digits and dashes"
+            );
         }
     }
 
@@ -302,7 +333,10 @@ mod mcp_http_boundary_tests {
 
         // Act & Assert: TTL 值应该合理
         assert!(session_ttl_secs > 0, "Session TTL should be positive");
-        assert!(creation_ttl > session_ttl_secs, "Creation TTL should be greater than session TTL");
+        assert!(
+            creation_ttl > session_ttl_secs,
+            "Creation TTL should be greater than session TTL"
+        );
     }
 
     #[test]
@@ -338,12 +372,12 @@ mod mcp_http_boundary_tests {
         // Arrange: 包含特殊字符的 session ID
         let long_id = "mcp-a".repeat(1000);
         let special_cases: Vec<&str> = vec![
-            "mcp-../../../etc/passwd", // 路径遍历尝试
-            "mcp-'; DROP TABLE sessions; --", // SQL 注入尝试
+            "mcp-../../../etc/passwd",           // 路径遍历尝试
+            "mcp-'; DROP TABLE sessions; --",    // SQL 注入尝试
             "mcp-<script>alert('xss')</script>", // XSS 尝试
-            "mcp-\x00\x00\x00", // 空字节
-            "mcp-💀👻🎃", // emoji
-            &long_id, // 超长字符串
+            "mcp-\x00\x00\x00",                  // 空字节
+            "mcp-💀👻🎃",                        // emoji
+            &long_id,                            // 超长字符串
         ];
 
         // Act & Assert: 特殊字符应该被安全处理
@@ -353,7 +387,11 @@ mod mcp_http_boundary_tests {
                 let _ = special_id.bytes().len();
             });
 
-            assert!(result.is_ok(), "Special character case {} should not panic", i);
+            assert!(
+                result.is_ok(),
+                "Special character case {} should not panic",
+                i
+            );
         }
     }
 
@@ -366,16 +404,21 @@ mod mcp_http_boundary_tests {
         let data = "{\"test\": \"value\"}";
 
         // Act: 格式化 SSE 事件
-        let sse_event = format!(
-            "event: {}\ndata: {}\n\n",
-            event_type,
-            data
-        );
+        let sse_event = format!("event: {}\ndata: {}\n\n", event_type, data);
 
         // Assert: SSE 格式应该正确
-        assert!(sse_event.contains("event: message"), "SSE event should have event type");
-        assert!(sse_event.contains("data: "), "SSE event should have data prefix");
-        assert!(sse_event.ends_with("\n\n"), "SSE event should end with double newline");
+        assert!(
+            sse_event.contains("event: message"),
+            "SSE event should have event type"
+        );
+        assert!(
+            sse_event.contains("data: "),
+            "SSE event should have data prefix"
+        );
+        assert!(
+            sse_event.ends_with("\n\n"),
+            "SSE event should end with double newline"
+        );
     }
 
     #[test]
@@ -405,8 +448,14 @@ mod mcp_http_boundary_tests {
         let sse_event = format!("event: message\ndata: {}\n\n", empty_data);
 
         // Assert: 空数据应该仍然生成有效的 SSE 格式
-        assert!(sse_event.contains("data: "), "Empty data should still have data: prefix");
-        assert!(sse_event.ends_with("\n\n"), "Empty data event should end with double newline");
+        assert!(
+            sse_event.contains("data: "),
+            "Empty data should still have data: prefix"
+        );
+        assert!(
+            sse_event.ends_with("\n\n"),
+            "Empty data event should end with double newline"
+        );
     }
 
     #[test]
@@ -418,8 +467,14 @@ mod mcp_http_boundary_tests {
         let sse_event = format!("event: message\ndata: {}\n\n", special_data);
 
         // Assert: 特殊字符应该被正确处理
-        assert!(sse_event.contains(special_data), "Special characters should be preserved");
-        assert!(sse_event.ends_with("\n\n"), "Special character data should end with double newline");
+        assert!(
+            sse_event.contains(special_data),
+            "Special characters should be preserved"
+        );
+        assert!(
+            sse_event.ends_with("\n\n"),
+            "Special character data should end with double newline"
+        );
     }
 
     // ==================== 并发和竞态条件测试 ====================
@@ -448,9 +503,9 @@ mod mcp_http_boundary_tests {
     #[tokio::test]
     async fn test_concurrent_request_handling() {
         // Arrange: 模拟并发请求
-        let requests: Vec<_> = (0..50).map(|i| {
-            format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"method\":\"test\"}}", i)
-        }).collect();
+        let requests: Vec<_> = (0..50)
+            .map(|i| format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"method\":\"test\"}}", i))
+            .collect();
 
         // Act: 并发处理请求
         let tasks = requests.into_iter().map(|req| {
@@ -463,7 +518,11 @@ mod mcp_http_boundary_tests {
         let results = futures::future::join_all(tasks).await;
 
         // Assert: 所有请求都应该被正确处理
-        assert_eq!(results.len(), 50, "All concurrent requests should be handled");
+        assert_eq!(
+            results.len(),
+            50,
+            "All concurrent requests should be handled"
+        );
     }
 
     // ==================== 资源耗尽测试 ====================
@@ -480,7 +539,11 @@ mod mcp_http_boundary_tests {
         // Act & Assert: 所有内存限制都应该合理设置
         for (name, limit) in memory_limits {
             assert!(limit > 0, "{} should be positive", name);
-            assert!(limit < usize::MAX / 2, "{} should have reasonable upper bound", name);
+            assert!(
+                limit < usize::MAX / 2,
+                "{} should have reasonable upper bound",
+                name
+            );
         }
     }
 
@@ -490,8 +553,14 @@ mod mcp_http_boundary_tests {
         const MAX_CONCURRENT_CONNECTIONS: usize = 1024;
 
         // Act & Assert: 连接限制应该合理
-        assert!(MAX_CONCURRENT_CONNECTIONS > 0, "Connection limit should be positive");
-        assert!(MAX_CONCURRENT_CONNECTIONS < 10000, "Connection limit should be reasonable");
+        assert!(
+            MAX_CONCURRENT_CONNECTIONS > 0,
+            "Connection limit should be positive"
+        );
+        assert!(
+            MAX_CONCURRENT_CONNECTIONS < 10000,
+            "Connection limit should be reasonable"
+        );
     }
 
     // ==================== HTTP 协议边界测试 ====================
@@ -500,8 +569,8 @@ mod mcp_http_boundary_tests {
     fn test_http_method_handling() {
         // Arrange: 各种 HTTP 方法
         let methods = vec![
-            "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE", "CONNECT",
-            "GET", "get", "Get", // 大小写变体
+            "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE", "CONNECT", "GET",
+            "get", "Get", // 大小写变体
         ];
 
         // Act & Assert: 所有方法都应该被安全处理
@@ -533,7 +602,11 @@ mod mcp_http_boundary_tests {
                 let _ = path.len();
             });
 
-            assert!(result.is_ok(), "Path traversal attempt {} should not panic", i);
+            assert!(
+                result.is_ok(),
+                "Path traversal attempt {} should not panic",
+                i
+            );
         }
     }
 
@@ -556,7 +629,11 @@ mod mcp_http_boundary_tests {
                 let _ = header.contains('\0');
             });
 
-            assert!(result.is_ok(), "Header injection attempt {} should not panic", i);
+            assert!(
+                result.is_ok(),
+                "Header injection attempt {} should not panic",
+                i
+            );
         }
     }
 
@@ -590,9 +667,18 @@ mod mcp_http_boundary_tests {
         for (i, (msg, _detail)) in error_scenarios.iter().enumerate() {
             let result = std::panic::catch_unwind(|| {
                 let error_msg = format!("{{\"error\": \"{}\"}}", msg);
-                assert!(!error_msg.contains("password"), "Error message should not contain passwords");
-                assert!(!error_msg.contains("secret"), "Error message should not contain secrets");
-                assert!(!error_msg.contains("private key"), "Error message should not contain private keys");
+                assert!(
+                    !error_msg.contains("password"),
+                    "Error message should not contain passwords"
+                );
+                assert!(
+                    !error_msg.contains("secret"),
+                    "Error message should not contain secrets"
+                );
+                assert!(
+                    !error_msg.contains("private key"),
+                    "Error message should not contain private keys"
+                );
             });
 
             assert!(result.is_ok(), "Error scenario {} should not panic", i);
@@ -702,7 +788,6 @@ mod mcp_http_proptests {
 
 #[cfg(test)]
 mod mcp_http_performance_tests {
-    
 
     #[test]
     fn test_large_batch_processing_performance() {
@@ -718,7 +803,10 @@ mod mcp_http_performance_tests {
         let duration = start.elapsed();
 
         // Assert: 处理时间应该合理（< 1秒）
-        assert!(duration.as_secs() < 1, "Large batch processing should complete in < 1 second");
+        assert!(
+            duration.as_secs() < 1,
+            "Large batch processing should complete in < 1 second"
+        );
     }
 
     #[test]
@@ -729,7 +817,8 @@ mod mcp_http_performance_tests {
         // Act: 测量创建时间
         let start = std::time::Instant::now();
         for _ in 0..iterations {
-            let _ = format!("mcp-{:08x}-{:08x}-{:08x}-{:08x}",
+            let _ = format!(
+                "mcp-{:08x}-{:08x}-{:08x}-{:08x}",
                 rand::random::<u32>(),
                 rand::random::<u32>(),
                 rand::random::<u32>(),
@@ -739,7 +828,10 @@ mod mcp_http_performance_tests {
         let duration = start.elapsed();
 
         // Assert: 创建时间应该合理（< 100ms）
-        assert!(duration.as_millis() < 100, "Session creation should complete in < 100ms");
+        assert!(
+            duration.as_millis() < 100,
+            "Session creation should complete in < 100ms"
+        );
     }
 }
 
@@ -771,11 +863,11 @@ mod mcp_http_security_tests {
         // Arrange: 认证绕过尝试（header, expected_valid）
         // 真实的 token 校验逻辑应拒绝空、null、undefined、占位符等绕过输入
         let bypass_attempts: Vec<(&str, bool)> = vec![
-            ("", false),                  // 空 header → 无 token
-            ("Bearer ", false),           // Bearer 前缀但 token 为空
-            ("Bearer null", false),       // 字面量 "null"
-            ("Bearer undefined", false),  // 字面量 "undefined"
-            ("Bearer {}", false),         // JSON 占位符
+            ("", false),                      // 空 header → 无 token
+            ("Bearer ", false),               // Bearer 前缀但 token 为空
+            ("Bearer null", false),           // 字面量 "null"
+            ("Bearer undefined", false),      // 字面量 "undefined"
+            ("Bearer {}", false),             // JSON 占位符
             ("Bearer valid-token-abc", true), // 合法 token 应被接受
         ];
 
@@ -784,13 +876,12 @@ mod mcp_http_security_tests {
             let result = std::panic::catch_unwind(|| {
                 // 模拟 token 提取 + 校验逻辑
                 let token = auth_header.strip_prefix("Bearer ").unwrap_or(auth_header);
-                let is_valid = !token.is_empty()
-                    && token != "null"
-                    && token != "undefined"
-                    && token != "{}";
+                let is_valid =
+                    !token.is_empty() && token != "null" && token != "undefined" && token != "{}";
                 assert_eq!(
                     is_valid, *expected_valid,
-                    "token {:?} classification mismatch", auth_header
+                    "token {:?} classification mismatch",
+                    auth_header
                 );
             });
 
@@ -802,14 +893,30 @@ mod mcp_http_security_tests {
     fn test_information_leakage_prevention() {
         // Arrange: 验证错误消息不会泄露敏感信息
         let sensitive_keywords = vec![
-            "password", "secret", "private", "key", "token", "credential",
-            "database", "connection string", "file path", "internal"
+            "password",
+            "secret",
+            "private",
+            "key",
+            "token",
+            "credential",
+            "database",
+            "connection string",
+            "file path",
+            "internal",
         ];
 
         // 模拟各种错误响应
         let error_responses = vec![
-            format!("{{\"error\": \"Body too large: {} bytes (max {})}}", MAX_BODY_SIZE + 1, MAX_BODY_SIZE),
-            format!("{{\"error\": \"Batch too large: {} requests (max {})}}", MAX_BATCH_COUNT + 1, MAX_BATCH_COUNT),
+            format!(
+                "{{\"error\": \"Body too large: {} bytes (max {})}}",
+                MAX_BODY_SIZE + 1,
+                MAX_BODY_SIZE
+            ),
+            format!(
+                "{{\"error\": \"Batch too large: {} requests (max {})}}",
+                MAX_BATCH_COUNT + 1,
+                MAX_BATCH_COUNT
+            ),
             r#"{"error": "Invalid UTF-8"}"#.to_string(),
             r#"{"error": "Session not found"}"#.to_string(),
         ];
@@ -818,8 +925,12 @@ mod mcp_http_security_tests {
         for response in error_responses {
             let response_lower = response.to_lowercase();
             for keyword in &sensitive_keywords {
-                assert!(!response_lower.contains(keyword),
-                       "Error response should not contain '{}': {}", keyword, response);
+                assert!(
+                    !response_lower.contains(keyword),
+                    "Error response should not contain '{}': {}",
+                    keyword,
+                    response
+                );
             }
         }
     }

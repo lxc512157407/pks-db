@@ -72,7 +72,9 @@ pub fn detect_ssd() -> bool {
 
         // 检测 SSD 关键字（SCSI 通常也包含 SSD，NVMe 明确是 SSD）
         let output_lower = output.to_lowercase();
-        output_lower.contains("ssd") || output_lower.contains("nvme") || output_lower.contains("scsi")
+        output_lower.contains("ssd")
+            || output_lower.contains("nvme")
+            || output_lower.contains("scsi")
     }
 
     #[cfg(target_os = "linux")]

@@ -4,7 +4,6 @@
 /// - DiskANN PQ 对 dim=0 / num_subspaces=0 / 短向量不 panic，安全降级
 /// - RLE 解压对畸形奇数字节压缩流返回 Err，而非越界 panic
 /// - RegionMeta 对 stripe_size=0 和计数溢出不 panic，安全饱和或归一化
-
 use pks_db::storage::diskann::{PqCodec, PqConfig};
 use pks_db::storage::pipeline_core::compress::{Compressor, RleCompressor};
 use pks_db::storage::region::RegionMeta;
@@ -95,7 +94,11 @@ fn bughunt_r9_pq_distance_short_query_returns_max_instead_of_panic() {
 
     let distance = codec.asymmetric_distance(&[1.0, 2.0], &code);
 
-    assert_eq!(distance, f32::MAX, "短 query 应返回最大距离，避免 panic/误排前列");
+    assert_eq!(
+        distance,
+        f32::MAX,
+        "短 query 应返回最大距离，避免 panic/误排前列"
+    );
 }
 
 #[test]
@@ -107,7 +110,10 @@ fn bughunt_r9_pq_distance_table_short_query_returns_empty() {
 
     let table = codec.distance_table(&[1.0, 2.0]);
 
-    assert!(table.is_empty(), "短 query 的 distance_table 应安全返回空表");
+    assert!(
+        table.is_empty(),
+        "短 query 的 distance_table 应安全返回空表"
+    );
 }
 
 #[test]

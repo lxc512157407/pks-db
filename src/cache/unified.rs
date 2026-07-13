@@ -8,8 +8,8 @@
 //! 3. 统一缓存管理器（UnifiedCacheManager）
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 /// 统一查询表示（SQL 和 DSQP 都转换为这种格式）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,23 +175,29 @@ impl QueryNormalizer {
     }
 
     fn normalize_filters(filters: &HashMap<String, String>) -> Vec<FilterCondition> {
-        filters.iter().map(|(key, value)| {
-            // 提取操作符（DSQP 格式：field.operator 或 field）
-            let (field, operator) = if key.contains('.') {
-                let parts: Vec<&str> = key.split('.').collect();
-                (parts[0].to_string(), parts.get(1).unwrap_or(&"=").to_string())
-            } else {
-                (key.clone(), "=".to_string())
-            };
+        filters
+            .iter()
+            .map(|(key, value)| {
+                // 提取操作符（DSQP 格式：field.operator 或 field）
+                let (field, operator) = if key.contains('.') {
+                    let parts: Vec<&str> = key.split('.').collect();
+                    (
+                        parts[0].to_string(),
+                        parts.get(1).unwrap_or(&"=").to_string(),
+                    )
+                } else {
+                    (key.clone(), "=".to_string())
+                };
 
-            let is_range = matches!(operator.as_str(), ">" | "<" | ">=" | "<=");
+                let is_range = matches!(operator.as_str(), ">" | "<" | ">=" | "<=");
 
-            FilterCondition {
-                field,
-                operator,
-                is_range,
-            }
-        }).collect()
+                FilterCondition {
+                    field,
+                    operator,
+                    is_range,
+                }
+            })
+            .collect()
     }
 }
 
@@ -279,13 +285,11 @@ mod tests {
             operation: "SELECT".to_string(),
             table: "users".to_string(),
             projections: vec!["id".to_string(), "name".to_string()],
-            filters: vec![
-                FilterCondition {
-                    field: "age".to_string(),
-                    operator: ">".to_string(),
-                    is_range: true,
-                },
-            ],
+            filters: vec![FilterCondition {
+                field: "age".to_string(),
+                operator: ">".to_string(),
+                is_range: true,
+            }],
             order_by: vec![],
             limit: Some(10),
             offset: None,

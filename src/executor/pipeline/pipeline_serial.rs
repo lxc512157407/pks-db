@@ -50,7 +50,12 @@ impl DsqpExecutor {
                         &mut context,
                     );
                     if policy == ErrorPolicy::FailFast {
-                        return self.failfast_on_step_error(req, step, step_results, error.to_string());
+                        return self.failfast_on_step_error(
+                            req,
+                            step,
+                            step_results,
+                            error.to_string(),
+                        );
                     }
                     if policy == ErrorPolicy::Abort {
                         return self.abort_on_step_error(

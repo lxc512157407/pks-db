@@ -2,8 +2,8 @@
 
 use pks_db::storage::vector::distance::{DistanceMetric, distance, normalize};
 use pks_db::storage::vector::gptuner::{DatasetProfile, GPTuner, GPTunerConfig};
-use pks_db::storage::vector::sq::{SqCodec, SqConfig};
 use pks_db::storage::vector::litune::{QueryObservation, TunableParam};
+use pks_db::storage::vector::sq::{SqCodec, SqConfig};
 
 #[test]
 fn distance_l2_length_mismatch_consistent() {
@@ -40,7 +40,11 @@ fn distance_cosine_zero_vector() {
 
 #[test]
 fn distance_ip_negative() {
-    let d = distance(&[1.0, 2.0, 3.0], &[1.0, 2.0, 3.0], DistanceMetric::InnerProduct);
+    let d = distance(
+        &[1.0, 2.0, 3.0],
+        &[1.0, 2.0, 3.0],
+        DistanceMetric::InnerProduct,
+    );
     assert!(d < 0.0);
 }
 
@@ -57,7 +61,9 @@ fn normalize_inf_no_nan() {
 fn normalize_zero_unchanged() {
     let mut v = vec![0.0f32, 0.0, 0.0];
     normalize(&mut v);
-    for &x in &v { assert!((x - 0.0).abs() < 0.001); }
+    for &x in &v {
+        assert!((x - 0.0).abs() < 0.001);
+    }
 }
 
 #[test]
@@ -77,7 +83,11 @@ fn sq_roundtrip() {
     let dec = codec.decode(&code).unwrap();
     let errs = codec.max_error();
     for i in 0..4 {
-        assert!((orig[i] - dec[i]).abs() <= errs[i] + 0.5, "dim {} err too large", i);
+        assert!(
+            (orig[i] - dec[i]).abs() <= errs[i] + 0.5,
+            "dim {} err too large",
+            i
+        );
     }
 }
 
@@ -110,8 +120,14 @@ fn sq_out_of_range_clamps() {
 fn gptuner_small_dataset() {
     let mut t = GPTuner::new(GPTunerConfig::default());
     let rec = t.recommend(&DatasetProfile {
-        vector_count: 100, dimensions: 64, avg_query_latency_us: 10.0,
-        target_recall: 0.9, filter_selectivity: 1.0, growth_rate: 10, has_ssd: false, memory_mb: 1024,
+        vector_count: 100,
+        dimensions: 64,
+        avg_query_latency_us: 10.0,
+        target_recall: 0.9,
+        filter_selectivity: 1.0,
+        growth_rate: 10,
+        has_ssd: false,
+        memory_mb: 1024,
     });
     assert_eq!(rec.params[&TunableParam::EfSearch], 50);
     assert_eq!(rec.params[&TunableParam::M], 8);
@@ -121,8 +137,14 @@ fn gptuner_small_dataset() {
 fn gptuner_large_dataset() {
     let mut t = GPTuner::new(GPTunerConfig::default());
     let rec = t.recommend(&DatasetProfile {
-        vector_count: 10_000_000, dimensions: 256, avg_query_latency_us: 100.0,
-        target_recall: 0.99, filter_selectivity: 0.05, growth_rate: 10000, has_ssd: true, memory_mb: 8192,
+        vector_count: 10_000_000,
+        dimensions: 256,
+        avg_query_latency_us: 100.0,
+        target_recall: 0.99,
+        filter_selectivity: 0.05,
+        growth_rate: 10000,
+        has_ssd: true,
+        memory_mb: 8192,
     });
     assert_eq!(rec.params[&TunableParam::EfSearch], 600);
     assert_eq!(rec.params[&TunableParam::M], 48);
@@ -133,10 +155,20 @@ fn gptuner_large_dataset() {
 fn gptuner_feedback_retune() {
     let mut t = GPTuner::new(GPTunerConfig::default());
     t.recommend(&DatasetProfile {
-        vector_count: 10000, dimensions: 128, avg_query_latency_us: 100.0,
-        target_recall: 0.9, filter_selectivity: 0.5, growth_rate: 0, has_ssd: false, memory_mb: 1024,
+        vector_count: 10000,
+        dimensions: 128,
+        avg_query_latency_us: 100.0,
+        target_recall: 0.9,
+        filter_selectivity: 0.5,
+        growth_rate: 0,
+        has_ssd: false,
+        memory_mb: 1024,
     });
-    let ret = t.feedback(QueryObservation { latency_us: 80.0, recall: 0.5, query_count: 10 });
+    let ret = t.feedback(QueryObservation {
+        latency_us: 80.0,
+        recall: 0.5,
+        query_count: 10,
+    });
     assert!(ret.is_some());
 }
 
@@ -144,10 +176,20 @@ fn gptuner_feedback_retune() {
 fn gptuner_feedback_normal_none() {
     let mut t = GPTuner::new(GPTunerConfig::default());
     t.recommend(&DatasetProfile {
-        vector_count: 10000, dimensions: 128, avg_query_latency_us: 100.0,
-        target_recall: 0.9, filter_selectivity: 0.5, growth_rate: 0, has_ssd: false, memory_mb: 1024,
+        vector_count: 10000,
+        dimensions: 128,
+        avg_query_latency_us: 100.0,
+        target_recall: 0.9,
+        filter_selectivity: 0.5,
+        growth_rate: 0,
+        has_ssd: false,
+        memory_mb: 1024,
     });
-    let ret = t.feedback(QueryObservation { latency_us: 80.0, recall: 0.88, query_count: 10 });
+    let ret = t.feedback(QueryObservation {
+        latency_us: 80.0,
+        recall: 0.88,
+        query_count: 10,
+    });
     assert!(ret.is_none());
 }
 
@@ -155,8 +197,14 @@ fn gptuner_feedback_normal_none() {
 fn gptuner_stats() {
     let mut t = GPTuner::new(GPTunerConfig::default());
     t.recommend(&DatasetProfile {
-        vector_count: 5000, dimensions: 64, avg_query_latency_us: 20.0,
-        target_recall: 0.85, filter_selectivity: 1.0, growth_rate: 0, has_ssd: false, memory_mb: 512,
+        vector_count: 5000,
+        dimensions: 64,
+        avg_query_latency_us: 20.0,
+        target_recall: 0.85,
+        filter_selectivity: 1.0,
+        growth_rate: 0,
+        has_ssd: false,
+        memory_mb: 512,
     });
     let s = t.stats();
     assert!(s.initialized);

@@ -136,7 +136,13 @@ impl GcWorker {
         let thread = std::thread::Builder::new()
             .name("pks-gc-worker".into())
             .spawn(move || {
-                Self::run_callbacks(check_fn, compact_fn, interval, shutdown_clone, gc_counter_clone);
+                Self::run_callbacks(
+                    check_fn,
+                    compact_fn,
+                    interval,
+                    shutdown_clone,
+                    gc_counter_clone,
+                );
             })
             .ok()?;
 

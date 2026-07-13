@@ -6,10 +6,10 @@
 //! 3. 缓存容量自适应（根据负载调整）
 
 use moka::sync::Cache;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
-use std::collections::HashMap;
 
 /// 智能缓存配置
 #[derive(Debug, Clone)]
@@ -35,13 +35,13 @@ pub struct IntelligentCacheConfig {
 impl Default for IntelligentCacheConfig {
     fn default() -> Self {
         Self {
-            base_ttl_secs: 300,          // 5分钟
-            max_ttl_secs: 3600,          // 1小时
-            min_ttl_secs: 60,            // 1分钟
+            base_ttl_secs: 300, // 5分钟
+            max_ttl_secs: 3600, // 1小时
+            min_ttl_secs: 60,   // 1分钟
             base_capacity: 1000,
             max_capacity: 10000,
-            warmup_threshold: 0.5,       // 50%命中率
-            ttl_adjustment_factor: 0.2,  // 20%调整
+            warmup_threshold: 0.5,           // 50%命中率
+            ttl_adjustment_factor: 0.2,      // 20%调整
             capacity_adjustment_factor: 0.5, // 50%调整
         }
     }
@@ -129,7 +129,8 @@ impl IntelligentCacheManager {
 
         // 更新模式统计
         let mut stats = self.pattern_stats.write().unwrap();
-        let pattern_stat = stats.entry(pattern.to_string())
+        let pattern_stat = stats
+            .entry(pattern.to_string())
             .or_insert_with(|| Arc::new(PatternStats::new(pattern.to_string())));
 
         pattern_stat.access_count.fetch_add(1, Ordering::Relaxed);
@@ -177,7 +178,8 @@ impl IntelligentCacheManager {
             );
 
             for pattern_stat in hot_patterns.iter().take(warmup_count) {
-                tracing::debug!("预热模式: {} (访问次数: {})",
+                tracing::debug!(
+                    "预热模式: {} (访问次数: {})",
                     pattern_stat.pattern,
                     pattern_stat.access_count.load(Ordering::Relaxed)
                 );
@@ -205,13 +207,13 @@ impl IntelligentCacheManager {
             // 高命中率：增加 TTL
             new_ttl = std::cmp::min(
                 config.max_ttl_secs,
-                (current_ttl as f64 * (1.0 + config.ttl_adjustment_factor)) as u64
+                (current_ttl as f64 * (1.0 + config.ttl_adjustment_factor)) as u64,
             );
         } else if overall_hit_ratio < 0.3 {
             // 低命中率：减少 TTL
             new_ttl = std::cmp::max(
                 config.min_ttl_secs,
-                (current_ttl as f64 * (1.0 - config.ttl_adjustment_factor)) as u64
+                (current_ttl as f64 * (1.0 - config.ttl_adjustment_factor)) as u64,
             );
         }
 
@@ -221,7 +223,9 @@ impl IntelligentCacheManager {
 
             tracing::info!(
                 "TTL 动态调整: {}s -> {}s (命中率: {:.1}%)",
-                current_ttl, new_ttl, overall_hit_ratio * 100.0
+                current_ttl,
+                new_ttl,
+                overall_hit_ratio * 100.0
             );
         }
     }
@@ -231,7 +235,8 @@ impl IntelligentCacheManager {
         let config = self.config.read().unwrap();
         let stats = self.pattern_stats.read().unwrap();
 
-        let active_patterns = stats.values()
+        let active_patterns = stats
+            .values()
             .filter(|p| {
                 let accesses = p.access_count.load(Ordering::Relaxed);
                 accesses > 10 // 活跃模式：访问次数 > 10
@@ -246,13 +251,13 @@ impl IntelligentCacheManager {
             // 活跃模式接近容量上限：增加容量
             new_capacity = std::cmp::min(
                 config.max_capacity,
-                (current_capacity as f64 * (1.0 + config.capacity_adjustment_factor)) as u64
+                (current_capacity as f64 * (1.0 + config.capacity_adjustment_factor)) as u64,
             );
         } else if active_patterns < current_capacity as usize / 4 {
             // 活跃模式很少：减少容量
             new_capacity = std::cmp::max(
                 config.base_capacity,
-                (current_capacity as f64 * (1.0 - config.capacity_adjustment_factor)) as u64
+                (current_capacity as f64 * (1.0 - config.capacity_adjustment_factor)) as u64,
             );
         }
 
@@ -262,7 +267,9 @@ impl IntelligentCacheManager {
 
             tracing::info!(
                 "容量动态调整: {} -> {} (活跃模式数: {})",
-                current_capacity, new_capacity, active_patterns
+                current_capacity,
+                new_capacity,
+                active_patterns
             );
         }
     }
@@ -309,14 +316,16 @@ impl IntelligentCacheManager {
             b_accesses.cmp(&a_accesses)
         });
 
-        patterns.iter().take(limit).map(|p| {
-            PatternRanking {
+        patterns
+            .iter()
+            .take(limit)
+            .map(|p| PatternRanking {
                 pattern: p.pattern.clone(),
                 access_count: p.access_count.load(Ordering::Relaxed),
                 hit_count: p.hit_count.load(Ordering::Relaxed),
                 hit_ratio: p.hit_ratio(),
-            }
-        }).collect()
+            })
+            .collect()
     }
 }
 

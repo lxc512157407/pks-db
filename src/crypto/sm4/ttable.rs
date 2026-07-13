@@ -149,7 +149,13 @@ mod tests {
     /// 验证 T-table 结果与分步计算一致
     #[test]
     fn ttable_matches_step_by_step() {
-        for &test_val in &[0x01234567u32, 0x89ABCDEF, 0xFFFFFFFF, 0x00000000, 0xdeadbeef] {
+        for &test_val in &[
+            0x01234567u32,
+            0x89ABCDEF,
+            0xFFFFFFFF,
+            0x00000000,
+            0xdeadbeef,
+        ] {
             // T-table 结果
             let ttable_result = transform_t_ttable(test_val);
 

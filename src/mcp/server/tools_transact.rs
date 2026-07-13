@@ -13,11 +13,7 @@ use super::tools_translate::parse_legacy_operation;
 
 impl super::McpServer {
     /// 填充 transact(saga/pipeline) 的步骤、补偿、错误策略
-    pub fn apply_transact_fields(
-        &self,
-        req: &mut DsqpRequest,
-        args: &Value,
-    ) -> Result<(), String> {
+    pub fn apply_transact_fields(&self, req: &mut DsqpRequest, args: &Value) -> Result<(), String> {
         match req.operation {
             DsqpOperation::Saga => {
                 let steps_arr = args

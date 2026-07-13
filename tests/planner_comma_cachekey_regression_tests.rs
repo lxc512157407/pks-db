@@ -42,11 +42,13 @@ fn comma_separated_tables_both_extracted() {
     let plan = planner.plan(&req, None);
     assert!(
         plan.involved_tables.iter().any(|t| t == "users"),
-        "应提取 users: {:?}", plan.involved_tables
+        "应提取 users: {:?}",
+        plan.involved_tables
     );
     assert!(
         plan.involved_tables.iter().any(|t| t == "orders"),
-        "应提取 orders（修复前会被漏掉）: {:?}", plan.involved_tables
+        "应提取 orders（修复前会被漏掉）: {:?}",
+        plan.involved_tables
     );
 }
 
@@ -59,7 +61,9 @@ fn comma_separated_three_tables_all_extracted() {
     for t in &["a", "b", "c"] {
         assert!(
             plan.involved_tables.iter().any(|x| x == t),
-            "应提取 {}: {:?}", t, plan.involved_tables
+            "应提取 {}: {:?}",
+            t,
+            plan.involved_tables
         );
     }
 }
@@ -106,16 +110,19 @@ fn different_query_text_not_share_cache() {
     // A 的缓存计划必须含 orders，不含 products
     assert!(
         cached_a.involved_tables.iter().any(|t| t == "orders"),
-        "A 的缓存计划应含 orders: {:?}", cached_a.involved_tables
+        "A 的缓存计划应含 orders: {:?}",
+        cached_a.involved_tables
     );
     assert!(
         !cached_a.involved_tables.iter().any(|t| t == "products"),
-        "A 的缓存计划不应含 products（缓存污染）: {:?}", cached_a.involved_tables
+        "A 的缓存计划不应含 products（缓存污染）: {:?}",
+        cached_a.involved_tables
     );
     // B 的缓存计划必须含 products
     assert!(
         cached_b.involved_tables.iter().any(|t| t == "products"),
-        "B 的缓存计划应含 products: {:?}", cached_b.involved_tables
+        "B 的缓存计划应含 products: {:?}",
+        cached_b.involved_tables
     );
 
     // 计划本身正确性（与直接 plan 一致）
@@ -134,5 +141,8 @@ fn no_query_text_caches_normally() {
         ..Default::default()
     };
     planner.plan(&req, None);
-    assert!(planner.cached_plan(&req).is_some(), "无 query_text 也应缓存");
+    assert!(
+        planner.cached_plan(&req).is_some(),
+        "无 query_text 也应缓存"
+    );
 }

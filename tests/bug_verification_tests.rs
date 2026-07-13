@@ -4,9 +4,9 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
-use std::collections::HashMap;
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+use std::collections::HashMap;
 
 #[test]
 fn verify_bug2_update_nonexistent_record() {
@@ -64,7 +64,10 @@ fn verify_bug2_update_nonexistent_record() {
     // 验证：UPDATE不存在的记录应该返回错误状态
     assert!(update_result.is_ok(), "UPDATE should return Ok response");
     let response = update_result.unwrap();
-    assert_eq!(response.status, "error", "UPDATE nonexistent record should return error status");
+    assert_eq!(
+        response.status, "error",
+        "UPDATE nonexistent record should return error status"
+    );
     assert!(response.error.is_some(), "Should have error message");
     assert_eq!(response.total, Some(0), "Should affect 0 rows");
 

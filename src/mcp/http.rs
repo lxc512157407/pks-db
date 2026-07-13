@@ -204,9 +204,12 @@ fn cors_allowed_origins() -> Option<Vec<String>> {
     static ALLOWED: OnceLock<Option<Vec<String>>> = OnceLock::new();
     ALLOWED
         .get_or_init(|| {
-            std::env::var("PKS_SERVER_ALLOWED_ORIGINS")
-                .ok()
-                .map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+            std::env::var("PKS_SERVER_ALLOWED_ORIGINS").ok().map(|v| {
+                v.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
         })
         .clone()
 }
@@ -607,10 +610,8 @@ async fn handle_sql_post_internal(
         };
         if let Some(chunk) = frame.data_ref() {
             if body_bytes.len().saturating_add(chunk.len()) > MAX_BODY_SIZE {
-                let error_resp = SqlResponse::error(format!(
-                    "Body too large: exceeds {} bytes",
-                    MAX_BODY_SIZE
-                ));
+                let error_resp =
+                    SqlResponse::error(format!("Body too large: exceeds {} bytes", MAX_BODY_SIZE));
                 return Ok(json_response(
                     StatusCode::BAD_REQUEST,
                     &serde_json::to_value(&error_resp)
@@ -626,7 +627,8 @@ async fn handle_sql_post_internal(
             let error_resp = SqlResponse::error(format!("JSON 解析失败: {}", e));
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
-                &serde_json::to_value(&error_resp).unwrap_or_else(|_| json!({"error": "序列化失败"})),
+                &serde_json::to_value(&error_resp)
+                    .unwrap_or_else(|_| json!({"error": "序列化失败"})),
             ));
         }
     };

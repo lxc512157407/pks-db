@@ -12,9 +12,9 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
-use std::collections::HashMap;
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+use std::collections::HashMap;
 
 // ============================================================================
 // 辅助函数
@@ -36,7 +36,7 @@ fn create_test_db_with_indexed_fields() -> PksDb {
                 name: "name".to_string(),
                 field_type: FieldType::String,
                 primary_key: false,
-                indexed: true,  // 标记为索引字段
+                indexed: true, // 标记为索引字段
                 ..Default::default()
             },
             FieldDef {
@@ -49,14 +49,15 @@ fn create_test_db_with_indexed_fields() -> PksDb {
                 name: "category".to_string(),
                 field_type: FieldType::String,
                 primary_key: false,
-                indexed: true,  // 标记为索引字段
+                indexed: true, // 标记为索引字段
                 ..Default::default()
             },
         ],
         ..Default::default()
     };
 
-    db.create_table(product_entity).expect("create table failed");
+    db.create_table(product_entity)
+        .expect("create table failed");
     db
 }
 
@@ -98,7 +99,10 @@ fn indexed_field_with_special_characters() {
     }
 
     // 至少有一些特殊字符应该被成功处理
-    assert!(inserted_count >= special_values.len() - 2, "特殊字符在索引字段中应该被正确处理");
+    assert!(
+        inserted_count >= special_values.len() - 2,
+        "特殊字符在索引字段中应该被正确处理"
+    );
 
     // 查询特殊字符数据
     let select = DsqpRequest {
@@ -110,7 +114,10 @@ fn indexed_field_with_special_characters() {
     };
 
     let result = db.execute(&select);
-    assert!(result.is_ok() || result.is_err(), "索引字段查询应该有明确结果");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "索引字段查询应该有明确结果"
+    );
 }
 
 #[test]
@@ -143,7 +150,10 @@ fn indexed_field_with_unicode_emojis() {
     }
 
     // Emoji应该被正确处理
-    assert!(inserted_count >= emoji_products.len() - 1, "emoji在索引字段中应该被正确处理");
+    assert!(
+        inserted_count >= emoji_products.len() - 1,
+        "emoji在索引字段中应该被正确处理"
+    );
 }
 
 #[test]
@@ -195,7 +205,10 @@ fn indexed_field_with_very_long_strings() {
     let result = db.execute(&insert);
 
     // 超长字符串应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "超长字符串索引应该被正确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "超长字符串索引应该被正确处理"
+    );
 
     // 如果插入成功，尝试查询
     if result.is_ok() {
@@ -208,7 +221,10 @@ fn indexed_field_with_very_long_strings() {
         };
 
         let select_result = db.execute(&select);
-        assert!(select_result.is_ok() || select_result.is_err(), "超长字符串查询应该有明确结果");
+        assert!(
+            select_result.is_ok() || select_result.is_err(),
+            "超长字符串查询应该有明确结果"
+        );
     }
 }
 
@@ -249,8 +265,10 @@ fn indexed_field_with_sql_injection_attempts() {
     }
 
     // SQL注入尝试应该被安全处理
-    assert!(inserted_count + error_count == sql_injection_attempts.len(),
-           "所有SQL注入尝试都应该有明确处理结果");
+    assert!(
+        inserted_count + error_count == sql_injection_attempts.len(),
+        "所有SQL注入尝试都应该有明确处理结果"
+    );
 
     // 查询所有注入尝试的数据
     let select = DsqpRequest {
@@ -262,7 +280,10 @@ fn indexed_field_with_sql_injection_attempts() {
     };
 
     let result = db.execute(&select);
-    assert!(result.is_ok() || result.is_err(), "查询注入数据应该有明确结果");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "查询注入数据应该有明确结果"
+    );
 }
 
 // ============================================================================
@@ -330,7 +351,10 @@ fn rapid_insert_update_delete_with_indexed_field() {
     let select = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "products".to_string(),
-        filters: HashMap::from([("products".to_string(), json!({"name": "UpdatedCycleProduct1"}))]),
+        filters: HashMap::from([(
+            "products".to_string(),
+            json!({"name": "UpdatedCycleProduct1"}),
+        )]),
         fields: HashMap::from([("products".to_string(), vec!["name".to_string()])]),
         ..Default::default()
     };
@@ -340,14 +364,20 @@ fn rapid_insert_update_delete_with_indexed_field() {
     let delete = DsqpRequest {
         operation: DsqpOperation::Delete,
         table: "products".to_string(),
-        filters: HashMap::from([("products".to_string(), json!({"name": "UpdatedCycleProduct1"}))]),
+        filters: HashMap::from([(
+            "products".to_string(),
+            json!({"name": "UpdatedCycleProduct1"}),
+        )]),
         ..Default::default()
     };
     let delete_result = db.execute(&delete);
 
     // 快速循环操作应该被正确处理
     assert!(insert_result.is_ok(), "插入应该成功");
-    assert!(update_result.is_ok() || update_result.is_err(), "更新索引字段应该有明确结果");
+    assert!(
+        update_result.is_ok() || update_result.is_err(),
+        "更新索引字段应该有明确结果"
+    );
     assert!(select_result.is_ok(), "查询更新后的值应该成功");
     assert!(delete_result.is_ok(), "删除应该成功");
 }
@@ -361,14 +391,7 @@ fn indexed_field_with_extreme_price_values() {
     // 测试极端价格值在索引字段中的处理
     let db = create_test_db_with_indexed_fields();
 
-    let extreme_prices = vec![
-        f64::MAX,
-        f64::MIN,
-        0.0,
-        -0.0,
-        999999.999,
-        -999999.999,
-    ];
+    let extreme_prices = vec![f64::MAX, f64::MIN, 0.0, -0.0, 999999.999, -999999.999];
 
     let mut inserted_count = 0;
     for (i, &price) in extreme_prices.iter().enumerate() {
@@ -385,7 +408,10 @@ fn indexed_field_with_extreme_price_values() {
     }
 
     // 极端数值应该被正确处理
-    assert!(inserted_count >= extreme_prices.len() - 1, "极端数值索引应该被正确处理");
+    assert!(
+        inserted_count >= extreme_prices.len() - 1,
+        "极端数值索引应该被正确处理"
+    );
 }
 
 #[test]
@@ -409,7 +435,10 @@ fn indexed_field_query_with_range_filters() {
         operation: DsqpOperation::Select,
         table: "products".to_string(),
         filters: HashMap::from([("products".to_string(), json!({"price": 50}))]),
-        fields: HashMap::from([("products".to_string(), vec!["name".to_string(), "price".to_string()])]),
+        fields: HashMap::from([(
+            "products".to_string(),
+            vec!["name".to_string(), "price".to_string()],
+        )]),
         ..Default::default()
     };
 
@@ -441,7 +470,10 @@ fn indexed_field_update_consistency() {
     let update = DsqpRequest {
         operation: DsqpOperation::Update,
         table: "products".to_string(),
-        filters: HashMap::from([("products".to_string(), json!({"name": "ConsistencyProduct"}))]),
+        filters: HashMap::from([(
+            "products".to_string(),
+            json!({"name": "ConsistencyProduct"}),
+        )]),
         data: json!({"name": "UpdatedConsistencyProduct"}),
         ..Default::default()
     };
@@ -451,7 +483,10 @@ fn indexed_field_update_consistency() {
     let select_old = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "products".to_string(),
-        filters: HashMap::from([("products".to_string(), json!({"name": "ConsistencyProduct"}))]),
+        filters: HashMap::from([(
+            "products".to_string(),
+            json!({"name": "ConsistencyProduct"}),
+        )]),
         fields: HashMap::from([("products".to_string(), vec!["name".to_string()])]),
         ..Default::default()
     };
@@ -460,7 +495,10 @@ fn indexed_field_update_consistency() {
     let select_new = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "products".to_string(),
-        filters: HashMap::from([("products".to_string(), json!({"name": "UpdatedConsistencyProduct"}))]),
+        filters: HashMap::from([(
+            "products".to_string(),
+            json!({"name": "UpdatedConsistencyProduct"}),
+        )]),
         fields: HashMap::from([("products".to_string(), vec!["name".to_string()])]),
         ..Default::default()
     };
@@ -470,8 +508,12 @@ fn indexed_field_update_consistency() {
 
     // 更新后索引一致性应该被维护
     assert!(update_result.is_ok(), "索引字段更新应该成功");
-    assert!(result_old.is_err() || result_old.is_ok() && result_old.unwrap().total.unwrap_or(0) == 0,
-           "更新后查询旧名称应该找不到");
-    assert!(result_new.is_ok() && result_new.unwrap().total.unwrap_or(0) >= 1,
-           "更新后查询新名称应该找到");
+    assert!(
+        result_old.is_err() || result_old.is_ok() && result_old.unwrap().total.unwrap_or(0) == 0,
+        "更新后查询旧名称应该找不到"
+    );
+    assert!(
+        result_new.is_ok() && result_new.unwrap().total.unwrap_or(0) >= 1,
+        "更新后查询新名称应该找到"
+    );
 }

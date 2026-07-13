@@ -11,13 +11,11 @@
 //!
 //! **铁律 17 合规**：AAA模式 + 精确断言 + 清晰命名
 
-use pks_db::crypto::ec_ct::{
-    scalar_mul_jacobian_ct, scalar_mul_fixed_g_8bit_ct
-};
-use pks_db::crypto::ec::{Sm2Curve, EcPoint};
 use pks_db::crypto::big_int::U256;
-use pks_db::crypto::field::Fp;
+use pks_db::crypto::ec::{EcPoint, Sm2Curve};
+use pks_db::crypto::ec_ct::{scalar_mul_fixed_g_8bit_ct, scalar_mul_jacobian_ct};
 use pks_db::crypto::ec_jacobian::{JacobianPoint, scalar_mul_jacobian};
+use pks_db::crypto::field::Fp;
 
 // ─────────────────────────────────────────────────────────────────
 // 测试组 1：Montgomery Ladder 不变量验证
@@ -38,8 +36,8 @@ mod montgomery_ladder_tests {
 
         // 测试多个随机标量
         let test_scalars = vec![
-            U256::new(1, 0, 0, 0),       // 1
-            U256::new(2, 0, 0, 0),       // 2
+            U256::new(1, 0, 0, 0),                                     // 1
+            U256::new(2, 0, 0, 0),                                     // 2
             U256::new(0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF), // 大标量
         ];
 
@@ -49,12 +47,21 @@ mod montgomery_ladder_tests {
             // 验证结果的数学正确性
             let reference_result = scalar_mul_jacobian(&k, &g, modulus);
 
-            assert_eq!(result.x, reference_result.x,
-                "Montgomery ladder 结果应该与 reference 实现一致 (k={:?})", k);
-            assert_eq!(result.y, reference_result.y,
-                "Montgomery ladder Y坐标应该正确 (k={:?})", k);
-            assert_eq!(result.infinity, reference_result.infinity,
-                "Montgomery ladder infinity标志应该正确 (k={:?})", k);
+            assert_eq!(
+                result.x, reference_result.x,
+                "Montgomery ladder 结果应该与 reference 实现一致 (k={:?})",
+                k
+            );
+            assert_eq!(
+                result.y, reference_result.y,
+                "Montgomery ladder Y坐标应该正确 (k={:?})",
+                k
+            );
+            assert_eq!(
+                result.infinity, reference_result.infinity,
+                "Montgomery ladder infinity标志应该正确 (k={:?})",
+                k
+            );
         }
     }
 
@@ -104,10 +111,16 @@ mod montgomery_ladder_tests {
             let ct_result = scalar_mul_jacobian_ct(&k, &g, modulus);
             let ref_result = scalar_mul_jacobian(&k, &g, modulus);
 
-            assert_eq!(ct_result.x, ref_result.x,
-                "单bit标量 (bit {}) 应该产生正确结果", bit_pos);
-            assert_eq!(ct_result.y, ref_result.y,
-                "单bit标量 Y坐标应该正确 (bit {})", bit_pos);
+            assert_eq!(
+                ct_result.x, ref_result.x,
+                "单bit标量 (bit {}) 应该产生正确结果",
+                bit_pos
+            );
+            assert_eq!(
+                ct_result.y, ref_result.y,
+                "单bit标量 Y坐标应该正确 (bit {})",
+                bit_pos
+            );
         }
     }
 }
@@ -166,20 +179,26 @@ mod fixed_base_8bit_tests {
         let modulus = g.x.p;
 
         let test_scalars = vec![
-            U256::new(1, 0, 0, 0),       // 1
-            U256::new(2, 0, 0, 0),       // 2
-            U256::new(0x100, 0, 0, 0),   // 256 (测试窗口边界)
-            U256::new(0xFF, 0, 0, 0),    // 255 (窗口内最大值)
+            U256::new(1, 0, 0, 0),     // 1
+            U256::new(2, 0, 0, 0),     // 2
+            U256::new(0x100, 0, 0, 0), // 256 (测试窗口边界)
+            U256::new(0xFF, 0, 0, 0),  // 255 (窗口内最大值)
         ];
 
         for k in test_scalars {
             let result_8bit = scalar_mul_fixed_g_8bit_ct(&k);
             let result_ref = scalar_mul_jacobian_ct(&k, &g, modulus);
 
-            assert_eq!(result_8bit.x, result_ref.x,
-                "8-bit窗口结果应该匹配reference (k={:?})", k);
-            assert_eq!(result_8bit.y, result_ref.y,
-                "8-bit窗口Y坐标应该匹配 (k={:?})", k);
+            assert_eq!(
+                result_8bit.x, result_ref.x,
+                "8-bit窗口结果应该匹配reference (k={:?})",
+                k
+            );
+            assert_eq!(
+                result_8bit.y, result_ref.y,
+                "8-bit窗口Y坐标应该匹配 (k={:?})",
+                k
+            );
         }
     }
 
@@ -198,8 +217,12 @@ mod fixed_base_8bit_tests {
     #[test]
     fn scalar_mul_fixed_g_8bit_with_max_window() {
         // 构造一个标量，所有8-bit窗口都是255
-        let all_255 = U256::new(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF,
-                               0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF);
+        let all_255 = U256::new(
+            0xFFFFFFFFFFFFFFFF,
+            0xFFFFFFFFFFFFFFFF,
+            0xFFFFFFFFFFFFFFFF,
+            0xFFFFFFFFFFFFFFFF,
+        );
 
         let result = scalar_mul_fixed_g_8bit_ct(&all_255);
 
@@ -245,8 +268,7 @@ mod fixed_base_8bit_tests {
                 let modulus = g.x.p;
                 let ref_result = scalar_mul_jacobian_ct(&k, &g, modulus);
 
-                assert_eq!(result.x, ref_result.x,
-                    "byte={}应该产生正确结果", byte_val);
+                assert_eq!(result.x, ref_result.x, "byte={}应该产生正确结果", byte_val);
             }
         }
     }
@@ -267,12 +289,24 @@ mod side_channel_tests {
         let modulus = g.x.p;
 
         // 构造不同位模式的标量
-        let scalar_sparse = U256::new(0x0101010101010101, 0x0101010101010101,
-                                     0x0101010101010101, 0x0101010101010101);
-        let scalar_dense = U256::new(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF,
-                                    0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF);
-        let scalar_alternating = U256::new(0xAAAAAAAAAAAAAAAA, 0xAAAAAAAAAAAAAAAA,
-                                          0xAAAAAAAAAAAAAAAA, 0xAAAAAAAAAAAAAAAA);
+        let scalar_sparse = U256::new(
+            0x0101010101010101,
+            0x0101010101010101,
+            0x0101010101010101,
+            0x0101010101010101,
+        );
+        let scalar_dense = U256::new(
+            0xFFFFFFFFFFFFFFFF,
+            0xFFFFFFFFFFFFFFFF,
+            0xFFFFFFFFFFFFFFFF,
+            0xFFFFFFFFFFFFFFFF,
+        );
+        let scalar_alternating = U256::new(
+            0xAAAAAAAAAAAAAAAA,
+            0xAAAAAAAAAAAAAAAA,
+            0xAAAAAAAAAAAAAAAA,
+            0xAAAAAAAAAAAAAAAA,
+        );
 
         // 执行标量乘法
         let _result1 = scalar_mul_jacobian_ct(&scalar_sparse, &g, modulus);
@@ -425,8 +459,13 @@ mod edge_case_tests {
             let result2 = scalar_mul_jacobian_ct(&k2, &g, modulus);
 
             // 相邻标量应该产生不同的结果
-            assert_ne!(result1.x, result2.x,
-                "相邻标量{}和{}应该产生不同结果", base, base + 1);
+            assert_ne!(
+                result1.x,
+                result2.x,
+                "相邻标量{}和{}应该产生不同结果",
+                base,
+                base + 1
+            );
         }
     }
 }
@@ -443,9 +482,9 @@ mod method_comparison_tests {
     #[test]
     fn montgomery_ladder_should_match_8bit_window_for_generator() {
         let test_scalars = vec![
-            U256::new(1, 0, 0, 0),       // 1
-            U256::new(100, 0, 0, 0),     // 100
-            U256::new(0x1000, 0, 0, 0),  // 4096
+            U256::new(1, 0, 0, 0),          // 1
+            U256::new(100, 0, 0, 0),        // 100
+            U256::new(0x1000, 0, 0, 0),     // 4096
             U256::new(0xFFFFFFFF, 0, 0, 0), // 大数
         ];
 
@@ -458,10 +497,16 @@ mod method_comparison_tests {
 
             let result_8bit = scalar_mul_fixed_g_8bit_ct(&k);
 
-            assert_eq!(result_montgomery.x, result_8bit.x,
-                "Montgomery ladder和8-bit窗口应该一致 (k={:?})", k);
-            assert_eq!(result_montgomery.y, result_8bit.y,
-                "两种方法的Y坐标应该一致 (k={:?})", k);
+            assert_eq!(
+                result_montgomery.x, result_8bit.x,
+                "Montgomery ladder和8-bit窗口应该一致 (k={:?})",
+                k
+            );
+            assert_eq!(
+                result_montgomery.y, result_8bit.y,
+                "两种方法的Y坐标应该一致 (k={:?})",
+                k
+            );
         }
     }
 
@@ -473,7 +518,7 @@ mod method_comparison_tests {
             0x1234567890ABCDEF,
             0xFEDCBA0987654321,
             0x1111111111111111,
-            0x2222222222222222
+            0x2222222222222222,
         );
 
         let g = Sm2Curve::params().generator();
@@ -482,9 +527,7 @@ mod method_comparison_tests {
         let result_montgomery = scalar_mul_jacobian_ct(&large_scalar, &g, modulus);
         let result_8bit = scalar_mul_fixed_g_8bit_ct(&large_scalar);
 
-        assert_eq!(result_montgomery.x, result_8bit.x,
-            "大标量两种方法应该一致");
-        assert_eq!(result_montgomery.y, result_8bit.y,
-            "大标量Y坐标应该一致");
+        assert_eq!(result_montgomery.x, result_8bit.x, "大标量两种方法应该一致");
+        assert_eq!(result_montgomery.y, result_8bit.y, "大标量Y坐标应该一致");
     }
 }

@@ -10,8 +10,8 @@
 //! 不做版本链，仅提供时间戳基础设施。可见性判断由读路径基于 commit_ts 决定。
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 时间戳预言机：monotonic counter + 活跃事务集合
 pub struct TimestampOracle {

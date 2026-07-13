@@ -7,18 +7,18 @@
 //! 3. protocol 模块的解析边界和安全性
 //! 4. 两个模块之间的交互问题
 
+use pks_db::entity::NamespaceMode;
 use pks_db::entity::entity_def::EntityDef;
 use pks_db::entity::field::{FieldDef, FieldType};
-use pks_db::entity::relation::{RelationDef, AccessLevel};
 use pks_db::entity::graph::{RelationGraph, find_join_path, find_join_paths};
+use pks_db::entity::relation::{AccessLevel, RelationDef};
+use pks_db::protocol::DsqpOperation;
 use pks_db::protocol::filter::parse_filter;
 use pks_db::protocol::validate::validate_request;
-use pks_db::protocol::DsqpOperation;
-use pks_db::entity::NamespaceMode;
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::thread;
-use serde_json::json;
 
 // ============================================================================
 // entity/graph.rs BFS 算法的边界情况和 bug 猎杀
@@ -76,11 +76,18 @@ fn bug_graph_single_node_scenarios() {
     // 1. 查找自己
     let self_result = find_join_path(&graph, "single_table", "single_table", None);
     assert!(self_result.is_some(), "单节点图中自己到自己应返回Some结果");
-    assert_eq!(self_result.unwrap().len(), 0, "单节点图中自己到自己应返回空路径");
+    assert_eq!(
+        self_result.unwrap().len(),
+        0,
+        "单节点图中自己到自己应返回空路径"
+    );
 
     // 2. 查找不存在的目标
     let none_result = find_join_path(&graph, "single_table", "non_existent", None);
-    assert!(none_result.is_none(), "单节点图中查找不存在的目标应返回None");
+    assert!(
+        none_result.is_none(),
+        "单节点图中查找不存在的目标应返回None"
+    );
 }
 
 /// BUG HUNT #18: 测试有环图的 BFS 查找
@@ -92,28 +99,37 @@ fn bug_graph_cyclic_graph_handling() {
 
     // 创建有环的关系：A → B → C → A（环）
     let mut relations_a = HashMap::new();
-    relations_a.insert("to_b".to_string(), RelationDef {
-        target_table: "table_b".to_string(),
-        key: "b_id".to_string(),
-        target_key: "id".to_string(),
-        access: AccessLevel::Auto,
-    });
+    relations_a.insert(
+        "to_b".to_string(),
+        RelationDef {
+            target_table: "table_b".to_string(),
+            key: "b_id".to_string(),
+            target_key: "id".to_string(),
+            access: AccessLevel::Auto,
+        },
+    );
 
     let mut relations_b = HashMap::new();
-    relations_b.insert("to_c".to_string(), RelationDef {
-        target_table: "table_c".to_string(),
-        key: "c_id".to_string(),
-        target_key: "id".to_string(),
-        access: AccessLevel::Auto,
-    });
+    relations_b.insert(
+        "to_c".to_string(),
+        RelationDef {
+            target_table: "table_c".to_string(),
+            key: "c_id".to_string(),
+            target_key: "id".to_string(),
+            access: AccessLevel::Auto,
+        },
+    );
 
     let mut relations_c = HashMap::new();
-    relations_c.insert("to_a".to_string(), RelationDef {
-        target_table: "table_a".to_string(),
-        key: "a_id".to_string(),
-        target_key: "id".to_string(),
-        access: AccessLevel::Auto,
-    });
+    relations_c.insert(
+        "to_a".to_string(),
+        RelationDef {
+            target_table: "table_a".to_string(),
+            key: "a_id".to_string(),
+            target_key: "id".to_string(),
+            access: AccessLevel::Auto,
+        },
+    );
 
     // 注册三个实体（形成环）
     for (table, relations) in [
@@ -145,8 +161,10 @@ fn bug_graph_cyclic_graph_handling() {
     // 验证不会陷入死循环（超时保护）
     let start = std::time::Instant::now();
     let _ = find_join_path(&graph, "table_a", "table_a", None);
-    assert!(start.elapsed() < std::time::Duration::from_millis(100),
-            "有环图查询不应超时（死循环）");
+    assert!(
+        start.elapsed() < std::time::Duration::from_millis(100),
+        "有环图查询不应超时（死循环）"
+    );
 }
 
 /// BUG HUNT #19: 测试 via 消歧逻辑的边界情况
@@ -158,25 +176,28 @@ fn bug_graph_via_disambiguation_edge_cases() {
 
     // 创建一个表有多个出边的情况（需要 via 消歧）
     let mut relations_a = HashMap::new();
-    relations_a.insert("via_key1".to_string(), RelationDef {
-        target_table: "table_b".to_string(),
-        key: "key1".to_string(),
-        target_key: "id".to_string(),
-        access: AccessLevel::Auto,
-    });
-    relations_a.insert("via_key2".to_string(), RelationDef {
-        target_table: "table_b".to_string(), // 同一个目标，不同的key
-        key: "key2".to_string(),
-        target_key: "id".to_string(),
-        access: AccessLevel::Auto,
-    });
+    relations_a.insert(
+        "via_key1".to_string(),
+        RelationDef {
+            target_table: "table_b".to_string(),
+            key: "key1".to_string(),
+            target_key: "id".to_string(),
+            access: AccessLevel::Auto,
+        },
+    );
+    relations_a.insert(
+        "via_key2".to_string(),
+        RelationDef {
+            target_table: "table_b".to_string(), // 同一个目标，不同的key
+            key: "key2".to_string(),
+            target_key: "id".to_string(),
+            access: AccessLevel::Auto,
+        },
+    );
 
     let mut relations_b = HashMap::new();
 
-    for (table, relations) in [
-        ("table_a", relations_a),
-        ("table_b", relations_b),
-    ] {
+    for (table, relations) in [("table_a", relations_a), ("table_b", relations_b)] {
         let entity = EntityDef {
             table_name: table.to_string(),
             fields: vec![],
@@ -204,7 +225,10 @@ fn bug_graph_via_disambiguation_edge_cases() {
 
     let path_invalid = find_join_path(&graph, "table_a", "table_b", Some(&via_invalid));
     // 应该 fallback 到其他可用路径（不会因为 via key 不存在而失败）
-    assert!(path_invalid.is_some(), "via key不存在时应fallback到其他路径");
+    assert!(
+        path_invalid.is_some(),
+        "via key不存在时应fallback到其他路径"
+    );
 }
 
 /// BUG HUNT #20: 测试多目标路径查找的并发安全性
@@ -217,12 +241,15 @@ fn bug_graph_multi_target_concurrent_safety() {
     // 创建一个星型拓扑：center 连接到多个 targets
     let mut relations_center = HashMap::new();
     for i in 0..10 {
-        relations_center.insert(format!("to_{}", i), RelationDef {
-            target_table: format!("target_{}", i),
-            key: format!("key_{}", i),
-            target_key: "id".to_string(),
-            access: AccessLevel::Auto,
-        });
+        relations_center.insert(
+            format!("to_{}", i),
+            RelationDef {
+                target_table: format!("target_{}", i),
+                key: format!("key_{}", i),
+                target_key: "id".to_string(),
+                access: AccessLevel::Auto,
+            },
+        );
     }
 
     let entity_center = EntityDef {
@@ -247,23 +274,28 @@ fn bug_graph_multi_target_concurrent_safety() {
     // 并发查找多目标路径
     let targets: Vec<String> = (0..10).map(|i| format!("target_{}", i)).collect();
 
-    let handles: Vec<_> = (0..5).map(|_| {
-        let graph = Arc::clone(&graph);
-        let targets = targets.clone();
-        thread::spawn(move || {
-            find_join_paths(&graph, "center", &targets, None)
+    let handles: Vec<_> = (0..5)
+        .map(|_| {
+            let graph = Arc::clone(&graph);
+            let targets = targets.clone();
+            thread::spawn(move || find_join_paths(&graph, "center", &targets, None))
         })
-    }).collect();
+        .collect();
 
     // 等待所有线程完成
-    let results: Vec<_> = handles.into_iter()
+    let results: Vec<_> = handles
+        .into_iter()
         .map(|h| h.join().expect("thread should complete"))
         .collect();
 
     // 验证所有结果一致
     let first_result = &results[0];
     for result in &results[1..] {
-        assert_eq!(result.len(), first_result.len(), "并发查找应返回相同数量的路径");
+        assert_eq!(
+            result.len(),
+            first_result.len(),
+            "并发查找应返回相同数量的路径"
+        );
     }
 
     // 验证找到了所有目标
@@ -329,11 +361,11 @@ fn bug_protocol_validate_extreme_parameters() {
 fn bug_protocol_special_characters_handling() {
     // 定义测试用例数组
     let test_cases = [
-        "\0",       // NULL 字符
-        "\n",       // 换行符
-        "\r\n",     // CRLF
-        "\u{200B}", // 零宽空格
-        "🎉🎊🎈",  // emoji
+        "\0",        // NULL 字符
+        "\n",        // 换行符
+        "\r\n",      // CRLF
+        "\u{200B}",  // 零宽空格
+        "🎉🎊🎈",    // emoji
         "e\u{0301}", // 组合字符 (é)
     ];
 

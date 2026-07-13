@@ -65,10 +65,7 @@ unsafe fn transform_t_avx2(a8: __m256i) -> __m256i {
 /// 调用前必须确保 CPU 支持 AVX2（用 `has_avx2()` 检测），
 /// 否则在不支持 AVX2 的 CPU 上执行会产生 `SIGILL`（非法指令）。
 #[target_feature(enable = "avx2")]
-pub unsafe fn encrypt_8blocks_avx2(
-    rk: &[u32; 32],
-    blocks: &[[u8; 16]; 8],
-) -> [[u8; 16]; 8] {
+pub unsafe fn encrypt_8blocks_avx2(rk: &[u32; 32], blocks: &[[u8; 16]; 8]) -> [[u8; 16]; 8] {
     unsafe {
         // 转置：x[j] = {block[0].word[j], block[1].word[j], ..., block[7].word[j]}
         let zero: __m256i = _mm256_setzero_si256();
@@ -160,9 +157,6 @@ pub unsafe fn encrypt_8blocks_avx2(
 /// 调用前必须确保 CPU 支持 AVX2（用 `has_avx2()` 检测），
 /// 否则在不支持 AVX2 的 CPU 上执行会产生 `SIGILL`（非法指令）。
 #[target_feature(enable = "avx2")]
-pub unsafe fn decrypt_8blocks_avx2(
-    rk_rev: &[u32; 32],
-    blocks: &[[u8; 16]; 8],
-) -> [[u8; 16]; 8] {
+pub unsafe fn decrypt_8blocks_avx2(rk_rev: &[u32; 32], blocks: &[[u8; 16]; 8]) -> [[u8; 16]; 8] {
     unsafe { encrypt_8blocks_avx2(rk_rev, blocks) }
 }

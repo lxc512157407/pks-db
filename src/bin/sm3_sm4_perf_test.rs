@@ -28,7 +28,11 @@ fn main() {
     let avg_time_ns = duration.as_nanos() / iterations as u128;
     let throughput = (test_data.len() as f64 * iterations as f64) / duration.as_secs_f64() / 1024.0;
 
-    println!("  ✅ 单次哈希 ({} bytes): {} ns/op", test_data.len(), avg_time_ns);
+    println!(
+        "  ✅ 单次哈希 ({} bytes): {} ns/op",
+        test_data.len(),
+        avg_time_ns
+    );
     println!("  📈 吞吐量: {:.2} KB/s", throughput);
 
     // ==================== SM4 测试 ====================

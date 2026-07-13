@@ -13,7 +13,7 @@
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};
 use pks_db::crypto::field::Fp;
-use pks_db::crypto::sm9::{ec2_is_on_curve, g2_generator, Sm9MasterKey};
+use pks_db::crypto::sm9::{Sm9MasterKey, ec2_is_on_curve, g2_generator};
 use proptest::prelude::*;
 
 /// Get SM9 standard curve parameters
@@ -48,7 +48,10 @@ fn generate_user_key_empty_id_succeeds() {
 
     // Empty ID is a legal boundary case (not recommended in practice)
     let result = master.generate_user_key(&[]);
-    assert!(result.is_ok(), "empty ID user key generation should not fail");
+    assert!(
+        result.is_ok(),
+        "empty ID user key generation should not fail"
+    );
 
     let user_key = result.unwrap();
     // The user private key point must be on the G1 curve
@@ -67,7 +70,10 @@ fn generate_user_key_huge_id_no_panic() {
     let huge_id = vec![0xAB; 1024];
     let result = master.generate_user_key(&huge_id);
 
-    assert!(result.is_ok(), "1 KB ID user key generation should not fail");
+    assert!(
+        result.is_ok(),
+        "1 KB ID user key generation should not fail"
+    );
     assert!(
         g1_is_on_curve(&result.unwrap().private_key, &curve),
         "user private key point should be on the G1 curve"
@@ -114,7 +120,9 @@ fn compute_g_precomp_cache_consistency() {
 #[test]
 fn user_key_drop_zeroizes_sensitive_data() {
     let master = Sm9MasterKey::generate().expect("master key generation failed");
-    let user_key = master.generate_user_key(b"test").expect("user key generation failed");
+    let user_key = master
+        .generate_user_key(b"test")
+        .expect("user key generation failed");
     // user_key is dropped here; Drop impl zeroes private_key and private_scalar
     drop(user_key);
 }
@@ -284,7 +292,9 @@ fn kat_alice_user_private_key_matches_gmsm_reference() {
     );
 
     // Generate "Alice" user private key
-    let alice_key = master.generate_user_key(b"Alice").expect("Alice user key generation failed");
+    let alice_key = master
+        .generate_user_key(b"Alice")
+        .expect("Alice user key generation failed");
 
     // Verify user private key point is on the G1 curve
     assert!(
@@ -304,18 +314,27 @@ fn kat_alice_user_private_key_matches_gmsm_reference() {
 
     // Extract actual key coordinates (uncompressed format: 0x04 + x(32B) + y(32B))
     let pub_bytes = alice_key.private_key.to_uncompressed_bytes();
-    assert_eq!(pub_bytes[0], 0x04, "uncompressed point prefix should be 0x04");
-    assert_eq!(pub_bytes.len(), 65, "G1 uncompressed point should be 65 bytes");
+    assert_eq!(
+        pub_bytes[0], 0x04,
+        "uncompressed point prefix should be 0x04"
+    );
+    assert_eq!(
+        pub_bytes.len(),
+        65,
+        "G1 uncompressed point should be 65 bytes"
+    );
 
     let actual_x = &pub_bytes[1..33];
     let actual_y = &pub_bytes[33..65];
 
     assert_eq!(
-        actual_x, &expected_x_bytes[..],
+        actual_x,
+        &expected_x_bytes[..],
         "Alice user private key x coordinate should match gm-sm9 reference"
     );
     assert_eq!(
-        actual_y, &expected_y_bytes[..],
+        actual_y,
+        &expected_y_bytes[..],
         "Alice user private key y coordinate should match gm-sm9 reference"
     );
 }

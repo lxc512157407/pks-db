@@ -15,7 +15,7 @@ use pks_db::cli::{self, CliError};
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::FieldType;
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::fs;
 use tempfile::TempDir;
@@ -183,7 +183,11 @@ mod cli_init_tests {
     fn test_cmd_init_creates_nested_directories() {
         // Arrange
         let temp_dir = create_temp_dir();
-        let nested_path = temp_dir.path().join("level1").join("level2").join("test.db");
+        let nested_path = temp_dir
+            .path()
+            .join("level1")
+            .join("level2")
+            .join("test.db");
         let args = args("pks-cli", &["init", nested_path.to_str().unwrap()]);
 
         // Act
@@ -263,11 +267,14 @@ mod cli_exec_tests {
         });
         fs::write(&json_file, query.to_string()).unwrap();
 
-        let args = args("pks-cli", &[
-            "exec",
-            db_path.to_str().unwrap(),
-            json_file.to_str().unwrap()
-        ]);
+        let args = args(
+            "pks-cli",
+            &[
+                "exec",
+                db_path.to_str().unwrap(),
+                json_file.to_str().unwrap(),
+            ],
+        );
 
         // Act
         let result = cli::cmd_exec(&args);
@@ -326,11 +333,14 @@ mod cli_exec_tests {
         let temp_dir = create_temp_dir();
         let db_path = temp_dir.path().join("test.db");
         let json_file = temp_dir.path().join("nonexistent.json");
-        let args = args("pks-cli", &[
-            "exec",
-            db_path.to_str().unwrap(),
-            json_file.to_str().unwrap()
-        ]);
+        let args = args(
+            "pks-cli",
+            &[
+                "exec",
+                db_path.to_str().unwrap(),
+                json_file.to_str().unwrap(),
+            ],
+        );
 
         // Act
         let result = cli::cmd_exec(&args);
@@ -354,11 +364,14 @@ mod cli_exec_tests {
         let json_file = temp_dir.path().join("invalid.json");
         fs::write(&json_file, "not valid json").unwrap();
 
-        let args = args("pks-cli", &[
-            "exec",
-            db_path.to_str().unwrap(),
-            json_file.to_str().unwrap()
-        ]);
+        let args = args(
+            "pks-cli",
+            &[
+                "exec",
+                db_path.to_str().unwrap(),
+                json_file.to_str().unwrap(),
+            ],
+        );
 
         // Act
         let result = cli::cmd_exec(&args);
@@ -367,8 +380,10 @@ mod cli_exec_tests {
         assert!(result.is_err(), "无效 JSON 应该返回错误");
         match result.unwrap_err() {
             CliError::Exec(msg) => {
-                assert!(msg.contains("解析失败") || msg.contains("parse") || msg.contains("JSON"),
-                       "错误消息应该提到解析失败");
+                assert!(
+                    msg.contains("解析失败") || msg.contains("parse") || msg.contains("JSON"),
+                    "错误消息应该提到解析失败"
+                );
             }
             _ => panic!("应该返回 Exec 错误"),
         }
@@ -386,11 +401,14 @@ mod cli_exec_tests {
         });
         fs::write(&json_file, malformed_query.to_string()).unwrap();
 
-        let args = args("pks-cli", &[
-            "exec",
-            db_path.to_str().unwrap(),
-            json_file.to_str().unwrap()
-        ]);
+        let args = args(
+            "pks-cli",
+            &[
+                "exec",
+                db_path.to_str().unwrap(),
+                json_file.to_str().unwrap(),
+            ],
+        );
 
         // Act
         let result = cli::cmd_exec(&args);
@@ -415,11 +433,14 @@ mod cli_exec_tests {
         });
         fs::write(&json_file, metrics_query.to_string()).unwrap();
 
-        let args = args("pks-cli", &[
-            "exec",
-            db_path.to_str().unwrap(),
-            json_file.to_str().unwrap()
-        ]);
+        let args = args(
+            "pks-cli",
+            &[
+                "exec",
+                db_path.to_str().unwrap(),
+                json_file.to_str().unwrap(),
+            ],
+        );
 
         // Act
         let result = cli::cmd_exec(&args);
@@ -494,8 +515,10 @@ mod cli_stats_tests {
         assert!(result.is_err(), "不存在的数据库应该返回错误");
         match result.unwrap_err() {
             CliError::Exec(msg) => {
-                assert!(msg.contains("不存在") || msg.contains("找不到"),
-                       "错误消息应该提到数据库不存在");
+                assert!(
+                    msg.contains("不存在") || msg.contains("找不到"),
+                    "错误消息应该提到数据库不存在"
+                );
             }
             _ => panic!("应该返回 Exec 错误"),
         }
@@ -608,11 +631,14 @@ mod cli_error_handling_tests {
         let json_file = temp_dir.path().join("empty.json");
         fs::write(&json_file, "").unwrap();
 
-        let args = args("pks-cli", &[
-            "exec",
-            db_path.to_str().unwrap(),
-            json_file.to_str().unwrap()
-        ]);
+        let args = args(
+            "pks-cli",
+            &[
+                "exec",
+                db_path.to_str().unwrap(),
+                json_file.to_str().unwrap(),
+            ],
+        );
 
         // Act
         let result = cli::cmd_exec(&args);
@@ -642,11 +668,14 @@ mod cli_error_handling_tests {
         });
         fs::write(&json_file, large_query.to_string()).unwrap();
 
-        let args = args("pks-cli", &[
-            "exec",
-            db_path.to_str().unwrap(),
-            json_file.to_str().unwrap()
-        ]);
+        let args = args(
+            "pks-cli",
+            &[
+                "exec",
+                db_path.to_str().unwrap(),
+                json_file.to_str().unwrap(),
+            ],
+        );
 
         // Act
         let result = cli::cmd_exec(&args);
@@ -702,7 +731,7 @@ mod cli_entry_integration_tests {
         // Assert
         assert!(result.is_err(), "用法错误应该返回 Err");
         match result.unwrap_err() {
-            CliError::Usage(_) => {},
+            CliError::Usage(_) => {}
             _ => panic!("应该返回 Usage 错误"),
         }
     }
@@ -721,7 +750,7 @@ mod cli_entry_integration_tests {
         // Assert
         assert!(result.is_err(), "执行错误应该返回 Err");
         match result.unwrap_err() {
-            CliError::Exec(_) => {},
+            CliError::Exec(_) => {}
             _ => panic!("应该返回 Exec 错误"),
         }
     }
@@ -757,11 +786,14 @@ mod cli_workflow_tests {
         });
         fs::write(&json_file, metrics_query.to_string()).unwrap();
 
-        let exec_args = args("pks-cli", &[
-            "exec",
-            db_path.to_str().unwrap(),
-            json_file.to_str().unwrap()
-        ]);
+        let exec_args = args(
+            "pks-cli",
+            &[
+                "exec",
+                db_path.to_str().unwrap(),
+                json_file.to_str().unwrap(),
+            ],
+        );
         let exec_result = cli::run(&exec_args);
         if let Err(e) = exec_result {
             panic!("exec 应该成功，但得到错误: {:?}", e);
@@ -791,11 +823,14 @@ mod cli_workflow_tests {
             });
             fs::write(&json_file, metrics_query.to_string()).unwrap();
 
-            let args = args("pks-cli", &[
-                "exec",
-                db_path.to_str().unwrap(),
-                json_file.to_str().unwrap()
-            ]);
+            let args = args(
+                "pks-cli",
+                &[
+                    "exec",
+                    db_path.to_str().unwrap(),
+                    json_file.to_str().unwrap(),
+                ],
+            );
             let result = cli::run(&args);
             if let Err(e) = result {
                 panic!("exec {} 应该成功，但得到错误: {:?}", i, e);

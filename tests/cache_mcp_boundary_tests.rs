@@ -10,8 +10,8 @@
 //! 全局静态缓存（ROW_CACHE / QUERY_CACHE）进程内无法重置命中计数，
 //! 故触及全局状态的用例经 GLOBAL_GUARD 串行化，并用唯一 key 隔离累积状态。
 
-use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
 use pks_db::cache::CacheManager;
+use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
 use pks_db::mcp::server::jsonrpc::{self, JsonRpcResponse};
 use pks_db::mcp::server::tools_route::route_operation;
 use pks_db::protocol::{DsqpError, DsqpErrorCode, DsqpOperation, DsqpResponse, DsqpSuggestion};
@@ -20,8 +20,8 @@ use rstest::rstest;
 use serde_json::{Value, json};
 use smallvec::smallvec;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // ============================================================================
 // 唯一标识生成：CacheManager 已是实例级（无全局共享状态），仅需唯一 key 隔离。
@@ -165,10 +165,7 @@ fn plan_cache_instance_evicts_beyond_capacity() {
         "容量 2 的缓存条目数不应超过 2，实际: {}",
         cache.len()
     );
-    assert!(
-        cache.get_plan(&k3).is_some(),
-        "最近插入的 key 应仍可命中"
-    );
+    assert!(cache.get_plan(&k3).is_some(), "最近插入的 key 应仍可命中");
 }
 
 // ============================================================================
@@ -247,10 +244,7 @@ fn dsqp_error_with_suggestion_carries_suggestion_and_delegates_retryable() {
     );
 
     // Assert — 建议挂载且 retryable 委托给错误码
-    assert!(
-        err.suggestion.is_some(),
-        "with_suggestion 应挂载修正建议"
-    );
+    assert!(err.suggestion.is_some(), "with_suggestion 应挂载修正建议");
     assert_eq!(
         err.suggestion.as_ref().unwrap().message,
         "use SELECT instead"
@@ -298,10 +292,7 @@ fn jsonrpc_error_has_code_message_and_no_result() {
     // Assert
     assert_eq!(resp.id, Some(json!("e1")), "id 应透传");
     assert!(resp.result.is_none(), "error 不应有 result");
-    let err = resp
-        .error
-        .as_ref()
-        .expect("error 应存在");
+    let err = resp.error.as_ref().expect("error 应存在");
     assert_eq!(err.code, -32601, "code 应精确保留");
     assert_eq!(err.message, "Method not found", "message 应精确保留");
     assert!(err.data.is_none(), "无 data 时 data 应为 None");
@@ -361,7 +352,10 @@ fn tools_route_unknown_operation_returns_error_with_name() {
 
     // Assert
     let err = result.expect_err("未知操作应返回错误");
-    assert!(err.contains("unknown operation"), "应提示 unknown operation");
+    assert!(
+        err.contains("unknown operation"),
+        "应提示 unknown operation"
+    );
     assert!(err.contains(&unknown), "错误应回显未知操作名");
     for legal in [
         "insert", "query", "update", "delete", "transact", "memory", "watch", "graph", "actuate",
@@ -382,10 +376,7 @@ fn tools_route_unknown_operation_returns_error_with_name() {
 #[case::watch("watch", DsqpOperation::Observe)]
 #[case::graph("graph", DsqpOperation::GraphQueryEdge)]
 #[case::actuate("actuate", DsqpOperation::Actuate)]
-fn tools_route_known_operation_default_dispatch(
-    #[case] op: &str,
-    #[case] expected: DsqpOperation,
-) {
+fn tools_route_known_operation_default_dispatch(#[case] op: &str, #[case] expected: DsqpOperation) {
     // Arrange — 空参数，触发各子路由的默认分支
     let args = json!({});
 
@@ -393,10 +384,7 @@ fn tools_route_known_operation_default_dispatch(
     let result = route_operation(op, &args).expect("已知操作应路由成功");
 
     // Assert
-    assert_eq!(
-        result, expected,
-        "操作 {op:?} 的默认分派应为 {expected:?}"
-    );
+    assert_eq!(result, expected, "操作 {op:?} 的默认分派应为 {expected:?}");
 }
 
 /// route_operation 对空字符串操作返回错误（落入 _ 分支）。

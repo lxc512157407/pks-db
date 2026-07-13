@@ -13,10 +13,10 @@
 
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
-use pks_db::entity::field::{FieldType, FieldDef};
+use pks_db::entity::field::{FieldDef, FieldType};
 use serde_json::json;
-use tempfile::TempDir;
 use std::collections::HashMap;
+use tempfile::TempDir;
 
 // ============================================================================
 // 测试辅助函数
@@ -110,8 +110,14 @@ mod document_storage_tests {
         // Act
         let mut data_map = HashMap::new();
         data_map.insert("id".to_string(), serde_json::json!(1));
-        data_map.insert("title".to_string(), serde_json::json!("Introduction to Rust"));
-        data_map.insert("content".to_string(), serde_json::json!("Rust is a systems programming language"));
+        data_map.insert(
+            "title".to_string(),
+            serde_json::json!("Introduction to Rust"),
+        );
+        data_map.insert(
+            "content".to_string(),
+            serde_json::json!("Rust is a systems programming language"),
+        );
         data_map.insert("author".to_string(), serde_json::json!("Mozilla"));
 
         let result = storage.insert("documents", 1, data_map);
@@ -131,7 +137,10 @@ mod document_storage_tests {
         let mut data_map = HashMap::new();
         data_map.insert("id".to_string(), serde_json::json!(1));
         data_map.insert("title".to_string(), serde_json::json!("Test Document"));
-        data_map.insert("content".to_string(), serde_json::json!("This is a test content"));
+        data_map.insert(
+            "content".to_string(),
+            serde_json::json!("This is a test content"),
+        );
 
         let _ = storage.insert("documents", 1, data_map);
 
@@ -234,8 +243,14 @@ mod text_content_boundary_tests {
         // Act
         let mut data_map = HashMap::new();
         data_map.insert("id".to_string(), serde_json::json!(1));
-        data_map.insert("title".to_string(), serde_json::json!("Special chars: @#$%^&*"));
-        data_map.insert("content".to_string(), serde_json::json!("中文测试\n\t多语言测试\nEnglish & 中文混合"));
+        data_map.insert(
+            "title".to_string(),
+            serde_json::json!("Special chars: @#$%^&*"),
+        );
+        data_map.insert(
+            "content".to_string(),
+            serde_json::json!("中文测试\n\t多语言测试\nEnglish & 中文混合"),
+        );
 
         let result = storage.insert("documents", 1, data_map);
 
@@ -254,8 +269,14 @@ mod text_content_boundary_tests {
         // Act
         let mut data_map = HashMap::new();
         data_map.insert("id".to_string(), serde_json::json!(1));
-        data_map.insert("title".to_string(), serde_json::json!("Unicode: 你好世界 🌍"));
-        data_map.insert("content".to_string(), serde_json::json!("Emoji test: 😀 🎉 ❤️"));
+        data_map.insert(
+            "title".to_string(),
+            serde_json::json!("Unicode: 你好世界 🌍"),
+        );
+        data_map.insert(
+            "content".to_string(),
+            serde_json::json!("Emoji test: 😀 🎉 ❤️"),
+        );
 
         let result = storage.insert("documents", 1, data_map);
 
@@ -275,7 +296,10 @@ mod text_content_boundary_tests {
         let mut data_map = HashMap::new();
         data_map.insert("id".to_string(), serde_json::json!(1));
         data_map.insert("title".to_string(), serde_json::json!("2024 Statistics"));
-        data_map.insert("content".to_string(), serde_json::json!("Total: 1000, Growth: 23.5%"));
+        data_map.insert(
+            "content".to_string(),
+            serde_json::json!("Total: 1000, Growth: 23.5%"),
+        );
 
         let result = storage.insert("documents", 1, data_map);
 
@@ -304,9 +328,18 @@ mod batch_document_tests {
         for i in 1..=50 {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i));
-            data_map.insert("title".to_string(), serde_json::json!(format!("Document {}", i)));
-            data_map.insert("content".to_string(), serde_json::json!(format!("Content for document {}", i)));
-            data_map.insert("author".to_string(), serde_json::json!(format!("Author {}", i % 5)));
+            data_map.insert(
+                "title".to_string(),
+                serde_json::json!(format!("Document {}", i)),
+            );
+            data_map.insert(
+                "content".to_string(),
+                serde_json::json!(format!("Content for document {}", i)),
+            );
+            data_map.insert(
+                "author".to_string(),
+                serde_json::json!(format!("Author {}", i % 5)),
+            );
 
             let result = storage.insert("documents", i, data_map);
             assert!(result.is_ok(), "批量插入第 {} 个文档应该成功", i);
@@ -390,8 +423,14 @@ mod fulltext_search_scenario_tests {
         for (i, keyword) in keywords.iter().enumerate() {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i as i64 + 1));
-            data_map.insert("title".to_string(), serde_json::json!(format!("Doc about {}", keyword)));
-            data_map.insert("content".to_string(), serde_json::json!(format!("This document discusses {} in detail", keyword)));
+            data_map.insert(
+                "title".to_string(),
+                serde_json::json!(format!("Doc about {}", keyword)),
+            );
+            data_map.insert(
+                "content".to_string(),
+                serde_json::json!(format!("This document discusses {} in detail", keyword)),
+            );
 
             storage.insert("documents", i as i64 + 1, data_map).unwrap();
         }
@@ -423,7 +462,10 @@ mod fulltext_search_scenario_tests {
         for (i, (lang, text)) in languages.iter().enumerate() {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i as i64 + 1));
-            data_map.insert("title".to_string(), serde_json::json!(format!("{} Document", lang)));
+            data_map.insert(
+                "title".to_string(),
+                serde_json::json!(format!("{} Document", lang)),
+            );
             data_map.insert("content".to_string(), serde_json::json!(text));
             data_map.insert("tags".to_string(), serde_json::json!(lang));
 
@@ -458,7 +500,10 @@ mod fulltext_search_scenario_tests {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i as i64 + 1));
             data_map.insert("title".to_string(), serde_json::json!(format!("Doc {}", i)));
-            data_map.insert("content".to_string(), serde_json::json!(format!("Content {}", i)));
+            data_map.insert(
+                "content".to_string(),
+                serde_json::json!(format!("Content {}", i)),
+            );
             data_map.insert("tags".to_string(), serde_json::json!(tags));
 
             storage.insert("documents", i as i64 + 1, data_map).unwrap();
@@ -496,7 +541,10 @@ mod document_persistence_tests {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(1));
             data_map.insert("title".to_string(), serde_json::json!("Persistent Doc"));
-            data_map.insert("content".to_string(), serde_json::json!("This will persist"));
+            data_map.insert(
+                "content".to_string(),
+                serde_json::json!("This will persist"),
+            );
 
             storage.insert("documents", 1, data_map).unwrap();
             db.flush().unwrap();
@@ -532,7 +580,10 @@ mod document_persistence_tests {
                 let mut data_map = HashMap::new();
                 data_map.insert("id".to_string(), serde_json::json!(i));
                 data_map.insert("title".to_string(), serde_json::json!(format!("Doc {}", i)));
-                data_map.insert("content".to_string(), serde_json::json!(format!("Content {}", i)));
+                data_map.insert(
+                    "content".to_string(),
+                    serde_json::json!(format!("Content {}", i)),
+                );
 
                 storage.insert("documents", i, data_map).unwrap();
             }

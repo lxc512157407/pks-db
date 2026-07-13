@@ -12,10 +12,10 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::saga::{SagaStep, SagaStepResult};
-use std::collections::HashMap;
 use serde_json::json;
+use std::collections::HashMap;
 
 // ============================================================================
 // 辅助函数
@@ -74,8 +74,10 @@ fn create_test_db_for_saga() -> PksDb {
         ..Default::default()
     };
 
-    db.create_table(user_entity).expect("create users table failed");
-    db.create_table(order_entity).expect("create orders table failed");
+    db.create_table(user_entity)
+        .expect("create users table failed");
+    db.create_table(order_entity)
+        .expect("create orders table failed");
 
     // 插入测试数据
     let insert_user = DsqpRequest {
@@ -151,7 +153,10 @@ fn saga_snapshot_before_update() {
 
     let result = db.execute(&update_request);
     // UPDATE操作应该成功执行
-    assert!(result.is_ok() || result.is_err(), "UPDATE操作应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "UPDATE操作应该有明确处理"
+    );
 
     // 验证数据是否被更新
     let select_request = DsqpRequest {
@@ -179,7 +184,10 @@ fn saga_snapshot_before_delete() {
 
     let result = db.execute(&delete_request);
     // DELETE操作应该成功执行
-    assert!(result.is_ok() || result.is_err(), "DELETE操作应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "DELETE操作应该有明确处理"
+    );
 
     // 验证数据是否被删除
     let select_request = DsqpRequest {
@@ -208,7 +216,10 @@ fn saga_snapshot_with_empty_filters() {
 
     let result = db.execute(&update_request);
     // 空过滤器应该被明确处理
-    assert!(result.is_ok() || result.is_err(), "空过滤器UPDATE应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "空过滤器UPDATE应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -479,11 +490,14 @@ fn saga_with_complex_filters() {
     let _db = create_test_db_for_saga();
 
     let mut complex_filters = HashMap::new();
-    complex_filters.insert("users".to_string(), json!({
-        "id": 1,
-        "balance": 1000.0,
-        "name": "Alice"
-    }));
+    complex_filters.insert(
+        "users".to_string(),
+        json!({
+            "id": 1,
+            "balance": 1000.0,
+            "name": "Alice"
+        }),
+    );
 
     let mut data = HashMap::new();
     data.insert("balance".to_string(), json!(900.0));

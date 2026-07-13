@@ -11,12 +11,12 @@
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA + 精确断言
 
-use pks_db::mcp::server::{JsonRpcRequest, McpServer};
-use pks_db::mcp::server::jsonrpc::{success, error, error_with_data};
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::FieldType;
-use serde_json::{json, Value};
+use pks_db::mcp::server::jsonrpc::{error, error_with_data, success};
+use pks_db::mcp::server::{JsonRpcRequest, McpServer};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 /// 创建测试数据库实例
@@ -79,7 +79,11 @@ mod mcp_server_core_tests {
         let server = McpServer::new(db);
 
         let response = server.handle_raw("");
-        assert_eq!(response.error.as_ref().unwrap().code, -32700, "空请求应返回 parse error");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32700,
+            "空请求应返回 parse error"
+        );
     }
 
     /// 测试：handle_raw 处理无效 JSON
@@ -89,9 +93,20 @@ mod mcp_server_core_tests {
         let server = McpServer::new(db);
 
         let response = server.handle_raw("not a json");
-        assert_eq!(response.error.as_ref().unwrap().code, -32700, "无效 JSON 应返回 parse error");
-        assert!(response.error.as_ref().unwrap().message.contains("Parse error"),
-                "错误消息应包含 Parse error");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32700,
+            "无效 JSON 应返回 parse error"
+        );
+        assert!(
+            response
+                .error
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("Parse error"),
+            "错误消息应包含 Parse error"
+        );
     }
 
     /// 测试：handle_raw 处理不完整 JSON
@@ -101,7 +116,11 @@ mod mcp_server_core_tests {
         let server = McpServer::new(db);
 
         let response = server.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"#);
-        assert_eq!(response.error.as_ref().unwrap().code, -32700, "不完整 JSON 应返回 parse error");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32700,
+            "不完整 JSON 应返回 parse error"
+        );
     }
 
     /// 测试：handle_raw 处理有效请求但缺少必需字段
@@ -112,7 +131,11 @@ mod mcp_server_core_tests {
 
         let response = server.handle_raw(r#"{"jsonrpc":"2.0","id":1}"#);
         // 缺少method字段会导致JSON解析失败，返回Parse error而不是method not found
-        assert_eq!(response.error.as_ref().unwrap().code, -32700, "缺少 method 应返回 parse error（无法构造有效的JsonRpcRequest）");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32700,
+            "缺少 method 应返回 parse error（无法构造有效的JsonRpcRequest）"
+        );
     }
 
     /// 测试：initialize 方法正常响应
@@ -132,7 +155,10 @@ mod mcp_server_core_tests {
         assert!(response.error.is_none(), "initialize 不应返回错误");
 
         let result = response.result.unwrap();
-        assert!(result.get("protocolVersion").is_some(), "应包含 protocolVersion");
+        assert!(
+            result.get("protocolVersion").is_some(),
+            "应包含 protocolVersion"
+        );
         assert!(result.get("capabilities").is_some(), "应包含 capabilities");
         assert!(result.get("serverInfo").is_some(), "应包含 serverInfo");
     }
@@ -236,9 +262,20 @@ mod mcp_server_core_tests {
         let response = server.handle_raw(raw);
 
         assert!(response.error.is_some(), "未知方法应返回错误");
-        assert_eq!(response.error.as_ref().unwrap().code, -32601, "应返回 method not found");
-        assert!(response.error.as_ref().unwrap().message.contains("unknown_method"),
-                "错误消息应包含方法名");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32601,
+            "应返回 method not found"
+        );
+        assert!(
+            response
+                .error
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("unknown_method"),
+            "错误消息应包含方法名"
+        );
     }
 }
 
@@ -261,9 +298,20 @@ mod mcp_tools_call_tests {
         let response = server.handle_tools_call(request);
         // 参数缺失时返回 JSON-RPC error，而不是包装的 result
         assert!(response.error.is_some(), "缺少 params 应返回 error");
-        assert_eq!(response.error.as_ref().unwrap().code, -32602, "应返回 invalid params");
-        assert!(response.error.as_ref().unwrap().message.contains("Missing params"),
-                "错误消息应包含 Missing params");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32602,
+            "应返回 invalid params"
+        );
+        assert!(
+            response
+                .error
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("Missing params"),
+            "错误消息应包含 Missing params"
+        );
     }
 
     /// 测试：tools/call 缺少 name 参数
@@ -281,9 +329,20 @@ mod mcp_tools_call_tests {
         let response = server.handle_tools_call(request);
         // name 缺失时返回 JSON-RPC error
         assert!(response.error.is_some(), "缺少 name 应返回 error");
-        assert_eq!(response.error.as_ref().unwrap().code, -32602, "应返回 invalid params");
-        assert!(response.error.as_ref().unwrap().message.contains("Missing tool name"),
-                "错误消息应包含 Missing tool name");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32602,
+            "应返回 invalid params"
+        );
+        assert!(
+            response
+                .error
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("Missing tool name"),
+            "错误消息应包含 Missing tool name"
+        );
     }
 
     /// 测试：tools/call 未知工具名称
@@ -301,9 +360,20 @@ mod mcp_tools_call_tests {
         let response = server.handle_tools_call(request);
         // 未知工具时返回 JSON-RPC error
         assert!(response.error.is_some(), "未知工具应返回 error");
-        assert_eq!(response.error.as_ref().unwrap().code, -32602, "应返回 invalid params");
-        assert!(response.error.as_ref().unwrap().message.contains("Unknown tool"),
-                "错误消息应包含 Unknown tool");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32602,
+            "应返回 invalid params"
+        );
+        assert!(
+            response
+                .error
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("Unknown tool"),
+            "错误消息应包含 Unknown tool"
+        );
     }
 
     /// 测试：list_tables 工具
@@ -343,7 +413,10 @@ mod mcp_tools_call_tests {
         let result = server.call_admin(&args);
 
         assert!(result.is_err(), "缺少 action 应返回错误");
-        assert!(result.unwrap_err().contains("action"), "错误消息应包含 action");
+        assert!(
+            result.unwrap_err().contains("action"),
+            "错误消息应包含 action"
+        );
     }
 
     /// 测试：admin 工具无效 action
@@ -378,7 +451,11 @@ mod mcp_resources_tests {
         let response = server.handle_resources_read(request);
         // 缺少 uri 时默认为空字符串，应返回 unknown resource 错误
         assert!(response.error.is_some(), "缺少 uri 应返回错误");
-        assert_eq!(response.error.as_ref().unwrap().code, -32602, "应返回 invalid params");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32602,
+            "应返回 invalid params"
+        );
     }
 
     /// 测试：resources/read 未知 uri
@@ -395,9 +472,20 @@ mod mcp_resources_tests {
 
         let response = server.handle_resources_read(request);
         assert!(response.error.is_some(), "未知 uri 应返回错误");
-        assert_eq!(response.error.as_ref().unwrap().code, -32602, "应返回 invalid params");
-        assert!(response.error.as_ref().unwrap().message.contains("Unknown resource"),
-                "错误消息应包含 Unknown resource");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32602,
+            "应返回 invalid params"
+        );
+        assert!(
+            response
+                .error
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("Unknown resource"),
+            "错误消息应包含 Unknown resource"
+        );
     }
 
     /// 测试：resources/read pks://info
@@ -481,9 +569,20 @@ mod mcp_prompts_tests {
         let response = server.handle_prompts_get(request);
         // 缺少 name 时默认为空字符串，应返回 unknown prompt 错误
         assert!(response.error.is_some(), "缺少 name 应返回错误");
-        assert_eq!(response.error.as_ref().unwrap().code, -32602, "应返回 invalid params");
-        assert!(response.error.as_ref().unwrap().message.contains("Unknown prompt"),
-                "错误消息应包含 Unknown prompt");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32602,
+            "应返回 invalid params"
+        );
+        assert!(
+            response
+                .error
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("Unknown prompt"),
+            "错误消息应包含 Unknown prompt"
+        );
     }
 
     /// 测试：prompts/get 未知 prompt 名称
@@ -500,7 +599,11 @@ mod mcp_prompts_tests {
 
         let response = server.handle_prompts_get(request);
         assert!(response.error.is_some(), "未知 prompt 应返回错误");
-        assert_eq!(response.error.as_ref().unwrap().code, -32602, "应返回 invalid params");
+        assert_eq!(
+            response.error.as_ref().unwrap().code,
+            -32602,
+            "应返回 invalid params"
+        );
     }
 
     /// 测试：prompts/get search_similar
@@ -512,7 +615,9 @@ mod mcp_prompts_tests {
         let request = JsonRpcRequest {
             id: Some(json!(1)),
             method: "prompts/get".to_string(),
-            params: Some(json!({"name": "search_similar", "arguments": {"table": "users", "query": "test"}})),
+            params: Some(
+                json!({"name": "search_similar", "arguments": {"table": "users", "query": "test"}}),
+            ),
         };
 
         let response = server.handle_prompts_get(request);
@@ -533,7 +638,9 @@ mod mcp_prompts_tests {
         let request = JsonRpcRequest {
             id: Some(json!(1)),
             method: "prompts/get".to_string(),
-            params: Some(json!({"name": "insert_and_remember", "arguments": {"table": "users", "data": {"name": "test"}}})),
+            params: Some(
+                json!({"name": "insert_and_remember", "arguments": {"table": "users", "data": {"name": "test"}}}),
+            ),
         };
 
         let response = server.handle_prompts_get(request);

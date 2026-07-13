@@ -14,11 +14,11 @@
 //! S-3 迁移：全局 static 缓存已改为实例级 CacheManager，每个用例使用独立 cm 实例，
 //! 无需 GLOBAL_GUARD 串行化锁。
 
-use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
+use pks_db::cache::CacheManager;
 use pks_db::cache::filter_plan::{FilterOp, FilterPlan};
+use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
 use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
 use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
-use pks_db::cache::CacheManager;
 use pks_db::protocol::DsqpResponse;
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -57,10 +57,7 @@ fn prepare_filter_handles_nul_char_in_keys() {
     assert!(cm.get_filter_plan(&id1).is_some(), "plan 应可命中");
 
     // Assert — 含 NUL 的内容应出现在指纹中
-    assert!(
-        id1.contains('\x00'),
-        "指纹应保留 NUL 字节，实际: {id1:?}"
-    );
+    assert!(id1.contains('\x00'), "指纹应保留 NUL 字节，实际: {id1:?}");
 }
 
 /// 键值含换行符与制表符时 prepare_filter 不 panic 且确定性保持。
@@ -157,10 +154,7 @@ fn pattern_fingerprint_number_variants_share_pattern(#[case] value: f64) {
     let fp2 = pattern_fingerprint("select", "tbl", &f2, &HashMap::new());
 
     // Assert — 都是 Number，模式指纹应相同
-    assert_eq!(
-        fp1, fp2,
-        "Number 类型不同值应产生相同模式指纹（$num 哈希）"
-    );
+    assert_eq!(fp1, fp2, "Number 类型不同值应产生相同模式指纹（$num 哈希）");
 }
 
 /// pattern_fingerprint 对 Bool true/false 产生相同模式指纹（$bool 分支）。
@@ -217,10 +211,7 @@ fn pattern_fingerprint_all_dollar_prefix_recursively_strips() {
     let fp2 = pattern_fingerprint("select", "tbl", &f2, &HashMap::new());
 
     // Assert — $gte/$lte 值被 strip，结构相同 → 相同模式指纹
-    assert_eq!(
-        fp1, fp2,
-        "全 $ 前缀不同值应产生相同模式指纹（递归 strip）"
-    );
+    assert_eq!(fp1, fp2, "全 $ 前缀不同值应产生相同模式指纹（递归 strip）");
 }
 
 /// pattern_fingerprint 对无 $ 前缀字段（标量值）用 $eq 哈希。
@@ -237,10 +228,7 @@ fn pattern_fingerprint_no_dollar_prefix_uses_eq_hash() {
     let fp2 = pattern_fingerprint("select", "tbl", &f2, &HashMap::new());
 
     // Assert — 非 $ 前缀 + 非对象值 → $eq 哈希，不同值同模式
-    assert_eq!(
-        fp1, fp2,
-        "无 $ 前缀标量值应产生相同模式指纹（$eq 哈希）"
-    );
+    assert_eq!(fp1, fp2, "无 $ 前缀标量值应产生相同模式指纹（$eq 哈希）");
 }
 
 // ============================================================================
@@ -325,11 +313,7 @@ fn plan_cache_duplicate_put_overwrites_value() {
 
     // Assert
     let got = cache.get_plan("dup").expect("dup 应命中");
-    assert_eq!(
-        got.involved_tables,
-        vec!["v2"],
-        "重复 put 应覆盖为最新值"
-    );
+    assert_eq!(got.involved_tables, vec!["v2"], "重复 put 应覆盖为最新值");
 }
 
 // ============================================================================
@@ -350,10 +334,7 @@ fn result_cache_empty_string_key_roundtrip() {
 
     // Assert — 空 key 可 get
     assert_eq!(arc.table, table);
-    assert!(
-        cm.get_result("").is_some(),
-        "空字符串 key 应可命中"
-    );
+    assert!(cm.get_result("").is_some(), "空字符串 key 应可命中");
 }
 
 /// 超大 key（64KB 字符串）时 put/get 正常工作，不 panic。
@@ -370,10 +351,7 @@ fn result_cache_huge_key_roundtrip() {
     cm.put_result(huge_key.clone(), response, &table);
 
     // Assert
-    assert!(
-        cm.get_result(&huge_key).is_some(),
-        "64KB key 应可命中"
-    );
+    assert!(cm.get_result(&huge_key).is_some(), "64KB key 应可命中");
 }
 
 /// invalidate_table 对不存在的表是 no-op，不 panic 且不影响其他表。
@@ -420,10 +398,7 @@ fn result_cache_clear_evicts_all_entries() {
     cm.clear_results();
 
     // Assert
-    assert!(
-        cm.get_result(&fp).is_none(),
-        "clear 后应返回 None"
-    );
+    assert!(cm.get_result(&fp).is_none(), "clear 后应返回 None");
 }
 
 // ============================================================================
@@ -464,14 +439,8 @@ fn ttl_bridge_one_second_expires_after_wait() {
     std::thread::sleep(std::time::Duration::from_millis(1100));
 
     // Assert — 已过期
-    assert!(
-        is_expired(&table, key),
-        "1s TTL 经 1100ms 后应已过期"
-    );
-    assert!(
-        has_ttl(&table, key),
-        "过期后注册记录仍在，has_ttl 仍 true"
-    );
+    assert!(is_expired(&table, key), "1s TTL 经 1100ms 后应已过期");
+    assert!(has_ttl(&table, key), "过期后注册记录仍在，has_ttl 仍 true");
 }
 
 /// TTL = 0 不注册（register 内部短路），has_ttl 保持 false。
@@ -485,12 +454,6 @@ fn ttl_bridge_zero_ttl_is_noop() {
     register_ttl(&table, key, 0);
 
     // Assert
-    assert!(
-        !has_ttl(&table, key),
-        "ttl_secs=0 不应注册"
-    );
-    assert!(
-        !is_expired(&table, key),
-        "未注册的 key is_expired 应 false"
-    );
+    assert!(!has_ttl(&table, key), "ttl_secs=0 不应注册");
+    assert!(!is_expired(&table, key), "未注册的 key is_expired 应 false");
 }

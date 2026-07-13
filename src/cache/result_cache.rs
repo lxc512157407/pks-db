@@ -49,12 +49,7 @@ impl ResultCache {
     /// 存入查询结果缓存
     ///
     /// `table_key` 必须与 `invalidate_table` 的 key 一致。
-    pub fn put(
-        &self,
-        fp: String,
-        response: DsqpResponse,
-        table_key: &str,
-    ) -> Arc<DsqpResponse> {
+    pub fn put(&self, fp: String, response: DsqpResponse, table_key: &str) -> Arc<DsqpResponse> {
         self.record_table_fp(table_key, &fp);
         let arc = Arc::new(response);
         self.cache.insert(fp, Arc::clone(&arc));

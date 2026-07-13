@@ -3,9 +3,9 @@
 //! 支持智谱 AI 开放平台 API，支持文本向量化。
 //! API 地址：https://open.bigmodel.cn/api/paas/v4/embeddings
 
-use crate::plugin::registry::{Plugin, PluginCategory};
-use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
 use crate::plugin::embedding::EmbeddingPluginConfig;
+use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
+use crate::plugin::registry::{Plugin, PluginCategory};
 
 /// 智谱 AI Embedding 插件
 pub struct ZhipuEmbeddingPlugin {
@@ -24,7 +24,10 @@ impl ZhipuEmbeddingPlugin {
             #[cfg(feature = "remote-embed")]
             api_key: config.api_key.clone().unwrap_or_default(),
             #[cfg(feature = "remote-embed")]
-            text_model: config.text_model.clone().unwrap_or_else(|| "embedding-3".into()),
+            text_model: config
+                .text_model
+                .clone()
+                .unwrap_or_else(|| "embedding-3".into()),
         }
     }
 }
@@ -101,9 +104,8 @@ impl ZhipuEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_data_embedding(&resp_json)
         }

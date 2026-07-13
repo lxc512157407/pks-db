@@ -171,9 +171,11 @@ impl QueryPlanLearner {
     /// 返回 (策略名, EWMA 延迟)
     pub fn recommend_strategy_ewma(&self, fingerprint: u64) -> Option<(String, f64)> {
         let strategies = self.strategy_stats.get(&fingerprint)?;
-        let best = strategies
-            .iter()
-            .min_by(|(_, a), (_, b)| a.ewma_latency.partial_cmp(&b.ewma_latency).unwrap_or(std::cmp::Ordering::Equal))?;
+        let best = strategies.iter().min_by(|(_, a), (_, b)| {
+            a.ewma_latency
+                .partial_cmp(&b.ewma_latency)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })?;
         Some((best.0.clone(), best.1.ewma_latency))
     }
 

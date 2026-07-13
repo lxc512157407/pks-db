@@ -16,6 +16,7 @@
 //! (4) proptest 不变量（≥3 个/文件）
 //! (5) rstest 参数化（≥3 处相似）
 
+use pks_db::protocol::DsqpOperation;
 use pks_db::protocol::audit_log_helpers::{is_leap_year, unix_to_utc};
 use pks_db::protocol::event::{ChangeEvent, ChangeEventType};
 use pks_db::protocol::response::DsqpResponse;
@@ -25,7 +26,6 @@ use pks_db::protocol::types::{
     AggregateField, AggregateFunction, AggregateSpec, OrderBy, Pagination, SortDirection,
     UpdateOperation,
 };
-use pks_db::protocol::DsqpOperation;
 use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -99,7 +99,11 @@ fn change_event_to_value_preserves_extreme_id_and_timestamp() {
 
     // Assert
     assert_eq!(v["id"].as_i64(), Some(i64::MIN), "id=MIN 边界保留");
-    assert_eq!(v["timestamp"].as_u64(), Some(u64::MAX), "timestamp=MAX 边界保留");
+    assert_eq!(
+        v["timestamp"].as_u64(),
+        Some(u64::MAX),
+        "timestamp=MAX 边界保留"
+    );
 }
 
 /// 验证 data 含嵌套数组/对象/null/布尔混合时 to_value 结构完整。
@@ -174,7 +178,10 @@ fn change_event_serde_roundtrip_preserves_unicode_and_special_chars() {
     let back: ChangeEvent = serde_json::from_str(&s).expect("反序列化失败");
 
     // Assert
-    assert_eq!(back.table, original.table, "table 含换行符应 roundtrip 一致");
+    assert_eq!(
+        back.table, original.table,
+        "table 含换行符应 roundtrip 一致"
+    );
     assert_eq!(back.id, original.id);
     assert_eq!(
         back.data.get("键").and_then(|v| v.as_str()),
@@ -215,7 +222,10 @@ fn order_by_unicode_field_roundtrips_through_serde() {
     let back: OrderBy = serde_json::from_str(&json).expect("反序列化失败");
 
     // Assert
-    assert_eq!(back.field, original.field, "Unicode+NUL field roundtrip 一致");
+    assert_eq!(
+        back.field, original.field,
+        "Unicode+NUL field roundtrip 一致"
+    );
     assert_eq!(back.direction, original.direction);
 }
 
@@ -233,13 +243,10 @@ fn order_by_unicode_field_roundtrips_through_serde() {
 #[case(UpdateOperation::Div(f64::MAX))]
 #[case(UpdateOperation::Add(-1.5))]
 #[case(UpdateOperation::Sub(1e10))]
-fn update_operation_numeric_variants_handle_special_f64_values(
-    #[case] op: UpdateOperation,
-) {
+fn update_operation_numeric_variants_handle_special_f64_values(#[case] op: UpdateOperation) {
     // Act — roundtrip
     let json = serde_json::to_string(&op).expect("序列化失败");
-    let back: UpdateOperation =
-        serde_json::from_str(&json).expect("反序列化失败");
+    let back: UpdateOperation = serde_json::from_str(&json).expect("反序列化失败");
 
     // Assert — 结构匹配（bitwise 比较）
     match (&op, &back) {
@@ -306,8 +313,7 @@ fn update_operation_set_with_nested_value_roundtrips() {
 
     // Act
     let json = serde_json::to_string(&op).expect("序列化失败");
-    let back: UpdateOperation =
-        serde_json::from_str(&json).expect("反序列化失败");
+    let back: UpdateOperation = serde_json::from_str(&json).expect("反序列化失败");
 
     // Assert
     match back {
@@ -321,13 +327,10 @@ fn update_operation_set_with_nested_value_roundtrips() {
 #[case(UpdateOperation::Unset)]
 #[case(UpdateOperation::Inc)]
 #[case(UpdateOperation::Dec)]
-fn update_operation_unit_variants_roundtrip_preserve_variant(
-    #[case] op: UpdateOperation,
-) {
+fn update_operation_unit_variants_roundtrip_preserve_variant(#[case] op: UpdateOperation) {
     // Act
     let json = serde_json::to_string(&op).expect("序列化失败");
-    let back: UpdateOperation =
-        serde_json::from_str(&json).expect("反序列化失败");
+    let back: UpdateOperation = serde_json::from_str(&json).expect("反序列化失败");
 
     // Assert — variant 名匹配（lowercase 序列化）
     let op_name = format!("{:?}", op).to_lowercase();
@@ -336,7 +339,10 @@ fn update_operation_unit_variants_roundtrip_preserve_variant(
         "序列化 '{json}' 应含变体名 '{op_name}'"
     );
     assert!(
-        matches!(back, UpdateOperation::Unset | UpdateOperation::Inc | UpdateOperation::Dec),
+        matches!(
+            back,
+            UpdateOperation::Unset | UpdateOperation::Inc | UpdateOperation::Dec
+        ),
         "roundtrip 后应为无数据变体，实际 {back:?}"
     );
 }
@@ -358,7 +364,11 @@ fn aggregate_function_all_variants_serialize_to_expected_string(
     let s = serde_json::to_string(&func).expect("序列化失败");
 
     // Assert
-    assert_eq!(s, expected_json, "变体 {:?} 序列化应为 {}", func, expected_json);
+    assert_eq!(
+        s, expected_json,
+        "变体 {:?} 序列化应为 {}",
+        func, expected_json
+    );
 
     // Act — roundtrip
     let back: AggregateFunction = serde_json::from_str(&s).expect("反序列化失败");
@@ -402,7 +412,10 @@ fn aggregate_spec_unicode_group_by_roundtrips() {
 
     // Assert
     assert_eq!(back.aggregates.len(), 1);
-    assert_eq!(back.group_by, original.group_by, "Unicode group_by roundtrip 一致");
+    assert_eq!(
+        back.group_by, original.group_by,
+        "Unicode group_by roundtrip 一致"
+    );
     assert_eq!(
         back.aggregates[0].field, original.aggregates[0].field,
         "Unicode field roundtrip 一致"
@@ -438,11 +451,7 @@ fn dry_run_result_null_issue_falls_back_to_question_mark() {
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");
-    assert!(
-        msg.contains("[?]"),
-        "issue=null 应回退 '?'，实际: {}",
-        msg
-    );
+    assert!(msg.contains("[?]"), "issue=null 应回退 '?'，实际: {}", msg);
 }
 
 /// 验证 dry_run_result 错误对象的 issue 为数组/对象时回退为 "?"。
@@ -451,9 +460,7 @@ fn dry_run_result_null_issue_falls_back_to_question_mark() {
 #[case(json!({"issue": [1, 2, 3]}))]
 #[case(json!({"issue": {"nested": "v"}}))]
 #[case(json!({"issue": true}))]
-fn dry_run_result_non_string_issue_types_fall_back_to_question_mark(
-    #[case] issue_value: Value,
-) {
+fn dry_run_result_non_string_issue_types_fall_back_to_question_mark(#[case] issue_value: Value) {
     // Arrange
     let errors = vec![json!({"issue": issue_value})];
 
@@ -627,7 +634,11 @@ fn unix_to_utc_jan_31_to_feb_1_boundary() {
     let (_, m_a, d_a, h_a, _, _) = unix_to_utc(after);
 
     // Assert
-    assert_eq!((m_b, d_b, h_b), (1, 31, 23), "before 应为 1 月 31 日 23:59:59");
+    assert_eq!(
+        (m_b, d_b, h_b),
+        (1, 31, 23),
+        "before 应为 1 月 31 日 23:59:59"
+    );
     assert_eq!((m_a, d_a, h_a), (2, 1, 0), "after 应为 2 月 1 日 00:00:00");
 }
 
@@ -642,11 +653,7 @@ fn unix_to_utc_very_large_timestamp_does_not_panic() {
     let result = std::panic::catch_unwind(|| unix_to_utc(secs));
 
     // Assert — 不 panic 即通过（年份值不在断言范围，仅验证健壮性）
-    assert!(
-        result.is_ok(),
-        "极大时间戳 {} 不应导致 panic",
-        secs
-    );
+    assert!(result.is_ok(), "极大时间戳 {} 不应导致 panic", secs);
 }
 
 // ========================================================================
@@ -685,7 +692,10 @@ fn result_truncated_max_usize_preserved_in_message() {
     let w = DsqpWarning::result_truncated(usize::MAX);
 
     // Assert
-    assert!(w.message.contains(&usize::MAX.to_string()), "message 应含 MAX 数字");
+    assert!(
+        w.message.contains(&usize::MAX.to_string()),
+        "message 应含 MAX 数字"
+    );
     assert_eq!(w.code, "RESULT_TRUNCATED");
     assert!(w.fields.is_none());
 }
@@ -728,8 +738,7 @@ fn interactive_transaction_empty_transaction_id_roundtrips() {
 
     // Act
     let json = serde_json::to_string(&original).expect("序列化失败");
-    let back: DsqpInteractiveTransaction =
-        serde_json::from_str(&json).expect("反序列化失败");
+    let back: DsqpInteractiveTransaction = serde_json::from_str(&json).expect("反序列化失败");
 
     // Assert
     assert_eq!(back.transaction_id, "", "空 transaction_id roundtrip 保留");
@@ -750,11 +759,13 @@ fn interactive_transaction_unicode_long_transaction_id_roundtrips() {
 
     // Act
     let json = serde_json::to_string(&original).expect("序列化失败");
-    let back: DsqpInteractiveTransaction =
-        serde_json::from_str(&json).expect("反序列化失败");
+    let back: DsqpInteractiveTransaction = serde_json::from_str(&json).expect("反序列化失败");
 
     // Assert
-    assert_eq!(back.transaction_id, id, "Unicode+超长 transaction_id roundtrip 一致");
+    assert_eq!(
+        back.transaction_id, id,
+        "Unicode+超长 transaction_id roundtrip 一致"
+    );
     assert_eq!(
         back.isolation_level.as_deref(),
         Some("可串行化"),
@@ -775,11 +786,15 @@ fn batch_transaction_timeout_ms_boundaries_preserved(#[case] timeout: u64) {
     });
 
     // Act
-    let batch: DsqpBatchTransaction =
-        serde_json::from_value(json_str).expect("反序列化失败");
+    let batch: DsqpBatchTransaction = serde_json::from_value(json_str).expect("反序列化失败");
 
     // Assert
-    assert_eq!(batch.timeout_ms, Some(timeout), "timeout_ms={} 边界保留", timeout);
+    assert_eq!(
+        batch.timeout_ms,
+        Some(timeout),
+        "timeout_ms={} 边界保留",
+        timeout
+    );
 }
 
 /// 验证 DsqpBatchTransaction 含大量 operations（100 条）时数量正确。
@@ -792,8 +807,7 @@ fn batch_transaction_many_operations_count_preserved() {
     let json_str = json!({"transaction": ops});
 
     // Act
-    let batch: DsqpBatchTransaction =
-        serde_json::from_value(json_str).expect("反序列化失败");
+    let batch: DsqpBatchTransaction = serde_json::from_value(json_str).expect("反序列化失败");
 
     // Assert
     assert_eq!(batch.operations.len(), 100, "100 条 operations 数量保留");
@@ -821,8 +835,7 @@ fn batch_transaction_rejects_mixed_valid_invalid_operations() {
     );
     let err_msg = format!("{}", result.unwrap_err());
     assert!(
-        err_msg.to_lowercase().contains("unknown")
-            || err_msg.to_lowercase().contains("variant"),
+        err_msg.to_lowercase().contains("unknown") || err_msg.to_lowercase().contains("variant"),
         "错误消息应提示未知变体，实际: {}",
         err_msg
     );
@@ -893,11 +906,7 @@ fn from_str_near_miss_spellings_return_err(#[case] input: &str) {
     let result = DsqpOperation::from_str(input);
 
     // Assert
-    assert!(
-        result.is_err(),
-        "近似拼写 {:?} 不应匹配任何变体",
-        input
-    );
+    assert!(result.is_err(), "近似拼写 {:?} 不应匹配任何变体", input);
 }
 
 /// 验证 FromStr 对纯 Unicode 输入返回 Err（不 panic、不死循环）。

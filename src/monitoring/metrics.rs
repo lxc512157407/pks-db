@@ -2,10 +2,10 @@
 //!
 //! 收集系统运行的关键性能指标
 
+use crate::monitoring::histogram::LatencyHistogram;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::collections::HashMap;
-use crate::monitoring::histogram::LatencyHistogram;
 
 /// 性能指标收集器
 pub struct PerformanceMetrics {
@@ -48,7 +48,7 @@ impl PerformanceMetrics {
             cache_misses: AtomicU64::new(0),
             latency_histogram: LatencyHistogram::new(
                 "query_latency".to_string(),
-                10000, // 最多保存10000个样本
+                10000,                 // 最多保存10000个样本
                 vec![0.5, 0.95, 0.99], // P50, P95, P99
             ),
         }
@@ -58,7 +58,8 @@ impl PerformanceMetrics {
     pub fn record_query(&self, query_type: &str, success: bool, latency_us: u64) {
         // 更新全局统计
         self.total_queries.fetch_add(1, Ordering::Relaxed);
-        self.total_latency_us.fetch_add(latency_us, Ordering::Relaxed);
+        self.total_latency_us
+            .fetch_add(latency_us, Ordering::Relaxed);
 
         if !success {
             self.total_errors.fetch_add(1, Ordering::Relaxed);
@@ -66,11 +67,13 @@ impl PerformanceMetrics {
 
         // 更新查询类型统计
         let mut stats = self.query_type_stats.write().unwrap();
-        let type_stat = stats.entry(query_type.to_string()).or_insert_with(|| QueryTypeStats {
-            count: 0,
-            errors: 0,
-            total_latency_us: 0,
-        });
+        let type_stat = stats
+            .entry(query_type.to_string())
+            .or_insert_with(|| QueryTypeStats {
+                count: 0,
+                errors: 0,
+                total_latency_us: 0,
+            });
 
         type_stat.count += 1;
         if !success {
@@ -79,7 +82,8 @@ impl PerformanceMetrics {
         type_stat.total_latency_us += latency_us;
 
         // 记录到直方图
-        self.latency_histogram.record_latency(std::time::Duration::from_micros(latency_us));
+        self.latency_histogram
+            .record_latency(std::time::Duration::from_micros(latency_us));
     }
 
     /// 记录缓存访问
@@ -112,9 +116,12 @@ impl PerformanceMetrics {
 
     /// 按查询类型获取统计
     pub fn query_type_stats(&self) -> HashMap<String, QueryTypeStats> {
-        self.query_type_stats.read().unwrap().iter().map(|(k, v)| {
-            (k.clone(), v.clone())
-        }).collect()
+        self.query_type_stats
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
     }
 
     /// 清空所有统计数据
@@ -226,7 +233,8 @@ impl MonitoringSystem {
     /// 记录查询完成
     pub fn record_query(&self, query_type: &str, success: bool, latency_us: u64) {
         if self.config.enable_performance {
-            self.performance.record_query(query_type, success, latency_us);
+            self.performance
+                .record_query(query_type, success, latency_us);
 
             // 记录到结构化日志
             if let Some(ref logger) = self.logger {
@@ -319,31 +327,48 @@ impl MonitoringSystem {
 
         // 性能指标
         let perf = self.performance_snapshot();
-        output.push_str(&format!("# HELP pks_queries_total Total number of queries\n"));
+        output.push_str(&format!(
+            "# HELP pks_queries_total Total number of queries\n"
+        ));
         output.push_str(&format!("# TYPE pks_queries_total counter\n"));
         output.push_str(&format!("pks_queries_total {}\n\n", perf.total_queries));
 
-        output.push_str(&format!("# HELP pks_query_errors_total Total number of query errors\n"));
+        output.push_str(&format!(
+            "# HELP pks_query_errors_total Total number of query errors\n"
+        ));
         output.push_str(&format!("# TYPE pks_query_errors_total counter\n"));
         output.push_str(&format!("pks_query_errors_total {}\n\n", perf.total_errors));
 
-        output.push_str(&format!("# HELP pks_query_latency_seconds Query latency in seconds\n"));
+        output.push_str(&format!(
+            "# HELP pks_query_latency_seconds Query latency in seconds\n"
+        ));
         output.push_str(&format!("# TYPE pks_query_latency_seconds histogram\n"));
-        output.push_str(&format!("pks_query_latency_seconds_sum {}\n", perf.total_latency_us as f64 / 1_000_000.0));
-        output.push_str(&format!("pks_query_latency_seconds_count {}\n\n", perf.total_queries));
+        output.push_str(&format!(
+            "pks_query_latency_seconds_sum {}\n",
+            perf.total_latency_us as f64 / 1_000_000.0
+        ));
+        output.push_str(&format!(
+            "pks_query_latency_seconds_count {}\n\n",
+            perf.total_queries
+        ));
 
         // 延迟百分位数
         for (percentile, value) in perf.latency_percentiles.iter() {
             let label = (percentile * 100.0) as u64;
             let value_as_sec = (*value as f64) / 1_000_000.0;
-            output.push_str(&format!("pks_query_latency_seconds{{percentile=\"P{}\"}} {}\n", label, value_as_sec));
+            output.push_str(&format!(
+                "pks_query_latency_seconds{{percentile=\"P{}\"}} {}\n",
+                label, value_as_sec
+            ));
         }
 
         output.push_str(&format!("# HELP pks_cache_hits_total Total cache hits\n"));
         output.push_str(&format!("# TYPE pks_cache_hits_total counter\n"));
         output.push_str(&format!("pks_cache_hits_total {}\n\n", perf.cache_hits));
 
-        output.push_str(&format!("# HELP pks_cache_misses_total Total cache misses\n"));
+        output.push_str(&format!(
+            "# HELP pks_cache_misses_total Total cache misses\n"
+        ));
         output.push_str(&format!("# TYPE pks_cache_misses_total counter\n"));
         output.push_str(&format!("pks_cache_misses_total {}\n\n", perf.cache_misses));
 

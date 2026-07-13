@@ -104,7 +104,16 @@ impl WalReader {
         let entry_data = self.read_data(end)?;
         let checksum = self.read_u32(end)?;
         // 使用与 writer 相同的 checksum 计算方式（覆盖所有字段）
-        self.validate_checksum_full(lsn, txn_id, prev_lsn, op, &table, key, &entry_data, checksum)?;
+        self.validate_checksum_full(
+            lsn,
+            txn_id,
+            prev_lsn,
+            op,
+            &table,
+            key,
+            &entry_data,
+            checksum,
+        )?;
         self.pos = end;
         Ok(WalEntry {
             lsn,
@@ -158,7 +167,9 @@ impl WalReader {
     fn read_le_u64_bytes(&mut self, end: usize, field_name: &str) -> io::Result<[u8; 8]> {
         self.ensure_remaining(end, 8, &format!("WAL {} field truncated", field_name))?;
         // BugHunt-R2 FIX (BUG-20): ensure_remaining 已检查，但仍使用安全版本避免不可控 panic
-        let bytes: [u8; 8] = self.data[self.pos..self.pos + 8].try_into().unwrap_or([0u8; 8]);
+        let bytes: [u8; 8] = self.data[self.pos..self.pos + 8]
+            .try_into()
+            .unwrap_or([0u8; 8]);
         self.pos += 8;
         Ok(bytes)
     }
@@ -207,5 +218,4 @@ impl WalReader {
         self.pos += data_len;
         Ok(data)
     }
-
 }

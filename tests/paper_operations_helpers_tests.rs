@@ -12,9 +12,8 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::StorageBackend;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use serde_json::json;
@@ -22,7 +21,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 fn create_executor() -> DsqpExecutor {
-    let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+    let storage: Arc<dyn StorageBackend> =
+        Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
     DsqpExecutor::new(storage)
 }
 
@@ -65,7 +65,10 @@ mod batch_vector_search_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "缺少 queries 字段不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "缺少 queries 字段不应该 panic"
+        );
     }
 
     /// 测试 queries 不是数组
@@ -84,7 +87,10 @@ mod batch_vector_search_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "queries 不是数组不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "queries 不是数组不应该 panic"
+        );
     }
 
     /// 测试包含单个向量
@@ -97,7 +103,8 @@ mod batch_vector_search_tests {
             table: "test_table".to_string(),
             data: json!({
                 "queries": [[0.1, 0.2, 0.3]]
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -122,7 +129,8 @@ mod batch_vector_search_tests {
                     [0.4, 0.5, 0.6],
                     [0.7, 0.8, 0.9]
                 ]
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -211,7 +219,10 @@ mod batch_vector_search_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "混合数值类型不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "混合数值类型不应该 panic"
+        );
     }
 
     /// 测试特殊浮点值
@@ -227,7 +238,8 @@ mod batch_vector_search_tests {
                     [f64::INFINITY, f64::NEG_INFINITY],
                     [f64::NAN, f64::MIN, f64::MAX]
                 ]
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -249,7 +261,8 @@ mod batch_vector_search_tests {
             data: json!({
                 "queries": [[0.1, 0.2]],
                 "k": 5
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -271,7 +284,8 @@ mod batch_vector_search_tests {
             data: json!({
                 "queries": [[0.1, 0.2]],
                 "k": 0
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -293,7 +307,8 @@ mod batch_vector_search_tests {
             data: json!({
                 "queries": [[0.1, 0.2]],
                 "k": 999999
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -315,7 +330,8 @@ mod batch_vector_search_tests {
             data: json!({
                 "queries": [[0.1, 0.2]],
                 "k": -5
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -337,7 +353,8 @@ mod batch_vector_search_tests {
             data: json!({
                 "queries": [[0.1, 0.2]],
                 "k": "not_a_number"
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -405,7 +422,10 @@ mod batch_vector_search_tests {
             };
 
             let result = executor.execute(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode 表名不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode 表名不应该 panic"
+            );
         }
     }
 
@@ -429,7 +449,10 @@ mod batch_vector_search_tests {
         assert!(result.is_ok() || result.is_err(), "批量搜索应该返回响应");
         if result.is_ok() {
             let response = result.unwrap();
-            assert_eq!(response.operation, "batch_vector_search", "操作类型应该正确");
+            assert_eq!(
+                response.operation, "batch_vector_search",
+                "操作类型应该正确"
+            );
         }
     }
 }
@@ -454,7 +477,10 @@ mod create_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "空 view_name 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "空 view_name 不应该 panic"
+        );
     }
 
     /// 测试创建视图 - 缺少 view_name 字段
@@ -473,7 +499,10 @@ mod create_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "缺少 view_name 字段不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "缺少 view_name 字段不应该 panic"
+        );
     }
 
     /// 测试创建视图 - view_name 不是字符串
@@ -492,7 +521,10 @@ mod create_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "非字符串 view_name 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "非字符串 view_name 不应该 panic"
+        );
     }
 
     /// 测试创建视图 - 包含 view_type
@@ -506,7 +538,8 @@ mod create_view_tests {
             data: json!({
                 "view_name": "my_view",
                 "view_type": "projection"
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -514,7 +547,10 @@ mod create_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "包含 view_type 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "包含 view_type 不应该 panic"
+        );
     }
 
     /// 测试创建视图 - view_type 默认值
@@ -533,7 +569,10 @@ mod create_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "缺少 view_type 应该使用默认值");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "缺少 view_type 应该使用默认值"
+        );
     }
 
     /// 测试创建视图 - 极长的 view_name
@@ -553,7 +592,10 @@ mod create_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "极长 view_name 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "极长 view_name 不应该 panic"
+        );
     }
 
     /// 测试创建视图 - Unicode view_name
@@ -573,7 +615,10 @@ mod create_view_tests {
             };
 
             let result = executor.execute(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode view_name 不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode view_name 不应该 panic"
+            );
         }
     }
 
@@ -594,7 +639,10 @@ mod create_view_tests {
             };
 
             let result = executor.execute(&req);
-            assert!(result.is_ok() || result.is_err(), "特殊字符 view_name 不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊字符 view_name 不应该 panic"
+            );
         }
     }
 
@@ -609,7 +657,8 @@ mod create_view_tests {
             data: json!({
                 "view_name": "my_view",
                 "view_type": 123
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -617,7 +666,10 @@ mod create_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "非字符串 view_type 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "非字符串 view_type 不应该 panic"
+        );
     }
 
     /// 测试创建视图 - 空字符串 view_type
@@ -631,7 +683,8 @@ mod create_view_tests {
             data: json!({
                 "view_name": "my_view",
                 "view_type": ""
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -639,7 +692,10 @@ mod create_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "空 view_type 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "空 view_type 不应该 panic"
+        );
     }
 
     /// 测试创建视图 - Unicode view_type
@@ -657,12 +713,16 @@ mod create_view_tests {
                 data: json!({
                     "view_name": "my_view",
                     "view_type": view_type
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
             let result = executor.execute(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode view_type 不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode view_type 不应该 panic"
+            );
         }
     }
 
@@ -743,7 +803,10 @@ mod create_view_tests {
             };
 
             let result = executor.execute(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode 表名不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode 表名不应该 panic"
+            );
         }
     }
 }
@@ -768,7 +831,10 @@ mod drop_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "空 view_name 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "空 view_name 不应该 panic"
+        );
     }
 
     /// 测试删除视图 - 不存在的视图
@@ -787,7 +853,10 @@ mod drop_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "删除不存在的视图不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "删除不存在的视图不应该 panic"
+        );
     }
 
     /// 测试删除视图 - 响应结构验证
@@ -828,7 +897,10 @@ mod drop_view_tests {
             };
 
             let result = executor.execute(&req);
-            assert!(result.is_ok() || result.is_err(), "特殊字符 view_name 不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊字符 view_name 不应该 panic"
+            );
         }
     }
 
@@ -849,7 +921,10 @@ mod drop_view_tests {
             };
 
             let result = executor.execute(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode view_name 不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode view_name 不应该 panic"
+            );
         }
     }
 }
@@ -874,7 +949,10 @@ mod query_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "空 view_name 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "空 view_name 不应该 panic"
+        );
     }
 
     /// 测试查询视图 - 不存在的视图
@@ -893,7 +971,10 @@ mod query_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "查询不存在的视图不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "查询不存在的视图不应该 panic"
+        );
     }
 
     /// 测试查询视图 - 响应结构验证
@@ -946,7 +1027,10 @@ mod query_view_tests {
         // Arrange
         let executor = create_executor();
         let mut fields = HashMap::new();
-        fields.insert("test_view".to_string(), vec!["field1".to_string(), "field2".to_string()]);
+        fields.insert(
+            "test_view".to_string(),
+            vec!["field1".to_string(), "field2".to_string()],
+        );
 
         let req = DsqpRequest {
             operation: DsqpOperation::QueryView,
@@ -1029,7 +1113,10 @@ mod query_view_tests {
         let result = executor.execute(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "极限参数组合不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "极限参数组合不应该 panic"
+        );
     }
 }
 
@@ -1063,7 +1150,10 @@ mod concurrent_view_operations {
         // Assert
         for handle in handles {
             let result = handle.join().expect("线程应该成功完成");
-            assert!(result.is_ok() || result.is_err(), "并发创建视图不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "并发创建视图不应该 panic"
+            );
         }
     }
 
@@ -1092,7 +1182,10 @@ mod concurrent_view_operations {
         // Assert
         for handle in handles {
             let result = handle.join().expect("线程应该成功完成");
-            assert!(result.is_ok() || result.is_err(), "并发删除视图不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "并发删除视图不应该 panic"
+            );
         }
     }
 
@@ -1121,7 +1214,10 @@ mod concurrent_view_operations {
         // Assert
         for handle in handles {
             let result = handle.join().expect("线程应该成功完成");
-            assert!(result.is_ok() || result.is_err(), "并发查询视图不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "并发查询视图不应该 panic"
+            );
         }
     }
 
@@ -1156,7 +1252,10 @@ mod concurrent_view_operations {
         // Assert
         for handle in handles {
             let result = handle.join().expect("线程应该成功完成");
-            assert!(result.is_ok() || result.is_err(), "并发混合操作不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "并发混合操作不应该 panic"
+            );
         }
     }
 }
@@ -1184,8 +1283,14 @@ mod view_operations_edge_cases {
 
         // Assert
         assert!(result1.is_ok(), "第一次创建应该成功");
-        assert!(result2.is_ok() || result2.is_err(), "第二次创建不应该 panic");
-        assert!(result3.is_ok() || result3.is_err(), "第三次创建不应该 panic");
+        assert!(
+            result2.is_ok() || result2.is_err(),
+            "第二次创建不应该 panic"
+        );
+        assert!(
+            result3.is_ok() || result3.is_err(),
+            "第三次创建不应该 panic"
+        );
     }
 
     /// 测试删除不存在的视图
@@ -1206,9 +1311,18 @@ mod view_operations_edge_cases {
         let result3 = executor.execute(&req);
 
         // Assert
-        assert!(result1.is_ok() || result1.is_err(), "第一次删除不应该 panic");
-        assert!(result2.is_ok() || result2.is_err(), "第二次删除不应该 panic");
-        assert!(result3.is_ok() || result3.is_err(), "第三次删除不应该 panic");
+        assert!(
+            result1.is_ok() || result1.is_err(),
+            "第一次删除不应该 panic"
+        );
+        assert!(
+            result2.is_ok() || result2.is_err(),
+            "第二次删除不应该 panic"
+        );
+        assert!(
+            result3.is_ok() || result3.is_err(),
+            "第三次删除不应该 panic"
+        );
     }
 
     /// 测试创建-删除-创建循环
@@ -1294,7 +1408,11 @@ mod view_operations_edge_cases {
             };
 
             let result = executor.execute(&req);
-            assert!(result.is_ok() || result.is_err(), "视图名 '{}' 不应该 panic", view_name);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "视图名 '{}' 不应该 panic",
+                view_name
+            );
         }
     }
 
@@ -1313,12 +1431,17 @@ mod view_operations_edge_cases {
                 data: json!({
                     "view_name": "test_view",
                     "view_type": view_type
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
             let result = executor.execute(&req);
-            assert!(result.is_ok() || result.is_err(), "view_type '{}' 不应该 panic", view_type);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "view_type '{}' 不应该 panic",
+                view_type
+            );
         }
     }
 

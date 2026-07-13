@@ -13,8 +13,8 @@
 //   cargo test --test mcp_http_sse_boundary_tests --features http-server --no-fail-fast
 #![cfg(feature = "http-server")]
 
-use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
 use pks_db::mcp::http_session::SessionManager;
+use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
 use pks_db::mcp::server::McpServer;
 
 /// 创建 MCP Server 测试 fixture（内存 DB）。
@@ -44,7 +44,10 @@ fn format_sse_event_empty_data() {
     let out = format_sse_event("ping", "");
 
     // Assert — split('\n') 对空串返回 [""]，生成一行 `data: \n`
-    assert_eq!(out, "event: ping\ndata: \n\n", "空 data 应生成 data: 后跟换行");
+    assert_eq!(
+        out, "event: ping\ndata: \n\n",
+        "空 data 应生成 data: 后跟换行"
+    );
 }
 
 /// 多行 data：每行都应加 `data: ` 前缀（SSE 标准 split('\n') 行为）。
@@ -110,10 +113,7 @@ fn format_sse_event_special_chars_in_data() {
 #[test]
 fn format_sse_event_large_data_does_not_panic() {
     // Arrange — 构造 10KB 的 JSON 字符串
-    let large = format!(
-        r#"{{"data":"{}"}}"#,
-        "x".repeat(10_000)
-    );
+    let large = format!(r#"{{"data":"{}"}}"#, "x".repeat(10_000));
 
     // Act
     let out = format_sse_event("message", &large);
@@ -273,11 +273,7 @@ fn build_sse_response_rejects_invalid_session_id() {
     // Assert — H82 防护：返回 401
     assert!(result.is_ok(), "build_sse_response 应返回 Ok(Response)");
     let resp = result.unwrap();
-    assert_eq!(
-        resp.status().as_u16(),
-        401,
-        "无效 session 应返回 401"
-    );
+    assert_eq!(resp.status().as_u16(), 401, "无效 session 应返回 401");
 }
 
 /// 空 session ID：同样应返回 401（SessionManager::has 对空串返回 false）。
@@ -289,11 +285,7 @@ fn build_sse_response_rejects_empty_session_id() {
 
     assert!(result.is_ok());
     let resp = result.unwrap();
-    assert_eq!(
-        resp.status().as_u16(),
-        401,
-        "空 session ID 应返回 401"
-    );
+    assert_eq!(resp.status().as_u16(), 401, "空 session ID 应返回 401");
 }
 
 /// 有效 session + 单条请求：应返回 200 + text/event-stream。
@@ -336,10 +328,7 @@ fn build_sse_response_valid_session_single_returns_sse() {
         .get("dsqp-session-id")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    assert_eq!(
-        sid, session_id,
-        "Mcp-Session-Id header 应回传 session ID"
-    );
+    assert_eq!(sid, session_id, "Mcp-Session-Id header 应回传 session ID");
 
     // 清理
     mgr.remove(&session_id);
@@ -353,7 +342,8 @@ fn build_sse_response_valid_session_batch_returns_sse() {
     let server = make_server();
 
     // Act — 批量请求（数组）
-    let batch_body = r#"[{"jsonrpc":"2.0","method":"ping","id":1},{"jsonrpc":"2.0","method":"ping","id":2}]"#;
+    let batch_body =
+        r#"[{"jsonrpc":"2.0","method":"ping","id":1},{"jsonrpc":"2.0","method":"ping","id":2}]"#;
     let result = build_sse_response(batch_body, true, &server, &session_id);
 
     // Assert
@@ -395,10 +385,7 @@ fn build_sse_response_sets_cache_control_and_cors_headers() {
         .get("cache-control")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    assert_eq!(
-        cc, "no-cache",
-        "SSE 响应应设 Cache-Control: no-cache"
-    );
+    assert_eq!(cc, "no-cache", "SSE 响应应设 Cache-Control: no-cache");
 
     // CORS Origin
     let origin = resp

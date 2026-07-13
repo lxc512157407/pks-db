@@ -12,7 +12,6 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpRequest, DsqpResponse};
 use pks_db::storage::StorageBackend;
@@ -28,7 +27,8 @@ mod columnar_scan_tests {
     #[test]
     fn columnar_scan_with_empty_column_should_fail() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "test_table".to_string(),
@@ -42,14 +42,18 @@ mod columnar_scan_tests {
         // Assert
         assert!(result.is_err(), "空列名应该返回错误");
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("column 字段不能为空"), "错误消息应该明确");
+        assert!(
+            err.to_string().contains("column 字段不能为空"),
+            "错误消息应该明确"
+        );
     }
 
     /// 测试不存在的列存表
     #[test]
     fn columnar_scan_nonexistent_table_should_fail() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "nonexistent_table".to_string(),
@@ -63,14 +67,18 @@ mod columnar_scan_tests {
         // Assert
         assert!(result.is_err(), "不存在的表应该返回错误");
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("不存在"), "错误消息应该说明表不存在");
+        assert!(
+            err.to_string().contains("不存在"),
+            "错误消息应该说明表不存在"
+        );
     }
 
     /// 测试成功的列存扫描（需要实际的列存表）
     #[test]
     fn columnar_scan_with_valid_table_should_succeed() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         // 注意：这个测试需要实际的列存表存在
         // 如果列存表系统还没有初始化，这个测试会失败
@@ -91,7 +99,10 @@ mod columnar_scan_tests {
             assert_eq!(response.operation, "columnar_scan", "操作类型应该正确");
         } else {
             let err = result.unwrap_err();
-            assert!(err.to_string().contains("不存在"), "表不存在应该返回明确错误");
+            assert!(
+                err.to_string().contains("不存在"),
+                "表不存在应该返回明确错误"
+            );
         }
     }
 
@@ -99,7 +110,8 @@ mod columnar_scan_tests {
     #[test]
     fn columnar_scan_with_special_chars_in_column_name() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let special_column_names = vec![
             "column-with-dash",
@@ -118,7 +130,10 @@ mod columnar_scan_tests {
 
             let result = executor.execute_columnar_scan(&req);
             // 不应该 panic，成功或失败都可以
-            assert!(result.is_ok() || result.is_err(), "特殊字符列名不应该导致 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊字符列名不应该导致 panic"
+            );
         }
     }
 }
@@ -131,7 +146,8 @@ mod columnar_aggregate_tests {
     #[test]
     fn columnar_aggregate_with_empty_column_should_fail() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "test_table".to_string(),
@@ -151,7 +167,8 @@ mod columnar_aggregate_tests {
     #[test]
     fn columnar_aggregate_with_empty_agg_type_should_fail() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "test_table".to_string(),
@@ -171,7 +188,8 @@ mod columnar_aggregate_tests {
     #[test]
     fn columnar_aggregate_all_supported_types_should_be_validated() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let agg_types = vec![
             "count",
@@ -194,7 +212,11 @@ mod columnar_aggregate_tests {
 
             let result = executor.execute_columnar_aggregate(&req);
             // 不应该 panic，即使表不存在也不应该崩溃
-            assert!(result.is_ok() || result.is_err(), "{} 不应该导致 panic", agg_type);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "{} 不应该导致 panic",
+                agg_type
+            );
         }
     }
 
@@ -202,7 +224,8 @@ mod columnar_aggregate_tests {
     #[test]
     fn columnar_aggregate_with_unknown_type_should_fail() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "test_table".to_string(),
@@ -224,7 +247,8 @@ mod columnar_aggregate_tests {
     #[test]
     fn columnar_aggregate_case_sensitivity() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let test_cases = vec![
             ("COUNT", "count"),
@@ -257,7 +281,8 @@ mod columnar_filter_tests {
     #[test]
     fn columnar_filter_with_empty_column_should_fail() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "test_table".to_string(),
@@ -278,7 +303,8 @@ mod columnar_filter_tests {
     #[test]
     fn columnar_filter_with_empty_op_should_fail() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "test_table".to_string(),
@@ -294,14 +320,18 @@ mod columnar_filter_tests {
         // Assert
         assert!(result.is_err(), "空过滤操作符应该返回错误");
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("filter_op"), "错误消息应该提及 filter_op");
+        assert!(
+            err.to_string().contains("filter_op"),
+            "错误消息应该提及 filter_op"
+        );
     }
 
     /// 测试空过滤值
     #[test]
     fn columnar_filter_with_empty_value_should_fail() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "test_table".to_string(),
@@ -322,11 +352,10 @@ mod columnar_filter_tests {
     #[test]
     fn columnar_filter_all_operators_should_be_valid() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
-        let filter_ops = vec![
-            "$eq", "$ne", "$neq", "$gt", "$lt", "$gte", "$lte",
-        ];
+        let filter_ops = vec!["$eq", "$ne", "$neq", "$gt", "$lt", "$gte", "$lte"];
 
         // Act & Assert
         for filter_op in filter_ops {
@@ -340,7 +369,11 @@ mod columnar_filter_tests {
 
             let result = executor.execute_columnar_filter(&req);
             // 不应该 panic
-            assert!(result.is_ok() || result.is_err(), "{} 不应该导致 panic", filter_op);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "{} 不应该导致 panic",
+                filter_op
+            );
         }
     }
 
@@ -348,7 +381,8 @@ mod columnar_filter_tests {
     #[test]
     fn columnar_filter_with_different_value_types() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let filter_values = vec![
             (serde_json::json!(100), "整数"),
@@ -369,7 +403,11 @@ mod columnar_filter_tests {
             };
 
             let result = executor.execute_columnar_filter(&req);
-            assert!(result.is_ok() || result.is_err(), "{} 类型不应该导致 panic", type_name);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "{} 类型不应该导致 panic",
+                type_name
+            );
         }
     }
 
@@ -377,7 +415,8 @@ mod columnar_filter_tests {
     #[test]
     fn columnar_filter_with_unknown_operator_should_work() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         // 首先创建一个列存表
@@ -387,7 +426,8 @@ mod columnar_filter_tests {
                 "columns": [
                     {"name": "test_column", "type": "int64"}
                 ]
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -400,7 +440,8 @@ mod columnar_filter_tests {
                 "rows": [
                     {"test_column": 100}
                 ]
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -433,7 +474,8 @@ mod edge_case_tests {
     #[test]
     fn columnar_operations_with_extremely_long_table_name() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let long_table_name = "a".repeat(10000);
 
@@ -454,7 +496,8 @@ mod edge_case_tests {
     #[test]
     fn columnar_operations_with_empty_table_name() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "".to_string(),
@@ -469,8 +512,10 @@ mod edge_case_tests {
         assert!(result.is_ok() || result.is_err(), "空表名不应该 panic");
         if result.is_err() {
             let err = result.unwrap_err();
-            assert!(err.to_string().contains("不存在") || err.to_string().contains("不能为空"),
-                    "错误应该明确");
+            assert!(
+                err.to_string().contains("不存在") || err.to_string().contains("不能为空"),
+                "错误应该明确"
+            );
         }
     }
 
@@ -478,7 +523,8 @@ mod edge_case_tests {
     #[test]
     fn columnar_operations_with_unicode_column_names() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
         let unicode_names = vec![
             "列名_中文",
@@ -496,7 +542,10 @@ mod edge_case_tests {
             };
 
             let result = executor.execute_columnar_scan(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode 列名不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode 列名不应该 panic"
+            );
         }
     }
 
@@ -504,7 +553,8 @@ mod edge_case_tests {
     #[test]
     fn columnar_aggregate_with_boundary_values() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         // 测试极端聚合类型名称长度
@@ -520,10 +570,16 @@ mod edge_case_tests {
         let result = executor.execute_columnar_aggregate(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "极长聚合类型不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "极长聚合类型不应该 panic"
+        );
         if result.is_err() {
             let err = result.unwrap_err();
-            assert!(err.to_string().contains("未知聚合类型"), "应该返回未知类型错误");
+            assert!(
+                err.to_string().contains("未知聚合类型"),
+                "应该返回未知类型错误"
+            );
         }
     }
 
@@ -531,7 +587,8 @@ mod edge_case_tests {
     #[test]
     fn columnar_operations_combination_of_edge_cases() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         // 测试：空表名 + 空列名

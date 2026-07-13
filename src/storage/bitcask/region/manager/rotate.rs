@@ -28,7 +28,11 @@ impl RegionManager {
 
     /// A35: sync CAMAL region_size to max_region_bytes before rotate decision
     fn sync_camal_region_size(&self) {
-        if let Some(params) = self.camal_cache.get().and_then(|c| c.get_latest_camal_params()) {
+        if let Some(params) = self
+            .camal_cache
+            .get()
+            .and_then(|c| c.get_latest_camal_params())
+        {
             let camal_bytes = params.region_size_mb * 1024 * 1024;
             let current = self.max_region_bytes.load(Ordering::Acquire);
             if camal_bytes != current {

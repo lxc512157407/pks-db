@@ -14,11 +14,11 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::DsqpRequest;
 use pks_db::protocol::DsqpOperation;
+use pks_db::protocol::DsqpRequest;
 use serde_json::json;
-use tempfile::TempDir;
 use std::collections::HashMap;
+use tempfile::TempDir;
 
 // ============================================================================
 // 测试辅助函数
@@ -610,7 +610,14 @@ fn test_executor_begin_transaction() {
     assert!(result.is_ok());
     let response = result.unwrap();
     assert_eq!(response.status, "success");
-    assert!(response.data.get(0).unwrap().get("transaction_id").is_some());
+    assert!(
+        response
+            .data
+            .get(0)
+            .unwrap()
+            .get("transaction_id")
+            .is_some()
+    );
 }
 
 #[test]
@@ -626,9 +633,14 @@ fn test_executor_transaction_commit() {
         ..Default::default()
     };
     let begin_result = db.execute(&begin_req).unwrap();
-    let txn_id = begin_result.data.get(0).unwrap()
-        .get("transaction_id").and_then(|v| v.as_str())
-        .unwrap().to_string();
+    let txn_id = begin_result
+        .data
+        .get(0)
+        .unwrap()
+        .get("transaction_id")
+        .and_then(|v| v.as_str())
+        .unwrap()
+        .to_string();
 
     // Act: 提交事务
     let mut via = HashMap::new();
@@ -661,9 +673,14 @@ fn test_executor_transaction_rollback() {
         ..Default::default()
     };
     let begin_result = db.execute(&begin_req).unwrap();
-    let txn_id = begin_result.data.get(0).unwrap()
-        .get("transaction_id").and_then(|v| v.as_str())
-        .unwrap().to_string();
+    let txn_id = begin_result
+        .data
+        .get(0)
+        .unwrap()
+        .get("transaction_id")
+        .and_then(|v| v.as_str())
+        .unwrap()
+        .to_string();
 
     // Act: 回滚事务
     let mut via = HashMap::new();

@@ -358,8 +358,8 @@ fn bug_19_1016_flush_column_mismatch_compact() {
     let values = vec![
         CompactValue::SmallStr(SmallStr::new("v1").unwrap()),
         CompactValue::I64(2),
-        CompactValue::I64(3),  // 额外字段
-        CompactValue::I64(4),  // 额外字段
+        CompactValue::I64(3), // 额外字段
+        CompactValue::I64(4), // 额外字段
     ];
     table.insert_compact_row(1, &values);
 
@@ -378,7 +378,7 @@ fn bug_19_1017_flush_column_mismatch_buffer() {
     let mut values = HashMap::new();
     values.insert("field_0".to_string(), json!("v1"));
     values.insert("field_1".to_string(), json!(2));
-    values.insert("extra_field".to_string(), json!(3));  // 额外字段
+    values.insert("extra_field".to_string(), json!(3)); // 额外字段
     table.insert_row(1, values);
 
     // Flush 不应该 panic
@@ -498,11 +498,7 @@ fn bug_19_1023_flush_with_all_null_compact() {
     /// 测试目标：验证系统对全 null 值的处理能力
     let mut table = create_test_table(3);
 
-    let values = vec![
-        CompactValue::Null,
-        CompactValue::Null,
-        CompactValue::Null,
-    ];
+    let values = vec![CompactValue::Null, CompactValue::Null, CompactValue::Null];
     table.insert_compact_row(1, &values);
 
     table.flush_buffer_compact();
@@ -512,7 +508,7 @@ fn bug_19_1023_flush_with_all_null_compact() {
     // 验证 null bitmap
     let block = &table.blocks[0];
     for col in &block.columns {
-        assert!(col.null_bitmap[0]);  // 应该都是 null
+        assert!(col.null_bitmap[0]); // 应该都是 null
     }
 }
 
@@ -535,7 +531,7 @@ fn bug_19_1024_flush_with_all_null_buffer() {
     // 验证 null bitmap
     let block = &table.blocks[0];
     for col in &block.columns {
-        assert!(col.null_bitmap[0]);  // 应该都是 null
+        assert!(col.null_bitmap[0]); // 应该都是 null
     }
 }
 
@@ -550,7 +546,7 @@ fn bug_19_1025_flush_preserves_order_compact() {
             CompactValue::SmallStr(SmallStr::new(&format!("v{}", i)).unwrap()),
             CompactValue::I64(i),
         ];
-        table.insert_compact_row(i * 10, &values);  // 0, 10, 20, ...
+        table.insert_compact_row(i * 10, &values); // 0, 10, 20, ...
     }
 
     table.flush_buffer_compact();
@@ -572,7 +568,7 @@ fn bug_19_1026_flush_preserves_order_buffer() {
         let mut values = HashMap::new();
         values.insert("field_0".to_string(), json!(format!("v{}", i)));
         values.insert("field_1".to_string(), json!(i));
-        table.insert_row(i * 10, values);  // 0, 10, 20, ...
+        table.insert_row(i * 10, values); // 0, 10, 20, ...
     }
 
     table.flush_buffer();

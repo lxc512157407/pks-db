@@ -135,4 +135,3 @@ pub fn sm2_ecdh(keypair: &Sm2KeyPair, peer_public: &EcPoint) -> [u8; 32] {
     hasher.update(&shared.y.v.to_bytes_be());
     hasher.finalize()
 }
-

@@ -13,7 +13,7 @@
 //! 铁律 9: 真实诊断，不伪造 bug
 
 use pks_db::execution::ffx_engine::batch_evaluate_hashmap;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 创建测试行
@@ -140,7 +140,10 @@ mod object_filter_skip_tests {
         if current_count == expected_count {
             println!("bug 已修复！");
         } else {
-            println!("bug 存在：当前返回 {} 行，期望 {} 行", current_count, expected_count);
+            println!(
+                "bug 存在：当前返回 {} 行，期望 {} 行",
+                current_count, expected_count
+            );
         }
 
         // 断言当前的 buggy 行为

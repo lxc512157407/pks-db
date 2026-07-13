@@ -180,13 +180,24 @@ fn plugin_registry_duplicate_registration_is_idempotent_or_conflict() {
     // Arrange
     let registry = PluginRegistry::new();
     registry
-        .register(plugin("index:pks.dup_boundary", (1, 0, 0), PluginCategory::Index))
+        .register(plugin(
+            "index:pks.dup_boundary",
+            (1, 0, 0),
+            PluginCategory::Index,
+        ))
         .expect("首次注册应成功");
 
     // Act
-    let same = registry.register(plugin("index:pks.dup_boundary", (1, 0, 0), PluginCategory::Index));
-    let conflict =
-        registry.register(plugin("index:pks.dup_boundary", (2, 0, 0), PluginCategory::Index));
+    let same = registry.register(plugin(
+        "index:pks.dup_boundary",
+        (1, 0, 0),
+        PluginCategory::Index,
+    ));
+    let conflict = registry.register(plugin(
+        "index:pks.dup_boundary",
+        (2, 0, 0),
+        PluginCategory::Index,
+    ));
 
     // Assert
     assert!(same.is_ok(), "同名同版本应幂等成功");
@@ -219,9 +230,15 @@ fn engine_builder_rejects_disabled_storage_plugin() {
     // Assert
     match result {
         Err(PksError::PluginError(msg)) => {
-            assert!(msg.contains("bitcask"), "错误消息应指出 bitcask 未注册，实际: {msg}");
+            assert!(
+                msg.contains("bitcask"),
+                "错误消息应指出 bitcask 未注册，实际: {msg}"
+            );
         }
-        other => panic!("禁用 bitcask 后默认构建应返回 PluginError，实际类型非预期: {}", other.is_ok()),
+        other => panic!(
+            "禁用 bitcask 后默认构建应返回 PluginError，实际类型非预期: {}",
+            other.is_ok()
+        ),
     }
 }
 
@@ -234,11 +251,18 @@ fn engine_builder_multiple_builds_do_not_share_table_handles() {
     let table = "builder_multi_table";
 
     // Act
-    db1.create_table(make_entity(table)).expect("db1 建表应成功");
+    db1.create_table(make_entity(table))
+        .expect("db1 建表应成功");
 
     // Assert
-    assert!(db1.get_table_handle(table).is_some(), "db1 应持有新建表句柄");
-    assert!(db2.get_table_handle(table).is_none(), "db2 不应泄漏 db1 的表句柄");
+    assert!(
+        db1.get_table_handle(table).is_some(),
+        "db1 应持有新建表句柄"
+    );
+    assert!(
+        db2.get_table_handle(table).is_none(),
+        "db2 不应泄漏 db1 的表句柄"
+    );
 }
 
 /// get_table_handle 对不存在、空字符串、大小写不同表名都应返回 None。
@@ -255,7 +279,10 @@ fn engine_table_handle_missing_boundaries_return_none(#[case] table: &str) {
     let handle = db.get_table_handle(table);
 
     // Assert
-    assert!(handle.is_none(), "未注册或大小写不匹配表名 {table:?} 应返回 None");
+    assert!(
+        handle.is_none(),
+        "未注册或大小写不匹配表名 {table:?} 应返回 None"
+    );
 }
 
 /// create_table 对重复表名应保持幂等，且不会产生第二份表名。
@@ -273,7 +300,10 @@ fn engine_create_table_duplicate_table_name_is_idempotent() {
     assert!(result.is_ok(), "当前建表语义为重复同名幂等成功");
     let occurrences = db.list_tables().into_iter().filter(|t| t == table).count();
     assert_eq!(occurrences, 1, "重复建表不得产生第二份表定义");
-    assert!(db.get_table_handle(table).is_some(), "幂等建表后句柄仍应存在");
+    assert!(
+        db.get_table_handle(table).is_some(),
+        "幂等建表后句柄仍应存在"
+    );
 }
 
 /// entity_persist 对空持久化目录应无错误返回，schema 列表保持为空。
@@ -287,8 +317,15 @@ fn engine_open_path_empty_directory_has_no_tables() {
     let db = PksDb::open_path(&path).expect("空持久化路径应可打开");
 
     // Assert
-    assert_eq!(db.list_tables(), Vec::<String>::new(), "空目录不应加载出表定义");
-    assert!(db.get_table_handle("missing").is_none(), "空目录中不存在任何表句柄");
+    assert_eq!(
+        db.list_tables(),
+        Vec::<String>::new(),
+        "空目录不应加载出表定义"
+    );
+    assert!(
+        db.get_table_handle("missing").is_none(),
+        "空目录中不存在任何表句柄"
+    );
 }
 
 /// open_with_config 对临时目录路径应成功打开，并保持空表状态。
@@ -303,8 +340,15 @@ fn engine_open_with_config_temp_directory_path_has_no_tables() {
     let db = PksDb::open_with_config(&path, config).expect("临时目录路径应可打开");
 
     // Assert
-    assert_eq!(db.list_tables(), Vec::<String>::new(), "新配置库不应包含表定义");
-    assert!(db.get_table_handle("missing").is_none(), "新配置库不存在 missing 表句柄");
+    assert_eq!(
+        db.list_tables(),
+        Vec::<String>::new(),
+        "新配置库不应包含表定义"
+    );
+    assert!(
+        db.get_table_handle("missing").is_none(),
+        "新配置库不存在 missing 表句柄"
+    );
 }
 
 /// PAX 持久化模式在 W4 审计补救后已支持，返回 Ok。
@@ -343,7 +387,10 @@ fn plugin_storage_backend_unknown_engine_returns_database_error(#[case] engine: 
             assert!(msg.contains(engine), "错误应回显未知引擎名，实际: {msg}");
             assert!(msg.contains("未注册"), "错误应说明未注册，实际: {msg}");
         }
-        other => panic!("未知引擎应返回 DatabaseError，实际类型非预期: {}", other.is_ok()),
+        other => panic!(
+            "未知引擎应返回 DatabaseError，实际类型非预期: {}",
+            other.is_ok()
+        ),
     }
 }
 
@@ -364,12 +411,18 @@ fn plugin_core_plugins_expose_stable_metadata() {
     assert_eq!(bitcask.name(), "storage:pks.bitcask");
     assert_eq!(bitcask.category(), PluginCategory::Storage);
     assert_eq!(bitcask.engine_type(), "bitcask");
-    assert!(bitcask.as_storage_engine().is_some(), "Bitcask 必须可作为存储引擎发现");
+    assert!(
+        bitcask.as_storage_engine().is_some(),
+        "Bitcask 必须可作为存储引擎发现"
+    );
 
     assert_eq!(pax.name(), "storage:pks.pax");
     assert_eq!(pax.category(), PluginCategory::Storage);
     assert_eq!(pax.engine_type(), "pax");
-    assert!(pax.as_storage_engine().is_some(), "PAX 必须可作为存储引擎发现");
+    assert!(
+        pax.as_storage_engine().is_some(),
+        "PAX 必须可作为存储引擎发现"
+    );
 
     assert_eq!(security.name(), "security:pks.sm_crypto");
     assert_eq!(security.category(), PluginCategory::Security);
@@ -388,7 +441,10 @@ fn plugin_reserved_traits_return_exact_type_names() {
     let observer_name = observer.observer_name();
 
     // Assert
-    assert_eq!(index_type, "hnsw", "IndexPlugin::index_type 应精确返回实现值");
+    assert_eq!(
+        index_type, "hnsw",
+        "IndexPlugin::index_type 应精确返回实现值"
+    );
     assert_eq!(
         observer_name, "metrics",
         "ObservabilityPlugin::observer_name 应精确返回实现值"

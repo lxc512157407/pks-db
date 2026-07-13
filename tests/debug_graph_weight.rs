@@ -1,6 +1,6 @@
 //! Debug graph weight issues
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::PksDb;
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
 #[test]

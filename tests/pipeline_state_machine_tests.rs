@@ -44,7 +44,8 @@ fn make_executor() -> DsqpExecutor {
         },
     );
     // 每个executor使用独立的saga journal目录
-    let saga_dir = std::env::temp_dir().join(format!("pks_saga_test_{:?}", std::thread::current().id()));
+    let saga_dir =
+        std::env::temp_dir().join(format!("pks_saga_test_{:?}", std::thread::current().id()));
     let _ = std::fs::create_dir_all(&saga_dir);
     DsqpExecutor::new(storage)
         .with_entity_graph(graph)
@@ -107,7 +108,10 @@ fn test_pipeline_step_limit_boundary() {
     // 源码返回 Ok(DsqpResponse { status: "error" }) 而不是 Err(...)
     assert!(result_21.is_ok(), "21 steps should return Ok");
     let response_21 = result_21.unwrap();
-    assert_eq!(response_21.status, "error", "21 steps should have error status");
+    assert_eq!(
+        response_21.status, "error",
+        "21 steps should have error status"
+    );
     assert!(
         response_21.error.is_some(),
         "21 steps should have error message"
@@ -136,8 +140,14 @@ fn test_pipeline_error_policy_correctness() {
     // FailFast应该在第二个步骤失败，但源码返回 Ok(DsqpResponse { status: "error" })
     assert!(result_fail_fast.is_ok(), "FailFast should return Ok");
     let response_fail_fast = result_fail_fast.unwrap();
-    assert_eq!(response_fail_fast.status, "error", "FailFast should have error status");
-    assert!(response_fail_fast.error.is_some(), "FailFast should have error message");
+    assert_eq!(
+        response_fail_fast.status, "error",
+        "FailFast should have error status"
+    );
+    assert!(
+        response_fail_fast.error.is_some(),
+        "FailFast should have error message"
+    );
 
     // 测试Continue策略：应该继续执行所有步骤
     let req_continue = DsqpRequest {
@@ -153,7 +163,10 @@ fn test_pipeline_error_policy_correctness() {
     };
     let result_continue = executor.execute_pipeline(&req_continue);
     // Continue应该成功（忽略中间的错误）
-    assert!(result_continue.is_ok(), "Continue should succeed despite middle step failure");
+    assert!(
+        result_continue.is_ok(),
+        "Continue should succeed despite middle step failure"
+    );
     let response_continue = result_continue.unwrap();
     // Continue策略下有失败步骤时应返回 partial_success（带warnings）
     assert!(
@@ -177,7 +190,10 @@ fn test_pipeline_retry_mechanism() {
         ..Default::default()
     };
     let result_retry_0 = executor.execute_pipeline(&req_retry_0);
-    assert!(result_retry_0.is_ok(), "Retry 0 should be accepted (auto-corrected to 1)");
+    assert!(
+        result_retry_0.is_ok(),
+        "Retry 0 should be accepted (auto-corrected to 1)"
+    );
 
     // 测试重试次数为1（应该被接受）
     let req_retry_1 = DsqpRequest {
@@ -218,7 +234,11 @@ fn test_saga_state_machine_correctness() {
         ..Default::default()
     };
     let result_saga_success = executor.execute_saga(&req_saga_success);
-    assert!(result_saga_success.is_ok(), "Saga should succeed with valid steps: {:?}", result_saga_success.err());
+    assert!(
+        result_saga_success.is_ok(),
+        "Saga should succeed with valid steps: {:?}",
+        result_saga_success.err()
+    );
 
     // 测试Saga失败后补偿
     let req_saga_fail = DsqpRequest {
@@ -235,7 +255,10 @@ fn test_saga_state_machine_correctness() {
     let result_saga_fail = executor.execute_saga(&req_saga_fail);
     // Saga应该在失败后尝试补偿
     // 补偿操作可能会失败（因为步骤1是无效的），但Saga应该处理这个错误
-    assert!(result_saga_fail.is_err(), "Saga should fail and attempt compensation");
+    assert!(
+        result_saga_fail.is_err(),
+        "Saga should fail and attempt compensation"
+    );
 }
 
 /// 测试Pipeline条件路由的正确性
@@ -256,7 +279,10 @@ fn test_pipeline_conditional_routing() {
         ..Default::default()
     };
     let result_conditional = executor.execute_pipeline(&req_conditional);
-    assert!(result_conditional.is_ok(), "Conditional routing should succeed");
+    assert!(
+        result_conditional.is_ok(),
+        "Conditional routing should succeed"
+    );
 }
 
 /// 测试Pipeline并行执行的正确性
@@ -272,9 +298,18 @@ fn test_pipeline_parallel_execution() {
         pipeline_steps: vec![],
         pipeline_steps_parallel: Some({
             let mut map = HashMap::new();
-            map.insert("parallel_0".to_string(), make_basic_step("parallel_0", "select"));
-            map.insert("parallel_1".to_string(), make_basic_step("parallel_1", "select"));
-            map.insert("parallel_2".to_string(), make_basic_step("parallel_2", "select"));
+            map.insert(
+                "parallel_0".to_string(),
+                make_basic_step("parallel_0", "select"),
+            );
+            map.insert(
+                "parallel_1".to_string(),
+                make_basic_step("parallel_1", "select"),
+            );
+            map.insert(
+                "parallel_2".to_string(),
+                make_basic_step("parallel_2", "select"),
+            );
             map
         }),
         ..Default::default()
@@ -299,8 +334,14 @@ fn test_pipeline_mixed_mode() {
         ],
         pipeline_steps_parallel: Some({
             let mut map = HashMap::new();
-            map.insert("parallel_0".to_string(), make_basic_step("parallel_0", "select"));
-            map.insert("parallel_1".to_string(), make_basic_step("parallel_1", "select"));
+            map.insert(
+                "parallel_0".to_string(),
+                make_basic_step("parallel_0", "select"),
+            );
+            map.insert(
+                "parallel_1".to_string(),
+                make_basic_step("parallel_1", "select"),
+            );
             map
         }),
         ..Default::default()
@@ -325,7 +366,10 @@ fn test_pipeline_empty_steps_handling() {
     };
     let result_empty_with_on_error = executor.execute_pipeline(&req_empty_with_on_error);
     // 源码允许只有on_error的情况
-    assert!(result_empty_with_on_error.is_ok(), "Empty steps with on_error should be accepted");
+    assert!(
+        result_empty_with_on_error.is_ok(),
+        "Empty steps with on_error should be accepted"
+    );
 
     // 测试完全空的请求
     let req_completely_empty = DsqpRequest {
@@ -337,7 +381,10 @@ fn test_pipeline_empty_steps_handling() {
     };
     let result_completely_empty = executor.execute_pipeline(&req_completely_empty);
     // 完全空的请求应该被拒绝
-    assert!(result_completely_empty.is_err(), "Completely empty request should be rejected");
+    assert!(
+        result_completely_empty.is_err(),
+        "Completely empty request should be rejected"
+    );
 }
 
 /// 测试Pipeline操作解析的正确性
@@ -346,9 +393,8 @@ fn test_pipeline_empty_steps_handling() {
 fn test_pipeline_operation_parsing() {
     // 测试有效操作
     let valid_operations = vec![
-        "insert", "delete", "update", "select", "upsert",
-        "INSERT", "DELETE", "UPDATE", "SELECT", "UPSERT",
-        "Insert", "Delete", "Update", "Select", "Upsert",
+        "insert", "delete", "update", "select", "upsert", "INSERT", "DELETE", "UPDATE", "SELECT",
+        "UPSERT", "Insert", "Delete", "Update", "Select", "Upsert",
     ];
 
     for op in valid_operations {
@@ -357,9 +403,7 @@ fn test_pipeline_operation_parsing() {
     }
 
     // 测试无效操作
-    let invalid_operations = vec![
-        "invalid", "foobar", "", "12345", "INSERT INTO",
-    ];
+    let invalid_operations = vec!["invalid", "foobar", "", "12345", "INSERT INTO"];
 
     for op in invalid_operations {
         let result = DsqpExecutor::parse_operation(op);
@@ -416,7 +460,12 @@ fn test_pipeline_concurrent_safety() {
                     ..Default::default()
                 };
                 let result = executor_clone.execute_pipeline(&req);
-                assert!(result.is_ok(), "Thread {} pipeline {} should succeed", thread_id, i);
+                assert!(
+                    result.is_ok(),
+                    "Thread {} pipeline {} should succeed",
+                    thread_id,
+                    i
+                );
             }
         });
         handles.push(handle);
@@ -491,7 +540,9 @@ fn make_conditional_step(name: &str, operation: &str, condition: &str) -> Pipeli
         table: "test".to_string(),
         data: HashMap::new(),
         filters: HashMap::new(),
-        when: Some(pks_db::storage::pipeline_condition::WhenCondition::Expr(condition.to_string())),
+        when: Some(pks_db::storage::pipeline_condition::WhenCondition::Expr(
+            condition.to_string(),
+        )),
         retry: None,
         repeat: None,
         vector: None,

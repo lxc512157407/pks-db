@@ -87,9 +87,13 @@ pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> Pk
         Ok(db) => {
             // BugHunt-17 修复：生成唯一句柄 ID 并存储映射
             let handle_id = NEXT_HANDLE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            HANDLE_STORAGE
-                .lock()
-                .insert(handle_id, HandleEntry { db: Box::new(db), result: Vec::new() });
+            HANDLE_STORAGE.lock().insert(
+                handle_id,
+                HandleEntry {
+                    db: Box::new(db),
+                    result: Vec::new(),
+                },
+            );
             handle_id
         }
         Err(_) => 0, // 返回 0 表示无效句柄

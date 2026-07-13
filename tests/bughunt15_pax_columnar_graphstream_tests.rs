@@ -3,9 +3,7 @@
 use pks_db::storage::columnar_store::{ColumnBlock, ColumnValue};
 use pks_db::storage::graph_stream::sketch::HourglassSketch;
 use pks_db::storage::graph_stream::types::HourglassConfig;
-use pks_db::storage::pax_compress::{
-    CompressConfig, compress_column, decompress_column,
-};
+use pks_db::storage::pax_compress::{CompressConfig, compress_column, decompress_column};
 
 // ──────────────────────────────────────────────
 // 1. pax_compress 边界
@@ -45,9 +43,7 @@ fn compress_below_min_size_returns_none() {
 
 #[test]
 fn compress_decompress_roundtrip() {
-    let data: Vec<ColumnValue> = (0..200)
-        .map(|i| ColumnValue::Int64(i * 1000))
-        .collect();
+    let data: Vec<ColumnValue> = (0..200).map(|i| ColumnValue::Int64(i * 1000)).collect();
     let col = make_column(data.clone());
     let config = CompressConfig::default();
     let compressed = compress_column(&col, &config);
@@ -172,7 +168,10 @@ fn column_block_auto_encode_rle() {
     }
     block.auto_encode();
     assert!(
-        matches!(block.encoding, pks_db::storage::columnar_store::Encoding::RLE { .. }),
+        matches!(
+            block.encoding,
+            pks_db::storage::columnar_store::Encoding::RLE { .. }
+        ),
         "连续相同值应选择 RLE"
     );
 }
@@ -185,14 +184,20 @@ fn column_block_auto_encode_plain() {
         block.push(ColumnValue::Float64(i as f64 * 1.7));
     }
     block.auto_encode();
-    assert_eq!(block.encoding, pks_db::storage::columnar_store::Encoding::Plain);
+    assert_eq!(
+        block.encoding,
+        pks_db::storage::columnar_store::Encoding::Plain
+    );
 }
 
 #[test]
 fn column_block_auto_encode_empty() {
     let mut block = ColumnBlock::new();
     block.auto_encode();
-    assert_eq!(block.encoding, pks_db::storage::columnar_store::Encoding::Plain);
+    assert_eq!(
+        block.encoding,
+        pks_db::storage::columnar_store::Encoding::Plain
+    );
 }
 
 #[test]

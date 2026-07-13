@@ -7,23 +7,26 @@
 //! 4. 分布式追踪支持
 //! 5. 指标导出（Prometheus格式）
 
-pub mod metrics;
+pub mod api;
 pub mod histogram;
 pub mod logger;
+pub mod metrics;
 pub mod tracer;
-pub mod api;
 
 // 重新导出核心类型
-pub use metrics::{PerformanceMetrics, MonitoringSystem};
 pub use histogram::{Histogram, LatencyHistogram};
 pub use logger::StructuredLogger;
+pub use metrics::{MonitoringSystem, PerformanceMetrics};
 pub use tracer::{QueryTracer, TraceContext};
 
 // 导出快照类型
-pub use metrics::{PerformanceSnapshot, HealthStatus, HealthStatusValue};
+pub use metrics::{HealthStatus, HealthStatusValue, PerformanceSnapshot};
 
 // 导出API类型
-pub use api::{MonitoringRequest, MonitoringResponse, MonitoringRequestType, PerformanceMetricsData, HealthStatusData};
+pub use api::{
+    HealthStatusData, MonitoringRequest, MonitoringRequestType, MonitoringResponse,
+    PerformanceMetricsData,
+};
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -51,10 +54,9 @@ impl Default for MonitoringConfig {
             enable_performance: true,
             enable_cache: true,
             enable_logging: true,
-            enable_tracing: false, // 默认关闭，需要时开启
+            enable_tracing: false,        // 默认关闭，需要时开启
             metrics_retention_secs: 3600, // 1小时
             histogram_percentiles: vec![0.5, 0.95, 0.99], // P50, P95, P99
         }
     }
 }
-

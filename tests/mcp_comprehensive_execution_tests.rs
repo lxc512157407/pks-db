@@ -12,21 +12,21 @@
 //! 铁律 16/17：集成测试放 tests/，AAA 三段式，精确断言
 //! 铁律 29 阶段 1：提升覆盖率到 98%+
 
-use pks_db::mcp::server::{JsonRpcRequest, McpServer};
-use pks_db::mcp::server::jsonrpc::{success, error, error_with_data, JsonRpcResponse};
-use pks_db::mcp::server::registry::{mcp_tools, mcp_resources, mcp_prompts};
-use pks_db::mcp::server::tools_route::{
-    route_insert, route_query, route_delete, route_transact,
-    route_memory, route_watch, route_graph, route_actuate, route_operation
-};
-use pks_db::mcp::server::tools_translate::{
-    translate_filters, translate_filter_value, parse_select, parse_agg_func, parse_legacy_operation
-};
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::FieldType;
-use pks_db::protocol::{DsqpOperation, AggregateFunction};
-use serde_json::{json, Value};
+use pks_db::mcp::server::jsonrpc::{JsonRpcResponse, error, error_with_data, success};
+use pks_db::mcp::server::registry::{mcp_prompts, mcp_resources, mcp_tools};
+use pks_db::mcp::server::tools_route::{
+    route_actuate, route_delete, route_graph, route_insert, route_memory, route_operation,
+    route_query, route_transact, route_watch,
+};
+use pks_db::mcp::server::tools_translate::{
+    parse_agg_func, parse_legacy_operation, parse_select, translate_filter_value, translate_filters,
+};
+use pks_db::mcp::server::{JsonRpcRequest, McpServer};
+use pks_db::protocol::{AggregateFunction, DsqpOperation};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use tempfile::TempDir;
 
@@ -105,8 +105,16 @@ mod jsonrpc_core_tests {
         // Assert
         assert!(response.result.is_some(), "initialize 应该返回 result");
         let result = response.result.unwrap();
-        assert_eq!(result["protocolVersion"], "2025-11-25", "协议版本应该是 2025-11-25");
-        assert!(result["capabilities"]["tools"]["listChanged"].as_bool().unwrap(), "tools.listChanged 应该是 true");
+        assert_eq!(
+            result["protocolVersion"], "2025-11-25",
+            "协议版本应该是 2025-11-25"
+        );
+        assert!(
+            result["capabilities"]["tools"]["listChanged"]
+                .as_bool()
+                .unwrap(),
+            "tools.listChanged 应该是 true"
+        );
     }
 
     /// 测试：initialize 包含 DSQP 版本和支持的操作
@@ -122,9 +130,18 @@ mod jsonrpc_core_tests {
 
         // Assert
         let result = response.result.unwrap();
-        assert_eq!(result["capabilities"]["dsqp_version"], "1.5", "DSQP 版本应该是 1.5");
-        assert!(result["capabilities"]["dsqp_supported_operations"].is_array(), "应该有支持的操作列表");
-        assert!(result["capabilities"]["dsqp_features"].is_array(), "应该有特性列表");
+        assert_eq!(
+            result["capabilities"]["dsqp_version"], "1.5",
+            "DSQP 版本应该是 1.5"
+        );
+        assert!(
+            result["capabilities"]["dsqp_supported_operations"].is_array(),
+            "应该有支持的操作列表"
+        );
+        assert!(
+            result["capabilities"]["dsqp_features"].is_array(),
+            "应该有特性列表"
+        );
     }
 
     /// 测试：tools/list 返回工具列表
@@ -197,8 +214,10 @@ mod jsonrpc_core_tests {
         // Assert
         // prompts/get 对缺失参数的处理可能返回空 result 或 error
         // 测试验证不会 panic
-        assert!(response.result.is_some() || response.error.is_some(),
-                "应该有 result 或 error");
+        assert!(
+            response.result.is_some() || response.error.is_some(),
+            "应该有 result 或 error"
+        );
     }
 
     /// 测试：tools/call 缺少 params 返回错误
@@ -216,7 +235,10 @@ mod jsonrpc_core_tests {
         assert!(response.error.is_some(), "缺少 params 应该返回 error");
         let error = response.error.unwrap();
         assert_eq!(error.code, -32602, "错误代码应该是 -32602");
-        assert!(error.message.contains("Missing params"), "错误消息应该提到 Missing params");
+        assert!(
+            error.message.contains("Missing params"),
+            "错误消息应该提到 Missing params"
+        );
     }
 
     /// 测试：tools/call 缺少 tool name 返回错误
@@ -237,7 +259,10 @@ mod jsonrpc_core_tests {
         assert!(response.error.is_some(), "缺少 name 应该返回 error");
         let error = response.error.unwrap();
         assert_eq!(error.code, -32602, "错误代码应该是 -32602");
-        assert!(error.message.contains("Missing tool name"), "错误消息应该提到 Missing tool name");
+        assert!(
+            error.message.contains("Missing tool name"),
+            "错误消息应该提到 Missing tool name"
+        );
     }
 }
 
@@ -408,9 +433,18 @@ mod tools_route_tests {
         let unknown_result = route_operation("unknown", &json!({}));
 
         // Assert
-        assert!(insert_result.is_ok() || insert_result.unwrap_err().contains("table"), "insert 应该被路由");
-        assert!(query_result.is_ok() || query_result.unwrap_err().contains("table"), "query 应该被路由");
-        assert!(delete_result.is_ok() || delete_result.unwrap_err().contains("table"), "delete 应该被路由");
+        assert!(
+            insert_result.is_ok() || insert_result.unwrap_err().contains("table"),
+            "insert 应该被路由"
+        );
+        assert!(
+            query_result.is_ok() || query_result.unwrap_err().contains("table"),
+            "query 应该被路由"
+        );
+        assert!(
+            delete_result.is_ok() || delete_result.unwrap_err().contains("table"),
+            "delete 应该被路由"
+        );
         assert!(unknown_result.is_err(), "unknown 操作应该返回错误");
     }
 }
@@ -530,8 +564,10 @@ mod tools_translate_tests {
         let result = parse_select(&select, "users");
 
         // Assert
-        assert!(result.is_empty() || result.get("users").map(|v| v.is_empty()).unwrap_or(true),
-                "空 select 应该返回空结果");
+        assert!(
+            result.is_empty() || result.get("users").map(|v| v.is_empty()).unwrap_or(true),
+            "空 select 应该返回空结果"
+        );
     }
 
     /// 测试：parse_agg_func 解析 Count 聚合函数
@@ -616,7 +652,10 @@ mod registry_tests {
 
         // Assert
         assert!(!tools.is_empty(), "工具列表不应为空");
-        assert!(tools.len() >= 5, "应该至少有 5 个工具（dsqp_execute, create_table, list_tables, get_stats, admin）");
+        assert!(
+            tools.len() >= 5,
+            "应该至少有 5 个工具（dsqp_execute, create_table, list_tables, get_stats, admin）"
+        );
     }
 
     /// 测试：mcp_tools 包含必需字段
@@ -629,8 +668,14 @@ mod registry_tests {
         for tool in tools {
             assert!(tool.is_object(), "每个工具应该是对象");
             assert!(tool.get("name").is_some(), "每个工具应该有 name 字段");
-            assert!(tool.get("description").is_some(), "每个工具应该有 description 字段");
-            assert!(tool.get("inputSchema").is_some(), "每个工具应该有 inputSchema 字段");
+            assert!(
+                tool.get("description").is_some(),
+                "每个工具应该有 description 字段"
+            );
+            assert!(
+                tool.get("inputSchema").is_some(),
+                "每个工具应该有 inputSchema 字段"
+            );
         }
     }
 
@@ -665,7 +710,10 @@ mod registry_tests {
         // Assert
         for prompt in &prompts {
             assert!(prompt.get("name").is_some(), "每个提示应该有 name 字段");
-            assert!(prompt.get("description").is_some(), "每个提示应该有 description 字段");
+            assert!(
+                prompt.get("description").is_some(),
+                "每个提示应该有 description 字段"
+            );
         }
     }
 }
@@ -810,7 +858,11 @@ mod mcp_server_core_tests {
 
         // Assert
         assert!(response.error.is_some(), "未知方法应该返回 error");
-        assert_eq!(response.error.unwrap().code, -32601, "应该返回 Method not found");
+        assert_eq!(
+            response.error.unwrap().code,
+            -32601,
+            "应该返回 Method not found"
+        );
     }
 
     /// 测试：handle_raw 处理 notification（无 id）
@@ -829,7 +881,9 @@ mod mcp_server_core_tests {
 
         // Assert
         // notification 不需要响应，但应该返回成功
-        assert!(response.result.is_some() || response.error.is_none(),
-                "notification 应该被正确处理");
+        assert!(
+            response.result.is_some() || response.error.is_none(),
+            "notification 应该被正确处理"
+        );
     }
 }

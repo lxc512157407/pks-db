@@ -25,8 +25,18 @@ fn attack_json_injection_mutations() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "data".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "data".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -37,13 +47,13 @@ fn attack_json_injection_mutations() {
         r#"{"id": 1, "data": "normal"}"#,
         r#"{"id": 1, "data": null}"#,
         r#"{"id": 1, "data": ""}"#,
-        r#"{"id": 1}"#,  // 缺少字段
-        r#"{"id": 1, "data": "test", "extra": "field"}"#,  // 多余字段
-        r#"{"id": "not_a_number", "data": "test"}"#,  // 类型错误
-        r#"{"id": 1.5, "data": "test"}"#,  // 浮点数ID
-        r#"{"id": -1, "data": "test"}"#,  // 负数ID
-        r#"{"id": 0, "data": "test"}"#,  // 零ID
-        r#"{"id": 9999999999999999999, "data": "test"}"#,  // 超大ID
+        r#"{"id": 1}"#,                                   // 缺少字段
+        r#"{"id": 1, "data": "test", "extra": "field"}"#, // 多余字段
+        r#"{"id": "not_a_number", "data": "test"}"#,      // 类型错误
+        r#"{"id": 1.5, "data": "test"}"#,                 // 浮点数ID
+        r#"{"id": -1, "data": "test"}"#,                  // 负数ID
+        r#"{"id": 0, "data": "test"}"#,                   // 零ID
+        r#"{"id": 9999999999999999999, "data": "test"}"#, // 超大ID
     ];
 
     for input in malicious_inputs {
@@ -68,22 +78,32 @@ fn attack_unicode_injection() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "name".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
     db.create_table(entity).expect("创建表失败");
 
     let unicode_attacks = vec![
-        "admin\u{0000}",  // Null字节
-        "test\u{200B}",   // 零宽空格
-        "user\u{FEFF}",   // BOM
-        "a\u{0300}\u{0301}",  // 组合字符
-        "test\u{202E}tset",  // RTL覆盖
-        "\u{FFF9}\u{FFFA}\u{FFFB}",  //  interlinear注释
+        "admin\u{0000}",            // Null字节
+        "test\u{200B}",             // 零宽空格
+        "user\u{FEFF}",             // BOM
+        "a\u{0300}\u{0301}",        // 组合字符
+        "test\u{202E}tset",         // RTL覆盖
+        "\u{FFF9}\u{FFFA}\u{FFFB}", //  interlinear注释
         "日本語\u{0000}テスト",
-        "🚀\u{200D}🎉",  // ZWJ序列
+        "🚀\u{200D}🎉", // ZWJ序列
     ];
 
     for (i, name) in unicode_attacks.iter().enumerate() {
@@ -97,12 +117,14 @@ fn attack_unicode_injection() {
         match result {
             Ok(_) => {
                 // 验证可以读回来
-                let resp = db.execute(&DsqpRequest {
-                    operation: DsqpOperation::Select,
-                    table: "test".to_string(),
-                    filters: HashMap::from([("id".to_string(), json!(i as i64))]),
-                    ..Default::default()
-                }).expect("查询失败");
+                let resp = db
+                    .execute(&DsqpRequest {
+                        operation: DsqpOperation::Select,
+                        table: "test".to_string(),
+                        filters: HashMap::from([("id".to_string(), json!(i as i64))]),
+                        ..Default::default()
+                    })
+                    .expect("查询失败");
 
                 if let Some(row) = resp.data.first() {
                     let read_back = row.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -131,8 +153,18 @@ fn fuzz_random_operations() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -141,7 +173,9 @@ fn fuzz_random_operations() {
     // 使用确定性随机数生成器
     let mut seed: u64 = 12345;
     let next_random = |seed: &mut u64| -> u64 {
-        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (*seed >> 33) ^ *seed
     };
 
@@ -201,11 +235,13 @@ fn fuzz_random_operations() {
     }
 
     // 验证数据库一致性
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     println!("模糊测试后剩余记录数: {}", resp.data.len());
 }
@@ -222,9 +258,23 @@ fn attack_type_confusion() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "num".to_string(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "str".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "num".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "str".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -266,8 +316,18 @@ fn attack_boundary_conditions_semantic() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -279,7 +339,8 @@ fn attack_boundary_conditions_semantic() {
         table: "test".to_string(),
         data: json!({"id": 1, "value": i64::MAX}),
         ..Default::default()
-    }).expect("插入MAX失败");
+    })
+    .expect("插入MAX失败");
 
     // 尝试更新为MAX + 1（溢出）
     let result = db.execute(&DsqpRequest {
@@ -296,12 +357,14 @@ fn attack_boundary_conditions_semantic() {
     }
 
     // 验证值是否被修改
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     if let Some(row) = resp.data.first() {
         let value = row.get("value").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -324,8 +387,18 @@ fn attack_duplicate_primary_key() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "version".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "version".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -337,7 +410,8 @@ fn attack_duplicate_primary_key() {
         table: "test".to_string(),
         data: json!({"id": 1, "version": 1}),
         ..Default::default()
-    }).expect("初始插入失败");
+    })
+    .expect("初始插入失败");
 
     // 尝试插入相同主键
     let result = db.execute(&DsqpRequest {
@@ -350,12 +424,14 @@ fn attack_duplicate_primary_key() {
     match result {
         Ok(_) => {
             // 检查是否产生了重复记录
-            let resp = db.execute(&DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "test".to_string(),
-                filters: HashMap::from([("id".to_string(), json!(1))]),
-                ..Default::default()
-            }).expect("查询失败");
+            let resp = db
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "test".to_string(),
+                    filters: HashMap::from([("id".to_string(), json!(1))]),
+                    ..Default::default()
+                })
+                .expect("查询失败");
 
             if resp.data.len() > 1 {
                 println!("BUG发现: 产生了{}条重复记录！", resp.data.len());
@@ -377,8 +453,18 @@ fn attack_update_primary_key() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "data".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "data".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -390,7 +476,8 @@ fn attack_update_primary_key() {
         table: "test".to_string(),
         data: json!({"id": 1, "data": "original"}),
         ..Default::default()
-    }).expect("插入失败");
+    })
+    .expect("插入失败");
 
     // 尝试更新主键
     let result = db.execute(&DsqpRequest {
@@ -404,21 +491,29 @@ fn attack_update_primary_key() {
     match result {
         Ok(_) => {
             // 检查数据一致性
-            let resp1 = db.execute(&DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "test".to_string(),
-                filters: HashMap::from([("id".to_string(), json!(1))]),
-                ..Default::default()
-            }).expect("查询失败");
+            let resp1 = db
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "test".to_string(),
+                    filters: HashMap::from([("id".to_string(), json!(1))]),
+                    ..Default::default()
+                })
+                .expect("查询失败");
 
-            let resp2 = db.execute(&DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "test".to_string(),
-                filters: HashMap::from([("id".to_string(), json!(2))]),
-                ..Default::default()
-            }).expect("查询失败");
+            let resp2 = db
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "test".to_string(),
+                    filters: HashMap::from([("id".to_string(), json!(2))]),
+                    ..Default::default()
+                })
+                .expect("查询失败");
 
-            println!("id=1记录数: {}, id=2记录数: {}", resp1.data.len(), resp2.data.len());
+            println!(
+                "id=1记录数: {}, id=2记录数: {}",
+                resp1.data.len(),
+                resp2.data.len()
+            );
 
             if resp1.data.len() > 0 && resp2.data.len() > 0 {
                 println!("BUG发现: 主键更新后产生了两条记录！");
@@ -442,8 +537,18 @@ fn attack_combined_vectors() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "data".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "data".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -462,17 +567,23 @@ fn attack_combined_vectors() {
     match result {
         Ok(_) => {
             // 验证数据完整性
-            let resp = db.execute(&DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "test".to_string(),
-                filters: HashMap::from([("id".to_string(), json!(1))]),
-                ..Default::default()
-            }).expect("查询失败");
+            let resp = db
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "test".to_string(),
+                    filters: HashMap::from([("id".to_string(), json!(1))]),
+                    ..Default::default()
+                })
+                .expect("查询失败");
 
             if let Some(row) = resp.data.first() {
                 let read_back = row.get("data").and_then(|v| v.as_str()).unwrap_or("");
                 if read_back != attack_data {
-                    println!("BUG发现: 数据变异！长度{} -> {}", attack_data.len(), read_back.len());
+                    println!(
+                        "BUG发现: 数据变异！长度{} -> {}",
+                        attack_data.len(),
+                        read_back.len()
+                    );
                 } else {
                     println!("组合攻击数据完整保留");
                 }
@@ -499,9 +610,23 @@ fn attack_concurrent_mutation() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "counter".to_string(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "data".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "counter".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "data".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -513,7 +638,8 @@ fn attack_concurrent_mutation() {
         table: "test".to_string(),
         data: json!({"id": 1, "counter": 0, "data": "initial"}),
         ..Default::default()
-    }).expect("初始插入失败");
+    })
+    .expect("初始插入失败");
 
     let mut handles = vec![];
 
@@ -523,12 +649,14 @@ fn attack_concurrent_mutation() {
         handles.push(thread::spawn(move || {
             for j in 0..100 {
                 // 读取
-                let resp = db_clone.execute(&DsqpRequest {
-                    operation: DsqpOperation::Select,
-                    table: "test".to_string(),
-                    filters: HashMap::from([("id".to_string(), json!(1))]),
-                    ..Default::default()
-                }).expect("查询失败");
+                let resp = db_clone
+                    .execute(&DsqpRequest {
+                        operation: DsqpOperation::Select,
+                        table: "test".to_string(),
+                        filters: HashMap::from([("id".to_string(), json!(1))]),
+                        ..Default::default()
+                    })
+                    .expect("查询失败");
 
                 if let Some(row) = resp.data.first() {
                     let counter = row.get("counter").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -553,12 +681,14 @@ fn attack_concurrent_mutation() {
     }
 
     // 验证最终状态
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     if let Some(row) = resp.data.first() {
         let counter = row.get("counter").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -585,8 +715,18 @@ fn attack_memory_boundary() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "data".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "data".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -622,9 +762,13 @@ fn fuzz_malformed_filters() {
 
     let entity = EntityDef {
         table_name: "test".to_string(),
-        fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-        ],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
     };
     db.create_table(entity).expect("创建表失败");
@@ -636,7 +780,8 @@ fn fuzz_malformed_filters() {
             table: "test".to_string(),
             data: json!({"id": i}),
             ..Default::default()
-        }).expect("插入失败");
+        })
+        .expect("插入失败");
     }
 
     // 畸形过滤条件
@@ -675,8 +820,18 @@ fn attack_field_name_mutation() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "name".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -690,8 +845,8 @@ fn attack_field_name_mutation() {
         json!({"id": 1, "Name": "test"}),  // 大写
         json!({"id": 1, "NAME": "test"}),  // 全大写
         json!({"id": 1, "naem": "test"}),  // 拼写错误
-        json!({"id": 1, "name_": "test"}),  // 下划线后缀
-        json!({"id": 1, "_name": "test"}),  // 下划线前缀
+        json!({"id": 1, "name_": "test"}), // 下划线后缀
+        json!({"id": 1, "_name": "test"}), // 下划线前缀
     ];
 
     for (i, data) in mutations.iter().enumerate() {
@@ -721,8 +876,18 @@ fn test_transaction_boundary() {
     let entity = EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "value".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -734,7 +899,8 @@ fn test_transaction_boundary() {
         table: "test".to_string(),
         data: json!({"id": 1, "value": 100}),
         ..Default::default()
-    }).expect("插入失败");
+    })
+    .expect("插入失败");
 
     // 尝试事务操作（如果支持）
     let result = db.execute(&DsqpRequest {
@@ -748,12 +914,14 @@ fn test_transaction_boundary() {
     match result {
         Ok(_) => {
             // 验证更新是否生效
-            let resp = db.execute(&DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "test".to_string(),
-                filters: HashMap::from([("id".to_string(), json!(1))]),
-                ..Default::default()
-            }).expect("查询失败");
+            let resp = db
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "test".to_string(),
+                    filters: HashMap::from([("id".to_string(), json!(1))]),
+                    ..Default::default()
+                })
+                .expect("查询失败");
 
             if let Some(row) = resp.data.first() {
                 let value = row.get("value").and_then(|v| v.as_i64()).unwrap_or(0);

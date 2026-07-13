@@ -24,10 +24,28 @@ fn users_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "email".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "email".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     }
@@ -37,10 +55,28 @@ fn orders_entity() -> EntityDef {
     EntityDef {
         table_name: "orders".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "user_id".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "product".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "amount".into(), field_type: FieldType::F64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "user_id".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "product".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "amount".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     }
@@ -78,7 +114,9 @@ fn bench_dsqp_simple(c: &mut Criterion) {
     let sql = "SELECT * FROM users WHERE age > 1000000";
     c.bench_function("dsqp_simple_select", |b| {
         b.iter(|| {
-            let _ = rt.block_on(router.execute(black_box(sql))).expect("execute");
+            let _ = rt
+                .block_on(router.execute(black_box(sql)))
+                .expect("execute");
         });
     });
 }
@@ -91,7 +129,9 @@ fn bench_datafusion_join_first(c: &mut Criterion) {
     c.bench_function("datafusion_join_first", |b| {
         b.iter(|| {
             router.cache().invalidate_all(); // 强制冷启动
-            let _ = rt.block_on(router.execute(black_box(sql))).expect("execute");
+            let _ = rt
+                .block_on(router.execute(black_box(sql)))
+                .expect("execute");
         });
     });
 }
@@ -105,7 +145,9 @@ fn bench_datafusion_join_cache_hit(c: &mut Criterion) {
     let _ = rt.block_on(router.execute(sql)).expect("prime");
     c.bench_function("datafusion_join_cache_hit", |b| {
         b.iter(|| {
-            let _ = rt.block_on(router.execute(black_box(sql))).expect("execute");
+            let _ = rt
+                .block_on(router.execute(black_box(sql)))
+                .expect("execute");
         });
     });
 }
@@ -155,8 +197,19 @@ fn bench_pax_filter_pushdown(c: &mut Criterion) {
     db.create_table(EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "status".into(), field_type: FieldType::String, indexed: true, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "status".into(),
+                field_type: FieldType::String,
+                indexed: true,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     })
@@ -198,8 +251,19 @@ fn bench_pax_range_pushdown(c: &mut Criterion) {
     db.create_table(EntityDef {
         table_name: "metrics".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "val".into(), field_type: FieldType::I64, zone_map: true, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "val".into(),
+                field_type: FieldType::I64,
+                zone_map: true,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     })
@@ -261,7 +325,9 @@ fn bench_dsqp_vs_datafusion(c: &mut Criterion) {
             b.iter(|| {
                 db.clear_cache(); // 清 DSQP result/plan 缓存 → 强制首次执行
                 router.cache().invalidate_all(); // 清 DF 缓存，避免跨路污染
-                let _ = rt.block_on(router.execute(black_box(sql))).expect("dsqp path");
+                let _ = rt
+                    .block_on(router.execute(black_box(sql)))
+                    .expect("dsqp path");
             });
         });
         group.bench_function(format!("rows_{rows}/datafusion_path"), |b| {

@@ -9,10 +9,10 @@
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA + 精确断言
 
-use pks_db::mcp::server::McpServer;
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::FieldType;
+use pks_db::mcp::server::McpServer;
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -78,7 +78,10 @@ mod saga_transaction_tests {
 
         let result = server.call_dsqp(&args);
         assert!(result.is_err(), "缺少 steps 应返回错误");
-        assert!(result.unwrap_err().contains("steps"), "错误消息应包含 steps");
+        assert!(
+            result.unwrap_err().contains("steps"),
+            "错误消息应包含 steps"
+        );
     }
 
     /// 测试：Saga 事务空 steps 数组
@@ -210,8 +213,10 @@ mod saga_transaction_tests {
 
         let result = server.call_dsqp(&args);
         assert!(result.is_err(), "无效 filters 应返回错误");
-        assert!(result.unwrap_err().contains("filters 反序列化失败"),
-                "错误消息应提到 filters 反序列化失败");
+        assert!(
+            result.unwrap_err().contains("filters 反序列化失败"),
+            "错误消息应提到 filters 反序列化失败"
+        );
     }
 
     /// 测试：Saga 事务带向量搜索
@@ -280,7 +285,10 @@ mod pipeline_transaction_tests {
 
         let result = server.call_dsqp(&args);
         assert!(result.is_err(), "缺少 steps 应返回错误");
-        assert!(result.unwrap_err().contains("steps"), "错误消息应包含 steps");
+        assert!(
+            result.unwrap_err().contains("steps"),
+            "错误消息应包含 steps"
+        );
     }
 
     /// 测试：Pipeline 事务单步查询
@@ -411,8 +419,10 @@ mod pipeline_transaction_tests {
 
         let result = server.call_dsqp(&args);
         assert!(result.is_err(), "无效 data 应返回错误");
-        assert!(result.unwrap_err().contains("data 反序列化失败"),
-                "错误消息应提到 data 反序列化失败");
+        assert!(
+            result.unwrap_err().contains("data 反序列化失败"),
+            "错误消息应提到 data 反序列化失败"
+        );
     }
 }
 

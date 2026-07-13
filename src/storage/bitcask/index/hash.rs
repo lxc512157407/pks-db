@@ -36,7 +36,11 @@ pub fn hash_key(key: &[u8]) -> u64 {
     while i + 16 <= len {
         // Safe: boundary check i + 16 <= len ensures 8-byte slices are valid
         let a = u64::from_le_bytes(key[i..i + 8].try_into().expect("slice length verified"));
-        let b = u64::from_le_bytes(key[i + 8..i + 16].try_into().expect("slice length verified"));
+        let b = u64::from_le_bytes(
+            key[i + 8..i + 16]
+                .try_into()
+                .expect("slice length verified"),
+        );
         hash ^= a.wrapping_mul(PRIME_1).rotate_left(32) ^ b.wrapping_mul(PRIME_2);
         i += 16;
     }

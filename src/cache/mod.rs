@@ -7,11 +7,11 @@
 /// S-3 修复：所有缓存实例化到 CacheManager，支持多实例隔离
 pub mod filter_plan;
 pub mod fingerprint;
+pub mod intelligent;
 pub mod plan_cache;
 pub mod result_cache;
-pub mod unified;
-pub mod intelligent;
 pub mod ttl_bridge;
+pub mod unified;
 
 use std::sync::Arc;
 
@@ -63,7 +63,9 @@ impl CacheManager {
             result_cache: result_cache::ResultCache::new(result_ttl_secs),
             plan_cache: plan_cache::PlanCache::new(plan_capacity),
             filter_plan_cache: plan_cache::PlanCache::new(filter_capacity),
-            intelligent_manager: Some(intelligent::IntelligentCacheManager::new(intelligent_config)),
+            intelligent_manager: Some(intelligent::IntelligentCacheManager::new(
+                intelligent_config,
+            )),
         }
     }
 
@@ -124,7 +126,10 @@ impl CacheManager {
     // ==================== 过滤计划缓存操作 ====================
 
     /// 预编译过滤条件，返回 filter_id
-    pub fn prepare_filter(&self, filters: &std::collections::HashMap<String, serde_json::Value>) -> String {
+    pub fn prepare_filter(
+        &self,
+        filters: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> String {
         filter_plan::prepare_filter_with_cache(&self.filter_plan_cache, filters)
     }
 

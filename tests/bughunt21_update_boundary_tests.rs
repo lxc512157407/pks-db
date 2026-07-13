@@ -18,9 +18,9 @@
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use serde_json::{json, Value};
 
 /// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
@@ -48,7 +48,12 @@ fn bug_21_2301_update_without_filters() {
     assert!(result.is_ok());
     let response = result.unwrap();
     assert_eq!(response.status, "error");
-    assert!(response.error.unwrap().contains("empty filters is not allowed"));
+    assert!(
+        response
+            .error
+            .unwrap()
+            .contains("empty filters is not allowed")
+    );
 }
 
 #[test]
@@ -111,11 +116,7 @@ fn bug_21_2304_update_with_unicode_table() {
     /// 测试目标：验证系统对 Unicode 表名的处理能力
     let executor = create_test_executor();
 
-    let unicode_tables = vec![
-        "表名",
-        "テーブル名",
-        "😀🚀💫",
-    ];
+    let unicode_tables = vec!["表名", "テーブル名", "😀🚀💫"];
 
     for table in unicode_tables {
         let mut filters = HashMap::new();
@@ -392,11 +393,7 @@ fn bug_21_2314_update_with_unicode_field() {
     /// 测试目标：验证系统对 Unicode 字段名的处理能力
     let executor = create_test_executor();
 
-    let unicode_fields = vec![
-        "字段_名",
-        "フィールド名",
-        "🚀field💫",
-    ];
+    let unicode_fields = vec!["字段_名", "フィールド名", "🚀field💫"];
 
     for field in unicode_fields {
         let mut filters = HashMap::new();
@@ -576,11 +573,7 @@ fn bug_21_2320_update_with_unicode_filter() {
     /// 测试目标：验证系统对 Unicode 过滤器的处理能力
     let executor = create_test_executor();
 
-    let unicode_filters = vec![
-        "字段_名",
-        "フィールド名",
-        "🚀field💫",
-    ];
+    let unicode_filters = vec!["字段_名", "フィールド名", "🚀field💫"];
 
     for filter_field in unicode_filters {
         let mut filters = HashMap::new();

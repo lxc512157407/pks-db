@@ -3,7 +3,7 @@
 //! 支持 14+ SQL 方言：PostgreSQL / MySQL / SQLite / ClickHouse / DuckDB / BigQuery / MSSQL / Oracle / Snowflake / Redshift / Hive / Databricks / AnsI / Generic
 
 use sqlparser::ast::Statement;
-use sqlparser::dialect::{Dialect, PostgreSqlDialect, MySqlDialect};
+use sqlparser::dialect::{Dialect, MySqlDialect, PostgreSqlDialect};
 use sqlparser::parser::Parser;
 
 /// 解析 SQL 为 Vec<Statement>
@@ -19,12 +19,10 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
             let mysql_dialect = MySqlDialect {};
             match Parser::new(&mysql_dialect).try_with_sql(sql) {
                 Ok(mut parser) => Ok(parser.parse_statements().unwrap_or_default()),
-                Err(mysql_e) => {
-                    Err(format!(
-                        "SQL 解析失败 (PostgreSQL: {}, MySQL: {})",
-                        e, mysql_e
-                    ))
-                }
+                Err(mysql_e) => Err(format!(
+                    "SQL 解析失败 (PostgreSQL: {}, MySQL: {})",
+                    e, mysql_e
+                )),
             }
         }
     }
@@ -42,7 +40,11 @@ pub fn extract_table_name(statement: &Statement) -> Option<String> {
             match &insert.table {
                 sqlparser::ast::TableObject::TableName(name) => {
                     let full = extract_object_name(name);
-                    Some(full.rsplit_once('.').map(|(_, b)| b.to_string()).unwrap_or(full))
+                    Some(
+                        full.rsplit_once('.')
+                            .map(|(_, b)| b.to_string())
+                            .unwrap_or(full),
+                    )
                 }
                 _ => None,
             }
@@ -61,10 +63,15 @@ pub fn extract_table_name(statement: &Statement) -> Option<String> {
 
 /// 从 ObjectName 提取字符串
 pub fn extract_object_name(obj_name: &sqlparser::ast::ObjectName) -> String {
-    obj_name.0.iter().map(|part| match part {
-        sqlparser::ast::ObjectNamePart::Identifier(ident) => ident.value.as_str(),
-        _ => "",
-    }).collect::<Vec<&str>>().join(".")
+    obj_name
+        .0
+        .iter()
+        .map(|part| match part {
+            sqlparser::ast::ObjectNamePart::Identifier(ident) => ident.value.as_str(),
+            _ => "",
+        })
+        .collect::<Vec<&str>>()
+        .join(".")
 }
 
 /// 从 TableWithJoins 提取表名
@@ -93,7 +100,8 @@ pub fn extract_table_from_from_table(from_table: &sqlparser::ast::FromTable) -> 
     let twj = match from_table {
         FromTable::WithFromKeyword(t) | FromTable::WithoutKeyword(t) => t,
     };
-    twj.first().and_then(|t| extract_table_from_table_factor(&t.relation))
+    twj.first()
+        .and_then(|t| extract_table_from_table_factor(&t.relation))
 }
 
 /// 辅助函数：从查询体中提取表名

@@ -254,4 +254,3 @@ pub fn bench_sm9_batch(iters: u32, f: &mut std::fs::File) {
         sm9_pairing(&g1, &g2, &curve);
     });
 }
-

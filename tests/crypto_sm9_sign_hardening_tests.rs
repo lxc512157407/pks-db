@@ -24,11 +24,11 @@ fn curve() -> Sm9Curve {
 /// Get SM9 group order n.
 fn curve_order() -> U256 {
     U256::from_bytes_be(&[
-        0xB6, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x39, 0x9C, 0x8C, 0x04, 0x6E, 0x7D, 0xDC, 0x1D,
-        0x65, 0x86, 0xC1, 0x6A, 0xE9, 0x1F, 0x8D, 0x02,
-        0x1E, 0x90, 0xE4, 0x0D, 0xF4, 0x23, 0x0F, 0x7D,
-    ]).expect("SM9 group order n construction failed")
+        0xB6, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x39, 0x9C, 0x8C, 0x04, 0x6E, 0x7D, 0xDC,
+        0x1D, 0x65, 0x86, 0xC1, 0x6A, 0xE9, 0x1F, 0x8D, 0x02, 0x1E, 0x90, 0xE4, 0x0D, 0xF4, 0x23,
+        0x0F, 0x7D,
+    ])
+    .expect("SM9 group order n construction failed")
 }
 
 /// Serialize SM9 signature to 97 bytes: h (32B big-endian) || S (65B uncompressed G1 point).
@@ -72,7 +72,9 @@ fn is_on_sm9_curve(point: &EcPoint, curve: &Sm9Curve) -> bool {
 #[test]
 fn sign_empty_message_succeeds_and_verifies() {
     let master = Sm9MasterKey::generate().expect("master key generation failed");
-    let user_key = master.generate_user_key(b"alice").expect("user key generation failed");
+    let user_key = master
+        .generate_user_key(b"alice")
+        .expect("user key generation failed");
 
     // Sign empty message
     let signature =
@@ -88,7 +90,9 @@ fn sign_empty_message_succeeds_and_verifies() {
 #[test]
 fn sign_huge_message_no_panic_and_verifies() {
     let master = Sm9MasterKey::generate().expect("master key generation failed");
-    let user_key = master.generate_user_key(b"alice").expect("user key generation failed");
+    let user_key = master
+        .generate_user_key(b"alice")
+        .expect("user key generation failed");
 
     let huge_msg = vec![0xAB; 1024 * 1024]; // 1MB
 
@@ -106,17 +110,17 @@ fn sign_huge_message_no_panic_and_verifies() {
 #[test]
 fn verify_fails_on_tampered_message() {
     let master = Sm9MasterKey::generate().expect("master key generation failed");
-    let user_key = master.generate_user_key(b"alice").expect("user key generation failed");
+    let user_key = master
+        .generate_user_key(b"alice")
+        .expect("user key generation failed");
 
     let original_msg = b"original message";
     let tampered_msg = b"tampered message!";
 
-    let signature =
-        Sm9Signature::sign(&user_key, original_msg).expect("signing should not fail");
+    let signature = Sm9Signature::sign(&user_key, original_msg).expect("signing should not fail");
 
     // Verification with tampered message should fail
-    let verified =
-        Sm9Signature::verify(&master.master_public, b"alice", tampered_msg, &signature);
+    let verified = Sm9Signature::verify(&master.master_public, b"alice", tampered_msg, &signature);
 
     assert!(!verified, "tampered message should fail verification");
 }
@@ -125,7 +129,9 @@ fn verify_fails_on_tampered_message() {
 #[test]
 fn verify_fails_on_wrong_id() {
     let master = Sm9MasterKey::generate().expect("master key generation failed");
-    let alice_key = master.generate_user_key(b"alice").expect("Alice key generation failed");
+    let alice_key = master
+        .generate_user_key(b"alice")
+        .expect("Alice key generation failed");
 
     let msg = b"test message";
     let signature = Sm9Signature::sign(&alice_key, msg).expect("signing should not fail");
@@ -142,16 +148,20 @@ fn verify_fails_on_wrong_master_public_key() {
     let master1 = Sm9MasterKey::generate().expect("master key 1 generation failed");
     let master2 = Sm9MasterKey::generate().expect("master key 2 generation failed");
 
-    let alice_key = master1.generate_user_key(b"alice").expect("Alice key generation failed");
+    let alice_key = master1
+        .generate_user_key(b"alice")
+        .expect("Alice key generation failed");
 
     let msg = b"test message";
     let signature = Sm9Signature::sign(&alice_key, msg).expect("signing should not fail");
 
     // Verifying master1's user signature with master2's public key should fail
-    let verified =
-        Sm9Signature::verify(&master2.master_public, b"alice", msg, &signature);
+    let verified = Sm9Signature::verify(&master2.master_public, b"alice", msg, &signature);
 
-    assert!(!verified, "wrong master public key should fail verification");
+    assert!(
+        !verified,
+        "wrong master public key should fail verification"
+    );
 }
 
 /// Boundary 6: signature h range validation — h in [1, n-1].
@@ -159,10 +169,11 @@ fn verify_fails_on_wrong_master_public_key() {
 fn signature_h_in_valid_range() {
     let n = curve_order();
     let master = Sm9MasterKey::generate().expect("master key generation failed");
-    let user_key = master.generate_user_key(b"alice").expect("user key generation failed");
+    let user_key = master
+        .generate_user_key(b"alice")
+        .expect("user key generation failed");
 
-    let signature =
-        Sm9Signature::sign(&user_key, b"test").expect("signing should not fail");
+    let signature = Sm9Signature::sign(&user_key, b"test").expect("signing should not fail");
 
     // h = H2(M || w) should be in [1, n-1] range.
     // h is a public U256 field (not a method).
@@ -175,10 +186,11 @@ fn signature_h_in_valid_range() {
 fn signature_s_point_on_g1_curve() {
     let curve = curve();
     let master = Sm9MasterKey::generate().expect("master key generation failed");
-    let user_key = master.generate_user_key(b"alice").expect("user key generation failed");
+    let user_key = master
+        .generate_user_key(b"alice")
+        .expect("user key generation failed");
 
-    let signature =
-        Sm9Signature::sign(&user_key, b"test").expect("signing should not fail");
+    let signature = Sm9Signature::sign(&user_key, b"test").expect("signing should not fail");
 
     // S point should be on G1 curve.
     // Sm9Curve has no is_on_curve method; verify manually.
@@ -343,8 +355,7 @@ fn kat_standard_signature_vector_from_gmsm() {
     // gmsm TestSign vector (from github.com/emmansun/gmsm/sm9)
     // Master private key: fixed ks, user ID = "Alice"
     let master_secret_hex = "000130E78459D78545CB54C587E02CF480CE0B66340F319F348A1D5B1F2DC5F4";
-    let master_secret_bytes =
-        hex::decode(master_secret_hex).expect("hex decode failed");
+    let master_secret_bytes = hex::decode(master_secret_hex).expect("hex decode failed");
 
     let master = Sm9MasterKey::from_private_key(&master_secret_bytes)
         .expect("constructing master key from private key failed");
@@ -358,12 +369,10 @@ fn kat_standard_signature_vector_from_gmsm() {
     let test_msg = b"Chinese IBS standard";
 
     // Sign
-    let signature =
-        Sm9Signature::sign(&alice_key, test_msg).expect("signing should not fail");
+    let signature = Sm9Signature::sign(&alice_key, test_msg).expect("signing should not fail");
 
     // Verification should pass
-    let verified =
-        Sm9Signature::verify(&master.master_public, b"Alice", test_msg, &signature);
+    let verified = Sm9Signature::verify(&master.master_public, b"Alice", test_msg, &signature);
 
     assert!(verified, "standard test vector signature should verify");
 
@@ -413,8 +422,12 @@ fn kat_multi_kgc_isolation() {
     let kgc2 = Sm9MasterKey::generate().expect("KGC2 master key generation failed");
 
     // Alice under both KGCs
-    let alice1 = kgc1.generate_user_key(b"alice").expect("KGC1 Alice key generation failed");
-    let alice2 = kgc2.generate_user_key(b"alice").expect("KGC2 Alice key generation failed");
+    let alice1 = kgc1
+        .generate_user_key(b"alice")
+        .expect("KGC1 Alice key generation failed");
+    let alice2 = kgc2
+        .generate_user_key(b"alice")
+        .expect("KGC2 Alice key generation failed");
 
     let msg = b"interoperability test message";
 
@@ -422,8 +435,7 @@ fn kat_multi_kgc_isolation() {
     let sig1 = Sm9Signature::sign(&alice1, msg).expect("signing should not fail");
 
     // Verifying with KGC2's master public key should fail (different KGC domain isolation)
-    let verified_with_kgc2 =
-        Sm9Signature::verify(&kgc2.master_public, b"alice", msg, &sig1);
+    let verified_with_kgc2 = Sm9Signature::verify(&kgc2.master_public, b"alice", msg, &sig1);
 
     assert!(
         !verified_with_kgc2,
@@ -434,8 +446,7 @@ fn kat_multi_kgc_isolation() {
     let sig2 = Sm9Signature::sign(&alice2, msg).expect("signing should not fail");
 
     // Verifying KGC2 Alice's signature with KGC1's master public key should fail
-    let verified_with_kgc1 =
-        Sm9Signature::verify(&kgc1.master_public, b"alice", msg, &sig2);
+    let verified_with_kgc1 = Sm9Signature::verify(&kgc1.master_public, b"alice", msg, &sig2);
 
     assert!(
         !verified_with_kgc1,

@@ -15,8 +15,8 @@
 
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::storage::{StorageBackend, bitcask_backend::BitcaskBackend};
 use pks_db::storage::saga::SagaStep;
+use pks_db::storage::{StorageBackend, bitcask_backend::BitcaskBackend};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -60,11 +60,26 @@ fn test_parse_operation_case_insensitive() {
     let _executor = create_test_executor();
 
     // Act & Assert
-    assert!(matches!(DsqpExecutor::parse_operation("INSERT"), Ok(DsqpOperation::Insert)));
-    assert!(matches!(DsqpExecutor::parse_operation("insert"), Ok(DsqpOperation::Insert)));
-    assert!(matches!(DsqpExecutor::parse_operation("Insert"), Ok(DsqpOperation::Insert)));
-    assert!(matches!(DsqpExecutor::parse_operation("UPDATE"), Ok(DsqpOperation::Update)));
-    assert!(matches!(DsqpExecutor::parse_operation("DELETE"), Ok(DsqpOperation::Delete)));
+    assert!(matches!(
+        DsqpExecutor::parse_operation("INSERT"),
+        Ok(DsqpOperation::Insert)
+    ));
+    assert!(matches!(
+        DsqpExecutor::parse_operation("insert"),
+        Ok(DsqpOperation::Insert)
+    ));
+    assert!(matches!(
+        DsqpExecutor::parse_operation("Insert"),
+        Ok(DsqpOperation::Insert)
+    ));
+    assert!(matches!(
+        DsqpExecutor::parse_operation("UPDATE"),
+        Ok(DsqpOperation::Update)
+    ));
+    assert!(matches!(
+        DsqpExecutor::parse_operation("DELETE"),
+        Ok(DsqpOperation::Delete)
+    ));
 }
 
 #[test]
@@ -76,7 +91,10 @@ fn test_parse_operation_special_characters() {
     let result = DsqpExecutor::parse_operation("insert-with-dash");
 
     // Assert
-    assert!(result.is_err(), "Operation with special characters should return error");
+    assert!(
+        result.is_err(),
+        "Operation with special characters should return error"
+    );
 }
 
 #[test]
@@ -86,14 +104,26 @@ fn test_parse_operation_all_valid_operations() {
 
     // Test all valid operations
     let valid_ops = vec![
-        "select", "insert", "update", "delete", "upsert",
-        "bulk_insert", "text_search", "vector_search", "aggregate",
+        "select",
+        "insert",
+        "update",
+        "delete",
+        "upsert",
+        "bulk_insert",
+        "text_search",
+        "vector_search",
+        "aggregate",
     ];
 
     for op in valid_ops {
         // Act & Assert
         let result = DsqpExecutor::parse_operation(op);
-        assert!(result.is_ok(), "Operation '{}' should be valid, got error: {:?}", op, result);
+        assert!(
+            result.is_ok(),
+            "Operation '{}' should be valid, got error: {:?}",
+            op,
+            result
+        );
     }
 }
 
@@ -105,8 +135,10 @@ fn test_reverse_operation_insert() {
     let reverse = DsqpExecutor::reverse_operation("insert");
 
     // Assert
-    assert!(matches!(reverse, DsqpOperation::Delete),
-            "Reverse of insert should be delete");
+    assert!(
+        matches!(reverse, DsqpOperation::Delete),
+        "Reverse of insert should be delete"
+    );
 }
 
 #[test]
@@ -115,8 +147,10 @@ fn test_reverse_operation_delete() {
     let reverse = DsqpExecutor::reverse_operation("delete");
 
     // Assert
-    assert!(matches!(reverse, DsqpOperation::Insert),
-            "Reverse of delete should be insert");
+    assert!(
+        matches!(reverse, DsqpOperation::Insert),
+        "Reverse of delete should be insert"
+    );
 }
 
 #[test]
@@ -125,8 +159,10 @@ fn test_reverse_operation_update() {
     let reverse = DsqpExecutor::reverse_operation("update");
 
     // Assert
-    assert!(matches!(reverse, DsqpOperation::Update),
-            "Reverse of update should be update");
+    assert!(
+        matches!(reverse, DsqpOperation::Update),
+        "Reverse of update should be update"
+    );
 }
 
 #[test]
@@ -135,8 +171,10 @@ fn test_reverse_operation_upsert() {
     let reverse = DsqpExecutor::reverse_operation("upsert");
 
     // Assert
-    assert!(matches!(reverse, DsqpOperation::Delete),
-            "Reverse of upsert should be delete");
+    assert!(
+        matches!(reverse, DsqpOperation::Delete),
+        "Reverse of upsert should be delete"
+    );
 }
 
 #[test]
@@ -145,16 +183,27 @@ fn test_reverse_operation_unknown() {
     let reverse = DsqpExecutor::reverse_operation("unknown");
 
     // Assert
-    assert!(matches!(reverse, DsqpOperation::Delete),
-            "Reverse of unknown operation should default to delete");
+    assert!(
+        matches!(reverse, DsqpOperation::Delete),
+        "Reverse of unknown operation should default to delete"
+    );
 }
 
 #[test]
 fn test_reverse_operation_case_insensitive() {
     // Act & Assert
-    assert!(matches!(DsqpExecutor::reverse_operation("INSERT"), DsqpOperation::Delete));
-    assert!(matches!(DsqpExecutor::reverse_operation("Insert"), DsqpOperation::Delete));
-    assert!(matches!(DsqpExecutor::reverse_operation("DELETE"), DsqpOperation::Insert));
+    assert!(matches!(
+        DsqpExecutor::reverse_operation("INSERT"),
+        DsqpOperation::Delete
+    ));
+    assert!(matches!(
+        DsqpExecutor::reverse_operation("Insert"),
+        DsqpOperation::Delete
+    ));
+    assert!(matches!(
+        DsqpExecutor::reverse_operation("DELETE"),
+        DsqpOperation::Insert
+    ));
 }
 
 // ==================== Saga 步数边界测试 ====================
@@ -177,8 +226,10 @@ fn test_saga_empty_steps() {
     // Assert
     assert!(result.is_err(), "Empty steps should return error");
     let err_msg = result.unwrap_err().to_string();
-    assert!(err_msg.contains("步骤不能为空") || err_msg.contains("empty") || err_msg.contains("saga"),
-            "Error should mention empty steps");
+    assert!(
+        err_msg.contains("步骤不能为空") || err_msg.contains("empty") || err_msg.contains("saga"),
+        "Error should mention empty steps"
+    );
 }
 
 #[test]
@@ -210,15 +261,23 @@ fn test_saga_exceeds_max_steps() {
     let result = executor.execute_saga(&req);
 
     // Assert
-    assert!(result.is_ok(), "Should return Ok even when exceeding max steps");
+    assert!(
+        result.is_ok(),
+        "Should return Ok even when exceeding max steps"
+    );
     let response = result.unwrap();
     assert_eq!(response.status, "error", "Status should be error");
-    assert!(response.error.as_ref().unwrap().contains("超过上限")
+    assert!(
+        response.error.as_ref().unwrap().contains("超过上限")
             || response.error.as_ref().unwrap().contains("exceeds")
             || response.error.as_ref().unwrap().contains("20"),
-            "Error should mention exceeding limit");
-    assert_eq!(response.error_code, Some(pks_db::protocol::DsqpErrorCode::BatchLimitExceeded),
-               "Error code should be BatchLimitExceeded");
+        "Error should mention exceeding limit"
+    );
+    assert_eq!(
+        response.error_code,
+        Some(pks_db::protocol::DsqpErrorCode::BatchLimitExceeded),
+        "Error code should be BatchLimitExceeded"
+    );
     assert_eq!(response.retryable, Some(false), "Should not be retryable");
 }
 
@@ -253,7 +312,10 @@ fn test_saga_exactly_max_steps() {
     // Assert
     // 20 steps should succeed (might fail later due to missing table, but step count is OK)
     // The key is it shouldn't fail due to step limit
-    assert!(result.is_ok() || result.is_err(), "Exactly 20 steps should not trigger step limit error");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Exactly 20 steps should not trigger step limit error"
+    );
 }
 
 #[test]
@@ -264,17 +326,15 @@ fn test_saga_invalid_operation_in_step() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "test_table".to_string(),
-        steps: vec![
-            SagaStep {
-                name: "invalid_step".to_string(),
-                operation: "invalid_operation_xyz".to_string(),
-                table: "test_table".to_string(),
-                data: HashMap::new(),
-                filters: HashMap::new(),
-                vector: None,
-                query_text: None,
-            }
-        ],
+        steps: vec![SagaStep {
+            name: "invalid_step".to_string(),
+            operation: "invalid_operation_xyz".to_string(),
+            table: "test_table".to_string(),
+            data: HashMap::new(),
+            filters: HashMap::new(),
+            vector: None,
+            query_text: None,
+        }],
         ..Default::default()
     };
 
@@ -283,7 +343,10 @@ fn test_saga_invalid_operation_in_step() {
 
     // Assert
     // Should fail when encountering invalid operation
-    assert!(result.is_err(), "Saga should fail when encountering invalid operation");
+    assert!(
+        result.is_err(),
+        "Saga should fail when encountering invalid operation"
+    );
 }
 
 #[test]
@@ -321,7 +384,7 @@ fn test_saga_multiple_steps_with_invalid_operation() {
                 filters: HashMap::new(),
                 vector: None,
                 query_text: None,
-            }
+            },
         ],
         ..Default::default()
     };
@@ -332,11 +395,16 @@ fn test_saga_multiple_steps_with_invalid_operation() {
     // Assert
     // The saga execution might succeed but with errors in specific steps
     // or fail entirely depending on implementation
-    assert!(result.is_ok() || result.is_err(), "Saga execution should complete (success or failure)");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Saga execution should complete (success or failure)"
+    );
     // If successful, it should contain error information about the invalid step
     if let Ok(resp) = result {
-        assert!(resp.status == "error" || resp.status == "success",
-                "Response should have a status");
+        assert!(
+            resp.status == "error" || resp.status == "success",
+            "Response should have a status"
+        );
     }
 }
 
@@ -350,17 +418,15 @@ fn test_saga_step_name_empty() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "test_table".to_string(),
-        steps: vec![
-            SagaStep {
-                name: "".to_string(), // Empty name
-                operation: "select".to_string(),
-                table: "test_table".to_string(),
-                data: HashMap::new(),
-                filters: HashMap::new(),
-                vector: None,
-                query_text: None,
-            }
-        ],
+        steps: vec![SagaStep {
+            name: "".to_string(), // Empty name
+            operation: "select".to_string(),
+            table: "test_table".to_string(),
+            data: HashMap::new(),
+            filters: HashMap::new(),
+            vector: None,
+            query_text: None,
+        }],
         ..Default::default()
     };
 
@@ -369,7 +435,10 @@ fn test_saga_step_name_empty() {
 
     // Assert
     // Should handle empty name gracefully
-    assert!(result.is_ok() || result.is_err(), "Empty step name should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Empty step name should be handled"
+    );
 }
 
 #[test]
@@ -382,17 +451,15 @@ fn test_saga_step_very_long_name() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "test_table".to_string(),
-        steps: vec![
-            SagaStep {
-                name: long_name,
-                operation: "select".to_string(),
-                table: "test_table".to_string(),
-                data: HashMap::new(),
-                filters: HashMap::new(),
-                vector: None,
-                query_text: None,
-            }
-        ],
+        steps: vec![SagaStep {
+            name: long_name,
+            operation: "select".to_string(),
+            table: "test_table".to_string(),
+            data: HashMap::new(),
+            filters: HashMap::new(),
+            vector: None,
+            query_text: None,
+        }],
         ..Default::default()
     };
 
@@ -401,7 +468,10 @@ fn test_saga_step_very_long_name() {
 
     // Assert
     // Should handle long name gracefully
-    assert!(result.is_ok() || result.is_err(), "Very long step name should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Very long step name should be handled"
+    );
 }
 
 #[test]
@@ -414,17 +484,15 @@ fn test_saga_step_unicode_name() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "test_table".to_string(),
-        steps: vec![
-            SagaStep {
-                name: unicode_name.to_string(),
-                operation: "select".to_string(),
-                table: "test_table".to_string(),
-                data: HashMap::new(),
-                filters: HashMap::new(),
-                vector: None,
-                query_text: None,
-            }
-        ],
+        steps: vec![SagaStep {
+            name: unicode_name.to_string(),
+            operation: "select".to_string(),
+            table: "test_table".to_string(),
+            data: HashMap::new(),
+            filters: HashMap::new(),
+            vector: None,
+            query_text: None,
+        }],
         ..Default::default()
     };
 
@@ -433,7 +501,10 @@ fn test_saga_step_unicode_name() {
 
     // Assert
     // Should handle unicode name gracefully
-    assert!(result.is_ok() || result.is_err(), "Unicode step name should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Unicode step name should be handled"
+    );
 }
 
 #[test]
@@ -444,17 +515,15 @@ fn test_saga_empty_table_name() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "".to_string(), // Empty table name
-        steps: vec![
-            SagaStep {
-                name: "step1".to_string(),
-                operation: "select".to_string(),
-                table: "".to_string(),
-                data: HashMap::new(),
-                filters: HashMap::new(),
-                vector: None,
-                query_text: None,
-            }
-        ],
+        steps: vec![SagaStep {
+            name: "step1".to_string(),
+            operation: "select".to_string(),
+            table: "".to_string(),
+            data: HashMap::new(),
+            filters: HashMap::new(),
+            vector: None,
+            query_text: None,
+        }],
         ..Default::default()
     };
 
@@ -463,7 +532,10 @@ fn test_saga_empty_table_name() {
 
     // Assert
     // Should handle empty table name (likely fail at storage level)
-    assert!(result.is_ok() || result.is_err(), "Empty table name should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Empty table name should be handled"
+    );
 }
 
 #[test]
@@ -501,7 +573,7 @@ fn test_saga_mixed_operation_names() {
                 filters: HashMap::new(),
                 vector: None,
                 query_text: None,
-            }
+            },
         ],
         ..Default::default()
     };
@@ -511,7 +583,10 @@ fn test_saga_mixed_operation_names() {
 
     // Assert
     // Should handle mixed case operations (parse_operation is case-insensitive)
-    assert!(result.is_ok() || result.is_err(), "Mixed case operations should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Mixed case operations should be handled"
+    );
 }
 
 #[test]
@@ -523,34 +598,30 @@ fn test_saga_concurrent_execution_simple() {
     let req1 = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "test_table".to_string(),
-        steps: vec![
-            SagaStep {
-                name: "step1".to_string(),
-                operation: "select".to_string(),
-                table: "test_table".to_string(),
-                data: HashMap::new(),
-                filters: HashMap::new(),
-                vector: None,
-                query_text: None,
-            }
-        ],
+        steps: vec![SagaStep {
+            name: "step1".to_string(),
+            operation: "select".to_string(),
+            table: "test_table".to_string(),
+            data: HashMap::new(),
+            filters: HashMap::new(),
+            vector: None,
+            query_text: None,
+        }],
         ..Default::default()
     };
 
     let req2 = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "test_table".to_string(),
-        steps: vec![
-            SagaStep {
-                name: "step2".to_string(),
-                operation: "select".to_string(),
-                table: "test_table".to_string(),
-                data: HashMap::new(),
-                filters: HashMap::new(),
-                vector: None,
-                query_text: None,
-            }
-        ],
+        steps: vec![SagaStep {
+            name: "step2".to_string(),
+            operation: "select".to_string(),
+            table: "test_table".to_string(),
+            data: HashMap::new(),
+            filters: HashMap::new(),
+            vector: None,
+            query_text: None,
+        }],
         ..Default::default()
     };
 
@@ -562,8 +633,14 @@ fn test_saga_concurrent_execution_simple() {
     let result2 = handle2.join().unwrap();
 
     // Assert - Both should complete (may fail due to missing table, but no crash)
-    assert!(result1.is_ok() || result1.is_err(), "Concurrent saga 1 should complete");
-    assert!(result2.is_ok() || result2.is_err(), "Concurrent saga 2 should complete");
+    assert!(
+        result1.is_ok() || result1.is_err(),
+        "Concurrent saga 1 should complete"
+    );
+    assert!(
+        result2.is_ok() || result2.is_err(),
+        "Concurrent saga 2 should complete"
+    );
 }
 
 #[test]
@@ -587,8 +664,11 @@ fn test_parse_operation_with_whitespace() {
 
         // Assert
         // Whitespace should cause failure or be handled
-        assert!(result.is_ok() || result.is_err(),
-                "Operation with whitespace should be handled: {}", desc);
+        assert!(
+            result.is_ok() || result.is_err(),
+            "Operation with whitespace should be handled: {}",
+            desc
+        );
     }
 }
 
@@ -608,7 +688,11 @@ fn test_reverse_operation_whitespace_variants() {
 
         // Assert
         // Should handle whitespace and still return correct reverse
-        assert!(matches!(reverse, _expected),
-                "Reverse of '{}' should be {:?}", op, _expected);
+        assert!(
+            matches!(reverse, _expected),
+            "Reverse of '{}' should be {:?}",
+            op,
+            _expected
+        );
     }
 }

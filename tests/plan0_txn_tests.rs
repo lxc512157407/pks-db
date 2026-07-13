@@ -155,9 +155,19 @@ fn wal19_file_rotation_creates_old_file() {
 
     // Act — 写入多条 entry 触发轮转
     for i in 0..30 {
-        let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "rotate_test".to_string(), i, vec![b'x'; 128]);
         let entry = WalEntry::new(
-            0, 0, 0,
+            0,
+            0,
+            0,
+            WalOpType::Insert,
+            "rotate_test".to_string(),
+            i,
+            vec![b'x'; 128],
+        );
+        let entry = WalEntry::new(
+            0,
+            0,
+            0,
             WalOpType::Insert,
             "rotate_test".to_string(),
             i,
@@ -199,9 +209,19 @@ fn wal20_drop_flushes_pending_writes_to_disk() {
     let wal = GroupCommitWal::new(config).expect("WAL 创建失败");
 
     // Act — 写入数据后 drop（触发 Drop 清理：关闭通道 + join 后台线程）
-    let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "drop_test".to_string(), 42, b"persistent_data".to_vec());
     let entry = WalEntry::new(
-        0, 0, 0,
+        0,
+        0,
+        0,
+        WalOpType::Insert,
+        "drop_test".to_string(),
+        42,
+        b"persistent_data".to_vec(),
+    );
+    let entry = WalEntry::new(
+        0,
+        0,
+        0,
         WalOpType::Insert,
         "drop_test".to_string(),
         42,
@@ -234,7 +254,8 @@ fn wal22_invalid_op_type_returns_invalid_data() {
     //           + table_len(2B) + table(NB) + key(8B) + data_len(4B) + data(NB) + checksum(4B)
     let table_str = "t1";
     let data: Vec<u8> = vec![];
-    let record_len: u32 = 8 + 8 + 8 + 1 + 2 + table_str.len() as u32 + 8 + 4 + data.len() as u32 + 4;
+    let record_len: u32 =
+        8 + 8 + 8 + 1 + 2 + table_str.len() as u32 + 8 + 4 + data.len() as u32 + 4;
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(&1u64.to_le_bytes()); // lsn
     hasher.update(&0u64.to_le_bytes()); // txn_id

@@ -11,10 +11,10 @@
 //! - execute_batch_transaction 的错误处理
 //! - get_entity 的边界情况
 
-use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpRequest, DsqpOperation, DsqpBatchTransaction, DsqpResponse};
-use pks_db::storage::bitcask_backend::BitcaskBackend;
 use dashmap::DashMap;
+use pks_db::executor::DsqpExecutor;
+use pks_db::protocol::{DsqpBatchTransaction, DsqpOperation, DsqpRequest, DsqpResponse};
+use pks_db::storage::bitcask_backend::BitcaskBackend;
 use std::sync::Arc;
 
 /// 创建测试用的执行器
@@ -183,11 +183,7 @@ fn bug_19_611_unicode_table_name() {
     /// 测试目标：验证系统对 Unicode 表名的处理能力
     let executor = create_test_executor();
 
-    let unicode_tables = vec![
-        "表名テーブル名",
-        "جدول",
-        "🚀table💫",
-    ];
+    let unicode_tables = vec!["表名テーブル名", "جدول", "🚀table💫"];
 
     for table in unicode_tables {
         let mut req = DsqpRequest::default();
@@ -407,10 +403,7 @@ fn bug_19_622_get_entity_special_chars() {
     /// 测试目标：验证系统对特殊字符实体名的处理能力
     let executor = create_test_executor();
 
-    let special_names = vec![
-        "table'; DROP TABLE--",
-        "table/with/slashes",
-    ];
+    let special_names = vec!["table'; DROP TABLE--", "table/with/slashes"];
 
     for name in special_names {
         let entity = executor.get_entity(name);
@@ -435,10 +428,7 @@ fn bug_19_624_concurrent_executor_creation() {
         })
         .collect();
 
-    let instance_ids: Vec<_> = handles
-        .into_iter()
-        .map(|h| h.join().unwrap())
-        .collect();
+    let instance_ids: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
 
     // 所有实例 ID 应该唯一
     let unique_ids: std::collections::HashSet<_> = instance_ids.iter().collect();

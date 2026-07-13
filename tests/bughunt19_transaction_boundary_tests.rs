@@ -283,12 +283,7 @@ fn bug_19_712_commit_unicode_transaction_id() {
     /// 测试目标：验证系统对 Unicode 的处理能力
     let executor = create_test_executor();
 
-    let unicode_ids = vec![
-        "事务_中文",
-        "txn_العربية",
-        "txn_日本語",
-        "txn_🚀emoji💫",
-    ];
+    let unicode_ids = vec!["事务_中文", "txn_العربية", "txn_日本語", "txn_🚀emoji💫"];
 
     for txn_id in unicode_ids {
         let req = create_commit_request(txn_id);
@@ -305,12 +300,7 @@ fn bug_19_713_rollback_unicode_transaction_id() {
     /// 测试目标：验证系统对 Unicode 的处理能力
     let executor = create_test_executor();
 
-    let unicode_ids = vec![
-        "事务_中文",
-        "txn_العربية",
-        "txn_日本語",
-        "txn_🚀emoji💫",
-    ];
+    let unicode_ids = vec!["事务_中文", "txn_العربية", "txn_日本語", "txn_🚀emoji💫"];
 
     for txn_id in unicode_ids {
         let req = create_rollback_request(txn_id);
@@ -364,7 +354,8 @@ fn bug_19_716_begin_commit_cycle() {
     assert!(begin_result.is_ok());
 
     let txn_id = if let Ok(response) = begin_result {
-        response.data[0].get("transaction_id")
+        response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| "".to_string())
@@ -395,7 +386,8 @@ fn bug_19_717_begin_rollback_cycle() {
     assert!(begin_result.is_ok());
 
     let txn_id = if let Ok(response) = begin_result {
-        response.data[0].get("transaction_id")
+        response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| "".to_string())
@@ -424,7 +416,8 @@ fn bug_19_718_double_commit() {
     let begin_result = executor.execute_begin(&begin_req);
 
     let txn_id = if let Ok(response) = begin_result {
-        response.data[0].get("transaction_id")
+        response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| "".to_string())
@@ -458,7 +451,8 @@ fn bug_19_719_double_rollback() {
     let begin_result = executor.execute_begin(&begin_req);
 
     let txn_id = if let Ok(response) = begin_result {
-        response.data[0].get("transaction_id")
+        response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| "".to_string())
@@ -492,7 +486,8 @@ fn bug_19_720_commit_then_rollback() {
     let begin_result = executor.execute_begin(&begin_req);
 
     let txn_id = if let Ok(response) = begin_result {
-        response.data[0].get("transaction_id")
+        response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| "".to_string())
@@ -525,7 +520,8 @@ fn bug_19_721_rollback_then_commit() {
     let begin_result = executor.execute_begin(&begin_req);
 
     let txn_id = if let Ok(response) = begin_result {
-        response.data[0].get("transaction_id")
+        response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| "".to_string())
@@ -558,7 +554,10 @@ fn bug_19_722_concurrent_commits_different_transactions() {
     for _ in 0..10 {
         let begin_req = create_begin_request();
         if let Ok(response) = executor.execute_begin(&begin_req) {
-            if let Some(id) = response.data[0].get("transaction_id").and_then(|v| v.as_str()) {
+            if let Some(id) = response.data[0]
+                .get("transaction_id")
+                .and_then(|v| v.as_str())
+            {
                 txn_ids.push(id.to_string());
             }
         }
@@ -585,7 +584,10 @@ fn bug_19_723_concurrent_rollbacks_different_transactions() {
     for _ in 0..10 {
         let begin_req = create_begin_request();
         if let Ok(response) = executor.execute_begin(&begin_req) {
-            if let Some(id) = response.data[0].get("transaction_id").and_then(|v| v.as_str()) {
+            if let Some(id) = response.data[0]
+                .get("transaction_id")
+                .and_then(|v| v.as_str())
+            {
                 txn_ids.push(id.to_string());
             }
         }
@@ -655,7 +657,10 @@ fn bug_19_726_massive_transaction_ids() {
     for _ in 0..1000 {
         let begin_req = create_begin_request();
         if let Ok(response) = executor.execute_begin(&begin_req) {
-            if let Some(id) = response.data[0].get("transaction_id").and_then(|v| v.as_str()) {
+            if let Some(id) = response.data[0]
+                .get("transaction_id")
+                .and_then(|v| v.as_str())
+            {
                 txn_ids.push(id.to_string());
             }
         }
@@ -724,7 +729,8 @@ fn bug_19_730_multiple_operations_same_transaction() {
     let begin_result = executor.execute_begin(&begin_req);
 
     let txn_id = if let Ok(response) = begin_result {
-        response.data[0].get("transaction_id")
+        response.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| "".to_string())

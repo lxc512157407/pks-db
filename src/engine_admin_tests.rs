@@ -124,7 +124,10 @@ fn test_flush() {
     let guard = TEST_LOCK.lock();
     // Plan 4 P4.R1：实例隔离，open_path 自带空 entity_graph
     // Windows 兼容性：Bitcask 在临时目录会遇到 os error 5，改用 target/pks-test-dirs
-    let base = std::env::current_dir().unwrap().join("target").join("pks-test-dirs");
+    let base = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join("pks-test-dirs");
     std::fs::create_dir_all(&base).expect("创建基目录失败");
     let dir = base.join(format!(
         "test_flush_{}_{}",

@@ -16,15 +16,15 @@
 //! 铁律 16：集成测试放 tests/；铁律 17：AAA 三段式 + 精确断言 + 行为命名。
 
 use dashmap::DashMap;
+use pks_db::PksDb;
 use pks_db::config::PksConfig;
 use pks_db::entity::{
-    deserialize_entity, find_join_path, find_join_paths, register_entity, serialize_entity,
     AccessLevel, EntityDef, FieldDef, FieldType, NamespaceMode, RelationDef, RelationGraph,
-    SCHEMA_NAMESPACE,
+    SCHEMA_NAMESPACE, deserialize_entity, find_join_path, find_join_paths, register_entity,
+    serialize_entity,
 };
-use pks_db::mcp::server::{JsonRpcRequest, JsonRpcResponse};
 use pks_db::mcp::McpServer;
-use pks_db::PksDb;
+use pks_db::mcp::server::{JsonRpcRequest, JsonRpcResponse};
 use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::json;
@@ -147,10 +147,7 @@ fn config_validate_rejects_region_size_mb_above_upper_bound(#[case] value: u64) 
     // Assert
     let err = result.expect_err("超上限 region_size_mb 应被拒绝");
     let msg = err.to_string();
-    assert!(
-        msg.contains("4096"),
-        "错误消息应含上限 4096，实际: {msg}"
-    );
+    assert!(msg.contains("4096"), "错误消息应含上限 4096，实际: {msg}");
 }
 
 /// validate() 拒绝 hnsw.m=0。
@@ -165,10 +162,7 @@ fn config_validate_rejects_hnsw_m_zero() {
 
     // Assert
     let err = result.expect_err("hnsw.m=0 应被拒绝");
-    assert!(
-        err.to_string().contains("hnsw.m"),
-        "错误消息应提及 hnsw.m"
-    );
+    assert!(err.to_string().contains("hnsw.m"), "错误消息应提及 hnsw.m");
 }
 
 /// validate() 接受 hnsw.m 边界值 1 和 512。
@@ -403,10 +397,7 @@ fn schema_serialize_empty_entity_def_succeeds() {
     // Assert
     assert!(result.is_ok(), "默认 EntityDef 应可序列化");
     let bytes = result.expect("已断言 Ok");
-    assert!(
-        !bytes.is_empty(),
-        "postcard 编码即使空结构也应有字节输出"
-    );
+    assert!(!bytes.is_empty(), "postcard 编码即使空结构也应有字节输出");
 }
 
 /// SCHEMA_NAMESPACE 常量应为内部命名空间标识。
@@ -565,11 +556,7 @@ fn graph_find_paths_skips_source_in_targets() {
     );
 
     // Assert — source 自身应被跳过，仅返回 child 路径
-    assert_eq!(
-        paths.len(),
-        1,
-        "source 自身应被跳过，仅保留可达目标"
-    );
+    assert_eq!(paths.len(), 1, "source 自身应被跳过，仅保留可达目标");
     assert!(paths.contains_key("child"), "应含 child 路径");
 }
 
@@ -686,8 +673,7 @@ fn entity_persist_save_load_roundtrip_restores_table_name() {
     register_entity(&*eg, &*rg, make_simple_entity("persisted_table"));
 
     // Act — 保存
-    let save_result =
-        pks_db::engine::entity_persist::save_entity_graph(&Some(dir.clone()), &eg);
+    let save_result = pks_db::engine::entity_persist::save_entity_graph(&Some(dir.clone()), &eg);
     assert!(save_result.is_ok(), "保存应成功");
 
     // 加载到新实例
@@ -792,10 +778,7 @@ fn handle_raw_json_array_returns_parse_error() {
     let resp = srv.handle_raw(r#"[1, 2, 3]"#);
 
     // Assert
-    let err = resp
-        .error
-        .as_ref()
-        .expect("数组输入应返回 Parse error");
+    let err = resp.error.as_ref().expect("数组输入应返回 Parse error");
     assert_eq!(err.code, -32700, "应返回标准 Parse error 码");
     assert!(
         err.message.contains("Parse error"),
@@ -830,10 +813,7 @@ fn handle_raw_empty_string_returns_parse_error() {
     let resp = srv.handle_raw("");
 
     // Assert
-    assert_eq!(
-        resp.error.as_ref().expect("空串应返回错误").code,
-        -32700
-    );
+    assert_eq!(resp.error.as_ref().expect("空串应返回错误").code, -32700);
 }
 
 /// handle_raw 未知 method 应返回 -32601 Method not found 且透传 id。
@@ -865,9 +845,7 @@ fn handle_raw_initialized_with_id_returns_success() {
     let srv = McpServer::new(db);
 
     // Act
-    let resp = srv.handle_raw(
-        r#"{"jsonrpc":"2.0","id":7,"method":"initialized","params":{}}"#,
-    );
+    let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":7,"method":"initialized","params":{}}"#);
 
     // Assert
     assert!(resp.error.is_none(), "initialized 应返回 success");
@@ -882,15 +860,10 @@ fn handle_raw_tools_call_array_params_returns_missing_name_error() {
     let srv = McpServer::new(db);
 
     // Act — params 为数组，params.get("name") 返回 None
-    let resp = srv.handle_raw(
-        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":[1,2]}"#,
-    );
+    let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":[1,2]}"#);
 
     // Assert — 进入 handle_tools_call，params 非空但无 name → -32602
-    let err = resp
-        .error
-        .as_ref()
-        .expect("数组 params 无 name 应返回错误");
+    let err = resp.error.as_ref().expect("数组 params 无 name 应返回错误");
     assert_eq!(err.code, -32602, "应返回 Invalid params 码");
 }
 
@@ -1044,10 +1017,7 @@ fn jsonrpc_response_error_path_serializes_without_result() {
     let s = serde_json::to_string(&resp).expect("序列化应成功");
 
     // Assert — result=None 且 error=None，两者都应被 skip_serializing_if 省略
-    assert!(
-        !s.contains("\"result\""),
-        "result=None 应省略，实际: {s}"
-    );
+    assert!(!s.contains("\"result\""), "result=None 应省略，实际: {s}");
     assert!(!s.contains("\"error\""), "error=None 应省略，实际: {s}");
     assert!(s.contains("\"2.0\""), "jsonrpc 版本应恒为 2.0");
 }

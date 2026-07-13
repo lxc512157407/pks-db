@@ -2,10 +2,10 @@
 //!
 //! 覆盖 Prepared Filter Plan Cache（OPT-7）的预编译、复用与 FilterOp 编译路径。
 
+use pks_db::cache::CacheManager;
 use pks_db::cache::filter_plan::FilterOp;
 use pks_db::cache::filter_plan::FilterPlan;
-use pks_db::cache::CacheManager;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 // F6: filter_plan 全局 free fn 已移除（实例化到 CacheManager）。
@@ -247,4 +247,3 @@ fn prepare_filter_id_equals_plan_fingerprint() {
     let plan = get_filter_plan(&id).expect("应存在 plan");
     assert_eq!(id, plan.fingerprint, "id 应与 plan.fingerprint 一致");
 }
-

@@ -18,8 +18,8 @@
 //! 运行时分发见 `super::mod::sm2_modmul_fused`（`is_x86_feature_detected` 检测 BMI2+ADX）。
 //! 参考：[rust_asm_crypto_research.md](file:///f:/datachain/pks-db/docs/research/rust_asm_crypto_research.md) §2.3。
 
-use crate::crypto::big_int::U256;
 use super::sm2_solinas::{sm2_modmul_fused_impl, sm2_modsqr_fused_impl};
+use crate::crypto::big_int::U256;
 
 /// BMI2/ADX 加速版 SM2 模乘（256×256 + Solinas 约简）。
 ///

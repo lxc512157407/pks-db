@@ -95,7 +95,9 @@ impl BitcaskBackend {
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
-            key_locks: (0..KEY_LOCK_SHARDS).map(|_| Arc::new(parking_lot::Mutex::new(()))).collect(),
+            key_locks: (0..KEY_LOCK_SHARDS)
+                .map(|_| Arc::new(parking_lot::Mutex::new(())))
+                .collect(),
         })
     }
 
@@ -118,8 +120,9 @@ impl BitcaskBackend {
         })?;
         let engine_base = path.join("pks.data");
 
-        let engine =
-            Arc::new(PksEngine::open(&engine_base).map_err(|e| PksError::StorageError(e.to_string()))?);
+        let engine = Arc::new(
+            PksEngine::open(&engine_base).map_err(|e| PksError::StorageError(e.to_string()))?,
+        );
 
         // GC 阈值——运行时可被 CAMAL 调整
         let gc_threshold = Arc::new(AtomicUsize::new(DEFAULT_GC_SEALED_THRESHOLD));
@@ -150,7 +153,9 @@ impl BitcaskBackend {
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
-            key_locks: (0..KEY_LOCK_SHARDS).map(|_| Arc::new(parking_lot::Mutex::new(()))).collect(),
+            key_locks: (0..KEY_LOCK_SHARDS)
+                .map(|_| Arc::new(parking_lot::Mutex::new(())))
+                .collect(),
         })
     }
 

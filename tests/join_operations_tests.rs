@@ -11,9 +11,8 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::StorageBackend;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use serde_json::json;
@@ -21,7 +20,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 fn create_executor() -> DsqpExecutor {
-    let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+    let storage: Arc<dyn StorageBackend> =
+        Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
     DsqpExecutor::new(storage)
 }
 
@@ -82,7 +82,10 @@ mod join_error_path_tests {
         // Assert
         assert!(result.is_err(), "没有路径的 JOIN 应该失败");
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("找不到") || err.to_string().contains("路径"), "错误消息应该说明找不到路径");
+        assert!(
+            err.to_string().contains("找不到") || err.to_string().contains("路径"),
+            "错误消息应该说明找不到路径"
+        );
     }
 
     /// 测试空表名
@@ -138,7 +141,10 @@ mod join_error_path_tests {
             };
 
             let result = executor.execute_select_joined(&req, &["other".to_string()]);
-            assert!(result.is_ok() || result.is_err(), "特殊字符表名不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊字符表名不应该 panic"
+            );
         }
     }
 
@@ -158,7 +164,10 @@ mod join_error_path_tests {
             };
 
             let result = executor.execute_select_joined(&req, &["other".to_string()]);
-            assert!(result.is_ok() || result.is_err(), "Unicode 表名不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode 表名不应该 panic"
+            );
         }
     }
 
@@ -178,7 +187,10 @@ mod join_error_path_tests {
         let result = executor.execute_select_joined(&req, &many_tables);
 
         // Assert
-        assert!(result.is_err() || result.is_ok(), "大量 JOIN 表不应该 panic");
+        assert!(
+            result.is_err() || result.is_ok(),
+            "大量 JOIN 表不应该 panic"
+        );
     }
 
     /// 测试重复的 JOIN 表名
@@ -279,7 +291,11 @@ mod join_parameter_tests {
             };
 
             let result = executor.execute_select_joined(&req, &["table_a".to_string()]);
-            assert!(result.is_ok() || result.is_err(), "join_type '{}' 不应该 panic", join_type);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "join_type '{}' 不应该 panic",
+                join_type
+            );
         }
     }
 
@@ -300,7 +316,10 @@ mod join_parameter_tests {
             };
 
             let result = executor.execute_select_joined(&req, &["table_a".to_string()]);
-            assert!(result.is_ok() || result.is_err(), "join_type 大小写变体不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "join_type 大小写变体不应该 panic"
+            );
         }
     }
 
@@ -320,7 +339,10 @@ mod join_parameter_tests {
         let result = executor.execute_select_joined(&req, &["table_a".to_string()]);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "空 join_type 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "空 join_type 不应该 panic"
+        );
     }
 
     /// 测试 None join_type
@@ -339,7 +361,10 @@ mod join_parameter_tests {
         let result = executor.execute_select_joined(&req, &["table_a".to_string()]);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "None join_type 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "None join_type 不应该 panic"
+        );
     }
 
     /// 测试包含特殊字符的 join_type
@@ -359,7 +384,10 @@ mod join_parameter_tests {
             };
 
             let result = executor.execute_select_joined(&req, &["table_a".to_string()]);
-            assert!(result.is_ok() || result.is_err(), "特殊字符 join_type 不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊字符 join_type 不应该 panic"
+            );
         }
     }
 }
@@ -419,13 +447,16 @@ mod join_data_structure_tests {
         // Arrange
         let executor = create_executor();
         let mut filters = HashMap::new();
-        filters.insert("table_a".to_string(), json!({
-            "and": [
-                {"field1": {"$gt": 10}},
-                {"field2": {"$lt": 100}},
-                {"field3": {"$in": [1, 2, 3]}}
-            ]
-        }));
+        filters.insert(
+            "table_a".to_string(),
+            json!({
+                "and": [
+                    {"field1": {"$gt": 10}},
+                    {"field2": {"$lt": 100}},
+                    {"field3": {"$in": [1, 2, 3]}}
+                ]
+            }),
+        );
 
         let req = DsqpRequest {
             operation: DsqpOperation::Select,
@@ -438,7 +469,10 @@ mod join_data_structure_tests {
         let result = executor.execute_select_joined(&req, &["table_a".to_string()]);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "复杂过滤 JSON 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "复杂过滤 JSON 不应该 panic"
+        );
     }
 
     /// 测试 via 映射包含特殊键
@@ -615,7 +649,10 @@ mod join_concurrent_tests {
         // Assert
         for handle in handles {
             let result = handle.join().expect("线程应该成功完成");
-            assert!(result.is_ok() || result.is_err(), "并发不同参数不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "并发不同参数不应该 panic"
+            );
         }
     }
 }

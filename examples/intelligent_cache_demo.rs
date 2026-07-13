@@ -5,12 +5,13 @@
 //! 2. 动态 TTL 调整
 //! 3. 容量自适应调整
 
+use pks_db::cache::intelligent::{
+    IntelligentCacheConfig,
+    // QueryNormalizer, PatternExtractor,  // 私有模块，已注释
+    IntelligentCacheManager,
+};
 use std::collections::HashMap;
 use std::time::Duration;
-use pks_db::cache::intelligent::{
-    IntelligentCacheManager, IntelligentCacheConfig,
-    // QueryNormalizer, PatternExtractor,  // 私有模块，已注释
-};
 
 /// 模拟查询工作负载
 struct QueryWorkload {
@@ -27,11 +28,7 @@ impl QueryWorkload {
             let mut filters = HashMap::new();
             filters.insert("user_id".to_string(), user_id.to_string());
 
-            queries.push((
-                "query".to_string(),
-                "users".to_string(),
-                filters.clone(),
-            ));
+            queries.push(("query".to_string(), "users".to_string(), filters.clone()));
         }
 
         Self { queries }
@@ -47,11 +44,7 @@ impl QueryWorkload {
                 let mut filters = HashMap::new();
                 filters.insert("status".to_string(), status.to_string());
 
-                queries.push((
-                    "query".to_string(),
-                    "orders".to_string(),
-                    filters.clone(),
-                ));
+                queries.push(("query".to_string(), "orders".to_string(), filters.clone()));
             }
         }
 
@@ -172,7 +165,8 @@ fn demonstrate_capacity_adaptation() {
     println!("\n场景1: 活跃模式增长");
     for i in 0..150 {
         let pattern = format!("active_pattern_{}", i);
-        for _ in 0..20 { // 每个模式访问20次
+        for _ in 0..20 {
+            // 每个模式访问20次
             manager.record_access(&pattern, true);
         }
     }
@@ -202,16 +196,16 @@ fn demonstrate_top_patterns_analysis() {
 
     // 模拟不同频率的查询模式
     let patterns = vec![
-        ("users_query", 1000),    // 超高频
-        ("orders_query", 500),     // 高频
-        ("products_query", 200),  // 中频
-        ("logs_query", 100),      // 低频
-        ("analytics_query", 50),  // 极低频
+        ("users_query", 1000),   // 超高频
+        ("orders_query", 500),   // 高频
+        ("products_query", 200), // 中频
+        ("logs_query", 100),     // 低频
+        ("analytics_query", 50), // 极低频
     ];
 
     for (pattern, access_count) in patterns {
         for _ in 0..access_count {
-            let hit = rand::random::<f64() > 0.3; // 70%命中率
+            let hit = rand::random::<f64>() > 0.3; // 70%命中率
             manager.record_access(pattern, hit);
         }
     }
@@ -220,7 +214,8 @@ fn demonstrate_top_patterns_analysis() {
     let top_patterns = manager.top_patterns(5);
 
     for (i, ranking) in top_patterns.iter().enumerate() {
-        println!("  {}. {} - 访问: {}, 命中: {:.1}%",
+        println!(
+            "  {}. {} - 访问: {}, 命中: {:.1}%",
             i + 1,
             ranking.pattern,
             ranking.access_count,

@@ -13,9 +13,11 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation, AggregateFunction, AggregateSpec, AggregateField};
-use std::collections::HashMap;
+use pks_db::protocol::{
+    AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest,
+};
 use serde_json::json;
+use std::collections::HashMap;
 
 // ============================================================================
 // 辅助函数
@@ -102,14 +104,12 @@ fn count_star_on_empty_table() {
 
     let empty_entity = EntityDef {
         table_name: "empty_table".to_string(),
-        fields: vec![
-            FieldDef {
-                name: "id".to_string(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                ..Default::default()
-            },
-        ],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         ..Default::default()
     };
 
@@ -183,7 +183,10 @@ fn sum_with_null_values() {
     let result = db.execute(&agg_request);
 
     // NULL值应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "SUM对NULL值应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "SUM对NULL值应该有明确处理"
+    );
 }
 
 #[test]
@@ -231,7 +234,10 @@ fn avg_with_extreme_values() {
     let result = db.execute(&agg_request);
 
     // 极端值应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "AVG对极端值应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "AVG对极端值应该有明确处理"
+    );
 }
 
 #[test]
@@ -330,7 +336,10 @@ fn group_by_with_null_group_key() {
     let result = db.execute(&agg_request);
 
     // NULL分组键应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "GROUP BY对NULL键应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "GROUP BY对NULL键应该有明确处理"
+    );
 }
 
 #[test]
@@ -380,7 +389,10 @@ fn group_by_with_special_characters() {
     let result = db.execute(&agg_request);
 
     // 特殊字符分组应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "GROUP BY对特殊字符应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "GROUP BY对特殊字符应该有明确处理"
+    );
 }
 
 #[test]
@@ -421,7 +433,10 @@ fn group_by_with_empty_string() {
     let result = db.execute(&agg_request);
 
     // 空字符串分组应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "GROUP BY对空字符串应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "GROUP BY对空字符串应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -469,7 +484,10 @@ fn having_with_null_aggregate_result() {
     let result = db.execute(&agg_request);
 
     // HAVING对NULL聚合结果应该有明确处理
-    assert!(result.is_ok() || result.is_err(), "HAVING对NULL聚合结果应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "HAVING对NULL聚合结果应该有明确处理"
+    );
 }
 
 #[test]
@@ -507,7 +525,10 @@ fn having_with_complex_conditions() {
     let result = db.execute(&agg_request);
 
     // 复杂HAVING条件应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "复杂HAVING条件应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "复杂HAVING条件应该有明确处理"
+    );
 }
 
 #[test]
@@ -537,7 +558,10 @@ fn having_with_invalid_operators() {
     let result = db.execute(&agg_request);
 
     // 无效操作符应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "无效HAVING操作符应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "无效HAVING操作符应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -595,7 +619,10 @@ fn multiple_aggregates_in_single_request() {
     assert_eq!(response.total, Some(1), "应该返回一行结果");
     if let Some(first_row) = response.data.first() {
         assert!(first_row.contains_key("total_count"), "应该包含total_count");
-        assert!(first_row.contains_key("total_amount"), "应该包含total_amount");
+        assert!(
+            first_row.contains_key("total_amount"),
+            "应该包含total_amount"
+        );
         assert!(first_row.contains_key("avg_amount"), "应该包含avg_amount");
         assert!(first_row.contains_key("min_amount"), "应该包含min_amount");
         assert!(first_row.contains_key("max_amount"), "应该包含max_amount");
@@ -625,7 +652,10 @@ fn aggregate_with_nonexistent_field() {
     let result = db.execute(&agg_request);
 
     // 不存在字段的聚合应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "不存在字段聚合应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "不存在字段聚合应该有明确处理"
+    );
 }
 
 #[test]
@@ -651,7 +681,10 @@ fn group_by_with_nonexistent_field() {
     let result = db.execute(&agg_request);
 
     // 按不存在字段分组应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "按不存在字段分组应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "按不存在字段分组应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -729,5 +762,8 @@ fn aggregate_with_empty_aggregate_spec() {
     let result = db.execute(&agg_request);
 
     // 空聚合规格应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "空聚合规格应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "空聚合规格应该有明确处理"
+    );
 }

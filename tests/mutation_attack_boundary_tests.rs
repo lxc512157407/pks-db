@@ -9,7 +9,7 @@
 
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation, Pagination};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -153,7 +153,11 @@ mod concurrent_safety_mutation_tests {
                 // 每条记录的 age 应该是 20 或 30，不会是其他值
                 for row in &result.data {
                     if let Some(age) = row.get("age").and_then(|v| v.as_i64()) {
-                        assert!(age == 20 || age == 30, "age 应该是 20 或 30，实际是 {}", age);
+                        assert!(
+                            age == 20 || age == 30,
+                            "age 应该是 20 或 30，实际是 {}",
+                            age
+                        );
                     }
                 }
             }
@@ -240,7 +244,7 @@ mod integer_overflow_mutation_tests {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
             pagination: Some(Pagination {
-                limit: 1000,  // 默认最大值
+                limit: 1000, // 默认最大值
                 offset: 0,
             }),
             ..Default::default()
@@ -272,7 +276,7 @@ mod integer_overflow_mutation_tests {
             table: "users".to_string(),
             pagination: Some(Pagination {
                 limit: 10,
-                offset: 100_000,  // 大但合理的值
+                offset: 100_000, // 大但合理的值
             }),
             ..Default::default()
         };
@@ -291,7 +295,7 @@ mod integer_overflow_mutation_tests {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
             pagination: Some(Pagination {
-                limit: 1001,  // 超过默认 max_limit
+                limit: 1001, // 超过默认 max_limit
                 offset: 0,
             }),
             ..Default::default()
@@ -388,15 +392,13 @@ mod resource_exhaustion_mutation_tests {
         let (db, _temp_dir) = setup_db();
 
         // 创建有很多字段的表
-        let mut fields = vec![
-            FieldDef {
-                name: "id".to_string(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                ..Default::default()
-            },
-        ];
+        let mut fields = vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }];
         for i in 0..100 {
             fields.push(FieldDef {
                 name: format!("field_{}", i),
@@ -440,15 +442,13 @@ mod resource_exhaustion_mutation_tests {
         for i in 0..50 {
             let entity = EntityDef {
                 table_name: format!("temp_table_{}", i),
-                fields: vec![
-                    FieldDef {
-                        name: "id".to_string(),
-                        field_type: FieldType::I64,
-                        primary_key: true,
-                        nullable: false,
-                        ..Default::default()
-                    },
-                ],
+                fields: vec![FieldDef {
+                    name: "id".to_string(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                }],
                 ..Default::default()
             };
             db.create_table(entity).expect("创建表失败");
@@ -460,7 +460,8 @@ mod resource_exhaustion_mutation_tests {
 
         // 删除所有表
         for i in 0..50 {
-            db.drop_table(&format!("temp_table_{}", i)).expect("删除表失败");
+            db.drop_table(&format!("temp_table_{}", i))
+                .expect("删除表失败");
         }
 
         let tables = db.list_tables();
@@ -502,8 +503,16 @@ mod consistency_verification_tests {
 
         assert_eq!(result.data.len(), 1, "应查到 1 条记录");
         let row = &result.data[0];
-        assert_eq!(row.get("name").and_then(|v| v.as_str()), Some("Alice"), "name 应为 Alice");
-        assert_eq!(row.get("age").and_then(|v| v.as_i64()), Some(25), "age 应为 25");
+        assert_eq!(
+            row.get("name").and_then(|v| v.as_str()),
+            Some("Alice"),
+            "name 应为 Alice"
+        );
+        assert_eq!(
+            row.get("age").and_then(|v| v.as_i64()),
+            Some(25),
+            "age 应为 25"
+        );
     }
 
     /// 测试：更新后查询的一致性
@@ -550,7 +559,11 @@ mod consistency_verification_tests {
 
         assert_eq!(result.data.len(), 1, "应查到 1 条记录");
         let row = &result.data[0];
-        assert_eq!(row.get("age").and_then(|v| v.as_i64()), Some(26), "age 应更新为 26");
+        assert_eq!(
+            row.get("age").and_then(|v| v.as_i64()),
+            Some(26),
+            "age 应更新为 26"
+        );
     }
 
     /// 测试：删除后查询的一致性
@@ -669,13 +682,7 @@ mod edge_case_mutation_tests {
         let (db, _temp_dir) = setup_db();
         db.create_table(create_user_table()).expect("创建表失败");
 
-        let unicode_names = vec![
-            "中文名字",
-            "日本語テスト",
-            "한국어",
-            "🚀🌙",
-            "مرحبا",
-        ];
+        let unicode_names = vec!["中文名字", "日本語テスト", "한국어", "🚀🌙", "مرحبا"];
 
         for (i, name) in unicode_names.iter().enumerate() {
             let req = DsqpRequest {

@@ -2,9 +2,9 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
-use std::collections::HashMap;
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+use std::collections::HashMap;
 
 #[test]
 fn debug_float_precision() {

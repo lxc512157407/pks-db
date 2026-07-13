@@ -8,10 +8,10 @@
 //!
 //! CPU 支持 BMI2+ADX 时自动走加速后端，否则回退标量版（MUL/ADC）。
 
-use std::time::Instant;
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::field::{sm2_modmul_fused, sm2_modmul_scalar_bench};
 use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature};
+use std::time::Instant;
 
 /// 将 hex 字符串解码为大端字节数组
 fn hex_be(hex: &str) -> Vec<u8> {
@@ -31,7 +31,11 @@ fn print_cpu_features() -> bool {
     let active = bmi2 && adx;
     println!(
         "T17 BMI2/ADX 加速: {}",
-        if active { "已启用" } else { "未启用，走标量回退" }
+        if active {
+            "已启用"
+        } else {
+            "未启用，走标量回退"
+        }
     );
     active
 }
@@ -91,18 +95,9 @@ fn main() {
     }
     let dispatch_ns = start.elapsed().as_nanos() / MUL_N as u128;
 
-    println!(
-        "=== 模乘微基准（{} 次平均）===",
-        MUL_N
-    );
-    println!(
-        "标量版:       {:.2} ns/op",
-        scalar_ns as f64
-    );
-    println!(
-        "运行时分发版: {:.2} ns/op",
-        dispatch_ns as f64
-    );
+    println!("=== 模乘微基准（{} 次平均）===", MUL_N);
+    println!("标量版:       {:.2} ns/op", scalar_ns as f64);
+    println!("运行时分发版: {:.2} ns/op", dispatch_ns as f64);
     if scalar_ns > 0 {
         let speedup = scalar_ns as f64 / dispatch_ns as f64;
         println!(
@@ -147,10 +142,7 @@ fn main() {
     }
     let verify_avg_ns = verify_total_ns / N as u128;
 
-    println!(
-        "=== SM2 端到端性能（{} 次平均，release）===",
-        N
-    );
+    println!("=== SM2 端到端性能（{} 次平均，release）===", N);
     println!(
         "签名: {:.2} us ({} ns)",
         sign_avg_ns as f64 / 1000.0,

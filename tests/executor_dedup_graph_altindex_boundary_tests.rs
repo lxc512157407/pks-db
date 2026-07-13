@@ -167,7 +167,8 @@ fn dedup_check_threshold_one_always_duplicate() {
     assert_eq!(resp2.status, "success");
     // 验证返回的数据包含重复信息
     if let Some(data_item) = resp2.data.get(0) {
-        let is_duplicate = data_item.get("is_duplicate")
+        let is_duplicate = data_item
+            .get("is_duplicate")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         assert!(is_duplicate, "threshold=1.0 应标记为重复");
@@ -212,7 +213,8 @@ fn dedup_find_top_k_zero_returns_empty() {
     assert_eq!(resp.status, "success");
     // 验证结果为空或 count=0
     if let Some(data_item) = resp.data.get(0) {
-        let count = data_item.get("count")
+        let count = data_item
+            .get("count")
             .and_then(|v| v.as_u64())
             .unwrap_or(999);
         assert_eq!(count, 0, "top_k=0 应返回 0 个结果");
@@ -261,10 +263,13 @@ fn dedup_find_no_index_returns_error() {
         }
         Err(e) => {
             // 如果返回错误，应提及表不存在
-            assert!(e.to_string().contains("nonexistent_table") ||
-                   e.to_string().contains("不存在") ||
-                   e.to_string().contains("TableNotFound"),
-                   "错误应提及表不存在: {}", e);
+            assert!(
+                e.to_string().contains("nonexistent_table")
+                    || e.to_string().contains("不存在")
+                    || e.to_string().contains("TableNotFound"),
+                "错误应提及表不存在: {}",
+                e
+            );
         }
     }
 }
@@ -308,9 +313,9 @@ fn graph_query_degree_no_index_returns_error() {
             // 接受错误或空结果
             if resp.status == "error" {
                 assert!(
-                    resp.error.as_ref().unwrap().contains("图流索引不存在") ||
-                    resp.error.as_ref().unwrap().contains("不存在") ||
-                    resp.error.as_ref().unwrap().contains("未找到"),
+                    resp.error.as_ref().unwrap().contains("图流索引不存在")
+                        || resp.error.as_ref().unwrap().contains("不存在")
+                        || resp.error.as_ref().unwrap().contains("未找到"),
                     "错误消息应提及索引不存在"
                 );
             } else {
@@ -320,10 +325,13 @@ fn graph_query_degree_no_index_returns_error() {
         }
         Err(e) => {
             // 如果返回错误，应提及表不存在
-            assert!(e.to_string().contains("nonexistent_table") ||
-                   e.to_string().contains("不存在") ||
-                   e.to_string().contains("TableNotFound"),
-                   "错误应提及表不存在: {}", e);
+            assert!(
+                e.to_string().contains("nonexistent_table")
+                    || e.to_string().contains("不存在")
+                    || e.to_string().contains("TableNotFound"),
+                "错误应提及表不存在: {}",
+                e
+            );
         }
     }
 }
@@ -395,9 +403,9 @@ fn graph_top_nodes_no_index_returns_error() {
             // 接受错误或空结果
             if resp.status == "error" {
                 assert!(
-                    resp.error.as_ref().unwrap().contains("图流索引不存在") ||
-                    resp.error.as_ref().unwrap().contains("不存在") ||
-                    resp.error.as_ref().unwrap().contains("未找到"),
+                    resp.error.as_ref().unwrap().contains("图流索引不存在")
+                        || resp.error.as_ref().unwrap().contains("不存在")
+                        || resp.error.as_ref().unwrap().contains("未找到"),
                     "错误消息应提及索引不存在"
                 );
             } else {
@@ -407,10 +415,13 @@ fn graph_top_nodes_no_index_returns_error() {
         }
         Err(e) => {
             // 如果返回错误，应提及表不存在
-            assert!(e.to_string().contains("nonexistent_table") ||
-                   e.to_string().contains("不存在") ||
-                   e.to_string().contains("TableNotFound"),
-                   "错误应提及表不存在: {}", e);
+            assert!(
+                e.to_string().contains("nonexistent_table")
+                    || e.to_string().contains("不存在")
+                    || e.to_string().contains("TableNotFound"),
+                "错误应提及表不存在: {}",
+                e
+            );
         }
     }
 }
@@ -703,11 +714,11 @@ fn dedup_check_then_find() {
 fn dedup_check_special_characters() {
     let exec = make_db();
     let special_texts = vec![
-        "测试🚀文本",  // emoji
-        "тест",  // 西里尔文
-        "🔥🔥🔥",  // 纯 emoji
-        "Test\nNewline",  // 换行符
-        "Test\tTab",  // 制表符
+        "测试🚀文本",    // emoji
+        "тест",          // 西里尔文
+        "🔥🔥🔥",        // 纯 emoji
+        "Test\nNewline", // 换行符
+        "Test\tTab",     // 制表符
     ];
 
     for text in special_texts {

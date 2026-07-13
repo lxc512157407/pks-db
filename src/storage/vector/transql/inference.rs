@@ -231,12 +231,7 @@ impl TransqlEngine {
     /// reward: 0.0~1.0，综合 recall 和延迟。
     /// `feedback.latency_us`: 本次搜索真实耗时（微秒），用于 SelfLearning 模型训练。
     ///             VT1 修复：之前用 1000/reward 近似延迟，会污染自学习引擎。
-    pub fn feedback_params(
-        &mut self,
-        intent: QueryIntent,
-        reward: f32,
-        feedback: QueryFeedback,
-    ) {
+    pub fn feedback_params(&mut self, intent: QueryIntent, reward: f32, feedback: QueryFeedback) {
         self.rl_agent.feedback(intent, self.last_arm_idx, reward);
 
         // A17: SelfLearning 反馈使用调用方传入的真实参数

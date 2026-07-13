@@ -15,7 +15,6 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -117,12 +116,7 @@ mod string_normalization_tests {
     #[test]
     fn test_normalize_emoji_strings() {
         // Arrange
-        let emoji_strings = vec![
-            "😀🎉🎊",
-            "test🔑here",
-            "🌍🌎🌏",
-            "😂😭😍",
-        ];
+        let emoji_strings = vec!["😀🎉🎊", "test🔑here", "🌍🌎🌏", "😂😭😍"];
 
         // Act & Assert
         for s in emoji_strings {
@@ -155,8 +149,12 @@ mod numeric_normalization_tests {
         for (value, expected_contains) in integers {
             let input = json!(value);
             let result = input.to_string();
-            assert!(result.contains(expected_contains),
-                   "整数 {} 应该包含 '{}'", value, expected_contains);
+            assert!(
+                result.contains(expected_contains),
+                "整数 {} 应该包含 '{}'",
+                value,
+                expected_contains
+            );
         }
     }
 
@@ -253,7 +251,11 @@ mod numeric_normalization_tests {
             let result = input.to_string();
             if value.is_nan() {
                 // NaN 的 JSON 表示是特殊的
-                assert!(result.contains("null") || result.contains("NaN"), "{} 处理", desc);
+                assert!(
+                    result.contains("null") || result.contains("NaN"),
+                    "{} 处理",
+                    desc
+                );
             } else {
                 assert!(!result.is_empty(), "{} 不应该产生空字符串", desc);
             }
@@ -456,11 +458,11 @@ mod edge_case_tests {
     fn test_precision_boundary_cases() {
         // Arrange
         let boundary_values = vec![
-            0.0000000000000001,  // 1e-16
-            0.000000000000001,   // 1e-15
-            0.00000000000001,    // 1e-14
-            999999999999999.9,   // 大数带小数
-            1000000000000000.0,  // 1e15 整数边界
+            0.0000000000000001, // 1e-16
+            0.000000000000001,  // 1e-15
+            0.00000000000001,   // 1e-14
+            999999999999999.9,  // 大数带小数
+            1000000000000000.0, // 1e15 整数边界
         ];
 
         // Act & Assert
@@ -476,8 +478,7 @@ mod edge_case_tests {
     fn test_consecutive_decimal_places() {
         // Arrange
         let decimal_values = vec![
-            0.1, 0.11, 0.111, 0.1111, 0.11111,
-            0.99999, 0.999999, 0.9999999,
+            0.1, 0.11, 0.111, 0.1111, 0.11111, 0.99999, 0.999999, 0.9999999,
         ];
 
         // Act & Assert
@@ -492,11 +493,7 @@ mod edge_case_tests {
     #[test]
     fn test_repeating_digit_patterns() {
         // Arrange
-        let repeating_values = vec![
-            11.11, 22.22, 33.33,
-            111.111, 222.222,
-            123.123, 456.456,
-        ];
+        let repeating_values = vec![11.11, 22.22, 33.33, 111.111, 222.222, 123.123, 456.456];
 
         // Act & Assert
         for value in repeating_values {
@@ -558,13 +555,7 @@ mod integration_with_index_tests {
     #[test]
     fn test_zero_value_variations_consistency() {
         // Arrange
-        let zero_variations = vec![
-            json!(0),
-            json!(0.0),
-            json!(-0.0),
-            json!(0.000),
-            json!(0e0),
-        ];
+        let zero_variations = vec![json!(0), json!(0.0), json!(-0.0), json!(0.000), json!(0e0)];
 
         // Act & Assert
         for zero_value in zero_variations {
@@ -615,9 +606,7 @@ mod performance_and_stress_tests {
     #[test]
     fn test_handling_many_string_values() {
         // Arrange
-        let strings: Vec<_> = (0..100)
-            .map(|i| format!("test_string_{}", i))
-            .collect();
+        let strings: Vec<_> = (0..100).map(|i| format!("test_string_{}", i)).collect();
 
         // Act & Assert
         for s in strings {

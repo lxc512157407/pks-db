@@ -16,14 +16,19 @@
 use crate::engine::PksDb;
 use crate::protocol::DsqpRequest;
 use serde::{Deserialize, Serialize};
-use sqlparser::ast::{Expr, Statement, ObjectName};
+use sqlparser::ast::{Expr, ObjectName, Statement};
 
 /// 从 ObjectName 提取字符串表名/列名（从 translator.rs 复制）
 fn extract_object_name(obj_name: &ObjectName) -> String {
-    obj_name.0.iter().map(|part| match part {
-        sqlparser::ast::ObjectNamePart::Identifier(ident) => ident.value.as_str(),
-        _ => "",
-    }).collect::<Vec<&str>>().join(".")
+    obj_name
+        .0
+        .iter()
+        .map(|part| match part {
+            sqlparser::ast::ObjectNamePart::Identifier(ident) => ident.value.as_str(),
+            _ => "",
+        })
+        .collect::<Vec<&str>>()
+        .join(".")
 }
 
 /// SQL 查询请求
@@ -130,7 +135,12 @@ impl SqlCompatPlugin {
     }
 
     /// 🎯 处理 DDL 语句
-    async fn handle_ddl_statement(&self, statement: Statement, sql: &str, start: std::time::Instant) -> SqlResponse {
+    async fn handle_ddl_statement(
+        &self,
+        statement: Statement,
+        sql: &str,
+        start: std::time::Instant,
+    ) -> SqlResponse {
         use sqlparser::ast::Statement;
 
         match statement {
@@ -152,7 +162,10 @@ impl SqlCompatPlugin {
                 SqlResponse {
                     success: false,
                     rows: vec![],
-                    message: Some("DROP TABLE 应通过 DataFusion 执行（使用 datafusion-integration feature）".into()),
+                    message: Some(
+                        "DROP TABLE 应通过 DataFusion 执行（使用 datafusion-integration feature）"
+                            .into(),
+                    ),
                     execution_time_us: Some(execution_time),
                 }
             }
@@ -169,7 +182,9 @@ impl SqlCompatPlugin {
             }
 
             // SHOW TABLES - 直接从 entity_graph 获取
-            _ if matches!(statement, Statement::Query(_)) && sql.to_lowercase().contains("show tables") => {
+            _ if matches!(statement, Statement::Query(_))
+                && sql.to_lowercase().contains("show tables") =>
+            {
                 let mut table_names = Vec::new();
 
                 for entry in self.db.entity_graph().iter() {
@@ -192,7 +207,9 @@ impl SqlCompatPlugin {
 
             // 🎯 简化 DESCRIBE 处理：暂时只返回消息
             // 实际实现需要从 SQL 字符串中解析表名
-            _ if sql.to_lowercase().starts_with("describe") || sql.to_lowercase().starts_with("desc") => {
+            _ if sql.to_lowercase().starts_with("describe")
+                || sql.to_lowercase().starts_with("desc") =>
+            {
                 let execution_time = start.elapsed().as_micros() as u64;
                 SqlResponse {
                     success: true,
@@ -219,7 +236,9 @@ impl SqlCompatPlugin {
                 SqlResponse {
                     success: true,
                     rows: vec![],
-                    message: Some("CREATE TABLE 操作已接收（请使用 HTTP POST /schema API 创建表）".into()),
+                    message: Some(
+                        "CREATE TABLE 操作已接收（请使用 HTTP POST /schema API 创建表）".into(),
+                    ),
                     execution_time_us: Some(execution_time),
                 }
             }
@@ -242,9 +261,11 @@ impl SqlCompatPlugin {
 fn extract_column_name(expr: &Expr) -> String {
     match expr {
         Expr::Identifier(ident) => ident.value.clone(),
-        Expr::CompoundIdentifier(idents) => {
-            idents.iter().map(|id| id.value.as_str()).collect::<Vec<&str>>().join(".")
-        }
+        Expr::CompoundIdentifier(idents) => idents
+            .iter()
+            .map(|id| id.value.as_str())
+            .collect::<Vec<&str>>()
+            .join("."),
         _ => String::new(),
     }
 }
@@ -255,12 +276,12 @@ fn extract_column_name_from_order_by(col: &sqlparser::ast::OrderByExpr) -> Strin
 }
 
 // 导出子模块
+#[cfg(all(feature = "sql-compat", feature = "datafusion-integration"))]
+pub mod functions;
 #[cfg(feature = "sql-compat")]
 pub mod handler;
 #[cfg(feature = "sql-compat")]
 pub mod parser;
 #[cfg(feature = "sql-compat")]
-pub mod translator;
-#[cfg(all(feature = "sql-compat", feature = "datafusion-integration"))]
-pub mod functions; // 暂时仅在有 datafusion-integration 时编译
+pub mod translator; // 暂时仅在有 datafusion-integration 时编译
 // pub mod ddl; // ❌ 删除：DDL 应该路由到 DataFusion，不在 PKS-DB 层实现

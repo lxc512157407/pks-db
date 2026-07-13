@@ -42,9 +42,10 @@ impl DsqpExecutor {
             if let Some(pk_name) = &pk_field_name {
                 if let Some(pk_value) = row_data.get(pk_name) {
                     if pk_value.is_null() {
-                        return Err(PksError::ValidationError(
-                            format!("Primary key '{}' cannot be NULL", pk_name)
-                        ));
+                        return Err(PksError::ValidationError(format!(
+                            "Primary key '{}' cannot be NULL",
+                            pk_name
+                        )));
                     }
                 }
             }
@@ -60,10 +61,11 @@ impl DsqpExecutor {
             // 如果用户提供的主键值对应的数据已存在，应该返回主键冲突错误
             if pk_field_name.is_some() && row_data.contains_key(pk_field_name.as_ref().unwrap()) {
                 if let Some(_existing_row) = self.storage.get(&req.table, key)? {
-                    return Err(PksError::ValidationError(
-                        format!("Duplicate primary key '{}': key {} already exists",
-                                pk_field_name.as_ref().unwrap(), key)
-                    ));
+                    return Err(PksError::ValidationError(format!(
+                        "Duplicate primary key '{}': key {} already exists",
+                        pk_field_name.as_ref().unwrap(),
+                        key
+                    )));
                 }
             }
             let key = pk_field_name

@@ -95,7 +95,11 @@ mod project_tests {
         values.insert("first".to_string(), Value::String("1".to_string()));
         values.insert("second".to_string(), Value::String("2".to_string()));
         values.insert("third".to_string(), Value::String("3".to_string()));
-        let field_names = vec!["first".to_string(), "second".to_string(), "third".to_string()];
+        let field_names = vec![
+            "first".to_string(),
+            "second".to_string(),
+            "third".to_string(),
+        ];
         let result = values_to_compact(&values, &field_names);
         assert_eq!(result.len(), 3);
     }

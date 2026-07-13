@@ -27,12 +27,7 @@ impl TextPostingIndex {
                 .or_default()
                 .push(super::types::Posting { doc_id, tf: *tf });
         }
-        self.data.docs.insert(
-            doc_id,
-            DocStats {
-                len: doc_len,
-            },
-        );
+        self.data.docs.insert(doc_id, DocStats { len: doc_len });
         self.data.total_docs += 1;
         self.data.total_doc_len += doc_len as u64;
         self.data.avg_doc_len = if self.data.total_docs > 0 {
@@ -84,12 +79,7 @@ impl TextPostingIndex {
         if all_tokens.is_empty() {
             return;
         }
-        self.data.docs.insert(
-            doc_id,
-            DocStats {
-                len: doc_len,
-            },
-        );
+        self.data.docs.insert(doc_id, DocStats { len: doc_len });
         for (term, tf) in &all_tokens {
             self.data
                 .postings

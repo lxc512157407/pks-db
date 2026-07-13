@@ -1,6 +1,6 @@
 //! Quick diagnostic to see actual error messages
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::PksDb;
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
 fn main() {

@@ -21,7 +21,6 @@
 ///   所有切片操作均在已校验范围内。
 ///
 /// 本测试文件验证上述安全防护确实工作正常。
-
 use pks_db::storage::graph_rag::detect_communities;
 use pks_db::storage::kg_reasoner::{KnowledgeGraph, Triple};
 use pks_db::storage::pax_backend::PaxBlock;
@@ -67,10 +66,7 @@ fn bughunt_r8_verify_connected_kg_modularity_finite() {
 
     let communities = detect_communities(&kg);
     for c in &communities {
-        assert!(
-            c.modularity.is_finite(),
-            "有边图的 modularity 也应为有限值"
-        );
+        assert!(c.modularity.is_finite(), "有边图的 modularity 也应为有限值");
     }
 }
 
@@ -88,14 +84,11 @@ fn bughunt_r8_verify_pax_block_new_empty() {
 #[test]
 fn bughunt_r8_verify_pax_block_get_row_out_of_bounds() {
     let field_names = vec!["f1".to_string()];
-    let rows = vec![(
-        1i64,
-        {
-            let mut m = HashMap::new();
-            m.insert("f1".into(), serde_json::json!(42));
-            m
-        },
-    )];
+    let rows = vec![(1i64, {
+        let mut m = HashMap::new();
+        m.insert("f1".into(), serde_json::json!(42));
+        m
+    })];
     let block = PaxBlock::rotate_from_rows(&rows, &field_names);
 
     // offset 越界 → None（不 panic）
@@ -116,15 +109,12 @@ fn bughunt_r8_verify_pax_block_scan_empty() {
 #[test]
 fn bughunt_r8_verify_pax_block_missing_field_null() {
     let field_names = vec!["f1".to_string(), "f2".to_string()];
-    let rows = vec![(
-        1i64,
-        {
-            let mut m = HashMap::new();
-            m.insert("f1".into(), serde_json::json!("hello"));
-            // f2 缺失 → 应为 Null
-            m
-        },
-    )];
+    let rows = vec![(1i64, {
+        let mut m = HashMap::new();
+        m.insert("f1".into(), serde_json::json!("hello"));
+        // f2 缺失 → 应为 Null
+        m
+    })];
 
     let block = PaxBlock::rotate_from_rows(&rows, &field_names);
     assert_eq!(block.row_count, 1);
@@ -137,14 +127,11 @@ fn bughunt_r8_verify_pax_block_missing_field_null() {
 #[test]
 fn bughunt_r8_verify_pax_block_projected_oob_col() {
     let field_names = vec!["f1".to_string()];
-    let rows = vec![(
-        1i64,
-        {
-            let mut m = HashMap::new();
-            m.insert("f1".into(), serde_json::json!(42));
-            m
-        },
-    )];
+    let rows = vec![(1i64, {
+        let mut m = HashMap::new();
+        m.insert("f1".into(), serde_json::json!(42));
+        m
+    })];
 
     let block = PaxBlock::rotate_from_rows(&rows, &field_names);
 
@@ -173,22 +160,16 @@ fn bughunt_r8_verify_pax_block_rotate_empty_rows() {
 fn bughunt_r8_verify_pax_block_bloom_for_strings() {
     let field_names = vec!["name".to_string()];
     let rows = vec![
-        (
-            1i64,
-            {
-                let mut m = HashMap::new();
-                m.insert("name".into(), serde_json::json!("Alice"));
-                m
-            },
-        ),
-        (
-            2i64,
-            {
-                let mut m = HashMap::new();
-                m.insert("name".into(), serde_json::json!("Bob"));
-                m
-            },
-        ),
+        (1i64, {
+            let mut m = HashMap::new();
+            m.insert("name".into(), serde_json::json!("Alice"));
+            m
+        }),
+        (2i64, {
+            let mut m = HashMap::new();
+            m.insert("name".into(), serde_json::json!("Bob"));
+            m
+        }),
     ];
 
     let block = PaxBlock::rotate_from_rows(&rows, &field_names);
@@ -232,7 +213,10 @@ fn bughunt_r8_verify_secure_record_v1_declared_len_exceeds() {
     // 此时 data.len() = 53 = V1_HEADER_LEN
     // 但 provider_len=100 要求 data[53..153] 存在 → split_record 的 checked_add + len!=end 会拒绝
 
-    assert!(decode_record(&data).is_none(), "声明长度超出实际数据应返回 None");
+    assert!(
+        decode_record(&data).is_none(),
+        "声明长度超出实际数据应返回 None"
+    );
 }
 
 /// 验证 BUG-24 防护：V2 数据长度不足 V2_HEADER_LEN(61) 时安全返回 None
@@ -281,7 +265,10 @@ fn bughunt_r8_verify_secure_record_overflow_lengths() {
     data.extend_from_slice(&(usize::MAX as u32).to_le_bytes()); // sig_len 接近 u32::MAX
     // split_record 中 checked_add(provider_len + cipher_len) 会溢出 → None
 
-    assert!(decode_record(&data).is_none(), "长度溢出应通过 checked_add 安全拒绝");
+    assert!(
+        decode_record(&data).is_none(),
+        "长度溢出应通过 checked_add 安全拒绝"
+    );
 }
 
 /// 验证 BUG-24 防护：非法版本号

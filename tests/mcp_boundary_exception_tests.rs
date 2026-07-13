@@ -60,10 +60,7 @@ fn jsonrpc_parse_malformed_json_fails() {
 
     // Assert
     let err = result.expect_err("非法 JSON 应反序列化失败");
-    assert!(
-        !err.to_string().is_empty(),
-        "错误消息应非空"
-    );
+    assert!(!err.to_string().is_empty(), "错误消息应非空");
 }
 
 /// 解析 JSON 数组（非对象）应返回反序列化错误。
@@ -89,10 +86,7 @@ fn jsonrpc_parse_missing_jsonrpc_field_succeeds() {
     let result: Result<JsonRpcRequest, _> = serde_json::from_str(raw);
 
     // Assert
-    assert!(
-        result.is_ok(),
-        "缺失 jsonrpc 字段应成功解析（字段已移除）"
-    );
+    assert!(result.is_ok(), "缺失 jsonrpc 字段应成功解析（字段已移除）");
 }
 
 /// 缺失 method 字段应返回反序列化错误（method: String 是必填字段）。
@@ -115,8 +109,7 @@ fn jsonrpc_parse_notification_without_id() {
     let raw = r#"{"jsonrpc": "2.0", "method": "notifications/canceled"}"#;
 
     // Act
-    let req: JsonRpcRequest =
-        serde_json::from_str(raw).expect("notification 应反序列化成功");
+    let req: JsonRpcRequest = serde_json::from_str(raw).expect("notification 应反序列化成功");
 
     // Assert
     assert!(req.id.is_none(), "notification 的 id 应为 None");
@@ -131,14 +124,10 @@ fn jsonrpc_parse_notification_without_id() {
 #[case::negative(json!(-42))]
 fn jsonrpc_id_various_types_passthrough_deserialization(#[case] value: Value) {
     // Arrange
-    let raw = format!(
-        r#"{{"jsonrpc":"2.0","id":{},"method":"ping"}}"#,
-        value
-    );
+    let raw = format!(r#"{{"jsonrpc":"2.0","id":{},"method":"ping"}}"#, value);
 
     // Act
-    let req: JsonRpcRequest =
-        serde_json::from_str(&raw).expect("id 类型应可反序列化");
+    let req: JsonRpcRequest = serde_json::from_str(&raw).expect("id 类型应可反序列化");
 
     // Assert
     assert_eq!(req.id, Some(value), "id 应精确透传");
@@ -236,7 +225,10 @@ fn route_operation_empty_string_returns_error() {
 
     // Assert
     let err = result.expect_err("空操作字符串应返回错误");
-    assert!(err.contains("unknown operation"), "应提示 unknown operation");
+    assert!(
+        err.contains("unknown operation"),
+        "应提示 unknown operation"
+    );
     assert!(err.contains("''"), "错误应回显空字符串");
 }
 
@@ -252,11 +244,7 @@ fn route_operation_case_sensitive_returns_error(#[case] case: &str) {
     let result = route_operation(case, &json!({}));
 
     // Assert
-    assert!(
-        result.is_err(),
-        "大小写混合的操作名 {:?} 应返回错误",
-        case
-    );
+    assert!(result.is_err(), "大小写混合的操作名 {:?} 应返回错误", case);
     let err = result.unwrap_err();
     assert!(err.contains("unknown operation"));
 }
@@ -276,10 +264,7 @@ fn route_transact_unknown_mode_returns_error() {
         err.contains("unknown transact mode"),
         "应提示 unknown transact mode"
     );
-    assert!(
-        err.contains("totally_unknown"),
-        "错误应回显未知 mode 名"
-    );
+    assert!(err.contains("totally_unknown"), "错误应回显未知 mode 名");
     // 错误消息应列出合法 mode
     for legal in ["saga", "pipeline", "begin", "commit", "rollback"] {
         assert!(err.contains(legal), "错误应列出合法 mode {legal}");
@@ -313,10 +298,7 @@ fn translate_filters_empty_map_returns_empty() {
     let result = translate_filters(&filters);
 
     // Assert
-    assert!(
-        result.is_empty(),
-        "空输入应产生空输出"
-    );
+    assert!(result.is_empty(), "空输入应产生空输出");
 }
 
 /// translate_filters 对 null / 标量 / Array 值（非 Object）原样返回。
@@ -334,11 +316,7 @@ fn translate_filters_non_object_passthrough(#[case] value: Value) {
     let result = translate_filters(&filters);
 
     // Assert — 原样返回
-    assert_eq!(
-        result.get("k"),
-        Some(&value),
-        "非 Object 值应原样返回"
-    );
+    assert_eq!(result.get("k"), Some(&value), "非 Object 值应原样返回");
 }
 
 /// translate_filters 对数学运算符正确翻译为 $ 格式。
@@ -396,10 +374,7 @@ fn parse_select_empty_slice_returns_empty_map() {
     let fields = parse_select(&[], "main");
 
     // Assert
-    assert!(
-        fields.is_empty(),
-        "空 select 应返回空 fields map"
-    );
+    assert!(fields.is_empty(), "空 select 应返回空 fields map");
 }
 
 /// parse_select 对空字符串和非字符串元素跳过。
@@ -472,10 +447,7 @@ fn parse_select_cross_table_dot_syntax() {
         Some(&vec!["amount".to_string()]),
         "orders 表字段应归入 orders"
     );
-    assert!(
-        fields.get("main").is_none(),
-        "无主表字段时 main 不应出现"
-    );
+    assert!(fields.get("main").is_none(), "无主表字段时 main 不应出现");
 }
 
 /// parse_legacy_operation 对未知操作返回错误。
@@ -507,15 +479,10 @@ fn parse_legacy_operation_known_ops_case_insensitive(
     #[case] expected: DsqpOperation,
 ) {
     // Act
-    let result = parse_legacy_operation(case)
-        .expect("已知操作应解析成功");
+    let result = parse_legacy_operation(case).expect("已知操作应解析成功");
 
     // Assert
-    assert_eq!(
-        result, expected,
-        "操作 {:?} 应解析为正确变体",
-        case
-    );
+    assert_eq!(result, expected, "操作 {:?} 应解析为正确变体", case);
 }
 
 /// parse_agg_func 对未知函数名回退到 Count。
@@ -554,11 +521,7 @@ fn parse_agg_func_known_functions(#[case] case: &str, #[case] expected: Aggregat
     let result = parse_agg_func(case);
 
     // Assert
-    assert_eq!(
-        result, expected,
-        "函数 {:?} 应解析为正确变体",
-        case
-    );
+    assert_eq!(result, expected, "函数 {:?} 应解析为正确变体", case);
 }
 
 // ============================================================================

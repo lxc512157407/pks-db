@@ -25,7 +25,12 @@ use std::collections::HashMap;
 
 /// 创建测试行数据
 fn create_test_row(id: i64, name: &str, age: i32, score: f64) -> pks_db::storage::pks_backend::Row {
-    let field_names = vec!["id".to_string(), "name".to_string(), "age".to_string(), "score".to_string()];
+    let field_names = vec![
+        "id".to_string(),
+        "name".to_string(),
+        "age".to_string(),
+        "score".to_string(),
+    ];
     let values = vec![
         ColumnValue::Int64(id),
         ColumnValue::String(name.to_string()),
@@ -468,8 +473,14 @@ mod bitmap_materialize_tests {
         assert_eq!(result.len(), 2, "应该物化 2 行");
 
         // 验证是正确的行（索引 0 和 2）
-        assert_eq!(result[0].get("id").unwrap().to_json_value().as_i64(), Some(1));
-        assert_eq!(result[1].get("id").unwrap().to_json_value().as_i64(), Some(3));
+        assert_eq!(
+            result[0].get("id").unwrap().to_json_value().as_i64(),
+            Some(1)
+        );
+        assert_eq!(
+            result[1].get("id").unwrap().to_json_value().as_i64(),
+            Some(3)
+        );
     }
 
     /// 测试：materialize_rows 空结果集

@@ -64,9 +64,9 @@ impl Sm3Hash {
 
         // 直接处理完整块（零拷贝：try_into 得到 &[u8;64] 引用，无需 copy_from_slice）
         while offset + 64 <= data.len() {
-            let block: &[u8; 64] = data[offset..offset + 64].try_into().unwrap_or_else(|_| {
-                unreachable!("while 条件已保证切片长度 == 64")
-            });
+            let block: &[u8; 64] = data[offset..offset + 64]
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("while 条件已保证切片长度 == 64"));
             compress(&mut self.state, block);
             self.total_len += 64;
             offset += 64;

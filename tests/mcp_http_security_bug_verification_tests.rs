@@ -16,7 +16,6 @@
 // 注意：这些测试主要针对HTTP服务器本身的安全机制
 // 需要实际启动服务器来进行集成测试
 
-
 // ========================================
 // Bug #1: 认证绕过攻击验证 (CRITICAL)
 // ========================================
@@ -63,58 +62,60 @@ fn test_bug_auth_bypass_techniques() {
         "bearer Key",
         "BEARER key",
         "bEaReR key",
-
         // 额外空格
         "Bearer  key",
         "Bearer  key  ",
         "Bearer\tkey",
         "Bearer\nkey",
-
         // 编码绕过
-        "Bearer%20key",           // URL编码空格
+        "Bearer%20key",          // URL编码空格
         "Bearer%6B%65%79",       // URL编码key
-        "Bearer\\x6B\\x65\\x79",  // 双重编码
-
+        "Bearer\\x6B\\x65\\x79", // 双重编码
         // Unicode绕过
         "Bearerkey", // Unicode编码key
-
         // 括号绕过
         "Bearer(key)",
         "Bearer [key]",
         "Bearer {key}",
-
         // 引号绕过
         "Bearer \"key\"",
         "Bearer 'key'",
-
         // 前缀绕过
-        "Basic key",              // 使用Basic认证
-        "key",                    // 无前缀
-        "Token Bearer key",       // 反向Token
-        "BearerBearer key",       // 双重Bearer
+        "Basic key",        // 使用Basic认证
+        "key",              // 无前缀
+        "Token Bearer key", // 反向Token
+        "BearerBearer key", // 双重Bearer
     ];
 
     for attempt in bypass_attempts {
         println!("认证绕过尝试: {}", attempt);
 
         // 这些都应该被拒绝
-        assert!(!attempt.starts_with("Bearer ") ||
-                attempt.contains("  ") ||
-                attempt.contains('\t') ||
-                attempt.contains('\n') ||
-                attempt.contains('%') ||
-                attempt.contains('\\') ||
-                attempt.contains('"') ||
-                attempt.contains('[') ||
-                attempt.contains('{') ||
-                !attempt.to_lowercase().starts_with("bearer "),
-                "{} 包含异常字符或格式: {}",
-                attempt,
-                if attempt.contains("  ") { "extra spaces" }
-                else if attempt.contains('\t') { "tab" }
-                else if attempt.contains('\n') { "newline" }
-                else if attempt.contains('%') { "encoding" }
-                else { "other bypass" });
+        assert!(
+            !attempt.starts_with("Bearer ")
+                || attempt.contains("  ")
+                || attempt.contains('\t')
+                || attempt.contains('\n')
+                || attempt.contains('%')
+                || attempt.contains('\\')
+                || attempt.contains('"')
+                || attempt.contains('[')
+                || attempt.contains('{')
+                || !attempt.to_lowercase().starts_with("bearer "),
+            "{} 包含异常字符或格式: {}",
+            attempt,
+            if attempt.contains("  ") {
+                "extra spaces"
+            } else if attempt.contains('\t') {
+                "tab"
+            } else if attempt.contains('\n') {
+                "newline"
+            } else if attempt.contains('%') {
+                "encoding"
+            } else {
+                "other bypass"
+            }
+        );
     }
 }
 
@@ -142,21 +143,28 @@ fn test_bug_dos_limits_validation() {
 
     // 检查是否容易被绕过
     // 1. 32MB是否过大？可能导致内存耗尽
-    if max_body_size > 100 * 1024 * 1024 { // 100MB
-        println!("警告: MAX_BODY_SIZE过大 ({}MB)，可能导致DoS",
-                max_body_size / (1024 * 1024));
+    if max_body_size > 100 * 1024 * 1024 {
+        // 100MB
+        println!(
+            "警告: MAX_BODY_SIZE过大 ({}MB)，可能导致DoS",
+            max_body_size / (1024 * 1024)
+        );
     }
 
     // 2. 1000个批量请求是否过多？
     if max_batch_count > 10000 {
-        println!("警告: MAX_BATCH_COUNT过大 ({}), 可能导致线程池耗尽",
-                max_batch_count);
+        println!(
+            "警告: MAX_BATCH_COUNT过大 ({}), 可能导致线程池耗尽",
+            max_batch_count
+        );
     }
 
     // 3. 1024个并发连接是否合理？
     if max_concurrent_connections > 10000 {
-        println!("警告: MAX_CONCURRENT_CONNECTIONS过大 ({}), 可能导致OOM",
-                max_concurrent_connections);
+        println!(
+            "警告: MAX_CONCURRENT_CONNECTIONS过大 ({}), 可能导致OOM",
+            max_concurrent_connections
+        );
     }
 }
 
@@ -198,36 +206,33 @@ fn test_bug_http_request_smuggling() {
     let smuggling_attempts = vec![
         // Content-Length vs Transfer-Encoding
         "POST /dsqp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\nHello",
-
         // 双Content-Length
         "POST /dsqp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\nContent-Length: 10\r\n\r\nHello World",
-
         // 空格混淆
         "POST /dsqp HTTP/1.1\r\n Host: example.com\r\nContent-Length: 5\r\n\r\nHello",
-
         // 大小写混淆
         "post /dsqp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
-
         // 超长URL
         "POST /dsqp/{} HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
-
         // 路径遍历
         "POST /../dsqp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
-
         // 双重编码路径
         "POST /%252e%252e/dsqp HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
-
         // Unicode路径
         "POST /m%c%p%2081 HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nHello",
     ];
 
     for attempt in smuggling_attempts {
-        println!("请求走私尝试: {}", attempt.chars().take(50).collect::<String>());
+        println!(
+            "请求走私尝试: {}",
+            attempt.chars().take(50).collect::<String>()
+        );
 
         // 这些都应该被HTTP解析器或应用层拒绝
-        assert!(!attempt.contains("Transfer-Encoding") ||
-                attempt.contains("Content-Length: 10"),
-                "Content-Length和Transfer-Encoding同时存在可能有风险");
+        assert!(
+            !attempt.contains("Transfer-Encoding") || attempt.contains("Content-Length: 10"),
+            "Content-Length和Transfer-Encoding同时存在可能有风险"
+        );
     }
 }
 
@@ -239,34 +244,36 @@ fn test_bug_host_header_injection() {
     let injection_attempts: Vec<&str> = vec![
         // 基本Host头
         "example.com",
-
         // 端口注入
         "example.com:8080",
         "example.com:443",
-
         // 注入攻击
         "example.com\r\nX-Forwarded-For: attacker.com",
         "example.com\r\nX-Real-IP: attacker.com",
         "example.com\r\nHost: evil.com",
-
         // IPv6格式
         "[2001:db8::1]",
         "[::1]",
-
         // 域名注入
         "example.com@attacker.com",
         "example.com#attacker.com",
-
         // 超长域名
         &long_domain,
     ];
 
     for host in injection_attempts {
-        println!("Host头注入尝试: {}", host.chars().take(100).collect::<String>());
+        println!(
+            "Host头注入尝试: {}",
+            host.chars().take(100).collect::<String>()
+        );
 
         // 验证：
         // 1. 域名长度合理（<253字符）
-        assert!(host.len() < 253 || host.contains('['), "域名过长或IPv6格式异常: {}", host);
+        assert!(
+            host.len() < 253 || host.contains('['),
+            "域名过长或IPv6格式异常: {}",
+            host
+        );
 
         // 2. 不包含CRLF（防止走私）
         assert!(!host.contains("\r\n"), "Host头包含CRLF: {}", host);
@@ -274,7 +281,12 @@ fn test_bug_host_header_injection() {
         // 3. 不包含可疑字符
         let suspicious = ['@', '#', '$', '%', '\x00'];
         for char in suspicious {
-            assert!(!host.contains(char), "Host头包含可疑字符 '{}': {}", char, host);
+            assert!(
+                !host.contains(char),
+                "Host头包含可疑字符 '{}': {}",
+                char,
+                host
+            );
         }
     }
 }
@@ -292,44 +304,45 @@ fn test_bug_sse_injection_attacks() {
     let sse_injection_attempts: Vec<&str> = vec![
         // 标准SSE格式
         "data: {}\n\n",
-
         // 注入攻击
-        "data: {}\nevil: data\n\n",           // 额外字段
-        "data: {}\ndata: valid\n\n",          // 多个data字段
-        "data: {}\n\nevent: evil\n\n",         // 额外event
+        "data: {}\nevil: data\n\n",                // 额外字段
+        "data: {}\ndata: valid\n\n",               // 多个data字段
+        "data: {}\n\nevent: evil\n\n",             // 额外event
         "data: {}\n\nretry: 1000\nevil: data\n\n", // 额外字段
-
         // 控制字符注入
-        "data: {}\x00\n\n",                 // 空字节
-        "data: {}\r\n\r\n",                 // CRLF注入
-
+        "data: {}\x00\n\n", // 空字节
+        "data: {}\r\n\r\n", // CRLF注入
         // 超长数据
         &long_sse_data,
-
         // 特殊字符注入
-        "data: {}\\u0000\\u001F\\n\n",     // Unicode控制字符
-        "data: {}\\x1B\\x5D\\n\n",         // ANSI转义序列
-
+        "data: {}\\u0000\\u001F\\n\n", // Unicode控制字符
+        "data: {}\\x1B\\x5D\\n\n",     // ANSI转义序列
         // JSON注入
-        "data: {}\"}\n\n",                 // JSON闭合
-        "data: {}}}}}}\n\n",               // 多重闭合
-
+        "data: {}\"}\n\n",   // JSON闭合
+        "data: {}}}}}}\n\n", // 多重闭合
         // 脚本注入
         "data: {}<script>alert('xss')</script>\n\n",
         "data: {}\\u003Cscript\\u003Ealert(1)\\u003C/script\\u003E\n\n",
     ];
 
     for attempt in sse_injection_attempts {
-        println!("SSE注入尝试: {}", attempt.chars().take(100).collect::<String>());
+        println!(
+            "SSE注入尝试: {}",
+            attempt.chars().take(100).collect::<String>()
+        );
 
         // 验证：
         // 1. 不包含未转义的控制字符
-        assert!(!attempt.contains('\x00') && !attempt.contains('\x1B'),
-                "SSE包含未转义控制字符");
+        assert!(
+            !attempt.contains('\x00') && !attempt.contains('\x1B'),
+            "SSE包含未转义控制字符"
+        );
 
         // 2. 长度合理（SSE事件通常<1KB）
-        assert!(attempt.len() < 10000 || !attempt.starts_with("data:"),
-                "SSE数据过长");
+        assert!(
+            attempt.len() < 10000 || !attempt.starts_with("data:"),
+            "SSE数据过长"
+        );
     }
 }
 
@@ -344,7 +357,6 @@ fn test_bug_path_confusion_attacks() {
     let confusion_attempts = vec![
         // 标准路径
         "/dsqp",
-
         // 变体路径
         "/dsqp/",
         "//dsqp",
@@ -353,21 +365,17 @@ fn test_bug_path_confusion_attacks() {
         "/dsqp/..",
         "/dsqp%2F",
         "/dsqp%5c",
-
         // Unicode路径
         "/dsqp/",
         "/dsqp%c0%af",
-
         // 大小写混淆
         "/MCP",
         "/Mcp",
         "/mCp",
-
         // 参数注入
         "/dsqp?param=value",
         "/dsqp#fragment",
         "/dsqp;param=value",
-
         // 混合攻击
         "/dsqp/../",
         "/dsqp/./../",
@@ -380,16 +388,25 @@ fn test_bug_path_confusion_attacks() {
         // 验证：
         // 1. 只允许 /dsqp, /health 路径
         let allowed = vec!["/dsqp", "/health", "/dsqp/"];
-        assert!(allowed.contains(&path) || !path.starts_with('/'),
-                "路径混淆: {} 不在允许列表中", path);
+        assert!(
+            allowed.contains(&path) || !path.starts_with('/'),
+            "路径混淆: {} 不在允许列表中",
+            path
+        );
 
         // 2. 不包含路径遍历
-        assert!(!path.contains("..") && !path.contains("./") && !path.contains("//"),
-                "路径包含遍历序列: {}", path);
+        assert!(
+            !path.contains("..") && !path.contains("./") && !path.contains("//"),
+            "路径包含遍历序列: {}",
+            path
+        );
 
         // 3. 不包含编码字符（简单检查）
-        assert!(!path.contains('%') && !path.contains('\\'),
-                "路径包含编码字符: {}", path);
+        assert!(
+            !path.contains('%') && !path.contains('\\'),
+            "路径包含编码字符: {}",
+            path
+        );
     }
 }
 
@@ -407,7 +424,6 @@ fn test_bug_method_confusion_attacks() {
         "POST",
         "DELETE",
         "OPTIONS",
-
         // 大小写变体
         "get",
         "post",
@@ -419,18 +435,15 @@ fn test_bug_method_confusion_attacks() {
         "OPTIONS",
         "gEt",
         "pOSt",
-
         // 私有方法
         "PUT",
         "PATCH",
         "HEAD",
         "TRACE",
         "CONNECT",
-
         // 混淆方法
         "GET /dsqp HTTP/1.1",
         "POST /dsqp HTTP/2.0",
-
         // 危险方法
         "TRACE",
         "DEBUG",
@@ -448,8 +461,11 @@ fn test_bug_method_confusion_attacks() {
             assert!(!method.contains(' '), "方法包含空格（可能是请求行）");
         } else {
             let upper = method.to_uppercase();
-            assert!(allowed_methods.contains(&upper.as_str()) || !allowed_methods.contains(&method),
-                    "方法 {} 不在允许列表中", method);
+            assert!(
+                allowed_methods.contains(&upper.as_str()) || !allowed_methods.contains(&method),
+                "方法 {} 不在允许列表中",
+                method
+            );
         }
     }
 }
@@ -472,15 +488,20 @@ fn test_bug_cors_misconfiguration() {
         // 危险的CORS配置
         ("Access-Control-Allow-Origin", "*"),
         ("Access-Control-Allow-Origin", "null"),
-        ("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE"),
+        (
+            "Access-Control-Allow-Methods",
+            "GET, POST, PUT, PATCH, DELETE",
+        ),
         ("Access-Control-Allow-Headers", "*"),
         ("Access-Control-Allow-Credentials", "true"),
         ("Access-Control-Expose-Headers", "*"),
-
         // 理想的CORS配置
         ("Access-Control-Allow-Origin", "https://example.com"),
         ("Access-Control-Allow-Methods", "GET, POST, DELETE"),
-        ("Access-Control-Allow-Headers", "Content-Type, Authorization"),
+        (
+            "Access-Control-Allow-Headers",
+            "Content-Type, Authorization",
+        ),
         ("Access-Control-Max-Age", "3600"),
     ];
 
@@ -497,7 +518,7 @@ fn test_bug_cors_misconfiguration() {
                 } else {
                     println!("  ✅ 安全: 特定来源");
                 }
-            },
+            }
             "Access-Control-Allow-Methods" => {
                 let methods: Vec<&str> = value.split(", ").collect();
                 let dangerous = vec!["PUT", "PATCH", "CONNECT", "TRACE"];
@@ -506,12 +527,12 @@ fn test_bug_cors_misconfiguration() {
                         println!("  ⚠️  风险: 允许危险方法 {}", method);
                     }
                 }
-            },
+            }
             "Access-Control-Allow-Headers" => {
                 if value == "*" {
                     println!("  ⚠️  风险: 允许任意headers");
                 }
-            },
+            }
             _ => {}
         }
     }
@@ -539,30 +560,28 @@ fn test_bug_session_management_attacks() {
         "123",
         "xyz",
         "token",
-
         // 可预测的Session ID
         "session_1",
         "session_2",
         "user_123_session",
-
         // 时间戳Session ID
         "1625097600",
         "1625097600123",
-
         // 重复Session ID（会话固定攻击）
-        "abc123",  // 重复使用
-
+        "abc123", // 重复使用
         // 特殊字符Session ID
         "session/../../admin",
         "session\x00admin",
         "session\nadmin",
-
         // 超长Session ID
         &long_session,
     ];
 
     for session_id in session_attacks {
-        println!("Session攻击尝试: {}", session_id.chars().take(100).collect::<String>());
+        println!(
+            "Session攻击尝试: {}",
+            session_id.chars().take(100).collect::<String>()
+        );
 
         // 验证Session ID强度：
         // 1. 长度应该至少16字符
@@ -571,15 +590,27 @@ fn test_bug_session_management_attacks() {
         }
 
         // 2. 不包含路径遍历字符
-        assert!(!session_id.contains("..") && !session_id.contains('/') && !session_id.contains('\\'),
-                "Session ID包含路径遍历: {}", session_id);
+        assert!(
+            !session_id.contains("..") && !session_id.contains('/') && !session_id.contains('\\'),
+            "Session ID包含路径遍历: {}",
+            session_id
+        );
 
         // 3. 不包含控制字符
-        assert!(!session_id.contains('\x00') && !session_id.contains('\n') && !session_id.contains('\r'),
-                "Session ID包含控制字符: {}", session_id);
+        assert!(
+            !session_id.contains('\x00')
+                && !session_id.contains('\n')
+                && !session_id.contains('\r'),
+            "Session ID包含控制字符: {}",
+            session_id
+        );
 
         // 4. 不过长（影响性能）
-        assert!(session_id.len() < 1000, "Session ID过长: {} chars", session_id.len());
+        assert!(
+            session_id.len() < 1000,
+            "Session ID过长: {} chars",
+            session_id.len()
+        );
     }
 }
 
@@ -608,7 +639,10 @@ fn test_bug_batch_request_limits() {
     // 1. 嵌套批量请求
     let nested_batch = format!(
         "[{}]",
-        (0..max_batch).map(|i| format!(r#"{{"method":"query_{}","params":{{}}}}"#, i)).collect::<Vec<_>>().join(",")
+        (0..max_batch)
+            .map(|i| format!(r#"{{"method":"query_{}","params":{{}}}}"#, i))
+            .collect::<Vec<_>>()
+            .join(",")
     );
     println!("嵌套批量请求长度: {}", nested_batch.len());
 
@@ -628,7 +662,10 @@ fn test_bug_batch_request_limits() {
 
     // 这些都应该被限制机制捕获
     assert!(nested_batch.len() < 10 * 1024 * 1024, "嵌套批量请求过大");
-    assert!(large_single.len() < 32 * 1024 * 1024, "大对象单个请求超过32MB限制");
+    assert!(
+        large_single.len() < 32 * 1024 * 1024,
+        "大对象单个请求超过32MB限制"
+    );
 }
 
 // ========================================
@@ -642,15 +679,12 @@ fn test_bug_timeout_and_retry_attacks() {
     let timeout_attacks = vec![
         // 无超时请求（资源耗尽）
         "slow_query_no_timeout",
-
         // 极短超时（导致所有请求失败）
         "timeout_1ms",
         "timeout_0ms",
-
         // 超长超时（连接堆积）
         "timeout_1_hour",
         "timeout_86400_seconds",
-
         // 疯劳攻击（慢速连接）
         "connection_with_10s_delay",
         "connection_with_60s_delay",

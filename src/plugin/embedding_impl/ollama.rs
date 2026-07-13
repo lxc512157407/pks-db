@@ -3,9 +3,9 @@
 //! 支持本地 Ollama 服务，支持文本和图片向量化。
 //! API 地址：http://localhost:11434/api/embeddings
 
-use crate::plugin::registry::{Plugin, PluginCategory};
-use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
 use crate::plugin::embedding::EmbeddingPluginConfig;
+use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
+use crate::plugin::registry::{Plugin, PluginCategory};
 
 /// Ollama Embedding 插件
 pub struct OllamaEmbeddingPlugin {
@@ -21,12 +21,17 @@ impl OllamaEmbeddingPlugin {
     /// 从配置创建插件
     pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
         Self {
-            endpoint: config.extra.get("endpoint")
+            endpoint: config
+                .extra
+                .get("endpoint")
                 .cloned()
                 .unwrap_or_else(|| "http://localhost:11434/api/embeddings".into()),
             dimension: 768,
             #[cfg(feature = "remote-embed")]
-            text_model: config.text_model.clone().unwrap_or_else(|| "nomic-embed-text".into()),
+            text_model: config
+                .text_model
+                .clone()
+                .unwrap_or_else(|| "nomic-embed-text".into()),
             #[cfg(feature = "remote-embed")]
             image_model: config.image_model.clone().unwrap_or_else(|| "llava".into()),
         }
@@ -74,7 +79,8 @@ impl OllamaEmbeddingPlugin {
         let endpoint = self.endpoint.as_str();
 
         // SSRF 防护：验证URL安全性（本地localhost除外）
-        if !endpoint.starts_with("http://localhost:") && !endpoint.starts_with("http://127.0.0.1:") {
+        if !endpoint.starts_with("http://localhost:") && !endpoint.starts_with("http://127.0.0.1:")
+        {
             crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
         }
 
@@ -109,9 +115,8 @@ impl OllamaEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             // 解析Ollama格式: {"embedding": [...]}
             crate::plugin::embedding_impl::response_parse::parse_ollama(&resp_json)
@@ -122,7 +127,8 @@ impl OllamaEmbeddingPlugin {
         let endpoint = self.endpoint.as_str();
 
         // SSRF 防护：本地URL允许
-        if !endpoint.starts_with("http://localhost:") && !endpoint.starts_with("http://127.0.0.1:") {
+        if !endpoint.starts_with("http://localhost:") && !endpoint.starts_with("http://127.0.0.1:")
+        {
             crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
         }
 
@@ -158,9 +164,8 @@ impl OllamaEmbeddingPlugin {
                 return Err(format!("API返回错误状态: {}", resp.status()));
             }
 
-            let resp_json: serde_json::Value = resp
-                .json()
-                .map_err(|e| format!("解析响应失败: {}", e))?;
+            let resp_json: serde_json::Value =
+                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
 
             // 解析Ollama格式: {"embedding": [...]}
             crate::plugin::embedding_impl::response_parse::parse_ollama(&resp_json)

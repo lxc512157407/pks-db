@@ -133,13 +133,34 @@ unsafe fn affine_a_avx2(x: __m256i) -> __m256i {
 
     // parity 结果在 bit0，左移到目标位位置
     let mut out = _mm256_setzero_si256();
-    out = _mm256_or_si256(out, _mm256_slli_epi16::<7>(parity_avx2(_mm256_and_si256(r0, x))));
-    out = _mm256_or_si256(out, _mm256_slli_epi16::<6>(parity_avx2(_mm256_and_si256(r1, x))));
-    out = _mm256_or_si256(out, _mm256_slli_epi16::<5>(parity_avx2(_mm256_and_si256(r2, x))));
-    out = _mm256_or_si256(out, _mm256_slli_epi16::<4>(parity_avx2(_mm256_and_si256(r3, x))));
-    out = _mm256_or_si256(out, _mm256_slli_epi16::<3>(parity_avx2(_mm256_and_si256(r4, x))));
-    out = _mm256_or_si256(out, _mm256_slli_epi16::<2>(parity_avx2(_mm256_and_si256(r5, x))));
-    out = _mm256_or_si256(out, _mm256_slli_epi16::<1>(parity_avx2(_mm256_and_si256(r6, x))));
+    out = _mm256_or_si256(
+        out,
+        _mm256_slli_epi16::<7>(parity_avx2(_mm256_and_si256(r0, x))),
+    );
+    out = _mm256_or_si256(
+        out,
+        _mm256_slli_epi16::<6>(parity_avx2(_mm256_and_si256(r1, x))),
+    );
+    out = _mm256_or_si256(
+        out,
+        _mm256_slli_epi16::<5>(parity_avx2(_mm256_and_si256(r2, x))),
+    );
+    out = _mm256_or_si256(
+        out,
+        _mm256_slli_epi16::<4>(parity_avx2(_mm256_and_si256(r3, x))),
+    );
+    out = _mm256_or_si256(
+        out,
+        _mm256_slli_epi16::<3>(parity_avx2(_mm256_and_si256(r4, x))),
+    );
+    out = _mm256_or_si256(
+        out,
+        _mm256_slli_epi16::<2>(parity_avx2(_mm256_and_si256(r5, x))),
+    );
+    out = _mm256_or_si256(
+        out,
+        _mm256_slli_epi16::<1>(parity_avx2(_mm256_and_si256(r6, x))),
+    );
     out = _mm256_or_si256(out, parity_avx2(_mm256_and_si256(r7, x)));
     out
 }
@@ -304,10 +325,7 @@ pub unsafe fn encrypt_8blocks_ct(rk: &[u32; 32], blocks: &[[u8; 16]; 8]) -> [[u8
     let mut i = 0;
     while i < 32 {
         let rk_bc = _mm256_set1_epi32(rk[i] as i32);
-        let tmp = _mm256_xor_si256(
-            _mm256_xor_si256(xb, xc),
-            _mm256_xor_si256(xd, rk_bc),
-        );
+        let tmp = _mm256_xor_si256(_mm256_xor_si256(xb, xc), _mm256_xor_si256(xd, rk_bc));
         // T = L ∘ τ
         let t = linear_l_avx2(tau_avx2(tmp));
         let new_x = _mm256_xor_si256(xa, t); // x[i+4]

@@ -139,14 +139,15 @@ impl Index {
                     first_tomb.get_or_insert(idx);
                 }
                 STATE_OCCUPIED if snap.hash == hash => {
-                    let probe = HashProbe { key, hash, h2v, offset };
-                    if let Some(r) = Self::handle_occupied_match(
-                        slot,
-                        snap,
-                        inner,
-                        &probe,
-                        key_verifier,
-                    ) {
+                    let probe = HashProbe {
+                        key,
+                        hash,
+                        h2v,
+                        offset,
+                    };
+                    if let Some(r) =
+                        Self::handle_occupied_match(slot, snap, inner, &probe, key_verifier)
+                    {
                         return r;
                     }
                 }
@@ -177,7 +178,12 @@ impl Index {
     where
         F: Fn(u64) -> Option<Vec<u8>>,
     {
-        let HashProbe { key, hash, h2v, offset } = *probe;
+        let HashProbe {
+            key,
+            hash,
+            h2v,
+            offset,
+        } = *probe;
         if snap.h2 != h2v {
             return Some(Self::migrate_to_overflow(
                 slot,

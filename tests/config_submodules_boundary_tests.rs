@@ -62,7 +62,10 @@ fn bitcask_override_default_all_none_and_clone_eq() {
     let def = BitcaskConfigOverride::default();
 
     // Assert — 全部 None
-    assert!(def.region_size_mb.is_none(), "Default region_size_mb 应为 None");
+    assert!(
+        def.region_size_mb.is_none(),
+        "Default region_size_mb 应为 None"
+    );
     assert!(def.gc_threshold_regions.is_none());
     assert!(def.flush_interval_ms.is_none());
     assert!(def.batch_buffer_kb.is_none());
@@ -235,7 +238,10 @@ fn plugin_override_apply_some_overrides_and_none_preserves_base() {
     assert!(!result.dsqp_enabled);
     assert!(!result.pax_enabled);
     // None 保留 base（默认 true）
-    assert!(result.bitcask_enabled, "bitcask_enabled 为 None 应保留 base=true");
+    assert!(
+        result.bitcask_enabled,
+        "bitcask_enabled 为 None 应保留 base=true"
+    );
     assert!(result.crypto_enabled);
 }
 
@@ -456,7 +462,10 @@ fn hierarchy_load_binary_nonexistent_file_returns_error() {
     let result = ConfigHierarchy::load_binary(&path);
 
     let err = result.expect_err("不存在文件应返回错误");
-    assert!(matches!(err, PksError::Io(_)), "应为 Io 错误，实际: {err:?}");
+    assert!(
+        matches!(err, PksError::Io(_)),
+        "应为 Io 错误，实际: {err:?}"
+    );
     assert!(
         format!("{err:?}").to_lowercase().contains("notfound")
             || format!("{err:?}").to_lowercase().contains("os error 2"),
@@ -509,7 +518,10 @@ fn hierarchy_save_binary_nonexistent_dir_returns_error() {
     let result = hier.save_binary(&path);
 
     let err = result.expect_err("不存在的目录应返回 IO 错误");
-    assert!(matches!(err, PksError::Io(_)), "应为 Io 错误，实际: {err:?}");
+    assert!(
+        matches!(err, PksError::Io(_)),
+        "应为 Io 错误，实际: {err:?}"
+    );
     assert!(
         format!("{err:?}").to_lowercase().contains("notfound")
             || format!("{err:?}").to_lowercase().contains("os error 3")
@@ -675,8 +687,10 @@ fn env_override_actuate_whitelist_special_char_rejected() {
 #[test]
 fn env_override_actuate_whitelist_valid_multi_items_accepted() {
     let mut cfg = PksConfig::default();
-    let env =
-        MockEnv::new().set("PKS_SECURITY_ACTUATE_WHITELIST", "storage.pks.bitcask,index.acme.faiss");
+    let env = MockEnv::new().set(
+        "PKS_SECURITY_ACTUATE_WHITELIST",
+        "storage.pks.bitcask,index.acme.faiss",
+    );
 
     apply_env_overrides_with(&mut cfg, &env).expect("合法白名单应通过");
     assert_eq!(
@@ -695,8 +709,11 @@ fn fill_defaults_keeps_explicit_u32_max_version_unchanged() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let path = tmp.path().join("vmax.toml");
-    std::fs::write(&path, "version = 4294967295\n[bitcask]\nregion_size_mb = 64\n")
-        .expect("写入失败");
+    std::fs::write(
+        &path,
+        "version = 4294967295\n[bitcask]\nregion_size_mb = 64\n",
+    )
+    .expect("写入失败");
 
     // Act
     let cfg = PksConfig::load(&path).expect("加载失败");

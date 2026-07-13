@@ -86,9 +86,9 @@ impl PksSqlRouter {
                 .into_iter()
                 .map(|m| serde_json::Value::Object(m.into_iter().collect()))
                 .collect()),
-            RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => {
-                Ok(crate::datafusion::arrow_conv::record_batches_to_rows(&batches))
-            }
+            RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => Ok(
+                crate::datafusion::arrow_conv::record_batches_to_rows(&batches),
+            ),
         }
     }
 
@@ -128,7 +128,8 @@ impl PksSqlRouter {
 
         // 🎯 缓存解析结果（模式层）
         if let Some(stmt) = stmt {
-            self.cache.put_ast_pattern(sql_pattern.clone(), Arc::new(stmt.clone()));
+            self.cache
+                .put_ast_pattern(sql_pattern.clone(), Arc::new(stmt.clone()));
         }
 
         // 2. 从同一 AST 预计算写/DDL 失效范围
@@ -206,14 +207,15 @@ impl PksSqlRouter {
         // 🎯 DDL 语句直接路由到 DataFusion（CREATE INDEX / ALTER TABLE / DROP / TRUNCATE）
         if let Some(stmt) = stmt {
             match stmt {
-                Statement::CreateIndex { .. } |
-                Statement::AlterTable { .. } |
-                Statement::Drop { .. } |
-                Statement::Truncate { .. } => {
+                Statement::CreateIndex { .. }
+                | Statement::AlterTable { .. }
+                | Statement::Drop { .. }
+                | Statement::Truncate { .. } => {
                     // DDL → DataFusion 处理
                     let tables = statement_table_names(stmt);
                     let batches = self.ctx.sql(sql).await?;
-                    self.cache.put_execution(sql, Arc::new(batches.clone()), &tables);
+                    self.cache
+                        .put_execution(sql, Arc::new(batches.clone()), &tables);
                     return Ok(RouteResult::DataFusion(batches));
                 }
                 _ => {}
@@ -337,7 +339,9 @@ fn collect_table(tf: &sqlparser::ast::TableFactor, out: &mut Vec<String>) {
 /// ObjectName → 去掉 schema 前缀的叶子表名。
 fn leaf_name(name: &sqlparser::ast::ObjectName) -> String {
     let full = crate::sql_compat::parser::extract_object_name(name);
-    full.rsplit_once('.').map(|(_, b)| b.to_string()).unwrap_or(full)
+    full.rsplit_once('.')
+        .map(|(_, b)| b.to_string())
+        .unwrap_or(full)
 }
 
 // ===== Phase 3：写/DDL 失效 =====
@@ -424,11 +428,7 @@ fn is_complex_statement(stmt: &sqlparser::ast::Statement) -> bool {
                 return true;
             }
             // WHERE 含子查询（IN (SELECT...) / EXISTS / (SELECT...)）→ DataFusion
-            if select
-                .selection
-                .as_ref()
-                .is_some_and(expr_has_subquery)
-            {
+            if select.selection.as_ref().is_some_and(expr_has_subquery) {
                 return true;
             }
             false
@@ -443,9 +443,7 @@ fn expr_has_subquery(e: &sqlparser::ast::Expr) -> bool {
     use sqlparser::ast::Expr;
     match e {
         Expr::Subquery(_) | Expr::Exists { .. } | Expr::InSubquery { .. } => true,
-        Expr::BinaryOp { left, right, .. } => {
-            expr_has_subquery(left) || expr_has_subquery(right)
-        }
+        Expr::BinaryOp { left, right, .. } => expr_has_subquery(left) || expr_has_subquery(right),
         Expr::UnaryOp { expr, .. } => expr_has_subquery(expr),
         Expr::Nested(e) => expr_has_subquery(e),
         _ => false,
@@ -487,9 +485,24 @@ mod cost_routing_tests {
         db.create_table(EntityDef {
             table_name: "users".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-                FieldDef { name: "status".into(), field_type: FieldType::String, indexed: true, ..Default::default() },
-                FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "status".into(),
+                    field_type: FieldType::String,
+                    indexed: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         })

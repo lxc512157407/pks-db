@@ -53,7 +53,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NAME_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn unique_name(prefix: &str) -> String {
-    format!("bh18_{}_{}", prefix, NAME_SEQ.fetch_add(1, Ordering::SeqCst))
+    format!(
+        "bh18_{}_{}",
+        prefix,
+        NAME_SEQ.fetch_add(1, Ordering::SeqCst)
+    )
 }
 
 /// 构造 ChangeEvent（`event.id` 不参与增量逻辑，统一填 0；记录 id 取自 `data["id"]`）
@@ -82,7 +86,10 @@ fn agg_def(name: &str, table: &str, field: &str, function: AggFn) -> ViewDefinit
 fn read_aggregate(mgr: &MaterializedViewManager, name: &str) -> (u64, f64, Option<f64>) {
     match mgr.query_view(name) {
         Some(ViewQueryResult::Aggregate(map)) => {
-            let count = map.get("count").and_then(|v| v.as_u64()).unwrap_or(u64::MAX);
+            let count = map
+                .get("count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(u64::MAX);
             let sum = map.get("sum").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
             let avg = map.get("avg").and_then(|v| v.as_f64());
             (count, sum, avg)
@@ -104,7 +111,8 @@ fn insert_without_field_then_delete_does_not_drift_count() {
     let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
     let name = unique_name("drift");
-    mgr.create_view(&observers,agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
+    mgr.create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum))
+        .unwrap();
 
     // Insert 一条没有 amount 字段的行
     observers.dispatch_event(make_event(
@@ -121,7 +129,11 @@ fn insert_without_field_then_delete_does_not_drift_count() {
 
     let (count, sum, avg) = read_aggregate(&mgr, &name);
     // 行已删除 → 聚合必须归零（count=0, sum=0, 无 avg）
-    assert_eq!(count, 0, "BUG-1 漂移：删除无字段行后 count 应为 0，实际 {}", count);
+    assert_eq!(
+        count, 0,
+        "BUG-1 漂移：删除无字段行后 count 应为 0，实际 {}",
+        count
+    );
     assert_eq!(sum, 0.0, "sum 应归零");
     assert!(avg.is_none(), "count=0 时不应有 avg");
 
@@ -142,7 +154,8 @@ fn insert_without_field_then_update_with_field_does_not_double_count() {
     let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
     let name = unique_name("dblcnt");
-    mgr.create_view(&observers,agg_def(&name, "sales", "amount", AggFn::Avg)).unwrap();
+    mgr.create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Avg))
+        .unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -174,7 +187,8 @@ fn many_fieldless_inserts_then_deletes_leave_no_ghost_count() {
     let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
     let name = unique_name("ghosts");
-    mgr.create_view(&observers,agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
+    mgr.create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum))
+        .unwrap();
 
     for i in 0..5u32 {
         observers.dispatch_event(make_event(
@@ -192,7 +206,11 @@ fn many_fieldless_inserts_then_deletes_leave_no_ghost_count() {
     }
 
     let (count, sum, avg) = read_aggregate(&mgr, &name);
-    assert_eq!(count, 0, "5 条无字段行全删后 count 应为 0，实际 {}（漂移）", count);
+    assert_eq!(
+        count, 0,
+        "5 条无字段行全删后 count 应为 0，实际 {}（漂移）",
+        count
+    );
     assert_eq!(sum, 0.0);
     assert!(avg.is_none());
 
@@ -209,7 +227,8 @@ fn numeric_lifecycle_count_sum_avg_correct() {
     let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
     let name = unique_name("lifecycle");
-    mgr.create_view(&observers,agg_def(&name, "sales", "amount", AggFn::Avg)).unwrap();
+    mgr.create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Avg))
+        .unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -231,7 +250,11 @@ fn numeric_lifecycle_count_sum_avg_correct() {
         vec![("id", json!("a")), ("amount", json!(200.0))],
     ));
     let (c, s, a) = read_aggregate(&mgr, &name);
-    assert_eq!((c, s, a), (2, 250.0, Some(125.0)), "Update 已有记录：count 不变、sum 精确调整");
+    assert_eq!(
+        (c, s, a),
+        (2, 250.0, Some(125.0)),
+        "Update 已有记录：count 不变、sum 精确调整"
+    );
 
     // Delete a：count 2→1，sum 250→50
     observers.dispatch_event(make_event(
@@ -251,7 +274,8 @@ fn delete_never_inserted_id_is_noop() {
     let observers = Arc::new(ObserverSystem::new());
     let mgr = MaterializedViewManager::new();
     let name = unique_name("noopdel");
-    mgr.create_view(&observers,agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
+    mgr.create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum))
+        .unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,

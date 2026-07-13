@@ -36,7 +36,8 @@ impl GroupCommitWal {
                 let tb = entry.table.as_bytes();
                 // BUG-FIX: 补上 ARIES 新增的 txn_id(8) + prev_lsn(8) = 16 字节，
                 // 与 write_record 实际写入布局对齐（之前漏算导致 file_size 偏小、轮转延迟）。
-                size_delta += 4 + 8 + 8 + 8 + 1 + 2 + tb.len() as u64 + 8 + 4 + entry.data.len() as u64 + 4;
+                size_delta +=
+                    4 + 8 + 8 + 8 + 1 + 2 + tb.len() as u64 + 8 + 4 + entry.data.len() as u64 + 4;
 
                 if let Some(ref tx) = req.done_tx {
                     if write_ok {
@@ -125,8 +126,8 @@ impl GroupCommitWal {
         let mut write_all = || -> std::io::Result<()> {
             writer.write_all(&record_len.to_le_bytes())?;
             writer.write_all(&entry.lsn.to_le_bytes())?;
-            writer.write_all(&entry.txn_id.to_le_bytes())?;      // ARIES
-            writer.write_all(&entry.prev_lsn.to_le_bytes())?;     // ARIES
+            writer.write_all(&entry.txn_id.to_le_bytes())?; // ARIES
+            writer.write_all(&entry.prev_lsn.to_le_bytes())?; // ARIES
             writer.write_all(&[entry.op_type as u8])?;
             writer.write_all(&(table_bytes.len() as u16).to_le_bytes())?;
             writer.write_all(table_bytes)?;

@@ -3,10 +3,10 @@
 //! 验证本轮发现的 8 个 bug 修复，每个测试对应一个 bug。
 //! 这些测试在修复前会失败（panic 或断言错误），修复后通过。
 
-use pks_db::storage::vector::turbo_quant::compressor::MultiVectorCompressor;
-use pks_db::storage::vector::turbo_quant::TurboQuantizer;
-use pks_db::storage::vector::turbo_quant::GustAnnScheduler;
 use pks_db::storage::vector::hybrid_optimizer::partition::BalancedPartition;
+use pks_db::storage::vector::turbo_quant::GustAnnScheduler;
+use pks_db::storage::vector::turbo_quant::TurboQuantizer;
+use pks_db::storage::vector::turbo_quant::compressor::MultiVectorCompressor;
 use pks_db::storage::zset_view::ZSet;
 
 // ============================================================
@@ -88,7 +88,11 @@ fn regression_zset_neg_add_involution() {
     a.add_weight(1, i64::MIN);
     let neg_a = a.neg();
     let result = a.add(&neg_a);
-    assert!(result.is_zero(), "a + (-a) 应为 zero，实际权重: {}", result.weight(&1));
+    assert!(
+        result.is_zero(),
+        "a + (-a) 应为 zero，实际权重: {}",
+        result.weight(&1)
+    );
 }
 
 /// -(-(a)) = a 对所有权重成立
@@ -132,8 +136,10 @@ fn regression_zone_map_float_precision() {
         null_count: 0,
         distinct_count: 10,
     };
-    assert!(zm.may_contain(&ColumnValue::Float64(0.1 + 0.2)),
-        "0.1+0.2 应在 [0.1, 0.3] 范围内");
+    assert!(
+        zm.may_contain(&ColumnValue::Float64(0.1 + 0.2)),
+        "0.1+0.2 应在 [0.1, 0.3] 范围内"
+    );
 }
 
 // ============================================================
@@ -167,8 +173,12 @@ fn regression_aeris_filter_descending_blocks_no_false_negative() {
 
     // 查询覆盖全部范围，应返回所有 10 个块
     let result = f.query_range(0, 1000);
-    assert_eq!(result.len(), 10,
-        "降序块全范围查询应返回 10 个块，实际 {}（假阴性漏报）", result.len());
+    assert_eq!(
+        result.len(),
+        10,
+        "降序块全范围查询应返回 10 个块，实际 {}（假阴性漏报）",
+        result.len()
+    );
 }
 
 // ============================================================
@@ -231,7 +241,10 @@ fn regression_wal_size_delta_includes_aries_bytes() {
     // 写入多条记录，每条含 table + data，累计应超过 4096 字节触发轮转
     for i in 0..50 {
         let entry = WalEntry::new(
-            i, 0, 0, WalOpType::Insert,
+            i,
+            0,
+            0,
+            WalOpType::Insert,
             format!("table_{}", i),
             i as i64,
             vec![0u8; 50],

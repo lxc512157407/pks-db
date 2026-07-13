@@ -103,9 +103,9 @@ impl LatencyHistogram {
         self.default_percentiles
             .iter()
             .filter_map(|p| {
-                self.histogram.percentile(*p).map(|duration| {
-                    (*p, duration.as_micros() as u64)
-                })
+                self.histogram
+                    .percentile(*p)
+                    .map(|duration| (*p, duration.as_micros() as u64))
             })
             .collect()
     }
@@ -143,11 +143,8 @@ mod tests {
 
     #[test]
     fn test_latency_histogram() {
-        let latency_hist = LatencyHistogram::new(
-            "query_latency".to_string(),
-            10000,
-            vec![0.5, 0.95, 0.99],
-        );
+        let latency_hist =
+            LatencyHistogram::new("query_latency".to_string(), 10000, vec![0.5, 0.95, 0.99]);
 
         // 记录一些延迟数据
         for i in 1..=100 {

@@ -10,15 +10,33 @@ fn make_db() -> PksDb {
     db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "age".to_string(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "city".to_string(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "city".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("创建表失败");
+    })
+    .expect("创建表失败");
     let rows = vec![
-        (1, 25, "Beijing"), (2, 30, "Shanghai"), (3, 35, "Beijing"),
-        (4, 40, "Shenzhen"), (5, 28, "Beijing"),
+        (1, 25, "Beijing"),
+        (2, 30, "Shanghai"),
+        (3, 35, "Beijing"),
+        (4, 40, "Shenzhen"),
+        (5, 28, "Beijing"),
     ];
     for (id, age, city) in rows {
         db.execute(&DsqpRequest {
@@ -26,7 +44,8 @@ fn make_db() -> PksDb {
             table: "t".to_string(),
             data: json!({"id": id, "age": age, "city": city}),
             ..Default::default()
-        }).expect("插入失败");
+        })
+        .expect("插入失败");
     }
     db
 }
@@ -37,7 +56,9 @@ fn select_filters(db: &PksDb, filters: HashMap<String, serde_json::Value>) -> us
         table: "t".to_string(),
         filters,
         ..Default::default()
-    }).map(|r| r.data.len()).unwrap_or(0)
+    })
+    .map(|r| r.data.len())
+    .unwrap_or(0)
 }
 
 /// $or 语义验证（顶层 $or 在简单 filters 中可能不支持，记录现状）
@@ -141,5 +162,9 @@ fn nested_or_and() {
 fn ne_operator() {
     let db = make_db();
     let filters = HashMap::from([("city".to_string(), json!({"$ne": "Beijing"}))]);
-    assert_eq!(select_filters(&db, filters), 2, "city!=Beijing 应2条(id2,4)");
+    assert_eq!(
+        select_filters(&db, filters),
+        2,
+        "city!=Beijing 应2条(id2,4)"
+    );
 }

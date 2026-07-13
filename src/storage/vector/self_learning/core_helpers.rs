@@ -5,7 +5,11 @@
 
 impl super::core::SelfLearningEngine {
     /// FewShot 适应与损失曲线监控
-    pub(super) fn feedback_few_shot_with_loss(&mut self, features: &[f32], accuracy: f32) -> (f32, Vec<f32>) {
+    pub(super) fn feedback_few_shot_with_loss(
+        &mut self,
+        features: &[f32],
+        accuracy: f32,
+    ) -> (f32, Vec<f32>) {
         let fs_samples = vec![(features.to_vec(), accuracy)];
         // 使用带损失曲线的快速适应：loss 曲线用于验证 MAML 5 步收敛性，
         // 并作为早停/发散告警的信号（论文核心结论）。
@@ -18,7 +22,12 @@ impl super::core::SelfLearningEngine {
         // 正常情况下应快速下降（MAML 元初始化的优势）。
         let convergence_ok = losses
             .last()
-            .map(|&last| losses.first().map(|&first| last <= first * 1.1).unwrap_or(true))
+            .map(|&last| {
+                losses
+                    .first()
+                    .map(|&first| last <= first * 1.1)
+                    .unwrap_or(true)
+            })
             .unwrap_or(true);
         if !convergence_ok {
             tracing::warn!(
@@ -130,7 +139,9 @@ mod core_helpers_tests {
         let mut engine = SelfLearningEngine::new();
         for i in 0..10 {
             let features = vec![i as f32 * 0.1; 4];
-            let pred = engine.feedback_few_shot_with_loss(&features, 0.5 + i as f32 * 0.05).0;
+            let pred = engine
+                .feedback_few_shot_with_loss(&features, 0.5 + i as f32 * 0.05)
+                .0;
             assert!(pred.is_finite(), "第{}次调用预测值应为有限数", i);
         }
     }

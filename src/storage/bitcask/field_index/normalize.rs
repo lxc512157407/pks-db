@@ -22,16 +22,11 @@ pub(crate) fn normalize_field_value(value: &serde_json::Value) -> String {
                 }
                 // 用 15 位精度格式化并去尾零
                 let precise = format!("{:.PRECISION$}", f, PRECISION = 15);
-                let trimmed = precise
-                    .trim_end_matches('0')
-                    .trim_end_matches('.');
+                let trimmed = precise.trim_end_matches('0').trim_end_matches('.');
                 // round-trip 验证：15 位精度若丢失信息（极小值如 1e-20 被截断为 "0"，
                 // 或精度不足以区分两个不同 f64），回退到 Rust 默认的精确十进制表示。
                 // 这避免不同 f64 值规范化碰撞（索引等值查询数据完整性 bug）。
-                let round_trips = trimmed
-                    .parse::<f64>()
-                    .map(|p| p == f)
-                    .unwrap_or(false);
+                let round_trips = trimmed.parse::<f64>().map(|p| p == f).unwrap_or(false);
                 if round_trips && !trimmed.is_empty() {
                     trimmed.to_string()
                 } else {
@@ -114,7 +109,10 @@ mod normalize_tests {
 
     #[test]
     fn normalize_large_integer() {
-        assert_eq!(normalize_field_value(&json!(i64::MAX)), i64::MAX.to_string());
+        assert_eq!(
+            normalize_field_value(&json!(i64::MAX)),
+            i64::MAX.to_string()
+        );
     }
 
     // ==================== 布尔类型测试 ====================
@@ -189,9 +187,7 @@ mod normalize_tests {
     #[test]
     fn normalize_negative_zero() {
         let pos_zero = json!(0.0);
-        let neg_zero = serde_json::Value::Number(
-            serde_json::Number::from_f64(-0.0).unwrap()
-        );
+        let neg_zero = serde_json::Value::Number(serde_json::Number::from_f64(-0.0).unwrap());
         let r1 = normalize_field_value(&pos_zero);
         let r2 = normalize_field_value(&neg_zero);
         // 如果 trim_end_matches('.') 对 "-0" 产生 "-"，这是 bug
@@ -207,9 +203,7 @@ mod normalize_tests {
     /// 但这与真正的 0.0 混淆！
     #[test]
     fn normalize_very_small_float() {
-        let tiny = serde_json::Value::Number(
-            serde_json::Number::from_f64(1e-20).unwrap()
-        );
+        let tiny = serde_json::Value::Number(serde_json::Number::from_f64(1e-20).unwrap());
         let result = normalize_field_value(&tiny);
         // 1e-20 格式化为 15 位小数后是 "0.000000000000000"
         // trim后变成 "0"，与真正的 0 混淆
@@ -220,9 +214,7 @@ mod normalize_tests {
     /// bug猎杀：非常大的浮点数（科学计数法溢出）
     #[test]
     fn normalize_very_large_float() {
-        let huge = serde_json::Value::Number(
-            serde_json::Number::from_f64(1e20).unwrap()
-        );
+        let huge = serde_json::Value::Number(serde_json::Number::from_f64(1e20).unwrap());
         let result = normalize_field_value(&huge);
         // 1e20 格式化为 15 位小数后可能溢出格式化缓冲区
         // 或产生科学计数法表示
@@ -232,9 +224,7 @@ mod normalize_tests {
     /// bug猎杀：f64::MAX
     #[test]
     fn normalize_f64_max() {
-        let max = serde_json::Value::Number(
-            serde_json::Number::from_f64(f64::MAX).unwrap()
-        );
+        let max = serde_json::Value::Number(serde_json::Number::from_f64(f64::MAX).unwrap());
         let result = normalize_field_value(&max);
         assert!(!result.is_empty(), "f64::MAX 规范化不应为空");
     }
@@ -242,9 +232,7 @@ mod normalize_tests {
     /// bug猎杀：f64::MIN（最小有限值）
     #[test]
     fn normalize_f64_min() {
-        let min = serde_json::Value::Number(
-            serde_json::Number::from_f64(f64::MIN).unwrap()
-        );
+        let min = serde_json::Value::Number(serde_json::Number::from_f64(f64::MIN).unwrap());
         let result = normalize_field_value(&min);
         assert!(!result.is_empty(), "f64::MIN 规范化不应为空");
     }
@@ -253,12 +241,8 @@ mod normalize_tests {
     #[test]
     fn normalize_precision_loss() {
         // 两个不同的 f64 值，前15位小数相同
-        let a = serde_json::Value::Number(
-            serde_json::Number::from_f64(1.000000000000001).unwrap()
-        );
-        let b = serde_json::Value::Number(
-            serde_json::Number::from_f64(1.000000000000002).unwrap()
-        );
+        let a = serde_json::Value::Number(serde_json::Number::from_f64(1.000000000000001).unwrap());
+        let b = serde_json::Value::Number(serde_json::Number::from_f64(1.000000000000002).unwrap());
         let ra = normalize_field_value(&a);
         let rb = normalize_field_value(&b);
         // 如果精度不够，两个不同的值会产生相同的规范化字符串
@@ -286,12 +270,8 @@ mod normalize_tests {
     /// bug猎杀：浮点数边界 — 0.1 + 0.2 != 0.3
     #[test]
     fn normalize_float_arithmetic_boundary() {
-        let a = serde_json::Value::Number(
-            serde_json::Number::from_f64(0.1 + 0.2).unwrap()
-        );
-        let b = serde_json::Value::Number(
-            serde_json::Number::from_f64(0.3).unwrap()
-        );
+        let a = serde_json::Value::Number(serde_json::Number::from_f64(0.1 + 0.2).unwrap());
+        let b = serde_json::Value::Number(serde_json::Number::from_f64(0.3).unwrap());
         let ra = normalize_field_value(&a);
         let rb = normalize_field_value(&b);
         // 0.1 + 0.2 = 0.30000000000000004，不是 0.3
@@ -353,7 +333,11 @@ mod normalize_tests {
         let result = normalize_field_value(&mixed);
         // 应该产生有效的 JSON 字符串
         let parsed: serde_json::Result<serde_json::Value> = serde_json::from_str(&result);
-        assert!(parsed.is_ok(), "混合类型数组规范化结果应是有效JSON: {}", result);
+        assert!(
+            parsed.is_ok(),
+            "混合类型数组规范化结果应是有效JSON: {}",
+            result
+        );
     }
 
     // ==================== 变异攻击：暴露真实索引碰撞 bug ====================
@@ -364,40 +348,40 @@ mod normalize_tests {
     /// 这导致字段索引等值查询无法区分 1e-20 和 0.0 —— 数据完整性 bug。
     #[test]
     fn bug_tiny_float_collides_with_zero() {
-        let tiny = serde_json::Value::Number(
-            serde_json::Number::from_f64(1e-20).unwrap()
-        );
+        let tiny = serde_json::Value::Number(serde_json::Number::from_f64(1e-20).unwrap());
         let zero = serde_json::json!(0.0);
         let r_tiny = normalize_field_value(&tiny);
         let r_zero = normalize_field_value(&zero);
         // 1e-20 ≠ 0.0，规范化结果必须不同，否则索引查询会返回错误数据
-        assert_ne!(r_tiny, r_zero,
+        assert_ne!(
+            r_tiny, r_zero,
             "BUG: 1e-20 ('{}') 与 0.0 ('{}') 规范化碰撞，索引等值查询将错误匹配",
-            r_tiny, r_zero);
+            r_tiny, r_zero
+        );
     }
 
     /// 🔴 BUG-2：更极端的极小浮点数
     #[test]
     fn bug_very_tiny_float_collides_with_zero() {
-        let tiny = serde_json::Value::Number(
-            serde_json::Number::from_f64(1e-100).unwrap()
-        );
+        let tiny = serde_json::Value::Number(serde_json::Number::from_f64(1e-100).unwrap());
         let zero = serde_json::json!(0.0);
-        assert_ne!(normalize_field_value(&tiny), normalize_field_value(&zero),
-            "BUG: 1e-100 与 0.0 碰撞");
+        assert_ne!(
+            normalize_field_value(&tiny),
+            normalize_field_value(&zero),
+            "BUG: 1e-100 与 0.0 碰撞"
+        );
     }
 
     /// 🔴 BUG-3：不同极小值之间互相碰撞
     #[test]
     fn bug_distinct_tiny_floats_collide() {
-        let a = serde_json::Value::Number(
-            serde_json::Number::from_f64(1e-20).unwrap()
+        let a = serde_json::Value::Number(serde_json::Number::from_f64(1e-20).unwrap());
+        let b = serde_json::Value::Number(serde_json::Number::from_f64(2e-20).unwrap());
+        assert_ne!(
+            normalize_field_value(&a),
+            normalize_field_value(&b),
+            "BUG: 1e-20 与 2e-20 碰撞"
         );
-        let b = serde_json::Value::Number(
-            serde_json::Number::from_f64(2e-20).unwrap()
-        );
-        assert_ne!(normalize_field_value(&a), normalize_field_value(&b),
-            "BUG: 1e-20 与 2e-20 碰撞");
     }
 
     /// 🔴 BUG-4：负零与正零碰撞
@@ -407,15 +391,15 @@ mod normalize_tests {
     #[test]
     fn bug_negative_zero_mismatch() {
         let pos_zero = serde_json::json!(0.0);
-        let neg_zero = serde_json::Value::Number(
-            serde_json::Number::from_f64(-0.0).unwrap()
-        );
+        let neg_zero = serde_json::Value::Number(serde_json::Number::from_f64(-0.0).unwrap());
         let r_pos = normalize_field_value(&pos_zero);
         let r_neg = normalize_field_value(&neg_zero);
         // 0.0 == -0.0 在 IEEE 754 中成立，索引查询语义上应相同
-        assert_eq!(r_pos, r_neg,
+        assert_eq!(
+            r_pos, r_neg,
             "BUG: 0.0 ('{}') 与 -0.0 ('{}') 规范化不一致，破坏等值语义",
-            r_pos, r_neg);
+            r_pos, r_neg
+        );
         assert_ne!(r_neg, "-0", "规范化不应产生 '-0' 字符串");
     }
 
@@ -424,18 +408,20 @@ mod normalize_tests {
     #[test]
     fn bug_precision_truncation_collision() {
         // 这两个 f64 值在小数第16位不同
-        let a = serde_json::Value::Number(
-            serde_json::Number::from_f64(0.10000000000000001).unwrap()
-        );
-        let b = serde_json::Value::Number(
-            serde_json::Number::from_f64(0.1).unwrap()
-        );
+        let a =
+            serde_json::Value::Number(serde_json::Number::from_f64(0.10000000000000001).unwrap());
+        let b = serde_json::Value::Number(serde_json::Number::from_f64(0.1).unwrap());
         // 如果两者在内存中是不同的 f64 值，规范化应区分
         let fa = a.as_f64().unwrap();
         let fb = b.as_f64().unwrap();
         if fa != fb {
-            assert_ne!(normalize_field_value(&a), normalize_field_value(&b),
-                "BUG: 不同 f64 值 ({} vs {}) 规范化碰撞", fa, fb);
+            assert_ne!(
+                normalize_field_value(&a),
+                normalize_field_value(&b),
+                "BUG: 不同 f64 值 ({} vs {}) 规范化碰撞",
+                fa,
+                fb
+            );
         }
     }
 
@@ -446,15 +432,38 @@ mod normalize_tests {
     #[test]
     fn fuzz_normalize_roundtrip_preserves_value() {
         let test_values: Vec<f64> = vec![
-            0.0, -0.0, 1.0, -1.0, 0.5, -0.5,
-            3.14159265358979, 2.71828182845904,
-            1e-10, 1e-20, 1e-50, 1e-100, 1e-300,
-            1e10, 1e20, 1e50, 1e100, 1e300,
-            f64::MIN_POSITIVE, f64::MAX,
-            f64::INFINITY, f64::NEG_INFINITY,
-            100.0, 123456.789, -987654.321,
-            0.1, 0.2, 0.3, 0.1 + 0.2,
-            1e-7, 1e-8, 1e-9,
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            0.5,
+            -0.5,
+            3.14159265358979,
+            2.71828182845904,
+            1e-10,
+            1e-20,
+            1e-50,
+            1e-100,
+            1e-300,
+            1e10,
+            1e20,
+            1e50,
+            1e100,
+            1e300,
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            100.0,
+            123456.789,
+            -987654.321,
+            0.1,
+            0.2,
+            0.3,
+            0.1 + 0.2,
+            1e-7,
+            1e-8,
+            1e-9,
         ];
 
         for f in test_values {
@@ -473,8 +482,13 @@ mod normalize_tests {
                 // round-trip：parse 回应等于原值
                 let parsed = normalized.parse::<f64>();
                 assert!(parsed.is_ok(), "规范化 '{}' 应可 parse 回 f64", normalized);
-                assert_eq!(parsed.unwrap(), f,
-                    "BUG: normalize({}) = '{}' round-trip 丢失精度", f, normalized);
+                assert_eq!(
+                    parsed.unwrap(),
+                    f,
+                    "BUG: normalize({}) = '{}' round-trip 丢失精度",
+                    f,
+                    normalized
+                );
             }
         }
     }
@@ -482,18 +496,18 @@ mod normalize_tests {
     /// Fuzz：不同极小值不应互相碰撞
     #[test]
     fn fuzz_distinct_tiny_floats_no_collision() {
-        let tinies: Vec<f64> = vec![
-            1e-20, 2e-20, 3e-20, 1.5e-20,
-            1e-30, 2e-30,
-            1e-50, 1.1e-50,
-        ];
+        let tinies: Vec<f64> = vec![1e-20, 2e-20, 3e-20, 1.5e-20, 1e-30, 2e-30, 1e-50, 1.1e-50];
         let mut seen = std::collections::HashSet::new();
         for f in tinies {
             if let Some(n) = serde_json::Number::from_f64(f) {
                 let v = serde_json::Value::Number(n);
                 let normalized = normalize_field_value(&v);
-                assert!(!seen.contains(&normalized),
-                    "BUG: 极小值 {} 的规范化 '{}' 与之前的值碰撞", f, normalized);
+                assert!(
+                    !seen.contains(&normalized),
+                    "BUG: 极小值 {} 的规范化 '{}' 与之前的值碰撞",
+                    f,
+                    normalized
+                );
                 assert_ne!(normalized, "0", "BUG: 极小值 {} 被规范化为 '0'", f);
                 seen.insert(normalized);
             }

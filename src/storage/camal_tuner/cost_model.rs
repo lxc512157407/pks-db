@@ -73,7 +73,10 @@ impl CostModel {
         // compact 频率：gc_threshold_regions 越大，compact 越少
         // 每个 region 大小为 region_size_mb，数据总量 data_size
         // 总 region 数 = data_size / region_size_bytes
-        let region_bytes = params.region_size_mb.saturating_mul(1024).saturating_mul(1024);
+        let region_bytes = params
+            .region_size_mb
+            .saturating_mul(1024)
+            .saturating_mul(1024);
         let total_regions = if region_bytes > 0 {
             wl.data_size as f64 / region_bytes as f64
         } else {
@@ -114,7 +117,10 @@ impl CostModel {
     ///
     /// region_size 越大，Active 全扫描越慢
     fn estimate_read_amp(&self, params: &BitcaskParams, wl: &WorkloadProfile) -> f64 {
-        let region_bytes = params.region_size_mb.saturating_mul(1024).saturating_mul(1024);
+        let region_bytes = params
+            .region_size_mb
+            .saturating_mul(1024)
+            .saturating_mul(1024);
         let record_size = (wl.key_size as u64) + (wl.value_size as u64) + 16; // 16 bytes overhead
         let records_per_region = region_bytes.checked_div(record_size).unwrap_or(1);
 

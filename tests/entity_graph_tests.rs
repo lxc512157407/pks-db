@@ -7,7 +7,7 @@
 use dashmap::DashMap;
 use pks_db::entity::entity_def::EntityDef;
 use pks_db::entity::field::{FieldDef, FieldType};
-use pks_db::entity::graph::{RelationGraph, find_join_path, find_join_paths, JoinHop};
+use pks_db::entity::graph::{JoinHop, RelationGraph, find_join_path, find_join_paths};
 use pks_db::entity::registry::{clear_entities, get_entity, register_entity, remove_entity};
 use pks_db::entity::relation::{AccessLevel, NamespaceMode, RelationDef};
 use pks_db::entity::schema::{deserialize_entity, serialize_entity};
@@ -346,8 +346,8 @@ fn test_relation_graph_new_creates_empty_graph() {
 #[test]
 fn test_relation_graph_adjacency_structure() {
     // 测试邻接表结构
-    use pks_db::entity::RelationGraph;
     use pks_db::entity::RelationEdge;
+    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -407,7 +407,6 @@ fn test_find_join_path_two_hops() {
     register_entity(&entities, &graph, user_entity);
     register_entity(&entities, &graph, order_entity);
 
-
     let path = find_join_path(&graph, "users", "products", None);
 
     assert!(path.is_some());
@@ -432,7 +431,6 @@ fn test_find_join_path_three_hops() {
     register_entity(&entities, &graph, order_entity);
     register_entity(&entities, &graph, product_entity);
 
-
     let path = find_join_path(&graph, "users", "categories", None);
 
     assert!(path.is_some());
@@ -452,7 +450,6 @@ fn test_find_join_path_no_path() {
 
     register_entity(&entities, &graph, user_entity);
     register_entity(&entities, &graph, isolated_entity);
-
 
     let path = find_join_path(&graph, "users", "isolated", None);
 
@@ -556,10 +553,7 @@ fn test_find_join_paths_multiple_targets() {
 
     let user_entity = create_entity_def(
         "users",
-        vec![
-            ("orders", "user_id", "id"),
-            ("profile", "user_id", "id"),
-        ],
+        vec![("orders", "user_id", "id"), ("profile", "user_id", "id")],
     );
 
     register_entity(&entities, &graph, user_entity);
@@ -585,10 +579,7 @@ fn test_find_join_paths_partial_targets_reachable() {
     let user_entity = create_entity_def("users", vec![("orders", "user_id", "id")]);
     register_entity(&entities, &graph, user_entity);
 
-    let targets = vec![
-        "orders".to_string(),
-        "nonexistent".to_string(),
-    ];
+    let targets = vec!["orders".to_string(), "nonexistent".to_string()];
     let paths = find_join_paths(&graph, "users", &targets, None);
 
     assert_eq!(paths.len(), 1); // 只有 orders 可达
@@ -644,7 +635,6 @@ fn test_find_join_path_cycle_detection() {
     register_entity(&entities, &graph, b_entity);
     register_entity(&entities, &graph, c_entity);
 
-
     // 查找从 A 到 D（不存在）的路径
     let d_entity = create_entity_def("table_d", vec![]);
     register_entity(&entities, &graph, d_entity);
@@ -664,10 +654,7 @@ fn test_find_join_path_complex_graph() {
     // 创建复杂图：A → B, A → C, B → D, C → D, D → E
     let a_entity = create_entity_def(
         "table_a",
-        vec![
-            ("table_b", "a_id", "id"),
-            ("table_c", "a_id", "id"),
-        ],
+        vec![("table_b", "a_id", "id"), ("table_c", "a_id", "id")],
     );
     let b_entity = create_entity_def("table_b", vec![("table_d", "b_id", "id")]);
     let c_entity = create_entity_def("table_c", vec![("table_d", "c_id", "id")]);
@@ -679,7 +666,6 @@ fn test_find_join_path_complex_graph() {
     register_entity(&entities, &graph, c_entity);
     register_entity(&entities, &graph, d_entity);
     register_entity(&entities, &graph, e_entity);
-
 
     // 查找从 A 到 E 的路径（应该返回最短路径）
     let path = find_join_path(&graph, "table_a", "table_e", None);
@@ -773,4 +759,3 @@ fn create_entity_def(table: &str, relations: Vec<(&str, &str, &str)>) -> EntityD
         ..Default::default()
     }
 }
-

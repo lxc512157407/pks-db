@@ -161,8 +161,16 @@ impl AerisFilter {
         };
         // BugHunt-02: key_start/key_end 应取段内所有块的实际 min/max，
         // 而非假设块按升序排列（block_mins[start] 和 block_maxs[end]）。
-        let key_start = self.block_mins[start..=end].iter().copied().min().unwrap_or(i64::MAX);
-        let key_end = self.block_maxs[start..=end].iter().copied().max().unwrap_or(i64::MIN);
+        let key_start = self.block_mins[start..=end]
+            .iter()
+            .copied()
+            .min()
+            .unwrap_or(i64::MAX);
+        let key_end = self.block_maxs[start..=end]
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(i64::MIN);
         self.segments.push(Segment {
             key_start,
             key_end,

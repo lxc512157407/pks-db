@@ -74,7 +74,6 @@ fn register_policy(executor: &DsqpExecutor, p: SandboxPolicy) {
 /// 空沙箱注册表应直接放行（list().is_empty() 早返回路径）。
 #[test]
 fn check_sandbox_empty_registry_returns_ok() {
-
     let executor = make_executor();
     // GUARD_LOCK 串行化保证此前所有测试已 cleanup，SANDBOX 应为空
     let req = make_req_with_agent(DsqpOperation::Select, "any_table", "any_agent");
@@ -85,7 +84,6 @@ fn check_sandbox_empty_registry_returns_ok() {
 /// 已注册策略但用未知 agent_id 查询应被拒绝。
 #[test]
 fn check_sandbox_rejects_unregistered_agent() {
-
     let executor = make_executor();
     register_policy(&executor, policy("known-agent", &[], &[], 0));
     let req = make_req_with_agent(DsqpOperation::Select, "any_table", "unknown-agent");
@@ -102,7 +100,6 @@ fn check_sandbox_rejects_unregistered_agent() {
 /// 操作不在白名单应被拒绝。
 #[test]
 fn check_sandbox_rejects_unauthorized_operation() {
-
     let executor = make_executor();
     register_policy(&executor, policy("op-agent", &["select"], &[], 0));
     let req = make_req_with_agent(DsqpOperation::Insert, "any_table", "op-agent");
@@ -117,7 +114,6 @@ fn check_sandbox_rejects_unauthorized_operation() {
 /// 表不在白名单应被拒绝。
 #[test]
 fn check_sandbox_rejects_unauthorized_table() {
-
     let executor = make_executor();
     register_policy(&executor, policy("tbl-agent", &[], &["allowed_table"], 0));
     let req = make_req_with_agent(DsqpOperation::Select, "forbidden_table", "tbl-agent");
@@ -129,7 +125,6 @@ fn check_sandbox_rejects_unauthorized_table() {
 /// 操作和表都在白名单应放行。
 #[test]
 fn check_sandbox_allows_authorized_request() {
-
     let executor = make_executor();
     register_policy(&executor, policy("ok-agent", &["select"], &["ok_table"], 0));
     let req = make_req_with_agent(DsqpOperation::Select, "ok_table", "ok-agent");
@@ -140,7 +135,6 @@ fn check_sandbox_allows_authorized_request() {
 /// via 无 agent_id 时回退到 "default"，若 default 被限制操作则拒绝。
 #[test]
 fn check_sandbox_uses_default_agent_id_when_via_missing() {
-
     // 注册 "default" agent，仅允许 select
     let executor = make_executor();
     register_policy(&executor, policy("default", &["select"], &[], 0));
@@ -156,7 +150,6 @@ fn check_sandbox_uses_default_agent_id_when_via_missing() {
 /// QPS 滑动窗口超限应拒绝（H70 滑动窗口日志算法）。
 #[test]
 fn check_sandbox_rejects_when_qps_exceeded() {
-
     let executor = make_executor();
     register_policy(&executor, policy("qps-agent", &[], &[], 2));
     // 发送 2 个请求（在限制内）
@@ -386,9 +379,11 @@ fn crypto_pre_check_repeated_calls_stable() {
 /// check_sandbox 对 Select 和其他操作的一致性验证（已注册策略的 agent）。
 #[test]
 fn check_sandbox_mixed_operations_respect_whitelist() {
-
     let executor = make_executor();
-    register_policy(&executor, policy("mix-agent", &["select", "insert"], &[], 0));
+    register_policy(
+        &executor,
+        policy("mix-agent", &["select", "insert"], &[], 0),
+    );
 
     // Select 和 Insert 应放行
     assert!(
@@ -427,7 +422,6 @@ fn check_sandbox_mixed_operations_respect_whitelist() {
 /// QPS 滑动窗口：窗口过期后应重新允许请求（验证滑动窗口正确性）。
 #[test]
 fn check_sandbox_qps_window_allows_after_expiry() {
-
     // max_qps=100，避免触发 QPS 限制
     let executor = make_executor();
     register_policy(&executor, policy("window-agent", &[], &[], 100));

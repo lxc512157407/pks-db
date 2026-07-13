@@ -9,12 +9,12 @@
 //! 填补缺口：现有 mcp_handlers_coverage_tests.rs L413-428 使用 `||` 模糊断言
 //! （铁律 17 禁止），且未验证 MCP2 派生逻辑的 operations 与 DsqpOperation 一致性。
 
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::mcp::server::{JsonRpcRequest, JsonRpcResponse};
-use pks_db::mcp::McpServer;
-use pks_db::protocol::DsqpOperation;
 use pks_db::PksDb;
-use serde_json::{json, Value};
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::mcp::McpServer;
+use pks_db::mcp::server::{JsonRpcRequest, JsonRpcResponse};
+use pks_db::protocol::DsqpOperation;
+use serde_json::{Value, json};
 
 /// 构造 McpServer 实例（内存 DB）
 fn make_server() -> McpServer {
@@ -92,11 +92,8 @@ fn make_users_entity() -> EntityDef {
 #[test]
 fn resource_info_version_matches_cargo_pkg_version() {
     let srv = make_server();
-    let resp = srv.handle_resources_read(make_req(
-        1,
-        "resources/read",
-        json!({"uri": "pks://info"}),
-    ));
+    let resp =
+        srv.handle_resources_read(make_req(1, "resources/read", json!({"uri": "pks://info"})));
     let text = extract_resource_text(resp);
 
     let parsed: Value = serde_json::from_str(&text).expect("info 应是合法 JSON");
@@ -111,11 +108,8 @@ fn resource_info_version_matches_cargo_pkg_version() {
 #[test]
 fn resource_info_dsqp_version_is_v1_5() {
     let srv = make_server();
-    let resp = srv.handle_resources_read(make_req(
-        1,
-        "resources/read",
-        json!({"uri": "pks://info"}),
-    ));
+    let resp =
+        srv.handle_resources_read(make_req(1, "resources/read", json!({"uri": "pks://info"})));
     let text = extract_resource_text(resp);
 
     let parsed: Value = serde_json::from_str(&text).expect("info 应是合法 JSON");
@@ -126,11 +120,8 @@ fn resource_info_dsqp_version_is_v1_5() {
 #[test]
 fn resource_info_operations_match_dsqp_derivation() {
     let srv = make_server();
-    let resp = srv.handle_resources_read(make_req(
-        1,
-        "resources/read",
-        json!({"uri": "pks://info"}),
-    ));
+    let resp =
+        srv.handle_resources_read(make_req(1, "resources/read", json!({"uri": "pks://info"})));
     let text = extract_resource_text(resp);
     let parsed: Value = serde_json::from_str(&text).expect("info 应是合法 JSON");
 
@@ -159,11 +150,8 @@ fn resource_info_operations_match_dsqp_derivation() {
 #[test]
 fn resource_info_count_matches_operations_length() {
     let srv = make_server();
-    let resp = srv.handle_resources_read(make_req(
-        1,
-        "resources/read",
-        json!({"uri": "pks://info"}),
-    ));
+    let resp =
+        srv.handle_resources_read(make_req(1, "resources/read", json!({"uri": "pks://info"})));
     let text = extract_resource_text(resp);
     let parsed: Value = serde_json::from_str(&text).expect("info 应是合法 JSON");
 
@@ -171,9 +159,7 @@ fn resource_info_count_matches_operations_length() {
         .as_array()
         .map(|a| a.len())
         .unwrap_or(0);
-    let count = parsed["internal_operations_count"]
-        .as_u64()
-        .unwrap_or(999);
+    let count = parsed["internal_operations_count"].as_u64().unwrap_or(999);
 
     assert_eq!(count as usize, ops_len);
 }
@@ -182,11 +168,8 @@ fn resource_info_count_matches_operations_length() {
 #[test]
 fn resource_info_contains_three_storage_engines() {
     let srv = make_server();
-    let resp = srv.handle_resources_read(make_req(
-        1,
-        "resources/read",
-        json!({"uri": "pks://info"}),
-    ));
+    let resp =
+        srv.handle_resources_read(make_req(1, "resources/read", json!({"uri": "pks://info"})));
     let text = extract_resource_text(resp);
     let parsed: Value = serde_json::from_str(&text).expect("info 应是合法 JSON");
 
@@ -209,17 +192,12 @@ fn resource_info_contains_three_storage_engines() {
 #[test]
 fn resource_info_features_non_empty_with_core_capabilities() {
     let srv = make_server();
-    let resp = srv.handle_resources_read(make_req(
-        1,
-        "resources/read",
-        json!({"uri": "pks://info"}),
-    ));
+    let resp =
+        srv.handle_resources_read(make_req(1, "resources/read", json!({"uri": "pks://info"})));
     let text = extract_resource_text(resp);
     let parsed: Value = serde_json::from_str(&text).expect("info 应是合法 JSON");
 
-    let features = parsed["features"]
-        .as_array()
-        .expect("features 应为数组");
+    let features = parsed["features"].as_array().expect("features 应为数组");
     assert!(!features.is_empty(), "features 数组不应为空");
 
     let features_str: String = features
@@ -328,10 +306,7 @@ fn resource_schema_multiple_tables_returns_per_table_schema() {
     let tables = parsed["tables"].as_array().expect("tables 应为数组");
     assert_eq!(tables.len(), 2, "应有 2 个表");
 
-    let table_names: Vec<&str> = tables
-        .iter()
-        .filter_map(|t| t["table"].as_str())
-        .collect();
+    let table_names: Vec<&str> = tables.iter().filter_map(|t| t["table"].as_str()).collect();
     assert!(table_names.contains(&"users"), "表列表应包含 users");
     assert!(table_names.contains(&"orders"), "表列表应包含 orders");
 }
@@ -351,9 +326,7 @@ fn prompt_search_similar_missing_table_defaults_to_default() {
     ));
     let result = assert_success(resp);
 
-    let messages = result["messages"]
-        .as_array()
-        .expect("messages 应为数组");
+    let messages = result["messages"].as_array().expect("messages 应为数组");
     assert_eq!(messages.len(), 1);
 
     let content = messages[0]["content"]["text"]
@@ -508,16 +481,10 @@ fn prompt_insert_and_remember_non_string_table_falls_back() {
 fn resource_info_repeated_calls_return_consistent_operations() {
     let srv = make_server();
 
-    let resp1 = srv.handle_resources_read(make_req(
-        1,
-        "resources/read",
-        json!({"uri": "pks://info"}),
-    ));
-    let resp2 = srv.handle_resources_read(make_req(
-        2,
-        "resources/read",
-        json!({"uri": "pks://info"}),
-    ));
+    let resp1 =
+        srv.handle_resources_read(make_req(1, "resources/read", json!({"uri": "pks://info"})));
+    let resp2 =
+        srv.handle_resources_read(make_req(2, "resources/read", json!({"uri": "pks://info"})));
 
     let text1 = extract_resource_text(resp1);
     let text2 = extract_resource_text(resp2);

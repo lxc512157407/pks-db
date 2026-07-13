@@ -115,7 +115,7 @@ fn hedged_nonce_reliable_across_100_calls() {
 #[test]
 fn hedged_nonce_with_empty_message_succeeds() {
     // Arrange
-    let key = U256::ONE;  // 使用ONE替代new(0x12345, 0, 0, 0)
+    let key = U256::ONE; // 使用ONE替代new(0x12345, 0, 0, 0)
 
     // Act
     let k = generate_hedged_nonce(&key, b"").expect("空消息应成功生成 nonce");
@@ -181,4 +181,3 @@ fn hedged_nonce_differs_across_different_messages() {
     // Assert
     assert_ne!(k_a, k_b, "不同消息应产生不同的 nonce");
 }
-

@@ -142,7 +142,11 @@ pub fn build_sorted_indexes(
             let record_ptr = pack_record_ptr(region_id, offset);
             match format::decode_record(&payload) {
                 // 收集 namespace schema（V2 解码依赖）
-                Ok(Record::Namespace { ns_id, indexed_fields, .. }) => {
+                Ok(Record::Namespace {
+                    ns_id,
+                    indexed_fields,
+                    ..
+                }) => {
                     ns_schemas.insert(ns_id, Arc::new(indexed_fields));
                 }
                 Ok(Record::Insert { ns_id, value, .. }) => {
