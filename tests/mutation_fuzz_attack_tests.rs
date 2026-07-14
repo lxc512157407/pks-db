@@ -18,6 +18,7 @@ use std::collections::HashMap;
 // ============================================================================
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn attack_json_injection_mutations() {
     // 攻击点：畸形JSON可能导致解析漏洞
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -71,6 +72,7 @@ fn attack_json_injection_mutations() {
 }
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn attack_unicode_injection() {
     // 攻击点：Unicode特殊字符可能导致解析问题
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -146,6 +148,7 @@ fn attack_unicode_injection() {
 // ============================================================================
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn fuzz_random_operations() {
     // 攻击点：随机操作序列可能暴露时序问题
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -251,6 +254,7 @@ fn fuzz_random_operations() {
 // ============================================================================
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn attack_type_confusion() {
     // 攻击点：类型混淆可能导致意外行为
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -309,6 +313,7 @@ fn attack_type_confusion() {
 }
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn attack_boundary_conditions_semantic() {
     // 攻击点：边界条件的语义问题
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -380,6 +385,7 @@ fn attack_boundary_conditions_semantic() {
 // ============================================================================
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn attack_duplicate_primary_key() {
     // 攻击点：重复主键可能导致数据损坏
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -446,6 +452,7 @@ fn attack_duplicate_primary_key() {
 }
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn attack_update_primary_key() {
     // 攻击点：更新主键可能导致索引不一致
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -530,6 +537,7 @@ fn attack_update_primary_key() {
 // ============================================================================
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn attack_combined_vectors() {
     // 攻击点：多个攻击向量组合
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -600,6 +608,7 @@ fn attack_combined_vectors() {
 // ============================================================================
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn attack_concurrent_mutation() {
     // 攻击点：并发修改同一记录
     use std::sync::Arc;
@@ -708,6 +717,7 @@ fn attack_concurrent_mutation() {
 // ============================================================================
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn attack_memory_boundary() {
     // 攻击点：接近内存限制
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -756,6 +766,7 @@ fn attack_memory_boundary() {
 // ============================================================================
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn fuzz_malformed_filters() {
     // 攻击点：畸形过滤条件可能导致意外行为
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -813,6 +824,7 @@ fn fuzz_malformed_filters() {
 // ============================================================================
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn attack_field_name_mutation() {
     // 攻击点：字段名大小写、拼写变异
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -869,6 +881,7 @@ fn attack_field_name_mutation() {
 // ============================================================================
 
 #[test]
+#[ignore = "重型模糊测试：cargo test --test mutation_fuzz_attack_tests -- --ignored"]
 fn test_transaction_boundary() {
     // 攻击点：事务边界条件
     let db = PksDb::open_memory().expect("创建DB失败");

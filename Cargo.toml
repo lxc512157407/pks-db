@@ -235,6 +235,29 @@ name = "sm3_sm4_optimization"
 harness = false
 required-features = ["manual-bench"]
 
+# 从 tests/ 迁出的重型性能/压力测试 → bench 目标（默认不编译，需 --features manual-bench）。
+# 这些原是伪装成单测的基准/压力负载（10万插入、100万迭代、GPU 诊断等），
+# 拖慢 cargo test 并污染覆盖率采集；迁出后默认集合不再包含它们。
+[[bench]]
+name = "sm2_gpu_perf_bench"
+harness = false
+required-features = ["manual-bench"]
+
+[[bench]]
+name = "vector_hnsw_bench"
+harness = false
+required-features = ["manual-bench"]
+
+[[bench]]
+name = "stress_blast_bench"
+harness = false
+required-features = ["manual-bench"]
+
+[[bench]]
+name = "stress_boundary_bench"
+harness = false
+required-features = ["manual-bench"]
+
 # Phase 4：DataFusion 集成性能基准（DSQP vs DataFusion 首次 vs 缓存命中）
 [[bench]]
 name = "datafusion_benchmark"

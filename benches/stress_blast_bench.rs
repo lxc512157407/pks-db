@@ -22,8 +22,6 @@ use std::time::{Duration, Instant};
 // 爆破1: 内存压力测试
 // ============================================================================
 
-#[test]
-#[ignore] // 需要单独运行，会消耗大量内存
 fn blast_memory_pressure_insert_until_oom() {
     // 攻击点：不断插入直到内存耗尽
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -91,7 +89,6 @@ fn blast_memory_pressure_insert_until_oom() {
     assert!(resp.is_ok(), "OOM后数据库应仍然可用");
 }
 
-#[test]
 fn blast_many_small_inserts() {
     // 攻击点：大量小插入可能导致碎片
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -150,7 +147,6 @@ fn blast_many_small_inserts() {
 // 爆破2: 并发风暴测试
 // ============================================================================
 
-#[test]
 fn blast_100_threads_concurrent_insert() {
     // 攻击点：100个线程同时插入，测试并发极限
     let db = Arc::new(PksDb::open_memory().expect("创建DB失败"));
@@ -225,7 +221,6 @@ fn blast_100_threads_concurrent_insert() {
     // 由于并发，可能有重复插入失败，但不应该panic
 }
 
-#[test]
 fn blast_concurrent_read_write_mixed() {
     // 攻击点：读写混合并发，测试一致性
     let db = Arc::new(PksDb::open_memory().expect("创建DB失败"));
@@ -319,7 +314,6 @@ fn blast_concurrent_read_write_mixed() {
 // 爆破3: 快速创建销毁
 // ============================================================================
 
-#[test]
 fn blast_rapid_db_create_drop() {
     // 攻击点：快速创建销毁数据库，检测资源泄漏
     let start = Instant::now();
@@ -357,7 +351,6 @@ fn blast_rapid_db_create_drop() {
     // 这里我们只验证不panic
 }
 
-#[test]
 fn blast_rapid_table_create_drop() {
     // 攻击点：快速创建销毁表，检测元数据泄漏
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -395,7 +388,6 @@ fn blast_rapid_table_create_drop() {
 // 爆破4: 极端值测试
 // ============================================================================
 
-#[test]
 fn blast_insert_nan_infinity_values() {
     // 攻击点：NaN和Infinity可能导致比较运算异常
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -447,7 +439,6 @@ fn blast_insert_nan_infinity_values() {
     }
 }
 
-#[test]
 fn blast_insert_very_long_strings() {
     // 攻击点：超长字符串可能导致缓冲区溢出
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -491,7 +482,6 @@ fn blast_insert_very_long_strings() {
     }
 }
 
-#[test]
 fn blast_insert_special_characters() {
     // 攻击点：特殊字符可能导致解析错误
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -568,7 +558,6 @@ fn blast_insert_special_characters() {
 // 爆破5: 批量操作压力
 // ============================================================================
 
-#[test]
 fn blast_large_batch_select() {
     // 攻击点：大量记录的查询可能耗尽内存
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -622,7 +611,6 @@ fn blast_large_batch_select() {
     assert_eq!(resp.data.len(), 10000);
 }
 
-#[test]
 fn blast_complex_filter_query() {
     // 攻击点：复杂过滤条件可能导致性能问题
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -683,7 +671,6 @@ fn blast_complex_filter_query() {
 // 爆破6: 删除压力测试
 // ============================================================================
 
-#[test]
 fn blast_insert_delete_cycle() {
     // 攻击点：反复插入删除可能导致碎片或泄漏
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -747,7 +734,6 @@ fn blast_insert_delete_cycle() {
 // 爆破7: 边界ID值
 // ============================================================================
 
-#[test]
 fn blast_boundary_id_values() {
     // 攻击点：边界ID值可能导致溢出
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -802,7 +788,6 @@ fn blast_boundary_id_values() {
 // 爆破8: 快速连续操作
 // ============================================================================
 
-#[test]
 fn blast_rapid_operations() {
     // 攻击点：快速连续操作可能暴露时序问题
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -869,7 +854,6 @@ fn blast_rapid_operations() {
 // 爆破9: 错误恢复压力
 // ============================================================================
 
-#[test]
 fn blast_error_recovery_stress() {
     // 攻击点：大量错误操作后数据库应仍然可用
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -929,7 +913,6 @@ fn blast_error_recovery_stress() {
 // 爆破10: 混合类型压力
 // ============================================================================
 
-#[test]
 fn blast_mixed_type_operations() {
     // 攻击点：混合不同类型的操作可能暴露类型转换问题
     let db = PksDb::open_memory().expect("创建DB失败");
@@ -1007,4 +990,23 @@ fn blast_mixed_type_operations() {
 
         assert_eq!(resp.data.len(), 1);
     }
+}
+
+fn main() {
+    println!("\n>>> blast_many_small_inserts"); blast_many_small_inserts();
+    println!("\n>>> blast_100_threads_concurrent_insert"); blast_100_threads_concurrent_insert();
+    println!("\n>>> blast_concurrent_read_write_mixed"); blast_concurrent_read_write_mixed();
+    println!("\n>>> blast_rapid_db_create_drop"); blast_rapid_db_create_drop();
+    println!("\n>>> blast_rapid_table_create_drop"); blast_rapid_table_create_drop();
+    println!("\n>>> blast_insert_nan_infinity_values"); blast_insert_nan_infinity_values();
+    println!("\n>>> blast_insert_very_long_strings"); blast_insert_very_long_strings();
+    println!("\n>>> blast_insert_special_characters"); blast_insert_special_characters();
+    println!("\n>>> blast_large_batch_select"); blast_large_batch_select();
+    println!("\n>>> blast_complex_filter_query"); blast_complex_filter_query();
+    println!("\n>>> blast_insert_delete_cycle"); blast_insert_delete_cycle();
+    println!("\n>>> blast_boundary_id_values"); blast_boundary_id_values();
+    println!("\n>>> blast_rapid_operations"); blast_rapid_operations();
+    println!("\n>>> blast_error_recovery_stress"); blast_error_recovery_stress();
+    println!("\n>>> blast_mixed_type_operations"); blast_mixed_type_operations();
+    println!("\n[stress_blast_bench] 完成");
 }

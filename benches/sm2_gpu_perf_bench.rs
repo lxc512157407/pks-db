@@ -1,7 +1,8 @@
-//! SM2 GPU 批量标量乘法性能测试
+//! SM2 GPU 批量标量乘法性能基准
 //!
-//! 对比 GPU batch（Vulkan compute, workgroup-shared table）与 CPU 逐个
-//! scalar_mul 的吞吐，验证 GPU 路径在修复 register-pressure bug 后的性能。
+//! 从 tests/sm2_gpu_perf_tests.rs 迁移而来：原为伪装成单测的性能诊断
+//! （依赖 GPU/Vulkan 初始化、assert 被注释），现归位为 `cargo bench` 目标，
+//! 默认不进 `cargo test` / 覆盖率采集。用 `cargo bench --bench sm2_gpu_perf_bench` 运行。
 
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm2Curve};
@@ -27,7 +28,6 @@ fn scalar_for(i: usize) -> U256 {
     U256::from_bytes_be(&b).unwrap_or(U256::ONE)
 }
 
-#[test]
 fn sm2_gpu_batch_vs_cpu_perf() {
     let curve = Sm2Curve::params();
     let g = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
@@ -47,9 +47,6 @@ fn sm2_gpu_batch_vs_cpu_perf() {
             .iter()
             .flat_map(|s| to_arr(s).into_iter())
             .collect();
-
-        // 诊断：先去掉 warmup，确认单次调用 batch=64 是否正确
-        // let _ = batch_sm2_scalar_mul(&flat, &gx, &gy);
 
         // GPU batch（修复后的 workgroup-shared table 路径）
         let t0 = Instant::now();
@@ -101,4 +98,10 @@ fn sm2_gpu_batch_vs_cpu_perf() {
         );
         // assert!(ok, "batch={} GPU 结果与 CPU 不一致，GPU 路径仍有 bug", n);
     }
+}
+
+fn main() {
+    println!("[sm2_gpu_perf_bench] 运行 SM2 GPU vs CPU 批量标量乘基准...");
+    sm2_gpu_batch_vs_cpu_perf();
+    println!("[sm2_gpu_perf_bench] 完成");
 }

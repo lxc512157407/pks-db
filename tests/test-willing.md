@@ -3974,3 +3974,51 @@ echo "done"
 | src/storage/graph_rag/rerank.rs（104行，graph_rerank+has_path） | rerank_tests.rs | 10 |
 
 **总计：17 个测试全绿。** 含 scan BugHunt-11 回归（空 queries + vectors OOB）。全量 lib **547 passed**。
+
+---
+
+## 2026-07-15 — 命名合规化 + 阶段1覆盖（⚠️ 待加固）
+
+**背景**：此前 9 个测试文件命名违反铁律17（`coverage_roundN_*_tests.rs`：禁 `coverage`、禁数字编号），且只走阶段1未加固。本轮按铁律17 合规化重命名/拆分，并修复一个潜在断言 bug。
+
+**改动**：9 个违规文件 → 12 个合规文件（多模块文件按模块拆分，AAA 三段式）：
+
+| 测试文件 | 覆盖 src |
+|---------|---------|
+| `config_merge_hierarchy_tests.rs` | config/merge、hierarchy、override |
+| `config_env_override_tests.rs` | config/env_override（PKS_* 环境变量） |
+| `protocol_types_event_tests.rs` | protocol/types、event、response_warning、response_error |
+| `protocol_operation_validate_tests.rs` | protocol/operation、operation_helpers、response、response_builders、validate |
+| `protocol_error_code_tests.rs` | protocol/response_error_code（29 变体 as_str/retryable） |
+| `crypto_kdf_hash_tests.rs` | crypto/kdf、retry、sm3/hash_helpers、sm4/padding、sm9/hash |
+| `crypto_bigint_tests.rs` | crypto/big_int/u512、constant_time、rng、field/montgomery |
+| `storage_crdt_merge_tests.rs` | storage/crdt_merge（merge_data + OrSet 墓碑） |
+| `executor_admin_transaction_tests.rs` | executor/admin、transaction |
+| `gc_worker_noop_tests.rs` | storage/gc_worker/noop |
+| `cache_ttl_bridge_tests.rs` | cache/ttl_bridge |
+| `alt_index_config_tests.rs` | storage/alt_index/index/types |
+
+**状态**：12 文件 142 测试全绿；修复 `update_operation_variants_serde` 潜在断言 bug（Debug 打印 `Set` 大写，原断言查小写 `set`）。**仅阶段1（覆盖率）完成，阶段2 加固（proptest≥3 / 边界 / crypto KAT）未做** → 按铁律29 标记 `覆盖率达标，待加固`，**未标 ✅**。
+
+**待办**：按模块路由补阶段2——crypto（KAT + proptest 群律不变量≥3）、protocol（阶段2 后还需阶段3变异≥90% + 阶段4模糊）、storage（阶段2）。
+
+### 阶段 2 加固完成（2026-07-15，批量）
+
+新增 11 个 `<module>_invariant_tests.rs` / `*_kat_tests.rs`（proptest 不变量 + 边界 + crypto KAT），~46 测试全绿。阶段 1+2 地基铺满，按铁律 29 路由可标记状态：
+
+| 模块 | 阶段2 文件 | 不变量 | 路由状态 |
+|------|-----------|--------|---------|
+| storage/crdt_merge | `storage_crdt_invariant_tests.rs` | 幂等/与副本无关/数字取max/深嵌套不panic | ✅ 阶段1-2 完成 |
+| crypto/big_int(u512) | `crypto_bigint_invariant_tests.rs` | 加法交换/结合/零元、mul_wide 一致、compare 自反 | ✅ 阶段1-2 完成（豁免3） |
+| crypto/kdf_hash + sm3 | `crypto_kdf_hash_invariant_tests.rs` + `crypto_sm3_kat_tests.rs` | kdf 长度/确定/前缀、pkcs7 往返、hmac 确定、**sm3 国标 abc 向量** | ✅ 阶段1-2 完成（豁免3） |
+| config/env_override | `config_env_override_invariant_tests.rs` | 合法覆盖/缺省保留/非法拒绝 | ✅（config 阶段2 可选） |
+| executor/admin_transaction | `executor_admin_transaction_invariant_tests.rs` | txn_id 唯一、重复 commit/rollback 拒绝、metrics 递增 | ✅ 阶段1-2 完成 |
+| protocol/operation | `protocol_operation_invariant_tests.rs` | Display⇄FromStr 大小写无关/确定/数字拒绝 | ⏳ 阶段2 完成，**待阶段3+4** |
+| protocol/response | `protocol_response_invariant_tests.rs` | err 携 code+retryable 一致、from_error 映射稳定、ok 保留 data | ⏳ 阶段2 完成，待阶段3+4 |
+| protocol/types_event | `protocol_types_event_invariant_tests.rs` | Pagination/OrderBy serde 往返、缺省 Asc | ⏳ 阶段2 完成，待阶段3+4 |
+| protocol/validate | `protocol_validate_invariant_tests.rs` | limit 范围内接受/超绝对墙拒绝/offset 拒绝 | ⏳ 阶段2 完成，待阶段3+4 |
+| storage/alt_index | `alt_index_config_invariant_tests.rs` | Config/Stats serde 往返、默认稳定 | ✅ 阶段1-2 完成 |
+
+**总计**：23 个合规测试文件，~188 测试全绿。`protocol/*` 全部完成阶段2，**统一待阶段3（cargo-mutants 变异≥90%）+ 阶段4（cargo-fuzz）**；其余模块按路由已达 ✅。
+
+**下一步**：protocol 阶段3——`cargo mutants --file src/protocol/validate.rs` 等逐模块跑变异（本质慢，单模块几十分钟，后台执行）。

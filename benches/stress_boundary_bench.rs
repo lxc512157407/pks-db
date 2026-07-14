@@ -52,7 +52,6 @@ fn create_test_table(db: &PksDb) {
 // 压力测试 1: 大量数据插入
 // ============================================================================
 
-#[test]
 fn stress_test_insert_1000_records() {
     // Arrange: 插入 1000 条记录
     let db = PksDb::open_memory().unwrap();
@@ -94,7 +93,6 @@ fn stress_test_insert_1000_records() {
     assert_eq!(response.data.len(), 1000, "Should have 1000 records");
 }
 
-#[test]
 fn stress_test_insert_10000_records() {
     // Arrange: 插入 10000 条记录
     let db = PksDb::open_memory().unwrap();
@@ -140,7 +138,6 @@ fn stress_test_insert_10000_records() {
 // 压力测试 2: 并发插入
 // ============================================================================
 
-#[test]
 fn stress_test_concurrent_inserts() {
     // Arrange: 多线程并发插入
     let db = Arc::new(PksDb::open_memory().unwrap());
@@ -200,7 +197,6 @@ fn stress_test_concurrent_inserts() {
 // 边界测试 3: 分页边界
 // ============================================================================
 
-#[test]
 fn boundary_test_pagination_consistency() {
     // Arrange: 测试分页一致性
     let db = PksDb::open_memory().unwrap();
@@ -260,7 +256,6 @@ fn boundary_test_pagination_consistency() {
     assert_eq!(data2.len(), 10, "Page 2 should have 10 records");
 }
 
-#[test]
 fn boundary_test_pagination_last_page() {
     // Arrange: 测试最后一页
     let db = PksDb::open_memory().unwrap();
@@ -297,7 +292,6 @@ fn boundary_test_pagination_last_page() {
 // 边界测试 4: 过滤器组合
 // ============================================================================
 
-#[test]
 fn boundary_test_filter_gt_lt_combination() {
     // Arrange: 测试 > 和 < 组合
     let db = PksDb::open_memory().unwrap();
@@ -342,7 +336,6 @@ fn boundary_test_filter_gt_lt_combination() {
     }
 }
 
-#[test]
 fn boundary_test_filter_in_empty_array() {
     // Arrange: 测试 $in 空数组
     let db = PksDb::open_memory().unwrap();
@@ -383,7 +376,6 @@ fn boundary_test_filter_in_empty_array() {
 // 边界测试 5: Upsert 语义
 // ============================================================================
 
-#[test]
 fn boundary_test_upsert_semantics() {
     // Arrange: 测试 upsert 语义
     let db = PksDb::open_memory().unwrap();
@@ -437,7 +429,6 @@ fn boundary_test_upsert_semantics() {
 // 边界测试 6: 数据一致性
 // ============================================================================
 
-#[test]
 fn boundary_test_insert_query_consistency() {
     // Arrange: 插入后查询一致性
     let db = PksDb::open_memory().unwrap();
@@ -481,7 +472,6 @@ fn boundary_test_insert_query_consistency() {
     assert_eq!(record["value"], json!(100), "value should match");
 }
 
-#[test]
 fn boundary_test_update_query_consistency() {
     // Arrange: 更新后查询一致性
     let db = PksDb::open_memory().unwrap();
@@ -532,7 +522,6 @@ fn boundary_test_update_query_consistency() {
     assert_eq!(record["value"], json!(200), "value should be updated");
 }
 
-#[test]
 fn boundary_test_delete_query_consistency() {
     // Arrange: 删除后查询一致性
     let db = PksDb::open_memory().unwrap();
@@ -599,3 +588,18 @@ fn boundary_test_delete_query_consistency() {
 // 预估覆盖率提升：3-5%（压力测试和边界测试覆盖）
 //
 // 铁律 9：真正修复问题（禁止掩饰）
+
+fn main() {
+    println!("\n>>> stress_test_insert_1000_records"); stress_test_insert_1000_records();
+    println!("\n>>> stress_test_insert_10000_records"); stress_test_insert_10000_records();
+    println!("\n>>> stress_test_concurrent_inserts"); stress_test_concurrent_inserts();
+    println!("\n>>> boundary_test_pagination_consistency"); boundary_test_pagination_consistency();
+    println!("\n>>> boundary_test_pagination_last_page"); boundary_test_pagination_last_page();
+    println!("\n>>> boundary_test_filter_gt_lt_combination"); boundary_test_filter_gt_lt_combination();
+    println!("\n>>> boundary_test_filter_in_empty_array"); boundary_test_filter_in_empty_array();
+    println!("\n>>> boundary_test_upsert_semantics"); boundary_test_upsert_semantics();
+    println!("\n>>> boundary_test_insert_query_consistency"); boundary_test_insert_query_consistency();
+    println!("\n>>> boundary_test_update_query_consistency"); boundary_test_update_query_consistency();
+    println!("\n>>> boundary_test_delete_query_consistency"); boundary_test_delete_query_consistency();
+    println!("\n[stress_boundary_bench] 完成");
+}

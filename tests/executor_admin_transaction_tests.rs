@@ -1,0 +1,125 @@
+//! executor 管理与事务集成测试（admin metrics / transaction，经 PksDb::execute 驱动）
+//! 目标：executor/admin.rs (execute_metrics) /
+//!       executor/transaction.rs (execute_begin/commit/rollback + 错误分支)
+
+use serde_json::json;
+
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::PksDb;
+
+fn make_db() -> PksDb {
+    let db = PksDb::open_memory().expect("open_memory 失败");
+    let entity = EntityDef {
+        table_name: "t".to_string(),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    db.create_table(entity).expect("create_table 失败");
+    db
+}
+
+fn req(op: DsqpOperation) -> DsqpRequest {
+    DsqpRequest {
+        operation: op,
+        table: "t".into(),
+        ..Default::default()
+    }
+}
+
+// ---------------- executor/admin.rs ----------------
+
+#[test]
+fn execute_metrics_returns_snapshot() {
+    let db = make_db();
+    // 先做一次查询让计数器非零
+    let _ = db.execute(&req(DsqpOperation::Select));
+    let resp = db.execute(&req(DsqpOperation::Metrics)).expect("metrics ok");
+    assert_eq!(resp.status, "ok");
+    assert_eq!(resp.operation, "metrics");
+    assert_eq!(resp.data.len(), 1);
+    let row = &resp.data[0];
+    assert!(row.contains_key("query_count"));
+    assert!(row.contains_key("error_count"));
+    assert!(row.contains_key("total_latency_us"));
+    assert!(row.contains_key("avg_latency_us"));
+}
+
+// ---------------- executor/transaction.rs ----------------
+
+fn txn_id_of(resp: &pks_db::protocol::DsqpResponse) -> String {
+    resp.data[0]["transaction_id"]
+        .as_str()
+        .expect("transaction_id in response")
+        .to_string()
+}
+
+#[test]
+fn transaction_begin_returns_active_txn() {
+    let db = make_db();
+    let resp = db.execute(&req(DsqpOperation::Begin)).expect("begin ok");
+    assert_eq!(resp.status, "success");
+    let txn = txn_id_of(&resp);
+    assert!(txn.starts_with("txn_"));
+    assert_eq!(resp.data[0]["status"], json!("active"));
+    assert!(resp.data[0]["ttl_seconds"].as_u64().is_some());
+}
+
+#[test]
+fn transaction_begin_then_commit() {
+    let db = make_db();
+    let begin = db.execute(&req(DsqpOperation::Begin)).expect("begin ok");
+    let txn = txn_id_of(&begin);
+
+    let mut commit_req = req(DsqpOperation::Commit);
+    commit_req.via.insert("transaction_id".into(), txn);
+    let resp = db.execute(&commit_req).expect("commit ok");
+    assert_eq!(resp.status, "success");
+    assert_eq!(resp.operation, "commit");
+}
+
+#[test]
+fn transaction_begin_then_rollback() {
+    let db = make_db();
+    let begin = db.execute(&req(DsqpOperation::Begin)).expect("begin ok");
+    let txn = txn_id_of(&begin);
+
+    let mut rb_req = req(DsqpOperation::Rollback);
+    rb_req.via.insert("transaction_id".into(), txn);
+    let resp = db.execute(&rb_req).expect("rollback ok");
+    assert_eq!(resp.status, "success");
+    assert_eq!(resp.operation, "rollback");
+}
+
+#[test]
+fn transaction_commit_without_id_rejected() {
+    let db = make_db();
+    // 不提供 transaction_id → ValidationError
+    let res = db.execute(&req(DsqpOperation::Commit));
+    assert!(res.is_err());
+}
+
+#[test]
+fn transaction_commit_unknown_id_rejected() {
+    let db = make_db();
+    let mut commit_req = req(DsqpOperation::Commit);
+    commit_req
+        .via
+        .insert("transaction_id".into(), "txn_ghost_unknown".into());
+    // 未知 txn_id → TTL 检查或存储层报错
+    let res = db.execute(&commit_req);
+    assert!(res.is_err());
+}
+
+#[test]
+fn transaction_rollback_without_id_rejected() {
+    let db = make_db();
+    let res = db.execute(&req(DsqpOperation::Rollback));
+    assert!(res.is_err());
+}
