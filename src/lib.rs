@@ -41,6 +41,7 @@ pub mod metrics;
 pub mod monitoring;
 // SSRF 防护：出站 URL 安全校验（A-72/A-76/A-84-1 公共收敛点）
 pub mod net_guard;
+pub mod net_guard_core;
 pub mod plugin;
 pub mod protocol;
 pub mod storage;

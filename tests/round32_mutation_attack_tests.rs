@@ -11,7 +11,7 @@
 
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation, Pagination, OrderBy, SortDirection};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -83,7 +83,11 @@ fn mutation_attack_integer_overflow_i64_max() {
     let result = db.execute(&request);
 
     // Assert: 应该成功插入，不应该 panic
-    assert!(result.is_ok(), "Insert i64::MAX should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert i64::MAX should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -126,7 +130,11 @@ fn mutation_attack_integer_overflow_i64_min() {
     let result = db.execute(&request);
 
     // Assert: 应该成功插入，不应该 panic
-    assert!(result.is_ok(), "Insert i64::MIN should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert i64::MIN should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -169,7 +177,11 @@ fn mutation_attack_integer_overflow_zero() {
     let result = db.execute(&request);
 
     // Assert
-    assert!(result.is_ok(), "Insert zero should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert zero should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -212,7 +224,11 @@ fn mutation_attack_integer_overflow_negative() {
     let result = db.execute(&request);
 
     // Assert
-    assert!(result.is_ok(), "Insert negative should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert negative should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -337,7 +353,11 @@ fn mutation_attack_float_subnormal() {
     let result = db.execute(&request);
 
     // Assert
-    assert!(result.is_ok(), "Insert subnormal should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert subnormal should succeed: {:?}",
+        result.err()
+    );
 }
 
 // ============================================================================
@@ -367,7 +387,11 @@ fn mutation_attack_string_empty() {
     let result = db.execute(&request);
 
     // Assert
-    assert!(result.is_ok(), "Insert empty string should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert empty string should succeed: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -420,7 +444,11 @@ fn mutation_attack_string_null_bytes() {
     let result = db.execute(&request);
 
     // Assert: NUL 字节应该被处理，不应该 panic
-    assert!(result.is_ok(), "Insert NUL byte string should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert NUL byte string should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -440,7 +468,11 @@ fn mutation_attack_string_null_bytes() {
     assert_eq!(response.data.len(), 1, "Should find exactly 1 record");
 
     let record = &response.data[0];
-    assert_eq!(record["name"], json!("before\0after"), "NUL byte should be preserved");
+    assert_eq!(
+        record["name"],
+        json!("before\0after"),
+        "NUL byte should be preserved"
+    );
 }
 
 #[test]
@@ -466,7 +498,11 @@ fn mutation_attack_string_unicode() {
     let result = db.execute(&request);
 
     // Assert
-    assert!(result.is_ok(), "Insert Unicode should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert Unicode should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -486,7 +522,11 @@ fn mutation_attack_string_unicode() {
     assert_eq!(response.data.len(), 1, "Should find exactly 1 record");
 
     let record = &response.data[0];
-    assert_eq!(record["name"], json!("中文测试🎉🚀"), "Unicode should be preserved");
+    assert_eq!(
+        record["name"],
+        json!("中文测试🎉🚀"),
+        "Unicode should be preserved"
+    );
 }
 
 // ============================================================================
@@ -516,7 +556,11 @@ fn mutation_attack_bool_true() {
     let result = db.execute(&request);
 
     // Assert
-    assert!(result.is_ok(), "Insert true should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert true should succeed: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -542,7 +586,11 @@ fn mutation_attack_bool_false() {
     let result = db.execute(&request);
 
     // Assert
-    assert!(result.is_ok(), "Insert false should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert false should succeed: {:?}",
+        result.err()
+    );
 }
 
 // ============================================================================
@@ -805,7 +853,10 @@ fn mutation_attack_filter_in_mixed_types() {
 
     // 查询 id $in [1, "two", 3.0, true, null]
     let mut filters = HashMap::new();
-    filters.insert("id".to_string(), json!({"$in": [1, "two", 3.0, true, null]}));
+    filters.insert(
+        "id".to_string(),
+        json!({"$in": [1, "two", 3.0, true, null]}),
+    );
 
     let request = DsqpRequest {
         operation: DsqpOperation::Select,
@@ -905,7 +956,11 @@ fn mutation_attack_insert_then_immediate_query() {
     };
 
     let insert_result = db.execute(&insert_request);
-    assert!(insert_result.is_ok(), "Insert should succeed: {:?}", insert_result.err());
+    assert!(
+        insert_result.is_ok(),
+        "Insert should succeed: {:?}",
+        insert_result.err()
+    );
 
     // 立即查询
     let mut filters = HashMap::new();
@@ -919,7 +974,11 @@ fn mutation_attack_insert_then_immediate_query() {
     };
 
     let select_result = db.execute(&select_request);
-    assert!(select_result.is_ok(), "Select should succeed: {:?}", select_result.err());
+    assert!(
+        select_result.is_ok(),
+        "Select should succeed: {:?}",
+        select_result.err()
+    );
 
     // 验证数据完整性
     let response = select_result.unwrap();
@@ -960,7 +1019,11 @@ fn mutation_attack_update_then_immediate_query() {
         ..Default::default()
     };
     let update_result = db.execute(&update_request);
-    assert!(update_result.is_ok(), "Update should succeed: {:?}", update_result.err());
+    assert!(
+        update_result.is_ok(),
+        "Update should succeed: {:?}",
+        update_result.err()
+    );
 
     // 立即查询
     let mut filters = HashMap::new();
@@ -1012,7 +1075,11 @@ fn mutation_attack_delete_then_immediate_query() {
         ..Default::default()
     };
     let delete_result = db.execute(&delete_request);
-    assert!(delete_result.is_ok(), "Delete should succeed: {:?}", delete_result.err());
+    assert!(
+        delete_result.is_ok(),
+        "Delete should succeed: {:?}",
+        delete_result.err()
+    );
 
     // 立即查询
     let select_request = DsqpRequest {
@@ -1055,7 +1122,11 @@ fn mutation_attack_upsert_first_insert() {
     let result = db.execute(&request);
 
     // Assert
-    assert!(result.is_ok(), "First upsert should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "First upsert should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -1106,7 +1177,11 @@ fn mutation_attack_upsert_second_update() {
     let result = db.execute(&request2);
 
     // Assert
-    assert!(result.is_ok(), "Second upsert should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Second upsert should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -1126,8 +1201,16 @@ fn mutation_attack_upsert_second_update() {
     assert_eq!(response.data.len(), 1, "Should have exactly 1 record");
 
     let record = &response.data[0];
-    assert_eq!(record["name"], json!("second"), "name should be updated to 'second'");
-    assert_eq!(record["value"], json!(200), "value should be updated to 200");
+    assert_eq!(
+        record["name"],
+        json!("second"),
+        "name should be updated to 'second'"
+    );
+    assert_eq!(
+        record["value"],
+        json!(200),
+        "value should be updated to 200"
+    );
 }
 
 // ============================================================================

@@ -13,9 +13,9 @@
 //! 10. 安全边界：注入攻击、路径遍历、参数污染
 
 use pks_db::PksDb;
-use pks_db::mcp::server::{jsonrpc, McpServer};
-use pks_db::mcp::server::tools_translate::{translate_filters, parse_select};
-use serde_json::{json, Value};
+use pks_db::mcp::server::tools_translate::{parse_select, translate_filters};
+use pks_db::mcp::server::{McpServer, jsonrpc};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 // ===========================================================================
@@ -60,7 +60,10 @@ fn test_jsonrpc_request_invalid_json() {
     assert!(response.error.is_some(), "无效 JSON 应该返回错误");
     let error = response.error.unwrap();
     assert_eq!(error.code, -32700, "应该返回 Parse error");
-    assert!(error.message.contains("Parse error"), "错误消息应该包含 'Parse error'");
+    assert!(
+        error.message.contains("Parse error"),
+        "错误消息应该包含 'Parse error'"
+    );
 }
 
 #[test]
@@ -170,7 +173,10 @@ fn test_mcp_method_unknown_method() {
     assert!(response.error.is_some(), "未知方法应该返回错误");
     let error = response.error.unwrap();
     assert_eq!(error.code, -32601, "应该返回 Method not found");
-    assert!(error.message.contains("Method not found"), "错误消息应该包含 'Method not found'");
+    assert!(
+        error.message.contains("Method not found"),
+        "错误消息应该包含 'Method not found'"
+    );
 }
 
 #[test]
@@ -260,10 +266,13 @@ fn test_translate_filters_dollar_format() {
 fn test_translate_filters_logical_operators() {
     // BUG-35-018: 逻辑运算符应该递归翻译嵌套元素
     let mut filters = HashMap::new();
-    filters.insert("$or".to_string(), json!([
-        {"age": {">": 18}},
-        {"name": "John"}
-    ]));
+    filters.insert(
+        "$or".to_string(),
+        json!([
+            {"age": {">": 18}},
+            {"name": "John"}
+        ]),
+    );
 
     let result = translate_filters(&filters);
 
@@ -344,10 +353,16 @@ fn test_parse_select_cross_table_fields() {
     assert!(result.contains_key("orders"), "应该包含 orders 表");
 
     let main_fields = result.get("main").unwrap();
-    assert!(main_fields.contains(&"name".to_string()), "主表应该包含 name 字段");
+    assert!(
+        main_fields.contains(&"name".to_string()),
+        "主表应该包含 name 字段"
+    );
 
     let orders_fields = result.get("orders").unwrap();
-    assert!(orders_fields.contains(&"amount".to_string()), "orders 表应该包含 amount 字段");
+    assert!(
+        orders_fields.contains(&"amount".to_string()),
+        "orders 表应该包含 amount 字段"
+    );
 }
 
 #[test]
@@ -359,7 +374,10 @@ fn test_parse_select_non_string_values() {
     // 非字符串值应该被忽略，只有 "name" 应该被保留
     let main_fields = result.get("main").unwrap();
     assert_eq!(main_fields.len(), 1, "应该只有一个字段");
-    assert!(main_fields.contains(&"name".to_string()), "应该包含 name 字段");
+    assert!(
+        main_fields.contains(&"name".to_string()),
+        "应该包含 name 字段"
+    );
 }
 
 #[test]
@@ -371,7 +389,10 @@ fn test_parse_select_multiple_dots() {
     // 第一个点之前是表名，之后是字段名
     assert!(result.contains_key("a"), "应该包含 a 表");
     let a_fields = result.get("a").unwrap();
-    assert!(a_fields.contains(&"b.c".to_string()), "字段名应该保留完整的剩余部分");
+    assert!(
+        a_fields.contains(&"b.c".to_string()),
+        "字段名应该保留完整的剩余部分"
+    );
 }
 
 // ===========================================================================
@@ -452,7 +473,10 @@ fn test_null_id() {
     let response = server.handle_raw(raw);
 
     // null id 应该正确处理
-    assert!(response.result.is_some() || response.error.is_some(), "应该有结果或错误");
+    assert!(
+        response.result.is_some() || response.error.is_some(),
+        "应该有结果或错误"
+    );
 }
 
 #[test]

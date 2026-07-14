@@ -1,7 +1,7 @@
 //! 调试 pipeline condition 的实际行为
 
-use std::collections::HashMap;
 use serde_json::json;
+use std::collections::HashMap;
 
 use pks_db::storage::pipeline_condition::WhenCondition;
 
@@ -41,4 +41,3 @@ fn debug_numeric_comparison() {
 
     assert!(result1 || result2, "至少一种格式应该返回 true");
 }
-

@@ -79,7 +79,7 @@ impl GpuContext {
         let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
             .map_err(|e| format!("Failed to allocate memory: {}", e))?;
         // BUG-GPU-01 修复：添加边界检查，防止buffer溢出
-        let data_bytes = data.len() * std::mem::size_of::<f32>();
+        let data_bytes = std::mem::size_of_val(data);
         let data_bytes_u64 = data_bytes as u64;
         if data_bytes_u64 > mem_reqs.size {
             return Err(format!(

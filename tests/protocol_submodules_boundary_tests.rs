@@ -15,16 +15,14 @@ use std::str::FromStr;
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
 use rstest::rstest;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use pks_db::protocol::audit_log::{AuditEntry, AuditLogBuffer};
 use pks_db::protocol::audit_log_helpers::{is_leap_year, unix_to_utc};
 use pks_db::protocol::event::{ChangeEvent, ChangeEventType};
 use pks_db::protocol::operation::DsqpOperation;
 use pks_db::protocol::response::DsqpResponse;
-use pks_db::protocol::response_batch::{
-    DsqpBatchTransaction, DsqpInteractiveTransaction,
-};
+use pks_db::protocol::response_batch::{DsqpBatchTransaction, DsqpInteractiveTransaction};
 use pks_db::protocol::response_warning::DsqpWarning;
 
 // ===========================================================================
@@ -49,11 +47,14 @@ fn audit_entry_preserves_max_rows_affected_through_serde() {
 
     // Act
     let json_str = serde_json::to_string(&entry).expect("序列化不应失败");
-    let parsed: AuditEntry =
-        serde_json::from_str(&json_str).expect("反序列化不应失败");
+    let parsed: AuditEntry = serde_json::from_str(&json_str).expect("反序列化不应失败");
 
     // Assert
-    assert_eq!(parsed.rows_affected, u64::MAX, "rows_affected 上界应原样保留");
+    assert_eq!(
+        parsed.rows_affected,
+        u64::MAX,
+        "rows_affected 上界应原样保留"
+    );
     assert_eq!(parsed.trace_id.as_deref(), Some("trace-1"));
 }
 
@@ -75,8 +76,7 @@ fn audit_entry_preserves_empty_string_and_none_fields_through_serde() {
 
     // Act
     let json_str = serde_json::to_string(&entry).expect("序列化不应失败");
-    let parsed: AuditEntry =
-        serde_json::from_str(&json_str).expect("反序列化不应失败");
+    let parsed: AuditEntry = serde_json::from_str(&json_str).expect("反序列化不应失败");
 
     // Assert — 空串不应被丢弃，None 字段 JSON 中为 null
     assert_eq!(parsed.timestamp, "");
@@ -111,7 +111,10 @@ fn audit_entry_clone_is_independent_from_original() {
 
     // Assert — 原始实例不受影响
     assert_eq!(original.agent_id, "a", "原始 agent_id 不应被副本修改影响");
-    assert_eq!(original.rows_affected, 5, "原始 rows_affected 不应被副本修改影响");
+    assert_eq!(
+        original.rows_affected, 5,
+        "原始 rows_affected 不应被副本修改影响"
+    );
     assert_eq!(copy.agent_id, "changed");
 }
 
@@ -135,7 +138,10 @@ fn audit_entry_debug_output_contains_key_fields() {
     let debug_str = format!("{:?}", entry);
 
     // Assert — Debug 应暴露结构体字段名
-    assert!(debug_str.contains("agent_id"), "Debug 应含 agent_id 字段，实际: {debug_str}");
+    assert!(
+        debug_str.contains("agent_id"),
+        "Debug 应含 agent_id 字段，实际: {debug_str}"
+    );
     assert!(debug_err_contains_both(&debug_str, "agent-debug", "delete"));
 }
 
@@ -158,8 +164,7 @@ fn audit_entry_preserves_unicode_and_control_chars_in_strings() {
 
     // Act
     let json_str = serde_json::to_string(&entry).expect("序列化不应失败");
-    let parsed: AuditEntry =
-        serde_json::from_str(&json_str).expect("反序列化不应失败");
+    let parsed: AuditEntry = serde_json::from_str(&json_str).expect("反序列化不应失败");
 
     // Assert — 特殊字符原样往返
     assert_eq!(parsed.agent_id, raw, "Unicode/控制字符应原样保留");
@@ -209,7 +214,10 @@ fn audit_log_buffer_recent_limit_one_returns_latest_only() {
 
     // Assert — 倒序，limit=1 取最新（最后写入的 third）
     assert_eq!(result.len(), 1);
-    assert_eq!(result[0].agent_id, "third", "recent(1) 应返回最新写入的条目");
+    assert_eq!(
+        result[0].agent_id, "third",
+        "recent(1) 应返回最新写入的条目"
+    );
 }
 
 // ===========================================================================
@@ -236,13 +244,17 @@ fn unix_to_utc_last_second_of_day_has_max_time_components() {
 
     // Assert
     assert_eq!((year, month, day), (1970, 1, 1));
-    assert_eq!((hour, minute, second), (23, 59, 59), "一天最后一秒应为 23:59:59");
+    assert_eq!(
+        (hour, minute, second),
+        (23, 59, 59),
+        "一天最后一秒应为 23:59:59"
+    );
 }
 
 /// is_leap_year 对 0 与 u32::MAX 应给出确定的布尔判定（边界不 panic）。
 #[rstest]
-#[case(0, true)]          // 0 是 4 的倍数且非 100 倍数 → 闰年
-#[case(u32::MAX, false)]   // 4294967295 非 4 倍数 → 非闰年
+#[case(0, true)] // 0 是 4 的倍数且非 100 倍数 → 闰年
+#[case(u32::MAX, false)] // 4294967295 非 4 倍数 → 非闰年
 fn is_leap_year_extreme_year_values(#[case] year: u32, #[case] expected: bool) {
     // Act
     let result = is_leap_year(year);
@@ -350,7 +362,11 @@ fn change_event_type_equality_distinguishes_variants(
     #[case] expected_equal: bool,
 ) {
     // Act-Assert
-    assert_eq!(a == b, expected_equal, "{a:?} == {b:?} 应为 {expected_equal}");
+    assert_eq!(
+        a == b,
+        expected_equal,
+        "{a:?} == {b:?} 应为 {expected_equal}"
+    );
 }
 
 // ===========================================================================
@@ -385,10 +401,7 @@ fn operation_from_str_internal_whitespace_rejected(#[case] input: &str) {
 
     // Assert
     let err = result.expect_err("含空白/制表符的输入应被拒绝");
-    assert!(
-        err.contains("未知操作"),
-        "错误应说明未知操作，实际: {err}"
-    );
+    assert!(err.contains("未知操作"), "错误应说明未知操作，实际: {err}");
 }
 
 /// DsqpOperation::from_str 接收超长未知字符串应返回错误且不 panic。
@@ -423,11 +436,14 @@ fn batch_transaction_preserves_timeout_extremes_through_serde(#[case] timeout: u
 
     // Act
     let json_str = serde_json::to_string(&batch).expect("序列化失败");
-    let parsed: DsqpBatchTransaction =
-        serde_json::from_str(&json_str).expect("反序列化失败");
+    let parsed: DsqpBatchTransaction = serde_json::from_str(&json_str).expect("反序列化失败");
 
     // Assert
-    assert_eq!(parsed.timeout_ms, Some(timeout), "timeout_ms={timeout} 应原样保留");
+    assert_eq!(
+        parsed.timeout_ms,
+        Some(timeout),
+        "timeout_ms={timeout} 应原样保留"
+    );
 }
 
 /// DsqpBatchTransaction 的 isolation_level 为空串时应原样保留（不当作缺失）。
@@ -442,8 +458,7 @@ fn batch_transaction_preserves_empty_isolation_level_string() {
 
     // Act
     let json_str = serde_json::to_string(&batch).expect("序列化失败");
-    let parsed: DsqpBatchTransaction =
-        serde_json::from_str(&json_str).expect("反序列化失败");
+    let parsed: DsqpBatchTransaction = serde_json::from_str(&json_str).expect("反序列化失败");
 
     // Assert
     assert_eq!(
@@ -460,13 +475,15 @@ fn interactive_transaction_optional_fields_default_when_omitted_in_json() {
     let json_str = r#"{"transaction_id":"tx-1","operation":"begin"}"#;
 
     // Act
-    let parsed: DsqpInteractiveTransaction =
-        serde_json::from_str(json_str).expect("反序列化失败");
+    let parsed: DsqpInteractiveTransaction = serde_json::from_str(json_str).expect("反序列化失败");
 
     // Assert
     assert_eq!(parsed.transaction_id, "tx-1");
     assert_eq!(parsed.operation, DsqpOperation::Begin);
-    assert_eq!(parsed.isolation_level, None, "isolation_level 缺省应为 None");
+    assert_eq!(
+        parsed.isolation_level, None,
+        "isolation_level 缺省应为 None"
+    );
     assert!(parsed.batch.is_empty(), "batch 缺省应为空数组");
 }
 
@@ -512,7 +529,10 @@ fn dry_run_result_valid_true_ignores_non_empty_errors() {
     // Assert — valid=true 时 errors 应被忽略，无错误消息
     assert_eq!(resp.status, "success");
     assert_eq!(resp.valid, Some(true));
-    assert!(resp.error.is_none(), "valid=true 时即使 errors 非空也不应生成 error");
+    assert!(
+        resp.error.is_none(),
+        "valid=true 时即使 errors 非空也不应生成 error"
+    );
     assert!(resp.error_code.is_none());
 }
 
@@ -528,7 +548,10 @@ fn dry_run_result_invalid_empty_errors_uses_generic_fallback_message() {
         error_msg, "Validation failed",
         "errors 为空时应使用通用兜底消息，实际: {error_msg}"
     );
-    assert_eq!(resp.error_code, Some(pks_db::protocol::DsqpErrorCode::InvalidRequest));
+    assert_eq!(
+        resp.error_code,
+        Some(pks_db::protocol::DsqpErrorCode::InvalidRequest)
+    );
 }
 
 /// explain_result 传入空对象 plan `{}` 应原样保留并标记 success。
@@ -581,7 +604,10 @@ fn result_truncated_usize_max_preserved_in_message() {
         "消息应含 usize::MAX 原值，实际: {}",
         warning.message
     );
-    assert!(warning.fields.is_none(), "result_truncated 的 fields 应为 None");
+    assert!(
+        warning.fields.is_none(),
+        "result_truncated 的 fields 应为 None"
+    );
 }
 
 /// DsqpWarning 空 code 与空 message 应通过 serde 往返保留。

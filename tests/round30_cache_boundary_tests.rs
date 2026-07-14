@@ -13,8 +13,8 @@
 // 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
 // ttl_bridge 已删（commit 7346aaca），register_ttl/has_ttl/is_expired 改用本地 TtlManager 实例。
 use pks_db::cache::{CacheManager, CacheStats};
-use pks_db::storage::ttl::TtlManager;
 use pks_db::protocol::DsqpResponse;
+use pks_db::storage::ttl::TtlManager;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -123,7 +123,10 @@ fn test_cache_basic_put_get() {
         status: "success".into(),
         table: "test_table".into(),
         operation: "select".into(),
-        data: vec![std::collections::HashMap::from([("key".into(), "value".into())])],
+        data: vec![std::collections::HashMap::from([(
+            "key".into(),
+            "value".into(),
+        )])],
         total: Some(1),
         ..Default::default()
     };
@@ -497,7 +500,12 @@ fn test_cache_zero_duration_ttl() {
         ..Default::default()
     };
 
-    put(fp.to_string(), response.clone(), Some(Duration::from_secs(0)), "test_table");
+    put(
+        fp.to_string(),
+        response.clone(),
+        Some(Duration::from_secs(0)),
+        "test_table",
+    );
 
     // TTL=0 可能立即过期或使用默认 TTL
     let result = get(fp);
@@ -516,7 +524,12 @@ fn test_cache_very_large_duration_ttl() {
     };
 
     // Duration::MAX 是非常大的值
-    put(fp.to_string(), response.clone(), Some(Duration::MAX), "test_table");
+    put(
+        fp.to_string(),
+        response.clone(),
+        Some(Duration::MAX),
+        "test_table",
+    );
 
     let result = get(fp);
     assert!(result.is_some() || result.is_none(), "不应该 panic");
@@ -525,13 +538,7 @@ fn test_cache_very_large_duration_ttl() {
 #[test]
 fn test_cache_unicode_table_name() {
     // BUG-30-021: Unicode 表名应该安全处理
-    let unicode_tables = vec![
-        "测试表",
-        "Таблица",
-        "테이블",
-        "table🚀",
-        "TABLE",
-    ];
+    let unicode_tables = vec!["测试表", "Таблица", "테이블", "table🚀", "TABLE"];
 
     for table in &unicode_tables {
         let fp = format!("fp_unicode_{}", table);
@@ -560,7 +567,10 @@ fn test_cache_response_with_large_data() {
 
     // 创建一个包含大量数据的响应
     let large_value = serde_json::json!({"key": "x".repeat(100_000)});
-    let large_data = vec![std::collections::HashMap::from([("key".into(), large_value)])];
+    let large_data = vec![std::collections::HashMap::from([(
+        "key".into(),
+        large_value,
+    )])];
 
     let response = DsqpResponse {
         status: "success".into(),

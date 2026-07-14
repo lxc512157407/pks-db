@@ -11,8 +11,8 @@
 //! 铁16/17：集成测试放 tests/，AAA 三段式，精确断言
 //! 攻击性测试：极限场景 + 攻击向量
 
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::{PksDb, entity::EntityDef, entity::FieldDef, entity::FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -224,7 +224,11 @@ mod extreme_boundary_tests {
         for i in 0..1000 {
             fields.push(FieldDef {
                 name: format!("field_{}", i),
-                field_type: if i == 0 { FieldType::I64 } else { FieldType::String },
+                field_type: if i == 0 {
+                    FieldType::I64
+                } else {
+                    FieldType::String
+                },
                 primary_key: i == 0,
                 nullable: i != 0,
                 indexed: false,
@@ -393,9 +397,8 @@ mod concurrency_race_tests {
         // Act: 10个线程同时删除不同表
         for i in 0..10 {
             let db_clone = Arc::clone(&db);
-            let handle = thread::spawn(move || {
-                db_clone.drop_table(&format!("table_to_drop_{}", i))
-            });
+            let handle =
+                thread::spawn(move || db_clone.drop_table(&format!("table_to_drop_{}", i)));
             handles.push(handle);
         }
 
@@ -450,7 +453,11 @@ mod resource_exhaustion_tests {
         }
 
         // Assert: 至少应该能创建1000个表
-        assert!(success_count >= 1000, "应该至少能创建1000个表，实际: {}", success_count);
+        assert!(
+            success_count >= 1000,
+            "应该至少能创建1000个表，实际: {}",
+            success_count
+        );
 
         // 验证list_tables性能
         let tables = db.list_tables();
@@ -637,7 +644,10 @@ mod data_corruption_tests {
 
         // 验证其他表没有被删除
         let tables = db.list_tables();
-        assert!(tables.contains(&String::from("injection_test")), "当前表应该存在");
+        assert!(
+            tables.contains(&String::from("injection_test")),
+            "当前表应该存在"
+        );
     }
 
     /// 测试：路径遍历注入

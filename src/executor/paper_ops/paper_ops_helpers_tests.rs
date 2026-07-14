@@ -7,12 +7,15 @@
 
 use super::*;
 use crate::storage::materialized_view::{AggFn, ViewQueryResult};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 构造单字段 HashMap。
 fn data_map(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
 }
 
 // ===== parse_create_view_params =====
@@ -24,7 +27,10 @@ fn parse_create_view_params_returns_name_and_default_type() {
 
     let result = parse_create_view_params(&data);
 
-    assert_eq!(result, Some(("myview".to_string(), "projection".to_string())));
+    assert_eq!(
+        result,
+        Some(("myview".to_string(), "projection".to_string()))
+    );
 }
 
 /// 空 view_name 返回 None。
@@ -153,7 +159,10 @@ fn build_view_error_response_has_error_status() {
 
     assert_eq!(resp.status, "error");
     assert_eq!(resp.error.as_deref(), Some("boom"));
-    assert_eq!(resp.error_code, Some(crate::protocol::DsqpErrorCode::InternalError));
+    assert_eq!(
+        resp.error_code,
+        Some(crate::protocol::DsqpErrorCode::InternalError)
+    );
 }
 
 /// build_view_query_response 对 Rows 结果设置 total=行数。

@@ -88,7 +88,11 @@ fn bug_18_001_max_steps_inconsistency() {
     // 测试 1: 串行模式 20 步应该通过
     let mut steps = Vec::new();
     for i in 0..20 {
-        steps.push(create_step(&format!("step_{}", i), "insert", "test_max_steps"));
+        steps.push(create_step(
+            &format!("step_{}", i),
+            "insert",
+            "test_max_steps",
+        ));
     }
 
     let req = DsqpRequest {

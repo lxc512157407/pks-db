@@ -74,10 +74,10 @@ impl IndexLru {
             prev: self.tail,
             next: None,
         };
-        if let Some(tail_idx) = self.tail {
-            if let Some(tail_node) = self.nodes.get_mut(&tail_idx) {
-                tail_node.next = Some(block_idx);
-            }
+        if let Some(tail_idx) = self.tail
+            && let Some(tail_node) = self.nodes.get_mut(&tail_idx)
+        {
+            tail_node.next = Some(block_idx);
         }
         self.nodes.insert(block_idx, node);
         self.tail = Some(block_idx);

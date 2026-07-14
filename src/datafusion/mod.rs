@@ -25,6 +25,8 @@ pub mod context;
 pub mod pks_provider;
 #[cfg(feature = "sql-compat")]
 pub mod router;
+#[cfg(feature = "sql-compat")]
+pub mod router_utils;
 
 pub use cache::{CacheStats, DataFusionCache};
 pub use context::PksSessionContext;

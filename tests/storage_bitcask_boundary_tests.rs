@@ -35,12 +35,12 @@ use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::json;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use pks_db::storage::bitcask::core::BitcaskCore;
 use pks_db::storage::core::StorageCore;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::PksDb;
 
 // ============================================================================
 // 测试辅助函数
@@ -97,7 +97,11 @@ fn delete_request(table: &str, filters: HashMap<String, serde_json::Value>) -> D
     }
 }
 
-fn update_request(table: &str, filters: HashMap<String, serde_json::Value>, data: serde_json::Value) -> DsqpRequest {
+fn update_request(
+    table: &str,
+    filters: HashMap<String, serde_json::Value>,
+    data: serde_json::Value,
+) -> DsqpRequest {
     DsqpRequest {
         operation: DsqpOperation::Update,
         table: table.to_string(),
@@ -107,7 +111,12 @@ fn update_request(table: &str, filters: HashMap<String, serde_json::Value>, data
     }
 }
 
-fn select_request(table: &str, filters: Option<HashMap<String, serde_json::Value>>, limit: Option<u64>, offset: Option<u64>) -> DsqpRequest {
+fn select_request(
+    table: &str,
+    filters: Option<HashMap<String, serde_json::Value>>,
+    limit: Option<u64>,
+    offset: Option<u64>,
+) -> DsqpRequest {
     let pagination = match (limit, offset) {
         (Some(limit), offset) => Some(Pagination {
             limit,
@@ -260,11 +269,14 @@ fn test_bitcask_engine_insert_short_string_succeeds() {
     let db = make_db_with_table("users");
 
     // Act - 插入短字符串记录
-    let result = db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice",
-        "data": "x"
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice",
+            "data": "x"
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "短字符串应成功");
@@ -278,11 +290,14 @@ fn test_bitcask_engine_insert_long_string_succeeds() {
     let long_string = "x".repeat(10240); // 10KB
 
     // Act - 插入长字符串记录
-    let result = db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice",
-        "data": long_string
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice",
+            "data": long_string
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "长字符串应成功");
@@ -295,11 +310,14 @@ fn test_bitcask_engine_insert_empty_string_succeeds() {
     let db = make_db_with_table("users");
 
     // Act - 插入空字符串值
-    let result = db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "",
-        "data": "test"
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "",
+            "data": "test"
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "空字符串值应成功");
@@ -312,12 +330,15 @@ fn test_bitcask_engine_double_delete_succeeds() {
     let db = make_db_with_table("users");
 
     // 先插入
-    db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice",
-        "data": "test"
-    })))
-        .expect("insert 应成功");
+    db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice",
+            "data": "test"
+        }),
+    ))
+    .expect("insert 应成功");
 
     // 第一次删除
     let mut filters = HashMap::new();
@@ -358,12 +379,15 @@ fn test_bitcask_engine_scan_limit_zero_returns_empty() {
     let db = make_db_with_table("users");
 
     // 插入一些数据
-    db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice",
-        "data": "test"
-    })))
-        .expect("insert 应成功");
+    db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice",
+            "data": "test"
+        }),
+    ))
+    .expect("insert 应成功");
 
     // Act
     let result = db.execute(&select_request("users", None, Some(0), None));
@@ -381,12 +405,15 @@ fn test_bitcask_engine_scan_limit_one_returns_single_row() {
 
     // 插入多行
     for i in 1..=3 {
-        db.execute(&insert_request("users", json!({
-            "id": i,
-            "name": format!("User{}", i),
-            "data": "test"
-        })))
-            .expect("insert 应成功");
+        db.execute(&insert_request(
+            "users",
+            json!({
+                "id": i,
+                "name": format!("User{}", i),
+                "data": "test"
+            }),
+        ))
+        .expect("insert 应成功");
     }
 
     // Act
@@ -407,12 +434,15 @@ fn test_bitcask_engine_scan_offset_exceeds_rows_returns_empty() {
     let db = make_db_with_table("users");
 
     // 插入单行
-    db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice",
-        "data": "test"
-    })))
-        .expect("insert 应成功");
+    db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice",
+            "data": "test"
+        }),
+    ))
+    .expect("insert 应成功");
 
     // Act - 必须指定 limit，否则 offset 不会生效
     let result = db.execute(&select_request("users", None, Some(100), Some(10)));
@@ -431,12 +461,15 @@ fn test_bitcask_engine_scan_limit_offset_combination() {
 
     // 插入 10 行
     for i in 1..=10 {
-        db.execute(&insert_request("users", json!({
-            "id": i,
-            "name": format!("User{}", i),
-            "data": "test"
-        })))
-            .expect("insert 应成功");
+        db.execute(&insert_request(
+            "users",
+            json!({
+                "id": i,
+                "name": format!("User{}", i),
+                "data": "test"
+            }),
+        ))
+        .expect("insert 应成功");
     }
 
     // Act: offset=5, limit=3 应返回 3 行
@@ -459,12 +492,15 @@ fn test_bitcask_engine_query_nonexistent_field_returns_empty() {
     let db = make_db_with_table("users");
 
     // 插入数据
-    db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice",
-        "data": "test"
-    })))
-        .expect("insert 应成功");
+    db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice",
+            "data": "test"
+        }),
+    ))
+    .expect("insert 应成功");
 
     // Act - 查询不存在的字段
     let mut filters = HashMap::new();
@@ -485,12 +521,15 @@ fn test_bitcask_engine_query_empty_filters_returns_all() {
 
     // 插入 3 行
     for i in 1..=3 {
-        db.execute(&insert_request("users", json!({
-            "id": i,
-            "name": format!("User{}", i),
-            "data": "test"
-        })))
-            .expect("insert 应成功");
+        db.execute(&insert_request(
+            "users",
+            json!({
+                "id": i,
+                "name": format!("User{}", i),
+                "data": "test"
+            }),
+        ))
+        .expect("insert 应成功");
     }
 
     // Act - 空过滤器
@@ -512,20 +551,26 @@ fn test_bitcask_engine_compound_filter_boundary() {
 
     // 插入数据
     for i in 1..=10 {
-        db.execute(&insert_request("users", json!({
-            "id": i,
-            "name": format!("User{}", i),
-            "data": if i % 2 == 0 { "even" } else { "odd" }
-        })))
-            .expect("insert 应成功");
+        db.execute(&insert_request(
+            "users",
+            json!({
+                "id": i,
+                "name": format!("User{}", i),
+                "data": if i % 2 == 0 { "even" } else { "odd" }
+            }),
+        ))
+        .expect("insert 应成功");
     }
 
     // Act: 使用正确的复合查询语法（$and）
     let mut filters = HashMap::new();
-    filters.insert("$and".to_string(), json!([
-        {"id": {"$gt": 5}},
-        {"data": "even"}
-    ]));
+    filters.insert(
+        "$and".to_string(),
+        json!([
+            {"id": {"$gt": 5}},
+            {"data": "even"}
+        ]),
+    );
     let result = db.execute(&select_request("users", Some(filters), None, None));
 
     // Assert
@@ -547,9 +592,13 @@ fn test_bitcask_engine_update_nonexistent_row_succeeds() {
     // Act - 更新不存在的行
     let mut filters = HashMap::new();
     filters.insert("id".to_string(), json!(999));
-    let result = db.execute(&update_request("users", filters, json!({
-        "name": "Updated"
-    })));
+    let result = db.execute(&update_request(
+        "users",
+        filters,
+        json!({
+            "name": "Updated"
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "更新不存在的行应成功");
@@ -564,19 +613,26 @@ fn test_bitcask_engine_update_to_empty_field_succeeds() {
     let db = make_db_with_table("users");
 
     // 插入数据
-    db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice",
-        "data": "test"
-    })))
-        .expect("insert 应成功");
+    db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice",
+            "data": "test"
+        }),
+    ))
+    .expect("insert 应成功");
 
     // Act - 更新为空字符串
     let mut filters = HashMap::new();
     filters.insert("id".to_string(), json!(1));
-    let result = db.execute(&update_request("users", filters, json!({
-        "name": ""
-    })));
+    let result = db.execute(&update_request(
+        "users",
+        filters,
+        json!({
+            "name": ""
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "更新为空字段应成功");
@@ -593,11 +649,14 @@ fn test_bitcask_engine_single_operation_succeeds() {
     let db = make_db_with_table("users");
 
     // Act - 单元素插入
-    let result = db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice",
-        "data": "test"
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice",
+            "data": "test"
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "单元素操作应成功");
@@ -611,11 +670,14 @@ fn test_bitcask_engine_multiple_operations_succeeds() {
 
     // Act - 多次连续插入
     for i in 1..=100 {
-        let result = db.execute(&insert_request("users", json!({
-            "id": i,
-            "name": format!("User{}", i),
-            "data": "test"
-        })));
+        let result = db.execute(&insert_request(
+            "users",
+            json!({
+                "id": i,
+                "name": format!("User{}", i),
+                "data": "test"
+            }),
+        ));
         assert!(result.is_ok(), "第 {} 次插入应成功", i);
     }
 
@@ -637,11 +699,14 @@ fn test_bitcask_engine_insert_null_value_succeeds() {
     let db = make_db_with_table("users");
 
     // Act - 插入 null 值
-    let result = db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice",
-        "data": null
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice",
+            "data": null
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "null 值应成功");
@@ -654,11 +719,14 @@ fn test_bitcask_engine_insert_extreme_numbers_succeeds() {
     let db = make_db_with_table("users");
 
     // Act - 插入极值数值
-    let result = db.execute(&insert_request("users", json!({
-        "id": i64::MAX,
-        "name": "Max",
-        "data": "test"
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": i64::MAX,
+            "name": "Max",
+            "data": "test"
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "i64::MAX 应成功");
@@ -671,11 +739,14 @@ fn test_bitcask_engine_insert_negative_number_succeeds() {
     let db = make_db_with_table("users");
 
     // Act - 插入负数
-    let result = db.execute(&insert_request("users", json!({
-        "id": -1,
-        "name": "Negative",
-        "data": "test"
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": -1,
+            "name": "Negative",
+            "data": "test"
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "负数应成功");
@@ -689,11 +760,14 @@ fn test_bitcask_engine_insert_float_boundaries_succeeds() {
 
     // Act - 插入浮点边界值
     for value in [f64::MIN, f64::MAX, f64::INFINITY, f64::NEG_INFINITY] {
-        let result = db.execute(&insert_request("users", json!({
-            "id": 1,
-            "name": "FloatTest",
-            "data": value
-        })));
+        let result = db.execute(&insert_request(
+            "users",
+            json!({
+                "id": 1,
+                "name": "FloatTest",
+                "data": value
+            }),
+        ));
         assert!(result.is_ok(), "浮点边界值 {} 应成功", value);
     }
 }
@@ -705,11 +779,14 @@ fn test_bitcask_engine_insert_nan_succeeds() {
     let db = make_db_with_table("users");
 
     // Act - 插入 NaN
-    let result = db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "NanTest",
-        "data": f64::NAN
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "NanTest",
+            "data": f64::NAN
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "NaN 应成功");
@@ -726,11 +803,14 @@ fn test_bitcask_engine_insert_nul_character_succeeds() {
     let db = make_db_with_table("users");
 
     // Act - 插入包含 NUL 的字符串
-    let result = db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice\0Bob",
-        "data": "test"
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice\0Bob",
+            "data": "test"
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "包含 NUL 的字符串应成功");
@@ -743,11 +823,14 @@ fn test_bitcask_engine_insert_unicode_succeeds() {
     let db = make_db_with_table("users");
 
     // Act - 插入 Unicode 字符
-    let result = db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "你好世界🌍🎉",
-        "data": "test"
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "你好世界🌍🎉",
+            "data": "test"
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "Unicode 字符应成功");
@@ -761,11 +844,14 @@ fn test_bitcask_engine_insert_very_long_string_succeeds() {
     let long_string = "x".repeat(100_000); // 100KB
 
     // Act - 插入超长字符串
-    let result = db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": &long_string,
-        "data": "test"
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": &long_string,
+            "data": "test"
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "超长字符串应成功");
@@ -779,11 +865,14 @@ fn test_bitcask_engine_insert_control_characters_succeeds() {
 
     // Act - 插入包含控制字符的字符串
     let control_string = "Hello\n\t\rWorld\x00\x1b";
-    let result = db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": control_string,
-        "data": "test"
-    })));
+    let result = db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": control_string,
+            "data": "test"
+        }),
+    ));
 
     // Assert
     assert!(result.is_ok(), "包含控制字符的字符串应成功");
@@ -800,12 +889,15 @@ fn test_bitcask_engine_query_empty_string_succeeds() {
     let db = make_db_with_table("users");
 
     // 插入空字符串
-    db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "",
-        "data": "test"
-    })))
-        .expect("insert 应成功");
+    db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "",
+            "data": "test"
+        }),
+    ))
+    .expect("insert 应成功");
 
     // Act - 查询空字符串
     let mut filters = HashMap::new();
@@ -826,12 +918,15 @@ fn test_bitcask_engine_like_query_boundary() {
 
     // 插入测试数据
     for name in ["Alice", "Bob", "Charlie", "David"] {
-        db.execute(&insert_request("users", json!({
-            "id": name.len(),
-            "name": name,
-            "data": "test"
-        })))
-            .expect("insert 应成功");
+        db.execute(&insert_request(
+            "users",
+            json!({
+                "id": name.len(),
+                "name": name,
+                "data": "test"
+            }),
+        ))
+        .expect("insert 应成功");
     }
 
     // Act - 查询以 A 开头的名字
@@ -856,12 +951,15 @@ fn test_bitcask_engine_read_uncommitted() {
     let db = make_db_with_table("users");
 
     // 插入数据（无显式事务，直接提交）
-    db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Alice",
-        "data": "test"
-    })))
-        .expect("insert 应成功");
+    db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Alice",
+            "data": "test"
+        }),
+    ))
+    .expect("insert 应成功");
 
     // Act - 立即查询
     let mut filters = HashMap::new();
@@ -893,7 +991,11 @@ fn test_bitcask_put_get_roundtrip_invariant() {
     // Assert
     assert!(put_result.is_ok(), "put 应成功");
     assert!(get_result.is_ok(), "get 应成功");
-    assert_eq!(get_result.unwrap(), Some(value.to_vec()), "get 应返回写入的值");
+    assert_eq!(
+        get_result.unwrap(),
+        Some(value.to_vec()),
+        "get 应返回写入的值"
+    );
 }
 
 /// BitcaskCore 确定性不变量测试：delete 后 get 应返回 None
@@ -954,7 +1056,11 @@ fn test_bitcask_overwrite_keeps_latest_value_invariant() {
 
     // Assert
     assert!(get_result.is_ok(), "get 应成功");
-    assert_eq!(get_result.unwrap(), Some(value2.to_vec()), "应保留最新写入的值");
+    assert_eq!(
+        get_result.unwrap(),
+        Some(value2.to_vec()),
+        "应保留最新写入的值"
+    );
 }
 
 /// BitcaskEngine 确定性不变量测试：多次插入后 count 应匹配
@@ -966,11 +1072,14 @@ fn test_bitcask_sequential_insert_count_invariant() {
 
     // Arrange - 插入指定数量的行
     for i in 0..insert_count {
-        let result = db.execute(&insert_request("users", json!({
-            "id": i,
-            "name": format!("User{}", i),
-            "data": "test"
-        })));
+        let result = db.execute(&insert_request(
+            "users",
+            json!({
+                "id": i,
+                "name": format!("User{}", i),
+                "data": "test"
+            }),
+        ));
         assert!(result.is_ok(), "第 {} 次插入应成功", i);
     }
 
@@ -979,7 +1088,11 @@ fn test_bitcask_sequential_insert_count_invariant() {
 
     // Assert
     assert!(select_result.is_ok(), "查询应成功");
-    assert_eq!(select_result.unwrap().data.len(), insert_count, "插入行数应匹配");
+    assert_eq!(
+        select_result.unwrap().data.len(),
+        insert_count,
+        "插入行数应匹配"
+    );
 }
 
 // ============================================================================
@@ -1039,12 +1152,15 @@ fn test_bitcask_scan_limit_boundary(#[case] limit: u64, #[case] expected: u64) {
 
     // 插入足够的数据
     for i in 1..=100 {
-        db.execute(&insert_request("users", json!({
-            "id": i,
-            "name": format!("User{}", i),
-            "data": "test"
-        })))
-            .expect("insert 应成功");
+        db.execute(&insert_request(
+            "users",
+            json!({
+                "id": i,
+                "name": format!("User{}", i),
+                "data": "test"
+            }),
+        ))
+        .expect("insert 应成功");
     }
 
     // Act
@@ -1063,12 +1179,15 @@ fn test_bitcask_scan_limit_zero_rejected() {
     let db = make_db_with_table("users");
 
     // 插入数据
-    db.execute(&insert_request("users", json!({
-        "id": 1,
-        "name": "Test",
-        "data": "test"
-    })))
-        .expect("insert 应成功");
+    db.execute(&insert_request(
+        "users",
+        json!({
+            "id": 1,
+            "name": "Test",
+            "data": "test"
+        }),
+    ))
+    .expect("insert 应成功");
 
     // Act
     let result = db.execute(&select_request("users", None, Some(0), None));
@@ -1080,8 +1199,8 @@ fn test_bitcask_scan_limit_zero_rejected() {
 
 /// 参数化 offset 边界测试
 #[rstest]
-#[case::offset_zero(0, 100)]   // offset=0 应返回全部 100 行
-#[case::offset_five(5, 95)]    // offset=5 应返回 95 行（100-5）
+#[case::offset_zero(0, 100)] // offset=0 应返回全部 100 行
+#[case::offset_five(5, 95)] // offset=5 应返回 95 行（100-5）
 #[case::offset_ninety(90, 10)] // offset=90 应返回 10 行（100-90）
 #[case::offset_hundred(100, 0)] // offset=100 应返回 0 行
 fn test_bitcask_scan_offset_boundary(#[case] offset: u64, #[case] expected: u64) {
@@ -1090,12 +1209,15 @@ fn test_bitcask_scan_offset_boundary(#[case] offset: u64, #[case] expected: u64)
 
     // 插入 100 行
     for i in 1..=100 {
-        db.execute(&insert_request("users", json!({
-            "id": i,
-            "name": format!("User{}", i),
-            "data": "test"
-        })))
-            .expect("insert 应成功");
+        db.execute(&insert_request(
+            "users",
+            json!({
+                "id": i,
+                "name": format!("User{}", i),
+                "data": "test"
+            }),
+        ))
+        .expect("insert 应成功");
     }
 
     // Act

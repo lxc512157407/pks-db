@@ -11,7 +11,7 @@
 
 use pks_db::engine::PksDbBuilder;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -66,7 +66,10 @@ mod protocol_layer_tests {
         // Act: 尝试恶意filters - 注入SQL控制字符
         let mut filters = HashMap::new();
         filters.insert("id".to_string(), serde_json::json!("1 OR 1=1"));
-        filters.insert("data".to_string(), serde_json::json!("'; DROP TABLE users; --"));
+        filters.insert(
+            "data".to_string(),
+            serde_json::json!("'; DROP TABLE users; --"),
+        );
 
         let select_req = DsqpRequest {
             operation: DsqpOperation::Select,
@@ -110,7 +113,10 @@ mod protocol_layer_tests {
 
         // Act: 构造复杂嵌套的filters
         let mut filters = HashMap::new();
-        filters.insert("id".to_string(), serde_json::json!({"$gt": 1, "$lt": 100, "$ne": 50}));
+        filters.insert(
+            "id".to_string(),
+            serde_json::json!({"$gt": 1, "$lt": 100, "$ne": 50}),
+        );
         filters.insert("$or".to_string(), serde_json::json!(vec![1, 2, 3]));
 
         let select_req = DsqpRequest {
@@ -127,7 +133,7 @@ mod protocol_layer_tests {
             Ok(_) => {
                 // 复杂filters被成功处理
                 assert!(true, "复杂filters应该安全处理");
-            },
+            }
             Err(e) => {
                 // 记录错误类型，看是否是预期行为
                 println!("复杂filters错误: {:?}", e);
@@ -255,7 +261,7 @@ mod vector_index_tests {
 
             match db.execute(&request) {
                 Ok(_) => success_count += 1,
-                Err(_) => {}, // 被拒绝是正确行为
+                Err(_) => {} // 被拒绝是正确行为
             }
         }
 
@@ -436,7 +442,10 @@ mod transaction_layer_tests {
 
         // Act: 尝试使用伪造的transaction_id
         let mut via = HashMap::new();
-        via.insert("transaction_id".to_string(), "fake_transaction_12345".to_string());
+        via.insert(
+            "transaction_id".to_string(),
+            "fake_transaction_12345".to_string(),
+        );
 
         let request = DsqpRequest {
             operation: DsqpOperation::Insert,
@@ -449,7 +458,10 @@ mod transaction_layer_tests {
         let result = db.execute(&request);
 
         // Assert: 伪造transaction_id应该被处理
-        assert!(result.is_ok() || result.is_err(), "伪造transaction_id应该有明确处理");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "伪造transaction_id应该有明确处理"
+        );
     }
 }
 
@@ -547,7 +559,7 @@ mod update_boundary_tests {
                 },
                 FieldDef {
                     name: "data".to_string(),
-                    field_type:FieldType::String,
+                    field_type: FieldType::String,
                     primary_key: false,
                     nullable: true,
                     indexed: false,
@@ -575,7 +587,7 @@ mod update_boundary_tests {
         let update_req = DsqpRequest {
             operation: DsqpOperation::Update,
             table: "update_pk".to_string(),
-            data: serde_json::json!({"id": 999}),  // 修改主键
+            data: serde_json::json!({"id": 999}), // 修改主键
             filters,
             ..Default::default()
         };
@@ -772,7 +784,10 @@ mod type_confusion_advanced_tests {
 
                 let insert_result = db.execute(&insert_req);
                 // 边界Json应该被接受或限制
-                assert!(insert_result.is_ok() || insert_result.is_err(), "边界Json应该有明确处理");
+                assert!(
+                    insert_result.is_ok() || insert_result.is_err(),
+                    "边界Json应该有明确处理"
+                );
             }
         }
     }

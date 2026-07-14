@@ -31,19 +31,17 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+use super::http_dsqp;
 use super::http_helpers::{
     health_response, json_response, not_found_response, session_json_response,
     sse_heartbeat_response, unauthorized_response,
 };
+use super::http_mcp;
+use super::http_security::{apply_cors_policy, check_auth};
 use super::http_session::SessionManager;
+use super::http_sql;
 use super::http_sse;
 use super::server::McpServer;
-
-#[cfg(feature = "sql-compat")]
-use crate::sql_compat::{SqlRequest, SqlResponse};
-
-#[cfg(feature = "sql-compat")]
-use crate::sql_compat::handler::handle_sql_post;
 
 /// 最大请求体大小（32MB）
 const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
@@ -164,70 +162,6 @@ pub async fn serve_http(
     Ok(())
 }
 
-/// 检查 API Key 认证（常量时间比较，防止计时侧信道）
-///
-/// 返回 true 表示通过（或未启用认证），false 表示拒绝
-fn check_auth(req: &Request<hyper::body::Incoming>, api_key: &Option<String>) -> bool {
-    // 未配置 API Key 时允许通过（开发模式）
-    let expected = match api_key {
-        Some(k) => k.as_bytes(),
-        None => return true,
-    };
-
-    // 提取 Authorization: Bearer <key>
-    let auth_header = req
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-
-    // 支持 "Bearer <key>" 格式
-    let provided = if let Some(token) = auth_header.strip_prefix("Bearer ") {
-        token.as_bytes()
-    } else {
-        // 也支持原始 key（无 Bearer 前缀，向后兼容）
-        auth_header.as_bytes()
-    };
-
-    // 常量时间比较，防止计时侧信道攻击
-    use subtle::ConstantTimeEq;
-    provided.ct_eq(expected).into()
-}
-
-/// 读取 CORS 允许的 Origin 白名单（PKS_SERVER_ALLOWED_ORIGINS，逗号分隔）。
-///
-/// `None` 表示未配置：保留各响应构建器默认的 `Access-Control-Allow-Origin: *`——
-/// 此时安全性由「强制 API Key 鉴权 + 永不发 Allow-Credentials」兜底（浏览器即便跨域也无 key）。
-/// 配置后只回显白名单内 Origin，未匹配则删除该头（拒绝跨域读），供对外部署收紧 CORS。
-fn cors_allowed_origins() -> Option<Vec<String>> {
-    use std::sync::OnceLock;
-    static ALLOWED: OnceLock<Option<Vec<String>>> = OnceLock::new();
-    ALLOWED
-        .get_or_init(|| {
-            std::env::var("PKS_SERVER_ALLOWED_ORIGINS").ok().map(|v| {
-                v.split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-        })
-        .clone()
-}
-
-/// 响应 CORS 后处理：配置了白名单时，仅当请求 Origin 在白名单内才回显，否则移除该头。
-fn apply_cors_policy(resp: &mut Response<Full<Bytes>>, origin: Option<&str>) {
-    if let Some(allowed) = cors_allowed_origins() {
-        let headers = resp.headers_mut();
-        headers.remove("access-control-allow-origin");
-        if let Some(origin) = origin
-            && allowed.iter().any(|a| a == origin)
-            && let Ok(val) = origin.parse::<HeaderValue>()
-        {
-            headers.insert("access-control-allow-origin", val);
-        }
-    }
-}
-
 /// 主请求路由：根据 method + path 分发
 async fn handle_request(
     req: Request<hyper::body::Incoming>,
@@ -247,7 +181,7 @@ async fn handle_request(
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            handle_mcp_post(req, server, sessions).await
+            http_mcp::handle_mcp_post(req, server, sessions).await
         }
         (Method::OPTIONS, "/dsqp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
         (Method::POST, "/dsqp") => {
@@ -255,31 +189,31 @@ async fn handle_request(
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            handle_dsqp_post(req, server, sessions).await
+            http_dsqp::handle_dsqp_post(req, server, sessions).await
         }
         (Method::GET, "/mcp") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            handle_mcp_get_sse(req, sessions).await
+            http_mcp::handle_mcp_get_sse(req, sessions).await
         }
         (Method::DELETE, "/mcp") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            handle_mcp_delete(req, sessions).await
+            http_mcp::handle_mcp_delete(req, sessions).await
         }
         (Method::GET, "/dsqp") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            handle_dsqp_get_sse(req, sessions).await
+            http_dsqp::handle_dsqp_get_sse(req, sessions).await
         }
         (Method::DELETE, "/dsqp") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            handle_dsqp_delete(req, sessions).await
+            http_dsqp::handle_dsqp_delete(req, sessions).await
         }
         // SQL 兼容插件端点（复用现有HTTP服务）
         #[cfg(feature = "sql-compat")]
@@ -287,14 +221,14 @@ async fn handle_request(
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            handle_sql_post_internal(req, server).await
+            http_sql::handle_sql_post_internal(req, server).await
         }
         // DSQP 规范：SSE 推送订阅端点 /dsqp/events/:subscription_id
         (Method::GET, path) if path.starts_with("/dsqp/events/") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            handle_sse_events(req, server).await
+            http_dsqp::handle_sse_events(req, server).await
         }
         _ => Ok(not_found_response()),
     }
@@ -479,7 +413,7 @@ pub(super) fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Va
 }
 
 /// 从请求头提取 session_id，若不存在则创建新 session
-fn extract_or_create_session(
+pub(super) fn extract_or_create_session(
     req: &Request<hyper::body::Incoming>,
     sessions: &SessionManager,
 ) -> String {
@@ -567,223 +501,4 @@ fn format_sse_event(event_type: &str, data: &str) -> String {
     format!("event: {}\ndata: {}\n\n", event_type, data)
 }
 
-/// POST /sql 内部处理函数
-#[cfg(feature = "sql-compat")]
-async fn handle_sql_post_internal(
-    req: Request<hyper::body::Incoming>,
-    server: &McpServer,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    use http_body_util::BodyExt;
 
-    // A3 修复：照搬 /dsqp 的 body 上限保护（Content-Length 预检 + 流式帧累计校验）。
-    // 原裸 req.collect() 无上限，鉴权后用户可发超大 SQL body 致 OOM。
-    if let Some(content_len) = req.headers().get("content-length") {
-        if let Ok(len_str) = content_len.to_str()
-            && let Ok(len) = len_str.parse::<usize>()
-            && len > MAX_BODY_SIZE
-        {
-            let error_resp = SqlResponse::error(format!(
-                "Body too large: {} bytes (max {})",
-                len, MAX_BODY_SIZE
-            ));
-            return Ok(json_response(
-                StatusCode::BAD_REQUEST,
-                &serde_json::to_value(&error_resp)
-                    .unwrap_or_else(|_| json!({"error": "序列化失败"})),
-            ));
-        }
-    }
-
-    let mut body_bytes: Vec<u8> = Vec::new();
-    let mut incoming = req.into_body();
-    while let Some(frame_result) = incoming.frame().await {
-        let frame = match frame_result {
-            Ok(frame) => frame,
-            Err(e) => {
-                let error_resp = SqlResponse::error(format!("请求体读取失败: {}", e));
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    &serde_json::to_value(&error_resp)
-                        .unwrap_or_else(|_| json!({"error": "序列化失败"})),
-                ));
-            }
-        };
-        if let Some(chunk) = frame.data_ref() {
-            if body_bytes.len().saturating_add(chunk.len()) > MAX_BODY_SIZE {
-                let error_resp =
-                    SqlResponse::error(format!("Body too large: exceeds {} bytes", MAX_BODY_SIZE));
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    &serde_json::to_value(&error_resp)
-                        .unwrap_or_else(|_| json!({"error": "序列化失败"})),
-                ));
-            }
-            body_bytes.extend_from_slice(chunk);
-        }
-    }
-    let sql_request = match serde_json::from_slice::<SqlRequest>(&body_bytes) {
-        Ok(req) => req,
-        Err(e) => {
-            let error_resp = SqlResponse::error(format!("JSON 解析失败: {}", e));
-            return Ok(json_response(
-                StatusCode::BAD_REQUEST,
-                &serde_json::to_value(&error_resp)
-                    .unwrap_or_else(|_| json!({"error": "序列化失败"})),
-            ));
-        }
-    };
-
-    // 执行 SQL 查询
-    let response = handle_sql_post(sql_request, &server.db).await;
-
-    Ok(json_response(
-        StatusCode::OK,
-        &serde_json::to_value(&response).unwrap_or_else(|_| json!({"error": "响应序列化失败"})),
-    ))
-}
-
-/// ===== 三足鼎立架构：/mcp 端点（AI Agent专用）=====
-
-/// POST /mcp — 处理 MCP JSON-RPC 请求（AI Agent专用）
-///
-/// 这是一个"极薄适配器"：解包 MCP 协议外壳，提取内部 DSQP/SQL 载荷，
-/// 然后路由到统一的内核执行器。不负责"嗅探"内容格式，完全依赖 AI 填写的 protocol 字段。
-async fn handle_mcp_post(
-    req: Request<hyper::body::Incoming>,
-    server: &McpServer,
-    sessions: &SessionManager,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    // 复用现有的 MCP JSON-RPC 处理逻辑
-    let accept = req
-        .headers()
-        .get("accept")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/json")
-        .to_string();
-    let want_sse = accept.contains("text/event-stream");
-
-    // 检查 Content-Length
-    if let Some(content_len) = req.headers().get("content-length") {
-        if let Ok(len_str) = content_len.to_str() {
-            if let Ok(len) = len_str.parse::<usize>() {
-                if len > MAX_BODY_SIZE {
-                    return Ok(json_response(
-                        StatusCode::BAD_REQUEST,
-                        &json!({
-                            "jsonrpc": "2.0", "id": null,
-                            "error": { "code": -32700, "message": format!("Body too large: {} bytes (max {})", len, MAX_BODY_SIZE) }
-                        }),
-                    ));
-                }
-            }
-        }
-    }
-
-    let session_id = extract_or_create_session(&req, sessions);
-
-    // 读取请求体
-    let mut body = Vec::new();
-    let mut incoming = req.into_body();
-    while let Some(frame_result) = incoming.frame().await {
-        let frame = match frame_result {
-            Ok(frame) => frame,
-            Err(e) => {
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    &json!({
-                        "jsonrpc": "2.0", "id": null,
-                        "error": { "code": -32700, "message": format!("Body read error: {}", e) }
-                    }),
-                ));
-            }
-        };
-        if let Some(chunk) = frame.data_ref() {
-            if body.len().saturating_add(chunk.len()) > MAX_BODY_SIZE {
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    &json!({
-                        "jsonrpc": "2.0", "id": null,
-                        "error": { "code": -32700, "message": format!("Exceeds {} bytes", MAX_BODY_SIZE) }
-                    }),
-                ));
-            }
-            body.extend_from_slice(chunk);
-        }
-    }
-
-    let body_str = match std::str::from_utf8(&body) {
-        Ok(s) => s,
-        Err(_) => {
-            return Ok(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({
-                    "jsonrpc": "2.0", "id": null,
-                    "error": { "code": -32700, "message": "Invalid UTF-8" }
-                }),
-            ));
-        }
-    };
-
-    // 处理请求（单条或批量）
-    let is_batch = body_str.trim_start().starts_with('[');
-
-    if want_sse {
-        // SSE 流式响应
-        http_sse::build_sse_response(body_str, is_batch, server, &session_id)
-    } else if is_batch {
-        // 批量响应
-        let responses = handle_batch(body_str, server);
-        Ok(session_json_response(
-            StatusCode::OK,
-            &responses,
-            &session_id,
-        ))
-    } else {
-        // 单条响应
-        let response = server.handle_raw(body_str);
-        let val = serde_json::to_value(&response)
-            .unwrap_or_else(|_| json!({"error": "response serialization failed"}));
-        Ok(session_json_response(StatusCode::OK, &val, &session_id))
-    }
-}
-
-/// GET /mcp — SSE 连接（AI Agent通知流）
-async fn handle_mcp_get_sse(
-    req: Request<hyper::body::Incoming>,
-    sessions: &SessionManager,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    let session_id = req
-        .headers()
-        .get("mcp-session-id")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-
-    if !sessions.has(session_id) {
-        return Ok(json_response(
-            StatusCode::NOT_FOUND,
-            &json!({
-                "error": "Session not found"
-            }),
-        ));
-    }
-
-    Ok(sse_heartbeat_response())
-}
-
-/// DELETE /mcp — 关闭 AI Agent session
-async fn handle_mcp_delete(
-    req: Request<hyper::body::Incoming>,
-    sessions: &SessionManager,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    let session_id = req
-        .headers()
-        .get("mcp-session-id")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-
-    sessions.remove(session_id);
-    Ok(json_response(
-        StatusCode::OK,
-        &json!({ "status": "closed" }),
-    ))
-}

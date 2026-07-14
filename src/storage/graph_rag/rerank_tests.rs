@@ -2,7 +2,7 @@
 //!
 //! 覆盖 graph_rerank（pub）+ has_path（pub(crate) BFS 路径验证）。此前零覆盖。
 
-use super::{graph_rerank, has_path, RerankConfig};
+use super::{RerankConfig, graph_rerank, has_path};
 use crate::storage::graph_rag::community::Community;
 use crate::storage::kg_reasoner::{KnowledgeGraph, Triple};
 use std::collections::HashMap;
@@ -101,7 +101,14 @@ fn graph_rerank_community_boost_increases_score() {
     let config = RerankConfig::default();
     let results = vec![(1u64, 1.0_f64)];
 
-    let reranked = graph_rerank(&results, &kg, &communities, &query_entities, &doc_entity_map, &config);
+    let reranked = graph_rerank(
+        &results,
+        &kg,
+        &communities,
+        &query_entities,
+        &doc_entity_map,
+        &config,
+    );
 
     assert!(
         reranked[0].1 > 1.0,

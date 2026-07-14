@@ -81,7 +81,7 @@ impl VulkanBufferPool {
         let mut inner = self.inner.lock();
         let mut out = Vec::new();
         for list in inner.values_mut() {
-            out.extend(list.drain(..));
+            out.append(list);
         }
         out
     }

@@ -14,7 +14,7 @@
 
 use pks_db::engine::PksDbBuilder;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -431,16 +431,24 @@ mod concurrency_race_tests {
             match db.execute(&request) {
                 Ok(resp) => {
                     success_count += 1;
-                    println!("Insert {}: Success - status: {}, total: {:?}", i+1, resp.status, resp.total);
-                },
+                    println!(
+                        "Insert {}: Success - status: {}, total: {:?}",
+                        i + 1,
+                        resp.status,
+                        resp.total
+                    );
+                }
                 Err(e) => {
                     error_count += 1;
-                    println!("Insert {}: Failed - {:?}", i+1, e);
-                },
+                    println!("Insert {}: Failed - {:?}", i + 1, e);
+                }
             }
         }
 
-        println!("=== 测试完成: 成功={}, 失败={} ===", success_count, error_count);
+        println!(
+            "=== 测试完成: 成功={}, 失败={} ===",
+            success_count, error_count
+        );
 
         // 验证实际存储的数据
         let select_req = DsqpRequest {
@@ -455,7 +463,7 @@ mod concurrency_race_tests {
                 if !resp.data.is_empty() {
                     println!("数据内容: {:?}", resp.data);
                 }
-            },
+            }
             Err(e) => println!("查询失败: {:?}", e),
         }
 

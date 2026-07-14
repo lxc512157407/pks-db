@@ -7,7 +7,7 @@
 
 use crate::executor::DsqpExecutor;
 use crate::protocol::{DsqpRequest, DsqpResponse, OrderBy, Pagination, SortDirection};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -24,7 +24,10 @@ fn response_with(rows: Vec<HashMap<String, Value>>) -> DsqpResponse {
 
 /// 构造单行 HashMap。
 fn row(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
 }
 
 // ===== apply_not =====
@@ -189,7 +192,10 @@ fn sort_join_response_orders_ascending_by_field() {
 
 #[test]
 fn sort_join_response_empty_order_by_is_noop() {
-    let mut resp = response_with(vec![row(&[("score", json!(30))]), row(&[("score", json!(10))])]);
+    let mut resp = response_with(vec![
+        row(&[("score", json!(30))]),
+        row(&[("score", json!(10))]),
+    ]);
     let req = DsqpRequest::default(); // order_by 空
 
     DsqpExecutor::sort_join_response(&mut resp, &req);
@@ -215,20 +221,25 @@ fn paginate_applies_offset_and_limit() {
     DsqpExecutor::paginate_join_response(&mut resp, &req, 100);
 
     assert_eq!(resp.data.len(), 1);
-    assert_eq!(resp.data[0].get("id"), Some(&json!(2)), "offset=1 跳过 id=1");
+    assert_eq!(
+        resp.data[0].get("id"),
+        Some(&json!(2)),
+        "offset=1 跳过 id=1"
+    );
 }
 
 #[test]
 fn paginate_defaults_to_max_limit_when_absent() {
-    let mut resp = response_with(vec![
-        row(&[("id", json!(1))]),
-        row(&[("id", json!(2))]),
-    ]);
+    let mut resp = response_with(vec![row(&[("id", json!(1))]), row(&[("id", json!(2))])]);
     let req = DsqpRequest::default(); // 无 pagination
 
     DsqpExecutor::paginate_join_response(&mut resp, &req, 100);
 
-    assert_eq!(resp.data.len(), 2, "无 pagination 时取 max_limit=100，全部保留");
+    assert_eq!(
+        resp.data.len(),
+        2,
+        "无 pagination 时取 max_limit=100，全部保留"
+    );
 }
 
 #[test]

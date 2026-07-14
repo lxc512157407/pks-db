@@ -12,11 +12,11 @@
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
 //! 禁止注水测试 - 每个测试都有明确的功能验证目标
 
+use dashmap::DashMap;
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use std::sync::Arc;
-use dashmap::DashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static TABLE_COUNTER: AtomicUsize = AtomicUsize::new(1);
@@ -24,7 +24,11 @@ static TABLE_COUNTER: AtomicUsize = AtomicUsize::new(1);
 fn setup_storage_with_table(base_name: &str) -> (BitcaskBackend, String) {
     let backend = BitcaskBackend::open_memory().expect("open_memory failed");
 
-    let unique_name = format!("{}_{}", base_name, TABLE_COUNTER.fetch_add(1, Ordering::SeqCst));
+    let unique_name = format!(
+        "{}_{}",
+        base_name,
+        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    );
 
     let entity = EntityDef {
         table_name: unique_name.clone(),
@@ -67,7 +71,10 @@ fn test_storage_insert_with_indexed_fields() {
     // 目标：测试带索引字段的插入
     let backend = BitcaskBackend::open_memory().expect("open_memory failed");
 
-    let unique_name = format!("indexed_table_{}", TABLE_COUNTER.fetch_add(1, Ordering::SeqCst));
+    let unique_name = format!(
+        "indexed_table_{}",
+        TABLE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    );
 
     let entity = EntityDef {
         table_name: unique_name.clone(),
@@ -189,13 +196,19 @@ fn test_storage_update_and_read_cycle() {
     for i in 1..=20 {
         let mut data = std::collections::HashMap::new();
         data.insert("id".to_string(), serde_json::json!(i));
-        data.insert("data".to_string(), serde_json::json!(format!("Original{}", i)));
+        data.insert(
+            "data".to_string(),
+            serde_json::json!(format!("Original{}", i)),
+        );
 
         backend.insert(&table_name, i, data).unwrap();
 
         // 更新数据
         let mut update = std::collections::HashMap::new();
-        update.insert("data".to_string(), serde_json::json!(format!("Updated{}", i)));
+        update.insert(
+            "data".to_string(),
+            serde_json::json!(format!("Updated{}", i)),
+        );
         backend.update(&table_name, i, update).unwrap();
     }
 
@@ -214,10 +227,7 @@ fn test_storage_gc_after_deletes() {
 
     // Arrange: 插入然后删除数据
     for i in 1..=50 {
-        let values = vec![
-            CompactValue::I64(i),
-            CompactValue::String("Data".into()),
-        ];
+        let values = vec![CompactValue::I64(i), CompactValue::String("Data".into())];
         backend.insert_binary(&table_name, i, &values).unwrap();
     }
 
@@ -441,10 +451,7 @@ fn test_storage_drop_and_recreate_table() {
     let (backend, table_name) = setup_storage_with_table("recreate_test");
 
     // Arrange: 插入数据
-    let values = vec![
-        CompactValue::I64(1),
-        CompactValue::String("Data".into()),
-    ];
+    let values = vec![CompactValue::I64(1), CompactValue::String("Data".into())];
     backend.insert_binary(&table_name, 1, &values).unwrap();
 
     // Act: 删除表
@@ -456,15 +463,13 @@ fn test_storage_drop_and_recreate_table() {
     // 重新创建表
     let entity = EntityDef {
         table_name: table_name.clone(),
-        fields: vec![
-            FieldDef {
-                name: "id".to_string(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                ..Default::default()
-            },
-        ],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
     };
 
@@ -492,15 +497,13 @@ fn test_storage_multiple_table_operations() {
     for table_name in &tables {
         let entity = EntityDef {
             table_name: table_name.to_string(),
-            fields: vec![
-                FieldDef {
-                    name: "id".to_string(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    ..Default::default()
-                },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            }],
             ..Default::default()
         };
 
@@ -513,7 +516,9 @@ fn test_storage_multiple_table_operations() {
             CompactValue::I64(i as i64 + 1),
             CompactValue::String("Data".into()),
         ];
-        backend.insert_binary(*table_name, (i + 1) as i64, &values).unwrap();
+        backend
+            .insert_binary(*table_name, (i + 1) as i64, &values)
+            .unwrap();
     }
 
     // Assert: 所有表的数据应独立
@@ -547,10 +552,7 @@ fn test_storage_engine_statistics() {
 
     // Arrange: 插入一些数据
     for i in 1..=10 {
-        let values = vec![
-            CompactValue::I64(i),
-            CompactValue::String("Data".into()),
-        ];
+        let values = vec![CompactValue::I64(i), CompactValue::String("Data".into())];
         backend.insert_binary(&table_name, i, &values).unwrap();
     }
 

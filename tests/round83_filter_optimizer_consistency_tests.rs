@@ -10,33 +10,54 @@
 //! 铁律 17：精确断言；铁律 29 阶段 3：变异攻击/契约一致性。
 
 use pks_db::storage::columnar_store::ColumnValue;
-use pks_db::storage::filter_optimizer::evaluate_condition;
 use pks_db::storage::filter_optimizer::FilterCondition;
+use pks_db::storage::filter_optimizer::evaluate_condition;
 
 fn eq(field: &str, v: ColumnValue) -> FilterCondition {
-    FilterCondition::Eq { field: field.to_string(), value: v }
+    FilterCondition::Eq {
+        field: field.to_string(),
+        value: v,
+    }
 }
 fn gte(field: &str, v: ColumnValue) -> FilterCondition {
-    FilterCondition::Gte { field: field.to_string(), value: v }
+    FilterCondition::Gte {
+        field: field.to_string(),
+        value: v,
+    }
 }
 fn lte(field: &str, v: ColumnValue) -> FilterCondition {
-    FilterCondition::Lte { field: field.to_string(), value: v }
+    FilterCondition::Lte {
+        field: field.to_string(),
+        value: v,
+    }
 }
 fn gt(field: &str, v: ColumnValue) -> FilterCondition {
-    FilterCondition::Gt { field: field.to_string(), value: v }
+    FilterCondition::Gt {
+        field: field.to_string(),
+        value: v,
+    }
 }
 
 // ==================== 同型数值比较基线（本就正确）====================
 
 #[test]
 fn eq_same_type_int_matches() {
-    assert!(evaluate_condition(&ColumnValue::Int64(5), &eq("x", ColumnValue::Int64(5))));
-    assert!(!evaluate_condition(&ColumnValue::Int64(5), &eq("x", ColumnValue::Int64(6))));
+    assert!(evaluate_condition(
+        &ColumnValue::Int64(5),
+        &eq("x", ColumnValue::Int64(5))
+    ));
+    assert!(!evaluate_condition(
+        &ColumnValue::Int64(5),
+        &eq("x", ColumnValue::Int64(6))
+    ));
 }
 
 #[test]
 fn eq_same_type_float_matches() {
-    assert!(evaluate_condition(&ColumnValue::Float64(5.0), &eq("x", ColumnValue::Float64(5.0))));
+    assert!(evaluate_condition(
+        &ColumnValue::Float64(5.0),
+        &eq("x", ColumnValue::Float64(5.0))
+    ));
 }
 
 // ==================== 跨类型数值不一致（核心 bug）====================
@@ -88,7 +109,10 @@ fn eq_cross_type_negative_int_vs_float() {
     // 负数同值跨类型
     let row = ColumnValue::Int64(-42);
     let cond = eq("x", ColumnValue::Float64(-42.0));
-    assert!(evaluate_condition(&row, &cond), "Int64(-42) 应等于 Float64(-42.0)");
+    assert!(
+        evaluate_condition(&row, &cond),
+        "Int64(-42) 应等于 Float64(-42.0)"
+    );
 }
 
 // ==================== 非数值类型 Eq 不受影响（严格相等保留）====================
@@ -107,14 +131,26 @@ fn eq_string_strict_match_preserved() {
 
 #[test]
 fn eq_bool_strict_match_preserved() {
-    assert!(evaluate_condition(&ColumnValue::Bool(true), &eq("x", ColumnValue::Bool(true))));
-    assert!(!evaluate_condition(&ColumnValue::Bool(true), &eq("x", ColumnValue::Bool(false))));
+    assert!(evaluate_condition(
+        &ColumnValue::Bool(true),
+        &eq("x", ColumnValue::Bool(true))
+    ));
+    assert!(!evaluate_condition(
+        &ColumnValue::Bool(true),
+        &eq("x", ColumnValue::Bool(false))
+    ));
 }
 
 #[test]
 fn eq_null_strict_match_preserved() {
-    assert!(evaluate_condition(&ColumnValue::Null, &eq("x", ColumnValue::Null)));
-    assert!(!evaluate_condition(&ColumnValue::Null, &eq("x", ColumnValue::Int64(0))));
+    assert!(evaluate_condition(
+        &ColumnValue::Null,
+        &eq("x", ColumnValue::Null)
+    ));
+    assert!(!evaluate_condition(
+        &ColumnValue::Null,
+        &eq("x", ColumnValue::Int64(0))
+    ));
 }
 
 // ==================== 跨类型不能误匹配（防过度宽松）====================
@@ -140,6 +176,12 @@ fn eq_int_vs_string_must_not_match() {
 #[test]
 fn gt_cross_type_works_as_baseline() {
     // Gt 跨类型本就走 as_f64，作为对照基线
-    assert!(evaluate_condition(&ColumnValue::Int64(10), &gt("x", ColumnValue::Float64(5.0))));
-    assert!(!evaluate_condition(&ColumnValue::Int64(5), &gt("x", ColumnValue::Float64(5.0))));
+    assert!(evaluate_condition(
+        &ColumnValue::Int64(10),
+        &gt("x", ColumnValue::Float64(5.0))
+    ));
+    assert!(!evaluate_condition(
+        &ColumnValue::Int64(5),
+        &gt("x", ColumnValue::Float64(5.0))
+    ));
 }

@@ -6,12 +6,12 @@
 //! - 错误路径深断言：每个 Result 分支都有精确断言
 
 use pks_db::storage::Bitmap;
-use pks_db::storage::aeris_filter::AerisFilter;
-use pks_db::storage::zone_map::ZoneMap;
 use pks_db::storage::BloomFilter;
+use pks_db::storage::aeris_filter::AerisFilter;
 use pks_db::storage::columnar_store::ColumnValue;
-use rstest::rstest;
+use pks_db::storage::zone_map::ZoneMap;
 use pretty_assertions::assert_eq;
+use rstest::rstest;
 
 // ────────────────────────────────────────────
 // Bitmap 边界值测试
@@ -104,7 +104,12 @@ fn bitmap_not_boundary_max_bits(#[case] max_bits: u32, #[case] desc: &str) {
     if max_bits == 0 {
         assert_eq!(not_bitmap.word_count(), 0, "{}: max_bits=0 应无 word", desc);
     } else {
-        assert_eq!(not_bitmap.count(), max_bits, "{}: 空位图取反应设置所有位", desc);
+        assert_eq!(
+            not_bitmap.count(),
+            max_bits,
+            "{}: 空位图取反应设置所有位",
+            desc
+        );
     }
 }
 
@@ -134,10 +139,10 @@ fn bitmap_and_cross_word_boundary() {
     // Arrange
     let mut a = Bitmap::new();
     let mut b = Bitmap::new();
-    a.set(63);  // word 0
-    a.set(64);  // word 1
-    b.set(64);  // word 1
-    b.set(65);  // word 1
+    a.set(63); // word 0
+    a.set(64); // word 1
+    b.set(64); // word 1
+    b.set(65); // word 1
 
     // Act
     let result = a.and(&b);
@@ -155,8 +160,8 @@ fn bitmap_or_cross_word_boundary() {
     // Arrange
     let mut a = Bitmap::new();
     let mut b = Bitmap::new();
-    a.set(63);  // word 0
-    b.set(64);  // word 1
+    a.set(63); // word 0
+    b.set(64); // word 1
 
     // Act
     let result = a.or(&b);
@@ -216,8 +221,8 @@ fn bitmap_iter_set_ordered() {
 fn bitmap_iter_set_cross_word() {
     // Arrange
     let mut bitmap = Bitmap::new();
-    bitmap.set(63);  // word 0
-    bitmap.set(64);  // word 1
+    bitmap.set(63); // word 0
+    bitmap.set(64); // word 1
     bitmap.set(127); // word 1
     bitmap.set(128); // word 2
 
@@ -356,7 +361,11 @@ fn zone_map_no_null_cannot_contain_null() {
 #[case(9, false, "小于 min")]
 #[case(101, false, "大于 max")]
 #[case(50, true, "在范围内")]
-fn zone_map_may_contain_boundary_values(#[case] value: i64, #[case] expected: bool, #[case] desc: &str) {
+fn zone_map_may_contain_boundary_values(
+    #[case] value: i64,
+    #[case] expected: bool,
+    #[case] desc: &str,
+) {
     // Arrange
     let zone_map = ZoneMap {
         min: ColumnValue::Int64(10),
@@ -518,12 +527,18 @@ fn bloom_filter_from_raw_zero_num_bits() {
 #[test]
 fn bloom_filter_fp_rate_boundaries() {
     // Arrange - 测试极端 fp_rate
-    let bf_low = BloomFilter::new(1000, 0.0001);  // 最低误判率
-    let bf_high = BloomFilter::new(1000, 0.5);    // 最高误判率
+    let bf_low = BloomFilter::new(1000, 0.0001); // 最低误判率
+    let bf_high = BloomFilter::new(1000, 0.5); // 最高误判率
 
     // Assert
-    assert!(bf_low.num_bits() >= bf_high.num_bits(), "更低误判率需要更多位");
-    assert!(bf_low.num_hashes() >= bf_high.num_hashes(), "更低误判率需要更多哈希");
+    assert!(
+        bf_low.num_bits() >= bf_high.num_bits(),
+        "更低误判率需要更多位"
+    );
+    assert!(
+        bf_low.num_hashes() >= bf_high.num_hashes(),
+        "更低误判率需要更多哈希"
+    );
 }
 
 /// 空键/零长度键插入与查询
@@ -545,7 +560,7 @@ fn bloom_filter_empty_key() {
 fn bloom_filter_long_key() {
     // Arrange
     let mut bf = BloomFilter::new(100, 0.01);
-    let long_key: Vec<u8> = vec![0xAA; 10_000];  // 10KB 长键
+    let long_key: Vec<u8> = vec![0xAA; 10_000]; // 10KB 长键
 
     // Act
     bf.insert(&long_key);
@@ -563,7 +578,7 @@ fn bloom_filter_str_interface() {
 
     // Act
     bf.insert_str("hello");
-    bf.insert_str("");  // 空字符串
+    bf.insert_str(""); // 空字符串
 
     // Assert
     assert!(bf.might_contain_str("hello"));
@@ -580,7 +595,10 @@ fn bloom_filter_memory_usage() {
 
     // Act & Assert
     assert!(bf_1.memory_usage() > 0, "内存占用应大于 0");
-    assert!(bf_2.memory_usage() >= bf_1.memory_usage(), "更多元素需要更多内存");
+    assert!(
+        bf_2.memory_usage() >= bf_1.memory_usage(),
+        "更多元素需要更多内存"
+    );
 }
 
 // ────────────────────────────────────────────

@@ -13,7 +13,7 @@
 
 use pks_db::engine::{PksDb, PksDbBuilder};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation, Pagination};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -304,7 +304,10 @@ mod query_features_tests {
         let select_request = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "numbers".to_string(),
-            pagination: Some(Pagination { limit: 3, offset: 0 }),
+            pagination: Some(Pagination {
+                limit: 3,
+                offset: 0,
+            }),
             ..Default::default()
         };
 
@@ -340,7 +343,10 @@ mod query_features_tests {
         let select_request = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "offset_test".to_string(),
-            pagination: Some(Pagination { limit: 1_000_000, offset: 5 }),
+            pagination: Some(Pagination {
+                limit: 1_000_000,
+                offset: 5,
+            }),
             ..Default::default()
         };
 
@@ -376,7 +382,10 @@ mod query_features_tests {
         let select_request = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "combo_test".to_string(),
-            pagination: Some(Pagination { limit: 2, offset: 3 }),
+            pagination: Some(Pagination {
+                limit: 2,
+                offset: 3,
+            }),
             ..Default::default()
         };
 
@@ -416,7 +425,10 @@ mod query_features_tests {
             operation: DsqpOperation::Select,
             table: "filter_test".to_string(),
             filters,
-            pagination: Some(Pagination { limit: 5, offset: 0 }),
+            pagination: Some(Pagination {
+                limit: 5,
+                offset: 0,
+            }),
             ..Default::default()
         };
 
@@ -486,7 +498,9 @@ mod helper_functions_tests {
 
         // Assert: 无 $or/$and/$not/$nor 键时不视为复合过滤器
         assert!(
-            !filters.keys().any(|k| k == "$or" || k == "$and" || k == "$not" || k == "$nor"),
+            !filters
+                .keys()
+                .any(|k| k == "$or" || k == "$and" || k == "$not" || k == "$nor"),
             "没有复合过滤器应该返回 false"
         );
     }
@@ -502,7 +516,9 @@ mod helper_functions_tests {
 
         // Assert: 普通字段键不构成复合过滤器（仅 $or/$and/$not/$nor 触发）
         assert!(
-            !filters.keys().any(|k| k == "$or" || k == "$and" || k == "$not" || k == "$nor"),
+            !filters
+                .keys()
+                .any(|k| k == "$or" || k == "$and" || k == "$not" || k == "$nor"),
             "无 $or/$and/$not/$nor 键时返回 false"
         );
     }
@@ -615,7 +631,10 @@ mod executor_boundary_tests {
         let select_request = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "zero_limit".to_string(),
-            pagination: Some(Pagination { limit: 0, offset: 0 }),
+            pagination: Some(Pagination {
+                limit: 0,
+                offset: 0,
+            }),
             ..Default::default()
         };
 
@@ -645,7 +664,10 @@ mod executor_boundary_tests {
         let select_request = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "large_offset".to_string(),
-            pagination: Some(Pagination { limit: 1_000_000, offset: 1000 }),
+            pagination: Some(Pagination {
+                limit: 1_000_000,
+                offset: 1000,
+            }),
             ..Default::default()
         };
 

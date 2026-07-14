@@ -31,7 +31,7 @@ pub fn extract_f32_array(arr: &[Value]) -> Result<Vec<f32>, String> {
 //   通义        : output.embeddings[0].embedding
 
 /// Cohere 格式：`{"responses": [{"embedding": [...]}]}`
-pub fn parse_cohere(resp: &Value) -> Result<Vec<f32>, String> {
+pub fn parse_cohere(_resp: &Value) -> Result<Vec<f32>, String> {
     Ok(vec![]) /* ~ changed by cargo-mutants ~ */
 }
 

@@ -11,7 +11,7 @@
 
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation, Pagination};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -72,7 +72,12 @@ fn stress_test_insert_1000_records() {
         };
 
         let result = db.execute(&request);
-        assert!(result.is_ok(), "Insert {} should succeed: {:?}", i, result.err());
+        assert!(
+            result.is_ok(),
+            "Insert {} should succeed: {:?}",
+            i,
+            result.err()
+        );
     }
 
     // 查询验证
@@ -109,7 +114,12 @@ fn stress_test_insert_10000_records() {
         };
 
         let result = db.execute(&request);
-        assert!(result.is_ok(), "Insert {} should succeed: {:?}", i, result.err());
+        assert!(
+            result.is_ok(),
+            "Insert {} should succeed: {:?}",
+            i,
+            result.err()
+        );
     }
 
     // 查询验证
@@ -155,7 +165,13 @@ fn stress_test_concurrent_inserts() {
                 };
 
                 let result = db_clone.execute(&request);
-                assert!(result.is_ok(), "Thread {} insert {} should succeed: {:?}", thread_id, i, result.err());
+                assert!(
+                    result.is_ok(),
+                    "Thread {} insert {} should succeed: {:?}",
+                    thread_id,
+                    i,
+                    result.err()
+                );
             }
         });
         handles.push(handle);
@@ -232,7 +248,11 @@ fn boundary_test_pagination_consistency() {
     let ids2: Vec<i64> = data2.iter().map(|r| r["id"].as_i64().unwrap()).collect();
 
     for id in &ids1 {
-        assert!(!ids2.contains(id), "Page 1 and page 2 should not overlap, found {}", id);
+        assert!(
+            !ids2.contains(id),
+            "Page 1 and page 2 should not overlap, found {}",
+            id
+        );
     }
 
     // 验证: 两页都应该有 10 条记录
@@ -314,7 +334,11 @@ fn boundary_test_filter_gt_lt_combination() {
     // 验证: 应该返回 10-19 的记录
     for record in &response.data {
         let value = record["value"].as_i64().expect("value should be number");
-        assert!(value > 10 && value < 20, "value should be between 10 and 20, got {}", value);
+        assert!(
+            value > 10 && value < 20,
+            "value should be between 10 and 20, got {}",
+            value
+        );
     }
 }
 

@@ -7,7 +7,7 @@
 
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::FilterOp;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// 断言 val 在 op 下匹配。
 fn matches(val: &Value, op: &FilterOp) -> bool {
@@ -94,15 +94,24 @@ fn like_percent_wildcard_matches_prefix() {
 #[test]
 fn like_underscore_wildcard_matches_single_char() {
     assert!(matches(&json!("cat"), &FilterOp::Like("c_t".into())));
-    assert!(!matches(&json!("cart"), &FilterOp::Like("c_t".into())), "_ 仅匹配单字符");
+    assert!(
+        !matches(&json!("cart"), &FilterOp::Like("c_t".into())),
+        "_ 仅匹配单字符"
+    );
 }
 
 /// LIKE 模式中的正则元字符（.）被转义为字面量（H76 ReDoS 防护）。
 #[test]
 fn like_regex_metachar_is_literal() {
     // pattern "x.y" 含字面点；转义后 . 不再通配
-    assert!(matches(&json!("x.y"), &FilterOp::Like("x.y".into())), "字面点应匹配");
-    assert!(!matches(&json!("xay"), &FilterOp::Like("x.y".into())), "转义后点不通配");
+    assert!(
+        matches(&json!("x.y"), &FilterOp::Like("x.y".into())),
+        "字面点应匹配"
+    );
+    assert!(
+        !matches(&json!("xay"), &FilterOp::Like("x.y".into())),
+        "转义后点不通配"
+    );
 }
 
 #[test]
@@ -149,7 +158,10 @@ fn regex_matches_valid_pattern() {
 /// 非法正则模式返回 false（不 panic）。
 #[test]
 fn regex_invalid_pattern_returns_false() {
-    assert!(!matches(&json!("x"), &FilterOp::Regex("(".into())), "非法模式应返回 false");
+    assert!(
+        !matches(&json!("x"), &FilterOp::Regex("(".into())),
+        "非法模式应返回 false"
+    );
 }
 
 /// Regex 作用于非字符串返回 false。
@@ -175,8 +187,14 @@ fn between_inclusive_bounds() {
 /// Contains 字符串子串匹配。
 #[test]
 fn contains_string_substring() {
-    assert!(matches(&json!("hello world"), &FilterOp::Contains("world".into())));
-    assert!(!matches(&json!("hello"), &FilterOp::Contains("world".into())));
+    assert!(matches(
+        &json!("hello world"),
+        &FilterOp::Contains("world".into())
+    ));
+    assert!(!matches(
+        &json!("hello"),
+        &FilterOp::Contains("world".into())
+    ));
 }
 
 /// Contains 数组元素匹配。

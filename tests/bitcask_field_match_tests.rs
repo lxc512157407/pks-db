@@ -16,7 +16,7 @@ use pks_db::storage::bitcask_backend::serialize::field_match::{
 };
 use pks_db::storage::bitcask_backend::serialize::row_codec::{serialize_row, serialize_row_safe};
 use pks_db::storage::pks_backend::{CompactValue, Row};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 由 (字段名, JSON 值) 对构造 Row。
@@ -161,7 +161,10 @@ fn opt_v2_unsupported_op_returns_none() {
     let result = raw_field_matches_binary_opt(&bytes, "name", &cv, &op, &shared);
 
     // Assert
-    assert_eq!(result, None, "Like 算子 V2 分支应返回 None（不支持二进制匹配）");
+    assert_eq!(
+        result, None,
+        "Like 算子 V2 分支应返回 None（不支持二进制匹配）"
+    );
 }
 
 /// V2 格式 null 字段 + IsNull(true) 返回 Some(true)。
@@ -178,7 +181,11 @@ fn opt_v2_null_field_isnull_true_returns_some_true() {
     let result = raw_field_matches_binary_opt(&bytes, "nick", &cv, &op, &shared);
 
     // Assert — bitmap 位为 0 时特判 IsNull(true)
-    assert_eq!(result, Some(true), "null 字段 + IsNull(true) 应返回 Some(true)");
+    assert_eq!(
+        result,
+        Some(true),
+        "null 字段 + IsNull(true) 应返回 Some(true)"
+    );
 }
 
 /// V2 格式 null 字段 + Eq 返回 Some(false)（非 IsNull 算子遇 null 位）。

@@ -13,10 +13,10 @@
 
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
-use pks_db::entity::field::{FieldType, FieldDef};
+use pks_db::entity::field::{FieldDef, FieldType};
 use serde_json::json;
-use tempfile::TempDir;
 use std::collections::HashMap;
+use tempfile::TempDir;
 
 // ============================================================================
 // 测试辅助函数
@@ -64,9 +64,7 @@ fn create_vector_table(db: &PksDb, table_name: &str) {
 
 /// 创建向量值
 fn create_vector(values: Vec<f64>) -> serde_json::Value {
-    serde_json::Value::Array(
-        values.into_iter().map(serde_json::Value::from).collect()
-    )
+    serde_json::Value::Array(values.into_iter().map(serde_json::Value::from).collect())
 }
 
 // ============================================================================

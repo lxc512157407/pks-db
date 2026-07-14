@@ -13,10 +13,10 @@
 // 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
 // fingerprint / pattern_fingerprint / CachedQueryPlan 仍可用，保留。
 // row_cache 系列 free fn 亦已移除，用本地 HashMap 垫片保留语义。
-use pks_db::cache::{fingerprint, pattern_fingerprint, CachedQueryPlan, CacheManager, CacheStats};
 use pks_db::cache::filter_plan::FilterPlan;
+use pks_db::cache::{CacheManager, CacheStats, CachedQueryPlan, fingerprint, pattern_fingerprint};
 use pks_db::protocol::DsqpResponse;
-use pks_db::storage::pks_backend::{Row, CompactValue};
+use pks_db::storage::pks_backend::{CompactValue, Row};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,7 +29,12 @@ static RC_CM: once_cell::sync::Lazy<CacheManager> =
 fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
     RC_CM.get_result(fp)
 }
-fn put(fp: String, r: DsqpResponse, _ttl: Option<std::time::Duration>, tk: &str) -> Arc<DsqpResponse> {
+fn put(
+    fp: String,
+    r: DsqpResponse,
+    _ttl: Option<std::time::Duration>,
+    tk: &str,
+) -> Arc<DsqpResponse> {
     RC_CM.put_result(fp, r, tk)
 }
 fn clear() {
@@ -69,10 +74,17 @@ fn put_plan(fp: String, plan: CachedQueryPlan) {
 static ROW_CM: once_cell::sync::Lazy<RwLock<HashMap<(String, i64), Row>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 fn put_row(table: &str, row_id: i64, row: Row) {
-    ROW_CM.write().unwrap().insert((table.to_string(), row_id), row);
+    ROW_CM
+        .write()
+        .unwrap()
+        .insert((table.to_string(), row_id), row);
 }
 fn get_row(table: &str, row_id: i64) -> Option<Row> {
-    ROW_CM.read().unwrap().get(&(table.to_string(), row_id)).cloned()
+    ROW_CM
+        .read()
+        .unwrap()
+        .get(&(table.to_string(), row_id))
+        .cloned()
 }
 fn invalidate_row(table: &str, row_id: i64) {
     ROW_CM.write().unwrap().remove(&(table.to_string(), row_id));
@@ -205,14 +217,25 @@ fn bug_24_003_plan_cache_special_char_keys() {
 #[test]
 fn bug_24_004_plan_cache_complex_plan() {
     let mut join_paths = HashMap::new();
-    join_paths.insert("table1".to_string(), vec![
-        ("table2".to_string(), "id".to_string(), "ref_id".to_string()),
-        ("table3".to_string(), "id".to_string(), "other_id".to_string()),
-    ]);
+    join_paths.insert(
+        "table1".to_string(),
+        vec![
+            ("table2".to_string(), "id".to_string(), "ref_id".to_string()),
+            (
+                "table3".to_string(),
+                "id".to_string(),
+                "other_id".to_string(),
+            ),
+        ],
+    );
 
     let plan = CachedQueryPlan {
         join_paths,
-        involved_tables: vec!["table1".to_string(), "table2".to_string(), "table3".to_string()],
+        involved_tables: vec![
+            "table1".to_string(),
+            "table2".to_string(),
+            "table3".to_string(),
+        ],
         is_join: true,
         is_pk_equality: false,
         pk_value: Some(42),
@@ -581,7 +604,7 @@ fn bug_24_018_fingerprint_special_chars() {
     }
 
     for i in 0..fingerprints.len() {
-        for j in (i+1)..fingerprints.len() {
+        for j in (i + 1)..fingerprints.len() {
             assert_ne!(fingerprints[i], fingerprints[j], "特殊字符指纹碰撞");
         }
     }
@@ -627,7 +650,7 @@ fn bug_24_020_fingerprint_collision_test() {
     }
 
     for i in 0..fingerprints.len() {
-        for j in (i+1)..fingerprints.len() {
+        for j in (i + 1)..fingerprints.len() {
             assert_ne!(fingerprints[i], fingerprints[j], "指纹碰撞！");
         }
     }
@@ -711,14 +734,17 @@ fn bug_24_024_filter_plan_special_operators() {
 #[test]
 fn bug_24_025_filter_plan_nested_json() {
     let mut filters = HashMap::new();
-    filters.insert("user".to_string(), json!({
-        "name": "test",
-        "age": 25,
-        "address": {
-            "city": "Beijing",
-            "zip": "100000"
-        }
-    }));
+    filters.insert(
+        "user".to_string(),
+        json!({
+            "name": "test",
+            "age": 25,
+            "address": {
+                "city": "Beijing",
+                "zip": "100000"
+            }
+        }),
+    );
 
     let filter_id = prepare_filter(&filters);
     let plan = get_filter_plan(&filter_id);
@@ -729,9 +755,7 @@ fn bug_24_025_filter_plan_nested_json() {
 /// BUG-24-026: Filter Plan 超长 IN 列表
 #[test]
 fn bug_24_026_filter_plan_oversized_in_list() {
-    let large_list: Vec<serde_json::Value> = (0..10000)
-        .map(|i| json!(i))
-        .collect();
+    let large_list: Vec<serde_json::Value> = (0..10000).map(|i| json!(i)).collect();
 
     let mut filters = HashMap::new();
     filters.insert("id".to_string(), json!(large_list));

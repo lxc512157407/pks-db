@@ -8,8 +8,8 @@
 
 set -euo pipefail
 
-# 正则：^(protocol|storage|security|observability|optimizer|index):[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$
-REGEX='^(protocol|storage|security|observability|optimizer|index):[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$'
+# 正则：^(protocol|storage|security|observability|optimizer|index|embedding):[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$
+REGEX='^(protocol|storage|security|observability|optimizer|index|embedding):[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
@@ -24,8 +24,8 @@ CHECKED=0
 extract_names() {
     local dir="$1"
     # 匹配模式：fn name(&self) 后面紧跟返回 &str 的字符串字面量
-    # 兼容单行和多行写法
-    grep -rA2 'fn name(&self)' "$dir" 2>/dev/null \
+    # 兼容单行和多行写法，排除测试文件（*_tests.rs）
+    grep -rA2 'fn name(&self)' "$dir" --include="*.rs" --exclude="*_tests.rs" 2>/dev/null \
         | grep -oE '"[^"]+"' \
         | tr -d '"' \
         | sort -u
@@ -51,7 +51,7 @@ check_crate_names() {
         CHECKED=$((CHECKED + 1))
 
         # 校验 crate name 格式：pks-plugin-<cat>-<name> 或 <vendor>-pks-plugin-<cat>-<name>
-        if echo "$crate_name" | grep -qE '^(pks-plugin|[a-z][a-z0-9_-]*-pks-plugin)-(proto|storage|sec|obs|opt|index)-[a-z][a-z0-9-]*$'; then
+        if echo "$crate_name" | grep -qE '^(pks-plugin|[a-z][a-z0-9_-]*-pks-plugin)-(proto|storage|sec|obs|opt|index|embed)-[a-z][a-z0-9-]*$'; then
             echo "  ✓ crate: $crate_name"
         else
             echo "  ✗ crate: $crate_name — 不符合 pks-plugin-<category>-<name> 规范"
@@ -108,7 +108,7 @@ else
     echo "❌ 发现 $ERRORS 处违规（共检查 $CHECKED 个名称）"
     echo ""
     echo "命名格式：<category>:<vendor>.<name>"
-    echo "category: protocol|storage|security|observability|optimizer|index"
+    echo "category: protocol|storage|security|observability|optimizer|index|embedding"
     echo "vendor:   pks（官方）或 vendor id（第三方）"
     echo "name:     snake_case 具体名"
     exit 1

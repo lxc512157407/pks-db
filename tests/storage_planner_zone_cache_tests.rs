@@ -4,21 +4,21 @@ use pks_db::entity::{EntityDef, graph::RelationGraph};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::planner::planner_core::QueryPlanner;
 use pks_db::storage::region::RegionManager;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 fn make_planner() -> QueryPlanner {
     let entity_graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
     let relation_graph: Arc<RelationGraph> = Arc::new(RelationGraph::new());
-    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)), entity_graph, relation_graph)
+    QueryPlanner::new(
+        Arc::new(PlanCache::<Value>::new(100)),
+        entity_graph,
+        relation_graph,
+    )
 }
 
-fn make_request(
-    op: DsqpOperation,
-    table: &str,
-    filters: HashMap<String, Value>,
-) -> DsqpRequest {
+fn make_request(op: DsqpOperation, table: &str, filters: HashMap<String, Value>) -> DsqpRequest {
     DsqpRequest {
         operation: op,
         table: table.to_string(),

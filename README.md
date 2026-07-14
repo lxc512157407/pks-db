@@ -307,11 +307,46 @@ pks-db/
 ├── src/
 │   ├── lib.rs              # 库入口 + C ABI 导出
 │   ├── main.rs             # CLI 示例
-│   ├── protocol.rs         # DSQP v0.5 协议定义
-│   ├── executor.rs         # DSQP 直译执行器（多跳 JOIN）
-│   ├── engine.rs           # PksDb 顶层 API（同步 + 异步）
-│   ├── entity.rs           # 实体图谱 + 关系 BFS
-│   ├── cache.rs            # moka TinyLFU 查询缓存
+│   ├── protocol/           # DSQP v0.5 协议模块
+│   │   ├── filter.rs       # 协议过滤器（401行）
+│   │   └── mod.rs          # 协议模块入口
+│   ├── executor/           # DSQP 直译执行器（多跳 JOIN）
+│   │   ├── state.rs        # 执行器状态管理（502行）
+│   │   ├── pipeline/       # 流水线执行模块
+│   │   │   └── pipeline_serial.rs # 流水线序列化（444行）
+│   │   └── mod.rs          # 执行器模块入口
+│   ├── engine.rs           # PksDb 顶层 API（547行）
+│   ├── entity/             # 实体图谱 + 关系 BFS
+│   │   ├── extended_types.rs # 类型扩展（486行）
+│   │   └── mod.rs          # 实体模块入口
+│   ├── net_guard/          # SSRF 防护模块
+│   │   ├── net_guard.rs        # 网络守护主API（249行）
+│   │   ├── net_guard_core.rs   # SSRF防护核心逻辑（418行）
+│   │   └── mod.rs          # 网络守护模块入口
+│   ├── cache/              # moka TinyLFU 查询缓存
+│   │   ├── intelligent.rs      # 智能缓存管理（336行）
+│   │   ├── intelligent_config.rs # 智能缓存配置（90行）
+│   │   └── mod.rs          # 缓存模块入口
+│   ├── sql_compat/         # SQL 兼容层
+│   │   ├── functions.rs       # SQL函数主入口（106行）
+│   │   ├── date_functions.rs  # 日期时间函数（250行）
+│   │   ├── decimal_functions.rs # Decimal数学函数（167行）
+│   │   ├── array_enum_uuid_functions.rs # 数组/枚举/UUID函数（233行）
+│   │   ├── translator.rs     # SQL转译器主模块（390行）
+│   │   ├── translator_filters.rs # 过滤器提取（182行）
+│   │   └── mod.rs           # SQL兼容层入口
+│   ├── mcp/                # MCP 服务器模块
+│   │   ├── http.rs           # HTTP服务器主逻辑（504行）
+│   │   ├── http_security.rs  # 认证和CORS策略（105行）
+│   │   ├── http_dsqp.rs      # DSQP协议处理
+│   │   ├── http_mcp.rs       # MCP协议处理
+│   │   ├── http_sql.rs       # SQL兼容处理
+│   │   ├── http_sse.rs       # SSE流式响应
+│   │   └── mod.rs           # MCP模块入口
+│   ├── datafusion/         # DataFusion 集成
+│   │   ├── router.rs         # 数据路由主逻辑（418行）
+│   │   ├── router_utils.rs   # 路由辅助函数（204行）
+│   │   └── mod.rs           # DataFusion模块入口
 │   ├── error.rs            # 错误类型
 │   └── storage/
 │       ├── mod.rs

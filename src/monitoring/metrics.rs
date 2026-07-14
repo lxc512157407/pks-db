@@ -87,7 +87,7 @@ impl PerformanceMetrics {
     }
 
     /// 记录缓存访问
-    pub fn record_cache_hit(&self, cache_type: &str, hit: bool) {
+    pub fn record_cache_hit(&self, _cache_type: &str, hit: bool) {
         if hit {
             self.cache_hits.fetch_add(1, Ordering::Relaxed);
         } else {
@@ -257,11 +257,9 @@ impl MonitoringSystem {
 
     /// 创建新的追踪上下文
     pub fn create_trace_context(&self, query: &str) -> Option<super::TraceContext> {
-        if let Some(ref tracer) = self.tracer {
-            Some(tracer.create_context(query))
-        } else {
-            None
-        }
+        self.tracer
+            .as_ref()
+            .map(|tracer| tracer.create_context(query))
     }
 
     /// 获取性能指标快照
@@ -321,28 +319,23 @@ impl MonitoringSystem {
 
         // 系统运行时间
         let uptime = self.uptime_secs();
-        output.push_str(&format!("# HELP pks_uptime_seconds Uptime in seconds\n"));
-        output.push_str(&format!("# TYPE pks_uptime_seconds gauge\n"));
+        output.push_str(&"# HELP pks_uptime_seconds Uptime in seconds\n".to_string());
+        output.push_str(&"# TYPE pks_uptime_seconds gauge\n".to_string());
         output.push_str(&format!("pks_uptime_seconds {}\n\n", uptime));
 
         // 性能指标
         let perf = self.performance_snapshot();
-        output.push_str(&format!(
-            "# HELP pks_queries_total Total number of queries\n"
-        ));
-        output.push_str(&format!("# TYPE pks_queries_total counter\n"));
+        output.push_str(&"# HELP pks_queries_total Total number of queries\n".to_string());
+        output.push_str(&"# TYPE pks_queries_total counter\n".to_string());
         output.push_str(&format!("pks_queries_total {}\n\n", perf.total_queries));
 
-        output.push_str(&format!(
-            "# HELP pks_query_errors_total Total number of query errors\n"
-        ));
-        output.push_str(&format!("# TYPE pks_query_errors_total counter\n"));
+        output
+            .push_str(&"# HELP pks_query_errors_total Total number of query errors\n".to_string());
+        output.push_str(&"# TYPE pks_query_errors_total counter\n".to_string());
         output.push_str(&format!("pks_query_errors_total {}\n\n", perf.total_errors));
 
-        output.push_str(&format!(
-            "# HELP pks_query_latency_seconds Query latency in seconds\n"
-        ));
-        output.push_str(&format!("# TYPE pks_query_latency_seconds histogram\n"));
+        output.push_str(&"# HELP pks_query_latency_seconds Query latency in seconds\n".to_string());
+        output.push_str(&"# TYPE pks_query_latency_seconds histogram\n".to_string());
         output.push_str(&format!(
             "pks_query_latency_seconds_sum {}\n",
             perf.total_latency_us as f64 / 1_000_000.0
@@ -362,22 +355,20 @@ impl MonitoringSystem {
             ));
         }
 
-        output.push_str(&format!("# HELP pks_cache_hits_total Total cache hits\n"));
-        output.push_str(&format!("# TYPE pks_cache_hits_total counter\n"));
+        output.push_str(&"# HELP pks_cache_hits_total Total cache hits\n".to_string());
+        output.push_str(&"# TYPE pks_cache_hits_total counter\n".to_string());
         output.push_str(&format!("pks_cache_hits_total {}\n\n", perf.cache_hits));
 
-        output.push_str(&format!(
-            "# HELP pks_cache_misses_total Total cache misses\n"
-        ));
-        output.push_str(&format!("# TYPE pks_cache_misses_total counter\n"));
+        output.push_str(&"# HELP pks_cache_misses_total Total cache misses\n".to_string());
+        output.push_str(&"# TYPE pks_cache_misses_total counter\n".to_string());
         output.push_str(&format!("pks_cache_misses_total {}\n\n", perf.cache_misses));
 
         // 缓存命中率
         let total_cache_accesses = perf.cache_hits + perf.cache_misses;
         if total_cache_accesses > 0 {
             let hit_rate = perf.cache_hits as f64 / total_cache_accesses as f64;
-            output.push_str(&format!("# HELP pks_cache_hit_rate Cache hit rate (0-1)\n"));
-            output.push_str(&format!("# TYPE pks_cache_hit_rate gauge\n"));
+            output.push_str(&"# HELP pks_cache_hit_rate Cache hit rate (0-1)\n".to_string());
+            output.push_str(&"# TYPE pks_cache_hit_rate gauge\n".to_string());
             output.push_str(&format!("pks_cache_hit_rate {:.4}\n\n", hit_rate));
         }
 

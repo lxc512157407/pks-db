@@ -19,7 +19,7 @@ pub struct OpenAIEmbeddingPlugin {
 
 impl OpenAIEmbeddingPlugin {
     /// 从配置创建插件
-    pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
+    pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {
         Self {
             #[cfg(feature = "remote-embed")]
             api_key: config.api_key.clone().unwrap_or_default(),
@@ -78,7 +78,7 @@ impl OpenAIEmbeddingPlugin {
         {
             // 当 feature 未启用时，这些变量显示为未使用，添加下划线前缀
             let _text = text;
-            return Err("OpenAI向量化需要启用remote-embed feature".to_string());
+            Err("OpenAI向量化需要启用remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]

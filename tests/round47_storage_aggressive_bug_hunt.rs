@@ -10,7 +10,7 @@
 
 use pks_db::engine::{PksDb, PksDbBuilder};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -132,7 +132,7 @@ mod bitcask_engine_boundary_tests {
 
                 let select_result = db.execute(&select_req);
                 assert!(select_result.is_ok(), "应该能读取大文件");
-            },
+            }
             Err(_) => {
                 assert!(true, "超大文件被限制是正确行为");
             }
@@ -247,7 +247,10 @@ mod pax_engine_boundary_tests {
             };
 
             let insert_result = db.execute(&insert_req);
-            assert!(insert_result.is_ok() || insert_result.is_err(), "多字段插入应该有明确结果");
+            assert!(
+                insert_result.is_ok() || insert_result.is_err(),
+                "多字段插入应该有明确结果"
+            );
         }
 
         // Assert: PAX引擎应该稳定处理多字段
@@ -294,7 +297,10 @@ mod pax_engine_boundary_tests {
         let mut row_data = serde_json::json!({"id": 1});
         if let Some(obj) = row_data.as_object_mut() {
             for i in 0..20 {
-                obj.insert(format!("field_{}", i), serde_json::json!(format!("value_{}", i)));
+                obj.insert(
+                    format!("field_{}", i),
+                    serde_json::json!(format!("value_{}", i)),
+                );
             }
         }
 
@@ -447,13 +453,7 @@ mod index_operations_boundary_tests {
         db.create_table(entity).unwrap();
 
         // Act: 测试主键边界值
-        let boundary_values = vec![
-            0,
-            1,
-            1000,
-            i64::MAX - 1,
-            i64::MAX,
-        ];
+        let boundary_values = vec![0, 1, 1000, i64::MAX - 1, i64::MAX];
 
         for (i, pk_value) in boundary_values.into_iter().enumerate() {
             let insert_req = DsqpRequest {
@@ -722,8 +722,8 @@ mod data_persistence_attack_tests {
 
         // Act: 插入各种NULL组合
         let test_cases = vec![
-            serde_json::json!([{"id": 1, "nullable_field": "value"}]),  // 有值
-            serde_json::json!([{"id": 2, "nullable_field": null}]),     // NULL
+            serde_json::json!([{"id": 1, "nullable_field": "value"}]), // 有值
+            serde_json::json!([{"id": 2, "nullable_field": null}]),    // NULL
             serde_json::json!([{"id": 3}]),                            // 字段缺失
         ];
 

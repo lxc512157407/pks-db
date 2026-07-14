@@ -13,9 +13,11 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation, AggregateFunction, AggregateSpec, AggregateField};
-use std::collections::HashMap;
+use pks_db::protocol::{
+    AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest,
+};
 use serde_json::json;
+use std::collections::HashMap;
 
 // ============================================================================
 // 辅助函数
@@ -94,8 +96,10 @@ fn create_complex_test_db() -> PksDb {
         ..Default::default()
     };
 
-    db.create_table(main_entity).expect("create accounts table failed");
-    db.create_table(related_entity).expect("create transactions table failed");
+    db.create_table(main_entity)
+        .expect("create accounts table failed");
+    db.create_table(related_entity)
+        .expect("create transactions table failed");
 
     // 插入初始数据
     for i in 1..=5 {
@@ -110,7 +114,8 @@ fn create_complex_test_db() -> PksDb {
             }),
             ..Default::default()
         };
-        db.execute(&insert).expect(&format!("insert account {} failed", i));
+        db.execute(&insert)
+            .expect(&format!("insert account {} failed", i));
     }
 
     db
@@ -146,7 +151,9 @@ fn index_consistency_after_partial_update() {
         filters: HashMap::from([("accounts".to_string(), json!({"owner": "test_user"}))]),
         ..Default::default()
     };
-    let before_update = db.execute(&select_by_index).expect("select by index failed");
+    let before_update = db
+        .execute(&select_by_index)
+        .expect("select by index failed");
 
     // 更新部分字段（不包括索引字段）
     let update = DsqpRequest {
@@ -159,10 +166,15 @@ fn index_consistency_after_partial_update() {
     db.execute(&update).expect("update failed");
 
     // 再次通过索引查询，验证索引一致性
-    let after_update = db.execute(&select_by_index).expect("select after update failed");
+    let after_update = db
+        .execute(&select_by_index)
+        .expect("select after update failed");
 
     // 验证：索引应该仍然有效
-    assert_eq!(before_update.total, after_update.total, "部分UPDATE后索引应该保持一致");
+    assert_eq!(
+        before_update.total, after_update.total,
+        "部分UPDATE后索引应该保持一致"
+    );
 }
 
 #[test]
@@ -191,7 +203,10 @@ fn indexed_field_update_with_filter_race() {
     let result = db.execute(&update_with_same_filter);
 
     // 验证：这种自引用式UPDATE应该有明确处理
-    assert!(result.is_ok() || result.is_err(), "索引字段自引用UPDATE应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "索引字段自引用UPDATE应该有明确处理"
+    );
 
     // 验证：后续查询应该能正常工作
     let select_after = DsqpRequest {
@@ -287,7 +302,10 @@ fn constraint_validation_with_null_indexed_fields() {
     let insert_result = db.execute(&insert_null_indexed);
 
     // 验证：NULL索引字段应该被明确处理
-    assert!(insert_result.is_ok() || insert_result.is_err(), "NULL索引字段应该有明确处理");
+    assert!(
+        insert_result.is_ok() || insert_result.is_err(),
+        "NULL索引字段应该有明确处理"
+    );
 
     // 如果成功，测试通过NULL查询
     if insert_result.is_ok() {
@@ -299,7 +317,10 @@ fn constraint_validation_with_null_indexed_fields() {
         };
 
         let select_result = db.execute(&select_null);
-        assert!(select_result.is_ok() || select_result.is_err(), "NULL索引查询应该有明确处理");
+        assert!(
+            select_result.is_ok() || select_result.is_err(),
+            "NULL索引查询应该有明确处理"
+        );
     }
 }
 
@@ -365,7 +386,10 @@ fn aggregate_with_duplicate_indexed_values() {
     let result = db.execute(&agg_request);
 
     // 验证：聚合查询在重复索引值情况下应该正常工作
-    assert!(result.is_ok() || result.is_err(), "重复索引值聚合应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "重复索引值聚合应该有明确处理"
+    );
 }
 
 #[test]
@@ -408,7 +432,10 @@ fn aggregate_with_null_group_by_keys() {
     let result = db.execute(&agg_request);
 
     // 验证：NULL GROUP BY键应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "NULL GROUP BY应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "NULL GROUP BY应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -465,7 +492,10 @@ fn floating_point_precision_in_update() {
                 // 理论值：0.1 + 0.1 * 10 = 1.1
                 // 实际可能：由于累加误差，结果可能在0.8-1.5之间
                 // 这是浮点数累加的固有问题，不是系统bug
-                assert!(balance_value > 0.8 && balance_value < 1.5, "浮点数精度应该在合理范围内");
+                assert!(
+                    balance_value > 0.8 && balance_value < 1.5,
+                    "浮点数精度应该在合理范围内"
+                );
                 println!("Final balance value: {} (expected: 1.1)", balance_value);
             }
         }
@@ -495,7 +525,10 @@ fn very_long_string_in_indexed_field() {
     let insert_result = db.execute(&insert);
 
     // 验证：超长字符串索引应该被正确处理
-    assert!(insert_result.is_ok() || insert_result.is_err(), "超长索引字符串应该有明确处理");
+    assert!(
+        insert_result.is_ok() || insert_result.is_err(),
+        "超长索引字符串应该有明确处理"
+    );
 
     // 如果插入成功，验证查询
     if insert_result.is_ok() {
@@ -507,7 +540,10 @@ fn very_long_string_in_indexed_field() {
         };
 
         let select_result = db.execute(&select);
-        assert!(select_result.is_ok() || select_result.is_err(), "超长字符串查询应该有明确处理");
+        assert!(
+            select_result.is_ok() || select_result.is_err(),
+            "超长字符串查询应该有明确处理"
+        );
     }
 }
 
@@ -544,7 +580,8 @@ fn rapid_status_transitions() {
             data: json!({"status": statuses[i % statuses.len()]}),
             ..Default::default()
         };
-        db.execute(&update).expect(&format!("status update {} failed", i));
+        db.execute(&update)
+            .expect(&format!("status update {} failed", i));
     }
 
     // 验证：最终状态应该是确定的
@@ -663,30 +700,42 @@ fn complex_filter_combinations() {
     let complex_and = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "accounts".to_string(),
-        filters: HashMap::from([("accounts".to_string(), json!({
-            "owner": "complex_user5",
-            "balance": 600.0,
-            "status": "active"
-        }))]),
+        filters: HashMap::from([(
+            "accounts".to_string(),
+            json!({
+                "owner": "complex_user5",
+                "balance": 600.0,
+                "status": "active"
+            }),
+        )]),
         ..Default::default()
     };
 
     let result1 = db.execute(&complex_and);
-    assert!(result1.is_ok() || result1.is_err(), "复杂AND条件应该有明确处理");
+    assert!(
+        result1.is_ok() || result1.is_err(),
+        "复杂AND条件应该有明确处理"
+    );
 
     // 测试范围查询（大于+小于组合）
     let range_filter = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "accounts".to_string(),
-        filters: HashMap::from([("accounts".to_string(), json!({
-            "balance": 500.0,  // 这里应该表示范围查询
-            "status": "active"
-        }))]),
+        filters: HashMap::from([(
+            "accounts".to_string(),
+            json!({
+                "balance": 500.0,  // 这里应该表示范围查询
+                "status": "active"
+            }),
+        )]),
         ..Default::default()
     };
 
     let result2 = db.execute(&range_filter);
-    assert!(result2.is_ok() || result2.is_err(), "范围查询组合应该有明确处理");
+    assert!(
+        result2.is_ok() || result2.is_err(),
+        "范围查询组合应该有明确处理"
+    );
 }
 
 #[test]
@@ -741,7 +790,11 @@ fn update_affects_query_results_consistency() {
     let count_after = result_after.total.unwrap_or(0);
 
     // 验证：UPDATE应该影响后续查询结果
-    assert_eq!(count_after, count_before - 1, "UPDATE后查询结果数量应该减少1");
+    assert_eq!(
+        count_after,
+        count_before - 1,
+        "UPDATE后查询结果数量应该减少1"
+    );
 }
 
 // ============================================================================
@@ -806,7 +859,10 @@ fn operation_chain_with_intermediate_failures() {
     }
 
     // 验证：操作链中中间错误状态不应该影响后续操作
-    assert!(success_count >= 2, "操作链中中间错误后，后续操作应该仍然成功");
+    assert!(
+        success_count >= 2,
+        "操作链中中间错误后，后续操作应该仍然成功"
+    );
     assert!(error_status_count >= 1, "预期有错误状态的操作");
 }
 

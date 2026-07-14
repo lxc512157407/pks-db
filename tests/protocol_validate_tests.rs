@@ -515,15 +515,10 @@ fn validate_mixed_prefix_keys_only_regular_validated() {
         json!({"a": {"b": {"c": {"d": {"e": "deep"}}}}}),
     );
     // 深度 1 的 $ 前缀键：跳过，不应触发错误
-    req.filters.insert(
-        "$schema".into(),
-        json!({"type": "string"}),
-    );
+    req.filters
+        .insert("$schema".into(), json!({"type": "string"}));
     // 深度 2 的普通键：正常验证
-    req.filters.insert(
-        "user".into(),
-        json!({"name": "alice"}),
-    );
+    req.filters.insert("user".into(), json!({"name": "alice"}));
 
     // Act
     let result = validate_request_default(&req);
@@ -551,7 +546,10 @@ fn validate_filter_depth_error_short_circuits_on_first_offending_key() {
     // Assert — 应返回深度错误，且错误信息提到第一个非法键
     assert!(result.is_err());
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("zzz_deep"), "错误应提到触发超限的键名");
+    assert!(
+        err.to_string().contains("zzz_deep"),
+        "错误应提到触发超限的键名"
+    );
 }
 
 /// data payload 大小恰好等于 16MB 上限的等价 JSON 不触发拒绝——

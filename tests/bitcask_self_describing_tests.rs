@@ -10,11 +10,11 @@
 //! 阶段 1（覆盖率）+ 阶段 2 步骤 B（边界：空/截断 payload）/ G（错误路径 None）。
 
 use pks_db::storage::bitcask_backend::serialize::types::{
-    decode_self_describing_payload, encode_self_describing_payload,
-    match_field_in_self_describing, project_fields_from_self_describing,
+    decode_self_describing_payload, encode_self_describing_payload, match_field_in_self_describing,
+    project_fields_from_self_describing,
 };
 use pks_db::storage::pks_backend::Row;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -45,7 +45,11 @@ fn self_describing_roundtrip_preserves_single_field() {
     // Assert — CompactValue 无 PartialEq，经 into_hashmap 转 Value 比较
     assert_eq!(decoded.key, 42, "key 应往返一致");
     let map = decoded.into_hashmap();
-    assert_eq!(map.get("name"), Some(&json!("alice")), "name 往返应保持一致");
+    assert_eq!(
+        map.get("name"),
+        Some(&json!("alice")),
+        "name 往返应保持一致"
+    );
 }
 
 /// 多字段混合类型（字符串/整数/浮点/null）往返一致。
@@ -70,8 +74,7 @@ fn self_describing_roundtrip_preserves_mixed_types() {
 
     // Act
     let payload = encode_self_describing_payload(&row);
-    let decoded =
-        decode_self_describing_payload(7, &payload, &shared_fn).expect("decode 失败");
+    let decoded = decode_self_describing_payload(7, &payload, &shared_fn).expect("decode 失败");
 
     // Assert
     let map = decoded.into_hashmap();
@@ -91,8 +94,7 @@ fn self_describing_decode_falls_back_to_embedded_names() {
     let wrong_shared = Arc::new(vec!["x".to_string()]);
 
     // Act
-    let decoded =
-        decode_self_describing_payload(1, &payload, &wrong_shared).expect("decode 失败");
+    let decoded = decode_self_describing_payload(1, &payload, &wrong_shared).expect("decode 失败");
 
     // Assert — 字段名从 payload 内嵌恢复
     let map = decoded.into_hashmap();
@@ -196,10 +198,7 @@ fn match_field_returns_false_for_short_data() {
 #[test]
 fn project_fields_returns_single_projected_field() {
     // Arrange
-    let row = row_from(
-        9,
-        &[("a", json!(1)), ("b", json!(2)), ("c", json!(3))],
-    );
+    let row = row_from(9, &[("a", json!(1)), ("b", json!(2)), ("c", json!(3))]);
     let payload = encode_self_describing_payload(&row);
     let projected_fn = Arc::new(vec!["b".to_string()]);
 
@@ -217,10 +216,7 @@ fn project_fields_returns_single_projected_field() {
 #[test]
 fn project_fields_multiple_skips_unrequested() {
     // Arrange
-    let row = row_from(
-        9,
-        &[("a", json!(1)), ("b", json!(2)), ("c", json!(3))],
-    );
+    let row = row_from(9, &[("a", json!(1)), ("b", json!(2)), ("c", json!(3))]);
     let payload = encode_self_describing_payload(&row);
     let projected_fn = Arc::new(vec!["a".to_string(), "c".to_string()]);
 

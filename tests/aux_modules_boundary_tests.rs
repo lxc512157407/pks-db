@@ -362,9 +362,15 @@ fn compile_in_list_round_trips_to_filters_map() {
     let plan = get_filter_plan(&id).expect("plan 应命中缓存");
     let map = plan.to_filters_map();
 
-    // Assert — In([1,2,3]) 还原为 [1,2,3]
+    // Assert — In([1,2,3]) 还原为过滤器对象格式
+    let tags_filter = map.get("tags").expect("tags filter should exist");
+    assert!(
+        tags_filter.is_object(),
+        "filter should be an object, got: {}",
+        tags_filter
+    );
     assert_eq!(
-        map.get("tags"),
+        tags_filter.get("$in"),
         Some(&json!([1, 2, 3])),
         "$in 列表应 round-trip 为数组"
     );

@@ -12,9 +12,8 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::StorageBackend;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use serde_json::json;
@@ -22,7 +21,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 fn create_executor() -> DsqpExecutor {
-    let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+    let storage: Arc<dyn StorageBackend> =
+        Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
     DsqpExecutor::new(storage)
 }
 
@@ -51,9 +51,7 @@ mod vector_compact_tests {
         assert_eq!(response.total, Some(0), "没有数据时 total 应该为 0");
 
         // 验证包含"未找到向量索引"消息
-        let has_message = response.data.iter().any(|row| {
-            row.get("message").is_some()
-        });
+        let has_message = response.data.iter().any(|row| row.get("message").is_some());
         assert!(has_message, "应该包含消息说明未找到索引");
     }
 
@@ -110,7 +108,10 @@ mod vector_compact_tests {
             };
 
             let result = executor.execute_vector_compact(&req);
-            assert!(result.is_ok() || result.is_err(), "特殊字符表名不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊字符表名不应该 panic"
+            );
         }
     }
 
@@ -130,7 +131,10 @@ mod vector_compact_tests {
             };
 
             let result = executor.execute_vector_compact(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode 表名不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode 表名不应该 panic"
+            );
         }
     }
 
@@ -150,7 +154,10 @@ mod vector_compact_tests {
         let result = executor.execute_vector_compact(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "指定 vector_field 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "指定 vector_field 不应该 panic"
+        );
     }
 
     /// 测试空字符串 vector_field
@@ -169,7 +176,10 @@ mod vector_compact_tests {
         let result = executor.execute_vector_compact(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "空 vector_field 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "空 vector_field 不应该 panic"
+        );
     }
 
     /// 测试包含特殊字符的 vector_field
@@ -189,7 +199,10 @@ mod vector_compact_tests {
             };
 
             let result = executor.execute_vector_compact(&req);
-            assert!(result.is_ok() || result.is_err(), "特殊字符 vector_field 不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊字符 vector_field 不应该 panic"
+            );
         }
     }
 
@@ -210,7 +223,10 @@ mod vector_compact_tests {
             };
 
             let result = executor.execute_vector_compact(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode vector_field 不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode vector_field 不应该 panic"
+            );
         }
     }
 
@@ -231,7 +247,10 @@ mod vector_compact_tests {
         let result = executor.execute_vector_compact(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "极长 vector_field 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "极长 vector_field 不应该 panic"
+        );
     }
 
     /// 测试响应结构验证
@@ -281,9 +300,7 @@ mod vector_stats_tests {
         assert_eq!(response.total, Some(0), "没有数据时 total 应该为 0");
 
         // 验证包含"未找到向量索引"消息
-        let has_message = response.data.iter().any(|row| {
-            row.get("message").is_some()
-        });
+        let has_message = response.data.iter().any(|row| row.get("message").is_some());
         assert!(has_message, "应该包含消息说明未找到索引");
     }
 
@@ -340,7 +357,10 @@ mod vector_stats_tests {
             };
 
             let result = executor.execute_vector_stats(&req);
-            assert!(result.is_ok() || result.is_err(), "特殊字符表名不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊字符表名不应该 panic"
+            );
         }
     }
 
@@ -360,7 +380,10 @@ mod vector_stats_tests {
             };
 
             let result = executor.execute_vector_stats(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode 表名不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode 表名不应该 panic"
+            );
         }
     }
 
@@ -380,7 +403,10 @@ mod vector_stats_tests {
         let result = executor.execute_vector_stats(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "指定 vector_field 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "指定 vector_field 不应该 panic"
+        );
     }
 
     /// 测试空字符串 vector_field
@@ -399,7 +425,10 @@ mod vector_stats_tests {
         let result = executor.execute_vector_stats(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "空 vector_field 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "空 vector_field 不应该 panic"
+        );
     }
 
     /// 测试包含特殊字符的 vector_field
@@ -419,7 +448,10 @@ mod vector_stats_tests {
             };
 
             let result = executor.execute_vector_stats(&req);
-            assert!(result.is_ok() || result.is_err(), "特殊字符 vector_field 不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊字符 vector_field 不应该 panic"
+            );
         }
     }
 
@@ -440,7 +472,10 @@ mod vector_stats_tests {
             };
 
             let result = executor.execute_vector_stats(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode vector_field 不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode vector_field 不应该 panic"
+            );
         }
     }
 
@@ -461,7 +496,10 @@ mod vector_stats_tests {
         let result = executor.execute_vector_stats(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "极长 vector_field 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "极长 vector_field 不应该 panic"
+        );
     }
 
     /// 测试响应结构验证
@@ -505,9 +543,7 @@ mod vector_stats_tests {
 
         // 当索引不存在时，应该有 message 字段
         if response.total == Some(0) {
-            let has_message = response.data.iter().any(|row| {
-                row.get("message").is_some()
-            });
+            let has_message = response.data.iter().any(|row| row.get("message").is_some());
             assert!(has_message, "索引不存在时应该包含消息");
         }
     }
@@ -542,7 +578,10 @@ mod concurrent_vector_operations {
         // Assert
         for handle in handles {
             let result = handle.join().expect("线程应该成功完成");
-            assert!(result.is_ok() || result.is_err(), "并发压缩操作不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "并发压缩操作不应该 panic"
+            );
         }
     }
 
@@ -570,7 +609,10 @@ mod concurrent_vector_operations {
         // Assert
         for handle in handles {
             let result = handle.join().expect("线程应该成功完成");
-            assert!(result.is_ok() || result.is_err(), "并发统计操作不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "并发统计操作不应该 panic"
+            );
         }
     }
 
@@ -607,7 +649,10 @@ mod concurrent_vector_operations {
         // Assert
         for handle in handles {
             let result = handle.join().expect("线程应该成功完成");
-            assert!(result.is_ok() || result.is_err(), "并发混合操作不应该 panic");
+            assert!(
+                result.is_ok() || result.is_err(),
+                "并发混合操作不应该 panic"
+            );
         }
     }
 }
@@ -774,7 +819,11 @@ mod vector_operations_edge_cases {
             };
 
             let result = executor.execute_vector_stats(&req);
-            assert!(result.is_ok() || result.is_err(), "表名 '{}' 不应该 panic", table_name);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "表名 '{}' 不应该 panic",
+                table_name
+            );
         }
     }
 
@@ -795,7 +844,11 @@ mod vector_operations_edge_cases {
             };
 
             let result = executor.execute_vector_stats(&req);
-            assert!(result.is_ok() || result.is_err(), "vector_field '{}' 不应该 panic", vector_field);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "vector_field '{}' 不应该 panic",
+                vector_field
+            );
         }
     }
 }
@@ -824,11 +877,17 @@ mod vector_operations_response_validation {
 
         // 验证基本响应字段
         assert_eq!(response.status, "success", "status 应该是 success");
-        assert_eq!(response.operation, "vector_compact", "operation 应该是 vector_compact");
+        assert_eq!(
+            response.operation, "vector_compact",
+            "operation 应该是 vector_compact"
+        );
         assert_eq!(response.table, "test_table", "table 名应该正确");
 
         // 验证 error_code 为 None
-        assert!(response.error_code.is_none(), "成功时 error_code 应该为 None");
+        assert!(
+            response.error_code.is_none(),
+            "成功时 error_code 应该为 None"
+        );
     }
 
     /// 测试统计操作的响应字段
@@ -851,11 +910,17 @@ mod vector_operations_response_validation {
 
         // 验证基本响应字段
         assert_eq!(response.status, "success", "status 应该是 success");
-        assert_eq!(response.operation, "vector_stats", "operation 应该是 vector_stats");
+        assert_eq!(
+            response.operation, "vector_stats",
+            "operation 应该是 vector_stats"
+        );
         assert_eq!(response.table, "test_table", "table 名应该正确");
 
         // 验证 error_code 为 None
-        assert!(response.error_code.is_none(), "成功时 error_code 应该为 None");
+        assert!(
+            response.error_code.is_none(),
+            "成功时 error_code 应该为 None"
+        );
     }
 
     /// 测试响应数据为数组格式
@@ -922,7 +987,10 @@ mod vector_operations_response_validation {
         let response_stats = result_stats.unwrap();
 
         // 验证 total 字段存在且为数值
-        assert!(response_compact.total.is_some(), "压缩响应应该有 total 字段");
+        assert!(
+            response_compact.total.is_some(),
+            "压缩响应应该有 total 字段"
+        );
         assert!(response_stats.total.is_some(), "统计响应应该有 total 字段");
 
         let total_compact = response_compact.total.unwrap();

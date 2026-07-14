@@ -174,7 +174,10 @@ fn distance_orthogonal_vectors_match_expected_per_metric(
     // Assert
     assert!(
         approx_eq(d, expected, 1e-4),
-        "metric={:?} 应为 {}，实际 {}", metric, expected, d
+        "metric={:?} 应为 {}，实际 {}",
+        metric,
+        expected,
+        d
     );
 }
 
@@ -268,7 +271,8 @@ fn distance_max_f32_inputs_does_not_panic() {
     // Assert — 相同值差为 0，验证 MAX 不溢出到 NaN（减法 MAX-MAX=0）
     assert!(
         d.is_finite() && approx_eq(d, 0.0, 1e-3),
-        "相同 MAX 值 L2 应为 0，实际 {}", d
+        "相同 MAX 值 L2 应为 0，实际 {}",
+        d
     );
 }
 
@@ -686,7 +690,10 @@ fn ivfpq_batch_search_empty_queries_returns_empty() {
     let results = idx.batch_search(&[], 3);
 
     // Assert
-    assert!(results.is_empty(), "空 queries 的 batch_search 应返回空 Vec");
+    assert!(
+        results.is_empty(),
+        "空 queries 的 batch_search 应返回空 Vec"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════

@@ -10,11 +10,22 @@ fn make_db() -> PksDb {
     db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "v".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "v".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("创建表失败");
+    })
+    .expect("创建表失败");
     db
 }
 
@@ -24,7 +35,8 @@ fn get(db: &PksDb, id: i64) -> Option<i64> {
         table: "t".to_string(),
         filters: HashMap::from([("id".to_string(), json!(id))]),
         ..Default::default()
-    }).ok()
+    })
+    .ok()
     .and_then(|r| r.data.into_iter().next())
     .and_then(|row| row.get("v").and_then(|v| v.as_i64()))
 }
@@ -38,7 +50,8 @@ fn update_change_primary_key() {
         table: "t".to_string(),
         data: json!({"id": 1, "v": 100}),
         ..Default::default()
-    }).expect("插入失败");
+    })
+    .expect("插入失败");
 
     // 尝试修改主键 id: 1 -> 999
     let result = db.execute(&DsqpRequest {
@@ -73,13 +86,15 @@ fn update_pk_to_existing() {
         table: "t".to_string(),
         data: json!({"id": 1, "v": 100}),
         ..Default::default()
-    }).expect("插入1失败");
+    })
+    .expect("插入1失败");
     db.execute(&DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "t".to_string(),
         data: json!({"id": 2, "v": 200}),
         ..Default::default()
-    }).expect("插入2失败");
+    })
+    .expect("插入2失败");
 
     // 把 id=1 改成 id=2（已存在）
     let result = db.execute(&DsqpRequest {
@@ -93,11 +108,14 @@ fn update_pk_to_existing() {
         Ok(_) => {
             // 验证数据一致性
             let v2 = get(&db, 2);
-            let count = db.execute(&DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "t".to_string(),
-                ..Default::default()
-            }).map(|r| r.data.len()).unwrap_or(0);
+            let count = db
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "t".to_string(),
+                    ..Default::default()
+                })
+                .map(|r| r.data.len())
+                .unwrap_or(0);
             println!("update id=1→2 后: id=2.v={:?}, 总行数={}", v2, count);
             if count != 2 {
                 println!("异常: 总行数变了（期望2）");
@@ -116,7 +134,8 @@ fn update_same_value_idempotent() {
         table: "t".to_string(),
         data: json!({"id": 1, "v": 100}),
         ..Default::default()
-    }).expect("插入失败");
+    })
+    .expect("插入失败");
 
     // update 成相同的值
     for _ in 0..5 {
@@ -126,15 +145,19 @@ fn update_same_value_idempotent() {
             data: json!({"v": 100}),
             filters: HashMap::from([("id".to_string(), json!(1))]),
             ..Default::default()
-        }).expect("update失败");
+        })
+        .expect("update失败");
     }
 
     assert_eq!(get(&db, 1), Some(100), "幂等update后值应不变");
-    let count = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        ..Default::default()
-    }).map(|r| r.data.len()).unwrap_or(0);
+    let count = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            ..Default::default()
+        })
+        .map(|r| r.data.len())
+        .unwrap_or(0);
     assert_eq!(count, 1, "幂等update不应增加行数");
 }
 
@@ -145,19 +168,39 @@ fn update_multiple_fields() {
     db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "a".to_string(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "b".to_string(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "c".to_string(), field_type: FieldType::F64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "a".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "b".to_string(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "c".to_string(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("创建表失败");
+    })
+    .expect("创建表失败");
     db.execute(&DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "t".to_string(),
         data: json!({"id": 1, "a": 1, "b": "x", "c": 1.5}),
         ..Default::default()
-    }).expect("插入失败");
+    })
+    .expect("插入失败");
 
     db.execute(&DsqpRequest {
         operation: DsqpOperation::Update,
@@ -165,14 +208,17 @@ fn update_multiple_fields() {
         data: json!({"a": 2, "b": "y", "c": 2.5}),
         filters: HashMap::from([("id".to_string(), json!(1))]),
         ..Default::default()
-    }).expect("update失败");
+    })
+    .expect("update失败");
 
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
 
     let row = resp.data.first().unwrap();
     assert_eq!(row.get("a").and_then(|v| v.as_i64()), Some(2));

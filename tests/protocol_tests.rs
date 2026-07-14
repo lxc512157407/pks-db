@@ -12,12 +12,11 @@
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{
-    DsqpRequest, DsqpOperation, DsqpResponse,
-    FilterOp, AggregateFunction, AggregateSpec, AggregateField,
-    OrderBy, SortDirection, Pagination
+    AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest, DsqpResponse,
+    FilterOp, OrderBy, Pagination, SortDirection,
 };
-use std::collections::HashMap;
 use serde_json::json;
+use std::collections::HashMap;
 
 // ============================================================================
 // 辅助函数
@@ -167,7 +166,11 @@ fn dsqp_request_with_all_operations() {
 
         let result = db.execute(&request);
         // 所有操作类型应该被正确处理
-        assert!(result.is_ok() || result.is_err(), "{:?}操作应该有明确处理", operation);
+        assert!(
+            result.is_ok() || result.is_err(),
+            "{:?}操作应该有明确处理",
+            operation
+        );
     }
 }
 
@@ -211,7 +214,10 @@ fn filter_with_numeric_comparison() {
         };
 
         let result = db.execute(&filter_request);
-        assert!(result.is_ok() || result.is_err(), "数值比较过滤应该有明确处理");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "数值比较过滤应该有明确处理"
+        );
     }
 }
 
@@ -220,10 +226,7 @@ fn filter_with_boolean_field() {
     // 测试布尔字段过滤
     let db = create_test_db_for_protocol();
 
-    let boolean_filters = vec![
-        json!({"active": true}),
-        json!({"active": false}),
-    ];
+    let boolean_filters = vec![json!({"active": true}), json!({"active": false})];
 
     for boolean_filter in boolean_filters {
         let filter_request = DsqpRequest {
@@ -246,16 +249,22 @@ fn filter_with_multiple_conditions() {
     let multi_filter_request = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "protocol_test".to_string(),
-        filters: HashMap::from([("protocol_test".to_string(), json!({
-            "name": "Alice",
-            "age": 25,
-            "active": true
-        }))]),
+        filters: HashMap::from([(
+            "protocol_test".to_string(),
+            json!({
+                "name": "Alice",
+                "age": 25,
+                "active": true
+            }),
+        )]),
         ..Default::default()
     };
 
     let result = db.execute(&multi_filter_request);
-    assert!(result.is_ok() || result.is_err(), "多条件过滤应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "多条件过滤应该有明确处理"
+    );
 }
 
 #[test]
@@ -288,7 +297,10 @@ fn filter_with_nonexistent_field() {
 
     let result = db.execute(&nonexistent_field_request);
     // 不存在字段应该被明确处理
-    assert!(result.is_ok() || result.is_err(), "不存在字段过滤应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "不存在字段过滤应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -403,7 +415,10 @@ fn aggregate_with_having() {
     };
 
     let result = db.execute(&having_request);
-    assert!(result.is_ok() || result.is_err(), "HAVING条件聚合应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "HAVING条件聚合应该有明确处理"
+    );
 }
 
 #[test]
@@ -424,7 +439,10 @@ fn aggregate_with_empty_spec() {
 
     let result = db.execute(&empty_agg_request);
     // 空聚合规格应该被明确处理
-    assert!(result.is_ok() || result.is_err(), "空聚合规格应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "空聚合规格应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -525,11 +543,10 @@ fn field_projection_with_multiple_fields() {
     let projection_request = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "protocol_test".to_string(),
-        fields: HashMap::from([("protocol_test".to_string(), vec![
-            "name".to_string(),
-            "age".to_string(),
-            "score".to_string()
-        ])]),
+        fields: HashMap::from([(
+            "protocol_test".to_string(),
+            vec!["name".to_string(), "age".to_string(), "score".to_string()],
+        )]),
         ..Default::default()
     };
 
@@ -545,16 +562,19 @@ fn field_projection_with_nonexistent_field() {
     let projection_request = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "protocol_test".to_string(),
-        fields: HashMap::from([("protocol_test".to_string(), vec![
-            "name".to_string(),
-            "nonexistent_field".to_string()
-        ])]),
+        fields: HashMap::from([(
+            "protocol_test".to_string(),
+            vec!["name".to_string(), "nonexistent_field".to_string()],
+        )]),
         ..Default::default()
     };
 
     let result = db.execute(&projection_request);
     // 不存在字段投影应该被明确处理
-    assert!(result.is_ok() || result.is_err(), "不存在字段投影应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "不存在字段投影应该有明确处理"
+    );
 }
 
 #[test]
@@ -571,7 +591,10 @@ fn field_projection_with_empty_fields() {
 
     let result = db.execute(&projection_request);
     // 空字段投影应该被明确处理
-    assert!(result.is_ok() || result.is_err(), "空字段投影应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "空字段投影应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -594,7 +617,10 @@ fn ordering_with_single_field() {
     };
 
     let result = db.execute(&order_request);
-    assert!(result.is_ok() || result.is_err(), "单字段排序应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "单字段排序应该有明确处理"
+    );
 }
 
 #[test]
@@ -619,7 +645,10 @@ fn ordering_with_multiple_fields() {
     };
 
     let result = db.execute(&order_request);
-    assert!(result.is_ok() || result.is_err(), "多字段排序应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "多字段排序应该有明确处理"
+    );
 }
 
 #[test]
@@ -639,7 +668,10 @@ fn ordering_with_nonexistent_field() {
 
     let result = db.execute(&order_request);
     // 不存在字段排序应该被明确处理
-    assert!(result.is_ok() || result.is_err(), "不存在字段排序应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "不存在字段排序应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -701,7 +733,10 @@ fn pagination_with_zero_limit() {
 
     let result = db.execute(&page_request);
     // 零限制应该被明确处理
-    assert!(result.is_ok() || result.is_err(), "零限制分页应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "零限制分页应该有明确处理"
+    );
 }
 
 #[test]
@@ -721,7 +756,10 @@ fn pagination_with_large_offset() {
 
     let result = db.execute(&page_request);
     // 大偏移应该被正确处理
-    assert!(result.is_ok() || result.is_err(), "大偏移分页应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "大偏移分页应该有明确处理"
+    );
 }
 
 // ============================================================================
@@ -751,11 +789,7 @@ fn request_with_special_characters_in_table_name() {
     // 测试特殊字符表名
     let db = create_test_db_for_protocol();
 
-    let special_names = vec![
-        "table-with-dash",
-        "table_with_underscore",
-        "table.with.dot",
-    ];
+    let special_names = vec!["table-with-dash", "table_with_underscore", "table.with.dot"];
 
     for special_name in special_names {
         let request = DsqpRequest {
@@ -766,7 +800,10 @@ fn request_with_special_characters_in_table_name() {
 
         let result = db.execute(&request);
         // 特殊字符表名应该被正确处理
-        assert!(result.is_ok() || result.is_err(), "特殊字符表名应该有明确处理");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "特殊字符表名应该有明确处理"
+        );
     }
 }
 
@@ -775,11 +812,7 @@ fn request_with_unicode_characters() {
     // 测试Unicode字符
     let db = create_test_db_for_protocol();
 
-    let unicode_names = vec![
-        "表名中文",
-        "テーブル名",
-        "표이름",
-    ];
+    let unicode_names = vec!["表名中文", "テーブル名", "표이름"];
 
     for unicode_name in unicode_names {
         let request = DsqpRequest {
@@ -790,6 +823,9 @@ fn request_with_unicode_characters() {
 
         let result = db.execute(&request);
         // Unicode字符应该被正确处理
-        assert!(result.is_ok() || result.is_err(), "Unicode字符表名应该有明确处理");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "Unicode字符表名应该有明确处理"
+        );
     }
 }

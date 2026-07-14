@@ -20,8 +20,14 @@ fn gt_matches_when_max_above_value() {
     let cond = ZoneMapCondition::Gt(json!(5));
 
     // Act / Assert
-    assert!(cond.might_match(&json!(0), &json!(10)), "max=10 > 5 应可能匹配");
-    assert!(!cond.might_match(&json!(0), &json!(5)), "max=5 不大于 5 应排除");
+    assert!(
+        cond.might_match(&json!(0), &json!(10)),
+        "max=10 > 5 应可能匹配"
+    );
+    assert!(
+        !cond.might_match(&json!(0), &json!(5)),
+        "max=5 不大于 5 应排除"
+    );
     assert!(!cond.might_match(&json!(0), &json!(3)), "max=3 < 5 应排除");
 }
 
@@ -32,8 +38,14 @@ fn gte_inclusive_at_boundary() {
     let cond = ZoneMapCondition::Gte(json!(5));
 
     // Act / Assert
-    assert!(cond.might_match(&json!(0), &json!(5)), "max=5 >= 5 应匹配（边界）");
-    assert!(cond.might_match(&json!(0), &json!(10)), "max=10 >= 5 应匹配");
+    assert!(
+        cond.might_match(&json!(0), &json!(5)),
+        "max=5 >= 5 应匹配（边界）"
+    );
+    assert!(
+        cond.might_match(&json!(0), &json!(10)),
+        "max=10 >= 5 应匹配"
+    );
     assert!(!cond.might_match(&json!(0), &json!(4)), "max=4 < 5 应排除");
 }
 
@@ -46,8 +58,14 @@ fn lt_matches_when_min_below_value() {
     let cond = ZoneMapCondition::Lt(json!(5));
 
     // Act / Assert
-    assert!(cond.might_match(&json!(0), &json!(10)), "min=0 < 5 应可能匹配");
-    assert!(!cond.might_match(&json!(5), &json!(10)), "min=5 不小于 5 应排除");
+    assert!(
+        cond.might_match(&json!(0), &json!(10)),
+        "min=0 < 5 应可能匹配"
+    );
+    assert!(
+        !cond.might_match(&json!(5), &json!(10)),
+        "min=5 不小于 5 应排除"
+    );
     assert!(!cond.might_match(&json!(6), &json!(10)), "min=6 > 5 应排除");
 }
 
@@ -58,7 +76,10 @@ fn lte_inclusive_at_boundary() {
     let cond = ZoneMapCondition::Lte(json!(5));
 
     // Act / Assert
-    assert!(cond.might_match(&json!(5), &json!(10)), "min=5 <= 5 应匹配（边界）");
+    assert!(
+        cond.might_match(&json!(5), &json!(10)),
+        "min=5 <= 5 应匹配（边界）"
+    );
     assert!(cond.might_match(&json!(0), &json!(10)), "min=0 <= 5 应匹配");
     assert!(!cond.might_match(&json!(6), &json!(10)), "min=6 > 5 应排除");
 }
@@ -95,8 +116,14 @@ fn eq_matches_when_value_in_range() {
     let cond = ZoneMapCondition::Eq(json!(5));
 
     // Act / Assert
-    assert!(cond.might_match(&json!(0), &json!(10)), "5 在 [0,10] 内应匹配");
-    assert!(cond.might_match(&json!(5), &json!(5)), "5 在 [5,5] 内应匹配");
+    assert!(
+        cond.might_match(&json!(0), &json!(10)),
+        "5 在 [0,10] 内应匹配"
+    );
+    assert!(
+        cond.might_match(&json!(5), &json!(5)),
+        "5 在 [5,5] 内应匹配"
+    );
 }
 
 /// Eq 对区间外的值返回 false。
@@ -106,7 +133,10 @@ fn eq_excludes_when_value_out_of_range() {
     let cond = ZoneMapCondition::Eq(json!(50));
 
     // Act / Assert
-    assert!(!cond.might_match(&json!(0), &json!(10)), "50 不在 [0,10] 应排除");
+    assert!(
+        !cond.might_match(&json!(0), &json!(10)),
+        "50 不在 [0,10] 应排除"
+    );
 }
 
 // ===== 字符串比较分支（compare_values 的 String 分支，此前零覆盖）=====

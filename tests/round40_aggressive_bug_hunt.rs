@@ -11,8 +11,8 @@
 //! 铁16/17：集成测试放 tests/，AAA 三段式，精确断言
 //! 超激进测试：攻击向量 + 安全漏洞 + 边界违反
 
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::{PksDb, entity::EntityDef, entity::FieldDef, entity::FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -171,7 +171,7 @@ mod type_confusion_tests {
             serde_json::json!(1),      // 整数
             serde_json::json!(0),      // 零
             serde_json::json!("true"), // 字符串
-            serde_json::json!([]),    // 数组
+            serde_json::json!([]),     // 数组
         ];
 
         for (i, value) in test_values.iter().enumerate() {
@@ -366,7 +366,10 @@ mod protocol_attack_tests {
         let mut huge_obj = serde_json::Map::new();
         huge_obj.insert("id".to_string(), serde_json::json!(1));
         for i in 0..10000 {
-            huge_obj.insert(format!("field_{}", i), serde_json::json!(format!("value_{}", i)));
+            huge_obj.insert(
+                format!("field_{}", i),
+                serde_json::json!(format!("value_{}", i)),
+            );
         }
 
         let request = DsqpRequest {
@@ -397,8 +400,8 @@ mod protocol_attack_tests {
         // Act: 尝试创建包含不同Unicode形式的表名
         let unicode_variants = vec![
             ("café", "cafe\u{0301}"), // é的组合字符vs分解字符
-            ("table", "τάβιε"),    // 希腊字母
-            ("测试", "測試"),      // 繁体简繁体
+            ("table", "τάβιε"),       // 希腊字母
+            ("测试", "測試"),         // 繁体简繁体
         ];
 
         for (i, (name1, name2)) in unicode_variants.iter().enumerate() {
@@ -662,11 +665,11 @@ mod timing_attack_tests {
 
         // Act: 尝试使用无效TTL值
         let invalid_ttl_values = vec![
-            -1,                     // 负数
-            0,                      // 零（立即过期）
-            i32::MAX as i64,        // 极大值
-            i64::MAX,               // u64::MAX的i64表示
-            999999999999,          // 超大值
+            -1,              // 负数
+            0,               // 零（立即过期）
+            i32::MAX as i64, // 极大值
+            i64::MAX,        // u64::MAX的i64表示
+            999999999999,    // 超大值
         ];
 
         for ttl_value in invalid_ttl_values {
@@ -707,7 +710,9 @@ mod timing_attack_tests {
         if begin_result.is_ok() {
             // 提取transaction_id
             let begin_response = begin_result.unwrap();
-            let txn_id = begin_response.data.get(0)
+            let txn_id = begin_response
+                .data
+                .get(0)
                 .and_then(|map| map.get("transaction_id"))
                 .and_then(|v| v.as_str())
                 .expect("Begin响应应该包含transaction_id")

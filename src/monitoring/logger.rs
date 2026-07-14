@@ -2,7 +2,7 @@
 //!
 //! 提供统一的日志格式和分级日志支持
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 日志级别

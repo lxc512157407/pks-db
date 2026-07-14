@@ -11,12 +11,12 @@
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
 //! 禁止注水测试 - 每个测试都有明确的功能验证目标
 
+use dashmap::DashMap;
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use dashmap::DashMap;
 
 // 全局原子计数器，确保每个测试获得唯一的表名
 static TABLE_ID_COUNTER: AtomicUsize = AtomicUsize::new(1);
@@ -95,7 +95,9 @@ fn test_storage_update_record_isolated() {
     initial.insert("id".to_string(), serde_json::json!(1));
     initial.insert("name".to_string(), serde_json::json!("Original"));
 
-    backend.insert(&table_name, 1, initial).expect("insert failed");
+    backend
+        .insert(&table_name, 1, initial)
+        .expect("insert failed");
 
     // Act: 更新数据
     let mut update = std::collections::HashMap::new();
@@ -106,7 +108,10 @@ fn test_storage_update_record_isolated() {
     // Assert: 验证更新成功
     assert!(update_result.is_ok(), "Update should succeed");
     let row = backend.get(&table_name, 1).unwrap().unwrap();
-    assert_eq!(row.get("name"), Some(&CompactValue::String("Updated".into())));
+    assert_eq!(
+        row.get("name"),
+        Some(&CompactValue::String("Updated".into()))
+    );
 }
 
 #[test]
@@ -127,7 +132,10 @@ fn test_storage_delete_record_isolated() {
     assert!(delete_result.is_ok(), "Delete should succeed");
     let get_result = backend.get(&table_name, 1);
     assert!(get_result.is_ok(), "Get after delete should succeed");
-    assert!(get_result.unwrap().is_none(), "Row should be None after delete");
+    assert!(
+        get_result.unwrap().is_none(),
+        "Row should be None after delete"
+    );
 }
 
 #[test]
@@ -138,7 +146,10 @@ fn test_storage_scan_records_isolated() {
     for i in 1..=5 {
         let mut data = std::collections::HashMap::new();
         data.insert("id".to_string(), serde_json::json!(i));
-        data.insert("name".to_string(), serde_json::json!(format!("Record{}", i)));
+        data.insert(
+            "name".to_string(),
+            serde_json::json!(format!("Record{}", i)),
+        );
 
         backend.insert(&table_name, i, data).expect("insert failed");
     }
@@ -170,7 +181,10 @@ fn test_storage_concurrent_inserts_isolated() {
             std::thread::spawn(move || {
                 let mut data = std::collections::HashMap::new();
                 data.insert("id".to_string(), serde_json::json!(i));
-                data.insert("name".to_string(), serde_json::json!(format!("Thread{}", i)));
+                data.insert(
+                    "name".to_string(),
+                    serde_json::json!(format!("Thread{}", i)),
+                );
 
                 b.insert(&t, i, data)
             })
@@ -185,7 +199,11 @@ fn test_storage_concurrent_inserts_isolated() {
             success_count += 1;
         }
     }
-    assert!(success_count >= 8, "At least 8 inserts should succeed, got {}", success_count);
+    assert!(
+        success_count >= 8,
+        "At least 8 inserts should succeed, got {}",
+        success_count
+    );
 }
 
 #[test]
@@ -220,7 +238,11 @@ fn test_storage_concurrent_reads_isolated() {
             success_count += 1;
         }
     }
-    assert!(success_count >= 4, "At least 4 reads should succeed, got {}", success_count);
+    assert!(
+        success_count >= 4,
+        "At least 4 reads should succeed, got {}",
+        success_count
+    );
 }
 
 #[test]
@@ -233,7 +255,9 @@ fn test_storage_concurrent_updates_isolated() {
     initial.insert("id".to_string(), serde_json::json!(1));
     initial.insert("name".to_string(), serde_json::json!("Original"));
 
-    backend.insert(&table_name, 1, initial).expect("insert failed");
+    backend
+        .insert(&table_name, 1, initial)
+        .expect("insert failed");
 
     // Act: 并发更新相同记录
     let handles: Vec<_> = (0..5)
@@ -242,7 +266,10 @@ fn test_storage_concurrent_updates_isolated() {
             let t = table_name.clone();
             std::thread::spawn(move || {
                 let mut update = std::collections::HashMap::new();
-                update.insert("name".to_string(), serde_json::json!(format!("Update{}", i)));
+                update.insert(
+                    "name".to_string(),
+                    serde_json::json!(format!("Update{}", i)),
+                );
 
                 b.update(&t, 1, update)
             })
@@ -271,8 +298,14 @@ fn test_storage_null_values_isolated() {
     // Act: 插入包含null的数据
     let mut data = std::collections::HashMap::new();
     data.insert("id".to_string(), serde_json::json!(1));
-    data.insert("name".to_string(), serde_json::json!(serde_json::Value::Null));
-    data.insert("value".to_string(), serde_json::json!(serde_json::Value::Null));
+    data.insert(
+        "name".to_string(),
+        serde_json::json!(serde_json::Value::Null),
+    );
+    data.insert(
+        "value".to_string(),
+        serde_json::json!(serde_json::Value::Null),
+    );
 
     let result = backend.insert(&table_name, 1, data);
 
@@ -322,7 +355,10 @@ fn test_storage_delete_nonexistent_isolated() {
     let result = backend.delete(&table_name, 999);
 
     // Assert: 不应panic，根据实现可能成功或返回错误
-    assert!(result.is_ok() || result.is_err(), "Delete nonexistent should not panic");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Delete nonexistent should not panic"
+    );
 }
 
 #[test]
@@ -336,7 +372,10 @@ fn test_storage_update_nonexistent_isolated() {
     let result = backend.update(&table_name, 999, update);
 
     // Assert: 根据实现可能成功或失败
-    assert!(result.is_ok() || result.is_err(), "Update nonexistent should not panic");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Update nonexistent should not panic"
+    );
 }
 
 #[test]
@@ -359,7 +398,10 @@ fn test_storage_scan_empty_table_isolated() {
 
     // Assert: 应返回空结果
     assert!(result.is_ok(), "Scan empty table should succeed");
-    assert!(result.unwrap().is_empty(), "Empty table should have no records");
+    assert!(
+        result.unwrap().is_empty(),
+        "Empty table should have no records"
+    );
 }
 
 #[test]
@@ -398,7 +440,10 @@ fn test_storage_flush_persistence_isolated() {
     // 验证数据仍可访问
     let get_result = backend.get(&table_name, 1);
     assert!(get_result.is_ok(), "Get after flush should succeed");
-    assert!(get_result.unwrap().is_some(), "Data should persist after flush");
+    assert!(
+        get_result.unwrap().is_some(),
+        "Data should persist after flush"
+    );
 }
 
 #[test]
@@ -442,7 +487,10 @@ fn test_storage_insert_binary_isolated() {
 
     // 验证可以读取
     let row = backend.get(&table_name, 1).unwrap().unwrap();
-    assert_eq!(row.get("name"), Some(&CompactValue::String("Binary".into())));
+    assert_eq!(
+        row.get("name"),
+        Some(&CompactValue::String("Binary".into()))
+    );
 }
 
 #[test]
@@ -470,7 +518,11 @@ fn test_storage_atomic_inc_operation_isolated() {
 
     match row.get("value") {
         Some(CompactValue::F64(val)) => {
-            assert!((val - 110.0).abs() < 1.0, "Value should be incremented to ~110, got {}", val);
+            assert!(
+                (val - 110.0).abs() < 1.0,
+                "Value should be incremented to ~110, got {}",
+                val
+            );
         }
         _ => {}
     }
@@ -528,11 +580,17 @@ fn test_storage_atomic_mixed_operations_isolated() {
 
     match row.get("value") {
         Some(CompactValue::F64(val)) => {
-            assert!((val - 150.0).abs() < 1.0, "Value should be incremented to ~150");
+            assert!(
+                (val - 150.0).abs() < 1.0,
+                "Value should be incremented to ~150"
+            );
         }
         _ => {}
     }
-    assert_eq!(row.get("name"), Some(&CompactValue::String("AtomicUpdated".into())));
+    assert_eq!(
+        row.get("name"),
+        Some(&CompactValue::String("AtomicUpdated".into()))
+    );
 }
 
 #[test]
@@ -544,19 +602,29 @@ fn test_storage_multiple_operations_sequence_isolated() {
     insert_data.insert("id".to_string(), serde_json::json!(1));
     insert_data.insert("name".to_string(), serde_json::json!("Step1"));
 
-    backend.insert(&table_name, 1, insert_data).expect("insert failed");
+    backend
+        .insert(&table_name, 1, insert_data)
+        .expect("insert failed");
 
     // 读取
     let row1 = backend.get(&table_name, 1).unwrap().unwrap();
-    assert_eq!(row1.get("name"), Some(&CompactValue::String("Step1".into())));
+    assert_eq!(
+        row1.get("name"),
+        Some(&CompactValue::String("Step1".into()))
+    );
 
     // 更新
     let mut update_data = std::collections::HashMap::new();
     update_data.insert("name".to_string(), serde_json::json!("Step2"));
-    backend.update(&table_name, 1, update_data).expect("update failed");
+    backend
+        .update(&table_name, 1, update_data)
+        .expect("update failed");
 
     let row2 = backend.get(&table_name, 1).unwrap().unwrap();
-    assert_eq!(row2.get("name"), Some(&CompactValue::String("Step2".into())));
+    assert_eq!(
+        row2.get("name"),
+        Some(&CompactValue::String("Step2".into()))
+    );
 
     // 删除
     backend.delete(&table_name, 1).expect("delete failed");

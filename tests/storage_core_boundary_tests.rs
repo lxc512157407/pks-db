@@ -7,13 +7,13 @@
 //! - BloomFilter：空过滤器、满过滤器、插入边界、哈希函数边界
 //! - FieldIndex：空索引、单字段索引、边界值查询
 
-use pks_db::storage::field_index::{Bitmap, FieldIndex};
+use pks_db::storage::binary_codec::{
+    compare_encoded, decode_value_from_bytes, encode_i64_ordered, encode_value_to_bytes,
+    eval_filter_binary, skip_value,
+};
 use pks_db::storage::bloom::{BloomFilter, FieldBloomFilters};
 use pks_db::storage::columnar_store::{ColumnValue, ZoneMap};
-use pks_db::storage::binary_codec::{
-    encode_value_to_bytes, decode_value_from_bytes, skip_value,
-    compare_encoded, eval_filter_binary, encode_i64_ordered,
-};
+use pks_db::storage::field_index::{Bitmap, FieldIndex};
 use pks_db::storage::pks_backend::CompactValue;
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
@@ -76,8 +76,8 @@ fn bitmap_exact_two_words() {
     let mut bm = Bitmap::new();
 
     // Act: 设置跨两个 word 的位置
-    bm.set(63);  // 第一个 word 的最后一位
-    bm.set(64);  // 第二个 word 的第一位
+    bm.set(63); // 第一个 word 的最后一位
+    bm.set(64); // 第二个 word 的第一位
     bm.set(127); // 第二个 word 的最后一位
 
     // Assert
@@ -179,7 +179,10 @@ fn bitmap_all_zeros_popcount() {
     let count = not_bm.count();
 
     // Assert
-    assert_eq!(count, 127, "翻转后的 127 个 0 位 + 1 个 1 位 = 127 个零？不，原只有位 127 是 1");
+    assert_eq!(
+        count, 127,
+        "翻转后的 127 个 0 位 + 1 个 1 位 = 127 个零？不，原只有位 127 是 1"
+    );
     // 修正：原 bm 只有位 127 是 1，not 后位 127 是 0，其余是 1
     // 所以 count 应该是 127（位 0-126 都是 1）
 }
@@ -227,9 +230,15 @@ fn zonemap_all_null_region() {
     };
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::Null), "全 null 区域应包含 null");
+    assert!(
+        zm.may_contain(&ColumnValue::Null),
+        "全 null 区域应包含 null"
+    );
     // 对于 Int64 查询：如果 min/max 是 Null，may_contain 返回 true（保守估计）
-    assert!(zm.may_contain(&ColumnValue::Int64(42)), "null 区域对数值查询应保守返回 true");
+    assert!(
+        zm.may_contain(&ColumnValue::Int64(42)),
+        "null 区域对数值查询应保守返回 true"
+    );
 }
 
 /// ZoneMap 单值区域边界：单个点
@@ -245,8 +254,14 @@ fn zonemap_single_point() {
 
     // Act & Assert
     assert!(zm.may_contain(&ColumnValue::Int64(42)), "应包含精确值");
-    assert!(!zm.may_contain(&ColumnValue::Int64(41)), "不应包含最小值以下值");
-    assert!(!zm.may_contain(&ColumnValue::Int64(43)), "不应包含最大值以上值");
+    assert!(
+        !zm.may_contain(&ColumnValue::Int64(41)),
+        "不应包含最小值以下值"
+    );
+    assert!(
+        !zm.may_contain(&ColumnValue::Int64(43)),
+        "不应包含最大值以上值"
+    );
 }
 
 /// ZoneMap 全覆盖区域边界：MIN 到 MAX
@@ -278,10 +293,10 @@ fn zonemap_range_fully_contained() {
     };
 
     // Act & Assert: 查询范围 [20, 40] 完全在 [10, 50] 内
-    assert!(zm.overlaps_range(
-        &ColumnValue::Int64(20),
-        &ColumnValue::Int64(40)
-    ), "完全包含的范围应有交集");
+    assert!(
+        zm.overlaps_range(&ColumnValue::Int64(20), &ColumnValue::Int64(40)),
+        "完全包含的范围应有交集"
+    );
 }
 
 /// ZoneMap 范围交集边界：部分重叠
@@ -296,16 +311,16 @@ fn zonemap_range_partial_overlap() {
     };
 
     // Act & Assert: 部分重叠 [0, 20]
-    assert!(zm.overlaps_range(
-        &ColumnValue::Int64(0),
-        &ColumnValue::Int64(20)
-    ), "部分重叠的范围应有交集");
+    assert!(
+        zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(20)),
+        "部分重叠的范围应有交集"
+    );
 
     // Act & Assert: 部分重叠 [40, 60]
-    assert!(zm.overlaps_range(
-        &ColumnValue::Int64(40),
-        &ColumnValue::Int64(60)
-    ), "部分重叠的范围应有交集");
+    assert!(
+        zm.overlaps_range(&ColumnValue::Int64(40), &ColumnValue::Int64(60)),
+        "部分重叠的范围应有交集"
+    );
 }
 
 /// ZoneMap 范围交集边界：相邻不重叠
@@ -320,16 +335,16 @@ fn zonemap_range_adjacent_no_overlap() {
     };
 
     // Act & Assert: 刚好不重叠 [51, 60]
-    assert!(!zm.overlaps_range(
-        &ColumnValue::Int64(51),
-        &ColumnValue::Int64(60)
-    ), "51 > 50，应无交集");
+    assert!(
+        !zm.overlaps_range(&ColumnValue::Int64(51), &ColumnValue::Int64(60)),
+        "51 > 50，应无交集"
+    );
 
     // Act & Assert: 刚好不重叠 [0, 9]
-    assert!(!zm.overlaps_range(
-        &ColumnValue::Int64(0),
-        &ColumnValue::Int64(9)
-    ), "9 < 10，应无交集");
+    assert!(
+        !zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(9)),
+        "9 < 10，应无交集"
+    );
 }
 
 /// ZoneMap 超界查询边界：低于最小值
@@ -344,7 +359,10 @@ fn zonemap_query_below_min() {
     };
 
     // Act & Assert
-    assert!(!zm.may_contain(&ColumnValue::Int64(50)), "低于 min 的值不应存在");
+    assert!(
+        !zm.may_contain(&ColumnValue::Int64(50)),
+        "低于 min 的值不应存在"
+    );
 }
 
 /// ZoneMap 超界查询边界：高于最大值
@@ -359,7 +377,10 @@ fn zonemap_query_above_max() {
     };
 
     // Act & Assert
-    assert!(!zm.may_contain(&ColumnValue::Int64(250)), "高于 max 的值不应存在");
+    assert!(
+        !zm.may_contain(&ColumnValue::Int64(250)),
+        "高于 max 的值不应存在"
+    );
 }
 
 // ========================================================================
@@ -462,7 +483,11 @@ fn codec_encode_single_byte_string() {
     encode_value_to_bytes(&CompactValue::String("A".to_string()), &mut buf);
 
     // Assert
-    assert_eq!(buf.len(), 6, "单字节字符串长度应为 6（tag + 4B len + 1B data）");
+    assert_eq!(
+        buf.len(),
+        6,
+        "单字节字符串长度应为 6（tag + 4B len + 1B data）"
+    );
     assert_eq!(buf[5], b'A', "数据字节应为 'A'");
 }
 
@@ -629,8 +654,14 @@ fn bloom_empty_behavior() {
     // Act & Assert
     assert_eq!(bf.count(), 0, "空过滤器 count 应为 0");
     assert_eq!(bf.estimated_fp_rate(), 0.0, "空过滤器误报率应为 0");
-    assert!(!bf.might_contain(b"any key"), "空过滤器所有查询应返回 false");
-    assert!(!bf.might_contain_str("any string"), "空过滤器字符串查询应返回 false");
+    assert!(
+        !bf.might_contain(b"any key"),
+        "空过滤器所有查询应返回 false"
+    );
+    assert!(
+        !bf.might_contain_str("any string"),
+        "空过滤器字符串查询应返回 false"
+    );
 }
 
 /// BloomFilter 极小尺寸：1 个元素
@@ -718,7 +749,10 @@ fn bloom_field_filters_empty() {
     // Act & Assert
     assert!(!fbf.has_field("nonexistent"), "空集合不应包含任何字段");
     assert_eq!(fbf.fields().len(), 0, "字段列表应为空");
-    assert!(fbf.might_contain("any_field", "any_value"), "无 filter 时应保守返回 true");
+    assert!(
+        fbf.might_contain("any_field", "any_value"),
+        "无 filter 时应保守返回 true"
+    );
 }
 
 /// FieldBloomFilters 单字段边界
@@ -750,7 +784,10 @@ fn field_index_empty() {
     // Act & Assert
     assert_eq!(idx.region_id, 1);
     assert_eq!(idx.indexed_fields().len(), 0, "空索引不应有任何字段");
-    assert!(idx.get_eq("nonexistent", "any_value").is_none(), "查询不存在的字段应返回 None");
+    assert!(
+        idx.get_eq("nonexistent", "any_value").is_none(),
+        "查询不存在的字段应返回 None"
+    );
     assert_eq!(idx.memory_usage(), 0, "空索引内存使用应为 0");
 }
 
@@ -815,7 +852,11 @@ fn field_index_get_ne_empty_field() {
     let bitmap = idx.get_ne("nonexistent", "any", max_records);
 
     // Assert: 应返回所有记录都匹配的位图
-    assert_eq!(bitmap.count(), max_records, "不存在的字段 get_ne 应返回全 1 位图");
+    assert_eq!(
+        bitmap.count(),
+        max_records,
+        "不存在的字段 get_ne 应返回全 1 位图"
+    );
 }
 
 /// FieldIndex get_ne 边界：max_records = 0

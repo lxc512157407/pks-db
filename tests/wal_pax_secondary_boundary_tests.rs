@@ -40,7 +40,8 @@ fn make_wal_entry(lsn: u64, op: WalOpType, table: &str, key: i64, data: Vec<u8>)
 fn encode_wal_record(entry: &WalEntry) -> Vec<u8> {
     let table_bytes = entry.table.as_bytes();
     // ARIES: +8 txn_id +8 prev_lsn
-    let record_len: u32 = (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
+    let record_len: u32 =
+        (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
     buf.extend_from_slice(&entry.lsn.to_le_bytes());
@@ -99,7 +100,10 @@ fn make_user_values(id: i64) -> HashMap<String, Value> {
     m.insert("id".into(), serde_json::json!(id));
     m.insert("name".into(), serde_json::json!(format!("user_{id}")));
     m.insert("age".into(), serde_json::json!(25 + (id % 50).abs()));
-    m.insert("salary".into(), serde_json::json!(50000.0 + id as f64 * 100.0));
+    m.insert(
+        "salary".into(),
+        serde_json::json!(50000.0 + id as f64 * 100.0),
+    );
     m.insert("active".into(), serde_json::json!(id % 2 == 0));
     m
 }
@@ -138,13 +142,17 @@ fn group_commit_wal_single_write_roundtrips_through_reader() {
     let payload = b"hello-pks-db".to_vec();
 
     // Act
-    wal.write(make_wal_entry(0, WalOpType::Insert, "users", 42, payload.clone()))
-        .expect("写入失败");
+    wal.write(make_wal_entry(
+        0,
+        WalOpType::Insert,
+        "users",
+        42,
+        payload.clone(),
+    ))
+    .expect("写入失败");
     drop(wal); // 确保后台线程 flush 退出
     let reader = WalReader::open(&path).expect("读取 WAL 文件失败");
-    let entries: Vec<_> = reader
-        .filter_map(|r| r.ok())
-        .collect();
+    let entries: Vec<_> = reader.filter_map(|r| r.ok()).collect();
 
     // Assert — 顺序、字段一致
     assert_eq!(entries.len(), 1, "应读回 1 条记录");
@@ -202,8 +210,14 @@ fn group_commit_wal_handles_payload_exceeding_64kb() {
     let big_payload = vec![0xABu8; 70_000]; // > 64KB
 
     // Act
-    wal.write(make_wal_entry(0, WalOpType::Insert, "blob", 1, big_payload.clone()))
-        .expect("大 payload 写入失败");
+    wal.write(make_wal_entry(
+        0,
+        WalOpType::Insert,
+        "blob",
+        1,
+        big_payload.clone(),
+    ))
+    .expect("大 payload 写入失败");
     drop(wal);
     let reader = WalReader::open(&path).expect("读取失败");
     let entries: Vec<_> = reader.filter_map(|r| r.ok()).collect();
@@ -291,8 +305,14 @@ fn group_commit_wal_key_boundary_values_roundtrip(#[case] key: i64) {
     let wal = GroupCommitWal::new(config).expect("WAL 创建失败");
 
     // Act
-    wal.write(make_wal_entry(0, WalOpType::Insert, "t", key, b"d".to_vec()))
-        .expect("写入失败");
+    wal.write(make_wal_entry(
+        0,
+        WalOpType::Insert,
+        "t",
+        key,
+        b"d".to_vec(),
+    ))
+    .expect("写入失败");
     drop(wal);
     let reader = WalReader::open(&path).expect("读取失败");
     let entries: Vec<_> = reader.filter_map(|r| r.ok()).collect();
@@ -751,10 +771,7 @@ fn pax_backend_delete_reduces_scan_count() {
 
     // Assert
     assert_eq!(rows.len(), 9, "删除 1 行后应剩 9 行");
-    assert!(
-        !rows.iter().any(|r| r.key == 5),
-        "已删除的 key 不应出现"
-    );
+    assert!(!rows.iter().any(|r| r.key == 5), "已删除的 key 不应出现");
 }
 
 /// update 后字段值变更生效
@@ -1103,12 +1120,25 @@ fn global_index_build_from_records_populates_both_indexes() {
 
     // Act
     gsi.build_from_records(vec![
-        ("age".to_string(), "25".to_string(), Some(25.0), make_ptr(0, 1)),
-        ("age".to_string(), "30".to_string(), Some(30.0), make_ptr(0, 2)),
+        (
+            "age".to_string(),
+            "25".to_string(),
+            Some(25.0),
+            make_ptr(0, 1),
+        ),
+        (
+            "age".to_string(),
+            "30".to_string(),
+            Some(30.0),
+            make_ptr(0, 2),
+        ),
     ]);
 
     // Assert
-    assert!(!gsi.equality.lookup("age", "25").is_empty(), "equality 应命中");
+    assert!(
+        !gsi.equality.lookup("age", "25").is_empty(),
+        "equality 应命中"
+    );
     assert_eq!(
         gsi.range.lookup_range("age", 20.0, 35.0).len(),
         2,
@@ -1131,7 +1161,11 @@ fn global_index_remove_ptr_cleans_both_indexes() {
 
     // Assert
     assert_eq!(gsi.equality.lookup("f", "v").len(), 1, "equality 应剩 1 条");
-    assert_eq!(gsi.range.lookup_range("f", 0.0, 10.0).len(), 1, "range 应剩 1 条");
+    assert_eq!(
+        gsi.range.lookup_range("f", 0.0, 10.0).len(),
+        1,
+        "range 应剩 1 条"
+    );
 }
 
 /// global remove_region 同时清理两个索引
@@ -1165,10 +1199,7 @@ fn global_index_table_initialization_state_transitions() {
 
     // Assert
     assert!(gsi.is_table_initialized("t1"), "标记后应为 true");
-    assert!(
-        !gsi.is_table_initialized("t2"),
-        "其他表应不受影响"
-    );
+    assert!(!gsi.is_table_initialized("t2"), "其他表应不受影响");
 }
 
 /// total_entries 汇总 equality + range
@@ -1194,9 +1225,12 @@ fn global_index_total_entries_sums_both_indexes() {
 fn global_index_memory_usage_formula_matches() {
     // Arrange
     let mut gsi = GlobalSecondaryIndex::new();
-    gsi.build_from_records(vec![
-        ("f".to_string(), "v".to_string(), Some(1.0), make_ptr(0, 1)),
-    ]);
+    gsi.build_from_records(vec![(
+        "f".to_string(),
+        "v".to_string(),
+        Some(1.0),
+        make_ptr(0, 1),
+    )]);
 
     // Act
     let usage = gsi.memory_usage();

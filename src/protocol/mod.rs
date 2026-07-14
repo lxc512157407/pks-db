@@ -3,6 +3,7 @@ pub mod audit_log;
 pub mod audit_log_helpers;
 pub mod event;
 pub mod filter;
+pub mod update_operations;
 pub mod operation;
 mod operation_helpers;
 pub mod request;

@@ -1,11 +1,10 @@
 /// Region 基础功能测试：pack/unpack、append/read、batch、sync、metas
-
 use pks_db::storage::bitcask::format::{
-    decode_record, encode_insert_payload, encode_remove_payload, Record,
+    Record, decode_record, encode_insert_payload, encode_remove_payload,
 };
 use pks_db::storage::bitcask::journal::SyncPolicy;
 use pks_db::storage::bitcask::region::{
-    pack_record_ptr, unpack_record_ptr, RegionManager, RegionState, OFFSET_MASK,
+    OFFSET_MASK, RegionManager, RegionState, pack_record_ptr, unpack_record_ptr,
 };
 
 #[test]
@@ -87,7 +86,9 @@ fn test_region_append_and_recovery() {
     let recovered = regions.recovery_scan().unwrap();
     assert_eq!(recovered.len(), 1);
     match decode_record(&recovered[0].0).unwrap() {
-        Record::Insert { ns_id, key, value, .. } => {
+        Record::Insert {
+            ns_id, key, value, ..
+        } => {
             assert_eq!(ns_id, 1);
             assert_eq!(key, b"k");
             assert_eq!(value, b"v");

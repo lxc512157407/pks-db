@@ -3,7 +3,7 @@ use pks_db::error::PksError;
 use pks_db::protocol::operation::DsqpOperation;
 use pks_db::protocol::request::DsqpRequest;
 use pks_db::protocol::types::{AggregateField, AggregateFunction, AggregateSpec, Pagination};
-use pks_db::protocol::validate::{validate_request, validate_request_default, ABSOLUTE_MAX_LIMIT};
+use pks_db::protocol::validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -17,7 +17,10 @@ fn validate_rejects_limit_zero() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: 0, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 0,
+        offset: 0,
+    });
 
     // Act
     let result = validate_request_default(&req);
@@ -34,7 +37,10 @@ fn validate_accepts_limit_one() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: 1, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 1,
+        offset: 0,
+    });
 
     // Act
     let result = validate_request_default(&req);
@@ -49,7 +55,10 @@ fn validate_accepts_limit_at_absolute_max() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: 1_000_000, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 1_000_000,
+        offset: 0,
+    });
 
     // Act
     let result = validate_request_default(&req);
@@ -64,7 +73,10 @@ fn validate_rejects_limit_over_absolute_max() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: 1_000_001, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 1_000_001,
+        offset: 0,
+    });
 
     // Act
     let result = validate_request_default(&req);
@@ -81,7 +93,10 @@ fn validate_rejects_limit_u64_max_after_truncation() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: u64::MAX, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: u64::MAX,
+        offset: 0,
+    });
 
     // Act
     let result = validate_request_default(&req);
@@ -102,7 +117,10 @@ fn validate_accepts_offset_zero() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: 100, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 100,
+        offset: 0,
+    });
 
     // Act
     let result = validate_request_default(&req);
@@ -117,7 +135,10 @@ fn validate_accepts_offset_at_absolute_max() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: 100, offset: 1_000_000 });
+    req.pagination = Some(Pagination {
+        limit: 100,
+        offset: 1_000_000,
+    });
 
     // Act
     let result = validate_request_default(&req);
@@ -132,7 +153,10 @@ fn validate_rejects_offset_over_absolute_max() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: 100, offset: 1_000_001 });
+    req.pagination = Some(Pagination {
+        limit: 100,
+        offset: 1_000_001,
+    });
 
     // Act
     let result = validate_request_default(&req);
@@ -507,7 +531,10 @@ fn validate_accepts_limit_within_custom_max() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: 500, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 500,
+        offset: 0,
+    });
 
     // Act
     let result = validate_request(&req, 1000);
@@ -522,7 +549,10 @@ fn validate_rejects_limit_over_custom_max_but_below_absolute() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: 1500, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 1500,
+        offset: 0,
+    });
 
     // Act
     let result = validate_request(&req, 1000);
@@ -539,7 +569,10 @@ fn validate_enforces_absolute_max_even_if_custom_max_is_higher() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
-    req.pagination = Some(Pagination { limit: 2_000_000, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 2_000_000,
+        offset: 0,
+    });
 
     // Act
     let result = validate_request(&req, 5_000_000);

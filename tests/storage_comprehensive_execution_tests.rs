@@ -14,10 +14,10 @@
 
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
-use pks_db::entity::field::{FieldType, FieldDef};
+use pks_db::entity::field::{FieldDef, FieldType};
 use serde_json::json;
-use tempfile::TempDir;
 use std::collections::HashMap;
+use tempfile::TempDir;
 
 // ============================================================================
 // 测试辅助函数
@@ -232,7 +232,7 @@ mod storage_crud_tests {
                 "name": "Alice",
                 "age": 30,
                 "email": "alice@example.com"
-            }))
+            })),
         );
 
         // Assert
@@ -255,7 +255,7 @@ mod storage_crud_tests {
                 "id": 1,
                 "name": "Alice",
                 "age": 30
-            }))
+            })),
         );
 
         // Act: 覆盖插入
@@ -266,7 +266,7 @@ mod storage_crud_tests {
                 "id": 1,
                 "name": "Bob",
                 "age": 35
-            }))
+            })),
         );
 
         // Assert
@@ -292,7 +292,7 @@ mod storage_crud_tests {
                 "id": 1,
                 "name": "Alice",
                 "age": 30
-            }))
+            })),
         );
 
         // Act
@@ -335,7 +335,7 @@ mod storage_crud_tests {
             json_to_map(serde_json::json!({
                 "id": 1,
                 "name": "Alice"
-            }))
+            })),
         );
 
         // Act
@@ -426,7 +426,7 @@ mod storage_scan_tests {
                 json_to_map(json!({
                     "id": i,
                     "name": format!("User{}", i)
-                }))
+                })),
             );
         }
 
@@ -458,8 +458,13 @@ mod storage_multi_table_tests {
         let storage = db.storage();
 
         // Act
-        let user_result = storage.insert("users", 1, json_to_map(json!({"id": 1, "name": "Alice"})));
-        let product_result = storage.insert("products", 1, json_to_map(json!({"id": 1, "name": "Laptop", "price": 999.99})));
+        let user_result =
+            storage.insert("users", 1, json_to_map(json!({"id": 1, "name": "Alice"})));
+        let product_result = storage.insert(
+            "products",
+            1,
+            json_to_map(json!({"id": 1, "name": "Laptop", "price": 999.99})),
+        );
 
         // Assert
         assert!(user_result.is_ok(), "users 表 insert 应该成功");
@@ -482,7 +487,11 @@ mod storage_multi_table_tests {
         let storage = db.storage();
 
         let _ = storage.insert("users", 1, json_to_map(json!({"id": 1, "name": "Alice"})));
-        let _ = storage.insert("products", 1, json_to_map(json!({"id": 1, "name": "Laptop"})));
+        let _ = storage.insert(
+            "products",
+            1,
+            json_to_map(json!({"id": 1, "name": "Laptop"})),
+        );
 
         // Act: 删除 users 表
         let _ = db.drop_table("users");
@@ -549,7 +558,9 @@ mod storage_persistence_tests {
             };
             db.create_table(entity_def).unwrap();
             let storage = db.storage();
-            storage.insert("users", 1, json_to_map(json!({"id": 1, "name": "Alice"}))).unwrap();
+            storage
+                .insert("users", 1, json_to_map(json!({"id": 1, "name": "Alice"})))
+                .unwrap();
             db.flush().unwrap();
         }
 
@@ -559,7 +570,11 @@ mod storage_persistence_tests {
 
         // Assert
         let row = storage.get("users", 1).unwrap().unwrap();
-        assert_eq!(row.get("name").unwrap().as_str(), Some("Alice"), "数据应该被恢复");
+        assert_eq!(
+            row.get("name").unwrap().as_str(),
+            Some("Alice"),
+            "数据应该被恢复"
+        );
     }
 }
 
@@ -588,7 +603,7 @@ mod storage_boundary_tests {
             json_to_map(json!({
                 "id": 1,
                 "name": large_text
-            }))
+            })),
         );
 
         // Assert
@@ -611,7 +626,7 @@ mod storage_boundary_tests {
                 "id": 1,
                 "name": "",
                 "age": null
-            }))
+            })),
         );
 
         // Assert
@@ -635,7 +650,7 @@ mod storage_boundary_tests {
                 "name": null,
                 "age": null,
                 "email": null
-            }))
+            })),
         );
 
         // Assert
@@ -660,7 +675,7 @@ mod storage_boundary_tests {
                 "id": 1,
                 "name": "中文测试\n\t\"\\'",
                 "email": "test@example.com"
-            }))
+            })),
         );
 
         // Assert

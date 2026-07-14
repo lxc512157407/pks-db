@@ -10,15 +10,14 @@
 //! - approximate_query sampling 的空总体、采样率边界、样本数超限
 
 use pks_db::storage::approximate_query::{
-    approx_avg, approx_count, approx_count_distinct, approx_sum, ApproxParams,
+    ApproxParams, approx_avg, approx_count, approx_count_distinct, approx_sum,
     calculate_sample_size, uniform_sample,
 };
 use pks_db::storage::bm25::{
-    auto_select_mode, reciprocal_rank_fusion, Bm25Params, HybridMode, RrfParams,
-    TextPostingIndex,
+    Bm25Params, HybridMode, RrfParams, TextPostingIndex, auto_select_mode, reciprocal_rank_fusion,
 };
-use pks_db::storage::tokenizer::{tokenize, AdaptiveTokenizer};
-use pks_db::storage::vector::{distance, DistanceMetric, HnswConfig, HnswIndex, normalize};
+use pks_db::storage::tokenizer::{AdaptiveTokenizer, tokenize};
+use pks_db::storage::vector::{DistanceMetric, HnswConfig, HnswIndex, distance, normalize};
 
 use rstest::rstest;
 use serde_json::json;
@@ -315,10 +314,7 @@ fn distance_empty_vectors_returns_metric_default(
 #[case::cosine(DistanceMetric::Cosine, 0.0)] // [1]vs[2]: 1-2/(1*2)=0
 #[case::l2(DistanceMetric::L2, 1.0)] // |1-2|=1
 #[case::ip(DistanceMetric::InnerProduct, -2.0)] // -(1*2)=-2
-fn distance_single_element_vectors_correct(
-    #[case] metric: DistanceMetric,
-    #[case] expected: f32,
-) {
+fn distance_single_element_vectors_correct(#[case] metric: DistanceMetric, #[case] expected: f32) {
     // Arrange
     let a = vec![1.0_f32];
     let b = vec![2.0_f32];
@@ -533,9 +529,7 @@ fn tokenize_pure_punctuation_returns_empty() {
 #[test]
 fn tokenize_long_string_64kb_no_panic() {
     // Arrange — 构造约 64KB 文本（"data " 重复 13108 次 ≈ 65540 字节）
-    let long_text: String = std::iter::repeat("data ")
-        .take(13108)
-        .collect();
+    let long_text: String = std::iter::repeat("data ").take(13108).collect();
 
     // Act
     let tokens = tokenize(&long_text);
@@ -546,11 +540,7 @@ fn tokenize_long_string_64kb_no_panic() {
         "超长文本应返回非空 token 列表，实际 {} 个",
         tokens.len()
     );
-    assert_eq!(
-        tokens[0],
-        "data",
-        "第一个 token 应为 'data'"
-    );
+    assert_eq!(tokens[0], "data", "第一个 token 应为 'data'");
 }
 
 /// 中英混合文本分词正确分离中文段和英文段
@@ -676,16 +666,9 @@ fn bm25_insert_empty_doc_increments_count_but_not_searchable() {
     index.insert_doc(1, "");
 
     // Assert — doc_count=1 但无 term 关联
-    assert_eq!(
-        index.doc_count(),
-        1,
-        "空文档插入后 doc_count 应为 1"
-    );
+    assert_eq!(index.doc_count(), 1, "空文档插入后 doc_count 应为 1");
     let result = index.search("anything", 10);
-    assert!(
-        result.is_empty(),
-        "空文档不应出现在任何搜索结果中"
-    );
+    assert!(result.is_empty(), "空文档不应出现在任何搜索结果中");
 }
 
 /// 空查询搜索返回空结果
@@ -842,16 +825,9 @@ fn bm25_insert_duplicate_doc_id_ignored() {
     // Assert — 第二次插入被忽略
     assert_eq!(index.doc_count(), 1, "重复 doc_id 不应增加计数");
     let result = index.search("foo", 10);
-    assert!(
-        result.is_empty(),
-        "重复插入的内容不应被索引"
-    );
+    assert!(result.is_empty(), "重复插入的内容不应被索引");
     let result2 = index.search("hello", 10);
-    assert_eq!(
-        result2.len(),
-        1,
-        "原始内容应保留"
-    );
+    assert_eq!(result2.len(), 1, "原始内容应保留");
 }
 
 // ========================================================================
@@ -984,62 +960,39 @@ fn sampling_empty_population_returns_empty() {
 #[test]
 fn sampling_sample_size_zero_returns_all_data() {
     // Arrange
-    let data = vec![
-        json!({"v": 1}),
-        json!({"v": 2}),
-        json!({"v": 3}),
-    ];
+    let data = vec![json!({"v": 1}), json!({"v": 2}), json!({"v": 3})];
 
     // Act — sample_size=0
     let result = uniform_sample(&data, 0);
 
     // Assert — sample_size=0 时返回全部数据（避免除零 panic）
-    assert_eq!(
-        result.len(),
-        3,
-        "sample_size=0 应返回全部 3 个元素"
-    );
+    assert_eq!(result.len(), 3, "sample_size=0 应返回全部 3 个元素");
 }
 
 /// sample_size 等于总体大小时返回全部数据（全采样）
 #[test]
 fn sampling_sample_equals_population_returns_all() {
     // Arrange
-    let data = vec![
-        json!({"v": 1}),
-        json!({"v": 2}),
-        json!({"v": 3}),
-    ];
+    let data = vec![json!({"v": 1}), json!({"v": 2}), json!({"v": 3})];
 
     // Act — sample_size=3=total
     let result = uniform_sample(&data, 3);
 
     // Assert
-    assert_eq!(
-        result.len(),
-        3,
-        "sample_size=total 应返回全部 3 个元素"
-    );
+    assert_eq!(result.len(), 3, "sample_size=total 应返回全部 3 个元素");
 }
 
 /// sample_size 超过总体大小时返回全部数据（不报错）
 #[test]
 fn sampling_sample_exceeds_population_returns_all() {
     // Arrange
-    let data = vec![
-        json!({"v": 1}),
-        json!({"v": 2}),
-    ];
+    let data = vec![json!({"v": 1}), json!({"v": 2})];
 
     // Act — sample_size=1000 远超 total=2
     let result = uniform_sample(&data, 1000);
 
     // Assert — data.len() <= sample_size, 返回全部
-    assert_eq!(
-        result.len(),
-        2,
-        "sample_size > total 时应返回全部 2 个元素"
-    );
+    assert_eq!(result.len(), 2, "sample_size > total 时应返回全部 2 个元素");
 }
 
 /// approx_count 对空数据返回全零结果
@@ -1082,10 +1035,7 @@ fn calculate_sample_size_zero_population_returns_zero() {
     let result = calculate_sample_size(0.95, 0.95, 0);
 
     // Assert — n_adjusted.max(30).min(0) = 0
-    assert_eq!(
-        result, 0,
-        "population=0 时采样量应为 0"
-    );
+    assert_eq!(result, 0, "population=0 时采样量应为 0");
 }
 
 /// approx_count_distinct 对空数据返回全零结果

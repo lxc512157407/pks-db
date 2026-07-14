@@ -528,29 +528,11 @@ async fn test_data_persistence_across_reopen() {
     {
         let db = PksDb::open_path(&db_path).expect("reopen failed");
 
-        let user_entity = EntityDef {
-            table_name: "persist_users".into(),
-            fields: vec![
-                FieldDef {
-                    name: "id".into(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    ..Default::default()
-                },
-                FieldDef {
-                    name: "name".into(),
-                    field_type: FieldType::String,
-                    ..Default::default()
-                },
-                FieldDef {
-                    name: "score".into(),
-                    field_type: FieldType::F64,
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        };
-        db.create_table(user_entity).expect("recreate table failed");
+        // 表已经从持久化中恢复，无需再次创建
+        // 验证表是否存在
+        let entity = db.get_entity("persist_users")
+            .expect("table should exist after reopen");
+        assert_eq!(entity.table_name, "persist_users");
 
         let select_all = DsqpRequest {
             operation: DsqpOperation::Select,

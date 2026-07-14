@@ -10,11 +10,22 @@ fn make_db() -> PksDb {
     db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "v".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "v".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("创建表失败");
+    })
+    .expect("创建表失败");
     db
 }
 
@@ -23,12 +34,15 @@ fn txn_via(txn: &str) -> HashMap<String, String> {
 }
 
 fn begin(db: &PksDb) -> String {
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Begin,
-        table: "t".to_string(),
-        ..Default::default()
-    }).expect("begin失败");
-    resp.data.first()
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Begin,
+            table: "t".to_string(),
+            ..Default::default()
+        })
+        .expect("begin失败");
+    resp.data
+        .first()
         .and_then(|r| r.get("transaction_id").cloned())
         .and_then(|v| v.as_str().map(String::from))
         .unwrap_or_default()
@@ -39,7 +53,9 @@ fn count(db: &PksDb) -> usize {
         operation: DsqpOperation::Select,
         table: "t".to_string(),
         ..Default::default()
-    }).map(|r| r.data.len()).unwrap_or(0)
+    })
+    .map(|r| r.data.len())
+    .unwrap_or(0)
 }
 
 /// rollback 应撤销 insert
@@ -55,14 +71,16 @@ fn rollback_undo_insert() {
         data: json!({"id": 1, "v": 100}),
         via: txn_via(&txn),
         ..Default::default()
-    }).expect("insert失败");
+    })
+    .expect("insert失败");
 
     db.execute(&DsqpRequest {
         operation: DsqpOperation::Rollback,
         table: "t".to_string(),
         via: txn_via(&txn),
         ..Default::default()
-    }).expect("rollback失败");
+    })
+    .expect("rollback失败");
 
     assert_eq!(count(&db), 0, "rollback 应撤销 insert");
 }
@@ -79,14 +97,16 @@ fn commit_persists() {
         data: json!({"id": 1, "v": 100}),
         via: txn_via(&txn),
         ..Default::default()
-    }).expect("insert失败");
+    })
+    .expect("insert失败");
 
     db.execute(&DsqpRequest {
         operation: DsqpOperation::Commit,
         table: "t".to_string(),
         via: txn_via(&txn),
         ..Default::default()
-    }).expect("commit失败");
+    })
+    .expect("commit失败");
 
     assert_eq!(count(&db), 1, "commit 后应有1条");
 }
@@ -100,7 +120,8 @@ fn rollback_undo_update() {
         table: "t".to_string(),
         data: json!({"id": 1, "v": 100}),
         ..Default::default()
-    }).expect("插入失败");
+    })
+    .expect("插入失败");
 
     let txn = begin(&db);
     db.execute(&DsqpRequest {
@@ -110,22 +131,28 @@ fn rollback_undo_update() {
         filters: HashMap::from([("id".to_string(), json!(1))]),
         via: txn_via(&txn),
         ..Default::default()
-    }).expect("update失败");
+    })
+    .expect("update失败");
 
     db.execute(&DsqpRequest {
         operation: DsqpOperation::Rollback,
         table: "t".to_string(),
         via: txn_via(&txn),
         ..Default::default()
-    }).expect("rollback失败");
+    })
+    .expect("rollback失败");
 
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询失败");
-    let v = resp.data.first()
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询失败");
+    let v = resp
+        .data
+        .first()
         .and_then(|r| r.get("v"))
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
@@ -141,7 +168,8 @@ fn rollback_undo_delete() {
         table: "t".to_string(),
         data: json!({"id": 1, "v": 100}),
         ..Default::default()
-    }).expect("插入失败");
+    })
+    .expect("插入失败");
 
     let txn = begin(&db);
     db.execute(&DsqpRequest {
@@ -150,14 +178,16 @@ fn rollback_undo_delete() {
         filters: HashMap::from([("id".to_string(), json!(1))]),
         via: txn_via(&txn),
         ..Default::default()
-    }).expect("delete失败");
+    })
+    .expect("delete失败");
 
     db.execute(&DsqpRequest {
         operation: DsqpOperation::Rollback,
         table: "t".to_string(),
         via: txn_via(&txn),
         ..Default::default()
-    }).expect("rollback失败");
+    })
+    .expect("rollback失败");
 
     assert_eq!(count(&db), 1, "rollback 应恢复被删除的行");
 }
@@ -185,7 +215,8 @@ fn double_commit_safe() {
         table: "t".to_string(),
         via: txn_via(&txn),
         ..Default::default()
-    }).expect("第一次commit");
+    })
+    .expect("第一次commit");
 
     let _ = db.execute(&DsqpRequest {
         operation: DsqpOperation::Commit,

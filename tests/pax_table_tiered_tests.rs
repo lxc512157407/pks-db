@@ -73,17 +73,11 @@ fn estimate_block_size_multi_row_multi_column() {
     let rows = vec![
         (
             1_i64,
-            HashMap::from([
-                ("a".to_string(), json!(1)),
-                ("b".to_string(), json!(2)),
-            ]),
+            HashMap::from([("a".to_string(), json!(1)), ("b".to_string(), json!(2))]),
         ),
         (
             2_i64,
-            HashMap::from([
-                ("a".to_string(), json!(3)),
-                ("b".to_string(), json!(4)),
-            ]),
+            HashMap::from([("a".to_string(), json!(3)), ("b".to_string(), json!(4))]),
         ),
     ];
     table.blocks.push(PaxBlock::rotate_from_rows(
@@ -107,5 +101,9 @@ fn estimate_block_size_indexes_correct_block() {
 
     // Act / Assert — block 1 未 push 返回 0；block 0 单列单行正确计算
     assert_eq!(table.estimate_block_size(1), 0, "block 1 未 push 应返回 0");
-    assert_eq!(table.estimate_block_size(0), 77 + 8 + 1, "block 0 应正确计算");
+    assert_eq!(
+        table.estimate_block_size(0),
+        77 + 8 + 1,
+        "block 0 应正确计算"
+    );
 }

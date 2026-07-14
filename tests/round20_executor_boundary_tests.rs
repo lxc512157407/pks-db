@@ -142,8 +142,11 @@ fn bug_20_005_duplicate_begin() {
 
     assert!(result1.is_ok());
     let resp1 = result1.unwrap();
-    let txn_id = resp1.data[0].get("transaction_id")
-        .and_then(|v| v.as_str()).unwrap().to_string();
+    let txn_id = resp1.data[0]
+        .get("transaction_id")
+        .and_then(|v| v.as_str())
+        .unwrap()
+        .to_string();
 
     // 第二次 begin（应该生成新的事务 ID）
     let req2 = DsqpRequest {
@@ -155,8 +158,11 @@ fn bug_20_005_duplicate_begin() {
 
     assert!(result2.is_ok());
     let resp2 = result2.unwrap();
-    let txn_id2 = resp2.data[0].get("transaction_id")
-        .and_then(|v| v.as_str()).unwrap().to_string();
+    let txn_id2 = resp2.data[0]
+        .get("transaction_id")
+        .and_then(|v| v.as_str())
+        .unwrap()
+        .to_string();
 
     // 两个事务 ID 应该不同
     assert_ne!(txn_id, txn_id2);
@@ -219,8 +225,11 @@ fn bug_20_008_duplicate_commit() {
     assert!(result_begin.is_ok());
 
     let resp_begin = result_begin.unwrap();
-    let txn_id = resp_begin.data[0].get("transaction_id")
-        .and_then(|v| v.as_str()).unwrap().to_string();
+    let txn_id = resp_begin.data[0]
+        .get("transaction_id")
+        .and_then(|v| v.as_str())
+        .unwrap()
+        .to_string();
 
     // 第一次 commit
     let req_commit1 = DsqpRequest {
@@ -262,8 +271,11 @@ fn bug_20_009_duplicate_rollback() {
     assert!(result_begin.is_ok());
 
     let resp_begin = result_begin.unwrap();
-    let txn_id = resp_begin.data[0].get("transaction_id")
-        .and_then(|v| v.as_str()).unwrap().to_string();
+    let txn_id = resp_begin.data[0]
+        .get("transaction_id")
+        .and_then(|v| v.as_str())
+        .unwrap()
+        .to_string();
 
     // 第一次 rollback
     let req_rb1 = DsqpRequest {

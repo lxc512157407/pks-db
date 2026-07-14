@@ -9,8 +9,8 @@
 //! 5. vlog segment 边界（append/read roundtrip、分离阈值）
 
 use pks_db::storage::bitcask::format::{
-    FRAME_OVERHEAD, decode_record, encode_frame, encode_insert_payload, encode_remove_payload,
-    read_frame, Record,
+    FRAME_OVERHEAD, Record, decode_record, encode_frame, encode_insert_payload,
+    encode_remove_payload, read_frame,
 };
 use pks_db::storage::bitcask::index::{DirectIndex, Index, ReplaceResult, hash_key};
 use pks_db::storage::bitcask::journal::{Journal, SyncPolicy};
@@ -119,8 +119,7 @@ proptest! {
 #[test]
 fn insert_payload_empty_value_decodes_to_empty_slice() {
     // Arrange
-    let payload =
-        encode_insert_payload(42, b"empty_val_key", b"", 0, false).expect("编码失败");
+    let payload = encode_insert_payload(42, b"empty_val_key", b"", 0, false).expect("编码失败");
 
     // Act
     let record = decode_record(&payload).expect("解码失败");
@@ -139,8 +138,7 @@ fn insert_payload_empty_value_decodes_to_empty_slice() {
 fn insert_payload_all_0xff_value_roundtrip() {
     // Arrange — 256 字节全 0xFF，测试是否有符号扩展或截断问题
     let value = vec![0xFFu8; 256];
-    let payload =
-        encode_insert_payload(1, b"xff_key", &value, u64::MAX, false).expect("编码失败");
+    let payload = encode_insert_payload(1, b"xff_key", &value, u64::MAX, false).expect("编码失败");
 
     // Act
     let record = decode_record(&payload).expect("解码失败");
@@ -254,11 +252,8 @@ fn journal_recovery_scan_single_frame() {
     let journal = Journal::open(&path, SyncPolicy::WriteThrough).expect("打开 journal 失败");
 
     let payload =
-        encode_insert_payload(7, b"recovery_key", b"recovery_val", 12345, false)
-            .expect("编码失败");
-    let expected_offset = journal
-        .append(&payload)
-        .expect("写入失败");
+        encode_insert_payload(7, b"recovery_key", b"recovery_val", 12345, false).expect("编码失败");
+    let expected_offset = journal.append(&payload).expect("写入失败");
     journal.sync().expect("sync 失败");
     drop(journal);
 
@@ -269,7 +264,10 @@ fn journal_recovery_scan_single_frame() {
     // Assert
     assert_eq!(records.len(), 1, "应恢复 1 条记录");
     assert_eq!(records[0].0, payload, "恢复的 payload 必须与写入一致");
-    assert_eq!(records[0].1, expected_offset, "payload_offset 必须与写入时一致");
+    assert_eq!(
+        records[0].1, expected_offset,
+        "payload_offset 必须与写入时一致"
+    );
 }
 
 /// recovery_scan 对多条记录按文件顺序返回（正常路径 + 排序语义）
@@ -437,7 +435,10 @@ fn index_overwrite_then_get_returns_latest_offset() {
     // 第一次插入 offset=100
     offset_to_key.insert(100u64, key.to_vec());
     let r1 = index.replace(key, 100, |off| offset_to_key.get(&off).cloned());
-    assert!(matches!(r1, ReplaceResult::Inserted), "首次插入应为 Inserted");
+    assert!(
+        matches!(r1, ReplaceResult::Inserted),
+        "首次插入应为 Inserted"
+    );
 
     // Act — 覆盖更新 offset=200
     offset_to_key.insert(200u64, key.to_vec());
@@ -450,7 +451,11 @@ fn index_overwrite_then_get_returns_latest_offset() {
         }
         other => panic!("期望 Replaced(100)，实际 {:?}", other),
     }
-    assert_eq!(index.get(key), Some(200), "覆盖后 get 应返回最新 offset 200");
+    assert_eq!(
+        index.get(key),
+        Some(200),
+        "覆盖后 get 应返回最新 offset 200"
+    );
 }
 
 /// 哈希索引删除后 get 返回 None（一致性不变量）
@@ -464,9 +469,7 @@ fn index_remove_then_get_returns_none() {
     index.replace(key, 50, |off| offset_to_key.get(&off).cloned());
 
     // Act
-    let old = index.remove(key, |off| {
-        offset_to_key.get(&off).is_some_and(|k| k == key)
-    });
+    let old = index.remove(key, |off| offset_to_key.get(&off).is_some_and(|k| k == key));
 
     // Assert
     assert_eq!(old, Some(50), "删除应返回旧 offset 50");
@@ -494,7 +497,11 @@ fn direct_index_append_get_roundtrip() {
 
     // collect_offsets 按 key 顺序返回
     let offsets = di.collect_offsets();
-    assert_eq!(offsets, vec![1000, 2000, 3000], "collect_offsets 应按 key 排序");
+    assert_eq!(
+        offsets,
+        vec![1000, 2000, 3000],
+        "collect_offsets 应按 key 排序"
+    );
 }
 
 /// DirectIndex 容量耗尽时 append 返回哨兵 -1（边界：容量上限）
@@ -590,8 +597,14 @@ fn field_range_may_match_boundary_inclusion_exclusion() {
     assert!(range.may_match(5.0, 15.0), "[5,15] 与 [10,20] 有交集");
     assert!(range.may_match(15.0, 25.0), "[15,25] 与 [10,20] 有交集");
     assert!(range.may_match(10.0, 20.0), "[10,20] 完全包含");
-    assert!(range.may_match(20.0, 25.0), "[20,25] 与 [10,20] 在边界 20 相切");
-    assert!(range.may_match(5.0, 10.0), "[5,10] 与 [10,20] 在边界 10 相切");
+    assert!(
+        range.may_match(20.0, 25.0),
+        "[20,25] 与 [10,20] 在边界 20 相切"
+    );
+    assert!(
+        range.may_match(5.0, 10.0),
+        "[5,10] 与 [10,20] 在边界 10 相切"
+    );
 
     // Assert — 无交集
     assert!(!range.may_match(0.0, 5.0), "[0,5] 与 [10,20] 无交集");
@@ -644,12 +657,7 @@ fn field_zone_map_update_then_may_match_field() {
 #[test]
 fn sorted_index_find_range_with_duplicates_returns_all() {
     // Arrange — 包含重复值 2.0 的条目
-    let entries = vec![
-        (1.0, 100u64),
-        (2.0, 200u64),
-        (2.0, 201u64),
-        (3.0, 300u64),
-    ];
+    let entries = vec![(1.0, 100u64), (2.0, 200u64), (2.0, 201u64), (3.0, 300u64)];
     let idx = SortedFieldIndex::from_entries(entries);
 
     // Act — 范围 [2.0, 3.0) 应包含两个 value=2.0 的条目
@@ -683,12 +691,7 @@ fn sorted_index_find_range_empty_or_inverted_returns_empty() {
 #[test]
 fn sorted_index_find_exact_returns_all_matching() {
     // Arrange
-    let entries = vec![
-        (5.0, 500u64),
-        (5.0, 501u64),
-        (5.0, 502u64),
-        (6.0, 600u64),
-    ];
+    let entries = vec![(5.0, 500u64), (5.0, 501u64), (5.0, 502u64), (6.0, 600u64)];
     let mut idx = SortedFieldIndex::from_entries(entries);
 
     // Act
@@ -814,19 +817,13 @@ fn vlog_manager_should_separate_threshold_boundary() {
     let vlog = VLogManager::open_memory().expect("打开 vlog 失败");
 
     // 阈值以下不分离
-    assert!(
-        !vlog.should_separate(0),
-        "空 value 不应分离"
-    );
+    assert!(!vlog.should_separate(0), "空 value 不应分离");
     assert!(
         !vlog.should_separate(SEPARATION_THRESHOLD - 1),
         "阈值-1 不应分离"
     );
     // 阈值及以上分离
-    assert!(
-        vlog.should_separate(SEPARATION_THRESHOLD),
-        "达到阈值应分离"
-    );
+    assert!(vlog.should_separate(SEPARATION_THRESHOLD), "达到阈值应分离");
     assert!(
         vlog.should_separate(SEPARATION_THRESHOLD + 1),
         "超过阈值应分离"

@@ -9,7 +9,7 @@ use dashmap::DashMap;
 
 use pks_db::entity::entity_def::EntityDef;
 use pks_db::entity::field::{FieldDef, FieldType};
-use pks_db::entity::graph::{find_join_path, find_join_paths, RelationGraph};
+use pks_db::entity::graph::{RelationGraph, find_join_path, find_join_paths};
 use pks_db::entity::relation::{AccessLevel, RelationDef};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
@@ -54,9 +54,10 @@ fn make_entity(table: &str, relations: Vec<(&str, RelationDef)>) -> EntityDef {
 #[test]
 fn mutation_graph_direct_path() {
     let graph = RelationGraph::new();
-    graph.load_entity(&make_entity("a", vec![
-        ("r1", make_relation("b", "id", "a_id")),
-    ]));
+    graph.load_entity(&make_entity(
+        "a",
+        vec![("r1", make_relation("b", "id", "a_id"))],
+    ));
     graph.load_entity(&make_entity("b", vec![]));
 
     let path = find_join_path(&graph, "a", "b", None);
@@ -70,12 +71,14 @@ fn mutation_graph_direct_path() {
 #[test]
 fn mutation_graph_two_hop_path() {
     let graph = RelationGraph::new();
-    graph.load_entity(&make_entity("a", vec![
-        ("r1", make_relation("b", "id", "a_id")),
-    ]));
-    graph.load_entity(&make_entity("b", vec![
-        ("r1", make_relation("c", "id", "b_id")),
-    ]));
+    graph.load_entity(&make_entity(
+        "a",
+        vec![("r1", make_relation("b", "id", "a_id"))],
+    ));
+    graph.load_entity(&make_entity(
+        "b",
+        vec![("r1", make_relation("c", "id", "b_id"))],
+    ));
     graph.load_entity(&make_entity("c", vec![]));
 
     let path = find_join_path(&graph, "a", "c", None);
@@ -111,12 +114,14 @@ fn mutation_graph_unreachable_path() {
 #[test]
 fn mutation_graph_cycle_no_infinite_loop() {
     let graph = RelationGraph::new();
-    graph.load_entity(&make_entity("a", vec![
-        ("r1", make_relation("b", "id", "a_id")),
-    ]));
-    graph.load_entity(&make_entity("b", vec![
-        ("r1", make_relation("a", "id", "b_id")),
-    ]));
+    graph.load_entity(&make_entity(
+        "a",
+        vec![("r1", make_relation("b", "id", "a_id"))],
+    ));
+    graph.load_entity(&make_entity(
+        "b",
+        vec![("r1", make_relation("a", "id", "b_id"))],
+    ));
 
     let path = find_join_path(&graph, "a", "a", None);
     assert!(path.is_some(), "a → a 应该返回路径（空）");
@@ -126,13 +131,17 @@ fn mutation_graph_cycle_no_infinite_loop() {
 #[test]
 fn mutation_graph_shortest_path() {
     let graph = RelationGraph::new();
-    graph.load_entity(&make_entity("a", vec![
-        ("r1", make_relation("c", "id", "a_id")),
-        ("r2", make_relation("b", "id", "a_id")),
-    ]));
-    graph.load_entity(&make_entity("b", vec![
-        ("r1", make_relation("c", "id", "b_id")),
-    ]));
+    graph.load_entity(&make_entity(
+        "a",
+        vec![
+            ("r1", make_relation("c", "id", "a_id")),
+            ("r2", make_relation("b", "id", "a_id")),
+        ],
+    ));
+    graph.load_entity(&make_entity(
+        "b",
+        vec![("r1", make_relation("c", "id", "b_id"))],
+    ));
     graph.load_entity(&make_entity("c", vec![]));
 
     let path = find_join_path(&graph, "a", "c", None);
@@ -145,10 +154,13 @@ fn mutation_graph_shortest_path() {
 #[test]
 fn mutation_graph_via_disambiguation() {
     let graph = RelationGraph::new();
-    graph.load_entity(&make_entity("a", vec![
-        ("r1", make_relation("b", "id", "a_id")),
-        ("r2", make_relation("b", "code", "a_code")),
-    ]));
+    graph.load_entity(&make_entity(
+        "a",
+        vec![
+            ("r1", make_relation("b", "id", "a_id")),
+            ("r2", make_relation("b", "code", "a_code")),
+        ],
+    ));
     graph.load_entity(&make_entity("b", vec![]));
 
     let mut via = HashMap::new();
@@ -164,10 +176,13 @@ fn mutation_graph_via_disambiguation() {
 #[test]
 fn mutation_graph_find_paths_multiple_targets() {
     let graph = RelationGraph::new();
-    graph.load_entity(&make_entity("a", vec![
-        ("r1", make_relation("b", "id", "a_id")),
-        ("r2", make_relation("c", "id", "a_id")),
-    ]));
+    graph.load_entity(&make_entity(
+        "a",
+        vec![
+            ("r1", make_relation("b", "id", "a_id")),
+            ("r2", make_relation("c", "id", "a_id")),
+        ],
+    ));
     graph.load_entity(&make_entity("b", vec![]));
     graph.load_entity(&make_entity("c", vec![]));
 
@@ -184,9 +199,10 @@ fn mutation_graph_find_paths_multiple_targets() {
 #[test]
 fn mutation_graph_find_paths_source_in_targets() {
     let graph = RelationGraph::new();
-    graph.load_entity(&make_entity("a", vec![
-        ("r1", make_relation("b", "id", "a_id")),
-    ]));
+    graph.load_entity(&make_entity(
+        "a",
+        vec![("r1", make_relation("b", "id", "a_id"))],
+    ));
     graph.load_entity(&make_entity("b", vec![]));
 
     let targets = vec!["a".to_string(), "b".to_string()];
@@ -211,9 +227,10 @@ fn mutation_graph_nonexistent_source() {
 #[test]
 fn mutation_graph_nonexistent_target() {
     let graph = RelationGraph::new();
-    graph.load_entity(&make_entity("a", vec![
-        ("r1", make_relation("b", "id", "a_id")),
-    ]));
+    graph.load_entity(&make_entity(
+        "a",
+        vec![("r1", make_relation("b", "id", "a_id"))],
+    ));
 
     let path = find_join_path(&graph, "a", "nonexistent", None);
     assert!(path.is_none(), "不存在的 target 应该返回 None");
@@ -223,16 +240,21 @@ fn mutation_graph_nonexistent_target() {
 #[test]
 fn mutation_graph_diamond_shape() {
     let graph = RelationGraph::new();
-    graph.load_entity(&make_entity("a", vec![
-        ("r1", make_relation("b", "id", "a_id")),
-        ("r2", make_relation("c", "id", "a_id")),
-    ]));
-    graph.load_entity(&make_entity("b", vec![
-        ("r1", make_relation("d", "id", "b_id")),
-    ]));
-    graph.load_entity(&make_entity("c", vec![
-        ("r1", make_relation("d", "id", "c_id")),
-    ]));
+    graph.load_entity(&make_entity(
+        "a",
+        vec![
+            ("r1", make_relation("b", "id", "a_id")),
+            ("r2", make_relation("c", "id", "a_id")),
+        ],
+    ));
+    graph.load_entity(&make_entity(
+        "b",
+        vec![("r1", make_relation("d", "id", "b_id"))],
+    ));
+    graph.load_entity(&make_entity(
+        "c",
+        vec![("r1", make_relation("d", "id", "c_id"))],
+    ));
     graph.load_entity(&make_entity("d", vec![]));
 
     let path = find_join_path(&graph, "a", "d", None);

@@ -21,6 +21,7 @@ use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::json;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::error::PksError;
 use pks_db::executor::DsqpExecutor;
@@ -29,7 +30,6 @@ use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pipeline::PipelineStep;
 use pks_db::storage::pipeline_condition::WhenCondition;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::PksDb;
 
 // ============================================================================
 // Test Fixtures
@@ -94,7 +94,9 @@ fn make_saga_executor_with_table(dir: &std::path::Path) -> DsqpExecutor {
         ..Default::default()
     };
 
-    storage.create_table(&entity).expect("storage create_table 应成功");
+    storage
+        .create_table(&entity)
+        .expect("storage create_table 应成功");
 
     let graph_map = dashmap::DashMap::new();
     graph_map.insert("users".to_string(), entity);
@@ -157,10 +159,7 @@ fn saga_parse_operation_recognizes_all_operations(
 #[case::delete_upper("DELETE", DsqpOperation::Delete)]
 #[case::update_upper("UPDATE", DsqpOperation::Update)]
 #[case::bulk_upper("BULK_INSERT", DsqpOperation::BulkInsert)]
-fn saga_parse_operation_case_insensitive(
-    #[case] op_str: &str,
-    #[case] expected: DsqpOperation,
-) {
+fn saga_parse_operation_case_insensitive(#[case] op_str: &str, #[case] expected: DsqpOperation) {
     // Arrange & Act
     let result = DsqpExecutor::parse_operation(op_str);
 
@@ -180,8 +179,10 @@ fn saga_parse_operation_rejects_unknown(#[case] op_str: &str) {
     // Assert
     match result {
         Err(PksError::ValidationError(msg)) => {
-            assert!(msg.contains("未知操作") || msg.contains("unrecognized"),
-                "ValidationError 应说明未知操作，实际: {msg}");
+            assert!(
+                msg.contains("未知操作") || msg.contains("unrecognized"),
+                "ValidationError 应说明未知操作，实际: {msg}"
+            );
         }
         other => panic!("期望 ValidationError，实际: {other:?}"),
     }
@@ -254,7 +255,7 @@ fn pipeline_parallel_accepts_exactly_twenty_steps() {
     for i in 0..20 {
         parallel_steps.insert(
             format!("p{}", i),
-            insert_step(&format!("p{}", i), i as i64, "test", 20)
+            insert_step(&format!("p{}", i), i as i64, "test", 20),
         );
     }
 
@@ -281,7 +282,7 @@ fn pipeline_parallel_rejects_over_twenty_steps() {
     for i in 0..21 {
         parallel_steps.insert(
             format!("p{}", i),
-            insert_step(&format!("p{}", i), i as i64, "test", 20)
+            insert_step(&format!("p{}", i), i as i64, "test", 20),
         );
     }
 
@@ -342,12 +343,17 @@ fn condition_and_all_true_evaluates_to_true() {
     // Arrange
     let mut context = HashMap::new();
     context.insert("step1".to_string(), json!({"success": true, "count": 5}));
-    let cond = WhenCondition::Cond(serde_json::from_str(r#"{
+    let cond = WhenCondition::Cond(
+        serde_json::from_str(
+            r#"{
         "and": [
             {"step": "step1", "field": "success", "operator": "equals", "value": true},
             {"step": "step1", "field": "count", "operator": "greaterThan", "value": 0}
         ]
-    }"#).expect("JSON解析应成功"));
+    }"#,
+        )
+        .expect("JSON解析应成功"),
+    );
 
     // Act
     let result = cond.evaluate(&context);
@@ -362,12 +368,17 @@ fn condition_and_one_false_evaluates_to_false() {
     // Arrange
     let mut context = HashMap::new();
     context.insert("step1".to_string(), json!({"success": false, "count": 5}));
-    let cond = WhenCondition::Cond(serde_json::from_str(r#"{
+    let cond = WhenCondition::Cond(
+        serde_json::from_str(
+            r#"{
         "and": [
             {"step": "step1", "field": "success", "operator": "equals", "value": true},
             {"step": "step1", "field": "count", "operator": "greaterThan", "value": 0}
         ]
-    }"#).expect("JSON解析应成功"));
+    }"#,
+        )
+        .expect("JSON解析应成功"),
+    );
 
     // Act
     let result = cond.evaluate(&context);
@@ -383,12 +394,17 @@ fn condition_or_one_true_evaluates_to_true() {
     let mut context = HashMap::new();
     context.insert("step1".to_string(), json!({"success": false}));
     context.insert("step2".to_string(), json!({"success": true}));
-    let cond = WhenCondition::Cond(serde_json::from_str(r#"{
+    let cond = WhenCondition::Cond(
+        serde_json::from_str(
+            r#"{
         "or": [
             {"step": "step1", "field": "success", "operator": "equals", "value": true},
             {"step": "step2", "field": "success", "operator": "equals", "value": true}
         ]
-    }"#).expect("JSON解析应成功"));
+    }"#,
+        )
+        .expect("JSON解析应成功"),
+    );
 
     // Act
     let result = cond.evaluate(&context);
@@ -403,9 +419,14 @@ fn condition_not_inverts_condition() {
     // Arrange
     let mut context = HashMap::new();
     context.insert("step1".to_string(), json!({"success": true}));
-    let cond = WhenCondition::Cond(serde_json::from_str(r#"{
+    let cond = WhenCondition::Cond(
+        serde_json::from_str(
+            r#"{
         "not": {"step": "step1", "field": "success", "operator": "equals", "value": true}
-    }"#).expect("JSON解析应成功"));
+    }"#,
+        )
+        .expect("JSON解析应成功"),
+    );
 
     // Act
     let result = cond.evaluate(&context);
@@ -421,7 +442,9 @@ fn condition_nested_and_or_evaluates_correctly() {
     let mut context = HashMap::new();
     context.insert("step1".to_string(), json!({"success": true, "count": 5}));
     context.insert("step2".to_string(), json!({"success": false}));
-    let cond = WhenCondition::Cond(serde_json::from_str(r#"{
+    let cond = WhenCondition::Cond(
+        serde_json::from_str(
+            r#"{
         "and": [
             {"step": "step1", "field": "success", "operator": "equals", "value": true},
             {
@@ -431,7 +454,10 @@ fn condition_nested_and_or_evaluates_correctly() {
                 ]
             }
         ]
-    }"#).expect("JSON解析应成功"));
+    }"#,
+        )
+        .expect("JSON解析应成功"),
+    );
 
     // Act
     let result = cond.evaluate(&context);

@@ -7,17 +7,13 @@
 use super::{compute_agg_value, matches_having};
 use crate::protocol::AggregateFunction;
 use crate::storage::pks_backend::Row;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 构造单字段 Row（key, field=val）。
 fn row_with(key: i64, field: &str, val: Value) -> Row {
     let names = vec![field.to_string()];
-    Row::from_hashmap(
-        key,
-        HashMap::from([(field.to_string(), val)]),
-        &names,
-    )
+    Row::from_hashmap(key, HashMap::from([(field.to_string(), val)]), &names)
 }
 
 // ===== compute_agg_value: 6 种聚合 =====
@@ -146,7 +142,10 @@ fn having_mongodb_operator_dollar_gt() {
     assert!(matches_having(&result_row, &having), "100 > 50 应通过");
 
     let having_fail = HashMap::from([("total".to_string(), json!({"$gt": 150}))]);
-    assert!(!matches_having(&result_row, &having_fail), "100 > 150 应失败");
+    assert!(
+        !matches_having(&result_row, &having_fail),
+        "100 > 150 应失败"
+    );
 }
 
 /// HAVING 引用不存在的字段 → 失败。
@@ -185,8 +184,14 @@ fn having_multiple_conditions_are_anded() {
         ("count".to_string(), json!({"$gte": 10})), // 5 < 10 失败
     ]);
 
-    assert!(matches_having(&result_row, &both_pass), "两条件都满足应通过");
-    assert!(!matches_having(&result_row, &one_fail), "任一条件失败应整体失败");
+    assert!(
+        matches_having(&result_row, &both_pass),
+        "两条件都满足应通过"
+    );
+    assert!(
+        !matches_having(&result_row, &one_fail),
+        "任一条件失败应整体失败"
+    );
 }
 
 /// 非数值运算数保守通过（不阻断，与原实现一致）。
@@ -196,5 +201,8 @@ fn having_non_numeric_value_passes_conservatively() {
     // name 非数值，op_passes 对非数值返回 true（保守通过）
     let having = HashMap::from([("name".to_string(), json!({">=": 5}))]);
 
-    assert!(matches_having(&result_row, &having), "非数值运算数应保守通过");
+    assert!(
+        matches_having(&result_row, &having),
+        "非数值运算数应保守通过"
+    );
 }

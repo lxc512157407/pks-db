@@ -3,9 +3,18 @@
 //! 将 sqlparser-rs 的 Statement 转换为 PKS-DB 的 DsqpRequest。
 //! 支持简单 CRUD 操作，复杂查询暂不支持。
 
+// 重新导出过滤器提取模块
+pub mod translator_filters;
+
 use crate::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
 use sqlparser::ast::{Expr, Query, SetExpr, Statement, Value};
 use std::collections::HashMap;
+
+// 重新导出过滤器模块的公共函数
+pub use translator_filters::{
+    extract_column_name, extract_expr_value, extract_filters_from_expr,
+    extract_filters_from_query, translate_expr_to_filters,
+};
 
 /// 转译 SQL Statement 为 DsqpRequest
 pub fn translate_statement_to_dsqp(statement: Statement) -> Result<DsqpRequest, String> {
@@ -294,141 +303,11 @@ fn extract_projection(
     }
 }
 
-/// 提取列名
-fn extract_column_name(expr: &Expr) -> String {
-    match expr {
-        Expr::Identifier(ident) => ident.value.clone(),
-        Expr::CompoundIdentifier(idents) => idents
-            .iter()
-            .map(|id| id.value.as_str())
-            .collect::<Vec<&str>>()
-            .join("."),
-        _ => "*".to_string(),
-    }
-}
-
 /// 提取目标列名
 fn extract_target_column(target: &sqlparser::ast::AssignmentTarget) -> Result<String, String> {
     match target {
         sqlparser::ast::AssignmentTarget::ColumnName(obj_name) => Ok(extract_object_name(obj_name)),
         _ => Err("不支持的赋值目标".into()),
-    }
-}
-
-/// 从查询中提取过滤器
-fn extract_filters_from_query(query: &Query) -> Result<HashMap<String, serde_json::Value>, String> {
-    match &*query.body {
-        SetExpr::Select(select) => {
-            if let Some(selection) = &select.selection {
-                extract_filters_from_expr(selection)
-            } else {
-                Ok(HashMap::new())
-            }
-        }
-        _ => Ok(HashMap::new()),
-    }
-}
-
-/// 从表达式中提取过滤器
-fn extract_filters_from_expr(expr: &Expr) -> Result<HashMap<String, serde_json::Value>, String> {
-    let mut filters = HashMap::new();
-    translate_expr_to_filters(expr, &mut filters)?;
-    Ok(filters)
-}
-
-/// 递归转译表达式为 filters
-fn translate_expr_to_filters(
-    expr: &Expr,
-    filters: &mut HashMap<String, serde_json::Value>,
-) -> Result<(), String> {
-    match expr {
-        // 逻辑运算 AND：必须先于通用 BinaryOp 臂匹配，否则会被下面的比较臂吞掉。
-        Expr::BinaryOp {
-            op: sqlparser::ast::BinaryOperator::And,
-            left,
-            right,
-        } => {
-            translate_expr_to_filters(left, filters)?;
-            translate_expr_to_filters(right, filters)?;
-        }
-
-        // 二元比较：age > 18
-        Expr::BinaryOp { left, op, right } => {
-            let field = extract_column_name(left);
-            let (op_str, value) = extract_binary_op_filter(op, right)?;
-
-            // 注意：DSQP filter 解析器（protocol::parse_filter / PaxBackend）**不识别 `$eq`**——
-            // 等值必须用**裸值** `{field: val}`；范围算子（$gt/$gte/$lt/$lte/$ne）用对象形式。
-            // value 在 extract_binary_op_filter 中保证为 Some（NULL/非常量 → Err → DataFusion）。
-            if op_str == "$eq" {
-                filters.insert(field, value);
-            } else {
-                let entry = filters
-                    .entry(field)
-                    .or_insert_with(|| serde_json::json!({}));
-                if let Some(obj) = entry.as_object_mut() {
-                    obj.insert(op_str, value);
-                }
-            }
-        }
-
-        Expr::Nested(e) => {
-            translate_expr_to_filters(e, filters)?;
-        }
-
-        // 不支持的 WHERE 表达式（IN 列表 / IS NULL / LIKE / NOT / 函数 等）：返回 Err，
-        // 让上层 translate 失败 → router 兜底到 DataFusion。
-        // （此前是 `_ => {}` 静默丢弃，导致这些过滤被忽略、错误返回全表。）
-        _ => {
-            return Err(
-                "不支持的 WHERE 表达式（IN/IS NULL/LIKE/函数等），交 DataFusion 处理".into(),
-            );
-        }
-    }
-    Ok(())
-}
-
-/// 提取二元操作的过滤器。
-/// 右侧值无法提取（NULL/非常量）时返回 Err → 交 DataFusion 处理（正确处理 NULL 三值逻辑）。
-fn extract_binary_op_filter(
-    op: &sqlparser::ast::BinaryOperator,
-    right: &Expr,
-) -> Result<(String, serde_json::Value), String> {
-    let op_str = match op {
-        sqlparser::ast::BinaryOperator::Eq => "$eq",
-        sqlparser::ast::BinaryOperator::NotEq => "$ne",
-        sqlparser::ast::BinaryOperator::Lt => "$lt",
-        sqlparser::ast::BinaryOperator::Gt => "$gt",
-        sqlparser::ast::BinaryOperator::LtEq => "$lte",
-        sqlparser::ast::BinaryOperator::GtEq => "$gte",
-        _ => return Err(format!("暂不支持运算符: {:?}", op)),
-    };
-
-    let value = extract_expr_value(right)?
-        .ok_or_else(|| "WHERE 条件含 NULL 或非常量值，交 DataFusion 处理".to_string())?;
-    Ok((op_str.to_string(), value))
-}
-
-/// 提取表达式值
-fn extract_expr_value(expr: &Expr) -> Result<Option<serde_json::Value>, String> {
-    match expr {
-        Expr::Value(val) => {
-            let json_val = match &val.value {
-                Value::Number(n, _) => {
-                    // 尝试解析为整数或浮点数
-                    if n.contains('.') {
-                        serde_json::json!(n.parse::<f64>().unwrap_or(0.0))
-                    } else {
-                        serde_json::json!(n.parse::<i64>().unwrap_or(0))
-                    }
-                }
-                Value::SingleQuotedString(s) => serde_json::json!(s),
-                Value::DoubleQuotedString(s) => serde_json::json!(s),
-                _ => return Ok(None),
-            };
-            Ok(Some(json_val))
-        }
-        _ => Ok(None),
     }
 }
 

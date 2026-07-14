@@ -7,11 +7,11 @@
 //! 4. integrate/differentiate 互逆性质
 //! 5. 执行器集成：Insert → execute_query_view → zset_cardinality
 
-use pks_db::storage::zset_view::{ZSet, ZSetView};
-use pks_db::storage::ChangeOp;
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::entity::EntityDef;
 use pks_db::PksDb;
+use pks_db::entity::EntityDef;
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::storage::ChangeOp;
+use pks_db::storage::zset_view::{ZSet, ZSetView};
 use serde_json::json;
 
 // ── Z-set 代数测试 ──────────────────────────────────────────────
@@ -87,7 +87,10 @@ fn integrate_differentiate_inverse_property() {
     let b = ZSet::singleton(b"k1".to_vec());
     let delta = a.differentiate(&b); // A - B = zero
     let reconstructed = b.integrate(&delta); // B + (A-B) = A
-    assert_eq!(reconstructed.weight(&b"k1".to_vec()), a.weight(&b"k1".to_vec()));
+    assert_eq!(
+        reconstructed.weight(&b"k1".to_vec()),
+        a.weight(&b"k1".to_vec())
+    );
 }
 
 // ── ZSetView 增量追踪测试 ───────────────────────────────────────
@@ -155,7 +158,8 @@ fn executor_insert_updates_zset_cardinality() {
     db.create_table(EntityDef {
         table_name: "zset_test".into(),
         ..Default::default()
-    }).expect("创建表应成功");
+    })
+    .expect("创建表应成功");
 
     // 插入 3 条记录
     for i in 0..3 {
@@ -192,7 +196,8 @@ fn executor_delete_updates_zset_cardinality() {
     db.create_table(EntityDef {
         table_name: "del_test".into(),
         ..Default::default()
-    }).expect("创建表应成功");
+    })
+    .expect("创建表应成功");
 
     // 插入 2 条。注意：执行器会以 AUTO_ID 生成代理主键并覆写 "id" 字段
     // （见 src/executor/insert.rs），因此删除时必须用插入响应里返回的真实 id，
@@ -1147,5 +1152,8 @@ fn zset_debug_format_does_not_panic() {
 
     // Act
     let debug_str = format!("{:?}", z);
-    assert!(debug_str.contains("ZSet"), "debug output should contain type name");
+    assert!(
+        debug_str.contains("ZSet"),
+        "debug output should contain type name"
+    );
 }

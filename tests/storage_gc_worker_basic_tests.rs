@@ -30,12 +30,19 @@ fn make_sealed_mgr(dead_ratio: f64) -> std::sync::Arc<pks_db::storage::region::R
 
 fn make_table_managers(
     entries: Vec<(&str, std::sync::Arc<pks_db::storage::region::RegionManager>)>,
-) -> std::sync::Arc<parking_lot::RwLock<std::collections::HashMap<String, std::sync::Arc<pks_db::storage::region::RegionManager>>>> {
+) -> std::sync::Arc<
+    parking_lot::RwLock<
+        std::collections::HashMap<String, std::sync::Arc<pks_db::storage::region::RegionManager>>,
+    >,
+> {
     use std::collections::HashMap;
     use std::sync::Arc;
 
     Arc::new(parking_lot::RwLock::new(
-        entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        entries
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
     ))
 }
 
@@ -48,11 +55,11 @@ fn gc_cycle_wait() -> std::time::Duration {
 
 use pks_db::storage::gc_worker::{GcWorker, NoopGcWorker};
 use pks_db::storage::region::{RegionManager, RegionState, StripeStats};
-use pks_db::storage::storage_strategy::{global_config, ResolvedConfig, StorageProfile};
+use pks_db::storage::storage_strategy::{ResolvedConfig, StorageProfile, global_config};
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 // ── Config tests ─────────────────────────────────────────────────
@@ -99,7 +106,11 @@ fn test_gc_threshold_varies_by_profile() {
 
 #[test]
 fn test_all_profiles_gc_config_consistency() {
-    for profile in [StorageProfile::Embedded, StorageProfile::Standard, StorageProfile::Server] {
+    for profile in [
+        StorageProfile::Embedded,
+        StorageProfile::Standard,
+        StorageProfile::Server,
+    ] {
         let config = ResolvedConfig::from_profile(profile);
         match profile {
             StorageProfile::Embedded => {
@@ -138,7 +149,10 @@ fn test_gc_start_clamps_interval_to_10s_minimum() {
 #[test]
 fn test_gc_standard_profile_no_background_thread() {
     let config = ResolvedConfig::from_profile(StorageProfile::Standard);
-    assert!(!config.gc_background_thread, "Standard profile should not enable background GC thread");
+    assert!(
+        !config.gc_background_thread,
+        "Standard profile should not enable background GC thread"
+    );
     assert_eq!(config.gc_interval_secs, 0);
     assert_eq!(config.gc_dead_ratio_threshold, 0.5);
 }
@@ -200,7 +214,11 @@ fn test_gc_worker_drop_stops_thread() {
     let start = std::time::Instant::now();
     drop(worker);
     let elapsed = start.elapsed();
-    assert!(elapsed < Duration::from_secs(30), "drop took too long: {:?}", elapsed);
+    assert!(
+        elapsed < Duration::from_secs(30),
+        "drop took too long: {:?}",
+        elapsed
+    );
 }
 
 // ── NoopGcWorker tests ───────────────────────────────────────────
@@ -245,12 +263,17 @@ fn test_gc_worker_with_empty_manager_map() {
     }
     let compacted = Arc::new(AtomicU32::new(0));
     let c = compacted.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |_: &str| { c.fetch_add(1, Ordering::Relaxed); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |_: &str| {
+        c.fetch_add(1, Ordering::Relaxed);
+    });
     let managers = make_table_managers(vec![]);
     let worker = GcWorker::start(managers, compact_fn).unwrap();
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(compacted.load(Ordering::Relaxed), 0, "no compaction with empty map");
+    assert_eq!(
+        compacted.load(Ordering::Relaxed),
+        0,
+        "no compaction with empty map"
+    );
     drop(worker);
 }
 
@@ -264,14 +287,18 @@ fn test_gc_trigger_when_dead_ratio_high() {
     }
     let compacted = Arc::new(AtomicU32::new(0));
     let compacted_clone = compacted.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |_: &str| { compacted_clone.fetch_add(1, Ordering::Relaxed); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |_: &str| {
+        compacted_clone.fetch_add(1, Ordering::Relaxed);
+    });
     let mgr = make_sealed_mgr(0.9);
     assert!(!mgr.regions_needing_gc().is_empty());
     let managers = make_table_managers(vec![("users", mgr)]);
     let worker = GcWorker::start(managers, compact_fn).unwrap();
     std::thread::sleep(gc_cycle_wait());
-    assert!(compacted.load(Ordering::Relaxed) >= 1, "GC should have triggered compaction");
+    assert!(
+        compacted.load(Ordering::Relaxed) >= 1,
+        "GC should have triggered compaction"
+    );
     drop(worker);
 }
 
@@ -285,14 +312,19 @@ fn test_gc_no_trigger_when_dead_ratio_low() {
     }
     let compacted = Arc::new(AtomicU32::new(0));
     let compacted_clone = compacted.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |_: &str| { compacted_clone.fetch_add(1, Ordering::Relaxed); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |_: &str| {
+        compacted_clone.fetch_add(1, Ordering::Relaxed);
+    });
     let mgr = make_sealed_mgr(0.3);
     assert!(mgr.regions_needing_gc().is_empty());
     let managers = make_table_managers(vec![("users", mgr)]);
     let worker = GcWorker::start(managers, compact_fn).unwrap();
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(compacted.load(Ordering::Relaxed), 0, "GC should not trigger for low dead ratio");
+    assert_eq!(
+        compacted.load(Ordering::Relaxed),
+        0,
+        "GC should not trigger for low dead ratio"
+    );
     drop(worker);
 }
 
@@ -306,8 +338,9 @@ fn test_gc_no_trigger_when_all_alive() {
     }
     let compacted = Arc::new(AtomicU32::new(0));
     let compacted_clone = compacted.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |_: &str| { compacted_clone.fetch_add(1, Ordering::Relaxed); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |_: &str| {
+        compacted_clone.fetch_add(1, Ordering::Relaxed);
+    });
     let mgr = make_sealed_mgr(0.0);
     assert!(mgr.regions_needing_gc().is_empty());
     let managers = make_table_managers(vec![("users", mgr)]);

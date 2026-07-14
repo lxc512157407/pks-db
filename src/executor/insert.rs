@@ -39,15 +39,14 @@ impl DsqpExecutor {
         for row_data in &rows {
             // Bug 修复: 检查主键是否为NULL
             // 如果主键字段存在但值为NULL，应该拒绝而非静默替换为AUTO_ID
-            if let Some(pk_name) = &pk_field_name {
-                if let Some(pk_value) = row_data.get(pk_name) {
-                    if pk_value.is_null() {
-                        return Err(PksError::ValidationError(format!(
-                            "Primary key '{}' cannot be NULL",
-                            pk_name
-                        )));
-                    }
-                }
+            if let Some(pk_name) = &pk_field_name
+                && let Some(pk_value) = row_data.get(pk_name)
+                && pk_value.is_null()
+            {
+                return Err(PksError::ValidationError(format!(
+                    "Primary key '{}' cannot be NULL",
+                    pk_name
+                )));
             }
 
             // 优先使用用户提供的主键值；未提供时回退 AUTO_ID
@@ -59,14 +58,15 @@ impl DsqpExecutor {
 
             // Bug 修复：检查主键是否已存在
             // 如果用户提供的主键值对应的数据已存在，应该返回主键冲突错误
-            if pk_field_name.is_some() && row_data.contains_key(pk_field_name.as_ref().unwrap()) {
-                if let Some(_existing_row) = self.storage.get(&req.table, key)? {
-                    return Err(PksError::ValidationError(format!(
-                        "Duplicate primary key '{}': key {} already exists",
-                        pk_field_name.as_ref().unwrap(),
-                        key
-                    )));
-                }
+            if pk_field_name.is_some()
+                && row_data.contains_key(pk_field_name.as_ref().unwrap())
+                && let Some(_existing_row) = self.storage.get(&req.table, key)?
+            {
+                return Err(PksError::ValidationError(format!(
+                    "Duplicate primary key '{}': key {} already exists",
+                    pk_field_name.as_ref().unwrap(),
+                    key
+                )));
             }
             let key = pk_field_name
                 .as_ref()

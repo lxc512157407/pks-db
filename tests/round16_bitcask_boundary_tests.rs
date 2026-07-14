@@ -14,7 +14,7 @@
 
 use proptest::prelude::*;
 use rstest::rstest;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 // ========================================================================
 // Bitcask 核心边界测试

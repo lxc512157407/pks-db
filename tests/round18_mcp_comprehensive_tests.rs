@@ -19,9 +19,11 @@
 use pks_db::mcp::server::McpServer;
 use pks_db::mcp::server::jsonrpc::{JsonRpcRequest, error, error_with_data, success};
 use pks_db::mcp::server::registry;
-use pks_db::mcp::server::tools_translate::{translate_filters, translate_filter_value, parse_select, parse_agg_func, parse_legacy_operation};
-use pks_db::protocol::{DsqpOperation, AggregateFunction};
-use serde_json::{json, Value};
+use pks_db::mcp::server::tools_translate::{
+    parse_agg_func, parse_legacy_operation, parse_select, translate_filter_value, translate_filters,
+};
+use pks_db::protocol::{AggregateFunction, DsqpOperation};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -134,7 +136,11 @@ fn test_initialize_returns_correct_protocol_version() {
     let result = response.result.unwrap();
     assert_eq!(result["protocolVersion"], "2025-11-25");
     assert_eq!(result["serverInfo"]["name"], "pks-db");
-    assert!(result["capabilities"]["tools"]["listChanged"].as_bool().unwrap());
+    assert!(
+        result["capabilities"]["tools"]["listChanged"]
+            .as_bool()
+            .unwrap()
+    );
 }
 
 #[test]
@@ -149,7 +155,9 @@ fn test_initialize_contains_all_dsqp_operations() {
 
     // Assert
     let result = response.result.unwrap();
-    let ops = result["capabilities"]["dsqp_supported_operations"].as_array().unwrap();
+    let ops = result["capabilities"]["dsqp_supported_operations"]
+        .as_array()
+        .unwrap();
     assert!(!ops.is_empty(), "Should list all DSQP operations");
     assert!(ops.len() >= 60, "Should have at least 60 operations");
 }
@@ -301,7 +309,8 @@ fn test_tools_call_missing_arguments_defaults_to_empty_object() {
     // Arrange
     let db = pks_db::engine::PksDb::open_memory().unwrap();
     let server = McpServer::new(db);
-    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_tables"}}"#;
+    let request =
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_tables"}}"#;
 
     // Act
     let response = server.handle_raw(request);
@@ -364,7 +373,8 @@ fn test_resources_read_pks_info_returns_version_info() {
     // Arrange
     let db = pks_db::engine::PksDb::open_memory().unwrap();
     let server = McpServer::new(db);
-    let request = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://info"}}"#;
+    let request =
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://info"}}"#;
 
     // Act
     let response = server.handle_raw(request);
@@ -384,7 +394,8 @@ fn test_resources_read_pks_schema_returns_table_schemas() {
     // Arrange
     let db = pks_db::engine::PksDb::open_memory().unwrap();
     let server = McpServer::new(db);
-    let request = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://schema"}}"#;
+    let request =
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://schema"}}"#;
 
     // Act
     let response = server.handle_raw(request);
@@ -403,7 +414,8 @@ fn test_resources_read_pks_audit_returns_audit_log() {
     // Arrange
     let db = pks_db::engine::PksDb::open_memory().unwrap();
     let server = McpServer::new(db);
-    let request = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#;
+    let request =
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#;
 
     // Act
     let response = server.handle_raw(request);
@@ -422,7 +434,8 @@ fn test_resources_read_unknown_uri_returns_error() {
     // Arrange
     let db = pks_db::engine::PksDb::open_memory().unwrap();
     let server = McpServer::new(db);
-    let request = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://unknown"}}"#;
+    let request =
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://unknown"}}"#;
 
     // Act
     let response = server.handle_raw(request);
@@ -513,8 +526,18 @@ fn test_prompts_get_search_similar_returns_messages() {
     assert!(!messages.is_empty());
     assert_eq!(messages[0]["role"], "user");
     assert!(messages[0]["content"]["type"] == "text");
-    assert!(messages[0]["content"]["text"].as_str().unwrap().contains("docs"));
-    assert!(messages[0]["content"]["text"].as_str().unwrap().contains("test"));
+    assert!(
+        messages[0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("docs")
+    );
+    assert!(
+        messages[0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("test")
+    );
 }
 
 #[test]
@@ -532,7 +555,12 @@ fn test_prompts_get_insert_and_remember_returns_messages() {
     let result = response.result.unwrap();
     let messages = result["messages"].as_array().unwrap();
     assert!(!messages.is_empty());
-    assert!(messages[0]["content"]["text"].as_str().unwrap().contains("memory"));
+    assert!(
+        messages[0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("memory")
+    );
 }
 
 #[test]
@@ -557,7 +585,8 @@ fn test_prompts_get_missing_arguments_defaults_to_empty() {
     // Arrange
     let db = pks_db::engine::PksDb::open_memory().unwrap();
     let server = McpServer::new(db);
-    let request = r#"{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{"name":"search_similar"}}"#;
+    let request =
+        r#"{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{"name":"search_similar"}}"#;
 
     // Act
     let response = server.handle_raw(request);
@@ -580,7 +609,8 @@ fn test_resource_info_contains_version() {
     let server = McpServer::new(db);
 
     // Act (间接测试，通过 resources/read)
-    let request = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://info"}}"#;
+    let request =
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://info"}}"#;
     let response = server.handle_raw(request);
 
     // Assert
@@ -598,7 +628,8 @@ fn test_resource_info_lists_operations() {
     let server = McpServer::new(db);
 
     // Act
-    let request = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://info"}}"#;
+    let request =
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://info"}}"#;
     let response = server.handle_raw(request);
 
     // Assert
@@ -616,7 +647,8 @@ fn test_resource_info_contains_features() {
     let server = McpServer::new(db);
 
     // Act
-    let request = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://info"}}"#;
+    let request =
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://info"}}"#;
     let response = server.handle_raw(request);
 
     // Assert
@@ -665,7 +697,10 @@ fn test_translate_filters_preserves_non_operators() {
 fn test_translate_filters_handles_nested_logical_operators() {
     // Arrange
     let mut filters = HashMap::new();
-    filters.insert("condition".to_string(), json!({"$or": [{"age": {"$gt": 18}}]}));
+    filters.insert(
+        "condition".to_string(),
+        json!({"$or": [{"age": {"$gt": 18}}]}),
+    );
 
     // Act
     let result = translate_filters(&filters);
@@ -692,9 +727,15 @@ fn test_translate_filter_value_converts_single_operator() {
 fn test_translate_filter_value_converts_all_math_operators() {
     // Arrange & Act & Assert
     assert_eq!(translate_filter_value(&json!({">": 1})), json!({"$gt": 1}));
-    assert_eq!(translate_filter_value(&json!({">=": 2})), json!({"$gte": 2}));
+    assert_eq!(
+        translate_filter_value(&json!({">=": 2})),
+        json!({"$gte": 2})
+    );
     assert_eq!(translate_filter_value(&json!({"<": 3})), json!({"$lt": 3}));
-    assert_eq!(translate_filter_value(&json!({"<=": 4})), json!({"$lte": 4}));
+    assert_eq!(
+        translate_filter_value(&json!({"<=": 4})),
+        json!({"$lte": 4})
+    );
     assert_eq!(translate_filter_value(&json!({"=": 5})), json!({"$eq": 5}));
     assert_eq!(translate_filter_value(&json!({"!=": 6})), json!({"$ne": 6}));
 }
@@ -780,19 +821,43 @@ fn test_parse_agg_func_unknown_defaults_to_count() {
 #[test]
 fn test_parse_legacy_operation_recognizes_core_operations() {
     // Arrange & Act & Assert
-    assert_eq!(parse_legacy_operation("select").unwrap(), DsqpOperation::Select);
-    assert_eq!(parse_legacy_operation("insert").unwrap(), DsqpOperation::Insert);
-    assert_eq!(parse_legacy_operation("update").unwrap(), DsqpOperation::Update);
-    assert_eq!(parse_legacy_operation("delete").unwrap(), DsqpOperation::Delete);
-    assert_eq!(parse_legacy_operation("aggregate").unwrap(), DsqpOperation::Aggregate);
+    assert_eq!(
+        parse_legacy_operation("select").unwrap(),
+        DsqpOperation::Select
+    );
+    assert_eq!(
+        parse_legacy_operation("insert").unwrap(),
+        DsqpOperation::Insert
+    );
+    assert_eq!(
+        parse_legacy_operation("update").unwrap(),
+        DsqpOperation::Update
+    );
+    assert_eq!(
+        parse_legacy_operation("delete").unwrap(),
+        DsqpOperation::Delete
+    );
+    assert_eq!(
+        parse_legacy_operation("aggregate").unwrap(),
+        DsqpOperation::Aggregate
+    );
 }
 
 #[test]
 fn test_parse_legacy_operation_recognizes_search_operations() {
     // Arrange & Act & Assert
-    assert_eq!(parse_legacy_operation("vector_search").unwrap(), DsqpOperation::VectorSearch);
-    assert_eq!(parse_legacy_operation("text_search").unwrap(), DsqpOperation::TextSearch);
-    assert_eq!(parse_legacy_operation("hybrid_search").unwrap(), DsqpOperation::HybridSearch);
+    assert_eq!(
+        parse_legacy_operation("vector_search").unwrap(),
+        DsqpOperation::VectorSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("text_search").unwrap(),
+        DsqpOperation::TextSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("hybrid_search").unwrap(),
+        DsqpOperation::HybridSearch
+    );
 }
 
 #[test]
@@ -808,9 +873,18 @@ fn test_parse_legacy_operation_case_insensitive() {
 #[test]
 fn test_parse_legacy_operation_aliases_work() {
     // Arrange & Act & Assert
-    assert_eq!(parse_legacy_operation("vectorsearch").unwrap(), DsqpOperation::VectorSearch);
-    assert_eq!(parse_legacy_operation("textsearch").unwrap(), DsqpOperation::TextSearch);
-    assert_eq!(parse_legacy_operation("hybridsearch").unwrap(), DsqpOperation::HybridSearch);
+    assert_eq!(
+        parse_legacy_operation("vectorsearch").unwrap(),
+        DsqpOperation::VectorSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("textsearch").unwrap(),
+        DsqpOperation::TextSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("hybridsearch").unwrap(),
+        DsqpOperation::HybridSearch
+    );
 }
 
 #[test]

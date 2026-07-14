@@ -13,10 +13,10 @@
 use pks_db::storage::columnar_store::ColumnValue;
 use pks_db::storage::gpu::{FilterOp, FilterValue};
 use pks_db::storage::pax_backend::utils::{
-    apply_atomic_op, column_value_to_f64, extract_key_range, parse_filter_op,
-    row_matches_filters, simd_filter_i64_eq,
+    apply_atomic_op, column_value_to_f64, extract_key_range, parse_filter_op, row_matches_filters,
+    simd_filter_i64_eq,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 构造一行 pks_backend::Row（字段名 → JSON 值），供 row_matches_filters 测试。
@@ -116,9 +116,9 @@ fn simd_filter_i64_eq_offsets_are_ascending() {
 fn simd_filter_i64_eq_min_target_sentinel_quirk_in_simd_path() {
     // Arrange — 长度 3：[0,1] 走 SIMD 双元组，[2] 走标量尾部
     let column = vec![
-        ColumnValue::String("x".into()),  // SIMD 路径：非 Int64 → MIN 哨兵
-        ColumnValue::Int64(i64::MIN),     // 真实 MIN
-        ColumnValue::String("y".into()),  // 标量路径：严格不匹配
+        ColumnValue::String("x".into()), // SIMD 路径：非 Int64 → MIN 哨兵
+        ColumnValue::Int64(i64::MIN),    // 真实 MIN
+        ColumnValue::String("y".into()), // 标量路径：严格不匹配
     ];
 
     // Act
@@ -203,7 +203,10 @@ fn extract_key_range_closed_operators_do_not_shift() {
 fn extract_key_range_multiple_bounds_take_max_low_min_high() {
     // Arrange — $gte 3 与 $gt 5：low 取 max(3, 5+1)=6
     let mut filters = HashMap::new();
-    filters.insert("_id".into(), json!({"$gte": 3, "$gt": 5, "$lte": 100, "$lt": 50}));
+    filters.insert(
+        "_id".into(),
+        json!({"$gte": 3, "$gt": 5, "$lte": 100, "$lt": 50}),
+    );
 
     // Act
     let (low, high) = extract_key_range(&filters);
@@ -280,7 +283,10 @@ fn column_value_to_f64_int64_exact_conversion() {
     // Assert
     assert_eq!(column_value_to_f64(&ColumnValue::Int64(42)), 42.0);
     assert_eq!(column_value_to_f64(&ColumnValue::Int64(-1)), -1.0);
-    assert_eq!(column_value_to_f64(&ColumnValue::Int64(i64::MAX)), i64::MAX as f64);
+    assert_eq!(
+        column_value_to_f64(&ColumnValue::Int64(i64::MAX)),
+        i64::MAX as f64
+    );
 }
 
 /// Float64 原样返回。
@@ -466,8 +472,14 @@ fn row_matches_filters_gte_range() {
     filters.insert("score".into(), json!({"$gte": 60}));
 
     // Act / Assert
-    assert!(!row_matches_filters(&row_low, &filters), "score=50 < 60 应不命中");
-    assert!(row_matches_filters(&row_high, &filters), "score=90 >= 60 应命中");
+    assert!(
+        !row_matches_filters(&row_low, &filters),
+        "score=50 < 60 应不命中"
+    );
+    assert!(
+        row_matches_filters(&row_high, &filters),
+        "score=90 >= 60 应命中"
+    );
 }
 
 /// 多条件 AND 语义：任一不满足则整体不匹配。

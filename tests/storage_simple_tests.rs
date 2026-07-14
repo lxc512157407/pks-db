@@ -10,11 +10,11 @@
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
 //! 禁止注水测试 - 每个测试都有明确的功能验证目标
 
+use dashmap::DashMap;
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use std::sync::Arc;
-use dashmap::DashMap;
 
 fn create_test_table(table_name: &str) -> (BitcaskBackend, String) {
     let backend = BitcaskBackend::open_memory().expect("open_memory failed");
@@ -102,7 +102,10 @@ fn test_storage_update_existing_record() {
     // Assert: 验证更新成功
     assert!(update_result.is_ok());
     let row = backend.get(&table, 1).unwrap().unwrap();
-    assert_eq!(row.get("name"), Some(&CompactValue::String("Updated".into())));
+    assert_eq!(
+        row.get("name"),
+        Some(&CompactValue::String("Updated".into()))
+    );
 }
 
 #[test]
@@ -134,7 +137,10 @@ fn test_storage_scan_multiple_records() {
     for i in 1..=5 {
         let mut data = std::collections::HashMap::new();
         data.insert("id".to_string(), serde_json::json!(i));
-        data.insert("name".to_string(), serde_json::json!(format!("Record{}", i)));
+        data.insert(
+            "name".to_string(),
+            serde_json::json!(format!("Record{}", i)),
+        );
 
         backend.insert(&table, i, data).unwrap();
     }
@@ -166,7 +172,10 @@ fn test_storage_concurrent_inserts() {
             std::thread::spawn(move || {
                 let mut data = std::collections::HashMap::new();
                 data.insert("id".to_string(), serde_json::json!(i));
-                data.insert("name".to_string(), serde_json::json!(format!("Thread{}", i)));
+                data.insert(
+                    "name".to_string(),
+                    serde_json::json!(format!("Thread{}", i)),
+                );
 
                 b.insert(&t, i, data)
             })
@@ -200,9 +209,7 @@ fn test_storage_concurrent_reads() {
         .map(|i| {
             let b = Arc::clone(&backend);
             let t = Arc::clone(&table);
-            std::thread::spawn(move || {
-                b.get(&t, i)
-            })
+            std::thread::spawn(move || b.get(&t, i))
         })
         .collect();
 
@@ -234,7 +241,10 @@ fn test_storage_concurrent_updates() {
             let t = Arc::clone(&table);
             std::thread::spawn(move || {
                 let mut update = std::collections::HashMap::new();
-                update.insert("name".to_string(), serde_json::json!(format!("Update{}", i)));
+                update.insert(
+                    "name".to_string(),
+                    serde_json::json!(format!("Update{}", i)),
+                );
 
                 b.update(&t, 1, update)
             })
@@ -263,8 +273,14 @@ fn test_storage_insert_null_values() {
     // Act: 插入包含null的数据
     let mut data = std::collections::HashMap::new();
     data.insert("id".to_string(), serde_json::json!(1));
-    data.insert("name".to_string(), serde_json::json!(serde_json::Value::Null));
-    data.insert("value".to_string(), serde_json::json!(serde_json::Value::Null));
+    data.insert(
+        "name".to_string(),
+        serde_json::json!(serde_json::Value::Null),
+    );
+    data.insert(
+        "value".to_string(),
+        serde_json::json!(serde_json::Value::Null),
+    );
 
     let result = backend.insert(&table, 1, data);
 

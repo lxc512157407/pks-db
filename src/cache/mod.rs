@@ -8,6 +8,7 @@
 pub mod filter_plan;
 pub mod fingerprint;
 pub mod intelligent;
+pub mod intelligent_config;
 pub mod plan_cache;
 pub mod result_cache;
 pub mod ttl_bridge;

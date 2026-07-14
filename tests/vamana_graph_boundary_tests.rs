@@ -176,9 +176,7 @@ fn vamana_graph_build_many_vectors() {
     let config = test_config();
     let pq_codec = test_pq_codec();
     let mut graph = VamanaGraph::new(config, pq_codec);
-    let vectors: Vec<(u64, Vec<f32>)> = (0..100)
-        .map(|i| (i, vec![i as f32 / 100.0; 64]))
-        .collect();
+    let vectors: Vec<(u64, Vec<f32>)> = (0..100).map(|i| (i, vec![i as f32 / 100.0; 64])).collect();
 
     // Act
     graph.build(&vectors);
@@ -199,10 +197,7 @@ fn vamana_graph_search_k_zero_returns_empty() {
     let config = test_config();
     let pq_codec = test_pq_codec();
     let mut graph = VamanaGraph::new(config, pq_codec);
-    let vectors = vec![
-        (1, vec![1.0_f32; 64]),
-        (2, vec![2.0_f32; 64]),
-    ];
+    let vectors = vec![(1, vec![1.0_f32; 64]), (2, vec![2.0_f32; 64])];
     graph.build(&vectors);
     let query = vec![1.5_f32; 64];
 
@@ -255,10 +250,7 @@ fn vamana_graph_search_k_greater_than_node_count() {
     let config = test_config();
     let pq_codec = test_pq_codec();
     let mut graph = VamanaGraph::new(config, pq_codec);
-    let vectors = vec![
-        (1, vec![1.0_f32; 64]),
-        (2, vec![2.0_f32; 64]),
-    ];
+    let vectors = vec![(1, vec![1.0_f32; 64]), (2, vec![2.0_f32; 64])];
     graph.build(&vectors);
     let query = vec![1.5_f32; 64];
 
@@ -346,7 +338,11 @@ fn b13_entry_point_out_of_bounds_returns_empty() {
     let results = graph.search(&query, 5);
 
     // Assert
-    assert_eq!(results.len(), 0, "空图（entry_point 越界等价情况）应返回空结果");
+    assert_eq!(
+        results.len(),
+        0,
+        "空图（entry_point 越界等价情况）应返回空结果"
+    );
 }
 
 /// B13 #2-5: neighbors 越界防御
@@ -399,8 +395,7 @@ fn vamana_graph_serialize_deserialize_roundtrip() {
     let json = serde_json::to_string(&graph).expect("序列化应成功");
 
     // Act: 反序列化
-    let restored: VamanaGraph =
-        serde_json::from_str(&json).expect("反序列化应成功");
+    let restored: VamanaGraph = serde_json::from_str(&json).expect("反序列化应成功");
 
     // Assert: 验证恢复的图结构
     assert_eq!(restored.len(), 3, "恢复的图应有 3 个节点");
@@ -494,7 +489,7 @@ fn vamana_graph_memory_usage_correctness() {
 fn vamana_graph_various_max_degree(#[case] max_degree: usize) {
     // Arrange
     let mut config = VamanaConfig::new(
-        64,  // dim
+        64, // dim
         max_degree,
         4,   // beam_width
         1.2, // alpha
@@ -503,8 +498,9 @@ fn vamana_graph_various_max_degree(#[case] max_degree: usize) {
     config.optimize_rounds = Some(2);
     let pq_codec = test_pq_codec();
     let mut graph = VamanaGraph::new(config, pq_codec);
-    let vectors: Vec<(u64, Vec<f32>)> =
-        (0..20).map(|i| (i as u64, vec![i as f32 / 20.0; 64])).collect();
+    let vectors: Vec<(u64, Vec<f32>)> = (0..20)
+        .map(|i| (i as u64, vec![i as f32 / 20.0; 64]))
+        .collect();
 
     // Act
     graph.build(&vectors);
@@ -527,8 +523,7 @@ fn vamana_graph_various_k_values(#[case] k: usize) {
     let config = test_config();
     let pq_codec = test_pq_codec();
     let mut graph = VamanaGraph::new(config, pq_codec);
-    let vectors: Vec<(u64, Vec<f32>)> =
-        (0..20).map(|i| (i, vec![i as f32 / 20.0; 64])).collect();
+    let vectors: Vec<(u64, Vec<f32>)> = (0..20).map(|i| (i, vec![i as f32 / 20.0; 64])).collect();
     graph.build(&vectors);
     let query = vec![0.5_f32; 64];
 

@@ -24,7 +24,7 @@ pub struct TongyiEmbeddingPlugin {
 
 impl TongyiEmbeddingPlugin {
     /// 从配置创建插件
-    pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
+    pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {
         Self {
             dimension: 1024,
             #[cfg(feature = "remote-embed")]
@@ -106,7 +106,7 @@ impl TongyiEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _text = text;
-            return Err("通义向量化需要启用remote-embed feature".to_string());
+            Err("通义向量化需要启用remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -156,7 +156,7 @@ impl TongyiEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _image_url = image_url;
-            return Err("通义图片向量化需要启用remote-embed feature".to_string());
+            Err("通义图片向量化需要启用remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -202,7 +202,7 @@ impl TongyiEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _audio_url = audio_url;
-            return Err("通义音频向量化需要启用remote-embed feature".to_string());
+            Err("通义音频向量化需要启用remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -248,7 +248,7 @@ impl TongyiEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _video_url = video_url;
-            return Err("通义视频向量化需要启用remote-embed feature".to_string());
+            Err("通义视频向量化需要启用remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]

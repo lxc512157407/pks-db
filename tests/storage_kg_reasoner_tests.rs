@@ -1,5 +1,4 @@
 /// KG Reasoner - 测试
-
 use pks_db::storage::kg_reasoner::batch::*;
 use pks_db::storage::kg_reasoner::graph::*;
 use pks_db::storage::kg_reasoner::manager::*;
@@ -116,10 +115,22 @@ fn test_forward_reasoning() {
     kg.add_rule(InferenceRule::new(
         "grandparent_rule",
         vec![
-            TriplePattern { subject: Some("?x".into()), predicate: Some("parent_of".into()), object: Some("?y".into()) },
-            TriplePattern { subject: Some("?y".into()), predicate: Some("parent_of".into()), object: Some("?z".into()) },
+            TriplePattern {
+                subject: Some("?x".into()),
+                predicate: Some("parent_of".into()),
+                object: Some("?y".into()),
+            },
+            TriplePattern {
+                subject: Some("?y".into()),
+                predicate: Some("parent_of".into()),
+                object: Some("?z".into()),
+            },
         ],
-        TriplePattern { subject: Some("?x".into()), predicate: Some("grandparent_of".into()), object: Some("?z".into()) },
+        TriplePattern {
+            subject: Some("?x".into()),
+            predicate: Some("grandparent_of".into()),
+            object: Some("?z".into()),
+        },
         1.0,
     ));
 
@@ -144,10 +155,22 @@ fn test_backward_chain() {
     kg.add_rule(InferenceRule::new(
         "compose",
         vec![
-            TriplePattern { subject: Some("?x".into()), predicate: Some("rel1".into()), object: Some("?y".into()) },
-            TriplePattern { subject: Some("?y".into()), predicate: Some("rel2".into()), object: Some("?z".into()) },
+            TriplePattern {
+                subject: Some("?x".into()),
+                predicate: Some("rel1".into()),
+                object: Some("?y".into()),
+            },
+            TriplePattern {
+                subject: Some("?y".into()),
+                predicate: Some("rel2".into()),
+                object: Some("?z".into()),
+            },
         ],
-        TriplePattern { subject: Some("?x".into()), predicate: Some("composed".into()), object: Some("?z".into()) },
+        TriplePattern {
+            subject: Some("?x".into()),
+            predicate: Some("composed".into()),
+            object: Some("?z".into()),
+        },
         1.0,
     ));
 
@@ -327,20 +350,44 @@ fn test_multiple_rules() {
     kg.add_rule(InferenceRule::new(
         "grandparent",
         vec![
-            TriplePattern { subject: Some("?x".into()), predicate: Some("parent_of".into()), object: Some("?y".into()) },
-            TriplePattern { subject: Some("?y".into()), predicate: Some("parent_of".into()), object: Some("?z".into()) },
+            TriplePattern {
+                subject: Some("?x".into()),
+                predicate: Some("parent_of".into()),
+                object: Some("?y".into()),
+            },
+            TriplePattern {
+                subject: Some("?y".into()),
+                predicate: Some("parent_of".into()),
+                object: Some("?z".into()),
+            },
         ],
-        TriplePattern { subject: Some("?x".into()), predicate: Some("grandparent_of".into()), object: Some("?z".into()) },
+        TriplePattern {
+            subject: Some("?x".into()),
+            predicate: Some("grandparent_of".into()),
+            object: Some("?z".into()),
+        },
         1.0,
     ));
 
     kg.add_rule(InferenceRule::new(
         "great_grandparent",
         vec![
-            TriplePattern { subject: Some("?x".into()), predicate: Some("grandparent_of".into()), object: Some("?y".into()) },
-            TriplePattern { subject: Some("?y".into()), predicate: Some("parent_of".into()), object: Some("?z".into()) },
+            TriplePattern {
+                subject: Some("?x".into()),
+                predicate: Some("grandparent_of".into()),
+                object: Some("?y".into()),
+            },
+            TriplePattern {
+                subject: Some("?y".into()),
+                predicate: Some("parent_of".into()),
+                object: Some("?z".into()),
+            },
         ],
-        TriplePattern { subject: Some("?x".into()), predicate: Some("great_grandparent_of".into()), object: Some("?z".into()) },
+        TriplePattern {
+            subject: Some("?x".into()),
+            predicate: Some("great_grandparent_of".into()),
+            object: Some("?z".into()),
+        },
         1.0,
     ));
 

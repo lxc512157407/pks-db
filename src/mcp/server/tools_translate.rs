@@ -35,10 +35,7 @@ pub fn translate_filter_value(v: &Value) -> Value {
                     // BUG 修复：对每个嵌套元素整体递归调用 translate_filter_value，
                     // 这样元素中的数学运算符键（如 ">"/"<"/"="）也会被翻译成
                     // "$gt"/"$lt"/"$eq"。原先只翻译 value，漏掉了 key。
-                    let new_arr: Vec<Value> = arr
-                        .iter()
-                        .map(|item| translate_filter_value(item))
-                        .collect();
+                    let new_arr: Vec<Value> = arr.iter().map(translate_filter_value).collect();
                     let mut new_map = serde_json::Map::new();
                     new_map.insert((*logical).to_string(), Value::Array(new_arr));
                     return Value::Object(new_map);

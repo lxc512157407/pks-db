@@ -9,12 +9,12 @@ use dashmap::DashMap;
 use serde_json::json;
 use tempfile::tempdir;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::PksDb;
 
 // ============================================================================
 // Test Fixtures
@@ -67,7 +67,8 @@ fn mutation_saga_failure_triggers_compensation() {
         table: "users".to_string(),
         data: json!({"id": 1, "name": "alice", "age": 30}),
         ..Default::default()
-    }).expect("插入应成功");
+    })
+    .expect("插入应成功");
 
     // saga：第一步成功，第二步失败
     let resp = db.execute(&DsqpRequest {
@@ -100,8 +101,11 @@ fn mutation_saga_failure_triggers_compensation() {
     match resp {
         Ok(r) => {
             // 如果返回成功响应，应该是补偿后的结果
-            assert!(r.status == "error" || r.status == "compensated",
-                "saga 失败后应该返回错误或补偿状态，实际: {}", r.status);
+            assert!(
+                r.status == "error" || r.status == "compensated",
+                "saga 失败后应该返回错误或补偿状态，实际: {}",
+                r.status
+            );
         }
         Err(_) => {
             // 返回错误也是可以接受的
@@ -109,12 +113,14 @@ fn mutation_saga_failure_triggers_compensation() {
     }
 
     // 验证数据是否被正确补偿（回滚到原始状态）
-    let select_resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(1))]),
-        ..Default::default()
-    }).expect("查询应成功");
+    let select_resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(1))]),
+            ..Default::default()
+        })
+        .expect("查询应成功");
 
     // 数据应该回滚到原始状态（name = "alice"）
     if let Some(row) = select_resp.data.first() {
@@ -132,21 +138,19 @@ fn mutation_saga_all_success() {
     let resp = db.execute(&DsqpRequest {
         operation: DsqpOperation::Saga,
         table: "users".to_string(),
-        steps: vec![
-            pks_db::storage::saga::SagaStep {
-                name: "step1".to_string(),
-                operation: "insert".to_string(),
-                table: "users".to_string(),
-                data: HashMap::from([
-                    ("id".to_string(), json!(77701)),
-                    ("name".to_string(), json!("alice")),
-                    ("age".to_string(), json!(30)),
-                ]),
-                filters: HashMap::new(),
-                vector: None,
-                query_text: None,
-            },
-        ],
+        steps: vec![pks_db::storage::saga::SagaStep {
+            name: "step1".to_string(),
+            operation: "insert".to_string(),
+            table: "users".to_string(),
+            data: HashMap::from([
+                ("id".to_string(), json!(77701)),
+                ("name".to_string(), json!("alice")),
+                ("age".to_string(), json!(30)),
+            ]),
+            filters: HashMap::new(),
+            vector: None,
+            query_text: None,
+        }],
         ..Default::default()
     });
 
@@ -156,8 +160,11 @@ fn mutation_saga_all_success() {
         Ok(r) => assert_eq!(r.status, "success", "成功的 saga 应返回 success"),
         Err(e) => {
             // 接受未完成 saga 日志错误（测试环境限制）
-            assert!(e.to_string().contains("未完成 saga") || e.to_string().contains("saga"),
-                "saga 错误应是明确的: {}", e);
+            assert!(
+                e.to_string().contains("未完成 saga") || e.to_string().contains("saga"),
+                "saga 错误应是明确的: {}",
+                e
+            );
         }
     }
 }
@@ -183,8 +190,8 @@ fn mutation_saga_empty_steps() {
 fn mutation_saga_too_many_steps() {
     let db = make_db();
 
-    let steps: Vec<_> = (0..21).map(|i| {
-        pks_db::storage::saga::SagaStep {
+    let steps: Vec<_> = (0..21)
+        .map(|i| pks_db::storage::saga::SagaStep {
             name: format!("step_{}", i),
             operation: "insert".to_string(),
             table: "users".to_string(),
@@ -192,8 +199,8 @@ fn mutation_saga_too_many_steps() {
             filters: HashMap::new(),
             vector: None,
             query_text: None,
-        }
-    }).collect();
+        })
+        .collect();
 
     let resp = db.execute(&DsqpRequest {
         operation: DsqpOperation::Saga,
@@ -206,8 +213,11 @@ fn mutation_saga_too_many_steps() {
     match resp {
         Ok(r) => {
             assert_eq!(r.status, "error", "超过20步应该返回错误状态");
-            assert_eq!(r.error_code, Some(DsqpErrorCode::BatchLimitExceeded),
-                "应该返回 BatchLimitExceeded 错误码");
+            assert_eq!(
+                r.error_code,
+                Some(DsqpErrorCode::BatchLimitExceeded),
+                "应该返回 BatchLimitExceeded 错误码"
+            );
         }
         Err(_) => {
             // 返回错误也是可以接受的
@@ -256,19 +266,23 @@ fn mutation_saga_step_order() {
     assert!(resp.is_ok(), "saga 应该成功");
 
     // 验证两条数据都存在（用唯一id查询）
-    let select1 = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(88801))]),
-        ..Default::default()
-    }).expect("查询 step1 应成功");
+    let select1 = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(88801))]),
+            ..Default::default()
+        })
+        .expect("查询 step1 应成功");
     assert_eq!(select1.total, Some(1), "step1 数据应存在");
 
-    let select2 = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(88802))]),
-        ..Default::default()
-    }).expect("查询 step2 应成功");
+    let select2 = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(88802))]),
+            ..Default::default()
+        })
+        .expect("查询 step2 应成功");
     assert_eq!(select2.total, Some(1), "step2 数据应存在");
 }

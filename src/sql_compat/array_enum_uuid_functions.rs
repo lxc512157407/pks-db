@@ -1,0 +1,233 @@
+//! SQL Array、Enum 和 UUID 函数实现
+//!
+//! 提供Array操作、Enum验证和UUID生成的SQL函数支持：
+//! - Array: ARRAY_LENGTH、ARRAY_GET、ARRAY_CONTAINS
+//! - Enum: IS_VALID_ENUM
+//! - UUID: GENERATE_UUID
+
+#[cfg(feature = "datafusion-integration")]
+use datafusion::error::DataFusionError as Error;
+#[cfg(feature = "datafusion-integration")]
+use datafusion::scalar::ScalarValue;
+
+/// 🎯 辅助函数：创建执行错误
+#[cfg(feature = "datafusion-integration")]
+fn exec_error(msg: String) -> Error {
+    Error::Execution(msg)
+}
+
+/// IS_VALID_ENUM 函数：验证值是否在枚举有效值集合中
+#[cfg(feature = "datafusion-integration")]
+pub fn is_valid_enum_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+    if args.len() != 2 {
+        return Err(exec_error(
+            "IS_VALID_ENUM requires exactly 2 arguments".to_string(),
+        ));
+    }
+
+    match (&args[0], &args[1]) {
+        (ScalarValue::Utf8(value), ScalarValue::Utf8(valid_values_str)) => {
+            let value = value.as_ref().ok_or_else(|| {
+                exec_error("IS_VALID_ENUM first argument cannot be NULL".to_string())
+            })?;
+            let valid_values_str = valid_values_str.as_ref().ok_or_else(|| {
+                exec_error("IS_VALID_ENUM second argument cannot be NULL".to_string())
+            })?;
+
+            let valid_values: Vec<&str> = valid_values_str.split(',').collect();
+            let is_valid = valid_values.contains(&value.as_str());
+
+            Ok(ScalarValue::Boolean(Some(is_valid)))
+        }
+        _ => Err(exec_error(
+            "IS_VALID_ENUM requires string arguments".to_string(),
+        )),
+    }
+}
+
+/// ARRAY_LENGTH 函数：获取数组长度
+#[cfg(feature = "datafusion-integration")]
+pub fn array_length_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+    if args.len() != 1 {
+        return Err(exec_error(
+            "ARRAY_LENGTH requires exactly 1 argument".to_string(),
+        ));
+    }
+
+    match &args[0] {
+        ScalarValue::Utf8(array_str) => {
+            let array_str = array_str
+                .as_ref()
+                .ok_or_else(|| exec_error("ARRAY_LENGTH argument cannot be NULL".to_string()))?;
+
+            if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str) {
+                if let serde_json::Value::Array(arr) = json_array {
+                    return Ok(ScalarValue::Int64(Some(arr.len() as i64)));
+                }
+            }
+
+            let parts: Vec<&str> = array_str.split(',').collect();
+            Ok(ScalarValue::Int64(Some(parts.len() as i64)))
+        }
+        _ => Ok(ScalarValue::Int64(Some(0))),
+    }
+}
+
+/// ARRAY_GET 函数：获取指定索引的数组元素
+#[cfg(feature = "datafusion-integration")]
+pub fn array_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+    if args.len() != 2 {
+        return Err(exec_error(
+            "ARRAY_GET requires exactly 2 arguments".to_string(),
+        ));
+    }
+
+    match (&args[0], &args[1]) {
+        (ScalarValue::Utf8(array_str), ScalarValue::Int64(index)) => {
+            let array_str = array_str
+                .as_ref()
+                .ok_or_else(|| exec_error("ARRAY_GET first argument cannot be NULL".to_string()))?;
+            let index = index.ok_or_else(|| {
+                exec_error("ARRAY_GET second argument cannot be NULL".to_string())
+            })?;
+
+            if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str) {
+                if let serde_json::Value::Array(arr) = json_array {
+                    let idx = index as usize;
+                    if idx < arr.len() {
+                        let element = &arr[idx];
+                        return Ok(ScalarValue::Utf8(Some(
+                            serde_json::to_string(element).unwrap_or_default(),
+                        )));
+                    }
+                }
+            }
+
+            let parts: Vec<&str> = array_str.split(',').collect();
+            let idx = index as usize;
+            if idx < parts.len() {
+                Ok(ScalarValue::Utf8(Some(parts[idx].to_string())))
+            } else {
+                Ok(ScalarValue::Utf8(Some(String::new())))
+            }
+        }
+        _ => Err(exec_error(
+            "ARRAY_GET requires Utf8 and Int64 arguments".to_string(),
+        )),
+    }
+}
+
+/// ARRAY_CONTAINS 函数：检查数组是否包含指定元素
+#[cfg(feature = "datafusion-integration")]
+pub fn array_contains_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+    if args.len() != 2 {
+        return Err(exec_error(
+            "ARRAY_CONTAINS requires exactly 2 arguments".to_string(),
+        ));
+    }
+
+    match (&args[0], &args[1]) {
+        (ScalarValue::Utf8(array_str), ScalarValue::Utf8(search_value)) => {
+            let array_str = array_str.as_ref().ok_or_else(|| {
+                exec_error("ARRAY_CONTAINS first argument cannot be NULL".to_string())
+            })?;
+            let search_value = search_value.as_ref().ok_or_else(|| {
+                exec_error("ARRAY_CONTAINS second argument cannot be NULL".to_string())
+            })?;
+
+            if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str) {
+                if let serde_json::Value::Array(arr) = json_array {
+                    let contains = arr.iter().any(|element| match element {
+                        serde_json::Value::String(s) => s == search_value,
+                        _ => false,
+                    });
+                    return Ok(ScalarValue::Boolean(Some(contains)));
+                }
+            }
+
+            Ok(ScalarValue::Boolean(Some(array_str.contains(search_value))))
+        }
+        _ => Err(exec_error(
+            "ARRAY_CONTAINS requires Utf8 arguments".to_string(),
+        )),
+    }
+}
+
+/// GENERATE_UUID 函数：生成 UUID v4
+#[cfg(feature = "datafusion-integration")]
+pub fn generate_uuid_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+    if !args.is_empty() {
+        return Err(exec_error(
+            "GENERATE_UUID requires no arguments".to_string(),
+        ));
+    }
+
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+
+    let mut uuid_bytes = [0u8; 16];
+    uuid_bytes[0..8].copy_from_slice(&timestamp.to_be_bytes());
+    uuid_bytes[6] = (uuid_bytes[6] & 0x0F) | 0x40;
+    uuid_bytes[8] = (uuid_bytes[8] & 0x3F) | 0x80;
+
+    Ok(ScalarValue::Utf8(Some(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        uuid_bytes[0],
+        uuid_bytes[1],
+        uuid_bytes[2],
+        uuid_bytes[3],
+        uuid_bytes[4],
+        uuid_bytes[5],
+        uuid_bytes[6],
+        uuid_bytes[7],
+        uuid_bytes[8],
+        uuid_bytes[9],
+        uuid_bytes[10],
+        uuid_bytes[11],
+        uuid_bytes[12],
+        uuid_bytes[13],
+        uuid_bytes[14],
+        uuid_bytes[15]
+    ))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_is_valid_enum() {
+        let args = vec![
+            ScalarValue::Utf8(Some("active".to_string())),
+            ScalarValue::Utf8(Some("active,inactive,pending".to_string())),
+        ];
+        let result = is_valid_enum_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Boolean(Some(true)));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_array_length() {
+        let args = vec![ScalarValue::Utf8(Some("a,b,c".to_string()))];
+        let result = array_length_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Int64(Some(3)));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_generate_uuid() {
+        let args = vec![];
+        let result = generate_uuid_impl(&args).unwrap();
+        match result {
+            ScalarValue::Utf8(Some(uuid)) => {
+                assert!(uuid.len() == 36); // UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+                assert!(uuid.contains('-'));
+            }
+            _ => panic!("Expected Utf8 UUID"),
+        }
+    }
+}

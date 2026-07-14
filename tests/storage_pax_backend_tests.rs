@@ -1,20 +1,41 @@
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 /// PAX 存储引擎测试
 use pks_db::storage::pax_backend::PaxBackend;
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::pks_backend::StorageBackend;
 
-use std::collections::HashMap;
 use serde_json::Value;
+use std::collections::HashMap;
 
 fn make_test_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "salary".into(), field_type: FieldType::F64, ..Default::default() },
-            FieldDef { name: "status".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "salary".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "status".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         relations: HashMap::new(),
         mode: Default::default(),
@@ -26,7 +47,10 @@ fn make_user_values(id: i64) -> HashMap<String, Value> {
     m.insert("id".into(), serde_json::json!(id));
     m.insert("name".into(), serde_json::json!(format!("user_{id}")));
     m.insert("age".into(), serde_json::json!(25 + id % 50));
-    m.insert("salary".into(), serde_json::json!(50000.0 + id as f64 * 100.0));
+    m.insert(
+        "salary".into(),
+        serde_json::json!(50000.0 + id as f64 * 100.0),
+    );
     m.insert("status".into(), serde_json::json!("active"));
     m
 }
@@ -73,7 +97,9 @@ fn test_pax_scan_projected() {
     for i in 0..100i64 {
         backend.insert("users", i, make_user_values(i)).unwrap();
     }
-    let rows = backend.scan_projected("users", &["name".into(), "age".into()]).unwrap();
+    let rows = backend
+        .scan_projected("users", &["name".into(), "age".into()])
+        .unwrap();
     assert_eq!(rows.len(), 100);
     assert_eq!(rows[0].values.len(), 2);
 }
@@ -127,7 +153,8 @@ fn test_pax_scan_filtered() {
 fn test_pax_batch_insert() {
     let backend = PaxBackend::new();
     backend.create_table(&make_test_entity()).unwrap();
-    let rows: Vec<(i64, HashMap<String, Value>)> = (0..5000i64).map(|i| (i, make_user_values(i))).collect();
+    let rows: Vec<(i64, HashMap<String, Value>)> =
+        (0..5000i64).map(|i| (i, make_user_values(i))).collect();
     backend.insert_many("users", &rows).unwrap();
     let all = backend.scan("users").unwrap();
     assert_eq!(all.len(), 5000);

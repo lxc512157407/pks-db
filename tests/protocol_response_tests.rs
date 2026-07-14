@@ -533,17 +533,11 @@ fn serde_roundtrip_preserves_all_fields() {
 
     // Assert — 逐字段精确比对
     assert_eq!(decoded.status, original.status, "status往返不一致");
-    assert_eq!(
-        decoded.operation, original.operation,
-        "operation往返不一致"
-    );
+    assert_eq!(decoded.operation, original.operation, "operation往返不一致");
     assert_eq!(decoded.table, original.table, "table往返不一致");
     assert_eq!(decoded.total, original.total, "total往返不一致");
     assert_eq!(decoded.page, original.page, "page往返不一致");
-    assert_eq!(
-        decoded.page_size, original.page_size,
-        "page_size往返不一致"
-    );
+    assert_eq!(decoded.page_size, original.page_size, "page_size往返不一致");
     assert_eq!(decoded.has_more, original.has_more, "has_more往返不一致");
     assert_eq!(decoded.trace_id, original.trace_id, "trace_id往返不一致");
     assert_eq!(
@@ -606,5 +600,8 @@ fn debug_output_contains_key_fields() {
 
     let debug_str = format!("{:?}", r);
     assert!(debug_str.contains("ok_empty"), "debug output verification");
-    assert!(debug_str.contains("select"), "debug output contains expected data");
+    assert!(
+        debug_str.contains("select"),
+        "debug output contains expected data"
+    );
 }

@@ -87,7 +87,7 @@ impl OllamaEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _text = text;
-            return Err("Ollama向量化需要启用remote-embed feature".to_string());
+            Err("Ollama向量化需要启用remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -135,7 +135,7 @@ impl OllamaEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _image_path = image_path;
-            return Err("Ollama图片向量化需要启用remote-embed feature".to_string());
+            Err("Ollama图片向量化需要启用remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]

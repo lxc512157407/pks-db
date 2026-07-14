@@ -11,7 +11,7 @@
 
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation, Pagination, OrderBy, SortDirection};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -89,7 +89,11 @@ fn bug_hunt_insert_then_query_immediately() {
     };
 
     let insert_result = db.execute(&insert_request);
-    assert!(insert_result.is_ok(), "Insert should succeed: {:?}", insert_result.err());
+    assert!(
+        insert_result.is_ok(),
+        "Insert should succeed: {:?}",
+        insert_result.err()
+    );
 
     // 立即查询
     let mut filters = HashMap::new();
@@ -103,7 +107,11 @@ fn bug_hunt_insert_then_query_immediately() {
     };
 
     let select_result = db.execute(&select_request);
-    assert!(select_result.is_ok(), "Select should succeed: {:?}", select_result.err());
+    assert!(
+        select_result.is_ok(),
+        "Select should succeed: {:?}",
+        select_result.err()
+    );
 
     // 验证数据完整性
     let response = select_result.unwrap();
@@ -114,7 +122,11 @@ fn bug_hunt_insert_then_query_immediately() {
     assert_eq!(record["id"], json!(1), "id should be 1");
     assert_eq!(record["name"], json!("test_user"), "name should match");
     assert_eq!(record["age"], json!(25), "age should match");
-    assert_eq!(record["email"], json!("test@example.com"), "email should match");
+    assert_eq!(
+        record["email"],
+        json!("test@example.com"),
+        "email should match"
+    );
 }
 
 #[test]
@@ -138,7 +150,12 @@ fn bug_hunt_insert_multiple_then_query_all() {
         };
 
         let result = db.execute(&request);
-        assert!(result.is_ok(), "Insert {} should succeed: {:?}", i, result.err());
+        assert!(
+            result.is_ok(),
+            "Insert {} should succeed: {:?}",
+            i,
+            result.err()
+        );
     }
 
     // 查询所有
@@ -285,7 +302,11 @@ fn bug_hunt_insert_max_i64_value() {
     };
 
     let result = db.execute(&request);
-    assert!(result.is_ok(), "Insert i64::MAX should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert i64::MAX should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -323,7 +344,11 @@ fn bug_hunt_insert_min_i64_value() {
     };
 
     let result = db.execute(&request);
-    assert!(result.is_ok(), "Insert i64::MIN should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert i64::MIN should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -366,7 +391,11 @@ fn bug_hunt_insert_very_long_string() {
     };
 
     let result = db.execute(&request);
-    assert!(result.is_ok(), "Insert long string should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert long string should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -387,7 +416,9 @@ fn bug_hunt_insert_very_long_string() {
     assert_eq!(data.len(), 1, "Should find the record");
 
     let record = &data[0];
-    let content = record["content"].as_str().expect("content should be string");
+    let content = record["content"]
+        .as_str()
+        .expect("content should be string");
     assert_eq!(content.len(), 1_000_000, "Content length should match");
 }
 
@@ -408,7 +439,11 @@ fn bug_hunt_insert_string_with_null_bytes() {
     };
 
     let result = db.execute(&request);
-    assert!(result.is_ok(), "Insert string with NUL should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Insert string with NUL should succeed: {:?}",
+        result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -429,7 +464,9 @@ fn bug_hunt_insert_string_with_null_bytes() {
     assert_eq!(data.len(), 1, "Should find the record");
 
     let record = &data[0];
-    let content = record["content"].as_str().expect("content should be string");
+    let content = record["content"]
+        .as_str()
+        .expect("content should be string");
     assert_eq!(content, "before\0after", "NUL byte should be preserved");
 }
 
@@ -475,7 +512,11 @@ fn bug_hunt_filter_gt_then_lt() {
     // 验证: 应该返回 10-19 的记录
     for record in data {
         let value = record["value"].as_i64().expect("value should be number");
-        assert!(value > 10 && value < 20, "value should be between 10 and 20, got {}", value);
+        assert!(
+            value > 10 && value < 20,
+            "value should be between 10 and 20, got {}",
+            value
+        );
     }
 }
 
@@ -557,9 +598,7 @@ fn bug_hunt_sort_stability() {
     assert_eq!(data.len(), 100, "Should return all records");
 
     // 验证: 所有记录都应该存在
-    let mut ids: Vec<i64> = data.iter()
-        .map(|r| r["id"].as_i64().unwrap())
-        .collect();
+    let mut ids: Vec<i64> = data.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     ids.sort();
     assert_eq!(ids.len(), 100, "Should have 100 unique ids");
 }
@@ -595,7 +634,11 @@ fn bug_hunt_update_then_query() {
         ..Default::default()
     };
     let update_result = db.execute(&update_request);
-    assert!(update_result.is_ok(), "Update should succeed: {:?}", update_result.err());
+    assert!(
+        update_result.is_ok(),
+        "Update should succeed: {:?}",
+        update_result.err()
+    );
 
     // 查询验证
     let mut filters = HashMap::new();
@@ -652,7 +695,11 @@ fn bug_hunt_delete_then_query() {
         ..Default::default()
     };
     let delete_result = db.execute(&delete_request);
-    assert!(delete_result.is_ok(), "Delete should succeed: {:?}", delete_result.err());
+    assert!(
+        delete_result.is_ok(),
+        "Delete should succeed: {:?}",
+        delete_result.err()
+    );
 
     // 查询验证
     let select_request = DsqpRequest {
@@ -781,7 +828,11 @@ fn bug_hunt_pagination_consistency() {
     let ids2: Vec<i64> = data2.iter().map(|r| r["id"].as_i64().unwrap()).collect();
 
     for id in &ids1 {
-        assert!(!ids2.contains(id), "Page 1 and page 2 should not overlap, found {}", id);
+        assert!(
+            !ids2.contains(id),
+            "Page 1 and page 2 should not overlap, found {}",
+            id
+        );
     }
 }
 

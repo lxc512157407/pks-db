@@ -1,7 +1,7 @@
 //! 查询边界变异攻击：limit/offset/sort/aggregate
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination, OrderBy};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination};
 use serde_json::json;
 
 fn make_db() -> PksDb {
@@ -9,18 +9,30 @@ fn make_db() -> PksDb {
     db.create_table(EntityDef {
         table_name: "t".to_string(),
         fields: vec![
-            FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "v".to_string(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "v".to_string(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("创建表失败");
+    })
+    .expect("创建表失败");
     for i in 1..=10 {
         db.execute(&DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "t".to_string(),
             data: json!({"id": i, "v": (i * 10) % 30}),
             ..Default::default()
-        }).expect("插入失败");
+        })
+        .expect("插入失败");
     }
     db
 }
@@ -29,12 +41,17 @@ fn make_db() -> PksDb {
 #[test]
 fn limit_zero_returns_empty() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        pagination: Some(Pagination { limit: 0, offset: 0 }),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            pagination: Some(Pagination {
+                limit: 0,
+                offset: 0,
+            }),
+            ..Default::default()
+        })
+        .expect("查询失败");
     assert_eq!(resp.data.len(), 0, "limit=0 应返回空");
 }
 
@@ -42,12 +59,17 @@ fn limit_zero_returns_empty() {
 #[test]
 fn offset_beyond_total() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        pagination: Some(Pagination { limit: 100, offset: 1000 }),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            pagination: Some(Pagination {
+                limit: 100,
+                offset: 1000,
+            }),
+            ..Default::default()
+        })
+        .expect("查询失败");
     assert_eq!(resp.data.len(), 0, "offset超过总数应返回空");
 }
 
@@ -55,13 +77,22 @@ fn offset_beyond_total() {
 #[test]
 fn sort_correctness() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        order_by: vec![OrderBy { field: "v".to_string(), direction: pks_db::protocol::SortDirection::Asc }],
-        ..Default::default()
-    }).expect("查询失败");
-    let vs: Vec<_> = resp.data.iter().map(|r| r.get("v").and_then(|v| v.as_i64()).unwrap_or(-1)).collect();
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            order_by: vec![OrderBy {
+                field: "v".to_string(),
+                direction: pks_db::protocol::SortDirection::Asc,
+            }],
+            ..Default::default()
+        })
+        .expect("查询失败");
+    let vs: Vec<_> = resp
+        .data
+        .iter()
+        .map(|r| r.get("v").and_then(|v| v.as_i64()).unwrap_or(-1))
+        .collect();
     println!("按v排序: {:?}", vs);
     for w in vs.windows(2) {
         assert!(w[0] <= w[1], "排序应非递减: {:?}", vs);
@@ -72,13 +103,22 @@ fn sort_correctness() {
 #[test]
 fn sort_desc_correctness() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        order_by: vec![OrderBy { field: "v".to_string(), direction: pks_db::protocol::SortDirection::Desc }],
-        ..Default::default()
-    }).expect("查询失败");
-    let vs: Vec<_> = resp.data.iter().map(|r| r.get("v").and_then(|v| v.as_i64()).unwrap_or(-1)).collect();
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            order_by: vec![OrderBy {
+                field: "v".to_string(),
+                direction: pks_db::protocol::SortDirection::Desc,
+            }],
+            ..Default::default()
+        })
+        .expect("查询失败");
+    let vs: Vec<_> = resp
+        .data
+        .iter()
+        .map(|r| r.get("v").and_then(|v| v.as_i64()).unwrap_or(-1))
+        .collect();
     println!("按v降序: {:?}", vs);
     for w in vs.windows(2) {
         assert!(w[0] >= w[1], "降序应非递增: {:?}", vs);
@@ -89,17 +129,21 @@ fn sort_desc_correctness() {
 #[test]
 fn delete_without_filter_protected() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Delete,
-        table: "t".to_string(),
-        ..Default::default()
-    }).expect("应返回响应");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: "t".to_string(),
+            ..Default::default()
+        })
+        .expect("应返回响应");
     assert_eq!(resp.status, "error", "空filter delete 应被全表保护拒绝");
-    let r = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        ..Default::default()
-    }).expect("查询失败");
+    let r = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            ..Default::default()
+        })
+        .expect("查询失败");
     assert_eq!(r.data.len(), 10, "全表保护应保留所有数据");
 }
 
@@ -107,12 +151,14 @@ fn delete_without_filter_protected() {
 #[test]
 fn update_without_filter_protected() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Update,
-        table: "t".to_string(),
-        data: json!({"v": 999}),
-        ..Default::default()
-    }).expect("应返回响应");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Update,
+            table: "t".to_string(),
+            data: json!({"v": 999}),
+            ..Default::default()
+        })
+        .expect("应返回响应");
     assert_eq!(resp.status, "error", "空filter update 应被保护");
 }
 
@@ -120,12 +166,17 @@ fn update_without_filter_protected() {
 #[test]
 fn large_limit_at_max() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        pagination: Some(Pagination { limit: 1000, offset: 0 }),
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            pagination: Some(Pagination {
+                limit: 1000,
+                offset: 0,
+            }),
+            ..Default::default()
+        })
+        .expect("查询失败");
     assert_eq!(resp.data.len(), 10, "limit=1000（上限）应返回全部10条");
 }
 
@@ -136,7 +187,10 @@ fn limit_over_max_rejected() {
     let resp = db.execute(&DsqpRequest {
         operation: DsqpOperation::Select,
         table: "t".to_string(),
-        pagination: Some(Pagination { limit: 100_000, offset: 0 }),
+        pagination: Some(Pagination {
+            limit: 100_000,
+            offset: 0,
+        }),
         ..Default::default()
     });
     assert!(resp.is_err(), "超上限 limit 应被拒绝");
@@ -149,7 +203,10 @@ fn u64_max_limit_no_overflow() {
     let resp = db.execute(&DsqpRequest {
         operation: DsqpOperation::Select,
         table: "t".to_string(),
-        pagination: Some(Pagination { limit: u64::MAX, offset: 0 }),
+        pagination: Some(Pagination {
+            limit: u64::MAX,
+            offset: 0,
+        }),
         ..Default::default()
     });
     match resp {
@@ -162,15 +219,27 @@ fn u64_max_limit_no_overflow() {
 #[test]
 fn limit_offset_combination() {
     let db = make_db();
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "t".to_string(),
-        pagination: Some(Pagination { limit: 3, offset: 5 }),
-        order_by: vec![OrderBy { field: "id".to_string(), direction: pks_db::protocol::SortDirection::Asc }],
-        ..Default::default()
-    }).expect("查询失败");
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            pagination: Some(Pagination {
+                limit: 3,
+                offset: 5,
+            }),
+            order_by: vec![OrderBy {
+                field: "id".to_string(),
+                direction: pks_db::protocol::SortDirection::Asc,
+            }],
+            ..Default::default()
+        })
+        .expect("查询失败");
     assert_eq!(resp.data.len(), 3, "limit=3 offset=5 应返回3条");
-    let ids: Vec<_> = resp.data.iter().map(|r| r.get("id").and_then(|v| v.as_i64()).unwrap_or(0)).collect();
+    let ids: Vec<_> = resp
+        .data
+        .iter()
+        .map(|r| r.get("id").and_then(|v| v.as_i64()).unwrap_or(0))
+        .collect();
     assert_eq!(ids, vec![6, 7, 8], "offset=5 应跳过前5条");
 }
 
@@ -181,7 +250,10 @@ fn sort_by_nonexistent_field() {
     let resp = db.execute(&DsqpRequest {
         operation: DsqpOperation::Select,
         table: "t".to_string(),
-        order_by: vec![OrderBy { field: "nonexistent".to_string(), direction: pks_db::protocol::SortDirection::Asc }],
+        order_by: vec![OrderBy {
+            field: "nonexistent".to_string(),
+            direction: pks_db::protocol::SortDirection::Asc,
+        }],
         ..Default::default()
     });
     // 不应panic

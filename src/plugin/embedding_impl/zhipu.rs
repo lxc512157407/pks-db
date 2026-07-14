@@ -18,7 +18,7 @@ pub struct ZhipuEmbeddingPlugin {
 
 impl ZhipuEmbeddingPlugin {
     /// 从配置创建插件
-    pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
+    pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {
         Self {
             dimension: 2048,
             #[cfg(feature = "remote-embed")]
@@ -77,7 +77,7 @@ impl ZhipuEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _text = text;
-            return Err("智谱AI向量化需要启用remote-embed feature".to_string());
+            Err("智谱AI向量化需要启用remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]

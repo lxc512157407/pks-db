@@ -243,8 +243,8 @@ mod normalize_tests {
         // 两个不同的 f64 值，前15位小数相同
         let a = serde_json::Value::Number(serde_json::Number::from_f64(1.000000000000001).unwrap());
         let b = serde_json::Value::Number(serde_json::Number::from_f64(1.000000000000002).unwrap());
-        let ra = normalize_field_value(&a);
-        let rb = normalize_field_value(&b);
+        let _ra = normalize_field_value(&a);
+        let _rb = normalize_field_value(&b);
         // 如果精度不够，两个不同的值会产生相同的规范化字符串
         // 这会导致索引碰撞
         // f64 有约15-17位有效数字，15位精度可能不够
@@ -272,8 +272,8 @@ mod normalize_tests {
     fn normalize_float_arithmetic_boundary() {
         let a = serde_json::Value::Number(serde_json::Number::from_f64(0.1 + 0.2).unwrap());
         let b = serde_json::Value::Number(serde_json::Number::from_f64(0.3).unwrap());
-        let ra = normalize_field_value(&a);
-        let rb = normalize_field_value(&b);
+        let _ra = normalize_field_value(&a);
+        let _rb = normalize_field_value(&b);
         // 0.1 + 0.2 = 0.30000000000000004，不是 0.3
         // 规范化后应不同
         // 如果相同，说明精度丢失导致索引碰撞

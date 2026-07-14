@@ -1,8 +1,7 @@
 /// Region 集成测试：持久化、恢复、并发、swap_file、压力测试
-
 use pks_db::storage::bitcask::format::{encode_insert_payload, encode_remove_payload};
 use pks_db::storage::bitcask::journal::SyncPolicy;
-use pks_db::storage::bitcask::region::{pack_record_ptr, RegionManager, RegionState};
+use pks_db::storage::bitcask::region::{RegionManager, RegionState, pack_record_ptr};
 use std::sync::Arc;
 
 #[test]
@@ -28,7 +27,8 @@ fn test_region_manager_reopen_persistence() {
         for i in 0..5u32 {
             let key = format!("pk_{:04}", i);
             let val = format!("pv_{:04}", i);
-            let payload = encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
+            let payload =
+                encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
             regions.append(&payload).unwrap();
         }
         regions.sync().unwrap();
@@ -187,7 +187,8 @@ fn test_region_manager_concurrent_appends() {
             for i in 0..50 {
                 let key = format!("c_t{}_k{}", t, i);
                 let val = format!("c_t{}_v{}", t, i);
-                let payload = encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
+                let payload =
+                    encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
                 rm.append(&payload).unwrap();
             }
         }));
@@ -207,7 +208,14 @@ fn test_region_manager_append_and_read_multiple() {
     for i in 0..20u32 {
         let key = format!("mr_{:04}", i);
         let val = format!("mv_{:04}", i);
-        let payload = encode_insert_payload(i as u16 % 3, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap();
+        let payload = encode_insert_payload(
+            i as u16 % 3,
+            key.as_bytes(),
+            val.as_bytes(),
+            i as u64,
+            false,
+        )
+        .unwrap();
         let ptr = regions.append(&payload).unwrap();
         ptrs.push((ptr, payload));
     }

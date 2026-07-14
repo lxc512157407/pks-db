@@ -1,3 +1,5 @@
+use pks_db::storage::bm25::HybridSearcher;
+use pks_db::storage::bm25::QueryPredictor;
 /// BM25 模块核心测试
 ///
 /// 覆盖：
@@ -9,9 +11,7 @@
 /// - 查询预测器
 /// - 自适应调参
 use pks_db::storage::bm25::{Bm25Params, Bm25Variant, TextPostingIndex};
-use pks_db::storage::bm25::{auto_select_mode, reciprocal_rank_fusion, HybridMode, RrfParams};
-use pks_db::storage::bm25::HybridSearcher;
-use pks_db::storage::bm25::QueryPredictor;
+use pks_db::storage::bm25::{HybridMode, RrfParams, auto_select_mode, reciprocal_rank_fusion};
 
 use pks_db::storage::tokenizer::tokenize;
 use std::collections::{HashMap, HashSet};
@@ -220,8 +220,11 @@ fn test_auto_select_mode() {
 /// auto_select_mode 边界：selectivity 恰好 0.3
 #[test]
 fn test_auto_select_mode_boundary_03() {
-    assert_eq!(auto_select_mode(0.3, true, true), HybridMode::Fusion,
-        "selectivity < 0.3 → PostFilter，>= 0.3 → Fusion");
+    assert_eq!(
+        auto_select_mode(0.3, true, true),
+        HybridMode::Fusion,
+        "selectivity < 0.3 → PostFilter，>= 0.3 → Fusion"
+    );
     assert_eq!(auto_select_mode(0.2999, true, true), HybridMode::PostFilter);
 }
 
@@ -240,9 +243,23 @@ fn test_rrf_different_k_values() {
     let dense = vec![];
 
     // k=60（默认）
-    let r60 = reciprocal_rank_fusion(&sparse, &dense, &RrfParams { k: 60, ..RrfParams::default() });
+    let r60 = reciprocal_rank_fusion(
+        &sparse,
+        &dense,
+        &RrfParams {
+            k: 60,
+            ..RrfParams::default()
+        },
+    );
     // k=1（各 rank 差异大）
-    let r1 = reciprocal_rank_fusion(&sparse, &dense, &RrfParams { k: 1, ..RrfParams::default() });
+    let r1 = reciprocal_rank_fusion(
+        &sparse,
+        &dense,
+        &RrfParams {
+            k: 1,
+            ..RrfParams::default()
+        },
+    );
 
     // 两种 k 下都应返回结果，顺序一致
     assert_eq!(r60[0].0, 1);
@@ -258,14 +275,21 @@ fn test_rrf_different_k_values() {
 fn test_rrf_exact_formula_single_rank() {
     let sparse = vec![(1u64, 10.0)];
     let dense = vec![];
-    let params = RrfParams { k: 60, sparse_weight: 2.5, dense_weight: 1.0 };
+    let params = RrfParams {
+        k: 60,
+        sparse_weight: 2.5,
+        dense_weight: 1.0,
+    };
 
     let result = reciprocal_rank_fusion(&sparse, &dense, &params);
     assert_eq!(result.len(), 1);
     // score = 2.5 / (60 + 0 + 1) = 2.5 / 61
     let expected = 2.5 / 61.0;
-    assert!((result[0].1 - expected).abs() < 1e-10,
-        "score 应为 {expected}，实为 {}", result[0].1);
+    assert!(
+        (result[0].1 - expected).abs() < 1e-10,
+        "score 应为 {expected}，实为 {}",
+        result[0].1
+    );
 }
 
 /// RRF 结果按 score 降序排列
@@ -278,9 +302,14 @@ fn test_rrf_results_sorted_descending() {
     let result = reciprocal_rank_fusion(&sparse, &dense, &params);
     // 验证降序
     for i in 1..result.len() {
-        assert!(result[i - 1].1 >= result[i].1,
+        assert!(
+            result[i - 1].1 >= result[i].1,
             "RRF 结果必须降序: idx {} score {} >= idx {} score {}",
-            i - 1, result[i - 1].1, i, result[i].1);
+            i - 1,
+            result[i - 1].1,
+            i,
+            result[i].1
+        );
     }
 }
 
@@ -289,7 +318,11 @@ fn test_rrf_results_sorted_descending() {
 fn test_rrf_zero_weight_contributes_nothing() {
     let sparse = vec![(1u64, 10.0)];
     let dense = vec![(2u64, 10.0)];
-    let params = RrfParams { k: 60, sparse_weight: 0.0, dense_weight: 1.0 };
+    let params = RrfParams {
+        k: 60,
+        sparse_weight: 0.0,
+        dense_weight: 1.0,
+    };
 
     let result = reciprocal_rank_fusion(&sparse, &dense, &params);
     // sparse_weight=0 → doc 1 score=0；dense → doc 2 score>0
@@ -456,8 +489,11 @@ fn test_search_hybrid_result_ranks_populated() {
 
     for r in &results {
         // 每个结果至少有一个 rank 不为 None（出现在稀疏或稠密列表之一）
-        assert!(r.sparse_rank.is_some() || r.dense_rank.is_some(),
-            "doc {} 应至少在一侧有排名", r.id);
+        assert!(
+            r.sparse_rank.is_some() || r.dense_rank.is_some(),
+            "doc {} 应至少在一侧有排名",
+            r.id
+        );
     }
 }
 
@@ -494,7 +530,8 @@ fn test_search_hybrid_filtered_returns_at_most_k() {
         searcher.insert(i, "document", vec![1.0, 0.0, 0.0], None);
     }
     // 过滤仅保留奇数
-    let results = searcher.search_hybrid_filtered("document", &[1.0, 0.0, 0.0], 3, |id| id % 2 == 1);
+    let results =
+        searcher.search_hybrid_filtered("document", &[1.0, 0.0, 0.0], 3, |id| id % 2 == 1);
     assert!(results.len() <= 3);
     assert!(results.iter().all(|r| r.id % 2 == 1));
 }

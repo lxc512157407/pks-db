@@ -17,11 +17,11 @@ use std::sync::Arc;
 use dashmap::DashMap;
 use proptest::prelude::*;
 use rstest::rstest;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::executor::field_security::{mask_value, FieldSecurity};
-use pks_db::executor::hybrid_search::{fuse_rrf, oversample_count, HybridSearchParams};
+use pks_db::executor::field_security::{FieldSecurity, mask_value};
+use pks_db::executor::hybrid_search::{HybridSearchParams, fuse_rrf, oversample_count};
 // 注意：NoopUnifiedLearner / TableStatsSnapshot / UnifiedLearner trait 原本定义在
 // executor::learner.rs，但 learner 模块未在 executor/mod.rs 中声明（孤立文件，
 // 详见文件头注释），故无法从 tests/ 导入。这里在测试文件内提供等价 shim
@@ -30,12 +30,10 @@ use pks_db::executor::learning::TableLearningState;
 use pks_db::storage::vector::self_learning::core::SelfLearningEngine;
 use pks_db::storage::vector::self_learning::drift::{DriftAction, DriftDetector, DriftType};
 use pks_db::storage::vector::self_learning::drift_adwin::{AdwinDetector, DdmDetector, DdmLevel};
-use pks_db::storage::vector::self_learning::es_tune::{EarlyStopDecision, ESTuneManager};
+use pks_db::storage::vector::self_learning::es_tune::{ESTuneManager, EarlyStopDecision};
 use pks_db::storage::vector::self_learning::few_shot::FewShotAdapter;
 use pks_db::storage::vector::self_learning::query_plan::QueryPlanLearner;
-use pks_db::storage::vector::self_learning::unified::{
-    LearningTask, TaskInput, UnifiedLearner,
-};
+use pks_db::storage::vector::self_learning::unified::{LearningTask, TaskInput, UnifiedLearner};
 use pks_db::storage::vector::self_learning::workload::{
     TuningRecommendation, WorkloadClass, WorkloadProfile, WorkloadTuner,
 };
@@ -874,12 +872,18 @@ fn unified_learner_learn_increases_train_count() {
     };
 
     // Act
-    assert_eq!(learner.get_task_train_count(LearningTask::IndexOptimization), 0);
+    assert_eq!(
+        learner.get_task_train_count(LearningTask::IndexOptimization),
+        0
+    );
     learner.learn(&input, 0.8);
     learner.learn(&input, 0.9);
 
     // Assert
-    assert_eq!(learner.get_task_train_count(LearningTask::IndexOptimization), 2);
+    assert_eq!(
+        learner.get_task_train_count(LearningTask::IndexOptimization),
+        2
+    );
 }
 
 /// 验证 transfer_knowledge 不 panic 且改变权重
@@ -949,7 +953,16 @@ fn unified_learner_encode_task_zero_values() {
 #[test]
 fn unified_learner_encode_task_large_values_clamped() {
     // Act
-    let features = UnifiedLearner::encode_task(usize::MAX, usize::MAX, u64::MAX, usize::MAX, 2.0, usize::MAX, true, usize::MAX);
+    let features = UnifiedLearner::encode_task(
+        usize::MAX,
+        usize::MAX,
+        u64::MAX,
+        usize::MAX,
+        2.0,
+        usize::MAX,
+        true,
+        usize::MAX,
+    );
 
     // Assert — 所有值应在 [0, 1]
     for (i, &f) in features.iter().enumerate() {
@@ -1032,8 +1045,14 @@ fn estune_record_below_min_segments_returns_continue() {
     let d2 = mgr.record_segment(1, 200.0);
 
     // Assert — EarlyStopDecision 未派生 PartialEq，用 matches! 验证变体
-    assert!(matches!(d1, EarlyStopDecision::Continue), "第 1 段应返回 Continue");
-    assert!(matches!(d2, EarlyStopDecision::Continue), "第 2 段应返回 Continue");
+    assert!(
+        matches!(d1, EarlyStopDecision::Continue),
+        "第 1 段应返回 Continue"
+    );
+    assert!(
+        matches!(d2, EarlyStopDecision::Continue),
+        "第 2 段应返回 Continue"
+    );
 }
 
 /// 验证 complete_config 更新最优性能
@@ -1059,13 +1078,21 @@ fn estune_same_config_accumulates_segments() {
     let mut mgr = ESTuneManager::new();
 
     // Act — 同一 config 连续记录 5 段
-    let decisions: Vec<_> = (0..5).map(|i| mgr.record_segment(42, (i as f32) * 10.0)).collect();
+    let decisions: Vec<_> = (0..5)
+        .map(|i| mgr.record_segment(42, (i as f32) * 10.0))
+        .collect();
 
     // Assert
     // 前 2 次应为 Continue（< min_segments=3），第 3 次起可能早停或 Continue
     // EarlyStopDecision 未派生 PartialEq，用 matches! 验证变体
-    assert!(matches!(decisions[0], EarlyStopDecision::Continue), "第 1 段应返回 Continue");
-    assert!(matches!(decisions[1], EarlyStopDecision::Continue), "第 2 段应返回 Continue");
+    assert!(
+        matches!(decisions[0], EarlyStopDecision::Continue),
+        "第 1 段应返回 Continue"
+    );
+    assert!(
+        matches!(decisions[1], EarlyStopDecision::Continue),
+        "第 2 段应返回 Continue"
+    );
 }
 
 /// 验证 NaN 段值不导致 panic
@@ -1168,10 +1195,7 @@ fn few_shot_predict_adapted_mismatched_dims() {
 fn few_shot_fast_adapt_with_loss_returns_5_losses() {
     // Arrange
     let mut adapter = FewShotAdapter::new();
-    let samples = vec![
-        (vec![1.0, 0.0], 1.0),
-        (vec![0.0, 1.0], 0.0),
-    ];
+    let samples = vec![(vec![1.0, 0.0], 1.0), (vec![0.0, 1.0], 0.0)];
 
     // Act
     let losses = adapter.fast_adapt_with_loss(&samples);
@@ -1625,14 +1649,13 @@ fn field_security_sensitive_field_returns_masked() {
 fn field_security_req_sensitive_adds_hidden() {
     // Arrange
     let entity_graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
-    let security = FieldSecurity::from_table(
-        "users",
-        &["token".to_string()],
-        &entity_graph,
-    );
+    let security = FieldSecurity::from_table("users", &["token".to_string()], &entity_graph);
 
     // Act
-    assert!(security.is_hidden("token"), "请求层 sensitive 应标记为 hidden");
+    assert!(
+        security.is_hidden("token"),
+        "请求层 sensitive 应标记为 hidden"
+    );
     assert!(
         security.apply("token", &json!("abc123")).is_none(),
         "请求层 sensitive 字段应被隐藏"

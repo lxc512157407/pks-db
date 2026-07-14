@@ -15,8 +15,8 @@ use pks_db::storage::bitcask::engine::{EngineError, PksEngine};
 use pks_db::storage::saga::{
     SagaExecutor, SagaJournalEntry, SagaResult, SagaStep, SagaStepResult, TransactionContext,
 };
-use pks_db::storage::tokenizer::AdaptiveTokenizer;
 use pks_db::storage::tokenizer as tok_mod;
+use pks_db::storage::tokenizer::AdaptiveTokenizer;
 
 use proptest::prelude::*;
 use rstest::rstest;
@@ -123,10 +123,7 @@ fn tokenize_100k_char_text_completes_without_panic() {
     // Assert — 不 panic 且有产出
     assert!(!tokens.is_empty(), "10 万字符文本应产出 token");
     // 每个 token 非空
-    assert!(
-        tokens.iter().all(|t| !t.is_empty()),
-        "不应有空 token"
-    );
+    assert!(tokens.iter().all(|t| !t.is_empty()), "不应有空 token");
 }
 
 /// 验证中英混合文本分词产出 token（核心业务路径）。
@@ -143,10 +140,7 @@ fn tokenize_mixed_chinese_english_yields_tokens() {
         tokens.iter().any(|t| t == "数据库"),
         "词典词'数据库'应被 AC 最长匹配命中，实际: {tokens:?}"
     );
-    assert!(
-        tokens.iter().any(|t| t == "engine"),
-        "英文段应保留为 token"
-    );
+    assert!(tokens.iter().any(|t| t == "engine"), "英文段应保留为 token");
 }
 
 /// 验证纯标点字符串分词返回空（rstest 参数化：ASCII 标点 / CJK 标点 / 混合标点）。
@@ -252,7 +246,10 @@ fn adaptive_tokenizer_unregistered_cjk_falls_back_to_bigram() {
     let tokens = tokenizer.tokenize("氚氦氧");
 
     // Assert — 无 AC 匹配，走 bigram 回退：应产出二元组 token
-    assert!(!tokens.is_empty(), "未登录 CJK 串应走 bigram 回退产出 token");
+    assert!(
+        !tokens.is_empty(),
+        "未登录 CJK 串应走 bigram 回退产出 token"
+    );
     // bigram 回退对 3 字串产出 ["氚氦","氦氧"] 两个二元组（emit_bigram_fallback len=3 分支）
     assert!(
         tokens.iter().any(|t| t.chars().count() == 2),
@@ -291,10 +288,7 @@ fn adaptive_tokenizer_discovered_words_high_threshold_returns_empty() {
     let discovered = tokenizer.get_discovered_words(9999);
 
     // Assert
-    assert!(
-        discovered.is_empty(),
-        "min_count=9999 应过滤掉所有 bigram"
-    );
+    assert!(discovered.is_empty(), "min_count=9999 应过滤掉所有 bigram");
 }
 
 /// 验证 AdaptiveTokenizer::promote_to_dictionary 对未达 PMI 阈值的 bigram 不提升。
@@ -323,10 +317,7 @@ fn adaptive_tokenizer_default_equivalent_to_new() {
     // Assert — Default 实现委托 new()，两者对同一输入应产出相同结果
     let ta = a.tokenize("数据库测试");
     let tb = b.tokenize("数据库测试");
-    assert_eq!(
-        ta, tb,
-        "Default 与 new 应产出相同分词结果"
-    );
+    assert_eq!(ta, tb, "Default 与 new 应产出相同分词结果");
 }
 
 // =============================================================================
@@ -396,18 +387,11 @@ fn saga_failure_with_empty_compensation_not_compensated() {
     // Arrange — 无补偿步
 
     // Act
-    let result = SagaExecutor::failure_with_compensation(
-        vec![],
-        "bad".into(),
-        "fail".into(),
-        vec![],
-    );
+    let result =
+        SagaExecutor::failure_with_compensation(vec![], "bad".into(), "fail".into(), vec![]);
 
     // Assert
-    assert!(
-        !result.compensated,
-        "空补偿列表时 compensated 应为 false"
-    );
+    assert!(!result.compensated, "空补偿列表时 compensated 应为 false");
     assert_eq!(result.failed_step.as_deref(), Some("bad"));
 }
 
@@ -515,10 +499,7 @@ fn saga_journal_mark_complete_filters_completed_saga() {
     let recovered = SagaExecutor::recover_incomplete(&path).expect("恢复失败");
 
     // Assert
-    assert!(
-        recovered.is_empty(),
-        "已完成 saga 不应出现在恢复列表"
-    );
+    assert!(recovered.is_empty(), "已完成 saga 不应出现在恢复列表");
 }
 
 /// 验证多 saga 混合 journal：已完成 saga 被过滤，未完成 saga 被保留。
@@ -639,15 +620,8 @@ fn transaction_context_record_then_lookup_returns_response() {
 
     // Assert
     let got = ctx.step_output("step_a");
-    assert!(
-        got.is_some(),
-        "记录后应能查询到 step_a 的输出"
-    );
-    assert_eq!(
-        got.unwrap().status,
-        "success",
-        "返回的响应应与记录的一致"
-    );
+    assert!(got.is_some(), "记录后应能查询到 step_a 的输出");
+    assert_eq!(got.unwrap().status, "success", "返回的响应应与记录的一致");
 }
 
 /// 验证 step_output 查询不存在的 key 返回 None（边界值）。
@@ -781,15 +755,10 @@ fn bitcask_remove_nonexistent_key_returns_false() {
     engine.create_namespace("ns").expect("创建命名空间失败");
 
     // Act
-    let removed = engine
-        .remove("ns", b"ghost")
-        .expect("remove 不应报错");
+    let removed = engine.remove("ns", b"ghost").expect("remove 不应报错");
 
     // Assert
-    assert!(
-        !removed,
-        "删除不存在的 key 应返回 false（未实际删除）"
-    );
+    assert!(!removed, "删除不存在的 key 应返回 false（未实际删除）");
 }
 
 /// 验证 remove 已存在的 key 返回 true 且后续 get 返回 None。
@@ -880,9 +849,7 @@ fn bitcask_iter_where_false_predicate_returns_empty() {
     engine.insert("ns", b"k1", b"v1").expect("insert 失败");
 
     // Act
-    let pairs = engine
-        .iter_where("ns", |_| false)
-        .expect("iter_where 失败");
+    let pairs = engine.iter_where("ns", |_| false).expect("iter_where 失败");
 
     // Assert
     assert!(pairs.is_empty(), "恒假谓词应返回空");
@@ -976,7 +943,9 @@ fn bitcask_open_and_reopen_preserves_data() {
 
     // Act — 删除后验证
     assert!(
-        engine.remove("persist_ns", b"survivor").expect("remove 失败"),
+        engine
+            .remove("persist_ns", b"survivor")
+            .expect("remove 失败"),
         "remove 已存在的 key 应返回 true"
     );
     assert_eq!(
@@ -1003,10 +972,7 @@ fn bitcask_get_nonexistent_namespace_returns_namespace_not_found_error() {
     let err = result.expect_err("命名空间不存在应返回错误");
     match err {
         EngineError::NamespaceNotFound(name) => {
-            assert_eq!(
-                name, "no_such_ns",
-                "错误应携带不存在的命名空间名"
-            );
+            assert_eq!(name, "no_such_ns", "错误应携带不存在的命名空间名");
         }
         other => panic!("期望 NamespaceNotFound，实际 {other:?}"),
     }
@@ -1059,10 +1025,7 @@ fn bitcask_count_nonexistent_namespace_returns_error() {
     let result = engine.count("missing_ns");
 
     // Assert
-    assert!(
-        result.is_err(),
-        "count 不存在的命名空间应返回错误"
-    );
+    assert!(result.is_err(), "count 不存在的命名空间应返回错误");
     let err = result.unwrap_err();
     assert!(
         matches!(err, EngineError::NamespaceNotFound(_)),
@@ -1165,10 +1128,7 @@ fn engine_error_source_returns_underlying_io_error() {
     let source = std::error::Error::source(&engine_err);
 
     // Assert — Io 变体的 source() 应返回 Some（铁律 19）
-    assert!(
-        source.is_some(),
-        "Io 变体的 source() 应返回底层 io::Error"
-    );
+    assert!(source.is_some(), "Io 变体的 source() 应返回底层 io::Error");
 }
 
 // =============================================================================

@@ -75,7 +75,12 @@ fn insert_doc(exec: &DsqpExecutor, table: &str, text: &str, vector: &[f32]) {
 fn hybrid_search_after_insert_returns_fused_results() {
     // Arrange — 3 条文档，query 同时匹配文本和向量
     let exec = make_executor_with_text_and_vector("ht1", 4);
-    insert_doc(&exec, "ht1", "rust programming language", &[1.0, 0.0, 0.0, 0.0]);
+    insert_doc(
+        &exec,
+        "ht1",
+        "rust programming language",
+        &[1.0, 0.0, 0.0, 0.0],
+    );
     insert_doc(&exec, "ht1", "rust async runtime", &[0.9, 0.1, 0.0, 0.0]);
     insert_doc(&exec, "ht1", "python scripting", &[0.0, 1.0, 0.0, 0.0]);
 
@@ -94,10 +99,7 @@ fn hybrid_search_after_insert_returns_fused_results() {
     // Assert — 应返回包含 rust 的文档
     assert_eq!(resp.status, "success");
     assert_eq!(resp.operation, "HybridSearch");
-    assert!(
-        resp.total.unwrap() >= 1,
-        "应至少返回 1 条 rust 相关结果"
-    );
+    assert!(resp.total.unwrap() >= 1, "应至少返回 1 条 rust 相关结果");
     // 每条结果应含 _id 和 _score
     assert!(resp.data[0].get("_id").is_some(), "应包含 _id");
     assert!(resp.data[0].get("_score").is_some(), "应包含 _score");
@@ -181,8 +183,12 @@ fn hybrid_search_custom_rrf_k_affects_scores() {
     };
 
     // Act
-    let resp_k60 = exec.execute_hybrid_search(&base_req(60)).expect("k=60 应成功");
-    let resp_k1 = exec.execute_hybrid_search(&base_req(1)).expect("k=1 应成功");
+    let resp_k60 = exec
+        .execute_hybrid_search(&base_req(60))
+        .expect("k=60 应成功");
+    let resp_k1 = exec
+        .execute_hybrid_search(&base_req(1))
+        .expect("k=1 应成功");
 
     // Assert — 两者都返回结果，rrf_k 越小分数越大
     assert!(!resp_k60.data.is_empty(), "k=60 应有结果");
@@ -235,7 +241,12 @@ fn hybrid_search_text_no_match_vector_match_returns_dense_only() {
 fn hybrid_search_vector_no_match_text_match_returns_sparse_only() {
     // Arrange — 插入一个正交向量（与 query 不相似）
     let exec = make_executor_with_text_and_vector("ht6", 4);
-    insert_doc(&exec, "ht6", "rust programming language", &[0.0, 0.0, 0.0, 1.0]);
+    insert_doc(
+        &exec,
+        "ht6",
+        "rust programming language",
+        &[0.0, 0.0, 0.0, 1.0],
+    );
 
     let req = DsqpRequest {
         operation: DsqpOperation::HybridSearch,
@@ -253,8 +264,5 @@ fn hybrid_search_vector_no_match_text_match_returns_sparse_only() {
     // Assert — HNSW 仍会返回 k*3 个最近邻（即使相似度低），融合后应有结果
     assert_eq!(resp.status, "success");
     // BM25 侧匹配 "rust"，应至少返回 1 条
-    assert!(
-        resp.total.unwrap() >= 1,
-        "文本侧匹配应返回结果"
-    );
+    assert!(resp.total.unwrap() >= 1, "文本侧匹配应返回结果");
 }

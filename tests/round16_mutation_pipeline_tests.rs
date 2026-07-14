@@ -6,11 +6,11 @@ use std::collections::HashMap;
 
 use serde_json::json;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::pipeline::PipelineStep;
 use pks_db::storage::pipeline_condition::WhenCondition;
-use pks_db::PksDb;
 
 // ============================================================================
 // Test Fixtures
@@ -161,7 +161,7 @@ fn mutation_failfast_policy() {
         table: "users".to_string(),
         pipeline_steps: vec![
             insert_step("step1", 1, "alice", 30),
-            failing_step("step2"), // 这步会失败
+            failing_step("step2"),              // 这步会失败
             insert_step("step3", 2, "bob", 25), // 这步不会执行
         ],
         error_policy: Some("fail_fast".to_string()),
@@ -172,11 +172,13 @@ fn mutation_failfast_policy() {
     assert_eq!(r.status, "error", "FailFast 策略应该返回错误");
 
     // 验证 step3 没有执行
-    let select_resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        ..Default::default()
-    }).expect("查询应成功");
+    let select_resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            ..Default::default()
+        })
+        .expect("查询应成功");
 
     assert_eq!(select_resp.total, Some(1), "FailFast 策略下只有 step1 执行");
 }
@@ -191,7 +193,7 @@ fn mutation_continue_policy() {
         table: "users".to_string(),
         pipeline_steps: vec![
             insert_step("step1", 1, "alice", 30),
-            failing_step("step2"), // 这步会失败
+            failing_step("step2"),              // 这步会失败
             insert_step("step3", 2, "bob", 25), // 这步会继续执行
         ],
         error_policy: Some("continue".to_string()),
@@ -199,16 +201,25 @@ fn mutation_continue_policy() {
     });
 
     let r = resp.unwrap();
-    assert_eq!(r.status, "partial_success", "Continue 策略应该返回 partial_success");
+    assert_eq!(
+        r.status, "partial_success",
+        "Continue 策略应该返回 partial_success"
+    );
 
     // 验证 step3 也执行了
-    let select_resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        ..Default::default()
-    }).expect("查询应成功");
+    let select_resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            ..Default::default()
+        })
+        .expect("查询应成功");
 
-    assert_eq!(select_resp.total, Some(2), "Continue 策略下 step1 和 step3 都执行");
+    assert_eq!(
+        select_resp.total,
+        Some(2),
+        "Continue 策略下 step1 和 step3 都执行"
+    );
 }
 
 /// 变异攻击：Abort 策略
@@ -232,14 +243,20 @@ fn mutation_abort_policy() {
     assert_eq!(r.status, "aborted", "Abort 策略应该返回 aborted");
 
     // 验证 step1 和 step2 被回滚
-    let select_resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        ..Default::default()
-    }).expect("查询应成功");
+    let select_resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            ..Default::default()
+        })
+        .expect("查询应成功");
 
     // Abort 策略应该回滚已执行的步骤
-    assert_eq!(select_resp.total, Some(0), "Abort 策略应该回滚所有已执行步骤");
+    assert_eq!(
+        select_resp.total,
+        Some(0),
+        "Abort 策略应该回滚所有已执行步骤"
+    );
 }
 
 /// 变异攻击：when 条件跳过
@@ -249,7 +266,9 @@ fn mutation_when_condition_skip() {
 
     // 第一步成功（使用唯一id避免测试间干扰），第二步的 when 条件不满足
     let mut step2 = insert_step("step2", 99902, "bob", 25);
-    step2.when = Some(WhenCondition::Expr("${step1.nonexistent} == true".to_string()));
+    step2.when = Some(WhenCondition::Expr(
+        "${step1.nonexistent} == true".to_string(),
+    ));
 
     let resp = db.execute(&DsqpRequest {
         operation: DsqpOperation::Pipeline,
@@ -265,21 +284,25 @@ fn mutation_when_condition_skip() {
     assert_eq!(r.status, "success", "when 条件跳过应该返回 success");
 
     // 验证 step1 的数据存在，step2 的数据不存在
-    let select_step1 = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(99901))]),
-        ..Default::default()
-    }).expect("查询 step1 应成功");
+    let select_step1 = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(99901))]),
+            ..Default::default()
+        })
+        .expect("查询 step1 应成功");
     assert_eq!(select_step1.total, Some(1), "step1 数据应该存在");
 
     // 验证 step2 被跳过（数据不存在）
-    let select_step2 = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters: HashMap::from([("id".to_string(), json!(99902))]),
-        ..Default::default()
-    }).expect("查询 step2 应成功");
+    let select_step2 = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters: HashMap::from([("id".to_string(), json!(99902))]),
+            ..Default::default()
+        })
+        .expect("查询 step2 应成功");
     assert_eq!(select_step2.total, Some(0), "step2 应被跳过，数据不应存在");
 }
 
@@ -304,9 +327,9 @@ fn mutation_empty_pipeline() {
 fn mutation_too_many_steps() {
     let db = make_db();
 
-    let steps: Vec<_> = (0..21).map(|i| {
-        insert_step(&format!("step_{}", i), i as i64, "test", 20)
-    }).collect();
+    let steps: Vec<_> = (0..21)
+        .map(|i| insert_step(&format!("step_{}", i), i as i64, "test", 20))
+        .collect();
 
     let resp = db.execute(&DsqpRequest {
         operation: DsqpOperation::Pipeline,
@@ -319,8 +342,11 @@ fn mutation_too_many_steps() {
     match resp {
         Ok(r) => {
             assert_eq!(r.status, "error", "超过20步应该返回错误状态");
-            assert_eq!(r.error_code, Some(DsqpErrorCode::BatchLimitExceeded),
-                "应该返回 BatchLimitExceeded 错误码");
+            assert_eq!(
+                r.error_code,
+                Some(DsqpErrorCode::BatchLimitExceeded),
+                "应该返回 BatchLimitExceeded 错误码"
+            );
         }
         Err(_) => {
             // 返回错误也是可以接受的
@@ -350,6 +376,9 @@ fn mutation_parallel_rejects_when() {
     // 并行模式不支持 when 条件
     let r = resp.unwrap();
     assert_eq!(r.status, "error", "并行模式不支持 when 条件");
-    assert_eq!(r.error_code, Some(DsqpErrorCode::InvalidRequest),
-        "应该返回 InvalidRequest 错误码");
+    assert_eq!(
+        r.error_code,
+        Some(DsqpErrorCode::InvalidRequest),
+        "应该返回 InvalidRequest 错误码"
+    );
 }

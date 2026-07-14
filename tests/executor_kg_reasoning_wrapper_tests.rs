@@ -12,9 +12,9 @@
 //!
 //! 阶段 1（覆盖率）+ 阶段 2 步骤 B（边界：空/缺失参数）+ G（错误路径）。
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::json;
 
 /// 创建内存 PksDb 并注册 kg 表（KgAddTriple 需要表存在）。
@@ -279,9 +279,7 @@ fn kg_forward_reason_applies_rule_and_derives_triples() {
     let req = DsqpRequest {
         operation: DsqpOperation::KgForwardReason,
         table: "kg".into(),
-        data: serde_json::Value::Object(
-            serde_json::Map::from_iter([("rules".to_string(), rule)]),
-        ),
+        data: serde_json::Value::Object(serde_json::Map::from_iter([("rules".to_string(), rule)])),
         ..Default::default()
     };
 

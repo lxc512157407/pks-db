@@ -13,7 +13,7 @@ use pks_db::storage::pax_backend::utils::{
     apply_atomic_op, column_value_to_f64, extract_key_range, parse_filter_op, simd_filter_i64_eq,
 };
 use proptest::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 标量参考实现：逐个比较返回匹配 offset（验证 SIMD 路径语义等价）。

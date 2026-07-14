@@ -3,8 +3,36 @@
 //! 覆盖 `decode_batch_i64`、`decode_batch_f64` 的全部代码路径，
 //! 包含标量回退和 AVX2 SIMD 路径（由 batch_decode 运行时检测分发）。
 //! 遵循铁律 17：AAA + 精确断言 + 行为描述命名。
+//!
+//! **CPU兼容性**: 这些测试需要在支持AVX2的x86_64 CPU上运行，
+//! 或者通过batch_decode的标量回退路径运行。测试会自动检测CPU支持情况。
 
 use pks_db::storage::binary_codec::{decode_batch_f64, decode_batch_i64};
+
+/// CPU特性检测：检查当前CPU是否支持AVX2
+///
+/// 在不支持AVX2的CPU上，SIMD代码会导致非法指令错误。
+/// 虽然batch_decode.rs有运行时检测，但测试仍应验证环境兼容性。
+fn check_avx2_support() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("avx2")
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+/// SIMD测试运行前检查，确保CPU支持或提供明确警告
+fn ensure_simd_compatibility() {
+    if !check_avx2_support() {
+        eprintln!("⚠️  警告: 当前CPU不支持AVX2 SIMD指令");
+        eprintln!("   测试将使用标量回退路径，这是正常行为");
+        eprintln!("   如需SIMD性能，请使用支持AVX2的CPU运行测试");
+    }
+}
 
 // ════════════════════════════════════════════════════════
 // 辅助：编码 f64 → u64（与 encoding.rs 公式一致）
@@ -42,6 +70,18 @@ fn encode_i64_batch(values: &[i64]) -> Vec<u8> {
 // ════════════════════════════════════════════════════════
 // decode_batch_i64
 // ════════════════════════════════════════════════════════
+
+/// 测试开始前检查CPU兼容性，提供明确的环境信息
+#[test]
+fn check_simd_compatibility_before_tests() {
+    ensure_simd_compatibility();
+    // 测试标量回退路径在任何CPU上都应该工作
+    let test_data = vec![1i64, 2, 3];
+    let bytes = encode_i64_batch(&test_data);
+    let mut results = Vec::new();
+    decode_batch_i64(&bytes, &mut results);
+    assert_eq!(results, test_data, "标量回退路径验证失败");
+}
 
 /// 解码空字节 → 空结果
 #[test]

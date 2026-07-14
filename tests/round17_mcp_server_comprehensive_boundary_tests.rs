@@ -10,13 +10,18 @@
 //! 铁律 16/17：集成测试放 tests/，AAA 三段式，精确断言，rstest 参数化，proptest 不变量
 //! 铁律 29：阶段 2 深度加固（边界值 + 异常值测试）
 
-use pks_db::mcp::server::tools_translate::{translate_filters, translate_filter_value, parse_select, parse_agg_func, parse_legacy_operation};
-use pks_db::mcp::server::tools_route::{route_operation, route_insert, route_query, route_delete, route_transact, route_memory, route_watch, route_graph, route_actuate};
-use pks_db::mcp::server::jsonrpc::{success, error, error_with_data};
-use pks_db::protocol::{DsqpOperation, AggregateFunction};
-use serde_json::{json, Value};
-use std::collections::HashMap;
+use pks_db::mcp::server::jsonrpc::{error, error_with_data, success};
+use pks_db::mcp::server::tools_route::{
+    route_actuate, route_delete, route_graph, route_insert, route_memory, route_operation,
+    route_query, route_transact, route_watch,
+};
+use pks_db::mcp::server::tools_translate::{
+    parse_agg_func, parse_legacy_operation, parse_select, translate_filter_value, translate_filters,
+};
+use pks_db::protocol::{AggregateFunction, DsqpOperation};
 use proptest::prelude::*;
+use serde_json::{Value, json};
+use std::collections::HashMap;
 
 // ==================== tools_translate 边界值测试 ====================
 
@@ -44,7 +49,11 @@ fn test_translate_filters_single_filter() {
 
     // Assert
     assert_eq!(result.len(), 1, "Should have 1 filter");
-    assert_eq!(result.get("name"), Some(&json!("Alice")), "Name filter should match");
+    assert_eq!(
+        result.get("name"),
+        Some(&json!("Alice")),
+        "Name filter should match"
+    );
 }
 
 #[test]
@@ -58,7 +67,11 @@ fn test_translate_filters_nested_value() {
 
     // Assert
     assert_eq!(result.len(), 1, "Should have 1 filter");
-    assert_eq!(result.get("age"), Some(&json!({"$gt": 18})), "Nested filter should match");
+    assert_eq!(
+        result.get("age"),
+        Some(&json!({"$gt": 18})),
+        "Nested filter should match"
+    );
 }
 
 #[test]
@@ -73,7 +86,11 @@ fn test_translate_filters_special_characters() {
     let result = translate_filters(&filters);
 
     // Assert
-    assert_eq!(result.len(), 3, "Should handle 3 filters with special characters");
+    assert_eq!(
+        result.len(),
+        3,
+        "Should handle 3 filters with special characters"
+    );
 }
 
 #[test]
@@ -97,7 +114,11 @@ fn test_translate_filter_value_string() {
     let result = translate_filter_value(&string_value);
 
     // Assert
-    assert_eq!(result, json!("test string"), "String value should remain unchanged");
+    assert_eq!(
+        result,
+        json!("test string"),
+        "String value should remain unchanged"
+    );
 }
 
 #[test]
@@ -133,7 +154,11 @@ fn test_translate_filter_value_array() {
     let result = translate_filter_value(&array_value);
 
     // Assert
-    assert_eq!(result, json!([1, 2, 3]), "Array value should remain unchanged");
+    assert_eq!(
+        result,
+        json!([1, 2, 3]),
+        "Array value should remain unchanged"
+    );
 }
 
 #[test]
@@ -145,7 +170,11 @@ fn test_translate_filter_value_nested_object() {
     let result = translate_filter_value(&nested_value);
 
     // Assert
-    assert_eq!(result, json!({"$gt": 10, "$lt": 100}), "Nested object should remain unchanged");
+    assert_eq!(
+        result,
+        json!({"$gt": 10, "$lt": 100}),
+        "Nested object should remain unchanged"
+    );
 }
 
 #[test]
@@ -172,7 +201,11 @@ fn test_parse_select_single_field() {
 
     // Assert
     assert_eq!(result.len(), 1, "Should have 1 table in result");
-    assert_eq!(result.get("users"), Some(&vec!["name".to_string()]), "Users table should have name field");
+    assert_eq!(
+        result.get("users"),
+        Some(&vec!["name".to_string()]),
+        "Users table should have name field"
+    );
 }
 
 #[test]
@@ -186,8 +219,16 @@ fn test_parse_select_table_qualified_field() {
 
     // Assert
     assert_eq!(result.len(), 2, "Should have 2 tables in result");
-    assert_eq!(result.get("users"), Some(&vec!["name".to_string()]), "Users table should have name field");
-    assert_eq!(result.get("orders"), Some(&vec!["id".to_string()]), "Orders table should have id field");
+    assert_eq!(
+        result.get("users"),
+        Some(&vec!["name".to_string()]),
+        "Users table should have name field"
+    );
+    assert_eq!(
+        result.get("orders"),
+        Some(&vec!["id".to_string()]),
+        "Orders table should have id field"
+    );
 }
 
 #[test]
@@ -200,8 +241,15 @@ fn test_parse_select_duplicate_fields() {
     let result = parse_select(&select, main_table);
 
     // Assert
-    assert_eq!(result.get("users"), Some(&vec!["name".to_string(), "age".to_string(), "name".to_string()]),
-               "Should preserve duplicate field names");
+    assert_eq!(
+        result.get("users"),
+        Some(&vec![
+            "name".to_string(),
+            "age".to_string(),
+            "name".to_string()
+        ]),
+        "Should preserve duplicate field names"
+    );
 }
 
 #[test]
@@ -215,8 +263,11 @@ fn test_parse_select_main_table_default() {
 
     // Assert
     assert_eq!(result.len(), 1, "Should have 1 table");
-    assert_eq!(result.get("products"), Some(&vec!["id".to_string(), "name".to_string()]),
-               "Fields without table qualifier should default to main table");
+    assert_eq!(
+        result.get("products"),
+        Some(&vec!["id".to_string(), "name".to_string()]),
+        "Fields without table qualifier should default to main table"
+    );
 }
 
 #[test]
@@ -228,7 +279,11 @@ fn test_parse_agg_func_count() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result, AggregateFunction::Count, "Should parse count function");
+    assert_eq!(
+        result,
+        AggregateFunction::Count,
+        "Should parse count function"
+    );
 }
 
 #[test]
@@ -288,7 +343,11 @@ fn test_parse_agg_func_case_insensitive() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result, AggregateFunction::Count, "Should be case insensitive");
+    assert_eq!(
+        result,
+        AggregateFunction::Count,
+        "Should be case insensitive"
+    );
 }
 
 #[test]
@@ -300,7 +359,11 @@ fn test_parse_agg_func_invalid() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result, AggregateFunction::Count, "Invalid function should default to Count");
+    assert_eq!(
+        result,
+        AggregateFunction::Count,
+        "Invalid function should default to Count"
+    );
 }
 
 #[test]
@@ -312,7 +375,11 @@ fn test_parse_agg_func_empty_string() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result, AggregateFunction::Count, "Empty string should default to Count");
+    assert_eq!(
+        result,
+        AggregateFunction::Count,
+        "Empty string should default to Count"
+    );
 }
 
 #[test]
@@ -325,7 +392,11 @@ fn test_parse_legacy_operation_insert() {
 
     // Assert
     assert!(result.is_ok(), "Should parse insert successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Insert, "Should return Insert operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Insert,
+        "Should return Insert operation"
+    );
 }
 
 #[test]
@@ -338,7 +409,11 @@ fn test_parse_legacy_operation_select() {
 
     // Assert
     assert!(result.is_ok(), "Should parse select successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Select, "Should return Select operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Select,
+        "Should return Select operation"
+    );
 }
 
 #[test]
@@ -351,7 +426,11 @@ fn test_parse_legacy_operation_delete() {
 
     // Assert
     assert!(result.is_ok(), "Should parse delete successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Delete, "Should return Delete operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Delete,
+        "Should return Delete operation"
+    );
 }
 
 #[test]
@@ -364,7 +443,11 @@ fn test_parse_legacy_operation_update() {
 
     // Assert
     assert!(result.is_ok(), "Should parse update successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Update, "Should return Update operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Update,
+        "Should return Update operation"
+    );
 }
 
 #[test]
@@ -377,7 +460,11 @@ fn test_parse_legacy_operation_case_insensitive() {
 
     // Assert
     assert!(result.is_ok(), "Should be case insensitive");
-    assert_eq!(result.unwrap(), DsqpOperation::Select, "Should return Select operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Select,
+        "Should return Select operation"
+    );
 }
 
 #[test]
@@ -390,7 +477,10 @@ fn test_parse_legacy_operation_invalid() {
 
     // Assert
     assert!(result.is_err(), "Should return error for invalid operation");
-    assert!(result.unwrap_err().contains("Unknown operation"), "Error message should mention unknown operation");
+    assert!(
+        result.unwrap_err().contains("Unknown operation"),
+        "Error message should mention unknown operation"
+    );
 }
 
 #[test]
@@ -418,7 +508,11 @@ fn test_route_operation_insert() {
 
     // Assert
     assert!(result.is_ok(), "Should route insert successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Insert, "Should return Insert operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Insert,
+        "Should return Insert operation"
+    );
 }
 
 #[test]
@@ -432,7 +526,11 @@ fn test_route_operation_query() {
 
     // Assert
     assert!(result.is_ok(), "Should route query successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Select, "Should return Query operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Select,
+        "Should return Query operation"
+    );
 }
 
 #[test]
@@ -446,7 +544,11 @@ fn test_route_operation_delete() {
 
     // Assert
     assert!(result.is_ok(), "Should route delete successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Delete, "Should return Delete operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Delete,
+        "Should return Delete operation"
+    );
 }
 
 #[test]
@@ -460,7 +562,11 @@ fn test_route_operation_update() {
 
     // Assert
     assert!(result.is_ok(), "Should route update successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Update, "Should return Update operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Update,
+        "Should return Update operation"
+    );
 }
 
 #[test]
@@ -474,7 +580,11 @@ fn test_route_operation_memory() {
 
     // Assert
     assert!(result.is_ok(), "Should route memory successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Remember, "Should return Memory operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Remember,
+        "Should return Memory operation"
+    );
 }
 
 #[test]
@@ -488,7 +598,11 @@ fn test_route_operation_watch() {
 
     // Assert
     assert!(result.is_ok(), "Should route watch successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Subscribe, "Should return Watch operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Subscribe,
+        "Should return Watch operation"
+    );
 }
 
 #[test]
@@ -502,7 +616,11 @@ fn test_route_operation_graph() {
 
     // Assert
     assert!(result.is_ok(), "Should route graph successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::GraphAddEdge, "Should return Graph operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::GraphAddEdge,
+        "Should return Graph operation"
+    );
 }
 
 #[test]
@@ -516,7 +634,11 @@ fn test_route_operation_actuate() {
 
     // Assert
     assert!(result.is_ok(), "Should route actuate successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Actuate, "Should return Actuate operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Actuate,
+        "Should return Actuate operation"
+    );
 }
 
 #[test]
@@ -530,7 +652,10 @@ fn test_route_operation_invalid() {
 
     // Assert
     assert!(result.is_err(), "Should return error for invalid operation");
-    assert!(result.unwrap_err().contains("unknown operation"), "Error should mention unknown operation");
+    assert!(
+        result.unwrap_err().contains("unknown operation"),
+        "Error should mention unknown operation"
+    );
 }
 
 #[test]
@@ -557,7 +682,11 @@ fn test_route_operation_case_insensitive() {
 
     // Assert
     assert!(result.is_ok(), "Should route query successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Select, "Should return Select operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Select,
+        "Should return Select operation"
+    );
 }
 
 #[test]
@@ -571,7 +700,11 @@ fn test_route_insert_missing_table() {
     // Assert
     // route_insert 不检查 table 参数，直接返回 Insert
     assert!(result.is_ok(), "route_insert 不需要 table 参数");
-    assert_eq!(result.unwrap(), DsqpOperation::Insert, "Should return Insert operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Insert,
+        "Should return Insert operation"
+    );
 }
 
 #[test]
@@ -585,7 +718,11 @@ fn test_route_insert_missing_data() {
     // Assert
     // route_insert 不检查 data 参数，直接返回 Insert
     assert!(result.is_ok(), "route_insert 不需要 data 参数");
-    assert_eq!(result.unwrap(), DsqpOperation::Insert, "Should return Insert operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Insert,
+        "Should return Insert operation"
+    );
 }
 
 #[test]
@@ -598,7 +735,11 @@ fn test_route_insert_valid() {
 
     // Assert
     assert!(result.is_ok(), "Should route valid insert successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Insert, "Should return Insert operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Insert,
+        "Should return Insert operation"
+    );
 }
 
 #[test]
@@ -612,7 +753,11 @@ fn test_route_query_missing_table() {
     // Assert
     // route_query 不检查 table 参数，直接返回 Select
     assert!(result.is_ok(), "route_query 不需要 table 参数");
-    assert_eq!(result.unwrap(), DsqpOperation::Select, "Should return Select operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Select,
+        "Should return Select operation"
+    );
 }
 
 #[test]
@@ -625,7 +770,11 @@ fn test_route_query_valid() {
 
     // Assert
     assert!(result.is_ok(), "Should route valid query successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Select, "Should return Query operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Select,
+        "Should return Query operation"
+    );
 }
 
 #[test]
@@ -639,7 +788,11 @@ fn test_route_delete_missing_table() {
     // Assert
     // route_delete 不需要 table 参数，直接返回 Delete
     assert!(result.is_ok(), "route_delete 不需要 table 参数");
-    assert_eq!(result.unwrap(), DsqpOperation::Delete, "Should return Delete operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Delete,
+        "Should return Delete operation"
+    );
 }
 
 #[test]
@@ -652,7 +805,11 @@ fn test_route_delete_valid() {
 
     // Assert
     assert!(result.is_ok(), "Should route valid delete successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Delete, "Should return Delete operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Delete,
+        "Should return Delete operation"
+    );
 }
 
 #[test]
@@ -666,7 +823,11 @@ fn test_route_transact_missing_operations() {
     // Assert
     // route_transact 不需要 operations 参数，默认返回 Saga
     assert!(result.is_ok(), "route_transact 不需要 operations 参数");
-    assert_eq!(result.unwrap(), DsqpOperation::Saga, "Should return Saga operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Saga,
+        "Should return Saga operation"
+    );
 }
 
 #[test]
@@ -679,7 +840,11 @@ fn test_route_transact_valid() {
 
     // Assert
     assert!(result.is_ok(), "Should route valid transact successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Begin, "Should return Transact operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Begin,
+        "Should return Transact operation"
+    );
 }
 
 #[test]
@@ -693,7 +858,11 @@ fn test_route_memory_missing_table() {
     // Assert
     // route_memory 不需要 table 参数，默认返回 Remember
     assert!(result.is_ok(), "route_memory 不需要 table 参数");
-    assert_eq!(result.unwrap(), DsqpOperation::Remember, "Should return Remember operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Remember,
+        "Should return Remember operation"
+    );
 }
 
 #[test]
@@ -706,7 +875,11 @@ fn test_route_memory_valid() {
 
     // Assert
     assert!(result.is_ok(), "Should route valid memory successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Remember, "Should return Memory operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Remember,
+        "Should return Memory operation"
+    );
 }
 
 #[test]
@@ -720,7 +893,11 @@ fn test_route_watch_missing_table() {
     // Assert
     // route_watch 不需要 table 参数，默认返回 Observe
     assert!(result.is_ok(), "route_watch 不需要 table 参数");
-    assert_eq!(result.unwrap(), DsqpOperation::Observe, "Should return Observe operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Observe,
+        "Should return Observe operation"
+    );
 }
 
 #[test]
@@ -733,7 +910,11 @@ fn test_route_watch_valid() {
 
     // Assert
     assert!(result.is_ok(), "Should route valid watch successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Subscribe, "Should return Watch operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Subscribe,
+        "Should return Watch operation"
+    );
 }
 
 #[test]
@@ -771,7 +952,11 @@ fn test_route_graph_valid() {
 
     // Assert
     assert!(result.is_ok(), "Should route valid graph successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::GraphAddEdge, "Should return Graph operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::GraphAddEdge,
+        "Should return Graph operation"
+    );
 }
 
 #[test]
@@ -795,7 +980,10 @@ fn test_route_actuate_missing_command() {
     let result = route_actuate(&args);
 
     // Assert
-    assert!(result.is_err(), "Should return error when command is missing");
+    assert!(
+        result.is_err(),
+        "Should return error when command is missing"
+    );
 }
 
 #[test]
@@ -808,7 +996,11 @@ fn test_route_actuate_valid() {
 
     // Assert
     assert!(result.is_ok(), "Should route valid actuate successfully");
-    assert_eq!(result.unwrap(), DsqpOperation::Actuate, "Should return Actuate operation");
+    assert_eq!(
+        result.unwrap(),
+        DsqpOperation::Actuate,
+        "Should return Actuate operation"
+    );
 }
 
 // ==================== jsonrpc 边界值测试 ====================
@@ -825,7 +1017,11 @@ fn test_jsonrpc_success_with_id() {
     // Assert
     assert_eq!(response.jsonrpc, "2.0", "JSONRPC version should be 2.0");
     assert_eq!(response.id, Some(json!("req-1")), "ID should match");
-    assert_eq!(response.result, Some(json!({"status": "ok"})), "Result should match");
+    assert_eq!(
+        response.result,
+        Some(json!({"status": "ok"})),
+        "Result should match"
+    );
     assert!(response.error.is_none(), "Should not have error");
 }
 
@@ -841,7 +1037,11 @@ fn test_jsonrpc_success_without_id() {
     // Assert
     assert_eq!(response.jsonrpc, "2.0", "JSONRPC version should be 2.0");
     assert!(response.id.is_none(), "ID should be None");
-    assert_eq!(response.result, Some(json!({"data": "test"})), "Result should match");
+    assert_eq!(
+        response.result,
+        Some(json!({"data": "test"})),
+        "Result should match"
+    );
     assert!(response.error.is_none(), "Should not have error");
 }
 
@@ -876,7 +1076,10 @@ fn test_jsonrpc_error_standard() {
     assert!(response.error.is_some(), "Should have error");
     let error_obj = response.error.unwrap();
     assert_eq!(error_obj.code, -32600, "Error code should match");
-    assert_eq!(error_obj.message, "Invalid Request", "Error message should match");
+    assert_eq!(
+        error_obj.message, "Invalid Request",
+        "Error message should match"
+    );
     assert!(error_obj.data.is_none(), "Error data should be None");
 }
 
@@ -895,7 +1098,10 @@ fn test_jsonrpc_error_without_id() {
     assert!(response.error.is_some(), "Should have error");
     let error_obj = response.error.unwrap();
     assert_eq!(error_obj.code, -32700, "Error code should match");
-    assert_eq!(error_obj.message, "Parse error", "Error message should match");
+    assert_eq!(
+        error_obj.message, "Parse error",
+        "Error message should match"
+    );
 }
 
 #[test]
@@ -913,9 +1119,15 @@ fn test_jsonrpc_error_with_data() {
     assert!(response.error.is_some(), "Should have error");
     let error_obj = response.error.unwrap();
     assert_eq!(error_obj.code, -32602, "Error code should match");
-    assert_eq!(error_obj.message, "Invalid params", "Error message should match");
-    assert_eq!(error_obj.data, Some(json!({"field": "age", "expected": "number", "got": "string"})),
-               "Error data should match");
+    assert_eq!(
+        error_obj.message, "Invalid params",
+        "Error message should match"
+    );
+    assert_eq!(
+        error_obj.data,
+        Some(json!({"field": "age", "expected": "number", "got": "string"})),
+        "Error data should match"
+    );
 }
 
 #[test]
@@ -931,7 +1143,11 @@ fn test_jsonrpc_error_with_data_null_data() {
 
     // Assert
     let error_obj = response.error.unwrap();
-    assert_eq!(error_obj.data, Some(json!(null)), "Error data should be null");
+    assert_eq!(
+        error_obj.data,
+        Some(json!(null)),
+        "Error data should be null"
+    );
 }
 
 // ==================== proptest 不变量测试 ====================

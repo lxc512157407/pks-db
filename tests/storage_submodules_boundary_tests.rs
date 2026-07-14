@@ -415,10 +415,7 @@ fn group_commit_wal_write_async_returns_lsn_without_blocking() {
 
     // Assert
     assert!(result.is_ok(), "write_async 应返回 Ok");
-    assert!(
-        result.unwrap() >= 1,
-        "异步写入也应分配一个≥1 的 LSN"
-    );
+    assert!(result.unwrap() >= 1, "异步写入也应分配一个≥1 的 LSN");
 }
 
 /// current_lsn 应随 write 推进，且每次推进量为 1。
@@ -673,10 +670,7 @@ fn delta_encode_no_gain_alternating_bytes_returns_raw() {
 
     // Assert — 编码结果等于原始（无 PDR2 magic 头）
     assert_eq!(encoded, raw, "无压缩增益时应原样返回 raw");
-    assert!(
-        !encoded.starts_with(b"PDR2"),
-        "无增益结果不应带 magic 前缀"
-    );
+    assert!(!encoded.starts_with(b"PDR2"), "无增益结果不应带 magic 前缀");
 }
 
 /// encode 对全相同字节的超长输入应产生显著小于原始的输出（RLE 压缩生效）。
@@ -719,8 +713,8 @@ fn bitpatch_diff_unequal_lengths_returns_none() {
 
 /// lookup_range 当 low > high（无效区间）应返回空，不 panic。
 #[test]
-
-#[ignore = "source bug: lookup_range panics on low>high instead of returning empty (range.rs:80)"]fn range_index_lookup_range_low_greater_than_high_returns_empty() {
+#[ignore = "source bug: lookup_range panics on low>high instead of returning empty (range.rs:80)"]
+fn range_index_lookup_range_low_greater_than_high_returns_empty() {
     // Arrange
     let mut idx = RangeIndex::new();
     idx.insert("age", 20.0, 1);
@@ -729,10 +723,7 @@ fn bitpatch_diff_unequal_lengths_returns_none() {
     let result = idx.lookup_range("age", 30.0, 10.0);
 
     // Assert
-    assert!(
-        result.is_empty(),
-        "low>high 的无效区间应返回空，不 panic"
-    );
+    assert!(result.is_empty(), "low>high 的无效区间应返回空，不 panic");
 }
 
 /// lookup_gt 当 value 等于最小值时应返回全部严格大于它的（不含等于最小值）。
@@ -788,9 +779,7 @@ fn range_index_negative_and_zero_keys_queryable() {
 
 /// rstest 参数化 1：不同 insert 值下 lookup_gte/lookup_lte 都应能查回自身（自反性）。
 #[rstest]
-fn range_index_lookup_variants_return_self(
-    #[values(1.0, 2.5, 3.0, -7.0)] insert_val: f64,
-) {
+fn range_index_lookup_variants_return_self(#[values(1.0, 2.5, 3.0, -7.0)] insert_val: f64) {
     // Arrange — 每个 case 独立构造索引
     let mut idx = RangeIndex::new();
     idx.insert("v", insert_val, insert_val.to_bits());

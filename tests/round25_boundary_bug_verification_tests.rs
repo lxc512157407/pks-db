@@ -10,16 +10,16 @@
 
 use pks_db::net_guard::validate_safe_url;
 use pks_db::protocol::audit_log::{AuditEntry, AuditLogBuffer};
-use pks_db::protocol::filter::{parse_filter, FilterOp};
+use pks_db::protocol::filter::{FilterOp, parse_filter};
 use pks_db::protocol::operation::DsqpOperation;
 use pks_db::protocol::request::DsqpRequest;
 use pks_db::protocol::types::{AggregateField, AggregateFunction, AggregateSpec, Pagination};
-use pks_db::protocol::validate::{validate_request, validate_request_default, ABSOLUTE_MAX_LIMIT};
+use pks_db::protocol::validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};
 use pks_db::storage::columnar_store::ColumnValue;
-use pks_db::storage::text_dedup::{extract_shingles, OphConfig, OphSketch};
+use pks_db::storage::text_dedup::{OphConfig, OphSketch, extract_shingles};
 use pks_db::storage::value_compress::{compress, decompress};
 use pks_db::storage::zone_map::ZoneMap;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn entry(table: &str) -> AuditEntry {
     AuditEntry {
@@ -242,7 +242,10 @@ fn text_dedup_jaccard_two_truly_empty_sketches_is_zero() {
     let a = OphSketch::new(128, 1);
     let b = OphSketch::new(128, 2);
     let sim = a.jaccard_similarity(&b);
-    assert!(sim == 0.0, "两个全 MAX 的真·空 sketch 相似度应为 0.0，实际 {sim}");
+    assert!(
+        sim == 0.0,
+        "两个全 MAX 的真·空 sketch 相似度应为 0.0，实际 {sim}"
+    );
 }
 
 /// 不同 bin 数的 sketch 相似度必须为 0.0，不应越界。
@@ -261,7 +264,10 @@ fn text_dedup_jaccard_mismatched_bin_count_is_zero() {
 #[test]
 fn filter_between_single_element_degrades_to_eq_null() {
     let op = parse_filter("x", &json!({"$between": [1.0]}));
-    assert!(matches!(op, FilterOp::Eq(Value::Null)), "单元素 $between 应降级");
+    assert!(
+        matches!(op, FilterOp::Eq(Value::Null)),
+        "单元素 $between 应降级"
+    );
 }
 
 /// $between 含非数字 → 降级 Eq(Null)。
@@ -330,7 +336,10 @@ fn select_req() -> DsqpRequest {
 #[test]
 fn validate_rejects_limit_zero() {
     let mut r = select_req();
-    r.pagination = Some(Pagination { limit: 0, offset: 0 });
+    r.pagination = Some(Pagination {
+        limit: 0,
+        offset: 0,
+    });
     assert!(validate_request_default(&r).is_err(), "limit=0 必须拒绝");
 }
 
@@ -352,7 +361,10 @@ fn validate_rejects_offset_above_absolute_max() {
         limit: 10,
         offset: ABSOLUTE_MAX_LIMIT + 1,
     });
-    assert!(validate_request_default(&r).is_err(), "offset 超绝对上限必须拒绝");
+    assert!(
+        validate_request_default(&r).is_err(),
+        "offset 超绝对上限必须拒绝"
+    );
 }
 
 /// 调用方传入 max_limit=u64::MAX 也应被绝对上限兜底截断。
@@ -467,10 +479,7 @@ fn zone_map_overlaps_range_nan_boundary_is_conservative_true() {
         null_count: 0,
         distinct_count: 0,
     };
-    assert!(zm.overlaps_range(
-        &ColumnValue::Float64(f64::NAN),
-        &ColumnValue::Float64(5.0)
-    ));
+    assert!(zm.overlaps_range(&ColumnValue::Float64(f64::NAN), &ColumnValue::Float64(5.0)));
 }
 
 #[test]

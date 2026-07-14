@@ -9,9 +9,11 @@
 //! 4. size_aware_promote_allowed 除零防护验证
 //! 5. 压缩/解压错误路径
 
-use pks_db::storage::tiered_store::{TieredConfig, TieredStore, Tier, WarmBlock, estimate_blocks_size};
 use pks_db::storage::columnar_store::{ColumnBlock, ColumnValue};
 use pks_db::storage::pax_compress::CompressConfig;
+use pks_db::storage::tiered_store::{
+    Tier, TieredConfig, TieredStore, WarmBlock, estimate_blocks_size,
+};
 
 // ============================================================
 // Section 1: 配置边界测试
@@ -254,14 +256,7 @@ fn bug_18_013_warm_block_empty_data() {
     let columns = vec![col];
     let config = CompressConfig::default();
 
-    let warm_block = WarmBlock::from_columns(
-        0,
-        vec![],
-        vec![],
-        0,
-        &columns,
-        &config,
-    );
+    let warm_block = WarmBlock::from_columns(0, vec![], vec![], 0, &columns, &config);
 
     assert_eq!(warm_block.row_count, 0);
     assert_eq!(warm_block.keys.len(), 0);
@@ -316,7 +311,7 @@ fn bug_18_015_warm_block_memory_usage() {
         block_idx: 0,
         compressed_columns: vec![],
         raw_columns: vec![],
-        keys: vec![1, 2, 3, 4], // 4 个 key
+        keys: vec![1, 2, 3, 4],                  // 4 个 key
         deleted: vec![true, false, true, false], // 4 个 deleted
         row_count: 4,
         original_size: 100,

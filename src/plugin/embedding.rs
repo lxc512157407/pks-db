@@ -9,7 +9,7 @@
 //!   - 支持多种内容类型（文本、图片、音频、视频、文档）
 //!   - 支持云厂商 API、AI 框架、本地模型
 
-use crate::plugin::registry::{Plugin, PluginCategory};
+use crate::plugin::registry::Plugin;
 use std::collections::HashMap;
 
 /// 内容类型
@@ -92,7 +92,7 @@ pub trait EmbeddingPlugin: Plugin {
 }
 
 /// Embedding 插件配置
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct EmbeddingPluginConfig {
     /// 插件名称（如 "cohere", "zhipu", "volcengine"）
     pub provider: String,
@@ -110,19 +110,4 @@ pub struct EmbeddingPluginConfig {
     pub document_model: Option<String>,
     /// 自定义配置
     pub extra: HashMap<String, String>,
-}
-
-impl Default for EmbeddingPluginConfig {
-    fn default() -> Self {
-        Self {
-            provider: String::new(),
-            api_key: None,
-            text_model: None,
-            image_model: None,
-            audio_model: None,
-            video_model: None,
-            document_model: None,
-            extra: HashMap::new(),
-        }
-    }
 }

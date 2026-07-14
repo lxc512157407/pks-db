@@ -60,10 +60,10 @@ impl ExtendedValue {
     /// 创建日期值（YYYY-MM-DD 格式）
     pub fn date(year: i32, month: u32, day: u32) -> Result<Self, String> {
         // 简单验证
-        if month < 1 || month > 12 {
+        if !(1..=12).contains(&month) {
             return Err(format!("Invalid month: {}", month));
         }
-        if day < 1 || day > 31 {
+        if !(1..=31).contains(&day) {
             return Err(format!("Invalid day: {}", day));
         }
 

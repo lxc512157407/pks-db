@@ -4,7 +4,7 @@
 //! gmcrypto_provider.rs 此前 0% 覆盖（全代码库无测试触及）。provider 方法（sm3/sm4/sm9）
 //! 需 from_env + 多个环境变量，留给 tests/ 集成测试。
 
-use super::{decode_hex_32, load_sm9_user_id, DEFAULT_SM9_USER_ID};
+use super::{DEFAULT_SM9_USER_ID, decode_hex_32, load_sm9_user_id};
 
 // ===== decode_hex_32 =====
 
@@ -66,7 +66,11 @@ fn load_sm9_user_id_defaults_when_env_unset() {
 
     let uid = load_sm9_user_id();
 
-    assert_eq!(uid, DEFAULT_SM9_USER_ID.to_vec(), "未设环境变量应用默认 user_id");
+    assert_eq!(
+        uid,
+        DEFAULT_SM9_USER_ID.to_vec(),
+        "未设环境变量应用默认 user_id"
+    );
 }
 
 /// 设置环境变量时返回自定义值。

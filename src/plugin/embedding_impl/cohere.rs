@@ -20,7 +20,7 @@ pub struct CohereEmbeddingPlugin {
 
 impl CohereEmbeddingPlugin {
     /// 从配置创建插件
-    pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
+    pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {
         Self {
             dimension: 1024,
             #[cfg(feature = "remote-embed")]
@@ -85,7 +85,7 @@ impl CohereEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _text = text;
-            return Err("Cohere向量化需要启用remote-embed feature".to_string());
+            Err("Cohere向量化需要启用remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -135,7 +135,7 @@ impl CohereEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _image_url = image_url;
-            return Err("Cohere图片向量化需要启用remote-embed feature".to_string());
+            Err("Cohere图片向量化需要启用remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]

@@ -1,10 +1,10 @@
 use dashmap::DashMap;
 use pks_db::cache::PlanCache;
-use pks_db::entity::{clear_entities, EntityDef};
 use pks_db::entity::graph::RelationGraph;
+use pks_db::entity::{EntityDef, clear_entities};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::planner::planner_core::QueryPlanner;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -20,14 +20,14 @@ fn setup() -> (Arc<DashMap<String, EntityDef>>, Arc<RelationGraph>) {
 
 fn make_planner() -> QueryPlanner {
     let (entity_graph, relation_graph) = setup();
-    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)), entity_graph, relation_graph)
+    QueryPlanner::new(
+        Arc::new(PlanCache::<Value>::new(100)),
+        entity_graph,
+        relation_graph,
+    )
 }
 
-fn make_request(
-    op: DsqpOperation,
-    table: &str,
-    filters: HashMap<String, Value>,
-) -> DsqpRequest {
+fn make_request(op: DsqpOperation, table: &str, filters: HashMap<String, Value>) -> DsqpRequest {
     DsqpRequest {
         operation: op,
         table: table.to_string(),
@@ -47,10 +47,7 @@ fn test_invalid_table_no_indexed_fields() {
     let req = make_request(
         DsqpOperation::Select,
         "nonexistent_table_xyz",
-        HashMap::from([(
-            "nonexistent_table_xyz".into(),
-            json!({"name": "test"}),
-        )]),
+        HashMap::from([("nonexistent_table_xyz".into(), json!({"name": "test"}))]),
     );
     let plan = planner.plan(&req, None);
     assert!(plan.indexed_filter_fields.is_empty());
@@ -95,7 +92,11 @@ fn test_extract_tables_dedup() {
 #[test]
 fn test_plan_cache_eviction() {
     let (entity_graph, relation_graph) = setup();
-    let planner = QueryPlanner::new(Arc::new(PlanCache::<Value>::new(2)), entity_graph, relation_graph);
+    let planner = QueryPlanner::new(
+        Arc::new(PlanCache::<Value>::new(2)),
+        entity_graph,
+        relation_graph,
+    );
     let req1 = make_request(
         DsqpOperation::Select,
         "table1",

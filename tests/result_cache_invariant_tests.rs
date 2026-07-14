@@ -25,7 +25,12 @@ static RC_CM: once_cell::sync::Lazy<CacheManager> =
 fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
     RC_CM.get_result(fp)
 }
-fn put(fp: String, r: DsqpResponse, _ttl: Option<std::time::Duration>, tk: &str) -> Arc<DsqpResponse> {
+fn put(
+    fp: String,
+    r: DsqpResponse,
+    _ttl: Option<std::time::Duration>,
+    tk: &str,
+) -> Arc<DsqpResponse> {
     RC_CM.put_result(fp, r, tk)
 }
 fn clear() {

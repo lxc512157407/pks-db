@@ -11,11 +11,15 @@ fn debug_null_value_parsing() {
         "field": "value",
         "operator": "equals",
         "value": null
-    })).unwrap();
+    }))
+    .unwrap();
 
     println!("node: {}", serde_json::to_string_pretty(&node).unwrap());
     println!("node.value: {:?}", node.get("value"));
-    println!("node.value is_null: {}", node.get("value").map(|v| v.is_null()).unwrap_or(false));
+    println!(
+        "node.value is_null: {}",
+        node.get("value").map(|v| v.is_null()).unwrap_or(false)
+    );
 
     // 检查 value 字段是否存在
     if let Some(val) = node.get("value") {

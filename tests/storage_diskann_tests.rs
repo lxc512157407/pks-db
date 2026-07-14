@@ -13,16 +13,14 @@
 //     v
 // }
 
-use pks_db::storage::diskann::pq::{kmeans, PqCodec, PqConfig};
+use pks_db::storage::diskann::index::{DiskAnnIndex, VectorIndexType, select_index_type};
+use pks_db::storage::diskann::pq::{PqCodec, PqConfig, kmeans};
 use pks_db::storage::diskann::vamana::{VamanaConfig, VamanaGraph};
-use pks_db::storage::diskann::index::{select_index_type, DiskAnnIndex, VectorIndexType};
-use pks_db::storage::vector::{normalize, DistanceMetric};
+use pks_db::storage::vector::{DistanceMetric, normalize};
 use rand::Rng;
 
 fn random_vector(dim: usize, rng: &mut rand::rngs::ThreadRng) -> Vec<f32> {
-    let mut v: Vec<f32> = (0..dim)
-        .map(|_| rng.gen_range(0.0..1.0))
-        .collect();
+    let mut v: Vec<f32> = (0..dim).map(|_| rng.gen_range(0.0..1.0)).collect();
     normalize(&mut v);
     v
 }
@@ -225,9 +223,11 @@ fn test_kmeans_basic() {
 fn test_diskann_empty_search() {
     let config = VamanaConfig::new(8, 4, 2, 1.2, DistanceMetric::L2);
     let index = DiskAnnIndex::new_in_memory(config);
-    assert!(index
-        .search(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 5)
-        .is_empty());
+    assert!(
+        index
+            .search(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 5)
+            .is_empty()
+    );
 }
 
 #[test]

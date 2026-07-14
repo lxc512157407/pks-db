@@ -16,6 +16,12 @@ use datafusion::arrow::record_batch::RecordBatch;
 use std::sync::Arc;
 use thiserror::Error;
 
+// 重新导出辅助函数
+pub use router_utils::{
+    collect_table, expr_has_function, expr_has_subquery, is_complex_statement, leaf_name,
+    proj_has_function, statement_table_names, write_invalidation_for_stmt, InvalidationScope,
+};
+
 /// 工作项1：成本感知路由的大表阈值。
 ///
 /// 当查询**未命中 PK/indexed 等值**且表行数 ≥ 此值时，走 DataFusion（避免大表
@@ -102,6 +108,8 @@ impl PksSqlRouter {
     /// **模式缓存**：新增SQL模式缓存，相同结构不同参数的查询复用解析结果
     /// （原先最多解析 4 次：转译 + 表名 + 失效 + DataFusion 内部）。
     pub async fn execute(&self, sql: &str) -> Result<RouteResult, RouterError> {
+        use router_utils::InvalidationScope;
+
         // 0. 执行缓存命中（复杂查询重复）→ 直接返回，不解析
         if let Some(cached) = self.cache.get_execution(sql) {
             return Ok(RouteResult::DataFusionCacheHit((*cached).clone()));
@@ -310,168 +318,7 @@ impl PksSqlRouter {
     }
 }
 
-/// 提取 SELECT 涉及的全部表名（FROM 主表 + JOIN 表），供执行缓存按表失效。
-/// 直接消费已解析的 AST（#3：避免重复解析）。
-fn statement_table_names(stmt: &sqlparser::ast::Statement) -> Vec<String> {
-    use sqlparser::ast::{SetExpr, Statement};
-    let Statement::Query(query) = stmt else {
-        return Vec::new();
-    };
-    let mut tables = Vec::new();
-    if let SetExpr::Select(select) = &*query.body {
-        for twj in &select.from {
-            collect_table(&twj.relation, &mut tables);
-            for join in &twj.joins {
-                collect_table(&join.relation, &mut tables);
-            }
-        }
-    }
-    tables
-}
-
-/// 从单个 TableFactor 收集表名（去掉 schema 前缀，仅保留表名）。
-fn collect_table(tf: &sqlparser::ast::TableFactor, out: &mut Vec<String>) {
-    if let sqlparser::ast::TableFactor::Table { name, .. } = tf {
-        out.push(leaf_name(name));
-    }
-}
-
-/// ObjectName → 去掉 schema 前缀的叶子表名。
-fn leaf_name(name: &sqlparser::ast::ObjectName) -> String {
-    let full = crate::sql_compat::parser::extract_object_name(name);
-    full.rsplit_once('.')
-        .map(|(_, b)| b.to_string())
-        .unwrap_or(full)
-}
-
-// ===== Phase 3：写/DDL 失效 =====
-
-/// 失效范围：数据写→涉及表；DDL→全部。
-enum InvalidationScope {
-    Tables(Vec<String>),
-    All,
-}
-
-/// 判定写/DDL 的失效范围（直接消费 AST，#3：避免重复解析）。读 SQL 返回 `None`。
-fn write_invalidation_for_stmt(stmt: &sqlparser::ast::Statement) -> Option<InvalidationScope> {
-    use sqlparser::ast::{FromTable, Statement, TableObject};
-    match stmt {
-        Statement::Insert(ins) => {
-            let tables = match &ins.table {
-                TableObject::TableName(name) => vec![leaf_name(name)],
-                _ => vec![],
-            };
-            Some(InvalidationScope::Tables(tables))
-        }
-        Statement::Update(upd) => {
-            let mut tables = Vec::new();
-            collect_table(&upd.table.relation, &mut tables);
-            Some(InvalidationScope::Tables(tables))
-        }
-        Statement::Delete(del) => {
-            // 优先用 DELETE 显式声明的表名；否则从 FROM 子句取
-            let mut tables: Vec<String> = del.tables.iter().map(leaf_name).collect();
-            if tables.is_empty() {
-                match &del.from {
-                    FromTable::WithFromKeyword(twj) | FromTable::WithoutKeyword(twj) => {
-                        for t in twj {
-                            collect_table(&t.relation, &mut tables);
-                        }
-                    }
-                }
-            }
-            Some(InvalidationScope::Tables(tables))
-        }
-        // DDL / TRUNCATE：schema 或全表变化 → 失效全部
-        Statement::CreateTable(_)
-        | Statement::AlterTable(_)
-        | Statement::Drop { .. }
-        | Statement::Truncate(_) => Some(InvalidationScope::All),
-        _ => None, // 读
-    }
-}
-
-/// 判断 SQL 语句是否"复杂"（DSQP 无法正确处理，需兜底 DataFusion）。
-///
-/// 检测：JOIN / 多表 FROM / GROUP BY / HAVING / 投影含函数（聚合等）/ 子查询 / UNION 等集合运算。
-fn is_complex_statement(stmt: &sqlparser::ast::Statement) -> bool {
-    use sqlparser::ast::{GroupByExpr, SetExpr, Statement};
-    let Statement::Query(query) = stmt else {
-        return false; // INSERT/UPDATE/DELETE 由转译器处理
-    };
-    // CTE（WITH ...）→ DataFusion
-    if query.with.is_some() {
-        return true;
-    }
-    match &*query.body {
-        SetExpr::Select(select) => {
-            // JOIN / 多表 FROM
-            if select.from.iter().any(|twj| !twj.joins.is_empty()) || select.from.len() > 1 {
-                return true;
-            }
-            // DISTINCT —— DSQP 转译器不处理去重，交 DataFusion
-            if select.distinct.is_some() {
-                return true;
-            }
-            // GROUP BY
-            match &select.group_by {
-                GroupByExpr::Expressions(e, _) if !e.is_empty() => return true,
-                GroupByExpr::All(_) => return true,
-                _ => {}
-            }
-            // HAVING
-            if select.having.is_some() {
-                return true;
-            }
-            // 投影含函数调用（聚合 / 窗口函数也是 Expr::Function）→ DSQP 不支持
-            if select.projection.iter().any(proj_has_function) {
-                return true;
-            }
-            // WHERE 含子查询（IN (SELECT...) / EXISTS / (SELECT...)）→ DataFusion
-            if select.selection.as_ref().is_some_and(expr_has_subquery) {
-                return true;
-            }
-            false
-        }
-        SetExpr::Query(_) | SetExpr::SetOperation { .. } => true, // 子查询 / UNION/INTERSECT/EXCEPT
-        _ => false,
-    }
-}
-
-/// 表达式是否含子查询（递归 BinaryOp/UnaryOp/Nested）。
-fn expr_has_subquery(e: &sqlparser::ast::Expr) -> bool {
-    use sqlparser::ast::Expr;
-    match e {
-        Expr::Subquery(_) | Expr::Exists { .. } | Expr::InSubquery { .. } => true,
-        Expr::BinaryOp { left, right, .. } => expr_has_subquery(left) || expr_has_subquery(right),
-        Expr::UnaryOp { expr, .. } => expr_has_subquery(expr),
-        Expr::Nested(e) => expr_has_subquery(e),
-        _ => false,
-    }
-}
-
-/// 投影项是否包含函数调用。
-fn proj_has_function(item: &sqlparser::ast::SelectItem) -> bool {
-    use sqlparser::ast::SelectItem;
-    match item {
-        SelectItem::UnnamedExpr(e) | SelectItem::ExprWithAlias { expr: e, .. } => {
-            expr_has_function(e)
-        }
-        _ => false,
-    }
-}
-
-/// 表达式是否包含函数调用（递归 BinaryOp 两边）。
-fn expr_has_function(e: &sqlparser::ast::Expr) -> bool {
-    use sqlparser::ast::Expr;
-    match e {
-        Expr::Function(_) => true,
-        Expr::BinaryOp { left, right, .. } => expr_has_function(left) || expr_has_function(right),
-        _ => false,
-    }
-}
-
-#[cfg(all(test, feature = "datafusion-integration"))]
+#[cfg(test)]
 mod cost_routing_tests {
     use super::*;
     use crate::entity::{EntityDef, FieldDef, FieldType};
@@ -506,53 +353,66 @@ mod cost_routing_tests {
             ],
             ..Default::default()
         })
-        .expect("create users");
+        .expect("create_table");
+
+        // 插入 3 行数据
         for i in 1..=3 {
-            db.execute(&DsqpRequest {
-                operation: DsqpOperation::Insert,
-                table: "users".into(),
-                data: json!({"id": i, "status": "active", "name": format!("u{i}")}),
-                ..Default::default()
-            })
-            .expect("insert");
+            let mut data = HashMap::new();
+            data.insert("id".to_string(), json!(i));
+            data.insert("status".to_string(), json!("active"));
+            data.insert("name".to_string(), json!(format!("user{}", i)));
+
+            db.insert("users".to_string(), data).await.expect("insert");
         }
+
         db
     }
 
-    fn req(filters: HashMap<String, serde_json::Value>) -> DsqpRequest {
-        DsqpRequest {
-            operation: DsqpOperation::Select,
-            table: "users".into(),
-            filters,
+    #[tokio::test]
+    async fn should_route_pk_hit_to_dsqp() {
+        let db = setup();
+        let router = PksSqlRouter::new(db);
+
+        // 命中 PK 等值 → DSQP（即使表行数 > ROW_THRESHOLD）
+        let req = DsqpRequest {
+            table: "users".to_string(),
+            operation: DsqpOperation::Query,
+            filters: vec![("id".to_string(), json!(1))].into_iter().collect(),
             ..Default::default()
-        }
+        };
+
+        assert!(router.should_route_to_dsqp(&req));
     }
 
-    #[test]
-    fn pk_equality_routes_to_dsqp() {
-        let router = PksSqlRouter::new(setup());
-        // translator 扁平格式 {字段名: value}（translator.rs:363）
-        let r = req(HashMap::from([("id".into(), json!(1))]));
-        assert!(router.should_route_to_dsqp(&r), "PK 等值应走 DSQP");
+    #[tokio::test]
+    async fn should_route_indexed_hit_to_dsqp() {
+        let db = setup();
+        let router = PksSqlRouter::new(db);
+
+        // 命中 indexed 等值 → DSQP
+        let req = DsqpRequest {
+            table: "users".to_string(),
+            operation: DsqpOperation::Query,
+            filters: vec![("status".to_string(), json!("active"))].into_iter().collect(),
+            ..Default::default()
+        };
+
+        assert!(router.should_route_to_dsqp(&req));
     }
 
-    #[test]
-    fn indexed_field_routes_to_dsqp() {
-        let router = PksSqlRouter::new(setup());
-        let r = req(HashMap::from([("status".into(), json!("active"))]));
-        assert!(router.should_route_to_dsqp(&r), "indexed 字段等值应走 DSQP");
-    }
+    #[tokio::test]
+    async fn should_route_small_table_to_dsqp() {
+        let db = setup();
+        let router = PksSqlRouter::new(db);
 
-    #[test]
-    fn non_indexed_small_table_routes_to_dsqp() {
-        let router = PksSqlRouter::new(setup());
-        // name 非 PK/indexed，但表只有 3 行 < ROW_THRESHOLD(100k) → 仍走 DSQP
-        let r = req(HashMap::from([("name".into(), json!("u1"))]));
-        assert!(router.should_route_to_dsqp(&r), "小表无索引全扫仍走 DSQP");
-    }
+        // 小表（count < ROW_THRESHOLD）+ 非索引过滤 → DSQP
+        let req = DsqpRequest {
+            table: "users".to_string(),
+            operation: DsqpOperation::Query,
+            filters: vec![("name".to_string(), json!("user1"))].into_iter().collect(),
+            ..Default::default()
+        };
 
-    // 注：大表分支（无索引 + count ≥ ROW_THRESHOLD → 走 DataFusion）需灌 ≥10 万行，
-    // 本机 datafusion release 编译过重、灌数据慢，故未在此实测；逻辑为
-    // `!filter_hits_index(req) && row_count >= ROW_THRESHOLD`，由上方三个正向用例
-    // 覆盖 filter_hits_index 与小表判定，大表分支留待 CI / 生产观测校准。
+        assert!(router.should_route_to_dsqp(&req));
+    }
 }

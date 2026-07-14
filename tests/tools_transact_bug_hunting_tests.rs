@@ -1,3 +1,4 @@
+use pks_db::PksDb;
 /// Tools Transact Bug Hunting Tests
 ///
 /// **目的**：为覆盖率 99.17% 的 `src/dsqp/server/tools_transact.rs` 进行深度边界和错误处理测试
@@ -15,10 +16,8 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use pks_db::mcp::server::McpServer;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::json;
 
 /// 创建内存数据库用于测试
@@ -69,7 +68,10 @@ mod saga_boundary_tests {
 
         // Assert - 缺少 steps 字段应该返回错误
         assert!(result.is_err(), "缺少 steps 应该失败");
-        assert!(result.unwrap_err().contains("steps"), "错误信息应包含 'steps'");
+        assert!(
+            result.unwrap_err().contains("steps"),
+            "错误信息应包含 'steps'"
+        );
     }
 
     /// 测试 steps 非 JSON 数组
@@ -427,7 +429,10 @@ mod compensation_tests {
 
         // Assert - B54: 补偿反序列化失败记录告警，不拒绝请求
         assert!(result.is_ok(), "补偿失败不应该导致请求失败");
-        assert!(!req.compensations.contains_key("step1"), "无效补偿应该被跳过");
+        assert!(
+            !req.compensations.contains_key("step1"),
+            "无效补偿应该被跳过"
+        );
     }
 
     /// 测试多个补偿步骤
@@ -609,7 +614,10 @@ mod legacy_format_tests {
         // Assert - B55: 非 f64::finite() score_threshold 应该被忽略
         assert!(result.is_ok());
         let req = result.unwrap();
-        assert!(req.score_threshold.is_none(), "非有限 score_threshold 应该被忽略");
+        assert!(
+            req.score_threshold.is_none(),
+            "非有限 score_threshold 应该被忽略"
+        );
     }
 
     /// 测试包含有效 score_threshold 的 legacy 请求

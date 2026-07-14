@@ -1,11 +1,13 @@
 use dashmap::DashMap;
 use pks_db::cache::PlanCache;
 use pks_db::entity::FieldType;
-use pks_db::entity::{clear_entities, register_entity, AccessLevel, EntityDef, FieldDef, RelationDef};
 use pks_db::entity::graph::RelationGraph;
+use pks_db::entity::{
+    AccessLevel, EntityDef, FieldDef, RelationDef, clear_entities, register_entity,
+};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::planner::planner_core::QueryPlanner;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -23,7 +25,11 @@ fn make_planner(
     entity_graph: Arc<DashMap<String, EntityDef>>,
     relation_graph: Arc<RelationGraph>,
 ) -> QueryPlanner {
-    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)), entity_graph, relation_graph)
+    QueryPlanner::new(
+        Arc::new(PlanCache::<Value>::new(100)),
+        entity_graph,
+        relation_graph,
+    )
 }
 
 /// 为了方便简单测试，创建空的 entity graph
@@ -31,11 +37,7 @@ fn setup_empty_graphs() -> (Arc<DashMap<String, EntityDef>>, Arc<RelationGraph>)
     (Arc::new(DashMap::new()), Arc::new(RelationGraph::new()))
 }
 
-fn make_request(
-    op: DsqpOperation,
-    table: &str,
-    filters: HashMap<String, Value>,
-) -> DsqpRequest {
+fn make_request(op: DsqpOperation, table: &str, filters: HashMap<String, Value>) -> DsqpRequest {
     DsqpRequest {
         operation: op,
         table: table.to_string(),

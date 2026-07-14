@@ -13,9 +13,8 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::StorageBackend;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::vector::DistanceMetric;
@@ -31,7 +30,8 @@ mod binary_metadata_matching_tests {
     #[test]
     fn vector_search_with_empty_meta_bytes_should_return_no_results() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -40,7 +40,8 @@ mod binary_metadata_matching_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -55,19 +56,19 @@ mod binary_metadata_matching_tests {
     #[test]
     fn vector_search_with_nonexistent_keys_in_filters() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: HashMap::from([
-                ("nonexistent_key".to_string(), json!("some_value"))
-            ]),
+            filters: HashMap::from([("nonexistent_key".to_string(), json!("some_value"))]),
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -82,7 +83,8 @@ mod binary_metadata_matching_tests {
     #[test]
     fn vector_search_with_exact_string_match() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -95,7 +97,8 @@ mod binary_metadata_matching_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -103,14 +106,18 @@ mod binary_metadata_matching_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "精确字符串匹配不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "精确字符串匹配不应该 panic"
+        );
     }
 
     /// 测试数值匹配（整数）
     #[test]
     fn vector_search_with_numeric_filter_integer() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -123,7 +130,8 @@ mod binary_metadata_matching_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -131,14 +139,18 @@ mod binary_metadata_matching_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "整数数值过滤不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "整数数值过滤不应该 panic"
+        );
     }
 
     /// 测试数值匹配（浮点数）
     #[test]
     fn vector_search_with_numeric_filter_float() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -151,7 +163,8 @@ mod binary_metadata_matching_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -159,14 +172,18 @@ mod binary_metadata_matching_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "浮点数值过滤不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "浮点数值过滤不应该 panic"
+        );
     }
 
     /// 测试布尔值匹配
     #[test]
     fn vector_search_with_boolean_filter() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -179,7 +196,8 @@ mod binary_metadata_matching_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -194,7 +212,8 @@ mod binary_metadata_matching_tests {
     #[test]
     fn vector_search_with_multiple_filter_keys() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -209,7 +228,8 @@ mod binary_metadata_matching_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -224,7 +244,8 @@ mod binary_metadata_matching_tests {
     #[test]
     fn vector_search_with_numeric_boundary_filters() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let boundary_values = vec![
@@ -246,12 +267,17 @@ mod binary_metadata_matching_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
             let result = executor.execute_vector_search(&req);
-            assert!(result.is_ok() || result.is_err(), "{} 边界值不应该 panic", desc);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "{} 边界值不应该 panic",
+                desc
+            );
         }
     }
 
@@ -259,7 +285,8 @@ mod binary_metadata_matching_tests {
     #[test]
     fn vector_search_with_float_special_values() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let special_values = vec![
@@ -280,7 +307,8 @@ mod binary_metadata_matching_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
@@ -293,7 +321,8 @@ mod binary_metadata_matching_tests {
     #[test]
     fn vector_search_with_null_filter_value() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -306,7 +335,8 @@ mod binary_metadata_matching_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -321,7 +351,8 @@ mod binary_metadata_matching_tests {
     #[test]
     fn vector_search_with_special_character_strings() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let special_strings = vec![
@@ -344,12 +375,17 @@ mod binary_metadata_matching_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
             let result = executor.execute_vector_search(&req);
-            assert!(result.is_ok() || result.is_err(), "特殊字符 '{}' 不应该 panic", s);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊字符 '{}' 不应该 panic",
+                s
+            );
         }
     }
 
@@ -357,7 +393,8 @@ mod binary_metadata_matching_tests {
     #[test]
     fn vector_search_with_unicode_strings() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let unicode_strings = vec![
@@ -380,12 +417,17 @@ mod binary_metadata_matching_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
             let result = executor.execute_vector_search(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode '{}' 不应该 panic", s);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode '{}' 不应该 panic",
+                s
+            );
         }
     }
 }
@@ -398,7 +440,8 @@ mod search_result_building_tests {
     #[test]
     fn vector_search_with_empty_results_should_succeed() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -407,7 +450,8 @@ mod search_result_building_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -427,7 +471,8 @@ mod search_result_building_tests {
     #[test]
     fn vector_search_with_threshold_filtering() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -437,7 +482,8 @@ mod search_result_building_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "threshold": 0.8
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -452,7 +498,8 @@ mod search_result_building_tests {
     #[test]
     fn vector_search_with_zero_threshold_should_include_all() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -462,7 +509,8 @@ mod search_result_building_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "threshold": 0.0
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -477,7 +525,8 @@ mod search_result_building_tests {
     #[test]
     fn vector_search_with_extreme_threshold_values() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let extreme_thresholds = vec![
@@ -496,7 +545,8 @@ mod search_result_building_tests {
                     "query": [1.0, 2.0, 3.0],
                     "k": 10,
                     "threshold": threshold
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
@@ -509,7 +559,8 @@ mod search_result_building_tests {
     #[test]
     fn vector_search_results_should_contain_required_fields() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -518,7 +569,8 @@ mod search_result_building_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -536,8 +588,10 @@ mod search_result_building_tests {
                 for result_item in response.data {
                     // result_item 本身就是 HashMap<String, Value>
                     // 验证必需字段存在
-                    assert!(result_item.contains_key("_id") || result_item.contains_key("_score"),
-                           "结果应包含 _id 或 _score 字段");
+                    assert!(
+                        result_item.contains_key("_id") || result_item.contains_key("_score"),
+                        "结果应包含 _id 或 _score 字段"
+                    );
                 }
             }
         }
@@ -547,7 +601,8 @@ mod search_result_building_tests {
     #[test]
     fn vector_search_with_zero_k_should_return_empty() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -556,7 +611,8 @@ mod search_result_building_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 0
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -571,7 +627,8 @@ mod search_result_building_tests {
     #[test]
     fn vector_search_with_large_k_value() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -580,7 +637,8 @@ mod search_result_building_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 1000000
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -595,7 +653,8 @@ mod search_result_building_tests {
     #[test]
     fn vector_search_metadata_structure_validation() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -604,7 +663,8 @@ mod search_result_building_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -619,8 +679,10 @@ mod search_result_building_tests {
                 // result_item 本身就是 HashMap<String, Value>
                 if let Some(metadata) = result_item.get("_metadata") {
                     // 元数据应该是对象或字符串
-                    assert!(metadata.is_object() || metadata.is_string(),
-                           "元数据应该是对象或字符串");
+                    assert!(
+                        metadata.is_object() || metadata.is_string(),
+                        "元数据应该是对象或字符串"
+                    );
                 }
             }
         }
@@ -635,10 +697,18 @@ mod algorithm_selection_tests {
     #[test]
     fn vector_search_with_explicit_algorithm_should_override() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
-        let algorithms = vec!["search", "navi_x", "adaptive", "dabs", "mips", "unknown_algo"];
+        let algorithms = vec![
+            "search",
+            "navi_x",
+            "adaptive",
+            "dabs",
+            "mips",
+            "unknown_algo",
+        ];
 
         // Act & Assert
         for algo in algorithms {
@@ -649,12 +719,17 @@ mod algorithm_selection_tests {
                     "query": [1.0, 2.0, 3.0],
                     "k": 10,
                     "algorithm": algo
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
             let result = executor.execute_vector_search(&req);
-            assert!(result.is_ok() || result.is_err(), "算法 '{}' 不应该 panic", algo);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "算法 '{}' 不应该 panic",
+                algo
+            );
         }
     }
 
@@ -662,13 +737,13 @@ mod algorithm_selection_tests {
     #[test]
     fn vector_search_algorithm_case_variations() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let case_variations = vec![
-            "SEARCH", "Search", "search",
-            "NAVI_X", "Navi_X", "navi_x",
-            "ADAPTIVE", "Adaptive", "adaptive",
+            "SEARCH", "Search", "search", "NAVI_X", "Navi_X", "navi_x", "ADAPTIVE", "Adaptive",
+            "adaptive",
         ];
 
         // Act & Assert
@@ -680,12 +755,17 @@ mod algorithm_selection_tests {
                     "query": [1.0, 2.0, 3.0],
                     "k": 10,
                     "algorithm": algo
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
             let result = executor.execute_vector_search(&req);
-            assert!(result.is_ok() || result.is_err(), "大小写变体 '{}' 不应该 panic", algo);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "大小写变体 '{}' 不应该 panic",
+                algo
+            );
         }
     }
 
@@ -693,7 +773,8 @@ mod algorithm_selection_tests {
     #[test]
     fn vector_search_with_empty_algorithm_should_use_default() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -703,7 +784,8 @@ mod algorithm_selection_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": ""
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -718,7 +800,8 @@ mod algorithm_selection_tests {
     #[test]
     fn vector_search_with_special_algorithm_names() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let special_names = vec![
@@ -737,12 +820,17 @@ mod algorithm_selection_tests {
                     "query": [1.0, 2.0, 3.0],
                     "k": 10,
                     "algorithm": algo
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
             let result = executor.execute_vector_search(&req);
-            assert!(result.is_ok() || result.is_err(), "特殊算法名 '{}' 不应该 panic", algo);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "特殊算法名 '{}' 不应该 panic",
+                algo
+            );
         }
     }
 
@@ -750,7 +838,8 @@ mod algorithm_selection_tests {
     #[test]
     fn vector_search_algorithm_with_different_metrics() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let metrics = vec!["cosine", "l2", "inner_product", "euclidean"];
@@ -767,13 +856,18 @@ mod algorithm_selection_tests {
                         "k": 10,
                         "algorithm": algo,
                         "metric": metric
-                    }).into(),
+                    })
+                    .into(),
                     ..Default::default()
                 };
 
                 let result = executor.execute_vector_search(&req);
-                assert!(result.is_ok() || result.is_err(),
-                       "度量 '{}' + 算法 '{}' 不应该 panic", metric, algo);
+                assert!(
+                    result.is_ok() || result.is_err(),
+                    "度量 '{}' + 算法 '{}' 不应该 panic",
+                    metric,
+                    algo
+                );
             }
         }
     }
@@ -782,7 +876,8 @@ mod algorithm_selection_tests {
     #[test]
     fn vector_search_without_filters_algorithm_routing() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -793,7 +888,8 @@ mod algorithm_selection_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": "search"
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -808,7 +904,8 @@ mod algorithm_selection_tests {
     #[test]
     fn vector_search_with_filters_algorithm_routing() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -822,7 +919,8 @@ mod algorithm_selection_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": "search"
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -837,7 +935,8 @@ mod algorithm_selection_tests {
     #[test]
     fn vector_search_inner_product_should_route_to_mips() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -847,7 +946,8 @@ mod algorithm_selection_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "metric": "inner_product"
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -855,14 +955,18 @@ mod algorithm_selection_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert - InnerProduct 应该自动路由到 MIPS
-        assert!(result.is_ok() || result.is_err(), "InnerProduct 路由不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "InnerProduct 路由不应该 panic"
+        );
     }
 
     /// 测试默认算法选择（无显式指定）
     #[test]
     fn vector_search_default_algorithm_selection() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -872,7 +976,8 @@ mod algorithm_selection_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -880,7 +985,10 @@ mod algorithm_selection_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert - 应该使用默认算法
-        assert!(result.is_ok() || result.is_err(), "默认算法选择不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "默认算法选择不应该 panic"
+        );
     }
 }
 
@@ -892,7 +1000,8 @@ mod search_dispatch_tests {
     #[test]
     fn vector_search_with_expansion_boundary_values() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let expansion_values = vec![
@@ -916,7 +1025,8 @@ mod search_dispatch_tests {
                     "query": [1.0, 2.0, 3.0],
                     "k": 10,
                     "expansion": expansion
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
@@ -929,7 +1039,8 @@ mod search_dispatch_tests {
     #[test]
     fn vector_search_dispatch_for_all_metrics() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let metrics = vec![
@@ -946,14 +1057,19 @@ mod search_dispatch_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                }).into(),
+                })
+                .into(),
                 // 注意：这里我们无法直接设置 metric，因为 DsqpRequest 没有这个字段
                 // 这个测试主要验证不同情况下的分发逻辑不会 panic
                 ..Default::default()
             };
 
             let result = executor.execute_vector_search(&req);
-            assert!(result.is_ok() || result.is_err(), "{:?} 度量分发不应该 panic", metric);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "{:?} 度量分发不应该 panic",
+                metric
+            );
         }
     }
 
@@ -961,7 +1077,8 @@ mod search_dispatch_tests {
     #[test]
     fn vector_search_navi_x_algorithm_path() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -975,7 +1092,8 @@ mod search_dispatch_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": "navi_x"
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -983,14 +1101,18 @@ mod search_dispatch_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert - NaviX 路径不应该 panic
-        assert!(result.is_ok() || result.is_err(), "NaviX 算法路径不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "NaviX 算法路径不应该 panic"
+        );
     }
 
     /// 测试 DABS/Tribase 路径（adaptive 算法）
     #[test]
     fn vector_search_adaptive_algorithm_path() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -1004,7 +1126,8 @@ mod search_dispatch_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": "adaptive"
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -1012,14 +1135,18 @@ mod search_dispatch_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert - Adaptive 路径不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Adaptive 算法路径不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "Adaptive 算法路径不应该 panic"
+        );
     }
 
     /// 测试无过滤时的 MIPS 路径
     #[test]
     fn vector_search_mips_path_without_filters() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -1029,7 +1156,8 @@ mod search_dispatch_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": "mips"
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -1044,7 +1172,8 @@ mod search_dispatch_tests {
     #[test]
     fn vector_search_default_cached_path() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -1053,7 +1182,8 @@ mod search_dispatch_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -1061,14 +1191,18 @@ mod search_dispatch_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert - 默认缓存路径不应该 panic
-        assert!(result.is_ok() || result.is_err(), "默认缓存路径不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "默认缓存路径不应该 panic"
+        );
     }
 
     /// 测试过滤搜索路径（search_filtered）
     #[test]
     fn vector_search_filtered_path_with_expansion() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -1083,7 +1217,8 @@ mod search_dispatch_tests {
                 "k": 10,
                 "expansion": 20,
                 "algorithm": "search"
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -1091,7 +1226,10 @@ mod search_dispatch_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert - 过滤搜索路径不应该 panic
-        assert!(result.is_ok() || result.is_err(), "过滤搜索路径不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "过滤搜索路径不应该 panic"
+        );
     }
 }
 
@@ -1103,7 +1241,8 @@ mod edge_case_tests {
     #[test]
     fn vector_search_with_very_long_query_vector() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         // 创建 10000 维的查询向量
@@ -1115,7 +1254,8 @@ mod edge_case_tests {
             data: json!({
                 "query": long_query,
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -1123,14 +1263,18 @@ mod edge_case_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert
-        assert!(result.is_ok() || result.is_err(), "极长查询向量不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "极长查询向量不应该 panic"
+        );
     }
 
     /// 测试单维查询向量
     #[test]
     fn vector_search_with_single_dimension_query() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -1139,7 +1283,8 @@ mod edge_case_tests {
             data: json!({
                 "query": [1.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -1154,7 +1299,8 @@ mod edge_case_tests {
     #[test]
     fn vector_search_with_nan_in_query() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -1163,7 +1309,8 @@ mod edge_case_tests {
             data: json!({
                 "query": [1.0, f64::NAN, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -1171,14 +1318,18 @@ mod edge_case_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert - NaN 处理不应该 panic
-        assert!(result.is_ok() || result.is_err(), "查询中的 NaN 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "查询中的 NaN 不应该 panic"
+        );
     }
 
     /// 测试包含 Infinity 的查询向量
     #[test]
     fn vector_search_with_infinity_in_query() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -1187,7 +1338,8 @@ mod edge_case_tests {
             data: json!({
                 "query": [1.0, f64::INFINITY, f64::NEG_INFINITY],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -1195,14 +1347,18 @@ mod edge_case_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert - Infinity 处理不应该 panic
-        assert!(result.is_ok() || result.is_err(), "查询中的 Infinity 不应该 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "查询中的 Infinity 不应该 panic"
+        );
     }
 
     /// 测试并发搜索操作
     #[test]
     fn concurrent_vector_search_operations_should_not_corrupt() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = Arc::new(DsqpExecutor::new(storage));
         let mut handles = vec![];
 
@@ -1216,7 +1372,8 @@ mod edge_case_tests {
                     data: json!({
                         "query": [1.0, 2.0, 3.0],
                         "k": 10
-                    }).into(),
+                    })
+                    .into(),
                     ..Default::default()
                 };
                 executor_clone.execute_vector_search(&req)
@@ -1235,7 +1392,8 @@ mod edge_case_tests {
     #[test]
     fn vector_search_with_empty_table_name() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let req = DsqpRequest {
@@ -1244,7 +1402,8 @@ mod edge_case_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -1259,7 +1418,8 @@ mod edge_case_tests {
     #[test]
     fn vector_search_with_very_long_table_name() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let long_table_name = "a".repeat(10000);
@@ -1270,7 +1430,8 @@ mod edge_case_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 
@@ -1285,14 +1446,11 @@ mod edge_case_tests {
     #[test]
     fn vector_search_with_unicode_table_names() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
-        let unicode_names = vec![
-            "向量_中文",
-            "vector_🔑_emoji",
-            "VECTEUR_ÁÉÍÓÚ",
-        ];
+        let unicode_names = vec!["向量_中文", "vector_🔑_emoji", "VECTEUR_ÁÉÍÓÚ"];
 
         // Act & Assert
         for table_name in unicode_names {
@@ -1302,12 +1460,17 @@ mod edge_case_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                }).into(),
+                })
+                .into(),
                 ..Default::default()
             };
 
             let result = executor.execute_vector_search(&req);
-            assert!(result.is_ok() || result.is_err(), "Unicode 表名 '{}' 不应该 panic", table_name);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "Unicode 表名 '{}' 不应该 panic",
+                table_name
+            );
         }
     }
 
@@ -1315,7 +1478,8 @@ mod edge_case_tests {
     #[test]
     fn vector_search_combination_of_edge_cases() {
         // Arrange
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(BitcaskBackend::open_memory().expect("创建存储失败"));
         let executor = DsqpExecutor::new(storage);
 
         let mut filters = HashMap::new();
@@ -1330,7 +1494,8 @@ mod edge_case_tests {
                 "k": 0,
                 "threshold": -1.0,
                 "algorithm": ""
-            }).into(),
+            })
+            .into(),
             ..Default::default()
         };
 

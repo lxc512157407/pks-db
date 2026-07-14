@@ -26,7 +26,11 @@ fn region_path_zero_returns_base_unchanged() {
     let result = region_path(&base, 0);
 
     // Assert
-    assert_eq!(result, PathBuf::from("/data/pksdb/mydata"), "region_id=0 应原样返回");
+    assert_eq!(
+        result,
+        PathBuf::from("/data/pksdb/mydata"),
+        "region_id=0 应原样返回"
+    );
 }
 
 /// region_id=1 格式化为 r000001.journal。

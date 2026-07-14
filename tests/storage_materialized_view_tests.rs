@@ -3,13 +3,13 @@
 //! materialized_view.rs 原为零测试覆盖。
 //! D3：全局 free fn 已删，改用本地 MaterializedViewManager 实例。
 
+use pks_db::protocol::{ChangeEvent, ChangeEventType};
 use pks_db::storage::materialized_view::*;
 use pks_db::storage::observer::ObserverSystem;
-use pks_db::protocol::{ChangeEvent, ChangeEventType};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn new_observers() -> Arc<ObserverSystem> {
     Arc::new(ObserverSystem::new())
@@ -955,4 +955,3 @@ fn mv_projection_multiple_inserts_same_id_appends_multiple_rows() {
         _ => panic!("应返回 Rows"),
     }
 }
-

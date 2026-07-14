@@ -88,10 +88,7 @@ fn scan_multi_query_shared_partition() {
 fn scan_skips_partitions_not_in_query_set() {
     let queries = vec![vec![0.0]];
     // partition 0 和 1，但 query 只扫 partition 1
-    let partition_data = vec![
-        (0, vec![1], vec![1.0]),
-        (1, vec![2], vec![2.0]),
-    ];
+    let partition_data = vec![(0, vec![1], vec![1.0]), (1, vec![2], vec![2.0])];
     let query_partitions = vec![vec![1]]; // 只扫 partition 1
 
     let results = SharedPartitionScan::scan(&queries, &partition_data, &query_partitions, 5);

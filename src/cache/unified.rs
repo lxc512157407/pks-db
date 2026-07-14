@@ -143,7 +143,7 @@ impl QueryNormalizer {
             let after_where = &sql[where_pos + 5..];
 
             // 提取常见比较操作
-            for (op_name, op_symbol) in vec![
+            for (_op_name, op_symbol) in [
                 ("greater_than", ">"),
                 ("less_than", "<"),
                 ("greater_equal", ">="),
@@ -151,22 +151,22 @@ impl QueryNormalizer {
                 ("equals", "="),
                 ("not_equals", "!="),
             ] {
-                if after_where.contains(op_symbol) {
-                    if let Some(field_part) = after_where.split(op_symbol).next() {
-                        let field = field_part
-                            .trim()
-                            .trim_end_matches(|c| c == '.' || c == ' ')
-                            .rsplit('.')
-                            .next()
-                            .unwrap_or("")
-                            .to_string();
+                if after_where.contains(op_symbol)
+                    && let Some(field_part) = after_where.split(op_symbol).next()
+                {
+                    let field = field_part
+                        .trim()
+                        .trim_end_matches(['.', ' '])
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or("")
+                        .to_string();
 
-                        filters.push(FilterCondition {
-                            field,
-                            operator: op_symbol.to_string(),
-                            is_range: matches!(op_symbol, ">" | "<" | ">=" | "<="),
-                        });
-                    }
+                    filters.push(FilterCondition {
+                        field,
+                        operator: op_symbol.to_string(),
+                        is_range: matches!(op_symbol, ">" | "<" | ">=" | "<="),
+                    });
                 }
             }
         }
@@ -177,7 +177,7 @@ impl QueryNormalizer {
     fn normalize_filters(filters: &HashMap<String, String>) -> Vec<FilterCondition> {
         filters
             .iter()
-            .map(|(key, value)| {
+            .map(|(key, _value)| {
                 // 提取操作符（DSQP 格式：field.operator 或 field）
                 let (field, operator) = if key.contains('.') {
                     let parts: Vec<&str> = key.split('.').collect();

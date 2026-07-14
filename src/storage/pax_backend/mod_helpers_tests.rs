@@ -7,7 +7,7 @@
 use super::PaxBackend;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pax_backend::{PaxBlock, PaxTable};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 构造含单 block（指定行）的 PaxTable。
@@ -60,7 +60,11 @@ fn locate_row_first_index_returns_first_block_offset_zero() {
 fn locate_row_out_of_range_returns_none() {
     let table = table_with_rows(&["x"], &[(1, vec![json!(10)])]);
 
-    assert_eq!(PaxBackend::locate_row(&table, 1), None, "仅 1 行，索引 1 越界");
+    assert_eq!(
+        PaxBackend::locate_row(&table, 1),
+        None,
+        "仅 1 行，索引 1 越界"
+    );
     assert_eq!(PaxBackend::locate_row(&table, 100), None);
 }
 
@@ -76,7 +80,11 @@ fn locate_row_spans_multiple_blocks() {
         .push(PaxBlock::rotate_from_rows(&rows2, &["x".to_string()]));
 
     // block 0 有 2 行，block 1 有 1 行
-    assert_eq!(PaxBackend::locate_row(&table, 2), Some((1, 0)), "索引 2 应在 block 1 offset 0");
+    assert_eq!(
+        PaxBackend::locate_row(&table, 2),
+        Some((1, 0)),
+        "索引 2 应在 block 1 offset 0"
+    );
 }
 
 // ===== assemble_row =====

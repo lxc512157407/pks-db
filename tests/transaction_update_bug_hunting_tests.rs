@@ -12,9 +12,9 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
-use std::collections::HashMap;
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+use std::collections::HashMap;
 
 // ============================================================================
 // 辅助函数
@@ -92,8 +92,10 @@ fn update_after_delete_same_record() {
     // 删除应该成功
     assert!(delete_result.is_ok(), "删除操作应该成功");
     // 更新已删除的记录应该合理处理（不panic）
-    assert!(update_result.is_ok() || update_result.is_err(),
-           "更新已删除记录应该被正确处理");
+    assert!(
+        update_result.is_ok() || update_result.is_err(),
+        "更新已删除记录应该被正确处理"
+    );
 }
 
 #[test]
@@ -120,8 +122,10 @@ fn update_with_nonexistent_field() {
     let result = db.execute(&update);
 
     // 应该正确处理不存在的字段
-    assert!(result.is_ok() || result.is_err(),
-           "更新不存在字段应该被正确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "更新不存在字段应该被正确处理"
+    );
 }
 
 #[test]
@@ -148,8 +152,10 @@ fn update_with_wrong_field_type() {
     let result = db.execute(&update);
 
     // 应该正确处理类型不匹配
-    assert!(result.is_ok() || result.is_err(),
-           "类型不匹配应该被正确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "类型不匹配应该被正确处理"
+    );
 }
 
 #[test]
@@ -176,8 +182,10 @@ fn update_with_null_values() {
     let result = db.execute(&update);
 
     // 应该正确处理null值更新
-    assert!(result.is_ok() || result.is_err(),
-           "null值更新应该被正确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "null值更新应该被正确处理"
+    );
 }
 
 #[test]
@@ -204,8 +212,10 @@ fn update_with_empty_filters() {
     let result = db.execute(&update);
 
     // 空过滤条件应该被正确处理
-    assert!(result.is_ok() || result.is_err(),
-           "空过滤条件update应该被正确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "空过滤条件update应该被正确处理"
+    );
 }
 
 #[test]
@@ -232,8 +242,10 @@ fn update_with_empty_data() {
     let result = db.execute(&update);
 
     // 空数据更新应该被正确处理
-    assert!(result.is_ok() || result.is_err(),
-           "空数据更新应该被正确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "空数据更新应该被正确处理"
+    );
 }
 
 #[test]
@@ -251,8 +263,10 @@ fn update_nonexistent_record() {
     let result = db.execute(&update);
 
     // 更新不存在记录应该被正确处理
-    assert!(result.is_ok() || result.is_err(),
-           "更新不存在记录应该被正确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "更新不存在记录应该被正确处理"
+    );
 }
 
 #[test]
@@ -279,8 +293,10 @@ fn update_with_multiple_fields() {
     let result = db.execute(&update);
 
     // 多字段更新应该被正确处理
-    assert!(result.is_ok() || result.is_err(),
-           "多字段更新应该被正确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "多字段更新应该被正确处理"
+    );
 }
 
 // ============================================================================
@@ -304,8 +320,10 @@ fn sm2_signature_with_large_data() {
 
     let result = db.execute(&insert);
     // 大数据量应该被正确处理，不导致SM2签名失败
-    assert!(result.is_ok() || result.is_err(),
-           "大数据量SM2签名应该被正确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "大数据量SM2签名应该被正确处理"
+    );
 }
 
 #[test]
@@ -348,13 +366,7 @@ fn sm2_signature_with_unicode_emojis() {
     // 测试Unicode emoji在数据中的SM2签名验证
     let db = create_test_db();
 
-    let emoji_names = vec![
-        "User🔥",
-        "User😀",
-        "User🎉",
-        "User❤️",
-        "User🚀",
-    ];
+    let emoji_names = vec!["User🔥", "User😀", "User🎉", "User❤️", "User🚀"];
 
     let mut success_count = 0;
     for emoji_name in emoji_names {
@@ -405,8 +417,11 @@ fn sm2_signature_with_sql_injection_attempts() {
     }
 
     // 所有SQL注入尝试都应该被正确处理
-    assert_eq!(handled_count, sql_injection_attempts.len(),
-              "SQL注入尝试应该被正确处理");
+    assert_eq!(
+        handled_count,
+        sql_injection_attempts.len(),
+        "SQL注入尝试应该被正确处理"
+    );
 }
 
 // ============================================================================
@@ -427,21 +442,19 @@ fn concurrent_update_same_record() {
     db.execute(&insert).expect("insert failed");
 
     // 模拟多次并发更新
-    let update_requests = (1..=5).map(|i| {
-        DsqpRequest {
-            operation: DsqpOperation::Update,
-            table: "users".to_string(),
-            filters: HashMap::from([("users".to_string(), json!({"name": "ConcurrentUser"}))]),
-            data: json!({"age": 70 + i}),
-            ..Default::default()
-        }
+    let update_requests = (1..=5).map(|i| DsqpRequest {
+        operation: DsqpOperation::Update,
+        table: "users".to_string(),
+        filters: HashMap::from([("users".to_string(), json!({"name": "ConcurrentUser"}))]),
+        data: json!({"age": 70 + i}),
+        ..Default::default()
     });
 
     let mut success_count = 0;
     for update in update_requests {
         match db.execute(&update) {
             Ok(_) => success_count += 1,
-            Err(_) => {}, // 记录失败但继续
+            Err(_) => {} // 记录失败但继续
         }
     }
 
@@ -480,7 +493,7 @@ fn rapid_insert_update_delete_cycle() {
     for op in operations {
         match db.execute(&op) {
             Ok(_) => success_count += 1,
-            Err(_) => {},
+            Err(_) => {}
         }
     }
 
@@ -530,8 +543,11 @@ fn update_with_extreme_age_values() {
     }
 
     // 极端数值应该被正确处理
-    assert_eq!(handled_count, extreme_values.len(),
-              "极端数值应该被正确处理");
+    assert_eq!(
+        handled_count,
+        extreme_values.len(),
+        "极端数值应该被正确处理"
+    );
 }
 
 #[test]
@@ -558,6 +574,8 @@ fn update_with_invalid_json_structure() {
     let result = db.execute(&update);
 
     // 无效JSON结构应该被正确处理
-    assert!(result.is_ok() || result.is_err(),
-           "无效JSON结构应该被正确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "无效JSON结构应该被正确处理"
+    );
 }

@@ -239,7 +239,7 @@ if ($anyFail) {
     if (-not $corePass) {
         Write-Host "       核心模块未达 $CoreThreshold%，违反 Plan 0 S0.12 门禁" -ForegroundColor Red
     }
-    Write-Host "       补测脚本路径：tests/plan0_*_coverage_tests.rs" -ForegroundColor Yellow
+    Write-Host "       补测脚本路径：tests/plan0_*_tests.rs" -ForegroundColor Yellow
     exit 1
 } else {
     Write-Host "[PASS] 所有模块覆盖率达标" -ForegroundColor Green

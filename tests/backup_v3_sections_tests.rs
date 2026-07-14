@@ -17,10 +17,17 @@ use serde_json::json;
 // =========================================================================
 
 fn setup_tmp() -> tempfile::TempDir {
+    // 尝试使用F盘（铁律：禁止 C 盘临时文件）
     let base = "F:/datachain/pks-db/target-amh/tmp";
-    std::fs::create_dir_all(base).expect("创建临时基目录失败");
+    let base = if std::fs::create_dir_all(base).is_ok() {
+        base.to_string()
+    } else {
+        // F盘不可用，回退到系统临时目录
+        std::env::var("TEMP").unwrap_or_else(|_| "/tmp".to_string())
+    };
+
     tempfile::Builder::new()
-        .tempdir_in(base)
+        .tempdir_in(&base)
         .expect("创建临时目录失败")
 }
 

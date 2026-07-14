@@ -11,10 +11,10 @@
 //! 铁16/17：集成测试放 tests/，AAA 三段式，精确断言
 //! 覆盖率驱动：针对公共API的深度测试
 
-use pks_db::engine::{PksDb, PksDbBuilder};
 use pks_db::engine::entity_persist::clear_entity_schemas;
+use pks_db::engine::{PksDb, PksDbBuilder};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use std::path::PathBuf;
 use tempfile::tempdir;
 
@@ -30,9 +30,7 @@ mod entity_persist_tests {
     #[test]
     fn test_memory_entity_creation_and_retrieval() {
         // Arrange
-        let db = PksDbBuilder::memory()
-            .build()
-            .unwrap();
+        let db = PksDbBuilder::memory().build().unwrap();
 
         // 创建实体定义
         let entity = EntityDef {
@@ -75,9 +73,7 @@ mod entity_persist_tests {
     #[test]
     fn test_drop_table_removes_entity() {
         // Arrange
-        let db = PksDbBuilder::memory()
-            .build()
-            .unwrap();
+        let db = PksDbBuilder::memory().build().unwrap();
 
         let entity = EntityDef {
             table_name: "drop_test".to_string(),
@@ -154,9 +150,7 @@ mod vector_persist_tests {
     #[test]
     fn test_memory_vector_table_creation() {
         // Arrange
-        let db = PksDbBuilder::memory()
-            .build()
-            .unwrap();
+        let db = PksDbBuilder::memory().build().unwrap();
 
         create_vector_table(&db, "mem_vectors");
 
@@ -176,16 +170,17 @@ mod vector_persist_tests {
 
         // 验证表结构存在
         let tables = db.list_tables();
-        assert!(tables.contains(&"mem_vectors".to_string()), "向量表应该被创建");
+        assert!(
+            tables.contains(&"mem_vectors".to_string()),
+            "向量表应该被创建"
+        );
     }
 
     /// 测试：多次flush内存数据库
     #[test]
     fn test_multiple_flush_memory_database() {
         // Arrange
-        let db = PksDbBuilder::memory()
-            .build()
-            .unwrap();
+        let db = PksDbBuilder::memory().build().unwrap();
 
         create_vector_table(&db, "flush_mem");
 
@@ -229,9 +224,7 @@ mod builder_config_tests {
         let temp_dir = std::env::temp_dir().join("test_builder");
         let _ = std::fs::remove_dir_all(&temp_dir);
 
-        let db = PksDbBuilder::memory()
-            .with_engine("pax")
-            .build();
+        let db = PksDbBuilder::memory().with_engine("pax").build();
 
         // Assert: 验证创建成功
         assert!(db.is_ok(), "链式调用应该成功");
@@ -274,8 +267,10 @@ mod builder_config_tests {
         db1.create_table(entity).unwrap();
 
         // Assert: db2不应该有这个表
-        assert!(!db2.list_tables().contains(&"memory_test".to_string()),
-                "两个内存数据库应该独立");
+        assert!(
+            !db2.list_tables().contains(&"memory_test".to_string()),
+            "两个内存数据库应该独立"
+        );
     }
 
     /// 测试：Builder创建持久化数据库
@@ -317,8 +312,10 @@ mod builder_config_tests {
 
         // db2应该能看到这个表
         let tables = db2.list_tables();
-        assert!(tables.contains(&"persistent_test".to_string()),
-                "持久化数据库应该共享数据");
+        assert!(
+            tables.contains(&"persistent_test".to_string()),
+            "持久化数据库应该共享数据"
+        );
 
         // tempdir自动清理
     }
@@ -344,13 +341,9 @@ mod builder_config_tests {
     #[test]
     fn test_pax_engine_selection() {
         // Arrange
-        let db_pax = PksDbBuilder::memory()
-            .with_engine("pax")
-            .build();
+        let db_pax = PksDbBuilder::memory().with_engine("pax").build();
 
-        let db_bitcask = PksDbBuilder::memory()
-            .with_engine("bitcask")
-            .build();
+        let db_bitcask = PksDbBuilder::memory().with_engine("bitcask").build();
 
         // Assert: 两个引擎都应该成功创建
         assert!(db_pax.is_ok(), "PAX引擎应该成功");
@@ -374,8 +367,14 @@ mod builder_config_tests {
             ..Default::default()
         };
 
-        assert!(db_pax.create_table(entity.clone()).is_ok(), "PAX引擎应该支持创建表");
-        assert!(db_bitcask.create_table(entity).is_ok(), "Bitcask引擎应该支持创建表");
+        assert!(
+            db_pax.create_table(entity.clone()).is_ok(),
+            "PAX引擎应该支持创建表"
+        );
+        assert!(
+            db_bitcask.create_table(entity).is_ok(),
+            "Bitcask引擎应该支持创建表"
+        );
     }
 
     /// 测试：ConfigHolder配置切换
@@ -528,9 +527,7 @@ mod engine_boundary_tests {
         let temp_dir = tmp.path();
 
         {
-            let db1 = PksDbBuilder::persistent(&temp_dir)
-                .build()
-                .unwrap();
+            let db1 = PksDbBuilder::persistent(&temp_dir).build().unwrap();
 
             // 创建表和数据
             let entity = EntityDef {
@@ -576,9 +573,7 @@ mod engine_boundary_tests {
         // Act: reopen数据库
 
         // Act: reopen数据库
-        let db2 = PksDbBuilder::persistent(&temp_dir)
-            .build()
-            .unwrap();
+        let db2 = PksDbBuilder::persistent(&temp_dir).build().unwrap();
 
         // Assert: 验证数据一致性
         let tables = db2.list_tables();
@@ -637,8 +632,11 @@ mod engine_boundary_tests {
             let db = PksDbBuilder::persistent(&temp_dir).build().unwrap();
 
             let tables = db.list_tables();
-            assert!(tables.contains(&"reopen_test".to_string()),
-                    "reopen #{}: 表应该存在", i);
+            assert!(
+                tables.contains(&"reopen_test".to_string()),
+                "reopen #{}: 表应该存在",
+                i
+            );
 
             if i == 3 {
                 // 插入额外数据

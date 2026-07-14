@@ -12,9 +12,9 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
-use std::collections::HashMap;
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+use std::collections::HashMap;
 
 // ============================================================================
 // 辅助函数
@@ -479,7 +479,10 @@ fn concurrent_update_operations() {
         let update = DsqpRequest {
             operation: DsqpOperation::Update,
             table: "storage_test".to_string(),
-            filters: HashMap::from([("storage_test".to_string(), json!({"data": "concurrent_update_test"}))]),
+            filters: HashMap::from([(
+                "storage_test".to_string(),
+                json!({"data": "concurrent_update_test"}),
+            )]),
             data: json!({"value": i as f64, "active": i % 2 == 0}),
             ..Default::default()
         };
@@ -490,7 +493,10 @@ fn concurrent_update_operations() {
     let select = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "storage_test".to_string(),
-        filters: HashMap::from([("storage_test".to_string(), json!({"data": "concurrent_update_test"}))]),
+        filters: HashMap::from([(
+            "storage_test".to_string(),
+            json!({"data": "concurrent_update_test"}),
+        )]),
         ..Default::default()
     };
 
@@ -579,7 +585,10 @@ fn storage_with_null_values() {
     };
 
     let result = db.execute(&insert);
-    assert!(result.is_ok() || result.is_err(), "NULL值存储应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "NULL值存储应该有明确处理"
+    );
 }
 
 #[test]
@@ -599,7 +608,10 @@ fn storage_with_very_large_values() {
     };
 
     let result = db.execute(&insert);
-    assert!(result.is_ok() || result.is_err(), "超大值存储应该有明确处理");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "超大值存储应该有明确处理"
+    );
 }
 
 #[test]

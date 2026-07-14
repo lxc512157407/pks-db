@@ -23,6 +23,7 @@ use rstest::rstest;
 use serde_json::json;
 use tempfile::tempdir;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::error::PksError;
 use pks_db::executor::DsqpExecutor;
@@ -30,9 +31,8 @@ use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pipeline::{PipelineStep, RetryPolicy};
 use pks_db::storage::pipeline_condition::WhenCondition;
-use pks_db::storage::saga::{SagaExecutor, SagaJournalEntry, SagaStep};
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::PksDb;
+use pks_db::storage::saga::{SagaExecutor, SagaJournalEntry, SagaStep};
 
 // ============================================================================
 // Test Fixtures
@@ -99,7 +99,9 @@ fn make_saga_executor_with_table(dir: &std::path::Path) -> DsqpExecutor {
     };
 
     // 创建表到storage
-    storage.create_table(&entity).expect("storage create_table 应成功");
+    storage
+        .create_table(&entity)
+        .expect("storage create_table 应成功");
 
     // 创建entity graph并注册实体
     let graph_map = DashMap::new();
@@ -206,8 +208,10 @@ fn pipeline_rejects_empty_steps() {
     // Assert
     match result {
         Err(PksError::ValidationError(msg)) => {
-            assert!(msg.contains("pipeline 步骤不能为空"),
-                "ValidationError 应说明步骤不能为空，实际: {msg}");
+            assert!(
+                msg.contains("pipeline 步骤不能为空"),
+                "ValidationError 应说明步骤不能为空，实际: {msg}"
+            );
         }
         other => panic!("期望 ValidationError，实际: {other:?}"),
     }
@@ -219,7 +223,10 @@ fn pipeline_rejects_empty_steps() {
 #[case(0, 21)] // 并行21步
 #[case(15, 6)] // 串行15+并行6=21
 #[case(10, 11)] // 串行10+并行11=21
-fn pipeline_rejects_steps_exceeding_limit(#[case] serial_count: usize, #[case] parallel_count: usize) {
+fn pipeline_rejects_steps_exceeding_limit(
+    #[case] serial_count: usize,
+    #[case] parallel_count: usize,
+) {
     // Arrange
     let db = make_db();
     let serial_steps: Vec<_> = (0..serial_count)
@@ -229,7 +236,7 @@ fn pipeline_rejects_steps_exceeding_limit(#[case] serial_count: usize, #[case] p
     for i in 0..parallel_count {
         parallel_steps.insert(
             format!("p{}", i),
-            insert_step(&format!("p{}", i), i as i64 + 100, "test", 20)
+            insert_step(&format!("p{}", i), i as i64 + 100, "test", 20),
         );
     }
 
@@ -238,7 +245,11 @@ fn pipeline_rejects_steps_exceeding_limit(#[case] serial_count: usize, #[case] p
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: serial_steps,
-        pipeline_steps_parallel: if parallel_count > 0 { Some(parallel_steps) } else { None },
+        pipeline_steps_parallel: if parallel_count > 0 {
+            Some(parallel_steps)
+        } else {
+            None
+        },
         ..Default::default()
     });
 
@@ -290,7 +301,7 @@ fn pipeline_parallel_rejects_exceeding_limit(#[case] step_count: usize) {
     for i in 0..step_count {
         parallel_steps.insert(
             format!("p{}", i),
-            insert_step(&format!("p{}", i), i as i64, "test", 20)
+            insert_step(&format!("p{}", i), i as i64, "test", 20),
         );
     }
 
@@ -320,7 +331,7 @@ fn pipeline_parallel_rejects_when_conditions() {
     let mut parallel_steps = HashMap::new();
     parallel_steps.insert(
         "step1".into(),
-        when_step("step1", WhenCondition::Expr("prev == 1".into()))
+        when_step("step1", WhenCondition::Expr("prev == 1".into())),
     );
 
     // Act
@@ -337,7 +348,10 @@ fn pipeline_parallel_rejects_when_conditions() {
     assert_eq!(resp.status, "error");
     assert_eq!(resp.error_code, Some(DsqpErrorCode::InvalidRequest));
     let msg = resp.error.expect("应包含错误消息");
-    assert!(msg.contains("when 条件"), "错误应说明不支持when条件，实际: {msg}");
+    assert!(
+        msg.contains("when 条件"),
+        "错误应说明不支持when条件，实际: {msg}"
+    );
     assert!(msg.contains("并行模式"), "错误应提及并行模式，实际: {msg}");
 }
 
@@ -457,7 +471,10 @@ fn pipeline_serial_skips_step_when_condition_not_met() {
     let db = make_db();
     let mut steps = vec![insert_step("first", 1, "Alice", 30)];
     // when条件引用不存在的context，应跳过
-    steps.push(when_step("second", WhenCondition::Expr("prev.success == true && nonexistent == 1".into())));
+    steps.push(when_step(
+        "second",
+        WhenCondition::Expr("prev.success == true && nonexistent == 1".into()),
+    ));
     steps.push(insert_step("third", 2, "Bob", 25));
 
     // Act
@@ -472,7 +489,10 @@ fn pipeline_serial_skips_step_when_condition_not_met() {
     let resp = result.expect("Pipeline应成功");
     assert_eq!(resp.status, "success");
     let data = &resp.data[0];
-    let steps_result = data.get("step_results").and_then(|v| v.as_array()).expect("应包含step_results");
+    let steps_result = data
+        .get("step_results")
+        .and_then(|v| v.as_array())
+        .expect("应包含step_results");
     assert_eq!(steps_result.len(), 3); // 三步都应记录
     let second = &steps_result[1];
     assert_eq!(second.get("success").and_then(|v| v.as_bool()), Some(false));
@@ -577,8 +597,10 @@ fn saga_rejects_empty_steps() {
     // Assert
     match result {
         Err(PksError::ValidationError(msg)) => {
-            assert!(msg.contains("saga 步骤不能为空"),
-                "ValidationError 应说明步骤不能为空，实际: {msg}");
+            assert!(
+                msg.contains("saga 步骤不能为空"),
+                "ValidationError 应说明步骤不能为空，实际: {msg}"
+            );
         }
         other => panic!("期望 ValidationError，实际: {other:?}"),
     }
@@ -622,7 +644,9 @@ fn saga_rejects_start_when_incomplete_saga_exists() {
     let executor = make_saga_executor_with_table(dir.path());
     let instance_id = executor.instance_id;
 
-    let journal_path = dir.path().join(format!("saga_journal_{}.jsonl", instance_id));
+    let journal_path = dir
+        .path()
+        .join(format!("saga_journal_{}.jsonl", instance_id));
 
     // 写入未完成saga日志（没有对应的complete标记）
     SagaExecutor::write_journal_entry(
@@ -634,7 +658,8 @@ fn saga_rejects_start_when_incomplete_saga_exists() {
             success: true,
             timestamp: 1,
         },
-    ).expect("写入未完成saga日志应成功");
+    )
+    .expect("写入未完成saga日志应成功");
 
     // Act
     let result = executor.execute_saga(&DsqpRequest {
@@ -647,8 +672,10 @@ fn saga_rejects_start_when_incomplete_saga_exists() {
     // Assert
     match result {
         Err(PksError::TransactionError(msg)) => {
-            assert!(msg.contains("未完成 saga 日志"),
-                "TransactionError 应说明有未完成saga，实际: {msg}");
+            assert!(
+                msg.contains("未完成 saga 日志"),
+                "TransactionError 应说明有未完成saga，实际: {msg}"
+            );
         }
         other => panic!("期望 TransactionError，实际: {other:?}"),
     }

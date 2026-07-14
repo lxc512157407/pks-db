@@ -265,10 +265,10 @@ impl AriesRecovery {
 
             // 检查是否需要重放：页在脏页表中且 recovery_lsn <= entry.lsn
             let key = (entry.table.clone(), entry.key);
-            if let Some(dirty_page) = self.dirty_page_table.get(&key) {
-                if dirty_page.recovery_lsn <= entry.lsn {
-                    redo_entries.push(entry.clone());
-                }
+            if let Some(dirty_page) = self.dirty_page_table.get(&key)
+                && dirty_page.recovery_lsn <= entry.lsn
+            {
+                redo_entries.push(entry.clone());
             }
         }
 

@@ -43,18 +43,21 @@ where
     // 修复后：若原始值是整数类型且结果仍是精确整数值，保持原整数类型。
     match value {
         CompactValue::I64(_) => {
-            if result.is_finite() && result.fract() == 0.0 {
-                if let Some(i) = float_to_i64_saturating(result) {
-                    return Ok(CompactValue::I64(i));
-                }
+            if result.is_finite()
+                && result.fract() == 0.0
+                && let Some(i) = float_to_i64_saturating(result)
+            {
+                return Ok(CompactValue::I64(i));
             }
             Ok(CompactValue::F64(result))
         }
         CompactValue::U64(_) => {
-            if result.is_finite() && result.fract() == 0.0 && result >= 0.0 {
-                if let Some(u) = float_to_u64_saturating(result) {
-                    return Ok(CompactValue::U64(u));
-                }
+            if result.is_finite()
+                && result.fract() == 0.0
+                && result >= 0.0
+                && let Some(u) = float_to_u64_saturating(result)
+            {
+                return Ok(CompactValue::U64(u));
             }
             Ok(CompactValue::F64(result))
         }

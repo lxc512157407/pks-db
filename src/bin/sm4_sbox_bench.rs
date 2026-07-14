@@ -131,7 +131,7 @@ fn main() {
     let start = Instant::now();
     let mut sum = 0u32;
     for i in 0..ITERATIONS {
-        sum = sum.wrapping_add(tau_bitsliced(test_val.wrapping_add(i as u32)));
+        sum = sum.wrapping_add(tau_bitsliced(test_val.wrapping_add(i)));
     }
     let duration = start.elapsed();
     let ns_per_op = duration.as_nanos() / ITERATIONS as u128;
@@ -145,7 +145,7 @@ fn main() {
     let start = Instant::now();
     let mut sum2 = 0u32;
     for i in 0..ITERATIONS {
-        sum2 = sum2.wrapping_add(tau_table(test_val.wrapping_add(i as u32)));
+        sum2 = sum2.wrapping_add(tau_table(test_val.wrapping_add(i)));
     }
     let duration = start.elapsed();
     let ns_per_op_table = duration.as_nanos() / ITERATIONS as u128;

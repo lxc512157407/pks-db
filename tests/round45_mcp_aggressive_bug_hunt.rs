@@ -10,7 +10,7 @@
 
 use pks_db::engine::PksDbBuilder;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpRequest, DsqpOperation};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -54,12 +54,15 @@ mod mcp_tools_boundary_tests {
 
             match db.execute(&begin_req) {
                 Ok(resp) => {
-                    if let Some(txn_id) = resp.data.get(0)
+                    if let Some(txn_id) = resp
+                        .data
+                        .get(0)
                         .and_then(|row| row.get("transaction_id"))
-                        .and_then(|v| v.as_str()) {
+                        .and_then(|v| v.as_str())
+                    {
                         txn_ids.push(txn_id.to_string());
                     }
-                },
+                }
                 Err(_) => {
                     // 被拒绝是正确行为（资源保护）
                     break;
@@ -107,7 +110,10 @@ mod mcp_tools_boundary_tests {
 
         // Act: 尝试commit不存在的事务
         let mut via = HashMap::new();
-        via.insert("transaction_id".to_string(), "fake_txn_never_existed".to_string());
+        via.insert(
+            "transaction_id".to_string(),
+            "fake_txn_never_existed".to_string(),
+        );
 
         let commit_req = DsqpRequest {
             operation: DsqpOperation::Commit,
@@ -146,7 +152,10 @@ mod mcp_tools_boundary_tests {
 
         // Act: 尝试rollback不存在的事务
         let mut via = HashMap::new();
-        via.insert("transaction_id".to_string(), "fake_txn_never_existed".to_string());
+        via.insert(
+            "transaction_id".to_string(),
+            "fake_txn_never_existed".to_string(),
+        );
 
         let rollback_req = DsqpRequest {
             operation: DsqpOperation::Rollback,
@@ -209,7 +218,10 @@ mod protocol_extreme_tests {
             };
 
             let insert_result = db.execute(&insert_req);
-            assert!(insert_result.is_ok() || insert_result.is_err(), "操作应该有明确结果");
+            assert!(
+                insert_result.is_ok() || insert_result.is_err(),
+                "操作应该有明确结果"
+            );
         }
     }
 
@@ -226,7 +238,7 @@ mod protocol_extreme_tests {
             "table\x00null",           // Null字节注入
             "con",                     // Windows保留名
             "aux",                     // Windows保留名
-            "table<>file",            // 文件系统特殊字符
+            "table<>file",             // 文件系统特殊字符
         ];
 
         for name in special_names {
@@ -380,7 +392,10 @@ mod resource_exhaustion_tests {
             };
 
             let insert_result = db.execute(&insert_req);
-            assert!(insert_result.is_ok() || insert_result.is_err(), "操作应该有明确结果");
+            assert!(
+                insert_result.is_ok() || insert_result.is_err(),
+                "操作应该有明确结果"
+            );
         } else {
             assert!(true, "大量字段被限制是合理行为");
         }
@@ -586,11 +601,11 @@ mod data_boundary_tests {
         // Act: 插入各种编码攻击字符串
         let zero_width_repeat = "\u{200B}".repeat(100); // 大量零宽字符
         let attack_strings = vec![
-            "\u{FEFF}",               // BOM
-            &zero_width_repeat,       // 大量零宽字符
-            "normal\u{0300}",         // 组合字符
-            "\r\n\r\n\r\n",          // 多个换行符
-            "\t\t\t\t\t\t",          // 多个制表符
+            "\u{FEFF}",         // BOM
+            &zero_width_repeat, // 大量零宽字符
+            "normal\u{0300}",   // 组合字符
+            "\r\n\r\n\r\n",     // 多个换行符
+            "\t\t\t\t\t\t",     // 多个制表符
         ];
 
         for attack_string in attack_strings {
@@ -641,9 +656,9 @@ mod data_boundary_tests {
 
         // Act: 插入空字符串和NULL
         let test_data = vec![
-            serde_json::json!([{"id": 1, "empty_field": ""}]),   // 空字符串
+            serde_json::json!([{"id": 1, "empty_field": ""}]), // 空字符串
             serde_json::json!([{"id": 2, "empty_field": null}]), // NULL
-            serde_json::json!([{"id": 3}]),                     // 字段缺失
+            serde_json::json!([{"id": 3}]),                    // 字段缺失
         ];
 
         for data in test_data {

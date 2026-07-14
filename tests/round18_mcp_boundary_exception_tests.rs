@@ -13,9 +13,11 @@
 
 use pks_db::mcp::server::McpServer;
 use pks_db::mcp::server::jsonrpc::JsonRpcRequest;
-use pks_db::mcp::server::tools_translate::{translate_filters, translate_filter_value, parse_select, parse_agg_func, parse_legacy_operation};
-use pks_db::protocol::{DsqpOperation, AggregateFunction};
-use serde_json::{json, Value};
+use pks_db::mcp::server::tools_translate::{
+    parse_agg_func, parse_legacy_operation, parse_select, translate_filter_value, translate_filters,
+};
+use pks_db::protocol::{AggregateFunction, DsqpOperation};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -119,7 +121,8 @@ fn test_handle_raw_with_malformed_utf8() {
 #[test]
 fn test_jsonrpc_request_with_nested_objects() {
     // Arrange
-    let json_str = r#"{"jsonrpc":"2.0","id":1,"method":"test","params":{"a":{"b":{"c":{"d":"deep"}}}}}"#;
+    let json_str =
+        r#"{"jsonrpc":"2.0","id":1,"method":"test","params":{"a":{"b":{"c":{"d":"deep"}}}}}"#;
 
     // Act
     let req: JsonRpcRequest = serde_json::from_str(json_str).unwrap();
@@ -145,7 +148,8 @@ fn test_jsonrpc_request_with_large_array() {
 #[test]
 fn test_jsonrpc_request_with_special_characters_in_strings() {
     // Arrange
-    let json_str = r#"{"jsonrpc":"2.0","id":1,"method":"test","params":{"value":"normal\n\t\rstring"}}"#;
+    let json_str =
+        r#"{"jsonrpc":"2.0","id":1,"method":"test","params":{"value":"normal\n\t\rstring"}}"#;
 
     // Act
     let req: JsonRpcRequest = serde_json::from_str(json_str).unwrap();
@@ -179,12 +183,15 @@ fn test_translate_filters_with_empty_filters() {
 fn test_translate_filters_with_complex_nested_operators() {
     // Arrange
     let mut filters = HashMap::new();
-    filters.insert("condition".to_string(), json!({
-        "$and": [
-            {"$or": [{"age": {"$gt": 18}}, {"age": {"$lt": 65}}]},
-            {"$not": {"status": "deleted"}}
-        ]
-    }));
+    filters.insert(
+        "condition".to_string(),
+        json!({
+            "$and": [
+                {"$or": [{"age": {"$gt": 18}}, {"age": {"$lt": 65}}]},
+                {"$not": {"status": "deleted"}}
+            ]
+        }),
+    );
 
     // Act
     let result = translate_filters(&filters);
@@ -235,9 +242,18 @@ fn test_parse_agg_func_with_whitespace_variants() {
 #[test]
 fn test_parse_legacy_operation_with_mixed_case() {
     // Arrange & Act & Assert
-    assert_eq!(parse_legacy_operation("SeLeCt").unwrap(), DsqpOperation::Select);
-    assert_eq!(parse_legacy_operation("InSeRt").unwrap(), DsqpOperation::Insert);
-    assert_eq!(parse_legacy_operation("VeCtOr_SeArCh").unwrap(), DsqpOperation::VectorSearch);
+    assert_eq!(
+        parse_legacy_operation("SeLeCt").unwrap(),
+        DsqpOperation::Select
+    );
+    assert_eq!(
+        parse_legacy_operation("InSeRt").unwrap(),
+        DsqpOperation::Insert
+    );
+    assert_eq!(
+        parse_legacy_operation("VeCtOr_SeArCh").unwrap(),
+        DsqpOperation::VectorSearch
+    );
 }
 
 // ============================================================================
@@ -380,16 +396,32 @@ fn test_resources_read_handles_all_uri_variants() {
     let db = pks_db::engine::PksDb::open_memory().unwrap();
     let server = McpServer::new(db);
     let uri_variants = vec![
-        (r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":""}}"#, "空 URI"),
-        (r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://info"}}"#, "有效 URI"),
-        (r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"INVALID"}}"#, "无效 URI"),
-        (r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{}}"#, "缺失 URI"),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":""}}"#,
+            "空 URI",
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://info"}}"#,
+            "有效 URI",
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"INVALID"}}"#,
+            "无效 URI",
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{}}"#,
+            "缺失 URI",
+        ),
     ];
 
     // Act & Assert: 所有 URI 变体都应返回有效响应
     for (request, desc) in uri_variants {
         let response = server.handle_raw(request);
-        assert!(response.result.is_some() || response.error.is_some(), "{}: 应返回有效响应", desc);
+        assert!(
+            response.result.is_some() || response.error.is_some(),
+            "{}: 应返回有效响应",
+            desc
+        );
     }
 }
 
@@ -475,7 +507,8 @@ fn test_jsonrpc_with_unicode_everywhere() {
     // Arrange
     let db = pks_db::engine::PksDb::open_memory().unwrap();
     let server = McpServer::new(db);
-    let unicode_request = r#"{"jsonrpc":"2.0","id":"🚀","method":"initialize","params":{"🎉":"🎊"}}"#;
+    let unicode_request =
+        r#"{"jsonrpc":"2.0","id":"🚀","method":"initialize","params":{"🎉":"🎊"}}"#;
 
     // Act
     let response = server.handle_raw(unicode_request);

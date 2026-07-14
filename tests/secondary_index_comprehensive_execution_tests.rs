@@ -13,9 +13,9 @@
 
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
-use pks_db::entity::field::{FieldType, FieldDef};
-use tempfile::TempDir;
+use pks_db::entity::field::{FieldDef, FieldType};
 use std::collections::HashMap;
+use tempfile::TempDir;
 
 // ============================================================================
 // 测试辅助函数
@@ -64,7 +64,7 @@ fn create_user_table_with_indexes(db: &PksDb) {
             },
             FieldDef {
                 name: "score".to_string(),
-                field_type:FieldType::F64,
+                field_type: FieldType::F64,
                 primary_key: false,
                 nullable: true,
                 ..Default::default()
@@ -151,8 +151,14 @@ mod basic_index_tests {
         for i in 1..=10 {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i));
-            data_map.insert("email".to_string(), serde_json::json!(format!("user{}@example.com", i)));
-            data_map.insert("username".to_string(), serde_json::json!(format!("user{}", i)));
+            data_map.insert(
+                "email".to_string(),
+                serde_json::json!(format!("user{}@example.com", i)),
+            );
+            data_map.insert(
+                "username".to_string(),
+                serde_json::json!(format!("user{}", i)),
+            );
             data_map.insert("age".to_string(), serde_json::json!(20 + i % 40));
             data_map.insert("score".to_string(), serde_json::json!(100.0 - i as f64));
 
@@ -174,12 +180,19 @@ mod basic_index_tests {
         let storage = db.storage();
 
         // Act: 插入具有不同 email 的用户
-        let emails = vec!["alice@example.com", "bob@example.com", "charlie@example.com"];
+        let emails = vec![
+            "alice@example.com",
+            "bob@example.com",
+            "charlie@example.com",
+        ];
         for (i, email) in emails.iter().enumerate() {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i as i64 + 1));
             data_map.insert("email".to_string(), serde_json::json!(email));
-            data_map.insert("username".to_string(), serde_json::json!(format!("user{}", i)));
+            data_map.insert(
+                "username".to_string(),
+                serde_json::json!(format!("user{}", i)),
+            );
 
             let result = storage.insert("users", i as i64 + 1, data_map);
             assert!(result.is_ok(), "插入用户 {} 应该成功", i);
@@ -221,7 +234,10 @@ mod equality_index_tests {
         // Assert
         assert!(result.is_ok(), "查询应该成功");
         let row = result.unwrap().unwrap();
-        assert_eq!(row.get("email").unwrap().as_str(), Some("target@example.com"));
+        assert_eq!(
+            row.get("email").unwrap().as_str(),
+            Some("target@example.com")
+        );
     }
 
     /// 测试：数字字段等值查询
@@ -310,9 +326,15 @@ mod range_index_tests {
         for (i, price) in prices.iter().enumerate() {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i as i64 + 1));
-            data_map.insert("name".to_string(), serde_json::json!(format!("Product {}", i)));
+            data_map.insert(
+                "name".to_string(),
+                serde_json::json!(format!("Product {}", i)),
+            );
             data_map.insert("price".to_string(), serde_json::json!(*price));
-            data_map.insert("quantity".to_string(), serde_json::json!(100 - i as i32 * 10));
+            data_map.insert(
+                "quantity".to_string(),
+                serde_json::json!(100 - i as i32 * 10),
+            );
 
             storage.insert("products", i as i64 + 1, data_map).unwrap();
         }
@@ -444,10 +466,24 @@ mod index_maintenance_tests {
         // 验证：Bitcask insert 是完全替换操作，未提供的字段会被删除
         let row = storage.get("users", 1).unwrap().unwrap();
         // email 和 username 字段不在第二次插入中，所以它们现在是 NULL/None
-        assert!(row.get("email").map_or(true, |v| v.is_null()), "未提供的字段应该被删除或为 NULL");
-        assert!(row.get("username").map_or(true, |v| v.is_null()), "未提供的字段应该被删除或为 NULL");
-        assert_eq!(row.get("age").unwrap().as_i64(), Some(31), "更新的字段应该有新值");
-        assert_eq!(row.get("score").unwrap().as_f64(), Some(90.0), "更新的字段应该有新值");
+        assert!(
+            row.get("email").map_or(true, |v| v.is_null()),
+            "未提供的字段应该被删除或为 NULL"
+        );
+        assert!(
+            row.get("username").map_or(true, |v| v.is_null()),
+            "未提供的字段应该被删除或为 NULL"
+        );
+        assert_eq!(
+            row.get("age").unwrap().as_i64(),
+            Some(31),
+            "更新的字段应该有新值"
+        );
+        assert_eq!(
+            row.get("score").unwrap().as_f64(),
+            Some(90.0),
+            "更新的字段应该有新值"
+        );
     }
 
     /// 测试：索引字段类型变化
@@ -534,11 +570,17 @@ mod multi_index_tests {
 
             // 只有偶数 ID 有 email
             if i % 2 == 0 {
-                data_map.insert("email".to_string(), serde_json::json!(format!("user{}@example.com", i)));
+                data_map.insert(
+                    "email".to_string(),
+                    serde_json::json!(format!("user{}@example.com", i)),
+                );
             }
             // 只有 3 的倍数有 username
             if i % 3 == 0 {
-                data_map.insert("username".to_string(), serde_json::json!(format!("user{}", i)));
+                data_map.insert(
+                    "username".to_string(),
+                    serde_json::json!(format!("user{}", i)),
+                );
             }
             data_map.insert("age".to_string(), serde_json::json!(20 + i as i32));
 
@@ -594,7 +636,10 @@ mod index_persistence_tests {
 
         let row = row.unwrap();
         assert_eq!(row.get("id").unwrap().as_i64(), Some(1));
-        assert_eq!(row.get("email").unwrap().as_str(), Some("index@example.com"));
+        assert_eq!(
+            row.get("email").unwrap().as_str(),
+            Some("index@example.com")
+        );
         assert_eq!(row.get("age").unwrap().as_i64(), Some(28));
     }
 
@@ -614,7 +659,10 @@ mod index_persistence_tests {
             for i in 1..=20 {
                 let mut data_map = HashMap::new();
                 data_map.insert("id".to_string(), serde_json::json!(i));
-                data_map.insert("name".to_string(), serde_json::json!(format!("Product {}", i)));
+                data_map.insert(
+                    "name".to_string(),
+                    serde_json::json!(format!("Product {}", i)),
+                );
                 data_map.insert("price".to_string(), serde_json::json!(i as f64 * 10.0));
                 data_map.insert("quantity".to_string(), serde_json::json!(100 - i as i32));
 
@@ -655,8 +703,14 @@ mod concurrent_index_tests {
         for i in 1..=5 {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(1));
-            data_map.insert("email".to_string(), serde_json::json!(format!("iteration{}@example.com", i)));
-            data_map.insert("username".to_string(), serde_json::json!(format!("user_v{}", i)));
+            data_map.insert(
+                "email".to_string(),
+                serde_json::json!(format!("iteration{}@example.com", i)),
+            );
+            data_map.insert(
+                "username".to_string(),
+                serde_json::json!(format!("user_v{}", i)),
+            );
 
             let result = storage.insert("users", 1, data_map);
             assert!(result.is_ok(), "第 {} 次插入应该成功", i);
@@ -678,7 +732,10 @@ mod concurrent_index_tests {
         // 插入初始数据
         let mut data_map1 = HashMap::new();
         data_map1.insert("id".to_string(), serde_json::json!(1));
-        data_map1.insert("email".to_string(), serde_json::json!("initial@example.com"));
+        data_map1.insert(
+            "email".to_string(),
+            serde_json::json!("initial@example.com"),
+        );
         data_map1.insert("score".to_string(), serde_json::json!(80.0));
 
         storage.insert("users", 1, data_map1).unwrap();
