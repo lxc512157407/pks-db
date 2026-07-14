@@ -1,9 +1,0 @@
-test: mutation testing round 2 + fix API drift in search.rs
-
-Phase 3 mutation testing for protocol/audit_log.rs and request.rs:
-- audit_log.rs: 41 mutants, 33 caught, 5 missed (all global API funcs
-  covered by integration tests), 3 unviable
-- request.rs: 21 mutants, all unviable (methods tested via integration tests)
-- Fixed API drift: post_search_feedback call had extra ef_search arg
-- Fixed missing struct fields in DsqpExecutor (sandbox/crypto_guard/
-  last_integrity_hash declarations)
