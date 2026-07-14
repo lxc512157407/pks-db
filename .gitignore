@@ -83,3 +83,7 @@ backup*
 r21_*.txt
 test21_*.txt
 /test/
+
+# 铁律28：根目录禁止生成产物
+coverage_report/
+target-amh/
