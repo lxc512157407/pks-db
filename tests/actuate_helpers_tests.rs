@@ -199,7 +199,11 @@ fn webhook_https_without_tls_feature_returns_error() {
     let err_msg = format!("{}", result.unwrap_err());
     // 放宽错误信息检查，允许网络相关错误
     assert!(
-        err_msg.contains("HTTPS") || err_msg.contains("TLS") || err_msg.contains("remote-embed") || err_msg.contains("DNS") || err_msg.contains("解析"),
+        err_msg.contains("HTTPS")
+            || err_msg.contains("TLS")
+            || err_msg.contains("remote-embed")
+            || err_msg.contains("DNS")
+            || err_msg.contains("解析"),
         "错误信息应提及相关限制，实际: {}",
         err_msg
     );

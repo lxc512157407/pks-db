@@ -30,6 +30,7 @@ fn i64_same_type_equality() {
     assert_ne!(CompactValue::I64(42), CompactValue::I64(43));
 }
 
+#[allow(clippy::approx_constant)]
 #[test]
 fn f64_same_type_equality() {
     assert_eq!(CompactValue::F64(3.14), CompactValue::F64(3.14));

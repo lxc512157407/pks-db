@@ -27,7 +27,10 @@ fn date_valid_input_constructs() {
 fn date_invalid_month_rejected() {
     for bad_month in [0u32, 13, 255] {
         let err = ExtendedValue::date(2024, bad_month, 15).unwrap_err();
-        assert!(err.contains("month"), "月份 {bad_month} 错误消息应含 month：{err}");
+        assert!(
+            err.contains("month"),
+            "月份 {bad_month} 错误消息应含 month：{err}"
+        );
     }
 }
 
@@ -49,7 +52,11 @@ fn decimal_valid_inputs_construct() {
     assert!(ExtendedValue::decimal(10, 2, "123").is_ok(), "整数应合法");
     let d = ExtendedValue::decimal(10, 2, "123.45").expect("小数应合法");
     match d {
-        ExtendedValue::Decimal { precision, scale, value } => {
+        ExtendedValue::Decimal {
+            precision,
+            scale,
+            value,
+        } => {
             assert_eq!((precision, scale, value.as_str()), (10, 2, "123.45"));
         }
         other => panic!("应为 Decimal，实际 {other:?}"),
@@ -75,9 +82,15 @@ fn decimal_scale_not_less_than_precision_rejected() {
 #[test]
 fn decimal_malformed_value_rejected() {
     // 小数位超过 scale
-    assert!(ExtendedValue::decimal(10, 2, "1.234").is_err(), "小数位超 scale 应拒");
+    assert!(
+        ExtendedValue::decimal(10, 2, "1.234").is_err(),
+        "小数位超 scale 应拒"
+    );
     // 多个点
-    assert!(ExtendedValue::decimal(10, 5, "1.2.3").is_err(), "多个小数点应拒");
+    assert!(
+        ExtendedValue::decimal(10, 5, "1.2.3").is_err(),
+        "多个小数点应拒"
+    );
     // 非数字字符
     assert!(ExtendedValue::decimal(10, 2, "abc").is_err(), "非数字应拒");
 }
@@ -110,7 +123,10 @@ fn uuid_invalid_hex_byte_rejected() {
 #[test]
 fn uuid_roundtrip_to_standard_display() {
     let u = ExtendedValue::uuid("550e8400-e29b-41d4-a716-446655440000").unwrap();
-    assert_eq!(u.to_display_string(), "550e8400-e29b-41d4-a716-446655440000");
+    assert_eq!(
+        u.to_display_string(),
+        "550e8400-e29b-41d4-a716-446655440000"
+    );
 }
 
 // ===========================================================================
@@ -173,11 +189,20 @@ fn get_type_maps_each_variant_correctly() {
     ];
     for (val, expect_discr) in cases {
         let ty = format!("{:?}", val.get_type());
-        assert!(ty.starts_with(expect_discr), "get_type 应为 {expect_discr}，实际 {ty}");
+        assert!(
+            ty.starts_with(expect_discr),
+            "get_type 应为 {expect_discr}，实际 {ty}"
+        );
     }
     // Decimal get_type 携带 precision/scale
     let dec = ExtendedValue::decimal(10, 2, "1.0").unwrap();
-    assert!(matches!(dec.get_type(), FieldType::Decimal { precision: 10, scale: 2 }));
+    assert!(matches!(
+        dec.get_type(),
+        FieldType::Decimal {
+            precision: 10,
+            scale: 2
+        }
+    ));
 }
 
 // ===========================================================================
@@ -210,12 +235,21 @@ fn type_converter_from_json_uuid_and_decimal() {
     use serde_json::json;
     // UUID
     assert!(matches!(
-        TypeConverter::from_json_value(&json!("550e8400-e29b-41d4-a716-446655440000"), &FieldType::Uuid),
+        TypeConverter::from_json_value(
+            &json!("550e8400-e29b-41d4-a716-446655440000"),
+            &FieldType::Uuid
+        ),
         Ok(ExtendedValue::Uuid(_))
     ));
     // Decimal via FieldType::Decimal
-    let d = TypeConverter::from_json_value(&json!("12.34"), &FieldType::Decimal { precision: 10, scale: 2 })
-        .expect("合法 decimal 应转换");
+    let d = TypeConverter::from_json_value(
+        &json!("12.34"),
+        &FieldType::Decimal {
+            precision: 10,
+            scale: 2,
+        },
+    )
+    .expect("合法 decimal 应转换");
     assert!(matches!(d, ExtendedValue::Decimal { value, .. } if value == "12.34"));
 }
 
@@ -225,7 +259,10 @@ fn type_converter_from_json_array_and_struct() {
     // Array of strings
     let arr = TypeConverter::from_json_value(
         &json!(["a", "b"]),
-        &FieldType::Array { element_type: Box::new(FieldType::String), length: None },
+        &FieldType::Array {
+            element_type: Box::new(FieldType::String),
+            length: None,
+        },
     )
     .expect("数组应转换");
     match arr {
@@ -233,11 +270,9 @@ fn type_converter_from_json_array_and_struct() {
         other => panic!("应为 Array，实际 {other:?}"),
     }
     // Struct
-    let st = TypeConverter::from_json_value(
-        &json!({"x": "1"}),
-        &FieldType::Struct { fields: vec![] },
-    )
-    .expect("结构体应转换");
+    let st =
+        TypeConverter::from_json_value(&json!({"x": "1"}), &FieldType::Struct { fields: vec![] })
+            .expect("结构体应转换");
     match st {
         ExtendedValue::Struct(v) => assert_eq!(v.len(), 1),
         other => panic!("应为 Struct，实际 {other:?}"),
@@ -261,11 +296,23 @@ fn type_converter_unmatched_falls_back_to_json() {
 fn type_converter_to_json_value_basic() {
     use ExtendedValue::*;
     assert_eq!(TypeConverter::to_json_value(&I64(5)), serde_json::json!(5));
-    assert_eq!(TypeConverter::to_json_value(&Bool(true)), serde_json::json!(true));
-    assert_eq!(TypeConverter::to_json_value(&String("s".into())), serde_json::json!("s"));
-    assert_eq!(TypeConverter::to_json_value(&Serial(7)), serde_json::json!(7));
+    assert_eq!(
+        TypeConverter::to_json_value(&Bool(true)),
+        serde_json::json!(true)
+    );
+    assert_eq!(
+        TypeConverter::to_json_value(&String("s".into())),
+        serde_json::json!("s")
+    );
+    assert_eq!(
+        TypeConverter::to_json_value(&Serial(7)),
+        serde_json::json!(7)
+    );
     // Bytes → hex 字符串
-    assert_eq!(TypeConverter::to_json_value(&Bytes(vec![0xff, 0x00])), serde_json::json!("ff00"));
+    assert_eq!(
+        TypeConverter::to_json_value(&Bytes(vec![0xff, 0x00])),
+        serde_json::json!("ff00")
+    );
 }
 
 /// Display trait 与 to_display_string 一致。
@@ -283,10 +330,19 @@ fn display_trait_matches_to_display_string() {
 fn to_json_value_covers_datetime_decimal_collection_variants() {
     use ExtendedValue::*;
     // Timestamp / TimestampMs → 数字
-    assert_eq!(TypeConverter::to_json_value(&Timestamp(100)), serde_json::json!(100));
-    assert_eq!(TypeConverter::to_json_value(&TimestampMs(999)), serde_json::json!(999));
+    assert_eq!(
+        TypeConverter::to_json_value(&Timestamp(100)),
+        serde_json::json!(100)
+    );
+    assert_eq!(
+        TypeConverter::to_json_value(&TimestampMs(999)),
+        serde_json::json!(999)
+    );
     // Enum → 字符串
-    assert_eq!(TypeConverter::to_json_value(&Enum("Gold".into())), serde_json::json!("Gold"));
+    assert_eq!(
+        TypeConverter::to_json_value(&Enum("Gold".into())),
+        serde_json::json!("Gold")
+    );
     // Decimal：可解析为 f64 → 数字
     let dec = ExtendedValue::decimal(10, 2, "12.50").unwrap();
     assert_eq!(TypeConverter::to_json_value(&dec), serde_json::json!(12.5));
@@ -296,7 +352,10 @@ fn to_json_value_covers_datetime_decimal_collection_variants() {
         serde_json::json!([1, 2])
     );
     let st = Struct(vec![("k".into(), I64(3))]);
-    assert_eq!(TypeConverter::to_json_value(&st), serde_json::json!({"k": 3}));
+    assert_eq!(
+        TypeConverter::to_json_value(&st),
+        serde_json::json!({"k": 3})
+    );
     // Uuid → 显示字符串
     let u = ExtendedValue::uuid("550e8400-e29b-41d4-a716-446655440000").unwrap();
     assert_eq!(
@@ -305,7 +364,10 @@ fn to_json_value_covers_datetime_decimal_collection_variants() {
     );
     // Json → 原样
     let j = ExtendedValue::Json(serde_json::json!({"a": 1}));
-    assert_eq!(TypeConverter::to_json_value(&j), serde_json::json!({"a": 1}));
+    assert_eq!(
+        TypeConverter::to_json_value(&j),
+        serde_json::json!({"a": 1})
+    );
 }
 
 /// Decimal 值无法解析为 f64 时，to_json_value 回退为字符串。
@@ -353,7 +415,10 @@ fn from_json_value_date_valid_and_invalid() {
     ));
     // 格式错误（非三段）
     let err = TypeConverter::from_json_value(&json!("2024/07/11"), &FieldType::Date).unwrap_err();
-    assert!(err.contains("format") || err.contains("YYYY-MM-DD"), "格式错误消息：{err}");
+    assert!(
+        err.contains("format") || err.contains("YYYY-MM-DD"),
+        "格式错误消息：{err}"
+    );
     // 非法年份（非数字）
     assert!(TypeConverter::from_json_value(&json!("abcd-07-11"), &FieldType::Date).is_err());
 }

@@ -78,7 +78,11 @@ fn div_rem_dividend_equals_divisor_yields_quotient_one() {
 
     let (q, r) = a.div_rem(&d);
 
-    assert_eq!(q.compare(&U512::ONE), Ordering::Equal, "被除数=除数商应为 1");
+    assert_eq!(
+        q.compare(&U512::ONE),
+        Ordering::Equal,
+        "被除数=除数商应为 1"
+    );
     assert!(r.is_zero(), "被除数=除数余数应为 0");
 }
 

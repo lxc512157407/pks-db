@@ -357,6 +357,7 @@ impl SelfLearningEngine {
             .record_result(profile, TuningRecommendation::default(), latency_us);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn feedback_unified(
         &mut self,
         dim: usize,

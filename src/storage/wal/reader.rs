@@ -128,6 +128,7 @@ impl WalReader {
     }
 
     /// 验证校验和（ARIES: 使用 crc32fast 覆盖所有字段，与 writer 一致）
+    #[allow(clippy::too_many_arguments)]
     fn validate_checksum_full(
         &self,
         lsn: u64,

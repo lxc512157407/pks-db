@@ -2,7 +2,7 @@
 //! proptest ≥3：CRDT 合并的幂等性、与副本 ID 无关、数字字段取 max、深嵌套不 panic。
 
 use proptest::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use pks_db::storage::crdt::merge_data;
 

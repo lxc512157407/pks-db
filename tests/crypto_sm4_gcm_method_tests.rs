@@ -11,8 +11,8 @@
 //! - 步骤 G：每条拒绝路径显式断言 None
 //! - 方法 API ↔ 自由函数 API 互通性不变量（nonce 抽取后可互解）
 
-use pks_db::crypto::sm4::gcm::sm4_gcm_decrypt;
 use pks_db::crypto::sm4::Sm4Cipher;
+use pks_db::crypto::sm4::gcm::sm4_gcm_decrypt;
 use proptest::prelude::*;
 
 const KEY: [u8; 16] = [0x42u8; 16];
@@ -50,7 +50,11 @@ fn method_output_layout_is_nonce_tag_ciphertext() {
         let sealed = cipher.encrypt_with_random_nonce(pt, b"aad").expect("加密");
 
         // Assert — 布局：12 nonce + 16 tag + 明文等长密文
-        assert_eq!(sealed.len(), 12 + 16 + pt.len(), "密文长度应为 28 + 明文长度");
+        assert_eq!(
+            sealed.len(),
+            12 + 16 + pt.len(),
+            "密文长度应为 28 + 明文长度"
+        );
         assert_eq!(sealed[12..28].len(), 16, "tag 区应为 16 字节");
     }
 }
@@ -102,35 +106,53 @@ fn method_decrypt_rejects_truncated_ciphertext() {
 #[test]
 fn method_decrypt_rejects_tampered_tag() {
     let cipher = Sm4Cipher::new(&KEY);
-    let sealed = cipher.encrypt_with_random_nonce(b"payload", b"aad").expect("加密");
+    let sealed = cipher
+        .encrypt_with_random_nonce(b"payload", b"aad")
+        .expect("加密");
 
     // 翻转 tag 首字节（offset 12）
     let mut bad = sealed.clone();
     bad[12] ^= 0xFF;
-    assert_eq!(cipher.decrypt_with_random_nonce(&bad, b"aad"), None, "tag 篡改应拒绝");
+    assert_eq!(
+        cipher.decrypt_with_random_nonce(&bad, b"aad"),
+        None,
+        "tag 篡改应拒绝"
+    );
 
     // 翻转 tag 末字节（offset 27）
     let mut bad2 = sealed;
     bad2[27] ^= 0x01;
-    assert_eq!(cipher.decrypt_with_random_nonce(&bad2, b"aad"), None, "tag 末字节篡改应拒绝");
+    assert_eq!(
+        cipher.decrypt_with_random_nonce(&bad2, b"aad"),
+        None,
+        "tag 末字节篡改应拒绝"
+    );
 }
 
 /// 篡改密文区任一字节 → 认证失败返回 None。
 #[test]
 fn method_decrypt_rejects_tampered_ciphertext() {
     let cipher = Sm4Cipher::new(&KEY);
-    let sealed = cipher.encrypt_with_random_nonce(b"payload-xyz", b"aad").expect("加密");
+    let sealed = cipher
+        .encrypt_with_random_nonce(b"payload-xyz", b"aad")
+        .expect("加密");
 
     let mut bad = sealed.clone();
     bad[30] ^= 0xFF; // 密文区首字节（offset 28）
-    assert_eq!(cipher.decrypt_with_random_nonce(&bad, b"aad"), None, "密文篡改应拒绝");
+    assert_eq!(
+        cipher.decrypt_with_random_nonce(&bad, b"aad"),
+        None,
+        "密文篡改应拒绝"
+    );
 }
 
 /// AAD 不一致 → 认证失败返回 None。
 #[test]
 fn method_decrypt_rejects_mismatched_aad() {
     let cipher = Sm4Cipher::new(&KEY);
-    let sealed = cipher.encrypt_with_random_nonce(b"payload", b"correct-aad").expect("加密");
+    let sealed = cipher
+        .encrypt_with_random_nonce(b"payload", b"correct-aad")
+        .expect("加密");
 
     assert_eq!(
         cipher.decrypt_with_random_nonce(&sealed, b"wrong-aad"),
@@ -143,7 +165,9 @@ fn method_decrypt_rejects_mismatched_aad() {
 #[test]
 fn method_decrypt_rejects_wrong_key() {
     let seal_cipher = Sm4Cipher::new(&KEY);
-    let sealed = seal_cipher.encrypt_with_random_nonce(b"secret", b"aad").expect("加密");
+    let sealed = seal_cipher
+        .encrypt_with_random_nonce(b"secret", b"aad")
+        .expect("加密");
 
     let other_cipher = Sm4Cipher::new(&[0x99u8; 16]);
     assert_eq!(
@@ -162,10 +186,14 @@ fn method_decrypt_rejects_wrong_key() {
 fn method_handles_empty_plaintext_and_empty_aad() {
     let cipher = Sm4Cipher::new(&KEY);
 
-    let sealed = cipher.encrypt_with_random_nonce(b"", b"").expect("空明文加密");
+    let sealed = cipher
+        .encrypt_with_random_nonce(b"", b"")
+        .expect("空明文加密");
     assert_eq!(sealed.len(), 28, "空明文密文应仅 nonce+tag=28 字节");
 
-    let recovered = cipher.decrypt_with_random_nonce(&sealed, b"").expect("应认证通过");
+    let recovered = cipher
+        .decrypt_with_random_nonce(&sealed, b"")
+        .expect("应认证通过");
     assert!(recovered.is_empty(), "空明文解密应为空");
 }
 

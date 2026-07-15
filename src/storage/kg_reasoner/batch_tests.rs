@@ -73,7 +73,7 @@ fn execute_op_transitive_closure_returns_reachable() {
     assert_eq!(result.operator, "transitive_closure");
     let count = result.aggregate_value.as_ref().and_then(|v| v.as_u64());
     assert!(
-        count.map_or(false, |n| n >= 1),
+        count.is_some_and(|n| n >= 1),
         "传递闭包应至少含 1 个可达节点，实际: {:?}",
         count
     );

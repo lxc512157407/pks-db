@@ -96,6 +96,7 @@ mod normalize_tests {
         assert_eq!(normalize_field_value(&json!(1.50)), "1.5");
     }
 
+    #[allow(clippy::approx_constant)]
     #[test]
     fn normalize_float_preserves_significant_digits() {
         assert_eq!(normalize_field_value(&json!(3.14159)), "3.14159");
@@ -405,6 +406,7 @@ mod normalize_tests {
 
     /// 🔴 BUG-5：精度截断碰撞
     /// 超过15位小数精度但 < 16 位的值会被四舍五入
+    #[allow(clippy::excessive_precision)]
     #[test]
     fn bug_precision_truncation_collision() {
         // 这两个 f64 值在小数第16位不同
@@ -429,6 +431,7 @@ mod normalize_tests {
 
     /// Fuzz：规范化结果 round-trip — parse 回的 f64 应等于原值（或其零归一化）
     /// 这保证索引等值查询不会因规范化丢失精度而错误匹配。
+    #[allow(clippy::approx_constant)]
     #[test]
     fn fuzz_normalize_roundtrip_preserves_value() {
         let test_values: Vec<f64> = vec![

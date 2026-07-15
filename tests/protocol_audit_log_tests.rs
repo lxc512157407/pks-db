@@ -170,8 +170,10 @@ fn manager_audit_records_and_query_returns_entries() {
     let mgr = AuditLogManager::new();
     let filters = HashMap::new();
 
-    mgr.audit("agent-A", input("insert", "users", &filters)).expect("audit 应成功");
-    mgr.audit("agent-B", input("insert", "orders", &filters)).expect("audit 应成功");
+    mgr.audit("agent-A", input("insert", "users", &filters))
+        .expect("audit 应成功");
+    mgr.audit("agent-B", input("insert", "orders", &filters))
+        .expect("audit 应成功");
 
     assert_eq!(mgr.audit_log_count(), 2, "应记录 2 条");
 
@@ -183,8 +185,11 @@ fn manager_audit_records_and_query_returns_entries() {
     assert_eq!(all[0].trace_id.as_deref(), Some("trace-1"));
     assert_eq!(all[0].ip.as_deref(), Some("10.0.0.1"));
     // 时间戳为 ISO 8601 格式（含 T 与 Z）
-    assert!(all[0].timestamp.ends_with('Z') && all[0].timestamp.contains('T'),
-        "时间戳应为 ISO 8601，实际 {}", all[0].timestamp);
+    assert!(
+        all[0].timestamp.ends_with('Z') && all[0].timestamp.contains('T'),
+        "时间戳应为 ISO 8601，实际 {}",
+        all[0].timestamp
+    );
 }
 
 /// query_audit_log 带 table_filter 分支（步骤 G）。
@@ -228,11 +233,16 @@ fn global_shim_audit_query_count_are_consistent() {
 
     // Assert — count 至少递增 1，query 能读到刚写入的表
     let after = audit_log_count();
-    assert!(after > before, "全局 audit 后 count 应递增（{before} → {after}）");
+    assert!(
+        after > before,
+        "全局 audit 后 count 应递增（{before} → {after}）"
+    );
 
     let entries = query_audit_log(1000, Some("global_table"));
     assert!(
-        entries.iter().any(|e| e.agent_id == "global-agent" && e.table == "global_table"),
+        entries
+            .iter()
+            .any(|e| e.agent_id == "global-agent" && e.table == "global_table"),
         "全局 query 应能读到刚写入的 global_table 条目"
     );
 }

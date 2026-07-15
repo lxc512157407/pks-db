@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use proptest::prelude::*;
 
-use pks_db::config::env_override::{apply_env_overrides_with, EnvReader};
 use pks_db::config::PksConfig;
+use pks_db::config::env_override::{EnvReader, apply_env_overrides_with};
 
 struct MockEnv(HashMap<String, String>);
 impl MockEnv {

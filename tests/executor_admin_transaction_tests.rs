@@ -4,9 +4,9 @@
 
 use serde_json::json;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 
 fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open_memory 失败");
@@ -40,7 +40,9 @@ fn execute_metrics_returns_snapshot() {
     let db = make_db();
     // 先做一次查询让计数器非零
     let _ = db.execute(&req(DsqpOperation::Select));
-    let resp = db.execute(&req(DsqpOperation::Metrics)).expect("metrics ok");
+    let resp = db
+        .execute(&req(DsqpOperation::Metrics))
+        .expect("metrics ok");
     assert_eq!(resp.status, "ok");
     assert_eq!(resp.operation, "metrics");
     assert_eq!(resp.data.len(), 1);

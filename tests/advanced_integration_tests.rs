@@ -530,7 +530,8 @@ async fn test_data_persistence_across_reopen() {
 
         // 表已经从持久化中恢复，无需再次创建
         // 验证表是否存在
-        let entity = db.get_entity("persist_users")
+        let entity = db
+            .get_entity("persist_users")
             .expect("table should exist after reopen");
         assert_eq!(entity.table_name, "persist_users");
 

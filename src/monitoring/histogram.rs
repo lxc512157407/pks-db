@@ -10,6 +10,7 @@ use std::time::Duration;
 #[derive(Debug)]
 pub struct Histogram {
     /// 名称
+    #[allow(dead_code)]
     name: String,
     /// 观察值列表（简化实现，实际应使用更高效的算法）
     values: Arc<RwLock<Vec<Duration>>>,

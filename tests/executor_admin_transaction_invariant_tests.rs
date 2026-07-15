@@ -3,9 +3,9 @@
 
 use proptest::prelude::*;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 
 fn make_db() -> PksDb {
     let db = PksDb::open_memory().unwrap();

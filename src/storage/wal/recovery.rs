@@ -317,7 +317,7 @@ impl AriesRecovery {
         }
 
         // 按 LSN 逆序排列（最新的先回滚）
-        undo_entries.sort_by(|a, b| b.lsn.cmp(&a.lsn));
+        undo_entries.sort_by_key(|b| std::cmp::Reverse(b.lsn));
 
         tracing::info!(
             undo_count = undo_entries.len(),

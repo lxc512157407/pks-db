@@ -155,6 +155,12 @@ impl TtlManager {
         self.read_map().map(|map| map.len()).unwrap_or(0)
     }
 
+    /// 判断是否为空
+    #[doc(hidden)]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// H67 修复：通知 cleanup worker 优雅退出
     ///
     /// 在进程关闭/数据库 close 时调用。

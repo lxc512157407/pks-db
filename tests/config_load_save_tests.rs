@@ -17,10 +17,7 @@ fn load_nonexistent_file_returns_error() {
     let err = result.expect_err("不存在的文件应返回 Err");
     let msg = err.to_string();
     // 用户友好 Display 不应暴露路径细节（铁律 19），但应表明是配置/IO 错误
-    assert!(
-        !msg.is_empty(),
-        "load 错误应有非空消息"
-    );
+    assert!(!msg.is_empty(), "load 错误应有非空消息");
 }
 
 /// save → load 往返：默认配置序列化到临时文件再读回，应与原配置相等。
@@ -30,9 +27,7 @@ fn save_then_load_roundtrips_default_config() {
     let original = PksConfig::default();
     let tmp = tempfile::NamedTempFile::new().expect("创建临时文件应成功");
     // Act — save
-    original
-        .save(tmp.path())
-        .expect("save 默认配置应成功");
+    original.save(tmp.path()).expect("save 默认配置应成功");
     // Act — load 回来
     let loaded = PksConfig::load(tmp.path()).expect("load 刚保存的配置应成功");
 
@@ -57,9 +52,15 @@ fn save_then_load_preserves_non_default_values() {
     tmp.flush().ok();
 
     let loaded = PksConfig::load(tmp.path()).expect("load 应成功");
-    assert_eq!(loaded.bitcask.region_size_mb, 128, "region_size_mb 应持久化");
+    assert_eq!(
+        loaded.bitcask.region_size_mb, 128,
+        "region_size_mb 应持久化"
+    );
     assert_eq!(loaded.hnsw.m, 24, "hnsw.m 应持久化");
-    assert!((loaded.bm25.k1 - 1.5).abs() < f32::EPSILON, "bm25.k1 应持久化");
+    assert!(
+        (loaded.bm25.k1 - 1.5).abs() < f32::EPSILON,
+        "bm25.k1 应持久化"
+    );
 }
 
 /// 含未知字段的 TOML 仍应加载成功（未知字段被忽略，不阻止启动）。

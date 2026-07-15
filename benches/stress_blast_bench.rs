@@ -993,20 +993,35 @@ fn blast_mixed_type_operations() {
 }
 
 fn main() {
-    println!("\n>>> blast_many_small_inserts"); blast_many_small_inserts();
-    println!("\n>>> blast_100_threads_concurrent_insert"); blast_100_threads_concurrent_insert();
-    println!("\n>>> blast_concurrent_read_write_mixed"); blast_concurrent_read_write_mixed();
-    println!("\n>>> blast_rapid_db_create_drop"); blast_rapid_db_create_drop();
-    println!("\n>>> blast_rapid_table_create_drop"); blast_rapid_table_create_drop();
-    println!("\n>>> blast_insert_nan_infinity_values"); blast_insert_nan_infinity_values();
-    println!("\n>>> blast_insert_very_long_strings"); blast_insert_very_long_strings();
-    println!("\n>>> blast_insert_special_characters"); blast_insert_special_characters();
-    println!("\n>>> blast_large_batch_select"); blast_large_batch_select();
-    println!("\n>>> blast_complex_filter_query"); blast_complex_filter_query();
-    println!("\n>>> blast_insert_delete_cycle"); blast_insert_delete_cycle();
-    println!("\n>>> blast_boundary_id_values"); blast_boundary_id_values();
-    println!("\n>>> blast_rapid_operations"); blast_rapid_operations();
-    println!("\n>>> blast_error_recovery_stress"); blast_error_recovery_stress();
-    println!("\n>>> blast_mixed_type_operations"); blast_mixed_type_operations();
+    println!("\n>>> blast_many_small_inserts");
+    blast_many_small_inserts();
+    println!("\n>>> blast_100_threads_concurrent_insert");
+    blast_100_threads_concurrent_insert();
+    println!("\n>>> blast_concurrent_read_write_mixed");
+    blast_concurrent_read_write_mixed();
+    println!("\n>>> blast_rapid_db_create_drop");
+    blast_rapid_db_create_drop();
+    println!("\n>>> blast_rapid_table_create_drop");
+    blast_rapid_table_create_drop();
+    println!("\n>>> blast_insert_nan_infinity_values");
+    blast_insert_nan_infinity_values();
+    println!("\n>>> blast_insert_very_long_strings");
+    blast_insert_very_long_strings();
+    println!("\n>>> blast_insert_special_characters");
+    blast_insert_special_characters();
+    println!("\n>>> blast_large_batch_select");
+    blast_large_batch_select();
+    println!("\n>>> blast_complex_filter_query");
+    blast_complex_filter_query();
+    println!("\n>>> blast_insert_delete_cycle");
+    blast_insert_delete_cycle();
+    println!("\n>>> blast_boundary_id_values");
+    blast_boundary_id_values();
+    println!("\n>>> blast_rapid_operations");
+    blast_rapid_operations();
+    println!("\n>>> blast_error_recovery_stress");
+    blast_error_recovery_stress();
+    println!("\n>>> blast_mixed_type_operations");
+    blast_mixed_type_operations();
     println!("\n[stress_blast_bench] 完成");
 }

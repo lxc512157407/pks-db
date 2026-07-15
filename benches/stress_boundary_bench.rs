@@ -590,16 +590,27 @@ fn boundary_test_delete_query_consistency() {
 // 铁律 9：真正修复问题（禁止掩饰）
 
 fn main() {
-    println!("\n>>> stress_test_insert_1000_records"); stress_test_insert_1000_records();
-    println!("\n>>> stress_test_insert_10000_records"); stress_test_insert_10000_records();
-    println!("\n>>> stress_test_concurrent_inserts"); stress_test_concurrent_inserts();
-    println!("\n>>> boundary_test_pagination_consistency"); boundary_test_pagination_consistency();
-    println!("\n>>> boundary_test_pagination_last_page"); boundary_test_pagination_last_page();
-    println!("\n>>> boundary_test_filter_gt_lt_combination"); boundary_test_filter_gt_lt_combination();
-    println!("\n>>> boundary_test_filter_in_empty_array"); boundary_test_filter_in_empty_array();
-    println!("\n>>> boundary_test_upsert_semantics"); boundary_test_upsert_semantics();
-    println!("\n>>> boundary_test_insert_query_consistency"); boundary_test_insert_query_consistency();
-    println!("\n>>> boundary_test_update_query_consistency"); boundary_test_update_query_consistency();
-    println!("\n>>> boundary_test_delete_query_consistency"); boundary_test_delete_query_consistency();
+    println!("\n>>> stress_test_insert_1000_records");
+    stress_test_insert_1000_records();
+    println!("\n>>> stress_test_insert_10000_records");
+    stress_test_insert_10000_records();
+    println!("\n>>> stress_test_concurrent_inserts");
+    stress_test_concurrent_inserts();
+    println!("\n>>> boundary_test_pagination_consistency");
+    boundary_test_pagination_consistency();
+    println!("\n>>> boundary_test_pagination_last_page");
+    boundary_test_pagination_last_page();
+    println!("\n>>> boundary_test_filter_gt_lt_combination");
+    boundary_test_filter_gt_lt_combination();
+    println!("\n>>> boundary_test_filter_in_empty_array");
+    boundary_test_filter_in_empty_array();
+    println!("\n>>> boundary_test_upsert_semantics");
+    boundary_test_upsert_semantics();
+    println!("\n>>> boundary_test_insert_query_consistency");
+    boundary_test_insert_query_consistency();
+    println!("\n>>> boundary_test_update_query_consistency");
+    boundary_test_update_query_consistency();
+    println!("\n>>> boundary_test_delete_query_consistency");
+    boundary_test_delete_query_consistency();
     println!("\n[stress_boundary_bench] 完成");
 }

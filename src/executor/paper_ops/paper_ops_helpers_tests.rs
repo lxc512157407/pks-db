@@ -3,7 +3,7 @@
 //! 覆盖视图参数解析（parse_create_view_params/parse_view_type）+ 响应构建
 //! （build_view_created/error/query_response、invalid_view_response、batch_search_store_not_found）
 //! + parse_batch_search_params 默认值。排除 collect_batch_search_results（VectorStore 耦合）。
-//! 既有 tests/paper_operations_helpers_tests.rs 走 public API 无法直达这些 helper（16.60% 根因）。
+//!   既有 tests/paper_operations_helpers_tests.rs 走 public API 无法直达这些 helper（16.60% 根因）。
 
 use super::*;
 use crate::storage::materialized_view::{AggFn, ViewQueryResult};

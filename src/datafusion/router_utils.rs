@@ -2,7 +2,10 @@
 //!
 //! 提供表名提取、缓存失效、SQL复杂度检测等辅助功能。
 
-use sqlparser::ast::{Expr, FromTable, GroupByExpr, ObjectName, SelectItem, SetExpr, Statement, TableFactor, TableObject};
+use sqlparser::ast::{
+    Expr, FromTable, GroupByExpr, ObjectName, SelectItem, SetExpr, Statement, TableFactor,
+    TableObject,
+};
 
 /// 提取 SELECT 涉及的全部表名（FROM 主表 + JOIN 表），供执行缓存按表失效。
 ///

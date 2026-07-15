@@ -1,6 +1,6 @@
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -116,7 +116,7 @@ impl GroupCommitWal {
     /// 相较循环调用 `write_async`，N 条记录的：
     /// - 原子 LSN 分配次数：N → 1
     /// - channel send 次数：N → 1
-    /// 返回每条 entry 对应的 LSN（按入参顺序连续递增）。
+    ///   返回每条 entry 对应的 LSN（按入参顺序连续递增）。
     pub fn write_batch_async(&self, mut entries: Vec<WalEntry>) -> io::Result<Vec<u64>> {
         if entries.is_empty() {
             return Ok(Vec::new());
@@ -124,13 +124,11 @@ impl GroupCommitWal {
         // 1 次原子操作分配连续 LSN 区间 [start, start + n)
         let n = entries.len() as u64;
         let start = self.lsn.fetch_add(n, Ordering::SeqCst);
-        let mut next_lsn = start;
         let mut lsns = Vec::with_capacity(entries.len());
-        for entry in &mut entries {
+        for (next_lsn, entry) in (start..).zip(entries.iter_mut()) {
             entry.lsn = next_lsn;
             entry.checksum = entry.compute_checksum();
             lsns.push(next_lsn);
-            next_lsn += 1;
         }
         // 1 次 channel send 携带全部 entries
         let req = WalWriteRequest {

@@ -39,7 +39,11 @@ fn h1_repeated_same_id_triggers_cache_hit() {
     let h1_first = session.h1(b"Bob").expect("首次 h1");
     let h1_second = session.h1(b"Bob").expect("二次 h1");
 
-    assert_eq!(h1_first.to_bytes_be(), h1_second.to_bytes_be(), "缓存值应一致");
+    assert_eq!(
+        h1_first.to_bytes_be(),
+        h1_second.to_bytes_be(),
+        "缓存值应一致"
+    );
     let stats = session.stats();
     assert_eq!(stats.id_misses, 1);
     assert_eq!(stats.id_hits, 1, "二次调用应记 hit");
@@ -54,7 +58,11 @@ fn h1_different_ids_each_trigger_miss_with_distinct_values() {
     let h1a = session.h1(b"UserA").expect("h1 A");
     let h1b = session.h1(b"UserB").expect("h1 B");
 
-    assert_ne!(h1a.to_bytes_be(), h1b.to_bytes_be(), "不同 ID 应产生不同 h1");
+    assert_ne!(
+        h1a.to_bytes_be(),
+        h1b.to_bytes_be(),
+        "不同 ID 应产生不同 h1"
+    );
     let stats = session.stats();
     assert_eq!(stats.id_misses, 2);
     assert_eq!(stats.id_hits, 0);
@@ -72,7 +80,11 @@ fn q_id_first_call_computes_point() {
 
     let q_id = session.q_id(b"Alice").expect("q_id 计算");
 
-    assert_eq!(q_id.x.a.v.to_bytes_be().len(), 32, "Q_ID.x.a.v 应为 32 字节");
+    assert_eq!(
+        q_id.x.a.v.to_bytes_be().len(),
+        32,
+        "Q_ID.x.a.v 应为 32 字节"
+    );
     assert_eq!(session.stats().id_misses, 1);
 }
 
@@ -149,7 +161,10 @@ fn verify_accepts_valid_signature() {
     let sig = Sm9Signature::sign(&user_key, message).expect("签名");
 
     let mut session = Sm9Session::new(&master);
-    assert!(session.verify(b"Alice", message, &sig), "正确签名应验证通过");
+    assert!(
+        session.verify(b"Alice", message, &sig),
+        "正确签名应验证通过"
+    );
 }
 
 /// verify 对篡改消息返回 false。
@@ -161,7 +176,10 @@ fn verify_rejects_tampered_message() {
     let sig = Sm9Signature::sign(&user_key, b"original message").expect("签名");
 
     let mut session = Sm9Session::new(&master);
-    assert!(!session.verify(b"Alice", b"tampered message", &sig), "篡改消息应验证失败");
+    assert!(
+        !session.verify(b"Alice", b"tampered message", &sig),
+        "篡改消息应验证失败"
+    );
 }
 
 /// verify 对错误用户 ID 返回 false。
@@ -173,7 +191,10 @@ fn verify_rejects_wrong_user_id() {
     let sig = Sm9Signature::sign(&user_key, b"message").expect("签名");
 
     let mut session = Sm9Session::new(&master);
-    assert!(!session.verify(b"Bob", b"message", &sig), "错误 ID 应验证失败");
+    assert!(
+        !session.verify(b"Bob", b"message", &sig),
+        "错误 ID 应验证失败"
+    );
 }
 
 // ===========================================================================
@@ -263,7 +284,11 @@ fn cache_truncates_to_cap_after_33_unique_ids() {
 
     // ID_0 已被淘汰 → miss
     session.h1(&[b'U', 0u8]).expect("h1 re-miss");
-    assert_eq!(session.stats().id_misses, 34, "ID_0 被淘汰后重新插入应为 miss");
+    assert_eq!(
+        session.stats().id_misses,
+        34,
+        "ID_0 被淘汰后重新插入应为 miss"
+    );
 }
 
 // ===========================================================================

@@ -18,8 +18,8 @@ use thiserror::Error;
 
 // 重新导出辅助函数
 pub use router_utils::{
-    collect_table, expr_has_function, expr_has_subquery, is_complex_statement, leaf_name,
-    proj_has_function, statement_table_names, write_invalidation_for_stmt, InvalidationScope,
+    InvalidationScope, collect_table, expr_has_function, expr_has_subquery, is_complex_statement,
+    leaf_name, proj_has_function, statement_table_names, write_invalidation_for_stmt,
 };
 
 /// 工作项1：成本感知路由的大表阈值。
@@ -393,7 +393,9 @@ mod cost_routing_tests {
         let req = DsqpRequest {
             table: "users".to_string(),
             operation: DsqpOperation::Query,
-            filters: vec![("status".to_string(), json!("active"))].into_iter().collect(),
+            filters: vec![("status".to_string(), json!("active"))]
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
 
@@ -409,7 +411,9 @@ mod cost_routing_tests {
         let req = DsqpRequest {
             table: "users".to_string(),
             operation: DsqpOperation::Query,
-            filters: vec![("name".to_string(), json!("user1"))].into_iter().collect(),
+            filters: vec![("name".to_string(), json!("user1"))]
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
 

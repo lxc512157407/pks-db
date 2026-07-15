@@ -118,7 +118,7 @@ mod context_tests {
 
     #[test]
     fn set_block_zone_map_out_of_bounds() {
-        let mut ctx = TableFilterContext::new(2);
+        let ctx = TableFilterContext::new(2);
         // 越界不应 panic（使用空 HashMap 测试）
         // 不实际调用 set_block_zone_map 因为 ZoneMap 没有 Default
         assert_eq!(ctx.block_metas.len(), 2);
@@ -126,7 +126,7 @@ mod context_tests {
 
     #[test]
     fn set_block_bloom_out_of_bounds() {
-        let mut ctx = TableFilterContext::new(2);
+        let ctx = TableFilterContext::new(2);
         // 越界不应 panic（不实际调用因为 FieldBloomFilters 可能没有 Default）
         assert_eq!(ctx.block_metas.len(), 2);
     }

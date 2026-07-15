@@ -3,7 +3,6 @@ pub mod audit_log;
 pub mod audit_log_helpers;
 pub mod event;
 pub mod filter;
-pub mod update_operations;
 pub mod operation;
 mod operation_helpers;
 pub mod request;
@@ -14,6 +13,7 @@ pub mod response_error;
 pub mod response_error_code;
 pub mod response_warning;
 pub mod types;
+pub mod update_operations;
 pub mod validate;
 
 // Re-export all public types so external `use crate::protocol::X` still works

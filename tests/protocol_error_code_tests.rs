@@ -8,7 +8,11 @@ use pks_db::protocol::response_error_code::DsqpErrorCode;
 const OPS: &[(DsqpErrorCode, &str, bool)] = &[
     (DsqpErrorCode::TableNotFound, "TABLE_NOT_FOUND", false),
     (DsqpErrorCode::FieldNotFound, "FIELD_NOT_FOUND", false),
-    (DsqpErrorCode::OperationNotSupported, "OPERATION_NOT_SUPPORTED", false),
+    (
+        DsqpErrorCode::OperationNotSupported,
+        "OPERATION_NOT_SUPPORTED",
+        false,
+    ),
     (DsqpErrorCode::InvalidFilter, "INVALID_FILTER", false),
     (DsqpErrorCode::InvalidType, "INVALID_TYPE", false),
     (DsqpErrorCode::MissingRequired, "MISSING_REQUIRED", false),
@@ -16,22 +20,46 @@ const OPS: &[(DsqpErrorCode, &str, bool)] = &[
     (DsqpErrorCode::NotFound, "NOT_FOUND", false),
     (DsqpErrorCode::InvalidRequest, "INVALID_REQUEST", false),
     (DsqpErrorCode::CapacityExceeded, "CAPACITY_EXCEEDED", false),
-    (DsqpErrorCode::ForeignKeyViolation, "FOREIGN_KEY_VIOLATION", false),
+    (
+        DsqpErrorCode::ForeignKeyViolation,
+        "FOREIGN_KEY_VIOLATION",
+        false,
+    ),
     (DsqpErrorCode::NotNullViolation, "NOT_NULL_VIOLATION", false),
-    (DsqpErrorCode::TransactionNotFound, "TRANSACTION_NOT_FOUND", false),
-    (DsqpErrorCode::TransactionConflict, "TRANSACTION_CONFLICT", true),
-    (DsqpErrorCode::TransactionTimeout, "TRANSACTION_TIMEOUT", true),
+    (
+        DsqpErrorCode::TransactionNotFound,
+        "TRANSACTION_NOT_FOUND",
+        false,
+    ),
+    (
+        DsqpErrorCode::TransactionConflict,
+        "TRANSACTION_CONFLICT",
+        true,
+    ),
+    (
+        DsqpErrorCode::TransactionTimeout,
+        "TRANSACTION_TIMEOUT",
+        true,
+    ),
     (DsqpErrorCode::ActionNotAllowed, "ACTION_NOT_ALLOWED", false),
     (DsqpErrorCode::SsrfBlocked, "SSRF_BLOCKED", false),
     (DsqpErrorCode::ConfirmRequired, "CONFIRM_REQUIRED", true),
-    (DsqpErrorCode::BatchLimitExceeded, "BATCH_LIMIT_EXCEEDED", false),
+    (
+        DsqpErrorCode::BatchLimitExceeded,
+        "BATCH_LIMIT_EXCEEDED",
+        false,
+    ),
     (DsqpErrorCode::VectorDimLimit, "VECTOR_DIM_LIMIT", false),
     (DsqpErrorCode::ResultTruncated, "RESULT_TRUNCATED", false),
     (DsqpErrorCode::RateLimited, "RATE_LIMITED", true),
     (DsqpErrorCode::NotSupported, "NOT_SUPPORTED", false),
     (DsqpErrorCode::EngineError, "ENGINE_ERROR", true),
     (DsqpErrorCode::Timeout, "TIMEOUT", true),
-    (DsqpErrorCode::ServiceUnavailable, "SERVICE_UNAVAILABLE", true),
+    (
+        DsqpErrorCode::ServiceUnavailable,
+        "SERVICE_UNAVAILABLE",
+        true,
+    ),
     (DsqpErrorCode::CacheStale, "CACHE_STALE", true),
     (DsqpErrorCode::InternalError, "INTERNAL_ERROR", false),
 ];
@@ -41,7 +69,12 @@ fn each_named_variant_maps_to_expected_str_and_retryability() {
     // Act & Assert：每个 as_str/retryable 臂都被覆盖
     for (code, expect_str, expect_retry) in OPS {
         assert_eq!(code.as_str(), *expect_str);
-        assert_eq!(code.retryable(), *expect_retry, "{:?} retryable 不匹配", code);
+        assert_eq!(
+            code.retryable(),
+            *expect_retry,
+            "{:?} retryable 不匹配",
+            code
+        );
     }
     // 守护：变体数变化时此断言会提醒更新表
     assert_eq!(OPS.len(), 28);

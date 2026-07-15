@@ -77,8 +77,8 @@ pub fn check_auth(req: &Request<hyper::body::Incoming>, api_key: &Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hyper::{Request, Method};
     use hyper::body::Incoming;
+    use hyper::{Method, Request};
 
     #[test]
     fn test_check_auth_with_valid_key() {

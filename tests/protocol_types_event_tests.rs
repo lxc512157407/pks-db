@@ -16,7 +16,10 @@ use std::collections::HashMap;
 
 #[test]
 fn pagination_roundtrip_and_offset_default() {
-    let p = Pagination { limit: 10, offset: 5 };
+    let p = Pagination {
+        limit: 10,
+        offset: 5,
+    };
     let v = serde_json::to_value(&p).unwrap();
     assert_eq!(v["limit"], 10);
     assert_eq!(v["offset"], 5);
@@ -53,8 +56,13 @@ fn update_operation_variants_serde() {
         let v = serde_json::to_value(op).unwrap();
         assert!(v.get(*tag).is_some(), "newtype 变体 {tag} 应序列化为对象键");
         // round-trip
-        let back: UpdateOperation = serde_json::from_str(&serde_json::to_string(op).unwrap()).unwrap();
-        assert_eq!(serde_json::to_value(&back).unwrap(), v, "{tag} 变体往返后序列化应一致");
+        let back: UpdateOperation =
+            serde_json::from_str(&serde_json::to_string(op).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&back).unwrap(),
+            v,
+            "{tag} 变体往返后序列化应一致"
+        );
     }
     let unit_cases: Vec<(UpdateOperation, &str)> = vec![
         (UpdateOperation::Unset, "unset"),
@@ -64,8 +72,13 @@ fn update_operation_variants_serde() {
     for (op, tag) in &unit_cases {
         let v = serde_json::to_value(op).unwrap();
         assert_eq!(v.as_str(), Some(*tag), "单元变体 {tag} 应序列化为字符串");
-        let back: UpdateOperation = serde_json::from_str(&serde_json::to_string(op).unwrap()).unwrap();
-        assert_eq!(serde_json::to_value(&back).unwrap(), v, "{tag} 变体往返后序列化应一致");
+        let back: UpdateOperation =
+            serde_json::from_str(&serde_json::to_string(op).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&back).unwrap(),
+            v,
+            "{tag} 变体往返后序列化应一致"
+        );
     }
 }
 

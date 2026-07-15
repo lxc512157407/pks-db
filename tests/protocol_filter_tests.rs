@@ -100,7 +100,10 @@ fn string_operators_parse_correctly() {
     ] {
         let parsed = parse_filter("f", &json!({ op_key: expect }));
         let got = match parsed {
-            FilterOp::Like(s) | FilterOp::NotLike(s) | FilterOp::Regex(s) | FilterOp::Contains(s)
+            FilterOp::Like(s)
+            | FilterOp::NotLike(s)
+            | FilterOp::Regex(s)
+            | FilterOp::Contains(s)
             | FilterOp::Type(s) => s,
             other => panic!("{op_key} → {other:?}"),
         };

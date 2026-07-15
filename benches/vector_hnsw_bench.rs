@@ -6,7 +6,7 @@
 //! helper（SimpleRng/random_vector/brute_force_top_k/compute_recall）原文件其余
 //! 19 个单测仍在用，故此处复制一份。
 
-use pks_db::storage::vector::{distance, normalize, DistanceMetric, HnswConfig, HnswIndex};
+use pks_db::storage::vector::{DistanceMetric, HnswConfig, HnswIndex, distance, normalize};
 
 /// 简单 RNG (XorShift64)
 struct SimpleRng {

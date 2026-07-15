@@ -29,6 +29,7 @@ pub enum ActionType {
 
 impl ActionType {
     /// 从字符串解析动作类型
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "webhook" => ActionType::Webhook,

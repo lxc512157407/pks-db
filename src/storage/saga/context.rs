@@ -131,7 +131,7 @@ mod context_tests {
     #[test]
     fn step_output_independent_of_id() {
         let mut ctx1 = TransactionContext::new("id1");
-        let mut ctx2 = TransactionContext::new("id2");
+        let ctx2 = TransactionContext::new("id2");
 
         ctx1.record_step_output("step", DsqpResponse::default());
         assert!(ctx1.step_output("step").is_some());

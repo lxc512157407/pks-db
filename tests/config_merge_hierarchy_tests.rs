@@ -4,7 +4,7 @@
 //! 因此通过 load 路径覆盖（空 TOML→version=0 分支；显式 version=1→no-op 分支）。
 
 use pks_db::config::{
-    BitcaskConfigOverride, ConfigHierarchy, ConfigOverride, PksConfig, PKS_CONFIG_VERSION,
+    BitcaskConfigOverride, ConfigHierarchy, ConfigOverride, PKS_CONFIG_VERSION, PksConfig,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -12,7 +12,12 @@ use std::path::PathBuf;
 fn unique_tmp(name: &str) -> PathBuf {
     let mut p = std::env::temp_dir();
     // 用进程 id + 名字避免并发与残留冲突
-    p.push(format!("pks_cov_r1_{}_{}{}", std::process::id(), name, ".toml"));
+    p.push(format!(
+        "pks_cov_r1_{}_{}{}",
+        std::process::id(),
+        name,
+        ".toml"
+    ));
     p
 }
 
@@ -72,7 +77,10 @@ fn hierarchy_instance_override_wins_over_global() {
     let got = h.get(Some("inst_a"), None);
     assert_eq!(got.bitcask.region_size_mb, 128);
     // 未覆盖字段沿用 global
-    assert_eq!(got.bitcask.gc_threshold_regions, global.bitcask.gc_threshold_regions);
+    assert_eq!(
+        got.bitcask.gc_threshold_regions,
+        global.bitcask.gc_threshold_regions
+    );
 }
 
 #[test]
@@ -103,7 +111,10 @@ fn hierarchy_table_wins_over_instance_and_global() {
     assert_eq!(got.bitcask.region_size_mb, 200);
     // table 覆盖只设了 region_size_mb，其余沿用 instance 解析后的值
     let inst_resolved = h.get(Some("inst_a"), None);
-    assert_eq!(got.bitcask.gc_threshold_regions, inst_resolved.bitcask.gc_threshold_regions);
+    assert_eq!(
+        got.bitcask.gc_threshold_regions,
+        inst_resolved.bitcask.gc_threshold_regions
+    );
 }
 
 #[test]
@@ -135,12 +146,12 @@ fn hierarchy_save_load_binary_roundtrip() {
     let _ = fs::remove_file(&path);
 
     assert_eq!(loaded.get(None, None), global);
+    assert_eq!(loaded.get(None, Some("tbl_rt")).bitcask.region_size_mb, 256);
     assert_eq!(
-        loaded.get(None, Some("tbl_rt")).bitcask.region_size_mb,
-        256
-    );
-    assert_eq!(
-        loaded.get(None, Some("tbl_rt")).bitcask.gc_threshold_regions,
+        loaded
+            .get(None, Some("tbl_rt"))
+            .bitcask
+            .gc_threshold_regions,
         8
     );
 }
@@ -166,6 +177,9 @@ fn override_subconfig_apply_some_and_none_fields() {
     let applied = bov.apply(&base.bitcask);
     assert_eq!(applied.region_size_mb, 512);
     assert_eq!(applied.flush_interval_ms, 20);
-    assert_eq!(applied.gc_threshold_regions, base.bitcask.gc_threshold_regions);
+    assert_eq!(
+        applied.gc_threshold_regions,
+        base.bitcask.gc_threshold_regions
+    );
     assert_eq!(applied.batch_buffer_kb, base.bitcask.batch_buffer_kb);
 }

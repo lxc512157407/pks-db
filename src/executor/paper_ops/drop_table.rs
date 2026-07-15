@@ -184,6 +184,7 @@ impl crate::executor::DsqpExecutor {
     ///
     /// 删除 {dir}/vectors/{table}__*.pksv 文件，复用 save_vector_stores 的 CWE-22 路径校验。
     /// table 名需通过路径穿越检查：不含 / \ .. \0 等危险字符。
+    #[allow(clippy::cognitive_complexity)]
     fn cleanup_vector_index_files(&self, table: &str) -> PksResult<()> {
         // CWE-22 路径穿越校验：确保表名安全
         if table.is_empty()

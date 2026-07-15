@@ -100,7 +100,10 @@ fn decrypt_rejects_tampered_c3_last_byte() {
     let mut ciphertext = sm2_encrypt(&keypair.public_key, message).expect("加密应成功");
     ciphertext[96] ^= 0xFF;
 
-    assert!(sm2_decrypt(&keypair, &ciphertext).is_err(), "C3 末字节篡改应失败");
+    assert!(
+        sm2_decrypt(&keypair, &ciphertext).is_err(),
+        "C3 末字节篡改应失败"
+    );
 }
 
 /// 用错误密钥对解密：dB·C1 ≠ dA·C1，C3 必然不匹配。
@@ -242,7 +245,11 @@ fn encrypt_decrypt_roundtrips_with_fixed_private_key_kat() {
     // Assert — 固定密钥下 roundtrip 与布局恒成立
     assert_eq!(decrypted.as_slice(), message, "固定密钥往返应还原明文");
     assert_eq!(ciphertext[0], 0x04, "固定密钥密文首字节应为 0x04");
-    assert_eq!(ciphertext.len(), 97 + message.len(), "密文布局应匹配明文长度");
+    assert_eq!(
+        ciphertext.len(),
+        97 + message.len(),
+        "密文布局应匹配明文长度"
+    );
 }
 
 // ===========================================================================

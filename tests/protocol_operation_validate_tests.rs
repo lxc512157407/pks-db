@@ -6,14 +6,14 @@
 use pks_db::error::PksError;
 use pks_db::protocol::operation::DsqpOperation;
 use pks_db::protocol::request::DsqpRequest;
-use pks_db::protocol::response::{DsqpResponse};
+use pks_db::protocol::response::DsqpResponse;
 use pks_db::protocol::response_error::{DsqpError, DsqpSuggestion};
 use pks_db::protocol::response_error_code::DsqpErrorCode;
 use pks_db::protocol::response_warning::DsqpWarning;
-use pks_db::protocol::validate::{validate_request, validate_request_default, ABSOLUTE_MAX_LIMIT};
-use serde_json::{json, Value};
-use std::str::FromStr;
+use pks_db::protocol::validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};
+use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::str::FromStr;
 
 // ---------------- operation.rs (Display) + operation_helpers.rs (FromStr) ----------------
 
@@ -199,12 +199,27 @@ fn response_err_simple() {
 fn response_from_error_maps_codes() {
     // 覆盖 from_error 的每个 match arm
     let cases: Vec<(PksError, DsqpErrorCode)> = vec![
-        (PksError::TableNotFound("x".into()), DsqpErrorCode::TableNotFound),
-        (PksError::PermissionDenied("x".into()), DsqpErrorCode::ActionNotAllowed),
-        (PksError::InvalidOperation("x".into()), DsqpErrorCode::OperationNotSupported),
-        (PksError::ValidationError("x".into()), DsqpErrorCode::InvalidRequest),
+        (
+            PksError::TableNotFound("x".into()),
+            DsqpErrorCode::TableNotFound,
+        ),
+        (
+            PksError::PermissionDenied("x".into()),
+            DsqpErrorCode::ActionNotAllowed,
+        ),
+        (
+            PksError::InvalidOperation("x".into()),
+            DsqpErrorCode::OperationNotSupported,
+        ),
+        (
+            PksError::ValidationError("x".into()),
+            DsqpErrorCode::InvalidRequest,
+        ),
         // 兜底分支
-        (PksError::ConfigError("x".into()), DsqpErrorCode::EngineError),
+        (
+            PksError::ConfigError("x".into()),
+            DsqpErrorCode::EngineError,
+        ),
     ];
     for (err, expect_code) in cases {
         let r = DsqpResponse::from_error("op", "t", &err);
@@ -275,7 +290,9 @@ fn response_dry_run_invalid_single_error_singular() {
 #[test]
 fn response_dry_run_invalid_more_than_five_truncates() {
     // 6 条错误 > max_detail(5) → 触发 suffix "(…+1 more)"
-    let errs: Vec<Value> = (0..6).map(|i| json!({"issue": format!("e{}", i)})).collect();
+    let errs: Vec<Value> = (0..6)
+        .map(|i| json!({"issue": format!("e{}", i)}))
+        .collect();
     let r = DsqpResponse::dry_run_result(false, errs, vec![]);
     let msg = r.error.unwrap();
     assert!(msg.contains("+1 more"));
@@ -328,7 +345,9 @@ fn validate_empty_table_rejected() {
 
 #[test]
 fn validate_instance_ops_skip_table_check() {
-    for op in ["metrics", "backup", "restore", "begin", "commit", "rollback"] {
+    for op in [
+        "metrics", "backup", "restore", "begin", "commit", "rollback",
+    ] {
         let r = req(op, &format!(r#"{{"operation":"{}","table":""}}"#, op));
         // 这些操作不要求 table，但 backup/restore 需要 backup_path 校验：
         // 不提供 backup_path 时跳过路径校验 → Ok
@@ -447,16 +466,19 @@ fn validate_backup_path_traversal_rejected() {
             ),
         );
         let err = validate_request_default(&r).unwrap_err();
-        assert!(matches!(err, PksError::ValidationError(_)), "应拒绝遍历路径 {}", bad);
+        assert!(
+            matches!(err, PksError::ValidationError(_)),
+            "应拒绝遍历路径 {}",
+            bad
+        );
     }
 }
 
 #[test]
 fn validate_backup_path_null_byte_rejected() {
-    let r: DsqpRequest = serde_json::from_str(
-        r#"{"operation":"backup","table":"","backup_path":"ok\u0000bad"}"#,
-    )
-    .unwrap();
+    let r: DsqpRequest =
+        serde_json::from_str(r#"{"operation":"backup","table":"","backup_path":"ok\u0000bad"}"#)
+            .unwrap();
     let err = validate_request_default(&r).unwrap_err();
     assert!(matches!(err, PksError::ValidationError(_)));
 }

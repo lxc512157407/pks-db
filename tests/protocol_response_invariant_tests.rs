@@ -36,11 +36,26 @@ fn err_response_code_and_retryability_are_consistent() {
 fn from_error_maps_pkserror_to_stable_codes() {
     // 不变量 2：PksError → DsqpErrorCode 映射稳定
     let cases: Vec<(PksError, DsqpErrorCode)> = vec![
-        (PksError::TableNotFound("x".into()), DsqpErrorCode::TableNotFound),
-        (PksError::PermissionDenied("x".into()), DsqpErrorCode::ActionNotAllowed),
-        (PksError::InvalidOperation("x".into()), DsqpErrorCode::OperationNotSupported),
-        (PksError::ValidationError("x".into()), DsqpErrorCode::InvalidRequest),
-        (PksError::ConfigError("x".into()), DsqpErrorCode::EngineError), // 兜底
+        (
+            PksError::TableNotFound("x".into()),
+            DsqpErrorCode::TableNotFound,
+        ),
+        (
+            PksError::PermissionDenied("x".into()),
+            DsqpErrorCode::ActionNotAllowed,
+        ),
+        (
+            PksError::InvalidOperation("x".into()),
+            DsqpErrorCode::OperationNotSupported,
+        ),
+        (
+            PksError::ValidationError("x".into()),
+            DsqpErrorCode::InvalidRequest,
+        ),
+        (
+            PksError::ConfigError("x".into()),
+            DsqpErrorCode::EngineError,
+        ), // 兜底
     ];
     for (err, expect) in cases {
         let r = DsqpResponse::from_error("op", "t", &err);

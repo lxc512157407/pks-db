@@ -1,3 +1,4 @@
+#![allow(clippy::items_after_test_module)]
 //! 插件注册中心
 //!
 //! 统一管理所有插件的注册、查询、版本冲突检测。

@@ -4,8 +4,8 @@
 
 use std::collections::HashMap;
 
-use pks_db::config::env_override::{apply_env_overrides_with, EnvReader};
 use pks_db::config::PksConfig;
+use pks_db::config::env_override::{EnvReader, apply_env_overrides_with};
 
 /// 可注入的环境变量读取器（内存 HashMap），隔离全局环境变量。
 struct MockEnv(HashMap<String, String>);

@@ -260,10 +260,7 @@ fn validate_request_limit_zero_accepted() {
     let result = validate_request_default(&req);
 
     // Assert — limit=0 合法（下游 select 自然返回空），validate 不应拒绝
-    assert!(
-        result.is_ok(),
-        "limit=0 应被接受，实际 {result:?}"
-    );
+    assert!(result.is_ok(), "limit=0 应被接受，实际 {result:?}");
 }
 
 /// validate_request：limit 超过绝对上限返回错误

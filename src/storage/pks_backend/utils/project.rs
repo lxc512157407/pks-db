@@ -1,3 +1,4 @@
+#![allow(clippy::items_after_test_module)]
 /// 字段投影和值转换
 use crate::storage::pks_backend::types::{CompactValue, Row};
 use serde_json::Value;

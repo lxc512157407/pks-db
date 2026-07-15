@@ -500,5 +500,3 @@ async fn handle_sse_events(
 fn format_sse_event(event_type: &str, data: &str) -> String {
     format!("event: {}\ndata: {}\n\n", event_type, data)
 }
-
-

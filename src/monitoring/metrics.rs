@@ -279,11 +279,7 @@ impl MonitoringSystem {
         };
 
         // 计算平均延迟
-        let avg_latency_ms = if perf.total_queries > 0 {
-            (perf.total_latency_us / perf.total_queries) as f64 / 1000.0
-        } else {
-            0.0
-        };
+        let avg_latency_ms = perf.total_latency_us.checked_div(perf.total_queries).map_or(0.0, |v| v as f64 / 1000.0);
 
         // 计算缓存命中率
         let cache_hit_rate = if perf.cache_hits + perf.cache_misses > 0 {
@@ -319,23 +315,23 @@ impl MonitoringSystem {
 
         // 系统运行时间
         let uptime = self.uptime_secs();
-        output.push_str(&"# HELP pks_uptime_seconds Uptime in seconds\n".to_string());
-        output.push_str(&"# TYPE pks_uptime_seconds gauge\n".to_string());
+        output.push_str("# HELP pks_uptime_seconds Uptime in seconds\n");
+        output.push_str("# TYPE pks_uptime_seconds gauge\n");
         output.push_str(&format!("pks_uptime_seconds {}\n\n", uptime));
 
         // 性能指标
         let perf = self.performance_snapshot();
-        output.push_str(&"# HELP pks_queries_total Total number of queries\n".to_string());
-        output.push_str(&"# TYPE pks_queries_total counter\n".to_string());
+        output.push_str("# HELP pks_queries_total Total number of queries\n");
+        output.push_str("# TYPE pks_queries_total counter\n");
         output.push_str(&format!("pks_queries_total {}\n\n", perf.total_queries));
 
         output
-            .push_str(&"# HELP pks_query_errors_total Total number of query errors\n".to_string());
-        output.push_str(&"# TYPE pks_query_errors_total counter\n".to_string());
+            .push_str("# HELP pks_query_errors_total Total number of query errors\n");
+        output.push_str("# TYPE pks_query_errors_total counter\n");
         output.push_str(&format!("pks_query_errors_total {}\n\n", perf.total_errors));
 
-        output.push_str(&"# HELP pks_query_latency_seconds Query latency in seconds\n".to_string());
-        output.push_str(&"# TYPE pks_query_latency_seconds histogram\n".to_string());
+        output.push_str("# HELP pks_query_latency_seconds Query latency in seconds\n");
+        output.push_str("# TYPE pks_query_latency_seconds histogram\n");
         output.push_str(&format!(
             "pks_query_latency_seconds_sum {}\n",
             perf.total_latency_us as f64 / 1_000_000.0
@@ -355,20 +351,20 @@ impl MonitoringSystem {
             ));
         }
 
-        output.push_str(&"# HELP pks_cache_hits_total Total cache hits\n".to_string());
-        output.push_str(&"# TYPE pks_cache_hits_total counter\n".to_string());
+        output.push_str("# HELP pks_cache_hits_total Total cache hits\n");
+        output.push_str("# TYPE pks_cache_hits_total counter\n");
         output.push_str(&format!("pks_cache_hits_total {}\n\n", perf.cache_hits));
 
-        output.push_str(&"# HELP pks_cache_misses_total Total cache misses\n".to_string());
-        output.push_str(&"# TYPE pks_cache_misses_total counter\n".to_string());
+        output.push_str("# HELP pks_cache_misses_total Total cache misses\n");
+        output.push_str("# TYPE pks_cache_misses_total counter\n");
         output.push_str(&format!("pks_cache_misses_total {}\n\n", perf.cache_misses));
 
         // 缓存命中率
         let total_cache_accesses = perf.cache_hits + perf.cache_misses;
         if total_cache_accesses > 0 {
             let hit_rate = perf.cache_hits as f64 / total_cache_accesses as f64;
-            output.push_str(&"# HELP pks_cache_hit_rate Cache hit rate (0-1)\n".to_string());
-            output.push_str(&"# TYPE pks_cache_hit_rate gauge\n".to_string());
+            output.push_str("# HELP pks_cache_hit_rate Cache hit rate (0-1)\n");
+            output.push_str("# TYPE pks_cache_hit_rate gauge\n");
             output.push_str(&format!("pks_cache_hit_rate {:.4}\n\n", hit_rate));
         }
 

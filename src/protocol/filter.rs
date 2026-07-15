@@ -1,7 +1,6 @@
 /// Filter operations and parse_filter
 ///
 /// DSQP 协议过滤器解析模块，提供查询条件解析功能。
-
 use serde_json::Value;
 
 // 重新导出更新操作解析函数
@@ -262,6 +261,7 @@ fn match_object_operator(
 /// 旧实现用 `unwrap_or("")`/`unwrap_or(true)`/`unwrap_or_default()` 会让错误的输入
 /// 静默变成 `Like("")`/`Regex("")`/`Nin([])`（匹配所有行）或 `IsNull(true)`，
 /// 造成数据泄露 / 意外的全表扫描。
+#[allow(clippy::cognitive_complexity)]
 fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
     // 类型不匹配时的安全降级：等值匹配 Null（永不命中非 null 值）
     let mismatch = || FilterOp::Eq(Value::Null);

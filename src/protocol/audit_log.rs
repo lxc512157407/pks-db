@@ -237,6 +237,7 @@ pub fn audit_log_count() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(dead_code)]
     fn e(table: &str) -> AuditEntry {
         AuditEntry {
             timestamp: "t".into(),

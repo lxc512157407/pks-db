@@ -7,8 +7,8 @@
 
 use crate::error::{PksError, PksResult};
 use crate::net_guard_core::{
-    check_ipv4, extract_host, is_ip_unsafe, is_ipv4_mapped_unsafe, is_unsafe_host,
-    is_unsafe_ipv6, ipv6_embedded_ipv4, normalize_ipv6,
+    check_ipv4, extract_host, ipv6_embedded_ipv4, is_ip_unsafe, is_ipv4_mapped_unsafe,
+    is_unsafe_host, is_unsafe_ipv6, normalize_ipv6,
 };
 use std::net::{IpAddr, ToSocketAddrs};
 
@@ -21,7 +21,6 @@ use std::net::{IpAddr, ToSocketAddrs};
 /// - host 不能是 link-local（`169.254.x`，含云元数据 `169.254.169.254`）
 /// - host 不能以 `.internal` / `.local` / `.localhost` 结尾
 pub fn validate_safe_url(url: &str) -> PksResult<()> {
-
     // 0. 基础验证：拒绝空 URL 和纯空白
     let trimmed_url = url.trim();
     if trimmed_url.is_empty() {
@@ -96,13 +95,12 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
         }
 
         // 4.3. 检查十六进制冒号形式嵌入的 IPv4（6to4, ISATAP 等）
-        if let Some(embedded) = ipv6_embedded_ipv4(&normalized_host) {
-            if check_ipv4(&embedded) == Some(true) {
-                return Err(PksError::ValidationError(format!(
-                    "IPv6 地址嵌入的 IPv4 地址指向受限内网: {} (嵌入: {})",
-                    host, embedded
-                )));
-            }
+        if let Some(embedded) = ipv6_embedded_ipv4(&normalized_host)
+            && check_ipv4(&embedded) == Some(true) {
+            return Err(PksError::ValidationError(format!(
+                "IPv6 地址嵌入的 IPv4 地址指向受限内网: {} (嵌入: {})",
+                host, embedded
+            )));
         }
     }
 
@@ -121,7 +119,6 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
 /// - `Ok(())`：所有 IP 地址均为公网地址
 /// - `Err(PksError::ValidationError)`：存在内网地址或解析失败
 pub fn resolve_and_validate(url: &str) -> PksResult<()> {
-
     // 1. 先文本层检查（防止进制 IP 绕过 DNS 层检查）
     validate_safe_url(url)?;
 
@@ -153,17 +150,15 @@ pub fn resolve_and_validate(url: &str) -> PksResult<()> {
             if is_ip_unsafe(addr.ip()) {
                 return Err(PksError::ValidationError(format!(
                     "DNS 解析返回受限内网地址: {} -> {}",
-                    host, addr.ip()
+                    host,
+                    addr.ip()
                 )));
             }
         }
     }
 
     if !resolved {
-        return Err(PksError::ValidationError(format!(
-            "DNS 解析失败: {}",
-            host
-        )));
+        return Err(PksError::ValidationError(format!("DNS 解析失败: {}", host)));
     }
 
     Ok(())
@@ -173,6 +168,7 @@ pub fn resolve_and_validate(url: &str) -> PksResult<()> {
 mod tests {
     use super::*;
 
+    #[allow(clippy::cognitive_complexity)]
     #[test]
     fn validate_safe_url_blocks_common_attacks() {
         // 回环地址

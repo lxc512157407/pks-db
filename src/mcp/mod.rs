@@ -19,17 +19,17 @@ pub mod server;
 #[cfg(feature = "http-server")]
 pub mod http;
 #[cfg(feature = "http-server")]
+mod http_dsqp;
+#[cfg(feature = "http-server")]
 mod http_helpers;
+#[cfg(feature = "http-server")]
+mod http_mcp;
 #[cfg(feature = "http-server")]
 mod http_security;
 #[cfg(feature = "http-server")]
 pub mod http_session;
 #[cfg(feature = "http-server")]
 mod http_sql;
-#[cfg(feature = "http-server")]
-mod http_mcp;
-#[cfg(feature = "http-server")]
-mod http_dsqp;
 #[cfg(feature = "http-server")]
 pub mod http_sse;
 

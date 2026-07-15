@@ -205,8 +205,8 @@ pub fn current_date_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
         .unwrap_or_default();
 
     let days = (duration.as_secs() / 86400) as i32;
-    let date = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()
-        + chrono::Duration::days(days as i64);
+    let date =
+        chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap() + chrono::Duration::days(days as i64);
 
     Ok(ScalarValue::Utf8(Some(date.format("%Y-%m-%d").to_string())))
 }

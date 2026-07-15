@@ -55,11 +55,38 @@ fn date_timestamp_uuid_serial_equal_themselves_and_differ() {
 fn decimal_eq_compares_precision_and_scale() {
     use FieldType::Decimal;
     // 同 precision/scale → 相等
-    assert_eq!(Decimal { precision: 10, scale: 2 }, Decimal { precision: 10, scale: 2 });
+    assert_eq!(
+        Decimal {
+            precision: 10,
+            scale: 2
+        },
+        Decimal {
+            precision: 10,
+            scale: 2
+        }
+    );
     // precision 不同 → 不等
-    assert_ne!(Decimal { precision: 10, scale: 2 }, Decimal { precision: 12, scale: 2 });
+    assert_ne!(
+        Decimal {
+            precision: 10,
+            scale: 2
+        },
+        Decimal {
+            precision: 12,
+            scale: 2
+        }
+    );
     // scale 不同 → 不等
-    assert_ne!(Decimal { precision: 10, scale: 2 }, Decimal { precision: 10, scale: 4 });
+    assert_ne!(
+        Decimal {
+            precision: 10,
+            scale: 2
+        },
+        Decimal {
+            precision: 10,
+            scale: 4
+        }
+    );
 }
 
 // ===========================================================================
@@ -70,23 +97,39 @@ fn decimal_eq_compares_precision_and_scale() {
 fn enum_eq_compares_values_sequence() {
     use FieldType::Enum;
     assert_eq!(
-        Enum { values: vec!["A".into(), "B".into()] },
-        Enum { values: vec!["A".into(), "B".into()] }
+        Enum {
+            values: vec!["A".into(), "B".into()]
+        },
+        Enum {
+            values: vec!["A".into(), "B".into()]
+        }
     );
     // 值不同 → 不等
     assert_ne!(
-        Enum { values: vec!["A".into(), "B".into()] },
-        Enum { values: vec!["A".into(), "C".into()] }
+        Enum {
+            values: vec!["A".into(), "B".into()]
+        },
+        Enum {
+            values: vec!["A".into(), "C".into()]
+        }
     );
     // 长度不同 → 不等
     assert_ne!(
-        Enum { values: vec!["A".into()] },
-        Enum { values: vec!["A".into(), "B".into()] }
+        Enum {
+            values: vec!["A".into()]
+        },
+        Enum {
+            values: vec!["A".into(), "B".into()]
+        }
     );
     // 顺序不同 → 不等（zip 逐位比较）
     assert_ne!(
-        Enum { values: vec!["A".into(), "B".into()] },
-        Enum { values: vec!["B".into(), "A".into()] }
+        Enum {
+            values: vec!["A".into(), "B".into()]
+        },
+        Enum {
+            values: vec!["B".into(), "A".into()]
+        }
     );
 }
 
@@ -99,28 +142,58 @@ fn array_eq_compares_element_type_and_length() {
     use FieldType::{Array, I64, String};
     // 相同 element_type + 都 None → 相等
     assert_eq!(
-        Array { element_type: Box::new(I64), length: None },
-        Array { element_type: Box::new(I64), length: None }
+        Array {
+            element_type: Box::new(I64),
+            length: None
+        },
+        Array {
+            element_type: Box::new(I64),
+            length: None
+        }
     );
     // element_type 不同 → 不等
     assert_ne!(
-        Array { element_type: Box::new(I64), length: None },
-        Array { element_type: Box::new(String), length: None }
+        Array {
+            element_type: Box::new(I64),
+            length: None
+        },
+        Array {
+            element_type: Box::new(String),
+            length: None
+        }
     );
     // length 不同（None vs Some）→ 不等
     assert_ne!(
-        Array { element_type: Box::new(I64), length: None },
-        Array { element_type: Box::new(I64), length: Some(8) }
+        Array {
+            element_type: Box::new(I64),
+            length: None
+        },
+        Array {
+            element_type: Box::new(I64),
+            length: Some(8)
+        }
     );
     // length 都 Some 且相等 → 相等
     assert_eq!(
-        Array { element_type: Box::new(I64), length: Some(8) },
-        Array { element_type: Box::new(I64), length: Some(8) }
+        Array {
+            element_type: Box::new(I64),
+            length: Some(8)
+        },
+        Array {
+            element_type: Box::new(I64),
+            length: Some(8)
+        }
     );
     // length 都 Some 但不等 → 不等
     assert_ne!(
-        Array { element_type: Box::new(I64), length: Some(8) },
-        Array { element_type: Box::new(I64), length: Some(16) }
+        Array {
+            element_type: Box::new(I64),
+            length: Some(8)
+        },
+        Array {
+            element_type: Box::new(I64),
+            length: Some(16)
+        }
     );
 }
 
@@ -129,31 +202,51 @@ fn array_eq_compares_element_type_and_length() {
 // ===========================================================================
 
 fn fd(name: &str, ft: FieldType) -> FieldDef {
-    FieldDef { name: name.into(), field_type: ft, ..Default::default() }
+    FieldDef {
+        name: name.into(),
+        field_type: ft,
+        ..Default::default()
+    }
 }
 
 #[test]
 fn struct_eq_compares_field_count_name_and_type() {
-    use FieldType::{Struct, I64, String};
+    use FieldType::{I64, String, Struct};
     // 相同字段 → 相等
     assert_eq!(
-        Struct { fields: vec![fd("id", I64)] },
-        Struct { fields: vec![fd("id", I64)] }
+        Struct {
+            fields: vec![fd("id", I64)]
+        },
+        Struct {
+            fields: vec![fd("id", I64)]
+        }
     );
     // 字段数不同 → 不等
     assert_ne!(
-        Struct { fields: vec![fd("id", I64)] },
-        Struct { fields: vec![fd("id", I64), fd("name", String)] }
+        Struct {
+            fields: vec![fd("id", I64)]
+        },
+        Struct {
+            fields: vec![fd("id", I64), fd("name", String)]
+        }
     );
     // 字段名不同 → 不等
     assert_ne!(
-        Struct { fields: vec![fd("id", I64)] },
-        Struct { fields: vec![fd("uid", I64)] }
+        Struct {
+            fields: vec![fd("id", I64)]
+        },
+        Struct {
+            fields: vec![fd("uid", I64)]
+        }
     );
     // 字段类型不同 → 不等
     assert_ne!(
-        Struct { fields: vec![fd("id", I64)] },
-        Struct { fields: vec![fd("id", String)] }
+        Struct {
+            fields: vec![fd("id", I64)]
+        },
+        Struct {
+            fields: vec![fd("id", String)]
+        }
     );
 }
 
@@ -161,10 +254,28 @@ fn struct_eq_compares_field_count_name_and_type() {
 #[test]
 fn different_variant_kinds_are_never_equal() {
     use FieldType::*;
-    assert_ne!(I64, Decimal { precision: 1, scale: 0 });
-    assert_ne!(Enum { values: vec![] }, Array { element_type: Box::new(I64), length: None });
+    assert_ne!(
+        I64,
+        Decimal {
+            precision: 1,
+            scale: 0
+        }
+    );
+    assert_ne!(
+        Enum { values: vec![] },
+        Array {
+            element_type: Box::new(I64),
+            length: None
+        }
+    );
     assert_ne!(Struct { fields: vec![] }, Uuid);
-    assert_ne!(Date, Decimal { precision: 1, scale: 0 });
+    assert_ne!(
+        Date,
+        Decimal {
+            precision: 1,
+            scale: 0
+        }
+    );
 }
 
 // ===========================================================================

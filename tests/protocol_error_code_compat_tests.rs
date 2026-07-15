@@ -45,7 +45,10 @@ fn screaming_snake_codes_roundtrip_through_serde() {
         // Assert — 往返等价
         assert_eq!(back, code, "标准码 serde 往返应等价（{json}）");
         // json 形如 "TABLE_NOT_FOUND"
-        assert!(json.starts_with('"') && json.ends_with('"'), "应序列化为字符串");
+        assert!(
+            json.starts_with('"') && json.ends_with('"'),
+            "应序列化为字符串"
+        );
     }
 }
 
@@ -70,7 +73,11 @@ fn snake_case_legacy_aliases_resolve() {
         ("invalid_request", DsqpErrorCode::InvalidRequest),
     ];
     for (alias, expect) in cases {
-        assert_eq!(decode(alias), *expect, "snake 别名 {alias} 应解析为 {expect:?}");
+        assert_eq!(
+            decode(alias),
+            *expect,
+            "snake 别名 {alias} 应解析为 {expect:?}"
+        );
     }
 }
 
@@ -97,7 +104,11 @@ fn pascal_case_legacy_aliases_resolve() {
         ("InternalError", DsqpErrorCode::InternalError),
     ];
     for (alias, expect) in cases {
-        assert_eq!(decode(alias), *expect, "Pascal 别名 {alias} 应解析为 {expect:?}");
+        assert_eq!(
+            decode(alias),
+            *expect,
+            "Pascal 别名 {alias} 应解析为 {expect:?}"
+        );
     }
 }
 
@@ -121,7 +132,11 @@ fn semantic_legacy_aliases_remap_correctly() {
     ];
 
     for (alias, expect) in cases {
-        assert_eq!(decode(alias), *expect, "语义别名 {alias} 应重映射为 {expect:?}");
+        assert_eq!(
+            decode(alias),
+            *expect,
+            "语义别名 {alias} 应重映射为 {expect:?}"
+        );
     }
 }
 

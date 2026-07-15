@@ -185,7 +185,7 @@ pub struct GpuContext {
 }
 
 /// K5: 每个请求大小的最大缓存条目数（防内存膨胀）—— 已迁移至 buffer_pool.rs
-
+///
 /// K5: 池化 buffer 的统一 usage flags（STORAGE + 双向 TRANSFER，覆盖所有调用点）
 // 注：ash 0.38 的 BufferUsageFlags 在 const 上下文不支持 .union()/`|`；降级为 fn 以便编译。
 // 当前无调用点（buffer_pool 特性未完成），待特性落地后再决定 const/fn 形态。

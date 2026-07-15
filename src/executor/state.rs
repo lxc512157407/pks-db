@@ -316,6 +316,7 @@ impl DsqpExecutor {
     /// **已知限制（预存，交互式事务 execute_rollback 同样存在）**：二级索引 / 向量 /
     /// 文本 / dedup / graph 索引不在存储快照回滚范围内，仅 KV 行可保证原子。
     /// 涉及这些索引的批量若中途失败，KV 行回滚但索引可能残留不一致。
+    #[allow(clippy::cognitive_complexity)]
     pub fn execute_batch_transaction(
         &self,
         batch: &DsqpBatchTransaction,

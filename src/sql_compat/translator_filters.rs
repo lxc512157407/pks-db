@@ -8,7 +8,9 @@ use sqlparser::ast::{BinaryOperator, Expr};
 use std::collections::HashMap;
 
 /// 从查询中提取过滤器
-pub fn extract_filters_from_query(query: &sqlparser::ast::Query) -> Result<HashMap<String, serde_json::Value>, String> {
+pub fn extract_filters_from_query(
+    query: &sqlparser::ast::Query,
+) -> Result<HashMap<String, serde_json::Value>, String> {
     match &*query.body {
         sqlparser::ast::SetExpr::Select(select) => {
             if let Some(selection) = &select.selection {
@@ -22,7 +24,9 @@ pub fn extract_filters_from_query(query: &sqlparser::ast::Query) -> Result<HashM
 }
 
 /// 从表达式中提取过滤器
-pub fn extract_filters_from_expr(expr: &Expr) -> Result<HashMap<String, serde_json::Value>, String> {
+pub fn extract_filters_from_expr(
+    expr: &Expr,
+) -> Result<HashMap<String, serde_json::Value>, String> {
     let mut filters = HashMap::new();
     translate_expr_to_filters(expr, &mut filters)?;
     Ok(filters)
@@ -55,9 +59,7 @@ pub fn translate_expr_to_filters(
             if op_str == "$eq" {
                 filters.insert(field, value);
             } else {
-                let entry = filters
-                    .entry(field)
-                    .or_insert_with(|| json!({}));
+                let entry = filters.entry(field).or_insert_with(|| json!({}));
                 if let Some(obj) = entry.as_object_mut() {
                     obj.insert(op_str, value);
                 }

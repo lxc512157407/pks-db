@@ -177,11 +177,13 @@ fn sort_join_response_orders_ascending_by_field() {
         row(&[("score", json!(10))]),
         row(&[("score", json!(20))]),
     ]);
-    let mut req = DsqpRequest::default();
-    req.order_by = vec![OrderBy {
-        field: "score".into(),
-        direction: SortDirection::Asc,
-    }];
+    let req = DsqpRequest {
+        order_by: vec![OrderBy {
+            field: "score".into(),
+            direction: SortDirection::Asc,
+        }],
+        ..Default::default()
+    };
 
     DsqpExecutor::sort_join_response(&mut resp, &req);
 
@@ -212,11 +214,13 @@ fn paginate_applies_offset_and_limit() {
         row(&[("id", json!(2))]),
         row(&[("id", json!(3))]),
     ]);
-    let mut req = DsqpRequest::default();
-    req.pagination = Some(Pagination {
-        offset: 1,
-        limit: 1,
-    });
+    let req = DsqpRequest {
+        pagination: Some(Pagination {
+            offset: 1,
+            limit: 1,
+        }),
+        ..Default::default()
+    };
 
     DsqpExecutor::paginate_join_response(&mut resp, &req, 100);
 
@@ -245,11 +249,13 @@ fn paginate_defaults_to_max_limit_when_absent() {
 #[test]
 fn paginate_beyond_end_returns_empty() {
     let mut resp = response_with(vec![row(&[("id", json!(1))])]);
-    let mut req = DsqpRequest::default();
-    req.pagination = Some(Pagination {
-        offset: 10,
-        limit: 5,
-    });
+    let req = DsqpRequest {
+        pagination: Some(Pagination {
+            offset: 10,
+            limit: 5,
+        }),
+        ..Default::default()
+    };
 
     DsqpExecutor::paginate_join_response(&mut resp, &req, 100);
 

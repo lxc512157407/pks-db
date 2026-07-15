@@ -176,8 +176,8 @@ impl QueryNormalizer {
 
     fn normalize_filters(filters: &HashMap<String, String>) -> Vec<FilterCondition> {
         filters
-            .iter()
-            .map(|(key, _value)| {
+            .keys()
+            .map(|key| {
                 // 提取操作符（DSQP 格式：field.operator 或 field）
                 let (field, operator) = if key.contains('.') {
                     let parts: Vec<&str> = key.split('.').collect();

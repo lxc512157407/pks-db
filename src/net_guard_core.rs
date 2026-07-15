@@ -29,10 +29,9 @@ fn is_ipv6_unsafe_addr(v6: &Ipv6Addr) -> bool {
         return true;
     }
     // 检查 IPv4 嵌入私有地址
-    if let Some(embedded) = v6.to_ipv4_mapped() {
-        if is_ipv4_unsafe_addr(embedded) {
-            return true;
-        }
+    if let Some(embedded) = v6.to_ipv4_mapped()
+        && is_ipv4_unsafe_addr(embedded) {
+        return true;
     }
     let o = v6.segments();
     // fe80::/10：前 10 位 = 1111111010（覆盖 0xfe80..=0xfebf）
@@ -69,13 +68,21 @@ pub fn normalize_ipv6(host: &str) -> String {
             let left: Vec<String> = parts[0]
                 .split(':')
                 .filter(|p| !p.is_empty())
-                .map(|p| u16::from_str_radix(p, 16).map(|n| format!("{:x}", n)).unwrap_or(p.to_string()))
+                .map(|p| {
+                    u16::from_str_radix(p, 16)
+                        .map(|n| format!("{:x}", n))
+                        .unwrap_or(p.to_string())
+                })
                 .collect();
 
             let right: Vec<String> = parts[1]
                 .split(':')
                 .filter(|p| !p.is_empty())
-                .map(|p| u16::from_str_radix(p, 16).map(|n| format!("{:x}", n)).unwrap_or(p.to_string()))
+                .map(|p| {
+                    u16::from_str_radix(p, 16)
+                        .map(|n| format!("{:x}", n))
+                        .unwrap_or(p.to_string())
+                })
                 .collect();
 
             if left.is_empty() && right.is_empty() {
@@ -101,7 +108,9 @@ pub fn normalize_ipv6(host: &str) -> String {
             if p.is_empty() {
                 "0".to_string()
             } else {
-                u16::from_str_radix(p, 16).map(|n| format!("{:x}", n)).unwrap_or_else(|_| "0".to_string())
+                u16::from_str_radix(p, 16)
+                    .map(|n| format!("{:x}", n))
+                    .unwrap_or_else(|_| "0".to_string())
             }
         })
         .collect();
@@ -124,12 +133,11 @@ pub fn ipv6_embedded_ipv4(normalized: &str) -> Option<String> {
     let normalized = normalized.trim_start_matches('[').trim_end_matches(']');
 
     // 处理 IPv4-mapped 格式 (::ffff:a.b.c.d)
-    if normalized.starts_with("::ffff:") && normalized.contains('.') {
-        if let Some(ipv4_part) = normalized.strip_prefix("::ffff:") {
-            // 只返回不安全的 IPv4 地址
-            if check_ipv4(ipv4_part) == Some(true) {
-                return Some(ipv4_part.to_string());
-            }
+    if normalized.starts_with("::ffff:") && normalized.contains('.')
+        && let Some(ipv4_part) = normalized.strip_prefix("::ffff:") {
+        // 只返回不安全的 IPv4 地址
+        if check_ipv4(ipv4_part) == Some(true) {
+            return Some(ipv4_part.to_string());
         }
     }
 
@@ -144,7 +152,10 @@ pub fn ipv6_embedded_ipv4(normalized: &str) -> Option<String> {
         return None;
     }
 
-    let nums: Vec<u16> = groups.iter().filter_map(|g| u16::from_str_radix(g, 16).ok()).collect();
+    let nums: Vec<u16> = groups
+        .iter()
+        .filter_map(|g| u16::from_str_radix(g, 16).ok())
+        .collect();
     if nums.len() != 8 {
         return None;
     }
@@ -161,7 +172,13 @@ pub fn ipv6_embedded_ipv4(normalized: &str) -> Option<String> {
     }
 
     // 检查 ISATAP 形式：第 2 段为 0x5efe，后两段为 IPv4
-    if nums[0] == 0 && nums[1] == 0 && nums[2] == 0 && nums[3] == 0 && nums[4] == 0 && nums[5] == 0x5efe {
+    if nums[0] == 0
+        && nums[1] == 0
+        && nums[2] == 0
+        && nums[3] == 0
+        && nums[4] == 0
+        && nums[5] == 0x5efe
+    {
         let ipv4 = Ipv4Addr::new(
             (nums[6] >> 8) as u8,
             nums[6] as u8,
@@ -172,7 +189,13 @@ pub fn ipv6_embedded_ipv4(normalized: &str) -> Option<String> {
     }
 
     // 检查 IPv4-mapped 形式 (::ffff:x.x.x.x in 8-segment format)
-    if nums[0] == 0 && nums[1] == 0 && nums[2] == 0 && nums[3] == 0 && nums[4] == 0 && nums[5] == 0xffff {
+    if nums[0] == 0
+        && nums[1] == 0
+        && nums[2] == 0
+        && nums[3] == 0
+        && nums[4] == 0
+        && nums[5] == 0xffff
+    {
         let ipv4 = Ipv4Addr::new(
             (nums[6] >> 8) as u8,
             nums[6] as u8,
@@ -201,7 +224,8 @@ pub fn is_unsafe_host(host: &str) -> bool {
     let host = host.trim().trim_end_matches('.');
 
     // 回环域名
-    if host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case("localhost.localdomain") {
+    if host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case("localhost.localdomain")
+    {
         return true;
     }
 
@@ -216,7 +240,7 @@ pub fn is_unsafe_host(host: &str) -> bool {
     }
 
     // 点分十进制 IPv4 私有/保留段
-    if let Some(true) = check_ipv4(&host) {
+    if let Some(true) = check_ipv4(host) {
         return true;
     }
 
@@ -260,6 +284,7 @@ pub fn is_ipv4_mapped_unsafe(host: &str) -> bool {
 }
 
 /// 检查 IPv4 简写形式的 localhost
+#[allow(dead_code)]
 fn is_ipv4_shorthand_localhost(host: &str) -> bool {
     matches!(host, "127" | "127.1" | "0" | "0.0" | "0.0.0")
 }
@@ -322,6 +347,7 @@ pub fn is_unsafe_ipv6(normalized: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[allow(clippy::cognitive_complexity)]
     #[test]
     fn is_ip_unsafe_flags_internal_and_allows_public() {
         // IPv4 受限
@@ -342,7 +368,9 @@ mod tests {
         assert!(is_ip_unsafe("::ffff:169.254.169.254".parse().unwrap()));
         assert!(is_ip_unsafe("::ffff:127.0.0.1".parse().unwrap()));
         // IPv6 公网安全
-        assert!(!is_ip_unsafe("2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()));
+        assert!(!is_ip_unsafe(
+            "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()
+        ));
         assert!(!is_ip_unsafe("2001:4860:4860::8888".parse().unwrap()));
     }
 
@@ -362,7 +390,9 @@ mod tests {
         assert!(is_ipv6_unsafe_addr(&"fe80::1".parse().unwrap()));
         assert!(is_ipv6_unsafe_addr(&"fd00::1".parse().unwrap()));
         assert!(is_ipv6_unsafe_addr(&"::ffff:127.0.0.1".parse().unwrap()));
-        assert!(is_ipv6_unsafe_addr(&"::ffff:169.254.169.254".parse().unwrap()));
+        assert!(is_ipv6_unsafe_addr(
+            &"::ffff:169.254.169.254".parse().unwrap()
+        ));
     }
 
     #[test]

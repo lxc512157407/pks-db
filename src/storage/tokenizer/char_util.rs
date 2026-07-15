@@ -162,6 +162,7 @@ mod char_util_tests {
         }
     }
 
+    #[allow(clippy::cognitive_complexity)]
     #[test]
     fn is_separator_fullwidth_punctuation() {
         assert!(is_separator('\u{3001}')); // 顿号
@@ -317,6 +318,7 @@ mod char_util_tests {
     /// bug猎杀：CJK 范围边界 off-by-one
     /// 每个范围的 start-1 必须 false，start 必须 true
     /// 每个范围的 end 必须 true，end+1 必须 false
+    #[allow(clippy::cognitive_complexity)]
     #[test]
     fn is_cjk_range_boundaries_off_by_one() {
         // 基本区 U+4E00..=U+9FFF
@@ -351,6 +353,7 @@ mod char_util_tests {
     }
 
     /// bug猎杀：is_cjk 对 CJK 扩展B-G 的精确边界
+    #[allow(clippy::cognitive_complexity)]
     #[test]
     fn is_cjk_extension_b_to_g_exact_boundaries() {
         // 扩展B U+20000..=U+2A6DF
@@ -407,6 +410,7 @@ mod char_util_tests {
 
     /// bug猎杀：is_latin_or_digit 的 ASCII 边界
     /// @ (0x40) 在 A(0x41) 前面，[(0x5B) 在 Z(0x5A) 后面
+    #[allow(clippy::cognitive_complexity)]
     #[test]
     fn is_latin_or_digit_ascii_boundary() {
         // 大写字母边界
@@ -430,6 +434,7 @@ mod char_util_tests {
 
     /// bug猎杀：is_separator 的完整性
     /// 验证所有 ASCII 标点都在 is_separator 中
+    #[allow(clippy::cognitive_complexity)]
     #[test]
     fn is_separator_all_ascii_punctuation() {
         // ASCII 标点的完整列表（32个字符）
@@ -437,7 +442,7 @@ mod char_util_tests {
             .chain(0x3A..=0x40)
             .chain(0x5B..=0x60)
             .chain(0x7B..=0x7E)
-            .filter_map(|c| char::from_u32(c))
+            .filter_map(char::from_u32)
             .collect();
 
         for c in &all_ascii_punct {

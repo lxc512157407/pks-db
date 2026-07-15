@@ -3,10 +3,10 @@
 
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::kdf::kdf;
-use pks_db::crypto::retry::{crypto_retry, MAX_RETRIES};
+use pks_db::crypto::retry::{MAX_RETRIES, crypto_retry};
 use pks_db::crypto::sm3::hmac_sm3;
 use pks_db::crypto::sm4::{pkcs7_pad, pkcs7_unpad};
-use pks_db::crypto::sm9::hash::{hash, h1, h2, hash_to_scalar, HashMode};
+use pks_db::crypto::sm9::hash::{HashMode, h1, h2, hash, hash_to_scalar};
 use pks_db::error::PksError;
 
 // ---------------- kdf.rs ----------------
@@ -162,7 +162,12 @@ fn pkcs7_pad_unaligned() {
 
 #[test]
 fn pkcs7_roundtrip_various() {
-    for (data, bs) in [(b"".as_slice(), 16usize), (b"abc".as_slice(), 16), (b"1234567890123456".as_slice(), 16), (b"hello world".as_slice(), 8)] {
+    for (data, bs) in [
+        (b"".as_slice(), 16usize),
+        (b"abc".as_slice(), 16),
+        (b"1234567890123456".as_slice(), 16),
+        (b"hello world".as_slice(), 8),
+    ] {
         let padded = pkcs7_pad(data, bs);
         let mut buf = padded.clone();
         let unpadded = pkcs7_unpad(&mut buf).unwrap();

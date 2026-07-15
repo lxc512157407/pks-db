@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use pks_db::protocol::operation::DsqpOperation;
 use pks_db::protocol::request::DsqpRequest;
 use pks_db::protocol::types::Pagination;
-use pks_db::protocol::validate::{validate_request_default, ABSOLUTE_MAX_LIMIT};
+use pks_db::protocol::validate::{ABSOLUTE_MAX_LIMIT, validate_request_default};
 
 fn select_req(limit: u64, offset: u64) -> DsqpRequest {
     DsqpRequest {

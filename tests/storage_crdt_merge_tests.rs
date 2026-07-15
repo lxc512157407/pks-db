@@ -2,9 +2,9 @@
 //! merge_data 覆盖：Object 合并、数字 u64/f64 比较、字符串 LWW、嵌套递归、
 //! 深度限制、新键、非对象顶层；OrSet 覆盖 add/remove/contains/gc_tombstones(TTL/一致性/上限)。
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use pks_db::storage::crdt::{merge_data, OrSet};
+use pks_db::storage::crdt::{OrSet, merge_data};
 
 // ---------------- merge_data ----------------
 
@@ -47,7 +47,10 @@ fn merge_string_lww_remote_wins() {
 fn merge_new_key_from_remote() {
     let mut local = json!({});
     let remote = json!({"a": 1, "b": "x"});
-    assert_eq!(merge_data(&mut local, &remote, "r1"), json!({"a": 1, "b": "x"}));
+    assert_eq!(
+        merge_data(&mut local, &remote, "r1"),
+        json!({"a": 1, "b": "x"})
+    );
 }
 
 #[test]

@@ -54,13 +54,13 @@ mod optimization_tests {
     /// 任何一项错误都会破坏 SM3 哈希（国密算法正确性）
     #[test]
     fn rotated_t_j_table_all_entries_correct() {
-        for j in 0..64 {
+        for (j, &item) in ROTATED_T_J.iter().enumerate() {
             let t = if j < 16 { T_J_0_15 } else { T_J_16_63 };
             let expected = t.rotate_left((j as u32) & 31);
             assert_eq!(
-                ROTATED_T_J[j], expected,
+                item, expected,
                 "BUG: ROTATED_T_J[{}] = {:#010x} 与期望 {:#010x} 不符（SM3 正确性破坏）",
-                j, ROTATED_T_J[j], expected
+                j, item, expected
             );
         }
     }
@@ -84,20 +84,20 @@ mod optimization_tests {
     /// 🔴 变异攻击：前16项使用 T_J_0_15，后48项使用 T_J_16_63
     #[test]
     fn rotated_t_j_uses_correct_constant_per_range() {
-        for j in 0..16 {
+        for (j, &item) in ROTATED_T_J.iter().enumerate().take(16) {
             let t = T_J_0_15;
             let expected = t.rotate_left((j as u32) & 31);
             assert_eq!(
-                ROTATED_T_J[j], expected,
+                item, expected,
                 "BUG: j={} (<16) 应使用 T_J_0_15",
                 j
             );
         }
-        for j in 16..64 {
+        for (j, &item) in ROTATED_T_J.iter().enumerate().skip(16) {
             let t = T_J_16_63;
             let expected = t.rotate_left((j as u32) & 31);
             assert_eq!(
-                ROTATED_T_J[j], expected,
+                item, expected,
                 "BUG: j={} (>=16) 应使用 T_J_16_63",
                 j
             );

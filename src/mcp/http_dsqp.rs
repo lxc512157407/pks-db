@@ -1,7 +1,6 @@
 /// HTTP DSQP 协议处理
 ///
 /// 提供 DSQP 协议的 HTTP 端点，支持同步和 SSE 流式响应。
-
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request, Response, StatusCode};

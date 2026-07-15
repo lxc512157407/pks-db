@@ -59,6 +59,7 @@ impl LogRecord {
 /// 结构化日志器
 pub struct StructuredLogger {
     /// 日志序列号
+    #[allow(dead_code)]
     log_sequence: AtomicU64,
     /// 最小日志级别
     min_level: LogLevel,

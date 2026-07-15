@@ -12,8 +12,8 @@ use std::collections::HashMap;
 
 // 重新导出过滤器模块的公共函数
 pub use translator_filters::{
-    extract_column_name, extract_expr_value, extract_filters_from_expr,
-    extract_filters_from_query, translate_expr_to_filters,
+    extract_column_name, extract_expr_value, extract_filters_from_expr, extract_filters_from_query,
+    translate_expr_to_filters,
 };
 
 /// 转译 SQL Statement 为 DsqpRequest
