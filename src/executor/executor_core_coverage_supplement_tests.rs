@@ -8,7 +8,7 @@
 //! - dispatch.rs: 70.39% → 98%+
 //! - state.rs: 35.56% → 98%+
 
-use pks_db::{PksDb, DsqpRequest, DsqpOperation};
+use crate::{PksDb, DsqpRequest, DsqpOperation};
 use crate::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use serde_json::json;
 use std::collections::HashMap;
@@ -699,7 +699,7 @@ fn test_select_with_pagination() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".to_string(),
-        pagination: Some(pks_db::protocol::Pagination {
+        pagination: Some(crate::protocol::Pagination {
             limit: 5,
             offset: 0,
         }),
@@ -724,9 +724,9 @@ fn test_select_with_ordering() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".to_string(),
-        order_by: vec![pks_db::protocol::OrderBy {
+        order_by: vec![crate::protocol::OrderBy {
             field: "age".to_string(),
-            direction: pks_db::protocol::SortDirection::Asc,
+            direction: crate::protocol::SortDirection::Asc,
         }],
         ..Default::default()
     };

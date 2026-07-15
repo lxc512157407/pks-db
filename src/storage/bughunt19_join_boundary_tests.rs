@@ -11,7 +11,7 @@
 //! - 分页边界（offset=0/MAX/溢出、limit=0/MAX/溢出）
 //! - 去重边界（重复行、全相同、全不同）
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, SortDirection, Pagination, DsqpOperation};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -348,7 +348,7 @@ fn bug_19_018_numeric_sorting_boundary() {
     let mut req = create_base_request();
 
     // 设置排序字段
-    req.order_by = vec![pks_db::protocol::OrderBy {
+    req.order_by = vec![crate::protocol::OrderBy {
         field: "value".to_string(),
         direction: SortDirection::Asc,
     }];
@@ -367,7 +367,7 @@ fn bug_19_019_mixed_type_sorting() {
     let mut req = create_base_request();
 
     // 设置排序字段
-    req.order_by = vec![pks_db::protocol::OrderBy {
+    req.order_by = vec![crate::protocol::OrderBy {
         field: "value".to_string(),
         direction: SortDirection::Desc,
     }];

@@ -563,8 +563,8 @@ fn test_saga_postcard_serialization() {
     };
 
     // postcard 序列化
-    let encoded = pks_db::storage::binary_codec::pks_codec::serialize(&step).unwrap();
-    let restored: SagaStep = pks_db::storage::binary_codec::pks_codec::deserialize(&encoded).unwrap();
+    let encoded = crate::storage::binary_codec::pks_codec::serialize(&step).unwrap();
+    let restored: SagaStep = crate::storage::binary_codec::pks_codec::deserialize(&encoded).unwrap();
 
     assert_eq!(restored.name, step.name);
     assert_eq!(restored.operation, step.operation);
@@ -589,8 +589,8 @@ fn test_saga_result_postcard_serialization() {
         ],
     };
 
-    let encoded = pks_db::storage::binary_codec::pks_codec::serialize(&result).unwrap();
-    let restored: SagaResult = pks_db::storage::binary_codec::pks_codec::deserialize(&encoded).unwrap();
+    let encoded = crate::storage::binary_codec::pks_codec::serialize(&result).unwrap();
+    let restored: SagaResult = crate::storage::binary_codec::pks_codec::deserialize(&encoded).unwrap();
 
     assert_eq!(restored.total_steps, 10);
     assert_eq!(restored.compensated, true);

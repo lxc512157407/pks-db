@@ -29,3 +29,20 @@ pub use schema::{SCHEMA_NAMESPACE, deserialize_entity, serialize_entity};
 
 // 🎯 新增：扩展类型系统导出
 pub use extended_types::{ExtendedValue, TypeConverter};
+
+#[cfg(test)]
+mod entity_boundary_tests;
+
+
+#[cfg(test)]
+mod entity_field_tests;
+
+
+#[cfg(test)]
+mod entity_graph_bug_verification_tests;
+
+#[cfg(test)]
+mod entity_persist_bug_verification_tests;
+
+#[cfg(test)]
+mod entity_relation_tests;

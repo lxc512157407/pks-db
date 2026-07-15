@@ -11,7 +11,7 @@
 //!
 //! 目标：达到 100% 覆盖率并发现潜在的输入验证 bug
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::mcp::McpServer;
 use serde_json::json;
 use rstest::rstest;

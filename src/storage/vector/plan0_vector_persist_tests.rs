@@ -85,9 +85,9 @@ fn persist_l2_metric_is_preserved() {
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let path = tmp.path().join("l2.pksv");
 
-    let config = pks_db::storage::vector::HnswConfig {
+    let config = crate::storage::vector::HnswConfig {
         dim: 4,
-        metric: pks_db::storage::vector::DistanceMetric::L2,
+        metric: crate::storage::vector::DistanceMetric::L2,
         ..Default::default()
     };
     let mut store = VectorStore::with_config(config);

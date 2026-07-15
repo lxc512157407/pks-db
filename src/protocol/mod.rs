@@ -31,3 +31,80 @@ pub use types::{
     UpdateOperation,
 };
 pub use validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};
+
+#[cfg(test)]
+mod bughunt02_protocol_boundary_tests;
+
+#[cfg(test)]
+mod protocol_audit_log_helpers_tests;
+
+#[cfg(test)]
+mod protocol_audit_log_tests;
+
+#[cfg(test)]
+mod protocol_event_tests;
+
+#[cfg(test)]
+mod protocol_exception_tests;
+
+#[cfg(test)]
+mod protocol_filter_boundary_tests;
+
+#[cfg(test)]
+mod protocol_filter_bug_verification_tests;
+
+#[cfg(test)]
+mod protocol_filter_core_bug_verification_tests;
+
+#[cfg(test)]
+mod protocol_filter_edge_cases_tests;
+
+#[cfg(test)]
+mod protocol_filter_invariant_tests;
+
+#[cfg(test)]
+mod protocol_filter_tests;
+
+#[cfg(test)]
+mod protocol_fuzz_corpus_tests;
+
+#[cfg(test)]
+mod protocol_mod_tests;
+
+#[cfg(test)]
+mod protocol_operation_boundary_tests;
+
+#[cfg(test)]
+mod protocol_operation_helpers_tests;
+
+#[cfg(test)]
+mod protocol_operation_tests;
+
+#[cfg(test)]
+mod protocol_request_tests;
+
+#[cfg(test)]
+mod protocol_response_batch_invariant_tests;
+
+#[cfg(test)]
+mod protocol_response_batch_tests;
+
+#[cfg(test)]
+mod protocol_response_error_boundary_tests;
+
+#[cfg(test)]
+mod protocol_response_error_code_tests;
+
+#[cfg(test)]
+mod protocol_response_error_tests;
+
+#[cfg(test)]
+mod protocol_response_warning_tests;
+
+#[cfg(test)]
+mod protocol_types_invariant_tests;
+
+#[cfg(test)]
+mod protocol_types_tests;
+
+

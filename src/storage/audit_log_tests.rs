@@ -186,7 +186,7 @@ fn audit_and_query_roundtrip() {
     let before = audit_log_count();
     audit(
         "agent-x",
-        pks_db::protocol::audit_log::AuditInput {
+        crate::protocol::audit_log::AuditInput {
             operation: "delete",
             table: "test_tbl",
             filters: &HashMap::new(),
@@ -211,7 +211,7 @@ fn audit_and_query_roundtrip() {
 fn query_audit_log_without_table_filter() {
     audit(
         "a",
-        pks_db::protocol::audit_log::AuditInput {
+        crate::protocol::audit_log::AuditInput {
             operation: "select",
             table: "multi_tbl",
             filters: &HashMap::new(),

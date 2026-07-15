@@ -8,7 +8,7 @@
 
 use dashmap::DashMap;
 use crate::entity::*;
-use pks_db::PksError;
+use crate::PksError;
 // rstest: parameterized tests (#[rstest] / #[case] attributes)
 use rstest::rstest;
 // proptest: property-based invariants (proptest! macro, prop::strategy, any)

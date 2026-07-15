@@ -1,4 +1,4 @@
-use pks_db::{PksError, PksResult};
+use crate::{PksError, PksResult};
 
 #[test]
 fn test_display_invalid_operation() {

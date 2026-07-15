@@ -114,7 +114,7 @@ fn from_bytes_be_33_bytes_returns_error() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     match err {
-        pks_db::error::PksError::ValidationError(msg) => {
+        crate::error::PksError::ValidationError(msg) => {
             assert!(
                 msg.contains("32"),
                 "错误消息应含 32 字节限制，实际 '{}'",

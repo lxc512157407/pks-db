@@ -247,7 +247,7 @@ mod error_message_tests {
 
         // Assert - 验证错误类型和消息内容
         match error {
-            pks_db::error::PksError::Internal(msg) => {
+            crate::error::PksError::Internal(msg) => {
                 assert!(msg.contains("测试锁"), "错误消息应包含上下文");
                 assert!(msg.contains("失败"), "错误消息应包含'失败'");
                 assert!(msg.contains("PoisonError"), "错误消息应包含原始错误类型");
@@ -272,7 +272,7 @@ mod error_message_tests {
             let error = lock_err(ctx)(poison_error);
 
             match error {
-                pks_db::error::PksError::Internal(msg) => {
+                crate::error::PksError::Internal(msg) => {
                     assert!(msg.contains(ctx), "错误消息应包含上下文: {}", ctx);
                 }
                 other => panic!("期望 Internal 错误，实际: {:?}", other),
@@ -296,7 +296,7 @@ mod error_message_tests {
 
         // Assert
         match error {
-            pks_db::error::PksError::Internal(msg) => {
+            crate::error::PksError::Internal(msg) => {
                 assert!(msg.contains("静态上下文"));
             }
             other => panic!("期望 Internal 错误，实际: {:?}", other),

@@ -7,9 +7,9 @@ use tempfile::TempDir;
 #[test]
 fn test_crc32() {
     let data = b"hello world";
-    let c = pks_db::storage::wal::reader::crc32(data);
-    assert_eq!(c, pks_db::storage::wal::reader::crc32(data));
-    assert_ne!(c, pks_db::storage::wal::reader::crc32(b"hello worle"));
+    let c = crate::storage::wal::reader::crc32(data);
+    assert_eq!(c, crate::storage::wal::reader::crc32(data));
+    assert_ne!(c, crate::storage::wal::reader::crc32(b"hello worle"));
 }
 
 #[test]

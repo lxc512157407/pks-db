@@ -52,7 +52,7 @@ fn g1_jacobian_from_affine_to_affine_roundtrip() {
 #[test]
 fn g1_jacobian_from_affine_infinity_returns_identity() {
     let c = curve();
-    let inf = pks_db::crypto::ec::EcPoint::infinity(c.p);
+    let inf = crate::crypto::ec::EcPoint::infinity(c.p);
     let jac = G1Jacobian::from_affine(&inf);
     assert!(jac.is_infinity(), "无穷远点 from_affine 应得到 identity");
 }
@@ -72,7 +72,7 @@ fn g1_jacobian_double_matches_affine_double() {
     let doubled_aff = doubled_jac.to_affine();
 
     // 仿射路径：ec_add(g1, g1)
-    let expected = pks_db::crypto::sm9::ec_add(&g1, &g1, &c);
+    let expected = crate::crypto::sm9::ec_add(&g1, &g1, &c);
 
     assert!(
         doubled_aff.x == expected.x && doubled_aff.y == expected.y,
@@ -117,7 +117,7 @@ fn g1_jacobian_add_affine_self_matches_double() {
 fn g1_jacobian_add_affine_infinity_returns_self() {
     let c = curve();
     let g1 = g1_generator(&c);
-    let inf = pks_db::crypto::ec::EcPoint::infinity(c.p);
+    let inf = crate::crypto::ec::EcPoint::infinity(c.p);
 
     let jac = G1Jacobian::from_affine(&g1);
     let result = jac.add_affine(&inf);
@@ -161,8 +161,8 @@ fn g1_jacobian_add_affine_two_distinct_points() {
     let g1_tripled = g1_tripled_jac.to_affine();
 
     // 仿射路径：ec_add(ec_add(g1, g1), g1)
-    let two_g1 = pks_db::crypto::sm9::ec_add(&g1, &g1, &c);
-    let three_g1 = pks_db::crypto::sm9::ec_add(&two_g1, &g1, &c);
+    let two_g1 = crate::crypto::sm9::ec_add(&g1, &g1, &c);
+    let three_g1 = crate::crypto::sm9::ec_add(&two_g1, &g1, &c);
 
     assert!(
         g1_tripled.x == three_g1.x && g1_tripled.y == three_g1.y,
@@ -192,7 +192,7 @@ fn g2_jacobian_from_affine_to_affine_roundtrip() {
 #[test]
 fn g2_jacobian_from_affine_infinity_is_infinity() {
     let c = curve();
-    let inf = pks_db::crypto::sm9::EcPoint2::infinity(c.p);
+    let inf = crate::crypto::sm9::EcPoint2::infinity(c.p);
     let jac = G2Jacobian::from_affine(&inf);
     assert!(jac.is_infinity(), "无穷远点 from_affine 应得到无穷远");
 }
@@ -243,7 +243,7 @@ fn g2_jacobian_add_affine_self_matches_double() {
 fn g2_jacobian_add_affine_infinity_returns_self() {
     let c = curve();
     let g2 = g2_generator(&c);
-    let inf = pks_db::crypto::sm9::EcPoint2::infinity(c.p);
+    let inf = crate::crypto::sm9::EcPoint2::infinity(c.p);
 
     let jac = G2Jacobian::from_affine(&g2);
     let result = jac.add_affine(&inf);
@@ -260,7 +260,7 @@ fn g2_jacobian_add_affine_infinity_returns_self() {
 fn g2_jacobian_identity_add_affine_gives_from_affine() {
     let c = curve();
     let g2 = g2_generator(&c);
-    let inf = pks_db::crypto::sm9::EcPoint2::infinity(c.p);
+    let inf = crate::crypto::sm9::EcPoint2::infinity(c.p);
     let id = G2Jacobian::from_affine(&inf);
 
     let result = id.add_affine(&g2);
@@ -398,7 +398,7 @@ fn g2_jacobian_add_with_line_accumulates_correctly() {
 #[test]
 fn g2_jacobian_infinity_to_affine_returns_infinity() {
     let c = curve();
-    let inf = pks_db::crypto::sm9::EcPoint2::infinity(c.p);
+    let inf = crate::crypto::sm9::EcPoint2::infinity(c.p);
     let jac = G2Jacobian::from_affine(&inf);
 
     // Act — 无穷远 Jacobian 转仿射
@@ -414,7 +414,7 @@ fn g1_jacobian_add_affine_point_negation_yields_infinity() {
     let c = curve();
     let g1 = g1_generator(&c);
     // 手动取负：-P = (x, -y)
-    let neg_g1 = pks_db::crypto::ec::EcPoint::new(g1.x, g1.y.neg());
+    let neg_g1 = crate::crypto::ec::EcPoint::new(g1.x, g1.y.neg());
 
     let jac = G1Jacobian::from_affine(&g1);
     let result = jac.add_affine(&neg_g1);
@@ -430,7 +430,7 @@ fn g2_jacobian_add_affine_point_negation_yields_infinity() {
     let g2 = g2_generator(&c);
 
     // G2 无 ec2_neg API，手动构造 (x, -y)
-    let neg_g2 = pks_db::crypto::sm9::EcPoint2::new(g2.x, g2.y.neg());
+    let neg_g2 = crate::crypto::sm9::EcPoint2::new(g2.x, g2.y.neg());
 
     let jac = G2Jacobian::from_affine(&g2);
     let result = jac.add_affine(&neg_g2);

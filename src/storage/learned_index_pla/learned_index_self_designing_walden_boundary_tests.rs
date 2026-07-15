@@ -29,7 +29,7 @@ fn self_designing_empty_keys_positions_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[], &[]);
 
-    assert_eq!(idx.selected_type(), pks_db::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
     assert!(idx.lookup(1.0).is_none());
 }
 
@@ -39,7 +39,7 @@ fn self_designing_nonempty_keys_empty_positions_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[1.0, 2.0, 3.0], &[]);
 
-    assert_eq!(idx.selected_type(), pks_db::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
     assert!(idx.lookup(2.0).is_none());
 }
 
@@ -49,7 +49,7 @@ fn self_designing_empty_keys_nonempty_positions_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[], &[0, 10, 20]);
 
-    assert_eq!(idx.selected_type(), pks_db::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
     assert!(idx.lookup(1.0).is_none());
 }
 
@@ -124,7 +124,7 @@ fn self_designing_all_nan_keys_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[f64::NAN, f64::NAN, f64::NAN], &[0, 10, 20]);
 
-    assert_eq!(idx.selected_type(), pks_db::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
     // 所有 NaN 被过滤，binary_data 为空，查询任何 key（包括 NaN）都返回 None
     assert!(idx.lookup(f64::NAN).is_none());
     assert!(idx.lookup(1.0).is_none());
@@ -136,7 +136,7 @@ fn self_designing_all_inf_keys_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[f64::INFINITY, f64::NEG_INFINITY], &[0, 10]);
 
-    assert_eq!(idx.selected_type(), pks_db::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
 }
 
 /// 单个 key → 样本不足（<10），选择 BinarySearch
@@ -145,7 +145,7 @@ fn self_designing_single_key_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[42.0], &[100]);
 
-    assert_eq!(idx.selected_type(), pks_db::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
     assert_eq!(idx.lookup(42.0), Some(100));
 }
 
@@ -157,7 +157,7 @@ fn self_designing_linear_nan_inf_saturation() {
     idx.auto_train(&[0.0, 1.0, 2.0], &[0, 1, 2]);
 
     // 如果选择了 Linear 索引，查询边界值不应 panic
-    if idx.selected_type() == pks_db::storage::learned_index_pla::IndexType::Linear {
+    if idx.selected_type() == crate::storage::learned_index_pla::IndexType::Linear {
         let _ = idx.lookup(0.0);  // 不应 panic
         let _ = idx.lookup(2.0);  // 不应 panic
     }

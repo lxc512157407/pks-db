@@ -88,7 +88,7 @@ mod pks_config_basic_tests {
     #[test]
     fn test_pks_config_version_constant() {
         // Arrange & Act
-        let version = pks_db::config::PKS_CONFIG_VERSION;
+        let version = crate::config::PKS_CONFIG_VERSION;
 
         // Assert
         assert_eq!(version, 1);

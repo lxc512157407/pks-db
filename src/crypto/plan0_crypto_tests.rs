@@ -154,7 +154,7 @@ fn sm2_scalar_mul_by_order_yields_infinity() {
 fn sm2_scalar_mul_by_zero_returns_infinity() {
     let curve = Sm2Curve::params();
     let g = curve.generator();
-    let zero = pks_db::crypto::big_int::U256::ZERO;
+    let zero = crate::crypto::big_int::U256::ZERO;
 
     let result = curve.scalar_mul(&zero, &g);
     assert!(result.is_infinity(), "0 * G 应为无穷远点");
@@ -168,7 +168,7 @@ fn sm2_scalar_mul_n_minus_one_equals_neg_g() {
 
     let n_minus_1 = curve
         .n
-        .sub_mod(&pks_db::crypto::big_int::U256::ONE, &curve.n);
+        .sub_mod(&crate::crypto::big_int::U256::ONE, &curve.n);
     let result = curve.scalar_mul(&n_minus_1, &g);
     let neg_g = curve.neg(&g);
 
@@ -183,8 +183,8 @@ fn sm2_is_on_curve_rejects_off_curve_point() {
     let curve = Sm2Curve::params();
 
     // 构造一个明显不在曲线上的点 (1, 1)
-    let p = Fp::new(pks_db::crypto::big_int::U256::new(1, 0, 0, 0), curve.p);
-    let point = pks_db::crypto::ec::EcPoint::new(p, p);
+    let p = Fp::new(crate::crypto::big_int::U256::new(1, 0, 0, 0), curve.p);
+    let point = crate::crypto::ec::EcPoint::new(p, p);
     assert!(!curve.is_on_curve(&point), "点 (1, 1) 不应在 SM2 曲线上");
 }
 
@@ -192,7 +192,7 @@ fn sm2_is_on_curve_rejects_off_curve_point() {
 #[test]
 fn sm2_infinity_is_on_curve() {
     let curve = Sm2Curve::params();
-    let inf = pks_db::crypto::ec::EcPoint::infinity(curve.p);
+    let inf = crate::crypto::ec::EcPoint::infinity(curve.p);
     assert!(curve.is_on_curve(&inf), "无穷远点应被视为曲线上的点");
 }
 
@@ -213,7 +213,7 @@ fn sm2_add_generator_plus_generator_equals_double() {
 fn sm2_add_infinity_plus_point_is_point() {
     let curve = Sm2Curve::params();
     let g = curve.generator();
-    let inf = pks_db::crypto::ec::EcPoint::infinity(curve.p);
+    let inf = crate::crypto::ec::EcPoint::infinity(curve.p);
 
     let result = curve.add(&inf, &g);
     assert_eq!(result, g, "O + G = G");

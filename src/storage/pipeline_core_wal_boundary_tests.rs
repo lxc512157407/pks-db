@@ -30,29 +30,29 @@ fn make_memory_core() -> Box<dyn StorageCore> {
     }
 
     impl StorageCore for MemoryCore {
-        fn get_raw(&self, key: &[u8]) -> pks_db::error::PksResult<Option<Vec<u8>>> {
+        fn get_raw(&self, key: &[u8]) -> crate::error::PksResult<Option<Vec<u8>>> {
             let data = self.data.lock().unwrap();
             Ok(data.get(key).cloned())
         }
 
-        fn put_raw(&self, key: &[u8], value: &[u8]) -> pks_db::error::PksResult<()> {
+        fn put_raw(&self, key: &[u8], value: &[u8]) -> crate::error::PksResult<()> {
             let mut data = self.data.lock().unwrap();
             data.insert(key.to_vec(), value.to_vec());
             Ok(())
         }
 
-        fn delete_raw(&self, key: &[u8]) -> pks_db::error::PksResult<()> {
+        fn delete_raw(&self, key: &[u8]) -> crate::error::PksResult<()> {
             let mut data = self.data.lock().unwrap();
             data.remove(key);
             Ok(())
         }
 
-        fn exists_raw(&self, key: &[u8]) -> pks_db::error::PksResult<bool> {
+        fn exists_raw(&self, key: &[u8]) -> crate::error::PksResult<bool> {
             let data = self.data.lock().unwrap();
             Ok(data.contains_key(key))
         }
 
-        fn flush(&self) -> pks_db::error::PksResult<()> {
+        fn flush(&self) -> crate::error::PksResult<()> {
             Ok(())
         }
 

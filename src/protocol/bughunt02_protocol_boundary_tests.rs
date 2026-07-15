@@ -19,14 +19,14 @@ fn assert_eq_null(op: FilterOp) {
     }
 }
 
-fn assert_capacity_error(result: pks_db::PksResult<()>) {
+fn assert_capacity_error(result: crate::PksResult<()>) {
     match result {
         Err(PksError::CapacityExceeded(_)) => {}
         other => panic!("期望 CapacityExceeded，实际为 {other:?}"),
     }
 }
 
-fn assert_validation_error(result: pks_db::PksResult<()>) {
+fn assert_validation_error(result: crate::PksResult<()>) {
     match result {
         Err(PksError::ValidationError(_)) => {}
         other => panic!("期望 ValidationError，实际为 {other:?}"),
@@ -111,7 +111,7 @@ fn parse_total_condition_limit_degrades_excess_conditions() {
 fn parse_update_operation_respects_priority_and_numeric_validation() {
     let op = parse_update_operation(&json!({"$set": 1, "$inc": true})).expect("$set 应优先");
     match op {
-        pks_db::protocol::UpdateOperation::Set(v) => assert_eq!(v, json!(1)),
+        crate::protocol::UpdateOperation::Set(v) => assert_eq!(v, json!(1)),
         other => panic!("应优先解析 $set，实际为 {other:?}"),
     }
 

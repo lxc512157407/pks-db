@@ -1,24 +1,24 @@
 //! 主键行为分析测试 — 确认insert是auto-increment模式
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, DsqpOperation};
 use serde_json::json;
 
 fn setup_db() -> PksDb {
     let db = PksDb::open_memory().unwrap();
-    let _ = db.create_table(pks_db::entity::EntityDef {
+    let _ = db.create_table(crate::entity::EntityDef {
         table_name: "users".to_string(),
         fields: vec![
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "id".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
+                field_type: crate::entity::FieldType::I64,
                 primary_key: true,
                 nullable: false,
                 ..Default::default()
             },
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "name".to_string(),
-                field_type: pks_db::entity::FieldType::String,
+                field_type: crate::entity::FieldType::String,
                 primary_key: false,
                 nullable: true,
                 ..Default::default()

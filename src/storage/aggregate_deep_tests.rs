@@ -2,32 +2,32 @@
 //!
 //! 铁律 16/17：精确断言验证聚合结果
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, DsqpOperation, AggregateSpec, AggregateField, AggregateFunction};
 use serde_json::json;
 
 fn setup_db_with_data() -> PksDb {
     let db = PksDb::open_memory().unwrap();
-    let _ = db.create_table(pks_db::entity::EntityDef {
+    let _ = db.create_table(crate::entity::EntityDef {
         table_name: "nums".to_string(),
         fields: vec![
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "id".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
+                field_type: crate::entity::FieldType::I64,
                 primary_key: true,
                 nullable: false,
                 ..Default::default()
             },
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "value".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
+                field_type: crate::entity::FieldType::I64,
                 primary_key: false,
                 nullable: true,
                 ..Default::default()
             },
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "group".to_string(),
-                field_type: pks_db::entity::FieldType::String,
+                field_type: crate::entity::FieldType::String,
                 primary_key: false,
                 nullable: true,
                 ..Default::default()
@@ -96,11 +96,11 @@ fn aggregate_count_star_returns_correct_count() {
 #[test]
 fn aggregate_count_star_empty_table() {
     let db = PksDb::open_memory().unwrap();
-    let _ = db.create_table(pks_db::entity::EntityDef {
+    let _ = db.create_table(crate::entity::EntityDef {
         table_name: "empty".to_string(),
-        fields: vec![pks_db::entity::FieldDef {
+        fields: vec![crate::entity::FieldDef {
             name: "id".to_string(),
-            field_type: pks_db::entity::FieldType::I64,
+            field_type: crate::entity::FieldType::I64,
             primary_key: true,
             nullable: false,
             ..Default::default()

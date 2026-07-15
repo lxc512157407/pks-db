@@ -21,9 +21,9 @@
 ///     `session_exists`/`remove_session`/`cleanup_expired_sessions`/
 ///     `generate_session_id`/`handle_request`）已移除——这些现在属于
 ///     `http-server` feature 下的 `SessionManager` / HTTP 传输层。
-///   - `format_sse_event` 迁移到 `pks_db::mcp::http_sse`（`http-server` feature 下）。
+///   - `format_sse_event` 迁移到 `crate::mcp::http_sse`（`http-server` feature 下）。
 ///   - `build_json_response` / `build_error_response` 已移除，改用
-///     `pks_db::mcp::server::jsonrpc::{success, error, error_with_data}`。
+///     `crate::mcp::server::jsonrpc::{success, error, error_with_data}`。
 ///
 /// 因此：依赖已移除 API（McpConfig、会话方法、shutdown 路径、构造失败路径）
 /// 的测试标记为 `#[ignore]` 并清空 Body；能映射到新 API（`handle_raw` /
@@ -127,7 +127,7 @@ mod http_session_tests {
 
 /// SSE 事件流测试。
 ///
-/// `format_sse_event` 现位于 `pks_db::mcp::http_sse`，受 `http-server` feature
+/// `format_sse_event` 现位于 `crate::mcp::http_sse`，受 `http-server` feature
 /// 门控。未启用该 feature 时整个模块被排除编译，避免 E0425。
 #[cfg(all(test, feature = "http-server"))]
 mod http_sse_tests {
@@ -141,7 +141,7 @@ mod http_sse_tests {
         let data = r#"{"status": "ok"}"#;
 
         // Act
-        let formatted = pks_db::mcp::http_sse::format_sse_event(event_name, data);
+        let formatted = crate::mcp::http_sse::format_sse_event(event_name, data);
 
         // Assert
         assert!(formatted.contains("event:"), "应该包含 event 字段");
@@ -159,7 +159,7 @@ mod http_sse_tests {
         let empty_data = "";
 
         // Act
-        let formatted = pks_db::mcp::http_sse::format_sse_event(event_name, empty_data);
+        let formatted = crate::mcp::http_sse::format_sse_event(event_name, empty_data);
 
         // Assert
         assert!(formatted.contains("data:"), "即使数据为空也应该包含 data 字段");
@@ -176,7 +176,7 @@ mod http_sse_tests {
 "total": 100}"#;
 
         // Act
-        let formatted = pks_db::mcp::http_sse::format_sse_event(event_name, multiline_data);
+        let formatted = crate::mcp::http_sse::format_sse_event(event_name, multiline_data);
 
         // Assert
         assert!(formatted.contains("event:progress"), "应该包含事件名称");
@@ -193,7 +193,7 @@ mod http_sse_tests {
         let data_with_special = "Line 1\nLine 2\r\nLine 3";
 
         // Act
-        let formatted = pks_db::mcp::http_sse::format_sse_event(event_name, data_with_special);
+        let formatted = crate::mcp::http_sse::format_sse_event(event_name, data_with_special);
 
         // Assert
         assert!(formatted.contains("event:message"), "应该包含事件名称");
@@ -209,7 +209,7 @@ mod http_sse_tests {
         let large_data = "x".repeat(10000);
 
         // Act
-        let formatted = pks_db::mcp::http_sse::format_sse_event(event_name, &large_data);
+        let formatted = crate::mcp::http_sse::format_sse_event(event_name, &large_data);
 
         // Assert
         assert!(formatted.contains("event:bulk"), "应该包含事件名称");

@@ -545,3 +545,22 @@ impl Drop for PksDb {
         self.ttl_manager.shutdown();
     }
 }
+
+#[cfg(test)]
+mod engine_config_holder_tests;
+
+#[cfg(test)]
+mod engine_config_tests;
+
+#[cfg(test)]
+mod engine_entity_persist_tests;
+
+#[cfg(test)]
+mod ffx_engine_boundary_tests;
+
+#[cfg(test)]
+mod round16_ffx_engine_boundary_tests;
+
+
+#[cfg(test)]
+mod svfusion_engine_tests;

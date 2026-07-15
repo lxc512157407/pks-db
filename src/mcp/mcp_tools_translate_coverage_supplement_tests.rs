@@ -284,83 +284,83 @@ fn test_parse_agg_func_empty_string() {
 /// 测试 parse_legacy_operation 基本操作
 #[test]
 fn test_parse_legacy_basic_operations() {
-    assert_eq!(parse_legacy_operation("select").unwrap(), pks_db::protocol::DsqpOperation::Select);
-    assert_eq!(parse_legacy_operation("insert").unwrap(), pks_db::protocol::DsqpOperation::Insert);
-    assert_eq!(parse_legacy_operation("update").unwrap(), pks_db::protocol::DsqpOperation::Update);
-    assert_eq!(parse_legacy_operation("delete").unwrap(), pks_db::protocol::DsqpOperation::Delete);
+    assert_eq!(parse_legacy_operation("select").unwrap(), crate::protocol::DsqpOperation::Select);
+    assert_eq!(parse_legacy_operation("insert").unwrap(), crate::protocol::DsqpOperation::Insert);
+    assert_eq!(parse_legacy_operation("update").unwrap(), crate::protocol::DsqpOperation::Update);
+    assert_eq!(parse_legacy_operation("delete").unwrap(), crate::protocol::DsqpOperation::Delete);
 }
 
 /// 测试 parse_legacy_operation 混合大小写
 #[test]
 fn test_parse_legacy_case_variants() {
-    assert_eq!(parse_legacy_operation("SELECT").unwrap(), pks_db::protocol::DsqpOperation::Select);
-    assert_eq!(parse_legacy_operation("Select").unwrap(), pks_db::protocol::DsqpOperation::Select);
-    assert_eq!(parse_legacy_operation("SeLeCt").unwrap(), pks_db::protocol::DsqpOperation::Select);
+    assert_eq!(parse_legacy_operation("SELECT").unwrap(), crate::protocol::DsqpOperation::Select);
+    assert_eq!(parse_legacy_operation("Select").unwrap(), crate::protocol::DsqpOperation::Select);
+    assert_eq!(parse_legacy_operation("SeLeCt").unwrap(), crate::protocol::DsqpOperation::Select);
 }
 
 /// 测试 parse_legacy_operation 别名操作
 #[test]
 fn test_parse_legacy_alias_operations() {
     // vector_search 别名
-    assert_eq!(parse_legacy_operation("vector_search").unwrap(), pks_db::protocol::DsqpOperation::VectorSearch);
-    assert_eq!(parse_legacy_operation("vectorsearch").unwrap(), pks_db::protocol::DsqpOperation::VectorSearch);
+    assert_eq!(parse_legacy_operation("vector_search").unwrap(), crate::protocol::DsqpOperation::VectorSearch);
+    assert_eq!(parse_legacy_operation("vectorsearch").unwrap(), crate::protocol::DsqpOperation::VectorSearch);
 
     // text_search 别名
-    assert_eq!(parse_legacy_operation("text_search").unwrap(), pks_db::protocol::DsqpOperation::TextSearch);
-    assert_eq!(parse_legacy_operation("textsearch").unwrap(), pks_db::protocol::DsqpOperation::TextSearch);
+    assert_eq!(parse_legacy_operation("text_search").unwrap(), crate::protocol::DsqpOperation::TextSearch);
+    assert_eq!(parse_legacy_operation("textsearch").unwrap(), crate::protocol::DsqpOperation::TextSearch);
 
     // hybrid_search 别名
-    assert_eq!(parse_legacy_operation("hybrid_search").unwrap(), pks_db::protocol::DsqpOperation::HybridSearch);
-    assert_eq!(parse_legacy_operation("hybridsearch").unwrap(), pks_db::protocol::DsqpOperation::HybridSearch);
+    assert_eq!(parse_legacy_operation("hybrid_search").unwrap(), crate::protocol::DsqpOperation::HybridSearch);
+    assert_eq!(parse_legacy_operation("hybridsearch").unwrap(), crate::protocol::DsqpOperation::HybridSearch);
 }
 
 /// 测试 parse_legacy_operation 所有 AgentMemory 操作
 #[test]
 fn test_parse_legacy_agent_memory_operations() {
-    assert_eq!(parse_legacy_operation("remember").unwrap(), pks_db::protocol::DsqpOperation::Remember);
-    assert_eq!(parse_legacy_operation("recall").unwrap(), pks_db::protocol::DsqpOperation::Recall);
-    assert_eq!(parse_legacy_operation("forget").unwrap(), pks_db::protocol::DsqpOperation::Forget);
+    assert_eq!(parse_legacy_operation("remember").unwrap(), crate::protocol::DsqpOperation::Remember);
+    assert_eq!(parse_legacy_operation("recall").unwrap(), crate::protocol::DsqpOperation::Recall);
+    assert_eq!(parse_legacy_operation("forget").unwrap(), crate::protocol::DsqpOperation::Forget);
 }
 
 /// 测试 parse_legacy_operation 所有 Graph 操作
 #[test]
 fn test_parse_legacy_graph_operations() {
-    assert_eq!(parse_legacy_operation("graph_add_edge").unwrap(), pks_db::protocol::DsqpOperation::GraphAddEdge);
-    assert_eq!(parse_legacy_operation("graph_query_edge").unwrap(), pks_db::protocol::DsqpOperation::GraphQueryEdge);
-    assert_eq!(parse_legacy_operation("graph_query_degree").unwrap(), pks_db::protocol::DsqpOperation::GraphQueryDegree);
-    assert_eq!(parse_legacy_operation("graph_top_nodes").unwrap(), pks_db::protocol::DsqpOperation::GraphTopNodes);
+    assert_eq!(parse_legacy_operation("graph_add_edge").unwrap(), crate::protocol::DsqpOperation::GraphAddEdge);
+    assert_eq!(parse_legacy_operation("graph_query_edge").unwrap(), crate::protocol::DsqpOperation::GraphQueryEdge);
+    assert_eq!(parse_legacy_operation("graph_query_degree").unwrap(), crate::protocol::DsqpOperation::GraphQueryDegree);
+    assert_eq!(parse_legacy_operation("graph_top_nodes").unwrap(), crate::protocol::DsqpOperation::GraphTopNodes);
 }
 
 /// 测试 parse_legacy_operation 所有知识图谱操作
 #[test]
 fn test_parse_legacy_kg_operations() {
-    assert_eq!(parse_legacy_operation("kg_add_triple").unwrap(), pks_db::protocol::DsqpOperation::KgAddTriple);
-    assert_eq!(parse_legacy_operation("kg_query").unwrap(), pks_db::protocol::DsqpOperation::KgQuery);
-    assert_eq!(parse_legacy_operation("kg_path_query").unwrap(), pks_db::protocol::DsqpOperation::KgPathQuery);
-    assert_eq!(parse_legacy_operation("kg_transitive_closure").unwrap(), pks_db::protocol::DsqpOperation::KgTransitiveClosure);
-    assert_eq!(parse_legacy_operation("kg_forward_reason").unwrap(), pks_db::protocol::DsqpOperation::KgForwardReason);
-    assert_eq!(parse_legacy_operation("kg_stats").unwrap(), pks_db::protocol::DsqpOperation::KgStats);
+    assert_eq!(parse_legacy_operation("kg_add_triple").unwrap(), crate::protocol::DsqpOperation::KgAddTriple);
+    assert_eq!(parse_legacy_operation("kg_query").unwrap(), crate::protocol::DsqpOperation::KgQuery);
+    assert_eq!(parse_legacy_operation("kg_path_query").unwrap(), crate::protocol::DsqpOperation::KgPathQuery);
+    assert_eq!(parse_legacy_operation("kg_transitive_closure").unwrap(), crate::protocol::DsqpOperation::KgTransitiveClosure);
+    assert_eq!(parse_legacy_operation("kg_forward_reason").unwrap(), crate::protocol::DsqpOperation::KgForwardReason);
+    assert_eq!(parse_legacy_operation("kg_stats").unwrap(), crate::protocol::DsqpOperation::KgStats);
 }
 
 /// 测试 parse_legacy_operation 所有向量操作
 #[test]
 fn test_parse_legacy_vector_operations() {
-    assert_eq!(parse_legacy_operation("vector_range_search").unwrap(), pks_db::protocol::DsqpOperation::VectorRangeSearch);
-    assert_eq!(parse_legacy_operation("dedup_vector").unwrap(), pks_db::protocol::DsqpOperation::DedupVector);
-    assert_eq!(parse_legacy_operation("batch_vector_search").unwrap(), pks_db::protocol::DsqpOperation::BatchVectorSearch);
-    assert_eq!(parse_legacy_operation("vector_merge").unwrap(), pks_db::protocol::DsqpOperation::VectorMerge);
-    assert_eq!(parse_legacy_operation("vector_compact").unwrap(), pks_db::protocol::DsqpOperation::VectorCompact);
-    assert_eq!(parse_legacy_operation("diskann_search").unwrap(), pks_db::protocol::DsqpOperation::DiskAnnSearch);
+    assert_eq!(parse_legacy_operation("vector_range_search").unwrap(), crate::protocol::DsqpOperation::VectorRangeSearch);
+    assert_eq!(parse_legacy_operation("dedup_vector").unwrap(), crate::protocol::DsqpOperation::DedupVector);
+    assert_eq!(parse_legacy_operation("batch_vector_search").unwrap(), crate::protocol::DsqpOperation::BatchVectorSearch);
+    assert_eq!(parse_legacy_operation("vector_merge").unwrap(), crate::protocol::DsqpOperation::VectorMerge);
+    assert_eq!(parse_legacy_operation("vector_compact").unwrap(), crate::protocol::DsqpOperation::VectorCompact);
+    assert_eq!(parse_legacy_operation("diskann_search").unwrap(), crate::protocol::DsqpOperation::DiskAnnSearch);
 }
 
 /// 测试 parse_legacy_operation 所有事务操作
 #[test]
 fn test_parse_legacy_transaction_operations() {
-    assert_eq!(parse_legacy_operation("begin").unwrap(), pks_db::protocol::DsqpOperation::Begin);
-    assert_eq!(parse_legacy_operation("commit").unwrap(), pks_db::protocol::DsqpOperation::Commit);
-    assert_eq!(parse_legacy_operation("rollback").unwrap(), pks_db::protocol::DsqpOperation::Rollback);
-    assert_eq!(parse_legacy_operation("saga").unwrap(), pks_db::protocol::DsqpOperation::Saga);
-    assert_eq!(parse_legacy_operation("pipeline").unwrap(), pks_db::protocol::DsqpOperation::Pipeline);
+    assert_eq!(parse_legacy_operation("begin").unwrap(), crate::protocol::DsqpOperation::Begin);
+    assert_eq!(parse_legacy_operation("commit").unwrap(), crate::protocol::DsqpOperation::Commit);
+    assert_eq!(parse_legacy_operation("rollback").unwrap(), crate::protocol::DsqpOperation::Rollback);
+    assert_eq!(parse_legacy_operation("saga").unwrap(), crate::protocol::DsqpOperation::Saga);
+    assert_eq!(parse_legacy_operation("pipeline").unwrap(), crate::protocol::DsqpOperation::Pipeline);
 }
 
 /// 测试 parse_legacy_operation 未知操作
@@ -381,43 +381,43 @@ fn test_parse_legacy_unknown_operation() {
 /// 测试 parse_legacy_operation 所有 Columnar 操作
 #[test]
 fn test_parse_legacy_columnar_operations() {
-    assert_eq!(parse_legacy_operation("columnar_create").unwrap(), pks_db::protocol::DsqpOperation::ColumnarCreate);
-    assert_eq!(parse_legacy_operation("columnar_insert").unwrap(), pks_db::protocol::DsqpOperation::ColumnarInsert);
-    assert_eq!(parse_legacy_operation("columnar_scan").unwrap(), pks_db::protocol::DsqpOperation::ColumnarScan);
-    assert_eq!(parse_legacy_operation("columnar_aggregate").unwrap(), pks_db::protocol::DsqpOperation::ColumnarAggregate);
-    assert_eq!(parse_legacy_operation("columnar_filter").unwrap(), pks_db::protocol::DsqpOperation::ColumnarFilter);
+    assert_eq!(parse_legacy_operation("columnar_create").unwrap(), crate::protocol::DsqpOperation::ColumnarCreate);
+    assert_eq!(parse_legacy_operation("columnar_insert").unwrap(), crate::protocol::DsqpOperation::ColumnarInsert);
+    assert_eq!(parse_legacy_operation("columnar_scan").unwrap(), crate::protocol::DsqpOperation::ColumnarScan);
+    assert_eq!(parse_legacy_operation("columnar_aggregate").unwrap(), crate::protocol::DsqpOperation::ColumnarAggregate);
+    assert_eq!(parse_legacy_operation("columnar_filter").unwrap(), crate::protocol::DsqpOperation::ColumnarFilter);
 }
 
 /// 测试 parse_legacy_operation 所有 GraphRAG 操作
 #[test]
 fn test_parse_legacy_graph_rag_operations() {
-    assert_eq!(parse_legacy_operation("graph_rag_insert").unwrap(), pks_db::protocol::DsqpOperation::GraphRagInsert);
-    assert_eq!(parse_legacy_operation("graph_rag_search").unwrap(), pks_db::protocol::DsqpOperation::GraphRagSearch);
-    assert_eq!(parse_legacy_operation("graph_rag_communities").unwrap(), pks_db::protocol::DsqpOperation::GraphRagCommunities);
-    assert_eq!(parse_legacy_operation("graph_rag_batch_search").unwrap(), pks_db::protocol::DsqpOperation::GraphRagBatchSearch);
+    assert_eq!(parse_legacy_operation("graph_rag_insert").unwrap(), crate::protocol::DsqpOperation::GraphRagInsert);
+    assert_eq!(parse_legacy_operation("graph_rag_search").unwrap(), crate::protocol::DsqpOperation::GraphRagSearch);
+    assert_eq!(parse_legacy_operation("graph_rag_communities").unwrap(), crate::protocol::DsqpOperation::GraphRagCommunities);
+    assert_eq!(parse_legacy_operation("graph_rag_batch_search").unwrap(), crate::protocol::DsqpOperation::GraphRagBatchSearch);
 }
 
 /// 测试 parse_legacy_operation 所有 AltIndex 操作
 #[test]
 fn test_parse_legacy_alt_index_operations() {
-    assert_eq!(parse_legacy_operation("alt_index_build").unwrap(), pks_db::protocol::DsqpOperation::AltIndexBuild);
-    assert_eq!(parse_legacy_operation("alt_index_lookup").unwrap(), pks_db::protocol::DsqpOperation::AltIndexLookup);
-    assert_eq!(parse_legacy_operation("alt_index_stats").unwrap(), pks_db::protocol::DsqpOperation::AltIndexStats);
+    assert_eq!(parse_legacy_operation("alt_index_build").unwrap(), crate::protocol::DsqpOperation::AltIndexBuild);
+    assert_eq!(parse_legacy_operation("alt_index_lookup").unwrap(), crate::protocol::DsqpOperation::AltIndexLookup);
+    assert_eq!(parse_legacy_operation("alt_index_stats").unwrap(), crate::protocol::DsqpOperation::AltIndexStats);
 }
 
 /// 测试 parse_legacy_operation 所有 CAMAL 操作
 #[test]
 fn test_parse_legacy_camal_operations() {
-    assert_eq!(parse_legacy_operation("camal_tune").unwrap(), pks_db::protocol::DsqpOperation::CamalTune);
-    assert_eq!(parse_legacy_operation("camal_status").unwrap(), pks_db::protocol::DsqpOperation::CamalStatus);
+    assert_eq!(parse_legacy_operation("camal_tune").unwrap(), crate::protocol::DsqpOperation::CamalTune);
+    assert_eq!(parse_legacy_operation("camal_status").unwrap(), crate::protocol::DsqpOperation::CamalStatus);
 }
 
 /// 测试 parse_legacy_operation 所有 View 操作
 #[test]
 fn test_parse_legacy_view_operations() {
-    assert_eq!(parse_legacy_operation("create_view").unwrap(), pks_db::protocol::DsqpOperation::CreateView);
-    assert_eq!(parse_legacy_operation("drop_view").unwrap(), pks_db::protocol::DsqpOperation::DropView);
-    assert_eq!(parse_legacy_operation("query_view").unwrap(), pks_db::protocol::DsqpOperation::QueryView);
+    assert_eq!(parse_legacy_operation("create_view").unwrap(), crate::protocol::DsqpOperation::CreateView);
+    assert_eq!(parse_legacy_operation("drop_view").unwrap(), crate::protocol::DsqpOperation::DropView);
+    assert_eq!(parse_legacy_operation("query_view").unwrap(), crate::protocol::DsqpOperation::QueryView);
 }
 
 // ============================================================================

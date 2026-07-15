@@ -124,3 +124,40 @@ static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// L8: 事务 TTL（秒）。僵尸事务阈值，超过则拒绝 commit/rollback。
 pub(crate) const TXN_TTL_SECS: u64 = 30;
+
+#[cfg(test)]
+mod executor_boundary_tests;
+
+
+#[cfg(test)]
+mod executor_concurrent_tests;
+
+
+
+#[cfg(test)]
+mod executor_exception_tests;
+
+#[cfg(test)]
+mod executor_field_security_tests;
+
+#[cfg(test)]
+mod executor_integration_tests;
+
+#[cfg(test)]
+mod executor_kg_reasoning_tests;
+
+#[cfg(test)]
+mod executor_learning_tests;
+
+#[cfg(test)]
+mod executor_module_tests;
+
+#[cfg(test)]
+mod gpu_executor_tests;
+
+
+#[cfg(test)]
+mod round79_saga_executor_boundary_tests;
+
+#[cfg(test)]
+mod saga_executor_tests;

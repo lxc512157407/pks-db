@@ -34,3 +34,27 @@ pub use registry::{Plugin, PluginRegistry};
 pub use security::SmCryptoPlugin;
 pub use storage::{BitcaskEnginePlugin, PaxEnginePlugin, StorageEnginePlugin};
 pub use types::{PluginCategory, RegistryError, is_valid_plugin_name};
+
+#[cfg(test)]
+mod embedding_plugin_boundary_tests;
+
+#[cfg(test)]
+mod embedding_plugin_response_parse_tests;
+
+#[cfg(test)]
+mod embedding_plugin_tests;
+
+#[cfg(test)]
+mod plan0_plugin_anti_regression_tests;
+
+#[cfg(test)]
+mod plugin_integration_tests;
+
+#[cfg(test)]
+mod plugin_protocol_tests;
+
+#[cfg(test)]
+mod plugin_registry_invariant_tests;
+
+#[cfg(test)]
+mod plugin_registry_tests;

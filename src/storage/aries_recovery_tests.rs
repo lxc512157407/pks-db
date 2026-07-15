@@ -176,11 +176,11 @@ fn test_aries_txn_table_state() {
 
     // T1 应为 Committed
     let t1 = txn_table.get(&1).unwrap();
-    assert_eq!(t1.status, pks_db::storage::wal::recovery::TxnStatus::Committed);
+    assert_eq!(t1.status, crate::storage::wal::recovery::TxnStatus::Committed);
 
     // T2 应为 Active（未提交）
     let t2 = txn_table.get(&2).unwrap();
-    assert_eq!(t2.status, pks_db::storage::wal::recovery::TxnStatus::Active);
+    assert_eq!(t2.status, crate::storage::wal::recovery::TxnStatus::Active);
 }
 
 #[test]

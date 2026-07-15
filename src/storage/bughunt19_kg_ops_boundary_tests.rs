@@ -10,7 +10,7 @@
 //! - 表名边界（空表名、特殊表名、不存在的表）
 //! - 特殊字符节点名、Unicode、超长字符串
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, DsqpOperation};
 use serde_json::json;
 

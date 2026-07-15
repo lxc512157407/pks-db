@@ -418,9 +418,9 @@ fn reader_roundtrip_with_group_commit_wal() {
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let wal_path = tmp.path().join("e2e.wal");
     let wal =
-        pks_db::storage::wal::GroupCommitWal::new(pks_db::storage::wal::WalConfig::new(&wal_path))
+        crate::storage::wal::GroupCommitWal::new(crate::storage::wal::WalConfig::new(&wal_path))
             .expect("创建 WAL 失败");
-    wal.write(pks_db::storage::wal::WalEntry::new(
+    wal.write(crate::storage::wal::WalEntry::new(
         0, 0, 0,
         WalOpType::Insert,
         "e2e".to_string(),

@@ -549,7 +549,7 @@ fn encode_small_str_produces_same_format_as_string() {
     let s = "hi";
 
     // 需要导入 SmallStr
-    let small = pks_db::storage::pks_backend::SmallStr::new(s).unwrap();
+    let small = crate::storage::pks_backend::SmallStr::new(s).unwrap();
 
     // Act
     encode_value_to_bytes(&CompactValue::SmallStr(small), &mut small_buf);

@@ -197,7 +197,7 @@ fn swap_file_updates_mmap_len_to_replacement_size() {
         repl_len,
         "swap 后 write_pos 应为替换文件长度"
     );
-    j.advise_access_pattern(pks_db::storage::bitcask::vlog::ScanMode::FullScan)
+    j.advise_access_pattern(crate::storage::bitcask::vlog::ScanMode::FullScan)
         .expect("swap 后 advise 应在非空 mmap 上成功");
 }
 

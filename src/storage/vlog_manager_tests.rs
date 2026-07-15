@@ -104,7 +104,7 @@ fn read_out_of_bounds_returns_error() {
     let vref = mgr.append(b"short").expect("append 失败");
 
     // Act — 伪造一个越界的 VLogRef
-    let bad = pks_db::storage::bitcask::vlog::VLogRef {
+    let bad = crate::storage::bitcask::vlog::VLogRef {
         segment_id: vref.segment_id,
         offset: vref.offset,
         value_len: u32::MAX, // 远超实际长度
@@ -289,7 +289,7 @@ fn read_nonexistent_segment_returns_error() {
     let mgr = VLogManager::open(&base).expect("open 失败");
 
     // 构造一个引用不存在 segment 的 VLogRef
-    let bad = pks_db::storage::bitcask::vlog::VLogRef {
+    let bad = crate::storage::bitcask::vlog::VLogRef {
         segment_id: 999,
         offset: 0,
         value_len: 10,

@@ -1027,7 +1027,7 @@ fn pq_config_subspaces_exceeding_dim_clamped() {
 fn vamana_empty_graph_search_returns_empty() {
     let config = VamanaConfig::new(8, 4, 2, 1.2, DistanceMetric::L2);
     let pq_config = PqConfig::new(8, 2, DistanceMetric::L2);
-    let graph = pks_db::storage::diskann::VamanaGraph::new(config, PqCodec::new(pq_config));
+    let graph = crate::storage::diskann::VamanaGraph::new(config, PqCodec::new(pq_config));
 
     let result = graph.search(&vec![1.0f32; 8], 5);
 
@@ -1041,7 +1041,7 @@ fn vamana_empty_graph_search_returns_empty() {
 fn vamana_build_empty_stays_empty() {
     let config = VamanaConfig::new(8, 4, 2, 1.2, DistanceMetric::L2);
     let pq_config = PqConfig::new(8, 2, DistanceMetric::L2);
-    let mut graph = pks_db::storage::diskann::VamanaGraph::new(config, PqCodec::new(pq_config));
+    let mut graph = crate::storage::diskann::VamanaGraph::new(config, PqCodec::new(pq_config));
 
     graph.build(&[]);
 
@@ -1054,7 +1054,7 @@ fn vamana_build_single_node_searchable() {
     let dim = 8;
     let config = VamanaConfig::new(dim, 4, 2, 1.2, DistanceMetric::L2);
     let pq_config = PqConfig::new(dim, 2, DistanceMetric::L2);
-    let mut graph = pks_db::storage::diskann::VamanaGraph::new(config, PqCodec::new(pq_config));
+    let mut graph = crate::storage::diskann::VamanaGraph::new(config, PqCodec::new(pq_config));
     graph.build(&[(42u64, vec![1.0f32; dim])]);
 
     let result = graph.search(&vec![1.0f32; dim], 1);
@@ -1069,7 +1069,7 @@ fn vamana_memory_usage_positive_after_build() {
     let dim = 8;
     let config = VamanaConfig::new(dim, 4, 2, 1.2, DistanceMetric::L2);
     let pq_config = PqConfig::new(dim, 2, DistanceMetric::L2);
-    let mut graph = pks_db::storage::diskann::VamanaGraph::new(config, PqCodec::new(pq_config));
+    let mut graph = crate::storage::diskann::VamanaGraph::new(config, PqCodec::new(pq_config));
     let vectors: Vec<(u64, Vec<f32>)> = (0..10u64)
         .map(|i| (i, vec![i as f32; dim]))
         .collect();

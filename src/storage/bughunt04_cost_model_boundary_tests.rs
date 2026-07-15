@@ -7,8 +7,8 @@ use crate::storage::camal_tuner::cost_model::CostModel;
 use crate::storage::camal_tuner::params::{CostWeights, WorkloadProfile};
 
 // 获取 BitcaskConfig 的辅助函数
-fn make_params(region_mb: u64, gc_threshold: usize, batch_buffer_kb: u64) -> pks_db::config::BitcaskConfig {
-    pks_db::config::BitcaskConfig {
+fn make_params(region_mb: u64, gc_threshold: usize, batch_buffer_kb: u64) -> crate::config::BitcaskConfig {
+    crate::config::BitcaskConfig {
         region_size_mb: region_mb,
         gc_threshold_regions: gc_threshold,
         flush_interval_ms: 10,

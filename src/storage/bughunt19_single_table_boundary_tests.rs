@@ -12,7 +12,7 @@
 //! - 字段投影边界（空字段、大量字段、特殊字段名）
 //! - 去重边界（$or 条件下的重复行）
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, SortDirection, Pagination, DsqpOperation};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -156,7 +156,7 @@ fn bug_19_108_special_value_sorting() {
     let mut req = create_base_request();
 
     // 设置排序字段
-    req.order_by = vec![pks_db::protocol::OrderBy {
+    req.order_by = vec![crate::protocol::OrderBy {
         field: "value".to_string(),
         direction: SortDirection::Asc,
     }];
@@ -175,7 +175,7 @@ fn bug_19_109_missing_field_sorting() {
     let mut req = create_base_request();
 
     // 按不存在的字段排序
-    req.order_by = vec![pks_db::protocol::OrderBy {
+    req.order_by = vec![crate::protocol::OrderBy {
         field: "nonexistent_field".to_string(),
         direction: SortDirection::Asc,
     }];
@@ -194,7 +194,7 @@ fn bug_19_110_mixed_type_field_sorting() {
     let mut req = create_base_request();
 
     // 按包含混合类型的字段排序
-    req.order_by = vec![pks_db::protocol::OrderBy {
+    req.order_by = vec![crate::protocol::OrderBy {
         field: "mixed_type_field".to_string(),
         direction: SortDirection::Desc,
     }];
@@ -557,15 +557,15 @@ fn bug_19_129_order_by_multiple_fields() {
 
     // 多字段排序
     req.order_by = vec![
-        pks_db::protocol::OrderBy {
+        crate::protocol::OrderBy {
             field: "age".to_string(),
             direction: SortDirection::Asc,
         },
-        pks_db::protocol::OrderBy {
+        crate::protocol::OrderBy {
             field: "name".to_string(),
             direction: SortDirection::Desc,
         },
-        pks_db::protocol::OrderBy {
+        crate::protocol::OrderBy {
             field: "score".to_string(),
             direction: SortDirection::Asc,
         },
@@ -585,8 +585,8 @@ fn bug_19_130_massive_sort_fields() {
     let mut req = create_base_request();
 
     // 创建 100 个排序字段
-    let order_by: Vec<pks_db::protocol::OrderBy> = (0..100)
-        .map(|i| pks_db::protocol::OrderBy {
+    let order_by: Vec<crate::protocol::OrderBy> = (0..100)
+        .map(|i| crate::protocol::OrderBy {
             field: format!("field_{}", i),
             direction: if i % 2 == 0 { SortDirection::Asc } else { SortDirection::Desc },
         })

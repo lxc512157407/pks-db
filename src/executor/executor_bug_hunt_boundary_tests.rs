@@ -11,7 +11,7 @@
 //!
 //! **铁律 17 合规**：AAA模式 + 精确断言 + 清晰命名
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, DsqpOperation};
 use serde_json::json;
 

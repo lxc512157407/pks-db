@@ -210,3 +210,20 @@ fn friendly_io_err(e: &std::io::Error) -> String {
         _ => e.to_string(),
     }
 }
+
+
+
+#[cfg(test)]
+mod cli_boundary_tests;
+
+
+
+#[cfg(test)]
+mod cli_tests;
+
+#[cfg(test)]
+mod round18_cli_boundary_tests;
+
+
+#[cfg(test)]
+mod round30_cli_boundary_tests;

@@ -49,7 +49,7 @@ fn test_env_override_bitcask_region_size() {
     let mut mock_env = MockEnv::new();
     mock_env.set("PKS_BITCASK_REGION_SIZE_MB", "128");
 
-    let result = pks_db::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
+    let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_ok(), "环境变量覆盖应该成功");
 
     // 验证覆盖生效（如果实现了此功能）
@@ -63,7 +63,7 @@ fn test_env_override_bitcask_flush_interval() {
     let mut mock_env = MockEnv::new();
     mock_env.set("PKS_BITCASK_FLUSH_INTERVAL_MS", "20");
 
-    let result = pks_db::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
+    let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_ok(), "flush_interval_ms环境变量覆盖应该成功");
 }
 
@@ -74,7 +74,7 @@ fn test_env_override_hnsw_m_parameter() {
     let mut mock_env = MockEnv::new();
     mock_env.set("PKS_HNSW_M", "32");
 
-    let result = pks_db::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
+    let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_ok(), "HNSW m参数环境变量覆盖应该成功");
 }
 
@@ -85,7 +85,7 @@ fn test_env_override_invalid_numeric_value() {
     let mut mock_env = MockEnv::new();
     mock_env.set("PKS_BITCASK_REGION_SIZE_MB", "invalid");
 
-    let result = pks_db::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
+    let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_err(), "无效数值应该返回错误");
 }
 
@@ -96,7 +96,7 @@ fn test_env_override_out_of_range_value() {
     let mut mock_env = MockEnv::new();
     mock_env.set("PKS_BITCASK_REGION_SIZE_MB", "99999");
 
-    let result = pks_db::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
+    let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     // 应该能成功应用，但验证时会失败
     assert!(result.is_ok() || result.is_err(), "超出范围的值应该被处理");
 }
@@ -108,7 +108,7 @@ fn test_env_override_zero_value() {
     let mut mock_env = MockEnv::new();
     mock_env.set("PKS_BITCASK_REGION_SIZE_MB", "0");
 
-    let result = pks_db::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
+    let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_ok() || result.is_err(), "零值应该被处理");
 }
 
@@ -119,7 +119,7 @@ fn test_env_override_negative_value() {
     let mut mock_env = MockEnv::new();
     mock_env.set("PKS_BITCASK_REGION_SIZE_MB", "-100");
 
-    let result = pks_db::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
+    let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_err(), "负值应该返回错误");
 }
 
@@ -132,7 +132,7 @@ fn test_env_override_multiple_vars() {
     mock_env.set("PKS_BITCASK_FLUSH_INTERVAL_MS", "20");
     mock_env.set("PKS_HNSW_M", "32");
 
-    let result = pks_db::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
+    let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_ok(), "多个环境变量覆盖应该成功");
 }
 
@@ -142,7 +142,7 @@ fn test_env_override_no_vars_set() {
     let mut config = PksConfig::default();
     let mock_env = MockEnv::new();
 
-    let result = pks_db::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
+    let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_ok(), "没有环境变量时应该保持默认配置");
 }
 
@@ -153,6 +153,6 @@ fn test_env_override_whitespace_value() {
     let mut mock_env = MockEnv::new();
     mock_env.set("PKS_BITCASK_REGION_SIZE_MB", " 128 ");
 
-    let result = pks_db::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
+    let result = crate::config::env_override::apply_env_overrides_with(&mut config, &mock_env);
     assert!(result.is_ok() || result.is_err(), "空白值应该被处理");
 }

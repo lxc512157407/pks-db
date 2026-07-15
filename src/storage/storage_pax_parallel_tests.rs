@@ -17,7 +17,7 @@ fn make_row(key: i64, val: i64) -> Row {
     Row {
         key,
         field_names: Arc::new(vec!["col".into()]),
-        values: smallvec![pks_db::storage::pks_backend::CompactValue::I64(val)],
+        values: smallvec![crate::storage::pks_backend::CompactValue::I64(val)],
     }
 }
 

@@ -1,6 +1,6 @@
 //! Bug verification: Actuate operations bypass validation when table doesn't exist
 use crate::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
+use crate::PksDb;
 use serde_json::json;
 
 #[test]

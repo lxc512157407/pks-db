@@ -221,3 +221,38 @@ pub use fingerprint::{fingerprint, pattern_fingerprint};
 pub use plan_cache::{CachedQueryPlan, PlanCache};
 // D3 测试兼容 shim：TTL 实例方法（executor.ttl_manager）之外的遗留 free fn（供单实例测试）
 pub use ttl_bridge::{has_ttl, is_expired, register_ttl};
+
+#[cfg(test)]
+mod adaptive_cache_tests;
+
+#[cfg(test)]
+mod approx_query_cache_tests;
+
+#[cfg(test)]
+mod bughunt16_adaptive_cache_boundary_tests;
+
+#[cfg(test)]
+mod cache_api_tests;
+
+
+#[cfg(test)]
+mod cache_filter_plan_tests;
+
+#[cfg(test)]
+mod cache_result_cache_semantics_tests;
+
+#[cfg(test)]
+mod cache_result_cache_tests;
+
+#[cfg(test)]
+mod cache_ttl_bridge_tests;
+
+#[cfg(test)]
+mod filter_plan_cache_clear_tests;
+
+#[cfg(test)]
+mod plan_cache_invariant_tests;
+
+#[cfg(test)]
+mod plan_cache_tests;
+

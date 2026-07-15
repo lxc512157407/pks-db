@@ -2,7 +2,7 @@
 //!
 //! 铁律 16/17：精确断言验证并发数据一致性
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, DsqpOperation};
 use serde_json::json;
 use std::sync::Arc;
@@ -10,19 +10,19 @@ use std::collections::HashMap;
 
 fn setup_db() -> Arc<PksDb> {
     let db = PksDb::open_memory().unwrap();
-    let _ = db.create_table(pks_db::entity::EntityDef {
+    let _ = db.create_table(crate::entity::EntityDef {
         table_name: "counter".to_string(),
         fields: vec![
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "id".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
+                field_type: crate::entity::FieldType::I64,
                 primary_key: true,
                 nullable: false,
                 ..Default::default()
             },
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "value".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
+                field_type: crate::entity::FieldType::I64,
                 primary_key: false,
                 nullable: true,
                 ..Default::default()
@@ -237,11 +237,11 @@ fn concurrent_create_same_table() {
     for _ in 0..10 {
         let db = Arc::clone(&db);
         handles.push(std::thread::spawn(move || {
-            let _ = db.create_table(pks_db::entity::EntityDef {
+            let _ = db.create_table(crate::entity::EntityDef {
                 table_name: "concurrent_table".to_string(),
-                fields: vec![pks_db::entity::FieldDef {
+                fields: vec![crate::entity::FieldDef {
                     name: "id".to_string(),
-                    field_type: pks_db::entity::FieldType::I64,
+                    field_type: crate::entity::FieldType::I64,
                     primary_key: true,
                     nullable: false,
                     ..Default::default()

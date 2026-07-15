@@ -2,33 +2,33 @@
 //!
 //! 铁律 16/17：精确断言验证数据读写一致性
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, DsqpOperation};
 use serde_json::json;
 use std::collections::HashMap;
 
 fn setup_db() -> PksDb {
     let db = PksDb::open_memory().unwrap();
-    let _ = db.create_table(pks_db::entity::EntityDef {
+    let _ = db.create_table(crate::entity::EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "id".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
+                field_type: crate::entity::FieldType::I64,
                 primary_key: true,
                 nullable: false,
                 ..Default::default()
             },
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "name".to_string(),
-                field_type: pks_db::entity::FieldType::String,
+                field_type: crate::entity::FieldType::String,
                 primary_key: false,
                 nullable: true,
                 ..Default::default()
             },
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "age".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
+                field_type: crate::entity::FieldType::I64,
                 primary_key: false,
                 nullable: true,
                 ..Default::default()
@@ -348,12 +348,12 @@ fn different_tables_isolated() {
     let db = PksDb::open_memory().unwrap();
 
     // 创建两个表
-    let _ = db.create_table(pks_db::entity::EntityDef {
+    let _ = db.create_table(crate::entity::EntityDef {
         table_name: "table_a".to_string(),
         fields: vec![
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "id".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
+                field_type: crate::entity::FieldType::I64,
                 primary_key: true,
                 nullable: false,
                 ..Default::default()
@@ -361,12 +361,12 @@ fn different_tables_isolated() {
         ],
         ..Default::default()
     });
-    let _ = db.create_table(pks_db::entity::EntityDef {
+    let _ = db.create_table(crate::entity::EntityDef {
         table_name: "table_b".to_string(),
         fields: vec![
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "id".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
+                field_type: crate::entity::FieldType::I64,
                 primary_key: true,
                 nullable: false,
                 ..Default::default()

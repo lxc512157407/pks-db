@@ -10,7 +10,7 @@
 //! - 并发添加相同边
 //! - 特殊字符节点名
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, DsqpOperation};
 use serde_json::{json, Value};
 

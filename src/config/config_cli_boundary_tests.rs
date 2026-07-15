@@ -205,7 +205,7 @@ mod config_validation_tests {
     /// 测试：配置层级
     #[test]
     fn test_config_hierarchy() {
-        let hierarchy = pks_db::config::ConfigHierarchy::new(PksConfig::default());
+        let hierarchy = crate::config::ConfigHierarchy::new(PksConfig::default());
 
         let config = hierarchy.get(None, None);
         // 应能获取全局配置
@@ -215,9 +215,9 @@ mod config_validation_tests {
     /// 测试：配置覆盖
     #[test]
     fn test_config_override() {
-        let mut hierarchy = pks_db::config::ConfigHierarchy::new(PksConfig::default());
+        let mut hierarchy = crate::config::ConfigHierarchy::new(PksConfig::default());
 
-        let override_config = pks_db::config::ConfigOverride::default();
+        let override_config = crate::config::ConfigOverride::default();
         hierarchy.set_instance("test", override_config);
 
         let config = hierarchy.get(Some("test"), None);
@@ -227,9 +227,9 @@ mod config_validation_tests {
     /// 测试：表级配置覆盖
     #[test]
     fn test_table_config_override() {
-        let mut hierarchy = pks_db::config::ConfigHierarchy::new(PksConfig::default());
+        let mut hierarchy = crate::config::ConfigHierarchy::new(PksConfig::default());
 
-        let override_config = pks_db::config::ConfigOverride::default();
+        let override_config = crate::config::ConfigOverride::default();
         hierarchy.set_table("test_table", override_config);
 
         let config = hierarchy.get(None, Some("test_table"));

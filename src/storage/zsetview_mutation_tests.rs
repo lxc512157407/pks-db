@@ -6,8 +6,8 @@ use crate::storage::zset_view::{ZSet, ZSetView, Weight};
 #[test]
 fn mutation_insert_same_key_twice() {
     let mut view = ZSetView::new();
-    view.apply_change("table", b"key1", pks_db::storage::ChangeOp::Insert);
-    view.apply_change("table", b"key1", pks_db::storage::ChangeOp::Insert);
+    view.apply_change("table", b"key1", crate::storage::ChangeOp::Insert);
+    view.apply_change("table", b"key1", crate::storage::ChangeOp::Insert);
 
     let snapshot = view.snapshot("table");
     // 两次 insert 权重应为 2
@@ -18,8 +18,8 @@ fn mutation_insert_same_key_twice() {
 #[test]
 fn mutation_insert_then_delete() {
     let mut view = ZSetView::new();
-    view.apply_change("table", b"key1", pks_db::storage::ChangeOp::Insert);
-    view.apply_change("table", b"key1", pks_db::storage::ChangeOp::Delete);
+    view.apply_change("table", b"key1", crate::storage::ChangeOp::Insert);
+    view.apply_change("table", b"key1", crate::storage::ChangeOp::Delete);
 
     let snapshot = view.snapshot("table");
     // insert + delete = 0，key 应被清理
@@ -31,7 +31,7 @@ fn mutation_insert_then_delete() {
 #[test]
 fn mutation_delete_nonexistent() {
     let mut view = ZSetView::new();
-    view.apply_change("table", b"key1", pks_db::storage::ChangeOp::Delete);
+    view.apply_change("table", b"key1", crate::storage::ChangeOp::Delete);
 
     let snapshot = view.snapshot("table");
     // delete 不存在的 key 应产生负权重
@@ -42,7 +42,7 @@ fn mutation_delete_nonexistent() {
 #[test]
 fn mutation_update_nonexistent() {
     let mut view = ZSetView::new();
-    view.apply_change("table", b"key1", pks_db::storage::ChangeOp::Update);
+    view.apply_change("table", b"key1", crate::storage::ChangeOp::Update);
 
     let snapshot = view.snapshot("table");
     // update = delete + insert = -1 + 1 = 0
@@ -53,8 +53,8 @@ fn mutation_update_nonexistent() {
 #[test]
 fn mutation_multi_table_isolation() {
     let mut view = ZSetView::new();
-    view.apply_change("table1", b"key1", pks_db::storage::ChangeOp::Insert);
-    view.apply_change("table2", b"key1", pks_db::storage::ChangeOp::Insert);
+    view.apply_change("table1", b"key1", crate::storage::ChangeOp::Insert);
+    view.apply_change("table2", b"key1", crate::storage::ChangeOp::Insert);
 
     let snap1 = view.snapshot("table1");
     let snap2 = view.snapshot("table2");
@@ -62,7 +62,7 @@ fn mutation_multi_table_isolation() {
     assert_eq!(snap2.weight(&b"key1".to_vec()), 1);
 
     // 删除 table1 的 key 不影响 table2
-    view.apply_change("table1", b"key1", pks_db::storage::ChangeOp::Delete);
+    view.apply_change("table1", b"key1", crate::storage::ChangeOp::Delete);
     let snap1 = view.snapshot("table1");
     let snap2 = view.snapshot("table2");
     assert_eq!(snap1.weight(&b"key1".to_vec()), 0);
@@ -75,10 +75,10 @@ fn mutation_contains() {
     let mut view = ZSetView::new();
     assert!(!view.contains("table", b"key1"));
 
-    view.apply_change("table", b"key1", pks_db::storage::ChangeOp::Insert);
+    view.apply_change("table", b"key1", crate::storage::ChangeOp::Insert);
     assert!(view.contains("table", b"key1"));
 
-    view.apply_change("table", b"key1", pks_db::storage::ChangeOp::Delete);
+    view.apply_change("table", b"key1", crate::storage::ChangeOp::Delete);
     // delete 后权重为 0，contains 应返回 false
     assert!(!view.contains("table", b"key1"));
 }
@@ -89,11 +89,11 @@ fn mutation_cardinality() {
     let mut view = ZSetView::new();
     assert_eq!(view.cardinality("table"), 0);
 
-    view.apply_change("table", b"key1", pks_db::storage::ChangeOp::Insert);
-    view.apply_change("table", b"key2", pks_db::storage::ChangeOp::Insert);
+    view.apply_change("table", b"key1", crate::storage::ChangeOp::Insert);
+    view.apply_change("table", b"key2", crate::storage::ChangeOp::Insert);
     assert_eq!(view.cardinality("table"), 2);
 
-    view.apply_change("table", b"key1", pks_db::storage::ChangeOp::Delete);
+    view.apply_change("table", b"key1", crate::storage::ChangeOp::Delete);
     // delete 后 key1 权重为 0，应被清理
     assert_eq!(view.cardinality("table"), 1);
 }
@@ -102,12 +102,12 @@ fn mutation_cardinality() {
 #[test]
 fn mutation_diff_views() {
     let mut view1 = ZSetView::new();
-    view1.apply_change("table", b"key1", pks_db::storage::ChangeOp::Insert);
-    view1.apply_change("table", b"key2", pks_db::storage::ChangeOp::Insert);
+    view1.apply_change("table", b"key1", crate::storage::ChangeOp::Insert);
+    view1.apply_change("table", b"key2", crate::storage::ChangeOp::Insert);
 
     let mut view2 = ZSetView::new();
-    view2.apply_change("table", b"key1", pks_db::storage::ChangeOp::Insert);
-    view2.apply_change("table", b"key3", pks_db::storage::ChangeOp::Insert);
+    view2.apply_change("table", b"key1", crate::storage::ChangeOp::Insert);
+    view2.apply_change("table", b"key3", crate::storage::ChangeOp::Insert);
 
     let diff = view1.diff(&view2);
     let table_diff = diff.get("table").unwrap();
@@ -122,9 +122,9 @@ fn mutation_diff_views() {
 fn mutation_batch_apply() {
     let mut view = ZSetView::new();
     let changes = vec![
-        (b"key1".as_slice(), pks_db::storage::ChangeOp::Insert),
-        (b"key2".as_slice(), pks_db::storage::ChangeOp::Insert),
-        (b"key1".as_slice(), pks_db::storage::ChangeOp::Delete),
+        (b"key1".as_slice(), crate::storage::ChangeOp::Insert),
+        (b"key2".as_slice(), crate::storage::ChangeOp::Insert),
+        (b"key1".as_slice(), crate::storage::ChangeOp::Delete),
     ];
     view.apply_changes("table", changes);
 

@@ -9,19 +9,19 @@ use serde_json::json;
 fn make_server() -> McpServer {
     let db = PksDb::open_memory().unwrap();
     // 创建测试表
-    let _ = db.create_table(pks_db::entity::EntityDef {
+    let _ = db.create_table(crate::entity::EntityDef {
         table_name: "test".to_string(),
         fields: vec![
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "id".to_string(),
-                field_type: pks_db::entity::FieldType::I64,
+                field_type: crate::entity::FieldType::I64,
                 primary_key: true,
                 nullable: false,
                 ..Default::default()
             },
-            pks_db::entity::FieldDef {
+            crate::entity::FieldDef {
                 name: "name".to_string(),
-                field_type: pks_db::entity::FieldType::String,
+                field_type: crate::entity::FieldType::String,
                 primary_key: false,
                 nullable: true,
                 ..Default::default()

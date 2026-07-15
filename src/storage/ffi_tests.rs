@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::ffi;
+use crate::ffi;
 
 // ---------------------------------------------------------------------------
 // 辅助函数

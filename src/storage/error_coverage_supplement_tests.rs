@@ -6,7 +6,7 @@
 //! - source() 方法行为验证
 //! - TypeMismatch 结构化字段
 
-use pks_db::{PksError, PksResult};
+use crate::{PksError, PksResult};
 use std::error::Error as StdError;
 
 // ------------------------------------------------------------------------

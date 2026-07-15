@@ -38,7 +38,7 @@ fn hnsw_config_custom_constructor_and_clone_debug() {
         ef_construction: 50,
         ef_search: 25,
         level_mult: 0.5,
-        metric: pks_db::storage::vector::DistanceMetric::L2,
+        metric: crate::storage::vector::DistanceMetric::L2,
         dim: 4,
         pq_m: 2,
         search_patience: 3,

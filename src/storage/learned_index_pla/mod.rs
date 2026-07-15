@@ -36,3 +36,24 @@ pub use tiny_model::TinyInferenceModel;
 
 // ---- WALDEN 工作负载感知索引 ----
 pub use walden::WaldenIndex;
+
+// 测试接线：以下模块历史上以 `crate::` 绝对路径风格写好但未接线（孤儿），
+// 导致 hire/lipp/self_designing/tiny_model/walden 长期 0% 覆盖。统一接为 cfg(test) 子模块。
+#[cfg(test)]
+mod learned_index_hire_tests;
+#[cfg(test)]
+mod learned_index_lipp_tests;
+#[cfg(test)]
+mod learned_index_pla_tests;
+#[cfg(test)]
+mod learned_index_tests;
+#[cfg(test)]
+mod learned_index_tiny_model_tests;
+#[cfg(test)]
+mod learned_index_walden_tests;
+#[cfg(test)]
+mod round51_learned_index_boundary_tests;
+#[cfg(test)]
+mod round65_learned_index_pla_boundary_tests;
+#[cfg(test)]
+mod storage_learned_index_tests;

@@ -1,6 +1,6 @@
 //! CSPRNG 覆盖率驱动测试
 //!
-//! 测试 `pks_db::crypto::rng::{fill_random, random_bytes}`
+//! 测试 `crate::crypto::rng::{fill_random, random_bytes}`
 //!
 //! Windows: BCryptGenRandom（系统加密级随机源）
 //! Unix/Linux: /dev/urandom

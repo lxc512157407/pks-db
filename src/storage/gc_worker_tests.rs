@@ -38,7 +38,7 @@ fn make_server_test_config() -> ResolvedConfig {
 
 /// 构造空的 region_managers map（用于 start() 签名匹配）
 fn make_empty_managers()
--> Arc<parking_lot::RwLock<HashMap<String, Arc<pks_db::storage::region::RegionManager>>>> {
+-> Arc<parking_lot::RwLock<HashMap<String, Arc<crate::storage::region::RegionManager>>>> {
     Arc::new(parking_lot::RwLock::new(HashMap::new()))
 }
 

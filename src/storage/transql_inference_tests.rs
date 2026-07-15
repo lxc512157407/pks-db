@@ -379,7 +379,7 @@ fn feedback_params_updates_rl_agent() {
     engine.feedback_params(
         QueryIntent::Fuzzy,
         0.8,
-        pks_db::storage::vector::transql::QueryFeedback {
+        crate::storage::vector::transql::QueryFeedback {
             dim: 128,
             k: 10,
             total_vectors: 10000,
@@ -403,7 +403,7 @@ fn feedback_params_high_reward() {
     engine.feedback_params(
         QueryIntent::Exact,
         1.0,
-        pks_db::storage::vector::transql::QueryFeedback {
+        crate::storage::vector::transql::QueryFeedback {
             dim: 64,
             k: 1,
             total_vectors: 100,

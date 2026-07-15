@@ -34,3 +34,45 @@ mod http_sql;
 pub mod http_sse;
 
 pub use server::McpServer;
+
+#[cfg(test)]
+mod mcp_input_validation_attack_tests;
+
+#[cfg(test)]
+mod mcp_input_validation_tests;
+
+#[cfg(test)]
+mod mcp_jsonrpc_tests;
+
+#[cfg(test)]
+mod mcp_module_coverage_supplement_tests;
+
+#[cfg(test)]
+mod mcp_registry_boundary_tests;
+
+#[cfg(test)]
+mod mcp_registry_tests;
+
+#[cfg(test)]
+mod mcp_server_tools_route_tests;
+
+#[cfg(test)]
+mod mcp_server_tools_tests;
+
+#[cfg(test)]
+mod mcp_tools_admin_tests;
+
+#[cfg(test)]
+mod mcp_tools_call_dsqp_tests;
+
+#[cfg(test)]
+mod mcp_tools_route_tests;
+
+#[cfg(test)]
+mod mcp_tools_transact_tests;
+
+#[cfg(test)]
+mod mcp_tools_translate_coverage_supplement_tests;
+
+#[cfg(test)]
+mod mcp_tools_translate_deep_tests;

@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 
 // =========================================================================

@@ -63,7 +63,7 @@ fn test_bitmap_or_operation() {
 fn test_batch_evaluate_empty() {
     let rows = vec![];
     let filters = HashMap::new();
-    let bitmap = pks_db::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
+    let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.len(), 0);
 }
 
@@ -74,7 +74,7 @@ fn test_batch_evaluate_single_match() {
         ("age".to_string(), serde_json::json!(25)),
     ])];
     let filters = HashMap::from([("age".to_string(), serde_json::json!(25))]);
-    let bitmap = pks_db::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
+    let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.count(), 1);
 }
 
@@ -85,7 +85,7 @@ fn test_batch_evaluate_field_not_exists() {
         ("age".to_string(), serde_json::json!(25)),
     ])];
     let filters = HashMap::from([("salary".to_string(), serde_json::json!(50000))]);
-    let bitmap = pks_db::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
+    let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.count(), 0);
 }
 
@@ -96,7 +96,7 @@ fn test_batch_evaluate_null_handling() {
         HashMap::from([("age".to_string(), serde_json::json!(25))]),
     ];
     let filters = HashMap::from([("age".to_string(), serde_json::json!(25))]);
-    let bitmap = pks_db::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
+    let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.count(), 1);
 }
 
@@ -191,7 +191,7 @@ fn test_batch_evaluate_multiple_filters() {
         ("age".to_string(), serde_json::json!(25)),
         ("city".to_string(), serde_json::json!("NYC")),
     ]);
-    let bitmap = pks_db::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
+    let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.count(), 1);
 }
 
@@ -202,7 +202,7 @@ fn test_batch_evaluate_complex_filter_skipped() {
         ("age".to_string(), serde_json::json!(25)),
     ])];
     let filters = HashMap::from([("age".to_string(), serde_json::json!({"$gt": 20}))]);
-    let bitmap = pks_db::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
+    let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.count(), 1);
 }
 
@@ -215,7 +215,7 @@ fn test_batch_evaluate_large_dataset() {
         ]))
         .collect();
     let filters = HashMap::from([("value".to_string(), serde_json::json!(0))]);
-    let bitmap = pks_db::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
+    let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.count(), 100);
 }
 
@@ -271,7 +271,7 @@ fn test_bitmap_special_characters() {
         ("age".to_string(), serde_json::json!(25)),
     ])];
     let filters = HashMap::from([("name".to_string(), serde_json::json!("'; DROP TABLE users; --"))]);
-    let bitmap = pks_db::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
+    let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.count(), 1);
 }
 
@@ -282,7 +282,7 @@ fn test_bitmap_unicode_filters() {
         ("age".to_string(), serde_json::json!(25)),
     ])];
     let filters = HashMap::from([("name".to_string(), serde_json::json!("张三"))]);
-    let bitmap = pks_db::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
+    let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.count(), 1);
 }
 
@@ -294,7 +294,7 @@ fn test_bitmap_number_boundaries() {
         HashMap::from([("value".to_string(), serde_json::json!(0))]),
     ];
     let filters = HashMap::from([("value".to_string(), serde_json::json!(i64::MIN))]);
-    let bitmap = pks_db::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
+    let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.count(), 1);
 }
 

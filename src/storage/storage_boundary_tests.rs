@@ -289,19 +289,19 @@ mod storage_boundary_tests {
         let storage = setup_memory_storage();
 
         // 先创建表
-        let entity = pks_db::entity::EntityDef {
+        let entity = crate::entity::EntityDef {
             table_name: "test_table".to_string(),
             fields: vec![
-                pks_db::entity::FieldDef {
+                crate::entity::FieldDef {
                     name: "id".to_string(),
-                    field_type: pks_db::entity::FieldType::I64,
+                    field_type: crate::entity::FieldType::I64,
                     primary_key: true,
                     nullable: false,
                     ..Default::default()
                 },
-                pks_db::entity::FieldDef {
+                crate::entity::FieldDef {
                     name: "name".to_string(),
-                    field_type: pks_db::entity::FieldType::String,
+                    field_type: crate::entity::FieldType::String,
                     primary_key: false,
                     nullable: true,
                     ..Default::default()
@@ -346,12 +346,12 @@ mod storage_delete_tests {
         let storage = setup_memory_storage();
 
         // 创建表
-        let entity = pks_db::entity::EntityDef {
+        let entity = crate::entity::EntityDef {
             table_name: "test_table".to_string(),
             fields: vec![
-                pks_db::entity::FieldDef {
+                crate::entity::FieldDef {
                     name: "id".to_string(),
-                    field_type: pks_db::entity::FieldType::I64,
+                    field_type: crate::entity::FieldType::I64,
                     primary_key: true,
                     nullable: false,
                     ..Default::default()
@@ -387,12 +387,12 @@ mod storage_scan_tests {
         let storage = setup_memory_storage();
 
         // 创建空表
-        let entity = pks_db::entity::EntityDef {
+        let entity = crate::entity::EntityDef {
             table_name: "test_table".to_string(),
             fields: vec![
-                pks_db::entity::FieldDef {
+                crate::entity::FieldDef {
                     name: "id".to_string(),
-                    field_type: pks_db::entity::FieldType::I64,
+                    field_type: crate::entity::FieldType::I64,
                     primary_key: true,
                     nullable: false,
                     ..Default::default()
@@ -425,12 +425,12 @@ mod storage_scan_tests {
         let storage = setup_memory_storage();
 
         // 创建表
-        let entity = pks_db::entity::EntityDef {
+        let entity = crate::entity::EntityDef {
             table_name: "test_table".to_string(),
             fields: vec![
-                pks_db::entity::FieldDef {
+                crate::entity::FieldDef {
                     name: "id".to_string(),
-                    field_type: pks_db::entity::FieldType::I64,
+                    field_type: crate::entity::FieldType::I64,
                     primary_key: true,
                     nullable: false,
                     ..Default::default()

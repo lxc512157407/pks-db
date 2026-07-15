@@ -133,7 +133,7 @@ fn test_validate_pagination_limit_zero() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        pagination: Some(pks_db::protocol::types::Pagination {
+        pagination: Some(crate::protocol::types::Pagination {
             limit: 0,
             offset: 0,
         }),
@@ -150,7 +150,7 @@ fn test_validate_pagination_limit_exceeds_max() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        pagination: Some(pks_db::protocol::types::Pagination {
+        pagination: Some(crate::protocol::types::Pagination {
             limit: ABSOLUTE_MAX_LIMIT + 1,
             offset: 0,
         }),
@@ -167,7 +167,7 @@ fn test_validate_pagination_offset_exceeds_max() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        pagination: Some(pks_db::protocol::types::Pagination {
+        pagination: Some(crate::protocol::types::Pagination {
             limit: 10,
             offset: ABSOLUTE_MAX_LIMIT + 1,
         }),
@@ -184,7 +184,7 @@ fn test_validate_pagination_boundary_values() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        pagination: Some(pks_db::protocol::types::Pagination {
+        pagination: Some(crate::protocol::types::Pagination {
             limit: 1,
             offset: 0,
         }),
@@ -198,7 +198,7 @@ fn test_validate_pagination_boundary_values() {
     let req_max = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        pagination: Some(pks_db::protocol::types::Pagination {
+        pagination: Some(crate::protocol::types::Pagination {
             limit: ABSOLUTE_MAX_LIMIT,
             offset: ABSOLUTE_MAX_LIMIT,
         }),

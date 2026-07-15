@@ -77,19 +77,19 @@ impl HybridIndexRouter {
 #[derive(Debug, Clone)]
 pub struct HireIndex {
     /// PLA 学习层
-    learned_layer: PiecewiseLinearIndex,
+    pub(crate) learned_layer: PiecewiseLinearIndex,
     /// 是否已完成训练
-    trained: bool,
+    pub(crate) trained: bool,
     /// 预测误差阈值（超过此值降级到二分）
-    error_threshold: i64,
+    pub(crate) error_threshold: i64,
     /// 上次降级到二分搜索的次数
-    fallback_count: u64,
+    pub(crate) fallback_count: u64,
     /// 总查询次数
-    total_queries: u64,
+    pub(crate) total_queries: u64,
     /// 降级率（过高触发再校准）
-    fallback_rate_threshold: f32,
+    pub(crate) fallback_rate_threshold: f32,
     /// 需要再校准
-    needs_recalibration: bool,
+    pub(crate) needs_recalibration: bool,
 }
 
 impl HireIndex {

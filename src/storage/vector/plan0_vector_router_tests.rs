@@ -75,7 +75,7 @@ fn set_engine_roundtrip_hsnw_ivfpq_hnsw() {
 #[test]
 fn router_config_default_engine_is_hnsw() {
     let router =
-        pks_db::storage::vector::VectorEngineRouter::new(pks_db::storage::vector::RouterConfig {
+        crate::storage::vector::VectorEngineRouter::new(crate::storage::vector::RouterConfig {
             dim: 16,
             ..Default::default()
         });
@@ -344,7 +344,7 @@ fn free_list_stress_insert_remove_cycle() {
 #[test]
 fn router_config_zero_dim_does_not_panic() {
     let router =
-        pks_db::storage::vector::VectorEngineRouter::new(pks_db::storage::vector::RouterConfig {
+        crate::storage::vector::VectorEngineRouter::new(crate::storage::vector::RouterConfig {
             dim: 0,
             ..Default::default()
         });

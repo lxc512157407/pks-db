@@ -197,7 +197,7 @@ fn cli_stats_existing_database() {
     let path = dir.path().join("test.pks");
     // 先创建数据库
     {
-        let _ = pks_db::PksDb::open_path(&path);
+        let _ = crate::PksDb::open_path(&path);
     }
     let args: Vec<String> = vec![
         "pks-cli".to_string(),

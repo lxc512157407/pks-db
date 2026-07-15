@@ -3,7 +3,7 @@
 //! 迁移自 `src/storage/saga/executor.rs` 内嵌测试（铁律 16：测试代码与正式代码分离）。
 //! 覆盖 bincode 二进制 WAL 的写入/恢复往返、saga 完成过滤、二进制格式校验。
 //!
-//! 注：saga::executor 是私有模块，测试通过 `pks_db::storage::saga` re-export 的
+//! 注：saga::executor 是私有模块，测试通过 `crate::storage::saga` re-export 的
 //! `SagaExecutor` / `SagaJournalEntry` public API 访问（铁律 17 方案 1）。
 
 use crate::storage::saga::{SagaExecutor, SagaJournalEntry, SagaResult, SagaStepResult};
@@ -414,7 +414,7 @@ fn mark_complete_entry_has_special_marker() {
 
     // 反序列化验证特殊字段
     let entry: SagaJournalEntry =
-        pks_db::storage::binary_codec::pks_codec::deserialize(&bytes[4..]).expect("反序列化失败");
+        crate::storage::binary_codec::pks_codec::deserialize(&bytes[4..]).expect("反序列化失败");
     assert_eq!(entry.step_name, "__completed__");
     assert_eq!(entry.step_index, usize::MAX);
     assert!(entry.success);

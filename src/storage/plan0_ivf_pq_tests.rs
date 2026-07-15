@@ -12,7 +12,7 @@ fn small_config(dim: usize, m: usize) -> IvfPqConfig {
         nprobe: 2,
         m,
         dim,
-        metric: pks_db::storage::vector::DistanceMetric::L2,
+        metric: crate::storage::vector::DistanceMetric::L2,
         kmeans_iters: 5,
     }
 }

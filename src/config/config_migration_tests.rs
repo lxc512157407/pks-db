@@ -25,7 +25,7 @@ fn write_config(path: &std::path::Path, content: &str) {
 #[test]
 fn default_config_has_correct_version() {
     let config = PksConfig::default();
-    assert_eq!(config.version, pks_db::config::PKS_CONFIG_VERSION);
+    assert_eq!(config.version, crate::config::PKS_CONFIG_VERSION);
 }
 
 #[test]

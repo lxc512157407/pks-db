@@ -2,7 +2,7 @@
 //!
 //! 通过 DsqpRequest 测试 actuate 功能，避免直接访问内部类型
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, DsqpOperation};
 
 #[cfg(test)]

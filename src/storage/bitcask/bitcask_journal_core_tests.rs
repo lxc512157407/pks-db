@@ -344,7 +344,7 @@ fn advise_access_pattern_empty_file_returns_ok() {
     let j = Journal::open(&path, SyncPolicy::OnFlush).expect("open 失败");
 
     // Act & Assert — len=0 早退
-    j.advise_access_pattern(pks_db::storage::bitcask::vlog::ScanMode::FullScan)
+    j.advise_access_pattern(crate::storage::bitcask::vlog::ScanMode::FullScan)
         .expect("空文件 advise 应 Ok");
 }
 

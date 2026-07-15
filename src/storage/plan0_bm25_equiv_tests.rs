@@ -368,7 +368,7 @@ fn rrf_duplicate_doc_id_accumulates_score() {
     let params = RrfParams::default();
 
     // Act
-    let result = pks_db::storage::bm25::reciprocal_rank_fusion(&sparse, &dense, &params);
+    let result = crate::storage::bm25::reciprocal_rank_fusion(&sparse, &dense, &params);
 
     // Assert — doc 1 获得两个 rank 的累加贡献
     let score1 = result
@@ -398,7 +398,7 @@ fn rrf_empty_sparse_returns_dense_results_only() {
     let params = RrfParams::default();
 
     // Act
-    let result = pks_db::storage::bm25::reciprocal_rank_fusion(&sparse, &dense, &params);
+    let result = crate::storage::bm25::reciprocal_rank_fusion(&sparse, &dense, &params);
 
     // Assert
     assert_eq!(result.len(), 2, "仅稠密侧有结果");
@@ -414,7 +414,7 @@ fn rrf_empty_dense_returns_sparse_results_only() {
     let params = RrfParams::default();
 
     // Act
-    let result = pks_db::storage::bm25::reciprocal_rank_fusion(&sparse, &dense, &params);
+    let result = crate::storage::bm25::reciprocal_rank_fusion(&sparse, &dense, &params);
 
     // Assert
     assert_eq!(result.len(), 2, "仅稀疏侧有结果");
@@ -429,7 +429,7 @@ fn rrf_both_empty_returns_empty() {
     let params = RrfParams::default();
 
     // Act
-    let result = pks_db::storage::bm25::reciprocal_rank_fusion(&sparse, &dense, &params);
+    let result = crate::storage::bm25::reciprocal_rank_fusion(&sparse, &dense, &params);
 
     // Assert
     assert_eq!(result.len(), 0, "双侧皆空必须返回空");
@@ -448,7 +448,7 @@ fn rrf_extreme_sparse_weight_dominates_ranking() {
     };
 
     // Act
-    let result = pks_db::storage::bm25::reciprocal_rank_fusion(&sparse, &dense, &params);
+    let result = crate::storage::bm25::reciprocal_rank_fusion(&sparse, &dense, &params);
 
     // Assert — 1000x 权重使 doc 1 必须排第一
     assert_eq!(result[0].0, 1, "极端稀疏权重应使稀疏侧结果排第一");

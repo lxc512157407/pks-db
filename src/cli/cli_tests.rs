@@ -8,10 +8,10 @@
 //! - TS-CLI-05：异常路径（文件不存在、JSON 非法）
 //! - TS-CLI-07：stats 输出 cache/metrics
 //!
-//! 直接调用 lib 中的 `pks_db::cli::run()`，避免子进程沙箱限制。
+//! 直接调用 lib 中的 `crate::cli::run()`，避免子进程沙箱限制。
 //! stdout 输出格式由 println! 保证，测试聚焦于返回值和错误分类。
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::cli::{CliError, run};
 
 /// 构造 args（模拟命令行参数，args[0] 为程序名）

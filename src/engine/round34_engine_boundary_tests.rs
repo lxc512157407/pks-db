@@ -12,7 +12,7 @@
 //! 9. Execute 边界：各种操作类型的边界、错误处理
 //! 10. Async Execute 边界：并发安全、任务失败处理
 
-use pks_db::PksDb;
+use crate::PksDb;
 use std::path::PathBuf;
 use tempfile::TempDir;
 

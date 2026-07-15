@@ -42,7 +42,7 @@ fn test_gpu_executor_impl_creation_works() {
         return;
     }
 
-    let ctx = pks_db::storage::gpu::types::GpuContext::new();
+    let ctx = crate::storage::gpu::types::GpuContext::new();
     assert!(
         ctx.is_ok(),
         "GpuContext::new() 应该成功，Vulkan 初始化失败: {:?}",

@@ -527,7 +527,7 @@ mod batch_evaluate_tests {
         let rows: Vec<Row> = vec![];
         let filters = HashMap::new();
 
-        let bitmap = pks_db::execution::batch_evaluate(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate(&rows, &filters);
         assert_eq!(bitmap.len(), 0);
         assert_eq!(bitmap.count(), 0);
     }
@@ -541,7 +541,7 @@ mod batch_evaluate_tests {
         ];
         let filters = HashMap::new();
 
-        let bitmap = pks_db::execution::batch_evaluate(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate(&rows, &filters);
         // 空过滤器应该匹配所有行
         assert_eq!(bitmap.count(), rows.len());
     }
@@ -558,7 +558,7 @@ mod batch_evaluate_tests {
         let mut filters = HashMap::new();
         filters.insert("name".to_string(), json!("Alice"));
 
-        let bitmap = pks_db::execution::batch_evaluate(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate(&rows, &filters);
         // 应该只匹配 name="Alice" 的行
         assert_eq!(bitmap.count(), 2);
     }
@@ -573,7 +573,7 @@ mod batch_evaluate_tests {
         let mut filters = HashMap::new();
         filters.insert("nonexistent".to_string(), json!("value"));
 
-        let bitmap = pks_db::execution::batch_evaluate(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate(&rows, &filters);
         // 字段不存在应该不匹配
         assert_eq!(bitmap.count(), 0);
     }
@@ -589,7 +589,7 @@ mod batch_evaluate_tests {
         let mut filters = HashMap::new();
         filters.insert("age".to_string(), json!({"$gt": 25}));
 
-        let bitmap = pks_db::execution::batch_evaluate(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate(&rows, &filters);
         // 复杂过滤器应该被跳过（视为匹配），所有行都应该匹配
         assert_eq!(bitmap.count(), rows.len());
     }
@@ -607,7 +607,7 @@ mod batch_evaluate_tests {
         filters.insert("name".to_string(), json!("Alice"));
         filters.insert("age".to_string(), json!(25));
 
-        let bitmap = pks_db::execution::batch_evaluate(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate(&rows, &filters);
         // 应该只匹配 name="Alice" AND age=25 的行
         assert_eq!(bitmap.count(), 1);
     }
@@ -623,7 +623,7 @@ mod batch_evaluate_tests {
         let mut filters = HashMap::new();
         filters.insert("name".to_string(), json!(null));
 
-        let bitmap = pks_db::execution::batch_evaluate(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate(&rows, &filters);
         // null 值过滤应该不匹配任何行
         assert_eq!(bitmap.count(), 0);
     }
@@ -640,7 +640,7 @@ mod batch_evaluate_tests {
         let mut filters = HashMap::new();
         filters.insert("age".to_string(), json!(30));
 
-        let bitmap = pks_db::execution::batch_evaluate(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate(&rows, &filters);
         assert_eq!(bitmap.count(), 1);
     }
 
@@ -665,7 +665,7 @@ mod batch_evaluate_tests {
         let mut filters = HashMap::new();
         filters.insert("name".to_string(), json!("Alice"));
 
-        let bitmap = pks_db::execution::batch_evaluate_hashmap(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate_hashmap(&rows, &filters);
         assert_eq!(bitmap.count(), 1);
     }
 
@@ -675,7 +675,7 @@ mod batch_evaluate_tests {
         let rows: Vec<HashMap<String, Value>> = vec![];
         let filters = HashMap::new();
 
-        let bitmap = pks_db::execution::batch_evaluate_hashmap(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate_hashmap(&rows, &filters);
         assert_eq!(bitmap.len(), 0);
     }
 
@@ -693,7 +693,7 @@ mod batch_evaluate_tests {
         let mut filters = HashMap::new();
         filters.insert("age".to_string(), json!({"$gt": 20}));
 
-        let bitmap = pks_db::execution::batch_evaluate_hashmap(&rows, &filters);
+        let bitmap = crate::execution::batch_evaluate_hashmap(&rows, &filters);
         // 复杂过滤器应该被跳过（视为匹配）
         assert_eq!(bitmap.count(), 1);
     }

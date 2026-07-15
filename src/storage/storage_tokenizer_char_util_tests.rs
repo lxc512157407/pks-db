@@ -14,7 +14,7 @@
 //! - 铁律 21：关键逻辑分段注释
 
 // 注意：char_util.rs 中的函数是 pub(super)，需要通过 #[doc(hidden)] pub 暴露
-// 本测试通过 re-export pks_db::storage::tokenizer::_char_util_ 来访问
+// 本测试通过 re-export crate::storage::tokenizer::_char_util_ 来访问
 
 use crate::storage::tokenizer;
 use proptest::prelude::*;

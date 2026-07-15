@@ -10,7 +10,7 @@
 //! - 危险操作确认边界（空 confirm、无效 confirm、各种确认值）
 //! - 路由分发边界（所有操作类型、未知操作）
 
-use pks_db::PksDb;
+use crate::PksDb;
 use crate::protocol::{DsqpRequest, DsqpOperation};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -145,7 +145,7 @@ fn bug_19_207_empty_confirm_with_dangerous_operation() {
     if let Ok(response) = result {
         // 验证返回确认错误
         if response.error_code.is_some() {
-            assert_eq!(response.error_code, Some(pks_db::protocol::DsqpErrorCode::ConfirmRequired));
+            assert_eq!(response.error_code, Some(crate::protocol::DsqpErrorCode::ConfirmRequired));
         }
     }
 }
@@ -169,7 +169,7 @@ fn bug_19_208_invalid_confirm_value() {
     if let Ok(response) = result {
         // 验证返回确认错误
         if response.error_code.is_some() {
-            assert_eq!(response.error_code, Some(pks_db::protocol::DsqpErrorCode::ConfirmRequired));
+            assert_eq!(response.error_code, Some(crate::protocol::DsqpErrorCode::ConfirmRequired));
         }
     }
 }
@@ -211,7 +211,7 @@ fn bug_19_210_case_sensitive_confirm() {
     if let Ok(response) = result {
         // 验证返回确认错误
         if response.error_code.is_some() {
-            assert_eq!(response.error_code, Some(pks_db::protocol::DsqpErrorCode::ConfirmRequired));
+            assert_eq!(response.error_code, Some(crate::protocol::DsqpErrorCode::ConfirmRequired));
         }
     }
 }
