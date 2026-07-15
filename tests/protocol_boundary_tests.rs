@@ -242,9 +242,9 @@ fn validate_request_no_table_allowed_for_specific_ops(#[case] op: DsqpOperation)
     assert!(result.is_ok(), "{:?} 操作应允许空 table", result);
 }
 
-/// validate_request：limit 为 0 返回错误
+/// validate_request：limit=0 是合法查询（SQL 标准 LIMIT 0 返回空结果集），应被接受。
 #[test]
-fn validate_request_limit_zero_error() {
+fn validate_request_limit_zero_accepted() {
     // Arrange
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
@@ -259,13 +259,11 @@ fn validate_request_limit_zero_error() {
     // Act
     let result = validate_request_default(&req);
 
-    // Assert
-    match result {
-        Err(PksError::CapacityExceeded(msg)) => {
-            assert!(msg.contains("limit"), "错误消息应包含 'limit': {}", msg);
-        }
-        other => panic!("期望 CapacityExceeded，实际 {:?}", other),
-    }
+    // Assert — limit=0 合法（下游 select 自然返回空），validate 不应拒绝
+    assert!(
+        result.is_ok(),
+        "limit=0 应被接受，实际 {result:?}"
+    );
 }
 
 /// validate_request：limit 超过绝对上限返回错误

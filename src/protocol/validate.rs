@@ -61,7 +61,14 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
         if key.starts_with('_') || key.starts_with('$') {
             continue;
         }
-        validate_value_depth(val, 4)?;
+        // 将触发深度/节点超限的键名附入错误消息，便于定位 offending filter（debuggability）。
+        // 保留原 "nesting exceeds / node count exceeds" 子串，既有断言不受影响。
+        validate_value_depth(val, 4).map_err(|e| match e {
+            crate::error::PksError::ValidationError(msg) => {
+                crate::error::PksError::ValidationError(format!("filter '{key}': {msg}"))
+            }
+            other => other,
+        })?;
     }
     if req.operation == DsqpOperation::Aggregate && req.aggregate.is_none() {
         return Err(crate::error::PksError::ValidationError(

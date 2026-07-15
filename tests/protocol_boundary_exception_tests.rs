@@ -304,8 +304,8 @@ fn validate_limit_u64_max_rejected_by_absolute_cap() {
     match err {
         PksError::CapacityExceeded(msg) => {
             assert!(
-                msg.contains("limit must be 1-"),
-                "错误消息应说明上限，实际: {}",
+                msg.contains("limit must be 0-"),
+                "错误消息应说明上限（limit=0 合法故区间 0-based），实际: {}",
                 msg
             );
         }
@@ -396,21 +396,20 @@ fn validate_single_filter_value_over_100k_nodes_rejected() {
     }
 }
 
-/// max_limit=0 时 limit=0 应被拒绝（limit==0 触发短路）。
+/// max_limit=0 时 limit=0 仍被接受（limit=0 是合法的空查询，不受 max_limit 约束）。
 #[test]
-fn validate_max_limit_zero_still_rejects_limit_zero() {
-    // Arrange — effective_limit = min(0, ABSOLUTE_MAX_LIMIT) = 0，limit=0 触发短路
+fn validate_max_limit_zero_still_accepts_limit_zero() {
+    // Arrange — effective_limit = min(0, ABSOLUTE_MAX_LIMIT) = 0
     let req = select_with_pagination("users", 0, 0);
 
     // Act
     let result = validate_request(&req, 0);
 
-    // Assert
-    let err = result.expect_err("limit=0 始终被拒绝，无论 max_limit");
-    match err {
-        PksError::CapacityExceeded(_) => {}
-        other => panic!("期望 CapacityExceeded，实际 {:?}", other),
-    }
+    // Assert — limit=0 合法（SQL 标准 LIMIT 0 → 空结果集），即便 max_limit=0 也接受
+    assert!(
+        result.is_ok(),
+        "limit=0 应被接受（空查询合法），实际 {result:?}"
+    );
 }
 
 /// table 名仅含空白字符（空格/制表符）应被拒绝（is_empty 检查不捕获非空空白）。

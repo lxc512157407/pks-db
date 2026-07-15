@@ -120,16 +120,17 @@ fn validate_restore_with_empty_table_skips_table_check() {
 // =========================================================================
 
 #[test]
-fn validate_pagination_limit_zero_returns_capacity_exceeded() {
+fn validate_pagination_limit_zero_is_accepted() {
+    // limit=0 是合法查询（SQL 标准 LIMIT 0 返回空结果集），validate 不应拒绝。
     let mut req = valid_select();
     req.pagination = Some(Pagination {
         limit: 0,
         offset: 0,
     });
-    let err = validate_request_default(&req).unwrap_err();
+    let result = validate_request_default(&req);
     assert!(
-        matches!(err, PksError::CapacityExceeded(_)),
-        "limit=0 应为 CapacityExceeded，实际: {err:?}"
+        result.is_ok(),
+        "limit=0 应被接受（返回空结果集），实际: {result:?}"
     );
 }
 
@@ -142,8 +143,8 @@ fn validate_pagination_limit_exceeds_max_returns_capacity_exceeded() {
     });
     let err = validate_request(&req, 100).unwrap_err();
     assert!(
-        matches!(err, PksError::CapacityExceeded(ref msg) if msg.contains("1-100")),
-        "limit > max_limit(100) 应报错含 '1-100'，实际: {err:?}"
+        matches!(err, PksError::CapacityExceeded(ref msg) if msg.contains("0-100")),
+        "limit > max_limit(100) 应报错含 '0-100'（limit=0 合法故区间 0-based），实际: {err:?}"
     );
 }
 
@@ -472,7 +473,8 @@ fn validate_limit_one_with_max_limit_one_ok() {
 /// 极端边界：effective_limit = 0，limit = 1 > 0。
 #[test]
 fn validate_max_limit_zero_rejects_any_positive_limit() {
-    // Arrange
+    // Arrange — 显式传 max_limit=0（validate_request_default 用 ABSOLUTE_MAX_LIMIT，
+    // 无法表达"max_limit=0"语义，故必须直接调 validate_request(&req, 0)）。
     let mut req = valid_select();
     req.pagination = Some(Pagination {
         limit: 1,
@@ -480,9 +482,9 @@ fn validate_max_limit_zero_rejects_any_positive_limit() {
     });
 
     // Act
-    let result = validate_request_default(&req);
+    let result = validate_request(&req, 0);
 
-    // Assert
+    // Assert — effective_limit=0，limit=1 > 0 → 拒绝
     assert!(result.is_err(), "max_limit=0 应拒绝任何 limit >= 1");
 }
 

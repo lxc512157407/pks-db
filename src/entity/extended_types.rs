@@ -123,7 +123,7 @@ impl ExtendedValue {
         // 检查是否包含有效数字
         let parts: Vec<&str> = value.split('.').collect();
         match parts.len() {
-            1 => true, // 整数
+            1 => parts[0].chars().all(|c| c.is_ascii_digit() || c == '-'), // 整数：校验全数字（含可选负号）
             2 => {
                 // 小数
                 if parts[1].len() > scale as usize {

@@ -11,9 +11,9 @@ use std::collections::HashMap;
 // limit 边界测试
 // ========================================================================
 
-/// limit = 0 应被拒绝（CapacityExceeded）
+/// limit = 0 是合法查询（SQL 标准 LIMIT 0 返回空结果集），应被接受。
 #[test]
-fn validate_rejects_limit_zero() {
+fn validate_accepts_limit_zero() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
@@ -25,10 +25,8 @@ fn validate_rejects_limit_zero() {
     // Act
     let result = validate_request_default(&req);
 
-    // Assert
-    assert!(matches!(result, Err(PksError::CapacityExceeded(_))));
-    let err_msg = result.unwrap_err().to_string();
-    assert!(err_msg.contains("limit must be"));
+    // Assert — limit=0 合法，validate 不应拒绝
+    assert!(result.is_ok(), "limit=0 应被接受，实际 {result:?}");
 }
 
 /// limit = 1 应被允许
@@ -560,7 +558,7 @@ fn validate_rejects_limit_over_custom_max_but_below_absolute() {
     // Assert
     assert!(matches!(result, Err(PksError::CapacityExceeded(_))));
     let err_msg = result.unwrap_err().to_string();
-    assert!(err_msg.contains("limit must be 1-1000"));
+    assert!(err_msg.contains("limit must be 0-1000"));
 }
 
 /// 自定义 max_limit 超过 ABSOLUTE_MAX_LIMIT 时仍被绝对上限截断
@@ -580,7 +578,7 @@ fn validate_enforces_absolute_max_even_if_custom_max_is_higher() {
     // Assert
     assert!(matches!(result, Err(PksError::CapacityExceeded(_))));
     let err_msg = result.unwrap_err().to_string();
-    assert!(err_msg.contains(&format!("1-{}", ABSOLUTE_MAX_LIMIT)));
+    assert!(err_msg.contains(&format!("0-{}", ABSOLUTE_MAX_LIMIT)));
 }
 
 /// 无 pagination 时应被允许

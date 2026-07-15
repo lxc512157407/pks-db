@@ -155,8 +155,22 @@ impl U512 {
         let mut r = [0u64; 8];
         r.copy_from_slice(&self.words);
 
-        // 从最高位开始，逐位尝试减 p<<i
-        for i in (0..256u32).rev() {
+        // 按位长动态确定最高移位量。原实现固定 0..256，遗漏了最高位的移位
+        // （例如被除数 ≈ 2^511、模数 ≈ 2^254 时需移 257 位），导致大被除数
+        // 约简不彻底、结果可能 ≥ p。max_shift = self.bit_len() - p.bit_len()；
+        // 此时 p<<max_shift 的最高位恰为 self 最高位，且 p<<max_shift ≤ 2^512
+        // （self < 2^512），不会溢出 [u64; 8] 缓冲区。
+        let p_bytes = p.to_bytes_be();
+        let p_bit_len = match p_bytes.iter().position(|&b| b != 0) {
+            Some(first_nonzero) => {
+                (32u32 - first_nonzero as u32) * 8 - p_bytes[first_nonzero].leading_zeros()
+            }
+            // p == 0：模 0 无定义，置 1 避免下方 saturating_sub 后 max_shift 异常，
+            // 保持与原实现一致（r 不被减，返回 r 低 256 位）。
+            None => 1,
+        };
+        let max_shift = self.bit_len().saturating_sub(p_bit_len);
+        for i in (0..=max_shift).rev() {
             let shift_words = (i / 64) as usize;
             let shift_bits = i % 64;
 

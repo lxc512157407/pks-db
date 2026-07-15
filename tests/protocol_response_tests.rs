@@ -593,15 +593,23 @@ fn clone_produces_equal_response_all_fields() {
     );
 }
 
-/// Debug 输出应包含关键字段名。
+/// Debug 输出应包含关键字段值（operation / table / status）。
 #[test]
 fn debug_output_contains_key_fields() {
     let r = DsqpResponse::ok_empty("select", "users");
 
     let debug_str = format!("{:?}", r);
-    assert!(debug_str.contains("ok_empty"), "debug output verification");
+    // DsqpResponse 派生 Debug，输出含字段值；断言真实字段值而非构造函数名。
     assert!(
         debug_str.contains("select"),
-        "debug output contains expected data"
+        "Debug 应含 operation 值 'select'，实际: {debug_str}"
+    );
+    assert!(
+        debug_str.contains("users"),
+        "Debug 应含 table 值 'users'，实际: {debug_str}"
+    );
+    assert!(
+        debug_str.contains("success"),
+        "Debug 应含 status 值 'success'，实际: {debug_str}"
     );
 }

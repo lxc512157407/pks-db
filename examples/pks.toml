@@ -75,6 +75,7 @@ dimension = 0
 # ── 国内服务 ──
 
 [embed.zhipu]
+provider = "zhipu"
 api_key = ""
 model = "embedding-3"
 dimension = 2048
@@ -84,6 +85,7 @@ timeout_ms = 10000
 max_retries = 3
 
 [embed.tongyi]
+provider = "tongyi"
 api_key = ""
 model = "text-embedding-v3"
 dimension = 1024
@@ -93,6 +95,7 @@ timeout_ms = 10000
 max_retries = 3
 
 [embed.moonshot]
+provider = "moonshot"
 api_key = ""
 model = "moonshot-v1-8k-embedding"
 dimension = 1024
@@ -102,6 +105,7 @@ timeout_ms = 10000
 max_retries = 3
 
 [embed.baidu]
+provider = "baidu"
 api_key = ""
 secret_key = ""
 model = "bge-large-zh"
@@ -112,6 +116,7 @@ timeout_ms = 15000
 max_retries = 3
 
 [embed.volcengine]
+provider = "volcengine"
 api_key = ""
 model = "doubao-embedding"
 dimension = 2048
@@ -121,6 +126,7 @@ timeout_ms = 10000
 max_retries = 3
 
 [embed.qwen]
+provider = "qwen"
 api_key = ""
 model = "text-embedding-v3"
 dimension = 1024
@@ -130,6 +136,7 @@ timeout_ms = 10000
 max_retries = 3
 
 [embed.hunyuan]
+provider = "hunyuan"
 api_key = ""
 model = "hunyuan-embedding"
 dimension = 1024
@@ -139,6 +146,7 @@ timeout_ms = 10000
 max_retries = 3
 
 [embed.siliconflow]
+provider = "siliconflow"
 api_key = ""
 model = "BAAI/bge-large-zh-v1.5"
 dimension = 1024
@@ -150,6 +158,7 @@ max_retries = 3
 # ── 本地服务 ──
 
 [embed.ollama]
+provider = "ollama"
 endpoint = "http://localhost:11434/api/embeddings"
 model = "nomic-embed-text"
 dimension = 768
@@ -158,6 +167,7 @@ timeout_ms = 30000
 max_retries = 1
 
 [embed.localai]
+provider = "localai"
 endpoint = "http://localhost:8080/v1/embeddings"
 model = "text-embedding-ada-002"
 dimension = 1536
@@ -168,6 +178,7 @@ max_retries = 1
 # ── 海外服务 ──
 
 [embed.openai]
+provider = "openai"
 api_key = ""
 model = "text-embedding-3-small"
 dimension = 1536
@@ -177,6 +188,7 @@ timeout_ms = 30000
 max_retries = 3
 
 [embed.cohere]
+provider = "cohere"
 api_key = ""
 model = "embed-multilingual-v3.0"
 dimension = 1024
