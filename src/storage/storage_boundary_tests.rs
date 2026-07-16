@@ -11,9 +11,9 @@
 
 use crate::storage::bitcask_backend::BitcaskBackend;
 use crate::storage::pks_backend::StorageBackend;
-use std::collections::HashMap;
-use serde_json::{json, Value};
 use rstest::rstest;
+use serde_json::{Value, json};
+use std::collections::HashMap;
 
 /// 创建内存存储后端
 fn setup_memory_storage() -> BitcaskBackend {
@@ -89,7 +89,9 @@ mod storage_write_tests {
 
         let mut data1 = HashMap::new();
         data1.insert("value".to_string(), json!("first"));
-        storage.insert("test_table", 1, data1).expect("第一次写入失败");
+        storage
+            .insert("test_table", 1, data1)
+            .expect("第一次写入失败");
 
         let mut data2 = HashMap::new();
         data2.insert("value".to_string(), json!("second"));
@@ -136,10 +138,7 @@ mod storage_boundary_tests {
     #[case(-1, "negative key")]
     #[case(i64::MAX, "max key")]
     #[case(i64::MIN, "min key")]
-    fn test_extreme_keys(
-        #[case] key: i64,
-        #[case] _description: &str
-    ) {
+    fn test_extreme_keys(#[case] key: i64, #[case] _description: &str) {
         let storage = setup_memory_storage();
 
         let mut data = HashMap::new();
@@ -212,12 +211,7 @@ mod storage_boundary_tests {
     fn test_unicode_strings() {
         let storage = setup_memory_storage();
 
-        let unicode_strings = vec![
-            "中文测试",
-            "Тест",
-            "テスト",
-            "🚀🌙",
-        ];
+        let unicode_strings = vec!["中文测试", "Тест", "テスト", "🚀🌙"];
 
         for (i, s) in unicode_strings.iter().enumerate() {
             let mut data = HashMap::new();
@@ -247,10 +241,7 @@ mod storage_boundary_tests {
     #[case(1, "single field")]
     #[case(10, "10 fields")]
     #[case(50, "50 fields")]
-    fn test_field_count_boundary(
-        #[case] field_count: usize,
-        #[case] _description: &str
-    ) {
+    fn test_field_count_boundary(#[case] field_count: usize, #[case] _description: &str) {
         let storage = setup_memory_storage();
 
         let mut data = HashMap::new();
@@ -267,12 +258,7 @@ mod storage_boundary_tests {
     fn test_different_table_names() {
         let storage = setup_memory_storage();
 
-        let table_names = vec![
-            "table1",
-            "table_2",
-            "table-3",
-            "Table4",
-        ];
+        let table_names = vec!["table1", "table_2", "table-3", "Table4"];
 
         for name in table_names {
             let mut data = HashMap::new();
@@ -348,15 +334,13 @@ mod storage_delete_tests {
         // 创建表
         let entity = crate::entity::EntityDef {
             table_name: "test_table".to_string(),
-            fields: vec![
-                crate::entity::FieldDef {
-                    name: "id".to_string(),
-                    field_type: crate::entity::FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    ..Default::default()
-                },
-            ],
+            fields: vec![crate::entity::FieldDef {
+                name: "id".to_string(),
+                field_type: crate::entity::FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            }],
             ..Default::default()
         };
         storage.create_table(&entity).expect("创建表失败");
@@ -389,15 +373,13 @@ mod storage_scan_tests {
         // 创建空表
         let entity = crate::entity::EntityDef {
             table_name: "test_table".to_string(),
-            fields: vec![
-                crate::entity::FieldDef {
-                    name: "id".to_string(),
-                    field_type: crate::entity::FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    ..Default::default()
-                },
-            ],
+            fields: vec![crate::entity::FieldDef {
+                name: "id".to_string(),
+                field_type: crate::entity::FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            }],
             ..Default::default()
         };
         storage.create_table(&entity).expect("创建表失败");
@@ -427,15 +409,13 @@ mod storage_scan_tests {
         // 创建表
         let entity = crate::entity::EntityDef {
             table_name: "test_table".to_string(),
-            fields: vec![
-                crate::entity::FieldDef {
-                    name: "id".to_string(),
-                    field_type: crate::entity::FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    ..Default::default()
-                },
-            ],
+            fields: vec![crate::entity::FieldDef {
+                name: "id".to_string(),
+                field_type: crate::entity::FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            }],
             ..Default::default()
         };
         storage.create_table(&entity).expect("创建表失败");
@@ -501,9 +481,7 @@ mod storage_error_handling_tests {
         let handles: Vec<_> = (0..5)
             .map(|_| {
                 let storage_clone = storage.clone();
-                std::thread::spawn(move || {
-                    storage_clone.scan("test_table")
-                })
+                std::thread::spawn(move || storage_clone.scan("test_table"))
             })
             .collect();
 

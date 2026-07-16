@@ -152,7 +152,12 @@ fn bitmap_new_all_ones_has_correct_count() {
         for i in 0..len {
             assert!(bm.get(i), "Bitmap::new({}) bit {} 应为 true", len, i);
         }
-        assert!(!bm.get(len), "Bitmap::new({}) bit {} 应为 false (越界)", len, len);
+        assert!(
+            !bm.get(len),
+            "Bitmap::new({}) bit {} 应为 false (越界)",
+            len,
+            len
+        );
     }
 }
 
@@ -252,7 +257,10 @@ fn bitmap_and_self_is_idempotent() {
 // ═══════════════════════════════════════════════════════════════════════
 
 fn make_row(fields: Vec<(&str, serde_json::Value)>) -> TestRow {
-    fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    fields
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect()
 }
 
 #[test]
@@ -328,10 +336,23 @@ fn batch_evaluate_object_filter_is_skipped_bug() {
 
     // BUG: Object类型filter被跳过，所有行都匹配！
     // 正确行为：只有 age > 15 的行应该匹配
-    assert!(bitmap.get(0), "BUG: age=10 被错误匹配 (Object filter被跳过)");
-    assert!(bitmap.get(1), "BUG: age=20 被错误匹配 (Object filter被跳过)");
-    assert!(bitmap.get(2), "BUG: age=30 被错误匹配 (Object filter被跳过)");
-    assert_eq!(bitmap.count(), 3, "BUG: 所有行都被匹配 (Object filter被跳过)");
+    assert!(
+        bitmap.get(0),
+        "BUG: age=10 被错误匹配 (Object filter被跳过)"
+    );
+    assert!(
+        bitmap.get(1),
+        "BUG: age=20 被错误匹配 (Object filter被跳过)"
+    );
+    assert!(
+        bitmap.get(2),
+        "BUG: age=30 被错误匹配 (Object filter被跳过)"
+    );
+    assert_eq!(
+        bitmap.count(),
+        3,
+        "BUG: 所有行都被匹配 (Object filter被跳过)"
+    );
 }
 
 #[test]

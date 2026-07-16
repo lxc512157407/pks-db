@@ -1,6 +1,6 @@
 use crate::storage::graph_stream::*;
 use proptest::prelude::*;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn dense_config(threshold: u64) -> HourglassConfig {
     HourglassConfig {
@@ -80,8 +80,16 @@ fn delimiter_ambiguous_heavy_edges_are_not_deduplicated_together() {
 
     let heavy = sketch.heavy_edges();
     assert_eq!(heavy.len(), 2);
-    assert!(heavy.iter().any(|edge| edge.src == "a" && edge.dst == "b:c" && edge.weight == 7));
-    assert!(heavy.iter().any(|edge| edge.src == "a:b" && edge.dst == "c" && edge.weight == 11));
+    assert!(
+        heavy
+            .iter()
+            .any(|edge| edge.src == "a" && edge.dst == "b:c" && edge.weight == 7)
+    );
+    assert!(
+        heavy
+            .iter()
+            .any(|edge| edge.src == "a:b" && edge.dst == "c" && edge.weight == 11)
+    );
 }
 
 #[test]

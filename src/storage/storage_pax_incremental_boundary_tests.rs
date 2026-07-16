@@ -34,10 +34,7 @@ fn incremental_write_delta_no_dirty_blocks_returns_ok_no_file() {
     let result = ckpt.write_delta(&pax_path, 10, |_w, _idx| Ok(()));
 
     assert!(result.is_ok(), "无脏块应直接返回 Ok");
-    assert!(
-        !ckpt.has_delta_file(&pax_path),
-        "无脏块不应创建增量文件"
-    );
+    assert!(!ckpt.has_delta_file(&pax_path), "无脏块不应创建增量文件");
 }
 
 /// write_delta 后 has_delta_file 返回 true。
@@ -48,12 +45,11 @@ fn incremental_write_delta_creates_file_detected_by_has_delta_file() {
     let ckpt = IncrementalCheckpoint::new();
     ckpt.mark_block_dirty(0);
 
-    ckpt
-        .write_delta(&pax_path, 5, |w, idx| {
-            w.extend_from_slice(&(idx as u32).to_le_bytes());
-            Ok(())
-        })
-        .expect("write_delta 应成功");
+    ckpt.write_delta(&pax_path, 5, |w, idx| {
+        w.extend_from_slice(&(idx as u32).to_le_bytes());
+        Ok(())
+    })
+    .expect("write_delta 应成功");
 
     assert!(ckpt.has_delta_file(&pax_path));
 }
@@ -124,12 +120,11 @@ fn incremental_read_delta_payload_truncated_returns_error() {
     let ckpt = IncrementalCheckpoint::new();
     ckpt.mark_block_dirty(0);
     // 写入合法增量文件
-    ckpt
-        .write_delta(&pax_path, 5, |w, _idx| {
-            w.extend_from_slice(&[0xAA; 32]);
-            Ok(())
-        })
-        .expect("write_delta 应成功");
+    ckpt.write_delta(&pax_path, 5, |w, _idx| {
+        w.extend_from_slice(&[0xAA; 32]);
+        Ok(())
+    })
+    .expect("write_delta 应成功");
     // 截断文件尾部
     let delta_path = ckpt.delta_path(&pax_path);
     let data = std::fs::read(&delta_path).expect("读取文件失败");
@@ -148,19 +143,21 @@ fn incremental_read_delta_block_fn_overread_returns_error() {
     let ckpt = IncrementalCheckpoint::new();
     ckpt.mark_block_dirty(0);
 
-    ckpt
-        .write_delta(&pax_path, 1, |w, _idx| {
-            w.extend_from_slice(&[0xBB; 16]);
-            Ok(())
-        })
-        .expect("write_delta 应成功");
+    ckpt.write_delta(&pax_path, 1, |w, _idx| {
+        w.extend_from_slice(&[0xBB; 16]);
+        Ok(())
+    })
+    .expect("write_delta 应成功");
 
     let result = ckpt.read_delta(&pax_path, |_idx, _data| Ok(999)); // consumed=999 > payload.len()
 
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    assert!(err.to_string().contains("over-read"), "应提及 over-read: {err}");
+    assert!(
+        err.to_string().contains("over-read"),
+        "应提及 over-read: {err}"
+    );
 }
 
 // ===========================================================================
@@ -211,12 +208,11 @@ fn incremental_remove_delta_deletes_existing_file() {
     let pax_path = dir.path().join("removable.pax");
     let ckpt = IncrementalCheckpoint::new();
     ckpt.mark_block_dirty(0);
-    ckpt
-        .write_delta(&pax_path, 1, |w, _idx| {
-            w.push(0x01);
-            Ok(())
-        })
-        .expect("write_delta 应成功");
+    ckpt.write_delta(&pax_path, 1, |w, _idx| {
+        w.push(0x01);
+        Ok(())
+    })
+    .expect("write_delta 应成功");
     assert!(ckpt.has_delta_file(&pax_path));
 
     ckpt.remove_delta(&pax_path).expect("remove 应成功");
@@ -281,14 +277,13 @@ fn incremental_write_then_read_delta_roundtrip_multiple_blocks() {
     ckpt.mark_block_dirty(5);
     ckpt.mark_block_dirty(8);
 
-    ckpt
-        .write_delta(&pax_path, 10, |w, block_idx| {
-            // 每块写入：4 字节 block_idx + 4 字节固定标记
-            w.extend_from_slice(&(block_idx as u32).to_le_bytes());
-            w.extend_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
-            Ok(())
-        })
-        .expect("write_delta 应成功");
+    ckpt.write_delta(&pax_path, 10, |w, block_idx| {
+        // 每块写入：4 字节 block_idx + 4 字节固定标记
+        w.extend_from_slice(&(block_idx as u32).to_le_bytes());
+        w.extend_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
+        Ok(())
+    })
+    .expect("write_delta 应成功");
 
     let mut read_back = Vec::new();
     let dirty = ckpt

@@ -58,7 +58,8 @@ fn crc32_long_data_does_not_panic() {
 ///   | key: i64 LE (8) | data_len: u32 LE (4) | entry_data | checksum: u32 LE (4)
 fn encode_wal_entry(lsn: u64, op: u8, table: &str, key: i64, entry_data: &[u8]) -> Vec<u8> {
     let table_bytes = table.as_bytes();
-    let record_len: u32 = (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry_data.len() + 4) as u32;
+    let record_len: u32 =
+        (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry_data.len() + 4) as u32;
     // crc32fast checksum 覆盖所有字段（与 writer/reader 一致）
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(&lsn.to_le_bytes());
@@ -310,7 +311,10 @@ fn wal_reader_op_type_above_max_is_invalid() {
 fn wal_reader_op_type_zero_is_begin() {
     let data = encode_wal_entry(1, 0, "t", 0, &[]);
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
-    assert!(entries[0].is_ok(), "op=0 (Begin) 现在是合法操作，应解析成功");
+    assert!(
+        entries[0].is_ok(),
+        "op=0 (Begin) 现在是合法操作，应解析成功"
+    );
     assert_eq!(entries[0].as_ref().unwrap().op_type, WalOpType::Begin);
 }
 

@@ -288,11 +288,5 @@ pub mod parser;
 #[cfg(feature = "sql-compat")]
 pub mod translator;
 #[cfg(feature = "sql-compat")]
-pub mod handler;
-#[cfg(feature = "sql-compat")]
-pub mod parser;
-#[cfg(feature = "sql-compat")]
-pub mod translator;
-#[cfg(feature = "sql-compat")]
-pub mod translator_filters; // 暂时仅在有 datafusion-integration 时编译
+pub mod translator_filters;
 // pub mod ddl; // ❌ 删除：DDL 应该路由到 DataFusion，不在 PKS-DB 层实现

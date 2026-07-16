@@ -3,8 +3,10 @@ pub mod audit_log;
 pub mod audit_log_helpers;
 pub mod event;
 pub mod filter;
+pub mod idempotency_cache;
 pub mod operation;
 mod operation_helpers;
+pub mod rate_limiter;
 pub mod request;
 pub mod response;
 pub mod response_batch;
@@ -19,7 +21,9 @@ pub mod validate;
 // Re-export all public types so external `use crate::protocol::X` still works
 pub use event::{ChangeEvent, ChangeEventType};
 pub use filter::{FilterOp, parse_filter, parse_update_operation};
+pub use idempotency_cache::{IdempotencyCache, IdempotencyCacheConfig};
 pub use operation::DsqpOperation;
+pub use rate_limiter::{RateLimitConfig, RateLimiter};
 pub use request::DsqpRequest;
 pub use response::DsqpResponse;
 pub use response_batch::{DsqpBatchTransaction, DsqpInteractiveTransaction};
@@ -66,6 +70,9 @@ mod protocol_filter_invariant_tests;
 mod protocol_filter_tests;
 
 #[cfg(test)]
+mod protocol_final_coverage_tests;
+
+#[cfg(test)]
 mod protocol_fuzz_corpus_tests;
 
 #[cfg(test)]
@@ -84,10 +91,16 @@ mod protocol_operation_tests;
 mod protocol_request_tests;
 
 #[cfg(test)]
+mod protocol_request_helper_tests;
+
+#[cfg(test)]
 mod protocol_response_batch_invariant_tests;
 
 #[cfg(test)]
 mod protocol_response_batch_tests;
+
+#[cfg(test)]
+mod protocol_response_builders_tests;
 
 #[cfg(test)]
 mod protocol_response_error_boundary_tests;
@@ -96,10 +109,16 @@ mod protocol_response_error_boundary_tests;
 mod protocol_response_error_code_tests;
 
 #[cfg(test)]
+mod protocol_error_code_complete_tests;
+
+#[cfg(test)]
 mod protocol_response_error_tests;
 
 #[cfg(test)]
 mod protocol_response_warning_tests;
+
+#[cfg(test)]
+mod protocol_response_method_tests;
 
 #[cfg(test)]
 mod protocol_types_invariant_tests;
@@ -107,4 +126,20 @@ mod protocol_types_invariant_tests;
 #[cfg(test)]
 mod protocol_types_tests;
 
+#[cfg(test)]
+mod protocol_validate_coverage_tests;
 
+#[cfg(test)]
+mod rate_limiter_tests;
+
+#[cfg(test)]
+mod idempotency_cache_tests;
+
+#[cfg(test)]
+mod protocol_boundary_bug_hunt_tests;
+
+#[cfg(test)]
+mod protocol_boundary_simple_tests;
+
+#[cfg(test)]
+mod protocol_bug_hunt_minimal;

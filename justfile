@@ -84,7 +84,61 @@ dudect-ops:
 
 # 完整本地预检（CI 等价命令组合）
 ci: fmt clippy check test check-len check-test-ratio check-comment-density check-root
-    @echo "=== CI 预检全部通过 ==="
+    @echo "=== CI 预检基础检查通过 ==="
+
+# --- 安全/并发/持久化/密码学检查（铁律30-34）---
+
+# 铁律30：信息泄露防护检查
+check-info-leak:
+    bash scripts/check-security-info-leak.sh
+
+# 铁律31：并发安全检查
+check-concurrency:
+    bash scripts/check-concurrency-safety.sh
+
+# 铁律32：持久化完整性检查
+check-persistence:
+    bash scripts/check-persistence-integrity.sh
+
+# 铁律33：密码学安全检查
+check-crypto:
+    bash scripts/check-cryptography-safety.sh
+
+# 铁律34：性能基准检查
+check-perf:
+    bash scripts/check-performance-benchmarks.sh
+
+# 完整本地预检（包含所有铁律30-38检查）
+ci-full: ci check-info-leak check-concurrency check-persistence check-crypto check-perf check-supply-chain check-secrets check-license check-backup
+    @echo "=== CI 预检全部通过（含铁律30-38）==="
+
+# 铁律35：供应链安全检查
+check-supply-chain:
+    bash scripts/check-supply-chain.sh
+
+# 铁律36：密钥泄露检查
+check-secrets:
+    bash scripts/check-secrets.sh
+
+# 铁律37：许可证合规检查
+check-license:
+    bash scripts/check-license-compliance.sh
+
+# 铁律38：备份验证检查
+check-backup:
+    bash scripts/verify-backup.sh
+
+# 完整安全扫描（铁律30/33/35/36）
+security-full: check-info-leak check-crypto check-supply-chain check-secrets
+    @echo "=== 安全扫描全部通过（含供应链和密钥泄露）==="
+
+# 完整合规扫描（铁律37）
+compliance-full: check-license
+    @echo "=== 合规扫描全部通过（含许可证、出口、商用密码）==="
+
+# 完整业务连续性扫描（铁律38）
+continuity-full: check-backup
+    @echo "=== 业务连续性扫描全部通过（含备份、恢复、健康检查）==="
 
 # --- 性能基准测试（CI benchmark.yml 等价）---
 

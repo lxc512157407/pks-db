@@ -164,21 +164,21 @@ impl PksDb {
                 Err(e) => return Err(e),
             }
             // 仅在 auto_id 文件不存在时才扫描表数据
-            if auto_id_loaded.is_none()
-                && let Ok(r) = self.execute(&DsqpRequest {
+            if auto_id_loaded.is_none() {
+                if let Ok(r) = self.execute(&DsqpRequest {
                     operation: crate::protocol::DsqpOperation::Select,
                     table: e.table_name,
                     ..Default::default()
-                })
-            {
-                mx = mx.max(
-                    r.data
-                        .iter()
-                        .filter_map(|v| v.get("id").and_then(|x| x.as_i64()))
-                        .map(|i| i as u64)
-                        .max()
-                        .unwrap_or(0),
-                );
+                }) {
+                    mx = mx.max(
+                        r.data
+                            .iter()
+                            .filter_map(|v| v.get("id").and_then(|x| x.as_i64()))
+                            .map(|i| i as u64)
+                            .max()
+                            .unwrap_or(0),
+                    );
+                }
             }
         }
         // 如果文件不存在，用扫描结果恢复
@@ -560,7 +560,6 @@ mod ffx_engine_boundary_tests;
 
 #[cfg(test)]
 mod round16_ffx_engine_boundary_tests;
-
 
 #[cfg(test)]
 mod svfusion_engine_tests;

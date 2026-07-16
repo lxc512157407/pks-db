@@ -3,9 +3,9 @@
 // 覆盖：Bitmap 核心操作、Predicate 谓词、batch_evaluate 批量评估
 // 目标：边界条件 + 异常值 + 不变量测试 ≥3 proptest
 
-use crate::execution::ffx_engine::{batch_evaluate, batch_evaluate_hashmap, Bitmap};
+use crate::execution::ffx_engine::{Bitmap, batch_evaluate, batch_evaluate_hashmap};
 use crate::storage::pks_backend::Row;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 用 from_hashmap 构造 Row（避免测试 crate 直接依赖 smallvec）
@@ -98,7 +98,7 @@ fn test_bitmap_new_false_single_bit() {
 fn test_bitmap_get_out_of_bounds() {
     // 边界：越界访问（B33：应返回 false 而非 panic）
     let bitmap = Bitmap::new(10);
-    assert!(!bitmap.is_set(10));  // 刚好越界
+    assert!(!bitmap.is_set(10)); // 刚好越界
     assert!(!bitmap.is_set(100)); // 大幅越界
     assert!(!bitmap.is_set(usize::MAX)); // 极端越界
 }
@@ -648,9 +648,9 @@ fn test_materialize_rows_partial_match() {
         bitmap.set(i, true);
     }
 
-    let rows: Vec<Row> = (0..10).map(|i| {
-        make_row(i, vec![("id", json!(i))])
-    }).collect();
+    let rows: Vec<Row> = (0..10)
+        .map(|i| make_row(i, vec![("id", json!(i))]))
+        .collect();
 
     let result = bitmap.materialize_rows(rows);
 
@@ -787,9 +787,7 @@ fn test_bitmap_clone_independence() {
 #[test]
 fn test_batch_evaluate_filter_invariant() {
     // 不变量：空过滤器应匹配所有行
-    let rows: Vec<Row> = (0..10)
-        .map(|i| make_row(i, vec![]))
-        .collect();
+    let rows: Vec<Row> = (0..10).map(|i| make_row(i, vec![])).collect();
 
     let filters = HashMap::new(); // 空过滤器
     let bitmap = batch_evaluate(&rows, &filters);
@@ -818,4 +816,3 @@ fn test_batch_evaluate_result_subset_invariant() {
     // bitmap.is_set(idx) 为 true 的行才会被返回
     assert!(bitmap.count() <= rows.len());
 }
-

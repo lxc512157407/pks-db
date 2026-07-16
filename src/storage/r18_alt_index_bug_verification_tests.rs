@@ -25,7 +25,7 @@ fn insert_existing_key_increments_dirty_count_without_changing_len() {
     // 不变量：更新现有键时 len 不变，但 dirty_count 仍增加（标记需要重建）
     let mut idx = AltIndex::new(AltIndexConfig::default());
     idx.insert(1, 100);
-    idx.insert(1, 200);  // 更新键 1
+    idx.insert(1, 200); // 更新键 1
     assert_eq!(idx.len(), 1, "更新现有键不应改变 len");
     // dirty_count 应为 2（两次 insert 操作）
 }
@@ -52,7 +52,7 @@ fn remove_nonexistent_key_does_not_mark_dirty() {
     let mut idx = AltIndex::new(AltIndexConfig::default());
     // 先触发一次 build 确保不是 dirty 状态
     idx.insert(1, 100);
-    idx.build();  // 重建后 dirty=false
+    idx.build(); // 重建后 dirty=false
     let before_len = idx.len();
 
     let removed = idx.remove(999);
@@ -71,8 +71,8 @@ fn build_rebuilds_index_correctly() {
         idx.insert(i as i64, (i * 10) as usize);
     }
 
-    idx.build();  // 重建
-    idx.build();  // 重建已有重建（应幂等）
+    idx.build(); // 重建
+    idx.build(); // 重建已有重建（应幂等）
 
     // 验证查询工作正常
     let result = idx.lookup(10);
@@ -80,7 +80,10 @@ fn build_rebuilds_index_correctly() {
 
     let stats = idx.stats();
     assert!(stats.num_keys > 0, "stats 应反映实际键数");
-    assert!(stats.learned_ratio >= 0.0 && stats.learned_ratio <= 1.0, "learned_ratio 必须在 [0,1]");
+    assert!(
+        stats.learned_ratio >= 0.0 && stats.learned_ratio <= 1.0,
+        "learned_ratio 必须在 [0,1]"
+    );
 }
 
 #[test]
@@ -106,7 +109,10 @@ fn lookup_after_rebuild_uses_learned_path() {
     assert_eq!(result2, Some(7));
 
     // learned_hits 应增加（两次查询都命中学习型索引）
-    assert!(stats_after.learned_hits > stats_before.learned_hits, "学习型索引命中应增加 learned_hits");
+    assert!(
+        stats_after.learned_hits > stats_before.learned_hits,
+        "学习型索引命中应增加 learned_hits"
+    );
 }
 
 #[test]
@@ -140,7 +146,11 @@ fn range_query_with_dirty_data_triggers_build() {
     // dirty=true, 未重建
 
     let result = idx.range_query(1, 2);
-    assert_eq!(result.len(), 2, "dirty 状态下 range_query 应先 rebuild 再查询");
+    assert_eq!(
+        result.len(),
+        2,
+        "dirty 状态下 range_query 应先 rebuild 再查询"
+    );
     // 重建后查询应准确
     assert!(result.iter().any(|(k, _)| *k == 1), "应包含键 1");
     assert!(result.iter().any(|(k, _)| *k == 2), "应包含键 2");

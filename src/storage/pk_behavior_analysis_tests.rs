@@ -1,7 +1,7 @@
 //! 主键行为分析测试 — 确认insert是auto-increment模式
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, DsqpOperation};
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
 fn setup_db() -> PksDb {

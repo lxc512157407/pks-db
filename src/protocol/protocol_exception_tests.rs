@@ -78,10 +78,7 @@ fn dsqp_operation_capitalized_select_fails() {
 fn dsqp_operation_trailing_whitespace_fails() {
     let result: Result<DsqpOperation, _> = serde_json::from_str("\"select \"");
 
-    assert!(
-        result.is_err(),
-        "serde 不自动 trim，\"select \" 应失败"
-    );
+    assert!(result.is_err(), "serde 不自动 trim，\"select \" 应失败");
 }
 
 /// "VectorSearch"（PascalCase）反序列化应失败。
@@ -115,8 +112,7 @@ fn dsqp_operation_clone_preserves_equality() {
 fn dsqp_request_deserialize_minimal_json() {
     let json_str = r#"{"operation":"select","table":"users"}"#;
 
-    let req: DsqpRequest =
-        serde_json::from_str(json_str).expect("最小 JSON 应成功反序列化");
+    let req: DsqpRequest = serde_json::from_str(json_str).expect("最小 JSON 应成功反序列化");
 
     assert_eq!(req.operation, DsqpOperation::Select);
     assert_eq!(req.table, "users");
@@ -125,11 +121,9 @@ fn dsqp_request_deserialize_minimal_json() {
 /// JSON 中含未知字段时应被忽略（DsqpRequest 无 deny_unknown_fields）。
 #[test]
 fn dsqp_request_deserialize_ignores_unknown_fields() {
-    let json_str =
-        r#"{"operation":"insert","table":"t","unknown_future_field":"ignored"}"#;
+    let json_str = r#"{"operation":"insert","table":"t","unknown_future_field":"ignored"}"#;
 
-    let req: DsqpRequest =
-        serde_json::from_str(json_str).expect("未知字段应被忽略");
+    let req: DsqpRequest = serde_json::from_str(json_str).expect("未知字段应被忽略");
 
     assert_eq!(req.operation, DsqpOperation::Insert);
     assert_eq!(req.table, "t");
@@ -172,10 +166,7 @@ fn dsqp_request_missing_table_fails() {
 
     let result: Result<DsqpRequest, _> = serde_json::from_str(json_str);
 
-    assert!(
-        result.is_err(),
-        "table 字段无 serde default，缺失应失败"
-    );
+    assert!(result.is_err(), "table 字段无 serde default，缺失应失败");
 }
 
 /// 完整 DsqpRequest 序列化后反序列化应保持 operation 和 table。
@@ -188,8 +179,7 @@ fn dsqp_request_serde_roundtrip_preserves_core_fields() {
     };
 
     let json = serde_json::to_string(&original).expect("序列化失败");
-    let restored: DsqpRequest =
-        serde_json::from_str(&json).expect("反序列化失败");
+    let restored: DsqpRequest = serde_json::from_str(&json).expect("反序列化失败");
 
     assert_eq!(restored.operation, original.operation);
     assert_eq!(restored.table, original.table);
@@ -386,8 +376,7 @@ fn order_by_empty_object_fails() {
 fn order_by_empty_field_string_succeeds() {
     let json_str = r#"{"field":""}"#;
 
-    let order_by: OrderBy =
-        serde_json::from_str(json_str).expect("空 field 字符串应成功");
+    let order_by: OrderBy = serde_json::from_str(json_str).expect("空 field 字符串应成功");
 
     assert_eq!(order_by.field, "");
     assert_eq!(order_by.direction, SortDirection::Asc);

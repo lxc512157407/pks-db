@@ -13,7 +13,6 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use crate::executor::learning::{TableLearningState, TransqlEngineState, WorkloadTunerState};
 use std::sync::{Arc, Barrier};
 use std::thread;

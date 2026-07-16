@@ -5,13 +5,44 @@
 //! - NOW()、CURRENT_DATE
 
 #[cfg(feature = "datafusion-integration")]
+use datafusion::arrow::datatypes::{DataType, TimeUnit};
+#[cfg(feature = "datafusion-integration")]
+use datafusion::common::DataFusionResult;
+#[cfg(feature = "datafusion-integration")]
 use datafusion::error::DataFusionError as Error;
+#[cfg(feature = "datafusion-integration")]
+use datafusion::logical_expr::{ColumnarValue, ScalarUDF, ScalarUDFImpl, Signature, Volatility};
 #[cfg(feature = "datafusion-integration")]
 use datafusion::scalar::ScalarValue;
 #[cfg(feature = "datafusion-integration")]
-use datafusion::logical_expr::ScalarUDF;
+use std::any::Any;
 #[cfg(feature = "datafusion-integration")]
 use std::sync::Arc;
+
+// Helper function to convert ColumnarValue to ScalarValue
+#[cfg(feature = "datafusion-integration")]
+fn to_scalar_value(col_val: &ColumnarValue) -> Result<ScalarValue, Error> {
+    match col_val {
+        ColumnarValue::Scalar(scalar) => Ok(scalar.clone()),
+        ColumnarValue::Array(array) => {
+            if array.len() == 1 {
+                Ok(ScalarValue::try_from_array(array, 0).map_err(|e| {
+                    Error::Execution(format!("Cannot convert array to scalar: {}", e))
+                })?)
+            } else {
+                Err(Error::Execution(
+                    "Cannot convert array with more than one element to scalar".to_string(),
+                ))
+            }
+        }
+    }
+}
+
+// Helper function to convert ScalarValue to ColumnarValue
+#[cfg(feature = "datafusion-integration")]
+fn to_columnar_value(scalar: ScalarValue) -> ColumnarValue {
+    ColumnarValue::Scalar(scalar)
+}
 
 /// 🎯 辅助函数：创建执行错误
 #[cfg(feature = "datafusion-integration")]
@@ -256,75 +287,230 @@ mod tests {
 // DataFusion UDF 创建函数 - 用于注册到 SessionContext
 #[cfg(feature = "datafusion-integration")]
 pub fn now_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("now"),
-        vec![],
-        Arc::new(|args| {
-            match date_impl_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+    ScalarUDF::new_from_impl(now_udf_impl::NowUdf::new())
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod now_udf_impl {
+    use super::*;
+    use datafusion::logical_expr::{ScalarUDFImpl, Signature};
+
+    #[derive(Debug)]
+    pub struct NowUdf;
+
+    impl NowUdf {
+        pub fn new() -> Self {
+            NowUdf
+        }
+    }
+
+    impl ScalarUDFImpl for NowUdf {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn name(&self) -> &str {
+            "now"
+        }
+        fn signature(&self) -> &Signature {
+            &Signature::exact(vec![], Volatility::Volatile)
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::Timestamp(TimeUnit::Second, None))
+        }
+
+        fn invoke(&self, args: &[ColumnarValue]) -> DataFusionResult<ColumnarValue> {
+            let args_vec = args
+                .iter()
+                .map(to_scalar_value)
+                .collect::<Result<Vec<_>>>()?;
+            match now_impl(&args_vec) {
+                Ok(v) => Ok(to_columnar_value(v)),
+                Err(e) => Err(DataFusionError::Execution(e.to_string())),
             }
-        }),
-    )
-    .expect("now UDF creation should succeed")
+        }
+    }
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn current_date_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("current_date"),
-        vec![],
-        Arc::new(|args| {
-            match current_date_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+    ScalarUDF::new_from_impl(current_date_udf_impl::CurrentDateUdf::new())
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod current_date_udf_impl {
+    use super::*;
+    use datafusion::logical_expr::{ScalarUDFImpl, Signature};
+
+    #[derive(Debug)]
+    pub struct CurrentDateUdf;
+
+    impl CurrentDateUdf {
+        pub fn new() -> Self {
+            CurrentDateUdf
+        }
+    }
+
+    impl ScalarUDFImpl for CurrentDateUdf {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn name(&self) -> &str {
+            "current_date"
+        }
+        fn signature(&self) -> &Signature {
+            &Signature::exact(vec![], Volatility::Volatile)
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::Utf8)
+        }
+
+        fn invoke(&self, args: &[ColumnarValue]) -> DataFusionResult<ColumnarValue> {
+            let args_vec = args
+                .iter()
+                .map(to_scalar_value)
+                .collect::<Result<Vec<_>>>()?;
+            match current_date_impl(&args_vec) {
+                Ok(v) => Ok(to_columnar_value(v)),
+                Err(e) => Err(DataFusionError::Execution(e.to_string())),
             }
-        }),
-    )
-    .expect("current_date UDF creation should succeed")
+        }
+    }
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn date_add_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("date_add"),
-        vec![],
-        Arc::new(|args| {
-            match date_add_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+    ScalarUDF::new_from_impl(date_add_udf_impl::DateAddUdf::new())
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod date_add_udf_impl {
+    use super::*;
+    use datafusion::logical_expr::{ScalarUDFImpl, Signature};
+
+    #[derive(Debug)]
+    pub struct DateAddUdf;
+
+    impl DateAddUdf {
+        pub fn new() -> Self {
+            DateAddUdf
+        }
+    }
+
+    impl ScalarUDFImpl for DateAddUdf {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn name(&self) -> &str {
+            "date_add"
+        }
+        fn signature(&self) -> &Signature {
+            &Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable)
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::Utf8)
+        }
+
+        fn invoke(&self, args: &[ColumnarValue]) -> DataFusionResult<ColumnarValue> {
+            let args_vec = args
+                .iter()
+                .map(to_scalar_value)
+                .collect::<Result<Vec<_>>>()?;
+            match date_add_impl(&args_vec) {
+                Ok(v) => Ok(to_columnar_value(v)),
+                Err(e) => Err(DataFusionError::Execution(e.to_string())),
             }
-        }),
-    )
-    .expect("date_add UDF creation should succeed")
+        }
+    }
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn date_sub_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("date_sub"),
-        vec![],
-        Arc::new(|args| {
-            match date_sub_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+    ScalarUDF::new_from_impl(date_sub_udf_impl::DateSubUdf::new())
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod date_sub_udf_impl {
+    use super::*;
+    use datafusion::logical_expr::{ScalarUDFImpl, Signature};
+
+    #[derive(Debug)]
+    pub struct DateSubUdf;
+
+    impl DateSubUdf {
+        pub fn new() -> Self {
+            DateSubUdf
+        }
+    }
+
+    impl ScalarUDFImpl for DateSubUdf {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn name(&self) -> &str {
+            "date_sub"
+        }
+        fn signature(&self) -> &Signature {
+            &Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable)
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::Utf8)
+        }
+
+        fn invoke(&self, args: &[ColumnarValue]) -> DataFusionResult<ColumnarValue> {
+            let args_vec = args
+                .iter()
+                .map(to_scalar_value)
+                .collect::<Result<Vec<_>>>()?;
+            match date_sub_impl(&args_vec) {
+                Ok(v) => Ok(to_columnar_value(v)),
+                Err(e) => Err(DataFusionError::Execution(e.to_string())),
             }
-        }),
-    )
-    .expect("date_sub UDF creation should succeed")
+        }
+    }
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn date_format_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("date_format"),
-        vec![],
-        Arc::new(|args| {
-            match date_format_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+    ScalarUDF::new_from_impl(date_format_udf_impl::DateFormatUdf::new())
+}
+
+#[cfg(feature = "datafusion-integration")]
+mod date_format_udf_impl {
+    use super::*;
+    use datafusion::logical_expr::{ScalarUDFImpl, Signature};
+
+    #[derive(Debug)]
+    pub struct DateFormatUdf;
+
+    impl DateFormatUdf {
+        pub fn new() -> Self {
+            DateFormatUdf
+        }
+    }
+
+    impl ScalarUDFImpl for DateFormatUdf {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn name(&self) -> &str {
+            "date_format"
+        }
+        fn signature(&self) -> &Signature {
+            &Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable)
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+            Ok(DataType::Utf8)
+        }
+
+        fn invoke(&self, args: &[ColumnarValue]) -> DataFusionResult<ColumnarValue> {
+            let args_vec = args
+                .iter()
+                .map(to_scalar_value)
+                .collect::<Result<Vec<_>>>()?;
+            match date_format_impl(&args_vec) {
+                Ok(v) => Ok(to_columnar_value(v)),
+                Err(e) => Err(DataFusionError::Execution(e.to_string())),
             }
-        }),
-    )
-    .expect("date_format UDF creation should succeed")
+        }
+    }
 }

@@ -5,7 +5,7 @@
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
 //! 禁止注水测试 - 每个测试都有明确的功能验证目标
 
-use crate::config::{PksConfig, ConfigHierarchy, ConfigOverride};
+use crate::config::{ConfigHierarchy, ConfigOverride, PksConfig};
 
 #[test]
 fn test_hierarchy_new() {

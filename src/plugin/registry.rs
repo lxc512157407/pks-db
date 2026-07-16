@@ -161,25 +161,25 @@ impl PluginRegistry {
     /// 便于针对已存在冲突的注册中心测试容错路径（from_config 恒起新空表，
     /// 冲突分支无法经其触发）。
     pub fn register_core_plugins(&self, config: &crate::config::PluginConfig) {
-        if config.dsqp_enabled
-            && let Err(e) = self.register(Arc::new(crate::plugin::DsqpProtocolPlugin))
-        {
-            tracing::error!("核心插件 DsqpProtocolPlugin 注册失败: {:?}", e);
+        if config.dsqp_enabled {
+            if let Err(e) = self.register(Arc::new(crate::plugin::DsqpProtocolPlugin)) {
+                tracing::error!("核心插件 DsqpProtocolPlugin 注册失败: {:?}", e);
+            }
         }
-        if config.bitcask_enabled
-            && let Err(e) = self.register(Arc::new(crate::plugin::BitcaskEnginePlugin))
-        {
-            tracing::error!("核心插件 BitcaskEnginePlugin 注册失败: {:?}", e);
+        if config.bitcask_enabled {
+            if let Err(e) = self.register(Arc::new(crate::plugin::BitcaskEnginePlugin)) {
+                tracing::error!("核心插件 BitcaskEnginePlugin 注册失败: {:?}", e);
+            }
         }
-        if config.pax_enabled
-            && let Err(e) = self.register(Arc::new(crate::plugin::PaxEnginePlugin))
-        {
-            tracing::error!("核心插件 PaxEnginePlugin 注册失败: {:?}", e);
+        if config.pax_enabled {
+            if let Err(e) = self.register(Arc::new(crate::plugin::PaxEnginePlugin)) {
+                tracing::error!("核心插件 PaxEnginePlugin 注册失败: {:?}", e);
+            }
         }
-        if config.crypto_enabled
-            && let Err(e) = self.register(Arc::new(crate::plugin::SmCryptoPlugin))
-        {
-            tracing::error!("核心插件 SmCryptoPlugin 注册失败: {:?}", e);
+        if config.crypto_enabled {
+            if let Err(e) = self.register(Arc::new(crate::plugin::SmCryptoPlugin)) {
+                tracing::error!("核心插件 SmCryptoPlugin 注册失败: {:?}", e);
+            }
         }
     }
 
@@ -343,11 +343,12 @@ impl PluginRegistry {
             .read()
             .map_err(|_| crate::error::PksError::DatabaseError("registry lock poisoned".into()))?;
         for plugin in guard.values() {
-            if plugin.category() == PluginCategory::Storage
-                && let Some(se) = plugin.as_storage_engine()
-                && se.engine_type() == engine_type
-            {
-                return se.create_memory_backend();
+            if plugin.category() == PluginCategory::Storage {
+                if let Some(se) = plugin.as_storage_engine() {
+                    if se.engine_type() == engine_type {
+                        return se.create_memory_backend();
+                    }
+                }
             }
         }
         Err(crate::error::PksError::DatabaseError(format!(
@@ -366,11 +367,12 @@ impl PluginRegistry {
             .read()
             .map_err(|_| crate::error::PksError::DatabaseError("registry lock poisoned".into()))?;
         for plugin in guard.values() {
-            if plugin.category() == PluginCategory::Storage
-                && let Some(se) = plugin.as_storage_engine()
-                && se.engine_type() == engine_type
-            {
-                return se.create_persistent_backend(path);
+            if plugin.category() == PluginCategory::Storage {
+                if let Some(se) = plugin.as_storage_engine() {
+                    if se.engine_type() == engine_type {
+                        return se.create_persistent_backend(path);
+                    }
+                }
             }
         }
         Err(crate::error::PksError::DatabaseError(format!(

@@ -18,10 +18,7 @@ fn pkcs7_pad_empty_data_adds_full_block() {
     let result = pkcs7_pad(&[], 16);
     // 空数据 → pad_len = 16 - (0 % 16) = 16 → 整块填充
     assert_eq!(result.len(), 16, "空数据应填充到 1 个块");
-    assert!(
-        result.iter().all(|&b| b == 16),
-        "填充字节应全为 16"
-    );
+    assert!(result.iter().all(|&b| b == 16), "填充字节应全为 16");
 }
 
 #[test]
@@ -30,10 +27,7 @@ fn pkcs7_pad_data_smaller_than_block() {
     // 10 字节 → pad_len = 16 - 10 = 6
     assert_eq!(result.len(), 16, "应填充到块边界");
     assert_eq!(&result[..10], &[0xAA; 10], "原始数据应保留");
-    assert!(
-        result[10..].iter().all(|&b| b == 6),
-        "填充字节应全为 6"
-    );
+    assert!(result[10..].iter().all(|&b| b == 6), "填充字节应全为 6");
 }
 
 #[test]
@@ -74,11 +68,7 @@ fn pkcs7_pad_unpad_roundtrip(#[case] data_len: usize) {
     let padded = pkcs7_pad(&original, 16);
 
     // 填充后长度必须是块大小整数倍
-    assert_eq!(
-        padded.len() % 16,
-        0,
-        "填充后长度必须是 block_size 的整数倍"
-    );
+    assert_eq!(padded.len() % 16, 0, "填充后长度必须是 block_size 的整数倍");
     // 且至少追加 1 字节
     assert!(padded.len() > data_len, "PKCS7 必须追加至少 1 字节填充");
 

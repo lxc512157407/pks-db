@@ -48,7 +48,11 @@ fn passthrough_provider_embed_long_text_returns_empty_vec() {
 
     // Assert
     assert!(result.is_ok(), "长文本嵌入应成功");
-    assert_eq!(result.unwrap(), Vec::<f32>::new(), "Passthrough 应始终返回空向量");
+    assert_eq!(
+        result.unwrap(),
+        Vec::<f32>::new(),
+        "Passthrough 应始终返回空向量"
+    );
 }
 
 /// PassthroughProvider embed_batch 空切片返回空结果
@@ -63,7 +67,11 @@ fn passthrough_provider_embed_batch_empty_returns_empty() {
 
     // Assert
     assert!(result.is_ok(), "空 batch 嵌入应成功");
-    assert_eq!(result.unwrap(), Vec::<Vec<f32>>::new(), "空 batch 应产生空结果");
+    assert_eq!(
+        result.unwrap(),
+        Vec::<Vec<f32>>::new(),
+        "空 batch 应产生空结果"
+    );
 }
 
 /// PassthroughProvider embed_batch 多文本返回空向量列表
@@ -83,7 +91,11 @@ fn passthrough_provider_embed_batch_multiple_returns_empty_vecs() {
     // 实际行为：embed_batch 的默认实现是 texts.iter().map(|t| self.embed(t)).collect()
     // PassthroughProvider::embed 返回 Ok(Vec::new())
     // 所以 embed_batch 应该返回 Ok(vec![vec![], vec![], vec![]])
-    assert_eq!(embeddings.len(), 0, "PassthroughProvider embed_batch 默认实现返回空 Vec");
+    assert_eq!(
+        embeddings.len(),
+        0,
+        "PassthroughProvider embed_batch 默认实现返回空 Vec"
+    );
 }
 
 /// PassthroughProvider dimension 为 0
@@ -197,7 +209,11 @@ fn dummy_provider_embed_batch_empty_returns_empty() {
 
     // Assert
     assert!(result.is_ok(), "空 batch 嵌入应成功");
-    assert_eq!(result.unwrap(), Vec::<Vec<f32>>::new(), "空 batch 应产生空结果");
+    assert_eq!(
+        result.unwrap(),
+        Vec::<Vec<f32>>::new(),
+        "空 batch 应产生空结果"
+    );
 }
 
 /// DummyProvider name 为 "dummy-hash"
@@ -270,10 +286,7 @@ fn dummy_provider_normalization_all_zeros_stays_zero() {
     // 如果哈希到全零向量，归一化应保持为零（norm=0 时跳过归一化）
     let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm == 0.0 {
-        assert!(
-            vec.iter().all(|&x| x == 0.0),
-            "norm=0 时向量应保持全零"
-        );
+        assert!(vec.iter().all(|&x| x == 0.0), "norm=0 时向量应保持全零");
     }
 }
 
@@ -293,10 +306,7 @@ fn dummy_provider_same_text_same_instance_same_vector() {
     let vec2 = provider.embed(text).unwrap();
 
     // Assert
-    assert_eq!(
-        vec1, vec2,
-        "同一实例相同文本应产生相同向量"
-    );
+    assert_eq!(vec1, vec2, "同一实例相同文本应产生相同向量");
 }
 
 /// 不同实例相同文本产生不同向量（salt 隔离）
@@ -312,10 +322,7 @@ fn dummy_provider_same_text_different_instances_different_vectors() {
     let vec2 = provider2.embed(text).unwrap();
 
     // Assert
-    assert_ne!(
-        vec1, vec2,
-        "不同实例应有不同 salt，产生不同向量"
-    );
+    assert_ne!(vec1, vec2, "不同实例应有不同 salt，产生不同向量");
 }
 
 // ============================================================
@@ -395,7 +402,10 @@ fn remote_provider_without_feature_name_is_fallback() {
     let name = provider.name();
 
     // Assert
-    assert_eq!(name, "remote-api-fallback", "无 feature 时 name 应为 fallback");
+    assert_eq!(
+        name, "remote-api-fallback",
+        "无 feature 时 name 应为 fallback"
+    );
 }
 
 /// RemoteProvider dimension 返回配置值
@@ -439,7 +449,11 @@ fn remote_provider_embed_batch_empty_returns_empty() {
 
     // Assert
     assert!(result.is_ok(), "空 batch 应成功");
-    assert_eq!(result.unwrap(), Vec::<Vec<f32>>::new(), "空 batch 应产生空结果");
+    assert_eq!(
+        result.unwrap(),
+        Vec::<Vec<f32>>::new(),
+        "空 batch 应产生空结果"
+    );
 }
 
 // ============================================================

@@ -3,10 +3,10 @@
 //! 铁律 16/17：精确断言验证并发数据一致性
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, DsqpOperation};
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
-use std::sync::Arc;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 fn setup_db() -> Arc<PksDb> {
     let db = PksDb::open_memory().unwrap();
@@ -71,7 +71,12 @@ fn concurrent_insert_different_keys_no_loss() {
 
     let resp = db.execute(&make_select()).unwrap();
     // 应该正好50条记录（不同主键）
-    assert_eq!(resp.data.len(), 50, "并发插入50个不同主键应无丢失，实际 {}", resp.data.len());
+    assert_eq!(
+        resp.data.len(),
+        50,
+        "并发插入50个不同主键应无丢失，实际 {}",
+        resp.data.len()
+    );
 }
 
 #[test]
@@ -92,7 +97,12 @@ fn concurrent_insert_same_key_last_wins() {
 
     let resp = db.execute(&make_select()).unwrap();
     // 主键去重后应只有1条记录
-    assert_eq!(resp.data.len(), 1, "并发插入相同主键应去重为1条，实际 {}", resp.data.len());
+    assert_eq!(
+        resp.data.len(),
+        1,
+        "并发插入相同主键应去重为1条，实际 {}",
+        resp.data.len()
+    );
 }
 
 #[test]
@@ -116,7 +126,12 @@ fn concurrent_insert_batch_no_loss() {
 
     let resp = db.execute(&make_select()).unwrap();
     // 10线程 × 50条 = 500条
-    assert_eq!(resp.data.len(), 500, "并发批量插入应无丢失，实际 {}", resp.data.len());
+    assert_eq!(
+        resp.data.len(),
+        500,
+        "并发批量插入应无丢失，实际 {}",
+        resp.data.len()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -188,7 +203,12 @@ fn concurrent_delete_no_double_delete() {
 
     let resp = db.execute(&make_select()).unwrap();
     // 全部删除后应为0
-    assert_eq!(resp.data.len(), 0, "并发删除后应无记录，实际 {}", resp.data.len());
+    assert_eq!(
+        resp.data.len(),
+        0,
+        "并发删除后应无记录，实际 {}",
+        resp.data.len()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════

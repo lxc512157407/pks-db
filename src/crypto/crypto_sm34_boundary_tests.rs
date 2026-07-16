@@ -109,8 +109,16 @@ fn sm3_63_bytes_near_block_boundary() {
     // Assert — 63 字节与相邻的 56/64 字节摘要均不同（长度混入正确）
     assert_eq!(streaming, one_shot, "流式与一次性应一致");
     assert_eq!(one_shot.len(), 32);
-    assert_ne!(one_shot, Sm3Hash::hash(&vec![0x42u8; 56]), "63 ≠ 56 字节摘要");
-    assert_ne!(one_shot, Sm3Hash::hash(&vec![0x42u8; 64]), "63 ≠ 64 字节摘要");
+    assert_ne!(
+        one_shot,
+        Sm3Hash::hash(&vec![0x42u8; 56]),
+        "63 ≠ 56 字节摘要"
+    );
+    assert_ne!(
+        one_shot,
+        Sm3Hash::hash(&vec![0x42u8; 64]),
+        "63 ≠ 64 字节摘要"
+    );
 }
 
 /// SM3 64 字节：整块数据（update 压缩一块，finalize 再补一块纯填充）
@@ -173,7 +181,11 @@ fn sm3_empty_update_is_noop() {
     let with_empty = hasher.finalize();
 
     // Assert
-    assert_eq!(with_empty, Sm3Hash::hash(data), "空 update 不应影响哈希结果");
+    assert_eq!(
+        with_empty,
+        Sm3Hash::hash(data),
+        "空 update 不应影响哈希结果"
+    );
 }
 
 /// SM3 多次空切片 update 累计仍是无副作用操作
@@ -254,7 +266,10 @@ fn sm4_encrypt_block_matches_gb_standard() {
     let ciphertext = cipher.encrypt_block(&plaintext);
 
     // Assert
-    assert_eq!(ciphertext, expected_ct, "SM4 加密应与 GB/T 32907-2016 向量 1 一致");
+    assert_eq!(
+        ciphertext, expected_ct,
+        "SM4 加密应与 GB/T 32907-2016 向量 1 一致"
+    );
 }
 
 /// SM4 单块解密对照 GB/T 32907-2016 附录 A 向量 1（独立 KAT）
@@ -279,7 +294,10 @@ fn sm4_decrypt_block_matches_gb_standard() {
     let plaintext = cipher.decrypt_block(&ciphertext);
 
     // Assert
-    assert_eq!(plaintext, expected_pt, "SM4 解密应与 GB/T 32907-2016 向量 1 一致");
+    assert_eq!(
+        plaintext, expected_pt,
+        "SM4 解密应与 GB/T 32907-2016 向量 1 一致"
+    );
 }
 
 /// SM4 全 0 密钥不 panic 且加解密可往返
@@ -297,7 +315,11 @@ fn sm4_all_zero_key_roundtrips() {
     // Assert
     assert_eq!(decrypted, plaintext, "全 0 密钥加解密应往返还原明文");
     // 确定性：同一密钥+明文产生同一密文
-    assert_eq!(cipher.encrypt_block(&plaintext), ciphertext, "全 0 密钥应确定性加密");
+    assert_eq!(
+        cipher.encrypt_block(&plaintext),
+        ciphertext,
+        "全 0 密钥应确定性加密"
+    );
 }
 
 /// SM4 全 0xFF 密钥不 panic 且加解密可往返

@@ -3,7 +3,9 @@
 //! 铁律 16/17：精确断言验证聚合结果
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, DsqpOperation, AggregateSpec, AggregateField, AggregateFunction};
+use crate::protocol::{
+    AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest,
+};
 use serde_json::json;
 
 fn setup_db_with_data() -> PksDb {
@@ -37,7 +39,10 @@ fn setup_db_with_data() -> PksDb {
     });
 
     // 插入测试数据
-    for (i, (val, group)) in [(10i64, "A"), (20, "A"), (30, "B"), (40, "B"), (50, "C")].iter().enumerate() {
+    for (i, (val, group)) in [(10i64, "A"), (20, "A"), (30, "B"), (40, "B"), (50, "C")]
+        .iter()
+        .enumerate()
+    {
         let _ = db.execute(&DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "nums".to_string(),
@@ -177,7 +182,12 @@ fn aggregate_count_distinct() {
     let resp = result.unwrap();
     let count = resp.data[0].get("unique_groups").and_then(|v| v.as_i64());
     // groups: A, A, B, B, C → 3 个唯一值
-    assert_eq!(count, Some(3), "COUNT_DISTINCT(group) 应为 3，实际: {:?}", count);
+    assert_eq!(
+        count,
+        Some(3),
+        "COUNT_DISTINCT(group) 应为 3，实际: {:?}",
+        count
+    );
 }
 
 #[test]
@@ -236,7 +246,11 @@ fn aggregate_avg() {
         if let Some(i) = v.as_i64() {
             assert_eq!(i, 30, "AVG(value) 整数应为 30");
         } else if let Some(f) = v.as_f64() {
-            assert!((f - 30.0).abs() < 0.001, "AVG(value) 浮点应为 30.0，实际: {}", f);
+            assert!(
+                (f - 30.0).abs() < 0.001,
+                "AVG(value) 浮点应为 30.0，实际: {}",
+                f
+            );
         }
     }
 }

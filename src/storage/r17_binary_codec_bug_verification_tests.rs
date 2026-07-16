@@ -4,11 +4,10 @@
 //! 遵循铁律 17：AAA + 精确断言 + 行为描述命名；铁律 9/12：真修非假修。
 
 use crate::storage::binary_codec::{
-    compare_encoded, decode_value_from_bytes, encode_value_to_bytes, eval_filter_binary,
-    skip_value,
+    compare_encoded, decode_value_from_bytes, encode_value_to_bytes, eval_filter_binary, skip_value,
 };
 use crate::storage::pks_backend::CompactValue;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// 辅助：编码 CompactValue 到字节
 fn encode_val(v: &CompactValue) -> Vec<u8> {
@@ -74,8 +73,8 @@ fn json_array_of_floats_roundtrips_unchanged() {
     // [1.5, 2.5, -3.25] 走 encode_json_value → F64 路径（as_i64/as_u64 均 None → as_f64）
     let original = CompactValue::Json(json!([1.5, 2.5, -3.25]));
     let bytes = encode_val(&original);
-    let (decoded, _consumed) = decode_value_from_bytes(&bytes)
-        .expect("合法编码的 JSON 浮点数组必须可解码");
+    let (decoded, _consumed) =
+        decode_value_from_bytes(&bytes).expect("合法编码的 JSON 浮点数组必须可解码");
     assert_eq!(
         decoded, original,
         "JSON 浮点数组编码→解码往返必须保持值不变（数据完整性不变量）"

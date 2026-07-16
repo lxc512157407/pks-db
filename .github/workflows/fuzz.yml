@@ -1,0 +1,180 @@
+# 模糊测试CI工作流（密码学项目标配）
+name: Fuzz Testing
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # 每周日UTC 00:00运行深度模糊测试
+    - cron: '0 0 * * 0'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # 限制模糊测试运行时间（CI资源限制）
+  FUZZ_TIME: 60  # 秒
+  FUZZ_ITERATIONS: 100000
+
+jobs:
+  setup-and-validate:
+    name: Setup and Validate Fuzz Environment
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (nightly for fuzzing)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz
+
+      - name: Setup fuzz environment
+        run: bash scripts/setup-fuzz.sh
+
+      - name: Validate fuzz targets compile
+        run: |
+          cd fuzz
+          cargo fuzz build --sanitizer none
+
+  smoke-test:
+    name: Fuzz Smoke Test (Quick Check)
+    runs-on: ubuntu-latest
+    needs: setup-and-validate
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - sm3_hash
+          - sm4_roundtrip
+          - sm2_verify
+          - config_parse
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (nightly)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz
+
+      - name: Setup fuzz environment
+        run: bash scripts/setup-fuzz.sh
+
+      - name: Run ${{ matrix.target }} smoke test
+        run: |
+          cd fuzz
+          # 短时间运行，只检测是否崩溃
+          # 发现崩溃会立即失败，阻断CI
+          cargo fuzz run ${{ matrix.target }} \
+            --sanitizer none \
+            -timeout=10 \
+            fuzz/corpus/${{ matrix.target }}
+
+      - name: Upload fuzz corpus
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-corpus-${{ matrix.target }}
+          path: fuzz/corpus/${{ matrix.target }}
+          retention-days: 7
+
+  crypto-deep-fuzz:
+    name: Cryptography Deep Fuzz (Scheduled)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    needs: setup-and-validate
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - sm3_hash
+          - sm4_roundtrip
+          - sm2_verify
+        sanitizer:
+          - address
+          - memory
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (nightly)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz
+
+      - name: Setup fuzz environment
+        run: bash scripts/setup-fuzz.sh
+
+      - name: Run ${{ matrix.target }} with ${{ matrix.sanitizer }} sanitizer
+        run: |
+          cd fuzz
+          # 更长时间运行，使用内存检测
+          cargo fuzz run ${{ matrix.target }} \
+            --sanitizer ${{ matrix.sanitizer }} \
+            -timeout=30 \
+            -runs=${{ env.FUZZ_ITERATIONS }} \
+            fuzz/corpus/${{ matrix.target }} || true
+
+      - name: Upload fuzz results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-results-${{ matrix.target }}-${{ matrix.sanitizer }}
+          path: |
+            fuzz/artifacts/
+            fuzz/corpus/
+          retention-days: 30
+
+  coverage-guided-fuzz:
+    name: Coverage-Guided Fuzz (Advanced)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    needs: setup-and-validate
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (nightly)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz
+
+      - name: Setup fuzz environment
+        run: bash scripts/setup-fuzz.sh
+
+      - name: Run coverage-guided fuzz for critical paths
+        run: |
+          cd fuzz
+          # 使用覆盖率引导的模糊测试
+          for target in sm3_hash sm4_roundtrip; do
+            echo "Running coverage-guided fuzz for $target..."
+            cargo fuzz run $target \
+              --sanitizer none \
+              -runs=50000 \
+              fuzz/corpus/$target || true
+          done
+
+      - name: Generate fuzz coverage report
+        run: |
+          # 生成模糊测试的覆盖率报告
+          cargo fuzz coverage sm3_hash --sanitizer none || true
+
+      - name: Upload fuzz coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-coverage-report
+          path: |
+            fuzz/coverage/
+            fuzz/coverage_report/
+          retention-days: 30

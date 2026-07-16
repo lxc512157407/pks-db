@@ -64,4 +64,3 @@ fn snapshot_debug_output() {
     let debug_str = format!("{:?}", s);
     assert!(debug_str.contains("Snapshot"));
 }
-

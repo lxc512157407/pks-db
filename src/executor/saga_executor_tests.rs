@@ -436,4 +436,3 @@ fn empty_step_result_construction() {
     assert_eq!(step.rows_affected, 0);
     assert!(step.error.is_none());
 }
-

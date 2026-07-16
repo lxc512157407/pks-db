@@ -230,10 +230,10 @@ impl super::McpServer {
             });
         }
         // B55: score_threshold 非有限值忽略
-        if let Some(v) = args.get("score_threshold").and_then(|v| v.as_f64())
-            && v.is_finite()
-        {
-            req.score_threshold = Some(v as f32);
+        if let Some(v) = args.get("score_threshold").and_then(|v| v.as_f64()) {
+            if v.is_finite() {
+                req.score_threshold = Some(v as f32);
+            }
         }
 
         Ok(req)

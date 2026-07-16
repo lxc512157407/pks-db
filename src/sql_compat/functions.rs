@@ -8,9 +8,7 @@
 //! - UUID 生成函数：GENERATE_UUID
 
 // 重新导出各子模块的公共函数
-pub mod array_enum_uuid_functions;
-pub mod date_functions;
-pub mod decimal_functions;
+use super::{array_enum_uuid_functions, date_functions, decimal_functions};
 
 // 重新导出日期时间函数
 pub use date_functions::{

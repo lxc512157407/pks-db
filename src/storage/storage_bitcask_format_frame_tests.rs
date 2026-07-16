@@ -3,10 +3,10 @@
 /// 覆盖多帧读取、CRC 校验、截断帧、偏移跟踪、
 /// 压力测试、混合记录类型帧、零长度 payload 帧等场景。
 use crate::storage::bitcask::format::{
-    decode_record, encode_frame, encode_insert_payload, encode_namespace_payload,
-    encode_remove_payload, encode_vlog_insert_payload, read_frame, Record, FRAME_CRC_SIZE,
-    FRAME_HEADER_SIZE, FRAME_OVERHEAD, FORMAT_BINCODE, FORMAT_V2, MAGIC, PAYLOAD_OFFSET,
-    TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_NAMESPACE, TAG_REMOVE, TAG_VLOG_INSERT,
+    FORMAT_BINCODE, FORMAT_V2, FRAME_CRC_SIZE, FRAME_HEADER_SIZE, FRAME_OVERHEAD, MAGIC,
+    PAYLOAD_OFFSET, Record, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_NAMESPACE, TAG_REMOVE,
+    TAG_VLOG_INSERT, decode_record, encode_frame, encode_insert_payload, encode_namespace_payload,
+    encode_remove_payload, encode_vlog_insert_payload, read_frame,
 };
 
 #[test]

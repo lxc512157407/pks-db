@@ -9,9 +9,9 @@
 //! 6. step_results 边界：空结果、超大数组、极大 rows_affected
 //! 7. Unicode 字段：中文、emoji、特殊字符
 
-use crate::storage::saga::{SagaStep, SagaResult, SagaStepResult};
-use std::collections::HashMap;
+use crate::storage::saga::{SagaResult, SagaStep, SagaStepResult};
 use serde_json::json;
+use std::collections::HashMap;
 
 #[test]
 fn test_saga_step_empty_name() {
@@ -564,7 +564,8 @@ fn test_saga_postcard_serialization() {
 
     // postcard 序列化
     let encoded = crate::storage::binary_codec::pks_codec::serialize(&step).unwrap();
-    let restored: SagaStep = crate::storage::binary_codec::pks_codec::deserialize(&encoded).unwrap();
+    let restored: SagaStep =
+        crate::storage::binary_codec::pks_codec::deserialize(&encoded).unwrap();
 
     assert_eq!(restored.name, step.name);
     assert_eq!(restored.operation, step.operation);
@@ -579,18 +580,17 @@ fn test_saga_result_postcard_serialization() {
         failed_step: Some("step5".to_string()),
         error: Some("error".to_string()),
         compensated: true,
-        step_results: vec![
-            SagaStepResult {
-                name: "step1".to_string(),
-                success: true,
-                rows_affected: 1,
-                error: None,
-            },
-        ],
+        step_results: vec![SagaStepResult {
+            name: "step1".to_string(),
+            success: true,
+            rows_affected: 1,
+            error: None,
+        }],
     };
 
     let encoded = crate::storage::binary_codec::pks_codec::serialize(&result).unwrap();
-    let restored: SagaResult = crate::storage::binary_codec::pks_codec::deserialize(&encoded).unwrap();
+    let restored: SagaResult =
+        crate::storage::binary_codec::pks_codec::deserialize(&encoded).unwrap();
 
     assert_eq!(restored.total_steps, 10);
     assert_eq!(restored.compensated, true);

@@ -67,8 +67,10 @@ impl BitcaskBackend {
                     let op = FilterOp::Eq(cv_val.clone().into());
                     raw_field_matches_binary(value_bytes, field, cv_val, &op, &shared_fn)
                 });
-                if passes && let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
-                    rows.push(row);
+                if passes {
+                    if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
+                        rows.push(row);
+                    }
                 }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;

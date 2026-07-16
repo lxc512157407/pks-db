@@ -73,7 +73,12 @@ fn operation_deserializes_standard_name_correctly() {
 
         // Assert
         assert!(result.is_ok(), "标准名称 '{}' 反序列化失败", name);
-        assert_eq!(result.unwrap(), expected, "标准名称 '{}' 反序列化结果不符", name);
+        assert_eq!(
+            result.unwrap(),
+            expected,
+            "标准名称 '{}' 反序列化结果不符",
+            name
+        );
     }
 }
 
@@ -102,7 +107,12 @@ fn operation_deserializes_alias_name_correctly() {
 
         // Assert
         assert!(result.is_ok(), "别名 '{}' 反序列化失败", name);
-        assert_eq!(result.unwrap(), expected, "别名 '{}' 反序列化结果不符", name);
+        assert_eq!(
+            result.unwrap(),
+            expected,
+            "别名 '{}' 反序列化结果不符",
+            name
+        );
     }
 }
 
@@ -160,7 +170,12 @@ fn operation_deserializes_multi_word_snake_case_correctly() {
 
         // Assert
         assert!(result.is_ok(), "多词 snake_case '{}' 反序列化失败", name);
-        assert_eq!(result.unwrap(), expected, "多词 snake_case '{}' 反序列化结果不符", name);
+        assert_eq!(
+            result.unwrap(),
+            expected,
+            "多词 snake_case '{}' 反序列化结果不符",
+            name
+        );
     }
 }
 
@@ -277,12 +292,9 @@ fn operation_display_matches_all_operation_names() {
     for (i, (variant, expected_name)) in all_variants.iter().zip(all_names.iter()).enumerate() {
         let display_str = format!("{}", variant);
         assert_eq!(
-            &display_str,
-            *expected_name,
+            &display_str, *expected_name,
             "索引 {}: Display 输出 '{}' 与 all_operation_names 中的 '{}' 不一致",
-            i,
-            display_str,
-            expected_name
+            i, display_str, expected_name
         );
     }
 }
@@ -318,7 +330,11 @@ fn first_variant_select_display_and_deserialize() {
 
     // Assert
     assert_eq!(display_str, "select", "Select 的 Display 输出不符");
-    assert_eq!(deserialized, DsqpOperation::Select, "Select 反序列化结果不符");
+    assert_eq!(
+        deserialized,
+        DsqpOperation::Select,
+        "Select 反序列化结果不符"
+    );
 }
 
 /// 边界测试：最后一个变体 Metrics 的 Display 和反序列化
@@ -333,7 +349,11 @@ fn last_variant_metrics_display_and_deserialize() {
 
     // Assert
     assert_eq!(display_str, "metrics", "Metrics 的 Display 输出不符");
-    assert_eq!(deserialized, DsqpOperation::Metrics, "Metrics 反序列化结果不符");
+    assert_eq!(
+        deserialized,
+        DsqpOperation::Metrics,
+        "Metrics 反序列化结果不符"
+    );
 }
 
 /// 验证 serde rename 与 Display 一致（针对带别名的变体）

@@ -10,18 +10,18 @@
 //! 所有签名/加密操作都会产生错误结果。
 
 use crate::crypto::big_int::U256;
-use crate::crypto::sm9::hash::{hash, hash_to_scalar, h1, h2, HashMode};
+use crate::crypto::sm9::hash::{HashMode, h1, h2, hash, hash_to_scalar};
 use proptest::prelude::*;
 
 /// 获取 SM9 群阶 n（GB/T 38635.1-2020 定义）
 fn curve_order() -> U256 {
     // SM9 群阶 n = 0xB640000002A3A6F1D603AB4FF58EC74449F2934B18EA8BEEE56EE19CD69ECF25
     U256::from_bytes_be(&[
-        0xB6, 0x40, 0x00, 0x00, 0x02, 0xA3, 0xA6, 0xF1,
-        0xD6, 0x03, 0xAB, 0x4F, 0xF5, 0x8E, 0xC7, 0x44,
-        0x49, 0xF2, 0x93, 0x4B, 0x18, 0xEA, 0x8B, 0xEE,
-        0xE5, 0x6E, 0xE1, 0x9C, 0xD6, 0x9E, 0xCF, 0x25,
-    ]).expect("SM9 群阶 n 构造失败")
+        0xB6, 0x40, 0x00, 0x00, 0x02, 0xA3, 0xA6, 0xF1, 0xD6, 0x03, 0xAB, 0x4F, 0xF5, 0x8E, 0xC7,
+        0x44, 0x49, 0xF2, 0x93, 0x4B, 0x18, 0xEA, 0x8B, 0xEE, 0xE5, 0x6E, 0xE1, 0x9C, 0xD6, 0x9E,
+        0xCF, 0x25,
+    ])
+    .expect("SM9 群阶 n 构造失败")
 }
 
 fn ge_one(value: &U256) -> bool {
@@ -51,7 +51,10 @@ fn hash_to_scalar_empty_input_in_valid_range() {
     let result = hash_to_scalar(&[], &n).expect("空输入不应失败");
 
     // 标准约束：h ∈ [1, n-1]
-    assert!(in_scalar_range(&result, &n), "hash_to_scalar 结果应位于 [1, n-1]");
+    assert!(
+        in_scalar_range(&result, &n),
+        "hash_to_scalar 结果应位于 [1, n-1]"
+    );
 }
 
 /// 边界 3：超长输入（1MB）不 panic，且仍返回有效范围值
@@ -71,10 +74,16 @@ fn h1_extreme_inputs_in_valid_range() {
     let n = curve_order();
 
     let all_zero = h1(&[0x00; 1024], &n).expect("全 0 输入不应失败");
-    assert!(in_scalar_range(&all_zero, &n), "全 0 输入 h1 结果应位于 [1, n-1]");
+    assert!(
+        in_scalar_range(&all_zero, &n),
+        "全 0 输入 h1 结果应位于 [1, n-1]"
+    );
 
     let all_ff = h1(&[0xFF; 1024], &n).expect("全 0xFF 输入不应失败");
-    assert!(in_scalar_range(&all_ff, &n), "全 0xFF 输入 h1 结果应位于 [1, n-1]");
+    assert!(
+        in_scalar_range(&all_ff, &n),
+        "全 0xFF 输入 h1 结果应位于 [1, n-1]"
+    );
 }
 
 /// 边界 5：h2 对极端输入的范围检查
@@ -83,10 +92,16 @@ fn h2_extreme_inputs_in_valid_range() {
     let n = curve_order();
 
     let all_zero = h2(&[0x00; 1024], &n).expect("全 0 输入不应失败");
-    assert!(in_scalar_range(&all_zero, &n), "全 0 输入 h2 结果应位于 [1, n-1]");
+    assert!(
+        in_scalar_range(&all_zero, &n),
+        "全 0 输入 h2 结果应位于 [1, n-1]"
+    );
 
     let all_ff = h2(&[0xFF; 1024], &n).expect("全 0xFF 输入不应失败");
-    assert!(in_scalar_range(&all_ff, &n), "全 0xFF 输入 h2 结果应位于 [1, n-1]");
+    assert!(
+        in_scalar_range(&all_ff, &n),
+        "全 0xFF 输入 h2 结果应位于 [1, n-1]"
+    );
 }
 
 // ====================================================================
@@ -216,21 +231,24 @@ fn kat_h1_alice_standard_vector() {
     let result = h1(input, &n).expect("H1 不应失败");
 
     // 验证范围约束
-    assert!(in_scalar_range(&result, &n), "H1(Alice || 0x01) 结果应位于 [1, n-1]");
+    assert!(
+        in_scalar_range(&result, &n),
+        "H1(Alice || 0x01) 结果应位于 [1, n-1]"
+    );
 
     // 与参考实现的精确值比对（来自 emmansun/gmsm 测试向量）
     // gmsm TestHashH1: H1("Alice" || 0x01) =
     // 0x2ACC468C3926B0BDB2767E99FF26E084DE9CED8DBC7D5FBF418027B667862FAB
     let expected_bytes = [
-        0x2A, 0xCC, 0x46, 0x8C, 0x39, 0x26, 0xB0, 0xBD,
-        0xB2, 0x76, 0x7E, 0x99, 0xFF, 0x26, 0xE0, 0x84,
-        0xDE, 0x9C, 0xED, 0x8D, 0xBC, 0x7D, 0x5F, 0xBF,
-        0x41, 0x80, 0x27, 0xB6, 0x67, 0x86, 0x2F, 0xAB,
+        0x2A, 0xCC, 0x46, 0x8C, 0x39, 0x26, 0xB0, 0xBD, 0xB2, 0x76, 0x7E, 0x99, 0xFF, 0x26, 0xE0,
+        0x84, 0xDE, 0x9C, 0xED, 0x8D, 0xBC, 0x7D, 0x5F, 0xBF, 0x41, 0x80, 0x27, 0xB6, 0x67, 0x86,
+        0x2F, 0xAB,
     ];
     let expected = U256::from_bytes_be(&expected_bytes).expect("期望 KAT 值构造失败");
 
     assert_eq!(
-        result.to_bytes_be(), expected.to_bytes_be(),
+        result.to_bytes_be(),
+        expected.to_bytes_be(),
         "H1(Alice || 0x01) 应与标准 KAT 向量一致"
     );
 }
@@ -246,17 +264,19 @@ fn kat_h2_standard_challenge_vector() {
     // 来自 emmansun/gmsm TestHashH2 参考向量
     // H2("Chinese IBS standard" || GT_bytes) 的结果
     let expected_h2 = [
-        0x82, 0x3C, 0x4B, 0x21, 0xE4, 0xBD, 0x2D, 0xFE,
-        0x1E, 0xD9, 0x2C, 0x60, 0x66, 0x53, 0xE9, 0x96,
-        0x66, 0x85, 0x63, 0x15, 0x2F, 0xC3, 0x3F, 0x55,
-        0xD7, 0xBF, 0xBB, 0x9B, 0xD9, 0x70, 0x5A, 0xDB,
+        0x82, 0x3C, 0x4B, 0x21, 0xE4, 0xBD, 0x2D, 0xFE, 0x1E, 0xD9, 0x2C, 0x60, 0x66, 0x53, 0xE9,
+        0x96, 0x66, 0x85, 0x63, 0x15, 0x2F, 0xC3, 0x3F, 0x55, 0xD7, 0xBF, 0xBB, 0x9B, 0xD9, 0x70,
+        0x5A, 0xDB,
     ];
 
     // 注意：完整 H2 输入包含 GT 配对输出，这里仅验证范围约束
     // 配对正确性由 sm9_pairing_correctness_tests.rs 验证
     let expected = U256::from_bytes_be(&expected_h2).expect("期望 H2 值构造失败");
 
-    assert!(in_scalar_range(&expected, &n), "标准 H2 结果应位于 [1, n-1]");
+    assert!(
+        in_scalar_range(&expected, &n),
+        "标准 H2 结果应位于 [1, n-1]"
+    );
 }
 
 /// KAT 3：国标公式验证 — h = (Ha mod (n-1)) + 1

@@ -95,12 +95,13 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
         }
 
         // 4.3. 检查十六进制冒号形式嵌入的 IPv4（6to4, ISATAP 等）
-        if let Some(embedded) = ipv6_embedded_ipv4(&normalized_host)
-            && check_ipv4(&embedded) == Some(true) {
-            return Err(PksError::ValidationError(format!(
-                "IPv6 地址嵌入的 IPv4 地址指向受限内网: {} (嵌入: {})",
-                host, embedded
-            )));
+        if let Some(embedded) = ipv6_embedded_ipv4(&normalized_host) {
+            if check_ipv4(&embedded) == Some(true) {
+                return Err(PksError::ValidationError(format!(
+                    "IPv6 地址嵌入的 IPv4 地址指向受限内网: {} (嵌入: {})",
+                    host, embedded
+                )));
+            }
         }
     }
 

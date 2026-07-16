@@ -14,7 +14,6 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use crate::executor::intent::QueryIntent;
 
 #[cfg(test)]
@@ -106,7 +105,9 @@ mod string_boundary_tests {
 
         // Act & Assert
         for label in emoji_labels {
-            let intent = QueryIntent { label: label.clone() };
+            let intent = QueryIntent {
+                label: label.clone(),
+            };
             assert_eq!(intent.label, label);
         }
     }
@@ -123,7 +124,9 @@ mod string_boundary_tests {
 
         // Act & Assert
         for label in chinese_labels {
-            let intent = QueryIntent { label: label.clone() };
+            let intent = QueryIntent {
+                label: label.clone(),
+            };
             assert_eq!(intent.label, label);
         }
     }
@@ -377,7 +380,10 @@ mod debug_format_tests {
 
         // Assert
         assert!(debug_str.contains("test_label"), "Debug 输出应包含 label");
-        assert!(debug_str.contains("QueryIntent"), "Debug 输出应包含结构体名");
+        assert!(
+            debug_str.contains("QueryIntent"),
+            "Debug 输出应包含结构体名"
+        );
     }
 
     /// 测试空 label 的 Debug 输出

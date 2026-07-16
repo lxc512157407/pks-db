@@ -41,9 +41,9 @@ fn kat_single_block_deterministic_output() {
 fn kat_roundtrip_all_key_patterns() {
     // KAT-2: 多种密钥模式 roundtrip
     let test_cases = [
-        [0u8; 32],         // 全零密钥
-        [0xFFu8; 32],      // 全一密钥
-        [0xAAu8; 32],      // 交替模式
+        [0u8; 32],    // 全零密钥
+        [0xFFu8; 32], // 全一密钥
+        [0xAAu8; 32], // 交替模式
         {
             // 递增模式
             let mut k = [0u8; 32];

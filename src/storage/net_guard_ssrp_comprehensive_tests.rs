@@ -28,8 +28,10 @@ fn test_empty_url() {
     // Assert
     assert!(result.is_err(), "Empty URL should be rejected");
     let err_msg = result.unwrap_err().to_string();
-    assert!(err_msg.contains("空") || err_msg.contains("empty"),
-            "Error should mention empty URL");
+    assert!(
+        err_msg.contains("空") || err_msg.contains("empty"),
+        "Error should mention empty URL"
+    );
 }
 
 #[test]
@@ -47,10 +49,15 @@ fn test_url_with_leading_trailing_whitespace() {
     let result = validate_safe_url("  http://example.com  ");
 
     // Assert
-    assert!(result.is_err(), "URL with leading/trailing whitespace should be rejected");
+    assert!(
+        result.is_err(),
+        "URL with leading/trailing whitespace should be rejected"
+    );
     let err_msg = result.unwrap_err().to_string();
-    assert!(err_msg.contains("空白") || err_msg.contains("whitespace"),
-            "Error should mention whitespace");
+    assert!(
+        err_msg.contains("空白") || err_msg.contains("whitespace"),
+        "Error should mention whitespace"
+    );
 }
 
 // ==================== Scheme 验证测试 ====================
@@ -69,7 +76,11 @@ fn test_missing_scheme() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "URL without http/https scheme should be rejected: {}", url);
+        assert!(
+            result.is_err(),
+            "URL without http/https scheme should be rejected: {}",
+            url
+        );
     }
 }
 
@@ -90,7 +101,11 @@ fn test_unsafe_schemes() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "URL with unsafe scheme '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "URL with unsafe scheme '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -108,7 +123,11 @@ fn test_mixed_case_scheme() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "Mixed-case http/https should be rejected: {}", url);
+        assert!(
+            result.is_err(),
+            "Mixed-case http/https should be rejected: {}",
+            url
+        );
     }
 }
 
@@ -125,7 +144,12 @@ fn test_safe_scheme() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_ok(), "URL with safe scheme '{}' should be accepted: {:?}", url, result);
+        assert!(
+            result.is_ok(),
+            "URL with safe scheme '{}' should be accepted: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -148,7 +172,11 @@ fn test_localhost_variants() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "localhost variant '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "localhost variant '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -170,7 +198,11 @@ fn test_ipv6_localhost() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "IPv6 localhost '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "IPv6 localhost '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -190,7 +222,11 @@ fn test_ipv4_localhost_shorthand() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "IPv4 localhost shorthand '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "IPv4 localhost shorthand '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -210,7 +246,11 @@ fn test_localhost_suffix() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "URL with localhost/internal suffix '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "URL with localhost/internal suffix '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -230,7 +270,11 @@ fn test_private_network_10_x() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "10.x private network '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "10.x private network '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -250,7 +294,11 @@ fn test_private_network_172_16_31() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "172.16-31.x private network '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "172.16-31.x private network '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -268,7 +316,11 @@ fn test_private_network_192_168() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "192.168.x private network '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "192.168.x private network '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -286,7 +338,11 @@ fn test_link_local_169_254() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "169.254.x link-local '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "169.254.x link-local '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -304,7 +360,11 @@ fn test_cloud_metadata_services() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "Cloud metadata URL '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "Cloud metadata URL '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -331,7 +391,11 @@ fn test_ipv4_decimal_notation() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "IPv4 decimal notation '{}' should be rejected (SSRF bypass)", url);
+        assert!(
+            result.is_err(),
+            "IPv4 decimal notation '{}' should be rejected (SSRF bypass)",
+            url
+        );
     }
 }
 
@@ -353,7 +417,11 @@ fn test_ipv4_hexadecimal_notation() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "IPv4 hexadecimal notation '{}' should be rejected (SSRF bypass)", url);
+        assert!(
+            result.is_err(),
+            "IPv4 hexadecimal notation '{}' should be rejected (SSRF bypass)",
+            url
+        );
     }
 }
 
@@ -364,7 +432,7 @@ fn test_ipv4_octal_notation() {
     let octal_urls = vec![
         "http://017700000001",
         "http://030010500001",
-        "http://077.0.0.1", // Mixed: octet 0 in octal
+        "http://077.0.0.1",  // Mixed: octet 0 in octal
         "http://0177.0.0.1", // Mixed: first octet in octal
     ];
 
@@ -373,7 +441,11 @@ fn test_ipv4_octal_notation() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "IPv4 octal notation '{}' should be rejected (SSRF bypass)", url);
+        assert!(
+            result.is_err(),
+            "IPv4 octal notation '{}' should be rejected (SSRF bypass)",
+            url
+        );
     }
 }
 
@@ -383,8 +455,8 @@ fn test_ipv4_mixed_notation() {
     let mixed_urls = vec![
         "http://0x7F.0.0.1",
         "http://0xC0.0xA8.0x1.1", // 192.168.1.1
-        "http://0177.0.0.1", // 127.0.0.1 (octal first)
-        "http://0x7f.0.0.1", // lowercase hex
+        "http://0177.0.0.1",      // 127.0.0.1 (octal first)
+        "http://0x7f.0.0.1",      // lowercase hex
     ];
 
     for url in mixed_urls {
@@ -392,7 +464,11 @@ fn test_ipv4_mixed_notation() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "IPv4 mixed notation '{}' should be rejected (SSRF bypass)", url);
+        assert!(
+            result.is_err(),
+            "IPv4 mixed notation '{}' should be rejected (SSRF bypass)",
+            url
+        );
     }
 }
 
@@ -416,7 +492,11 @@ fn test_ipv4_mapped_ipv6() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "IPv4-mapped IPv6 '{}' should be rejected (SSRF bypass)", url);
+        assert!(
+            result.is_err(),
+            "IPv4-mapped IPv6 '{}' should be rejected (SSRF bypass)",
+            url
+        );
     }
 }
 
@@ -435,7 +515,11 @@ fn test_ipv6_zone_id_bypass() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "IPv6 zone ID '{}' should be rejected (SSRF bypass)", url);
+        assert!(
+            result.is_err(),
+            "IPv6 zone ID '{}' should be rejected (SSRF bypass)",
+            url
+        );
     }
 }
 
@@ -447,9 +531,9 @@ fn test_url_encoded_characters() {
     let encoded_urls = vec![
         "http://%6C%6F%63%61%6C%68%6F%73%74", // "localhost" encoded
         "http://%31%32%37%2E%30%2E%30%2E%31", // "127.0.0.1" encoded
-        "http://example%2Ecom", // "example.com" encoded
-        "http://127.0.0.1%3A8080", // Port encoding
-        "http://localhost%252520", // Double encoding
+        "http://example%2Ecom",               // "example.com" encoded
+        "http://127.0.0.1%3A8080",            // Port encoding
+        "http://localhost%252520",            // Double encoding
     ];
 
     for url in encoded_urls {
@@ -457,7 +541,11 @@ fn test_url_encoded_characters() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_err(), "URL encoded '{}' should be rejected (SSRF bypass)", url);
+        assert!(
+            result.is_err(),
+            "URL encoded '{}' should be rejected (SSRF bypass)",
+            url
+        );
     }
 }
 
@@ -468,17 +556,17 @@ fn test_safe_external_addresses() {
     let safe_urls = vec![
         "http://example.com",
         "http://api.openai.com",
-        "http://8.8.8.8", // Google DNS
-        "http://1.1.1.1", // Cloudflare DNS
-        "http://172.32.0.1", // Outside private range
-        "http://192.169.0.1", // Outside private range (not 192.168.x)
-        "http://10.256.0.1", // Invalid but should be handled gracefully
-        "http://999.999.999.999", // Invalid IPv4
-        "http://[2001:4860:4860::8888]", // Google DNS IPv6
-        "http://user:pass@api.example.com", // With auth
-        "http://example.com:8080", // With port
+        "http://8.8.8.8",                      // Google DNS
+        "http://1.1.1.1",                      // Cloudflare DNS
+        "http://172.32.0.1",                   // Outside private range
+        "http://192.169.0.1",                  // Outside private range (not 192.168.x)
+        "http://10.256.0.1",                   // Invalid but should be handled gracefully
+        "http://999.999.999.999",              // Invalid IPv4
+        "http://[2001:4860:4860::8888]",       // Google DNS IPv6
+        "http://user:pass@api.example.com",    // With auth
+        "http://example.com:8080",             // With port
         "http://example.com/path?query=value", // With path and query
-        "https://example.com", // HTTPS
+        "https://example.com",                 // HTTPS
     ];
 
     for url in safe_urls {
@@ -486,7 +574,12 @@ fn test_safe_external_addresses() {
         let result = validate_safe_url(url);
 
         // Assert
-        assert!(result.is_ok(), "Safe external URL '{}' should be accepted: {:?}", url, result);
+        assert!(
+            result.is_ok(),
+            "Safe external URL '{}' should be accepted: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -519,36 +612,43 @@ fn test_url_with_userinfo() {
 
     for url in test_cases {
         let result = validate_safe_url(url);
-        assert!(result.is_ok(), "URL with userinfo '{}' should be accepted: {:?}", url, result);
+        assert!(
+            result.is_ok(),
+            "URL with userinfo '{}' should be accepted: {:?}",
+            url,
+            result
+        );
     }
 }
 
 #[test]
 fn test_ipv6_with_port() {
     // IPv6 with port
-    let test_cases = vec![
-        "http://[2001:db8::1]:8080",
-        "http://[::ffff:8.8.8.8]:53",
-    ];
+    let test_cases = vec!["http://[2001:db8::1]:8080", "http://[::ffff:8.8.8.8]:53"];
 
     for url in test_cases {
         let result = validate_safe_url(url);
-        assert!(result.is_ok(), "IPv6 with port '{}' should be accepted: {:?}", url, result);
+        assert!(
+            result.is_ok(),
+            "IPv6 with port '{}' should be accepted: {:?}",
+            url,
+            result
+        );
     }
 }
 
 #[test]
 fn test_empty_host() {
     // Empty host after scheme
-    let empty_host = vec![
-        "http://",
-        "http:///path",
-        "http://:8080",
-    ];
+    let empty_host = vec!["http://", "http:///path", "http://:8080"];
 
     for url in empty_host {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "URL with empty host '{}' should be rejected", url);
+        assert!(
+            result.is_err(),
+            "URL with empty host '{}' should be rejected",
+            url
+        );
     }
 }
 
@@ -569,18 +669,17 @@ fn test_very_long_url() {
 #[test]
 fn test_url_with_unicode() {
     // URL with unicode characters
-    let unicode_urls = vec![
-        "http://例え.com",
-        "http://münchen.de",
-        "http://例子.cn",
-    ];
+    let unicode_urls = vec!["http://例え.com", "http://münchen.de", "http://例子.cn"];
 
     for url in unicode_urls {
         let result = validate_safe_url(url);
         // Unicode domains should be handled (accepted if not localhost/internal)
         // Note: Actual IDN resolution is outside scope
-        assert!(result.is_ok() || result.is_err(),
-                "Unicode URL should be handled: {}", url);
+        assert!(
+            result.is_ok() || result.is_err(),
+            "Unicode URL should be handled: {}",
+            url
+        );
     }
 }
 
@@ -590,23 +689,25 @@ fn test_url_with_null_byte() {
     let result = validate_safe_url("http://example.com\x00.com");
 
     // Should reject null byte (or handle gracefully)
-    assert!(result.is_err() || result.is_ok(),
-            "Null byte should be handled");
+    assert!(
+        result.is_err() || result.is_ok(),
+        "Null byte should be handled"
+    );
 }
 
 #[test]
 fn test_ip_address_boundaries() {
     // Boundary IP addresses
     let boundary_ips = vec![
-        "http://0.0.0.0", // Unspecified
+        "http://0.0.0.0",         // Unspecified
         "http://255.255.255.255", // Broadcast
-        "http://224.0.0.1", // Multicast
-        "http://172.15.255.255", // Just before private range
-        "http://172.32.0.0", // Just after private range
+        "http://224.0.0.1",       // Multicast
+        "http://172.15.255.255",  // Just before private range
+        "http://172.32.0.0",      // Just after private range
         "http://192.167.255.255", // Just before 192.168.x
-        "http://192.169.0.0", // Just after 192.168.x
-        "http://10.255.255.255", // Last in 10.x
-        "http://11.0.0.0", // Just after 10.x
+        "http://192.169.0.0",     // Just after 192.168.x
+        "http://10.255.255.255",  // Last in 10.x
+        "http://11.0.0.0",        // Just after 10.x
     ];
 
     for url in boundary_ips {

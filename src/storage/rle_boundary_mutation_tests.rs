@@ -8,7 +8,9 @@ use crate::storage::pipeline_core::compress::{Compressor, RleCompressor};
 #[test]
 fn mutation_alternating_bytes() {
     let c = RleCompressor::new();
-    let input: Vec<u8> = (0..100).map(|i| if i % 2 == 0 { 0xAA } else { 0xBB }).collect();
+    let input: Vec<u8> = (0..100)
+        .map(|i| if i % 2 == 0 { 0xAA } else { 0xBB })
+        .collect();
     let compressed = c.compress(&input).unwrap();
     let decompressed = c.decompress(&compressed).unwrap();
     assert_eq!(decompressed, input);
@@ -18,11 +20,13 @@ fn mutation_alternating_bytes() {
 #[test]
 fn mutation_three_byte_cycle() {
     let c = RleCompressor::new();
-    let input: Vec<u8> = (0..150).map(|i| match i % 3 {
-        0 => 0x01,
-        1 => 0x02,
-        _ => 0x03,
-    }).collect();
+    let input: Vec<u8> = (0..150)
+        .map(|i| match i % 3 {
+            0 => 0x01,
+            1 => 0x02,
+            _ => 0x03,
+        })
+        .collect();
     let compressed = c.compress(&input).unwrap();
     let decompressed = c.decompress(&compressed).unwrap();
     assert_eq!(decompressed, input);
@@ -87,9 +91,9 @@ fn mutation_0x00_repeats() {
 fn mutation_mixed_repeats() {
     let c = RleCompressor::new();
     let mut input = Vec::new();
-    input.extend(vec![0x01; 10]);  // 短重复
+    input.extend(vec![0x01; 10]); // 短重复
     input.extend(vec![0x02; 200]); // 长重复
-    input.extend(vec![0x03; 5]);   // 短重复
+    input.extend(vec![0x03; 5]); // 短重复
     input.extend(vec![0x04; 300]); // 跨越 255 边界
 
     let compressed = c.compress(&input).unwrap();

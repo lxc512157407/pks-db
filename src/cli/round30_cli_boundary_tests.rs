@@ -9,7 +9,7 @@
 //! - 错误处理和退出码语义
 //! - 用户友好错误信息（铁律 19）
 
-use crate::cli::{run, CliError};
+use crate::cli::{CliError, run};
 
 // ============================================================
 // Section 1: 参数解析边界测试
@@ -116,7 +116,7 @@ fn bug_30_006_init_special_char_paths() {
         "test\tpath\twith\ttabs",
         "test\x00path\x00with\x00null",
         "路径中文测试",
-        "../../etc/passwd",  // 路径穿越尝试
+        "../../etc/passwd", // 路径穿越尝试
     ];
 
     for path in special_paths {
@@ -140,7 +140,7 @@ fn bug_30_006_init_special_char_paths() {
 /// 测试 init 命令超长路径
 #[test]
 fn bug_30_007_init_oversized_path() {
-    let long_path = "a".repeat(10000);  // 10000 字符路径
+    let long_path = "a".repeat(10000); // 10000 字符路径
     let args = vec!["pks-cli".to_string(), "init".to_string(), long_path.clone()];
     let result = run(&args);
 
@@ -148,7 +148,10 @@ fn bug_30_007_init_oversized_path() {
     match result {
         Err(CliError::Exec(msg)) => {
             // 执行失败是预期的
-            assert!(!msg.contains("long_path"), "错误消息不应该包含原始长路径（铁律 19）");
+            assert!(
+                !msg.contains("long_path"),
+                "错误消息不应该包含原始长路径（铁律 19）"
+            );
         }
         _ => {}
     }
@@ -179,7 +182,11 @@ fn bug_30_008_exec_missing_path() {
 /// 测试 exec 命令缺少 JSON 文件参数
 #[test]
 fn bug_30_009_exec_missing_json_file() {
-    let args = vec!["pks-cli".to_string(), "exec".to_string(), "/some/path".to_string()];
+    let args = vec![
+        "pks-cli".to_string(),
+        "exec".to_string(),
+        "/some/path".to_string(),
+    ];
     let result = run(&args);
 
     match result {
@@ -208,8 +215,10 @@ fn bug_30_010_exec_nonexistent_json_file() {
         Err(CliError::Exec(msg)) => {
             assert!(msg.contains("无法读取文件"), "错误消息应该提到文件读取失败");
             // 铁律 19：错误消息应该不暴露内部文件路径
-            assert!(!msg.contains("nonexistent.json") || msg.len() < 200,
-                   "错误消息不应该暴露完整文件路径或过于详细");
+            assert!(
+                !msg.contains("nonexistent.json") || msg.len() < 200,
+                "错误消息不应该暴露完整文件路径或过于详细"
+            );
         }
         _ => panic!("JSON 文件不存在应该返回 Exec 错误"),
     }
@@ -311,10 +320,15 @@ fn bug_30_015_stats_nonexistent_database() {
 
     match result {
         Err(CliError::Exec(msg)) => {
-            assert!(msg.contains("打开数据库失败"), "错误消息应该提到数据库打开失败");
+            assert!(
+                msg.contains("打开数据库失败"),
+                "错误消息应该提到数据库打开失败"
+            );
             // 铁律 19：错误消息应该用户友好
-            assert!(!msg.contains("/nonexistent/db/path") || msg.len() < 200,
-                   "错误消息不应该暴露完整路径");
+            assert!(
+                !msg.contains("/nonexistent/db/path") || msg.len() < 200,
+                "错误消息不应该暴露完整路径"
+            );
         }
         _ => panic!("不存在的数据库应该返回 Exec 错误"),
     }
@@ -331,9 +345,23 @@ fn bug_30_015_stats_nonexistent_database() {
 fn bug_30_016_error_messages_do_not_expose_paths() {
     // 测试各种错误场景
     let test_cases = vec![
-        vec!["pks-cli".to_string(), "exec".to_string(), "/path".to_string(), "../../etc/passwd".to_string()],
-        vec!["pks-cli".to_string(), "exec".to_string(), "C:\\Windows\\System32".to_string(), "config.json".to_string()],
-        vec!["pks-cli".to_string(), "init".to_string(), "/root/.ssh".to_string()],
+        vec![
+            "pks-cli".to_string(),
+            "exec".to_string(),
+            "/path".to_string(),
+            "../../etc/passwd".to_string(),
+        ],
+        vec![
+            "pks-cli".to_string(),
+            "exec".to_string(),
+            "C:\\Windows\\System32".to_string(),
+            "config.json".to_string(),
+        ],
+        vec![
+            "pks-cli".to_string(),
+            "init".to_string(),
+            "/root/.ssh".to_string(),
+        ],
     ];
 
     for args in test_cases {
@@ -344,10 +372,10 @@ fn bug_30_016_error_messages_do_not_expose_paths() {
                 // 铁律 19：错误消息不应该暴露完整的内部路径
                 let msg_lower = msg.to_lowercase();
                 // 检查是否包含明显的系统路径标记
-                let has_system_path = msg_lower.contains("/etc/") ||
-                                    msg_lower.contains("c:\\") ||
-                                    msg_lower.contains("windows") ||
-                                    msg_lower.contains("system32");
+                let has_system_path = msg_lower.contains("/etc/")
+                    || msg_lower.contains("c:\\")
+                    || msg_lower.contains("windows")
+                    || msg_lower.contains("system32");
 
                 if has_system_path {
                     // 如果包含系统路径，消息应该是用户友好的描述
@@ -406,8 +434,8 @@ fn bug_30_018_unicode_and_emoji_paths() {
         "路径中文测试",
         "パス日本語テスト",
         "경로한국어테스트",
-        "🗄️📊💾",  // emoji
-        "test/😊/path",  // emoji in path
+        "🗄️📊💾",       // emoji
+        "test/😊/path", // emoji in path
     ];
 
     for path in unicode_paths {
@@ -431,13 +459,9 @@ fn bug_30_018_unicode_and_emoji_paths() {
 /// 测试超长参数
 #[test]
 fn bug_30_019_oversized_arguments() {
-    let long_string = "x".repeat(100000);  // 100 万字符
+    let long_string = "x".repeat(100000); // 100 万字符
 
-    let args = vec![
-        "pks-cli".to_string(),
-        "stats".to_string(),
-        long_string,
-    ];
+    let args = vec!["pks-cli".to_string(), "stats".to_string(), long_string];
 
     let result = run(&args);
 
@@ -469,7 +493,11 @@ fn bug_30_020_argument_injection_attempts() {
     ];
 
     for injection in injection_attempts {
-        let args = vec!["pks-cli".to_string(), "init".to_string(), injection.to_string()];
+        let args = vec![
+            "pks-cli".to_string(),
+            "init".to_string(),
+            injection.to_string(),
+        ];
         let result = run(&args);
 
         // 注入尝试应该失败，但不应该 panic 或执行注入的命令
@@ -477,8 +505,10 @@ fn bug_30_020_argument_injection_attempts() {
             Err(CliError::Exec(msg)) => {
                 // 失败是预期的
                 // 确保错误消息不回显注入内容
-                assert!(!msg.contains("rm -rf") || msg.len() < 200,
-                       "错误消息不应该回显注入内容");
+                assert!(
+                    !msg.contains("rm -rf") || msg.len() < 200,
+                    "错误消息不应该回显注入内容"
+                );
             }
             Err(CliError::Usage(_)) => {
                 // 也可能是用法错误

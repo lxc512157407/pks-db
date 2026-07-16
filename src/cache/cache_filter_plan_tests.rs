@@ -11,13 +11,15 @@ use crate::cache::{CacheManager, FilterOp, FilterPlan};
 use serde_json::{Value, json};
 use serial_test::serial;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // F6: filter_plan 全局 free fn（prepare_filter/get_filter_plan/clear_filter_plan_cache）已移除，
 // 生产迁移到实例级 CacheManager。本文件原测全局缓存语义，故用测试专用共享 CacheManager +
 // 本地同名包装函数保持原语义（#[serial] 串行化排除跨测试并发）。
+// P1 优化：更新为返回 Arc<str> 与系统类型一致。
 static FILTER_CM: once_cell::sync::Lazy<CacheManager> =
     once_cell::sync::Lazy::new(CacheManager::with_defaults);
-fn prepare_filter(filters: &HashMap<String, Value>) -> String {
+fn prepare_filter(filters: &HashMap<String, Value>) -> Arc<str> {
     FILTER_CM.prepare_filter(filters)
 }
 fn get_filter_plan(filter_id: &str) -> Option<FilterPlan> {
@@ -239,13 +241,16 @@ fn to_filters_map_lt() {
 fn to_filters_map_in() {
     let plan = FilterPlan {
         filters: vec![("status".into(), FilterOp::In(vec![json!("a"), json!("b")]))],
-        fingerprint: "test".into(),
+        fingerprint: Arc::from("test"),
     };
     let map = plan.to_filters_map();
     let val = &map["status"];
-    assert_eq!(val.as_array().unwrap().len(), 2);
-    assert_eq!(val.as_array().unwrap()[0], json!("a"));
-    assert_eq!(val.as_array().unwrap()[1], json!("b"));
+
+    // FilterOp::In 序列化为 {"$in": [...]}
+    let in_array = val.get("$in").unwrap().as_array().unwrap();
+    assert_eq!(in_array.len(), 2);
+    assert_eq!(in_array[0], json!("a"));
+    assert_eq!(in_array[1], json!("b"));
 }
 
 #[test]
@@ -494,7 +499,8 @@ fn prepare_filter_with_empty_map_produces_bare_prefix_fingerprint() {
 
     // Assert — 指纹仅 "filter:" 前缀，无任何 key=value
     assert_eq!(
-        id, "filter:",
+        id.as_ref(),
+        "filter:",
         "空 filters map 应产生纯 'filter:' 指纹, 实际: {}",
         id
     );
@@ -513,5 +519,3 @@ fn prepare_filter_empty_map_twice_returns_same_id() {
     // Assert
     assert_eq!(id1, id2, "duplicate prepare should return same id");
 }
-
-

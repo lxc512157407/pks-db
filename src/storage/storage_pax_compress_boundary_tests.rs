@@ -124,9 +124,9 @@ fn serialize_large_string_uses_u32_length_without_truncation() {
 #[test]
 fn serialize_mixed_types_concatenates_correctly() {
     let col = block(vec![
-        ColumnValue::Null,           // 1 byte
-        ColumnValue::Int64(0),       // 9 bytes
-        ColumnValue::Bool(false),    // 2 bytes
+        ColumnValue::Null,                // 1 byte
+        ColumnValue::Int64(0),            // 9 bytes
+        ColumnValue::Bool(false),         // 2 bytes
         ColumnValue::String("hi".into()), // 5 + 2 = 7 bytes
     ]);
 

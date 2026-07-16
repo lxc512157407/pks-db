@@ -1,3 +1,4 @@
+use super::hybrid::HybridSearcher;
 /// BM25 模块核心测试
 ///
 /// 覆盖：
@@ -9,9 +10,8 @@
 /// - 查询预测器
 /// - 自适应调参
 use super::index::{Bm25Params, Bm25Variant, TextPostingIndex};
-use super::rrf::{auto_select_mode, reciprocal_rank_fusion, HybridMode, RrfParams};
-use super::hybrid::HybridSearcher;
 use super::predictor::QueryPredictor;
+use super::rrf::{HybridMode, RrfParams, auto_select_mode, reciprocal_rank_fusion};
 
 use super::super::tokenizer::tokenize;
 use std::collections::{HashMap, HashSet};

@@ -176,15 +176,15 @@ impl DsqpExecutor {
                 poisoned.into_inner().get(txn_id).map(|t| t.elapsed())
             }
         };
-        if let Some(elapsed) = elapsed
-            && elapsed.as_secs() > TXN_TTL_SECS
-        {
-            return Err(PksError::InvalidOperation(format!(
-                "事务 {} 已超时（{}s > TTL {}s），拒绝提交/回滚；请重新开启事务",
-                txn_id,
-                elapsed.as_secs(),
-                TXN_TTL_SECS
-            )));
+        if let Some(elapsed) = elapsed {
+            if elapsed.as_secs() > TXN_TTL_SECS {
+                return Err(PksError::InvalidOperation(format!(
+                    "事务 {} 已超时（{}s > TTL {}s），拒绝提交/回滚；请重新开启事务",
+                    txn_id,
+                    elapsed.as_secs(),
+                    TXN_TTL_SECS
+                )));
+            }
         }
         Ok(())
     }

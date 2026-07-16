@@ -14,13 +14,11 @@
 //! 9. 配置序列化/反序列化边界
 //! 10. 环境变量覆盖边界
 
-use crate::config::{
-    PksConfig, Bm25Variant,
-};
+use crate::config::{Bm25Variant, PksConfig};
 use crate::storage::vector::DistanceMetric;
 use std::fs;
-use std::path::PathBuf;
 use std::io::Write;
+use std::path::PathBuf;
 
 // ============================================================
 // Section 1: PksConfig 主配置边界测试
@@ -721,13 +719,7 @@ fn bug_26_029_learning_config_learning_rates() {
     let mut config = PksConfig::default();
 
     // 测试所有 learning_rate 字段
-    let learning_rate_fields = [
-        "unified",
-        "litune",
-        "transql",
-        "gnn",
-        "cache",
-    ];
+    let learning_rate_fields = ["unified", "litune", "transql", "gnn", "cache"];
 
     for field_name in learning_rate_fields {
         // 正常值
@@ -902,12 +894,7 @@ fn bug_26_033_plugin_config_switches() {
     let mut config = PksConfig::default();
 
     // 测试所有布尔字段
-    let switch_fields = [
-        "dsqp",
-        "bitcask",
-        "pax",
-        "crypto",
-    ];
+    let switch_fields = ["dsqp", "bitcask", "pax", "crypto"];
 
     for field_name in switch_fields {
         // true

@@ -6,7 +6,7 @@
 
 use crate::protocol::{FilterOp, UpdateOperation, parse_filter, parse_update_operation};
 use proptest::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 // ===========================================================================
 // 简单等值（标量走 match_object_operator 默认分支 → Eq）
@@ -894,4 +894,3 @@ fn assert_eq_null(op: &FilterOp) {
         other => panic!("期望 Eq(Null)，实际得到 {:?}", other),
     }
 }
-

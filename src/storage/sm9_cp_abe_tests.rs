@@ -5,9 +5,7 @@
 //!
 //! 参见 docs/sm9_cp_abe_research.md §5.3 测试计划
 
-use crate::crypto::sm9::cp_abe::{
-    CpAbeMasterKey, cp_abe_decrypt, cp_abe_encrypt,
-};
+use crate::crypto::sm9::cp_abe::{CpAbeMasterKey, cp_abe_decrypt, cp_abe_encrypt};
 
 /// 基本 roundtrip：setup → keygen → encrypt → decrypt，对称密钥一致
 #[test]
@@ -63,10 +61,7 @@ fn cp_abe_and_gate_all_attributes_satisfied() {
 fn cp_abe_and_gate_missing_attribute_fails() {
     let master = CpAbeMasterKey::setup().expect("setup");
     let pk = master.public_key();
-    let policy = vec![
-        "dept_security".to_string(),
-        "level_topsecret".to_string(),
-    ];
+    let policy = vec!["dept_security".to_string(), "level_topsecret".to_string()];
 
     // 用户只有 1 个属性，缺 level_topsecret
     let user_key = master
@@ -79,10 +74,7 @@ fn cp_abe_and_gate_missing_attribute_fails() {
     let result = cp_abe_decrypt(&user_key, &ct, 32);
 
     // Assert
-    assert!(
-        result.is_err(),
-        "用户缺少策略属性时解密应失败"
-    );
+    assert!(result.is_err(), "用户缺少策略属性时解密应失败");
 }
 
 /// 多用户隔离：用户 A 的密钥不能解密发给用户 B 属性集的密文
@@ -142,10 +134,7 @@ fn cp_abe_different_master_keys_isolated() {
     // 或因一致性验证失败而报错
     match dec2_result {
         Ok(dec2) => {
-            assert_ne!(
-                enc_key, dec2,
-                "不同 master key 的解密结果应与加密密钥不同"
-            );
+            assert_ne!(enc_key, dec2, "不同 master key 的解密结果应与加密密钥不同");
         }
         Err(_) => {
             // 一致性验证拦截——也是正确行为
@@ -193,9 +182,7 @@ fn cp_abe_large_attribute_set_and_gate() {
     let master = CpAbeMasterKey::setup().expect("setup");
     let pk = master.public_key();
 
-    let policy: Vec<String> = (0..5)
-        .map(|i| format!("attr_{i}"))
-        .collect();
+    let policy: Vec<String> = (0..5).map(|i| format!("attr_{i}")).collect();
 
     // 用户拥有全部 5 个属性
     let user_key = master.keygen(&policy).expect("keygen");

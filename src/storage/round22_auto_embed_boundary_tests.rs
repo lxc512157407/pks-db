@@ -220,8 +220,14 @@ fn test_remote_provider_localhost_rejected() {
 
     assert!(result.is_err(), "localhost endpoint 应该被 SSRF 防护拒绝");
     let err = result.unwrap_err();
-    assert!(err.contains("内网") || err.contains("回环") || err.contains("SSRF") || err.contains("安全"),
-            "错误应该提到 SSRF/内网/回环/安全，实际: {}", err);
+    assert!(
+        err.contains("内网")
+            || err.contains("回环")
+            || err.contains("SSRF")
+            || err.contains("安全"),
+        "错误应该提到 SSRF/内网/回环/安全，实际: {}",
+        err
+    );
 }
 
 #[test]
@@ -289,7 +295,10 @@ fn test_remote_provider_private_network_192_168_rejected() {
     let provider = RemoteProvider::new(config);
     let result = provider.embed("test");
 
-    assert!(result.is_err(), "192.168.0.0/16 私网地址应该被 SSRF 防护拒绝");
+    assert!(
+        result.is_err(),
+        "192.168.0.0/16 私网地址应该被 SSRF 防护拒绝"
+    );
 }
 
 #[test]
@@ -426,7 +435,11 @@ fn test_remote_provider_special_characters_in_text() {
         let result = provider.embed(text);
         #[cfg(not(feature = "remote-embed"))]
         {
-            assert!(result.is_err(), "恶意文本 '{}' 应该失败（feature 未启用）", text);
+            assert!(
+                result.is_err(),
+                "恶意文本 '{}' 应该失败（feature 未启用）",
+                text
+            );
         }
         #[cfg(feature = "remote-embed")]
         {
@@ -744,7 +757,7 @@ fn test_dummy_unicode_variations() {
         "café",
         "cafe\u{0301}", // decomposed form
         "CAFÉ",
-        "café", // 多次调用
+        "café",   // 多次调用
         "\u{e9}", // 单独的 é
     ];
 

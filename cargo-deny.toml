@@ -1,0 +1,100 @@
+# cargo-deny配置文件
+# 用途：依赖准入控制（许可证、版本、安全公告、被禁用crate）
+
+# 许可证检查
+[licenses]
+# 我们的许可证策略：Apache-2.0 OR MIT
+allowed = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "MPL-2.0",  # Mozilla Public License 2.0（弱copyleft，但允许）
+]
+
+# 明确禁止的许可证（GPL/AGPL/病毒式许可证）
+deny = [
+    "GPL-2.0",
+    "GPL-3.0",
+    "AGPL-3.0",
+    "LGPL-2.0",
+    "LGPL-3.0",
+    "SSPL",  # Server Side Public License（非OSI认证）
+]
+
+# 许可证澄清（当crate未明确声明许可证时）
+[[licenses.clarify]]
+name = "ring"
+expression = "MIT AND ISC AND OpenSSL"
+license-files = [
+    { path = "LICENSE", hash = 0xbd0eed23 }
+]
+
+# 信创合规：国产商用密码算法许可豁免
+# 国密算法实现（SM2/SM3/SM4/SM9）自主实现，不受外部许可证限制
+# 当依赖外部密码学库时，需特别审查
+[licenses.private]
+# 忽略工作空间私有crate的许可证检查
+ignore = false
+
+# 被禁用的crate（安全/维护/替代方案）
+[advisories]
+# 数据库：https://github.com/RustSec/advisory-db
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/RustSec/advisory-db"]
+
+#  vulnerability = "unmaintained" 时如何处理
+unmaintained = "warn"
+# 安全漏洞处理策略
+vulnerability = "deny"
+# 警告处理策略
+warning = "warn"
+# 忽略特定advisory ID（慎用）
+ignore = []
+
+# 被禁用的特定crate
+[bans]
+# 多版本许可：同一crate的多个版本（避免依赖地狱）
+multiple-versions = "warn"
+# 默认跳过的wildcard（Rust生态系统标准库）
+wildcards = "allow"
+# 允许特定wildcard
+highlight = "all"
+
+# 禁用的特定crate（安全风险/已停止维护）
+[[bans.deny]]
+name = "openssl-sys"
+# 原因：Windows平台编译困难，优先使用rust-native替代
+[[bans.deny]]
+name = "native-tls"
+# 原因：同上，使用rustls替代
+
+# 禁止使用已停止维护的crate
+[[bans.deny]]
+name = "bincode"
+# 原因：已停止维护，我们已用postcard替代（2025-05-16）
+
+# 特征（features）deny策略
+[bans.features]
+# 检测crate中启用的特定features
+deny = []
+# 允许特定features组合
+allow = []
+
+# 来源检查（确保依赖来自可信来源）
+[sources]
+# 允许的来源： crates.io（官方仓库）
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# 允许的Git源（如本地/私有仓库）
+allow-git = []
+
+# 绑定（binds）配置
+[binds]
+# 检查是否存在多个crate绑定到同一个共享库
+multiple-versions = "warn"
+# 跳过的标准库bindings
+skip = []

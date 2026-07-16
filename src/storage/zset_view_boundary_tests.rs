@@ -376,8 +376,8 @@ fn zset_differentiate() {
     // differentiate = prev.sub(curr) = prev + neg(curr)
     // prev = {1:1, 2:1}, curr = {2:1, 3:1}
     // result = {1:1, 2:0, 3:-1}
-    assert_eq!(result.weight(&1), 1);  // 在 prev 中有，curr 中无 → 1
-    assert_eq!(result.weight(&2), 0);  // 两边都有 → 0
+    assert_eq!(result.weight(&1), 1); // 在 prev 中有，curr 中无 → 1
+    assert_eq!(result.weight(&2), 0); // 两边都有 → 0
     assert_eq!(result.weight(&3), -1); // 在 prev 中无，curr 中有 → -1
 }
 
@@ -429,11 +429,15 @@ fn zset_from_iter_len(#[case] items: Vec<i32>, #[case] expected_len: usize) {
 }
 
 #[rstest]
-#[case(0, 1, 1)]    // 0 + 1 = 1
-#[case(1, -1, 0)]   // 1 + (-1) = 0
-#[case(1, -2, -1)]  // 1 + (-2) = -1
-#[case(5, 3, 8)]    // 5 + 3 = 8
-fn zset_add_weight_various(#[case] initial: Weight, #[case] delta: Weight, #[case] expected: Weight) {
+#[case(0, 1, 1)] // 0 + 1 = 1
+#[case(1, -1, 0)] // 1 + (-1) = 0
+#[case(1, -2, -1)] // 1 + (-2) = -1
+#[case(5, 3, 8)] // 5 + 3 = 8
+fn zset_add_weight_various(
+    #[case] initial: Weight,
+    #[case] delta: Weight,
+    #[case] expected: Weight,
+) {
     // Arrange
     let mut z = ZSet::zero();
     if initial != 0 {

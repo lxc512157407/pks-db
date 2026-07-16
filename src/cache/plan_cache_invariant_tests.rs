@@ -33,7 +33,7 @@ proptest! {
             for (key, value) in ops {
                 let plan = create_test_plan(*value);
                 let before_len = cache.len();
-                cache.insert_plan(key.clone(), plan);
+                cache.insert_plan(key.as_str(), plan);
 
                 expected_keys.insert(key.clone(), *value);
 
@@ -73,7 +73,8 @@ proptest! {
 
         // 插入多个计划
         for i in 0..insert_count {
-            cache.insert_plan(format!("fp_{}", i), create_test_plan(i as i64));
+            let key = format!("fp_{}", i);
+            cache.insert_plan(key.as_str(), create_test_plan(i as i64));
         }
 
         // Act - 清空缓存
@@ -109,7 +110,7 @@ proptest! {
         let plan = create_test_plan(value);
 
         // Act - 插入并立即获取
-        cache.insert_plan(key.clone(), plan.clone());
+        cache.insert_plan(key.as_str(), plan.clone());
         let result = cache.get_plan(&key);
 
         // Assert - 不变量：插入后获取应返回 Some

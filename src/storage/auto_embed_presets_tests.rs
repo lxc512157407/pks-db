@@ -6,58 +6,97 @@
 //! 3. 智能降级
 //! 4. per-table 配置
 
-use std::str::FromStr;
 use crate::storage::auto_embed::{
     EmbedCacheConfig, EmbedFallbackConfig, EmbedGlobalConfig, EmbedPreset, EmbedServiceConfig,
     TableEmbedConfig,
 };
+use std::str::FromStr;
 
 #[test]
 fn test_embed_preset_from_str() {
     // 国内服务
     assert_eq!(EmbedPreset::from_str("zhipu").unwrap(), EmbedPreset::Zhipu);
     assert_eq!(EmbedPreset::from_str("智谱").unwrap(), EmbedPreset::Zhipu);
-    assert_eq!(EmbedPreset::from_str("tongyi").unwrap(), EmbedPreset::Tongyi);
+    assert_eq!(
+        EmbedPreset::from_str("tongyi").unwrap(),
+        EmbedPreset::Tongyi
+    );
     assert_eq!(EmbedPreset::from_str("通义").unwrap(), EmbedPreset::Tongyi);
     assert_eq!(
         EmbedPreset::from_str("volcengine").unwrap(),
         EmbedPreset::VolcEngine
     );
-    assert_eq!(EmbedPreset::from_str("火山").unwrap(), EmbedPreset::VolcEngine);
-    assert_eq!(EmbedPreset::from_str("volc").unwrap(), EmbedPreset::VolcEngine);
+    assert_eq!(
+        EmbedPreset::from_str("火山").unwrap(),
+        EmbedPreset::VolcEngine
+    );
+    assert_eq!(
+        EmbedPreset::from_str("volc").unwrap(),
+        EmbedPreset::VolcEngine
+    );
     assert_eq!(
         EmbedPreset::from_str("bytedance").unwrap(),
         EmbedPreset::VolcEngine
     );
-    assert_eq!(EmbedPreset::from_str("字节").unwrap(), EmbedPreset::VolcEngine);
+    assert_eq!(
+        EmbedPreset::from_str("字节").unwrap(),
+        EmbedPreset::VolcEngine
+    );
     assert_eq!(EmbedPreset::from_str("qwen").unwrap(), EmbedPreset::Qwen);
     assert_eq!(EmbedPreset::from_str("千问").unwrap(), EmbedPreset::Qwen);
     assert_eq!(
         EmbedPreset::from_str("moonshot").unwrap(),
         EmbedPreset::Moonshot
     );
-    assert_eq!(EmbedPreset::from_str("kimi").unwrap(), EmbedPreset::Moonshot);
+    assert_eq!(
+        EmbedPreset::from_str("kimi").unwrap(),
+        EmbedPreset::Moonshot
+    );
     assert_eq!(EmbedPreset::from_str("baidu").unwrap(), EmbedPreset::Baidu);
     assert_eq!(EmbedPreset::from_str("百度").unwrap(), EmbedPreset::Baidu);
     assert_eq!(EmbedPreset::from_str("wenxin").unwrap(), EmbedPreset::Baidu);
-    assert_eq!(EmbedPreset::from_str("hunyuan").unwrap(), EmbedPreset::Hunyuan);
+    assert_eq!(
+        EmbedPreset::from_str("hunyuan").unwrap(),
+        EmbedPreset::Hunyuan
+    );
     assert_eq!(EmbedPreset::from_str("混元").unwrap(), EmbedPreset::Hunyuan);
-    assert_eq!(EmbedPreset::from_str("tencent").unwrap(), EmbedPreset::Hunyuan);
+    assert_eq!(
+        EmbedPreset::from_str("tencent").unwrap(),
+        EmbedPreset::Hunyuan
+    );
     assert_eq!(EmbedPreset::from_str("腾讯").unwrap(), EmbedPreset::Hunyuan);
-    assert_eq!(EmbedPreset::from_str("siliconflow").unwrap(), EmbedPreset::SiliconFlow);
-    assert_eq!(EmbedPreset::from_str("硅基").unwrap(), EmbedPreset::SiliconFlow);
-    assert_eq!(EmbedPreset::from_str("silicon").unwrap(), EmbedPreset::SiliconFlow);
+    assert_eq!(
+        EmbedPreset::from_str("siliconflow").unwrap(),
+        EmbedPreset::SiliconFlow
+    );
+    assert_eq!(
+        EmbedPreset::from_str("硅基").unwrap(),
+        EmbedPreset::SiliconFlow
+    );
+    assert_eq!(
+        EmbedPreset::from_str("silicon").unwrap(),
+        EmbedPreset::SiliconFlow
+    );
 
     // 本地服务
-    assert_eq!(EmbedPreset::from_str("ollama").unwrap(), EmbedPreset::Ollama);
+    assert_eq!(
+        EmbedPreset::from_str("ollama").unwrap(),
+        EmbedPreset::Ollama
+    );
     assert_eq!(
         EmbedPreset::from_str("localai").unwrap(),
         EmbedPreset::LocalAI
     );
 
     // 海外服务
-    assert_eq!(EmbedPreset::from_str("openai").unwrap(), EmbedPreset::OpenAI);
-    assert_eq!(EmbedPreset::from_str("cohere").unwrap(), EmbedPreset::Cohere);
+    assert_eq!(
+        EmbedPreset::from_str("openai").unwrap(),
+        EmbedPreset::OpenAI
+    );
+    assert_eq!(
+        EmbedPreset::from_str("cohere").unwrap(),
+        EmbedPreset::Cohere
+    );
 
     // 特殊值
     assert_eq!(

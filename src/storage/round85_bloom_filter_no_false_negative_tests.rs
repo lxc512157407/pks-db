@@ -31,12 +31,18 @@ fn no_false_negative_small_scale() {
 fn no_false_negative_medium_scale() {
     let n = 1000;
     let mut bf = BloomFilter::new(n, 0.01);
-    let keys: Vec<Vec<u8>> = (0..n).map(|i| format!("key_{:06}", i).into_bytes()).collect();
+    let keys: Vec<Vec<u8>> = (0..n)
+        .map(|i| format!("key_{:06}", i).into_bytes())
+        .collect();
     for k in &keys {
         bf.insert(k);
     }
     for k in &keys {
-        assert!(bf.might_contain(k), "假阴性 bug：键 {:?} 丢失", String::from_utf8_lossy(k));
+        assert!(
+            bf.might_contain(k),
+            "假阴性 bug：键 {:?} 丢失",
+            String::from_utf8_lossy(k)
+        );
     }
 }
 

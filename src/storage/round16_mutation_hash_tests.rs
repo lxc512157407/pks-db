@@ -25,8 +25,11 @@ fn mutation_avalanche_effect() {
 
     // 雪崩效应：改变1位输入，输出应该有约32位不同（50%）
     // 允许一定范围：16-48位
-    assert!(diff_bits >= 16 && diff_bits <= 48,
-        "雪崩效应不足：改变1位输入，只有{}位输出不同（期望16-48位）", diff_bits);
+    assert!(
+        diff_bits >= 16 && diff_bits <= 48,
+        "雪崩效应不足：改变1位输入，只有{}位输出不同（期望16-48位）",
+        diff_bits
+    );
 }
 
 /// 变异攻击：空key应该返回固定值
@@ -58,11 +61,14 @@ fn mutation_similar_keys_different_hash() {
 
     // 所有hash应该不同
     for i in 0..hashes.len() {
-        for j in i+1..hashes.len() {
-            assert_ne!(hashes[i], hashes[j],
+        for j in i + 1..hashes.len() {
+            assert_ne!(
+                hashes[i],
+                hashes[j],
                 "相似key '{}' 和 '{}' 产生了相同的hash",
                 String::from_utf8_lossy(&keys[i]),
-                String::from_utf8_lossy(&keys[j]));
+                String::from_utf8_lossy(&keys[j])
+            );
         }
     }
 }
@@ -137,8 +143,11 @@ fn mutation_single_byte() {
     unique.dedup();
     let collisions = hashes.len() - unique.len();
 
-    assert!(collisions <= 3,
-        "单字节key产生了{}个碰撞（期望<=3个）", collisions);
+    assert!(
+        collisions <= 3,
+        "单字节key产生了{}个碰撞（期望<=3个）",
+        collisions
+    );
 }
 
 /// 变异攻击：顺序key应该分布均匀
@@ -156,7 +165,11 @@ fn mutation_distribution_uniformity() {
     // 每个桶应该有约625个元素（10000/16）
     // 允许20%的偏差
     for (i, count) in buckets.iter().enumerate() {
-        assert!(*count >= 500 && *count <= 750,
-            "桶{}分布不均匀：{}个元素（期望500-750）", i, count);
+        assert!(
+            *count >= 500 && *count <= 750,
+            "桶{}分布不均匀：{}个元素（期望500-750）",
+            i,
+            count
+        );
     }
 }

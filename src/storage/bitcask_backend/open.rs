@@ -236,12 +236,13 @@ impl BitcaskBackend {
                     .map_err(|e| PksError::StorageError(e.to_string()))?;
             }
 
-            if let Some(ent) = self.entity_graph_arc().get(table)
-                && let Some(pk) = ent.primary_key()
-                && pk.field_type == entity::FieldType::I64
-            {
-                let cap = 65536;
-                let _ = self.engine.enable_direct_index(table, cap);
+            if let Some(ent) = self.entity_graph_arc().get(table) {
+                if let Some(pk) = ent.primary_key() {
+                    if pk.field_type == entity::FieldType::I64 {
+                        let cap = 65536;
+                        let _ = self.engine.enable_direct_index(table, cap);
+                    }
+                }
             }
         }
         Ok(())

@@ -6,9 +6,9 @@
 //! 与 entity_*_coverage_tests.rs 互补：后者覆盖 happy-path 覆盖率，
 //! 本文件聚焦边界与异常分支。
 
-use dashmap::DashMap;
-use crate::entity::*;
 use crate::PksError;
+use crate::entity::*;
+use dashmap::DashMap;
 // rstest: parameterized tests (#[rstest] / #[case] attributes)
 use rstest::rstest;
 // proptest: property-based invariants (proptest! macro, prop::strategy, any)
@@ -334,7 +334,10 @@ fn field_type_equality_distinguishes_variants() {
 #[case(FieldType::Bool, "\"bool\"")]
 #[case(FieldType::Bytes, "\"bytes\"")]
 #[case(FieldType::Json, "\"json\"")]
-fn field_type_serde_roundtrip_each_variant(#[case] variant: FieldType, #[case] expected_json: &str) {
+fn field_type_serde_roundtrip_each_variant(
+    #[case] variant: FieldType,
+    #[case] expected_json: &str,
+) {
     let json = serde_json::to_string(&variant).expect("序列化失败");
 
     assert_eq!(json, expected_json, "rename_all=lowercase 标签不匹配");
@@ -493,11 +496,7 @@ fn registry_duplicate_registration_overwrites() {
 
     let got = get_entity(&eg, "users").expect("覆盖后仍应可查询");
 
-    assert_eq!(
-        got.fields.len(),
-        5,
-        "重复注册应覆盖为最新定义（5 字段）"
-    );
+    assert_eq!(got.fields.len(), 5, "重复注册应覆盖为最新定义（5 字段）");
 }
 
 /// 对不存在的表执行 remove_entity 应为无操作（不 panic）。
@@ -532,7 +531,10 @@ fn registry_list_entities_after_multiple_registers() {
     let mut names = list_entities(&eg);
     names.sort();
 
-    assert_eq!(names, vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+    assert_eq!(
+        names,
+        vec!["a".to_string(), "b".to_string(), "c".to_string()]
+    );
 }
 
 /// remove_entity 应同时从 registry 和 relation_graph 中移除。
@@ -567,7 +569,10 @@ fn graph_find_join_path_same_source_target_returns_empty() {
 
     // JoinHop does not derive PartialEq, so compare via is_some + is_empty
     // instead of assert_eq!(path, Some(vec![])).
-    assert!(path.is_some(), "same-table JOIN must return Some (zero-hop)");
+    assert!(
+        path.is_some(),
+        "same-table JOIN must return Some (zero-hop)"
+    );
     assert!(
         path.as_ref().expect("path is Some").is_empty(),
         "same-table JOIN must return an empty path"
@@ -605,7 +610,10 @@ fn graph_self_loop_registration_no_panic() {
 
     // JoinHop does not derive PartialEq, so compare via is_some + is_empty
     // instead of assert_eq!(path, Some(vec![])).
-    assert!(path.is_some(), "self-loop same-table query must return Some");
+    assert!(
+        path.is_some(),
+        "self-loop same-table query must return Some"
+    );
     assert!(
         path.as_ref().expect("path is Some").is_empty(),
         "self-loop same-table query must return an empty path"
@@ -725,10 +733,7 @@ fn schema_deserialize_corrupted_bytes_errors() {
     let corrupted = [0xFFu8, 0x00, 0xDE, 0xAD, 0xBE, 0xEF];
     let result = deserialize_entity(&corrupted);
 
-    assert!(
-        result.is_err(),
-        "损坏字节应反序列化失败而非 panic"
-    );
+    assert!(result.is_err(), "损坏字节应反序列化失败而非 panic");
 }
 
 // ===========================================================================

@@ -10,8 +10,8 @@
 //!
 //! 铁律 17：精确断言；铁律 29 阶段 3：变异攻击。
 
-use crate::storage::columnar_store::ColumnValue;
 use crate::storage::ZoneMap;
+use crate::storage::columnar_store::ColumnValue;
 
 fn zm(min: f64, max: f64) -> ZoneMap {
     ZoneMap {
@@ -35,28 +35,46 @@ fn may_contain_inside_range() {
 fn may_contain_exact_lower_bound() {
     // v == min 精确边界：必须在容差内（杀死 >= 变异为 > 的变异）
     let z = zm(10.0, 20.0);
-    assert!(z.may_contain(&ColumnValue::Float64(10.0)), "v == min 应 may_contain true");
+    assert!(
+        z.may_contain(&ColumnValue::Float64(10.0)),
+        "v == min 应 may_contain true"
+    );
 }
 
 #[test]
 fn may_contain_exact_upper_bound() {
     // v == max 精确边界
     let z = zm(10.0, 20.0);
-    assert!(z.may_contain(&ColumnValue::Float64(20.0)), "v == max 应 may_contain true");
+    assert!(
+        z.may_contain(&ColumnValue::Float64(20.0)),
+        "v == max 应 may_contain true"
+    );
 }
 
 #[test]
 fn may_contain_far_below_range() {
     let z = zm(10.0, 20.0);
-    assert!(!z.may_contain(&ColumnValue::Float64(-1000.0)), "远低于 min 应 false");
-    assert!(!z.may_contain(&ColumnValue::Float64(0.0)), "低于 min 且超 eps 应 false");
+    assert!(
+        !z.may_contain(&ColumnValue::Float64(-1000.0)),
+        "远低于 min 应 false"
+    );
+    assert!(
+        !z.may_contain(&ColumnValue::Float64(0.0)),
+        "低于 min 且超 eps 应 false"
+    );
 }
 
 #[test]
 fn may_contain_far_above_range() {
     let z = zm(10.0, 20.0);
-    assert!(!z.may_contain(&ColumnValue::Float64(1000.0)), "远高于 max 应 false");
-    assert!(!z.may_contain(&ColumnValue::Float64(30.0)), "高于 max 且超 eps 应 false");
+    assert!(
+        !z.may_contain(&ColumnValue::Float64(1000.0)),
+        "远高于 max 应 false"
+    );
+    assert!(
+        !z.may_contain(&ColumnValue::Float64(30.0)),
+        "高于 max 且超 eps 应 false"
+    );
 }
 
 #[test]
@@ -86,7 +104,10 @@ fn may_contain_nan_min_conservative_true() {
         null_count: 0,
         distinct_count: 0,
     };
-    assert!(z.may_contain(&ColumnValue::Float64(50.0)), "min 为 NaN 应保守 true");
+    assert!(
+        z.may_contain(&ColumnValue::Float64(50.0)),
+        "min 为 NaN 应保守 true"
+    );
 }
 
 #[test]
@@ -105,7 +126,10 @@ fn may_contain_null_with_nullcount() {
         null_count: 5,
         distinct_count: 3,
     };
-    assert!(z.may_contain(&ColumnValue::Null), "null_count>0 且 value 为 null 应 true");
+    assert!(
+        z.may_contain(&ColumnValue::Null),
+        "null_count>0 且 value 为 null 应 true"
+    );
 }
 
 #[test]
@@ -146,16 +170,28 @@ fn overlaps_range_partial_right() {
 fn overlaps_range_adjacent_touching() {
     // 查询区间恰好与 zm 边界相接（hi == min）：eps 容差下应重叠
     let z = zm(10.0, 20.0);
-    assert!(z.overlaps_range(&cv(0.0), &cv(10.0)), "hi==min 应重叠（eps 容差）");
-    assert!(z.overlaps_range(&cv(20.0), &cv(30.0)), "lo==max 应重叠（eps 容差）");
+    assert!(
+        z.overlaps_range(&cv(0.0), &cv(10.0)),
+        "hi==min 应重叠（eps 容差）"
+    );
+    assert!(
+        z.overlaps_range(&cv(20.0), &cv(30.0)),
+        "lo==max 应重叠（eps 容差）"
+    );
 }
 
 #[test]
 fn overlaps_range_disjoint() {
     // 完全不相交
     let z = zm(10.0, 20.0);
-    assert!(!z.overlaps_range(&cv(0.0), &cv(5.0)), "查询区间远低于应不重叠");
-    assert!(!z.overlaps_range(&cv(100.0), &cv(200.0)), "查询区间远高于应不重叠");
+    assert!(
+        !z.overlaps_range(&cv(0.0), &cv(5.0)),
+        "查询区间远低于应不重叠"
+    );
+    assert!(
+        !z.overlaps_range(&cv(100.0), &cv(200.0)),
+        "查询区间远高于应不重叠"
+    );
 }
 
 #[test]

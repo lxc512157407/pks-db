@@ -11,12 +11,12 @@
 //! - ViewData 内部状态边界
 
 use crate::storage::materialized_view::{
-    create_view, query_view, drop_view, list_views,
-    ViewDefinition, ViewType, AggFn, ViewQueryResult,
+    AggFn, ViewDefinition, ViewQueryResult, ViewType, create_view, drop_view, list_views,
+    query_view,
 };
 use crate::storage::observer::ObserverSystem;
-use std::sync::Arc;
 use serde_json::json;
+use std::sync::Arc;
 
 // ============================================================
 // Section 1: ViewDefinition 边界测试
@@ -31,7 +31,9 @@ fn bug_31_001_empty_view_name() {
     let definition = ViewDefinition {
         name: "".to_string(),
         source_table: "test_table".to_string(),
-        view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+        view_type: ViewType::Projection {
+            fields: vec!["id".to_string()],
+        },
     };
 
     let result = create_view(&observers, definition);
@@ -57,7 +59,9 @@ fn bug_31_002_empty_source_table() {
     let definition = ViewDefinition {
         name: "test_view".to_string(),
         source_table: "".to_string(),
-        view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+        view_type: ViewType::Projection {
+            fields: vec!["id".to_string()],
+        },
     };
 
     let result = create_view(&observers, definition);
@@ -83,7 +87,9 @@ fn bug_31_003_oversized_view_name() {
     let definition = ViewDefinition {
         name: long_name.clone(),
         source_table: "test_table".to_string(),
-        view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+        view_type: ViewType::Projection {
+            fields: vec!["id".to_string()],
+        },
     };
 
     let result = create_view(&observers, definition);
@@ -113,14 +119,16 @@ fn bug_31_004_special_char_view_names() {
         "view\nwith\nnewlines",
         "view\twith\ttabs",
         "view\x00with\x00null",
-        "../../etc/passwd",  // 路径穿越尝试
+        "../../etc/passwd", // 路径穿越尝试
     ];
 
     for name in special_names {
         let definition = ViewDefinition {
             name: name.to_string(),
             source_table: "test_table".to_string(),
-            view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+            view_type: ViewType::Projection {
+                fields: vec!["id".to_string()],
+            },
         };
 
         let result = create_view(&observers, definition.clone());
@@ -177,7 +185,9 @@ fn bug_31_006_projection_single_field() {
     let definition = ViewDefinition {
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
-        view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+        view_type: ViewType::Projection {
+            fields: vec!["id".to_string()],
+        },
     };
 
     let result = create_view(&observers, definition);
@@ -195,7 +205,7 @@ fn bug_31_007_projection_duplicate_fields() {
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection {
-            fields: vec!["id".to_string(), "name".to_string(), "id".to_string()]
+            fields: vec!["id".to_string(), "name".to_string(), "id".to_string()],
         },
     };
 
@@ -253,7 +263,7 @@ fn bug_31_009_filter_empty_condition() {
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Filter {
-            condition: std::collections::HashMap::new()
+            condition: std::collections::HashMap::new(),
         },
     };
 
@@ -316,7 +326,9 @@ fn bug_31_011_filter_special_value_conditions() {
         let definition = ViewDefinition {
             name: format!("test_view_{}", desc),
             source_table: "test_table".to_string(),
-            view_type: ViewType::Filter { condition: condition.clone() },
+            view_type: ViewType::Filter {
+                condition: condition.clone(),
+            },
         };
 
         let result = create_view(&observers, definition);
@@ -348,7 +360,7 @@ fn bug_31_012_aggregate_empty_field() {
         source_table: "test_table".to_string(),
         view_type: ViewType::Aggregate {
             field: "".to_string(),
-            function: AggFn::Count
+            function: AggFn::Count,
         },
     };
 
@@ -375,8 +387,8 @@ fn bug_31_013_count_aggregation_function() {
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Aggregate {
-            field: "any_field".to_string(),  // Count 不使用此字段
-            function: AggFn::Count
+            field: "any_field".to_string(), // Count 不使用此字段
+            function: AggFn::Count,
         },
     };
 
@@ -389,8 +401,11 @@ fn bug_31_013_count_aggregation_function() {
     assert!(query_result.is_some(), "应该能查询到聚合视图");
 
     if let Some(ViewQueryResult::Aggregate(result)) = query_result {
-        assert_eq!(result.get("count").and_then(|v| v.as_u64()), Some(0),
-                  "初始 count 应该为 0");
+        assert_eq!(
+            result.get("count").and_then(|v| v.as_u64()),
+            Some(0),
+            "初始 count 应该为 0"
+        );
     }
 }
 
@@ -405,7 +420,7 @@ fn bug_31_014_sum_aggregation_function() {
         source_table: "test_table".to_string(),
         view_type: ViewType::Aggregate {
             field: "amount".to_string(),
-            function: AggFn::Sum
+            function: AggFn::Sum,
         },
     };
 
@@ -416,10 +431,16 @@ fn bug_31_014_sum_aggregation_function() {
     // 验证查询返回正确的初始状态
     let query_result = query_view("test_view");
     if let Some(ViewQueryResult::Aggregate(result)) = query_result {
-        assert_eq!(result.get("count").and_then(|v| v.as_u64()), Some(0),
-                  "初始 count 应该为 0");
-        assert_eq!(result.get("sum").and_then(|v| v.as_f64()), Some(0.0),
-                  "初始 sum 应该为 0.0");
+        assert_eq!(
+            result.get("count").and_then(|v| v.as_u64()),
+            Some(0),
+            "初始 count 应该为 0"
+        );
+        assert_eq!(
+            result.get("sum").and_then(|v| v.as_f64()),
+            Some(0.0),
+            "初始 sum 应该为 0.0"
+        );
     }
 }
 
@@ -434,7 +455,7 @@ fn bug_31_015_avg_aggregation_function() {
         source_table: "test_table".to_string(),
         view_type: ViewType::Aggregate {
             field: "score".to_string(),
-            function: AggFn::Avg
+            function: AggFn::Avg,
         },
     };
 
@@ -445,8 +466,11 @@ fn bug_31_015_avg_aggregation_function() {
     // 验证 count=0 时不返回 avg（避免除零）
     let query_result = query_view("test_view");
     if let Some(ViewQueryResult::Aggregate(result)) = query_result {
-        assert_eq!(result.get("count").and_then(|v| v.as_u64()), Some(0),
-                  "初始 count 应该为 0");
+        assert_eq!(
+            result.get("count").and_then(|v| v.as_u64()),
+            Some(0),
+            "初始 count 应该为 0"
+        );
         // count=0 时不应该有 avg 字段（避免除零）
         assert!(result.get("avg").is_none(), "count=0 时不应该返回 avg");
     }
@@ -548,7 +572,9 @@ fn bug_31_021_drop_view_idempotency() {
     let definition = ViewDefinition {
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
-        view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+        view_type: ViewType::Projection {
+            fields: vec!["id".to_string()],
+        },
     };
 
     // 创建视图
@@ -592,7 +618,7 @@ fn bug_31_023_large_views_list() {
             name: format!("test_view_{}", i),
             source_table: "test_table".to_string(),
             view_type: ViewType::Projection {
-                fields: vec!["id".to_string()]
+                fields: vec!["id".to_string()],
             },
         };
         let _ = create_view(&observers, definition);
@@ -616,7 +642,9 @@ fn bug_31_024_mixed_type_views_list() {
         ViewDefinition {
             name: "projection_view".to_string(),
             source_table: "test_table".to_string(),
-            view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+            view_type: ViewType::Projection {
+                fields: vec!["id".to_string()],
+            },
         },
         ViewDefinition {
             name: "filter_view".to_string(),
@@ -626,7 +654,7 @@ fn bug_31_024_mixed_type_views_list() {
                     let mut cond = std::collections::HashMap::new();
                     cond.insert("status".to_string(), json!("active"));
                     cond
-                }
+                },
             },
         },
         ViewDefinition {
@@ -634,7 +662,7 @@ fn bug_31_024_mixed_type_views_list() {
             source_table: "test_table".to_string(),
             view_type: ViewType::Aggregate {
                 field: "amount".to_string(),
-                function: AggFn::Sum
+                function: AggFn::Sum,
             },
         },
     ];
@@ -662,7 +690,9 @@ fn bug_31_025_concurrent_create_same_view() {
     let definition = ViewDefinition {
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
-        view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+        view_type: ViewType::Projection {
+            fields: vec!["id".to_string()],
+        },
     };
 
     // 尝试多次创建同名视图
@@ -671,7 +701,10 @@ fn bug_31_025_concurrent_create_same_view() {
     let result3 = create_view(&observers, definition);
 
     // 至少应该有一次成功
-    let success_count = [result1, result2, result3].iter().filter(|r| r.is_ok()).count();
+    let success_count = [result1, result2, result3]
+        .iter()
+        .filter(|r| r.is_ok())
+        .count();
     assert!(success_count >= 1, "至少应该有一次创建成功");
 
     // 清理
@@ -687,7 +720,9 @@ fn bug_31_026_concurrent_drop_and_query() {
     let definition = ViewDefinition {
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
-        view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+        view_type: ViewType::Projection {
+            fields: vec!["id".to_string()],
+        },
     };
 
     // 创建视图
@@ -713,7 +748,9 @@ fn bug_31_027_concurrent_list_and_create() {
         let definition = ViewDefinition {
             name: format!("test_view_{}", i),
             source_table: "test_table".to_string(),
-            view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+            view_type: ViewType::Projection {
+                fields: vec!["id".to_string()],
+            },
         };
         let _ = create_view(&observers, definition);
     }
@@ -723,7 +760,9 @@ fn bug_31_027_concurrent_list_and_create() {
     let definition = ViewDefinition {
         name: "new_view".to_string(),
         source_table: "test_table".to_string(),
-        view_type: ViewType::Projection { fields: vec!["id".to_string()] },
+        view_type: ViewType::Projection {
+            fields: vec!["id".to_string()],
+        },
     };
     let create_result = create_view(&observers, definition);
 

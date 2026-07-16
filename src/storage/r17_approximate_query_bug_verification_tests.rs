@@ -40,7 +40,10 @@ fn approx_sum_full_census_with_null_equals_exact_sum() {
         json!({"v": Value::Null}),
     ];
     let r = approx_sum(&data, "v", &full_census_params());
-    assert_eq!(r.estimate, 30.0, "全量普查含 NULL 时 SUM 必须等于精确值 30（忽略 NULL）");
+    assert_eq!(
+        r.estimate, 30.0,
+        "全量普查含 NULL 时 SUM 必须等于精确值 30（忽略 NULL）"
+    );
 }
 
 #[test]
@@ -54,20 +57,22 @@ fn approx_sum_full_census_with_missing_field_equals_exact_sum() {
         json!({"other": 7}),
     ];
     let r = approx_sum(&data, "v", &full_census_params());
-    assert_eq!(r.estimate, 30.0, "全量普查含缺失字段时 SUM 必须等于精确值 30");
+    assert_eq!(
+        r.estimate, 30.0,
+        "全量普查含缺失字段时 SUM 必须等于精确值 30"
+    );
 }
 
 #[test]
 fn approx_sum_full_census_mixed_numeric_and_non_numeric_equals_exact_sum() {
     // 混合数值/字符串 → 非数值跳过：精确 = 10 + 30 = 40。
     // bug 现状：count=2, total=3 → estimate=60。
-    let data = vec![
-        json!({"v": 10}),
-        json!({"v": "text"}),
-        json!({"v": 30}),
-    ];
+    let data = vec![json!({"v": 10}), json!({"v": "text"}), json!({"v": 30})];
     let r = approx_sum(&data, "v", &full_census_params());
-    assert_eq!(r.estimate, 40.0, "全量普查混合类型时 SUM 必须等于精确值 40（跳过非数值）");
+    assert_eq!(
+        r.estimate, 40.0,
+        "全量普查混合类型时 SUM 必须等于精确值 40（跳过非数值）"
+    );
 }
 
 #[test]
@@ -91,11 +96,10 @@ fn approx_sum_full_census_half_missing_not_inflated() {
 #[test]
 fn approx_sum_full_census_negative_values_equals_exact_sum() {
     // 含负数 + 缺失：精确 = 100 + (-50) = 50。
-    let data = vec![
-        json!({"v": 100}),
-        json!({"x": 1}),
-        json!({"v": -50}),
-    ];
+    let data = vec![json!({"v": 100}), json!({"x": 1}), json!({"v": -50})];
     let r = approx_sum(&data, "v", &full_census_params());
-    assert_eq!(r.estimate, 50.0, "全量普查含负数与缺失时 SUM 必须等于精确值 50");
+    assert_eq!(
+        r.estimate, 50.0,
+        "全量普查含负数与缺失时 SUM 必须等于精确值 50"
+    );
 }

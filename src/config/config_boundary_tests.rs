@@ -7,7 +7,7 @@
 //! 遵循铁律 16（测试分离）、铁律 17（AAA 三段式 + 命名规范）、
 //! 铁律 19（错误链断言）、铁律 22（公共断言提取）。
 
-use crate::config::{PksConfig, PKS_CONFIG_VERSION};
+use crate::config::{PKS_CONFIG_VERSION, PksConfig};
 use crate::error::{PksError, PksResult};
 use tempfile::tempdir;
 
@@ -153,7 +153,10 @@ fn load_uses_full_defaults_for_empty_file() {
 
     // Assert — 等价于 PksConfig::default()
     assert_eq!(cfg, PksConfig::default(), "空文件应产生全默认配置");
-    assert_eq!(cfg.version, PKS_CONFIG_VERSION, "version 应被 fill_defaults 补全");
+    assert_eq!(
+        cfg.version, PKS_CONFIG_VERSION,
+        "version 应被 fill_defaults 补全"
+    );
 }
 
 /// load 不存在的文件返回错误（IO 错误经 #[from] 传播，source 链不断裂）。
@@ -237,7 +240,11 @@ fn validate_accepts_pks_config_version() {
     };
 
     // Act + Assert
-    assert!(cfg.validate().is_ok(), "version={} 应通过", PKS_CONFIG_VERSION);
+    assert!(
+        cfg.validate().is_ok(),
+        "version={} 应通过",
+        PKS_CONFIG_VERSION
+    );
 }
 
 /// validate 拒绝 version=0，错误消息含"不支持的配置版本"。
@@ -325,7 +332,10 @@ fn validate_accepts_region_size_upper_bound_4096() {
     cfg.bitcask.region_size_mb = 4096;
 
     // Act + Assert
-    assert!(cfg.validate().is_ok(), "region_size_mb=4096 应通过（上界含）");
+    assert!(
+        cfg.validate().is_ok(),
+        "region_size_mb=4096 应通过（上界含）"
+    );
 }
 
 /// validate 拒绝 region_size_mb=4097（刚超上界），错误消息含"超出上限 4096"。
@@ -515,5 +525,8 @@ fn validate_accepts_max_entries_upper_bound() {
     cfg.semantic_cache.max_entries = 1_000_000;
 
     // Act + Assert
-    assert!(cfg.validate().is_ok(), "max_entries=1000000 应通过（上界含）");
+    assert!(
+        cfg.validate().is_ok(),
+        "max_entries=1000000 应通过（上界含）"
+    );
 }

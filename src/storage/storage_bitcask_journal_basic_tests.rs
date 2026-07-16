@@ -1,7 +1,6 @@
 /// Journal 子模块 — 基础功能测试
 ///
 /// 覆盖单条追加、批量追加、mmap 读取、内存模式、WriteThrough 策略等基础场景。
-
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::journal::{Journal, SyncPolicy};
 
@@ -25,7 +24,9 @@ fn test_append_and_scan() {
 
     let r1 = format::decode_record(&records[0].0).unwrap();
     match r1 {
-        format::Record::Insert { ns_id, key, value, .. } => {
+        format::Record::Insert {
+            ns_id, key, value, ..
+        } => {
             assert_eq!(ns_id, 1);
             assert_eq!(key, b"key1");
             assert_eq!(value, b"val1");
@@ -105,7 +106,8 @@ fn test_multiple_appends_and_recovery() {
     for i in 0..10u32 {
         let key = format!("key_{:04}", i);
         let val = format!("val_{:04}", i);
-        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap();
+        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false)
+            .unwrap();
         journal.append(&p).unwrap();
         payloads.push(p);
     }
@@ -143,10 +145,12 @@ fn test_read_zero_copy() {
     let offset = journal.append(&payload).unwrap();
     journal.sync().unwrap();
 
-    let result = journal.read_zero_copy(offset, payload.len(), |slice| {
-        assert_eq!(slice, &payload[..]);
-        slice.to_vec()
-    }).unwrap();
+    let result = journal
+        .read_zero_copy(offset, payload.len(), |slice| {
+            assert_eq!(slice, &payload[..]);
+            slice.to_vec()
+        })
+        .unwrap();
     assert_eq!(result, payload);
 }
 
@@ -162,7 +166,10 @@ fn test_write_pos_tracking() {
     journal.sync().unwrap();
 
     let pos_after_first = journal.write_pos();
-    assert_eq!(pos_after_first, off1 + p1.len() as u64 + format::FRAME_CRC_SIZE as u64);
+    assert_eq!(
+        pos_after_first,
+        off1 + p1.len() as u64 + format::FRAME_CRC_SIZE as u64
+    );
 
     let p2 = format::encode_insert_payload(1, b"k2", b"v2", 0, false).unwrap();
     let off2 = journal.append(&p2).unwrap();
@@ -170,7 +177,10 @@ fn test_write_pos_tracking() {
 
     assert!(off2 > off1);
     let pos_after_second = journal.write_pos();
-    assert_eq!(pos_after_second, off2 + p2.len() as u64 + format::FRAME_CRC_SIZE as u64);
+    assert_eq!(
+        pos_after_second,
+        off2 + p2.len() as u64 + format::FRAME_CRC_SIZE as u64
+    );
 }
 
 #[test]
@@ -184,12 +194,18 @@ fn test_file_size_tracking() {
     journal.append(&p1).unwrap();
     let size_after_1 = journal.file_size();
     assert!(size_after_1 > 0);
-    assert_eq!(size_after_1, p1.len() as u64 + format::FRAME_OVERHEAD as u64);
+    assert_eq!(
+        size_after_1,
+        p1.len() as u64 + format::FRAME_OVERHEAD as u64
+    );
 
     let p2 = format::encode_insert_payload(1, b"sz2", b"v2", 0, false).unwrap();
     journal.append(&p2).unwrap();
     let size_after_2 = journal.file_size();
-    assert_eq!(size_after_2, size_after_1 + p2.len() as u64 + format::FRAME_OVERHEAD as u64);
+    assert_eq!(
+        size_after_2,
+        size_after_1 + p2.len() as u64 + format::FRAME_OVERHEAD as u64
+    );
 }
 
 #[test]

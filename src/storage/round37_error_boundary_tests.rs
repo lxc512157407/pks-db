@@ -237,7 +237,8 @@ fn test_error_from_io_error() {
 #[test]
 fn test_error_from_json_error() {
     // BUG-37-022: 从 serde_json::Error 转换应该正确工作
-    let json_err: serde_json::Error = serde_json::from_str::<serde_json::Value>("invalid json").unwrap_err();
+    let json_err: serde_json::Error =
+        serde_json::from_str::<serde_json::Value>("invalid json").unwrap_err();
     let pks_err: PksError = json_err.into();
 
     // 应该转换为 Json 错误变体
@@ -330,7 +331,10 @@ fn test_result_map_err() {
 
     assert!(mapped.is_err(), "应该是 Err");
     let error = mapped.unwrap_err();
-    assert!(matches!(error, PksError::Internal(_)), "应该被映射为 Internal 错误");
+    assert!(
+        matches!(error, PksError::Internal(_)),
+        "应该被映射为 Internal 错误"
+    );
 }
 
 #[test]

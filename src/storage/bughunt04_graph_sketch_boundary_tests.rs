@@ -6,7 +6,7 @@
 use crate::storage::graph_stream::sketch::HourglassSketch;
 use crate::storage::graph_stream::types::HourglassConfig;
 use serde_json::json;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // ══════════════════════════════════════════════════════════════
 // 维度 E（异常·反序列化绕过）：cols=0 / heavy_cols=0 触发除零
@@ -33,8 +33,8 @@ fn bughunt04_deserialized_zero_cols_add_edge_must_not_panic() {
         "degree_summary": {},
         "edge_count": 0
     });
-    let mut sketch: HourglassSketch =
-        serde_json::from_str(&malicious_json.to_string()).expect("反序列化应成功（绕过 new() 保护）");
+    let mut sketch: HourglassSketch = serde_json::from_str(&malicious_json.to_string())
+        .expect("反序列化应成功（绕过 new() 保护）");
 
     let result = catch_unwind(AssertUnwindSafe(|| {
         sketch.add_edge("a", "b", 1);

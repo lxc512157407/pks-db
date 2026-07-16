@@ -12,7 +12,9 @@ use crate::storage::bitcask::engine::PksEngine;
 /// 创建测试引擎并初始化命名空间
 fn setup_test_engine() -> PksEngine {
     let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine.create_namespace("test_ns").expect("Failed to create namespace");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create namespace");
     engine
 }
 
@@ -41,7 +43,10 @@ fn test_get_nonexistent_key() {
 
     // Assert
     assert!(result.is_ok(), "Get nonexistent key should not error");
-    assert!(result.unwrap().is_none(), "Nonexistent key should return None");
+    assert!(
+        result.unwrap().is_none(),
+        "Nonexistent key should return None"
+    );
 }
 
 #[test]
@@ -50,7 +55,9 @@ fn test_get_single_byte_key() {
     let engine = setup_test_engine();
     let key = &[1u8];
     let value = b"single_byte_value";
-    engine.insert("test_ns", key, value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, value)
+        .expect("Failed to insert");
 
     // Act - 获取单字节键
     let result = engine.get("test_ns", key);
@@ -59,7 +66,11 @@ fn test_get_single_byte_key() {
     assert!(result.is_ok(), "Get single byte key should succeed");
     let retrieved = result.unwrap();
     assert!(retrieved.is_some(), "Single byte key should exist");
-    assert_eq!(retrieved.unwrap(), value, "Retrieved value should match inserted value");
+    assert_eq!(
+        retrieved.unwrap(),
+        value,
+        "Retrieved value should match inserted value"
+    );
 }
 
 // ==================== 键长度边界测试 ====================
@@ -70,7 +81,9 @@ fn test_get_8_byte_key_direct_index() {
     let engine = setup_test_engine();
     let key_bytes: [u8; 8] = 42i64.to_le_bytes();
     let value = b"eight_byte_value";
-    engine.insert("test_ns", &key_bytes, value).expect("Failed to insert");
+    engine
+        .insert("test_ns", &key_bytes, value)
+        .expect("Failed to insert");
 
     // Act - 获取8字节键（应该使用direct_index）
     let result = engine.get("test_ns", &key_bytes);
@@ -88,7 +101,9 @@ fn test_get_key_shorter_than_8_bytes() {
     let engine = setup_test_engine();
     let short_key: [u8; 4] = [1, 2, 3, 4];
     let value = b"short_key_value";
-    engine.insert("test_ns", &short_key, value).expect("Failed to insert");
+    engine
+        .insert("test_ns", &short_key, value)
+        .expect("Failed to insert");
 
     // Act - 获取4字节键（不使用direct_index）
     let result = engine.get("test_ns", &short_key);
@@ -106,7 +121,9 @@ fn test_get_key_longer_than_8_bytes() {
     let engine = setup_test_engine();
     let long_key: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     let value = b"long_key_value";
-    engine.insert("test_ns", &long_key, value).expect("Failed to insert");
+    engine
+        .insert("test_ns", &long_key, value)
+        .expect("Failed to insert");
 
     // Act - 获取16字节键
     let result = engine.get("test_ns", &long_key);
@@ -124,7 +141,9 @@ fn test_get_very_long_key() {
     let engine = setup_test_engine();
     let long_key = vec![1u8; 1024];
     let value = b"long_key_value";
-    engine.insert("test_ns", &long_key, value).expect("Failed to insert");
+    engine
+        .insert("test_ns", &long_key, value)
+        .expect("Failed to insert");
 
     // Act - 获取1KB键
     let result = engine.get("test_ns", &long_key);
@@ -159,8 +178,13 @@ fn test_get_maximum_key_boundary() {
         // 如果插入失败（超过限制），验证错误信息
         let err = insert_result.unwrap_err();
         let err_msg = err.to_string();
-        assert!(err_msg.contains("key too long") || err_msg.contains("exceeds") || err_msg.contains("too large"),
-                "Expected key size error, got: {}", err_msg);
+        assert!(
+            err_msg.contains("key too long")
+                || err_msg.contains("exceeds")
+                || err_msg.contains("too large"),
+            "Expected key size error, got: {}",
+            err_msg
+        );
     }
 }
 
@@ -170,27 +194,49 @@ fn test_get_maximum_key_boundary() {
 fn test_get_namespace_isolation() {
     // Arrange
     let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine.create_namespace("table1").expect("Failed to create namespace1");
-    engine.create_namespace("table2").expect("Failed to create namespace2");
+    engine
+        .create_namespace("table1")
+        .expect("Failed to create namespace1");
+    engine
+        .create_namespace("table2")
+        .expect("Failed to create namespace2");
 
     let key = b"same_key";
     let value1 = b"value_in_table1";
     let value2 = b"value_in_table2";
-    engine.insert("table1", key, value1).expect("Failed to insert to table1");
-    engine.insert("table2", key, value2).expect("Failed to insert to table2");
+    engine
+        .insert("table1", key, value1)
+        .expect("Failed to insert to table1");
+    engine
+        .insert("table2", key, value2)
+        .expect("Failed to insert to table2");
 
     // Act - 从table1获取键
     let result = engine.get("table1", key);
 
     // Assert
     assert!(result.is_ok(), "Get from table1 should succeed");
-    assert!(result.as_ref().unwrap().is_some(), "Key should exist in table1");
-    assert_eq!(result.unwrap().unwrap(), value1, "Should get value from table1");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Key should exist in table1"
+    );
+    assert_eq!(
+        result.unwrap().unwrap(),
+        value1,
+        "Should get value from table1"
+    );
 
     // 验证table2中获取到不同的值
     let result2 = engine.get("table2", key);
-    assert!(result2.as_ref().unwrap().is_some(), "Key should exist in table2");
-    assert_eq!(result2.unwrap().unwrap(), value2, "Should get value from table2");
+    assert!(
+        result2.as_ref().unwrap().is_some(),
+        "Key should exist in table2"
+    );
+    assert_eq!(
+        result2.unwrap().unwrap(),
+        value2,
+        "Should get value from table2"
+    );
 }
 
 #[test]
@@ -202,9 +248,15 @@ fn test_get_from_nonexistent_namespace() {
     let result = engine.get("nonexistent_namespace", b"some_key");
 
     // Assert - 应该返回错误或None
-    assert!(result.is_ok() || result.is_err(), "Get from nonexistent namespace should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Get from nonexistent namespace should be handled"
+    );
     if let Ok(value) = result {
-        assert!(value.is_none(), "Should return None for nonexistent namespace");
+        assert!(
+            value.is_none(),
+            "Should return None for nonexistent namespace"
+        );
     }
 }
 
@@ -216,7 +268,9 @@ fn test_get_empty_value() {
     let engine = setup_test_engine();
     let key = b"empty_value_key";
     let empty_value = b"";
-    engine.insert("test_ns", key, empty_value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, empty_value)
+        .expect("Failed to insert");
 
     // Act - 获取空值
     let result = engine.get("test_ns", key);
@@ -225,7 +279,11 @@ fn test_get_empty_value() {
     assert!(result.is_ok(), "Get with empty value should succeed");
     let retrieved = result.unwrap();
     assert!(retrieved.is_some(), "Key with empty value should exist");
-    assert_eq!(retrieved.unwrap().len(), 0, "Retrieved value should be empty");
+    assert_eq!(
+        retrieved.unwrap().len(),
+        0,
+        "Retrieved value should be empty"
+    );
 }
 
 #[test]
@@ -234,7 +292,9 @@ fn test_get_small_value() {
     let engine = setup_test_engine();
     let key = b"small_value_key";
     let small_value = vec![1u8; 10];
-    engine.insert("test_ns", key, &small_value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, &small_value)
+        .expect("Failed to insert");
 
     // Act - 获取小值
     let result = engine.get("test_ns", key);
@@ -243,7 +303,11 @@ fn test_get_small_value() {
     assert!(result.is_ok(), "Get with small value should succeed");
     let retrieved = result.unwrap();
     assert!(retrieved.is_some(), "Key with small value should exist");
-    assert_eq!(retrieved.unwrap(), small_value, "Retrieved value should match");
+    assert_eq!(
+        retrieved.unwrap(),
+        small_value,
+        "Retrieved value should match"
+    );
 }
 
 #[test]
@@ -252,7 +316,9 @@ fn test_get_medium_value() {
     let engine = setup_test_engine();
     let key = b"medium_value_key";
     let medium_value = vec![1u8; 1024]; // 1KB
-    engine.insert("test_ns", key, &medium_value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, &medium_value)
+        .expect("Failed to insert");
 
     // Act - 获取中等值
     let result = engine.get("test_ns", key);
@@ -261,7 +327,11 @@ fn test_get_medium_value() {
     assert!(result.is_ok(), "Get with medium value should succeed");
     let retrieved = result.unwrap();
     assert!(retrieved.is_some(), "Key with medium value should exist");
-    assert_eq!(retrieved.unwrap(), medium_value, "Retrieved value should match");
+    assert_eq!(
+        retrieved.unwrap(),
+        medium_value,
+        "Retrieved value should match"
+    );
 }
 
 #[test]
@@ -270,7 +340,9 @@ fn test_get_large_value() {
     let engine = setup_test_engine();
     let key = b"large_value_key";
     let large_value = vec![1u8; 10240]; // 10KB
-    engine.insert("test_ns", key, &large_value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, &large_value)
+        .expect("Failed to insert");
 
     // Act - 获取大值
     let result = engine.get("test_ns", key);
@@ -279,7 +351,11 @@ fn test_get_large_value() {
     assert!(result.is_ok(), "Get with large value should succeed");
     let retrieved = result.unwrap();
     assert!(retrieved.is_some(), "Key with large value should exist");
-    assert_eq!(retrieved.unwrap(), large_value, "Retrieved value should match");
+    assert_eq!(
+        retrieved.unwrap(),
+        large_value,
+        "Retrieved value should match"
+    );
 }
 
 #[test]
@@ -288,7 +364,9 @@ fn test_get_very_large_value() {
     let engine = setup_test_engine();
     let key = b"very_large_value_key";
     let very_large_value = vec![1u8; 102400]; // 100KB
-    engine.insert("test_ns", key, &very_large_value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, &very_large_value)
+        .expect("Failed to insert");
 
     // Act - 获取超大值
     let result = engine.get("test_ns", key);
@@ -296,8 +374,15 @@ fn test_get_very_large_value() {
     // Assert
     assert!(result.is_ok(), "Get with very large value should succeed");
     let retrieved = result.unwrap();
-    assert!(retrieved.is_some(), "Key with very large value should exist");
-    assert_eq!(retrieved.unwrap(), very_large_value, "Retrieved value should match");
+    assert!(
+        retrieved.is_some(),
+        "Key with very large value should exist"
+    );
+    assert_eq!(
+        retrieved.unwrap(),
+        very_large_value,
+        "Retrieved value should match"
+    );
 }
 
 // ==================== 并发读取测试 ====================
@@ -308,7 +393,9 @@ fn test_concurrent_get_same_key() {
     let engine = setup_test_engine();
     let key = b"concurrent_key";
     let value = b"concurrent_value";
-    engine.insert("test_ns", key, value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, value)
+        .expect("Failed to insert");
 
     // Act - 并发读取相同键（多次读取同一引擎实例）
     let handle1 = {
@@ -316,8 +403,12 @@ fn test_concurrent_get_same_key() {
         std::thread::spawn(move || {
             // 在独立线程中创建新引擎实例
             let new_engine = PksEngine::open_memory().expect("Failed to create engine");
-            new_engine.create_namespace("test_ns").expect("Failed to create ns");
-            new_engine.insert("test_ns", &key, value).expect("Failed to insert in thread");
+            new_engine
+                .create_namespace("test_ns")
+                .expect("Failed to create ns");
+            new_engine
+                .insert("test_ns", &key, value)
+                .expect("Failed to insert in thread");
             new_engine.get("test_ns", &key)
         })
     };
@@ -327,8 +418,12 @@ fn test_concurrent_get_same_key() {
         std::thread::spawn(move || {
             // 在独立线程中创建新引擎实例
             let new_engine = PksEngine::open_memory().expect("Failed to create engine");
-            new_engine.create_namespace("test_ns").expect("Failed to create ns");
-            new_engine.insert("test_ns", &key, value).expect("Failed to insert in thread");
+            new_engine
+                .create_namespace("test_ns")
+                .expect("Failed to create ns");
+            new_engine
+                .insert("test_ns", &key, value)
+                .expect("Failed to insert in thread");
             new_engine.get("test_ns", &key)
         })
     };
@@ -337,9 +432,18 @@ fn test_concurrent_get_same_key() {
     let result2 = handle2.join().unwrap();
 
     // Assert - 两个读取都应该成功（每个线程有自己的引擎实例）
-    assert!(result1.is_ok() && result2.is_ok(), "Both concurrent gets should succeed");
-    assert!(result1.unwrap().is_some(), "First get should find the key in its engine");
-    assert!(result2.unwrap().is_some(), "Second get should find the key in its engine");
+    assert!(
+        result1.is_ok() && result2.is_ok(),
+        "Both concurrent gets should succeed"
+    );
+    assert!(
+        result1.unwrap().is_some(),
+        "First get should find the key in its engine"
+    );
+    assert!(
+        result2.unwrap().is_some(),
+        "Second get should find the key in its engine"
+    );
 }
 
 #[test]
@@ -351,22 +455,27 @@ fn test_concurrent_get_different_keys() {
     for i in 1u8..=10 {
         let key = [i; 8];
         let value = vec![i; 8];
-        engine.insert("test_ns", &key, &value).expect("Failed to insert");
+        engine
+            .insert("test_ns", &key, &value)
+            .expect("Failed to insert");
     }
 
     // Act - 并发读取不同键
-    let handles: Vec<_> = (1u8..=10).map(|i| {
-        let engine = setup_test_engine();
-        let key = [i; 8];
-        std::thread::spawn(move || {
-            engine.get("test_ns", &key)
+    let handles: Vec<_> = (1u8..=10)
+        .map(|i| {
+            let engine = setup_test_engine();
+            let key = [i; 8];
+            std::thread::spawn(move || engine.get("test_ns", &key))
         })
-    }).collect();
+        .collect();
 
     // Assert - 所有读取都应该成功
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(result.is_ok() || result.is_err(), "Concurrent get should complete");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "Concurrent get should complete"
+        );
         if let Ok(Some(_)) = result {
             // Successfully retrieved
         } else if let Ok(None) = result {
@@ -387,15 +496,24 @@ fn test_get_after_insert() {
     let value = b"test_value";
 
     // 先插入
-    engine.insert("test_ns", key, value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, value)
+        .expect("Failed to insert");
 
     // Act - 插入后立即读取
     let result = engine.get("test_ns", key);
 
     // Assert
     assert!(result.is_ok(), "Get after insert should succeed");
-    assert!(result.as_ref().unwrap().is_some(), "Key should exist after insert");
-    assert_eq!(result.unwrap().unwrap(), value, "Value should match inserted value");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Key should exist after insert"
+    );
+    assert_eq!(
+        result.unwrap().unwrap(),
+        value,
+        "Value should match inserted value"
+    );
 }
 
 #[test]
@@ -406,21 +524,39 @@ fn test_get_after_update() {
     let old_value = b"old_value";
     let new_value = b"new_value";
 
-    engine.insert("test_ns", key, old_value).expect("Failed to insert old value");
+    engine
+        .insert("test_ns", key, old_value)
+        .expect("Failed to insert old value");
 
     // 验证旧值
     let get_before = engine.get("test_ns", key);
-    assert!(get_before.as_ref().unwrap().is_some(), "Key should exist before update");
-    assert_eq!(get_before.unwrap().unwrap(), old_value, "Should get old value");
+    assert!(
+        get_before.as_ref().unwrap().is_some(),
+        "Key should exist before update"
+    );
+    assert_eq!(
+        get_before.unwrap().unwrap(),
+        old_value,
+        "Should get old value"
+    );
 
     // Act - 更新后读取
-    engine.insert("test_ns", key, new_value).expect("Failed to insert new value");
+    engine
+        .insert("test_ns", key, new_value)
+        .expect("Failed to insert new value");
     let get_after = engine.get("test_ns", key);
 
     // Assert
     assert!(get_after.is_ok(), "Get after update should succeed");
-    assert!(get_after.as_ref().unwrap().is_some(), "Key should exist after update");
-    assert_eq!(get_after.unwrap().unwrap(), new_value, "Should get new value");
+    assert!(
+        get_after.as_ref().unwrap().is_some(),
+        "Key should exist after update"
+    );
+    assert_eq!(
+        get_after.unwrap().unwrap(),
+        new_value,
+        "Should get new value"
+    );
 }
 
 #[test]
@@ -429,11 +565,16 @@ fn test_get_after_delete() {
     let engine = setup_test_engine();
     let key = b"delete_key";
     let value = b"delete_value";
-    engine.insert("test_ns", key, value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, value)
+        .expect("Failed to insert");
 
     // 验证键存在
     let get_before = engine.get("test_ns", key);
-    assert!(get_before.unwrap().is_some(), "Key should exist before delete");
+    assert!(
+        get_before.unwrap().is_some(),
+        "Key should exist before delete"
+    );
 
     // Act - 删除后读取
     engine.remove("test_ns", key).expect("Failed to delete");
@@ -441,7 +582,10 @@ fn test_get_after_delete() {
 
     // Assert
     assert!(get_after.is_ok(), "Get after delete should succeed");
-    assert!(get_after.unwrap().is_none(), "Key should not exist after delete");
+    assert!(
+        get_after.unwrap().is_none(),
+        "Key should not exist after delete"
+    );
 }
 
 // ==================== 边界值和异常值测试 ====================
@@ -452,13 +596,18 @@ fn test_get_with_null_byte_in_key() {
     let engine = setup_test_engine();
     let key_with_null = b"key\x00with\x00null";
     let value = b"null_key_value";
-    engine.insert("test_ns", key_with_null, value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key_with_null, value)
+        .expect("Failed to insert");
 
     // Act
     let result = engine.get("test_ns", key_with_null);
 
     // Assert - 应该优雅处理
-    assert!(result.is_ok() || result.is_err(), "Key with null bytes should be handled gracefully");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Key with null bytes should be handled gracefully"
+    );
     if let Ok(retrieved) = result {
         assert!(retrieved.is_some(), "Key with null bytes should exist");
         assert_eq!(retrieved.unwrap(), value, "Value should match");
@@ -471,13 +620,18 @@ fn test_get_with_unicode_key() {
     let engine = setup_test_engine();
     let unicode_key = "键_unicode_键名";
     let value = b"unicode_value";
-    engine.insert("test_ns", unicode_key.as_bytes(), value).expect("Failed to insert");
+    engine
+        .insert("test_ns", unicode_key.as_bytes(), value)
+        .expect("Failed to insert");
 
     // Act
     let result = engine.get("test_ns", unicode_key.as_bytes());
 
     // Assert - 应该优雅处理
-    assert!(result.is_ok() || result.is_err(), "Unicode key should be handled gracefully");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Unicode key should be handled gracefully"
+    );
     if let Ok(retrieved) = result {
         assert!(retrieved.is_some(), "Unicode key should exist");
         assert_eq!(retrieved.unwrap(), value, "Value should match");
@@ -490,7 +644,9 @@ fn test_get_binary_data() {
     let engine = setup_test_engine();
     let key = b"binary_key";
     let binary_value: Vec<u8> = (0u8..=255).collect(); // 所有字节值
-    engine.insert("test_ns", key, &binary_value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, &binary_value)
+        .expect("Failed to insert");
 
     // Act
     let result = engine.get("test_ns", key);
@@ -499,7 +655,11 @@ fn test_get_binary_data() {
     assert!(result.is_ok(), "Get binary data should succeed");
     let retrieved = result.unwrap();
     assert!(retrieved.is_some(), "Binary data key should exist");
-    assert_eq!(retrieved.unwrap(), binary_value, "Binary data should match exactly");
+    assert_eq!(
+        retrieved.unwrap(),
+        binary_value,
+        "Binary data should match exactly"
+    );
 }
 
 // ==================== 性能测试 ====================
@@ -514,7 +674,9 @@ fn test_get_performance_with_many_keys() {
     for i in 0u64..1000 {
         let key = i.to_le_bytes();
         keys.push(key);
-        engine.insert("test_ns", &key, &vec![i as u8; 8]).expect("Failed to insert");
+        engine
+            .insert("test_ns", &key, &vec![i as u8; 8])
+            .expect("Failed to insert");
     }
 
     // Act - 读取所有键
@@ -528,7 +690,11 @@ fn test_get_performance_with_many_keys() {
     let duration = start.elapsed();
 
     // Assert - 性能应该在合理范围内（1000次读取 < 5秒）
-    assert!(duration.as_secs() < 5, "Getting 1000 keys should take less than 5 seconds, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 5,
+        "Getting 1000 keys should take less than 5 seconds, took {:?}",
+        duration
+    );
     assert_eq!(found_count, 1000, "Should find all 1000 keys");
 }
 
@@ -538,7 +704,9 @@ fn test_get_multiple_times_same_key() {
     let engine = setup_test_engine();
     let key = b"repeated_get_key";
     let value = b"repeated_value";
-    engine.insert("test_ns", key, value).expect("Failed to insert");
+    engine
+        .insert("test_ns", key, value)
+        .expect("Failed to insert");
 
     // Act - 多次读取同一键
     let result1 = engine.get("test_ns", key);
@@ -548,8 +716,10 @@ fn test_get_multiple_times_same_key() {
     let result5 = engine.get("test_ns", key);
 
     // Assert - 所有读取都应该返回相同值
-    assert!(result1.is_ok() && result2.is_ok() && result3.is_ok() && result4.is_ok() && result5.is_ok(),
-            "All gets should succeed");
+    assert!(
+        result1.is_ok() && result2.is_ok() && result3.is_ok() && result4.is_ok() && result5.is_ok(),
+        "All gets should succeed"
+    );
     assert_eq!(result1.unwrap().unwrap(), value, "First get should match");
     assert_eq!(result2.unwrap().unwrap(), value, "Second get should match");
     assert_eq!(result3.unwrap().unwrap(), value, "Third get should match");

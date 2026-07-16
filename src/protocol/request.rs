@@ -47,8 +47,12 @@ pub struct DsqpRequest {
     ///
     /// 客户端预编译过滤条件后获得的 ID，后续查询携带此 ID，
     /// 服务端跳过过滤条件解析，直接使用已编译的过滤计划，降低 10-30% 查询延迟。
+    ///
+    /// P1 性能优化：使用 Arc<str> 替代 String 避免不必要的克隆开销。
+    /// Filter ID 通常在多个请求间共享（只读），Arc 引用计数更高效。
+    /// serde rc feature 已启用，Arc<str> 可正常序列化/反序列化。
     #[serde(default)]
-    pub filter_id: Option<String>,
+    pub filter_id: Option<std::sync::Arc<str>>,
     #[serde(default)]
     pub query_text: Option<String>,
     #[serde(default)]

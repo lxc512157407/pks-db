@@ -43,13 +43,28 @@ fn encode_neg_one_maps_below_zero() {
     let e_neg1 = encode_i64_ordered(-1);
     let e_zero = encode_i64_ordered(0);
     assert_eq!(e_neg1, 0x7FFF_FFFF_FFFF_FFFF);
-    assert!(e_neg1 < e_zero, "enc(-1)={} 必须小于 enc(0)={}", e_neg1, e_zero);
+    assert!(
+        e_neg1 < e_zero,
+        "enc(-1)={} 必须小于 enc(0)={}",
+        e_neg1,
+        e_zero
+    );
 }
 
 #[test]
 fn encode_is_bijective_roundtrip() {
     // enc 是对 u64 的双射：解码 = enc（自反，因为 XOR 自反）
-    for v in [i64::MIN, -1, 0, 1, i64::MAX, 42, -42, i64::MIN / 2, i64::MAX / 2] {
+    for v in [
+        i64::MIN,
+        -1,
+        0,
+        1,
+        i64::MAX,
+        42,
+        -42,
+        i64::MIN / 2,
+        i64::MAX / 2,
+    ] {
         let enc = encode_i64_ordered(v);
         // XOR 0x8000... 两次还原
         let dec = (enc ^ 0x8000_0000_0000_0000) as i64;
@@ -79,7 +94,10 @@ fn encode_preserves_order_boundary_pairs() {
         assert!(
             ea < eb,
             "保序破坏: a={} (< b={}) 但 enc(a)={:x} >= enc(b)={:x}",
-            a, b, ea, eb
+            a,
+            b,
+            ea,
+            eb
         );
     }
 }
@@ -120,7 +138,9 @@ fn encode_order_matches_i64_cmp_random_sample() {
     // 不用 Rand（变异测试确定性优先），用线性同余生成伪随机
     let mut state: u64 = 0x1234_5678_9abc_def0;
     let mut next = || {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         state as i64
     };
     let samples: Vec<i64> = (0..5000).map(|_| next()).collect();
@@ -282,7 +302,10 @@ fn eval_filter_negative_vs_positive_ordering() {
     let pos_filter = enc_i64(1);
     // -1 < 1, 所以 field(-1) LT filter(1)
     assert!(eval_filter_binary(&neg_field, &pos_filter, 4), "LT 应成立");
-    assert!(!eval_filter_binary(&neg_field, &pos_filter, 2), "GT 不应成立");
+    assert!(
+        !eval_filter_binary(&neg_field, &pos_filter, 2),
+        "GT 不应成立"
+    );
 }
 
 // ==================== f64 total-order 编码（直接 vs JSON 路径一致性）====================
@@ -295,10 +318,7 @@ fn enc_f64_direct(f: f64) -> Vec<u8> {
 
 fn enc_f64_json(f: f64) -> Vec<u8> {
     let mut buf = Vec::new();
-    encode_value_to_bytes(
-        &CompactValue::Json(serde_json::json!(f)),
-        &mut buf,
-    );
+    encode_value_to_bytes(&CompactValue::Json(serde_json::json!(f)), &mut buf);
     buf
 }
 
@@ -345,4 +365,3 @@ fn f64_direct_and_json_paths_agree() {
         );
     }
 }
-

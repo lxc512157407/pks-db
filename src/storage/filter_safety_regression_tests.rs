@@ -4,8 +4,8 @@
 //! unwrap_or()/unwrap_or_default() 静默降级，导致类型错误的查询意外匹配全部行
 //! （数据泄露 / 全表扫描）。修复后类型不匹配降级为 Eq(Null)（只匹配 null 值）。
 
-use crate::protocol::filter::{parse_filter, FilterOp};
-use serde_json::{json, Value};
+use crate::protocol::filter::{FilterOp, parse_filter};
+use serde_json::{Value, json};
 
 /// 辅助：解析 `{"field": {op_key: value}}` 形式的过滤器
 fn parse_field_op(op_key: &str, value: Value) -> FilterOp {

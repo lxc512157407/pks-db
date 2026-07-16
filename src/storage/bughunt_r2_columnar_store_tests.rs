@@ -57,13 +57,19 @@ fn bughunt_compare_int64_vs_float64_should_not_be_equal() {
 
 #[test]
 fn bughunt_compare_int64_vs_string_should_not_be_equal() {
-    let result = compare_values(&ColumnValue::Int64(42), &ColumnValue::String("hello".to_string()));
+    let result = compare_values(
+        &ColumnValue::Int64(42),
+        &ColumnValue::String("hello".to_string()),
+    );
     assert_ne!(result, Ordering::Equal, "Int64 vs String 不应返回 Equal");
 }
 
 #[test]
 fn bughunt_compare_string_vs_bool_should_not_be_equal() {
-    let result = compare_values(&ColumnValue::String("a".to_string()), &ColumnValue::Bool(true));
+    let result = compare_values(
+        &ColumnValue::String("a".to_string()),
+        &ColumnValue::Bool(true),
+    );
     assert_ne!(result, Ordering::Equal, "String vs Bool 不应返回 Equal");
 }
 
@@ -122,21 +128,24 @@ fn bughunt_compare_same_type_float64() {
 #[test]
 fn bughunt_compare_float64_nan() {
     // NaN partial_cmp 返回 None → unwrap_or(Equal) → Equal
-    let result = compare_values(
-        &ColumnValue::Float64(f64::NAN),
-        &ColumnValue::Float64(1.0),
-    );
+    let result = compare_values(&ColumnValue::Float64(f64::NAN), &ColumnValue::Float64(1.0));
     assert_eq!(result, Ordering::Equal, "NaN partial_cmp 返回 None → Equal");
 }
 
 #[test]
 fn bughunt_compare_float64_infinities() {
     assert_eq!(
-        compare_values(&ColumnValue::Float64(f64::NEG_INFINITY), &ColumnValue::Float64(f64::INFINITY)),
+        compare_values(
+            &ColumnValue::Float64(f64::NEG_INFINITY),
+            &ColumnValue::Float64(f64::INFINITY)
+        ),
         Ordering::Less
     );
     assert_eq!(
-        compare_values(&ColumnValue::Float64(f64::INFINITY), &ColumnValue::Float64(f64::NEG_INFINITY)),
+        compare_values(
+            &ColumnValue::Float64(f64::INFINITY),
+            &ColumnValue::Float64(f64::NEG_INFINITY)
+        ),
         Ordering::Greater
     );
 }
@@ -144,15 +153,24 @@ fn bughunt_compare_float64_infinities() {
 #[test]
 fn bughunt_compare_same_type_string() {
     assert_eq!(
-        compare_values(&ColumnValue::String("abc".to_string()), &ColumnValue::String("abd".to_string())),
+        compare_values(
+            &ColumnValue::String("abc".to_string()),
+            &ColumnValue::String("abd".to_string())
+        ),
         Ordering::Less
     );
     assert_eq!(
-        compare_values(&ColumnValue::String("z".to_string()), &ColumnValue::String("a".to_string())),
+        compare_values(
+            &ColumnValue::String("z".to_string()),
+            &ColumnValue::String("a".to_string())
+        ),
         Ordering::Greater
     );
     assert_eq!(
-        compare_values(&ColumnValue::String("hello".to_string()), &ColumnValue::String("hello".to_string())),
+        compare_values(
+            &ColumnValue::String("hello".to_string()),
+            &ColumnValue::String("hello".to_string())
+        ),
         Ordering::Equal
     );
 }
@@ -219,16 +237,31 @@ fn bughunt_max_aggregation_mixed_types_bug() {
 
 #[test]
 fn bughunt_values_equal_cross_type_false() {
-    assert!(!values_equal(&ColumnValue::Int64(1), &ColumnValue::Float64(1.0)));
-    assert!(!values_equal(&ColumnValue::Int64(1), &ColumnValue::String("1".to_string())));
-    assert!(!values_equal(&ColumnValue::Bool(true), &ColumnValue::Int64(1)));
+    assert!(!values_equal(
+        &ColumnValue::Int64(1),
+        &ColumnValue::Float64(1.0)
+    ));
+    assert!(!values_equal(
+        &ColumnValue::Int64(1),
+        &ColumnValue::String("1".to_string())
+    ));
+    assert!(!values_equal(
+        &ColumnValue::Bool(true),
+        &ColumnValue::Int64(1)
+    ));
     assert!(!values_equal(&ColumnValue::Null, &ColumnValue::Int64(0)));
 }
 
 #[test]
 fn bughunt_values_equal_same_type() {
-    assert!(values_equal(&ColumnValue::Int64(42), &ColumnValue::Int64(42)));
-    assert!(!values_equal(&ColumnValue::Int64(42), &ColumnValue::Int64(43)));
+    assert!(values_equal(
+        &ColumnValue::Int64(42),
+        &ColumnValue::Int64(42)
+    ));
+    assert!(!values_equal(
+        &ColumnValue::Int64(42),
+        &ColumnValue::Int64(43)
+    ));
     assert!(values_equal(&ColumnValue::Null, &ColumnValue::Null));
     assert!(values_equal(
         &ColumnValue::String("abc".to_string()),
@@ -246,7 +279,11 @@ fn bughunt_as_f64_large_int64_precision_loss() {
     let val = ColumnValue::Int64(i64::MAX);
     let f = val.as_f64().unwrap();
     // f64 精度只能表示 ~2^52 精确整数，i64::MAX 超出此范围
-    assert_eq!(f as i64, i64::MAX, "i64::MAX 转 f64 再转回 i64 可能丢失精度");
+    assert_eq!(
+        f as i64,
+        i64::MAX,
+        "i64::MAX 转 f64 再转回 i64 可能丢失精度"
+    );
     // 实际上 f != i64::MAX as f64，因为 f64 无法精确表示 i64::MAX
     // 这是已知的精度限制，不是 panic bug
 }
@@ -572,8 +609,11 @@ fn bughunt_filter_scan_with_range_empty_table() {
 fn bughunt_filter_scan_with_range_nonexistent_column() {
     let schema = make_schema("t", &[("a", ColumnType::Int64)]);
     let table = ColumnarTable::new(schema);
-    let result =
-        table.filter_scan_with_range("nonexistent", &ColumnValue::Int64(0), &ColumnValue::Int64(10));
+    let result = table.filter_scan_with_range(
+        "nonexistent",
+        &ColumnValue::Int64(0),
+        &ColumnValue::Int64(10),
+    );
     assert!(result.is_empty());
 }
 

@@ -1,6 +1,6 @@
 //! Bug verification: Actuate operations bypass validation when table doesn't exist
-use crate::protocol::{DsqpOperation, DsqpRequest};
 use crate::PksDb;
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
 #[test]
@@ -25,9 +25,15 @@ fn verify_actuate_bug_with_nonexistent_table() {
             let error_msg = e.to_string();
             // BUG: We get "表不存在" instead of "非法字符"
             // This proves validation is bypassed!
-            assert!(error_msg.contains("表不存在"),
-                    "Should fail with table error (validation bypassed), got: {}", error_msg);
-            println!("BUG CONFIRMED: Error is '{}', not security validation", error_msg);
+            assert!(
+                error_msg.contains("表不存在"),
+                "Should fail with table error (validation bypassed), got: {}",
+                error_msg
+            );
+            println!(
+                "BUG CONFIRMED: Error is '{}', not security validation",
+                error_msg
+            );
         }
     }
 }
@@ -62,8 +68,11 @@ fn verify_actuate_works_with_existing_table() {
         Err(e) => {
             let error_msg = e.to_string();
             // With existing table, validation DOES run
-            assert!(error_msg.contains("非法字符") || error_msg.contains("危险"),
-                    "Should fail with security validation, got: {}", error_msg);
+            assert!(
+                error_msg.contains("非法字符") || error_msg.contains("危险"),
+                "Should fail with security validation, got: {}",
+                error_msg
+            );
             println!("GOOD: With existing table, error is '{}'", error_msg);
         }
     }

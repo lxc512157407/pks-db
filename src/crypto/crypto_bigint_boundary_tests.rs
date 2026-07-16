@@ -327,7 +327,12 @@ fn u256_from_u32_slice_accepts_more_than_8() {
 #[test]
 fn u256_bytes_be_roundtrip_identity() {
     // Arrange
-    let original = U256::new(0x1122334455667788, 0x99AABBCCDDEEFF00, 0x0123456789ABCDEF, 0xFEDCBA9876543210);
+    let original = U256::new(
+        0x1122334455667788,
+        0x99AABBCCDDEEFF00,
+        0x0123456789ABCDEF,
+        0xFEDCBA9876543210,
+    );
 
     // Act
     let bytes = original.to_bytes_be();
@@ -356,7 +361,12 @@ fn u256_to_hex_produces_64_lowercase_chars() {
 #[test]
 fn u256_u32_slice_roundtrip_identity() {
     // Arrange
-    let original = U256::new(0x1122334455667788, 0x99AABBCCDDEEFF00, 0x0123456789ABCDEF, 0xFEDCBA9876543210);
+    let original = U256::new(
+        0x1122334455667788,
+        0x99AABBCCDDEEFF00,
+        0x0123456789ABCDEF,
+        0xFEDCBA9876543210,
+    );
     let mut buf = [0u32; 8];
 
     // Act
@@ -383,7 +393,10 @@ fn kat_fermat_inverse_mod_97() {
 
     // Assert — 5 · 5^95 ≡ 1 (mod 97)
     assert_eq!(product, U256::ONE, "费马小定理：a·a^(p-2) ≡ 1 (mod p)");
-    assert_eq!(inv.words[0], 39, "5^(-1) mod 97 = 39（手工验证：5·39=195=2·97+1）");
+    assert_eq!(
+        inv.words[0], 39,
+        "5^(-1) mod 97 = 39（手工验证：5·39=195=2·97+1）"
+    );
 }
 
 /// KAT-2：(p-1) · inv(p-1) mod p = 1，且 inv(p-1) = p-1（自逆）。
@@ -664,8 +677,7 @@ fn u512_mul_wide_max_max_exact_shape() {
 
     // Assert — 高 4 word（bit 257~511 全 1）
     assert_eq!(
-        prod.words[4],
-        0xFFFFFFFFFFFFFFFE,
+        prod.words[4], 0xFFFFFFFFFFFFFFFE,
         "bit 256 = 0, bit 257~319 = 1"
     );
     assert_eq!(prod.words[5], u64::MAX, "bit 320~383 全 1");
@@ -723,7 +735,12 @@ fn u512_mod_reduce_p_times_2_pow_128_is_zero() {
 #[case::zero(U256::ZERO)]
 #[case::one(U256::ONE)]
 #[case::max(U256_MAX)]
-#[case::mid(U256::new(0x1122334455667788, 0x99AABBCCDDEEFF00, 0x0123456789ABCDEF, 0xFEDCBA9876543210))]
+#[case::mid(U256::new(
+    0x1122334455667788,
+    0x99AABBCCDDEEFF00,
+    0x0123456789ABCDEF,
+    0xFEDCBA9876543210
+))]
 fn u256_sqr_wide_equals_mul_wide_self(#[case] x: U256) {
     // Act
     let sqr = x.sqr_wide();

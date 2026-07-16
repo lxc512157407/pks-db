@@ -1,6 +1,8 @@
 /// auto_embed 模块测试
-
-use crate::storage::auto_embed::{PassthroughProvider, DummyProvider, RemoteProvider, RemoteProviderConfig, AutoEmbedManager, EmbedConfig, EmbeddingProvider};
+use crate::storage::auto_embed::{
+    AutoEmbedManager, DummyProvider, EmbedConfig, EmbeddingProvider, PassthroughProvider,
+    RemoteProvider, RemoteProviderConfig,
+};
 
 #[test]
 fn test_passthrough_provider() {
@@ -24,7 +26,11 @@ fn test_dummy_provider_normalized() {
     let p = DummyProvider::new(128);
     let v = p.embed("test text").unwrap();
     let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    assert!((norm - 1.0).abs() < 0.01, "vector should be normalized, norm = {}", norm);
+    assert!(
+        (norm - 1.0).abs() < 0.01,
+        "vector should be normalized, norm = {}",
+        norm
+    );
 }
 
 #[test]

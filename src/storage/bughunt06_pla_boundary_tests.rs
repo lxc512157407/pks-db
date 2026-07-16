@@ -4,7 +4,7 @@
 //! 核心不变量：predict 对大 f64 key 不应返回 u64::MAX（饱和转换导致错误位置）。
 
 use crate::storage::learned_index_pla::pla::PiecewiseLinearIndex;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // ══════════════════════════════════════════════════════════════
 // 维度 B（边界·精度丢失）：predict 中 key as f32 丢失精度
@@ -69,11 +69,7 @@ fn bughunt06_predict_negative_key_no_panic() {
 
     let (pos, _err) = pla.predict(-500.0);
 
-    assert!(
-        pos >= 0,
-        "负 key 预测位置应 >= 0（实际: {}）",
-        pos
-    );
+    assert!(pos >= 0, "负 key 预测位置应 >= 0（实际: {}）", pos);
 }
 
 // ══════════════════════════════════════════════════════════════

@@ -62,11 +62,7 @@ fn find_exact_tolerance_boundary_is_strictly_less_than_one_e_minus_ten() {
     let boundary_hit = idx.find_exact(at_boundary);
 
     // Assert
-    assert_eq!(
-        near_hit,
-        vec![1, 2],
-        "差值小于 1e-10 的连续项应被视为相等"
-    );
+    assert_eq!(near_hit, vec![1, 2], "差值小于 1e-10 的连续项应被视为相等");
     assert_eq!(
         boundary_hit,
         vec![3],

@@ -57,7 +57,11 @@ fn compare_distance_paths_throughput() {
     println!("判定：pipelined 是否在 large size 下明显 < one_shot 且 < chunked_seq？");
 
     for &n in &[50_000usize, 500_000] {
-        println!("\n--- n = {} 向量 ({} MiB data) ---", n, n * dim * 4 / (1024 * 1024));
+        println!(
+            "\n--- n = {} 向量 ({} MiB data) ---",
+            n,
+            n * dim * 4 / (1024 * 1024)
+        );
         let query = vec![0.5f32; dim];
         let data = make_data(n, dim, 7);
 
@@ -65,10 +69,12 @@ fn compare_distance_paths_throughput() {
             ctx.batch_distance_l2(&query, &data, dim).unwrap()
         });
         let chunked = time_path("chunked_seq", n, iters, || {
-            ctx.batch_distance_l2_chunked(&query, &data, dim, chunk).unwrap()
+            ctx.batch_distance_l2_chunked(&query, &data, dim, chunk)
+                .unwrap()
         });
         let piped = time_path("pipelined", n, iters, || {
-            ctx.batch_distance_l2_pipelined(&query, &data, dim, chunk).unwrap()
+            ctx.batch_distance_l2_pipelined(&query, &data, dim, chunk)
+                .unwrap()
         });
 
         let baseline = one.min(chunked);

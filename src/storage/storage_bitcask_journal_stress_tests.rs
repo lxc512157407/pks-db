@@ -2,7 +2,6 @@
 ///
 /// 覆盖大量条目压力测试、并发写入安全、大 payload、
 /// 多批次写入、read_zero_copy 慢速路径、文件大小单调增长等场景。
-
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::journal::{Journal, SyncPolicy};
 use std::sync::Arc;
@@ -18,7 +17,8 @@ fn test_stress_many_entries() {
     for i in 0..count {
         let key = format!("stress_{:06}", i);
         let val = format!("value_{:06}", i);
-        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap();
+        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false)
+            .unwrap();
         journal.append(&p).unwrap();
     }
     journal.sync().unwrap();
@@ -28,7 +28,12 @@ fn test_stress_many_entries() {
 
     let first = format::decode_record(&records[0].0).unwrap();
     match first {
-        format::Record::Insert { key, value, expires_at, .. } => {
+        format::Record::Insert {
+            key,
+            value,
+            expires_at,
+            ..
+        } => {
             assert_eq!(key, b"stress_000000");
             assert_eq!(value, b"value_000000");
             assert_eq!(expires_at, 0);
@@ -38,7 +43,12 @@ fn test_stress_many_entries() {
 
     let last = format::decode_record(&records[count - 1].0).unwrap();
     match last {
-        format::Record::Insert { key, value, expires_at, .. } => {
+        format::Record::Insert {
+            key,
+            value,
+            expires_at,
+            ..
+        } => {
             assert_eq!(key, b"stress_000999");
             assert_eq!(value, b"value_000999");
             assert_eq!(expires_at, 999);
@@ -61,7 +71,8 @@ fn test_concurrent_writes() {
             for i in 0..25 {
                 let key = format!("t{}_k{}", t, i);
                 let val = format!("t{}_v{}", t, i);
-                let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
+                let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false)
+                    .unwrap();
                 j.append(&p).unwrap();
             }
         }));
@@ -192,7 +203,9 @@ fn test_read_zero_copy_slow_path() {
     let off2 = journal.append(&p2).unwrap();
     journal.sync().unwrap();
 
-    let result = journal.read_zero_copy(off2, p2.len(), |slice| slice.to_vec()).unwrap();
+    let result = journal
+        .read_zero_copy(off2, p2.len(), |slice| slice.to_vec())
+        .unwrap();
     assert_eq!(result, p2);
 
     let new_state = journal.load_mmap();
@@ -212,7 +225,12 @@ fn test_append_only_offsets_strictly_increasing() {
         let val = format!("ao_val_{}", i);
         let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
         let offset = journal.append(&p).unwrap();
-        assert!(offset > prev_offset, "offset {} not greater than {}", offset, prev_offset);
+        assert!(
+            offset > prev_offset,
+            "offset {} not greater than {}",
+            offset,
+            prev_offset
+        );
         prev_offset = offset;
     }
     journal.sync().unwrap();
@@ -288,7 +306,13 @@ fn test_file_size_monotonic_growth() {
         let p = format::encode_insert_payload(1, key.as_bytes(), b"v", 0, false).unwrap();
         journal.append(&p).unwrap();
         let cur_size = journal.file_size();
-        assert!(cur_size > prev_size, "size {} not greater than {} at step {}", cur_size, prev_size, i);
+        assert!(
+            cur_size > prev_size,
+            "size {} not greater than {} at step {}",
+            cur_size,
+            prev_size,
+            i
+        );
         prev_size = cur_size;
     }
 }

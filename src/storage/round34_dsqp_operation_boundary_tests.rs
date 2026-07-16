@@ -30,7 +30,10 @@ fn test_all_operation_variants() {
 fn test_operation_clone() {
     let op = DsqpOperation::Insert;
     let cloned = op.clone();
-    assert!(matches!(cloned, DsqpOperation::Insert), "Cloned operation should match");
+    assert!(
+        matches!(cloned, DsqpOperation::Insert),
+        "Cloned operation should match"
+    );
 }
 
 #[test]
@@ -150,7 +153,10 @@ fn test_operation_roundtrip() {
 fn test_operation_deserialize_invalid() {
     let json = r#""invalid_operation""#;
     let deserialized: Result<DsqpOperation, _> = serde_json::from_str(json);
-    assert!(deserialized.is_err(), "Invalid operation should fail to deserialize");
+    assert!(
+        deserialized.is_err(),
+        "Invalid operation should fail to deserialize"
+    );
 }
 
 // ==================== Display 测试 ====================
@@ -230,7 +236,11 @@ fn test_operation_from_str_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 1, "50000 from_str should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 1,
+        "50000 from_str should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
@@ -251,5 +261,9 @@ fn test_operation_serialize_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 1, "50000 serializations should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 1,
+        "50000 serializations should be fast, took {:?}",
+        duration
+    );
 }

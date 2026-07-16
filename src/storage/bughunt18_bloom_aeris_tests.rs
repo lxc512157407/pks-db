@@ -1,7 +1,7 @@
 //! ROUND-BugHunt-18：Bloom + AerisFilter + net_guard 边界/异常 bug 猎杀
 
-use crate::storage::bloom::{BloomFilter, FieldBloomFilters};
 use crate::storage::aeris_filter::AerisFilter;
+use crate::storage::bloom::{BloomFilter, FieldBloomFilters};
 
 // net_guard 的 validate_safe_url 是 pub(crate)，需要通过内部测试模块访问。
 // 这里通过 include! 方式直接测试，或者在 lib 内部测试。
@@ -193,10 +193,7 @@ fn aeris_single_block() {
 
 #[test]
 fn aeris_multi_block_range() {
-    let af = AerisFilter::build(
-        vec![0, 100, 200, 300, 400],
-        vec![50, 150, 250, 350, 450],
-    );
+    let af = AerisFilter::build(vec![0, 100, 200, 300, 400], vec![50, 150, 250, 350, 450]);
     assert_eq!(af.num_blocks(), 5);
     // 查询 [120, 180] 应命中块 1 (100-150)
     let result = af.query_range(120, 180);
@@ -208,30 +205,21 @@ fn aeris_multi_block_range() {
 
 #[test]
 fn aeris_reversed_range() {
-    let af = AerisFilter::build(
-        vec![0, 100, 200],
-        vec![50, 150, 250],
-    );
+    let af = AerisFilter::build(vec![0, 100, 200], vec![50, 150, 250]);
     // low > high 应返回空
     assert!(af.query_range(200, 100).is_empty());
 }
 
 #[test]
 fn aeris_point_query() {
-    let af = AerisFilter::build(
-        vec![0, 100, 200],
-        vec![50, 150, 250],
-    );
+    let af = AerisFilter::build(vec![0, 100, 200], vec![50, 150, 250]);
     let result = af.query_point(120);
     assert!(result.contains(&1)); // 块 1 包含 120
 }
 
 #[test]
 fn aeris_point_outside_range() {
-    let af = AerisFilter::build(
-        vec![0, 100, 200],
-        vec![50, 150, 250],
-    );
+    let af = AerisFilter::build(vec![0, 100, 200], vec![50, 150, 250]);
     // 500 超出所有块范围
     let result = af.query_point(500);
     assert!(result.is_empty());
@@ -239,10 +227,7 @@ fn aeris_point_outside_range() {
 
 #[test]
 fn aeris_add_block_incremental() {
-    let mut af = AerisFilter::build(
-        vec![0, 100],
-        vec![50, 150],
-    );
+    let mut af = AerisFilter::build(vec![0, 100], vec![50, 150]);
     assert_eq!(af.num_blocks(), 2);
     af.add_block(200, 250);
     assert_eq!(af.num_blocks(), 3);
@@ -253,10 +238,7 @@ fn aeris_add_block_incremental() {
 #[test]
 fn aeris_overlapping_blocks() {
     // 块范围重叠
-    let af = AerisFilter::build(
-        vec![0, 50, 100],
-        vec![100, 150, 200],
-    );
+    let af = AerisFilter::build(vec![0, 50, 100], vec![100, 150, 200]);
     // 查询 75 应命中块 0 (0-100) 和块 1 (50-150)
     let result = af.query_point(75);
     assert!(result.contains(&0));
@@ -277,10 +259,7 @@ fn aeris_build_mismatched_lengths() {
 
 #[test]
 fn aeris_query_exact_boundary() {
-    let af = AerisFilter::build(
-        vec![0, 100, 200],
-        vec![50, 150, 250],
-    );
+    let af = AerisFilter::build(vec![0, 100, 200], vec![50, 150, 250]);
     // 查询恰好在块边界
     let result = af.query_range(50, 100);
     // 50 属于块 0, 100 属于块 0 (max=50) 不命中, 块 1 (min=100) 命中
@@ -290,10 +269,7 @@ fn aeris_query_exact_boundary() {
 
 #[test]
 fn aeris_query_i64_boundaries() {
-    let af = AerisFilter::build(
-        vec![i64::MIN, 0],
-        vec![-1, i64::MAX],
-    );
+    let af = AerisFilter::build(vec![i64::MIN, 0], vec![-1, i64::MAX]);
     // 极端值查询不应 panic
     let result = af.query_range(i64::MIN, i64::MAX);
     assert!(result.len() >= 1);

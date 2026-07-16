@@ -8,9 +8,9 @@
 #[cfg(feature = "datafusion-integration")]
 use datafusion::error::DataFusionError as Error;
 #[cfg(feature = "datafusion-integration")]
-use datafusion::scalar::ScalarValue;
-#[cfg(feature = "datafusion-integration")]
 use datafusion::logical_expr::ScalarUDF;
+#[cfg(feature = "datafusion-integration")]
+use datafusion::scalar::ScalarValue;
 #[cfg(feature = "datafusion-integration")]
 use std::sync::Arc;
 
@@ -212,83 +212,10 @@ mod tests {
         let result = is_valid_enum_impl(&args).unwrap();
         assert_eq!(result, ScalarValue::Boolean(Some(true)));
     }
-}
 
-// DataFusion UDF 创建函数 - 用于注册到 SessionContext
-#[cfg(feature = "datafusion-integration")]
-pub fn is_valid_enum_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("is_valid_enum"),
-        vec![],
-        Arc::new(|args| {
-            match is_valid_enum_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-            }
-        }),
-    )
-    .expect("is_valid_enum UDF creation should succeed")
-}
-
-#[cfg(feature = "datafusion-integration")]
-pub fn array_length_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("array_length"),
-        vec![],
-        Arc::new(|args| {
-            match array_length_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-            }
-        }),
-    )
-    .expect("array_length UDF creation should succeed")
-}
-
-#[cfg(feature = "datafusion-integration")]
-pub fn array_get_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("array_get"),
-        vec![],
-        Arc::new(|args| {
-            match array_get_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-            }
-        }),
-    )
-    .expect("array_get UDF creation should succeed")
-}
-
-#[cfg(feature = "datafusion-integration")]
-pub fn array_contains_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("array_contains"),
-        vec![],
-        Arc::new(|args| {
-            match array_contains_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-            }
-        }),
-    )
-    .expect("array_contains_udf creation should succeed")
-}
-
-#[cfg(feature = "datafusion-integration")]
-pub fn generate_uuid_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("generate_uuid"),
-        vec![],
-        Arc::new(|args| {
-            match generate_uuid_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-            }
-        }),
-    )
-    .expect("generate_uuid UDF creation should succeed")
-}
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_generate_uuid() {
         let args = vec![];
         let result = generate_uuid_impl(&args).unwrap();
         match result {
@@ -299,4 +226,70 @@ pub fn generate_uuid_udf() -> ScalarUDF {
             _ => panic!("Expected Utf8 UUID"),
         }
     }
+}
+
+// DataFusion UDF 创建函数 - 用于注册到 SessionContext
+#[cfg(feature = "datafusion-integration")]
+pub fn is_valid_enum_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("is_valid_enum"),
+        vec![],
+        Arc::new(|args| match is_valid_enum_impl(args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+        }),
+    )
+    .expect("is_valid_enum UDF creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn array_length_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("array_length"),
+        vec![],
+        Arc::new(|args| match array_length_impl(args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+        }),
+    )
+    .expect("array_length UDF creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn array_get_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("array_get"),
+        vec![],
+        Arc::new(|args| match array_get_impl(args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+        }),
+    )
+    .expect("array_get UDF creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn array_contains_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("array_contains"),
+        vec![],
+        Arc::new(|args| match array_contains_impl(args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+        }),
+    )
+    .expect("array_contains_udf creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn generate_uuid_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("generate_uuid"),
+        vec![],
+        Arc::new(|args| match generate_uuid_impl(args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+        }),
+    )
+    .expect("generate_uuid UDF creation should succeed")
 }

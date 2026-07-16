@@ -11,7 +11,7 @@
 
 use pks_db::storage::pax_incremental::{
     block_dirty_map::BlockDirtyMap,
-    delta::{decode_delta_payload, encode_delta_payload, BitFlip, BitPatch},
+    delta::{BitFlip, BitPatch, decode_delta_payload, encode_delta_payload},
     double_buffer::{DoubleBuffer, DoubleBufferState},
     incremental_checkpoint::IncrementalCheckpoint,
     stats::IncrementalStats,
@@ -180,7 +180,10 @@ fn dirty_map_mark_all_round27_fix_ext_clean_slot() {
 
     m.mark_all_dirty(70);
     // 修复后 65 必须被标脏
-    assert!(m.is_dirty(65), "ROUND-27: block 65 应被 mark_all_dirty 标脏");
+    assert!(
+        m.is_dirty(65),
+        "ROUND-27: block 65 应被 mark_all_dirty 标脏"
+    );
     assert_eq!(m.dirty_count(), 70);
 }
 
@@ -550,9 +553,7 @@ fn incremental_read_truncated_file_errors() {
     let delta_path = inc.delta_path(&pax);
     std::fs::write(&delta_path, b"short").unwrap();
 
-    let err = inc
-        .read_delta(&pax, |_idx, _payload| Ok(0))
-        .unwrap_err();
+    let err = inc.read_delta(&pax, |_idx, _payload| Ok(0)).unwrap_err();
     assert!(err.to_string().contains("too small") || err.to_string().contains("InvalidData"));
 }
 
@@ -567,9 +568,7 @@ fn incremental_read_bad_magic_errors() {
     let header_size = std::mem::size_of::<u32>() * 3 + 6 + 10; // 见 DeltaFileHeader 布局
     std::fs::write(&delta_path, vec![0u8; header_size + 8]).unwrap();
 
-    let err = inc
-        .read_delta(&pax, |_idx, _payload| Ok(0))
-        .unwrap_err();
+    let err = inc.read_delta(&pax, |_idx, _payload| Ok(0)).unwrap_err();
     assert!(err.to_string().contains("magic") || err.to_string().contains("InvalidData"));
 }
 

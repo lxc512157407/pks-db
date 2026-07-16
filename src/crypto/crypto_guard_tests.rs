@@ -71,7 +71,11 @@ fn test_batch_sign() {
     assert_eq!(sigs.len(), 3);
     // 每个签名都能通过验签
     for (i, sig) in sigs.iter().enumerate() {
-        assert!(guard.verify(messages[i], sig), "batch_sign signature {} failed verification", i);
+        assert!(
+            guard.verify(messages[i], sig),
+            "batch_sign signature {} failed verification",
+            i
+        );
     }
     // 不同消息产生不同签名
     assert_ne!(sigs[0].r, sigs[1].r);
@@ -80,7 +84,11 @@ fn test_batch_sign() {
 #[test]
 fn test_batch_wrap_key() {
     let guard = CryptoGuard::new().unwrap();
-    let user_ids: Vec<&[u8]> = vec![b"alice@example.com", b"bob@example.com", b"charlie@example.com"];
+    let user_ids: Vec<&[u8]> = vec![
+        b"alice@example.com",
+        b"bob@example.com",
+        b"charlie@example.com",
+    ];
     let results = guard.batch_wrap_key(&user_ids, 32).unwrap();
     assert_eq!(results.len(), 3);
     for (i, (key, enc)) in results.iter().enumerate() {

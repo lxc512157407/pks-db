@@ -106,7 +106,10 @@ fn fp_is_zero_false_for_unreduced_modulus_value() {
     let got = unreduced.is_zero();
 
     // Assert — 原始 v=7，非零
-    assert!(!got, "v=p 未规约时 is_zero 必须为 false（构造器不自动规约）");
+    assert!(
+        !got,
+        "v=p 未规约时 is_zero 必须为 false（构造器不自动规约）"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -132,7 +135,13 @@ fn fp_add_boundary_cases(#[case] a: u64, #[case] b: u64, #[case] expected: u64) 
     let got = lhs.add(&rhs);
 
     // Assert
-    assert_eq!(got, Fp::new(u(expected), P7), "add 边界: {} + {} mod 7", a, b);
+    assert_eq!(
+        got,
+        Fp::new(u(expected), P7),
+        "add 边界: {} + {} mod 7",
+        a,
+        b
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -155,7 +164,13 @@ fn fp_sub_boundary_cases(#[case] a: u64, #[case] b: u64, #[case] expected: u64) 
     let got = lhs.sub(&rhs);
 
     // Assert
-    assert_eq!(got, Fp::new(u(expected), P7), "sub 边界: {} - {} mod 7", a, b);
+    assert_eq!(
+        got,
+        Fp::new(u(expected), P7),
+        "sub 边界: {} - {} mod 7",
+        a,
+        b
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -184,7 +199,13 @@ fn fp_mul_boundary_cases(#[case] a: u64, #[case] b: u64, #[case] expected: u64) 
     let got = lhs.mul(&rhs);
 
     // Assert
-    assert_eq!(got, Fp::new(u(expected), P7), "mul 边界: {} * {} mod 7", a, b);
+    assert_eq!(
+        got,
+        Fp::new(u(expected), P7),
+        "mul 边界: {} * {} mod 7",
+        a,
+        b
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -249,5 +270,9 @@ fn fp_neg_plus_original_is_zero(#[case] a: u64) {
 
     // Assert — 群公理：x + (-x) = 0
     assert_eq!(sum, Fp::zero(P7), "x + neg(x) 必须为零元（a={}）", a);
-    assert!(sum.is_zero(), "x + neg(x) 的 is_zero 必须为 true（a={}）", a);
+    assert!(
+        sum.is_zero(),
+        "x + neg(x) 的 is_zero 必须为 true（a={}）",
+        a
+    );
 }

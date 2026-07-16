@@ -246,7 +246,7 @@ fn load_pq_section<R: std::io::Read>(
         // 分配巨量内存（codebooks 元素 Vec<Vec<f32>>=24B，pq_m 被注入 2509363672 时即 ~60GB，
         // 曾导致测试进程 STATUS_STACK_BUFFER_OVERRUN 崩溃、甚至间接触发系统蓝屏）。
         const MAX_PQ_ARRAY: usize = 1 << 20; // 1M 上限，远超真实 PQ 规模（pq_m≤64、centroid≤4K）
-        let cfg_pq_m = store.config().pq_m as usize;
+        let cfg_pq_m = store.config().pq_m;
         if cfg_pq_m == 0 || pq_m != cfg_pq_m {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,

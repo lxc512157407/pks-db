@@ -706,8 +706,14 @@ fn test_display_transaction_operations() {
 fn test_display_graph_operations() {
     // 测试图操作的 Display 输出
     assert_eq!(DsqpOperation::GraphAddEdge.to_string(), "graph_add_edge");
-    assert_eq!(DsqpOperation::GraphQueryEdge.to_string(), "graph_query_edge");
-    assert_eq!(DsqpOperation::GraphQueryDegree.to_string(), "graph_query_degree");
+    assert_eq!(
+        DsqpOperation::GraphQueryEdge.to_string(),
+        "graph_query_edge"
+    );
+    assert_eq!(
+        DsqpOperation::GraphQueryDegree.to_string(),
+        "graph_query_degree"
+    );
     assert_eq!(DsqpOperation::GraphTopNodes.to_string(), "graph_top_nodes");
     assert_eq!(DsqpOperation::DedupCheck.to_string(), "dedup_check");
     assert_eq!(DsqpOperation::DedupFind.to_string(), "dedup_find");
@@ -719,8 +725,14 @@ fn test_display_knowledge_graph_operations() {
     assert_eq!(DsqpOperation::KgAddTriple.to_string(), "kg_add_triple");
     assert_eq!(DsqpOperation::KgQuery.to_string(), "kg_query");
     assert_eq!(DsqpOperation::KgPathQuery.to_string(), "kg_path_query");
-    assert_eq!(DsqpOperation::KgTransitiveClosure.to_string(), "kg_transitive_closure");
-    assert_eq!(DsqpOperation::KgForwardReason.to_string(), "kg_forward_reason");
+    assert_eq!(
+        DsqpOperation::KgTransitiveClosure.to_string(),
+        "kg_transitive_closure"
+    );
+    assert_eq!(
+        DsqpOperation::KgForwardReason.to_string(),
+        "kg_forward_reason"
+    );
     assert_eq!(DsqpOperation::KgStats.to_string(), "kg_stats");
 }
 
@@ -730,7 +742,10 @@ fn test_display_columnar_operations() {
     assert_eq!(DsqpOperation::ColumnarCreate.to_string(), "columnar_create");
     assert_eq!(DsqpOperation::ColumnarInsert.to_string(), "columnar_insert");
     assert_eq!(DsqpOperation::ColumnarScan.to_string(), "columnar_scan");
-    assert_eq!(DsqpOperation::ColumnarAggregate.to_string(), "columnar_aggregate");
+    assert_eq!(
+        DsqpOperation::ColumnarAggregate.to_string(),
+        "columnar_aggregate"
+    );
     assert_eq!(DsqpOperation::ColumnarFilter.to_string(), "columnar_filter");
 }
 
@@ -747,9 +762,15 @@ fn test_display_maintenance_operations() {
 fn test_display_vector_maintenance_operations() {
     // 测试向量维护操作的 Display 输出
     assert_eq!(DsqpOperation::VectorCompact.to_string(), "vector_compact");
-    assert_eq!(DsqpOperation::VectorRangeSearch.to_string(), "vector_range_search");
+    assert_eq!(
+        DsqpOperation::VectorRangeSearch.to_string(),
+        "vector_range_search"
+    );
     assert_eq!(DsqpOperation::DedupVector.to_string(), "dedup_vector");
-    assert_eq!(DsqpOperation::BatchVectorSearch.to_string(), "batch_vector_search");
+    assert_eq!(
+        DsqpOperation::BatchVectorSearch.to_string(),
+        "batch_vector_search"
+    );
     assert_eq!(DsqpOperation::VectorMerge.to_string(), "vector_merge");
     assert_eq!(DsqpOperation::VectorStats.to_string(), "vector_stats");
 }
@@ -765,25 +786,46 @@ fn test_display_view_operations() {
 #[test]
 fn test_display_auto_embed_operations() {
     // 测试 Auto-Embed 操作的 Display 输出
-    assert_eq!(DsqpOperation::AutoEmbedConfig.to_string(), "auto_embed_config");
-    assert_eq!(DsqpOperation::AutoEmbedStatus.to_string(), "auto_embed_status");
+    assert_eq!(
+        DsqpOperation::AutoEmbedConfig.to_string(),
+        "auto_embed_config"
+    );
+    assert_eq!(
+        DsqpOperation::AutoEmbedStatus.to_string(),
+        "auto_embed_status"
+    );
     assert_eq!(DsqpOperation::AutoEmbed.to_string(), "auto_embed");
 }
 
 #[test]
 fn test_display_graph_rag_operations() {
     // 测试 GraphRAG 操作的 Display 输出
-    assert_eq!(DsqpOperation::GraphRagInsert.to_string(), "graph_rag_insert");
-    assert_eq!(DsqpOperation::GraphRagSearch.to_string(), "graph_rag_search");
-    assert_eq!(DsqpOperation::GraphRagCommunities.to_string(), "graph_rag_communities");
-    assert_eq!(DsqpOperation::GraphRagBatchSearch.to_string(), "graph_rag_batch_search");
+    assert_eq!(
+        DsqpOperation::GraphRagInsert.to_string(),
+        "graph_rag_insert"
+    );
+    assert_eq!(
+        DsqpOperation::GraphRagSearch.to_string(),
+        "graph_rag_search"
+    );
+    assert_eq!(
+        DsqpOperation::GraphRagCommunities.to_string(),
+        "graph_rag_communities"
+    );
+    assert_eq!(
+        DsqpOperation::GraphRagBatchSearch.to_string(),
+        "graph_rag_batch_search"
+    );
 }
 
 #[test]
 fn test_display_alt_index_operations() {
     // 测试 ALT-Index 操作的 Display 输出
     assert_eq!(DsqpOperation::AltIndexBuild.to_string(), "alt_index_build");
-    assert_eq!(DsqpOperation::AltIndexLookup.to_string(), "alt_index_lookup");
+    assert_eq!(
+        DsqpOperation::AltIndexLookup.to_string(),
+        "alt_index_lookup"
+    );
     assert_eq!(DsqpOperation::AltIndexStats.to_string(), "alt_index_stats");
 }
 
@@ -836,18 +878,18 @@ fn test_serialize_basic_operations() {
 #[test]
 fn test_deserialize_basic_operations() {
     // 测试基础操作的反序列化
-    let json_strings = vec![
-        r#""select""#,
-        r#""insert""#,
-        r#""update""#,
-        r#""delete""#,
-    ];
+    let json_strings = vec![r#""select""#, r#""insert""#, r#""update""#, r#""delete""#];
 
     for json_str in json_strings {
         let op: DsqpOperation = serde_json::from_str(json_str).unwrap();
         // 验证反序列化成功
-        assert!(matches!(op, DsqpOperation::Select | DsqpOperation::Insert |
-                       DsqpOperation::Update | DsqpOperation::Delete));
+        assert!(matches!(
+            op,
+            DsqpOperation::Select
+                | DsqpOperation::Insert
+                | DsqpOperation::Update
+                | DsqpOperation::Delete
+        ));
     }
 }
 
@@ -870,10 +912,7 @@ fn test_serialize_search_operations_with_various_formats() {
 #[test]
 fn test_deserialize_diskann_search_alias_support() {
     // 测试 DiskANN 搜索的别名支持
-    let formats = vec![
-        r#""diskann_search""#,
-        r#""disk_ann_search""#,
-    ];
+    let formats = vec![r#""diskann_search""#, r#""disk_ann_search""#];
 
     for json_str in formats {
         let op: DsqpOperation = serde_json::from_str(json_str).unwrap();
@@ -905,7 +944,11 @@ fn test_operation_debug_format() {
     for op in ops {
         let debug_str = format!("{:?}", op);
         assert!(!debug_str.is_empty());
-        assert!(debug_str.contains("Select") || debug_str.contains("Insert") || debug_str.contains("VectorSearch"));
+        assert!(
+            debug_str.contains("Select")
+                || debug_str.contains("Insert")
+                || debug_str.contains("VectorSearch")
+        );
     }
 }
 
@@ -957,4 +1000,3 @@ fn test_display_names_format_consistency() {
         assert_eq!(display_str, display_str.to_lowercase());
     }
 }
-

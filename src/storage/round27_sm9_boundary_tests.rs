@@ -10,10 +10,7 @@
 //!
 //! 签名和验证功能在私有模块中，无法从外部直接测试。
 
-use crate::crypto::sm9::{
-    Sm9MasterKey,
-    sm9_wrap, sm9_unwrap,
-};
+use crate::crypto::sm9::{Sm9MasterKey, sm9_unwrap, sm9_wrap};
 use std::time::Instant;
 
 // ============================================================
@@ -90,8 +87,10 @@ fn bug_27_004_sm9_master_key_from_empty_bytes() {
     match result {
         Err(e) => {
             let error_msg = format!("{:?}", e);
-            assert!(error_msg.contains("空字节") || error_msg.contains("empty"),
-                   "错误消息应该提到空字节问题");
+            assert!(
+                error_msg.contains("空字节") || error_msg.contains("empty"),
+                "错误消息应该提到空字节问题"
+            );
         }
         Ok(_) => panic!("空字节不应该成功解析"),
     }
@@ -113,8 +112,13 @@ fn bug_27_005_sm9_master_key_from_short_bytes() {
     match result {
         Err(e) => {
             let error_msg = format!("{:?}", e);
-            assert!(error_msg.contains("短字节") || error_msg.contains("16") || error_msg.contains("32") || error_msg.contains("short"),
-                   "错误消息应该提到字节长度问题");
+            assert!(
+                error_msg.contains("短字节")
+                    || error_msg.contains("16")
+                    || error_msg.contains("32")
+                    || error_msg.contains("short"),
+                "错误消息应该提到字节长度问题"
+            );
         }
         Ok(_) => panic!("短字节不应该成功解析"),
     }
@@ -337,7 +341,8 @@ fn bug_27_013_sm9_unwrap_undersized_r() {
                 let result = sm9_unwrap(&master_key.master_public, id, key_length, &short_r);
 
                 // 超短 R 应该返回错误（R 必须包含完整的 G1 点编码）
-                if len < 65 { // G1 点至少需要 65 字节（未压缩格式）
+                if len < 65 {
+                    // G1 点至少需要 65 字节（未压缩格式）
                     assert!(result.is_err(), "长度 {} 的 R 应该返回错误", len);
                 }
             }
@@ -363,7 +368,8 @@ fn bug_27_014_sm9_unwrap_tampered_r() {
             let original_r = r.clone();
 
             // 先验证原始 R 能正常工作
-            let original_result = sm9_unwrap(&master_key.master_public, id, key_length, &original_r);
+            let original_result =
+                sm9_unwrap(&master_key.master_public, id, key_length, &original_r);
             if original_result.is_err() {
                 // 如果配对不可用，跳过此测试
                 return;
@@ -612,8 +618,10 @@ fn bug_27_023_sm9_wrap_r_format_validation() {
             assert!(r.len() >= 65, "R 长度应该至少 65 字节");
 
             // R 的第一个字节应该是 0x04（未压缩格式）或 0x02/0x03（压缩格式）
-            assert!(r[0] == 0x04 || r[0] == 0x02 || r[0] == 0x03,
-                   "R 的第一个字节应该是 G1 点格式标识");
+            assert!(
+                r[0] == 0x04 || r[0] == 0x02 || r[0] == 0x03,
+                "R 的第一个字节应该是 G1 点格式标识"
+            );
         }
         Err(_) => {
             // 如果配对不可用，跳过此测试

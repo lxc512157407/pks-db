@@ -17,7 +17,10 @@ use std::collections::HashMap;
 // 期望：不同 (operation, table) 组合必须产生不同指纹。
 // =========================================================================
 
-fn empty_maps() -> (HashMap<String, serde_json::Value>, HashMap<String, Vec<String>>) {
+fn empty_maps() -> (
+    HashMap<String, serde_json::Value>,
+    HashMap<String, Vec<String>>,
+) {
     (HashMap::new(), HashMap::new())
 }
 
@@ -103,10 +106,7 @@ fn bughunt_pattern_fingerprint_strips_values() {
     let fs = HashMap::new();
     let pf1 = pattern_fingerprint("select", "t", &f1, &fs);
     let pf2 = pattern_fingerprint("select", "t", &f2, &fs);
-    assert_eq!(
-        pf1, pf2,
-        "pattern_fingerprint 去值后同结构应同指纹"
-    );
+    assert_eq!(pf1, pf2, "pattern_fingerprint 去值后同结构应同指纹");
 }
 
 /// 不同 operation 必须产生不同指纹（当 table 非空时，排除拼接歧义）。

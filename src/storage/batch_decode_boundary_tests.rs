@@ -169,11 +169,7 @@ fn decode_batch_f64_nan_roundtrip_preserves_bits() {
     let mut decoded = Vec::new();
     decode_batch_f64(&encoded, &mut decoded);
     assert_eq!(decoded.len(), 1);
-    assert_eq!(
-        decoded[0].to_bits(),
-        nan.to_bits(),
-        "NaN 位模式应往返保持"
-    );
+    assert_eq!(decoded[0].to_bits(), nan.to_bits(), "NaN 位模式应往返保持");
 }
 
 #[test]

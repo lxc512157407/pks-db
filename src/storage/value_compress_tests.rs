@@ -182,7 +182,10 @@ fn value_compress_known_limitation_magic_byte_first_byte_passthrough() {
     let result = compress(&data);
 
     // Assert — 修复后：首字节 0xFF 的数据被强制压缩，输出以 magic 开头
-    assert!(is_compressed(&result), "首字节 0xFF 的数据应被强制压缩以消除歧义");
+    assert!(
+        is_compressed(&result),
+        "首字节 0xFF 的数据应被强制压缩以消除歧义"
+    );
 
     // 不变量：往返必须成功还原原始数据
     assert_eq!(

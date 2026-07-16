@@ -3,7 +3,7 @@
 //! 通过 DsqpRequest 测试 actuate 功能，避免直接访问内部类型
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, DsqpOperation};
+use crate::protocol::{DsqpOperation, DsqpRequest};
 
 #[cfg(test)]
 mod actuate_public_tests {
@@ -184,9 +184,9 @@ mod actuate_public_tests {
     fn test_actuate_with_malformed_data() {
         // 测试格式错误的数据
         let malformed_cases = vec![
-            serde_json::json!({"action_type": "webhook"}),        // 缺少 target
-            serde_json::json!({"target": "test"}),                 // 缺少 action_type
-            serde_json::json!({}),                                  // 空数据
+            serde_json::json!({"action_type": "webhook"}), // 缺少 target
+            serde_json::json!({"target": "test"}),         // 缺少 action_type
+            serde_json::json!({}),                         // 空数据
             serde_json::json!({"action_type": 123, "target": 456}), // 错误类型
         ];
 
@@ -340,7 +340,10 @@ mod actuate_public_tests {
         let duration = start.elapsed();
 
         // 性能测试：100个请求应该在合理时间内完成
-        assert!(duration.as_secs() < 10, "Actuate performance should be reasonable");
+        assert!(
+            duration.as_secs() < 10,
+            "Actuate performance should be reasonable"
+        );
     }
 
     #[test]
@@ -386,16 +389,16 @@ mod actuate_edge_case_tests {
     fn test_actuate_target_boundaries() {
         // 测试目标边界值
         let boundary_targets: Vec<String> = vec![
-            "".to_string(),                   // 空字符串
-            "a".to_string(),                  // 单字符
-            "ab".to_string(),                 // 双字符
-            "a".repeat(100),                  // 100字符
-            "a".repeat(1000),                 // 1000字符
-            "α".to_string(),                  // Unicode 字符
-            "😀".to_string(),                 // emoji
-            "_".to_string(),                  // 下划线
-            "-".to_string(),                  // 连字符
-            "0".to_string(),                  // 数字
+            "".to_string(),   // 空字符串
+            "a".to_string(),  // 单字符
+            "ab".to_string(), // 双字符
+            "a".repeat(100),  // 100字符
+            "a".repeat(1000), // 1000字符
+            "α".to_string(),  // Unicode 字符
+            "😀".to_string(), // emoji
+            "_".to_string(),  // 下划线
+            "-".to_string(),  // 连字符
+            "0".to_string(),  // 数字
         ];
 
         let db = PksDb::open_memory().unwrap();

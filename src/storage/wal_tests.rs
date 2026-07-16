@@ -461,7 +461,9 @@ fn test_wal_continuous_write() {
             WalOpType::Insert
         };
         let entry = WalEntry::new(
-            0, 0, 0,
+            0,
+            0,
+            0,
             op,
             "continuous_test".to_string(),
             i,

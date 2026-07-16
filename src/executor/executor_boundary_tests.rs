@@ -14,7 +14,10 @@ fn test_empty_value() {
 
     // 插入空值
     engine.insert("empty_test", b"empty_key", b"").unwrap();
-    assert_eq!(engine.get("empty_test", b"empty_key").unwrap(), Some(b"".to_vec()));
+    assert_eq!(
+        engine.get("empty_test", b"empty_key").unwrap(),
+        Some(b"".to_vec())
+    );
 }
 
 /// 测试超长 key
@@ -25,8 +28,13 @@ fn test_long_key() {
 
     // 超长 key（500字符）
     let long_key = "x".repeat(500);
-    engine.insert("long_test", long_key.as_bytes(), b"value").unwrap();
-    assert_eq!(engine.get("long_test", long_key.as_bytes()).unwrap(), Some(b"value".to_vec()));
+    engine
+        .insert("long_test", long_key.as_bytes(), b"value")
+        .unwrap();
+    assert_eq!(
+        engine.get("long_test", long_key.as_bytes()).unwrap(),
+        Some(b"value".to_vec())
+    );
 }
 
 /// 测试超长 value
@@ -37,8 +45,13 @@ fn test_long_value() {
 
     // 超长 value（500字符）
     let long_value = "y".repeat(500);
-    engine.insert("long_value_test", b"key", long_value.as_bytes()).unwrap();
-    assert_eq!(engine.get("long_value_test", b"key").unwrap(), Some(long_value.as_bytes().to_vec()));
+    engine
+        .insert("long_value_test", b"key", long_value.as_bytes())
+        .unwrap();
+    assert_eq!(
+        engine.get("long_value_test", b"key").unwrap(),
+        Some(long_value.as_bytes().to_vec())
+    );
 }
 
 /// 测试 Unicode 字符
@@ -50,8 +63,17 @@ fn test_unicode_characters() {
     // Unicode key 和 value
     let unicode_key = "中文键";
     let unicode_value = "中文值";
-    engine.insert("unicode_test", unicode_key.as_bytes(), unicode_value.as_bytes()).unwrap();
-    assert_eq!(engine.get("unicode_test", unicode_key.as_bytes()).unwrap(), Some(unicode_value.as_bytes().to_vec()));
+    engine
+        .insert(
+            "unicode_test",
+            unicode_key.as_bytes(),
+            unicode_value.as_bytes(),
+        )
+        .unwrap();
+    assert_eq!(
+        engine.get("unicode_test", unicode_key.as_bytes()).unwrap(),
+        Some(unicode_value.as_bytes().to_vec())
+    );
 }
 
 /// 测试特殊字符
@@ -61,8 +83,13 @@ fn test_special_characters() {
     engine.create_namespace("special_test").unwrap();
 
     // 特殊字符
-    engine.insert("special_test", b"key_special", b"value\n\t").unwrap();
-    assert_eq!(engine.get("special_test", b"key_special").unwrap(), Some(b"value\n\t".to_vec()));
+    engine
+        .insert("special_test", b"key_special", b"value\n\t")
+        .unwrap();
+    assert_eq!(
+        engine.get("special_test", b"key_special").unwrap(),
+        Some(b"value\n\t".to_vec())
+    );
 }
 
 /// 测试边界数值
@@ -76,11 +103,22 @@ fn test_boundary_numeric() {
     // 负数表示（字符串形式）
     engine.insert("numeric_test", b"negative", b"-1").unwrap();
     // 大数
-    engine.insert("numeric_test", b"large", b"999999999999").unwrap();
+    engine
+        .insert("numeric_test", b"large", b"999999999999")
+        .unwrap();
 
-    assert_eq!(engine.get("numeric_test", b"zero").unwrap(), Some(b"0".to_vec()));
-    assert_eq!(engine.get("numeric_test", b"negative").unwrap(), Some(b"-1".to_vec()));
-    assert_eq!(engine.get("numeric_test", b"large").unwrap(), Some(b"999999999999".to_vec()));
+    assert_eq!(
+        engine.get("numeric_test", b"zero").unwrap(),
+        Some(b"0".to_vec())
+    );
+    assert_eq!(
+        engine.get("numeric_test", b"negative").unwrap(),
+        Some(b"-1".to_vec())
+    );
+    assert_eq!(
+        engine.get("numeric_test", b"large").unwrap(),
+        Some(b"999999999999".to_vec())
+    );
 }
 
 /// 测试重复插入
@@ -95,7 +133,10 @@ fn test_duplicate_insert() {
     engine.insert("dup_test", b"key", b"value3").unwrap();
 
     // 应返回最新值
-    assert_eq!(engine.get("dup_test", b"key").unwrap(), Some(b"value3".to_vec()));
+    assert_eq!(
+        engine.get("dup_test", b"key").unwrap(),
+        Some(b"value3".to_vec())
+    );
 }
 
 /// 测试删除不存在 key

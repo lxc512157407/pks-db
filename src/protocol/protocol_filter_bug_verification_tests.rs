@@ -12,7 +12,7 @@
 //! 6. 数值操作边界
 //! 7. 复杂嵌套场景
 
-use crate::protocol::filter::{parse_filter, FilterOp};
+use crate::protocol::filter::{FilterOp, parse_filter};
 use serde_json::json;
 
 // ========================================
@@ -374,34 +374,43 @@ fn test_parse_filter_between_with_null_values() {
 #[test]
 fn test_parse_filter_and_two_conditions() {
     // 测试 $and - 两个条件（数组格式直接传入）
-    let filter = parse_filter("$and", &json!( [
-        {"status": "active"},
-        {"age": {"$gt": 18}}
-    ]));
+    let filter = parse_filter(
+        "$and",
+        &json!( [
+            {"status": "active"},
+            {"age": {"$gt": 18}}
+        ]),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }
 
 #[test]
 fn test_parse_filter_and_three_conditions() {
     // 测试 $and - 三个条件
-    let filter = parse_filter("$and", &json!( [
-        {"status": "active"},
-        {"age": {"$gt": 18}},
-        {"deleted": false}
-    ]));
+    let filter = parse_filter(
+        "$and",
+        &json!( [
+            {"status": "active"},
+            {"age": {"$gt": 18}},
+            {"deleted": false}
+        ]),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }
 
 #[test]
 fn test_parse_filter_and_with_nested_and() {
     // 测试 $and - 嵌套 $and（这会被解析为字段条件）
-    let filter = parse_filter("$and", &json!( [
-        {"status": "active"},
-        {"$and": [
-            {"age": {"$gt": 18}},
-            {"age": {"$lt": 65}}
-        ]}
-    ]));
+    let filter = parse_filter(
+        "$and",
+        &json!( [
+            {"status": "active"},
+            {"$and": [
+                {"age": {"$gt": 18}},
+                {"age": {"$lt": 65}}
+            ]}
+        ]),
+    );
     // 嵌套的 $and 应该被当作字段名处理
     assert!(matches!(filter, FilterOp::And(_)));
 }
@@ -416,12 +425,15 @@ fn test_parse_filter_and_empty_array() {
 #[test]
 fn test_parse_filter_and_field_level() {
     // 测试字段级别的 $and（对象格式）
-    let filter = parse_filter("test_field", &json!({
-        "$and": [
-            {"status": "active"},
-            {"age": {"$gt": 18}}
-        ]
-    }));
+    let filter = parse_filter(
+        "test_field",
+        &json!({
+            "$and": [
+                {"status": "active"},
+                {"age": {"$gt": 18}}
+            ]
+        }),
+    );
     // 这种情况下 $and 会被解析为对象操作符
     assert!(matches!(filter, FilterOp::And(_)));
 }
@@ -433,32 +445,41 @@ fn test_parse_filter_and_field_level() {
 #[test]
 fn test_parse_filter_or_two_conditions() {
     // 测试 $or - 两个条件
-    let filter = parse_filter("$or", &json!( [
-        {"status": "active"},
-        {"status": "pending"}
-    ]));
+    let filter = parse_filter(
+        "$or",
+        &json!( [
+            {"status": "active"},
+            {"status": "pending"}
+        ]),
+    );
     assert!(matches!(filter, FilterOp::Or(_)));
 }
 
 #[test]
 fn test_parse_filter_or_with_nested_or() {
     // 测试 $or - 嵌套 $or
-    let filter = parse_filter("$or", &json!( [
-        {"age": {"$lt": 18}},
-        {"age": {"$gt": 65}}
-    ]));
+    let filter = parse_filter(
+        "$or",
+        &json!( [
+            {"age": {"$lt": 18}},
+            {"age": {"$gt": 65}}
+        ]),
+    );
     assert!(matches!(filter, FilterOp::Or(_)));
 }
 
 #[test]
 fn test_parse_filter_or_field_level() {
     // 测试字段级别的 $or（对象格式）
-    let filter = parse_filter("test_field", &json!({
-        "$or": [
-            {"status": "active"},
-            {"status": "pending"}
-        ]
-    }));
+    let filter = parse_filter(
+        "test_field",
+        &json!({
+            "$or": [
+                {"status": "active"},
+                {"status": "pending"}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::Or(_)));
 }
 
@@ -469,28 +490,37 @@ fn test_parse_filter_or_field_level() {
 #[test]
 fn test_parse_filter_not_single_condition() {
     // 测试 $not - 单个条件
-    let filter = parse_filter("$not", &json!({
-        "status": "deleted"
-    }));
+    let filter = parse_filter(
+        "$not",
+        &json!({
+            "status": "deleted"
+        }),
+    );
     assert!(matches!(filter, FilterOp::Not(_)));
 }
 
 #[test]
 fn test_parse_filter_not_multiple_conditions() {
     // 测试 $not - 多个条件
-    let filter = parse_filter("$not", &json!({
-        "status": "deleted",
-        "age": {"$lt": 18}
-    }));
+    let filter = parse_filter(
+        "$not",
+        &json!({
+            "status": "deleted",
+            "age": {"$lt": 18}
+        }),
+    );
     assert!(matches!(filter, FilterOp::Not(_)));
 }
 
 #[test]
 fn test_parse_filter_not_array_format() {
     // 测试 $not - 数组格式
-    let filter = parse_filter("$not", &json!([
-        {"status": "deleted"}
-    ]));
+    let filter = parse_filter(
+        "$not",
+        &json!([
+            {"status": "deleted"}
+        ]),
+    );
     assert!(matches!(filter, FilterOp::Nor(_)));
 }
 
@@ -501,10 +531,13 @@ fn test_parse_filter_not_array_format() {
 #[test]
 fn test_parse_filter_nor_two_conditions() {
     // 测试 $nor - 两个条件
-    let filter = parse_filter("$nor", &json!( [
-        {"status": "deleted"},
-        {"status": "banned"}
-    ]));
+    let filter = parse_filter(
+        "$nor",
+        &json!( [
+            {"status": "deleted"},
+            {"status": "banned"}
+        ]),
+    );
     assert!(matches!(filter, FilterOp::Nor(_)));
 }
 
@@ -558,45 +591,48 @@ fn test_parse_filter_max_depth_deeply_exceeded() {
 #[test]
 fn test_parse_filter_max_depth_with_mixed_operators() {
     // 测试 MAX_FILTER_DEPTH - 混合操作符的深度计算
-    let filter = parse_filter("test", &json!({
-        "$or": [
-            {"$and": [
-                {"level1": true},
-                {"level2": true},
-                {"level3": true},
-                {"level4": true},
-                {"level5": true},
-                {"level6": true},
-                {"level7": true},
-                {"level8": true},
-                {"level9": true},
-                {"level10": true},
-                {"level11": true},
-                {"level12": true},
-                {"level13": true},
-                {"level14": true},
-                {"level15": true},
-                {"level16": true},
-                {"level17": true},
-                {"level18": true},
-                {"level19": true},
-                {"level20": true},
-                {"level21": true},
-                {"level22": true},
-                {"level23": true},
-                {"level24": true},
-                {"level25": true},
-                {"level26": true},
-                {"level27": true},
-                {"level28": true},
-                {"level29": true},
-                {"level30": true},
-                {"level31": true},
-                {"level32": true},
-                {"level33": true},
-            ]}
-        ]
-    }));
+    let filter = parse_filter(
+        "test",
+        &json!({
+            "$or": [
+                {"$and": [
+                    {"level1": true},
+                    {"level2": true},
+                    {"level3": true},
+                    {"level4": true},
+                    {"level5": true},
+                    {"level6": true},
+                    {"level7": true},
+                    {"level8": true},
+                    {"level9": true},
+                    {"level10": true},
+                    {"level11": true},
+                    {"level12": true},
+                    {"level13": true},
+                    {"level14": true},
+                    {"level15": true},
+                    {"level16": true},
+                    {"level17": true},
+                    {"level18": true},
+                    {"level19": true},
+                    {"level20": true},
+                    {"level21": true},
+                    {"level22": true},
+                    {"level23": true},
+                    {"level24": true},
+                    {"level25": true},
+                    {"level26": true},
+                    {"level27": true},
+                    {"level28": true},
+                    {"level29": true},
+                    {"level30": true},
+                    {"level31": true},
+                    {"level32": true},
+                    {"level33": true},
+                ]}
+            ]
+        }),
+    );
     // 第33层应该触发降级
     assert!(matches!(filter, FilterOp::Or(_)));
 }
@@ -608,9 +644,7 @@ fn test_parse_filter_max_depth_with_mixed_operators() {
 #[test]
 fn test_parse_filter_max_conditions_simple_approach() {
     // 测试 MAX_TOTAL_CONDITIONS - 通过大量浅层条件超过限制
-    let conditions: Vec<serde_json::Value> = (0..10001)
-        .map(|i| json!({"field": i}))
-        .collect();
+    let conditions: Vec<serde_json::Value> = (0..10001).map(|i| json!({"field": i})).collect();
 
     let filter_value = json!({"$and": conditions});
     let filter = parse_filter("test", &filter_value);
@@ -638,9 +672,7 @@ fn test_parse_filter_max_conditions_nested_approach() {
 #[test]
 fn test_parse_filter_just_under_conditions_limit() {
     // 测试 MAX_TOTAL_CONDITIONS - 恰好在限制下
-    let conditions: Vec<serde_json::Value> = (0..9999)
-        .map(|i| json!({"field": i}))
-        .collect();
+    let conditions: Vec<serde_json::Value> = (0..9999).map(|i| json!({"field": i})).collect();
 
     let filter_value = json!({"$or": conditions});
     let filter = parse_filter("test", &filter_value);
@@ -651,9 +683,7 @@ fn test_parse_filter_just_under_conditions_limit() {
 #[test]
 fn test_parse_filter_exactly_at_conditions_limit() {
     // 测试 MAX_TOTAL_CONDITIONS - 恰好在限制上（10000个）
-    let conditions: Vec<serde_json::Value> = (0..10000)
-        .map(|i| json!({"field": i}))
-        .collect();
+    let conditions: Vec<serde_json::Value> = (0..10000).map(|i| json!({"field": i})).collect();
 
     let filter_value = json!({"$and": conditions});
     let filter = parse_filter("test", &filter_value);
@@ -668,125 +698,152 @@ fn test_parse_filter_exactly_at_conditions_limit() {
 #[test]
 fn test_parse_filter_complex_mixed_operators() {
     // 测试复杂混合操作符
-    let filter = parse_filter("test", &json!({
-        "$and": [
-            {"status": "active"},
-            {"$or": [
-                {"age": {"$gte": 18}},
-                {"age": {"$lt": 65}}
-            ]},
-            {"$nor": [
-                {"deleted": true},
-                {"banned": true}
-            ]}
-        ]
-    }));
+    let filter = parse_filter(
+        "test",
+        &json!({
+            "$and": [
+                {"status": "active"},
+                {"$or": [
+                    {"age": {"$gte": 18}},
+                    {"age": {"$lt": 65}}
+                ]},
+                {"$nor": [
+                    {"deleted": true},
+                    {"banned": true}
+                ]}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }
 
 #[test]
 fn test_parse_filter_deeply_nested_and_or() {
     // 测试深度嵌套的 $and/$or
-    let filter = parse_filter("test", &json!({
-        "$and": [
-            {"level1": true},
-            {"$or": [
-                {"level2a": true},
-                {"$and": [
-                    {"level3a": true},
-                    {"level3b": true}
+    let filter = parse_filter(
+        "test",
+        &json!({
+            "$and": [
+                {"level1": true},
+                {"$or": [
+                    {"level2a": true},
+                    {"$and": [
+                        {"level3a": true},
+                        {"level3b": true}
+                    ]}
                 ]}
-            ]}
-        ]
-    }));
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }
 
 #[test]
 fn test_parse_filter_multiple_field_types() {
     // 测试多个字段类型的组合
-    let filter = parse_filter("test", &json!({
-        "$and": [
-            {"name": {"$type": "string"}},
-            {"age": {"$type": "number"}},
-            {"active": {"$type": "bool"}},
-            {"tags": {"$type": "array"}}
-        ]
-    }));
+    let filter = parse_filter(
+        "test",
+        &json!({
+            "$and": [
+                {"name": {"$type": "string"}},
+                {"age": {"$type": "number"}},
+                {"active": {"$type": "bool"}},
+                {"tags": {"$type": "array"}}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }
 
 #[test]
 fn test_parse_filter_with_all_comparison_operators() {
     // 测试所有比较运算符的组合
-    let filter = parse_filter("value", &json!({
-        "$and": [
-            {"value": {"$gt": 0}},
-            {"value": {"$gte": 10}},
-            {"value": {"$lt": 100}},
-            {"value": {"$lte": 90}}
-        ]
-    }));
+    let filter = parse_filter(
+        "value",
+        &json!({
+            "$and": [
+                {"value": {"$gt": 0}},
+                {"value": {"$gte": 10}},
+                {"value": {"$lt": 100}},
+                {"value": {"$lte": 90}}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }
 
 #[test]
 fn test_parse_filter_with_regex_and_like_combination() {
     // 测试正则表达式和like的组合
-    let filter = parse_filter("test", &json!({
-        "$or": [
-            {"name": {"$regex": "^admin.*"}},
-            {"description": {"$like": "%error%"}}
-        ]
-    }));
+    let filter = parse_filter(
+        "test",
+        &json!({
+            "$or": [
+                {"name": {"$regex": "^admin.*"}},
+                {"description": {"$like": "%error%"}}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::Or(_)));
 }
 
 #[test]
 fn test_parse_filter_in_and_nin_combination() {
     // 测试 $in 和 $nin 的组合
-    let filter = parse_filter("status", &json!({
-        "$and": [
-            {"status": {"$in": ["active", "pending"]}},
-            {"status": {"$nin": ["deleted", "banned"]}}
-        ]
-    }));
+    let filter = parse_filter(
+        "status",
+        &json!({
+            "$and": [
+                {"status": {"$in": ["active", "pending"]}},
+                {"status": {"$nin": ["deleted", "banned"]}}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }
 
 #[test]
 fn test_parse_filter_exists_and_is_null_combination() {
     // 测试 $exists 和 $is_null 的组合
-    let filter = parse_filter("field", &json!({
-        "$or": [
-            {"field": {"$exists": true}},
-            {"field": {"$is_null": true}}
-        ]
-    }));
+    let filter = parse_filter(
+        "field",
+        &json!({
+            "$or": [
+                {"field": {"$exists": true}},
+                {"field": {"$is_null": true}}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::Or(_)));
 }
 
 #[test]
 fn test_parse_filter_size_and_all_combination() {
     // 测试 $size 和 $all 的组合
-    let filter = parse_filter("items", &json!({
-        "$and": [
-            {"items": {"$size": 5}},
-            {"tags": {"$all": ["tag1", "tag2"]}}
-        ]
-    }));
+    let filter = parse_filter(
+        "items",
+        &json!({
+            "$and": [
+                {"items": {"$size": 5}},
+                {"tags": {"$all": ["tag1", "tag2"]}}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }
 
 #[test]
 fn test_parse_filter_contains_and_type_combination() {
     // 测试 $contains 和 $type 的组合
-    let filter = parse_filter("text", &json!({
-        "$and": [
-            {"text": {"$type": "string"}},
-            {"text": {"$contains": "keyword"}}
-        ]
-    }));
+    let filter = parse_filter(
+        "text",
+        &json!({
+            "$and": [
+                {"text": {"$type": "string"}},
+                {"text": {"$contains": "keyword"}}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }
 
@@ -855,7 +912,10 @@ fn test_parse_filter_empty_object() {
 fn test_parse_filter_with_very_long_string() {
     // 测试超长字符串（可能导致性能问题）
     let long_string = "a".repeat(100000);
-    let filter = parse_filter("description", &json!({"$like": format!("{}%", long_string)}));
+    let filter = parse_filter(
+        "description",
+        &json!({"$like": format!("{}%", long_string)}),
+    );
     assert!(matches!(filter, FilterOp::Like(_)));
 }
 
@@ -923,24 +983,30 @@ fn test_parse_filter_size_with_max_usize() {
 #[test]
 fn test_parse_filter_multiple_operators_same_field() {
     // 测试同一字段多个操作符（可能会冲突）
-    let filter = parse_filter("age", &json!({
-        "$and": [
-            {"age": {"$gt": 18}},
-            {"age": {"$lt": 65}}
-        ]
-    }));
+    let filter = parse_filter(
+        "age",
+        &json!({
+            "$and": [
+                {"age": {"$gt": 18}},
+                {"age": {"$lt": 65}}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }
 
 #[test]
 fn test_parse_filter_conflicting_conditions() {
     // 测试冲突条件（同时要求等于两个不同值）
-    let filter = parse_filter("status", &json!({
-        "$and": [
-            {"status": "active"},
-            {"status": "pending"}
-        ]
-    }));
+    let filter = parse_filter(
+        "status",
+        &json!({
+            "$and": [
+                {"status": "active"},
+                {"status": "pending"}
+            ]
+        }),
+    );
     // 应该能创建 FilterOp，虽然逻辑上永远不匹配
     assert!(matches!(filter, FilterOp::And(_)));
 }
@@ -986,9 +1052,7 @@ fn test_parse_filter_with_extreme_between_bounds() {
 #[test]
 fn test_parse_filter_zero_depth_conditions() {
     // 测试零深度但大量条件的场景
-    let conditions: Vec<serde_json::Value> = (0..5000)
-        .map(|i| json!({"field": i}))
-        .collect();
+    let conditions: Vec<serde_json::Value> = (0..5000).map(|i| json!({"field": i})).collect();
 
     let filter_value = json!({"$and": conditions});
     let filter = parse_filter("test", &filter_value);
@@ -998,9 +1062,7 @@ fn test_parse_filter_zero_depth_conditions() {
 #[test]
 fn test_parse_filter_mixed_depth_and_conditions() {
     // 测试深度和条件数的组合边界
-    let conditions: Vec<serde_json::Value> = (0..33)
-        .map(|i| json!({"field": i}))
-        .collect();
+    let conditions: Vec<serde_json::Value> = (0..33).map(|i| json!({"field": i})).collect();
 
     let filter_value = json!({"$and": conditions});
     let filter = parse_filter("test", &filter_value);
@@ -1011,19 +1073,22 @@ fn test_parse_filter_mixed_depth_and_conditions() {
 #[test]
 fn test_parse_filter_with_complex_realistic_scenario() {
     // 测试复杂现实场景
-    let filter = parse_filter("user", &json!({
-        "$and": [
-            {"deleted_at": {"$is_null": true}},
-            {"$or": [
-                {"age": {"$gte": 18}},
-                {"age": {"$lt": 65}}
-            ]},
-            {"status": {"$in": ["active", "pending"]}},
-            {"$nor": [
-                {"banned": true},
-                {"role": {"$eq": "guest"}}
-            ]}
-        ]
-    }));
+    let filter = parse_filter(
+        "user",
+        &json!({
+            "$and": [
+                {"deleted_at": {"$is_null": true}},
+                {"$or": [
+                    {"age": {"$gte": 18}},
+                    {"age": {"$lt": 65}}
+                ]},
+                {"status": {"$in": ["active", "pending"]}},
+                {"$nor": [
+                    {"banned": true},
+                    {"role": {"$eq": "guest"}}
+                ]}
+            ]
+        }),
+    );
     assert!(matches!(filter, FilterOp::And(_)));
 }

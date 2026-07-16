@@ -108,7 +108,10 @@ fn bitpack_bits_per_value_above_64_must_not_panic() {
 fn bitunpack_bits_per_value_above_64_must_not_panic() {
     // BUG-B：当前实现会在 debug 模式触发 `1u64 << 64` panic。
     let result = std::panic::catch_unwind(|| bitunpack(&[u64::MAX; 3], 128, 1));
-    assert!(result.is_ok(), "bits_per_value=128 不应因 low_mask 移位 64 位而 panic");
+    assert!(
+        result.is_ok(),
+        "bits_per_value=128 不应因 low_mask 移位 64 位而 panic"
+    );
 }
 
 #[test]
@@ -116,5 +119,8 @@ fn bitpack_unpack_above_64_treats_width_as_full_u64() {
     let values = vec![0, u64::MAX, 42];
     let packed = bitpack(&values, 65);
     let unpacked = bitunpack(&packed, 65, values.len());
-    assert_eq!(unpacked, values, "bits_per_value>64 对 u64 应等价于 64 位完整存储");
+    assert_eq!(
+        unpacked, values,
+        "bits_per_value>64 对 u64 应等价于 64 位完整存储"
+    );
 }

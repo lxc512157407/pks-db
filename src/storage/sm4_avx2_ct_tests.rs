@@ -31,16 +31,14 @@ fn avx2_ct_matches_scalar_8_blocks() {
     for _ in 0..8 {
         enc_scalar.extend_from_slice(&cipher.encrypt_block(&STD_PT));
     }
-    assert_eq!(
-        enc_batch, enc_scalar,
-        "AVX2 batch 与标量加密结果不一致"
-    );
+    assert_eq!(enc_batch, enc_scalar, "AVX2 batch 与标量加密结果不一致");
 
     // 验证每个块都是标准密文
     for i in 0..8 {
         let block = &enc_batch[i * 16..(i + 1) * 16];
         assert_eq!(
-            block, &STD_CT[..],
+            block,
+            &STD_CT[..],
             "块 {} 不等于 GB/T 32907-2016 标准密文",
             i
         );
@@ -81,9 +79,7 @@ fn avx2_ct_unaligned_block_count() {
 fn avx2_ct_large_dataset() {
     let cipher = Sm4Cipher::new(&STD_KEY);
 
-    let pt: Vec<u8> = (0u16..1000)
-        .flat_map(|i| [(i & 0xFF) as u8; 16])
-        .collect();
+    let pt: Vec<u8> = (0u16..1000).flat_map(|i| [(i & 0xFF) as u8; 16]).collect();
     let ct = cipher.batch_encrypt_blocks_ct(&pt);
     let recovered = cipher.batch_decrypt_blocks_ct(&ct);
 

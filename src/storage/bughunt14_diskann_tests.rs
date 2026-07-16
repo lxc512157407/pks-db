@@ -201,7 +201,8 @@ fn pq_compression_ratio() {
 
 #[test]
 fn diskann_compression_ratio() {
-    let mut idx = DiskAnnIndex::new_in_memory(VamanaConfig::new(16, 16, 2, 1.2, DistanceMetric::L2));
+    let mut idx =
+        DiskAnnIndex::new_in_memory(VamanaConfig::new(16, 16, 2, 1.2, DistanceMetric::L2));
     idx.build(&make_vectors(20, 16));
     assert!(idx.compression_ratio() > 0.0);
 }

@@ -110,8 +110,6 @@ mod actuate_boundary_tests;
 #[cfg(test)]
 mod actuate_public_boundary_tests;
 
-
-
 #[cfg(test)]
 mod actuate_table_bug_verification_tests;
 
@@ -142,20 +140,17 @@ mod alt_index_index_tests;
 #[cfg(test)]
 mod alt_index_manager_tests;
 
-
 #[cfg(test)]
 mod aries_recovery_tests;
 
 #[cfg(test)]
 mod audit_log_helpers_tests;
 
-
 #[cfg(test)]
 mod auto_embed_presets_tests;
 
 #[cfg(test)]
 mod auto_embed_provider_boundary_tests;
-
 
 #[cfg(test)]
 mod basic_crud_tests;
@@ -198,7 +193,6 @@ mod bughunt_fingerprint_boundary_tests;
 
 #[cfg(test)]
 mod bughunt_net_guard_ipv6_range_ssrf_tests;
-
 
 #[cfg(test)]
 mod bughunt_r2_binary_codec_tests;
@@ -284,18 +278,6 @@ mod bughunt17_net_guard_boundary_tests;
 #[cfg(test)]
 mod bughunt18_bloom_aeris_tests;
 
-
-
-
-
-
-
-
-
-
-
-
-
 #[cfg(test)]
 mod cios_tests;
 
@@ -316,7 +298,6 @@ mod columnar_store_types_invariant_tests;
 
 #[cfg(test)]
 mod columnar_store_types_tests;
-
 
 #[cfg(test)]
 mod compressor_bug_verification_tests;
@@ -344,7 +325,6 @@ mod crdt_merge_data_tests;
 
 #[cfg(test)]
 mod crdt_orset_merge_tests;
-
 
 #[cfg(test)]
 mod delta_silent_corruption_regression_tests;
@@ -403,7 +383,6 @@ mod execution_ffx_core_boundary_tests;
 #[cfg(test)]
 mod execution_ffx_tests;
 
-
 #[cfg(test)]
 mod ffi_tests;
 
@@ -437,13 +416,11 @@ mod fingerprint_tests;
 #[cfg(test)]
 mod format_constants_tests;
 
-
 #[cfg(test)]
 mod format_decode_tests;
 
 #[cfg(test)]
 mod format_encode_invariant_tests;
-
 
 #[cfg(test)]
 mod frame_reader_invariant_tests;
@@ -453,7 +430,6 @@ mod frame_reader_tests;
 
 #[cfg(test)]
 mod gc_worker_tests;
-
 
 #[cfg(test)]
 mod global_secondary_index_invariant_tests;
@@ -545,7 +521,6 @@ mod materialized_view_tests;
 #[cfg(test)]
 mod metrics_invariant_tests;
 
-
 #[cfg(test)]
 mod namespace_tests;
 
@@ -597,8 +572,6 @@ mod pdx_layout_tests;
 #[cfg(test)]
 mod pdx_pruning_tests;
 
-
-
 #[cfg(test)]
 mod pk_behavior_analysis_tests;
 
@@ -638,7 +611,6 @@ mod pq_codec_tests;
 #[cfg(test)]
 mod primary_key_bug_tests;
 
-
 #[cfg(test)]
 mod quake_adaptive_selector_tests;
 
@@ -665,7 +637,6 @@ mod range_index_tests;
 
 #[cfg(test)]
 mod response_batch_tests;
-
 
 #[cfg(test)]
 mod response_error_code_tests;
@@ -703,7 +674,6 @@ mod round16_pipeline_condition_bug_tests;
 #[cfg(test)]
 mod round2_sm3_boundary_tests;
 
-
 #[cfg(test)]
 mod round21_field_index_boundary_tests;
 
@@ -713,15 +683,11 @@ mod round22_auto_embed_boundary_tests;
 #[cfg(test)]
 mod round22_storage_get_boundary_tests;
 
-
 #[cfg(test)]
 mod round23_filter_boundary_tests;
 
 #[cfg(test)]
 mod round23_graph_and_aggregate_tests;
-
-
-
 
 #[cfg(test)]
 mod round25_bloom_boundary_tests;
@@ -750,21 +716,17 @@ mod round27_tokenizer_boundary_tests;
 #[cfg(test)]
 mod round28_wal_boundary_tests;
 
-
-
 #[cfg(test)]
 mod round30_transaction_boundary_tests;
 
 #[cfg(test)]
 mod round31_materialized_view_boundary_tests;
 
-
 #[cfg(test)]
 mod round31_saga_simple_tests;
 
 #[cfg(test)]
 mod round32_schema_boundary_tests;
-
 
 #[cfg(test)]
 mod round33_saga_operations_boundary_tests;
@@ -780,7 +742,6 @@ mod round37_error_boundary_tests;
 
 #[cfg(test)]
 mod round37_hash_index_boundary_tests;
-
 
 #[cfg(test)]
 mod round38_direct_index_boundary_tests;
@@ -926,7 +887,6 @@ mod secondary_index_equality_tests;
 #[cfg(test)]
 mod secondary_index_range_tests;
 
-
 #[cfg(test)]
 mod secondary_index_types_tests;
 
@@ -953,7 +913,6 @@ mod sm4_avx2_ct_tests;
 
 #[cfg(test)]
 mod sm4_avx2_tests;
-
 
 #[cfg(test)]
 mod sm4_kat_tests;
@@ -997,11 +956,8 @@ mod storage_auto_embed_tests;
 #[cfg(test)]
 mod storage_bitcask_delete_comprehensive_tests;
 
-
 #[cfg(test)]
 mod storage_bitcask_engine_field_query_tests;
-
-
 
 #[cfg(test)]
 mod storage_bitcask_format_frame_tests;
@@ -1018,7 +974,6 @@ mod storage_bitcask_index_hash_tests;
 #[cfg(test)]
 mod storage_bitcask_index_stress_tests;
 
-
 #[cfg(test)]
 mod storage_bitcask_journal_basic_tests;
 
@@ -1027,7 +982,6 @@ mod storage_bitcask_journal_stress_tests;
 
 #[cfg(test)]
 mod storage_bitcask_posting_tests;
-
 
 #[cfg(test)]
 mod storage_bitcask_sorted_index_tests;
@@ -1053,10 +1007,8 @@ mod storage_camal_tuner_tests;
 #[cfg(test)]
 mod storage_column_chunk_secure_tests;
 
-
 #[cfg(test)]
 mod storage_core_bug_hunting_tests;
-
 
 #[cfg(test)]
 mod storage_crdt_merge_tests;
@@ -1084,7 +1036,6 @@ mod storage_hnsw_persist_tests;
 
 #[cfg(test)]
 mod storage_observe_tests;
-
 
 #[cfg(test)]
 mod storage_pax_compress_boundary_tests;
@@ -1118,7 +1069,6 @@ mod storage_pipeline_tests;
 
 #[cfg(test)]
 mod storage_quotient_filter_tests;
-
 
 #[cfg(test)]
 mod storage_saga_tests;
@@ -1165,7 +1115,6 @@ mod svfusion_async_prefetch_tests;
 #[cfg(test)]
 mod table_handles_tests;
 
-
 #[cfg(test)]
 mod tiered_store_core_tests;
 
@@ -1190,7 +1139,6 @@ mod turbo_quant_compressor_boundary_tests;
 #[cfg(test)]
 mod turbo_quant_compressor_tests;
 
-
 #[cfg(test)]
 mod value_compress_tests;
 
@@ -1203,7 +1151,6 @@ mod vlog_tests;
 #[cfg(test)]
 mod vlog_types_tests;
 
-
 #[cfg(test)]
 mod wal_reader_tests;
 
@@ -1212,7 +1159,6 @@ mod wal_tests;
 
 #[cfg(test)]
 mod watermark_persistence_tests;
-
 
 #[cfg(test)]
 mod zone_map_bug_verification_tests;
@@ -1231,4 +1177,3 @@ mod zset_view_boundary_tests;
 
 #[cfg(test)]
 mod zset_view_invariant_tests;
-

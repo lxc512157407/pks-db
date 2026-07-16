@@ -10,9 +10,9 @@
 //! 铁律 16/17：集成测试放 tests/，AAA + 精确断言
 
 use crate::config::PksConfig;
-use tempfile::TempDir;
-use std::fs;
 use rstest::rstest;
+use std::fs;
+use tempfile::TempDir;
 
 /// 创建临时配置目录
 fn setup_config_dir() -> TempDir {
@@ -118,17 +118,17 @@ mod config_boundary_tests {
     #[case(1, "positive value")]
     #[case(100, "normal value")]
     #[case(i64::MAX as u64, "max value")]
-    fn test_numeric_boundary(
-        #[case] value: u64,
-        #[case] _description: &str
-    ) {
+    fn test_numeric_boundary(#[case] value: u64, #[case] _description: &str) {
         let temp_dir = setup_config_dir();
         let config_file = temp_dir.path().join("pks.toml");
 
-        let config_content = format!(r#"
+        let config_content = format!(
+            r#"
 [bitcask]
 max_file_size_mb = {}
-"#, value);
+"#,
+            value
+        );
 
         fs::write(&config_file, config_content).expect("写入配置失败");
 
@@ -163,10 +163,13 @@ sync_on_write = true
         let temp_dir = setup_config_dir();
         let config_file = temp_dir.path().join("pks.toml");
 
-        let config_content = format!(r#"
+        let config_content = format!(
+            r#"
 [bitcask]
 data_dir = "{}"
-"#, value);
+"#,
+            value
+        );
 
         fs::write(&config_file, config_content).expect("写入配置失败");
 

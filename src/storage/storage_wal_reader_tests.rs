@@ -421,7 +421,9 @@ fn reader_roundtrip_with_group_commit_wal() {
         crate::storage::wal::GroupCommitWal::new(crate::storage::wal::WalConfig::new(&wal_path))
             .expect("创建 WAL 失败");
     wal.write(crate::storage::wal::WalEntry::new(
-        0, 0, 0,
+        0,
+        0,
+        0,
         WalOpType::Insert,
         "e2e".to_string(),
         55,

@@ -8,8 +8,8 @@
 //! 5. WAL 读写一致性
 
 use crate::storage::wal::{
-    encode_checkpoint, decode_checkpoint, AriesRecovery, CheckpointDirtyPage, CheckpointTxn,
-    GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader, WalTxnManager,
+    AriesRecovery, CheckpointDirtyPage, CheckpointTxn, GroupCommitWal, WalConfig, WalEntry,
+    WalOpType, WalReader, WalTxnManager, decode_checkpoint, encode_checkpoint,
 };
 use tempfile::TempDir;
 
@@ -97,11 +97,11 @@ fn test_aries_clr_generation() {
 
     // 创建 CLR
     let clr = recovery.create_clr(
-        100,    // lsn
-        5,      // txn_id
-        42,     // undone_lsn
+        100, // lsn
+        5,   // txn_id
+        42,  // undone_lsn
         "users".to_string(),
-        1,      // key
+        1,             // key
         vec![9, 8, 7], // undo_data
     );
 
@@ -176,7 +176,10 @@ fn test_aries_txn_table_state() {
 
     // T1 应为 Committed
     let t1 = txn_table.get(&1).unwrap();
-    assert_eq!(t1.status, crate::storage::wal::recovery::TxnStatus::Committed);
+    assert_eq!(
+        t1.status,
+        crate::storage::wal::recovery::TxnStatus::Committed
+    );
 
     // T2 应为 Active（未提交）
     let t2 = txn_table.get(&2).unwrap();
@@ -212,7 +215,9 @@ fn test_aries_dirty_page_table() {
 fn test_wal_entry_checksum_integrity() {
     // 验证 WalEntry 校验和计算
     let entry = WalEntry::new(
-        42, 100, 10,
+        42,
+        100,
+        10,
         WalOpType::Insert,
         "test".to_string(),
         1,
@@ -441,18 +446,18 @@ fn test_aries_complex_scenario() {
 
     // ARIES: Redo 重放所有脏页操作（T1:Insert + T2:Insert+Update + T3:Delete + T4:Insert = 5）
     assert_eq!(redo.len(), 5);
-    assert!(redo.iter().any(|e| e.lsn == 2));  // T1 Insert
-    assert!(redo.iter().any(|e| e.lsn == 5));  // T2 Insert
-    assert!(redo.iter().any(|e| e.lsn == 6));  // T2 Update
-    assert!(redo.iter().any(|e| e.lsn == 8));  // T3 Delete
+    assert!(redo.iter().any(|e| e.lsn == 2)); // T1 Insert
+    assert!(redo.iter().any(|e| e.lsn == 5)); // T2 Insert
+    assert!(redo.iter().any(|e| e.lsn == 6)); // T2 Update
+    assert!(redo.iter().any(|e| e.lsn == 8)); // T3 Delete
     assert!(redo.iter().any(|e| e.lsn == 11)); // T4 Insert
 
     // T2 和 T4 未提交，应 Undo（逆序）
     assert_eq!(undo.len(), 3); // T2:Update(6), T2:Insert(5), T4:Insert(11)
     // 逆序：11 → 6 → 5
     assert_eq!(undo[0].lsn, 11); // T4 最新
-    assert_eq!(undo[1].lsn, 6);  // T2 Update
-    assert_eq!(undo[2].lsn, 5);  // T2 Insert
+    assert_eq!(undo[1].lsn, 6); // T2 Update
+    assert_eq!(undo[2].lsn, 5); // T2 Insert
 }
 
 #[test]
@@ -489,7 +494,7 @@ fn test_wal_txn_manager_prev_lsn_chain() {
     let entries: Vec<_> = reader.collect::<Result<Vec<_>, _>>().unwrap();
 
     // Begin → Insert → Update → Delete
-    assert_eq!(entries[0].prev_lsn, 0);         // Begin: 无前驱
+    assert_eq!(entries[0].prev_lsn, 0); // Begin: 无前驱
     assert_eq!(entries[1].prev_lsn, entries[0].lsn); // Insert: prev = Begin
     assert_eq!(entries[2].prev_lsn, entries[1].lsn); // Update: prev = Insert
     assert_eq!(entries[3].prev_lsn, entries[2].lsn); // Delete: prev = Update

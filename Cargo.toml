@@ -1,7 +1,8 @@
 [package]
 name = "pks-db"
 version = "0.8.3"
-edition = "2024"
+edition = "2021"
+rust-version = "1.95"  # 当前最新稳定版 Rust 1.95.0 (2026-04)
 description = "PKS-DB: AI Agent 原生数据库，DSQP 协议直译执行引擎"
 license = "Apache-2.0"
 repository = "https://gitee.com/lxc.com/pks-db"
@@ -77,7 +78,7 @@ sm4-aesni = []
 full = ["http-server", "remote-embed", "sec-xinchuang"]
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 # 检测 TOML 中被忽略的未知字段并发出 Warning（向后兼容，铁律 1.8.5）
 serde_ignored = "0.1"
@@ -196,6 +197,14 @@ wiremock = "0.6.5"
 # 集成测试用：mcp_http_deep_boundary_tests 需要（WIP 迁移期补充）
 futures = "0.3"
 rand = "0.8"
+# 覆盖率测试增强（基于顶级项目标准）
+coverage-helper = "0.2"  # 覆盖率测试辅助宏
+# 模糊测试辅助（虽然fuzz是全局工具，但这个crate提供辅助函数）
+quickcheck = "1.0"  # 传统的QuickCheck实现（补充proptest）
+# 静态分析辅助
+static_assertions = "1.1"  # 编译时断言
+# 性能分析辅助
+# criterion-cycles = "0.1"  # CPU周期精确测量 - 暂时注释，包不可用
 
 [build-dependencies]
 # GLSL → SPIR-V 编译（纯 Rust，gpu feature 启用时使用）
@@ -263,6 +272,12 @@ required-features = ["manual-bench"]
 name = "datafusion_benchmark"
 harness = false
 required-features = ["manual-bench", "sql-full"]
+
+# Arc<str> vs String 性能基准测试（验证filter_id场景优化效果）
+[[bench]]
+name = "arc_str_vs_string_benchmark"
+harness = false
+required-features = ["manual-bench"]
 
 [profile.release]
 opt-level = 3

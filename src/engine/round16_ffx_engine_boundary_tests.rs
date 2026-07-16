@@ -115,9 +115,7 @@ fn test_materialize_all_match() {
 #[test]
 fn test_materialize_none_match() {
     let bitmap = Bitmap::new_false(3);
-    let rows = vec![
-        HashMap::from([("id".to_string(), serde_json::json!(1))]),
-    ];
+    let rows = vec![HashMap::from([("id".to_string(), serde_json::json!(1))])];
     let result = bitmap.materialize_hashmap_rows(&rows);
     assert_eq!(result.len(), 0);
 }
@@ -209,10 +207,12 @@ fn test_batch_evaluate_complex_filter_skipped() {
 #[test]
 fn test_batch_evaluate_large_dataset() {
     let rows: Vec<HashMap<String, serde_json::Value>> = (0..10000)
-        .map(|i| HashMap::from([
-            ("id".to_string(), serde_json::json!(i)),
-            ("value".to_string(), serde_json::json!(i % 100)),
-        ]))
+        .map(|i| {
+            HashMap::from([
+                ("id".to_string(), serde_json::json!(i)),
+                ("value".to_string(), serde_json::json!(i % 100)),
+            ])
+        })
         .collect();
     let filters = HashMap::from([("value".to_string(), serde_json::json!(0))]);
     let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
@@ -267,10 +267,16 @@ fn test_bitmap_extreme_indices() {
 #[test]
 fn test_bitmap_special_characters() {
     let rows = vec![HashMap::from([
-        ("name".to_string(), serde_json::json!("'; DROP TABLE users; --")),
+        (
+            "name".to_string(),
+            serde_json::json!("'; DROP TABLE users; --"),
+        ),
         ("age".to_string(), serde_json::json!(25)),
     ])];
-    let filters = HashMap::from([("name".to_string(), serde_json::json!("'; DROP TABLE users; --"))]);
+    let filters = HashMap::from([(
+        "name".to_string(),
+        serde_json::json!("'; DROP TABLE users; --"),
+    )]);
     let bitmap = crate::execution::ffx_engine::batch_evaluate_hashmap(&rows, &filters);
     assert_eq!(bitmap.count(), 1);
 }

@@ -4,11 +4,11 @@
 //! 因 mask_value 是 pub fn 且测试使用 test_ 前缀，违反铁律 16 和 17。
 //! 此处通过 public API mask_value 间接验证私有函数 mask_str 的行为。
 
-use std::sync::Arc;
-use dashmap::DashMap;
-use crate::executor::field_security::{mask_value, FieldSecurity};
 use crate::entity::{EntityDef, FieldDef};
-use serde_json::{json, Value};
+use crate::executor::field_security::{FieldSecurity, mask_value};
+use dashmap::DashMap;
+use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// 手机号脱敏：11 位数字 → 138****5678
 #[test]
@@ -379,4 +379,3 @@ fn mask_value_eleven_chars_non_digit_not_phone() {
     // Assert — general rule: first + **** + last
     assert_eq!(result, Value::from("a****k"));
 }
-

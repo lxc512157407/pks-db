@@ -136,10 +136,10 @@ impl DsqpExecutor {
         let metric = store.config().metric;
 
         // 检查请求参数中是否指定 inner_product / ip 度量（MIPS 路径可用）
-        if let Some(m) = req.via.get("metric").map(|s| s.as_str())
-            && (m == "inner_product" || m == "ip")
-        {
-            tracing::info!("MIPS path available via store.search_mips()");
+        if let Some(m) = req.via.get("metric").map(|s| s.as_str()) {
+            if m == "inner_product" || m == "ip" {
+                tracing::info!("MIPS path available via store.search_mips()");
+            }
         }
 
         // H4/M5: 算法选择提取为独立函数（消除主函数过长 + 算法路由分支过多）

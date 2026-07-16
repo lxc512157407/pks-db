@@ -25,7 +25,10 @@ fn avx2_batch_matches_scalar_8_equal_length() {
 /// 16 个等长消息（两个完整批次）必须一致
 #[test]
 fn avx2_batch_matches_scalar_16_equal_length() {
-    let messages: Vec<Vec<u8>> = (0..16u32).map(|i| (i as u8).wrapping_mul(7)).map(|b| vec![b; 128]).collect();
+    let messages: Vec<Vec<u8>> = (0..16u32)
+        .map(|i| (i as u8).wrapping_mul(7))
+        .map(|b| vec![b; 128])
+        .collect();
     let refs: Vec<&[u8]> = messages.iter().map(|m| m.as_slice()).collect();
 
     let scalar = scalar_batch(&refs);
@@ -38,14 +41,14 @@ fn avx2_batch_matches_scalar_16_equal_length() {
 #[test]
 fn avx2_batch_matches_scalar_mixed_lengths() {
     let messages: Vec<Vec<u8>> = vec![
-        vec![0xAB; 10],       // 单块
-        vec![0xCD; 55],       // 单块（填充后恰好 1 块）
-        vec![0x01; 64],       // 两块
-        vec![0x02; 100],      // 两块
-        vec![0x03; 1000],     // 多块
-        vec![0x04; 1],        // 单块
+        vec![0xAB; 10],          // 单块
+        vec![0xCD; 55],          // 单块（填充后恰好 1 块）
+        vec![0x01; 64],          // 两块
+        vec![0x02; 100],         // 两块
+        vec![0x03; 1000],        // 多块
+        vec![0x04; 1],           // 单块
         b"hello world".to_vec(), // 单块
-        vec![0xFF; 256],      // 多块
+        vec![0xFF; 256],         // 多块
     ];
     let refs: Vec<&[u8]> = messages.iter().map(|m| m.as_slice()).collect();
 
@@ -71,14 +74,14 @@ fn avx2_batch_matches_scalar_partial_tail() {
 #[test]
 fn avx2_batch_matches_scalar_edge_cases() {
     let messages: Vec<Vec<u8>> = vec![
-        vec![],            // 空消息
-        vec![0; 55],       // 单块边界
-        vec![0; 56],       // 双块边界
-        vec![0; 64],       // 双块
-        vec![0; 119],      // 双块边界
-        vec![0; 120],      // 三块边界
-        vec![0xFF; 1],     // 最小非空
-        vec![0xAA; 1024],  // 大消息
+        vec![],           // 空消息
+        vec![0; 55],      // 单块边界
+        vec![0; 56],      // 双块边界
+        vec![0; 64],      // 双块
+        vec![0; 119],     // 双块边界
+        vec![0; 120],     // 三块边界
+        vec![0xFF; 1],    // 最小非空
+        vec![0xAA; 1024], // 大消息
     ];
     let refs: Vec<&[u8]> = messages.iter().map(|m| m.as_slice()).collect();
 
@@ -96,10 +99,9 @@ fn avx2_batch_kat_abc() {
 
     // SM3("abc") = 66c7f0f4 62eeedd9 d1f2d46b dc10e4e2 4167c487 5cf2f7a2 297da02b 8f4ba8e0
     let expected: [u8; 32] = [
-        0x66, 0xc7, 0xf0, 0xf4, 0x62, 0xee, 0xed, 0xd9,
-        0xd1, 0xf2, 0xd4, 0x6b, 0xdc, 0x10, 0xe4, 0xe2,
-        0x41, 0x67, 0xc4, 0x87, 0x5c, 0xf2, 0xf7, 0xa2,
-        0x29, 0x7d, 0xa0, 0x2b, 0x8f, 0x4b, 0xa8, 0xe0,
+        0x66, 0xc7, 0xf0, 0xf4, 0x62, 0xee, 0xed, 0xd9, 0xd1, 0xf2, 0xd4, 0x6b, 0xdc, 0x10, 0xe4,
+        0xe2, 0x41, 0x67, 0xc4, 0x87, 0x5c, 0xf2, 0xf7, 0xa2, 0x29, 0x7d, 0xa0, 0x2b, 0x8f, 0x4b,
+        0xa8, 0xe0,
     ];
 
     for result in &results {

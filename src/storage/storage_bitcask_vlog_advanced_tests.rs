@@ -1,6 +1,6 @@
 //! vLog 高级测试：隔离性、边界、并发、压力测试等
 
-use crate::storage::bitcask::vlog::{VLogManager, VLogRef, SEPARATION_THRESHOLD};
+use crate::storage::bitcask::vlog::{SEPARATION_THRESHOLD, VLogManager, VLogRef};
 
 // ── Multiple memory managers isolation ─────────────────────────────
 
@@ -186,8 +186,8 @@ fn test_value_size_diversity() {
 
     // 从 1B 到 32KB 的各种大小
     let sizes: Vec<usize> = vec![
-        1, 2, 3, 7, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256,
-        511, 512, 1023, 1024, 2048, 4095, 4096, 4097, 8192, 16384, 32768,
+        1, 2, 3, 7, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256, 511, 512, 1023, 1024, 2048, 4095,
+        4096, 4097, 8192, 16384, 32768,
     ];
 
     let refs: Vec<(usize, VLogRef)> = sizes
@@ -202,7 +202,10 @@ fn test_value_size_diversity() {
     for (size, vref) in refs {
         let read_back = vlog.read(&vref).unwrap();
         assert_eq!(read_back.len(), size, "size {size} len mismatch");
-        assert!(read_back.iter().all(|&b| b == 0xAB), "size {size} content mismatch");
+        assert!(
+            read_back.iter().all(|&b| b == 0xAB),
+            "size {size} content mismatch"
+        );
     }
 }
 

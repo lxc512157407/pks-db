@@ -151,16 +151,16 @@ pub fn build_sorted_indexes(
                 }
                 Ok(Record::Insert { ns_id, value, .. }) => {
                     let schema = ns_schemas.get(&ns_id);
-                    if let Some(row) = parse_value_to_json(value, schema)
-                        && let Some(obj) = row.as_object()
-                    {
-                        for (field, val) in obj {
-                            field_zone.update_from_value(field, val);
-                            if let Some(n) = val.as_f64() {
-                                field_values
-                                    .entry(field.clone())
-                                    .or_default()
-                                    .push((n, record_ptr));
+                    if let Some(row) = parse_value_to_json(value, schema) {
+                        if let Some(obj) = row.as_object() {
+                            for (field, val) in obj {
+                                field_zone.update_from_value(field, val);
+                                if let Some(n) = val.as_f64() {
+                                    field_values
+                                        .entry(field.clone())
+                                        .or_default()
+                                        .push((n, record_ptr));
+                                }
                             }
                         }
                     }

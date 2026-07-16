@@ -112,7 +112,10 @@ impl MonitoringSystem {
                 };
 
                 // 计算平均延迟
-                let avg_latency_us = snapshot.total_latency_us.checked_div(snapshot.total_queries).unwrap_or(0);
+                let avg_latency_us = snapshot
+                    .total_latency_us
+                    .checked_div(snapshot.total_queries)
+                    .unwrap_or(0);
 
                 // 提取百分位数
                 let p50_latency_us = snapshot

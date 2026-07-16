@@ -3,7 +3,7 @@
 //! 铁律 16/17：精确断言
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, DsqpOperation, Pagination};
+use crate::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -113,12 +113,14 @@ fn select_with_filter_exact_match() {
     let db = setup_db_with_users();
     let mut filters = HashMap::new();
     filters.insert("age".to_string(), json!(25));
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters,
-        ..Default::default()
-    }).unwrap();
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters,
+            ..Default::default()
+        })
+        .unwrap();
     // age=25 只有1条（user_5）
     assert_eq!(resp.data.len(), 1, "age=25 应匹配1条");
     assert_eq!(
@@ -132,12 +134,14 @@ fn select_with_nonexistent_filter_value() {
     let db = setup_db_with_users();
     let mut filters = HashMap::new();
     filters.insert("age".to_string(), json!(999));
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters,
-        ..Default::default()
-    }).unwrap();
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters,
+            ..Default::default()
+        })
+        .unwrap();
     assert_eq!(resp.data.len(), 0, "不存在的值应返回0条");
 }
 
@@ -146,12 +150,14 @@ fn select_filter_nonexistent_field() {
     let db = setup_db_with_users();
     let mut filters = HashMap::new();
     filters.insert("nonexistent".to_string(), json!("value"));
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters,
-        ..Default::default()
-    }).unwrap();
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters,
+            ..Default::default()
+        })
+        .unwrap();
     // 不存在的字段应返回0条（A-82-5 修复）
     assert_eq!(resp.data.len(), 0, "不存在的字段应返回0条");
 }
@@ -171,11 +177,13 @@ fn select_empty_table() {
         ..Default::default()
     });
 
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "empty".to_string(),
-        ..Default::default()
-    }).unwrap();
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "empty".to_string(),
+            ..Default::default()
+        })
+        .unwrap();
     assert_eq!(resp.data.len(), 0, "空表应返回0条");
 }
 
@@ -197,12 +205,14 @@ fn select_multiple_filters_and() {
     let mut filters = HashMap::new();
     filters.insert("age".to_string(), json!(25));
     filters.insert("name".to_string(), json!("user_5"));
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters,
-        ..Default::default()
-    }).unwrap();
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters,
+            ..Default::default()
+        })
+        .unwrap();
     // age=25 AND name=user_5 应匹配1条
     assert_eq!(resp.data.len(), 1);
 }
@@ -213,12 +223,14 @@ fn select_multiple_filters_conflict() {
     let mut filters = HashMap::new();
     filters.insert("age".to_string(), json!(25));
     filters.insert("name".to_string(), json!("user_0"));
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters,
-        ..Default::default()
-    }).unwrap();
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters,
+            ..Default::default()
+        })
+        .unwrap();
     // age=25 AND name=user_0 冲突，应返回0条
     assert_eq!(resp.data.len(), 0, "冲突的filter应返回0条");
 }
@@ -256,16 +268,17 @@ fn select_after_update_reflects_changes() {
 
     let mut filters = HashMap::new();
     filters.insert("id".to_string(), json!(0));
-    let resp = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".to_string(),
-        filters,
-        ..Default::default()
-    }).unwrap();
+    let resp = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters,
+            ..Default::default()
+        })
+        .unwrap();
     assert_eq!(resp.data.len(), 1);
     assert_eq!(
         resp.data[0].get("name").and_then(|v| v.as_str()),
         Some("updated")
     );
 }
-

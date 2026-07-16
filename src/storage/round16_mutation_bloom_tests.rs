@@ -31,9 +31,11 @@ fn mutation_bloom_zero_false_negative() {
 
     // 所有插入的元素必须都能查到（零假阴性）
     for key in &inserted {
-        assert!(bf.might_contain(key),
+        assert!(
+            bf.might_contain(key),
             "零假阴性违反：插入的元素 '{}' 没查到",
-            String::from_utf8_lossy(key));
+            String::from_utf8_lossy(key)
+        );
     }
 }
 
@@ -168,8 +170,11 @@ fn mutation_bloom_false_positive_rate() {
 
     let fp_rate = false_positives as f64 / 10000.0;
     // 假阳性率应该 < 5%（允许一定误差）
-    assert!(fp_rate < 0.05,
-        "假阳性率过高：{:.4}（期望 < 0.05）", fp_rate);
+    assert!(
+        fp_rate < 0.05,
+        "假阳性率过高：{:.4}（期望 < 0.05）",
+        fp_rate
+    );
 }
 
 /// 变异攻击：estimated_fp_rate 应该合理
@@ -206,8 +211,11 @@ fn mutation_bloom_hash_distribution() {
 
     // 所有插入的元素必须都能查到
     for key in &inserted {
-        assert!(bf2.might_contain(key.as_bytes()),
-            "哈希分布问题：'{}' 插入后查不到", key);
+        assert!(
+            bf2.might_contain(key.as_bytes()),
+            "哈希分布问题：'{}' 插入后查不到",
+            key
+        );
     }
 }
 
@@ -249,7 +257,10 @@ fn mutation_bloom_long_key() {
 fn mutation_bloom_unicode_key() {
     let mut bf = BloomFilter::new(100, 0.01);
     bf.insert("你好世界".as_bytes());
-    assert!(bf.might_contain("你好世界".as_bytes()), "Unicode key 应该能查到");
+    assert!(
+        bf.might_contain("你好世界".as_bytes()),
+        "Unicode key 应该能查到"
+    );
 }
 
 // ============================================================================

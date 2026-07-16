@@ -108,10 +108,7 @@ fn bughunt09_short_ttl_expires() {
         manager.is_expired(&table, 1),
         manager.has_ttl(&table, 1)
     );
-    assert!(
-        !manager.is_alive(&table, 1),
-        "2 秒后 1 秒 TTL 不应存活"
-    );
+    assert!(!manager.is_alive(&table, 1), "2 秒后 1 秒 TTL 不应存活");
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -128,10 +125,7 @@ fn bughunt09_negative_key_no_panic() {
         manager.has_ttl("test_table_neg", -999999),
         "负 key 应正常注册"
     );
-    assert!(
-        manager.is_alive("test_table_neg", -999999),
-        "负 key 应存活"
-    );
+    assert!(manager.is_alive("test_table_neg", -999999), "负 key 应存活");
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -145,8 +139,14 @@ fn bughunt09_extreme_keys_no_panic() {
     manager.register("test_table_extreme", i64::MIN, 3600);
     manager.register("test_table_extreme", i64::MAX, 3600);
 
-    assert!(manager.has_ttl("test_table_extreme", i64::MIN), "i64::MIN key 应正常注册");
-    assert!(manager.has_ttl("test_table_extreme", i64::MAX), "i64::MAX key 应正常注册");
+    assert!(
+        manager.has_ttl("test_table_extreme", i64::MIN),
+        "i64::MIN key 应正常注册"
+    );
+    assert!(
+        manager.has_ttl("test_table_extreme", i64::MAX),
+        "i64::MAX key 应正常注册"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -203,9 +203,18 @@ fn bughunt09_invalidate_table_clears_all() {
 
     manager.invalidate_table("test_table_invalidate");
 
-    assert!(!manager.has_ttl("test_table_invalidate", 1), "invalidate_table 后 key 1 应清除");
-    assert!(!manager.has_ttl("test_table_invalidate", 2), "invalidate_table 后 key 2 应清除");
-    assert!(!manager.has_ttl("test_table_invalidate", 3), "invalidate_table 后 key 3 应清除");
+    assert!(
+        !manager.has_ttl("test_table_invalidate", 1),
+        "invalidate_table 后 key 1 应清除"
+    );
+    assert!(
+        !manager.has_ttl("test_table_invalidate", 2),
+        "invalidate_table 后 key 2 应清除"
+    );
+    assert!(
+        !manager.has_ttl("test_table_invalidate", 3),
+        "invalidate_table 后 key 3 应清除"
+    );
 }
 
 /// invalidate_table 不影响其他表。
@@ -254,10 +263,7 @@ fn bughunt09_cleanup_expired_retains_alive() {
 
     manager.cleanup_expired();
 
-    assert!(
-        manager.has_ttl("test_cleanup_alive", 1),
-        "未过期项应保留"
-    );
+    assert!(manager.has_ttl("test_cleanup_alive", 1), "未过期项应保留");
     assert!(
         !manager.has_ttl("test_cleanup_expired", 1),
         "过期项应被 cleanup 清理"

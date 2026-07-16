@@ -19,20 +19,9 @@ pub fn validate_request_default(req: &DsqpRequest) -> crate::error::PksResult<()
 }
 
 pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksResult<()> {
-    // Plan 10 M3/B4：以下操作是实例级/全库管理操作，不绑定具体表，跳过 table 校验：
-    // - Metrics：实例级监控查询（M3）
-    // - Backup/Restore：全库快照操作，由 backup_path 字段指定路径（B1-B3）
-    // - Begin/Commit/Rollback：事务管理操作，不依赖特定表（Bug 修复）
-    let needs_table = !matches!(
-        req.operation,
-        DsqpOperation::Metrics
-            | DsqpOperation::Backup
-            | DsqpOperation::Restore
-            | DsqpOperation::Begin
-            | DsqpOperation::Commit
-            | DsqpOperation::Rollback
-    );
-    if needs_table && req.table.is_empty() {
+    // P1-3 修复：使用 DsqpOperation::requires_table() 方法消除硬编码操作列表
+    // 将"哪些操作需要表名字段"的判断逻辑集中到 enum 定义处，避免手动同步错误
+    if req.operation.requires_table() && req.table.is_empty() {
         return Err(crate::error::PksError::ValidationError(
             "table is empty".into(),
         ));
@@ -88,9 +77,10 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
     if matches!(
         req.operation,
         DsqpOperation::Backup | DsqpOperation::Restore
-    ) && let Some(path) = req.backup_path.as_deref()
-    {
-        validate_backup_path(path)?;
+    ) {
+        if let Some(path) = req.backup_path.as_deref() {
+            validate_backup_path(path)?;
+        }
     }
     Ok(())
 }

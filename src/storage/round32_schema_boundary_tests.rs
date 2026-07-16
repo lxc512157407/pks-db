@@ -12,10 +12,10 @@
 //! 9. 默认值边界：各种 JSON 值、null 值、超大值
 //! 10. Unicode 字段：中文、emoji、特殊字符
 
-use crate::entity::{EntityDef, FieldDef, FieldType, RelationDef, AccessLevel, NamespaceMode};
-use crate::entity::schema::{serialize_entity, deserialize_entity};
-use std::collections::HashMap;
+use crate::entity::schema::{deserialize_entity, serialize_entity};
+use crate::entity::{AccessLevel, EntityDef, FieldDef, FieldType, NamespaceMode, RelationDef};
 use serde_json::json;
+use std::collections::HashMap;
 
 #[test]
 fn test_entity_def_empty_table_name() {
@@ -208,20 +208,18 @@ fn test_entity_def_primary_key_method() {
     // 测试无主键的情况
     let no_pk_entity = EntityDef {
         table_name: "test".to_string(),
-        fields: vec![
-            FieldDef {
-                name: "name".to_string(),
-                field_type: FieldType::String,
-                primary_key: false,
-                nullable: true,
-                sensitive: false,
-                hidden: false,
-                default: None,
-                indexed: false,
-                zone_map: false,
-                embed: false,
-            },
-        ],
+        fields: vec![FieldDef {
+            name: "name".to_string(),
+            field_type: FieldType::String,
+            primary_key: false,
+            nullable: true,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+        }],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
     };
@@ -581,10 +579,18 @@ fn test_entity_def_validate_fields() {
     };
 
     // 验证存在的字段
-    assert!(entity.validate_fields(&["id".to_string(), "name".to_string()]).is_ok());
+    assert!(
+        entity
+            .validate_fields(&["id".to_string(), "name".to_string()])
+            .is_ok()
+    );
 
     // 验证不存在的字段
-    assert!(entity.validate_fields(&["id".to_string(), "nonexistent".to_string()]).is_err());
+    assert!(
+        entity
+            .validate_fields(&["id".to_string(), "nonexistent".to_string()])
+            .is_err()
+    );
 
     // 验证空字段列表
     assert!(entity.validate_fields(&[]).is_ok());
@@ -878,7 +884,7 @@ fn test_schema_serialize_deserialize() {
                 nullable: true,
                 sensitive: false,
                 hidden: false,
-                default: None,  // 改为 None 避免 JSON Value 问题
+                default: None, // 改为 None 避免 JSON Value 问题
                 indexed: false,
                 zone_map: false,
                 embed: false,
@@ -886,12 +892,15 @@ fn test_schema_serialize_deserialize() {
         ],
         relations: {
             let mut map = HashMap::new();
-            map.insert("posts".to_string(), RelationDef {
-                target_table: "posts".to_string(),
-                key: "user_id".to_string(),
-                target_key: "id".to_string(),
-                access: AccessLevel::Auto,
-            });
+            map.insert(
+                "posts".to_string(),
+                RelationDef {
+                    target_table: "posts".to_string(),
+                    key: "user_id".to_string(),
+                    target_key: "id".to_string(),
+                    access: AccessLevel::Auto,
+                },
+            );
             map
         },
         mode: NamespaceMode::Region,
@@ -936,14 +945,7 @@ fn test_schema_serialize_empty_entity() {
 #[test]
 fn test_unicode_field_names() {
     // BUG-32-029: Unicode 字段名应该正确处理
-    let unicode_names = vec![
-        "字段",
-        "フィールド",
-        "필드",
-        "🚀field🌟",
-        "café",
-        "naïve",
-    ];
+    let unicode_names = vec!["字段", "フィールド", "필드", "🚀field🌟", "café", "naïve"];
 
     for name in &unicode_names {
         let field = FieldDef {

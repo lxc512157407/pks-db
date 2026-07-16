@@ -25,11 +25,7 @@ fn bughunt_compare_bool_truncated_tag_only_returns_none() {
     let a = [0x01u8]; // 仅 tag，无值字节
     let b = [0x01u8, 1]; // tag + true
     let result = compare_encoded(&a, &b);
-    assert_eq!(
-        result,
-        None,
-        "Bool tag 仅 1 字节应返回 None，而非 panic"
-    );
+    assert_eq!(result, None, "Bool tag 仅 1 字节应返回 None，而非 panic");
 }
 
 #[test]
@@ -87,8 +83,7 @@ fn bughunt_compare_string_truncated_data_returns_none() {
     let b = [0x05u8, 0x01, 0x00, 0x00, 0x00, b'x']; // tag + len(1) + "x"
     let result = compare_encoded(&a, &b);
     assert_eq!(
-        result,
-        None,
+        result, None,
         "String tag 声明长度超出实际数据应返回 None，而非 panic"
     );
 }
@@ -246,7 +241,10 @@ fn bughunt_eval_filter_bool_truncated_returns_false() {
     let filter = [0x01u8, 1]; // Bool true
     // op=0 (EQ)
     let result = eval_filter_binary(&field, &filter, 0);
-    assert!(!result, "截断 Bool 不应 panic，eval_filter_binary 应安全返回 false");
+    assert!(
+        !result,
+        "截断 Bool 不应 panic，eval_filter_binary 应安全返回 false"
+    );
 }
 
 #[test]
@@ -276,12 +274,12 @@ fn bughunt_eval_filter_all_ops() {
     filter.extend_from_slice(&encode_i64_ordered(5).to_le_bytes());
 
     // 10 > 5
-    assert!(eval_filter_binary(&field, &filter, 2));  // GT
-    assert!(eval_filter_binary(&field, &filter, 3));  // GTE
+    assert!(eval_filter_binary(&field, &filter, 2)); // GT
+    assert!(eval_filter_binary(&field, &filter, 3)); // GTE
     assert!(!eval_filter_binary(&field, &filter, 4)); // LT
     assert!(!eval_filter_binary(&field, &filter, 5)); // LTE
     assert!(!eval_filter_binary(&field, &filter, 0)); // EQ
-    assert!(eval_filter_binary(&field, &filter, 1));  // NE
+    assert!(eval_filter_binary(&field, &filter, 1)); // NE
 }
 
 // ========================================================================
@@ -477,7 +475,10 @@ fn bughunt_decode_string_utf8_invalid() {
     // from_utf8_lossy 会用替代字符，不应 panic
     let buf = [0x05u8, 0x02, 0x00, 0x00, 0x00, 0xFF, 0xFE];
     let result = decode_value_from_bytes(&buf);
-    assert!(result.is_some(), "无效 UTF-8 应通过 lossy 转换，不返回 None");
+    assert!(
+        result.is_some(),
+        "无效 UTF-8 应通过 lossy 转换，不返回 None"
+    );
     let (val, sz) = result.unwrap();
     assert_eq!(sz, 7);
     let _ = val; // 不 panic 即可
@@ -500,8 +501,7 @@ fn bughunt_decode_array_truncated_header_returns_none() {
 
 #[test]
 fn bughunt_decode_array_empty() {
-    let (val, sz) =
-        decode_value_from_bytes(&[0x06u8, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    let (val, sz) = decode_value_from_bytes(&[0x06u8, 0x00, 0x00, 0x00, 0x00]).unwrap();
     assert_eq!(sz, 5);
     match val {
         CompactValue::Json(serde_json::Value::Array(arr)) => {
@@ -541,8 +541,7 @@ fn bughunt_decode_object_truncated_header_returns_none() {
 
 #[test]
 fn bughunt_decode_object_empty() {
-    let (val, sz) =
-        decode_value_from_bytes(&[0x07u8, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    let (val, sz) = decode_value_from_bytes(&[0x07u8, 0x00, 0x00, 0x00, 0x00]).unwrap();
     assert_eq!(sz, 5);
     match val {
         CompactValue::Json(serde_json::Value::Object(obj)) => {
@@ -727,7 +726,12 @@ fn bughunt_roundtrip_f64_specials() {
         let (decoded, sz) = decode_value_from_bytes(&buf).unwrap();
         match decoded {
             CompactValue::F64(d) => {
-                assert!(d.to_bits() == v.to_bits(), "f64 roundtrip 失败: {} → {}", v, d);
+                assert!(
+                    d.to_bits() == v.to_bits(),
+                    "f64 roundtrip 失败: {} → {}",
+                    v,
+                    d
+                );
             }
             _ => panic!("应为 F64"),
         }

@@ -6,9 +6,9 @@
 //! 3. 内容类型解析
 
 use crate::plugin::{
-    ContentType, EmbeddingPlugin, EmbeddingPluginConfig, Plugin, PluginCategory, PluginRegistry,
-    CohereEmbeddingPlugin, TongyiEmbeddingPlugin, VolcEngineEmbeddingPlugin,
-    ZhipuEmbeddingPlugin, OpenAIEmbeddingPlugin, OllamaEmbeddingPlugin,
+    CohereEmbeddingPlugin, ContentType, EmbeddingPlugin, EmbeddingPluginConfig,
+    OllamaEmbeddingPlugin, OpenAIEmbeddingPlugin, Plugin, PluginCategory, PluginRegistry,
+    TongyiEmbeddingPlugin, VolcEngineEmbeddingPlugin, ZhipuEmbeddingPlugin,
 };
 
 #[test]
@@ -20,7 +20,10 @@ fn test_content_type_from_str() {
     assert_eq!(ContentType::from_str("sound"), Some(ContentType::Audio));
     assert_eq!(ContentType::from_str("video"), Some(ContentType::Video));
     assert_eq!(ContentType::from_str("vid"), Some(ContentType::Video));
-    assert_eq!(ContentType::from_str("document"), Some(ContentType::Document));
+    assert_eq!(
+        ContentType::from_str("document"),
+        Some(ContentType::Document)
+    );
     assert_eq!(ContentType::from_str("doc"), Some(ContentType::Document));
     assert_eq!(ContentType::from_str("pdf"), Some(ContentType::Document));
     assert_eq!(ContentType::from_str("word"), Some(ContentType::Document));

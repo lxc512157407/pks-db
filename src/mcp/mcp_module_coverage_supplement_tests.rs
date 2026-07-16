@@ -28,7 +28,6 @@
 /// 因此：依赖已移除 API（McpConfig、会话方法、shutdown 路径、构造失败路径）
 /// 的测试标记为 `#[ignore]` 并清空 Body；能映射到新 API（`handle_raw` /
 /// jsonrpc 构造器 / SSE 格式化）的测试已改写保留。
-
 use crate::engine::PksDb;
 use crate::mcp::McpServer;
 
@@ -162,7 +161,10 @@ mod http_sse_tests {
         let formatted = crate::mcp::http_sse::format_sse_event(event_name, empty_data);
 
         // Assert
-        assert!(formatted.contains("data:"), "即使数据为空也应该包含 data 字段");
+        assert!(
+            formatted.contains("data:"),
+            "即使数据为空也应该包含 data 字段"
+        );
         assert!(formatted.contains("event:heartbeat"), "应该包含事件名称");
     }
 
@@ -181,7 +183,10 @@ mod http_sse_tests {
         // Assert
         assert!(formatted.contains("event:progress"), "应该包含事件名称");
         // SSE 标准要求多行数据每行都以 data: 开头
-        let data_lines: Vec<_> = formatted.lines().filter(|l| l.starts_with("data:")).collect();
+        let data_lines: Vec<_> = formatted
+            .lines()
+            .filter(|l| l.starts_with("data:"))
+            .collect();
         assert!(data_lines.len() >= 3, "多行数据应该被正确格式化");
     }
 
@@ -329,7 +334,10 @@ mod integration_tests {
         for i in 0..num_requests {
             let server_clone = std::sync::Arc::clone(&server);
             let barrier_clone = std::sync::Arc::clone(&barrier);
-            let request = format!(r#"{{"jsonrpc": "2.0", "method": "initialize", "id": {}}}"#, i);
+            let request = format!(
+                r#"{{"jsonrpc": "2.0", "method": "initialize", "id": {}}}"#,
+                i
+            );
 
             let handle = std::thread::spawn(move || {
                 barrier_clone.wait();
@@ -391,7 +399,10 @@ mod boundary_tests {
         let resp = server.handle_raw(&large_request);
 
         // Assert — 返回合法响应即可（"test" 方法 → method not found error）
-        assert_eq!(resp.jsonrpc, "2.0", "不应 panic，且应返回 JSON-RPC 2.0 响应");
+        assert_eq!(
+            resp.jsonrpc, "2.0",
+            "不应 panic，且应返回 JSON-RPC 2.0 响应"
+        );
     }
 
     /// 测试无效 JSON 请求（改写为 handle_raw）。

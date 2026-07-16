@@ -58,14 +58,15 @@ pub(crate) fn compute_g_precomp(curve: &Sm9Curve, master_public: &EcPoint2) -> F
     let key = g_precomp_cache_key(master_public);
     let cache = G_PRECOMP_CACHE.get_or_init(|| Mutex::new(Vec::new()));
 
-    if let Ok(mut entries) = cache.lock()
-        && let Some(pos) = entries
+    if let Ok(mut entries) = cache.lock() {
+        if let Some(pos) = entries
             .iter()
             .position(|(cached_key, _)| *cached_key == key)
-    {
-        let (_, value) = entries.remove(pos);
-        entries.insert(0, (key, value));
-        return value;
+        {
+            let (_, value) = entries.remove(pos);
+            entries.insert(0, (key, value));
+            return value;
+        }
     }
 
     let g1 = g1_generator(curve);

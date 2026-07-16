@@ -26,7 +26,10 @@ fn bloom_not_inserted_likely_not_contained() {
     }
 
     // 未插入的元素应该返回false（零假阴性）
-    assert!(!bf.might_contain_str("not_inserted_key"), "未插入的元素应返回false");
+    assert!(
+        !bf.might_contain_str("not_inserted_key"),
+        "未插入的元素应返回false"
+    );
 }
 
 #[test]

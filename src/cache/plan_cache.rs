@@ -21,7 +21,7 @@ pub struct CachedQueryPlan {
 
 /// 泛型计划缓存实例
 pub struct PlanCache<T: Clone + Send + Sync + 'static = CachedQueryPlan> {
-    cache: Cache<String, Arc<T>>,
+    cache: Cache<Arc<str>, Arc<T>>,
 }
 
 // F6 收尾：移除全局 PLAN_CACHE static 及 free fn get_plan/put_plan。
@@ -41,13 +41,17 @@ impl<T: Clone + Send + Sync + 'static> PlanCache<T> {
     }
 
     /// 插入计划
-    pub fn insert_plan(&self, fingerprint: String, plan: T) {
-        self.cache.insert(fingerprint, Arc::new(plan));
+    /// P1 优化：接受 impl Into<Arc<str>> 支持 String/&str/Arc<str>，避免强制转换
+    pub fn insert_plan(&self, fingerprint: impl Into<Arc<str>>, plan: T) {
+        self.cache.insert(fingerprint.into(), Arc::new(plan));
     }
 
     /// 获取计划
     pub fn get_plan(&self, fingerprint: &str) -> Option<T> {
-        self.cache.get(fingerprint).map(|arc| (*arc).clone())
+        // 使用 Arc::from 将 &str 转换为 Arc<str> 进行查找
+        self.cache
+            .get(&Arc::from(fingerprint))
+            .map(|arc| (*arc).clone())
     }
 
     /// 清空所有缓存计划。schema/table 变更后必须调用，避免返回陈旧计划。

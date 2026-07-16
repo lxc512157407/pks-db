@@ -96,7 +96,11 @@ fn test_hash_distribution() {
 
     // 哈希冲突率应该很低
     let collision_rate = collisions as f64 / 10000.0;
-    assert!(collision_rate < 0.01, "Collision rate {} should be less than 1%", collision_rate);
+    assert!(
+        collision_rate < 0.01,
+        "Collision rate {} should be less than 1%",
+        collision_rate
+    );
 }
 
 #[test]
@@ -111,7 +115,11 @@ fn test_hash_avalanche_effect() {
 
     // 理想情况下，大约一半的位应该不同
     // 对于 64 位哈希，期望 ~32 位不同
-    assert!(bit_diff > 10, "Avalanche effect: {} bits should differ", bit_diff);
+    assert!(
+        bit_diff > 10,
+        "Avalanche effect: {} bits should differ",
+        bit_diff
+    );
 }
 
 #[test]
@@ -161,14 +169,16 @@ fn test_hash_concurrent() {
     use std::sync::{Arc, Mutex};
 
     let results = Arc::new(Mutex::new(Vec::new()));
-    let handles: Vec<_> = (0..10).map(|i| {
-        let results = Arc::clone(&results);
-        std::thread::spawn(move || {
-            let key = format!("key_{}", i);
-            let hash = hash_key(key.as_bytes());
-            results.lock().unwrap().push(hash);
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            let results = Arc::clone(&results);
+            std::thread::spawn(move || {
+                let key = format!("key_{}", i);
+                let hash = hash_key(key.as_bytes());
+                results.lock().unwrap().push(hash);
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         handle.join().unwrap();
@@ -189,7 +199,11 @@ fn test_hash_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 5, "100000 hashes should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 5,
+        "100000 hashes should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
@@ -202,5 +216,9 @@ fn test_hash_large_key_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 1, "1000 large key hashes should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 1,
+        "1000 large key hashes should be fast, took {:?}",
+        duration
+    );
 }

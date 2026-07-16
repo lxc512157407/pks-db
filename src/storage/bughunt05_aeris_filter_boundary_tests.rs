@@ -4,7 +4,7 @@
 //! 核心不变量：query_range 对大 i64 key 不应 panic，预测块索引应合理。
 
 use crate::storage::aeris_filter::AerisFilter;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // ══════════════════════════════════════════════════════════════
 // 维度 B（边界·i64→f64 精度丢失）：train 中大值 as f64
@@ -40,10 +40,7 @@ fn bughunt05_train_large_i64_values_no_panic() {
 /// 不变量：大值 query_range 不应 panic。
 #[test]
 fn bughunt05_query_range_large_values_no_panic() {
-    let filter = AerisFilter::build(
-        vec![0, 100, 200],
-        vec![100, 200, 300],
-    );
+    let filter = AerisFilter::build(vec![0, 100, 200], vec![100, 200, 300]);
 
     let result = catch_unwind(AssertUnwindSafe(|| {
         let _ = filter.query_range(i64::MAX - 10, i64::MAX);
@@ -59,10 +56,7 @@ fn bughunt05_query_range_large_values_no_panic() {
 /// query_range 中 low = i64::MIN 同样应安全。
 #[test]
 fn bughunt05_query_range_min_i64_no_panic() {
-    let filter = AerisFilter::build(
-        vec![0, 100, 200],
-        vec![100, 200, 300],
-    );
+    let filter = AerisFilter::build(vec![0, 100, 200], vec![100, 200, 300]);
 
     let result = catch_unwind(AssertUnwindSafe(|| {
         let _ = filter.query_range(i64::MIN, i64::MIN + 10);
@@ -82,16 +76,10 @@ fn bughunt05_query_range_min_i64_no_panic() {
 /// query_range 在 low > high 时应返回空。
 #[test]
 fn bughunt05_query_range_inverted_returns_empty() {
-    let filter = AerisFilter::build(
-        vec![0, 100],
-        vec![100, 200],
-    );
+    let filter = AerisFilter::build(vec![0, 100], vec![100, 200]);
 
     let result = filter.query_range(200, 50);
-    assert!(
-        result.is_empty(),
-        "反转范围 (low > high) 应返回空"
-    );
+    assert!(result.is_empty(), "反转范围 (low > high) 应返回空");
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -143,10 +131,7 @@ fn bughunt05_single_block_filter_miss() {
 /// 多块 filter 正常范围查询。
 #[test]
 fn bughunt05_multi_block_range_query() {
-    let filter = AerisFilter::build(
-        vec![0, 100, 200, 300],
-        vec![100, 200, 300, 400],
-    );
+    let filter = AerisFilter::build(vec![0, 100, 200, 300], vec![100, 200, 300, 400]);
 
     let result = filter.query_range(50, 250);
     assert!(!result.is_empty(), "50-250 应命中至少一个块");
@@ -166,20 +151,14 @@ fn bughunt05_add_block_incremental() {
 /// num_blocks 返回正确值。
 #[test]
 fn bughunt05_num_blocks() {
-    let filter = AerisFilter::build(
-        vec![0, 100, 200],
-        vec![100, 200, 300],
-    );
+    let filter = AerisFilter::build(vec![0, 100, 200], vec![100, 200, 300]);
     assert_eq!(filter.num_blocks(), 3);
 }
 
 /// query_point 等价于 query_range(key, key)。
 #[test]
 fn bughunt05_query_point_equivalent() {
-    let filter = AerisFilter::build(
-        vec![0, 100, 200],
-        vec![100, 200, 300],
-    );
+    let filter = AerisFilter::build(vec![0, 100, 200], vec![100, 200, 300]);
 
     let point_result = filter.query_point(150);
     let range_result = filter.query_range(150, 150);

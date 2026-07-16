@@ -120,7 +120,12 @@ fn descending_blocks_correct_key_range() {
 fn descending_blocks_full_range() {
     let f = AerisFilter::build(vec![500, 300, 100], vec![600, 400, 200]);
     let result = f.query_range(100, 600);
-    assert_eq!(result.len(), 3, "全范围查询应命中所有3个块，实际 {:?}", result);
+    assert_eq!(
+        result.len(),
+        3,
+        "全范围查询应命中所有3个块，实际 {:?}",
+        result
+    );
 }
 
 // ────────────────────── 多块升序 ──────────────────────
@@ -164,7 +169,12 @@ fn overlapping_blocks_query() {
     let f = AerisFilter::build(vec![0, 100], vec![200, 300]);
     // 查询重叠区域
     let result = f.query_range(150, 160);
-    assert_eq!(result.len(), 2, "重叠区域查询应命中两个块，实际 {:?}", result);
+    assert_eq!(
+        result.len(),
+        2,
+        "重叠区域查询应命中两个块，实际 {:?}",
+        result
+    );
     // 查询非重叠区域
     let result = f.query_range(250, 280);
     assert_eq!(result, vec![1], "非重叠区域只命中块1");
@@ -175,7 +185,10 @@ fn overlapping_blocks_query() {
 /// i64::MIN 和 i64::MAX 作为 key
 #[test]
 fn extreme_i64_values() {
-    let f = AerisFilter::build(vec![i64::MIN, 0, i64::MAX - 1], vec![i64::MIN + 1, 1, i64::MAX]);
+    let f = AerisFilter::build(
+        vec![i64::MIN, 0, i64::MAX - 1],
+        vec![i64::MIN + 1, 1, i64::MAX],
+    );
     // 不应 panic
     let result = f.query_range(i64::MIN, i64::MAX);
     assert_eq!(result.len(), 3, "全范围查询应命中所有块");
@@ -226,10 +239,7 @@ fn add_block_reversed_min_max() {
     // 这是安全的（不会假阳性），但查询 [100, 200] 会命中
     let result = f.query_range(100, 200);
     // block_maxs[0]=100 >= 100 && block_mins[0]=200 <= 200 → true
-    assert_eq!(
-        result, vec![0],
-        "反转 min/max 的块在范围查询中可能被命中"
-    );
+    assert_eq!(result, vec![0], "反转 min/max 的块在范围查询中可能被命中");
 }
 
 // ────────────────────── build 校验 ──────────────────────

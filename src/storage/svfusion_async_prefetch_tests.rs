@@ -5,8 +5,8 @@
 //! - 演示异步预取在 Disk 路径的实际效果
 //! - 证明预取缓存命中率优化
 
-use crate::storage::vector::{SVFusionConfig, SVFusionEngine};
 use crate::storage::vector::DistanceMetric;
+use crate::storage::vector::{SVFusionConfig, SVFusionEngine};
 use std::time::Instant;
 
 #[test]
@@ -15,9 +15,9 @@ fn test_svfusion_with_prefetcher_enabled() {
     let config = SVFusionConfig {
         dim: 128,
         metric: DistanceMetric::L2,
-        gpu_available: false,  // 强制使用 Disk 路径
-        ssd_available: true,   // 启用异步预取
-        gpu_batch_size: 64,    // 降低阈值，使小批量也能触发 Disk 路径
+        gpu_available: false, // 强制使用 Disk 路径
+        ssd_available: true,  // 启用异步预取
+        gpu_batch_size: 64,   // 降低阈值，使小批量也能触发 Disk 路径
         cpu_threads: 4,
         pipeline_depth: 3,
     };
@@ -38,7 +38,10 @@ fn test_svfusion_with_prefetcher_enabled() {
 
     // 验证结果
     assert_eq!(results.len(), 10, "应返回 top-10 结果");
-    assert!(results.windows(2).all(|w| w[0].1 <= w[1].1), "结果应按距离升序排序");
+    assert!(
+        results.windows(2).all(|w| w[0].1 <= w[1].1),
+        "结果应按距离升序排序"
+    );
 
     // 验证统计：应触发 Disk 路径预取
     let stats = engine.stats();
@@ -51,8 +54,8 @@ fn test_svfusion_without_prefetcher() {
     let config = SVFusionConfig {
         dim: 128,
         metric: DistanceMetric::L2,
-        gpu_available: false,  // 强制 CPU 路径（无预取器）
-        ssd_available: false,  // 禁用异步预取
+        gpu_available: false, // 强制 CPU 路径（无预取器）
+        ssd_available: false, // 禁用异步预取
         gpu_batch_size: 1024,
         cpu_threads: 4,
         pipeline_depth: 3,
@@ -83,7 +86,7 @@ fn test_svfusion_batch_search_with_prefetch() {
         dim: 64,
         metric: DistanceMetric::Cosine,
         gpu_available: false,
-        ssd_available: true,  // 启用异步预取
+        ssd_available: true, // 启用异步预取
         gpu_batch_size: 512,
         cpu_threads: 4,
         pipeline_depth: 3,
@@ -127,7 +130,7 @@ fn test_device_selection_with_ssd() {
         dim: 128,
         metric: DistanceMetric::L2,
         gpu_available: false,
-        ssd_available: true,  // 启用 SSD
+        ssd_available: true, // 启用 SSD
         gpu_batch_size: 1024,
         cpu_threads: 4,
         pipeline_depth: 3,

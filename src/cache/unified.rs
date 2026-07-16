@@ -151,22 +151,22 @@ impl QueryNormalizer {
                 ("equals", "="),
                 ("not_equals", "!="),
             ] {
-                if after_where.contains(op_symbol)
-                    && let Some(field_part) = after_where.split(op_symbol).next()
-                {
-                    let field = field_part
-                        .trim()
-                        .trim_end_matches(['.', ' '])
-                        .rsplit('.')
-                        .next()
-                        .unwrap_or("")
-                        .to_string();
+                if after_where.contains(op_symbol) {
+                    if let Some(field_part) = after_where.split(op_symbol).next() {
+                        let field = field_part
+                            .trim()
+                            .trim_end_matches(['.', ' '])
+                            .rsplit('.')
+                            .next()
+                            .unwrap_or("")
+                            .to_string();
 
-                    filters.push(FilterCondition {
-                        field,
-                        operator: op_symbol.to_string(),
-                        is_range: matches!(op_symbol, ">" | "<" | ">=" | "<="),
-                    });
+                        filters.push(FilterCondition {
+                            field,
+                            operator: op_symbol.to_string(),
+                            is_range: matches!(op_symbol, ">" | "<" | ">=" | "<="),
+                        });
+                    }
                 }
             }
         }

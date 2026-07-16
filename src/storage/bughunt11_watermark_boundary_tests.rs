@@ -5,7 +5,9 @@
 //! - bits_per_neighbor_list 极值不应让 embed 中容量计算溢出 panic
 //! - 损坏/缺失状态文件、空 expected_data、无透明节点等边界不应破坏状态
 
-use crate::storage::vector::{DistanceMetric, HnswConfig, HnswIndex, VectorWatermark, WatermarkConfig};
+use crate::storage::vector::{
+    DistanceMetric, HnswConfig, HnswIndex, VectorWatermark, WatermarkConfig,
+};
 use std::panic::catch_unwind;
 use tempfile::TempDir;
 
@@ -54,7 +56,10 @@ fn watermark_record_query_after_loaded_u64_max_does_not_panic() {
         wm.record_query(0);
     }));
 
-    assert!(result.is_ok(), "record_query 对 u64::MAX 计数应饱和而不是溢出 panic");
+    assert!(
+        result.is_ok(),
+        "record_query 对 u64::MAX 计数应饱和而不是溢出 panic"
+    );
 }
 
 #[test]
@@ -69,8 +74,13 @@ fn watermark_embed_bits_per_neighbor_list_usize_max_does_not_panic() {
     let mut wm = VectorWatermark::new(config, None);
 
     let result = catch_unwind(std::panic::AssertUnwindSafe(|| wm.embed(&mut index, b"x")));
-    assert!(result.is_ok(), "bits_per_neighbor_list=usize::MAX 时 embed 不应乘法溢出 panic");
-    let embedded = result.unwrap().expect("极值 bits_per_neighbor_list 下仍应嵌入有限水印");
+    assert!(
+        result.is_ok(),
+        "bits_per_neighbor_list=usize::MAX 时 embed 不应乘法溢出 panic"
+    );
+    let embedded = result
+        .unwrap()
+        .expect("极值 bits_per_neighbor_list 下仍应嵌入有限水印");
     assert_eq!(embedded, 8, "capacity=8 时最多嵌入 8 bit");
 }
 
@@ -167,5 +177,8 @@ fn watermark_query_frequency_threshold_boundary_stats() {
     wm.record_query(3);
 
     let stats = wm.stats();
-    assert_eq!(stats.transparent_count, 2, "频率 <= threshold 的已记录节点应计入 transparent_count");
+    assert_eq!(
+        stats.transparent_count, 2,
+        "频率 <= threshold 的已记录节点应计入 transparent_count"
+    );
 }

@@ -40,10 +40,10 @@ pub(super) fn value_match_str(actual: &str, expected: &Value) -> bool {
     match expected {
         Value::String(s) => actual == s,
         Value::Number(n) => {
-            if let Ok(f) = actual.parse::<f64>()
-                && let Some(en) = n.as_f64()
-            {
-                return (f - en).abs() < f64::EPSILON;
+            if let Ok(f) = actual.parse::<f64>() {
+                if let Some(en) = n.as_f64() {
+                    return (f - en).abs() < f64::EPSILON;
+                }
             }
             actual == n.to_string()
         }

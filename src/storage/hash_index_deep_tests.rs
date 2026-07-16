@@ -31,7 +31,9 @@ fn hash_key_empty_deterministic() {
 
 #[test]
 fn hash_key_different_inputs_different_hashes() {
-    let keys: Vec<Vec<u8>> = (0..100).map(|i| format!("key_{}", i).into_bytes()).collect();
+    let keys: Vec<Vec<u8>> = (0..100)
+        .map(|i| format!("key_{}", i).into_bytes())
+        .collect();
     let hashes: Vec<u64> = keys.iter().map(|k| hash_key(k)).collect();
 
     // 检查是否有碰撞

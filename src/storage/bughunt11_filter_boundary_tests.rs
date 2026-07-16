@@ -7,8 +7,8 @@
 //!   3. 类型不匹配应降级为 Eq(Null)
 //!   4. 各算子正常值应正确解析
 
-use crate::protocol::filter::{parse_filter, parse_update_operation, FilterOp};
-use serde_json::{json, Value};
+use crate::protocol::filter::{FilterOp, parse_filter, parse_update_operation};
+use serde_json::{Value, json};
 
 // 源码中的私有常量值（通过测试行为间接验证）
 const MAX_FILTER_DEPTH: usize = 32;
@@ -49,7 +49,10 @@ fn bughunt11_depth_within_limit_parses_ok() {
     }
     let op = parse_filter("k", &value);
     // 不应降级为 Eq(Null) — 至少不是 Value::Null
-    assert!(!matches!(op, FilterOp::Eq(Value::Null)), "深度<32 不应降级为 Eq(Null)");
+    assert!(
+        !matches!(op, FilterOp::Eq(Value::Null)),
+        "深度<32 不应降级为 Eq(Null)"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -85,7 +88,10 @@ fn bughunt11_conditions_at_limit_parses_ok() {
     }
     let value = Value::Object(obj);
     let op = parse_filter("k", &value);
-    assert!(!matches!(op, FilterOp::Eq(Value::Null)), "条件数<10000 不应降级");
+    assert!(
+        !matches!(op, FilterOp::Eq(Value::Null)),
+        "条件数<10000 不应降级"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -100,7 +106,9 @@ fn bughunt11_numeric_op_non_number_degrades() {
         let op = parse_filter("age", &val);
         assert!(
             matches!(op, FilterOp::Eq(Value::Null)),
-            "{} 非数字应降级为 Eq(Null)，实际: {:?}", op_key, op
+            "{} 非数字应降级为 Eq(Null)，实际: {:?}",
+            op_key,
+            op
         );
     }
 }
@@ -134,7 +142,10 @@ fn bughunt11_gt_array_value_degrades() {
 fn bughunt11_gt_integer_value_ok() {
     let val = json!({ "$gt": 42 });
     let op = parse_filter("age", &val);
-    assert!(matches!(op, FilterOp::Gt(v) if (v - 42.0).abs() < 0.001), "应解析为 Gt(42.0)");
+    assert!(
+        matches!(op, FilterOp::Gt(v) if (v - 42.0).abs() < 0.001),
+        "应解析为 Gt(42.0)"
+    );
 }
 
 /// $gt 值为浮点数时应正常解析。
@@ -142,7 +153,10 @@ fn bughunt11_gt_integer_value_ok() {
 fn bughunt11_gt_float_value_ok() {
     let val = json!({ "$gt": 3.14 });
     let op = parse_filter("age", &val);
-    assert!(matches!(op, FilterOp::Gt(v) if (v - 3.14).abs() < 0.001), "应解析为 Gt(3.14)");
+    assert!(
+        matches!(op, FilterOp::Gt(v) if (v - 3.14).abs() < 0.001),
+        "应解析为 Gt(3.14)"
+    );
 }
 
 /// $gt 值为负数时应正常解析。
@@ -150,7 +164,10 @@ fn bughunt11_gt_float_value_ok() {
 fn bughunt11_gt_negative_value_ok() {
     let val = json!({ "$gt": -999 });
     let op = parse_filter("age", &val);
-    assert!(matches!(op, FilterOp::Gt(v) if (v - (-999.0)).abs() < 0.001), "应解析为 Gt(-999.0)");
+    assert!(
+        matches!(op, FilterOp::Gt(v) if (v - (-999.0)).abs() < 0.001),
+        "应解析为 Gt(-999.0)"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -166,7 +183,11 @@ fn bughunt11_between_wrong_param_count_degrades() {
 
     for val in [&empty, &single, &triple] {
         let op = parse_filter("score", val);
-        assert!(matches!(op, FilterOp::Eq(Value::Null)), "$between 参数数≠2 应降级: {:?}", val);
+        assert!(
+            matches!(op, FilterOp::Eq(Value::Null)),
+            "$between 参数数≠2 应降级: {:?}",
+            val
+        );
     }
 }
 
@@ -175,7 +196,10 @@ fn bughunt11_between_wrong_param_count_degrades() {
 fn bughunt11_between_non_numeric_degrades() {
     let val = json!({ "$between": ["a", "b"] });
     let op = parse_filter("score", &val);
-    assert!(matches!(op, FilterOp::Eq(Value::Null)), "$between 非数字应降级");
+    assert!(
+        matches!(op, FilterOp::Eq(Value::Null)),
+        "$between 非数字应降级"
+    );
 }
 
 /// $between 混合类型（一数字一字符串）应降级。
@@ -183,7 +207,10 @@ fn bughunt11_between_non_numeric_degrades() {
 fn bughunt11_between_mixed_types_degrades() {
     let val = json!({ "$between": [10, "b"] });
     let op = parse_filter("score", &val);
-    assert!(matches!(op, FilterOp::Eq(Value::Null)), "$between 混合类型应降级");
+    assert!(
+        matches!(op, FilterOp::Eq(Value::Null)),
+        "$between 混合类型应降级"
+    );
 }
 
 /// $between 正好 2 个数字应正常解析。
@@ -191,7 +218,10 @@ fn bughunt11_between_mixed_types_degrades() {
 fn bughunt11_between_two_numbers_ok() {
     let val = json!({ "$between": [10, 20] });
     let op = parse_filter("score", &val);
-    assert!(matches!(op, FilterOp::Between(a, b) if a == 10.0 && b == 20.0), "应解析为 Between(10, 20)");
+    assert!(
+        matches!(op, FilterOp::Between(a, b) if a == 10.0 && b == 20.0),
+        "应解析为 Between(10, 20)"
+    );
 }
 
 /// $between 反序范围（lo > hi）也应正常解析（语义由执行器决定）。
@@ -199,7 +229,10 @@ fn bughunt11_between_two_numbers_ok() {
 fn bughunt11_between_reverse_range_ok() {
     let val = json!({ "$between": [100, 1] });
     let op = parse_filter("score", &val);
-    assert!(matches!(op, FilterOp::Between(a, b) if a == 100.0 && b == 1.0), "应解析为 Between(100, 1)");
+    assert!(
+        matches!(op, FilterOp::Between(a, b) if a == 100.0 && b == 1.0),
+        "应解析为 Between(100, 1)"
+    );
 }
 
 /// $between 含 null 元素应降级。
@@ -207,7 +240,10 @@ fn bughunt11_between_reverse_range_ok() {
 fn bughunt11_between_null_element_degrades() {
     let val = json!({ "$between": [null, 20] });
     let op = parse_filter("score", &val);
-    assert!(matches!(op, FilterOp::Eq(Value::Null)), "$between null 元素应降级");
+    assert!(
+        matches!(op, FilterOp::Eq(Value::Null)),
+        "$between null 元素应降级"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -218,21 +254,30 @@ fn bughunt11_between_null_element_degrades() {
 #[test]
 fn bughunt11_or_empty_array_ok() {
     let op = parse_filter("$or", &json!([]));
-    assert!(matches!(op, FilterOp::Or(ref v) if v.is_empty()), "$or [] → Or([])");
+    assert!(
+        matches!(op, FilterOp::Or(ref v) if v.is_empty()),
+        "$or [] → Or([])"
+    );
 }
 
 /// $and 空数组应正常解析为 And([])。
 #[test]
 fn bughunt11_and_empty_array_ok() {
     let op = parse_filter("$and", &json!([]));
-    assert!(matches!(op, FilterOp::And(ref v) if v.is_empty()), "$and [] → And([])");
+    assert!(
+        matches!(op, FilterOp::And(ref v) if v.is_empty()),
+        "$and [] → And([])"
+    );
 }
 
 /// $nor 空数组应正常解析为 Nor([])。
 #[test]
 fn bughunt11_nor_empty_array_ok() {
     let op = parse_filter("$nor", &json!([]));
-    assert!(matches!(op, FilterOp::Nor(ref v) if v.is_empty()), "$nor [] → Nor([])");
+    assert!(
+        matches!(op, FilterOp::Nor(ref v) if v.is_empty()),
+        "$nor [] → Nor([])"
+    );
 }
 
 /// $or 非数组（字符串）不应匹配 parse_logical_array_op → 走 Object 分支。
@@ -240,14 +285,20 @@ fn bughunt11_nor_empty_array_ok() {
 fn bughunt11_or_non_array_falls_through() {
     let op = parse_filter("$or", &json!("string"));
     // $or 不是 Object → Eq("string")
-    assert!(matches!(op, FilterOp::Eq(Value::String(_))), "$or 非数组非对象 → Eq(string)");
+    assert!(
+        matches!(op, FilterOp::Eq(Value::String(_))),
+        "$or 非数组非对象 → Eq(string)"
+    );
 }
 
 /// $or 非数组（数字）不应匹配 → Eq(number)。
 #[test]
 fn bughunt11_or_non_array_number_falls_through() {
     let op = parse_filter("$or", &json!(42));
-    assert!(matches!(op, FilterOp::Eq(v) if v == json!(42)), "$or 数字 → Eq(42)");
+    assert!(
+        matches!(op, FilterOp::Eq(v) if v == json!(42)),
+        "$or 数字 → Eq(42)"
+    );
 }
 
 /// $or 正常条件应解析为 Or(vec)。
@@ -255,7 +306,10 @@ fn bughunt11_or_non_array_number_falls_through() {
 fn bughunt11_or_valid_conditions_ok() {
     let val = json!([{ "status": "active" }, { "age": { "$gt": 18 } }]);
     let op = parse_filter("$or", &val);
-    assert!(matches!(op, FilterOp::Or(ref v) if v.len() == 2), "$or 2 条件 → Or(vec[2])");
+    assert!(
+        matches!(op, FilterOp::Or(ref v) if v.len() == 2),
+        "$or 2 条件 → Or(vec[2])"
+    );
 }
 
 /// $or 数组中含非对象元素应跳过（filter_map）。
@@ -263,7 +317,10 @@ fn bughunt11_or_valid_conditions_ok() {
 fn bughunt11_or_non_object_elements_skipped() {
     let val = json!([null, "skip", 123, { "valid": true }]);
     let op = parse_filter("$or", &val);
-    assert!(matches!(op, FilterOp::Or(ref v) if v.len() == 1), "$or 非对象元素被跳过");
+    assert!(
+        matches!(op, FilterOp::Or(ref v) if v.len() == 1),
+        "$or 非对象元素被跳过"
+    );
 }
 
 /// $nor 从 Object 内取数组（parse_logical_object_op 路径）。
@@ -271,7 +328,10 @@ fn bughunt11_or_non_object_elements_skipped() {
 fn bughunt11_nor_from_object_path() {
     let val = json!({ "$nor": [{ "x": 1 }] });
     let op = parse_filter("$nor", &val);
-    assert!(matches!(op, FilterOp::Nor(ref v) if v.len() == 1), "$nor Object 路径 → Nor(vec[1])");
+    assert!(
+        matches!(op, FilterOp::Nor(ref v) if v.len() == 1),
+        "$nor Object 路径 → Nor(vec[1])"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -286,21 +346,30 @@ fn bughunt11_nor_from_object_path() {
 #[test]
 fn bughunt11_not_empty_object_ok() {
     let op = parse_filter("$not", &json!({ "$not": {} }));
-    assert!(matches!(op, FilterOp::Not(ref v) if v.is_empty()), "$not {{}} → Not([])");
+    assert!(
+        matches!(op, FilterOp::Not(ref v) if v.is_empty()),
+        "$not {{}} → Not([])"
+    );
 }
 
 /// $not 单条件（Object 形式）应解析为 Not(vec[1])。
 #[test]
 fn bughunt11_not_valid_condition_ok() {
     let op = parse_filter("$not", &json!({ "$not": { "status": "deleted" } }));
-    assert!(matches!(op, FilterOp::Not(ref v) if v.len() == 1), "$not 条件 → Not(vec[1])");
+    assert!(
+        matches!(op, FilterOp::Not(ref v) if v.len() == 1),
+        "$not 条件 → Not(vec[1])"
+    );
 }
 
 /// $not 多条件（Object 形式）应解析为 Not(vec[n])。
 #[test]
 fn bughunt11_not_multiple_conditions_ok() {
     let op = parse_filter("$not", &json!({ "$not": { "a": 1, "b": 2, "c": 3 } }));
-    assert!(matches!(op, FilterOp::Not(ref v) if v.len() == 3), "$not 3 条件 → Not(vec[3])");
+    assert!(
+        matches!(op, FilterOp::Not(ref v) if v.len() == 3),
+        "$not 3 条件 → Not(vec[3])"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -328,7 +397,10 @@ fn bughunt11_string_ops_non_string_empty_str() {
         let val = json!({ *op_key: 123 });
         let op = parse_filter("k", &val);
         let is_empty = match &op {
-            FilterOp::Like(s) | FilterOp::NotLike(s) | FilterOp::Regex(s) | FilterOp::Contains(s) => s.is_empty(),
+            FilterOp::Like(s)
+            | FilterOp::NotLike(s)
+            | FilterOp::Regex(s)
+            | FilterOp::Contains(s) => s.is_empty(),
             _ => false,
         };
         assert!(is_empty, "{} 非字符串应降级为空，实际: {:?}", op_key, op);
@@ -340,7 +412,10 @@ fn bughunt11_string_ops_non_string_empty_str() {
 fn bughunt11_is_null_non_bool_defaults_true() {
     let val = json!({ "$is_null": "yes" });
     let op = parse_filter("k", &val);
-    assert!(matches!(op, FilterOp::IsNull(true)), "$is_null 非布尔应默认 true");
+    assert!(
+        matches!(op, FilterOp::IsNull(true)),
+        "$is_null 非布尔应默认 true"
+    );
 }
 
 /// $exists 非布尔值时应默认为 true。
@@ -348,7 +423,10 @@ fn bughunt11_is_null_non_bool_defaults_true() {
 fn bughunt11_exists_non_bool_defaults_true() {
     let val = json!({ "$exists": 0 });
     let op = parse_filter("k", &val);
-    assert!(matches!(op, FilterOp::Exists(true)), "$exists 非布尔应默认 true");
+    assert!(
+        matches!(op, FilterOp::Exists(true)),
+        "$exists 非布尔应默认 true"
+    );
 }
 
 /// $type 非字符串时应默认为 "string"。
@@ -356,7 +434,10 @@ fn bughunt11_exists_non_bool_defaults_true() {
 fn bughunt11_type_non_string_defaults_string() {
     let val = json!({ "$type": 42 });
     let op = parse_filter("k", &val);
-    assert!(matches!(op, FilterOp::Type(ref s) if s == "string"), "$type 非字符串应默认 \"string\"");
+    assert!(
+        matches!(op, FilterOp::Type(ref s) if s == "string"),
+        "$type 非字符串应默认 \"string\""
+    );
 }
 
 /// $size 非数字时应默认为 0。
@@ -372,7 +453,10 @@ fn bughunt11_size_non_number_defaults_zero() {
 fn bughunt11_size_large_value_ok() {
     let val = json!({ "$size": i64::MAX });
     let op = parse_filter("k", &val);
-    assert!(matches!(op, FilterOp::Size(n) if n == i64::MAX as usize), "$size i64::MAX 应正常解析");
+    assert!(
+        matches!(op, FilterOp::Size(n) if n == i64::MAX as usize),
+        "$size i64::MAX 应正常解析"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -481,7 +565,10 @@ fn bughunt11_unknown_operator_key_falls_back() {
     let val = json!({ "$future_op": "value" });
     let op = parse_filter("k", &val);
     // match_object_operator 中没有匹配 → 返回 Eq(value)
-    assert!(matches!(op, FilterOp::Eq(_)), "未知键应 fallback 为 Eq(对象)");
+    assert!(
+        matches!(op, FilterOp::Eq(_)),
+        "未知键应 fallback 为 Eq(对象)"
+    );
 }
 
 /// 空对象应 fallback 为 Eq(空对象)。

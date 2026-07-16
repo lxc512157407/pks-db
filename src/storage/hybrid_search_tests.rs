@@ -3,7 +3,9 @@
 //! 迁移自 src/executor/hybrid_search.rs 内嵌测试块（铁律 16：测试代码分离）。
 //! 覆盖 fuse_rrf 的重叠/空输入/top_k 截断路径，以及 oversample_count 的边界。
 
-use crate::executor::hybrid_search::{HybridSearchResult, HybridSearchParams, fuse_rrf, oversample_count};
+use crate::executor::hybrid_search::{
+    HybridSearchParams, HybridSearchResult, fuse_rrf, oversample_count,
+};
 
 /// 验证 RRF 对同时出现在稀疏/稠密列表的文档给予更高排名
 #[test]
@@ -312,7 +314,9 @@ fn fuse_rrf_mixed_intersection_sorted_by_score() {
     assert_eq!(result.len(), 4);
     // 验证排序（RRF 分数递减）
     for i in 1..result.len() {
-        assert!(result[i - 1].score >= result[i].score, "结果应按分数降序排列");
+        assert!(
+            result[i - 1].score >= result[i].score,
+            "结果应按分数降序排列"
+        );
     }
 }
-

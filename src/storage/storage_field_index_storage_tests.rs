@@ -1,5 +1,4 @@
 /// field_index 模块测试
-
 use crate::storage::field_index::{Bitmap, FieldIndex};
 
 #[test]
@@ -20,9 +19,13 @@ fn test_bitmap_basic() {
 #[test]
 fn test_bitmap_and() {
     let mut a = Bitmap::new();
-    a.set(0); a.set(1); a.set(2);
+    a.set(0);
+    a.set(1);
+    a.set(2);
     let mut b = Bitmap::new();
-    b.set(1); b.set(2); b.set(3);
+    b.set(1);
+    b.set(2);
+    b.set(3);
     let result = a.and(&b);
     assert!(!result.get(0));
     assert!(result.get(1));
@@ -34,9 +37,11 @@ fn test_bitmap_and() {
 #[test]
 fn test_bitmap_or() {
     let mut a = Bitmap::new();
-    a.set(0); a.set(1);
+    a.set(0);
+    a.set(1);
     let mut b = Bitmap::new();
-    b.set(1); b.set(2);
+    b.set(1);
+    b.set(2);
     let result = a.or(&b);
     assert!(result.get(0));
     assert!(result.get(1));
@@ -47,7 +52,8 @@ fn test_bitmap_or() {
 #[test]
 fn test_bitmap_not() {
     let mut bm = Bitmap::new();
-    bm.set(1); bm.set(3);
+    bm.set(1);
+    bm.set(3);
     let result = bm.not(8);
     assert!(result.get(0));
     assert!(!result.get(1));
@@ -59,7 +65,9 @@ fn test_bitmap_not() {
 #[test]
 fn test_bitmap_iter_set() {
     let mut bm = Bitmap::new();
-    bm.set(0); bm.set(64); bm.set(65);
+    bm.set(0);
+    bm.set(64);
+    bm.set(65);
     let positions: Vec<u32> = bm.iter_set().collect();
     assert_eq!(positions, vec![0, 64, 65]);
 }

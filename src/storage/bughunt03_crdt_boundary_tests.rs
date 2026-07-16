@@ -11,7 +11,7 @@
 
 use crate::storage::crdt::{GCounter, LwwRegister, OrSet, VectorClock};
 use serde_json::json;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // ══════════════════════════════════════════════════════════════
 // 维度 B（边界·极值）：GCounter / VectorClock 算术溢出
@@ -25,9 +25,7 @@ fn bughunt03_gcounter_increment_at_u64_max_must_not_panic() {
     // 直接构造极值状态（counts 字段为 pub）
     c.counts.insert("r1".to_string(), u64::MAX);
 
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        c.increment("r1")
-    }));
+    let result = catch_unwind(AssertUnwindSafe(|| c.increment("r1")));
 
     assert!(
         result.is_ok(),
@@ -47,9 +45,7 @@ fn bughunt03_gcounter_value_sum_overflow_must_not_panic() {
     c.counts.insert("r1".to_string(), u64::MAX / 2 + 1);
     c.counts.insert("r2".to_string(), u64::MAX / 2 + 1);
 
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        c.value()
-    }));
+    let result = catch_unwind(AssertUnwindSafe(|| c.value()));
 
     assert!(
         result.is_ok(),
@@ -68,9 +64,7 @@ fn bughunt03_vectorclock_increment_at_u64_max_must_not_panic() {
     let mut vc = VectorClock::new();
     vc.clocks.insert("r1".to_string(), u64::MAX);
 
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        vc.increment("r1")
-    }));
+    let result = catch_unwind(AssertUnwindSafe(|| vc.increment("r1")));
 
     assert!(
         result.is_ok(),
@@ -211,7 +205,11 @@ fn bughunt03_lww_merge_max_timestamp_boundary() {
 
     a.merge(&b);
     // 两者 timestamp 相同（u64::MAX），replica_id "r2" > "r1"，b 应胜出
-    assert_eq!(a.value, json!("b"), "timestamp=u64::MAX 相同时 replica_id 大的应胜出");
+    assert_eq!(
+        a.value,
+        json!("b"),
+        "timestamp=u64::MAX 相同时 replica_id 大的应胜出"
+    );
     assert_eq!(a.timestamp, u64::MAX);
 }
 

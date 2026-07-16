@@ -1,0 +1,193 @@
+# typos拼写检查配置文件
+# 用途：检测代码、文档、注释中的拼写错误
+
+[default]
+# 检查文件扩展名
+check-filenames = true
+# 检查隐藏文件
+check-hidden = false
+# 二进制文件模式
+binary = false
+
+# 忽略的文件和目录
+[files]
+extend-exclude = [
+    # 版本控制目录
+    ".git/",
+    ".github/",
+    # 构建输出
+    "target/",
+    # 依赖目录
+    "vendor/",
+    # 自动生成的文件
+    "*.pb.rs",
+    "*.generated.rs",
+    # 测试覆盖率报告
+    "coverage_report/",
+    # 备份文件
+    "*.bak",
+    "*.backup",
+    # 编译产物
+    "*.o",
+    "*.a",
+    "*.so",
+    "*.dll",
+    "*.exe",
+]
+
+# 默认忽略的单词（Rust技术术语）
+[default.extend-words]
+# 技术术语和缩写
+# 数据库相关
+Bitcask = "Bitcask"  # 我们的存储引擎
+DSQP = "DSQP"        # 我们的查询协议
+WAL = "WAL"          # Write-Ahead Log
+PAX = "PAX"          # 我们的列存格式
+PKS = "PKS"          # 项目名称
+
+# 密码学学术术语
+SM2 = "SM2"          # 国密算法
+SM3 = "SM3"          # 国密算法
+SM4 = "SM4"          # 国密算法
+SM9 = "SM9"          # 国密算法
+GCM = "GCM"          # 加密模式
+ECB = "ECB"          # 加密模式
+CBC = "CBC"          # 加密模式
+
+# 技术术语
+serde = "serde"      # 序列化框架
+tokio = "tokio"      # 异步运行时
+rayon = "rayon"      # 并行库
+loom = "loom"        # 并发测试
+proptest = "proptest" # 属性测试
+
+# 编程术语
+DTO = "DTO"          # Data Transfer Object
+DAO = "DAO"          # Data Access Object
+TODO = "TODO"        # 待办事项标记
+FIXME = "FIXME"      # 修复标记
+XXX = "XXX"          # 警告标记
+HACK = "HACK"        # hack标记
+NOTE = "NOTE"        # 注意标记
+WARN = "WARN"        # 警告标记
+INFO = "INFO"        # 信息标记
+
+# 文件格式
+TOML = "TOML"        # 配置文件格式
+JSON = "JSON"        # 数据格式
+YAML = "YAML"        # 数据格式
+SQL = "SQL"          # 查询语言
+DSQP = "DSQP"        # 我们的查询语言
+
+# 网络协议
+HTTP = "HTTP"        # 网络协议
+TCP = "TCP"          # 网络协议
+UDP = "UDP"          # 网络协议
+TLS = "TLS"          # 加密协议
+SSL = "SSL"          # 加密协议
+
+# 硬件架构
+x86 = "x86"          # CPU架构
+x64 = "x64"          # CPU架构
+ARM = "ARM"          # CPU架构
+AVX = "AVX"          # SIMD指令集
+NEON = "NEON"        # SIMD指令集
+SIMD = "SIMD"        # 向量指令
+
+# 其他技术术语
+API = "API"          # 应用程序接口
+CLI = "CLI"          # 命令行接口
+CI = "CI"            # 持续集成
+CD = "CD"            # 持续部署
+CPU = "CPU"          # 中央处理器
+GPU = "GPU"          # 图形处理器
+I/O = "IO"           # 输入输出
+OS = "OS"            # 操作系统
+
+# 项目特定术语
+信创 = "信创"        # 信息技术应用创新
+国密 = "国密"        # 国产密码算法
+商用密码 = "商用密码" # 商用密码算法
+
+# 中文术语（保持原样）
+铁律 = "铁律"
+字节序 = "字节序"
+大端序 = "大端序"
+小端序 = "小端序"
+
+[type Rust]
+# Rust源码文件
+extend-glob = ["*.rs"]
+# Rust特定术语
+[type Rust.extend-words]
+struct = "struct"
+enum = "enum"
+impl = "impl"
+trait = "trait"
+const = "const"
+static = "static"
+mut = "mut"
+ref = "ref"
+usize = "usize"
+isize = "isize"
+u8 = "u8"
+u16 = "u16"
+u32 = "u32"
+u64 = "u64"
+i8 = "i8"
+i16 = "i16"
+i32 = "i32"
+i64 = "i64"
+f32 = "f32"
+f64 = "f64"
+bool = "bool"
+str = "str"
+String = "String"
+Vec = "Vec"
+HashMap = "HashMap"
+BTreeMap = "BTreeMap"
+HashSet = "HashSet"
+Option = "Option"
+Result = "Result"
+Box = "Box"
+Rc = "Rc"
+Arc = "Arc"
+Mutex = "Mutex"
+RwLock = "RwLock"
+AtomicUsize = "AtomicUsize"
+AtomicBool = "AtomicBool"
+
+[type Markdown]
+# Markdown文档
+extend-glob = ["*.md", "*.markdown"]
+# 文档格式术语
+[type Markdown.extend-words]
+# 标记符号
+TODO = "TODO"
+FIXME = "FIXME"
+NOTE = "NOTE"
+WARNING = "WARNING"
+IMPORTANT = "IMPORTANT"
+TIP = "TIP"
+CAUTION = "CAUTION"
+
+[type TOML]
+# TOML配置文件
+extend-glob = ["*.toml"]
+[type TOML.extend-words]
+# TOML特定术语
+serde = "serde"
+toml = "toml"
+
+[type YAML]
+# YAML配置文件
+extend-glob = ["*.yml", "*.yaml"]
+[type YAML.extend-words]
+# YAML特定术语
+workflow = "workflow"
+actions = "actions"
+
+[scripts]
+# typos可以作为pre-commit hook运行
+# 运行：typos
+# 修复：typos -w

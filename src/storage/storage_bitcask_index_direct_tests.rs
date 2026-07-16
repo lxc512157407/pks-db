@@ -41,7 +41,9 @@ fn test_direct_index_mark_removed() {
 #[test]
 fn test_direct_index_collect_offsets() {
     let di = DirectIndex::with_capacity(100);
-    for i in 0..10 { di.append(i as u64 * 10); }
+    for i in 0..10 {
+        di.append(i as u64 * 10);
+    }
     di.mark_removed(2);
     di.mark_removed(5);
     di.mark_removed(8);
@@ -69,9 +71,15 @@ fn test_direct_index_max_key() {
 fn test_direct_index_capacity_overflow() {
     let di = DirectIndex::with_capacity(5);
     let mut keys = Vec::new();
-    for i in 0..10 { keys.push(di.append(i as u64 * 100)); }
-    for i in 0..5 { assert_eq!(di.get(i), Some(i as u64 * 100)); }
-    for i in 5..10 { assert_eq!(di.get(i), None); }
+    for i in 0..10 {
+        keys.push(di.append(i as u64 * 100));
+    }
+    for i in 0..5 {
+        assert_eq!(di.get(i), Some(i as u64 * 100));
+    }
+    for i in 5..10 {
+        assert_eq!(di.get(i), None);
+    }
     assert_eq!(di.max_key(), 10);
     assert_eq!(di.collect_offsets().len(), 5);
 }
@@ -123,8 +131,12 @@ fn test_direct_index_collect_offsets_empty() {
 #[test]
 fn test_direct_index_collect_offsets_all_marked_removed() {
     let di = DirectIndex::with_capacity(100);
-    for i in 0..10 { di.append(i as u64 * 10); }
-    for i in 0..10 { di.mark_removed(i); }
+    for i in 0..10 {
+        di.append(i as u64 * 10);
+    }
+    for i in 0..10 {
+        di.mark_removed(i);
+    }
     assert!(di.collect_offsets().is_empty());
 }
 
@@ -136,9 +148,17 @@ fn test_direct_index_many_keys() {
         assert_eq!(di.append(i as u64), i as i64);
     }
     assert_eq!(di.max_key() as usize, n);
-    for i in 0..n { assert_eq!(di.get(i as i64), Some(i as u64)); }
-    for i in (0..n).step_by(2) { di.mark_removed(i as i64); }
+    for i in 0..n {
+        assert_eq!(di.get(i as i64), Some(i as u64));
+    }
+    for i in (0..n).step_by(2) {
+        di.mark_removed(i as i64);
+    }
     assert_eq!(di.collect_offsets().len(), n / 2);
-    for i in (1..n).step_by(2) { assert_eq!(di.get(i as i64), Some(i as u64)); }
-    for i in (0..n).step_by(2) { assert_eq!(di.get(i as i64), None); }
+    for i in (1..n).step_by(2) {
+        assert_eq!(di.get(i as i64), Some(i as u64));
+    }
+    for i in (0..n).step_by(2) {
+        assert_eq!(di.get(i as i64), None);
+    }
 }

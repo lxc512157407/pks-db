@@ -2,8 +2,8 @@
 //!
 //! 对 zset_view.rs 进行深度边界测试寻找 bug
 
-use crate::storage::zset_view::{ZSet, ZSetView};
 use crate::storage::ChangeOp;
+use crate::storage::zset_view::{ZSet, ZSetView};
 
 // ============================================================================
 // ZSet 权重溢出测试
@@ -21,8 +21,11 @@ fn mutation_zset_weight_overflow_max() {
     // 再 +1 会溢出回绕
     z.add_weight("a".to_string(), 1);
     // wrapping_add: MAX + 1 = MIN
-    assert_eq!(z.weight(&"a".to_string()), i64::MIN,
-        "权重溢出应回绕到 i64::MIN");
+    assert_eq!(
+        z.weight(&"a".to_string()),
+        i64::MIN,
+        "权重溢出应回绕到 i64::MIN"
+    );
 }
 
 /// 变异攻击：i64::MIN 权重
@@ -55,7 +58,10 @@ fn mutation_zset_negative_weight() {
     assert_eq!(z.weight(&"a".to_string()), -5);
 
     // negative_keys 应该排除负权重
-    assert!(z.positive_keys().is_empty(), "负权重不应该在 positive_keys 中");
+    assert!(
+        z.positive_keys().is_empty(),
+        "负权重不应该在 positive_keys 中"
+    );
 }
 
 /// 变异攻击：add 运算的结合律
@@ -69,9 +75,18 @@ fn mutation_zset_add_associativity() {
     let left = a.add(&b).add(&c);
     let right = a.add(&b.add(&c));
 
-    assert_eq!(left.weight(&"a".to_string()), right.weight(&"a".to_string()));
-    assert_eq!(left.weight(&"b".to_string()), right.weight(&"b".to_string()));
-    assert_eq!(left.weight(&"c".to_string()), right.weight(&"c".to_string()));
+    assert_eq!(
+        left.weight(&"a".to_string()),
+        right.weight(&"a".to_string())
+    );
+    assert_eq!(
+        left.weight(&"b".to_string()),
+        right.weight(&"b".to_string())
+    );
+    assert_eq!(
+        left.weight(&"c".to_string()),
+        right.weight(&"c".to_string())
+    );
 }
 
 /// 变异攻击：neg 运算后 add 应该为零
@@ -142,8 +157,10 @@ fn mutation_view_update_nonexistent_key() {
 
     // Update = -1 + 1 = 0，权重应该为0
     // contains 检查权重 > 0，所以应该返回 false
-    assert!(!view.contains("t1", b"key1"),
-        "对不存在的 key 执行 Update，权重应该为0");
+    assert!(
+        !view.contains("t1", b"key1"),
+        "对不存在的 key 执行 Update，权重应该为0"
+    );
 }
 
 /// 变异攻击：多次 Insert 同一 key

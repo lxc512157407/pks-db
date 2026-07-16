@@ -124,8 +124,10 @@ fn ssrf_rejects_6to4_embedded_private_ipv4() {
 #[test]
 fn sixtofour_embedded_public_ipv4_still_allowed() {
     // 2002:0808:0808:: = 6to4(8.8.8.8) 公网 → 放行
-    assert!(validate_safe_url("http://[2002:0808:0808::]/").is_ok(),
-        "6to4 内嵌公网 IPv4 不应被误拦");
+    assert!(
+        validate_safe_url("http://[2002:0808:0808::]/").is_ok(),
+        "6to4 内嵌公网 IPv4 不应被误拦"
+    );
     // 2002:0808:0808:1234:: 也应放行（低位不影响 6to4 IPv4 提取）
     assert!(validate_safe_url("http://[2002:0808:0808:1::]/").is_ok());
 }
@@ -138,8 +140,10 @@ fn sixtofour_embedded_public_ipv4_still_allowed() {
 fn mixed_case_scheme_for_safe_host_is_accepted() {
     // RFC：scheme 大小写不敏感；reqwest/getaddrinfo 按不敏感解析。
     // 合法安全 URL 不应因混合大小写 scheme 被误拒。
-    assert!(validate_safe_url("HttP://api.openai.com/").is_ok(),
-        "混合大小写 scheme 的合法安全 URL 不应被误拒");
+    assert!(
+        validate_safe_url("HttP://api.openai.com/").is_ok(),
+        "混合大小写 scheme 的合法安全 URL 不应被误拒"
+    );
     assert!(validate_safe_url("hTTps://api.openai.com/").is_ok());
     // 混合大小写 scheme 指向受限目标仍须拦截（安全语义不因 scheme 大小写放松）
     assert_blocked("HttP://127.0.0.1");

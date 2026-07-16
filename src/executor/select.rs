@@ -289,12 +289,14 @@ impl DsqpExecutor {
         table: &str,
         filters: &HashMap<String, Value>,
     ) -> PksResult<Option<std::sync::Arc<Row>>> {
-        if let Some(entity) = self.get_entity(table)
-            && let Some(pk) = entity.primary_key()
-            && let Some(pk_val) = filters.get(&pk.name)
-            && let Some(key) = pk_val.as_i64()
-        {
-            return self.storage.get(table, key);
+        if let Some(entity) = self.get_entity(table) {
+            if let Some(pk) = entity.primary_key() {
+                if let Some(pk_val) = filters.get(&pk.name) {
+                    if let Some(key) = pk_val.as_i64() {
+                        return self.storage.get(table, key);
+                    }
+                }
+            }
         }
         Ok(None)
     }

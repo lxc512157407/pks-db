@@ -18,13 +18,13 @@
 use std::collections::HashMap;
 
 use crate::storage::approximate_query::{
-    approx_avg, approx_count, approx_count_distinct, approx_sum, calculate_sample_size,
-    reservoir_sample_with_seed, sample_with_strategy, stratified_sample_with_seed,
-    uniform_sample_with_seed, ApproxParams, SamplingStrategy,
+    ApproxParams, SamplingStrategy, approx_avg, approx_count, approx_count_distinct, approx_sum,
+    calculate_sample_size, reservoir_sample_with_seed, sample_with_strategy,
+    stratified_sample_with_seed, uniform_sample_with_seed,
 };
 use crate::storage::bm25::{
-    auto_select_mode, reciprocal_rank_fusion, Bm25Params, Bm25Variant, HybridMode,
-    HybridSearcher, QueryPredictor, RrfParams, TextPostingIndex,
+    Bm25Params, Bm25Variant, HybridMode, HybridSearcher, QueryPredictor, RrfParams,
+    TextPostingIndex, auto_select_mode, reciprocal_rank_fusion,
 };
 use proptest::prelude::*;
 use rstest::rstest;
@@ -963,11 +963,7 @@ fn sample_size_high_precision_small_sample() {
     let size = calculate_sample_size(0.9999, 0.95, 10000);
 
     // Assert — 不超过 population
-    assert!(
-        size <= 10000,
-        "采样量不应超过 population，实际 {}",
-        size
-    );
+    assert!(size <= 10000, "采样量不应超过 population，实际 {}", size);
 }
 
 /// calculate_sample_size：precision 极低（接近 0.0）时采样量 = 最小值 30
@@ -1075,13 +1071,21 @@ fn reservoir_sample_size_zero_returns_empty() {
 
     let result = reservoir_sample_with_seed(&data, 0, 42);
 
-    assert_eq!(result, Vec::<serde_json::Value>::new(), "水塘采样 k=0 明确要求零个样本");
+    assert_eq!(
+        result,
+        Vec::<serde_json::Value>::new(),
+        "水塘采样 k=0 明确要求零个样本"
+    );
 }
 
 /// reservoir_sample_with_seed：sample_size >= data.len() 返回完整数据
 #[test]
 fn reservoir_sample_size_exceeds_data_returns_all() {
-    let data = vec![serde_json::json!(1), serde_json::json!(2), serde_json::json!(3)];
+    let data = vec![
+        serde_json::json!(1),
+        serde_json::json!(2),
+        serde_json::json!(3),
+    ];
 
     let result = reservoir_sample_with_seed(&data, 100, 42);
 
@@ -1175,8 +1179,7 @@ fn stratified_sample_same_seed_deterministic() {
 fn sample_strategy_stratified_no_field_falls_back_uniform() {
     let data = make_numeric_data(100);
 
-    let result =
-        sample_with_strategy(&data, 10, &SamplingStrategy::Stratified, None);
+    let result = sample_with_strategy(&data, 10, &SamplingStrategy::Stratified, None);
 
     assert_eq!(result.len(), 10);
 }
@@ -1243,10 +1246,7 @@ fn approx_count_zero_max_sample_size_uses_calculation() {
 
     // Assert
     assert_eq!(result.total_size, 1000);
-    assert!(
-        result.sample_size < 1000,
-        "自动计算采样量应小于总数据量"
-    );
+    assert!(result.sample_size < 1000, "自动计算采样量应小于总数据量");
 }
 
 /// approx_count_distinct：空数据返回零
@@ -1274,9 +1274,7 @@ fn approx_count_distinct_missing_field_returns_zero() {
 /// approx_count_distinct：所有值相同，估计值应接近 1
 #[test]
 fn approx_count_distinct_all_same_near_one() {
-    let data: Vec<serde_json::Value> = (0..100)
-        .map(|_| serde_json::json!({"value": 42}))
-        .collect();
+    let data: Vec<serde_json::Value> = (0..100).map(|_| serde_json::json!({"value": 42})).collect();
     let params = ApproxParams::default();
 
     let result = approx_count_distinct(&data, "value", &params);
@@ -1351,9 +1349,7 @@ fn approx_avg_missing_field_returns_zero() {
 /// approx_avg：所有值相同，均值精确
 #[test]
 fn approx_avg_all_same_values_precise() {
-    let data: Vec<serde_json::Value> = (0..50)
-        .map(|_| serde_json::json!({"value": 7.0}))
-        .collect();
+    let data: Vec<serde_json::Value> = (0..50).map(|_| serde_json::json!({"value": 7.0})).collect();
     let params = ApproxParams {
         max_sample_size: 100,
         ..Default::default()

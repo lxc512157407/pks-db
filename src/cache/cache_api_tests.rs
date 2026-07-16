@@ -14,7 +14,7 @@
 // F6: result_cache 全局 free fn 已移除（实例化到 CacheManager）。
 // 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
 // register_ttl/has_ttl/is_expired 来自 ttl_bridge，仍可用，保留。
-use crate::cache::{register_ttl, has_ttl, is_expired, CacheManager, CacheStats};
+use crate::cache::{CacheManager, CacheStats, has_ttl, is_expired, register_ttl};
 use crate::protocol::DsqpResponse;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,7 +24,12 @@ static RC_CM: once_cell::sync::Lazy<CacheManager> =
 fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
     RC_CM.get_result(fp)
 }
-fn put(fp: String, r: DsqpResponse, _ttl: Option<std::time::Duration>, tk: &str) -> Arc<DsqpResponse> {
+fn put(
+    fp: String,
+    r: DsqpResponse,
+    _ttl: Option<std::time::Duration>,
+    tk: &str,
+) -> Arc<DsqpResponse> {
     RC_CM.put_result(fp, r, tk)
 }
 fn clear() {
@@ -223,7 +228,11 @@ fn test_cache_stats() {
     let cache_stats = stats();
 
     // Assert: 验证统计信息（使用宽松断言适应全局状态）
-    assert!(cache_stats.entries >= 1, "至少应该有1个缓存条目，实际: {}", cache_stats.entries);
+    assert!(
+        cache_stats.entries >= 1,
+        "至少应该有1个缓存条目，实际: {}",
+        cache_stats.entries
+    );
 }
 
 #[test]
@@ -253,7 +262,12 @@ fn test_cache_empty_string_fingerprint() {
     };
 
     // Act: 使用空字符串作为指纹
-    put("fp_empty_string".to_string(), response.clone(), None, "empty_table");
+    put(
+        "fp_empty_string".to_string(),
+        response.clone(),
+        None,
+        "empty_table",
+    );
 
     // Assert: 应该能获取
     let retrieved = get("fp_empty_string");
@@ -292,7 +306,11 @@ fn test_cache_large_response() {
     // 验证数据完整性
     let retrieved_response = retrieved.unwrap();
     assert_eq!(retrieved_response.data.len(), 1, "大型响应应该有1个HashMap");
-    assert_eq!(retrieved_response.data[0].len(), 100, "大型响应HashMap应该有100个条目");
+    assert_eq!(
+        retrieved_response.data[0].len(),
+        100,
+        "大型响应HashMap应该有100个条目"
+    );
 }
 
 #[test]

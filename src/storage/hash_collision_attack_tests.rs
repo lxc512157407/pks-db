@@ -45,7 +45,11 @@ fn attack_find_hash_collisions() {
     println!("碰撞率: {:.6}%", collision_rate * 100.0);
 
     // 如果碰撞率超过0.01%，可能是哈希函数问题
-    assert!(collision_rate < 0.0001, "碰撞率过高: {:.6}%", collision_rate * 100.0);
+    assert!(
+        collision_rate < 0.0001,
+        "碰撞率过高: {:.6}%",
+        collision_rate * 100.0
+    );
 }
 
 #[test]
@@ -62,7 +66,8 @@ fn attack_numeric_key_distribution() {
 
     // 计算分布均匀性
     let expected = 1000.0; // 100000 / 100
-    let chi_square: f64 = bucket_counts.iter()
+    let chi_square: f64 = bucket_counts
+        .iter()
         .map(|&count| {
             let diff = count as f64 - expected;
             diff * diff / expected
@@ -70,7 +75,11 @@ fn attack_numeric_key_distribution() {
         .sum();
 
     println!("卡方统计量: {}", chi_square);
-    println!("最小桶: {}, 最大桶: {}", bucket_counts.iter().min().unwrap(), bucket_counts.iter().max().unwrap());
+    println!(
+        "最小桶: {}, 最大桶: {}",
+        bucket_counts.iter().min().unwrap(),
+        bucket_counts.iter().max().unwrap()
+    );
 
     // 卡方值应该在合理范围内（自由度99，95%置信区间约120-140）
     // 如果太大说明分布不均匀
@@ -154,7 +163,11 @@ fn attack_avalanche_effect_detailed() {
 
     // 理想情况下，1bit差异应导致约50%的输出bit差异（32bit）
     // 允许一定范围
-    assert!(avg_diff > 20.0, "雪崩效应不足：平均只有{:.2}bit差异", avg_diff);
+    assert!(
+        avg_diff > 20.0,
+        "雪崩效应不足：平均只有{:.2}bit差异",
+        avg_diff
+    );
     assert!(avg_diff < 44.0, "雪崩效应过强：平均{:.2}bit差异", avg_diff);
 }
 
@@ -193,7 +206,11 @@ fn attack_long_key_performance() {
     println!("哈希值: {:016x}", hash);
 
     // 应该在合理时间内完成
-    assert!(duration.as_millis() < 100, "长key哈希计算过慢: {:?}", duration);
+    assert!(
+        duration.as_millis() < 100,
+        "长key哈希计算过慢: {:?}",
+        duration
+    );
 }
 
 // ============================================================================
@@ -216,9 +233,9 @@ fn attack_sequential_keys() {
     let mut decreasing = 0;
 
     for i in 1..hashes.len() {
-        if hashes[i] > hashes[i-1] {
+        if hashes[i] > hashes[i - 1] {
             increasing += 1;
-        } else if hashes[i] < hashes[i-1] {
+        } else if hashes[i] < hashes[i - 1] {
             decreasing += 1;
         }
     }
@@ -227,18 +244,17 @@ fn attack_sequential_keys() {
 
     // 不应该有明显的方向性偏差
     let ratio = increasing as f64 / decreasing as f64;
-    assert!(ratio > 0.8 && ratio < 1.2, "顺序key哈希有方向性偏差: {}", ratio);
+    assert!(
+        ratio > 0.8 && ratio < 1.2,
+        "顺序key哈希有方向性偏差: {}",
+        ratio
+    );
 }
 
 #[test]
 fn attack_repeated_pattern_keys() {
     // 攻击点：重复模式key的分布
-    let patterns = vec![
-        "aaaa",
-        "abab",
-        "abcd",
-        "aaaa_bbbb",
-    ];
+    let patterns = vec!["aaaa", "abab", "abcd", "aaaa_bbbb"];
 
     for pattern in patterns {
         let mut hashes = Vec::new();
@@ -251,12 +267,14 @@ fn attack_repeated_pattern_keys() {
 
         // 计算方差
         let mean = hashes.iter().sum::<u64>() as f64 / hashes.len() as f64;
-        let variance = hashes.iter()
+        let variance = hashes
+            .iter()
             .map(|&h| {
                 let diff = h as f64 - mean;
                 diff * diff
             })
-            .sum::<f64>() / hashes.len() as f64;
+            .sum::<f64>()
+            / hashes.len() as f64;
 
         println!("模式 '{}': 方差={:.2}", pattern, variance);
 
@@ -284,7 +302,10 @@ fn attack_zero_filled_keys() {
     assert_ne!(hash1, hash2, "不同长度全零key应产生不同哈希");
     assert_ne!(hash2, hash3);
 
-    println!("全零key: 8字节={:016x}, 16字节={:016x}, 32字节={:016x}", hash1, hash2, hash3);
+    println!(
+        "全零key: 8字节={:016x}, 16字节={:016x}, 32字节={:016x}",
+        hash1, hash2, hash3
+    );
 }
 
 #[test]
@@ -301,14 +322,17 @@ fn attack_max_value_keys() {
     assert_ne!(hash1, hash2);
     assert_ne!(hash2, hash3);
 
-    println!("全0xFF key: 8字节={:016x}, 16字节={:016x}, 32字节={:016x}", hash1, hash2, hash3);
+    println!(
+        "全0xFF key: 8字节={:016x}, 16字节={:016x}, 32字节={:016x}",
+        hash1, hash2, hash3
+    );
 }
 
 #[test]
 fn attack_alternating_pattern() {
     // 攻击点：交替模式key
-    let key1 = vec![0xAA, 0x55].repeat(4);  // 10101010 01010101
-    let key2 = vec![0x55, 0xAA].repeat(4);  // 01010101 10101010
+    let key1 = vec![0xAA, 0x55].repeat(4); // 10101010 01010101
+    let key2 = vec![0x55, 0xAA].repeat(4); // 01010101 10101010
 
     let hash1 = hash_key(&key1);
     let hash2 = hash_key(&key2);
@@ -317,7 +341,10 @@ fn attack_alternating_pattern() {
     let xor = hash1 ^ hash2;
     let diff_bits = xor.count_ones();
 
-    println!("交替模式: hash1={:016x}, hash2={:016x}, 差异bit={}", hash1, hash2, diff_bits);
+    println!(
+        "交替模式: hash1={:016x}, hash2={:016x}, 差异bit={}",
+        hash1, hash2, diff_bits
+    );
 
     // 雪崩效应要求差异bit足够多
     assert!(diff_bits > 10, "交替模式的雪崩效应不足: {}bit", diff_bits);
@@ -346,12 +373,14 @@ fn attack_comprehensive_statistics() {
     let mean = sum as f64 / all_hashes.len() as f64;
 
     // 方差
-    let variance: f64 = all_hashes.iter()
+    let variance: f64 = all_hashes
+        .iter()
         .map(|&h| {
             let diff = h as f64 - mean;
             diff * diff
         })
-        .sum::<f64>() / all_hashes.len() as f64;
+        .sum::<f64>()
+        / all_hashes.len() as f64;
 
     // 检测bit分布
     let mut bit_counts = vec![0u64; 64];
@@ -364,7 +393,8 @@ fn attack_comprehensive_statistics() {
     }
 
     let expected_bit_count = all_hashes.len() as f64 / 2.0;
-    let bit_chi_square: f64 = bit_counts.iter()
+    let bit_chi_square: f64 = bit_counts
+        .iter()
         .map(|&count| {
             let diff = count as f64 - expected_bit_count;
             diff * diff / expected_bit_count
@@ -382,5 +412,9 @@ fn attack_comprehensive_statistics() {
 
     // 验证分布质量
     assert!(variance > 1e10, "方差过小，分布过于集中");
-    assert!(bit_chi_square < 200.0, "bit分布不均匀，卡方值过高: {}", bit_chi_square);
+    assert!(
+        bit_chi_square < 200.0,
+        "bit分布不均匀，卡方值过高: {}",
+        bit_chi_square
+    );
 }

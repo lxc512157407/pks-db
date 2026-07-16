@@ -80,11 +80,7 @@ fn mcp_call_dsqp_query_without_table() {
     create_table(&srv, "test_empty");
     let result = srv.call_dsqp(&json!({"operation": "query", "table": "test_empty"}));
     // query 在空表上执行，返回空结果而非错误
-    assert!(
-        result.is_ok(),
-        "query 空表不应报错: {:?}",
-        result.err()
-    );
+    assert!(result.is_ok(), "query 空表不应报错: {:?}", result.err());
 }
 
 /// query 带 filters 过滤
@@ -481,11 +477,7 @@ fn mcp_call_dsqp_legacy_create_table() {
         "table_name": "test_legacy_table",
         "fields": [{"name": "id", "field_type": "i64", "primary_key": true}]
     }));
-    assert!(
-        result.is_ok(),
-        "create_table 应成功: {:?}",
-        result.err()
-    );
+    assert!(result.is_ok(), "create_table 应成功: {:?}", result.err());
 }
 
 // ═══════════════════════════════════════════════════════════════════════

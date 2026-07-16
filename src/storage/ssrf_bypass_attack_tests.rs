@@ -35,10 +35,7 @@ fn attack_percent_encoding() {
 #[test]
 fn attack_double_encoding() {
     // 攻击点：%25编码（双重编码）
-    let attacks = vec![
-        "http://127.0.0.1",
-        "http://%2531%2532%2537%252e%2530",
-    ];
+    let attacks = vec!["http://127.0.0.1", "http://%2531%2532%2537%252e%2530"];
 
     for url in attacks {
         let result = validate_safe_url(url);
@@ -67,17 +64,19 @@ fn attack_ipv6_variants() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "应拒绝IPv6 localhost: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝IPv6 localhost: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
 #[test]
 fn attack_ipv6_scope_id() {
     // 攻击点：IPv6 scope ID（%符号）
-    let attacks = vec![
-        "http://[::1%25eth0]",
-        "http://[fe80::1%2525eth0]",
-    ];
+    let attacks = vec!["http://[::1%25eth0]", "http://[fe80::1%2525eth0]"];
 
     for url in attacks {
         let result = validate_safe_url(url);
@@ -104,7 +103,12 @@ fn attack_private_ip_ranges() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "应拒绝私有IP: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝私有IP: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -112,14 +116,19 @@ fn attack_private_ip_ranges() {
 fn attack_link_local() {
     // 攻击点：链路本地地址
     let attacks = vec![
-        "http://169.254.169.254",  // AWS元数据
+        "http://169.254.169.254", // AWS元数据
         "http://169.254.0.1",
         "http://169.254.255.255",
     ];
 
     for url in attacks {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "应拒绝链路本地: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝链路本地: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -140,7 +149,12 @@ fn attack_internal_domains() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "应拒绝内部域名: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝内部域名: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -159,7 +173,12 @@ fn attack_userinfo() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "应拒绝带用户信息的内部地址: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝带用户信息的内部地址: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -198,7 +217,12 @@ fn attack_protocol_switch() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "应拒绝非HTTP协议: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝非HTTP协议: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -218,7 +242,12 @@ fn attack_case_variations() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "应拒绝大小写变体: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝大小写变体: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -251,30 +280,32 @@ fn attack_whitespace() {
 #[test]
 fn attack_empty_input() {
     // 攻击点：空输入
-    let attacks = vec![
-        "",
-        " ",
-        "  ",
-    ];
+    let attacks = vec!["", " ", "  "];
 
     for url in attacks {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "应拒绝空输入: '{}'，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝空输入: '{}'，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
 #[test]
 fn attack_no_scheme() {
     // 攻击点：缺少协议
-    let attacks = vec![
-        "127.0.0.1",
-        "localhost",
-        "//127.0.0.1",
-    ];
+    let attacks = vec!["127.0.0.1", "localhost", "//127.0.0.1"];
 
     for url in attacks {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "应拒绝无协议URL: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝无协议URL: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -314,6 +345,11 @@ fn attack_combined() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        assert!(result.is_err(), "应拒绝组合攻击: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝组合攻击: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }

@@ -38,22 +38,14 @@ fn tools_all_have_required_non_empty_fields() {
             .get("name")
             .and_then(|v| v.as_str())
             .unwrap_or_else(|| panic!("第 {} 个工具缺少 name 或非字符串", i));
-        assert!(
-            !name.is_empty(),
-            "第 {} 个工具的 name 为空字符串",
-            i
-        );
+        assert!(!name.is_empty(), "第 {} 个工具的 name 为空字符串", i);
 
         // description 必须是非空字符串
         let desc = tool
             .get("description")
             .and_then(|v| v.as_str())
             .unwrap_or_else(|| panic!("工具 {} 缺少 description 或非字符串", name));
-        assert!(
-            !desc.is_empty(),
-            "工具 {} 的 description 为空字符串",
-            name
-        );
+        assert!(!desc.is_empty(), "工具 {} 的 description 为空字符串", name);
 
         // inputSchema 必须存在且是对象
         let schema = tool
@@ -127,9 +119,7 @@ fn tools_all_have_annotations_with_read_only_hint() {
         let ro = annotations
             .get("readOnlyHint")
             .and_then(|v| v.as_bool())
-            .unwrap_or_else(|| {
-                panic!("工具 {} 的 annotations 缺少 readOnlyHint 或非 bool", name)
-            });
+            .unwrap_or_else(|| panic!("工具 {} 的 annotations 缺少 readOnlyHint 或非 bool", name));
         let _ = ro; // 值可以是 true 或 false，只验证存在+类型
     }
 }
@@ -263,11 +253,7 @@ fn resources_uris_are_unique() {
         .collect();
     let unique: HashSet<&str> = uris.iter().copied().collect();
 
-    assert_eq!(
-        unique.len(),
-        uris.len(),
-        "资源 URI 存在重复"
-    );
+    assert_eq!(unique.len(), uris.len(), "资源 URI 存在重复");
 }
 
 /// 所有资源 URI 应以 pks:// 开头（项目约定）。
@@ -276,10 +262,7 @@ fn resources_uri_use_pks_scheme() {
     let resources = mcp_resources();
 
     for res in &resources {
-        let uri = res
-            .get("uri")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let uri = res.get("uri").and_then(|v| v.as_str()).unwrap_or("");
         assert!(
             uri.starts_with("pks://"),
             "资源 URI 应以 pks:// 开头，实际: {}",
@@ -294,10 +277,7 @@ fn resources_mimetype_is_application_json() {
     let resources = mcp_resources();
 
     for res in &resources {
-        let mt = res
-            .get("mimeType")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let mt = res.get("mimeType").and_then(|v| v.as_str()).unwrap_or("");
         assert_eq!(
             mt, "application/json",
             "资源 mimeType 应为 application/json"
@@ -356,10 +336,7 @@ fn prompts_arguments_have_name_and_required() {
     let prompts = mcp_prompts();
 
     for prompt in &prompts {
-        let pname = prompt
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("?");
+        let pname = prompt.get("name").and_then(|v| v.as_str()).unwrap_or("?");
         let args = prompt
             .get("arguments")
             .and_then(|v| v.as_array())
@@ -369,9 +346,7 @@ fn prompts_arguments_have_name_and_required() {
             let aname = arg
                 .get("name")
                 .and_then(|v| v.as_str())
-                .unwrap_or_else(|| {
-                    panic!("prompt {} 的第 {} 个 argument 缺少 name", pname, j)
-                });
+                .unwrap_or_else(|| panic!("prompt {} 的第 {} 个 argument 缺少 name", pname, j));
             assert!(!aname.is_empty(), "prompt {} arg[{}] name 为空", pname, j);
 
             // required 必须是 bool
@@ -391,13 +366,8 @@ fn prompts_have_at_least_one_required_argument() {
     let prompts = mcp_prompts();
 
     for prompt in &prompts {
-        let pname = prompt
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("?");
-        let args = prompt
-            .get("arguments")
-            .and_then(|v| v.as_array());
+        let pname = prompt.get("name").and_then(|v| v.as_str()).unwrap_or("?");
+        let args = prompt.get("arguments").and_then(|v| v.as_array());
         let args = args.map(|a| a.as_slice()).unwrap_or(&[]);
 
         let has_required = args
@@ -479,15 +449,7 @@ fn dsqp_execute_tool_exists_and_documents_nine_operations() {
 
     // 9 个操作都应在描述中出现
     for op in &[
-        "insert",
-        "query",
-        "update",
-        "delete",
-        "transact",
-        "memory",
-        "watch",
-        "graph",
-        "actuate",
+        "insert", "query", "update", "delete", "transact", "memory", "watch", "graph", "actuate",
     ] {
         assert!(
             desc.contains(op),

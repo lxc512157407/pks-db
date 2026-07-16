@@ -189,10 +189,10 @@ impl super::McpServer {
         self.apply_dsqp_v15_fields(&mut req, args);
 
         // watch action 传递（executor 用于区分 stop）
-        if op == "watch"
-            && let Some(action) = args.get("action").and_then(|v| v.as_str())
-        {
-            req.data = json!({ "watch_action": action });
+        if op == "watch" {
+            if let Some(action) = args.get("action").and_then(|v| v.as_str()) {
+                req.data = json!({ "watch_action": action });
+            }
         }
 
         // transact 专属字段

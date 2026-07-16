@@ -155,11 +155,15 @@ fn rbac_multiple_roles_or_semantics() {
     rbac.create_namespace("ns1".into());
     rbac.create_role(Role {
         name: "r_search".into(),
-        permissions: [("ns1".to_string(), Permission::Search)].into_iter().collect(),
+        permissions: [("ns1".to_string(), Permission::Search)]
+            .into_iter()
+            .collect(),
     });
     rbac.create_role(Role {
         name: "r_none".into(),
-        permissions: [("ns1".to_string(), Permission::None)].into_iter().collect(),
+        permissions: [("ns1".to_string(), Permission::None)]
+            .into_iter()
+            .collect(),
     });
     rbac.create_user(User {
         id: 4,
@@ -178,7 +182,10 @@ fn rbac_multiple_roles_or_semantics() {
 #[test]
 fn rbac_unknown_user_or_role_denies_without_panic() {
     let rbac = VectorRbac::new();
-    assert!(!rbac.check_permission(9999, 1, Permission::Search), "未知用户应拒绝");
+    assert!(
+        !rbac.check_permission(9999, 1, Permission::Search),
+        "未知用户应拒绝"
+    );
     let searchable = rbac.get_searchable_vectors(9999);
     assert!(searchable.is_empty(), "未知用户可搜索集应为空");
 }
@@ -189,7 +196,9 @@ fn rbac_wildcard_role_covers_all_namespaces() {
     let mut rbac = VectorRbac::new();
     rbac.create_role(Role {
         name: "global_search".into(),
-        permissions: [("*".to_string(), Permission::Search)].into_iter().collect(),
+        permissions: [("*".to_string(), Permission::Search)]
+            .into_iter()
+            .collect(),
     });
     rbac.create_user(User {
         id: 5,

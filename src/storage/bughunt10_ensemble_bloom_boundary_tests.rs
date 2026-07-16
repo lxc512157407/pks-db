@@ -50,7 +50,10 @@ fn ensemble_bloom_backup_bits_count_zero_does_not_panic_on_contains() {
     let result = catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = bf.contains(&[1.0, 0.0, 0.0, 0.0]);
     }));
-    assert!(result.is_ok(), "backup_bits_count=0 且 oracle 不命中时 contains 不应 panic");
+    assert!(
+        result.is_ok(),
+        "backup_bits_count=0 且 oracle 不命中时 contains 不应 panic"
+    );
 }
 
 #[test]

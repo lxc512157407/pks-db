@@ -39,9 +39,10 @@ impl ArtNode {
                 key: leaf_key,
                 value: leaf_value,
             } = self
-                && *leaf_key == key
             {
-                *leaf_value = value;
+                if *leaf_key == key {
+                    *leaf_value = value;
+                }
             }
             return;
         }

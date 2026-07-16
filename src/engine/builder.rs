@@ -67,21 +67,21 @@ impl PksDbBuilder {
     /// 构建 PksDb。
     pub fn build(mut self) -> PksResult<PksDb> {
         // A-82-6: 若用户未显式设置 registry，尝试从数据目录的 pks.toml 加载 PluginConfig。
-        if !self.registry_explicit
-            && let Some(ref path) = self.path
-        {
-            let cfg_path = path.join("pks.toml");
-            if cfg_path.exists() {
-                match crate::config::PksConfig::load(&cfg_path) {
-                    Ok(config) => {
-                        self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            config_path = %cfg_path.display(),
-                            error = %e,
-                            "加载 pks.toml 配置失败，使用默认插件注册"
-                        );
+        if !self.registry_explicit {
+            if let Some(ref path) = self.path {
+                let cfg_path = path.join("pks.toml");
+                if cfg_path.exists() {
+                    match crate::config::PksConfig::load(&cfg_path) {
+                        Ok(config) => {
+                            self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                config_path = %cfg_path.display(),
+                                error = %e,
+                                "加载 pks.toml 配置失败，使用默认插件注册"
+                            );
+                        }
                     }
                 }
             }

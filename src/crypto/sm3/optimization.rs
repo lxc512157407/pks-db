@@ -87,20 +87,12 @@ mod optimization_tests {
         for (j, &item) in ROTATED_T_J.iter().enumerate().take(16) {
             let t = T_J_0_15;
             let expected = t.rotate_left((j as u32) & 31);
-            assert_eq!(
-                item, expected,
-                "BUG: j={} (<16) 应使用 T_J_0_15",
-                j
-            );
+            assert_eq!(item, expected, "BUG: j={} (<16) 应使用 T_J_0_15", j);
         }
         for (j, &item) in ROTATED_T_J.iter().enumerate().skip(16) {
             let t = T_J_16_63;
             let expected = t.rotate_left((j as u32) & 31);
-            assert_eq!(
-                item, expected,
-                "BUG: j={} (>=16) 应使用 T_J_16_63",
-                j
-            );
+            assert_eq!(item, expected, "BUG: j={} (>=16) 应使用 T_J_16_63", j);
         }
     }
 

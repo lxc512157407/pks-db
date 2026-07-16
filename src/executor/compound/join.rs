@@ -95,28 +95,28 @@ impl DsqpExecutor {
 
     /// 在 JOIN 结果上应用 $nor：排除满足任一条件组的行（NOR = NOT OR）
     fn apply_nor_on_join_response(response: &mut DsqpResponse, compound_nor: Option<&Value>) {
-        if let Some(nor_val) = compound_nor
-            && let Some(items) = nor_val.as_array()
-        {
-            for item in items {
-                let conditions = Self::parse_compound_conditions_from_value(item);
-                response
-                    .data
-                    .retain(|row| !Self::data_row_matches_conditions(row, &conditions));
+        if let Some(nor_val) = compound_nor {
+            if let Some(items) = nor_val.as_array() {
+                for item in items {
+                    let conditions = Self::parse_compound_conditions_from_value(item);
+                    response
+                        .data
+                        .retain(|row| !Self::data_row_matches_conditions(row, &conditions));
+                }
             }
         }
     }
 
     /// 在 JOIN 结果上应用 $and：保留同时满足所有条件组的行（交集语义）
     fn apply_and_on_join_response(response: &mut DsqpResponse, compound_and: Option<&Value>) {
-        if let Some(and_val) = compound_and
-            && let Some(items) = and_val.as_array()
-        {
-            for item in items {
-                let conditions = Self::parse_compound_conditions_from_value(item);
-                response
-                    .data
-                    .retain(|row| Self::data_row_matches_conditions(row, &conditions));
+        if let Some(and_val) = compound_and {
+            if let Some(items) = and_val.as_array() {
+                for item in items {
+                    let conditions = Self::parse_compound_conditions_from_value(item);
+                    response
+                        .data
+                        .retain(|row| Self::data_row_matches_conditions(row, &conditions));
+                }
             }
         }
     }

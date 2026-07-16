@@ -10,11 +10,8 @@
 //! 5. 解密边界（空密文、超短密文、损坏密文、C1/C2/C3 验证）
 //! 6. 性能边界（大数据签名/加密）
 
-use crate::crypto::sm2::{
-    Sm2KeyPair, Sm2Signature,
-    sm2_encrypt, sm2_decrypt,
-};
 use crate::crypto::big_int::U256;
+use crate::crypto::sm2::{Sm2KeyPair, Sm2Signature, sm2_decrypt, sm2_encrypt};
 use std::time::Instant;
 
 // ============================================================
@@ -232,7 +229,12 @@ fn bug_25_011_sm2_verify_tampered_signature_r() {
     let mut signature = Sm2Signature::sign(&keypair, message).unwrap();
 
     // 篡改签名 r 值
-    signature.r = U256::new(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF);
+    signature.r = U256::new(
+        0xFFFFFFFFFFFFFFFF,
+        0xFFFFFFFFFFFFFFFF,
+        0xFFFFFFFFFFFFFFFF,
+        0xFFFFFFFFFFFFFFFF,
+    );
 
     let verify_result = Sm2Signature::verify(&keypair.public_key, message, &signature);
 
@@ -536,7 +538,11 @@ fn bug_25_025_sm2_large_data_sign_performance() {
 
         // 性能检查：1MB 数据签名应该在合理时间内完成（< 1秒）
         if size <= 1000000 {
-            assert!(elapsed.as_secs() < 1, "大小 {} 的数据签名应该在 1 秒内完成", size);
+            assert!(
+                elapsed.as_secs() < 1,
+                "大小 {} 的数据签名应该在 1 秒内完成",
+                size
+            );
         }
     }
 }
@@ -582,7 +588,11 @@ fn bug_25_027_sm2_sign_performance_benchmark() {
     let avg_time = elapsed / iterations;
 
     // 平均每次签名应该在合理时间内（< 100ms）
-    assert!(avg_time.as_millis() < 100, "平均签名时间应该在 100ms 以内，实际: {:?}", avg_time);
+    assert!(
+        avg_time.as_millis() < 100,
+        "平均签名时间应该在 100ms 以内，实际: {:?}",
+        avg_time
+    );
 }
 
 // ============================================================

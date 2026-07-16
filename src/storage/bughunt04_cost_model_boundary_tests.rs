@@ -7,7 +7,11 @@ use crate::storage::camal_tuner::cost_model::CostModel;
 use crate::storage::camal_tuner::params::{CostWeights, WorkloadProfile};
 
 // 获取 BitcaskConfig 的辅助函数
-fn make_params(region_mb: u64, gc_threshold: usize, batch_buffer_kb: u64) -> crate::config::BitcaskConfig {
+fn make_params(
+    region_mb: u64,
+    gc_threshold: usize,
+    batch_buffer_kb: u64,
+) -> crate::config::BitcaskConfig {
     crate::config::BitcaskConfig {
         region_size_mb: region_mb,
         gc_threshold_regions: gc_threshold,
@@ -110,10 +114,7 @@ fn bughunt04_max_key_size_zero_value_no_overflow() {
         model.estimate(&params, &wl)
     }));
 
-    assert!(
-        result.is_ok(),
-        "key_size=u32::MAX 不应导致溢出 panic"
-    );
+    assert!(result.is_ok(), "key_size=u32::MAX 不应导致溢出 panic");
 }
 
 // ══════════════════════════════════════════════════════════════

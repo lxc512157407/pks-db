@@ -21,7 +21,8 @@ fn test_concurrent_insert() {
         let handle = thread::spawn(move || {
             for j in 0..10 {
                 let key = format!("thread_{}_key_{}", i, j);
-                eng.insert("concurrent_insert", key.as_bytes(), b"value").unwrap();
+                eng.insert("concurrent_insert", key.as_bytes(), b"value")
+                    .unwrap();
             }
         });
         handles.push(handle);
@@ -45,7 +46,9 @@ fn test_concurrent_query() {
     // 先插入数据
     for i in 0..100 {
         let key = format!("key_{}", i);
-        engine.insert("concurrent_query", key.as_bytes(), b"value").unwrap();
+        engine
+            .insert("concurrent_query", key.as_bytes(), b"value")
+            .unwrap();
     }
 
     let mut handles = vec![];
@@ -76,7 +79,9 @@ fn test_concurrent_read_write() {
     // 先插入一些数据
     for i in 0..50 {
         let key = format!("initial_{}", i);
-        engine.insert("mixed_test", key.as_bytes(), b"initial").unwrap();
+        engine
+            .insert("mixed_test", key.as_bytes(), b"initial")
+            .unwrap();
     }
 
     let mut handles = vec![];

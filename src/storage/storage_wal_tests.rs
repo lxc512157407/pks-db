@@ -22,7 +22,15 @@ fn test_wal_write_read() {
 
     // 写入几条记录
     for i in 0..10 {
-        let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "users".to_string(), i, format!("data_{}", i).into_bytes());
+        let entry = WalEntry::new(
+            0,
+            0,
+            0,
+            WalOpType::Insert,
+            "users".to_string(),
+            i,
+            format!("data_{}", i).into_bytes(),
+        );
         let lsn = wal.write(entry).unwrap();
         assert_eq!(lsn, i as u64 + 1);
     }
@@ -57,7 +65,17 @@ fn test_group_commit_batching() {
 
     // 构造写入条目
     let entries: Vec<_> = (0..32)
-        .map(|i| WalEntry::new(0, 0, 0, WalOpType::Insert, "batch_test".to_string(), i, vec![i as u8; 100]))
+        .map(|i| {
+            WalEntry::new(
+                0,
+                0,
+                0,
+                WalOpType::Insert,
+                "batch_test".to_string(),
+                i,
+                vec![i as u8; 100],
+            )
+        })
         .collect();
 
     // 顺序写入测试
@@ -88,7 +106,15 @@ fn test_wal_write_async() {
 
     // 异步写入（不阻塞）
     for i in 0..5 {
-        let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "async_test".to_string(), i, vec![0u8; 10]);
+        let entry = WalEntry::new(
+            0,
+            0,
+            0,
+            WalOpType::Insert,
+            "async_test".to_string(),
+            i,
+            vec![0u8; 10],
+        );
         let _lsn = wal.write_async(entry).unwrap();
     }
 
@@ -110,7 +136,15 @@ fn test_wal_corruption_detection() {
     // 写一条合法记录
     let config = WalConfig::new(&wal_path);
     let wal = GroupCommitWal::new(config).unwrap();
-    let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "test".to_string(), 1, b"good data".to_vec());
+    let entry = WalEntry::new(
+        0,
+        0,
+        0,
+        WalOpType::Insert,
+        "test".to_string(),
+        1,
+        b"good data".to_vec(),
+    );
     wal.write(entry).unwrap();
     drop(wal);
 

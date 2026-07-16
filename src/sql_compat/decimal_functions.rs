@@ -7,9 +7,9 @@
 #[cfg(feature = "datafusion-integration")]
 use datafusion::error::DataFusionError as Error;
 #[cfg(feature = "datafusion-integration")]
-use datafusion::scalar::ScalarValue;
-#[cfg(feature = "datafusion-integration")]
 use datafusion::logical_expr::ScalarUDF;
+#[cfg(feature = "datafusion-integration")]
+use datafusion::scalar::ScalarValue;
 #[cfg(feature = "datafusion-integration")]
 use std::sync::Arc;
 
@@ -149,11 +149,9 @@ pub fn decimal_add_udf() -> ScalarUDF {
     ScalarUDF::new(
         Some("decimal_add"),
         vec![],
-        Arc::new(|args| {
-            match decimal_add_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-            }
+        Arc::new(|args| match decimal_add_impl(args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
         }),
     )
     .expect("decimal_add UDF creation should succeed")
@@ -164,11 +162,9 @@ pub fn decimal_sub_udf() -> ScalarUDF {
     ScalarUDF::new(
         Some("decimal_sub"),
         vec![],
-        Arc::new(|args| {
-            match decimal_sub_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-            }
+        Arc::new(|args| match decimal_sub_impl(args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
         }),
     )
     .expect("decimal_sub UDF creation should succeed")
@@ -179,11 +175,9 @@ pub fn decimal_mul_udf() -> ScalarUDF {
     ScalarUDF::new(
         Some("decimal_mul"),
         vec![],
-        Arc::new(|args| {
-            match decimal_mul_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-            }
+        Arc::new(|args| match decimal_mul_impl(args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
         }),
     )
     .expect("decimal_mul UDF creation should succeed")
@@ -194,11 +188,9 @@ pub fn decimal_div_udf() -> ScalarUDF {
     ScalarUDF::new(
         Some("decimal_div"),
         vec![],
-        Arc::new(|args| {
-            match decimal_div_impl(args) {
-                Ok(v) => Ok(v),
-                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-            }
+        Arc::new(|args| match decimal_div_impl(args) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
         }),
     )
     .expect("decimal_div UDF creation should succeed")

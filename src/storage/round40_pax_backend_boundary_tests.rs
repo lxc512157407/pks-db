@@ -9,7 +9,9 @@ use crate::storage::bitcask::engine::PksEngine;
 
 fn setup_test_engine() -> PksEngine {
     let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine.create_namespace("test_ns").expect("Failed to create namespace");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create namespace");
     engine
 }
 
@@ -61,7 +63,10 @@ fn test_pax_empty_value() {
     engine.insert("test_ns", key, b"").expect("Insert failed");
 
     let result = engine.get("test_ns", key);
-    assert!(result.as_ref().unwrap().is_some(), "Empty value should be found");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Empty value should be found"
+    );
     assert_eq!(result.unwrap().unwrap().len(), 0, "Value should be empty");
 }
 
@@ -71,11 +76,20 @@ fn test_pax_large_value() {
     let key = b"large_value_key";
     let large_value = vec![1u8; 100000]; // 100KB
 
-    engine.insert("test_ns", key, &large_value).expect("Insert failed");
+    engine
+        .insert("test_ns", key, &large_value)
+        .expect("Insert failed");
 
     let result = engine.get("test_ns", key);
-    assert!(result.as_ref().unwrap().is_some(), "Large value should be found");
-    assert_eq!(result.unwrap().unwrap(), large_value, "Large value should match");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Large value should be found"
+    );
+    assert_eq!(
+        result.unwrap().unwrap(),
+        large_value,
+        "Large value should match"
+    );
 }
 
 #[test]
@@ -84,11 +98,20 @@ fn test_pax_very_large_value() {
     let key = b"very_large_value_key";
     let very_large_value = vec![1u8; 1048576]; // 1MB
 
-    engine.insert("test_ns", key, &very_large_value).expect("Insert failed");
+    engine
+        .insert("test_ns", key, &very_large_value)
+        .expect("Insert failed");
 
     let result = engine.get("test_ns", key);
-    assert!(result.as_ref().unwrap().is_some(), "Very large value should be found");
-    assert_eq!(result.unwrap().unwrap(), very_large_value, "Very large value should match");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Very large value should be found"
+    );
+    assert_eq!(
+        result.unwrap().unwrap(),
+        very_large_value,
+        "Very large value should match"
+    );
 }
 
 #[test]
@@ -97,11 +120,20 @@ fn test_pax_binary_value() {
     let key = b"binary_value_key";
     let binary_value: Vec<u8> = (0..=255).collect();
 
-    engine.insert("test_ns", key, &binary_value).expect("Insert failed");
+    engine
+        .insert("test_ns", key, &binary_value)
+        .expect("Insert failed");
 
     let result = engine.get("test_ns", key);
-    assert!(result.as_ref().unwrap().is_some(), "Binary value should be found");
-    assert_eq!(result.unwrap().unwrap(), binary_value, "Binary value should match");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Binary value should be found"
+    );
+    assert_eq!(
+        result.unwrap().unwrap(),
+        binary_value,
+        "Binary value should match"
+    );
 }
 
 #[test]
@@ -110,11 +142,20 @@ fn test_pax_unicode_value() {
     let key = b"unicode_value_key";
     let unicode_value = "值_unicode_🎉_测试";
 
-    engine.insert("test_ns", key, unicode_value.as_bytes()).expect("Insert failed");
+    engine
+        .insert("test_ns", key, unicode_value.as_bytes())
+        .expect("Insert failed");
 
     let result = engine.get("test_ns", key);
-    assert!(result.as_ref().unwrap().is_some(), "Unicode value should be found");
-    assert_eq!(result.unwrap().unwrap(), unicode_value.as_bytes(), "Unicode value should match");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Unicode value should be found"
+    );
+    assert_eq!(
+        result.unwrap().unwrap(),
+        unicode_value.as_bytes(),
+        "Unicode value should match"
+    );
 }
 
 // ==================== 多行测试 ====================
@@ -126,7 +167,9 @@ fn test_pax_multiple_rows() {
     for i in 0..100 {
         let key = format!("key_{}", i);
         let value = format!("value_{}", i);
-        engine.insert("test_ns", key.as_bytes(), value.as_bytes()).expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), value.as_bytes())
+            .expect("Insert failed");
     }
 
     // 验证所有行
@@ -134,8 +177,17 @@ fn test_pax_multiple_rows() {
         let key = format!("key_{}", i);
         let expected_value = format!("value_{}", i);
         let result = engine.get("test_ns", key.as_bytes());
-        assert!(result.as_ref().unwrap().is_some(), "Key {} should be found", i);
-        assert_eq!(result.unwrap().unwrap(), expected_value.as_bytes(), "Value should match for key {}", i);
+        assert!(
+            result.as_ref().unwrap().is_some(),
+            "Key {} should be found",
+            i
+        );
+        assert_eq!(
+            result.unwrap().unwrap(),
+            expected_value.as_bytes(),
+            "Value should match for key {}",
+            i
+        );
     }
 }
 
@@ -146,7 +198,9 @@ fn test_pax_large_number_of_rows() {
     for i in 0..10000 {
         let key = format!("key_{}", i);
         let value = format!("value_{}", i);
-        engine.insert("test_ns", key.as_bytes(), value.as_bytes()).expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), value.as_bytes())
+            .expect("Insert failed");
     }
 
     // 验证所有行
@@ -154,8 +208,17 @@ fn test_pax_large_number_of_rows() {
         let key = format!("key_{}", i);
         let expected_value = format!("value_{}", i);
         let result = engine.get("test_ns", key.as_bytes());
-        assert!(result.as_ref().unwrap().is_some(), "Key {} should be found", i);
-        assert_eq!(result.unwrap().unwrap(), expected_value.as_bytes(), "Value should match for key {}", i);
+        assert!(
+            result.as_ref().unwrap().is_some(),
+            "Key {} should be found",
+            i
+        );
+        assert_eq!(
+            result.unwrap().unwrap(),
+            expected_value.as_bytes(),
+            "Value should match for key {}",
+            i
+        );
     }
 }
 
@@ -168,11 +231,19 @@ fn test_pax_update_value() {
     let old_value = b"old_value";
     let new_value = b"new_value";
 
-    engine.insert("test_ns", key, old_value).expect("Insert failed");
-    engine.insert("test_ns", key, new_value).expect("Update failed");
+    engine
+        .insert("test_ns", key, old_value)
+        .expect("Insert failed");
+    engine
+        .insert("test_ns", key, new_value)
+        .expect("Update failed");
 
     let result = engine.get("test_ns", key);
-    assert_eq!(result.unwrap().unwrap(), new_value, "Should get updated value");
+    assert_eq!(
+        result.unwrap().unwrap(),
+        new_value,
+        "Should get updated value"
+    );
 }
 
 #[test]
@@ -182,11 +253,19 @@ fn test_pax_update_to_larger_value() {
     let small_value = b"small";
     let large_value = vec![1u8; 100000]; // 100KB
 
-    engine.insert("test_ns", key, small_value).expect("Insert failed");
-    engine.insert("test_ns", key, &large_value).expect("Update failed");
+    engine
+        .insert("test_ns", key, small_value)
+        .expect("Insert failed");
+    engine
+        .insert("test_ns", key, &large_value)
+        .expect("Update failed");
 
     let result = engine.get("test_ns", key);
-    assert_eq!(result.unwrap().unwrap(), large_value, "Should get updated large value");
+    assert_eq!(
+        result.unwrap().unwrap(),
+        large_value,
+        "Should get updated large value"
+    );
 }
 
 #[test]
@@ -196,25 +275,37 @@ fn test_pax_update_to_smaller_value() {
     let large_value = vec![1u8; 100000]; // 100KB
     let small_value = b"small";
 
-    engine.insert("test_ns", key, &large_value).expect("Insert failed");
-    engine.insert("test_ns", key, small_value).expect("Update failed");
+    engine
+        .insert("test_ns", key, &large_value)
+        .expect("Insert failed");
+    engine
+        .insert("test_ns", key, small_value)
+        .expect("Update failed");
 
     let result = engine.get("test_ns", key);
-    assert_eq!(result.unwrap().unwrap(), small_value, "Should get updated small value");
+    assert_eq!(
+        result.unwrap().unwrap(),
+        small_value,
+        "Should get updated small value"
+    );
 }
 
 // ==================== 并发测试 ====================
 
 #[test]
 fn test_pax_concurrent_insert() {
-    let handles: Vec<_> = (0..10).map(|i| {
-        std::thread::spawn(move || {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
-            let key = format!("key_{}", i);
-            engine.insert("test_ns", key.as_bytes(), b"value")
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let engine = PksEngine::open_memory().expect("Failed to create engine");
+                engine
+                    .create_namespace("test_ns")
+                    .expect("Failed to create ns");
+                let key = format!("key_{}", i);
+                engine.insert("test_ns", key.as_bytes(), b"value")
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         let result = handle.join().unwrap();
@@ -229,23 +320,29 @@ fn test_pax_concurrent_read() {
     // 先插入数据
     for i in 0..100 {
         let key = format!("key_{}", i);
-        engine.insert("test_ns", key.as_bytes(), b"value").expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), b"value")
+            .expect("Insert failed");
     }
 
-    let handles: Vec<_> = (0..10).map(|_| {
-        std::thread::spawn(|| {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
-            let mut found = 0;
-            for i in 0..100 {
-                let key = format!("key_{}", i);
-                if engine.get("test_ns", key.as_bytes()).unwrap().is_some() {
-                    found += 1;
+    let handles: Vec<_> = (0..10)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let engine = PksEngine::open_memory().expect("Failed to create engine");
+                engine
+                    .create_namespace("test_ns")
+                    .expect("Failed to create ns");
+                let mut found = 0;
+                for i in 0..100 {
+                    let key = format!("key_{}", i);
+                    if engine.get("test_ns", key.as_bytes()).unwrap().is_some() {
+                        found += 1;
+                    }
                 }
-            }
-            found
+                found
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         let _ = handle.join().unwrap();
@@ -262,11 +359,17 @@ fn test_pax_insert_performance() {
     for i in 0..1000 {
         let key = format!("key_{}", i);
         let value = format!("value_{}", i);
-        engine.insert("test_ns", key.as_bytes(), value.as_bytes()).expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), value.as_bytes())
+            .expect("Insert failed");
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 10, "1000 inserts should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 10,
+        "1000 inserts should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
@@ -277,7 +380,9 @@ fn test_pax_get_performance() {
     for i in 0..1000 {
         let key = format!("key_{}", i);
         let value = format!("value_{}", i);
-        engine.insert("test_ns", key.as_bytes(), value.as_bytes()).expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), value.as_bytes())
+            .expect("Insert failed");
     }
 
     let start = std::time::Instant::now();
@@ -287,7 +392,11 @@ fn test_pax_get_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 5, "1000 gets should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 5,
+        "1000 gets should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
@@ -297,7 +406,9 @@ fn test_pax_delete_performance() {
     // 先插入
     for i in 0..1000 {
         let key = format!("key_{}", i);
-        engine.insert("test_ns", key.as_bytes(), b"value").expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), b"value")
+            .expect("Insert failed");
     }
 
     let start = std::time::Instant::now();
@@ -307,5 +418,9 @@ fn test_pax_delete_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 10, "1000 deletes should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 10,
+        "1000 deletes should be fast, took {:?}",
+        duration
+    );
 }

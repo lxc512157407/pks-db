@@ -2,8 +2,8 @@
 //!
 //! 覆盖 PlanCache<CachedQueryPlan> 实例 API 与全局 PLAN_CACHE 快照。
 
-use crate::cache::plan_cache::{CachedQueryPlan, PlanCache};
 use crate::cache::CacheManager;
+use crate::cache::plan_cache::{CachedQueryPlan, PlanCache};
 use std::collections::HashMap;
 
 // F6: plan_cache 全局 free fn 已移除（实例化到 CacheManager）。

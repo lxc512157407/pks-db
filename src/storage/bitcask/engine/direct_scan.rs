@@ -104,10 +104,10 @@ impl super::PksEngine {
                 self.regions.read_zero_copy(offset, read_size, |slice| {
                     self.deliver_value_from_slice(slice, header_size, expected_ns, &ns, &mut f);
                 });
-            if res.is_err()
-                && let Ok(Some(value)) = self.read_value_at(offset, expected_ns)
-            {
-                f(&value);
+            if res.is_err() {
+                if let Ok(Some(value)) = self.read_value_at(offset, expected_ns) {
+                    f(&value);
+                }
             }
         }
         Ok(())
@@ -145,10 +145,10 @@ impl super::PksEngine {
                     self.deliver_value_from_slice(slice, header_size, expected_ns, &ns, &mut f);
                 });
             // 零拷贝快速路径失败时回退到普通 I/O，与 for_each_value_direct 语义一致
-            if res.is_err()
-                && let Ok(Some(value)) = self.read_value_at(offset, expected_ns)
-            {
-                f(&value);
+            if res.is_err() {
+                if let Ok(Some(value)) = self.read_value_at(offset, expected_ns) {
+                    f(&value);
+                }
             }
         }
         Ok(())

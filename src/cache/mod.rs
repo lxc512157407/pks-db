@@ -115,8 +115,9 @@ impl CacheManager {
     }
 
     /// 存入查询计划缓存
-    pub fn put_plan(&self, pattern_fp: String, plan: plan_cache::CachedQueryPlan) {
-        self.plan_cache.insert_plan(pattern_fp, plan);
+    /// P1 优化：接受 Into<Arc<str>> 支持 String/&str/Arc<str>，避免强制转换
+    pub fn put_plan(&self, pattern_fp: impl Into<Arc<str>>, plan: plan_cache::CachedQueryPlan) {
+        self.plan_cache.insert_plan(pattern_fp.into(), plan);
     }
 
     /// 清空查询计划缓存
@@ -127,10 +128,13 @@ impl CacheManager {
     // ==================== 过滤计划缓存操作 ====================
 
     /// 预编译过滤条件，返回 filter_id
+    ///
+    /// P1 优化：返回 Arc<str> 与请求系统的 filter_id 类型一致，
+    /// 避免类型转换和字符串克隆开销。
     pub fn prepare_filter(
         &self,
         filters: &std::collections::HashMap<String, serde_json::Value>,
-    ) -> String {
+    ) -> Arc<str> {
         filter_plan::prepare_filter_with_cache(&self.filter_plan_cache, filters)
     }
 
@@ -234,7 +238,6 @@ mod bughunt16_adaptive_cache_boundary_tests;
 #[cfg(test)]
 mod cache_api_tests;
 
-
 #[cfg(test)]
 mod cache_filter_plan_tests;
 
@@ -255,4 +258,3 @@ mod plan_cache_invariant_tests;
 
 #[cfg(test)]
 mod plan_cache_tests;
-

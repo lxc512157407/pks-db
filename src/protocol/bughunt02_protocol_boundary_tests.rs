@@ -66,7 +66,10 @@ fn parse_between_rejects_extra_bounds_instead_of_silently_ignoring_them() {
 
 #[test]
 fn parse_logical_array_keeps_only_object_items_without_panicking() {
-    match parse_filter("$or", &json!([{"age": {"$gt": 18}}, null, 42, {"name": "a"}])) {
+    match parse_filter(
+        "$or",
+        &json!([{"age": {"$gt": 18}}, null, 42, {"name": "a"}]),
+    ) {
         FilterOp::Or(branches) => {
             assert_eq!(branches.len(), 2, "非对象逻辑分支应被忽略");
             assert_eq!(branches[0].len(), 1);
@@ -78,7 +81,10 @@ fn parse_logical_array_keeps_only_object_items_without_panicking() {
 
 #[test]
 fn parse_logical_object_compat_path_parses_inner_array() {
-    match parse_filter("$and", &json!({"$and": [{"age": {"$gte": 18}}, {"active": true}]})) {
+    match parse_filter(
+        "$and",
+        &json!({"$and": [{"age": {"$gte": 18}}, {"active": true}]}),
+    ) {
         FilterOp::And(branches) => {
             assert_eq!(branches.len(), 2);
             assert_eq!(branches[0].len(), 1);
@@ -97,7 +103,10 @@ fn parse_total_condition_limit_degrades_excess_conditions() {
     match parse_filter("$or", &Value::Array(branches)) {
         FilterOp::Or(parsed) => {
             assert_eq!(parsed.len(), 10_005);
-            let last = parsed.last().and_then(|branch| branch.first()).expect("应有最后条件");
+            let last = parsed
+                .last()
+                .and_then(|branch| branch.first())
+                .expect("应有最后条件");
             match &last.1 {
                 FilterOp::Eq(v) => assert!(v.is_null(), "超出总条件上限的条件应降级为 Eq(Null)"),
                 other => panic!("超出总条件上限的条件应降级为 Eq(Null)，实际为 {other:?}"),
@@ -155,7 +164,10 @@ fn validate_aggregate_requires_spec() {
 #[test]
 fn validate_pagination_limit_boundaries() {
     let mut req = base_select_request();
-    req.pagination = Some(Pagination { limit: 0, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 0,
+        offset: 0,
+    });
     assert_capacity_error(validate_request_default(&req));
 
     req.pagination = Some(Pagination {
@@ -190,23 +202,34 @@ fn validate_pagination_offset_boundaries() {
 #[test]
 fn validate_regular_filter_rejects_too_deep_value() {
     let mut req = base_select_request();
-    req.filters.insert("profile".to_string(), json!({"a": {"b": {"c": {"d": {"e": 1}}}}}));
+    req.filters.insert(
+        "profile".to_string(),
+        json!({"a": {"b": {"c": {"d": {"e": 1}}}}}),
+    );
     assert_validation_error(validate_request_default(&req));
 }
 
 #[test]
 fn validate_skips_operator_and_internal_filter_depth_checks() {
     let mut req = base_select_request();
-    req.filters.insert("$or".to_string(), json!({"a": {"b": {"c": {"d": {"e": 1}}}}}));
-    req.filters.insert("_internal".to_string(), json!({"a": {"b": {"c": {"d": {"e": 1}}}}}));
-    validate_request_default(&req).expect("操作符和内部字段由后续解析器处理，validate_request 应跳过深度校验");
+    req.filters.insert(
+        "$or".to_string(),
+        json!({"a": {"b": {"c": {"d": {"e": 1}}}}}),
+    );
+    req.filters.insert(
+        "_internal".to_string(),
+        json!({"a": {"b": {"c": {"d": {"e": 1}}}}}),
+    );
+    validate_request_default(&req)
+        .expect("操作符和内部字段由后续解析器处理，validate_request 应跳过深度校验");
 }
 
 #[test]
 fn validate_filter_rejects_wide_shallow_value_node_bomb() {
     let mut req = base_select_request();
     let huge_array = vec![json!(0); 100_001];
-    req.filters.insert("tags".to_string(), Value::Array(huge_array));
+    req.filters
+        .insert("tags".to_string(), Value::Array(huge_array));
     assert_validation_error(validate_request_default(&req));
 }
 
@@ -220,7 +243,8 @@ fn validate_rejects_data_payload_over_sixteen_mb() {
 #[test]
 fn request_transaction_id_prefers_via_over_data() {
     let mut req = base_select_request();
-    req.via.insert("transaction_id".to_string(), "via-tx".to_string());
+    req.via
+        .insert("transaction_id".to_string(), "via-tx".to_string());
     req.data = json!({"transaction_id": "data-tx"});
     assert_eq!(req.transaction_id(), Some("via-tx"));
 }
@@ -244,7 +268,11 @@ fn request_data_map_and_array_handle_object_array_and_scalars() {
     assert!(!req.is_bulk());
 
     req.data = json!([{"id": 1}, 42, {"id": 2}]);
-    assert_eq!(req.data_map().get("id"), Some(&json!(1)), "data_map 应只取首个对象");
+    assert_eq!(
+        req.data_map().get("id"),
+        Some(&json!(1)),
+        "data_map 应只取首个对象"
+    );
     let arr = req.data_array();
     assert_eq!(arr.len(), 2, "data_array 应跳过非对象元素");
     assert_eq!(arr[0].get("id"), Some(&json!(1)));
@@ -262,13 +290,16 @@ fn operation_serde_names_and_aliases_are_stable() {
     let dedup = serde_json::to_value(DsqpOperation::DedupCheck).expect("序列化失败");
     assert_eq!(dedup, json!("dedup_check"));
 
-    let vector_legacy: DsqpOperation = serde_json::from_value(json!("vectorsearch")).expect("旧名称应兼容");
+    let vector_legacy: DsqpOperation =
+        serde_json::from_value(json!("vectorsearch")).expect("旧名称应兼容");
     assert_eq!(vector_legacy, DsqpOperation::VectorSearch);
 
-    let vector_snake: DsqpOperation = serde_json::from_value(json!("vector_search")).expect("snake_case alias 应兼容");
+    let vector_snake: DsqpOperation =
+        serde_json::from_value(json!("vector_search")).expect("snake_case alias 应兼容");
     assert_eq!(vector_snake, DsqpOperation::VectorSearch);
 
-    let diskann_snake: DsqpOperation = serde_json::from_value(json!("disk_ann_search")).expect("disk_ann_search alias 应兼容");
+    let diskann_snake: DsqpOperation =
+        serde_json::from_value(json!("disk_ann_search")).expect("disk_ann_search alias 应兼容");
     assert_eq!(diskann_snake, DsqpOperation::DiskAnnSearch);
 }
 
@@ -300,17 +331,26 @@ fn request_data_map_array_first_non_object_does_not_scan_later_objects() {
         data: json!([null, {"id": 2}]),
         ..DsqpRequest::default()
     };
-    assert!(req.data_map().is_empty(), "data_map 只代表单条操作，不应跳过首元素去找后续对象");
+    assert!(
+        req.data_map().is_empty(),
+        "data_map 只代表单条操作，不应跳过首元素去找后续对象"
+    );
     assert_eq!(req.data_array().len(), 1);
 }
 
 #[test]
 fn validate_respects_caller_limit_when_smaller_than_absolute_limit() {
     let mut req = base_select_request();
-    req.pagination = Some(Pagination { limit: 11, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 11,
+        offset: 0,
+    });
     assert_capacity_error(validate_request(&req, 10));
 
-    req.pagination = Some(Pagination { limit: 10, offset: 0 });
+    req.pagination = Some(Pagination {
+        limit: 10,
+        offset: 0,
+    });
     validate_request(&req, 10).expect("limit 等于调用方上限应允许");
 }
 

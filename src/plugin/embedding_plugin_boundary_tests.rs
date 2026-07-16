@@ -21,7 +21,10 @@ fn content_type_from_str_is_case_insensitive() {
     // Arrange & Act & Assert
     assert_eq!(ContentType::from_str("TEXT"), Some(ContentType::Text));
     assert_eq!(ContentType::from_str("Text"), Some(ContentType::Text));
-    assert_eq!(ContentType::from_str("DoCuMeNt"), Some(ContentType::Document));
+    assert_eq!(
+        ContentType::from_str("DoCuMeNt"),
+        Some(ContentType::Document)
+    );
     assert_eq!(ContentType::from_str("IMG"), Some(ContentType::Image));
     assert_eq!(ContentType::from_str("SOUND"), Some(ContentType::Audio));
 }

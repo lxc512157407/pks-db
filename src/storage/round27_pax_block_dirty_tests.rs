@@ -38,7 +38,10 @@ fn block_dirty_mark_all_after_partial_dirty_fills_clean_gap() {
     for i in 0..70 {
         assert!(map.is_dirty(i), "mark_all_dirty(70) 后块 {i} 应为脏");
     }
-    assert!(!map.is_dirty(70), "块 70 超出 mark_all_dirty(70) 范围，不应脏");
+    assert!(
+        !map.is_dirty(70),
+        "块 70 超出 mark_all_dirty(70) 范围，不应脏"
+    );
 }
 
 /// 对照：全新空 map 上 mark_all_dirty(100) 仍正确（既有测试已覆盖，回归保护）。
@@ -62,7 +65,11 @@ fn block_dirty_mark_all_65_boundary() {
     assert!(!map.is_dirty(64));
 
     map.mark_all_dirty(65);
-    assert_eq!(map.dirty_count(), 65, "mark_all_dirty(65) 应得 65（base64+ext1）");
+    assert_eq!(
+        map.dirty_count(),
+        65,
+        "mark_all_dirty(65) 应得 65（base64+ext1）"
+    );
     for i in 0..65 {
         assert!(map.is_dirty(i), "块 {i} 应脏");
     }

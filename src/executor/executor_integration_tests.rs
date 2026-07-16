@@ -19,7 +19,9 @@ fn test_full_crud_workflow() {
     for i in 0..50 {
         let key = format!("item_{}", i);
         let value = format!("data_{}", i);
-        engine.insert("workflow_test", key.as_bytes(), value.as_bytes()).unwrap();
+        engine
+            .insert("workflow_test", key.as_bytes(), value.as_bytes())
+            .unwrap();
     }
 
     // 3. 验证数量
@@ -30,7 +32,9 @@ fn test_full_crud_workflow() {
     for i in 0..25 {
         let key = format!("item_{}", i);
         let new_value = format!("updated_{}", i);
-        engine.insert("workflow_test", key.as_bytes(), new_value.as_bytes()).unwrap();
+        engine
+            .insert("workflow_test", key.as_bytes(), new_value.as_bytes())
+            .unwrap();
     }
 
     // 5. 验证更新
@@ -90,7 +94,9 @@ fn test_data_persistence_memory() {
     engine.create_namespace("persist_test").unwrap();
 
     // 插入数据
-    engine.insert("persist_test", b"persistent_key", b"persistent_value").unwrap();
+    engine
+        .insert("persist_test", b"persistent_key", b"persistent_value")
+        .unwrap();
 
     // 立即查询
     assert_eq!(
@@ -116,7 +122,9 @@ fn test_batch_performance() {
     // 批量插入1000条
     for i in 0..1000 {
         let key = format!("perf_key_{}", i);
-        engine.insert("perf_test", key.as_bytes(), b"value").unwrap();
+        engine
+            .insert("perf_test", key.as_bytes(), b"value")
+            .unwrap();
     }
 
     // 验证数量

@@ -1,5 +1,5 @@
 use crate::storage::learned_index_pla::{IndexType, SelfDesigningIndex, WaldenIndex};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn linear_keys(n: usize) -> Vec<f64> {
     (0..n).map(|i| i as f64).collect()
@@ -29,7 +29,11 @@ fn self_designing_short_training_with_duplicate_keys_returns_first_position() {
     assert_eq!(idx.selected_type(), IndexType::BinarySearch);
     let pos = idx.lookup(2.0);
     assert!(pos.is_some(), "重复 key 应找到某匹配位置");
-    assert!([20, 21].contains(&pos.unwrap()), "重复 key 应返回任一匹配位置，实际 {}", pos.unwrap());
+    assert!(
+        [20, 21].contains(&pos.unwrap()),
+        "重复 key 应返回任一匹配位置，实际 {}",
+        pos.unwrap()
+    );
 }
 
 #[test]

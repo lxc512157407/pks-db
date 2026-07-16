@@ -186,11 +186,7 @@ fn interleaved_insert_delete_no_false_negatives() {
     // 偶数不应可查（低假阳性率下）
     for i in (0..100).step_by(2) {
         let key = format!("k{:03}", i);
-        assert!(
-            !qf.contains(key.as_bytes()),
-            "已删除的 k{} 被误报存在",
-            i
-        );
+        assert!(!qf.contains(key.as_bytes()), "已删除的 k{} 被误报存在", i);
     }
 }
 
@@ -227,11 +223,7 @@ fn expansion_reduces_load_factor() {
         qf.insert(format!("lf_{:04}", i).as_bytes());
     }
     let lf = qf.load_factor();
-    assert!(
-        lf < 0.91,
-        "扩容后负载因子应 < 90%，实际 {:.1}%",
-        lf * 100.0
-    );
+    assert!(lf < 0.91, "扩容后负载因子应 < 90%，实际 {:.1}%", lf * 100.0);
 }
 
 // ────────────────────── 空数据/边界输入 ──────────────────────
@@ -316,7 +308,9 @@ fn count_and_capacity_consistency() {
 fn hash_collision_scenario_no_false_negatives() {
     let mut qf = QuotientFilter::new(8, 8);
     // 使用会产生不同哈希的变长数据
-    let keys: Vec<Vec<u8>> = (0..100).map(|i| format!("collision_test_{:08}", i).into_bytes()).collect();
+    let keys: Vec<Vec<u8>> = (0..100)
+        .map(|i| format!("collision_test_{:08}", i).into_bytes())
+        .collect();
     for k in &keys {
         qf.insert(k);
     }

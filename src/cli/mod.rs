@@ -73,17 +73,16 @@ pub fn cmd_init(args: &[String]) -> Result<(), CliError> {
     // 只创建父目录（如 pks-cli init /a/b/c/db 时确保 /a/b/c 存在）。
     // 不创建 db_path 本身：Bitcask 的 region 0 journal 就是这个路径（文件，非目录），
     // 若先 mkdir 会导致 Windows os error 5（目录不能当文件 open）。
-    if let Some(parent) = db_path.parent()
-        && !parent.as_os_str().is_empty()
-        && !parent.exists()
-    {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            CliError::Exec(format!(
-                "无法创建目录 '{}': {}",
-                parent.display(),
-                friendly_io_err(&e)
-            ))
-        })?;
+    if let Some(parent) = db_path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                CliError::Exec(format!(
+                    "无法创建目录 '{}': {}",
+                    parent.display(),
+                    friendly_io_err(&e)
+                ))
+            })?;
+        }
     }
 
     let db =
@@ -211,19 +210,14 @@ fn friendly_io_err(e: &std::io::Error) -> String {
     }
 }
 
-
-
 #[cfg(test)]
 mod cli_boundary_tests;
-
-
 
 #[cfg(test)]
 mod cli_tests;
 
 #[cfg(test)]
 mod round18_cli_boundary_tests;
-
 
 #[cfg(test)]
 mod round30_cli_boundary_tests;

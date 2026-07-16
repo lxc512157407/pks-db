@@ -4,7 +4,7 @@
 //! 核心不变量：might_contain 零假阴性，from_raw 防御性校验不 panic。
 
 use crate::storage::bloom::BloomFilter;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // ══════════════════════════════════════════════════════════════
 // 维度 B（边界·expected_items 极端值）
@@ -34,7 +34,11 @@ fn bughunt07_new_zero_expected_items_clamps_to_one() {
     let bf = BloomFilter::new(0, 0.01);
 
     assert_eq!(bf.num_bits(), 64, "expected_items=0 应 clamp 到 64 位");
-    assert_eq!(bf.num_hashes(), 30, "expected_items=0 → k=44→clamp(1,30)=30");
+    assert_eq!(
+        bf.num_hashes(),
+        30,
+        "expected_items=0 → k=44→clamp(1,30)=30"
+    );
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -130,11 +134,7 @@ fn bughunt07_mass_insert_no_false_negative() {
     }
 
     for k in &keys {
-        assert!(
-            bf.might_contain(k),
-            "大量插入后不应假阴性：{:?}",
-            k
-        );
+        assert!(bf.might_contain(k), "大量插入后不应假阴性：{:?}", k);
     }
 }
 
@@ -145,10 +145,7 @@ fn bughunt07_empty_key_no_panic() {
 
     bf.insert(b"");
 
-    assert!(
-        bf.might_contain(b""),
-        "空键应被正确插入和查询"
-    );
+    assert!(bf.might_contain(b""), "空键应被正确插入和查询");
 }
 
 /// 超长键（10MB）不应 panic。
@@ -159,10 +156,7 @@ fn bughunt07_very_long_key_no_panic() {
 
     bf.insert(&long_key);
 
-    assert!(
-        bf.might_contain(&long_key),
-        "超长键应被正确插入和查询"
-    );
+    assert!(bf.might_contain(&long_key), "超长键应被正确插入和查询");
 }
 
 // ══════════════════════════════════════════════════════════════

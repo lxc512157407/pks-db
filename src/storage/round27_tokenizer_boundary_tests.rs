@@ -12,7 +12,7 @@
 //! 9. 停用词过滤：边界情况
 //! 10. 性能边界：深层嵌套、重复模式
 
-use crate::storage::tokenizer::{tokenize, feed_text_to_tokenizer, ADAPTIVE_TOKENIZER};
+use crate::storage::tokenizer::{ADAPTIVE_TOKENIZER, feed_text_to_tokenizer, tokenize};
 
 #[test]
 fn test_tokenizer_empty_string() {
@@ -94,7 +94,10 @@ fn test_tokenizer_control_characters() {
     // 验证控制字符正确分隔了单词
     assert!(result.contains(&"hello".to_string()), "应该包含 hello");
     assert!(result.contains(&"world".to_string()), "应该包含 world");
-    assert!(!result.contains(&"helloworld".to_string()), "不应该包含连接的 helloworld");
+    assert!(
+        !result.contains(&"helloworld".to_string()),
+        "不应该包含连接的 helloworld"
+    );
 }
 
 #[test]
@@ -203,21 +206,30 @@ fn test_tokenizer_latin_uppercase_to_lowercase() {
 fn test_tokenizer_latin_with_underscores() {
     // BUG-27-021: 下划线应该被保留在拉丁 token 中
     let result = tokenize("hello_world_test");
-    assert!(result.contains(&"hello_world_test".to_string()), "下划线应该保留");
+    assert!(
+        result.contains(&"hello_world_test".to_string()),
+        "下划线应该保留"
+    );
 }
 
 #[test]
 fn test_tokenizer_latin_mixed_case_and_underscores() {
     // BUG-27-022: 混合大小写和下划线应该正确处理
     let result = tokenize("Hello_World_Test");
-    assert!(result.contains(&"hello_world_test".to_string()), "应该转小写并保留下划线");
+    assert!(
+        result.contains(&"hello_world_test".to_string()),
+        "应该转小写并保留下划线"
+    );
 }
 
 #[test]
 fn test_tokenizer_latin_with_numbers() {
     // BUG-27-023: 拉丁 + 数字应该作为一个 token
     let result = tokenize("test123abc456");
-    assert!(result.contains(&"test123abc456".to_string()), "字母数字应该保留");
+    assert!(
+        result.contains(&"test123abc456".to_string()),
+        "字母数字应该保留"
+    );
 }
 
 #[test]
@@ -248,7 +260,10 @@ fn test_tokenizer_stop_words_case_insensitive() {
     let result = tokenize("THE The the");
     // 所有变体都应该被过滤
     assert!(!result.contains(&"the".to_string()), "所有变体都应该被过滤");
-    assert!(result.is_empty() || !result.contains(&"THE".to_string()), "大写版本也应该被过滤");
+    assert!(
+        result.is_empty() || !result.contains(&"THE".to_string()),
+        "大写版本也应该被过滤"
+    );
 }
 
 #[test]
@@ -334,7 +349,11 @@ fn test_tokenizer_deeply_nested_patterns() {
     // BUG-27-031: 深层嵌套模式（类似 XML/JSON）不应该导致栈溢出
     let nested = "<a>".repeat(10_000);
     let result = tokenize(&nested);
-    println!("Nested pattern result length: {}, first few: {:?}", result.len(), result.iter().take(5).collect::<Vec<_>>());
+    println!(
+        "Nested pattern result length: {}, first few: {:?}",
+        result.len(),
+        result.iter().take(5).collect::<Vec<_>>()
+    );
     // 应该成功处理，虽然可能产生很多 token 或者为空（如果所有内容都被视为符号）
     assert!(result.len() >= 0); // 放宽条件：只要不 panic 就算通过
 }

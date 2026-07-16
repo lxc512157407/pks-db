@@ -18,13 +18,31 @@ mod actuate_boundary_tests {
     #[test]
     fn test_action_type_from_str_case_insensitive() {
         // Arrange & Act & Assert: 大小写混合应该都能正确解析
-        assert!(matches!(ActionType::from_str("webhook"), ActionType::Webhook));
-        assert!(matches!(ActionType::from_str("WEBHOOK"), ActionType::Webhook));
-        assert!(matches!(ActionType::from_str("WebHook"), ActionType::Webhook));
-        assert!(matches!(ActionType::from_str("WeBhOoK"), ActionType::Webhook));
+        assert!(matches!(
+            ActionType::from_str("webhook"),
+            ActionType::Webhook
+        ));
+        assert!(matches!(
+            ActionType::from_str("WEBHOOK"),
+            ActionType::Webhook
+        ));
+        assert!(matches!(
+            ActionType::from_str("WebHook"),
+            ActionType::Webhook
+        ));
+        assert!(matches!(
+            ActionType::from_str("WeBhOoK"),
+            ActionType::Webhook
+        ));
 
-        assert!(matches!(ActionType::from_str("trigger"), ActionType::Trigger));
-        assert!(matches!(ActionType::from_str("TRIGGER"), ActionType::Trigger));
+        assert!(matches!(
+            ActionType::from_str("trigger"),
+            ActionType::Trigger
+        ));
+        assert!(matches!(
+            ActionType::from_str("TRIGGER"),
+            ActionType::Trigger
+        ));
 
         assert!(matches!(ActionType::from_str("notify"), ActionType::Notify));
         assert!(matches!(ActionType::from_str("NOTIFY"), ActionType::Notify));
@@ -57,10 +75,22 @@ mod actuate_boundary_tests {
     #[test]
     fn test_action_type_from_str_invalid_types() {
         // Arrange & Act & Assert: 无效类型应该默认为 Trigger
-        assert!(matches!(ActionType::from_str("invalid"), ActionType::Trigger));
-        assert!(matches!(ActionType::from_str("delete"), ActionType::Trigger));
-        assert!(matches!(ActionType::from_str("update"), ActionType::Trigger));
-        assert!(matches!(ActionType::from_str("select"), ActionType::Trigger));
+        assert!(matches!(
+            ActionType::from_str("invalid"),
+            ActionType::Trigger
+        ));
+        assert!(matches!(
+            ActionType::from_str("delete"),
+            ActionType::Trigger
+        ));
+        assert!(matches!(
+            ActionType::from_str("update"),
+            ActionType::Trigger
+        ));
+        assert!(matches!(
+            ActionType::from_str("select"),
+            ActionType::Trigger
+        ));
         assert!(matches!(ActionType::from_str(""), ActionType::Trigger));
     }
 
@@ -68,18 +98,36 @@ mod actuate_boundary_tests {
     fn test_action_type_from_str_unicode_characters() {
         // Arrange: Unicode 字符
         // Act & Assert: Unicode 类型名称应该默认为 Trigger
-        assert!(matches!(ActionType::from_str("触发器"), ActionType::Trigger));
-        assert!(matches!(ActionType::from_str("トリガー"), ActionType::Trigger));
-        assert!(matches!(ActionType::from_str("트리거"), ActionType::Trigger));
+        assert!(matches!(
+            ActionType::from_str("触发器"),
+            ActionType::Trigger
+        ));
+        assert!(matches!(
+            ActionType::from_str("トリガー"),
+            ActionType::Trigger
+        ));
+        assert!(matches!(
+            ActionType::from_str("트리거"),
+            ActionType::Trigger
+        ));
     }
 
     #[test]
     fn test_action_type_from_str_special_characters() {
         // Arrange: 特殊字符
         // Act & Assert: 特殊字符类型应该默认为 Trigger
-        assert!(matches!(ActionType::from_str("webhook!"), ActionType::Trigger));
-        assert!(matches!(ActionType::from_str("trigger@2024"), ActionType::Trigger));
-        assert!(matches!(ActionType::from_str("notify#channel"), ActionType::Trigger));
+        assert!(matches!(
+            ActionType::from_str("webhook!"),
+            ActionType::Trigger
+        ));
+        assert!(matches!(
+            ActionType::from_str("trigger@2024"),
+            ActionType::Trigger
+        ));
+        assert!(matches!(
+            ActionType::from_str("notify#channel"),
+            ActionType::Trigger
+        ));
     }
 
     // ==================== validate_actuate_target 边界测试 ====================
@@ -99,15 +147,15 @@ mod actuate_boundary_tests {
     fn test_validate_target_forbidden_characters() {
         // Arrange: 各种禁止字符
         let forbidden_cases = vec![
-            "cmd;rm",          // 分号
-            "cmd|pipe",        // 管道
-            "cmd&background",  // &
-            "cmd$var",         // 美元符号
-            "cmd`subshell`",   // 反引号
-            "cmd\nline",       // 换行
-            "cmd\rline",       // 回车
-            "cmd\0null",       // 空字符
-            "cmd;rm -rf /",    // 组合攻击
+            "cmd;rm",         // 分号
+            "cmd|pipe",       // 管道
+            "cmd&background", // &
+            "cmd$var",        // 美元符号
+            "cmd`subshell`",  // 反引号
+            "cmd\nline",      // 换行
+            "cmd\rline",      // 回车
+            "cmd\0null",      // 空字符
+            "cmd;rm -rf /",   // 组合攻击
         ];
 
         // Act & Assert: 所有禁止字符都应该被检测
@@ -121,11 +169,20 @@ mod actuate_boundary_tests {
             let has_carriage = target.contains('\r');
             let has_null = target.contains('\0');
 
-            let should_reject = has_semicolon || has_pipe || has_ampersand ||
-                               has_dollar || has_backtick || has_newline ||
-                               has_carriage || has_null;
+            let should_reject = has_semicolon
+                || has_pipe
+                || has_ampersand
+                || has_dollar
+                || has_backtick
+                || has_newline
+                || has_carriage
+                || has_null;
 
-            assert!(should_reject, "Forbidden case {} should be rejected: {}", i, target);
+            assert!(
+                should_reject,
+                "Forbidden case {} should be rejected: {}",
+                i, target
+            );
         }
     }
 
@@ -137,16 +194,20 @@ mod actuate_boundary_tests {
             "..\\..\\windows\\system32",
             "path/../../etc/passwd",
             "path\\..\\..\\config",
-            "..",              // 单纯的父目录
-            "...",             // 三个点
-            "./../",          // 当前目录+父目录
-            "....//",         // 多个点+斜杠
+            "..",     // 单纯的父目录
+            "...",    // 三个点
+            "./../",  // 当前目录+父目录
+            "....//", // 多个点+斜杠
         ];
 
         // Act & Assert: 所有路径遍历尝试都应该被检测
         for target in path_traversal_cases {
             let has_double_dot = target.contains("..");
-            assert!(has_double_dot, "Path traversal should be detected: {}", target);
+            assert!(
+                has_double_dot,
+                "Path traversal should be detected: {}",
+                target
+            );
         }
     }
 
@@ -154,14 +215,14 @@ mod actuate_boundary_tests {
     fn test_validate_target_edge_cases() {
         // Arrange: 边界情况
         let edge_cases: Vec<String> = vec![
-            "a".to_string(),              // 单字符
-            "abc".to_string(),            // 正常字符串
-            "webhook_123".to_string(),    // 下划线数字
-            "webhook-123".to_string(),    // 连字符数字
-            "WEB-HOOK_2024".to_string(),  // 大写混合
-            "0".to_string(),              // 单数字
-            "webhook123".to_string(),     // 字母数字
-            "a".repeat(1000),             // 超长字符串
+            "a".to_string(),             // 单字符
+            "abc".to_string(),           // 正常字符串
+            "webhook_123".to_string(),   // 下划线数字
+            "webhook-123".to_string(),   // 连字符数字
+            "WEB-HOOK_2024".to_string(), // 大写混合
+            "0".to_string(),             // 单数字
+            "webhook123".to_string(),    // 字母数字
+            "a".repeat(1000),            // 超长字符串
         ];
 
         // Act & Assert: 这些安全情况应该通过验证
@@ -176,13 +237,23 @@ mod actuate_boundary_tests {
             let has_null = target.contains('\0');
             let has_double_dot = target.contains("..");
 
-            let is_safe = !has_semicolon && !has_pipe && !has_ampersand &&
-                          !has_dollar && !has_backtick && !has_newline &&
-                          !has_carriage && !has_null && !has_double_dot &&
-                          !target.is_empty();
+            let is_safe = !has_semicolon
+                && !has_pipe
+                && !has_ampersand
+                && !has_dollar
+                && !has_backtick
+                && !has_newline
+                && !has_carriage
+                && !has_null
+                && !has_double_dot
+                && !target.is_empty();
 
-            assert!(is_safe, "Safe target should pass validation: {} (len: {})",
-                   target.chars().take(20).collect::<String>(), target.len());
+            assert!(
+                is_safe,
+                "Safe target should pass validation: {} (len: {})",
+                target.chars().take(20).collect::<String>(),
+                target.len()
+            );
         }
     }
 
@@ -190,21 +261,28 @@ mod actuate_boundary_tests {
     fn test_validate_target_unicode_edge_cases() {
         // Arrange: Unicode 边界情况
         let unicode_cases = vec![
-            "webhook😀",              // emoji
-            "触发器",                   // 中文
-            "フック",                   // 日文
-            "후크",                     // 韩文
-            "webhook\u{200B}",        // 零宽空格
-            "webhook\u{FEFF}",        // 零宽非断空格
+            "webhook😀",       // emoji
+            "触发器",          // 中文
+            "フック",          // 日文
+            "후크",            // 韩文
+            "webhook\u{200B}", // 零宽空格
+            "webhook\u{FEFF}", // 零宽非断空格
         ];
 
         // Act & Assert: Unicode 字符应该被安全处理
         for target in unicode_cases {
-            let has_forbidden = target.contains(';') || target.contains('|') ||
-                               target.contains('&') || target.contains('$') ||
-                               target.contains('`') || target.contains("..");
+            let has_forbidden = target.contains(';')
+                || target.contains('|')
+                || target.contains('&')
+                || target.contains('$')
+                || target.contains('`')
+                || target.contains("..");
 
-            assert!(!has_forbidden, "Unicode target should not contain forbidden chars: {}", target);
+            assert!(
+                !has_forbidden,
+                "Unicode target should not contain forbidden chars: {}",
+                target
+            );
         }
     }
 
@@ -216,7 +294,10 @@ mod actuate_boundary_tests {
         let trigger_name = "";
 
         // Act & Assert: 空名称应该被拒绝
-        assert!(trigger_name.is_empty(), "Empty trigger name should be rejected");
+        assert!(
+            trigger_name.is_empty(),
+            "Empty trigger name should be rejected"
+        );
     }
 
     #[test]
@@ -232,25 +313,31 @@ mod actuate_boundary_tests {
 
         // Act & Assert: 包含禁止字符的名称应该被拒绝
         for name in special_names {
-            let has_forbidden = name.contains(';') || name.contains('|') ||
-                               name.contains('&') || name.contains('$') ||
-                               name.contains('`');
-            assert!(has_forbidden, "Trigger name with forbidden chars should be rejected: {}", name);
+            let has_forbidden = name.contains(';')
+                || name.contains('|')
+                || name.contains('&')
+                || name.contains('$')
+                || name.contains('`');
+            assert!(
+                has_forbidden,
+                "Trigger name with forbidden chars should be rejected: {}",
+                name
+            );
         }
     }
 
     #[test]
     fn test_execute_trigger_path_traversal() {
         // Arrange: 路径遍历尝试
-        let traversal_names = vec![
-            "../../etc",
-            "..\\config",
-            "trigger../../",
-        ];
+        let traversal_names = vec!["../../etc", "..\\config", "trigger../../"];
 
         // Act & Assert: 路径遍历应该被检测
         for name in traversal_names {
-            assert!(name.contains(".."), "Path traversal in trigger name should be detected: {}", name);
+            assert!(
+                name.contains(".."),
+                "Path traversal in trigger name should be detected: {}",
+                name
+            );
         }
     }
 
@@ -268,11 +355,22 @@ mod actuate_boundary_tests {
 
         // Act & Assert: 有效名称应该通过
         for name in valid_names {
-            assert!(!name.is_empty(), "Valid trigger name should not be empty: {}", name);
-            let has_forbidden = name.contains(';') || name.contains('|') ||
-                               name.contains('&') || name.contains('$') ||
-                               name.contains('`') || name.contains("..");
-            assert!(!has_forbidden, "Valid trigger name should not contain forbidden chars: {}", name);
+            assert!(
+                !name.is_empty(),
+                "Valid trigger name should not be empty: {}",
+                name
+            );
+            let has_forbidden = name.contains(';')
+                || name.contains('|')
+                || name.contains('&')
+                || name.contains('$')
+                || name.contains('`')
+                || name.contains("..");
+            assert!(
+                !has_forbidden,
+                "Valid trigger name should not contain forbidden chars: {}",
+                name
+            );
         }
     }
 
@@ -294,25 +392,21 @@ mod actuate_boundary_tests {
     fn test_execute_notify_invalid_channels() {
         // Arrange: 无效渠道
         let invalid_channels = vec![
-            "email",
-            "webhook",
-            "telegram",
-            "discord",
-            "whatsapp",
-            "wechat",
-            "",
-            "EMAIL",
-            "Email",
-            "email ",
-            " email",
+            "email", "webhook", "telegram", "discord", "whatsapp", "wechat", "", "EMAIL", "Email",
+            "email ", " email",
         ];
 
         // Act & Assert: 这些渠道应该被拒绝
         for channel in invalid_channels {
             let is_valid = ["email", "sms", "push", "slack"].contains(&channel);
             // 空字符串和非精确匹配都应该被拒绝
-            if channel.is_empty() || channel != channel.trim() || channel != channel.to_lowercase() {
-                assert!(!is_valid || channel != channel, "Invalid channel should be rejected: {:?}", channel);
+            if channel.is_empty() || channel != channel.trim() || channel != channel.to_lowercase()
+            {
+                assert!(
+                    !is_valid || channel != channel,
+                    "Invalid channel should be rejected: {:?}",
+                    channel
+                );
             }
         }
     }
@@ -320,14 +414,7 @@ mod actuate_boundary_tests {
     #[test]
     fn test_execute_notify_case_sensitivity() {
         // Arrange: 大小写变化
-        let case_variants = vec![
-            "EMAIL",
-            "Email",
-            "eMaIl",
-            "SMS",
-            "Sms",
-            "sMs",
-        ];
+        let case_variants = vec!["EMAIL", "Email", "eMaIl", "SMS", "Sms", "sMs"];
 
         // Act & Assert: 大小写敏感，应该被拒绝
         for channel in case_variants {
@@ -340,10 +427,10 @@ mod actuate_boundary_tests {
     fn test_execute_notify_missing_payload_fields() {
         // Arrange: 缺少字段的 payload
         let payloads = vec![
-            serde_json::json!({}),                            // 空 payload
-            serde_json::json!({"message": "test"}),           // 缺少 recipient
-            serde_json::json!({"recipient": "user"}),         // 缺少 message
-            serde_json::json!({"data": "extra"}),             // 错误字段
+            serde_json::json!({}),                    // 空 payload
+            serde_json::json!({"message": "test"}),   // 缺少 recipient
+            serde_json::json!({"recipient": "user"}), // 缺少 message
+            serde_json::json!({"data": "extra"}),     // 错误字段
         ];
 
         // Act & Assert: 缺少字段应该安全处理（使用 Null 默认值）
@@ -353,11 +440,19 @@ mod actuate_boundary_tests {
 
             // 如果缺少字段，应该使用 Null 而不是 panic
             if !has_message || !has_recipient {
-                let default_message = payload.get("message").cloned().unwrap_or(serde_json::Value::Null);
-                let default_recipient = payload.get("recipient").cloned().unwrap_or(serde_json::Value::Null);
+                let default_message = payload
+                    .get("message")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                let default_recipient = payload
+                    .get("recipient")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
 
-                assert!(default_message.is_null() || default_recipient.is_null(),
-                       "Missing fields should default to Null");
+                assert!(
+                    default_message.is_null() || default_recipient.is_null(),
+                    "Missing fields should default to Null"
+                );
             }
         }
     }
@@ -370,29 +465,38 @@ mod actuate_boundary_tests {
         let script_name = "";
 
         // Act & Assert: 空名称应该被拒绝
-        assert!(script_name.is_empty(), "Empty script name should be rejected");
+        assert!(
+            script_name.is_empty(),
+            "Empty script name should be rejected"
+        );
     }
 
     #[test]
     fn test_execute_script_invalid_characters() {
         // Arrange: 非法字符脚本名称
         let invalid_names = vec![
-            "script.sh",        // 点号
-            "script/backup",    // 斜杠
-            "script\\backup",   // 反斜杠
-            "script@2024",      // @ 符号
-            "script#tag",       // # 符号
-            "script space",     // 空格
-            "script\ttab",      // 制表符
-            "script\nnewline",  // 换行
-            "中文脚本",          // 中文
-            "スクリプト",        // 日文
+            "script.sh",       // 点号
+            "script/backup",   // 斜杠
+            "script\\backup",  // 反斜杠
+            "script@2024",     // @ 符号
+            "script#tag",      // # 符号
+            "script space",    // 空格
+            "script\ttab",     // 制表符
+            "script\nnewline", // 换行
+            "中文脚本",        // 中文
+            "スクリプト",      // 日文
         ];
 
         // Act & Assert: 非法字符应该被拒绝
         for name in invalid_names {
-            let all_valid = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-            assert!(!all_valid, "Script name with invalid chars should be rejected: {}", name);
+            let all_valid = name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            assert!(
+                !all_valid,
+                "Script name with invalid chars should be rejected: {}",
+                name
+            );
         }
     }
 
@@ -407,15 +511,17 @@ mod actuate_boundary_tests {
             "script123",
             "My-Script-2024",
             "abc123_xyz",
-            "---",           // 只有连字符
-            "___",           // 只有下划线
-            "a-b-c-d-e-f",   // 多个连字符
-            "a_b_c_d_e_f",   // 多个下划线
+            "---",         // 只有连字符
+            "___",         // 只有下划线
+            "a-b-c-d-e-f", // 多个连字符
+            "a_b_c_d_e_f", // 多个下划线
         ];
 
         // Act & Assert: 有效名称应该通过
         for name in valid_names {
-            let all_valid = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            let all_valid = name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
             assert!(all_valid, "Valid script name should pass: {}", name);
         }
     }
@@ -423,40 +529,34 @@ mod actuate_boundary_tests {
     #[test]
     fn test_execute_script_dangerous_names() {
         // Arrange: 危险脚本名称
-        let dangerous_names = vec![
-            "rm",
-            "del",
-            "format",
-            "shutdown",
-            "reboot",
-            "kill",
-            "halt",
-        ];
+        let dangerous_names = vec!["rm", "del", "format", "shutdown", "reboot", "kill", "halt"];
 
         // Act & Assert: 危险脚本名称应该被拒绝
         for name in dangerous_names {
-            let is_dangerous = ["rm", "del", "format", "shutdown", "reboot", "kill", "halt"].contains(&name);
-            assert!(is_dangerous, "Dangerous script name should be rejected: {}", name);
+            let is_dangerous =
+                ["rm", "del", "format", "shutdown", "reboot", "kill", "halt"].contains(&name);
+            assert!(
+                is_dangerous,
+                "Dangerous script name should be rejected: {}",
+                name
+            );
         }
     }
 
     #[test]
     fn test_execute_script_case_sensitive_dangerous() {
         // Arrange: 大小写变体
-        let case_variants = vec![
-            "RM",
-            "Rm",
-            "rM",
-            "DEL",
-            "Del",
-            "FORMAT",
-            "Format",
-        ];
+        let case_variants = vec!["RM", "Rm", "rM", "DEL", "Del", "FORMAT", "Format"];
 
         // Act & Assert: 大小写不同的危险脚本名称应该通过（只有小写被禁）
         for name in case_variants {
-            let is_dangerous = ["rm", "del", "format", "shutdown", "reboot", "kill", "halt"].contains(&name);
-            assert!(!is_dangerous, "Case variants should pass dangerous check: {}", name);
+            let is_dangerous =
+                ["rm", "del", "format", "shutdown", "reboot", "kill", "halt"].contains(&name);
+            assert!(
+                !is_dangerous,
+                "Case variants should pass dangerous check: {}",
+                name
+            );
         }
     }
 }
@@ -557,7 +657,6 @@ mod actuate_proptests {
 
 #[cfg(test)]
 mod actuate_security_tests {
-    
 
     #[test]
     fn test_shell_injection_prevention() {
@@ -583,11 +682,20 @@ mod actuate_security_tests {
             let has_carriage = attempt.contains('\r');
             let has_null = attempt.contains('\0');
 
-            let should_block = has_semicolon || has_pipe || has_ampersand ||
-                              has_dollar || has_backtick || has_newline ||
-                              has_carriage || has_null;
+            let should_block = has_semicolon
+                || has_pipe
+                || has_ampersand
+                || has_dollar
+                || has_backtick
+                || has_newline
+                || has_carriage
+                || has_null;
 
-            assert!(should_block, "Shell injection should be blocked: {}", attempt);
+            assert!(
+                should_block,
+                "Shell injection should be blocked: {}",
+                attempt
+            );
         }
     }
 
@@ -606,7 +714,11 @@ mod actuate_security_tests {
         // Act & Assert: 所有路径遍历尝试都应该被阻止
         for attempt in path_traversal_attempts {
             let has_double_dot = attempt.contains("..");
-            assert!(has_double_dot, "Path traversal should be detected: {}", attempt);
+            assert!(
+                has_double_dot,
+                "Path traversal should be detected: {}",
+                attempt
+            );
         }
     }
 
@@ -630,7 +742,11 @@ mod actuate_security_tests {
             let has_escape = injection.contains('\x1b');
 
             let should_detect = has_null || has_newline || has_carriage || has_tab || has_escape;
-            assert!(should_detect, "Special char injection should be detected: {:?}", injection);
+            assert!(
+                should_detect,
+                "Special char injection should be detected: {:?}",
+                injection
+            );
         }
     }
 
@@ -638,15 +754,20 @@ mod actuate_security_tests {
     fn test_dangerous_script_blocking() {
         // Arrange: 危险脚本名称
         let dangerous_scripts = vec![
-            "rm", "del", "format", "shutdown", "reboot", "kill", "halt",
-            "rm-rf", "format-c", "del-all",
+            "rm", "del", "format", "shutdown", "reboot", "kill", "halt", "rm-rf", "format-c",
+            "del-all",
         ];
 
         // Act & Assert: 危险脚本名称应该被拒绝
         for script in dangerous_scripts {
-            let is_dangerous = ["rm", "del", "format", "shutdown", "reboot", "kill", "halt"].contains(&script);
+            let is_dangerous =
+                ["rm", "del", "format", "shutdown", "reboot", "kill", "halt"].contains(&script);
             if is_dangerous {
-                assert!(is_dangerous, "Dangerous script should be blocked: {}", script);
+                assert!(
+                    is_dangerous,
+                    "Dangerous script should be blocked: {}",
+                    script
+                );
             }
         }
     }
@@ -672,15 +793,16 @@ mod actuate_performance_tests {
         let duration = start.elapsed();
 
         // Assert: 应该在合理时间内完成
-        assert!(duration.as_millis() < 100, "ActionType parsing should complete quickly");
+        assert!(
+            duration.as_millis() < 100,
+            "ActionType parsing should complete quickly"
+        );
     }
 
     #[test]
     fn test_forbidden_char_detection_performance() {
         // Arrange: 大量字符串验证
-        let test_strings: Vec<String> = (0..1000)
-            .map(|i| format!("webhook_{}", i))
-            .collect();
+        let test_strings: Vec<String> = (0..1000).map(|i| format!("webhook_{}", i)).collect();
 
         // Act: 测量检测性能
         let start = std::time::Instant::now();
@@ -698,6 +820,9 @@ mod actuate_performance_tests {
         let duration = start.elapsed();
 
         // Assert: 应该在合理时间内完成
-        assert!(duration.as_millis() < 50, "Forbidden char detection should complete quickly");
+        assert!(
+            duration.as_millis() < 50,
+            "Forbidden char detection should complete quickly"
+        );
     }
 }

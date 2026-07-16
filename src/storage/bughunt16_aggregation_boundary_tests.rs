@@ -95,8 +95,11 @@ fn approx_count_distinct_with_duplicates_and_nulls() {
     ];
     let r = approx_count_distinct(&data, "v", &ApproxParams::default());
     // 有 4 个元素有字段 v（值 1,1,2,null），HLL 去重估计 ≈ 2-3
-    assert!(r.estimate >= 1.0 && r.estimate <= 5.0,
-        "HLL 估计应在合理范围，实际 {}", r.estimate);
+    assert!(
+        r.estimate >= 1.0 && r.estimate <= 5.0,
+        "HLL 估计应在合理范围，实际 {}",
+        r.estimate
+    );
 }
 
 // ──────────────────────────────────────────────
@@ -138,8 +141,11 @@ fn approx_count_with_one_precision() {
     let data: Vec<Value> = (0..50).map(|i| json!({"v": i})).collect();
     let r = approx_count(&data, &params);
     // precision=1 会被 clamp 到 1-1e-9 → 非常精确，需要大量采样
-    assert!(r.estimate >= 49.0 && r.estimate <= 51.0,
-        "高精度应准确，实际 {}", r.estimate);
+    assert!(
+        r.estimate >= 49.0 && r.estimate <= 51.0,
+        "高精度应准确，实际 {}",
+        r.estimate
+    );
 }
 
 // ──────────────────────────────────────────────
@@ -171,15 +177,15 @@ fn approx_count_max_sample_size_larger_than_data() {
 
 #[test]
 fn approx_count_distinct_10k_unique() {
-    let data: Vec<Value> = (0..10000)
-        .map(|i| json!({"v": i}))
-        .collect();
+    let data: Vec<Value> = (0..10000).map(|i| json!({"v": i})).collect();
     let r = approx_count_distinct(&data, "v", &ApproxParams::default());
     // HLL 精度 12 → 相对误差约 3.25%
     let err = (r.estimate - 10000.0).abs() / 10000.0;
     assert!(
         err < 0.10,
-        "HLL 相对误差应 < 10%，实际 {:.2}%，估计 {}", err * 100.0, r.estimate
+        "HLL 相对误差应 < 10%，实际 {:.2}%，估计 {}",
+        err * 100.0,
+        r.estimate
     );
 }
 
@@ -190,7 +196,8 @@ fn approx_count_distinct_100_identical() {
     // 全相同 → 唯一值 ≈ 1
     assert!(
         r.estimate >= 0.5 && r.estimate <= 2.5,
-        "全相同应 ≈1，实际 {}", r.estimate
+        "全相同应 ≈1，实际 {}",
+        r.estimate
     );
 }
 
@@ -228,10 +235,7 @@ fn approx_count_lower_bound_not_exceed_estimate() {
 
 #[test]
 fn approx_sum_with_string_field_returns_zero() {
-    let data = vec![
-        json!({"v": "hello"}),
-        json!({"v": "world"}),
-    ];
+    let data = vec![json!({"v": "hello"}), json!({"v": "world"})];
     let r = approx_sum(&data, "v", &ApproxParams::default());
     // 所有非数值字段 → count=0 → estimate=0
     assert_eq!(r.estimate, 0.0);
@@ -240,10 +244,7 @@ fn approx_sum_with_string_field_returns_zero() {
 
 #[test]
 fn approx_avg_with_string_field_returns_zero() {
-    let data = vec![
-        json!({"v": "a"}),
-        json!({"v": "b"}),
-    ];
+    let data = vec![json!({"v": "a"}), json!({"v": "b"})];
     let r = approx_avg(&data, "v", &ApproxParams::default());
     assert_eq!(r.estimate, 0.0);
     assert_eq!(r.sample_size, 0);
@@ -255,11 +256,7 @@ fn approx_avg_with_string_field_returns_zero() {
 
 #[test]
 fn approx_sum_mixed_numeric_and_non_numeric() {
-    let data = vec![
-        json!({"v": 10}),
-        json!({"v": "text"}),
-        json!({"v": 30}),
-    ];
+    let data = vec![json!({"v": 10}), json!({"v": "text"}), json!({"v": 30})];
     let r = approx_sum(&data, "v", &ApproxParams::default());
     // ROUND-17 BUG-FIX-3 修正：非数值行跳过，精确 SUM = 10 + 30 = 40。
     // total=3 → 全量普查，点估计必须等于精确值 40。原断言 60 祝福了 bug。
@@ -277,6 +274,7 @@ fn approx_count_distinct_small_cardinality() {
     // HLL 对小基数有线性计数修正
     assert!(
         r.estimate >= 4.0 && r.estimate <= 6.0,
-        "小基数 HLL 应准确，实际 {}", r.estimate
+        "小基数 HLL 应准确，实际 {}",
+        r.estimate
     );
 }

@@ -46,7 +46,6 @@ mod crypto_boundary_tests;
 #[cfg(test)]
 mod crypto_constant_time_tests;
 
-
 #[cfg(test)]
 mod crypto_ec_tests;
 
@@ -124,7 +123,6 @@ mod crypto_u512_tests;
 
 #[cfg(test)]
 mod plan0_crypto_tests;
-
 
 #[cfg(test)]
 mod round48_crypto_guard_boundary_tests;

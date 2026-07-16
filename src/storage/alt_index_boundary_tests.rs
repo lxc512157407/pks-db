@@ -181,7 +181,12 @@ fn test_alt_index_concurrent_insert_build() {
 
     // 所有数据都应该可查询
     for i in 1i64..=101 {
-        assert_eq!(index.lookup(i), Some((i * 10) as usize), "Failed for key {}", i);
+        assert_eq!(
+            index.lookup(i),
+            Some((i * 10) as usize),
+            "Failed for key {}",
+            i
+        );
     }
 }
 
@@ -235,13 +240,7 @@ fn test_alt_index_overwrite() {
 /// 测试 gpl_segment 在大误差容忍度下的行为
 #[test]
 fn test_gpl_segment_large_max_error() {
-    let data = vec![
-        (0, 0),
-        (100, 95),
-        (200, 205),
-        (300, 295),
-        (400, 405),
-    ];
+    let data = vec![(0, 0), (100, 95), (200, 205), (300, 295), (400, 405)];
 
     // 小误差容忍度应该产生更多段
     let segments_small = gpl_segment(&data, 5);

@@ -58,7 +58,10 @@ fn test_vlog_ref_decode_short_buffer() {
     // 1~9 字节都应返回 None
     for len in 1..VLOG_REF_SIZE {
         let buf = vec![0u8; len];
-        assert!(VLogRef::decode(&buf).is_none(), "len={len} should return None");
+        assert!(
+            VLogRef::decode(&buf).is_none(),
+            "len={len} should return None"
+        );
     }
 }
 
@@ -118,14 +121,9 @@ fn test_vlog_ref_edge_values() {
 fn test_multiple_appends_and_reads() {
     let vlog = VLogManager::open_memory().unwrap();
 
-    let values: Vec<Vec<u8>> = (0..5u8)
-        .map(|i| vec![i; 1024 * (i as usize + 1)])
-        .collect();
+    let values: Vec<Vec<u8>> = (0..5u8).map(|i| vec![i; 1024 * (i as usize + 1)]).collect();
 
-    let refs: Vec<VLogRef> = values
-        .iter()
-        .map(|v| vlog.append(v).unwrap())
-        .collect();
+    let refs: Vec<VLogRef> = values.iter().map(|v| vlog.append(v).unwrap()).collect();
 
     for (i, (vref, expected)) in refs.iter().zip(values.iter()).enumerate() {
         let read_back = vlog.read(vref).unwrap();
@@ -418,8 +416,8 @@ fn test_value_size_diversity() {
 
     // 从 1B 到 32KB 的各种大小
     let sizes: Vec<usize> = vec![
-        1, 2, 3, 7, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256,
-        511, 512, 1023, 1024, 2048, 4095, 4096, 4097, 8192, 16384, 32768,
+        1, 2, 3, 7, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256, 511, 512, 1023, 1024, 2048, 4095,
+        4096, 4097, 8192, 16384, 32768,
     ];
 
     let refs: Vec<(usize, VLogRef)> = sizes
@@ -434,7 +432,10 @@ fn test_value_size_diversity() {
     for (size, vref) in refs {
         let read_back = vlog.read(&vref).unwrap();
         assert_eq!(read_back.len(), size, "size {size} len mismatch");
-        assert!(read_back.iter().all(|&b| b == 0xAB), "size {size} content mismatch");
+        assert!(
+            read_back.iter().all(|&b| b == 0xAB),
+            "size {size} content mismatch"
+        );
     }
 }
 

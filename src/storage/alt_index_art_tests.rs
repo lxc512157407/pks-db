@@ -61,12 +61,7 @@ fn art_insert_same_key_overwrites_value() {
 fn art_handles_i64_extreme_and_negative_keys() {
     // Arrange
     let mut art = ArtNode::new();
-    let cases = [
-        (i64::MIN, 1usize),
-        (-1, 2),
-        (0, 3),
-        (i64::MAX, 4),
-    ];
+    let cases = [(i64::MIN, 1usize), (-1, 2), (0, 3), (i64::MAX, 4)];
 
     // Act
     for (key, value) in cases {

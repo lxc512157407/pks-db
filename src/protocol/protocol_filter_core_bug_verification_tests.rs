@@ -6,7 +6,7 @@
 //! 3. 特殊浮点值处理 (NaN, Infinity)
 //! 4. 复杂嵌套逻辑解析问题
 
-use crate::protocol::filter::{parse_filter, FilterOp};
+use crate::protocol::filter::{FilterOp, parse_filter};
 use serde_json::json;
 
 // 从源代码中已知的常量值
@@ -93,7 +93,11 @@ fn test_bug_max_conditions_one_over_limit() {
     let filter_value = json!({"$and": conditions});
     let filter = parse_filter("$and", &filter_value);
 
-    println!("Conditions {} result: {:?}", MAX_TOTAL_CONDITIONS + 1, filter);
+    println!(
+        "Conditions {} result: {:?}",
+        MAX_TOTAL_CONDITIONS + 1,
+        filter
+    );
     // 应该降级为 Eq(Null)
     assert!(matches!(filter, FilterOp::Eq(_)));
 }
@@ -101,9 +105,7 @@ fn test_bug_max_conditions_one_over_limit() {
 #[test]
 fn test_bug_max_conditions_way_over_limit() {
     // 创建大量条件，明显超过限制
-    let conditions: Vec<serde_json::Value> = (0..20000)
-        .map(|i| json!({"field": i}))
-        .collect();
+    let conditions: Vec<serde_json::Value> = (0..20000).map(|i| json!({"field": i})).collect();
 
     let filter_value = json!({"$and": conditions});
     let filter = parse_filter("$and", &filter_value);
@@ -163,14 +165,17 @@ fn test_bug_neg_infinity_handling() {
 #[test]
 fn test_bug_complex_nested_and_or() {
     // 测试复杂的 $and/$or 嵌套
-    let filter = parse_filter("$and", &json!([
-        {"status": "active"},
-        {"$or": [
-            {"age": {"$gte": 18}},
-            {"age": {"$lt": 65}}
-        ]},
-        {"deleted": false}
-    ]));
+    let filter = parse_filter(
+        "$and",
+        &json!([
+            {"status": "active"},
+            {"$or": [
+                {"age": {"$gte": 18}},
+                {"age": {"$lt": 65}}
+            ]},
+            {"deleted": false}
+        ]),
+    );
 
     println!("Complex nested result: {:?}", filter);
     // 应该解析为 And([..., Or(...), ...])
@@ -181,12 +186,15 @@ fn test_bug_complex_nested_and_or() {
 #[test]
 fn test_bug_multiple_field_operators() {
     // 测试同一字段多个操作符
-    let filter = parse_filter("age", &json!({
-        "$and": [
-            {"age": {"$gt": 18}},
-            {"age": {"$lt": 65}}
-        ]
-    }));
+    let filter = parse_filter(
+        "age",
+        &json!({
+            "$and": [
+                {"age": {"$gt": 18}},
+                {"age": {"$lt": 65}}
+            ]
+        }),
+    );
 
     println!("Multiple field operators result: {:?}", filter);
     // 这应该被解析为字段级别的 $and

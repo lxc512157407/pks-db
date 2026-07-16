@@ -4,7 +4,9 @@ use crate::storage::alt_index::index::{AltIndex, AltIndexConfig};
 #[test]
 fn test_alt_index_insert_and_lookup() {
     let mut idx = AltIndex::new(AltIndexConfig::default());
-    for i in 0..50i64 { idx.insert(i, (i * 3) as usize); }
+    for i in 0..50i64 {
+        idx.insert(i, (i * 3) as usize);
+    }
     idx.build();
     assert_eq!(idx.lookup(10), Some(30));
     assert_eq!(idx.lookup(49), Some(147));
@@ -14,7 +16,9 @@ fn test_alt_index_insert_and_lookup() {
 #[test]
 fn test_alt_index_auto_build() {
     let mut idx = AltIndex::new(AltIndexConfig::default());
-    idx.insert(1, 100); idx.insert(2, 200); idx.insert(3, 300);
+    idx.insert(1, 100);
+    idx.insert(2, 200);
+    idx.insert(3, 300);
     assert_eq!(idx.lookup(2), Some(200));
     assert!(!idx.data.dirty);
 }
@@ -22,7 +26,9 @@ fn test_alt_index_auto_build() {
 #[test]
 fn test_alt_index_range_query() {
     let mut idx = AltIndex::new(AltIndexConfig::default());
-    for i in 0..20i64 { idx.insert(i, i as usize); }
+    for i in 0..20i64 {
+        idx.insert(i, i as usize);
+    }
     idx.build();
     let results = idx.range_query(5, 10);
     assert_eq!(results.len(), 6);
@@ -33,7 +39,9 @@ fn test_alt_index_range_query() {
 #[test]
 fn test_alt_index_remove() {
     let mut idx = AltIndex::new(AltIndexConfig::default());
-    idx.insert(1, 10); idx.insert(2, 20); idx.build();
+    idx.insert(1, 10);
+    idx.insert(2, 20);
+    idx.build();
     assert!(idx.remove(1));
     assert_eq!(idx.lookup(1), None);
     assert_eq!(idx.lookup(2), Some(20));
@@ -42,9 +50,13 @@ fn test_alt_index_remove() {
 #[test]
 fn test_alt_index_stats() {
     let mut idx = AltIndex::new(AltIndexConfig::default());
-    for i in 0..100i64 { idx.insert(i, i as usize); }
+    for i in 0..100i64 {
+        idx.insert(i, i as usize);
+    }
     idx.build();
-    idx.lookup(10); idx.lookup(20); idx.lookup(50);
+    idx.lookup(10);
+    idx.lookup(20);
+    idx.lookup(50);
     let stats = idx.stats();
     assert_eq!(stats.num_keys, 100);
     assert!(stats.num_segments >= 1);
@@ -52,27 +64,44 @@ fn test_alt_index_stats() {
 
 #[test]
 fn test_alt_index_large_dataset() {
-    let mut idx = AltIndex::new(AltIndexConfig { max_error: 16, use_art_fallback: true });
-    for i in 0..1000i64 { idx.insert(i, (i * 7) as usize); }
+    let mut idx = AltIndex::new(AltIndexConfig {
+        max_error: 16,
+        use_art_fallback: true,
+    });
+    for i in 0..1000i64 {
+        idx.insert(i, (i * 7) as usize);
+    }
     idx.build();
-    for i in (0..1000).step_by(50) { assert_eq!(idx.lookup(i), Some((i * 7) as usize)); }
+    for i in (0..1000).step_by(50) {
+        assert_eq!(idx.lookup(i), Some((i * 7) as usize));
+    }
     assert_eq!(idx.lookup(1000), None);
 }
 
 #[test]
 fn test_alt_index_sparse_keys() {
-    let mut idx = AltIndex::new(AltIndexConfig { max_error: 64, use_art_fallback: true });
+    let mut idx = AltIndex::new(AltIndexConfig {
+        max_error: 64,
+        use_art_fallback: true,
+    });
     let keys = [1, 100, 1000, 10000, 100000];
-    for &k in &keys { idx.insert(k, k as usize * 2); }
+    for &k in &keys {
+        idx.insert(k, k as usize * 2);
+    }
     idx.build();
-    for &k in &keys { assert_eq!(idx.lookup(k), Some(k as usize * 2)); }
+    for &k in &keys {
+        assert_eq!(idx.lookup(k), Some(k as usize * 2));
+    }
     assert_eq!(idx.lookup(50), None);
 }
 
 #[test]
 fn test_alt_index_negative_keys() {
     let mut idx = AltIndex::new(AltIndexConfig::default());
-    idx.insert(-100, 1); idx.insert(-50, 2); idx.insert(0, 3); idx.insert(50, 4);
+    idx.insert(-100, 1);
+    idx.insert(-50, 2);
+    idx.insert(0, 3);
+    idx.insert(50, 4);
     idx.build();
     assert_eq!(idx.lookup(-100), Some(1));
     assert_eq!(idx.lookup(-50), Some(2));
@@ -83,7 +112,8 @@ fn test_alt_index_negative_keys() {
 #[test]
 fn test_alt_index_update_value() {
     let mut idx = AltIndex::new(AltIndexConfig::default());
-    idx.insert(5, 100); idx.build();
+    idx.insert(5, 100);
+    idx.build();
     assert_eq!(idx.lookup(5), Some(100));
     idx.insert(5, 200);
     assert_eq!(idx.lookup(5), Some(200));

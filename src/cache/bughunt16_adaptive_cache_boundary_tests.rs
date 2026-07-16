@@ -3,7 +3,7 @@
 //! 目标：track() 整数溢出、max_patterns 驱逐、recommend 除零、热度 NaN。
 
 use crate::storage::adaptive_cache::{CacheStrategy, QueryTracker};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // ──────────────────────────────────────────────
 // 1. 基础不变量（回归守护）

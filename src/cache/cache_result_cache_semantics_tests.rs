@@ -85,7 +85,12 @@ fn invalidate_table_uses_table_key_not_response_table() {
     let fp = "semantics_table_key_fp";
     let logical_table = "logical_response_table";
     let mapping_key = "executor_instance_7::logical_response_table";
-    result_cache::put(fp.to_string(), response(logical_table, "select"), None, mapping_key);
+    result_cache::put(
+        fp.to_string(),
+        response(logical_table, "select"),
+        None,
+        mapping_key,
+    );
 
     // Act + Assert — response.table 不应删除该条目。
     result_cache::invalidate_table(logical_table);
@@ -120,6 +125,9 @@ fn empty_fingerprint_roundtrips_and_invalidates_by_table_key() {
 
     // Act + Assert
     result_cache::invalidate_table(table);
-    assert!(result_cache::get("").is_none(), "按表失效应删除空 fingerprint");
+    assert!(
+        result_cache::get("").is_none(),
+        "按表失效应删除空 fingerprint"
+    );
     reset_cache();
 }

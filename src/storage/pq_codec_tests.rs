@@ -241,7 +241,8 @@ fn pq_codec_b100_illegal_code_returns_max() {
     let dist = codec.asymmetric_distance(v, &legal_max_code);
     // 合法码不得触发 B100 守卫（不得返回 f32::MAX），证明 B100 不误判边界合法码
     assert_ne!(
-        dist, f32::MAX,
+        dist,
+        f32::MAX,
         "code=255 在 256-entry codebook 中合法，不应返回 f32::MAX（B100 误判）"
     );
     assert!(dist >= 0.0, "L2 距离应为非负数，实际: {dist}");

@@ -47,7 +47,10 @@ fn test_query_after_delete() {
     // 查询已删除的 key
     assert_eq!(engine.get("del_query_test", b"key1").unwrap(), None);
     // 查询未删除的 key
-    assert_eq!(engine.get("del_query_test", b"key2").unwrap(), Some(b"value2".to_vec()));
+    assert_eq!(
+        engine.get("del_query_test", b"key2").unwrap(),
+        Some(b"value2".to_vec())
+    );
 }
 
 /// 测试清空 namespace
@@ -59,7 +62,9 @@ fn test_clear_namespace() {
     // 插入多条数据
     for i in 0..10 {
         let key = format!("key_{}", i);
-        engine.insert("clear_test", key.as_bytes(), b"value").unwrap();
+        engine
+            .insert("clear_test", key.as_bytes(), b"value")
+            .unwrap();
     }
 
     // 验证数量
@@ -87,7 +92,9 @@ fn test_large_data_operations() {
     for i in 0..1000 {
         let key = format!("large_key_{}", i);
         let value = format!("large_value_{}", i);
-        engine.insert("large_test", key.as_bytes(), value.as_bytes()).unwrap();
+        engine
+            .insert("large_test", key.as_bytes(), value.as_bytes())
+            .unwrap();
     }
 
     // 验证数量

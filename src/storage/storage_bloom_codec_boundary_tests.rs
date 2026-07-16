@@ -164,10 +164,7 @@ fn bloom_might_contain_returns_false_for_empty_filter() {
     let result = bf.might_contain(b"ghost");
 
     // Assert — 空过滤器无位置位，必然返回 false
-    assert!(
-        !result,
-        "空过滤器不应误报存在（所有位为 0）"
-    );
+    assert!(!result, "空过滤器不应误报存在（所有位为 0）");
 }
 
 /// 低误判率下未插入元素返回 false（假阳性概率趋近 0）。
@@ -182,10 +179,7 @@ fn bloom_might_contain_returns_false_for_uninserted_key_at_low_fp() {
     let result = bf.might_contain(b"zeta_not_inserted");
 
     // Assert
-    assert!(
-        !result,
-        "低误判率下未插入元素应返回 false"
-    );
+    assert!(!result, "低误判率下未插入元素应返回 false");
 }
 
 /// 插入空切片不 panic，且计数正常递增。
@@ -199,10 +193,7 @@ fn bloom_insert_empty_slice_does_not_panic() {
 
     // Assert — 空键仍经过哈希，count 递增；空键自身应命中
     assert_eq!(bf.count(), 1, "空切片仍计为一次插入");
-    assert!(
-        bf.might_contain(b""),
-        "已插入的空键应命中"
-    );
+    assert!(bf.might_contain(b""), "已插入的空键应命中");
 }
 
 /// 重复插入相同 key 时 count 累加（saturating_add）。
@@ -218,10 +209,7 @@ fn bloom_insert_same_key_multiple_times_increments_count() {
 
     // Assert — 每次插入 count +1（saturating_add）
     assert_eq!(bf.count(), 3, "重复插入应累加 count");
-    assert!(
-        bf.might_contain(b"dup"),
-        "已插入元素应命中"
-    );
+    assert!(bf.might_contain(b"dup"), "已插入元素应命中");
 }
 
 /// from_raw 合法参数恢复：num_bits/num_hashes/count 按入参保留。
@@ -248,11 +236,7 @@ fn bloom_from_raw_zero_num_bits_falls_back_to_safe_default() {
     let bf = BloomFilter::from_raw(vec![], 0, 0, 99);
 
     // Assert — 回退到 new(1, 0.01)：num_bits=64、count 重置为 0
-    assert_eq!(
-        bf.num_bits(),
-        64,
-        "num_bits=0 应回退到安全默认 64"
-    );
+    assert_eq!(bf.num_bits(), 64, "num_bits=0 应回退到安全默认 64");
     assert_eq!(bf.count(), 0, "回退后 count 应重置为 0");
 }
 
@@ -266,10 +250,7 @@ fn bloom_from_raw_zero_num_bits_then_insert_does_not_panic() {
     bf.insert(b"safe_key");
 
     // Assert
-    assert!(
-        bf.might_contain(b"safe_key"),
-        "回退后插入的元素应命中"
-    );
+    assert!(bf.might_contain(b"safe_key"), "回退后插入的元素应命中");
 }
 
 /// serde 往返（postcard）：num_bits/num_hashes/count 与查询行为保持一致。
@@ -301,10 +282,7 @@ fn bloom_serde_roundtrip_preserves_fields_and_behavior() {
         decoded.might_contain(b"persist_me"),
         "往返后已插入元素应仍命中"
     );
-    assert!(
-        decoded.might_contain(b"and_me"),
-        "往返后已插入元素应仍命中"
-    );
+    assert!(decoded.might_contain(b"and_me"), "往返后已插入元素应仍命中");
 }
 
 // ===========================================================================
@@ -476,10 +454,7 @@ fn codec_deserialize_from_cursor_returns_value_and_consumed() {
 
     // Assert — 值正确且消费字节数在合法范围
     assert_eq!(decoded, value, "游标反序列化值应正确");
-    assert!(
-        consumed <= encoded.len(),
-        "消费字节数不应超过总长度"
-    );
+    assert!(consumed <= encoded.len(), "消费字节数不应超过总长度");
     assert!(consumed > 0, "应消费至少 1 字节");
 }
 

@@ -11,8 +11,8 @@
 //!
 //! 铁律 29：阶段 2 边界+异常测试
 
-use crate::protocol::filter::{parse_filter, FilterOp};
-use serde_json::{json, Value};
+use crate::protocol::filter::{FilterOp, parse_filter};
+use serde_json::{Value, json};
 
 #[test]
 fn debug_filter_parsing() {
@@ -307,7 +307,10 @@ fn test_filter_negative_infinity() {
         FilterOp::Eq(Value::Number(n)) => {
             assert!(n.is_f64(), "NEG_INFINITY应该保持为Number");
             if let Some(f) = n.as_f64() {
-                assert!(f.is_infinite() && f.is_sign_negative(), "应该是NEG_INFINITY");
+                assert!(
+                    f.is_infinite() && f.is_sign_negative(),
+                    "应该是NEG_INFINITY"
+                );
             }
         }
         _ => {
@@ -438,7 +441,8 @@ fn test_filter_regex_very_long_pattern() {
 #[test]
 fn test_filter_regex_special_chars() {
     let regex_patterns = vec![
-        ".*", ".+", "^", "$", "\\d", "\\w", "\\s", "[a-z]", "(abc)", "a|b", "a*", "a+", "a?", "a{3}",
+        ".*", ".+", "^", "$", "\\d", "\\w", "\\s", "[a-z]", "(abc)", "a|b", "a*", "a+", "a?",
+        "a{3}",
     ];
 
     for pattern in regex_patterns {
@@ -528,7 +532,10 @@ fn test_filter_between_reversed() {
 
 #[test]
 fn test_filter_between_infinity_bounds() {
-    let result = parse_filter("key", &json!({ "$between": [f64::NEG_INFINITY, f64::INFINITY] }));
+    let result = parse_filter(
+        "key",
+        &json!({ "$between": [f64::NEG_INFINITY, f64::INFINITY] }),
+    );
     match &result {
         FilterOp::Between(a, b) => {
             // a和b是f64值，直接检查
@@ -598,9 +605,9 @@ fn test_filter_like_sql_injection() {
 fn test_filter_regex_rejection_attack() {
     // ReDoS攻击：恶意正则导致指数级回溯
     let malicious_regexes = vec![
-        "(a+)+$",  // ReDoS
-        "((a+)+)+$",  // 更严重的ReDoS
-        "(a|a)+$",  // 看起来简单但危险
+        "(a+)+$",    // ReDoS
+        "((a+)+)+$", // 更严重的ReDoS
+        "(a|a)+$",   // 看起来简单但危险
     ];
 
     for pattern in malicious_regexes {
@@ -620,9 +627,9 @@ fn test_filter_regex_rejection_attack() {
 fn test_filter_unicode_injection() {
     let unicode_patterns = vec![
         "🔥🚀💀",
-        "\u{200B}\u{200C}\u{200D}",  // 零宽字符
-        "-café",  // 带BOM的文本
-        "\n\r\n",  // 控制字符序列
+        "\u{200B}\u{200C}\u{200D}", // 零宽字符
+        "-café",                    // 带BOM的文本
+        "\n\r\n",                   // 控制字符序列
     ];
 
     for pattern in unicode_patterns {
@@ -1053,12 +1060,15 @@ fn test_filter_not_empty() {
 
 #[test]
 fn test_filter_not_nested() {
-    let result = parse_filter("test", &json!({
-        "$not": [
-            { "key1": "value1" },
-            { "$and": [{"key2": "value2"}, {"key3": "value3"}] }
-        ]
-    }));
+    let result = parse_filter(
+        "test",
+        &json!({
+            "$not": [
+                { "key1": "value1" },
+                { "$and": [{"key2": "value2"}, {"key3": "value3"}] }
+            ]
+        }),
+    );
     match &result {
         FilterOp::Not(conds) => {
             assert_eq!(conds.len(), 2, "嵌套Not应该被解析");

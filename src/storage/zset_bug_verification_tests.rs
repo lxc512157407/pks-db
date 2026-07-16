@@ -48,11 +48,7 @@ fn saturating_add_min_max() {
     a.add_weight(1, i64::MAX);
 
     // saturating_add(MIN, MAX) = -1
-    assert_eq!(
-        a.weight(&1),
-        -1,
-        "saturating_add(MIN, MAX) 应为 -1"
-    );
+    assert_eq!(a.weight(&1), -1, "saturating_add(MIN, MAX) 应为 -1");
 }
 
 /// 边界：反复取反
@@ -64,11 +60,7 @@ fn neg_neg_not_identity() {
     let neg_neg_a = a.neg().neg();
 
     // 数学上 -(-a) = a，但 saturating 算术可能破坏
-    assert_eq!(
-        neg_neg_a.weight(&1),
-        i64::MIN,
-        "BUG: -(-a) 应等于 a"
-    );
+    assert_eq!(neg_neg_a.weight(&1), i64::MIN, "BUG: -(-a) 应等于 a");
 }
 
 /// 边界：零权重键清理后重新插入

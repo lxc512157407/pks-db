@@ -19,7 +19,9 @@ fn test_namespace_create() {
 #[test]
 fn test_namespace_create_duplicate() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("First create should succeed");
+    engine
+        .create_namespace("test_ns")
+        .expect("First create should succeed");
 
     let result = engine.create_namespace("test_ns");
     assert!(result.is_err(), "Duplicate namespace should fail");
@@ -43,7 +45,10 @@ fn test_namespace_empty_name() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
     let result = engine.create_namespace("");
     // 空命名空间名应该被接受或拒绝
-    assert!(result.is_ok() || result.is_err(), "Empty namespace should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Empty namespace should be handled"
+    );
 }
 
 #[test]
@@ -58,7 +63,10 @@ fn test_namespace_long_name() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
     let long_name = "x".repeat(10000);
     let result = engine.create_namespace(&long_name);
-    assert!(result.is_ok() || result.is_err(), "Long namespace should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Long namespace should be handled"
+    );
 }
 
 #[test]
@@ -66,7 +74,10 @@ fn test_namespace_unicode() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
     let unicode_name = "表名_🎉_测试";
     let result = engine.create_namespace(unicode_name);
-    assert!(result.is_ok() || result.is_err(), "Unicode namespace should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Unicode namespace should be handled"
+    );
 }
 
 #[test]
@@ -74,7 +85,10 @@ fn test_namespace_special_characters() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
     let special_name = "ns/with/slashes";
     let result = engine.create_namespace(special_name);
-    assert!(result.is_ok() || result.is_err(), "Special characters should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Special characters should be handled"
+    );
 }
 
 // ==================== 隔离测试 ====================
@@ -82,15 +96,23 @@ fn test_namespace_special_characters() {
 #[test]
 fn test_namespace_isolation_insert() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("ns1").expect("Failed to create ns1");
-    engine.create_namespace("ns2").expect("Failed to create ns2");
+    engine
+        .create_namespace("ns1")
+        .expect("Failed to create ns1");
+    engine
+        .create_namespace("ns2")
+        .expect("Failed to create ns2");
 
     let key = b"same_key";
     let value1 = b"value_in_ns1";
     let value2 = b"value_in_ns2";
 
-    engine.insert("ns1", key, value1).expect("Insert to ns1 failed");
-    engine.insert("ns2", key, value2).expect("Insert to ns2 failed");
+    engine
+        .insert("ns1", key, value1)
+        .expect("Insert to ns1 failed");
+    engine
+        .insert("ns2", key, value2)
+        .expect("Insert to ns2 failed");
 
     let get1 = engine.get("ns1", key).unwrap();
     let get2 = engine.get("ns2", key).unwrap();
@@ -102,20 +124,31 @@ fn test_namespace_isolation_insert() {
 #[test]
 fn test_namespace_isolation_delete() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("ns1").expect("Failed to create ns1");
-    engine.create_namespace("ns2").expect("Failed to create ns2");
+    engine
+        .create_namespace("ns1")
+        .expect("Failed to create ns1");
+    engine
+        .create_namespace("ns2")
+        .expect("Failed to create ns2");
 
     let key = b"test_key";
 
-    engine.insert("ns1", key, b"value1").expect("Insert to ns1 failed");
-    engine.insert("ns2", key, b"value2").expect("Insert to ns2 failed");
+    engine
+        .insert("ns1", key, b"value1")
+        .expect("Insert to ns1 failed");
+    engine
+        .insert("ns2", key, b"value2")
+        .expect("Insert to ns2 failed");
 
     // 删除 ns1 中的键
     engine.remove("ns1", key).expect("Delete from ns1 failed");
 
     // ns2 中的键应该仍然存在
     let get2 = engine.get("ns2", key).unwrap();
-    assert!(get2.is_some(), "ns2 key should still exist after ns1 delete");
+    assert!(
+        get2.is_some(),
+        "ns2 key should still exist after ns1 delete"
+    );
     assert_eq!(get2.unwrap(), b"value2", "ns2 value should be unchanged");
 }
 
@@ -124,49 +157,63 @@ fn test_namespace_nonexistent() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
 
     let result = engine.get("nonexistent", b"key");
-    assert!(result.is_ok() || result.is_err(), "Get from nonexistent ns should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Get from nonexistent ns should be handled"
+    );
 }
 
 // ==================== 并发测试 ====================
 
 #[test]
 fn test_namespace_concurrent_create() {
-    let handles: Vec<_> = (0..10).map(|i| {
-        std::thread::spawn(move || {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            let ns_name = format!("ns_{}", i);
-            engine.create_namespace(&ns_name)
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let engine = PksEngine::open_memory().expect("Failed to create engine");
+                let ns_name = format!("ns_{}", i);
+                engine.create_namespace(&ns_name)
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(result.is_ok(), "Concurrent namespace creation should succeed");
+        assert!(
+            result.is_ok(),
+            "Concurrent namespace creation should succeed"
+        );
     }
 }
 
 #[test]
 fn test_namespace_concurrent_operations() {
-    let handles: Vec<_> = (0..10).map(|i| {
-        std::thread::spawn(move || {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            let ns_name = format!("ns_{}", i);
-            engine.create_namespace(&ns_name).expect("Failed to create ns");
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let engine = PksEngine::open_memory().expect("Failed to create engine");
+                let ns_name = format!("ns_{}", i);
+                engine
+                    .create_namespace(&ns_name)
+                    .expect("Failed to create ns");
 
-            // 插入数据
-            for j in 0..10 {
-                let key = format!("key_{}", j);
-                engine.insert(&ns_name, key.as_bytes(), b"value").expect("Insert failed");
-            }
+                // 插入数据
+                for j in 0..10 {
+                    let key = format!("key_{}", j);
+                    engine
+                        .insert(&ns_name, key.as_bytes(), b"value")
+                        .expect("Insert failed");
+                }
 
-            // 读取数据
-            for j in 0..10 {
-                let key = format!("key_{}", j);
-                let result = engine.get(&ns_name, key.as_bytes());
-                assert!(result.unwrap().is_some(), "Key should be found");
-            }
+                // 读取数据
+                for j in 0..10 {
+                    let key = format!("key_{}", j);
+                    let result = engine.get(&ns_name, key.as_bytes());
+                    assert!(result.unwrap().is_some(), "Key should be found");
+                }
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         handle.join().unwrap();
@@ -182,24 +229,38 @@ fn test_namespace_create_performance() {
     let start = std::time::Instant::now();
     for i in 0..100 {
         let ns_name = format!("ns_{}", i);
-        engine.create_namespace(&ns_name).expect("Failed to create ns");
+        engine
+            .create_namespace(&ns_name)
+            .expect("Failed to create ns");
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 5, "100 namespace creations should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 5,
+        "100 namespace creations should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
 fn test_namespace_operations_performance() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     let start = std::time::Instant::now();
     for i in 0..1000 {
         let key = format!("key_{}", i);
-        engine.insert("test_ns", key.as_bytes(), b"value").expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), b"value")
+            .expect("Insert failed");
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 10, "1000 operations should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 10,
+        "1000 operations should be fast, took {:?}",
+        duration
+    );
 }

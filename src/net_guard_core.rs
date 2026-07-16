@@ -29,9 +29,10 @@ fn is_ipv6_unsafe_addr(v6: &Ipv6Addr) -> bool {
         return true;
     }
     // 检查 IPv4 嵌入私有地址
-    if let Some(embedded) = v6.to_ipv4_mapped()
-        && is_ipv4_unsafe_addr(embedded) {
-        return true;
+    if let Some(embedded) = v6.to_ipv4_mapped() {
+        if is_ipv4_unsafe_addr(embedded) {
+            return true;
+        }
     }
     let o = v6.segments();
     // fe80::/10：前 10 位 = 1111111010（覆盖 0xfe80..=0xfebf）
@@ -133,11 +134,14 @@ pub fn ipv6_embedded_ipv4(normalized: &str) -> Option<String> {
     let normalized = normalized.trim_start_matches('[').trim_end_matches(']');
 
     // 处理 IPv4-mapped 格式 (::ffff:a.b.c.d)
-    if normalized.starts_with("::ffff:") && normalized.contains('.')
-        && let Some(ipv4_part) = normalized.strip_prefix("::ffff:") {
-        // 只返回不安全的 IPv4 地址
-        if check_ipv4(ipv4_part) == Some(true) {
-            return Some(ipv4_part.to_string());
+    if normalized.starts_with("::ffff:")
+        && normalized.contains('.')
+    {
+        if let Some(ipv4_part) = normalized.strip_prefix("::ffff:") {
+            // 只返回不安全的 IPv4 地址
+            if check_ipv4(ipv4_part) == Some(true) {
+                return Some(ipv4_part.to_string());
+            }
         }
     }
 

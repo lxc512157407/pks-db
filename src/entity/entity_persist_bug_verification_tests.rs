@@ -12,12 +12,12 @@
 //! 6. 资源泄漏 (文件句柄)
 
 use crate::engine::entity_persist::{
-    save_entity_graph, load_entity_graph, delete_entity_schema, clear_entity_schemas
+    clear_entity_schemas, delete_entity_schema, load_entity_graph, save_entity_graph,
 };
 use crate::entity::{EntityDef, RelationGraph};
 use dashmap::DashMap;
-use std::sync::Arc;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 // ========================================
@@ -38,15 +38,25 @@ fn test_bug_path_traversal_attack() {
     let result = save_entity_graph(&persist_dir, &entity_graph);
 
     // 检查是否成功创建了恶意文件
-    let malicious_path = temp_dir.path().join("schemas").join("../../../etc/malicious.json");
-    let escaped_path = temp_dir.path().join("schemas").join("etc").join("malicious.json");
+    let malicious_path = temp_dir
+        .path()
+        .join("schemas")
+        .join("../../../etc/malicious.json");
+    let escaped_path = temp_dir
+        .path()
+        .join("schemas")
+        .join("etc")
+        .join("malicious.json");
 
     println!("Result: {:?}", result);
     println!("Malicious path exists: {}", malicious_path.exists());
     println!("Escaped path exists: {}", escaped_path.exists());
 
     // 应该拒绝路径遍历攻击，但实际可能创建了文件
-    assert!(!malicious_path.exists(), "路径遍历攻击成功 - 严重安全漏洞！");
+    assert!(
+        !malicious_path.exists(),
+        "路径遍历攻击成功 - 严重安全漏洞！"
+    );
     assert!(!escaped_path.exists(), "路径被转义但仍逃逸出schemas目录");
 }
 
@@ -89,14 +99,19 @@ fn test_bug_null_byte_injection() {
     // 检查是否创建了两个文件（safe.json 和 malicious.json）
     let schemas_dir = temp_dir.path().join("schemas");
     if schemas_dir.exists() {
-        let files: Vec<_> = std::fs::read_dir(&schemas_dir).unwrap()
+        let files: Vec<_> = std::fs::read_dir(&schemas_dir)
+            .unwrap()
             .filter_map(|e| e.ok())
             .map(|e| e.file_name())
             .collect();
 
         println!("Created files: {:?}", files);
-        assert!(!files.iter().any(|f| f.to_string_lossy().contains("malicious")),
-               "空字节注入成功创建了额外文件");
+        assert!(
+            !files
+                .iter()
+                .any(|f| f.to_string_lossy().contains("malicious")),
+            "空字节注入成功创建了额外文件"
+        );
     }
 }
 
@@ -140,18 +155,20 @@ fn test_bug_concurrent_write_race() {
     let temp_dir = Arc::new(TempDir::new().unwrap());
     let persist_dir = Some(temp_dir.path().to_path_buf());
 
-    let handles: Vec<_> = (0..10).map(|i| {
-        let _temp_dir = temp_dir.clone();
-        let persist_dir = persist_dir.clone();
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            let _temp_dir = temp_dir.clone();
+            let persist_dir = persist_dir.clone();
 
-        std::thread::spawn(move || {
-            let entity_graph = Arc::new(DashMap::new());
-            let entity = create_test_entity(&format!("table_{}", i));
-            entity_graph.insert(format!("table_{}", i), entity);
+            std::thread::spawn(move || {
+                let entity_graph = Arc::new(DashMap::new());
+                let entity = create_test_entity(&format!("table_{}", i));
+                entity_graph.insert(format!("table_{}", i), entity);
 
-            save_entity_graph(&persist_dir, &entity_graph)
+                save_entity_graph(&persist_dir, &entity_graph)
+            })
         })
-    }).collect();
+        .collect();
 
     let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
 
@@ -253,10 +270,14 @@ fn test_bug_special_characters_in_table_name() {
     let entity_graph = Arc::new(DashMap::new());
 
     let special_names: Vec<String> = vec![
-        "con".to_string(), "prn".to_string(), "aux".to_string(), "nul".to_string(),  // Windows保留名称
-        "file.txt".to_string(), "file.dat".to_string(),      // 伪装扩展名
-        "file💣".to_string(),             // Unicode表情
-        "a".repeat(300),    // 超长文件名
+        "con".to_string(),
+        "prn".to_string(),
+        "aux".to_string(),
+        "nul".to_string(), // Windows保留名称
+        "file.txt".to_string(),
+        "file.dat".to_string(), // 伪装扩展名
+        "file💣".to_string(),   // Unicode表情
+        "a".repeat(300),        // 超长文件名
     ];
 
     for name in &special_names {
@@ -271,7 +292,8 @@ fn test_bug_special_characters_in_table_name() {
     // 检查哪些文件被创建
     let schemas_dir = temp_dir.path().join("schemas");
     if schemas_dir.exists() {
-        let files: Vec<_> = std::fs::read_dir(&schemas_dir).unwrap()
+        let files: Vec<_> = std::fs::read_dir(&schemas_dir)
+            .unwrap()
             .filter_map(|e| e.ok())
             .map(|e| e.file_name())
             .collect();
@@ -288,7 +310,7 @@ fn test_bug_unicode_homograph_attack() {
     let entity_graph = Arc::new(DashMap::new());
 
     // 使用西里尔字母 'а' 看起来像拉丁字母 'a'
-    let homograph_name = "admin";  // 西里尔字母
+    let homograph_name = "admin"; // 西里尔字母
     let entity = create_test_entity(homograph_name);
     entity_graph.insert(homograph_name.to_string(), entity);
 
@@ -299,7 +321,8 @@ fn test_bug_unicode_homograph_attack() {
     // 检查文件名编码
     let schemas_dir = temp_dir.path().join("schemas");
     if schemas_dir.exists() {
-        let files: Vec<_> = std::fs::read_dir(&schemas_dir).unwrap()
+        let files: Vec<_> = std::fs::read_dir(&schemas_dir)
+            .unwrap()
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().to_string())
             .collect();
@@ -326,22 +349,24 @@ fn test_bug_load_save_race_condition() {
     save_entity_graph(&persist_dir, &entity_graph).unwrap();
 
     // 并发执行加载和保存
-    let handles: Vec<_> = (0..20).map(|i| {
-        let _temp_dir = temp_dir.clone();
-        let persist_dir = persist_dir.clone();
-        let entity_graph = Arc::clone(&entity_graph);
-        let relation_graph = Arc::clone(&relation_graph);
+    let handles: Vec<_> = (0..20)
+        .map(|i| {
+            let _temp_dir = temp_dir.clone();
+            let persist_dir = persist_dir.clone();
+            let entity_graph = Arc::clone(&entity_graph);
+            let relation_graph = Arc::clone(&relation_graph);
 
-        std::thread::spawn(move || {
-            if i % 2 == 0 {
-                let entity = create_test_entity(&format!("table_{}", i));
-                entity_graph.insert(format!("table_{}", i), entity);
-                save_entity_graph(&persist_dir, &entity_graph)
-            } else {
-                load_entity_graph(&persist_dir, &entity_graph, &relation_graph)
-            }
+            std::thread::spawn(move || {
+                if i % 2 == 0 {
+                    let entity = create_test_entity(&format!("table_{}", i));
+                    entity_graph.insert(format!("table_{}", i), entity);
+                    save_entity_graph(&persist_dir, &entity_graph)
+                } else {
+                    load_entity_graph(&persist_dir, &entity_graph, &relation_graph)
+                }
+            })
         })
-    }).collect();
+        .collect();
 
     let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
 

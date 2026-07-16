@@ -9,7 +9,9 @@ use crate::storage::bitcask::engine::PksEngine;
 
 fn setup_test_engine() -> PksEngine {
     let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine.create_namespace("test_ns").expect("Failed to create namespace");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create namespace");
     engine
 }
 
@@ -57,7 +59,10 @@ fn test_secondary_index_delete() {
 fn test_secondary_index_empty_key() {
     let engine = setup_test_engine();
     let result = engine.insert("test_ns", &[], b"value");
-    assert!(result.is_ok() || result.is_err(), "Empty key should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Empty key should be handled"
+    );
 }
 
 #[test]
@@ -68,7 +73,10 @@ fn test_secondary_index_empty_value() {
     engine.insert("test_ns", key, b"").expect("Insert failed");
 
     let result = engine.get("test_ns", key);
-    assert!(result.as_ref().unwrap().is_some(), "Empty value should be found");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Empty value should be found"
+    );
     assert_eq!(result.unwrap().unwrap().len(), 0, "Value should be empty");
 }
 
@@ -78,11 +86,20 @@ fn test_secondary_index_large_value() {
     let key = b"large_value_key";
     let large_value = vec![1u8; 100000]; // 100KB
 
-    engine.insert("test_ns", key, &large_value).expect("Insert failed");
+    engine
+        .insert("test_ns", key, &large_value)
+        .expect("Insert failed");
 
     let result = engine.get("test_ns", key);
-    assert!(result.as_ref().unwrap().is_some(), "Large value should be found");
-    assert_eq!(result.unwrap().unwrap(), large_value, "Large value should match");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Large value should be found"
+    );
+    assert_eq!(
+        result.unwrap().unwrap(),
+        large_value,
+        "Large value should match"
+    );
 }
 
 #[test]
@@ -91,10 +108,15 @@ fn test_secondary_index_unicode_key() {
     let key = "键_unicode_🎉";
     let value = b"unicode_key_value";
 
-    engine.insert("test_ns", key.as_bytes(), value).expect("Insert failed");
+    engine
+        .insert("test_ns", key.as_bytes(), value)
+        .expect("Insert failed");
 
     let result = engine.get("test_ns", key.as_bytes());
-    assert!(result.as_ref().unwrap().is_some(), "Unicode key should be found");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Unicode key should be found"
+    );
     assert_eq!(result.unwrap().unwrap(), value, "Value should match");
 }
 
@@ -104,11 +126,20 @@ fn test_secondary_index_unicode_value() {
     let key = b"unicode_value_key";
     let unicode_value = "值_unicode_🎉_测试";
 
-    engine.insert("test_ns", key, unicode_value.as_bytes()).expect("Insert failed");
+    engine
+        .insert("test_ns", key, unicode_value.as_bytes())
+        .expect("Insert failed");
 
     let result = engine.get("test_ns", key);
-    assert!(result.as_ref().unwrap().is_some(), "Unicode value should be found");
-    assert_eq!(result.unwrap().unwrap(), unicode_value.as_bytes(), "Unicode value should match");
+    assert!(
+        result.as_ref().unwrap().is_some(),
+        "Unicode value should be found"
+    );
+    assert_eq!(
+        result.unwrap().unwrap(),
+        unicode_value.as_bytes(),
+        "Unicode value should match"
+    );
 }
 
 // ==================== 多条目测试 ====================
@@ -120,7 +151,9 @@ fn test_secondary_index_multiple_entries() {
     for i in 0..100 {
         let key = format!("key_{}", i);
         let value = format!("value_{}", i);
-        engine.insert("test_ns", key.as_bytes(), value.as_bytes()).expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), value.as_bytes())
+            .expect("Insert failed");
     }
 
     // 验证所有条目
@@ -128,8 +161,17 @@ fn test_secondary_index_multiple_entries() {
         let key = format!("key_{}", i);
         let expected_value = format!("value_{}", i);
         let result = engine.get("test_ns", key.as_bytes());
-        assert!(result.as_ref().unwrap().is_some(), "Key {} should be found", i);
-        assert_eq!(result.unwrap().unwrap(), expected_value.as_bytes(), "Value should match for key {}", i);
+        assert!(
+            result.as_ref().unwrap().is_some(),
+            "Key {} should be found",
+            i
+        );
+        assert_eq!(
+            result.unwrap().unwrap(),
+            expected_value.as_bytes(),
+            "Value should match for key {}",
+            i
+        );
     }
 }
 
@@ -140,7 +182,9 @@ fn test_secondary_index_large_number_of_entries() {
     for i in 0..10000 {
         let key = format!("key_{}", i);
         let value = format!("value_{}", i);
-        engine.insert("test_ns", key.as_bytes(), value.as_bytes()).expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), value.as_bytes())
+            .expect("Insert failed");
     }
 
     // 验证所有条目
@@ -148,8 +192,17 @@ fn test_secondary_index_large_number_of_entries() {
         let key = format!("key_{}", i);
         let expected_value = format!("value_{}", i);
         let result = engine.get("test_ns", key.as_bytes());
-        assert!(result.as_ref().unwrap().is_some(), "Key {} should be found", i);
-        assert_eq!(result.unwrap().unwrap(), expected_value.as_bytes(), "Value should match for key {}", i);
+        assert!(
+            result.as_ref().unwrap().is_some(),
+            "Key {} should be found",
+            i
+        );
+        assert_eq!(
+            result.unwrap().unwrap(),
+            expected_value.as_bytes(),
+            "Value should match for key {}",
+            i
+        );
     }
 }
 
@@ -162,11 +215,19 @@ fn test_secondary_index_update() {
     let old_value = b"old_value";
     let new_value = b"new_value";
 
-    engine.insert("test_ns", key, old_value).expect("Insert failed");
-    engine.insert("test_ns", key, new_value).expect("Update failed");
+    engine
+        .insert("test_ns", key, old_value)
+        .expect("Insert failed");
+    engine
+        .insert("test_ns", key, new_value)
+        .expect("Update failed");
 
     let result = engine.get("test_ns", key);
-    assert_eq!(result.unwrap().unwrap(), new_value, "Should get updated value");
+    assert_eq!(
+        result.unwrap().unwrap(),
+        new_value,
+        "Should get updated value"
+    );
 }
 
 #[test]
@@ -176,11 +237,17 @@ fn test_secondary_index_multiple_updates() {
 
     for i in 0..10 {
         let value = format!("value_{}", i);
-        engine.insert("test_ns", key, value.as_bytes()).expect("Update failed");
+        engine
+            .insert("test_ns", key, value.as_bytes())
+            .expect("Update failed");
     }
 
     let result = engine.get("test_ns", key);
-    assert_eq!(result.unwrap().unwrap(), b"value_9", "Should get last value");
+    assert_eq!(
+        result.unwrap().unwrap(),
+        b"value_9",
+        "Should get last value"
+    );
 }
 
 // ==================== 删除测试 ====================
@@ -191,7 +258,11 @@ fn test_secondary_index_delete_nonexistent() {
 
     let result = engine.remove("test_ns", b"nonexistent");
     assert!(result.is_ok(), "Delete nonexistent should not error");
-    assert_eq!(result.unwrap(), false, "Should return false for nonexistent");
+    assert_eq!(
+        result.unwrap(),
+        false,
+        "Should return false for nonexistent"
+    );
 }
 
 #[test]
@@ -199,7 +270,9 @@ fn test_secondary_index_delete_idempotent() {
     let engine = setup_test_engine();
     let key = b"delete_key";
 
-    engine.insert("test_ns", key, b"value").expect("Insert failed");
+    engine
+        .insert("test_ns", key, b"value")
+        .expect("Insert failed");
 
     // 第一次删除
     let result1 = engine.remove("test_ns", key);
@@ -216,14 +289,18 @@ fn test_secondary_index_delete_idempotent() {
 
 #[test]
 fn test_secondary_index_concurrent_insert() {
-    let handles: Vec<_> = (0..10).map(|i| {
-        std::thread::spawn(move || {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
-            let key = format!("key_{}", i);
-            engine.insert("test_ns", key.as_bytes(), b"value")
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let engine = PksEngine::open_memory().expect("Failed to create engine");
+                engine
+                    .create_namespace("test_ns")
+                    .expect("Failed to create ns");
+                let key = format!("key_{}", i);
+                engine.insert("test_ns", key.as_bytes(), b"value")
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         let result = handle.join().unwrap();
@@ -238,23 +315,29 @@ fn test_secondary_index_concurrent_read() {
     // 先插入数据
     for i in 0..100 {
         let key = format!("key_{}", i);
-        engine.insert("test_ns", key.as_bytes(), b"value").expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), b"value")
+            .expect("Insert failed");
     }
 
-    let handles: Vec<_> = (0..10).map(|_| {
-        std::thread::spawn(|| {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
-            let mut found = 0;
-            for i in 0..100 {
-                let key = format!("key_{}", i);
-                if engine.get("test_ns", key.as_bytes()).unwrap().is_some() {
-                    found += 1;
+    let handles: Vec<_> = (0..10)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let engine = PksEngine::open_memory().expect("Failed to create engine");
+                engine
+                    .create_namespace("test_ns")
+                    .expect("Failed to create ns");
+                let mut found = 0;
+                for i in 0..100 {
+                    let key = format!("key_{}", i);
+                    if engine.get("test_ns", key.as_bytes()).unwrap().is_some() {
+                        found += 1;
+                    }
                 }
-            }
-            found
+                found
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         let _ = handle.join().unwrap();
@@ -271,11 +354,17 @@ fn test_secondary_index_insert_performance() {
     for i in 0..1000 {
         let key = format!("key_{}", i);
         let value = format!("value_{}", i);
-        engine.insert("test_ns", key.as_bytes(), value.as_bytes()).expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), value.as_bytes())
+            .expect("Insert failed");
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 10, "1000 inserts should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 10,
+        "1000 inserts should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
@@ -286,7 +375,9 @@ fn test_secondary_index_get_performance() {
     for i in 0..1000 {
         let key = format!("key_{}", i);
         let value = format!("value_{}", i);
-        engine.insert("test_ns", key.as_bytes(), value.as_bytes()).expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), value.as_bytes())
+            .expect("Insert failed");
     }
 
     let start = std::time::Instant::now();
@@ -296,7 +387,11 @@ fn test_secondary_index_get_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 5, "1000 gets should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 5,
+        "1000 gets should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
@@ -306,7 +401,9 @@ fn test_secondary_index_delete_performance() {
     // 先插入
     for i in 0..1000 {
         let key = format!("key_{}", i);
-        engine.insert("test_ns", key.as_bytes(), b"value").expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), b"value")
+            .expect("Insert failed");
     }
 
     let start = std::time::Instant::now();
@@ -316,5 +413,9 @@ fn test_secondary_index_delete_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 10, "1000 deletes should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 10,
+        "1000 deletes should be fast, took {:?}",
+        duration
+    );
 }

@@ -403,4 +403,3 @@ fn write_or_recover_after_poison_allows_mutation() {
     *w = 200;
     assert_eq!(*w, 200);
 }
-

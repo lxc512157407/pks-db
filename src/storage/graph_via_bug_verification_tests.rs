@@ -3,17 +3,33 @@
 //! Bug: 当via指定了不存在的key时，即使存在可达target的边，find_path返回None
 //! 期望: via应该只是优先级提示，fallback到任意可达边
 
-use std::collections::HashMap;
-use crate::entity::{EntityDef, FieldDef, FieldType, RelationDef, AccessLevel};
 use crate::entity::graph::{RelationGraph, find_join_path};
+use crate::entity::{AccessLevel, EntityDef, FieldDef, FieldType, RelationDef};
+use std::collections::HashMap;
 
 fn make_table_with_edges(name: &str, edges: Vec<(&str, &str, &str)>) -> EntityDef {
     EntityDef {
         table_name: name.to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
-        relations: edges.into_iter().map(|(t, k, tk)| {
-            (t.to_string(), RelationDef { target_table: t.to_string(), key: k.to_string(), target_key: tk.to_string(), access: AccessLevel::Auto })
-        }).collect(),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: edges
+            .into_iter()
+            .map(|(t, k, tk)| {
+                (
+                    t.to_string(),
+                    RelationDef {
+                        target_table: t.to_string(),
+                        key: k.to_string(),
+                        target_key: tk.to_string(),
+                        access: AccessLevel::Auto,
+                    },
+                )
+            })
+            .collect(),
         ..Default::default()
     }
 }
@@ -21,7 +37,12 @@ fn make_table_with_edges(name: &str, edges: Vec<(&str, &str, &str)>) -> EntityDe
 fn empty_table(name: &str) -> EntityDef {
     EntityDef {
         table_name: name.to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         ..Default::default()
     }
 }
@@ -44,7 +65,10 @@ fn bug_via_nonexistent_key_should_fallback() {
     println!("via不匹配时的路径: {:?}", path);
 
     // 这是一个真实的bug：应该返回Some，但返回了None
-    assert!(path.is_some(), "BUG: via指定不存在的key时应fallback到可达边，但返回了None");
+    assert!(
+        path.is_some(),
+        "BUG: via指定不存在的key时应fallback到可达边，但返回了None"
+    );
 }
 
 /// 对比：via匹配时正常工作
@@ -87,10 +111,10 @@ fn bug_via_nonexistent_key_multihop() {
 fn via_priority_correct() {
     let graph = RelationGraph::new();
     // A有两条边到B：preferred和normal
-    graph.load_entity(&make_table_with_edges("A", vec![
-        ("B", "normal_key", "id"),
-        ("B", "preferred_key", "id"),
-    ]));
+    graph.load_entity(&make_table_with_edges(
+        "A",
+        vec![("B", "normal_key", "id"), ("B", "preferred_key", "id")],
+    ));
     graph.load_entity(&empty_table("B"));
 
     let mut via = HashMap::new();
@@ -99,6 +123,9 @@ fn via_priority_correct() {
     let path = find_join_path(&graph, "A", "B", Some(&via));
     assert!(path.is_some());
     // via应该优先选择preferred_key
-    assert_eq!(path.unwrap()[0].source_key, "preferred_key",
-        "via应优先选择匹配的key");
+    assert_eq!(
+        path.unwrap()[0].source_key,
+        "preferred_key",
+        "via应优先选择匹配的key"
+    );
 }

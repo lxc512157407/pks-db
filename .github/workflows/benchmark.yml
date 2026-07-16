@@ -51,3 +51,50 @@ jobs:
           path: target/release/deps/
           retention-days: 7
           if-no-files-found: ignore
+
+  # 性能回归监控（顶级开源项目必备）
+  performance-regression:
+    name: Performance Regression Check
+    runs-on: ubuntu-latest
+    # 移除PR限制，Push和PR都运行
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      # 安装criterion性能对比工具
+      - name: Install critcmp
+        run: cargo install critcmp
+
+      # 运行关键基准测试（选择几个代表性测试）
+      - name: Run key benchmarks
+        run: |
+          cargo bench --bench arc_str_vs_string_benchmark --features manual-bench -- --save-baseline main
+          cargo bench --bench sm3_sm4_optimization --features manual-bench -- --save-baseline main
+
+      # 生成性能报告
+      - name: Generate performance report
+        run: |
+          echo "=== 性能回归检测报告 ===" > performance-report.txt
+          echo "基准测试完成，结果已保存到 target/criterion/" >> performance-report.txt
+          critcmp main new || echo "无历史数据对比，建立基线" >> performance-report.txt
+
+      # 性能回归检测（自动阻断，超过5%阈值）
+      - name: Check performance regression (自动阻断)
+        run: |
+          python3 scripts/check-performance-regression.py target/criterion --threshold 5.0
+        continue-on-error: false  # 阻断CI，必须满足性能要求
+
+      - name: Upload performance report
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-report-${{ github.sha }}
+          path: |
+            performance-report.txt
+            target/criterion/
+          retention-days: 30
+          if-no-files-found: ignore

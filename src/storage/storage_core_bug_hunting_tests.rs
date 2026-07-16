@@ -1,3 +1,4 @@
+use crate::storage::bitcask::core::BitcaskCore;
 /// StorageCore trait Bug Hunting Tests
 ///
 /// **目的**：为覆盖率已达 100% 的 StorageCore trait 深度挖掘边界条件和潜在 bug
@@ -12,9 +13,7 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use crate::storage::core::StorageCore;
-use crate::storage::bitcask::core::BitcaskCore;
 use std::sync::{Arc, Barrier};
 use std::thread;
 
@@ -32,10 +31,16 @@ mod boundary_tests {
         let result = db.put_raw(&[], b"value");
 
         // Assert - BitcaskCore 实际上允许空 key（尽管在实际使用中很少见）
-        assert!(result.is_ok(), "空 key 应该被接受（BitcaskCore 的实际行为）");
+        assert!(
+            result.is_ok(),
+            "空 key 应该被接受（BitcaskCore 的实际行为）"
+        );
 
         // 验证可以读回
-        let retrieved = db.get_raw(&[]).expect("读取失败").expect("空 key 不应该丢失");
+        let retrieved = db
+            .get_raw(&[])
+            .expect("读取失败")
+            .expect("空 key 不应该丢失");
         assert_eq!(retrieved, b"value", "空 key 应该能正确存储和检索");
     }
 
@@ -67,7 +72,11 @@ mod boundary_tests {
 
         // Assert
         assert!(result.is_ok(), "读取应该成功");
-        assert_eq!(result.unwrap().as_deref(), Some(&b""[..]), "应该返回空 value");
+        assert_eq!(
+            result.unwrap().as_deref(),
+            Some(&b""[..]),
+            "应该返回空 value"
+        );
     }
 
     /// 测试极长 value 的处理（1MB）
@@ -139,7 +148,10 @@ mod boundary_tests {
         let put_result = db.put_raw(control_key, b"value");
 
         // Assert - 不应 panic
-        assert!(put_result.is_ok() || put_result.is_err(), "控制字符不应导致 panic");
+        assert!(
+            put_result.is_ok() || put_result.is_err(),
+            "控制字符不应导致 panic"
+        );
     }
 }
 
@@ -157,7 +169,10 @@ mod invariant_tests {
 
         // Act
         db.put_raw(key, original_value).expect("写入失败");
-        let retrieved = db.get_raw(key).expect("读取失败").expect("key 不应该不存在");
+        let retrieved = db
+            .get_raw(key)
+            .expect("读取失败")
+            .expect("key 不应该不存在");
 
         // Assert
         assert_eq!(retrieved, original_value, "往返应该保持值不变");
@@ -175,7 +190,10 @@ mod invariant_tests {
         // Act
         db.put_raw(key, first_value).expect("第一次写入失败");
         db.put_raw(key, second_value).expect("第二次写入失败");
-        let retrieved = db.get_raw(key).expect("读取失败").expect("key 不应该不存在");
+        let retrieved = db
+            .get_raw(key)
+            .expect("读取失败")
+            .expect("key 不应该不存在");
 
         // Assert
         assert_eq!(retrieved, second_value, "应该返回最新的值");
@@ -194,7 +212,11 @@ mod invariant_tests {
         let second_delete = db.delete_raw(nonexistent_key);
 
         // Assert - 两次删除的行为应该一致（成功或失败都行，关键是幂等）
-        assert_eq!(first_delete.is_ok(), second_delete.is_ok(), "删除不存在的 key 应该是幂等的");
+        assert_eq!(
+            first_delete.is_ok(),
+            second_delete.is_ok(),
+            "删除不存在的 key 应该是幂等的"
+        );
 
         // 删除后读取应该返回 None
         let get_result = db.get_raw(nonexistent_key).expect("读取失败");
@@ -214,7 +236,10 @@ mod invariant_tests {
         db.put_raw(key, first_value).expect("写入失败");
         db.delete_raw(key).expect("删除失败");
         db.put_raw(key, second_value).expect("重新写入失败");
-        let retrieved = db.get_raw(key).expect("读取失败").expect("key 不应该不存在");
+        let retrieved = db
+            .get_raw(key)
+            .expect("读取失败")
+            .expect("key 不应该不存在");
 
         // Assert
         assert_eq!(retrieved, second_value, "应该返回新写入的值");
@@ -229,15 +254,24 @@ mod invariant_tests {
 
         // Act & Assert
         // 初始状态：不存在
-        assert!(!db.exists_raw(key).expect("exists_raw 失败"), "初始状态应该不存在");
+        assert!(
+            !db.exists_raw(key).expect("exists_raw 失败"),
+            "初始状态应该不存在"
+        );
 
         // 写入后：存在
         db.put_raw(key, b"value").expect("写入失败");
-        assert!(db.exists_raw(key).expect("exists_raw 失败"), "写入后应该存在");
+        assert!(
+            db.exists_raw(key).expect("exists_raw 失败"),
+            "写入后应该存在"
+        );
 
         // 删除后：不存在
         db.delete_raw(key).expect("删除失败");
-        assert!(!db.exists_raw(key).expect("exists_raw 失败"), "删除后应该不存在");
+        assert!(
+            !db.exists_raw(key).expect("exists_raw 失败"),
+            "删除后应该不存在"
+        );
     }
 
     /// 测试批量写入的原子性（不变量：全部成功或全部失败）
@@ -363,7 +397,10 @@ mod concurrent_tests {
             }
         }
 
-        assert_eq!(verified_count, successful_writes, "所有成功的写入都应该能正确读回");
+        assert_eq!(
+            verified_count, successful_writes,
+            "所有成功的写入都应该能正确读回"
+        );
     }
 
     /// 测试并发读写同一 key
@@ -522,7 +559,8 @@ mod adversarial_tests {
         for i in 0..num_entries {
             let key = format!("key_{}", i);
             let value = format!("value_{}", i);
-            db.put_raw(key.as_bytes(), value.as_bytes()).expect("写入失败");
+            db.put_raw(key.as_bytes(), value.as_bytes())
+                .expect("写入失败");
             keys.push(key);
         }
 
@@ -547,7 +585,10 @@ mod adversarial_tests {
         }
 
         // Assert
-        let result = db.get_raw(key).expect("读取失败").expect("key 不应该不存在");
+        let result = db
+            .get_raw(key)
+            .expect("读取失败")
+            .expect("key 不应该不存在");
         assert_eq!(result, b"value_999", "应该返回最后一次写入的值");
     }
 }

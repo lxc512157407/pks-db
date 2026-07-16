@@ -12,9 +12,9 @@
 //! 5. unregister 成功 ⟹ !contains / count 恰好 -1 / version 为 None
 //! 6. is_valid_plugin_name：构造的合法名恒通过；任意输入不 panic 且确定性
 
-use proptest::prelude::*;
-use crate::plugin::registry::{Plugin, PluginCategory, PluginRegistry};
 use crate::plugin::is_valid_plugin_name;
+use crate::plugin::registry::{Plugin, PluginCategory, PluginRegistry};
+use proptest::prelude::*;
 use std::collections::HashSet;
 use std::sync::Arc;
 

@@ -136,14 +136,15 @@ fn gt_fixed_pow_table(g: &Fp12) -> Arc<GtFixedPowTable> {
     let key = gt_fixed_pow_cache_key(g);
     let cache = GT_FIXED_POW_CACHE.get_or_init(|| Mutex::new(Vec::new()));
 
-    if let Ok(mut entries) = cache.lock()
-        && let Some(pos) = entries
+    if let Ok(mut entries) = cache.lock() {
+        if let Some(pos) = entries
             .iter()
             .position(|(cached_key, _)| *cached_key == key)
-    {
-        let (_, value) = entries.remove(pos);
-        entries.insert(0, (key, Arc::clone(&value)));
-        return value;
+        {
+            let (_, value) = entries.remove(pos);
+            entries.insert(0, (key, Arc::clone(&value)));
+            return value;
+        }
     }
 
     let p = g.a.a.a.p;

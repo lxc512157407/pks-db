@@ -3,7 +3,7 @@
 //! 验证重复主键是否正确覆盖
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, DsqpOperation};
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
 fn setup_db() -> PksDb {
@@ -71,7 +71,11 @@ fn duplicate_primary_key_bug() {
     }
 
     // 这个断言会失败，因为主键唯一性约束失效
-    assert_eq!(resp.data.len(), 1, "BUG: 重复主键应覆盖，但实际创建了多条记录");
+    assert_eq!(
+        resp.data.len(),
+        1,
+        "BUG: 重复主键应覆盖，但实际创建了多条记录"
+    );
 }
 
 #[test]
@@ -109,7 +113,12 @@ fn three_duplicate_keys_bug() {
     let resp = result.unwrap();
 
     // BUG: 应该只有1条记录
-    assert_eq!(resp.data.len(), 1, "BUG: 三次插入同一主键应只有1条记录，实际有{}", resp.data.len());
+    assert_eq!(
+        resp.data.len(),
+        1,
+        "BUG: 三次插入同一主键应只有1条记录，实际有{}",
+        resp.data.len()
+    );
 }
 
 #[test]

@@ -12,12 +12,12 @@ impl BitcaskBackend {
         // 注意：drop_table 后底层 namespace 数据仍存在（由 GC 回收）。
         // 表存在性校验由 executor 层（execute_select/execute_drop_table 维护的 entity_graph）负责，
         // 此处不在 storage 层重复检查，避免与 storage 层 entity_graph 同步时序冲突引发回归。
-        if let Some(table_cache) = self.record_cache.read().get(table)
-            && !table_cache.is_empty()
-        {
-            let mut rows: Vec<Row> = table_cache.values().map(|row| (**row).clone()).collect();
-            rows.sort_unstable_by_key(|r| r.key);
-            return Ok(rows);
+        if let Some(table_cache) = self.record_cache.read().get(table) {
+            if !table_cache.is_empty() {
+                let mut rows: Vec<Row> = table_cache.values().map(|row| (**row).clone()).collect();
+                rows.sort_unstable_by_key(|r| r.key);
+                return Ok(rows);
+            }
         }
         let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
@@ -33,10 +33,10 @@ impl BitcaskBackend {
         // 正确性优先：顺序扫描 live value 视图，避免 direct index 残留旧 offset 导致漏读。
         self.engine
             .for_each_value(table, |value_bytes| {
-                if let Ok(plain) = self.open_value_bytes(value_bytes)
-                    && let Some(row) = fast_scan_row(&plain, &shared_fn)
-                {
-                    rows.push(row);
+                if let Ok(plain) = self.open_value_bytes(value_bytes) {
+                    if let Some(row) = fast_scan_row(&plain, &shared_fn) {
+                        rows.push(row);
+                    }
                 }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
@@ -80,10 +80,10 @@ impl BitcaskBackend {
         // 与 scan_impl 保持一致，基于 live value 视图投影，避免 direct index 旧 offset 漏读。
         self.engine
             .for_each_value(table, |value_bytes| {
-                if let Ok(plain) = self.open_value_bytes(value_bytes)
-                    && let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf)
-                {
-                    rows.push(row);
+                if let Ok(plain) = self.open_value_bytes(value_bytes) {
+                    if let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
+                        rows.push(row);
+                    }
                 }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
@@ -92,10 +92,10 @@ impl BitcaskBackend {
     }
 
     pub(crate) fn scan_raw_impl(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        if self.secure_provider.is_none()
-            && let Ok(result) = self.engine.scan_raw_direct(table)
-        {
-            return Ok(result);
+        if self.secure_provider.is_none() {
+            if let Ok(result) = self.engine.scan_raw_direct(table) {
+                return Ok(result);
+            }
         }
         let mut result: Vec<(i64, Vec<u8>)> = Vec::new();
         self.engine
@@ -118,11 +118,12 @@ impl BitcaskBackend {
                         let raw = value_bytes[9..].to_vec();
                         result.push((key, raw));
                     }
-                } else if !value_bytes.is_empty()
-                    && let Ok(val) = serde_json::from_slice::<serde_json::Value>(value_bytes)
-                    && let Some(key) = val.get("key").and_then(|k| k.as_i64())
-                {
-                    result.push((key, value_bytes.to_vec()));
+                } else if !value_bytes.is_empty() {
+                    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(value_bytes) {
+                        if let Some(key) = val.get("key").and_then(|k| k.as_i64()) {
+                            result.push((key, value_bytes.to_vec()));
+                        }
+                    }
                 }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;

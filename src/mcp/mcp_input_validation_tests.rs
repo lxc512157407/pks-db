@@ -13,8 +13,8 @@
 
 use crate::PksDb;
 use crate::mcp::McpServer;
-use serde_json::json;
 use rstest::rstest;
+use serde_json::json;
 
 /// 构造内存模式 McpServer（AAA：Arrange）
 fn make_server() -> McpServer {
@@ -518,8 +518,7 @@ fn transact_missing_steps_returns_error() {
     assert!(result.is_err(), "transact 缺少 steps 应返回 Err");
     let err_msg = result.unwrap_err();
     assert!(
-        err_msg.contains("requires 'steps' array") ||
-        err_msg.contains("steps"),
+        err_msg.contains("requires 'steps' array") || err_msg.contains("steps"),
         "错误信息应提及 steps 字段缺失，实际: {}",
         err_msg
     );
@@ -541,8 +540,7 @@ fn unknown_operation_returns_error() {
     assert!(result.is_err(), "未知 operation 应返回 Err");
     let err_msg = result.unwrap_err();
     assert!(
-        err_msg.contains("Unknown operation") ||
-        err_msg.contains("unknown"),
+        err_msg.contains("Unknown operation") || err_msg.contains("unknown"),
         "错误信息应提及未知操作，实际: {}",
         err_msg
     );
@@ -763,8 +761,8 @@ fn insert_missing_data_error_message_is_clear() {
 
     // 错误消息应该清晰指出缺失的字段
     assert!(
-        err_msg.contains("Missing required 'data' field") ||
-        (err_msg.contains("data") && err_msg.contains("required")),
+        err_msg.contains("Missing required 'data' field")
+            || (err_msg.contains("data") && err_msg.contains("required")),
         "insert 缺少 data 的错误消息应清晰明确，实际: {}",
         err_msg
     );

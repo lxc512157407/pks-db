@@ -1,7 +1,7 @@
 use crate::storage::approx_query_cache::{ApproxQueryCache, decode_rows_binary};
 use crate::storage::observer::ObserverSystem;
 use proptest::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,7 +17,9 @@ fn row(id: i64, name: &str) -> HashMap<String, Value> {
 }
 
 fn rows(count: usize) -> Vec<HashMap<String, Value>> {
-    (0..count).map(|i| row(i as i64, &format!("n{i}"))).collect()
+    (0..count)
+        .map(|i| row(i as i64, &format!("n{i}")))
+        .collect()
 }
 
 /// S-3 修复后每个测试持有独立 ApproxQueryCache 实例，不再需要 #[serial]
@@ -41,7 +43,11 @@ fn max_entries_zero_does_not_store_entries() {
     );
 
     assert_eq!(cache.stats(), (0, 0));
-    assert!(cache.get("approx_zero_capacity", &query_filters, &fields).is_none());
+    assert!(
+        cache
+            .get("approx_zero_capacity", &query_filters, &fields)
+            .is_none()
+    );
 }
 
 #[test]
@@ -62,7 +68,11 @@ fn ttl_zero_entries_are_immediately_unavailable_and_removed_on_exact_lookup() {
     );
 
     assert_eq!(cache.stats().0, 1);
-    assert!(cache.get("approx_ttl_zero", &query_filters, &fields).is_none());
+    assert!(
+        cache
+            .get("approx_ttl_zero", &query_filters, &fields)
+            .is_none()
+    );
     assert_eq!(cache.stats(), (0, 0));
 }
 
@@ -87,7 +97,11 @@ fn cache_put_skips_rows_with_key_longer_than_binary_format_limit() {
     );
 
     assert_eq!(cache.stats(), (0, 0));
-    assert!(cache.get("approx_long_key", &query_filters, &fields).is_none());
+    assert!(
+        cache
+            .get("approx_long_key", &query_filters, &fields)
+            .is_none()
+    );
 }
 
 #[test]
@@ -111,7 +125,11 @@ fn cache_put_skips_rows_with_value_longer_than_binary_format_limit() {
     );
 
     assert_eq!(cache.stats(), (0, 0));
-    assert!(cache.get("approx_long_value", &query_filters, &fields).is_none());
+    assert!(
+        cache
+            .get("approx_long_value", &query_filters, &fields)
+            .is_none()
+    );
 }
 
 #[test]
@@ -171,8 +189,16 @@ fn invalidate_table_removes_exact_and_semantic_hits_for_that_table_only() {
 
     cache.invalidate_table("approx_invalidate_a");
 
-    assert!(cache.get("approx_invalidate_a", &query_filters, &fields).is_none());
-    assert!(cache.get("approx_invalidate_b", &query_filters, &fields).is_some());
+    assert!(
+        cache
+            .get("approx_invalidate_a", &query_filters, &fields)
+            .is_none()
+    );
+    assert!(
+        cache
+            .get("approx_invalidate_b", &query_filters, &fields)
+            .is_some()
+    );
 }
 
 proptest! {

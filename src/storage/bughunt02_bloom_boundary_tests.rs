@@ -95,7 +95,10 @@ fn from_raw_valid_params_preserves_state() {
     // 用 serde 序列化/反序列化来验证 from_raw 等价的持久化恢复
     let serialized = serde_json::to_string(&bf).expect("序列化失败");
     let restored: BloomFilter = serde_json::from_str(&serialized).expect("反序列化失败");
-    assert!(restored.might_contain(b"persisted"), "反序列化后应保留已插入元素");
+    assert!(
+        restored.might_contain(b"persisted"),
+        "反序列化后应保留已插入元素"
+    );
     assert_eq!(restored.count(), bf.count());
     assert_eq!(restored.num_bits(), bf.num_bits());
 }

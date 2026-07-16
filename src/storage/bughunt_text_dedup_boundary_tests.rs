@@ -4,9 +4,7 @@
 //! 覆盖 OPH Sketch / TextDedupIndex 的退化输入：num_bins=0、空文本、
 //! n-gram 边界、shingle_size=0、全空 bin、Jaccard 退化等。
 
-use crate::storage::text_dedup::{
-    OphConfig, OphSketch, TextDedupIndex, extract_shingles,
-};
+use crate::storage::text_dedup::{OphConfig, OphSketch, TextDedupIndex, extract_shingles};
 
 // =========================================================================
 // BUG #2：num_bins=0 触发除零 panic
@@ -122,11 +120,7 @@ fn bughunt_jaccard_identical_text_is_one() {
     let a = OphSketch::from_text("the quick brown fox", &cfg, 1);
     let b = OphSketch::from_text("the quick brown fox", &cfg, 2);
     let sim = a.jaccard_similarity(&b);
-    assert!(
-        sim > 0.999,
-        "相同文本 Jaccard 应≈1.0，实际 {}",
-        sim
-    );
+    assert!(sim > 0.999, "相同文本 Jaccard 应≈1.0，实际 {}", sim);
 }
 
 // =========================================================================

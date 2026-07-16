@@ -11,8 +11,8 @@
 /// 铁律 16/17：集成测试放 tests/，AAA + 精确断言
 use crate::execution::{Bitmap, Predicate};
 use crate::storage::columnar_store::ColumnValue;
+use serde_json::{Value, json};
 use std::collections::HashMap;
-use serde_json::{json, Value};
 
 #[cfg(test)]
 mod bitmap_construction_tests {
@@ -113,8 +113,8 @@ mod bitmap_get_set_tests {
     #[test]
     fn test_out_of_bounds_access() {
         let bitmap = Bitmap::new(10);
-        assert!(!bitmap.get(10));   // 越界
-        assert!(!bitmap.get(100));  // 大越界
+        assert!(!bitmap.get(10)); // 越界
+        assert!(!bitmap.get(100)); // 大越界
         assert!(!bitmap.get(usize::MAX)); // 极端越界
     }
 
@@ -390,13 +390,17 @@ mod materialize_tests {
     use crate::storage::pks_backend::Row;
 
     fn create_test_row(id: i64, name: &str, age: i64) -> Row {
-        use std::sync::Arc;
-        use smallvec::SmallVec;
         use crate::storage::pks_backend::CompactValue;
+        use smallvec::SmallVec;
+        use std::sync::Arc;
 
         Row {
             key: id,
-            field_names: Arc::new(vec!["id".to_string(), "name".to_string(), "age".to_string()]),
+            field_names: Arc::new(vec![
+                "id".to_string(),
+                "name".to_string(),
+                "age".to_string(),
+            ]),
             values: SmallVec::from_vec(vec![
                 CompactValue::I64(id),
                 CompactValue::String(name.to_string()),
@@ -506,13 +510,17 @@ mod batch_evaluate_tests {
     use crate::storage::pks_backend::Row;
 
     fn create_test_row(id: i64, name: &str, age: i64) -> Row {
-        use std::sync::Arc;
-        use smallvec::SmallVec;
         use crate::storage::pks_backend::CompactValue;
+        use smallvec::SmallVec;
+        use std::sync::Arc;
 
         Row {
             key: id,
-            field_names: Arc::new(vec!["id".to_string(), "name".to_string(), "age".to_string()]),
+            field_names: Arc::new(vec![
+                "id".to_string(),
+                "name".to_string(),
+                "age".to_string(),
+            ]),
             values: SmallVec::from_vec(vec![
                 CompactValue::I64(id),
                 CompactValue::String(name.to_string()),
@@ -566,9 +574,7 @@ mod batch_evaluate_tests {
     /// 测试：字段不存在时的处理
     #[test]
     fn test_batch_evaluate_missing_field() {
-        let rows: Vec<Row> = vec![
-            create_test_row(1, "Alice", 25),
-        ];
+        let rows: Vec<Row> = vec![create_test_row(1, "Alice", 25)];
 
         let mut filters = HashMap::new();
         filters.insert("nonexistent".to_string(), json!("value"));
@@ -682,13 +688,11 @@ mod batch_evaluate_tests {
     /// 测试：batch_evaluate_hashmap 复杂过滤器跳过
     #[test]
     fn test_batch_evaluate_hashmap_complex_skipped() {
-        let rows = vec![
-            {
-                let mut map = HashMap::new();
-                map.insert("age".to_string(), json!(25));
-                map
-            },
-        ];
+        let rows = vec![{
+            let mut map = HashMap::new();
+            map.insert("age".to_string(), json!(25));
+            map
+        }];
 
         let mut filters = HashMap::new();
         filters.insert("age".to_string(), json!({"$gt": 20}));

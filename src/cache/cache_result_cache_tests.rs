@@ -213,24 +213,27 @@ fn clear_on_empty_cache_does_not_panic() {
 #[serial]
 fn invalidate_table_removes_entries_for_specific_table() {
     let cm = CacheManager::with_defaults();
-    cm.put_result("fp-it1".into(), make_data_response("table_a", "s"), "table_a");
-    cm.put_result("fp-it2".into(), make_data_response("table_a", "s"), "table_a");
-    cm.put_result("fp-it3".into(), make_data_response("table_b", "s"), "table_b");
+    cm.put_result(
+        "fp-it1".into(),
+        make_data_response("table_a", "s"),
+        "table_a",
+    );
+    cm.put_result(
+        "fp-it2".into(),
+        make_data_response("table_a", "s"),
+        "table_a",
+    );
+    cm.put_result(
+        "fp-it3".into(),
+        make_data_response("table_b", "s"),
+        "table_b",
+    );
 
     cm.invalidate_table("table_a");
 
-    assert!(
-        cm.get_result("fp-it1").is_none(),
-        "table_a 的条目 1 应失效"
-    );
-    assert!(
-        cm.get_result("fp-it2").is_none(),
-        "table_a 的条目 2 应失效"
-    );
-    assert!(
-        cm.get_result("fp-it3").is_some(),
-        "table_b 的条目应保留"
-    );
+    assert!(cm.get_result("fp-it1").is_none(), "table_a 的条目 1 应失效");
+    assert!(cm.get_result("fp-it2").is_none(), "table_a 的条目 2 应失效");
+    assert!(cm.get_result("fp-it3").is_some(), "table_b 的条目应保留");
 }
 
 /// 对不存在的表调用 invalidate_table 不 panic
@@ -364,11 +367,7 @@ fn get_empty_fingerprint_returns_none() {
 #[serial]
 fn put_and_invalidate_empty_table_name() {
     let cm = CacheManager::with_defaults();
-    cm.put_result(
-        "fp-empty-tbl".into(),
-        make_data_response("", "select"),
-        "",
-    );
+    cm.put_result("fp-empty-tbl".into(), make_data_response("", "select"), "");
 
     let hit = cm.get_result("fp-empty-tbl");
     assert!(hit.is_some(), "空 table 名的 put 应成功");

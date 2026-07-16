@@ -8,7 +8,7 @@
 //!
 //! 经 pub 重新导出 `pks_db::storage::crypto_guard::{IntegrityRecord, sm9_kdf, SM2_SIG_SIZE, SM3_HASH_SIZE}`。
 
-use pks_db::storage::crypto_guard::{sm9_kdf, IntegrityRecord, SM2_SIG_SIZE, SM3_HASH_SIZE};
+use pks_db::storage::crypto_guard::{IntegrityRecord, SM2_SIG_SIZE, SM3_HASH_SIZE, sm9_kdf};
 
 #[test]
 fn integrity_constants_sane() {

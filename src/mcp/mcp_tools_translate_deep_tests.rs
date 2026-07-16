@@ -16,18 +16,33 @@ use std::collections::HashMap;
 #[test]
 fn translate_math_operators_basic() {
     assert_eq!(translate_filter_value(&json!({">": 5})), json!({"$gt": 5}));
-    assert_eq!(translate_filter_value(&json!({">=": 5})), json!({"$gte": 5}));
+    assert_eq!(
+        translate_filter_value(&json!({">=": 5})),
+        json!({"$gte": 5})
+    );
     assert_eq!(translate_filter_value(&json!({"<": 5})), json!({"$lt": 5}));
-    assert_eq!(translate_filter_value(&json!({"<=": 5})), json!({"$lte": 5}));
+    assert_eq!(
+        translate_filter_value(&json!({"<=": 5})),
+        json!({"$lte": 5})
+    );
     assert_eq!(translate_filter_value(&json!({"=": 5})), json!({"$eq": 5}));
     assert_eq!(translate_filter_value(&json!({"!=": 5})), json!({"$ne": 5}));
 }
 
 #[test]
 fn translate_non_math_operator_passthrough() {
-    assert_eq!(translate_filter_value(&json!({"$gt": 5})), json!({"$gt": 5}));
-    assert_eq!(translate_filter_value(&json!({"$eq": 5})), json!({"$eq": 5}));
-    assert_eq!(translate_filter_value(&json!({"unknown": 5})), json!({"unknown": 5}));
+    assert_eq!(
+        translate_filter_value(&json!({"$gt": 5})),
+        json!({"$gt": 5})
+    );
+    assert_eq!(
+        translate_filter_value(&json!({"$eq": 5})),
+        json!({"$eq": 5})
+    );
+    assert_eq!(
+        translate_filter_value(&json!({"unknown": 5})),
+        json!({"unknown": 5})
+    );
 }
 
 #[test]
@@ -62,12 +77,16 @@ fn translate_nested_and_keys_translated() {
     });
     let result = translate_filter_value(&input);
 
-    assert_eq!(result, json!({
-        "$and": [
-            {"$gt": 5},
-            {"$lt": 10}
-        ]
-    }), "嵌套元素的数学运算符键应被翻译");
+    assert_eq!(
+        result,
+        json!({
+            "$and": [
+                {"$gt": 5},
+                {"$lt": 10}
+            ]
+        }),
+        "嵌套元素的数学运算符键应被翻译"
+    );
 }
 
 #[test]
@@ -81,12 +100,16 @@ fn translate_nested_or_keys_translated() {
     });
     let result = translate_filter_value(&input);
 
-    assert_eq!(result, json!({
-        "$or": [
-            {"$eq": 5},
-            {"$eq": 10}
-        ]
-    }), "嵌套元素的数学运算符键应被翻译");
+    assert_eq!(
+        result,
+        json!({
+            "$or": [
+                {"$eq": 5},
+                {"$eq": 10}
+            ]
+        }),
+        "嵌套元素的数学运算符键应被翻译"
+    );
 }
 
 #[test]
@@ -96,9 +119,12 @@ fn translate_nested_not_bug() {
     });
     let result = translate_filter_value(&input);
 
-    assert_eq!(result, json!({
-        "$not": {"$gt": 5}
-    }));
+    assert_eq!(
+        result,
+        json!({
+            "$not": {"$gt": 5}
+        })
+    );
 }
 
 #[test]
@@ -112,12 +138,16 @@ fn translate_nor_keys_translated() {
     });
     let result = translate_filter_value(&input);
 
-    assert_eq!(result, json!({
-        "$nor": [
-            {"$eq": 5},
-            {"$eq": 10}
-        ]
-    }), "嵌套元素的数学运算符键应被翻译");
+    assert_eq!(
+        result,
+        json!({
+            "$nor": [
+                {"$eq": 5},
+                {"$eq": 10}
+            ]
+        }),
+        "嵌套元素的数学运算符键应被翻译"
+    );
 }
 
 #[test]
@@ -285,7 +315,10 @@ fn parse_agg_func_case_insensitive() {
 fn parse_agg_func_aliases() {
     assert_eq!(parse_agg_func("average"), AggregateFunction::Avg);
     assert_eq!(parse_agg_func("mean"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("count_distinct"), AggregateFunction::CountDistinct);
+    assert_eq!(
+        parse_agg_func("count_distinct"),
+        AggregateFunction::CountDistinct
+    );
 }
 
 #[test]
@@ -334,16 +367,46 @@ fn parse_legacy_unknown_returns_error() {
 #[test]
 fn parse_legacy_all_operations() {
     let ops = vec![
-        "select", "insert", "upsert", "update", "delete", "aggregate",
-        "vector_search", "vectorsearch", "text_search", "textsearch",
-        "hybrid_search", "hybridsearch", "observe", "actuate", "subscribe",
-        "remember", "recall", "forget", "saga", "pipeline", "call",
-        "begin", "commit", "rollback", "dedup_check", "dedup_find",
-        "graph_add_edge", "graph_query_edge", "graph_query_degree",
-        "graph_top_nodes", "alt_index_build", "alt_index_lookup",
-        "alt_index_stats", "camal_tune", "camal_status",
-        "kg_add_triple", "kg_query", "kg_path_query",
-        "kg_transitive_closure", "kg_forward_reason",
+        "select",
+        "insert",
+        "upsert",
+        "update",
+        "delete",
+        "aggregate",
+        "vector_search",
+        "vectorsearch",
+        "text_search",
+        "textsearch",
+        "hybrid_search",
+        "hybridsearch",
+        "observe",
+        "actuate",
+        "subscribe",
+        "remember",
+        "recall",
+        "forget",
+        "saga",
+        "pipeline",
+        "call",
+        "begin",
+        "commit",
+        "rollback",
+        "dedup_check",
+        "dedup_find",
+        "graph_add_edge",
+        "graph_query_edge",
+        "graph_query_degree",
+        "graph_top_nodes",
+        "alt_index_build",
+        "alt_index_lookup",
+        "alt_index_stats",
+        "camal_tune",
+        "camal_status",
+        "kg_add_triple",
+        "kg_query",
+        "kg_path_query",
+        "kg_transitive_closure",
+        "kg_forward_reason",
     ];
 
     for op in ops {

@@ -1,8 +1,8 @@
+use crate::protocol::filter::FilterOp;
 /// parse_filter 边界值与异常值测试套件
 /// 覆盖递归深度、总条件数、算子类型校验等边界场景
 use crate::protocol::filter::parse_filter;
-use crate::protocol::filter::FilterOp;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 // ========================================================================
 // 递归深度边界测试
@@ -118,9 +118,10 @@ fn total_conditions_10001_triggers_partial_degradation() {
     match result {
         FilterOp::Or(items) => {
             // 验证至少有一个条件被降级为 Eq(Null)
-            let has_null = items.iter().flatten().any(|(_, op)| {
-                matches!(op, FilterOp::Eq(Value::Null))
-            });
+            let has_null = items
+                .iter()
+                .flatten()
+                .any(|(_, op)| matches!(op, FilterOp::Eq(Value::Null)));
             assert!(has_null, "超过上限的条件应被降级为 Eq(Null)");
         }
         other => panic!("期望 Or(...)，实际 {:?}", other),

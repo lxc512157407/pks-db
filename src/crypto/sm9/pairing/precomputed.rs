@@ -102,14 +102,15 @@ pub(crate) fn cached_miller_lines(q: &EcPoint2, curve: &Sm9Curve) -> Arc<MillerL
     let key = miller_line_cache_key(q);
     let cache = MILLER_LINE_CACHE.get_or_init(|| Mutex::new(Vec::new()));
 
-    if let Ok(mut entries) = cache.lock()
-        && let Some(pos) = entries
+    if let Ok(mut entries) = cache.lock() {
+        if let Some(pos) = entries
             .iter()
             .position(|(cached_key, _)| *cached_key == key)
-    {
-        let (_, value) = entries.remove(pos);
-        entries.insert(0, (key, Arc::clone(&value)));
-        return value;
+        {
+            let (_, value) = entries.remove(pos);
+            entries.insert(0, (key, Arc::clone(&value)));
+            return value;
+        }
     }
 
     let value = Arc::new(precompute_miller_lines(q, curve));

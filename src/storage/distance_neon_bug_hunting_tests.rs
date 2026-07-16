@@ -1,3 +1,4 @@
+use crate::storage::vector::distance::DistanceMetric;
 /// Distance NEON Bug Hunting Tests
 ///
 /// **目的**：为覆盖率已达 100% 的 ARM NEON 向量距离计算模块深度挖掘边界条件和潜在 bug
@@ -13,9 +14,7 @@
 /// - AAA 三段式结构
 /// - 精确断言（含浮点误差容忍）
 /// - 清晰的测试命名
-
 use crate::storage::vector::distance_neon::distance_neon;
-use crate::storage::vector::distance::DistanceMetric;
 
 #[cfg(test)]
 mod boundary_tests {
@@ -101,7 +100,11 @@ mod boundary_tests {
         assert!(l2.is_finite(), "极大向量 L2 距离应该有限");
         // L2 距离 = sqrt(100000 * (0.5-1.5)^2) = sqrt(100000) = 316.227...
         let expected = (100_000.0_f32).sqrt();
-        assert!((l2 - expected).abs() < 0.1, "L2 距离应该约等于 {}", expected);
+        assert!(
+            (l2 - expected).abs() < 0.1,
+            "L2 距离应该约等于 {}",
+            expected
+        );
     }
 
     /// 测试长度不匹配的向量
@@ -112,9 +115,7 @@ mod boundary_tests {
         let b = vec![1.0f32; 15];
 
         // Act
-        let result = std::panic::catch_unwind(|| {
-            distance_neon(&a, &b, DistanceMetric::Cosine)
-        });
+        let result = std::panic::catch_unwind(|| distance_neon(&a, &b, DistanceMetric::Cosine));
 
         // Assert - 行为取决于实现：
         // 选项 1: panic（debug_assert 宏）
@@ -174,7 +175,10 @@ mod special_value_tests {
         let l2 = distance_neon(&a, &b, DistanceMetric::L2);
 
         // Assert - NaN 应该传播（IEEE 754 标准）
-        assert!(cosine.is_nan() || cosine.is_finite(), "余弦距离应该是 NaN 或有限");
+        assert!(
+            cosine.is_nan() || cosine.is_finite(),
+            "余弦距离应该是 NaN 或有限"
+        );
         assert!(l2.is_nan() || l2.is_finite(), "L2 距离应该是 NaN 或有限");
     }
 
@@ -190,10 +194,14 @@ mod special_value_tests {
         let l2 = distance_neon(&a, &b, DistanceMetric::L2);
 
         // Assert - Infinity 应该传播或产生有限结果
-        assert!(cosine.is_nan() || cosine.is_infinite() || cosine.is_finite(),
-                "余弦距离应该有定义的行为");
-        assert!(l2.is_nan() || l2.is_infinite() || l2.is_finite(),
-                "L2 距离应该有定义的行为");
+        assert!(
+            cosine.is_nan() || cosine.is_infinite() || cosine.is_finite(),
+            "余弦距离应该有定义的行为"
+        );
+        assert!(
+            l2.is_nan() || l2.is_infinite() || l2.is_finite(),
+            "L2 距离应该有定义的行为"
+        );
     }
 
     /// 测试负数
@@ -303,7 +311,10 @@ mod numerical_stability_tests {
         let cosine = distance_neon(&a, &b, DistanceMetric::Cosine);
 
         // Assert
-        assert!((cosine - 1.0).abs() < f32::EPSILON, "正交向量的余弦距离应该为 1");
+        assert!(
+            (cosine - 1.0).abs() < f32::EPSILON,
+            "正交向量的余弦距离应该为 1"
+        );
     }
 
     /// 测试单位向量
@@ -318,7 +329,10 @@ mod numerical_stability_tests {
         let l2 = distance_neon(&a, &b, DistanceMetric::L2);
 
         // Assert
-        assert!((cosine - 1.0).abs() < f32::EPSILON, "单位正交向量余弦距离应该为 1");
+        assert!(
+            (cosine - 1.0).abs() < f32::EPSILON,
+            "单位正交向量余弦距离应该为 1"
+        );
         assert_eq!(l2, (2.0_f32).sqrt(), "单位正交向量 L2 距离应该为 sqrt(2)");
     }
 }
@@ -387,8 +401,11 @@ mod metric_specific_tests {
         // Act & Assert
         for (a, b) in test_cases {
             let cosine = distance_neon(&a, &b, DistanceMetric::Cosine);
-            assert!(cosine >= 0.0 && cosine <= 2.0,
-                    "余弦距离应该在 [0, 2] 范围内，实际: {}", cosine);
+            assert!(
+                cosine >= 0.0 && cosine <= 2.0,
+                "余弦距离应该在 [0, 2] 范围内，实际: {}",
+                cosine
+            );
         }
     }
 
@@ -421,7 +438,8 @@ mod metric_specific_tests {
         // Assert - 不同的度量应该产生不同的结果（特殊情况除外）
         // 至少应该有两两不同
         let results = vec![cosine, l2, inner_product];
-        let unique: std::collections::HashSet<_> = results.iter()
+        let unique: std::collections::HashSet<_> = results
+            .iter()
             .map(|x| (x * 1000.0) as i32) // 转换为整数比较，避免浮点误差
             .collect();
 
@@ -484,8 +502,11 @@ mod platform_specific_tests {
             // Assert
             assert!(l2.is_finite(), "长度 {} 的向量应该正确处理", len);
             let expected = (*len as f32).sqrt();
-            assert!((l2 - expected).abs() < 0.001,
-                    "长度 {} 的 L2 距离应该正确", len);
+            assert!(
+                (l2 - expected).abs() < 0.001,
+                "长度 {} 的 L2 距离应该正确",
+                len
+            );
         }
     }
 }
@@ -525,8 +546,10 @@ mod invariant_tests {
         let scaled_cosine = distance_neon(&scaled_a, &scaled_b, DistanceMetric::Cosine);
 
         // Assert - 余弦距离对缩放不变
-        assert!((cosine - scaled_cosine).abs() < f32::EPSILON,
-                "余弦距离应该对缩放不变");
+        assert!(
+            (cosine - scaled_cosine).abs() < f32::EPSILON,
+            "余弦距离应该对缩放不变"
+        );
     }
 
     /// 不变量：平移不变性（L2）
@@ -544,8 +567,10 @@ mod invariant_tests {
         let translated_l2 = distance_neon(&translated_a, &translated_b, DistanceMetric::L2);
 
         // Assert - L2 距离对平移不变
-        assert!((l2 - translated_l2).abs() < f32::EPSILON,
-                "L2 距离应该对平移不变");
+        assert!(
+            (l2 - translated_l2).abs() < f32::EPSILON,
+            "L2 距离应该对平移不变"
+        );
     }
 
     /// 不变量：连续性（小变化应该产生小距离）

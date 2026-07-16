@@ -3,7 +3,7 @@
 //! 铁律 16/17：精确断言验证数据读写一致性
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, DsqpOperation};
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -56,7 +56,11 @@ fn make_select(table: &str) -> DsqpRequest {
     }
 }
 
-fn make_update(table: &str, data: serde_json::Value, filters: HashMap<String, serde_json::Value>) -> DsqpRequest {
+fn make_update(
+    table: &str,
+    data: serde_json::Value,
+    filters: HashMap<String, serde_json::Value>,
+) -> DsqpRequest {
     DsqpRequest {
         operation: DsqpOperation::Update,
         table: table.to_string(),
@@ -84,7 +88,10 @@ fn insert_then_select_returns_data() {
     let db = setup_db();
 
     // 插入
-    let result = db.execute(&make_insert("test", json!({"id": 1, "name": "Alice", "age": 30})));
+    let result = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": "Alice", "age": 30}),
+    ));
     assert!(result.is_ok(), "插入应成功");
 
     // 查询
@@ -94,7 +101,10 @@ fn insert_then_select_returns_data() {
     let resp = result.unwrap();
     assert_eq!(resp.data.len(), 1, "应有1条记录");
     assert_eq!(resp.data[0].get("id").map(|v| v.clone()), Some(json!(1)));
-    assert_eq!(resp.data[0].get("name").map(|v| v.clone()), Some(json!("Alice")));
+    assert_eq!(
+        resp.data[0].get("name").map(|v| v.clone()),
+        Some(json!("Alice"))
+    );
     assert_eq!(resp.data[0].get("age").map(|v| v.clone()), Some(json!(30)));
 }
 
@@ -103,7 +113,10 @@ fn insert_multiple_then_select_returns_all() {
     let db = setup_db();
 
     for i in 0..10 {
-        let result = db.execute(&make_insert("test", json!({"id": i, "name": format!("user_{}", i), "age": 20 + i})));
+        let result = db.execute(&make_insert(
+            "test",
+            json!({"id": i, "name": format!("user_{}", i), "age": 20 + i}),
+        ));
         assert!(result.is_ok(), "插入 {} 应成功", i);
     }
 
@@ -118,7 +131,10 @@ fn insert_multiple_then_select_returns_all() {
 fn insert_null_values_preserved() {
     let db = setup_db();
 
-    let result = db.execute(&make_insert("test", json!({"id": 1, "name": null, "age": null})));
+    let result = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": null, "age": null}),
+    ));
     assert!(result.is_ok(), "插入null值应成功");
 
     let result = db.execute(&make_select("test"));
@@ -127,8 +143,14 @@ fn insert_null_values_preserved() {
     let resp = result.unwrap();
     assert_eq!(resp.data.len(), 1, "应有1条记录");
     // null值应该被保留
-    assert_eq!(resp.data[0].get("name").map(|v| v.clone()), Some(json!(null)));
-    assert_eq!(resp.data[0].get("age").map(|v| v.clone()), Some(json!(null)));
+    assert_eq!(
+        resp.data[0].get("name").map(|v| v.clone()),
+        Some(json!(null))
+    );
+    assert_eq!(
+        resp.data[0].get("age").map(|v| v.clone()),
+        Some(json!(null))
+    );
 }
 
 #[test]
@@ -150,14 +172,20 @@ fn insert_special_characters_preserved() {
     let db = setup_db();
 
     let special_name = "hello\0world\n\t\r\\\"'";
-    let result = db.execute(&make_insert("test", json!({"id": 1, "name": special_name, "age": 25})));
+    let result = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": special_name, "age": 25}),
+    ));
     assert!(result.is_ok(), "插入特殊字符应成功");
 
     let result = db.execute(&make_select("test"));
     assert!(result.is_ok(), "查询应成功");
 
     let resp = result.unwrap();
-    assert_eq!(resp.data[0].get("name").map(|v| v.clone()), Some(json!(special_name)));
+    assert_eq!(
+        resp.data[0].get("name").map(|v| v.clone()),
+        Some(json!(special_name))
+    );
 }
 
 #[test]
@@ -165,14 +193,20 @@ fn insert_unicode_preserved() {
     let db = setup_db();
 
     let unicode_name = "你好世界🌍🎉";
-    let result = db.execute(&make_insert("test", json!({"id": 1, "name": unicode_name, "age": 25})));
+    let result = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": unicode_name, "age": 25}),
+    ));
     assert!(result.is_ok(), "插入Unicode应成功");
 
     let result = db.execute(&make_select("test"));
     assert!(result.is_ok(), "查询应成功");
 
     let resp = result.unwrap();
-    assert_eq!(resp.data[0].get("name").map(|v| v.clone()), Some(json!(unicode_name)));
+    assert_eq!(
+        resp.data[0].get("name").map(|v| v.clone()),
+        Some(json!(unicode_name))
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -184,7 +218,10 @@ fn update_changes_value() {
     let db = setup_db();
 
     // 插入
-    let _ = db.execute(&make_insert("test", json!({"id": 1, "name": "Alice", "age": 30})));
+    let _ = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": "Alice", "age": 30}),
+    ));
 
     // 更新
     let mut filters = HashMap::new();
@@ -198,7 +235,10 @@ fn update_changes_value() {
 
     let resp = result.unwrap();
     assert_eq!(resp.data.len(), 1, "应有1条记录");
-    assert_eq!(resp.data[0].get("name").map(|v| v.clone()), Some(json!("Bob")));
+    assert_eq!(
+        resp.data[0].get("name").map(|v| v.clone()),
+        Some(json!("Bob"))
+    );
     // age应该保持不变
     assert_eq!(resp.data[0].get("age").map(|v| v.clone()), Some(json!(30)));
 }
@@ -218,7 +258,10 @@ fn update_nonexistent_row() {
 fn update_to_null() {
     let db = setup_db();
 
-    let _ = db.execute(&make_insert("test", json!({"id": 1, "name": "Alice", "age": 30})));
+    let _ = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": "Alice", "age": 30}),
+    ));
 
     let mut filters = HashMap::new();
     filters.insert("id".to_string(), json!(1));
@@ -227,7 +270,10 @@ fn update_to_null() {
 
     let result = db.execute(&make_select("test"));
     let resp = result.unwrap();
-    assert_eq!(resp.data[0].get("name").map(|v| v.clone()), Some(json!(null)));
+    assert_eq!(
+        resp.data[0].get("name").map(|v| v.clone()),
+        Some(json!(null))
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -238,7 +284,10 @@ fn update_to_null() {
 fn delete_removes_row() {
     let db = setup_db();
 
-    let _ = db.execute(&make_insert("test", json!({"id": 1, "name": "Alice", "age": 30})));
+    let _ = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": "Alice", "age": 30}),
+    ));
 
     let mut filters = HashMap::new();
     filters.insert("id".to_string(), json!(1));
@@ -265,9 +314,18 @@ fn delete_nonexistent_row() {
 fn delete_preserves_other_rows() {
     let db = setup_db();
 
-    let _ = db.execute(&make_insert("test", json!({"id": 1, "name": "Alice", "age": 30})));
-    let _ = db.execute(&make_insert("test", json!({"id": 2, "name": "Bob", "age": 25})));
-    let _ = db.execute(&make_insert("test", json!({"id": 3, "name": "Charlie", "age": 35})));
+    let _ = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": "Alice", "age": 30}),
+    ));
+    let _ = db.execute(&make_insert(
+        "test",
+        json!({"id": 2, "name": "Bob", "age": 25}),
+    ));
+    let _ = db.execute(&make_insert(
+        "test",
+        json!({"id": 3, "name": "Charlie", "age": 35}),
+    ));
 
     let mut filters = HashMap::new();
     filters.insert("id".to_string(), json!(2));
@@ -278,7 +336,9 @@ fn delete_preserves_other_rows() {
     assert_eq!(resp.data.len(), 2, "应剩2条记录");
 
     // 验证剩余的是正确的记录
-    let ids: Vec<i64> = resp.data.iter()
+    let ids: Vec<i64> = resp
+        .data
+        .iter()
         .filter_map(|r| r.get("id").and_then(|v| v.clone().as_i64()))
         .collect();
     assert!(ids.contains(&1), "应保留id=1");
@@ -293,8 +353,14 @@ fn delete_preserves_other_rows() {
 fn duplicate_primary_key_overwrites() {
     let db = setup_db();
 
-    let _ = db.execute(&make_insert("test", json!({"id": 1, "name": "Alice", "age": 30})));
-    let _ = db.execute(&make_insert("test", json!({"id": 1, "name": "Bob", "age": 25})));
+    let _ = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": "Alice", "age": 30}),
+    ));
+    let _ = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": "Bob", "age": 25}),
+    ));
 
     let result = db.execute(&make_select("test"));
     let resp = result.unwrap();
@@ -303,7 +369,10 @@ fn duplicate_primary_key_overwrites() {
     assert_eq!(resp.data.len(), 1, "重复主键应覆盖");
 
     // 应该是最后插入的值
-    assert_eq!(resp.data[0].get("name").map(|v| v.clone()), Some(json!("Bob")));
+    assert_eq!(
+        resp.data[0].get("name").map(|v| v.clone()),
+        Some(json!("Bob"))
+    );
     assert_eq!(resp.data[0].get("age").map(|v| v.clone()), Some(json!(25)));
 }
 
@@ -316,7 +385,10 @@ fn insert_many_rows_consistency() {
     let db = setup_db();
 
     for i in 0..1000 {
-        let _ = db.execute(&make_insert("test", json!({"id": i, "name": format!("user_{}", i), "age": 20 + (i % 80)})));
+        let _ = db.execute(&make_insert(
+            "test",
+            json!({"id": i, "name": format!("user_{}", i), "age": 20 + (i % 80)}),
+        ));
     }
 
     let result = db.execute(&make_select("test"));
@@ -329,13 +401,19 @@ fn insert_overwrite_many_times() {
     let db = setup_db();
 
     for i in 0..100 {
-        let _ = db.execute(&make_insert("test", json!({"id": 1, "name": format!("version_{}", i), "age": i})));
+        let _ = db.execute(&make_insert(
+            "test",
+            json!({"id": 1, "name": format!("version_{}", i), "age": i}),
+        ));
     }
 
     let result = db.execute(&make_select("test"));
     let resp = result.unwrap();
     assert_eq!(resp.data.len(), 1, "应只有1条记录（被覆盖100次）");
-    assert_eq!(resp.data[0].get("name").map(|v| v.clone()), Some(json!("version_99")));
+    assert_eq!(
+        resp.data[0].get("name").map(|v| v.clone()),
+        Some(json!("version_99"))
+    );
     assert_eq!(resp.data[0].get("age").map(|v| v.clone()), Some(json!(99)));
 }
 
@@ -350,28 +428,24 @@ fn different_tables_isolated() {
     // 创建两个表
     let _ = db.create_table(crate::entity::EntityDef {
         table_name: "table_a".to_string(),
-        fields: vec![
-            crate::entity::FieldDef {
-                name: "id".to_string(),
-                field_type: crate::entity::FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                ..Default::default()
-            },
-        ],
+        fields: vec![crate::entity::FieldDef {
+            name: "id".to_string(),
+            field_type: crate::entity::FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
     });
     let _ = db.create_table(crate::entity::EntityDef {
         table_name: "table_b".to_string(),
-        fields: vec![
-            crate::entity::FieldDef {
-                name: "id".to_string(),
-                field_type: crate::entity::FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                ..Default::default()
-            },
-        ],
+        fields: vec![crate::entity::FieldDef {
+            name: "id".to_string(),
+            field_type: crate::entity::FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
     });
 

@@ -77,7 +77,7 @@ impl QueryPlanner {
         // query_text 中的 SQL 提取涉及的表，两个 operation/table/filters/fields
         // 相同但 query_text 不同的请求会算出不同的 involved_tables / join_hops，
         // 若共享缓存键，cached_plan 会返回错误计划。
-        let cache_key = Self::cache_key(req, &fingerprint);
+        let cache_key: Arc<str> = Self::cache_key(req, &fingerprint).into();
         if let Ok(plan_json) = serde_json::to_value(&plan) {
             self.plan_cache.insert_plan(cache_key, plan_json);
         }

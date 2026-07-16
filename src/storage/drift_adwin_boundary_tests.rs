@@ -11,9 +11,7 @@
 //! - drift_count 单调递增
 //! - DdmLevel::Stable 在正确率高时返回
 
-use crate::storage::vector::self_learning::drift_adwin::{
-    AdwinDetector, DdmDetector, DdmLevel,
-};
+use crate::storage::vector::self_learning::drift_adwin::{AdwinDetector, DdmDetector, DdmLevel};
 use proptest::prelude::*;
 use rstest::rstest;
 
@@ -306,7 +304,9 @@ fn ddm_add_mixed_observations() {
     for i in 0..100 {
         let level = detector.add(i % 2 == 0);
         // 不应 panic
-        assert!(level == DdmLevel::Stable || level == DdmLevel::Warning || level == DdmLevel::Drift);
+        assert!(
+            level == DdmLevel::Stable || level == DdmLevel::Warning || level == DdmLevel::Drift
+        );
     }
 }
 

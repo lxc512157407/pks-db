@@ -21,10 +21,10 @@ fn magic_prefix_raw_roundtrips_correctly() {
     // 凑成看起来像合法 delta header 的字节（旧实现会按此误解析）
     raw.extend_from_slice(&[
         0x01, 0x05, 0x00, 0x00, 0x00, // TAG_RUN_LENGTH, original_len=5
-        0x01, 0x00, 0x00, 0x00,       // run_count=1
+        0x01, 0x00, 0x00, 0x00, // run_count=1
         0x01, 0x05, 0x00, 0x00, 0x00, // Repeat run, len=5
-        b'A',                          // repeat byte
-        b'X', b'Y', b'Z',             // 额外用户字节
+        b'A', // repeat byte
+        b'X', b'Y', b'Z', // 额外用户字节
     ]);
 
     let encoded = encode_delta_payload(&raw);
@@ -69,7 +69,8 @@ fn decode_rejects_trailing_garbage() {
     let result = decode_delta_payload(&tampered);
     assert!(
         result.is_err(),
-        "有尾部垃圾的 delta 载荷应被拒绝，得到: {:?}", result.ok()
+        "有尾部垃圾的 delta 载荷应被拒绝，得到: {:?}",
+        result.ok()
     );
 }
 

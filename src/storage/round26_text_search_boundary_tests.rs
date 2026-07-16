@@ -9,7 +9,9 @@ use crate::storage::bitcask::engine::PksEngine;
 
 fn setup_test_engine() -> PksEngine {
     let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine.create_namespace("test_ns").expect("Failed to create namespace");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create namespace");
     engine
 }
 
@@ -74,8 +76,15 @@ fn test_extremely_large_text() {
     let engine = setup_test_engine();
     let extremely_large_text = "a".repeat(1048576); // 1MB
 
-    let result = engine.insert("test_ns", b"extremely_large_text", extremely_large_text.as_bytes());
-    assert!(result.is_ok() || result.is_err(), "Extremely large text should be handled");
+    let result = engine.insert(
+        "test_ns",
+        b"extremely_large_text",
+        extremely_large_text.as_bytes(),
+    );
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Extremely large text should be handled"
+    );
 }
 
 // ==================== Unicode 文本测试 ====================
@@ -90,8 +99,15 @@ fn test_chinese_text() {
 
     // Verify retrieval
     let get_result = engine.get("test_ns", b"chinese_text");
-    assert!(get_result.as_ref().unwrap().is_some(), "Chinese text should exist");
-    assert_eq!(get_result.unwrap().unwrap(), chinese_text.as_bytes(), "Chinese text should match");
+    assert!(
+        get_result.as_ref().unwrap().is_some(),
+        "Chinese text should exist"
+    );
+    assert_eq!(
+        get_result.unwrap().unwrap(),
+        chinese_text.as_bytes(),
+        "Chinese text should match"
+    );
 }
 
 #[test]
@@ -174,7 +190,10 @@ fn test_text_with_null_bytes() {
     let text_with_null = "text\x00with\x00null\x00bytes";
 
     let result = engine.insert("test_ns", b"null_text", text_with_null.as_bytes());
-    assert!(result.is_ok() || result.is_err(), "Text with null bytes should be handled");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "Text with null bytes should be handled"
+    );
 }
 
 #[test]
@@ -183,7 +202,10 @@ fn test_text_with_special_symbols() {
     let special_text = "!@#$%^&*()_+-=[]{}|;':\",./<>?`~";
 
     let result = engine.insert("test_ns", b"special_text", special_text.as_bytes());
-    assert!(result.is_ok(), "Text with special symbols should be accepted");
+    assert!(
+        result.is_ok(),
+        "Text with special symbols should be accepted"
+    );
 }
 
 #[test]
@@ -217,18 +239,25 @@ fn test_html_text() {
 
 #[test]
 fn test_concurrent_text_insert() {
-    let handles: Vec<_> = (0..10).map(|i| {
-        std::thread::spawn(move || {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
-            let text = format!("Document number {}", i);
-            engine.insert("test_ns", format!("doc_{}", i).as_bytes(), text.as_bytes())
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let engine = PksEngine::open_memory().expect("Failed to create engine");
+                engine
+                    .create_namespace("test_ns")
+                    .expect("Failed to create ns");
+                let text = format!("Document number {}", i);
+                engine.insert("test_ns", format!("doc_{}", i).as_bytes(), text.as_bytes())
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(result.is_ok() || result.is_err(), "Concurrent text insert should complete");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "Concurrent text insert should complete"
+        );
     }
 }
 
@@ -239,22 +268,31 @@ fn test_concurrent_text_read() {
     // Insert documents
     for i in 0u32..10 {
         let text = format!("Document {}", i);
-        engine.insert("test_ns", format!("doc_{}", i).as_bytes(), text.as_bytes()).expect("Insert failed");
+        engine
+            .insert("test_ns", format!("doc_{}", i).as_bytes(), text.as_bytes())
+            .expect("Insert failed");
     }
 
     // Concurrent reads
-    let handles: Vec<_> = (0..10).map(|i| {
-        let key = format!("doc_{}", i);
-        std::thread::spawn(move || {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
-            engine.get("test_ns", key.as_bytes())
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            let key = format!("doc_{}", i);
+            std::thread::spawn(move || {
+                let engine = PksEngine::open_memory().expect("Failed to create engine");
+                engine
+                    .create_namespace("test_ns")
+                    .expect("Failed to create ns");
+                engine.get("test_ns", key.as_bytes())
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(result.is_ok() || result.is_err(), "Concurrent text read should complete");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "Concurrent text read should complete"
+        );
     }
 }
 
@@ -267,11 +305,17 @@ fn test_text_insert_performance() {
     let start = std::time::Instant::now();
     for i in 0u32..1000 {
         let text = format!("Document {} with some content", i);
-        engine.insert("test_ns", format!("doc_{}", i).as_bytes(), text.as_bytes()).expect("Insert failed");
+        engine
+            .insert("test_ns", format!("doc_{}", i).as_bytes(), text.as_bytes())
+            .expect("Insert failed");
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 10, "Inserting 1000 text documents should take less than 10 seconds, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 10,
+        "Inserting 1000 text documents should take less than 10 seconds, took {:?}",
+        duration
+    );
 }
 
 #[test]
@@ -284,7 +328,11 @@ fn test_large_text_performance() {
     let duration = start.elapsed();
 
     assert!(result.is_ok(), "Large text insert should succeed");
-    assert!(duration.as_secs() < 1, "Inserting large text should take less than 1 second, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 1,
+        "Inserting large text should take less than 1 second, took {:?}",
+        duration
+    );
 }
 
 #[test]
@@ -297,5 +345,9 @@ fn test_unicode_text_performance() {
     let duration = start.elapsed();
 
     assert!(result.is_ok(), "Unicode text insert should succeed");
-    assert!(duration.as_secs() < 1, "Inserting large unicode text should take less than 1 second, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 1,
+        "Inserting large unicode text should take less than 1 second, took {:?}",
+        duration
+    );
 }

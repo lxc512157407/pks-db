@@ -28,17 +28,32 @@ use proptest::prelude::*;
 fn is_cjk_basic_range_boundaries() {
     // Arrange — 测试基本范围边界
     let before_range = '\u{4DFF}'; // 范围前一个
-    let range_start = '\u{4E00}';   // 范围开始
-    let range_middle = '\u{7777}';  // 范围中间
-    let range_end = '\u{9FFF}';     // 范围结束
-    let after_range = '\u{10000}';  // 范围后一个
+    let range_start = '\u{4E00}'; // 范围开始
+    let range_middle = '\u{7777}'; // 范围中间
+    let range_end = '\u{9FFF}'; // 范围结束
+    let after_range = '\u{10000}'; // 范围后一个
 
     // Act & Assert
-    assert!(!tokenizer::_char_util_is_cjk(before_range), "范围前字符不应是 CJK");
-    assert!(tokenizer::_char_util_is_cjk(range_start), "范围开始字符应是 CJK");
-    assert!(tokenizer::_char_util_is_cjk(range_middle), "范围中间字符应是 CJK");
-    assert!(tokenizer::_char_util_is_cjk(range_end), "范围结束字符应是 CJK");
-    assert!(!tokenizer::_char_util_is_cjk(after_range), "范围后字符不应是 CJK");
+    assert!(
+        !tokenizer::_char_util_is_cjk(before_range),
+        "范围前字符不应是 CJK"
+    );
+    assert!(
+        tokenizer::_char_util_is_cjk(range_start),
+        "范围开始字符应是 CJK"
+    );
+    assert!(
+        tokenizer::_char_util_is_cjk(range_middle),
+        "范围中间字符应是 CJK"
+    );
+    assert!(
+        tokenizer::_char_util_is_cjk(range_end),
+        "范围结束字符应是 CJK"
+    );
+    assert!(
+        !tokenizer::_char_util_is_cjk(after_range),
+        "范围后字符不应是 CJK"
+    );
 }
 
 /// is_cjk：CJK 扩展-A 范围（\u{3400}-\u{4DBF}）
@@ -131,9 +146,8 @@ fn is_cjk_non_cjk_characters() {
 #[test]
 fn is_separator_ascii_punctuation() {
     let ascii_punct = [
-        ',', '.', '!', '?', ';', ':', '"', '\'', '(', ')', '[', ']', '{', '}',
-        '<', '>', '/', '\\', '|', '-', '+', '=', '@', '#', '$', '%', '^', '&',
-        '*', '~', '`',
+        ',', '.', '!', '?', ';', ':', '"', '\'', '(', ')', '[', ']', '{', '}', '<', '>', '/', '\\',
+        '|', '-', '+', '=', '@', '#', '$', '%', '^', '&', '*', '~', '`',
     ];
 
     for c in ascii_punct {
@@ -233,7 +247,10 @@ fn is_latin_or_digit_digits() {
 #[test]
 fn is_latin_or_digit_cjk_returns_false() {
     assert!(!tokenizer::_char_util_is_latin_or_digit('中'), "汉字");
-    assert!(!tokenizer::_char_util_is_latin_or_digit('\u{4E00}'), "CJK统一汉字");
+    assert!(
+        !tokenizer::_char_util_is_latin_or_digit('\u{4E00}'),
+        "CJK统一汉字"
+    );
 
     // 日文假名和韩文也不是拉丁或数字
     assert!(!tokenizer::_char_util_is_latin_or_digit('あ'), "平假名");
@@ -346,7 +363,11 @@ fn character_classification_cjk_is_not_separator_or_latin() {
     for c in cjk_chars {
         assert!(tokenizer::_char_util_is_cjk(c), "{} 应是 CJK", c);
         assert!(!tokenizer::_char_util_is_separator(c), "{} 不应是分隔符", c);
-        assert!(!tokenizer::_char_util_is_latin_or_digit(c), "{} 不应是拉丁或数字", c);
+        assert!(
+            !tokenizer::_char_util_is_latin_or_digit(c),
+            "{} 不应是拉丁或数字",
+            c
+        );
     }
 }
 
@@ -359,7 +380,11 @@ fn character_classification_separator_is_not_cjk_or_latin() {
     for c in separators {
         assert!(tokenizer::_char_util_is_separator(c), "{} 应是分隔符", c);
         assert!(!tokenizer::_char_util_is_cjk(c), "{} 不应是 CJK", c);
-        assert!(!tokenizer::_char_util_is_latin_or_digit(c), "{} 不应是拉丁或数字", c);
+        assert!(
+            !tokenizer::_char_util_is_latin_or_digit(c),
+            "{} 不应是拉丁或数字",
+            c
+        );
     }
 }
 
@@ -369,7 +394,11 @@ fn character_classification_latin_is_not_cjk_or_separator() {
     let latin = ['A', 'Z', 'a', 'z', '0', '9'];
 
     for c in latin {
-        assert!(tokenizer::_char_util_is_latin_or_digit(c), "{} 应是拉丁或数字", c);
+        assert!(
+            tokenizer::_char_util_is_latin_or_digit(c),
+            "{} 应是拉丁或数字",
+            c
+        );
         assert!(!tokenizer::_char_util_is_cjk(c), "{} 不应是 CJK", c);
         assert!(!tokenizer::_char_util_is_separator(c), "{} 不应是分隔符", c);
     }

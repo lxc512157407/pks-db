@@ -56,8 +56,12 @@ fn test_register_multiple_different_names() {
         PluginCategory::Storage,
     )))
     .unwrap();
-    reg.register(Arc::new(make_plugin("index:pks.b", (1, 0, 0), PluginCategory::Index)))
-        .unwrap();
+    reg.register(Arc::new(make_plugin(
+        "index:pks.b",
+        (1, 0, 0),
+        PluginCategory::Index,
+    )))
+    .unwrap();
     assert_eq!(reg.count(), 2);
 }
 
@@ -203,7 +207,10 @@ fn test_category_query() {
         PluginCategory::Storage,
     )))
     .unwrap();
-    assert_eq!(reg.category_of("storage:pks.s"), Some(PluginCategory::Storage));
+    assert_eq!(
+        reg.category_of("storage:pks.s"),
+        Some(PluginCategory::Storage)
+    );
     assert_eq!(reg.category_of("security:pks.nope"), None);
 }
 
@@ -381,10 +388,19 @@ fn concurrent_mixed_ops_no_deadlock() {
 
     // 精确断言（P6.R15）：验证并发操作后的最终状态，而非仅"无 panic"
     // writer 注册了 new_0..new_49 共 50 个插件，应全部存在
-    assert!(reg.contains("index:pks.new_0"), "writer 注册的 new_0 应存在");
-    assert!(reg.contains("index:pks.new_49"), "writer 注册的 new_49 应存在");
+    assert!(
+        reg.contains("index:pks.new_0"),
+        "writer 注册的 new_0 应存在"
+    );
+    assert!(
+        reg.contains("index:pks.new_49"),
+        "writer 注册的 new_49 应存在"
+    );
     // unreg 注销 base_0..base_9 后重注册，base_0 应存在
-    assert!(reg.contains("protocol:pks.base_0"), "unreg 重注册的 base_0 应存在");
+    assert!(
+        reg.contains("protocol:pks.base_0"),
+        "unreg 重注册的 base_0 应存在"
+    );
     // 总插件数：50 个 new_* + 10 个 base_* = 60
     let final_count = reg.count();
     assert!(
@@ -554,8 +570,12 @@ fn default_registry_is_empty() {
 #[test]
 fn register_increments_count_and_updates_contains() {
     let reg = PluginRegistry::new();
-    reg.register(Arc::new(make_plugin("index:pks.test1", (1, 0, 0), PluginCategory::Index)))
-        .expect("注册应成功");
+    reg.register(Arc::new(make_plugin(
+        "index:pks.test1",
+        (1, 0, 0),
+        PluginCategory::Index,
+    )))
+    .expect("注册应成功");
     assert_eq!(reg.count(), 1);
     assert!(reg.contains("index:pks.test1"));
     assert_eq!(reg.list(), vec!["index:pks.test1".to_string()]);
@@ -565,11 +585,19 @@ fn register_increments_count_and_updates_contains() {
 #[test]
 fn register_same_name_same_version_is_idempotent() {
     let reg = PluginRegistry::new();
-    reg.register(Arc::new(make_plugin("index:pks.dup", (1, 0, 0), PluginCategory::Index)))
-        .expect("首次注册应成功");
+    reg.register(Arc::new(make_plugin(
+        "index:pks.dup",
+        (1, 0, 0),
+        PluginCategory::Index,
+    )))
+    .expect("首次注册应成功");
     assert_eq!(reg.count(), 1);
 
-    let result = reg.register(Arc::new(make_plugin("index:pks.dup", (1, 0, 0), PluginCategory::Index)));
+    let result = reg.register(Arc::new(make_plugin(
+        "index:pks.dup",
+        (1, 0, 0),
+        PluginCategory::Index,
+    )));
     assert!(result.is_ok(), "同名同版本应幂等成功");
     assert_eq!(reg.count(), 1, "幂等注册不应重复计数");
 }
@@ -578,10 +606,18 @@ fn register_same_name_same_version_is_idempotent() {
 #[test]
 fn register_same_name_different_version_returns_conflict() {
     let reg = PluginRegistry::new();
-    reg.register(Arc::new(make_plugin("index:pks.conflict", (1, 0, 0), PluginCategory::Index)))
-        .expect("首次注册应成功");
+    reg.register(Arc::new(make_plugin(
+        "index:pks.conflict",
+        (1, 0, 0),
+        PluginCategory::Index,
+    )))
+    .expect("首次注册应成功");
 
-    let result = reg.register(Arc::new(make_plugin("index:pks.conflict", (2, 0, 0), PluginCategory::Index)));
+    let result = reg.register(Arc::new(make_plugin(
+        "index:pks.conflict",
+        (2, 0, 0),
+        PluginCategory::Index,
+    )));
     assert!(result.is_err(), "同名异版本应返回错误");
 }
 
@@ -632,8 +668,12 @@ fn register_invalid_format_name_returns_invalid_name() {
 #[test]
 fn unregister_removes_plugin() {
     let reg = PluginRegistry::new();
-    reg.register(Arc::new(make_plugin("index:pks.rm", (1, 0, 0), PluginCategory::Index)))
-        .unwrap();
+    reg.register(Arc::new(make_plugin(
+        "index:pks.rm",
+        (1, 0, 0),
+        PluginCategory::Index,
+    )))
+    .unwrap();
     assert_eq!(reg.count(), 1);
 
     reg.unregister("index:pks.rm").expect("注销应成功");
@@ -653,11 +693,19 @@ fn unregister_not_found_returns_error() {
 #[test]
 fn unregister_then_reregister_same_name_works() {
     let reg = PluginRegistry::new();
-    reg.register(Arc::new(make_plugin("index:pks.recycle", (1, 0, 0), PluginCategory::Index)))
-        .unwrap();
+    reg.register(Arc::new(make_plugin(
+        "index:pks.recycle",
+        (1, 0, 0),
+        PluginCategory::Index,
+    )))
+    .unwrap();
     reg.unregister("index:pks.recycle").unwrap();
     // 重新注册应成功
-    let result = reg.register(Arc::new(make_plugin("index:pks.recycle", (2, 0, 0), PluginCategory::Index)));
+    let result = reg.register(Arc::new(make_plugin(
+        "index:pks.recycle",
+        (2, 0, 0),
+        PluginCategory::Index,
+    )));
     assert!(result.is_ok());
     assert_eq!(reg.count(), 1);
 }
@@ -666,8 +714,12 @@ fn unregister_then_reregister_same_name_works() {
 #[test]
 fn version_returns_registered_version() {
     let reg = PluginRegistry::new();
-    reg.register(Arc::new(make_plugin("index:pks.ver", (3, 2, 1), PluginCategory::Index)))
-        .unwrap();
+    reg.register(Arc::new(make_plugin(
+        "index:pks.ver",
+        (3, 2, 1),
+        PluginCategory::Index,
+    )))
+    .unwrap();
     assert_eq!(reg.version("index:pks.ver"), Some((3, 2, 1)));
     assert_eq!(reg.version("index:pks.nonexist"), None);
 }
@@ -706,8 +758,16 @@ fn get_by_category_filters_by_category() {
         }
     }
 
-    reg.register(Arc::new(StoragePlugin { name: "storage:pks.test" })).unwrap();
-    reg.register(Arc::new(make_plugin("index:pks.test", (1, 0, 0), PluginCategory::Index))).unwrap();
+    reg.register(Arc::new(StoragePlugin {
+        name: "storage:pks.test",
+    }))
+    .unwrap();
+    reg.register(Arc::new(make_plugin(
+        "index:pks.test",
+        (1, 0, 0),
+        PluginCategory::Index,
+    )))
+    .unwrap();
 
     let storage_plugins = reg.get_by_category(PluginCategory::Storage);
     assert_eq!(storage_plugins.len(), 1, "应返回1个存储插件");
@@ -844,7 +904,11 @@ fn create_storage_backend_without_path_creates_memory_backend() {
     let backend = reg.create_storage_backend("bitcask", None);
 
     // Assert
-    assert!(backend.is_ok(), "path=None 应创建内存后端: {:?}", backend.err());
+    assert!(
+        backend.is_ok(),
+        "path=None 应创建内存后端: {:?}",
+        backend.err()
+    );
 }
 
 /// `create_storage_backend` 在 path=Some 时委托给持久化后端工厂。
@@ -861,7 +925,11 @@ fn create_storage_backend_with_path_creates_persistent_backend() {
     let backend = reg.create_storage_backend("pax", Some(tmp.path()));
 
     // Assert
-    assert!(backend.is_ok(), "path=Some 应创建持久化后端: {:?}", backend.err());
+    assert!(
+        backend.is_ok(),
+        "path=Some 应创建持久化后端: {:?}",
+        backend.err()
+    );
 }
 
 /// `RegistryError::LockPoisoned` 的 Display 输出用户可读信息。
@@ -886,4 +954,3 @@ fn registry_error_lockpoisoned_display_is_user_friendly() {
         "Display 不应暴露源码路径"
     );
 }
-

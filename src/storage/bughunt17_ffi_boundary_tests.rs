@@ -12,7 +12,7 @@
 //! 期望：这些测试应该能测出 FFI 接口的内存安全漏洞和边界条件 bug
 
 use crate::ffi::{
-    pks_db_open, pks_db_execute, pks_db_create_table, pks_db_close, pks_db_result_len
+    pks_db_close, pks_db_create_table, pks_db_execute, pks_db_open, pks_db_result_len,
 };
 use std::ptr;
 
@@ -150,7 +150,7 @@ fn test_pks_db_open_with_invalid_utf8() {
         let handle = pks_db_open(invalid_utf8.as_ptr(), invalid_utf8.len());
 
         // 无效 UTF-8 应该返回 null（错误）
-        assert!(handle== 0, "无效 UTF-8 应该返回错误");
+        assert!(handle == 0, "无效 UTF-8 应该返回错误");
     }
 }
 
@@ -162,7 +162,7 @@ fn test_pks_db_open_with_mixed_valid_invalid_utf8() {
         let handle = pks_db_open(mixed_utf8.as_ptr(), mixed_utf8.len());
 
         // 混合 UTF-8 应该返回 null（错误）
-        assert!(handle== 0, "混合有效/无效 UTF-8 应该返回错误");
+        assert!(handle == 0, "混合有效/无效 UTF-8 应该返回错误");
     }
 }
 
@@ -170,15 +170,15 @@ fn test_pks_db_open_with_mixed_valid_invalid_utf8() {
 fn test_pks_db_execute_with_invalid_json() {
     // **潜在 BUG-11**: 无效的 JSON 输入
     let invalid_json_cases: Vec<&[u8]> = vec![
-        b"{",                     // 不完整的对象
-        b"}",                     // 只有闭合括号
-        b"[",                     // 不完整的数组
-        b"null",                  // 只是 null
-        b"true",                  // 只是 true
-        b"12345",                 // 只是数字
-        b"\"quoted string\"",     // 只是字符串
-        b"{{{{",                 // 多个开括号
-        b"}}}}",                 // 多个闭括号
+        b"{",                 // 不完整的对象
+        b"}",                 // 只有闭合括号
+        b"[",                 // 不完整的数组
+        b"null",              // 只是 null
+        b"true",              // 只是 true
+        b"12345",             // 只是数字
+        b"\"quoted string\"", // 只是字符串
+        b"{{{{",              // 多个开括号
+        b"}}}}",              // 多个闭括号
     ];
 
     unsafe {
@@ -272,9 +272,7 @@ fn test_concurrent_opens() {
     // **潜在 BUG-15**: 并发打开数据库
     // 注意：原始指针不是 Send，所以这里测试序列化创建
     let handles: Vec<_> = (0..10)
-        .map(|_| unsafe {
-            pks_db_open(ptr::null(), 0)
-        })
+        .map(|_| unsafe { pks_db_open(ptr::null(), 0) })
         .collect();
 
     // 所有句柄都应该有效
@@ -295,9 +293,7 @@ fn test_concurrent_executes_on_same_handle() {
         let test_json = b"{\"operation\": \"metrics\"}";
 
         let results: Vec<_> = (0..10)
-            .map(|_| {
-                pks_db_execute(handle, test_json.as_ptr(), test_json.len())
-            })
+            .map(|_| pks_db_execute(handle, test_json.as_ptr(), test_json.len()))
             .collect();
 
         // 所有执行都应该返回有效指针（可能有错误）
@@ -352,7 +348,10 @@ fn test_very_large_input() {
         assert!(handle != 0, "创建句柄失败");
 
         // 创建一个非常大的 JSON（10MB）
-        let large_json = format!("{{\"operation\": \"metrics\", \"data\": \"{}\"}}", "x".repeat(10_000_000));
+        let large_json = format!(
+            "{{\"operation\": \"metrics\", \"data\": \"{}\"}}",
+            "x".repeat(10_000_000)
+        );
         let large_json_bytes = large_json.as_bytes();
 
         let result = pks_db_execute(handle, large_json_bytes.as_ptr(), large_json_bytes.len());
@@ -401,10 +400,10 @@ fn test_result_buffer_consistency() {
 fn test_create_table_with_invalid_json() {
     // **潜在 BUG-20**: 无效 EntityDef JSON 处理
     let invalid_entity_cases: Vec<&[u8]> = vec![
-        b"{",                                  // 不完整的 JSON
-        b"not_json_at_all",                    // 完全无效
-        b"{}",                                 // 空对象（缺少必填字段）
-        b"{\"table_name\": \"test\"}",        // 缺少 fields
+        b"{",                                     // 不完整的 JSON
+        b"not_json_at_all",                       // 完全无效
+        b"{}",                                    // 空对象（缺少必填字段）
+        b"{\"table_name\": \"test\"}",            // 缺少 fields
         b"{\"table_name\": 123, \"fields\": []}", // 错误类型
     ];
 

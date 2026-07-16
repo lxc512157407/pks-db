@@ -86,19 +86,9 @@ fn kmeans_returns_exactly_k_centroids_when_k_exceeds_n() {
 #[test]
 fn kmeans_k_double_n_returns_k_centroids() {
     // n=5, k=10
-    let data: &[&[f32]] = &[
-        &[0.0],
-        &[1.0],
-        &[2.0],
-        &[3.0],
-        &[4.0],
-    ];
+    let data: &[&[f32]] = &[&[0.0], &[1.0], &[2.0], &[3.0], &[4.0]];
     let result = kmeans(data, 1, 10, 5);
-    assert_eq!(
-        result.len(),
-        10,
-        "k=10 且 n=5 时，应返回 10 个质心"
-    );
+    assert_eq!(result.len(), 10, "k=10 且 n=5 时，应返回 10 个质心");
 }
 
 #[test]
@@ -143,7 +133,11 @@ fn kmeans_with_nan_values_does_not_panic() {
 
 #[test]
 fn kmeans_with_infinity_values_does_not_panic() {
-    let data: &[&[f32]] = &[&[f32::INFINITY, 0.0], &[f32::NEG_INFINITY, 0.0], &[1.0, 0.0]];
+    let data: &[&[f32]] = &[
+        &[f32::INFINITY, 0.0],
+        &[f32::NEG_INFINITY, 0.0],
+        &[1.0, 0.0],
+    ];
     let result = kmeans(data, 2, 2, 5);
     assert_eq!(result.len(), 2, "含 Inf 数据不应 panic");
 }
@@ -161,7 +155,10 @@ fn kmeans_point_shorter_than_dim_uses_zip_truncation() {
     assert_eq!(result.len(), 2);
     // 注意：当前实现质心继承数据点长度（2），而非 dim（3）
     // dim 参数仅用于空数据/补齐时的零向量构造
-    assert!(result.iter().all(|c| c.len() == 2), "质心应继承数据点长度（2）");
+    assert!(
+        result.iter().all(|c| c.len() == 2),
+        "质心应继承数据点长度（2）"
+    );
 }
 
 #[test]
@@ -171,7 +168,10 @@ fn kmeans_point_longer_than_dim_extra_ignored() {
     let result = kmeans(data, 2, 2, 5);
     assert_eq!(result.len(), 2);
     // 质心继承数据点长度（3），而非 dim（2）
-    assert!(result.iter().all(|c| c.len() == 3), "质心应继承数据点长度（3）");
+    assert!(
+        result.iter().all(|c| c.len() == 3),
+        "质心应继承数据点长度（3）"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════

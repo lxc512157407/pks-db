@@ -7,10 +7,12 @@
 //! - FilterPlan：已编译的过滤条件（字段名 + 操作符 + 值）
 //! - 复用 PlanCache<T> 泛型缓存（moka TinyLFU，300s TTL）
 //! - S-3 修复：支持实例级缓存
+//! - P1 优化：使用 Arc<str> 替代 String，避免不必要的字符串克隆
 
 use super::plan_cache::PlanCache;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// 过滤操作符
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +35,8 @@ pub struct FilterPlan {
     /// 字段名 → 过滤操作
     pub filters: Vec<(String, FilterOp)>,
     /// 指纹（用于快速比较）
-    pub fingerprint: String,
+    /// P1 优化：使用 Arc<str> 避免字符串克隆，与 filter_id 类型一致
+    pub fingerprint: Arc<str>,
 }
 
 impl FilterPlan {
@@ -61,7 +64,8 @@ impl FilterPlan {
 /// 计算过滤条件的指纹（用于 cache key）
 ///
 /// 将 HashMap 序列化为 JSON 字符串作为指纹，保证相同条件产生相同 key。
-fn compute_filter_fingerprint(filters: &HashMap<String, Value>) -> String {
+/// P1 优化：返回 Arc<str> 避免字符串克隆，与 FilterPlan.fingerprint 类型一致。
+fn compute_filter_fingerprint(filters: &HashMap<String, Value>) -> Arc<str> {
     // 排序 key 保证相同条件产生相同指纹
     let mut keys: Vec<&String> = filters.keys().collect();
     keys.sort();
@@ -69,19 +73,20 @@ fn compute_filter_fingerprint(filters: &HashMap<String, Value>) -> String {
     for k in keys {
         parts.push(format!("{}={}", k, filters[k]));
     }
-    format!("filter:{}", parts.join("|"))
+    Arc::from(format!("filter:{}", parts.join("|")))
 }
 
 /// 使用指定 PlanCache 预编译过滤条件，返回 filter_id
 ///
 /// 相同过滤条件多次调用返回相同 filter_id，计划只编译一次。
+/// P1 优化：返回 Arc<str> 避免不必要的字符串克隆，与请求系统类型一致。
 pub fn prepare_filter_with_cache(
     cache: &PlanCache<FilterPlan>,
     filters: &HashMap<String, Value>,
-) -> String {
+) -> Arc<str> {
     let fp = compute_filter_fingerprint(filters);
 
-    // 已缓存则直接返回
+    // 已缓存则直接返回（零拷贝转换为Arc<str>）
     if cache.get_plan(&fp).is_some() {
         return fp;
     }

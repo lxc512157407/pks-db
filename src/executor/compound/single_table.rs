@@ -82,24 +82,24 @@ impl DsqpExecutor {
 
     /// 应用 $nor：排除满足任一条件组的行（NOR = NOT OR）
     fn apply_compound_nor(rows: &mut Vec<Row>, compound_nor: Option<&Value>, table: &str) {
-        if let Some(nor_val) = compound_nor
-            && let Some(items) = nor_val.as_array()
-        {
-            for item in items {
-                let conditions = Self::parse_compound_conditions(item, table);
-                rows.retain(|row| !Self::row_matches_conditions(row, &conditions));
+        if let Some(nor_val) = compound_nor {
+            if let Some(items) = nor_val.as_array() {
+                for item in items {
+                    let conditions = Self::parse_compound_conditions(item, table);
+                    rows.retain(|row| !Self::row_matches_conditions(row, &conditions));
+                }
             }
         }
     }
 
     /// 应用 $and：保留同时满足所有条件组的行（交集语义，逐组过滤）
     fn apply_compound_and(rows: &mut Vec<Row>, compound_and: Option<&Value>, table: &str) {
-        if let Some(and_val) = compound_and
-            && let Some(items) = and_val.as_array()
-        {
-            for item in items {
-                let conditions = Self::parse_compound_conditions(item, table);
-                rows.retain(|row| Self::row_matches_conditions(row, &conditions));
+        if let Some(and_val) = compound_and {
+            if let Some(items) = and_val.as_array() {
+                for item in items {
+                    let conditions = Self::parse_compound_conditions(item, table);
+                    rows.retain(|row| Self::row_matches_conditions(row, &conditions));
+                }
             }
         }
     }
@@ -221,10 +221,10 @@ impl DsqpExecutor {
             .map(|row| {
                 row.iter()
                     .filter(|(k, _)| {
-                        if let Some(fl) = field_list
-                            && !fl.iter().any(|f| f.as_str() == *k)
-                        {
-                            return false;
+                        if let Some(fl) = field_list {
+                            if !fl.iter().any(|f| f.as_str() == *k) {
+                                return false;
+                            }
                         }
                         true
                     })

@@ -21,7 +21,10 @@ fn test_bloom_filter_insert_and_check() {
     let mut filter = BloomFilter::new(1000, 0.01);
 
     filter.insert(b"test_key");
-    assert!(filter.might_contain(b"test_key"), "Inserted key should be found");
+    assert!(
+        filter.might_contain(b"test_key"),
+        "Inserted key should be found"
+    );
 }
 
 #[test]
@@ -47,7 +50,11 @@ fn test_bloom_filter_multiple_inserts() {
     // 验证所有插入的键
     for i in 0..100 {
         let key = format!("key_{}", i);
-        assert!(filter.might_contain(key.as_bytes()), "Key {} should be found", i);
+        assert!(
+            filter.might_contain(key.as_bytes()),
+            "Key {} should be found",
+            i
+        );
     }
 }
 
@@ -66,7 +73,10 @@ fn test_bloom_filter_single_byte_key() {
     let mut filter = BloomFilter::new(1000, 0.01);
 
     filter.insert(&[1u8]);
-    assert!(filter.might_contain(&[1u8]), "Single byte key should be found");
+    assert!(
+        filter.might_contain(&[1u8]),
+        "Single byte key should be found"
+    );
 }
 
 #[test]
@@ -75,7 +85,10 @@ fn test_bloom_filter_large_key() {
 
     let large_key = vec![1u8; 10000];
     filter.insert(&large_key);
-    assert!(filter.might_contain(&large_key), "Large key should be found");
+    assert!(
+        filter.might_contain(&large_key),
+        "Large key should be found"
+    );
 }
 
 #[test]
@@ -84,7 +97,10 @@ fn test_bloom_filter_unicode_key() {
 
     let unicode_key = "键_unicode_🎉";
     filter.insert(unicode_key.as_bytes());
-    assert!(filter.might_contain(unicode_key.as_bytes()), "Unicode key should be found");
+    assert!(
+        filter.might_contain(unicode_key.as_bytes()),
+        "Unicode key should be found"
+    );
 }
 
 // ==================== 容量测试 ====================
@@ -101,7 +117,11 @@ fn test_bloom_filter_small_capacity() {
     // 验证插入的键
     for i in 0..10 {
         let key = format!("key_{}", i);
-        assert!(filter.might_contain(key.as_bytes()), "Key {} should be found in small filter", i);
+        assert!(
+            filter.might_contain(key.as_bytes()),
+            "Key {} should be found in small filter",
+            i
+        );
     }
 }
 
@@ -117,7 +137,11 @@ fn test_bloom_filter_large_capacity() {
     // 验证插入的键
     for i in 0..1000 {
         let key = format!("key_{}", i);
-        assert!(filter.might_contain(key.as_bytes()), "Key {} should be found in large filter", i);
+        assert!(
+            filter.might_contain(key.as_bytes()),
+            "Key {} should be found in large filter",
+            i
+        );
     }
 }
 
@@ -133,7 +157,11 @@ fn test_bloom_filter_very_low_false_positive_rate() {
     // 验证插入的键
     for i in 0..100 {
         let key = format!("key_{}", i);
-        assert!(filter.might_contain(key.as_bytes()), "Key {} should be found with low FP rate", i);
+        assert!(
+            filter.might_contain(key.as_bytes()),
+            "Key {} should be found with low FP rate",
+            i
+        );
     }
 }
 
@@ -149,7 +177,11 @@ fn test_bloom_filter_high_false_positive_rate() {
     // 验证插入的键
     for i in 0..100 {
         let key = format!("key_{}", i);
-        assert!(filter.might_contain(key.as_bytes()), "Key {} should be found with high FP rate", i);
+        assert!(
+            filter.might_contain(key.as_bytes()),
+            "Key {} should be found with high FP rate",
+            i
+        );
     }
 }
 
@@ -177,7 +209,11 @@ fn test_bloom_filter_false_positive_rate() {
     // 误报率应该接近 1%
     let fp_rate = false_positives as f64 / 10000.0;
     // 允许一定的误差范围
-    assert!(fp_rate < 0.05, "False positive rate {} should be less than 5%", fp_rate);
+    assert!(
+        fp_rate < 0.05,
+        "False positive rate {} should be less than 5%",
+        fp_rate
+    );
 }
 
 // ==================== 并发测试 ====================
@@ -188,16 +224,18 @@ fn test_bloom_filter_concurrent_insert() {
 
     let filter = Arc::new(Mutex::new(BloomFilter::new(10000, 0.01)));
 
-    let handles: Vec<_> = (0..10).map(|i| {
-        let filter = Arc::clone(&filter);
-        std::thread::spawn(move || {
-            let mut f = filter.lock().unwrap();
-            for j in 0..100 {
-                let key = format!("thread_{}_key_{}", i, j);
-                f.insert(key.as_bytes());
-            }
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            let filter = Arc::clone(&filter);
+            std::thread::spawn(move || {
+                let mut f = filter.lock().unwrap();
+                for j in 0..100 {
+                    let key = format!("thread_{}_key_{}", i, j);
+                    f.insert(key.as_bytes());
+                }
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         handle.join().unwrap();
@@ -226,7 +264,11 @@ fn test_bloom_filter_insert_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 5, "10000 inserts should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 5,
+        "10000 inserts should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
@@ -246,5 +288,9 @@ fn test_bloom_filter_check_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 5, "10000 checks should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 5,
+        "10000 checks should be fast, took {:?}",
+        duration
+    );
 }

@@ -5,7 +5,7 @@
 //! contains/insert 在合法配置下保持无假阴性。
 
 use crate::storage::quotient_filter::QuotientFilter;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // ══════════════════════════════════════════════════════════════
 // 维度 E（异常·移位溢出）：quotient_bits >= 64 触发 1 << quotient_bits 溢出
@@ -67,10 +67,7 @@ fn bughunt05_remainder_bits_zero_no_false_negative() {
         qf.contains(b"apple"),
         "remainder_bits=0 时 apple 应存在（即使 remainder 被截断，quotient 仍区分）"
     );
-    assert!(
-        qf.contains(b"banana"),
-        "remainder_bits=0 时 banana 应存在"
-    );
+    assert!(qf.contains(b"banana"), "remainder_bits=0 时 banana 应存在");
 }
 
 // ══════════════════════════════════════════════════════════════

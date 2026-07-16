@@ -119,15 +119,16 @@ impl BitcaskBackend {
                         .map_err(|e| PksError::StorageError(e.to_string()))?;
                     // 先解封 sealed bytes 再反序列化（rollback bug 修复：
                     // snapshot 存的是 sealed 格式，不能直接 deserialize）
-                    if let Ok(plain) = self.open_value_bytes(bytes)
-                        && let Some(row) =
+                    if let Ok(plain) = self.open_value_bytes(bytes) {
+                        if let Some(row) =
                             deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
-                    {
-                        self.record_cache
-                            .write()
-                            .entry(table.to_string())
-                            .or_default()
-                            .insert(key_val, Arc::new(row));
+                        {
+                            self.record_cache
+                                .write()
+                                .entry(table.to_string())
+                                .or_default()
+                                .insert(key_val, Arc::new(row));
+                        }
                     }
                 }
             }

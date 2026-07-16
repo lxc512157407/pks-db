@@ -306,15 +306,15 @@ impl DsqpExecutor {
     fn extract_snapshot_row_for_update(
         snap: &serde_json::Value,
     ) -> (serde_json::Value, HashMap<String, serde_json::Value>) {
-        if let Some(arr) = snap.as_array()
-            && let Some(first) = arr.first()
-        {
-            // 用 id 字段定位行（PKS-DB 绝大多数表用 id 做主键）
-            let filters = first
-                .get("id")
-                .map(|id| HashMap::from([("id".to_string(), id.clone())]))
-                .unwrap_or_default();
-            return (first.clone(), filters);
+        if let Some(arr) = snap.as_array() {
+            if let Some(first) = arr.first() {
+                // 用 id 字段定位行（PKS-DB 绝大多数表用 id 做主键）
+                let filters = first
+                    .get("id")
+                    .map(|id| HashMap::from([("id".to_string(), id.clone())]))
+                    .unwrap_or_default();
+                return (first.clone(), filters);
+            }
         }
         (snap.clone(), HashMap::new())
     }

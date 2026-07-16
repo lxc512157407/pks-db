@@ -378,8 +378,9 @@ fn arb_json_value() -> impl Strategy<Value = serde_json::Value> {
         Just(Value::Null),
         any::<bool>().prop_map(Value::Bool),
         any::<i64>().prop_map(|i| json!(i)),
-        (-1_000_000.0f64..1_000_000.0)
-            .prop_map(|f| serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::Null)),
+        (-1_000_000.0f64..1_000_000.0).prop_map(|f| serde_json::Number::from_f64(f)
+            .map(Value::Number)
+            .unwrap_or(Value::Null)),
         "[a-z]{0,10}".prop_map(Value::String),
     ];
     leaf.prop_recursive(2, 12, 4, |inner| {

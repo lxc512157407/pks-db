@@ -37,9 +37,7 @@ fn exercise_filter_harness(data: &[u8]) -> bool {
 
 /// 对单个字节输入执行 validate harness 等价逻辑，返回是否发生 panic。
 fn exercise_validate_harness(data: &[u8]) -> bool {
-    if let Ok(req) =
-        serde_json::from_slice::<crate::protocol::request::DsqpRequest>(data)
-    {
+    if let Ok(req) = serde_json::from_slice::<crate::protocol::request::DsqpRequest>(data) {
         std::panic::catch_unwind(|| {
             let _ = validate_request_default(&req);
         })

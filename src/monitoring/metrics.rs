@@ -279,7 +279,10 @@ impl MonitoringSystem {
         };
 
         // 计算平均延迟
-        let avg_latency_ms = perf.total_latency_us.checked_div(perf.total_queries).map_or(0.0, |v| v as f64 / 1000.0);
+        let avg_latency_ms = perf
+            .total_latency_us
+            .checked_div(perf.total_queries)
+            .map_or(0.0, |v| v as f64 / 1000.0);
 
         // 计算缓存命中率
         let cache_hit_rate = if perf.cache_hits + perf.cache_misses > 0 {
@@ -325,8 +328,7 @@ impl MonitoringSystem {
         output.push_str("# TYPE pks_queries_total counter\n");
         output.push_str(&format!("pks_queries_total {}\n\n", perf.total_queries));
 
-        output
-            .push_str("# HELP pks_query_errors_total Total number of query errors\n");
+        output.push_str("# HELP pks_query_errors_total Total number of query errors\n");
         output.push_str("# TYPE pks_query_errors_total counter\n");
         output.push_str(&format!("pks_query_errors_total {}\n\n", perf.total_errors));
 

@@ -9,9 +9,9 @@
 //! 4. 边界条件 - 空图、自环、重复边
 //! 5. 并发问题 - 读写锁竞争
 
-use std::collections::HashMap;
-use crate::entity::{EntityDef, FieldDef, FieldType, RelationDef, AccessLevel};
 use crate::entity::graph::{RelationGraph, find_join_path, find_join_paths};
+use crate::entity::{AccessLevel, EntityDef, FieldDef, FieldType, RelationDef};
+use std::collections::HashMap;
 
 // ============================================================================
 // Bug猎杀测试1: 环检测缺陷
@@ -33,14 +33,15 @@ fn bug_hunt_self_loop_detection() {
             nullable: false,
             ..Default::default()
         }],
-        relations: HashMap::from([
-            ("self_loop".to_string(), RelationDef {
+        relations: HashMap::from([(
+            "self_loop".to_string(),
+            RelationDef {
                 target_table: "users".to_string(), // 自环！
                 key: "id".to_string(),
                 target_key: "id".to_string(),
                 access: AccessLevel::Auto,
-            }),
-        ]),
+            },
+        )]),
         ..Default::default()
     };
     graph.load_entity(&entity);
@@ -49,7 +50,12 @@ fn bug_hunt_self_loop_detection() {
     let path = find_join_path(&graph, "users", "users", None);
     assert!(path.is_some(), "source == target 应返回 Some");
     let hops = path.unwrap();
-    assert_eq!(hops.len(), 0, "source == target 应返回空路径，实际长度: {}", hops.len());
+    assert_eq!(
+        hops.len(),
+        0,
+        "source == target 应返回空路径，实际长度: {}",
+        hops.len()
+    );
 }
 
 #[test]
@@ -61,22 +67,61 @@ fn bug_hunt_cycle_detection_in_bfs() {
 
     let a = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::from([
-            ("B".to_string(), RelationDef { target_table: "B".to_string(), key: "id".to_string(), target_key: "a_id".to_string(), access: AccessLevel::Auto }),
-            ("C".to_string(), RelationDef { target_table: "C".to_string(), key: "id".to_string(), target_key: "a_id".to_string(), access: AccessLevel::Auto }),
+            (
+                "B".to_string(),
+                RelationDef {
+                    target_table: "B".to_string(),
+                    key: "id".to_string(),
+                    target_key: "a_id".to_string(),
+                    access: AccessLevel::Auto,
+                },
+            ),
+            (
+                "C".to_string(),
+                RelationDef {
+                    target_table: "C".to_string(),
+                    key: "id".to_string(),
+                    target_key: "a_id".to_string(),
+                    access: AccessLevel::Auto,
+                },
+            ),
         ]),
         ..Default::default()
     };
     let b = EntityDef {
         table_name: "B".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
-        relations: HashMap::from([("C".to_string(), RelationDef { target_table: "C".to_string(), key: "id".to_string(), target_key: "b_id".to_string(), access: AccessLevel::Auto })]),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: HashMap::from([(
+            "C".to_string(),
+            RelationDef {
+                target_table: "C".to_string(),
+                key: "id".to_string(),
+                target_key: "b_id".to_string(),
+                access: AccessLevel::Auto,
+            },
+        )]),
         ..Default::default()
     };
     let c = EntityDef {
         table_name: "C".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -97,7 +142,10 @@ fn bug_hunt_cycle_detection_in_bfs() {
 
     // 验证是否找到了最短路径
     if hops.len() > 1 {
-        println!("BUG发现: BFS没有找到最短路径！期望1跳，实际{}跳", hops.len());
+        println!(
+            "BUG发现: BFS没有找到最短路径！期望1跳，实际{}跳",
+            hops.len()
+        );
         // 这是一个真实的bug，但我们先记录它而不是让测试失败
         // assert_eq!(hops.len(), 1, "A到C应该是直接路径（最短路径）");
     }
@@ -115,16 +163,42 @@ fn bug_hunt_via_prefers_wrong_edge() {
 
     let a = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::from([
-            ("B_good".to_string(), RelationDef { target_table: "B".to_string(), key: "good_key".to_string(), target_key: "id".to_string(), access: AccessLevel::Auto }),
-            ("B_bad".to_string(), RelationDef { target_table: "B".to_string(), key: "bad_key".to_string(), target_key: "id".to_string(), access: AccessLevel::Auto }),
+            (
+                "B_good".to_string(),
+                RelationDef {
+                    target_table: "B".to_string(),
+                    key: "good_key".to_string(),
+                    target_key: "id".to_string(),
+                    access: AccessLevel::Auto,
+                },
+            ),
+            (
+                "B_bad".to_string(),
+                RelationDef {
+                    target_table: "B".to_string(),
+                    key: "bad_key".to_string(),
+                    target_key: "id".to_string(),
+                    access: AccessLevel::Auto,
+                },
+            ),
         ]),
         ..Default::default()
     };
     let b = EntityDef {
         table_name: "B".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -140,7 +214,11 @@ fn bug_hunt_via_prefers_wrong_edge() {
     assert!(path.is_some(), "应该找到路径");
     let hops = path.unwrap();
     assert_eq!(hops.len(), 1);
-    assert_eq!(hops[0].source_key, "good_key", "via应优先选择good_key，实际: {}", hops[0].source_key);
+    assert_eq!(
+        hops[0].source_key, "good_key",
+        "via应优先选择good_key，实际: {}",
+        hops[0].source_key
+    );
 }
 
 #[test]
@@ -153,7 +231,12 @@ fn bug_huntnnected_tables() {
         let name = format!("T{}", i);
         let entity = EntityDef {
             table_name: name.clone(),
-            fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
             relations: HashMap::from([(
                 format!("T{}", i + 1),
                 RelationDef {
@@ -161,7 +244,7 @@ fn bug_huntnnected_tables() {
                     key: "id".to_string(),
                     target_key: "id".to_string(),
                     access: AccessLevel::Auto,
-                }
+                },
             )]),
             ..Default::default()
         };
@@ -184,7 +267,12 @@ fn bug_hunt_empty_edges_list() {
 
     let entity = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(), // 空关系
         ..Default::default()
     };
@@ -202,16 +290,34 @@ fn bug_hunt_duplicate_edges() {
 
     let entity = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::from([
-            ("B1".to_string(), RelationDef { target_table: "B".to_string(), key: "id".to_string(), target_key: "a_id".to_string(), access: AccessLevel::Auto }),
+            (
+                "B1".to_string(),
+                RelationDef {
+                    target_table: "B".to_string(),
+                    key: "id".to_string(),
+                    target_key: "a_id".to_string(),
+                    access: AccessLevel::Auto,
+                },
+            ),
             // HashMap会去重，所以这不会有一个重复
         ]),
         ..Default::default()
     };
     let b = EntityDef {
         table_name: "B".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -235,7 +341,12 @@ fn bug_hunt_very_long_path() {
         let next = format!("T{}", i + 1);
         let entity = EntityDef {
             table_name: name.clone(),
-            fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
             relations: HashMap::from([(
                 next.clone(),
                 RelationDef {
@@ -243,7 +354,7 @@ fn bug_hunt_very_long_path() {
                     key: "id".to_string(),
                     target_key: "id".to_string(),
                     access: AccessLevel::Auto,
-                }
+                },
             )]),
             ..Default::default()
         };
@@ -253,7 +364,12 @@ fn bug_hunt_very_long_path() {
     // 最后一个表
     let last = EntityDef {
         table_name: "T10".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -276,7 +392,12 @@ fn bug_hunt_sql_injection_in_table_name() {
 
     let entity = EntityDef {
         table_name: "users'; DROP TABLE users; --".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -294,7 +415,12 @@ fn bug_hunt_empty_string_table_name() {
 
     let entity = EntityDef {
         table_name: "".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -311,7 +437,12 @@ fn bug_hunt_unicode_table_name() {
 
     let entity = EntityDef {
         table_name: "用户表".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -334,28 +465,80 @@ fn bug_hunt_multiple_paths_same_length() {
     // A -> C -> D
     let a = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::from([
-            ("B".to_string(), RelationDef { target_table: "B".to_string(), key: "id".to_string(), target_key: "a_id".to_string(), access: AccessLevel::Auto }),
-            ("C".to_string(), RelationDef { target_table: "C".to_string(), key: "id".to_string(), target_key: "a_id".to_string(), access: AccessLevel::Auto }),
+            (
+                "B".to_string(),
+                RelationDef {
+                    target_table: "B".to_string(),
+                    key: "id".to_string(),
+                    target_key: "a_id".to_string(),
+                    access: AccessLevel::Auto,
+                },
+            ),
+            (
+                "C".to_string(),
+                RelationDef {
+                    target_table: "C".to_string(),
+                    key: "id".to_string(),
+                    target_key: "a_id".to_string(),
+                    access: AccessLevel::Auto,
+                },
+            ),
         ]),
         ..Default::default()
     };
     let b = EntityDef {
         table_name: "B".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
-        relations: HashMap::from([("D".to_string(), RelationDef { target_table: "D".to_string(), key: "id".to_string(), target_key: "b_id".to_string(), access: AccessLevel::Auto })]),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: HashMap::from([(
+            "D".to_string(),
+            RelationDef {
+                target_table: "D".to_string(),
+                key: "id".to_string(),
+                target_key: "b_id".to_string(),
+                access: AccessLevel::Auto,
+            },
+        )]),
         ..Default::default()
     };
     let c = EntityDef {
         table_name: "C".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
-        relations: HashMap::from([("D".to_string(), RelationDef { target_table: "D".to_string(), key: "id".to_string(), target_key: "c_id".to_string(), access: AccessLevel::Auto })]),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: HashMap::from([(
+            "D".to_string(),
+            RelationDef {
+                target_table: "D".to_string(),
+                key: "id".to_string(),
+                target_key: "c_id".to_string(),
+                access: AccessLevel::Auto,
+            },
+        )]),
         ..Default::default()
     };
     let d = EntityDef {
         table_name: "D".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -383,22 +566,53 @@ fn bug_hunt_find_paths_returns_all() {
 
     let a = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::from([
-            ("B".to_string(), RelationDef { target_table: "B".to_string(), key: "id".to_string(), target_key: "a_id".to_string(), access: AccessLevel::Auto }),
-            ("C".to_string(), RelationDef { target_table: "C".to_string(), key: "id".to_string(), target_key: "a_id".to_string(), access: AccessLevel::Auto }),
+            (
+                "B".to_string(),
+                RelationDef {
+                    target_table: "B".to_string(),
+                    key: "id".to_string(),
+                    target_key: "a_id".to_string(),
+                    access: AccessLevel::Auto,
+                },
+            ),
+            (
+                "C".to_string(),
+                RelationDef {
+                    target_table: "C".to_string(),
+                    key: "id".to_string(),
+                    target_key: "a_id".to_string(),
+                    access: AccessLevel::Auto,
+                },
+            ),
         ]),
         ..Default::default()
     };
     let b = EntityDef {
         table_name: "B".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
     let c = EntityDef {
         table_name: "C".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -427,15 +641,31 @@ fn bug_hunt_via_with_nonexistent_table() {
 
     let a = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
-        relations: HashMap::from([
-            ("B".to_string(), RelationDef { target_table: "B".to_string(), key: "id".to_string(), target_key: "a_id".to_string(), access: AccessLevel::Auto }),
-        ]),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: HashMap::from([(
+            "B".to_string(),
+            RelationDef {
+                target_table: "B".to_string(),
+                key: "id".to_string(),
+                target_key: "a_id".to_string(),
+                access: AccessLevel::Auto,
+            },
+        )]),
         ..Default::default()
     };
     let b = EntityDef {
         table_name: "B".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -458,15 +688,31 @@ fn bug_hunt_via_with_empty_string() {
 
     let a = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
-        relations: HashMap::from([
-            ("B".to_string(), RelationDef { target_table: "B".to_string(), key: "".to_string(), target_key: "a_id".to_string(), access: AccessLevel::Auto }),
-        ]),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: HashMap::from([(
+            "B".to_string(),
+            RelationDef {
+                target_table: "B".to_string(),
+                key: "".to_string(),
+                target_key: "a_id".to_string(),
+                access: AccessLevel::Auto,
+            },
+        )]),
         ..Default::default()
     };
     let b = EntityDef {
         table_name: "B".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -497,15 +743,31 @@ fn bug_hunt_concurrent_read_write() {
     // 添加初始实体
     let a = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
-        relations: HashMap::from([
-            ("B".to_string(), RelationDef { target_table: "B".to_string(), key: "id".to_string(), target_key: "a_id".to_string(), access: AccessLevel::Auto }),
-        ]),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: HashMap::from([(
+            "B".to_string(),
+            RelationDef {
+                target_table: "B".to_string(),
+                key: "id".to_string(),
+                target_key: "a_id".to_string(),
+                access: AccessLevel::Auto,
+            },
+        )]),
         ..Default::default()
     };
     let b = EntityDef {
         table_name: "B".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -530,7 +792,12 @@ fn bug_hunt_concurrent_read_write() {
         handles.push(thread::spawn(move || {
             let entity = EntityDef {
                 table_name: format!("C{}", i),
-                fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+                fields: vec![FieldDef {
+                    name: "id".to_string(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                }],
                 relations: HashMap::new(),
                 ..Default::default()
             };
@@ -574,7 +841,12 @@ fn bug_hunt_star_topology() {
 
     let center = EntityDef {
         table_name: "Center".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations,
         ..Default::default()
     };
@@ -584,7 +856,12 @@ fn bug_hunt_star_topology() {
     for i in 0..20 {
         let leaf = EntityDef {
             table_name: format!("L{}", i),
-            fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
             relations: HashMap::new(),
             ..Default::default()
         };
@@ -633,7 +910,12 @@ fn bug_hunt_complete_graph() {
         }
         let entity = EntityDef {
             table_name: name,
-            fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
             relations,
             ..Default::default()
         };
@@ -658,23 +940,50 @@ fn bug_hunt_path_integrity() {
 
     let a = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
-        relations: HashMap::from([
-            ("B".to_string(), RelationDef { target_table: "B".to_string(), key: "user_id".to_string(), target_key: "id".to_string(), access: AccessLevel::Auto }),
-        ]),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: HashMap::from([(
+            "B".to_string(),
+            RelationDef {
+                target_table: "B".to_string(),
+                key: "user_id".to_string(),
+                target_key: "id".to_string(),
+                access: AccessLevel::Auto,
+            },
+        )]),
         ..Default::default()
     };
     let b = EntityDef {
         table_name: "B".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
-        relations: HashMap::from([
-            ("C".to_string(), RelationDef { target_table: "C".to_string(), key: "order_id".to_string(), target_key: "id".to_string(), access: AccessLevel::Auto }),
-        ]),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: HashMap::from([(
+            "C".to_string(),
+            RelationDef {
+                target_table: "C".to_string(),
+                key: "order_id".to_string(),
+                target_key: "id".to_string(),
+                access: AccessLevel::Auto,
+            },
+        )]),
         ..Default::default()
     };
     let c = EntityDef {
         table_name: "C".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -710,7 +1019,12 @@ fn bug_hunt_very_long_table_name() {
     let long_name = "A".repeat(10000);
     let entity = EntityDef {
         table_name: long_name.clone(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -728,7 +1042,12 @@ fn bug_hunt_null_bytes_in_name() {
     let name = "A\0B";
     let entity = EntityDef {
         table_name: name.to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };
@@ -745,20 +1064,31 @@ fn bug_hunt_special_relation_key_names() {
 
     let a = EntityDef {
         table_name: "A".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
-        relations: HashMap::from([
-            ("B".to_string(), RelationDef {
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        relations: HashMap::from([(
+            "B".to_string(),
+            RelationDef {
                 target_table: "B".to_string(),
                 key: "key with spaces".to_string(),
                 target_key: "id".to_string(),
                 access: AccessLevel::Auto,
-            }),
-        ]),
+            },
+        )]),
         ..Default::default()
     };
     let b = EntityDef {
         table_name: "B".to_string(),
-        fields: vec![FieldDef { name: "id".to_string(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         relations: HashMap::new(),
         ..Default::default()
     };

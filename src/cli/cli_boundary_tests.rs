@@ -9,7 +9,7 @@
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA + 精确断言
 
-use crate::cli::{run, cmd_init, cmd_exec, cmd_stats, CliError};
+use crate::cli::{CliError, cmd_exec, cmd_init, cmd_stats, run};
 use tempfile::TempDir;
 
 /// 创建参数向量
@@ -160,7 +160,12 @@ mod cli_exec_tests {
         let db_path = temp_dir.path().join("test.db");
         let json_path = temp_dir.path().join("query.json");
 
-        let args = make_args(&["pks-cli", "exec", db_path.to_str().unwrap(), json_path.to_str().unwrap()]);
+        let args = make_args(&[
+            "pks-cli",
+            "exec",
+            db_path.to_str().unwrap(),
+            json_path.to_str().unwrap(),
+        ]);
         let result = cmd_exec(&args);
         assert!(result.is_err(), "不存在的 JSON 文件应返回错误");
     }
@@ -175,7 +180,12 @@ mod cli_exec_tests {
         // 创建无效 JSON 文件
         fs::write(&json_path, "invalid json").expect("写入失败");
 
-        let args = make_args(&["pks-cli", "exec", db_path.to_str().unwrap(), json_path.to_str().unwrap()]);
+        let args = make_args(&[
+            "pks-cli",
+            "exec",
+            db_path.to_str().unwrap(),
+            json_path.to_str().unwrap(),
+        ]);
         let result = cmd_exec(&args);
         assert!(result.is_err(), "无效 JSON 应返回错误");
     }
@@ -198,7 +208,12 @@ mod cli_exec_tests {
         }"#;
         fs::write(&json_path, query_json).expect("写入失败");
 
-        let args = make_args(&["pks-cli", "exec", db_path.to_str().unwrap(), json_path.to_str().unwrap()]);
+        let args = make_args(&[
+            "pks-cli",
+            "exec",
+            db_path.to_str().unwrap(),
+            json_path.to_str().unwrap(),
+        ]);
         let result = cmd_exec(&args);
         // 执行可能成功或失败（取决于表是否存在）
         let _ = result;

@@ -9,9 +9,7 @@
 
 use std::sync::Mutex;
 
-use pks_db::executor::learner::{
-    NoopUnifiedLearner, TableStatsSnapshot, UnifiedLearner,
-};
+use pks_db::executor::learner::{NoopUnifiedLearner, TableStatsSnapshot, UnifiedLearner};
 
 #[test]
 fn table_stats_snapshot_default() {

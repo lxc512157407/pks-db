@@ -1,7 +1,9 @@
 //! crypto/sm9/pairing/frobenius.rs 覆盖率驱动测试
 
 use crate::crypto::ec::Sm9Curve;
-use crate::crypto::sm9::{ec2_is_on_curve, g2_frobenius_p, g2_frobenius_p2_neg, g2_generator, EcPoint2};
+use crate::crypto::sm9::{
+    EcPoint2, ec2_is_on_curve, g2_frobenius_p, g2_frobenius_p2_neg, g2_generator,
+};
 
 fn get_curve() -> Sm9Curve {
     Sm9Curve::params()

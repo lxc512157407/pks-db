@@ -1,0 +1,106 @@
+# 自动生成变更日志工作流（顶级开源项目必备）
+name: Release Notes Generator
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号'
+        required: true
+        type: string
+
+jobs:
+  generate-changelog:
+    name: Generate Release Notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # 获取完整历史
+
+      - name: Generate changelog
+        id: changelog
+        run: |
+          VERSION=${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          VERSION=${VERSION#v}  # 去掉v前缀
+
+          echo "## 🎉 PKS-DB $VERSION 发布说明" > release-notes.md
+          echo "" >> release-notes.md
+          echo "### 📦 下载" >> release-notes.md
+          echo "" >> release-notes.md
+          echo '```bash' >> release-notes.md
+          echo "cargo add pks-db --version $VERSION" >> release-notes.md
+          echo '```' >> release-notes.md
+          echo "" >> release-notes.md
+          echo "### ✨ 主要变更" >> release-notes.md
+          echo "" >> release-notes.md
+
+          # 获取上一个tag
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+
+          if [ -n "$PREV_TAG" ]; then
+            echo "从 $PREV_TAG 到 $VERSION 的变更：" >> release-notes.md
+            echo "" >> release-notes.md
+
+            # 统计提交数量
+            COMMITS=$(git log --oneline $PREV_TAG..HEAD | wc -l)
+            echo "- 共 $COMMITS 个提交" >> release-notes.md
+            echo "" >> release-notes.md
+
+            # 按类型分类提交
+            echo "#### 🚀 新功能" >> release-notes.md
+            git log --format=%s $PREV_TAG..HEAD | grep -E '^feat:' | sed 's/^feat:/• /' | head -10 >> release-notes.md || echo "无" >> release-notes.md
+            echo "" >> release-notes.md
+
+            echo "#### 🐛 Bug修复" >> release-notes.md
+            git log --format=%s $PREV_TAG..HEAD | grep -E '^fix:' | sed 's/^fix:/• /' | head -10 >> release-notes.md || echo "无" >> release-notes.md
+            echo "" >> release-notes.md
+
+            echo "#### ⚡ 性能优化" >> release-notes.md
+            git log --format=%s $PREV_TAG..HEAD | grep -E '^perf:' | sed 's/^perf:/• /' | head -10 >> release-notes.md || echo "无" >> release-notes.md
+            echo "" >> release-notes.md
+
+            echo "#### 🔒 安全修复" >> release-notes.md
+            git log --format=%s $PREV_TAG..HEAD | grep -E '^security:' | sed 's/^security:/• /' | head -10 >> release-notes.md || echo "无" >> release-notes.md
+            echo "" >> release-notes.md
+          else
+            echo "这是首次发布 🎉" >> release-notes.md
+            echo "" >> release-notes.md
+            echo "PKS-DB 是专为 AI Agent 设计的原生嵌入式数据库，支持 DSQP 协议直译执行。" >> release-notes.md
+          fi
+
+          echo "" >> release-notes.md
+          echo "### 👥 贡献者" >> release-notes.md
+          echo "" >> release-notes.md
+          git shortlog -sn $PREV_TAG..HEAD 2>/dev/null | awk '{print "- @" $2}' | head -10 >> release-notes.md || echo "感谢所有贡献者！" >> release-notes.md
+
+          echo "" >> release-notes.md
+          echo "### 📚 完整变更日志" >> release-notes.md
+          echo "[查看完整变更日志](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)" >> release-notes.md
+
+          # 保存到环境变量供后续步骤使用
+          {
+            echo 'content<<EOF'
+            cat release-notes.md
+            echo EOF
+          } >> $GITHUB_OUTPUT
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v1
+        with:
+          body: ${{ steps.changelog.outputs.content }}
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes-${{ github.sha }}
+          path: release-notes.md
+          retention-days: 90

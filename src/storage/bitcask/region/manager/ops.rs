@@ -147,11 +147,11 @@ impl RegionManager {
                 meta.key_zone.update(key);
                 // append 路径无 schema（Namespace 记录在 region 封存时才统一扫描），
                 // V2 格式在此阶段返回 None，由封存时 build_sorted_indexes 补全。
-                if let Some(row) = parse_value_to_json(value, None)
-                    && let Some(obj) = row.as_object()
-                {
-                    for (field, val) in obj {
-                        meta.field_zone.update_from_value(field, val);
+                if let Some(row) = parse_value_to_json(value, None) {
+                    if let Some(obj) = row.as_object() {
+                        for (field, val) in obj {
+                            meta.field_zone.update_from_value(field, val);
+                        }
                     }
                 }
             }

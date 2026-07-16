@@ -9,7 +9,7 @@
 //! 6. 序列化/反序列化往返一致性
 
 use crate::storage::bloom::{BloomFilter, FieldBloomFilters};
-use serde_json::{to_value, from_value};
+use serde_json::{from_value, to_value};
 
 #[test]
 fn test_bloom_constructor_expected_items_zero() {
@@ -32,8 +32,13 @@ fn test_bloom_constructor_expected_items_max() {
     // 计算验证：num_bits = ceil(-n * ln(p) / ln2^2)
     // n = u32::MAX ≈ 4.29e9, p = 0.01
     // 预期 num_bits 会非常大但不应该溢出
-    let expected_bits = ((-(u32::MAX as f64) * 0.01_f64.ln()) / (std::f64::consts::LN_2.powi(2))).ceil() as u32;
-    assert_eq!(bf.num_bits(), expected_bits.max(64), "位数组大小应该匹配计算值");
+    let expected_bits =
+        ((-(u32::MAX as f64) * 0.01_f64.ln()) / (std::f64::consts::LN_2.powi(2))).ceil() as u32;
+    assert_eq!(
+        bf.num_bits(),
+        expected_bits.max(64),
+        "位数组大小应该匹配计算值"
+    );
 }
 
 #[test]
@@ -48,7 +53,10 @@ fn test_bloom_fp_rate_zero() {
     for i in 0..100 {
         bf.insert(format!("key_{}", i).as_bytes());
     }
-    assert!(bf.might_contain("key_50".as_bytes()), "插入的值应该能查询到");
+    assert!(
+        bf.might_contain("key_50".as_bytes()),
+        "插入的值应该能查询到"
+    );
 }
 
 #[test]
@@ -69,7 +77,11 @@ fn test_bloom_fp_rate_half() {
     let bf2 = BloomFilter::new(1000, 0.8);
 
     // 两者应该产生相同结果（都被 clamp 到 0.5）
-    assert_eq!(bf1.num_bits(), bf2.num_bits(), "0.5 和 0.8 都应该 clamp 到 0.5");
+    assert_eq!(
+        bf1.num_bits(),
+        bf2.num_bits(),
+        "0.5 和 0.8 都应该 clamp 到 0.5"
+    );
     assert_eq!(bf1.num_hashes(), bf2.num_hashes(), "hash 数量应该相同");
 }
 
@@ -114,7 +126,11 @@ fn test_bloom_from_raw_num_bits_zero() {
     // 应该回退到安全默认值，而不是保留 num_bits=0
     // BloomFilter::new(1, 0.01) 会产生: num_bits=64, num_hashes=30 (clamped to max)
     assert!(bf.num_bits() >= 64, "num_bits=0 应该触发回退");
-    assert_eq!(bf.num_hashes(), 30, "回退的 filter 应该有 30 个 hash (new(1, 0.01) 的结果)");
+    assert_eq!(
+        bf.num_hashes(),
+        30,
+        "回退的 filter 应该有 30 个 hash (new(1, 0.01) 的结果)"
+    );
     assert_eq!(bf.count(), 0, "回退的 filter count 应该为 0");
 }
 
@@ -243,8 +259,14 @@ fn test_bloom_hash_collision_scenario() {
     bf.insert(b"collision_test_2");
 
     // 验证都能查询到（即使碰撞，也需要设置所有位）
-    assert!(bf.might_contain(b"collision_test_1"), "collision_test_1 应该存在");
-    assert!(bf.might_contain(b"collision_test_2"), "collision_test_2 应该存在");
+    assert!(
+        bf.might_contain(b"collision_test_1"),
+        "collision_test_1 应该存在"
+    );
+    assert!(
+        bf.might_contain(b"collision_test_2"),
+        "collision_test_2 应该存在"
+    );
 }
 
 #[test]
@@ -395,14 +417,7 @@ fn test_bloom_unicode_keys() {
     let mut bf = BloomFilter::new(100, 0.01);
 
     // 测试各种 Unicode 字符
-    let unicode_keys = vec![
-        "测试中文",
-        "ТестРусский",
-        "TEST",
-        "🚀🌟",
-        "مرحبا",
-        "שלום",
-    ];
+    let unicode_keys = vec!["测试中文", "ТестРусский", "TEST", "🚀🌟", "مرحبا", "שלום"];
 
     for key in &unicode_keys {
         bf.insert(key.as_bytes());
@@ -439,6 +454,9 @@ fn test_bloom_all_bits_set() {
 // Helper function for generating simple random values
 fn simple_random() -> u32 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let seed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u32;
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u32;
     seed.wrapping_add(1)
 }

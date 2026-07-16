@@ -87,25 +87,26 @@ impl Index {
     /// 从 overflow 表中删除条目，处理退化回 OCCUPIED
     fn remove_from_overflow(inner: &ShardInner, slot: &Slot, hash: u64, key: &[u8]) -> Option<u64> {
         let mut overflow = inner.overflow();
-        if let Some(entries) = overflow.get_mut(&hash)
-            && let Some(pos) = entries.iter().position(|(k, _)| k == key)
-        {
-            let old = entries[pos].1;
-            entries.remove(pos);
-            if entries.is_empty() {
-                overflow.remove(&hash);
-                let orig = slot.acquire_write();
-                slot.state.store(STATE_TOMBSTONE, Ordering::Relaxed);
-                slot.release_write(orig);
-            } else if entries.len() == 1 {
-                let (_, off) = entries[0];
-                overflow.remove(&hash);
-                let orig = slot.acquire_write();
-                slot.state.store(STATE_OCCUPIED, Ordering::Relaxed);
-                slot.offset.store(off, Ordering::Relaxed);
-                slot.release_write(orig);
+        if let Some(entries) = overflow.get_mut(&hash) {
+            if let Some(pos) = entries.iter().position(|(k, _)| k == key) {
+                let old = entries[pos].1;
+                entries.remove(pos);
+                if entries.is_empty() {
+                    overflow.remove(&hash);
+                    let orig = slot.acquire_write();
+                    slot.state.store(STATE_TOMBSTONE, Ordering::Relaxed);
+                    slot.release_write(orig);
+                    return Some(old);
+                } else if entries.len() == 1 {
+                    let (_, off) = entries[0];
+                    overflow.remove(&hash);
+                    let orig = slot.acquire_write();
+                    slot.state.store(STATE_OCCUPIED, Ordering::Relaxed);
+                    slot.offset.store(off, Ordering::Relaxed);
+                    slot.release_write(orig);
+                    return Some(old);
+                }
             }
-            return Some(old);
         }
         None
     }

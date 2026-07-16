@@ -10,23 +10,50 @@ use crate::protocol::{DsqpError, DsqpErrorCode, DsqpSuggestion};
 fn error_code_as_str_4xx_variants_correct() {
     assert_eq!(DsqpErrorCode::TableNotFound.as_str(), "TABLE_NOT_FOUND");
     assert_eq!(DsqpErrorCode::FieldNotFound.as_str(), "FIELD_NOT_FOUND");
-    assert_eq!(DsqpErrorCode::OperationNotSupported.as_str(), "OPERATION_NOT_SUPPORTED");
+    assert_eq!(
+        DsqpErrorCode::OperationNotSupported.as_str(),
+        "OPERATION_NOT_SUPPORTED"
+    );
     assert_eq!(DsqpErrorCode::InvalidFilter.as_str(), "INVALID_FILTER");
     assert_eq!(DsqpErrorCode::InvalidType.as_str(), "INVALID_TYPE");
     assert_eq!(DsqpErrorCode::MissingRequired.as_str(), "MISSING_REQUIRED");
     assert_eq!(DsqpErrorCode::DuplicateKey.as_str(), "DUPLICATE_KEY");
     assert_eq!(DsqpErrorCode::NotFound.as_str(), "NOT_FOUND");
     assert_eq!(DsqpErrorCode::InvalidRequest.as_str(), "INVALID_REQUEST");
-    assert_eq!(DsqpErrorCode::CapacityExceeded.as_str(), "CAPACITY_EXCEEDED");
-    assert_eq!(DsqpErrorCode::ForeignKeyViolation.as_str(), "FOREIGN_KEY_VIOLATION");
-    assert_eq!(DsqpErrorCode::NotNullViolation.as_str(), "NOT_NULL_VIOLATION");
-    assert_eq!(DsqpErrorCode::TransactionNotFound.as_str(), "TRANSACTION_NOT_FOUND");
-    assert_eq!(DsqpErrorCode::TransactionConflict.as_str(), "TRANSACTION_CONFLICT");
-    assert_eq!(DsqpErrorCode::TransactionTimeout.as_str(), "TRANSACTION_TIMEOUT");
-    assert_eq!(DsqpErrorCode::ActionNotAllowed.as_str(), "ACTION_NOT_ALLOWED");
+    assert_eq!(
+        DsqpErrorCode::CapacityExceeded.as_str(),
+        "CAPACITY_EXCEEDED"
+    );
+    assert_eq!(
+        DsqpErrorCode::ForeignKeyViolation.as_str(),
+        "FOREIGN_KEY_VIOLATION"
+    );
+    assert_eq!(
+        DsqpErrorCode::NotNullViolation.as_str(),
+        "NOT_NULL_VIOLATION"
+    );
+    assert_eq!(
+        DsqpErrorCode::TransactionNotFound.as_str(),
+        "TRANSACTION_NOT_FOUND"
+    );
+    assert_eq!(
+        DsqpErrorCode::TransactionConflict.as_str(),
+        "TRANSACTION_CONFLICT"
+    );
+    assert_eq!(
+        DsqpErrorCode::TransactionTimeout.as_str(),
+        "TRANSACTION_TIMEOUT"
+    );
+    assert_eq!(
+        DsqpErrorCode::ActionNotAllowed.as_str(),
+        "ACTION_NOT_ALLOWED"
+    );
     assert_eq!(DsqpErrorCode::SsrfBlocked.as_str(), "SSRF_BLOCKED");
     assert_eq!(DsqpErrorCode::ConfirmRequired.as_str(), "CONFIRM_REQUIRED");
-    assert_eq!(DsqpErrorCode::BatchLimitExceeded.as_str(), "BATCH_LIMIT_EXCEEDED");
+    assert_eq!(
+        DsqpErrorCode::BatchLimitExceeded.as_str(),
+        "BATCH_LIMIT_EXCEEDED"
+    );
     assert_eq!(DsqpErrorCode::VectorDimLimit.as_str(), "VECTOR_DIM_LIMIT");
     assert_eq!(DsqpErrorCode::ResultTruncated.as_str(), "RESULT_TRUNCATED");
     assert_eq!(DsqpErrorCode::RateLimited.as_str(), "RATE_LIMITED");
@@ -38,7 +65,10 @@ fn error_code_as_str_4xx_variants_correct() {
 fn error_code_as_str_5xx_variants_correct() {
     assert_eq!(DsqpErrorCode::EngineError.as_str(), "ENGINE_ERROR");
     assert_eq!(DsqpErrorCode::Timeout.as_str(), "TIMEOUT");
-    assert_eq!(DsqpErrorCode::ServiceUnavailable.as_str(), "SERVICE_UNAVAILABLE");
+    assert_eq!(
+        DsqpErrorCode::ServiceUnavailable.as_str(),
+        "SERVICE_UNAVAILABLE"
+    );
     assert_eq!(DsqpErrorCode::CacheStale.as_str(), "CACHE_STALE");
     assert_eq!(DsqpErrorCode::InternalError.as_str(), "INTERNAL_ERROR");
 }

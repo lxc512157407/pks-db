@@ -7,8 +7,8 @@ use crate::storage::zone_map::ZoneMap;
 #[test]
 fn bug_float_boundary_comparison() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.1 + 0.2),  // 0.30000000000000004
-        max: ColumnValue::Float64(0.3),          // 0.3
+        min: ColumnValue::Float64(0.1 + 0.2), // 0.30000000000000004
+        max: ColumnValue::Float64(0.3),       // 0.3
         null_count: 0,
         distinct_count: 2,
     };

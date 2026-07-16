@@ -78,14 +78,16 @@ impl DsqpExecutor {
     /// 幂等检查 + 模式缓存检查 + 结果缓存查询
     fn check_idempotency_and_cache(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         // 幂等检查
-        if let Some(ref key) = req.idempotency_key
-            && let Ok(cache) = self.idempotency_cache().read()
-            && let Some((cached_resp, ts)) = cache.get(key)
-            && ts.elapsed().as_secs() < 86400
-        {
-            let mut resp = cached_resp.clone();
-            resp.trace_id = req.trace_id.clone();
-            return Ok(Some(resp));
+        if let Some(ref key) = req.idempotency_key {
+            if let Ok(cache) = self.idempotency_cache().read() {
+                if let Some((cached_resp, ts)) = cache.get(key) {
+                    if ts.elapsed().as_secs() < 86400 {
+                        let mut resp = cached_resp.clone();
+                        resp.trace_id = req.trace_id.clone();
+                        return Ok(Some(resp));
+                    }
+                }
+            }
         }
 
         // 缓存检查（仅 Select）

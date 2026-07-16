@@ -9,9 +9,9 @@
 //! - 与 decode 的编解码往返一致性（encode 端契约）
 
 use crate::storage::bitcask::format::{
-    decode_record, encode_frame,
+    FRAME_HEADER_SIZE, TAG_ENCRYPTED_BIT, TAG_INSERT, decode_record, encode_frame,
     encode_insert_payload, encode_namespace_payload, encode_remove_payload,
-    encode_vlog_insert_payload, FRAME_HEADER_SIZE, TAG_ENCRYPTED_BIT, TAG_INSERT,
+    encode_vlog_insert_payload,
 };
 use proptest::prelude::*;
 

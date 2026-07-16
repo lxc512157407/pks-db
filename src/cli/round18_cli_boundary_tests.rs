@@ -41,7 +41,11 @@ fn cli_no_args_returns_usage_error() {
     assert!(result.is_err(), "无参数应返回 Err");
     match result.unwrap_err() {
         CliError::Usage(msg) => {
-            assert!(msg.contains("缺少子命令"), "错误信息应提及缺少子命令: {}", msg);
+            assert!(
+                msg.contains("缺少子命令"),
+                "错误信息应提及缺少子命令: {}",
+                msg
+            );
         }
         CliError::Exec(_) => {
             panic!("无参数应返回 Usage 错误，而非 Exec 错误");
@@ -577,11 +581,7 @@ fn cli_empty_string_params(#[case] param: &str, #[case] cmd: &str) {
     let result = cli::run(&args);
 
     // 空参数应该返回错误，但不应该 panic
-    assert!(
-        result.is_err(),
-        "空字符串参数 '{}' 应返回错误",
-        param
-    );
+    assert!(result.is_err(), "空字符串参数 '{}' 应返回错误", param);
 }
 
 /// init 过多参数测试
@@ -622,7 +622,8 @@ fn cli_init_extra_params_ignored() {
 fn cli_exec_extra_params_ignored() {
     let temp_dir = std::env::temp_dir();
     let db_path = temp_dir.join("test_db.pks");
-    let json_path = setup_temp_test_file("query.json", r#"{"operation": "query", "table": "test"}"#);
+    let json_path =
+        setup_temp_test_file("query.json", r#"{"operation": "query", "table": "test"}"#);
 
     let args = vec![
         "pks-cli".to_string(),

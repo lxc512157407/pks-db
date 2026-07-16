@@ -122,10 +122,10 @@ impl CamalTuner {
 
         for _ in 0..rounds {
             let suggestions = self.tune_round();
-            if let Some(best) = suggestions.into_iter().next()
-                && best.improvement_pct > best_suggestion.improvement_pct
-            {
-                best_suggestion = best;
+            if let Some(best) = suggestions.into_iter().next() {
+                if best.improvement_pct > best_suggestion.improvement_pct {
+                    best_suggestion = best;
+                }
             }
         }
 

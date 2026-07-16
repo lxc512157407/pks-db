@@ -32,10 +32,7 @@ fn bughunt09_may_contain_nan_returns_true() {
     let result = zm.may_contain(&ColumnValue::Float64(f64::NAN));
 
     // BUG-13 修复后：应返回 true（保守）
-    assert!(
-        result,
-        "NaN 值应保守返回 true（无法比较时不假阴性）"
-    );
+    assert!(result, "NaN 值应保守返回 true（无法比较时不假阴性）");
 }
 
 /// 即使 min/max 是正常值，v=NAN 也应保守返回 true。
@@ -52,10 +49,7 @@ fn bughunt09_may_contain_nan_value_conservative() {
     let result = zm.may_contain(&ColumnValue::Float64(f64::NAN));
 
     // BUG-13 修复后：应返回 true（保守）
-    assert!(
-        result,
-        "NaN 值应保守返回 true（不可比时不假阴性）"
-    );
+    assert!(result, "NaN 值应保守返回 true（不可比时不假阴性）");
 }
 
 /// overlaps_range 中 NaN 边界应保守返回 true。
@@ -72,10 +66,7 @@ fn bughunt09_overlaps_range_nan_boundary_conservative() {
     let result = zm.overlaps_range(&ColumnValue::Float64(f64::NAN), &ColumnValue::Float64(50.0));
 
     // BUG-13 修复后：应返回 true（保守）
-    assert!(
-        result,
-        "NaN 边界应保守返回 true（不可比时不假阴性）"
-    );
+    assert!(result, "NaN 边界应保守返回 true（不可比时不假阴性）");
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -158,10 +149,7 @@ fn bughunt09_may_contain_i64_min_precision() {
     };
 
     let result = zm.may_contain(&ColumnValue::Int64(i64::MIN));
-    assert!(
-        result,
-        "i64::MIN 应在 [i64::MIN, 0] 范围内"
-    );
+    assert!(result, "i64::MIN 应在 [i64::MIN, 0] 范围内");
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -194,10 +182,7 @@ fn bughunt09_may_contain_null_without_nulls() {
 
     let result = zm.may_contain(&ColumnValue::Null);
     // null_count == 0，进入 as_f64() → None → 保守返回 true
-    assert!(
-        result,
-        "Null 查询在 as_f64() 返回 None 时应保守返回 true"
-    );
+    assert!(result, "Null 查询在 as_f64() 返回 None 时应保守返回 true");
 }
 
 // ══════════════════════════════════════════════════════════════

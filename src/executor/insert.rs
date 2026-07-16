@@ -39,14 +39,15 @@ impl DsqpExecutor {
         for row_data in &rows {
             // Bug 修复: 检查主键是否为NULL
             // 如果主键字段存在但值为NULL，应该拒绝而非静默替换为AUTO_ID
-            if let Some(pk_name) = &pk_field_name
-                && let Some(pk_value) = row_data.get(pk_name)
-                && pk_value.is_null()
-            {
-                return Err(PksError::ValidationError(format!(
-                    "Primary key '{}' cannot be NULL",
-                    pk_name
-                )));
+            if let Some(pk_name) = &pk_field_name {
+                if let Some(pk_value) = row_data.get(pk_name) {
+                    if pk_value.is_null() {
+                        return Err(PksError::ValidationError(format!(
+                            "Primary key '{}' cannot be NULL",
+                            pk_name
+                        )));
+                    }
+                }
             }
 
             // 优先使用用户提供的主键值；未提供时回退 AUTO_ID
@@ -60,13 +61,14 @@ impl DsqpExecutor {
             // 如果用户提供的主键值对应的数据已存在，应该返回主键冲突错误
             if pk_field_name.is_some()
                 && row_data.contains_key(pk_field_name.as_ref().unwrap())
-                && let Some(_existing_row) = self.storage.get(&req.table, key)?
             {
-                return Err(PksError::ValidationError(format!(
-                    "Duplicate primary key '{}': key {} already exists",
-                    pk_field_name.as_ref().unwrap(),
-                    key
-                )));
+                if let Some(_existing_row) = self.storage.get(&req.table, key)? {
+                    return Err(PksError::ValidationError(format!(
+                        "Duplicate primary key '{}': key {} already exists",
+                        pk_field_name.as_ref().unwrap(),
+                        key
+                    )));
+                }
             }
             let key = pk_field_name
                 .as_ref()
@@ -96,10 +98,10 @@ impl DsqpExecutor {
             .write()
             .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
         for (key, values) in &batch_refs {
-            if let Some(ttl_secs) = req.ttl
-                && ttl_secs > 0
-            {
-                self.ttl_manager.register(&req.table, *key, ttl_secs);
+            if let Some(ttl_secs) = req.ttl {
+                if ttl_secs > 0 {
+                    self.ttl_manager.register(&req.table, *key, ttl_secs);
+                }
             }
             self.index_vector_if_present(&req.table, *key, values)?;
             self.index_text_if_present(&req.table, *key, values);
@@ -230,15 +232,17 @@ impl DsqpExecutor {
             .or_else(|| values.get("body"))
             .or_else(|| values.get("description"))
             .or_else(|| values.get("title"));
-        if let Some(text_val) = text_val
-            && let Some(text) = text_val.as_str()
-            && !text.is_empty()
-            && let Ok(mut indexes) = self.text_indexes.write()
-        {
-            let index = indexes
-                .entry(table.to_string())
-                .or_insert_with(TextPostingIndex::new);
-            index.insert_doc(key as u64, text);
+        if let Some(text_val) = text_val {
+            if let Some(text) = text_val.as_str() {
+                if !text.is_empty() {
+                    if let Ok(mut indexes) = self.text_indexes.write() {
+                        let index = indexes
+                            .entry(table.to_string())
+                            .or_insert_with(TextPostingIndex::new);
+                        index.insert_doc(key as u64, text);
+                    }
+                }
+            }
         }
     }
 }

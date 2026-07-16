@@ -3,9 +3,7 @@
 //! 目标：验证 VectorClock、GCounter、LwwRegister、OrSet、merge_data 的边界正确性。
 //! 重点测试因果序、合并幂等性、墓碑管理。
 
-use crate::storage::crdt::{
-    merge_data, GCounter, LwwRegister, OrSet, VectorClock,
-};
+use crate::storage::crdt::{GCounter, LwwRegister, OrSet, VectorClock, merge_data};
 use serde_json::json;
 
 // ────────────────────── VectorClock ──────────────────────
@@ -17,8 +15,14 @@ fn empty_vc_happens_before_non_empty() {
     let mut other = VectorClock::new();
     other.increment("a");
 
-    assert!(empty.happens_before(&other), "空 VC 应 happen-before 非空 VC");
-    assert!(!other.happens_before(&empty), "非空 VC 不应 happen-before 空 VC");
+    assert!(
+        empty.happens_before(&other),
+        "空 VC 应 happen-before 非空 VC"
+    );
+    assert!(
+        !other.happens_before(&empty),
+        "非空 VC 不应 happen-before 空 VC"
+    );
 }
 
 /// 两个空 VectorClock 不存在因果关系
@@ -107,7 +111,10 @@ fn vc_merge_resolves_concurrency() {
     let mut merged = a.clone();
     merged.merge(&b); // {r1: 1, r2: 1}
 
-    assert!(a.happens_before(&merged), "merge 后 a 应 happen-before merged");
+    assert!(
+        a.happens_before(&merged),
+        "merge 后 a 应 happen-before merged"
+    );
     assert!(b.happens_before(&merged));
 }
 
@@ -314,10 +321,7 @@ fn orset_merge_tombstone_prevents_resurrection() {
     b.add("doomed", "t1"); // 滞后副本尝试用相同 tag 添加
 
     a.merge(&b);
-    assert!(
-        !a.contains("doomed"),
-        "墓碑中的 tag 不应让已删除元素复活"
-    );
+    assert!(!a.contains("doomed"), "墓碑中的 tag 不应让已删除元素复活");
 }
 
 /// merge 交换律
