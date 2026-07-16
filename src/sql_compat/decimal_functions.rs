@@ -8,6 +8,10 @@
 use datafusion::error::DataFusionError as Error;
 #[cfg(feature = "datafusion-integration")]
 use datafusion::scalar::ScalarValue;
+#[cfg(feature = "datafusion-integration")]
+use datafusion::logical_expr::ScalarUDF;
+#[cfg(feature = "datafusion-integration")]
+use std::sync::Arc;
 
 /// 🎯 辅助函数：创建执行错误
 #[cfg(feature = "datafusion-integration")]
@@ -137,6 +141,67 @@ pub fn decimal_div_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
             "DECIMAL_DIV requires string arguments".to_string(),
         )),
     }
+}
+
+// DataFusion UDF 创建函数 - 用于注册到 SessionContext
+#[cfg(feature = "datafusion-integration")]
+pub fn decimal_add_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("decimal_add"),
+        vec![],
+        Arc::new(|args| {
+            match decimal_add_impl(args) {
+                Ok(v) => Ok(v),
+                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+            }
+        }),
+    )
+    .expect("decimal_add UDF creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn decimal_sub_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("decimal_sub"),
+        vec![],
+        Arc::new(|args| {
+            match decimal_sub_impl(args) {
+                Ok(v) => Ok(v),
+                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+            }
+        }),
+    )
+    .expect("decimal_sub UDF creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn decimal_mul_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("decimal_mul"),
+        vec![],
+        Arc::new(|args| {
+            match decimal_mul_impl(args) {
+                Ok(v) => Ok(v),
+                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+            }
+        }),
+    )
+    .expect("decimal_mul UDF creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn decimal_div_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("decimal_div"),
+        vec![],
+        Arc::new(|args| {
+            match decimal_div_impl(args) {
+                Ok(v) => Ok(v),
+                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+            }
+        }),
+    )
+    .expect("decimal_div UDF creation should succeed")
 }
 
 #[cfg(test)]

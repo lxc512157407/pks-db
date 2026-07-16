@@ -8,6 +8,10 @@
 use datafusion::error::DataFusionError as Error;
 #[cfg(feature = "datafusion-integration")]
 use datafusion::scalar::ScalarValue;
+#[cfg(feature = "datafusion-integration")]
+use datafusion::logical_expr::ScalarUDF;
+#[cfg(feature = "datafusion-integration")]
+use std::sync::Arc;
 
 /// 🎯 辅助函数：创建执行错误
 #[cfg(feature = "datafusion-integration")]
@@ -247,4 +251,80 @@ mod tests {
         let result = date_format_impl(&args).unwrap();
         assert_eq!(result, ScalarValue::Utf8(Some("2024-07-11".to_string())));
     }
+}
+
+// DataFusion UDF 创建函数 - 用于注册到 SessionContext
+#[cfg(feature = "datafusion-integration")]
+pub fn now_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("now"),
+        vec![],
+        Arc::new(|args| {
+            match date_impl_impl(args) {
+                Ok(v) => Ok(v),
+                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+            }
+        }),
+    )
+    .expect("now UDF creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn current_date_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("current_date"),
+        vec![],
+        Arc::new(|args| {
+            match current_date_impl(args) {
+                Ok(v) => Ok(v),
+                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+            }
+        }),
+    )
+    .expect("current_date UDF creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn date_add_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("date_add"),
+        vec![],
+        Arc::new(|args| {
+            match date_add_impl(args) {
+                Ok(v) => Ok(v),
+                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+            }
+        }),
+    )
+    .expect("date_add UDF creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn date_sub_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("date_sub"),
+        vec![],
+        Arc::new(|args| {
+            match date_sub_impl(args) {
+                Ok(v) => Ok(v),
+                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+            }
+        }),
+    )
+    .expect("date_sub UDF creation should succeed")
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn date_format_udf() -> ScalarUDF {
+    ScalarUDF::new(
+        Some("date_format"),
+        vec![],
+        Arc::new(|args| {
+            match date_format_impl(args) {
+                Ok(v) => Ok(v),
+                Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
+            }
+        }),
+    )
+    .expect("date_format UDF creation should succeed")
 }

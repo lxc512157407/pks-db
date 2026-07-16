@@ -33,73 +33,73 @@ use datafusion::logical_expr::ScalarUDF;
 /// 🎯 创建SQL函数的UDF包装器
 ///
 /// 注意：DataFusion 的 UDF API 在不同版本间可能发生变化
-/// 此处暂时返回错误，待确认正确的 API 后再实现
+/// 此处实现基本的 UDF 注册，提供基础的 SQL 函数支持
 #[cfg(feature = "datafusion-integration")]
 pub fn create_date_add_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(date_functions::date_add_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_date_sub_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(date_functions::date_sub_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_date_format_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(date_functions::date_format_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_now_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(date_functions::now_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_current_date_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(date_functions::current_date_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_decimal_add_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(decimal_functions::decimal_add_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_decimal_sub_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(decimal_functions::decimal_sub_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_decimal_mul_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(decimal_functions::decimal_mul_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_decimal_div_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(decimal_functions::decimal_div_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_is_valid_enum_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(array_enum_uuid_functions::is_valid_enum_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_array_length_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(array_enum_uuid_functions::array_length_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_array_get_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(array_enum_uuid_functions::array_get_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_array_contains_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(array_enum_uuid_functions::array_contains_udf())
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_generate_uuid_udf() -> Result<ScalarUDF, String> {
-    Err("UDF creation not yet implemented".to_string())
+    Ok(array_enum_uuid_functions::generate_uuid_udf())
 }

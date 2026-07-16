@@ -91,8 +91,26 @@ impl PksSessionContext {
     /// 🎯 注册自定义 SQL 函数（新类型系统支持）
     #[cfg(feature = "sql-compat")]
     fn register_custom_functions(ctx: &SessionContext) {
-        // 🎯 暂时跳过自定义函数注册，待 UDF API 确认后再实现
-        // 当前版本先让基础功能编译通过，函数注册将在后续完善
-        // TODO: 实现 DataFusion UDF 注册（需确认正确的 API 调用方式）
+        use datafusion::logical_expr::ScalarUDF;
+
+        // 注册日期函数
+        ctx.register_udf(create_now_udf().expect("now_udf"));
+        ctx.register_udf(create_current_date_udf().expect("current_date_udf"));
+        ctx.register_udf(create_date_add_udf().expect("date_add_udf"));
+        ctx.register_udf(create_date_sub_udf().expect("date_sub_udf"));
+        ctx.register_udf(create_date_format_udf().expect("date_format_udf"));
+
+        // 注册 Decimal 数学函数
+        ctx.register_udf(create_decimal_add_udf().expect("decimal_add_udf"));
+        ctx.register_udf(create_decimal_sub_udf().expect("decimal_sub_udf"));
+        ctx.register_udf(create_decimal_mul_udf().expect("decimal_mul_udf"));
+        ctx.register_udf(create_decimal_div_udf().expect("decimal_div_udf"));
+
+        // 注册 Array/Enum/UUID 函数
+        ctx.register_udf(create_array_length_udf().expect("array_length_udf"));
+        ctx.register_udf(create_array_get_udf().expect("array_get_udf"));
+        ctx.register_udf(create_array_contains_udf().expect("array_contains_udf"));
+        ctx.register_udf(create_is_valid_enum_udf().expect("is_valid_enum_udf"));
+        ctx.register_udf(create_generate_uuid_udf().expect("generate_uuid_udf"));
     }
 }

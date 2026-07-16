@@ -276,6 +276,9 @@ fn extract_column_name_from_order_by(col: &sqlparser::ast::OrderByExpr) -> Strin
 }
 
 // 导出子模块
+pub mod array_enum_uuid_functions;
+pub mod date_functions;
+pub mod decimal_functions;
 #[cfg(all(feature = "sql-compat", feature = "datafusion-integration"))]
 pub mod functions;
 #[cfg(feature = "sql-compat")]
@@ -283,5 +286,13 @@ pub mod handler;
 #[cfg(feature = "sql-compat")]
 pub mod parser;
 #[cfg(feature = "sql-compat")]
-pub mod translator; // 暂时仅在有 datafusion-integration 时编译
+pub mod translator;
+#[cfg(feature = "sql-compat")]
+pub mod handler;
+#[cfg(feature = "sql-compat")]
+pub mod parser;
+#[cfg(feature = "sql-compat")]
+pub mod translator;
+#[cfg(feature = "sql-compat")]
+pub mod translator_filters; // 暂时仅在有 datafusion-integration 时编译
 // pub mod ddl; // ❌ 删除：DDL 应该路由到 DataFusion，不在 PKS-DB 层实现
