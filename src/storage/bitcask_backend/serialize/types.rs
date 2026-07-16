@@ -52,6 +52,14 @@ pub fn decode_self_describing_payload(
     let num_fields = u32::from_le_bytes(data[0..4].try_into().ok()?) as usize;
     let mut pos = 4;
 
+    // 防 OOM/DoS：num_fields 来自不可信 payload，未校验会让下面的 with_capacity 直接分配
+    // 巨量内存（每字段至少 2 字节 name_len，num_fields 注入 u32::MAX 即数十 GB，曾导致测试进程
+    // STATUS_STACK_BUFFER_OVERRUN 崩溃/蓝屏）。与 binary_codec/decoding.rs 同形的已修地雷。
+    const MAX_FIELDS: usize = 1 << 20; // 1M 字段，远超真实行宽
+    if num_fields > MAX_FIELDS || num_fields > (data.len() - pos) / 2 {
+        return None;
+    }
+
     let use_shared = num_fields == shared_fn.len();
     let mut values = SmallVec::with_capacity(num_fields);
     let field_names: Arc<Vec<String>> = if use_shared {

@@ -55,6 +55,16 @@ pub fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usi
     let mut pos = 0;
 
     let data_count = read_u32_from(data, &mut pos, "PAX column data_count truncated")? as usize;
+    // 防 OOM/DoS：data_count 来自不可信切片，未校验会让下游 parse_uncompressed_column* 内
+    // Vec::with_capacity(data_count)（每元素 ColumnValue 较大）巨量分配，与 decoding 同形地雷。
+    // 源头一处拦截即可覆盖 read_lz4_column 与 parse_uncompressed_column_from_pos 两条路径。
+    const MAX_COL_DATA: usize = 1 << 20; // 1M 行/列，远超真实列基数
+    if data_count > MAX_COL_DATA {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("PAX 列 data_count 过大: {data_count}"),
+        ));
+    }
     let enc_tag = read_u32_from(data, &mut pos, "PAX column encoding truncated")?;
 
     // LZ4 压缩列
@@ -72,6 +82,15 @@ fn read_lz4_column(
     data_count: usize,
 ) -> io::Result<(ColumnBlock, usize)> {
     let raw_size = read_u32_from(data, pos, "PAX LZ4 raw size truncated")? as usize;
+    // 防 OOM/DoS：raw_size 来自不可信切片，lz4_flex::decompress 内部按 raw_size 预分配输出 Vec，
+    // 畸形 raw_size 可触发 GB 级分配（与 value_compress 同形地雷）。
+    const MAX_RAW_SIZE: usize = 1 << 28; // 256MB，远超单列原始体积
+    if raw_size > MAX_RAW_SIZE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("PAX LZ4 raw_size 过大: {raw_size}"),
+        ));
+    }
     let compressed_size = read_u32_from(data, pos, "PAX LZ4 size truncated")? as usize;
     require_len(data, *pos, compressed_size, "PAX LZ4 payload truncated")?;
     let compressed = &data[*pos..*pos + compressed_size];

@@ -134,6 +134,15 @@ pub fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
     }
 
     let original_len = u32::from_le_bytes(stored[5..9].try_into().unwrap()) as usize;
+    // 防 OOM/DoS：original_len 来自不可信 delta payload，未校验会让 Vec::with_capacity(original_len)
+    // 巨量分配，与 persist/decoding 同形地雷。
+    const MAX_DELTA_PAYLOAD: usize = 1 << 28; // 256MB，远超单列 delta 还原体积
+    if original_len > MAX_DELTA_PAYLOAD {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "delta original_len too large",
+        ));
+    }
     let run_count = u32::from_le_bytes(stored[9..13].try_into().unwrap()) as usize;
     let mut pos = 13;
     let mut out = Vec::with_capacity(original_len);
@@ -162,6 +171,14 @@ pub fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
                 pos += len;
             }
             1 => {
+                // 防 OOM：repeat 路径的 len 来自不可信流，无上限会让 out 越过 original_len 触发
+                // 巨量 realloc（事后才被长度校验拒绝）。提前按 original_len 卡死。
+                if out.len().saturating_add(len) > original_len {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "delta repeat run exceeds original_len",
+                    ));
+                }
                 if pos >= stored.len() {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,

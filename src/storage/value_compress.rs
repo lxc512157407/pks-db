@@ -79,6 +79,24 @@ pub fn decompress(data: &[u8]) -> Option<Vec<u8>> {
 
     if data[0] == COMPRESS_MAGIC {
         let compressed = &data[1..];
+        // 防 OOM/DoS：lz4_flex::decompress_size_prepended 内部按压缩流前 4 字节声明的 size
+        // 直接 vec![0u8; size]，畸形 size 可触发 GB 级分配（与 persist/decoding 同形地雷）。
+        // 先读出声明 size 加上限，再交给库解压。
+        const MAX_DECOMPRESSED_SIZE: usize = 64 * 1024 * 1024; // 64MB，远超单值真实体积
+        if compressed.len() < 4 {
+            return None; // 压缩流连 size 头都不全，必然非法
+        }
+        let mut size_bytes = [0u8; 4];
+        size_bytes.copy_from_slice(&compressed[0..4]);
+        let declared_size = u32::from_le_bytes(size_bytes) as usize;
+        if declared_size > MAX_DECOMPRESSED_SIZE {
+            tracing::warn!(
+                "LZ4 声明解压尺寸过大 ({}B > {}B)，拒绝解压防 OOM",
+                declared_size,
+                MAX_DECOMPRESSED_SIZE
+            );
+            return None;
+        }
         match decompress_size_prepended(compressed) {
             Ok(decompressed) => Some(decompressed),
             Err(e) => {

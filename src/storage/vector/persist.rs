@@ -151,6 +151,15 @@ fn load_header<R: std::io::Read>(
     let version = u32::from_le_bytes(buf4);
     r.read_exact(&mut buf4)?;
     let dim = u32::from_le_bytes(buf4) as usize;
+    // 防 OOM/DoS：dim 来自不可信文件，未校验会让 load_vectors 内 Vec::with_capacity(dim)
+    // 分配 ~16GB（f32×4B×u32::MAX），与已修的 PQ 段同形地雷。
+    const MAX_DIM: usize = 1 << 16; // 65536 维，远超真实向量维度（dim=0 合法，零维向量）
+    if dim > MAX_DIM {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("向量维度非法: dim={dim}"),
+        ));
+    }
     r.read_exact(&mut buf4)?;
     let metric = match u32::from_le_bytes(buf4) {
         1 => DistanceMetric::L2,
@@ -159,6 +168,15 @@ fn load_header<R: std::io::Read>(
     };
     r.read_exact(&mut buf4)?;
     let count = u32::from_le_bytes(buf4) as usize;
+    // 防 DoS/CPU 放大：count 驱动向量循环，畸形大值靠 read_exact EOF 兜底不单次 OOM，
+    // 但会造成可观空转；加上限早拒绝。
+    const MAX_VECTORS: usize = 1 << 28; // ~2.68 亿，远超单文件真实向量数
+    if count > MAX_VECTORS {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("向量数量过大: count={count}"),
+        ));
+    }
 
     Ok((version, dim, metric, count))
 }
@@ -183,6 +201,14 @@ fn load_vectors<R: std::io::Read>(
         }
         r.read_exact(buf4)?;
         let meta_len = u32::from_le_bytes(*buf4) as usize;
+        // 防 OOM/DoS：meta_len 来自不可信文件，未校验会让 vec![0u8; meta_len] 每向量注入 ~4GB。
+        const MAX_META_LEN: usize = 1 << 24; // 16MB metadata，远超单向量真实元数据
+        if meta_len > MAX_META_LEN {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("向量元数据过长: meta_len={meta_len}"),
+            ));
+        }
         let meta_raw = if meta_len > 0 {
             let mut buf = vec![0u8; meta_len];
             r.read_exact(&mut buf)?;
@@ -216,12 +242,35 @@ fn load_pq_section<R: std::io::Read>(
     if &section_magic == b"PQCB" {
         r.read_exact(buf4)?;
         let pq_m = u32::from_le_bytes(*buf4) as usize;
+        // 防 OOM/DoS：pq_m/num_centroids/sub_dim 均来自不可信文件，未校验会让 with_capacity
+        // 分配巨量内存（codebooks 元素 Vec<Vec<f32>>=24B，pq_m 被注入 2509363672 时即 ~60GB，
+        // 曾导致测试进程 STATUS_STACK_BUFFER_OVERRUN 崩溃、甚至间接触发系统蓝屏）。
+        const MAX_PQ_ARRAY: usize = 1 << 20; // 1M 上限，远超真实 PQ 规模（pq_m≤64、centroid≤4K）
+        let cfg_pq_m = store.config().pq_m as usize;
+        if cfg_pq_m == 0 || pq_m != cfg_pq_m {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("PQ codebook count mismatch: file={pq_m}, config={cfg_pq_m}"),
+            ));
+        }
         let mut codebooks = Vec::with_capacity(pq_m);
         for _ in 0..pq_m {
             r.read_exact(buf4)?;
             let num_centroids = u32::from_le_bytes(*buf4) as usize;
+            if num_centroids > MAX_PQ_ARRAY {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("PQ num_centroids too large: {num_centroids}"),
+                ));
+            }
             r.read_exact(buf4)?;
             let sub_dim = u32::from_le_bytes(*buf4) as usize;
+            if sub_dim == 0 || sub_dim > MAX_PQ_ARRAY {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("PQ sub_dim invalid: {sub_dim}"),
+                ));
+            }
             let mut sub_codebook = Vec::with_capacity(num_centroids);
             for _ in 0..num_centroids {
                 let mut centroid = vec![0.0f32; sub_dim];

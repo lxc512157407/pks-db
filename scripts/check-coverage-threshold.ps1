@@ -159,6 +159,9 @@ foreach ($f in $data.files) {
     if ($path -notlike "src/*") { continue }
     if ($path -notlike "*.rs") { continue }
 
+    # 防御：排除 src/ 内的内联测试文件（主力是 #[coverage(off)]；这里兜底拿旧报告/漏网文件跑门禁）
+    if ($path -match '(_tests|_test|tests)\.rs$|/tests/|tests_|cov_r\d|_(diagnostic|bug_hunt)\.rs$|/round\d|bughunt\d') { continue }
+
     # llvm-cov 的 summary.lines.count/covered
     $lineCount = [int]$f.summary.lines.count
     $lineCovered = [int]$f.summary.lines.covered

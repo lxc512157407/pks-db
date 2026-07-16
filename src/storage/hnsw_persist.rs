@@ -289,6 +289,18 @@ fn read_vector_rows(
     dim: usize,
     count: usize,
 ) -> io::Result<Vec<(u64, Vec<f32>)>> {
+    // 防 OOM/DoS：dim/count 均来自不可信文件头（read_basic_header/read_hnsw_config），
+    // 未校验会让 Vec::with_capacity(count)（元素 32B，count 注入 4 亿即 ~12GB）和
+    // Vec::with_capacity(dim) 直接巨量分配，与 persist.rs 同形地雷。汇聚点统一卡死。
+    const MAX_DIM: usize = 1 << 16;
+    const MAX_VECTORS: usize = 1 << 28;
+    // 注：dim=0 合法（零维向量，有 save_load_zero_dimension 测试覆盖），仅卡上限防 OOM。
+    if dim > MAX_DIM || count > MAX_VECTORS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("向量头非法: dim={dim}, count={count}"),
+        ));
+    }
     let mut vectors = Vec::with_capacity(count);
     let mut buf8 = [0u8; 8];
     for _ in 0..count {

@@ -32,6 +32,16 @@ pub fn read_frame<R: Read>(
     let payload_len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
     let payload_offset = *file_offset;
 
+    // 防 OOM/DoS：payload_len 来自不可信文件，未校验会让 vec![0u8; payload_len] 直接分配
+    // 巨量内存（u32::MAX = 4GB，与已修的 binary_codec/decoding.rs 同形地雷）。
+    const MAX_FRAME_PAYLOAD: usize = 1 << 28; // 256MB，远超单帧合理大小
+    if payload_len > MAX_FRAME_PAYLOAD {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("帧载荷过大: payload_len={payload_len}"),
+        ));
+    }
+
     let mut payload = vec![0u8; payload_len];
     reader.read_exact(&mut payload)?;
     *file_offset += payload_len as u64;

@@ -133,10 +133,14 @@ jobs:
       - name: Collect coverage (JSON)
         run: |
           mkdir -p coverage_report
-          cargo llvm-cov --json --output-path coverage_report/llvm-cov-full-report.json
+          # --ignore-filename-regex：排除 src/ 内的内联测试文件，不污染覆盖率分母。
+          # #[coverage(off)] 在 stable 是 nightly-only（feature coverage_attribute），不可用；
+          # 故靠文件级正则排除命名规范的测试文件（*_tests.rs / tests.rs / cov_r* / round* / bughunt* 等）。
+          # tests/ 顶层集成测试不匹配该正则，仍参与采集。
+          cargo llvm-cov --json --output-path coverage_report/llvm-cov-full-report.json --ignore-filename-regex '(_tests|_test|tests)\.rs$|/tests/|tests_|cov_r\d|_(diagnostic|bug_hunt)\.rs$|/round\d|bughunt\d'
 
       - name: Collect coverage (HTML)
-        run: cargo llvm-cov --html --output-dir coverage_report/html
+        run: cargo llvm-cov --html --output-dir coverage_report/html --ignore-filename-regex '(_tests|_test|tests)\.rs$|/tests/|tests_|cov_r\d|_(diagnostic|bug_hunt)\.rs$|/round\d|bughunt\d'
 
       - name: Upload coverage JSON
         uses: actions/upload-artifact@v4

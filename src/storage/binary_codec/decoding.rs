@@ -91,6 +91,12 @@ fn decode_array_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
     }
     let count = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
     let mut pos = 5;
+    // 防 OOM/DoS：count 来自不可信输入，未校验会让 Vec::with_capacity 直接分配巨量内存
+    // （实测可达 ~60GB，曾导致测试进程 STATUS_STACK_BUFFER_OVERRUN 崩溃，甚至间接触发系统蓝屏）。
+    // 每个数组元素至少占 1 字节编码，故合法 count 不应超过剩余字节数。
+    if count > bytes.len() - pos {
+        return None;
+    }
     let mut values = Vec::with_capacity(count);
     for _ in 0..count {
         let (val, sz) = decode_value_from_bytes(&bytes[pos..])?;
@@ -107,6 +113,12 @@ fn decode_object_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
     }
     let count = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
     let mut pos = 5;
+    // 与 decode_array_value 对称的防御：count 来自不可信输入，提前卡死。
+    // 当前用 Map::new() 不预分配，但若未来引入 reserve(count)，这道校验可避免其退化为
+    // 与 decode_array_value 同形的 OOM 入口（铁律 9：不可信长度先校验后用）。
+    if count > bytes.len() - pos {
+        return None;
+    }
     let mut map = serde_json::Map::new();
     for _ in 0..count {
         // 键编码为 tag 0x05 + 4B 长度 + UTF-8 数据

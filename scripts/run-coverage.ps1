@@ -1,4 +1,4 @@
-﻿﻿<#
+﻿<#
 .SYNOPSIS
     PKS-DB 覆盖率收集脚本（Windows，基于 cargo-llvm-cov）。
 
@@ -35,7 +35,8 @@ param(
     [ValidateSet("json", "html", "lcov", "all")]
     [string]$Format = "json",
     [double]$FailUnder = -1,
-    [switch]$NoRun
+    [switch]$NoRun,
+    [switch]$SmokeTest
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,20 +63,26 @@ if (-not (Test-Path $OutputDir)) {
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 }
 
-# 排除 benches/tests/cargo-helpers，只测 src/ 库代码（铁律 16：测试代码与正式代码分离）
-# 注意：cargo-llvm-cov --exclude 只接受 crate 名或包名，无法按目录精确排除测试代码
-# 所以这里不传 --exclude，而是让覆盖率自然包含 tests/ 的集成测试（它们对 src/ 的覆盖才算数）
-# 输出按 src/ 聚合时再过滤，见 check-coverage-threshold.ps1
+# 排除 src/ 内的内联测试文件，不污染覆盖率分母。
+# Invoke-Cov 统一追加 --ignore-filename-regex，排除命名规范的测试文件（*_tests.rs / tests.rs /
+# tests_* / cov_r* / round* / bughunt* / *_diagnostic / *_bug_hunt 等）。
+# 注意：cargo-llvm-cov --exclude 只接受 crate 名（不能按目录排除），故用 --ignore-filename-regex。
+# tests/ 顶层集成测试本身不匹配该正则，仍正常参与采集（它们对 src/ 的覆盖才计入）。
+# 说明：#[coverage(off)] 在 stable rustc 是 nightly-only（feature coverage_attribute），不可用，
+# 故 stable 下只能靠文件级正则；生产文件内嵌的 mod tests（文件名是生产名）正则排不掉，残留。
 
 function Invoke-Cov {
     param([string[]]$Args)
-    Write-Host "[run-coverage] cargo llvm-cov $($Args -join ' ')" -ForegroundColor DarkGray
+    # 排除 src/ 内的内联测试文件（命名规范的模式）；tests/ 顶层集成测试不匹配，仍参与采集。
+    $ignorePattern = '(_tests|_test|tests)\.rs$|/tests/|tests_|cov_r\d|_(diagnostic|bug_hunt)\.rs$|/round\d|bughunt\d'
+    $allArgs = @($Args) + @("--ignore-filename-regex", $ignorePattern)
+    Write-Host "[run-coverage] cargo llvm-cov $($allArgs -join ' ')" -ForegroundColor DarkGray
     # PowerShell 5 对 native command 的 stderr 触发 NativeCommandError（即使 2>&1）
     # 必须在调用前临时切换 ErrorActionPreference=Continue，否则 cargo 的任何进度输出都会立即终止脚本
     $prevEAP = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & cargo llvm-cov @Args 2>&1
+        & cargo llvm-cov @allArgs 2>&1
     } finally {
         $ErrorActionPreference = $prevEAP
     }
@@ -83,6 +90,26 @@ function Invoke-Cov {
 }
 
 if (-not $NoRun) {
+    # 烟雾排雷（可选，-SmokeTest 开启）：llvm-cov 插桩慢且崩溃难定位；先在非插桩模式跑一次
+    # cargo test，若有测试崩溃/失败则在此中止，避免 llvm-cov 在插桩模式下崩溃（历史上反序列化
+    # 畸形输入曾触发 OOM→STATUS_STACK_BUFFER_OVERRUN→蓝屏）。改了反序列化/编解码代码后建议开启。
+    if ($SmokeTest) {
+        Write-Host ""
+        Write-Host "=== 烟雾排雷（cargo test，非插桩）===" -ForegroundColor Cyan
+        $prevEAP = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & cargo test --no-fail-fast 2>&1 | Select-Object -Last 40
+        } finally {
+            $ErrorActionPreference = $prevEAP
+        }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[FAIL] 烟雾测试退出码 $LASTEXITCODE（可能有测试崩溃/失败）。先排查再收覆盖率。" -ForegroundColor Red
+            exit $LASTEXITCODE
+        }
+        Write-Host "[PASS] 烟雾测试通过，继续收集覆盖率" -ForegroundColor Green
+    }
+
     Write-Host ""
     Write-Host "=== 收集覆盖率（cargo-llvm-cov）===" -ForegroundColor Cyan
     Write-Host "  输出目录: $OutputDir"
