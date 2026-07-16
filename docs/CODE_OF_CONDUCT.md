@@ -51,7 +51,7 @@
 
 如果你遇到或目睹了不可接受的行为，或有任何其他顾虑，请通过以下方式报告：
 
-**📧 电子邮件**：`conduct@pks-db.io`
+**📧 电子邮件**：`512157407@qq.com`
 
 **📋 报告内容请包含**：
 1. 事件发生的时间和地点
@@ -174,8 +174,8 @@ PKS-DB 社区基于以下核心价值观：
 
 ## 联系我们
 
-- **行为准则问题**：conduct@pks-db.io
-- **安全漏洞报告**：security@pks-db.io（参见 [安全政策](SECURITY.md)）
+- **行为准则问题**：512157407@qq.com
+- **安全漏洞报告**：512157407@qq.com（参见 [安全政策](SECURITY.md)）
 - **一般讨论**：GitHub Discussions
 - **贡献指导**：阅读 [CONTRIBUTING.md](../CONTRIBUTING.md)
 

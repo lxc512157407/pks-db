@@ -87,3 +87,21 @@ test21_*.txt
 # 铁律28：根目录禁止生成产物
 coverage_report/
 target-amh/
+
+# 测试路径注入产生的临时目录（不应入库）
+$(touch/
+$(whoami)/
+${HOME}/
+%PATH%/
+`id`/
+test path with spaces/
+路径中文测试/
+test_zero_file.wal.old*
+
+# IDE 和 AI 工具配置
+.idea/
+.trae/
+.vscode/
+memory/
+questions/
+

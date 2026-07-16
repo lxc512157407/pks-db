@@ -277,8 +277,6 @@ print(result)
 
 ```
 pks-db/
-├── .ai/
-│   └── context.md           # AI 上下文文档
 ├── .trae/
 │   └── rules/
 │       └── pks-db-rules.md  # 项目规则
@@ -402,8 +400,8 @@ pks-db/
 | 文档 | 说明 |
 |------|------|
 | [文档中心](docs/README.md) | 完整文档导航门户 |
-| [安装指南](docs/install.md) | 各平台编译安装说明 |
-| [3 分钟 Hello World](docs/hello-world.md) | 最快上手指南 |
+| [安装指南](INSTALL.md) | 各平台编译安装说明 |
+| [3 分钟 Hello World](QUICKSTART.md) | 最快上手指南 |
 | [快速开始](docs/getting-started.md) | 完整入门教程 |
 
 ### 核心参考
@@ -428,7 +426,7 @@ pks-db/
 
 | 文档 | 说明 |
 |------|------|
-| [贡献指南](docs/CONTRIBUTING.md) | 开发环境、代码规范、PR 流程 |
+| [贡献指南](CONTRIBUTING.md) | 开发环境、代码规范、PR 流程 |
 | [行为准则](docs/CODE_OF_CONDUCT.md) | 社区行为准则 |
 | [安全政策](docs/SECURITY.md) | 漏洞报告与安全声明 |
 

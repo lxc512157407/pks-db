@@ -10,7 +10,7 @@
 
 #### 私密报告渠道
 
-- **邮箱**：security@pks-db.io
+- **邮箱**：512157407@qq.com
 - **PGP 公钥**：[下载](https://pks-db.io/pgp/security.asc)
 
 #### 报告内容
@@ -166,7 +166,7 @@ PKS-DB 安全公告 - CVE-YYYY-XXXXX
 
 如需紧急安全联系：
 
-- **邮箱**：security@pks-db.io（标记为 [紧急]）
+- **邮箱**：512157407@qq.com（标记为 [紧急]）
 - **电话**：+86-XXX-XXXX-XXXX（仅紧急情况）
 
 ---

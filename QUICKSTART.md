@@ -403,7 +403,7 @@ tail -f ~/pks-data/pks.log
 
 - 💬 查看更多：[FAQ](FAQ.md)
 - 🐛 报告问题：[Issues](https://github.com/xxx/pks-db/issues)
-- 📧 邮件支持：support@pks-db.io
+- 📧 邮件支持：512157407@qq.com
 - 💬 社区论坛：[Discussions](https://github.com/xxx/pks-db/discussions)
 
 ---

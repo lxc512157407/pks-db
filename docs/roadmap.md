@@ -363,7 +363,7 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 | **GPU-Native IVF-RaBitQ** | SIGMOD 2026 | 1-bit 量化需 GPU popcount 路径，v4.x |
 | **SOTA GPU ANN** | VLDB 2024 | 与 FlashANNS/batch_search 重复 |
 | **FAISS GPU** | Meta | 已有 Vulkan 自研方案 |
-| **ART That Lasts** | SIGMOD 2026 | 与 learned_index 重叠 |
+| **ART That Lasts** | SIGMOD 2026 | 与 storage/learned_index 重叠 |
 | **Dynamic Flat Filter** | SIGMOD 2026 | 三层过滤已够（Bloom+AQF+Aeris） |
 | **Epoch-based OCC** | SIGMOD 2026 | 无地理复制场景 |
 | **SSR** | ICML 2026 | 稠密向量已满足需求 |
@@ -443,7 +443,7 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
 - **补齐过滤运算符**：`$and`/`$nin`/`$exists`/`$regex`
 - **via 消歧**：多条关系路径时可选指定
 
-**改动**: `protocol.rs`（结构变更）、`executor.rs`（新增查询计划生成器）、`entity.rs`（启用 relations）
+**改动**: `protocol/`（结构变更）、`executor/`（新增查询计划生成器）、`entity.rs`（启用 relations）
 
 ### P1.5 - 跨表复合查询 + 向量存储 ✅ 已完成 (v0.5.0)
 
@@ -461,7 +461,7 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
 - 当两表间有多条关联边时，优先选择 via 指定的 join key
 - executor 的 JOIN 查询自动传入 `req.via` 进行消歧
 
-**HNSW 向量索引**（`storage/vector.rs`）：
+**HNSW 向量索引**（`storage/vector/`）：
 - 纯 Rust 自研实现，零外部依赖
 - 多层图结构，支持 Cosine / L2 两种距离度量
 - 操作：insert / search(top-K) / remove
@@ -480,7 +480,7 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
 - LAI: Das & Ray, arXiv:2508.03471 — 查询负载预测 + 自适应索引
 - LITune: Wang et al., SIGMOD 2025 — RL 自动调优索引参数
 
-**BM25 全文检索引擎**（`storage/bm25.rs`）：
+**BM25 全文检索引擎**（`storage/bm25/`）：
 - 3 种 BM25 变体：Classic / BM25L / BM25+
 - BM25F 多字段加权搜索（title x3, content x1 等）
 - 自适应调参（简化 LITune）：每 20 次查询自动调整 k1/b 参数
@@ -514,11 +514,11 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
 
 **日期**: 2026-06-07
 
-**协议扩展**（`protocol.rs`）：
+**协议扩展**（`protocol/`）：
 - `DsqpOperation` 新增 `TextSearch`、`HybridSearch` 变体
 - `DsqpRequest` 新增 `query_text: Option<String>` 和 `rrf_k: Option<u32>` 字段
 
-**Executor 集成**（`executor.rs`）：
+**Executor 集成**（`executor/`）：
 - 全局 `TEXT_INDEXES` 管理器（每表一个 TextPostingIndex）
 - `execute_text_search()` — BM25 全文检索
 - `execute_hybrid_search()` — BM25 + HNSW → RRF 混合融合
@@ -537,7 +537,7 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
 
 **日期**: 2026-06-07
 
-**中文分词器**（`storage/tokenizer.rs` v1）：
+**中文分词器**（`storage/tokenizer/`）：
 - CJK Bigram 分词（2-gram），零外部依赖
 - 英文/数字按空白+标点拆分，转小写
 - 中英文混合文本自动识别边界
@@ -586,7 +586,7 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
    - 单字索引保证 100% 召回率，不会漏掉任何文档
    - AC 自动机负责提升精度，unigram 负责保底召回
 
-**实现架构**（`storage/tokenizer.rs` v2）：
+**实现架构**（`storage/tokenizer/`）：
 
 | 组件 | 论文支撑 | 功能 |
 |------|---------|------|
@@ -630,12 +630,12 @@ Query 文本 → tokenize() → AC 自动机最长匹配
 - **Pull 模式**：`pull_events(table, since, limit)` 增量拉取
 - `prune_events()` 清理旧事件
 
-**协议扩展**（`protocol.rs`）：
+**协议扩展**（`protocol/`）：
 - `ChangeEventType` 枚举：Insert / Update / Delete
 - `ChangeEvent` 结构体：event_type + table + id + data + timestamp
 - `DsqpRequest` 新增 `since: Option<u64>` 字段（Subscribe 增量拉取）
 
-**Executor 集成**（`executor.rs`）：
+**Executor 集成**（`executor/`）：
 - `execute_observe()` — 注册观察者，返回 subscription_id
 - `execute_subscribe()` — 拉取自 since 以来的事件列表，返回 next_since
 - 写操作（Insert/Update/Delete）后自动 `dispatch_event()`
@@ -662,16 +662,16 @@ Query 文本 → tokenize() → AC 自动机最长匹配
 - Saga Pattern (Garcia-Molina & Salem, 1987) — 原始论文，"逐步补偿"策略的理论基础
 - Pragmatic Saga Implementation (DeCapua et al., Microservices Today, 2023) — 工程实践参考
 
-**实现架构**（`storage/saga.rs`）：
+**实现架构**（`storage/saga/`）：
 - `SagaStep`：定义每个事务步骤（name + operation + table + filters + data）
 - `SagaResult` / `SagaStepResult`：完整执行报告（成功/失败/补偿状态）
 - `SagaExecutor`：编排器，顺序执行步骤，失败时逆序执行补偿操作
 
-**协议扩展**（`protocol.rs`）：
+**协议扩展**（`protocol/`）：
 - `DsqpOperation` 新增 `Saga` 变体
 - `DsqpRequest` 新增 `steps: Vec<SagaStep>` 和 `compensations: HashMap<String, SagaStep>`
 
-**Executor 集成**（`executor.rs`）：
+**Executor 集成**（`executor/`）：
 - `execute_saga()` — 顺序执行 steps 中的每个 DSQP 操作
 - 失败时逆序查找 compensations 并执行补偿
 - 返回完整执行报告（saga_status, step_results, compensated）
@@ -697,7 +697,7 @@ Query 文本 → tokenize() → AC 自动机最长匹配
 
 **日期**: 2026-06-07
 
-**实现**（`executor.rs`）：
+**实现**（`executor/`）：
 - `execute_upsert()` — 根据 filters 查找，存在则 update，不存在则 insert
 - 返回 `upsert_action: "inserted" | "updated"` 标识实际操作
 - 支持原子操作符（$set/$inc/$sub/$mul/$div）
@@ -770,7 +770,7 @@ Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_ma
 - LAI (Learned Adaptive Index, arXiv:2508.03471) — 查询越多索引越完善
 - LITune (SIGMOD 2025) — RL 自动调优索引参数
 
-**实现**（`storage/learned_index.rs`）：
+**实现**（`storage/learned_index.rs` + `storage/learned_index/`）：
 - `QueryLearner` — 查询模式学习器，记录 table:field 的查询次数和选择性
 - `IndexRecommendation` — 索引推荐（FieldIndex/BloomFilter/ZoneMap/HNSW/BM25）
 - `AdaptiveRouter` — 自适应查询路由：
@@ -870,15 +870,15 @@ Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_ma
 
 | 组件 | 功能 | 文件 |
 |------|------|------|
-| `GpuContext` | Vulkan 设备初始化 + compute pipeline | `gpu.rs` |
-| `batch_distance()` | 向量批量 L2 距离（GPU/CPU 自动切换） | `gpu.rs` |
-| `batch_bm25_score()` | BM25 批量评分（chunk 缓存友好） | `gpu.rs` |
-| `scan_filter()` | 列式全表扫描过滤（8 种 FilterOp） | `gpu.rs` |
-| `batch_insert_serialize()` | 批量插入高效二进制编码 | `gpu.rs` |
-| `GpuExecutor` trait | 统一 GPU 加速接口（4 个方法） | `gpu.rs` |
-| `GpuExecutorRouter` | 自动路由（带阈值决策） | `gpu.rs` |
+| `GpuContext` | Vulkan 设备初始化 + compute pipeline | `storage/gpu/` |
+| `batch_distance()` | 向量批量 L2 距离（GPU/CPU 自动切换） | `storage/gpu/` |
+| `batch_bm25_score()` | BM25 批量评分（chunk 缓存友好） | `storage/gpu/` |
+| `scan_filter()` | 列式全表扫描过滤（8 种 FilterOp） | `storage/gpu/` |
+| `batch_insert_serialize()` | 批量插入高效二进制编码 | `storage/gpu/` |
+| `GpuExecutor` trait | 统一 GPU 加速接口（4 个方法） | `storage/gpu/` |
+| `GpuExecutorRouter` | 自动路由（带阈值决策） | `storage/gpu/` |
 | `GroupCommitWal` | WAL Group Commit（crossbeam + 攒批 fsync） | `wal.rs` |
-| `search_bruteforce()` | GPU 批量距离集成到 HNSW 搜索 | `vector.rs` |
+| `search_bruteforce()` | GPU 批量距离集成到 HNSW 搜索 | `storage/vector/` |
 
 **动态阈值（运行时可调）**：
 | 场景 | 阈值 | 说明 |
@@ -1034,7 +1034,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | Roadmap 同步 | D5 | ✅ | 本节 |
 | 最小 CLI 雏形 | C1-C5 | ✅ | `src/cli/mod.rs` + `src/cli/main.rs`（薄包装），10/10 测试通过 |
 | 二进制快照备份 | B1-B4 | ✅ | PKSB v3 格式 + 关键 bug 修复（`deserialize_row_with_graph`），4/4 测试通过 |
-| 基础监控埋点 | M1-M4 | ✅ | `src/metrics.rs`（AtomicU64 无锁）+ dispatch.rs 埋点 + admin.rs 暴露，6/6 测试通过 |
+| 基础监控埋点 | M1-M4 | ✅ | `src/monitoring/metrics.rs`（AtomicU64 无锁）+ executor/dispatch.rs 埋点 + executor/admin.rs 暴露，6/6 测试通过 |
 
 ### 关键 Bug 修复（铁律 9 真正修复）
 
@@ -1049,8 +1049,8 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 
 1. **CLI 逻辑放 lib 内**（非 bin）：集成测试直接调用 `pks_db::cli::run()`，绕过子进程沙箱限制（Windows os error 5）
 2. **init 只创建父目录**：Bitcask region 0 journal 期望 db_path 是文件，先 mkdir 会导致冲突
-3. **危险操作二次确认**：Backup/Restore 需 `confirm: "yes"`，dispatch.rs `check_dangerous_confirm`
-4. **validate.rs 豁免列表**：Backup/Restore/Metrics 是实例级操作，不绑定具体 table
+3. **危险操作二次确认**：Backup/Restore 需 `confirm: "yes"`，executor/dispatch.rs `check_dangerous_confirm`
+4. **protocol/validate.rs 豁免列表**：Backup/Restore/Metrics 是实例级操作，不绑定具体 table
 
 ## AI 原生能力发展路线（v3.3 - v3.6）
 
@@ -1077,7 +1077,7 @@ PKS-DB 当前的**真正瓶颈**不是缺"智能大脑"，而是：
 
 1. **HNSW 纯内存，重启即丢** — 这不是"AI原生"的问题，是生产不可用的问题
 2. **用户必须手动管理向量** — 写入前要自己调模型算 embedding，开发体验差
-3. **知识图谱和向量检索是两个独立系统** — kg_reasoner 和 vector.rs 各干各的，没有联动
+3. **知识图谱和向量检索是两个独立系统** — storage/kg_reasoner/ 和 storage/vector/ 各干各的，没有联动
 4. **混合查询缺少智能路由** — 已有 16 种 FilterOp + GPU 过滤，但不会自动选择最优策略
 
 至于 Agentic RAG、多模态、RAG 评估等 — 这些要么是炒作（90% 失败率），要么是应用层关注点，要么是利基需求，不应占用 PKS-DB 的核心开发资源。
@@ -1087,7 +1087,7 @@ PKS-DB 当前的**真正瓶颈**不是缺"智能大脑"，而是：
 **优先级**: 🔴 最高（生产可用前提）
 **前置依赖**: v3.1 WAL 集成完成
 
-**问题**: 当前 `storage/vector.rs` 的 `HnswIndex` 纯内存存储，进程退出后所有向量索引丢失。100K dim=64 的索引重建需要 ~73 秒。
+**问题**: 当前 `storage/vector/` 的 `HnswIndex` 纯内存存储，进程退出后所有向量索引丢失。100K dim=64 的索引重建需要 ~73 秒。
 
 **方案**:
 
@@ -1195,9 +1195,9 @@ Phase 2: 增量更新（远期）
 **前置依赖**: v3.4 Auto-Embedding
 
 **现状**: PKS-DB 已有两个独立但未联动的系统：
-- `storage/vector.rs`: HNSW 向量搜索（语义相似性）
-- `storage/kg_reasoner.rs`: 知识图谱推理（三元组 + 前向/反向推理 + 路径查询）
-- `storage/graph_stream.rs`: 图流分析（HourglassSketch，ICDE 2025）
+- `storage/vector/`: HNSW 向量搜索（语义相似性）
+- `storage/kg_reasoner/`: 知识图谱推理（三元组 + 前向/反向推理 + 路径查询）
+- `storage/graph_stream/`: 图流分析（HourglassSketch，ICDE 2025）
 
 **问题**: 这两个系统各干各的。向量搜索找到"语义相似"的实体，但不知道实体间的关系。图谱推理知道关系，但缺少语义搜索能力。**融合后才能实现"关系感知的语义检索"**。
 
@@ -1215,13 +1215,13 @@ Phase 1: 实体识别与向量化联动
 │
 ├── DSQP 扩展
 │   ├── KgAutoExtract 操作: 配置表的实体提取策略
-│   └── 实体三元组自动写入 kg_reasoner
+│   └── 实体三元组自动写入 storage/kg_reasoner/
 │
 Phase 2: 图谱增强检索
 ├── GraphRAGSearch 操作（新的 DSQP 操作符）
 │   ├── Step 1: 向量搜索 → 命中文档和实体
 │   ├── Step 2: 从命中实体出发，沿图谱关系路径扩展
-│   │   ├── kg_reasoner.path_query() → 关联实体
+│   │   ├── storage/kg_reasoner/ 路径查询 → 关联实体
 │   │   └── 路径深度可配 (1-3 跳)
 │   ├── Step 3: 扩展实体 → 向量验证相关性
 │   └── Step 4: RRF 融合原始结果 + 扩展结果
@@ -1237,9 +1237,9 @@ Phase 2: 图谱增强检索
 ```
 
 **复用已有能力**:
-- HNSW 向量搜索: `vector.rs`
-- 三元组存储 + 路径查询: `kg_reasoner.rs`
-- RRF 融合: `bm25.rs` 的 `HybridSearcher`
+- HNSW 向量搜索: `storage/vector/`
+- 三元组存储 + 路径查询: `storage/kg_reasoner/`
+- RRF 融合: `storage/bm25/` 的 `HybridSearcher`
 - AC 自动机分词: `tokenizer.rs`
 - Pipeline 工作流: `pipeline.rs`（编排多步检索）
 
@@ -1264,7 +1264,7 @@ Phase 2: 图谱增强检索
 ├── 字段统计收集
 │   ├── 每个字段的基数(cardinality)估算
 │   ├── 过滤选择性(selectivity)历史统计
-│   └── 基于已有 QueryLearner (learned_index.rs) 扩展
+│   └── 基于已有 QueryLearner (storage/learned_index.rs) 扩展
 │
 ├── 策略选择
 │   ├── 高选择性过滤 (>80% 数据被过滤)
@@ -1278,8 +1278,8 @@ Phase 2: 图谱增强检索
 │
 ├── 与现有系统集成
 │   ├── 替代 HybridSearcher 中硬编码的路由逻辑
-│   ├── 复用 AdaptiveRouter (learned_index.rs) 的查询统计
-│   └── GPU 过滤路径 (gpu.rs) 自动纳入决策
+│   ├── 复用 AdaptiveRouter (storage/learned_index.rs) 的查询统计
+│   └── GPU 过滤路径 (storage/gpu/) 自动纳入决策
 │
 └── 性能目标
     └── 混合查询延迟降低 30-50%（选择性极端场景下）

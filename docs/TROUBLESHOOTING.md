@@ -467,7 +467,7 @@ pks-cli exec '{"operation":"export_logs"}'
 
 ### 联系支持
 
-- 📧 技术支持：support@pks-db.io
+- 📧 技术支持：512157407@qq.com
 - 🐛 报告 Bug：[Issues](https://github.com/xxx/pks-db/issues)
 - 💬 社区论坛：[Discussions](https://github.com/xxx/pks-db/discussions)
 

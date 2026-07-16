@@ -219,7 +219,7 @@
 
 - 💬 查看 [FAQ](faq.md)
 - 🐛 报告问题：[Issues](https://github.com/xxx/pks-db/issues)
-- 📧 邮件支持：support@pks-db.io
+- 📧 邮件支持：512157407@qq.com
 - 💬 社区讨论：[Discussions](https://github.com/xxx/pks-db/discussions)
 
 ---

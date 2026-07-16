@@ -11,8 +11,8 @@
 | 🐛 Bug 报告 | GitHub Issues | 48 小时内 |
 | ✨ 功能请求 | GitHub Issues | 72 小时内 |
 | ❓ 使用问题 | GitHub Discussions | 3-5 个工作日 |
-| 🔒 安全漏洞 | security@pks-db.io | 24 小时内（严重漏洞） |
-| 🏢 商业合作 | contact@pks-db.io | 3 个工作日内 |
+| 🔒 安全漏洞 | 512157407@qq.com | 24 小时内（严重漏洞） |
+| 🏢 商业合作 | 512157407@qq.com | 3 个工作日内 |
 
 ---
 
@@ -130,7 +130,7 @@ Discussions 用于以下场景，**不应该创建 Issue**：
 安全漏洞请通过以下方式**私密报告**：
 
 ### 📧 安全邮箱
-- **邮箱**：security@pks-db.io
+- **邮箱**：512157407@qq.com
 - **主题格式**：`[Security Vulnerability] <漏洞简要描述>`
 - **响应时间**：
   - 严重漏洞：24 小时内确认，7 天内修复
@@ -175,7 +175,7 @@ Discussions 用于以下场景，**不应该创建 Issue**：
 - 联合解决方案
 - 品牌合作
 
-**商业咨询**：contact@pks-db.io
+**商业咨询**：512157407@qq.com
 
 ---
 
