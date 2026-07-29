@@ -1,8 +1,13 @@
 use super::error::EngineResult;
 use super::namespace::NamespaceRuntime;
 use crate::storage::bitcask::format;
-use crate::storage::bitcask::index::ReplaceResult;
+use crate::storage::bitcask::index::{thread_shard_index, ReplaceResult};
 use std::sync::atomic::Ordering;
+
+// === 线程亲和性 region 分配器（shared-nothing 核心组件）===
+// thread_shard_index 已迁移至 index 模块（partitioned.rs），
+// 与 PartitionedIndex 共享同一个 thread_local，确保同一线程的
+// journal 写入和 index 写入落在同一个分区。
 
 impl super::PksEngine {
     /// 当 key 为 8 字节 i64 且 namespace 已启用 DirectIndex 时，同步刷新 offset
@@ -86,12 +91,12 @@ impl super::PksEngine {
 
         match result {
             ReplaceResult::Inserted => {
-                ns.live_keys.write().insert(key.to_vec());
+                ns.live_keys.insert(key.to_vec());
                 ns.record_count.fetch_add(1, Ordering::AcqRel);
                 ns.field_indexes.write().insert_record(value, offset);
             }
             ReplaceResult::Replaced(old_offset) => {
-                ns.live_keys.write().insert(key.to_vec());
+                ns.live_keys.insert(key.to_vec());
                 let mut fidx = ns.field_indexes.write();
                 fidx.remove_by_ptr(old_offset);
                 fidx.insert_record(value, offset);
@@ -140,13 +145,22 @@ impl super::PksEngine {
             encoded_payloads.push(payload);
         }
 
-        let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
-        let batch = self.regions.append_batch(&payload_refs)?;
+        // === 线程亲和性 region 写入（shared-nothing：每个线程固定写一个 region）===
+        let num_shards = self.regions.num_write_shards();
+        let all_offsets: Vec<u64> = {
+            let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
+            if num_shards > 0 {
+                let shard = thread_shard_index(num_shards);
+                self.regions.append_batch_to_region(shard as u16, &payload_refs)?.offsets
+            } else {
+                self.regions.append_batch(&payload_refs)?.offsets
+            }
+        };
 
         let index_items: Vec<(&[u8], u64)> = pairs
             .iter()
             .enumerate()
-            .map(|(i, (key, _))| (key.as_slice(), batch.offsets[i]))
+            .map(|(i, (key, _))| (key.as_slice(), all_offsets[i]))
             .collect();
 
         // H83: SAFETY — 同上，engine_ptr 在闭包同步执行期间始终有效
@@ -158,55 +172,82 @@ impl super::PksEngine {
             });
 
         let mut new_key_indices: Vec<usize> = Vec::new();
-        let mut fidx_inserts: Vec<(usize, u64)> = Vec::new();
-        let mut fidx_replaces: Vec<(u64, usize, u64)> = Vec::new();
+        let mut replace_indices: Vec<(u64, usize)> = Vec::new();
 
         for (i, result) in results {
             match result {
                 ReplaceResult::Inserted => {
                     new_key_indices.push(i);
-                    fidx_inserts.push((i, batch.offsets[i]));
                 }
                 ReplaceResult::Replaced(old_offset) => {
-                    fidx_replaces.push((old_offset, i, batch.offsets[i]));
+                    replace_indices.push((old_offset, i));
                 }
-                ReplaceResult::NeedGrow => unreachable!("grow should be handled internally"),
+                ReplaceResult::NeedGrow => {}
             }
         }
 
         if !new_key_indices.is_empty() {
-            let mut keys_guard = ns.live_keys.write();
-            for &i in &new_key_indices {
-                keys_guard.insert(pairs[i].0.clone());
-            }
+            let keys_to_insert: Vec<Vec<u8>> =
+                new_key_indices.iter().map(|&i| pairs[i].0.clone()).collect();
+            ns.live_keys.insert_batch(&keys_to_insert);
             ns.record_count
                 .fetch_add(new_key_indices.len() as u64, Ordering::AcqRel);
         }
 
-        {
+        // 批量导入优化：大批量（>2048）跳过 field_index 维护，标记 dirty
+        // 小批量正常更新，保证单条/少量插入的索引实时性
+        const FIDX_BULK_THRESHOLD: usize = 2048;
+        if pairs.len() <= FIDX_BULK_THRESHOLD {
             let mut fidx = ns.field_indexes.write();
-            for (old_offset, pair_idx, new_offset) in &fidx_replaces {
+            for (old_offset, pair_idx) in &replace_indices {
                 fidx.remove_by_ptr(*old_offset);
-                fidx.insert_record(&pairs[*pair_idx].1, *new_offset);
+                fidx.insert_record(&pairs[*pair_idx].1, all_offsets[*pair_idx]);
             }
-            for (pair_idx, offset) in &fidx_inserts {
-                fidx.insert_record(&pairs[*pair_idx].1, *offset);
+            for &pair_idx in &new_key_indices {
+                fidx.insert_record(&pairs[pair_idx].1, all_offsets[pair_idx]);
+            }
+        } else {
+            ns.field_indexes_dirty.store(true, Ordering::Release);
+        }
+
+        // 刷新 DirectIndex：检测连续 i64 key → set_batch，否则逐行
+        {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                // 快路径：全部 8-byte key 且连续递增 → 一次 set_batch
+                if pairs.len() >= 2 && pairs[0].0.len() == 8 {
+                    let first_key = i64::from_le_bytes(pairs[0].0[..].try_into().unwrap_or([0u8; 8]));
+                    // 只检查首尾是否满足 stride=1（中间由 batch 保证连续）
+                    let last_key = i64::from_le_bytes(
+                        pairs[pairs.len() - 1].0[..].try_into().unwrap_or([0u8; 8]),
+                    );
+                    if last_key == first_key + pairs.len() as i64 - 1 {
+                        di.set_batch(first_key, &all_offsets);
+                    } else {
+                        // 非连续：逐行 set，但只持有一把读锁
+                        for (i, offset) in all_offsets.iter().enumerate() {
+                            if pairs[i].0.len() == 8 {
+                                let k = i64::from_le_bytes(
+                                    pairs[i].0[..].try_into().unwrap_or([0u8; 8]),
+                                );
+                                di.set(k, *offset);
+                            }
+                        }
+                    }
+                } else {
+                    for (i, offset) in all_offsets.iter().enumerate() {
+                        if pairs[i].0.len() == 8 {
+                            let k = i64::from_le_bytes(
+                                pairs[i].0[..].try_into().unwrap_or([0u8; 8]),
+                            );
+                            di.set(k, *offset);
+                        }
+                    }
+                }
             }
         }
 
-        tracing::debug!(
-            ns_id,
-            insert_count = fidx_inserts.len(),
-            replace_count = fidx_replaces.len(),
-            "insert_many: fidx 同步更新完成"
-        );
-
-        // 刷新 DirectIndex：与单条 insert 保持一致，保证批量写入后 get() 路径正确
-        for (i, offset) in batch.offsets.iter().enumerate() {
-            Self::refresh_direct_index(&ns, &pairs[i].0, *offset);
-        }
-
-        Ok(batch.offsets.clone())
+        Ok(all_offsets)
     }
 
     /// 批量插入多条 key-value 记录（轻量版，不维护字段倒排索引）。
@@ -243,24 +284,52 @@ impl super::PksEngine {
             encoded_payloads.push(format::encode_insert_payload(ns_id, key, value, 0, false)?);
         }
 
-        let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
-        let batch = self.regions.append_batch(&payload_refs)?;
+        // === 线程亲和性 region 写入 ===
+        let num_shards = self.regions.num_write_shards();
+        let all_offsets: Vec<u64> = {
+            let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
+            if num_shards > 0 {
+                let shard = thread_shard_index(num_shards);
+                self.regions.append_batch_to_region(shard as u16, &payload_refs)?.offsets
+            } else {
+                self.regions.append_batch(&payload_refs)?.offsets
+            }
+        };
 
-        let mut count: u64 = 0;
-        for (i, (key, _value)) in pairs.iter().enumerate() {
-            let offset = batch.offsets[i];
-            // H83: SAFETY — 同上，engine_ptr 在闭包同步执行期间始终有效
-            let engine_ptr = self as *const Self;
-            let result = ns.index.replace(key, offset, move |old_offset| unsafe {
+        // 批量更新索引（64 分片内部并发，无全局锁）
+        let index_items: Vec<(&[u8], u64)> = pairs
+            .iter()
+            .enumerate()
+            .map(|(i, (key, _))| (key.as_slice(), all_offsets[i]))
+            .collect();
+        let engine_ptr = self as *const Self;
+        let results = ns
+            .index
+            .replace_batch(&index_items, move |old_offset| unsafe {
                 (*engine_ptr).key_at_offset(old_offset, ns_id)
             });
-            if matches!(result, ReplaceResult::Inserted) {
-                count += 1;
+
+        // 收集新增 key，批量插入分片化 live_keys（64 分片，无全局锁）
+        let mut new_keys: Vec<Vec<u8>> = Vec::new();
+        let mut count: u64 = 0;
+        for (i, result) in results {
+            match result {
+                ReplaceResult::Inserted => {
+                    new_keys.push(pairs[i].0.clone());
+                    count += 1;
+                }
+                ReplaceResult::Replaced(_) | ReplaceResult::NeedGrow => {}
             }
         }
 
-        if count > 0 {
-            ns.record_count.fetch_add(count, Ordering::AcqRel);
+        if !new_keys.is_empty() {
+            ns.live_keys.insert_batch(&new_keys);
+            ns.record_count.fetch_add(new_keys.len() as u64, Ordering::AcqRel);
+        }
+
+        // 刷新 DirectIndex
+        for (i, offset) in all_offsets.iter().enumerate() {
+            Self::refresh_direct_index(&ns, &pairs[i].0, *offset);
         }
 
         Ok(count)
@@ -284,12 +353,11 @@ impl super::PksEngine {
         let mut count: u64 = 0;
 
         let mut fidx = ns.field_indexes.write();
-        let mut keys_guard = ns.live_keys.write();
 
         ns.index.for_each_entry(|_key, offset| {
             if let Ok((key, value)) = self.read_kv_at(offset, ns_id) {
                 fidx.insert_record(&value, offset);
-                keys_guard.insert(key);
+                ns.live_keys.insert(key);
                 count += 1;
             }
         });

@@ -69,7 +69,7 @@ impl IntelligentCacheManager {
         // 更新最后访问时间
         if let Ok(mut last_access) = pattern_stat.last_access.write() {
             *last_access = Instant::now();
-        }
+        }; // 加分号让临时值（write() 的 Result）在语句处提早 drop，消除 stats 借用未结束的 E0597
     }
 
     /// 智能预热：预测并预热高频模式

@@ -93,6 +93,21 @@ pub struct PksEngine {
 }
 
 impl PksEngine {
+    /// 计算 namespace 应创建的 index 分区数
+    ///
+    /// 内存模式（write_shards > 0）：每个写入 region 拥有独立的 Index，
+    /// 实现线程亲和性写入零锁竞争。
+    /// 磁盘模式（write_shards == 0）：单分区，退化为普通 Index。
+    #[inline]
+    pub(crate) fn index_shard_count(&self) -> usize {
+        let ws = self.regions.num_write_shards();
+        if ws > 0 {
+            ws
+        } else {
+            1
+        }
+    }
+
     #[inline]
     pub(crate) fn key_at_offset(&self, offset: u64, ns_id: u16) -> Option<Vec<u8>> {
         self.read_kv_at(offset, ns_id).ok().map(|(k, _)| k)
@@ -316,7 +331,7 @@ impl PksEngine {
         // 清空所有 namespace 的索引：旧 record_ptr 全部失效
         for ns in self.namespaces.read().values() {
             ns.index.clear();
-            ns.live_keys.write().clear();
+            ns.live_keys.clear();
             ns.record_count.store(0, Ordering::Release);
             *ns.field_indexes.write() =
                 crate::storage::bitcask::field_index::FieldIndexManager::new(&ns.indexed_fields);

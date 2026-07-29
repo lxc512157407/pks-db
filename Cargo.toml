@@ -1,7 +1,7 @@
 [package]
 name = "pks-db"
 version = "0.8.3"
-edition = "2021"
+edition = "2024"
 rust-version = "1.95"  # 当前最新稳定版 Rust 1.95.0 (2026-04)
 description = "PKS-DB: AI Agent 原生数据库，DSQP 协议直译执行引擎"
 license = "Apache-2.0"
@@ -115,6 +115,8 @@ anyhow = "1"
 thiserror = "2"
 # SmallVec: 行值内联存储，消除 per-row 堆分配
 smallvec = "1"
+# CPU 缓存层级探测（L1/L2/L3 大小，用于自适应 batch 计算）
+raw-cpuid = "11"
 tempfile = "3"
 # WAL Group Commit 无锁通道
 crossbeam-channel = "0.5"

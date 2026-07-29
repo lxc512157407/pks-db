@@ -21,11 +21,28 @@ impl RegionManager {
 
     pub fn append_batch(&self, payloads: &[&[u8]]) -> std::io::Result<BatchResult> {
         let region_id = self.active_region.load(Ordering::Acquire) as u16;
+        self.append_batch_to_region(region_id, payloads)
+    }
+
+    /// 返回并发写入 shard 数（内存模式下 >0，磁盘模式下 0）
+    #[inline]
+    pub fn num_write_shards(&self) -> usize {
+        self.write_shards
+    }
+
+    /// 向指定 region 写入批量数据（shared-nothing 并发写入的核心方法）
+    ///
+    /// 不同线程/不同 key hash 落入不同 region_id，
+    /// 各 region 有独立 journal Mutex，互不阻塞。
+    pub fn append_batch_to_region(
+        &self,
+        region_id: u16,
+        payloads: &[&[u8]],
+    ) -> std::io::Result<BatchResult> {
         let journal = self.get_region(region_id)?;
         let batch = journal.append_batch(payloads)?;
-        for payload in payloads {
-            self.update_region_meta(region_id, payload, journal.file_size());
-        }
+        // 批量更新 meta：一次锁替代 N 次，内存模式跳过 zone map（封存时重建）
+        self.update_region_meta_batch(region_id, payloads.len(), journal.file_size());
         let offsets = batch
             .offsets
             .into_iter()
@@ -164,6 +181,27 @@ impl RegionManager {
                 );
             }
         }
+    }
+
+    /// 批量更新 region meta：一次写锁，无逐行 decode/JSON 反序列化
+    ///
+    /// 内存模式下完全跳过（封存时重建），避免 16 线程竞争全局 metas 写锁。
+    /// 磁盘模式下一次锁更新 record_count + file_size。
+    fn update_region_meta_batch(&self, region_id: u16, count: usize, file_size: u64) {
+        // 内存模式：完全跳过 meta 更新，record_count 由 NamespaceRuntime 维护
+        if self.memory {
+            return;
+        }
+        let mut metas = self.metas.write();
+        let meta = metas.entry(region_id).or_insert_with(|| {
+            super::super::types::RegionMeta::new(
+                region_id,
+                super::super::types::RegionState::Open,
+                file_size,
+            )
+        });
+        meta.file_size = file_size;
+        meta.record_count += count as u64;
     }
 
     fn cleanup_old_regions(&self) {

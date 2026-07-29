@@ -6,18 +6,27 @@
 use memmap2::Mmap;
 use std::fs::File;
 use std::path::PathBuf;
+use std::sync::mpsc::{Sender, SyncSender};
+use std::thread::JoinHandle;
 
 // ── 同步策略 ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, Default)]
 pub enum SyncPolicy {
-    /// 每次 flush() 调用才 fsync（默认，最高性能）
+    /// 每次 flush() 调用才 fsync（默认，高性能）
     #[default]
     OnFlush,
     /// 真正的 group commit：收集一批写入后单次 fsync
     GroupCommit { max_batch: usize },
     /// 每次写入后 fsync（最高安全，最低性能）
     WriteThrough,
+    /// 异步刷盘：write_all 在后台 IO 线程执行，前台不阻塞
+    ///
+    /// 前台只做内存操作（encode + swap batch_buf），
+    /// write_all + flush 由后台线程异步完成。
+    /// channel 满时自动背压（前台阻塞等待磁盘）。
+    /// 适合 IoT/日志高并发写入场景。
+    AsyncFlush,
 }
 
 // ── 内部写入器 ──────────────────────────────────────────────────────────
@@ -108,6 +117,31 @@ pub struct BatchResult {
     pub offsets: Vec<u64>,
 }
 
+// ── 异步刷盘 ────────────────────────────────────────────────────────────
+
+/// 异步刷盘任务（后台 IO 线程消费）
+pub(crate) enum AsyncTask {
+    /// 写入一个 chunk（前台 swap 出来的 batch_buf）
+    Write(Vec<u8>),
+    /// flush 缓冲 + sync_data，完成后通过 ack 回传
+    Sync(Sender<()>),
+    /// 更新底层文件句柄（swap_file 后，后台线程切换到新文件）
+    UpdateFile(File, Sender<()>),
+    /// 关闭 IO 线程
+    Shutdown,
+}
+
+/// 异步 IO 工作器
+///
+/// AsyncFlush 模式下持有后台 IO 线程与投递 channel。
+/// channel 为 bounded（容量 64），满时前台自动背压阻塞，避免内存无限增长。
+pub(crate) struct AsyncIoWorker {
+    /// 任务投递 channel（bounded，背压）
+    pub(crate) tx: SyncSender<AsyncTask>,
+    /// 后台线程句柄（Drop 时 take 并 join）
+    pub(crate) join: std::sync::Mutex<Option<JoinHandle<()>>>,
+}
+
 // ── Journal 数据结构 ────────────────────────────────────────────────────
 
 /// WAL 日志结构体
@@ -119,4 +153,6 @@ pub struct Journal {
     pub(crate) mmap_state: arc_swap::ArcSwap<MmapState>,
     pub(crate) sync_policy: SyncPolicy,
     pub(crate) delete_on_drop: bool,
+    /// AsyncFlush 模式下的后台 IO 工作器（其他模式为 None）
+    pub(crate) async_io: Option<AsyncIoWorker>,
 }

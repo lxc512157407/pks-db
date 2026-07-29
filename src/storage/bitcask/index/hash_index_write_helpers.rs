@@ -12,10 +12,13 @@ use super::slot::*;
 
 impl Index {
     pub(super) fn grow(inner: &mut ShardInner) {
-        let cap = inner.capacity * 2;
+        // 4x 扩容（原 2x）：减少 rehash 频率， amortized 成本仍 O(n)
+        // —— 500 万行压测显示 2x 扩容频率过高导致周期性吞吐抖动
+        let cap = inner.capacity * 4;
         let new_slots: Vec<Slot> = (0..cap).map(|_| Slot::new()).collect();
         let mask = cap - 1;
         let mut overflow: HashMap<u64, Vec<(Vec<u8>, u64)>> = HashMap::new();
+        let mut live_count: usize = 0;
         for slot in inner.slots.iter() {
             let snap = loop {
                 if let Some(s) = slot.read() {
@@ -25,6 +28,7 @@ impl Index {
             };
             if snap.state == STATE_OCCUPIED || snap.state == STATE_OVERFLOW {
                 Self::redistribute_slot(&new_slots, cap, mask, &snap, &mut overflow);
+                live_count += 1;
             }
         }
         for (h, entries) in inner.overflow().drain() {
@@ -33,6 +37,8 @@ impl Index {
         inner.slots = new_slots.into_boxed_slice();
         inner.capacity = cap;
         inner.tombstones = 0;
+        // 重置占用计数：grow 后墓碑被丢弃，仅存活条目（OCCUPIED/OVERFLOW）计入
+        inner.occupied.store(live_count, Ordering::Relaxed);
         inner.overflow = parking_lot::Mutex::new(overflow);
     }
 

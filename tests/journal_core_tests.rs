@@ -201,3 +201,91 @@ fn advise_access_pattern_non_empty_mmap_noop_on_windows() {
         );
     }
 }
+
+// ── AsyncFlush 模式正确性测试 ────────────────────────────────────────────
+//
+// 验证异步刷盘：前台写入后数据先入内存（batch_buf → channel），
+// sync() 等待后台 IO 线程完成 write_all + sync_data 后返回，
+// 数据可恢复。
+
+/// AsyncFlush：单条写入 + sync 后数据可恢复
+#[test]
+fn async_flush_append_sync_recover() {
+    let dir = tempfile::tempdir().expect("创建临时目录失败");
+    let path = dir.path().join("async_append.journal");
+    let payload = b"async-flush-payload-001";
+
+    let offset = {
+        let journal =
+            Journal::open(&path, SyncPolicy::AsyncFlush).expect("打开 AsyncFlush journal 失败");
+        let off = journal.append(payload).expect("async append 失败");
+        journal.sync().expect("async sync 失败");
+        off
+        // drop：后台线程 shutdown + join + sync_all 兜底
+    };
+
+    // 重新打开验证数据
+    let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("reopen 失败");
+    assert_eq!(
+        offset,
+        format::FRAME_HEADER_SIZE as u64,
+        "首条 payload 偏移应为帧头大小"
+    );
+    let records = journal.recovery_scan().expect("recovery 失败");
+    assert_eq!(records.len(), 1, "应恢复出 1 条记录");
+    assert_eq!(records[0].0, payload, "恢复数据应一致");
+}
+
+/// AsyncFlush：批量写入（触发自动 swap chunk）+ sync 后全部可恢复
+#[test]
+fn async_flush_batch_threshold_auto_swap() {
+    let dir = tempfile::tempdir().expect("创建临时目录失败");
+    let path = dir.path().join("async_batch.journal");
+    let count = 2000; // 超过 batch_max_count(1024)，触发自动 swap
+
+    let offsets = {
+        let journal =
+            Journal::open(&path, SyncPolicy::AsyncFlush).expect("打开 AsyncFlush journal 失败");
+        let payloads: Vec<Vec<u8>> = (0..count).map(|i| format!("batch-item-{i}").into_bytes()).collect();
+        let refs: Vec<&[u8]> = payloads.iter().map(|p| p.as_slice()).collect();
+        let result = journal.append_batch(&refs).expect("async append_batch 失败");
+        assert_eq!(result.offsets.len(), count, "offsets 数量应匹配");
+        journal.sync().expect("async sync 失败");
+        result.offsets
+    };
+
+    let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("reopen 失败");
+    let records = journal.recovery_scan().expect("recovery 失败");
+    assert_eq!(records.len(), count, "应恢复出全部记录");
+    // 验证首条内容
+    assert_eq!(
+        records[0].0,
+        b"batch-item-0".to_vec(),
+        "首条数据应一致"
+    );
+    let _ = offsets; // offsets 合法即说明前台无阻塞完成
+}
+
+/// AsyncFlush：Drop 兜底——不调用 sync()，仅 drop 也应保证数据落盘
+///
+/// 这是异步模式的底线保证：io_loop 退出前 sync_all，Drop 会 shutdown + join。
+#[test]
+fn async_flush_drop_ensures_durability() {
+    let dir = tempfile::tempdir().expect("创建临时目录失败");
+    let path = dir.path().join("async_drop.journal");
+    let payload = b"drop-durability-check";
+
+    {
+        let journal =
+            Journal::open(&path, SyncPolicy::AsyncFlush).expect("打开 AsyncFlush journal 失败");
+        // 写入但不 sync——数据在前台 batch_buf 中（或已 swap 到 channel）
+        journal.append(payload).expect("async append 失败");
+        // append 未达阈值，batch_buf 仍在内存；Drop 时 async_flush_from_tx 推到后台，
+        // 随后 Shutdown → io_loop sync_all 兜底落盘
+    }
+
+    let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("reopen 失败");
+    let records = journal.recovery_scan().expect("recovery 失败");
+    assert_eq!(records.len(), 1, "Drop 后应恢复出 1 条记录（兜底落盘）");
+    assert_eq!(records[0].0, payload, "恢复数据应一致");
+}

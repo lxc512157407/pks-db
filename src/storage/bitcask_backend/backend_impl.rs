@@ -4,6 +4,7 @@ use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::utils::{get_field_names, hashmap_to_row};
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
 use serde_json::Value;
+use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -46,7 +47,7 @@ impl StorageBackend for BitcaskBackend {
         // namespace 不存在（表未在 engine 注册）时记 warn 后跳过。
         match self.engine.get_ns_runtime(table) {
             Ok(ns) => {
-                let keys: Vec<Vec<u8>> = ns.live_keys.read().iter().cloned().collect();
+                let keys: Vec<Vec<u8>> = ns.live_keys.collect_all();
                 for key in keys {
                     if let Err(e) = self.engine.remove(table, &key) {
                         tracing::warn!(
@@ -107,19 +108,9 @@ impl StorageBackend for BitcaskBackend {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names = get_field_names(table, &self.entity_graph_arc());
-        let binary_rows: Vec<_> = rows
-            .iter()
-            .map(|(key, values)| {
-                let row = Row {
-                    key: *key,
-                    field_names: field_names.clone(),
-                    values: values.to_vec().into(),
-                };
-                (*key, row)
-            })
-            .collect();
-        BitcaskBackend::insert_many_rows_impl(self, table, &binary_rows)
+        // 直接走零 clone 快路径（含 L3 自适应分批），跳过 Row/SmallVec 构造
+        // rows 已经是 &[(i64, &[CompactValue])]，无需任何 clone
+        BitcaskBackend::insert_many_binary_refs_impl(self, table, rows)
     }
 
     fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {

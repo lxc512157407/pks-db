@@ -26,7 +26,7 @@ pub(crate) use types::decode_self_describing_payload;
 // 从 row_codec 重导出
 pub(crate) use row_codec::{
     deserialize_row, deserialize_row_shared, deserialize_row_with_graph, serialize_row,
-    serialize_row_safe,
+    serialize_row_safe, serialize_values_safe,
 };
 
 // 从 fast_scan 重导出

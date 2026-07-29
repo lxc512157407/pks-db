@@ -191,6 +191,45 @@ impl StorageBackend for PaxBackend {
         Ok(())
     }
 
+    /// 批量二进制写入——覆盖 trait 默认实现：
+    /// 一次循环写 WAL + 一次写锁 + 一次性批量旋转（百万级快速路径）
+    fn insert_many_binary(
+        &self,
+        table: &str,
+        rows: &[(i64, &[CompactValue])],
+    ) -> PksResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+
+        // 阶段 1：批量写 WAL（无写锁竞争）
+        for (key, values) in rows {
+            let map = compact_values_to_map(table, values, &self.entity_graph_arc());
+            self.wal
+                .wal_append(table, *key, PaxWalOp::Insert(map))
+                .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+        }
+
+        // 阶段 2：一次写锁 + 批量旋转
+        let mut tables = write_tables(&self.tables)?;
+        let t = get_table_write(&mut tables, table)?;
+
+        // CompactValue → ColumnValue 一次性转换
+        let batch: Vec<(i64, Vec<_>)> = rows
+            .iter()
+            .map(|(key, values)| {
+                let cvs: Vec<_> = values
+                    .iter()
+                    .map(super::utils::compact_to_column_value)
+                    .collect();
+                (*key, cvs)
+            })
+            .collect();
+
+        t.insert_compact_batch(batch);
+        Ok(())
+    }
+
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         let tables = read_tables(&self.tables)?;
         let t = get_table_read(&tables, table)?;

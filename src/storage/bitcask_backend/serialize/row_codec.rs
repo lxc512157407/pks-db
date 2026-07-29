@@ -45,22 +45,70 @@ pub fn serialize_row_safe(row: &Row, schema_available: bool) -> Vec<u8> {
 }
 
 fn serialize_row_inner(row: &Row, schema_available: bool) -> Vec<u8> {
-    let schema_fn = row.field_names.as_slice();
-    // V2 bitmap 格式用 u64 标记非 null 字段，最多支持 64 个字段。
-    // 超过 64 个字段时必须用自描述格式，否则：
-    //   - 序列化：i>=64 的字段都映射到 bit 63（多个字段值合并/丢失）
-    //   - 反序列化：`(bitmap >> i) & 1` 在 i>=64 时 debug panic、release 读错 bit，
-    //     导致数据损坏（字段错位）或进程崩溃。
-    if schema_fn.is_empty() || !schema_available || schema_fn.len() > 64 {
-        // 自描述格式：[FORMAT_BINCODE][key 8B][payload]
-        let payload = encode_self_describing_payload(row);
+    serialize_values_inner(row.key, row.field_names.as_slice(), row.values.as_slice(), schema_available)
+}
+
+/// 零 clone 批量序列化：直接接受 field_names + values 引用，不构造 Row
+///
+/// 用于 insert_many_binary_impl 快路径，避免每行 clone field_names 和 values。
+#[doc(hidden)]
+pub fn serialize_values_safe(
+    key: i64,
+    field_names: &[String],
+    values: &[CompactValue],
+    schema_available: bool,
+) -> Vec<u8> {
+    serialize_values_inner(key, field_names, values, schema_available)
+}
+
+fn serialize_values_inner(
+    key: i64,
+    field_names: &[String],
+    values: &[CompactValue],
+    schema_available: bool,
+) -> Vec<u8> {
+    if field_names.is_empty() || !schema_available || field_names.len() > 64 {
+        // 自描述格式
+        let mut payload = Vec::with_capacity(48);
+        let num_fields = field_names.len().min(u32::MAX as usize) as u32;
+        payload.extend_from_slice(&num_fields.to_le_bytes());
+        for (i, name) in field_names.iter().enumerate() {
+            let name_bytes = name.as_bytes();
+            let name_len = name_bytes.len().min(u16::MAX as usize) as u16;
+            payload.extend_from_slice(&name_len.to_le_bytes());
+            payload.extend_from_slice(&name_bytes[..name_len as usize]);
+            let val = values.get(i).unwrap_or(&CompactValue::Null);
+            crate::storage::binary_codec::encode_value_to_bytes(val, &mut payload);
+        }
         let mut data = Vec::with_capacity(9 + payload.len());
         data.push(FORMAT_BINCODE);
-        data.extend_from_slice(&row.key.to_le_bytes());
+        data.extend_from_slice(&key.to_le_bytes());
         data.extend_from_slice(&payload);
         data
     } else {
-        serialize_row_v2(row, schema_fn)
+        // V2 bitmap 格式
+        let num_fields = field_names.len();
+        let mut bitmap: u64 = 0;
+        let mut values_buf = Vec::with_capacity(64);
+        for (i, val) in values.iter().enumerate() {
+            if i >= num_fields {
+                break;
+            }
+            if !val.is_null() {
+                if i < 64 {
+                    bitmap |= 1u64 << i;
+                } else {
+                    bitmap |= 1u64 << 63;
+                }
+                crate::storage::binary_codec::encode_value_to_bytes(val, &mut values_buf);
+            }
+        }
+        let mut data = Vec::with_capacity(1 + 8 + 8 + values_buf.len());
+        data.push(FORMAT_V2);
+        data.extend_from_slice(&key.to_le_bytes());
+        data.extend_from_slice(&bitmap.to_le_bytes());
+        data.extend_from_slice(&values_buf);
+        data
     }
 }
 

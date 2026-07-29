@@ -33,7 +33,7 @@ impl super::PksEngine {
         // 已删除的数据会"复活"在范围查询 / ZoneMap 块扫描结果中。
         if header_size + key_len <= slice.len() {
             let key_bytes = &slice[header_size..header_size + key_len];
-            if !ns.live_keys.read().contains(key_bytes) {
+            if !ns.live_keys.contains(key_bytes) {
                 return;
             }
         }

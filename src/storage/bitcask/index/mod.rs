@@ -10,9 +10,11 @@ mod hash_index;
 mod hash_index_batch;
 mod hash_index_write;
 mod hash_index_write_helpers;
+mod partitioned;
 mod shard;
 mod slot;
 
 pub use direct_index::DirectIndex;
 pub use hash::hash_key;
 pub use hash_index::{Index, ReplaceResult};
+pub(crate) use partitioned::{PartitionedIndex, thread_shard_index};

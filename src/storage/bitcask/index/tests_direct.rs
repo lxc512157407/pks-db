@@ -69,14 +69,18 @@ fn test_direct_index_max_key() {
 fn test_direct_index_capacity_overflow() {
     let di = DirectIndex::with_capacity(5);
     let mut keys = Vec::new();
-    for i in 0..10 { keys.push(di.append(i as u64 * 100)); }
-    // DI1/H125: 前 5 个成功返回 key 0..5，超出容量的返回 -1（哨兵值）
-    for i in 0..5 { assert_eq!(keys[i], i as i64); }
-    for i in 5..10 { assert_eq!(keys[i], -1, "append {} should fail with -1", i); }
-    for i in 0..5 { assert_eq!(di.get(i), Some(i as u64 * 100)); }
-    for i in 5..10 { assert_eq!(di.get(i), None); }
-    assert_eq!(di.max_key(), 5);
-    assert_eq!(di.collect_offsets().len(), 5);
+    for i in 0..10 {
+        keys.push(di.append(i as u64 * 100));
+    }
+    // 动态扩容：所有 append 都成功，不再返回 -1 哨兵
+    for i in 0..10 {
+        assert_eq!(keys[i], i as i64, "append {} should succeed via auto-grow", i);
+    }
+    for i in 0..10 {
+        assert_eq!(di.get(i), Some(i as u64 * 100));
+    }
+    assert_eq!(di.max_key(), 10);
+    assert_eq!(di.collect_offsets().len(), 10);
 }
 
 #[test]
@@ -104,8 +108,9 @@ fn test_direct_index_get_out_of_bounds() {
 #[test]
 fn test_direct_index_set_beyond_capacity() {
     let di = DirectIndex::with_capacity(5);
+    // 动态扩容：set 超出初始容量时自动 grow，不再静默丢失
     di.set(100, 999);
-    assert_eq!(di.get(100), None);
+    assert_eq!(di.get(100), Some(999));
     assert_eq!(di.max_key(), 101);
 }
 

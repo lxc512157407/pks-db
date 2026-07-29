@@ -1,10 +1,12 @@
 //! 分片数据结构
 //!
-//! 64 分片 × 初始 1024 槽，线性探测 + tombstone 复用。
+//! 256 分片 × 初始 1024 槽，线性探测 + tombstone 复用。
 //! RwLock 保护分片：读锁用于正常读写，写锁仅用于扩容。
+//! 256 分片确保 16 线程并发时每分片竞争 ≤ 2 线程。
 
 use parking_lot::RwLock;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::slot::Slot;
 
@@ -31,6 +33,11 @@ pub(crate) struct ShardInner {
     pub(crate) capacity: usize,
     /// 墓碑数量
     pub(crate) tombstones: usize,
+    /// 非空槽位计数（OCCUPIED + OVERFLOW + TOMBSTONE），用于负载因子计算
+    ///
+    /// 唯一变更时机：写入空槽时 +1（墓碑复用不改变非空数）。
+    /// grow() 后重置为存活条目数（墓碑被丢弃）。
+    pub(crate) occupied: AtomicUsize,
     /// 64-bit 碰撞溢出表：hash → Vec<(key, offset)>
     pub(crate) overflow: parking_lot::Mutex<OverflowTable>,
 }
@@ -46,8 +53,17 @@ impl ShardInner {
             slots: slot_vec.into_boxed_slice(),
             capacity,
             tombstones: 0,
+            occupied: AtomicUsize::new(0),
             overflow: parking_lot::Mutex::new(HashMap::new()),
         }
+    }
+
+    /// 当前负载因子 = 非空槽 / 容量
+    ///
+    /// 0.6 阈值触发预扩容，0.75 是线性探测的性能拐点（Knuth）。
+    #[inline]
+    pub(crate) fn load_factor(&self) -> f64 {
+        self.occupied.load(Ordering::Relaxed) as f64 / self.capacity as f64
     }
 
     /// 容量掩码（capacity 必须是 2 的幂）
