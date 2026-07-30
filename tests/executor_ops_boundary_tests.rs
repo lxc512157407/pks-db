@@ -673,7 +673,7 @@ fn columnar_aggregate_count_non_null_skips_nulls() {
         })
         .expect("聚合应成功");
 
-    // name non-null count is 1; ColumnValue::Int64(1) serializes as {"Int64": 1}
+    // name non-null count is 1; ColumnValue::I64(1) serializes as {"Int64": 1}
     assert_eq!(
         resp.data[0]["value"]["Int64"],
         json!(1),
@@ -696,7 +696,7 @@ fn columnar_aggregate_sum_empty_table_returns_zero() {
         })
         .expect("空表聚合应成功");
 
-    // ColumnValue::Float64(0.0) serializes as {"Float64": 0.0};
+    // ColumnValue::F64(0.0) serializes as {"Float64": 0.0};
     // use as_f64() so -0.0 == 0.0 comparison succeeds
     assert_eq!(
         resp.data[0]["value"]["Float64"].as_f64(),

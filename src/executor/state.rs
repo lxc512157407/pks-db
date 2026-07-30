@@ -98,7 +98,7 @@ pub struct DsqpExecutor {
     /// 由 PksDb 注入同一份 Arc，确保主执行器与衍生执行器（async/backup/restore）共享缓存。
     pub(crate) cache_manager: Arc<crate::cache::CacheManager>,
     /// B81: 实例级全局二级索引（替代全局 GSI）
-    pub(crate) gsi: parking_lot::Mutex<crate::storage::secondary_index::GlobalSecondaryIndex>,
+    pub(crate) gsi: parking_lot::RwLock<crate::storage::secondary_index::GlobalSecondaryIndex>,
     /// B126: 实例级观察者系统（替代全局 observer statics）
     pub(crate) observers: Arc<crate::storage::observer::ObserverSystem>,
     /// M13: 实例级 LAI 自适应路由器，替代全局 ADAPTIVE_ROUTER。
@@ -135,6 +135,12 @@ pub struct DsqpExecutor {
     /// D3：实例级 CAMAL 调优参数缓存（替代全局 GLOBAL_CAMAL_CACHE）。
     /// 经 StorageBackend::set_camal_cache 注入到 bitcask PksEngine/RegionManager，与存储层共享同一份。
     pub(crate) camal_cache: Arc<crate::storage::camal_tuner::CamalParamsCache>,
+    /// v5.0：统一索引插件入口（R-Tree 走这里；HNSW/DiskANN 后续迁移）
+    pub(crate) index_plugins:
+        RwLock<HashMap<String, Arc<dyn crate::plugin::IndexPlugin>>>,
+    /// v5.0：已构建的索引实例（key = "table::field", value = 类型擦除的索引）
+    pub(crate) built_indices:
+        RwLock<HashMap<String, Box<dyn std::any::Any + Send + Sync>>>,
 }
 
 impl DsqpExecutor {
@@ -168,7 +174,7 @@ impl DsqpExecutor {
             plan_cache: Arc::new(crate::cache::PlanCache::new(512)),
             // F6: 默认创建独立 CacheManager；PksDb 会通过 with_cache_manager 注入共享实例。
             cache_manager: Arc::new(crate::cache::CacheManager::with_defaults()),
-            gsi: parking_lot::Mutex::new(
+            gsi: parking_lot::RwLock::new(
                 crate::storage::secondary_index::GlobalSecondaryIndex::new(),
             ),
             observers: Arc::new(crate::storage::observer::ObserverSystem::new()),
@@ -193,6 +199,9 @@ impl DsqpExecutor {
             ),
             // D3：默认独立 CamalParamsCache；PksDb 通过 with_camal_cache 注入并同步到存储层
             camal_cache: Arc::new(crate::storage::camal_tuner::CamalParamsCache::new()),
+            // v5.0：初始化空的索引插件表（R-Tree 由 PksDb 注入或按需注册）
+            index_plugins: RwLock::new(HashMap::new()),
+            built_indices: RwLock::new(HashMap::new()),
         }
     }
 

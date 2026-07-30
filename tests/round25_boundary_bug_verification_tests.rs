@@ -462,36 +462,36 @@ fn value_compress_roundtrip_large_incompressible() {
 #[test]
 fn zone_map_may_contain_nan_value_is_conservative_true() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(10.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(10.0),
         null_count: 0,
         distinct_count: 0,
     };
     // NaN 查询必须保守返回 true（假阴性是严重错误）
-    assert!(zm.may_contain(&ColumnValue::Float64(f64::NAN)));
+    assert!(zm.may_contain(&ColumnValue::F64(f64::NAN)));
 }
 
 #[test]
 fn zone_map_overlaps_range_nan_boundary_is_conservative_true() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(10.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(10.0),
         null_count: 0,
         distinct_count: 0,
     };
-    assert!(zm.overlaps_range(&ColumnValue::Float64(f64::NAN), &ColumnValue::Float64(5.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(f64::NAN), &ColumnValue::F64(5.0)));
 }
 
 #[test]
 fn zone_map_may_contain_mixed_types_conservative_true() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(10.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(10.0),
         null_count: 0,
         distinct_count: 0,
     };
     // 字符串值与数值区间：as_f64 链失败 → 保守 true
-    assert!(zm.may_contain(&ColumnValue::String("hello".into())));
+    assert!(zm.may_contain(&ColumnValue::Str("hello".into())));
 }
 
 // ============================================================================

@@ -50,7 +50,7 @@ fn stats() -> CacheStats {
 // ---- filter_plan 包装（模板 A）----
 static FP_CM: once_cell::sync::Lazy<CacheManager> =
     once_cell::sync::Lazy::new(CacheManager::with_defaults);
-fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> String {
+fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> Arc<str> {
     FP_CM.prepare_filter(f)
 }
 fn get_filter_plan(id: &str) -> Option<FilterPlan> {

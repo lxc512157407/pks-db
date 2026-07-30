@@ -32,10 +32,10 @@ fn create_test_row(id: i64, name: &str, age: i32, score: f64) -> pks_db::storage
         "score".to_string(),
     ];
     let values = vec![
-        ColumnValue::Int64(id),
-        ColumnValue::String(name.to_string()),
-        ColumnValue::Int64(age as i64),
-        ColumnValue::Float64(score),
+        ColumnValue::I64(id),
+        ColumnValue::Str(name.to_string()),
+        ColumnValue::I64(age as i64),
+        ColumnValue::F64(score),
     ];
     utils::compact_values_to_row(id, &values, &field_names)
 }
@@ -856,13 +856,13 @@ mod predicate_tests {
     #[test]
     fn test_predicate_eq() {
         // Arrange & Act
-        let predicate = Predicate::Eq("age".to_string(), ColumnValue::Int64(30));
+        let predicate = Predicate::Eq("age".to_string(), ColumnValue::I64(30));
 
         // Assert
         match predicate {
             Predicate::Eq(field, value) => {
                 assert_eq!(field, "age");
-                assert!(matches!(value, ColumnValue::Int64(30)));
+                assert!(matches!(value, ColumnValue::I64(30)));
             }
             _ => panic!("应该是 Eq 谓词"),
         }
@@ -872,7 +872,7 @@ mod predicate_tests {
     #[test]
     fn test_predicate_gt() {
         // Arrange & Act
-        let predicate = Predicate::Gt("age".to_string(), ColumnValue::Int64(25));
+        let predicate = Predicate::Gt("age".to_string(), ColumnValue::I64(25));
 
         // Assert
         assert!(matches!(predicate, Predicate::Gt(_, _)));
@@ -883,8 +883,8 @@ mod predicate_tests {
     fn test_predicate_and() {
         // Arrange & Act
         let predicate = Predicate::And(vec![
-            Predicate::Eq("age".to_string(), ColumnValue::Int64(30)),
-            Predicate::Gt("score".to_string(), ColumnValue::Float64(85.0)),
+            Predicate::Eq("age".to_string(), ColumnValue::I64(30)),
+            Predicate::Gt("score".to_string(), ColumnValue::F64(85.0)),
         ]);
 
         // Assert
@@ -901,8 +901,8 @@ mod predicate_tests {
     fn test_predicate_or() {
         // Arrange & Act
         let predicate = Predicate::Or(vec![
-            Predicate::Eq("name".to_string(), ColumnValue::String("Alice".to_string())),
-            Predicate::Eq("name".to_string(), ColumnValue::String("Bob".to_string())),
+            Predicate::Eq("name".to_string(), ColumnValue::Str("Alice".to_string())),
+            Predicate::Eq("name".to_string(), ColumnValue::Str("Bob".to_string())),
         ]);
 
         // Assert
@@ -938,7 +938,7 @@ mod predicate_tests {
     #[test]
     fn test_predicate_clone_and_debug() {
         // Arrange
-        let predicate = Predicate::Eq("age".to_string(), ColumnValue::Int64(30));
+        let predicate = Predicate::Eq("age".to_string(), ColumnValue::I64(30));
 
         // Act
         let cloned = predicate.clone();

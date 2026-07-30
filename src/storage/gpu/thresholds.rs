@@ -17,9 +17,25 @@ pub static GPU_DISTANCE_THRESHOLD: std::sync::atomic::AtomicUsize =
 /// GPU BM25 批量评分阈值（posting 数）
 pub static GPU_BM25_THRESHOLD: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(5000);
-/// GPU 全表扫描阈值（行数）
+/// GPU 全表扫描阈值（行数）— 粗筛，避免极小批次走 GPU
 pub static GPU_SCAN_THRESHOLD: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(5000);
+/// GPU 全表扫描字节阈值（传输总量）— 主判据
+///
+/// scan_filter 上传数据 = row_count × field_count × 8 字节（u64 保序编码）。
+/// PCIe 4.0 x16 有效带宽 ~8GB/s，kernel 启动 ~10µs 固定开销；
+/// 经验盈亏平衡点 ≈ 40KB（上传+下载往返能被 GPU 并行计算摊薄）。
+///
+/// 此阈值比单纯行数更可靠：5000 行×1 列(40KB) 与 500 行×10 列(40KB)
+/// 传输开销相同，应走相同路径。
+pub static GPU_SCAN_BYTES_THRESHOLD: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(40_960);
+/// GPU 聚合 reduce 阈值（元素数）
+///
+/// reduce 是计算密集型（tree reduce），GPU 优势明显。
+/// 阈值设为 50k 元素（~200KB f32 数据），PCIe 传输 ~25µs，GPU reduce ~5µs。
+pub static GPU_REDUCE_THRESHOLD: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(50_000);
 /// GPU 批量插入阈值（行数）
 pub static GPU_INSERT_THRESHOLD: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(10000);

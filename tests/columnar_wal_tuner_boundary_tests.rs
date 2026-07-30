@@ -34,7 +34,7 @@ fn make_int64_table() -> ColumnarTable {
         table_name: "test_int".into(),
         columns: vec![ColumnDef {
             name: "a".into(),
-            col_type: ColumnType::Int64,
+            col_type: ColumnType::I64,
             nullable: true,
         }],
     };
@@ -48,12 +48,12 @@ fn make_multi_col_table() -> ColumnarTable {
         columns: vec![
             ColumnDef {
                 name: "id".into(),
-                col_type: ColumnType::Int64,
+                col_type: ColumnType::I64,
                 nullable: true,
             },
             ColumnDef {
                 name: "name".into(),
-                col_type: ColumnType::String,
+                col_type: ColumnType::Str,
                 nullable: true,
             },
         ],
@@ -65,7 +65,7 @@ fn make_multi_col_table() -> ColumnarTable {
 fn insert_sequential_int64(table: &mut ColumnarTable, n: usize) {
     for i in 0..n {
         let mut row = HashMap::new();
-        row.insert("a".into(), ColumnValue::Int64(i as i64));
+        row.insert("a".into(), ColumnValue::I64(i as i64));
         table.insert_row(row);
     }
 }
@@ -82,8 +82,8 @@ mod column_value_tests {
     /// as_i64 仅 Int64 返回 Some
     #[test]
     fn columnvalue_as_i64_returns_none_for_non_int_types() {
-        assert!(ColumnValue::Float64(1.0).as_i64().is_none());
-        assert!(ColumnValue::String("x".into()).as_i64().is_none());
+        assert!(ColumnValue::F64(1.0).as_i64().is_none());
+        assert!(ColumnValue::Str("x".into()).as_i64().is_none());
         assert!(ColumnValue::Bool(true).as_i64().is_none());
         assert!(ColumnValue::Null.as_i64().is_none());
     }
@@ -91,37 +91,37 @@ mod column_value_tests {
     /// as_i64 对 Int64 边界值正确
     #[test]
     fn columnvalue_as_i64_boundary_values() {
-        assert_eq!(ColumnValue::Int64(0).as_i64(), Some(0));
-        assert_eq!(ColumnValue::Int64(i64::MAX).as_i64(), Some(i64::MAX));
-        assert_eq!(ColumnValue::Int64(i64::MIN).as_i64(), Some(i64::MIN));
+        assert_eq!(ColumnValue::I64(0).as_i64(), Some(0));
+        assert_eq!(ColumnValue::I64(i64::MAX).as_i64(), Some(i64::MAX));
+        assert_eq!(ColumnValue::I64(i64::MIN).as_i64(), Some(i64::MIN));
     }
 
     /// as_f64 对 Float64 边界值正确（含 NaN / infinity）
     #[test]
     fn columnvalue_as_f64_boundary_values() {
-        assert_eq!(ColumnValue::Float64(0.0).as_f64(), Some(0.0));
-        assert!((ColumnValue::Float64(f64::MAX).as_f64().unwrap() - f64::MAX).abs() < f64::EPSILON);
-        assert!((ColumnValue::Float64(f64::MIN).as_f64().unwrap() - f64::MIN).abs() < f64::EPSILON);
+        assert_eq!(ColumnValue::F64(0.0).as_f64(), Some(0.0));
+        assert!((ColumnValue::F64(f64::MAX).as_f64().unwrap() - f64::MAX).abs() < f64::EPSILON);
+        assert!((ColumnValue::F64(f64::MIN).as_f64().unwrap() - f64::MIN).abs() < f64::EPSILON);
         // Int64 → f64 隐式转换
-        assert_eq!(ColumnValue::Int64(42).as_f64(), Some(42.0));
+        assert_eq!(ColumnValue::I64(42).as_f64(), Some(42.0));
         assert!(ColumnValue::Null.as_f64().is_none());
-        assert!(ColumnValue::String("x".into()).as_f64().is_none());
+        assert!(ColumnValue::Str("x".into()).as_f64().is_none());
         assert!(ColumnValue::Bool(true).as_f64().is_none());
     }
 
     /// as_str / as_bool / is_null 边界
     #[test]
     fn columnvalue_type_predicates() {
-        assert_eq!(ColumnValue::String("hello".into()).as_str(), Some("hello"));
-        assert!(ColumnValue::Int64(1).as_str().is_none());
+        assert_eq!(ColumnValue::Str("hello".into()).as_str(), Some("hello"));
+        assert!(ColumnValue::I64(1).as_str().is_none());
         assert!(ColumnValue::Null.as_str().is_none());
 
         assert_eq!(ColumnValue::Bool(true).as_bool(), Some(true));
         assert_eq!(ColumnValue::Bool(false).as_bool(), Some(false));
-        assert!(ColumnValue::Int64(1).as_bool().is_none());
+        assert!(ColumnValue::I64(1).as_bool().is_none());
 
         assert!(ColumnValue::Null.is_null());
-        assert!(!ColumnValue::Int64(0).is_null());
+        assert!(!ColumnValue::I64(0).is_null());
     }
 
     /// compare_values 跨类型排序：Null < Bool < Int64 < Float64 < String
@@ -133,15 +133,15 @@ mod column_value_tests {
             Ordering::Less
         );
         assert_eq!(
-            compare_values(&ColumnValue::Bool(false), &ColumnValue::Int64(0)),
+            compare_values(&ColumnValue::Bool(false), &ColumnValue::I64(0)),
             Ordering::Less
         );
         assert_eq!(
-            compare_values(&ColumnValue::Int64(0), &ColumnValue::Float64(0.0)),
+            compare_values(&ColumnValue::I64(0), &ColumnValue::F64(0.0)),
             Ordering::Less
         );
         assert_eq!(
-            compare_values(&ColumnValue::Float64(0.0), &ColumnValue::String("".into())),
+            compare_values(&ColumnValue::F64(0.0), &ColumnValue::Str("".into())),
             Ordering::Less
         );
     }
@@ -150,10 +150,10 @@ mod column_value_tests {
     #[test]
     fn compare_values_nan_returns_equal() {
         use std::cmp::Ordering;
-        let nan = ColumnValue::Float64(f64::NAN);
+        let nan = ColumnValue::F64(f64::NAN);
         assert_eq!(compare_values(&nan, &nan), Ordering::Equal);
         assert_eq!(
-            compare_values(&nan, &ColumnValue::Float64(1.0)),
+            compare_values(&nan, &ColumnValue::F64(1.0)),
             Ordering::Equal
         );
     }
@@ -182,10 +182,10 @@ mod column_block_tests {
     #[test]
     fn columnblock_single_row() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::Int64(42));
+        block.push(ColumnValue::I64(42));
         assert_eq!(block.row_count, 1);
         assert!(!block.is_full());
-        assert_eq!(block.get(0), Some(&ColumnValue::Int64(42)));
+        assert_eq!(block.get(0), Some(ColumnValue::I64(42)));
         assert!(block.get(1).is_none());
     }
 
@@ -195,7 +195,7 @@ mod column_block_tests {
         let mut block = ColumnBlock::new();
         for i in 0..BLOCK_SIZE {
             assert!(!block.is_full(), "在 {i} 行时不应满");
-            block.push(ColumnValue::Int64(i as i64));
+            block.push(ColumnValue::I64(i as i64));
         }
         assert!(block.is_full());
         assert_eq!(block.row_count, BLOCK_SIZE);
@@ -205,8 +205,8 @@ mod column_block_tests {
     #[test]
     fn columnblock_scan_range_empty_cases() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::Int64(1));
-        block.push(ColumnValue::Int64(2));
+        block.push(ColumnValue::I64(1));
+        block.push(ColumnValue::I64(2));
 
         // start >= data.len()
         assert!(block.scan_range(2, 5).is_empty());
@@ -221,20 +221,20 @@ mod column_block_tests {
     fn columnblock_scan_range_normal() {
         let mut block = ColumnBlock::new();
         for i in 0..10 {
-            block.push(ColumnValue::Int64(i as i64));
+            block.push(ColumnValue::I64(i as i64));
         }
         let result = block.scan_range(2, 5);
         assert_eq!(result.len(), 3);
-        assert_eq!(*result[0].1, ColumnValue::Int64(2));
-        assert_eq!(*result[1].1, ColumnValue::Int64(3));
-        assert_eq!(*result[2].1, ColumnValue::Int64(4));
+        assert_eq!(result[0].1, ColumnValue::I64(2));
+        assert_eq!(result[1].1, ColumnValue::I64(3));
+        assert_eq!(result[2].1, ColumnValue::I64(4));
     }
 
     /// scan_range 越界 end 自动裁剪
     #[test]
     fn columnblock_scan_range_end_clamped() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::Int64(99));
+        block.push(ColumnValue::I64(99));
         let result = block.scan_range(0, 100);
         assert_eq!(result.len(), 1);
     }
@@ -263,11 +263,11 @@ mod column_block_tests {
     #[test]
     fn columnblock_compute_zone_map_single_value() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::Int64(42));
+        block.push(ColumnValue::I64(42));
         block.compute_zone_map();
         let zm = block.zone_map.as_ref().expect("单值应有 zone_map");
-        assert_eq!(zm.min, ColumnValue::Int64(42));
-        assert_eq!(zm.max, ColumnValue::Int64(42));
+        assert_eq!(zm.min, ColumnValue::I64(42));
+        assert_eq!(zm.max, ColumnValue::I64(42));
         assert_eq!(zm.null_count, 0);
         assert_eq!(zm.distinct_count, 1);
     }
@@ -277,13 +277,13 @@ mod column_block_tests {
     fn columnblock_compute_zone_map_mixed_null() {
         let mut block = ColumnBlock::new();
         block.push(ColumnValue::Null);
-        block.push(ColumnValue::Int64(10));
+        block.push(ColumnValue::I64(10));
         block.push(ColumnValue::Null);
-        block.push(ColumnValue::Int64(20));
+        block.push(ColumnValue::I64(20));
         block.compute_zone_map();
         let zm = block.zone_map.as_ref().expect("混合应有 zone_map");
-        assert_eq!(zm.min, ColumnValue::Int64(10));
-        assert_eq!(zm.max, ColumnValue::Int64(20));
+        assert_eq!(zm.min, ColumnValue::I64(10));
+        assert_eq!(zm.max, ColumnValue::I64(20));
         assert_eq!(zm.null_count, 2);
     }
 
@@ -300,7 +300,7 @@ mod column_block_tests {
     fn columnblock_auto_encode_selects_rle_for_homogeneous_data() {
         let mut block = ColumnBlock::new();
         for _ in 0..100 {
-            block.push(ColumnValue::Int64(1));
+            block.push(ColumnValue::I64(1));
         }
         block.auto_encode();
         assert!(matches!(block.encoding, Encoding::RLE { runs: 1 }));
@@ -312,7 +312,7 @@ mod column_block_tests {
         let mut block = ColumnBlock::new();
         // 100 个字符串，只有 10 个不同值 → 去重率高
         for i in 0..100 {
-            block.push(ColumnValue::String(format!("value_{}", i % 10)));
+            block.push(ColumnValue::Str(format!("value_{}", i % 10)));
         }
         block.auto_encode();
         assert!(matches!(
@@ -326,7 +326,7 @@ mod column_block_tests {
     fn columnblock_auto_encode_selects_bitpacked_for_small_int_range() {
         let mut block = ColumnBlock::new();
         for i in 0..100 {
-            block.push(ColumnValue::Int64(i % 8));
+            block.push(ColumnValue::I64(i % 8));
         }
         block.auto_encode();
         assert!(matches!(
@@ -363,9 +363,9 @@ mod column_block_tests {
     #[test]
     fn columnblock_filter_all_or_none() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::Int64(1));
-        block.push(ColumnValue::Int64(2));
-        block.push(ColumnValue::Int64(3));
+        block.push(ColumnValue::I64(1));
+        block.push(ColumnValue::I64(2));
+        block.push(ColumnValue::I64(3));
 
         let all = block.filter(|_| true);
         assert_eq!(all.len(), 3);
@@ -378,9 +378,9 @@ mod column_block_tests {
     #[test]
     fn columnblock_bitpacked_extreme_int_range_no_panic() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::Int64(i64::MIN));
-        block.push(ColumnValue::Int64(i64::MAX));
-        block.push(ColumnValue::Int64(0));
+        block.push(ColumnValue::I64(i64::MIN));
+        block.push(ColumnValue::I64(i64::MAX));
+        block.push(ColumnValue::I64(0));
         // 不应 panic
         block.auto_encode();
         // 极端范围 → bit_width >= 56 → 不选择 BitPacked
@@ -410,12 +410,12 @@ mod columnar_table_tests {
     fn columnar_table_insert_and_get_single_row() {
         let mut table = make_int64_table();
         let mut row = HashMap::new();
-        row.insert("a".into(), ColumnValue::Int64(42));
+        row.insert("a".into(), ColumnValue::I64(42));
         table.insert_row(row);
         assert_eq!(table.row_count(), 1);
 
         let fetched = table.get_row(0).expect("第 0 行应存在");
-        assert_eq!(fetched.get("a"), Some(&ColumnValue::Int64(42)));
+        assert_eq!(fetched.get("a"), Some(&ColumnValue::I64(42)));
     }
 
     /// 插入缺失列 → 自动填充 Null
@@ -424,11 +424,11 @@ mod columnar_table_tests {
         let mut table = make_multi_col_table();
         // 只提供 id，缺少 name
         let mut row = HashMap::new();
-        row.insert("id".into(), ColumnValue::Int64(1));
+        row.insert("id".into(), ColumnValue::I64(1));
         table.insert_row(row);
 
         let fetched = table.get_row(0).expect("第 0 行应存在");
-        assert_eq!(fetched.get("id"), Some(&ColumnValue::Int64(1)));
+        assert_eq!(fetched.get("id"), Some(&ColumnValue::I64(1)));
         assert_eq!(fetched.get("name"), Some(&ColumnValue::Null));
     }
 
@@ -452,7 +452,7 @@ mod columnar_table_tests {
         let last_val = table.get_row(BLOCK_SIZE).expect("最后一行应存在");
         assert_eq!(
             last_val.get("a"),
-            Some(&ColumnValue::Int64(BLOCK_SIZE as i64))
+            Some(&ColumnValue::I64(BLOCK_SIZE as i64))
         );
 
         let first_of_second_block = table.get_row(BLOCK_SIZE);
@@ -494,7 +494,7 @@ mod columnar_table_tests {
         }
         // 全 Null 不触发 Numeric 路径 → 保守返回全部行
         let result =
-            table.filter_scan_with_range("a", &ColumnValue::Int64(0), &ColumnValue::Int64(10));
+            table.filter_scan_with_range("a", &ColumnValue::I64(0), &ColumnValue::I64(10));
         // 非数值类型保守处理，返回全部行
         assert_eq!(result.len(), 10);
     }
@@ -514,8 +514,8 @@ mod columnar_table_tests {
         let mut table = make_multi_col_table();
         for i in 0..10 {
             let mut row = HashMap::new();
-            row.insert("id".into(), ColumnValue::Int64(i as i64));
-            row.insert("name".into(), ColumnValue::String(format!("name_{}", i)));
+            row.insert("id".into(), ColumnValue::I64(i as i64));
+            row.insert("name".into(), ColumnValue::Str(format!("name_{}", i)));
             table.insert_row(row);
         }
         // id >= 5 AND name 含偶数
@@ -545,7 +545,7 @@ mod columnar_table_tests {
     fn columnar_table_aggregate_count_on_empty_column() {
         let table = make_int64_table();
         let result = table.aggregate("a", &Aggregation::Count);
-        assert_eq!(result, Some(ColumnValue::Int64(0)));
+        assert_eq!(result, Some(ColumnValue::I64(0)));
     }
 
     /// aggregate Sum / Avg 对全 Null 列
@@ -558,7 +558,7 @@ mod columnar_table_tests {
             table.insert_row(row);
         }
         let sum = table.aggregate("a", &Aggregation::Sum);
-        assert_eq!(sum, Some(ColumnValue::Float64(0.0)));
+        assert_eq!(sum, Some(ColumnValue::F64(0.0)));
 
         let avg = table.aggregate("a", &Aggregation::Avg);
         assert!(avg.is_none(), "全 Null 列 Avg 应为 None");
@@ -570,14 +570,14 @@ mod columnar_table_tests {
         let mut table = make_int64_table();
         for v in [10i64, -5, 100, 0] {
             let mut row = HashMap::new();
-            row.insert("a".into(), ColumnValue::Int64(v));
+            row.insert("a".into(), ColumnValue::I64(v));
             table.insert_row(row);
         }
         let min = table.aggregate("a", &Aggregation::Min);
-        assert_eq!(min, Some(ColumnValue::Int64(-5)));
+        assert_eq!(min, Some(ColumnValue::I64(-5)));
 
         let max = table.aggregate("a", &Aggregation::Max);
-        assert_eq!(max, Some(ColumnValue::Int64(100)));
+        assert_eq!(max, Some(ColumnValue::I64(100)));
     }
 
     /// aggregate CountDistinct
@@ -586,11 +586,11 @@ mod columnar_table_tests {
         let mut table = make_int64_table();
         for v in [1i64, 2, 2, 3, 3, 3] {
             let mut row = HashMap::new();
-            row.insert("a".into(), ColumnValue::Int64(v));
+            row.insert("a".into(), ColumnValue::I64(v));
             table.insert_row(row);
         }
         let distinct = table.aggregate("a", &Aggregation::CountDistinct);
-        assert_eq!(distinct, Some(ColumnValue::Int64(3)));
+        assert_eq!(distinct, Some(ColumnValue::I64(3)));
     }
 
     /// aggregate 不存在列
@@ -598,7 +598,7 @@ mod columnar_table_tests {
     fn columnar_table_aggregate_nonexistent_column() {
         let table = make_int64_table();
         let result = table.aggregate("nonexistent", &Aggregation::Count);
-        assert_eq!(result, Some(ColumnValue::Int64(0)));
+        assert_eq!(result, Some(ColumnValue::I64(0)));
     }
 
     /// column_stats 不存在列返回空
@@ -646,7 +646,7 @@ mod columnar_manager_tests {
             table_name: "t1".into(),
             columns: vec![ColumnDef {
                 name: "x".into(),
-                col_type: ColumnType::Int64,
+                col_type: ColumnType::I64,
                 nullable: false,
             }],
         };
@@ -663,7 +663,7 @@ mod columnar_manager_tests {
             table_name: "dup".into(),
             columns: vec![ColumnDef {
                 name: "a".into(),
-                col_type: ColumnType::Int64,
+                col_type: ColumnType::I64,
                 nullable: false,
             }],
         };
@@ -673,7 +673,7 @@ mod columnar_manager_tests {
             table_name: "dup".into(),
             columns: vec![ColumnDef {
                 name: "b".into(),
-                col_type: ColumnType::String,
+                col_type: ColumnType::Str,
                 nullable: false,
             }],
         };
@@ -693,7 +693,7 @@ mod columnar_manager_tests {
             table_name: "mutable".into(),
             columns: vec![ColumnDef {
                 name: "v".into(),
-                col_type: ColumnType::Int64,
+                col_type: ColumnType::I64,
                 nullable: true,
             }],
         };
@@ -701,7 +701,7 @@ mod columnar_manager_tests {
 
         if let Some(table) = mgr.get_table_mut("mutable") {
             let mut row = HashMap::new();
-            row.insert("v".into(), ColumnValue::Int64(99));
+            row.insert("v".into(), ColumnValue::I64(99));
             table.insert_row(row);
         } else {
             panic!("get_table_mut 应返回 Some");
@@ -723,8 +723,8 @@ mod zone_map_tests {
     #[test]
     fn zonemap_may_contain_null_in_null_zone() {
         let zm = ZoneMap {
-            min: ColumnValue::Int64(0),
-            max: ColumnValue::Int64(100),
+            min: ColumnValue::I64(0),
+            max: ColumnValue::I64(100),
             null_count: 5,
             distinct_count: 10,
         };
@@ -735,31 +735,31 @@ mod zone_map_tests {
     #[test]
     fn zonemap_may_contain_in_and_out_of_range() {
         let zm = ZoneMap {
-            min: ColumnValue::Int64(10),
-            max: ColumnValue::Int64(50),
+            min: ColumnValue::I64(10),
+            max: ColumnValue::I64(50),
             null_count: 0,
             distinct_count: 5,
         };
         // 范围内
-        assert!(zm.may_contain(&ColumnValue::Int64(25)));
-        assert!(zm.may_contain(&ColumnValue::Int64(10)));
-        assert!(zm.may_contain(&ColumnValue::Int64(50)));
+        assert!(zm.may_contain(&ColumnValue::I64(25)));
+        assert!(zm.may_contain(&ColumnValue::I64(10)));
+        assert!(zm.may_contain(&ColumnValue::I64(50)));
         // 范围外
-        assert!(!zm.may_contain(&ColumnValue::Int64(5)));
-        assert!(!zm.may_contain(&ColumnValue::Int64(60)));
+        assert!(!zm.may_contain(&ColumnValue::I64(5)));
+        assert!(!zm.may_contain(&ColumnValue::I64(60)));
     }
 
     /// may_contain NaN 保守返回 true（BUG-13 验证）
     #[test]
     fn zonemap_may_contain_nan_returns_true() {
         let zm = ZoneMap {
-            min: ColumnValue::Float64(0.0),
-            max: ColumnValue::Float64(1.0),
+            min: ColumnValue::F64(0.0),
+            max: ColumnValue::F64(1.0),
             null_count: 0,
             distinct_count: 1,
         };
         assert!(
-            zm.may_contain(&ColumnValue::Float64(f64::NAN)),
+            zm.may_contain(&ColumnValue::F64(f64::NAN)),
             "NaN 应保守返回 true"
         );
     }
@@ -768,57 +768,57 @@ mod zone_map_tests {
     #[test]
     fn zonemap_may_contain_with_nan_boundaries() {
         let zm = ZoneMap {
-            min: ColumnValue::Float64(f64::NAN),
-            max: ColumnValue::Float64(1.0),
+            min: ColumnValue::F64(f64::NAN),
+            max: ColumnValue::F64(1.0),
             null_count: 0,
             distinct_count: 1,
         };
         // min 为 NaN，任何值都保守返回 true
-        assert!(zm.may_contain(&ColumnValue::Float64(0.5)));
-        assert!(zm.may_contain(&ColumnValue::Int64(0)));
+        assert!(zm.may_contain(&ColumnValue::F64(0.5)));
+        assert!(zm.may_contain(&ColumnValue::I64(0)));
     }
 
     /// overlaps_range 有交集 / 无交集
     #[test]
     fn zonemap_overlaps_range_intersection() {
         let zm = ZoneMap {
-            min: ColumnValue::Int64(10),
-            max: ColumnValue::Int64(50),
+            min: ColumnValue::I64(10),
+            max: ColumnValue::I64(50),
             null_count: 0,
             distinct_count: 5,
         };
         // 重叠
-        assert!(zm.overlaps_range(&ColumnValue::Int64(5), &ColumnValue::Int64(20)));
-        assert!(zm.overlaps_range(&ColumnValue::Int64(30), &ColumnValue::Int64(60)));
-        assert!(zm.overlaps_range(&ColumnValue::Int64(10), &ColumnValue::Int64(50)));
+        assert!(zm.overlaps_range(&ColumnValue::I64(5), &ColumnValue::I64(20)));
+        assert!(zm.overlaps_range(&ColumnValue::I64(30), &ColumnValue::I64(60)));
+        assert!(zm.overlaps_range(&ColumnValue::I64(10), &ColumnValue::I64(50)));
         // 无交集
-        assert!(!zm.overlaps_range(&ColumnValue::Int64(1), &ColumnValue::Int64(9)));
-        assert!(!zm.overlaps_range(&ColumnValue::Int64(51), &ColumnValue::Int64(100)));
+        assert!(!zm.overlaps_range(&ColumnValue::I64(1), &ColumnValue::I64(9)));
+        assert!(!zm.overlaps_range(&ColumnValue::I64(51), &ColumnValue::I64(100)));
     }
 
     /// overlaps_range NaN 边界保守返回 true（BUG-13 验证）
     #[test]
     fn zonemap_overlaps_range_nan_conservative() {
         let zm = ZoneMap {
-            min: ColumnValue::Float64(0.0),
-            max: ColumnValue::Float64(1.0),
+            min: ColumnValue::F64(0.0),
+            max: ColumnValue::F64(1.0),
             null_count: 0,
             distinct_count: 1,
         };
-        assert!(zm.overlaps_range(&ColumnValue::Float64(f64::NAN), &ColumnValue::Float64(2.0)));
+        assert!(zm.overlaps_range(&ColumnValue::F64(f64::NAN), &ColumnValue::F64(2.0)));
     }
 
     /// may_contain String 类型保守返回 true
     #[test]
     fn zonemap_may_contain_string_conservative() {
         let zm = ZoneMap {
-            min: ColumnValue::Int64(0),
-            max: ColumnValue::Int64(100),
+            min: ColumnValue::I64(0),
+            max: ColumnValue::I64(100),
             null_count: 0,
             distinct_count: 5,
         };
         // String 无法用数值比较 → 保守 true
-        assert!(zm.may_contain(&ColumnValue::String("anything".into())));
+        assert!(zm.may_contain(&ColumnValue::Str("anything".into())));
     }
 }
 
@@ -838,10 +838,10 @@ mod zero_copy_column_tests {
         // 空 data：all(_) 与 any(_) 在空迭代器上的语义决定结果
         assert!(block.is_homogeneous_i64());
         assert!(block.is_homogeneous_f64());
-        assert_eq!(block.extract_i64_slice(), Some(Vec::<i64>::new()));
-        assert_eq!(block.extract_f64_slice(), Some(Vec::<f64>::new()));
+        assert_eq!(block.as_i64_slice(), Some(&[][..]));
+        assert_eq!(block.as_f64_slice(), Some(&[][..]));
         // extract_bool_slice 用 any(!Bool) 判定，空迭代器 any=false → Some(空)
-        assert_eq!(block.extract_bool_slice(), Some(Vec::<bool>::new()));
+        assert_eq!(block.as_bool_slice(), Some(&[][..]));
         assert!(block.extract_str_refs().is_empty());
     }
 
@@ -849,11 +849,11 @@ mod zero_copy_column_tests {
     #[test]
     fn zerocopy_homogeneous_i64() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::Int64(1));
-        block.push(ColumnValue::Int64(2));
-        block.push(ColumnValue::Int64(3));
+        block.push(ColumnValue::I64(1));
+        block.push(ColumnValue::I64(2));
+        block.push(ColumnValue::I64(3));
         assert!(block.is_homogeneous_i64());
-        let slice = block.extract_i64_slice().expect("同质 i64 应返回 Some");
+        let slice = block.as_i64_slice().expect("同质 i64 应返回 Some");
         assert_eq!(slice, vec![1, 2, 3]);
     }
 
@@ -861,29 +861,29 @@ mod zero_copy_column_tests {
     #[test]
     fn zerocopy_mixed_type_returns_none() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::Int64(1));
-        block.push(ColumnValue::String("x".into()));
+        block.push(ColumnValue::I64(1));
+        block.push(ColumnValue::Str("x".into()));
         assert!(!block.is_homogeneous_i64());
-        assert!(block.extract_i64_slice().is_none());
+        assert!(block.as_i64_slice().is_none());
     }
 
     /// 含 Null 后同质检查失败
     #[test]
     fn zerocopy_null_breaks_homogeneity() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::Int64(1));
+        block.push(ColumnValue::I64(1));
         block.push(ColumnValue::Null);
         assert!(!block.is_homogeneous_i64());
-        assert!(block.extract_i64_slice().is_none());
+        assert!(block.as_i64_slice().is_none());
     }
 
     /// Float64 提取
     #[test]
     fn zerocopy_homogeneous_f64() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::Float64(1.5));
-        block.push(ColumnValue::Float64(2.5));
-        let slice = block.extract_f64_slice().expect("同质 f64 应返回 Some");
+        block.push(ColumnValue::F64(1.5));
+        block.push(ColumnValue::F64(2.5));
+        let slice = block.as_f64_slice().expect("同质 f64 应返回 Some");
         assert_eq!(slice.len(), 2);
         assert!((slice[0] - 1.5).abs() < f64::EPSILON);
     }
@@ -895,7 +895,7 @@ mod zero_copy_column_tests {
         block.push(ColumnValue::Bool(true));
         block.push(ColumnValue::Bool(false));
         block.push(ColumnValue::Bool(true));
-        let slice = block.extract_bool_slice().expect("同质 bool 应返回 Some");
+        let slice = block.as_bool_slice().expect("同质 bool 应返回 Some");
         assert_eq!(slice, vec![true, false, true]);
     }
 
@@ -903,9 +903,9 @@ mod zero_copy_column_tests {
     #[test]
     fn zerocopy_extract_str_refs() {
         let mut block = ColumnBlock::new();
-        block.push(ColumnValue::String("hello".into()));
+        block.push(ColumnValue::Str("hello".into()));
         block.push(ColumnValue::Null);
-        block.push(ColumnValue::String("world".into()));
+        block.push(ColumnValue::Str("world".into()));
         let refs = block.extract_str_refs();
         assert_eq!(refs.len(), 3);
         assert_eq!(refs[0], Some("hello"));
@@ -1484,10 +1484,10 @@ mod proptest_invariants {
             string_val in ".*",
         ) {
             let vals = vec![
-                ColumnValue::Int64(i64_val),
-                ColumnValue::Float64(f64_val),
+                ColumnValue::I64(i64_val),
+                ColumnValue::F64(f64_val),
                 ColumnValue::Bool(bool_val),
-                ColumnValue::String(string_val),
+                ColumnValue::Str(string_val),
                 ColumnValue::Null,
             ];
             for v in &vals {
@@ -1511,7 +1511,7 @@ mod proptest_invariants {
             let mut table = make_int64_table();
             for &val in &rows {
                 let mut row = HashMap::new();
-                row.insert("a".into(), ColumnValue::Int64(val));
+                row.insert("a".into(), ColumnValue::I64(val));
                 table.insert_row(row);
             }
 
@@ -1543,7 +1543,7 @@ mod proptest_invariants {
             let mut table = make_int64_table();
             for &val in &rows {
                 let mut row = HashMap::new();
-                row.insert("a".into(), ColumnValue::Int64(val));
+                row.insert("a".into(), ColumnValue::I64(val));
                 table.insert_row(row);
             }
 
@@ -1582,7 +1582,7 @@ mod proptest_invariants {
         ) {
             let mut block = ColumnBlock::new();
             for &v in &vals {
-                block.push(ColumnValue::Int64(v));
+                block.push(ColumnValue::I64(v));
             }
             block.compute_zone_map();
 
@@ -1607,10 +1607,10 @@ mod proptest_invariants {
         ) {
             use std::cmp::Ordering;
             let vals = vec![
-                ColumnValue::Int64(i64_val),
-                ColumnValue::Float64(f64_val),
+                ColumnValue::I64(i64_val),
+                ColumnValue::F64(f64_val),
                 ColumnValue::Bool(true),
-                ColumnValue::String(string_val),
+                ColumnValue::Str(string_val),
                 ColumnValue::Null,
             ];
             for v in &vals {

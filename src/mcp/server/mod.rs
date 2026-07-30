@@ -74,7 +74,8 @@ impl McpServer {
 
     /// 处理单条 JSON-RPC 请求，返回响应（pub 供 HTTP transport 调用）
     pub fn handle_raw(&self, raw: &str) -> JsonRpcResponse {
-        let req: jsonrpc::JsonRpcRequest = match serde_json::from_str(raw) {
+        let mut buf = raw.as_bytes().to_vec();
+        let req: jsonrpc::JsonRpcRequest = match simd_json::serde::from_slice(&mut buf) {
             Ok(r) => r,
             Err(e) => return jsonrpc::error(None, -32700, &format!("Parse error: {}", e)),
         };

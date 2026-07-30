@@ -47,7 +47,7 @@ fn column_of(values: Vec<ColumnValue>) -> ColumnBlock {
 fn highly_compressible_column(n: usize) -> ColumnBlock {
     column_of(
         (0..n)
-            .map(|_| ColumnValue::String("padding-value".to_string()))
+            .map(|_| ColumnValue::Str("padding-value".to_string()))
             .collect(),
     )
 }
@@ -80,7 +80,7 @@ fn serialize_known_null_value_produces_single_tag_byte() {
 /// serialize 对 Int64(1) 产生 tag + 8 字节小端。
 #[test]
 fn serialize_known_int64_one_produces_tag_and_le_bytes() {
-    let col = column_of(vec![ColumnValue::Int64(1)]);
+    let col = column_of(vec![ColumnValue::I64(1)]);
 
     let bytes = serialize_column(&col);
 
@@ -234,14 +234,14 @@ fn deserialize_unknown_tag_returns_invalid_data_with_tag_value() {
 #[case::null(ColumnValue::Null)]
 #[case::bool_true(ColumnValue::Bool(true))]
 #[case::bool_false(ColumnValue::Bool(false))]
-#[case::int_zero(ColumnValue::Int64(0))]
-#[case::int_max(ColumnValue::Int64(i64::MAX))]
-#[case::int_min(ColumnValue::Int64(i64::MIN))]
-#[case::float_zero(ColumnValue::Float64(0.0))]
-#[case::float_neg(ColumnValue::Float64(-1.5))]
-#[case::empty_string(ColumnValue::String(String::new()))]
-#[case::ascii_string(ColumnValue::String("hello".to_string()))]
-#[case::utf8_string(ColumnValue::String("中文🎯".to_string()))]
+#[case::int_zero(ColumnValue::I64(0))]
+#[case::int_max(ColumnValue::I64(i64::MAX))]
+#[case::int_min(ColumnValue::I64(i64::MIN))]
+#[case::float_zero(ColumnValue::F64(0.0))]
+#[case::float_neg(ColumnValue::F64(-1.5))]
+#[case::empty_string(ColumnValue::Str(String::new()))]
+#[case::ascii_string(ColumnValue::Str("hello".to_string()))]
+#[case::utf8_string(ColumnValue::Str("中文🎯".to_string()))]
 fn serialize_deserialize_each_variant_roundtrip_preserves_value(#[case] v: ColumnValue) {
     let col = column_of(vec![v.clone()]);
 
@@ -277,7 +277,7 @@ fn compress_column_disabled_config_returns_none() {
 /// compress_column 序列化体积小于 min_size 时返回 None（低于阈值）。
 #[test]
 fn compress_column_below_min_size_returns_none() {
-    let col = column_of(vec![ColumnValue::Int64(1)]); // 序列化 9 字节
+    let col = column_of(vec![ColumnValue::I64(1)]); // 序列化 9 字节
 
     let result = compress_column(
         &col,
@@ -321,7 +321,7 @@ fn compress_column_highly_compressible_returns_some_with_consistent_metadata() {
 /// compress→depress roundtrip 还原全部原始值。
 #[test]
 fn compress_decompress_roundtrip_restores_all_values() {
-    let original: Vec<ColumnValue> = (0..50).map(|i| ColumnValue::Int64(i * 1000)).collect();
+    let original: Vec<ColumnValue> = (0..50).map(|i| ColumnValue::I64(i * 1000)).collect();
     let col = column_of(original.clone());
 
     let compressed = compress_column(&col, &always_compress_config()).expect("应可压缩");
@@ -780,11 +780,11 @@ fn arb_column_value() -> impl Strategy<Value = ColumnValue> {
     prop_oneof![
         Just(ColumnValue::Null),
         any::<bool>().prop_map(ColumnValue::Bool),
-        any::<i64>().prop_map(ColumnValue::Int64),
+        any::<i64>().prop_map(ColumnValue::I64),
         any::<f64>()
             .prop_filter("过滤 NaN/Inf", |f| f.is_finite())
-            .prop_map(ColumnValue::Float64),
-        "[a-z]{0,12}".prop_map(ColumnValue::String),
+            .prop_map(ColumnValue::F64),
+        "[a-z]{0,12}".prop_map(ColumnValue::Str),
     ]
 }
 
@@ -809,13 +809,13 @@ proptest! {
     fn compress_decompress_roundtrip_preserves_i64_column(
         nums in prop::collection::vec(any::<i64>(), 1..64)
     ) {
-        let col = column_of(nums.iter().map(|i| ColumnValue::Int64(*i)).collect());
+        let col = column_of(nums.iter().map(|i| ColumnValue::I64(*i)).collect());
         let cfg = always_compress_config();
 
         let compressed = compress_column(&col, &cfg).expect("始终压缩配置下非空列应返回 Some");
         let decoded = decompress_column(&compressed).expect("合法压缩数据应可解压");
 
-        let expected: Vec<ColumnValue> = nums.iter().map(|i| ColumnValue::Int64(*i)).collect();
+        let expected: Vec<ColumnValue> = nums.iter().map(|i| ColumnValue::I64(*i)).collect();
         prop_assert_eq!(decoded, expected);
     }
 }

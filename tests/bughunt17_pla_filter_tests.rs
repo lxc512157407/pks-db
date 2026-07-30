@@ -127,7 +127,7 @@ fn filter_empty_conditions() {
 fn filter_zero_blocks() {
     let mut opt = FilterOptimizer::new();
     let ctx = TableFilterContext::new(0);
-    let group = FilterGroup::eq("x", ColumnValue::Int64(1));
+    let group = FilterGroup::eq("x", ColumnValue::I64(1));
     let (candidates, _stats) = opt.filter(&group, &ctx);
     assert!(candidates.is_empty());
 }
@@ -136,7 +136,7 @@ fn filter_zero_blocks() {
 fn filter_full_scan_no_meta() {
     let mut opt = FilterOptimizer::new();
     let ctx = TableFilterContext::new(3);
-    let group = FilterGroup::eq("x", ColumnValue::Int64(1));
+    let group = FilterGroup::eq("x", ColumnValue::I64(1));
     let (candidates, stats) = opt.filter(&group, &ctx);
     // 无 ZoneMap/Bloom/Aeris → FullScan → 全部块
     assert_eq!(candidates.len(), 3);
@@ -151,8 +151,8 @@ fn filter_with_zone_map_eq() {
         0,
         "x",
         ZoneMap {
-            min: ColumnValue::Int64(1),
-            max: ColumnValue::Int64(10),
+            min: ColumnValue::I64(1),
+            max: ColumnValue::I64(10),
             null_count: 0,
             distinct_count: 5,
         },
@@ -161,8 +161,8 @@ fn filter_with_zone_map_eq() {
         1,
         "x",
         ZoneMap {
-            min: ColumnValue::Int64(20),
-            max: ColumnValue::Int64(30),
+            min: ColumnValue::I64(20),
+            max: ColumnValue::I64(30),
             null_count: 0,
             distinct_count: 5,
         },
@@ -171,13 +171,13 @@ fn filter_with_zone_map_eq() {
         2,
         "x",
         ZoneMap {
-            min: ColumnValue::Int64(5),
-            max: ColumnValue::Int64(15),
+            min: ColumnValue::I64(5),
+            max: ColumnValue::I64(15),
             null_count: 0,
             distinct_count: 5,
         },
     );
-    let group = FilterGroup::eq("x", ColumnValue::Int64(7));
+    let group = FilterGroup::eq("x", ColumnValue::I64(7));
     let (candidates, _stats) = opt.filter(&group, &ctx);
     // 块 1 (max=30, min=20) 不包含 7 → 被剪枝
     assert!(!candidates.contains(&1));
@@ -194,8 +194,8 @@ fn filter_with_zone_map_range() {
         0,
         "x",
         ZoneMap {
-            min: ColumnValue::Int64(1),
-            max: ColumnValue::Int64(10),
+            min: ColumnValue::I64(1),
+            max: ColumnValue::I64(10),
             null_count: 0,
             distinct_count: 5,
         },
@@ -204,15 +204,15 @@ fn filter_with_zone_map_range() {
         1,
         "x",
         ZoneMap {
-            min: ColumnValue::Int64(20),
-            max: ColumnValue::Int64(30),
+            min: ColumnValue::I64(20),
+            max: ColumnValue::I64(30),
             null_count: 0,
             distinct_count: 5,
         },
     );
     let group = FilterGroup::new().and(FilterCondition::Gte {
         field: "x".to_string(),
-        value: ColumnValue::Int64(15),
+        value: ColumnValue::I64(15),
     });
     let (candidates, _stats) = opt.filter(&group, &ctx);
     // 块 0 (max=10 < 15) → 被剪枝
@@ -225,7 +225,7 @@ fn filter_with_zone_map_range() {
 fn filter_reset_stats() {
     let mut opt = FilterOptimizer::new();
     let ctx = TableFilterContext::new(2);
-    let group = FilterGroup::eq("x", ColumnValue::Int64(1));
+    let group = FilterGroup::eq("x", ColumnValue::I64(1));
     opt.filter(&group, &ctx);
     assert!(opt.stats().queries_processed > 0);
     opt.reset_stats();

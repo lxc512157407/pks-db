@@ -148,7 +148,9 @@ pub(crate) struct AsyncIoWorker {
 pub struct Journal {
     pub(crate) path: PathBuf,
     /// 写入互斥：单写入者模型
-    pub(crate) writer: std::sync::Mutex<JournalWriter>,
+    /// 使用 parking_lot::Mutex 替代 std::sync::Mutex：
+    /// Windows 上 std Mutex 有竞争时需内核态切换（~1-2µs），parking_lot 用户态自旋（~100ns）
+    pub(crate) writer: parking_lot::Mutex<JournalWriter>,
     /// mmap 读状态（ArcSwap 实现无锁读取）
     pub(crate) mmap_state: arc_swap::ArcSwap<MmapState>,
     pub(crate) sync_policy: SyncPolicy,

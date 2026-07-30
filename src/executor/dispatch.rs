@@ -151,6 +151,15 @@ impl DsqpExecutor {
                 | DsqpOperation::GraphAddEdge   // BUG-24-001 FIX: Graph操作跳过表验证，因为graph index动态创建
                 | DsqpOperation::GraphQueryEdge
                 | DsqpOperation::GraphQueryDegree
+                | DsqpOperation::GraphTopNodes    // Phase 5 FIX: 遗漏导致 graph_top_nodes 对动态图表失败
+                | DsqpOperation::GraphMatch    // v3.9: GraphStore 原生查询，KG 图动态创建
+                | DsqpOperation::GraphKhop
+                | DsqpOperation::GraphShortestPath
+                | DsqpOperation::GraphPageRank
+                // v5.0: 空间索引操作列存表，不走 entity_graph 验证
+                | DsqpOperation::SpatialBuildIndex
+                | DsqpOperation::SpatialSearch
+                | DsqpOperation::SpatialKnn
         ) {
             return true;
         }
@@ -266,11 +275,27 @@ impl DsqpExecutor {
             // DiskANN
             DsqpOperation::DiskAnnSearch => self.execute_diskann_search(req)?,
 
+            // v5.0: 空间索引（R-Tree）
+            DsqpOperation::SpatialBuildIndex => {
+                super::spatial_ops::execute_spatial_build_index(self, req)?
+            }
+            DsqpOperation::SpatialSearch => {
+                super::spatial_ops::execute_spatial_search(self, req)?
+            }
+            DsqpOperation::SpatialKnn => {
+                super::spatial_ops::execute_spatial_knn(self, req)?
+            }
+
             // 图操作
             DsqpOperation::GraphAddEdge => self.execute_graph_add_edge(req)?,
             DsqpOperation::GraphQueryEdge => self.execute_graph_query_edge(req)?,
             DsqpOperation::GraphQueryDegree => self.execute_graph_query_degree(req)?,
             DsqpOperation::GraphTopNodes => self.execute_graph_top_nodes(req)?,
+            // v3.9: GraphStore 原生图查询
+            DsqpOperation::GraphMatch => self.execute_graph_match(req)?,
+            DsqpOperation::GraphKhop => self.execute_graph_khop(req)?,
+            DsqpOperation::GraphShortestPath => self.execute_graph_shortest_path(req)?,
+            DsqpOperation::GraphPageRank => self.execute_graph_pagerank(req)?,
 
             // 知识图谱
             DsqpOperation::KgAddTriple => self.execute_kg_add_triple(req)?,

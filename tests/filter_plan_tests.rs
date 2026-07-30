@@ -7,12 +7,13 @@ use pks_db::cache::filter_plan::FilterOp;
 use pks_db::cache::filter_plan::FilterPlan;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // F6: filter_plan 全局 free fn 已移除（实例化到 CacheManager）。
 // 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
 static FP_CM: once_cell::sync::Lazy<CacheManager> =
     once_cell::sync::Lazy::new(CacheManager::with_defaults);
-fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> String {
+fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> Arc<str> {
     FP_CM.prepare_filter(f)
 }
 fn get_filter_plan(id: &str) -> Option<FilterPlan> {
@@ -65,7 +66,7 @@ fn filter_plan_compile_range() {
 fn plan_with(field: &str, op: FilterOp) -> FilterPlan {
     FilterPlan {
         filters: vec![(field.to_string(), op)],
-        fingerprint: format!("fp_{field}"),
+        fingerprint: Arc::from(format!("fp_{field}")),
     }
 }
 

@@ -92,7 +92,7 @@ impl Journal {
 
         Ok(Self {
             path: path.to_path_buf(),
-            writer: std::sync::Mutex::new(JournalWriter::new(file)),
+            writer: parking_lot::Mutex::new(JournalWriter::new(file)),
             mmap_state: ArcSwap::from_pointee(MmapState {
                 mmap,
                 len: write_pos,
@@ -123,7 +123,7 @@ impl Journal {
     ///
     /// Group commit 模式下：先编码到 batch_buf，达到阈值后一次性 write_all + fsync
     pub fn append(&self, payload: &[u8]) -> std::io::Result<u64> {
-        let mut writer = lock_or_recover(&self.writer);
+        let mut writer = self.writer.lock();
 
         // WriteThrough 模式：直接 write + fsync，不缓冲
         if matches!(self.sync_policy, SyncPolicy::WriteThrough) {
@@ -195,7 +195,7 @@ impl Journal {
             });
         }
 
-        let mut writer = lock_or_recover(&self.writer);
+        let mut writer = self.writer.lock();
 
         // WriteThrough 模式：直接写
         if matches!(self.sync_policy, SyncPolicy::WriteThrough) {
@@ -367,14 +367,14 @@ impl Journal {
                     "L30: AsyncFlush mode without IO worker",
                 )
             })?;
-            let mut writer = lock_or_recover(&self.writer);
+            let mut writer = self.writer.lock();
             // 1. 把前台 batch_buf swap 到后台队列（数据仍在内存）
             Self::async_flush_from_tx(&aio.tx, &mut writer)?;
             // 2. 发送 Sync 任务，等待后台 write_all + sync_data 完成
             Self::wait_io_task(&aio.tx, AsyncTask::Sync)?;
             Ok(())
         } else {
-            let mut writer = lock_or_recover(&self.writer);
+            let mut writer = self.writer.lock();
             writer.flush_batch()?;
             writer.file.sync_data()?;
             Ok(())
@@ -386,7 +386,7 @@ impl Journal {
     /// AsyncFlush 模式下：先排空后台队列（所有 pending Write 落盘），
     /// 替换文件后通知后台线程切换到新的文件句柄。
     pub fn swap_file(&self, replacement_path: &Path) -> std::io::Result<()> {
-        let mut writer = lock_or_recover(&self.writer);
+        let mut writer = self.writer.lock();
 
         // 1. flush 前台缓冲
         if matches!(self.sync_policy, SyncPolicy::AsyncFlush) {
@@ -449,7 +449,7 @@ impl Journal {
 
     /// 获取当前写入位置
     pub fn write_pos(&self) -> u64 {
-        lock_or_recover(&self.writer).write_pos
+        self.writer.lock().write_pos
     }
 
     /// 获取文件路径
@@ -459,7 +459,7 @@ impl Journal {
 
     /// 文件大小
     pub fn file_size(&self) -> u64 {
-        lock_or_recover(&self.writer).write_pos
+        self.writer.lock().write_pos
     }
 
     /// 根据 ScanMode 设置 mmap 预取策略（eMMC 读优化）
@@ -497,7 +497,8 @@ impl Drop for Journal {
         let aio = self.async_io.take();
         if let Some(aio) = aio {
             // AsyncFlush：把前台缓冲 swap 到后台，然后关闭线程并 join
-            if let Ok(mut writer) = self.writer.lock() {
+            {
+                let mut writer = self.writer.lock();
                 let _ = Self::async_flush_from_tx(&aio.tx, &mut writer);
             }
             // 通知后台线程退出
@@ -510,7 +511,8 @@ impl Drop for Journal {
             }
         } else {
             // STORAGE-001 修复：drop 时先 flush 缓冲区再 sync_data 确保数据落盘
-            if let Ok(mut writer) = self.writer.lock() {
+            {
+                let mut writer = self.writer.lock();
                 let _ = writer.flush_batch();
                 // flush_batch 只刷到 OS page cache，Drop 必须额外调用 sync_data
                 // 确保进程异常终止时数据不丢失

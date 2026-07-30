@@ -1,0 +1,103 @@
+// GPU Reduce compute shader — 聚合 SUM/MIN/MAX/COUNT
+//
+// 两阶段 tree reduce：
+//   Phase 0: 启动 WG 个 workgroup，每个 reduce 256 元素 → scratch[WG]
+//   Phase 1: 启动 1 个 workgroup，每个 thread stride 处理多个 scratch 元素 → result[1]
+//
+// 支持最大 N = 256(workgroup) × 256(threads) × stride = 16M+ 元素
+
+#version 450
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer InputData {
+    float data[];
+};
+
+layout(set = 0, binding = 1) buffer ResultData {
+    float result[];
+};
+
+layout(set = 0, binding = 2) buffer ScratchData {
+    float scratch[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint n;           // 元素总数（phase 0）/ scratch 元素数（phase 1）
+    uint op;          // 0=SUM, 1=MIN, 2=MAX, 3=COUNT
+    uint phase;       // 0=per-workgroup reduce, 1=final reduce
+    uint padding;
+} pc;
+
+const uint OP_SUM   = 0u;
+const uint OP_MIN   = 1u;
+const uint OP_MAX   = 2u;
+const uint OP_COUNT = 3u;
+
+shared float shared_val[256];
+
+float neutral_element() {
+    if (pc.op == OP_MIN) return 3.4028235e+38;  // FLT_MAX
+    if (pc.op == OP_MAX) return -3.4028235e+38; // -FLT_MAX
+    return 0.0;  // SUM, COUNT
+}
+
+float combine(float a, float b) {
+    if (pc.op == OP_MIN) return min(a, b);
+    if (pc.op == OP_MAX) return max(a, b);
+    return a + b;  // SUM, COUNT
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+
+    if (pc.phase == 0u) {
+        // ── Phase 0: 每个 workgroup reduce 自己的数据块 ──
+        uint gid = gl_GlobalInvocationID.x;
+        float val;
+        if (pc.op == OP_COUNT) {
+            val = (gid < pc.n) ? 1.0 : 0.0;
+        } else if (gid < pc.n) {
+            val = data[gid];
+        } else {
+            val = neutral_element();
+        }
+
+        shared_val[tid] = val;
+        barrier();
+
+        // Tree reduce (256 → 1)
+        for (uint s = 128u; s > 0u; s >>= 1u) {
+            if (tid < s) {
+                shared_val[tid] = combine(shared_val[tid], shared_val[tid + s]);
+            }
+            barrier();
+        }
+
+        if (tid == 0u) {
+            scratch[gl_WorkGroupID.x] = shared_val[0];
+        }
+    } else {
+        // ── Phase 1: 最终 reduce（1 个 workgroup，stride 累加 scratch）──
+        if (gl_WorkGroupID.x > 0u) return;
+
+        float acc = neutral_element();
+        // 每个 thread stride 处理多个 scratch 元素
+        for (uint i = tid; i < pc.n; i += 256u) {
+            acc = combine(acc, scratch[i]);
+        }
+        shared_val[tid] = acc;
+        barrier();
+
+        // Tree reduce (256 → 1)
+        for (uint s = 128u; s > 0u; s >>= 1u) {
+            if (tid < s) {
+                shared_val[tid] = combine(shared_val[tid], shared_val[tid + s]);
+            }
+            barrier();
+        }
+
+        if (tid == 0u) {
+            result[0] = shared_val[0];
+        }
+    }
+}

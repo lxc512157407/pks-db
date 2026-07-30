@@ -250,8 +250,7 @@ fn bug_18_012_warm_block_empty_columns() {
 /// 创建一个有列但没有数据的 WarmBlock
 #[test]
 fn bug_18_013_warm_block_empty_data() {
-    let mut col = ColumnBlock::new();
-    col.data = vec![]; // 空数据
+    let col = ColumnBlock::new(); // 空数据
 
     let columns = vec![col];
     let config = CompressConfig::default();
@@ -345,17 +344,17 @@ fn bug_18_017_estimate_blocks_size_all_types() {
     let mut col = ColumnBlock::new();
 
     // Null
-    col.data.push(ColumnValue::Null);
+    col.push(ColumnValue::Null);
     // Int64
-    col.data.push(ColumnValue::Int64(42));
+    col.push(ColumnValue::I64(42));
     // Float64
-    col.data.push(ColumnValue::Float64(3.14));
+    col.push(ColumnValue::F64(3.14));
     // Bool
-    col.data.push(ColumnValue::Bool(true));
+    col.push(ColumnValue::Bool(true));
     // String (空)
-    col.data.push(ColumnValue::String(String::new()));
+    col.push(ColumnValue::Str(String::new()));
     // String (非空)
-    col.data.push(ColumnValue::String("hello".to_string()));
+    col.push(ColumnValue::Str("hello".to_string()));
 
     col.null_bitmap = vec![false, false, false, false, false, false];
 

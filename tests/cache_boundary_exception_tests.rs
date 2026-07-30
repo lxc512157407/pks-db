@@ -268,8 +268,8 @@ fn plan_cache_capacity_one_handles_overflow_without_panic() {
     let cache = PlanCache::new(1);
 
     // Act — 插入两个不同 key
-    cache.insert_plan("k1".into(), make_plan("t1"));
-    cache.insert_plan("k2".into(), make_plan("t2"));
+    cache.insert_plan("k1", make_plan("t1"));
+    cache.insert_plan("k2", make_plan("t2"));
 
     // Assert — 不 panic；至少 k2 可命中（刚插入的）
     assert!(
@@ -283,8 +283,8 @@ fn plan_cache_capacity_one_handles_overflow_without_panic() {
 fn plan_cache_instance_clear_evicts_all() {
     // Arrange
     let cache = PlanCache::new(64);
-    cache.insert_plan("clear_a".into(), make_plan("ta"));
-    cache.insert_plan("clear_b".into(), make_plan("tb"));
+    cache.insert_plan("clear_a", make_plan("ta"));
+    cache.insert_plan("clear_b", make_plan("tb"));
     assert!(cache.get_plan("clear_a").is_some());
 
     // Act
@@ -306,10 +306,10 @@ fn plan_cache_instance_clear_evicts_all() {
 fn plan_cache_duplicate_put_overwrites_value() {
     // Arrange
     let cache: PlanCache<CachedQueryPlan> = PlanCache::new(16);
-    cache.insert_plan("dup".into(), make_plan("v1"));
+    cache.insert_plan("dup", make_plan("v1"));
 
     // Act — 覆盖
-    cache.insert_plan("dup".into(), make_plan("v2"));
+    cache.insert_plan("dup", make_plan("v2"));
 
     // Assert
     let got = cache.get_plan("dup").expect("dup 应命中");

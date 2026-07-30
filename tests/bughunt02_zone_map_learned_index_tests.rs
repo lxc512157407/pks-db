@@ -13,31 +13,31 @@ use pks_db::storage::zone_map::ZoneMap;
 #[test]
 fn zone_map_may_contain_in_range() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 91,
     };
-    assert!(zm.may_contain(&ColumnValue::Int64(50)));
-    assert!(zm.may_contain(&ColumnValue::Int64(10)), "min 边界应命中");
-    assert!(zm.may_contain(&ColumnValue::Int64(100)), "max 边界应命中");
+    assert!(zm.may_contain(&ColumnValue::I64(50)));
+    assert!(zm.may_contain(&ColumnValue::I64(10)), "min 边界应命中");
+    assert!(zm.may_contain(&ColumnValue::I64(100)), "max 边界应命中");
 }
 
 /// may_contain 数值不在范围内返回 false
 #[test]
 fn zone_map_may_contain_out_of_range() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 91,
     };
     assert!(
-        !zm.may_contain(&ColumnValue::Int64(9)),
+        !zm.may_contain(&ColumnValue::I64(9)),
         "低于 min 应返回 false"
     );
     assert!(
-        !zm.may_contain(&ColumnValue::Int64(101)),
+        !zm.may_contain(&ColumnValue::I64(101)),
         "高于 max 应返回 false"
     );
 }
@@ -46,35 +46,35 @@ fn zone_map_may_contain_out_of_range() {
 #[test]
 fn zone_map_may_contain_float64() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(1.5),
-        max: ColumnValue::Float64(3.5),
+        min: ColumnValue::F64(1.5),
+        max: ColumnValue::F64(3.5),
         null_count: 0,
         distinct_count: 3,
     };
-    assert!(zm.may_contain(&ColumnValue::Float64(2.5)));
-    assert!(!zm.may_contain(&ColumnValue::Float64(4.0)));
+    assert!(zm.may_contain(&ColumnValue::F64(2.5)));
+    assert!(!zm.may_contain(&ColumnValue::F64(4.0)));
 }
 
 /// may_contain Int64 与 Float64 混合比较
 #[test]
 fn zone_map_may_contain_mixed_numeric() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 91,
     };
     // Int64 的 as_f64 应能转换
-    assert!(zm.may_contain(&ColumnValue::Float64(50.0)));
-    assert!(!zm.may_contain(&ColumnValue::Float64(150.0)));
+    assert!(zm.may_contain(&ColumnValue::F64(50.0)));
+    assert!(!zm.may_contain(&ColumnValue::F64(150.0)));
 }
 
 /// may_contain null 值——有 null_count 时返回 true
 #[test]
 fn zone_map_may_contain_null_with_nulls() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 5,
         distinct_count: 91,
     };
@@ -88,8 +88,8 @@ fn zone_map_may_contain_null_with_nulls() {
 #[test]
 fn zone_map_may_contain_null_without_nulls() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 91,
     };
@@ -103,13 +103,13 @@ fn zone_map_may_contain_null_without_nulls() {
 #[test]
 fn zone_map_may_contain_string_conservative_true() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 91,
     };
     assert!(
-        zm.may_contain(&ColumnValue::String("hello".to_string())),
+        zm.may_contain(&ColumnValue::Str("hello".to_string())),
         "String 类型保守返回 true"
     );
 }
@@ -118,8 +118,8 @@ fn zone_map_may_contain_string_conservative_true() {
 #[test]
 fn zone_map_may_contain_bool_conservative_true() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 91,
     };
@@ -133,14 +133,14 @@ fn zone_map_may_contain_bool_conservative_true() {
 #[test]
 fn zone_map_may_contain_extreme_i64() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(i64::MIN),
-        max: ColumnValue::Int64(i64::MAX),
+        min: ColumnValue::I64(i64::MIN),
+        max: ColumnValue::I64(i64::MAX),
         null_count: 0,
         distinct_count: 0,
     };
-    assert!(zm.may_contain(&ColumnValue::Int64(0)));
-    assert!(zm.may_contain(&ColumnValue::Int64(i64::MIN)));
-    assert!(zm.may_contain(&ColumnValue::Int64(i64::MAX)));
+    assert!(zm.may_contain(&ColumnValue::I64(0)));
+    assert!(zm.may_contain(&ColumnValue::I64(i64::MIN)));
+    assert!(zm.may_contain(&ColumnValue::I64(i64::MAX)));
 }
 
 // ────────────────────── ZoneMap: overlaps_range ──────────────────────
@@ -149,30 +149,30 @@ fn zone_map_may_contain_extreme_i64() {
 #[test]
 fn zone_map_overlaps_normal() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(50),
-        max: ColumnValue::Int64(150),
+        min: ColumnValue::I64(50),
+        max: ColumnValue::I64(150),
         null_count: 0,
         distinct_count: 101,
     };
-    assert!(zm.overlaps_range(&ColumnValue::Int64(100), &ColumnValue::Int64(200)));
-    assert!(zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(60)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(100), &ColumnValue::I64(200)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(60)));
 }
 
 /// overlaps_range 无交集
 #[test]
 fn zone_map_overlaps_no_overlap() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(100),
-        max: ColumnValue::Int64(200),
+        min: ColumnValue::I64(100),
+        max: ColumnValue::I64(200),
         null_count: 0,
         distinct_count: 101,
     };
     assert!(
-        !zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(99)),
+        !zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(99)),
         "查询范围完全在 zone 之下"
     );
     assert!(
-        !zm.overlaps_range(&ColumnValue::Int64(201), &ColumnValue::Int64(300)),
+        !zm.overlaps_range(&ColumnValue::I64(201), &ColumnValue::I64(300)),
         "查询范围完全在 zone 之上"
     );
 }
@@ -181,19 +181,19 @@ fn zone_map_overlaps_no_overlap() {
 #[test]
 fn zone_map_overlaps_boundary_touch() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(100),
-        max: ColumnValue::Int64(200),
+        min: ColumnValue::I64(100),
+        max: ColumnValue::I64(200),
         null_count: 0,
         distinct_count: 101,
     };
     // zone [100,200] 与 [200,300] 在 200 点接触
     assert!(
-        zm.overlaps_range(&ColumnValue::Int64(200), &ColumnValue::Int64(300)),
+        zm.overlaps_range(&ColumnValue::I64(200), &ColumnValue::I64(300)),
         "边界 200 接触应有交集"
     );
     // zone [100,200] 与 [0,100] 在 100 点接触
     assert!(
-        zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(100)),
+        zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(100)),
         "边界 100 接触应有交集"
     );
 }
@@ -202,38 +202,38 @@ fn zone_map_overlaps_boundary_touch() {
 #[test]
 fn zone_map_overlaps_query_contains_zone() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(100),
-        max: ColumnValue::Int64(200),
+        min: ColumnValue::I64(100),
+        max: ColumnValue::I64(200),
         null_count: 0,
         distinct_count: 101,
     };
-    assert!(zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(300)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(300)));
 }
 
 /// overlaps_range zone 完全包含查询范围
 #[test]
 fn zone_map_overlaps_zone_contains_query() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(1000),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(1000),
         null_count: 0,
         distinct_count: 1001,
     };
-    assert!(zm.overlaps_range(&ColumnValue::Int64(400), &ColumnValue::Int64(600)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(400), &ColumnValue::I64(600)));
 }
 
 /// overlaps_range 非数值类型保守返回 true
 #[test]
 fn zone_map_overlaps_non_numeric_conservative() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(100),
-        max: ColumnValue::Int64(200),
+        min: ColumnValue::I64(100),
+        max: ColumnValue::I64(200),
         null_count: 0,
         distinct_count: 101,
     };
     assert!(zm.overlaps_range(
-        &ColumnValue::String("a".to_string()),
-        &ColumnValue::String("z".to_string())
+        &ColumnValue::Str("a".to_string()),
+        &ColumnValue::Str("z".to_string())
     ));
 }
 

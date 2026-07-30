@@ -101,7 +101,7 @@ fn dsqp_response_default_impl() {
 #[test]
 fn request_budget_default_impl() {
     // 测试 RequestBudget 的 Default 实现
-    let budget = types::RequestBudget::default();
+    let budget = crate::protocol::request::RequestBudget::default();
 
     assert!(budget.max_nodes.is_none());
     assert!(budget.max_ms.is_none());
@@ -115,11 +115,12 @@ fn request_budget_default_impl() {
 fn aggregate_spec_with_empty_fields() {
     // 测试空聚合字段列表
     let aggregate_spec = types::AggregateSpec {
-        fields: vec![],
+        aggregates: vec![],
         group_by: vec!["category".to_string()],
+        having: std::collections::HashMap::new(),
     };
 
-    assert!(aggregate_spec.fields.is_empty());
+    assert!(aggregate_spec.aggregates.is_empty());
     assert_eq!(aggregate_spec.group_by.len(), 1);
 }
 
@@ -127,12 +128,12 @@ fn aggregate_spec_with_empty_fields() {
 fn aggregate_field_without_alias() {
     // 测试没有别名的聚合字段
     let field = types::AggregateField {
-        field: "count".to_string(),
         function: types::AggregateFunction::Count,
+        field: Some("count".to_string()),
         alias: None,
     };
 
-    assert_eq!(field.field, "count");
+    assert_eq!(field.field.as_deref(), Some("count"));
     assert!(field.alias.is_none());
 }
 
@@ -214,15 +215,11 @@ fn pagination_with_max_values() {
 
 #[test]
 fn update_operation_set_variant() {
-    // 测试 SET 操作
-    let update_op = types::UpdateOperation::Set {
-        field: "status".to_string(),
-        value: json!("active"),
-    };
+    // 测试 SET 操作（Set 为元组变体 Set(Value)）
+    let update_op = types::UpdateOperation::Set(json!("active"));
 
     match update_op {
-        types::UpdateOperation::Set { field, value } => {
-            assert_eq!(field, "status");
+        types::UpdateOperation::Set(value) => {
             assert_eq!(value, json!("active"));
         }
         _ => panic!("Expected Set variant"),
@@ -232,32 +229,22 @@ fn update_operation_set_variant() {
 #[test]
 fn update_operation_increment_variant() {
     // 测试 INCREMENT 操作
-    let update_op = types::UpdateOperation::Increment {
-        field: "counter".to_string(),
-        value: 1,
-    };
+    let update_op = types::UpdateOperation::Inc;
 
     match update_op {
-        types::UpdateOperation::Increment { field, value } => {
-            assert_eq!(field, "counter");
-            assert_eq!(value, 1);
-        }
-        _ => panic!("Expected Increment variant"),
+        types::UpdateOperation::Inc => { /* 自增 1 */ }
+        _ => panic!("Expected Inc variant"),
     }
 }
 
 #[test]
 fn update_operation_delete_variant() {
     // 测试 DELETE_FIELD 操作
-    let update_op = types::UpdateOperation::DeleteField {
-        field: "temp_field".to_string(),
-    };
+    let update_op = types::UpdateOperation::Unset;
 
     match update_op {
-        types::UpdateOperation::DeleteField { field } => {
-            assert_eq!(field, "temp_field");
-        }
-        _ => panic!("Expected DeleteField variant"),
+        types::UpdateOperation::Unset => { /* 字段已移除 */ }
+        _ => panic!("Expected Unset variant"),
     }
 }
 
@@ -461,8 +448,8 @@ fn serialize_deserialize_response_with_all_fields() {
 
     assert_eq!(deserialized.status, "success");
     assert_eq!(deserialized.total, Some(1));
-    assert_eq!(deserialized.integrity_hash, Some("hash_abc123"));
-    assert_eq!(deserialized.search_mode, Some("hybrid"));
+    assert_eq!(deserialized.integrity_hash.as_deref(), Some("hash_abc123"));
+    assert_eq!(deserialized.search_mode.as_deref(), Some("hybrid"));
 }
 
 // =========================================================================

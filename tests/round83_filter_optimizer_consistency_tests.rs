@@ -43,20 +43,20 @@ fn gt(field: &str, v: ColumnValue) -> FilterCondition {
 #[test]
 fn eq_same_type_int_matches() {
     assert!(evaluate_condition(
-        &ColumnValue::Int64(5),
-        &eq("x", ColumnValue::Int64(5))
+        &ColumnValue::I64(5),
+        &eq("x", ColumnValue::I64(5))
     ));
     assert!(!evaluate_condition(
-        &ColumnValue::Int64(5),
-        &eq("x", ColumnValue::Int64(6))
+        &ColumnValue::I64(5),
+        &eq("x", ColumnValue::I64(6))
     ));
 }
 
 #[test]
 fn eq_same_type_float_matches() {
     assert!(evaluate_condition(
-        &ColumnValue::Float64(5.0),
-        &eq("x", ColumnValue::Float64(5.0))
+        &ColumnValue::F64(5.0),
+        &eq("x", ColumnValue::F64(5.0))
     ));
 }
 
@@ -66,8 +66,8 @@ fn eq_same_type_float_matches() {
 fn eq_cross_type_int_vs_float_same_value_should_match() {
     // 列 Int64(5)，过滤 Float64(5.0)：数值相同，Eq 应为 true
     // 修复前：ColumnValue PartialEq 因变体不同返回 false
-    let row = ColumnValue::Int64(5);
-    let cond = eq("x", ColumnValue::Float64(5.0));
+    let row = ColumnValue::I64(5);
+    let cond = eq("x", ColumnValue::F64(5.0));
     assert!(
         evaluate_condition(&row, &cond),
         "Eq 跨类型数值: Int64(5) 应等于 Float64(5.0)"
@@ -77,8 +77,8 @@ fn eq_cross_type_int_vs_float_same_value_should_match() {
 #[test]
 fn eq_gte_lte_consistency_for_zero() {
     // 同一数值 0，三种条件必须语义自洽：==0、>=0、<=0 同时 true
-    let row = ColumnValue::Int64(0);
-    let target = ColumnValue::Float64(0.0);
+    let row = ColumnValue::I64(0);
+    let target = ColumnValue::F64(0.0);
     let is_eq = evaluate_condition(&row, &eq("x", target.clone()));
     let is_gte = evaluate_condition(&row, &gte("x", target.clone()));
     let is_lte = evaluate_condition(&row, &lte("x", target));
@@ -93,8 +93,8 @@ fn eq_never_stronger_than_gte_for_same_value() {
     // 不变量：若 a >= b 且 a <= b（即 a == b 数值上），则 Eq 必须为 true。
     // 这是 Eq/Gte/Lte 语义自洽的必要条件。修复前被违反。
     for v in [0.0_f64, 1.0, -1.0, 42.5, 100.0, -100.5] {
-        let row = ColumnValue::Float64(v);
-        let target = ColumnValue::Int64(v as i64);
+        let row = ColumnValue::F64(v);
+        let target = ColumnValue::I64(v as i64);
         let gte_ok = evaluate_condition(&row, &gte("x", target.clone()));
         let lte_ok = evaluate_condition(&row, &lte("x", target.clone()));
         let eq_ok = evaluate_condition(&row, &eq("x", target));
@@ -107,8 +107,8 @@ fn eq_never_stronger_than_gte_for_same_value() {
 #[test]
 fn eq_cross_type_negative_int_vs_float() {
     // 负数同值跨类型
-    let row = ColumnValue::Int64(-42);
-    let cond = eq("x", ColumnValue::Float64(-42.0));
+    let row = ColumnValue::I64(-42);
+    let cond = eq("x", ColumnValue::F64(-42.0));
     assert!(
         evaluate_condition(&row, &cond),
         "Int64(-42) 应等于 Float64(-42.0)"
@@ -120,12 +120,12 @@ fn eq_cross_type_negative_int_vs_float() {
 #[test]
 fn eq_string_strict_match_preserved() {
     assert!(evaluate_condition(
-        &ColumnValue::String("abc".into()),
-        &eq("x", ColumnValue::String("abc".into()))
+        &ColumnValue::Str("abc".into()),
+        &eq("x", ColumnValue::Str("abc".into()))
     ));
     assert!(!evaluate_condition(
-        &ColumnValue::String("abc".into()),
-        &eq("x", ColumnValue::String("abd".into()))
+        &ColumnValue::Str("abc".into()),
+        &eq("x", ColumnValue::Str("abd".into()))
     ));
 }
 
@@ -149,7 +149,7 @@ fn eq_null_strict_match_preserved() {
     ));
     assert!(!evaluate_condition(
         &ColumnValue::Null,
-        &eq("x", ColumnValue::Int64(0))
+        &eq("x", ColumnValue::I64(0))
     ));
 }
 
@@ -159,8 +159,8 @@ fn eq_null_strict_match_preserved() {
 fn eq_cross_type_different_values_must_not_match() {
     // Int64(5) 不应等于 Float64(6.0)
     assert!(!evaluate_condition(
-        &ColumnValue::Int64(5),
-        &eq("x", ColumnValue::Float64(6.0))
+        &ColumnValue::I64(5),
+        &eq("x", ColumnValue::F64(6.0))
     ));
 }
 
@@ -168,8 +168,8 @@ fn eq_cross_type_different_values_must_not_match() {
 fn eq_int_vs_string_must_not_match() {
     // 跨类别（数值 vs 字符串）不能因 as_f64 失败而误判：严格不等
     assert!(!evaluate_condition(
-        &ColumnValue::Int64(5),
-        &eq("x", ColumnValue::String("5".into()))
+        &ColumnValue::I64(5),
+        &eq("x", ColumnValue::Str("5".into()))
     ));
 }
 
@@ -177,11 +177,11 @@ fn eq_int_vs_string_must_not_match() {
 fn gt_cross_type_works_as_baseline() {
     // Gt 跨类型本就走 as_f64，作为对照基线
     assert!(evaluate_condition(
-        &ColumnValue::Int64(10),
-        &gt("x", ColumnValue::Float64(5.0))
+        &ColumnValue::I64(10),
+        &gt("x", ColumnValue::F64(5.0))
     ));
     assert!(!evaluate_condition(
-        &ColumnValue::Int64(5),
-        &gt("x", ColumnValue::Float64(5.0))
+        &ColumnValue::I64(5),
+        &gt("x", ColumnValue::F64(5.0))
     ));
 }

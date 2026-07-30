@@ -26,14 +26,14 @@ fn compress_empty_column_returns_none() {
 
 #[test]
 fn compress_disabled_returns_none() {
-    let col = make_column(vec![ColumnValue::Int64(42); 100]);
+    let col = make_column(vec![ColumnValue::I64(42); 100]);
     let config = CompressConfig::disabled();
     assert!(compress_column(&col, &config).is_none());
 }
 
 #[test]
 fn compress_below_min_size_returns_none() {
-    let col = make_column(vec![ColumnValue::Int64(42)]);
+    let col = make_column(vec![ColumnValue::I64(42)]);
     let config = CompressConfig {
         min_size: 10000,
         ..Default::default()
@@ -43,7 +43,7 @@ fn compress_below_min_size_returns_none() {
 
 #[test]
 fn compress_decompress_roundtrip() {
-    let data: Vec<ColumnValue> = (0..200).map(|i| ColumnValue::Int64(i * 1000)).collect();
+    let data: Vec<ColumnValue> = (0..200).map(|i| ColumnValue::I64(i * 1000)).collect();
     let col = make_column(data.clone());
     let config = CompressConfig::default();
     let compressed = compress_column(&col, &config);
@@ -60,12 +60,12 @@ fn compress_decompress_roundtrip() {
 #[test]
 fn compress_mixed_types_roundtrip() {
     let data = vec![
-        ColumnValue::Int64(1),
-        ColumnValue::Float64(3.14),
-        ColumnValue::String("hello".to_string()),
+        ColumnValue::I64(1),
+        ColumnValue::F64(3.14),
+        ColumnValue::Str("hello".to_string()),
         ColumnValue::Bool(true),
         ColumnValue::Null,
-        ColumnValue::String("world".to_string()),
+        ColumnValue::Str("world".to_string()),
     ];
     let col = make_column(data.clone());
     let config = CompressConfig {
@@ -94,9 +94,9 @@ fn column_block_empty_get_returns_none() {
 #[test]
 fn column_block_push_and_get() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(42));
+    block.push(ColumnValue::I64(42));
     assert_eq!(block.row_count, 1);
-    assert_eq!(block.get(0), Some(&ColumnValue::Int64(42)));
+    assert_eq!(block.get(0), Some(ColumnValue::I64(42)));
 }
 
 #[test]
@@ -108,16 +108,16 @@ fn column_block_scan_range_empty() {
 #[test]
 fn column_block_scan_range_out_of_bounds() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(1));
-    block.push(ColumnValue::Int64(2));
+    block.push(ColumnValue::I64(1));
+    block.push(ColumnValue::I64(2));
     assert!(block.scan_range(10, 20).is_empty(), "越界 start 应返回空");
 }
 
 #[test]
 fn column_block_scan_range_end_before_start() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(1));
-    block.push(ColumnValue::Int64(2));
+    block.push(ColumnValue::I64(1));
+    block.push(ColumnValue::I64(2));
     assert!(block.scan_range(1, 0).is_empty(), "end < start 应返回空");
 }
 
@@ -125,12 +125,12 @@ fn column_block_scan_range_end_before_start() {
 fn column_block_scan_range_normal() {
     let mut block = ColumnBlock::new();
     for i in 0..10 {
-        block.push(ColumnValue::Int64(i));
+        block.push(ColumnValue::I64(i));
     }
     let result = block.scan_range(3, 7);
     assert_eq!(result.len(), 4);
-    assert_eq!(result[0], (3, &ColumnValue::Int64(3)));
-    assert_eq!(result[3], (6, &ColumnValue::Int64(6)));
+    assert_eq!(result[0], (3, ColumnValue::I64(3)));
+    assert_eq!(result[3], (6, ColumnValue::I64(6)));
 }
 
 #[test]
@@ -147,14 +147,14 @@ fn column_block_zone_map_all_nulls() {
 #[test]
 fn column_block_zone_map_mixed() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(5));
+    block.push(ColumnValue::I64(5));
     block.push(ColumnValue::Null);
-    block.push(ColumnValue::Int64(3));
-    block.push(ColumnValue::Int64(10));
+    block.push(ColumnValue::I64(3));
+    block.push(ColumnValue::I64(10));
     block.compute_zone_map();
     let zm = block.zone_map.as_ref().expect("应有 zone map");
-    assert_eq!(zm.min, ColumnValue::Int64(3));
-    assert_eq!(zm.max, ColumnValue::Int64(10));
+    assert_eq!(zm.min, ColumnValue::I64(3));
+    assert_eq!(zm.max, ColumnValue::I64(10));
     assert_eq!(zm.null_count, 1);
     assert_eq!(zm.distinct_count, 3);
 }
@@ -164,7 +164,7 @@ fn column_block_auto_encode_rle() {
     let mut block = ColumnBlock::new();
     // 连续相同值 → RLE
     for _ in 0..100 {
-        block.push(ColumnValue::Int64(42));
+        block.push(ColumnValue::I64(42));
     }
     block.auto_encode();
     assert!(
@@ -181,7 +181,7 @@ fn column_block_auto_encode_plain() {
     let mut block = ColumnBlock::new();
     // 随机值 → Plain
     for i in 0..100 {
-        block.push(ColumnValue::Float64(i as f64 * 1.7));
+        block.push(ColumnValue::F64(i as f64 * 1.7));
     }
     block.auto_encode();
     assert_eq!(
@@ -204,10 +204,10 @@ fn column_block_auto_encode_empty() {
 fn column_block_filter() {
     let mut block = ColumnBlock::new();
     for i in 0..10 {
-        block.push(ColumnValue::Int64(i));
+        block.push(ColumnValue::I64(i));
     }
     let even = block.filter(|v| {
-        if let ColumnValue::Int64(n) = v {
+        if let ColumnValue::I64(n) = v {
             *n % 2 == 0
         } else {
             false

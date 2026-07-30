@@ -8,6 +8,7 @@
 /// - from_error: PksError 错误映射
 use crate::protocol::{DsqpResponse, DsqpErrorCode, DsqpError, DsqpSuggestion};
 use crate::error::PksError;
+use proptest::prelude::*;
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -66,7 +67,7 @@ fn err_basic_error_response() {
     let error = DsqpError {
         code: DsqpErrorCode::TableNotFound,
         message: "Table 'users' not found".to_string(),
-        retryable: false,
+        detail: None,
         suggestion: None,
     };
 
@@ -86,9 +87,9 @@ fn err_basic_error_response() {
 fn err_retryable_error() {
     // AAA: 测试可重试错误响应
     let error = DsqpError {
-        code: DsqpErrorCode::ConnectionTimeout,
+        code: DsqpErrorCode::Timeout,
         message: "Database connection timeout".to_string(),
-        retryable: true,
+        detail: None,
         suggestion: None,
     };
 
@@ -96,21 +97,21 @@ fn err_retryable_error() {
 
     assert_eq!(response.status, "error");
     assert_eq!(response.retryable, Some(true));
-    assert_eq!(response.error_code, Some(DsqpErrorCode::ConnectionTimeout));
+    assert_eq!(response.error_code, Some(DsqpErrorCode::Timeout));
 }
 
 #[test]
 fn err_with_suggestion() {
     // AAA: 测试带建议的错误响应
-    let suggestion = DsqpSuggestion::RetryWithBackoff {
-        base_delay_ms: 1000,
-        max_delay_ms: 30000,
+    let suggestion = DsqpSuggestion {
+        message: "Retry with exponential backoff (base=1000ms, max=30000ms)".to_string(),
+        corrected_query: None,
     };
 
     let error = DsqpError {
         code: DsqpErrorCode::RateLimited,
         message: "Too many requests".to_string(),
-        retryable: true,
+        detail: None,
         suggestion: Some(suggestion),
     };
 
@@ -178,7 +179,7 @@ fn err_simple_basic_usage() {
 fn err_simple_different_error_codes() {
     // AAA: 测试不同错误代码的简单错误响应
     let error_codes = vec![
-        DsqpErrorCode::PermissionDenied,
+        DsqpErrorCode::ActionNotAllowed,
         DsqpErrorCode::OperationNotSupported,
         DsqpErrorCode::EngineError,
     ];
@@ -187,11 +188,11 @@ fn err_simple_different_error_codes() {
         let response = DsqpResponse::err_simple(
             "select",
             "test",
-            *code,
+            code.clone(),
             &format!("Error message {}", i)
         );
 
-        assert_eq!(response.error_code, Some(*code));
+        assert_eq!(response.error_code, Some(code.clone()));
         assert_eq!(response.error, Some(format!("Error message {}", i)));
     }
 }
@@ -263,7 +264,7 @@ fn from_error_validation_error() {
 #[test]
 fn from_error_fallback_to_engine_error() {
     // AAA: 测试未明确映射的错误类型默认映射到 EngineError
-    let pks_error = PksError::IoError(std::io::Error::new(std::io::ErrorKind::NotFound, "file not found"));
+    let pks_error = PksError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "file not found"));
 
     let response = DsqpResponse::from_error("insert", "logs", &pks_error);
 
@@ -275,10 +276,7 @@ fn from_error_fallback_to_engine_error() {
 // proptest 不变量（铁律 29）
 // =========================================================================
 
-use proptest::prelude::*;
-
 proptest! {
-    /// 不变量：ok() 响应始终为 success 状态
     #[test]
     fn prop_ok_always_success(
         total in 0u64..1000u64,
@@ -294,37 +292,34 @@ proptest! {
         prop_assert!(response.error.is_none());
         prop_assert_eq!(response.total, Some(total));
     }
+}
 
-    /// 不变量：err() 响应始终为 error 状态且 data 为空
-    #[test]
-    fn prop_err_always_error_state(
-        retryable in proptest::bool::ANY,
-    ) {
-        let error = DsqpError {
-            code: DsqpErrorCode::EngineError,
-            message: "Test error".to_string(),
-            retryable,
-            suggestion: None,
-        };
+#[test]
+fn prop_err_always_error_state() {
+    let error = DsqpError {
+        code: DsqpErrorCode::EngineError,
+        message: "Test error".to_string(),
+        detail: None,
+        suggestion: None,
+    };
 
-        let response = DsqpResponse::err("test", "test", error);
+    let response = DsqpResponse::err("test", "test", error);
 
-        prop_assert_eq!(response.status, "error");
-        prop_assert_eq!(response.data.len(), 0);
-        prop_assert_eq!(response.total, None);
-        prop_assert_eq!(response.retryable, Some(retryable));
-    }
+    assert_eq!(response.status, "error");
+    assert_eq!(response.data.len(), 0);
+    assert_eq!(response.total, None);
+    // EngineError 始终可重试
+    assert_eq!(response.retryable, Some(true));
+}
 
-    /// 不变量：ok_empty 等价于 ok(data=[], total=None)
-    #[test]
-    fn prop_ok_empty_equals_ok_none() {
-        let response1 = DsqpResponse::ok_empty("select", "test");
-        let response2 = DsqpResponse::ok("select", "test", vec![], None);
+#[test]
+fn prop_ok_empty_equals_ok_none() {
+    let response1 = DsqpResponse::ok_empty("select", "test");
+    let response2 = DsqpResponse::ok("select", "test", vec![], None);
 
-        prop_assert_eq!(response1.status, response2.status);
-        prop_assert_eq!(response1.data.len(), response2.data.len());
-        prop_assert_eq!(response1.total, response2.total);
-    }
+    assert_eq!(response1.status, response2.status);
+    assert_eq!(response1.data.len(), response2.data.len());
+    assert_eq!(response1.total, response2.total);
 }
 
 // =========================================================================
@@ -347,7 +342,7 @@ fn err_empty_message() {
     let error = DsqpError {
         code: DsqpErrorCode::InvalidRequest,
         message: String::new(),
-        retryable: false,
+        detail: None,
         suggestion: None,
     };
 

@@ -81,7 +81,7 @@ fn bug_hunt_nan_infinity_scores() {
             operation: DsqpOperation::VectorSearch,
             table: "embeddings".to_string(),
             vector: Some(vec![0.1, 0.2, 0.3]),
-            score_threshold: Some(value),
+            score_threshold: Some(value as f32),
             ..Default::default()
         };
 
@@ -211,7 +211,7 @@ fn bug_hunt_deep_nesting_stack_overflow() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: deep_json.as_object().unwrap().clone(),
+        filters: deep_json.as_object().unwrap().clone().into_iter().collect(),
         ..Default::default()
     };
 
@@ -232,7 +232,7 @@ fn bug_hunt_wide_structure_cpu_exhaustion() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: wide_obj,
+        filters: wide_obj.into_iter().collect(),
         ..Default::default()
     };
 
@@ -353,8 +353,9 @@ fn bug_hunt_aggregate_validation() {
     let invalid_aggregates = vec![
         (None, "no_aggregate_spec"),
         (Some(types::AggregateSpec {
-            fields: vec![],
+            aggregates: vec![],
             group_by: vec![],
+            having: std::collections::HashMap::new(),
         }), "empty_aggregate_spec"),
     ];
 
@@ -505,11 +506,11 @@ fn bug_hunt_very_long_error_messages() {
     let error = DsqpError {
         code: DsqpErrorCode::EngineError,
         message: very_long_message.clone(),
+        detail: None,
         suggestion: Some(DsqpSuggestion {
-            action: "retry".to_string(),
-            details: "Please try again later".to_string(),
+            message: "retry".to_string(),
+            corrected_query: None,
         }),
-        retryable: true,
     };
 
     let response = DsqpResponse::err("operation", "table", error);
@@ -825,12 +826,13 @@ fn bug_hunt_response_consistency_check() {
 fn bug_hunt_aggregate_depth_complexity() {
     // BUG搜索：聚合操作深度和复杂度
     let complex_aggregate = types::AggregateSpec {
-        fields: (0..1000).map(|i| types::AggregateField {
-            field: format!("field_{}", i),
+        aggregates: (0..1000).map(|i| types::AggregateField {
+            field: Some(format!("field_{}", i)),
             function: types::AggregateFunction::Sum,
             alias: Some(format!("alias_{}", i)),
         }).collect(),
         group_by: (0..100).map(|i| format!("group_{}", i)).collect(),
+        having: std::collections::HashMap::new(),
     };
 
     let req = DsqpRequest {

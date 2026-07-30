@@ -37,6 +37,8 @@ impl GpuContext {
     pub(crate) fn destroy_gpu_resources(&mut self) {
         unsafe {
             self.destroy_ec_pool();
+            self.destroy_scan_resources();
+            self.destroy_reduce_resources();
             self.destroy_cos_resources();
             self.destroy_topk_resources();
             self.destroy_sm3_resources();
@@ -96,6 +98,30 @@ impl GpuContext {
                 .destroy_pipeline_layout(self.topk_pipeline_layout, None);
             self.device
                 .destroy_descriptor_set_layout(self.topk_descriptor_set_layout, None);
+        }
+    }
+
+    fn destroy_scan_resources(&mut self) {
+        unsafe {
+            self.device
+                .destroy_descriptor_pool(self.scan_desc_pool, None);
+            self.device.destroy_pipeline(self.scan_pipeline, None);
+            self.device
+                .destroy_pipeline_layout(self.scan_pipeline_layout, None);
+            self.device
+                .destroy_descriptor_set_layout(self.scan_descriptor_set_layout, None);
+        }
+    }
+
+    fn destroy_reduce_resources(&mut self) {
+        unsafe {
+            self.device
+                .destroy_descriptor_pool(self.reduce_desc_pool, None);
+            self.device.destroy_pipeline(self.reduce_pipeline, None);
+            self.device
+                .destroy_pipeline_layout(self.reduce_pipeline_layout, None);
+            self.device
+                .destroy_descriptor_set_layout(self.reduce_descriptor_set_layout, None);
         }
     }
 

@@ -13,7 +13,7 @@ use proptest::prelude::*;
 static MISC_CM: once_cell::sync::Lazy<CacheManager> =
     once_cell::sync::Lazy::new(CacheManager::with_defaults);
 fn prepare_filter(filters: &std::collections::HashMap<String, serde_json::Value>) -> String {
-    MISC_CM.prepare_filter(filters)
+    MISC_CM.prepare_filter(filters).to_string()
 }
 fn get_filter_plan(filter_id: &str) -> Option<FilterPlan> {
     MISC_CM.get_filter_plan(filter_id)

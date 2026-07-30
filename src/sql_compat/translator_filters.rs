@@ -48,6 +48,26 @@ pub fn translate_expr_to_filters(
             translate_expr_to_filters(right, filters)?;
         }
 
+        // v5.0: PostGIS 空间表达式（ST_* 函数 && <@ 操作符）优先识别
+        _ => {
+            // 先尝试空间转译，成功则跳过后续分支
+            let handled = super::spatial_functions::try_translate_spatial_expr(expr, filters)?;
+            if handled {
+                return Ok(());
+            }
+            // 非空间表达式，走原有逻辑
+            translate_plain_expr(expr, filters)?;
+        }
+    }
+    Ok(())
+}
+
+/// 处理普通（非空间）二元比较表达式。
+fn translate_plain_expr(
+    expr: &Expr,
+    filters: &mut HashMap<String, serde_json::Value>,
+) -> Result<(), String> {
+    match expr {
         // 二元比较：age > 18
         Expr::BinaryOp { left, op, right } => {
             let field = extract_column_name(left);
@@ -142,13 +162,14 @@ pub fn extract_column_name(expr: &Expr) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlparser::ast::Query;
+    use sqlparser::dialect::GenericDialect;
     use sqlparser::parser::Parser;
 
     #[test]
     fn test_extract_simple_filter() {
         let sql = "SELECT * FROM users WHERE age > 18";
-        let mut statement = Parser::parse_sql(sql).unwrap().into_iter();
+        let dialect = GenericDialect {};
+        let mut statement = Parser::parse_sql(&dialect, sql).unwrap().into_iter();
         let query = match statement.next().unwrap() {
             sqlparser::ast::Statement::Query(q) => q,
             _ => panic!("Expected query"),
@@ -161,7 +182,8 @@ mod tests {
     #[test]
     fn test_extract_and_filter() {
         let sql = "SELECT * FROM users WHERE age > 18 AND status = 'active'";
-        let mut statement = Parser::parse_sql(sql).unwrap().into_iter();
+        let dialect = GenericDialect {};
+        let mut statement = Parser::parse_sql(&dialect, sql).unwrap().into_iter();
         let query = match statement.next().unwrap() {
             sqlparser::ast::Statement::Query(q) => q,
             _ => panic!("Expected query"),
@@ -174,10 +196,25 @@ mod tests {
 
     #[test]
     fn test_extract_expr_value() {
-        // 测试整数解析
-        let expr = Expr::Value(sqlparser::ast::Value {
-            value: sqlparser::ast::Value::Number("42".to_string(), false),
-        });
+        // 通过解析 SQL 获取 Expr，避免手工构造带 span 的 Value
+        let dialect = GenericDialect {};
+        let sql = "SELECT 42";
+        let stmts = Parser::parse_sql(&dialect, sql).unwrap();
+        let query = match stmts.into_iter().next().unwrap() {
+            sqlparser::ast::Statement::Query(q) => q,
+            _ => panic!("Expected query"),
+        };
+        // 从 SELECT 42 提取投影里的 Expr::Value(42)
+        let expr = match &*query.body {
+            sqlparser::ast::SetExpr::Select(s) => {
+                s.projection.first().and_then(|p| match p {
+                    sqlparser::ast::SelectItem::UnnamedExpr(e) => Some(e.clone()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        }
+        .expect("should have a projection expr");
         let result = extract_expr_value(&expr).unwrap();
         assert!(result.is_some());
     }

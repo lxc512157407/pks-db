@@ -12,7 +12,6 @@ pub mod intelligent_config;
 pub mod plan_cache;
 pub mod result_cache;
 pub mod ttl_bridge;
-pub mod unified;
 
 use std::sync::Arc;
 

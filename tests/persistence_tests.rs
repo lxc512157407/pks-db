@@ -249,11 +249,11 @@ fn pax_zonemap_survives_flush_and_reopen() {
             .expect("重启后 block0 的 age 列应有 zone_map");
 
         assert!(
-            matches!(zm.min, ColumnValue::Int64(20)),
+            matches!(zm.min, ColumnValue::I64(20)),
             "重启后 age 列 min 应为 20"
         );
         assert!(
-            matches!(zm.max, ColumnValue::Int64(40)),
+            matches!(zm.max, ColumnValue::I64(40)),
             "重启后 age 列 max 应为 40"
         );
         assert_eq!(zm.null_count, 0, "重启后 age 列 null_count 应为 0");

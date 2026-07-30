@@ -286,6 +286,8 @@ pub mod handler;
 #[cfg(feature = "sql-compat")]
 pub mod parser;
 #[cfg(feature = "sql-compat")]
+pub mod spatial_functions;
+#[cfg(feature = "sql-compat")]
 pub mod translator;
 #[cfg(feature = "sql-compat")]
 pub mod translator_filters;

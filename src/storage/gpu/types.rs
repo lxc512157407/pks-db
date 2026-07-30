@@ -170,6 +170,16 @@ pub struct GpuContext {
     pub(crate) topk_pipeline_layout: ash::vk::PipelineLayout,
     pub(crate) topk_pipeline: ash::vk::Pipeline,
     pub(crate) topk_desc_pool: ash::vk::DescriptorPool,
+    // scan_filter pipeline（P0-A：接通已有 shader）
+    pub(crate) scan_descriptor_set_layout: ash::vk::DescriptorSetLayout,
+    pub(crate) scan_pipeline_layout: ash::vk::PipelineLayout,
+    pub(crate) scan_pipeline: ash::vk::Pipeline,
+    pub(crate) scan_desc_pool: ash::vk::DescriptorPool,
+    // reduce pipeline（P4：GPU 聚合 reduce）
+    pub(crate) reduce_descriptor_set_layout: ash::vk::DescriptorSetLayout,
+    pub(crate) reduce_pipeline_layout: ash::vk::PipelineLayout,
+    pub(crate) reduce_pipeline: ash::vk::Pipeline,
+    pub(crate) reduce_desc_pool: ash::vk::DescriptorPool,
     // buffer → memory 映射（parking_lot::RwLock 保证线程安全，不会中毒）
     pub(crate) buffer_mem:
         parking_lot::RwLock<std::collections::HashMap<u64, ash::vk::DeviceMemory>>,

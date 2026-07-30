@@ -19,8 +19,8 @@ use pks_db::storage::pax_compress::{
 fn bughunt_bitpacked_overflow_i64_min_max_no_panic() {
     // BUG-11: i64::MAX - i64::MIN 在 overflow_checks=true 时 panic
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(i64::MIN));
-    block.push(ColumnValue::Int64(i64::MAX));
+    block.push(ColumnValue::I64(i64::MIN));
+    block.push(ColumnValue::I64(i64::MAX));
     // auto_encode 内部调用 try_bitpacked_encoding
     // 修复前：panic（attempt to subtract with overflow）
     // 修复后：安全返回，不选 BitPacked（range 过大）
@@ -36,7 +36,7 @@ fn bughunt_bitpacked_overflow_i64_min_max_no_panic() {
 fn bughunt_bitpacked_normal_range() {
     let mut block = ColumnBlock::new();
     for i in 0..100 {
-        block.push(ColumnValue::Int64(i));
+        block.push(ColumnValue::I64(i));
     }
     block.auto_encode();
     // 0..99 范围小，应选 BitPacked
@@ -50,7 +50,7 @@ fn bughunt_bitpacked_normal_range() {
 #[test]
 fn bughunt_bitpacked_single_value() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(42));
+    block.push(ColumnValue::I64(42));
     block.auto_encode();
     // 单值 range=0, bit_width=1
     if let Encoding::BitPacked { bit_width } = block.encoding {
@@ -61,8 +61,8 @@ fn bughunt_bitpacked_single_value() {
 #[test]
 fn bughunt_bitpacked_negative_range() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(-100));
-    block.push(ColumnValue::Int64(-1));
+    block.push(ColumnValue::I64(-100));
+    block.push(ColumnValue::I64(-1));
     block.auto_encode();
     // range = -1 - (-100) = 99，小范围
     if let Encoding::BitPacked { bit_width } = block.encoding {
@@ -73,8 +73,8 @@ fn bughunt_bitpacked_negative_range() {
 #[test]
 fn bughunt_bitpacked_i64_min_only() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(i64::MIN));
-    block.push(ColumnValue::Int64(i64::MIN));
+    block.push(ColumnValue::I64(i64::MIN));
+    block.push(ColumnValue::I64(i64::MIN));
     block.auto_encode();
     // range = 0, bit_width = 1
     if let Encoding::BitPacked { bit_width } = block.encoding {
@@ -86,8 +86,8 @@ fn bughunt_bitpacked_i64_min_only() {
 fn bughunt_bitpacked_no_ints() {
     // 无 Int64 值时不应选 BitPacked
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::String("a".to_string()));
-    block.push(ColumnValue::String("b".to_string()));
+    block.push(ColumnValue::Str("a".to_string()));
+    block.push(ColumnValue::Str("b".to_string()));
     block.auto_encode();
     assert!(!matches!(block.encoding, Encoding::BitPacked { .. }));
 }
@@ -309,34 +309,34 @@ fn bughunt_pax_roundtrip_null() {
 #[test]
 fn bughunt_pax_roundtrip_int64_extremes() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(i64::MIN));
-    block.push(ColumnValue::Int64(0));
-    block.push(ColumnValue::Int64(i64::MAX));
+    block.push(ColumnValue::I64(i64::MIN));
+    block.push(ColumnValue::I64(0));
+    block.push(ColumnValue::I64(i64::MAX));
     let data = serialize_column(&block);
     let values = deserialize_column(&data).unwrap();
     assert_eq!(values.len(), 3);
-    assert_eq!(values[0], ColumnValue::Int64(i64::MIN));
-    assert_eq!(values[1], ColumnValue::Int64(0));
-    assert_eq!(values[2], ColumnValue::Int64(i64::MAX));
+    assert_eq!(values[0], ColumnValue::I64(i64::MIN));
+    assert_eq!(values[1], ColumnValue::I64(0));
+    assert_eq!(values[2], ColumnValue::I64(i64::MAX));
 }
 
 #[test]
 fn bughunt_pax_roundtrip_float64_specials() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Float64(0.0));
-    block.push(ColumnValue::Float64(-0.0));
-    block.push(ColumnValue::Float64(f64::INFINITY));
-    block.push(ColumnValue::Float64(f64::NEG_INFINITY));
-    block.push(ColumnValue::Float64(f64::NAN));
+    block.push(ColumnValue::F64(0.0));
+    block.push(ColumnValue::F64(-0.0));
+    block.push(ColumnValue::F64(f64::INFINITY));
+    block.push(ColumnValue::F64(f64::NEG_INFINITY));
+    block.push(ColumnValue::F64(f64::NAN));
     let data = serialize_column(&block);
     let values = deserialize_column(&data).unwrap();
     assert_eq!(values.len(), 5);
-    assert_eq!(values[0], ColumnValue::Float64(0.0));
-    assert_eq!(values[1], ColumnValue::Float64(-0.0));
-    assert_eq!(values[2], ColumnValue::Float64(f64::INFINITY));
-    assert_eq!(values[3], ColumnValue::Float64(f64::NEG_INFINITY));
+    assert_eq!(values[0], ColumnValue::F64(0.0));
+    assert_eq!(values[1], ColumnValue::F64(-0.0));
+    assert_eq!(values[2], ColumnValue::F64(f64::INFINITY));
+    assert_eq!(values[3], ColumnValue::F64(f64::NEG_INFINITY));
     match &values[4] {
-        ColumnValue::Float64(f) => assert!(f.is_nan()),
+        ColumnValue::F64(f) => assert!(f.is_nan()),
         _ => panic!("应为 Float64 NaN"),
     }
 }
@@ -344,15 +344,15 @@ fn bughunt_pax_roundtrip_float64_specials() {
 #[test]
 fn bughunt_pax_roundtrip_string() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::String("".to_string()));
-    block.push(ColumnValue::String("hello".to_string()));
-    block.push(ColumnValue::String("你好世界🎉".to_string()));
+    block.push(ColumnValue::Str("".to_string()));
+    block.push(ColumnValue::Str("hello".to_string()));
+    block.push(ColumnValue::Str("你好世界🎉".to_string()));
     let data = serialize_column(&block);
     let values = deserialize_column(&data).unwrap();
     assert_eq!(values.len(), 3);
-    assert_eq!(values[0], ColumnValue::String("".to_string()));
-    assert_eq!(values[1], ColumnValue::String("hello".to_string()));
-    assert_eq!(values[2], ColumnValue::String("你好世界🎉".to_string()));
+    assert_eq!(values[0], ColumnValue::Str("".to_string()));
+    assert_eq!(values[1], ColumnValue::Str("hello".to_string()));
+    assert_eq!(values[2], ColumnValue::Str("你好世界🎉".to_string()));
 }
 
 #[test]
@@ -371,17 +371,17 @@ fn bughunt_pax_roundtrip_bool() {
 fn bughunt_pax_roundtrip_mixed() {
     let mut block = ColumnBlock::new();
     block.push(ColumnValue::Null);
-    block.push(ColumnValue::Int64(42));
-    block.push(ColumnValue::Float64(3.14));
-    block.push(ColumnValue::String("test".to_string()));
+    block.push(ColumnValue::I64(42));
+    block.push(ColumnValue::F64(3.14));
+    block.push(ColumnValue::Str("test".to_string()));
     block.push(ColumnValue::Bool(true));
     let data = serialize_column(&block);
     let values = deserialize_column(&data).unwrap();
     assert_eq!(values.len(), 5);
     assert_eq!(values[0], ColumnValue::Null);
-    assert_eq!(values[1], ColumnValue::Int64(42));
-    assert_eq!(values[2], ColumnValue::Float64(3.14));
-    assert_eq!(values[3], ColumnValue::String("test".to_string()));
+    assert_eq!(values[1], ColumnValue::I64(42));
+    assert_eq!(values[2], ColumnValue::F64(3.14));
+    assert_eq!(values[3], ColumnValue::Str("test".to_string()));
     assert_eq!(values[4], ColumnValue::Bool(true));
 }
 
@@ -474,7 +474,7 @@ fn bughunt_pax_compress_empty_column() {
 fn bughunt_pax_compress_disabled() {
     let mut block = ColumnBlock::new();
     for i in 0..100 {
-        block.push(ColumnValue::Int64(i));
+        block.push(ColumnValue::I64(i));
     }
     let config = CompressConfig::disabled();
     assert!(compress_column(&block, &config).is_none());
@@ -483,7 +483,7 @@ fn bughunt_pax_compress_disabled() {
 #[test]
 fn bughunt_pax_compress_small_column() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(1));
+    block.push(ColumnValue::I64(1));
     let config = CompressConfig::default();
     // 数据太小（< min_size=256），不压缩
     assert!(compress_column(&block, &config).is_none());
@@ -494,7 +494,7 @@ fn bughunt_pax_compress_and_decompress_roundtrip() {
     let mut block = ColumnBlock::new();
     // 需要足够多的数据才能压缩
     for i in 0..1000 {
-        block.push(ColumnValue::Int64(i % 10)); // 重复值，压缩比好
+        block.push(ColumnValue::I64(i % 10)); // 重复值，压缩比好
     }
     let config = CompressConfig::default();
     let compressed = compress_column(&block, &config);
@@ -503,7 +503,7 @@ fn bughunt_pax_compress_and_decompress_roundtrip() {
         let decompressed = decompress_column(&comp).unwrap();
         assert_eq!(decompressed.len(), 1000);
         for (i, v) in decompressed.iter().enumerate() {
-            assert_eq!(*v, ColumnValue::Int64((i % 10) as i64));
+            assert_eq!(*v, ColumnValue::I64((i % 10) as i64));
         }
     }
 }
@@ -512,7 +512,7 @@ fn bughunt_pax_compress_and_decompress_roundtrip() {
 fn bughunt_pax_decompress_size_limit() {
     let mut block = ColumnBlock::new();
     for i in 0..1000 {
-        block.push(ColumnValue::Int64(i % 10));
+        block.push(ColumnValue::I64(i % 10));
     }
     let config = CompressConfig::default();
     let compressed = compress_column(&block, &config);
@@ -533,7 +533,7 @@ fn bughunt_pax_decompress_mismatched_original_size() {
     // 篡改 original_size → 解压后大小不匹配应报错
     let mut block = ColumnBlock::new();
     for i in 0..1000 {
-        block.push(ColumnValue::Int64(i % 10));
+        block.push(ColumnValue::I64(i % 10));
     }
     let config = CompressConfig::default();
     let compressed = compress_column(&block, &config);
@@ -549,7 +549,7 @@ fn bughunt_pax_decompress_mismatched_original_size() {
 fn bughunt_pax_decompress_corrupted_data() {
     let mut block = ColumnBlock::new();
     for i in 0..1000 {
-        block.push(ColumnValue::Int64(i % 10));
+        block.push(ColumnValue::I64(i % 10));
     }
     let config = CompressConfig::default();
     let compressed = compress_column(&block, &config);
@@ -587,8 +587,8 @@ fn bughunt_pax_compress_stats_empty() {
 #[test]
 fn bughunt_zone_map_may_contain_null_with_nulls() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(100),
         null_count: 5,
         distinct_count: 10,
     };
@@ -598,8 +598,8 @@ fn bughunt_zone_map_may_contain_null_with_nulls() {
 #[test]
 fn bughunt_zone_map_may_contain_null_no_nulls() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 10,
     };
@@ -611,149 +611,149 @@ fn bughunt_zone_map_may_contain_null_no_nulls() {
 #[test]
 fn bughunt_zone_map_may_contain_int_in_range() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 90,
     };
-    assert!(zm.may_contain(&ColumnValue::Int64(50)));
+    assert!(zm.may_contain(&ColumnValue::I64(50)));
 }
 
 #[test]
 fn bughunt_zone_map_may_contain_int_below_range() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 90,
     };
-    assert!(!zm.may_contain(&ColumnValue::Int64(5)));
+    assert!(!zm.may_contain(&ColumnValue::I64(5)));
 }
 
 #[test]
 fn bughunt_zone_map_may_contain_int_above_range() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 90,
     };
-    assert!(!zm.may_contain(&ColumnValue::Int64(200)));
+    assert!(!zm.may_contain(&ColumnValue::I64(200)));
 }
 
 #[test]
 fn bughunt_zone_map_may_contain_boundary_min() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 90,
     };
-    assert!(zm.may_contain(&ColumnValue::Int64(10)));
+    assert!(zm.may_contain(&ColumnValue::I64(10)));
 }
 
 #[test]
 fn bughunt_zone_map_may_contain_boundary_max() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 90,
     };
-    assert!(zm.may_contain(&ColumnValue::Int64(100)));
+    assert!(zm.may_contain(&ColumnValue::I64(100)));
 }
 
 #[test]
 fn bughunt_zone_map_may_contain_string_conservative() {
     // 字符串类型不走 as_f64 分支 → 保守返回 true
     let zm = ZoneMap {
-        min: ColumnValue::String("a".to_string()),
-        max: ColumnValue::String("z".to_string()),
+        min: ColumnValue::Str("a".to_string()),
+        max: ColumnValue::Str("z".to_string()),
         null_count: 0,
         distinct_count: 26,
     };
     // String.as_f64() = None → 保守返回 true
-    assert!(zm.may_contain(&ColumnValue::String("m".to_string())));
+    assert!(zm.may_contain(&ColumnValue::Str("m".to_string())));
 }
 
 #[test]
 fn bughunt_zone_map_overlaps_range_basic() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 90,
     };
     // 查询 [50, 150] 与 zone [10, 100] 有交集
-    assert!(zm.overlaps_range(&ColumnValue::Int64(50), &ColumnValue::Int64(150)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(50), &ColumnValue::I64(150)));
 }
 
 #[test]
 fn bughunt_zone_map_overlaps_range_no_overlap() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 90,
     };
     // 查询 [200, 300] 与 zone [10, 100] 无交集
-    assert!(!zm.overlaps_range(&ColumnValue::Int64(200), &ColumnValue::Int64(300)));
+    assert!(!zm.overlaps_range(&ColumnValue::I64(200), &ColumnValue::I64(300)));
 }
 
 #[test]
 fn bughunt_zone_map_overlaps_range_exact_boundary() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 90,
     };
     // 查询恰好接触边界
-    assert!(zm.overlaps_range(&ColumnValue::Int64(100), &ColumnValue::Int64(200)));
-    assert!(zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(10)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(100), &ColumnValue::I64(200)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(10)));
 }
 
 #[test]
 fn bughunt_zone_map_overlaps_range_contained() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(1000),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(1000),
         null_count: 0,
         distinct_count: 1000,
     };
     // 查询范围完全在 zone 内
-    assert!(zm.overlaps_range(&ColumnValue::Int64(100), &ColumnValue::Int64(200)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(100), &ColumnValue::I64(200)));
 }
 
 #[test]
 fn bughunt_zone_map_overlaps_range_contains_zone() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(100),
-        max: ColumnValue::Int64(200),
+        min: ColumnValue::I64(100),
+        max: ColumnValue::I64(200),
         null_count: 0,
         distinct_count: 100,
     };
     // 查询范围完全包含 zone
-    assert!(zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(1000)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(1000)));
 }
 
 #[test]
 fn bughunt_zone_map_overlaps_range_float_vs_int() {
     // Int64 min/max + Float64 query → 都能 as_f64
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 100,
     };
-    assert!(zm.overlaps_range(&ColumnValue::Float64(50.0), &ColumnValue::Float64(150.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(50.0), &ColumnValue::F64(150.0)));
 }
 
 #[test]
 fn bughunt_zone_map_overlaps_range_nan() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 100,
     };
@@ -761,23 +761,23 @@ fn bughunt_zone_map_overlaps_range_nan() {
     // 修复后语义：检测到 NaN 保守返回 true（宁可多扫描，不可漏数据）。
     // 故 NaN 查询区间与任意 ZoneMap 视为有交集（保守不剪枝）。
     assert!(zm.overlaps_range(
-        &ColumnValue::Float64(f64::NAN),
-        &ColumnValue::Float64(f64::NAN)
+        &ColumnValue::F64(f64::NAN),
+        &ColumnValue::F64(f64::NAN)
     ));
 }
 
 #[test]
 fn bughunt_zone_map_overlaps_range_string_conservative() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 100,
     };
     // String low/high → as_f64 = None → 保守返回 true
     assert!(zm.overlaps_range(
-        &ColumnValue::String("a".to_string()),
-        &ColumnValue::String("z".to_string())
+        &ColumnValue::Str("a".to_string()),
+        &ColumnValue::Str("z".to_string())
     ));
 }
 
@@ -793,7 +793,7 @@ fn bughunt_manager_create_and_get() {
         table_name: "test".to_string(),
         columns: vec![ColumnDef {
             name: "a".to_string(),
-            col_type: ColumnType::Int64,
+            col_type: ColumnType::I64,
             nullable: true,
         }],
     };
@@ -818,10 +818,10 @@ fn bughunt_zero_copy_empty_block() {
     use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
     let block = ColumnBlock::new();
     // 空块的 is_homogeneous_i64 用 `data.iter().all(...)` 判定，对空迭代器 vacuously 为 true，
-    // 故 extract_i64_slice 返回 Some(空 Vec)（而非 None）。这是与 `all` 空真语义一致的行为。
-    // 核心不变量：空块不应 panic；返回 Some(空) 表示「无非 Int64 值，可安全当作空 i64 列」。
-    let slice = block.extract_i64_slice();
-    assert!(slice.is_some(), "空块 vacuously 同质 → Some(空 Vec)");
+    // 故 as_i64_slice 返回 Some(空切片)（而非 None）。这是与 `all` 空真语义一致的行为。
+    // 核心不变量：空块不应 panic；返回 Some(空) 表示「无非 I64 值，可安全当作空 i64 列」。
+    let slice = block.as_i64_slice();
+    assert!(slice.is_some(), "空块 vacuously 同质 → Some(空切片)");
     assert!(slice.unwrap().is_empty(), "空块提取的 i64 切片应为空");
 }
 
@@ -829,41 +829,41 @@ fn bughunt_zero_copy_empty_block() {
 fn bughunt_zero_copy_homogeneous_i64() {
     use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(1));
-    block.push(ColumnValue::Int64(2));
-    block.push(ColumnValue::Int64(3));
+    block.push(ColumnValue::I64(1));
+    block.push(ColumnValue::I64(2));
+    block.push(ColumnValue::I64(3));
     assert!(block.is_homogeneous_i64());
-    let slice = block.extract_i64_slice().unwrap();
-    assert_eq!(slice, vec![1, 2, 3]);
+    let slice = block.as_i64_slice().unwrap();
+    assert_eq!(slice, &[1_i64, 2, 3][..]);
 }
 
 #[test]
 fn bughunt_zero_copy_heterogeneous() {
     use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(1));
-    block.push(ColumnValue::Float64(2.0));
+    block.push(ColumnValue::I64(1));
+    block.push(ColumnValue::F64(2.0));
     assert!(!block.is_homogeneous_i64());
-    assert!(block.extract_i64_slice().is_none());
+    assert!(block.as_i64_slice().is_none());
 }
 
 #[test]
 fn bughunt_zero_copy_null_breaks_homogeneous() {
     use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(1));
+    block.push(ColumnValue::I64(1));
     block.push(ColumnValue::Null);
     assert!(!block.is_homogeneous_i64());
-    assert!(block.extract_i64_slice().is_none());
+    assert!(block.as_i64_slice().is_none());
 }
 
 #[test]
 fn bughunt_zero_copy_str_refs() {
     use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::String("a".to_string()));
+    block.push(ColumnValue::Str("a".to_string()));
     block.push(ColumnValue::Null);
-    block.push(ColumnValue::Int64(42));
+    block.push(ColumnValue::I64(42));
     let refs = block.extract_str_refs();
     assert_eq!(refs.len(), 3);
     assert_eq!(refs[0], Some("a"));

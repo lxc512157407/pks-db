@@ -16,7 +16,7 @@ use pks_db::storage::filter_optimizer::FilterCondition;
 fn gt_i64_lower_exclusive_plus_one() {
     let cond = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Int64(5),
+        value: ColumnValue::I64(5),
     };
 
     assert_eq!(cond.numeric_range(), Some((6, i64::MAX)));
@@ -27,7 +27,7 @@ fn gt_i64_lower_exclusive_plus_one() {
 fn gte_i64_lower_inclusive_no_shift() {
     let cond = FilterCondition::Gte {
         field: "x".into(),
-        value: ColumnValue::Int64(5),
+        value: ColumnValue::I64(5),
     };
 
     assert_eq!(cond.numeric_range(), Some((5, i64::MAX)));
@@ -38,7 +38,7 @@ fn gte_i64_lower_inclusive_no_shift() {
 fn lt_i64_upper_exclusive_minus_one() {
     let cond = FilterCondition::Lt {
         field: "x".into(),
-        value: ColumnValue::Int64(10),
+        value: ColumnValue::I64(10),
     };
 
     assert_eq!(cond.numeric_range(), Some((i64::MIN, 9)));
@@ -49,7 +49,7 @@ fn lt_i64_upper_exclusive_minus_one() {
 fn lte_i64_upper_inclusive_no_shift() {
     let cond = FilterCondition::Lte {
         field: "x".into(),
-        value: ColumnValue::Int64(10),
+        value: ColumnValue::I64(10),
     };
 
     assert_eq!(cond.numeric_range(), Some((i64::MIN, 10)));
@@ -60,8 +60,8 @@ fn lte_i64_upper_inclusive_no_shift() {
 fn between_i64_inclusive_both_ends() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(5),
-        high: ColumnValue::Int64(10),
+        low: ColumnValue::I64(5),
+        high: ColumnValue::I64(10),
     };
 
     assert_eq!(cond.numeric_range(), Some((5, 10)));
@@ -74,7 +74,7 @@ fn between_i64_inclusive_both_ends() {
 fn gt_f64_uses_floor_plus_one() {
     let cond = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Float64(5.5),
+        value: ColumnValue::F64(5.5),
     };
 
     assert_eq!(cond.numeric_range(), Some((6, i64::MAX)));
@@ -85,7 +85,7 @@ fn gt_f64_uses_floor_plus_one() {
 fn gte_f64_uses_ceil() {
     let cond = FilterCondition::Gte {
         field: "x".into(),
-        value: ColumnValue::Float64(5.5),
+        value: ColumnValue::F64(5.5),
     };
 
     assert_eq!(cond.numeric_range(), Some((6, i64::MAX)));
@@ -96,7 +96,7 @@ fn gte_f64_uses_ceil() {
 fn lt_f64_uses_ceil_minus_one() {
     let cond = FilterCondition::Lt {
         field: "x".into(),
-        value: ColumnValue::Float64(10.5),
+        value: ColumnValue::F64(10.5),
     };
 
     assert_eq!(cond.numeric_range(), Some((i64::MIN, 10)));
@@ -107,7 +107,7 @@ fn lt_f64_uses_ceil_minus_one() {
 fn lte_f64_uses_floor() {
     let cond = FilterCondition::Lte {
         field: "x".into(),
-        value: ColumnValue::Float64(10.5),
+        value: ColumnValue::F64(10.5),
     };
 
     assert_eq!(cond.numeric_range(), Some((i64::MIN, 10)));
@@ -120,7 +120,7 @@ fn lte_f64_uses_floor() {
 fn infinity_f64_returns_none() {
     let cond = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Float64(f64::INFINITY),
+        value: ColumnValue::F64(f64::INFINITY),
     };
 
     assert_eq!(cond.numeric_range(), None, "INFINITY 应返回 None");
@@ -131,7 +131,7 @@ fn infinity_f64_returns_none() {
 fn nan_f64_returns_none() {
     let cond = FilterCondition::Lte {
         field: "x".into(),
-        value: ColumnValue::Float64(f64::NAN),
+        value: ColumnValue::F64(f64::NAN),
     };
 
     assert_eq!(cond.numeric_range(), None, "NAN 应返回 None");
@@ -144,7 +144,7 @@ fn nan_f64_returns_none() {
 fn eq_returns_none() {
     let cond = FilterCondition::Eq {
         field: "x".into(),
-        value: ColumnValue::Int64(5),
+        value: ColumnValue::I64(5),
     };
 
     assert_eq!(cond.numeric_range(), None);
@@ -166,8 +166,8 @@ fn contains_returns_none() {
 fn between_inverted_returns_none() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(10),
-        high: ColumnValue::Int64(5),
+        low: ColumnValue::I64(10),
+        high: ColumnValue::I64(5),
     };
 
     assert_eq!(cond.numeric_range(), None, "low>high 应返回 None");

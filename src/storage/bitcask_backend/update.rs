@@ -2,7 +2,9 @@
 use crate::error::{PksError, PksResult};
 use crate::protocol::parse_update_operation;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::deserialize_row_with_graph;
+use crate::storage::bitcask_backend::serialize::{
+    deserialize_row_with_graph, serialize_row_safe,
+};
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::{CompactValue, Row, apply_update_operation_to_value};
 use serde_json::Value;
@@ -32,20 +34,18 @@ impl BitcaskBackend {
         self.ensure_namespace(table)?;
         let key_bytes = key.to_le_bytes();
 
-        if let Some(old_bytes) = self
+        // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
+        let old_bytes = self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?
-        {
-            self.save_to_snapshot(table, key, &old_bytes, txn_id)?;
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        if let Some(ref old) = old_bytes {
+            self.save_to_snapshot(table, key, old, txn_id)?;
         }
 
-        let mut row = if let Some(bytes) = self
-            .engine
-            .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?
-        {
-            let plain = self.open_value_bytes(&bytes)?;
+        let mut row = if let Some(ref bytes) = old_bytes {
+            let plain = self.open_value_bytes(bytes)?;
             deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).unwrap_or_else(
                 || Row {
                     key,
@@ -81,6 +81,112 @@ impl BitcaskBackend {
             .entry(table.to_string())
             .or_default()
             .insert(key, Arc::new(row));
+        Ok(())
+    }
+
+    /// 批量更新（同表多行，相同字段集合）—— 批量读 → 批量序列化 → 一次 journal append
+    ///
+    /// 对标 `insert_many_rows_with_txn_impl`：将逐行 get+insert 合并为一次批量操作。
+    /// 仅适用于所有行更新相同字段集合的场景（如 `UPDATE t SET x=1 WHERE ...`）。
+    pub(crate) fn update_many_with_txn_impl(
+        &self,
+        table: &str,
+        keys: &[i64],
+        values: &HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        self.ensure_namespace(table)?;
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let schema_available = self.is_schema_registered(table);
+
+        // 阶段1：批量读取旧行 + 应用更新 + 序列化
+        let mut pairs: Vec<(Vec<u8>, Vec<u8>, i64)> = Vec::with_capacity(keys.len());
+        let mut updated_rows: Vec<(i64, Row)> = Vec::with_capacity(keys.len());
+
+        for &key in keys {
+            let key_bytes = key.to_le_bytes();
+
+            // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
+            let old_bytes = self
+                .engine
+                .get(table, &key_bytes)
+                .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+            // 保存事务快照
+            if let Some(ref old) = old_bytes {
+                if txn_id.is_some() {
+                    self.save_to_snapshot(table, key, old, txn_id)?;
+                }
+            }
+
+            // 反序列化旧行
+            let mut row = if let Some(ref bytes) = old_bytes {
+                let plain = self.open_value_bytes(bytes)?;
+                deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
+                    .unwrap_or_else(|| Row {
+                        key,
+                        field_names: field_names.clone(),
+                        values: field_names.iter().map(|_| CompactValue::Null).collect(),
+                    })
+            } else {
+                let values = field_names.iter().map(|_| CompactValue::Null).collect();
+                Row {
+                    key,
+                    field_names: field_names.clone(),
+                    values,
+                }
+            };
+
+            // 应用更新
+            for (k, v) in values {
+                row.set(k, CompactValue::from_json_value(v.clone()));
+            }
+            row.key = key;
+
+            // 序列化
+            let plain = serialize_row_safe(&row, schema_available);
+            updated_rows.push((key, row));
+
+            // 延迟 seal 到阶段2
+            // （seal_value_bytes 可能有加密/压缩开销，放在一起处理）
+            let key_vec = key_bytes.to_vec();
+            let data = self.seal_value_bytes(&plain)?;
+            pairs.push((key_vec, data, key));
+        }
+
+        // 阶段2：一次 engine.insert_many（批量 journal append）
+        let pairs_ref: Vec<(Vec<u8>, Vec<u8>)> =
+            pairs.iter().map(|(k, d, _)| (k.clone(), d.clone())).collect();
+
+        let offsets = self
+            .engine
+            .insert_many(table, &pairs_ref)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        // 阶段3：更新 DirectIndex
+        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                for (i, &key) in keys.iter().enumerate() {
+                    if let Some(&off) = offsets.get(i) {
+                        di.set(key, off);
+                    }
+                }
+            }
+        }
+
+        // 阶段4：record_cache（仅小批量）
+        if keys.len() <= 1024 {
+            let mut cache = self.record_cache.write();
+            let table_cache = cache.entry(table.to_string()).or_default();
+            for (key, row) in &updated_rows {
+                table_cache.insert(*key, Arc::new(row.clone()));
+            }
+        }
+
         Ok(())
     }
 
@@ -167,20 +273,18 @@ impl BitcaskBackend {
 
         let key_bytes = key.to_le_bytes();
 
-        if let Some(old_bytes) = self
+        // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
+        let old_bytes = self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?
-        {
-            self.save_to_snapshot(table, key, &old_bytes, txn_id)?;
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        if let Some(ref old) = old_bytes {
+            self.save_to_snapshot(table, key, old, txn_id)?;
         }
 
-        let mut row = if let Some(bytes) = self
-            .engine
-            .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?
-        {
-            let plain = self.open_value_bytes(&bytes)?;
+        let mut row = if let Some(ref bytes) = old_bytes {
+            let plain = self.open_value_bytes(bytes)?;
             deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).unwrap_or_else(
                 || Row {
                     key,

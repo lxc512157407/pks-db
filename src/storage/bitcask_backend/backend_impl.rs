@@ -187,6 +187,16 @@ impl StorageBackend for BitcaskBackend {
         BitcaskBackend::update_with_txn_impl(self, table, key, values, txn_id)
     }
 
+    fn update_many_with_txn(
+        &self,
+        table: &str,
+        keys: &[i64],
+        values: &HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        BitcaskBackend::update_many_with_txn_impl(self, table, keys, values, txn_id)
+    }
+
     fn update_atomic(
         &self,
         table: &str,

@@ -1,0 +1,329 @@
+//! 空间索引 DSQP 操作处理器
+//!
+//! 实现 SpatialBuildIndex / SpatialSearch / SpatialKnn 三个算子。
+//!
+//! DSQP 请求格式：
+//! ```json
+//! // 构建索引
+//! {"operation": "spatial_build_index", "table": "pois", "column": "location"}
+//!
+//! // 窗口查询
+//! {"operation": "spatial_search", "table": "pois", "column": "location",
+//!  "data": {"bbox": [116.3, 39.8, 116.5, 40.0]}}
+//!
+//! // KNN
+//! {"operation": "spatial_knn", "table": "pois", "column": "location",
+//!  "data": {"point": [116.4, 39.9]}, "top_k": 5}
+//! ```
+
+use crate::error::{PksError, PksResult};
+use crate::plugin::RTreeIndexPlugin;
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::columnar_store::ColumnValue;
+use crate::storage::rtree::geom::Mbr;
+use crate::storage::rtree::types::{RTreeConfig, RTreeIndex};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// 构建 R-Tree 索引键名
+fn index_key(table: &str, column: &str) -> String {
+    format!("{}::{}", table, column)
+}
+
+/// 从请求解析 column 字段
+fn parse_column(req: &DsqpRequest) -> PksResult<&str> {
+    req.column
+        .as_deref()
+        .ok_or_else(|| PksError::ValidationError("column 字段不能为空".into()))
+}
+
+/// 从请求解析 [f64; N] 数组
+fn parse_f64_array(data: &serde_json::Map<String, Value>, key: &str, n: usize) -> PksResult<Vec<f64>> {
+    let arr = data
+        .get(key)
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            PksError::ValidationError(format!("data.{} 必须是长度为 {} 的数字数组", key, n))
+        })?;
+    if arr.len() != n {
+        return Err(PksError::ValidationError(format!(
+            "data.{} 必须是 {} 元素数组，实际 {}",
+            key, n, arr.len()
+        )));
+    }
+    arr.iter()
+        .enumerate()
+        .map(|(i, v)| {
+            v.as_f64().ok_or_else(|| {
+                PksError::ValidationError(format!("data.{}[{}] 必须是数字", key, i))
+            })
+        })
+        .collect()
+}
+
+/// 构建 R-Tree 索引
+pub fn execute_spatial_build_index(
+    executor: &crate::executor::DsqpExecutor,
+    req: &DsqpRequest,
+) -> PksResult<DsqpResponse> {
+    let col_name = parse_column(req)?;
+    let key = index_key(&req.table, col_name);
+
+    // 1. 从列存表提取列数据
+    let (points, rects, row_ids) = extract_spatial_column(executor, &req.table, col_name)?;
+
+    // 2. 构建 R-Tree
+    let tree = if !points.is_empty() {
+        RTreeIndex::build_from_points(&points, &row_ids, RTreeConfig::default())
+    } else if !rects.is_empty() {
+        RTreeIndex::build_from_rects(&rects, &row_ids, RTreeConfig::default())
+    } else {
+        return Err(PksError::ValidationError(format!(
+            "列 {}.{} 不是 Point/Rect 类型，或为空",
+            req.table, col_name
+        )));
+    };
+
+    let node_count = tree.node_count();
+    let height = tree.height();
+    let item_count = tree.len();
+
+    // 3. 缓存索引实例（类型擦除）
+    {
+        let mut built = executor
+            .built_indices
+            .write()
+            .map_err(|e| PksError::Internal(format!("built_indices 写锁失败: {}", e)))?;
+        built.insert(key.clone(), Box::new(tree));
+    }
+
+    // 4. 确保 RTreeIndexPlugin 已注册（幂等）
+    {
+        let mut plugins = executor
+            .index_plugins
+            .write()
+            .map_err(|e| PksError::Internal(format!("index_plugins 写锁失败: {}", e)))?;
+        plugins
+            .entry("rtree".to_string())
+            .or_insert_with(|| Arc::new(RTreeIndexPlugin::new_default()));
+    }
+
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: "spatial_build_index".into(),
+        table: req.table.clone(),
+        data: vec![{
+            let mut m = HashMap::new();
+            m.insert("index_key".into(), json!(key));
+            m.insert("item_count".into(), json!(item_count));
+            m.insert("node_count".into(), json!(node_count));
+            m.insert("height".into(), json!(height));
+            m
+        }],
+        total: Some(1),
+        error: None,
+        error_code: None,
+        ..Default::default()
+    })
+}
+
+/// 空间窗口查询
+pub fn execute_spatial_search(
+    executor: &crate::executor::DsqpExecutor,
+    req: &DsqpRequest,
+) -> PksResult<DsqpResponse> {
+    let col_name = parse_column(req)?;
+    let key = index_key(&req.table, col_name);
+
+    // 1. 解析 bbox
+    let data_obj = req.data.as_object()
+        .ok_or_else(|| PksError::ValidationError("data 必须是 JSON 对象".into()))?;
+    let bbox = parse_f64_array(data_obj, "bbox", 4)?;
+    let bbox_arr = [bbox[0], bbox[1], bbox[2], bbox[3]];
+
+    // 2. 在 guard 作用域内完成查询（避免返回引用跨越 RwLockReadGuard）
+    let hits: Vec<u64> = {
+        let built = executor
+            .built_indices
+            .read()
+            .map_err(|e| PksError::Internal(format!("built_indices 读锁失败: {}", e)))?;
+        let any = built
+            .get(&key)
+            .ok_or_else(|| PksError::ValidationError(format!(
+                "索引 {} 未构建，请先调用 spatial_build_index", key
+            )))?;
+        let tree = any
+            .downcast_ref::<RTreeIndex>()
+            .ok_or_else(|| PksError::Internal("索引类型不匹配，期望 RTreeIndex".into()))?;
+        let mbr = Mbr::from_rect(bbox_arr);
+        tree.search_window(&mbr)
+    };
+
+    // 3. 返回结果（含原始数据）
+    let rows = fetch_rows_by_ids(executor, &req.table, &hits)?;
+
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: "spatial_search".into(),
+        table: req.table.clone(),
+        data: rows,
+        total: Some(hits.len() as u64),
+        error: None,
+        error_code: None,
+        ..Default::default()
+    })
+}
+
+/// 空间 KNN 查询
+pub fn execute_spatial_knn(
+    executor: &crate::executor::DsqpExecutor,
+    req: &DsqpRequest,
+) -> PksResult<DsqpResponse> {
+    let col_name = parse_column(req)?;
+    let key = index_key(&req.table, col_name);
+
+    // 1. 解析 point 和 top_k
+    let data_obj = req.data.as_object()
+        .ok_or_else(|| PksError::ValidationError("data 必须是 JSON 对象".into()))?;
+    let point = parse_f64_array(data_obj, "point", 2)?;
+    let top_k = req.top_k.unwrap_or(10).min(1000) as usize;
+
+    // 2. 在 guard 作用域内完成查询
+    let hits: Vec<(u64, f64)> = {
+        let built = executor
+            .built_indices
+            .read()
+            .map_err(|e| PksError::Internal(format!("built_indices 读锁失败: {}", e)))?;
+        let any = built
+            .get(&key)
+            .ok_or_else(|| PksError::ValidationError(format!(
+                "索引 {} 未构建，请先调用 spatial_build_index", key
+            )))?;
+        let tree = any
+            .downcast_ref::<RTreeIndex>()
+            .ok_or_else(|| PksError::Internal("索引类型不匹配，期望 RTreeIndex".into()))?;
+        tree.search_knn([point[0] as f32, point[1] as f32], top_k)
+    };
+
+    // 3. 返回结果（带距离）
+    let row_ids: Vec<u64> = hits.iter().map(|(id, _)| *id).collect();
+    let mut rows = fetch_rows_by_ids(executor, &req.table, &row_ids)?;
+    let hit_map: HashMap<u64, f64> = hits.into_iter().collect();
+    for row in &mut rows {
+        if let Some(rowid) = row.get("_rowid").and_then(|v| v.as_u64()) {
+            if let Some(dist) = hit_map.get(&rowid) {
+                row.insert("_distance".into(), json!(dist));
+            }
+        }
+    }
+    let total = rows.len() as u64;
+
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: "spatial_knn".into(),
+        table: req.table.clone(),
+        data: rows,
+        total: Some(total),
+        error: None,
+        error_code: None,
+        ..Default::default()
+    })
+}
+
+// ── 辅助函数 ──────────────────────────────────────────────
+
+/// 从列存表提取 Point/Rect 列数据
+fn extract_spatial_column(
+    executor: &crate::executor::DsqpExecutor,
+    table: &str,
+    col_name: &str,
+) -> PksResult<(Vec<[f64; 2]>, Vec<[f64; 4]>, Vec<u64>)> {
+    let tables = executor
+        .columnar_tables()
+        .read()
+        .map_err(|e| PksError::Internal(format!("获取列存管理器失败: {}", e)))?;
+    let table_ref = tables
+        .get_table(table)
+        .ok_or_else(|| PksError::ValidationError(format!("列存表 {} 不存在", table)))?;
+
+    let values = table_ref.scan_column(col_name);
+    if values.is_empty() {
+        return Err(PksError::ValidationError(format!(
+            "列 {}.{} 为空或不存在",
+            table, col_name
+        )));
+    }
+
+    let mut points = Vec::new();
+    let mut rects = Vec::new();
+    let mut row_ids = Vec::new();
+
+    for (i, val) in values.into_iter().enumerate() {
+        match val {
+            ColumnValue::Point(x, y) => {
+                points.push([x, y]);
+                row_ids.push(i as u64);
+            }
+            ColumnValue::Rect(xmin, ymin, xmax, ymax) => {
+                rects.push([xmin, ymin, xmax, ymax]);
+                row_ids.push(i as u64);
+            }
+            _ => {
+                return Err(PksError::ValidationError(format!(
+                    "列 {}.{} 不是 Point/Rect 类型（第 {} 行）",
+                    table, col_name, i
+                )));
+            }
+        }
+    }
+
+    Ok((points, rects, row_ids))
+}
+
+/// 根据 rowid 列表从列存表抓取完整行数据
+fn fetch_rows_by_ids(
+    executor: &crate::executor::DsqpExecutor,
+    table: &str,
+    row_ids: &[u64],
+) -> PksResult<Vec<HashMap<String, Value>>> {
+    if row_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tables = executor
+        .columnar_tables()
+        .read()
+        .map_err(|e| PksError::Internal(format!("获取列存管理器失败: {}", e)))?;
+    let table_ref = tables
+        .get_table(table)
+        .ok_or_else(|| PksError::ValidationError(format!("列存表 {} 不存在", table)))?;
+
+    let mut result = Vec::with_capacity(row_ids.len());
+    for &rowid in row_ids {
+        let mut row = HashMap::new();
+        row.insert("_rowid".into(), json!(rowid));
+        if let Some(row_data) = table_ref.get_row(rowid as usize) {
+            for (k, v) in row_data {
+                row.insert(k, column_value_to_json(&v));
+            }
+        }
+        result.push(row);
+    }
+
+    Ok(result)
+}
+
+/// ColumnValue → JSON
+fn column_value_to_json(val: &ColumnValue) -> Value {
+    match val {
+        ColumnValue::Point(x, y) => json!([x, y]),
+        ColumnValue::Rect(a, b, c, d) => json!([a, b, c, d]),
+        ColumnValue::I32(v) => json!(v),
+        ColumnValue::I64(v) => json!(v),
+        ColumnValue::F32(v) => json!(v),
+        ColumnValue::F64(v) => json!(v),
+        ColumnValue::Str(s) => json!(s),
+        ColumnValue::Bool(b) => json!(b),
+        other => json!(format!("{:?}", other)),
+    }
+}

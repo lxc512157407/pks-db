@@ -165,7 +165,8 @@ pub unsafe extern "C" fn pks_db_create_table(
 
     // BugHunt-17 修复：从句柄 ID 获取实际数据库引用并在锁作用域内完成所有操作
     let json_bytes = unsafe { std::slice::from_raw_parts(json_ptr, json_len) };
-    let entity = match serde_json::from_slice::<EntityDef>(json_bytes) {
+    let mut buf = json_bytes.to_vec();
+    let entity = match simd_json::serde::from_slice::<EntityDef>(&mut buf) {
         Ok(e) => e,
         Err(_) => return -1,
     };
@@ -233,7 +234,8 @@ pub extern "C" fn pks_db_result_len() -> usize {
 
 /// 在指定数据库上执行请求并返回序列化字节数组
 fn execute_on_db(db: &PksDb, input: &[u8]) -> Vec<u8> {
-    let req = match serde_json::from_slice::<DsqpRequest>(input) {
+    let mut buf = input.to_vec();
+    let req = match simd_json::serde::from_slice::<DsqpRequest>(&mut buf) {
         Ok(r) => r,
         Err(e) => return serialize_error_response("unknown", "", &format!("JSON 解析错误: {}", e)),
     };

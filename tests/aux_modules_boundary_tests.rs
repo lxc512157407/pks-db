@@ -36,7 +36,7 @@ use std::thread;
 // 用测试专用共享 CacheManager + 同名本地包装函数保持调用不变。
 static FP_CM: once_cell::sync::Lazy<CacheManager> =
     once_cell::sync::Lazy::new(CacheManager::with_defaults);
-fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> String {
+fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> Arc<str> {
     FP_CM.prepare_filter(f)
 }
 fn get_filter_plan(id: &str) -> Option<FilterPlan> {

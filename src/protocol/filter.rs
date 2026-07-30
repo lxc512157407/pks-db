@@ -39,6 +39,16 @@ pub enum FilterOp {
     Not(Vec<(String, FilterOp)>),
     Or(Vec<Vec<(String, FilterOp)>>),
     And(Vec<Vec<(String, FilterOp)>>),
+    // ── v5.0: 空间谓词 ──────────────────────────────────────
+    /// 空间包含：几何体的 MBR 完全落在给定 bbox 内
+    /// 参数: (xmin, ymin, xmax, ymax)
+    Within(f64, f64, f64, f64),
+    /// 空间相交：几何体的 MBR 与给定 bbox 相交
+    /// 参数: (xmin, ymin, xmax, ymax)
+    Intersects(f64, f64, f64, f64),
+    /// KNN 近邻查询：找离给定点最近的 k 个条目
+    /// 参数: (x, y, k) —— 行级求值恒为 false，需索引支持
+    Near(f64, f64, usize),
 }
 
 /// 最大递归深度，防止恶意构造的深度嵌套 JSON 导致栈溢出
@@ -175,6 +185,55 @@ fn parse_numeric_op(op: &Value, ctor: fn(f64) -> FilterOp, op_name: &str) -> Fil
     }
 }
 
+/// 空间谓词类型标记（供 parse_bbox_op 区分 Within / Intersects）
+enum SpatialOpKind {
+    Within,
+    Intersects,
+}
+
+/// 解析 $within / $intersects：需要恰好 4 个数字 [xmin, ymin, xmax, ymax]。
+fn parse_bbox_op(arr: &[Value], kind: SpatialOpKind) -> FilterOp {
+    if arr.len() != 4 {
+        tracing::error!(
+            "空间谓词需要恰好 4 个数字 [xmin,ymin,xmax,ymax]，实际 {} 个，降级为 Eq(Null)",
+            arr.len()
+        );
+        return FilterOp::Eq(Value::Null);
+    }
+    let coords: Vec<f64> = arr.iter().filter_map(|v| v.as_f64()).collect();
+    if coords.len() != 4 {
+        tracing::error!("空间谓词参数含非数字，降级为 Eq(Null)");
+        return FilterOp::Eq(Value::Null);
+    }
+    match kind {
+        SpatialOpKind::Within => FilterOp::Within(coords[0], coords[1], coords[2], coords[3]),
+        SpatialOpKind::Intersects => {
+            FilterOp::Intersects(coords[0], coords[1], coords[2], coords[3])
+        }
+    }
+}
+
+/// 解析 $near：接受 [x, y, k] 或 [x, y]（k 默认 10）。
+fn parse_near_op(arr: &[Value]) -> FilterOp {
+    if arr.len() < 2 || arr.len() > 3 {
+        tracing::error!(
+            "$near 需要 [x, y] 或 [x, y, k]，实际 {} 个元素，降级为 Eq(Null)",
+            arr.len()
+        );
+        return FilterOp::Eq(Value::Null);
+    }
+    let x = arr[0].as_f64();
+    let y = arr[1].as_f64();
+    let k = arr.get(2).and_then(|v| v.as_u64()).unwrap_or(10).min(1000) as usize;
+    match (x, y) {
+        (Some(x), Some(y)) => FilterOp::Near(x, y, k),
+        _ => {
+            tracing::error!("$near 坐标参数含非数字，降级为 Eq(Null)");
+            FilterOp::Eq(Value::Null)
+        }
+    }
+}
+
 /// 解析 $between：需要恰好 2 个数字元素，否则降级为 Eq(Null)。
 fn parse_between_op(arr: &[Value]) -> FilterOp {
     // B25: $between 需要恰好 2 个元素，不能静默忽略多余参数。
@@ -225,6 +284,16 @@ fn match_object_operator(
     }
     if let Some(arr) = map.get("$between").and_then(|v| v.as_array()) {
         return parse_between_op(arr);
+    }
+    // v5.0: 空间谓词
+    if let Some(arr) = map.get("$within").and_then(|v| v.as_array()) {
+        return parse_bbox_op(arr, SpatialOpKind::Within);
+    }
+    if let Some(arr) = map.get("$intersects").and_then(|v| v.as_array()) {
+        return parse_bbox_op(arr, SpatialOpKind::Intersects);
+    }
+    if let Some(arr) = map.get("$near").and_then(|v| v.as_array()) {
+        return parse_near_op(arr);
     }
     // 剩余算子均为「取值→构造」的简单映射，用 match 一次分发
     for (op_key, mapped) in [
@@ -349,7 +418,75 @@ mod tests {
         let op = build_simple_op("$unknown_future_op", &val);
         match op {
             FilterOp::Eq(ref v) => assert_eq!(v.as_str().unwrap(), "payload"),
-            other => panic!("期望 Eq(\"payload\")，实际 {:?}", other),
+            other => panic!("expected Eq(payload), got {:?}", other),
+        }
+    }
+
+    // ── v5.0: 空间谓词解析测试 ──
+
+    #[test]
+    fn parse_within_correct_bbox() {
+        let filter = json!({"$within": [116.3, 39.8, 116.5, 40.0]});
+        let op = parse_filter("location", &filter);
+        match op {
+            FilterOp::Within(x0, y0, x1, y1) => {
+                assert!((x0 - 116.3).abs() < 1e-9);
+                assert!((y0 - 39.8).abs() < 1e-9);
+                assert!((x1 - 116.5).abs() < 1e-9);
+                assert!((y1 - 40.0).abs() < 1e-9);
+            }
+            other => panic!("expected Within, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn parse_intersects_correct_bbox() {
+        let filter = json!({"$intersects": [0.0, 0.0, 10.0, 10.0]});
+        let op = parse_filter("rect_col", &filter);
+        assert!(matches!(op, FilterOp::Intersects(0.0, 0.0, 10.0, 10.0)));
+    }
+
+    #[test]
+    fn parse_near_with_k() {
+        let filter = json!({"$near": [116.4, 39.9, 5]});
+        let op = parse_filter("location", &filter);
+        match op {
+            FilterOp::Near(x, y, k) => {
+                assert!((x - 116.4).abs() < 1e-9);
+                assert!((y - 39.9).abs() < 1e-9);
+                assert_eq!(k, 5);
+            }
+            other => panic!("expected Near, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn parse_near_default_k_is_10() {
+        let filter = json!({"$near": [1.0, 2.0]});
+        let op = parse_filter("location", &filter);
+        match op {
+            FilterOp::Near(_, _, k) => assert_eq!(k, 10),
+            other => panic!("expected Near, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn parse_within_wrong_arg_count_degrades() {
+        let filter = json!({"$within": [1.0, 2.0, 3.0]});
+        let op = parse_filter("loc", &filter);
+        match op {
+            FilterOp::Eq(ref v) => assert!(v.is_null()),
+            other => panic!("expected Eq(Null), got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn parse_near_non_numeric_degrades() {
+        let filter = json!({"$near": ["abc", 2.0]});
+        let op = parse_filter("loc", &filter);
+        match op {
+            FilterOp::Eq(ref v) => assert!(v.is_null()),
+            other => panic!("expected Eq(Null), got {:?}", other),
         }
     }
 }

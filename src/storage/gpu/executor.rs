@@ -19,6 +19,9 @@ pub trait GpuExecutor: Send + Sync {
 
     /// 批量插入序列化
     fn batch_insert_serialize(&self, input: &BatchInsertInput) -> BatchInsertResult;
+
+    /// 批量聚合 reduce（SUM/MIN/MAX/COUNT）
+    fn batch_reduce(&self, data: &[f32], op: super::reduce_gpu::ReduceOp) -> f32;
 }
 
 /// CPU 实现的 GpuExecutor
@@ -39,6 +42,10 @@ impl GpuExecutor for CpuExecutor {
 
     fn batch_insert_serialize(&self, input: &BatchInsertInput) -> BatchInsertResult {
         batch_insert_serialize_cpu(input)
+    }
+
+    fn batch_reduce(&self, data: &[f32], op: super::reduce_gpu::ReduceOp) -> f32 {
+        super::reduce_gpu::batch_reduce_cpu(data, op)
     }
 }
 
@@ -68,11 +75,29 @@ impl GpuExecutor for GpuExecutorImpl {
     }
 
     fn scan_filter(&self, columns: &[ColumnFilterInput], row_count: usize) -> ScanFilterResult {
-        scan_filter_cpu(columns, row_count)
+        let ctx = match self.ctx.lock() {
+            Ok(ctx) => ctx,
+            Err(poisoned) => {
+                tracing::error!("GPU executor context mutex poisoned; recovering inner context");
+                poisoned.into_inner()
+            }
+        };
+        super::scan_filter_gpu::scan_filter_gpu_or_fallback(&ctx, columns, row_count)
     }
 
     fn batch_insert_serialize(&self, input: &BatchInsertInput) -> BatchInsertResult {
         batch_insert_serialize_cpu(input)
+    }
+
+    fn batch_reduce(&self, data: &[f32], op: super::reduce_gpu::ReduceOp) -> f32 {
+        let ctx = match self.ctx.lock() {
+            Ok(ctx) => ctx,
+            Err(poisoned) => {
+                tracing::error!("GPU executor context mutex poisoned; recovering inner context");
+                poisoned.into_inner()
+            }
+        };
+        super::reduce_gpu::batch_reduce_gpu_or_fallback(&ctx, data, op)
     }
 }
 
@@ -139,20 +164,63 @@ impl GpuExecutorRouter {
     }
 
     /// 列式扫描过滤（带阈值路由）
-    /// GPU5 修复：scan_filter GPU 路径未实现，路由器直接调 CPU，
-    /// 避免误导性的 GPU 可用性检测。
+    /// P0-A：接通 GPU scan_filter kernel
+    ///
+    /// 路由判据：传输总字节数 = row_count × field_count × 8（u64 保序编码）
+    ///          + row_count × 4（结果 bitmap 下载）
+    /// 当估算字节 ≥ GPU_SCAN_BYTES_THRESHOLD(40KB) 时走 GPU，否则走 CPU。
+    /// 这比单纯看行数更可靠：500 行×10 列 与 5000 行×1 列 传输开销相当。
     pub fn scan_filter_with_threshold(
         &self,
         columns: &[ColumnFilterInput],
         row_count: usize,
     ) -> ScanFilterResult {
-        self.cpu.scan_filter(columns, row_count)
+        use std::sync::atomic::Ordering;
+
+        if !super::thresholds::is_gpu_available() {
+            return self.cpu.scan_filter(columns, row_count);
+        }
+
+        let field_count = columns.len();
+        // 估算传输字节：上传数据(row×field×8) + 下载结果(row×4)
+        let estimated_bytes = row_count
+            .saturating_mul(field_count)
+            .saturating_mul(8)
+            .saturating_add(row_count.saturating_mul(4));
+
+        let byte_threshold = super::thresholds::GPU_SCAN_BYTES_THRESHOLD.load(Ordering::Relaxed);
+        if estimated_bytes >= byte_threshold {
+            self.executor().scan_filter(columns, row_count)
+        } else {
+            self.cpu.scan_filter(columns, row_count)
+        }
     }
 
     /// 批量插入序列化（带阈值路由）
     /// GPU5 修复：batch_insert GPU 路径未实现，路由器直接调 CPU。
     pub fn batch_insert_with_threshold(&self, input: &BatchInsertInput) -> BatchInsertResult {
         self.cpu.batch_insert_serialize(input)
+    }
+
+    /// 批量聚合 reduce（带阈值路由）
+    /// P4：>GPU_REDUCE_THRESHOLD 元素时走 GPU tree reduce
+    pub fn batch_reduce_with_threshold(
+        &self,
+        data: &[f32],
+        op: super::reduce_gpu::ReduceOp,
+    ) -> f32 {
+        use std::sync::atomic::Ordering;
+
+        if !super::thresholds::is_gpu_available() {
+            return self.cpu.batch_reduce(data, op);
+        }
+
+        let threshold = GPU_REDUCE_THRESHOLD.load(Ordering::Relaxed);
+        if data.len() >= threshold {
+            self.executor().batch_reduce(data, op)
+        } else {
+            self.cpu.batch_reduce(data, op)
+        }
     }
 }
 

@@ -172,20 +172,20 @@ fn bitcask_update_binary_skips_identical_value() {
 fn zonemap_compute_records_correct_min_max() {
     // Arrange — 构造含 null、重复值、极值的 Int64 列
     let data = vec![
-        ColumnValue::Int64(10),
-        ColumnValue::Int64(5),
-        ColumnValue::Int64(5),
-        ColumnValue::Int64(100),
+        ColumnValue::I64(10),
+        ColumnValue::I64(5),
+        ColumnValue::I64(5),
+        ColumnValue::I64(100),
         ColumnValue::Null,
-        ColumnValue::Int64(42),
+        ColumnValue::I64(42),
     ];
 
     // Act — 计算列级统计
     let zm = compute_zone_map(&data);
 
     // Assert — min/max/null_count/distinct_count 精确匹配
-    assert!(matches!(zm.min, ColumnValue::Int64(5)), "min 应为 5");
-    assert!(matches!(zm.max, ColumnValue::Int64(100)), "max 应为 100");
+    assert!(matches!(zm.min, ColumnValue::I64(5)), "min 应为 5");
+    assert!(matches!(zm.max, ColumnValue::I64(100)), "max 应为 100");
     assert_eq!(zm.null_count, 1, "应有 1 个 null");
     assert_eq!(zm.distinct_count, 4, "去重后应有 4 个值: 10/5/100/42");
 }

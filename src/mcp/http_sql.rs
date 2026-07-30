@@ -64,7 +64,8 @@ where
                 .unwrap_or_else(|_| json!({"error": "序列化失败"})),
         ));
     }
-    let sql_request = match serde_json::from_slice::<SqlRequest>(&body_bytes) {
+    let mut buf = body_bytes.to_vec();
+    let sql_request = match simd_json::serde::from_slice::<SqlRequest>(&mut buf) {
         Ok(req) => req,
         Err(e) => {
             let error_resp = SqlResponse::error(format!("JSON 解析失败: {}", e));

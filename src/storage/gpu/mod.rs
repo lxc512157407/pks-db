@@ -21,10 +21,15 @@ mod executor;
 mod executor_helpers;
 pub mod fence_sync;
 pub(crate) mod gpu_threshold_rl;
+mod order_preserving_encode;
 pub mod pipeline;
 #[cfg(feature = "gpu")]
 mod pipelined_distance;
 mod public_api;
+#[cfg(feature = "gpu")]
+mod scan_filter_gpu;
+#[cfg(feature = "gpu")]
+mod reduce_gpu;
 #[cfg(feature = "gpu")]
 mod sm3_gpu;
 #[cfg(feature = "gpu")]

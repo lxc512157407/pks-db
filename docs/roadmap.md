@@ -314,6 +314,13 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 | **Atom** | SIGMOD 2025 | KG 算子级批处理 | ✅ v3.7 |
 | **HourglassSketch** | ICDE 2025 | 图流摘要 | ✅ v1.2 |
 
+### 空间索引（2 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **R-Tree** | Guttman, SIGMOD 1984 | 平衡空间索引树，MBR 层级剪枝 | ✅ v5.3 |
+| **STR Packing** | Leutenegger et al., VLDB 1997 | Sort-Tile-Recursive 批量加载，最小化节点重叠 | ✅ v5.3 |
+
 ### Agent 记忆与 AI 原生（8 篇）
 
 | 论文 | 会议 | 核心思想 | 采纳状态 |
@@ -1010,13 +1017,14 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v5.0** | LEANN + SHG + FastHNSW + VectraFlow + R3 + Proximity | MLSys'26, VLDB'25, CIDR'25, NeurIPS'25 | ⚠️ 部分完成（LEANN ✅；SHG ✅；FastHNSW ⚠️[Partial]；VectraFlow ⚠️ 未接入主路径；R3 未找到） |
 | **v5.1** | TigerVector + HONEYBEE + Watermarking | SIGMOD'25, NeurIPS'25 | ⬜ 未找到实现 |
 | **v5.2** | IVF² + SVFusion + TranSQL+ + GPTuner | ICML'25, VLDB'26, SIGMOD'25 | ⚠️ 部分完成（SVFusion ⚠️[Stub]；IVF²/TranSQL+/GPTuner 未找到） |
+| **v5.3** | R-Tree 空间索引 + KG 统一架构（GraphStore CSR 底座） | Guttman 1984, Leutenegger 1997, SIGMOD'25 Atom | ✅ 已完成（R-Tree: STR 构建/窗口/KNN/半径 + DSQP 3 算子 + PostGIS SQL 兼容层；KG: GraphStore CSR 统一底座 + KgReasoner/GraphRAG/GraphStream 全换底 + Cypher 子集解析执行） |
 | **v3.2** | Bloom Filter 索引（引擎层集成）+ MVCC 多版本并发 | Bloom Filter, PostgreSQL MVCC | ⚠️ PAX + Bitcask Region 端 Bloom 已集成；引擎层 + MVCC 待开发 |
 | **v3.3** | HNSW 持久化（save_store/load_store已集成到flush/recover路径） | DiskANN, FAISS on-disk | ✅ 已完成（src/engine/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk） |
 | **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | ✅ 已完成（auto_embed_if_needed 已集成到 insert/update 路径，支持schema和全局两种配置模式） |
 | **v4.x** | 分布式复制（Raft） + DiskANN 十亿级 + 多 GPU | Raft, PathWeaver, CMANNS | 📋 远期规划 |
 
-> **当前版本**: v5.2（2026-06-17 交叉验证确认）。
-> **下一步**: v3.2 MVCC + v3.3 HNSW 持久化集成 + v3.4 Auto-Embedding insert 集成。
+> **当前版本**: v5.3（2026-07-30 确认 — R-Tree 空间索引 + KG 统一架构全栈交付）。
+> **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）。
 
 ## Plan 10 完成总结（2026-06-21，Tier 1 收尾）
 
@@ -1051,6 +1059,83 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 2. **init 只创建父目录**：Bitcask region 0 journal 期望 db_path 是文件，先 mkdir 会导致冲突
 3. **危险操作二次确认**：Backup/Restore 需 `confirm: "yes"`，executor/dispatch.rs `check_dangerous_confirm`
 4. **protocol/validate.rs 豁免列表**：Backup/Restore/Metrics 是实例级操作，不绑定具体 table
+
+## v5.3 — R-Tree 空间索引 + KG 统一架构（2026-07-30）
+
+> **状态**: ✅ 已完成。260+ 测试全绿，R-tree × KG 并行开发零冲突。
+
+### R-Tree 空间索引（P0 MVP 已交付）
+
+**论文支撑**: R-Tree (Guttman, SIGMOD 1984) + STR Packing (Leutenegger et al., VLDB 1997)
+
+**实现架构**（`src/storage/rtree/`）:
+
+| 文件 | 行数 | 职责 |
+|------|------|------|
+| geom.rs | 305 | Mbr 几何原语（intersect/contains/union/area/mindist） |
+| types.rs | 291 | RTreeConfig/Entry/Child/RTreeNode/RTreeIndex + 墓碑机制 |
+| build_str.rs | 247 | STR 批量加载算法（O(N log N) 自底向上打包） |
+| search.rs | 412 | 窗口查询 + 包含查询 + KNN(best-first) + 半径查询 |
+
+**插件层**（`src/plugin/index_impl/rtree.rs`）: `RTreeIndexPlugin` 实现 `IndexPlugin` trait，声明 `[Build, Search, Knn]` 能力。
+
+**协议层**:
+- DSQP 3 算子: `SpatialBuildIndex` / `SpatialSearch` / `SpatialKnn`
+- FilterOp 3 谓词: `Within` / `Intersects` / `Near`（支持行级求值 + 索引加速双路径）
+
+**SQL 兼容层**（`src/sql_compat/spatial_functions.rs`）:
+- `ST_Intersects(col, xmin, ymin, xmax, ymax)` → `$intersects`
+- `ST_Within(col, xmin, ymin, xmax, ymax)` → `$within`
+- `ST_DWithin(col, x, y, radius)` → bbox 近似
+- PostGIS 操作符: `&&`(相交) / `<@`(包含)
+- `BOX(xmin ymin, xmax ymax)` 文本解析
+
+**测试**: 53 个（geom 10 + types 5 + build 5 + search 11 + plugin 4 + sql 12 + filter 6）
+
+**已知 P1 待实现**（`mod.rs` 注释标记）:
+1. ⬜ 动态插入（R* 算法 + Split）— `SplitStrategy::RStar` 变体已定义
+2. ⬜ 持久化（`.pksr` 二进制格式）— 当前纯内存，重启即丢
+3. ⬜ 删除 API（墓碑写入入口 + compaction 回收）— `tombstoned` 字段已预留
+4. ⬜ PostGIS `<->` KNN 操作符（`ORDER BY col <-> point LIMIT k`）
+5. ⬜ `@>` 包含操作符
+
+### KG 统一架构重构（Phase 0-5 全部完成）
+
+**核心思想**: 将 4 个独立图模块（KgReasoner / GraphRAG / GraphStream / 旧 GraphIndex）统一到 GraphStore CSR 底座上，零功能损失、全栈加速。
+
+**GraphStore CSR 底座**（`src/storage/graph_store/`，9 文件 3299 行）:
+
+| 能力 | 文件 | 算法 |
+|------|------|------|
+| CSR 邻接表 | csr.rs | freeze() 批量构建 + delta 增量区 + compact() 合并墓碑 |
+| 图查询 | query.rs | K-hop / 最短路径(BFS) / 连通分量 / PageRank |
+| Cypher 子集 | cypher_parser.rs (664行) + pattern.rs + pattern_engine.rs | `MATCH (n:Label)-[:R*1..3]->(m) WHERE n.name='x' RETURN n,m` |
+| 持久化 | persist.rs | `.pksg` 二进制格式，save/load 往返一致 |
+
+**换底成果**:
+
+| 子系统 | 换底前 | 换底后 | 测试数 |
+|--------|--------|--------|--------|
+| KgReasoner | triples HashSet + 3 倒排 | GraphStore CSR 适配器 | 45 |
+| GraphRAG | 调用 KgReasoner API（未变） | 间接走 GraphStore CSR | 100 |
+| GraphStream | 自建 HashMap 图 | GraphStore CSR + HourglassSketch 双写 | 13 |
+| Cypher 子集 | 无 | GraphStore 原生 pattern_engine | 35 |
+
+**DSQP 图操作全景**（dispatch.rs 路由）:
+
+| 分组 | 操作 | 用途 |
+|------|------|------|
+| GraphStream | GraphAddEdge / GraphQueryEdge / GraphQueryDegree / GraphTopNodes | 流式边摄入 + 近似权重 |
+| GraphStore | GraphMatch / GraphKhop / GraphShortestPath / GraphPageRank | Cypher 模式匹配 + 分析型查询 |
+| GraphRAG | GraphRagInsert / GraphRagSearch / GraphRagCommunities / GraphRagBatchSearch | RAG 增强检索 |
+| KgReasoner | KgAddTriple / KgQuery / KgPathQuery / KgTransitiveClosure / KgForwardReason / KgStats | 三元组存储 + 前向/反向推理 |
+
+**测试**: 193 个（graph_store 35 + kg_reasoner 45 + graph_rag 100 + graph_stream 13）
+
+**已知优化点**:
+1. Cypher WHERE 仅支持 `=` + `AND`，不支持 `>`/`<`/`!=`/`IN`/`CONTAINS`
+2. pattern_engine `matches_props` 只匹配 `name` 属性（Phase 0 简化，需引入顶点属性列存）
+3. Cypher 子集为只读（无 CREATE/DELETE/MERGE）
 
 ## AI 原生能力发展路线（v3.3 - v3.6）
 

@@ -67,7 +67,11 @@ impl DsqpExecutor {
         let rows = if filters.is_empty() {
             self.storage.scan(&req.table)?
         } else {
-            self.storage.scan_filtered(&req.table, &filters)?
+            // 主键点查短路：避免 scan_filtered 全表扫描（与 select/insert 对齐）
+            match self.try_pk_lookup(&req.table, &filters)? {
+                Some(arc_row) => vec![(*arc_row).clone()],
+                None => self.storage.scan_filtered(&req.table, &filters)?,
+            }
         };
 
         // 4. TTL 过滤：跳过已过期数据

@@ -13,8 +13,8 @@ use pks_db::storage::columnar_store::ColumnValue;
 #[test]
 fn bughunt02_zonemap_may_contain_null() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(20),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(20),
         null_count: 1,
         distinct_count: 5,
     };
@@ -25,50 +25,50 @@ fn bughunt02_zonemap_may_contain_null() {
 #[test]
 fn bughunt02_zonemap_may_contain_within_range() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(20),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(20),
         null_count: 0,
         distinct_count: 5,
     };
-    assert!(zm.may_contain(&ColumnValue::Int64(10)), "min 边界");
-    assert!(zm.may_contain(&ColumnValue::Int64(15)), "中点");
-    assert!(zm.may_contain(&ColumnValue::Int64(20)), "max 边界");
-    assert!(!zm.may_contain(&ColumnValue::Int64(9)), "低于 min");
-    assert!(!zm.may_contain(&ColumnValue::Int64(21)), "高于 max");
+    assert!(zm.may_contain(&ColumnValue::I64(10)), "min 边界");
+    assert!(zm.may_contain(&ColumnValue::I64(15)), "中点");
+    assert!(zm.may_contain(&ColumnValue::I64(20)), "max 边界");
+    assert!(!zm.may_contain(&ColumnValue::I64(9)), "低于 min");
+    assert!(!zm.may_contain(&ColumnValue::I64(21)), "高于 max");
 }
 
 #[test]
 fn bughunt02_zonemap_overlaps_range() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(20),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(20),
         null_count: 0,
         distinct_count: 5,
     };
     // 完全包含
-    assert!(zm.overlaps_range(&ColumnValue::Int64(5), &ColumnValue::Int64(25)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(5), &ColumnValue::I64(25)));
     // 部分重叠（左侧）
-    assert!(zm.overlaps_range(&ColumnValue::Int64(5), &ColumnValue::Int64(15)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(5), &ColumnValue::I64(15)));
     // 部分重叠（右侧）
-    assert!(zm.overlaps_range(&ColumnValue::Int64(15), &ColumnValue::Int64(25)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(15), &ColumnValue::I64(25)));
     // 完全在范围内
-    assert!(zm.overlaps_range(&ColumnValue::Int64(12), &ColumnValue::Int64(18)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(12), &ColumnValue::I64(18)));
     // 不重叠（全低）
-    assert!(!zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(5)));
+    assert!(!zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(5)));
     // 不重叠（全高）
-    assert!(!zm.overlaps_range(&ColumnValue::Int64(25), &ColumnValue::Int64(30)));
+    assert!(!zm.overlaps_range(&ColumnValue::I64(25), &ColumnValue::I64(30)));
 }
 
 #[test]
 fn bughunt02_zonemap_string_type_fallback() {
     let zm = ZoneMap {
-        min: ColumnValue::String("apple".to_string()),
-        max: ColumnValue::String("zebra".to_string()),
+        min: ColumnValue::Str("apple".to_string()),
+        max: ColumnValue::Str("zebra".to_string()),
         null_count: 0,
         distinct_count: 5,
     };
     // 字符串类型不支持的比较，保守返回 true
-    assert!(zm.may_contain(&ColumnValue::String("banana".to_string())));
+    assert!(zm.may_contain(&ColumnValue::Str("banana".to_string())));
 }
 
 // ========================================================================

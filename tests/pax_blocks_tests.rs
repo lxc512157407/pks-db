@@ -14,6 +14,7 @@
 //! 列越界容错、deleted 过滤、投影裁剪、bloom 构建等不变量。
 
 use pks_db::storage::columnar_store::ColumnValue;
+use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
 use pks_db::storage::pax_backend::PaxBlock;
 use pks_db::storage::pks_backend::CompactValue;
 use pks_db::storage::pks_backend::SmallStr;
@@ -94,18 +95,15 @@ fn rotate_from_rows_populates_keys_and_columns() {
     assert_eq!(block.keys, vec![10, 20]);
     assert_eq!(block.deleted, vec![false, false]);
     // id 列
-    assert_eq!(block.columns[0].data.len(), 2);
-    assert_eq!(block.columns[0].data[0], ColumnValue::Int64(10));
-    assert_eq!(block.columns[0].data[1], ColumnValue::Int64(20));
+    assert_eq!(block.columns[0].row_count, 2);
+    assert_eq!(block.columns[0].as_i64_slice().unwrap()[0], 10);
+    assert_eq!(block.columns[0].as_i64_slice().unwrap()[1], 20);
     assert_eq!(block.columns[0].null_bitmap, vec![false, false]);
     assert!(block.columns[0].zone_map.is_some(), "id 列应有 zone_map");
     // name 列（String）
-    assert_eq!(block.columns[1].data.len(), 2);
-    assert_eq!(
-        block.columns[1].data[0],
-        ColumnValue::String("alice".into())
-    );
-    assert_eq!(block.columns[1].data[1], ColumnValue::String("bob".into()));
+    assert_eq!(block.columns[1].row_count, 2);
+    assert_eq!(block.columns[1].as_str_slice().unwrap()[0].as_str(), "alice");
+    assert_eq!(block.columns[1].as_str_slice().unwrap()[1].as_str(), "bob");
     assert!(block.columns[1].zone_map.is_some(), "name 列应有 zone_map");
     // bloom 应被构建（至少 1 个 String 列）
     assert!(block.bloom.is_some(), "rotate 后 bloom 应为 Some");
@@ -123,12 +121,12 @@ fn rotate_from_rows_missing_field_becomes_null() {
     let block = PaxBlock::rotate_from_rows(&rows, &names);
 
     // 列 a：第 0 行 Int64(100)，第 1 行 Null
-    assert_eq!(block.columns[0].data[0], ColumnValue::Int64(100));
-    assert_eq!(block.columns[0].data[1], ColumnValue::Null);
+    assert_eq!(block.columns[0].as_i64_slice().unwrap()[0], 100);
+    assert!(block.columns[0].null_bitmap[1]);
     assert_eq!(block.columns[0].null_bitmap, vec![false, true]);
     // 列 b：第 0 行 Null，第 1 行 String("x")
-    assert_eq!(block.columns[1].data[0], ColumnValue::Null);
-    assert_eq!(block.columns[1].data[1], ColumnValue::String("x".into()));
+    assert!(block.columns[1].null_bitmap[0]);
+    assert_eq!(block.columns[1].as_str_slice().unwrap()[1].as_str(), "x");
     assert_eq!(block.columns[1].null_bitmap, vec![true, false]);
 }
 
@@ -175,10 +173,10 @@ fn rotate_from_rows_handles_mixed_types_without_bloom_insert() {
 
     let block = PaxBlock::rotate_from_rows(&rows, &names);
 
-    assert_eq!(block.columns[0].data[0], ColumnValue::Bool(true));
-    assert_eq!(block.columns[0].data[1], ColumnValue::Bool(false));
-    assert_eq!(block.columns[1].data[0], ColumnValue::Float64(9.5));
-    assert_eq!(block.columns[1].data[1], ColumnValue::Float64(8.0));
+    assert_eq!(block.columns[0].as_bool_slice().unwrap()[0], true);
+    assert_eq!(block.columns[0].as_bool_slice().unwrap()[1], false);
+    assert_eq!(block.columns[1].as_f64_slice().unwrap()[0], 9.5);
+    assert_eq!(block.columns[1].as_f64_slice().unwrap()[1], 8.0);
     // bloom 因 name 列 String 而构建
     assert!(block.bloom.is_some());
 }

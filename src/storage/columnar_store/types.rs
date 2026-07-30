@@ -710,7 +710,45 @@ impl TypedColumn {
                         }
                         ColumnValue::Str(s) => v.push(s.clone()),
                         ColumnValue::Xml(s) => v.push(s.clone()),
-                        _ => v.push(format!("{:?}", x)),
+                        // 数值/时间/布尔/标识符：显式 to_string（I64+Str 混合归一化路径依赖此）
+                        ColumnValue::I4(x) => v.push(x.to_string()),
+                        ColumnValue::I8(x) => v.push(x.to_string()),
+                        ColumnValue::I16(x) => v.push(x.to_string()),
+                        ColumnValue::I32(x) => v.push(x.to_string()),
+                        ColumnValue::I64(x) => v.push(x.to_string()),
+                        ColumnValue::U8(x) => v.push(x.to_string()),
+                        ColumnValue::U16(x) => v.push(x.to_string()),
+                        ColumnValue::U32(x) => v.push(x.to_string()),
+                        ColumnValue::U64(x) => v.push(x.to_string()),
+                        ColumnValue::F32(x) => v.push(x.to_string()),
+                        ColumnValue::F64(x) => v.push(x.to_string()),
+                        ColumnValue::Bool(x) => v.push(x.to_string()),
+                        ColumnValue::Date(x) => v.push(x.to_string()),
+                        ColumnValue::Time(x) => v.push(x.to_string()),
+                        ColumnValue::Timestamp(x) => v.push(x.to_string()),
+                        ColumnValue::Decimal128(x) => v.push(x.to_string()),
+                        ColumnValue::Uuid(x) => v.push(x.to_string()),
+                        ColumnValue::IPv4(x) => v.push(x.to_string()),
+                        ColumnValue::IPv6(x) => v.push(x.to_string()),
+                        ColumnValue::MacAddr(x) => v.push(x.to_string()),
+                        // 几何：坐标逗号拼接
+                        ColumnValue::Point(a, b) => {
+                            let mut s = String::new();
+                            use std::fmt::Write;
+                            let _ = write!(s, "{a},{b}");
+                            v.push(s);
+                        }
+                        ColumnValue::Rect(a, b, c, d) => {
+                            let mut s = String::new();
+                            use std::fmt::Write;
+                            let _ = write!(s, "{a},{b},{c},{d}");
+                            v.push(s);
+                        }
+                        // 二进制类型无法无损转 Str：标记 null + 空串
+                        ColumnValue::Bytes(_) | ColumnValue::Json(_) | ColumnValue::Wkb(_) => {
+                            null_bitmap[i] = true;
+                            v.push(String::new());
+                        }
                     }
                 }
                 TypedColumn::Str(v)

@@ -14,6 +14,7 @@ fn main() {
         "topk.comp",
         "scan_filter.comp",
         "batch_insert.comp",
+        "reduce.comp",
         "sm2_scalar_mul.comp",
         "sm9_scalar_mul.comp",
         "sm3_hash.comp",

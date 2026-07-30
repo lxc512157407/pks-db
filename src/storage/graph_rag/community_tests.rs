@@ -7,7 +7,7 @@
 //! - 边界情况处理
 
 use super::community::*;
-use super::super::super::kg_reasoner::{KnowledgeGraph, Triple};
+use crate::storage::kg_reasoner::{KnowledgeGraph, Triple};
 use std::collections::HashMap;
 
 #[test]

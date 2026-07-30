@@ -104,7 +104,7 @@ impl DsqpExecutor {
         if filters.is_empty() {
             return None;
         }
-        let gsi = self.gsi.lock();
+        let gsi = self.gsi.read();
         let mut hit_rows = Vec::new();
         for (field, value) in filters {
             let Some(val_str) = value.as_str() else {

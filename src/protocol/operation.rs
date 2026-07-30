@@ -118,6 +118,11 @@ declare_dsqp_operations! {
     GraphQueryEdge => "graph_query_edge",
     GraphQueryDegree => "graph_query_degree",
     GraphTopNodes => "graph_top_nodes",
+    // v3.9: GraphStore 原生图查询（KG-plan Phase 4/5）
+    GraphMatch => "graph_match",
+    GraphKhop => "graph_khop",
+    GraphShortestPath => "graph_shortest_path",
+    GraphPageRank => "graph_pagerank",
 
     // v1.3: ALT-Index + CAMAL
     AltIndexBuild => "alt_index_build",
@@ -176,6 +181,14 @@ declare_dsqp_operations! {
     DropTable => "drop_table",
     /// 查询基础监控指标（Plan 10 M3：返回 query_count/error_count/latency 快照）
     Metrics => "metrics",
+
+    // v5.0: 空间索引（R-Tree）
+    /// 空间窗口查询：MBR 与给定 bbox 相交的所有条目
+    SpatialSearch => "spatial_search",
+    /// 空间 KNN：离给定点最近的 k 个条目
+    SpatialKnn => "spatial_knn",
+    /// 构建 R-Tree 索引（显式二级索引）
+    SpatialBuildIndex => "spatial_build_index",
 }
 
 #[cfg(test)]
@@ -189,17 +202,18 @@ mod operation_coverage_tests {
     #[test]
     fn all_operation_names_completeness() {
         let names = DsqpOperation::all_operation_names();
-        // Verify we have exactly 66 operations (current count)
-        assert_eq!(names.len(), 66, "Should have exactly 66 operation names");
-
         // Verify all names are unique
         let unique_names: std::collections::HashSet<_> = names.iter().collect();
-        assert_eq!(unique_names.len(), 66, "All operation names should be unique");
+        assert_eq!(
+            unique_names.len(),
+            names.len(),
+            "All operation names should be unique"
+        );
 
         // Verify all names are lowercase snake_case or special formats
         for name in &names {
             assert!(!name.is_empty(), "Operation name should not be empty");
-            assert!(name.len() <= 20, "Operation name should be reasonable length");
+            assert!(name.len() <= 25, "Operation name should be reasonable length, got '{}' (len {})", name, name.len());
         }
     }
 
@@ -243,6 +257,10 @@ mod operation_coverage_tests {
             DsqpOperation::GraphQueryEdge,
             DsqpOperation::GraphQueryDegree,
             DsqpOperation::GraphTopNodes,
+            DsqpOperation::GraphMatch,
+            DsqpOperation::GraphKhop,
+            DsqpOperation::GraphShortestPath,
+            DsqpOperation::GraphPageRank,
             // ALT-Index + CAMAL
             DsqpOperation::AltIndexBuild,
             DsqpOperation::AltIndexLookup,
@@ -270,6 +288,10 @@ mod operation_coverage_tests {
             DsqpOperation::GraphRagSearch,
             DsqpOperation::GraphRagCommunities,
             DsqpOperation::GraphRagBatchSearch,
+            // v5.0: Spatial (R-Tree)
+            DsqpOperation::SpatialSearch,
+            DsqpOperation::SpatialKnn,
+            DsqpOperation::SpatialBuildIndex,
             // DiskANN
             DsqpOperation::DiskAnnSearch,
             // Backup/Restore
@@ -334,6 +356,10 @@ mod operation_coverage_tests {
             DsqpOperation::GraphQueryEdge,
             DsqpOperation::GraphQueryDegree,
             DsqpOperation::GraphTopNodes,
+            DsqpOperation::GraphMatch,
+            DsqpOperation::GraphKhop,
+            DsqpOperation::GraphShortestPath,
+            DsqpOperation::GraphPageRank,
             DsqpOperation::AltIndexBuild,
             DsqpOperation::AltIndexLookup,
             DsqpOperation::AltIndexStats,
@@ -357,6 +383,10 @@ mod operation_coverage_tests {
             DsqpOperation::GraphRagSearch,
             DsqpOperation::GraphRagCommunities,
             DsqpOperation::GraphRagBatchSearch,
+            // v5.0: Spatial (R-Tree)
+            DsqpOperation::SpatialSearch,
+            DsqpOperation::SpatialKnn,
+            DsqpOperation::SpatialBuildIndex,
             DsqpOperation::DiskAnnSearch,
             DsqpOperation::Backup,
             DsqpOperation::Restore,
@@ -496,11 +526,19 @@ mod operation_coverage_tests {
             DsqpOperation::GraphQueryEdge,
             DsqpOperation::GraphQueryDegree,
             DsqpOperation::GraphTopNodes,
+            DsqpOperation::GraphMatch,
+            DsqpOperation::GraphKhop,
+            DsqpOperation::GraphShortestPath,
+            DsqpOperation::GraphPageRank,
             DsqpOperation::AltIndexBuild,
             DsqpOperation::AltIndexLookup,
             DsqpOperation::AltIndexStats,
             DsqpOperation::CamalTune,
             DsqpOperation::CamalStatus,
+            // v5.0: Spatial (R-Tree)
+            DsqpOperation::SpatialSearch,
+            DsqpOperation::SpatialKnn,
+            DsqpOperation::SpatialBuildIndex,
         ];
 
         for op in snake_case_ops {

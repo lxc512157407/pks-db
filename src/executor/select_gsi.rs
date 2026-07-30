@@ -48,18 +48,18 @@ impl DsqpExecutor {
     pub(crate) fn gsi_update(&self, row: &Row) {
         let records = build_gsi_records(row);
         if !records.is_empty() {
-            self.gsi.lock().build_from_records(records);
+            self.gsi.write().build_from_records(records);
         }
     }
 
     /// B81: 实例级 GSI — 删除指定主键的索引条目
     pub(crate) fn gsi_remove(&self, key: i64) {
-        self.gsi.lock().remove_ptr(gsi_record_ptr(key));
+        self.gsi.write().remove_ptr(gsi_record_ptr(key));
     }
 
     /// 确保 GSI 在冷启动或恢复后有可用索引数据
     pub(super) fn ensure_global_secondary_index(&self, table: &str) -> PksResult<()> {
-        if self.gsi.lock().total_entries() > 0 {
+        if self.gsi.read().total_entries() > 0 {
             return Ok(());
         }
         for row in self.storage.scan(table)? {

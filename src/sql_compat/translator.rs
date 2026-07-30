@@ -3,15 +3,13 @@
 //! 将 sqlparser-rs 的 Statement 转换为 PKS-DB 的 DsqpRequest。
 //! 支持简单 CRUD 操作，复杂查询暂不支持。
 
-// 重新导出过滤器提取模块
-pub mod translator_filters;
-
+// 重新导出过滤器提取模块（translator_filters 在 mod.rs 中声明为 sql_compat 直接子模块）
 use crate::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
 use sqlparser::ast::{Expr, Query, SetExpr, Statement, Value};
 use std::collections::HashMap;
 
 // 重新导出过滤器模块的公共函数
-pub use translator_filters::{
+pub use super::translator_filters::{
     extract_column_name, extract_expr_value, extract_filters_from_expr, extract_filters_from_query,
     translate_expr_to_filters,
 };

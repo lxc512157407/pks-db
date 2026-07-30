@@ -41,6 +41,13 @@ pub trait Plugin: Send + Sync {
     fn as_embedding_plugin(&self) -> Option<&dyn crate::plugin::EmbeddingPlugin> {
         None
     }
+
+    /// 如果此插件也是索引插件，返回 IndexPlugin 引用。
+    /// 默认返回 None（非索引插件）。
+    /// 子 trait 实现者应重写此方法返回 Some(self)。
+    fn as_index_plugin(&self) -> Option<&dyn crate::plugin::IndexPlugin> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -144,6 +151,9 @@ impl PluginRegistry {
         registry
             .register(Arc::new(crate::plugin::SmCryptoPlugin))
             .expect("B123: 核心插件 SmCryptoPlugin 注册失败（不应发生）");
+        registry
+            .register(Arc::new(crate::plugin::RTreeIndexPlugin::new_default()))
+            .expect("B123: 核心插件 RTreeIndexPlugin 注册失败（不应发生）");
         registry
     }
 

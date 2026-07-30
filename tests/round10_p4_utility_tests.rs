@@ -50,11 +50,7 @@ fn make_row(key: i64, fields: Vec<(&str, CompactValue)>) -> Row {
 }
 
 fn make_column(values: Vec<ColumnValue>) -> ColumnBlock {
-    let mut col = ColumnBlock::new();
-    col.data = values;
-    col.row_count = col.data.len();
-    col.null_bitmap = col.data.iter().map(|v| v.is_null()).collect();
-    col
+    ColumnBlock::from_values(values)
 }
 
 fn small_str(s: &str) -> CompactValue {
@@ -759,8 +755,8 @@ mod tiered_store_tests {
         let mut store = TieredStore::new(config);
 
         let columns = vec![make_column(vec![
-            ColumnValue::Int64(1),
-            ColumnValue::Int64(2),
+            ColumnValue::I64(1),
+            ColumnValue::I64(2),
         ])];
         store.demote_block(0, vec![1, 2], vec![false, false], 2, &columns);
         assert!(store.warm_over_budget());
@@ -826,8 +822,8 @@ mod tiered_store_tests {
         assert_eq!(store.tier_of(5), Tier::Hot);
 
         let columns = vec![make_column(vec![
-            ColumnValue::Int64(10),
-            ColumnValue::Int64(20),
+            ColumnValue::I64(10),
+            ColumnValue::I64(20),
         ])];
         store.demote_block(5, vec![1, 2], vec![false, false], 2, &columns);
 
@@ -845,8 +841,8 @@ mod tiered_store_tests {
         let mut store = TieredStore::new(config);
 
         let columns = vec![make_column(vec![
-            ColumnValue::Int64(42),
-            ColumnValue::Int64(99),
+            ColumnValue::I64(42),
+            ColumnValue::I64(99),
         ])];
         store.demote_block(3, vec![10, 20], vec![false, false], 2, &columns);
         assert_eq!(store.tier_of(3), Tier::Warm);
@@ -876,7 +872,7 @@ mod tiered_store_tests {
         };
         let mut store = TieredStore::new(config);
 
-        let columns = vec![make_column(vec![ColumnValue::Int64(1)])];
+        let columns = vec![make_column(vec![ColumnValue::I64(1)])];
         store.demote_block(0, vec![1], vec![false], 1, &columns);
 
         let evicted = store.evict_one();
@@ -902,8 +898,8 @@ mod tiered_store_tests {
         let mut store = TieredStore::new(config);
 
         let columns = vec![make_column(vec![
-            ColumnValue::Int64(1),
-            ColumnValue::Int64(2),
+            ColumnValue::I64(1),
+            ColumnValue::I64(2),
         ])];
         store.demote_block(0, vec![1, 2], vec![false, false], 2, &columns);
         store.demote_block(1, vec![3, 4], vec![false, false], 2, &columns);
@@ -923,7 +919,7 @@ mod tiered_store_tests {
             compress_config: CompressConfig::default(),
         };
         let mut store = TieredStore::new(config);
-        let columns = vec![make_column(vec![ColumnValue::Int64(1)])];
+        let columns = vec![make_column(vec![ColumnValue::I64(1)])];
         store.demote_block(0, vec![1], vec![false], 1, &columns);
 
         assert!(store.evict_over_budget().is_empty(), "未超预算不应淘汰");
@@ -969,7 +965,7 @@ mod tiered_store_tests {
         store.register_hot(0, 300);
         store.register_hot(1, 300);
 
-        let columns = vec![make_column(vec![ColumnValue::Int64(1)])];
+        let columns = vec![make_column(vec![ColumnValue::I64(1)])];
         store.demote_block(0, vec![1], vec![false], 1, &columns);
         assert!(store.stats().demotions > 0);
 
@@ -984,13 +980,13 @@ mod tiered_store_tests {
     fn test_warm_block_from_columns_roundtrip() {
         let columns = vec![
             make_column(vec![
-                ColumnValue::Int64(100),
-                ColumnValue::Int64(200),
-                ColumnValue::Int64(300),
+                ColumnValue::I64(100),
+                ColumnValue::I64(200),
+                ColumnValue::I64(300),
             ]),
             make_column(vec![
-                ColumnValue::String("hello".into()),
-                ColumnValue::String("world".into()),
+                ColumnValue::Str("hello".into()),
+                ColumnValue::Str("world".into()),
                 ColumnValue::Null,
             ]),
         ];
@@ -1017,9 +1013,9 @@ mod tiered_store_tests {
     #[test]
     fn test_warm_block_memory_usage() {
         let columns = vec![make_column(vec![
-            ColumnValue::Int64(1),
-            ColumnValue::Int64(2),
-            ColumnValue::Int64(3),
+            ColumnValue::I64(1),
+            ColumnValue::I64(2),
+            ColumnValue::I64(3),
         ])];
         let warm = WarmBlock::from_columns(
             0,
@@ -1043,8 +1039,8 @@ mod tiered_store_tests {
     #[test]
     fn test_estimate_blocks_size_single_column() {
         let col = make_column(vec![
-            ColumnValue::Int64(42),
-            ColumnValue::String("test".into()),
+            ColumnValue::I64(42),
+            ColumnValue::Str("test".into()),
             ColumnValue::Null,
         ]);
         let size = estimate_blocks_size(&[col]);
@@ -1054,7 +1050,7 @@ mod tiered_store_tests {
 
     #[test]
     fn test_estimate_blocks_size_multiple_columns() {
-        let col1 = make_column(vec![ColumnValue::Int64(1)]);
+        let col1 = make_column(vec![ColumnValue::I64(1)]);
         let col2 = make_column(vec![ColumnValue::Bool(true)]);
         let size1 = estimate_blocks_size(std::slice::from_ref(&col1));
         let size2 = estimate_blocks_size(std::slice::from_ref(&col2));
@@ -1095,7 +1091,7 @@ mod tiered_store_tests {
         store.register_hot(0, 200);
         assert_eq!(store.tier_of(0), Tier::Hot);
 
-        let columns = vec![make_column(vec![ColumnValue::Int64(1)])];
+        let columns = vec![make_column(vec![ColumnValue::I64(1)])];
         store.demote_block(0, vec![1], vec![false], 1, &columns);
         assert_eq!(store.tier_of(0), Tier::Warm);
 
@@ -1501,7 +1497,7 @@ mod integration_tests {
     fn test_tiered_store_with_compress_pipeline() {
         let mut values = Vec::new();
         for i in 0..100 {
-            values.push(ColumnValue::Int64(i));
+            values.push(ColumnValue::I64(i));
         }
         let column = make_column(values);
         let size = estimate_blocks_size(std::slice::from_ref(&column));

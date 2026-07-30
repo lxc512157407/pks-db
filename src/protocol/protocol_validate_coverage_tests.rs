@@ -4,6 +4,11 @@
 use crate::protocol::{DsqpRequest, DsqpOperation, validate_request, validate_request_default, ABSOLUTE_MAX_LIMIT};
 use crate::protocol::types::{Pagination, AggregateSpec, AggregateField, AggregateFunction};
 use serde_json::json;
+use std::collections::HashMap;
+
+fn map_to_hashmap(m: &serde_json::Map<String, serde_json::Value>) -> HashMap<String, serde_json::Value> {
+    m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+}
 
 // =========================================================================
 // 内部函数直接测试（通过公开API调用）
@@ -101,7 +106,7 @@ fn validate_filter_depth_complex_nested_structure() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: complex_filters.as_object().unwrap().clone(),
+        filters: map_to_hashmap(complex_filters.as_object().unwrap()),
         ..Default::default()
     };
 
@@ -129,7 +134,7 @@ fn validate_filter_depth_just_exceeds_limit() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: too_deep_filters.as_object().unwrap().clone(),
+        filters: map_to_hashmap(too_deep_filters.as_object().unwrap()),
         ..Default::default()
     };
 
@@ -150,7 +155,7 @@ fn validate_node_count_exact_limit() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: large_object.clone(),
+        filters: map_to_hashmap(&large_object),
         ..Default::default()
     };
 
@@ -170,7 +175,7 @@ fn validate_filter_key_starting_with_dollar_internal() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: internal_filters.as_object().unwrap().clone(),
+        filters: internal_filters.as_object().unwrap().clone().into_iter().collect(),
         ..Default::default()
     };
 
@@ -234,14 +239,15 @@ fn validate_request_with_graph_operation() {
 fn validate_aggregate_with_valid_spec() {
     // 测试聚合操作带有效聚合规格
     let aggregate_spec = AggregateSpec {
-        fields: vec![
+        aggregates: vec![
             AggregateField {
-                field: "count".to_string(),
+                field: Some("count".to_string()),
                 function: AggregateFunction::Count,
                 alias: Some("total".to_string()),
             }
         ],
         group_by: vec!["category".to_string()],
+        having: std::collections::HashMap::new(),
     };
 
     let req = DsqpRequest {
@@ -259,14 +265,15 @@ fn validate_aggregate_with_valid_spec() {
 fn validate_aggregate_with_empty_group_by() {
     // 测试聚合操作带空分组字段
     let aggregate_spec = AggregateSpec {
-        fields: vec![
+        aggregates: vec![
             AggregateField {
-                field: "sum".to_string(),
+                field: Some("sum".to_string()),
                 function: AggregateFunction::Sum,
                 alias: None,
             }
         ],
         group_by: vec![],
+        having: std::collections::HashMap::new(),
     };
 
     let req = DsqpRequest {

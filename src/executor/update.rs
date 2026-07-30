@@ -41,7 +41,11 @@ impl DsqpExecutor {
         let rows = if filters.is_empty() {
             self.storage.scan(&req.table)?
         } else {
-            self.storage.scan_filtered(&req.table, &filters)?
+            // 主键点查短路：避免 scan_filtered 全表扫描（与 select/insert 对齐）
+            match self.try_pk_lookup(&req.table, &filters)? {
+                Some(arc_row) => vec![(*arc_row).clone()],
+                None => self.storage.scan_filtered(&req.table, &filters)?,
+            }
         };
 
         // 3. TTL 过滤：跳过已过期数据
@@ -65,13 +69,26 @@ impl DsqpExecutor {
             .get_entity(&req.table)
             .and_then(|e| e.primary_key().map(|f| f.name.clone()));
 
-        for row in rows {
-            // Bug修复：禁止 update 把主键改成不同的值。
-            // 允许 update 成相同值（幂等）。修改主键应走 delete+insert。
-            if let Some(ref pk) = pk_name {
-                if let Some(new_val) = data_map.get(pk) {
-                    // 仅检查直接值（非操作符形式，操作符改主键的场景极少见，后续单独处理）
-                    if let Some(new_pk) = new_val.as_i64() {
+        // 检查是否包含原子操作符（如 $inc, $set）
+        let has_operators = data_map
+            .values()
+            .any(|v| crate::protocol::parse_update_operation(v).is_some());
+
+        // ── 阶段1：存储层批量更新（无全局索引锁）──
+        // 检查表是否有辅助索引（向量/文本/embed），如果没有则完全跳过 index_rebuild_lock
+        let has_vec = self.vector_stores().read().unwrap().contains_key(&req.table);
+        let has_text = self.text_indexes().read().unwrap().contains_key(&req.table);
+        let has_embed = self
+            .get_entity(&req.table)
+            .map(|e| !e.embed_fields().is_empty())
+            .unwrap_or(false);
+        let needs_index_rebuild = has_vec || has_text || has_embed;
+
+        // 主键修改检查
+        if let Some(ref pk) = pk_name {
+            if let Some(new_val) = data_map.get(pk) {
+                if let Some(new_pk) = new_val.as_i64() {
+                    for row in &rows {
                         if new_pk != row.key {
                             return Ok(DsqpResponse {
                                 status: "error".into(),
@@ -90,41 +107,56 @@ impl DsqpExecutor {
                     }
                 }
             }
-            self.gsi_remove(row.key);
-            // 检查是否包含原子操作符（如 $inc, $set）
-            let has_operators = data_map
-                .values()
-                .any(|v| crate::protocol::parse_update_operation(v).is_some());
+        }
 
-            if has_operators {
+        // 提取所有 key
+        let keys: Vec<i64> = rows.iter().map(|r| r.key).collect();
+
+        // 批量更新存储层（一次 journal append，而非逐行 get+insert）
+        if has_operators {
+            // 原子操作（$inc 等）仍需逐行 per-key 锁
+            for &key in &keys {
                 self.storage
-                    .update_atomic_with_txn(&req.table, row.key, &data_map, txn_id)?;
-            } else {
-                self.storage
-                    .update_with_txn(&req.table, row.key, data_map.clone(), txn_id)?;
+                    .update_atomic_with_txn(&req.table, key, &data_map, txn_id)?;
             }
+        } else {
+            // 普通更新走批量快路径
+            self.storage
+                .update_many_with_txn(&req.table, &keys, &data_map, txn_id)?;
+        }
 
-            // 5. 同步索引：清理旧索引，重建新索引（含 auto-embed）
+        let updated_keys = keys;
+
+        // ── 阶段2：仅当表有辅助索引时才获取索引重建写锁 ──
+        // 无向量/文本/embed 索引的表完全跳过，消除全局锁瓶颈
+        if needs_index_rebuild {
             let _index_write_guard = self
                 .index_rebuild_lock
                 .write()
                 .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
-            self.remove_vector_index(&req.table, row.key);
-            self.remove_text_index(&req.table, row.key);
-            let mut row_data = data_map.clone();
-            // 合并已有数据，确保 rebuild 能读到完整字段
-            if let Some(existing) = self.storage.get(&req.table, row.key)? {
-                for (k, v) in existing.iter() {
-                    row_data
-                        .entry(k.to_string())
-                        .or_insert_with(|| v.to_json_value());
-                }
-            }
-            self.rebuild_indexes(&req.table, row.key, &mut row_data)?;
 
-            // 6. 获取更新后的数据
-            if let Some(new_row) = self.storage.get(&req.table, row.key)? {
-                self.gsi_update(&new_row);
+            for key in &updated_keys {
+                self.remove_vector_index(&req.table, *key);
+                self.remove_text_index(&req.table, *key);
+                let mut row_data = data_map.clone();
+                if let Some(existing) = self.storage.get(&req.table, *key)? {
+                    for (k, v) in existing.iter() {
+                        row_data
+                            .entry(k.to_string())
+                            .or_insert_with(|| v.to_json_value());
+                    }
+                }
+                self.rebuild_indexes(&req.table, *key, &mut row_data)?;
+            }
+        }
+
+        // ── 收集更新后的数据（无锁）──
+        for key in &updated_keys {
+            if let Some(new_row) = self.storage.get(&req.table, *key)? {
+                // GSI 只在有辅助索引时才更新
+                if needs_index_rebuild {
+                    self.gsi_update(&new_row);
+                }
                 updated.push(
                     (*new_row)
                         .iter()

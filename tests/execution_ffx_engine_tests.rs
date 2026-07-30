@@ -38,12 +38,12 @@ fn make_row(key: i64, pairs: Vec<(&str, Value)>) -> Row {
 #[test]
 fn predicate_all_variants_construct_clone_debug() {
     // Arrange — 构造 10 个变体
-    let p_eq = Predicate::Eq("a".to_string(), ColumnValue::Int64(1));
-    let p_neq = Predicate::Neq("b".to_string(), ColumnValue::String("x".to_string()));
-    let p_gt = Predicate::Gt("c".to_string(), ColumnValue::Float64(1.5));
+    let p_eq = Predicate::Eq("a".to_string(), ColumnValue::I64(1));
+    let p_neq = Predicate::Neq("b".to_string(), ColumnValue::Str("x".to_string()));
+    let p_gt = Predicate::Gt("c".to_string(), ColumnValue::F64(1.5));
     let p_gte = Predicate::Gte("d".to_string(), ColumnValue::Bool(true));
     let p_lt = Predicate::Lt("e".to_string(), ColumnValue::Null);
-    let p_lte = Predicate::Lte("f".to_string(), ColumnValue::Int64(-1));
+    let p_lte = Predicate::Lte("f".to_string(), ColumnValue::I64(-1));
     let p_and = Predicate::And(vec![p_eq.clone(), p_gt.clone()]);
     let p_or = Predicate::Or(vec![p_neq.clone(), p_lt.clone()]);
     let p_isnull = Predicate::IsNull("g".to_string());

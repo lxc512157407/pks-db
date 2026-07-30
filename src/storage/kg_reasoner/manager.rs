@@ -39,15 +39,11 @@ impl KgManager {
 
     /// 导出所有图谱的三元组（B14: 用于备份）
     ///
-    /// 返回 (graph_name, triples) 列表，triples 通过引用克隆以避免借用冲突。
+    /// 返回 (graph_name, triples) 列表。
     pub fn export_all_triples(&self) -> Vec<(String, Vec<super::types::Triple>)> {
         self.graphs
             .iter()
-            .map(|(name, graph)| {
-                let triples: Vec<super::types::Triple> =
-                    graph.all_triples().into_iter().cloned().collect();
-                (name.clone(), triples)
-            })
+            .map(|(name, graph)| (name.clone(), graph.all_triples()))
             .collect()
     }
 

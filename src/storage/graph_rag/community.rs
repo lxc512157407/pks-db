@@ -7,7 +7,7 @@
 //!
 //! 实现成熟度: [Partial]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -81,31 +81,30 @@ pub fn detect_communities(kg: &KnowledgeGraph) -> Vec<Community> {
 }
 
 /// 建立邻接表和索引
+///
+/// [KG-plan Phase 2] 原实现遍历全部三元组重建邻接表（O(E) + 大量 String 分配），
+/// 现改为走 CSR 邻居查找（kg.neighbor_entities），消除 all_triples() 全扫和
+/// 临时 Vec<Triple> 分配。边数通过 sum(degree)/2 计算（无向化）。
 fn build_adjacency(
     kg: &KnowledgeGraph,
     entities: &[String],
 ) -> (
-    HashMap<String, HashSet<String>>,
+    HashMap<String, BTreeSet<String>>,
     HashMap<String, usize>,
     f64,
 ) {
     let entity_set: HashSet<&str> = entities.iter().map(|s| s.as_str()).collect();
-    let mut adjacency: HashMap<String, HashSet<String>> = HashMap::new();
-    // 建邻接表必须遍历全部三元组；顺手计数，避免下面再调一次 all_triples() 求总边数
-    let mut triples_count: usize = 0;
-    for triple in kg.all_triples() {
-        triples_count += 1;
-        if entity_set.contains(triple.subject.as_str())
-            && entity_set.contains(triple.object.as_str())
-        {
-            adjacency
-                .entry(triple.subject.clone())
-                .or_default()
-                .insert(triple.object.clone());
-            adjacency
-                .entry(triple.object.clone())
-                .or_default()
-                .insert(triple.subject.clone());
+    let mut adjacency: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut total_directed_edges: usize = 0;
+
+    for entity in entities {
+        let neighbors = kg.neighbor_entities(entity);
+        total_directed_edges += neighbors.len();
+        let adj = adjacency.entry(entity.clone()).or_default();
+        for nb in neighbors {
+            if entity_set.contains(nb.as_str()) {
+                adj.insert(nb);
+            }
         }
     }
 
@@ -115,14 +114,16 @@ fn build_adjacency(
         .map(|(i, s)| (s.clone(), i))
         .collect();
 
-    let total_edges: f64 = triples_count as f64 / 2.0;
+    // 无向化：每条无向边 = 2 条有向边（出+入），所以 /2 得无向边数
+    // neighbor_entities 返回出+入邻居，degree_sum 已是双向计数
+    let total_edges: f64 = total_directed_edges as f64 / 2.0;
     (adjacency, entity_idx, total_edges)
 }
 
 /// 单轮优化：尝试移动每个实体到更好的社区
 fn optimize_round(
     entities: &[String],
-    adjacency: &HashMap<String, HashSet<String>>,
+    adjacency: &HashMap<String, BTreeSet<String>>,
     entity_idx: &HashMap<String, usize>,
     _total_edges: f64,
     n: usize,
@@ -193,7 +194,7 @@ fn find_best_community(neighbors: &[usize], community_of: &[usize], current_comm
 /// 社区结果构建所需的结构数据
 #[derive(Copy, Clone)]
 struct CommunityGraph<'a> {
-    adjacency: &'a HashMap<String, HashSet<String>>,
+    adjacency: &'a HashMap<String, BTreeSet<String>>,
     entity_idx: &'a HashMap<String, usize>,
     community_of: &'a [usize],
     communities: &'a [Vec<usize>],

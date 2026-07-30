@@ -7,7 +7,7 @@
 //! 4. apply_atomic_op Int64 加法语义（无溢出范围）
 //! 5. extract_key_range $gte 闭区间语义
 
-use pks_db::storage::columnar_store::ColumnValue;
+use pks_db::storage::columnar_store::{ColumnBlock, ColumnValue};
 use pks_db::storage::gpu::{FilterOp, FilterValue};
 use pks_db::storage::pax_backend::utils::{
     apply_atomic_op, column_value_to_f64, extract_key_range, parse_filter_op, simd_filter_i64_eq,
@@ -22,7 +22,7 @@ fn scalar_reference(column: &[ColumnValue], target: i64) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter_map(|(i, v)| match v {
-            ColumnValue::Int64(x) if *x == target => Some(i),
+            ColumnValue::I64(x) if *x == target => Some(i),
             _ => None,
         })
         .collect()
@@ -33,20 +33,21 @@ proptest! {
     /// 覆盖 SIMD 双元组主循环（len >= 2）+ 尾部标量回退（len 奇数）+ 非 Int64 混入。
     #[test]
     fn prop_simd_filter_matches_scalar_reference(
-        values in prop::collection::vec((-1000i64..1000).prop_map(ColumnValue::Int64), 0..40),
+        values in prop::collection::vec((-1000i64..1000).prop_map(ColumnValue::I64), 0..40),
         target in -1000i64..1000,
     ) {
         let expected = scalar_reference(&values, target);
-        let actual = simd_filter_i64_eq(&values, target);
+        let block = ColumnBlock::from_values(values);
+        let actual = simd_filter_i64_eq(&block, target);
         prop_assert_eq!(actual, expected, "SIMD 过滤必须与标量参考一致");
     }
 
     /// 不变量 2：相同 String 总是产生相同的 f64 哈希值（确定性 + 纯函数）。
     #[test]
     fn prop_column_value_to_f64_string_deterministic(s in "[a-z0-9]{0,30}") {
-        let cv = ColumnValue::String(s.clone());
+        let cv = ColumnValue::Str(s.clone());
         let a = column_value_to_f64(&cv);
-        let b = column_value_to_f64(&ColumnValue::String(s));
+        let b = column_value_to_f64(&ColumnValue::Str(s));
         prop_assert_eq!(a, b, "相同字符串的 f64 哈希必须确定且相等");
     }
 
@@ -68,10 +69,10 @@ proptest! {
         cur in (i64::MIN / 4)..(i64::MAX / 4),
         delta in (i64::MIN / 4)..(i64::MAX / 4),
     ) {
-        let result = apply_atomic_op(&ColumnValue::Int64(cur), &json!(delta));
+        let result = apply_atomic_op(&ColumnValue::I64(cur), &json!(delta));
         prop_assert_eq!(
             result,
-            ColumnValue::Int64(cur + delta),
+            ColumnValue::I64(cur + delta),
             "Int64 增量必须是精确加法"
         );
     }

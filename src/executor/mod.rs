@@ -32,6 +32,7 @@ mod dispatch_post;
 mod dispatch_validate;
 pub mod field_security;
 mod graph_ops;
+mod graph_query;
 mod graph_rag;
 /// 混合检索统一入口 — 集成测试通过 pks_db::executor::hybrid_search 访问
 pub mod hybrid_search;
@@ -51,6 +52,7 @@ mod pipeline;
 mod select;
 mod select_gsi;
 mod select_postprocess;
+mod spatial_ops;
 mod state;
 mod transaction;
 mod update;

@@ -1,9 +1,16 @@
 //! KG Reasoner - 推理方法
+//!
+//! [KG-plan Phase 1] path_query 和 transitive_closure 改用 CSR 邻居遍历：
+//!   - path_query: 逐跳 CSR 出边 + 谓词过滤
+//!   - transitive_closure: BFS + CSR 出边 + 谓词过滤
+//!   - forward_reason / backward_chain: 保持原有规则引擎逻辑
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::graph::KnowledgeGraph;
 use super::types::{InferenceRule, Triple, TriplePattern};
+
+use crate::storage::graph_store::VertexId;
 
 /// A-42 fix: 前向推理最大迭代次数不再是硬编码
 pub const DEFAULT_FORWARD_REASON_MAX_ITERATIONS: usize = 10;
@@ -12,7 +19,6 @@ impl KnowledgeGraph {
     /// 添加推理规则
     pub fn add_rule(&mut self, rule: InferenceRule) {
         self.rules.push(rule);
-        self.stats.num_rules = self.rules.len();
     }
 
     /// 执行前向推理（应用所有规则）
@@ -33,7 +39,7 @@ impl KnowledgeGraph {
                 }
                 let derived = self.apply_rule(rule);
                 for triple in derived {
-                    if !self.triples.contains(&triple)
+                    if !self.contains_triple(&triple)
                         && !self.derived.contains(&triple)
                         && to_add.insert(triple)
                     {
@@ -49,7 +55,6 @@ impl KnowledgeGraph {
             }
         }
 
-        self.stats.num_derived = self.derived.len();
         new_triples
     }
 
@@ -137,22 +142,32 @@ impl KnowledgeGraph {
         Some(Triple::new(subject, predicate, object))
     }
 
-    /// 路径推理：沿谓词链推理
+    /// 路径推理：沿谓词链推理（CSR 出边遍历）
+    ///
+    /// 逐跳展开：current 集合中每个顶点的 CSR 出边，按谓词过滤后形成下一跳集合。
+    /// 空谓词列表返回 {start}（与旧行为一致）。
     pub fn path_query(&self, start: &str, predicates: &[String]) -> Vec<String> {
         self.query_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut current: HashSet<String> = vec![start.to_string()].into_iter().collect();
+
+        let Some(&start_vid) = self.entity_to_vid.get(start) else {
+            return vec![];
+        };
+
+        // 空谓词 → 返回 {start}（保持与旧实现一致）
+        if predicates.is_empty() {
+            return vec![start.to_string()];
+        }
+
+        let mut current: HashSet<VertexId> = HashSet::from([start_vid]);
 
         for pred in predicates {
-            let mut next = HashSet::new();
-            for entity in &current {
-                let pattern = TriplePattern {
-                    subject: Some(entity.clone()),
-                    predicate: Some(pred.clone()),
-                    object: None,
-                };
-                for triple in self.query_immutable(&pattern) {
-                    next.insert(triple.object.clone());
+            let mut next: HashSet<VertexId> = HashSet::new();
+            for &v in &current {
+                for target in self.graph.out_neighbors_all(v) {
+                    if self.graph.edge_label(target.edge_id) == Some(pred.as_str()) {
+                        next.insert(target.dst);
+                    }
                 }
             }
             current = next;
@@ -161,10 +176,15 @@ impl KnowledgeGraph {
             }
         }
 
-        current.into_iter().collect()
+        current
+            .into_iter()
+            .filter_map(|vid| self.graph.vertex_label(vid).map(|s| s.to_string()))
+            .collect()
     }
 
-    /// 传递闭包推理
+    /// 传递闭包推理（BFS + CSR 出边 + 谓词过滤）
+    ///
+    /// max_depth=0 返回空集（起点也会被移除），与旧行为一致。
     pub fn transitive_closure(
         &self,
         start: &str,
@@ -173,29 +193,32 @@ impl KnowledgeGraph {
     ) -> HashSet<String> {
         self.query_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut visited = HashSet::new();
-        visited.insert(start.to_string());
-        let mut queue = VecDeque::new();
-        queue.push_back((start.to_string(), 0usize));
 
-        while let Some((entity, depth)) = queue.pop_front() {
+        let Some(&start_vid) = self.entity_to_vid.get(start) else {
+            return HashSet::new();
+        };
+
+        let mut visited: HashSet<VertexId> = HashSet::from([start_vid]);
+        let mut queue: VecDeque<(VertexId, usize)> = VecDeque::from([(start_vid, 0)]);
+
+        while let Some((vid, depth)) = queue.pop_front() {
             if depth >= max_depth {
                 continue;
             }
-            let pattern = TriplePattern {
-                subject: Some(entity.clone()),
-                predicate: Some(predicate.to_string()),
-                object: None,
-            };
-            for triple in self.query_immutable(&pattern) {
-                if visited.insert(triple.object.clone()) {
-                    queue.push_back((triple.object.clone(), depth + 1));
+            for target in self.graph.out_neighbors_all(vid) {
+                if self.graph.edge_label(target.edge_id) == Some(predicate) {
+                    if visited.insert(target.dst) {
+                        queue.push_back((target.dst, depth + 1));
+                    }
                 }
             }
         }
 
-        visited.remove(start);
+        visited.remove(&start_vid);
         visited
+            .into_iter()
+            .filter_map(|vid| self.graph.vertex_label(vid).map(|s| s.to_string()))
+            .collect()
     }
 
     /// 反向链推理

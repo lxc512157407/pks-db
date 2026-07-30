@@ -92,21 +92,35 @@ impl DsqpExecutor {
         self.storage
             .insert_many_with_txn(&req.table, &batch_refs, req.transaction_id())?;
 
-        // 批量写入后逐条处理索引和 TTL
-        let _index_write_guard = self
-            .index_rebuild_lock
-            .write()
-            .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
-        for (key, values) in &batch_refs {
-            if let Some(ttl_secs) = req.ttl {
-                if ttl_secs > 0 {
+        // 批量写入后处理索引和 TTL（仅当表有辅助索引时才获取锁）
+        let has_vec = self.vector_stores().read().unwrap().contains_key(&req.table);
+        let has_text = self.text_indexes().read().unwrap().contains_key(&req.table);
+        let has_embed = self
+            .get_entity(&req.table)
+            .map(|e| !e.embed_fields().is_empty())
+            .unwrap_or(false);
+
+        // TTL 注册不需要索引锁
+        if let Some(ttl_secs) = req.ttl {
+            if ttl_secs > 0 {
+                for (key, _) in &batch_refs {
                     self.ttl_manager.register(&req.table, *key, ttl_secs);
                 }
             }
-            self.index_vector_if_present(&req.table, *key, values)?;
-            self.index_text_if_present(&req.table, *key, values);
-            if let Some(row) = self.storage.get(&req.table, *key)? {
-                self.gsi_update(&row);
+        }
+
+        // 仅当表有辅助索引时才获取 index_rebuild_lock
+        if has_vec || has_text || has_embed {
+            let _index_write_guard = self
+                .index_rebuild_lock
+                .write()
+                .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+            for (key, values) in &batch_refs {
+                self.index_vector_if_present(&req.table, *key, values)?;
+                self.index_text_if_present(&req.table, *key, values);
+                if let Some(row) = self.storage.get(&req.table, *key)? {
+                    self.gsi_update(&row);
+                }
             }
         }
 

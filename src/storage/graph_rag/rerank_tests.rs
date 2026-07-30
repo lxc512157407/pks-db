@@ -2,7 +2,7 @@
 //!
 //! 覆盖 graph_rerank（pub）+ has_path（pub(crate) BFS 路径验证）。此前零覆盖。
 
-use super::{RerankConfig, graph_rerank, has_path};
+use crate::storage::graph_rag::rerank::{RerankConfig, graph_rerank, has_path};
 use crate::storage::graph_rag::community::Community;
 use crate::storage::kg_reasoner::{KnowledgeGraph, Triple};
 use std::collections::HashMap;

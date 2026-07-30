@@ -30,17 +30,17 @@ fn create_test_zone_map(min: ColumnValue, max: ColumnValue) -> ZoneMap {
 
 #[test]
 fn zone_map_creation_with_valid_fields() {
-    let map = create_test_zone_map(ColumnValue::Int64(10), ColumnValue::Int64(100));
+    let map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
 
-    assert_eq!(map.min, ColumnValue::Int64(10));
-    assert_eq!(map.max, ColumnValue::Int64(100));
+    assert_eq!(map.min, ColumnValue::I64(10));
+    assert_eq!(map.max, ColumnValue::I64(100));
     assert_eq!(map.null_count, 0);
     assert_eq!(map.distinct_count, 2);
 }
 
 #[test]
 fn zone_map_creation_with_null_count() {
-    let mut map = create_test_zone_map(ColumnValue::Int64(10), ColumnValue::Int64(100));
+    let mut map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
     map.null_count = 5;
 
     assert_eq!(map.null_count, 5);
@@ -48,7 +48,7 @@ fn zone_map_creation_with_null_count() {
 
 #[test]
 fn zone_map_creation_with_distinct_count() {
-    let mut map = create_test_zone_map(ColumnValue::Int64(10), ColumnValue::Int64(100));
+    let mut map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
     map.distinct_count = 10;
 
     assert_eq!(map.distinct_count, 10);
@@ -60,7 +60,7 @@ fn zone_map_creation_with_distinct_count() {
 
 #[test]
 fn zone_map_debug_output_contains_all_fields() {
-    let map = create_test_zone_map(ColumnValue::Int64(10), ColumnValue::Int64(100));
+    let map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
 
     let debug_str = format!("{:?}", map);
 
@@ -78,8 +78,8 @@ fn zone_map_debug_output_contains_all_fields() {
 fn zone_map_debug_with_long_string_truncation() {
     let long_string = "a".repeat(100);
     let map = create_test_zone_map(
-        ColumnValue::String(long_string.clone()),
-        ColumnValue::String("z".to_string()),
+        ColumnValue::Str(long_string.clone()),
+        ColumnValue::Str("z".to_string()),
     );
 
     let debug_str = format!("{:?}", map);
@@ -94,36 +94,36 @@ fn zone_map_debug_with_long_string_truncation() {
 
 #[test]
 fn may_contain_returns_true_for_value_in_range() {
-    let map = create_test_zone_map(ColumnValue::Int64(10), ColumnValue::Int64(100));
+    let map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
 
     assert!(
-        map.may_contain(&ColumnValue::Int64(50)),
+        map.may_contain(&ColumnValue::I64(50)),
         "范围内值应返回true"
     );
-    assert!(map.may_contain(&ColumnValue::Int64(10)), "边界值应返回true");
+    assert!(map.may_contain(&ColumnValue::I64(10)), "边界值应返回true");
     assert!(
-        map.may_contain(&ColumnValue::Int64(100)),
+        map.may_contain(&ColumnValue::I64(100)),
         "边界值应返回true"
     );
 }
 
 #[test]
 fn may_contain_returns_false_for_value_out_of_range() {
-    let map = create_test_zone_map(ColumnValue::Int64(10), ColumnValue::Int64(100));
+    let map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
 
     assert!(
-        !map.may_contain(&ColumnValue::Int64(9)),
+        !map.may_contain(&ColumnValue::I64(9)),
         "范围外值应返回false"
     );
     assert!(
-        !map.may_contain(&ColumnValue::Int64(101)),
+        !map.may_contain(&ColumnValue::I64(101)),
         "范围外值应返回false"
     );
 }
 
 #[test]
 fn may_contain_returns_true_when_null_count_present() {
-    let mut map = create_test_zone_map(ColumnValue::Int64(10), ColumnValue::Int64(100));
+    let mut map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
     map.null_count = 5;
 
     assert!(
@@ -138,54 +138,54 @@ fn may_contain_returns_true_when_null_count_present() {
 
 #[test]
 fn may_contain_float_value_in_range() {
-    let map = create_test_zone_map(ColumnValue::Float64(10.0), ColumnValue::Float64(100.0));
+    let map = create_test_zone_map(ColumnValue::F64(10.0), ColumnValue::F64(100.0));
 
     assert!(
-        map.may_contain(&ColumnValue::Float64(50.0)),
+        map.may_contain(&ColumnValue::F64(50.0)),
         "范围内浮点值应返回true"
     );
     assert!(
-        map.may_contain(&ColumnValue::Float64(10.0)),
+        map.may_contain(&ColumnValue::F64(10.0)),
         "边界值应返回true"
     );
     assert!(
-        map.may_contain(&ColumnValue::Float64(100.0)),
+        map.may_contain(&ColumnValue::F64(100.0)),
         "边界值应返回true"
     );
 }
 
 #[test]
 fn may_contain_float_value_out_of_range() {
-    let map = create_test_zone_map(ColumnValue::Float64(10.0), ColumnValue::Float64(100.0));
+    let map = create_test_zone_map(ColumnValue::F64(10.0), ColumnValue::F64(100.0));
 
     assert!(
-        !map.may_contain(&ColumnValue::Float64(9.0)),
+        !map.may_contain(&ColumnValue::F64(9.0)),
         "范围外浮点值应返回false"
     );
     assert!(
-        !map.may_contain(&ColumnValue::Float64(101.0)),
+        !map.may_contain(&ColumnValue::F64(101.0)),
         "范围外浮点值应返回false"
     );
 }
 
 #[test]
 fn may_contain_handles_nan_conservatively() {
-    let map = create_test_zone_map(ColumnValue::Float64(10.0), ColumnValue::Float64(100.0));
+    let map = create_test_zone_map(ColumnValue::F64(10.0), ColumnValue::F64(100.0));
 
     // BUG-13 修复: NaN 应保守返回 true (假阴性是严重错误)
-    let nan_value = ColumnValue::Float64(f64::NAN);
+    let nan_value = ColumnValue::F64(f64::NAN);
     assert!(map.may_contain(&nan_value), "NaN应保守返回true");
 }
 
 #[test]
 fn may_contain_handles_nan_in_range() {
-    let mut map = create_test_zone_map(ColumnValue::Float64(10.0), ColumnValue::Float64(100.0));
-    map.min = ColumnValue::Float64(f64::NAN);
-    map.max = ColumnValue::Float64(50.0);
+    let mut map = create_test_zone_map(ColumnValue::F64(10.0), ColumnValue::F64(100.0));
+    map.min = ColumnValue::F64(f64::NAN);
+    map.max = ColumnValue::F64(50.0);
 
     // BUG-13 修复: 范围包含NaN时应保守返回true
     assert!(
-        map.may_contain(&ColumnValue::Float64(25.0)),
+        map.may_contain(&ColumnValue::F64(25.0)),
         "范围包含NaN时应保守返回true"
     );
 }
@@ -193,17 +193,17 @@ fn may_contain_handles_nan_in_range() {
 #[test]
 fn may_contain_string_value() {
     let map = create_test_zone_map(
-        ColumnValue::String("apple".to_string()),
-        ColumnValue::String("zebra".to_string()),
+        ColumnValue::Str("apple".to_string()),
+        ColumnValue::Str("zebra".to_string()),
     );
 
     // 字符串类型使用保守策略，总是返回true（实际实现中非float类型返回true）
     assert!(
-        map.may_contain(&ColumnValue::String("banana".to_string())),
+        map.may_contain(&ColumnValue::Str("banana".to_string())),
         "字符串类型应保守返回true"
     );
     assert!(
-        map.may_contain(&ColumnValue::String("aardvark".to_string())),
+        map.may_contain(&ColumnValue::Str("aardvark".to_string())),
         "字符串类型应保守返回true"
     );
 }
@@ -214,42 +214,42 @@ fn may_contain_string_value() {
 
 #[test]
 fn overlaps_range_with_overlapping_ranges() {
-    let map = create_test_zone_map(ColumnValue::Int64(10), ColumnValue::Int64(100));
+    let map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
 
     assert!(
-        map.overlaps_range(&ColumnValue::Int64(50), &ColumnValue::Int64(150)),
+        map.overlaps_range(&ColumnValue::I64(50), &ColumnValue::I64(150)),
         "重叠范围应返回true"
     );
     assert!(
-        map.overlaps_range(&ColumnValue::Int64(5), &ColumnValue::Int64(15)),
+        map.overlaps_range(&ColumnValue::I64(5), &ColumnValue::I64(15)),
         "部分重叠应返回true"
     );
 }
 
 #[test]
 fn overlaps_range_with_non_overlapping_ranges() {
-    let map = create_test_zone_map(ColumnValue::Int64(10), ColumnValue::Int64(100));
+    let map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
 
     assert!(
-        !map.overlaps_range(&ColumnValue::Int64(1), &ColumnValue::Int64(9)),
+        !map.overlaps_range(&ColumnValue::I64(1), &ColumnValue::I64(9)),
         "完全不重叠应返回false"
     );
     assert!(
-        !map.overlaps_range(&ColumnValue::Int64(101), &ColumnValue::Int64(200)),
+        !map.overlaps_range(&ColumnValue::I64(101), &ColumnValue::I64(200)),
         "完全不重叠应返回false"
     );
 }
 
 #[test]
 fn overlaps_range_with_adjacent_ranges() {
-    let map = create_test_zone_map(ColumnValue::Int64(10), ColumnValue::Int64(100));
+    let map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
 
     assert!(
-        map.overlaps_range(&ColumnValue::Int64(1), &ColumnValue::Int64(10)),
+        map.overlaps_range(&ColumnValue::I64(1), &ColumnValue::I64(10)),
         "相邻范围(10是边界值)应返回true"
     );
     assert!(
-        map.overlaps_range(&ColumnValue::Int64(100), &ColumnValue::Int64(150)),
+        map.overlaps_range(&ColumnValue::I64(100), &ColumnValue::I64(150)),
         "相邻范围(100是边界值)应返回true"
     );
 }
@@ -260,40 +260,40 @@ fn overlaps_range_with_adjacent_ranges() {
 
 #[test]
 fn overlaps_range_float_with_overlap() {
-    let map = create_test_zone_map(ColumnValue::Float64(10.0), ColumnValue::Float64(100.0));
+    let map = create_test_zone_map(ColumnValue::F64(10.0), ColumnValue::F64(100.0));
 
     assert!(
-        map.overlaps_range(&ColumnValue::Float64(50.0), &ColumnValue::Float64(150.0)),
+        map.overlaps_range(&ColumnValue::F64(50.0), &ColumnValue::F64(150.0)),
         "重叠浮点范围应返回true"
     );
 }
 
 #[test]
 fn overlaps_range_float_handles_nan_conservatively() {
-    let map = create_test_zone_map(ColumnValue::Float64(10.0), ColumnValue::Float64(100.0));
+    let map = create_test_zone_map(ColumnValue::F64(10.0), ColumnValue::F64(100.0));
 
     // BUG-13 修复: 范围包含NaN时应保守返回true
     assert!(
         map.overlaps_range(
-            &ColumnValue::Float64(f64::NAN),
-            &ColumnValue::Float64(200.0)
+            &ColumnValue::F64(f64::NAN),
+            &ColumnValue::F64(200.0)
         ),
         "范围包含NaN时应保守返回true"
     );
     assert!(
-        map.overlaps_range(&ColumnValue::Float64(1.0), &ColumnValue::Float64(f64::NAN)),
+        map.overlaps_range(&ColumnValue::F64(1.0), &ColumnValue::F64(f64::NAN)),
         "查询范围包含NaN时应保守返回true"
     );
 }
 
 #[test]
 fn overlaps_range_float_epsilon_tolerance() {
-    let map = create_test_zone_map(ColumnValue::Float64(10.0), ColumnValue::Float64(100.0));
+    let map = create_test_zone_map(ColumnValue::F64(10.0), ColumnValue::F64(100.0));
 
     // BUG-13 修复: 使用 epsilon 容差避免浮点精度问题
     // 测试边界情况：10.0 和 10.0000000001 应该被认为是重叠的
     assert!(
-        map.overlaps_range(&ColumnValue::Float64(10.0), &ColumnValue::Float64(100.0)),
+        map.overlaps_range(&ColumnValue::F64(10.0), &ColumnValue::F64(100.0)),
         "精确边界值应返回true"
     );
 }
@@ -305,8 +305,8 @@ fn overlaps_range_float_epsilon_tolerance() {
 #[test]
 fn may_contain_with_reversed_range() {
     let map = create_test_zone_map(
-        ColumnValue::Int64(100),
-        ColumnValue::Int64(10), // 反向范围（min > max）
+        ColumnValue::I64(100),
+        ColumnValue::I64(10), // 反向范围（min > max）
     );
 
     // Int64类型会转换为f64进行比较，反向范围时比较逻辑为：
@@ -315,19 +315,19 @@ fn may_contain_with_reversed_range() {
 
     // 值50: 50.0 >= 100.0 - eps && 50.0 <= 10.0 + eps = false && false = false
     assert!(
-        !map.may_contain(&ColumnValue::Int64(50)),
+        !map.may_contain(&ColumnValue::I64(50)),
         "反向范围[min=100, max=10]不应包含值50"
     );
 
     // 值100: 100.0 >= 100.0 - eps && 100.0 <= 10.0 + eps = true && false = false
     assert!(
-        !map.may_contain(&ColumnValue::Int64(100)),
+        !map.may_contain(&ColumnValue::I64(100)),
         "反向范围[min=100, max=10]不包含值100"
     );
 
     // 值10: 10.0 >= 100.0 - eps && 10.0 <= 10.0 + eps = false && true = false
     assert!(
-        !map.may_contain(&ColumnValue::Int64(10)),
+        !map.may_contain(&ColumnValue::I64(10)),
         "反向范围[min=100, max=10]不包含值10"
     );
 
@@ -338,16 +338,16 @@ fn may_contain_with_reversed_range() {
 #[test]
 fn may_contain_with_same_min_max() {
     let map = create_test_zone_map(
-        ColumnValue::Int64(50),
-        ColumnValue::Int64(50), // 相同的min和max
+        ColumnValue::I64(50),
+        ColumnValue::I64(50), // 相同的min和max
     );
 
     assert!(
-        map.may_contain(&ColumnValue::Int64(50)),
+        map.may_contain(&ColumnValue::I64(50)),
         "单点范围应返回true"
     );
     assert!(
-        !map.may_contain(&ColumnValue::Int64(51)),
+        !map.may_contain(&ColumnValue::I64(51)),
         "单点范围外应返回false"
     );
 }
@@ -355,15 +355,15 @@ fn may_contain_with_same_min_max() {
 #[test]
 fn overlaps_range_with_reversed_zone_map() {
     let map = create_test_zone_map(
-        ColumnValue::Float64(100.0),
-        ColumnValue::Float64(10.0), // 反向范围（min > max）
+        ColumnValue::F64(100.0),
+        ColumnValue::F64(10.0), // 反向范围（min > max）
     );
 
     // 即使zone map范围反向，浮点比较仍应使用epsilon容差工作
     // 由于实际实现使用 min-eps <= hi+eps && max+eps >= lo-eps 公式
     // 这里(100-eps) <= (15+eps) && (10+eps) >= (5-eps) = false && true = false
     // 但由于浮点精度和epsilon，这个测试应该检查实际行为
-    let result = map.overlaps_range(&ColumnValue::Float64(5.0), &ColumnValue::Float64(15.0));
+    let result = map.overlaps_range(&ColumnValue::F64(5.0), &ColumnValue::F64(15.0));
     // 实际结果是false因为 100.0 (min) > 15.0 (high query)
     assert!(
         !result,
@@ -373,10 +373,10 @@ fn overlaps_range_with_reversed_zone_map() {
 
 #[test]
 fn overlaps_range_with_reversed_query() {
-    let map = create_test_zone_map(ColumnValue::Float64(10.0), ColumnValue::Float64(100.0));
+    let map = create_test_zone_map(ColumnValue::F64(10.0), ColumnValue::F64(100.0));
 
     assert!(
-        map.overlaps_range(&ColumnValue::Float64(100.0), &ColumnValue::Float64(10.0)),
+        map.overlaps_range(&ColumnValue::F64(100.0), &ColumnValue::F64(10.0)),
         "反向查询范围应返回true"
     );
 }
@@ -388,29 +388,29 @@ fn overlaps_range_with_reversed_query() {
 #[test]
 fn bug_13_fix_may_contain_float_precision() {
     // BUG-13 修复: 验证浮点精度问题不会导致假阴性
-    let map = create_test_zone_map(ColumnValue::Float64(0.1), ColumnValue::Float64(0.3));
+    let map = create_test_zone_map(ColumnValue::F64(0.1), ColumnValue::F64(0.3));
 
     // 由于浮点精度，0.1 + 0.2 可能不等于 0.3
     // 这里使用 epsilon 容差避免假阴性
     assert!(
-        map.may_contain(&ColumnValue::Float64(0.2)),
+        map.may_contain(&ColumnValue::F64(0.2)),
         "0.2应在[0.1, 0.3]范围内"
     );
-    assert!(map.may_contain(&ColumnValue::Float64(0.3)), "0.3应在范围内");
+    assert!(map.may_contain(&ColumnValue::F64(0.3)), "0.3应在范围内");
 }
 
 #[test]
 fn bug_13_fix_overlaps_range_float_precision() {
     // BUG-13 修复: 验证浮点精度问题不会导致假阴性
-    let map = create_test_zone_map(ColumnValue::Float64(0.1), ColumnValue::Float64(0.3));
+    let map = create_test_zone_map(ColumnValue::F64(0.1), ColumnValue::F64(0.3));
 
     // 测试 epsilon 容差避免边界问题
     assert!(
-        map.overlaps_range(&ColumnValue::Float64(0.2), &ColumnValue::Float64(0.4)),
+        map.overlaps_range(&ColumnValue::F64(0.2), &ColumnValue::F64(0.4)),
         "[0.2, 0.4]应与[0.1, 0.3]重叠"
     );
     assert!(
-        map.overlaps_range(&ColumnValue::Float64(0.05), &ColumnValue::Float64(0.15)),
+        map.overlaps_range(&ColumnValue::F64(0.05), &ColumnValue::F64(0.15)),
         "[0.05, 0.15]应与[0.1, 0.3]重叠"
     );
 }
@@ -422,16 +422,16 @@ fn bug_13_fix_overlaps_range_float_precision() {
 #[test]
 fn may_contain_string_empty_value() {
     let map = create_test_zone_map(
-        ColumnValue::String("".to_string()),
-        ColumnValue::String("zzz".to_string()),
+        ColumnValue::Str("".to_string()),
+        ColumnValue::Str("zzz".to_string()),
     );
 
     assert!(
-        map.may_contain(&ColumnValue::String("".to_string())),
+        map.may_contain(&ColumnValue::Str("".to_string())),
         "空字符串应在范围内"
     );
     assert!(
-        map.may_contain(&ColumnValue::String("aaa".to_string())),
+        map.may_contain(&ColumnValue::Str("aaa".to_string())),
         "非空字符串应在范围内"
     );
 }
@@ -439,14 +439,14 @@ fn may_contain_string_empty_value() {
 #[test]
 fn overlaps_range_string_values() {
     let map = create_test_zone_map(
-        ColumnValue::String("apple".to_string()),
-        ColumnValue::String("orange".to_string()),
+        ColumnValue::Str("apple".to_string()),
+        ColumnValue::Str("orange".to_string()),
     );
 
     assert!(
         map.overlaps_range(
-            &ColumnValue::String("banana".to_string()),
-            &ColumnValue::String("pear".to_string())
+            &ColumnValue::Str("banana".to_string()),
+            &ColumnValue::Str("pear".to_string())
         ),
         "字符串范围['apple', 'orange']应与['banana', 'pear']重叠"
     );

@@ -10,7 +10,7 @@
 //!
 //! 阶段 1（覆盖率）+ 阶段 2 步骤 B（边界）/ G（错误路径）。
 
-use pks_db::storage::columnar_store::ColumnValue;
+use pks_db::storage::columnar_store::{ColumnBlock, ColumnValue};
 use pks_db::storage::gpu::{FilterOp, FilterValue};
 use pks_db::storage::pax_backend::utils::{
     apply_atomic_op, column_value_to_f64, extract_key_range, parse_filter_op, row_matches_filters,
@@ -36,7 +36,7 @@ fn row_of(pairs: &[(&str, Value)]) -> pks_db::storage::pks_backend::Row {
 #[test]
 fn simd_filter_i64_eq_empty_column_returns_empty() {
     // Arrange
-    let column: Vec<ColumnValue> = vec![];
+    let column = ColumnBlock::from_values(vec![]);
 
     // Act
     let matches = simd_filter_i64_eq(&column, 5);
@@ -49,13 +49,13 @@ fn simd_filter_i64_eq_empty_column_returns_empty() {
 #[test]
 fn simd_filter_i64_eq_returns_matching_offsets() {
     // Arrange — 长度 5（奇数），命中 SIMD 双元组 + 标量尾部
-    let column = vec![
-        ColumnValue::Int64(1),
-        ColumnValue::Int64(5),
-        ColumnValue::Int64(5),
-        ColumnValue::Int64(9),
-        ColumnValue::Int64(5),
-    ];
+    let column = ColumnBlock::from_values(vec![
+        ColumnValue::I64(1),
+        ColumnValue::I64(5),
+        ColumnValue::I64(5),
+        ColumnValue::I64(9),
+        ColumnValue::I64(5),
+    ]);
 
     // Act
     let matches = simd_filter_i64_eq(&column, 5);
@@ -68,12 +68,12 @@ fn simd_filter_i64_eq_returns_matching_offsets() {
 #[test]
 fn simd_filter_i64_eq_skips_non_int64_values() {
     // Arrange — 混合类型列，仅 Int64(3) 应匹配 target=3
-    let column = vec![
-        ColumnValue::String("3".into()), // 字符串 "3" 不等于 i64 3
-        ColumnValue::Int64(3),
-        ColumnValue::Float64(3.0), // Float64 3.0 不等于 i64 3
+    let column = ColumnBlock::from_values(vec![
+        ColumnValue::Str("3".into()), // 字符串 "3" 不等于 i64 3
+        ColumnValue::I64(3),
+        ColumnValue::F64(3.0), // Float64 3.0 不等于 i64 3
         ColumnValue::Null,
-    ];
+    ]);
 
     // Act
     let matches = simd_filter_i64_eq(&column, 3);
@@ -86,7 +86,7 @@ fn simd_filter_i64_eq_skips_non_int64_values() {
 #[test]
 fn simd_filter_i64_eq_matches_max_value() {
     // Arrange
-    let column = vec![ColumnValue::Int64(i64::MAX), ColumnValue::Int64(0)];
+    let column = ColumnBlock::from_values(vec![ColumnValue::I64(i64::MAX), ColumnValue::I64(0)]);
 
     // Act
     let matches = simd_filter_i64_eq(&column, i64::MAX);
@@ -99,7 +99,7 @@ fn simd_filter_i64_eq_matches_max_value() {
 #[test]
 fn simd_filter_i64_eq_offsets_are_ascending() {
     // Arrange
-    let column: Vec<ColumnValue> = (0..20).map(ColumnValue::Int64).collect();
+    let column = ColumnBlock::from_values((0..20).map(ColumnValue::I64).collect());
 
     // Act
     let matches = simd_filter_i64_eq(&column, 7);
@@ -115,11 +115,11 @@ fn simd_filter_i64_eq_offsets_are_ascending() {
 #[test]
 fn simd_filter_i64_eq_min_target_sentinel_quirk_in_simd_path() {
     // Arrange — 长度 3：[0,1] 走 SIMD 双元组，[2] 走标量尾部
-    let column = vec![
-        ColumnValue::String("x".into()), // SIMD 路径：非 Int64 → MIN 哨兵
-        ColumnValue::Int64(i64::MIN),    // 真实 MIN
-        ColumnValue::String("y".into()), // 标量路径：严格不匹配
-    ];
+    let column = ColumnBlock::from_values(vec![
+        ColumnValue::Str("x".into()), // SIMD 路径：非 Int64 → MIN 哨兵
+        ColumnValue::I64(i64::MIN),    // 真实 MIN
+        ColumnValue::Str("y".into()), // 标量路径：严格不匹配
+    ]);
 
     // Act
     let matches = simd_filter_i64_eq(&column, i64::MIN);
@@ -281,10 +281,10 @@ fn column_value_to_f64_bool_maps_to_one_or_zero() {
 #[test]
 fn column_value_to_f64_int64_exact_conversion() {
     // Assert
-    assert_eq!(column_value_to_f64(&ColumnValue::Int64(42)), 42.0);
-    assert_eq!(column_value_to_f64(&ColumnValue::Int64(-1)), -1.0);
+    assert_eq!(column_value_to_f64(&ColumnValue::I64(42)), 42.0);
+    assert_eq!(column_value_to_f64(&ColumnValue::I64(-1)), -1.0);
     assert_eq!(
-        column_value_to_f64(&ColumnValue::Int64(i64::MAX)),
+        column_value_to_f64(&ColumnValue::I64(i64::MAX)),
         i64::MAX as f64
     );
 }
@@ -293,7 +293,7 @@ fn column_value_to_f64_int64_exact_conversion() {
 #[test]
 fn column_value_to_f64_float64_passthrough() {
     // Assert
-    let cv = ColumnValue::Float64(3.5);
+    let cv = ColumnValue::F64(3.5);
     assert_eq!(column_value_to_f64(&cv), 3.5);
 }
 
@@ -301,9 +301,9 @@ fn column_value_to_f64_float64_passthrough() {
 #[test]
 fn column_value_to_f64_string_is_deterministic_hash() {
     // Arrange
-    let a = column_value_to_f64(&ColumnValue::String("hello".into()));
-    let b = column_value_to_f64(&ColumnValue::String("hello".into()));
-    let other = column_value_to_f64(&ColumnValue::String("world".into()));
+    let a = column_value_to_f64(&ColumnValue::Str("hello".into()));
+    let b = column_value_to_f64(&ColumnValue::Str("hello".into()));
+    let other = column_value_to_f64(&ColumnValue::Str("world".into()));
 
     // Assert
     assert_eq!(a, b, "相同字符串哈希必须确定性一致");
@@ -504,52 +504,52 @@ fn row_matches_filters_multiple_conditions_are_anded() {
 #[test]
 fn apply_atomic_op_int64_plus_integer_delta() {
     // Arrange
-    let cur = ColumnValue::Int64(10);
+    let cur = ColumnValue::I64(10);
 
     // Act
     let result = apply_atomic_op(&cur, &json!(5));
 
     // Assert
-    assert_eq!(result, ColumnValue::Int64(15));
+    assert_eq!(result, ColumnValue::I64(15));
 }
 
 /// Int64 + 负数 delta → Int64 相减。
 #[test]
 fn apply_atomic_op_int64_plus_negative_delta() {
     // Arrange
-    let cur = ColumnValue::Int64(10);
+    let cur = ColumnValue::I64(10);
 
     // Act
     let result = apply_atomic_op(&cur, &json!(-3));
 
     // Assert
-    assert_eq!(result, ColumnValue::Int64(7));
+    assert_eq!(result, ColumnValue::I64(7));
 }
 
 /// Int64 + 非整数 delta（as_i64 失败）→ 回退为 json_to_column_value（替换而非相加）。
 #[test]
 fn apply_atomic_op_int64_plus_float_falls_back_to_replace() {
     // Arrange — 5.5 的 as_i64() 为 None
-    let cur = ColumnValue::Int64(10);
+    let cur = ColumnValue::I64(10);
 
     // Act
     let result = apply_atomic_op(&cur, &json!(5.5));
 
     // Assert — 回退路径返回 json_to_column_value(5.5) = Float64(5.5)，而非 Int64(15.5)
-    assert_eq!(result, ColumnValue::Float64(5.5));
+    assert_eq!(result, ColumnValue::F64(5.5));
 }
 
 /// Float64 + 浮点 delta → Float64 相加。
 #[test]
 fn apply_atomic_op_float64_plus_delta() {
     // Arrange
-    let cur = ColumnValue::Float64(1.5);
+    let cur = ColumnValue::F64(1.5);
 
     // Act
     let result = apply_atomic_op(&cur, &json!(2));
 
     // Assert — 整数 2 的 as_f64() = Some(2.0)，走相加路径
-    assert_eq!(result, ColumnValue::Float64(3.5));
+    assert_eq!(result, ColumnValue::F64(3.5));
 }
 
 /// Null + 任意 op → 回退为 json_to_column_value（替换）。
@@ -562,18 +562,18 @@ fn apply_atomic_op_null_falls_back_to_replace() {
     let result = apply_atomic_op(&cur, &json!(42));
 
     // Assert
-    assert_eq!(result, ColumnValue::Int64(42));
+    assert_eq!(result, ColumnValue::I64(42));
 }
 
 /// 非数字 op（字符串）→ 回退为 json_to_column_value。
 #[test]
 fn apply_atomic_op_string_op_replaces_value() {
     // Arrange
-    let cur = ColumnValue::Int64(10);
+    let cur = ColumnValue::I64(10);
 
     // Act
     let result = apply_atomic_op(&cur, &json!("reset"));
 
     // Assert
-    assert_eq!(result, ColumnValue::String("reset".into()));
+    assert_eq!(result, ColumnValue::Str("reset".into()));
 }

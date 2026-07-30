@@ -1,9 +1,140 @@
 use crate::storage::bloom::FieldBloomFilters;
+use crate::storage::columnar_store::types::TypedColumn;
 use crate::storage::columnar_store::{BLOCK_SIZE, ColumnBlock, ColumnValue};
-use crate::storage::pks_backend::{CompactValue, Row};
+use crate::storage::pks_backend::{CompactValue, Row, SmallStr};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+// ========================================================================
+// typed buffer → CompactValue 直达（零 ColumnValue 中间层）
+// ========================================================================
+
+/// 物化快路径：typed buffer 按下标取值直接产 CompactValue（8 变体），
+/// 跳过 ColumnValue（28 变体）中转。null_bitmap 命中直接返回 Null。
+///
+/// pending 非空时（未 finalize 的边缘路径）回退到旧 get+column_value_to_compact。
+#[inline]
+fn column_get_compact(col: &ColumnBlock, offset: usize) -> CompactValue {
+    if offset >= col.row_count {
+        return CompactValue::Null;
+    }
+    // null 标记优先
+    if col
+        .null_bitmap
+        .get(offset)
+        .copied()
+        .unwrap_or(false)
+    {
+        return CompactValue::Null;
+    }
+    // 未 finalize 的边缘路径：回退
+    if !col.pending.is_empty() {
+        return col
+            .get(offset)
+            .map(|v| super::utils::column_value_to_compact(&v))
+            .unwrap_or(CompactValue::Null);
+    }
+    // 主路径：typed buffer 下标直达
+    typed_get_compact(&col.data, offset)
+}
+
+/// TypedColumn 下标 → CompactValue（27 变体 → 8 变体，一次 match）
+#[inline]
+fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
+    match data {
+        // 整数（有符号）→ I64
+        TypedColumn::I4(buf) => {
+            let byte_idx = row / 2;
+            if byte_idx >= buf.len() {
+                return CompactValue::Null;
+            }
+            let packed = buf[byte_idx];
+            let nibble = if row % 2 == 0 {
+                (packed >> 4) & 0x0F
+            } else {
+                packed & 0x0F
+            };
+            let signed = if nibble >= 8 {
+                (nibble as i8) - 16
+            } else {
+                nibble as i8
+            };
+            CompactValue::I64(signed as i64)
+        }
+        TypedColumn::I8(v) => v.get(row).map(|&x| CompactValue::I64(x as i64)).unwrap_or(CompactValue::Null),
+        TypedColumn::I16(v) => v.get(row).map(|&x| CompactValue::I64(x as i64)).unwrap_or(CompactValue::Null),
+        TypedColumn::I32(v) => v.get(row).map(|&x| CompactValue::I64(x as i64)).unwrap_or(CompactValue::Null),
+        TypedColumn::I64(v) => v.get(row).copied().map(CompactValue::I64).unwrap_or(CompactValue::Null),
+        // 整数（无符号）→ U64
+        TypedColumn::U8(v) => v.get(row).map(|&x| CompactValue::U64(x as u64)).unwrap_or(CompactValue::Null),
+        TypedColumn::U16(v) => v.get(row).map(|&x| CompactValue::U64(x as u64)).unwrap_or(CompactValue::Null),
+        TypedColumn::U32(v) => v.get(row).map(|&x| CompactValue::U64(x as u64)).unwrap_or(CompactValue::Null),
+        TypedColumn::U64(v) => v.get(row).copied().map(CompactValue::U64).unwrap_or(CompactValue::Null),
+        // 浮点 → F64（F32 widen）
+        TypedColumn::F32(v) => v.get(row).map(|&x| CompactValue::F64(x as f64)).unwrap_or(CompactValue::Null),
+        TypedColumn::F64(v) => v.get(row).copied().map(CompactValue::F64).unwrap_or(CompactValue::Null),
+        // 时间（物理整数）→ I64
+        TypedColumn::Date(v) => v.get(row).map(|&x| CompactValue::I64(x as i64)).unwrap_or(CompactValue::Null),
+        TypedColumn::Time(v) => v.get(row).copied().map(CompactValue::I64).unwrap_or(CompactValue::Null),
+        TypedColumn::Timestamp(v) => v.get(row).copied().map(CompactValue::I64).unwrap_or(CompactValue::Null),
+        // Bool
+        TypedColumn::Bool(v) => v.get(row).copied().map(CompactValue::Bool).unwrap_or(CompactValue::Null),
+        // Str → SmallStr/String（复用现有优化逻辑）
+        TypedColumn::Str(v) => match v.get(row) {
+            Some(s) => str_to_compact(s),
+            None => CompactValue::Null,
+        },
+        // Bytes → String(hex)
+        TypedColumn::Bytes(v) => v
+            .get(row)
+            .map(|b| str_to_compact(&hex_encode(b)))
+            .unwrap_or(CompactValue::Null),
+        // Json → 解析失败回退 String
+        TypedColumn::Json(v) => match v.get(row) {
+            Some(b) => serde_json::from_slice::<Value>(b)
+                .map(CompactValue::Json)
+                .unwrap_or_else(|_| str_to_compact(&String::from_utf8_lossy(b).to_string())),
+            None => CompactValue::Null,
+        },
+        // 定点数 → I64（损失高位，一般够用）
+        TypedColumn::Decimal128(v) => v.get(row).map(|&x| CompactValue::I64(x as i64)).unwrap_or(CompactValue::Null),
+        // 标识符 / 网络 → String
+        TypedColumn::Uuid(v) => v.get(row).map(|&x| str_to_compact(&format!("{:032x}", x))).unwrap_or(CompactValue::Null),
+        TypedColumn::IPv4(v) => v.get(row).map(|&x| str_to_compact(&format!("{}", x))).unwrap_or(CompactValue::Null),
+        TypedColumn::IPv6(v) => v.get(row).map(|&x| str_to_compact(&format!("{:032x}", x))).unwrap_or(CompactValue::Null),
+        TypedColumn::MacAddr(v) => v.get(row).map(|&x| str_to_compact(&format!("{:012x}", x))).unwrap_or(CompactValue::Null),
+        // 几何 → String
+        TypedColumn::Point(v) => v
+            .get(row)
+            .map(|p| str_to_compact(&format!("{},{}", p[0], p[1])))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::Rect(v) => v
+            .get(row)
+            .map(|r| str_to_compact(&format!("{},{},{},{}", r[0], r[1], r[2], r[3])))
+            .unwrap_or(CompactValue::Null),
+    }
+}
+
+/// String → SmallStr（≤22B）或 String，复用现有 SmallStr 优化
+#[inline]
+fn str_to_compact(s: &str) -> CompactValue {
+    if let Some(ss) = SmallStr::new(s) {
+        CompactValue::SmallStr(ss)
+    } else {
+        CompactValue::String(s.to_string())
+    }
+}
+
+/// 轻量 hex 编码（避免引入 hex crate）
+#[inline]
+fn hex_encode(b: &[u8]) -> String {
+    let mut s = String::with_capacity(b.len() * 2);
+    for byte in b {
+        s.push_str(&format!("{:02x}", byte));
+    }
+    s
+}
 
 // ========================================================================
 // PaxBlock — 一个 PAX 块（1024 行，列式存储）
@@ -93,15 +224,11 @@ impl PaxBlock {
             }
             let mut values = smallvec::SmallVec::with_capacity(num_cols);
             for col_idx in 0..num_cols {
-                let cv =
-                    if col_idx < self.columns.len() && offset < self.columns[col_idx].row_count {
-                        self.columns[col_idx]
-                            .get(offset)
-                            .map(|v| super::utils::column_value_to_compact(&v))
-                            .unwrap_or(CompactValue::Null)
-                    } else {
-                        CompactValue::Null
-                    };
+                let cv = if col_idx < self.columns.len() {
+                    column_get_compact(&self.columns[col_idx], offset)
+                } else {
+                    CompactValue::Null
+                };
                 values.push(cv);
             }
             rows.push(Row {
@@ -126,15 +253,11 @@ impl PaxBlock {
             }
             let mut values = smallvec::SmallVec::with_capacity(num_proj);
             for &col_idx in col_indices {
-                let cv =
-                    if col_idx < self.columns.len() && offset < self.columns[col_idx].row_count {
-                        self.columns[col_idx]
-                            .get(offset)
-                            .map(|v| super::utils::column_value_to_compact(&v))
-                            .unwrap_or(CompactValue::Null)
-                    } else {
-                        CompactValue::Null
-                    };
+                let cv = if col_idx < self.columns.len() {
+                    column_get_compact(&self.columns[col_idx], offset)
+                } else {
+                    CompactValue::Null
+                };
                 values.push(cv);
             }
             rows.push(Row {
@@ -155,11 +278,8 @@ impl PaxBlock {
         let key = self.keys[offset];
         let mut values = smallvec::smallvec![];
         for (col_idx, _fname) in field_names.iter().enumerate() {
-            let cv = if col_idx < self.columns.len() && offset < self.columns[col_idx].row_count {
-                self.columns[col_idx]
-                    .get(offset)
-                    .map(|v| super::utils::column_value_to_compact(&v))
-                    .unwrap_or(CompactValue::Null)
+            let cv = if col_idx < self.columns.len() {
+                column_get_compact(&self.columns[col_idx], offset)
             } else {
                 CompactValue::Null
             };

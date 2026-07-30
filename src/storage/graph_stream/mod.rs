@@ -28,6 +28,9 @@ pub mod index;
 pub mod sketch;
 pub mod types;
 
+#[cfg(test)]
+mod tests;
+
 // 重新导出公共 API
 pub use index::{
     GraphStreamIndex, build_add_edge_response, build_degree_query_response,

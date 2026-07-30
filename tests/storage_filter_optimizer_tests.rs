@@ -29,8 +29,8 @@ fn make_test_ctx() -> TableFilterContext {
     // ZoneMap + Bloom per block
     for i in 0..10 {
         ctx.set_block_zone_map(i, "age", ZoneMap {
-            min: ColumnValue::Int64(i as i64 * 100),
-            max: ColumnValue::Int64(i as i64 * 100 + 99),
+            min: ColumnValue::I64(i as i64 * 100),
+            max: ColumnValue::I64(i as i64 * 100 + 99),
             null_count: 0,
             distinct_count: 100,
         });
@@ -47,12 +47,12 @@ fn make_test_ctx() -> TableFilterContext {
 
 #[test]
 fn test_filter_condition_types() {
-    let eq = FilterCondition::Eq { field: "name".into(), value: ColumnValue::String("alice".into()) };
+    let eq = FilterCondition::Eq { field: "name".into(), value: ColumnValue::Str("alice".into()) };
     assert!(eq.is_equality());
     assert!(!eq.is_range());
     assert_eq!(eq.field(), "name");
 
-    let gt = FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(25) };
+    let gt = FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(25) };
     assert!(gt.is_range());
     assert!(!gt.is_equality());
     assert_eq!(gt.numeric_range(), Some((26, i64::MAX)));
@@ -61,8 +61,8 @@ fn test_filter_condition_types() {
 #[test]
 fn test_filter_group() {
     let group = FilterGroup::new()
-        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(25) })
-        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::String("active".into()) });
+        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(25) })
+        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::Str("active".into()) });
 
     assert_eq!(group.conditions.len(), 2);
 
@@ -78,13 +78,13 @@ fn test_strategy_selection() {
 
     // 范围查询 → RangeOnly 或 FullCascade
     let range_group = FilterGroup::new()
-        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(250) });
+        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(250) });
     let strategy = select_strategy(&range_group, &ctx);
     assert!(matches!(strategy, FilterStrategy::RangeOnly | FilterStrategy::FullCascade));
 
     // 等值查询 → EqualityOnly 或 FullCascade
     let eq_group = FilterGroup::new()
-        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::String("active".into()) });
+        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::Str("active".into()) });
     let strategy = select_strategy(&eq_group, &ctx);
     assert!(matches!(strategy, FilterStrategy::EqualityOnly | FilterStrategy::FullCascade));
 
@@ -95,13 +95,13 @@ fn test_strategy_selection() {
 
 #[test]
 fn test_selectivity_estimation() {
-    let eq = FilterCondition::Eq { field: "name".into(), value: ColumnValue::String("alice".into()) };
+    let eq = FilterCondition::Eq { field: "name".into(), value: ColumnValue::Str("alice".into()) };
     let sel = estimate_selectivity(&eq, None);
     assert!(sel > 0.0 && sel <= 1.0);
 
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(1000),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(1000),
         null_count: 0,
         distinct_count: 500,
     };
@@ -110,8 +110,8 @@ fn test_selectivity_estimation() {
 
     let between = FilterCondition::Between {
         field: "age".into(),
-        low: ColumnValue::Int64(200),
-        high: ColumnValue::Int64(400),
+        low: ColumnValue::I64(200),
+        high: ColumnValue::I64(400),
     };
     let sel_range = estimate_selectivity(&between, Some(&zm));
     assert!(sel_range > 0.0 && sel_range < 1.0);
@@ -121,8 +121,8 @@ fn test_selectivity_estimation() {
 fn test_order_by_selectivity() {
     let ctx = make_test_ctx();
     let group = FilterGroup::new()
-        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::String("active".into()) })
-        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(50) });
+        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::Str("active".into()) })
+        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(50) });
 
     let order = order_by_selectivity(&group.conditions, &ctx);
     assert_eq!(order.len(), 2);
@@ -135,7 +135,7 @@ fn test_filter_optimizer_range_query() {
 
     // 查询 age > 250 → 应该只返回 block 3+
     let group = FilterGroup::new()
-        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(250) });
+        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(250) });
 
     let (candidates, stats) = optimizer.filter(&group, &ctx);
 
@@ -156,7 +156,7 @@ fn test_filter_optimizer_equality_query() {
 
     // 查询 status = "active" → Bloom 无法排除（active 在所有块中）
     let group = FilterGroup::new()
-        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::String("active".into()) });
+        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::Str("active".into()) });
 
     let (candidates, stats) = optimizer.filter(&group, &ctx);
     // Bloom 包含 "active" → 不排除
@@ -164,7 +164,7 @@ fn test_filter_optimizer_equality_query() {
 
     // 查询 status = "nonexistent" → Bloom 应排除所有块
     let group2 = FilterGroup::new()
-        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::String("nonexistent".into()) });
+        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::Str("nonexistent".into()) });
 
     let (candidates2, _) = optimizer.filter(&group2, &ctx);
     assert!(candidates2.is_empty(), "Bloom should exclude all blocks for nonexistent value");
@@ -177,8 +177,8 @@ fn test_filter_optimizer_combined_query() {
 
     // 混合查询: age > 200 AND status = "active"
     let group = FilterGroup::new()
-        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(200) })
-        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::String("active".into()) });
+        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(200) })
+        .and(FilterCondition::Eq { field: "status".into(), value: ColumnValue::Str("active".into()) });
 
     let (candidates, stats) = optimizer.filter(&group, &ctx);
 
@@ -203,7 +203,7 @@ fn test_filter_optimizer_stats() {
     let mut optimizer = FilterOptimizer::new();
 
     let group = FilterGroup::new()
-        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(500) });
+        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(500) });
 
     let (_, stats) = optimizer.filter(&group, &ctx);
 
@@ -215,16 +215,16 @@ fn test_filter_optimizer_stats() {
 
 #[test]
 fn test_evaluate_condition() {
-    let val = ColumnValue::Int64(42);
+    let val = ColumnValue::I64(42);
 
-    assert!(evaluate_condition(&val, &FilterCondition::Eq { field: "x".into(), value: ColumnValue::Int64(42) }));
-    assert!(!evaluate_condition(&val, &FilterCondition::Eq { field: "x".into(), value: ColumnValue::Int64(43) }));
-    assert!(evaluate_condition(&val, &FilterCondition::Gt { field: "x".into(), value: ColumnValue::Int64(40) }));
-    assert!(!evaluate_condition(&val, &FilterCondition::Gt { field: "x".into(), value: ColumnValue::Int64(42) }));
-    assert!(evaluate_condition(&val, &FilterCondition::Lt { field: "x".into(), value: ColumnValue::Int64(50) }));
-    assert!(evaluate_condition(&val, &FilterCondition::Between { field: "x".into(), low: ColumnValue::Int64(40), high: ColumnValue::Int64(50) }));
+    assert!(evaluate_condition(&val, &FilterCondition::Eq { field: "x".into(), value: ColumnValue::I64(42) }));
+    assert!(!evaluate_condition(&val, &FilterCondition::Eq { field: "x".into(), value: ColumnValue::I64(43) }));
+    assert!(evaluate_condition(&val, &FilterCondition::Gt { field: "x".into(), value: ColumnValue::I64(40) }));
+    assert!(!evaluate_condition(&val, &FilterCondition::Gt { field: "x".into(), value: ColumnValue::I64(42) }));
+    assert!(evaluate_condition(&val, &FilterCondition::Lt { field: "x".into(), value: ColumnValue::I64(50) }));
+    assert!(evaluate_condition(&val, &FilterCondition::Between { field: "x".into(), low: ColumnValue::I64(40), high: ColumnValue::I64(50) }));
 
-    let str_val = ColumnValue::String("hello world".into());
+    let str_val = ColumnValue::Str("hello world".into());
     assert!(evaluate_condition(&str_val, &FilterCondition::Contains { field: "x".into(), pattern: "world".into() }));
     assert!(!evaluate_condition(&str_val, &FilterCondition::Contains { field: "x".into(), pattern: "xyz".into() }));
 }
@@ -233,27 +233,27 @@ fn test_evaluate_condition() {
 fn test_filter_rows() {
     let rows = vec![
         HashMap::from([
-            ("name".into(), ColumnValue::String("Alice".into())),
-            ("age".into(), ColumnValue::Int64(25)),
+            ("name".into(), ColumnValue::Str("Alice".into())),
+            ("age".into(), ColumnValue::I64(25)),
         ]),
         HashMap::from([
-            ("name".into(), ColumnValue::String("Bob".into())),
-            ("age".into(), ColumnValue::Int64(30)),
+            ("name".into(), ColumnValue::Str("Bob".into())),
+            ("age".into(), ColumnValue::I64(30)),
         ]),
         HashMap::from([
-            ("name".into(), ColumnValue::String("Charlie".into())),
-            ("age".into(), ColumnValue::Int64(35)),
+            ("name".into(), ColumnValue::Str("Charlie".into())),
+            ("age".into(), ColumnValue::I64(35)),
         ]),
     ];
 
     let conditions = FilterGroup::new()
-        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(28) });
+        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(28) });
 
     let result = filter_rows(&rows, &conditions);
     assert_eq!(result, vec![1, 2]);
 
     let conditions2 = FilterGroup::new()
-        .and(FilterCondition::Eq { field: "name".into(), value: ColumnValue::String("Alice".into()) });
+        .and(FilterCondition::Eq { field: "name".into(), value: ColumnValue::Str("Alice".into()) });
 
     let result2 = filter_rows(&rows, &conditions2);
     assert_eq!(result2, vec![0]);
@@ -277,8 +277,8 @@ fn test_filter_stats_pruning_rate() {
 fn test_between_numeric_range() {
     let cond = FilterCondition::Between {
         field: "age".into(),
-        low: ColumnValue::Int64(20),
-        high: ColumnValue::Int64(40),
+        low: ColumnValue::I64(20),
+        high: ColumnValue::I64(40),
     };
     assert_eq!(cond.numeric_range(), Some((20, 40)));
 }
@@ -289,7 +289,7 @@ fn test_optimizer_reset_stats() {
     let ctx = make_test_ctx();
 
     let group = FilterGroup::new()
-        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(500) });
+        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(500) });
     optimizer.filter(&group, &ctx);
     assert!(optimizer.stats().queries_processed > 0);
 
@@ -304,13 +304,13 @@ fn test_optimizer_multiple_queries() {
 
     // 查询 1: age > 800 → 应只剩最后几个块
     let g1 = FilterGroup::new()
-        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(800) });
+        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(800) });
     let (c1, _) = optimizer.filter(&g1, &ctx);
     assert!(c1.len() <= 3, "age>800 should have very few candidates");
 
     // 查询 2: age > 0 → 几乎不剪枝
     let g2 = FilterGroup::new()
-        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(0) });
+        .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(0) });
     let (c2, _) = optimizer.filter(&g2, &ctx);
     assert!(c2.len() >= 9, "age>0 should have most blocks");
 

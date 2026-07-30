@@ -28,10 +28,9 @@ impl Index {
         let h = hash_key(key);
         let shard = &self.shards[self.shard_index(h)];
 
-        // 智能预扩容：负载因子 > 60% 时主动扩容，避免探测链随负载升高退化为 O(n)
-        // 原逻辑仅靠 NeedGrow 被动触发（探测链耗尽时表已 ~100%），60%→100% 区间每次插入
-        // 都承受过长探测。预扩容使单条路径始终保持 < 60% 负载，探测 O(1)。
-        if shard.inner.read().load_factor() > 0.6 {
+        // 预扩容：负载因子 > 75% 时主动扩容（Swiss Table 线性探测性能拐点）
+        // 原 0.6 阈值 + 4x 扩容导致稳态负载因子仅 ~18.6%，内存浪费严重
+        if shard.inner.read().load_factor() > 0.75 {
             let mut inner = shard.inner.write();
             Self::grow(&mut inner);
         }

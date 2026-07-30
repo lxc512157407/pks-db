@@ -76,7 +76,7 @@ fn vector_search_with_top_k_u64_max() {
         operation: DsqpOperation::VectorSearch,
         table: "embeddings".to_string(),
         vector: Some(vec![0.1, 0.2, 0.3]),
-        top_k: Some(u64::MAX),
+        top_k: Some(usize::MAX),
         ..Default::default()
     };
 
@@ -90,10 +90,10 @@ fn vector_search_with_top_k_u64_max() {
 #[test]
 fn score_threshold_nan_infinity() {
     // 测试：浮点数特殊值 NaN 和 Infinity
-    let invalid_scores = vec![
-        f64::NAN,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
+    let invalid_scores: Vec<f32> = vec![
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
     ];
 
     for score_threshold in invalid_scores {
@@ -133,7 +133,7 @@ fn filters_with_deep_nesting_exactly_at_limit() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: exactly_4_levels.as_object().unwrap().clone(),
+        filters: exactly_4_levels.as_object().unwrap().iter().map(|(k,v)| (k.clone(), v.clone())).collect(),
         ..Default::default()
     };
 
@@ -159,7 +159,7 @@ fn filters_with_deep_nesting_exceeds_by_one() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: exceeds_by_1.as_object().unwrap().clone(),
+        filters: exceeds_by_1.as_object().unwrap().iter().map(|(k,v)| (k.clone(), v.clone())).collect(),
         ..Default::default()
     };
 
@@ -178,7 +178,7 @@ fn filters_with_wide_shallow_structure() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: wide_object,
+        filters: wide_object.into_iter().collect(),
         ..Default::default()
     };
 
@@ -227,7 +227,11 @@ fn empty_string_fields_everywhere() {
             map.insert("".to_string(), json!("")); // 空键值对
             map
         },
-        fields: vec!["".to_string()], // 空字段名
+        fields: {
+            let mut m = std::collections::HashMap::new();
+            m.insert("".to_string(), vec!["".to_string()]);
+            m
+        }, // 空字段名
         ..Default::default()
     };
 
@@ -254,7 +258,7 @@ fn field_names_with_unicode_homoglyphs() {
         let req = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "test".to_string(),
-            fields: vec![field_name.to_string()],
+            fields: std::collections::HashMap::from([("test".to_string(), vec![field_name.to_string()])]),
             ..Default::default()
         };
 
@@ -392,8 +396,8 @@ fn operation_with_wrong_table_semantics() {
 
     for (operation, table) in mismatched_requests {
         let req = DsqpRequest {
-            operation,
-            table,
+            operation: operation.clone(),
+            table: table.clone(),
             ..Default::default()
         };
 
@@ -411,10 +415,11 @@ fn aggregate_with_missing_required_fields() {
     let invalid_aggregates = vec![
         // 缺少aggregate spec
         (DsqpOperation::Aggregate, None),
-        // 空fields列表但需要聚合
+        // 空aggregates列表但需要聚合
         (DsqpOperation::Aggregate, Some(types::AggregateSpec {
-            fields: vec![],
+            aggregates: vec![],
             group_by: vec![],
+            having: std::collections::HashMap::new(),
         })),
     ];
 
@@ -463,7 +468,7 @@ fn graph_operations_without_required_fields() {
 
     for (operation, src, dst, weight) in graph_ops_missing_fields {
         let req = DsqpRequest {
-            operation,
+            operation: operation.clone(),
             table: "knowledge_graph".to_string(),
             src,
             dst,
@@ -558,7 +563,7 @@ fn very_long_field_names() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        fields: vec![long_field_name.clone()],
+        fields: std::collections::HashMap::from([("test".to_string(), vec![long_field_name.clone()])]),
         ..Default::default()
     };
 
@@ -623,7 +628,7 @@ fn massive_fields_array() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        fields: massive_fields,
+        fields: std::collections::HashMap::from([("test".to_string(), massive_fields)]),
         ..Default::default()
     };
 
@@ -651,7 +656,7 @@ fn zero_width_joiner_injection() {
         let req = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "test".to_string(),
-            fields: vec![zero_width_str.to_string()],
+            fields: std::collections::HashMap::from([("".to_string(), vec![zero_width_str.to_string()])]),
             ..Default::default()
         };
 
@@ -696,7 +701,7 @@ proptest! {
     #[test]
     fn prop_vector_dimension_consistency(
         vec_size in 1usize..1000usize,
-        top_k in 1u64..1000u64,
+        top_k in 1usize..1000usize,
     ) {
         // 创建指定大小的向量
         let vector: Vec<f32> = (0..vec_size).map(|i| i as f32 / 1000.0).collect();
@@ -712,7 +717,7 @@ proptest! {
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
 
         // 测试：向量和top_k的数学关系
-        if top_k as usize > vec_size && top_k > 1000 {
+        if top_k > vec_size && top_k > 1000 {
             // 极端情况：top_k超过向量维度
             prop_assert!(result.is_err() || result.is_ok(),
                         "Should handle top_k > vector dimension");
@@ -818,11 +823,11 @@ fn error_suggestion_with_very_long_message() {
     let error = DsqpError {
         code: DsqpErrorCode::EngineError,
         message: very_long_message.clone(),
+        detail: None,
         suggestion: Some(DsqpSuggestion {
-            action: "retry".to_string(),
-            details: "Try again later".to_string(),
+            message: "retry".to_string(),
+            corrected_query: None,
         }),
-        retryable: true,
     };
 
     // Bug检查：超长消息应该被处理
@@ -910,7 +915,7 @@ fn ttl_value_boundaries() {
 #[test]
 fn score_threshold_extreme_values() {
     // 测试：score_threshold的极端浮点值
-    let extreme_scores = vec![
+    let extreme_scores: Vec<f32> = vec![
         -1.0,           // 负值
         0.0,            // 零
         0.5,            // 中间值
@@ -918,9 +923,9 @@ fn score_threshold_extreme_values() {
         1.5,            // 超过一
         100.0,          // 大值
         -100.0,         // 大负值
-        f64::MIN_POSITIVE, // 最小正浮点数
-        f64::MAX,       // 最大浮点数
-        f64::EPSILON,   // 机器精度
+        f32::MIN_POSITIVE, // 最小正浮点数
+        f32::MAX,       // 最大浮点数
+        f32::EPSILON,   // 机器精度
     ];
 
     for score in extreme_scores {

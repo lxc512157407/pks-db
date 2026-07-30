@@ -72,7 +72,7 @@ fn vector_search_top_k_extreme_value() {
         operation: DsqpOperation::VectorSearch,
         table: "embeddings".to_string(),
         vector: Some(vec![0.1, 0.2, 0.3]),
-        top_k: Some(u64::MAX),
+        top_k: Some(usize::MAX),
         ..Default::default()
     };
 
@@ -94,7 +94,7 @@ fn score_threshold_special_float_values() {
             operation: DsqpOperation::VectorSearch,
             table: "embeddings".to_string(),
             vector: Some(vec![0.1, 0.2, 0.3]),
-            score_threshold: Some(value),
+            score_threshold: Some(value as f32),
             ..Default::default()
         };
 
@@ -123,7 +123,7 @@ fn filters_depth_exactly_4_levels() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: deep_4.as_object().unwrap().clone(),
+        filters: deep_4.as_object().unwrap().clone().into_iter().collect(),
         ..Default::default()
     };
 
@@ -149,7 +149,7 @@ fn filters_depth_exceeds_by_one() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: deep_5.as_object().unwrap().clone(),
+        filters: deep_5.as_object().unwrap().clone().into_iter().collect(),
         ..Default::default()
     };
 
@@ -168,7 +168,7 @@ fn wide_shallow_structure_100_keys() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: wide_object,
+        filters: wide_object.into_iter().collect(),
         ..Default::default()
     };
 
@@ -369,7 +369,7 @@ fn operation_table_mismatch() {
 
     for (operation, table) in test_cases {
         let req = DsqpRequest {
-            operation,
+            operation: operation.clone(),
             table: table.to_string(),
             ..Default::default()
         };
@@ -383,8 +383,9 @@ fn operation_table_mismatch() {
 fn aggregate_missing_required_fields() {
     // 测试聚合操作缺少必需字段
     let invalid_aggregate = types::AggregateSpec {
-        fields: std::collections::HashMap::new(),
+        aggregates: vec![],
         group_by: vec![],
+        having: std::collections::HashMap::new(),
     };
 
     let req = DsqpRequest {
@@ -426,7 +427,7 @@ fn graph_operations_missing_required_fields() {
 
     for (operation, src, dst, weight) in test_cases {
         let req = DsqpRequest {
-            operation,
+            operation: operation.clone(),
             table: "knowledge_graph".to_string(),
             src,
             dst,
@@ -625,11 +626,11 @@ fn error_with_very_long_message() {
     let error = DsqpError {
         code: DsqpErrorCode::EngineError,
         message: long_message.clone(),
+        detail: None,
         suggestion: Some(DsqpSuggestion {
-            action: "retry".to_string(),
-            details: "Try again".to_string(),
+            message: "retry".to_string(),
+            corrected_query: None,
         }),
-        retryable: true,
     };
 
     let response = DsqpResponse::err("select", "test", error);
@@ -859,7 +860,7 @@ fn transaction_operations_table_semantics() {
         };
 
         let req_without_table = DsqpRequest {
-            operation,
+            operation: operation.clone(),
             table: "".to_string(),
             ..Default::default()
         };

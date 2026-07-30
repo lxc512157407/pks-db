@@ -146,6 +146,8 @@ fn build_entity_community_map(communities: &[Community]) -> HashMap<&str, usize>
 }
 
 /// BFS 检查两实体间是否存在路径
+///
+/// [KG-plan Phase 2] 走 CSR 邻居查找（neighbor_entities），跳过 Triple 重建
 pub(crate) fn has_path(kg: &KnowledgeGraph, start: &str, target: &str, max_depth: usize) -> bool {
     if start == target {
         return true;
@@ -161,16 +163,7 @@ pub(crate) fn has_path(kg: &KnowledgeGraph, start: &str, target: &str, max_depth
             continue;
         }
 
-        // 走邻居索引，避免每层 BFS 都对全图谱做 O(N) 扫描
-        for triple in kg.find_neighbors(&entity) {
-            let neighbor = if triple.subject == entity {
-                triple.object.clone()
-            } else if triple.object == entity {
-                triple.subject.clone()
-            } else {
-                continue;
-            };
-
+        for neighbor in kg.neighbor_entities(&entity) {
             if neighbor == target {
                 return true;
             }

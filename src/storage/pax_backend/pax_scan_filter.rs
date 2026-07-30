@@ -118,6 +118,64 @@ impl super::PaxTable {
         Some(rows)
     }
 
+    /// SIMD 快路径：根据 FilterOp 选择对应的 SIMD 比较操作
+    /// 支持 Eq/Ne/Gt/Gte/Lt/Lte（阈值可精确表示为 i64 时），其他返回 None
+    fn simd_scan_block_op(
+        block: &super::pax_blocks::PaxBlock,
+        col_idx: usize,
+        op: &crate::protocol::FilterOp,
+        field_names_arc: &Arc<Vec<String>>,
+        num_fields: usize,
+    ) -> Option<Vec<Row>> {
+        use super::utils::{SimdCmp, simd_filter_i64};
+
+        if col_idx >= block.columns.len() {
+            return None;
+        }
+
+        // 将 FilterOp 映射到 (target_i64, SimdCmp)，非数值操作返回 None
+        let (target, cmp) = match op {
+            crate::protocol::FilterOp::Eq(v) => {
+                (v.as_i64()?, SimdCmp::Eq)
+            }
+            crate::protocol::FilterOp::Ne(v) => {
+                (v.as_i64()?, SimdCmp::Ne)
+            }
+            crate::protocol::FilterOp::Gt(n) => {
+                // f64 → i64，截断检查：非整数不走 SIMD
+                if n.fract() != 0.0 || !n.is_finite() { return None; }
+                (*n as i64, SimdCmp::Gt)
+            }
+            crate::protocol::FilterOp::Gte(n) => {
+                if n.fract() != 0.0 || !n.is_finite() { return None; }
+                (*n as i64, SimdCmp::Gte)
+            }
+            crate::protocol::FilterOp::Lt(n) => {
+                if n.fract() != 0.0 || !n.is_finite() { return None; }
+                (*n as i64, SimdCmp::Lt)
+            }
+            crate::protocol::FilterOp::Lte(n) => {
+                if n.fract() != 0.0 || !n.is_finite() { return None; }
+                (*n as i64, SimdCmp::Lte)
+            }
+            _ => return None, // In/Nin/Like/Like/IsNull/Exists/Regex/Between 等不支持
+        };
+
+        let matched = simd_filter_i64(&block.columns[col_idx], target, cmp);
+        let mut rows = Vec::new();
+        for offset in matched {
+            if offset >= block.row_count || block.deleted[offset] {
+                continue;
+            }
+            rows.push(Row {
+                key: block.keys[offset],
+                field_names: Arc::clone(field_names_arc),
+                values: Self::assemble_row_values(block, offset, num_fields),
+            });
+        }
+        Some(rows)
+    }
+
     // ---- 标量回退过滤路径 ----
 
     /// 逐行检查所有过滤条件（等值 + 范围），适用于多条件或非 Int64 类型。
@@ -173,14 +231,10 @@ impl super::PaxTable {
         if Self::bloom_rejects_block(block, filters) {
             return Vec::new();
         }
-        // SIMD 快路径：单个 Int64 等值
+        // SIMD 快路径：单个 Int64 条件（Eq/Ne/Gt/Gte/Lt/Lte）
         if filter_specs.len() == 1 {
             let (col_idx, op) = &filter_specs[0];
-            if let crate::protocol::FilterOp::Eq(v) = op
-                && let Some(target) = v.as_i64()
-                && let Some(rows) =
-                    Self::simd_scan_block(block, *col_idx, target, field_names_arc, num_fields)
-            {
+            if let Some(rows) = Self::simd_scan_block_op(block, *col_idx, op, field_names_arc, num_fields) {
                 return rows;
             }
         }

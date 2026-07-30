@@ -38,6 +38,11 @@ name = "sm9_benchmark"
 path = "src/bin/sm9_benchmark.rs"
 
 [[bin]]
+name = "stage_timer"
+path = "src/bin/stage_timer.rs"
+required-features = ["manual-bench"]
+
+[[bin]]
 name = "pks-cli"
 path = "src/cli/main.rs"
 
@@ -80,6 +85,8 @@ full = ["http-server", "remote-embed", "sec-xinchuang"]
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+# SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）
+simd-json = "0.14"
 # 检测 TOML 中被忽略的未知字段并发出 Warning（向后兼容，铁律 1.8.5）
 serde_ignored = "0.1"
 # TOML 配置文件解析
@@ -278,6 +285,18 @@ required-features = ["manual-bench", "sql-full"]
 # Arc<str> vs String 性能基准测试（验证filter_id场景优化效果）
 [[bench]]
 name = "arc_str_vs_string_benchmark"
+harness = false
+required-features = ["manual-bench"]
+
+# 列存引擎性能基准（批量写/聚合/SIMD/零拷贝）
+[[bench]]
+name = "columnar_perf_benchmark"
+harness = false
+required-features = ["manual-bench"]
+
+# 工业级对标压测（上线前必做：读写混合/fsync/内存/恢复/1亿行写入）
+[[bench]]
+name = "industrial_stress_bench"
 harness = false
 required-features = ["manual-bench"]
 

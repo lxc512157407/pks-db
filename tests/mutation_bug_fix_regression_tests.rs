@@ -131,13 +131,13 @@ fn regression_zone_map_float_precision() {
     use pks_db::storage::columnar_store::ColumnValue;
     use pks_db::storage::zone_map::ZoneMap;
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.1),
-        max: ColumnValue::Float64(0.3),
+        min: ColumnValue::F64(0.1),
+        max: ColumnValue::F64(0.3),
         null_count: 0,
         distinct_count: 10,
     };
     assert!(
-        zm.may_contain(&ColumnValue::Float64(0.1 + 0.2)),
+        zm.may_contain(&ColumnValue::F64(0.1 + 0.2)),
         "0.1+0.2 应在 [0.1, 0.3] 范围内"
     );
 }

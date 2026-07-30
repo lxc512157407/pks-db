@@ -16,8 +16,8 @@ use pks_db::storage::zone_map::ZoneMap;
 
 fn zm_range(min: f64, max: f64) -> ZoneMap {
     ZoneMap {
-        min: ColumnValue::Float64(min),
-        max: ColumnValue::Float64(max),
+        min: ColumnValue::F64(min),
+        max: ColumnValue::F64(max),
         null_count: 0,
         distinct_count: 0,
     }
@@ -80,7 +80,7 @@ fn filter_increments_queries_processed() {
     ctx.set_block_zone_map(2, "x", zm_range(0.0, 100.0));
     let cond = FilterGroup::new().and(FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Int64(50),
+        value: ColumnValue::I64(50),
     });
     opt.filter(&cond, &ctx);
     assert_eq!(opt.stats().queries_processed, 1);
@@ -95,7 +95,7 @@ fn filter_increments_queries_processed() {
 fn filter_no_indexes_full_scan() {
     let mut opt = FilterOptimizer::new();
     let ctx = make_ctx(4);
-    let cond = FilterGroup::eq("x", ColumnValue::Int64(1));
+    let cond = FilterGroup::eq("x", ColumnValue::I64(1));
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands.len(), 4, "FullScan 应返回全部块");
 }
@@ -112,7 +112,7 @@ fn filter_zone_map_gt_prunes_blocks() {
     ctx.set_block_zone_map(2, "age", zm_range(0.0, 10.0));
     let cond = FilterGroup::new().and(FilterCondition::Gt {
         field: "age".into(),
-        value: ColumnValue::Int64(20),
+        value: ColumnValue::I64(20),
     });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands, vec![1]);
@@ -127,7 +127,7 @@ fn filter_zone_map_gte_prunes_blocks() {
     ctx.set_block_zone_map(1, "score", zm_range(0.0, 20.0));
     let cond = FilterGroup::new().and(FilterCondition::Gte {
         field: "score".into(),
-        value: ColumnValue::Int64(10),
+        value: ColumnValue::I64(10),
     });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands.len(), 2);
@@ -143,7 +143,7 @@ fn filter_zone_map_lt_prunes_blocks() {
     ctx.set_block_zone_map(2, "val", zm_range(5.0, 15.0));
     let cond = FilterGroup::new().and(FilterCondition::Lt {
         field: "val".into(),
-        value: ColumnValue::Int64(20),
+        value: ColumnValue::I64(20),
     });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands.len(), 2);
@@ -160,7 +160,7 @@ fn filter_zone_map_lte_prunes_blocks() {
     ctx.set_block_zone_map(1, "val", zm_range(20.0, 30.0));
     let cond = FilterGroup::new().and(FilterCondition::Lte {
         field: "val".into(),
-        value: ColumnValue::Int64(10),
+        value: ColumnValue::I64(10),
     });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands, vec![0]);
@@ -176,8 +176,8 @@ fn filter_zone_map_between_prunes_blocks() {
     ctx.set_block_zone_map(2, "x", zm_range(15.0, 25.0));
     let cond = FilterGroup::new().and(FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(8),
-        high: ColumnValue::Int64(22),
+        low: ColumnValue::I64(8),
+        high: ColumnValue::I64(22),
     });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands.len(), 2);
@@ -193,7 +193,7 @@ fn filter_zone_map_missing_field_passes() {
     ctx.set_block_zone_map(0, "other", zm_range(0.0, 10.0));
     let cond = FilterGroup::new().and(FilterCondition::Gt {
         field: "age".into(),
-        value: ColumnValue::Int64(100),
+        value: ColumnValue::I64(100),
     });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands.len(), 2);
@@ -252,7 +252,7 @@ fn filter_bloom_hit_passes() {
     let mut bloom = FieldBloomFilters::new();
     bloom.insert("name", "alice", 100);
     ctx.set_block_bloom(0, bloom);
-    let cond = FilterGroup::eq("name", ColumnValue::String("alice".into()));
+    let cond = FilterGroup::eq("name", ColumnValue::Str("alice".into()));
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands, vec![0]);
 }
@@ -265,7 +265,7 @@ fn filter_bloom_miss_prunes() {
     let mut bloom = FieldBloomFilters::new();
     bloom.insert("name", "alice", 100);
     ctx.set_block_bloom(0, bloom);
-    let cond = FilterGroup::eq("name", ColumnValue::String("bob".into()));
+    let cond = FilterGroup::eq("name", ColumnValue::Str("bob".into()));
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert!(cands.is_empty());
 }
@@ -275,7 +275,7 @@ fn filter_bloom_miss_prunes() {
 fn filter_no_bloom_passes() {
     let mut opt = FilterOptimizer::new();
     let ctx = make_ctx(2);
-    let cond = FilterGroup::eq("name", ColumnValue::String("missing".into()));
+    let cond = FilterGroup::eq("name", ColumnValue::Str("missing".into()));
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands.len(), 2);
 }
@@ -288,7 +288,7 @@ fn filter_bloom_no_field_passes() {
     let mut bloom = FieldBloomFilters::new();
     bloom.insert("other_field", "x", 100);
     ctx.set_block_bloom(0, bloom);
-    let cond = FilterGroup::eq("name", ColumnValue::String("alice".into()));
+    let cond = FilterGroup::eq("name", ColumnValue::Str("alice".into()));
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands, vec![0]);
 }
@@ -310,7 +310,7 @@ fn filter_aeris_range_hit_passes() {
     ctx.set_block_zone_map(2, "age", zm_range(0.0, 100.0));
     let cond = FilterGroup::new().and(FilterCondition::Gt {
         field: "age".into(),
-        value: ColumnValue::Int64(3),
+        value: ColumnValue::I64(3),
     });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands.len(), 3);
@@ -329,7 +329,7 @@ fn filter_aeris_excludes_blocks() {
     ctx.set_block_zone_map(1, "age", zm_range(100.0, 200.0));
     let cond = FilterGroup::new().and(FilterCondition::Gt {
         field: "age".into(),
-        value: ColumnValue::Int64(50),
+        value: ColumnValue::I64(50),
     });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands, vec![1]);
@@ -349,11 +349,11 @@ fn filter_two_zone_map_conditions_and() {
     let cond = FilterGroup::new()
         .and(FilterCondition::Gt {
             field: "a".into(),
-            value: ColumnValue::Int64(15),
+            value: ColumnValue::I64(15),
         })
         .and(FilterCondition::Lt {
             field: "b".into(),
-            value: ColumnValue::Int64(50),
+            value: ColumnValue::I64(50),
         });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands, vec![1]);
@@ -373,9 +373,9 @@ fn filter_eq_and_gt_combination() {
     ctx.set_block_bloom(0, bloom0);
     ctx.set_block_bloom(1, bloom1);
     let cond =
-        FilterGroup::eq("name", ColumnValue::String("alice".into())).and(FilterCondition::Gt {
+        FilterGroup::eq("name", ColumnValue::Str("alice".into())).and(FilterCondition::Gt {
             field: "age".into(),
-            value: ColumnValue::Int64(5),
+            value: ColumnValue::I64(5),
         });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands, vec![0]);
@@ -394,7 +394,7 @@ fn stats_reflects_filter_results() {
     ctx.set_block_zone_map(3, "a", zm_range(0.0, 100.0));
     let cond = FilterGroup::new().and(FilterCondition::Gt {
         field: "a".into(),
-        value: ColumnValue::Int64(50),
+        value: ColumnValue::I64(50),
     });
     opt.filter(&cond, &ctx);
     let s = opt.stats();
@@ -412,7 +412,7 @@ fn reset_stats_clears_all_fields() {
     ctx.set_block_zone_map(2, "a", zm_range(0.0, 100.0));
     let cond = FilterGroup::new().and(FilterCondition::Gt {
         field: "a".into(),
-        value: ColumnValue::Int64(50),
+        value: ColumnValue::I64(50),
     });
     opt.filter(&cond, &ctx);
     assert_eq!(opt.stats().queries_processed, 1);
@@ -466,7 +466,7 @@ fn aeris_contribution_zero_blocks_returns_zero() {
 fn filter_condition_field_returns_name() {
     let c = FilterCondition::Eq {
         field: "age".into(),
-        value: ColumnValue::Int64(25),
+        value: ColumnValue::I64(25),
     };
     assert_eq!(c.field(), "age");
 }
@@ -476,7 +476,7 @@ fn filter_condition_field_returns_name() {
 fn filter_condition_field_gt() {
     let c = FilterCondition::Gt {
         field: "score".into(),
-        value: ColumnValue::Float64(3.5),
+        value: ColumnValue::F64(3.5),
     };
     assert_eq!(c.field(), "score");
 }
@@ -498,7 +498,7 @@ fn filter_condition_field_contains() {
 fn is_range_gt_returns_true() {
     let c = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Int64(1),
+        value: ColumnValue::I64(1),
     };
     assert!(c.is_range());
 }
@@ -508,7 +508,7 @@ fn is_range_gt_returns_true() {
 fn is_range_eq_returns_false() {
     let c = FilterCondition::Eq {
         field: "x".into(),
-        value: ColumnValue::Int64(1),
+        value: ColumnValue::I64(1),
     };
     assert!(!c.is_range());
 }
@@ -518,7 +518,7 @@ fn is_range_eq_returns_false() {
 fn is_equality_eq_returns_true() {
     let c = FilterCondition::Eq {
         field: "x".into(),
-        value: ColumnValue::Int64(1),
+        value: ColumnValue::I64(1),
     };
     assert!(c.is_equality());
 }
@@ -528,7 +528,7 @@ fn is_equality_eq_returns_true() {
 fn is_equality_gt_returns_false() {
     let c = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Int64(1),
+        value: ColumnValue::I64(1),
     };
     assert!(!c.is_equality());
 }
@@ -540,7 +540,7 @@ fn is_equality_gt_returns_false() {
 fn numeric_range_gt_i64() {
     let c = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Int64(5),
+        value: ColumnValue::I64(5),
     };
     assert_eq!(c.numeric_range(), Some((6, i64::MAX)));
 }
@@ -553,7 +553,7 @@ fn numeric_range_gt_i64() {
 fn numeric_range_gte_f64() {
     let c = FilterCondition::Gte {
         field: "x".into(),
-        value: ColumnValue::Float64(3.7),
+        value: ColumnValue::F64(3.7),
     };
     assert_eq!(c.numeric_range(), Some((4, i64::MAX)));
 }
@@ -563,7 +563,7 @@ fn numeric_range_gte_f64() {
 fn numeric_range_lt_i64() {
     let c = FilterCondition::Lt {
         field: "x".into(),
-        value: ColumnValue::Int64(10),
+        value: ColumnValue::I64(10),
     };
     assert_eq!(c.numeric_range(), Some((i64::MIN, 9)));
 }
@@ -573,8 +573,8 @@ fn numeric_range_lt_i64() {
 fn numeric_range_between_i64() {
     let c = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(5),
-        high: ColumnValue::Int64(15),
+        low: ColumnValue::I64(5),
+        high: ColumnValue::I64(15),
     };
     assert_eq!(c.numeric_range(), Some((5, 15)));
 }
@@ -584,7 +584,7 @@ fn numeric_range_between_i64() {
 fn numeric_range_eq_returns_none() {
     let c = FilterCondition::Eq {
         field: "x".into(),
-        value: ColumnValue::Int64(1),
+        value: ColumnValue::I64(1),
     };
     assert_eq!(c.numeric_range(), None);
 }
@@ -604,7 +604,7 @@ fn numeric_range_contains_returns_none() {
 /// eq() 创建单条件组
 #[test]
 fn filter_group_eq_builder() {
-    let g = FilterGroup::eq("name", ColumnValue::String("alice".into()));
+    let g = FilterGroup::eq("name", ColumnValue::Str("alice".into()));
     assert_eq!(g.conditions.len(), 1);
     assert_eq!(g.conditions[0].field(), "name");
 }
@@ -615,11 +615,11 @@ fn filter_group_and_chaining() {
     let g = FilterGroup::new()
         .and(FilterCondition::Eq {
             field: "a".into(),
-            value: ColumnValue::Int64(1),
+            value: ColumnValue::I64(1),
         })
         .and(FilterCondition::Gt {
             field: "b".into(),
-            value: ColumnValue::Int64(10),
+            value: ColumnValue::I64(10),
         });
     assert_eq!(g.conditions.len(), 2);
     assert_eq!(g.conditions[0].field(), "a");
@@ -632,15 +632,15 @@ fn group_by_field_groups_conditions() {
     let g = FilterGroup::new()
         .and(FilterCondition::Gt {
             field: "age".into(),
-            value: ColumnValue::Int64(18),
+            value: ColumnValue::I64(18),
         })
         .and(FilterCondition::Lt {
             field: "age".into(),
-            value: ColumnValue::Int64(65),
+            value: ColumnValue::I64(65),
         })
         .and(FilterCondition::Eq {
             field: "name".into(),
-            value: ColumnValue::String("alice".into()),
+            value: ColumnValue::Str("alice".into()),
         });
     let groups = g.group_by_field();
     assert_eq!(groups.len(), 2);
@@ -698,11 +698,11 @@ fn select_strategy_aeris_and_bloom_full_cascade() {
     let cond = FilterGroup::new()
         .and(FilterCondition::Gt {
             field: "age".into(),
-            value: ColumnValue::Int64(5),
+            value: ColumnValue::I64(5),
         })
         .and(FilterCondition::Eq {
             field: "name".into(),
-            value: ColumnValue::String("x".into()),
+            value: ColumnValue::Str("x".into()),
         });
     assert_eq!(select_strategy(&cond, &ctx), FilterStrategy::FullCascade);
 }
@@ -716,7 +716,7 @@ fn select_strategy_aeris_only_range_only() {
     ctx.set_aeris("age", aeris);
     let cond = FilterGroup::new().and(FilterCondition::Gt {
         field: "age".into(),
-        value: ColumnValue::Int64(5),
+        value: ColumnValue::I64(5),
     });
     assert_eq!(select_strategy(&cond, &ctx), FilterStrategy::RangeOnly);
 }
@@ -728,7 +728,7 @@ fn select_strategy_bloom_only_equality_only() {
     let mut bloom = FieldBloomFilters::new();
     bloom.insert("name", "x", 100);
     ctx.set_block_bloom(0, bloom);
-    let cond = FilterGroup::eq("name", ColumnValue::String("x".into()));
+    let cond = FilterGroup::eq("name", ColumnValue::Str("x".into()));
     assert_eq!(select_strategy(&cond, &ctx), FilterStrategy::EqualityOnly);
 }
 
@@ -739,7 +739,7 @@ fn select_strategy_zone_map_only() {
     ctx.set_block_zone_map(0, "age", zm_range(0.0, 100.0));
     let cond = FilterGroup::new().and(FilterCondition::Gt {
         field: "age".into(),
-        value: ColumnValue::Int64(50),
+        value: ColumnValue::I64(50),
     });
     assert_eq!(select_strategy(&cond, &ctx), FilterStrategy::ZoneMapOnly);
 }
@@ -750,7 +750,7 @@ fn select_strategy_no_indexes_full_scan() {
     let ctx = make_ctx(1);
     let cond = FilterGroup::new().and(FilterCondition::Eq {
         field: "x".into(),
-        value: ColumnValue::Int64(1),
+        value: ColumnValue::I64(1),
     });
     assert_eq!(select_strategy(&cond, &ctx), FilterStrategy::FullScan);
 }
@@ -762,7 +762,7 @@ fn select_strategy_no_indexes_full_scan() {
 fn estimate_selectivity_eq_no_zm_default() {
     let c = FilterCondition::Eq {
         field: "x".into(),
-        value: ColumnValue::Int64(1),
+        value: ColumnValue::I64(1),
     };
     let sel = estimate_selectivity(&c, None);
     assert!((sel - 0.1).abs() < f64::EPSILON);
@@ -773,11 +773,11 @@ fn estimate_selectivity_eq_no_zm_default() {
 fn estimate_selectivity_eq_with_distinct() {
     let c = FilterCondition::Eq {
         field: "x".into(),
-        value: ColumnValue::Int64(1),
+        value: ColumnValue::I64(1),
     };
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(99),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(99),
         null_count: 0,
         distinct_count: 10,
     };
@@ -790,7 +790,7 @@ fn estimate_selectivity_eq_with_distinct() {
 fn estimate_selectivity_gt_fixed() {
     let c = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Int64(1),
+        value: ColumnValue::I64(1),
     };
     assert!((estimate_selectivity(&c, None) - 0.4).abs() < f64::EPSILON);
 }
@@ -810,12 +810,12 @@ fn estimate_selectivity_contains_fixed() {
 fn estimate_selectivity_between_with_zm() {
     let c = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(20),
-        high: ColumnValue::Int64(40),
+        low: ColumnValue::I64(20),
+        high: ColumnValue::I64(40),
     };
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 0,
     };
@@ -840,11 +840,11 @@ fn order_by_selectivity_sorts_by_selectivity() {
     let conds = vec![
         FilterCondition::Eq {
             field: "a".into(),
-            value: ColumnValue::Int64(1),
+            value: ColumnValue::I64(1),
         },
         FilterCondition::Gt {
             field: "b".into(),
-            value: ColumnValue::Int64(1),
+            value: ColumnValue::I64(1),
         },
         FilterCondition::Contains {
             field: "c".into(),
@@ -869,7 +869,7 @@ fn multiple_filters_accumulate_stats() {
     ctx.set_block_zone_map(2, "a", zm_range(0.0, 100.0));
     let cond = FilterGroup::new().and(FilterCondition::Gt {
         field: "a".into(),
-        value: ColumnValue::Int64(50),
+        value: ColumnValue::I64(50),
     });
     opt.filter(&cond, &ctx);
     opt.filter(&cond, &ctx);

@@ -141,6 +141,8 @@ fn ripple_bfs(
 }
 
 /// 扩展邻居实体
+///
+/// [KG-plan Phase 2] 走 CSR 邻居查找（neighbor_entities），跳过 Triple 重建
 fn expand_neighbors(
     kg: &KnowledgeGraph,
     entity: &str,
@@ -149,16 +151,7 @@ fn expand_neighbors(
     visited: &HashMap<String, (f64, usize)>,
     queue: &mut VecDeque<(String, f64, usize)>,
 ) {
-    // 走 subject+object 索引，避免对全图谱做 O(N) 扫描
-    for triple in kg.find_neighbors(entity) {
-        let neighbor = if triple.subject == entity {
-            triple.object.clone()
-        } else if triple.object == entity {
-            triple.subject.clone()
-        } else {
-            continue;
-        };
-
+    for neighbor in kg.neighbor_entities(entity) {
         // 与 ripple_bfs 一致：已访问且分数更高、跳数更少则跳过
         if let Some(&(existing_score, existing_hops)) = visited.get(&neighbor)
             && existing_score >= next_score

@@ -21,6 +21,19 @@ mod gnn_search;
 mod rerank;
 mod ripple;
 
+#[cfg(test)]
+mod community_tests;
+#[cfg(test)]
+mod graph_rag_extractor_tests;
+#[cfg(test)]
+mod rerank_tests;
+#[cfg(test)]
+mod round49_graph_rag_boundary_tests;
+#[cfg(test)]
+mod storage_graph_rag_tests;
+#[cfg(test)]
+mod tests;
+
 pub use community::{Community, detect_communities};
 pub use engine::{GraphRagEngine, GraphRagResult, ScoreBreakdown};
 pub use engine_build::{build_communities_response, build_graph_rag_search_response};

@@ -164,6 +164,23 @@ pub trait StorageBackend: Send + Sync {
         self.update(table, key, values)
     }
 
+    /// 批量更新（同表多行，每行相同字段集合）
+    ///
+    /// 默认实现退化为逐条 `update_with_txn`；支持批量写入的后端覆盖之以走
+    /// 批量读取→批量修改→一次 journal append 的快路径。
+    fn update_many_with_txn(
+        &self,
+        table: &str,
+        keys: &[i64],
+        values: &std::collections::HashMap<String, serde_json::Value>,
+        txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        for &key in keys {
+            self.update_with_txn(table, key, values.clone(), txn_id)?;
+        }
+        Ok(())
+    }
+
     /// 原子更新
     fn update_atomic(
         &self,

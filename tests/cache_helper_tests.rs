@@ -21,7 +21,7 @@ use std::collections::HashMap;
 static FP_CM: once_cell::sync::Lazy<CacheManager> =
     once_cell::sync::Lazy::new(CacheManager::with_defaults);
 fn prepare_filter(f: &HashMap<String, serde_json::Value>) -> String {
-    FP_CM.prepare_filter(f)
+    FP_CM.prepare_filter(f).to_string()
 }
 fn get_filter_plan(id: &str) -> Option<FilterPlan> {
     FP_CM.get_filter_plan(id)

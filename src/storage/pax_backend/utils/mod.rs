@@ -20,7 +20,7 @@ pub use zone_map::{block_may_match, compute_zone_map};
 // 过滤
 pub use filter::{
     apply_atomic_op, column_value_to_f64, extract_key_range, parse_filter_op, row_matches_filters,
-    simd_filter_i64_eq,
+    simd_cmp_i64, simd_filter_i64, simd_filter_i64_eq, SimdCmp,
 };
 
 // PAX 持久化 - 写入

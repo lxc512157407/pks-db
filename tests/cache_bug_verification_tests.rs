@@ -257,7 +257,7 @@ fn resource_extreme_cache_capacity_overflow() {
     assert_eq!(cache_zero.len(), 0, "容量 0 的 cache 应为空");
 
     let cache_one = PlanCache::new(1);
-    cache_one.insert_plan("k1".into(), make_test_plan("t1"));
+    cache_one.insert_plan("k1", make_test_plan("t1"));
     assert!(
         cache_one.get_plan("k1").is_some(),
         "容量 1 应能插入 1 个元素"
@@ -265,7 +265,7 @@ fn resource_extreme_cache_capacity_overflow() {
 
     // 大容量测试（不要用 usize::MAX，可能导致内存耗尽）
     let cache_large = PlanCache::new(1_000_000);
-    cache_large.insert_plan("k2".into(), make_test_plan("t2"));
+    cache_large.insert_plan("k2", make_test_plan("t2"));
     assert!(
         cache_large.get_plan("k2").is_some(),
         "大容量 cache 应正常工作"

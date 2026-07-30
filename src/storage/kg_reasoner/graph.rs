@@ -1,7 +1,17 @@
 //! KG Reasoner - 知识图谱结构体 + CRUD 操作
+//!
+//! [KG-plan Phase 1] 底层存储已从 HashSet<Triple> + 3 个 HashMap 倒排索引
+//! 迁移为 GraphStore（CSR 压缩邻接表）。外部 API 保持不变。
+//!
+//! 迁移收益：
+//!   - 三元组遍历从 O(N) HashSet 扫描 → O(degree) CSR 邻居查找
+//!   - PathQuery / TransitiveClosure 多跳推理走 CSR K-hop
+//!   - 消除三份倒排索引的内存冗余（统一为 GraphStore 一份底座）
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::AtomicU64;
+
+use crate::storage::graph_store::{EdgeId, GraphStore, VertexId};
 
 use super::types::{InferenceRule, Triple};
 
@@ -16,30 +26,34 @@ pub struct KgStats {
     pub queries_processed: u64,
 }
 
-/// 知识图谱 — 三元组存储 + 推理引擎
+/// 知识图谱 — 基于 GraphStore（CSR）的三元组存储 + 推理引擎
 ///
 /// B87: 并发安全约束 — 本结构体**非线程安全**（内部字段无锁保护），
 /// 所有修改操作（add_triple/remove/infer）要求 `&mut self`。
 /// `query_count` 使用 `AtomicU64` 仅为支持 `&self` 路径的只读统计，
 /// **不意味着其他字段可并发写**。跨线程共享时必须由外部 `RwLock<KnowledgeGraph>`
 /// 或 `Arc<Mutex<KnowledgeGraph>>` 保护（如 `KgManager` 的使用模式）。
+///
+/// [KG-plan Phase 1] 底层换底为 GraphStore：
+///   - 三元组 (s, p, o) → GraphStore 的顶点 s/o + 边 (s→o, label=p)
+///   - 倒排索引由 CSR 邻居查找取代
+///   - entity_to_vid 提供 O(1) 实体字符串 → VertexId 查找
+///   - predicate_to_eids 加速 predicate-only 查询
 pub struct KnowledgeGraph {
-    /// 三元组集合
-    pub(crate) triples: HashSet<Triple>,
-    /// 倒排索引：subject → 相关三元组
-    pub(crate) subject_index: HashMap<String, HashSet<Triple>>,
-    /// 倒排索引：predicate → 相关三元组
-    pub(crate) predicate_index: HashMap<String, HashSet<Triple>>,
-    /// 倒排索引：object → 相关三元组
-    pub(crate) object_index: HashMap<String, HashSet<Triple>>,
+    /// 底层统一图存储（CSR 压缩邻接表）
+    pub(crate) graph: GraphStore,
+    /// 实体字符串 → VertexId 唯一映射
+    pub(crate) entity_to_vid: HashMap<String, VertexId>,
+    /// 谓词 → 边ID集合（轻量倒排，加速 predicate-only 查询）
+    pub(crate) predicate_to_eids: HashMap<String, HashSet<EdgeId>>,
     /// 推理规则
     pub(crate) rules: Vec<InferenceRule>,
     /// 推理结果缓存（派生三元组）
     pub(crate) derived: HashSet<Triple>,
     /// 查询计数器（原子操作，支持并发读）
     pub(crate) query_count: AtomicU64,
-    /// 统计
-    pub(crate) stats: KgStats,
+    /// 三元组数量（增量跟踪，避免全图扫描）
+    pub(crate) triple_count: usize,
 }
 
 impl Default for KnowledgeGraph {
@@ -51,123 +65,225 @@ impl Default for KnowledgeGraph {
 impl KnowledgeGraph {
     pub fn new() -> Self {
         KnowledgeGraph {
-            triples: HashSet::new(),
-            subject_index: HashMap::new(),
-            predicate_index: HashMap::new(),
-            object_index: HashMap::new(),
+            graph: GraphStore::new(),
+            entity_to_vid: HashMap::new(),
+            predicate_to_eids: HashMap::new(),
             rules: Vec::new(),
             derived: HashSet::new(),
             query_count: AtomicU64::new(0),
-            stats: KgStats::default(),
+            triple_count: 0,
         }
     }
 
+    // ──────────────────────────────────────────────────────────
+    // 内部辅助
+    // ──────────────────────────────────────────────────────────
+
+    /// 获取或创建实体顶点，返回 VertexId
+    fn get_or_create_entity(&mut self, entity: &str) -> VertexId {
+        if let Some(&vid) = self.entity_to_vid.get(entity) {
+            return vid;
+        }
+        // 用 vertex_count 作为 rowid 保证唯一性
+        let rowid = self.graph.vertex_count();
+        let vid = self.graph.add_vertex(rowid, entity);
+        self.entity_to_vid.insert(entity.to_string(), vid);
+        vid
+    }
+
+    /// 检查三元组是否已存在（O(degree of subject)）
+    pub(crate) fn contains_triple(&self, triple: &Triple) -> bool {
+        let Some(&src_vid) = self.entity_to_vid.get(&triple.subject) else {
+            return false;
+        };
+        let Some(&dst_vid) = self.entity_to_vid.get(&triple.object) else {
+            return false;
+        };
+        self.graph
+            .out_neighbors_all(src_vid)
+            .iter()
+            .any(|t| t.dst == dst_vid && self.graph.edge_label(t.edge_id) == Some(&triple.predicate))
+    }
+
+    /// 从 GraphStore 边重建 Triple
+    fn edge_to_triple(&self, src_vid: VertexId, dst_vid: VertexId, edge_id: EdgeId) -> Triple {
+        Triple::new(
+            self.graph.vertex_label(src_vid).unwrap_or(""),
+            self.graph.edge_label(edge_id).unwrap_or(""),
+            self.graph.vertex_label(dst_vid).unwrap_or(""),
+        )
+    }
+
+    // ──────────────────────────────────────────────────────────
+    // 增删
+    // ──────────────────────────────────────────────────────────
+
     /// 添加三元组
     pub fn add_triple(&mut self, triple: Triple) -> bool {
-        if self.triples.contains(&triple) {
+        if self.contains_triple(&triple) {
             return false;
         }
-        self.subject_index
-            .entry(triple.subject.clone())
-            .or_default()
-            .insert(triple.clone());
-        self.predicate_index
+
+        let src_vid = self.get_or_create_entity(&triple.subject);
+        let dst_vid = self.get_or_create_entity(&triple.object);
+        let eid = self.graph.add_edge(src_vid, dst_vid, &triple.predicate);
+
+        self.predicate_to_eids
             .entry(triple.predicate.clone())
             .or_default()
-            .insert(triple.clone());
-        self.object_index
-            .entry(triple.object.clone())
-            .or_default()
-            .insert(triple.clone());
-        self.triples.insert(triple);
-        self.stats.num_triples = self.triples.len();
+            .insert(eid);
+        self.triple_count += 1;
         true
     }
 
     /// 删除三元组
     pub fn remove_triple(&mut self, triple: &Triple) -> bool {
-        if !self.triples.remove(triple) {
+        let Some(&src_vid) = self.entity_to_vid.get(&triple.subject) else {
             return false;
+        };
+        let Some(&dst_vid) = self.entity_to_vid.get(&triple.object) else {
+            return false;
+        };
+
+        // 查找匹配的边
+        let edge_to_remove = self.graph.out_neighbors_all(src_vid).iter().find_map(|t| {
+            if t.dst == dst_vid && self.graph.edge_label(t.edge_id) == Some(&triple.predicate) {
+                Some(t.edge_id)
+            } else {
+                None
+            }
+        });
+
+        if let Some(eid) = edge_to_remove {
+            self.graph.remove_edge(eid);
+            if let Some(eids) = self.predicate_to_eids.get_mut(&triple.predicate) {
+                eids.remove(&eid);
+            }
+            if self.triple_count > 0 {
+                self.triple_count -= 1;
+            }
+            true
+        } else {
+            false
         }
-        if let Some(set) = self.subject_index.get_mut(&triple.subject) {
-            set.remove(triple);
-        }
-        if let Some(set) = self.predicate_index.get_mut(&triple.predicate) {
-            set.remove(triple);
-        }
-        if let Some(set) = self.object_index.get_mut(&triple.object) {
-            set.remove(triple);
-        }
-        self.stats.num_triples = self.triples.len();
-        true
     }
+
+    // ──────────────────────────────────────────────────────────
+    // 统计与元数据
+    // ──────────────────────────────────────────────────────────
 
     /// 获取统计信息
     pub fn stats(&self) -> KgStats {
-        let mut s = self.stats.clone();
-        s.num_triples = self.triples.len();
-        s.num_entities = self.subject_index.len();
-        s.num_predicates = self.predicate_index.len();
-        s.num_rules = self.rules.len();
-        s.num_derived = self.derived.len();
-        s.queries_processed = self.query_count.load(std::sync::atomic::Ordering::Relaxed);
-        s
+        KgStats {
+            num_triples: self.triple_count,
+            num_entities: self.entity_to_vid.len(),
+            num_predicates: self.predicate_to_eids.len(),
+            num_rules: self.rules.len(),
+            num_derived: self.derived.len(),
+            queries_processed: self.query_count.load(std::sync::atomic::Ordering::Relaxed),
+        }
     }
 
-    /// 获取所有实体（subjects + objects）— 走索引而非全扫描
+    /// 获取所有实体（所有顶点标签）
     pub fn entities(&self) -> BTreeSet<String> {
-        let mut entities = BTreeSet::new();
-        for key in self.subject_index.keys() {
-            entities.insert(key.clone());
-        }
-        for key in self.object_index.keys() {
-            entities.insert(key.clone());
-        }
-        entities
+        self.entity_to_vid.keys().cloned().collect()
+    }
+
+    /// [KG-plan Phase 5] 获取底层 GraphStore 引用（供原生图查询执行器使用）
+    pub fn graph(&self) -> &GraphStore {
+        &self.graph
     }
 
     /// 获取所有谓词
     pub fn predicates(&self) -> BTreeSet<String> {
-        self.predicate_index.keys().cloned().collect()
+        self.predicate_to_eids.keys().cloned().collect()
     }
 
-    /// 导出所有三元组
-    pub fn all_triples(&self) -> Vec<&Triple> {
-        self.triples.iter().collect()
-    }
-
-    /// 按 subject 查找三元组（走 subject_index，O(1) + 命中集大小）
-    pub fn find_by_subject(&self, subject: &str) -> Vec<&Triple> {
-        self.subject_index
-            .get(subject)
-            .map(|s| s.iter().collect())
-            .unwrap_or_default()
-    }
-
-    /// 按 object 查找三元组（走 object_index，O(1) + 命中集大小）
-    pub fn find_by_object(&self, object: &str) -> Vec<&Triple> {
-        self.object_index
-            .get(object)
-            .map(|s| s.iter().collect())
-            .unwrap_or_default()
-    }
-
-    /// 查找实体的所有邻居三元组（合并 subject+object 索引，避免全扫描）
-    pub fn find_neighbors(&self, entity: &str) -> Vec<&Triple> {
-        let mut result = Vec::new();
-        if let Some(s) = self.subject_index.get(entity) {
-            result.extend(s.iter());
-        }
-        if let Some(o) = self.object_index.get(entity) {
-            result.extend(o.iter());
+    /// 导出所有三元组（从 GraphStore 边重建）
+    pub fn all_triples(&self) -> Vec<Triple> {
+        let mut result = Vec::with_capacity(self.triple_count);
+        for vid in 0..self.graph.vertex_count() {
+            for target in self.graph.out_neighbors_all(vid) {
+                result.push(self.edge_to_triple(vid, target.dst, target.edge_id));
+            }
         }
         result
     }
 
-    /// 计算实体度数（走索引，O(1)，无需全扫描）
+    /// 查找实体的所有邻居三元组（出边 + 入边）
+    pub fn find_neighbors(&self, entity: &str) -> Vec<Triple> {
+        let Some(&vid) = self.entity_to_vid.get(entity) else {
+            return vec![];
+        };
+
+        let mut result = Vec::new();
+        let entity_s = entity.to_string();
+
+        // 出边：entity 是 subject
+        for target in self.graph.out_neighbors_all(vid) {
+            let p = self.graph.edge_label(target.edge_id).unwrap_or("").to_string();
+            let o = self.graph.vertex_label(target.dst).unwrap_or("").to_string();
+            result.push(Triple::new(&entity_s, &p, &o));
+        }
+
+        // 入边：entity 是 object
+        for target in self.graph.in_neighbors_all(vid) {
+            let s = self.graph.vertex_label(target.dst).unwrap_or("").to_string();
+            let p = self.graph.edge_label(target.edge_id).unwrap_or("").to_string();
+            result.push(Triple::new(&s, &p, &entity_s));
+        }
+
+        result
+    }
+
+    /// 查找实体的所有邻居实体名（出边 + 入边，CSR 直出）
+    ///
+    /// [KG-plan Phase 2] 比 find_neighbors 更快：跳过 Triple 重建，
+    /// 直接从 CSR 邻居数组提取顶点标签（实体名）。
+    /// 用于 GraphRAG 的 ripple/community/rerank 等只需邻居名而不需谓词的场景。
+    pub fn neighbor_entities(&self, entity: &str) -> Vec<String> {
+        let Some(&vid) = self.entity_to_vid.get(entity) else {
+            return vec![];
+        };
+
+        let mut result = Vec::new();
+        for target in self.graph.out_neighbors_all(vid) {
+            if let Some(label) = self.graph.vertex_label(target.dst) {
+                result.push(label.to_string());
+            }
+        }
+        for target in self.graph.in_neighbors_all(vid) {
+            if let Some(label) = self.graph.vertex_label(target.dst) {
+                result.push(label.to_string());
+            }
+        }
+        result
+    }
+
+    /// 计算实体度数（出度 + 入度）
     pub fn degree(&self, entity: &str) -> usize {
-        let s = self.subject_index.get(entity).map(|s| s.len()).unwrap_or(0);
-        let o = self.object_index.get(entity).map(|s| s.len()).unwrap_or(0);
-        s + o
+        let Some(&vid) = self.entity_to_vid.get(entity) else {
+            return 0;
+        };
+        self.graph.out_degree(vid) + self.graph.in_degree(vid)
+    }
+
+    // ──────────────────────────────────────────────────────────
+    // GraphStore 加速接口（KG-plan Phase 1 新增）
+    // ──────────────────────────────────────────────────────────
+
+    /// 冻结 CSR — 批量导入后调用，加速后续查询
+    pub fn freeze(&mut self) {
+        self.graph.freeze();
+    }
+
+    /// 合并 delta 区到 CSR（周期性 compact，清理墓碑）
+    pub fn compact(&mut self) {
+        self.graph.compact();
+    }
+
+    /// 批量导入三元组后冻结 CSR（推荐导入 >100 条后调用）
+    pub fn freeze_after_batch(&mut self) {
+        self.graph.freeze();
     }
 }

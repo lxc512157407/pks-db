@@ -12,9 +12,9 @@ use super::slot::*;
 
 impl Index {
     pub(super) fn grow(inner: &mut ShardInner) {
-        // 4x 扩容（原 2x）：减少 rehash 频率， amortized 成本仍 O(n)
-        // —— 500 万行压测显示 2x 扩容频率过高导致周期性吞吐抖动
-        let cap = inner.capacity * 4;
+        // 2x 扩容：0.75 触发阈值下稳态负载因子 ~37.5%，平衡内存与探测效率
+        // 原 4x 扩容 + 0.6 阈值导致稳态负载因子仅 ~18.6%，浪费 ~81% 槽位内存
+        let cap = inner.capacity * 2;
         let new_slots: Vec<Slot> = (0..cap).map(|_| Slot::new()).collect();
         let mask = cap - 1;
         let mut overflow: HashMap<u64, Vec<(Vec<u8>, u64)>> = HashMap::new();

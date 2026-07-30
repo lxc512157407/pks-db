@@ -236,7 +236,7 @@ fn zonemap_all_null_region() {
     );
     // 对于 Int64 查询：如果 min/max 是 Null，may_contain 返回 true（保守估计）
     assert!(
-        zm.may_contain(&ColumnValue::Int64(42)),
+        zm.may_contain(&ColumnValue::I64(42)),
         "null 区域对数值查询应保守返回 true"
     );
 }
@@ -246,20 +246,20 @@ fn zonemap_all_null_region() {
 fn zonemap_single_point() {
     // Arrange
     let zm = ZoneMap {
-        min: ColumnValue::Int64(42),
-        max: ColumnValue::Int64(42),
+        min: ColumnValue::I64(42),
+        max: ColumnValue::I64(42),
         null_count: 0,
         distinct_count: 1,
     };
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::Int64(42)), "应包含精确值");
+    assert!(zm.may_contain(&ColumnValue::I64(42)), "应包含精确值");
     assert!(
-        !zm.may_contain(&ColumnValue::Int64(41)),
+        !zm.may_contain(&ColumnValue::I64(41)),
         "不应包含最小值以下值"
     );
     assert!(
-        !zm.may_contain(&ColumnValue::Int64(43)),
+        !zm.may_contain(&ColumnValue::I64(43)),
         "不应包含最大值以上值"
     );
 }
@@ -269,16 +269,16 @@ fn zonemap_single_point() {
 fn zonemap_full_coverage() {
     // Arrange
     let zm = ZoneMap {
-        min: ColumnValue::Int64(i64::MIN),
-        max: ColumnValue::Int64(i64::MAX),
+        min: ColumnValue::I64(i64::MIN),
+        max: ColumnValue::I64(i64::MAX),
         null_count: 0,
         distinct_count: 100,
     };
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::Int64(0)), "应包含 0");
-    assert!(zm.may_contain(&ColumnValue::Int64(i64::MIN)), "应包含 MIN");
-    assert!(zm.may_contain(&ColumnValue::Int64(i64::MAX)), "应包含 MAX");
+    assert!(zm.may_contain(&ColumnValue::I64(0)), "应包含 0");
+    assert!(zm.may_contain(&ColumnValue::I64(i64::MIN)), "应包含 MIN");
+    assert!(zm.may_contain(&ColumnValue::I64(i64::MAX)), "应包含 MAX");
 }
 
 /// ZoneMap 范围交集边界：完全包含
@@ -286,15 +286,15 @@ fn zonemap_full_coverage() {
 fn zonemap_range_fully_contained() {
     // Arrange
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(50),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(50),
         null_count: 0,
         distinct_count: 10,
     };
 
     // Act & Assert: 查询范围 [20, 40] 完全在 [10, 50] 内
     assert!(
-        zm.overlaps_range(&ColumnValue::Int64(20), &ColumnValue::Int64(40)),
+        zm.overlaps_range(&ColumnValue::I64(20), &ColumnValue::I64(40)),
         "完全包含的范围应有交集"
     );
 }
@@ -304,21 +304,21 @@ fn zonemap_range_fully_contained() {
 fn zonemap_range_partial_overlap() {
     // Arrange
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(50),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(50),
         null_count: 0,
         distinct_count: 10,
     };
 
     // Act & Assert: 部分重叠 [0, 20]
     assert!(
-        zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(20)),
+        zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(20)),
         "部分重叠的范围应有交集"
     );
 
     // Act & Assert: 部分重叠 [40, 60]
     assert!(
-        zm.overlaps_range(&ColumnValue::Int64(40), &ColumnValue::Int64(60)),
+        zm.overlaps_range(&ColumnValue::I64(40), &ColumnValue::I64(60)),
         "部分重叠的范围应有交集"
     );
 }
@@ -328,21 +328,21 @@ fn zonemap_range_partial_overlap() {
 fn zonemap_range_adjacent_no_overlap() {
     // Arrange
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(50),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(50),
         null_count: 0,
         distinct_count: 10,
     };
 
     // Act & Assert: 刚好不重叠 [51, 60]
     assert!(
-        !zm.overlaps_range(&ColumnValue::Int64(51), &ColumnValue::Int64(60)),
+        !zm.overlaps_range(&ColumnValue::I64(51), &ColumnValue::I64(60)),
         "51 > 50，应无交集"
     );
 
     // Act & Assert: 刚好不重叠 [0, 9]
     assert!(
-        !zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(9)),
+        !zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(9)),
         "9 < 10，应无交集"
     );
 }
@@ -352,15 +352,15 @@ fn zonemap_range_adjacent_no_overlap() {
 fn zonemap_query_below_min() {
     // Arrange
     let zm = ZoneMap {
-        min: ColumnValue::Int64(100),
-        max: ColumnValue::Int64(200),
+        min: ColumnValue::I64(100),
+        max: ColumnValue::I64(200),
         null_count: 0,
         distinct_count: 10,
     };
 
     // Act & Assert
     assert!(
-        !zm.may_contain(&ColumnValue::Int64(50)),
+        !zm.may_contain(&ColumnValue::I64(50)),
         "低于 min 的值不应存在"
     );
 }
@@ -370,15 +370,15 @@ fn zonemap_query_below_min() {
 fn zonemap_query_above_max() {
     // Arrange
     let zm = ZoneMap {
-        min: ColumnValue::Int64(100),
-        max: ColumnValue::Int64(200),
+        min: ColumnValue::I64(100),
+        max: ColumnValue::I64(200),
         null_count: 0,
         distinct_count: 10,
     };
 
     // Act & Assert
     assert!(
-        !zm.may_contain(&ColumnValue::Int64(250)),
+        !zm.may_contain(&ColumnValue::I64(250)),
         "高于 max 的值不应存在"
     );
 }

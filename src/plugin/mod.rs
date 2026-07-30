@@ -14,6 +14,7 @@
 pub mod embedding;
 pub mod embedding_impl;
 pub mod index;
+pub mod index_impl;
 pub mod observability;
 pub mod optimizer;
 pub mod protocol;
@@ -28,6 +29,8 @@ pub use embedding_impl::{
     VolcEngineEmbeddingPlugin, ZhipuEmbeddingPlugin,
 };
 pub use index::IndexPlugin;
+pub use index::{IndexCapability, IndexHit, IndexQuery};
+pub use index_impl::RTreeIndexPlugin;
 pub use observability::ObservabilityPlugin;
 pub use protocol::DsqpProtocolPlugin;
 pub use registry::{Plugin, PluginRegistry};

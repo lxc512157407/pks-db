@@ -323,8 +323,8 @@ fn aeris_filter_add_block_incremental() {
 fn zone_map_may_contain_null() {
     // Arrange
     let zone_map = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 1,
         distinct_count: 5,
     };
@@ -341,8 +341,8 @@ fn zone_map_may_contain_null() {
 fn zone_map_no_null_cannot_contain_null() {
     // Arrange
     let zone_map = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 5,
     };
@@ -368,14 +368,14 @@ fn zone_map_may_contain_boundary_values(
 ) {
     // Arrange
     let zone_map = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 10,
     };
 
     // Act
-    let result = zone_map.may_contain(&ColumnValue::Int64(value));
+    let result = zone_map.may_contain(&ColumnValue::I64(value));
 
     // Assert
     assert_eq!(result, expected, "{}: value={}", desc, value);
@@ -397,14 +397,14 @@ fn zone_map_overlaps_range_boundary(
 ) {
     // Arrange
     let zone_map = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 10,
     };
 
     // Act
-    let result = zone_map.overlaps_range(&ColumnValue::Int64(low), &ColumnValue::Int64(high));
+    let result = zone_map.overlaps_range(&ColumnValue::I64(low), &ColumnValue::I64(high));
 
     // Assert
     assert_eq!(result, expected, "{}: [{}, {}]", desc, low, high);
@@ -415,16 +415,16 @@ fn zone_map_overlaps_range_boundary(
 fn zone_map_float64_boundary() {
     // Arrange
     let zone_map = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(1.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(1.0),
         null_count: 0,
         distinct_count: 100,
     };
 
     // Act & Assert
-    assert!(zone_map.may_contain(&ColumnValue::Float64(0.0)));
-    assert!(zone_map.may_contain(&ColumnValue::Float64(1.0)));
-    assert!(zone_map.may_contain(&ColumnValue::Float64(0.5)));
+    assert!(zone_map.may_contain(&ColumnValue::F64(0.0)));
+    assert!(zone_map.may_contain(&ColumnValue::F64(1.0)));
+    assert!(zone_map.may_contain(&ColumnValue::F64(0.5)));
 }
 
 /// ZoneMap 字符串类型（保守策略）
@@ -432,15 +432,15 @@ fn zone_map_float64_boundary() {
 fn zone_map_string_conservative() {
     // Arrange
     let zone_map = ZoneMap {
-        min: ColumnValue::String("a".to_string()),
-        max: ColumnValue::String("z".to_string()),
+        min: ColumnValue::Str("a".to_string()),
+        max: ColumnValue::Str("z".to_string()),
         null_count: 0,
         distinct_count: 26,
     };
 
     // Act & Assert - 字符串不支持数值比较，保守返回 true
-    assert!(zone_map.may_contain(&ColumnValue::String("m".to_string())));
-    assert!(zone_map.may_contain(&ColumnValue::String("A".to_string())));
+    assert!(zone_map.may_contain(&ColumnValue::Str("m".to_string())));
+    assert!(zone_map.may_contain(&ColumnValue::Str("A".to_string())));
 }
 
 // ────────────────────────────────────────────

@@ -58,7 +58,60 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
             _ => false,
         },
         FilterOp::Not(_) | FilterOp::Or(_) | FilterOp::And(_) => false,
+        // v5.0: 空间谓词
+        FilterOp::Within(xmin, ymin, xmax, ymax) => {
+            eval_spatial_within(v, *xmin, *ymin, *xmax, *ymax)
+        }
+        FilterOp::Intersects(xmin, ymin, xmax, ymax) => {
+            eval_spatial_intersects(v, *xmin, *ymin, *xmax, *ymax)
+        }
+        // Near 是 KNN 查询，需要索引支持，行级求值无意义
+        FilterOp::Near(_, _, _) => false,
     }
+}
+
+// ── v5.0: 空间谓词求值 ──────────────────────────────────────────
+
+/// 从 CompactValue 提取 Point [x, y] 或 Rect [xmin, ymin, xmax, ymax]。
+/// CompactValue 中空间数据以 Json(Value::Array) 形式存储。
+fn extract_coords(v: &CompactValue) -> Option<Vec<f64>> {
+    match v {
+        CompactValue::Json(Value::Array(arr)) => {
+            arr.iter().map(|x| x.as_f64()).collect()
+        }
+        _ => None,
+    }
+}
+
+/// Within 求值：几何体 MBR 完全落在 bbox (xmin,ymin,xmax,ymax) 内。
+/// - Point [x,y]：xmin<=x<=xmax && ymin<=y<=ymax
+/// - Rect [x0,y0,x1,y1]：x0>=xmin && y0>=ymin && x1<=xmax && y1<=ymax
+fn eval_spatial_within(v: &CompactValue, xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> bool {
+    let coords = match extract_coords(v) {
+        Some(c) => c,
+        None => return false,
+    };
+    match coords.len() {
+        2 => coords[0] >= xmin && coords[0] <= xmax && coords[1] >= ymin && coords[1] <= ymax,
+        4 => coords[0] >= xmin && coords[1] >= ymin && coords[2] <= xmax && coords[3] <= ymax,
+        _ => false,
+    }
+}
+
+/// Intersects 求值：几何体 MBR 与 bbox 相交（AABB 重叠测试）。
+/// 两个 AABB 不相交的条件：一方的 xmax < 另一方 xmin（或 ymax < ymin）。
+fn eval_spatial_intersects(v: &CompactValue, xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> bool {
+    let coords = match extract_coords(v) {
+        Some(c) => c,
+        None => return false,
+    };
+    let (gxmin, gymin, gxmax, gymax) = match coords.len() {
+        2 => (coords[0], coords[1], coords[0], coords[1]),
+        4 => (coords[0], coords[1], coords[2], coords[3]),
+        _ => return false,
+    };
+    // AABB 相交：两个区间都重叠
+    gxmin <= xmax && gxmax >= xmin && gymin <= ymax && gymax >= ymin
 }
 
 /// 对组合逻辑操作符（$or/$and/$nor/$not）求值。
@@ -173,6 +226,15 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                             eval_filter_op(row_val, &FilterOp::All(arr.clone()))
                         }
                         FilterOp::Size(n) => eval_filter_op(row_val, &FilterOp::Size(n)),
+                        // v5.0: 空间谓词——行级暴力求值（无索引也能工作，只是慢）
+                        FilterOp::Within(xmin, ymin, xmax, ymax) => {
+                            eval_spatial_within(row_val, xmin, ymin, xmax, ymax)
+                        }
+                        FilterOp::Intersects(xmin, ymin, xmax, ymax) => {
+                            eval_spatial_intersects(row_val, xmin, ymin, xmax, ymax)
+                        }
+                        // Near 需要索引，行级扫描阶段恒 false
+                        FilterOp::Near(_, _, _) => false,
                     },
                     None => matches!(op, FilterOp::IsNull(true)),
                 }
@@ -229,4 +291,65 @@ pub(crate) fn wildcard_match(s: &str, pattern: &str) -> bool {
         pi += 1;
     }
     ci == s_bounds.len() && pi == p_bytes.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn within_point_inside_bbox() {
+        let pt = CompactValue::Json(json!([5.0, 5.0]));
+        assert!(eval_spatial_within(&pt, 0.0, 0.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn within_point_outside_bbox() {
+        let pt = CompactValue::Json(json!([15.0, 5.0]));
+        assert!(!eval_spatial_within(&pt, 0.0, 0.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn within_rect_fully_inside() {
+        let rect = CompactValue::Json(json!([2.0, 2.0, 8.0, 8.0]));
+        assert!(eval_spatial_within(&rect, 0.0, 0.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn within_rect_partially_outside() {
+        let rect = CompactValue::Json(json!([2.0, 2.0, 12.0, 8.0]));
+        assert!(!eval_spatial_within(&rect, 0.0, 0.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn intersects_overlapping_rects() {
+        let rect = CompactValue::Json(json!([5.0, 5.0, 15.0, 15.0]));
+        assert!(eval_spatial_intersects(&rect, 0.0, 0.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn intersects_non_overlapping_rects() {
+        let rect = CompactValue::Json(json!([20.0, 20.0, 30.0, 30.0]));
+        assert!(!eval_spatial_intersects(&rect, 0.0, 0.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn intersects_point_on_edge() {
+        let pt = CompactValue::Json(json!([10.0, 5.0]));
+        // 边界 touching 应算相交
+        assert!(eval_spatial_intersects(&pt, 0.0, 0.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn within_non_spatial_value_returns_false() {
+        let val = CompactValue::I64(42);
+        assert!(!eval_spatial_within(&val, 0.0, 0.0, 10.0, 10.0));
+    }
+
+    #[test]
+    fn near_always_false_at_row_level() {
+        let pt = CompactValue::Json(json!([5.0, 5.0]));
+        assert!(!eval_filter_op(&pt, &FilterOp::Near(1.0, 1.0, 5)));
+    }
 }

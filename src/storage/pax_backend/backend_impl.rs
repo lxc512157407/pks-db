@@ -215,19 +215,11 @@ impl StorageBackend for PaxBackend {
             .wal_append_batch(entries)
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
 
-        // 阶段 1.5：CompactValue → ColumnValue 转换（移出写锁外，缩短写锁持有时间）
-        let batch: Vec<(i64, Vec<_>)> = rows
+        // 阶段 2：一次写锁 + 批量构建（满载 chunk 直接从 CompactValue 构建二进制，零 ColumnValue）
+        let batch: Vec<(i64, Vec<CompactValue>)> = rows
             .iter()
-            .map(|(key, values)| {
-                let cvs: Vec<_> = values
-                    .iter()
-                    .map(super::utils::compact_to_column_value)
-                    .collect();
-                (*key, cvs)
-            })
+            .map(|(key, values)| (*key, values.to_vec()))
             .collect();
-
-        // 阶段 2：一次写锁 + 批量旋转（内部 fork-join 并行构建 block）
         let mut tables = write_tables(&self.tables)?;
         let t = get_table_write(&mut tables, table)?;
         t.insert_compact_batch(batch);

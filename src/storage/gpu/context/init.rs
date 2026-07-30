@@ -51,6 +51,8 @@ impl GpuContext {
         let sm3 = Self::create_sm3_pipeline(&device, pipeline_cache)?;
         let cos = Self::create_cosine_pipeline(&device, pipeline_cache)?;
         let topk = Self::create_topk_pipeline(&device, pipeline_cache)?;
+        let scan = Self::create_scan_filter_pipeline(&device, pipeline_cache)?;
+        let reduce = Self::create_reduce_pipeline(&device, pipeline_cache)?;
         Ok(Self {
             entry,
             instance,
@@ -86,6 +88,14 @@ impl GpuContext {
             topk_pipeline_layout: topk.pipeline_layout,
             topk_pipeline: topk.pipeline,
             topk_desc_pool: topk.desc_pool,
+            scan_descriptor_set_layout: scan.ds_layout,
+            scan_pipeline_layout: scan.pipeline_layout,
+            scan_pipeline: scan.pipeline,
+            scan_desc_pool: scan.desc_pool,
+            reduce_descriptor_set_layout: reduce.ds_layout,
+            reduce_pipeline_layout: reduce.pipeline_layout,
+            reduce_pipeline: reduce.pipeline,
+            reduce_desc_pool: reduce.desc_pool,
             buffer_mem: parking_lot::RwLock::new(std::collections::HashMap::new()),
             buffer_size: parking_lot::RwLock::new(std::collections::HashMap::new()),
             buffer_pool: crate::storage::gpu::buffer_pool::VulkanBufferPool::new(),
@@ -260,6 +270,42 @@ impl GpuContext {
             ],
             8,
             include_bytes!(concat!(env!("OUT_DIR"), "/topk.spv")),
+            cache,
+        )
+    }
+
+    fn create_scan_filter_pipeline(
+        device: &ash::Device,
+        cache: vk::PipelineCache,
+    ) -> Result<PipelineRes, String> {
+        create_full_pipeline(
+            device,
+            &[
+                storage_binding(0),
+                storage_binding(1),
+                storage_binding(2),
+                storage_binding(3),
+            ],
+            16, // push constant: 4 × u32 (row_count, field_count, row_stride, padding)
+            include_bytes!(concat!(env!("OUT_DIR"), "/scan_filter.spv")),
+            cache,
+        )
+    }
+
+    fn create_reduce_pipeline(
+        device: &ash::Device,
+        cache: vk::PipelineCache,
+    ) -> Result<PipelineRes, String> {
+        create_full_pipeline(
+            device,
+            &[
+                storage_binding(0),
+                storage_binding(1),
+                storage_binding(2),
+                storage_binding(3),
+            ],
+            16, // push constant: 4 × u32 (n, op, phase, padding)
+            include_bytes!(concat!(env!("OUT_DIR"), "/reduce.spv")),
             cache,
         )
     }

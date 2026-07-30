@@ -1007,9 +1007,9 @@ fn predicate_and_or_empty_vec_constructs_without_panic() {
 #[test]
 fn predicate_all_variants_debug_identifiable() {
     // Arrange — 构造所有比较变体
-    let eq = Predicate::Eq("f".into(), ColumnValue::Int64(1));
-    let neq = Predicate::Neq("f".into(), ColumnValue::String("x".into()));
-    let gt = Predicate::Gt("f".into(), ColumnValue::Float64(1.5));
+    let eq = Predicate::Eq("f".into(), ColumnValue::I64(1));
+    let neq = Predicate::Neq("f".into(), ColumnValue::Str("x".into()));
+    let gt = Predicate::Gt("f".into(), ColumnValue::F64(1.5));
     let isnull = Predicate::IsNull("f".into());
 
     // Act + Assert — Debug 输出可区分变体
