@@ -12,7 +12,7 @@ use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
 use std::sync::Arc;
 
-use super::types::{decode_self_describing_payload, encode_self_describing_payload};
+use super::types::decode_self_describing_payload;
 
 /// 序列化 Row（根据 schema 选择 V2 或自描述格式）
 ///

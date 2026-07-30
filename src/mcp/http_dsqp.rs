@@ -6,9 +6,8 @@ use hyper::body::{Bytes, Incoming};
 use hyper::{Request, Response, StatusCode};
 use serde_json::json;
 
-use super::http_helpers::{json_response, not_found_response, session_json_response};
+use super::http_helpers::{json_response, sse_heartbeat_response, session_json_response};
 use super::http_session::SessionManager;
-use super::http_sse;
 use super::server::McpServer;
 
 /// POST /dsqp — 处理 DSQP 请求
@@ -125,7 +124,7 @@ pub async fn handle_dsqp_get_sse(
     }
 
     // SSE 心跳响应（后续可扩展为真·推送通道）
-    Ok(http_sse::sse_heartbeat_response())
+    Ok(sse_heartbeat_response())
 }
 
 /// DELETE /dsqp — 关闭 session
@@ -152,5 +151,5 @@ pub async fn handle_sse_events(
     _server: &McpServer,
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
     // TODO: 实现 SSE 推送逻辑
-    Ok(http_sse::sse_heartbeat_response())
+    Ok(sse_heartbeat_response())
 }

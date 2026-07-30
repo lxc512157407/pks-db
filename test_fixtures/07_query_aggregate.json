@@ -1,0 +1,6 @@
+{
+  "operation": "query",
+  "table": "users",
+  "filters": {"age": {">": 25}},
+  "aggregate": {"function": "count"}
+}

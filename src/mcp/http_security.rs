@@ -2,7 +2,8 @@
 //!
 //! 提供API密钥认证、CORS策略、安全限制等功能。
 
-use hyper::{HeaderValue, Method, Request, Response};
+use hyper::{Request, Response};
+use hyper::header::HeaderValue;
 use subtle::ConstantTimeEq;
 
 /// 读取 CORS 允许的 Origin 白名单（PKS_SERVER_ALLOWED_ORIGINS，逗号分隔）。

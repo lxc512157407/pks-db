@@ -1,0 +1,11 @@
+{
+  "operation": "admin",
+  "action": "create_table",
+  "table_name": "users",
+  "fields": [
+    {"name": "id", "field_type": "i64", "primary_key": true},
+    {"name": "name", "field_type": "string"},
+    {"name": "age", "field_type": "i64"},
+    {"name": "city", "field_type": "string"}
+  ]
+}

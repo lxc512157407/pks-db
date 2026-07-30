@@ -1,0 +1,6 @@
+{
+  "operation": "graph",
+  "action": "query_edge",
+  "src": "Alice",
+  "dst": "Bob"
+}

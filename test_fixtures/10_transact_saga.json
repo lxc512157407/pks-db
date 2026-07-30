@@ -1,0 +1,28 @@
+{
+  "operation": "transact",
+  "mode": "saga",
+  "steps": [
+    {
+      "name": "update_alice",
+      "operation": "update",
+      "table": "users",
+      "filters": {"name": "Alice"},
+      "data": {"age": 30}
+    },
+    {
+      "name": "insert_dave",
+      "operation": "insert",
+      "table": "users",
+      "data": {"name": "Dave", "age": 40, "city": "深圳"}
+    }
+  ],
+  "compensations": {
+    "update_alice": {
+      "name": "revert_alice",
+      "operation": "update",
+      "table": "users",
+      "filters": {"name": "Alice"},
+      "data": {"age": 29}
+    }
+  }
+}

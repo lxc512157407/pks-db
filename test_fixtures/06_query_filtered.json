@@ -1,0 +1,8 @@
+{
+  "operation": "query",
+  "table": "users",
+  "select": ["name", "age"],
+  "filters": {"city": "北京"},
+  "order_by": [{"field": "age", "dir": "desc"}],
+  "limit": 10
+}

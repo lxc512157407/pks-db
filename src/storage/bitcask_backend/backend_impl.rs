@@ -4,7 +4,6 @@ use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::utils::{get_field_names, hashmap_to_row};
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
 use serde_json::Value;
-use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;

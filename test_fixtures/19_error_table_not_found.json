@@ -1,0 +1,4 @@
+{
+  "operation": "query",
+  "table": "nonexistent_table"
+}

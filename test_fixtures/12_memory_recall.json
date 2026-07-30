@@ -1,0 +1,6 @@
+{
+  "operation": "memory",
+  "action": "recall",
+  "query": "用户喜欢什么编程语言",
+  "top_k": 5
+}

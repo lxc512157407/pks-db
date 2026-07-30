@@ -8,6 +8,7 @@ use crate::entity::relation::{NamespaceMode, RelationDef};
 pub struct EntityDef {
     pub table_name: String,
     pub fields: Vec<FieldDef>,
+    #[serde(default)]
     pub relations: HashMap<String, RelationDef>,
     /// 存储模式：Region（默认）或 Legacy。
     #[serde(default)]

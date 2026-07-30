@@ -1,0 +1,10 @@
+{
+  "operation": "actuate",
+  "target": "internal",
+  "action": "call",
+  "params": {
+    "operation": "query",
+    "table": "users",
+    "filters": {"age": {">": 20}}
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "operation": "insert",
+  "table": "users",
+  "data": {"name": "Alice", "age": 28, "city": "北京"}
+}

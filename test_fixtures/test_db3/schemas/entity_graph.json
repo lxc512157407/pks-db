@@ -1,0 +1,35 @@
+{
+  "entities": [
+    {
+      "table_name": "users",
+      "fields": [
+        {
+          "name": "id",
+          "field_type": "i64",
+          "primary_key": true,
+          "nullable": false,
+          "sensitive": false,
+          "hidden": false,
+          "default": null,
+          "indexed": false,
+          "zone_map": false,
+          "embed": false
+        },
+        {
+          "name": "name",
+          "field_type": "string",
+          "primary_key": false,
+          "nullable": false,
+          "sensitive": false,
+          "hidden": false,
+          "default": null,
+          "indexed": false,
+          "zone_map": false,
+          "embed": false
+        }
+      ],
+      "relations": {},
+      "mode": "region"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "operation": "graph",
+  "action": "add_edge",
+  "src": "Alice",
+  "dst": "Bob",
+  "weight": 1
+}

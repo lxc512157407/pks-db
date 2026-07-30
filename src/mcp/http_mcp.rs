@@ -1,7 +1,7 @@
 /// HTTP MCP (Model Context Protocol) 处理
 ///
 /// 提供 MCP 协议的 HTTP 端点，用于 AI Agent 与数据库交互。
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
 use serde_json::json;

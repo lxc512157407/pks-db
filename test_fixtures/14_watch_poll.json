@@ -1,0 +1,6 @@
+{
+  "operation": "watch",
+  "action": "poll",
+  "subscription_id": 1,
+  "since": 0
+}

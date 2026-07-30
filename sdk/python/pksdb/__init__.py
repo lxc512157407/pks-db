@@ -38,18 +38,21 @@ def _load_lib(dll_path: Optional[str] = None) -> ctypes.CDLL:
 
     _lib = ctypes.cdll.LoadLibrary(dll_path)
 
-    # 声明函数签名
-    _lib.dsqp_init.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-    _lib.dsqp_init.restype = ctypes.c_int
+    # 声明函数签名 (Handle 模式)
+    _lib.pks_db_open.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+    _lib.pks_db_open.restype = ctypes.c_void_p
 
-    _lib.dsqp_execute.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-    _lib.dsqp_execute.restype = ctypes.c_char_p
+    _lib.pks_db_execute.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    _lib.pks_db_execute.restype = ctypes.POINTER(ctypes.c_ubyte)
 
-    _lib.dsqp_result_len.argtypes = []
-    _lib.dsqp_result_len.restype = ctypes.c_size_t
+    _lib.pks_db_result_len.argtypes = []
+    _lib.pks_db_result_len.restype = ctypes.c_size_t
 
-    _lib.dsqp_create_table.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-    _lib.dsqp_create_table.restype = ctypes.c_int
+    _lib.pks_db_create_table.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    _lib.pks_db_create_table.restype = ctypes.c_int
+
+    _lib.pks_db_close.argtypes = [ctypes.c_void_p]
+    _lib.pks_db_close.restype = None
 
     return _lib
 
@@ -71,59 +74,42 @@ class PksDb:
         """
         self._lib = _load_lib(dll_path)
 
-        # 初始化数据库
+        # 初始化数据库 (Handle 模式)
         path_bytes = db_path.encode("utf-8") if db_path else b""
-        ret = self._lib.dsqp_init(
-            path_bytes if path_bytes else None,
+        self._handle = self._lib.pks_db_open(
+            ctypes.c_char_p(path_bytes) if path_bytes else None,
             len(path_bytes) if path_bytes else 0,
         )
-        if ret != 0:
+        if not self._handle:
             raise RuntimeError("PKS-DB 初始化失败")
 
     def create_table(self, entity_def: dict) -> None:
-        """创建表
-
-        Args:
-            entity_def: 实体定义字典，格式:
-                {
-                    "table_name": "users",
-                    "fields": [
-                        {"name": "id", "field_type": "i64", "primary_key": true},
-                        {"name": "name", "field_type": "string"},
-                    ],
-                    "relations": {}
-                }
-        """
+        """创建表"""
         json_bytes = json.dumps(entity_def).encode("utf-8")
-        ret = self._lib.dsqp_create_table(json_bytes, len(json_bytes))
+        ret = self._lib.pks_db_create_table(self._handle, json_bytes, len(json_bytes))
         if ret != 0:
             raise RuntimeError(f"创建表失败: {entity_def.get('table_name', '?')}")
 
     def execute(self, dsqp_request: dict) -> dict:
-        """执行 DSQP 请求
-
-        Args:
-            dsqp_request: DSQP 请求字典，格式:
-                {
-                    "operation": "select",
-                    "table": "users",
-                    "filters": {"status": 1},
-                    "fields": ["id", "name"],
-                    "pagination": {"limit": 10, "offset": 0}
-                }
-
-        Returns:
-            DSQP 响应字典
-        """
+        """执行 DSQP 请求"""
         json_bytes = json.dumps(dsqp_request).encode("utf-8")
-        ptr = self._lib.dsqp_execute(json_bytes, len(json_bytes))
-        length = self._lib.dsqp_result_len()
+        ptr = self._lib.pks_db_execute(self._handle, json_bytes, len(json_bytes))
+        length = self._lib.pks_db_result_len()
 
-        if ptr is None or length == 0:
+        if not ptr or length == 0:
             return {"error": "执行返回空结果"}
 
         result_bytes = ctypes.string_at(ptr, length)
         return json.loads(result_bytes.decode("utf-8"))
+
+    def close(self) -> None:
+        """关闭数据库连接"""
+        if self._handle:
+            self._lib.pks_db_close(self._handle)
+            self._handle = None
+
+    def __del__(self):
+        self.close()
 
 
 # 快捷函数

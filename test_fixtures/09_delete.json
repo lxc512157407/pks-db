@@ -1,0 +1,5 @@
+{
+  "operation": "delete",
+  "table": "users",
+  "filters": {"name": "Carol"}
+}

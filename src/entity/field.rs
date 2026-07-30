@@ -110,9 +110,12 @@ impl PartialEq for FieldType {
 pub struct FieldDef {
     pub name: String,
     pub field_type: FieldType,
+    #[serde(default)]
     pub primary_key: bool,
+    #[serde(default)]
     pub nullable: bool,
     /// 脱敏字段：返回时掩码处理（如手机号 138****5678）
+    #[serde(default)]
     pub sensitive: bool,
     /// 隐藏字段：完全不回显（如密码、token）
     #[serde(default)]

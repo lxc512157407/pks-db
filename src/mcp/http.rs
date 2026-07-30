@@ -24,7 +24,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
-use hyper::{HeaderValue, Method, Request, Response, StatusCode};
+use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde_json::json;
 use std::net::SocketAddr;
@@ -39,6 +39,7 @@ use super::http_helpers::{
 use super::http_mcp;
 use super::http_security::{apply_cors_policy, check_auth};
 use super::http_session::SessionManager;
+#[cfg(feature = "sql-compat")]
 use super::http_sql;
 use super::http_sse;
 use super::server::McpServer;
@@ -146,7 +147,7 @@ pub async fn serve_http(
                                 .map(|s| s.to_string());
                             let mut resp = handle_request(req, &server, &sessions, &api_key).await?;
                             apply_cors_policy(&mut resp, origin.as_deref());
-                            Ok(resp)
+                            Ok::<Response<Full<Bytes>>, hyper::Error>(resp)
                         }
                     });
 

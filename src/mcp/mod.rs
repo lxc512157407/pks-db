@@ -29,6 +29,7 @@ mod http_security;
 #[cfg(feature = "http-server")]
 pub mod http_session;
 #[cfg(feature = "http-server")]
+#[cfg(feature = "sql-compat")]
 mod http_sql;
 #[cfg(feature = "http-server")]
 pub mod http_sse;

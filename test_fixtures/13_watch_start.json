@@ -1,0 +1,5 @@
+{
+  "operation": "watch",
+  "action": "start",
+  "table": "users"
+}

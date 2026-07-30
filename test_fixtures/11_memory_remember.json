@@ -1,0 +1,6 @@
+{
+  "operation": "memory",
+  "action": "remember",
+  "data": {"content": "用户Alice喜欢用Python编程", "importance": 0.8},
+  "scope": "session"
+}
