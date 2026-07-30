@@ -19,14 +19,13 @@ const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 
 /// POST /sql 内部处理函数
 #[cfg(feature = "sql-compat")]
-pub async fn handle_sql_post_internal(
-    req: Request<hyper::body::Incoming>,
+pub async fn handle_sql_post_internal<B>(
+    req: Request<B>,
     server: &McpServer,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    use http_body_util::BodyExt;
-
-    // A3 修复：照搬 /dsqp 的 body 上限保护（Content-Length 预检 + 流式帧累计校验）。
-    // 原裸 req.collect() 无上限，鉴权后用户可发超大 SQL body 致 OOM。
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: http_body_util::BodyExt + Send + Unpin, {
+    // A3 修复：照搬 /dsqp 的 body 上限保护（Content-Length 预检 + collect 总大小校验）。
     if let Some(content_len) = req.headers().get("content-length") {
         if let Ok(len_str) = content_len.to_str()
             && let Ok(len) = len_str.parse::<usize>()
@@ -44,32 +43,26 @@ pub async fn handle_sql_post_internal(
         }
     }
 
-    let mut body_bytes: Vec<u8> = Vec::new();
-    let mut incoming = req.into_body();
-    while let Some(frame_result) = incoming.frame().await {
-        let frame = match frame_result {
-            Ok(frame) => frame,
-            Err(e) => {
-                let error_resp = SqlResponse::error(format!("请求体读取失败: {}", e));
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    &serde_json::to_value(&error_resp)
-                        .unwrap_or_else(|_| json!({"error": "序列化失败"})),
-                ));
-            }
-        };
-        if let Some(chunk) = frame.data_ref() {
-            if body_bytes.len().saturating_add(chunk.len()) > MAX_BODY_SIZE {
-                let error_resp =
-                    SqlResponse::error(format!("Body too large: exceeds {} bytes", MAX_BODY_SIZE));
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    &serde_json::to_value(&error_resp)
-                        .unwrap_or_else(|_| json!({"error": "序列化失败"})),
-                ));
-            }
-            body_bytes.extend_from_slice(chunk);
+    let collected = req.into_body().collect().await;
+    let body_bytes = match collected {
+        Ok(c) => c.to_bytes(),
+        Err(_) => {
+            let error_resp = SqlResponse::error("请求体读取失败");
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &serde_json::to_value(&error_resp)
+                    .unwrap_or_else(|_| json!({"error": "序列化失败"})),
+            ));
         }
+    };
+    if body_bytes.len() > MAX_BODY_SIZE {
+        let error_resp =
+            SqlResponse::error(format!("Body too large: exceeds {} bytes", MAX_BODY_SIZE));
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &serde_json::to_value(&error_resp)
+                .unwrap_or_else(|_| json!({"error": "序列化失败"})),
+        ));
     }
     let sql_request = match serde_json::from_slice::<SqlRequest>(&body_bytes) {
         Ok(req) => req,

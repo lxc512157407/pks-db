@@ -202,19 +202,20 @@ impl StorageBackend for PaxBackend {
             return Ok(());
         }
 
-        // 阶段 1：批量写 WAL（无写锁竞争）
-        for (key, values) in rows {
-            let map = compact_values_to_map(table, values, &self.entity_graph_arc());
-            self.wal
-                .wal_append(table, *key, PaxWalOp::Insert(map))
-                .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
-        }
+        // 阶段 1：批量写 WAL（1 次 LSN 分配 + 1 次 channel 交互，替代 N 次 wal_append）
+        let eg = self.entity_graph_arc();
+        let entries: Vec<_> = rows
+            .iter()
+            .map(|(key, values)| {
+                let map = compact_values_to_map(table, values, &eg);
+                (table.to_string(), *key, PaxWalOp::Insert(map))
+            })
+            .collect();
+        self.wal
+            .wal_append_batch(entries)
+            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
 
-        // 阶段 2：一次写锁 + 批量旋转
-        let mut tables = write_tables(&self.tables)?;
-        let t = get_table_write(&mut tables, table)?;
-
-        // CompactValue → ColumnValue 一次性转换
+        // 阶段 1.5：CompactValue → ColumnValue 转换（移出写锁外，缩短写锁持有时间）
         let batch: Vec<(i64, Vec<_>)> = rows
             .iter()
             .map(|(key, values)| {
@@ -226,6 +227,9 @@ impl StorageBackend for PaxBackend {
             })
             .collect();
 
+        // 阶段 2：一次写锁 + 批量旋转（内部 fork-join 并行构建 block）
+        let mut tables = write_tables(&self.tables)?;
+        let t = get_table_write(&mut tables, table)?;
         t.insert_compact_batch(batch);
         Ok(())
     }

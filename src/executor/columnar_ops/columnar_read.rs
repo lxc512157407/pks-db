@@ -142,14 +142,14 @@ impl DsqpExecutor {
         let target = match filter_val {
             Value::Number(n) => {
                 if let Some(i) = n.as_i64() {
-                    ColumnValue::Int64(i)
+                    ColumnValue::I64(i)
                 } else if let Some(f) = n.as_f64() {
-                    ColumnValue::Float64(f)
+                    ColumnValue::F64(f)
                 } else {
                     ColumnValue::Null
                 }
             }
-            Value::String(s) => ColumnValue::String(s.clone()),
+            Value::String(s) => ColumnValue::Str(s.clone()),
             Value::Bool(b) => ColumnValue::Bool(*b),
             _ => ColumnValue::Null,
         };

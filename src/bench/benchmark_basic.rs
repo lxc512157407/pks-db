@@ -42,7 +42,7 @@ impl BenchSuite {
         let start = Instant::now();
         let mut block = ColumnBlock::new();
         for r in &self.data {
-            block.push(ColumnValue::Int64(r.age));
+            block.push(ColumnValue::I64(r.age));
         }
         self.record("ColumnBlock write 1M I64 (push)", start, n, "Plain encoding");
 
@@ -56,7 +56,7 @@ impl BenchSuite {
         let start = Instant::now();
         let mut name_block = ColumnBlock::new();
         for r in &self.data {
-            name_block.push(ColumnValue::String(r.name.clone()));
+            name_block.push(ColumnValue::Str(r.name.clone()));
         }
         self.record("ColumnBlock write 1M String (push)", start, n, "Plain encoding");
 
@@ -75,7 +75,7 @@ impl BenchSuite {
         println!("\n[3/10] LZ4 Compression...");
         let mut block = ColumnBlock::new();
         for r in &self.data {
-            block.push(ColumnValue::Int64(r.age));
+            block.push(ColumnValue::I64(r.age));
         }
 
         let start = Instant::now();

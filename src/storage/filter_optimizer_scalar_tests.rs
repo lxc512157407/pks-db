@@ -34,10 +34,10 @@ fn group_of(cond: FilterCondition) -> FilterGroup {
 /// 等值：相同 Int64 返回 true
 #[test]
 fn evaluate_eq_true_on_equal_int64() {
-    let value = ColumnValue::Int64(42);
+    let value = ColumnValue::I64(42);
     let cond = FilterCondition::Eq {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
     assert!(evaluate_condition(&value, &cond), "Int64(42) == Int64(42)");
@@ -46,10 +46,10 @@ fn evaluate_eq_true_on_equal_int64() {
 /// 等值：不同值返回 false
 #[test]
 fn evaluate_eq_false_on_unequal_value() {
-    let value = ColumnValue::Int64(42);
+    let value = ColumnValue::I64(42);
     let cond = FilterCondition::Eq {
         field: "x".into(),
-        value: ColumnValue::Int64(43),
+        value: ColumnValue::I64(43),
     };
 
     assert!(!evaluate_condition(&value, &cond));
@@ -58,10 +58,10 @@ fn evaluate_eq_false_on_unequal_value() {
 /// 等值：跨变体（Int64 vs Float64 同值）判不相等（derive PartialEq 语义）
 #[test]
 fn evaluate_eq_false_across_variants() {
-    let value = ColumnValue::Int64(42);
+    let value = ColumnValue::I64(42);
     let cond = FilterCondition::Eq {
         field: "x".into(),
-        value: ColumnValue::Float64(42.0),
+        value: ColumnValue::F64(42.0),
     };
 
     // Int64(42) 与 Float64(42.0) 是不同枚举变体 → PartialEq 判不等
@@ -72,10 +72,10 @@ fn evaluate_eq_false_across_variants() {
 #[test]
 fn evaluate_eq_true_on_string_bool_null() {
     assert!(evaluate_condition(
-        &ColumnValue::String("alice".into()),
+        &ColumnValue::Str("alice".into()),
         &FilterCondition::Eq {
             field: "x".into(),
-            value: ColumnValue::String("alice".into()),
+            value: ColumnValue::Str("alice".into()),
         },
     ));
     assert!(evaluate_condition(
@@ -103,10 +103,10 @@ fn evaluate_eq_true_on_string_bool_null() {
 fn evaluate_gt_true_when_strictly_greater() {
     let cond = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Int64(40),
+        value: ColumnValue::I64(40),
     };
 
-    assert!(evaluate_condition(&ColumnValue::Int64(50), &cond));
+    assert!(evaluate_condition(&ColumnValue::I64(50), &cond));
 }
 
 /// Gt：相等返回 false（严格大于不含等号）
@@ -114,10 +114,10 @@ fn evaluate_gt_true_when_strictly_greater() {
 fn evaluate_gt_false_when_equal() {
     let cond = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::Int64(42), &cond));
+    assert!(!evaluate_condition(&ColumnValue::I64(42), &cond));
 }
 
 /// Gt：跨类型 Int64 > Float64 比较（as_f64 双向转换）
@@ -125,10 +125,10 @@ fn evaluate_gt_false_when_equal() {
 fn evaluate_gt_cross_type_int_greater_than_float() {
     let cond = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Float64(40.5),
+        value: ColumnValue::F64(40.5),
     };
 
-    assert!(evaluate_condition(&ColumnValue::Int64(50), &cond));
+    assert!(evaluate_condition(&ColumnValue::I64(50), &cond));
 }
 
 /// Gt：被测值为非数值（String）→ as_f64 None → false
@@ -136,11 +136,11 @@ fn evaluate_gt_cross_type_int_greater_than_float() {
 fn evaluate_gt_false_when_value_non_numeric() {
     let cond = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::Int64(40),
+        value: ColumnValue::I64(40),
     };
 
     assert!(!evaluate_condition(
-        &ColumnValue::String("big".into()),
+        &ColumnValue::Str("big".into()),
         &cond
     ));
 }
@@ -150,10 +150,10 @@ fn evaluate_gt_false_when_value_non_numeric() {
 fn evaluate_gt_false_when_target_non_numeric() {
     let cond = FilterCondition::Gt {
         field: "x".into(),
-        value: ColumnValue::String("big".into()),
+        value: ColumnValue::Str("big".into()),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::Int64(50), &cond));
+    assert!(!evaluate_condition(&ColumnValue::I64(50), &cond));
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -165,11 +165,11 @@ fn evaluate_gt_false_when_target_non_numeric() {
 fn evaluate_gte_true_when_equal() {
     let cond = FilterCondition::Gte {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
     assert!(
-        evaluate_condition(&ColumnValue::Int64(42), &cond),
+        evaluate_condition(&ColumnValue::I64(42), &cond),
         "Gte 含等号"
     );
 }
@@ -179,10 +179,10 @@ fn evaluate_gte_true_when_equal() {
 fn evaluate_gte_true_when_strictly_greater() {
     let cond = FilterCondition::Gte {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
-    assert!(evaluate_condition(&ColumnValue::Int64(50), &cond));
+    assert!(evaluate_condition(&ColumnValue::I64(50), &cond));
 }
 
 /// Gte：小于返回 false
@@ -190,10 +190,10 @@ fn evaluate_gte_true_when_strictly_greater() {
 fn evaluate_gte_false_when_smaller() {
     let cond = FilterCondition::Gte {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::Int64(30), &cond));
+    assert!(!evaluate_condition(&ColumnValue::I64(30), &cond));
 }
 
 /// Gte：非数值（Bool）→ as_f64 None → false
@@ -201,7 +201,7 @@ fn evaluate_gte_false_when_smaller() {
 fn evaluate_gte_false_when_non_numeric() {
     let cond = FilterCondition::Gte {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
     assert!(!evaluate_condition(&ColumnValue::Bool(false), &cond));
@@ -216,10 +216,10 @@ fn evaluate_gte_false_when_non_numeric() {
 fn evaluate_lt_true_when_strictly_less() {
     let cond = FilterCondition::Lt {
         field: "x".into(),
-        value: ColumnValue::Int64(50),
+        value: ColumnValue::I64(50),
     };
 
-    assert!(evaluate_condition(&ColumnValue::Int64(30), &cond));
+    assert!(evaluate_condition(&ColumnValue::I64(30), &cond));
 }
 
 /// Lt：相等返回 false
@@ -227,10 +227,10 @@ fn evaluate_lt_true_when_strictly_less() {
 fn evaluate_lt_false_when_equal() {
     let cond = FilterCondition::Lt {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::Int64(42), &cond));
+    assert!(!evaluate_condition(&ColumnValue::I64(42), &cond));
 }
 
 /// Lt：非数值 → false
@@ -238,7 +238,7 @@ fn evaluate_lt_false_when_equal() {
 fn evaluate_lt_false_when_non_numeric() {
     let cond = FilterCondition::Lt {
         field: "x".into(),
-        value: ColumnValue::Int64(50),
+        value: ColumnValue::I64(50),
     };
 
     assert!(!evaluate_condition(&ColumnValue::Null, &cond));
@@ -253,10 +253,10 @@ fn evaluate_lt_false_when_non_numeric() {
 fn evaluate_lte_true_when_equal() {
     let cond = FilterCondition::Lte {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
-    assert!(evaluate_condition(&ColumnValue::Int64(42), &cond));
+    assert!(evaluate_condition(&ColumnValue::I64(42), &cond));
 }
 
 /// Lte：严格小于返回 true
@@ -264,10 +264,10 @@ fn evaluate_lte_true_when_equal() {
 fn evaluate_lte_true_when_strictly_less() {
     let cond = FilterCondition::Lte {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
-    assert!(evaluate_condition(&ColumnValue::Int64(30), &cond));
+    assert!(evaluate_condition(&ColumnValue::I64(30), &cond));
 }
 
 /// Lte：大于返回 false
@@ -275,10 +275,10 @@ fn evaluate_lte_true_when_strictly_less() {
 fn evaluate_lte_false_when_greater() {
     let cond = FilterCondition::Lte {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::Int64(50), &cond));
+    assert!(!evaluate_condition(&ColumnValue::I64(50), &cond));
 }
 
 /// Lte：非数值（String）→ false
@@ -286,10 +286,10 @@ fn evaluate_lte_false_when_greater() {
 fn evaluate_lte_false_when_non_numeric() {
     let cond = FilterCondition::Lte {
         field: "x".into(),
-        value: ColumnValue::Int64(42),
+        value: ColumnValue::I64(42),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::String("x".into()), &cond));
+    assert!(!evaluate_condition(&ColumnValue::Str("x".into()), &cond));
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -301,12 +301,12 @@ fn evaluate_lte_false_when_non_numeric() {
 fn evaluate_between_true_at_low_boundary() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(40),
-        high: ColumnValue::Int64(50),
+        low: ColumnValue::I64(40),
+        high: ColumnValue::I64(50),
     };
 
     assert!(
-        evaluate_condition(&ColumnValue::Int64(40), &cond),
+        evaluate_condition(&ColumnValue::I64(40), &cond),
         "闭区间含下界"
     );
 }
@@ -316,12 +316,12 @@ fn evaluate_between_true_at_low_boundary() {
 fn evaluate_between_true_at_high_boundary() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(40),
-        high: ColumnValue::Int64(50),
+        low: ColumnValue::I64(40),
+        high: ColumnValue::I64(50),
     };
 
     assert!(
-        evaluate_condition(&ColumnValue::Int64(50), &cond),
+        evaluate_condition(&ColumnValue::I64(50), &cond),
         "闭区间含上界"
     );
 }
@@ -331,11 +331,11 @@ fn evaluate_between_true_at_high_boundary() {
 fn evaluate_between_true_strictly_inside() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(40),
-        high: ColumnValue::Int64(50),
+        low: ColumnValue::I64(40),
+        high: ColumnValue::I64(50),
     };
 
-    assert!(evaluate_condition(&ColumnValue::Int64(45), &cond));
+    assert!(evaluate_condition(&ColumnValue::I64(45), &cond));
 }
 
 /// Between：低于下界返回 false
@@ -343,11 +343,11 @@ fn evaluate_between_true_strictly_inside() {
 fn evaluate_between_false_below_low() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(40),
-        high: ColumnValue::Int64(50),
+        low: ColumnValue::I64(40),
+        high: ColumnValue::I64(50),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::Int64(39), &cond));
+    assert!(!evaluate_condition(&ColumnValue::I64(39), &cond));
 }
 
 /// Between：高于上界返回 false
@@ -355,11 +355,11 @@ fn evaluate_between_false_below_low() {
 fn evaluate_between_false_above_high() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(40),
-        high: ColumnValue::Int64(50),
+        low: ColumnValue::I64(40),
+        high: ColumnValue::I64(50),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::Int64(51), &cond));
+    assert!(!evaluate_condition(&ColumnValue::I64(51), &cond));
 }
 
 /// Between：跨类型 Int64 值 vs Float64 区间（as_f64 双向转换）
@@ -367,11 +367,11 @@ fn evaluate_between_false_above_high() {
 fn evaluate_between_cross_type_int_in_float_range() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Float64(40.0),
-        high: ColumnValue::Float64(50.0),
+        low: ColumnValue::F64(40.0),
+        high: ColumnValue::F64(50.0),
     };
 
-    assert!(evaluate_condition(&ColumnValue::Int64(45), &cond));
+    assert!(evaluate_condition(&ColumnValue::I64(45), &cond));
 }
 
 /// Between：被测值非数值 → value.as_f64 None → false
@@ -379,12 +379,12 @@ fn evaluate_between_cross_type_int_in_float_range() {
 fn evaluate_between_false_when_value_non_numeric() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(40),
-        high: ColumnValue::Int64(50),
+        low: ColumnValue::I64(40),
+        high: ColumnValue::I64(50),
     };
 
     assert!(!evaluate_condition(
-        &ColumnValue::String("45".into()),
+        &ColumnValue::Str("45".into()),
         &cond
     ));
 }
@@ -394,11 +394,11 @@ fn evaluate_between_false_when_value_non_numeric() {
 fn evaluate_between_false_when_low_non_numeric() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::String("40".into()),
-        high: ColumnValue::Int64(50),
+        low: ColumnValue::Str("40".into()),
+        high: ColumnValue::I64(50),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::Int64(45), &cond));
+    assert!(!evaluate_condition(&ColumnValue::I64(45), &cond));
 }
 
 /// Between：上界非数值 → high.as_f64 None → false
@@ -406,11 +406,11 @@ fn evaluate_between_false_when_low_non_numeric() {
 fn evaluate_between_false_when_high_non_numeric() {
     let cond = FilterCondition::Between {
         field: "x".into(),
-        low: ColumnValue::Int64(40),
+        low: ColumnValue::I64(40),
         high: ColumnValue::Bool(true),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::Int64(45), &cond));
+    assert!(!evaluate_condition(&ColumnValue::I64(45), &cond));
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -426,7 +426,7 @@ fn evaluate_contains_true_when_substring_present() {
     };
 
     assert!(evaluate_condition(
-        &ColumnValue::String("hello world".into()),
+        &ColumnValue::Str("hello world".into()),
         &cond
     ));
 }
@@ -440,7 +440,7 @@ fn evaluate_contains_false_when_substring_absent() {
     };
 
     assert!(!evaluate_condition(
-        &ColumnValue::String("hello world".into()),
+        &ColumnValue::Str("hello world".into()),
         &cond
     ));
 }
@@ -454,7 +454,7 @@ fn evaluate_contains_empty_pattern_matches_any_string() {
     };
 
     assert!(evaluate_condition(
-        &ColumnValue::String("anything".into()),
+        &ColumnValue::Str("anything".into()),
         &cond
     ));
 }
@@ -467,7 +467,7 @@ fn evaluate_contains_false_when_value_non_string() {
         pattern: "1".into(),
     };
 
-    assert!(!evaluate_condition(&ColumnValue::Int64(123), &cond));
+    assert!(!evaluate_condition(&ColumnValue::I64(123), &cond));
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -479,8 +479,8 @@ fn sample_rows(n: usize) -> Vec<HashMap<String, ColumnValue>> {
     (0..n)
         .map(|i| {
             HashMap::from([
-                ("id".to_string(), ColumnValue::Int64(i as i64)),
-                ("age".to_string(), ColumnValue::Int64(20 + (i as i64) * 10)),
+                ("id".to_string(), ColumnValue::I64(i as i64)),
+                ("age".to_string(), ColumnValue::I64(20 + (i as i64) * 10)),
             ])
         })
         .collect()
@@ -495,7 +495,7 @@ fn filter_rows_returns_matching_indices_in_order() {
         &rows,
         &group_of(FilterCondition::Gte {
             field: "age".into(),
-            value: ColumnValue::Int64(40),
+            value: ColumnValue::I64(40),
         }),
     );
 
@@ -512,7 +512,7 @@ fn filter_rows_excludes_non_matching_rows() {
         &rows,
         &group_of(FilterCondition::Eq {
             field: "age".into(),
-            value: ColumnValue::Int64(30),
+            value: ColumnValue::I64(30),
         }),
     );
 
@@ -540,11 +540,11 @@ fn filter_rows_multiple_conditions_all_must_pass() {
         conditions: vec![
             FilterCondition::Gte {
                 field: "age".into(),
-                value: ColumnValue::Int64(30),
+                value: ColumnValue::I64(30),
             },
             FilterCondition::Lte {
                 field: "age".into(),
-                value: ColumnValue::Int64(40),
+                value: ColumnValue::I64(40),
             },
         ],
     };
@@ -565,7 +565,7 @@ fn filter_rows_field_absent_excludes_row() {
         &rows,
         &group_of(FilterCondition::Gt {
             field: "age".into(),
-            value: ColumnValue::Int64(0),
+            value: ColumnValue::I64(0),
         }),
     );
 
@@ -582,7 +582,7 @@ fn filter_rows_empty_input_returns_empty() {
         &rows,
         &group_of(FilterCondition::Gt {
             field: "age".into(),
-            value: ColumnValue::Int64(0),
+            value: ColumnValue::I64(0),
         }),
     );
 
@@ -593,15 +593,15 @@ fn filter_rows_empty_input_returns_empty() {
 #[test]
 fn filter_rows_condition_false_excludes_row() {
     let rows = vec![
-        HashMap::from([("age".to_string(), ColumnValue::String("old".into()))]),
-        HashMap::from([("age".to_string(), ColumnValue::Int64(50))]),
+        HashMap::from([("age".to_string(), ColumnValue::Str("old".into()))]),
+        HashMap::from([("age".to_string(), ColumnValue::I64(50))]),
     ];
 
     let result = filter_rows(
         &rows,
         &group_of(FilterCondition::Gt {
             field: "age".into(),
-            value: ColumnValue::Int64(10),
+            value: ColumnValue::I64(10),
         }),
     );
 
@@ -617,9 +617,9 @@ fn filter_rows_condition_false_excludes_row() {
 #[test]
 fn proptest_gte_equals_gt_or_numeric_equal() {
     proptest!(|(v in -1000.0f64..1000.0, t in -1000.0f64..1000.0)| {
-        let val = ColumnValue::Float64(v);
-        let gt = FilterCondition::Gt { field: "x".into(), value: ColumnValue::Float64(t) };
-        let gte = FilterCondition::Gte { field: "x".into(), value: ColumnValue::Float64(t) };
+        let val = ColumnValue::F64(v);
+        let gt = FilterCondition::Gt { field: "x".into(), value: ColumnValue::F64(t) };
+        let gte = FilterCondition::Gte { field: "x".into(), value: ColumnValue::F64(t) };
 
         let got_gt = evaluate_condition(&val, &gt);
         let got_gte = evaluate_condition(&val, &gte);
@@ -632,9 +632,9 @@ fn proptest_gte_equals_gt_or_numeric_equal() {
 #[test]
 fn proptest_lte_equals_lt_or_numeric_equal() {
     proptest!(|(v in -1000.0f64..1000.0, t in -1000.0f64..1000.0)| {
-        let val = ColumnValue::Float64(v);
-        let lt = FilterCondition::Lt { field: "x".into(), value: ColumnValue::Float64(t) };
-        let lte = FilterCondition::Lte { field: "x".into(), value: ColumnValue::Float64(t) };
+        let val = ColumnValue::F64(v);
+        let lt = FilterCondition::Lt { field: "x".into(), value: ColumnValue::F64(t) };
+        let lte = FilterCondition::Lte { field: "x".into(), value: ColumnValue::F64(t) };
 
         let got_lt = evaluate_condition(&val, &lt);
         let got_lte = evaluate_condition(&val, &lte);
@@ -647,16 +647,16 @@ fn proptest_lte_equals_lt_or_numeric_equal() {
 #[test]
 fn proptest_between_implies_gte_and_lte() {
     proptest!(|(v in -500.0f64..500.0, lo in -500.0f64..500.0, hi in -500.0f64..500.0)| {
-        let val = ColumnValue::Float64(v);
+        let val = ColumnValue::F64(v);
         let between = FilterCondition::Between {
             field: "x".into(),
-            low: ColumnValue::Float64(lo),
-            high: ColumnValue::Float64(hi),
+            low: ColumnValue::F64(lo),
+            high: ColumnValue::F64(hi),
         };
 
         if evaluate_condition(&val, &between) {
-            let gte = FilterCondition::Gte { field: "x".into(), value: ColumnValue::Float64(lo) };
-            let lte = FilterCondition::Lte { field: "x".into(), value: ColumnValue::Float64(hi) };
+            let gte = FilterCondition::Gte { field: "x".into(), value: ColumnValue::F64(lo) };
+            let lte = FilterCondition::Lte { field: "x".into(), value: ColumnValue::F64(hi) };
             prop_assert!(evaluate_condition(&val, &gte), "Between 真则 Gte(lo) 必真");
             prop_assert!(evaluate_condition(&val, &lte), "Between 真则 Lte(hi) 必真");
         }
@@ -669,11 +669,11 @@ fn proptest_filter_rows_results_satisfy_all_conditions() {
     proptest!(|(ages in proptest::collection::vec(0.0f64..100.0, 0..50), threshold in 0.0f64..100.0)| {
         let rows: Vec<HashMap<String, ColumnValue>> = ages
             .iter()
-            .map(|a| HashMap::from([("age".to_string(), ColumnValue::Float64(*a))]))
+            .map(|a| HashMap::from([("age".to_string(), ColumnValue::F64(*a))]))
             .collect();
         let group = group_of(FilterCondition::Gte {
             field: "age".into(),
-            value: ColumnValue::Float64(threshold),
+            value: ColumnValue::F64(threshold),
         });
 
         let result = filter_rows(&rows, &group);
@@ -702,17 +702,17 @@ fn proptest_gt_and_lte_partition_numeric_rows() {
     proptest!(|(ages in proptest::collection::vec(-100.0f64..100.0, 1..60), t in -100.0f64..100.0)| {
         let rows: Vec<HashMap<String, ColumnValue>> = ages
             .iter()
-            .map(|a| HashMap::from([("age".to_string(), ColumnValue::Float64(*a))]))
+            .map(|a| HashMap::from([("age".to_string(), ColumnValue::F64(*a))]))
             .collect();
 
         let gt_count = filter_rows(
             &rows,
-            &group_of(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Float64(t) }),
+            &group_of(FilterCondition::Gt { field: "age".into(), value: ColumnValue::F64(t) }),
         )
         .len();
         let lte_count = filter_rows(
             &rows,
-            &group_of(FilterCondition::Lte { field: "age".into(), value: ColumnValue::Float64(t) }),
+            &group_of(FilterCondition::Lte { field: "age".into(), value: ColumnValue::F64(t) }),
         )
         .len();
 

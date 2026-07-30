@@ -88,6 +88,7 @@ impl ColumnarTable {
 
             if blocks.last().map(|b| b.is_full()).unwrap_or(false) {
                 if let Some(block) = blocks.last_mut() {
+                    block.finalize();
                     block.compute_zone_map();
                     block.auto_encode();
                 }
@@ -134,7 +135,16 @@ impl ColumnarTable {
     /// 向量化列扫描：扫描指定列的所有数据
     pub fn scan_column(&self, col_name: &str) -> Vec<ColumnValue> {
         if let Some(blocks) = self.columns.get(col_name) {
-            blocks.iter().flat_map(|b| b.data.iter().cloned()).collect()
+            let total: usize = blocks.iter().map(|b| b.row_count).sum();
+            let mut result = Vec::with_capacity(total);
+            for block in blocks {
+                for i in 0..block.row_count {
+                    if let Some(v) = block.get(i) {
+                        result.push(v);
+                    }
+                }
+            }
+            result
         } else {
             vec![]
         }
@@ -152,9 +162,11 @@ impl ColumnarTable {
                 // H22/COL1 修复：移除无用的 zone_map 占位符。
                 // 由于 predicate 是任意闭包，无法反推探测值做剪枝。
                 // 如需 zone map 剪枝，请使用 filter_scan_with_range。
-                for (i, val) in block.data.iter().enumerate() {
-                    if predicate(val) {
-                        result.push(base + i);
+                for i in 0..block.row_count {
+                    if let Some(val) = block.get(i) {
+                        if predicate(&val) {
+                            result.push(base + i);
+                        }
                     }
                 }
                 base += block.row_count;
@@ -186,14 +198,16 @@ impl ColumnarTable {
                         continue;
                     }
                 }
-                for (i, val) in block.data.iter().enumerate() {
-                    // 逐行检查值是否在 [low, high] 范围内
-                    let in_range = match (val.as_f64(), low.as_f64(), high.as_f64()) {
-                        (Some(v), Some(lo), Some(hi)) => v >= lo && v <= hi,
-                        _ => true, // 非数值类型保守处理
-                    };
-                    if in_range {
-                        result.push(base + i);
+                for i in 0..block.row_count {
+                    if let Some(val) = block.get(i) {
+                        // 逐行检查值是否在 [low, high] 范围内
+                        let in_range = match (val.as_f64(), low.as_f64(), high.as_f64()) {
+                            (Some(v), Some(lo), Some(hi)) => v >= lo && v <= hi,
+                            _ => true, // 非数值类型保守处理
+                        };
+                        if in_range {
+                            result.push(base + i);
+                        }
                     }
                 }
                 base += block.row_count;
@@ -225,54 +239,75 @@ impl ColumnarTable {
         result.unwrap_or_default()
     }
 
-    /// 聚合计算
+    /// 聚合计算（快路径：直接在 TypedColumn slice 上操作，零物化）
+    ///
+    /// - Count/CountNonNull：用 row_count/null_bitmap，零值扫描
+    /// - Sum/Avg：I64/F64 slice 直接迭代求和
+    /// - Min/Max：I64/F64 slice 直接迭代取极值，保留原类型
+    /// - CountDistinct：需逐行 value_distinct_key（唯一需要物化的路径）
     pub fn aggregate(&self, col_name: &str, agg: &Aggregation) -> Option<ColumnValue> {
-        let values = self.scan_column(col_name);
+        let blocks = self.columns.get(col_name)?;
+
         match agg {
-            Aggregation::Count => Some(ColumnValue::Int64(values.len() as i64)),
+            Aggregation::Count => {
+                let total: usize = blocks.iter().map(|b| b.row_count).sum();
+                Some(ColumnValue::I64(total as i64))
+            }
+
             Aggregation::CountNonNull => {
-                let count = values.iter().filter(|v| !v.is_null()).count();
-                Some(ColumnValue::Int64(count as i64))
+                let total: usize = blocks.iter().map(|b| b.count_non_null()).sum();
+                Some(ColumnValue::I64(total as i64))
             }
+
             Aggregation::Sum => {
-                let sum: f64 = values.iter().filter_map(|v| v.as_f64()).sum();
-                Some(ColumnValue::Float64(sum))
+                let total: f64 = blocks.iter().map(|b| b.sum_numeric()).sum();
+                Some(ColumnValue::F64(total))
             }
+
             Aggregation::Avg => {
-                let nums: Vec<f64> = values.iter().filter_map(|v| v.as_f64()).collect();
-                if nums.is_empty() {
+                let sum: f64 = blocks.iter().map(|b| b.sum_numeric()).sum();
+                let count: usize = blocks.iter().map(|b| b.count_non_null()).sum();
+                if count == 0 {
                     None
                 } else {
-                    Some(ColumnValue::Float64(
-                        nums.iter().sum::<f64>() / nums.len() as f64,
-                    ))
+                    Some(ColumnValue::F64(sum / count as f64))
                 }
             }
-            Aggregation::Min => values
-                .iter()
-                .filter(|v| !v.is_null())
-                .min_by(|a, b| compare_values(a, b))
-                .cloned(),
-            Aggregation::Max => values
-                .iter()
-                .filter(|v| !v.is_null())
-                .max_by(|a, b| compare_values(a, b))
-                .cloned(),
+
+            Aggregation::Min => {
+                blocks.iter()
+                    .filter_map(|b| b.min_value())
+                    .min_by(|a, b| compare_values(a, b))
+            }
+
+            Aggregation::Max => {
+                blocks.iter()
+                    .filter_map(|b| b.max_value())
+                    .max_by(|a, b| compare_values(a, b))
+            }
+
             Aggregation::CountDistinct => {
-                let distinct: HashSet<String> = values
-                    .iter()
-                    .filter(|v| !v.is_null())
-                    .map(|v| format!("{:?}", v))
-                    .collect();
-                Some(ColumnValue::Int64(distinct.len() as i64))
+                use super::block::value_distinct_key;
+                let mut distinct: HashSet<u64> = HashSet::new();
+                for block in blocks {
+                    for i in 0..block.row_count {
+                        if !block.null_bitmap.get(i).copied().unwrap_or(false) {
+                            if let Some(v) = block.data.get(i) {
+                                distinct.insert(value_distinct_key(&v));
+                            }
+                        }
+                    }
+                }
+                Some(ColumnValue::I64(distinct.len() as i64))
             }
         }
     }
 
-    /// Finalize：计算 Zone Map + 自动编码
+    /// Finalize：归一化所有未 finalize 的块 + 计算 Zone Map + 自动编码
     pub fn finalize(&mut self) {
         for blocks in self.columns.values_mut() {
             for block in blocks.iter_mut() {
+                block.finalize();
                 block.compute_zone_map();
                 block.auto_encode();
             }

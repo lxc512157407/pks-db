@@ -1,4 +1,4 @@
-﻿//! pax_compress 模块测试
+//! pax_compress 模块测试
 
 use super::*;
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
@@ -7,7 +7,7 @@ fn make_int_column(values: &[i64]) -> ColumnBlock {
     let mut col = ColumnBlock::new();
     col.row_count = values.len();
     for &v in values {
-        col.data.push(ColumnValue::Int64(v));
+        col.data.push(ColumnValue::I64(v));
         col.null_bitmap.push(false);
     }
     col
@@ -17,7 +17,7 @@ fn make_string_column(values: &[&str]) -> ColumnBlock {
     let mut col = ColumnBlock::new();
     col.row_count = values.len();
     for &s in values {
-        col.data.push(ColumnValue::String(s.to_string()));
+        col.data.push(ColumnValue::Str(s.to_string()));
         col.null_bitmap.push(false);
     }
     col
@@ -35,7 +35,7 @@ fn test_compress_decompress_int() {
     let decompressed = decompress_column(&compressed).unwrap();
     assert_eq!(decompressed.len(), 1000);
     for (i, cv) in decompressed.iter().enumerate() {
-        assert_eq!(*cv, ColumnValue::Int64(i as i64));
+        assert_eq!(*cv, ColumnValue::I64(i as i64));
     }
 }
 

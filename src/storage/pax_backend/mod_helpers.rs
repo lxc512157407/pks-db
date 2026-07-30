@@ -43,8 +43,10 @@ impl PaxBackend {
         let mut values = Vec::with_capacity(capacity);
         for block in &table.blocks {
             if col_idx < block.columns.len() {
-                for cv in &block.columns[col_idx].data {
-                    values.push(utils::column_value_to_f64(cv));
+                for i in 0..block.columns[col_idx].row_count {
+                    if let Some(cv) = block.columns[col_idx].get(i) {
+                        values.push(utils::column_value_to_f64(&cv));
+                    }
                 }
             }
         }
@@ -91,8 +93,10 @@ impl PaxBackend {
     ) -> Row {
         let mut values = smallvec::SmallVec::with_capacity(num_fields);
         for ci in 0..num_fields {
-            let cv = if ci < block.columns.len() && offset < block.columns[ci].data.len() {
-                utils::column_value_to_compact(&block.columns[ci].data[offset])
+            let cv = if ci < block.columns.len() && offset < block.columns[ci].row_count {
+                block.columns[ci].get(offset)
+                    .map(|v| utils::column_value_to_compact(&v))
+                    .unwrap_or(CompactValue::Null)
             } else {
                 CompactValue::Null
             };

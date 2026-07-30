@@ -11,7 +11,7 @@ fn schema(name: &str) -> ColumnarSchema {
         table_name: name.to_string(),
         columns: vec![ColumnDef {
             name: "id".into(),
-            col_type: ColumnType::Int64,
+            col_type: ColumnType::I64,
             nullable: false,
         }],
     }

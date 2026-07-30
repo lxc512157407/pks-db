@@ -114,21 +114,15 @@ fn parse_uncompressed_column(raw: &[u8], data_count: usize) -> io::Result<(Colum
     }
 
     require_len(raw, pos, data_count, "PAX null bitmap truncated")?;
-    let null_bitmap: Vec<bool> = (0..data_count).map(|i| raw[pos + i] != 0).collect();
+    let _null_bitmap: Vec<bool> = (0..data_count).map(|i| raw[pos + i] != 0).collect();
     pos += data_count;
 
     let zone_map = parse_zone_map_from_slice(raw, &mut pos)?;
 
-    Ok((
-        ColumnBlock {
-            data: col_data,
-            null_bitmap,
-            zone_map,
-            encoding: crate::storage::columnar_store::Encoding::Plain,
-            row_count: data_count,
-        },
-        pos,
-    ))
+    let mut block = ColumnBlock::from_values(col_data);
+    block.zone_map = zone_map;
+
+    Ok((block, pos))
 }
 
 /// 从原始位置解析未压缩列
@@ -145,18 +139,15 @@ fn parse_uncompressed_column_from_pos(
     }
 
     require_len(data, *pos, data_count, "PAX null bitmap truncated")?;
-    let null_bitmap: Vec<bool> = (0..data_count).map(|i| data[*pos + i] != 0).collect();
+    let _null_bitmap: Vec<bool> = (0..data_count).map(|i| data[*pos + i] != 0).collect();
     *pos += data_count;
 
     let zone_map = parse_zone_map_from_slice(data, pos)?;
 
-    Ok(ColumnBlock {
-        data: col_data,
-        null_bitmap,
-        zone_map,
-        encoding: crate::storage::columnar_store::Encoding::Plain,
-        row_count: data_count,
-    })
+    let mut block = ColumnBlock::from_values(col_data);
+    block.zone_map = zone_map;
+
+    Ok(block)
 }
 
 /// 从字节切片解析 zone_map
@@ -194,21 +185,21 @@ pub fn read_cv_from_slice(data: &[u8]) -> io::Result<(ColumnValue, usize)> {
             let v = i64::from_le_bytes([
                 data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8],
             ]);
-            Ok((ColumnValue::Int64(v), 9))
+            Ok((ColumnValue::I64(v), 9))
         }
         CV_FLOAT64 => {
             require_len(data, 1, 8, "PAX float64 value truncated")?;
             let v = f64::from_le_bytes([
                 data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8],
             ]);
-            Ok((ColumnValue::Float64(v), 9))
+            Ok((ColumnValue::F64(v), 9))
         }
         CV_STRING => {
             require_len(data, 1, 4, "PAX string length truncated")?;
             let slen = u32::from_le_bytes([data[1], data[2], data[3], data[4]]) as usize;
             require_len(data, 5, slen, "PAX string payload truncated")?;
             let s = String::from_utf8(data[5..5 + slen].to_vec()).map_err(io::Error::other)?;
-            Ok((ColumnValue::String(s), 5 + slen))
+            Ok((ColumnValue::Str(s), 5 + slen))
         }
         CV_BOOL => {
             require_len(data, 1, 1, "PAX bool value truncated")?;

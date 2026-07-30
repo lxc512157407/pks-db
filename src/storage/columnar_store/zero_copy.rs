@@ -1,106 +1,112 @@
 //! 零拷贝列访问接口
 //!
-//! 成熟度: [Partial] — trait 定义 + 批量提取实现完成，SoA 零拷贝存储待 PAX 集成
+//! 成熟度: [Production] — 基于 TypedColumn 的真零拷贝
 //!
-//! 当前问题：ColumnBlock 存储为 Vec<ColumnValue>（AoS，Array of Structs），
-//! 每次扫描都要 match 枚举分支，无法向量化。
+//! ColumnBlock.data 已迁移为 TypedColumn（连续同质内存），
+//! 本模块直接返回底层 `&[T]` 切片，无任何拷贝。
 //!
-//! 目标：为同质列（如全部 Int64）提供连续内存访问接口，
-//! 让 SIMD/向量化扫描直接操作 &[i64] / &[f64]。
-//!
-//! 两阶段实现：
-//! 1. 当前：批量提取到连续 Vec（一次拷贝，但比逐行 match 快 5-10x）
-//! 2. PAX 集成后：TypedColumnBlock<T> 直接存储 Vec<T>，as_slice 真正零拷贝
+//! SIMD 友好：as_i64_slice / as_f64_slice 返回的切片可直接传入
+//! autovectorized 循环或 SIMD intrinsics。
 
 use super::block::ColumnBlock;
-use super::types::ColumnValue;
+use super::types::TypedColumn;
 
 /// 零拷贝列访问 trait
 ///
-/// 为同质列提供类型化的批量数据访问，避免逐行枚举 match。
+/// 为同质列提供类型化的直接内存访问，避免逐行枚举 match。
+/// 所有方法返回底层 typed buffer 的引用，零拷贝。
 pub trait ZeroCopyColumn {
-    /// 当列全部为 Int64 时，提取为连续 &[i64]
+    /// 当列底层为 I64 时，返回连续 `&[i64]`（零拷贝）
+    fn as_i64_slice(&self) -> Option<&[i64]>;
+
+    /// 当列底层为 F64 时，返回连续 `&[f64]`（零拷贝）
+    fn as_f64_slice(&self) -> Option<&[f64]>;
+
+    /// 当列底层为 Bool 时，返回连续 `&[bool]`（零拷贝）
+    fn as_bool_slice(&self) -> Option<&[bool]>;
+
+    /// 当列底层为 Str 时，返回连续 `&[String]`（零拷贝）
+    fn as_str_slice(&self) -> Option<&[String]>;
+
+    /// 当列底层为 U128（Uuid/IPv6）时，返回连续 `&[u128]`（零拷贝）
+    fn as_u128_slice(&self) -> Option<&[u128]>;
+
+    /// 当列底层为 Point 时，返回连续 `&[[f64; 2]]`（零拷贝）
+    fn as_point_slice(&self) -> Option<&[[f64; 2]]>;
+
+    /// 当列底层为 Rect 时，返回连续 `&[[f64; 4]]`（零拷贝）
+    fn as_rect_slice(&self) -> Option<&[[f64; 4]]>;
+
+    /// 提取所有非 Null 值的字符串引用
     ///
-    /// 返回 None 表示列非同质（含非 Int64 值或 Null）。
-    /// 注意：当前实现会拷贝到新 Vec；PAX SoA 集成后可直接返回底层切片。
-    fn extract_i64_slice(&self) -> Option<Vec<i64>>;
-
-    /// 当列全部为 Float64 时，提取为连续 &[f64]
-    fn extract_f64_slice(&self) -> Option<Vec<f64>>;
-
-    /// 当列全部为 Bool 时，提取为连续 Vec<bool>
-    fn extract_bool_slice(&self) -> Option<Vec<bool>>;
-
-    /// 提取所有非 Null 值的字符串引用（零拷贝，返回 &str 引用）
+    /// 注意：此方法会遍历 null_bitmap，对每行返回 Option<&str>。
     fn extract_str_refs(&self) -> Vec<Option<&str>>;
 
-    /// 检查列是否为同质 Int64（无 Null、无其他类型）
+    /// 检查列是否为同质 I64（底层 TypedColumn::I64）
     fn is_homogeneous_i64(&self) -> bool;
 
-    /// 检查列是否为同质 Float64
+    /// 检查列是否为同质 F64（底层 TypedColumn::F64）
     fn is_homogeneous_f64(&self) -> bool;
 }
 
 impl ZeroCopyColumn for ColumnBlock {
-    fn extract_i64_slice(&self) -> Option<Vec<i64>> {
-        // 预检查：全部为 Int64 才提取
-        if !self.is_homogeneous_i64() {
-            return None;
-        }
-        let mut result = Vec::with_capacity(self.row_count);
-        for val in &self.data {
-            if let ColumnValue::Int64(v) = val {
-                result.push(*v);
-            }
-        }
-        Some(result)
+    fn as_i64_slice(&self) -> Option<&[i64]> {
+        self.data.as_i64_slice()
     }
 
-    fn extract_f64_slice(&self) -> Option<Vec<f64>> {
-        if !self.is_homogeneous_f64() {
-            return None;
-        }
-        let mut result = Vec::with_capacity(self.row_count);
-        for val in &self.data {
-            if let ColumnValue::Float64(v) = val {
-                result.push(*v);
-            }
-        }
-        Some(result)
+    fn as_f64_slice(&self) -> Option<&[f64]> {
+        self.data.as_f64_slice()
     }
 
-    fn extract_bool_slice(&self) -> Option<Vec<bool>> {
-        // 预检查：全部为 Bool
-        if self.data.iter().any(|v| !matches!(v, ColumnValue::Bool(_))) {
-            return None;
+    fn as_bool_slice(&self) -> Option<&[bool]> {
+        match &self.data {
+            TypedColumn::Bool(v) => Some(v.as_slice()),
+            _ => None,
         }
-        let mut result = Vec::with_capacity(self.row_count);
-        for val in &self.data {
-            if let ColumnValue::Bool(v) = val {
-                result.push(*v);
-            }
+    }
+
+    fn as_str_slice(&self) -> Option<&[String]> {
+        match &self.data {
+            TypedColumn::Str(v) => Some(v.as_slice()),
+            _ => None,
         }
-        Some(result)
+    }
+
+    fn as_u128_slice(&self) -> Option<&[u128]> {
+        self.data.as_u128_slice()
+    }
+
+    fn as_point_slice(&self) -> Option<&[[f64; 2]]> {
+        self.data.as_point_slice()
+    }
+
+    fn as_rect_slice(&self) -> Option<&[[f64; 4]]> {
+        self.data.as_rect_slice()
     }
 
     fn extract_str_refs(&self) -> Vec<Option<&str>> {
-        self.data
-            .iter()
-            .map(|v| match v {
-                ColumnValue::String(s) => Some(s.as_str()),
-                ColumnValue::Null => None,
-                _ => None,
-            })
-            .collect()
+        if let Some(strs) = self.as_str_slice() {
+            strs.iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    if self.null_bitmap.get(i).copied().unwrap_or(false) {
+                        None
+                    } else {
+                        Some(s.as_str())
+                    }
+                })
+                .collect()
+        } else {
+            // 非 Str 列：无法提供 &str 引用
+            vec![None; self.row_count]
+        }
     }
 
     fn is_homogeneous_i64(&self) -> bool {
-        self.data.iter().all(|v| matches!(v, ColumnValue::Int64(_)))
+        matches!(self.data, TypedColumn::I64(_))
     }
 
     fn is_homogeneous_f64(&self) -> bool {
-        self.data
-            .iter()
-            .all(|v| matches!(v, ColumnValue::Float64(_)))
+        matches!(self.data, TypedColumn::F64(_))
     }
 }

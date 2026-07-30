@@ -1,42 +1,145 @@
 //! 列存存储引擎 — 类型定义
 //!
-//! 包含列值类型、列类型枚举、压缩编码类型、聚合类型等基础定义。
+//! 双层类型系统：
+//! - `ColumnValue`：单值多态 enum（协议层 + 内存计算层）
+//! - `TypedColumn`：批量连续 typed buffer（存储层，SIMD ready）
+//!
+//! 设计原则（"内存雾化时机"）：
+//! - 物理层（磁盘 / mmap）是纯二进制连续内存，SIMD 友好
+//! - 写入时通过 `TypedColumn::from_values` 归一化为单一变体
+//! - 读取 / 过滤 / 聚合尽量在 TypedColumn 上直接做（零雾化）
+//! - 只在最后组装 Row 返回用户时才把 typed buffer 解包成 ColumnValue
+//!
+//! Null 处理（双重表示，合理冗余）：
+//! - `ColumnValue::Null`：单值传递、serde 序列化
+//! - `ColumnBlock.null_bitmap`：按行快速过滤 IS NULL / IS NOT NULL
+//! 两者并存，互不替代。删任一都会导致全链路返工或语义退化。
 
 use serde::{Deserialize, Serialize};
 
 // ========================================================================
-// 列数据类型
+// 协议层 + 内存计算层：单值类型
 // ========================================================================
 
-/// 列值类型
+/// 列值类型（28 变体，含 Null）
+///
+/// 用途：DSQP/JSON 协议交互、SQL 参数绑定、单值内存计算。
+/// 物理存储不直接用这个 enum，而是经过 `TypedColumn::from_values` 归一化后
+/// 存入 `TypedColumn`（连续 typed buffer）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ColumnValue {
-    Int64(i64),
-    Float64(f64),
-    String(String),
+    // ── 整数（有符号）──
+    /// 半字节整数（-8 ~ 7），单值用 i8 承载，物理存储由 TypedColumn::I4 打包
+    I4(i8),
+    I8(i8),
+    I16(i16),
+    I32(i32),
+    I64(i64),
+    // ── 整数（无符号）──
+    U8(u8),
+    U16(u16),
+    U32(u32),
+    U64(u64),
+    // ── 浮点 ──
+    F32(f32),
+    F64(f64),
+    // ── 时间（物理为整数，语义层格式化；统一 UTC 存储，禁止本地时区）──
+    /// 日期：自 epoch 以来的天数（i32）
+    Date(i32),
+    /// 时间：自午夜以来的纳秒数（i64）
+    Time(i64),
+    /// 时间戳：自 epoch 以来的微秒数（i64，UTC）
+    Timestamp(i64),
+    // ── 其他 ──
     Bool(bool),
+    Str(String),
+    Bytes(Vec<u8>),
+    /// 二进制 JSON（JSONB 格式），物理同 Bytes，语义层走 simd-json 解析
+    Json(Vec<u8>),
+    /// 128 位定点数（金融级精度），scale 由 Schema 元数据携带
+    /// 注意：i128 不在 SSE/AVX 指令集，比较 / 聚合走标量路径（~10-20 M/s）
+    Decimal128(i128),
+    // ── 标识符与网络（定长二进制，SIMD 友好）──
+    /// UUID（128 位，裸 u128 承载；u64×2 比较，哈希友好）
+    Uuid(u128),
+    /// IPv4 地址（u32，点分格式只在语义层转换）
+    IPv4(u32),
+    /// IPv6 地址（u128，裸整数承载）
+    IPv6(u128),
+    /// MAC 地址（u64，低 48 位有效，高 16 位为 0）
+    MacAddr(u64),
+    // ── 几何（LBS 场景，配套 R-Tree 插件）──
+    /// 二维点 (lng, lat)，双 f64 紧排，AVX2 一次 load 2 点
+    Point(f64, f64),
+    /// 矩形 MBR (xmin, ymin, xmax, ymax)，R-Tree 节点原生类型
+    Rect(f64, f64, f64, f64),
+    // ── 变长语义标记（物理归一化到 Str/Bytes，不新增 TypedColumn 变体）──
+    /// XML 文档（物理同 Str，XPath 优化属应用层）
+    Xml(String),
+    /// WKB 几何（Well-Known Binary，物理同 Bytes，Polygon/Path 等变长几何）
+    Wkb(Vec<u8>),
+    // ── 空值 ──
     Null,
 }
 
 impl ColumnValue {
+    /// 尝试转为 i64（数值类型 sign/zero-extend；String 尝试 parse；其他返回 None）
     pub fn as_i64(&self) -> Option<i64> {
         match self {
-            ColumnValue::Int64(v) => Some(*v),
-            _ => None,
+            ColumnValue::I4(v) => Some(*v as i64),
+            ColumnValue::I8(v) => Some(*v as i64),
+            ColumnValue::I16(v) => Some(*v as i64),
+            ColumnValue::I32(v) => Some(*v as i64),
+            ColumnValue::I64(v) => Some(*v),
+            ColumnValue::U8(v) => Some(*v as i64),
+            ColumnValue::U16(v) => Some(*v as i64),
+            ColumnValue::U32(v) => Some(*v as i64),
+            ColumnValue::U64(v) => {
+                if *v <= i64::MAX as u64 { Some(*v as i64) } else { None }
+            }
+            ColumnValue::Date(days) => Some(*days as i64),
+            ColumnValue::Time(ns) => Some(*ns),
+            ColumnValue::Timestamp(us) => Some(*us),
+            ColumnValue::Bool(b) => Some(*b as i64),
+            ColumnValue::F32(v) => Some(*v as i64),
+            ColumnValue::F64(v) => Some(*v as i64),
+            ColumnValue::Decimal128(v) => {
+                // 注意：这里只做截断式转换，真正的精度由 schema scale 控制
+                if *v <= i64::MAX as i128 && *v >= i64::MIN as i128 {
+                    Some(*v as i64)
+                } else {
+                    None
+                }
+            }
+            ColumnValue::Str(s) => s.parse::<i64>().ok(),
+            ColumnValue::Bytes(_)
+            | ColumnValue::Json(_)
+            | ColumnValue::Xml(_)
+            | ColumnValue::Wkb(_)
+            | ColumnValue::Uuid(_)
+            | ColumnValue::IPv4(_)
+            | ColumnValue::IPv6(_)
+            | ColumnValue::MacAddr(_)
+            | ColumnValue::Point(..)
+            | ColumnValue::Rect(..)
+            | ColumnValue::Null => None,
         }
     }
 
+    /// 尝试转为 f64（数值类型 widen；String 尝试 parse；其他返回 None）
     pub fn as_f64(&self) -> Option<f64> {
         match self {
-            ColumnValue::Float64(v) => Some(*v),
-            ColumnValue::Int64(v) => Some(*v as f64),
-            _ => None,
+            ColumnValue::F32(v) => Some(*v as f64),
+            ColumnValue::F64(v) => Some(*v),
+            ColumnValue::Decimal128(v) => Some(*v as f64),
+            _ => self.as_i64().map(|i| i as f64),
         }
     }
 
     pub fn as_str(&self) -> Option<&str> {
         match self {
-            ColumnValue::String(v) => Some(v),
+            ColumnValue::Str(v) => Some(v),
+            ColumnValue::Xml(v) => Some(v),
             _ => None,
         }
     }
@@ -48,18 +151,891 @@ impl ColumnValue {
         }
     }
 
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        match self {
+            ColumnValue::Bytes(v) => Some(v),
+            ColumnValue::Json(v) => Some(v),
+            ColumnValue::Wkb(v) => Some(v),
+            _ => None,
+        }
+    }
+
     pub fn is_null(&self) -> bool {
         matches!(self, ColumnValue::Null)
     }
+
+    /// 是否为数值类（整数 / 浮点 / 定点 / 时间戳底层）
+    pub fn is_numeric(&self) -> bool {
+        matches!(
+            self,
+            ColumnValue::I4(_)
+                | ColumnValue::I8(_)
+                | ColumnValue::I16(_)
+                | ColumnValue::I32(_)
+                | ColumnValue::I64(_)
+                | ColumnValue::U8(_)
+                | ColumnValue::U16(_)
+                | ColumnValue::U32(_)
+                | ColumnValue::U64(_)
+                | ColumnValue::F32(_)
+                | ColumnValue::F64(_)
+                | ColumnValue::Date(_)
+                | ColumnValue::Time(_)
+                | ColumnValue::Timestamp(_)
+                | ColumnValue::Decimal128(_)
+        )
+    }
 }
 
-/// 列类型枚举
+// ========================================================================
+// 存储层：批量连续 typed buffer（SIMD ready）
+// ========================================================================
+
+/// 列存储类型（25 变体，不含 Null）
+///
+/// 每个变体是一个连续的 typed buffer（`Vec<T>`），物理内存连续、同质、SIMD 友好。
+/// Null 由 `ColumnBlock.null_bitmap` 单独管理，不污染 typed buffer。
+///
+/// 构造方式：`TypedColumn::from_values(Vec<ColumnValue>)` 自动归一化。
+/// 禁止手动构造异质列（from_values 保证单变体）。
+#[derive(Debug, Clone)]
+pub enum TypedColumn {
+    // ── 整数（有符号）──
+    /// 半字节打包（每字节存 2 个值，范围 -8~7）；行号 i 的值在 buf[i/2] 的高/低 nibble
+    I4(Vec<u8>),
+    I8(Vec<i8>),
+    I16(Vec<i16>),
+    I32(Vec<i32>),
+    I64(Vec<i64>),
+    // ── 整数（无符号）──
+    U8(Vec<u8>),
+    U16(Vec<u16>),
+    U32(Vec<u32>),
+    U64(Vec<u64>),
+    // ── 浮点 ──
+    F32(Vec<f32>),
+    F64(Vec<f64>),
+    // ── 时间（物理为整数，SIMD 完全兼容）──
+    Date(Vec<i32>),
+    Time(Vec<i64>),
+    Timestamp(Vec<i64>),
+    // ── 其他 ──
+    Bool(Vec<bool>),
+    Str(Vec<String>),
+    Bytes(Vec<Vec<u8>>),
+    Json(Vec<Vec<u8>>),
+    /// 128 位定点数（scale 由 Schema 携带，此处只存裸 i128）
+    Decimal128(Vec<i128>),
+    // ── 标识符与网络（定长二进制）──
+    /// UUID（连续 u128，128 位比较可拆为 u64×2）
+    Uuid(Vec<u128>),
+    /// IPv4（连续 u32）
+    IPv4(Vec<u32>),
+    /// IPv6（连续 u128）
+    IPv6(Vec<u128>),
+    /// MAC 地址（连续 u64，低 48 位有效）
+    MacAddr(Vec<u64>),
+    // ── 几何（LBS 场景，配套 R-Tree 插件）──
+    /// 二维点 [lng, lat]，连续排列 AVX2 友好
+    Point(Vec<[f64; 2]>),
+    /// 矩形 MBR [xmin, ymin, xmax, ymax]，R-Tree 节点
+    Rect(Vec<[f64; 4]>),
+}
+
+impl TypedColumn {
+    /// 行数
+    pub fn len(&self) -> usize {
+        match self {
+            TypedColumn::I4(buf) => buf.len() * 2,
+            TypedColumn::I8(v) => v.len(),
+            TypedColumn::I16(v) => v.len(),
+            TypedColumn::I32(v) => v.len(),
+            TypedColumn::I64(v) => v.len(),
+            TypedColumn::U8(v) => v.len(),
+            TypedColumn::U16(v) => v.len(),
+            TypedColumn::U32(v) => v.len(),
+            TypedColumn::U64(v) => v.len(),
+            TypedColumn::F32(v) => v.len(),
+            TypedColumn::F64(v) => v.len(),
+            TypedColumn::Date(v) => v.len(),
+            TypedColumn::Time(v) => v.len(),
+            TypedColumn::Timestamp(v) => v.len(),
+            TypedColumn::Bool(v) => v.len(),
+            TypedColumn::Str(v) => v.len(),
+            TypedColumn::Bytes(v) => v.len(),
+            TypedColumn::Json(v) => v.len(),
+            TypedColumn::Decimal128(v) => v.len(),
+            TypedColumn::Uuid(v) => v.len(),
+            TypedColumn::IPv4(v) => v.len(),
+            TypedColumn::IPv6(v) => v.len(),
+            TypedColumn::MacAddr(v) => v.len(),
+            TypedColumn::Point(v) => v.len(),
+            TypedColumn::Rect(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// 获取第 row 行的值（零拷贝返回 ColumnValue 视图）
+    ///
+    /// I4 会解包 nibble；其他变体直接 Vec 索引。
+    pub fn get(&self, row: usize) -> Option<ColumnValue> {
+        match self {
+            TypedColumn::I4(buf) => {
+                let byte_idx = row / 2;
+                if byte_idx >= buf.len() {
+                    return None;
+                }
+                let packed = buf[byte_idx];
+                let nibble = if row % 2 == 0 {
+                    (packed >> 4) & 0x0F
+                } else {
+                    packed & 0x0F
+                };
+                // 半字节有符号扩展：-8 ~ 7
+                let signed = if nibble >= 8 {
+                    (nibble as i8) - 16
+                } else {
+                    nibble as i8
+                };
+                Some(ColumnValue::I4(signed))
+            }
+            TypedColumn::I8(v) => v.get(row).copied().map(ColumnValue::I8),
+            TypedColumn::I16(v) => v.get(row).copied().map(ColumnValue::I16),
+            TypedColumn::I32(v) => v.get(row).copied().map(ColumnValue::I32),
+            TypedColumn::I64(v) => v.get(row).copied().map(ColumnValue::I64),
+            TypedColumn::U8(v) => v.get(row).copied().map(ColumnValue::U8),
+            TypedColumn::U16(v) => v.get(row).copied().map(ColumnValue::U16),
+            TypedColumn::U32(v) => v.get(row).copied().map(ColumnValue::U32),
+            TypedColumn::U64(v) => v.get(row).copied().map(ColumnValue::U64),
+            TypedColumn::F32(v) => v.get(row).copied().map(ColumnValue::F32),
+            TypedColumn::F64(v) => v.get(row).copied().map(ColumnValue::F64),
+            TypedColumn::Date(v) => v.get(row).copied().map(ColumnValue::Date),
+            TypedColumn::Time(v) => v.get(row).copied().map(ColumnValue::Time),
+            TypedColumn::Timestamp(v) => v.get(row).copied().map(ColumnValue::Timestamp),
+            TypedColumn::Bool(v) => v.get(row).copied().map(ColumnValue::Bool),
+            TypedColumn::Str(v) => v.get(row).cloned().map(ColumnValue::Str),
+            TypedColumn::Bytes(v) => v.get(row).cloned().map(ColumnValue::Bytes),
+            TypedColumn::Json(v) => v.get(row).cloned().map(ColumnValue::Json),
+            TypedColumn::Decimal128(v) => v.get(row).copied().map(ColumnValue::Decimal128),
+            TypedColumn::Uuid(v) => v.get(row).copied().map(ColumnValue::Uuid),
+            TypedColumn::IPv4(v) => v.get(row).copied().map(ColumnValue::IPv4),
+            TypedColumn::IPv6(v) => v.get(row).copied().map(ColumnValue::IPv6),
+            TypedColumn::MacAddr(v) => v.get(row).copied().map(ColumnValue::MacAddr),
+            TypedColumn::Point(v) => {
+                v.get(row).copied().map(|p| ColumnValue::Point(p[0], p[1]))
+            }
+            TypedColumn::Rect(v) => v.get(row).copied().map(|r| {
+                ColumnValue::Rect(r[0], r[1], r[2], r[3])
+            }),
+        }
+    }
+
+    /// 当列底层是 I64 / Timestamp / Time 时，返回连续 `&[i64]`（真零拷贝，SIMD 直接 load）
+    pub fn as_i64_slice(&self) -> Option<&[i64]> {
+        match self {
+            TypedColumn::I64(v) => Some(v.as_slice()),
+            TypedColumn::Timestamp(v) => Some(v.as_slice()),
+            TypedColumn::Time(v) => Some(v.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// 当列底层是 I32 / Date 时，返回连续 `&[i32]`
+    pub fn as_i32_slice(&self) -> Option<&[i32]> {
+        match self {
+            TypedColumn::I32(v) => Some(v.as_slice()),
+            TypedColumn::Date(v) => Some(v.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// 当列底层是 F64 时，返回连续 `&[f64]`
+    pub fn as_f64_slice(&self) -> Option<&[f64]> {
+        match self {
+            TypedColumn::F64(v) => Some(v.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// 当列底层是 F32 时，返回连续 `&[f32]`
+    pub fn as_f32_slice(&self) -> Option<&[f32]> {
+        match self {
+            TypedColumn::F32(v) => Some(v.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// 当列底层是 U64 时，返回连续 `&[u64]`
+    pub fn as_u64_slice(&self) -> Option<&[u64]> {
+        match self {
+            TypedColumn::U64(v) => Some(v.as_slice()),
+            TypedColumn::MacAddr(v) => Some(v.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// 当列底层是 U128（Uuid/IPv6）时，返回连续 `&[u128]`
+    pub fn as_u128_slice(&self) -> Option<&[u128]> {
+        match self {
+            TypedColumn::Uuid(v) => Some(v.as_slice()),
+            TypedColumn::IPv6(v) => Some(v.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// 当列底层是 Point 时，返回连续 `&[[f64; 2]]`
+    pub fn as_point_slice(&self) -> Option<&[[f64; 2]]> {
+        match self {
+            TypedColumn::Point(v) => Some(v.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// 当列底层是 Rect 时，返回连续 `&[[f64; 4]]`
+    pub fn as_rect_slice(&self) -> Option<&[[f64; 4]]> {
+        match self {
+            TypedColumn::Rect(v) => Some(v.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// 推断列类型 tag
+    pub fn column_type(&self) -> ColumnType {
+        match self {
+            TypedColumn::I4(_) => ColumnType::I4,
+            TypedColumn::I8(_) => ColumnType::I8,
+            TypedColumn::I16(_) => ColumnType::I16,
+            TypedColumn::I32(_) => ColumnType::I32,
+            TypedColumn::I64(_) => ColumnType::I64,
+            TypedColumn::U8(_) => ColumnType::U8,
+            TypedColumn::U16(_) => ColumnType::U16,
+            TypedColumn::U32(_) => ColumnType::U32,
+            TypedColumn::U64(_) => ColumnType::U64,
+            TypedColumn::F32(_) => ColumnType::F32,
+            TypedColumn::F64(_) => ColumnType::F64,
+            TypedColumn::Date(_) => ColumnType::Date,
+            TypedColumn::Time(_) => ColumnType::Time,
+            TypedColumn::Timestamp(_) => ColumnType::Timestamp,
+            TypedColumn::Bool(_) => ColumnType::Bool,
+            TypedColumn::Str(_) => ColumnType::Str,
+            TypedColumn::Bytes(_) => ColumnType::Bytes,
+            TypedColumn::Json(_) => ColumnType::Json,
+            TypedColumn::Decimal128(_) => ColumnType::Decimal128,
+            TypedColumn::Uuid(_) => ColumnType::Uuid,
+            TypedColumn::IPv4(_) => ColumnType::IPv4,
+            TypedColumn::IPv6(_) => ColumnType::IPv6,
+            TypedColumn::MacAddr(_) => ColumnType::MacAddr,
+            TypedColumn::Point(_) => ColumnType::Point,
+            TypedColumn::Rect(_) => ColumnType::Rect,
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // from_values：从 Vec<ColumnValue> 归一化为单一 typed buffer
+    // ──────────────────────────────────────────────────────────────
+
+    /// 从 `Vec<ColumnValue>` 构造 `TypedColumn`，自动归一化。
+    ///
+    /// 归一化规则（写入时类型提升，避免异质列）：
+    /// 1. 跳过 Null（由调用方维护 null_bitmap）
+    /// 2. String 尝试 parse 成当前候选数值类型，失败则整列提升到 Str
+    /// 3. 数值类型按宽度自然 widen（I8 → I16 → I32 → I64 → F64）
+    /// 4. 无法协调时统一提升到 Str（保底，不丢数据）
+    ///
+    /// 返回 `(TypedColumn, Vec<bool> null_bitmap)`
+    pub fn from_values(values: &[ColumnValue]) -> (Self, Vec<bool>) {
+        let n = values.len();
+        let mut null_bitmap = vec![false; n];
+
+        // 空输入默认 I64（最常见的整数列）
+        if n == 0 {
+            return (TypedColumn::I64(Vec::new()), null_bitmap);
+        }
+
+        // 第一遍：确定目标类型（跳过 Null）
+        let target = detect_target_type(values);
+
+        // 第二遍：按目标类型填充
+        let col = match target {
+            TargetType::I4 => {
+                let mut buf = Vec::with_capacity(n / 2 + 1);
+                let mut pending: Option<i8> = None;
+                for (i, v) in values.iter().enumerate() {
+                    if let ColumnValue::Null = v {
+                        null_bitmap[i] = true;
+                        // Null 用 0 占位
+                        pack_i4(&mut buf, &mut pending, 0);
+                    } else {
+                        pack_i4(&mut buf, &mut pending, v.as_i64().unwrap_or(0) as i8);
+                    }
+                }
+                if let Some(odd) = pending.take() {
+                    // 尾部奇数个：高 nibble 存值，低 nibble 0
+                    buf.push((odd << 4) as u8 & 0xF0);
+                }
+                TypedColumn::I4(buf)
+            }
+            TargetType::I8 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0);
+                    } else {
+                        v.push(x.as_i64().unwrap_or(0) as i8);
+                    }
+                }
+                TypedColumn::I8(v)
+            }
+            TargetType::I16 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0);
+                    } else {
+                        v.push(x.as_i64().unwrap_or(0) as i16);
+                    }
+                }
+                TypedColumn::I16(v)
+            }
+            TargetType::I32 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0);
+                    } else {
+                        v.push(x.as_i64().unwrap_or(0) as i32);
+                    }
+                }
+                TypedColumn::I32(v)
+            }
+            TargetType::I64 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0);
+                    } else {
+                        v.push(x.as_i64().unwrap_or(0));
+                    }
+                }
+                TypedColumn::I64(v)
+            }
+            TargetType::U8 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0);
+                    } else {
+                        v.push(x.as_i64().unwrap_or(0) as u8);
+                    }
+                }
+                TypedColumn::U8(v)
+            }
+            TargetType::U16 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0);
+                    } else {
+                        v.push(x.as_i64().unwrap_or(0) as u16);
+                    }
+                }
+                TypedColumn::U16(v)
+            }
+            TargetType::U32 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0);
+                    } else {
+                        v.push(x.as_i64().unwrap_or(0) as u32);
+                    }
+                }
+                TypedColumn::U32(v)
+            }
+            TargetType::U64 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0);
+                    } else if let ColumnValue::U64(u) = x {
+                        v.push(*u);
+                    } else {
+                        v.push(x.as_i64().unwrap_or(0) as u64);
+                    }
+                }
+                TypedColumn::U64(v)
+            }
+            TargetType::F32 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0.0);
+                    } else {
+                        v.push(x.as_f64().unwrap_or(0.0) as f32);
+                    }
+                }
+                TypedColumn::F32(v)
+            }
+            TargetType::F64 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0.0);
+                    } else {
+                        v.push(x.as_f64().unwrap_or(0.0));
+                    }
+                }
+                TypedColumn::F64(v)
+            }
+            TargetType::Date => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push(0);
+                        }
+                        ColumnValue::Date(d) => v.push(*d),
+                        _ => v.push(x.as_i64().unwrap_or(0) as i32),
+                    }
+                }
+                TypedColumn::Date(v)
+            }
+            TargetType::Time => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0);
+                    } else if let ColumnValue::Time(t) = x {
+                        v.push(*t);
+                    } else {
+                        v.push(x.as_i64().unwrap_or(0));
+                    }
+                }
+                TypedColumn::Time(v)
+            }
+            TargetType::Timestamp => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(0);
+                    } else if let ColumnValue::Timestamp(t) = x {
+                        v.push(*t);
+                    } else {
+                        v.push(x.as_i64().unwrap_or(0));
+                    }
+                }
+                TypedColumn::Timestamp(v)
+            }
+            TargetType::Bool => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    if let ColumnValue::Null = x {
+                        null_bitmap[i] = true;
+                        v.push(false);
+                    } else {
+                        v.push(x.as_bool().unwrap_or(false));
+                    }
+                }
+                TypedColumn::Bool(v)
+            }
+            TargetType::Decimal128 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push(0);
+                        }
+                        ColumnValue::Decimal128(d) => v.push(*d),
+                        _ => v.push(x.as_i64().unwrap_or(0) as i128),
+                    }
+                }
+                TypedColumn::Decimal128(v)
+            }
+            TargetType::Bytes => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push(Vec::new());
+                        }
+                        ColumnValue::Bytes(b) => v.push(b.clone()),
+                        ColumnValue::Json(b) => v.push(b.clone()),
+                        ColumnValue::Wkb(b) => v.push(b.clone()),
+                        _ => v.push(x.as_str().map(|s| s.as_bytes().to_vec()).unwrap_or_default()),
+                    }
+                }
+                TypedColumn::Bytes(v)
+            }
+            TargetType::Json => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push(Vec::new());
+                        }
+                        ColumnValue::Json(b) => v.push(b.clone()),
+                        ColumnValue::Bytes(b) => v.push(b.clone()),
+                        ColumnValue::Str(s) => v.push(s.as_bytes().to_vec()),
+                        _ => v.push(Vec::new()),
+                    }
+                }
+                TypedColumn::Json(v)
+            }
+            TargetType::Str => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push(String::new());
+                        }
+                        ColumnValue::Str(s) => v.push(s.clone()),
+                        ColumnValue::Xml(s) => v.push(s.clone()),
+                        _ => v.push(format!("{:?}", x)),
+                    }
+                }
+                TypedColumn::Str(v)
+            }
+            TargetType::Uuid => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push(0);
+                        }
+                        ColumnValue::Uuid(u) => v.push(*u),
+                        _ => v.push(0),
+                    }
+                }
+                TypedColumn::Uuid(v)
+            }
+            TargetType::IPv4 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push(0);
+                        }
+                        ColumnValue::IPv4(ip) => v.push(*ip),
+                        _ => v.push(0),
+                    }
+                }
+                TypedColumn::IPv4(v)
+            }
+            TargetType::IPv6 => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push(0);
+                        }
+                        ColumnValue::IPv6(ip) => v.push(*ip),
+                        _ => v.push(0),
+                    }
+                }
+                TypedColumn::IPv6(v)
+            }
+            TargetType::MacAddr => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push(0);
+                        }
+                        ColumnValue::MacAddr(mac) => v.push(*mac),
+                        _ => v.push(0),
+                    }
+                }
+                TypedColumn::MacAddr(v)
+            }
+            TargetType::Point => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push([0.0, 0.0]);
+                        }
+                        ColumnValue::Point(lng, lat) => v.push([*lng, *lat]),
+                        _ => v.push([0.0, 0.0]),
+                    }
+                }
+                TypedColumn::Point(v)
+            }
+            TargetType::Rect => {
+                let mut v = Vec::with_capacity(n);
+                for (i, x) in values.iter().enumerate() {
+                    match x {
+                        ColumnValue::Null => {
+                            null_bitmap[i] = true;
+                            v.push([0.0, 0.0, 0.0, 0.0]);
+                        }
+                        ColumnValue::Rect(xmin, ymin, xmax, ymax) => {
+                            v.push([*xmin, *ymin, *xmax, *ymax]);
+                        }
+                        _ => v.push([0.0, 0.0, 0.0, 0.0]),
+                    }
+                }
+                TypedColumn::Rect(v)
+            }
+        };
+
+        (col, null_bitmap)
+    }
+}
+
+/// I4 打包辅助：每两个 i8 值合并为一个 u8
+fn pack_i4(buf: &mut Vec<u8>, pending: &mut Option<i8>, val: i8) {
+    // 截断到 -8~7（低 4 位）
+    let nibble = (val & 0x0F) as u8;
+    match pending.take() {
+        None => *pending = Some(val),
+        Some(prev) => {
+            let prev_nibble = (prev & 0x0F) as u8;
+            buf.push((prev_nibble << 4) | nibble);
+        }
+    }
+}
+
+/// 归一化的目标类型（内部使用）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TargetType {
+    I4,
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    F32,
+    F64,
+    Date,
+    Time,
+    Timestamp,
+    Bool,
+    Decimal128,
+    Uuid,
+    IPv4,
+    IPv6,
+    MacAddr,
+    Point,
+    Rect,
+    Str,
+    Bytes,
+    Json,
+}
+
+impl TargetType {
+    /// 类型 rank：用于归一化时的宽度比较（小→大）
+    /// 规则：Bool < I4 < 有符号整数 < 无符号整数 < 浮点 < 定点 < 时间 < Str < Bytes < Json
+    fn rank(&self) -> u8 {
+        match self {
+            TargetType::Bool => 0,
+            TargetType::I4 => 1,
+            TargetType::I8 => 2,
+            TargetType::I16 => 3,
+            TargetType::I32 => 4,
+            TargetType::Date => 5, // i32 但语义独立
+            TargetType::I64 => 6,
+            TargetType::Time => 7,
+            TargetType::Timestamp => 8,
+            TargetType::U8 => 9,
+            TargetType::U16 => 10,
+            TargetType::U32 => 11,
+            TargetType::U64 => 12,
+            TargetType::F32 => 13,
+            TargetType::F64 => 14,
+            TargetType::Decimal128 => 15,
+            // ── 标识符/网络/几何（特殊定长类型，互斥：不同类混合 → Str）──
+            TargetType::Uuid => 16,
+            TargetType::IPv4 => 17,
+            TargetType::IPv6 => 18,
+            TargetType::MacAddr => 19,
+            TargetType::Point => 20,
+            TargetType::Rect => 21,
+            // ── 变长保底 ──
+            TargetType::Str => 22,
+            TargetType::Bytes => 23,
+            TargetType::Json => 24,
+        }
+    }
+}
+
+/// 扫描一遍确定目标类型
+///
+/// 规则：
+/// - 遇到更高 rank 的类型，提升
+/// - 遇到 String 时尝试 parse 数值：能 parse 且当前是数值，保持；不能则提升到 Str
+/// - 时间类型（Date/Time/Timestamp）若混入，提升到 Timestamp（最通用）
+fn detect_target_type(values: &[ColumnValue]) -> TargetType {
+    let mut current = TargetType::I64; // 默认假设 I64（最常见）
+    let mut has_value = false;
+
+    for v in values {
+        if let ColumnValue::Null = v {
+            continue;
+        }
+        has_value = true;
+        let candidate = match v {
+            ColumnValue::Bool(_) => TargetType::Bool,
+            ColumnValue::I4(_) => TargetType::I4,
+            ColumnValue::I8(_) => TargetType::I8,
+            ColumnValue::I16(_) => TargetType::I16,
+            ColumnValue::I32(_) => TargetType::I32,
+            ColumnValue::Date(_) => TargetType::Date,
+            ColumnValue::I64(_) => TargetType::I64,
+            ColumnValue::Time(_) => TargetType::Time,
+            ColumnValue::Timestamp(_) => TargetType::Timestamp,
+            ColumnValue::U8(_) => TargetType::U8,
+            ColumnValue::U16(_) => TargetType::U16,
+            ColumnValue::U32(_) => TargetType::U32,
+            ColumnValue::U64(_) => TargetType::U64,
+            ColumnValue::F32(_) => TargetType::F32,
+            ColumnValue::F64(_) => TargetType::F64,
+            ColumnValue::Decimal128(_) => TargetType::Decimal128,
+            ColumnValue::Bytes(_) => TargetType::Bytes,
+            ColumnValue::Json(_) => TargetType::Json,
+            ColumnValue::Str(s) => {
+                // String 尝试 parse 数值；失败则直接 Str
+                if s.parse::<i64>().is_ok() {
+                    TargetType::I64
+                } else if s.parse::<f64>().is_ok() {
+                    TargetType::F64
+                } else {
+                    TargetType::Str
+                }
+            }
+            // ── 标识符与网络（定长，独立 TargetType）──
+            ColumnValue::Uuid(_) => TargetType::Uuid,
+            ColumnValue::IPv4(_) => TargetType::IPv4,
+            ColumnValue::IPv6(_) => TargetType::IPv6,
+            ColumnValue::MacAddr(_) => TargetType::MacAddr,
+            // ── 几何（定长，独立 TargetType）──
+            ColumnValue::Point(..) => TargetType::Point,
+            ColumnValue::Rect(..) => TargetType::Rect,
+            // ── 变长语义标记（物理归一化到 Str/Bytes）──
+            ColumnValue::Xml(_) => TargetType::Str,
+            ColumnValue::Wkb(_) => TargetType::Bytes,
+            ColumnValue::Null => unreachable!(),
+        };
+
+        if candidate.rank() > current.rank() {
+            // 特殊定长类型互斥：两种不同特殊类型混合 → Str 保底
+            if is_special_type(current)
+                && is_special_type(candidate)
+                && current != candidate
+            {
+                current = TargetType::Str;
+            } else {
+                current = candidate;
+            }
+        }
+    }
+
+    if !has_value {
+        // 全 Null：默认 I64
+        return TargetType::I64;
+    }
+
+    current
+}
+
+/// 判断 TargetType 是否为特殊定长类型（标识符/网络/几何）
+///
+/// 这些类型之间互斥：两种不同特殊类型混合时统一提升到 Str。
+fn is_special_type(t: TargetType) -> bool {
+    matches!(
+        t,
+        TargetType::Uuid
+            | TargetType::IPv4
+            | TargetType::IPv6
+            | TargetType::MacAddr
+            | TargetType::Point
+            | TargetType::Rect
+    )
+}
+
+// ========================================================================
+// 列类型枚举（元数据层）
+// ========================================================================
+
+/// 列类型（25 变体，用于 Schema 元数据）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ColumnType {
-    Int64,
-    Float64,
-    String,
+    I4,
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    F32,
+    F64,
+    Date,
+    Time,
+    Timestamp,
     Bool,
+    Str,
+    Bytes,
+    Json,
+    Decimal128,
+    Uuid,
+    IPv4,
+    IPv6,
+    MacAddr,
+    Point,
+    Rect,
+}
+
+impl ColumnType {
+    /// 是否为数值类（用于 SIMD 加速判断）
+    pub fn is_numeric(&self) -> bool {
+        matches!(
+            self,
+            ColumnType::I4
+                | ColumnType::I8
+                | ColumnType::I16
+                | ColumnType::I32
+                | ColumnType::I64
+                | ColumnType::U8
+                | ColumnType::U16
+                | ColumnType::U32
+                | ColumnType::U64
+                | ColumnType::F32
+                | ColumnType::F64
+                | ColumnType::Date
+                | ColumnType::Time
+                | ColumnType::Timestamp
+                | ColumnType::Decimal128
+        )
+    }
 }
 
 // ========================================================================
@@ -96,44 +1072,141 @@ pub enum Aggregation {
 }
 
 // ========================================================================
-// 辅助函数
+// 比较与相等（全分支穷尽）
 // ========================================================================
 
 /// 比较两个 ColumnValue
 ///
-/// 同类型值按自然序比较；跨类型值按类型 rank 排序（Null < Bool < Int64 < Float64 < String）。
-/// BugHunt-R2 FIX (BUG-7): 原实现跨类型返回 Equal，导致 Min/Max 聚合在混合类型列中
-/// 无法正确识别最值（所有跨类型对都被视为相等）。
+/// 同类型值按自然序比较；跨类型值按类型 rank 排序。
+/// 时间类型（Date/Time/Timestamp）按底层整数比较。
+/// Decimal128 按 i128 比较（注意 scale 一致性由调用方保证）。
 pub fn compare_values(a: &ColumnValue, b: &ColumnValue) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
     match (a, b) {
-        (ColumnValue::Int64(x), ColumnValue::Int64(y)) => x.cmp(y),
-        (ColumnValue::Float64(x), ColumnValue::Float64(y)) => {
-            x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal)
+        // ── 同类型精确比较 ──
+        (ColumnValue::I4(x), ColumnValue::I4(y)) => x.cmp(y),
+        (ColumnValue::I8(x), ColumnValue::I8(y)) => x.cmp(y),
+        (ColumnValue::I16(x), ColumnValue::I16(y)) => x.cmp(y),
+        (ColumnValue::I32(x), ColumnValue::I32(y)) => x.cmp(y),
+        (ColumnValue::I64(x), ColumnValue::I64(y)) => x.cmp(y),
+        (ColumnValue::U8(x), ColumnValue::U8(y)) => x.cmp(y),
+        (ColumnValue::U16(x), ColumnValue::U16(y)) => x.cmp(y),
+        (ColumnValue::U32(x), ColumnValue::U32(y)) => x.cmp(y),
+        (ColumnValue::U64(x), ColumnValue::U64(y)) => x.cmp(y),
+        (ColumnValue::F32(x), ColumnValue::F32(y)) => {
+            x.partial_cmp(y).unwrap_or(Ordering::Equal)
         }
-        (ColumnValue::String(x), ColumnValue::String(y)) => x.cmp(y),
+        (ColumnValue::F64(x), ColumnValue::F64(y)) => {
+            x.partial_cmp(y).unwrap_or(Ordering::Equal)
+        }
+        (ColumnValue::Date(x), ColumnValue::Date(y)) => x.cmp(y),
+        (ColumnValue::Time(x), ColumnValue::Time(y)) => x.cmp(y),
+        (ColumnValue::Timestamp(x), ColumnValue::Timestamp(y)) => x.cmp(y),
         (ColumnValue::Bool(x), ColumnValue::Bool(y)) => x.cmp(y),
+        (ColumnValue::Str(x), ColumnValue::Str(y)) => x.cmp(y),
+        (ColumnValue::Bytes(x), ColumnValue::Bytes(y)) => x.cmp(y),
+        (ColumnValue::Json(x), ColumnValue::Json(y)) => x.cmp(y),
+        (ColumnValue::Decimal128(x), ColumnValue::Decimal128(y)) => x.cmp(y),
+        // ── 标识符与网络：u128/u32/u64 自然序 ──
+        (ColumnValue::Uuid(x), ColumnValue::Uuid(y)) => x.cmp(y),
+        (ColumnValue::IPv4(x), ColumnValue::IPv4(y)) => x.cmp(y),
+        (ColumnValue::IPv6(x), ColumnValue::IPv6(y)) => x.cmp(y),
+        (ColumnValue::MacAddr(x), ColumnValue::MacAddr(y)) => x.cmp(y),
+        // ── 几何：Point 按 lng→lat 排序，Rect 按 xmin→ymin 排序 ──
+        (ColumnValue::Point(x1, y1), ColumnValue::Point(x2, y2)) => {
+            x1.partial_cmp(x2)
+                .unwrap_or(Ordering::Equal)
+                .then(y1.partial_cmp(y2).unwrap_or(Ordering::Equal))
+        }
+        (ColumnValue::Rect(x1, y1, _, _), ColumnValue::Rect(x2, y2, _, _)) => {
+            x1.partial_cmp(x2)
+                .unwrap_or(Ordering::Equal)
+                .then(y1.partial_cmp(y2).unwrap_or(Ordering::Equal))
+        }
+        // ── 变长语义标记 ──
+        (ColumnValue::Xml(x), ColumnValue::Xml(y)) => x.cmp(y),
+        (ColumnValue::Wkb(x), ColumnValue::Wkb(y)) => x.cmp(y),
+
+        // ── 数值跨类型：提升到 f64 比较 ──
+        (a, b) if a.is_numeric() && b.is_numeric() => {
+            let af = a.as_f64().unwrap_or(f64::NAN);
+            let bf = b.as_f64().unwrap_or(f64::NAN);
+            af.partial_cmp(&bf).unwrap_or_else(|| {
+                type_rank(a).cmp(&type_rank(b))
+            })
+        }
+
+        // ── 跨类型 fallback：rank 比较 ──
         _ => type_rank(a).cmp(&type_rank(b)),
     }
 }
 
-/// 类型排序权重：Null < Bool < Int64 < Float64 < String
+/// 类型排序权重（跨类型比较时的保底顺序）
 fn type_rank(v: &ColumnValue) -> u8 {
     match v {
         ColumnValue::Null => 0,
         ColumnValue::Bool(_) => 1,
-        ColumnValue::Int64(_) => 2,
-        ColumnValue::Float64(_) => 3,
-        ColumnValue::String(_) => 4,
+        ColumnValue::I4(_) => 2,
+        ColumnValue::I8(_) => 3,
+        ColumnValue::I16(_) => 4,
+        ColumnValue::I32(_) => 5,
+        ColumnValue::Date(_) => 6,
+        ColumnValue::I64(_) => 7,
+        ColumnValue::Time(_) => 8,
+        ColumnValue::Timestamp(_) => 9,
+        ColumnValue::U8(_) => 10,
+        ColumnValue::U16(_) => 11,
+        ColumnValue::U32(_) => 12,
+        ColumnValue::U64(_) => 13,
+        ColumnValue::F32(_) => 14,
+        ColumnValue::F64(_) => 15,
+        ColumnValue::Decimal128(_) => 16,
+        ColumnValue::Str(_) => 17,
+        ColumnValue::Bytes(_) => 18,
+        ColumnValue::Json(_) => 19,
+        ColumnValue::Uuid(_) => 20,
+        ColumnValue::IPv4(_) => 21,
+        ColumnValue::IPv6(_) => 22,
+        ColumnValue::MacAddr(_) => 23,
+        ColumnValue::Point(..) => 24,
+        ColumnValue::Rect(..) => 25,
+        ColumnValue::Xml(_) => 26,
+        ColumnValue::Wkb(_) => 27,
     }
 }
 
-/// 判断两个 ColumnValue 是否相等
+/// 判断两个 ColumnValue 是否相等（严格同类型 + 同值）
 pub fn values_equal(a: &ColumnValue, b: &ColumnValue) -> bool {
     match (a, b) {
-        (ColumnValue::Int64(x), ColumnValue::Int64(y)) => x == y,
-        (ColumnValue::Float64(x), ColumnValue::Float64(y)) => x == y,
-        (ColumnValue::String(x), ColumnValue::String(y)) => x == y,
+        (ColumnValue::I4(x), ColumnValue::I4(y)) => x == y,
+        (ColumnValue::I8(x), ColumnValue::I8(y)) => x == y,
+        (ColumnValue::I16(x), ColumnValue::I16(y)) => x == y,
+        (ColumnValue::I32(x), ColumnValue::I32(y)) => x == y,
+        (ColumnValue::I64(x), ColumnValue::I64(y)) => x == y,
+        (ColumnValue::U8(x), ColumnValue::U8(y)) => x == y,
+        (ColumnValue::U16(x), ColumnValue::U16(y)) => x == y,
+        (ColumnValue::U32(x), ColumnValue::U32(y)) => x == y,
+        (ColumnValue::U64(x), ColumnValue::U64(y)) => x == y,
+        (ColumnValue::F32(x), ColumnValue::F32(y)) => x == y,
+        (ColumnValue::F64(x), ColumnValue::F64(y)) => x == y,
+        (ColumnValue::Date(x), ColumnValue::Date(y)) => x == y,
+        (ColumnValue::Time(x), ColumnValue::Time(y)) => x == y,
+        (ColumnValue::Timestamp(x), ColumnValue::Timestamp(y)) => x == y,
         (ColumnValue::Bool(x), ColumnValue::Bool(y)) => x == y,
+        (ColumnValue::Str(x), ColumnValue::Str(y)) => x == y,
+        (ColumnValue::Bytes(x), ColumnValue::Bytes(y)) => x == y,
+        (ColumnValue::Json(x), ColumnValue::Json(y)) => x == y,
+        (ColumnValue::Decimal128(x), ColumnValue::Decimal128(y)) => x == y,
+        (ColumnValue::Uuid(x), ColumnValue::Uuid(y)) => x == y,
+        (ColumnValue::IPv4(x), ColumnValue::IPv4(y)) => x == y,
+        (ColumnValue::IPv6(x), ColumnValue::IPv6(y)) => x == y,
+        (ColumnValue::MacAddr(x), ColumnValue::MacAddr(y)) => x == y,
+        (ColumnValue::Point(x1, y1), ColumnValue::Point(x2, y2)) => x1 == x2 && y1 == y2,
+        (ColumnValue::Rect(x1, y1, x2, y2), ColumnValue::Rect(a1, b1, a2, b2)) => {
+            x1 == a1 && y1 == b1 && x2 == a2 && y2 == b2
+        }
+        (ColumnValue::Xml(x), ColumnValue::Xml(y)) => x == y,
+        (ColumnValue::Wkb(x), ColumnValue::Wkb(y)) => x == y,
         (ColumnValue::Null, ColumnValue::Null) => true,
         _ => false,
     }

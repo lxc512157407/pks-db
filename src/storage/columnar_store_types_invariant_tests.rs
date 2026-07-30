@@ -15,9 +15,9 @@ use std::cmp::Ordering;
 /// 任意 ColumnValue 生成器
 fn arb_column_value() -> impl Strategy<Value = ColumnValue> {
     prop_oneof![
-        any::<i64>().prop_map(ColumnValue::Int64),
-        any::<f64>().prop_map(ColumnValue::Float64),
-        any::<String>().prop_map(ColumnValue::String),
+        any::<i64>().prop_map(ColumnValue::I64),
+        any::<f64>().prop_map(ColumnValue::F64),
+        any::<String>().prop_map(ColumnValue::Str),
         any::<bool>().prop_map(ColumnValue::Bool),
         Just(ColumnValue::Null),
     ]
@@ -29,7 +29,7 @@ proptest! {
     fn as_i64_only_some_for_int64(v in arb_column_value()) {
         let result = v.as_i64();
         match &v {
-            ColumnValue::Int64(n) => prop_assert_eq!(result, Some(*n)),
+            ColumnValue::I64(n) => prop_assert_eq!(result, Some(*n)),
             _ => prop_assert_eq!(result, None, "非 Int64 变体 as_i64 必须 None"),
         }
     }
@@ -39,8 +39,8 @@ proptest! {
     fn as_f64_some_for_float64_and_int64(v in arb_column_value()) {
         let result = v.as_f64();
         match &v {
-            ColumnValue::Float64(x) => prop_assert_eq!(result, Some(*x)),
-            ColumnValue::Int64(n) => prop_assert_eq!(result, Some(*n as f64)),
+            ColumnValue::F64(x) => prop_assert_eq!(result, Some(*x)),
+            ColumnValue::I64(n) => prop_assert_eq!(result, Some(*n as f64)),
             _ => prop_assert_eq!(result, None),
         }
     }
@@ -55,9 +55,9 @@ proptest! {
     /// compare_values 同类型 Int64 满足全序：自反/反对称/传递
     #[test]
     fn compare_int64_total_order(a in any::<i64>(), b in any::<i64>(), c in any::<i64>()) {
-        let va = ColumnValue::Int64(a);
-        let vb = ColumnValue::Int64(b);
-        let vc = ColumnValue::Int64(c);
+        let va = ColumnValue::I64(a);
+        let vb = ColumnValue::I64(b);
+        let vc = ColumnValue::I64(c);
         // 自反性
         prop_assert_eq!(compare_values(&va, &va), Ordering::Equal);
         // 反对称性
@@ -86,8 +86,8 @@ proptest! {
         b in -1e18f64..1e18,
     ) {
         // Arrange — 限定非 NaN/Inf 范围
-        let va = ColumnValue::Float64(a);
-        let vb = ColumnValue::Float64(b);
+        let va = ColumnValue::F64(a);
+        let vb = ColumnValue::F64(b);
 
         // Act
         let got = compare_values(&va, &vb);
@@ -102,7 +102,7 @@ proptest! {
     fn values_equal_reflexive_and_symmetric(v in arb_column_value()) {
         // 自反性 — 除 Float64 NaN 外，v == v
         let self_eq = values_equal(&v, &v);
-        if let ColumnValue::Float64(x) = &v {
+        if let ColumnValue::F64(x) = &v {
             if x.is_nan() {
                 prop_assert!(!self_eq, "NaN 自反性为 false");
             } else {
@@ -127,7 +127,7 @@ proptest! {
         let back: ColumnValue = serde_json::from_str(&json).expect("反序列化失败");
         match (&v, &back) {
             // Float64：有限值按相对误差容忍，NaN/Inf 按分类一致
-            (ColumnValue::Float64(a), ColumnValue::Float64(b)) => {
+            (ColumnValue::F64(a), ColumnValue::F64(b)) => {
                 if a.is_nan() {
                     prop_assert!(b.is_nan(), "NaN 往返后应仍为 NaN");
                 } else if a.is_infinite() {
@@ -152,7 +152,7 @@ proptest! {
     fn as_str_only_some_for_string(v in arb_column_value()) {
         let result = v.as_str();
         match &v {
-            ColumnValue::String(s) => prop_assert_eq!(result, Some(s.as_str())),
+            ColumnValue::Str(s) => prop_assert_eq!(result, Some(s.as_str())),
             _ => prop_assert_eq!(result, None),
         }
     }

@@ -1,4 +1,4 @@
-﻿//! PAX 列级压缩覆盖率集成测试
+//! PAX 列级压缩覆盖率集成测试
 //!
 //! 被测模块：`src/storage/pax_compress/compress.rs` +
 //! `src/storage/pax_compress/types.rs`。
@@ -26,16 +26,13 @@ use crate::storage::pax_compress::{
 
 /// 构造只填 data 字段的 ColumnBlock
 fn block(data: Vec<ColumnValue>) -> ColumnBlock {
-    ColumnBlock {
-        data,
-        ..Default::default()
-    }
+    ColumnBlock::from_values(data)
 }
 
 /// 构造大量重复 String 值的可压缩列（zstd 对重复数据压缩率高）
 fn compressible_column(n: usize) -> ColumnBlock {
     let data = (0..n)
-        .map(|_| ColumnValue::String("compressible_repeating_pattern_data".into()))
+        .map(|_| ColumnValue::Str("compressible_repeating_pattern_data".into()))
         .collect();
     block(data)
 }
@@ -109,7 +106,7 @@ fn compress_column_empty_data_returns_none() {
 #[test]
 fn compress_column_below_min_size_returns_none() {
     // 单个 Int64 = 9 字节，远小于 min_size=256
-    let col = block(vec![ColumnValue::Int64(42)]);
+    let col = block(vec![ColumnValue::I64(42)]);
     let cfg = CompressConfig::default();
 
     let result = compress_column(&col, &cfg);
@@ -122,7 +119,7 @@ fn compress_column_below_min_size_returns_none() {
 fn compress_column_incompressible_returns_none() {
     // 构造高熵数据：每个值都不同，zstd 无法有效压缩
     let data: Vec<ColumnValue> = (0..50u64)
-        .map(|i| ColumnValue::Float64(f64::from_bits(i.wrapping_mul(0x9E3779B97F4A7C15))))
+        .map(|i| ColumnValue::F64(f64::from_bits(i.wrapping_mul(0x9E3779B97F4A7C15))))
         .collect();
     let col = block(data);
     // 用极低的 min_ratio（0.01）确保只有真正不可压缩的数据才被拒绝
@@ -169,13 +166,13 @@ fn compress_column_repetitive_returns_compressed() {
 #[test]
 fn compress_decompress_roundtrip_preserves_data() {
     let original: Vec<ColumnValue> = vec![
-        ColumnValue::Int64(1),
-        ColumnValue::Int64(2),
-        ColumnValue::Float64(1.5),
-        ColumnValue::String("hello".into()),
+        ColumnValue::I64(1),
+        ColumnValue::I64(2),
+        ColumnValue::F64(1.5),
+        ColumnValue::Str("hello".into()),
         ColumnValue::Bool(true),
         ColumnValue::Null,
-        ColumnValue::String("world".into()),
+        ColumnValue::Str("world".into()),
     ]
     .into_iter()
     .cycle()
@@ -305,7 +302,7 @@ fn decompress_with_config_sufficient_limit_succeeds() {
 #[test]
 fn compress_columns_returns_mixed_results() {
     let good = compressible_column(500);
-    let tiny = block(vec![ColumnValue::Int64(1)]); // < min_size → None
+    let tiny = block(vec![ColumnValue::I64(1)]); // < min_size → None
     let cols = vec![good, tiny];
     let cfg = CompressConfig::default();
 
@@ -429,7 +426,7 @@ fn stats_best_ratio_equals_single_column_ratio() {
 fn embedded_config_compresses_smaller_columns() {
     // 构造约 200 字节的数据（低于 default min_size=256，高于 embedded min_size=128）
     let data: Vec<ColumnValue> = (0..20)
-        .map(|i| ColumnValue::String(format!("repeating_string_{}", i % 3)))
+        .map(|i| ColumnValue::Str(format!("repeating_string_{}", i % 3)))
         .collect();
     let col = block(data);
     let default_cfg = CompressConfig::default();
@@ -474,9 +471,9 @@ fn compressed_column_clone_preserves_fields() {
 fn roundtrip_all_column_value_types() {
     let data: Vec<ColumnValue> = (0..100)
         .map(|i| match i % 5 {
-            0 => ColumnValue::Int64(i as i64),
-            1 => ColumnValue::Float64(i as f64 * 1.5),
-            2 => ColumnValue::String(format!("str_{}", i)),
+            0 => ColumnValue::I64(i as i64),
+            1 => ColumnValue::F64(i as f64 * 1.5),
+            2 => ColumnValue::Str(format!("str_{}", i)),
             3 => ColumnValue::Bool(i % 2 == 0),
             _ => ColumnValue::Null,
         })

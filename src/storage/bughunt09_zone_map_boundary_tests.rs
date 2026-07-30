@@ -22,14 +22,14 @@ use crate::storage::zone_map::ZoneMap;
 #[test]
 fn bughunt09_may_contain_nan_returns_true() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(f64::NAN),
-        max: ColumnValue::Float64(f64::NAN),
+        min: ColumnValue::F64(f64::NAN),
+        max: ColumnValue::F64(f64::NAN),
         null_count: 0,
         distinct_count: 1,
     };
 
     // zone 中实际存在 NaN，但 may_contain 应保守返回 true
-    let result = zm.may_contain(&ColumnValue::Float64(f64::NAN));
+    let result = zm.may_contain(&ColumnValue::F64(f64::NAN));
 
     // BUG-13 修复后：应返回 true（保守）
     assert!(result, "NaN 值应保守返回 true（无法比较时不假阴性）");
@@ -39,14 +39,14 @@ fn bughunt09_may_contain_nan_returns_true() {
 #[test]
 fn bughunt09_may_contain_nan_value_conservative() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(100.0),
         null_count: 0,
         distinct_count: 50,
     };
 
     // NaN 不可比，保守返回 true
-    let result = zm.may_contain(&ColumnValue::Float64(f64::NAN));
+    let result = zm.may_contain(&ColumnValue::F64(f64::NAN));
 
     // BUG-13 修复后：应返回 true（保守）
     assert!(result, "NaN 值应保守返回 true（不可比时不假阴性）");
@@ -56,14 +56,14 @@ fn bughunt09_may_contain_nan_value_conservative() {
 #[test]
 fn bughunt09_overlaps_range_nan_boundary_conservative() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(100.0),
         null_count: 0,
         distinct_count: 50,
     };
 
     // 低边界为 NaN
-    let result = zm.overlaps_range(&ColumnValue::Float64(f64::NAN), &ColumnValue::Float64(50.0));
+    let result = zm.overlaps_range(&ColumnValue::F64(f64::NAN), &ColumnValue::F64(50.0));
 
     // BUG-13 修复后：应返回 true（保守）
     assert!(result, "NaN 边界应保守返回 true（不可比时不假阴性）");
@@ -77,13 +77,13 @@ fn bughunt09_overlaps_range_nan_boundary_conservative() {
 #[test]
 fn bughunt09_may_contain_pos_infinity_out_of_range() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(100.0),
         null_count: 0,
         distinct_count: 50,
     };
 
-    let result = zm.may_contain(&ColumnValue::Float64(f64::INFINITY));
+    let result = zm.may_contain(&ColumnValue::F64(f64::INFINITY));
     assert!(!result, "+Inf 应不在 [0,100] 范围内");
 }
 
@@ -91,13 +91,13 @@ fn bughunt09_may_contain_pos_infinity_out_of_range() {
 #[test]
 fn bughunt09_may_contain_pos_infinity_in_range() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(f64::INFINITY),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(f64::INFINITY),
         null_count: 0,
         distinct_count: 50,
     };
 
-    let result = zm.may_contain(&ColumnValue::Float64(f64::INFINITY));
+    let result = zm.may_contain(&ColumnValue::F64(f64::INFINITY));
     assert!(result, "+Inf 应在 [0,+Inf] 范围内");
 }
 
@@ -105,13 +105,13 @@ fn bughunt09_may_contain_pos_infinity_in_range() {
 #[test]
 fn bughunt09_may_contain_neg_infinity_in_range() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(f64::NEG_INFINITY),
-        max: ColumnValue::Float64(0.0),
+        min: ColumnValue::F64(f64::NEG_INFINITY),
+        max: ColumnValue::F64(0.0),
         null_count: 0,
         distinct_count: 50,
     };
 
-    let result = zm.may_contain(&ColumnValue::Float64(f64::NEG_INFINITY));
+    let result = zm.may_contain(&ColumnValue::F64(f64::NEG_INFINITY));
     assert!(result, "-Inf 应在 [-Inf,0] 范围内");
 }
 
@@ -124,14 +124,14 @@ fn bughunt09_may_contain_neg_infinity_in_range() {
 #[test]
 fn bughunt09_may_contain_i64_max_precision() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(i64::MAX),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(i64::MAX),
         null_count: 0,
         distinct_count: 50,
     };
 
     // i64::MAX as f64 有精度丢失，但比较应正确
-    let result = zm.may_contain(&ColumnValue::Int64(i64::MAX));
+    let result = zm.may_contain(&ColumnValue::I64(i64::MAX));
     assert!(
         result,
         "i64::MAX 应在 [0, i64::MAX] 范围内（精度丢失不影响比较方向）"
@@ -142,13 +142,13 @@ fn bughunt09_may_contain_i64_max_precision() {
 #[test]
 fn bughunt09_may_contain_i64_min_precision() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(i64::MIN),
-        max: ColumnValue::Int64(0),
+        min: ColumnValue::I64(i64::MIN),
+        max: ColumnValue::I64(0),
         null_count: 0,
         distinct_count: 50,
     };
 
-    let result = zm.may_contain(&ColumnValue::Int64(i64::MIN));
+    let result = zm.may_contain(&ColumnValue::I64(i64::MIN));
     assert!(result, "i64::MIN 应在 [i64::MIN, 0] 范围内");
 }
 
@@ -160,8 +160,8 @@ fn bughunt09_may_contain_i64_min_precision() {
 #[test]
 fn bughunt09_may_contain_null_with_nulls() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(100.0),
         null_count: 5,
         distinct_count: 50,
     };
@@ -174,8 +174,8 @@ fn bughunt09_may_contain_null_with_nulls() {
 #[test]
 fn bughunt09_may_contain_null_without_nulls() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(100.0),
         null_count: 0,
         distinct_count: 50,
     };
@@ -193,14 +193,14 @@ fn bughunt09_may_contain_null_without_nulls() {
 #[test]
 fn bughunt09_may_contain_string_conservative_true() {
     let zm = ZoneMap {
-        min: ColumnValue::String("apple".to_string()),
-        max: ColumnValue::String("zebra".to_string()),
+        min: ColumnValue::Str("apple".to_string()),
+        max: ColumnValue::Str("zebra".to_string()),
         null_count: 0,
         distinct_count: 50,
     };
 
     // String 类型不走 as_f64() → None → 保守返回 true
-    let result = zm.may_contain(&ColumnValue::String("banana".to_string()));
+    let result = zm.may_contain(&ColumnValue::Str("banana".to_string()));
     assert!(result, "String 类型 may_contain 应保守返回 true");
 }
 
@@ -208,15 +208,15 @@ fn bughunt09_may_contain_string_conservative_true() {
 #[test]
 fn bughunt09_overlaps_range_string_conservative_true() {
     let zm = ZoneMap {
-        min: ColumnValue::String("apple".to_string()),
-        max: ColumnValue::String("zebra".to_string()),
+        min: ColumnValue::Str("apple".to_string()),
+        max: ColumnValue::Str("zebra".to_string()),
         null_count: 0,
         distinct_count: 50,
     };
 
     let result = zm.overlaps_range(
-        &ColumnValue::String("banana".to_string()),
-        &ColumnValue::String("cherry".to_string()),
+        &ColumnValue::Str("banana".to_string()),
+        &ColumnValue::Str("cherry".to_string()),
     );
     assert!(result, "String 类型 overlaps_range 应保守返回 true");
 }
@@ -229,13 +229,13 @@ fn bughunt09_overlaps_range_string_conservative_true() {
 #[test]
 fn bughunt09_overlaps_range_normal_overlap() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(100.0),
         null_count: 0,
         distinct_count: 50,
     };
 
-    let result = zm.overlaps_range(&ColumnValue::Float64(50.0), &ColumnValue::Float64(150.0));
+    let result = zm.overlaps_range(&ColumnValue::F64(50.0), &ColumnValue::F64(150.0));
     assert!(result, "[0,100] 与 [50,150] 应重叠");
 }
 
@@ -243,13 +243,13 @@ fn bughunt09_overlaps_range_normal_overlap() {
 #[test]
 fn bughunt09_overlaps_range_no_overlap() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(100.0),
         null_count: 0,
         distinct_count: 50,
     };
 
-    let result = zm.overlaps_range(&ColumnValue::Float64(200.0), &ColumnValue::Float64(300.0));
+    let result = zm.overlaps_range(&ColumnValue::F64(200.0), &ColumnValue::F64(300.0));
     assert!(!result, "[0,100] 与 [200,300] 不应重叠");
 }
 
@@ -257,14 +257,14 @@ fn bughunt09_overlaps_range_no_overlap() {
 #[test]
 fn bughunt09_overlaps_range_boundary_touch() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(100.0),
         null_count: 0,
         distinct_count: 50,
     };
 
     // [0,100] 与 [100,200] 在 100 处相切 → 应重叠
-    let result = zm.overlaps_range(&ColumnValue::Float64(100.0), &ColumnValue::Float64(200.0));
+    let result = zm.overlaps_range(&ColumnValue::F64(100.0), &ColumnValue::F64(200.0));
     assert!(result, "[0,100] 与 [100,200] 在边界相切应重叠");
 }
 
@@ -272,13 +272,13 @@ fn bughunt09_overlaps_range_boundary_touch() {
 #[test]
 fn bughunt09_overlaps_range_mixed_types() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(100),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(100),
         null_count: 0,
         distinct_count: 50,
     };
 
     // Int64 → as_f64 → Some, Float64 → as_f64 → Some
-    let result = zm.overlaps_range(&ColumnValue::Float64(50.0), &ColumnValue::Float64(150.0));
+    let result = zm.overlaps_range(&ColumnValue::F64(50.0), &ColumnValue::F64(150.0));
     assert!(result, "Int64 zone 与 Float64 query 范围应可比较");
 }

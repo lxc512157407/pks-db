@@ -12,23 +12,25 @@
 //!   5. 非法 UTF-8 的 from_utf8_lossy 路径
 //!   6. proptest 不变量（Int64/Float64 位精确/String/混合列）
 
-use crate::storage::columnar_store::{ColumnBlock, ColumnValue, Encoding};
+use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
 use crate::storage::pax_compress::{deserialize_column, serialize_column};
 use proptest::prelude::*;
 use std::io;
 
 /// 构造仅含 data 字段的 ColumnBlock。
-/// 原因：serialize_column/deserialize_column 只读写 data 字段，
-/// null_bitmap/zone_map/encoding/row_count 对序列化结果无影响，
-/// 故用最小默认值降低 fixture 噪声。
+/// 用 from_values 归一化为 TypedColumn（适合单类型列）。
 fn col(data: Vec<ColumnValue>) -> ColumnBlock {
-    ColumnBlock {
-        data,
-        null_bitmap: Vec::new(),
-        zone_map: None,
-        encoding: Encoding::Plain,
-        row_count: 0,
+    ColumnBlock::from_values(data)
+}
+
+/// 用 push 构造 ColumnBlock（不 finalize，不归一化）。
+/// 适合混合类型 roundtrip——serialize 从 pending 读原始 ColumnValue。
+fn col_raw(data: Vec<ColumnValue>) -> ColumnBlock {
+    let mut b = ColumnBlock::new();
+    for v in data {
+        b.push(v);
     }
+    b
 }
 
 // =============================================================================
@@ -47,7 +49,7 @@ fn serialize_null_emits_single_zero_byte() {
 /// 用 0x0102030405060708 验证字节序（LE 应为 08 在前）。
 #[test]
 fn serialize_int64_emits_tag_and_8_le_bytes() {
-    let block = col(vec![ColumnValue::Int64(0x0102_0304_0506_0708)]);
+    let block = col(vec![ColumnValue::I64(0x0102_0304_0506_0708)]);
     let buf = serialize_column(&block);
     assert_eq!(
         buf,
@@ -59,7 +61,7 @@ fn serialize_int64_emits_tag_and_8_le_bytes() {
 /// 用 1.0f64（IEEE-754 位模式 0x3FF0_0000_0000_0000）锁定端序。
 #[test]
 fn serialize_float64_emits_tag_and_8_le_bytes() {
-    let block = col(vec![ColumnValue::Float64(1.0)]);
+    let block = col(vec![ColumnValue::F64(1.0)]);
     let buf = serialize_column(&block);
     assert_eq!(
         buf,
@@ -71,7 +73,7 @@ fn serialize_float64_emits_tag_and_8_le_bytes() {
 /// 验证 B77 修复：长度用 u32（4 字节）而非 u16，避免 >65535 截断。
 #[test]
 fn serialize_string_emits_tag_u32_le_len_and_utf8_bytes() {
-    let block = col(vec![ColumnValue::String("AB".to_string())]);
+    let block = col(vec![ColumnValue::Str("AB".to_string())]);
     let buf = serialize_column(&block);
     // tag=0x03, len=2 as u32 LE = [02,00,00,00], 'A'=0x41, 'B'=0x42
     assert_eq!(buf, vec![0x03, 0x02, 0x00, 0x00, 0x00, 0x41, 0x42]);
@@ -120,11 +122,11 @@ fn roundtrip_null_preserves_value() {
 #[test]
 fn roundtrip_int64_preserves_boundary_values() {
     for v in [i64::MIN, -1, 0, 1, i64::MAX] {
-        let block = col(vec![ColumnValue::Int64(v)]);
+        let block = col(vec![ColumnValue::I64(v)]);
         let buf = serialize_column(&block);
         let result = deserialize_column(&buf).expect("Int64 反序列化失败");
         match &result[..] {
-            [ColumnValue::Int64(got)] => assert_eq!(*got, v, "Int64 边界值未保真"),
+            [ColumnValue::I64(got)] => assert_eq!(*got, v, "Int64 边界值未保真"),
             other => panic!("期望单 Int64({}), 实际 {:?}", v, other),
         }
     }
@@ -142,11 +144,11 @@ fn roundtrip_float64_preserves_bit_pattern() {
         1.0,
         f64::INFINITY,
     ] {
-        let block = col(vec![ColumnValue::Float64(v)]);
+        let block = col(vec![ColumnValue::F64(v)]);
         let buf = serialize_column(&block);
         let result = deserialize_column(&buf).expect("Float64 反序列化失败");
         match &result[..] {
-            [ColumnValue::Float64(got)] => {
+            [ColumnValue::F64(got)] => {
                 assert_eq!(got.to_bits(), v.to_bits(), "Float64 位模式未保真")
             }
             other => panic!("期望单 Float64({}), 实际 {:?}", v, other),
@@ -158,11 +160,11 @@ fn roundtrip_float64_preserves_bit_pattern() {
 #[test]
 fn roundtrip_string_preserves_unicode_content() {
     for s in ["", "hello", "中文", "🎮🚀", "mixed混合✨"] {
-        let block = col(vec![ColumnValue::String(s.to_string())]);
+        let block = col(vec![ColumnValue::Str(s.to_string())]);
         let buf = serialize_column(&block);
         let result = deserialize_column(&buf).expect("String 反序列化失败");
         match &result[..] {
-            [ColumnValue::String(got)] => assert_eq!(got, s, "String 内容未保真"),
+            [ColumnValue::Str(got)] => assert_eq!(got, s, "String 内容未保真"),
             other => panic!("期望单 String({:?}), 实际 {:?}", s, other),
         }
     }
@@ -197,26 +199,26 @@ fn roundtrip_bool_false_preserves_value() {
 #[test]
 fn roundtrip_mixed_types_column_preserves_order_and_values() {
     let original = vec![
-        ColumnValue::Int64(42),
+        ColumnValue::I64(42),
         ColumnValue::Null,
-        ColumnValue::String("x".to_string()),
-        ColumnValue::Float64(1.5),
+        ColumnValue::Str("x".to_string()),
+        ColumnValue::F64(1.5),
         ColumnValue::Bool(true),
         ColumnValue::Bool(false),
-        ColumnValue::Int64(-7),
+        ColumnValue::I64(-7),
     ];
-    let block = col(original.clone());
+    let block = col_raw(original.clone());
     let buf = serialize_column(&block);
     let result = deserialize_column(&buf).expect("混合列反序列化失败");
     assert_eq!(result.len(), original.len(), "混合列元素数量不一致");
     // 逐元素断言类型与值，确保顺序与内容完全一致
-    assert!(matches!(result[0], ColumnValue::Int64(42)));
+    assert!(matches!(result[0], ColumnValue::I64(42)));
     assert!(matches!(result[1], ColumnValue::Null));
-    assert!(matches!(&result[2], ColumnValue::String(s) if s == "x"));
-    assert!(matches!(result[3], ColumnValue::Float64(v) if (v - 1.5).abs() < 1e-12));
+    assert!(matches!(&result[2], ColumnValue::Str(s) if s == "x"));
+    assert!(matches!(result[3], ColumnValue::F64(v) if (v - 1.5).abs() < 1e-12));
     assert!(matches!(result[4], ColumnValue::Bool(true)));
     assert!(matches!(result[5], ColumnValue::Bool(false)));
-    assert!(matches!(result[6], ColumnValue::Int64(-7)));
+    assert!(matches!(result[6], ColumnValue::I64(-7)));
 }
 
 /// 大字符串（>65535 字节）roundtrip：验证 B77 u32 长度修复。
@@ -225,7 +227,7 @@ fn roundtrip_mixed_types_column_preserves_order_and_values() {
 fn roundtrip_large_string_over_65535_bytes() {
     // 70000 个 'A' = 70000 字节，超过 u16::MAX (65535)
     let big = "A".repeat(70_000);
-    let block = col(vec![ColumnValue::String(big.clone())]);
+    let block = col(vec![ColumnValue::Str(big.clone())]);
     let buf = serialize_column(&block);
     // 头部应为 [0x03, 0x70 0x11 0x01 0x00, ...]（70000 = 0x00011170 LE）
     assert_eq!(buf.len(), 1 + 4 + 70_000, "大字符串总字节数与预期不符");
@@ -236,7 +238,7 @@ fn roundtrip_large_string_over_65535_bytes() {
     );
     let result = deserialize_column(&buf).expect("大字符串反序列化失败");
     match &result[..] {
-        [ColumnValue::String(got)] => {
+        [ColumnValue::Str(got)] => {
             assert_eq!(got.len(), 70_000, "大字符串长度未保真");
             assert!(got.chars().all(|c| c == 'A'), "大字符串内容未保真");
         }
@@ -263,7 +265,7 @@ fn deserialize_invalid_utf8_string_uses_lossy_conversion() {
     let bad: Vec<u8> = vec![0x03, 0x02, 0x00, 0x00, 0x00, 0xFF, 0xFF];
     let result = deserialize_column(&bad).expect("非法 UTF-8 应 lossy 转换而非报错");
     match &result[..] {
-        [ColumnValue::String(got)] => {
+        [ColumnValue::Str(got)] => {
             assert!(
                 got.contains('\u{FFFD}'),
                 "应包含替换字符 U+FFFD, 实际得到 {:?}",
@@ -345,10 +347,10 @@ fn deserialize_truncated_bool_returns_unexpected_eof() {
     assert!(err.to_string().contains("Bool"), "错误消息: {}", err);
 }
 
-/// 未知 tag（0x09）应返回 InvalidData 并包含 tag 值。
+/// 未知 tag（0xFE）应返回 InvalidData 并包含 tag 值。
 #[test]
 fn deserialize_unknown_tag_returns_invalid_data() {
-    let result = deserialize_column(&[0x09]);
+    let result = deserialize_column(&[0xFE]);
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert_eq!(
@@ -357,7 +359,7 @@ fn deserialize_unknown_tag_returns_invalid_data() {
         "未知 tag 应为 InvalidData"
     );
     assert!(
-        err.to_string().contains("9") || err.to_string().contains("0x09"),
+        err.to_string().contains("FE") || err.to_string().contains("0xFE"),
         "错误消息应包含 tag 值, 实际: {}",
         err
     );
@@ -380,7 +382,7 @@ fn deserialize_advances_pos_across_heterogeneous_sequence() {
 
     let result = deserialize_column(&input).expect("多元素反序列化失败");
     assert_eq!(result.len(), 3, "应解析出 3 个元素");
-    assert!(matches!(result[0], ColumnValue::Int64(1)));
+    assert!(matches!(result[0], ColumnValue::I64(1)));
     assert!(matches!(result[1], ColumnValue::Bool(true)));
     assert!(matches!(result[2], ColumnValue::Null));
 }
@@ -395,13 +397,13 @@ proptest! {
     /// Int64 任意值 roundtrip 应保真。
     #[test]
     fn proptest_int64_roundtrip_preserves_value(v in any::<i64>()) {
-        let block = col(vec![ColumnValue::Int64(v)]);
+        let block = col(vec![ColumnValue::I64(v)]);
         let buf = serialize_column(&block);
         match deserialize_column(&buf) {
             Ok(result) => {
                 prop_assert_eq!(result.len(), 1);
                 match result.first() {
-                    Some(ColumnValue::Int64(got)) => prop_assert_eq!(*got, v),
+                    Some(ColumnValue::I64(got)) => prop_assert_eq!(*got, v),
                     other => prop_assert!(false, "期望 Int64({}), 实际 {:?}", v, other),
                 }
             }
@@ -413,11 +415,11 @@ proptest! {
     #[test]
     fn proptest_float64_roundtrip_preserves_exact_bits(bits in any::<u64>()) {
         let v = f64::from_bits(bits);
-        let block = col(vec![ColumnValue::Float64(v)]);
+        let block = col(vec![ColumnValue::F64(v)]);
         let buf = serialize_column(&block);
         match deserialize_column(&buf) {
             Ok(result) => match result.first() {
-                Some(ColumnValue::Float64(got)) => {
+                Some(ColumnValue::F64(got)) => {
                     prop_assert_eq!(got.to_bits(), v.to_bits())
                 }
                 other => prop_assert!(false, "期望 Float64, 实际 {:?}", other),
@@ -431,11 +433,11 @@ proptest! {
     fn proptest_string_roundtrip_preserves_content(
         s in "[\\p{L}\\p{N}\\p{P} ]{0,200}"
     ) {
-        let block = col(vec![ColumnValue::String(s.clone())]);
+        let block = col(vec![ColumnValue::Str(s.clone())]);
         let buf = serialize_column(&block);
         match deserialize_column(&buf) {
             Ok(result) => match result.first() {
-                Some(ColumnValue::String(got)) => prop_assert_eq!(got, &s),
+                Some(ColumnValue::Str(got)) => prop_assert_eq!(got, &s),
                 other => prop_assert!(false, "期望 String, 实际 {:?}", other),
             },
             Err(e) => prop_assert!(false, "反序列化失败: {:?}", e),
@@ -451,12 +453,12 @@ proptest! {
         n_null in 0u8..5,
     ) {
         let mut original: Vec<ColumnValue> = Vec::new();
-        for _ in 0..n_int { original.push(ColumnValue::Int64(123)); }
-        for _ in 0..n_str { original.push(ColumnValue::String("s".into())); }
+        for _ in 0..n_int { original.push(ColumnValue::I64(123)); }
+        for _ in 0..n_str { original.push(ColumnValue::Str("s".into())); }
         for _ in 0..n_bool { original.push(ColumnValue::Bool(true)); }
         for _ in 0..n_null { original.push(ColumnValue::Null); }
 
-        let block = col(original.clone());
+        let block = col_raw(original.clone());
         let buf = serialize_column(&block);
         match deserialize_column(&buf) {
             Ok(result) => {
@@ -466,9 +468,9 @@ proptest! {
                 // 逐元素类型断言
                 for (i, (o, r)) in original.iter().zip(result.iter()).enumerate() {
                     let kind_ok = matches!((o, r),
-                        (ColumnValue::Int64(_), ColumnValue::Int64(_))
-                        | (ColumnValue::Float64(_), ColumnValue::Float64(_))
-                        | (ColumnValue::String(_), ColumnValue::String(_))
+                        (ColumnValue::I64(_), ColumnValue::I64(_))
+                        | (ColumnValue::F64(_), ColumnValue::F64(_))
+                        | (ColumnValue::Str(_), ColumnValue::Str(_))
                         | (ColumnValue::Bool(_), ColumnValue::Bool(_))
                         | (ColumnValue::Null, ColumnValue::Null)
                     );

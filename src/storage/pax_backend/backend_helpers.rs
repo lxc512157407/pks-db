@@ -4,6 +4,7 @@
 //! 包含：锁辅助函数、事务快照、扫描方法、回滚逻辑、原子更新。
 
 use super::*;
+use crate::storage::columnar_store::ColumnValue;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
 use std::collections::HashMap;
 
@@ -92,14 +93,12 @@ pub(super) fn apply_atomic_column_update(
         for (field_name, op_value) in atomic_data {
             if let Some(&col_idx) = table.field_index.get(field_name)
                 && col_idx < block.columns.len()
-                && offset < block.columns[col_idx].data.len()
+                && offset < block.columns[col_idx].row_count
             {
-                let current = &block.columns[col_idx].data[offset];
-                let new_cv = utils::apply_atomic_op(current, op_value);
-                block.columns[col_idx].data[offset] = new_cv;
-                block.columns[col_idx].null_bitmap[offset] = false;
-                block.columns[col_idx].zone_map =
-                    Some(utils::compute_zone_map(&block.columns[col_idx].data));
+                let current = block.columns[col_idx].get(offset).unwrap_or(ColumnValue::Null);
+                let new_cv = utils::apply_atomic_op(&current, op_value);
+                block.columns[col_idx].set(offset, new_cv);
+                block.columns[col_idx].compute_zone_map();
             }
         }
     }

@@ -15,11 +15,14 @@ use super::server::McpServer;
 ///
 /// 这是一个"极薄适配器"：解包 MCP 协议外壳，提取内部 DSQP/SQL 载荷，
 /// 然后路由到统一的内核执行器。不负责"嗅探"内容格式，完全依赖 AI 填写的 protocol 字段。
-pub async fn handle_mcp_post(
-    req: Request<hyper::body::Incoming>,
+pub async fn handle_mcp_post<B>(
+    req: Request<B>,
     server: &McpServer,
     sessions: &SessionManager,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: http_body_util::BodyExt + Send + Unpin,
+    {
     const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 
     // 复用现有的 MCP JSON-RPC 处理逻辑
@@ -50,37 +53,29 @@ pub async fn handle_mcp_post(
 
     let session_id = crate::mcp::http::extract_or_create_session(&req, sessions);
 
-    // 读取请求体
-    let mut body = Vec::new();
-    let mut incoming = req.into_body();
-    while let Some(frame_result) = incoming.frame().await {
-        let frame = match frame_result {
-            Ok(frame) => frame,
-            Err(e) => {
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    &json!({
-                        "jsonrpc": "2.0", "id": null,
-                        "error": { "code": -32700, "message": format!("Body read error: {}", e) }
-                    }),
-                ));
-            }
-        };
-        if let Some(chunk) = frame.data_ref() {
-            if body.len().saturating_add(chunk.len()) > MAX_BODY_SIZE {
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    &json!({
-                        "jsonrpc": "2.0", "id": null,
-                        "error": { "code": -32700, "message": format!("Exceeds {} bytes", MAX_BODY_SIZE) }
-                    }),
-                ));
-            }
-            body.extend_from_slice(chunk);
+    // 读取请求体（BodyExt::collect 统一处理流式/一次性 body）
+    let body_bytes = match req.into_body().collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({
+                    "jsonrpc": "2.0", "id": null,
+                    "error": { "code": -32700, "message": "Body read error" }
+                }),
+            ));
         }
+    };
+    if body_bytes.len() > MAX_BODY_SIZE {
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({
+                "jsonrpc": "2.0", "id": null,
+                "error": { "code": -32700, "message": format!("Exceeds {} bytes", MAX_BODY_SIZE) }
+            }),
+        ));
     }
-
-    let body_str = match std::str::from_utf8(&body) {
+    let body_str = match std::str::from_utf8(&body_bytes) {
         Ok(s) => s,
         Err(_) => {
             return Ok(json_response(
@@ -117,8 +112,8 @@ pub async fn handle_mcp_post(
 }
 
 /// GET /mcp — SSE 连接（AI Agent通知流）
-pub async fn handle_mcp_get_sse(
-    req: Request<hyper::body::Incoming>,
+pub async fn handle_mcp_get_sse<B>(
+    req: Request<B>,
     sessions: &SessionManager,
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
     let session_id = req
@@ -140,8 +135,8 @@ pub async fn handle_mcp_get_sse(
 }
 
 /// DELETE /mcp — 关闭 AI Agent session
-pub async fn handle_mcp_delete(
-    req: Request<hyper::body::Incoming>,
+pub async fn handle_mcp_delete<B>(
+    req: Request<B>,
     sessions: &SessionManager,
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
     let session_id = req

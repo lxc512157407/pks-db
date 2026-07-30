@@ -144,9 +144,11 @@ fn write_column_block<W: PaxBlockWriter>(w: &mut W, col: &ColumnBlock) -> io::Re
     };
     raw_col.extend_from_slice(&enc_tag.to_le_bytes());
 
-    let mut cv_buf: Vec<u8> = Vec::with_capacity(col.data.len() * 12);
-    for cv in &col.data {
-        write_cv_to_vec(&mut cv_buf, cv);
+    let mut cv_buf: Vec<u8> = Vec::with_capacity(col.row_count * 12);
+    for i in 0..col.row_count {
+        if let Some(cv) = col.get(i) {
+            write_cv_to_vec(&mut cv_buf, &cv);
+        }
     }
     raw_col.extend_from_slice(&cv_buf);
 
@@ -203,15 +205,15 @@ fn try_write_lz4<W: PaxBlockWriter>(w: &mut W, raw_col: &[u8]) -> io::Result<()>
 fn write_cv_to_vec(buf: &mut Vec<u8>, cv: &ColumnValue) {
     match cv {
         ColumnValue::Null => buf.push(CV_NULL),
-        ColumnValue::Int64(v) => {
+        ColumnValue::I64(v) => {
             buf.push(CV_INT64);
             buf.extend_from_slice(&v.to_le_bytes());
         }
-        ColumnValue::Float64(v) => {
+        ColumnValue::F64(v) => {
             buf.push(CV_FLOAT64);
             buf.extend_from_slice(&v.to_le_bytes());
         }
-        ColumnValue::String(s) => {
+        ColumnValue::Str(s) => {
             buf.push(CV_STRING);
             let sb = s.as_bytes();
             buf.extend_from_slice(&(sb.len() as u32).to_le_bytes());
@@ -220,6 +222,13 @@ fn write_cv_to_vec(buf: &mut Vec<u8>, cv: &ColumnValue) {
         ColumnValue::Bool(b) => {
             buf.push(CV_BOOL);
             buf.push(*b as u8);
+        }
+        _ => {
+            // 新类型暂用 CV_STRING + Debug 格式化（后续 TypedColumn 序列化重写）
+            buf.push(CV_STRING);
+            let s = format!("{:?}", cv);
+            buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            buf.extend_from_slice(s.as_bytes());
         }
     }
 }

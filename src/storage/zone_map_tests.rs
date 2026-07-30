@@ -20,8 +20,8 @@ use crate::storage::zone_map::ZoneMap;
 /// 构造数值 ZoneMap [min, max]，null_count=0
 fn numeric_map(min: f64, max: f64) -> ZoneMap {
     ZoneMap {
-        min: ColumnValue::Float64(min),
-        max: ColumnValue::Float64(max),
+        min: ColumnValue::F64(min),
+        max: ColumnValue::F64(max),
         null_count: 0,
         distinct_count: 0,
     }
@@ -35,8 +35,8 @@ fn numeric_map(min: f64, max: f64) -> ZoneMap {
 #[test]
 fn may_contain_null_value_when_null_count_positive() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(10.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(10.0),
         null_count: 3,
         distinct_count: 5,
     };
@@ -65,7 +65,7 @@ fn may_contain_null_value_falls_back_to_true() {
 fn may_contain_numeric_inside_range() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.may_contain(&ColumnValue::Float64(15.0)));
+    assert!(zm.may_contain(&ColumnValue::F64(15.0)));
 }
 
 /// 数值低于下界 → false
@@ -73,7 +73,7 @@ fn may_contain_numeric_inside_range() {
 fn may_contain_numeric_below_min() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(!zm.may_contain(&ColumnValue::Float64(5.0)));
+    assert!(!zm.may_contain(&ColumnValue::F64(5.0)));
 }
 
 /// 数值高于上界 → false
@@ -81,7 +81,7 @@ fn may_contain_numeric_below_min() {
 fn may_contain_numeric_above_max() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(!zm.may_contain(&ColumnValue::Float64(25.0)));
+    assert!(!zm.may_contain(&ColumnValue::F64(25.0)));
 }
 
 /// 数值等于下界（闭区间含端点）→ true
@@ -89,7 +89,7 @@ fn may_contain_numeric_above_max() {
 fn may_contain_numeric_at_min_boundary() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.may_contain(&ColumnValue::Float64(10.0)), "闭区间含 min");
+    assert!(zm.may_contain(&ColumnValue::F64(10.0)), "闭区间含 min");
 }
 
 /// 数值等于上界（闭区间含端点）→ true
@@ -97,7 +97,7 @@ fn may_contain_numeric_at_min_boundary() {
 fn may_contain_numeric_at_max_boundary() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.may_contain(&ColumnValue::Float64(20.0)), "闭区间含 max");
+    assert!(zm.may_contain(&ColumnValue::F64(20.0)), "闭区间含 max");
 }
 
 /// 跨类型 Int64 值 vs Float64 区间（as_f64 双向转换）
@@ -105,8 +105,8 @@ fn may_contain_numeric_at_max_boundary() {
 fn may_contain_cross_type_int_value_in_float_range() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.may_contain(&ColumnValue::Int64(15)));
-    assert!(!zm.may_contain(&ColumnValue::Int64(5)));
+    assert!(zm.may_contain(&ColumnValue::I64(15)));
+    assert!(!zm.may_contain(&ColumnValue::I64(5)));
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -119,7 +119,7 @@ fn may_contain_non_numeric_value_falls_back_true() {
     let zm = numeric_map(10.0, 20.0);
 
     assert!(
-        zm.may_contain(&ColumnValue::String("hello".into())),
+        zm.may_contain(&ColumnValue::Str("hello".into())),
         "非数值保守为 true"
     );
 }
@@ -128,26 +128,26 @@ fn may_contain_non_numeric_value_falls_back_true() {
 #[test]
 fn may_contain_non_numeric_min_falls_back_true() {
     let zm = ZoneMap {
-        min: ColumnValue::String("a".into()),
-        max: ColumnValue::Float64(20.0),
+        min: ColumnValue::Str("a".into()),
+        max: ColumnValue::F64(20.0),
         null_count: 0,
         distinct_count: 0,
     };
 
-    assert!(zm.may_contain(&ColumnValue::Float64(15.0)));
+    assert!(zm.may_contain(&ColumnValue::F64(15.0)));
 }
 
 /// max 为非数值（min 数值）→ 第二个 let Some(max) 失败 → 保守 true
 #[test]
 fn may_contain_non_numeric_max_falls_back_true() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(10.0),
+        min: ColumnValue::F64(10.0),
         max: ColumnValue::Bool(true),
         null_count: 0,
         distinct_count: 0,
     };
 
-    assert!(zm.may_contain(&ColumnValue::Float64(15.0)));
+    assert!(zm.may_contain(&ColumnValue::F64(15.0)));
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -159,7 +159,7 @@ fn may_contain_non_numeric_max_falls_back_true() {
 fn overlaps_range_intersecting() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.overlaps_range(&ColumnValue::Float64(15.0), &ColumnValue::Float64(25.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(15.0), &ColumnValue::F64(25.0)));
 }
 
 /// 查询区间完全低于 min（high < min）→ false
@@ -167,7 +167,7 @@ fn overlaps_range_intersecting() {
 fn overlaps_range_entirely_below_min() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(!zm.overlaps_range(&ColumnValue::Float64(0.0), &ColumnValue::Float64(5.0)));
+    assert!(!zm.overlaps_range(&ColumnValue::F64(0.0), &ColumnValue::F64(5.0)));
 }
 
 /// 查询区间完全高于 max（low > max）→ false
@@ -175,7 +175,7 @@ fn overlaps_range_entirely_below_min() {
 fn overlaps_range_entirely_above_max() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(!zm.overlaps_range(&ColumnValue::Float64(25.0), &ColumnValue::Float64(30.0)));
+    assert!(!zm.overlaps_range(&ColumnValue::F64(25.0), &ColumnValue::F64(30.0)));
 }
 
 /// 查询区间 == [min,max] → true
@@ -183,7 +183,7 @@ fn overlaps_range_entirely_above_max() {
 fn overlaps_range_equals_map_range() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.overlaps_range(&ColumnValue::Float64(10.0), &ColumnValue::Float64(20.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(10.0), &ColumnValue::F64(20.0)));
 }
 
 /// 查询区间包含 [min,max]（更宽）→ true
@@ -191,7 +191,7 @@ fn overlaps_range_equals_map_range() {
 fn overlaps_range_contains_map_range() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.overlaps_range(&ColumnValue::Float64(0.0), &ColumnValue::Float64(30.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(0.0), &ColumnValue::F64(30.0)));
 }
 
 /// 查询区间在 [min,max] 内部 → true
@@ -199,7 +199,7 @@ fn overlaps_range_contains_map_range() {
 fn overlaps_range_inside_map_range() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.overlaps_range(&ColumnValue::Float64(12.0), &ColumnValue::Float64(18.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(12.0), &ColumnValue::F64(18.0)));
 }
 
 /// 端点相切：high == min → true（min <= hi 成立）
@@ -207,7 +207,7 @@ fn overlaps_range_inside_map_range() {
 fn overlaps_range_touching_at_min() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.overlaps_range(&ColumnValue::Float64(5.0), &ColumnValue::Float64(10.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(5.0), &ColumnValue::F64(10.0)));
 }
 
 /// 端点相切：low == max → true（max >= lo 成立）
@@ -215,7 +215,7 @@ fn overlaps_range_touching_at_min() {
 fn overlaps_range_touching_at_max() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.overlaps_range(&ColumnValue::Float64(20.0), &ColumnValue::Float64(25.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(20.0), &ColumnValue::F64(25.0)));
 }
 
 /// 跨类型：Int64 low/high vs Float64 map
@@ -223,8 +223,8 @@ fn overlaps_range_touching_at_max() {
 fn overlaps_range_cross_type_int_bounds() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.overlaps_range(&ColumnValue::Int64(15), &ColumnValue::Int64(25)));
-    assert!(!zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(5)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(15), &ColumnValue::I64(25)));
+    assert!(!zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(5)));
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -237,8 +237,8 @@ fn overlaps_range_non_numeric_low_falls_back_true() {
     let zm = numeric_map(10.0, 20.0);
 
     assert!(zm.overlaps_range(
-        &ColumnValue::String("x".into()),
-        &ColumnValue::Float64(15.0)
+        &ColumnValue::Str("x".into()),
+        &ColumnValue::F64(15.0)
     ));
 }
 
@@ -247,33 +247,33 @@ fn overlaps_range_non_numeric_low_falls_back_true() {
 fn overlaps_range_non_numeric_high_falls_back_true() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.overlaps_range(&ColumnValue::Float64(15.0), &ColumnValue::Bool(false)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(15.0), &ColumnValue::Bool(false)));
 }
 
 /// map.min 非数值 → 保守 true
 #[test]
 fn overlaps_range_non_numeric_map_min_falls_back_true() {
     let zm = ZoneMap {
-        min: ColumnValue::String("a".into()),
-        max: ColumnValue::Float64(20.0),
+        min: ColumnValue::Str("a".into()),
+        max: ColumnValue::F64(20.0),
         null_count: 0,
         distinct_count: 0,
     };
 
-    assert!(zm.overlaps_range(&ColumnValue::Float64(15.0), &ColumnValue::Float64(25.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(15.0), &ColumnValue::F64(25.0)));
 }
 
 /// map.max 非数值 → 保守 true
 #[test]
 fn overlaps_range_non_numeric_map_max_falls_back_true() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(10.0),
+        min: ColumnValue::F64(10.0),
         max: ColumnValue::Null,
         null_count: 0,
         distinct_count: 0,
     };
 
-    assert!(zm.overlaps_range(&ColumnValue::Float64(15.0), &ColumnValue::Float64(25.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(15.0), &ColumnValue::F64(25.0)));
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -284,8 +284,8 @@ fn overlaps_range_non_numeric_map_max_falls_back_true() {
 #[test]
 fn debug_renders_all_fields_for_numeric() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(1),
-        max: ColumnValue::Int64(9),
+        min: ColumnValue::I64(1),
+        max: ColumnValue::I64(9),
         null_count: 2,
         distinct_count: 7,
     };
@@ -303,8 +303,8 @@ fn debug_renders_all_fields_for_numeric() {
 #[test]
 fn debug_short_string_not_truncated() {
     let zm = ZoneMap {
-        min: ColumnValue::String("short".into()),
-        max: ColumnValue::Float64(1.0),
+        min: ColumnValue::Str("short".into()),
+        max: ColumnValue::F64(1.0),
         null_count: 0,
         distinct_count: 0,
     };
@@ -319,8 +319,8 @@ fn debug_short_string_not_truncated() {
 fn debug_long_string_truncated_with_char_count() {
     let long: String = "x".repeat(70); // 70 个字符 > 64
     let zm = ZoneMap {
-        min: ColumnValue::String(long),
-        max: ColumnValue::Float64(1.0),
+        min: ColumnValue::Str(long),
+        max: ColumnValue::F64(1.0),
         null_count: 0,
         distinct_count: 0,
     };
@@ -338,8 +338,8 @@ fn debug_long_multibyte_string_counts_chars_not_bytes() {
     // 每个 '中' 是 3 字节；22 个 '中' = 66 字节但 22 chars（< 64，不截断）
     let mid: String = "中".repeat(22);
     let zm_short = ZoneMap {
-        min: ColumnValue::String(mid),
-        max: ColumnValue::Float64(1.0),
+        min: ColumnValue::Str(mid),
+        max: ColumnValue::F64(1.0),
         null_count: 0,
         distinct_count: 0,
     };
@@ -351,8 +351,8 @@ fn debug_long_multibyte_string_counts_chars_not_bytes() {
     // 70 个 '中' = 70 chars（> 64，截断）
     let long: String = "中".repeat(70);
     let zm_long = ZoneMap {
-        min: ColumnValue::String(long),
-        max: ColumnValue::Float64(1.0),
+        min: ColumnValue::Str(long),
+        max: ColumnValue::F64(1.0),
         null_count: 0,
         distinct_count: 0,
     };
@@ -374,7 +374,7 @@ fn proptest_may_contain_equals_closed_range_membership() {
         let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
         let zm = numeric_map(lo, hi);
 
-        let got = zm.may_contain(&ColumnValue::Float64(v));
+        let got = zm.may_contain(&ColumnValue::F64(v));
         let expected = v >= lo && v <= hi;
         prop_assert_eq!(got, expected, "may_contain 必须等于闭区间归属判定");
     });
@@ -388,7 +388,7 @@ fn proptest_overlaps_equals_interval_intersection() {
         let (ql, qh) = if l <= h { (l, h) } else { (h, l) };
         let zm = numeric_map(lo, hi);
 
-        let got = zm.overlaps_range(&ColumnValue::Float64(ql), &ColumnValue::Float64(qh));
+        let got = zm.overlaps_range(&ColumnValue::F64(ql), &ColumnValue::F64(qh));
         let expected = lo <= qh && hi >= ql;
         prop_assert_eq!(got, expected);
     });
@@ -401,7 +401,7 @@ fn proptest_range_always_overlaps_itself() {
         let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
         let zm = numeric_map(lo, hi);
 
-        prop_assert!(zm.overlaps_range(&ColumnValue::Float64(lo), &ColumnValue::Float64(hi)));
+        prop_assert!(zm.overlaps_range(&ColumnValue::F64(lo), &ColumnValue::F64(hi)));
     });
 }
 
@@ -412,8 +412,8 @@ fn proptest_endpoints_always_contained() {
         let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
         let zm = numeric_map(lo, hi);
 
-        prop_assert!(zm.may_contain(&ColumnValue::Float64(lo)), "min 端点必含");
-        prop_assert!(zm.may_contain(&ColumnValue::Float64(hi)), "max 端点必含");
+        prop_assert!(zm.may_contain(&ColumnValue::F64(lo)), "min 端点必含");
+        prop_assert!(zm.may_contain(&ColumnValue::F64(hi)), "max 端点必含");
     });
 }
 
@@ -426,13 +426,13 @@ fn proptest_disjoint_ranges_never_overlap() {
 
         // 完全低于：[lo-100, lo-1]（保证非空且在 min 之下）
         prop_assert!(!zm.overlaps_range(
-            &ColumnValue::Float64(lo - 100.0),
-            &ColumnValue::Float64(lo - 1.0),
+            &ColumnValue::F64(lo - 100.0),
+            &ColumnValue::F64(lo - 1.0),
         ));
         // 完全高于：[hi+1, hi+100]
         prop_assert!(!zm.overlaps_range(
-            &ColumnValue::Float64(hi + 1.0),
-            &ColumnValue::Float64(hi + 100.0),
+            &ColumnValue::F64(hi + 1.0),
+            &ColumnValue::F64(hi + 100.0),
         ));
     });
 }

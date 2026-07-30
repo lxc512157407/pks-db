@@ -26,7 +26,7 @@ fn small_budget_config() -> TieredConfig {
 fn make_column_block(values: &[i64]) -> ColumnBlock {
     let mut block = ColumnBlock::new();
     for &v in values {
-        block.push(ColumnValue::Int64(v));
+        block.push(ColumnValue::I64(v));
     }
     block
 }

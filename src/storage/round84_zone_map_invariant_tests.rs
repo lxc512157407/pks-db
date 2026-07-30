@@ -15,8 +15,8 @@ use crate::storage::columnar_store::ColumnValue;
 
 fn zm(min: f64, max: f64) -> ZoneMap {
     ZoneMap {
-        min: ColumnValue::Float64(min),
-        max: ColumnValue::Float64(max),
+        min: ColumnValue::F64(min),
+        max: ColumnValue::F64(max),
         null_count: 0,
         distinct_count: 0,
     }
@@ -27,8 +27,8 @@ fn zm(min: f64, max: f64) -> ZoneMap {
 #[test]
 fn may_contain_inside_range() {
     let z = zm(0.0, 100.0);
-    assert!(z.may_contain(&ColumnValue::Float64(50.0)));
-    assert!(z.may_contain(&ColumnValue::Float64(1.0)));
+    assert!(z.may_contain(&ColumnValue::F64(50.0)));
+    assert!(z.may_contain(&ColumnValue::F64(1.0)));
 }
 
 #[test]
@@ -36,7 +36,7 @@ fn may_contain_exact_lower_bound() {
     // v == min 精确边界：必须在容差内（杀死 >= 变异为 > 的变异）
     let z = zm(10.0, 20.0);
     assert!(
-        z.may_contain(&ColumnValue::Float64(10.0)),
+        z.may_contain(&ColumnValue::F64(10.0)),
         "v == min 应 may_contain true"
     );
 }
@@ -46,7 +46,7 @@ fn may_contain_exact_upper_bound() {
     // v == max 精确边界
     let z = zm(10.0, 20.0);
     assert!(
-        z.may_contain(&ColumnValue::Float64(20.0)),
+        z.may_contain(&ColumnValue::F64(20.0)),
         "v == max 应 may_contain true"
     );
 }
@@ -55,11 +55,11 @@ fn may_contain_exact_upper_bound() {
 fn may_contain_far_below_range() {
     let z = zm(10.0, 20.0);
     assert!(
-        !z.may_contain(&ColumnValue::Float64(-1000.0)),
+        !z.may_contain(&ColumnValue::F64(-1000.0)),
         "远低于 min 应 false"
     );
     assert!(
-        !z.may_contain(&ColumnValue::Float64(0.0)),
+        !z.may_contain(&ColumnValue::F64(0.0)),
         "低于 min 且超 eps 应 false"
     );
 }
@@ -68,11 +68,11 @@ fn may_contain_far_below_range() {
 fn may_contain_far_above_range() {
     let z = zm(10.0, 20.0);
     assert!(
-        !z.may_contain(&ColumnValue::Float64(1000.0)),
+        !z.may_contain(&ColumnValue::F64(1000.0)),
         "远高于 max 应 false"
     );
     assert!(
-        !z.may_contain(&ColumnValue::Float64(30.0)),
+        !z.may_contain(&ColumnValue::F64(30.0)),
         "高于 max 且超 eps 应 false"
     );
 }
@@ -81,48 +81,48 @@ fn may_contain_far_above_range() {
 fn may_contain_negative_range() {
     // 负数区间（杀死符号/方向相关的变异）
     let z = zm(-100.0, -10.0);
-    assert!(z.may_contain(&ColumnValue::Float64(-50.0)));
-    assert!(z.may_contain(&ColumnValue::Float64(-100.0)));
-    assert!(z.may_contain(&ColumnValue::Float64(-10.0)));
-    assert!(!z.may_contain(&ColumnValue::Float64(-200.0)));
-    assert!(!z.may_contain(&ColumnValue::Float64(0.0)));
-    assert!(!z.may_contain(&ColumnValue::Float64(50.0)));
+    assert!(z.may_contain(&ColumnValue::F64(-50.0)));
+    assert!(z.may_contain(&ColumnValue::F64(-100.0)));
+    assert!(z.may_contain(&ColumnValue::F64(-10.0)));
+    assert!(!z.may_contain(&ColumnValue::F64(-200.0)));
+    assert!(!z.may_contain(&ColumnValue::F64(0.0)));
+    assert!(!z.may_contain(&ColumnValue::F64(50.0)));
 }
 
 #[test]
 fn may_contain_nan_value_conservative_true() {
     let z = zm(0.0, 100.0);
     // NaN 比较全部 false，必须保守返回 true 避免假阴性（BUG-13 契约）
-    assert!(z.may_contain(&ColumnValue::Float64(f64::NAN)));
+    assert!(z.may_contain(&ColumnValue::F64(f64::NAN)));
 }
 
 #[test]
 fn may_contain_nan_min_conservative_true() {
     let z = ZoneMap {
-        min: ColumnValue::Float64(f64::NAN),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(f64::NAN),
+        max: ColumnValue::F64(100.0),
         null_count: 0,
         distinct_count: 0,
     };
     assert!(
-        z.may_contain(&ColumnValue::Float64(50.0)),
+        z.may_contain(&ColumnValue::F64(50.0)),
         "min 为 NaN 应保守 true"
     );
 }
 
 #[test]
 fn may_contain_int_value_uses_f64_path() {
-    // ColumnValue::Int64 走 as_f64 路径，应在数值区间内 true
+    // ColumnValue::I64 走 as_f64 路径，应在数值区间内 true
     let z = zm(0.0, 100.0);
-    assert!(z.may_contain(&ColumnValue::Int64(50)));
-    assert!(!z.may_contain(&ColumnValue::Int64(200)));
+    assert!(z.may_contain(&ColumnValue::I64(50)));
+    assert!(!z.may_contain(&ColumnValue::I64(200)));
 }
 
 #[test]
 fn may_contain_null_with_nullcount() {
     let z = ZoneMap {
-        min: ColumnValue::Float64(0.0),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(0.0),
+        max: ColumnValue::F64(100.0),
         null_count: 5,
         distinct_count: 3,
     };
@@ -136,14 +136,14 @@ fn may_contain_null_with_nullcount() {
 fn may_contain_non_numeric_conservative_true() {
     let z = zm(0.0, 100.0);
     // String 走不到 f64 分支，保守 true
-    assert!(z.may_contain(&ColumnValue::String("hello".into())));
+    assert!(z.may_contain(&ColumnValue::Str("hello".into())));
     assert!(z.may_contain(&ColumnValue::Bool(true)));
 }
 
 // ==================== overlaps_range 区间相交逻辑 ====================
 
 fn cv(f: f64) -> ColumnValue {
-    ColumnValue::Float64(f)
+    ColumnValue::F64(f)
 }
 
 #[test]

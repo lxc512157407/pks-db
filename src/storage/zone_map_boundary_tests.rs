@@ -23,8 +23,8 @@ use rstest::rstest;
 /// 创建整数 ZoneMap
 fn make_int_zone_map(min: i64, max: i64) -> ZoneMap {
     ZoneMap {
-        min: ColumnValue::Int64(min),
-        max: ColumnValue::Int64(max),
+        min: ColumnValue::I64(min),
+        max: ColumnValue::I64(max),
         null_count: 0,
         distinct_count: (max - min + 1) as usize,
     }
@@ -33,8 +33,8 @@ fn make_int_zone_map(min: i64, max: i64) -> ZoneMap {
 /// 创建浮点 ZoneMap
 fn make_float_zone_map(min: f64, max: f64) -> ZoneMap {
     ZoneMap {
-        min: ColumnValue::Float64(min),
-        max: ColumnValue::Float64(max),
+        min: ColumnValue::F64(min),
+        max: ColumnValue::F64(max),
         null_count: 0,
         distinct_count: 10,
     }
@@ -43,8 +43,8 @@ fn make_float_zone_map(min: f64, max: f64) -> ZoneMap {
 /// 创建字符串 ZoneMap
 fn make_string_zone_map(min: &str, max: &str) -> ZoneMap {
     ZoneMap {
-        min: ColumnValue::String(min.to_string()),
-        max: ColumnValue::String(max.to_string()),
+        min: ColumnValue::Str(min.to_string()),
+        max: ColumnValue::Str(max.to_string()),
         null_count: 0,
         distinct_count: 10,
     }
@@ -53,8 +53,8 @@ fn make_string_zone_map(min: &str, max: &str) -> ZoneMap {
 /// 创建带 null 的 ZoneMap
 fn make_zone_map_with_nulls(min: i64, max: i64, null_count: usize) -> ZoneMap {
     ZoneMap {
-        min: ColumnValue::Int64(min),
-        max: ColumnValue::Int64(max),
+        min: ColumnValue::I64(min),
+        max: ColumnValue::I64(max),
         null_count,
         distinct_count: (max - min + 1) as usize,
     }
@@ -71,7 +71,7 @@ fn may_contain_int_within_range() {
     let zm = make_int_zone_map(10, 100);
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::Int64(50)));
+    assert!(zm.may_contain(&ColumnValue::I64(50)));
 }
 
 /// may_contain 最小值返回 true
@@ -81,7 +81,7 @@ fn may_contain_int_at_min() {
     let zm = make_int_zone_map(10, 100);
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::Int64(10)));
+    assert!(zm.may_contain(&ColumnValue::I64(10)));
 }
 
 /// may_contain 最大值返回 true
@@ -91,7 +91,7 @@ fn may_contain_int_at_max() {
     let zm = make_int_zone_map(10, 100);
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::Int64(100)));
+    assert!(zm.may_contain(&ColumnValue::I64(100)));
 }
 
 /// may_contain 低于范围返回 false
@@ -101,7 +101,7 @@ fn may_contain_int_below_range() {
     let zm = make_int_zone_map(10, 100);
 
     // Act & Assert
-    assert!(!zm.may_contain(&ColumnValue::Int64(5)));
+    assert!(!zm.may_contain(&ColumnValue::I64(5)));
 }
 
 /// may_contain 高于范围返回 false
@@ -111,7 +111,7 @@ fn may_contain_int_above_range() {
     let zm = make_int_zone_map(10, 100);
 
     // Act & Assert
-    assert!(!zm.may_contain(&ColumnValue::Int64(200)));
+    assert!(!zm.may_contain(&ColumnValue::I64(200)));
 }
 
 // ============================================================
@@ -125,7 +125,7 @@ fn may_contain_float_within_range() {
     let zm = make_float_zone_map(1.0, 100.0);
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::Float64(50.0)));
+    assert!(zm.may_contain(&ColumnValue::F64(50.0)));
 }
 
 /// may_contain 浮点 NaN 保守返回 true（BUG-13 修复）
@@ -135,7 +135,7 @@ fn may_contain_float_nan_returns_true() {
     let zm = make_float_zone_map(1.0, 100.0);
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::Float64(f64::NAN)));
+    assert!(zm.may_contain(&ColumnValue::F64(f64::NAN)));
 }
 
 /// may_contain 浮点 Inf 超出范围返回 false（Inf 不是 NaN，走正常比较路径）
@@ -145,7 +145,7 @@ fn may_contain_float_inf_returns_false() {
     let zm = make_float_zone_map(1.0, 100.0);
 
     // Act & Assert
-    assert!(!zm.may_contain(&ColumnValue::Float64(f64::INFINITY)));
+    assert!(!zm.may_contain(&ColumnValue::F64(f64::INFINITY)));
 }
 
 /// may_contain 浮点 -Inf 超出范围返回 false
@@ -155,7 +155,7 @@ fn may_contain_float_neg_inf_returns_false() {
     let zm = make_float_zone_map(1.0, 100.0);
 
     // Act & Assert
-    assert!(!zm.may_contain(&ColumnValue::Float64(f64::NEG_INFINITY)));
+    assert!(!zm.may_contain(&ColumnValue::F64(f64::NEG_INFINITY)));
 }
 
 /// may_contain ZoneMap 含 NaN 保守返回 true
@@ -163,14 +163,14 @@ fn may_contain_float_neg_inf_returns_false() {
 fn may_contain_zone_map_with_nan_returns_true() {
     // Arrange
     let zm = ZoneMap {
-        min: ColumnValue::Float64(f64::NAN),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(f64::NAN),
+        max: ColumnValue::F64(100.0),
         null_count: 0,
         distinct_count: 10,
     };
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::Float64(50.0)));
+    assert!(zm.may_contain(&ColumnValue::F64(50.0)));
 }
 
 // ============================================================
@@ -209,7 +209,7 @@ fn may_contain_string_within_range() {
     let zm = make_string_zone_map("aaa", "zzz");
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::String("mmm".to_string())));
+    assert!(zm.may_contain(&ColumnValue::Str("mmm".to_string())));
 }
 
 /// may_contain 字符串保守返回 true（无 as_f64）
@@ -219,7 +219,7 @@ fn may_contain_string_always_conservative() {
     let zm = make_string_zone_map("aaa", "bbb");
 
     // Act & Assert
-    assert!(zm.may_contain(&ColumnValue::String("zzz".to_string())));
+    assert!(zm.may_contain(&ColumnValue::Str("zzz".to_string())));
 }
 
 // ============================================================
@@ -233,7 +233,7 @@ fn overlaps_range_int_full_overlap() {
     let zm = make_int_zone_map(10, 100);
 
     // Act & Assert
-    assert!(zm.overlaps_range(&ColumnValue::Int64(0), &ColumnValue::Int64(200)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(200)));
 }
 
 /// overlaps_range 部分重叠返回 true
@@ -243,7 +243,7 @@ fn overlaps_range_int_partial_overlap() {
     let zm = make_int_zone_map(10, 100);
 
     // Act & Assert
-    assert!(zm.overlaps_range(&ColumnValue::Int64(50), &ColumnValue::Int64(150)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(50), &ColumnValue::I64(150)));
 }
 
 /// overlaps_range 无重叠返回 false
@@ -253,7 +253,7 @@ fn overlaps_range_int_no_overlap() {
     let zm = make_int_zone_map(10, 100);
 
     // Act & Assert
-    assert!(!zm.overlaps_range(&ColumnValue::Int64(200), &ColumnValue::Int64(300)));
+    assert!(!zm.overlaps_range(&ColumnValue::I64(200), &ColumnValue::I64(300)));
 }
 
 /// overlaps_range 边界接触返回 true
@@ -263,7 +263,7 @@ fn overlaps_range_int_boundary_touch() {
     let zm = make_int_zone_map(10, 100);
 
     // Act & Assert
-    assert!(zm.overlaps_range(&ColumnValue::Int64(100), &ColumnValue::Int64(200)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(100), &ColumnValue::I64(200)));
 }
 
 /// overlaps_range 完全包含返回 true
@@ -273,7 +273,7 @@ fn overlaps_range_int_fully_contained() {
     let zm = make_int_zone_map(10, 100);
 
     // Act & Assert
-    assert!(zm.overlaps_range(&ColumnValue::Int64(30), &ColumnValue::Int64(70)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(30), &ColumnValue::I64(70)));
 }
 
 // ============================================================
@@ -287,7 +287,7 @@ fn overlaps_range_nan_boundary_returns_true() {
     let zm = make_float_zone_map(1.0, 100.0);
 
     // Act & Assert
-    assert!(zm.overlaps_range(&ColumnValue::Float64(f64::NAN), &ColumnValue::Float64(200.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(f64::NAN), &ColumnValue::F64(200.0)));
 }
 
 /// overlaps_range ZoneMap 含 NaN 保守返回 true
@@ -295,14 +295,14 @@ fn overlaps_range_nan_boundary_returns_true() {
 fn overlaps_range_zone_with_nan_returns_true() {
     // Arrange
     let zm = ZoneMap {
-        min: ColumnValue::Float64(f64::NAN),
-        max: ColumnValue::Float64(100.0),
+        min: ColumnValue::F64(f64::NAN),
+        max: ColumnValue::F64(100.0),
         null_count: 0,
         distinct_count: 10,
     };
 
     // Act & Assert
-    assert!(zm.overlaps_range(&ColumnValue::Float64(0.0), &ColumnValue::Float64(200.0)));
+    assert!(zm.overlaps_range(&ColumnValue::F64(0.0), &ColumnValue::F64(200.0)));
 }
 
 // ============================================================
@@ -330,8 +330,8 @@ fn zone_map_debug_truncates_long_string() {
     // Arrange
     let long_str = "a".repeat(100);
     let zm = ZoneMap {
-        min: ColumnValue::String(long_str),
-        max: ColumnValue::String("z".to_string()),
+        min: ColumnValue::Str(long_str),
+        max: ColumnValue::Str("z".to_string()),
         null_count: 0,
         distinct_count: 2,
     };
@@ -363,7 +363,7 @@ fn may_contain_int_parameterized(
     let zm = make_int_zone_map(min, max);
 
     // Act & Assert
-    assert_eq!(zm.may_contain(&ColumnValue::Int64(value)), expected);
+    assert_eq!(zm.may_contain(&ColumnValue::I64(value)), expected);
 }
 
 #[rstest]
@@ -383,7 +383,7 @@ fn overlaps_range_int_parameterized(
 
     // Act & Assert
     assert_eq!(
-        zm.overlaps_range(&ColumnValue::Int64(low), &ColumnValue::Int64(high)),
+        zm.overlaps_range(&ColumnValue::I64(low), &ColumnValue::I64(high)),
         expected
     );
 }
@@ -397,32 +397,32 @@ proptest! {
     #[test]
     fn proptest_may_contain_within_range(min in 0i64..1000, max in 1001i64..2000, value in 1000i64..1001) {
         let zm = make_int_zone_map(min, max);
-        prop_assert!(zm.may_contain(&ColumnValue::Int64(min)), "min 应在范围内");
-        prop_assert!(zm.may_contain(&ColumnValue::Int64(max)), "max 应在范围内");
+        prop_assert!(zm.may_contain(&ColumnValue::I64(min)), "min 应在范围内");
+        prop_assert!(zm.may_contain(&ColumnValue::I64(max)), "max 应在范围内");
     }
 
     /// 范围外值必然 !may_contain
     #[test]
     fn proptest_may_contain_outside_range(min in 100i64..500, max in 600i64..1000) {
         let zm = make_int_zone_map(min, max);
-        prop_assert!(!zm.may_contain(&ColumnValue::Int64(min - 50)), "低于范围应返回 false");
-        prop_assert!(!zm.may_contain(&ColumnValue::Int64(max + 50)), "高于范围应返回 false");
+        prop_assert!(!zm.may_contain(&ColumnValue::I64(min - 50)), "低于范围应返回 false");
+        prop_assert!(!zm.may_contain(&ColumnValue::I64(max + 50)), "高于范围应返回 false");
     }
 
     /// 重叠范围必然 overlaps_range
     #[test]
     fn proptest_overlaps_range_contains(min in 0i64..500, max in 501i64..1000) {
         let zm = make_int_zone_map(min, max);
-        prop_assert!(zm.overlaps_range(&ColumnValue::Int64(min), &ColumnValue::Int64(max)));
-        prop_assert!(zm.overlaps_range(&ColumnValue::Int64(min - 100), &ColumnValue::Int64(max + 100)));
+        prop_assert!(zm.overlaps_range(&ColumnValue::I64(min), &ColumnValue::I64(max)));
+        prop_assert!(zm.overlaps_range(&ColumnValue::I64(min - 100), &ColumnValue::I64(max + 100)));
     }
 
     /// NaN 值保守返回 true
     #[test]
     fn proptest_nan_conservative(min in 1.0f64..100.0, max in 101.0f64..1000.0) {
         let zm = make_float_zone_map(min, max);
-        prop_assert!(zm.may_contain(&ColumnValue::Float64(f64::NAN)));
-        prop_assert!(zm.overlaps_range(&ColumnValue::Float64(f64::NAN), &ColumnValue::Float64(max + 100.0)));
+        prop_assert!(zm.may_contain(&ColumnValue::F64(f64::NAN)));
+        prop_assert!(zm.overlaps_range(&ColumnValue::F64(f64::NAN), &ColumnValue::F64(max + 100.0)));
     }
 
     /// Null 值在有 null 的 ZoneMap 中返回 true

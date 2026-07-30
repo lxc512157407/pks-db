@@ -39,35 +39,35 @@ pub fn compute_zone_map(data: &[ColumnValue]) -> ZoneMap {
                 max = Some(v.clone());
             }
             (
-                Some(ColumnValue::Int64(m)),
-                Some(ColumnValue::Int64(mx)),
-                ColumnValue::Int64(val),
+                Some(ColumnValue::I64(m)),
+                Some(ColumnValue::I64(mx)),
+                ColumnValue::I64(val),
             ) => {
-                min = Some(ColumnValue::Int64(m.min(*val)));
-                max = Some(ColumnValue::Int64(mx.max(*val)));
+                min = Some(ColumnValue::I64(m.min(*val)));
+                max = Some(ColumnValue::I64(mx.max(*val)));
             }
             (
-                Some(ColumnValue::Float64(m)),
-                Some(ColumnValue::Float64(mx)),
-                ColumnValue::Float64(val),
+                Some(ColumnValue::F64(m)),
+                Some(ColumnValue::F64(mx)),
+                ColumnValue::F64(val),
             ) => {
-                min = Some(ColumnValue::Float64(m.min(*val)));
-                max = Some(ColumnValue::Float64(mx.max(*val)));
+                min = Some(ColumnValue::F64(m.min(*val)));
+                max = Some(ColumnValue::F64(mx.max(*val)));
             }
             (
-                Some(ColumnValue::String(m)),
-                Some(ColumnValue::String(mx)),
-                ColumnValue::String(val),
+                Some(ColumnValue::Str(m)),
+                Some(ColumnValue::Str(mx)),
+                ColumnValue::Str(val),
             ) => {
                 min = Some(if val.as_str() < m.as_str() {
                     v.clone()
                 } else {
-                    ColumnValue::String(m)
+                    ColumnValue::Str(m)
                 });
                 max = Some(if val.as_str() > mx.as_str() {
                     v.clone()
                 } else {
-                    ColumnValue::String(mx)
+                    ColumnValue::Str(mx)
                 });
             }
             (prev_min, prev_max, _) => {
@@ -96,11 +96,12 @@ pub fn compute_zone_map(data: &[ColumnValue]) -> ZoneMap {
 
 fn value_family(v: &ColumnValue) -> u8 {
     match v {
-        ColumnValue::Int64(_) => 1,
-        ColumnValue::Float64(_) => 2,
-        ColumnValue::String(_) => 3,
+        ColumnValue::I64(_) => 1,
+        ColumnValue::F64(_) => 2,
+        ColumnValue::Str(_) => 3,
         ColumnValue::Bool(_) => 4,
         ColumnValue::Null => 0,
+        _ => 5,
     }
 }
 

@@ -4,7 +4,7 @@
 //! Column-Oriented Database Systems". 以及 Zukowski, M. et al. (2005).
 //! "Super-Scalar RAM-CPU Cache Compression". 列存向量化过滤思想。
 
-use crate::storage::columnar_store::ColumnValue;
+use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
 use crate::storage::gpu::{FilterOp, FilterValue};
 use crate::storage::pks_backend::Row;
 use serde_json::Value;
@@ -14,27 +14,43 @@ use super::type_convert::json_to_column_value;
 
 // ── SIMD 向量化过滤 ────────────────────────────────────────────────────
 
-/// SIMD 向量化 Int64 等值过滤 — 一次比较 2 个 i64，返回匹配 offset
+/// SIMD 向量化 Int64 等值过滤 — 直接操作 TypedColumn 底层 `&[i64]`
+///
+/// 快速路径：当列底层为 `TypedColumn::I64` 时，直接 `_mm_loadu_si128`
+/// 一次比较 2 个 i64（真零拷贝 SIMD）。
+/// 回退路径：非 I64 列逐行解包。
+pub fn simd_filter_i64_eq(column: &ColumnBlock, target: i64) -> Vec<usize> {
+    // 快速路径：底层 I64 typed buffer → 真 SIMD
+    if let Some(slice) = column.data.as_i64_slice() {
+        return simd_filter_i64_slice(slice, target);
+    }
+    // 非 I64 列回退：逐行解包
+    (0..column.row_count)
+        .filter_map(|i| {
+            column.get(i).and_then(|v| {
+                if v.as_i64() == Some(target) {
+                    Some(i)
+                } else {
+                    None
+                }
+            })
+        })
+        .collect()
+}
+
+/// x86_64 SIMD 实现：一次比较 2 个 i64
 #[cfg(target_arch = "x86_64")]
-pub fn simd_filter_i64_eq(column: &[ColumnValue], target: i64) -> Vec<usize> {
-    #[cfg(target_arch = "x86_64")]
+fn simd_filter_i64_slice(slice: &[i64], target: i64) -> Vec<usize> {
     use std::arch::x86_64::*;
 
+    let len = slice.len();
     let mut matches = Vec::new();
-    let len = column.len();
     let target_vec = unsafe { _mm_set1_epi64x(target) };
     let mut i = 0;
 
     unsafe {
         while i + 2 <= len {
-            let mut buf = [0i64; 2];
-            for j in 0..2 {
-                buf[j] = match column[i + j] {
-                    ColumnValue::Int64(v) => v,
-                    _ => i64::MIN,
-                };
-            }
-            let vals = _mm_loadu_si128(buf.as_ptr() as *const _);
+            let vals = _mm_loadu_si128(slice[i..].as_ptr() as *const __m128i);
             let cmp = _mm_cmpeq_epi64(vals, target_vec);
             let mask = _mm_movemask_epi8(cmp) as u32;
             if mask & 0xFF != 0 {
@@ -47,10 +63,9 @@ pub fn simd_filter_i64_eq(column: &[ColumnValue], target: i64) -> Vec<usize> {
         }
     }
 
+    // 标量尾部
     while i < len {
-        if let ColumnValue::Int64(v) = column[i]
-            && v == target
-        {
+        if slice[i] == target {
             matches.push(i);
         }
         i += 1;
@@ -58,19 +73,14 @@ pub fn simd_filter_i64_eq(column: &[ColumnValue], target: i64) -> Vec<usize> {
     matches
 }
 
-/// 标量回退（非 x86_64 平台）
+/// 非 x86_64 标量回退
 #[cfg(not(target_arch = "x86_64"))]
-pub fn simd_filter_i64_eq(column: &[ColumnValue], target: i64) -> Vec<usize> {
-    column
+fn simd_filter_i64_slice(slice: &[i64], target: i64) -> Vec<usize> {
+    slice
         .iter()
         .enumerate()
-        .filter_map(|(i, v)| {
-            if *v == ColumnValue::Int64(target) {
-                Some(i)
-            } else {
-                None
-            }
-        })
+        .filter(|(_, v)| **v == target)
+        .map(|(i, _)| i)
         .collect()
 }
 
@@ -120,15 +130,16 @@ pub fn column_value_to_f64(cv: &ColumnValue) -> f64 {
                 0.0
             }
         }
-        ColumnValue::Int64(i) => *i as f64,
-        ColumnValue::Float64(f) => *f,
-        ColumnValue::String(s) => {
+        ColumnValue::I64(i) => *i as f64,
+        ColumnValue::F64(f) => *f,
+        ColumnValue::Str(s) => {
             let mut hash: u64 = 0;
             for byte in s.bytes() {
                 hash = hash.wrapping_mul(31).wrapping_add(byte as u64);
             }
             hash as f64
         }
+        _ => cv.as_f64().unwrap_or(0.0),
     }
 }
 
@@ -204,16 +215,16 @@ pub fn row_matches_filters(row: &Row, filters: &HashMap<String, Value>) -> bool 
 /// 原子操作（如 increment）
 pub fn apply_atomic_op(current: &ColumnValue, op: &Value) -> ColumnValue {
     match (current, op) {
-        (ColumnValue::Int64(cur), Value::Number(n)) => {
+        (ColumnValue::I64(cur), Value::Number(n)) => {
             if let Some(delta) = n.as_i64() {
-                ColumnValue::Int64(cur + delta)
+                ColumnValue::I64(cur + delta)
             } else {
                 json_to_column_value(op)
             }
         }
-        (ColumnValue::Float64(cur), Value::Number(n)) => {
+        (ColumnValue::F64(cur), Value::Number(n)) => {
             if let Some(delta) = n.as_f64() {
-                ColumnValue::Float64(cur + delta)
+                ColumnValue::F64(cur + delta)
             } else {
                 json_to_column_value(op)
             }

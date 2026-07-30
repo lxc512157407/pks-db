@@ -32,7 +32,7 @@ impl fmt::Debug for ZoneMap {
 
 fn debug_column_value(value: &ColumnValue) -> String {
     match value {
-        ColumnValue::String(s) if s.chars().count() > 64 => {
+        ColumnValue::Str(s) if s.chars().count() > 64 => {
             let prefix: String = s.chars().take(64).collect();
             format!("{}...(chars={})", prefix, s.chars().count())
         }

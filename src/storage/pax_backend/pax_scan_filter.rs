@@ -76,8 +76,11 @@ impl super::PaxTable {
     ) -> smallvec::SmallVec<[CompactValue; 8]> {
         let mut values = smallvec::SmallVec::with_capacity(num_fields);
         for ci in 0..num_fields {
-            let cv = if ci < block.columns.len() && offset < block.columns[ci].data.len() {
-                super::utils::column_value_to_compact(&block.columns[ci].data[offset])
+            let cv = if ci < block.columns.len() && offset < block.columns[ci].row_count {
+                block.columns[ci]
+                    .get(offset)
+                    .map(|v| super::utils::column_value_to_compact(&v))
+                    .unwrap_or(CompactValue::Null)
             } else {
                 CompactValue::Null
             };
@@ -100,7 +103,7 @@ impl super::PaxTable {
         if col_idx >= block.columns.len() {
             return None;
         }
-        let matched = super::utils::simd_filter_i64_eq(&block.columns[col_idx].data, target);
+        let matched = super::utils::simd_filter_i64_eq(&block.columns[col_idx], target);
         let mut rows = Vec::new();
         for offset in matched {
             if offset >= block.row_count || block.deleted[offset] {
@@ -131,10 +134,11 @@ impl super::PaxTable {
                 continue;
             }
             let matched = filter_specs.iter().all(|(col_idx, op)| {
-                if *col_idx < block.columns.len() && offset < block.columns[*col_idx].data.len() {
-                    let cv = super::utils::column_value_to_compact(
-                        &block.columns[*col_idx].data[offset],
-                    );
+                if *col_idx < block.columns.len() && offset < block.columns[*col_idx].row_count {
+                    let cv = block.columns[*col_idx]
+                        .get(offset)
+                        .map(|v| super::utils::column_value_to_compact(&v))
+                        .unwrap_or(CompactValue::Null);
                     crate::storage::pks_backend::utils::eval_filter_op(&cv, op)
                 } else {
                     false

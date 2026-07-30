@@ -164,12 +164,15 @@ pub async fn serve_http(
 }
 
 /// 主请求路由：根据 method + path 分发
-async fn handle_request(
-    req: Request<hyper::body::Incoming>,
+pub async fn handle_request<B>(
+    req: Request<B>,
     server: &McpServer,
     sessions: &SessionManager,
     api_key: &Option<String>,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: http_body_util::BodyExt + Send + Unpin,
+    {
     let path = req.uri().path();
     let method = req.method().clone();
 
@@ -414,8 +417,8 @@ pub(super) fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Va
 }
 
 /// 从请求头提取 session_id，若不存在则创建新 session
-pub(super) fn extract_or_create_session(
-    req: &Request<hyper::body::Incoming>,
+pub(super) fn extract_or_create_session<B>(
+    req: &Request<B>,
     sessions: &SessionManager,
 ) -> String {
     if let Some(id) = req

@@ -64,18 +64,17 @@ impl PaxBlock {
                     Some(v) => super::utils::json_to_column_value(v),
                     None => ColumnValue::Null,
                 };
-                let is_null = cv.is_null();
-                col.data.push(cv);
-                col.null_bitmap.push(is_null);
 
-                // 构建 Bloom Filter（字符串列）
-                if let ColumnValue::String(s) = col.data.last().unwrap() {
+                if let ColumnValue::Str(s) = &cv {
                     bloom.insert(field_name, s, num_rows as u32);
                 }
+
+                col.push(cv);
             }
 
             // 计算 zone_map
-            col.zone_map = Some(super::utils::compute_zone_map(&col.data));
+            col.finalize();
+            col.compute_zone_map();
         }
 
         block.bloom = Some(bloom);
@@ -95,8 +94,11 @@ impl PaxBlock {
             let mut values = smallvec::SmallVec::with_capacity(num_cols);
             for col_idx in 0..num_cols {
                 let cv =
-                    if col_idx < self.columns.len() && offset < self.columns[col_idx].data.len() {
-                        super::utils::column_value_to_compact(&self.columns[col_idx].data[offset])
+                    if col_idx < self.columns.len() && offset < self.columns[col_idx].row_count {
+                        self.columns[col_idx]
+                            .get(offset)
+                            .map(|v| super::utils::column_value_to_compact(&v))
+                            .unwrap_or(CompactValue::Null)
                     } else {
                         CompactValue::Null
                     };
@@ -125,8 +127,11 @@ impl PaxBlock {
             let mut values = smallvec::SmallVec::with_capacity(num_proj);
             for &col_idx in col_indices {
                 let cv =
-                    if col_idx < self.columns.len() && offset < self.columns[col_idx].data.len() {
-                        super::utils::column_value_to_compact(&self.columns[col_idx].data[offset])
+                    if col_idx < self.columns.len() && offset < self.columns[col_idx].row_count {
+                        self.columns[col_idx]
+                            .get(offset)
+                            .map(|v| super::utils::column_value_to_compact(&v))
+                            .unwrap_or(CompactValue::Null)
                     } else {
                         CompactValue::Null
                     };
@@ -150,8 +155,11 @@ impl PaxBlock {
         let key = self.keys[offset];
         let mut values = smallvec::smallvec![];
         for (col_idx, _fname) in field_names.iter().enumerate() {
-            let cv = if col_idx < self.columns.len() && offset < self.columns[col_idx].data.len() {
-                super::utils::column_value_to_compact(&self.columns[col_idx].data[offset])
+            let cv = if col_idx < self.columns.len() && offset < self.columns[col_idx].row_count {
+                self.columns[col_idx]
+                    .get(offset)
+                    .map(|v| super::utils::column_value_to_compact(&v))
+                    .unwrap_or(CompactValue::Null)
             } else {
                 CompactValue::Null
             };

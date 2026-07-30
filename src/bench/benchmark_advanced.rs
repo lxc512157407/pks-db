@@ -28,7 +28,7 @@ impl BenchSuite {
         // 范围查询：age > 50000
         let group = FilterGroup::new().and(FilterCondition::Gt {
             field: "age".into(),
-            value: ColumnValue::Int64(50_000),
+            value: ColumnValue::I64(50_000),
         });
         let start = Instant::now();
         let (candidates, stats) = optimizer.filter(&group, &ctx);
@@ -42,7 +42,7 @@ impl BenchSuite {
         // 等值查询：city = "city_500"
         let group2 = FilterGroup::new().and(FilterCondition::Eq {
             field: "city".into(),
-            value: ColumnValue::String("city_500".into()),
+            value: ColumnValue::Str("city_500".into()),
         });
         let start = Instant::now();
         let (c2, _) = optimizer.filter(&group2, &ctx);
@@ -53,9 +53,9 @@ impl BenchSuite {
 
         // 三条件组合查询
         let group3 = FilterGroup::new()
-            .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(20_000) })
-            .and(FilterCondition::Lt { field: "age".into(), value: ColumnValue::Int64(80_000) })
-            .and(FilterCondition::Eq { field: "city".into(), value: ColumnValue::String("city_500".into()) });
+            .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(20_000) })
+            .and(FilterCondition::Lt { field: "age".into(), value: ColumnValue::I64(80_000) })
+            .and(FilterCondition::Eq { field: "city".into(), value: ColumnValue::Str("city_500".into()) });
         let start = Instant::now();
         let (c3, s3) = optimizer.filter(&group3, &ctx);
         self.record(
@@ -69,8 +69,8 @@ impl BenchSuite {
         let mut ctx = TableFilterContext::new(num_blocks);
         for i in 0..num_blocks {
             ctx.set_block_zone_map(i, "age", ZoneMap {
-                min: ColumnValue::Int64(i as i64 * 100),
-                max: ColumnValue::Int64(i as i64 * 100 + 99),
+                min: ColumnValue::I64(i as i64 * 100),
+                max: ColumnValue::I64(i as i64 * 100 + 99),
                 null_count: 0,
                 distinct_count: 100,
             });
@@ -91,16 +91,16 @@ impl BenchSuite {
         println!("\n[7/10] Row-level Scalar Filter (1M rows)...");
         let rows: Vec<HashMap<String, ColumnValue>> = self.data.iter().map(|r| {
             let mut map = HashMap::new();
-            map.insert("id".to_string(), ColumnValue::Int64(r.id));
-            map.insert("age".to_string(), ColumnValue::Int64(r.age));
-            map.insert("score".to_string(), ColumnValue::Float64(r.score));
-            map.insert("city".to_string(), ColumnValue::String(r.city.clone()));
+            map.insert("id".to_string(), ColumnValue::I64(r.id));
+            map.insert("age".to_string(), ColumnValue::I64(r.age));
+            map.insert("score".to_string(), ColumnValue::F64(r.score));
+            map.insert("city".to_string(), ColumnValue::Str(r.city.clone()));
             map
         }).collect();
 
         let conditions = FilterGroup::new()
-            .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::Int64(500_000) })
-            .and(FilterCondition::Eq { field: "city".into(), value: ColumnValue::String("city_500".into()) });
+            .and(FilterCondition::Gt { field: "age".into(), value: ColumnValue::I64(500_000) })
+            .and(FilterCondition::Eq { field: "city".into(), value: ColumnValue::Str("city_500".into()) });
 
         let start = Instant::now();
         let matched = filter_rows(&rows, &conditions);

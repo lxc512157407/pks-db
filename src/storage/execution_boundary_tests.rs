@@ -710,11 +710,11 @@ mod predicate_tests {
     /// 测试：Eq 谓词构造
     #[test]
     fn test_predicate_eq() {
-        let pred = Predicate::Eq("age".to_string(), ColumnValue::Int64(25));
+        let pred = Predicate::Eq("age".to_string(), ColumnValue::I64(25));
         match pred {
             Predicate::Eq(field, value) => {
                 assert_eq!(field, "age");
-                assert!(matches!(value, ColumnValue::Int64(25)));
+                assert!(matches!(value, ColumnValue::I64(25)));
             }
             _ => panic!("Wrong predicate type"),
         }
@@ -724,8 +724,8 @@ mod predicate_tests {
     #[test]
     fn test_predicate_and() {
         let pred = Predicate::And(vec![
-            Predicate::Eq("age".to_string(), ColumnValue::Int64(25)),
-            Predicate::Eq("name".to_string(), ColumnValue::String("Alice".to_string())),
+            Predicate::Eq("age".to_string(), ColumnValue::I64(25)),
+            Predicate::Eq("name".to_string(), ColumnValue::Str("Alice".to_string())),
         ]);
         match pred {
             Predicate::And(preds) => {
@@ -763,12 +763,12 @@ mod predicate_tests {
     #[test]
     fn test_all_comparison_operators() {
         let predicates = vec![
-            Predicate::Eq("field".to_string(), ColumnValue::Int64(1)),
-            Predicate::Neq("field".to_string(), ColumnValue::Int64(1)),
-            Predicate::Gt("field".to_string(), ColumnValue::Int64(1)),
-            Predicate::Gte("field".to_string(), ColumnValue::Int64(1)),
-            Predicate::Lt("field".to_string(), ColumnValue::Int64(1)),
-            Predicate::Lte("field".to_string(), ColumnValue::Int64(1)),
+            Predicate::Eq("field".to_string(), ColumnValue::I64(1)),
+            Predicate::Neq("field".to_string(), ColumnValue::I64(1)),
+            Predicate::Gt("field".to_string(), ColumnValue::I64(1)),
+            Predicate::Gte("field".to_string(), ColumnValue::I64(1)),
+            Predicate::Lt("field".to_string(), ColumnValue::I64(1)),
+            Predicate::Lte("field".to_string(), ColumnValue::I64(1)),
         ];
 
         // 验证所有谓词都能正确构造
@@ -780,10 +780,10 @@ mod predicate_tests {
     fn test_nested_predicates() {
         let pred = Predicate::And(vec![
             Predicate::Or(vec![
-                Predicate::Eq("a".to_string(), ColumnValue::Int64(1)),
-                Predicate::Eq("b".to_string(), ColumnValue::Int64(2)),
+                Predicate::Eq("a".to_string(), ColumnValue::I64(1)),
+                Predicate::Eq("b".to_string(), ColumnValue::I64(2)),
             ]),
-            Predicate::Eq("c".to_string(), ColumnValue::Int64(3)),
+            Predicate::Eq("c".to_string(), ColumnValue::I64(3)),
         ]);
 
         match pred {

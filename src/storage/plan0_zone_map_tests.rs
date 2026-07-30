@@ -28,8 +28,8 @@ use crate::storage::columnar_store::ColumnValue;
 /// 构造数值型 ZoneMap 的辅助函数
 fn numeric_zone(min: i64, max: i64) -> ZoneMap {
     ZoneMap {
-        min: ColumnValue::Int64(min),
-        max: ColumnValue::Int64(max),
+        min: ColumnValue::I64(min),
+        max: ColumnValue::I64(max),
         null_count: 0,
         distinct_count: (max - min + 1) as usize,
     }
@@ -40,13 +40,13 @@ fn numeric_zone(min: i64, max: i64) -> ZoneMap {
 #[test]
 fn zone_map_fields_accessible() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::Int64(20),
+        min: ColumnValue::I64(10),
+        max: ColumnValue::I64(20),
         null_count: 3,
         distinct_count: 11,
     };
-    assert!(matches!(zm.min, ColumnValue::Int64(10)));
-    assert!(matches!(zm.max, ColumnValue::Int64(20)));
+    assert!(matches!(zm.min, ColumnValue::I64(10)));
+    assert!(matches!(zm.max, ColumnValue::I64(20)));
     assert_eq!(zm.null_count, 3);
     assert_eq!(zm.distinct_count, 11);
 }
@@ -57,8 +57,8 @@ fn zone_map_fields_accessible() {
 #[test]
 fn may_contain_null_value_when_null_count_positive() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(0),
-        max: ColumnValue::Int64(0),
+        min: ColumnValue::I64(0),
+        max: ColumnValue::I64(0),
         null_count: 5,
         distinct_count: 1,
     };
@@ -69,42 +69,42 @@ fn may_contain_null_value_when_null_count_positive() {
 #[test]
 fn may_contain_value_within_range() {
     let zm = numeric_zone(10, 20);
-    assert!(zm.may_contain(&ColumnValue::Int64(15)));
+    assert!(zm.may_contain(&ColumnValue::I64(15)));
 }
 
 /// A3: 数值 < min → false
 #[test]
 fn may_contain_value_below_range() {
     let zm = numeric_zone(10, 20);
-    assert!(!zm.may_contain(&ColumnValue::Int64(5)));
+    assert!(!zm.may_contain(&ColumnValue::I64(5)));
 }
 
 /// A4: 数值 > max → false
 #[test]
 fn may_contain_value_above_range() {
     let zm = numeric_zone(10, 20);
-    assert!(!zm.may_contain(&ColumnValue::Int64(25)));
+    assert!(!zm.may_contain(&ColumnValue::I64(25)));
 }
 
 /// A5: value == min（下边界）→ true
 #[test]
 fn may_contain_value_at_min_boundary() {
     let zm = numeric_zone(10, 20);
-    assert!(zm.may_contain(&ColumnValue::Int64(10)));
+    assert!(zm.may_contain(&ColumnValue::I64(10)));
 }
 
 /// A6: value == max（上边界）→ true
 #[test]
 fn may_contain_value_at_max_boundary() {
     let zm = numeric_zone(10, 20);
-    assert!(zm.may_contain(&ColumnValue::Int64(20)));
+    assert!(zm.may_contain(&ColumnValue::I64(20)));
 }
 
 /// A7: 非数值类型（String）→ true（保守估计）
 #[test]
 fn may_contain_non_numeric_value_returns_true() {
     let zm = numeric_zone(10, 20);
-    assert!(zm.may_contain(&ColumnValue::String("hello".into())));
+    assert!(zm.may_contain(&ColumnValue::Str("hello".into())));
 }
 
 /// A8: max 非数值但 min 是数值（混型 ZoneMap）→ true（保守）
@@ -112,12 +112,12 @@ fn may_contain_non_numeric_value_returns_true() {
 #[test]
 fn may_contain_mixed_type_max_returns_true() {
     let zm = ZoneMap {
-        min: ColumnValue::Int64(10),
-        max: ColumnValue::String("foo".into()), // max 非 f64
+        min: ColumnValue::I64(10),
+        max: ColumnValue::Str("foo".into()), // max 非 f64
         null_count: 0,
         distinct_count: 1,
     };
-    assert!(zm.may_contain(&ColumnValue::Int64(15)));
+    assert!(zm.may_contain(&ColumnValue::I64(15)));
 }
 
 /// 补充：null_count=0 且 value=Null → 不走 null 分支，Null.as_f64()=None → 保守 true
@@ -131,13 +131,13 @@ fn may_contain_null_value_when_null_count_zero() {
 #[test]
 fn may_contain_float64_value() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(1.5),
-        max: ColumnValue::Float64(3.5),
+        min: ColumnValue::F64(1.5),
+        max: ColumnValue::F64(3.5),
         null_count: 0,
         distinct_count: 3,
     };
-    assert!(zm.may_contain(&ColumnValue::Float64(2.0)));
-    assert!(!zm.may_contain(&ColumnValue::Float64(4.0)));
+    assert!(zm.may_contain(&ColumnValue::F64(2.0)));
+    assert!(!zm.may_contain(&ColumnValue::F64(4.0)));
 }
 
 // ============ overlaps_range 分支覆盖 ============
@@ -146,35 +146,35 @@ fn may_contain_float64_value() {
 #[test]
 fn overlaps_range_intersecting() {
     let zm = numeric_zone(10, 20);
-    assert!(zm.overlaps_range(&ColumnValue::Int64(15), &ColumnValue::Int64(25)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(15), &ColumnValue::I64(25)));
 }
 
 /// B1b: 完全包含 → true
 #[test]
 fn overlaps_range_fully_contained() {
     let zm = numeric_zone(10, 20);
-    assert!(zm.overlaps_range(&ColumnValue::Int64(5), &ColumnValue::Int64(25)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(5), &ColumnValue::I64(25)));
 }
 
 /// B2: 范围无交集（zone 在 range 上方）→ false
 #[test]
 fn overlaps_range_zone_above_query() {
     let zm = numeric_zone(30, 40);
-    assert!(!zm.overlaps_range(&ColumnValue::Int64(10), &ColumnValue::Int64(20)));
+    assert!(!zm.overlaps_range(&ColumnValue::I64(10), &ColumnValue::I64(20)));
 }
 
 /// B3: 范围无交集（zone 在 range 下方）→ false
 #[test]
 fn overlaps_range_zone_below_query() {
     let zm = numeric_zone(1, 5);
-    assert!(!zm.overlaps_range(&ColumnValue::Int64(10), &ColumnValue::Int64(20)));
+    assert!(!zm.overlaps_range(&ColumnValue::I64(10), &ColumnValue::I64(20)));
 }
 
 /// B4: 相邻边界（zone.max == query.low）→ true
 #[test]
 fn overlaps_range_touching_boundary() {
     let zm = numeric_zone(10, 20);
-    assert!(zm.overlaps_range(&ColumnValue::Int64(20), &ColumnValue::Int64(30)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(20), &ColumnValue::I64(30)));
 }
 
 /// B5: 非数值 low/high → true（保守）
@@ -182,8 +182,8 @@ fn overlaps_range_touching_boundary() {
 fn overlaps_range_non_numeric_returns_true() {
     let zm = numeric_zone(10, 20);
     assert!(zm.overlaps_range(
-        &ColumnValue::String("a".into()),
-        &ColumnValue::String("z".into())
+        &ColumnValue::Str("a".into()),
+        &ColumnValue::Str("z".into())
     ));
 }
 
@@ -192,19 +192,19 @@ fn overlaps_range_non_numeric_returns_true() {
 #[test]
 fn overlaps_range_zone_non_numeric_returns_true() {
     let zm = ZoneMap {
-        min: ColumnValue::String("a".into()),
-        max: ColumnValue::String("z".into()),
+        min: ColumnValue::Str("a".into()),
+        max: ColumnValue::Str("z".into()),
         null_count: 0,
         distinct_count: 26,
     };
-    assert!(zm.overlaps_range(&ColumnValue::Int64(10), &ColumnValue::Int64(20)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(10), &ColumnValue::I64(20)));
 }
 
 /// B7: 仅 low 是数值，high 非 f64 → 走保守 true（let 元组匹配失败）
 #[test]
 fn overlaps_range_partial_numeric_returns_true() {
     let zm = numeric_zone(10, 20);
-    assert!(zm.overlaps_range(&ColumnValue::Int64(10), &ColumnValue::String("z".into())));
+    assert!(zm.overlaps_range(&ColumnValue::I64(10), &ColumnValue::Str("z".into())));
 }
 
 // ============ 序列化（serde derive） ============
@@ -213,8 +213,8 @@ fn overlaps_range_partial_numeric_returns_true() {
 #[test]
 fn zone_map_serde_roundtrip() {
     let zm = ZoneMap {
-        min: ColumnValue::Float64(-1.5),
-        max: ColumnValue::Float64(99.5),
+        min: ColumnValue::F64(-1.5),
+        max: ColumnValue::F64(99.5),
         null_count: 7,
         distinct_count: 42,
     };
@@ -222,8 +222,8 @@ fn zone_map_serde_roundtrip() {
     let decoded: ZoneMap = serde_json::from_str(&json).expect("反序列化应成功");
     assert_eq!(decoded.null_count, 7);
     assert_eq!(decoded.distinct_count, 42);
-    assert!(matches!(decoded.min, ColumnValue::Float64(v) if (v - (-1.5)).abs() < f64::EPSILON));
-    assert!(matches!(decoded.max, ColumnValue::Float64(v) if (v - 99.5).abs() < f64::EPSILON));
+    assert!(matches!(decoded.min, ColumnValue::F64(v) if (v - (-1.5)).abs() < f64::EPSILON));
+    assert!(matches!(decoded.max, ColumnValue::F64(v) if (v - 99.5).abs() < f64::EPSILON));
 }
 
 /// 序列化含 Null 值的 ZoneMap

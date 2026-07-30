@@ -49,7 +49,7 @@ pub fn apply_cors_policy(
 /// 检查请求认证状态
 ///
 /// 返回 true 表示通过（或未启用认证），false 表示拒绝
-pub fn check_auth(req: &Request<hyper::body::Incoming>, api_key: &Option<String>) -> bool {
+pub fn check_auth<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
     // 未配置 API Key 时允许通过（开发模式）
     let expected = match api_key {
         Some(k) => k.as_bytes(),

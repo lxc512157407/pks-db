@@ -16,14 +16,31 @@ use std::time::Instant;
 /// 估算一个 ColumnBlock 的内存占用（字节）
 pub(crate) fn estimate_column_size(col: &ColumnBlock) -> usize {
     let mut size = 0;
-    for cv in &col.data {
-        size += match cv {
-            ColumnValue::Null => 1,
-            ColumnValue::Int64(_) => 9, // tag + 8 bytes
-            ColumnValue::Float64(_) => 9,
-            ColumnValue::Bool(_) => 2,
-            ColumnValue::String(s) => 3 + s.len(), // tag + len + data
-        };
+    for i in 0..col.row_count {
+        if let Some(cv) = col.get(i) {
+            size += match cv {
+                ColumnValue::Null => 1,
+                ColumnValue::I64(_) => 9, // tag + 8 bytes
+                ColumnValue::F64(_) => 9,
+                ColumnValue::Bool(_) => 2,
+                ColumnValue::Str(s) => 3 + s.len(), // tag + len + data
+                ColumnValue::Uuid(_) | ColumnValue::IPv6(_) => 17,
+                ColumnValue::IPv4(_) => 5,
+                ColumnValue::MacAddr(_) => 9,
+                ColumnValue::Point(..) => 17,
+                ColumnValue::Rect(..) => 33,
+                ColumnValue::Decimal128(_) => 17,
+                ColumnValue::I4(_) => 2,
+                ColumnValue::I8(_) | ColumnValue::U8(_) => 2,
+                ColumnValue::I16(_) | ColumnValue::U16(_) => 3,
+                ColumnValue::I32(_) | ColumnValue::U32(_) | ColumnValue::Date(_) => 5,
+                ColumnValue::U64(_) => 9,
+                ColumnValue::F32(_) => 5,
+                ColumnValue::Time(_) | ColumnValue::Timestamp(_) => 9,
+                ColumnValue::Xml(s) => 3 + s.len(),
+                ColumnValue::Bytes(b) | ColumnValue::Json(b) | ColumnValue::Wkb(b) => 5 + b.len(),
+            };
+        }
     }
     size += col.null_bitmap.len(); // 1 byte per row
     size += 64; // zone_map + overhead
@@ -84,8 +101,10 @@ impl WarmBlock {
                 compressed_columns.push(Some(cc));
                 raw_columns.push(None);
             } else {
-                // 压缩比不够，保留原始数据
-                let raw: Vec<ColumnValue> = col.data.clone();
+                // 压缩比不够，保留原始数据（从 TypedColumn 解包为 Vec<ColumnValue>）
+                let raw: Vec<ColumnValue> = (0..col.row_count)
+                    .filter_map(|i| col.get(i))
+                    .collect();
                 compressed_size += raw.len() * 12; // 粗估
                 compressed_columns.push(None);
                 raw_columns.push(Some(raw));
@@ -123,22 +142,18 @@ impl WarmBlock {
     /// 解压单个压缩列
     fn decompress_column(cc: &CompressedColumn, row_count: usize) -> io::Result<ColumnBlock> {
         let data = pax_compress::decompress_column(cc)?;
-        let mut col = ColumnBlock::new();
-        col.data = data;
+        let mut col = ColumnBlock::from_values(data);
         col.row_count = row_count;
-        col.null_bitmap = col.data.iter().map(|v: &ColumnValue| v.is_null()).collect();
         // 重建 zone_map
-        col.zone_map = Some(crate::storage::pax_backend::compute_zone_map(&col.data));
+        col.compute_zone_map();
         Ok(col)
     }
 
     /// 从原始数据构建 ColumnBlock
     fn column_from_raw(raw: &[ColumnValue], row_count: usize) -> ColumnBlock {
-        let mut col = ColumnBlock::new();
-        col.data = raw.to_vec();
+        let mut col = ColumnBlock::from_values(raw.to_vec());
         col.row_count = row_count;
-        col.null_bitmap = col.data.iter().map(|v: &ColumnValue| v.is_null()).collect();
-        col.zone_map = Some(crate::storage::pax_backend::compute_zone_map(&col.data));
+        col.compute_zone_map();
         col
     }
 

@@ -8,8 +8,8 @@ fn build_filter_context() -> (TableFilterContext, usize) {
             i,
             "age",
             ZoneMap {
-                min: ColumnValue::Int64(i as i64 * 100),
-                max: ColumnValue::Int64(i as i64 * 100 + 99),
+                min: ColumnValue::I64(i as i64 * 100),
+                max: ColumnValue::I64(i as i64 * 100 + 99),
                 null_count: 0,
                 distinct_count: 100,
             },
@@ -30,7 +30,7 @@ fn bench_filter_range(
 ) {
     let group = FilterGroup::new().and(FilterCondition::Gt {
         field: "age".into(),
-        value: ColumnValue::Int64(50_000),
+        value: ColumnValue::I64(50_000),
     });
     let start = Instant::now();
     let (candidates, stats) = optimizer.filter(&group, ctx);
@@ -57,7 +57,7 @@ fn bench_filter_equality(
 ) {
     let group2 = FilterGroup::new().and(FilterCondition::Eq {
         field: "city".into(),
-        value: ColumnValue::String("city_500".into()),
+        value: ColumnValue::Str("city_500".into()),
     });
     let start = Instant::now();
     let (c2, _) = optimizer.filter(&group2, ctx);
@@ -79,15 +79,15 @@ fn bench_filter_combined(
     let group3 = FilterGroup::new()
         .and(FilterCondition::Gt {
             field: "age".into(),
-            value: ColumnValue::Int64(20_000),
+            value: ColumnValue::I64(20_000),
         })
         .and(FilterCondition::Lt {
             field: "age".into(),
-            value: ColumnValue::Int64(80_000),
+            value: ColumnValue::I64(80_000),
         })
         .and(FilterCondition::Eq {
             field: "city".into(),
-            value: ColumnValue::String("city_500".into()),
+            value: ColumnValue::Str("city_500".into()),
         });
     let start = Instant::now();
     let (c3, s3) = optimizer.filter(&group3, ctx);
@@ -108,10 +108,10 @@ fn build_row_filter_data(data: &[TestRow]) -> Vec<HashMap<String, ColumnValue>> 
     data.iter()
         .map(|r| {
             let mut map = HashMap::new();
-            map.insert("id".to_string(), ColumnValue::Int64(r.id));
-            map.insert("age".to_string(), ColumnValue::Int64(r.age));
-            map.insert("score".to_string(), ColumnValue::Float64(r.score));
-            map.insert("city".to_string(), ColumnValue::String(r.city.clone()));
+            map.insert("id".to_string(), ColumnValue::I64(r.id));
+            map.insert("age".to_string(), ColumnValue::I64(r.age));
+            map.insert("score".to_string(), ColumnValue::F64(r.score));
+            map.insert("city".to_string(), ColumnValue::Str(r.city.clone()));
             map
         })
         .collect()

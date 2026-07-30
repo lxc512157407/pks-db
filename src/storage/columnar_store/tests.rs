@@ -1,4 +1,4 @@
-﻿//! 列存存储引擎测试
+//! 列存存储引擎测试
 
 use std::collections::HashMap;
 
@@ -12,9 +12,9 @@ fn make_schema(table: &str) -> ColumnarSchema {
     ColumnarSchema {
         table_name: table.into(),
         columns: vec![
-            ColumnDef { name: "id".into(), col_type: ColumnType::Int64, nullable: false },
-            ColumnDef { name: "name".into(), col_type: ColumnType::String, nullable: true },
-            ColumnDef { name: "score".into(), col_type: ColumnType::Float64, nullable: true },
+            ColumnDef { name: "id".into(), col_type: ColumnType::I64, nullable: false },
+            ColumnDef { name: "name".into(), col_type: ColumnType::Str, nullable: true },
+            ColumnDef { name: "score".into(), col_type: ColumnType::F64, nullable: true },
             ColumnDef { name: "active".into(), col_type: ColumnType::Bool, nullable: true },
         ],
     }
@@ -23,9 +23,9 @@ fn make_schema(table: &str) -> ColumnarSchema {
 fn insert_test_data(table: &mut ColumnarTable, n: usize) {
     for i in 0..n {
         let mut row = HashMap::new();
-        row.insert("id".into(), ColumnValue::Int64(i as i64));
-        row.insert("name".into(), ColumnValue::String(format!("user_{}", i)));
-        row.insert("score".into(), ColumnValue::Float64(i as f64 * 1.5));
+        row.insert("id".into(), ColumnValue::I64(i as i64));
+        row.insert("name".into(), ColumnValue::Str(format!("user_{}", i)));
+        row.insert("score".into(), ColumnValue::F64(i as f64 * 1.5));
         row.insert("active".into(), ColumnValue::Bool(i % 2 == 0));
         table.insert_row(row);
     }
@@ -33,11 +33,11 @@ fn insert_test_data(table: &mut ColumnarTable, n: usize) {
 
 #[test]
 fn test_column_value_types() {
-    let v = ColumnValue::Int64(42);
+    let v = ColumnValue::I64(42);
     assert_eq!(v.as_i64(), Some(42));
     assert!(v.as_str().is_none());
 
-    let v = ColumnValue::String("hello".into());
+    let v = ColumnValue::Str("hello".into());
     assert_eq!(v.as_str(), Some("hello"));
 
     assert!(ColumnValue::Null.is_null());
@@ -50,8 +50,8 @@ fn test_insert_and_scan() {
 
     let ids = table.scan_column("id");
     assert_eq!(ids.len(), 100);
-    assert_eq!(ids[0], ColumnValue::Int64(0));
-    assert_eq!(ids[99], ColumnValue::Int64(99));
+    assert_eq!(ids[0], ColumnValue::I64(0));
+    assert_eq!(ids[99], ColumnValue::I64(99));
 }
 
 #[test]
@@ -134,14 +134,14 @@ fn test_aggregate_count_distinct() {
 #[test]
 fn test_zone_map() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(10));
-    block.push(ColumnValue::Int64(20));
-    block.push(ColumnValue::Int64(30));
+    block.push(ColumnValue::I64(10));
+    block.push(ColumnValue::I64(20));
+    block.push(ColumnValue::I64(30));
     block.compute_zone_map();
 
     let zm = block.zone_map.as_ref().unwrap();
-    assert_eq!(zm.min, ColumnValue::Int64(10));
-    assert_eq!(zm.max, ColumnValue::Int64(30));
+    assert_eq!(zm.min, ColumnValue::I64(10));
+    assert_eq!(zm.max, ColumnValue::I64(30));
     assert_eq!(zm.null_count, 0);
     assert_eq!(zm.distinct_count, 3);
 }
@@ -149,9 +149,9 @@ fn test_zone_map() {
 #[test]
 fn test_zone_map_with_nulls() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(5));
+    block.push(ColumnValue::I64(5));
     block.push(ColumnValue::Null);
-    block.push(ColumnValue::Int64(15));
+    block.push(ColumnValue::I64(15));
     block.compute_zone_map();
 
     let zm = block.zone_map.as_ref().unwrap();
@@ -162,13 +162,13 @@ fn test_zone_map_with_nulls() {
 #[test]
 fn test_zone_map_range_check() {
     let mut block = ColumnBlock::new();
-    block.push(ColumnValue::Int64(10));
-    block.push(ColumnValue::Int64(50));
+    block.push(ColumnValue::I64(10));
+    block.push(ColumnValue::I64(50));
     block.compute_zone_map();
 
     let zm = block.zone_map.as_ref().unwrap();
-    assert!(zm.overlaps_range(&ColumnValue::Int64(40), &ColumnValue::Int64(60)));
-    assert!(!zm.overlaps_range(&ColumnValue::Int64(60), &ColumnValue::Int64(100)));
+    assert!(zm.overlaps_range(&ColumnValue::I64(40), &ColumnValue::I64(60)));
+    assert!(!zm.overlaps_range(&ColumnValue::I64(60), &ColumnValue::I64(100)));
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn test_auto_encoding_rle() {
     let mut block = ColumnBlock::new();
     // 大量重复值 → 应选 RLE
     for _ in 0..100 {
-        block.push(ColumnValue::Int64(42));
+        block.push(ColumnValue::I64(42));
     }
     block.auto_encode();
     assert!(matches!(block.encoding, Encoding::RLE { .. }));
@@ -187,7 +187,7 @@ fn test_auto_encoding_plain() {
     let mut block = ColumnBlock::new();
     // 每个值不同 → 应选 Plain
     for i in 0..100 {
-        block.push(ColumnValue::Int64(i));
+        block.push(ColumnValue::I64(i));
     }
     block.auto_encode();
     assert!(matches!(block.encoding, Encoding::Plain | Encoding::BitPacked { .. }));
@@ -199,7 +199,7 @@ fn test_auto_encoding_dictionary() {
     // 少量不同字符串大量重复 → 应选 Dictionary
     let words = ["hello", "world", "test"];
     for i in 0..100 {
-        block.push(ColumnValue::String(words[i % 3].into()));
+        block.push(ColumnValue::Str(words[i % 3].into()));
     }
     block.auto_encode();
     assert!(matches!(block.encoding, Encoding::Dictionary { .. }));
@@ -248,12 +248,12 @@ fn test_null_handling() {
     let mut table = ColumnarTable::new(ColumnarSchema {
         table_name: "nullable".into(),
         columns: vec![
-            ColumnDef { name: "val".into(), col_type: ColumnType::Int64, nullable: true },
+            ColumnDef { name: "val".into(), col_type: ColumnType::I64, nullable: true },
         ],
     });
-    table.insert_row(HashMap::from([("val".into(), ColumnValue::Int64(10))]));
+    table.insert_row(HashMap::from([("val".into(), ColumnValue::I64(10))]));
     table.insert_row(HashMap::from([("val".into(), ColumnValue::Null)]));
-    table.insert_row(HashMap::from([("val".into(), ColumnValue::Int64(30))]));
+    table.insert_row(HashMap::from([("val".into(), ColumnValue::I64(30))]));
 
     let count = table.aggregate("val", &Aggregation::CountNonNull).unwrap();
     assert_eq!(count.as_i64(), Some(2));
@@ -275,9 +275,9 @@ fn test_batch_insert() {
     let mut table = ColumnarTable::new(make_schema("test"));
     let rows: Vec<HashMap<String, ColumnValue>> = (0..50).map(|i| {
         HashMap::from([
-            ("id".into(), ColumnValue::Int64(i)),
-            ("name".into(), ColumnValue::String(format!("batch_{}", i))),
-            ("score".into(), ColumnValue::Float64(i as f64)),
+            ("id".into(), ColumnValue::I64(i)),
+            ("name".into(), ColumnValue::Str(format!("batch_{}", i))),
+            ("score".into(), ColumnValue::F64(i as f64)),
             ("active".into(), ColumnValue::Bool(true)),
         ])
     }).collect();

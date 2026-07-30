@@ -37,10 +37,10 @@ impl DsqpExecutor {
                     .unwrap_or("")
                     .to_string();
                 let col_type = match map.get("type").and_then(|v| v.as_str()).unwrap_or("string") {
-                    "int64" | "i64" => ColumnType::Int64,
-                    "float64" | "f64" => ColumnType::Float64,
+                    "int64" | "i64" => ColumnType::I64,
+                    "float64" | "f64" => ColumnType::F64,
                     "bool" => ColumnType::Bool,
-                    _ => ColumnType::String,
+                    _ => ColumnType::Str,
                 };
                 let nullable = map
                     .get("nullable")
@@ -123,14 +123,15 @@ impl DsqpExecutor {
                     if let Some((expected_type, nullable)) = col_type_map.get(k) {
                         let type_matches = match &cv {
                             ColumnValue::Null => *nullable,
-                            ColumnValue::Int64(_) => matches!(expected_type, ColumnType::Int64),
-                            ColumnValue::Float64(_) => {
-                                matches!(expected_type, ColumnType::Float64)
+                            ColumnValue::I64(_) => matches!(expected_type, ColumnType::I64),
+                            ColumnValue::F64(_) => {
+                                matches!(expected_type, ColumnType::F64)
                             }
-                            ColumnValue::String(_) => {
-                                matches!(expected_type, ColumnType::String)
+                            ColumnValue::Str(_) => {
+                                matches!(expected_type, ColumnType::Str)
                             }
                             ColumnValue::Bool(_) => matches!(expected_type, ColumnType::Bool),
+                            _ => true,
                         };
                         if !type_matches {
                             return Ok(DsqpResponse {
@@ -171,28 +172,43 @@ impl DsqpExecutor {
     /// JSON 转 ColumnValue
     pub(crate) fn json_to_column_value(v: &serde_json::Value) -> ColumnValue {
         if let Some(n) = v.as_i64() {
-            ColumnValue::Int64(n)
+            ColumnValue::I64(n)
         } else if let Some(f) = v.as_f64() {
-            ColumnValue::Float64(f)
+            ColumnValue::F64(f)
         } else if let Some(b) = v.as_bool() {
             ColumnValue::Bool(b)
         } else if let Some(s) = v.as_str() {
-            ColumnValue::String(s.to_string())
+            ColumnValue::Str(s.to_string())
         } else if v.is_null() {
             ColumnValue::Null
         } else {
-            ColumnValue::String(v.to_string())
+            ColumnValue::Str(v.to_string())
         }
     }
 
     /// ColumnValue 转 JSON
     pub(crate) fn column_value_to_json(v: &ColumnValue) -> serde_json::Value {
         match v {
-            ColumnValue::Int64(n) => json!(n),
-            ColumnValue::Float64(f) => json!(f),
-            ColumnValue::String(s) => json!(s),
-            ColumnValue::Bool(b) => json!(b),
             ColumnValue::Null => serde_json::Value::Null,
+            ColumnValue::Bool(b) => json!(b),
+            ColumnValue::Str(s) | ColumnValue::Xml(s) => json!(s),
+            ColumnValue::I4(i) | ColumnValue::I8(i) => json!(*i as i64),
+            ColumnValue::I16(i) => json!(*i),
+            ColumnValue::I32(i) | ColumnValue::Date(i) => json!(*i),
+            ColumnValue::I64(i) | ColumnValue::Time(i) | ColumnValue::Timestamp(i) => json!(*i),
+            ColumnValue::U8(u) => json!(*u),
+            ColumnValue::U16(u) => json!(*u),
+            ColumnValue::U32(u) | ColumnValue::IPv4(u) => json!(*u),
+            ColumnValue::U64(u) | ColumnValue::MacAddr(u) => json!(*u),
+            ColumnValue::F32(f) => json!(*f as f64),
+            ColumnValue::F64(f) => json!(*f),
+            ColumnValue::Decimal128(v) => json!(v.to_string()),
+            ColumnValue::Uuid(v) | ColumnValue::IPv6(v) => json!(format!("{:032x}", v)),
+            ColumnValue::Point(lng, lat) => json!([lng, lat]),
+            ColumnValue::Rect(xmin, ymin, xmax, ymax) => json!([xmin, ymin, xmax, ymax]),
+            ColumnValue::Bytes(b) | ColumnValue::Json(b) | ColumnValue::Wkb(b) => {
+                json!(b.iter().map(|x| format!("{:02x}", x)).collect::<String>())
+            }
         }
     }
 }

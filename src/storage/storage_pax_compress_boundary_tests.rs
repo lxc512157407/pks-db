@@ -14,10 +14,7 @@ use crate::storage::pax_compress::{deserialize_column, serialize_column};
 
 /// 构造只填 data 字段的 ColumnBlock
 fn block(data: Vec<ColumnValue>) -> ColumnBlock {
-    ColumnBlock {
-        data,
-        ..Default::default()
-    }
+    ColumnBlock::from_values(data)
 }
 
 // ===========================================================================
@@ -47,7 +44,7 @@ fn serialize_single_null_produces_one_zero_byte() {
 /// 单个 Int64 序列化为 tag(0x01) + 8 字节小端。
 #[test]
 fn serialize_single_int64_produces_tag_plus_8_le_bytes() {
-    let col = block(vec![ColumnValue::Int64(0x0102_0304_0506_0708)]);
+    let col = block(vec![ColumnValue::I64(0x0102_0304_0506_0708)]);
 
     let out = serialize_column(&col);
 
@@ -63,7 +60,7 @@ fn serialize_single_int64_produces_tag_plus_8_le_bytes() {
 /// 单个 Float64 序列化为 tag(0x02) + 8 字节小端。
 #[test]
 fn serialize_single_float64_produces_tag_plus_8_le_bytes() {
-    let col = block(vec![ColumnValue::Float64(1.5_f64)]);
+    let col = block(vec![ColumnValue::F64(1.5_f64)]);
 
     let out = serialize_column(&col);
 
@@ -90,7 +87,7 @@ fn serialize_bool_true_and_false_produce_correct_bytes() {
 /// 空字符串序列化为 tag(0x03) + u32 长度(0) + 无字节体。
 #[test]
 fn serialize_empty_string_produces_tag_plus_zero_len() {
-    let col = block(vec![ColumnValue::String(String::new())]);
+    let col = block(vec![ColumnValue::Str(String::new())]);
 
     let out = serialize_column(&col);
 
@@ -103,7 +100,7 @@ fn serialize_empty_string_produces_tag_plus_zero_len() {
 #[test]
 fn serialize_large_string_uses_u32_length_without_truncation() {
     let long = "A".repeat(70_000);
-    let col = block(vec![ColumnValue::String(long.clone())]);
+    let col = block(vec![ColumnValue::Str(long.clone())]);
 
     let out = serialize_column(&col);
 
@@ -115,7 +112,7 @@ fn serialize_large_string_uses_u32_length_without_truncation() {
     let decoded = deserialize_column(&out).expect("解码应成功");
     assert_eq!(decoded.len(), 1);
     match &decoded[0] {
-        ColumnValue::String(s) => assert_eq!(s.len(), 70_000),
+        ColumnValue::Str(s) => assert_eq!(s.len(), 70_000),
         _ => panic!("应为 String 变体"),
     }
 }
@@ -125,9 +122,9 @@ fn serialize_large_string_uses_u32_length_without_truncation() {
 fn serialize_mixed_types_concatenates_correctly() {
     let col = block(vec![
         ColumnValue::Null,                // 1 byte
-        ColumnValue::Int64(0),            // 9 bytes
+        ColumnValue::I64(0),            // 9 bytes
         ColumnValue::Bool(false),         // 2 bytes
-        ColumnValue::String("hi".into()), // 5 + 2 = 7 bytes
+        ColumnValue::Str("hi".into()), // 5 + 2 = 7 bytes
     ]);
 
     let out = serialize_column(&col);
@@ -252,13 +249,13 @@ fn deserialize_bool_nonzero_byte_interpreted_as_true() {
 #[test]
 fn serialize_then_deserialize_multiple_values_preserves_all() {
     let original = vec![
-        ColumnValue::Int64(-1),
+        ColumnValue::I64(-1),
         ColumnValue::Null,
-        ColumnValue::String("hello".into()),
-        ColumnValue::Float64(3.14),
+        ColumnValue::Str("hello".into()),
+        ColumnValue::F64(3.14),
         ColumnValue::Bool(true),
-        ColumnValue::String("".into()),
-        ColumnValue::Int64(i64::MAX),
+        ColumnValue::Str("".into()),
+        ColumnValue::I64(i64::MAX),
     ];
     let col = block(original.clone());
 
@@ -271,7 +268,7 @@ fn serialize_then_deserialize_multiple_values_preserves_all() {
 /// 含非 ASCII / 中文 / emoji 字符串往返一致。
 #[test]
 fn serialize_deserialize_unicode_string_preserves_content() {
-    let original = vec![ColumnValue::String("中文🎉test".into())];
+    let original = vec![ColumnValue::Str("中文🎉test".into())];
     let col = block(original.clone());
 
     let encoded = serialize_column(&col);
@@ -283,7 +280,7 @@ fn serialize_deserialize_unicode_string_preserves_content() {
 /// 含 NUL 字节的字符串往返一致（NUL 是合法 UTF-8）。
 #[test]
 fn serialize_deserialize_string_with_nul_preserves_content() {
-    let original = vec![ColumnValue::String("a\0b\0c".into())];
+    let original = vec![ColumnValue::Str("a\0b\0c".into())];
     let col = block(original.clone());
 
     let encoded = serialize_column(&col);
@@ -301,11 +298,11 @@ fn arb_column_value() -> impl Strategy<Value = ColumnValue> {
     prop_oneof![
         Just(ColumnValue::Null),
         any::<bool>().prop_map(ColumnValue::Bool),
-        any::<i64>().prop_map(ColumnValue::Int64),
+        any::<i64>().prop_map(ColumnValue::I64),
         any::<f64>()
             .prop_filter("过滤 NaN", |f| !f.is_nan())
-            .prop_map(ColumnValue::Float64),
-        "[a-z\\x00]{0,20}".prop_map(ColumnValue::String),
+            .prop_map(ColumnValue::F64),
+        "[a-z\\x00]{0,20}".prop_map(ColumnValue::Str),
     ]
 }
 

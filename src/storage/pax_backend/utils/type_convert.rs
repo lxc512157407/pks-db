@@ -11,11 +11,11 @@ pub fn compact_to_column_value(cv: &CompactValue) -> ColumnValue {
     match cv {
         CompactValue::Null => ColumnValue::Null,
         CompactValue::Bool(b) => ColumnValue::Bool(*b),
-        CompactValue::I64(i) => ColumnValue::Int64(*i),
-        CompactValue::U64(u) => ColumnValue::Int64(*u as i64),
-        CompactValue::F64(f) => ColumnValue::Float64(*f),
-        CompactValue::SmallStr(s) => ColumnValue::String(s.as_str().to_string()),
-        CompactValue::String(s) => ColumnValue::String(s.clone()),
+        CompactValue::I64(i) => ColumnValue::I64(*i),
+        CompactValue::U64(u) => ColumnValue::I64(*u as i64),
+        CompactValue::F64(f) => ColumnValue::F64(*f),
+        CompactValue::SmallStr(s) => ColumnValue::Str(s.as_str().to_string()),
+        CompactValue::String(s) => ColumnValue::Str(s.clone()),
         CompactValue::Json(v) => json_to_column_value(v),
     }
 }
@@ -27,15 +27,15 @@ pub fn json_to_column_value(v: &Value) -> ColumnValue {
         Value::Bool(b) => ColumnValue::Bool(*b),
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
-                ColumnValue::Int64(i)
+                ColumnValue::I64(i)
             } else if let Some(f) = n.as_f64() {
-                ColumnValue::Float64(f)
+                ColumnValue::F64(f)
             } else {
                 ColumnValue::Null
             }
         }
-        Value::String(s) => ColumnValue::String(s.clone()),
-        _ => ColumnValue::String(serde_json::to_string(v).unwrap_or_default()),
+        Value::String(s) => ColumnValue::Str(s.clone()),
+        _ => ColumnValue::Str(serde_json::to_string(v).unwrap_or_default()),
     }
 }
 
@@ -44,15 +44,16 @@ pub fn column_value_to_compact(cv: &ColumnValue) -> CompactValue {
     match cv {
         ColumnValue::Null => CompactValue::Null,
         ColumnValue::Bool(b) => CompactValue::Bool(*b),
-        ColumnValue::Int64(i) => CompactValue::I64(*i),
-        ColumnValue::Float64(f) => CompactValue::F64(*f),
-        ColumnValue::String(s) => {
+        ColumnValue::I64(i) => CompactValue::I64(*i),
+        ColumnValue::F64(f) => CompactValue::F64(*f),
+        ColumnValue::Str(s) => {
             if let Some(ss) = SmallStr::new(s) {
                 CompactValue::SmallStr(ss)
             } else {
                 CompactValue::String(s.clone())
             }
         }
+        _ => CompactValue::String(format!("{:?}", cv)),
     }
 }
 

@@ -142,10 +142,9 @@ impl PaxTable {
                 {
                     let col = &mut block.columns[col_idx];
                     let cv = super::utils::json_to_column_value(new_value);
-                    if offset < col.data.len() {
-                        col.data[offset] = cv;
-                        col.null_bitmap[offset] = col.data[offset].is_null();
-                        col.zone_map = Some(super::utils::compute_zone_map(&col.data));
+                    if offset < col.row_count {
+                        col.set(offset, cv);
+                        col.compute_zone_map();
                         self.dirty.mark_dirty(col_idx);
                     }
                 }
