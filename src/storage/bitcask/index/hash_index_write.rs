@@ -27,6 +27,15 @@ impl Index {
     {
         let h = hash_key(key);
         let shard = &self.shards[self.shard_index(h)];
+
+        // 智能预扩容：负载因子 > 60% 时主动扩容，避免探测链随负载升高退化为 O(n)
+        // 原逻辑仅靠 NeedGrow 被动触发（探测链耗尽时表已 ~100%），60%→100% 区间每次插入
+        // 都承受过长探测。预扩容使单条路径始终保持 < 60% 负载，探测 O(1)。
+        if shard.inner.read().load_factor() > 0.6 {
+            let mut inner = shard.inner.write();
+            Self::grow(&mut inner);
+        }
+
         let result = {
             let inner = shard.inner.read();
             Self::replace_attempt(&inner, key, h, offset, &key_verifier)
@@ -162,7 +171,12 @@ impl Index {
         }
         match first_tomb.or(first_empty) {
             Some(idx) => {
+                // 只有写入空槽时才增加 occupied（墓碑复用不改变非空数）
+                let used_empty = first_tomb.is_none();
                 Self::write_slot_occupied(&inner.slots[idx], hash, h2v, offset);
+                if used_empty {
+                    inner.occupied.fetch_add(1, Ordering::Relaxed);
+                }
                 ReplaceResult::Inserted
             }
             None => ReplaceResult::NeedGrow,

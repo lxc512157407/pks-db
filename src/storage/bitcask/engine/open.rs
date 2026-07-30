@@ -38,6 +38,7 @@ impl PksEngine {
 
     /// 从持久化 journal 恢复 namespace、hash index、live_keys、record_count 和字段索引。
     fn recover_runtime_state(&self) -> EngineResult<()> {
+        let num_shards = self.index_shard_count();
         let records = self.regions.recovery_scan()?;
         for (payload, _) in &records {
             if let format::Record::Namespace {
@@ -50,6 +51,7 @@ impl PksEngine {
                     ns_id,
                     String::from_utf8_lossy(name).to_string(),
                     &indexed_fields,
+                    num_shards,
                 ));
                 self.namespaces.write().insert(ns_id, Arc::clone(&rt));
                 self.namespace_names.write().insert(rt.name.clone(), ns_id);
@@ -131,7 +133,7 @@ impl PksEngine {
         use crate::storage::bitcask::index::ReplaceResult;
         let ns = self.namespaces.read().get(&ns_id).cloned()?;
         let result = ns.index.replace(key, offset, |_| None);
-        ns.live_keys.write().insert(key.to_vec());
+        ns.live_keys.insert(key.to_vec());
         if matches!(result, ReplaceResult::Inserted) {
             ns.record_count.fetch_add(1, Ordering::AcqRel);
         }
@@ -145,7 +147,7 @@ impl PksEngine {
         };
         if let Some(old_offset) = ns.index.remove(key, |_| true) {
             ns.field_indexes.write().remove_by_ptr(old_offset);
-            ns.live_keys.write().remove(key);
+            ns.live_keys.remove(key);
             ns.record_count.fetch_sub(1, Ordering::AcqRel);
         }
     }

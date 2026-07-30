@@ -9,7 +9,7 @@ impl super::PksEngine {
         if let Some(old_offset) = old {
             let payload = format::encode_remove_payload(ns.id, key)?;
             self.regions.append(&payload)?;
-            ns.live_keys.write().remove(key);
+            ns.live_keys.remove(key);
             ns.record_count.fetch_sub(1, Ordering::AcqRel);
             ns.field_indexes.write().remove_by_ptr(old_offset);
             // 必须同步清理 direct_index：get 路径优先查 direct_index，

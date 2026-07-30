@@ -50,6 +50,17 @@ impl BitcaskBackend {
         key: i64,
         txn_id: Option<&str>,
     ) -> PksResult<()> {
+        // 快路径：无活跃事务时直接返回，不获取写锁
+        {
+            let txns = self
+                .transactions
+                .read()
+                .map_err(|_| PksError::DatabaseError("事务读锁获取失败".into()))?;
+            if txns.is_empty() {
+                return Ok(());
+            }
+        }
+
         let snapshot_key = format!("insert:{}\x00{}", table, key);
         let mut txns = self
             .transactions

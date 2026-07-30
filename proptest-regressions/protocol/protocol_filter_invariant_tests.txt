@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 1bc8e3a5db98f12cd6d3c03eb2d124272079120e8f8837d176ee965d318123c2 # shrinks to v = Number(0)
+cc 5e921465304f0db7677f04c30644546673cad020e34bb2dca006b97bd2ab6016 # shrinks to v = Number(0)

@@ -21,10 +21,9 @@ impl super::PksEngine {
         let ns = self.get_ns_runtime(ns_name)?;
         let keys: Vec<Vec<u8>> = ns
             .live_keys
-            .read()
-            .iter()
+            .collect_all()
+            .into_iter()
             .filter(|k| key_predicate(k))
-            .cloned()
             .collect();
         let mut result = Vec::with_capacity(keys.len());
         for key in keys {
@@ -270,6 +269,11 @@ impl super::PksEngine {
         let ns = self.get_ns_runtime(ns_name)?;
         let total_rows = ns.record_count.load(std::sync::atomic::Ordering::Acquire);
 
+        // 批量导入后 field_indexes 可能不完整（dirty），降级为全扫描
+        if ns.field_indexes_dirty.load(std::sync::atomic::Ordering::Acquire) {
+            return self.query_by_field_full_scan(&ns, field, value);
+        }
+
         // B61: ZoneMap 区域裁剪 — 当查询值为数值时，用 zone_map_candidates 过滤候选 region
         let zone_candidates = self.compute_zone_candidates(field, value);
         if matches!(&zone_candidates, Some(c) if c.is_empty()) {
@@ -321,6 +325,43 @@ impl super::PksEngine {
         self.update_zonemap_threshold(start.elapsed().as_micros() as f32, result.len());
 
         Ok(result)
+    }
+
+    /// 批量导入后 field index 不完整时的降级全扫描
+    ///
+    /// 首次调用时重建 field index（O(n) 扫描），清除 dirty 标志，
+    /// 后续查询恢复正常的 O(1) 倒排索引路径。
+    fn query_by_field_full_scan(
+        &self,
+        ns: &super::namespace::NamespaceRuntime,
+        field: &str,
+        value: &serde_json::Value,
+    ) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
+        if ns
+            .field_indexes_dirty
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            let keys = ns.live_keys.collect_all();
+            let mut fidx = ns.field_indexes.write();
+            fidx.clear();
+            for key in &keys {
+                if let Some(offset) = ns.index.get(key) {
+                    if let Ok(Some(value_bytes)) = self.read_value_at(offset, ns.id) {
+                        fidx.insert_record(&value_bytes, offset);
+                    }
+                }
+            }
+        }
+        let matched_ptrs: Vec<u64> = ns
+            .field_indexes
+            .read()
+            .query_eq(field, value)
+            .into_iter()
+            .collect();
+        if matched_ptrs.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.load_ptrs_to_kv(&matched_ptrs, ns.id)
     }
 
     /// 迭代命名空间内满足 key 谓词的所有 value（不包含 key）。
