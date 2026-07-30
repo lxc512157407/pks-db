@@ -1,7 +1,7 @@
 [package]
 name = "pks-db"
 version = "0.8.3"
-edition = "2021"
+edition = "2024"
 rust-version = "1.95"  # 当前最新稳定版 Rust 1.95.0 (2026-04)
 description = "PKS-DB: AI Agent 原生数据库，DSQP 协议直译执行引擎"
 license = "Apache-2.0"
