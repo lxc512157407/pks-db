@@ -4,6 +4,7 @@
 //! 批量路径采用 fork-join：chunk 数超阈值时 rayon 并行构建 block 数据（CPU 密集），
 //! 再串行注册到表（&mut self，避免数据竞争）。
 
+use crate::entity::FieldType;
 use crate::storage::bloom::FieldBloomFilters;
 use crate::storage::columnar_store::types::{TypedColumn, VarLenBuffer};
 use crate::storage::columnar_store::BLOCK_SIZE;
@@ -11,14 +12,57 @@ use crate::storage::pks_backend::CompactValue;
 use crate::storage::pax_parallel::adaptive_threshold;
 use rayon::prelude::*;
 
+// ========================================================================
+// Schema 驱动：列类型分类（零推断一遍扫描）
+// ========================================================================
+
+/// 列类型分类——将 FieldType / CompactValue 统一归为 4 种物理存储类型。
+///
+/// 有 schema 时从 FieldType 直接确定（零扫描）；
+/// 无 schema 时从第一个非 Null 值确定（first-row-wins，极快）。
+#[derive(Clone, Copy, PartialEq)]
+enum ColKind {
+    I64,
+    F64,
+    Bool,
+    Str,
+}
+
+impl ColKind {
+    /// 从 schema 的 FieldType 推断（零扫描，直接 match）
+    #[inline]
+    fn from_field_type(ft: &FieldType) -> Self {
+        match ft {
+            FieldType::F64 => ColKind::F64,
+            FieldType::Bool => ColKind::Bool,
+            FieldType::String | FieldType::Bytes | FieldType::Json | FieldType::Enum { .. }
+            | FieldType::Array { .. } | FieldType::Struct { .. } => ColKind::Str,
+            // I64/Serial/Date/Timestamp/Decimal/Uuid → 整数存储
+            _ => ColKind::I64,
+        }
+    }
+
+    /// 从 CompactValue 推断（无 schema 时的 first-row-wins）
+    #[inline]
+    fn from_compact_value(v: &CompactValue) -> Self {
+        match v {
+            CompactValue::F64(_) => ColKind::F64,
+            CompactValue::Bool(_) => ColKind::Bool,
+            CompactValue::SmallStr(_) | CompactValue::String(_) | CompactValue::Json(_) => {
+                ColKind::Str
+            }
+            // I64/U64/Null → 整数存储
+            _ => ColKind::I64,
+        }
+    }
+}
+
 impl super::PaxTable {
     /// 直接从 CompactValue 构建 PaxBlock（跳过 ColumnValue 中间层）
     ///
-    /// CompactValue 只有 8 变体，类型推断极简：
-    /// - 有 String/SmallStr/Json → Str
-    /// - 否则有 F64 → F64（数值 widen）
-    /// - 否则有 Bool → Bool
-    /// - 默认 I64
+    /// Schema 驱动一遍扫描：
+    /// - 有 field_types → 从 FieldType 直接确定列类型（零推断），match 直写
+    /// - 无 field_types → first-row-wins，第一个非 Null 值确定列类型
     ///
     /// 零 ColumnValue：CompactValue 值直接 move 进 typed buffer，
     /// String 零 clone（move 语义）。
@@ -26,13 +70,20 @@ impl super::PaxTable {
     pub fn build_block_only(
         rows: Vec<(i64, Vec<CompactValue>)>,
         field_names: &[String],
+        field_types: &[FieldType],
     ) -> super::pax_blocks::PaxBlock {
-        Self::build_block_from_compact_values(rows, field_names)
+        Self::build_block_from_compact_values(rows, field_names, field_types)
     }
 
+    /// Schema 驱动一遍扫描构建列存 block。
+    ///
+    /// 有 schema：从 FieldType 直接确定列类型（零扫描推断），一遍填 typed buffer。
+    /// 无 schema（field_types 空）：first-row-wins——每列第一个非 Null 值确定类型，
+    /// 后续值按该类型强转/填充，一遍完成。
     fn build_block_from_compact_values(
         rows: Vec<(i64, Vec<CompactValue>)>,
         field_names: &[String],
+        field_types: &[FieldType],
     ) -> super::pax_blocks::PaxBlock {
         let num_rows = rows.len();
         let num_cols = field_names
@@ -44,6 +95,7 @@ impl super::PaxTable {
         block.deleted = vec![false; num_rows];
 
         let mut bloom = FieldBloomFilters::new();
+        let has_schema = !field_types.is_empty();
 
         // move 转置：行 → 列（零 clone，rows 按值消费）
         let mut cols: Vec<Vec<CompactValue>> = (0..num_cols)
@@ -57,7 +109,7 @@ impl super::PaxTable {
             }
         }
 
-        // 每列直接构建二进制 buffer
+        // 每列一遍扫描填充 typed buffer
         for (col_idx, col_values) in cols.into_iter().enumerate() {
             let col = &mut block.columns[col_idx];
             col.row_count = num_rows;
@@ -69,93 +121,95 @@ impl super::PaxTable {
                 .map(|s| s.as_str())
                 .unwrap_or("");
 
-            // 类型推断 + null 标记（一遍扫描）
-            let mut is_str = false;
-            let mut is_f64 = false;
-            let mut is_bool = false;
-            for (i, v) in col_values.iter().enumerate() {
-                match v {
-                    CompactValue::Null => {
-                        null_bitmap[i] = true;
-                    }
-                    CompactValue::Bool(_) => is_bool = true,
-                    CompactValue::I64(_) | CompactValue::U64(_) => {}
-                    CompactValue::F64(_) => is_f64 = true,
-                    CompactValue::SmallStr(_) | CompactValue::String(_) | CompactValue::Json(_) => {
-                        is_str = true;
-                    }
-                }
-            }
-
-            // 填充 typed buffer（Str 路径：Arrow 式连续存储，move 字节进 buffer）
-            let data = if is_str {
-                let mut buf = VarLenBuffer::with_capacity(n);
-                // 每列只 get_or_create 一次（避免每个值都 field.to_string() + HashMap lookup）
-                let bf = bloom.get_or_create(field_name, num_rows as u32);
-                for v in col_values.into_iter() {
-                    match v {
-                        CompactValue::String(s) => {
-                            bf.insert_str(&s); // move 前 insert
-                            buf.push_string(s); // move 字节进连续 buffer
-                        }
-                        CompactValue::SmallStr(s) => {
-                            let st = s.as_str();
-                            bf.insert_str(st);
-                            buf.push(st.as_bytes());
-                        }
-                        CompactValue::Null => {
-                            buf.push(&[]); // 空占位
-                        }
-                        CompactValue::I64(x) => buf.push_string(x.to_string()),
-                        CompactValue::U64(x) => buf.push_string(x.to_string()),
-                        CompactValue::F64(x) => buf.push_string(x.to_string()),
-                        CompactValue::Bool(b) => buf.push_string(b.to_string()),
-                        CompactValue::Json(v) => buf.push_string(v.to_string()),
-                    }
-                }
-                TypedColumn::Str(buf)
-            } else if is_f64 {
-                let mut buf = Vec::with_capacity(n);
-                for (i, v) in col_values.iter().enumerate() {
-                    match v {
-                        CompactValue::F64(x) => buf.push(*x),
-                        CompactValue::I64(x) => buf.push(*x as f64),
-                        CompactValue::U64(x) => buf.push(*x as f64),
-                        CompactValue::Null => {
-                            null_bitmap[i] = true;
-                            buf.push(0.0);
-                        }
-                        _ => buf.push(0.0),
-                    }
-                }
-                TypedColumn::F64(buf)
-            } else if is_bool {
-                let mut buf = Vec::with_capacity(n);
-                for (i, v) in col_values.iter().enumerate() {
-                    match v {
-                        CompactValue::Bool(b) => buf.push(*b),
-                        CompactValue::Null => {
-                            null_bitmap[i] = true;
-                            buf.push(false);
-                        }
-                        _ => buf.push(false),
-                    }
-                }
-                TypedColumn::Bool(buf)
+            // 确定列类型：有 schema 直接用 FieldType（零扫描），无 schema first-row-wins
+            let kind = if has_schema && col_idx < field_types.len() {
+                ColKind::from_field_type(&field_types[col_idx])
             } else {
-                let mut buf = Vec::with_capacity(n);
-                for (i, v) in col_values.iter().enumerate() {
-                    match v {
-                        CompactValue::I64(x) => buf.push(*x),
-                        CompactValue::U64(x) => buf.push(*x as i64),
-                        CompactValue::Null => {
-                            null_bitmap[i] = true;
-                            buf.push(0);
+                col_values
+                    .iter()
+                    .find(|v| !matches!(v, CompactValue::Null))
+                    .map(ColKind::from_compact_value)
+                    .unwrap_or(ColKind::I64)
+            };
+
+            // 一遍扫描：null 标记 + 填充 typed buffer 同步完成
+            let data = match kind {
+                ColKind::Str => {
+                    let mut buf = VarLenBuffer::with_capacity(n);
+                    let bf = bloom.get_or_create(field_name, num_rows as u32);
+                    for (i, v) in col_values.into_iter().enumerate() {
+                        match v {
+                            CompactValue::String(s) => {
+                                bf.insert_str(&s);
+                                buf.push_string(s);
+                            }
+                            CompactValue::SmallStr(s) => {
+                                let st = s.as_str();
+                                bf.insert_str(st);
+                                buf.push(st.as_bytes());
+                            }
+                            CompactValue::Json(val) => {
+                                let s = val.to_string();
+                                bf.insert_str(&s);
+                                buf.push_string(s);
+                            }
+                            CompactValue::Null => {
+                                null_bitmap[i] = true;
+                                buf.push(&[]);
+                            }
+                            CompactValue::I64(x) => buf.push_string(x.to_string()),
+                            CompactValue::U64(x) => buf.push_string(x.to_string()),
+                            CompactValue::F64(x) => buf.push_string(x.to_string()),
+                            CompactValue::Bool(b) => buf.push_string(b.to_string()),
                         }
-                        _ => buf.push(0),
                     }
+                    TypedColumn::Str(buf)
                 }
-                TypedColumn::I64(buf)
+                ColKind::F64 => {
+                    let mut buf = Vec::with_capacity(n);
+                    for (i, v) in col_values.iter().enumerate() {
+                        match v {
+                            CompactValue::F64(x) => buf.push(*x),
+                            CompactValue::I64(x) => buf.push(*x as f64),
+                            CompactValue::U64(x) => buf.push(*x as f64),
+                            CompactValue::Null => {
+                                null_bitmap[i] = true;
+                                buf.push(0.0);
+                            }
+                            _ => buf.push(0.0),
+                        }
+                    }
+                    TypedColumn::F64(buf)
+                }
+                ColKind::Bool => {
+                    let mut buf = Vec::with_capacity(n);
+                    for (i, v) in col_values.iter().enumerate() {
+                        match v {
+                            CompactValue::Bool(b) => buf.push(*b),
+                            CompactValue::Null => {
+                                null_bitmap[i] = true;
+                                buf.push(false);
+                            }
+                            _ => buf.push(false),
+                        }
+                    }
+                    TypedColumn::Bool(buf)
+                }
+                ColKind::I64 => {
+                    let mut buf = Vec::with_capacity(n);
+                    for (i, v) in col_values.iter().enumerate() {
+                        match v {
+                            CompactValue::I64(x) => buf.push(*x),
+                            CompactValue::U64(x) => buf.push(*x as i64),
+                            CompactValue::Null => {
+                                null_bitmap[i] = true;
+                                buf.push(0);
+                            }
+                            _ => buf.push(0),
+                        }
+                    }
+                    TypedColumn::I64(buf)
+                }
             };
 
             col.data = data;
@@ -198,7 +252,7 @@ impl super::PaxTable {
             return;
         }
         let rows = std::mem::take(&mut self.buffer_compact);
-        let block = Self::build_block_from_compact_values(rows, &self.field_names);
+        let block = Self::build_block_from_compact_values(rows, &self.field_names, &self.field_types);
         self.register_block(block);
     }
 
@@ -225,16 +279,17 @@ impl super::PaxTable {
             let threshold = adaptive_threshold();
             if chunks.len() >= threshold {
                 let field_names = &self.field_names;
+                let field_types = &self.field_types;
                 let built: Vec<_> = chunks
                     .into_par_iter()
-                    .map(|chunk| Self::build_block_from_compact_values(chunk, field_names))
+                    .map(|chunk| Self::build_block_from_compact_values(chunk, field_names, field_types))
                     .collect();
                 for block in built {
                     self.register_block(block);
                 }
             } else {
                 for chunk in chunks {
-                    let block = Self::build_block_from_compact_values(chunk, &self.field_names);
+                    let block = Self::build_block_from_compact_values(chunk, &self.field_names, &self.field_types);
                     self.register_block(block);
                 }
             }

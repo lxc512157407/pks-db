@@ -2,7 +2,7 @@
 //!
 //! PaxTable 是一张表的 PAX 存储，包含多个 PaxBlock 和写缓冲区
 
-use crate::entity::EntityDef;
+use crate::entity::{EntityDef, FieldType};
 use crate::storage::aeris_filter::AerisFilter;
 use crate::storage::columnar_store::BLOCK_SIZE;
 use crate::storage::pax_double_buffer::DirtyBitmap;
@@ -20,6 +20,8 @@ use std::collections::HashMap;
 pub struct PaxTable {
     /// 表 schema
     pub field_names: Vec<String>,
+    /// 字段类型（schema 驱动写入快速路径，零推断一遍扫描）
+    pub field_types: Vec<FieldType>,
     /// field_name → field_index 映射
     pub field_index: HashMap<String, usize>,
     /// 已旋转的列式块
@@ -46,6 +48,7 @@ impl PaxTable {
     /// 创建新的 PAX 表
     pub fn new(entity: &EntityDef) -> Self {
         let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+        let field_types: Vec<FieldType> = entity.fields.iter().map(|f| f.field_type.clone()).collect();
         let field_index: HashMap<String, usize> = field_names
             .iter()
             .enumerate()
@@ -53,6 +56,7 @@ impl PaxTable {
             .collect();
         PaxTable {
             field_names,
+            field_types,
             field_index,
             blocks: Vec::new(),
             buffer: Vec::with_capacity(BLOCK_SIZE),
