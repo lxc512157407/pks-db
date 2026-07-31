@@ -87,10 +87,14 @@ impl StorageBackend for PaxBackend {
             })
             .map_err(|e| PksError::DatabaseError(format!("WAL 重放失败: {}", e)))?;
 
+        self.sync_entity_graph();
         Ok(())
     }
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
+        // 同步在 bitcask 热区创建 namespace（insert/get/scan 需要）
+        crate::storage::pks_backend::StorageBackend::create_table(&self.bitcask, entity)?;
+
         let mut tables = write_tables(&self.tables)?;
         tables.insert(entity.table_name.clone(), PaxTable::new(entity));
         // 注册到 entity_graph（PAX backend 层也需要维护 entity 注册表）
@@ -121,6 +125,8 @@ impl StorageBackend for PaxBackend {
     }
 
     fn drop_table(&self, table: &str) -> PksResult<()> {
+        // 同步清理 bitcask 热区 namespace
+        let _ = crate::storage::pks_backend::StorageBackend::drop_table(&self.bitcask, table);
         // 清理 entity_graph 注册
         self.entity_graph.read().remove(table);
         // 删除内存表
@@ -182,13 +188,7 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
-        let map = compact_values_to_map(table, values, &self.entity_graph_arc());
-        self.wal
-            .wal_append(table, key, PaxWalOp::Insert(map))
-            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
-        let mut tables = write_tables(&self.tables)?;
-        get_table_write(&mut tables, table)?.insert_compact_row(key, values);
-        Ok(())
+        crate::storage::pks_backend::StorageBackend::insert_binary(&self.bitcask, table, key, values)
     }
 
     /// 批量二进制写入——覆盖 trait 默认实现：
@@ -198,53 +198,44 @@ impl StorageBackend for PaxBackend {
         table: &str,
         rows: &[(i64, &[CompactValue])],
     ) -> PksResult<()> {
-        if rows.is_empty() {
-            return Ok(());
-        }
-
-        // 阶段 1：批量写 WAL（1 次 LSN 分配 + 1 次 channel 交互，替代 N 次 wal_append）
-        let eg = self.entity_graph_arc();
-        let entries: Vec<_> = rows
-            .iter()
-            .map(|(key, values)| {
-                let map = compact_values_to_map(table, values, &eg);
-                (table.to_string(), *key, PaxWalOp::Insert(map))
-            })
-            .collect();
-        self.wal
-            .wal_append_batch(entries)
-            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
-
-        // 阶段 2：一次写锁 + 批量构建（满载 chunk 直接从 CompactValue 构建二进制，零 ColumnValue）
-        let batch: Vec<(i64, Vec<CompactValue>)> = rows
-            .iter()
-            .map(|(key, values)| (*key, values.to_vec()))
-            .collect();
-        let mut tables = write_tables(&self.tables)?;
-        let t = get_table_write(&mut tables, table)?;
-        t.insert_compact_batch(batch);
-        Ok(())
+        crate::storage::pks_backend::StorageBackend::insert_many_binary(&self.bitcask, table, rows)
     }
 
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
+        // 先查 bitcask 热区
+        if let Some(v) = crate::storage::pks_backend::StorageBackend::get_raw(&self.bitcask, table, key)? {
+            self.touch_heat(table);
+            return Ok(Some(v));
+        }
+
+        // miss 查 pax 列存
         let tables = read_tables(&self.tables)?;
         let t = get_table_read(&tables, table)?;
-        match t.get(key) {
-            Some(row) => {
-                let mut buf = Vec::with_capacity(row.values.len() * 16);
-                for val in row.values.iter() {
-                    crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
-                }
-                Ok(Some(Arc::new(buf)))
+        if let Some(row) = t.get(key) {
+            let mut buf = Vec::with_capacity(row.values.len() * 16);
+            for val in row.values.iter() {
+                crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
             }
-            _ => Ok(None),
+            return Ok(Some(Arc::new(buf)));
         }
+        Ok(None)
     }
 
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
+        // 先查 bitcask 热区（刚写入 + 未旋转的 sealed region）
+        let hot = crate::storage::pks_backend::StorageBackend::get(&self.bitcask, table, key)?;
+        if let Some(row) = hot {
+            self.touch_heat(table);
+            return Ok(Some(row));
+        }
+
+        // miss 查 pax 列存
         let tables = read_tables(&self.tables)?;
         let t = get_table_read(&tables, table)?;
-        Ok(t.get(key).map(Arc::new))
+        if let Some(row) = t.get(key) {
+            return Ok(Some(Arc::new(row)));
+        }
+        Ok(None)
     }
 
     fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
@@ -321,34 +312,63 @@ impl StorageBackend for PaxBackend {
     }
 
     fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
-        self.do_scan(table)
+        let mut rows = self.do_scan(table)?;
+        let hot_rows = self.scan_bitcask(table)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_rows_by_key(&mut rows, hot_rows);
+        Ok(rows)
     }
 
     fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
-        self.do_scan_projected(table, fields)
+        let mut rows = self.do_scan_projected(table, fields)?;
+        let hot_rows = self.scan_projected_bitcask(table, fields)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_rows_by_key(&mut rows, hot_rows);
+        Ok(rows)
     }
 
     fn scan_filtered(&self, table: &str, filters: &HashMap<String, Value>) -> PksResult<Vec<Row>> {
-        self.do_scan_filtered(table, filters)
+        let mut rows = self.do_scan_filtered(table, filters)?;
+        let hot_rows = self.scan_filtered_bitcask(table, filters)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_rows_by_key(&mut rows, hot_rows);
+        Ok(rows)
     }
 
     fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        self.do_scan_raw(table)
+        let mut rows = self.do_scan_raw(table)?;
+        let hot_rows = self.scan_raw_bitcask(table)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_raw_by_key(&mut rows, hot_rows);
+        Ok(rows)
     }
 
     fn scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
-        self.do_scan_range(table, start, end)
+        let mut rows = self.do_scan_range(table, start, end)?;
+        let hot_rows = self.scan_range_bitcask(table, start, end)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_rows_by_key(&mut rows, hot_rows);
+        Ok(rows)
     }
 
     fn count(&self, table: &str) -> PksResult<u64> {
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
-        let rotated: usize = t
-            .blocks
-            .iter()
-            .map(|b| b.row_count - b.deleted.iter().filter(|&&d| d).count())
-            .sum();
-        Ok((rotated + t.buffer.len()) as u64)
+        let pax_rows = self.do_scan(table)?;
+        let hot_rows = self.scan_bitcask(table)?;
+        let mut keys: std::collections::HashSet<i64> = pax_rows.iter().map(|r| r.key).collect();
+        for r in &hot_rows {
+            keys.insert(r.key);
+        }
+        Ok(keys.len() as u64)
     }
 
     fn list_tables(&self) -> PksResult<Vec<String>> {
@@ -360,6 +380,7 @@ impl StorageBackend for PaxBackend {
         let mut tables = write_tables(&self.tables)?;
         for (_, t) in tables.iter_mut() {
             t.flush_buffer();
+            t.flush_buffer_compact();
         }
         Ok(())
     }

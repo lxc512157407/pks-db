@@ -4,7 +4,7 @@
 
 use crate::entity::EntityDef;
 use crate::storage::aeris_filter::AerisFilter;
-use crate::storage::columnar_store::{BLOCK_SIZE, ColumnValue};
+use crate::storage::columnar_store::BLOCK_SIZE;
 use crate::storage::pax_double_buffer::DirtyBitmap;
 use crate::storage::pax_incremental::BlockDirtyMap;
 use crate::storage::pks_backend::{CompactValue, Row};
@@ -26,8 +26,8 @@ pub struct PaxTable {
     pub blocks: Vec<super::pax_blocks::PaxBlock>,
     /// 写缓冲区（行格式，攒满后旋转）
     pub buffer: Vec<(i64, HashMap<String, Value>)>,
-    /// Binary write buffer (CompactValue → ColumnValue, zero JSON)
-    pub buffer_compact: Vec<(i64, Vec<ColumnValue>)>,
+    /// Binary write buffer (CompactValue 直通，零 ColumnValue 中转)
+    pub buffer_compact: Vec<(i64, Vec<CompactValue>)>,
     /// key → (block_idx, row_offset) 索引
     pub key_index: HashMap<i64, (usize, usize)>,
     /// 总行数（含已删除）
@@ -76,13 +76,9 @@ impl PaxTable {
         }
     }
 
-    /// Binary path: CompactValue → ColumnValue, zero JSON conversion
+    /// Binary path: CompactValue 直通 buffer（零转换）
     pub fn insert_compact_row(&mut self, key: i64, values: &[CompactValue]) {
-        let cvs: Vec<ColumnValue> = values
-            .iter()
-            .map(super::utils::compact_to_column_value)
-            .collect();
-        self.buffer_compact.push((key, cvs));
+        self.buffer_compact.push((key, values.to_vec()));
         self.dirty.mark_all_dirty();
 
         if self.buffer_compact.len() >= BLOCK_SIZE {
@@ -97,7 +93,7 @@ impl PaxTable {
         // 逆序遍历（.rev()）取同 key 的最新写入，符合"后写覆盖先写"语义。
         for (k, cvs) in self.buffer_compact.iter().rev() {
             if *k == key {
-                return Some(super::utils::compact_values_to_row(
+                return Some(super::utils::compact_slice_to_row(
                     key,
                     cvs,
                     &self.field_names,

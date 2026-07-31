@@ -247,4 +247,154 @@ impl PaxBackend {
             .zone_map
             .clone()
     }
+
+    // ------------------------------------------------------------------
+    // Phase 6: 热度追踪（学习率）
+    // ------------------------------------------------------------------
+
+    /// 记录表在 bitcask 热区的一次命中。
+    /// get/scan 命中 bitcask 时调用，用于旋转决策。
+    pub(super) fn touch_heat(&self, table: &str) {
+        let t = now_ms();
+        let mut tracker = self.heat_tracker.lock();
+        tracker.entry(table.to_string()).or_default().touch(t);
+    }
+
+    /// 判断表的 bitcask 热区是否处于"热"状态。
+    /// 热表跳过旋转（保留行存，点查快）。
+    pub fn is_table_hot(&self, table: &str) -> bool {
+        let t = now_ms();
+        let tracker = self.heat_tracker.lock();
+        tracker
+            .get(table)
+            .map(|h| h.is_hot(t))
+            .unwrap_or(false)
+    }
+
+    // ------------------------------------------------------------------
+    // bitcask 热区桥接辅助（显式 trait 调用，避免类型推断链过深）
+    // ------------------------------------------------------------------
+
+    /// 全表扫描 bitcask 热区
+    pub(super) fn scan_bitcask(&self, table: &str) -> PksResult<Vec<Row>> {
+        StorageBackend::scan(&self.bitcask, table)
+    }
+
+    /// 投影扫描 bitcask 热区
+    pub(super) fn scan_projected_bitcask(
+        &self,
+        table: &str,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
+        StorageBackend::scan_projected(&self.bitcask, table, fields)
+    }
+
+    /// 过滤扫描 bitcask 热区
+    pub(super) fn scan_filtered_bitcask(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Vec<Row>> {
+        StorageBackend::scan_filtered(&self.bitcask, table, filters)
+    }
+
+    /// 原始二进制扫描 bitcask 热区
+    pub(super) fn scan_raw_bitcask(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
+        StorageBackend::scan_raw(&self.bitcask, table)
+    }
+
+    /// 范围扫描 bitcask 热区
+    pub(super) fn scan_range_bitcask(
+        &self,
+        table: &str,
+        start: i64,
+        end: i64,
+    ) -> PksResult<Vec<Row>> {
+        StorageBackend::scan_range(&self.bitcask, table, start, end)
+    }
+
+    // ------------------------------------------------------------------
+    // 行合并辅助（pax 列存 + bitcask 热区去重）
+    // ------------------------------------------------------------------
+
+    /// 合并 pax 和 bitcask 的行，bitcask 数据优先（更新更及时）
+    pub(super) fn merge_rows_by_key(base: &mut Vec<Row>, hot: Vec<Row>) {
+        // 用 HashMap 按 key 去重，hot 覆盖 base
+        let mut map: HashMap<i64, Row> = base.drain(..).map(|r| (r.key, r)).collect();
+        for r in hot {
+            map.insert(r.key, r);
+        }
+        base.extend(map.into_values());
+    }
+
+    /// 合并 pax 和 bitcask 的原始行，bitcask 优先
+    pub(super) fn merge_raw_by_key(base: &mut Vec<(i64, Vec<u8>)>, hot: Vec<(i64, Vec<u8>)>) {
+        let mut map: HashMap<i64, Vec<u8>> = base.drain(..).collect();
+        for (k, v) in hot {
+            map.insert(k, v);
+        }
+        base.extend(map.into_iter());
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 5: 行→列旋转（bitcask 热区 → pax 列存）
+    // ------------------------------------------------------------------
+
+    /// 将 bitcask 热区数据旋转成 pax 列存。
+    ///
+    /// 流程：
+    /// 1. 持有 bitcask 锁，scan 获取热区快照
+    /// 2. 行转列写入 pax（insert_compact_batch）
+    /// 3. 逐条删除 bitcask 已旋转的 key（tombstone）
+    ///
+    /// 旋转期间持有 bitcask 锁，阻塞新写入（低频操作，可接受）。
+    /// 返回旋转的行数。
+    pub fn rotate_hot_to_cold(&self, table: &str) -> PksResult<usize> {
+        // Phase 6: 热表跳过旋转（保留行存，点查快）
+        if self.is_table_hot(table) {
+            return Ok(0);
+        }
+
+        // 1. scan bitcask 热区快照
+        let hot_rows = StorageBackend::scan(&self.bitcask, table)?;
+
+        if hot_rows.is_empty() {
+            return Ok(0);
+        }
+
+        let count = hot_rows.len();
+
+        // 2. 行转列写入 pax 列存
+        let batch: Vec<(i64, Vec<CompactValue>)> = hot_rows
+            .iter()
+            .map(|r| (r.key, r.values.to_vec()))
+            .collect();
+
+        {
+            let mut tables = write_tables(&self.tables)?;
+            if let Some(t) = tables.get_mut(table) {
+                t.insert_compact_batch(batch);
+            }
+        }
+
+        // 3. 清理 bitcask 热区（逐条 tombstone 删除）
+        for row in &hot_rows {
+            let _ = StorageBackend::delete_binary(&self.bitcask, table, row.key);
+        }
+
+        Ok(count)
+    }
+
+    /// 旋转所有表的热区数据到列存（save 前或定时触发）
+    pub fn rotate_all_hot_to_cold(&self) -> PksResult<usize> {
+        let tables = self.tables.read();
+        let names: Vec<String> = tables.keys().cloned().collect();
+        drop(tables);
+
+        let mut total = 0;
+        for name in &names {
+            total += self.rotate_hot_to_cold(name)?;
+        }
+        Ok(total)
+    }
 }

@@ -5,57 +5,13 @@
 //! 再串行注册到表（&mut self，避免数据竞争）。
 
 use crate::storage::bloom::FieldBloomFilters;
-use crate::storage::columnar_store::types::TypedColumn;
-use crate::storage::columnar_store::{BLOCK_SIZE, ColumnValue};
+use crate::storage::columnar_store::types::{TypedColumn, VarLenBuffer};
+use crate::storage::columnar_store::BLOCK_SIZE;
 use crate::storage::pks_backend::CompactValue;
 use crate::storage::pax_parallel::adaptive_threshold;
 use rayon::prelude::*;
 
 impl super::PaxTable {
-    /// 纯数据构建：行→列转置 + Bloom Filter + ZoneMap（无 &mut self，可并行）
-    ///
-    /// fork 阶段：只产出一个独立的 PaxBlock，不触碰 self 的任何可变状态，
-    /// 因此多个 chunk 可由 rayon 并行调用此函数。
-    fn build_block_data(
-        rows: Vec<(i64, Vec<ColumnValue>)>,
-        field_names: &[String],
-    ) -> super::pax_blocks::PaxBlock {
-        let num_rows = rows.len();
-        let num_cols = field_names
-            .len()
-            .max(rows.first().map(|(_, v)| v.len()).unwrap_or(0));
-        let mut block = super::pax_blocks::PaxBlock::new(num_cols);
-        block.row_count = num_rows;
-        block.keys = rows.iter().map(|(k, _)| *k).collect();
-        block.deleted = vec![false; num_rows];
-
-        let mut bloom = FieldBloomFilters::new();
-        for col_idx in 0..num_cols {
-            let col = &mut block.columns[col_idx];
-            col.row_count = num_rows;
-
-            for (_, cvs) in rows.iter() {
-                let cv = cvs.get(col_idx).cloned().unwrap_or(ColumnValue::Null);
-
-                if let ColumnValue::Str(s) = &cv {
-                    let field_name = field_names
-                        .get(col_idx)
-                        .map(|s| s.as_str())
-                        .unwrap_or("");
-                    bloom.insert(field_name, s, num_rows as u32);
-                }
-
-                col.push(cv);
-            }
-
-            col.finalize();
-            col.compute_zone_map();
-        }
-
-        block.bloom = Some(bloom);
-        block
-    }
-
     /// 直接从 CompactValue 构建 PaxBlock（跳过 ColumnValue 中间层）
     ///
     /// CompactValue 只有 8 变体，类型推断极简：
@@ -131,30 +87,30 @@ impl super::PaxTable {
                 }
             }
 
-            // 填充 typed buffer（Str 路径 move 消费，零 String clone）
+            // 填充 typed buffer（Str 路径：Arrow 式连续存储，move 字节进 buffer）
             let data = if is_str {
-                let mut buf = Vec::with_capacity(n);
+                let mut buf = VarLenBuffer::with_capacity(n);
                 // 每列只 get_or_create 一次（避免每个值都 field.to_string() + HashMap lookup）
                 let bf = bloom.get_or_create(field_name, num_rows as u32);
                 for v in col_values.into_iter() {
                     match v {
                         CompactValue::String(s) => {
                             bf.insert_str(&s); // move 前 insert
-                            buf.push(s); // move!
+                            buf.push_string(s); // move 字节进连续 buffer
                         }
                         CompactValue::SmallStr(s) => {
-                            let st = s.as_str().to_string();
-                            bf.insert_str(&st);
-                            buf.push(st);
+                            let st = s.as_str();
+                            bf.insert_str(st);
+                            buf.push(st.as_bytes());
                         }
                         CompactValue::Null => {
-                            buf.push(String::new());
+                            buf.push(&[]); // 空占位
                         }
-                        CompactValue::I64(x) => buf.push(x.to_string()),
-                        CompactValue::U64(x) => buf.push(x.to_string()),
-                        CompactValue::F64(x) => buf.push(x.to_string()),
-                        CompactValue::Bool(b) => buf.push(b.to_string()),
-                        CompactValue::Json(v) => buf.push(v.to_string()),
+                        CompactValue::I64(x) => buf.push_string(x.to_string()),
+                        CompactValue::U64(x) => buf.push_string(x.to_string()),
+                        CompactValue::F64(x) => buf.push_string(x.to_string()),
+                        CompactValue::Bool(b) => buf.push_string(b.to_string()),
+                        CompactValue::Json(v) => buf.push_string(v.to_string()),
                     }
                 }
                 TypedColumn::Str(buf)
@@ -236,22 +192,14 @@ impl super::PaxTable {
         self.maybe_rebalance();
     }
 
-    /// 从 compact 数据构建一个 PaxBlock 并注册（单条 flush 路径共用）
-    fn build_block_from_compact(&mut self, rows: Vec<(i64, Vec<ColumnValue>)>) {
-        if rows.is_empty() {
-            return;
-        }
-        let block = Self::build_block_data(rows, &self.field_names);
-        self.register_block(block);
-    }
-
-    /// Flush compact buffer → column block (zero JSON)
+    /// Flush compact buffer → column block（CompactValue 直通 typed buffer）
     pub fn flush_buffer_compact(&mut self) {
         if self.buffer_compact.is_empty() {
             return;
         }
         let rows = std::mem::take(&mut self.buffer_compact);
-        self.build_block_from_compact(rows);
+        let block = Self::build_block_from_compact_values(rows, &self.field_names);
+        self.register_block(block);
     }
 
     /// 批量插入并一次性旋转（百万级快速路径，fork-join 并行构建）
@@ -292,13 +240,9 @@ impl super::PaxTable {
             }
         }
 
-        // 剩余 < BLOCK_SIZE 行：转 ColumnValue 存入 buffer_compact
+        // 剩余 < BLOCK_SIZE 行：直接存入 buffer_compact（零转换）
         for (key, values) in rows {
-            let cvs: Vec<_> = values
-                .iter()
-                .map(super::utils::compact_to_column_value)
-                .collect();
-            self.buffer_compact.push((key, cvs));
+            self.buffer_compact.push((key, values));
         }
     }
 

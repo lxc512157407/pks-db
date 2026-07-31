@@ -18,6 +18,120 @@
 use serde::{Deserialize, Serialize};
 
 // ========================================================================
+// 变长连续缓冲区（Arrow 式布局）
+// ========================================================================
+
+/// 变长元素连续存储（Arrow UTF-8 / Binary 布局）
+///
+/// 所有元素的字节拼接到一块连续 `bytes` 内存，由 `offsets` 数组索引。
+/// 消除 `Vec<String>` / `Vec<Vec<u8>>` 的逐元素堆分配，提升 cache locality。
+///
+/// 布局示意（3 个元素 "foo", "hello", "" ）：
+/// ```text
+/// bytes:  [ f o o h e l l o ]
+/// offsets: [ 0, 3, 8, 8 ]   // len = n+1
+/// ```
+/// 第 i 个元素 = `&bytes[offsets[i]..offsets[i+1]]`
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VarLenBuffer {
+    /// 所有元素字节连续拼接
+    bytes: Vec<u8>,
+    /// offsets[i] = 第 i 个元素的起始偏移；len = n+1，offsets[n] = bytes.len()
+    offsets: Vec<u32>,
+}
+
+impl VarLenBuffer {
+    /// 创建空 buffer，预分配 n 个元素的 offsets 空间
+    pub fn with_capacity(n: usize) -> Self {
+        let mut offsets = Vec::with_capacity(n + 1);
+        offsets.push(0);
+        Self {
+            bytes: Vec::new(),
+            offsets,
+        }
+    }
+
+    /// 追加一段字节（move 语义，调用方传 &str 或 &[u8]）
+    #[inline]
+    pub fn push(&mut self, data: &[u8]) {
+        self.bytes.extend_from_slice(data);
+        self.offsets.push(self.bytes.len() as u32);
+    }
+
+    /// 追加 owned String（move 字节进连续 buffer，String 壳被丢弃）
+    #[inline]
+    pub fn push_string(&mut self, s: String) {
+        self.bytes.extend_from_slice(s.as_bytes());
+        self.offsets.push(self.bytes.len() as u32);
+    }
+
+    /// 追加 owned Vec<u8>（move 字节进连续 buffer）
+    #[inline]
+    pub fn push_vec(&mut self, v: Vec<u8>) {
+        self.bytes.extend_from_slice(&v);
+        self.offsets.push(self.bytes.len() as u32);
+    }
+
+    /// 元素个数
+    #[inline]
+    pub fn len(&self) -> usize {
+        // offsets 有 n+1 个元素（含初始 0）
+        self.offsets.len() - 1
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// 获取第 i 个元素的字节切片
+    #[inline]
+    pub fn get(&self, i: usize) -> Option<&[u8]> {
+        let start = *self.offsets.get(i)? as usize;
+        let end = *self.offsets.get(i + 1)? as usize;
+        Some(&self.bytes[start..end])
+    }
+
+    /// 获取第 i 个元素作为 &str（Str 列专用，假定 UTF-8）
+    #[inline]
+    pub fn get_str(&self, i: usize) -> Option<&str> {
+        // SAFETY：Str 列的 bytes 全部来自 String/SmallStr，保证 UTF-8
+        // 使用 get; from_utf8 做安全检查（极少数混合路径可能写入非 UTF-8）
+        self.get(i).map(|b| std::str::from_utf8(b).unwrap_or(""))
+    }
+
+    /// 迭代所有元素作为 &str
+    pub fn iter_str(&self) -> impl Iterator<Item = &str> {
+        let bytes = &self.bytes;
+        self.offsets
+            .windows(2)
+            .map(move |w| std::str::from_utf8(&bytes[w[0] as usize..w[1] as usize]).unwrap_or(""))
+    }
+
+    /// 迭代所有元素作为 &[u8]
+    pub fn iter_bytes(&self) -> impl Iterator<Item = &[u8]> {
+        let bytes = &self.bytes;
+        self.offsets
+            .windows(2)
+            .map(move |w| &bytes[w[0] as usize..w[1] as usize])
+    }
+
+    /// 连续字节缓冲区引用（序列化/直读用）
+    pub fn raw_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// offsets 数组引用
+    pub fn offsets(&self) -> &[u32] {
+        &self.offsets
+    }
+
+    /// 从已分离的 bytes + offsets 构造（反序列化用）
+    pub fn from_raw(bytes: Vec<u8>, offsets: Vec<u32>) -> Self {
+        Self { bytes, offsets }
+    }
+}
+
+// ========================================================================
 // 协议层 + 内存计算层：单值类型
 // ========================================================================
 
@@ -104,7 +218,6 @@ impl ColumnValue {
             ColumnValue::F32(v) => Some(*v as i64),
             ColumnValue::F64(v) => Some(*v as i64),
             ColumnValue::Decimal128(v) => {
-                // 注意：这里只做截断式转换，真正的精度由 schema scale 控制
                 if *v <= i64::MAX as i128 && *v >= i64::MIN as i128 {
                     Some(*v as i64)
                 } else {
@@ -221,9 +334,12 @@ pub enum TypedColumn {
     Timestamp(Vec<i64>),
     // ── 其他 ──
     Bool(Vec<bool>),
-    Str(Vec<String>),
-    Bytes(Vec<Vec<u8>>),
-    Json(Vec<Vec<u8>>),
+    /// 变长字符串列（Arrow UTF-8 布局：字节连续 + offsets 索引）
+    Str(VarLenBuffer),
+    /// 变长二进制列（Arrow Binary 布局）
+    Bytes(VarLenBuffer),
+    /// JSON 列（Arrow Binary 布局，存序列化字节）
+    Json(VarLenBuffer),
     /// 128 位定点数（scale 由 Schema 携带，此处只存裸 i128）
     Decimal128(Vec<i128>),
     // ── 标识符与网络（定长二进制）──
@@ -316,9 +432,9 @@ impl TypedColumn {
             TypedColumn::Time(v) => v.get(row).copied().map(ColumnValue::Time),
             TypedColumn::Timestamp(v) => v.get(row).copied().map(ColumnValue::Timestamp),
             TypedColumn::Bool(v) => v.get(row).copied().map(ColumnValue::Bool),
-            TypedColumn::Str(v) => v.get(row).cloned().map(ColumnValue::Str),
-            TypedColumn::Bytes(v) => v.get(row).cloned().map(ColumnValue::Bytes),
-            TypedColumn::Json(v) => v.get(row).cloned().map(ColumnValue::Json),
+            TypedColumn::Str(v) => v.get_str(row).map(|s| ColumnValue::Str(s.to_string())),
+            TypedColumn::Bytes(v) => v.get(row).map(|b| ColumnValue::Bytes(b.to_vec())),
+            TypedColumn::Json(v) => v.get(row).map(|b| ColumnValue::Json(b.to_vec())),
             TypedColumn::Decimal128(v) => v.get(row).copied().map(ColumnValue::Decimal128),
             TypedColumn::Uuid(v) => v.get(row).copied().map(ColumnValue::Uuid),
             TypedColumn::IPv4(v) => v.get(row).copied().map(ColumnValue::IPv4),
@@ -669,85 +785,85 @@ impl TypedColumn {
                 TypedColumn::Decimal128(v)
             }
             TargetType::Bytes => {
-                let mut v = Vec::with_capacity(n);
+                let mut v = VarLenBuffer::with_capacity(n);
                 for (i, x) in values.iter().enumerate() {
                     match x {
                         ColumnValue::Null => {
                             null_bitmap[i] = true;
-                            v.push(Vec::new());
+                            v.push(&[]); // 空占位，保持 offsets 对齐
                         }
-                        ColumnValue::Bytes(b) => v.push(b.clone()),
-                        ColumnValue::Json(b) => v.push(b.clone()),
-                        ColumnValue::Wkb(b) => v.push(b.clone()),
-                        _ => v.push(x.as_str().map(|s| s.as_bytes().to_vec()).unwrap_or_default()),
+                        ColumnValue::Bytes(b) => v.push(b),
+                        ColumnValue::Json(b) => v.push(b),
+                        ColumnValue::Wkb(b) => v.push(b),
+                        _ => v.push(x.as_str().map(|s| s.as_bytes()).unwrap_or(&[])),
                     }
                 }
                 TypedColumn::Bytes(v)
             }
             TargetType::Json => {
-                let mut v = Vec::with_capacity(n);
+                let mut v = VarLenBuffer::with_capacity(n);
                 for (i, x) in values.iter().enumerate() {
                     match x {
                         ColumnValue::Null => {
                             null_bitmap[i] = true;
-                            v.push(Vec::new());
+                            v.push(&[]); // 空占位
                         }
-                        ColumnValue::Json(b) => v.push(b.clone()),
-                        ColumnValue::Bytes(b) => v.push(b.clone()),
-                        ColumnValue::Str(s) => v.push(s.as_bytes().to_vec()),
-                        _ => v.push(Vec::new()),
+                        ColumnValue::Json(b) => v.push(b),
+                        ColumnValue::Bytes(b) => v.push(b),
+                        ColumnValue::Str(s) => v.push(s.as_bytes()),
+                        _ => v.push(&[]), // 空占位
                     }
                 }
                 TypedColumn::Json(v)
             }
             TargetType::Str => {
-                let mut v = Vec::with_capacity(n);
+                let mut v = VarLenBuffer::with_capacity(n);
                 for (i, x) in values.iter().enumerate() {
                     match x {
                         ColumnValue::Null => {
                             null_bitmap[i] = true;
-                            v.push(String::new());
+                            v.push(&[]); // 空占位
                         }
-                        ColumnValue::Str(s) => v.push(s.clone()),
-                        ColumnValue::Xml(s) => v.push(s.clone()),
+                        ColumnValue::Str(s) => v.push(s.as_bytes()),
+                        ColumnValue::Xml(s) => v.push(s.as_bytes()),
                         // 数值/时间/布尔/标识符：显式 to_string（I64+Str 混合归一化路径依赖此）
-                        ColumnValue::I4(x) => v.push(x.to_string()),
-                        ColumnValue::I8(x) => v.push(x.to_string()),
-                        ColumnValue::I16(x) => v.push(x.to_string()),
-                        ColumnValue::I32(x) => v.push(x.to_string()),
-                        ColumnValue::I64(x) => v.push(x.to_string()),
-                        ColumnValue::U8(x) => v.push(x.to_string()),
-                        ColumnValue::U16(x) => v.push(x.to_string()),
-                        ColumnValue::U32(x) => v.push(x.to_string()),
-                        ColumnValue::U64(x) => v.push(x.to_string()),
-                        ColumnValue::F32(x) => v.push(x.to_string()),
-                        ColumnValue::F64(x) => v.push(x.to_string()),
-                        ColumnValue::Bool(x) => v.push(x.to_string()),
-                        ColumnValue::Date(x) => v.push(x.to_string()),
-                        ColumnValue::Time(x) => v.push(x.to_string()),
-                        ColumnValue::Timestamp(x) => v.push(x.to_string()),
-                        ColumnValue::Decimal128(x) => v.push(x.to_string()),
-                        ColumnValue::Uuid(x) => v.push(x.to_string()),
-                        ColumnValue::IPv4(x) => v.push(x.to_string()),
-                        ColumnValue::IPv6(x) => v.push(x.to_string()),
-                        ColumnValue::MacAddr(x) => v.push(x.to_string()),
+                        ColumnValue::I4(x) => v.push_string(x.to_string()),
+                        ColumnValue::I8(x) => v.push_string(x.to_string()),
+                        ColumnValue::I16(x) => v.push_string(x.to_string()),
+                        ColumnValue::I32(x) => v.push_string(x.to_string()),
+                        ColumnValue::I64(x) => v.push_string(x.to_string()),
+                        ColumnValue::U8(x) => v.push_string(x.to_string()),
+                        ColumnValue::U16(x) => v.push_string(x.to_string()),
+                        ColumnValue::U32(x) => v.push_string(x.to_string()),
+                        ColumnValue::U64(x) => v.push_string(x.to_string()),
+                        ColumnValue::F32(x) => v.push_string(x.to_string()),
+                        ColumnValue::F64(x) => v.push_string(x.to_string()),
+                        ColumnValue::Bool(x) => v.push_string(x.to_string()),
+                        ColumnValue::Date(x) => v.push_string(x.to_string()),
+                        ColumnValue::Time(x) => v.push_string(x.to_string()),
+                        ColumnValue::Timestamp(x) => v.push_string(x.to_string()),
+                        ColumnValue::Decimal128(x) => v.push_string(x.to_string()),
+                        ColumnValue::Uuid(x) => v.push_string(x.to_string()),
+                        ColumnValue::IPv4(x) => v.push_string(x.to_string()),
+                        ColumnValue::IPv6(x) => v.push_string(x.to_string()),
+                        ColumnValue::MacAddr(x) => v.push_string(x.to_string()),
                         // 几何：坐标逗号拼接
                         ColumnValue::Point(a, b) => {
                             let mut s = String::new();
                             use std::fmt::Write;
                             let _ = write!(s, "{a},{b}");
-                            v.push(s);
+                            v.push_string(s);
                         }
                         ColumnValue::Rect(a, b, c, d) => {
                             let mut s = String::new();
                             use std::fmt::Write;
                             let _ = write!(s, "{a},{b},{c},{d}");
-                            v.push(s);
+                            v.push_string(s);
                         }
                         // 二进制类型无法无损转 Str：标记 null + 空串
                         ColumnValue::Bytes(_) | ColumnValue::Json(_) | ColumnValue::Wkb(_) => {
                             null_bitmap[i] = true;
-                            v.push(String::new());
+                            v.push(&[]); // 空占位
                         }
                     }
                 }
@@ -931,14 +1047,12 @@ impl TargetType {
 /// - 遇到 String 时尝试 parse 数值：能 parse 且当前是数值，保持；不能则提升到 Str
 /// - 时间类型（Date/Time/Timestamp）若混入，提升到 Timestamp（最通用）
 fn detect_target_type(values: &[ColumnValue]) -> TargetType {
-    let mut current = TargetType::I64; // 默认假设 I64（最常见）
-    let mut has_value = false;
+    let mut current: Option<TargetType> = None; // 第一个非 Null 值初始化
 
     for v in values {
         if let ColumnValue::Null = v {
             continue;
         }
-        has_value = true;
         let candidate = match v {
             ColumnValue::Bool(_) => TargetType::Bool,
             ColumnValue::I4(_) => TargetType::I4,
@@ -982,25 +1096,26 @@ fn detect_target_type(values: &[ColumnValue]) -> TargetType {
             ColumnValue::Null => unreachable!(),
         };
 
-        if candidate.rank() > current.rank() {
-            // 特殊定长类型互斥：两种不同特殊类型混合 → Str 保底
-            if is_special_type(current)
-                && is_special_type(candidate)
-                && current != candidate
-            {
-                current = TargetType::Str;
-            } else {
-                current = candidate;
+        match &mut current {
+            None => current = Some(candidate),
+            Some(cur) => {
+                if candidate.rank() > cur.rank() {
+                    // 特殊定长类型互斥：两种不同特殊类型混合 → Str 保底
+                    if is_special_type(*cur)
+                        && is_special_type(candidate)
+                        && *cur != candidate
+                    {
+                        *cur = TargetType::Str;
+                    } else {
+                        *cur = candidate;
+                    }
+                }
             }
         }
     }
 
-    if !has_value {
-        // 全 Null：默认 I64
-        return TargetType::I64;
-    }
-
-    current
+    // 全 Null 或空输入：默认 I64（最常见的整数列）
+    current.unwrap_or(TargetType::I64)
 }
 
 /// 判断 TargetType 是否为特殊定长类型（标识符/网络/几何）
@@ -1165,16 +1280,7 @@ pub fn compare_values(a: &ColumnValue, b: &ColumnValue) -> std::cmp::Ordering {
         (ColumnValue::Xml(x), ColumnValue::Xml(y)) => x.cmp(y),
         (ColumnValue::Wkb(x), ColumnValue::Wkb(y)) => x.cmp(y),
 
-        // ── 数值跨类型：提升到 f64 比较 ──
-        (a, b) if a.is_numeric() && b.is_numeric() => {
-            let af = a.as_f64().unwrap_or(f64::NAN);
-            let bf = b.as_f64().unwrap_or(f64::NAN);
-            af.partial_cmp(&bf).unwrap_or_else(|| {
-                type_rank(a).cmp(&type_rank(b))
-            })
-        }
-
-        // ── 跨类型 fallback：rank 比较 ──
+        // ── 跨类型 fallback：rank 比较（不做隐式数值提升）──
         _ => type_rank(a).cmp(&type_rank(b)),
     }
 }

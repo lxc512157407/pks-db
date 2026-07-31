@@ -81,7 +81,7 @@ fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
         // Bool
         TypedColumn::Bool(v) => v.get(row).copied().map(CompactValue::Bool).unwrap_or(CompactValue::Null),
         // Str → SmallStr/String（复用现有优化逻辑）
-        TypedColumn::Str(v) => match v.get(row) {
+        TypedColumn::Str(v) => match v.get_str(row) {
             Some(s) => str_to_compact(s),
             None => CompactValue::Null,
         },

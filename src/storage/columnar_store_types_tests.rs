@@ -23,11 +23,16 @@ fn as_i64_returns_some_for_int64() {
 }
 
 #[test]
-fn as_i64_returns_none_for_non_int64_variants() {
-    // Arrange + Act + Assert — 其余 4 个变体均返回 None
-    assert_eq!(ColumnValue::F64(1.0).as_i64(), None);
+fn as_i64_widens_numeric_and_parses_str() {
+    // as_i64 是宽松数值转换（zone_map / arrow_conv / filter 等生产路径依赖）：
+    // - F64 截断为 i64；Bool 按 0/1；Str 尝试 parse
+    // - 仅无法 parse 的 Str 与 Null 返回 None
+    assert_eq!(ColumnValue::F64(1.0).as_i64(), Some(1));
+    assert_eq!(ColumnValue::F64(-2.7).as_i64(), Some(-2));
+    assert_eq!(ColumnValue::Bool(true).as_i64(), Some(1));
+    assert_eq!(ColumnValue::Bool(false).as_i64(), Some(0));
+    assert_eq!(ColumnValue::Str("42".into()).as_i64(), Some(42));
     assert_eq!(ColumnValue::Str("x".into()).as_i64(), None);
-    assert_eq!(ColumnValue::Bool(true).as_i64(), None);
     assert_eq!(ColumnValue::Null.as_i64(), None);
 }
 
@@ -51,10 +56,13 @@ fn as_f64_returns_some_for_int64_via_cast() {
 }
 
 #[test]
-fn as_f64_returns_none_for_non_numeric_variants() {
-    // Arrange + Act + Assert
+fn as_f64_widens_via_as_i64_for_bool_and_str() {
+    // as_f64 先匹配 F32/F64/Decimal128，其余走 as_i64().map(|i| i as f64)：
+    // - Bool → Some(0.0/1.0)；可 parse 整数的 Str → Some；无法 parse 的 Str / Null → None
+    assert_eq!(ColumnValue::Bool(false).as_f64(), Some(0.0));
+    assert_eq!(ColumnValue::Bool(true).as_f64(), Some(1.0));
+    assert_eq!(ColumnValue::Str("7".into()).as_f64(), Some(7.0));
     assert_eq!(ColumnValue::Str("x".into()).as_f64(), None);
-    assert_eq!(ColumnValue::Bool(false).as_f64(), None);
     assert_eq!(ColumnValue::Null.as_f64(), None);
 }
 

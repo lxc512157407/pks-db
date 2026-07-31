@@ -25,8 +25,8 @@ pub trait ZeroCopyColumn {
     /// 当列底层为 Bool 时，返回连续 `&[bool]`（零拷贝）
     fn as_bool_slice(&self) -> Option<&[bool]>;
 
-    /// 当列底层为 Str 时，返回连续 `&[String]`（零拷贝）
-    fn as_str_slice(&self) -> Option<&[String]>;
+    /// 当列底层为 Str 时，返回 VarLenBuffer 引用（Arrow 式连续存储）
+    fn as_str_buffer(&self) -> Option<&super::types::VarLenBuffer>;
 
     /// 当列底层为 U128（Uuid/IPv6）时，返回连续 `&[u128]`（零拷贝）
     fn as_u128_slice(&self) -> Option<&[u128]>;
@@ -65,9 +65,9 @@ impl ZeroCopyColumn for ColumnBlock {
         }
     }
 
-    fn as_str_slice(&self) -> Option<&[String]> {
+    fn as_str_buffer(&self) -> Option<&super::types::VarLenBuffer> {
         match &self.data {
-            TypedColumn::Str(v) => Some(v.as_slice()),
+            TypedColumn::Str(v) => Some(v),
             _ => None,
         }
     }
@@ -85,14 +85,13 @@ impl ZeroCopyColumn for ColumnBlock {
     }
 
     fn extract_str_refs(&self) -> Vec<Option<&str>> {
-        if let Some(strs) = self.as_str_slice() {
-            strs.iter()
-                .enumerate()
-                .map(|(i, s)| {
+        if let Some(buf) = self.as_str_buffer() {
+            (0..buf.len())
+                .map(|i| {
                     if self.null_bitmap.get(i).copied().unwrap_or(false) {
                         None
                     } else {
-                        Some(s.as_str())
+                        Some(buf.get_str(i).unwrap_or(""))
                     }
                 })
                 .collect()

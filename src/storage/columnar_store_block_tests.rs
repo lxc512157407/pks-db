@@ -568,6 +568,8 @@ fn push_maintains_data_null_bitmap_length_consistency() {
     block.push(ColumnValue::I64(1));
     block.push(ColumnValue::Null);
     block.push(ColumnValue::F64(3.0));
+    // push 只写 pending + null_bitmap；data 在 finalize 后填充（Building → Finalized 生命周期）
+    block.finalize();
 
     assert_eq!(block.data.len(), 3);
     assert_eq!(block.null_bitmap.len(), 3);

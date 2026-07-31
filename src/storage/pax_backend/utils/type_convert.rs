@@ -6,20 +6,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// CompactValue → ColumnValue (zero JSON, binary path)
-pub fn compact_to_column_value(cv: &CompactValue) -> ColumnValue {
-    match cv {
-        CompactValue::Null => ColumnValue::Null,
-        CompactValue::Bool(b) => ColumnValue::Bool(*b),
-        CompactValue::I64(i) => ColumnValue::I64(*i),
-        CompactValue::U64(u) => ColumnValue::I64(*u as i64),
-        CompactValue::F64(f) => ColumnValue::F64(*f),
-        CompactValue::SmallStr(s) => ColumnValue::Str(s.as_str().to_string()),
-        CompactValue::String(s) => ColumnValue::Str(s.clone()),
-        CompactValue::Json(v) => json_to_column_value(v),
-    }
-}
-
 /// serde_json::Value → ColumnValue (interface layer only)
 pub fn json_to_column_value(v: &Value) -> ColumnValue {
     match v {
@@ -74,14 +60,11 @@ pub fn values_to_row(key: i64, values: &HashMap<String, Value>, field_names: &[S
     }
 }
 
-/// Vec<ColumnValue> → Row (binary path)
-pub fn compact_values_to_row(key: i64, cvs: &[ColumnValue], field_names: &[String]) -> Row {
+/// &[CompactValue] → Row（零转换，CompactValue 即用户物化格式）
+pub fn compact_slice_to_row(key: i64, cvs: &[CompactValue], field_names: &[String]) -> Row {
     let mut row_values = smallvec::smallvec![];
     for (i, _fname) in field_names.iter().enumerate() {
-        let cv = cvs
-            .get(i)
-            .map(column_value_to_compact)
-            .unwrap_or(CompactValue::Null);
+        let cv = cvs.get(i).cloned().unwrap_or(CompactValue::Null);
         row_values.push(cv);
     }
     Row {

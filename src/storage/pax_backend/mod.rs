@@ -30,13 +30,59 @@ pub use utils::compute_zone_map;
 use crate::error::{PksError, PksResult};
 use crate::storage::gpu::GpuExecutorRouter;
 use crate::storage::pax_incremental::{IncrementalCheckpoint, IncrementalStats};
+use crate::storage::bitcask_backend::BitcaskBackend;
 use crate::storage::pax_wal::PaxWalManager;
-use crate::storage::pks_backend::{Row, Transaction};
+use crate::storage::pks_backend::{Row, StorageBackend, Transaction};
 use parking_lot::RwLock;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+// ========================================================================
+// Phase 6: 表级热度追踪（学习率）
+// ========================================================================
+
+/// 每个表的 bitcask 热区访问热度。
+///
+/// get/scan 命中 bitcask 时 touch，旋转前检查 is_hot。
+/// 热的保留在行存（点查快），冷的旋转到列存（省空间）。
+#[derive(Clone, Default)]
+pub(crate) struct TableHeat {
+    /// 热区命中次数（get/scan 查到 bitcask 数据时 +1）
+    access_count: u64,
+    /// 最近一次命中时间（epoch ms）
+    last_access_ms: u64,
+}
+
+impl TableHeat {
+    /// 距上次访问的秒数
+    fn age_seconds(&self, now_ms: u64) -> u64 {
+        if self.last_access_ms == 0 {
+            return u64::MAX;
+        }
+        (now_ms.saturating_sub(self.last_access_ms)) / 1000
+    }
+
+    /// 判断是否热：30 秒窗口内访问次数 >= 10 次
+    fn is_hot(&self, now_ms: u64) -> bool {
+        self.age_seconds(now_ms) < 30 && self.access_count >= 10
+    }
+
+    fn touch(&mut self, now_ms: u64) {
+        self.access_count = self.access_count.saturating_add(1);
+        self.last_access_ms = now_ms;
+    }
+}
+
+/// 获取当前 epoch 毫秒
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 // ========================================================================
 // PaxBackend — PAX 存储引擎
@@ -61,12 +107,25 @@ pub struct PaxBackend {
         parking_lot::RwLock<Arc<dashmap::DashMap<String, crate::entity::EntityDef>>>,
     /// W7: 简化 MVCC 时间戳预言机
     pub(crate) timestamp_oracle: crate::storage::pks_backend::TimestampOracle,
+
+    /// L0 热区：复用 bitcask 无锁行写作为 PaxBackend 的写入入口。
+    ///
+    /// BitcaskBackend 自身是 Sync（内部 Arc<PksEngine> + PartitionedIndex 线程亲和分片），
+    /// 直接持有无需外层 Mutex——外层 Mutex 会序列化所有写入，彻底摧毁 shared-nothing 多核扩展性。
+    /// 写入先落 bitcask region（ durability + 热区可见），后台观察 sealed region 热度，
+    /// 冷区再异步旋转成 PaxBlock（列存）。读取时优先查 bitcask，miss 再走 pax 列存。
+    pub(crate) bitcask: BitcaskBackend,
+
+    /// Phase 6: 表级热度追踪——记录每个表在 bitcask 热区的访问频率。
+    /// 旋转前检查热度：热的保留行存（点查快），冷的旋转列存（省空间）。
+    pub(crate) heat_tracker: parking_lot::Mutex<HashMap<String, TableHeat>>,
 }
 
 impl PaxBackend {
     /// 创建纯内存引擎
     pub fn new() -> Self {
-        PaxBackend {
+        let bitcask = BitcaskBackend::open_memory().expect("bitcask init");
+        let backend = PaxBackend {
             tables: RwLock::new(HashMap::new()),
             gpu_router: GpuExecutorRouter::new(),
             wal: PaxWalManager::new_in_memory(),
@@ -76,14 +135,20 @@ impl PaxBackend {
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
-        }
+            bitcask,
+            heat_tracker: parking_lot::Mutex::new(HashMap::new()),
+        };
+        backend.sync_entity_graph();
+        backend
     }
 
     /// 创建带 WAL 持久化的引擎
     pub fn new_with_wal(data_dir: impl AsRef<Path>) -> std::io::Result<Self> {
         let wal = PaxWalManager::new_with_wal(&data_dir)?;
         let data_dir = data_dir.as_ref().to_path_buf();
-        Ok(PaxBackend {
+        let bitcask = BitcaskBackend::open_path(&data_dir)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        let backend = PaxBackend {
             tables: RwLock::new(HashMap::new()),
             gpu_router: GpuExecutorRouter::new(),
             wal,
@@ -93,7 +158,11 @@ impl PaxBackend {
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
-        })
+            bitcask,
+            heat_tracker: parking_lot::Mutex::new(HashMap::new()),
+        };
+        backend.sync_entity_graph();
+        Ok(backend)
     }
 
     /// P4.R1：注入外部 entity_graph 实例，支持多实例隔离。
@@ -106,7 +175,13 @@ impl PaxBackend {
     ) -> Self {
         // mut self 拥有独占访问权，用 get_mut 免锁替换内部 Arc
         *self.entity_graph.get_mut() = eg;
+        self.sync_entity_graph();
         self
+    }
+
+    fn sync_entity_graph(&self) {
+        let eg = self.entity_graph.read().clone();
+        self.bitcask.inject_entity_graph(eg);
     }
 
     /// 获取 entity_graph 的 Arc 引用（读锁后 clone Arc，避免长期持有读锁）。
@@ -124,6 +199,12 @@ impl PaxBackend {
         std::fs::create_dir_all(path).map_err(|e| {
             crate::error::PksError::StorageError(format!("创建目录失败 {}: {}", path.display(), e))
         })?;
+
+        // flush bitcask 热区（保证行存数据落盘，save 后重启可从 bitcask 恢复）
+        StorageBackend::flush(&self.bitcask)?;
+
+        // Phase 5: save 前强制旋转所有热区数据到列存（保证磁盘只有列存）
+        self.rotate_all_hot_to_cold()?;
         let mut tables = self.tables.write();
 
         for (name, table) in tables.iter_mut() {
@@ -221,6 +302,12 @@ impl PaxBackend {
             std::fs::write(&schema_path, json)?;
         }
         drop(eg);
+
+        // flush bitcask 热区（保证行存数据落盘，save 后重启可从 bitcask 恢复）
+        StorageBackend::flush(&self.bitcask)?;
+
+        // Phase 5: save 前强制旋转所有热区数据到列存（保证磁盘只有列存）
+        self.rotate_all_hot_to_cold()?;
 
         let mut tables = self.tables.write();
         for (name, table) in tables.iter_mut() {

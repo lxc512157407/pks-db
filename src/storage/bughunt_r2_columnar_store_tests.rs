@@ -302,8 +302,9 @@ fn bughunt_as_f64_from_float64() {
 
 #[test]
 fn bughunt_as_f64_from_non_numeric() {
+    // as_f64 宽松转换：Str("abc") 无法 parse → None；Bool 经 as_i64 widen → Some(1.0)；Null → None
     assert_eq!(ColumnValue::Str("abc".to_string()).as_f64(), None);
-    assert_eq!(ColumnValue::Bool(true).as_f64(), None);
+    assert_eq!(ColumnValue::Bool(true).as_f64(), Some(1.0));
     assert_eq!(ColumnValue::Null.as_f64(), None);
 }
 
@@ -492,9 +493,9 @@ fn bughunt_table_filter_scan_nonexistent_column() {
 fn bughunt_table_aggregate_nonexistent_column() {
     let schema = make_schema("t", &[("a", ColumnType::I64)]);
     let table = ColumnarTable::new(schema);
-    // Count 对不存在的列返回 Some(0)，其他聚合返回 Some(初始值) 或 None
+    // aggregate 用 columns.get(col_name)? 提前返回：不存在的列恒为 None（含 Count）
     let count = table.aggregate("nonexistent", &Aggregation::Count);
-    assert_eq!(count, Some(ColumnValue::I64(0)));
+    assert_eq!(count, None);
 }
 
 // ========================================================================

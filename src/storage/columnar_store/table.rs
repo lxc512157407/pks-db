@@ -75,7 +75,7 @@ impl ColumnarTable {
         for col in &schema.columns {
             columns
                 .entry(col.name.clone())
-                .or_insert_with(|| vec![ColumnBlock::new()]);
+                .or_insert_with(Vec::new);
         }
         ColumnarTable {
             schema,
@@ -105,7 +105,7 @@ impl ColumnarTable {
             }
         }
         self.buffer_row_count += 1;
-        self.maybe_flush();
+        self.flush_buffer(); // 每条立即 flush（保证读路径可见性）
     }
 
     /// 纯时间触发：超过 flush_interval 就 flush（单一变量，自动适配批量大小）

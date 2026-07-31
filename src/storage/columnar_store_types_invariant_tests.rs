@@ -24,25 +24,34 @@ fn arb_column_value() -> impl Strategy<Value = ColumnValue> {
 }
 
 proptest! {
-    /// as_i64 仅对 Int64 返回 Some，其余恒为 None
+    /// as_i64 宽松数值转换：整数直返；F64 截断；Bool 按 0/1；Str 尝试 parse；Null → None
     #[test]
-    fn as_i64_only_some_for_int64(v in arb_column_value()) {
+    fn as_i64_widens_numeric_and_parses_str(v in arb_column_value()) {
         let result = v.as_i64();
-        match &v {
-            ColumnValue::I64(n) => prop_assert_eq!(result, Some(*n)),
-            _ => prop_assert_eq!(result, None, "非 Int64 变体 as_i64 必须 None"),
-        }
+        let expected = match &v {
+            ColumnValue::I64(n) => Some(*n),
+            ColumnValue::F64(x) => Some(*x as i64),
+            ColumnValue::Bool(b) => Some(*b as i64),
+            ColumnValue::Str(s) => s.parse::<i64>().ok(),
+            ColumnValue::Null => None,
+            _ => None,
+        };
+        prop_assert_eq!(result, expected);
     }
 
-    /// as_f64 对 Float64 和 Int64 返回 Some，其余 None
+    /// as_f64：F64 直返；其余走 as_i64 再 widen（I64/Bool/可 parse Str → Some；Null/坏 Str → None）
     #[test]
-    fn as_f64_some_for_float64_and_int64(v in arb_column_value()) {
+    fn as_f64_widens_numeric(v in arb_column_value()) {
         let result = v.as_f64();
-        match &v {
-            ColumnValue::F64(x) => prop_assert_eq!(result, Some(*x)),
-            ColumnValue::I64(n) => prop_assert_eq!(result, Some(*n as f64)),
-            _ => prop_assert_eq!(result, None),
-        }
+        let expected = match &v {
+            ColumnValue::F64(x) => Some(*x),
+            ColumnValue::I64(n) => Some(*n as f64),
+            ColumnValue::Bool(b) => Some(*b as i64 as f64),
+            ColumnValue::Str(s) => s.parse::<i64>().ok().map(|i| i as f64),
+            ColumnValue::Null => None,
+            _ => None,
+        };
+        prop_assert_eq!(result, expected);
     }
 
     /// is_null 仅对 Null 为 true

@@ -10,8 +10,7 @@ mod zone_map;
 
 // 类型转换
 pub use type_convert::{
-    column_value_to_compact, compact_to_column_value, compact_values_to_row, json_to_column_value,
-    values_to_row,
+    column_value_to_compact, compact_slice_to_row, json_to_column_value, values_to_row,
 };
 
 // Zone Map

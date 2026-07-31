@@ -1,7 +1,7 @@
 /// PAX 存储引擎测试
 use super::*;
 use crate::entity::{EntityDef, FieldDef, FieldType};
-use crate::storage::pks_backend::StorageBackend;
+use crate::storage::pks_backend::{CompactValue, StorageBackend};
 use std::sync::Mutex;
 
 // STATIC_OK: 测试串行锁
@@ -201,4 +201,25 @@ fn test_pax_secure_column_chunk_persist_and_load() {
         std::env::remove_var("PKSDB_CRYPTO_PROVIDER");
         std::env::remove_var("PKSDB_SM4_KEY");
     }
+}
+
+#[test]
+fn test_pax_bitcask_insert_get() {
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+
+    // insert_binary 现在走 bitcask 热区，不再走原 WAL+micro_batch 路径。
+    let values = [
+        CompactValue::I64(1),
+        CompactValue::String("user_1".into()),
+        CompactValue::I64(26),
+        CompactValue::F64(50100.0),
+        CompactValue::String("active".into()),
+    ];
+    backend.insert_binary("users", 1, &values).unwrap();
+
+    // get 先查 bitcask 热区，预期直接命中。
+    let row = backend.get("users", 1).unwrap().unwrap();
+    assert_eq!(row.key, 1);
+    assert_eq!(row.get("name").unwrap().as_str(), Some("user_1"));
 }

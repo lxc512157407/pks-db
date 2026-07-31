@@ -368,10 +368,11 @@ impl ColumnBlock {
     /// 优化：distinct_count 用快速估计（前 64 行采样），避免全量 HashSet。
     /// zone_map 的 distinct_count 仅用于查询优化器，不需要精确值。
     fn try_fused_str(&mut self) -> bool {
-        let slice: &[String] = match &self.data {
-            super::types::TypedColumn::Str(v) if !v.is_empty() => v.as_slice(),
+        let buf = match &self.data {
+            super::types::TypedColumn::Str(v) if !v.is_empty() => v,
             _ => return false,
         };
+        let n = buf.len();
 
         let mut null_count = 0usize;
         let mut non_null = 0usize;
@@ -380,15 +381,16 @@ impl ColumnBlock {
         // 采样估计 distinct（前 64 行），避免 1024 行全量 HashSet
         let mut sampled: HashSet<&str> = HashSet::with_capacity(64);
 
-        for (i, s) in slice.iter().enumerate() {
+        for i in 0..n {
             if self.null_bitmap.get(i).copied().unwrap_or(false) {
                 null_count += 1;
                 continue;
             }
             non_null += 1;
+            let s = buf.get_str(i).unwrap_or("");
             // 仅前 64 行采样（用于 dictionary 编码判断 + distinct 估计）
             if non_null <= 64 {
-                sampled.insert(s.as_str());
+                sampled.insert(s);
             }
             match min_idx {
                 None => {
@@ -396,10 +398,10 @@ impl ColumnBlock {
                     max_idx = Some(i);
                 }
                 Some(mi) => {
-                    if s < &slice[mi] {
+                    if s < buf.get_str(mi).unwrap_or("") {
                         min_idx = Some(i);
                     }
-                    if s > &slice[max_idx.unwrap()] {
+                    if s > buf.get_str(max_idx.unwrap()).unwrap_or("") {
                         max_idx = Some(i);
                     }
                 }
@@ -419,10 +421,7 @@ impl ColumnBlock {
 
         // 编码决策：用采样 distinct 比例推断整体
         let sampled_distinct = sampled.len();
-        // 采样去重率 > 50% → 不适合 Dictionary
-        // 采样中 distinct < 32 → 低基数字符串列，适合 Dictionary
         let dict_size = if sampled_distinct < 32 && non_null > 64 {
-            // 低基数：用 Dictionary 编码
             sampled_distinct
         } else {
             sampled_distinct
@@ -436,8 +435,8 @@ impl ColumnBlock {
         let mi = min_idx.unwrap();
         let mx = max_idx.unwrap();
         self.zone_map = Some(ZoneMap {
-            min: ColumnValue::Str(slice[mi].clone()),
-            max: ColumnValue::Str(slice[mx].clone()),
+            min: ColumnValue::Str(buf.get_str(mi).unwrap_or("").to_string()),
+            max: ColumnValue::Str(buf.get_str(mx).unwrap_or("").to_string()),
             null_count,
             distinct_count: dict_size,
         });
@@ -537,6 +536,25 @@ impl ColumnBlock {
         }
 
         // 回退：逐行扫描数值类型
+        // BitPacked 仅对整数类型列有意义。as_i64_slice 快路径已覆盖 I64/Time/Timestamp，
+        // 此处 fallback 处理其余整数列（I4~I32/U8~U64/Date）。
+        // 不可用 as_i64() 宽松转换判断——F64/Bool 也会返回 Some，会把浮点列误判为可 BitPacked。
+        let is_integer_col = matches!(
+            self.data,
+            TypedColumn::I4(_)
+                | TypedColumn::I8(_)
+                | TypedColumn::I16(_)
+                | TypedColumn::I32(_)
+                | TypedColumn::U8(_)
+                | TypedColumn::U16(_)
+                | TypedColumn::U32(_)
+                | TypedColumn::U64(_)
+                | TypedColumn::Date(_)
+        );
+        if !is_integer_col {
+            return false;
+        }
+
         let mut int_min = i64::MAX;
         let mut int_max = i64::MIN;
         let mut int_count = 0usize;
@@ -576,6 +594,10 @@ impl ColumnBlock {
     pub fn get(&self, row: usize) -> Option<ColumnValue> {
         if row >= self.row_count {
             return None;
+        }
+        // null_bitmap 优先：null 位置返回 Null（typed buffer 中是占位值）
+        if self.null_bitmap.get(row).copied().unwrap_or(false) {
+            return Some(ColumnValue::Null);
         }
         // finalize 后从 data 读
         if self.pending.is_empty() {
@@ -731,14 +753,37 @@ impl ColumnBlock {
                 .map(ColumnValue::F64);
         }
         // 回退：逐行物化
-        (0..self.row_count)
+        // 数值优先（as_f64 可转换的值用 f64 比较）；纯非数值列（Str/Bool/...）走 compare_values
+        // 全类型排序兜底——否则 max/min 对字符串列恒返回 None。
+        let candidates: Vec<ColumnValue> = (0..self.row_count)
             .filter(|&i| !self.null_bitmap.get(i).copied().unwrap_or(false))
             .filter_map(|i| self.data.get(i))
-            .filter(|v| v.as_f64().is_some())
-            .min_by(|a, b| {
-                let (fa, fb) = (a.as_f64().unwrap_or(f64::NAN), b.as_f64().unwrap_or(f64::NAN));
-                if less(fa, fb) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }
-            })
+            .collect();
+        let has_numeric = candidates.iter().any(|v| v.as_f64().is_some());
+        if has_numeric {
+            return candidates
+                .into_iter()
+                .filter(|v| v.as_f64().is_some())
+                .min_by(|a, b| {
+                    let (fa, fb) =
+                        (a.as_f64().unwrap_or(f64::NAN), b.as_f64().unwrap_or(f64::NAN));
+                    if less(fa, fb) {
+                        std::cmp::Ordering::Less
+                    } else {
+                        std::cmp::Ordering::Greater
+                    }
+                });
+        }
+        // 纯非数值列兜底：compare_values 全类型排序（less(0.0,1.0) 探测 min/max 方向）
+        let want_min = less(0.0, 1.0);
+        candidates.into_iter().min_by(|a, b| {
+            let o = compare_values(a, b);
+            if want_min {
+                o
+            } else {
+                o.reverse()
+            }
+        })
     }
 }
 
