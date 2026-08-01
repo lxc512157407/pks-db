@@ -42,13 +42,13 @@ AI Agent 原生记忆管理系统，支持短期/长期记忆存储、语义检�
 ## 二、recall — 检索记忆
 
 ```json
-{"operation": "memory", "action": "recall", "query": "语言偏好"}
+{"operation": "memory", "action": "recall", "query_text": "语言偏好"}
 ```
 
 按作用域过滤检索：
 
 ```json
-{"operation": "memory", "action": "recall", "query": "用户角色", "scope": "user", "top_k": 5}
+{"operation": "memory", "action": "recall", "query_text": "用户角色", "scope": "user", "top_k": 5}
 ```
 
 **响应：**
@@ -67,7 +67,7 @@ AI Agent 原生记忆管理系统，支持短期/长期记忆存储、语义检�
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|:----:|--------|------|
-| `query` | `string` | 否 | `""` | 语义搜索查询 |
+| `query_text` | `string` | 否 | `""` | 语义搜索查询 |
 | `scope` | `string` | 否 | — | 按作用域过滤 |
 | `top_k` | `integer` | 否 | `10` | 返回数量 |
 
@@ -115,7 +115,7 @@ AI Agent 原生记忆管理系统，支持短期/长期记忆存储、语义检�
 {"operation": "memory", "action": "remember", "key": "user_name", "value": "张三", "scope": "user"}
 
 // 新对话开始时回忆用户信息
-{"operation": "memory", "action": "recall", "query": "用户叫什么名字", "scope": "user"}
+{"operation": "memory", "action": "recall", "query_text": "用户叫什么名字", "scope": "user"}
 
 // 清除过时的临时记忆
 {"operation": "memory", "action": "forget", "key": "temp_task"}

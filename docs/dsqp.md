@@ -438,7 +438,7 @@ DSQP 只定义 **9 个操作**，覆盖所有数据库和数据交互场景。
 {
   "operation": "query",
   "table": "docs",
-  "query": "Rust数据库",
+  "query_text": "Rust数据库",
   "top_k": 10
 }
 
@@ -586,7 +586,7 @@ query 请求到达
 {
   "operation": "memory",
   "action": "recall",
-  "query": "用户喜欢什么编程语言",
+  "query_text": "用户喜欢什么编程语言",
   "top_k": 5
 }
 
@@ -1669,7 +1669,7 @@ DSQP 通过 MCP 的 `dsqp_execute` 工具暴露给 AI Agent：
         "title": "transact — 事务操作",
         "properties": {
           "operation": {"const": "transact"},
-          "mode": {"enum": ["saga", "pipeline", "manual"], "description": "事务模式"},
+          "mode": {"enum": ["saga", "pipeline", "begin", "commit", "rollback"], "description": "事务模式"},
           "steps": {"type": "array", "description": "事务步骤列表"}
         },
         "required": ["operation", "mode"]
@@ -1704,7 +1704,7 @@ DSQP 通过 MCP 的 `dsqp_execute` 工具暴露给 AI Agent：
         "title": "graph — 图/知识图谱",
         "properties": {
           "operation": {"const": "graph"},
-          "action": {"enum": ["add_edge", "query_edge", "add_triple", "query_triple", "path", "stats"]},
+          "action": {"enum": ["add_edge", "query_edge", "query_degree", "top_nodes", "kg_add", "kg_query", "kg_path", "kg_stats"]},
           "data": {"type": "object"}
         },
         "required": ["operation", "action"]
@@ -2165,7 +2165,7 @@ DSQP Server 应实现全局速率限制，防止恶意或失控的 AI Agent 耗�
 {
   "operation": "memory",
   "action": "recall",
-  "query": "语言偏好",
+  "query_text": "语言偏好",
   "scope": "user"
 }
 ```
@@ -2249,7 +2249,7 @@ DSQP 作为协议规范，需要证明其设计不是空中楼阁——**协议�
 DSQP 的核心设计——AI 只描述意图，数据库自动选择执行路径——依赖 PKS-DB 的以下能力：
 
 ```
-AI 发送：{"operation": "query", "table": "docs", "query": "Rust数据库"}
+AI 发送：{"operation": "query", "table": "docs", "query_text": "Rust数据库"}
 
 PKS-DB 智能路由决策：
   1. 表有向量字段？  → 有 → 检查 query 文本能否生成向量

@@ -1,0 +1,855 @@
+# PKS-DB 项目知识库（DSQP v1.5 标杆实现）
+
+> PKS-DB 是全球首个原生支持 DSQP 协议的 AI 原生嵌入式数据库（纯 Rust）。
+> 对外接口是 DSQP v1.5 的超集：实现全部 9 个标准操作 + 65 个内部引擎 + 额外扩展能力。
+>
+> 代码权威来源：
+> - src/protocol/operation.rs — 65 个 DsqpOperation 枚举
+> - src/protocol/request.rs — DsqpRequest 全部字段
+> - src/protocol/response.rs — DsqpResponse 全部字段
+> - src/protocol/filter.rs — 22 个 FilterOp 运算符
+> - src/protocol/response_error_code.rs — 26 个标准错误码
+> - src/protocol/types.rs — Pagination/OrderBy/AggregateSpec
+> - src/mcp/server/registry.rs — MCP oneOf 工具定义
+> - src/mcp/server/tools_route.rs — 9→65 智能路由
+> - src/mcp/server/tools.rs — MCP 请求构建
+
+---
+
+## 一、项目概述
+
+### 1.1 定位
+
+PKS-DB 是专为 AI Agent 设计的**主存储数据库**。直接执行 DSQP 声明式 JSON 指令，**不经过 SQL 解析层**，零 SQL 开销、零注入风险。
+
+- **语言**：纯 Rust（编译期内存安全，无 GC 停顿）
+- **模式**：嵌入式（进程内调用，无需独立服务进程）
+- **协议**：DSQP v1.5（原生支持，标杆实现）
+
+### 1.2 五层架构
+
+```
+┌─────────────────────────────────────────────────┐
+│  L5  DSQP Protocol  — 9 个 MCP 操作，智能路由到 65 个内部引擎     │
+├─────────────────────────────────────────────────┤
+│  L4  Features       — Agent Memory / CRDT / Saga / Pipeline      │
+├─────────────────────────────────────────────────┤
+│  L3  Search Engine  — BM25 + HNSW + RRF 混合检索                 │
+├─────────────────────────────────────────────────┤
+│  L2  Index Layer    — Bloom / Zone Map / B-Tree / ART / GPL / R-Tree │
+├─────────────────────────────────────────────────┤
+│  L1  Storage Engine — Bitcask KV + WAL + PAX 列存 + Region 分区  │
+└─────────────────────────────────────────────────┘
+```
+
+### 1.3 核心特性
+
+| 特性 | 说明 |
+|---|---|
+| **零 SQL** | DSQP 协议直译执行，没有 SQL 注入风险 |
+| **纯 Rust** | 编译期内存安全，无 GC 停顿 |
+| **Bitcask 引擎** | mmap + hash index，点查 <5μs |
+| **PAX 列存** | OLAP 场景大数据量自动走列存扫描 |
+| **混合检索** | BM25全文 + HNSW向量 + RRF融合，单一 query 智能路由 |
+| **国密加密** | SM4-GCM 存储、SM3 哈希、SM2/SM9 签名（信创合规） |
+| **GPU 加速** | 向量/距离/SM系列 可选 GPU 并行计算 |
+| **moka 缓存** | TinyLFU 淘汰 + TTL 自动过期 |
+| **空间索引** | R-Tree 空间窗口查询 / KNN 近邻 |
+| **AI 原生** | 9 个 DSQP 操作 + memory/graph/watch/actuate AI 专属 |
+
+---
+
+## 二、DSQP 协议 v1.5
+
+### 2.1 一句话解释
+
+DSQP（Declarative System Query Protocol，声明式系统查询协议）用 **JSON 结构**描述操作意图，让 AI Agent 安全、简单地与数据系统交互——查询、写入、实时订阅、控制设备、触发服务，**一套 JSON 替代 SQL + REST API + MQTT**。
+
+### 2.2 分层定位
+
+| 协议 | 层级 | 和 DSQP 的关系 |
+|------|------|---------------|
+| Function Calling | 调用规范 | DSQP 是 Function Calling 的内容层 |
+| MCP | 传输层 | MCP 管"怎么连"，DSQP 管"连上了做什么" |
+| A2A | Agent 协作层 | A2A 管对话，DSQP 管对系统操作 |
+| **DSQP** | 操作描述层 | 独立层面，配合上述三者使用 |
+
+---
+
+## 三、MCP 工具总览
+
+PKS-DB 通过 MCP 暴露 **5 个工具**：
+
+| MCP 工具 | 用途 |
+|---------|------|
+| `dsqp_execute` | 统一操作入口，9 个高层操作，内部路由到 65 个引擎 |
+| `create_table` | 建表（注册实体 schema） |
+| `list_tables` | 列出所有表 |
+| `get_stats` | 数据库统计（缓存命中率、表列表、内存使用） |
+| `admin` | 备份/恢复 |
+
+所有数据操作通过 `dsqp_execute` 提交。`operation` 字段取以下 9 个值之一。
+
+---
+
+## 四、9 个操作详解
+
+### 4.0 操作速查 + 内部路由
+
+| 高层操作 | 用途 | 内部路由的引擎 |
+|---------|------|--------------|
+| `query` | 查/搜/统计 | select、aggregate、vectorsearch(HNSW)、textsearch(BM25)、hybridsearch(RRF)、columnar_scan/aggregate/filter、dedup_find |
+| `insert` | 添加/插入 | insert、upsert、columnar_insert、graph_rag_insert、auto_embed、kg_add_triple、graph_add_edge |
+| `update` | 修改/更新 | 条件更新、原子操作($set/$add/$sub/$mul/$div/$inc/$dec) |
+| `delete` | 删除/移除 | 条件删除、drop_view、forget |
+| `transact` | 事务 | begin、commit、rollback、saga、pipeline、backup、restore |
+| `memory` | AI记忆 | remember、recall、forget |
+| `watch` | 实时订阅 | observe(推送)、subscribe(轮询) |
+| `graph` | 图/KG | graph_add_edge/query_edge/query_degree/top_nodes、kg_add_triple/query/path_query/transitive_closure/forward_reason/stats、graph_rag_search |
+| `actuate` | 控制设备/触发服务 | 设备控制、通知发送、HTTP 调用 |
+
+> AI 只需记忆 9 个操作名，数据库自动判断子操作并路由到最优引擎。
+
+---
+
+### 4.1 insert — 写入数据
+
+```json
+// 单条
+{"operation":"insert","table":"users","data":{"name":"张三","age":25}}
+
+// 批量
+{"operation":"insert","table":"users","data":[{"name":"张三","age":25},{"name":"李四","age":30}]}
+
+// upsert（mode 指定 或 data 含主键自动 upsert）
+{"operation":"insert","table":"users","data":{"id":1,"name":"张三","age":26},"mode":"upsert"}
+
+// TTL + 加密字段 + 幂等
+{"operation":"insert","table":"users",
+ "data":[{"name":"张三","phone":"13800138000","age":25}],
+ "sensitive":["phone"],"ttl":86400,"idempotency_key":"batch_001"}
+```
+
+| 参数 | 必填 | 说明 |
+|------|------|------|
+| `table` | 是 | 目标表名 |
+| `data` | 是 | object（单条）或 array（批量） |
+| `mode` | 否 | `"create"`(默认) / `"upsert"` |
+| `ttl` | 否 | 秒，数据自动过期 |
+| `sensitive` | 否 | 需 SM4 加密的字段名列表 |
+| `idempotency_key` | 否 | 幂等键（24h TTL） |
+
+内部行为：表配置 AutoEmbed → 自动生成向量；配置 GraphRAG → 自动构建 KG；PAX 列存表 → 列存格式。
+
+---
+
+### 4.2 query — 查询数据（统一入口，智能路由）
+
+#### 路由规则
+
+| 触发条件 | 路由引擎 |
+|---------|---------|
+| 同时有 `query_text` + `vector` | hybridsearch（RRF 融合） |
+| 只有 `vector` | vectorsearch（HNSW） |
+| 只有 `query_text` | textsearch（BM25） |
+| 有 `aggregate` | aggregate 引擎 |
+| 有 `dedup_threshold` | dedup_find |
+| 有 `columnar:true` + `filter_op` | columnar_filter |
+| 有 `columnar:true` + `agg_type` | columnar_aggregate |
+| 有 `columnar:true` | columnar_scan |
+| 默认 | select（Bitcask 行存） |
+
+#### 示例
+
+```json
+// 基本查询 + 过滤 + 投影 + 排序 + 分页
+{"operation":"query","table":"users","select":["name","age"],
+ "filters":{"age":{">=":18},"city":{"$in":["北京","上海"]}},
+ "order_by":[{"field":"age","dir":"desc"}],
+ "page":1,"page_size":20}
+
+// distinct 去重
+{"operation":"query","table":"orders","select":["status"],"distinct":true}
+
+// 全文搜索
+{"operation":"query","table":"docs","query_text":"Rust数据库","top_k":10}
+
+// 向量搜索
+{"operation":"query","table":"docs","vector":[0.12,0.45,0.78,0.33],"top_k":10,"score_threshold":0.85}
+
+// 混合搜索（query_text + vector 同时存在）
+{"operation":"query","table":"docs","query_text":"Rust数据库","vector":[0.12,0.45],"top_k":10}
+
+// 聚合统计（aggregate 支持数组多聚合，用 func 指定函数；也兼容旧对象格式 {type, field}）
+{"operation":"query","table":"orders",
+ "aggregate":[{"func":"sum","field":"amount","alias":"total_amount"},{"func":"count","alias":"order_count"}],
+ "group_by":["city"],
+ "having":{"total_amount":{">=":10000}},
+ "filters":{"status":"completed"}}
+```
+
+| aggregate.func | 说明 |
+|------|------|
+| `count` / `sum` / `avg` / `min` / `max` | 标准统计（sum/avg/min/max 必须带 field） |
+
+#### query 全部参数
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `select` | Array&lt;String&gt; | 字段投影，支持点号路径 `"orders.amount"` |
+| `filters` | Object | 过滤条件（22 个运算符，见第五章） |
+| `query_text` | String | 全文搜索文本 |
+| `vector` | Array&lt;f32&gt; | 查询向量 |
+| `top_k` | Number | Top-K 结果数 |
+| `score_threshold` | Number | 相似度阈值 |
+| `order_by` | Array&lt;Object&gt; | 排序 `[{field, dir}]`，dir=`"asc"`/`"desc"` |
+| `page` | Number | 页码，**从 1 开始**，默认 1 |
+| `page_size` | Number | 每页条数，默认 20，**最大 10000** |
+| `distinct` | Boolean | 去重 |
+| `aggregate` | Array/Object | 聚合规格：数组 `[{func, field, alias}]`（多聚合）或对象 `{func, field}`（单聚合兼容） |
+| `group_by` | Array&lt;String&gt; | 分组字段 |
+| `having` | Object | 聚合后过滤 |
+| `dry_run` | Boolean | 预校验模式 |
+| `explain` | Boolean | 返回执行计划不执行 |
+
+---
+
+### 4.3 update / delete
+
+```json
+// update（filters 必填，防止全表更新）
+{"operation":"update","table":"users","filters":{"id":1},"data":{"age":26,"status":"active"}}
+
+// 批量更新
+{"operation":"update","table":"users","filters":{"age":{"<":18}},"data":{"status":"minor"}}
+
+// 原子操作（$set/$add/$sub/$mul/$div/$inc/$dec）
+{"operation":"update","table":"accounts","filters":{"id":1},"data":{"balance":{"$sub":100}}}
+
+// delete（filters 必填，防止全表删除）
+{"operation":"delete","table":"users","filters":{"status":"banned"}}
+```
+
+> 安全检查：update/delete 缺少 filters 时直接拒绝，返回错误。
+
+---
+
+### 4.4 transact — 事务/工作流
+
+#### 事务控制
+
+```json
+{"operation":"transact","table":"tx","mode":"begin"}
+{"operation":"transact","table":"tx","mode":"commit"}
+{"operation":"transact","table":"tx","mode":"rollback"}
+```
+
+#### Saga 补偿事务
+
+```json
+{
+  "operation":"transact","table":"accounts","mode":"saga",
+  "steps":[
+    {"name":"扣款","operation":"update","table":"accounts","filters":{"id":1},"data":{"balance":{"$sub":100}}},
+    {"name":"下单","operation":"insert","table":"orders","data":{"item":"书","amount":100}}
+  ],
+  "compensations":{
+    "扣款":{"name":"退款","operation":"update","table":"accounts","filters":{"id":1},"data":{"balance":{"$add":100}}}
+  },
+  "error_policy":"fail_fast"
+}
+```
+
+#### Pipeline（串行/并行）
+
+```json
+// 串行（steps 数组=顺序执行）
+{"operation":"transact","table":"orders","mode":"pipeline",
+ "steps":[
+   {"name":"查用户","operation":"query","table":"users","filters":{"id":1}},
+   {"name":"创建订单","operation":"insert","table":"orders","data":{"item":"书"}}
+ ],
+ "error_policy":"fail_fast"}
+
+// 并行（pipeline_steps_parallel 对象=Map，无序并行）
+{"operation":"transact","table":"orders","mode":"pipeline",
+ "pipeline_steps_parallel":{
+   "查用户":{"operation":"query","table":"users","filters":{"id":1}},
+   "查VIP":{"operation":"query","table":"vip","filters":{"user_id":1}}
+ }}
+```
+
+#### 备份/恢复
+
+```json
+{"operation":"transact","table":"db","mode":"backup",
+ "backup_path":"/data/backup/db.bak","confirm":"token-xxx"}
+```
+
+| 参数 | 说明 |
+|------|------|
+| `mode` | `saga`/`pipeline`/`begin`/`commit`/`rollback`/`backup`/`restore`（顶层参数） |
+| `steps` | 数组=串行；saga/pipeline 用 |
+| `pipeline_steps_parallel` | 对象=并行（Map）；pipeline 专用 |
+| `compensations` | saga 补偿操作映射 |
+| `error_policy` | `fail_fast`(默认)/`continue`/`abort` |
+| `backup_path` | 备份/恢复路径 |
+| `confirm` | 敏感操作确认令牌 |
+
+---
+
+### 4.5 memory — AI 记忆管理
+
+```json
+// 记住
+{"operation":"memory","table":"memory",
+ "action":"remember",
+ "data":{"content":"用户偏好中文回复","importance":0.9},
+ "scope":"user","ttl":86400}
+
+// 回忆（语义搜索）
+{"operation":"memory","table":"memory",
+ "action":"recall",
+ "query_text":"用户的技术偏好","top_k":5,"scope":"user"}
+
+// 遗忘
+{"operation":"memory","table":"memory",
+ "action":"forget",
+ "filters":{"content":{"$contains":"临时"}},"scope":"session"}
+```
+
+| 参数 | 说明 |
+|------|------|
+| `action` | `remember`/`recall`/`forget`（顶层参数，和 transact.mode 一致） |
+| `data` | 记忆内容（remember，含 content/importance） |
+| `query_text` | 回忆搜索文本 |
+| `filters` | 遗忘过滤条件 |
+| `top_k` | 回忆返回条数 |
+| `scope` | `session`(默认)/`agent`/`user` |
+| `ttl` | 存活秒数 |
+
+---
+
+### 4.6 graph — 图与知识图谱
+
+```json
+// 图边操作
+{"operation":"graph","table":"graph","data":{"action":"add_edge"},"src":"张三","dst":"李四","weight":1}
+{"operation":"graph","table":"graph","data":{"action":"query_edge"},"src":"张三","dst":"李四"}
+{"operation":"graph","table":"graph","data":{"action":"query_degree"},"node":"张三"}
+{"operation":"graph","table":"graph","data":{"action":"top_nodes"},"top_k":10}
+
+// 知识图谱三元组
+{"operation":"graph","table":"kg","data":{"action":"kg_add"},
+ "subject":"Rust","predicate":"是","object":"编程语言"}
+
+// KG 查询
+{"operation":"graph","table":"kg","data":{"action":"kg_query"},"subject":"Rust"}
+
+// KG 路径推理
+{"operation":"graph","table":"kg","data":{"action":"kg_path"},
+ "subject":"张三","predicates":"是上级,管理","max_depth":5}
+
+// KG 统计
+{"operation":"graph","table":"kg","data":{"action":"kg_stats"}}
+```
+
+| data.action | 说明 |
+|------|------|
+| `add_edge`/`query_edge`/`query_degree`/`top_nodes` | 通用图操作 |
+| `kg_add`/`kg_query`/`kg_path`/`kg_stats` | 知识图谱操作 |
+
+内部路由：有 subject → KG 引擎；有 src+dst → 图边引擎；有 node → 度数查询。
+
+---
+
+### 4.7 watch — 实时数据订阅
+
+```json
+// 开始监听
+{"operation":"watch","action":"start","table":"orders"}
+// → {"subscription_id":42,"table":"orders","status":"active"}
+
+// 拉取模式（poll）
+{"operation":"watch","action":"poll","subscription_id":42,"since":100}
+
+// 推送模式（push：stdio→MCP notification；HTTP→SSE）
+{"operation":"watch","action":"start","table":"orders","mode":"push"}
+
+// 停止
+{"operation":"watch","action":"stop","subscription_id":42}
+```
+
+| 参数 | 说明 |
+|------|------|
+| `action` | `start`/`poll`/`push`/`stop` |
+| `table` | 监听的表（start 时必填） |
+| `subscription_id` | 订阅 ID（poll/stop 用） |
+| `since` | 增量事件起始 ID（poll 用） |
+| `mode` | `poll`(拉取)/`push`(推送) |
+
+推送通道：MCP notification（stdio 推荐）/ HTTP SSE / 自动降级 poll。
+
+---
+
+### 4.8 actuate — 执行动作
+
+```json
+// IoT 设备
+{"operation":"actuate","action":"turn_on","target":"device","params":{"device_id":"light-1"}}
+
+// 通知
+{"operation":"actuate","action":"send","target":"notification",
+ "params":{"to":"user@example.com","type":"email","subject":"订单确认","body":"..."}}
+
+// 外部服务
+{"operation":"actuate","action":"http_request","target":"service",
+ "params":{"url":"https://api.example.com/webhook","method":"POST","body":{"event":"order_created"}}}
+```
+
+| 参数 | 必填 | 说明 |
+|------|------|------|
+| `action` | 是 | 动作名（必须在白名单注册） |
+| `target` | 否 | `device`/`service`/`notification`/`internal` |
+| `params` | 否 | 动作参数 |
+| `confirm` | 否 | 敏感操作确认令牌 |
+
+安全：所有 actuate 必须在 MCP Server 白名单注册；敏感操作需 confirm。
+
+---
+
+## 五、filters 过滤运算符（22 个）
+
+> 源码：src/protocol/filter.rs → FilterOp 枚举
+
+| 类别 | 运算符 | 语法 | 说明 |
+|------|--------|------|------|
+| 比较 | `>` `>=` `<` `<=` `=` `!=` | `{"age":{">":20}}` | 数学符号 |
+| 简写 | 直接值 | `{"age":25}` | 等价 `{"age":{"=":25}}` |
+| 成员 | `$in` `$nin` | `{"city":{"$in":["北京","上海"]}}` | 在/不在列表 |
+| 文本 | `$like` `$not_like` | `{"name":{"$like":"张%"}}` | SQL LIKE / NOT LIKE |
+| 文本 | `$regex` | `{"name":{"$regex":"^张"}}` | 正则匹配 |
+| 文本 | `$contains` | `{"name":{"$contains":"张"}}` | 子串包含 |
+| 范围 | `$between` | `{"age":{"$between":[18,65]}}` | 闭区间 |
+| 存在 | `$exists` `$is_null` | `{"email":{"$exists":true}}` | 字段存在/是否 null |
+| 类型 | `$type` | `{"age":{"$type":"number"}}` | 类型检查 |
+| 数组 | `$all` `$size` | `{"tags":{"$all":["a","b"]}}` | 包含全部/数组长度 |
+| 逻辑 | `$and` `$or` `$not` `$nor` | `{"$or":[{...},{...}]}` | 与/或/非/或非 |
+
+顶层多条件默认 AND。简写值不是对象时自动视为 `=`。
+
+---
+
+## 六、请求格式
+
+### 6.1 通用字段
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `operation` | String | 是 | 9 选 1 |
+| `table` | String | 是 | 主表名 |
+| `data` | Value | 否 | object=单条，array=批量 |
+| `filters` | Object | 否 | 过滤条件（query/update/delete） |
+| `select` | Array&lt;String&gt; | 否 | 字段投影（query） |
+| `page` | Number | 否 | 页码，从 1 开始 |
+| `page_size` | Number | 否 | 每页条数，默认 20，**上限 10000** |
+| `order_by` | Array | 否 | `[{"field":"age","dir":"desc"}]` |
+| `distinct` | Boolean | 否 | 去重 |
+| `ttl` | Number | 否 | 过期秒数 |
+| `dry_run` | Boolean | 否 | 预校验 |
+| `explain` | Boolean | 否 | 执行计划 |
+| `idempotency_key` | String | 否 | 幂等键（24h） |
+| `trace_id` | String | 否 | 链路追踪 ID |
+| `confirm` | String | 否 | 敏感操作确认令牌 |
+| `scope` | String | 否 | memory 作用域 |
+| `sensitive` | Array | 否 | SM4 加密字段列表 |
+
+### 6.2 select 点号语法
+
+```
+["name", "age"]              → 主表字段
+["name", "orders.amount"]    → 关联表字段（点号=跨表 JOIN）
+["address.city"]             → 嵌套对象字段（点号=JSON 路径）
+```
+
+零报错策略：字段歧义时全部返回并自动加点号区分。
+
+### 6.3 额外扩展字段（DSQP 超集）
+
+| 字段 | 说明 |
+|------|------|
+| `vector_normalized` | 客户端已归一化的向量（跳过预处理，减 5-10% 延迟） |
+| `filter_id` | 预编译过滤条件 ID（跳过解析，降 10-30% 延迟） |
+| `rrf_k` | RRF 融合参数（混合搜索调优） |
+| `vector_field` | 多向量字段名（默认 `$vector`） |
+| `join_type` | `inner`(默认)/`left` |
+| `score_threshold` | 搜索分数阈值 |
+| `budget` | 执行预算 `{max_nodes, max_ms}` |
+
+---
+
+## 七、响应格式
+
+> 源码：src/protocol/response.rs → DsqpResponse
+
+### 7.1 响应字段总览
+
+| 字段 | 类型 | 可选 | 说明 |
+|------|------|------|------|
+| `status` | String | 否 | `"success"` / `"error"` |
+| `operation` | String | 否 | 对应的高层操作名 |
+| `table` | String | 否 | 对应的表名 |
+| `data` | Array&lt;Object&gt; | 否 | 结果行数组 |
+| `total` | Number | 是 | 符合条件总记录数 |
+| `page` | Number | 是 | 当前页码 |
+| `page_size` | Number | 是 | 每页条数 |
+| `has_more` | Boolean | 是 | 是否有更多数据 |
+| `error` | String | 是 | 错误描述 |
+| `error_code` | String | 是 | 标准错误码 |
+| `retryable` | Boolean | 是 | 是否可重试 |
+| `suggestion` | Object | 是 | 智能修正建议 |
+| `warnings` | Array | 否 | 非阻塞警告列表 |
+| `explain` | Object | 是 | 执行计划 |
+| `valid` | Boolean | 是 | dry_run 校验结果 |
+| `trace_id` | String | 是 | 链路追踪 ID |
+| `integrity_hash` | String | 是 | 数据完整性哈希（SM3 国密） |
+| `search_mode` | String | 是 | 搜索模式：`hybrid`/`hybrid_auto_embed`/`text_only_fallback` |
+
+### 7.2 成功响应
+
+```json
+{
+  "status":"success","operation":"query","table":"users",
+  "data":[{"name":"张三","age":25}],"total":156,
+  "page":1,"page_size":20,"has_more":true,
+  "trace_id":"trace-abc-123"
+}
+```
+
+### 7.3 智能错误响应
+
+```json
+{
+  "status":"error","operation":"query","table":"users",
+  "error":"字段 'amount' 不在表 'users' 中",
+  "error_code":"FIELD_NOT_FOUND","retryable":false,
+  "suggestion":{
+    "message":"'amount' 存在于关联表 'orders'，请用点号：'orders.amount'",
+    "corrected_query":{"operation":"query","table":"users","select":["name","orders.amount"]},
+    "join_path":["users.id → orders.user_id"]
+  }
+}
+```
+
+### 7.4 warnings（非阻塞）
+
+| code | 含义 |
+|------|------|
+| `AMBIGUOUS_FIELD` | 字段歧义，多表全部返回 |
+| `RESULT_TRUNCATED` | 结果截断 |
+| `TYPE_APPROXIMATE` | 类型近似匹配提示 |
+| `PERFORMANCE_HINT` | 性能提示 |
+
+---
+
+## 八、标准错误码（26 个）
+
+> 源码：src/protocol/response_error_code.rs → DsqpErrorCode
+
+### 4xx 客户端错误（不可重试）
+
+| 错误码 | 说明 |
+|--------|------|
+| `TABLE_NOT_FOUND` | 表不存在 |
+| `FIELD_NOT_FOUND` | 字段不存在 |
+| `OPERATION_NOT_SUPPORTED` | 操作不支持 |
+| `NOT_SUPPORTED` | 版本不支持（含需要版本号） |
+| `INVALID_FILTER` | 过滤条件格式错 |
+| `INVALID_TYPE` | 类型不匹配（**不自动转换**，返回建议值） |
+| `INVALID_REQUEST` | 请求格式无效 |
+| `MISSING_REQUIRED` | 缺少必填字段 |
+| `DUPLICATE_KEY` | 主键冲突 |
+| `NOT_FOUND` | 目标数据不存在 |
+| `CAPACITY_EXCEEDED` | 容量超限 |
+| `FOREIGN_KEY_VIOLATION` | 外键约束违反 |
+| `NOT_NULL_VIOLATION` | 非空约束违反 |
+| `ACTION_NOT_ALLOWED` | actuate 不在白名单 |
+| `SSRF_BLOCKED` | 目标地址被拦截 |
+| `BATCH_LIMIT_EXCEEDED` | 批量操作超上限 |
+| `VECTOR_DIM_LIMIT` | 向量维度 >4096 |
+| `RESULT_TRUNCATED` | 结果截断 |
+
+### 4xx 可重试
+
+| 错误码 | 说明 |
+|--------|------|
+| `CONFIRM_REQUIRED` | 敏感操作需二次确认（带 confirm 重试） |
+| `RATE_LIMITED` | 请求速率超限 |
+
+### 5xx 服务端错误（可重试）
+
+| 错误码 | 说明 |
+|--------|------|
+| `ENGINE_ERROR` | 引擎内部错误 |
+| `TIMEOUT` | 超时 |
+| `SERVICE_UNAVAILABLE` | 服务暂不可用 |
+| `CACHE_STALE` | 缓存失效 |
+| `INTERNAL_ERROR` | 内部错误 |
+
+### 5xx 事务错误（可重试）
+
+| 错误码 | 说明 |
+|--------|------|
+| `TRANSACTION_NOT_FOUND` | 事务不存在 |
+| `TRANSACTION_CONFLICT` | 事务冲突 |
+| `TRANSACTION_TIMEOUT` | 事务超时 |
+
+> 向后兼容：旧 snake_case/PascalCase 命名（如 `table_not_found`、`TableNotFound`）均可反序列化。未知错误码保留原值（Unknown 变体），不静默降级。
+
+---
+
+## 九、MCP 集成
+
+### 9.1 dsqp_execute oneOf schema
+
+> 源码：src/mcp/server/registry.rs
+
+9 个操作各自独立 schema（discriminated union），AI 不需要面对 20+ 字段的扁平对象：
+
+```json
+{
+  "name":"dsqp_execute",
+  "inputSchema":{"oneOf":[
+    {"title":"insert","properties":{
+      "operation":{"const":"insert"},
+      "table":{"type":"string"},
+      "data":{"description":"对象=单条/数组=批量"},
+      "mode":{"enum":["create","upsert"]},
+      "ttl":{"type":"integer"}
+    },"required":["operation","table","data"]},
+
+    {"title":"query","properties":{
+      "operation":{"const":"query"},
+      "table":{"type":"string"},
+      "select":{"type":"array","items":{"type":"string"}},
+      "filters":{"type":"object"},
+      "query_text":{"type":"string"},
+      "vector":{"type":"array","items":{"type":"number"}},
+      "top_k":{"type":"integer"},
+      "score_threshold":{"type":"number"},
+      "order_by":{"type":"array"},
+      "page":{"type":"integer"},
+      "page_size":{"type":"integer"},
+      "distinct":{"type":"boolean"},
+      "aggregate":{"type":"object"},
+      "group_by":{"type":"array","items":{"type":"string"}},
+      "having":{"type":"object"},
+      "dry_run":{"type":"boolean"},
+      "explain":{"type":"boolean"}
+    },"required":["operation","table"]},
+
+    {"title":"update","properties":{
+      "operation":{"const":"update"},
+      "table":{"type":"string"},
+      "filters":{"type":"object"},
+      "data":{"type":"object"}
+    },"required":["operation","table","filters","data"]},
+
+    {"title":"delete","properties":{
+      "operation":{"const":"delete"},
+      "table":{"type":"string"},
+      "filters":{"type":"object"}
+    },"required":["operation","table","filters"]},
+
+    {"title":"transact","properties":{
+      "operation":{"const":"transact"},
+      "mode":{"enum":["saga","pipeline","begin","commit","rollback","backup","restore"]},
+      "steps":{"description":"数组=串行，对象=并行"},
+      "compensations":{"type":"object"},
+      "error_policy":{"enum":["fail_fast","continue","abort"]}
+    },"required":["operation","mode"]},
+
+    {"title":"memory","properties":{
+      "operation":{"const":"memory"},
+      "action":{"enum":["remember","recall","forget"]},
+      "data":{"type":"object","description":"记忆内容（remember，含 content/importance/tags）"},
+      "query_text":{"type":"string","description":"搜索文本（recall时使用）"},
+      "filters":{"type":"object","description":"过滤条件（forget时使用）"},
+      "top_k":{"type":"integer"},
+      "scope":{"enum":["session","agent","user"]},
+      "ttl":{"type":"integer"}
+    },"required":["operation","action"]},
+
+    {"title":"watch","properties":{
+      "operation":{"const":"watch"},
+      "action":{"enum":["start","poll","push","stop"]},
+      "table":{"type":"string"},
+      "subscription_id":{"type":"integer"},
+      "since":{"type":"integer"},
+      "mode":{"enum":["poll","push"]}
+    },"required":["operation","action"]},
+
+    {"title":"graph","properties":{
+      "operation":{"const":"graph"},
+      "action":{"enum":["add_edge","query_edge","query_degree","top_nodes","kg_add","kg_query","kg_path","kg_stats"]},
+      "data":{"type":"object"}
+    },"required":["operation","action"]},
+
+    {"title":"actuate","properties":{
+      "operation":{"const":"actuate"},
+      "action":{"type":"string"},
+      "target":{"type":"string"},
+      "params":{"type":"object"},
+      "confirm":{"type":"string"}
+    },"required":["operation","action"]}
+  ]}
+}
+```
+
+### 9.2 MCP 层翻译机制
+
+MCP 层自动完成以下翻译（AI 不需要关心）：
+
+1. **数学运算符 → $ 前缀**：`{">":20}` → `{"$gt":20}`（内部 FilterOp 用 $ 前缀）
+2. **select 点号 → fields HashMap**：`["name","orders.amount"]` → `{users:["name"], orders:["amount"]}`
+3. **page/page_size → limit/offset**：`page=2,page_size=10` → `limit=10, offset=10`
+4. **9 个高层操作 → 65 个内部 DsqpOperation**：通过 tools_route.rs 智能路由
+
+### 9.3 环境变量安全控制
+
+| 环境变量 | 说明 |
+|---------|------|
+| `PKS_MCP_ALLOWED_OPS` | 操作白名单（逗号分隔），未设置=全开放 |
+| `PKS_MCP_DEBUG=1` | 开启 DSQP 翻译链路调试日志 |
+
+### 9.4 AI Agent 使用流程
+
+```
+1. initialize → 读 capabilities.tools 中的 dsqp_version / 支持操作 / 限制
+2. tools/list → 获取 dsqp_execute oneOf 定义
+3. resources/read "pks://schema" → 获取表元信息（字段类型/枚举/关联）
+4. 构造 DSQP JSON → dsqp_execute
+5. 有错误 → 用 suggestion.corrected_query 重试
+6. 展示结果
+```
+
+---
+
+## 十、安全设计
+
+### 10.1 零注入风险
+
+JSON 结构无字符串拼接，`{"filters":{"name":"'; DROP TABLE users; --"}}` 只是普通字符串匹配。
+
+### 10.2 类型安全（不自动转换）
+
+`{"age":{">":"20"}}`（字符串）→ 表 age 是 i64 → 返回 `INVALID_TYPE` + 修正建议 `{"age":{">":20}}`。
+
+### 10.3 必填字段保护
+
+- `update`/`delete` 缺少 `filters` → 直接拒绝（防止全表操作）
+- `filters` 值为 null → 拒绝（防止 null 绕过验证）
+
+### 10.4 速率限制
+
+| 限制项 | 默认值 |
+|--------|--------|
+| page_size 上限 | 10000 |
+| top_k 上限 | 10000 |
+| 向量维度上限 | 4096 |
+| 过滤器递归深度 | 32 |
+| 过滤器总条件数 | 10000 |
+
+### 10.5 其他
+
+- `idempotency_key` 幂等（24h TTL）
+- `trace_id` 链路追踪
+- `sensitive` 字段 SM4 加密
+- `confirm` 敏感操作二次确认
+- `scope` memory 作用域隔离
+- 多租户安全沙箱（可选）
+
+---
+
+## 十一、代码结构速查
+
+```
+f:/datachain/pks-db/
+├── src/
+│   ├── protocol/      # DSQP 协议层
+│   │   ├── operation.rs    # 65 个 DsqpOperation 枚举（宏生成）
+│   │   ├── request.rs      # DsqpRequest 全部字段
+│   │   ├── response.rs     # DsqpResponse + builders
+│   │   ├── filter.rs       # 22 个 FilterOp + parse_filter
+│   │   ├── types.rs        # Pagination/OrderBy/AggregateSpec
+│   │   ├── response_error_code.rs   # 26 个错误码
+│   │   ├── response_error.rs        # DsqpError + Suggestion
+│   │   ├── response_warning.rs      # DsqpWarning
+│   │   └── validate.rs     # dry_run/explain 校验
+│   ├── executor/      # 操作执行：dispatch + CRUD + transact + memory + graph + watch + actuate
+│   ├── storage/       # Bitcask / PAX(WAL/Region) / HNSW / BM25 / DiskANN / R-Tree / saga / pipeline / graph_rag
+│   ├── cache/         # 指纹缓存 + 模板缓存 + 结果缓存 + 近似查询缓存
+│   ├── entity/        # Entity/Field/Schema/Relation/Graph/Registry
+│   ├── mcp/           # MCP Server：registry(工具定义) + tools(请求构建) + tools_route(路由) + handlers + SSE
+│   ├── engine/        # DB 引擎 builder/config
+│   ├── datafusion/    # DataFusion 路由/Arrow 转换（FFX JOIN）
+│   ├── crypto/        # SM2/SM3/SM4/SM9 + 域运算
+│   └── monitoring/    # metrics/logger/tracer
+├── tests/             # 100+ 测试模块
+├── dashboard/         # 前端仪表盘
+└── sdk/python/        # Python SDK
+```
+
+---
+
+## 十二、65 个内部 DsqpOperation（完整清单）
+
+> 源码：src/protocol/operation.rs
+> AI 不需要直接使用这些——通过 9 个高层操作自动路由。
+
+**核心 CRUD**：select, insert, upsert, update, delete
+
+**批量**：bulk_insert, bulk_upsert, aggregate
+
+**搜索**：vectorsearch, textsearch, hybridsearch, diskann_search, batch_vector_search
+
+**AI 记忆**：remember, recall, forget
+
+**事务**：begin, commit, rollback, saga, pipeline, call
+
+**图操作**：graph_add_edge, graph_query_edge, graph_query_degree, graph_top_nodes, graph_match, graph_khop, graph_shortest_path, graph_pagerank
+
+**知识图谱**：kg_add_triple, kg_query, kg_path_query, kg_transitive_closure, kg_forward_reason, kg_stats
+
+**列存**：columnar_create, columnar_insert, columnar_scan, columnar_aggregate, columnar_filter
+
+**AutoEmbed + GraphRAG**：auto_embed_config, auto_embed_status, auto_embed, graph_rag_insert, graph_rag_search, graph_rag_communities, graph_rag_batch_search
+
+**去重**：dedup_check, dedup_find, dedup_vector
+
+**ALT-Index**：alt_index_build, alt_index_lookup, alt_index_stats, camal_tune, camal_status
+
+**空间索引**：spatial_search, spatial_knn, spatial_build_index
+
+**向量维护**：vector_compact, vector_range_search, vector_merge, vector_stats
+
+**视图**：create_view, drop_view, query_view
+
+**系统**：backup, restore, drop_table, metrics
+
+**其他**：observe, subscribe, actuate
+
+---
+
+## 十三、AI 构造 DSQP 的 10 条规则
+
+1. **select 永远扁平数组**：主表字段不写前缀，关联表用点号
+2. **filters 永远扁平对象**：数学符号 `> >= < <= = !=` + 22 个运算符
+3. **分页用 page/page_size**：page 从 1 开始，page_size 最大 10000
+4. **聚合用 type 不是 func**：`{"type":"sum","field":"amount"}`
+5. **update/delete 必须带 filters**：否则拒绝执行
+6. **类型安全**：不自动转换，收到 INVALID_TYPE 按 suggestion 重发
+7. **不确定时先 dry_run**：预校验格式不执行
+8. **重要写操作带 idempotency_key**：防止重复执行
+9. **只发 9 个高层操作**：内部路由自动选择最优引擎
+10. **有错误用 suggestion.corrected_query**：数据库已给出修正方案

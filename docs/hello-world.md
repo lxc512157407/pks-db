@@ -159,7 +159,7 @@ Claude 回复：
 > **你**：用户喜欢什么语言？
 
 ```json
-{"operation": "memory", "action": "recall", "query": "语言偏好"}
+{"operation": "memory", "action": "recall", "query_text": "语言偏好"}
 ```
 
 Claude 回复：*"根据记忆，用户偏好中文交流。"*

@@ -438,7 +438,7 @@
 | `query_edge` | 查询节点间边 | `src`、`dst` |
 | `query_degree` | 查询节点度数 | `node` |
 | `top_nodes` | 获取 Top-K 节点 | `top_k` |
-| `add_triple` | 添加 KG 三元组 | `subject`、`predicate`、`object` |
+| `kg_add` | 添加 KG 三元组 | `subject`、`predicate`、`object` |
 | `kg_query` | 查询知识图谱 | `subject`、`predicate` |
 | `path_query` | 路径推理 | `subject`、`predicates` |
 | `transitive_closure` | 传递闭包推理 | `subject`、`predicates`、`max_depth` |
@@ -476,7 +476,7 @@
 {
   "operation": "graph",
   "table": "kg",
-  "data": {"action": "add_triple"},
+  "data": {"action": "kg_add"},
   "subject": "Rust",
   "predicate": "是",
   "object": "编程语言"
@@ -599,7 +599,7 @@
 | `graph_query_edge` | `graph` | `data.action = "query_edge"` |
 | `graph_query_degree` | `graph` | `data.action = "query_degree"` |
 | `graph_top_nodes` | `graph` | `data.action = "top_nodes"` |
-| `kg_add_triple` | `graph` | `data.action = "add_triple"` |
+| `kg_add_triple` | `graph` | `data.action = "kg_add"` |
 | `kg_query` | `graph` | `data.action = "kg_query"` |
 | `kg_path_query` | `graph` | `data.action = "path_query"` |
 | `kg_transitive_closure` | `graph` | `data.action = "transitive_closure"` |

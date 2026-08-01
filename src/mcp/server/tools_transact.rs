@@ -223,9 +223,9 @@ impl super::McpServer {
         }
         if let Some(limit) = args.get("limit").and_then(|v| v.as_u64()) {
             let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
-            // B53: limit 上界限制（与 v2 路径 page_size.min(1000) 一致）
+            // limit 上界限制（DSQP v1.5 标准：与 v2 路径 page_size.min(10000) 一致）
             req.pagination = Some(Pagination {
-                limit: limit.min(1000),
+                limit: limit.min(10000),
                 offset,
             });
         }

@@ -765,7 +765,7 @@ comments ──(article_id→id)──→ articles ──(author_id→id)──�
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `operation` | string | ✅ | `"graph"` |
-| `action` | string | ✅ | `"add_edge"` / `"query_edge"` / `"query_degree"` / `"top_nodes"` / `"add_triple"` / `"query_triple"` / `"path"` / `"stats"` |
+| `action` | string | ✅ | `"add_edge"` / `"query_edge"` / `"query_degree"` / `"top_nodes"` / `"kg_add"` / `"kg_query"` / `"kg_path"` / `"kg_stats"` |
 | `table` | string | ✅ | 图/图谱表名 |
 | `data` | object | ✅ | 具体数据，结构因 action 而异 |
 
@@ -785,7 +785,7 @@ comments ──(article_id→id)──→ articles ──(author_id→id)──�
 ```json
 {
   "operation": "graph",
-  "action": "add_triple",
+  "action": "kg_add",
   "table": "knowledge_graph",
   "data": {"subject": "PKS-DB", "predicate": "written_in", "object": "Rust"}
 }
@@ -807,7 +807,7 @@ comments ──(article_id→id)──→ articles ──(author_id→id)──�
 ```json
 {
   "operation": "graph",
-  "action": "path",
+  "action": "kg_path",
   "table": "social_graph",
   "data": {"src": "user:1", "dst": "user:5", "max_depth": 4}
 }

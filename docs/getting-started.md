@@ -150,7 +150,7 @@ DSQP 用**数学符号**作为比较运算符，简单直观：
 {"operation": "memory", "action": "remember", "key": "language", "value": "中文", "scope": "session"}
 
 // 回忆
-{"operation": "memory", "action": "recall", "query": "语言偏好"}
+{"operation": "memory", "action": "recall", "query_text": "语言偏好"}
 
 // 遗忘
 {"operation": "memory", "action": "forget", "key": "language"}

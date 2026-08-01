@@ -13,7 +13,8 @@
 /// - tools_route：9 个 DSQP 操作 → 内部 DsqpOperation 的智能路由
 /// - tools_translate：过滤器翻译、select 解析、聚合函数解析、legacy 操作解析等辅助函数
 use crate::protocol::{
-    AggregateField, AggregateSpec, DsqpRequest, OrderBy, Pagination, SortDirection,
+    AggregateField, AggregateFunction, AggregateSpec, DsqpRequest, OrderBy, Pagination,
+    SortDirection,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -185,7 +186,7 @@ impl super::McpServer {
         self.apply_common_optional_fields(&mut req, args);
         self.apply_pagination(&mut req, args);
         self.apply_order_by(&mut req, args);
-        self.apply_aggregate(&mut req, args);
+        self.apply_aggregate(&mut req, args)?;
         self.apply_dsqp_v15_fields(&mut req, args);
 
         // watch action 传递（executor 用于区分 stop）
@@ -242,12 +243,12 @@ impl super::McpServer {
     /// 分页（page/page_size 或旧版 limit/offset）
     fn apply_pagination(&self, req: &mut DsqpRequest, args: &Value) {
         let page = args.get("page").and_then(|v| v.as_u64()).unwrap_or(1);
-        // B53: page_size 上界限制（最多 1000），防止恶意大值 OOM
+        // page_size 上界限制（DSQP v1.5 标准：最多 10000）
         let page_size = args
             .get("page_size")
             .and_then(|v| v.as_u64())
             .unwrap_or(20)
-            .min(1000);
+            .min(10000);
         if let Some(limit) = args.get("limit").and_then(|v| v.as_u64()) {
             let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
             req.pagination = Some(Pagination { limit, offset });
@@ -295,28 +296,111 @@ impl super::McpServer {
     }
 
     /// 聚合
-    fn apply_aggregate(&self, req: &mut DsqpRequest, args: &Value) {
-        if let Some(agg) = args.get("aggregate").and_then(|v| v.as_object()) {
-            let func_str = agg.get("type").and_then(|v| v.as_str()).unwrap_or("count");
-            let field = agg.get("field").and_then(|v| v.as_str());
-            req.aggregate = Some(AggregateSpec {
-                aggregates: vec![AggregateField {
-                    function: parse_agg_func(func_str),
+    fn apply_aggregate(&self, req: &mut DsqpRequest, args: &Value) -> Result<(), String> {
+        // DSQP v1.5 标准：aggregate 支持数组格式（多聚合）和对象格式（单聚合，向后兼容）
+        // 数组格式：[{func, field, alias}, ...]  字段名用 func
+        // 对象格式：{type, field}               字段名用 type（旧格式兼容）
+
+        // 提取 group_by（两种格式都在顶层 args 中）
+        let group_by: Vec<String> = args
+            .get("group_by")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        // 路径 A：数组格式（DSQP v1.5 标准多聚合）
+        if let Some(agg_arr) = args.get("aggregate").and_then(|v| v.as_array()) {
+            let mut aggregates = Vec::new();
+            for item in agg_arr {
+                let obj = item.as_object().ok_or("aggregate array item must be object")?;
+                // func 是标准字段名，type 是旧格式兼容
+                let func_str = obj
+                    .get("func")
+                    .or_else(|| obj.get("type"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("count");
+                let field = obj.get("field").and_then(|v| v.as_str());
+                let alias = obj.get("alias").and_then(|v| v.as_str());
+                let function = parse_agg_func(func_str)?;
+                // sum, avg, max, min 必须有 field 参数
+                match function {
+                    AggregateFunction::Sum | AggregateFunction::Avg | AggregateFunction::Max | AggregateFunction::Min => {
+                        if field.is_none() {
+                            return Err(format!(
+                                "aggregate function '{}' requires a 'field' parameter",
+                                func_str
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+                aggregates.push(AggregateField {
+                    function,
                     field: field.map(|s| s.to_string()),
-                    alias: None,
-                }],
-                group_by: agg
-                    .get("group_by")
+                    alias: alias.map(|s| s.to_string()),
+                });
+            }
+            if !aggregates.is_empty() {
+                req.aggregate = Some(AggregateSpec {
+                    aggregates,
+                    group_by,
+                    having: HashMap::new(),
+                });
+            }
+            return Ok(());
+        }
+
+        // 路径 B：对象格式（旧格式单聚合兼容）
+        if let Some(agg) = args.get("aggregate").and_then(|v| v.as_object()) {
+            // 对象格式中也可能嵌套 group_by
+            let group_by = if group_by.is_empty() {
+                agg.get("group_by")
                     .and_then(|v| v.as_array())
                     .map(|a| {
                         a.iter()
                             .filter_map(|v| v.as_str().map(|s| s.to_string()))
                             .collect()
                     })
-                    .unwrap_or_default(),
+                    .unwrap_or_default()
+            } else {
+                group_by
+            };
+            // func 是标准字段名，type 是旧格式兼容
+            let func_str = agg
+                .get("func")
+                .or_else(|| agg.get("type"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("count");
+            let field = agg.get("field").and_then(|v| v.as_str());
+            let alias = agg.get("alias").and_then(|v| v.as_str());
+            let function = parse_agg_func(func_str)?;
+            // sum, avg, max, min 必须有 field 参数
+            match function {
+                AggregateFunction::Sum | AggregateFunction::Avg | AggregateFunction::Max | AggregateFunction::Min => {
+                    if field.is_none() {
+                        return Err(format!(
+                            "aggregate function '{}' requires a 'field' parameter",
+                            func_str
+                        ));
+                    }
+                }
+                _ => {}
+            }
+            req.aggregate = Some(AggregateSpec {
+                aggregates: vec![AggregateField {
+                    function,
+                    field: field.map(|s| s.to_string()),
+                    alias: alias.map(|s| s.to_string()),
+                }],
+                group_by,
                 having: HashMap::new(),
             });
         }
+        Ok(())
     }
 
     /// DSQP v1.5 协议字段：dry_run / explain / trace_id / idempotency_key / confirm / scope

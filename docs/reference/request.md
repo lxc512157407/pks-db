@@ -469,7 +469,7 @@ PKS-DB 通过 MCP 暴露以下 5 个工具：
 {
   "operation": "graph",
   "table": "kg",
-  "data": {"action": "add_triple"},
+  "data": {"action": "kg_add"},
   "subject": "Rust",
   "predicate": "是",
   "object": "编程语言"

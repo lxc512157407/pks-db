@@ -3,7 +3,7 @@
 基于图流索引（Graph Stream Index）的关系数据管理。通过 `graph` 操作的 `action` 参数执行不同的图操作，支持添加边、查询边、度数查询和 Top-N 节点。
 
 !!! info "graph vs 知识图谱"
-    `graph` 操作通过不同的 `action` 区分图流操作（`add_edge`）和知识图谱操作（`add_triple`）。详见 [知识图谱](knowledge-graph.md)。
+    `graph` 操作通过不同的 `action` 区分图流操作（`add_edge`）和知识图谱操作（`kg_add`）。详见 [知识图谱](knowledge-graph.md)。
 
 ---
 
@@ -99,10 +99,10 @@
 
 ---
 
-## 六、stats — 统计信息
+## 六、kg_stats — 统计信息
 
 ```json
-{"operation": "graph", "action": "stats", "table": "social"}
+{"operation": "graph", "action": "kg_stats", "table": "social"}
 // 返回：{"data": [{"num_edges": 1250, "num_nodes": 480}], "total": 1}
 ```
 

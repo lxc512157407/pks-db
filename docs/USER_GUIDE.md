@@ -190,7 +190,7 @@ PKS-DB 是一款 **AI Agent 原生嵌入式数据库**，采用 **DSQP（Declara
 {
   "operation": "fulltext_search",
   "table": "articles",
-  "query": "机器学习 深度学习",
+  "query_text": "机器学习 深度学习",
   "top_k": 10
 }
 ```

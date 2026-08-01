@@ -3,7 +3,7 @@
 基于三元组（Subject-Predicate-Object）的知识图谱引擎，通过 `graph` 操作的三元组相关 `action` 执行知识管理。支持模式查询、多跳路径推理、传递闭包和前向规则推理。
 
 !!! info "知识图谱 vs 图流"
-    知识图谱使用 `graph` 操作的 `add_triple`、`query_triple`、`path` 等 action，侧重于**知识推理**。[图流操作](graph.md) 使用 `add_edge` 等 action，侧重于**加权关系管理**。
+    知识图谱使用 `graph` 操作的 `kg_add`、`kg_query`、`kg_path` 等 action，侧重于**知识推理**。[图流操作](graph.md) 使用 `add_edge` 等 action，侧重于**加权关系管理**。
 
 ---
 
@@ -11,21 +11,21 @@
 
 | `action` | 说明 | 关键参数 |
 |----------|------|----------|
-| `add_triple` | 添加三元组 | `data.subject`、`data.predicate`、`data.object` |
-| `query_triple` | 模式查询 | `data.subject` / `data.predicate` / `data.object` |
-| `path` | 多跳路径推理 | `data.from`、`data.to`、`data.predicates` |
+| `kg_add` | 添加三元组 | `data.subject`、`data.predicate`、`data.object` |
+| `kg_query` | 模式查询 | `data.subject` / `data.predicate` / `data.object` |
+| `kg_path` | 多跳路径推理 | `data.from`、`data.to`、`data.predicates` |
 | `transitive_closure` | 传递闭包 | `data.subject`、`data.predicate`、`data.max_depth` |
 | `forward_reason` | 前向规则推理 | `data.rules` |
-| `stats` | 统计信息 | — |
+| `kg_stats` | 统计信息 | — |
 
 ---
 
-## 二、add_triple — 添加三元组
+## 二、kg_add — 添加三元组
 
 ```json
 {
   "operation": "graph",
-  "action": "add_triple",
+  "action": "kg_add",
   "table": "knowledge",
   "data": {"subject": "北京", "predicate": "capital_of", "object": "中国"}
 }
@@ -36,7 +36,7 @@
 ```json
 {
   "operation": "graph",
-  "action": "add_triple",
+  "action": "kg_add",
   "table": "knowledge",
   "data": {
     "entries": [
@@ -50,12 +50,12 @@
 
 ---
 
-## 三、query_triple — 模式查询
+## 三、kg_query — 模式查询
 
 三个字段均可选，留空表示通配：
 
 ```json
-{"operation": "graph", "action": "query_triple", "table": "knowledge", "data": {"subject": "Rust"}}
+{"operation": "graph", "action": "kg_query", "table": "knowledge", "data": {"subject": "Rust"}}
 ```
 
 | 查询模式 | subject | predicate | object | 说明 |
@@ -67,14 +67,14 @@
 
 ---
 
-## 四、path — 多跳路径查询
+## 四、kg_path — 多跳路径查询
 
 沿谓词链进行多跳推理，发现间接关系：
 
 ```json
 {
   "operation": "graph",
-  "action": "path",
+  "action": "kg_path",
   "table": "knowledge",
   "data": {"from": "张三", "to": "项目A", "predicates": "是上级,管理"}
 }
@@ -132,10 +132,10 @@
 
 ---
 
-## 七、stats — 统计信息
+## 七、kg_stats — 统计信息
 
 ```json
-{"operation": "graph", "action": "stats", "table": "knowledge"}
+{"operation": "graph", "action": "kg_stats", "table": "knowledge"}
 // 返回：{"data": [{"num_triples": 1250, "num_entities": 480, "num_predicates": 15, "num_rules": 3}]}
 ```
 

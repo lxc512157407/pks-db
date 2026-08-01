@@ -88,10 +88,12 @@ pub fn mcp_tools() -> Vec<Value> {
                         "properties": {
                             "operation": {"const": "memory"},
                             "action": {"enum": ["remember", "recall", "forget"], "description": "记忆操作"},
-                            "key": {"type": "string", "description": "记忆键"},
-                            "value": {"description": "记忆内容（remember 时使用）"},
-                            "query": {"type": "string", "description": "搜索条件（recall 时使用）"},
-                            "scope": {"enum": ["session", "agent", "user"], "description": "作用域（默认 session）"}
+                            "data": {"type": "object", "description": "记忆内容（remember 时使用，如 {content, importance, tags}）"},
+                            "query_text": {"type": "string", "description": "搜索文本（recall 时使用）"},
+                            "filters": {"type": "object", "description": "过滤条件（forget 时使用）"},
+                            "top_k": {"type": "integer", "description": "recall 返回条数"},
+                            "scope": {"enum": ["session", "agent", "user"], "description": "作用域（默认 session）"},
+                            "ttl": {"type": "integer", "description": "存活秒数"}
                         },
                         "required": ["operation", "action"]
                     },
@@ -113,7 +115,7 @@ pub fn mcp_tools() -> Vec<Value> {
                         "type": "object",
                         "properties": {
                             "operation": {"const": "graph"},
-                            "action": {"enum": ["add_edge", "query_edge", "query_degree", "top_nodes", "add_triple", "query_triple", "path", "stats"], "description": "图操作类型"},
+                            "action": {"enum": ["add_edge", "query_edge", "query_degree", "top_nodes", "kg_add", "kg_query", "kg_path", "kg_stats"], "description": "图操作类型"},
                             "data": {"type": "object", "description": "操作参数（节点/边/三元组定义）"}
                         },
                         "required": ["operation", "action"]

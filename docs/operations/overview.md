@@ -60,7 +60,7 @@ DSQP v1.5 操作如何映射到旧版操作名：
 | Agent 记忆存取 | `memory` | `action`、`key`、`value` |
 | 数据变更实时通知 | `watch` | `action: "start/poll/stop"` |
 | 社交网络 / 推荐关系 | `graph` + `action: "add_edge"` | `data` |
-| 知识推理 / 三元组 | `graph` + `action: "add_triple"` | `data` |
+| 知识推理 / 三元组 | `graph` + `action: "kg_add"` | `data` |
 
 ---
 

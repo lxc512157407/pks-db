@@ -45,7 +45,7 @@ PKS-DB 涵盖从嵌入式存储到 AI Agent 记忆、从向量检索到信创加
 
     // Agent 回忆相关记忆
     {"operation": "memory", "action": "recall",
-     "query": "用户喜欢什么编程语言", "top_k": 5}
+     "query_text": "用户喜欢什么编程语言", "top_k": 5}
     ```
 
 ---
