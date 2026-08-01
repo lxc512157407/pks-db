@@ -175,6 +175,10 @@ async-trait = { version = "0.1", optional = true }
 
 # CPU 特性检测（RustCrypto 维护），用于 SM9 Fp2 AVX2 优化（Plan 21 §S21.9）
 cpufeatures = "0.2.12"
+# 全局分配器 — mimalloc: 多核高吞吐分配，减少 malloc 锁竞争
+mimalloc = "0.1"
+# FxHash — i64 key 快速哈希，替代 SipHash（内部 key 无 HashDoS 风险）
+rustc-hash = "2.0"
 
 # ⚠️ S14.7 信创插件暂不在此声明（避免循环依赖：pks-db ↔ pks-plugin-sec-xinchuang）
 # 待 Plan 18 抽出 pks-plugin-core crate 后，改为：

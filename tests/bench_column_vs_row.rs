@@ -14,8 +14,8 @@ use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 use std::sync::Arc;
 use std::time::Instant;
 
-const ROWS_PER_THREAD: usize = 50_000;
-const BATCH_SIZE: usize = 5_000;
+const ROWS_PER_THREAD: usize = 100_000;
+const BATCH_SIZE: usize = 10_000;
 
 fn make_entity(name: &str) -> EntityDef {
     let fields = vec![

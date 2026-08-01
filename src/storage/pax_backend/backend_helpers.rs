@@ -85,7 +85,7 @@ pub(super) fn apply_atomic_column_update(
     key: i64,
     atomic_data: &HashMap<String, Value>,
 ) {
-    if let Some(&(block_idx, offset)) = table.key_index.get(&key)
+    if let Some((block_idx, offset)) = table.key_index.get(key)
         && let Some(block) = table.blocks.get_mut(block_idx)
         && offset < block.row_count
         && !block.deleted[offset]
@@ -189,10 +189,7 @@ impl PaxBackend {
         let t = get_table_read(&tables, table)?;
         let matched_keys: Vec<i64> = t
             .key_index
-            .keys()
-            .filter(|&&k| k >= start && k <= end)
-            .copied()
-            .collect();
+            .collect_keys(|k| k >= start && k <= end);
         let mut rows = Vec::with_capacity(matched_keys.len());
         for key in matched_keys {
             if let Some(row) = t.get(key) {
@@ -303,6 +300,11 @@ impl PaxBackend {
         StorageBackend::scan_raw(&self.bitcask, table)
     }
 
+    /// 带格式字节的原始扫描 bitcask 热区
+    pub(super) fn scan_raw_fmt_bitcask(&self, table: &str) -> PksResult<Vec<(i64, u8, Vec<u8>)>> {
+        self.bitcask.scan_raw_fmt_impl(table)
+    }
+
     /// 范围扫描 bitcask 热区
     pub(super) fn scan_range_bitcask(
         &self,
@@ -342,45 +344,116 @@ impl PaxBackend {
 
     /// 将 bitcask 热区数据旋转成 pax 列存。
     ///
-    /// 流程：
-    /// 1. 持有 bitcask 锁，scan 获取热区快照
-    /// 2. 行转列写入 pax（insert_compact_batch）
-    /// 3. 逐条删除 bitcask 已旋转的 key（tombstone）
+    /// 零拷贝路径：直接调 engine.scan_direct_foreach，callback 里就地解码 V2 payload
+    /// 到 per-column accumulator，省掉 10 万次 to_vec 堆分配。
+    /// scan + build 合并成单遍，然后串行 register。
     ///
-    /// 旋转期间持有 bitcask 锁，阻塞新写入（低频操作，可接受）。
     /// 返回旋转的行数。
     pub fn rotate_hot_to_cold(&self, table: &str) -> PksResult<usize> {
-        // Phase 6: 热表跳过旋转（保留行存，点查快）
+        use crate::storage::binary_codec::FORMAT_V2;
+
         if self.is_table_hot(table) {
             return Ok(0);
         }
 
-        // 1. scan bitcask 热区快照
-        let hot_rows = StorageBackend::scan(&self.bitcask, table)?;
-
-        if hot_rows.is_empty() {
+        // 1. 扫描原始二进制（带格式标识，含 fallback 路径兼容 in-memory）
+        let raw_rows = self.scan_raw_fmt_bitcask(table)?;
+        if raw_rows.is_empty() {
             return Ok(0);
         }
+        let count = raw_rows.len();
 
-        let count = hot_rows.len();
+        // 2. 分离 V2/V3 行和 fallback 行
+        let mut v2_rows: Vec<(i64, &[u8])> = Vec::with_capacity(count);
+        let mut v3_rows: Vec<(i64, &[u8])> = Vec::new();
+        let mut fallback_keys: Vec<i64> = Vec::new();
 
-        // 2. 行转列写入 pax 列存
-        let batch: Vec<(i64, Vec<CompactValue>)> = hot_rows
-            .iter()
-            .map(|r| (r.key, r.values.to_vec()))
-            .collect();
+        for (key, fmt, payload) in &raw_rows {
+            if *fmt == FORMAT_V2 {
+                v2_rows.push((*key, payload.as_slice()));
+            } else if *fmt == crate::storage::binary_codec::FORMAT_V3 {
+                v3_rows.push((*key, payload.as_slice()));
+            } else {
+                fallback_keys.push(*key);
+            }
+        }
+
+        // 自适应 block 大小：数据量越大 block 越大，减少 register 次数
+        let total_binary_rows = v2_rows.len() + v3_rows.len();
+        let adaptive_bs = super::pax_table_write::adaptive_block_size(total_binary_rows);
 
         {
             let mut tables = write_tables(&self.tables)?;
             if let Some(t) = tables.get_mut(table) {
-                t.insert_compact_batch(batch);
+                use rayon::prelude::*;
+                // clone field_names/field_types 避免 borrow 冲突（register_block 需要 &mut t）
+                let field_names = t.field_names.clone();
+                let field_types = t.field_types.clone();
+
+                // P2: V3 无 tag 直解路径
+                if !v3_rows.is_empty() {
+                    let blocks: Vec<_> = v3_rows
+                        .par_chunks(adaptive_bs)
+                        .map(|chunk| {
+                            super::PaxTable::build_block_from_raw_v3(
+                                chunk, &field_names, &field_types,
+                            )
+                        })
+                        .collect();
+                    for block in blocks {
+                        t.register_block(block);
+                    }
+                }
+
+                // V2 直解路径
+                if !v2_rows.is_empty() {
+                    let blocks: Vec<_> = v2_rows
+                        .par_chunks(adaptive_bs)
+                        .map(|chunk| {
+                            super::PaxTable::build_block_from_raw_v2(
+                                chunk, &field_names, &field_types,
+                            )
+                        })
+                        .collect();
+                    for block in blocks {
+                        t.register_block(block);
+                    }
+                }
             }
         }
 
-        // 3. 清理 bitcask 热区（逐条 tombstone 删除）
-        for row in &hot_rows {
-            let _ = StorageBackend::delete_binary(&self.bitcask, table, row.key);
+        // 非 V2/V3 行走旧路径（少量自描述格式数据）
+        if !fallback_keys.is_empty() {
+            let hot_rows = StorageBackend::scan(&self.bitcask, table)?;
+            let batch: Vec<(i64, Vec<CompactValue>)> = hot_rows
+                .iter()
+                .filter(|r| fallback_keys.contains(&r.key))
+                .map(|r| (r.key, r.values.to_vec()))
+                .collect();
+            if !batch.is_empty() {
+                let mut tables = write_tables(&self.tables)?;
+                if let Some(t) = tables.get_mut(table) {
+                    t.insert_compact_batch(batch);
+                }
+            }
         }
+
+        // 3. 异步清理 bitcask 热区（P5: rayon 线程池替代每次 thread::spawn）
+        let engine = self.bitcask.engine.clone();
+        let table_name = table.to_string();
+        let delete_keys: Vec<i64> = raw_rows.iter().map(|(k, _, _)| *k).collect();
+        let key_count = delete_keys.len();
+        tracing::debug!("异步 delete: 表 {table_name} 待清理 {key_count} keys");
+        rayon::spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                for key in delete_keys {
+                    let _ = engine.remove(&table_name, &key.to_le_bytes());
+                }
+            }));
+            if result.is_err() {
+                tracing::error!("异步 delete 任务 panic，表 {table_name} 可能残留未清理的 keys");
+            }
+        });
 
         Ok(count)
     }
@@ -396,5 +469,97 @@ impl PaxBackend {
             total += self.rotate_hot_to_cold(name)?;
         }
         Ok(total)
+    }
+
+    /// P0: 大批量直接列写——CompactValue → PaxBlock → register，跳过 bitcask 全链路。
+    ///
+    /// 调用方需确保 `rows.len() >= BULK_THRESHOLD` 且表已存在于 pax_tables。
+    /// 返回 false 表示表不存在（调用方应回退 bitcask）。
+    pub(super) fn bulk_insert_columnar(
+        &self,
+        table: &str,
+        rows: &[(i64, &[CompactValue])],
+    ) -> bool {
+        let mut tables = match write_tables(&self.tables) {
+            Ok(t) => t,
+            Err(_) => return false,
+        };
+        let Some(t) = tables.get_mut(table) else {
+            return false;
+        };
+        t.dirty.mark_all_dirty();
+        let field_names = t.field_names.clone();
+        let field_types = t.field_types.clone();
+        let adaptive_bs = super::pax_table_write::adaptive_block_size(rows.len());
+        let base_block_idx = t.blocks.len();
+
+        // P9: 预分配 + 在 par_chunks 阶段并行 insert key_index
+        // parking_lot::Mutex 无竞争 ~2ns，16 shard 分散竞争
+        t.key_index.reserve(rows.len());
+        let key_index: &super::sharded_key_index::ShardedKeyIndex = &t.key_index;
+
+        use rayon::prelude::*;
+        let blocks: Vec<_> = rows
+            .par_chunks(adaptive_bs)
+            .enumerate()
+            .map(|(chunk_idx, chunk)| {
+                let block = super::PaxTable::build_block_generic(
+                    chunk,
+                    &field_names,
+                    &field_types,
+                );
+                let block_idx = base_block_idx + chunk_idx;
+                key_index.insert_block_keys(&block.keys, block_idx);
+                block
+            })
+            .collect();
+
+        t.register_blocks_batch(blocks);
+        true
+    }
+
+    /// 列式 typed 批量插入——零 CompactValue enum，纯 memcpy build
+    pub(super) fn bulk_insert_typed(
+        &self,
+        table: &str,
+        keys: &[i64],
+        columns: &[super::TypedColumnSlice<'_>],
+    ) -> bool {
+        let mut tables = match write_tables(&self.tables) {
+            Ok(t) => t,
+            Err(_) => return false,
+        };
+        let Some(t) = tables.get_mut(table) else {
+            return false;
+        };
+        t.dirty.mark_all_dirty();
+        let field_names = t.field_names.clone();
+        let adaptive_bs = super::pax_table_write::adaptive_block_size(keys.len());
+        let base_block_idx = t.blocks.len();
+
+        t.key_index.reserve(keys.len());
+        let key_index: &super::sharded_key_index::ShardedKeyIndex = &t.key_index;
+
+        use rayon::prelude::*;
+        let blocks: Vec<_> = keys
+            .par_chunks(adaptive_bs)
+            .enumerate()
+            .map(|(chunk_idx, chunk_keys)| {
+                let start = chunk_idx * adaptive_bs;
+                let end = start + chunk_keys.len();
+                let chunk_columns: Vec<_> = columns.iter().map(|c| c.slice(start, end)).collect();
+                let block = super::PaxTable::build_block_from_typed(
+                    chunk_keys,
+                    &chunk_columns,
+                    &field_names,
+                );
+                let block_idx = base_block_idx + chunk_idx;
+                key_index.insert_block_keys(&block.keys, block_idx);
+                block
+            })
+            .collect();
+
+        t.register_blocks_batch(blocks);
+        true
     }
 }

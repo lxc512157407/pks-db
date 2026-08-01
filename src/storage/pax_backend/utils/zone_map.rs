@@ -4,6 +4,7 @@ use crate::storage::columnar_store::ColumnValue;
 use crate::storage::pax_backend::pax_blocks::PaxBlock;
 use crate::storage::zone_map::ZoneMap;
 use serde_json::Value;
+use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 
 use super::type_convert::json_to_column_value;
@@ -109,7 +110,7 @@ fn value_family(v: &ColumnValue) -> u8 {
 pub fn block_may_match(
     block: &PaxBlock,
     filters: &HashMap<String, Value>,
-    field_index: &HashMap<String, usize>,
+    field_index: &FxHashMap<String, usize>,
 ) -> bool {
     for (field_name, filter_value) in filters {
         if let Some(&col_idx) = field_index.get(field_name)

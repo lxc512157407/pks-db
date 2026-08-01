@@ -77,11 +77,18 @@ fn decode_string_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
     if bytes.len() < 5 + len {
         return None;
     }
-    let s = String::from_utf8_lossy(&bytes[5..5 + len]).to_string();
-    let cv = SmallStr::new(&s)
-        .map(CompactValue::SmallStr)
-        .unwrap_or(CompactValue::String(s));
-    Some((cv, 5 + len))
+    // Q5: 避免 from_utf8_lossy → to_string() 双重分配
+    // 先尝试 SmallStr（inline 不分配），失败再走 String::from_utf8_lossy
+    let raw = &bytes[5..5 + len];
+    // SmallStr 装得下时，直接从 bytes 构造，零堆分配
+    if let Some(cv) = std::str::from_utf8(raw).ok().and_then(|s| {
+        SmallStr::new(s).map(CompactValue::SmallStr)
+    }) {
+        return Some((cv, 5 + len));
+    }
+    // SmallStr 装不下或非 UTF-8 → 走 lossy 转换
+    let cow = String::from_utf8_lossy(raw);
+    Some((CompactValue::String(cow.into_owned()), 5 + len))
 }
 
 /// 解码 JSON 数组

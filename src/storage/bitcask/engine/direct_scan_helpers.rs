@@ -176,7 +176,7 @@ impl super::PksEngine {
         };
         if let Ok(v) = self.vlog.read(&vref) {
             let fmt = v[0];
-            if v.len() > 9 && (fmt == format::FORMAT_BINCODE || fmt == format::FORMAT_V2) {
+            if v.len() > 9 && (fmt == format::FORMAT_BINCODE || fmt == format::FORMAT_V2 || fmt == crate::storage::binary_codec::FORMAT_V3) {
                 let key = i64::from_le_bytes(v[1..9].try_into().unwrap());
                 f(key, fmt, &v[9..]);
             }
@@ -203,7 +203,7 @@ impl super::PksEngine {
         if slice.len() >= value_end && value_len > 0 {
             let value_bytes = &slice[value_start..value_end];
             let fmt = value_bytes[0];
-            if value_bytes.len() > 9 && (fmt == format::FORMAT_BINCODE || fmt == format::FORMAT_V2)
+            if value_bytes.len() > 9 && (fmt == format::FORMAT_BINCODE || fmt == format::FORMAT_V2 || fmt == crate::storage::binary_codec::FORMAT_V3)
             {
                 let key = i64::from_le_bytes(value_bytes[1..9].try_into().unwrap());
                 f(key, fmt, &value_bytes[9..]);

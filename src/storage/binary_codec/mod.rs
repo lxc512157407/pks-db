@@ -19,6 +19,10 @@ pub mod simd;
 
 /// 二进制格式版本号
 pub const FORMAT_V2: u8 = 0x02;
+/// P2: schema 驱动无 tag 格式——有 schema 时省掉每 value 的 1B tag
+/// payload: [bitmap 8B][raw values in schema order, no tag bytes]
+/// I64: 8B XOR encoded | F64: 8B XOR encoded | Bool: 1B | String: 4B len + bytes
+pub const FORMAT_V3: u8 = 0x03;
 
 // 重新导出所有公共接口，保持与原始单文件模块的兼容性
 pub use batch_decode::{decode_batch_f64, decode_batch_i64};

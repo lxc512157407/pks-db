@@ -68,28 +68,28 @@ fn serialize_values_inner(
     schema_available: bool,
 ) -> Vec<u8> {
     if field_names.is_empty() || !schema_available || field_names.len() > 64 {
-        // 自描述格式
-        let mut payload = Vec::with_capacity(48);
+        // 自描述格式 — W7: 直接写进 data，不经过中间 payload Vec
         let num_fields = field_names.len().min(u32::MAX as usize) as u32;
-        payload.extend_from_slice(&num_fields.to_le_bytes());
+        // 先 push tag + key，再写 field count + names + values
+        let mut data = Vec::with_capacity(64);
+        data.push(FORMAT_BINCODE);
+        data.extend_from_slice(&key.to_le_bytes());
+        data.extend_from_slice(&num_fields.to_le_bytes());
         for (i, name) in field_names.iter().enumerate() {
             let name_bytes = name.as_bytes();
             let name_len = name_bytes.len().min(u16::MAX as usize) as u16;
-            payload.extend_from_slice(&name_len.to_le_bytes());
-            payload.extend_from_slice(&name_bytes[..name_len as usize]);
+            data.extend_from_slice(&name_len.to_le_bytes());
+            data.extend_from_slice(&name_bytes[..name_len as usize]);
             let val = values.get(i).unwrap_or(&CompactValue::Null);
-            crate::storage::binary_codec::encode_value_to_bytes(val, &mut payload);
+            crate::storage::binary_codec::encode_value_to_bytes(val, &mut data);
         }
-        let mut data = Vec::with_capacity(9 + payload.len());
-        data.push(FORMAT_BINCODE);
-        data.extend_from_slice(&key.to_le_bytes());
-        data.extend_from_slice(&payload);
         data
     } else {
-        // V2 bitmap 格式
+        // P2: V3 schema 驱动格式——有 schema 时省掉每 value 的 1B tag
+        // payload: [bitmap 8B][raw values in field order, type inferred from CompactValue]
         let num_fields = field_names.len();
         let mut bitmap: u64 = 0;
-        let mut values_buf = Vec::with_capacity(64);
+        let mut est_val_size = 0usize;
         for (i, val) in values.iter().enumerate() {
             if i >= num_fields {
                 break;
@@ -100,14 +100,44 @@ fn serialize_values_inner(
                 } else {
                     bitmap |= 1u64 << 63;
                 }
-                crate::storage::binary_codec::encode_value_to_bytes(val, &mut values_buf);
+                est_val_size += val.encoded_size_hint();
             }
         }
-        let mut data = Vec::with_capacity(1 + 8 + 8 + values_buf.len());
-        data.push(FORMAT_V2);
+        let mut data = Vec::with_capacity(1 + 8 + 8 + est_val_size);
+        data.push(crate::storage::binary_codec::FORMAT_V3);
         data.extend_from_slice(&key.to_le_bytes());
         data.extend_from_slice(&bitmap.to_le_bytes());
-        data.extend_from_slice(&values_buf);
+        // 按 CompactValue 运行时类型直接写裸字节（无 tag）
+        for (i, val) in values.iter().enumerate() {
+            if i >= num_fields {
+                break;
+            }
+            if !val.is_null() {
+                match val {
+                    CompactValue::I64(v) => data.extend_from_slice(&v.to_le_bytes()),
+                    CompactValue::U64(v) => data.extend_from_slice(&v.to_le_bytes()),
+                    CompactValue::F64(v) => data.extend_from_slice(&v.to_le_bytes()),
+                    CompactValue::Bool(v) => data.push(*v as u8),
+                    CompactValue::SmallStr(s) => {
+                        let bytes = s.as_str().as_bytes();
+                        data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                        data.extend_from_slice(bytes);
+                    }
+                    CompactValue::String(s) => {
+                        let bytes = s.as_bytes();
+                        data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                        data.extend_from_slice(bytes);
+                    }
+                    CompactValue::Json(v) => {
+                        let s = v.to_string();
+                        let bytes = s.as_bytes();
+                        data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                        data.extend_from_slice(bytes);
+                    }
+                    CompactValue::Null => {}
+                }
+            }
+        }
         data
     }
 }
@@ -169,6 +199,18 @@ pub fn deserialize_row_with_graph(
     table: &str,
     entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
 ) -> Option<Row> {
+    if bytes.is_empty() {
+        return None;
+    }
+    // P2: V3 格式需要 field_types 做 typeless decode
+    if bytes[0] == crate::storage::binary_codec::FORMAT_V3 && bytes.len() > 17 {
+        let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+        let shared_fn = super::super::utils::get_field_names(table, entity_graph);
+        let field_types: Vec<crate::entity::FieldType> = crate::entity::registry::get_entity(entity_graph, table)
+            .map(|e| e.fields.iter().map(|f| f.field_type.clone()).collect())
+            .unwrap_or_default();
+        return super::fast_scan::fast_scan_values_v3(key, &bytes[9..], &shared_fn, &field_types);
+    }
     let shared_fn = super::super::utils::get_field_names(table, entity_graph);
     deserialize_row_with_schema(bytes, &shared_fn)
 }

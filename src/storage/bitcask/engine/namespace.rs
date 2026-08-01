@@ -75,16 +75,18 @@ impl ShardedKeySet {
     }
 
     /// 批量插入（按分片分组，每分片只加一次写锁）
-    pub(crate) fn insert_batch(&self, keys: &[Vec<u8>]) {
-        let mut groups: Vec<Vec<&Vec<u8>>> = (0..LIVE_KEY_SHARDS).map(|_| Vec::new()).collect();
-        for key in keys {
-            groups[Self::shard_idx(key)].push(key);
+    /// W8: 消费 owned keys，move 进 shard 避免 clone
+    pub(crate) fn insert_batch(&self, mut keys: Vec<Vec<u8>>) {
+        let mut groups: Vec<Vec<usize>> = (0..LIVE_KEY_SHARDS).map(|_| Vec::new()).collect();
+        for (idx, key) in keys.iter().enumerate() {
+            groups[Self::shard_idx(key)].push(idx);
         }
         for (i, group) in groups.iter().enumerate() {
             if !group.is_empty() {
                 let mut shard = self.shards[i].write();
-                for key in group {
-                    shard.insert((*key).clone());
+                for &idx in group {
+                    // W8: mem::take 真正 move，零 clone
+                    shard.insert(std::mem::take(&mut keys[idx]));
                 }
             }
         }

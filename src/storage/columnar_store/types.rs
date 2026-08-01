@@ -41,12 +41,13 @@ pub struct VarLenBuffer {
 }
 
 impl VarLenBuffer {
-    /// 创建空 buffer，预分配 n 个元素的 offsets 空间
+    /// 创建空 buffer，预分配 n 个元素的 offsets + bytes 空间
     pub fn with_capacity(n: usize) -> Self {
         let mut offsets = Vec::with_capacity(n + 1);
         offsets.push(0);
         Self {
-            bytes: Vec::new(),
+            // B3b: 预分配 bytes（假设平均字符串长度 ~16B，避免多次 grow）
+            bytes: Vec::with_capacity(n * 16),
             offsets,
         }
     }

@@ -99,6 +99,23 @@ pub enum CompactValue {
     Json(Value),
 }
 
+impl CompactValue {
+    /// W7: 编码后字节预估——用于预分配容量，避免 Vec grow
+    #[inline]
+    pub fn encoded_size_hint(&self) -> usize {
+        match self {
+            CompactValue::Null => 1,
+            CompactValue::Bool(_) => 2,
+            CompactValue::I64(_) => 9,
+            CompactValue::U64(_) => 9,
+            CompactValue::F64(_) => 9,
+            CompactValue::SmallStr(s) => 5 + s.as_str().len(),
+            CompactValue::String(s) => 5 + s.len(),
+            CompactValue::Json(v) => 5 + v.to_string().len(), // 上界估计
+        }
+    }
+}
+
 impl std::fmt::Debug for CompactValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

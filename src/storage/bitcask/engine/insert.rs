@@ -189,7 +189,7 @@ impl super::PksEngine {
         if !new_key_indices.is_empty() {
             let keys_to_insert: Vec<Vec<u8>> =
                 new_key_indices.iter().map(|&i| pairs[i].0.clone()).collect();
-            ns.live_keys.insert_batch(&keys_to_insert);
+            ns.live_keys.insert_batch(keys_to_insert);
             ns.record_count
                 .fetch_add(new_key_indices.len() as u64, Ordering::AcqRel);
         }
@@ -323,8 +323,9 @@ impl super::PksEngine {
         }
 
         if !new_keys.is_empty() {
-            ns.live_keys.insert_batch(&new_keys);
-            ns.record_count.fetch_add(new_keys.len() as u64, Ordering::AcqRel);
+            let key_count = new_keys.len();
+            ns.live_keys.insert_batch(new_keys);
+            ns.record_count.fetch_add(key_count as u64, Ordering::AcqRel);
         }
 
         // 刷新 DirectIndex

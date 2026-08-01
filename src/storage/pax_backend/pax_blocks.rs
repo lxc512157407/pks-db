@@ -15,7 +15,7 @@ use std::sync::Arc;
 ///
 /// pending 非空时（未 finalize 的边缘路径）回退到旧 get+column_value_to_compact。
 #[inline]
-fn column_get_compact(col: &ColumnBlock, offset: usize) -> CompactValue {
+pub fn column_get_compact(col: &ColumnBlock, offset: usize) -> CompactValue {
     if offset >= col.row_count {
         return CompactValue::Null;
     }
@@ -126,12 +126,14 @@ fn str_to_compact(s: &str) -> CompactValue {
     }
 }
 
-/// 轻量 hex 编码（避免引入 hex crate）
+/// Q6: 查表 hex 编码（替代逐字节 format!("{:02x}")）
 #[inline]
 fn hex_encode(b: &[u8]) -> String {
+    const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(b.len() * 2);
     for byte in b {
-        s.push_str(&format!("{:02x}", byte));
+        s.push(HEX_CHARS[(byte >> 4) as usize] as char);
+        s.push(HEX_CHARS[(byte & 0xf) as usize] as char);
     }
     s
 }
@@ -155,6 +157,8 @@ pub struct PaxBlock {
     pub bloom: Option<FieldBloomFilters>,
     /// 是否已被 TieredStore 淘汰（数据在 Warm 层）
     pub evicted: bool,
+    /// M2: 缓存的内存估算（register 时算一次，避免每次 estimate 全列扫描）
+    pub estimated_size: usize,
 }
 
 impl PaxBlock {
@@ -167,6 +171,7 @@ impl PaxBlock {
             row_count: 0,
             bloom: None,
             evicted: false,
+            estimated_size: 0,
         }
     }
 
@@ -271,7 +276,7 @@ impl PaxBlock {
     }
 
     /// 点查：从指定行读取所有列，组装成 Row
-    pub fn get_row(&self, offset: usize, field_names: &[String]) -> Option<Row> {
+    pub fn get_row(&self, offset: usize, field_names: &Arc<Vec<String>>) -> Option<Row> {
         if offset >= self.row_count || self.deleted[offset] {
             return None;
         }
@@ -287,7 +292,7 @@ impl PaxBlock {
         }
         Some(Row {
             key,
-            field_names: Arc::new(field_names.to_vec()),
+            field_names: Arc::clone(field_names),
             values,
         })
     }

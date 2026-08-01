@@ -27,9 +27,19 @@ impl super::PaxTable {
             r
         };
 
-        // 扫描缓冲区
+        // 扫描缓冲区（Vec<Value> 按 schema 序，零 hash）
         for (key, values) in &self.buffer {
-            rows.push(super::utils::values_to_row(*key, values, &self.field_names));
+            rows.push(super::utils::vec_values_to_row(*key, values, &self.field_names));
+        }
+
+        // 扫描 buffer_compact（CompactValue 二进制路径，DSQP 协议写入未旋转的行）
+        let field_names_arc = &self.field_names_arc;
+        for (key, cvs) in &self.buffer_compact {
+            rows.push(super::utils::compact_slice_to_row(
+                *key,
+                cvs,
+                field_names_arc,
+            ));
         }
 
         rows
@@ -40,6 +50,9 @@ impl super::PaxTable {
         if fields.is_empty() {
             return self.scan_all();
         }
+
+        // Q3: fields Arc 缓存一次，所有行复用（替代每行 Arc::new(fields.to_vec())）
+        let field_names_arc: Arc<Vec<String>> = Arc::new(fields.to_vec());
 
         let col_indices: Vec<usize> = fields
             .iter()
@@ -60,19 +73,38 @@ impl super::PaxTable {
             r
         };
 
-        // 缓冲区投影
+        // 缓冲区投影（Vec<Value> 按 schema 序，用 field_index 零 hash）
         for (key, vals) in &self.buffer {
             let mut values = smallvec::smallvec![];
             for f in fields {
-                let cv = match vals.get(f) {
-                    Some(v) => CompactValue::from_json_value(v.clone()),
+                let cv = match self.field_index.get(f) {
+                    Some(&idx) => vals.get(idx)
+                        .map(|v| CompactValue::from_json_value(v.clone()))
+                        .unwrap_or(CompactValue::Null),
                     None => CompactValue::Null,
                 };
                 values.push(cv);
             }
             rows.push(Row {
                 key: *key,
-                field_names: Arc::new(fields.to_vec()),
+                field_names: Arc::clone(&field_names_arc),
+                values,
+            });
+        }
+
+        // buffer_compact 投影（CompactValue 二进制路径）
+        for (key, cvs) in &self.buffer_compact {
+            let mut values = smallvec::smallvec![];
+            for f in fields {
+                let cv = match self.field_index.get(f) {
+                    Some(&idx) => cvs.get(idx).cloned().unwrap_or(CompactValue::Null),
+                    None => CompactValue::Null,
+                };
+                values.push(cv);
+            }
+            rows.push(Row {
+                key: *key,
+                field_names: Arc::clone(&field_names_arc),
                 values,
             });
         }
@@ -84,7 +116,7 @@ impl super::PaxTable {
     pub fn scan_filtered(&self, filters: &HashMap<String, Value>) -> Vec<Row> {
         let candidates = self.aeris_candidate_blocks(filters);
         let filter_specs = self.precompute_filter_specs(filters);
-        let field_names_arc = Arc::new(self.field_names.clone());
+        let field_names_arc = Arc::clone(&self.field_names_arc);
         let num_fields = self.field_names.len();
 
         let threshold = adaptive_threshold();

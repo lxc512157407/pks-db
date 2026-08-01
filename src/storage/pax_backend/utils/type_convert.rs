@@ -60,8 +60,21 @@ pub fn values_to_row(key: i64, values: &HashMap<String, Value>, field_names: &[S
     }
 }
 
+/// Vec<Value>（按 schema 字段顺序）→ Row，零 hash lookup，直接 index。
+pub fn vec_values_to_row(key: i64, values: &[Value], field_names: &[String]) -> Row {
+    let row_values: smallvec::SmallVec<[_; 8]> = values
+        .iter()
+        .map(|v| CompactValue::from_json_value(v.clone()))
+        .collect();
+    Row {
+        key,
+        field_names: Arc::new(field_names.to_vec()),
+        values: row_values,
+    }
+}
+
 /// &[CompactValue] → Row（零转换，CompactValue 即用户物化格式）
-pub fn compact_slice_to_row(key: i64, cvs: &[CompactValue], field_names: &[String]) -> Row {
+pub fn compact_slice_to_row(key: i64, cvs: &[CompactValue], field_names: &Arc<Vec<String>>) -> Row {
     let mut row_values = smallvec::smallvec![];
     for (i, _fname) in field_names.iter().enumerate() {
         let cv = cvs.get(i).cloned().unwrap_or(CompactValue::Null);
@@ -69,7 +82,7 @@ pub fn compact_slice_to_row(key: i64, cvs: &[CompactValue], field_names: &[Strin
     }
     Row {
         key,
-        field_names: Arc::new(field_names.to_vec()),
+        field_names: Arc::clone(field_names),
         values: row_values,
     }
 }

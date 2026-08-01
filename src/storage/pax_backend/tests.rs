@@ -67,6 +67,219 @@ fn test_pax_insert_and_get() {
     assert_eq!(row.get("name").unwrap().as_str(), Some("user_1"));
 }
 
+/// V2 二进制直解路径性能测试：10 万行 insert_binary → rotate_hot_to_cold
+#[test]
+#[ignore]
+fn bench_v2_direct_decode_100k() {
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+
+    let n = 1_000_000i64;
+    // 写入热区（V2 二进制格式）—— 批量路径
+    let t0 = std::time::Instant::now();
+    let batch_size = 10_000;
+    for start in (0..n).step_by(batch_size) {
+        let end = (start + batch_size as i64).min(n);
+        let rows: Vec<(i64, Vec<CompactValue>)> = (start..end)
+            .map(|i| (
+                i,
+                vec![
+                    CompactValue::I64(i),
+                    CompactValue::String(format!("user_{i}")),
+                    CompactValue::I64(25 + i % 50),
+                    CompactValue::F64(50000.0 + i as f64 * 100.0),
+                    CompactValue::String("active".into()),
+                ],
+            ))
+            .collect();
+        let refs: Vec<(i64, &[CompactValue])> = rows.iter()
+            .map(|(k, v)| (*k, v.as_slice()))
+            .collect();
+        backend.insert_many_binary("users", &refs).unwrap();
+    }
+    let write_us = t0.elapsed().as_micros();
+
+    // rotate：V2 直解 → 列存 block
+    let t1 = std::time::Instant::now();
+    let count = backend.rotate_hot_to_cold("users").unwrap();
+    let rotate_us = t1.elapsed().as_micros();
+
+    // 验证正确性
+    assert!(count > 0, "rotate 应返回写入行数");
+    let row = backend.get("users", 999999).unwrap().unwrap();
+    assert_eq!(row.key, 999999);
+    assert_eq!(row.get("name").unwrap().as_str(), Some("user_999999"));
+
+    eprintln!(
+        "\n===== V2 直解 bench (批量写入) =====\n  写入热区: {} rows in {:.1} ms ({:.0} rows/s)\n  rotate (V2直解): {:.1} ms ({:.0} rows/s)\n  总计: {:.1} ms\n",
+        n,
+        write_us as f64 / 1000.0,
+        n as f64 / (write_us as f64 / 1_000_000.0),
+        rotate_us as f64 / 1000.0,
+        count as f64 / (rotate_us as f64 / 1_000_000.0),
+        (write_us + rotate_us) as f64 / 1000.0,
+    );
+}
+
+/// rotate 阶段分解 bench：scan / build / register / delete 各占多少
+#[test]
+#[ignore]
+fn bench_rotate_stages_100k() {
+    use crate::storage::binary_codec::FORMAT_V2;
+    use crate::storage::columnar_store::BLOCK_SIZE;
+    use crate::storage::pks_backend::StorageBackend;
+
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+
+    let n = 1_000_000i64;
+    // 批量写入热区
+    let batch_size = 10_000;
+    for start in (0..n).step_by(batch_size) {
+        let end = (start + batch_size as i64).min(n);
+        let rows: Vec<(i64, Vec<CompactValue>)> = (start..end)
+            .map(|i| (
+                i,
+                vec![
+                    CompactValue::I64(i),
+                    CompactValue::String(format!("user_{i}")),
+                    CompactValue::I64(25 + i % 50),
+                    CompactValue::F64(50000.0 + i as f64 * 100.0),
+                    CompactValue::String("active".into()),
+                ],
+            ))
+            .collect();
+        let refs: Vec<(i64, &[CompactValue])> = rows.iter()
+            .map(|(k, v)| (*k, v.as_slice()))
+            .collect();
+        backend.insert_many_binary("users", &refs).unwrap();
+    }
+
+    // --- 阶段 1: scan ---
+    let t_scan = std::time::Instant::now();
+    let raw_rows = backend.scan_raw_fmt_bitcask("users").unwrap();
+    let scan_ms = t_scan.elapsed().as_secs_f64() * 1000.0;
+
+    // --- 阶段 2: build blocks ---
+    let mut v2_rows: Vec<(i64, &[u8])> = Vec::with_capacity(raw_rows.len());
+    for (key, fmt, payload) in &raw_rows {
+        if *fmt == FORMAT_V2 {
+            v2_rows.push((*key, payload.as_slice()));
+        }
+    }
+
+    let t_build = std::time::Instant::now();
+    let tables = backend.tables.read();
+    let t = tables.get("users").unwrap();
+    use rayon::prelude::*;
+    let blocks: Vec<_> = v2_rows
+        .par_chunks(BLOCK_SIZE)
+        .map(|chunk| crate::storage::pax_backend::PaxTable::build_block_from_raw_v2(
+            chunk, &t.field_names, &t.field_types,
+        ))
+        .collect();
+    drop(tables);
+    let build_ms = t_build.elapsed().as_secs_f64() * 1000.0;
+
+    // --- 阶段 3: register ---
+    let t_reg = std::time::Instant::now();
+    {
+        let mut tables = backend.tables.write();
+        let t = tables.get_mut("users").unwrap();
+        for block in blocks {
+            t.register_block(block);
+        }
+    }
+    let reg_ms = t_reg.elapsed().as_secs_f64() * 1000.0;
+
+    // --- 阶段 4: delete（生产路径已异步，这里仅记录参考） ---
+    let t_del = std::time::Instant::now();
+    for (key, _, _) in &raw_rows {
+        let _ = StorageBackend::delete_binary(&backend.bitcask, "users", *key);
+    }
+    let del_ms = t_del.elapsed().as_secs_f64() * 1000.0;
+
+    // 生产同步路径 = scan + build + register（delete 已异步不阻塞）
+    let sync_ms = scan_ms + build_ms + reg_ms;
+    eprintln!(
+        "\n===== rotate 阶段分解 ({} rows) =====\n  scan (含 to_vec):  {:>7.1} ms  ({:.0}%)\n  build (par_chunks): {:>7.1} ms  ({:.0}%)\n  register:           {:>7.1} ms  ({:.0}%)\n  --- 以上为生产同步路径: {:.1} ms ---\n  delete (异步,参考):  {:>7.1} ms\n",
+        n,
+        scan_ms, scan_ms / sync_ms * 100.0,
+        build_ms, build_ms / sync_ms * 100.0,
+        reg_ms, reg_ms / sync_ms * 100.0,
+        sync_ms,
+        del_ms,
+    );
+}
+
+/// 写入热区分解 bench：serialize vs WAL append vs index update
+#[test]
+#[ignore]
+fn bench_write_stages_1m() {
+    use crate::storage::bitcask_backend::serialize::row_codec::serialize_values_safe;
+    use crate::storage::pks_backend::StorageBackend;
+
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+
+    let n = 1_000_000i64;
+    let batch_size = 10_000;
+
+    // 准备所有行数据
+    let all_rows: Vec<(i64, Vec<CompactValue>)> = (0..n)
+        .map(|i| (
+            i,
+            vec![
+                CompactValue::I64(i),
+                CompactValue::String(format!("user_{i}")),
+                CompactValue::I64(25 + i % 50),
+                CompactValue::F64(50000.0 + i as f64 * 100.0),
+                CompactValue::String("active".into()),
+            ],
+        ))
+        .collect();
+
+    let field_names: Vec<String> = backend.tables.read()
+        .get("users").unwrap().field_names.clone();
+    let schema_available = true;
+
+    // --- 阶段 1: 纯 serialize（CompactValue → V2 binary）---
+    let t_ser = std::time::Instant::now();
+    let mut all_payloads: Vec<Vec<u8>> = Vec::with_capacity(n as usize);
+    for (key, values) in &all_rows {
+        let data = serialize_values_safe(*key, &field_names, values, schema_available);
+        all_payloads.push(data);
+    }
+    let ser_ms = t_ser.elapsed().as_secs_f64() * 1000.0;
+
+    // --- 阶段 2: 纯 WAL append（engine.insert_many）---
+    // 准备 sealed pairs
+    let t_seal = std::time::Instant::now();
+    let pairs: Vec<(Vec<u8>, Vec<u8>)> = all_payloads.iter()
+        .zip(all_rows.iter())
+        .map(|(data, (key, _))| {
+            let sealed = backend.bitcask.seal_value_bytes(data).unwrap();
+            (key.to_le_bytes().to_vec(), sealed)
+        })
+        .collect();
+    let seal_ms = t_seal.elapsed().as_secs_f64() * 1000.0;
+
+    let t_wal = std::time::Instant::now();
+    for chunk in pairs.chunks(batch_size) {
+        let _ = backend.bitcask.engine.insert_many("users", chunk);
+    }
+    let wal_ms = t_wal.elapsed().as_secs_f64() * 1000.0;
+
+    eprintln!(
+        "\n===== 写入热区分解 ({} rows) =====\n  serialize (CompactValue→V2): {:>7.1} ms  ({:.0}%)\n  seal (加密/封装):            {:>7.1} ms  ({:.0}%)\n  WAL append (insert_many):    {:>7.1} ms  ({:.0}%)\n  总计:                        {:>7.1} ms\n",
+        n,
+        ser_ms, ser_ms / (ser_ms + seal_ms + wal_ms) * 100.0,
+        seal_ms, seal_ms / (ser_ms + seal_ms + wal_ms) * 100.0,
+        wal_ms, wal_ms / (ser_ms + seal_ms + wal_ms) * 100.0,
+        ser_ms + seal_ms + wal_ms,
+    );
+}
+
 #[test]
 fn test_pax_rotate_and_get() {
     let backend = PaxBackend::new();

@@ -76,11 +76,8 @@ impl super::PaxTable {
     ) -> smallvec::SmallVec<[CompactValue; 8]> {
         let mut values = smallvec::SmallVec::with_capacity(num_fields);
         for ci in 0..num_fields {
-            let cv = if ci < block.columns.len() && offset < block.columns[ci].row_count {
-                block.columns[ci]
-                    .get(offset)
-                    .map(|v| super::utils::column_value_to_compact(&v))
-                    .unwrap_or(CompactValue::Null)
+            let cv = if ci < block.columns.len() {
+                super::pax_blocks::column_get_compact(&block.columns[ci], offset)
             } else {
                 CompactValue::Null
             };
@@ -193,10 +190,8 @@ impl super::PaxTable {
             }
             let matched = filter_specs.iter().all(|(col_idx, op)| {
                 if *col_idx < block.columns.len() && offset < block.columns[*col_idx].row_count {
-                    let cv = block.columns[*col_idx]
-                        .get(offset)
-                        .map(|v| super::utils::column_value_to_compact(&v))
-                        .unwrap_or(CompactValue::Null);
+                    // Q9: column_get_compact 直达 CompactValue，绕过 ColumnValue 28 变体 enum
+                    let cv = super::pax_blocks::column_get_compact(&block.columns[*col_idx], offset);
                     crate::storage::pks_backend::utils::eval_filter_op(&cv, op)
                 } else {
                     false
@@ -247,7 +242,15 @@ impl super::PaxTable {
     pub(super) fn scan_buffer_filtered(&self, filters: &HashMap<String, Value>) -> Vec<Row> {
         let mut rows = Vec::new();
         for (key, vals) in &self.buffer {
-            let row = super::utils::values_to_row(*key, vals, &self.field_names);
+            let row = super::utils::vec_values_to_row(*key, vals, &self.field_names);
+            if super::utils::row_matches_filters(&row, filters) {
+                rows.push(row);
+            }
+        }
+        // buffer_compact（CompactValue 二进制路径）
+        let field_names_arc = &self.field_names_arc;
+        for (key, cvs) in &self.buffer_compact {
+            let row = super::utils::compact_slice_to_row(*key, cvs, field_names_arc);
             if super::utils::row_matches_filters(&row, filters) {
                 rows.push(row);
             }

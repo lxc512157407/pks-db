@@ -191,13 +191,23 @@ impl StorageBackend for PaxBackend {
         crate::storage::pks_backend::StorageBackend::insert_binary(&self.bitcask, table, key, values)
     }
 
-    /// 批量二进制写入——覆盖 trait 默认实现：
-    /// 一次循环写 WAL + 一次写锁 + 一次性批量旋转（百万级快速路径）
+    /// 批量二进制写入——P0 阈值分流：
+    /// - 大批量 (≥8192 行) 且无活跃事务：直接构建列存 PaxBlock 并 register，跳过 bitcask 全链路
+    /// - 小批量或有活跃事务：走 bitcask 行存热区（低延迟点查友好 + 事务安全）
     fn insert_many_binary(
         &self,
         table: &str,
         rows: &[(i64, &[CompactValue])],
     ) -> PksResult<()> {
+        const BULK_THRESHOLD: usize = 8192;
+        // 事务安全：有活跃事务时降级走 bitcask（直接列写不记快照，无法回滚）
+        let has_active_txn = !self.transactions.read().is_empty();
+        if !has_active_txn
+            && rows.len() >= BULK_THRESHOLD
+            && self.bulk_insert_columnar(table, rows)
+        {
+            return Ok(());
+        }
         crate::storage::pks_backend::StorageBackend::insert_many_binary(&self.bitcask, table, rows)
     }
 
@@ -362,13 +372,19 @@ impl StorageBackend for PaxBackend {
     }
 
     fn count(&self, table: &str) -> PksResult<u64> {
-        let pax_rows = self.do_scan(table)?;
-        let hot_rows = self.scan_bitcask(table)?;
-        let mut keys: std::collections::HashSet<i64> = pax_rows.iter().map(|r| r.key).collect();
-        for r in &hot_rows {
-            keys.insert(r.key);
+        // Q1: 直接用 key_index.len()，跳过全表 scan + HashSet 去重
+        let tables = read_tables(&self.tables)?;
+        if let Some(t) = tables.get(table) {
+            // key_index 已含 blocks + buffer 已注册的 keys
+            // 但 buffer/buffer_compact 未旋转的行不在 key_index 中，需补上
+            let compact_unflushed = t.buffer_compact.len();
+            let json_unflushed = t.buffer.len();
+            return Ok((t.key_index.len() + compact_unflushed + json_unflushed) as u64);
         }
-        Ok(keys.len() as u64)
+        // 表不在 pax_tables，回退 bitcask
+        drop(tables);
+        let hot_rows = self.scan_bitcask(table)?;
+        Ok(hot_rows.len() as u64)
     }
 
     fn list_tables(&self) -> PksResult<Vec<String>> {

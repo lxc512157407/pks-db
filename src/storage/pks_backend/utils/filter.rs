@@ -245,6 +245,15 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
 
 /// SQL LIKE 模式匹配（通配符 % 和 _）
 pub(crate) fn wildcard_match(s: &str, pattern: &str) -> bool {
+    wildcard_match_impl(s, pattern, 0)
+}
+
+fn wildcard_match_impl(s: &str, pattern: &str, depth: u32) -> bool {
+    // P6c: 递归深度限制——恶意 pattern（大量 %）可导致指数递归
+    const MAX_DEPTH: u32 = 64;
+    if depth > MAX_DEPTH {
+        return false;
+    }
     if !pattern.contains('%') && !pattern.contains('_') {
         return s == pattern;
     }
@@ -266,7 +275,7 @@ pub(crate) fn wildcard_match(s: &str, pattern: &str) -> bool {
                 }
                 // % 匹配零到多个字符，按字符维度逐个尝试递归
                 while ci < s_bounds.len() {
-                    if wildcard_match(&s[s_bounds[ci]..], &pattern[pi..]) {
+                    if wildcard_match_impl(&s[s_bounds[ci]..], &pattern[pi..], depth + 1) {
                         return true;
                     }
                     ci += 1;

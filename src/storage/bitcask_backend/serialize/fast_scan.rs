@@ -61,6 +61,84 @@ pub fn fast_scan_values_v2(key: i64, data: &[u8], shared_fn: &Arc<Vec<String>>) 
     Some(Row::with_shared_fields(key, shared_fn.clone(), values))
 }
 
+/// P2: V3 格式解码——无 tag，按 field_types 直读 raw LE
+/// data 布局: [bitmap 8B][raw values in field order]
+#[doc(hidden)]
+pub fn fast_scan_values_v3(
+    key: i64,
+    data: &[u8],
+    shared_fn: &Arc<Vec<String>>,
+    field_types: &[crate::entity::FieldType],
+) -> Option<Row> {
+    if data.len() < 8 {
+        return None;
+    }
+    let bitmap = u64::from_le_bytes(data[0..8].try_into().ok()?);
+    let num_fields = shared_fn.len();
+    let mut pos = 8;
+    let mut values = SmallVec::with_capacity(num_fields);
+
+    for i in 0..num_fields {
+        let present = i < 64 && (bitmap >> i) & 1 == 1;
+        if !present {
+            values.push(CompactValue::Null);
+            continue;
+        }
+        // 按 field_types 直读，无 tag
+        let ft = field_types.get(i).cloned().unwrap_or(crate::entity::FieldType::String);
+        let cv = match ft {
+            crate::entity::FieldType::I64 => {
+                if pos + 8 <= data.len() {
+                    let val = i64::from_le_bytes(data[pos..pos + 8].try_into().ok()?);
+                    pos += 8;
+                    CompactValue::I64(val)
+                } else {
+                    CompactValue::Null
+                }
+            }
+            crate::entity::FieldType::F64 => {
+                if pos + 8 <= data.len() {
+                    let val = f64::from_le_bytes(data[pos..pos + 8].try_into().ok()?);
+                    pos += 8;
+                    CompactValue::F64(val)
+                } else {
+                    CompactValue::Null
+                }
+            }
+            crate::entity::FieldType::Bool => {
+                if pos < data.len() {
+                    let val = data[pos] != 0;
+                    pos += 1;
+                    CompactValue::Bool(val)
+                } else {
+                    CompactValue::Null
+                }
+            }
+            _ => {
+                // String / Json / other: 4B len + bytes
+                if pos + 4 <= data.len() {
+                    let len = u32::from_le_bytes(data[pos..pos + 4].try_into().ok()?) as usize;
+                    pos += 4;
+                    if pos + len <= data.len() {
+                        let s = std::str::from_utf8(&data[pos..pos + len]).ok()?;
+                        pos += len;
+                        crate::storage::pks_backend::types::SmallStr::new(s)
+                            .map(CompactValue::SmallStr)
+                            .unwrap_or_else(|| CompactValue::String(s.to_string()))
+                    } else {
+                        CompactValue::Null
+                    }
+                } else {
+                    CompactValue::Null
+                }
+            }
+        };
+        values.push(cv);
+    }
+
+    Some(Row::with_shared_fields(key, shared_fn.clone(), values))
+}
+
 /// V2 投影解码（data 不含格式标识和 key）
 #[doc(hidden)]
 pub fn fast_scan_values_v2_projected(

@@ -23,6 +23,10 @@
 // S11.12: 抑制 rustdoc 对泛型 <u8>/<id> 等的 HTML tag 误报
 #![allow(rustdoc::invalid_html_tags)]
 
+// 全局分配器：mimalloc — 多核高吞吐，减少 malloc 锁竞争
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub mod cache;
 pub mod cli;
 pub mod config;

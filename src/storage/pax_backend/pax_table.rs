@@ -9,8 +9,11 @@ use crate::storage::pax_double_buffer::DirtyBitmap;
 use crate::storage::pax_incremental::BlockDirtyMap;
 use crate::storage::pks_backend::{CompactValue, Row};
 use crate::storage::tiered_store::TieredStore;
+use super::sharded_key_index::ShardedKeyIndex;
 use serde_json::Value;
+use rustc_hash::FxHashMap;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ========================================================================
 // PaxTable — 一张表的 PAX 存储
@@ -20,18 +23,20 @@ use std::collections::HashMap;
 pub struct PaxTable {
     /// 表 schema
     pub field_names: Vec<String>,
+    /// field_names 的 Arc 缓存，所有 Row 物化复用，避免每次 clone Vec<String>
+    pub field_names_arc: Arc<Vec<String>>,
     /// 字段类型（schema 驱动写入快速路径，零推断一遍扫描）
     pub field_types: Vec<FieldType>,
     /// field_name → field_index 映射
-    pub field_index: HashMap<String, usize>,
+    pub field_index: FxHashMap<String, usize>,
     /// 已旋转的列式块
     pub blocks: Vec<super::pax_blocks::PaxBlock>,
-    /// 写缓冲区（行格式，攒满后旋转）
-    pub buffer: Vec<(i64, HashMap<String, Value>)>,
+    /// 写缓冲区（按 schema 字段顺序排列的 Vec<Value>，零 hash lookup）
+    pub buffer: Vec<(i64, Vec<Value>)>,
     /// Binary write buffer (CompactValue 直通，零 ColumnValue 中转)
     pub buffer_compact: Vec<(i64, Vec<CompactValue>)>,
-    /// key → (block_idx, row_offset) 索引
-    pub key_index: HashMap<i64, (usize, usize)>,
+    /// key → (block_idx, row_offset) 索引（P9: 分片哈希，并行写入）
+    pub key_index: ShardedKeyIndex,
     /// 总行数（含已删除）
     pub total_rows: usize,
     /// Aeris Filter — 自适应范围过滤器
@@ -48,20 +53,22 @@ impl PaxTable {
     /// 创建新的 PAX 表
     pub fn new(entity: &EntityDef) -> Self {
         let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+        let field_names_arc = Arc::new(field_names.clone());
         let field_types: Vec<FieldType> = entity.fields.iter().map(|f| f.field_type.clone()).collect();
-        let field_index: HashMap<String, usize> = field_names
+        let field_index: FxHashMap<String, usize> = field_names
             .iter()
             .enumerate()
             .map(|(i, name)| (name.clone(), i))
             .collect();
         PaxTable {
             field_names,
+            field_names_arc,
             field_types,
             field_index,
             blocks: Vec::new(),
             buffer: Vec::with_capacity(BLOCK_SIZE),
             buffer_compact: Vec::with_capacity(BLOCK_SIZE),
-            key_index: HashMap::new(),
+            key_index: ShardedKeyIndex::new(),
             total_rows: 0,
             aeris: AerisFilter::new(),
             dirty: DirtyBitmap::new(entity.fields.len()),
@@ -70,9 +77,16 @@ impl PaxTable {
         }
     }
 
-    /// 写入一行到缓冲区，满则旋转
-    pub fn insert_row(&mut self, key: i64, values: HashMap<String, Value>) {
-        self.buffer.push((key, values));
+    /// 写入一行到缓冲区，满则旋转。
+    /// HashMap 在入口处一次性转成 Vec<Value>（按 schema 字段顺序），
+    /// 后续 flush_buffer/build_block 全用 index 访问，零 hash。
+    pub fn insert_row(&mut self, key: i64, mut values: HashMap<String, Value>) {
+        let vec: Vec<Value> = self
+            .field_names
+            .iter()
+            .map(|fname| values.remove(fname).unwrap_or(Value::Null))
+            .collect();
+        self.buffer.push((key, vec));
         self.dirty.mark_all_dirty();
 
         if self.buffer.len() >= BLOCK_SIZE {
@@ -100,24 +114,29 @@ impl PaxTable {
                 return Some(super::utils::compact_slice_to_row(
                     key,
                     cvs,
-                    &self.field_names,
+                    &self.field_names_arc,
                 ));
             }
         }
 
-        // JSON 缓冲区：兼容旧路径/测试代码的 insert_row 写入。
+        // JSON 缓冲区：Vec<Value> 按 schema 字段顺序，零 hash 直接 index。
         for (k, values) in self.buffer.iter().rev() {
             if *k == key {
-                let row = super::utils::values_to_row(key, values, &self.field_names);
-                return Some(row);
+                let row_values: smallvec::SmallVec<[_; 8]> =
+                    values.iter().map(|v| CompactValue::from_json_value(v.clone())).collect();
+                return Some(Row {
+                    key,
+                    field_names: Arc::clone(&self.field_names_arc),
+                    values: row_values,
+                });
             }
         }
 
         // 已旋转的列式块：key_index 定位 (block_idx, offset)，O(1) 索引 + 单行旋转。
-        if let Some(&(block_idx, offset)) = self.key_index.get(&key)
+        if let Some((block_idx, offset)) = self.key_index.get(key)
             && let Some(block) = self.blocks.get(block_idx)
         {
-            return block.get_row(offset, &self.field_names);
+            return block.get_row(offset, &self.field_names_arc);
         }
 
         None
@@ -131,7 +150,7 @@ impl PaxTable {
         self.flush_buffer_compact();
         self.flush_buffer();
 
-        if let Some(&(block_idx, offset)) = self.key_index.get(&key)
+        if let Some((block_idx, offset)) = self.key_index.get(key)
             && let Some(block) = self.blocks.get_mut(block_idx)
             && offset < block.row_count
             && !block.deleted[offset]
@@ -161,13 +180,13 @@ impl PaxTable {
         self.flush_buffer_compact();
         self.flush_buffer();
 
-        if let Some(&(block_idx, offset)) = self.key_index.get(&key)
+        if let Some((block_idx, offset)) = self.key_index.get(key)
             && let Some(block) = self.blocks.get_mut(block_idx)
             && offset < block.row_count
             && !block.deleted[offset]
         {
             block.deleted[offset] = true;
-            self.key_index.remove(&key);
+            self.key_index.remove(key);
             self.block_dirty.mark_block_dirty(block_idx);
             return true;
         }

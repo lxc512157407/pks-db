@@ -110,7 +110,8 @@ impl BitcaskBackend {
                 // （process_inline_insert/process_vlog_insert）保持格式覆盖一致。
                 if !value_bytes.is_empty()
                     && (value_bytes[0] == crate::storage::bitcask::format::FORMAT_BINCODE
-                        || value_bytes[0] == crate::storage::bitcask::format::FORMAT_V2)
+                        || value_bytes[0] == crate::storage::bitcask::format::FORMAT_V2
+                        || value_bytes[0] == crate::storage::binary_codec::FORMAT_V3)
                     && value_bytes.len() > 9
                 {
                     if let Ok(key_bytes) = value_bytes[1..9].try_into() {
@@ -128,6 +129,39 @@ impl BitcaskBackend {
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         result.sort_unstable_by_key(|(k, _)| *k);
+        Ok(result)
+    }
+
+    /// 带格式字节的原始扫描：返回 (key, fmt, payload)
+    ///
+    /// 用于 rotate_hot_to_cold 直解路径，需要 fmt 区分 V2 / 自描述格式。
+    pub(crate) fn scan_raw_fmt_impl(&self, table: &str) -> PksResult<Vec<(i64, u8, Vec<u8>)>> {
+        // rotate 专用路径：key_index 是 HashMap，block 内 key 不需要排序。
+        // 去掉 sort 省 O(N log N)，10 万行约省 15-30ms。
+        if self.secure_provider.is_none() {
+            if let Ok(result) = self.engine.scan_raw_fmt_direct(table) {
+                return Ok(result);
+            }
+        }
+        let mut result: Vec<(i64, u8, Vec<u8>)> = Vec::new();
+        self.engine
+            .for_each_value(table, |value_bytes| {
+                let opened = self.open_value_bytes(value_bytes);
+                let value_bytes = opened.as_deref().unwrap_or(value_bytes);
+                if !value_bytes.is_empty()
+                    && (value_bytes[0] == crate::storage::bitcask::format::FORMAT_BINCODE
+                        || value_bytes[0] == crate::storage::bitcask::format::FORMAT_V2)
+                    && value_bytes.len() > 9
+                {
+                    if let Ok(key_bytes) = value_bytes[1..9].try_into() {
+                        let key = i64::from_le_bytes(key_bytes);
+                        let fmt = value_bytes[0];
+                        let raw = value_bytes[9..].to_vec();
+                        result.push((key, fmt, raw));
+                    }
+                }
+            })
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
         Ok(result)
     }
 }

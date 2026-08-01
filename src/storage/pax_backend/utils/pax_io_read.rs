@@ -39,6 +39,7 @@ pub fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<
             row_count,
             bloom: None,
             evicted: false,
+            estimated_size: 0,
         },
         pos,
     ))
