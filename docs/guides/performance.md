@@ -3,7 +3,7 @@
 本指南介绍 PKS-DB 的性能调优方法，涵盖 Bitcask 引擎调优、缓存配置、HNSW 参数调优、批量插入优化、PAX 列存引擎、GPU 加速以及基准测试工具。
 
 !!! info "性能基线"
-    PKS-DB v0.8.1 的典型性能：点查询 < 5µs，批量插入 > 1M ops/s，HNSW 搜索 243µs@10K，BM25 搜索 303µs@10K。
+    PKS-DB v0.9 的典型性能：点查询 < 5µs，PAX 列存批量写入 1.33亿 rows/s（7.5ms/百万行），HNSW 搜索 243µs@10K，BM25 搜索 303µs@10K。
 
 !!! warning "数字可信度"
     以上基线为**单次运行快照**，受硬件/编译选项/数据分布影响显著，**非对外承诺性能**。
@@ -207,10 +207,36 @@ PAX（Partition Attributes Across）是 PKS-DB 的列式存储引擎，适合分
 | 最佳场景 | 点查、OLTP | 聚合扫描、OLAP |
 | 读取方式 | 整行读取 | 只读请求列 |
 | 压缩率 | 低 | 高（LZ4 列压缩） |
-| 写入 | 追加（快） | 列追加（稍慢） |
-| 典型延迟 | < 5µs（点查） | < 50ms（百万行扫描） |
+| 批量写入 | 追加（快） | **7.5ms/百万行（1.33亿 rows/s）** |
+| 点查延迟 | < 5µs | < 200ns（key_index O(1)） |
+| 列扫描（百万行） | — | < 50ms |
+| 内存/行 | ~0.15 KB | ~0.15 KB |
 
-### 5.2 使用 PAX 引擎
+### 5.2 PAX 写入性能
+
+PAX 列存引擎支持两种写入 API：
+
+| API | 路径 | 峰值性能 | 适用场景 |
+|:---|:---|:---|:---|
+| `insert_many_binary` | CompactValue 行写 | 8200万 rows/s | 通用行式数据 |
+| `insert_many_typed` | TypedColumnSlice 列写 | **1.33亿 rows/s** | 列式数据，schema 已知 |
+
+**写入优化技术**（959ms → 7.5ms，128x 加速）：
+
+| 技术 | 效果 |
+|:---|:---|
+| mimalloc 全局分配器 | ~10% 全局加速 |
+| FxHash 替代 SipHash | 3x hash 加速 |
+| ShardedKeyIndex 16分片并行 | key_index insert 并行化 |
+| SeqFastPath Vec 直索引 | 连续 key 无 hash O(1) |
+| TypedColumnSlice 列式 API | 零 enum per-row |
+| fuse zone_map + min/max 到 build | 消除二次扫描 |
+| get_unchecked | 消除 bounds check |
+| ColAcc 单类型 buffer | 消除 5x 预分配 |
+| estimated_size fuse | register 零重算 |
+| par_chunks 62 block × 32 线程 | 全程并行构建 |
+
+### 5.3 使用 PAX 引擎
 
 ```rust
 // Rust: 创建 PAX 内存数据库
@@ -330,12 +356,14 @@ criterion_main!(criterion_group!(benches, bench_point_lookup));
 
 ### 7.3 性能指标参考
 
-基于 PKS-DB v0.8.1（32 核 CPU，Release 构建）：
+基于 PKS-DB v0.9（32 核 CPU，Release 构建，mimalloc）：
 
 | 操作 | 数据量 | 延迟 | 吞吐 |
 |:---|:---|:---|:---|
 | 点查询 | 1M 行 | < 5µs | ~200K QPS |
-| 批量插入 | 1M 行 | — | > 1M ops/s |
+| PAX 点查（key_index） | 1M 行 | ~190ns | — |
+| **PAX 批量写入（Typed）** | **1M 行** | **7.5ms** | **1.33亿 rows/s** |
+| **PAX 批量写入（Binary）** | **1M 行** | **12ms** | **8200万 rows/s** |
 | HNSW 搜索 | 10K 向量 | ~243µs | ~4,100 QPS |
 | BM25 搜索 | 10K 文档 | ~303µs | ~3,300 QPS |
 | 混合搜索 | 10K 文档 | ~500µs | ~2,000 QPS |
