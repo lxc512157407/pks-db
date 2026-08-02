@@ -1,7 +1,9 @@
 /// 全表扫描和投影扫描实现
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::{deserialize_row_projected_opt, fast_scan_row};
+use crate::storage::bitcask_backend::serialize::{
+    deserialize_row_projected_opt, deserialize_row_with_graph,
+};
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::Row;
 use std::sync::Arc;
@@ -31,10 +33,12 @@ impl BitcaskBackend {
         let mut rows: Vec<Row> = Vec::with_capacity(safe_capacity);
 
         // 正确性优先：顺序扫描 live value 视图，避免 direct index 残留旧 offset 导致漏读。
+        // 使用 deserialize_row_with_graph 统一处理 V2/V3/自描述格式，避免 fast_scan_row
+        // 遗漏 V3（schema-aware 无 tag）数据。
         self.engine
             .for_each_value(table, |value_bytes| {
                 if let Ok(plain) = self.open_value_bytes(value_bytes) {
-                    if let Some(row) = fast_scan_row(&plain, &shared_fn) {
+                    if let Some(row) = deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()) {
                         rows.push(row);
                     }
                 }

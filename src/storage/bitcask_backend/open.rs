@@ -2,6 +2,7 @@
 use crate::entity;
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask::engine::PksEngine;
+use crate::storage::bitcask_backend::txn_journal::TxnJournal;
 use crate::storage::gc_worker::GcWorker;
 use crate::storage::pks_backend::Row;
 use crate::storage::secure_record::provider_for_test;
@@ -9,7 +10,7 @@ use crate::storage::secure_record::{SharedCryptoProvider, provider_from_env};
 use parking_lot::RwLock as PLRwLock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// 已封存 Region 达到此数量时触发 GC 压缩（运行时可被 CAMAL 调整）
 use std::sync::atomic::{AtomicU64, AtomicUsize};
@@ -57,6 +58,13 @@ pub struct BitcaskBackend {
     /// - 不同 key 命中不同分片的概率高，保留并发吞吐
     /// - parking_lot::Mutex 不中毒（避免单 key panic 永久不可用，解决 review S8）
     pub(crate) key_locks: Vec<Arc<parking_lot::Mutex<()>>>,
+    /// Phase 4 崩溃恢复：事务撤销日志持久化。
+    /// 内存模式 / 无目录 → `TxnJournal::disabled()`（no-op，退化为原有纯内存行为）；
+    /// 持久化模式 → `TxnJournal::open(dir)`，begin/写操作记录 undo，commit/rollback
+    /// 落盘终态，重启 `recover_pending_txns` 对未 Committed 事务回放 undo。
+    /// 锁粒度：仅在 append/mark_* 时短暂持有（纯内存操作），persist 在持锁内调用
+    ///（commit/rollback 已是低频终态路径，可接受）。
+    pub(crate) txn_journal: Mutex<TxnJournal>,
 }
 
 /// per-key 原子操作锁的分片数（2^16，固定内存，哈希分布均匀）。
@@ -98,6 +106,7 @@ impl BitcaskBackend {
             key_locks: (0..KEY_LOCK_SHARDS)
                 .map(|_| Arc::new(parking_lot::Mutex::new(())))
                 .collect(),
+            txn_journal: Mutex::new(TxnJournal::disabled()),
         })
     }
 
@@ -119,7 +128,6 @@ impl BitcaskBackend {
             PksError::StorageError(format!("创建目录失败 {}: {}", path.display(), e))
         })?;
         let engine_base = path.join("pks.data");
-
         let engine = Arc::new(
             PksEngine::open(&engine_base).map_err(|e| PksError::StorageError(e.to_string()))?,
         );
@@ -142,7 +150,7 @@ impl BitcaskBackend {
         });
         let gc_worker = GcWorker::start_with_callbacks(check_fn, compact_fn);
 
-        Ok(Self {
+        let backend = Self {
             engine,
             path: Some(path.to_path_buf()),
             transactions: std::sync::RwLock::new(HashMap::new()),
@@ -156,7 +164,18 @@ impl BitcaskBackend {
             key_locks: (0..KEY_LOCK_SHARDS)
                 .map(|_| Arc::new(parking_lot::Mutex::new(())))
                 .collect(),
-        })
+            txn_journal: Mutex::new(TxnJournal::open(path)),
+        };
+
+        // Phase 4：engine.recover_runtime_state 已无差别重放所有 journal insert（含
+        // 未提交幻影行），此处回放 txn_journal 中未 Committed 事务的 undo，消除幻影行
+        // /恢复被覆盖旧值，保证重启后无悬挂脏数据（ACID Atomicity 跨重启）。
+        if let Err(e) = backend.recover_pending_txns() {
+            tracing::error!(error = %e, "崩溃恢复 undo 失败，可能残留未提交数据");
+            return Err(e);
+        }
+
+        Ok(backend)
     }
 
     /// Plan 3 S3.2：返回 update_binary 因新旧值相同而跳过 insert 的累计次数。
@@ -227,13 +246,26 @@ impl BitcaskBackend {
                 })
                 .unwrap_or_default();
             if indexed.is_empty() {
-                self.engine
-                    .create_namespace(table)
-                    .map_err(|e| PksError::StorageError(e.to_string()))?;
+                match self.engine.create_namespace(table) {
+                    Ok(()) => {}
+                    Err(crate::storage::bitcask::engine::EngineError::NamespaceExists(
+                        _,
+                    )) => {
+                        // 并发或恢复场景：namespace 已被 recover_runtime_state / 其他线程创建，
+                        // 直接使用即可，不返回错误。
+                    }
+                    Err(e) => return Err(PksError::StorageError(e.to_string())),
+                }
             } else {
-                self.engine
-                    .create_namespace_with_index(table, &indexed)
-                    .map_err(|e| PksError::StorageError(e.to_string()))?;
+                match self.engine.create_namespace_with_index(table, &indexed) {
+                    Ok(()) => {}
+                    Err(crate::storage::bitcask::engine::EngineError::NamespaceExists(
+                        _,
+                    )) => {
+                        // 并发或恢复场景：namespace 已存在，直接使用。
+                    }
+                    Err(e) => return Err(PksError::StorageError(e.to_string())),
+                }
             }
 
             if let Some(ent) = self.entity_graph_arc().get(table) {
