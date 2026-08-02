@@ -31,6 +31,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+use super::admin;
 use super::http_dsqp;
 use super::http_helpers::{
     health_response, json_response, not_found_response, session_json_response,
@@ -234,6 +235,107 @@ where
             }
             http_dsqp::handle_sse_events(req, server).await
         }
+
+        // ============================================
+        // Admin API for Dashboard (/api/*)
+        // 只暴露 DSQP 无法覆盖的聚合只读端点
+        // ============================================
+        (Method::GET, "/api/info") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::system::handle_info(server)
+        }
+        (Method::GET, "/api/health") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::system::handle_health(server)
+        }
+        (Method::GET, "/api/metrics") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::system::handle_metrics(server)
+        }
+        (Method::GET, "/api/config") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::config::handle_get_config(server)
+        }
+        (Method::PUT, "/api/config") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::config::handle_put_config(req, server).await
+        }
+        (Method::POST, "/api/config/reload") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::config::handle_reload_config(server)
+        }
+        // GPU 加速
+        (Method::GET, "/api/gpu") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::gpu::handle_gpu_info()
+        }
+        (Method::PUT, "/api/gpu/thresholds") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::gpu::handle_set_thresholds(req).await
+        }
+        // 国密
+        (Method::GET, "/api/crypto") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::crypto::handle_crypto_info()
+        }
+        (Method::POST, "/api/crypto/sm3") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::crypto::handle_sm3(req).await
+        }
+        (Method::POST, "/api/crypto/sm4") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::crypto::handle_sm4(req).await
+        }
+        (Method::POST, "/api/crypto/sm2") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::crypto::handle_sm2(req).await
+        }
+        (Method::GET, "/api/crypto/sm9") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::crypto::handle_sm9_info()
+        }
+        // ============================================
+        // 集群 / TransQL
+        (Method::GET, "/api/cluster") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::cluster::handle_cluster_info(server)
+        }
+        (Method::GET, "/api/transql") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::transql::handle_transql_info(server)
+        }
+        // ============================================
+
         _ => Ok(not_found_response()),
     }
 }
@@ -396,6 +498,14 @@ pub(super) fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Va
             });
         }
     };
+
+    // JSON-RPC 2.0 规范：空 batch 数组应返回 Invalid Request 错误
+    if requests.is_empty() {
+        return json!({
+            "jsonrpc": "2.0", "id": null,
+            "error": { "code": -32600, "message": "Invalid Request: batch array must not be empty" }
+        });
+    }
 
     // 检查批量请求数量上限
     if requests.len() > MAX_BATCH_COUNT {

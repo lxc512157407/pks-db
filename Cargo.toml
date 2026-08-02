@@ -55,6 +55,14 @@ manual-bench = []
 neon = []
 remote-embed = ["dep:reqwest"]
 sql-compat = ["dep:sqlparser"]
+# 分布式复制（plans/分布式.md Phase 1）：Raft 主从复制 + 自动故障切换。
+# 统一日志流（WalEntry 即 Raft Log Entry 载荷），复用 GroupCommitWal 攒批窗口。
+# 单节点模式为 passthrough，零开销。传输层为 trait 抽象，不强绑 gRPC 实现。
+distributed = []
+# 分布式 gRPC 传输层（plans/分布式.md §4.2）：节点间 Raft 复制 + 跨分片 DML 转发。
+# 架构分层：外部客户端走 HTTP/JSON + DSQP，节点内部走 gRPC/protobuf。
+# tonic 原生 tokio 集成，HTTP/2 多路复用（heartbeat 与复制并行），双向流式（snapshot 分块）。
+distributed-grpc = ["distributed", "dep:prost", "dep:reqwest", "http-server"]
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。
@@ -159,6 +167,13 @@ http-body-util = { version = "0.1", optional = true }
 
 # 远程嵌入 API 调用（可选）
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
+
+# 分布式 gRPC 传输层（可选，feature = "distributed-grpc"）
+# prost：protobuf 编解码。derive feature 提供 #[derive(Message)] 宏，纯 Rust 无需 protoc
+prost = { version = "0.13", optional = true }
+# gRPC 客户端复用 reqwest（已有依赖，启用 http2_prior_knowledge）
+# gRPC 服务端复用 hyper（已有 http-server feature 依赖）
+# 帧格式：[压缩标志(1B)] [长度(4B BE)] [protobuf 消息体]
 
 # SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2，可选）
 der = { version = "0.7", optional = true }
@@ -301,6 +316,12 @@ required-features = ["manual-bench"]
 # 工业级对标压测（上线前必做：读写混合/fsync/内存/恢复/1亿行写入）
 [[bench]]
 name = "industrial_stress_bench"
+harness = false
+required-features = ["manual-bench"]
+
+# 专业级多维度性能基准（列数/批次/并发/类型密度 4 维度分析）
+[[bench]]
+name = "professional_bench"
 harness = false
 required-features = ["manual-bench"]
 

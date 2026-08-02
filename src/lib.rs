@@ -59,6 +59,12 @@ pub mod sql_compat;
 #[cfg(feature = "datafusion-integration")]
 pub mod datafusion;
 
+// 分布式复制层（plans/分布式.md Phase 1）：Raft 主从复制 + 自动故障切换。
+// 统一日志流（WalEntry 即 Raft Log Entry），复用 GroupCommitWal 攒批窗口。
+// 单节点模式为 passthrough，零开销。
+#[cfg(feature = "distributed")]
+pub mod distributed;
+
 pub use engine::PksDb;
 pub use error::{PksError, PksResult};
 pub use protocol::{DsqpOperation, DsqpRequest, DsqpResponse};

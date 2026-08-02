@@ -86,6 +86,10 @@ pub enum WalOpType {
     CLR = 6,
     /// 事务中止（显式回滚完成标记）
     Abort = 7,
+    /// DDL：创建表（data 字段为 EntityDef 的 JSON 序列化）
+    CreateTable = 8,
+    /// DDL：删除表
+    DropTable = 9,
 }
 
 impl WalOpType {
@@ -100,6 +104,8 @@ impl WalOpType {
             5 => Some(Self::Checkpoint),
             6 => Some(Self::CLR),
             7 => Some(Self::Abort),
+            8 => Some(Self::CreateTable),
+            9 => Some(Self::DropTable),
             _ => None,
         }
     }
@@ -114,7 +120,15 @@ impl WalOpType {
 
     /// 是否是更新型操作（修改数据）
     pub fn is_update(&self) -> bool {
-        matches!(self, Self::Insert | Self::Update | Self::Delete | Self::CLR)
+        matches!(
+            self,
+            Self::Insert | Self::Update | Self::Delete | Self::CLR
+        )
+    }
+
+    /// 是否是 DDL 操作（修改 schema）
+    pub fn is_ddl(&self) -> bool {
+        matches!(self, Self::CreateTable | Self::DropTable)
     }
 }
 

@@ -1,0 +1,411 @@
+//! gRPC 传输层 — 节点间 Raft 复制的网络实现
+//!
+//! 遵循 [plans/分布式.md §4.2](file:///f:/datachain/pks-db/plans/分布式.md)。
+//!
+//! ## 设计决策
+//!
+//! **不使用 tonic-build**（避免 protoc 二进制依赖），而是：
+//! - **prost** 纯 Rust 定义消息（`proto.rs`）
+//! - **hyper** HTTP/2 传输（已是现有依赖，`http-server` feature）
+//! - gRPC 帧格式：`[压缩标志(1B)] [消息长度(4B BE)] [消息体]`
+//!
+//! 这是最简单的可行方案：gRPC 本质就是 HTTP/2 + protobuf + 5字节帧头。
+
+#![cfg(feature = "distributed-grpc")]
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use prost::Message as ProstMessage;
+
+use crate::distributed::proto::*;
+use crate::distributed::transport::{
+    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest, InstallSnapshotResponse,
+    RequestVoteRequest, RequestVoteResponse, TransportError,
+};
+use crate::distributed::types::{ClusterConfig, NodeAddr, NodeId};
+
+// gRPC 路径常量
+const PATH_APPEND_ENTRIES: &str = "/pksdb.raft.RaftService/AppendEntries";
+const PATH_REQUEST_VOTE: &str = "/pksdb.raft.RaftService/RequestVote";
+const PATH_INSTALL_SNAPSHOT: &str = "/pksdb.raft.RaftService/InstallSnapshot";
+
+// ── gRPC 帧编解码 ───────────────────────────────────────────────────────────────
+
+/// 编码 gRPC 帧：`[压缩标志(1B, 0=无压缩)] [长度(4B, BE)] [消息体]`
+fn encode_grpc_frame(body: &[u8]) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(5 + body.len());
+    frame.push(0u8); // 无压缩
+    frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    frame.extend_from_slice(body);
+    frame
+}
+
+/// 解码 gRPC 帧：返回消息体
+fn decode_grpc_frame(frame: &[u8]) -> Result<&[u8], TransportError> {
+    if frame.len() < 5 {
+        return Err(TransportError::Other("gRPC 帧过短 (< 5 字节)".into()));
+    }
+    let compressed = frame[0] != 0;
+    if compressed {
+        return Err(TransportError::Other("gRPC 压缩不支持".into()));
+    }
+    let msg_len = u32::from_be_bytes([frame[1], frame[2], frame[3], frame[4]]) as usize;
+    if frame.len() < 5 + msg_len {
+        return Err(TransportError::Other("gRPC 帧长度不匹配".into()));
+    }
+    Ok(&frame[5..5 + msg_len])
+}
+
+// ── RPC Handler trait ──────────────────────────────────────────────────────────
+
+/// 入站 RPC 处理器
+///
+/// gRPC server 收到 RPC 后调用对应方法。
+pub trait RpcHandler: Send + Sync {
+    fn handle_append_entries(&self, req: AppendEntriesRequestProto) -> AppendEntriesResponseProto;
+    fn handle_request_vote(&self, req: RequestVoteRequestProto) -> RequestVoteResponseProto;
+    fn handle_install_snapshot(
+        &self,
+        req: InstallSnapshotRequestProto,
+    ) -> InstallSnapshotResponseProto;
+}
+
+// ── GrpcTransport（客户端） ─────────────────────────────────────────────────────
+
+/// gRPC 传输层客户端
+///
+/// 实现 `ReplicationTransport` trait，通过 HTTP/2 连接与 peer 节点通信。
+/// 使用 `reqwest`（已有依赖）发送 HTTP/2 + protobuf 请求。
+pub struct GrpcTransport {
+    local_id: NodeId,
+    /// peer 地址 map
+    peer_addrs: HashMap<NodeId, String>,
+    /// HTTP 客户端（HTTP/2）
+    client: reqwest::blocking::Client,
+    /// RPC 超时
+    timeout: Duration,
+}
+
+impl GrpcTransport {
+    pub fn new(config: &ClusterConfig) -> Self {
+        let peer_addrs: HashMap<NodeId, String> = config
+            .nodes
+            .iter()
+            .filter(|n| n.id != config.local_id)
+            .map(|n| (n.id, format!("http://{}", n.rpc_addr)))
+            .collect();
+
+        let client = reqwest::blocking::Client::builder()
+            .http2_prior_knowledge()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .expect("gRPC HTTP/2 client 构建失败");
+
+        Self {
+            local_id: config.local_id,
+            peer_addrs,
+            client,
+            timeout: Duration::from_secs(5),
+        }
+    }
+
+    /// 发送 gRPC unary 请求
+    fn send_unary<Req, Resp>(
+        &self,
+        target: NodeId,
+        path: &str,
+        request: &Req,
+    ) -> Result<Resp, TransportError>
+    where
+        Req: ProstMessage,
+        Resp: ProstMessage + Default,
+    {
+        let addr = self
+            .peer_addrs
+            .get(&target)
+            .ok_or(TransportError::Unreachable(target))?;
+
+        let url = format!("{}{}", addr, path);
+
+        // 编码请求
+        let body_bytes = request.encode_to_vec();
+        let frame = encode_grpc_frame(&body_bytes);
+
+        // 发送 HTTP/2 POST
+        let response = self
+            .client
+            .post(&url)
+            .header("content-type", "application/grpc")
+            .header("te", "trailers")
+            .body(frame)
+            .send()
+            .map_err(|e| TransportError::Other(format!("gRPC 请求失败: {}", e)))?;
+
+        let status = response.status();
+        let resp_body = response
+            .bytes()
+            .map_err(|e| TransportError::Other(format!("响应读取失败: {}", e)))?;
+
+        if !status.is_success() {
+            return Err(TransportError::Other(format!(
+                "gRPC 返回错误状态: {} body={}",
+                status,
+                String::from_utf8_lossy(&resp_body)
+            )));
+        }
+
+        // 解码 gRPC 帧
+        let msg_body = decode_grpc_frame(&resp_body)?;
+        let resp = Resp::decode(msg_body)
+            .map_err(|e| TransportError::Other(format!("protobuf 解码失败: {}", e)))?;
+
+        Ok(resp)
+    }
+}
+
+impl crate::distributed::transport::ReplicationTransport for GrpcTransport {
+    fn append_entries(
+        &self,
+        target: NodeId,
+        request: AppendEntriesRequest,
+    ) -> Result<AppendEntriesResponse, TransportError> {
+        let proto = AppendEntriesRequestProto::from(&request);
+        let resp: AppendEntriesResponseProto =
+            self.send_unary(target, PATH_APPEND_ENTRIES, &proto)?;
+        Ok(resp.into())
+    }
+
+    fn request_vote(
+        &self,
+        target: NodeId,
+        request: RequestVoteRequest,
+    ) -> Result<RequestVoteResponse, TransportError> {
+        let proto = RequestVoteRequestProto::from(&request);
+        let resp: RequestVoteResponseProto =
+            self.send_unary(target, PATH_REQUEST_VOTE, &proto)?;
+        Ok(resp.into())
+    }
+
+    fn install_snapshot(
+        &self,
+        target: NodeId,
+        request: InstallSnapshotRequest,
+    ) -> Result<InstallSnapshotResponse, TransportError> {
+        let proto = InstallSnapshotRequestProto::from(&request);
+        let resp: InstallSnapshotResponseProto =
+            self.send_unary(target, PATH_INSTALL_SNAPSHOT, &proto)?;
+        Ok(resp.into())
+    }
+}
+
+// ── gRPC Server（基于 hyper） ────────────────────────────────────────────────────
+
+/// gRPC Raft Server
+///
+/// 使用 hyper HTTP/2 server 接收 gRPC 请求，分发到 RpcHandler。
+pub struct RaftGrpcServer {
+    handler: Arc<dyn RpcHandler>,
+    listen_addr: SocketAddr,
+}
+
+impl RaftGrpcServer {
+    pub fn new(handler: Arc<dyn RpcHandler>, listen_addr: SocketAddr) -> Self {
+        Self {
+            handler,
+            listen_addr,
+        }
+    }
+
+    /// 启动 gRPC server（阻塞，应在 tokio::spawn 中运行）
+    pub async fn serve(self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use hyper::body::Incoming;
+        use hyper::server::conn::http1;
+        use hyper::service::service_fn;
+        use hyper::{Request, Response};
+        use hyper_util::rt::TokioIo;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind(self.listen_addr).await?;
+        tracing::info!(addr = %self.listen_addr, "Raft gRPC server 启动");
+
+        let handler = self.handler.clone();
+
+        loop {
+            let (stream, peer_addr) = listener.accept().await?;
+            let handler = handler.clone();
+
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let svc = service_fn(move |req: Request<Incoming>| {
+                    let handler = handler.clone();
+                    async move { handle_grpc_request(handler, req).await }
+                });
+
+                if let Err(e) = http1::Builder::new()
+                    .serve_connection(io, svc)
+                    .with_upgrades()
+                    .await
+                {
+                    if !e.to_string().contains("connection closed") {
+                        tracing::warn!(peer = %peer_addr, error = %e, "gRPC 连接错误");
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// 处理 gRPC 请求
+async fn handle_grpc_request(
+    handler: Arc<dyn RpcHandler>,
+    req: hyper::Request<hyper::body::Incoming>,
+) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, hyper::Error> {
+    use hyper::{Response, StatusCode};
+    use http_body_util::{BodyExt, Full};
+
+    let path = req.uri().path().to_string();
+
+    // 收集请求体
+    let body_bytes = match req.collect().await {
+        Ok(collected) => collected.to_bytes().to_vec(),
+        Err(e) => {
+            return Ok(Response::builder()
+                .status(StatusCode::BAD_REQUEST)
+                .body(Full::new(hyper::body::Bytes::from(format!("body read error: {}", e))))
+                .unwrap());
+        }
+    };
+
+    // 解码 gRPC 帧
+    let msg_body = match decode_grpc_frame(&body_bytes) {
+        Ok(b) => b,
+        Err(e) => {
+            return Ok(Response::builder()
+                .status(StatusCode::BAD_REQUEST)
+                .body(Full::new(hyper::body::Bytes::from(format!("{}", e))))
+                .unwrap());
+        }
+    };
+
+    // 路由到对应 handler
+    let response_frame = match path.as_str() {
+        PATH_APPEND_ENTRIES => {
+            let proto = match AppendEntriesRequestProto::decode(msg_body) {
+                Ok(p) => p,
+                Err(e) => {
+                    return Ok(Response::builder()
+                        .status(StatusCode::BAD_REQUEST)
+                        .body(Full::new(hyper::body::Bytes::from(format!("decode error: {}", e))))
+                        .unwrap());
+                }
+            };
+            let resp = handler.handle_append_entries(proto);
+            encode_grpc_frame(&resp.encode_to_vec())
+        }
+        PATH_REQUEST_VOTE => {
+            let proto = match RequestVoteRequestProto::decode(msg_body) {
+                Ok(p) => p,
+                Err(e) => {
+                    return Ok(Response::builder()
+                        .status(StatusCode::BAD_REQUEST)
+                        .body(Full::new(hyper::body::Bytes::from(format!("decode error: {}", e))))
+                        .unwrap());
+                }
+            };
+            let resp = handler.handle_request_vote(proto);
+            encode_grpc_frame(&resp.encode_to_vec())
+        }
+        PATH_INSTALL_SNAPSHOT => {
+            let proto = match InstallSnapshotRequestProto::decode(msg_body) {
+                Ok(p) => p,
+                Err(e) => {
+                    return Ok(Response::builder()
+                        .status(StatusCode::BAD_REQUEST)
+                        .body(Full::new(hyper::body::Bytes::from(format!("decode error: {}", e))))
+                        .unwrap());
+                }
+            };
+            let resp = handler.handle_install_snapshot(proto);
+            encode_grpc_frame(&resp.encode_to_vec())
+        }
+        _ => {
+            return Ok(Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Full::new(hyper::body::Bytes::from(format!("unknown gRPC path: {}", path))))
+                .unwrap());
+        }
+    };
+
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/grpc")
+        .body(Full::new(hyper::body::Bytes::from(response_frame)))
+        .unwrap())
+}
+
+// ── 测试 ────────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grpc_frame_roundtrip() {
+        let data = b"hello world";
+        let frame = encode_grpc_frame(data);
+        let decoded = decode_grpc_frame(&frame).unwrap();
+        assert_eq!(decoded, data);
+    }
+
+    #[test]
+    fn grpc_frame_empty() {
+        let frame = encode_grpc_frame(b"");
+        let decoded = decode_grpc_frame(&frame).unwrap();
+        assert!(decoded.is_empty());
+    }
+
+    #[test]
+    fn grpc_frame_short() {
+        assert!(decode_grpc_frame(&[]).is_err());
+        assert!(decode_grpc_frame(&[0, 0, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn grpc_transport_creation() {
+        let config = ClusterConfig::three_node(
+            1,
+            vec![
+                NodeAddr {
+                    id: NodeId::new(1),
+                    rpc_addr: "127.0.0.1:18001".parse().unwrap(),
+                    internal_addr: None,
+                },
+                NodeAddr {
+                    id: NodeId::new(2),
+                    rpc_addr: "127.0.0.1:18002".parse().unwrap(),
+                    internal_addr: None,
+                },
+            ],
+        );
+        let transport = GrpcTransport::new(&config);
+
+        assert_eq!(transport.peer_addrs.len(), 1);
+        assert!(transport.peer_addrs.contains_key(&NodeId::new(2)));
+    }
+
+    #[test]
+    fn grpc_path_constants() {
+        assert_eq!(
+            PATH_APPEND_ENTRIES,
+            "/pksdb.raft.RaftService/AppendEntries"
+        );
+        assert_eq!(PATH_REQUEST_VOTE, "/pksdb.raft.RaftService/RequestVote");
+        assert_eq!(
+            PATH_INSTALL_SNAPSHOT,
+            "/pksdb.raft.RaftService/InstallSnapshot"
+        );
+    }
+}

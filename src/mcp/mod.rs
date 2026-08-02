@@ -17,6 +17,8 @@
 pub mod server;
 
 #[cfg(feature = "http-server")]
+pub mod admin;
+#[cfg(feature = "http-server")]
 pub mod http;
 #[cfg(feature = "http-server")]
 mod http_dsqp;
