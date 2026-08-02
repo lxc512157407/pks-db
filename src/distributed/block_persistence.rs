@@ -1,0 +1,171 @@
+//! SharedWal-backed `BlockPersistence` implementation for TieredStore cold tier.
+//!
+//! When a Warm block is evicted beyond the Warm budget, its serialized form is
+//! appended to SharedWal as a single `WalOpType::ColdBlockEviction` entry.
+//! The returned LSN is the "cold handle" — enough to locate the block via
+//! `SharedWal::read_from(lsn)` later.
+
+use parking_lot::RwLock;
+use std::sync::Arc;
+
+use crate::distributed::shared_wal::SharedWal;
+use crate::error::PksResult;
+use crate::storage::tiered_store::{BlockHandle, BlockPersistence, WarmBlock};
+use crate::storage::wal::{WalEntry, WalOpType};
+
+/// Serialize a `WarmBlock` to bytes using postcard.
+pub fn serialize_warm_block(block: &WarmBlock) -> Result<Vec<u8>, postcard::Error> {
+    postcard::to_allocvec(block)
+}
+
+/// Deserialize bytes back into a `WarmBlock` using postcard.
+pub fn deserialize_warm_block(bytes: &[u8]) -> Result<WarmBlock, postcard::Error> {
+    postcard::from_bytes(bytes)
+}
+
+/// SharedWal-backed block persistence.
+///
+/// Each cold block is stored as a single `WalEntry` with `op_type = ColdBlockEviction`.
+/// The `key` field carries the `block_idx`, and `data` carries the postcard-serialized
+/// `WarmBlock`.
+pub struct SharedWalBlockPersistence {
+    wal: Arc<dyn SharedWal + Send + Sync + 'static>,
+    /// block_idx → LSN mapping (in-memory index for fast lookup).
+    /// In a real deployment this would be stored in a metadata table or
+    /// separate index WAL stream.
+    index: RwLock<std::collections::HashMap<usize, u64>>,
+}
+
+impl SharedWalBlockPersistence {
+    /// Create a new persistence layer backed by `wal`.
+    pub fn new(wal: Arc<dyn SharedWal + Send + Sync + 'static>) -> Self {
+        Self {
+            wal,
+            index: RwLock::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// Look up the LSN for a previously persisted block, if known.
+    pub fn lsn_for(&self, block_idx: usize) -> Option<u64> {
+        self.index.read().get(&block_idx).copied()
+    }
+}
+
+impl BlockPersistence for SharedWalBlockPersistence {
+    fn write_block(&self, block_idx: usize, warm_block: &WarmBlock) -> Result<Vec<u8>, String> {
+        let data = serialize_warm_block(warm_block).map_err(|e| format!("serialize: {e}"))?;
+        let entry = WalEntry::new(
+            0,
+            0,
+            0,
+            WalOpType::ColdBlockEviction,
+            format!("__cold_block__:{block_idx}"),
+            block_idx as i64,
+            data,
+        );
+        let lsns = self
+            .wal
+            .append(&[entry], crate::distributed::types::AckLevel::LeaderOnly)
+            .map_err(|e| format!("wal append: {e}"))?;
+        let lsn = lsns.into_iter().next().unwrap_or(0);
+        self.index.write().insert(block_idx, lsn);
+        Ok(lsn.to_le_bytes().to_vec())
+    }
+
+    fn read_block(&self, block_idx: usize, handle: &BlockHandle) -> Result<Option<WarmBlock>, String> {
+        // Decode LSN from handle (little-endian u64)
+        let lsn = if handle.len() >= 8 {
+            u64::from_le_bytes(handle[..8].try_into().unwrap_or_default())
+        } else {
+            // Fallback: try index lookup
+            self.lsn_for(block_idx).unwrap_or(0)
+        };
+
+        if lsn == 0 {
+            return Ok(None);
+        }
+
+        let entries = self
+            .wal
+            .read_from(lsn)
+            .map_err(|e| format!("wal read_from: {e}"))?;
+        let entry = entries.into_iter().find(|e| e.op_type == WalOpType::ColdBlockEviction && e.key == block_idx as i64);
+        let entry = match entry {
+            Some(e) => e,
+            None => return Ok(None),
+        };
+
+        match deserialize_warm_block(&entry.data) {
+            Ok(mut block) => {
+                block.last_access = Some(std::time::Instant::now());
+                Ok(Some(block))
+            }
+            Err(e) => Err(format!("deserialize: {e}")),
+        }
+    }
+
+    fn delete_block(&self, block_idx: usize, _handle: &BlockHandle) -> Result<(), String> {
+        self.index.write().remove(&block_idx);
+        // Actual WAL truncation is managed externally (SharedWal::truncate).
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::distributed::shared_wal::PalfWal;
+
+    #[test]
+    fn serialize_roundtrip() {
+        let block = WarmBlock {
+            block_idx: 0,
+            compressed_columns: vec![],
+            raw_columns: vec![],
+            keys: vec![1, 2, 3],
+            deleted: vec![false, false, false],
+            row_count: 3,
+            original_size: 1024,
+            compressed_size: 256,
+            last_access: Some(std::time::Instant::now()),
+        };
+        let bytes = serialize_warm_block(&block).unwrap();
+        let decoded = deserialize_warm_block(&bytes).unwrap();
+        assert_eq!(decoded.block_idx, block.block_idx);
+        assert_eq!(decoded.keys, block.keys);
+        assert_eq!(decoded.row_count, block.row_count);
+    }
+
+    #[test]
+    fn shared_wal_write_and_read() {
+        let wal = Arc::new(PalfWal::new(1, true));
+        let persistence = SharedWalBlockPersistence::new(Arc::clone(&wal));
+
+        let block = WarmBlock {
+            block_idx: 42,
+            compressed_columns: vec![],
+            raw_columns: vec![],
+            keys: vec![10, 20],
+            deleted: vec![false, true],
+            row_count: 2,
+            original_size: 512,
+            compressed_size: 128,
+            last_access: Some(std::time::Instant::now()),
+        };
+
+        let handle = persistence.write_block(42, &block).unwrap();
+        let loaded = persistence.read_block(42, &handle).unwrap();
+        assert!(loaded.is_some());
+        let loaded = loaded.unwrap();
+        assert_eq!(loaded.block_idx, 42);
+        assert_eq!(loaded.keys, vec![10, 20]);
+    }
+
+    #[test]
+    fn read_missing_returns_none() {
+        let wal = Arc::new(PalfWal::new(1, true));
+        let persistence = SharedWalBlockPersistence::new(wal);
+        let result = persistence.read_block(99, &[]).unwrap();
+        assert!(result.is_none());
+    }
+}

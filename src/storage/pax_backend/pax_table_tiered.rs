@@ -28,7 +28,39 @@ impl super::PaxTable {
             return;
         }
 
-        if let Some((columns, keys, deleted, row_count)) = self.tiered.promote_block(block_idx)
+        // Fast path: warm -> hot promotion
+        let promoted = self.tiered.promote_block(block_idx);
+
+        // If promotion failed and block is in cold tier, try cold recovery
+        if promoted.is_none() && self.tiered.is_cold(block_idx) {
+            if let Some(ref persistence) = self.persistence {
+                if let Some(lsn) = persistence.lsn_for(block_idx) {
+                    let handle = lsn.to_le_bytes().to_vec();
+                    if let Some(warm) = persistence
+                        .read_block(block_idx, &handle)
+                        .unwrap_or(None)
+                    {
+                        // Add back to warm store, then retry promotion
+                        self.tiered.add_warm(block_idx, warm);
+                        let retry = self.tiered.promote_block(block_idx);
+                        if let Some((columns, keys, deleted, row_count)) = retry {
+                            if let Some(block) = self.blocks.get_mut(block_idx) {
+                                block.columns = columns;
+                                block.keys = keys;
+                                block.deleted = deleted;
+                                block.row_count = row_count;
+                                block.evicted = false;
+                            }
+                            // Clean up cold persistence index
+                            let _ = persistence.delete_block(block_idx, &handle);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some((columns, keys, deleted, row_count)) = promoted
             && let Some(block) = self.blocks.get_mut(block_idx)
         {
             block.columns = columns;
@@ -67,7 +99,14 @@ impl super::PaxTable {
             block.columns.clear();
         }
 
-        let _evicted = self.tiered.evict_over_budget();
+        let evicted = self.tiered.evict_over_budget();
+        if let Some(ref persistence) = self.persistence {
+            for warm in evicted {
+                if let Err(e) = persistence.write_block(warm.block_idx, &warm) {
+                    tracing::warn!(block = warm.block_idx, error = %e, "persist cold block failed");
+                }
+            }
+        }
     }
 
     /// 获取分层存储统计

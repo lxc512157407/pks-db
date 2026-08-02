@@ -8,7 +8,7 @@ use crate::storage::columnar_store::BLOCK_SIZE;
 use crate::storage::pax_double_buffer::DirtyBitmap;
 use crate::storage::pax_incremental::BlockDirtyMap;
 use crate::storage::pks_backend::{CompactValue, Row};
-use crate::storage::tiered_store::TieredStore;
+use crate::storage::tiered_store::{BlockPersistence, TieredStore};
 use super::sharded_key_index::ShardedKeyIndex;
 use serde_json::Value;
 use rustc_hash::FxHashMap;
@@ -47,6 +47,8 @@ pub struct PaxTable {
     pub block_dirty: BlockDirtyMap,
     /// 三层内存管理器
     pub tiered: TieredStore,
+    /// 冷分层持久化后端（Phase 3 TieredStore-SharedWal 集成）
+    pub persistence: Option<Arc<dyn BlockPersistence + Send + Sync>>,
 }
 
 impl PaxTable {
@@ -74,7 +76,14 @@ impl PaxTable {
             dirty: DirtyBitmap::new(entity.fields.len()),
             block_dirty: BlockDirtyMap::new(),
             tiered: TieredStore::with_default(),
+            persistence: None,
         }
+    }
+
+    /// 注入冷分层持久化后端
+    pub fn with_persistence(mut self, persistence: Arc<dyn BlockPersistence + Send + Sync>) -> Self {
+        self.persistence = Some(persistence);
+        self
     }
 
     /// 写入一行到缓冲区，满则旋转。

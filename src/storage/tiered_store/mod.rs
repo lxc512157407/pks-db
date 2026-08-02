@@ -18,10 +18,12 @@
 //!   - 适合嵌入式场景（内存紧张但数据量大）
 
 pub mod config;
+pub mod persistence;
 pub mod store;
 pub mod warm_block;
 
 // 重新导出公共接口，确保对外接口不变
 pub use config::{Tier, TieredConfig, TieredStats};
+pub use persistence::{BlockHandle, BlockPersistence};
 pub use store::TieredStore;
 pub use warm_block::{WarmBlock, estimate_blocks_size};

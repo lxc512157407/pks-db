@@ -2,8 +2,10 @@
 //!
 //! 包含 CompressedColumn、CompressConfig 和 CompressStats。
 
+use serde::{Deserialize, Serialize};
+
 /// 列级压缩结果
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompressedColumn {
     /// 压缩后的字节
     pub data: Vec<u8>,

@@ -16,6 +16,7 @@ mod mod_helpers;
 mod pax_blocks;
 mod pax_scan_filter;
 mod pax_table;
+mod pax_table_aggregate;
 mod pax_table_scan;
 mod pax_table_tiered;
 mod pax_table_write;
@@ -26,7 +27,10 @@ pub mod utils;
 
 pub use pax_blocks::PaxBlock;
 pub use pax_table::PaxTable;
+pub use pax_table_aggregate::AggResult;
 pub use utils::compute_zone_map;
+pub use utils::flush_table_to_file_with;
+pub use utils::CompressionAlgo;
 
 /// 列式 typed 数据切片——schema 驱动，零 CompactValue enum 开销
 ///
@@ -124,7 +128,11 @@ fn now_ms() -> u64 {
 
 /// PAX 存储引擎
 pub struct PaxBackend {
-    tables: RwLock<HashMap<String, PaxTable>>,
+    /// 表注册表：每表独立 Mutex，不同表写入互不阻塞（消除全局写锁）。
+    ///
+    /// DashMap 分片只保护「表的增删」，表内数据由各自的 `parking_lot::Mutex` 保护。
+    /// 取表时先 clone Arc 释放分片锁，再锁单表，避免长期持有分片锁。
+    tables: dashmap::DashMap<String, Arc<parking_lot::Mutex<PaxTable>>>,
     gpu_router: GpuExecutorRouter,
     wal: PaxWalManager,
     /// data_dir 用于 entity schema 持久化（在 save/open 时自动保存/加载）
@@ -153,6 +161,12 @@ pub struct PaxBackend {
     /// Phase 6: 表级热度追踪——记录每个表在 bitcask 热区的访问频率。
     /// 旋转前检查热度：热的保留行存（点查快），冷的旋转列存（省空间）。
     pub(crate) heat_tracker: parking_lot::Mutex<HashMap<String, TableHeat>>,
+
+    /// Phase 3: TieredStore 冷分层持久化后端（SharedWalBlockPersistence）。
+    ///
+    /// 当 Warm 层超预算淘汰块时，将 `WarmBlock` 序列化写入 SharedWal，
+    /// 避免数据丢失（冷分层不再是"垃圾桶"）。
+    block_persistence: parking_lot::RwLock<Option<Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>>>,
 }
 
 impl PaxBackend {
@@ -160,7 +174,7 @@ impl PaxBackend {
     pub fn new() -> Self {
         let bitcask = BitcaskBackend::open_memory().expect("bitcask init");
         let backend = PaxBackend {
-            tables: RwLock::new(HashMap::new()),
+            tables: dashmap::DashMap::new(),
             gpu_router: GpuExecutorRouter::new(),
             wal: PaxWalManager::new_in_memory(),
             data_dir: PathBuf::new(),
@@ -171,6 +185,7 @@ impl PaxBackend {
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             bitcask,
             heat_tracker: parking_lot::Mutex::new(HashMap::new()),
+            block_persistence: parking_lot::RwLock::new(None),
         };
         backend.sync_entity_graph();
         backend
@@ -183,7 +198,7 @@ impl PaxBackend {
         let bitcask = BitcaskBackend::open_path(&data_dir)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         let backend = PaxBackend {
-            tables: RwLock::new(HashMap::new()),
+            tables: dashmap::DashMap::new(),
             gpu_router: GpuExecutorRouter::new(),
             wal,
             data_dir,
@@ -194,6 +209,7 @@ impl PaxBackend {
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             bitcask,
             heat_tracker: parking_lot::Mutex::new(HashMap::new()),
+            block_persistence: parking_lot::RwLock::new(None),
         };
         backend.sync_entity_graph();
         Ok(backend)
@@ -211,6 +227,50 @@ impl PaxBackend {
         *self.entity_graph.get_mut() = eg;
         self.sync_entity_graph();
         self
+    }
+
+    /// Phase 3: 注入冷分层持久化后端（SharedWalBlockPersistence）。
+    ///
+    /// 所有后续通过 `create_table` 或 WAL replay 创建的 `PaxTable` 都会
+    /// 自动获得此持久化实例。
+    pub fn with_block_persistence(
+        mut self,
+        persistence: Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>,
+    ) -> Self {
+        *self.block_persistence.get_mut() = Some(persistence);
+        self
+    }
+
+    /// 构造后注入冷分层持久化后端（不拥有 self，适合 Arc<dyn StorageBackend> 场景）。
+    pub fn inject_block_persistence(
+        &self,
+        persistence: Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>,
+    ) {
+        *self.block_persistence.write() = Some(persistence);
+    }
+
+    /// 将已配置的 block_persistence 注入到所有已存在的 PaxTable。
+    ///
+    /// 用于修复 `open_path()` 时序问题：`open_path()` 加载表时 `block_persistence`
+    /// 可能还未设置，调用此方法可补注入。
+    pub fn inject_block_persistence_to_tables(&self) {
+        if let Some(ref p) = *self.block_persistence.read() {
+            for entry in self.tables.iter() {
+                let mut table = entry.value().lock();
+                if table.persistence.is_none() {
+                    table.persistence = Some(Arc::clone(p));
+                }
+            }
+        }
+    }
+
+    /// 创建 PaxTable 并自动注入 block persistence（如果已配置）。
+    pub(crate) fn create_pax_table(&self, entity: &crate::entity::EntityDef) -> parking_lot::Mutex<PaxTable> {
+        let mut table = PaxTable::new(entity);
+        if let Some(ref p) = *self.block_persistence.read() {
+            table.persistence = Some(Arc::clone(p));
+        }
+        parking_lot::Mutex::new(table)
     }
 
     fn sync_entity_graph(&self) {
@@ -239,9 +299,11 @@ impl PaxBackend {
 
         // Phase 5: save 前强制旋转所有热区数据到列存（保证磁盘只有列存）
         self.rotate_all_hot_to_cold()?;
-        let mut tables = self.tables.write();
 
-        for (name, table) in tables.iter_mut() {
+        // 每表独立加锁：不同表的持久化互不阻塞
+        for entry in self.tables.iter() {
+            let name = entry.key().clone();
+            let mut table = entry.value().lock();
             if !table.buffer.is_empty() {
                 table.flush_buffer();
             }
@@ -259,7 +321,7 @@ impl PaxBackend {
 
             if self.incremental.should_merge() || !pax_path.exists() {
                 let fnames = table.field_names.clone();
-                utils::flush_table_to_file(table, &pax_path, &fnames)?;
+                utils::flush_table_to_file(&mut table, &pax_path, &fnames)?;
                 table.dirty.reset();
                 table.block_dirty.reset();
                 self.incremental.reset();
@@ -298,8 +360,8 @@ impl PaxBackend {
 
     /// 提升 Warm 块回 Hot
     fn promote_warm_blocks(&self, table: &str) {
-        let mut tables = self.tables.write();
-        if let Some(t) = tables.get_mut(table) {
+        if let Some(table_arc) = self.tables.get(table) {
+            let mut t = table_arc.lock();
             for block_idx in 0..t.blocks.len() {
                 if t.blocks.get(block_idx).is_some_and(|b| b.evicted) {
                     t.ensure_block_hot(block_idx);
@@ -310,8 +372,9 @@ impl PaxBackend {
 
     /// 获取表的分层存储统计
     pub fn tiered_stats(&self, table: &str) -> Option<crate::storage::tiered_store::TieredStats> {
-        let tables = self.tables.read();
-        tables.get(table).map(|t| t.tiered_stats())
+        self.tables
+            .get(table)
+            .map(|table_arc| table_arc.lock().tiered_stats())
     }
 
     /// 将所有表 flush 到磁盘
@@ -343,11 +406,12 @@ impl PaxBackend {
         // Phase 5: save 前强制旋转所有热区数据到列存（保证磁盘只有列存）
         self.rotate_all_hot_to_cold()?;
 
-        let mut tables = self.tables.write();
-        for (name, table) in tables.iter_mut() {
+        for entry in self.tables.iter() {
+            let name = entry.key().clone();
+            let mut table = entry.value().lock();
             let pax_path = path.join(format!("{}.pax", name));
             let fnames = table.field_names.clone();
-            utils::flush_table_to_file(table, &pax_path, &fnames)?;
+            utils::flush_table_to_file(&mut table, &pax_path, &fnames)?;
             table.dirty.reset();
             table.block_dirty.reset();
             self.incremental.remove_delta(&pax_path).ok();
@@ -456,7 +520,6 @@ impl PaxBackend {
         // 加载每个表的列存数据（<name>.pax）
         // 先收集 (name, entity) 对，避免在写 tables 时持有 entity_graph 读锁
         let eg_arc = backend.entity_graph.read().clone();
-        let mut tables = backend.tables.write();
         for name in &table_names {
             let pax_path = dir.join(format!("{}.pax", name));
             if !pax_path.exists() {
@@ -467,12 +530,56 @@ impl PaxBackend {
                 Some(e) => e.clone(),
                 None => continue, // schema 被并发删除，跳过
             };
-            let table = utils::load_table_from_file(&pax_path, &entity).map_err(|e| {
+            let mut table = utils::load_table_from_file(&pax_path, &entity).map_err(|e| {
                 PksError::StorageError(format!("加载 PAX 文件 {} 失败: {}", pax_path.display(), e))
             })?;
-            tables.insert(name.clone(), table);
+            if let Some(ref p) = *backend.block_persistence.read() {
+                table.persistence = Some(Arc::clone(p));
+            }
+            backend
+                .tables
+                .insert(name.clone(), Arc::new(parking_lot::Mutex::new(table)));
         }
-        drop(tables);
+
+        // 关键修复：open_path 必须重放 WAL，否则 checkpoint 后的所有写入在重启时丢失
+        // 之前版本只加载 .pax 文件（checkpoint 数据），未调 wal_replay，bulk_insert_typed
+        // 等写入的 WAL 条目在崩溃后无法恢复
+        let tables_ref = &backend.tables;
+        let entity_graph = backend.entity_graph.read().clone();
+        backend
+            .wal
+            .wal_replay(|table, key, op| {
+                // 表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
+                if !tables_ref.contains_key(table)
+                    && let Some(entity) = entity_graph.get(table)
+                {
+                    tables_ref.insert(
+                        table.to_string(),
+                        Arc::new(backend.create_pax_table(&entity)),
+                    );
+                }
+                if let Some(table_arc) = tables_ref.get(table) {
+                    let mut t = table_arc.lock();
+                    match op {
+                        crate::storage::pax_wal::PaxWalOp::Insert(values) => {
+                            t.insert_row(key, values.clone());
+                        }
+                        crate::storage::pax_wal::PaxWalOp::Update(updates) => {
+                            t.update_row(key, updates);
+                        }
+                        crate::storage::pax_wal::PaxWalOp::Delete => {
+                            t.delete_row(key);
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|e| PksError::StorageError(format!("WAL 重放失败: {}", e)))?;
+
+        // 修复时序问题：open_path() 内部加载表时 block_persistence 可能还未设置
+        // （调用方可能在 open_path() 返回后才 inject_block_persistence）。
+        // 在返回前补注入一次，确保所有表都有 persistence。
+        backend.inject_block_persistence_to_tables();
 
         Ok(backend)
     }

@@ -33,6 +33,8 @@ pub use utils::{apply_update_operation_to_value, eval_filter_op, filter_rows, pr
 ///
 /// BitcaskBackend 等具体实现需实现此 trait
 pub trait StorageBackend: Send + Sync {
+    fn as_any(&self) -> &dyn std::any::Any;
+
     fn open(&self, path: &std::path::Path) -> crate::error::PksResult<()>;
     fn create_table(&self, entity: &crate::entity::EntityDef) -> crate::error::PksResult<()>;
     fn drop_table(&self, table: &str) -> crate::error::PksResult<()>;
@@ -320,5 +322,50 @@ pub trait StorageBackend: Send + Sync {
         _cache: std::sync::Arc<crate::storage::camal_tuner::CamalParamsCache>,
     ) {
         // 默认空实现
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Phase 2: 跨分片 2PC 事务扩展
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// 检测操作是否需要跨分片 2PC
+    ///
+    /// - 默认实现：返回 `Ok(false)`（单分片后端无需 2PC）
+    /// - `RemoteShardBackend` 覆盖：查询 `TwoPhaseCoordinator::needs_two_phase()`
+    fn needs_two_phase(
+        &self,
+        _ops: &[(String, i64)],
+    ) -> crate::error::PksResult<bool> {
+        Ok(false)
+    }
+
+    /// 2PC Prepare 阶段：在所有参与者上打开事务
+    ///
+    /// - 默认实现：空操作（单分片后端无需 2PC）
+    /// - `RemoteShardBackend` 覆盖：通过 `TwoPhaseCoordinator` 并行 prepare 所有分片
+    ///
+    /// 调用方应在 `begin(txn_id)` 之后、执行 DML 之前调用。
+    fn prepare_two_phase(
+        &self,
+        _txn_id: &str,
+        _ops: &[(String, i64)],
+    ) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+
+    /// 2PC Commit 阶段：向所有参与者发送提交决定
+    ///
+    /// - 默认实现：空操作（单分片后端用普通 `commit()` 即可）
+    /// - `RemoteShardBackend` 覆盖：通过 `TwoPhaseCoordinator` 并行 commit 所有分片
+    fn commit_two_phase(&self, _txn_id: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+
+    /// 2PC Rollback 阶段：向所有参与者发送中止决定
+    ///
+    /// - 默认实现：空操作（单分片后端用普通 `rollback()` 即可）
+    /// - `RemoteShardBackend` 覆盖：通过 `TwoPhaseCoordinator` 并行 rollback 所有分片
+    fn rollback_two_phase(&self, _txn_id: &str) -> crate::error::PksResult<()> {
+        Ok(())
     }
 }

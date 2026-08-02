@@ -82,6 +82,9 @@ impl PksDb {
         // D3：实例级 CAMAL 调优缓存，同步注入存储层
         let camal_cache = Arc::new(crate::storage::camal_tuner::CamalParamsCache::new());
         storage.set_camal_cache(Arc::clone(&camal_cache));
+        // 并发隔离基础设施：共享表锁 map + 表版本号 map（与 from_components 路径一致）
+        let table_locks = Arc::new(dashmap::DashMap::new());
+        let table_generations = Arc::new(dashmap::DashMap::new());
         let executor = crate::executor::DsqpExecutor::new(Arc::clone(&storage))
             .with_entity_graph(Arc::clone(&entity_graph))
             .with_relation_graph(Arc::clone(&relation_graph))
@@ -89,7 +92,9 @@ impl PksDb {
             .with_ttl_manager(Arc::clone(&ttl_manager))
             .with_audit_manager(audit_manager)
             .with_view_manager(view_manager)
-            .with_camal_cache(camal_cache);
+            .with_camal_cache(camal_cache)
+            .with_table_locks(Arc::clone(&table_locks))
+            .with_table_generations(Arc::clone(&table_generations));
 
         // 从配置初始化 AutoEmbed
         let embed_manager = init_embed_manager(&config);
@@ -127,6 +132,14 @@ impl PksDb {
             table_handles: dashmap::DashMap::new(),
             cache_manager,
             ttl_manager,
+            #[cfg(feature = "distributed")]
+            distributed: None,
+            #[cfg(feature = "distributed")]
+            shared_wal: None,
+            #[cfg(feature = "distributed")]
+            cxl_pool: None,
+            #[cfg(feature = "distributed")]
+            cdc_manager: None,
         };
         db.apply_config(&config)?;
         // F8/F18: 与 open_path 共用 recover_from_disk，恢复 entity_graph / 向量索引 / AUTO_ID。

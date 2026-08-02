@@ -54,6 +54,12 @@ pub struct DsqpExecutor {
     /// 单次查询最大返回条数（防止内存溢出）
     #[doc(hidden)]
     pub max_limit: u64,
+    /// 单次查询最大扫描行数（防止聚合炸弹 / CPU 耗尽 DoS）
+    ///
+    /// 与 max_limit 不同：max_limit 限制返回行数，但聚合查询（count/sum）
+    /// 只返回 1 行却可能扫描全表。max_scan_rows 在 executor 层拦截超量扫描。
+    #[doc(hidden)]
+    pub max_scan_rows: u64,
     /// 向量存储实例映射 (table_name -> VectorStore)
     pub(crate) vector_stores: RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>>,
     /// 文本索引实例映射 (table_name -> TextPostingIndex)
@@ -101,6 +107,9 @@ pub struct DsqpExecutor {
     pub(crate) gsi: parking_lot::RwLock<crate::storage::secondary_index::GlobalSecondaryIndex>,
     /// B126: 实例级观察者系统（替代全局 observer statics）
     pub(crate) observers: Arc<crate::storage::observer::ObserverSystem>,
+    /// Phase 4: CDC 变更数据捕获管理器（None = 未启用 CDC）
+    #[cfg(feature = "distributed")]
+    pub(crate) cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
     /// M13: 实例级 LAI 自适应路由器，替代全局 ADAPTIVE_ROUTER。
     pub(crate) adaptive_router: RwLock<AdaptiveRouter>,
     /// M13: 实例级变更广播总线，替代全局 CHANGE_BUS。
@@ -141,6 +150,26 @@ pub struct DsqpExecutor {
     /// v5.0：已构建的索引实例（key = "table::field", value = 类型擦除的索引）
     pub(crate) built_indices:
         RwLock<HashMap<String, Box<dyn std::any::Any + Send + Sync>>>,
+    /// 并发隔离基础设施：per-table 事务感知写锁（PK TOCTOU + 脏读 2PL 复用）。
+    ///
+    /// 由 PksDb 持有共享 `Arc<DashMap>`，所有衍生执行器（async/backup/restore）
+    /// 通过 `with_table_locks` 注入同一份引用，确保跨执行器锁一致（否则锁不住
+    /// 并发写）。见 `table_lock.rs` 说明为何不直接用 `parking_lot::RwLock`。
+    pub(crate) table_locks: Arc<DashMap<String, Arc<super::table_lock::TxnTableLock>>>,
+    /// 并发隔离基础设施：per-table 单调递增版本号（结果缓存 fencing）。
+    ///
+    /// 每次 DML apply 后 `fetch_add(1)`；SELECT 在读存储前后比对版本，不一致则
+    /// 放弃缓存写入（防缓存中毒）。同样由 PksDb 持有共享 Arc 注入衍生执行器。
+    pub(crate) table_generations: Arc<DashMap<String, Arc<AtomicU64>>>,
+    /// 显式事务持有的表写锁集合（txn_id → 该事务已持锁的表写锁 guards）。
+    ///
+    /// 写操作 acquire 时追加，commit/rollback 时整体 drop 释放。guard 为
+    /// `Send + 'static`，可安全存此 DashMap 跨线程/跨请求 move。
+    pub(crate) txn_write_guards:
+        parking_lot::Mutex<HashMap<String, Vec<super::table_lock::TableWriteGuard>>>,
+    /// 事务已持写锁的表名集合（txn_id → {table}）。与 `txn_write_guards` 配合：
+    /// guards 持锁，此集合做重入/自跳过判断（guards 内无表名）。
+    pub(crate) held_write_tables: RwLock<HashMap<String, std::collections::HashSet<String>>>,
 }
 
 impl DsqpExecutor {
@@ -151,7 +180,9 @@ impl DsqpExecutor {
             entity_graph: Arc::new(DashMap::new()),
             relation_graph: Arc::new(RelationGraph::new()),
             instance_id: EXECUTOR_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
-            max_limit: 1000,
+            max_limit: 10_000,
+            // 单次查询最多扫描 100 万行（覆盖合理聚合场景，挡住全表扫描 DoS）
+            max_scan_rows: 1_000_000,
             vector_stores: RwLock::new(HashMap::new()),
             text_indexes: RwLock::new(HashMap::new()),
             dedup_indexes: RwLock::new(HashMap::new()),
@@ -178,6 +209,8 @@ impl DsqpExecutor {
                 crate::storage::secondary_index::GlobalSecondaryIndex::new(),
             ),
             observers: Arc::new(crate::storage::observer::ObserverSystem::new()),
+            #[cfg(feature = "distributed")]
+            cdc_manager: None,
             adaptive_router: RwLock::new(AdaptiveRouter::new()),
             change_bus: ChangeBus::new(),
             approx_cache: ApproxQueryCache::new(),
@@ -202,6 +235,12 @@ impl DsqpExecutor {
             // v5.0：初始化空的索引插件表（R-Tree 由 PksDb 注入或按需注册）
             index_plugins: RwLock::new(HashMap::new()),
             built_indices: RwLock::new(HashMap::new()),
+            // 并发隔离基础设施：默认独立实例；PksDb 通过 with_table_locks/
+            // with_table_generations 注入共享 Arc，确保衍生 executor 锁一致。
+            table_locks: Arc::new(DashMap::new()),
+            table_generations: Arc::new(DashMap::new()),
+            txn_write_guards: parking_lot::Mutex::new(HashMap::new()),
+            held_write_tables: RwLock::new(HashMap::new()),
         }
     }
 
@@ -281,11 +320,188 @@ impl DsqpExecutor {
         self
     }
 
+    /// 注入共享表锁 map（并发隔离基础设施，跨执行器锁一致）。
+    ///
+    /// PksDb 持有唯一的 `table_locks`，所有衍生执行器（async/backup/restore）
+    /// 必须绑定同一份 Arc，否则并发写在跨执行器时不互斥，PK TOCTOU 与脏读修复
+    /// 失效。见 `table_lock.rs`。
+    pub fn with_table_locks(
+        mut self,
+        table_locks: Arc<DashMap<String, Arc<super::table_lock::TxnTableLock>>>,
+    ) -> Self {
+        self.table_locks = table_locks;
+        self
+    }
+
+    /// 注入共享表版本号 map（结果缓存 fencing）。
+    pub fn with_table_generations(
+        mut self,
+        table_generations: Arc<DashMap<String, Arc<AtomicU64>>>,
+    ) -> Self {
+        self.table_generations = table_generations;
+        self
+    }
+
+    /// 注入 CDC 管理器（构造器模式，Phase 4 变更数据捕获）
+    #[cfg(feature = "distributed")]
+    pub fn with_cdc_manager(
+        mut self,
+        cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
+    ) -> Self {
+        self.cdc_manager = cdc_manager;
+        self
+    }
+
     /// 生成实例级表缓存键，隔离全局查询缓存中的同名表（Plan 4 多实例安全）
     ///
     /// 格式：`{instance_id}::{table}`，确保不同 DsqpExecutor 实例的同名表缓存互不污染。
     pub(crate) fn cache_table_key(&self, table: &str) -> String {
         format!("{}::{}", self.instance_id, table)
+    }
+
+    // ── 并发隔离基础设施辅助方法（PK TOCTOU / 脏读 2PL / 缓存 fencing 复用）──
+
+    /// 表锁等待超时。多表事务死锁防护：超时则 abort 返回 `Deadlock`。
+    pub(crate) const TABLE_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// 取得某表的写锁 guard（显式事务：持久持有到 COMMIT/ROLLBACK；自动提交：语句级）。
+    ///
+    /// **重入处理**：若该事务已持此表写锁（见 `txn_write_guards`），返回 None 表示
+    /// 调用方无需再持锁（已在事务范围内）。否则返回 `Some(guard)`，调用方对自动提交
+    /// 场景让 guard 离开作用域即释放；显式事务场景应经 `store_write_guard` 持久化。
+    pub(crate) fn acquire_write_lock(
+        &self,
+        table: &str,
+        txn_id: Option<&str>,
+    ) -> Result<Option<super::table_lock::TableWriteGuard>, PksError> {
+        // 重入检查：显式事务已持此表写锁则跳过
+        if let Some(tid) = txn_id {
+            if self.holds_write_lock(tid, table) {
+                return Ok(None);
+            }
+        }
+        let lock = self
+            .table_locks
+            .entry(table.to_string())
+            .or_insert_with(|| Arc::new(super::table_lock::TxnTableLock::new()))
+            .clone();
+        let guard = lock
+            .try_write_for(txn_id, Self::TABLE_LOCK_TIMEOUT)
+            .map_err(|_| PksError::DatabaseError("表写锁等待超时（疑似死锁）".into()))?;
+        // 显式事务：持久持有到 commit/rollback
+        if let Some(tid) = txn_id {
+            self.store_write_guard(tid.to_string(), table.to_string(), guard);
+            Ok(None)
+        } else {
+            // 自动提交：语句级，调用方持有 guard 到作用域结束
+            Ok(Some(guard))
+        }
+    }
+
+    /// 取得某表的读锁 guard（语句级，自跳过：本事务持写锁则返回 None 表示无需再锁）。
+    pub(crate) fn acquire_read_lock(
+        &self,
+        table: &str,
+        txn_id: Option<&str>,
+    ) -> Result<Option<super::table_lock::TableReadGuard>, PksError> {
+        // 自跳过：本事务已持写锁，无需再取读锁（write-through 天然 read-your-writes）
+        if let Some(tid) = txn_id {
+            if self.holds_write_lock(tid, table) {
+                return Ok(None);
+            }
+        }
+        let lock = self
+            .table_locks
+            .entry(table.to_string())
+            .or_insert_with(|| Arc::new(super::table_lock::TxnTableLock::new()))
+            .clone();
+        let guard = lock
+            .try_read_for(txn_id, Self::TABLE_LOCK_TIMEOUT)
+            .map_err(|_| PksError::DatabaseError("表读锁等待超时（疑似死锁）".into()))?;
+        Ok(Some(guard))
+    }
+
+    /// 该事务是否已持某表写锁（重入/自跳过判断）。
+    pub(crate) fn holds_write_lock(&self, txn_id: &str, table: &str) -> bool {
+        // 注：guard 仅持有 lock Arc 与 txn_id，无表名字段。改用通过 txn_write_guards
+        // 的 guard 计数判断"是否持任意写锁"过于粗糙，故采用独立的 table→txn 标记。
+        // 为避免重复记账，此处依赖 acquire 时既追加 guard 又维护 held_write_tables。
+        self.held_write_tables_for(txn_id)
+            .map(|tables| tables.contains(table))
+            .unwrap_or(false)
+    }
+
+    /// 持久化写锁 guard 到事务范围（显式事务，commit/rollback 时由 release_* 释放）。
+    fn store_write_guard(
+        &self,
+        txn_id: String,
+        table: String,
+        guard: super::table_lock::TableWriteGuard,
+    ) {
+        let mut guards = self.txn_write_guards.lock();
+        guards.entry(txn_id.clone()).or_default().push(guard);
+        drop(guards);
+        // 同时维护重入/自跳过标记
+        self.mark_held_write_table(&txn_id, &table);
+    }
+
+    /// 释放某事务持有的所有表写锁（COMMIT/ROLLBACK 调用）。
+    pub(crate) fn release_all_write_locks(&self, txn_id: &str) {
+        let mut guards = self.txn_write_guards.lock();
+        if let Some(vec) = guards.remove(txn_id) {
+            drop(vec); // 逐个 guard drop 触发 release_write + notify
+        }
+        drop(guards);
+        self.unmark_held_write_tables(txn_id);
+    }
+
+    /// 记录某事务已持某表写锁（与 store_write_guard 配合维护重入判断标记）。
+    pub(crate) fn mark_held_write_table(&self, txn_id: &str, table: &str) {
+        // 写锁表名记录复用 txn_write_guards 的旁路 HashMap：为避免在 guard 内塞表名，
+        // 用独立的 held 集合。此处用 DashMap 风格的事务→表集合。
+        let mut held = self
+            .held_write_tables
+            .write()
+            .expect("held_write_tables 锁中毒");
+        held.entry(txn_id.to_string())
+            .or_default()
+            .insert(table.to_string());
+    }
+
+    /// 移除某事务的"已持写锁表"记录（COMMIT/ROLLBACK 调用，与 release 配合）。
+    pub(crate) fn unmark_held_write_tables(&self, txn_id: &str) {
+        let mut held = self
+            .held_write_tables
+            .write()
+            .expect("held_write_tables 锁中毒");
+        held.remove(txn_id);
+    }
+
+    /// 查询某事务已持写锁的表集合（克隆）。
+    fn held_write_tables_for(&self, txn_id: &str) -> Option<std::collections::HashSet<String>> {
+        let held = self
+            .held_write_tables
+            .read()
+            .expect("held_write_tables 锁中毒");
+        held.get(txn_id).cloned()
+    }
+
+    /// 读取某表当前版本号（缓存 fencing）。无记录视为 0。
+    pub(crate) fn read_generation(&self, table: &str) -> u64 {
+        self.table_generations
+            .get(table)
+            .map(|g| g.load(Ordering::SeqCst))
+            .unwrap_or(0)
+    }
+
+    /// 推进某表版本号（DML apply 后调用），返回新版本。
+    pub(crate) fn bump_generation(&self, table: &str) -> u64 {
+        let g = self
+            .table_generations
+            .entry(table.to_string())
+            .or_insert_with(|| Arc::new(AtomicU64::new(0)))
+            .clone();
+        g.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     #[doc(hidden)]
@@ -330,11 +546,87 @@ impl DsqpExecutor {
         &self,
         batch: &DsqpBatchTransaction,
     ) -> PksResult<Vec<DsqpResponse>> {
-        // F4: 服务端生成 txn_id，开事务并登记开始时间（与 execute_begin 对称）
+        // F4: 服务端生成 txn_id，登记开始时间
         let txn_id = {
-            let id = super::TXN_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
+            let id = super::next_txn_id();
             format!("txn_batch_{}", id)
         };
+
+        // Phase 2: 扫描操作，提取 (table, key) 用于 2PC 检测
+        let mut all_ops: Vec<(String, i64)> = Vec::with_capacity(batch.operations.len());
+        for op in &batch.operations {
+            all_ops.push((op.table.clone(), op.get_primary_key()));
+        }
+
+        // Phase 2: 检测是否需要跨分片 2PC
+        let needs_2pc = self.check_needs_two_phase(&all_ops)?;
+
+        if needs_2pc {
+            // ─── 跨分片 2PC 路径 ─────────────────────────────────────────────
+            // 三步时序：
+            //   1. prepare_two_phase：并行向所有分片参与者发送 Prepare（打开事务）
+            //   2. 逐条 execute DML：通过 RemoteShardBackend 自动路由到目标分片
+            //   3. commit_two_phase / rollback_two_phase：向所有参与者发送最终决定
+            //
+            // 与单分片路径的区别：单分片用 storage.commit()，跨分片用
+            // TwoPhaseCoordinator 并行 commit/rollback 所有分片。
+
+            // 1. Prepare 阶段（并行向所有分片发送 Prepare）
+            self.storage.prepare_two_phase(&txn_id, &all_ops)?;
+
+            // 登记事务开始时间（prepare 成功后才登记，避免 in-doubt 事务泄漏）
+            self.txn_start_times()
+                .write()
+                .map_err(|e| {
+                    PksError::TransactionError(format!(
+                        "获取事务时间表锁失败（2PC prepare）: {}",
+                        e
+                    ))
+                })?
+                .insert(txn_id.clone(), std::time::Instant::now());
+
+            // 2. 逐条执行 DML（通过 StorageBackend 自动路由到目标分片）
+            let mut responses = Vec::with_capacity(batch.operations.len());
+            for op in &batch.operations {
+                // 拒绝事务管理类 op
+                if matches!(
+                    op.operation,
+                    DsqpOperation::Begin | DsqpOperation::Commit | DsqpOperation::Rollback
+                ) {
+                    let _ = self.storage.rollback_two_phase(&txn_id);
+                    self.remove_batch_txn_start(&txn_id);
+                    return Err(PksError::InvalidOperation(format!(
+                        "批量事务不允许包含 Begin/Commit/Rollback 操作（事务由批量隐式管理），违规 op: {}",
+                        op.operation
+                    )));
+                }
+                let mut tagged = op.clone();
+                tagged.via.insert("transaction_id".into(), txn_id.clone());
+                let resp = match self.execute(&tagged) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::warn!(txn_id = %txn_id, error = %e, "2PC DML 执行失败，触发 rollback");
+                        let _ = self.storage.rollback_two_phase(&txn_id);
+                        self.remove_batch_txn_start(&txn_id);
+                        return Err(e);
+                    }
+                };
+                if resp.error.is_some() {
+                    tracing::warn!(txn_id = %txn_id, "2PC 操作返回错误状态，触发 rollback");
+                    let _ = self.storage.rollback_two_phase(&txn_id);
+                    self.remove_batch_txn_start(&txn_id);
+                    return Ok(vec![resp]);
+                }
+                responses.push(resp);
+            }
+
+            // 3. Commit 阶段（向所有参与者发送提交决定）
+            self.storage.commit_two_phase(&txn_id)?;
+            self.remove_batch_txn_start(&txn_id);
+            return Ok(responses);
+        }
+
+        // ─── 单分片普通事务路径（原有逻辑）───
         self.storage.begin(&txn_id)?;
         self.txn_start_times()
             .write()
@@ -419,6 +711,11 @@ impl DsqpExecutor {
                 tracing::error!(txn_id = %txn_id, error = %e, "F4: 清理批量事务开始时间失败");
             }
         }
+    }
+
+    /// Phase 2: 检测操作是否需要跨分片 2PC
+    fn check_needs_two_phase(&self, ops: &[(String, i64)]) -> PksResult<bool> {
+        self.storage.needs_two_phase(ops)
     }
 
     /// 获取向量存储实例映射的引用

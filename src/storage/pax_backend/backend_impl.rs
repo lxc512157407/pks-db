@@ -4,21 +4,20 @@
 //! 以满足单文件不超过 300 行的架构约束。
 //! 辅助函数和部分方法体已拆至 backend_helpers.rs。
 
-use super::backend_helpers::{
-    apply_atomic_column_update, compact_values_to_map, get_table_read, get_table_write,
-    read_tables, write_tables,
-};
+use super::backend_helpers::{apply_atomic_column_update, compact_values_to_map};
 use super::*;
 use crate::entity::EntityDef;
 use crate::error::PksError;
 use crate::storage::pax_wal::PaxWalOp;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
 use std::collections::HashMap;
-use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
 impl StorageBackend for PaxBackend {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     fn open(&self, path: &Path) -> PksResult<()> {
         if path.exists() {
             // P4.R1 修复：从 schemas 目录加载 entity 定义
@@ -39,7 +38,6 @@ impl StorageBackend for PaxBackend {
                 }
             }
 
-            let mut tables = write_tables(&self.tables)?;
             if let Ok(entries) = std::fs::read_dir(path) {
                 for entry in entries.flatten() {
                     let p = entry.path();
@@ -50,7 +48,10 @@ impl StorageBackend for PaxBackend {
                         if let Some(entity) = self.entity_graph_arc().get(table_name)
                             && let Ok(table) = utils::load_table_from_file(&p, &entity)
                         {
-                            tables.insert(table_name.to_string(), table);
+                            self.tables.insert(
+                                table_name.to_string(),
+                                Arc::new(parking_lot::Mutex::new(table)),
+                            );
                         }
                     }
                 }
@@ -62,15 +63,17 @@ impl StorageBackend for PaxBackend {
         let entity_graph = self.entity_graph_arc();
         self.wal
             .wal_replay(|table, key, op| {
-                let mut tables =
-                    write_tables(tables_ref).map_err(|e| io::Error::other(e.to_string()))?;
                 // 崩溃恢复：表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
-                if !tables.contains_key(table)
+                if !tables_ref.contains_key(table)
                     && let Some(entity) = entity_graph.get(table)
                 {
-                    tables.insert(table.to_string(), PaxTable::new(&entity));
+                    tables_ref.insert(
+                        table.to_string(),
+                        Arc::new(self.create_pax_table(&entity)),
+                    );
                 }
-                if let Some(t) = tables.get_mut(table) {
+                if let Some(table_arc) = tables_ref.get(table) {
+                    let mut t = table_arc.lock();
                     match op {
                         PaxWalOp::Insert(values) => {
                             t.insert_row(key, values.clone());
@@ -92,11 +95,14 @@ impl StorageBackend for PaxBackend {
     }
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
+        // 硬化：表名路径遍历校验（defense-in-depth，与 validate_request 互补）
+        crate::protocol::validate::validate_table_name(&entity.table_name)?;
+
         // 同步在 bitcask 热区创建 namespace（insert/get/scan 需要）
         crate::storage::pks_backend::StorageBackend::create_table(&self.bitcask, entity)?;
 
-        let mut tables = write_tables(&self.tables)?;
-        tables.insert(entity.table_name.clone(), PaxTable::new(entity));
+        self.tables
+            .insert(entity.table_name.clone(), Arc::new(self.create_pax_table(entity)));
         // 注册到 entity_graph（PAX backend 层也需要维护 entity 注册表）
         // F7: 改用写锁，与 bitcask 后端一致，消除并发 create_table 的 TOCTOU 覆盖。
         let eg = self.entity_graph.write();
@@ -125,13 +131,14 @@ impl StorageBackend for PaxBackend {
     }
 
     fn drop_table(&self, table: &str) -> PksResult<()> {
+        // 硬化：表名路径遍历校验（defense-in-depth）
+        crate::protocol::validate::validate_table_name(table)?;
         // 同步清理 bitcask 热区 namespace
         let _ = crate::storage::pks_backend::StorageBackend::drop_table(&self.bitcask, table);
         // 清理 entity_graph 注册
         self.entity_graph.read().remove(table);
         // 删除内存表
-        let mut tables = write_tables(&self.tables)?;
-        tables.remove(table);
+        self.tables.remove(table);
         // 删除物理文件（.pax 数据 + schemas/{table}.json 定义）
         if !self.data_dir.as_os_str().is_empty() {
             let _ = std::fs::remove_file(self.data_dir.join(format!("{}.pax", table)));
@@ -168,8 +175,10 @@ impl StorageBackend for PaxBackend {
         self.wal
             .wal_append(table, key, PaxWalOp::Insert(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
-        let mut tables = write_tables(&self.tables)?;
-        get_table_write(&mut tables, table)?.insert_row(key, values);
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        table_arc.lock().insert_row(key, values);
         Ok(())
     }
 
@@ -179,8 +188,10 @@ impl StorageBackend for PaxBackend {
                 .wal_append(table, *key, PaxWalOp::Insert(values.clone()))
                 .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         }
-        let mut tables = write_tables(&self.tables)?;
-        let t = get_table_write(&mut tables, table)?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let mut t = table_arc.lock();
         for (key, values) in rows {
             t.insert_row(*key, values.clone());
         }
@@ -219,8 +230,10 @@ impl StorageBackend for PaxBackend {
         }
 
         // miss 查 pax 列存
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let t = table_arc.lock();
         if let Some(row) = t.get(key) {
             let mut buf = Vec::with_capacity(row.values.len() * 16);
             for val in row.values.iter() {
@@ -240,8 +253,10 @@ impl StorageBackend for PaxBackend {
         }
 
         // miss 查 pax 列存
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let t = table_arc.lock();
         if let Some(row) = t.get(key) {
             return Ok(Some(Arc::new(row)));
         }
@@ -254,8 +269,10 @@ impl StorageBackend for PaxBackend {
         self.wal
             .wal_append(table, key, PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
-        let mut tables = write_tables(&self.tables)?;
-        let t = get_table_write(&mut tables, table)?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let mut t = table_arc.lock();
         t.update_row(key, &values);
         Ok(())
     }
@@ -276,8 +293,10 @@ impl StorageBackend for PaxBackend {
         self.wal
             .wal_append(table, key, PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
-        let mut tables = write_tables(&self.tables)?;
-        get_table_write(&mut tables, table)?.update_row(key, &values);
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        table_arc.lock().update_row(key, &values);
         Ok(())
     }
 
@@ -299,10 +318,16 @@ impl StorageBackend for PaxBackend {
     ) -> PksResult<()> {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
-        let mut tables = write_tables(&self.tables)?;
-        let t = get_table_write(&mut tables, table)?;
+        // 修复：原子列更新原代码没写 WAL，崩溃恢复丢失更新
+        self.wal
+            .wal_append(table, key, PaxWalOp::Update(atomic_data.clone()))
+            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let mut t = table_arc.lock();
         t.flush_buffer();
-        apply_atomic_column_update(t, key, atomic_data);
+        apply_atomic_column_update(&mut t, key, atomic_data);
         Ok(())
     }
 
@@ -316,8 +341,10 @@ impl StorageBackend for PaxBackend {
         self.wal
             .wal_append(table, key, PaxWalOp::Delete)
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
-        let mut tables = write_tables(&self.tables)?;
-        get_table_write(&mut tables, table)?.delete_row(key);
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        table_arc.lock().delete_row(key);
         Ok(())
     }
 
@@ -373,8 +400,8 @@ impl StorageBackend for PaxBackend {
 
     fn count(&self, table: &str) -> PksResult<u64> {
         // Q1: 直接用 key_index.len()，跳过全表 scan + HashSet 去重
-        let tables = read_tables(&self.tables)?;
-        if let Some(t) = tables.get(table) {
+        if let Some(table_arc) = self.tables.get(table) {
+            let t = table_arc.lock();
             // key_index 已含 blocks + buffer 已注册的 keys
             // 但 buffer/buffer_compact 未旋转的行不在 key_index 中，需补上
             let compact_unflushed = t.buffer_compact.len();
@@ -382,19 +409,17 @@ impl StorageBackend for PaxBackend {
             return Ok((t.key_index.len() + compact_unflushed + json_unflushed) as u64);
         }
         // 表不在 pax_tables，回退 bitcask
-        drop(tables);
         let hot_rows = self.scan_bitcask(table)?;
         Ok(hot_rows.len() as u64)
     }
 
     fn list_tables(&self) -> PksResult<Vec<String>> {
-        let tables = read_tables(&self.tables)?;
-        Ok(tables.keys().cloned().collect())
+        Ok(self.tables.iter().map(|e| e.key().clone()).collect())
     }
 
     fn flush(&self) -> PksResult<()> {
-        let mut tables = write_tables(&self.tables)?;
-        for (_, t) in tables.iter_mut() {
+        for entry in self.tables.iter() {
+            let mut t = entry.value().lock();
             t.flush_buffer();
             t.flush_buffer_compact();
         }

@@ -6,6 +6,7 @@
 ///   - 超出预算时淘汰到 Cold 层（磁盘）
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
 use crate::storage::pax_compress::{self, CompressConfig, CompressedColumn};
+use serde::{Deserialize, Serialize};
 use std::io;
 use std::time::Instant;
 
@@ -57,7 +58,7 @@ pub fn estimate_blocks_size(columns: &[ColumnBlock]) -> usize {
 // ========================================================================
 
 /// Warm 层存储单元：每列一个 LZ4 压缩包
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct WarmBlock {
     /// 块索引（在 PaxTable.blocks 中的位置）
     pub block_idx: usize,
@@ -75,8 +76,9 @@ pub struct WarmBlock {
     pub original_size: usize,
     /// 压缩后大小（字节）
     pub compressed_size: usize,
-    /// 最后访问时间
-    pub last_access: Instant,
+    /// 最后访问时间（不参与序列化）
+    #[serde(skip)]
+    pub last_access: Option<std::time::Instant>,
 }
 
 impl WarmBlock {
@@ -120,7 +122,7 @@ impl WarmBlock {
             row_count,
             original_size,
             compressed_size,
-            last_access: Instant::now(),
+            last_access: Some(std::time::Instant::now()),
         }
     }
 

@@ -59,6 +59,13 @@ impl ObserverSystem {
         }
     }
 
+    /// 公开事件缓冲区访问器（CDC / 订阅拉取使用）
+    pub fn event_buffer(
+        &self,
+    ) -> &std::sync::RwLock<std::collections::HashMap<String, Vec<crate::protocol::ChangeEvent>>> {
+        &self.event_buffer
+    }
+
     /// Register observer (Push mode)
     pub fn register_observer(
         &self,

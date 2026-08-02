@@ -34,10 +34,19 @@ pub mod types;
 pub mod wal_hook;
 
 pub mod background;
+pub mod block_persistence;
 pub mod leader_lease;
 pub mod leader_redirect;
 pub mod raft_log;
 pub mod runtime;
+pub mod shard_router;
+pub mod shard_split;
+pub mod shared_wal;
+pub mod stateless_compute;
+pub mod scaler;
+pub mod cxl_memory;
+pub mod cdc;
+pub mod two_phase;
 pub mod snapshot;
 
 #[cfg(feature = "distributed-grpc")]
@@ -60,7 +69,20 @@ pub use types::{
 };
 pub use wal_hook::{NoopReplicationHook, RaftReplicationHook, ReplicatedWal, WalReplicationHook};
 pub use remote_backend::{InMemoryRpc, NodeRpcClient, PassthroughRpc, RemoteShardBackend};
+pub use shard_router::{
+    build_default_shard_map, AffinityGroup, ShardConfig, ShardId, ShardMap, ShardPlacement,
+    ShardRouter, ShardStrategy,
+};
 pub use txn_id::TxnIdGenerator;
+pub use shared_wal::{local_shared_wal, single_node_shared_wal, PalfLogEntry, PalfWal, SharedWal};
+pub use stateless_compute::StatelessComputeNode;
+pub use scaler::{AutoScaleAction, ClusterScaler, ClusterSummary, ComputeNodeDesc, ComputeNodeState};
+pub use cxl_memory::{CxlBlock, CxlMemoryPool, CxlPoolConfig, CxlRegionId, RemoteMemoryBackend};
+pub use cdc::{
+    CdcChangeSet, CdcEvent, CdcPosition, CdcProcessor, CdcStream, DistributedCdcManager,
+    LocalCdcStream,
+};
+pub use block_persistence::SharedWalBlockPersistence;
 
 #[cfg(test)]
 mod integration_tests;

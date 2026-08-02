@@ -132,4 +132,20 @@ impl TieredStore {
         }
         evicted
     }
+
+    /// 判断块是否在 Cold 层
+    pub fn is_cold(&self, block_idx: usize) -> bool {
+        self.cold_blocks.contains(&block_idx)
+    }
+
+    /// 将一个 WarmBlock 添加回 Warm 层（从冷分层恢复时使用）
+    ///
+    /// 如果块原本在 Cold 层，会先从 cold_blocks 移除。
+    pub fn add_warm(&mut self, block_idx: usize, warm: WarmBlock) {
+        self.cold_blocks.remove(&block_idx);
+        let warm_size = warm.memory_usage();
+        self.warm_blocks.insert(block_idx, warm);
+        self.warm_lru.push_back(block_idx);
+        self.warm_memory += warm_size;
+    }
 }

@@ -5,9 +5,13 @@
 
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
-use crate::protocol::{ChangeEventType, DsqpRequest, DsqpResponse};
+use crate::protocol::{ChangeEvent, ChangeEventType, DsqpRequest, DsqpResponse};
+use tracing::warn;
 use serde_json::json;
 use std::collections::HashMap;
+
+#[cfg(feature = "distributed")]
+use crate::distributed::cdc::CdcStream;
 
 impl DsqpExecutor {
     /// M9: 从 push 队列取出待推送事件
@@ -106,25 +110,41 @@ impl DsqpExecutor {
             .as_ref()
             .map(|p| p.limit as usize)
             .unwrap_or(100);
-        let events = self.observers.pull_events(&req.table, since, limit);
+
+        let events: Vec<ChangeEvent> = {
+            #[cfg(feature = "distributed")]
+            {
+                if let Some(stream) = self.cdc_stream_for(req) {
+                    match stream.pull(since, limit) {
+                        Ok(changeset) => changeset
+                            .events
+                            .into_iter()
+                            .map(|cdc_evt| ChangeEvent {
+                                event_type: cdc_evt.change_type,
+                                table: cdc_evt.table,
+                                id: cdc_evt.id,
+                                data: cdc_evt.after,
+                                timestamp: cdc_evt.timestamp,
+                            })
+                            .collect(),
+                        Err(err) => {
+                            warn!(target: "pks::cdc", error = %err, "cdc pull failed, fallback to local observer");
+                            self.observers.pull_events(&req.table, since, limit)
+                        }
+                    }
+                } else {
+                    self.observers.pull_events(&req.table, since, limit)
+                }
+            }
+            #[cfg(not(feature = "distributed"))]
+            {
+                self.observers.pull_events(&req.table, since, limit)
+            }
+        };
+
         let data: Vec<HashMap<String, serde_json::Value>> = events
             .iter()
-            .map(|e| {
-                let mut row = HashMap::new();
-                row.insert(
-                    "event_type".into(),
-                    json!(match e.event_type {
-                        ChangeEventType::Insert => "insert",
-                        ChangeEventType::Update => "update",
-                        ChangeEventType::Delete => "delete",
-                    }),
-                );
-                row.insert("table".into(), json!(e.table));
-                row.insert("id".into(), json!(e.id));
-                row.insert("data".into(), json!(e.data));
-                row.insert("timestamp".into(), json!(e.timestamp));
-                row
-            })
+            .map(|event| Self::change_event_to_row(event))
             .collect();
         let total = data.len() as u64;
         Ok(DsqpResponse {
@@ -137,5 +157,42 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         })
+    }
+
+    fn change_event_to_row(
+        event: &ChangeEvent,
+    ) -> HashMap<String, serde_json::Value> {
+        let mut row = HashMap::new();
+        row.insert(
+            "event_type".into(),
+            json!(match event.event_type {
+                ChangeEventType::Insert => "insert",
+                ChangeEventType::Update => "update",
+                ChangeEventType::Delete => "delete",
+            }),
+        );
+        row.insert("table".into(), json!(event.table.clone()));
+        row.insert("id".into(), json!(event.id.clone()));
+        row.insert("data".into(), json!(event.data.clone()));
+        row.insert("timestamp".into(), json!(event.timestamp));
+        row
+    }
+
+    // TODO: cdc_stream_for creates a new stream per pull; the consumers map
+    // in DistributedCdcManager grows unbounded until process restart.
+    #[cfg(feature = "distributed")]
+    fn cdc_stream_for(
+        &self,
+        req: &DsqpRequest,
+    ) -> Option<Arc<dyn CdcStream + Send + Sync>> {
+        let manager = self.cdc_manager.as_ref()?;
+        let consumer = req
+            .filters
+            .get("consumer_id")
+            .and_then(|value| value.as_str())
+            .filter(|value| !value.is_empty())
+            .unwrap_or("subscribe-pull");
+
+        Some(manager.create_stream(consumer))
     }
 }

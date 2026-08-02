@@ -49,6 +49,18 @@ pub struct PksDb {
     pub(crate) cache_manager: Arc<CacheManager>,
     /// S-3 修复：实例级TTL管理器（替代全局静态TTL）
     ttl_manager: Arc<TtlManager>,
+    /// 分布式运行时（启用 distributed feature 时可用）
+    #[cfg(feature = "distributed")]
+    pub(crate) distributed: Option<Arc<crate::distributed::runtime::DistributedRuntime>>,
+    /// Phase 3: 共享 WAL（None = Phase 1/2 本地 WAL 模式）
+    #[cfg(feature = "distributed")]
+    pub(crate) shared_wal: Option<Arc<dyn crate::distributed::shared_wal::SharedWal>>,
+    /// Phase 4: CXL 内存池（None = 未启用 CXL）
+    #[cfg(feature = "distributed")]
+    pub(crate) cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
+    /// CDC 变更数据捕获管理器（None = 未启用 CDC）
+    #[cfg(feature = "distributed")]
+    pub(crate) cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
 }
 
 impl PksDb {
@@ -56,6 +68,9 @@ impl PksDb {
         storage: Arc<dyn StorageBackend>,
         registry: Arc<PluginRegistry>,
         persist_dir: Option<std::path::PathBuf>,
+        #[cfg(feature = "distributed")] shared_wal: Option<Arc<dyn crate::distributed::shared_wal::SharedWal>>,
+        #[cfg(feature = "distributed")] cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
+        #[cfg(feature = "distributed")] cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
     ) -> PksResult<Self> {
         Self::validate_pipeline_components()?;
         let entity_graph = Arc::new(dashmap::DashMap::new());
@@ -77,6 +92,10 @@ impl PksDb {
         // D3：实例级 CAMAL 调优缓存（替代全局 GLOBAL_CAMAL_CACHE），同步注入存储层
         let camal_cache = Arc::new(crate::storage::camal_tuner::CamalParamsCache::new());
         storage.set_camal_cache(Arc::clone(&camal_cache));
+        // 并发隔离基础设施：共享表锁 map（PK TOCTOU + 脏读 2PL）与表版本号 map（缓存
+        // fencing）。主执行器与衍生执行器必须共享同一份，否则并发写跨执行器不互斥。
+        let table_locks = Arc::new(dashmap::DashMap::new());
+        let table_generations = Arc::new(dashmap::DashMap::new());
         let executor = Arc::new(
             DsqpExecutor::new(Arc::clone(&storage))
                 .with_entity_graph(Arc::clone(&entity_graph))
@@ -86,6 +105,8 @@ impl PksDb {
                 .with_audit_manager(audit_manager)
                 .with_view_manager(view_manager)
                 .with_camal_cache(camal_cache)
+                .with_table_locks(Arc::clone(&table_locks))
+                .with_table_generations(Arc::clone(&table_generations))
                 .with_saga_journal_dir_opt(persist_dir.clone()),
         );
         Ok(Self {
@@ -99,6 +120,14 @@ impl PksDb {
             table_handles: dashmap::DashMap::new(),
             cache_manager,
             ttl_manager,
+            #[cfg(feature = "distributed")]
+            distributed: None,
+            #[cfg(feature = "distributed")]
+            shared_wal,
+            #[cfg(feature = "distributed")]
+            cxl_pool,
+            #[cfg(feature = "distributed")]
+            cdc_manager,
         })
     }
 
@@ -113,6 +142,44 @@ impl PksDb {
     /// 创建内存数据库（自研 Bitcask 引擎）
     pub fn open_memory() -> PksResult<Self> {
         PksDbBuilder::memory().build()
+    }
+
+    /// 获取分布式运行时（仅启用 distributed feature 且通过 with_cluster_config 构建时可用）
+    #[cfg(feature = "distributed")]
+    pub fn distributed(&self) -> Option<&Arc<crate::distributed::runtime::DistributedRuntime>> {
+        self.distributed.as_ref()
+    }
+
+    /// 是否已启用分布式模式
+    #[cfg(feature = "distributed")]
+    pub fn is_distributed(&self) -> bool {
+        self.distributed.is_some()
+    }
+
+    /// 获取共享 WAL（Phase 3 存算分离模式）
+    #[cfg(feature = "distributed")]
+    pub fn shared_wal(&self) -> Option<&Arc<dyn crate::distributed::shared_wal::SharedWal>> {
+        self.shared_wal.as_ref()
+    }
+
+    /// 获取 CXL 内存池（Phase 4 内存池化模式）
+    #[cfg(feature = "distributed")]
+    pub fn cxl_pool(&self) -> Option<&Arc<crate::distributed::cxl_memory::CxlMemoryPool>> {
+        self.cxl_pool.as_ref()
+    }
+
+    /// 获取 CDC 管理器（用于变更数据捕获）
+    #[cfg(feature = "distributed")]
+    pub fn cdc_manager(&self) -> Option<&Arc<crate::distributed::cdc::DistributedCdcManager>> {
+        self.cdc_manager.as_ref()
+    }
+
+    /// 创建 CDC 流（拉取变更事件）
+    ///
+    /// 返回 `LocalCdcStream`，调用方通过 `pull(since_lsn)` 获取变更集。
+    #[cfg(feature = "distributed")]
+    pub fn cdc_stream(&self, consumer_id: impl Into<String>) -> Option<Arc<dyn crate::distributed::cdc::CdcStream + Send + Sync>> {
+        self.cdc_manager.as_ref().map(|mgr| mgr.create_stream(consumer_id))
     }
 
     /// 创建持久化数据库（自动加载向量索引 + entity 定义）
@@ -208,6 +275,11 @@ impl PksDb {
     }
 
     pub fn create_table(&self, entity: EntityDef) -> PksResult<()> {
+        // 硬化：表名路径遍历校验（在进入存储层前拦截）。
+        // 表名会进入 format!("{}.pax", name) 等路径拼接（见 pax_backend/mod.rs），
+        // 含 ../ 或 / 会跨目录读写。PaxBackend::create_table 有同等校验（defense-in-depth）。
+        crate::protocol::validate::validate_table_name(&entity.table_name)?;
+
         self.storage.create_table(&entity)?;
         // 实例级注册：entity_graph + relation_graph 同步更新
         crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity.clone());

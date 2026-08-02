@@ -90,6 +90,8 @@ pub enum WalOpType {
     CreateTable = 8,
     /// DDL：删除表
     DropTable = 9,
+    /// 冷分层淘汰（data = bincode 序列化的 WarmBlock）
+    ColdBlockEviction = 10,
 }
 
 impl WalOpType {
@@ -106,6 +108,7 @@ impl WalOpType {
             7 => Some(Self::Abort),
             8 => Some(Self::CreateTable),
             9 => Some(Self::DropTable),
+            10 => Some(Self::ColdBlockEviction),
             _ => None,
         }
     }
