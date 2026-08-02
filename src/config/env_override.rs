@@ -71,7 +71,7 @@ where
     match env.get_var(&key) {
         Some(val) => {
             let parsed = val.parse::<T>().map_err(|e| {
-                PksError::ConfigError(format!("环境变量 {} 值 '{}' 解析失败: {}", key, val, e))
+                PksError::ConfigError(format!("环境变量 {} 解析失败: {}", key, e))
             })?;
             Ok(Some(parsed))
         }

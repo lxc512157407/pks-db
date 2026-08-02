@@ -84,5 +84,5 @@ a592b95b fix(isolation): CAMAL 调优缓存实例化（最后一个生产全局�
 ## 五、相关文档
 
 - 计划文件：`.claude/plans/misty-swinging-teapot.md`（含完整分批方案 + 执行状态）
-- 审计报告：`docs/20260701bug.md`（原 124 项发现，本次修复状态见文末更新）
+- 审计报告：`docs/archive/20260701bug.md`（原 124 项发现，本次修复状态见文末更新）
 - DataFusion 集成：`docs/plan-datafusion-integration.md`

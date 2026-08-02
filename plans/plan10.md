@@ -25,7 +25,7 @@
 | D1 | 所有引用论文模块加 `[Full]/[Partial]/[Stub]` 标记 | 各模块 | ✅ | 2026-06-21 |
 | D2 | Benchmark 数字加"单次运行快照"或"未本地验证"标记 | `tests/` 报告 | ✅ | 2026-06-21 |
 | D3 | 备用模块标注 | `src/cache/row_cache.rs` 等 | ✅ | 2026-06-21 |
-| D4 | 更新 `PROJECT_STATUS.md` 中各模块成熟度 | `docs/PROJECT_STATUS.md` | ✅ | 2026-06-21 |
+| D4 | 更新状态文档中各模块成熟度（已并入 `docs/roadmap.md`） | `docs/roadmap.md` | ✅ | 2026-08-02 | 原 PROJECT_STATUS.md 内容合并至 roadmap.md |
 | D5 | 更新 `roadmap.md` 完成状态 | `docs/roadmap.md` | ✅ | 2026-06-21 |
 
 ### 10.2.2 最小 CLI 雏形

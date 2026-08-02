@@ -2,20 +2,9 @@ use std::io;
 
 use super::types::{WalEntry, WalOpType};
 
-/// CRC32 校验（简化版，无外部依赖）
+/// CRC32 校验（STORAGE-011 修复：改用 crc32fast crate，替代手写逐字节实现）
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFFFFFF;
-    for &byte in data {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            if crc & 1 != 0 {
-                crc = (crc >> 1) ^ 0xEDB88320;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    !crc
+    crc32fast::hash(data)
 }
 
 /// WAL 读取器（用于恢复）

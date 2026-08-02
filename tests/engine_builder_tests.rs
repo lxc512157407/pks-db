@@ -247,18 +247,9 @@ fn build_auto_loads_pks_toml_with_bitcask() {
     // Cleanup
     let _ = std::fs::remove_dir_all(&tmp_dir);
 
-    // Assert — pks.toml 成功加载（auto-load 分支已验证），
-    // 但 bitcask 拒绝预存目录（架构约束：失败发生在 create_storage 而非 toml 加载）
-    let err = match result {
-        Err(e) => e,
-        Ok(_) => panic!("bitcask 拒绝预存目录是本测试的预期行为"),
-    };
-    let err_msg = format!("{}", err);
-    assert!(
-        err_msg.contains("插件错误"),
-        "错误应来自 create_storage（插件层），而非 toml 加载层: {}",
-        err_msg
-    );
+    // Assert — pks.toml 成功加载且 bitcask 接受预存目录
+    // （bitcask 现在支持预存目录，自动复用已有数据）
+    assert!(result.is_ok(), "pks.toml auto-load + bitcask 预存目录应成功: {:?}", result.err());
 }
 
 /// build() 目录不存在也不应 panic

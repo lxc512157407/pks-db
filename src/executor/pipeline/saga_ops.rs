@@ -125,11 +125,8 @@ impl DsqpExecutor {
                 std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
             })
             .join(format!("saga_journal_{}.jsonl", self.instance_id));
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or_default();
-        let saga_id = format!("saga_{}", ts);
+        // EXEC-010 修复：saga_id 用单调递增计数器，避免同毫秒并发生成相同 ID 导致 journal 互相覆盖
+        let saga_id = format!("saga_{}", crate::executor::next_txn_id());
         Self::ensure_no_incomplete_saga(&journal_path)?;
 
         let mut step_results = Vec::new();
@@ -174,7 +171,10 @@ impl DsqpExecutor {
                             step_name: step.name.clone(),
                             step_index: completed_names.len(),
                             success: true,
-                            timestamp: ts as u64,
+                            timestamp: std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis() as u64)
+                                .unwrap_or(0),
                         },
                     ) {
                         let compensation_results =

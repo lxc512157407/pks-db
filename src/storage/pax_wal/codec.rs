@@ -167,8 +167,18 @@ pub fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_json::Valu
 }
 
 pub fn encode_fields(buf: &mut Vec<u8>, fields: &HashMap<String, serde_json::Value>) {
-    buf.extend_from_slice(&(fields.len() as u16).to_le_bytes());
-    for (name, value) in fields {
+    // STORAGE-009 修复：字段数超过 u16::MAX 会静默截断导致后续 name/value 偏移错位。
+    // 字段数极少超过 65535，若发生则记录 error 并只编码前 65535 个字段（避免帧损坏）。
+    if fields.len() > u16::MAX as usize {
+        tracing::error!(
+            field_count = fields.len(),
+            "字段数 {} 超过 u16::MAX (65535)，仅编码前 65535 个字段 (STORAGE-009)",
+            fields.len()
+        );
+    }
+    let count = fields.len().min(u16::MAX as usize);
+    buf.extend_from_slice(&(count as u16).to_le_bytes());
+    for (name, value) in fields.iter().take(count) {
         let nb = name.as_bytes();
         buf.extend_from_slice(&(nb.len() as u16).to_le_bytes());
         buf.extend_from_slice(nb);

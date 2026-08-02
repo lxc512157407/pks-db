@@ -1,10 +1,10 @@
 # PKS-DB 优化路线图
 
 > **最新更新**: 2026-07-10 — 基于源码验证：100个[Partial]实现核心算法完整，充分够用（详见[实现充分性说明](./IMPLEMENTATION_ADEQUACY.md)）。
-> **完整论文调研**: 详见 [PROJECT_STATUS.md](./PROJECT_STATUS.md)（8 轮调研，120+ 篇论文）。
+> **完整论文调研**: 详见 [#2025-2026 顶会论文调研](#2025-2026-顶会论文调研)（8 轮调研，120+ 篇论文）。
 > **论文详解**: 详见 [deep-dive/papers.md](./deep-dive/papers.md)（13 篇核心论文实现细节）。
 > **全项目论文分布**: pks-db 90+ 篇 | pks-sandbox 17 篇 | pks-test-autonomy 12 篇 | pks-kernel 1 篇 | pks-self-healing 1 篇
-> **模块成熟度**: 134 个论文实现文件已标记 [Full] 33 / [Partial] 100 / [Stub] 1（详见 PROJECT_STATUS.md Plan 10 章节）
+> **模块成熟度**: 134 个论文实现文件已标记 [Full] 33 / [Partial] 100 / [Stub] 1（详见下文 Plan 10 章节）
 
 ## 项目定位
 
@@ -219,7 +219,7 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 ## 2025-2026 顶会论文调研
 
 > **2026-06-17 交叉验证修正**: 基于代码实际集成情况修正状态标注，补全 50+ 篇已采纳但 roadmap 未记录的论文。
-> 完整 7 轮调研详见 [PROJECT_STATUS.md](./PROJECT_STATUS.md)。
+> 完整 7 轮调研详见本节后续内容（120+ 篇论文覆盖）。
 
 ### 向量索引与搜索（22 篇）
 
@@ -383,7 +383,7 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 
 > **论文统计**: 已采纳 **70+ 篇**，未采纳 15 篇，覆盖 SIGMOD/VLDB/ICML/NeurIPS/ICLR/KDD/ACL/EMNLP 等 25+ 个顶会。
 > **全项目论文**: pks-db 90+ 篇 + pks-sandbox 17 篇 + pks-test-autonomy 12 篇 + pks-kernel 1 篇 + pks-self-healing 1 篇 = **120+ 篇**。
-> **docs 遗漏论文**: ROADMAP1.md/DSQP_V05_DESIGN.md/emdb.md 中另有 40+ 篇参考论文，详见 PROJECT_STATUS.md 第八轮调研。
+> **docs 遗漏论文**: ROADMAP1.md/DSQP_V05_DESIGN.md/emdb.md 中另有 40+ 篇参考论文（已归入本节统计）。
 
 ## v0.6.0 基准测试结果
 
@@ -1038,7 +1038,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | 文档诚实化 | D1 | ✅ | 134 个论文实现文件标记 [Full]/[Partial]/[Stub]（33/100/1） |
 | Benchmark 警告 | D2 | ✅ | 4 个 benchmark 文档添加数字可信度警告 |
 | 备用模块标注 | D3 | ✅ | row_cache 等备用模块已标注 |
-| 状态文档同步 | D4 | ✅ | [PROJECT_STATUS.md](./PROJECT_STATUS.md) 加入 Plan 10 章节 + 成熟度统计表 |
+| 状态文档同步 | D4 | ✅ | 成熟度统计表已并入本文档（原 PROJECT_STATUS.md 已于 2026-08-02 归档删除，内容合并至此） |
 | Roadmap 同步 | D5 | ✅ | 本节 |
 | 最小 CLI 雏形 | C1-C5 | ✅ | `src/cli/mod.rs` + `src/cli/main.rs`（薄包装），10/10 测试通过 |
 | 二进制快照备份 | B1-B4 | ✅ | PKSB v3 格式 + 关键 bug 修复（`deserialize_row_with_graph`），4/4 测试通过 |

@@ -159,6 +159,9 @@ fn test_knowledge_stream() {
         PaxWalOp::Insert(HashMap::from([("name".into(), serde_json::json!("test"))])),
     )
     .unwrap();
+    // notify_subscribers_async 用 std::thread::spawn 异步通知，
+    // 改用同步 write()（STORAGE-005）后 fsync 耗时更长，需短暂等待通知线程完成。
+    std::thread::sleep(std::time::Duration::from_millis(100));
     assert_eq!(sub.n.lock().unwrap().len(), 1);
 }
 

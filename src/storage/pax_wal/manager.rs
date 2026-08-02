@@ -4,6 +4,7 @@
 
 use super::types::{ChangeNotification, ChangeSubscriber, PaxWalEntry, PaxWalOp};
 use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -95,7 +96,9 @@ impl PaxWalManager {
         };
         let data = entry.encode();
         let wal_op = Self::map_pax_op_to_wal(&entry.op);
-        let lsn = wal.write_async(WalEntry::new(0, 0, 0, wal_op, table.to_string(), key, data))?;
+        // STORAGE-005 修复：改用同步写入 write()（等待 fsync），保证 PAX 列存写入持久化。
+        // 原 write_async() 仅写入 OS page cache，断电后数据丢失，与 Bitcask WAL 的持久化保证不一致。
+        let lsn = wal.write(WalEntry::new(0, 0, 0, wal_op, table.to_string(), key, data))?;
         if !self.subscribers.is_empty() {
             let n = ChangeNotification {
                 table: table.to_string(),
@@ -157,6 +160,33 @@ impl PaxWalManager {
         }
 
         Ok(last_lsn)
+    }
+
+    /// 同步屏障：等待所有异步 WAL 写入持久化到磁盘
+    ///
+    /// 发送一个同步写入（barrier），阻塞直到后台线程 flush 完所有前置异步条目。
+    /// 用于 bulk_insert 等大批量写入后确保 WAL 条目已落盘，防止进程崩溃时丢失。
+    pub fn wal_sync(&self) -> io::Result<()> {
+        if let Some(ref wal) = self.wal {
+            // 编码一个合法的空 Insert entry 作为 barrier
+            // table="" + key=0 + Insert(empty map) — replay 时因 table 不存在会被跳过
+            let barrier_entry = PaxWalEntry {
+                table: String::new(),
+                key: 0,
+                op: PaxWalOp::Insert(HashMap::new()),
+            };
+            let barrier = WalEntry::new(
+                0,
+                0,
+                0,
+                WalOpType::Insert,
+                String::new(),
+                0,
+                barrier_entry.encode(),
+            );
+            wal.write(barrier)?;
+        }
+        Ok(())
     }
 
     /// 回放 WAL

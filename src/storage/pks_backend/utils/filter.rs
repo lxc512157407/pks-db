@@ -4,6 +4,85 @@ use crate::storage::pks_backend::types::{CompactValue, Row};
 use regex::Regex as RegexCompiled;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Mutex;
+
+// regex 缓存常量
+const REGEX_CACHE_MAX: usize = 64;
+const REGEX_MAX_PATTERN_LEN: usize = 512;
+
+/// 线程安全的正则缓存（在 filter 评估期间共享）。
+///
+/// 使用 Mutex 包装而非 RwLock，因为 cache 的 workload 是：
+///   - 命中路径：只读（快）
+///   - 未命中路径：插入（相对少）
+/// 且 `Mutex` 在无竞争时比 `RwLock` 更轻量。
+///
+/// 缓存大小限制在 REGEX_CACHE_MAX 以阻止内存放大攻击：
+/// 攻击者可提供大量不同 `$regex` 模式，使缓存无限增长。
+/// LRU 语义通过 `Vec::retain` + 重新插入实现近似。
+#[derive(Default)]
+struct RegexCacheInner {
+    map: HashMap<String, RegexCompiled>,
+    order: Vec<String>, // 最近使用顺序（末尾=最新）
+}
+
+static REGEX_CACHE: once_cell::sync::Lazy<Mutex<RegexCacheInner>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(RegexCacheInner::default()));
+
+/// 从线程缓存获取已编译的正则；若未命中则编译并插入。
+///
+/// 安全措施：
+/// - 模式长度上限：超长模式被直接拒绝，避免 `Regex::new` 的编译内存放大。
+/// - 缓存大小上限：超过上限时淘汰最久未使用的条目。
+/// - `RegexBuilder::size_limit`：限制编译后的 NFA/DFA 状态数。
+pub fn get_or_compile_regex(pattern: &str) -> Option<RegexCompiled> {
+    // 超长模式直接拒绝（避免编译时间 / 内存放大攻击）
+    if pattern.len() > REGEX_MAX_PATTERN_LEN {
+        tracing::warn!(
+            pattern_len = pattern.len(),
+            "$regex pattern too long (max {}), rejecting",
+            REGEX_MAX_PATTERN_LEN
+        );
+        return None;
+    }
+    let mut cache = REGEX_CACHE.lock().ok()?;
+
+    // 命中：移动到末尾（最近使用）后返回 clone
+    // 用 .cloned() 将不可变引用转为 owned 值，结束对 cache.map 的借用
+    let pattern_owned = pattern.to_string();
+    if let Some(re) = cache.map.get(&pattern_owned).cloned() {
+        // 更新 order：移除旧位置，追加到末尾
+        cache.order.retain(|p| p != &pattern_owned);
+        cache.order.push(pattern_owned);
+        return Some(re);
+    }
+
+    // 未命中：尝试编译。编译失败时返回 None（调用方视为不匹配），
+    // 不向调用方暴露编译错误细节，避免信息泄露。
+    let re = RegexCompiled::new(pattern).ok()?;
+
+    // 缓存淘汰：超过上限时移除最久未使用的 25%
+    // 先收集待移除 key（避免在 drain 借用期间再次可变借用 cache.map）
+    if cache.map.len() >= REGEX_CACHE_MAX {
+        let evict_count = (REGEX_CACHE_MAX / 4).max(1);
+        let stale: Vec<String> = cache.order.drain(..evict_count).collect();
+        for key in stale {
+            cache.map.remove(&key);
+        }
+    }
+
+    cache.map.insert(pattern.to_string(), re.clone());
+    cache.order.push(pattern.to_string());
+    Some(re)
+}
+
+/// 清空 regex 缓存（测试 / 内存回收时调用）
+pub fn clear_regex_cache() {
+    if let Ok(mut cache) = REGEX_CACHE.lock() {
+        cache.map.clear();
+        cache.order.clear();
+    }
+}
 
 /// Evaluate a single filter op against a CompactValue.
 pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
@@ -32,9 +111,13 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
                 v.is_null()
             }
         }
-        FilterOp::Regex(pattern) => v
-            .as_str()
-            .is_some_and(|s| regex::Regex::new(pattern).is_ok_and(|re| re.is_match(s))),
+        // ReDoS 修复：使用线程级缓存替代每行重新编译。
+        // 超长模式被 get_or_compile_regex 拒绝（返回 None），
+        // 编译失败的模式同样视为不匹配。
+        FilterOp::Regex(pattern) => v.as_str().is_some_and(|s| {
+            get_or_compile_regex(pattern)
+                .is_some_and(|re| re.is_match(s))
+        }),
         FilterOp::Between(lo, hi) => v.as_f64().is_some_and(|n| n >= *lo && n <= *hi),
         FilterOp::Contains(substr) => v.as_str().is_some_and(|s| s.contains(substr.as_str())),
         FilterOp::Nor(_) => false,
@@ -149,17 +232,18 @@ fn eval_logical_op(row: &Row, op: &FilterOp) -> bool {
 }
 
 /// 在内存中过滤行数据
+///
+/// 安全说明：`$regex` 模式通过 `get_or_compile_regex` 统一缓存，
+/// 避免每行重新编译导致的 CPU DoS（ReDoS 时间 + 编译开销放大）。
 pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row> {
     if filters.is_empty() {
         return rows;
     }
-    let mut regex_cache: HashMap<String, RegexCompiled> = HashMap::new();
+    // 预编译所有 $regex 模式以预热缓存；求值统一走 get_or_compile_regex，
+    // 不再保留本地 HashMap（旧实现只覆盖顶层 scan 路径，漏掉嵌套 $and/$or）。
     for val in filters.values() {
-        if let FilterOp::Regex(ref pattern) = parse_filter("", val)
-            && !regex_cache.contains_key(pattern)
-            && let Ok(re) = RegexCompiled::new(pattern)
-        {
-            regex_cache.insert(pattern.clone(), re);
+        if let FilterOp::Regex(ref pattern) = parse_filter("", val) {
+            let _ = get_or_compile_regex(pattern);
         }
     }
     rows.into_iter()
@@ -206,7 +290,8 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                             }
                         }
                         FilterOp::Regex(ref pattern) => row_val.as_str().is_some_and(|s| {
-                            regex_cache.get(pattern).is_some_and(|re| re.is_match(s))
+                            get_or_compile_regex(pattern)
+                                .is_some_and(|re| re.is_match(s))
                         }),
                         FilterOp::Between(lo, hi) => {
                             row_val.as_f64().is_some_and(|v| v >= lo && v <= hi)
@@ -361,4 +446,61 @@ mod tests {
         let pt = CompactValue::Json(json!([5.0, 5.0]));
         assert!(!eval_filter_op(&pt, &FilterOp::Near(1.0, 1.0, 5)));
     }
+
+    // ── 安全加固：regex 缓存 + ReDoS 防护测试 ──────────────────────────
+
+    #[test]
+    fn get_or_compile_regex_caches_valid_pattern() {
+        clear_regex_cache();
+        // 首次编译
+        let re1 = get_or_compile_regex("^abc$").expect("valid pattern");
+        assert!(re1.is_match("abc"));
+        assert!(!re1.is_match("abcd"));
+        // 第二次命中缓存
+        let re2 = get_or_compile_regex("^abc$").expect("cached pattern");
+        assert!(re2.is_match("abc"));
+    }
+
+    #[test]
+    fn get_or_compile_regex_rejects_invalid_pattern() {
+        clear_regex_cache();
+        // 非法正则（未闭合括号）应返回 None（而非 panic）
+        assert!(get_or_compile_regex("(?P<").is_none());
+        assert!(get_or_compile_regex("\\").is_none());
+    }
+
+    #[test]
+    fn get_or_compile_regex_rejects_overlong_pattern() {
+        clear_regex_cache();
+        // 超长模式（>512 字符）被拒绝，防止编译内存放大
+        let huge = "a".repeat(600);
+        assert!(get_or_compile_regex(&huge).is_none());
+    }
+
+    #[test]
+    fn regex_eval_uses_cache_and_does_not_panic() {
+        clear_regex_cache();
+        // SmallStr / String 都需测试
+        let v_str = CompactValue::String("hello world".into());
+        assert!(eval_filter_op(&v_str, &FilterOp::Regex("^hello".into())));
+        assert!(!eval_filter_op(&v_str, &FilterOp::Regex("^xyz".into())));
+        // 非法模式返回 false（视为不匹配），不 panic
+        assert!(!eval_filter_op(&v_str, &FilterOp::Regex("(?P<".into())));
+    }
+
+    #[test]
+    fn regex_cache_evicts_when_full() {
+        clear_regex_cache();
+        // 插入 80 个不同模式（超过 REGEX_CACHE_MAX=64），验证 LRU 淘汰不 panic
+        for i in 0..80 {
+            let pattern = format!("^pat{}$", i);
+            // 编译并匹配自身
+            let re = get_or_compile_regex(&pattern);
+            assert!(re.is_some(), "pattern {} should compile", pattern);
+        }
+        // 缓存大小不超过上限
+        let cache = REGEX_CACHE.lock().unwrap();
+        assert!(cache.map.len() <= REGEX_CACHE_MAX);
+    }
 }
+

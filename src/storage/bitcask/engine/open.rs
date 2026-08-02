@@ -116,8 +116,23 @@ impl PksEngine {
                 offset: vlog_offset,
                 value_len: vlog_value_len,
             };
-            if let Ok(vlog_value) = self.vlog.read(&vref) {
-                ns.field_indexes.write().insert_record(&vlog_value, offset);
+            match self.vlog.read(&vref) {
+                Ok(vlog_value) => {
+                    ns.field_indexes.write().insert_record(&vlog_value, offset);
+                }
+                // STORAGE-002 修复：VLog 读取失败（磁盘损坏/文件截断）不再静默吞没，
+                // 记录 error 日志。数据本身已写入 Region 日志（offset 有效），
+                // 主键哈希索引仍由 apply_index_recovery 重建，仅字段倒排索引缺失该记录。
+                Err(e) => {
+                    tracing::error!(
+                        key = ?key,
+                        offset,
+                        segment_id = vlog_segment,
+                        vlog_offset,
+                        "VLog 读取失败，字段倒排索引将缺少此记录（主键索引不受影响）: {}",
+                        e
+                    );
+                }
             }
         }
     }
