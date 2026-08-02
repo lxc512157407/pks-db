@@ -72,6 +72,11 @@ pub fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usi
         return read_lz4_column(data, &mut pos, data_count);
     }
 
+    // P5: ZSTD 压缩列
+    if enc_tag == 5 {
+        return read_zstd_column(data, &mut pos, data_count);
+    }
+
     parse_uncompressed_column_from_pos(data, data_count, &mut pos).map(|col| (col, pos))
 }
 
@@ -98,6 +103,41 @@ fn read_lz4_column(
 
     let raw = lz4_flex::decompress(compressed, raw_size)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+    parse_uncompressed_column(&raw, data_count).map(|(col, _)| (col, *pos))
+}
+
+/// 读取 ZSTD 压缩列（P5）
+fn read_zstd_column(
+    data: &[u8],
+    pos: &mut usize,
+    data_count: usize,
+) -> io::Result<(ColumnBlock, usize)> {
+    let raw_size = read_u32_from(data, pos, "PAX ZSTD raw size truncated")? as usize;
+    const MAX_RAW_SIZE: usize = 1 << 28; // 256MB
+    if raw_size > MAX_RAW_SIZE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("PAX ZSTD raw_size 过大: {raw_size}"),
+        ));
+    }
+    let compressed_size = read_u32_from(data, pos, "PAX ZSTD size truncated")? as usize;
+    require_len(data, *pos, compressed_size, "PAX ZSTD payload truncated")?;
+    let compressed = &data[*pos..*pos + compressed_size];
+    *pos += compressed_size;
+
+    let raw = zstd::stream::decode_all(compressed)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+    if raw.len() != raw_size {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "PAX ZSTD 解压大小不匹配: expected {raw_size}, got {}",
+                raw.len()
+            ),
+        ));
+    }
 
     parse_uncompressed_column(&raw, data_count).map(|(col, _)| (col, *pos))
 }

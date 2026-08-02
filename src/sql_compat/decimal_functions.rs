@@ -5,23 +5,41 @@
 //! - 精确计算、精度控制、除零保护
 
 #[cfg(feature = "datafusion-integration")]
-use datafusion::error::DataFusionError as Error;
+use datafusion::common::DataFusionError;
 #[cfg(feature = "datafusion-integration")]
-use datafusion::logical_expr::ScalarUDF;
+use datafusion::logical_expr::{
+    ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
+};
 #[cfg(feature = "datafusion-integration")]
 use datafusion::scalar::ScalarValue;
+
 #[cfg(feature = "datafusion-integration")]
-use std::sync::Arc;
+fn to_scalar_value(col_val: &ColumnarValue) -> Result<ScalarValue, DataFusionError> {
+    match col_val {
+        ColumnarValue::Scalar(s) => Ok(s.clone()),
+        ColumnarValue::Array(a) => {
+            if a.len() == 1 {
+                Ok(ScalarValue::try_from_array(a, 0).map_err(|e| {
+                    DataFusionError::Execution(format!("Cannot convert array to scalar: {}", e))
+                })?)
+            } else {
+                Err(DataFusionError::Execution(
+                    "Cannot convert array with more than one element to scalar".to_string(),
+                ))
+            }
+        }
+    }
+}
 
 /// 🎯 辅助函数：创建执行错误
 #[cfg(feature = "datafusion-integration")]
-fn exec_error(msg: String) -> Error {
-    Error::Execution(msg)
+fn exec_error(msg: String) -> DataFusionError {
+    DataFusionError::Execution(msg)
 }
 
 /// DECIMAL_ADD 函数：高精度加法
 #[cfg(feature = "datafusion-integration")]
-pub fn decimal_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn decimal_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "DECIMAL_ADD requires exactly 2 arguments".to_string(),
@@ -51,7 +69,7 @@ pub fn decimal_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// DECIMAL_SUB 函数：高精度减法
 #[cfg(feature = "datafusion-integration")]
-pub fn decimal_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn decimal_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "DECIMAL_SUB requires exactly 2 arguments".to_string(),
@@ -81,7 +99,7 @@ pub fn decimal_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// DECIMAL_MUL 函数：高精度乘法
 #[cfg(feature = "datafusion-integration")]
-pub fn decimal_mul_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn decimal_mul_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "DECIMAL_MUL requires exactly 2 arguments".to_string(),
@@ -111,7 +129,7 @@ pub fn decimal_mul_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// DECIMAL_DIV 函数：高精度除法（带除零保护）
 #[cfg(feature = "datafusion-integration")]
-pub fn decimal_div_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn decimal_div_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "DECIMAL_DIV requires exactly 2 arguments".to_string(),
@@ -143,57 +161,78 @@ pub fn decimal_div_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
     }
 }
 
+#[cfg(feature = "datafusion-integration")]
+mod udf_impl {
+    use super::*;
+    use datafusion::arrow::datatypes::DataType;
+    use std::any::Any;
+
+    type DecimalFn = fn(&[ScalarValue]) -> Result<ScalarValue, DataFusionError>;
+
+    #[derive(Debug)]
+    pub struct DecimalUdf {
+        name: &'static str,
+        func: DecimalFn,
+        signature: Signature,
+    }
+
+    impl DecimalUdf {
+        pub fn new(name: &'static str, func: DecimalFn) -> Self {
+            DecimalUdf {
+                name,
+                func,
+                signature: Signature::uniform(2, vec![DataType::Utf8], Volatility::Immutable),
+            }
+        }
+    }
+
+    impl ScalarUDFImpl for DecimalUdf {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn signature(&self) -> &Signature {
+            &self.signature
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> datafusion::common::Result<DataType> {
+            Ok(DataType::Utf8)
+        }
+
+        fn invoke_with_args(
+            &self,
+            args: ScalarFunctionArgs,
+        ) -> datafusion::common::Result<ColumnarValue> {
+            let scalars: Vec<ScalarValue> = args
+                .args
+                .iter()
+                .map(to_scalar_value)
+                .collect::<Result<Vec<_>, DataFusionError>>()?;
+            (self.func)(&scalars).map(ColumnarValue::Scalar)
+        }
+    }
+}
+
 // DataFusion UDF 创建函数 - 用于注册到 SessionContext
 #[cfg(feature = "datafusion-integration")]
 pub fn decimal_add_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("decimal_add"),
-        vec![],
-        Arc::new(|args| match decimal_add_impl(args) {
-            Ok(v) => Ok(v),
-            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-        }),
-    )
-    .expect("decimal_add UDF creation should succeed")
+    ScalarUDF::new_from_impl(udf_impl::DecimalUdf::new("decimal_add", decimal_add_impl))
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn decimal_sub_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("decimal_sub"),
-        vec![],
-        Arc::new(|args| match decimal_sub_impl(args) {
-            Ok(v) => Ok(v),
-            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-        }),
-    )
-    .expect("decimal_sub UDF creation should succeed")
+    ScalarUDF::new_from_impl(udf_impl::DecimalUdf::new("decimal_sub", decimal_sub_impl))
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn decimal_mul_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("decimal_mul"),
-        vec![],
-        Arc::new(|args| match decimal_mul_impl(args) {
-            Ok(v) => Ok(v),
-            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-        }),
-    )
-    .expect("decimal_mul UDF creation should succeed")
+    ScalarUDF::new_from_impl(udf_impl::DecimalUdf::new("decimal_mul", decimal_mul_impl))
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn decimal_div_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("decimal_div"),
-        vec![],
-        Arc::new(|args| match decimal_div_impl(args) {
-            Ok(v) => Ok(v),
-            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-        }),
-    )
-    .expect("decimal_div UDF creation should succeed")
+    ScalarUDF::new_from_impl(udf_impl::DecimalUdf::new("decimal_div", decimal_div_impl))
 }
 
 #[cfg(test)]

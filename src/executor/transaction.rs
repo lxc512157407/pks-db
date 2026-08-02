@@ -9,7 +9,7 @@
 //! - 批量事务：通过 DSQP 协议的 transaction 字段
 
 use super::DsqpExecutor;
-use super::{TXN_ID_COUNTER, TXN_TTL_SECS};
+use super::{next_txn_id, TXN_TTL_SECS};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::json;
@@ -28,7 +28,7 @@ impl DsqpExecutor {
         // 1. 获取或生成事务 ID
         // M7 修复：忽略客户端传入的 transaction_id，始终由服务端生成，防止伪造
         let txn_id = {
-            let id = TXN_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
+            let id = next_txn_id();
             format!("txn_{}", id)
         };
 
@@ -84,6 +84,10 @@ impl DsqpExecutor {
         // 2. 调用存储后端提交事务
         self.storage.commit(txn_id)?;
 
+        // Phase 3 表级 2PL：释放该事务持有的所有表写锁（commit 后写入对外可见，
+        // 之前持锁期间阻塞的 SELECT 此时可读到 committed 数据）。
+        self.release_all_write_locks(txn_id);
+
         // L8: 提交后清理开始时间
         // B76: 锁失败必须传播错误，避免僵尸时间残留污染后续 TTL 检查
         self.txn_start_times()
@@ -136,6 +140,10 @@ impl DsqpExecutor {
 
         // 2. 调用存储后端回滚事务
         self.storage.rollback(txn_id)?;
+
+        // Phase 3 表级 2PL：释放该事务持有的所有表写锁（rollback 后写入被 undo
+        // 恢复，持锁期间阻塞的 SELECT 此时可读到回滚后的旧状态）。
+        self.release_all_write_locks(txn_id);
 
         // L8: 回滚后清理开始时间
         // B76: 锁失败必须传播错误

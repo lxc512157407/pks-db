@@ -6,12 +6,23 @@
 ///
 /// 请求层 `req.sensitive: Vec<String>` 作为额外的动态隐藏列表（按字段名过滤移除），
 /// 与 schema 层的 hidden 合并生效。
+///
+/// 安全修复：所有字段名匹配使用 NFC 规范化，防止 Unicode 同形字/组合字符绕过。
+/// 攻击者可用 NFD 编码的 "café"（e+U+0301）绕过 NFC 编码的 "café"（U+00E9）的 hidden 标记。
 use std::collections::HashSet;
 
 use dashmap::DashMap;
 use serde_json::Value;
 
 use crate::entity::EntityDef;
+
+/// 将字符串规范化为 NFC 形式（消除 Unicode 组合字符/预编码字符差异）
+fn normalize_field_name(s: &str) -> String {
+    // unicode-normalization crate 提供的 NFC 规范化
+    // 消除 NFC "é"(U+00E9) 与 NFD "e+́"(U+0065+U+0301) 的差异
+    use unicode_normalization::UnicodeNormalization;
+    s.nfc().collect()
+}
 
 /// 对字符串值执行智能掩码
 ///
@@ -94,30 +105,30 @@ impl FieldSecurity {
         if let Some(entity) = entity_graph.get(table) {
             for f in &entity.fields {
                 if f.hidden {
-                    hidden.insert(f.name.clone());
+                    hidden.insert(normalize_field_name(&f.name));
                 }
                 if f.sensitive {
-                    sensitive.insert(f.name.clone());
+                    sensitive.insert(normalize_field_name(&f.name));
                 }
             }
         }
 
-        // 请求层 sensitive 列表 → 额外隐藏
+        // 请求层 sensitive 列表 → 额外隐藏（同样规范化）
         for s in req_sensitive {
-            hidden.insert(s.clone());
+            hidden.insert(normalize_field_name(s));
         }
 
         Self { hidden, sensitive }
     }
 
-    /// 字段是否应被完全隐藏
+    /// 字段是否应被完全隐藏（NFC 规范化后匹配）
     pub fn is_hidden(&self, field: &str) -> bool {
-        self.hidden.contains(field)
+        self.hidden.contains(&normalize_field_name(field))
     }
 
-    /// 字段是否应被脱敏掩码
+    /// 字段是否应被脱敏掩码（NFC 规范化后匹配）
     pub fn is_sensitive(&self, field: &str) -> bool {
-        self.sensitive.contains(field)
+        self.sensitive.contains(&normalize_field_name(field))
     }
 
     /// 无任何安全策略（无需处理）

@@ -6,11 +6,25 @@
 use crate::storage::pks_backend::{CompactValue, SmallStr};
 use serde_json::Value;
 
+/// 解码递归深度上限。与 skip_value_depth 保持一致（审查 #6）。
+/// 超深嵌套的二进制值（如 0x06 00000001 0x06 00000001 ...）会让
+/// decode_value_from_bytes → decode_array_value → decode_value_from_bytes
+/// 无限递归导致栈溢出。skip_value 早已守卫此值，decode 路径此前未守卫。
+const MAX_DECODE_DEPTH: u32 = 128;
+
 /// 从二进制字节解码 CompactValue
 ///
 /// 返回解码后的值和消耗的字节数。
 /// 如果数据格式不正确或截断，返回 None。
 pub fn decode_value_from_bytes(bytes: &[u8]) -> Option<(CompactValue, usize)> {
+    decode_value_depth(bytes, 0)
+}
+
+/// 带深度守卫的解码（内部递归实现）
+fn decode_value_depth(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)> {
+    if depth >= MAX_DECODE_DEPTH {
+        return None;
+    }
     if bytes.is_empty() {
         return None;
     }
@@ -61,9 +75,9 @@ pub fn decode_value_from_bytes(bytes: &[u8]) -> Option<(CompactValue, usize)> {
         // String（长度前缀）
         0x05 => decode_string_value(bytes),
         // Array
-        0x06 => decode_array_value(bytes),
+        0x06 => decode_array_value(bytes, depth + 1),
         // Object
-        0x07 => decode_object_value(bytes),
+        0x07 => decode_object_value(bytes, depth + 1),
         _ => None,
     }
 }
@@ -92,7 +106,7 @@ fn decode_string_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
 }
 
 /// 解码 JSON 数组
-fn decode_array_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
+fn decode_array_value(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)> {
     if bytes.len() < 5 {
         return None;
     }
@@ -106,7 +120,7 @@ fn decode_array_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
     }
     let mut values = Vec::with_capacity(count);
     for _ in 0..count {
-        let (val, sz) = decode_value_from_bytes(&bytes[pos..])?;
+        let (val, sz) = decode_value_depth(&bytes[pos..], depth)?;
         values.push(val.to_json_value());
         pos += sz;
     }
@@ -114,7 +128,7 @@ fn decode_array_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
 }
 
 /// 解码 JSON 对象
-fn decode_object_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
+fn decode_object_value(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)> {
     if bytes.len() < 5 {
         return None;
     }
@@ -140,7 +154,7 @@ fn decode_object_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
         }
         let key = String::from_utf8_lossy(&bytes[pos..pos + key_len]).to_string();
         pos += key_len;
-        let (val, sz) = decode_value_from_bytes(&bytes[pos..])?;
+        let (val, sz) = decode_value_depth(&bytes[pos..], depth)?;
         map.insert(key, val.to_json_value());
         pos += sz;
     }

@@ -43,10 +43,16 @@ pub fn translate_filter_value(v: &Value) -> Value {
                 }
             }
 
-            // $not：递归翻译
-            if map.len() == 1 && map.contains_key("$not") {
+            // $not：递归翻译内部运算符（与 $and/$or/$nor 同权）
+            if map.contains_key("$not") {
                 let mut new_map = serde_json::Map::new();
-                new_map.insert("$not".to_string(), translate_filter_value(&map["$not"]));
+                for (k, val) in map {
+                    if k == "$not" {
+                        new_map.insert(k.clone(), translate_filter_value(val));
+                    } else {
+                        new_map.insert(k.clone(), val.clone());
+                    }
+                }
                 return Value::Object(new_map);
             }
 
@@ -71,8 +77,19 @@ pub fn translate_filter_value(v: &Value) -> Value {
                 }
                 Value::Object(new_map)
             } else {
-                v.clone()
+                // 递归翻译嵌套值（修复：字段名键的值可能是嵌套的运算符对象）
+                let mut new_map = serde_json::Map::new();
+                for (k, val) in map {
+                    new_map.insert(k.clone(), translate_filter_value(val));
+                }
+                Value::Object(new_map)
             }
+        }
+        // 安全修复：Array 类型需递归翻译每个元素。
+        // $or/$and 的值是数组 [{"age": {">": 18}}, ...]，原实现直接 clone，
+        // 导致数组内的数学运算符（>/</=）未被翻译成 $gt/$lt/$eq。
+        Value::Array(arr) => {
+            Value::Array(arr.iter().map(translate_filter_value).collect())
         }
         _ => v.clone(),
     }
@@ -113,15 +130,18 @@ pub fn parse_select(select: &[Value], main_table: &str) -> HashMap<String, Vec<S
 // ════════════════════════════════════════════════════════════════════
 
 #[doc(hidden)]
-pub fn parse_agg_func(s: &str) -> AggregateFunction {
+pub fn parse_agg_func(s: &str) -> Result<AggregateFunction, String> {
     match s.to_lowercase().as_str() {
-        "count" => AggregateFunction::Count,
-        "count_distinct" => AggregateFunction::CountDistinct,
-        "sum" => AggregateFunction::Sum,
-        "avg" | "average" | "mean" => AggregateFunction::Avg,
-        "max" => AggregateFunction::Max,
-        "min" => AggregateFunction::Min,
-        _ => AggregateFunction::Count,
+        "count" => Ok(AggregateFunction::Count),
+        "count_distinct" => Ok(AggregateFunction::CountDistinct),
+        "sum" => Ok(AggregateFunction::Sum),
+        "avg" | "average" | "mean" => Ok(AggregateFunction::Avg),
+        "max" => Ok(AggregateFunction::Max),
+        "min" => Ok(AggregateFunction::Min),
+        _ => Err(format!(
+            "unknown aggregate type: '{}' (expected: count|count_distinct|sum|avg|max|min)",
+            s
+        )),
     }
 }
 
@@ -228,8 +248,9 @@ mod tests {
 
     #[test]
     fn test_parse_agg_func() {
-        assert_eq!(parse_agg_func("count"), AggregateFunction::Count);
-        assert_eq!(parse_agg_func("SUM"), AggregateFunction::Sum);
-        assert_eq!(parse_agg_func("avg"), AggregateFunction::Avg);
+        assert_eq!(parse_agg_func("count").unwrap(), AggregateFunction::Count);
+        assert_eq!(parse_agg_func("SUM").unwrap(), AggregateFunction::Sum);
+        assert_eq!(parse_agg_func("avg").unwrap(), AggregateFunction::Avg);
+        assert!(parse_agg_func("hack").is_err());
     }
 }

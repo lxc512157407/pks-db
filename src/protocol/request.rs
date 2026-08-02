@@ -249,6 +249,49 @@ impl DsqpRequest {
             .or_else(|| self.data.get("transaction_id").and_then(Value::as_str))
     }
 
+    /// 提取主键值用于分片路由
+    ///
+    /// 查找顺序：filters["id"] → filters["key"] → data["id"] → data["key"] → data 的 JSON hash
+    pub fn get_primary_key(&self) -> i64 {
+        // 1. 从 filters 提取
+        for key in ["id", "key"] {
+            if let Some(Value::Number(n)) = self.filters.get(key) {
+                if let Some(v) = n.as_i64() {
+                    return v;
+                }
+            }
+        }
+        // 2. 从 data 提取（单条操作）
+        if let Value::Object(map) = &self.data {
+            for key in ["id", "key"] {
+                if let Some(Value::Number(n)) = map.get(key) {
+                    if let Some(v) = n.as_i64() {
+                        return v;
+                    }
+                }
+            }
+            // 3. 回退：JSON 序列化的哈希（保证确定性）
+            if let Ok(json) = serde_json::to_string(&self.data) {
+                let hash = fnv_hash_str(json.as_bytes());
+                return (hash as i64).abs();
+            }
+        }
+        // 4. 最终回退
+        0
+    }
+}
+
+/// FNV-1a 32-bit 哈希（辅助函数，用于主键回退）
+fn fnv_hash_str(data: &[u8]) -> u32 {
+    let mut hash: u32 = 2166136261;
+    for byte in data {
+        hash ^= *byte as u32;
+        hash = hash.wrapping_mul(16777619);
+    }
+    hash
+}
+
+impl DsqpRequest {
     /// 获取 data 作为 HashMap（单条操作时使用）
     pub fn data_map(&self) -> HashMap<String, Value> {
         match &self.data {
@@ -279,6 +322,9 @@ impl DsqpRequest {
 
     /// data 是否为批量（数组）
     pub fn is_bulk(&self) -> bool {
-        matches!(&self.data, Value::Array(_))
+        match &self.data {
+            Value::Array(_) => true,
+            _ => false,
+        }
     }
 }

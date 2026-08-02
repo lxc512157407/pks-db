@@ -212,7 +212,11 @@ pub fn ipv6_embedded_ipv4(normalized: &str) -> Option<String> {
     None
 }
 
-/// 从 URL 中提取 host 部分（去除 scheme 和路径）
+/// 从 URL 中提取 host 部分（去除 scheme、路径和端口）
+///
+/// 安全修复（SSRF-PORT）：原实现未剥离端口号，导致 `http://127.0.0.1:8080/`
+/// 的 host 被提取为 `127.0.0.1:8080`，`check_ipv4` 因 `"1:8080"` 解析 u8 失败
+/// 而返回 `None`，绕过了 SSRF 防护。此处剥离端口后，host = `127.0.0.1` 可被正确拦截。
 pub fn extract_host(after_scheme: &str) -> &str {
     let after_scheme = after_scheme.trim_start_matches("www.");
     let host_end = after_scheme
@@ -220,7 +224,24 @@ pub fn extract_host(after_scheme: &str) -> &str {
         .or_else(|| after_scheme.find('?'))
         .or_else(|| after_scheme.find('#'))
         .unwrap_or(after_scheme.len());
-    &after_scheme[..host_end]
+    let host_with_port = &after_scheme[..host_end];
+
+    // IPv6 方括号格式：[::1]:8080 → 提取括号内部分
+    if host_with_port.starts_with('[') {
+        if let Some(end) = host_with_port.find(']') {
+            return &host_with_port[1..end];
+        }
+    }
+
+    // IPv4 / 域名 + 端口：剥离最后一个 `:port`（仅当只有一个冒号时）
+    // IPv6 无方括号的裸地址（如 ::1）含多个冒号，不会被误剥离
+    if host_with_port.matches(':').count() == 1 {
+        if let Some(colon_pos) = host_with_port.find(':') {
+            return &host_with_port[..colon_pos];
+        }
+    }
+
+    host_with_port
 }
 
 /// 判定 host（字符串）是否为受限内网/回环/link-local（SSRF 防护文本层）。

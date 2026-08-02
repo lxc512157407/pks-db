@@ -75,6 +75,8 @@ fn test_create_table_empty_name() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
+            max_length: None,
+            max_length: None,
             },
         ],
         ..Default::default()
@@ -108,6 +110,8 @@ fn test_create_table_very_long_name() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
+            max_length: None,
+            max_length: None,
             },
         ],
         ..Default::default()
@@ -150,6 +154,8 @@ fn test_create_table_special_chars_name() {
                     indexed: false,
                     zone_map: false,
                     embed: false,
+            max_length: None,
+            max_length: None,
                 },
             ],
             ..Default::default()
@@ -186,6 +192,8 @@ fn test_create_table_duplicate() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
+            max_length: None,
+            max_length: None,
             },
         ],
         ..Default::default()
@@ -266,6 +274,8 @@ fn test_clear_all_schemas() {
                     indexed: false,
                     zone_map: false,
                     embed: false,
+            max_length: None,
+            max_length: None,
                 },
             ],
             ..Default::default()
@@ -323,6 +333,8 @@ fn test_list_tables_after_operations() {
                     indexed: false,
                     zone_map: false,
                     embed: false,
+            max_length: None,
+            max_length: None,
                 },
             ],
             ..Default::default()
@@ -369,6 +381,8 @@ fn test_get_entity_after_create() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
+            max_length: None,
+            max_length: None,
             },
         ],
         ..Default::default()
@@ -510,6 +524,8 @@ fn test_backup_restore_with_tempdir() {
                     indexed: false,
                     zone_map: false,
                     embed: false,
+            max_length: None,
+            max_length: None,
                 },
             ],
             ..Default::default()
@@ -595,6 +611,8 @@ fn test_entity_persist_path_traversal_protection() {
                     indexed: false,
                     zone_map: false,
                     embed: false,
+            max_length: None,
+            max_length: None,
                 },
             ],
             ..Default::default()
@@ -644,6 +662,8 @@ fn test_concurrent_table_operations() {
                         indexed: false,
                         zone_map: false,
                         embed: false,
+            max_length: None,
+            max_length: None,
                     },
                 ],
                 ..Default::default()
@@ -690,6 +710,8 @@ fn test_database_drop_behavior() {
                     indexed: false,
                     zone_map: false,
                     embed: false,
+            max_length: None,
+            max_length: None,
                 },
             ],
             ..Default::default()
@@ -731,6 +753,8 @@ fn test_unicode_table_names_operations() {
                     indexed: false,
                     zone_map: false,
                     embed: false,
+            max_length: None,
+            max_length: None,
                 },
             ],
             ..Default::default()

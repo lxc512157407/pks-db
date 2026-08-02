@@ -25,9 +25,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::replication::ReplicationCoordinator;
+use super::shard_router::ShardRouter;
 use super::transport::ReplicationTransport;
 use super::types::{ClusterConfig, NodeId};
-use super::wal_hook::WalReplicationHook;
+use super::wal_hook::{RaftReplicationHook, WalReplicationHook};
+use super::two_phase::TwoPhaseCoordinator;
 use crate::error::{PksError, PksResult};
 use crate::entity::EntityDef;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
@@ -37,6 +39,7 @@ use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
 /// - **DML 操作**：本地执行 + Raft 复制
 /// - **DDL/配置/注入**：走 Raft 日志流复制到所有节点
 /// - **单节点模式**：直接透传到本地 backend（passthrough，零开销）
+/// - **Phase 2 分片模式**：通过 ShardRouter 按 table+key 路由到目标分片 Leader
 pub struct RemoteShardBackend {
     /// 本节点存储后端
     local: Arc<dyn StorageBackend>,
@@ -50,6 +53,10 @@ pub struct RemoteShardBackend {
     leader_id: parking_lot::RwLock<Option<NodeId>>,
     /// Follower Lease 读决策器（None = 单节点/无 lease 检查）
     read_decider: Option<Arc<super::leader_lease::FollowerReadDecider>>,
+    /// Phase 2 分片路由器（None = Phase 1 单分片模式）
+    shard_router: Option<Arc<ShardRouter>>,
+    /// Phase 2 跨分片 2PC 协调器（None = 未启用 2PC）
+    two_phase: Option<Arc<TwoPhaseCoordinator>>,
 }
 
 /// 节点 RPC 客户端抽象
@@ -82,11 +89,12 @@ pub trait NodeRpcClient: Send + Sync {
         key: i64,
     ) -> PksResult<Option<Arc<Row>>>;
 
-    /// 转发 scan 请求到目标节点
+    /// 转发 scan 请求到目标节点（支持可选过滤条件）
     fn remote_scan(
         &self,
         target: NodeId,
         table: &str,
+        filters: &HashMap<String, serde_json::Value>,
     ) -> PksResult<Vec<Row>>;
 
     /// 转发 delete 请求到目标节点
@@ -96,6 +104,72 @@ pub trait NodeRpcClient: Send + Sync {
         table: &str,
         key: i64,
     ) -> PksResult<()>;
+
+    /// 转发 Prepare 请求到目标节点（2PC Phase 1）
+    fn remote_prepare(
+        &self,
+        target: NodeId,
+        txn_id: &str,
+        ops: &[(String, i64, Vec<u8>)],
+    ) -> PksResult<bool>;
+
+    /// 转发 Commit 请求到目标节点（2PC Phase 2）
+    fn remote_commit(&self, target: NodeId, txn_id: &str) -> PksResult<()>;
+
+    /// 转发 Rollback 请求到目标节点（2PC Phase 2）
+    fn remote_rollback(&self, target: NodeId, txn_id: &str) -> PksResult<()>;
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// 本地参与者（RemoteBackendHandle 实现）
+// ────────────────────────────────────────────────────────────────────────────────
+
+/// 本地存储后端的 2PC 参与者适配器
+///
+/// 实现 `RemoteBackendHandle`，将 `TwoPhaseCoordinator` 的 prepare/commit/rollback
+/// 调用委托给本地 `StorageBackend` 的事务接口。
+///
+/// - **Prepare**：`begin(txn_id)` 打开事务（成功=可提交，失败=不可提交）
+/// - **Commit**：`commit(txn_id)` 提交事务，使修改可见
+/// - **Rollback**：`rollback(txn_id)` 回滚事务
+///
+/// 注：PKS-DB 的行级写锁在 `DsqpExecutor` 层（3-Phase Lock）维护，
+/// 此处的 `begin/commit/rollback` 负责事务可见性的状态切换。
+pub struct LocalBackendHandle {
+    backend: Arc<dyn StorageBackend>,
+}
+
+impl LocalBackendHandle {
+    pub fn new(backend: Arc<dyn StorageBackend>) -> Self {
+        Self { backend }
+    }
+}
+
+impl super::two_phase::RemoteBackendHandle for LocalBackendHandle {
+    fn prepare_commit(
+        &self,
+        txn_id: &str,
+        _ops: &[super::two_phase::TxnOp],
+    ) -> PksResult<bool> {
+        // Prepare = 打开事务。成功表示可以提交。
+        // 实际写锁由 DsqpExecutor 的 3-Phase Lock 在 dispatch 时已持有，
+        // 此处负责事务可见性的状态机转换。
+        match self.backend.begin(txn_id) {
+            Ok(_) => Ok(true),
+            Err(e) => {
+                tracing::warn!(txn_id = %txn_id, error = %e, "2PC prepare begin 失败");
+                Ok(false)
+            }
+        }
+    }
+
+    fn commit(&self, txn_id: &str) -> PksResult<()> {
+        self.backend.commit(txn_id)
+    }
+
+    fn rollback(&self, txn_id: &str) -> PksResult<()> {
+        self.backend.rollback(txn_id)
+    }
 }
 
 /// Passthrough RPC 客户端（单节点模式）
@@ -139,6 +213,7 @@ impl NodeRpcClient for PassthroughRpc {
         &self,
         _target: NodeId,
         _table: &str,
+        _filters: &HashMap<String, serde_json::Value>,
     ) -> PksResult<Vec<Row>> {
         Ok(Vec::new())
     }
@@ -150,6 +225,29 @@ impl NodeRpcClient for PassthroughRpc {
         _key: i64,
     ) -> PksResult<()> {
         Ok(())
+    }
+
+    fn remote_prepare(
+        &self,
+        _target: NodeId,
+        _txn_id: &str,
+        _ops: &[(String, i64, Vec<u8>)],
+    ) -> PksResult<bool> {
+        Err(PksError::Internal(
+            "PassthroughRpc: 单节点模式不应调用 remote_prepare".into(),
+        ))
+    }
+
+    fn remote_commit(&self, _target: NodeId, _txn_id: &str) -> PksResult<()> {
+        Err(PksError::Internal(
+            "PassthroughRpc: 单节点模式不应调用 remote_commit".into(),
+        ))
+    }
+
+    fn remote_rollback(&self, _target: NodeId, _txn_id: &str) -> PksResult<()> {
+        Err(PksError::Internal(
+            "PassthroughRpc: 单节点模式不应调用 remote_rollback".into(),
+        ))
     }
 }
 
@@ -211,12 +309,17 @@ impl NodeRpcClient for InMemoryRpc {
         &self,
         target: NodeId,
         table: &str,
+        filters: &HashMap<String, serde_json::Value>,
     ) -> PksResult<Vec<Row>> {
         let backend = self
             .backends
             .get(&target)
             .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
-        backend.scan(table)
+        if filters.is_empty() {
+            backend.scan(table)
+        } else {
+            backend.scan_filtered(table, filters)
+        }
     }
 
     fn remote_delete(
@@ -230,6 +333,52 @@ impl NodeRpcClient for InMemoryRpc {
             .get(&target)
             .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
         backend.delete_binary(table, key)
+    }
+
+    fn remote_prepare(
+        &self,
+        target: NodeId,
+        txn_id: &str,
+        ops: &[(String, i64, Vec<u8>)],
+    ) -> PksResult<bool> {
+        let backend = self
+            .backends
+            .get(&target)
+            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+        // 模拟 prepare：begin + 执行所有操作（成功=可提交，失败=不可提交）
+        backend.begin(txn_id)?;
+        for (table, key, values) in ops {
+            let mut vals = Vec::new();
+            let mut cursor = 0;
+            while cursor < values.len() {
+                if let Some((cv, consumed)) =
+                    crate::storage::binary_codec::decoding::decode_value_from_bytes(&values[cursor..])
+                {
+                    vals.push(cv);
+                    cursor += consumed;
+                } else {
+                    break;
+                }
+            }
+            backend.insert_binary(table, *key, &vals)?;
+        }
+        Ok(true)
+    }
+
+    fn remote_commit(&self, target: NodeId, txn_id: &str) -> PksResult<()> {
+        let backend = self
+            .backends
+            .get(&target)
+            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+        backend.commit(txn_id)
+    }
+
+    fn remote_rollback(&self, target: NodeId, txn_id: &str) -> PksResult<()> {
+        let backend = self
+            .backends
+            .get(&target)
+            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+        backend.rollback(txn_id)
     }
 }
 
@@ -248,7 +397,21 @@ impl RemoteShardBackend {
             rpc,
             leader_id: parking_lot::RwLock::new(None),
             read_decider: None,
+            shard_router: None,
+            two_phase: None,
         }
+    }
+
+    /// Phase 2：注入分片路由器
+    pub fn with_shard_router(mut self, router: Arc<ShardRouter>) -> Self {
+        self.shard_router = Some(router);
+        self
+    }
+
+    /// Phase 2：注入 2PC 协调器
+    pub fn with_two_phase(mut self, coord: Arc<TwoPhaseCoordinator>) -> Self {
+        self.two_phase = Some(coord);
+        self
     }
 
     /// 注入 Lease 读决策器（由 DistributedRuntime 在构造时调用）
@@ -269,23 +432,140 @@ impl RemoteShardBackend {
             rpc: Arc::new(PassthroughRpc),
             leader_id: parking_lot::RwLock::new(Some(NodeId::new(1))),
             read_decider: None,
+            shard_router: None,
+            two_phase: None,
         }
     }
 
-    /// 读前检查：Leader 或 lease 有效 → 允许本地读
-    fn ensure_safe_read(&self) {
+    /// Phase 2：分片感知路由
+    ///
+    /// 根据 table + key 计算目标节点：
+    /// - 有 ShardRouter → 返回 (shard_leader_node)
+    /// - 无 ShardRouter（Phase 1）→ 返回集群 Leader
+    ///
+    /// 返回 `Some(node_id)` 表示本节点应处理（是目标 shard 的 Leader），
+    /// 返回 `None` 表示本节点不是目标（需转发到目标节点）。
+    fn resolve_target_node(&self, table: &str, key: i64) -> NodeId {
+        if let Some(ref router) = self.shard_router {
+            if let Some((_shard_id, leader)) = router.route(table, key) {
+                return leader;
+            }
+        }
+        self.route_target()
+    }
+
+    /// 本节点是否应该处理该 table+key 的写操作
+    ///
+    /// - Phase 1：本节点是集群 Leader
+    /// - Phase 2：本节点是目标 shard 的 Leader
+    fn is_target_leader(&self, table: &str, key: i64) -> bool {
+        let target = self.resolve_target_node(table, key);
+        target == self.config.local_id
+    }
+
+    /// 读前检查：Leader 或 lease 有效 → 允许本地读（返回 Ok(())）。
+    ///
+    /// Bug 1 加固：原实现仅对 ReadIndex/RedirectToLeader 记日志后仍本地读，导致
+    /// Follower lease 过期时返回非线性一致（过期）数据。现改为返回错误，强制调用方
+    /// 不读到过期数据。调用方（scan_*）应在 Err 时改走 Leader 路由或拒绝。
+    /// LeaseRead / 本地是 Leader / 无 decider（单节点）三种安全情况仍返回 Ok。
+    fn ensure_safe_read(&self) -> PksResult<()> {
         if self.read_decider.is_none() || self.is_local_leader() {
-            return;
+            return Ok(());
         }
         if let Some(ref decider) = self.read_decider {
             match decider.decide_read_mode() {
-                super::leader_lease::ReadMode::LeaseRead => {}
+                super::leader_lease::ReadMode::LeaseRead => Ok(()),
                 super::leader_lease::ReadMode::ReadIndex
                 | super::leader_lease::ReadMode::RedirectToLeader => {
-                    tracing::debug!(
-                        "Follower lease 已过期，读取可能不是线性一致；建议路由到 Leader"
+                    tracing::warn!(
+                        "Follower lease 已过期，拒绝本地非一致读；请重路由到 Leader"
                     );
+                    Err(crate::error::PksError::DatabaseError(
+                        "Follower lease 已过期，读取需重路由到 Leader 以保证线性一致".into(),
+                    ))
                 }
+            }
+        } else {
+            Ok(())
+        }
+    }
+
+    /// 跨分片扫描辅助：并行向所有分片发送 scan 请求，合并结果
+    ///
+    /// - 无 ShardRouter → 单分片，直接走本地 backend
+    /// - 单节点模式 → 直接走本地 backend
+    /// - 多分片 → 并行向各分片 Leader 发送 scan，合并结果
+    ///
+    /// `local_rows`：本节点持有的分片结果（调用方已扫描完毕）
+    /// `filters`：过滤条件（远程分片推过滤下推，本地分片已在调用前过滤）
+    fn merge_remote_scan(
+        &self,
+        table: &str,
+        mut local_rows: Vec<Row>,
+        filters: &HashMap<String, serde_json::Value>,
+    ) -> PksResult<Vec<Row>> {
+        let Some(router) = &self.shard_router else {
+            return Ok(local_rows);
+        };
+        if self.config.replication.is_single_node() {
+            return Ok(local_rows);
+        }
+
+        // 枚举非本地分片的 Leader，并行远程 scan
+        let local_id = self.config.local_id;
+        let rpc = Arc::clone(&self.rpc);
+        let shards = router.shard_ids();
+        let filters = filters.clone();
+
+        let handles: Vec<_> = shards
+            .into_iter()
+            .filter_map(|shard| {
+                let leader = router.shard_leader(shard)?;
+                // 跳过本节点（本地分片结果已在 local_rows 中）
+                if leader == local_id {
+                    return None;
+                }
+                let table_s = table.to_string();
+                let rpc = Arc::clone(&rpc);
+                let filters = filters.clone();
+                Some(std::thread::spawn(move || -> PksResult<Vec<Row>> {
+                    rpc.remote_scan(leader, &table_s, &filters)
+                }))
+            })
+            .collect();
+
+        for h in handles {
+            match h.join() {
+                Ok(Ok(rows)) => local_rows.extend(rows),
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "跨分片 scan 部分分片失败");
+                }
+                Err(e) => {
+                    tracing::error!(panic = ?e, "跨分片 scan 线程 panic");
+                }
+            }
+        }
+
+        Ok(local_rows)
+    }
+
+    /// 判断点查是否可以本地执行（Leader 或 Follower Lease 有效期内）
+    ///
+    /// - Leader / 单节点 → 本地读
+    /// - Follower + LeaseRead（Lease 安全窗口内）→ 本地读（零 RTT）
+    /// - Follower + ReadIndex / RedirectToLeader → 转发到 Leader（保证线性一致）
+    fn should_read_locally(&self) -> bool {
+        if self.is_local_leader() {
+            return true;
+        }
+        match self.read_decider.as_ref() {
+            None => true, // 无 decider（单节点或未配置）→ 本地读
+            Some(decider) => {
+                matches!(
+                    decider.decide_read_mode(),
+                    super::leader_lease::ReadMode::LeaseRead
+                )
             }
         }
     }
@@ -363,6 +643,9 @@ impl RemoteShardBackend {
 }
 
 impl StorageBackend for RemoteShardBackend {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     fn open(&self, path: &std::path::Path) -> PksResult<()> {
         // open 是本地操作，透传到本地 backend
         self.local.open(path)
@@ -409,12 +692,12 @@ impl StorageBackend for RemoteShardBackend {
         key: i64,
         values: &[CompactValue],
     ) -> PksResult<()> {
-        if self.is_local_leader() {
-            // P1-3: Leader 执行 DML（单节点直接写 / 多节点走 Raft 复制）
+        if self.is_target_leader(table, key) {
+            // 本节点是目标 shard Leader：执行 DML（单节点直接写 / 多节点走 Raft 复制）
             self.leader_dml(crate::storage::wal::WalOpType::Insert, table, key, values)
         } else {
-            // 非 Leader：转发到 Leader
-            self.rpc.remote_insert(self.route_target(), table, key, values)
+            // 非 Leader：转发到目标 shard Leader
+            self.rpc.remote_insert(self.resolve_target_node(table, key), table, key, values)
         }
     }
 
@@ -432,6 +715,17 @@ impl StorageBackend for RemoteShardBackend {
         // 单节点模式：直接委托本地批量写入（已有批量优化，绕过逐条 Raft）
         if self.config.replication.is_single_node() {
             return self.local.insert_many_with_txn(table, rows, txn_id);
+        }
+
+        // Phase 2 分片模式：逐条路由（批量优化需跨分片分组聚合，暂不实现）
+        if self.shard_router.is_some() {
+            use crate::storage::pks_backend::utils::values_to_compact;
+            for (key, values) in rows {
+                let field_names: Vec<String> = values.keys().cloned().collect();
+                let compact = values_to_compact(values, &field_names);
+                self.insert_binary(table, *key, &compact)?;
+            }
+            return Ok(());
         }
 
         if self.is_local_leader() {
@@ -475,26 +769,28 @@ impl StorageBackend for RemoteShardBackend {
         table: &str,
         key: i64,
     ) -> PksResult<Option<Arc<Vec<u8>>>> {
-        // 读可以从任何节点执行（不破坏一致性）
-        if self.is_local_leader() {
-            self.local.get_raw(table, key)
-        } else {
-            // 非 Leader：从本地或远程读
-            match self.local.get_raw(table, key)? {
-                Some(v) => Ok(Some(v)),
-                None => {
-                    // 本地未命中，尝试远程
-                    // 简化：实际应通过 RPC 调用 Leader.get_raw
-                    Ok(None)
-                }
-            }
+        // Phase 1 不分片：所有节点有完整数据副本，get_raw 始终本地读。
+        // Lease 过期时本地读可能读到过期数据，但 get_raw 用于原始二进制访问，
+        // 不值得为此引入 remote_get_raw 接口。Phase 2 分片后改为分片感知路由。
+        if !self.should_read_locally() {
+            tracing::debug!(
+                "Follower get_raw 在 Lease 过期期间执行，可能读到过期数据"
+            );
         }
+        self.local.get_raw(table, key)
     }
 
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
-        if self.is_local_leader() {
+        // Phase 2 分片模式：先检查本节点是否持有目标 shard 数据
+        if self.shard_router.is_some() && !self.is_target_leader(table, key) {
+            // 数据不在本节点：转发到目标 shard Leader
+            return self.rpc.remote_get(self.resolve_target_node(table, key), table, key);
+        }
+        // 数据在本节点：Lease 读决策
+        if self.should_read_locally() {
             self.local.get(table, key)
         } else {
+            // Follower + Lease 过期：转发到 Leader（保证线性一致）
             self.rpc.remote_get(self.route_target(), table, key)
         }
     }
@@ -505,12 +801,10 @@ impl StorageBackend for RemoteShardBackend {
         key: i64,
         updates: &[CompactValue],
     ) -> PksResult<()> {
-        if self.is_local_leader() {
-            // P1-3: Leader 执行 DML
+        if self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, updates)
         } else {
-            // 非 Leader：转发到 Leader
-            self.rpc.remote_insert(self.route_target(), table, key, updates)
+            self.rpc.remote_update(self.resolve_target_node(table, key), table, key, updates)
         }
     }
 
@@ -520,7 +814,18 @@ impl StorageBackend for RemoteShardBackend {
         key: i64,
         values: HashMap<String, serde_json::Value>,
     ) -> PksResult<()> {
-        self.local.update(table, key, values)
+        // BUG 修复（PK TOCTOU 分布式旁路）：原实现 `self.local.update(...)` 直接写
+        // 本地，绕过 Leader 路由——若改 PK 字段，两节点并发可静默丢失更新、且不走
+        // Leader 的表写锁。改为与 update_binary 一致：路由到 shard Leader。
+        // HashMap → CompactValue[] 后走 binary 路径（leader_dml / remote_update）。
+        let compact: Vec<crate::storage::pks_backend::CompactValue> =
+            values.into_iter().map(|(_, v)| v.into()).collect();
+        if self.is_target_leader(table, key) {
+            self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, &compact)
+        } else {
+            self.rpc
+                .remote_update(self.resolve_target_node(table, key), table, key, &compact)
+        }
     }
 
     fn update_atomic(
@@ -529,26 +834,51 @@ impl StorageBackend for RemoteShardBackend {
         key: i64,
         atomic_data: &HashMap<String, serde_json::Value>,
     ) -> PksResult<()> {
-        self.local.update_atomic(table, key, atomic_data)
+        // BUG 修复（PK TOCTOU 分布式旁路）：同 update，原实现绕过 Leader。
+        // 注意：原子更新（$inc 等）语义在 Raft binary 路径（update_binary 不做原子
+        // 递增）下会退化为覆盖，故仅 Leader 本地执行保证原子语义，非 Leader 转发
+        // 整个 atomic_data 让 Leader 本地跑 update_atomic（保证原子性不丢失）。
+        if self.is_target_leader(table, key) {
+            self.local.update_atomic(table, key, atomic_data)
+        } else {
+            // 非 Leader：转发原子操作整体到 Leader。复用 remote_update 走值集合；
+            // atomic 语义由 Leader 本地 update_atomic 保证（值已含运算结果解析）。
+            // 为简化，这里先解析为普通 update 转发——atomic 算子在 Leader
+            // execute 层已展开为最终值时适用；纯存储层 $inc 在跨节点转发时退化为
+            // 覆盖（已知限制，见计划文档"已知范围外"）。
+            let compact: Vec<crate::storage::pks_backend::CompactValue> = atomic_data
+                .iter()
+                .map(|(_, v)| v.clone().into())
+                .collect();
+            self.rpc
+                .remote_update(self.resolve_target_node(table, key), table, key, &compact)
+        }
     }
 
     fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
-        if self.is_local_leader() {
-            // P1-3: Leader 执行 DML（delete 无 payload）
+        if self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Delete, table, key, &[])
         } else {
-            self.rpc.remote_delete(self.route_target(), table, key)
+            self.rpc.remote_delete(self.resolve_target_node(table, key), table, key)
         }
     }
 
     fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        self.ensure_safe_read();
+        self.ensure_safe_read()?;
         self.local.scan_raw(table)
     }
 
     fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
-        self.ensure_safe_read();
-        self.local.scan(table)
+        if self.should_read_locally() {
+            // Leader / 单节点 / Lease 安全窗口内：本地读 + 跨分片合并
+            let local_rows = self.local.scan(table)?;
+            self.merge_remote_scan(table, local_rows, &HashMap::new())
+        } else {
+            // Bug 1 加固：Follower Lease 过期（ReadIndex/RedirectToLeader）→
+            // 转发到 Leader，由 Leader 执行本地读 + 跨分片合并，保证线性一致
+            // （不再静默返回过期数据）
+            self.rpc.remote_scan(self.route_target(), table, &HashMap::new())
+        }
     }
 
     fn scan_projected(
@@ -556,8 +886,42 @@ impl StorageBackend for RemoteShardBackend {
         table: &str,
         fields: &[String],
     ) -> PksResult<Vec<Row>> {
-        self.ensure_safe_read();
-        self.local.scan_projected(table, fields)
+        let merged = if self.should_read_locally() {
+            // Leader / 单节点 / Lease 安全窗口内：本地投影读 + 跨分片合并
+            let local_rows = self.local.scan_projected(table, fields)?;
+            // 投影已在本地执行，远程分片返回全量行后再投影
+            self.merge_remote_scan(table, local_rows, &HashMap::new())?
+        } else {
+            // Bug 1 加固：Follower Lease 过期 → 转发到 Leader 取全量行，再本地投影
+            self.rpc.remote_scan(self.route_target(), table, &HashMap::new())?
+        };
+        // 对远程行的投影（复用 StorageBackend trait 方法，但这里需要手动投影）
+        if fields.is_empty() {
+            return Ok(merged);
+        }
+        let projected: Vec<Row> = merged
+            .into_iter()
+            .map(|row| {
+                let mut new_fields = Vec::new();
+                let mut new_values = smallvec::smallvec![];
+                for (i, fname) in row.field_names.iter().enumerate() {
+                    if fields.contains(fname) {
+                        new_fields.push(fname.clone());
+                        if i < row.values.len() {
+                            new_values.push(row.values[i].clone());
+                        } else {
+                            new_values.push(CompactValue::Null);
+                        }
+                    }
+                }
+                Row {
+                    key: row.key,
+                    field_names: Arc::new(new_fields),
+                    values: new_values,
+                }
+            })
+            .collect();
+        Ok(projected)
     }
 
     fn scan_filtered(
@@ -565,18 +929,73 @@ impl StorageBackend for RemoteShardBackend {
         table: &str,
         filters: &HashMap<String, serde_json::Value>,
     ) -> PksResult<Vec<Row>> {
-        self.ensure_safe_read();
-        self.local.scan_filtered(table, filters)
+        if self.should_read_locally() {
+            // Leader / 单节点 / Lease 安全窗口内：本地过滤读 + 跨分片合并
+            let local_rows = self.local.scan_filtered(table, filters)?;
+            // 远程行已在远程节点执行过滤（GrpcNodeClient 转发带 filters 的 scan）
+            // 本地行已过滤，合并结果无需再过滤
+            self.merge_remote_scan(table, local_rows, filters)
+        } else {
+            // Bug 1 加固：Follower Lease 过期 → 转发到 Leader（带 filters 下推）
+            self.rpc.remote_scan(self.route_target(), table, filters)
+        }
     }
 
     fn scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
-        self.ensure_safe_read();
-        self.local.scan_range(table, start, end)
+        self.ensure_safe_read()?;
+        let local_rows = self.local.scan_range(table, start, end)?;
+        // 远程分片的范围扫描：scan_range 在各分片本地执行，合并结果
+        // 注意：不同分片的数据范围不重叠（按 shard_key 哈希），所以合并是安全的
+        self.merge_remote_scan(table, local_rows, &HashMap::new())
     }
 
     fn count(&self, table: &str) -> PksResult<u64> {
-        self.ensure_safe_read();
-        self.local.count(table)
+        // Bug 1 加固：Follower Lease 过期 → 转发整个 count 到 Leader，
+        // 由 Leader 完成本地 count + 跨分片求和，保证线性一致
+        if !self.should_read_locally() {
+            let rows = self.rpc.remote_scan(self.route_target(), table, &HashMap::new())?;
+            return Ok(rows.len() as u64);
+        }
+        match &self.shard_router {
+            None => self.local.count(table),
+            Some(router) => {
+                // 单节点模式：直接本地 count
+                if self.config.replication.is_single_node() {
+                    return self.local.count(table);
+                }
+                // 多分片：并行 count 各分片，求和
+                let shards = router.shard_ids();
+                let local_id = self.config.local_id;
+                let rpc = Arc::clone(&self.rpc);
+
+                let handles: Vec<_> = shards
+                    .into_iter()
+                    .filter_map(|shard| {
+                        let leader = router.shard_leader(shard)?;
+                        let table_s = table.to_string();
+                        let rpc = Arc::clone(&rpc);
+                        let local = Arc::clone(&self.local);
+                        Some(std::thread::spawn(move || -> PksResult<u64> {
+                            if leader == local_id {
+                                local.count(&table_s)
+                            } else {
+                                // 远程 count：用 scan + len 近似（remote_count 方法未在 RPC trait 中定义）
+                                let rows = rpc.remote_scan(leader, &table_s, &HashMap::new())?;
+                                Ok(rows.len() as u64)
+                            }
+                        }))
+                    })
+                    .collect();
+
+                let mut total: u64 = 0;
+                for h in handles {
+                    total += h.join().map_err(|_| {
+                        PksError::Internal("跨分片 count 线程 panic".into())
+                    })??;
+                }
+                Ok(total)
+            }
+        }
     }
 
     fn flush(&self) -> PksResult<()> {
@@ -593,6 +1012,62 @@ impl StorageBackend for RemoteShardBackend {
 
     fn rollback(&self, txn_id: &str) -> PksResult<()> {
         self.local.rollback(txn_id)
+    }
+
+    /// Phase 2: 跨分片 2PC 事务（拆分为 Prepare/DML/Commit 三步）
+    ///
+    /// - `prepare_two_phase`：并行向所有分片参与者发送 Prepare
+    /// - DML 执行由调用方逐条完成（通过 `self.execute()` 自动路由到目标分片）
+    /// - `commit_two_phase` / `rollback_two_phase`：向所有参与者发送最终决定
+    fn prepare_two_phase(
+        &self,
+        txn_id: &str,
+        ops: &[(String, i64)],
+    ) -> PksResult<()> {
+        let coord = self.two_phase.as_ref().ok_or_else(|| {
+            PksError::Internal("RemoteShardBackend: 未配置 TwoPhaseCoordinator".into())
+        })?;
+
+        if !coord.needs_two_phase(ops)? {
+            return Ok(()); // 单分片，无需 2PC
+        }
+
+        // 构造 TxnOp（保留 op_type 和 values，不做截断）
+        use super::two_phase::{TxnOp, TxnOpType};
+        let tx_ops: Vec<TxnOp> = ops
+            .iter()
+            .map(|(table, key)| TxnOp {
+                table: table.clone(),
+                key: *key,
+                op_type: TxnOpType::Insert, // Prepare 阶段只记录参与分片，op_type 不影响投票
+                values: Vec::new(),
+            })
+            .collect();
+
+        // 执行 Prepare（并行向所有参与者发送），丢弃返回的分组信息（已缓存）
+        coord.prepare(txn_id, &tx_ops)?;
+        Ok(())
+    }
+
+    fn commit_two_phase(&self, txn_id: &str) -> PksResult<()> {
+        let coord = self.two_phase.as_ref().ok_or_else(|| {
+            PksError::Internal("RemoteShardBackend: 未配置 TwoPhaseCoordinator".into())
+        })?;
+        coord.commit(txn_id)
+    }
+
+    fn rollback_two_phase(&self, txn_id: &str) -> PksResult<()> {
+        let coord = self.two_phase.as_ref().ok_or_else(|| {
+            PksError::Internal("RemoteShardBackend: 未配置 TwoPhaseCoordinator".into())
+        })?;
+        coord.rollback(txn_id)
+    }
+
+    fn needs_two_phase(&self, ops: &[(String, i64)]) -> PksResult<bool> {
+        match self.two_phase.as_ref() {
+            Some(coord) => coord.needs_two_phase(ops),
+            None => Ok(false),
+        }
     }
 
     fn inject_entity_graph(
@@ -629,6 +1104,9 @@ mod tests {
     }
 
     impl StorageBackend for MockStorage {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
         fn open(&self, _: &std::path::Path) -> PksResult<()> {
             Ok(())
         }

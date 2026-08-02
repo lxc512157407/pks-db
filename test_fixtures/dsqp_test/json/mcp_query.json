@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "tools/call",
+  "params": {
+    "name": "dsqp_execute",
+    "arguments": {
+      "operation": "query",
+      "table": "users",
+      "select": ["name", "age"],
+      "filters": {"city": "北京"}
+    }
+  }
+}

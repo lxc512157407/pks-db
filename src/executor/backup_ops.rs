@@ -174,6 +174,30 @@ impl DsqpExecutor {
             .ok_or_else(|| PksError::ValidationError("Restore 需要 backup_path 字段".into()))?;
         let path = Path::new(path_str);
 
+        // 安全修复：拒绝符号链接。std::fs::read 会跟随 symlink，攻击者若能在
+        // 允许目录内放置 symlink（如 legit.pksb → /etc/shadow），restore 会把
+        // 目标文件读入内存（即使后续 SM3 校验失败，读取本身已是泄露面）。
+        // symlink_metadata 不解析 symlink，用 file_type().is_symlink() 检测。
+        let meta = std::fs::symlink_metadata(path).map_err(|e| {
+            PksError::Internal(format!("读取备份文件元数据失败: {}", e))
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(PksError::ValidationError(format!(
+                "backup_path 指向符号链接，拒绝恢复（可能的 TOCTOU/越权读取）: {}",
+                path_str
+            )));
+        }
+        // 安全修复：恢复前先校验文件大小，防止恶意/损坏的超大文件被一次性
+        // read() 进内存导致 OOM（read 无上限，仅在解析阶段才有 per-section 上限）。
+        const MAX_BACKUP_RESTORE_SIZE: u64 = 8 * 1024 * 1024 * 1024; // 8 GiB
+        let file_len = meta.len();
+        if file_len > MAX_BACKUP_RESTORE_SIZE {
+            return Err(PksError::CapacityExceeded(format!(
+                "备份文件大小 {} 字节超过上限 {} 字节（拒绝 OOM 风险）",
+                file_len, MAX_BACKUP_RESTORE_SIZE
+            )));
+        }
+
         // M8 修复：验证备份文件 SM3 校验和
         let all_bytes = std::fs::read(path)
             .map_err(|e| PksError::Internal(format!("读取备份文件失败: {}", e)))?;
@@ -206,6 +230,16 @@ impl DsqpExecutor {
         let version = u32::from_le_bytes(buf4);
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let num_tables = u32::from_le_bytes(buf4) as usize;
+        // 安全修复：顶层 num_tables 来自不可信文件，未封顶时一个声称
+        // num_tables = u32::MAX 的恶意文件会触发 ~43 亿次循环。各 section
+        // 读取器内部都有 MAX_TABLES=100_000 上限，这里补齐顶层对称校验。
+        const MAX_TOPLEVEL_TABLES: usize = 100_000;
+        if num_tables > MAX_TOPLEVEL_TABLES {
+            return Err(PksError::CapacityExceeded(format!(
+                "备份文件声明 {} 个表，超过上限 {}（拒绝 CPU 耗尽）",
+                num_tables, MAX_TOPLEVEL_TABLES
+            )));
+        }
 
         // 恢复向量索引
         let mut stores = self

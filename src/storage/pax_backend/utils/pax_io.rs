@@ -43,16 +43,51 @@ pub(crate) const CV_BOOL: u8 = 4;
 const LZ4_COMPRESS_THRESHOLD: usize = 512;
 /// 压缩最小收益比
 const LZ4_MIN_RATIO: f64 = 0.85;
+/// ZSTD 列压缩阈值
+const ZSTD_COMPRESS_THRESHOLD: usize = 1024;
+/// ZSTD 压缩级别（1=最快，22=最高压缩比；3 是 zstd 默认值，平衡点）
+const ZSTD_LEVEL: i32 = 3;
+/// ZSTD 压缩最小收益比（更严格，因为 ZSTD 较慢）
+const ZSTD_MIN_RATIO: f64 = 0.75;
+
+/// P5: 列压缩算法
+///
+/// - `None`：不压缩（写入原始字节，写入吞吐最高）
+/// - `Lz4`：LZ4 压缩（解压 ~4GB/s+，"热数据"首选）
+/// - `Zstd`：Zstd 压缩（压缩比 2-3x 优于 LZ4，"冷数据"首选）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompressionAlgo {
+    None,
+    Lz4,
+    Zstd,
+}
+
+impl Default for CompressionAlgo {
+    fn default() -> Self {
+        // 默认走 LZ4——既有测试和调用方零迁移成本
+        CompressionAlgo::Lz4
+    }
+}
 
 // ========================================================================
 // 写入（序列化）
 // ========================================================================
 
-/// 将整个表 flush 到 .pax 文件
+/// 将整个表 flush 到 .pax 文件（默认 LZ4 压缩）
 pub fn flush_table_to_file(
     table: &mut super::super::pax_table::PaxTable,
     path: &Path,
     field_names: &[String],
+) -> io::Result<()> {
+    flush_table_to_file_with(table, path, field_names, CompressionAlgo::default())
+}
+
+/// 将整个表 flush 到 .pax 文件，指定压缩算法（P5）
+pub fn flush_table_to_file_with(
+    table: &mut super::super::pax_table::PaxTable,
+    path: &Path,
+    field_names: &[String],
+    algo: CompressionAlgo,
 ) -> io::Result<()> {
     if !table.buffer.is_empty() {
         table.flush_buffer();
@@ -75,7 +110,7 @@ pub fn flush_table_to_file(
     write_field_names(&mut w, field_names)?;
 
     for block in &table.blocks {
-        write_pax_block(&mut w, block)?;
+        write_pax_block_with(&mut w, block, algo)?;
     }
 
     w.flush()?;
@@ -116,8 +151,17 @@ fn write_field_names(w: &mut BufWriter<File>, field_names: &[String]) -> io::Res
     Ok(())
 }
 
-/// 写一个 PaxBlock 到文件
+/// 写一个 PaxBlock 到文件（默认 LZ4）
 pub(crate) fn write_pax_block<W: PaxBlockWriter>(w: &mut W, block: &PaxBlock) -> io::Result<()> {
+    write_pax_block_with(w, block, CompressionAlgo::default())
+}
+
+/// 写一个 PaxBlock 到文件（指定压缩算法，P5）
+pub(crate) fn write_pax_block_with<W: PaxBlockWriter>(
+    w: &mut W,
+    block: &PaxBlock,
+    algo: CompressionAlgo,
+) -> io::Result<()> {
     w.write_all(&(block.row_count as u32).to_le_bytes())?;
     for &key in &block.keys {
         w.write_all(&key.to_le_bytes())?;
@@ -126,23 +170,31 @@ pub(crate) fn write_pax_block<W: PaxBlockWriter>(w: &mut W, block: &PaxBlock) ->
         w.write_all(&[d as u8])?;
     }
     for col in &block.columns {
-        write_column_block(w, col)?;
+        write_column_block_with(w, col, algo)?;
     }
     Ok(())
 }
 
-/// 写一个列块（含 LZ4 压缩尝试）
-fn write_column_block<W: PaxBlockWriter>(w: &mut W, col: &ColumnBlock) -> io::Result<()> {
-    let mut raw_col = Vec::new();
-    raw_col.extend_from_slice(&(col.data.len() as u32).to_le_bytes());
+/// 写一个列块（含压缩尝试，P5：支持 None/LZ4/ZSTD）
+fn write_column_block_with<W: PaxBlockWriter>(
+    w: &mut W,
+    col: &ColumnBlock,
+    algo: CompressionAlgo,
+) -> io::Result<()> {
+    // 写 data_count（始终不压缩，保证读取时检查压缩标记）
+    let data_count = col.data.len() as u32;
+    w.write_all(&data_count.to_le_bytes())?;
 
+    // 构建 payload（enc_tag + values + null_bitmap + zone_map）
     let enc_tag: u32 = match &col.encoding {
         crate::storage::columnar_store::Encoding::Plain => 0,
         crate::storage::columnar_store::Encoding::BitPacked { .. } => 1,
         crate::storage::columnar_store::Encoding::RLE { .. } => 2,
         crate::storage::columnar_store::Encoding::Dictionary { .. } => 3,
     };
-    raw_col.extend_from_slice(&enc_tag.to_le_bytes());
+
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&enc_tag.to_le_bytes());
 
     let mut cv_buf: Vec<u8> = Vec::with_capacity(col.row_count * 12);
     for i in 0..col.row_count {
@@ -150,16 +202,16 @@ fn write_column_block<W: PaxBlockWriter>(w: &mut W, col: &ColumnBlock) -> io::Re
             write_cv_to_vec(&mut cv_buf, &cv);
         }
     }
-    raw_col.extend_from_slice(&cv_buf);
+    payload.extend_from_slice(&cv_buf);
 
     for &b in &col.null_bitmap {
-        raw_col.push(b as u8);
+        payload.push(b as u8);
     }
 
-    write_zone_map_to_vec(&mut raw_col, &col.zone_map)?;
+    write_zone_map_to_vec(&mut payload, &col.zone_map)?;
 
-    // 尝试 LZ4 压缩
-    try_write_lz4(w, &raw_col)
+    // 根据压缩算法写入
+    try_write_compressed(w, algo, &payload)
 }
 
 /// 写 zone_map 到字节缓冲
@@ -179,26 +231,65 @@ fn write_zone_map_to_vec(buf: &mut Vec<u8>, zm: &Option<ZoneMap>) -> io::Result<
     Ok(())
 }
 
-/// 尝试 LZ4 压缩写入
-fn try_write_lz4<W: PaxBlockWriter>(w: &mut W, raw_col: &[u8]) -> io::Result<()> {
-    let payload = if raw_col.len() >= LZ4_COMPRESS_THRESHOLD {
-        let compressed = lz4_flex::compress(raw_col);
-        let ratio = compressed.len() as f64 / raw_col.len() as f64;
-        if ratio < LZ4_MIN_RATIO {
-            let mut out = Vec::with_capacity(12 + compressed.len());
-            out.extend_from_slice(&4u32.to_le_bytes());
-            out.extend_from_slice(&(raw_col.len() as u32).to_le_bytes());
-            out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-            out.extend_from_slice(&compressed);
-            out
-        } else {
-            raw_col.to_vec()
+/// 压缩标记常量（enc_tag 位置的值）
+const COMP_TAG_LZ4: u32 = 4;
+const COMP_TAG_ZSTD: u32 = 5;
+
+/// 按指定算法压缩写入（P5：支持 None/LZ4/ZSTD）
+///
+/// 写入格式：若压缩，输出 `[enc_tag:u32][orig_len:u32][comp_len:u32][compressed]`；
+/// 若不压缩，输出 `payload` 原样（enc_tag 0-3 已在 payload 头部）。
+fn try_write_compressed<W: PaxBlockWriter>(
+    w: &mut W,
+    algo: CompressionAlgo,
+    payload: &[u8],
+) -> io::Result<()> {
+    let stored = match algo {
+        CompressionAlgo::None => {
+            // 直接写 payload（enc_tag 0-3 已在 payload 头部）
+            let sealed = seal_column_chunk_if_enabled(payload)?;
+            return w.write_all(&sealed);
         }
-    } else {
-        raw_col.to_vec()
+        CompressionAlgo::Lz4 => {
+            if payload.len() >= LZ4_COMPRESS_THRESHOLD {
+                let compressed = lz4_flex::compress(payload);
+                let ratio = compressed.len() as f64 / payload.len() as f64;
+                if ratio < LZ4_MIN_RATIO {
+                    let mut out = Vec::with_capacity(12 + compressed.len());
+                    out.extend_from_slice(&COMP_TAG_LZ4.to_le_bytes());
+                    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&compressed);
+                    out
+                } else {
+                    payload.to_vec()
+                }
+            } else {
+                payload.to_vec()
+            }
+        }
+        CompressionAlgo::Zstd => {
+            if payload.len() >= ZSTD_COMPRESS_THRESHOLD {
+                let compressed = zstd::stream::encode_all(payload, ZSTD_LEVEL)
+                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                let ratio = compressed.len() as f64 / payload.len() as f64;
+                if ratio < ZSTD_MIN_RATIO {
+                    let mut out = Vec::with_capacity(12 + compressed.len());
+                    out.extend_from_slice(&COMP_TAG_ZSTD.to_le_bytes());
+                    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&compressed);
+                    out
+                } else {
+                    payload.to_vec()
+                }
+            } else {
+                payload.to_vec()
+            }
+        }
     };
-    let stored = seal_column_chunk_if_enabled(&payload)?;
-    w.write_all(&stored)
+    let sealed = seal_column_chunk_if_enabled(&stored)?;
+    w.write_all(&sealed)
 }
 
 /// 写 ColumnValue 到 Vec<u8>

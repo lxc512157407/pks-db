@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "create_table",
+    "arguments": {
+      "table_name": "users",
+      "fields": [
+        {"name": "id", "field_type": "i64", "primary_key": true},
+        {"name": "name", "field_type": "string"},
+        {"name": "age", "field_type": "i64"},
+        {"name": "city", "field_type": "string"},
+        {"name": "status", "field_type": "string"}
+      ]
+    }
+  }
+}

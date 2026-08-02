@@ -26,6 +26,13 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
             "table is empty".into(),
         ));
     }
+    // 硬化：任何非空表名必须通过路径遍历校验。表名会在存储层进入
+    // `format!("{}.pax", table)` 等路径拼接（见 pax_backend/mod.rs），
+    // 若含 `/` `..` `\0` 等可跨目录读写，造成路径遍历 / 任意文件覆盖。
+    // 在 dispatch 层统一拦截，比在每个 `format!` 调用点分散校验更可靠。
+    if !req.table.is_empty() {
+        validate_table_name(&req.table)?;
+    }
     // VAL1：绝对上限兜底 — 即使调用方传入 u64::MAX，也按 ABSOLUTE_MAX_LIMIT 截断
     let effective_limit = max_limit.min(ABSOLUTE_MAX_LIMIT);
     if let Some(pag) = &req.pagination {
@@ -73,6 +80,17 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
             data_size, MAX_DATA_SIZE
         )));
     }
+    // 安全修复：data 的深度/节点数校验。此前 validate_value_depth 只作用于
+    // req.filters，req.data（INSERT/UPDATE 真正载荷）无任何嵌套守卫——
+    // 一个 16MB 的深度嵌套 JSON（如 [[[[...]]]] 数千层）能打穿下游 binary_codec
+    // 编码/解码栈。此处补齐对称校验：data 深度放宽到 32 层（比 filters 的 4 层
+    // 宽松，因为真实文档嵌套更常见），节点数仍受 MAX_VALUE_NODES=100k 约束。
+    validate_value_depth(&req.data, 32).map_err(|e| match e {
+        crate::error::PksError::ValidationError(msg) => {
+            crate::error::PksError::ValidationError(format!("data: {msg}"))
+        }
+        other => other,
+    })?;
     // PROTO-002 修复：Backup/Restore 的 backup_path 路径遍历校验
     if matches!(
         req.operation,
@@ -85,11 +103,62 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
     Ok(())
 }
 
+/// 校验表名，防止路径遍历和其他注入攻击
+///
+/// 表名最终会作为文件系统路径段（`{table}.pax` / `schemas/{table}.json`，
+/// 见 src/storage/pax_backend/mod.rs 与 backend_impl.rs），因此必须拒绝
+/// 任何能跨目录或破坏文件系统的字符序列。
+///
+/// 拒绝条件：
+/// - 空 / 过长（> 256 字符，防止超长名 DoS）
+/// - 包含 null 字节（`\0`）
+/// - 包含路径分隔符 `/` `\`
+/// - 包含 `..`（路径遍历）
+/// - 以 `.` 或 `-` 开头（避免 `.` 隐藏文件 / `-` 被误解析为 CLI flag）
+pub fn validate_table_name(name: &str) -> crate::error::PksResult<()> {
+    if name.is_empty() {
+        return Err(crate::error::PksError::ValidationError(
+            "table name is empty".into(),
+        ));
+    }
+    if name.len() > 256 {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "table name too long: {} chars (max 256)",
+            name.len()
+        )));
+    }
+    if name.contains('\0') {
+        return Err(crate::error::PksError::ValidationError(
+            "table name contains null byte".into(),
+        ));
+    }
+    // 路径分隔符与遍历组件：表名只应是单段标识符
+    if name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "table name contains path separator or '..' (forbidden): {}",
+            name
+        )));
+    }
+    // Windows 保留名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）也会破坏文件创建，
+    // 但多数场景下表名含扩展名后缀（.pax），不会真正撞上保留名，这里不额外列举。
+    if name.starts_with('.') || name.starts_with('-') {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "table name cannot start with '.' or '-' (forbidden): {}",
+            name
+        )));
+    }
+    Ok(())
+}
+
 /// PROTO-002：校验 backup_path 防止路径遍历攻击
 ///
 /// 拒绝包含 `..` 的路径，拒绝绝对路径（仅允许相对路径），
 /// 拒绝 null 字节注入。
-fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
+///
+/// 安全修复：除了拒绝 .. / 绝对路径 / null 字节外，
+/// 还强制 backup_path 必须以 .pksb 扩展名结尾，防止覆盖系统配置文件
+/// （如 .env / Cargo.toml / config/settings.json）。
+pub(crate) fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
     if path.is_empty() {
         return Err(crate::error::PksError::ValidationError(
             "backup_path is empty".into(),
@@ -125,6 +194,26 @@ fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
                 )));
             }
             _ => {}
+        }
+    }
+    // 安全修复：强制 .pksb 扩展名，防止覆盖系统文件（.env / Cargo.toml 等）
+    if !path.ends_with(".pksb") {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "backup_path must end with '.pksb' extension (got: {}). This prevents overwriting system files.",
+            path
+        )));
+    }
+    // 安全修复：拒绝隐藏文件（以 . 开头的文件名组件）
+    for component in path_obj.components() {
+        if let std::path::Component::Normal(os_str) = component {
+            if let Some(s) = os_str.to_str() {
+                if s.starts_with('.') && s != "." && s != ".." {
+                    return Err(crate::error::PksError::ValidationError(format!(
+                        "backup_path contains hidden file component '{}': {}",
+                        s, path
+                    )));
+                }
+            }
         }
     }
     Ok(())
@@ -173,4 +262,86 @@ fn validate_depth(
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── validate_table_name tests ──────────────────────────────────────
+
+    #[test]
+    fn validate_table_name_accepts_normal() {
+        assert!(validate_table_name("users").is_ok());
+        assert!(validate_table_name("my_table_v2").is_ok());
+        assert!(validate_table_name("Table123").is_ok());
+    }
+
+    #[test]
+    fn validate_table_name_rejects_empty() {
+        assert!(validate_table_name("").is_err());
+    }
+
+    #[test]
+    fn validate_table_name_rejects_path_separators() {
+        assert!(validate_table_name("a/b").is_err());
+        assert!(validate_table_name("a\\b").is_err());
+        assert!(validate_table_name("../etc/passwd").is_err());
+        assert!(validate_table_name("..\\..\\windows").is_err());
+    }
+
+    #[test]
+    fn validate_table_name_rejects_null_byte() {
+        assert!(validate_table_name("test\0table").is_err());
+    }
+
+    #[test]
+    fn validate_table_name_rejects_too_long() {
+        let long_name = "a".repeat(257);
+        assert!(validate_table_name(&long_name).is_err());
+    }
+
+    #[test]
+    fn validate_table_name_rejects_dot_prefix() {
+        assert!(validate_table_name(".hidden").is_err());
+    }
+
+    #[test]
+    fn validate_table_name_rejects_dash_prefix() {
+        assert!(validate_table_name("-table").is_err());
+    }
+
+    // ── validate_request table name integration ────────────────────────
+
+    #[test]
+    fn validate_request_rejects_path_traversal_in_table() {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "../../etc/passwd".into(),
+            ..Default::default()
+        };
+        assert!(validate_request_default(&req).is_err());
+    }
+
+    // ── validate_backup_path tests (existing, keep passing) ────────────
+
+    #[test]
+    fn validate_backup_path_accepts_relative() {
+        assert!(validate_backup_path("backup/data.pksb").is_ok());
+    }
+
+    #[test]
+    fn validate_backup_path_rejects_parent_ref() {
+        assert!(validate_backup_path("../secret").is_err());
+    }
+
+    #[test]
+    fn validate_backup_path_rejects_absolute() {
+        assert!(validate_backup_path("/etc/passwd").is_err());
+    }
+
+    #[test]
+    fn validate_backup_path_rejects_null_byte() {
+        assert!(validate_backup_path("backup\0data").is_err());
+    }
 }

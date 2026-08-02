@@ -8,9 +8,9 @@ use subtle::ConstantTimeEq;
 
 /// 读取 CORS 允许的 Origin 白名单（PKS_SERVER_ALLOWED_ORIGINS，逗号分隔）。
 ///
-/// `None` 表示未配置：保留各响应构建器默认的 `Access-Control-Allow-Origin: *`——
-/// 此时安全性由「强制 API Key 鉴权 + 永不发 Allow-Credentials」兜底（浏览器即便跨域也无 key）。
-/// 配置后只回显白名单内 Origin，未匹配则删除该头（拒绝跨域读），供对外部署收紧 CORS。
+/// `None` 表示未配置：默认仅允许 localhost/127.0.0.1 来源（开发友好 + 安全）。
+/// `Some` 表示使用白名单模式：仅回显列表内的 Origin。
+/// 两种模式均不发 `Allow-Credentials`，浏览器跨域读受 API Key 认证保护。
 pub fn cors_allowed_origins() -> Option<Vec<String>> {
     use std::sync::OnceLock;
     static ALLOWED: OnceLock<Option<Vec<String>>> = OnceLock::new();
@@ -26,24 +26,54 @@ pub fn cors_allowed_origins() -> Option<Vec<String>> {
         .clone()
 }
 
-/// 响应 CORS 后处理：配置了白名单时，仅当请求 Origin 在白名单内才回显，否则移除该头。
+/// 响应 CORS 后处理：默认仅允许 localhost 来源，配置白名单后按白名单过滤。
+///
+/// 安全模型：
+/// - 未配置 `PKS_SERVER_ALLOWED_ORIGINS` → 仅回显 localhost/127.0.0.1 来源（开发友好）
+/// - 已配置 → 仅回显白名单内的 Origin
+/// - 均不发 `Allow-Credentials`，浏览器跨域读受 API Key 认证保护
 pub fn apply_cors_policy(
     resp: &mut Response<http_body_util::Full<hyper::body::Bytes>>,
     origin: Option<&str>,
 ) {
-    if let Some(allowed) = cors_allowed_origins() {
-        let headers = resp.headers_mut();
-        headers.remove("access-control-allow-origin");
+    let allowed = cors_allowed_origins();
+    let headers = resp.headers_mut();
+    headers.remove("access-control-allow-origin");
+    headers.remove("access-control-allow-methods");
+    headers.remove("access-control-allow-headers");
 
-        if let Some(req_origin) = origin {
-            if allowed.iter().any(|a| a == req_origin) {
-                headers.insert(
-                    "access-control-allow-origin",
-                    HeaderValue::from_str(req_origin).unwrap(),
-                );
-            }
+    let origin = match origin {
+        Some(o) => o,
+        None => return,
+    };
+
+    // 检查 origin 是否在允许列表中
+    let is_allowed = allowed
+        .as_ref()
+        .map(|list| list.iter().any(|a| a == origin))
+        .unwrap_or_else(|| is_localhost_origin(origin));
+
+    if is_allowed {
+        if let Ok(val) = HeaderValue::from_str(origin) {
+            headers.insert("access-control-allow-origin", val);
         }
+        headers.insert(
+            "access-control-allow-methods",
+            HeaderValue::from_static("POST, GET, DELETE, OPTIONS"),
+        );
+        headers.insert(
+            "access-control-allow-headers",
+            HeaderValue::from_static("Content-Type, Accept, Mcp-Session-Id, Authorization"),
+        );
     }
+}
+
+/// 判断 origin 是否为 localhost 开发来源
+fn is_localhost_origin(origin: &str) -> bool {
+    origin.starts_with("http://localhost:")
+        || origin.starts_with("http://127.0.0.1:")
+        || origin == "http://localhost"
+        || origin == "http://127.0.0.1"
 }
 
 /// 检查请求认证状态
@@ -78,29 +108,122 @@ pub fn check_auth<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hyper::body::Incoming;
+    use http_body_util::Full;
+    use hyper::body::Bytes;
     use hyper::{Method, Request};
 
     #[test]
     fn test_check_auth_with_valid_key() {
         let api_key = Some("test-key-123".to_string());
-
-        let mut request_builder = Request::builder()
+        let req = Request::builder()
             .method(Method::POST)
             .uri("/mcp")
-            .header("authorization", "Bearer test-key-123");
-
-        // 创建一个简单的请求用于测试
-        // 注意：这里需要构造一个完整的Request，但由于Incoming类型的限制，
-        // 实际测试可能需要调整
+            .header("authorization", "Bearer test-key-123")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        assert!(check_auth(&req, &api_key));
     }
 
     #[test]
     fn test_cors_allowed_origins_parsing() {
-        // 测试环境变量设置和解析
-        // 由于测试中设置环境变量比较复杂，这里主要验证逻辑
         let origins = cors_allowed_origins();
-        // 在没有设置环境变量的情况下，应该返回None
         assert!(origins.is_none());
+    }
+
+    // ── Round 5: 认证边界测试 ──────────────────────────────────────────
+
+    #[test]
+    fn test_auth_empty_bearer_token_rejected() {
+        let api_key = Some("secret-key".to_string());
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header("authorization", "Bearer ")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        assert!(!check_auth(&req, &api_key));
+    }
+
+    #[test]
+    fn test_auth_bearer_with_extra_whitespace_rejected() {
+        let api_key = Some("secret-key".to_string());
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header("authorization", "Bearer  secret-key")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        assert!(!check_auth(&req, &api_key));
+    }
+
+    #[test]
+    fn test_auth_bare_key_without_bearer_prefix_accepted() {
+        let api_key = Some("secret-key".to_string());
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header("authorization", "secret-key")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        assert!(check_auth(&req, &api_key));
+    }
+
+    #[test]
+    fn test_auth_wrong_bare_key_rejected() {
+        let api_key = Some("secret-key".to_string());
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header("authorization", "wrong-key")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        assert!(!check_auth(&req, &api_key));
+    }
+
+    #[test]
+    fn test_auth_case_sensitive_bearer_prefix() {
+        let api_key = Some("secret-key".to_string());
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header("authorization", "bearer secret-key")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        assert!(!check_auth(&req, &api_key));
+    }
+
+    #[test]
+    fn test_auth_very_long_wrong_key_rejected() {
+        let api_key = Some("short-key".to_string());
+        let long_key = "x".repeat(10000);
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header("authorization", &format!("Bearer {}", long_key))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        assert!(!check_auth(&req, &api_key));
+    }
+
+    #[test]
+    fn test_auth_no_key_dev_mode_allows_all() {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header("authorization", "anything")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        assert!(check_auth(&req, &None));
+    }
+
+    #[test]
+    fn test_auth_no_header_when_key_required() {
+        let api_key = Some("secret-key".to_string());
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        assert!(!check_auth(&req, &api_key));
     }
 }

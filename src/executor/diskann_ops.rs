@@ -23,7 +23,16 @@ impl DsqpExecutor {
     pub fn execute_diskann_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let query = req.vector.as_deref().unwrap_or(&[]);
         let top_k = req.top_k.unwrap_or(10);
-        let dim = req.data.get("dim").and_then(|v| v.as_u64()).unwrap_or(128) as usize;
+        // 硬化：维度上限防止 u64::MAX 触发巨量分配。4096 已远超实用范围（如 BERT=768,
+        // OpenAI ada-002=1536, 最大公开模型约 12288，但 DiskANN 在内存场景下 >4096 维
+        // 已是病态配置）。
+        const MAX_DISKANN_DIM: u64 = 4096;
+        let dim = req
+            .data
+            .get("dim")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(128)
+            .min(MAX_DISKANN_DIM) as usize;
 
         if query.is_empty() {
             return Err(crate::error::PksError::ValidationError(

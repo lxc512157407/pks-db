@@ -25,6 +25,7 @@ mod tools_transact;
 pub mod tools_translate;
 
 use crate::engine::PksDb;
+use crate::error::PksResult;
 use serde_json::json;
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
@@ -48,12 +49,32 @@ impl McpServer {
         let mut stdout = io::stdout();
         let mut line = String::new();
 
+        // 安全修复：限制单行请求大小。read_line 无上限增长内存，
+        // 一个持续推送无换行数据的客户端可让 line 无限膨胀直到 OOM。
+        // 32MB 与 HTTP body 上限（MAX_BODY_SIZE）对齐。
+        const MAX_STDIO_LINE: usize = 32 * 1024 * 1024;
+
         loop {
             line.clear();
             let bytes = stdin.lock().read_line(&mut line);
             match bytes {
                 Ok(0) => break, // EOF
                 Ok(_) => {
+                    // 行大小守卫：超限直接拒绝并清空，不喂给 simd_json 解析
+                    if line.len() > MAX_STDIO_LINE {
+                        tracing::warn!(
+                            len = line.len(),
+                            max = MAX_STDIO_LINE,
+                            "stdio 请求行过大，拒绝"
+                        );
+                        line.clear();
+                        let _ = writeln!(
+                            stdout,
+                            "{{\"jsonrpc\":\"2.0\",\"error\":{{\"code\":-32608,\"message\":\"request too large\"}},\"id\":null}}"
+                        );
+                        let _ = stdout.flush();
+                        continue;
+                    }
                     let trimmed = line.trim();
                     if trimmed.is_empty() {
                         continue;

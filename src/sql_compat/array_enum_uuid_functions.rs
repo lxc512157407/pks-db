@@ -6,23 +6,41 @@
 //! - UUID: GENERATE_UUID
 
 #[cfg(feature = "datafusion-integration")]
-use datafusion::error::DataFusionError as Error;
+use datafusion::common::DataFusionError;
 #[cfg(feature = "datafusion-integration")]
-use datafusion::logical_expr::ScalarUDF;
+use datafusion::logical_expr::{
+    ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
+};
 #[cfg(feature = "datafusion-integration")]
 use datafusion::scalar::ScalarValue;
+
 #[cfg(feature = "datafusion-integration")]
-use std::sync::Arc;
+fn to_scalar_value(col_val: &ColumnarValue) -> Result<ScalarValue, DataFusionError> {
+    match col_val {
+        ColumnarValue::Scalar(s) => Ok(s.clone()),
+        ColumnarValue::Array(a) => {
+            if a.len() == 1 {
+                Ok(ScalarValue::try_from_array(a, 0).map_err(|e| {
+                    DataFusionError::Execution(format!("Cannot convert array to scalar: {}", e))
+                })?)
+            } else {
+                Err(DataFusionError::Execution(
+                    "Cannot convert array with more than one element to scalar".to_string(),
+                ))
+            }
+        }
+    }
+}
 
 /// 🎯 辅助函数：创建执行错误
 #[cfg(feature = "datafusion-integration")]
-fn exec_error(msg: String) -> Error {
-    Error::Execution(msg)
+fn exec_error(msg: String) -> DataFusionError {
+    DataFusionError::Execution(msg)
 }
 
 /// IS_VALID_ENUM 函数：验证值是否在枚举有效值集合中
 #[cfg(feature = "datafusion-integration")]
-pub fn is_valid_enum_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn is_valid_enum_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "IS_VALID_ENUM requires exactly 2 arguments".to_string(),
@@ -51,7 +69,7 @@ pub fn is_valid_enum_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// ARRAY_LENGTH 函数：获取数组长度
 #[cfg(feature = "datafusion-integration")]
-pub fn array_length_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn array_length_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 1 {
         return Err(exec_error(
             "ARRAY_LENGTH requires exactly 1 argument".to_string(),
@@ -79,7 +97,7 @@ pub fn array_length_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// ARRAY_GET 函数：获取指定索引的数组元素
 #[cfg(feature = "datafusion-integration")]
-pub fn array_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn array_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "ARRAY_GET requires exactly 2 arguments".to_string(),
@@ -123,7 +141,7 @@ pub fn array_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// ARRAY_CONTAINS 函数：检查数组是否包含指定元素
 #[cfg(feature = "datafusion-integration")]
-pub fn array_contains_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn array_contains_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "ARRAY_CONTAINS requires exactly 2 arguments".to_string(),
@@ -159,7 +177,7 @@ pub fn array_contains_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// GENERATE_UUID 函数：生成 UUID v4
 #[cfg(feature = "datafusion-integration")]
-pub fn generate_uuid_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn generate_uuid_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if !args.is_empty() {
         return Err(exec_error(
             "GENERATE_UUID requires no arguments".to_string(),
@@ -228,68 +246,81 @@ mod tests {
     }
 }
 
+#[cfg(feature = "datafusion-integration")]
+mod udf_impl {
+    use super::*;
+    use datafusion::arrow::datatypes::DataType;
+    use std::any::Any;
+
+    type ArrayFn = fn(&[ScalarValue]) -> Result<ScalarValue, DataFusionError>;
+
+    #[derive(Debug)]
+    pub struct ArrayUdf {
+        name: &'static str,
+        func: ArrayFn,
+        signature: Signature,
+    }
+
+    impl ArrayUdf {
+        pub fn new(name: &'static str, func: ArrayFn) -> Self {
+            ArrayUdf {
+                name,
+                func,
+                signature: Signature::uniform(2, vec![DataType::Utf8], Volatility::Immutable),
+            }
+        }
+    }
+
+    impl ScalarUDFImpl for ArrayUdf {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn signature(&self) -> &Signature {
+            &self.signature
+        }
+        fn return_type(&self, _arg_types: &[DataType]) -> datafusion::common::Result<DataType> {
+            Ok(DataType::Utf8)
+        }
+
+        fn invoke_with_args(
+            &self,
+            args: ScalarFunctionArgs,
+        ) -> datafusion::common::Result<ColumnarValue> {
+            let scalars: Vec<ScalarValue> = args
+                .args
+                .iter()
+                .map(to_scalar_value)
+                .collect::<Result<Vec<_>, DataFusionError>>()?;
+            (self.func)(&scalars).map(ColumnarValue::Scalar)
+        }
+    }
+}
+
 // DataFusion UDF 创建函数 - 用于注册到 SessionContext
 #[cfg(feature = "datafusion-integration")]
 pub fn is_valid_enum_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("is_valid_enum"),
-        vec![],
-        Arc::new(|args| match is_valid_enum_impl(args) {
-            Ok(v) => Ok(v),
-            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-        }),
-    )
-    .expect("is_valid_enum UDF creation should succeed")
+    ScalarUDF::new_from_impl(udf_impl::ArrayUdf::new("is_valid_enum", is_valid_enum_impl))
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn array_length_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("array_length"),
-        vec![],
-        Arc::new(|args| match array_length_impl(args) {
-            Ok(v) => Ok(v),
-            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-        }),
-    )
-    .expect("array_length UDF creation should succeed")
+    ScalarUDF::new_from_impl(udf_impl::ArrayUdf::new("array_length", array_length_impl))
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn array_get_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("array_get"),
-        vec![],
-        Arc::new(|args| match array_get_impl(args) {
-            Ok(v) => Ok(v),
-            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-        }),
-    )
-    .expect("array_get UDF creation should succeed")
+    ScalarUDF::new_from_impl(udf_impl::ArrayUdf::new("array_get", array_get_impl))
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn array_contains_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("array_contains"),
-        vec![],
-        Arc::new(|args| match array_contains_impl(args) {
-            Ok(v) => Ok(v),
-            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-        }),
-    )
-    .expect("array_contains_udf creation should succeed")
+    ScalarUDF::new_from_impl(udf_impl::ArrayUdf::new("array_contains", array_contains_impl))
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn generate_uuid_udf() -> ScalarUDF {
-    ScalarUDF::new(
-        Some("generate_uuid"),
-        vec![],
-        Arc::new(|args| match generate_uuid_impl(args) {
-            Ok(v) => Ok(v),
-            Err(e) => Err(datafusion::error::DataFusionError::Execution(e.to_string())),
-        }),
-    )
-    .expect("generate_uuid UDF creation should succeed")
+    ScalarUDF::new_from_impl(udf_impl::ArrayUdf::new("generate_uuid", generate_uuid_impl))
 }

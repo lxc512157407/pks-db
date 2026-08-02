@@ -2,7 +2,7 @@
 ///
 /// 提供 DSQP 协议的 HTTP 端点，支持同步和 SSE 流式响应。
 use http_body_util::{BodyExt, Full};
-use hyper::body::{Bytes, Incoming};
+use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
 use serde_json::json;
 
@@ -139,6 +139,21 @@ pub async fn handle_dsqp_delete<B>(
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
+
+    // H82 安全修复：与 handle_mcp_delete 一致，校验 session 存在性后再移除
+    if session_id.is_empty() {
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "missing Mcp-Session-Id header" }),
+        ));
+    }
+
+    if !sessions.has(session_id) {
+        return Ok(json_response(
+            StatusCode::NOT_FOUND,
+            &json!({ "error": "session not found or already closed" }),
+        ));
+    }
 
     sessions.remove(session_id);
     Ok(json_response(

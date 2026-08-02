@@ -29,6 +29,7 @@ fn entity_json() -> Vec<u8> {
             indexed: false,
             zone_map: false,
             embed: false,
+            max_length: None,
         }],
         relations: HashMap::new(),
         mode: Default::default(),

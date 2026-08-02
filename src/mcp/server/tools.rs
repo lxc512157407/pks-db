@@ -63,12 +63,22 @@ impl super::McpServer {
                 }
                 _ => {}
             },
-            "update" => match args.get("filters") {
-                None | Some(serde_json::Value::Null) => {
-                    return Err("Missing required 'filters' field for update operation. Without filters, all rows would be updated, which is unsafe".to_string());
+            "update" => {
+                // 安全关键：update 必须同时提供 data 和 filters
+                // 缺 filters → 全表更新（危险）；缺 data → 空更新或误清空字段
+                match args.get("data") {
+                    None | Some(serde_json::Value::Null) => {
+                        return Err("Missing required 'data' field for update operation. Without data, no fields would be updated".to_string());
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
+                match args.get("filters") {
+                    None | Some(serde_json::Value::Null) => {
+                        return Err("Missing required 'filters' field for update operation. Without filters, all rows would be updated, which is unsafe".to_string());
+                    }
+                    _ => {}
+                }
+            }
             "delete" => match args.get("filters") {
                 None | Some(serde_json::Value::Null) => {
                     return Err("Missing required 'filters' field for delete operation. Without filters, all rows would be deleted, which is catastrophic".to_string());
@@ -165,13 +175,27 @@ impl super::McpServer {
             .unwrap_or_default();
 
         // select 点号语法 → fields HashMap
+        // 硬化：select 字段数上限，防止恶意超长数组构造巨大 HashMap
+        const MAX_SELECT_FIELDS: usize = 256;
         let fields: HashMap<String, Vec<String>> = args
             .get("select")
             .and_then(|v| v.as_array())
-            .map(|arr| parse_select(arr, &table))
+            .map(|arr| parse_select(&arr.iter().take(MAX_SELECT_FIELDS).cloned().collect::<Vec<_>>(), &table))
             .unwrap_or_default();
 
         let data = args.get("data").cloned().unwrap_or(json!({}));
+
+        // 请求层 sensitive：动态隐藏指定字段（安全关键，必须从用户参数提取）
+        let sensitive: Vec<String> = args
+            .get("sensitive")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .take(64) // 上限防止滥用
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let mut req = DsqpRequest {
             operation,
@@ -179,6 +203,7 @@ impl super::McpServer {
             data,
             filters,
             fields,
+            sensitive,
             ..Default::default()
         };
 
@@ -250,20 +275,32 @@ impl super::McpServer {
             .unwrap_or(20)
             .min(10000);
         if let Some(limit) = args.get("limit").and_then(|v| v.as_u64()) {
+            // 硬化：limit 也必须经过上限截断（与 page_size 一致），
+            // 否则用 limit 的客户端可请求 100x 的行数（最多到 validate_request
+            // 的 ABSOLUTE_MAX_LIMIT = 1M）。这里统一为 10000 上限。
+            let limit = limit.min(10000);
             let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
             req.pagination = Some(Pagination { limit, offset });
         } else if page > 1 || page_size != 20 {
+            // 硬化：page 为 u64 且未封顶，(page-1)*page_size 用普通乘法会在
+            // release 下静默回绕（debug 下 panic），回绕后的小 offset 可能绕过
+            // 下游 validate_request 的 offset≤1M 校验。
+            // - saturating_sub 防 page==0 下溢
+            // - saturating_mul 防溢出：饱和到 u64::MAX 后必被 validate_request 拒绝
+            let page = page.min(100_000_000); // 1亿页 × 10000/页 = 1万亿行，远超任何实际需求
             req.pagination = Some(Pagination {
                 limit: page_size,
-                offset: (page.saturating_sub(1)) * page_size,
+                offset: page.saturating_sub(1).saturating_mul(page_size),
             });
         }
     }
 
     /// 排序（支持 dir: "asc"/"desc" 新格式，向后兼容 desc: bool 旧格式）
     fn apply_order_by(&self, req: &mut DsqpRequest, args: &Value) {
+        // 硬化：order_by 字段数上限，防止恶意超长数组构造排序树导致 CPU 耗尽
+        const MAX_ORDER_BY_FIELDS: usize = 16;
         if let Some(arr) = args.get("order_by").and_then(|v| v.as_array()) {
-            for item in arr {
+            for item in arr.iter().take(MAX_ORDER_BY_FIELDS) {
                 if let Some(obj) = item.as_object() {
                     let field = obj.get("field").and_then(|v| v.as_str()).unwrap_or("");
                     if !field.is_empty() {
@@ -302,20 +339,26 @@ impl super::McpServer {
         // 对象格式：{type, field}               字段名用 type（旧格式兼容）
 
         // 提取 group_by（两种格式都在顶层 args 中）
+        // 硬化：group_by 字段数上限
+        const MAX_GROUP_BY_FIELDS: usize = 32;
         let group_by: Vec<String> = args
             .get("group_by")
             .and_then(|v| v.as_array())
             .map(|a| {
                 a.iter()
+                    .take(MAX_GROUP_BY_FIELDS)
                     .filter_map(|v| v.as_str().map(|s| s.to_string()))
                     .collect()
             })
             .unwrap_or_default();
 
+        // 硬化：aggregate 字段数上限，防止恶意超长数组构造巨大 Vec
+        const MAX_AGGREGATE_FIELDS: usize = 64;
+
         // 路径 A：数组格式（DSQP v1.5 标准多聚合）
         if let Some(agg_arr) = args.get("aggregate").and_then(|v| v.as_array()) {
             let mut aggregates = Vec::new();
-            for item in agg_arr {
+            for item in agg_arr.iter().take(MAX_AGGREGATE_FIELDS) {
                 let obj = item.as_object().ok_or("aggregate array item must be object")?;
                 // func 是标准字段名，type 是旧格式兼容
                 let func_str = obj
@@ -356,12 +399,13 @@ impl super::McpServer {
 
         // 路径 B：对象格式（旧格式单聚合兼容）
         if let Some(agg) = args.get("aggregate").and_then(|v| v.as_object()) {
-            // 对象格式中也可能嵌套 group_by
+            // 对象格式中也可能嵌套 group_by（同样受 MAX_GROUP_BY_FIELDS 限制）
             let group_by = if group_by.is_empty() {
                 agg.get("group_by")
                     .and_then(|v| v.as_array())
                     .map(|a| {
                         a.iter()
+                            .take(MAX_GROUP_BY_FIELDS)
                             .filter_map(|v| v.as_str().map(|s| s.to_string()))
                             .collect()
                     })

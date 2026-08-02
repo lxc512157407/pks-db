@@ -59,7 +59,17 @@ pub fn get_or_compile_regex(pattern: &str) -> Option<RegexCompiled> {
 
     // 未命中：尝试编译。编译失败时返回 None（调用方视为不匹配），
     // 不向调用方暴露编译错误细节，避免信息泄露。
-    let re = RegexCompiled::new(pattern).ok()?;
+    //
+    // 安全：使用 RegexBuilder 设置 size_limit + dfa_size_limit，
+    // 防止恶意模式编译出超大 NFA/DFA（状态爆炸 DoS）。
+    // 默认 Regex::new 不限制 DFA 大小，攻击者可用 (a|b)* 类模式
+    // 触发指数级状态膨胀。限制为 10MB（足够正常正则，挡住病态模式）。
+    use regex::RegexBuilder;
+    let re = RegexBuilder::new(pattern)
+        .size_limit(10 * 1024 * 1024) // 编译产物上限 10MB
+        .dfa_size_limit(10 * 1024 * 1024) // DFA 缓存上限 10MB
+        .build()
+        .ok()?;
 
     // 缓存淘汰：超过上限时移除最久未使用的 25%
     // 先收集待移除 key（避免在 drain 借用期间再次可变借用 cache.map）
@@ -203,7 +213,10 @@ fn eval_spatial_intersects(v: &CompactValue, xmin: f64, ymin: f64, xmax: f64, ym
 /// `row.get(key)` 必然返回 None，因此不能走字段级求值路径，
 /// 需直接对子条件（引用 row 内的真实字段）求值。
 /// 提取为公共函数以消除 filter_rows 中 4 处重复结构（铁律 22）。
-fn eval_logical_op(row: &Row, op: &FilterOp) -> bool {
+///
+/// pub 是为了供 compound/helpers.rs 的 row_matches_conditions 调用，
+/// 后者需要在 Row 上对嵌套逻辑 op 求值。
+pub fn eval_filter_op_logical(row: &Row, op: &FilterOp) -> bool {
     match op {
         // $or: 任一条件组全部满足即通过
         FilterOp::Or(groups) => groups.iter().any(|conds| {
@@ -257,7 +270,7 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                     &op,
                     FilterOp::Or(_) | FilterOp::And(_) | FilterOp::Nor(_) | FilterOp::Not(_)
                 ) {
-                    return eval_logical_op(row, &op);
+                    return eval_filter_op_logical(row, &op);
                 }
                 match row.get(key) {
                     Some(row_val) => match op {

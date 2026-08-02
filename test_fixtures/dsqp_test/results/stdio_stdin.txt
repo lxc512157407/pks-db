@@ -1,0 +1,6 @@
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_table","arguments":{"table_name":"users","fields":[{"name":"id","field_type":"i64","primary_key":true},{"name":"name","field_type":"string"},{"name":"age","field_type":"i64"},{"name":"city","field_type":"string"}]}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"dsqp_execute","arguments":{"operation":"insert","table":"users","data":{"id":1,"name":"Alice","age":25,"city":"Beijing"}}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dsqp_execute","arguments":{"operation":"insert","table":"users","data":{"id":2,"name":"Bob","age":30,"city":"Shanghai"}}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"dsqp_execute","arguments":{"operation":"query","table":"users"}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"dsqp_execute","arguments":{"operation":"update","table":"users","filters":{"name":"Alice"},"data":{"age":26}}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"dsqp_execute","arguments":{"operation":"delete","table":"users","filters":{"name":"Bob"}}}}

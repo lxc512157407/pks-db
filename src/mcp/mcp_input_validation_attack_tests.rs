@@ -590,3 +590,151 @@ fn null_bytes_table_name() {
     }));
     let _ = result;
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  NoSQL 过滤注入攻击（Round 5 补充）
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn nosql_filter_ne_null_injection() {
+    // $ne: null 在 MongoDB 语义中匹配"字段不存在或值不为 null"的记录
+    // 如果执行层未正确处理，可能泄露其他用户数据
+    let srv = make_server();
+    let result = srv.call_dsqp(&json!({
+        "operation": "query",
+        "table": "test",
+        "filters": {"age": {"$ne": null}}
+    }));
+    let _ = result;
+}
+
+#[test]
+fn nosql_filter_regex_redos_catastrophic_backtracking() {
+    // ReDoS 攻击向量：(a+)+$ — 在非匹配字符串上产生指数级回溯
+    // 如果执行层直接传入 regex 引擎且无超时保护，会导致 CPU 100%
+    let srv = make_server();
+    let start = std::time::Instant::now();
+    let result = srv.call_dsqp(&json!({
+        "operation": "query",
+        "table": "test",
+        "filters": {"name": {"$regex": "(a+)+$"}}
+    }));
+    let elapsed = start.elapsed();
+    // 应快速完成（< 1 秒），不卡死
+    assert!(
+        elapsed < std::time::Duration::from_secs(1),
+        "ReDoS pattern caused timeout: {:?}",
+        elapsed
+    );
+    let _ = result;
+}
+
+#[test]
+fn nosql_filter_where_injection_attempt() {
+    // $where 允许嵌入 JavaScript 代码 — 如果执行层支持，这是 RCE 向量
+    let srv = make_server();
+    let result = srv.call_dsqp(&json!({
+        "operation": "query",
+        "table": "test",
+        "filters": {"$where": "this.password == 'known_hash'"}
+    }));
+    // 应被拒绝或安全处理
+    let _ = result;
+}
+
+#[test]
+fn nosql_filter_proto_pollution_attempt() {
+    // __proto__ 作为 filter 键 — 如果执行层使用 JS-like 对象操作
+    // 可能触发原型链污染
+    let srv = make_server();
+    let result = srv.call_dsqp(&json!({
+        "operation": "query",
+        "table": "test",
+        "filters": {"__proto__": {"isAdmin": true}}
+    }));
+    let _ = result;
+}
+
+#[test]
+fn nosql_filter_nested_and_with_math_operators() {
+    // Round 27 修复的 bug 回归测试：$and 中的数学运算符应被翻译为 $ 格式
+    let srv = make_server();
+    let result = srv.call_dsqp(&json!({
+        "operation": "query",
+        "table": "test",
+        "filters": {"$and": [{"age": {">": 18}}, {"age": {"<": 65}}]}
+    }));
+    let _ = result;
+}
+
+#[test]
+fn nosql_filter_nested_or_with_mixed_operators() {
+    // $or 中混合使用 $ 格式和数学运算符格式
+    let srv = make_server();
+    let result = srv.call_dsqp(&json!({
+        "operation": "query",
+        "table": "test",
+        "filters": {
+            "$or": [
+                {"age": {">": 18}},
+                {"score": {"$gte": 90}},
+                {"name": {"=": "admin"}}
+            ]
+        }
+    }));
+    let _ = result;
+}
+
+#[test]
+fn nosql_filter_deeply_nested_logical_operators() {
+    // 50 层 $and/$or 嵌套 — 测试递归深度限制
+    let mut filter = json!({"id": 1});
+    for _ in 0..50 {
+        filter = json!({"$and": [filter]});
+    }
+    let srv = make_server();
+    let result = srv.call_dsqp(&json!({
+        "operation": "query",
+        "table": "test",
+        "filters": filter
+    }));
+    let _ = result;
+}
+
+#[test]
+fn nosql_filter_regex_with_alternation() {
+    // 另一个 ReDoS 模式：(a|a)*b — 交替导致的回溯
+    let srv = make_server();
+    let start = std::time::Instant::now();
+    let result = srv.call_dsqp(&json!({
+        "operation": "query",
+        "table": "test",
+        "filters": {"name": {"$regex": "(a|a)*b"}}
+    }));
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(1),
+        "ReDoS alternation caused timeout: {:?}",
+        elapsed
+    );
+    let _ = result;
+}
+
+#[test]
+fn nosql_filter_regex_with_nested_quantifiers() {
+    // ([a-zA-Z]+)* — 嵌套量词
+    let srv = make_server();
+    let start = std::time::Instant::now();
+    let result = srv.call_dsqp(&json!({
+        "operation": "query",
+        "table": "test",
+        "filters": {"name": {"$regex": "([a-zA-Z]+)*"}}
+    }));
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(1),
+        "ReDoS nested quantifiers caused timeout: {:?}",
+        elapsed
+    );
+    let _ = result;
+}

@@ -279,6 +279,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  foreignCopy: (data: { external_table: string; target_table: string; condition?: string; write_mode?: string }) =>
+    request<ApiResponse<any>>('/api/foreign/copy', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   foreignUnregister: (source_id: string) =>
     request<ApiResponse<any>>('/api/foreign/unregister', {
       method: 'POST',

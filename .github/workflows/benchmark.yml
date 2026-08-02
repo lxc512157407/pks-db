@@ -52,6 +52,36 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # professional_bench 性能回归检测（P0.4）
+  professional-bench:
+    name: Professional Bench Regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run professional_bench
+        run: cargo bench --features manual-bench --bench professional_bench
+
+      - name: Check regression against baseline
+        run: |
+          pwsh scripts/check-professional-bench.ps1
+        continue-on-error: false
+
+      - name: Upload bench report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: professional-bench-${{ github.sha }}
+          path: benches/reports/
+          retention-days: 30
+          if-no-files-found: ignore
+
   # 性能回归监控（顶级开源项目必备）
   performance-regression:
     name: Performance Regression Check

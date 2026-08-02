@@ -26,7 +26,7 @@ impl DsqpExecutor {
         Self::validate_operation_requirements(req, &mut errors);
 
         let valid = errors.is_empty();
-        DsqpResponse::dry_run_result(valid, errors, warnings)
+        DsqpResponse::dry_run_result(valid, errors, warnings, &req.table)
     }
 
     /// 校验 filters 中的字段名是否在 schema 中，并检查运算符合法性

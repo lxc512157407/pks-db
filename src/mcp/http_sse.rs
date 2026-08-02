@@ -47,7 +47,6 @@ pub fn build_sse_response(
         .header("Content-Type", "text/event-stream")
         .header("Cache-Control", "no-cache")
         .header("Mcp-Session-Id", session_id)
-        .header("Access-Control-Allow-Origin", "*")
         .header(
             "Access-Control-Allow-Headers",
             "Content-Type, Accept, Mcp-Session-Id",

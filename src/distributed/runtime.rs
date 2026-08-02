@@ -195,6 +195,12 @@ pub struct DistributedRuntimeBuilder {
     per_table_ack: Option<HashMap<String, AckLevel>>,
     /// P1-1: 全局默认 AckLevel（未指定时为 Majority）
     default_ack: Option<AckLevel>,
+    /// 缓存中毒修复（Phase 2 分布式）：DML apply 后跨节点失效缓存所需的共享引用。
+    /// 三者同源（来自 DsqpExecutor）：cache_manager 失效本地结果缓存，
+    /// table_generations 推进版本号（SELECT fencing），instance_id 用于命名空间隔离。
+    cache_manager: Option<Arc<crate::cache::CacheManager>>,
+    table_generations: Option<Arc<dashmap::DashMap<String, Arc<std::sync::atomic::AtomicU64>>>>,
+    instance_id: Option<u64>,
 }
 
 impl DistributedRuntimeBuilder {
@@ -238,6 +244,20 @@ impl DistributedRuntimeBuilder {
         self
     }
 
+    /// 缓存中毒修复（Phase 2）：注入 executor 共享的缓存/版本号，使 Raft apply
+    /// 在 Leader 与所有 Follower 上统一失效本地缓存 + 推进 generation（跨节点失效）。
+    pub fn cache_invalidation(
+        mut self,
+        cache_manager: Arc<crate::cache::CacheManager>,
+        table_generations: Arc<dashmap::DashMap<String, Arc<std::sync::atomic::AtomicU64>>>,
+        instance_id: u64,
+    ) -> Self {
+        self.cache_manager = Some(cache_manager);
+        self.table_generations = Some(table_generations);
+        self.instance_id = Some(instance_id);
+        self
+    }
+
     pub fn build(self) -> DistributedRuntime {
         let config = self.config.expect("config 必填");
         let transport = self.transport.expect("transport 必填");
@@ -250,6 +270,30 @@ impl DistributedRuntimeBuilder {
 
         // 构建状态机
         let sm = Arc::new(PksDbStateMachine::new(storage));
+
+        // 缓存中毒修复（Phase 2）：若注入了 executor 共享的 cache_manager/generations，
+        // 在状态机挂失效回调。Leader 本地 apply 与 Follower 复制 apply 都经此路径，
+        // 保证 DML 在所有节点统一失效本地缓存 + 推进 generation（跨节点失效天然成立）。
+        if let (Some(cache_mgr), Some(gens), Some(inst_id)) =
+            (self.cache_manager.clone(), self.table_generations.clone(), self.instance_id)
+        {
+            let gens_for_state_machine = Arc::clone(&gens);
+            sm.set_invalidate_hook(move |table: &str| {
+                // 命名空间与 executor.cache_table_key 一致：{instance_id}::{table}
+                let cache_key = format!("{}::{}", inst_id, table);
+                cache_mgr.invalidate_table(&cache_key);
+                // 推进 generation（fetch_add 幂等，多次调用无害）
+                if let Some(g) = gens.get(table) {
+                    g.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                } else {
+                    gens.entry(table.to_string())
+                        .or_insert_with(|| Arc::new(std::sync::atomic::AtomicU64::new(0)))
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+            // Bug 2：注入共享 generation map，使 restore_snapshot 后能清空+重初始化。
+            sm.set_table_generations(gens_for_state_machine);
+        }
 
         // 构建复制协调器
         let coordinator = Arc::new(ReplicationCoordinator::new(

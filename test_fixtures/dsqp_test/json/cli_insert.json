@@ -1,0 +1,1 @@
+{"operation":"insert","table":"users","data":{"id":1,"name":"Alice","age":25,"city":"Beijing"}}

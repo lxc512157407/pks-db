@@ -26,6 +26,7 @@ fn sample_field_def() -> FieldDef {
         indexed: true,
         zone_map: true,
         embed: true,
+        max_length: None,
     }
 }
 
@@ -232,6 +233,7 @@ fn proptest_field_def_flags_roundtrip_identity() {
             indexed,
             zone_map,
             embed,
+            max_length: None,
         };
         let json = serde_json::to_string(&original).expect("serialize");
         let restored: FieldDef = serde_json::from_str(&json).expect("deserialize");

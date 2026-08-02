@@ -57,10 +57,6 @@ impl PksTableProvider {
 
 #[async_trait]
 impl TableProvider for PksTableProvider {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
     fn schema(&self) -> SchemaRef {
         entity_to_arrow_schema(&self.entity)
     }
@@ -220,7 +216,7 @@ fn try_push_filter(expr: &Expr) -> Option<(String, String, serde_json::Value)> {
         _ => return None,
     };
     let (col, scalar) = match (be.left.as_ref(), be.right.as_ref()) {
-        (Expr::Column(c), Expr::Literal(s)) => (c.name.clone(), s),
+        (Expr::Column(c), Expr::Literal(s, _)) => (c.name.clone(), s),
         _ => return None, // 字面量在左 / 非列-字面量 → 不下推
     };
     let value = scalar_to_json(scalar)?;

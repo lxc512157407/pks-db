@@ -37,6 +37,12 @@ impl DsqpExecutor {
             });
         }
 
+        // 脏读修复（Phase 3 表级 2PL）：取表写锁，覆盖 read-matching-rows → write
+        // 的完整 RMW。与 SELECT 读锁互斥，消除并发 UPDATE 与 SELECT 间的脏读。
+        // 显式事务下持久持有到 COMMIT/ROLLBACK；自动提交下语句级释放。
+        let _update_write_guard =
+            self.acquire_write_lock(&req.table, req.transaction_id())?;
+
         // 2. 查找匹配的记录
         let rows = if filters.is_empty() {
             self.storage.scan(&req.table)?

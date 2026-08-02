@@ -102,6 +102,7 @@ fn make_entity(table: &str) -> EntityDef {
             indexed: false,
             zone_map: false,
             embed: false,
+            max_length: None,
         }],
         relations: HashMap::new(),
         mode: Default::default(),

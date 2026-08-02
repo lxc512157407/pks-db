@@ -208,6 +208,37 @@ impl super::PaxTable {
         block_rows
     }
 
+    // ---- 逻辑表达式逐行过滤路径（P4: OR/AND/NOT/NOR 支持）----
+
+    /// 逐行求值完整逻辑表达式（$or/$and/$nor/$not + 普通条件混合）
+    ///
+    /// 比标量路径慢（每行物化 Row），但正确处理跨列逻辑算子。
+    /// 逻辑算子由 `row_matches_filters` → `eval_logical_op` 统一求值。
+    fn scalar_scan_block_logical(
+        block: &super::pax_blocks::PaxBlock,
+        filters: &HashMap<String, Value>,
+        field_names_arc: &Arc<Vec<String>>,
+        num_fields: usize,
+    ) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for offset in 0..block.row_count {
+            if block.deleted.get(offset).copied().unwrap_or(false) {
+                continue;
+            }
+            // 物化当前行用于逻辑表达式求值
+            let values = Self::assemble_row_values(block, offset, num_fields);
+            let row = Row {
+                key: block.keys[offset],
+                field_names: Arc::clone(field_names_arc),
+                values,
+            };
+            if super::utils::row_matches_filters(&row, filters) {
+                rows.push(row);
+            }
+        }
+        rows
+    }
+
     // ---- 单块扫描编排 ----
 
     /// 扫描单个块：依次执行 zone map 过滤、Bloom Filter 排除、SIMD 向量化、标量回退
@@ -220,6 +251,16 @@ impl super::PaxTable {
         num_fields: usize,
     ) -> Vec<Row> {
         let block = &self.blocks[block_idx];
+        // P4: 含逻辑算子（$or/$and/$nor/$not）时跳过 zone_map 块裁剪（保守不漏），
+        // 改用逐行全表达式求值路径
+        if has_logical_ops(filters) {
+            return Self::scalar_scan_block_logical(
+                block,
+                filters,
+                field_names_arc,
+                num_fields,
+            );
+        }
         if !super::utils::block_may_match(block, filters, &self.field_index) {
             return Vec::new();
         }
@@ -257,4 +298,17 @@ impl super::PaxTable {
         }
         rows
     }
+}
+
+/// 检测 filters 中是否包含逻辑算子键（$or/$and/$nor/$not）
+///
+/// 含逻辑算子时，块级 zone_map 裁剪无法正确处理（AND 语义不适用），
+/// 需切换到逐行全表达式求值路径。
+fn has_logical_ops(filters: &HashMap<String, Value>) -> bool {
+    filters.keys().any(|k| {
+        matches!(
+            k.as_str(),
+            "$or" | "$and" | "$nor" | "$not"
+        )
+    })
 }

@@ -9,7 +9,7 @@ use aggregate_helpers::{
 
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
-use crate::protocol::{AggregateFunction, DsqpRequest, DsqpResponse};
+use crate::protocol::{AggregateFunction, AggregateSpec, DsqpRequest, DsqpResponse};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -122,12 +122,18 @@ impl DsqpExecutor {
     }
 
     /// GROUP BY 分组聚合响应
+    ///
+    /// 安全防护（Bug 4）：GROUP BY 分组数上限，防止高基数列（如 UUID）
+    /// 产生百万级 group key 撑爆内存。max_scan_rows 限制了扫描行数，
+    /// 但每行的 group key 可能都不同 → HashMap key 数 = 行数。
     fn build_grouped_response(
         &self,
         rows: &[crate::storage::pks_backend::Row],
-        agg_spec: &crate::protocol::AggregateSpec,
+        agg_spec: &AggregateSpec,
         req: &DsqpRequest,
     ) -> PksResult<DsqpResponse> {
+        // 分组数上限：与 max_scan_rows 一致（最差情况每行一个独立 group）
+        const MAX_GROUP_KEYS: usize = 1_000_000;
         let mut groups: HashMap<Vec<(String, Value)>, Vec<&crate::storage::pks_backend::Row>> =
             HashMap::new();
         for row in rows {
@@ -140,6 +146,15 @@ impl DsqpExecutor {
                     .filter_map(|f| row.get(f).map(|v| (f.clone(), v.to_json_value())))
                     .collect()
             };
+            // 安全检查：分组数超限时拒绝（防 OOM）
+            if !groups.contains_key(&group_key) && groups.len() >= MAX_GROUP_KEYS {
+                return Err(PksError::CapacityExceeded(format!(
+                    "GROUP BY cardinality too high: {} distinct groups (max {}). \
+                     Use a less selective GROUP BY column or add pre-aggregation filters.",
+                    groups.len(),
+                    MAX_GROUP_KEYS
+                )));
+            }
             groups.entry(group_key).or_default().push(row);
         }
         let result_data = build_grouped_results(&groups, agg_spec);

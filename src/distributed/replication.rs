@@ -658,7 +658,7 @@ impl ReplicationCoordinator {
         &self,
         term: u64,
         entries: &[RaftLogEntry],
-        ack_level: AckLevel,
+        _ack_level: AckLevel,
     ) -> Result<usize, TransportError> {
         let peers: Vec<NodeId> = {
             let inner = self.inner.lock();
@@ -689,9 +689,6 @@ impl ReplicationCoordinator {
         };
 
         // 并行发送给所有 Follower（使用 std::thread::scope，避免 rayon 依赖）
-        //
-        // 性能优化：N 个 Follower 时总延迟从 max(T_fsync + N * T_rtt) 变为
-        // max(T_fsync + T_rtt)，多 Follower 场景吞吐提升 2-3 倍
         let majority = self.config.read().replication.majority();
 
         let transport_ref = &self.transport;
@@ -700,7 +697,6 @@ impl ReplicationCoordinator {
                 let handles: Vec<_> = peers
                     .iter()
                     .map(|&peer_id| {
-                        // 每个 peer 一个 request clone（避免 move 冲突）
                         let req_clone = request.clone();
                         s.spawn(move || {
                             let resp = transport_ref.append_entries(peer_id, req_clone);
@@ -718,11 +714,14 @@ impl ReplicationCoordinator {
 
         // 处理结果（顺序不重要，因为已经并行完成）
         let mut ack_count = 1; // Leader 自己算一票
+        let mut matched: Vec<(NodeId, u64)> = Vec::new();
         for (peer_id, resp) in results {
             match resp {
                 Ok(resp) => {
                     if resp.success {
                         ack_count += 1;
+                        // 精确收集该 Follower 确认的 match_index（来自 AppendEntriesResponse）
+                        matched.push((peer_id, resp.match_index));
                         tracing::trace!(
                             peer = %peer_id,
                             match_index = resp.match_index,
@@ -743,6 +742,11 @@ impl ReplicationCoordinator {
             // 但若 Majority 级别，达到 majority 后即可释放等待者
         }
 
+        // 批量更新 match_index（来自 AppendEntriesResponse 精确值）
+        if !matched.is_empty() {
+            self.update_match_index_from_responses(matched);
+        }
+
         Ok(ack_count)
     }
 
@@ -754,6 +758,22 @@ impl ReplicationCoordinator {
             // 简化：假设所有成功 ACK 的 Follower 都到了 last_index
             // 完整版需要根据 AppendEntriesResponse.match_index 精确更新
             *mi = (*mi).max(last_index);
+        }
+    }
+
+    /// 根据 AppendEntriesResponse 精确更新 match_index
+    ///
+    /// 仅更新本次成功 ACK 的 Follower，未 ACK 的保持原值。
+    /// 比 `update_match_index` 更精确，避免对未响应 Follower 的错误推进。
+    fn update_match_index_from_responses(&self, matched: Vec<(NodeId, u64)>) {
+        let mut inner = self.inner.lock();
+        for (peer_id, mi) in matched {
+            if let Some(slot) = inner.match_index.get_mut(&peer_id) {
+                // match_index 单调递增：取 max
+                if mi > *slot {
+                    *slot = mi;
+                }
+            }
         }
     }
 
@@ -1093,6 +1113,9 @@ mod tests {
     struct MockStorage;
 
     impl StorageBackend for MockStorage {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
         fn open(&self, _path: &std::path::Path) -> PksResult<()> {
             Ok(())
         }

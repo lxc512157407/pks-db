@@ -26,12 +26,30 @@ impl DsqpExecutor {
             return Ok(DsqpResponse::ok("insert", &req.table, vec![], Some(0)));
         }
 
+        // 批量插入行数上限：防止海量微小行（16MB 内可含数百万行 HashMap）耗尽内存。
+        // 16 MB 数据大小校验（validate_request）只控字节，不控行数，两者互补。
+        const MAX_BULK_INSERT_ROWS: usize = 100_000;
+        if rows.len() > MAX_BULK_INSERT_ROWS {
+            return Err(crate::error::PksError::CapacityExceeded(format!(
+                "bulk insert {} rows exceeds limit {} (split into smaller batches)",
+                rows.len(),
+                MAX_BULK_INSERT_ROWS
+            )));
+        }
+
         // BUG 修复：主键去重。若用户在 data 中提供了主键值，用它作为存储 key，
         // 这样存储层的主键索引会自然去重（相同主键覆盖）。否则用 AUTO_ID 自增。
         // 原先无条件用 AUTO_ID，导致逻辑层 "id" 字段可重复（数据不一致）。
         let pk_field_name = self
             .get_entity(&req.table)
             .and_then(|e| e.primary_key().map(|f| f.name.clone()));
+
+        // PK TOCTOU 修复：取表写锁，把 PK 存在性检查（check）与批量写入（write）
+        // 纳入同一临界区，消除并发插入相同主键时的 check-then-write 竞态
+        // （否则两并发请求都通过 check 后各自写入，存储覆盖语义导致静默数据丢失）。
+        // 显式事务下锁持久持有到 COMMIT/ROLLBACK；自动提交下语句级释放。
+        let _pk_write_guard =
+            self.acquire_write_lock(&req.table, req.transaction_id())?;
 
         // 批量生成 key 和构建 values
         let mut results = Vec::with_capacity(rows.len());
@@ -51,14 +69,17 @@ impl DsqpExecutor {
             }
 
             // 优先使用用户提供的主键值；未提供时回退 AUTO_ID
+            // 安全修复：只计算一次 key 并复用。原实现计算了两次（第65行用于检查，
+            // 第84行用于插入），AUTO_ID 路径每次 fetch_add 消耗不同 ID，导致：
+            // 1) 每行浪费一个 ID（ID 序列出现空洞）
+            // 2) 检查用的 key 和实际插入的 key 不同，重复检查无意义
             let key = pk_field_name
                 .as_ref()
                 .and_then(|pk| row_data.get(pk))
                 .and_then(|v| v.as_i64())
                 .unwrap_or_else(|| AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64);
 
-            // Bug 修复：检查主键是否已存在
-            // 如果用户提供的主键值对应的数据已存在，应该返回主键冲突错误
+            // 检查主键是否已存在（仅对用户提供的主键值有意义）
             if pk_field_name.is_some()
                 && row_data.contains_key(pk_field_name.as_ref().unwrap())
             {
@@ -70,11 +91,6 @@ impl DsqpExecutor {
                     )));
                 }
             }
-            let key = pk_field_name
-                .as_ref()
-                .and_then(|pk| row_data.get(pk))
-                .and_then(|v| v.as_i64())
-                .unwrap_or_else(|| AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64);
             let mut values = HashMap::new();
             values.insert("id".into(), json!(key));
             for (field, val) in row_data {
@@ -130,6 +146,10 @@ impl DsqpExecutor {
 
     /// 执行 Upsert 操作（主键点查短路优化）
     pub fn execute_upsert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // PK TOCTOU 修复：upsert 的 update 分支（read-existing → write）与 insert 分支
+        // 都需表写锁保护。在入口取锁，覆盖两分支；execute_insert 内部重入会自跳过。
+        let _upsert_write_guard =
+            self.acquire_write_lock(&req.table, req.transaction_id())?;
         let filters = self.extract_table_filters(&req.filters, &req.table);
 
         // 主键点查短路：避免 scan_filtered 全表扫描

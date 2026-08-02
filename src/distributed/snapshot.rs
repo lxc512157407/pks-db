@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use crate::distributed::replication::ReplicationCoordinator;
 use crate::distributed::state_machine::Snapshot;
-use crate::distributed::transport::{InstallSnapshotRequest, TransportError};
+use crate::distributed::transport::InstallSnapshotRequest;
 use crate::distributed::types::NodeId;
 use crate::error::PksResult;
 

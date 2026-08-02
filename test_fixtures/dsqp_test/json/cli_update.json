@@ -1,0 +1,1 @@
+{"operation":"update","table":"users","filters":{"name":"Alice"},"data":{"age":26}}

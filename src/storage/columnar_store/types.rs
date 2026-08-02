@@ -246,6 +246,11 @@ impl ColumnValue {
             ColumnValue::F32(v) => Some(*v as f64),
             ColumnValue::F64(v) => Some(*v),
             ColumnValue::Decimal128(v) => Some(*v as f64),
+            // 修复：Str 必须直接 parse::<f64>()，不能走 as_i64() → parse::<i64>()
+            // 原因：detect_target_type 把 "3.14" 识别为 F64 列后，fill 阶段调用
+            // as_f64()，若走 as_i64() 会 parse::<i64>() 失败 → None → unwrap_or(0.0)
+            // → 数据静默丢失（"3.14" 变 0.0）。
+            ColumnValue::Str(s) => s.parse::<f64>().ok(),
             _ => self.as_i64().map(|i| i as f64),
         }
     }

@@ -87,6 +87,8 @@ fn wal_op_type_to_u32(op: &WalOpType) -> u32 {
         WalOpType::Checkpoint => 5,
         WalOpType::CLR => 6,
         WalOpType::Abort => 7,
+        WalOpType::CreateTable => 8,
+        WalOpType::DropTable => 9,
     }
 }
 
@@ -139,6 +141,7 @@ impl TryFrom<RaftLogEntryProto> for RaftLogEntry {
             term: p.term,
             index: p.index,
             wal_entry: wal_entry.try_into()?,
+            membership: None, // 成员变更不走 protobuf 序列化（通过专用 RPC）
         })
     }
 }
@@ -398,6 +401,7 @@ mod tests {
                 term: 5,
                 index: 11,
                 wal_entry: make_entry(11, 1),
+                membership: None,
             }],
             leader_commit: 8,
             leader_hlc_ts: 12345,

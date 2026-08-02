@@ -56,6 +56,13 @@ pub enum NodeRole {
     Leader,
     Follower,
     Candidate,
+    /// Learner（无投票权，仅接收日志复制）
+    ///
+    /// Phase 3 无状态计算节点使用此角色：
+    /// - 不参与 Leader 选举
+    /// - 接收 Raft 日志复制（保持与 Leader 数据一致）
+    /// - 可随时替换/重启（无状态）
+    Learner,
 }
 
 impl NodeRole {

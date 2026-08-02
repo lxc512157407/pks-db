@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/call",
+  "params": {
+    "name": "dsqp_execute",
+    "arguments": {
+      "operation": "insert",
+      "table": "users",
+      "data": {"name": "张三", "age": 25, "city": "北京", "status": "active"}
+    }
+  }
+}

@@ -22,7 +22,7 @@ pub async fn handle_mcp_post<B>(
 ) -> Result<Response<Full<Bytes>>, hyper::Error>
 where
     B: http_body_util::BodyExt + Send + Unpin,
-    {
+{
     const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 
     // 复用现有的 MCP JSON-RPC 处理逻辑
@@ -53,10 +53,10 @@ where
 
     let session_id = crate::mcp::http::extract_or_create_session(&req, sessions);
 
-    // 读取请求体（BodyExt::collect 统一处理流式/一次性 body）
+    // 读取请求体
     let body_bytes = match req.into_body().collect().await {
         Ok(collected) => collected.to_bytes(),
-        Err(_) => {
+        Err(_e) => {
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &json!({
@@ -71,7 +71,7 @@ where
             StatusCode::BAD_REQUEST,
             &json!({
                 "jsonrpc": "2.0", "id": null,
-                "error": { "code": -32700, "message": format!("Exceeds {} bytes", MAX_BODY_SIZE) }
+                "error": { "code": -32700, "message": format!("Body too large: exceeds {} bytes", MAX_BODY_SIZE) }
             }),
         ));
     }
@@ -87,6 +87,11 @@ where
             ));
         }
     };
+
+    // 分布式 LeaderRedirect：Follower 收到写请求时返回 307 重定向到 Leader
+    if let Some(redirect) = crate::mcp::http::check_leader_redirect(server, body_str) {
+        return Ok(redirect);
+    }
 
     // 处理请求（单条或批量）
     let is_batch = body_str.trim_start().starts_with('[');
@@ -135,6 +140,9 @@ pub async fn handle_mcp_get_sse<B>(
 }
 
 /// DELETE /mcp — 关闭 AI Agent session
+///
+/// H82 安全修复：校验 session 存在性后再移除。原实现无条件返回 "closed"，
+/// 即使 session 不存在或 ID 被伪造也返回成功，存在被用于关闭他人 session 的 DoS 风险。
 pub async fn handle_mcp_delete<B>(
     req: Request<B>,
     sessions: &SessionManager,
@@ -144,6 +152,20 @@ pub async fn handle_mcp_delete<B>(
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
+
+    if session_id.is_empty() {
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "missing Mcp-Session-Id header" }),
+        ));
+    }
+
+    if !sessions.has(session_id) {
+        return Ok(json_response(
+            StatusCode::NOT_FOUND,
+            &json!({ "error": "session not found or already closed" }),
+        ));
+    }
 
     sessions.remove(session_id);
     Ok(json_response(

@@ -28,7 +28,6 @@ pub(super) fn sse_heartbeat_response() -> Response<Full<Bytes>> {
         .header("Content-Type", "text/event-stream")
         .header("Cache-Control", "no-cache")
         .header("Connection", "keep-alive")
-        .header("Access-Control-Allow-Origin", "*")
         .body(Full::new(Bytes::from(body.to_string())))
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::from(body.to_string()))))
 }
@@ -55,18 +54,26 @@ pub(super) fn not_found_response() -> Response<Full<Bytes>> {
     )
 }
 
+/// 429 速率限制响应
+pub(super) fn rate_limited_response() -> Response<Full<Bytes>> {
+    json_response(
+        StatusCode::TOO_MANY_REQUESTS,
+        &json!({
+            "jsonrpc": "2.0", "id": null,
+            "error": { "code": -32000, "message": "Too many requests. Please retry later." }
+        }),
+    )
+}
+
 /// JSON 响应（无 session）
-pub(super) fn json_response(status: StatusCode, body: &serde_json::Value) -> Response<Full<Bytes>> {
+pub(crate) fn json_response(
+    status: StatusCode,
+    body: &serde_json::Value,
+) -> Response<Full<Bytes>> {
     let json_str = serde_json::to_string(body).unwrap_or_else(|_| "{}".to_string());
     Response::builder()
         .status(status)
         .header("Content-Type", "application/json")
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
-        .header(
-            "Access-Control-Allow-Headers",
-            "Content-Type, Accept, Mcp-Session-Id, Authorization",
-        )
         .body(Full::new(Bytes::from(json_str)))
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::from("{}"))))
 }
@@ -82,12 +89,6 @@ pub(super) fn session_json_response(
         .status(status)
         .header("Content-Type", "application/json")
         .header("Mcp-Session-Id", session_id)
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
-        .header(
-            "Access-Control-Allow-Headers",
-            "Content-Type, Accept, Mcp-Session-Id, Authorization",
-        )
         .body(Full::new(Bytes::from(json_str)))
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::from("{}"))))
 }

@@ -47,6 +47,9 @@ fn run_mcp_mode(args: &[String]) -> bool {
 /// - POST /dsqp → 机器/微服务 (DSQP直通)
 /// - POST /sql  → 人类/BI工具 (SQL分析)
 /// 三者共享统一的内核执行器和缓存
+///
+/// 持久化：通过 `--data-dir <path>` 或环境变量 `PKS_DATA_DIR` 指定数据目录。
+/// 未指定时使用内存模式（进程退出后数据丢失）。
 // A-81 S-1 fix: 移除 expect，改用错误日志 + 退出。
 #[cfg(feature = "http-server")]
 fn run_server_mode(args: &[String]) -> bool {
@@ -63,11 +66,32 @@ fn run_server_mode(args: &[String]) -> bool {
         eprintln!("致命错误: 无效的 --server 地址 '{}': {}", addr_str, e);
         std::process::exit(1);
     });
-    let db = PksDb::open_memory().unwrap_or_else(|e| {
-        tracing::error!(error = %e, "A-81 S-1: HTTP 模式打开数据库失败");
-        eprintln!("致命错误: 打开数据库失败: {}", e);
-        std::process::exit(1);
-    });
+
+    // 解析 --data-dir 参数或 PKS_DATA_DIR 环境变量
+    let data_dir = parse_data_dir(args).or_else(|| std::env::var("PKS_DATA_DIR").ok());
+    let db = match &data_dir {
+        Some(dir_str) if !dir_str.is_empty() => {
+            let path = std::path::Path::new(dir_str);
+            eprintln!("  数据持久化目录: {}", path.display());
+            if let Err(e) = std::fs::create_dir_all(path) {
+                eprintln!("致命错误: 无法创建数据目录 '{}': {}", path.display(), e);
+                std::process::exit(1);
+            }
+            PksDb::open_path(path).unwrap_or_else(|e| {
+                tracing::error!(error = %e, "A-81 S-1: HTTP 持久化模式打开数据库失败");
+                eprintln!("致命错误: 打开持久化数据库失败: {}", e);
+                std::process::exit(1);
+            })
+        }
+        _ => {
+            eprintln!("  WARNING: 未指定 --data-dir，使用内存模式（数据不落盘）");
+            PksDb::open_memory().unwrap_or_else(|e| {
+                tracing::error!(error = %e, "A-81 S-1: HTTP 内存模式打开数据库失败");
+                eprintln!("致命错误: 打开数据库失败: {}", e);
+                std::process::exit(1);
+            })
+        }
+    };
     let rt = tokio::runtime::Runtime::new().unwrap_or_else(|e| {
         tracing::error!(error = %e, "A-81 S-1: 创建 tokio runtime 失败");
         eprintln!("致命错误: 创建 tokio runtime 失败: {}", e);
@@ -96,6 +120,20 @@ fn parse_http_addr<'a>(http_arg: &'a str, args: &'a [String]) -> Option<&'a str>
             .and_then(|i| args.get(i + 1))
             .map(|s| s.as_str())
     }
+}
+
+/// 解析 --data-dir 参数（支持 --data-dir=path 和 --data-dir path 两种形式）
+#[cfg(feature = "http-server")]
+fn parse_data_dir(args: &[String]) -> Option<String> {
+    for (i, a) in args.iter().enumerate() {
+        if let Some(v) = a.strip_prefix("--data-dir=") {
+            return Some(v.to_string());
+        }
+        if a == "--data-dir" {
+            return args.get(i + 1).cloned();
+        }
+    }
+    None
 }
 
 /// 演示模式：创建表、插入数据、查询

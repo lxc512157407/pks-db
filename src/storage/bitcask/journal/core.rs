@@ -187,7 +187,7 @@ impl Journal {
         Ok(payload_offset)
     }
 
-    /// 批量追加写入，返回每个 payload 的偏移
+    /// 批量追加多条记录，返回各自的 payload 偏移
     pub fn append_batch(&self, payloads: &[&[u8]]) -> std::io::Result<BatchResult> {
         if payloads.is_empty() {
             return Ok(BatchResult {

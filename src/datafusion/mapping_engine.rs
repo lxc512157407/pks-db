@@ -17,9 +17,11 @@
 use crate::datafusion::arrow_conv::{arrow_to_pks, arrow_schema_to_entity};
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::PksResult;
+use datafusion::arrow::array::{Array, LargeStringArray, StringArray};
 use datafusion::arrow::datatypes::{DataType, SchemaRef, TimeUnit};
 use datafusion::arrow::record_batch::RecordBatch;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 // ===== 转换规则 =====
 
@@ -183,6 +185,44 @@ fn max_char_width(dt: &DataType) -> Option<usize> {
     }
 }
 
+/// 从预览 RecordBatch 中采样每列字符串值的最大长度。
+/// 仅统计 `Utf8` / `LargeUtf8` 列，返回 `源列名 -> 最大字符数`。
+pub fn sample_column_max_lengths(
+    batches: &[RecordBatch],
+    schema: &SchemaRef,
+) -> HashMap<String, usize> {
+    let mut max_lens: HashMap<String, usize> = HashMap::new();
+    for batch in batches {
+        for (i, field) in schema.fields().iter().enumerate() {
+            let col = batch.column(i);
+            let is_utf8 = matches!(
+                field.data_type(),
+                DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8
+            );
+            if !is_utf8 {
+                continue;
+            }
+            let len = col.len();
+            for j in 0..len {
+                if !col.is_null(j) {
+                    let value_len = if let Some(arr) = col.as_any().downcast_ref::<StringArray>() {
+                        arr.value(j).len()
+                    } else if let Some(arr) = col.as_any().downcast_ref::<LargeStringArray>() {
+                        arr.value(j).len()
+                    } else {
+                        continue;
+                    };
+                    max_lens
+                        .entry(field.name().clone())
+                        .and_modify(|e| *e = (*e).max(value_len))
+                        .or_insert(value_len);
+                }
+            }
+        }
+    }
+    max_lens
+}
+
 // ===== 映射引擎 =====
 
 /// 字段映射推断引擎。
@@ -252,6 +292,42 @@ impl MappingEngine {
             }
         }
 
+        result
+    }
+
+    /// 带源数据采样的推断版本：除 schema 推断外，还采样预览行计算字符串列实际最大长度，
+    /// 用于检测 `LengthTruncation` 风险（源字符串实际长度 > 目标 `max_length`）。
+    ///
+    /// 仅在目标字段设置了 `max_length` 且源列存在超长值时触发风险。
+    pub fn infer_with_samples(
+        &self,
+        source_schema: &SchemaRef,
+        target_entity: &EntityDef,
+        sample_batches: &[RecordBatch],
+    ) -> MappingResult {
+        let mut result = self.infer(source_schema, target_entity);
+        let source_max_lens = sample_column_max_lengths(sample_batches, source_schema);
+        for m in &mut result.mappings {
+            if m.risk.is_some() {
+                continue; // 已有更高优先级风险，不覆盖
+            }
+            let target_field = match target_entity.fields.iter().find(|f| f.name == m.target_field) {
+                Some(f) => f,
+                None => continue,
+            };
+            if let Some(max_len) = target_field.max_length {
+                if let Some(src_len) = source_max_lens.get(&m.source_field) {
+                    if *src_len > max_len {
+                        let risk = RiskLevel::LengthTruncation {
+                            source_len: *src_len,
+                            target_len: max_len,
+                        };
+                        m.risk = Some(risk.clone());
+                        result.risks.push(risk);
+                    }
+                }
+            }
+        }
         result
     }
 
@@ -503,7 +579,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
 
 // ===== 数据转换：把源 RecordBatch 按映射规则转为目标 RecordBatch =====
 
-use datafusion::arrow::array::Array;
 use datafusion::arrow::datatypes::{DataType as ArrowDt, Field, Schema};
 use std::sync::Arc as StdArc;
 
@@ -1484,6 +1559,73 @@ mod tests {
         let loaded = load_template(&db, "overwrite_tpl").unwrap().expect("exists");
         assert_eq!(loaded.use_count, 1);
         assert_eq!(loaded.mappings.len(), 2);
+    }
+
+    #[test]
+    fn infer_with_samples_detects_length_truncation() {
+        // 源 schema：name(Utf8) + age(Int64)
+        let source_schema = Arc::new(Schema::new(vec![
+            datafusion::arrow::datatypes::Field::new("name", DataType::Utf8, false),
+            datafusion::arrow::datatypes::Field::new("age", DataType::Int64, true),
+        ]));
+        // 预览数据：name 最长 25 字符（"这是一个非常长的部门名称"）
+        let batch = RecordBatch::try_new(
+            source_schema.clone(),
+            vec![
+                Arc::new(StringArray::from(vec![
+                    Some("Alice"),
+                    Some("Bob"),
+                    Some("这是一个非常长的部门名称"),
+                ])),
+                Arc::new(Int64Array::from(vec![Some(30), Some(25), Some(22)])),
+            ],
+        )
+        .unwrap();
+
+        // 目标表：name 限长 10，age 不限
+        let target = EntityDef {
+            table_name: "t".into(),
+            fields: vec![
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    max_length: Some(10),
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "age".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let engine = MappingEngine::new();
+        let result = engine.infer_with_samples(&source_schema, &target, &[batch]);
+
+        // name 列应产生 LengthTruncation 风险（25 > 10）
+        let name_mapping = result
+            .mappings
+            .iter()
+            .find(|m| m.source_field == "name")
+            .expect("name mapping exists");
+        assert!(name_mapping.risk.is_some());
+        match &name_mapping.risk {
+            Some(RiskLevel::LengthTruncation { source_len, target_len }) => {
+                assert_eq!(*source_len, 25);
+                assert_eq!(*target_len, 10);
+            }
+            _ => panic!("expected LengthTruncation"),
+        }
+
+        // age 列无风险
+        let age_mapping = result
+            .mappings
+            .iter()
+            .find(|m| m.source_field == "age")
+            .expect("age mapping exists");
+        assert!(age_mapping.risk.is_none());
     }
 }
 

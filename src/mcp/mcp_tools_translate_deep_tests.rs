@@ -167,15 +167,20 @@ fn translate_and_with_multiple_keys_bug() {
 
 #[test]
 fn translate_not_with_multiple_keys_bug() {
-    // BUG: $not 对象有多个键时不会被识别
+    // FIXED: $not 即使有多个键也应递归翻译其内容
     let input = json!({
         "$not": {">": 5},
         "extra": "value"
     });
     let result = translate_filter_value(&input);
 
-    // 实际行为：因为 len != 1，不会进入 $not 处理分支
-    assert_eq!(result, input);
+    assert_eq!(
+        result,
+        json!({
+            "$not": {"$gt": 5},
+            "extra": "value"
+        })
+    );
 }
 
 #[test]
@@ -297,37 +302,37 @@ fn parse_select_multiple_dots() {
 
 #[test]
 fn parse_agg_func_basic() {
-    assert_eq!(parse_agg_func("count"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("sum"), AggregateFunction::Sum);
-    assert_eq!(parse_agg_func("avg"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("max"), AggregateFunction::Max);
-    assert_eq!(parse_agg_func("min"), AggregateFunction::Min);
+    assert_eq!(parse_agg_func("count").unwrap(), AggregateFunction::Count);
+    assert_eq!(parse_agg_func("sum").unwrap(), AggregateFunction::Sum);
+    assert_eq!(parse_agg_func("avg").unwrap(), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("max").unwrap(), AggregateFunction::Max);
+    assert_eq!(parse_agg_func("min").unwrap(), AggregateFunction::Min);
 }
 
 #[test]
 fn parse_agg_func_case_insensitive() {
-    assert_eq!(parse_agg_func("COUNT"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("Sum"), AggregateFunction::Sum);
-    assert_eq!(parse_agg_func("AVG"), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("COUNT").unwrap(), AggregateFunction::Count);
+    assert_eq!(parse_agg_func("Sum").unwrap(), AggregateFunction::Sum);
+    assert_eq!(parse_agg_func("AVG").unwrap(), AggregateFunction::Avg);
 }
 
 #[test]
 fn parse_agg_func_aliases() {
-    assert_eq!(parse_agg_func("average"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("mean"), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("average").unwrap(), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("mean").unwrap(), AggregateFunction::Avg);
     assert_eq!(
-        parse_agg_func("count_distinct"),
+        parse_agg_func("count_distinct").unwrap(),
         AggregateFunction::CountDistinct
     );
 }
 
 #[test]
-fn parse_agg_func_unknown_defaults_to_count_bug() {
-    // BUG: 未知的聚合函数默认返回 Count，而不是报错
-    assert_eq!(parse_agg_func("unknown"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func(""), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("median"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("SUMX"), AggregateFunction::Count);
+fn parse_agg_func_unknown_rejects_bug() {
+    // FIX: 未知的聚合函数应该返回错误，而不是默认 Count
+    assert!(parse_agg_func("unknown").is_err());
+    assert!(parse_agg_func("").is_err());
+    assert!(parse_agg_func("median").is_err());
+    assert!(parse_agg_func("SUMX").is_err());
 }
 
 // ═══════════════════════════════════════════════════════════════════════

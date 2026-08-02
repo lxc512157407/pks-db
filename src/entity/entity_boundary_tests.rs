@@ -56,6 +56,7 @@ fn entity_with_all_attributes(name: &str) -> EntityDef {
                 field_type: FieldType::String,
                 indexed: true,
                 embed: true,
+                max_length: None,
                 ..Default::default()
             },
             FieldDef {

@@ -14,6 +14,7 @@ use super::field_security::FieldSecurity;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
+use crate::storage::pks_backend::utils::filter::filter_rows;
 use crate::storage::planner::QueryPlanner;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -31,6 +32,19 @@ impl DsqpExecutor {
 
     /// 执行查询操作 - 智能路由入口（薄路由由：短路检测 → 解析过滤 → 取行 → 后处理）。
     pub fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 脏读修复（Phase 3 表级 2PL）：取表读锁，与写操作的写锁互斥，确保 SELECT
+        // 期间该表无未提交写对其可见（消除脏读）。语句级释放。自跳过：若本事务已
+        // 持该表写锁则不取读锁（防自死锁，write-through 天然 read-your-writes）。
+        //
+        // 注：复合查询（$or/$and/$not）与 JOIN 涉及多表，加锁有死锁风险且非脏读
+        // 主路径，暂不加锁（多表一致性属 Repeatable Read 范畴，后续项）。
+        let _select_read_guard = if self.has_compound_filters(&req.filters)
+            || !self.detect_join_tables(req).is_empty()
+        {
+            None
+        } else {
+            self.acquire_read_lock(&req.table, req.transaction_id())?
+        };
         // 1. 复合查询检测（$or/$and/$not）
         if self.has_compound_filters(&req.filters) {
             return self.execute_compound_query(req);
@@ -54,6 +68,20 @@ impl DsqpExecutor {
         // 6. GSI 点查短路 + 扫描调度
         let gsi_hit = self.probe_gsi(req, &filters);
         let (rows, need_projection) = self.fetch_rows(req, &plan, &filters, gsi_hit)?;
+
+        // 安全防护：扫描行数预算检查。
+        // max_limit 只限制最终返回行数（分页后），但聚合查询（count/sum）
+        // 只返回 1 行却可能扫描全表。此处检查存储层返回的行数（分页前），
+        // 超过 max_scan_rows 则拒绝，防止聚合炸弹 / CPU 耗尽 DoS。
+        if rows.len() as u64 > self.max_scan_rows {
+            return Err(crate::error::PksError::CapacityExceeded(format!(
+                "scan budget exceeded: {} rows scanned (max {}). \
+                 Add indexed filters to narrow the scan range.",
+                rows.len(),
+                self.max_scan_rows
+            )));
+        }
+
         // 7. 后处理（排序/投影/distinct/分页）
         Ok(self.post_process_select(rows, req, need_projection))
     }
@@ -124,24 +152,12 @@ impl DsqpExecutor {
         if hit_rows.is_empty() {
             return None;
         }
-        // BUG 修复：GSI 命中后必须用全部 filter 做后过滤（AND 语义）。
-        // 原先 GSI 用 OR 语义收集任意 filter 命中的行后直接返回，
-        // 导致 WHERE age=25 AND name='user_0' 只因 name 命中 GSI 就返回
-        // user_0（age=20），违反 AND 语义。
-        let filtered: Vec<Row> = hit_rows
-            .into_iter()
-            .filter(|row| {
-                filters.iter().all(|(field, expected)| {
-                    // 与 batch_evaluate 一致：简单等值匹配；Object/复杂 filter 跳过（视为匹配）
-                    if expected.is_object() {
-                        return true;
-                    }
-                    row.get(field.as_str())
-                        .map(|v| v.to_json_value() == *expected)
-                        .unwrap_or(false)
-                })
-            })
-            .collect();
+        // 安全修复：GSI 命中后必须用 filter_rows 做完整后过滤（含运算符对象）。
+        // 原先用 ad-hoc 等值匹配且遇到对象值直接 return true，
+        // 导致 {"id": 1, "secret": {"$ne": "public"}} 被短路绕过——
+        // GSI 用 id=1 命中后跳过 $ne 校验，错误返回不满足条件的行。
+        // 改用 filter_rows 统一处理所有 FilterOp（$ne/$gt/$regex/$in 等）。
+        let filtered: Vec<Row> = filter_rows(hit_rows, filters);
         if filtered.is_empty() {
             None
         } else {
@@ -262,16 +278,42 @@ impl DsqpExecutor {
     }
 
     /// 尝试主键点查短路
+    ///
+    /// 安全修复：主键点查命中后，必须用全部过滤器做二次校验。
+    /// 原先找到 PK 行后直接返回，跳过了非 PK 过滤条件，
+    /// 导致 `{"id": 1, "secret": {"$ne": "public"}}` 错误返回
+    /// id=1 的行（即使 secret 不满足 $ne 条件）。
     fn try_pk_short_circuit(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         let filters = self.extract_table_filters(&req.filters, &req.table);
         if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
+            // 安全修复：PK 命中后，用 filter_rows 二次校验所有过滤条件
+            // （含 $ne/$gt/$regex/$in 等运算符对象）。
+            // 若只传了 PK 等值条件（无其他 filter），filter_rows 会原样通过。
+            let filtered = filter_rows(vec![(*row).clone()], &filters);
+            if filtered.is_empty() {
+                // PK 行不满足其他过滤条件 → 返回空结果（而非错误返回不匹配的行）
+                return Ok(Some(DsqpResponse {
+                    status: "success".into(),
+                    data: vec![],
+                    total: Some(0),
+                    operation: "select".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                }));
+            }
             let security =
                 FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
-            let data = vec![self.row_to_json(&row, req, &security)];
+            let data: Vec<HashMap<String, Value>> = filtered
+                .into_iter()
+                .map(|r| self.row_to_json(&std::sync::Arc::new(r), req, &security))
+                .collect();
+            let total = data.len() as u64;
             return Ok(Some(DsqpResponse {
                 status: "success".into(),
                 data,
-                total: Some(1),
+                total: Some(total),
                 operation: "select".into(),
                 table: req.table.clone(),
                 error: None,

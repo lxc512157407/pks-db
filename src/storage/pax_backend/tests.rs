@@ -169,8 +169,8 @@ fn bench_rotate_stages_100k() {
     }
 
     let t_build = std::time::Instant::now();
-    let tables = backend.tables.read();
-    let t = tables.get("users").unwrap();
+    let table_arc = backend.tables.get("users").unwrap().clone();
+    let t = table_arc.lock();
     use rayon::prelude::*;
     let blocks: Vec<_> = v2_rows
         .par_chunks(BLOCK_SIZE)
@@ -178,14 +178,14 @@ fn bench_rotate_stages_100k() {
             chunk, &t.field_names, &t.field_types,
         ))
         .collect();
-    drop(tables);
+    drop(t);
     let build_ms = t_build.elapsed().as_secs_f64() * 1000.0;
 
     // --- 阶段 3: register ---
     let t_reg = std::time::Instant::now();
     {
-        let mut tables = backend.tables.write();
-        let t = tables.get_mut("users").unwrap();
+        let table_ref = backend.tables.get("users").unwrap();
+        let mut t = table_ref.lock();
         for block in blocks {
             t.register_block(block);
         }
@@ -239,8 +239,9 @@ fn bench_write_stages_1m() {
         ))
         .collect();
 
-    let field_names: Vec<String> = backend.tables.read()
-        .get("users").unwrap().field_names.clone();
+    let field_names: Vec<String> = backend.tables.get("users")
+        .map(|e| { let t = e.value().lock(); t.field_names.clone() })
+        .unwrap_or_default();
     let schema_available = true;
 
     // --- 阶段 1: 纯 serialize（CompactValue → V2 binary）---

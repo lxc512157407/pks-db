@@ -66,7 +66,7 @@ distributed-grpc = ["distributed", "dep:prost", "dep:reqwest", "http-server"]
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。
-datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest"]
+datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers"]
 # SQL 全栈便捷开关：sql_compat 解析转译（简单→DSQP）+ datafusion 兜底（复杂→DataFusion）。
 sql-full = ["sql-compat", "datafusion-integration"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
@@ -195,12 +195,14 @@ sqlparser = { version = "0.62", optional = true }
 
 # DataFusion 集成插件（docs/plan-datafusion-integration.md，可选）— 复杂 SQL 查询引擎。
 # 复用其 re-export 的 arrow（datafusion::arrow::*），不单独依赖 arrow crate，避免版本错配。
-datafusion = { version = "47", optional = true }
+datafusion = { version = "54", optional = true }
 # datafusion 的 TableProvider trait 标注了 #[async_trait]，impl 侧需要该宏。
 async-trait = { version = "0.1", optional = true }
 # Parquet writer（导出 .parquet 用真 parquet 格式，替代之前的 Arrow IPC 伪装）。
-# 版本与 datafusion 47 传递依赖对齐（arrow 55.2.0 同源）。
-parquet = { version = "55", optional = true, default-features = false, features = ["arrow"] }
+# 版本与 datafusion 54 传递依赖对齐（arrow 59 同源）。
+parquet = { version = "59", optional = true, default-features = false, features = ["arrow"] }
+# 外部数据库 TableProvider（PG/MySQL/SQLite），默认不启用，按需打包。
+datafusion-table-providers = { version = "0.13", optional = true, default-features = false, features = ["postgres", "mysql", "sqlite"] }
 
 # CPU 特性检测（RustCrypto 维护），用于 SM9 Fp2 AVX2 优化（Plan 21 §S21.9）
 cpufeatures = "0.2.12"

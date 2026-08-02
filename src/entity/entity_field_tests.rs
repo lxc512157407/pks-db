@@ -173,6 +173,7 @@ fn field_def_construct_all_fields() {
         indexed: true,
         zone_map: true,
         embed: false,
+        max_length: None,
     };
 
     // Assert
@@ -205,6 +206,7 @@ fn field_def_serde_roundtrip_full() {
         indexed: false,
         zone_map: true,
         embed: true,
+        max_length: None,
     };
 
     // Act
@@ -262,6 +264,7 @@ fn field_def_clone_preserves_all_fields() {
         indexed: true,
         zone_map: false,
         embed: false,
+        max_length: None,
     };
 
     // Act
@@ -295,6 +298,8 @@ fn field_def_debug_contains_fields() {
         indexed: true,
         zone_map: false,
         embed: true,
+            max_length: None,
+        max_length: None,
     };
 
     // Act
@@ -322,6 +327,8 @@ fn field_def_default_none_roundtrip() {
         indexed: false,
         zone_map: false,
         embed: false,
+            max_length: None,
+        max_length: None,
     };
 
     // Act

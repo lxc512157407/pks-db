@@ -23,9 +23,18 @@ impl DsqpExecutor {
     ) -> PksResult<DsqpResponse> {
         let stf = table_filters.get(&req.table).cloned().unwrap_or_default();
 
-        // 扫描主表，并在无过滤且需要 $or 时缓存全表供后续并集使用
+        // 语义正确性修复：
+        // - 纯 $or（无 $and/$not/$nor 且无 stf）：从空集开始，$or 并集填充正确结果
+        // - 有 $and/$not/$nor：这些算子是"从基础集中过滤"，基础集必须为全表
+        //   （$and 是"AND 额外条件"，$not/$nor 是"排除条件"，都需要基础行集）
+        // 修复前：stf 为空时始终返回全表，导致纯 $or 返回全表
+        let is_pure_or = compound_or.is_some()
+            && compound_and.is_none()
+            && compound_not.is_none()
+            && compound_nor.is_none()
+            && stf.is_empty();
         let (mut rows, all_rows_for_or) =
-            self.scan_main_table_for_compound(&req.table, &stf, compound_or.is_some())?;
+            self.scan_main_table_for_compound(&req.table, &stf, compound_or.is_some(), is_pure_or)?;
 
         // 依次应用 $not/$nor/$and/$or 集合运算
         Self::apply_compound_not(&mut rows, compound_not, &req.table);
@@ -51,21 +60,33 @@ impl DsqpExecutor {
         })
     }
 
-    /// 扫描主表；当无过滤且需要 $or 时，额外返回全表副本用于并集运算
+    /// 扫描主表；当纯 $or（无其他过滤/算子）时返回空集供 $or 填充。
+    ///
+    /// 语义正确性：
+    /// - 纯 $or：主表=空集，$or 从全表中找匹配行做并集 → 正确的 $or 结果
+    /// - 有 stf 或 $and/$not/$nor：主表=全表（或 stf 过滤后的全表），
+    ///   这些算子是"从基础集中过滤"，需要基础行集存在
     fn scan_main_table_for_compound(
         &self,
         table: &str,
         stf: &HashMap<String, Value>,
         need_full_for_or: bool,
+        is_pure_or: bool,
     ) -> PksResult<(Vec<Row>, Option<Vec<Row>>)> {
-        // 扫描主表
+        if is_pure_or {
+            // 纯 $or：主表结果为空集，全表供 $or 并集使用
+            let all_rows = self.storage.scan(table)?;
+            return Ok((Vec::new(), Some(all_rows)));
+        }
+        // 有 stf 或其他算子：基础集为过滤后的行（或全表）
         let rows = if stf.is_empty() {
             self.storage.scan(table)?
         } else {
             self.storage.scan_filtered(table, stf)?
         };
-        let all_rows_for_or = if need_full_for_or && stf.is_empty() {
-            Some(rows.clone())
+        let all_rows_for_or = if need_full_for_or {
+            // 有 stf 时 $or 需要全表做并集
+            Some(self.storage.scan(table)?)
         } else {
             None
         };

@@ -9,6 +9,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 impl StorageBackend for BitcaskBackend {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     fn open(&self, _path: &Path) -> PksResult<()> {
         // BitcaskBackend 不走 trait open() 路径，应使用 open_path() 或 open_memory()
         Err(PksError::InvalidOperation(

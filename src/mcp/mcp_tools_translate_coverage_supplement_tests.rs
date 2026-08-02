@@ -261,50 +261,50 @@ fn test_translate_filter_value_special_strings() {
 #[test]
 fn test_parse_agg_func_case_variants() {
     // COUNT 的各种大小写组合
-    assert_eq!(parse_agg_func("count"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("COUNT"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("Count"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("CoUnT"), AggregateFunction::Count);
+    assert_eq!(parse_agg_func("count").unwrap(), AggregateFunction::Count);
+    assert_eq!(parse_agg_func("COUNT").unwrap(), AggregateFunction::Count);
+    assert_eq!(parse_agg_func("Count").unwrap(), AggregateFunction::Count);
+    assert_eq!(parse_agg_func("CoUnT").unwrap(), AggregateFunction::Count);
 
     // COUNT_DISTINCT 变体
     assert_eq!(
-        parse_agg_func("count_distinct"),
+        parse_agg_func("count_distinct").unwrap(),
         AggregateFunction::CountDistinct
     );
     assert_eq!(
-        parse_agg_func("COUNT_DISTINCT"),
+        parse_agg_func("COUNT_DISTINCT").unwrap(),
         AggregateFunction::CountDistinct
     );
 
     // AVG 变体
-    assert_eq!(parse_agg_func("avg"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("AVG"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("average"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("AVERAGE"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("mean"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("MEAN"), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("avg").unwrap(), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("AVG").unwrap(), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("average").unwrap(), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("AVERAGE").unwrap(), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("mean").unwrap(), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("MEAN").unwrap(), AggregateFunction::Avg);
 
     // 其他函数
-    assert_eq!(parse_agg_func("sum"), AggregateFunction::Sum);
-    assert_eq!(parse_agg_func("SUM"), AggregateFunction::Sum);
-    assert_eq!(parse_agg_func("max"), AggregateFunction::Max);
-    assert_eq!(parse_agg_func("MAX"), AggregateFunction::Max);
-    assert_eq!(parse_agg_func("min"), AggregateFunction::Min);
-    assert_eq!(parse_agg_func("MIN"), AggregateFunction::Min);
+    assert_eq!(parse_agg_func("sum").unwrap(), AggregateFunction::Sum);
+    assert_eq!(parse_agg_func("SUM").unwrap(), AggregateFunction::Sum);
+    assert_eq!(parse_agg_func("max").unwrap(), AggregateFunction::Max);
+    assert_eq!(parse_agg_func("MAX").unwrap(), AggregateFunction::Max);
+    assert_eq!(parse_agg_func("min").unwrap(), AggregateFunction::Min);
+    assert_eq!(parse_agg_func("MIN").unwrap(), AggregateFunction::Min);
 }
 
-/// 测试 parse_agg_func 未知函数回退到 Count
+/// 测试 parse_agg_func 未知函数应返回错误
 #[test]
 fn test_parse_agg_func_unknown_fallback() {
-    assert_eq!(parse_agg_func("unknown"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("custom"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("median"), AggregateFunction::Count);
+    assert!(parse_agg_func("unknown").is_err());
+    assert!(parse_agg_func("custom").is_err());
+    assert!(parse_agg_func("median").is_err());
 }
 
-/// 测试 parse_agg_func 空字符串
+/// 测试 parse_agg_func 空字符串应返回错误
 #[test]
 fn test_parse_agg_func_empty_string() {
-    assert_eq!(parse_agg_func(""), AggregateFunction::Count);
+    assert!(parse_agg_func("").is_err());
 }
 
 // ============================================================================

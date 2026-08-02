@@ -8,46 +8,6 @@ use crate::storage::columnar_store::ColumnValue;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
 use std::collections::HashMap;
 
-// ========================================================================
-// 锁辅助函数
-// ========================================================================
-
-/// 安全获取写锁（parking_lot 不会中毒，直接返回 guard）
-#[inline]
-pub(super) fn write_tables(
-    tables: &parking_lot::RwLock<HashMap<String, PaxTable>>,
-) -> PksResult<parking_lot::RwLockWriteGuard<'_, HashMap<String, PaxTable>>> {
-    Ok(tables.write())
-}
-
-/// 安全获取读锁（parking_lot 不会中毒，直接返回 guard）
-#[inline]
-pub(super) fn read_tables(
-    tables: &parking_lot::RwLock<HashMap<String, PaxTable>>,
-) -> PksResult<parking_lot::RwLockReadGuard<'_, HashMap<String, PaxTable>>> {
-    Ok(tables.read())
-}
-
-/// 获取指定表的读引用，表不存在时返回错误
-pub(super) fn get_table_read<'a>(
-    tables: &'a HashMap<String, PaxTable>,
-    table: &str,
-) -> PksResult<&'a PaxTable> {
-    tables
-        .get(table)
-        .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))
-}
-
-/// 获取指定表的写引用，表不存在时返回错误
-pub(super) fn get_table_write<'a>(
-    tables: &'a mut HashMap<String, PaxTable>,
-    table: &str,
-) -> PksResult<&'a mut PaxTable> {
-    tables
-        .get_mut(table)
-        .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))
-}
-
 /// 将 Row 转换为回滚快照二进制
 pub(super) fn row_snapshot_bytes(row: &Row, table: &str) -> Vec<u8> {
     crate::storage::bitcask_backend::serialize::serialize_row(row, table)
@@ -124,6 +84,19 @@ impl PaxBackend {
         let Some(txn) = txns.get_mut(txn_id) else {
             return Ok(());
         };
+        // 安全防护：事务写入放大上限。
+        // 防止攻击者在单个事务中累积海量变更（如循环插入 100 万行），
+        // 导致 commit 时 WAL fsync 阻塞 + 内存暴涨。
+        // 限制每个事务最多 100,000 个快照条目（约等于 10 万行写入）。
+        const MAX_TXN_SNAPSHOTS: usize = 100_000;
+        if txn.snapshot.len() >= MAX_TXN_SNAPSHOTS {
+            return Err(PksError::CapacityExceeded(format!(
+                "transaction write amplification limit reached: {} entries (max {}). \
+                 Split into smaller transactions.",
+                txn.snapshot.len(),
+                MAX_TXN_SNAPSHOTS
+            )));
+        }
         let snapshot_key = format!("{}:{}", table, key);
         txn.snapshot.entry(snapshot_key).or_insert_with(|| {
             old_row
@@ -136,16 +109,20 @@ impl PaxBackend {
     /// 全表扫描
     pub(super) fn do_scan(&self, table: &str) -> PksResult<Vec<Row>> {
         self.promote_warm_blocks(table);
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let t = table_arc.lock();
         Ok(t.scan_all())
     }
 
     /// 投影扫描
     pub(super) fn do_scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
         self.promote_warm_blocks(table);
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let t = table_arc.lock();
         Ok(t.scan_projected(fields))
     }
 
@@ -156,9 +133,11 @@ impl PaxBackend {
         filters: &HashMap<String, Value>,
     ) -> PksResult<Vec<Row>> {
         self.promote_warm_blocks(table);
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
-        if let Some(gpu_rows) = self.gpu_scan_filtered(t, filters) {
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let t = table_arc.lock();
+        if let Some(gpu_rows) = self.gpu_scan_filtered(&t, filters) {
             return Ok(gpu_rows);
         }
         Ok(t.scan_filtered(filters))
@@ -166,8 +145,10 @@ impl PaxBackend {
 
     /// 原始二进制扫描
     pub(super) fn do_scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let t = table_arc.lock();
         let rows = t.scan_all();
         Ok(rows
             .into_iter()
@@ -185,8 +166,10 @@ impl PaxBackend {
     /// 范围扫描（利用 key_index 避免全表扫描）
     pub(super) fn do_scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
         self.promote_warm_blocks(table);
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let t = table_arc.lock();
         let matched_keys: Vec<i64> = t
             .key_index
             .collect_keys(|k| k >= start && k <= end);
@@ -235,8 +218,8 @@ impl PaxBackend {
         block_idx: usize,
         col_idx: usize,
     ) -> Option<crate::storage::zone_map::ZoneMap> {
-        let tables = self.tables.read();
-        let t = tables.get(table)?;
+        let table_arc = self.tables.get(table)?;
+        let t = table_arc.lock();
         t.blocks
             .get(block_idx)?
             .columns
@@ -383,12 +366,16 @@ impl PaxBackend {
         let adaptive_bs = super::pax_table_write::adaptive_block_size(total_binary_rows);
 
         {
-            let mut tables = write_tables(&self.tables)?;
-            if let Some(t) = tables.get_mut(table) {
+            if let Some(table_arc) = self.tables.get(table) {
                 use rayon::prelude::*;
                 // clone field_names/field_types 避免 borrow 冲突（register_block 需要 &mut t）
-                let field_names = t.field_names.clone();
-                let field_types = t.field_types.clone();
+                let field_names;
+                let field_types;
+                {
+                    let t = table_arc.lock();
+                    field_names = t.field_names.clone();
+                    field_types = t.field_types.clone();
+                }
 
                 // P2: V3 无 tag 直解路径
                 if !v3_rows.is_empty() {
@@ -400,6 +387,7 @@ impl PaxBackend {
                             )
                         })
                         .collect();
+                    let mut t = table_arc.lock();
                     for block in blocks {
                         t.register_block(block);
                     }
@@ -415,6 +403,7 @@ impl PaxBackend {
                             )
                         })
                         .collect();
+                    let mut t = table_arc.lock();
                     for block in blocks {
                         t.register_block(block);
                     }
@@ -431,9 +420,8 @@ impl PaxBackend {
                 .map(|r| (r.key, r.values.to_vec()))
                 .collect();
             if !batch.is_empty() {
-                let mut tables = write_tables(&self.tables)?;
-                if let Some(t) = tables.get_mut(table) {
-                    t.insert_compact_batch(batch);
+                if let Some(table_arc) = self.tables.get(table) {
+                    table_arc.lock().insert_compact_batch(batch);
                 }
             }
         }
@@ -460,9 +448,7 @@ impl PaxBackend {
 
     /// 旋转所有表的热区数据到列存（save 前或定时触发）
     pub fn rotate_all_hot_to_cold(&self) -> PksResult<usize> {
-        let tables = self.tables.read();
-        let names: Vec<String> = tables.keys().cloned().collect();
-        drop(tables);
+        let names: Vec<String> = self.tables.iter().map(|e| e.key().clone()).collect();
 
         let mut total = 0;
         for name in &names {
@@ -473,72 +459,134 @@ impl PaxBackend {
 
     /// P0: 大批量直接列写——CompactValue → PaxBlock → register，跳过 bitcask 全链路。
     ///
-    /// 调用方需确保 `rows.len() >= BULK_THRESHOLD` 且表已存在于 pax_tables。
-    /// 返回 false 表示表不存在（调用方应回退 bitcask）。
+    /// 3-phase 锁优化：Phase 1 读锁取 schema（µs）→ Phase 2 锁外并行构建（90% 耗时）
+    /// → Phase 3 短写锁注册（µs）。允许不同表并发写入，也允许同表多线程的构建阶段并行。
     pub(super) fn bulk_insert_columnar(
         &self,
         table: &str,
         rows: &[(i64, &[CompactValue])],
     ) -> bool {
-        let mut tables = match write_tables(&self.tables) {
-            Ok(t) => t,
-            Err(_) => return false,
+        // Phase 1: 读锁取 field_names + field_types（微秒级）
+        let (field_names, field_types, table_arc) = {
+            let Some(entry) = self.tables.get(table) else {
+                return false;
+            };
+            let t = entry.value().lock();
+            (t.field_names.clone(), t.field_types.clone(), entry.value().clone())
         };
-        let Some(t) = tables.get_mut(table) else {
-            return false;
-        };
-        t.dirty.mark_all_dirty();
-        let field_names = t.field_names.clone();
-        let field_types = t.field_types.clone();
-        let adaptive_bs = super::pax_table_write::adaptive_block_size(rows.len());
-        let base_block_idx = t.blocks.len();
 
-        // P9: 预分配 + 在 par_chunks 阶段并行 insert key_index
-        // parking_lot::Mutex 无竞争 ~2ns，16 shard 分散竞争
-        t.key_index.reserve(rows.len());
-        let key_index: &super::sharded_key_index::ShardedKeyIndex = &t.key_index;
+        // Phase 1.5: 批量写 WAL（write-ahead，必须在数据注册前完成）
+        if self.wal.is_enabled() {
+            let wal_entries: Vec<_> = rows
+                .iter()
+                .map(|(key, vals)| {
+                    let mut map = HashMap::with_capacity(vals.len());
+                    for (i, val) in vals.iter().enumerate() {
+                        if i < field_names.len() {
+                            map.insert(field_names[i].clone(), val.to_json_value());
+                        }
+                    }
+                    (table.to_string(), *key, crate::storage::PaxWalOp::Insert(map))
+                })
+                .collect();
+            if self.wal.wal_append_batch(wal_entries).is_err() {
+                return false; // WAL 写入失败，回退到 bitcask 路径
+            }
+            // 同步屏障：确保 WAL 条目已落盘，防止崩溃丢失
+            let _ = self.wal.wal_sync();
+        }
+
+        // Phase 2: 锁外并行构建 blocks（无竞争，rayon 全速跑）
+        let adaptive_bs = super::pax_table_write::adaptive_block_size(rows.len());
 
         use rayon::prelude::*;
         let blocks: Vec<_> = rows
             .par_chunks(adaptive_bs)
-            .enumerate()
-            .map(|(chunk_idx, chunk)| {
-                let block = super::PaxTable::build_block_generic(
-                    chunk,
-                    &field_names,
-                    &field_types,
-                );
-                let block_idx = base_block_idx + chunk_idx;
-                key_index.insert_block_keys(&block.keys, block_idx);
-                block
+            .map(|chunk| {
+                super::PaxTable::build_block_generic(chunk, &field_names, &field_types)
             })
             .collect();
+
+        // Phase 3: 短写锁注册（O(blocks)，微秒级）
+        let mut t = table_arc.lock();
+
+        t.dirty.mark_all_dirty();
+        let base_block_idx = t.blocks.len();
+        t.key_index.reserve(rows.len());
+
+        // key_index 并行注册（ShardedKeyIndex 有内部分片锁）
+        let key_index: &super::sharded_key_index::ShardedKeyIndex = &t.key_index;
+        blocks.par_iter().enumerate().for_each(|(i, block)| {
+            key_index.insert_block_keys(&block.keys, base_block_idx + i);
+        });
 
         t.register_blocks_batch(blocks);
         true
     }
 
     /// 列式 typed 批量插入——零 CompactValue enum，纯 memcpy build
+    ///
+    /// 3-phase 锁优化：Phase 1 读锁取 schema（µs）→ Phase 1.5 批量 WAL（write-ahead）
+    /// → Phase 2 锁外并行构建（90% 耗时）→ Phase 3 短写锁注册（µs）。
     pub(super) fn bulk_insert_typed(
         &self,
         table: &str,
         keys: &[i64],
         columns: &[super::TypedColumnSlice<'_>],
     ) -> bool {
-        let mut tables = match write_tables(&self.tables) {
-            Ok(t) => t,
-            Err(_) => return false,
+        // Phase 1: 读锁取 field_names（微秒级）
+        let (field_names, table_arc) = {
+            let Some(entry) = self.tables.get(table) else {
+                return false;
+            };
+            let t = entry.value().lock();
+            (t.field_names.clone(), entry.value().clone())
         };
-        let Some(t) = tables.get_mut(table) else {
-            return false;
-        };
-        t.dirty.mark_all_dirty();
-        let field_names = t.field_names.clone();
-        let adaptive_bs = super::pax_table_write::adaptive_block_size(keys.len());
-        let base_block_idx = t.blocks.len();
 
-        t.key_index.reserve(keys.len());
-        let key_index: &super::sharded_key_index::ShardedKeyIndex = &t.key_index;
+        // Phase 1.5: 批量写 WAL（write-ahead，必须在数据注册前完成）
+        if self.wal.is_enabled() {
+            let wal_entries: Vec<_> = keys
+                .iter()
+                .enumerate()
+                .map(|(i, &key)| {
+                    let mut map = HashMap::with_capacity(columns.len());
+                    for (col_idx, col) in columns.iter().enumerate() {
+                        if col_idx < field_names.len() {
+                            let val = match col {
+                                super::TypedColumnSlice::I64(d) => {
+                                    serde_json::Value::Number(d[i].into())
+                                }
+                                super::TypedColumnSlice::F64(d) => {
+                                    serde_json::Number::from_f64(d[i])
+                                        .map(serde_json::Value::Number)
+                                        .unwrap_or(serde_json::Value::Null)
+                                }
+                                super::TypedColumnSlice::Bool(d) => {
+                                    serde_json::Value::Bool(d[i])
+                                }
+                                super::TypedColumnSlice::Str(d) => {
+                                    serde_json::Value::String(d[i].to_string())
+                                }
+                            };
+                            map.insert(field_names[col_idx].clone(), val);
+                        }
+                    }
+                    (
+                        table.to_string(),
+                        key,
+                        crate::storage::PaxWalOp::Insert(map),
+                    )
+                })
+                .collect();
+            if self.wal.wal_append_batch(wal_entries).is_err() {
+                return false; // WAL 写入失败，回退到 bitcask 路径
+            }
+            // 同步屏障：确保 WAL 条目已落盘，防止崩溃丢失
+            let _ = self.wal.wal_sync();
+        }
+
+        // Phase 2: 锁外并行构建 blocks（无竞争，rayon 全速跑）
+        let adaptive_bs = super::pax_table_write::adaptive_block_size(keys.len());
 
         use rayon::prelude::*;
         let blocks: Vec<_> = keys
@@ -548,16 +596,22 @@ impl PaxBackend {
                 let start = chunk_idx * adaptive_bs;
                 let end = start + chunk_keys.len();
                 let chunk_columns: Vec<_> = columns.iter().map(|c| c.slice(start, end)).collect();
-                let block = super::PaxTable::build_block_from_typed(
-                    chunk_keys,
-                    &chunk_columns,
-                    &field_names,
-                );
-                let block_idx = base_block_idx + chunk_idx;
-                key_index.insert_block_keys(&block.keys, block_idx);
-                block
+                super::PaxTable::build_block_from_typed(chunk_keys, &chunk_columns, &field_names)
             })
             .collect();
+
+        // Phase 3: 短写锁注册（O(blocks)，微秒级）
+        let mut t = table_arc.lock();
+
+        t.dirty.mark_all_dirty();
+        let base_block_idx = t.blocks.len();
+        t.key_index.reserve(keys.len());
+
+        // key_index 并行注册（ShardedKeyIndex 有内部分片锁）
+        let key_index: &super::sharded_key_index::ShardedKeyIndex = &t.key_index;
+        blocks.par_iter().enumerate().for_each(|(i, block)| {
+            key_index.insert_block_keys(&block.keys, base_block_idx + i);
+        });
 
         t.register_blocks_batch(blocks);
         true

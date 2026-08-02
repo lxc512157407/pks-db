@@ -153,10 +153,14 @@ fn extract_change_id(req: &DsqpRequest, row: &HashMap<String, Value>) -> Option<
 
 impl DsqpExecutor {
     /// 后置处理：缓存刷新、审计日志、事件推送、结果缓存
+    ///
+    /// `gen_before`：Select 在读存储前捕获的表版本号（None 表示非 Select）。若 put
+    /// 缓存前发现版本已前进（读窗口内有写提交），放弃缓存写入以避免中毒。
     pub(crate) fn finalize_response(
         &self,
         req: &DsqpRequest,
         mut response: DsqpResponse,
+        gen_before: Option<u64>,
     ) -> PksResult<DsqpResponse> {
         self.handle_write_side_effects(req, &response);
         self.enrich_response_metadata(req, &mut response);
@@ -186,10 +190,23 @@ impl DsqpExecutor {
                 &req.filters,
                 &req.fields,
             );
-            // F6: 迁移到实例级 cache_manager（原全局 cache::put 已移除；TTL 由 ResultCache 内置）
-            let arc = self
-                .cache_manager
-                .put_result(fp, response.clone(), &cache_table);
+            // 缓存中毒 fencing（Phase 2）：读窗口内有写提交（版本前进）则放弃缓存。
+            // 写丢失（不缓存）比中毒（缓存过期数据）安全得多。
+            let poisoned = match gen_before {
+                Some(g) if response.error.is_none() => g != self.read_generation(&req.table),
+                _ => false,
+            };
+            if poisoned {
+                tracing::warn!(
+                    table = %req.table,
+                    "缓存写入被 generation fencing 拦截（读窗口内有写提交，防中毒）"
+                );
+            } else {
+                // F6: 迁移到实例级 cache_manager（原全局 cache::put 已移除；TTL 由 ResultCache 内置）
+                let _ = self
+                    .cache_manager
+                    .put_result(fp, response.clone(), &cache_table);
+            }
             // S-3: 使用实例级 approx_cache，并用 req.table（非 cache_table）
             // 因为缓存已是实例隔离，无需 instance_id 前缀；这也修复了原先
             // cache_get 用 req.table 但 cache_put 用 cache_table 导致键不匹配、
@@ -202,7 +219,7 @@ impl DsqpExecutor {
                 response.data.clone(),
                 response.total.unwrap_or(0),
             );
-            return Ok(Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone()));
+            return Ok(response);
         }
         Ok(response)
     }
@@ -221,6 +238,9 @@ impl DsqpExecutor {
             // F6: 迁移到实例级 cache_manager
             self.cache_manager
                 .invalidate_table(&self.cache_table_key(&req.table));
+            // 缓存中毒 fencing（Phase 2）：推进表版本号，使读窗口跨越本次写提交的
+            // SELECT 放弃缓存写入。幂等（多次 fetch_add 无害）。
+            self.bump_generation(&req.table);
         }
 
         if matches!(
@@ -234,12 +254,29 @@ impl DsqpExecutor {
                 | DsqpOperation::Actuate
                 | DsqpOperation::Saga
                 | DsqpOperation::Pipeline
+                // 安全修复：Backup/Restore 必须审计。Backup 是完整数据库外泄操作，
+                // 原实现遗漏了 Backup → 攻击者可静默导出全库到任意路径且无审计记录。
+                | DsqpOperation::Backup
                 | DsqpOperation::Restore
+                // 补充审计：以下写操作也应记录
+                | DsqpOperation::KgAddTriple
+                | DsqpOperation::GraphAddEdge
+                | DsqpOperation::GraphRagInsert
+                | DsqpOperation::ColumnarCreate
+                | DsqpOperation::ColumnarInsert
+                | DsqpOperation::CreateView
+                | DsqpOperation::Remember
+                | DsqpOperation::Forget
+                | DsqpOperation::AutoEmbedConfig
+                | DsqpOperation::SpatialBuildIndex
                 | DsqpOperation::DropView
                 | DsqpOperation::DropTable
                 | DsqpOperation::VectorCompact
         ) {
-            let _ = self.audit_manager.audit(
+            // 安全修复：审计写入失败不再静默忽略（fail-open）。
+            // 原实现 `let _ =` 丢弃错误，锁中毒后所有操作无审计记录。
+            // 现在记录 warning 日志（不阻塞主流程，但留下痕迹供运维排查）。
+            if let Err(e) = self.audit_manager.audit(
                 "mcp-agent",
                 crate::protocol::audit_log::AuditInput {
                     operation: &req.operation.to_string(),
@@ -254,7 +291,14 @@ impl DsqpExecutor {
                     trace_id: req.trace_id.as_deref(),
                     ip: None,
                 },
-            );
+            ) {
+                tracing::error!(
+                    error = %e,
+                    operation = %req.operation,
+                    table = %req.table,
+                    "审计日志写入失败！操作已执行但未被记录（可能是锁中毒）"
+                );
+            }
         }
     }
 

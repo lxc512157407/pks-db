@@ -146,7 +146,7 @@ impl PksSessionContext {
         format: &str,
     ) -> datafusion::common::Result<()> {
         // 用 DataFusion 47 内置 reader 注册文件（CsvReadOptions 等位于 prelude）
-        use datafusion::prelude::{CsvReadOptions, NdJsonReadOptions, ParquetReadOptions};
+        use datafusion::prelude::{CsvReadOptions, JsonReadOptions, ParquetReadOptions};
         match format.to_lowercase().as_str() {
             "csv" => {
                 self.ctx
@@ -160,7 +160,7 @@ impl PksSessionContext {
             }
             "json" | "ndjson" => {
                 self.ctx
-                    .register_json(name, file_path, NdJsonReadOptions::default())
+                    .register_json(name, file_path, JsonReadOptions::default())
                     .await?;
             }
             _ => {
@@ -192,17 +192,13 @@ impl PksSessionContext {
 
     /// 注册外部数据库表为 DataFusion 外部表。
     ///
-    /// 当前实现：通过 DataFusion 内置 catalog 注册（PostgreSQL/MySQL/SQLite）。
-    /// 国产数据库（达梦/金仓/南大通用）通过 PG/MySQL 兼容协议接入。
-    ///
-    /// **注意**：实际网络连接和 catalog 注册依赖于 datafusion-catalog-* 系列扩展 crate，
-    /// 本方法当前为骨架实现，后续接入具体驱动后补全。
+    /// 启用 `datafusion-table-providers` feature 时，真正通过 PG/MySQL/SQLite TableProvider 连接；
+    /// 否则只记录元数据（骨架模式，后续由别处补全 catalog 注册）。
     pub async fn register_external_db(
         &self,
         name: &str,
         kind: ExternalSourceKind,
     ) -> datafusion::common::Result<()> {
-        // 元数据先记录，实际 catalog 注册由后续阶段完成（依赖具体连接器 crate）
         let (source_table, pks_table) = match &kind {
             ExternalSourceKind::Postgres { table, .. }
             | ExternalSourceKind::MySql { table, .. }
@@ -210,14 +206,56 @@ impl PksSessionContext {
             | ExternalSourceKind::Generic { table, .. } => (table.clone(), name.into()),
             _ => (name.into(), name.into()),
         };
-        let meta = ForeignTableMeta {
+        let mut meta = ForeignTableMeta {
             source_id: name.into(),
             source_table,
             pks_table,
-            kind: Some(kind),
+            kind: Some(kind.clone()),
             localized: false,
             ..Default::default()
         };
+
+        // 尝试用 datafusion-table-providers 真正注册 catalog（插件可选）。
+        #[cfg(feature = "datafusion-table-providers")]
+        {
+            use datafusion_table_providers::{
+                mysql::MySQLTableProvider, postgres::PostgresTableProvider, sqlite::SqliteTableProvider,
+            };
+            let provider: Option<Arc<dyn TableProvider>> = match &kind {
+                ExternalSourceKind::Postgres {
+                    conn_str,
+                    schema,
+                    table,
+                } => {
+                    let p = PostgresTableProvider::try_new(conn_str, schema, table).await?;
+                    Some(p)
+                }
+                ExternalSourceKind::MySql {
+                    conn_str,
+                    schema,
+                    table,
+                } => {
+                    let p = MySQLTableProvider::try_new(conn_str, schema, table).await?;
+                    Some(p)
+                }
+                ExternalSourceKind::Sqlite { path, table } => {
+                    let p = SqliteTableProvider::try_new(path, table).await?;
+                    Some(p)
+                }
+                ExternalSourceKind::Generic { conn_str, table } => {
+                    // 通用 ODBC/JDBC 暂不直接支持，需走 PG/MySQL 兼容协议。
+                    tracing::warn!(table=%table, "Generic 外部源暂不支持直连，请改用 Postgres/MySql 协议接入");
+                    None
+                }
+                _ => None,
+            };
+
+            if let Some(provider) = provider {
+                self.ctx.register_table(name, provider)?;
+                meta.localized = true; // 已注册 catalog，视为可直连
+            }
+        }
+
         self.foreign_tables
             .insert(name.to_string(), Arc::new(RwLock::new(meta)));
         Ok(())

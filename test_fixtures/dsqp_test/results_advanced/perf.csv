@@ -1,0 +1,5 @@
+﻿"Test","Ops","TotalMs","OpsPerSec"
+"BulkInsert+Aggregation","104","36.85","2822.25"
+"Mixed370","370","81.11","4561.71"
+"BulkInsert300","300","101.54","2954.5"
+"QueryLatency (30 samples)","30","0","0"

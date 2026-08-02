@@ -1,0 +1,1 @@
+{"operation":"select","table":"users","filters":{"age":{"$gt":20}}}

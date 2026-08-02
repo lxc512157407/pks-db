@@ -1,0 +1,6 @@
+  WARNING: PKS_SERVER_ALLOW_INSECURE enabled — running WITHOUT authentication!
+PKS-DB Unified Server (Streamable HTTP) listening on http://127.0.0.1:3300
+  POST /mcp     → AI Agent (MCP protocol)
+  POST /dsqp    → Machine/Microservice (DSQP direct)
+  POST /sql     → Human/BI Tool (SQL analysis)
+  GET  /health  → Health check

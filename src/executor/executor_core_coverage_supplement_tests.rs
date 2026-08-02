@@ -34,6 +34,8 @@ fn create_test_table(db: &PksDb, name: &str) {
                 indexed: false,
                 zone_map: false,
                 embed: false,
+            max_length: None,
+            max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -46,6 +48,8 @@ fn create_test_table(db: &PksDb, name: &str) {
                 indexed: false,
                 zone_map: false,
                 embed: false,
+            max_length: None,
+            max_length: None,
             },
             FieldDef {
                 name: "age".to_string(),
@@ -58,6 +62,8 @@ fn create_test_table(db: &PksDb, name: &str) {
                 indexed: false,
                 zone_map: false,
                 embed: false,
+            max_length: None,
+            max_length: None,
             },
         ],
         relations: HashMap::new(),

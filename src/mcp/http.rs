@@ -479,6 +479,16 @@ where
             admin::import::handle_foreign_localize(req, server).await
         }
         #[cfg(feature = "sql-compat")]
+        (Method::POST, "/api/foreign/copy") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
+            }
+            admin::import::handle_foreign_copy(req, server).await
+        }
+        #[cfg(feature = "sql-compat")]
         (Method::POST, "/api/foreign/query") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());

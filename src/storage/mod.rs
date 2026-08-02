@@ -102,7 +102,8 @@ pub use storage_strategy::{
     DeviceCapabilities, FlushStrategy, ResolvedConfig, StorageProfile, StorageType, global_config,
 };
 pub use tiered_store::{
-    Tier, TieredConfig, TieredStats, TieredStore, WarmBlock, estimate_blocks_size,
+    BlockHandle, BlockPersistence, Tier, TieredConfig, TieredStats, TieredStore, WarmBlock,
+    estimate_blocks_size,
 };
 pub use zone_map::ZoneMap;
 

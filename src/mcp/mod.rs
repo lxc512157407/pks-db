@@ -79,3 +79,39 @@ mod mcp_tools_translate_coverage_supplement_tests;
 
 #[cfg(test)]
 mod mcp_tools_translate_deep_tests;
+
+#[cfg(test)]
+mod mcp_security_hardening_tests;
+
+#[cfg(test)]
+mod mcp_protocol_attack_tests;
+
+#[cfg(test)]
+mod mcp_session_registry_attack_tests;
+
+#[cfg(test)]
+mod mcp_dsqp_routing_attack_tests;
+
+#[cfg(test)]
+mod mcp_dsqp_semantic_consistency_tests;
+
+#[cfg(test)]
+mod mcp_field_security_attack_tests;
+
+#[cfg(test)]
+mod mcp_concurrency_boundary_attack_tests;
+
+#[cfg(test)]
+mod mcp_audit_backup_attack_tests;
+
+#[cfg(test)]
+mod mcp_cpu_dos_attack_tests;
+
+#[cfg(test)]
+mod mcp_production_stability_tests;
+
+#[cfg(all(test, feature = "http-server"))]
+mod http_attack_tests;
+
+#[cfg(all(test, feature = "http-server"))]
+mod round05_http_security_tests;

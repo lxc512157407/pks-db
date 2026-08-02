@@ -5,6 +5,8 @@
 /// 2. 内部智能：自动路由到最优执行路径（向量/文本/图/列存）
 /// 3. 模块化：每个功能模块独立文件，保持单文件 ≤300 行
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(feature = "distributed")]
+use std::sync::Arc;
 
 // 引入子模块（拆分的功能模块）
 // actuate: 暂需 pub 以供 tests/ 边界测试访问 ActionType（WIP 重构过渡期）
@@ -54,6 +56,7 @@ mod select_gsi;
 mod select_postprocess;
 mod spatial_ops;
 mod state;
+mod table_lock;
 mod transaction;
 mod update;
 mod utils;
@@ -122,13 +125,47 @@ pub fn save_auto_id_to_file(persist_dir: &std::path::Path) -> std::io::Result<()
     std::fs::write(&path, current.to_string())
 }
 // STATIC_OK: 原子事务ID计数器，线程安全递增
+// 分布式模式（feature=distributed）下由 HLC 全局时钟接管，见 next_txn_id()
 static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// 全局 HLC 时钟句柄（分布式模式下初始化，未初始化时回退到本地计数器）
+#[cfg(feature = "distributed")]
+static DISTRIBUTED_HLC: once_cell::sync::OnceCell<Arc<crate::distributed::HlcClock>> =
+    once_cell::sync::OnceCell::new();
+
+/// 初始化分布式 HLC 时钟（分布式集群启动时调用一次）
+#[cfg(feature = "distributed")]
+pub fn init_distributed_hlc(hlc: Arc<crate::distributed::HlcClock>) {
+    let _ = DISTRIBUTED_HLC.set(hlc);
+}
+
+/// 生成下一个全局 txn_id
+///
+/// - 分布式模式且 HLC 已初始化：使用 HLC 时钟（plans/分布式.md §三-3.4）
+/// - 其他情况：使用本地 AtomicU64 计数器（现有行为，零开销）
+#[inline]
+pub(crate) fn next_txn_id() -> u64 {
+    #[cfg(feature = "distributed")]
+    if let Some(hlc) = DISTRIBUTED_HLC.get() {
+        return hlc.now().encode();
+    }
+    TXN_ID_COUNTER.fetch_add(1, Ordering::SeqCst)
+}
 
 /// L8: 事务 TTL（秒）。僵尸事务阈值，超过则拒绝 commit/rollback。
 pub(crate) const TXN_TTL_SECS: u64 = 30;
 
 #[cfg(test)]
 mod executor_boundary_tests;
+
+#[cfg(test)]
+mod concurrency_pk_toctou_tests;
+
+#[cfg(test)]
+mod concurrency_cache_poisoning_tests;
+
+#[cfg(test)]
+mod concurrency_dirty_read_tests;
 
 #[cfg(test)]
 mod executor_concurrent_tests;

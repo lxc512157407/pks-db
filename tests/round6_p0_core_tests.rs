@@ -1678,6 +1678,7 @@ fn test_entity_embed_fields() {
                 name: "title".into(),
                 field_type: FieldType::String,
                 embed: true,
+            max_length: None,
                 ..Default::default()
             },
             FieldDef {

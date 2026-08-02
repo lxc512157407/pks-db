@@ -27,6 +27,12 @@ impl BitcaskBackend {
             .write()
             .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
 
+        // Phase 4：同时把旧值镜像到持久化撤销日志，使崩溃后可还原（与内存 snapshot
+        // 同步，保持单一真相源：内存 snapshot 用于运行期 rollback，journal 用于崩溃恢复）。
+        // 注意：append_undo 内部会 persist（落盘在 engine.insert 之前），保证
+        // 「undo 先于数据」的 WAL 顺序。若 persist 失败，必须中止本次写（Err 传播）。
+        let mut journal = self.txn_journal.lock().ok();
+
         for (id, txn) in txns.iter_mut() {
             let explicit_match = txn_id.is_some_and(|target| target == id);
             if (txn_id.is_none() || explicit_match)
@@ -35,6 +41,13 @@ impl BitcaskBackend {
             {
                 txn.snapshot
                     .insert(snapshot_key.clone(), old_bytes.to_vec());
+                // 镜像到持久化 journal 并立即落盘（dedup 与内存 snapshot 一致）
+                if let Some(ref mut j) = journal {
+                    j.append_undo(id, snapshot_key.clone(), old_bytes.to_vec())
+                        .map_err(|e| {
+                            PksError::StorageError(format!("持久化 undo 日志失败: {}", e))
+                        })?;
+                }
             }
         }
         Ok(())
@@ -67,6 +80,10 @@ impl BitcaskBackend {
             .write()
             .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
 
+        // Phase 4：镜像 insert undo 到持久化日志（old_bytes 为空，崩溃恢复时 engine.remove）
+        // append_undo 立即 persist，落盘先于 engine.insert（调用方在 insert 前调用本方法）。
+        let mut journal = self.txn_journal.lock().ok();
+
         for (id, txn) in txns.iter_mut() {
             let explicit_match = txn_id.is_some_and(|target| target == id);
             if (txn_id.is_none() || explicit_match)
@@ -74,6 +91,12 @@ impl BitcaskBackend {
                 && !txn.snapshot.contains_key(&snapshot_key)
             {
                 txn.snapshot.insert(snapshot_key.clone(), Vec::new());
+                if let Some(ref mut j) = journal {
+                    j.append_undo(id, snapshot_key.clone(), Vec::new())
+                        .map_err(|e| {
+                            PksError::StorageError(format!("持久化 insert undo 日志失败: {}", e))
+                        })?;
+                }
             }
         }
         Ok(())

@@ -7,30 +7,28 @@
 #[cfg(feature = "datafusion-integration")]
 use datafusion::arrow::datatypes::{DataType, TimeUnit};
 #[cfg(feature = "datafusion-integration")]
-use datafusion::common::DataFusionResult;
+use datafusion::common::{DataFusionError, Result};
 #[cfg(feature = "datafusion-integration")]
-use datafusion::error::DataFusionError as Error;
-#[cfg(feature = "datafusion-integration")]
-use datafusion::logical_expr::{ColumnarValue, ScalarUDF, ScalarUDFImpl, Signature, Volatility};
+use datafusion::logical_expr::{
+    ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
+};
 #[cfg(feature = "datafusion-integration")]
 use datafusion::scalar::ScalarValue;
 #[cfg(feature = "datafusion-integration")]
 use std::any::Any;
-#[cfg(feature = "datafusion-integration")]
-use std::sync::Arc;
 
 // Helper function to convert ColumnarValue to ScalarValue
 #[cfg(feature = "datafusion-integration")]
-fn to_scalar_value(col_val: &ColumnarValue) -> Result<ScalarValue, Error> {
+fn to_scalar_value(col_val: &ColumnarValue) -> Result<ScalarValue, DataFusionError> {
     match col_val {
         ColumnarValue::Scalar(scalar) => Ok(scalar.clone()),
         ColumnarValue::Array(array) => {
             if array.len() == 1 {
                 Ok(ScalarValue::try_from_array(array, 0).map_err(|e| {
-                    Error::Execution(format!("Cannot convert array to scalar: {}", e))
+                    DataFusionError::Execution(format!("Cannot convert array to scalar: {}", e))
                 })?)
             } else {
-                Err(Error::Execution(
+                Err(DataFusionError::Execution(
                     "Cannot convert array with more than one element to scalar".to_string(),
                 ))
             }
@@ -46,15 +44,15 @@ fn to_columnar_value(scalar: ScalarValue) -> ColumnarValue {
 
 /// 🎯 辅助函数：创建执行错误
 #[cfg(feature = "datafusion-integration")]
-fn exec_error(msg: String) -> Error {
-    Error::Execution(msg)
+fn exec_error(msg: String) -> DataFusionError {
+    DataFusionError::Execution(msg)
 }
 
 /// DATE_ADD 函数：DATE_ADD(date, INTERVAL expr unit)
 ///
 /// 示例：DATE_ADD('2024-07-11', '7 DAY') -> '2024-07-18'
 #[cfg(feature = "datafusion-integration")]
-pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "DATE_ADD requires exactly 2 arguments".to_string(),
@@ -132,7 +130,7 @@ pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// DATE_SUB 函数：DATE_SUB(date, INTERVAL expr unit)
 #[cfg(feature = "datafusion-integration")]
-pub fn date_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn date_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "DATE_SUB requires exactly 2 arguments".to_string(),
@@ -168,7 +166,7 @@ pub fn date_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// DATE_FORMAT 函数：DATE_FORMAT(date, format_string)
 #[cfg(feature = "datafusion-integration")]
-pub fn date_format_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn date_format_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "DATE_FORMAT requires exactly 2 arguments".to_string(),
@@ -211,7 +209,7 @@ pub fn date_format_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// NOW() 函数：返回当前时间戳
 #[cfg(feature = "datafusion-integration")]
-pub fn now_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn now_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if !args.is_empty() {
         return Err(exec_error("NOW() requires no arguments".to_string()));
     }
@@ -229,7 +227,7 @@ pub fn now_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
 
 /// CURRENT_DATE 函数：返回当前日期
 #[cfg(feature = "datafusion-integration")]
-pub fn current_date_impl(args: &[ScalarValue]) -> Result<ScalarValue, Error> {
+pub fn current_date_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if !args.is_empty() {
         return Err(exec_error("CURRENT_DATE requires no arguments".to_string()));
     }
@@ -293,14 +291,19 @@ pub fn now_udf() -> ScalarUDF {
 #[cfg(feature = "datafusion-integration")]
 mod now_udf_impl {
     use super::*;
-    use datafusion::logical_expr::{ScalarUDFImpl, Signature};
+    use datafusion::common::{DataFusionError, Result};
+    use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
 
     #[derive(Debug)]
-    pub struct NowUdf;
+    pub struct NowUdf {
+        signature: Signature,
+    }
 
     impl NowUdf {
         pub fn new() -> Self {
-            NowUdf
+            NowUdf {
+                signature: Signature::exact(vec![], Volatility::Volatile),
+            }
         }
     }
 
@@ -312,14 +315,15 @@ mod now_udf_impl {
             "now"
         }
         fn signature(&self) -> &Signature {
-            &Signature::exact(vec![], Volatility::Volatile)
+            &self.signature
         }
         fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
             Ok(DataType::Timestamp(TimeUnit::Second, None))
         }
 
-        fn invoke(&self, args: &[ColumnarValue]) -> DataFusionResult<ColumnarValue> {
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
             let args_vec = args
+                .args
                 .iter()
                 .map(to_scalar_value)
                 .collect::<Result<Vec<_>>>()?;
@@ -339,14 +343,19 @@ pub fn current_date_udf() -> ScalarUDF {
 #[cfg(feature = "datafusion-integration")]
 mod current_date_udf_impl {
     use super::*;
-    use datafusion::logical_expr::{ScalarUDFImpl, Signature};
+    use datafusion::common::{DataFusionError, Result};
+    use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
 
     #[derive(Debug)]
-    pub struct CurrentDateUdf;
+    pub struct CurrentDateUdf {
+        signature: Signature,
+    }
 
     impl CurrentDateUdf {
         pub fn new() -> Self {
-            CurrentDateUdf
+            CurrentDateUdf {
+                signature: Signature::exact(vec![], Volatility::Volatile),
+            }
         }
     }
 
@@ -358,14 +367,15 @@ mod current_date_udf_impl {
             "current_date"
         }
         fn signature(&self) -> &Signature {
-            &Signature::exact(vec![], Volatility::Volatile)
+            &self.signature
         }
         fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
             Ok(DataType::Utf8)
         }
 
-        fn invoke(&self, args: &[ColumnarValue]) -> DataFusionResult<ColumnarValue> {
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
             let args_vec = args
+                .args
                 .iter()
                 .map(to_scalar_value)
                 .collect::<Result<Vec<_>>>()?;
@@ -385,14 +395,19 @@ pub fn date_add_udf() -> ScalarUDF {
 #[cfg(feature = "datafusion-integration")]
 mod date_add_udf_impl {
     use super::*;
-    use datafusion::logical_expr::{ScalarUDFImpl, Signature};
+    use datafusion::common::{DataFusionError, Result};
+    use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
 
     #[derive(Debug)]
-    pub struct DateAddUdf;
+    pub struct DateAddUdf {
+        signature: Signature,
+    }
 
     impl DateAddUdf {
         pub fn new() -> Self {
-            DateAddUdf
+            DateAddUdf {
+                signature: Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable),
+            }
         }
     }
 
@@ -404,14 +419,15 @@ mod date_add_udf_impl {
             "date_add"
         }
         fn signature(&self) -> &Signature {
-            &Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable)
+            &self.signature
         }
         fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
             Ok(DataType::Utf8)
         }
 
-        fn invoke(&self, args: &[ColumnarValue]) -> DataFusionResult<ColumnarValue> {
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
             let args_vec = args
+                .args
                 .iter()
                 .map(to_scalar_value)
                 .collect::<Result<Vec<_>>>()?;
@@ -431,14 +447,19 @@ pub fn date_sub_udf() -> ScalarUDF {
 #[cfg(feature = "datafusion-integration")]
 mod date_sub_udf_impl {
     use super::*;
-    use datafusion::logical_expr::{ScalarUDFImpl, Signature};
+    use datafusion::common::{DataFusionError, Result};
+    use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
 
     #[derive(Debug)]
-    pub struct DateSubUdf;
+    pub struct DateSubUdf {
+        signature: Signature,
+    }
 
     impl DateSubUdf {
         pub fn new() -> Self {
-            DateSubUdf
+            DateSubUdf {
+                signature: Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable),
+            }
         }
     }
 
@@ -450,14 +471,15 @@ mod date_sub_udf_impl {
             "date_sub"
         }
         fn signature(&self) -> &Signature {
-            &Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable)
+            &self.signature
         }
         fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
             Ok(DataType::Utf8)
         }
 
-        fn invoke(&self, args: &[ColumnarValue]) -> DataFusionResult<ColumnarValue> {
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
             let args_vec = args
+                .args
                 .iter()
                 .map(to_scalar_value)
                 .collect::<Result<Vec<_>>>()?;
@@ -477,14 +499,19 @@ pub fn date_format_udf() -> ScalarUDF {
 #[cfg(feature = "datafusion-integration")]
 mod date_format_udf_impl {
     use super::*;
-    use datafusion::logical_expr::{ScalarUDFImpl, Signature};
+    use datafusion::common::{DataFusionError, Result};
+    use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
 
     #[derive(Debug)]
-    pub struct DateFormatUdf;
+    pub struct DateFormatUdf {
+        signature: Signature,
+    }
 
     impl DateFormatUdf {
         pub fn new() -> Self {
-            DateFormatUdf
+            DateFormatUdf {
+                signature: Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable),
+            }
         }
     }
 
@@ -496,14 +523,15 @@ mod date_format_udf_impl {
             "date_format"
         }
         fn signature(&self) -> &Signature {
-            &Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable)
+            &self.signature
         }
         fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
             Ok(DataType::Utf8)
         }
 
-        fn invoke(&self, args: &[ColumnarValue]) -> DataFusionResult<ColumnarValue> {
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
             let args_vec = args
+                .args
                 .iter()
                 .map(to_scalar_value)
                 .collect::<Result<Vec<_>>>()?;

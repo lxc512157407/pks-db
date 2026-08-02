@@ -126,6 +126,9 @@ pub fn cmd_exec(args: &[String]) -> Result<(), CliError> {
         .execute(&req)
         .map_err(|e| CliError::Exec(format!("执行失败: {}", e)))?;
 
+    // 显式刷盘，确保跨进程数据持久化（Drop 也会 flush，但显式调用可捕获错误）
+    db.flush().map_err(|e| CliError::Exec(format!("刷盘失败: {}", e)))?;
+
     let output = serde_json::to_string_pretty(&resp)
         .map_err(|e| CliError::Exec(format!("响应序列化失败: {}", e)))?;
     println!("{}", output);

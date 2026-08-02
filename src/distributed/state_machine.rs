@@ -265,6 +265,18 @@ pub struct PksDbStateMachine {
     applied_term: AtomicU64,
     /// 已应用的 index（原子，单调递增）
     applied_index: AtomicU64,
+    /// 缓存失效回调（Phase 2 分布式缓存中毒修复）。
+    ///
+    /// 当 DML 经 Raft apply 时（Leader 本地 apply + Follower 复制 apply 都走
+    /// `apply_wal_entry`），对受影响表调用此回调——失效本地 CacheManager 并
+    /// 推进 generation 计数器。None 时跳过（单节点由 dispatch_post 兜底）。
+    /// 通过回调解耦，避免 distributed 模块硬依赖 executor/cache 类型。
+    invalidate_hook: parking_lot::Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>>,
+    /// 共享表版本号 map（Phase 2 / Bug 2 补全）。restore_snapshot 后清空+重初始化，
+    /// 防止 Snapshot 前的旧缓存条目通过 generation 校验（防 Snapshot 后缓存中毒）。
+    /// 由 executor 共享注入；None 时跳过（分布式未启用 / 单节点）。
+    table_generations:
+        parking_lot::Mutex<Option<Arc<dashmap::DashMap<String, Arc<AtomicU64>>>>>,
 }
 
 impl PksDbStateMachine {
@@ -273,7 +285,25 @@ impl PksDbStateMachine {
             storage,
             applied_term: AtomicU64::new(0),
             applied_index: AtomicU64::new(0),
+            invalidate_hook: parking_lot::Mutex::new(None),
+            table_generations: parking_lot::Mutex::new(None),
         }
+    }
+
+    /// 注入缓存失效回调（Leader + Follower 都经 apply_wal_entry 触发，保证跨节点失效）。
+    pub fn set_invalidate_hook<F>(&self, hook: F)
+    where
+        F: Fn(&str) + Send + Sync + 'static,
+    {
+        *self.invalidate_hook.lock() = Some(Box::new(hook));
+    }
+
+    /// 注入共享表版本号 map（Bug 2：snapshot 恢复后清空+重初始化所需）。
+    pub fn set_table_generations(
+        &self,
+        gens: Arc<dashmap::DashMap<String, Arc<AtomicU64>>>,
+    ) {
+        *self.table_generations.lock() = Some(gens);
     }
 
     /// 恢复 last_applied（从持久化文件加载）
@@ -338,17 +368,21 @@ impl PksDbStateMachine {
     ///
     /// 根据 `WalOpType` 分发到对应的 `StorageBackend` 方法。
     fn apply_wal_entry(&self, entry: &WalEntry) -> PksResult<()> {
+        let mut is_dml = false;
         match entry.op_type {
             WalOpType::Insert => {
                 let values = decode_compact_values(&entry.data);
                 self.storage.insert_binary(&entry.table, entry.key, &values)?;
+                is_dml = true;
             }
             WalOpType::Update => {
                 let values = decode_compact_values(&entry.data);
                 self.storage.update_binary(&entry.table, entry.key, &values)?;
+                is_dml = true;
             }
             WalOpType::Delete => {
                 self.storage.delete_binary(&entry.table, entry.key)?;
+                is_dml = true;
             }
             WalOpType::Commit => {
                 self.storage.commit(&entry.txn_id.to_string())?;
@@ -373,6 +407,17 @@ impl PksDbStateMachine {
             WalOpType::DropTable => {
                 // DDL：Follower 上删表（幂等）
                 self.storage.drop_table(&entry.table)?;
+            }
+            WalOpType::ColdBlockEviction => {
+                // Cold tier eviction is handled by TieredStore + BlockPersistence;
+                // the state machine does not need to replay it.
+            }
+        }
+        // 缓存中毒修复（Phase 2 分布式）：DML apply 后失效本地缓存 + 推进 generation。
+        // Leader 本地 apply 与 Follower 复制 apply 都经此路径，跨节点失效天然成立。
+        if is_dml {
+            if let Some(hook) = self.invalidate_hook.lock().as_ref() {
+                hook(&entry.table);
             }
         }
         Ok(())
@@ -513,6 +558,16 @@ impl RaftStateMachine for PksDbStateMachine {
         }
 
         let table_count = read_u32(data, &mut pos)?;
+        // 安全修复：table_count 来自网络（Raft 对端快照），未封顶时恶意/损坏的
+        // 快照可声称 table_count = u32::MAX，在首次截断前空转 ~43 亿次循环。
+        // 实际表名/行数读取有截断守卫会提前退出，这里补齐顶层对称校验省 CPU。
+        const MAX_SNAPSHOT_TABLES: u32 = 1_000_000;
+        if table_count > MAX_SNAPSHOT_TABLES {
+            return Err(crate::error::PksError::CapacityExceeded(format!(
+                "快照声明 {} 个表，超过上限 {}（拒绝 CPU 耗尽）",
+                table_count, MAX_SNAPSHOT_TABLES
+            )));
+        }
         for _ in 0..table_count {
             let name_len = read_u32(data, &mut pos)? as usize;
             if pos + name_len > data.len() {
@@ -555,6 +610,22 @@ impl RaftStateMachine for PksDbStateMachine {
             index: snapshot.last_included_index,
         });
 
+        // Bug 2 补全（snapshot→generation 联动）：Snapshot 恢复后清空并重初始化
+        // 所有表的 generation。这使该节点内存中残留的旧缓存条目无法通过 generation
+        // 校验（任何读旧 generation 的缓存都会 mismatch 而失效），防止 Snapshot 前
+        // 的过期缓存数据在恢复后返回（缓存中毒）。clear() 由 DashMap 保证原子性。
+        // 用 clear 而非"递增现有项"：避免已删除表的残留 generation 条目漏网。
+        if let Some(gens) = self.table_generations.lock().clone() {
+            gens.clear();
+            // 为存储中现存的表初始化 generation=1（快照已重建这些表的数据）
+            if let Ok(tables) = self.storage.list_tables() {
+                for table in tables {
+                    gens.insert(table, Arc::new(AtomicU64::new(1)));
+                }
+            }
+            tracing::info!("快照恢复后已重置 table_generations（清空+重初始化）");
+        }
+
         tracing::info!(
             index = snapshot.last_included_index,
             term = snapshot.last_included_term,
@@ -582,6 +653,9 @@ mod tests {
     struct MockStorage;
 
     impl StorageBackend for MockStorage {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
         fn open(&self, _path: &std::path::Path) -> PksResult<()> {
             Ok(())
         }

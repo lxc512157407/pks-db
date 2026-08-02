@@ -62,6 +62,14 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
     parse_filter_depth(key, value, 0, &mut cond_count)
 }
 
+/// 检查逻辑算子分支列表中是否包含 Eq(Null)（深度/条件数超限的降级信号）。
+/// 若有，说明整棵子树超出安全上限，父级也应降级。
+fn contains_eq_null(branches: &[Vec<(String, FilterOp)>]) -> bool {
+    branches.iter().any(|cond_list| {
+        cond_list.iter().any(|(_, op)| matches!(op, FilterOp::Eq(v) if v.is_null()))
+    })
+}
+
 /// 解析逻辑算子（$or/$and/$nor）的公共辅助。
 ///
 /// 三者结构完全一致：value 必须是数组，每个元素是对象，对象里的每个 (k,v) 递归 parse。
@@ -83,6 +91,11 @@ fn parse_logical_array_op(
             })
         })
         .collect();
+    // 安全 propagated：若任何分支因深度/条件数超限降级为 Eq(Null)，
+    // 整棵子树超出安全上限，父级也应降级，避免部分解析绕过限制。
+    if contains_eq_null(&collected) {
+        return Some(FilterOp::Eq(Value::Null));
+    }
     // 用 match 而非 if 链：单一表达式，无嵌套，复杂度恒为 1
     Some(match key {
         "$or" => FilterOp::Or(collected),
@@ -132,15 +145,19 @@ fn parse_logical_object_op(
     match key {
         "$or" => {
             let arr = map.get("$or")?.as_array()?;
-            Some(FilterOp::Or(parse_obj_array_of_conditions(
-                arr, depth, cond_count,
-            )))
+            let branches = parse_obj_array_of_conditions(arr, depth, cond_count);
+            if contains_eq_null(&branches) {
+                return Some(FilterOp::Eq(Value::Null));
+            }
+            Some(FilterOp::Or(branches))
         }
         "$and" => {
             let arr = map.get("$and")?.as_array()?;
-            Some(FilterOp::And(parse_obj_array_of_conditions(
-                arr, depth, cond_count,
-            )))
+            let branches = parse_obj_array_of_conditions(arr, depth, cond_count);
+            if contains_eq_null(&branches) {
+                return Some(FilterOp::Eq(Value::Null));
+            }
+            Some(FilterOp::And(branches))
         }
         "$not" => {
             let obj = map.get("$not")?.as_object()?;
@@ -263,28 +280,68 @@ fn parse_between_op(arr: &[Value]) -> FilterOp {
 ///
 /// 用对 key 的 match 替代原来 ~15 个 `else if let Some(op) = map.get(...)` 分支，
 /// 把认知复杂度从 42 压到个位数。遇到不认识的键返回 None，由调用方回退到 Eq(value)。
+///
+/// 安全修复：当 filter 对象包含**多个**数值/比较运算符（如 `{"$gte": 30, "$lte": 40}`），
+/// 必须全部满足（AND 语义）。修复前只取第一个 return，丢弃后续运算符，
+/// 导致 `30 <= age <= 40` 实际只执行了 `age >= 30`。
 fn match_object_operator(
     map: &serde_json::Map<String, Value>,
     value: &Value,
     depth: usize,
     cond_count: &mut usize,
 ) -> FilterOp {
-    // 优先处理需要递归或特殊校验的算子
+    // 收集所有数值/范围运算符（$gt/$gte/$lt/$lte/$between），支持多键 AND 组合
+    let mut numeric_ops: Vec<FilterOp> = Vec::new();
     if let Some(op) = map.get("$gt") {
-        return parse_numeric_op(op, FilterOp::Gt, "$gt");
+        numeric_ops.push(parse_numeric_op(op, FilterOp::Gt, "$gt"));
     }
     if let Some(op) = map.get("$gte") {
-        return parse_numeric_op(op, FilterOp::Gte, "$gte");
+        numeric_ops.push(parse_numeric_op(op, FilterOp::Gte, "$gte"));
     }
     if let Some(op) = map.get("$lt") {
-        return parse_numeric_op(op, FilterOp::Lt, "$lt");
+        numeric_ops.push(parse_numeric_op(op, FilterOp::Lt, "$lt"));
     }
     if let Some(op) = map.get("$lte") {
-        return parse_numeric_op(op, FilterOp::Lte, "$lte");
+        numeric_ops.push(parse_numeric_op(op, FilterOp::Lte, "$lte"));
     }
     if let Some(arr) = map.get("$between").and_then(|v| v.as_array()) {
-        return parse_between_op(arr);
+        numeric_ops.push(parse_between_op(arr));
     }
+
+    // 多数值运算符处理：转换为 Between 或取第一个
+    if numeric_ops.len() == 1 {
+        return numeric_ops.remove(0);
+    }
+    if numeric_ops.len() >= 2 {
+        // $gte + $lte → Between(lo, hi) 闭区间
+        let has_gte = numeric_ops.iter().any(|op| matches!(op, FilterOp::Gte(_)));
+        let has_lte = numeric_ops.iter().any(|op| matches!(op, FilterOp::Lte(_)));
+        if has_gte && has_lte {
+            let lo = numeric_ops.iter().find_map(|op| match op {
+                FilterOp::Gte(n) => Some(*n), _ => None,
+            }).unwrap_or(f64::NEG_INFINITY);
+            let hi = numeric_ops.iter().find_map(|op| match op {
+                FilterOp::Lte(n) => Some(*n), _ => None,
+            }).unwrap_or(f64::INFINITY);
+            return FilterOp::Between(lo, hi);
+        }
+        // $gt + $lt → Between 近似（开区间→闭区间，整数列等价）
+        let has_gt = numeric_ops.iter().any(|op| matches!(op, FilterOp::Gt(_)));
+        let has_lt = numeric_ops.iter().any(|op| matches!(op, FilterOp::Lt(_)));
+        if has_gt && has_lt {
+            let lo = numeric_ops.iter().find_map(|op| match op {
+                FilterOp::Gt(n) => Some(*n), _ => None,
+            }).unwrap_or(f64::NEG_INFINITY);
+            let hi = numeric_ops.iter().find_map(|op| match op {
+                FilterOp::Lt(n) => Some(*n), _ => None,
+            }).unwrap_or(f64::INFINITY);
+            return FilterOp::Between(lo, hi);
+        }
+        // 其他多运算符组合：取第一个 + warning
+        tracing::warn!(ops = numeric_ops.len(), "filter 含多个运算符但无法转为 Between，仅用第一个");
+        return numeric_ops.remove(0);
+    }
+
     // v5.0: 空间谓词
     if let Some(arr) = map.get("$within").and_then(|v| v.as_array()) {
         return parse_bbox_op(arr, SpatialOpKind::Within);
@@ -316,7 +373,11 @@ fn match_object_operator(
     }
     // $nor 在 Object 分支也支持（从对象内取数组）
     if let Some(arr) = map.get("$nor").and_then(|v| v.as_array()) {
-        return FilterOp::Nor(parse_obj_array_of_conditions(arr, depth, cond_count));
+        let branches = parse_obj_array_of_conditions(arr, depth, cond_count);
+        if contains_eq_null(&branches) {
+            return FilterOp::Eq(Value::Null);
+        }
+        return FilterOp::Nor(branches);
     }
     // 无任何已知算子键：整体作为等值匹配
     FilterOp::Eq(value.clone())
@@ -334,13 +395,30 @@ fn match_object_operator(
 fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
     // 类型不匹配时的安全降级：等值匹配 Null（永不命中非 null 值）
     let mismatch = || FilterOp::Eq(Value::Null);
+    // 安全防护（Bug 8）：$in/$nin/$all 数组元素上限，防止 50 万元素的
+    // 巨大数组导致内存/CPU 耗尽（每个元素都要与每行做 eq_json 比较）。
+    const MAX_IN_LIST_ITEMS: usize = 10_000;
     match op_key {
         "$in" => match op.as_array() {
-            Some(arr) => FilterOp::In(arr.clone()),
+            Some(arr) if arr.len() <= MAX_IN_LIST_ITEMS => FilterOp::In(arr.clone()),
+            Some(arr) => {
+                tracing::warn!(
+                    len = arr.len(),
+                    "$in 列表过长（max {}），降级为 Eq(Null)（永不匹配）", MAX_IN_LIST_ITEMS
+                );
+                mismatch()
+            }
             None => mismatch(),
         },
         "$nin" => match op.as_array() {
-            Some(arr) => FilterOp::Nin(arr.clone()),
+            Some(arr) if arr.len() <= MAX_IN_LIST_ITEMS => FilterOp::Nin(arr.clone()),
+            Some(arr) => {
+                tracing::warn!(
+                    len = arr.len(),
+                    "$nin 列表过长（max {}），降级为 Eq(Null)（永不匹配）", MAX_IN_LIST_ITEMS
+                );
+                mismatch()
+            }
             None => mismatch(),
         },
         "$ne" => FilterOp::Ne(op.clone()),

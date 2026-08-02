@@ -173,10 +173,6 @@ impl ForeignTableProvider {
 
 #[async_trait]
 impl TableProvider for ForeignTableProvider {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
     fn schema(&self) -> SchemaRef {
         // 委托给内部 provider（无论本地化与否，schema 应保持一致）
         self.current_inner().schema()

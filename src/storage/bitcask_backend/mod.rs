@@ -3,6 +3,7 @@
 //! 自研 Bitcask 引擎后端，实现 StorageBackend trait
 mod backend_helpers;
 mod backend_impl;
+mod crash_recovery;
 mod delete;
 mod get;
 mod insert;
@@ -11,6 +12,7 @@ mod scan;
 mod secure;
 #[doc(hidden)]
 pub mod serialize;
+mod txn_journal;
 mod update;
 mod update_helpers;
 mod utils;

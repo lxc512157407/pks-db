@@ -88,7 +88,12 @@ impl DsqpExecutor {
             .and_then(|v| v.as_str())
             .ok_or_else(|| crate::error::PksError::ValidationError("需要 query 字段".into()))?;
 
-        let top_k = req.data.get("top_k").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+        let top_k = req
+            .data
+            .get("top_k")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(10)
+            .min(10_000) as usize;
 
         let mut engines = self.graph_rag_engines().write().map_err(|e| {
             crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
@@ -108,7 +113,8 @@ impl DsqpExecutor {
                 .data
                 .get("gnn_layers")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(2) as usize;
+                .unwrap_or(2)
+                .min(32) as usize;
             engine.enable_gnn_rag(num_layers)?;
             tracing::info!(table = %req.table, num_layers, "F4: GNN-RAG 已自动启用");
         }
@@ -182,7 +188,12 @@ impl DsqpExecutor {
 
         tracing::info!("graph_rag batch_search: {} queries", queries.len());
 
-        let top_k = req.data.get("top_k").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+        let top_k = req
+            .data
+            .get("top_k")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(10)
+            .min(10_000) as usize;
 
         let mut engines = self.graph_rag_engines().write().map_err(|e| {
             crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))

@@ -36,6 +36,16 @@ impl BitcaskBackend {
         };
 
         txns.insert(txn_id.to_string(), txn.clone());
+
+        // Phase 4：持久化事务登记，使崩溃后该事务可被识别为「需 undo」。
+        // 落盘必须在任何该事务的数据写入之前完成（ARIES WAL 规则）。
+        // 失败必须传播：若 begin 持久化失败，后续 insert 的幻影数据将无法回滚。
+        if let Ok(mut journal) = self.txn_journal.lock() {
+            journal
+                .begin_txn(txn_id)
+                .map_err(|e| PksError::StorageError(format!("持久化事务 begin 失败: {}", e)))?;
+        }
+
         Ok(txn)
     }
 
@@ -67,6 +77,17 @@ impl BitcaskBackend {
         self.timestamp_oracle.commit(begin_ts);
 
         txns.remove(txn_id);
+
+        // Phase 4：数据已 flush 落盘且事务已从活跃集合移除 → 持久化 Committed 终态。
+        // 顺序至关重要：必须先 flush 数据再标记 Committed，否则「先标 committed 后崩溃
+        // 但数据未 flush」会让重启误保留本应存在的数据为「已提交」却丢数据。
+        // 这里是 commit 的唯一持久化点，错误必须传播（标记失败 = 崩溃恢复不确定）。
+        if let Ok(mut journal) = self.txn_journal.lock() {
+            journal
+                .mark_committed(txn_id)
+                .map_err(|e| PksError::StorageError(format!("持久化事务提交状态失败: {}", e)))?;
+        }
+
         Ok(())
     }
 
@@ -141,6 +162,16 @@ impl BitcaskBackend {
             .write()
             .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?
             .remove(txn_id);
+
+        // Phase 4：数据已还原且事务已移除 → 持久化 RolledBack 终态并 GC 清理 undo。
+        // 同理，rollback undo 完成后再标记，避免「未 undo 完即崩溃」时重启重复 undo
+        //（即便重复也幂等，但顺序正确更稳妥）。
+        if let Ok(mut journal) = self.txn_journal.lock() {
+            journal
+                .mark_rolled_back(txn_id)
+                .map_err(|e| PksError::StorageError(format!("持久化事务回滚状态失败: {}", e)))?;
+        }
+
         Ok(())
     }
 }

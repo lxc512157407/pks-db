@@ -128,7 +128,10 @@ pub fn route_memory(args: &Value) -> Result<DsqpOperation, String> {
         "remember" | "store" => Ok(DsqpOperation::Remember),
         "recall" | "search" => Ok(DsqpOperation::Recall),
         "forget" | "delete" => Ok(DsqpOperation::Forget),
-        _ => Ok(DsqpOperation::Remember),
+        _ => Err(format!(
+            "unknown memory action: '{}' (expected: remember|store|recall|search|forget|delete)",
+            action
+        )),
     }
 }
 
@@ -143,7 +146,10 @@ pub fn route_watch(args: &Value) -> Result<DsqpOperation, String> {
         "observe" | "start" | "push" => Ok(DsqpOperation::Observe),
         "subscribe" | "poll" => Ok(DsqpOperation::Subscribe),
         "stop" => Ok(DsqpOperation::Subscribe),
-        _ => Ok(DsqpOperation::Observe),
+        _ => Err(format!(
+            "unknown watch action: '{}' (expected: observe|start|push|subscribe|poll|stop)",
+            action
+        )),
     }
 }
 

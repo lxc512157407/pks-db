@@ -18,6 +18,10 @@ pub struct Histogram {
     sample_count: AtomicU64,
     /// 最大样本数（避免内存溢出）
     max_samples: usize,
+    /// 记录的最大值（纳秒，原子操作，O(1) 读取）
+    max_ns: AtomicU64,
+    /// 记录的最小值（纳秒，原子操作，O(1) 读取）
+    min_ns: AtomicU64,
 }
 
 impl Histogram {
@@ -28,12 +32,18 @@ impl Histogram {
             values: Arc::new(RwLock::new(Vec::with_capacity(max_samples))),
             sample_count: AtomicU64::new(0),
             max_samples,
+            max_ns: AtomicU64::new(0),
+            min_ns: AtomicU64::new(u64::MAX),
         }
     }
 
     /// 记录一个观察值
     pub fn record(&self, value: Duration) {
         let count = self.sample_count.fetch_add(1, Ordering::Relaxed);
+        let ns = value.as_nanos() as u64;
+        // O(1) 更新 max/min，无需遍历缓冲区
+        self.max_ns.fetch_max(ns, Ordering::Relaxed);
+        self.min_ns.fetch_min(ns, Ordering::Relaxed);
 
         // 简化策略：循环覆盖旧值，避免内存无限增长
         let index = (count as usize) % self.max_samples;
@@ -68,12 +78,47 @@ impl Histogram {
         self.sample_count.load(Ordering::Relaxed)
     }
 
+    /// 获取记录的最大值（O(1)，原子读取）
+    pub fn max(&self) -> Option<Duration> {
+        let ns = self.max_ns.load(Ordering::Relaxed);
+        if ns == 0 || self.sample_count() == 0 {
+            None
+        } else {
+            Some(Duration::from_nanos(ns))
+        }
+    }
+
+    /// 获取记录的最小值（O(1)，原子读取）
+    pub fn min(&self) -> Option<Duration> {
+        let ns = self.min_ns.load(Ordering::Relaxed);
+        if ns == u64::MAX || self.sample_count() == 0 {
+            None
+        } else {
+            Some(Duration::from_nanos(ns))
+        }
+    }
+
+    /// 计算平均值（需遍历缓冲区，O(n)）
+    pub fn mean(&self) -> Option<Duration> {
+        if let Ok(values) = self.values.read() {
+            if values.is_empty() {
+                return None;
+            }
+            let total: u128 = values.iter().map(|d| d.as_nanos()).sum();
+            Some(Duration::from_nanos((total / values.len() as u128) as u64))
+        } else {
+            None
+        }
+    }
+
     /// 清空所有样本
     pub fn clear(&self) {
         if let Ok(mut values) = self.values.write() {
             values.clear();
         }
         self.sample_count.store(0, Ordering::Relaxed);
+        self.max_ns.store(0, Ordering::Relaxed);
+        self.min_ns.store(u64::MAX, Ordering::Relaxed);
     }
 }
 
@@ -114,6 +159,26 @@ impl LatencyHistogram {
     /// 清空数据
     pub fn clear(&self) {
         self.histogram.clear();
+    }
+
+    /// 获取最大延迟（O(1)）
+    pub fn max_latency(&self) -> Option<Duration> {
+        self.histogram.max()
+    }
+
+    /// 获取最小延迟（O(1)）
+    pub fn min_latency(&self) -> Option<Duration> {
+        self.histogram.min()
+    }
+
+    /// 获取平均延迟
+    pub fn mean_latency(&self) -> Option<Duration> {
+        self.histogram.mean()
+    }
+
+    /// 获取样本数
+    pub fn sample_count(&self) -> u64 {
+        self.histogram.sample_count()
     }
 }
 

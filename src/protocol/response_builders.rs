@@ -42,7 +42,12 @@ impl DsqpResponse {
     ///
     /// A-83-3 修复：`errors` 不再被吞掉；
     /// 校验失败时在 `error` 字段中暴露错误数量与详情。
-    pub fn dry_run_result(valid: bool, errors: Vec<Value>, warnings: Vec<DsqpWarning>) -> Self {
+    pub fn dry_run_result(
+        valid: bool,
+        errors: Vec<Value>,
+        warnings: Vec<DsqpWarning>,
+        table: &str,
+    ) -> Self {
         let error_msg = if valid {
             None
         } else if errors.is_empty() {
@@ -78,7 +83,7 @@ impl DsqpResponse {
             data: vec![],
             total: None,
             operation: "dry_run".into(),
-            table: String::new(),
+            table: table.into(),
             integrity_hash: None,
             page: None,
             page_size: None,

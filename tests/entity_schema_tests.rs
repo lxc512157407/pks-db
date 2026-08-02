@@ -200,6 +200,7 @@ fn roundtrip_entity_with_all_field_types() {
                 primary_key: false,
                 nullable: false,
                 embed: true,
+            max_length: None,
                 ..Default::default()
             },
             FieldDef {

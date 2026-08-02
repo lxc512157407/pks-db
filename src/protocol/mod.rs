@@ -40,6 +40,12 @@ pub use validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_defaul
 mod bughunt02_protocol_boundary_tests;
 
 #[cfg(test)]
+mod round40_security_hunt_hardening_tests;
+
+#[cfg(test)]
+mod round05_filter_injection_tests;
+
+#[cfg(test)]
 mod protocol_audit_log_helpers_tests;
 
 #[cfg(test)]

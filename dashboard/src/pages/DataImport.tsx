@@ -291,7 +291,13 @@ export default function DataImport() {
         write_mode: writeMode,
         mappings: currentMappings,
       })
-      setStats(resp.data)
+      // 新版后端返回 task_id（后台异步执行），旧版直接返回 stats
+      const task_id = resp.data?.task_id
+      if (task_id) {
+        startPolling(task_id)
+      } else if (resp.data?.rows_copied !== undefined) {
+        setStats(resp.data)
+      }
     } catch (e: any) {
       setError(e.message)
     } finally {

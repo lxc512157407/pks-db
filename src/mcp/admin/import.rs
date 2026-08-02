@@ -197,7 +197,7 @@ where
         .unwrap_or_else(|| source_entity.clone());
 
     let engine = crate::datafusion::MappingEngine::new();
-    let mapping_result = engine.infer(&preview.schema, &target_entity);
+    let mapping_result = engine.infer_with_samples(&preview.schema, &target_entity, &preview.preview_rows);
 
     // 4. 序列化
     let source_fields: Vec<Value> = source_entity
@@ -325,42 +325,138 @@ where
         ));
     }
 
-    // 3. 执行复制（路径A：全量复制）
-    let stats = match copy_engine.copy(temp_name, target_table, "1=1", mode).await {
-        Ok(s) => s,
-        Err(e) => {
-            // 审计：导入失败
-            audit_import(server, target_table, file_path, format, write_mode, "error", 0);
-            return Ok(json_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &err(&format!("copy_engine: {e}")),
-            ))
-        }
+    // 3. 创建迁移任务 + 后台执行（返回 task_id，前端轮询进度）
+    let task = crate::datafusion::MigrationTask {
+        task_id: crate::datafusion::generate_task_id(),
+        name: format!("import: {target_table}"),
+        source: file_path.into(),
+        target: target_table.into(),
+        write_mode: write_mode.into(),
+        condition: "1=1".into(),
+        status: crate::datafusion::TaskStatus::Pending,
+        rows_processed: 0,
+        total_rows: 0,
+        rows_skipped: 0,
+        last_offset: 0,
+        batch_size: 10000,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        started_at: None,
+        completed_at: None,
+        error_message: None,
     };
+    let task_id = task.task_id.clone();
+    if let Err(e) = crate::datafusion::create_task(&server.db, &task) {
+        return Ok(json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &err(&format!("create_task: {e}")),
+        ));
+    }
 
-    // 4. 清理临时表
-    let _ = ctx.session_context().deregister_table(temp_name);
+    // 后台 spawn 执行（不阻塞 HTTP 响应）
+    let db = std::sync::Arc::clone(&server.db);
+    let task_id_spawn = task_id.clone();
+    let file_path_spawn = file_path.to_string();
+    let format_spawn = format.to_string();
+    let target_spawn = target_table.to_string();
+    let mode_spawn = mode.clone();
+    tokio::spawn(async move {
+        let executor = crate::datafusion::MigrationExecutor::new(db);
+        let _ = executor
+            .execute_import(&task_id_spawn, &file_path_spawn, &format_spawn, &target_spawn, mode_spawn)
+            .await;
+    });
 
-    // 审计：导入成功
+    // 审计：导入任务已创建（不等待完成）
     audit_import(
         server,
         target_table,
         file_path,
         format,
         write_mode,
-        "success",
-        stats.rows_copied as u64,
+        "started",
+        0,
     );
 
     Ok(json_response(
         StatusCode::OK,
         &ok(json!({
-            "rows_copied": stats.rows_copied,
-            "rows_in_source": stats.rows_in_source,
-            "rows_skipped": stats.rows_skipped,
-            "elapsed_secs": stats.elapsed_secs,
+            "task_id": task_id,
+            "status": "pending",
+            "message": "导入任务已创建，请通过 /api/migration/tasks/detail 查询进度",
         })),
     ))
+}
+
+/// POST /api/foreign/copy
+///
+/// 统一复制引擎入口——将已注册的外部表数据复制到 PKS 本地表。
+///
+/// 请求体：
+/// ```json
+/// {
+///   "external_table": "pg_db.public.orders",
+///   "target_table": "orders",
+///   "condition": "1=1",        // 可选，默认 "1=1"
+///   "write_mode": "append"     // 可选，默认 "append"
+/// }
+/// ```
+pub async fn handle_foreign_copy<B>(req: Request<B>, server: &McpServer) -> BoxRes
+where
+    B: BodyExt + Send + Unpin,
+{
+    let body = match parse_body(req).await {
+        Ok(v) => v,
+        Err(resp) => return Ok(resp),
+    };
+
+    let external_table = body
+        .get("external_table")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let target_table = body
+        .get("target_table")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let condition = body
+        .get("condition")
+        .and_then(|v| v.as_str())
+        .unwrap_or("1=1");
+    let write_mode = body
+        .get("write_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("append");
+
+    if external_table.is_empty() || target_table.is_empty() {
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err("external_table and target_table are required"),
+        ));
+    }
+
+    let mode = match write_mode {
+        "overwrite" => crate::datafusion::WriteMode::Overwrite,
+        "upsert" => crate::datafusion::WriteMode::Upsert,
+        _ => crate::datafusion::WriteMode::Append,
+    };
+
+    let ctx = std::sync::Arc::new(crate::datafusion::PksSessionContext::new(&server.db));
+    let engine = crate::datafusion::CopyEngine::new(&server.db, &ctx);
+
+    match engine.copy(external_table, target_table, condition, mode).await {
+        Ok(stats) => Ok(json_response(
+            StatusCode::OK,
+            &ok(json!({
+                "rows_copied": stats.rows_copied,
+                "rows_in_source": stats.rows_in_source,
+                "rows_skipped": stats.rows_skipped,
+                "elapsed_secs": stats.elapsed_secs,
+            })),
+        )),
+        Err(e) => Ok(json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &err(&format!("copy_engine: {e}")),
+        )),
+    }
 }
 
 /// 把 RecordBatch 列表转为 JSON 行数组（最多 N 行，用于前端预览）。

@@ -55,11 +55,20 @@ impl DsqpExecutor {
         // M2: 国密加密守卫提取为独立方法
         self.crypto_pre_check(req)?;
 
+        // 缓存中毒防护（Phase 2）：Select 在读存储前捕获当前表版本号，put 缓存时
+        // 校验——若期间有写提交使版本前进，则放弃缓存写入（结果可能过期，写丢失
+        // 比中毒安全）。非 Select 操作无需 fencing。
+        let gen_before = if req.operation == DsqpOperation::Select {
+            Some(self.read_generation(&req.table))
+        } else {
+            None
+        };
+
         // 路由分发
         let response = self.route_operation(req)?;
 
         // 后置处理
-        self.finalize_response(req, response)
+        self.finalize_response(req, response, gen_before)
     }
 
     /// Plan 10 M2：记录查询指标（成功/失败 + 延迟）
@@ -79,14 +88,36 @@ impl DsqpExecutor {
     fn check_idempotency_and_cache(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         // 幂等检查
         if let Some(ref key) = req.idempotency_key {
-            if let Ok(cache) = self.idempotency_cache().read() {
+            // TOCTOU 修复：使用写锁检查并预占位（reservation）。
+            // 原实现只用读锁检查，两个并发请求带相同 key 都会 miss → 双执行。
+            // 修复后：检查时用写锁，miss 则立即插入 sentinel（pending 标记），
+            // 后续相同 key 的请求会命中 sentinel 并被拒绝。
+            if let Ok(mut cache) = self.idempotency_cache().write() {
                 if let Some((cached_resp, ts)) = cache.get(key) {
                     if ts.elapsed().as_secs() < 86400 {
+                        // 检查是否为 pending sentinel（防止并发双执行）
+                        if cached_resp.status == "__pending__" {
+                            return Err(crate::error::PksError::ValidationError(format!(
+                                "idempotency_key '{}' 的请求正在处理中，请稍后重试", key
+                            )));
+                        }
                         let mut resp = cached_resp.clone();
                         resp.trace_id = req.trace_id.clone();
                         return Ok(Some(resp));
                     }
                 }
+                // 未命中或已过期：插入 pending sentinel 预占位
+                cache.insert(
+                    key.clone(),
+                    (DsqpResponse {
+                        status: "__pending__".into(),
+                        data: vec![],
+                        total: None,
+                        operation: String::new(),
+                        table: String::new(),
+                        ..Default::default()
+                    }, std::time::Instant::now()),
+                );
             }
         }
 
@@ -99,9 +130,13 @@ impl DsqpExecutor {
 
             // 精确值缓存检查
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
+            // BUG 修复（缓存 fp 不一致）：原 GET 用裸 req.table 计算 fingerprint，
+            // 而 PUT（finalize_response）用 cache_table_key（带 instance_id 前缀），
+            // 两者键不一致 → 缓存永不命中。统一为 cache_table_key，与 PUT 对齐。
+            let cache_table = self.cache_table_key(&req.table);
             let fp = cache::fingerprint(
                 &req.operation.to_string(),
-                &req.table,
+                &cache_table,
                 &req.filters,
                 &req.fields,
             );

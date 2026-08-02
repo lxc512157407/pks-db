@@ -131,13 +131,8 @@ pub fn generate_session_id() -> String {
 fn try_generate_session_id() -> Option<String> {
     let mut bytes = [0u8; 16]; // 128 bits
     if let Err(e) = crate::crypto::rng::fill_random(&mut bytes) {
-        tracing::error!(error = %e, "L36: CSPRNG 不可用，拒绝创建 session ID");
-        if allow_insecure_fallback() {
-            tracing::warn!("PKS_MCP_ALLOW_INSECURE 已启用，session ID 使用非安全回退方案");
-            fill_insecure_fallback(&mut bytes);
-        } else {
-            return None;
-        }
+        tracing::error!(error = %e, "CSPRNG 不可用，拒绝创建 session ID");
+        return None;
     }
     Some(format!(
         "mcp-{:08x}-{:08x}-{:08x}-{:08x}",
@@ -146,25 +141,6 @@ fn try_generate_session_id() -> Option<String> {
         u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
         u32::from_be_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
     ))
-}
-
-fn allow_insecure_fallback() -> bool {
-    std::env::var("PKS_MCP_ALLOW_INSECURE")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
-}
-
-fn fill_insecure_fallback(bytes: &mut [u8; 16]) {
-    let stack_var: u64 = 0;
-    let addr_hash = (&stack_var as *const u64 as u64).wrapping_mul(0x9E3779B97F4A7C15);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let fallback = addr_hash ^ now;
-    for (i, b) in bytes.iter_mut().enumerate() {
-        *b = ((fallback >> ((i % 8) * 8)) & 0xFF) as u8;
-    }
 }
 
 // D3：全局 Session 单例已删除——零调用方（http.rs 各自用 SessionManager::new() 本地实例）。

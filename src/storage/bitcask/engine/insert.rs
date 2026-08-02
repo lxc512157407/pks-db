@@ -56,10 +56,19 @@ impl super::PksEngine {
     ///
     /// 写入路径：
     /// 1. 根据 value 长度决定走 VLog 分离存储或行内存储
-    /// 2. 将编码后的 payload append 到 Region 日志
+    /// 2. 将编码后的 payload append 到 Region 日志（WriteThrough 模式含 fsync）
     /// 3. 通过 `index.replace` 更新主键哈希索引，区分新增/覆盖两种结果
     /// 4. 同步维护 live_keys、record_count、字段倒排索引
     /// 5. 若 namespace 启用了 DirectIndex 且 key 为 8 字节 i64，刷新 DirectIndex
+    ///
+    /// # 原子性保证（EXEC-006）
+    ///
+    /// 步骤 2-5 非原子：Region 日志已落盘但内存索引尚未更新时若进程崩溃，
+    /// 重启后由 WAL replay（`open.rs` 恢复路径）重建全部索引，保证崩溃一致性。
+    /// 运行时竞态窗口极短（步骤 3-5 顺序执行，无 I/O 阻塞），并发读可能
+    /// 在窗口内看到主键索引已更新但字段倒排索引/ DirectIndex 尚未刷新——
+    /// 这对查询语义无影响（key 已可见，仅字段过滤/范围扫描可能延迟一跳）。
+    /// 如需严格运行时一致性，可引入 per-key 短锁串行化整个 insert 流程。
     ///
     /// - `ns_name`：目标命名空间
     /// - `key`：主键字节序列

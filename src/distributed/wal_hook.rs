@@ -310,6 +310,9 @@ mod tests {
     // Mock storage（与 replication.rs 中相同）
     struct MockStorage;
     impl StorageBackend for MockStorage {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
         fn open(&self, _: &std::path::Path) -> PksResult<()> {
             Ok(())
         }
