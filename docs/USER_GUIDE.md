@@ -334,6 +334,68 @@ audit_log_path = "/var/log/pks-db/audit.log"
 
 ---
 
+## 数据迁移
+
+### 导入数据
+
+```bash
+# 同步导入（阻塞直到完成）
+curl -X POST http://localhost:8080/api/import/execute \
+  -H "Content-Type: application/json" \
+  -d '{"file_path":"/data/users.csv","format":"csv","target_table":"users","write_mode":"append"}'
+
+# 异步导入（立即返回 task_id）
+curl -X POST http://localhost:8080/api/migration/execute \
+  -H "Content-Type: application/json" \
+  -d '{"file_path":"/data/users.csv","format":"csv","target_table":"users","write_mode":"append"}'
+```
+
+### 查询任务进度
+
+```bash
+curl "http://localhost:8080/api/migration/tasks/detail?task_id=task_20260803_001"
+```
+
+### 导出数据
+
+```bash
+curl "http://localhost:8080/api/admin/export?table=users&format=parquet" -o users.parquet
+```
+
+### 迁移调度（定时增量同步）
+
+```bash
+# 创建调度规则
+curl -X POST http://localhost:8080/api/migration/schedules \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "每小时同步 orders",
+    "cron": "0 * * * *",
+    "source": "/data/orders.csv",
+    "format": "csv",
+    "target_table": "orders",
+    "write_mode": "append",
+    "incremental": true,
+    "timestamp_field": "updated_at",
+    "max_retries": 3,
+    "retry_backoff_secs": 60,
+    "notify_url": "https://hooks.example.com/notify"
+  }'
+```
+
+前端页面：`/migration-schedules`
+
+### 版本管理
+
+```bash
+# 查看某表的所有迁移版本
+curl "http://localhost:8080/api/migration/versions?target_table=orders"
+```
+
+前端页面：`/migration-versions`
+
+---
+
 ## 更多信息
 
 - [完整 API 参考](docs/API_REFERENCE.md)

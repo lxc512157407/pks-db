@@ -16,10 +16,11 @@ use datafusion::arrow::record_batch::RecordBatch;
 use std::sync::Arc;
 use thiserror::Error;
 
-// 重新导出辅助函数
-pub use router_utils::{
-    InvalidationScope, collect_table, expr_has_function, expr_has_subquery, is_complex_statement,
-    leaf_name, proj_has_function, statement_table_names, write_invalidation_for_stmt,
+// 重新导出辅助函数（来自兄弟模块 router_utils）
+pub use super::router_utils::{
+    InvalidationScope, collect_table, expr_has_function, expr_has_subquery,
+    extract_where_clause, is_complex_statement, leaf_name, proj_has_function,
+    statement_table_names, write_invalidation_for_stmt,
 };
 
 /// 工作项1：成本感知路由的大表阈值。
@@ -51,6 +52,18 @@ pub enum RouterError {
     Dsqp(#[from] crate::error::PksError),
     #[error("DataFusion 执行失败: {0}")]
     DataFusion(#[from] datafusion::common::DataFusionError),
+}
+
+/// 外部表本地化进度信息（供 Dashboard API 序列化）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ForeignLocalizationInfo {
+    pub name: String,
+    pub source: String,
+    pub localized: bool,
+    pub rows_copied: i64,
+    pub row_count: i64,
+    pub last_query_at: Option<String>,
+    pub last_copy_at: Option<String>,
 }
 
 /// DSQP / DataFusion 双路由器。
@@ -98,6 +111,150 @@ impl PksSqlRouter {
         }
     }
 
+    /// 本地化外部表（路径B / 路径A 的同一入口）。
+    ///
+    /// 把外部表数据按 `condition` 复制到 PKS 本地表。完成后：
+    /// - 目标表的 `ForeignTableMeta.localized` 置为 `true`（condition = "1=1" 时）
+    /// - 后续查询自动走 DSQP 快路径（已本地化的 provider swap 为 PksTableProvider）
+    ///
+    /// # 参数
+    /// - `external_table`: 已注册的外部表名
+    /// - `pks_table`: 目标 PKS 表名
+    /// - `condition`: WHERE 条件（`"1=1"` = 全量复制）
+    pub async fn localize_external_table(
+        &self,
+        external_table: &str,
+        pks_table: &str,
+        condition: &str,
+    ) -> Result<crate::datafusion::CopyStats, crate::error::PksError> {
+        let engine = crate::datafusion::CopyEngine::new(&self.db, &self.ctx);
+        engine
+            .copy_where(external_table, pks_table, condition)
+            .await
+    }
+
+    /// 透明查询外部表（路径B：联邦查询 + 自动按需复制）。
+    ///
+    /// 用户可通过 `/api/foreign/query` 端点调用此方法，
+    /// 先返回联邦查询结果，再异步本地化命中的数据。
+    ///
+    /// 实现说明：
+    /// - 联邦查询：委托给 DataFusion（route() 已实现）
+    /// - 自动按需复制：`route()` 内部已对单表 SELECT 自动触发后台复制（P2）
+    /// - 手动触发：仍可通过 `/api/foreign/localize` 手动指定 condition
+    pub async fn query_foreign(&self, sql: &str) -> Result<Vec<serde_json::Value>, RouterError> {
+        self.execute_rows(sql).await
+    }
+
+    /// 🎯 P2：后台自动按需本地化。
+    ///
+    /// 当 `route()` 检测到查询涉及未本地化外部表时调用。
+    /// 从 SQL 中提取 WHERE 条件（仅单表 SELECT），在后台 spawn 一个 tokio 任务
+    /// 调用 `CopyEngine::copy_where()` 按条件复制数据到 PKS。
+    ///
+    /// 不阻塞当前查询响应；复制结果（成功/失败）通过日志观测。
+    ///
+    /// 实现说明：后台任务构建**独立的** `PksSessionContext`（`PksSessionContext` 不可
+    /// Clone，但 `new()` 会从 `__foreign_tables` 系统表恢复外部表元数据，故新 ctx
+    /// 能看到已注册的外部表 DataFusion catalog）。
+    fn spawn_background_localization(&self, tables: &[String], sql: &str) {
+        // 仅处理单表查询（多表 JOIN 无法简单映射 condition）
+        if tables.len() != 1 {
+            return;
+        }
+        let table = tables[0].clone();
+        // 提取 WHERE 条件（简单 SELECT 才有）
+        let condition = extract_where_clause(sql).unwrap_or_else(|| "1=1".to_string());
+        // 条件为空或全表扫描 → 降级为手动触发，不自动全量复制
+        let is_full_scan = condition.eq_ignore_ascii_case("1=1")
+            || condition.is_empty()
+            || condition.eq_ignore_ascii_case("true");
+        if is_full_scan {
+            tracing::debug!(
+                table = %table,
+                "检测到全表扫描条件，跳过自动本地化（用户可手动触发 /api/foreign/localize）"
+            );
+            return;
+        }
+
+        let db = Arc::clone(&self.db);
+        let table_name = table.clone();
+        let cond = condition.clone();
+
+        tracing::info!(
+            table = %table,
+            condition = %condition,
+            "触发后台自动按需本地化"
+        );
+
+        // detach 到后台，不阻塞当前查询
+        tokio::spawn(async move {
+            // 构建独立 ctx（会从 __foreign_tables 恢复外部表注册信息）
+            let ctx = PksSessionContext::new(&db);
+            let engine = crate::datafusion::CopyEngine::new(&db, &ctx);
+            match engine
+                .copy_where(&table_name, &table_name, &cond)
+                .await
+            {
+                Ok(stats) => {
+                    tracing::info!(
+                        table = %table_name,
+                        rows_copied = stats.rows_copied,
+                        "后台自动按需本地化完成"
+                    );
+                    // 本地化完成后，更新 ForeignTableMeta
+                    if let Some(handle) = ctx.get_foreign_table_meta(&table_name) {
+                        if let Ok(mut meta) = handle.write() {
+                            meta.localized = true;
+                            meta.last_copy_at = Some(chrono::Utc::now().to_rfc3339());
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        table = %table_name,
+                        error = %e,
+                        "后台自动本地化失败"
+                    );
+                }
+            }
+        });
+    }
+
+    /// 返回所有外部表的本地化统计信息。
+    ///
+    /// 供 Dashboard 的"本地化进度"面板使用。
+    pub fn localization_stats(&self) -> Vec<ForeignLocalizationInfo> {
+        self.ctx
+            .list_foreign_tables()
+            .into_iter()
+            .map(|(name, _)| {
+                if let Some(handle) = self.ctx.get_foreign_table_meta(&name) {
+                    if let Ok(meta) = handle.read() {
+                        return ForeignLocalizationInfo {
+                            name: name.clone(),
+                            source: meta.source_table.clone(),
+                            localized: meta.localized,
+                            rows_copied: meta.rows_copied,
+                            row_count: meta.row_count,
+                            last_query_at: meta.last_query_at.clone(),
+                            last_copy_at: meta.last_copy_at.clone(),
+                        };
+                    }
+                }
+                ForeignLocalizationInfo {
+                    name,
+                    source: String::new(),
+                    localized: false,
+                    rows_copied: 0,
+                    row_count: 0,
+                    last_query_at: None,
+                    last_copy_at: None,
+                }
+            })
+            .collect()
+    }
+
     /// 路由执行一条 SQL。
     ///
     /// - 简单 SQL（可转译 DSQP，含 UPDATE）→ [`RouteResult::Dsqp`]
@@ -108,7 +265,7 @@ impl PksSqlRouter {
     /// **模式缓存**：新增SQL模式缓存，相同结构不同参数的查询复用解析结果
     /// （原先最多解析 4 次：转译 + 表名 + 失效 + DataFusion 内部）。
     pub async fn execute(&self, sql: &str) -> Result<RouteResult, RouterError> {
-        use router_utils::InvalidationScope;
+        use super::router_utils::InvalidationScope;
 
         // 0. 执行缓存命中（复杂查询重复）→ 直接返回，不解析
         if let Some(cached) = self.cache.get_execution(sql) {
@@ -205,6 +362,11 @@ impl PksSqlRouter {
     }
 
     /// 路由内核：简单查询（含 UPDATE 等可转译写）→ DSQP 转译执行；否则 DataFusion 兜底 + 写缓存。
+    ///
+    /// **外部表路由**（plans/2.dashboard数据导入导出.md Phase 1-3）：
+    /// - 查询涉及**未本地化**外部表 → 走 DataFusion 联邦查询路径（委托外部 provider）；
+    ///   后续异步触发 CopyEngine 按需复制命中的数据（路径B）。
+    /// - 查询涉及**已本地化**外部表 或 纯本地表 → 尝试 DSQP 转译；失败则 DataFusion。
     async fn route(
         &self,
         sql: &str,
@@ -227,6 +389,57 @@ impl PksSqlRouter {
                     return Ok(RouteResult::DataFusion(batches));
                 }
                 _ => {}
+            }
+        }
+
+        // 🎯 外部表路由决策（双路径数据接入核心，plans/2.dashboard数据导入导出.md Phase 1-3）
+        // - 未本地化外部表 → DataFusion 联邦查询路径（委托外部 provider 查询）
+        // - 已本地化外部表 / 纯本地表 → 继续尝试 DSQP 转译（已本地化外部表的
+        //   ForeignTableProvider.swap_to_local() 已把内部 provider 切换为 PksTableProvider）
+        if let Some(stmt) = stmt {
+            let tables = statement_table_names(stmt);
+            let has_unlocalized_external = tables.iter().any(|t| {
+                self.ctx
+                    .get_foreign_table_meta(t)
+                    .map(|meta_handle| {
+                        let localized =
+                            meta_handle.read().map(|m| m.localized).unwrap_or(false);
+                        !localized
+                    })
+                    .unwrap_or(false)
+            });
+
+            if has_unlocalized_external {
+                tracing::info!(
+                    tables = ?tables,
+                    "查询涉及未本地化的外部表，走 DataFusion 联邦查询路径"
+                );
+                let batches = self.ctx.sql(sql).await?;
+                self.cache
+                    .put_execution(sql, Arc::new(batches.clone()), &tables);
+
+                // 路径B：透明查询外部表（DataFusion 联邦查询），
+                // 并记录 last_query_at；前端可通过 /api/foreign/localize 手动触发全量本地化。
+                if let Some(first) = tables.first() {
+                    if let Some(meta_handle) = self.ctx.get_foreign_table_meta(first) {
+                        if let Ok(mut meta) = meta_handle.write() {
+                            meta.last_query_at = Some(chrono::Utc::now().to_rfc3339());
+                        }
+                    }
+                }
+
+                // 🎯 P2：联邦查询自动按需本地化
+                //
+                // 查询未本地化外部表后，在后台异步触发 CopyEngine 按查询条件
+                // 复制命中数据到 PKS。不阻塞当前查询响应。
+                //
+                // 设计要点：
+                // - 仅对单表 SELECT 的 WHERE 条件触发（多表 JOIN 条件无法映射）
+                // - 使用 tokio::spawn detach 到后台，不 await
+                // - CopyEngine 内部幂等：已复制的行不会重复（Upsert 模式）
+                self.spawn_background_localization(&tables, sql);
+
+                return Ok(RouteResult::DataFusion(batches));
             }
         }
 
@@ -327,7 +540,7 @@ mod cost_routing_tests {
     use std::collections::HashMap;
 
     /// 建 users 表（id=PK, status=indexed, name=普通）+ 3 行数据（小表，count < ROW_THRESHOLD）。
-    fn setup() -> Arc<PksDb> {
+    async fn setup() -> Arc<PksDb> {
         let db = Arc::new(PksDb::open_memory().expect("open_memory"));
         db.create_table(EntityDef {
             table_name: "users".into(),
@@ -356,13 +569,14 @@ mod cost_routing_tests {
         .expect("create_table");
 
         // 插入 3 行数据
-        for i in 1..=3 {
-            let mut data = HashMap::new();
-            data.insert("id".to_string(), json!(i));
-            data.insert("status".to_string(), json!("active"));
-            data.insert("name".to_string(), json!(format!("user{}", i)));
-
-            db.insert("users".to_string(), data).await.expect("insert");
+        let storage = db.storage();
+        for i in 1..=3i64 {
+            let data = HashMap::from([
+                ("id".to_string(), json!(i)),
+                ("status".to_string(), json!("active")),
+                ("name".to_string(), json!(format!("user{i}"))),
+            ]);
+            storage.insert("users", i, data).expect("insert");
         }
 
         db
@@ -370,13 +584,13 @@ mod cost_routing_tests {
 
     #[tokio::test]
     async fn should_route_pk_hit_to_dsqp() {
-        let db = setup();
+        let db = setup().await;
         let router = PksSqlRouter::new(db);
 
         // 命中 PK 等值 → DSQP（即使表行数 > ROW_THRESHOLD）
         let req = DsqpRequest {
             table: "users".to_string(),
-            operation: DsqpOperation::Query,
+            operation: DsqpOperation::Select,
             filters: vec![("id".to_string(), json!(1))].into_iter().collect(),
             ..Default::default()
         };
@@ -386,13 +600,13 @@ mod cost_routing_tests {
 
     #[tokio::test]
     async fn should_route_indexed_hit_to_dsqp() {
-        let db = setup();
+        let db = setup().await;
         let router = PksSqlRouter::new(db);
 
         // 命中 indexed 等值 → DSQP
         let req = DsqpRequest {
             table: "users".to_string(),
-            operation: DsqpOperation::Query,
+            operation: DsqpOperation::Select,
             filters: vec![("status".to_string(), json!("active"))]
                 .into_iter()
                 .collect(),
@@ -404,13 +618,13 @@ mod cost_routing_tests {
 
     #[tokio::test]
     async fn should_route_small_table_to_dsqp() {
-        let db = setup();
+        let db = setup().await;
         let router = PksSqlRouter::new(db);
 
         // 小表（count < ROW_THRESHOLD）+ 非索引过滤 → DSQP
         let req = DsqpRequest {
             table: "users".to_string(),
-            operation: DsqpOperation::Query,
+            operation: DsqpOperation::Select,
             filters: vec![("name".to_string(), json!("user1"))]
                 .into_iter()
                 .collect(),
@@ -418,5 +632,173 @@ mod cost_routing_tests {
         };
 
         assert!(router.should_route_to_dsqp(&req));
+    }
+}
+
+#[cfg(test)]
+mod foreign_table_routing_tests {
+    use super::*;
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+    use datafusion::arrow::array::{Int64Array, RecordBatch};
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::catalog::TableProvider;
+    use datafusion::datasource::MemTable;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::{Arc, RwLock};
+
+    /// 构造一个含 2 行数据的 MemTable（schema: id Int64, val Utf8）。
+    fn make_mem_table() -> Arc<dyn TableProvider> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("val", DataType::Utf8, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from(vec![1, 2])),
+                Arc::new(datafusion::arrow::array::StringArray::from(vec!["a", "b"])),
+            ],
+        )
+        .unwrap();
+        Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap())
+    }
+
+    #[tokio::test]
+    async fn route_unlocalized_external_to_datafusion() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(db);
+
+        // 注册**未本地化**外部表（MemTable）
+        router
+            .ctx
+            .register_mem_external_table("ext_data", make_mem_table(), false)
+            .expect("register_mem");
+
+        // 查询未本地化外部表 → 必须走 DataFusion 路径
+        let result = router.execute("SELECT * FROM ext_data").await.unwrap();
+        match result {
+            RouteResult::DataFusion(batches) => {
+                // 验证数据正确返回（2 行）
+                let total: usize = batches.iter().map(|b| b.num_rows()).sum();
+                assert_eq!(total, 2, "应从 MemTable 返回 2 行");
+            }
+            RouteResult::Dsqp(_) => panic!("未本地化外部表不应走 DSQP 路径"),
+            RouteResult::DataFusionCacheHit(_) => panic!("首次查询不应命中缓存"),
+        }
+    }
+
+    #[tokio::test]
+    async fn route_localized_external_to_dsqp() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+
+        // 在 PKS 本地建同名表 + 插入 1 行
+        db.create_table(EntityDef {
+            table_name: "ext_data".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "val".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })
+        .expect("create_table");
+
+        let mut data = HashMap::new();
+        data.insert("id".to_string(), json!(1));
+        data.insert("val".to_string(), json!("local"));
+        db.storage().insert("ext_data", 1, data).expect("insert");
+
+        let router = PksSqlRouter::new(db);
+
+        // 注册**已本地化**外部表（MemTable 有 2 行，但本地 PKS 表只有 1 行）
+        router
+            .ctx
+            .register_mem_external_table("ext_data", make_mem_table(), true)
+            .expect("register_mem");
+
+        // 查询已本地化外部表 → 应走 DSQP 路径（查 PKS 本地数据）
+        let result = router
+            .execute("SELECT * FROM ext_data WHERE id = 1")
+            .await
+            .unwrap();
+        match result {
+            RouteResult::Dsqp(resp) => {
+                // DSQP 返回的是 PKS 本地数据（1 行，val="local"），不是 MemTable 的 2 行
+                assert_eq!(resp.data.len(), 1, "DSQP 应返回本地 PKS 表的 1 行");
+            }
+            RouteResult::DataFusion(_) => panic!("已本地化外部表应走 DSQP 快路径"),
+            RouteResult::DataFusionCacheHit(_) => panic!("首次查询不应命中缓存"),
+        }
+    }
+
+    #[tokio::test]
+    async fn route_pure_local_table_to_dsqp() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+
+        // 纯本地表（不注册为外部表）
+        db.create_table(EntityDef {
+            table_name: "local_tbl".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .expect("create_table");
+
+        let mut data = HashMap::new();
+        data.insert("id".to_string(), json!(42));
+        db.storage().insert("local_tbl", 42, data).expect("insert");
+
+        let router = PksSqlRouter::new(db);
+
+        // 查询纯本地表 → DSQP（简单查询 + PK 等值）
+        let result = router
+            .execute("SELECT * FROM local_tbl WHERE id = 42")
+            .await
+            .unwrap();
+        match result {
+            RouteResult::Dsqp(resp) => {
+                assert_eq!(resp.data.len(), 1, "应返回 1 行");
+            }
+            RouteResult::DataFusion(_) => panic!("纯本地表简单查询应走 DSQP 路径"),
+            RouteResult::DataFusionCacheHit(_) => panic!("首次查询不应命中缓存"),
+        }
+    }
+
+    #[tokio::test]
+    async fn route_localized_flag_checked_correctly() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(db);
+
+        // 注册外部表
+        router
+            .ctx
+            .register_mem_external_table("ext_tbl", make_mem_table(), false)
+            .expect("register_mem");
+
+        // 初始状态：未本地化
+        assert!(!router.ctx.is_foreign_table("nonexistent"));
+        assert!(router.ctx.is_foreign_table("ext_tbl"));
+
+        // 获取元数据句柄，修改 localized 标志
+        let meta = router.ctx.get_foreign_table_meta("ext_tbl").unwrap();
+        assert!(!meta.read().unwrap().localized, "初始应为未本地化");
+
+        meta.write().unwrap().localized = true;
+        assert!(meta.read().unwrap().localized, "修改后应为已本地化");
     }
 }

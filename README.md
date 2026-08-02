@@ -74,6 +74,7 @@ PKS-DB:    DSQP JSON → 校验 → Bitcask直操作 → 返回
 | **moka 缓存** | TinyLFU 淘汰算法，内置 TTL |
 | **事务支持** | 批量事务、条件事务、Saga 补偿（规划中） |
 | **AI 原生** | observe/subscribe/call 三大 AI Agent 专用操作 |
+| **数据迁移** | 导入/导出 + 调度器（增量同步/重试/通知）+ 版本管理 |
 
 ---
 

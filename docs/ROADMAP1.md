@@ -725,6 +725,23 @@ pks-db import --table users --format parquet --input users.parquet
 pks-db migrate --source postgresql://... --target pks://memory
 ```
 
+#### 迁移调度与版本管理（Plan3 §7 / §9）
+
+- **增量同步**：调度规则支持 `incremental` + `timestamp_field`，自动生成 `WHERE field > last_sync_time`
+- **失败重试**：`max_retries` + `retry_backoff_secs`，指数退避 `backoff * 2^(attempt-1)`
+- **Webhook 通知**：`notify_url`，任务完成后 POST JSON 到指定 URL
+- **版本管理**：每次成功导入生成 `MigrationVersion` 记录（`__migration_versions`），含 `rollback_script` 字段
+
+API：
+```bash
+GET  /api/migration/versions?target_table=xxx   # 列出版本
+POST /api/migration/schedules                    # 创建调度规则
+GET  /api/migration/schedules                    # 列出规则
+DELETE /api/migration/schedules?rule_id=xxx      # 删除规则
+```
+
+前端页面：`/migration-schedules`、`/migration-versions`
+
 ### 9.5 JDBC/ODBC 适配器
 
 #### 架构设计

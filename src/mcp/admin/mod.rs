@@ -11,6 +11,12 @@ pub mod config;
 pub mod cluster;
 pub mod crypto;
 pub mod gpu;
+#[cfg(feature = "datafusion-integration")]
+pub mod export;
+#[cfg(feature = "datafusion-integration")]
+pub mod import;
+#[cfg(feature = "datafusion-integration")]
+pub mod migration;
 pub mod system;
 pub mod transql;
 

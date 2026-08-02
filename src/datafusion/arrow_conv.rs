@@ -293,6 +293,86 @@ fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Value {
     }
 }
 
+// ===== Arrow → PKS 类型（反向映射，用于推断外部表 schema）=====
+
+/// `Arrow DataType` → `PKS FieldType`（反向推断，用于导入时从源数据自动推断目标类型）。
+///
+/// # 映射规则
+///
+/// | Arrow DataType | PKS FieldType | 说明 |
+/// |---------------|---------------|------|
+/// | `Int64/Int32/UInt32` | `I64` | 整数统一映射 |
+/// | `Float64/Float32` | `F64` | 浮点数统一映射 |
+/// | `Boolean` | `Bool` | 布尔 |
+/// | `Utf8/Utf8View/LargeUtf8` | `String` | 文本统一映射 |
+/// | `Binary/LargeBinary` | `Bytes` | 二进制 |
+/// | `Date32/Date64` | `Date` | 日期 |
+/// | `Timestamp(_, _)` | `Timestamp` | 时间戳（精度信息丢失，统一为秒级） |
+/// | `Decimal128(p, s)` | `Decimal { precision, scale }` | 精度标度保留 |
+/// | `FixedSizeBinary(16)` | `Uuid` | UUID |
+/// | `List(_)` | `Array { element_type, length: None }` | 递归推断元素类型 |
+/// | `Struct(_)` | `Struct { fields }` | 递归推断字段 |
+/// | 其余 | `String` | 兜底为字符串 |
+pub fn arrow_to_pks(dt: &DataType) -> FieldType {
+    use datafusion::arrow::datatypes::DataType;
+    match dt {
+        DataType::Int64 | DataType::Int32 | DataType::UInt32 => FieldType::I64,
+        DataType::Float64 | DataType::Float32 => FieldType::F64,
+        DataType::Boolean => FieldType::Bool,
+        DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8 => FieldType::String,
+        DataType::Binary | DataType::LargeBinary => FieldType::Bytes,
+        DataType::Date32 | DataType::Date64 => FieldType::Date,
+        DataType::Timestamp(_, _) => FieldType::Timestamp,
+        DataType::Decimal128(p, s) => FieldType::Decimal {
+            precision: *p as u8,
+            scale: *s as i8 as u8,
+        },
+        DataType::FixedSizeBinary(16) => FieldType::Uuid,
+        DataType::List(f) => {
+            let elem = arrow_to_pks(f.data_type());
+            FieldType::Array {
+                element_type: Box::new(elem),
+                length: None,
+            }
+        }
+        DataType::Struct(fields) => {
+            let pks_fields: Vec<FieldDef> = fields
+                .iter()
+                .map(|f| FieldDef {
+                    name: f.name().clone(),
+                    field_type: arrow_to_pks(f.data_type()),
+                    nullable: f.is_nullable(),
+                    ..Default::default()
+                })
+                .collect();
+            FieldType::Struct { fields: pks_fields }
+        }
+        _ => FieldType::String, // 兜底
+    }
+}
+
+/// 从推断出的 Arrow Schema 构建 PKS `EntityDef`。
+///
+/// 用于导入时自动创建 PKS 目标表：源文件/外部库的 schema 经 DataFusion 推断为 Arrow Schema 后，
+/// 通过此函数转为 PKS 的 EntityDef，可直接 `create_table`。
+pub fn arrow_schema_to_entity(schema: &SchemaRef, table_name: &str) -> EntityDef {
+    let fields: Vec<FieldDef> = schema
+        .fields()
+        .iter()
+        .map(|f| FieldDef {
+            name: f.name().clone(),
+            field_type: arrow_to_pks(f.data_type()),
+            nullable: f.is_nullable(),
+            ..Default::default()
+        })
+        .collect();
+    EntityDef {
+        table_name: table_name.into(),
+        fields,
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

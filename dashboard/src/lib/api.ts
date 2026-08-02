@@ -1,0 +1,464 @@
+/**
+ * API 客户端 — 复用 pks-db 现有 HTTP 端点
+ *
+ * 通道 1：POST /dsqp   — JSON-RPC 2.0 tools/call 协议
+ * 通道 2：GET /api/*   — 6 个聚合只读端点
+ * 通道 3：POST /sql    — SQL 兼容
+ */
+
+const BASE_URL = import.meta.env.VITE_API_BASE || ''
+let requestId = 0
+
+function getApiKey(): string {
+  return localStorage.getItem('pks_api_key') || ''
+}
+
+function nextId(): number {
+  return ++requestId
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...options.headers as Record<string, string>,
+  }
+  const key = getApiKey()
+  if (key) headers['Authorization'] = `Bearer ${key}`
+
+  const resp = await fetch(`${BASE_URL}${path}`, { ...options, headers })
+
+  if (resp.status === 401) throw new Error('未授权：请在设置中配置 API Key')
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => ({}))
+    throw new Error(body.error?.message || body.message || `HTTP ${resp.status}`)
+  }
+  return resp.json()
+}
+
+// ════════════════════════════════════════════════════════════════
+//  JSON-RPC 2.0 — /dsqp 端点
+// ════════════════════════════════════════════════════════════════
+
+interface JsonRpcResponse {
+  jsonrpc: '2.0'
+  id: number | null
+  result?: { content: Array<{ type: string; text: string }>; isError: boolean }
+  error?: { code: number; message: string }
+}
+
+async function callTool<T = any>(name: string, args: Record<string, any> = {}): Promise<T> {
+  const rpc = {
+    jsonrpc: '2.0',
+    id: nextId(),
+    method: 'tools/call',
+    params: { name, arguments: args },
+  }
+  const resp = await request<JsonRpcResponse>('/dsqp', {
+    method: 'POST',
+    body: JSON.stringify(rpc),
+  })
+  if (resp.error) throw new Error(resp.error.message)
+  const text = resp.result?.content?.[0]?.text
+  if (resp.result?.isError) throw new Error(text || 'Tool returned error')
+  if (!text) return null as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    return text as T
+  }
+}
+
+// ════════════════════════════════════════════════════════════════
+//  通道 2：Admin API
+// ════════════════════════════════════════════════════════════════
+
+export interface SystemInfo {
+  name: string
+  version: string
+  rust_version?: string
+  tables: string[]
+  table_count: number
+  cache: { entries: number; total_hits: number }
+}
+
+export interface HealthInfo {
+  status: 'healthy' | 'warning' | 'critical'
+  query_count: number
+  error_count: number
+  error_rate: number
+  avg_latency_us: number
+}
+
+export interface MetricsInfo {
+  query_count: number
+  error_count: number
+  total_latency_us: number
+  avg_latency_us: number
+  cache_entries: number
+  cache_total_hits: number
+  cache_hit_rate: number
+}
+
+export interface ApiResponse<T = any> { success: boolean; data: T; error?: string }
+
+export interface SourceField {
+  name: string
+  type: string
+  nullable: boolean
+}
+
+export interface FieldMappingDto {
+  source_field: string
+  target_field: string
+  source_type: string
+  target_type: string
+  transform: string
+  risk?: {
+    type: string
+    message: string
+    severity: number
+  }
+}
+
+export interface PreviewResponse {
+  source_fields: SourceField[]
+  mappings: FieldMappingDto[]
+  risks: any[]
+  preview_rows: any[]
+  total_rows: number
+}
+
+export interface ImportExecuteRequest {
+  file_path: string
+  format: string
+  target_table: string
+  write_mode?: 'overwrite' | 'append' | 'upsert'
+  mappings?: any[]
+}
+
+export interface ImportStats {
+  rows_copied: number
+  rows_in_source: number
+  rows_skipped: number
+  elapsed_secs: number
+}
+
+export interface ForeignLocalizationInfo {
+  name: string
+  source: string
+  localized: boolean
+  rows_copied: number
+  row_count: number
+  last_query_at?: string
+  last_copy_at?: string
+}
+
+export interface ForeignLocalizeRequest {
+  external_table: string
+  pks_table: string
+  condition?: string
+}
+
+export interface ForeignQueryRequest {
+  sql: string
+}
+
+export interface MappingTemplateDto {
+  name: string
+  source_type: string
+  target_table: string
+  mappings: any[]
+  use_count: number
+  last_used?: string
+}
+
+export const api = {
+  getInfo: () => request<ApiResponse<SystemInfo>>('/api/info'),
+  getHealth: () => request<ApiResponse<HealthInfo>>('/api/health'),
+  getMetrics: () => request<ApiResponse<MetricsInfo>>('/api/metrics'),
+  getConfig: () => request<ApiResponse<{ config: any; file: { path: string; exists: boolean } }>>('/api/config'),
+  putConfig: (config: any, persist = false) =>
+    request<ApiResponse<any>>('/api/config', {
+      method: 'PUT',
+      body: JSON.stringify({ config, persist }),
+    }),
+  reloadConfig: () => request<ApiResponse<any>>('/api/config/reload', { method: 'POST' }),
+
+  // GPU
+  getGpu: () => request<ApiResponse<any>>('/api/gpu'),
+  setGpuThresholds: (thresholds: Record<string, number>) =>
+    request<ApiResponse<any>>('/api/gpu/thresholds', { method: 'PUT', body: JSON.stringify(thresholds) }),
+
+  // 国密
+  getCrypto: () => request<ApiResponse<any>>('/api/crypto'),
+  getSm9: () => request<ApiResponse<any>>('/api/crypto/sm9'),
+  sm3Hash: (input: string) =>
+    request<ApiResponse<any>>('/api/crypto/sm3', { method: 'POST', body: JSON.stringify({ input }) }),
+  sm4Encrypt: (plaintext: string, key: string) =>
+    request<ApiResponse<any>>('/api/crypto/sm4', { method: 'POST', body: JSON.stringify({ plaintext, key }) }),
+  sm2Sign: (message: string) =>
+    request<ApiResponse<any>>('/api/crypto/sm2', { method: 'POST', body: JSON.stringify({ message }) }),
+
+  // 数据导入（Phase 2）
+  importPreview: (file_path: string, format: string, target_table: string) =>
+    request<ApiResponse<PreviewResponse>>('/api/import/preview', {
+      method: 'POST',
+      body: JSON.stringify({ file_path, format, target_table }),
+    }),
+  importExecute: (data: ImportExecuteRequest) =>
+    request<ApiResponse<ImportStats>>('/api/import/execute', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  // 联邦查询 / 本地化（Phase 3）
+  foreignLocalize: (data: ForeignLocalizeRequest) =>
+    request<ApiResponse<ImportStats>>('/api/foreign/localize', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  foreignQuery: (data: ForeignQueryRequest) =>
+    request<ApiResponse<{ rows: any[] }>>('/api/foreign/query', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  foreignStats: () => request<ApiResponse<{ tables: ForeignLocalizationInfo[] }>>('/api/foreign/stats'),
+
+  // 数据导出（Phase 2）
+  exportTable: (table: string, format?: string, limit?: number) => {
+    const params = new URLSearchParams({ table, format: format || 'csv', limit: String(limit || 100000) })
+    return request<Blob>(`/api/export/table?${params}`, {
+      headers: { 'Accept': 'application/octet-stream' },
+      responseType: 'blob',
+    }).then((blob) => {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${table}.${format || 'csv'}`
+      a.click()
+      URL.revokeObjectURL(url)
+      return true
+    })
+  },
+  exportQuery: (sql: string, format?: string) =>
+    request<Blob>('/api/export/query', {
+      method: 'POST',
+      body: JSON.stringify({ sql, format: format || 'csv' }),
+      headers: { 'Accept': 'application/octet-stream' },
+      responseType: 'blob',
+    }).then((blob) => {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `query_result.${format || 'csv'}`
+      a.click()
+      URL.revokeObjectURL(url)
+      return true
+    }),
+  importUpload: (file: File, format?: string) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const params = new URLSearchParams()
+    if (format) params.set('format', format)
+    const url = `/api/import/upload?${params.toString()}`
+    return fetch(url, {
+      method: 'POST',
+      body: fd,
+      headers: getApiKey() ? { Authorization: `Bearer ${getApiKey()}` } : undefined,
+    }).then(async (r) => {
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}))
+        throw new Error(body.error?.message || body.message || `HTTP ${r.status}`)
+      }
+      return r.json()
+    })
+  },
+
+  foreignRegister: (data: { source_id: string; source_table: string; kind: any }) =>
+    request<ApiResponse<any>>('/api/foreign/register', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  foreignUnregister: (source_id: string) =>
+    request<ApiResponse<any>>('/api/foreign/unregister', {
+      method: 'POST',
+      body: JSON.stringify({ source_id }),
+    }),
+
+  // 映射模板（Phase 2-5）
+  templateSave: (data: MappingTemplateDto) =>
+    request<ApiResponse<any>>('/api/mapping/templates/save', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  templateList: () => request<ApiResponse<{ templates: MappingTemplateDto[] }>>('/api/mapping/templates'),
+  templateLoad: (name: string) =>
+    request<ApiResponse<MappingTemplateDto>>(`/api/mapping/templates/load?name=${encodeURIComponent(name)}`),
+  templateDelete: (name: string) =>
+    request<ApiResponse<any>>(`/api/mapping/templates/delete?name=${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }),
+  templateUse: (name: string) =>
+    request<ApiResponse<any>>(`/api/mapping/templates/use?name=${encodeURIComponent(name)}`, {
+      method: 'POST',
+    }),
+
+  // 迁移任务管理（Plan3 五）
+  taskCreate: (data: { name: string; source: string; target: string; write_mode?: string; condition?: string; batch_size?: number }) =>
+    request<ApiResponse<{ task_id: string; created: boolean }>>('/api/migration/tasks/create', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  taskList: () => request<ApiResponse<{ tasks: any[] }>>('/api/migration/tasks'),
+  taskDetail: (task_id: string) =>
+    request<ApiResponse<{ task: any }>>(`/api/migration/tasks/detail?task_id=${encodeURIComponent(task_id)}`),
+  taskStatus: (task_id: string, action: string) =>
+    request<ApiResponse<any>>('/api/migration/tasks/status', {
+      method: 'POST',
+      body: JSON.stringify({ task_id, action }),
+    }),
+  taskDelete: (task_id: string) =>
+    request<ApiResponse<any>>(`/api/migration/tasks/delete?task_id=${encodeURIComponent(task_id)}`, {
+      method: 'DELETE',
+    }),
+
+  // 异步迁移执行（Plan3 五：spawn 后台执行，返回 task_id）
+  migrationExecute: (data: {
+    file_path: string
+    format?: string
+    target_table: string
+    write_mode?: string
+    name?: string
+  }) =>
+    request<ApiResponse<{ task_id: string; status: string }>>('/api/migration/execute', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  // 迁移后验证（Plan3 六）
+  migrationVerify: (data: {
+    source: { type: 'file' | 'table'; path?: string; name?: string; format?: string }
+    target_table: string
+    sample_size?: number
+  }) =>
+    request<ApiResponse<any>>('/api/migration/verify', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  // 调度规则 CRUD（Plan3 七）
+  scheduleCreate: (data: {
+    name: string
+    cron: string
+    source: string
+    format?: string
+    target_table: string
+    write_mode?: string
+    incremental?: boolean
+    timestamp_field?: string
+    max_retries?: number
+    retry_backoff_secs?: number
+    notify_url?: string
+  }) =>
+    request<ApiResponse<{ rule_id: string; created: boolean }>>('/api/migration/schedules', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  scheduleList: () => request<ApiResponse<{ schedules: any[] }>>('/api/migration/schedules'),
+  scheduleDelete: (rule_id: string) =>
+    request<ApiResponse<any>>(`/api/migration/schedules?rule_id=${encodeURIComponent(rule_id)}`, {
+      method: 'DELETE',
+    }),
+  versionsList: (target_table: string) =>
+    request<ApiResponse<{ versions: any[] }>>(`/api/migration/versions?target_table=${encodeURIComponent(target_table)}`),
+}
+
+// ════════════════════════════════════════════════════════════════
+//  通道 3：SQL
+// ════════════════════════════════════════════════════════════════
+
+export interface SqlResponse {
+  success: boolean
+  rows?: any[]
+  columns?: string[]
+  message?: string
+  execution_time_us?: number
+}
+
+export async function executeSql(sql: string): Promise<SqlResponse> {
+  return request<SqlResponse>('/sql', { method: 'POST', body: JSON.stringify({ sql }) })
+}
+
+// ════════════════════════════════════════════════════════════════
+//  业务操作 — 全部走 /dsqp
+// ════════════════════════════════════════════════════════════════
+
+export const db = {
+  // 表管理
+  listTables: () => callTool<{ tables: string[] }>('list_tables'),
+  createTable: (table_name: string, fields: any[]) =>
+    callTool('create_table', { table_name, fields }),
+  dropTable: (table: string) =>
+    callTool('admin', { action: 'drop_table', table }),
+
+  // CRUD
+  select: (table: string, opts?: { limit?: number; offset?: number; filters?: Record<string, any> }) =>
+    callTool('dsqp_execute', {
+      operation: 'query',
+      table,
+      limit: opts?.limit ?? 20,
+      offset: opts?.offset ?? 0,
+      filters: opts?.filters,
+    }),
+  insert: (table: string, data: any) =>
+    callTool('dsqp_execute', { operation: 'insert', table, data }),
+  update: (table: string, data: any, filters: Record<string, any>) =>
+    callTool('dsqp_execute', { operation: 'update', table, data, filters }),
+  delete: (table: string, filters: Record<string, any>) =>
+    callTool('dsqp_execute', { operation: 'delete', table, filters }),
+
+  // 向量
+  vectorSearch: (table: string, vector: number[], topK = 10) =>
+    callTool('search_similar', { table, query: vector, top_k: topK }),
+  hybridSearch: (table: string, queryText: string, topK = 10) =>
+    callTool('dsqp_execute', { operation: 'query', table, query_text: queryText, top_k: topK }),
+
+  // 记忆
+  remember: (table: string, content: string) =>
+    callTool('insert_and_remember', { table, data: { content } }),
+  recall: (table: string, queryText: string, topK = 5) =>
+    callTool('dsqp_execute', { operation: 'query', table, query_text: queryText, top_k: topK }),
+
+  // 图谱
+  graphQueryEdge: (table: string, src: string) =>
+    callTool('dsqp_execute', { operation: 'graph', table, src }),
+  graphShortestPath: (table: string, src: string, dst: string) =>
+    callTool('dsqp_execute', { operation: 'graph', table, src, dst, mode: 'shortest_path' }),
+
+  // 统计
+  getStats: () => callTool('get_stats'),
+
+  // 备份恢复
+  admin: (action: string, path: string) =>
+    callTool('admin', { action, path }),
+
+  // 事务
+  dsqp: (operation: string, args?: Record<string, any>) =>
+    callTool('dsqp_execute', { operation, ...args }),
+
+  // 索引维护 / Embedding
+  actuate: (action: string, args?: Record<string, any>) =>
+    callTool('dsqp_execute', { operation: 'actuate', action, ...args }),
+
+  // 通用：执行任意 JSON-RPC 调用（供查询编辑器使用）
+  rawCall: (name: string, args: Record<string, any>) => callTool(name, args),
+}
+
+/** 设置/获取 API Key */
+export function setApiKey(key: string) {
+  if (key) localStorage.setItem('pks_api_key', key)
+  else localStorage.removeItem('pks_api_key')
+}
+export function checkApiKey(): boolean {
+  return !!getApiKey()
+}

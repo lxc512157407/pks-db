@@ -1,0 +1,585 @@
+//! 迁移调度器（Plan3 七）—— 定时触发迁移任务的 cron 调度器。
+//!
+//! ## 设计
+//!
+//! 调度规则持久化到 `__migration_schedules` 系统表。一个后台 tick 循环
+//! （`MigrationScheduler::start`，在 tokio::spawn 中运行）每分钟检查所有启用的
+//! 调度规则，匹配当前时间则触发对应的迁移任务。
+//!
+//! ## Cron 表达式（简化版）
+//!
+//! 支持 5 字段标准 cron：`分 时 日 月 周`，每字段支持：
+//! - `*`：任意值
+//! - `N`：固定值（如 `30`）
+//! - `*/N`：步进（如 `*/15` = 每 15 分钟）
+//! - `N-M`：范围（如 `9-17`）
+//!
+//! 不支持：列表（`1,3,5`）、L/W/# 等扩展语法。
+//!
+//! ## 触发流程
+//!
+//! ```text
+//! tick (每 60s)
+//!   │
+//!   ├─ 遍历所有 enabled 调度规则
+//!   ├─ cron_match(rule.cron, now)?
+//!   │    ├─ 匹配 → 创建 MigrationTask(Pending) + spawn MigrationExecutor.execute_import
+//!   │    └─ 不匹配 → 跳过
+//!   └─ 更新 rule.last_run_at
+//! ```
+
+use crate::datafusion::migration_executor::MigrationExecutor;
+use crate::datafusion::migration_tasks::{
+    create_task, generate_task_id, update_task_status, MigrationTask, TaskStatus,
+};
+use crate::engine::PksDb;
+use crate::entity::{EntityDef, FieldDef, FieldType};
+use crate::error::{PksError, PksResult};
+use crate::storage::pks_backend::{CompactValue, StorageBackend};
+use chrono::{DateTime, Datelike, Timelike, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// `__migration_schedules` 系统表名。
+pub const SYS_MIGRATION_SCHEDULES: &str = "__migration_schedules";
+
+/// 调度规则。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScheduleRule {
+    /// 规则 ID（唯一标识）。
+    pub rule_id: String,
+    /// 规则名称（展示用）。
+    pub name: String,
+    /// Cron 表达式（5 字段：分 时 日 月 周）。
+    pub cron: String,
+    /// 源文件路径。
+    pub source: String,
+    /// 源格式（csv/parquet/json/xlsx）。
+    pub format: String,
+    /// 目标 PKS 表名。
+    pub target_table: String,
+    /// 写入模式（append/overwrite/upsert）。
+    pub write_mode: String,
+    /// 是否启用。
+    pub enabled: bool,
+    /// 最后执行时间（RFC3339）。
+    #[serde(default)]
+    pub last_run_at: Option<String>,
+    /// 创建时间（RFC3339）。
+    pub created_at: String,
+    /// 增量同步：是否只复制上次执行后变化的数据。
+    #[serde(default)]
+    pub incremental: bool,
+    /// 增量同步时间戳字段名（如 updated_at / last_modified）。
+    #[serde(default)]
+    pub timestamp_field: Option<String>,
+    /// 上次增量同步时间点（RFC3339），用于 WHERE timestamp_field > last_sync_time。
+    #[serde(default)]
+    pub last_sync_time: Option<String>,
+    /// 失败重试：最大重试次数（0 = 不重试）。
+    #[serde(default)]
+    pub max_retries: i32,
+    /// 失败重试：首次重试等待秒数（指数退避基数）。
+    #[serde(default)]
+    pub retry_backoff_secs: i32,
+    /// 通知 webhook URL（完成后 POST JSON，空 = 不通知）。
+    #[serde(default)]
+    pub notify_url: Option<String>,
+}
+
+/// 构造 `__migration_schedules` 系统表的 EntityDef。
+fn schedules_entity_def() -> EntityDef {
+    EntityDef {
+        table_name: SYS_MIGRATION_SCHEDULES.into(),
+        fields: vec![
+            FieldDef { name: "rule_id".into(), field_type: FieldType::String, primary_key: true, nullable: false, ..Default::default() },
+            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef { name: "cron".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef { name: "source".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef { name: "format".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef { name: "target_table".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef { name: "write_mode".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef { name: "enabled".into(), field_type: FieldType::Bool, ..Default::default() },
+            FieldDef { name: "last_run_at".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
+            FieldDef { name: "created_at".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef { name: "incremental".into(), field_type: FieldType::Bool, ..Default::default() },
+            FieldDef { name: "timestamp_field".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
+            FieldDef { name: "last_sync_time".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
+            FieldDef { name: "max_retries".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef { name: "retry_backoff_secs".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef { name: "notify_url".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
+        ],
+        ..Default::default()
+    }
+}
+
+/// 确保 `__migration_schedules` 表存在（幂等）。
+pub fn ensure_schedules_table(db: &PksDb) -> PksResult<()> {
+    let storage = db.storage();
+    match storage.scan(SYS_MIGRATION_SCHEDULES) {
+        Ok(_) => Ok(()),
+        Err(PksError::TableNotFound(_)) => db.create_table(schedules_entity_def()),
+        Err(e) => Err(e),
+    }
+}
+
+// ===== CRUD =====
+
+/// 创建调度规则。
+pub fn create_schedule(db: &PksDb, rule: &ScheduleRule) -> PksResult<()> {
+    ensure_schedules_table(db)?;
+    let storage = db.storage();
+    storage.insert(SYS_MIGRATION_SCHEDULES, hash_key(&rule.rule_id), rule_to_values(rule))
+}
+
+/// 获取调度规则。
+pub fn get_schedule(db: &PksDb, rule_id: &str) -> PksResult<Option<ScheduleRule>> {
+    ensure_schedules_table(db)?;
+    let storage = db.storage();
+    for row in storage.scan(SYS_MIGRATION_SCHEDULES)? {
+        let map = row_to_map(&row);
+        if map.get("rule_id").and_then(|v| v.as_str()) == Some(rule_id) {
+            return Ok(Some(values_to_rule(&map)?));
+        }
+    }
+    Ok(None)
+}
+
+/// 列出全部调度规则。
+pub fn list_schedules(db: &PksDb) -> PksResult<Vec<ScheduleRule>> {
+    ensure_schedules_table(db)?;
+    let storage = db.storage();
+    let mut rules = Vec::new();
+    for row in storage.scan(SYS_MIGRATION_SCHEDULES)? {
+        let map = row_to_map(&row);
+        if let Ok(r) = values_to_rule(&map) {
+            rules.push(r);
+        }
+    }
+    Ok(rules)
+}
+
+/// 删除调度规则。
+pub fn delete_schedule(db: &PksDb, rule_id: &str) -> PksResult<bool> {
+    ensure_schedules_table(db)?;
+    let storage = db.storage();
+    // 确认存在
+    if get_schedule(db, rule_id)?.is_none() {
+        return Ok(false);
+    }
+    storage.delete(SYS_MIGRATION_SCHEDULES, hash_key(rule_id))?;
+    Ok(true)
+}
+
+/// 更新 last_run_at。
+fn update_last_run(db: &PksDb, rule_id: &str, now: &str) -> PksResult<()> {
+    let mut rule = match get_schedule(db, rule_id)? {
+        Some(r) => r,
+        None => return Ok(()),
+    };
+    rule.last_run_at = Some(now.into());
+    let storage = db.storage();
+    storage.insert(SYS_MIGRATION_SCHEDULES, hash_key(rule_id), rule_to_values(&rule))
+}
+
+/// 增量同步后更新 last_sync_time。
+fn update_schedule_last_sync(db: &PksDb, rule_id: &str, new_sync_time: &str) -> PksResult<()> {
+    let mut rule = match get_schedule(db, rule_id)? {
+        Some(r) => r,
+        None => return Ok(()),
+    };
+    rule.last_sync_time = Some(new_sync_time.into());
+    let storage = db.storage();
+    storage.insert(SYS_MIGRATION_SCHEDULES, hash_key(rule_id), rule_to_values(&rule))
+}
+
+/// 发送 webhook 通知。
+async fn notify_webhook(url: &str, payload: &serde_json::Value) -> PksResult<()> {
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(url)
+        .json(payload)
+        .send()
+        .await
+        .map_err(|e| crate::error::PksError::StorageError(format!("webhook 请求失败: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(crate::error::PksError::StorageError(format!(
+            "webhook 返回非成功状态: {}",
+            resp.status()
+        )));
+    }
+    Ok(())
+}
+
+// ===== Cron 匹配（简化版）=====
+
+/// 检查 cron 表达式是否匹配给定时间。
+///
+/// 支持 `*`、`N`、`*/N`、`N-M` 四种格式。
+pub fn cron_match(cron: &str, dt: &DateTime<Utc>) -> Result<bool, String> {
+    let fields: Vec<&str> = cron.split_whitespace().collect();
+    if fields.len() != 5 {
+        return Err(format!("cron 表达式需要 5 个字段，得到 {}: {cron}", fields.len()));
+    }
+
+    let minute = match_field(fields[0], 0, 59)?;
+    let hour = match_field(fields[1], 0, 23)?;
+    let day = match_field(fields[2], 1, 31)?;
+    let month = match_field(fields[3], 1, 12)?;
+    // 周几：0=周日,1=周一...6=周六（标准 cron）
+    let weekday = match_field(fields[4], 0, 6)?;
+
+    Ok(minute.contains(&(dt.minute() as i32))
+        && hour.contains(&(dt.hour() as i32))
+        && day.contains(&(dt.day() as i32))
+        && month.contains(&(dt.month() as i32))
+        && weekday.contains(&(dt.weekday().num_days_from_sunday() as i32)))
+}
+
+/// 解析单个 cron 字段，返回匹配值集合。
+fn match_field(field: &str, min: i32, max: i32) -> Result<Vec<i32>, String> {
+    // 步进：*/N 或 N-M/S
+    if let Some(rest) = field.strip_prefix("*/") {
+        let step: i32 = rest.parse().map_err(|_| format!("无效步进: {field}"))?;
+        if step <= 0 {
+            return Err(format!("步进必须 > 0: {field}"));
+        }
+        return Ok((min..=max).step_by(step as usize).collect());
+    }
+    // 范围：N-M
+    if field.contains('-') {
+        let parts: Vec<&str> = field.splitn(2, '-').collect();
+        if parts.len() != 2 {
+            return Err(format!("无效范围: {field}"));
+        }
+        let start: i32 = parts[0].parse().map_err(|_| format!("无效范围起始: {field}"))?;
+        let end: i32 = parts[1].parse().map_err(|_| format!("无效范围结束: {field}"))?;
+        return Ok((start..=end).collect());
+    }
+    // 任意值
+    if field == "*" {
+        return Ok((min..=max).collect());
+    }
+    // 固定值
+    let val: i32 = field.parse().map_err(|_| format!("无效值: {field}"))?;
+    if val < min || val > max {
+        return Err(format!("值 {val} 超出范围 [{min}, {max}]"));
+    }
+    Ok(vec![val])
+}
+
+// ===== 调度器（后台 tick）=====
+
+/// 启动调度器后台循环（在 tokio::spawn 中运行，永不返回）。
+///
+/// 每 60 秒检查一次所有启用的调度规则，匹配则触发迁移任务。
+pub fn start_scheduler(db: Arc<PksDb>) {
+    tokio::spawn(async move {
+        tracing::info!("迁移调度器已启动（每 60 秒检查一次）");
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            if let Err(e) = tick(Arc::clone(&db)).await {
+                tracing::warn!(error = %e, "调度器 tick 失败");
+            }
+        }
+    });
+}
+
+/// 单次 tick：检查所有启用的规则并触发匹配的任务。
+async fn tick(db: Arc<PksDb>) -> PksResult<()> {
+    let rules = list_schedules(db.as_ref())?;
+    let now = Utc::now();
+
+    for rule in rules {
+        if !rule.enabled {
+            continue;
+        }
+        // 避免同一分钟重复触发
+        if let Some(last) = &rule.last_run_at {
+            if let Ok(last_dt) = DateTime::parse_from_rfc3339(last) {
+                let last_utc: DateTime<Utc> = last_dt.with_timezone(&Utc);
+                if (now - last_utc).num_minutes() < 1 {
+                    continue;
+                }
+            }
+        }
+
+        let matched = match cron_match(&rule.cron, &now) {
+            Ok(m) => m,
+            Err(e) => {
+                tracing::warn!(rule_id = %rule.rule_id, cron = %rule.cron, error = %e, "cron 解析失败，跳过");
+                continue;
+            }
+        };
+
+        if matched {
+            tracing::info!(rule_id = %rule.rule_id, cron = %rule.cron, "调度规则匹配，触发迁移任务");
+            trigger_from_schedule(Arc::clone(&db), rule.clone()).await;
+
+            // 更新 last_run_at
+            let _ = update_last_run(db.as_ref(), &rule.rule_id, &now.to_rfc3339());
+        }
+    }
+
+    Ok(())
+}
+
+/// 从调度规则创建迁移任务并 spawn 执行。
+async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) {
+    let write_mode = match rule.write_mode.as_str() {
+        "append" => crate::datafusion::WriteMode::Append,
+        "upsert" => crate::datafusion::WriteMode::Upsert,
+        _ => crate::datafusion::WriteMode::Overwrite,
+    };
+
+    // 增量同步：如果有 timestamp_field 且 last_sync_time 存在，生成 WHERE 条件
+    let condition = if rule.incremental
+        && rule.timestamp_field.is_some()
+        && rule.last_sync_time.is_some()
+    {
+        let field = rule.timestamp_field.as_ref().unwrap();
+        let last = rule.last_sync_time.as_ref().unwrap();
+        format!("{} > '{}'", field, last.replace("'", "''"))
+    } else {
+        "1=1".into()
+    };
+
+    let task = MigrationTask {
+        task_id: generate_task_id(),
+        name: format!("scheduled: {}", rule.name),
+        source: rule.source.clone(),
+        target: rule.target_table.clone(),
+        write_mode: rule.write_mode.clone(),
+        condition: condition.clone(),
+        status: TaskStatus::Pending,
+        rows_processed: 0,
+        total_rows: 0,
+        rows_skipped: 0,
+        last_offset: 0,
+        batch_size: 10000,
+        created_at: Utc::now().to_rfc3339(),
+        started_at: None,
+        completed_at: None,
+        error_message: None,
+    };
+    let task_id = task.task_id.clone();
+
+    if let Err(e) = create_task(db.as_ref(), &task) {
+        tracing::warn!(rule_id = %rule.rule_id, error = %e, "创建调度任务失败");
+        return;
+    }
+
+    // clone Arc<PksDb> 传入 spawn（迁移执行器需要 owned Arc）
+    let db_clone = Arc::clone(&db);
+    let source = rule.source.clone();
+    let format = rule.format.clone();
+    let target = rule.target_table.clone();
+    let notify_url = rule.notify_url.clone();
+    let max_retries = rule.max_retries.max(0) as usize;
+    let retry_backoff = rule.retry_backoff_secs.max(0) as u64;
+    let timestamp_field = rule.timestamp_field.clone();
+    let rule_id = rule.rule_id.clone();
+
+    tokio::spawn(async move {
+        let executor = MigrationExecutor::new(db_clone.clone());
+        let mut attempt = 0usize;
+        let mut last_err = String::new();
+        let mut status = TaskStatus::Failed;
+        let mut rows_processed = 0i64;
+
+        while attempt <= max_retries {
+            if attempt > 0 {
+                let backoff = retry_backoff * (1u64 << (attempt - 1));
+                tracing::info!(task_id = %task_id, attempt, backoff_secs = backoff, "重试等待中...");
+                tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+            }
+
+            match executor
+                .execute_import(&task_id, &source, &format, &target, write_mode)
+                .await
+            {
+                Ok(stats) => {
+                    rows_processed = stats.rows_copied;
+                    status = TaskStatus::Completed;
+                    tracing::info!(task_id = %task_id, rows = rows_processed, "调度任务完成");
+
+                    // 增量同步成功后更新 last_sync_time
+                    if rule.incremental
+                        && timestamp_field.is_some()
+                        && rows_processed > 0
+                    {
+                        let new_sync_time = Utc::now().to_rfc3339();
+                        let _ = update_schedule_last_sync(db_clone.as_ref(), &rule_id, &new_sync_time);
+                    }
+                    break;
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                    status = TaskStatus::Failed;
+                    tracing::warn!(task_id = %task_id, attempt, error = %last_err, "调度任务执行失败");
+                    attempt += 1;
+                }
+            }
+        }
+
+        // 最终状态写入
+        let _ = update_task_status(db_clone.as_ref(), &task_id, status);
+
+        // 通知 webhook
+        if let Some(url) = notify_url {
+            let payload = serde_json::json!({
+                "task_id": task_id,
+                "status": status.as_str(),
+                "error": if status == TaskStatus::Completed { None } else { Some(last_err) },
+                "rows_processed": rows_processed,
+            });
+            if let Err(e) = notify_webhook(&url, &payload).await {
+                tracing::warn!(task_id = %task_id, url = %url, error = %e, "通知 webhook 失败");
+            }
+        }
+    });
+}
+
+// ===== 辅助函数 =====
+
+fn hash_key(s: &str) -> i64 {
+    s.bytes().map(|b| b as i64).fold(0i64, |a, b| a.wrapping_add(b))
+}
+
+fn rule_to_values(rule: &ScheduleRule) -> HashMap<String, serde_json::Value> {
+    use serde_json::json;
+    HashMap::from([
+        ("rule_id".into(), json!(rule.rule_id)),
+        ("name".into(), json!(rule.name)),
+        ("cron".into(), json!(rule.cron)),
+        ("source".into(), json!(rule.source)),
+        ("format".into(), json!(rule.format)),
+        ("target_table".into(), json!(rule.target_table)),
+        ("write_mode".into(), json!(rule.write_mode)),
+        ("enabled".into(), json!(rule.enabled)),
+        ("incremental".into(), json!(rule.incremental)),
+        ("timestamp_field".into(), rule.timestamp_field.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
+        ("last_sync_time".into(), rule.last_sync_time.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
+        ("max_retries".into(), json!(rule.max_retries)),
+        ("retry_backoff_secs".into(), json!(rule.retry_backoff_secs)),
+        ("notify_url".into(), rule.notify_url.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
+        ("last_run_at".into(), rule.last_run_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
+        ("created_at".into(), json!(rule.created_at)),
+    ])
+}
+
+fn values_to_rule(map: &HashMap<String, CompactValue>) -> PksResult<ScheduleRule> {
+    let get_str = |k: &str| map.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let get_opt_str = |k: &str| {
+        map.get(k).and_then(|v| {
+            if v.is_null() { None } else { v.as_str().map(|s| s.to_string()) }
+        })
+    };
+    let get_bool = |k: &str| map.get(k).and_then(|v| v.as_bool()).unwrap_or(true);
+    let get_i64 = |k: &str| map.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+
+    Ok(ScheduleRule {
+        rule_id: get_str("rule_id"),
+        name: get_str("name"),
+        cron: get_str("cron"),
+        source: get_str("source"),
+        format: get_str("format"),
+        target_table: get_str("target_table"),
+        write_mode: get_str("write_mode"),
+        enabled: get_bool("enabled"),
+        incremental: get_bool("incremental"),
+        timestamp_field: get_opt_str("timestamp_field"),
+        last_sync_time: get_opt_str("last_sync_time"),
+        max_retries: get_i64("max_retries") as i32,
+        retry_backoff_secs: get_i64("retry_backoff_secs") as i32,
+        notify_url: get_opt_str("notify_url"),
+        last_run_at: get_opt_str("last_run_at"),
+        created_at: get_str("created_at"),
+    })
+}
+
+fn row_to_map(row: &crate::storage::pks_backend::Row) -> HashMap<String, CompactValue> {
+    row.field_names
+        .iter()
+        .zip(row.values.iter())
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+// ===== 测试 =====
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cron_star_matches_anything() {
+        let dt = "2026-08-02T14:30:00Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(cron_match("* * * * *", &dt).unwrap(), "* * * * * 应匹配任意时间");
+    }
+
+    #[test]
+    fn cron_fixed_minute() {
+        let dt = "2026-08-02T14:30:00Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(cron_match("30 * * * *", &dt).unwrap(), "30 分应匹配");
+        assert!(!cron_match("31 * * * *", &dt).unwrap(), "31 分不应匹配");
+    }
+
+    #[test]
+    fn cron_step() {
+        let dt = "2026-08-02T14:30:00Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(cron_match("*/15 * * * *", &dt).unwrap(), "*/15 应匹配 30 分");
+        let dt2 = "2026-08-02T14:31:00Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(!cron_match("*/15 * * * *", &dt2).unwrap(), "*/15 不应匹配 31 分");
+    }
+
+    #[test]
+    fn cron_range() {
+        let dt = "2026-08-02T14:30:00Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(cron_match("* 9-17 * * *", &dt).unwrap(), "9-17 时应匹配 14 时");
+        let dt2 = "2026-08-02T18:30:00Z".parse::<DateTime<Utc>>().unwrap();
+        assert!(!cron_match("* 9-17 * * *", &dt2).unwrap(), "9-17 时不应匹配 18 时");
+    }
+
+    #[test]
+    fn cron_invalid() {
+        assert!(cron_match("* * *", &Utc::now()).is_err(), "3 字段应报错");
+        assert!(cron_match("*/0 * * * *", &Utc::now()).is_err(), "步进 0 应报错");
+    }
+
+    #[test]
+    fn schedule_crud() {
+        let db = PksDb::open_memory().unwrap();
+        let rule = ScheduleRule {
+            rule_id: "rule_test_1".into(),
+            name: "每日报表导入".into(),
+            cron: "0 2 * * *".into(),
+            source: "/data/report.csv".into(),
+            format: "csv".into(),
+            target_table: "daily_report".into(),
+            write_mode: "overwrite".into(),
+            enabled: true,
+            last_run_at: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            incremental: false,
+            timestamp_field: None,
+            last_sync_time: None,
+            max_retries: 0,
+            retry_backoff_secs: 0,
+            notify_url: None,
+        };
+
+        create_schedule(&db, &rule).unwrap();
+        let loaded = get_schedule(&db, "rule_test_1").unwrap().unwrap();
+        assert_eq!(loaded.name, "每日报表导入");
+        assert_eq!(loaded.cron, "0 2 * * *");
+
+        let list = list_schedules(&db).unwrap();
+        assert_eq!(list.len(), 1);
+
+        assert!(delete_schedule(&db, "rule_test_1").unwrap());
+        assert!(get_schedule(&db, "rule_test_1").unwrap().is_none());
+    }
+}

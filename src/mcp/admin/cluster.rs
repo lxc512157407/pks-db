@@ -28,13 +28,13 @@ pub fn handle_cluster_info(server: &McpServer) -> Result<Response<Full<Bytes>>, 
             let nodes: Vec<serde_json::Value> = stats
                 .match_index
                 .keys()
-                .map(|id| json!({ "id": id }))
+                .map(|id| json!({ "id": id.0 }))
                 .collect();
 
             let data = json!({
                 "enabled": true,
                 "role": format!("{:?}", stats.role),
-                "is_leader": stats.is_leader,
+                "is_leader": stats.role.is_leader(),
                 "is_single_node": stats.is_single_node,
                 "current_term": stats.current_term,
                 "commit_index": stats.commit_index,

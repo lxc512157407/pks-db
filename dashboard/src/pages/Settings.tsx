@@ -1,0 +1,190 @@
+import { useState } from 'react'
+import { KeyRound, Check, Bot, Zap } from 'lucide-react'
+import { setApiKey, checkApiKey } from '../lib/api'
+import { getLlmConfig, setLlmConfig, clearLlmConfig, LLM_PRESETS } from '../lib/llm'
+
+export default function Settings() {
+  // ── DB API Key ──
+  const [apiKey, setApiKeyVal] = useState(localStorage.getItem('pks_api_key') || '')
+  const [dbSaved, setDbSaved] = useState(false)
+
+  function saveDbKey() {
+    setApiKey(apiKey)
+    setDbSaved(true)
+    setTimeout(() => setDbSaved(false), 3000)
+  }
+
+  // ── LLM Config ──
+  const existing = getLlmConfig()
+  const [llmEndpoint, setLlmEndpoint] = useState(existing?.endpoint || '')
+  const [llmKey, setLlmKey] = useState(existing?.apiKey || '')
+  const [llmModel, setLlmModel] = useState(existing?.model || '')
+  const [llmSaved, setLlmSaved] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState('')
+
+  function saveLlm() {
+    if (!llmEndpoint || !llmModel) return
+    setLlmConfig({ endpoint: llmEndpoint, apiKey: llmKey, model: llmModel })
+    setLlmSaved(true)
+    setTimeout(() => setLlmSaved(false), 3000)
+  }
+
+  function clearLlm() {
+    clearLlmConfig()
+    setLlmEndpoint('')
+    setLlmKey('')
+    setLlmModel('')
+  }
+
+  function applyPreset(preset: typeof LLM_PRESETS[number]) {
+    setLlmEndpoint(preset.endpoint)
+    setLlmModel(preset.model)
+  }
+
+  async function testLlm() {
+    setTesting(true)
+    setTestResult('')
+    try {
+      const url = `${llmEndpoint.replace(/\/$/, '')}/chat/completions`
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${llmKey}` },
+        body: JSON.stringify({
+          model: llmModel,
+          messages: [{ role: 'user', content: 'Hi, reply "ok"' }],
+          max_tokens: 5,
+        }),
+      })
+      if (resp.ok) {
+        const data = await resp.json()
+        const reply = data.choices?.[0]?.message?.content || ''
+        setTestResult(`连接成功！模型回复: "${reply}"`)
+      } else {
+        setTestResult(`失败: HTTP ${resp.status}`)
+      }
+    } catch (e: any) {
+      setTestResult(`错误: ${e.message}`)
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  return (
+    <div className="animate-fade-in space-y-6 max-w-2xl">
+      <h1 className="text-xl font-semibold text-text-primary">连接设置</h1>
+
+      {/* ── 数据库 API Key ── */}
+      <section className="rounded-xl border border-border bg-bg-card p-5 space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+          <KeyRound className="h-4 w-4 text-accent" /> 数据库 API Key
+        </h2>
+        <input type="password" value={apiKey} onChange={(e) => setApiKeyVal(e.target.value)}
+          placeholder="PKS_SERVER_API_KEY 的值..."
+          className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none" />
+        <p className="text-xs text-text-muted">
+          设置环境变量 <code className="rounded bg-bg-hover px-1">PKS_SERVER_API_KEY</code> 的值。留空则不发送 Authorization 头。
+        </p>
+        <div className="flex items-center gap-3">
+          <button onClick={saveDbKey}
+            className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs text-white hover:bg-accent-hover">
+            {dbSaved ? <Check className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
+            {dbSaved ? '已保存' : '保存'}
+          </button>
+          {checkApiKey() && (
+            <span className="flex items-center gap-1 text-xs text-success"><Check className="h-3 w-3" /> 已配置</span>
+          )}
+        </div>
+      </section>
+
+      {/* ── LLM 模型配置 ── */}
+      <section className="rounded-xl border border-border bg-bg-card p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+            <Bot className="h-4 w-4 text-accent" /> AI 模型配置
+            <span className="rounded bg-accent-dim px-1.5 py-0.5 text-[10px] text-accent">Copilot 引擎</span>
+          </h2>
+          {getLlmConfig() && (
+            <button onClick={clearLlm} className="text-xs text-text-muted hover:text-danger">清除</button>
+          )}
+        </div>
+
+        <p className="text-xs text-text-muted">
+          配置 LLM 后，Copilot 对话窗口将接入 AI 模型，自动发现并调用数据库 MCP 工具，
+          实现 AI 原生的智能对话。兼容任何 OpenAI-compatible API。
+        </p>
+
+        {/* 预设快捷 */}
+        <div className="flex flex-wrap gap-2">
+          {LLM_PRESETS.map((p) => (
+            <button key={p.label} onClick={() => applyPreset(p)}
+              className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                llmEndpoint === p.endpoint
+                  ? 'border-accent bg-accent-dim text-accent'
+                  : 'border-border bg-bg-panel text-text-secondary hover:border-accent'
+              }`}>
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Endpoint */}
+        <div className="space-y-1.5">
+          <label className="text-xs font-medium text-text-secondary">API Endpoint</label>
+          <input value={llmEndpoint} onChange={(e) => setLlmEndpoint(e.target.value)}
+            placeholder="https://api.openai.com/v1"
+            className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none" />
+        </div>
+
+        {/* API Key */}
+        <div className="space-y-1.5">
+          <label className="text-xs font-medium text-text-secondary">API Key</label>
+          <input type="password" value={llmKey} onChange={(e) => setLlmKey(e.target.value)}
+            placeholder="sk-..."
+            className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none" />
+          <p className="text-[11px] text-text-muted">本地模型（如 Ollama）可留空</p>
+        </div>
+
+        {/* Model */}
+        <div className="space-y-1.5">
+          <label className="text-xs font-medium text-text-secondary">模型名称</label>
+          <input value={llmModel} onChange={(e) => setLlmModel(e.target.value)}
+            placeholder="gpt-4o-mini"
+            className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none" />
+        </div>
+
+        {/* 操作按钮 */}
+        <div className="flex items-center gap-3">
+          <button onClick={saveLlm} disabled={!llmEndpoint || !llmModel}
+            className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs text-white hover:bg-accent-hover disabled:opacity-40">
+            {llmSaved ? <Check className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
+            {llmSaved ? '已保存' : '保存配置'}
+          </button>
+          <button onClick={testLlm} disabled={!llmEndpoint || !llmModel || testing}
+            className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-panel px-4 py-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-40">
+            <Zap className="h-3.5 w-3.5" /> {testing ? '测试中...' : '测试连接'}
+          </button>
+          {getLlmConfig() && !testing && (
+            <span className="flex items-center gap-1 text-xs text-success"><Check className="h-3 w-3" /> 已启用</span>
+          )}
+        </div>
+
+        {/* 测试结果 */}
+        {testResult && (
+          <div className={`rounded-lg px-3 py-2 text-xs ${testResult.startsWith('连接成功') ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'}`}>
+            {testResult}
+          </div>
+        )}
+
+        {/* 说明 */}
+        <div className="rounded-lg bg-bg-base p-3 text-[11px] text-text-muted">
+          <p className="mb-1 font-medium text-text-secondary">工作原理：</p>
+          <p>1. Copilot 自动通过 MCP <code className="rounded bg-bg-hover px-0.5">tools/list</code> 发现数据库工具</p>
+          <p>2. 用户消息 + 工具清单一并发给 LLM</p>
+          <p>3. LLM 通过 Function Calling 自主调用 DSQP 操作</p>
+          <p>4. 执行结果回传 LLM，生成自然语言回复</p>
+        </div>
+      </section>
+    </div>
+  )
+}

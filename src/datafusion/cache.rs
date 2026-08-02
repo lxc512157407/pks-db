@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-// 为AST模式缓存导入sqlparser
+#[cfg(feature = "sql-compat")]
 use sqlparser::ast::Statement;
 
 /// 默认 TTL（秒）：复杂查询结果默认缓存 5 分钟。
@@ -42,11 +42,13 @@ pub struct DataFusionCache {
     /// 精确 SQL → 结果批次（Arc 包裹，克隆廉价）。
     execution: Cache<String, Arc<Vec<RecordBatch>>>,
     /// SQL模式 → 解析后的AST（复用解析结果）
-    ast_pattern: Cache<String, Arc<sqlparser::ast::Statement>>,
+    #[cfg(feature = "sql-compat")]
+    ast_pattern: Cache<String, Arc<Statement>>,
     /// 表 → 缓存键的反查映射（供 Phase 3 按表失效；Phase 2 仅记录）。
     table_keys: RwLock<std::collections::HashMap<String, Vec<String>>>,
     hits: AtomicU64,
     misses: AtomicU64,
+    #[cfg(feature = "sql-compat")]
     ast_hits: AtomicU64, // 模式缓存命中统计
 }
 
@@ -64,6 +66,7 @@ impl DataFusionCache {
                 .time_to_live(Duration::from_secs(ttl_secs))
                 .initial_capacity(128)
                 .build(),
+            #[cfg(feature = "sql-compat")]
             ast_pattern: Cache::builder()
                 .max_capacity(max_entries / 2) // 模式缓存容量较小
                 .time_to_live(Duration::from_secs(ttl_secs * 2)) // 模式缓存TTL更长
@@ -72,6 +75,7 @@ impl DataFusionCache {
             table_keys: RwLock::new(std::collections::HashMap::new()),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
+            #[cfg(feature = "sql-compat")]
             ast_hits: AtomicU64::new(0),
         }
     }
@@ -100,9 +104,12 @@ impl DataFusionCache {
     /// 清空全部缓存（包括执行缓存和模式缓存）。
     pub fn invalidate_all(&self) {
         self.execution.invalidate_all();
-        self.ast_pattern.invalidate_all();
+        #[cfg(feature = "sql-compat")]
+        {
+            self.ast_pattern.invalidate_all();
+            self.ast_pattern.run_pending_tasks();
+        }
         self.execution.run_pending_tasks();
-        self.ast_pattern.run_pending_tasks();
         if let Ok(mut map) = self.table_keys.write() {
             map.clear();
         }
@@ -125,6 +132,7 @@ impl DataFusionCache {
     }
 
     /// 🎯 新增：获取AST模式缓存
+    #[cfg(feature = "sql-compat")]
     pub fn get_ast_pattern(&self, pattern: &str) -> Option<Arc<Statement>> {
         let v = self.ast_pattern.get(pattern);
         if v.is_some() {
@@ -134,6 +142,7 @@ impl DataFusionCache {
     }
 
     /// 🎯 新增：存入AST模式缓存
+    #[cfg(feature = "sql-compat")]
     pub fn put_ast_pattern(&self, pattern: String, stmt: Arc<Statement>) {
         self.ast_pattern.insert(pattern, stmt);
     }
@@ -143,7 +152,10 @@ impl DataFusionCache {
         CacheStats {
             hits: self.hits.load(Ordering::Relaxed),
             misses: self.misses.load(Ordering::Relaxed),
+            #[cfg(feature = "sql-compat")]
             ast_hits: self.ast_hits.load(Ordering::Relaxed),
+            #[cfg(not(feature = "sql-compat"))]
+            ast_hits: 0,
         }
     }
 }

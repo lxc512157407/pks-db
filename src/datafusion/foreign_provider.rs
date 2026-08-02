@@ -1,0 +1,283 @@
+//! `ForeignTableProvider` — 把外部数据源（CSV/Parquet/JSON/外部数据库）适配成 DataFusion 数据源。
+//!
+//! ## 设计定位（plans/2.dashboard数据导入导出.md）
+//!
+//! 这是**双路径接入**（一次性迁移 / 联邦查询）的核心抽象：
+//! - **路径A（一次性迁移）**：用 ForeignTableProvider 读外部数据，通过 CopyEngine 全量复制到 PKS。
+//! - **路径B（联邦查询）**：用户查询外部表时，由 ForeignTableProvider 委托内部 provider 查询外部源；
+//!   QueryRouter 同时异步触发 CopyEngine 把命中的数据按需复制到 PKS。
+//!
+//! ## 委托模式
+//!
+//! ForeignTableProvider 是**透明包装器**（delegate pattern）：包装一个内部 TableProvider
+//! （DataFusion 自带的 ListingTable / PostgresTableProvider / 任意 TableProvider），
+//! 附加本地化元数据。实际查询委托给内部 provider。
+//!
+//! 这种设计的优势：
+//! 1. 复用 DataFusion 已有的 CSV/Parquet/JSON/PG/MySQL TableProvider 实现，零重写。
+//! 2. 元数据通过 `Arc<ForeignTableMeta>` 单独管理，与查询路径解耦。
+//! 3. 本地化完成后可通过 `swap_to_local()` 切换到 PKS 本地表 provider。
+
+use crate::datafusion::pks_provider::PksTableProvider;
+use async_trait::async_trait;
+use datafusion::arrow::datatypes::SchemaRef;
+use datafusion::catalog::{Session, TableProvider};
+use datafusion::common::Result;
+use datafusion::logical_expr::{TableProviderFilterPushDown, TableType};
+use datafusion::physical_plan::ExecutionPlan;
+use datafusion::logical_expr::Expr;
+use std::any::Any;
+use std::sync::{Arc, RwLock};
+
+/// 外部数据源类型。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub enum ExternalSourceKind {
+    /// CSV 文件（DataFusion ListingTable）。
+    Csv { path: String },
+    /// Parquet 文件（DataFusion ListingTable）。
+    Parquet { path: String },
+    /// JSON 文件（DataFusion ListingTable）。
+    Json { path: String },
+    /// Arrow IPC 文件。
+    Arrow { path: String },
+    /// PostgreSQL（DataFusion PostgresTableProvider，需要 datafusion-postgres crate）。
+    Postgres { conn_str: String, schema: String, table: String },
+    /// MySQL（DataFusion MySQLTableProvider）。
+    MySql { conn_str: String, schema: String, table: String },
+    /// SQLite（DataFusion SQLiteTableProvider）。
+    Sqlite { path: String, table: String },
+    /// 通用 ODBC/JDBC（达梦/金仓等国产库走 PG/MySQL 兼容协议）。
+    Generic { conn_str: String, table: String },
+}
+
+impl ExternalSourceKind {
+    /// 人类可读描述。
+    pub fn description(&self) -> String {
+        match self {
+            Self::Csv { path } => format!("CSV:{}", path),
+            Self::Parquet { path } => format!("Parquet:{}", path),
+            Self::Json { path } => format!("JSON:{}", path),
+            Self::Arrow { path } => format!("Arrow:{}", path),
+            Self::Postgres { schema, table, .. } => format!("PostgreSQL:{}.{}", schema, table),
+            Self::MySql { schema, table, .. } => format!("MySQL:{}.{}", schema, table),
+            Self::Sqlite { table, .. } => format!("SQLite:{}", table),
+            Self::Generic { table, .. } => format!("Generic:{}", table),
+        }
+    }
+}
+
+/// 外部表的本地化进度元数据。
+///
+/// 由 `__foreign_tables` 系统表持久化（Phase 1-4），由 CopyEngine 更新。
+/// QueryRouter 在查询时读取此元数据决定路由：
+/// - `localized = true` → 路由到 PKS 本地表（DSQP 快路径）
+/// - `localized = false` → 委托给内部 provider 查询外部源（DataFusion 路径）
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ForeignTableMeta {
+    /// 注册时分配的源标识（如 `pg_orders_db`）。
+    pub source_id: String,
+    /// 源表全名（如 `public.orders`）。
+    pub source_table: String,
+    /// 本地化后的 PKS 表名（如 `orders`）。
+    pub pks_table: String,
+    /// 外部源类型描述。
+    pub kind: Option<ExternalSourceKind>,
+    /// 是否已 100% 本地化到 PKS。
+    pub localized: bool,
+    /// 已复制行数（QueryRouter 监控用）。
+    pub rows_copied: i64,
+    /// 外部表总行数（用于计算本地化百分比，可能为 0 表示未知）。
+    pub row_count: i64,
+    /// 最后一次联邦查询时间（RFC3339）。
+    pub last_query_at: Option<String>,
+    /// 最后一次本地化复制时间（RFC3339）。
+    pub last_copy_at: Option<String>,
+}
+
+impl ForeignTableMeta {
+    /// 本地化百分比（0.0~1.0）。row_count 为 0 时返回 0。
+    pub fn localization_ratio(&self) -> f64 {
+        if self.row_count <= 0 {
+            return 0.0;
+        }
+        (self.rows_copied as f64 / self.row_count as f64).clamp(0.0, 1.0)
+    }
+}
+
+/// 外部数据源的 DataFusion 适配器。
+///
+/// 通过委托模式包装内部 TableProvider。本地化未完成时查询委托给内部 provider；
+/// 本地化完成后可通过 `swap_to_local()` 切换为 PKS 本地表 provider。
+pub struct ForeignTableProvider {
+    /// 内部 provider（线程安全可替换：未本地化时是外部源，本地化后替换为 PKS provider）。
+    inner: RwLock<Arc<dyn TableProvider>>,
+    /// 元数据（与 `__foreign_tables` 系统表对应）。
+    meta: Arc<RwLock<ForeignTableMeta>>,
+}
+
+impl std::fmt::Debug for ForeignTableProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let meta = self.meta.read().map(|m| m.source_table.clone()).unwrap_or_default();
+        f.debug_struct("ForeignTableProvider")
+            .field("source_table", &meta)
+            .finish()
+    }
+}
+
+impl ForeignTableProvider {
+    /// 创建外部表 provider。
+    ///
+    /// - `inner`：DataFusion 自带的 provider（ListingTable / PostgresTableProvider / ...）。
+    /// - `meta`：本地化元数据（初始状态通常 `localized = false`）。
+    pub fn new(inner: Arc<dyn TableProvider>, meta: ForeignTableMeta) -> Self {
+        Self {
+            inner: RwLock::new(inner),
+            meta: Arc::new(RwLock::new(meta)),
+        }
+    }
+
+    /// 元数据句柄（供 QueryRouter / CopyEngine 读写）。
+    pub fn meta_handle(&self) -> Arc<RwLock<ForeignTableMeta>> {
+        Arc::clone(&self.meta)
+    }
+
+    /// 本地化完成后，把内部 provider 切换为 PKS 本地表。
+    ///
+    /// 切换后，后续查询会走 PKS DSQP 快路径（因为内部 provider 是 PksTableProvider）。
+    /// 同时把元数据的 `localized` 标记为 true。
+    pub fn swap_to_local(&self, pks_provider: Arc<PksTableProvider>) -> Result<()> {
+        let mut inner = self
+            .inner
+            .write()
+            .map_err(|e| datafusion::common::DataFusionError::External(
+                format!("ForeignTableProvider inner lock poisoned: {e}").into(),
+            ))?;
+        *inner = pks_provider;
+        if let Ok(mut m) = self.meta.write() {
+            m.localized = true;
+        }
+        Ok(())
+    }
+
+    /// 当前内部 provider 的引用（供调试/统计用）。
+    pub fn current_inner(&self) -> Arc<dyn TableProvider> {
+        self.inner
+            .read()
+            .map(|g| Arc::clone(&*g))
+            .unwrap_or_else(|_| {
+                // 锁中毒时返回一个空占位（极端情况，不应该发生）
+                panic!("ForeignTableProvider inner lock poisoned")
+            })
+    }
+}
+
+#[async_trait]
+impl TableProvider for ForeignTableProvider {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn schema(&self) -> SchemaRef {
+        // 委托给内部 provider（无论本地化与否，schema 应保持一致）
+        self.current_inner().schema()
+    }
+
+    fn table_type(&self) -> TableType {
+        // 始终报告为 Base（外部源在 DataFusion 视角下是物理表）
+        TableType::Base
+    }
+
+    async fn scan(
+        &self,
+        state: &dyn Session,
+        projection: Option<&Vec<usize>>,
+        filters: &[Expr],
+        limit: Option<usize>,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        // 委托给内部 provider：未本地化时是外部源查询；本地化后是 PKS 本地表查询。
+        // 路由决策（是否触发按需复制）由 QueryRouter 在更上层做，这里保持透明委托。
+        self.current_inner()
+            .scan(state, projection, filters, limit)
+            .await
+    }
+
+    fn supports_filters_pushdown(
+        &self,
+        filters: &[&Expr],
+    ) -> Result<Vec<TableProviderFilterPushDown>> {
+        // 委托给内部 provider（外部源可能支持下推，PKS 本地表也支持下推）
+        self.current_inner().supports_filters_pushdown(filters)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::datasource::MemTable;
+
+    fn dummy_mem_table() -> Arc<dyn TableProvider> {
+        let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
+        Arc::new(MemTable::try_new(schema, vec![]).unwrap())
+    }
+
+    #[test]
+    fn meta_localization_ratio() {
+        let mut m = ForeignTableMeta::default();
+        m.row_count = 100;
+        m.rows_copied = 50;
+        assert_eq!(m.localization_ratio(), 0.5);
+
+        m.rows_copied = 100;
+        assert_eq!(m.localization_ratio(), 1.0);
+
+        m.rows_copied = 150; // 超过 row_count 应 clamp 到 1.0
+        assert_eq!(m.localization_ratio(), 1.0);
+
+        // row_count = 0 时返回 0
+        let m2 = ForeignTableMeta::default();
+        assert_eq!(m2.localization_ratio(), 0.0);
+    }
+
+    #[test]
+    fn provider_delegates_schema() {
+        let meta = ForeignTableMeta {
+            source_id: "test".into(),
+            source_table: "public.t".into(),
+            pks_table: "t".into(),
+            ..Default::default()
+        };
+        let provider = ForeignTableProvider::new(dummy_mem_table(), meta);
+        let schema = provider.schema();
+        assert_eq!(schema.fields().len(), 1);
+        assert_eq!(schema.field(0).name(), "id");
+    }
+
+    #[test]
+    fn source_kind_description() {
+        let csv = ExternalSourceKind::Csv { path: "/tmp/a.csv".into() };
+        assert_eq!(csv.description(), "CSV:/tmp/a.csv");
+
+        let pg = ExternalSourceKind::Postgres {
+            conn_str: "postgres://...".into(),
+            schema: "public".into(),
+            table: "users".into(),
+        };
+        assert_eq!(pg.description(), "PostgreSQL:public.users");
+    }
+
+    #[tokio::test]
+    async fn provider_scan_delegates_to_inner() {
+        let meta = ForeignTableMeta::default();
+        let provider = ForeignTableProvider::new(dummy_mem_table(), meta);
+
+        // 用 DataFusion SessionContext 构造一个空查询
+        let ctx = datafusion::prelude::SessionContext::new();
+        let state = ctx.state();
+        let plan = provider
+            .scan(&state, None, &[], None)
+            .await
+            .expect("空表 scan 应成功");
+        assert!(plan.schema().fields().len() == 1);
+    }
+}

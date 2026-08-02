@@ -20,16 +20,52 @@
 //! - [`router`]：`PksSqlRouter`，DSQP / DataFusion 双路由（需同时启用 `sql-compat`）。
 
 pub mod arrow_conv;
+pub mod copy_engine;
+#[cfg(feature = "sql-compat")]
 pub mod cache;
 pub mod context;
+pub mod file_reader;
+pub mod foreign_provider;
+pub mod mapping_engine;
+pub mod migration_executor;
+pub mod migration_scheduler;
+pub mod migration_tasks;
 pub mod pks_provider;
+pub mod verification;
 #[cfg(feature = "sql-compat")]
 pub mod router;
 #[cfg(feature = "sql-compat")]
 pub mod router_utils;
 
+#[cfg(feature = "sql-compat")]
 pub use cache::{CacheStats, DataFusionCache};
 pub use context::PksSessionContext;
+pub use copy_engine::{
+    CopyEngine, CopyStats, SYS_FOREIGN_TABLES, WriteMode, ensure_foreign_tables_table,
+    load_foreign_tables, persist_foreign_table_meta,
+};
+pub use file_reader::PreviewResult;
+pub use foreign_provider::{ExternalSourceKind, ForeignTableMeta, ForeignTableProvider};
+pub use mapping_engine::{
+    apply_mapping, apply_mapping_with_defaults, delete_template, ensure_mapping_templates_table,
+    list_templates, load_template, record_template_use, save_template, FieldMapping,
+    MappingEngine, MappingResult, MappingTemplate, RiskLevel, SourceFieldInfo, TransformRule,
+    SYS_MAPPING_TEMPLATES,
+};
+pub use migration_tasks::{
+    create_task, create_version, delete_task, ensure_versions_table, fail_task, generate_task_id,
+    get_task, get_version, list_tasks, list_versions, migration_tasks_entity_def,
+    update_task_progress, update_task_status, MigrationTask, MigrationVersion, SYS_MIGRATION_TASKS,
+    SYS_MIGRATION_VERSIONS, TaskStatus,
+};
+pub use migration_executor::MigrationExecutor;
+pub use migration_scheduler::{
+    create_schedule, cron_match, delete_schedule, ensure_schedules_table, get_schedule,
+    list_schedules, start_scheduler, ScheduleRule, SYS_MIGRATION_SCHEDULES,
+};
 pub use pks_provider::PksTableProvider;
+pub use verification::{
+    verify_migration, SampleComparison, SampleStatus, VerificationReport, VerificationStatus,
+};
 #[cfg(feature = "sql-compat")]
-pub use router::{PksSqlRouter, RouteResult};
+pub use router::{ForeignLocalizationInfo, PksSqlRouter, RouteResult};

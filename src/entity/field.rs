@@ -133,6 +133,11 @@ pub struct FieldDef {
     /// 适用于 title / content / description 等文本字段。
     #[serde(default)]
     pub embed: bool,
+    /// 字符串字段的最大长度限制（仅对 FieldType::String / Bytes 有意义）。
+    /// 设定时，字段映射引擎会检测源数据超长 → LengthTruncation 风险。
+    /// None 表示无限制（默认）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<usize>,
 }
 
 impl Default for FieldDef {
@@ -148,6 +153,7 @@ impl Default for FieldDef {
             indexed: false,
             zone_map: false,
             embed: false,
+            max_length: None,
         }
     }
 }

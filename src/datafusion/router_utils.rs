@@ -161,6 +161,22 @@ pub fn expr_has_function(e: &Expr) -> bool {
     }
 }
 
+/// 从 SELECT 语句中提取 WHERE 条件字符串（用于联邦查询按需本地化）。
+///
+/// 仅处理简单单表 SELECT；复杂查询（JOIN/子查询等）返回 None。
+/// 返回的字符串可直接用于 `CopyEngine::copy_where` 的 condition 参数。
+pub fn extract_where_clause(sql: &str) -> Option<String> {
+    let stmts = crate::sql_compat::parser::parse_sql(sql).ok()?;
+    let stmt = stmts.into_iter().next()?;
+    let Statement::Query(query) = stmt else { return None; };
+    let SetExpr::Select(select) = &*query.body else { return None; };
+    // 仅单表查询才按需复制（多表 JOIN 无法简单映射 condition）
+    if select.from.len() != 1 {
+        return None;
+    }
+    select.selection.as_ref().map(|expr| expr.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

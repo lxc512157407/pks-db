@@ -1,5 +1,26 @@
 # PKS-DB 更新日志
 
+## v0.8.4 (2026-08-03) — 迁移调度增强 + 版本管理
+
+### Plan3 §7 调度器增强
+- **增量同步**：`ScheduleRule` 新增 `incremental` + `timestamp_field` + `last_sync_time`，自动生成 `WHERE field > last_sync_time`
+- **失败重试**：`max_retries` + `retry_backoff_secs`，指数退避 `backoff * 2^(attempt-1)`
+- **Webhook 通知**：`notify_url`，任务完成后 POST JSON 到指定 URL
+- **前端表单**：`/migration-schedules` 新建规则支持增量/重试/通知字段
+
+### Plan3 §9 迁移版本管理
+- **MigrationVersion 实体**：新增 `__migration_versions` 系统表，记录每次成功导入
+- **版本自动生成**：任务 Completed 后自动写入版本记录（`rollback_script`、`note`）
+- **API**：`GET /api/migration/versions?target_table=xxx`
+- **前端页面**：`/migration-versions` 按表筛选 + 版本详情
+
+### 其他修复
+- **Parquet 导出**：替换假 IPC StreamWriter 为真 `parquet::arrow::ArrowWriter`
+- **rows_skipped 统计**：`write_batch_isolating_errors` 逐行回退，真实统计跳过行数
+- **total_rows 探测**：`count_source_rows` 在导入前填充 `task.total_rows`，进度条百分比有效
+
+---
+
 ## v0.8.3 (2026-07-03) — DSQP 规范完整性修复 + 文档一致性
 
 ### DSQP 规范修复
