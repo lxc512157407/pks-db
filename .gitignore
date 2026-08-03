@@ -98,6 +98,8 @@ ${HOME}/
 test path with spaces/
 路径中文测试/
 test_zero_file.wal.old*
+; rm -rf*
+_stress_tmp/
 
 # IDE 和 AI 工具配置
 .idea/

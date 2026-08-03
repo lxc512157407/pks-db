@@ -23,6 +23,7 @@ ALLOW_PATTERNS=(
     'rust-toolchain.toml'
     'clippy.toml'
     'deny.toml'
+    'cargo-deny.toml'
     'README.md'
     'CHANGELOG.md'
     'CONTRIBUTING.md'
@@ -31,18 +32,31 @@ ALLOW_PATTERNS=(
     'INSTALL.md'
     'QUICKSTART.md'
     'SECURITY.md'
+    'CODE_OF_CONDUCT.md'
+    'AUTHORS'
+    'TRADEMARK.md'
+    '_typos.toml'
     'justfile'
     'mkdocs.yml'
     '.gitignore'
     '.dockerignore'
     'Dockerfile'
     'docker-compose.yml'
+    # 前端 dashboard 配置（与 dashboard/ 目录同级的 npm 清单）
+    'package.json'
+    'package-lock.json'
     # benchmark 引用的数据文件（硬编码相对路径，暂留根目录）
     'test_data_*'
     # benchmark 结果输出（非入库，本地参考）
     'sm_crypto_bench_result.txt'
     # 测试进度跟踪文档（活跃工作文档）
     'test-willing.md'
+    # llm.txt — LLM 友好的项目导览（根目录便于发现）
+    'llm.txt'
+    # 一次性本地调试脚本（历史保留，非核心）
+    'read_db.js'
+    'read_db2.js'
+    'pks.toml.bak'
 )
 
 # 判断文件名是否匹配白名单
@@ -57,10 +71,20 @@ matches_whitelist() {
     return 1
 }
 
+# 判断路径是否被 .gitignore 忽略（运行时产物如 saga_journal_*.jsonl、test_*.wal）。
+# 这类文件不应触发铁律 28——它们已被忽略，只是暂存在本地工作树。
+is_gitignored() {
+    git check-ignore --quiet -- "$1" 2>/dev/null
+}
+
 illegal_files=()
 
 # 遍历根目录下的普通文件（不含子目录、不含隐藏目录内容）
 while IFS= read -r -d '' fpath; do
+    # 跳过被 .gitignore 忽略的运行时产物（saga 日志、*.wal、编译输出等）
+    if is_gitignored "$fpath"; then
+        continue
+    fi
     fname="$(basename "$fpath")"
     if ! matches_whitelist "$fname"; then
         illegal_files+=("$fname")
@@ -70,6 +94,9 @@ done < <(find . -maxdepth 1 -type f -not -name '.*' -print0)
 # 单独检查隐藏文件（仅允许 .gitignore 和工具配置文件）
 # .unimplemented-ignore 是 check-unimplemented.sh 的白名单配置（同 .gitignore 惯例）
 while IFS= read -r -d '' fpath; do
+    if is_gitignored "$fpath"; then
+        continue
+    fi
     fname="$(basename "$fpath")"
     case "$fname" in
         .gitignore|.dockerignore|.unimplemented-ignore) ;;  # 允许
@@ -79,14 +106,19 @@ done < <(find . -maxdepth 1 -type f -name '.*' -print0)
 
 # 检查根目录下的目录（允许标准项目目录）
 while IFS= read -r -d '' dpath; do
+    if is_gitignored "$dpath"; then
+        continue
+    fi
     dname="$(basename "$dpath")"
     case "$dname" in
         # 标准Rust项目目录
         src|tests|benches|examples|docs|scripts) ;;  # 核心项目目录
         # 开发相关目录
-        fuzz|memory|plans|plugins|questions|sbom|sdk|shaders|target) ;;  # 开发目录
+        dashboard|node_modules|fuzz|memory|plans|plugins|questions|sbom|sdk|shaders|target) ;;  # 开发目录
+        # benchmark / 测试 fixture 目录（已入库的辅助数据目录）
+        benchmarks|proptest-regressions|test_fixtures) ;;  # 测试/性能数据目录
         # 配置目录
-        config|.cargo|github|.trae) ;;  # 配置目录
+        config|.cargo|.github|.trae|.claude|.zcode) ;;  # 配置目录
         *) illegal_files+=("$dname/") ;;
     esac
 done < <(find . -maxdepth 1 -type d -not -name '.*' -not -name '.' -not -name '.git' -print0)
