@@ -64,6 +64,20 @@ impl ExternalSourceKind {
             Self::Generic { table, .. } => format!("Generic:{}", table),
         }
     }
+
+    /// 返回数据库连接串（用于 SSRF 校验）；文件类型返回 None。
+    ///
+    /// `validate_db_conn_str()` 会从 conn_str 提取 host 并校验是否指向内网/回环/云元数据。
+    /// SQLite 以本地文件为数据库，无网络 host，返回 None（等价于放行）。
+    pub fn db_conn_str(&self) -> Option<&str> {
+        match self {
+            Self::Postgres { conn_str, .. }
+            | Self::MySql { conn_str, .. }
+            | Self::Generic { conn_str, .. } => Some(conn_str.as_str()),
+            // 文件类型：CSV/Parquet/JSON/Arrow/SQLite 无网络连接串
+            Self::Csv { .. } | Self::Parquet { .. } | Self::Json { .. } | Self::Arrow { .. } | Self::Sqlite { .. } => None,
+        }
+    }
 }
 
 /// 外部表的本地化进度元数据。

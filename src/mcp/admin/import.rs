@@ -113,7 +113,9 @@ where
             .unwrap_or(0),
         ext
     );
-    let tmp_path = std::path::Path::new("/tmp").join(&tmp_name);
+    // 跨平台临时目录：win32 下落到 %TEMP%，Unix 下落到 /tmp。
+    // 原先硬编码 "/tmp" 在 win32 主机上不可写，导致上传始终失败。
+    let tmp_path = std::env::temp_dir().join(&tmp_name);
 
     if let Err(e) = std::fs::write(&tmp_path, &bytes) {
         return Ok(json_response(
@@ -203,6 +205,17 @@ where
                 StatusCode::BAD_REQUEST,
                 &err("database mode requires: host, database, table"),
             ));
+        }
+
+        // SSRF 防护：拦截数据库连接指向内网/回环/云元数据（Plan2 安全表 P0）
+        // SQLite 以文件为数据库，host 是文件路径，跳过；其余协议校验 host。
+        if db_type.to_lowercase() != "sqlite" {
+            if let Err(e) = crate::net_guard::validate_db_host(host) {
+                return Ok(json_response(
+                    StatusCode::BAD_REQUEST,
+                    &err(&format!("数据库主机校验失败: {e}")),
+                ));
+            }
         }
 
         let conn_str = format!("{db_type}://{user}:{password}@{host}:{port}/{database}");
@@ -442,6 +455,17 @@ where
                 StatusCode::BAD_REQUEST,
                 &err("database mode requires: host, database, table"),
             ));
+        }
+
+        // SSRF 防护：拦截数据库连接指向内网/回环/云元数据（Plan2 安全表 P0）
+        // SQLite 以文件为数据库，host 是文件路径，跳过；其余协议校验 host。
+        if db_type.to_lowercase() != "sqlite" {
+            if let Err(e) = crate::net_guard::validate_db_host(host) {
+                return Ok(json_response(
+                    StatusCode::BAD_REQUEST,
+                    &err(&format!("数据库主机校验失败: {e}")),
+                ));
+            }
         }
 
         let conn_str = format!("{db_type}://{user}:{password}@{host}:{port}/{database}");
@@ -903,6 +927,18 @@ where
         None => None,
     };
 
+    // SSRF 防护：拦截外部数据源连接串指向内网/回环/云元数据（Plan2 安全表 P0）
+    if let Some(ref k) = kind {
+        if let Some(conn_str) = k.db_conn_str() {
+            if let Err(e) = crate::net_guard::validate_db_conn_str(conn_str) {
+                return Ok(json_response(
+                    StatusCode::BAD_REQUEST,
+                    &err(&format!("外部数据源主机校验失败: {e}")),
+                ));
+            }
+        }
+    }
+
     let meta = crate::datafusion::ForeignTableMeta {
         source_id: source_id.into(),
         source_table: source_table.into(),
@@ -1213,25 +1249,25 @@ where
 }
 
 #[cfg(feature = "datafusion-integration")]
-/// POST /api/mapping/templates/{name}/use
+/// POST /api/mapping/templates/use?name=<template_name>
 ///
 /// 记录一次模板套用（use_count += 1，last_used = now）。
+///
+/// 注意：路由注册为固定路径 `/api/mapping/templates/use`（见 http.rs），
+/// 模板名通过 `?name=` 查询参数传递（与 load/delete handler 一致）。
+/// 原实现从 path 末段取名会恒得到 `"use"`，已修复。
 pub async fn handle_template_use<B>(req: Request<B>, server: &McpServer) -> BoxRes
 where
     B: BodyExt + Send + Unpin,
 {
-    let name = req
-        .uri()
-        .path()
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .to_string();
+    let query = req.uri().query().unwrap_or_default();
+    let params = parse_query_params(query);
+    let name = params.get("name").map(|v| v.as_str()).unwrap_or_default();
 
     if name.is_empty() {
         return Ok(json_response(
             StatusCode::BAD_REQUEST,
-            &err("template name is required"),
+            &err("name query parameter is required"),
         ));
     }
 

@@ -165,6 +165,14 @@ impl<'a> CopyEngine<'a> {
 
         // 2. 执行 SELECT
         let sql = format!("SELECT * FROM {} WHERE {}", external_table, condition);
+
+        // 2a. 查询源行数（填充 rows_in_source）。断点续传场景下源行数仍是全量计数。
+        // COUNT 失败时静默回退到 0，前端显示"-"。
+        let source_row_count = self
+            .count_source_rows(external_table, condition)
+            .await
+            .unwrap_or(0);
+
         let batches = self
             .session
             .sql(&sql)
@@ -272,7 +280,7 @@ impl<'a> CopyEngine<'a> {
 
         Ok(CopyStats {
             rows_copied: written,
-            rows_in_source: 0,
+            rows_in_source: source_row_count,
             rows_skipped: skipped_errors,
             elapsed_secs: start.elapsed().as_secs_f64(),
         })
@@ -412,6 +420,14 @@ impl<'a> CopyEngine<'a> {
 
         // 3. 执行 SELECT 获取外部数据
         let sql = format!("SELECT * FROM {} WHERE {}", external_table, condition);
+
+        // 3a. 查询源行数（填充 rows_in_source，供前端"源行数"统计卡展示）。
+        // COUNT 失败时静默回退到流式累计行数（total_rows），不阻塞复制。
+        let source_row_count = self
+            .count_source_rows(external_table, condition)
+            .await
+            .unwrap_or(0);
+
         let batches = self
             .session
             .sql(&sql)
@@ -480,7 +496,12 @@ impl<'a> CopyEngine<'a> {
         let elapsed = start.elapsed().as_secs_f64();
         Ok(CopyStats {
             rows_copied: total_rows,
-            rows_in_source: 0,
+            // 源行数：优先用 COUNT(*) 结果；COUNT 失败或为 0 时回退到流式累计行数
+            rows_in_source: if source_row_count > 0 {
+                source_row_count
+            } else {
+                total_rows
+            },
             rows_skipped: total_skipped,
             elapsed_secs: elapsed,
         })
@@ -496,6 +517,46 @@ impl<'a> CopyEngine<'a> {
             Err(crate::error::PksError::TableNotFound(_)) => Ok(false),
             Err(e) => Err(e),
         }
+    }
+
+    /// 查询外部表满足 condition 的源行数（用于填充 `CopyStats.rows_in_source`）。
+    ///
+    /// 执行 `SELECT COUNT(*) FROM <external_table> WHERE <condition>`，从第一个
+    /// 非空 batch 的首列（Int64）读取计数值。COUNT 查询失败时静默返回 None，
+    /// 调用方回退到流式累计行数，不阻塞主复制流程。
+    async fn count_source_rows(
+        &self,
+        external_table: &str,
+        condition: &str,
+    ) -> Option<i64> {
+        use datafusion::arrow::array::Int64Array;
+
+        // condition 可能含子查询/特殊字符，用括号包裹保证 SQL 合法
+        let sql = format!(
+            "SELECT COUNT(*) AS cnt FROM {} WHERE ({})",
+            external_table, condition
+        );
+        let batches = self.session.sql(&sql).await.ok()?;
+        for batch in &batches {
+            if batch.num_rows() == 0 {
+                continue;
+            }
+            // COUNT(*) 在 DataFusion 中返回 Int64 列
+            use datafusion::arrow::array::Array;
+            let col = batch.column(0);
+            if let Some(arr) = col.as_any().downcast_ref::<Int64Array>() {
+                if arr.len() > 0 {
+                    return Some(arr.value(0));
+                }
+            }
+            // 某些外部源可能返回 Int32/UInt64；尝试数值字符串解析兜底
+            if let Some(s) = col.as_any().downcast_ref::<datafusion::arrow::array::StringArray>() {
+                if s.len() > 0 {
+                    return s.value(0).parse::<i64>().ok();
+                }
+            }
+        }
+        None
     }
 
     /// 从外部表推断 EntityDef（用于自动建表）。
