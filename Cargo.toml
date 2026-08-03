@@ -66,7 +66,7 @@ distributed-grpc = ["distributed", "dep:prost", "dep:reqwest", "http-server"]
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。
-datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers"]
+datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy"]
 # SQL 全栈便捷开关：sql_compat 解析转译（简单→DSQP）+ datafusion 兜底（复杂→DataFusion）。
 sql-full = ["sql-compat", "datafusion-integration"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
@@ -203,6 +203,9 @@ async-trait = { version = "0.1", optional = true }
 parquet = { version = "59", optional = true, default-features = false, features = ["arrow"] }
 # 外部数据库 TableProvider（PG/MySQL/SQLite），默认不启用，按需打包。
 datafusion-table-providers = { version = "0.13", optional = true, default-features = false, features = ["postgres", "mysql", "sqlite"] }
+# secrecy — SecretString 包装，datafusion-table-providers 连接参数类型（PG/MySQL 连接池需要）。
+# 仅 datafusion-integration feature 启用时编译。
+secrecy = { version = "0.10", optional = true }
 
 # CPU 特性检测（RustCrypto 维护），用于 SM9 Fp2 AVX2 优化（Plan 21 §S21.9）
 cpufeatures = "0.2.12"
@@ -230,6 +233,8 @@ pretty_assertions = "1.4.1"
 mockall = "0.14.0"
 # W12：临时文件测试（VectorStore 持久化测试）
 tempfile = "3"
+# Plan 2 SQLite 连接器端到端测试（bundled 静态链接 libsqlite3，无外部依赖）
+rusqlite = { version = "0.37", features = ["bundled"] }
 arbitrary = "1.4.2"
 insta = "1.48.0"
 trybuild = "1.0.116"

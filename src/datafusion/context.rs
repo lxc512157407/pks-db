@@ -215,36 +215,101 @@ impl PksSessionContext {
             ..Default::default()
         };
 
-        // 尝试用 datafusion-table-providers 真正注册 catalog（插件可选）。
-        #[cfg(feature = "datafusion-table-providers")]
+        // 用 datafusion-table-providers 真正注册 catalog（插件可选）。
+        //
+        // 注意：cfg 门禁必须是 `datafusion-integration`（pks-db 自身的 feature），
+        // 而非 `datafusion-table-providers`——后者是依赖名，不是 pks-db feature，
+        // 原写法 `#[cfg(feature = "datafusion-table-providers")]` 永远为 false（死代码）。
+        #[cfg(feature = "datafusion-integration")]
         {
-            use datafusion_table_providers::{
-                mysql::MySQLTableProvider, postgres::PostgresTableProvider, sqlite::SqliteTableProvider,
-            };
+            use datafusion::common::TableReference;
+
+            // 把 conn_str（scheme://user:pass@host:port/db）解析成各 provider 需要的参数 map。
+            // PG/MySQL 连接池接受 HashMap<String, SecretString>，键名 host/user/pass/db/port。
             let provider: Option<Arc<dyn TableProvider>> = match &kind {
                 ExternalSourceKind::Postgres {
-                    conn_str,
-                    schema,
-                    table,
+                    conn_str, table, ..
                 } => {
-                    let p = PostgresTableProvider::try_new(conn_str, schema, table).await?;
-                    Some(p)
+                    let params = parse_conn_str_params(conn_str);
+                    match datafusion_table_providers::postgres::pool::PostgresConnectionPool::new(params).await {
+                        Ok(pool) => {
+                            let factory = datafusion_table_providers::postgres::PostgresTableFactory::new(
+                                Arc::new(pool),
+                            );
+                            match factory
+                                .table_provider(TableReference::bare(table.clone()))
+                                .await
+                            {
+                                Ok(p) => Some(p),
+                                Err(e) => {
+                                    tracing::warn!(error = %e, table = %table, "PostgresTableFactory::table_provider 失败");
+                                    None
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "PostgresConnectionPool::new 失败");
+                            None
+                        }
+                    }
                 }
                 ExternalSourceKind::MySql {
-                    conn_str,
-                    schema,
-                    table,
+                    conn_str, table, ..
                 } => {
-                    let p = MySQLTableProvider::try_new(conn_str, schema, table).await?;
-                    Some(p)
+                    let params = parse_conn_str_params(conn_str);
+                    match datafusion_table_providers::mysql::pool::MySQLConnectionPool::new(params).await {
+                        Ok(pool) => {
+                            let factory = datafusion_table_providers::mysql::MySQLTableFactory::new(
+                                Arc::new(pool),
+                            );
+                            match factory
+                                .table_provider(TableReference::bare(table.clone()))
+                                .await
+                            {
+                                Ok(p) => Some(p),
+                                Err(e) => {
+                                    tracing::warn!(error = %e, table = %table, "MySQLTableFactory::table_provider 失败");
+                                    None
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "MySQLConnectionPool::new 失败");
+                            None
+                        }
+                    }
                 }
                 ExternalSourceKind::Sqlite { path, table } => {
-                    let p = SqliteTableProvider::try_new(path, table).await?;
-                    Some(p)
+                    let factory = datafusion_table_providers::sqlite::pool::SqliteConnectionPoolFactory::new(
+                        path,
+                        datafusion_table_providers::sql::db_connection_pool::Mode::File,
+                        std::time::Duration::from_secs(5),
+                    );
+                    match factory.build().await {
+                        Ok(pool) => {
+                            let factory = datafusion_table_providers::sqlite::SqliteTableFactory::new(
+                                Arc::new(pool),
+                            );
+                            match factory
+                                .table_provider(TableReference::bare(table.clone()))
+                                .await
+                            {
+                                Ok(p) => Some(p),
+                                Err(e) => {
+                                    tracing::warn!(error = %e, table = %table, "SqliteTableFactory::table_provider 失败");
+                                    None
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "SqliteConnectionPoolFactory::build 失败");
+                            None
+                        }
+                    }
                 }
                 ExternalSourceKind::Generic { conn_str, table } => {
                     // 通用 ODBC/JDBC 暂不直接支持，需走 PG/MySQL 兼容协议。
-                    tracing::warn!(table=%table, "Generic 外部源暂不支持直连，请改用 Postgres/MySql 协议接入");
+                    tracing::warn!(table = %table, conn = %conn_str, "Generic 外部源暂不支持直连，请改用 Postgres/MySql 协议接入");
                     None
                 }
                 _ => None,
@@ -420,5 +485,105 @@ impl PksSessionContext {
         ctx.register_udf(create_array_contains_udf().expect("array_contains_udf"));
         ctx.register_udf(create_is_valid_enum_udf().expect("is_valid_enum_udf"));
         ctx.register_udf(create_generate_uuid_udf().expect("generate_uuid_udf"));
+    }
+}
+
+/// 把数据库连接串解析为 PG/MySQL 连接池需要的参数 map。
+///
+/// 连接串格式：`scheme://[user[:password]@]host[:port][/database]`
+/// （由 import handler 以 `{db_type}://{user}:{password}@{host}:{port}/{database}` 拼接）。
+///
+/// 返回的 map 键名与 datafusion-table-providers 约定一致：
+/// `host` / `user` / `pass` / `db` / `port`（PG 用 `port`，MySQL 用 `tcp_port`）。
+/// 同时写入 `tcp_port` 以兼容 MySQL 连接池。
+#[cfg(feature = "datafusion-integration")]
+fn parse_conn_str_params(conn_str: &str) -> std::collections::HashMap<String, secrecy::SecretString> {
+    use secrecy::SecretString;
+    use std::collections::HashMap;
+    let mut params: HashMap<String, SecretString> = HashMap::new();
+
+    let after_scheme = conn_str.split_once("://").map(|(_, r)| r).unwrap_or(conn_str);
+    // 剥离 path
+    let authority_db = after_scheme
+        .split_once('/')
+        .map(|(a, db)| (a, Some(db)))
+        .unwrap_or((after_scheme, None));
+
+    // 剥离 userinfo
+    let (userinfo, host_port) = match authority_db.0.rsplit_once('@') {
+        Some((info, hp)) => (Some(info), hp),
+        None => (None, authority_db.0),
+    };
+
+    // 解析 userinfo: user[:password]
+    if let Some(ui) = userinfo {
+        if let Some((u, p)) = ui.split_once(':') {
+            if !u.is_empty() {
+                params.insert("user".into(), SecretString::from(u.to_string()));
+            }
+            if !p.is_empty() {
+                params.insert("pass".into(), SecretString::from(p.to_string()));
+            }
+        } else if !ui.is_empty() {
+            params.insert("user".into(), SecretString::from(ui.to_string()));
+        }
+    }
+
+    // 解析 host[:port]
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (host_port, None),
+    };
+    if !host.is_empty() {
+        params.insert("host".into(), SecretString::from(host.to_string()));
+    }
+    if let Some(p) = port {
+        // PG 用 "port"，MySQL 用 "tcp_port"——两者都写入以兼容
+        params.insert("port".into(), SecretString::from(p.to_string()));
+        params.insert("tcp_port".into(), SecretString::from(p.to_string()));
+    }
+
+    // database（path 首段）
+    if let Some(db) = authority_db.1 {
+        let db = db.split(['?', '#']).next().unwrap_or(db);
+        if !db.is_empty() {
+            params.insert("db".into(), SecretString::from(db.to_string()));
+        }
+    }
+
+    params
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod conn_str_tests {
+    use super::parse_conn_str_params;
+    use secrecy::ExposeSecret;
+
+    #[test]
+    fn parses_full_conn_str() {
+        let p = parse_conn_str_params("postgres://admin:secret@db.example.com:5432/erp");
+        assert_eq!(p.get("user").unwrap().expose_secret(), &"admin");
+        assert_eq!(p.get("pass").unwrap().expose_secret(), &"secret");
+        assert_eq!(p.get("host").unwrap().expose_secret(), &"db.example.com");
+        assert_eq!(p.get("port").unwrap().expose_secret(), &"5432");
+        assert_eq!(p.get("db").unwrap().expose_secret(), &"erp");
+    }
+
+    #[test]
+    fn parses_conn_str_without_password() {
+        let p = parse_conn_str_params("mysql://root@10.5.0.1:3306/logs");
+        assert_eq!(p.get("user").unwrap().expose_secret(), &"root");
+        assert!(p.get("pass").is_none());
+        assert_eq!(p.get("host").unwrap().expose_secret(), &"10.5.0.1");
+        assert_eq!(p.get("tcp_port").unwrap().expose_secret(), &"3306");
+        assert_eq!(p.get("db").unwrap().expose_secret(), &"logs");
+    }
+
+    #[test]
+    fn parses_conn_str_without_userinfo() {
+        let p = parse_conn_str_params("postgres://db.host/dbname");
+        assert!(p.get("user").is_none());
+        assert_eq!(p.get("host").unwrap().expose_secret(), &"db.host");
+        assert_eq!(p.get("db").unwrap().expose_secret(), &"dbname");
     }
 }
