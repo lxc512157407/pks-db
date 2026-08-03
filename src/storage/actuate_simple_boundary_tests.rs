@@ -3,7 +3,7 @@
 //! 专注于可运行的边界值测试，避免复杂的 proptest 配置
 
 // 直接使用 crate 路径访问非公开的类型
-use crate::executor::actuate::ActionType;
+use crate::executor::ActionType;
 
 #[cfg(test)]
 mod actuate_simple_tests {

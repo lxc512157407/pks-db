@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 // 引入子模块（拆分的功能模块）
-// actuate: 暂需 pub 以供 tests/ 边界测试访问 ActionType（WIP 重构过渡期）
-pub mod actuate;
+// actuate: 模块已收紧为私有，仅导出 ActionType 供边界测试使用。
+mod actuate;
+pub use actuate::ActionType;
 mod actuate_helpers;
 mod admin;
 mod agent_memory;

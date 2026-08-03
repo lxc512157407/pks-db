@@ -36,10 +36,6 @@ fn invalidate_table(t: &str) {
 fn stats() -> CacheStats {
     RC_CM.result_stats()
 }
-// TODO: record_table_fp 在实例级 CacheManager 无等价，该测试可能需重写
-fn record_table_fp(_t: &str, _fp: &str) {
-    // put_result 内部已记录映射；此处保留签名兼容
-}
 
 #[test]
 fn test_cache_empty_fingerprint() {
@@ -300,19 +296,6 @@ fn test_cache_concurrent_access() {
     assert!(true, "并发访问应该安全");
 }
 
-#[test]
-fn test_cache_record_table_fp() {
-    // BUG-30-010: 记录表-指纹映射应该正确工作
-    let fp = "test_record_fp";
-
-    record_table_fp("test_table", fp);
-
-    // 记录后失效表应该生效
-    invalidate_table("test_table");
-
-    let result = get(fp);
-    assert!(result.is_none(), "记录的指纹失效后应该返回 None");
-}
 
 #[test]
 fn test_ttl_zero_ttl() {

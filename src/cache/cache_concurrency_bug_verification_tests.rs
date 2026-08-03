@@ -33,10 +33,6 @@ fn clear() {
 fn invalidate_table(t: &str) {
     RC_CM.invalidate_table(t);
 }
-// TODO: record_table_fp 在实例级 CacheManager 无等价，该测试可能需重写
-fn record_table_fp(_t: &str, _fp: &str) {
-    // put_result 内部已记录映射；此处保留签名兼容
-}
 fn stats() -> CacheStats {
     RC_CM.result_stats()
 }
@@ -48,7 +44,7 @@ fn stats() -> CacheStats {
 #[test]
 fn test_bug_deadlock_read_write_lock() {
     // 测试死锁场景：invalidate_table 先获取读锁，再获取写锁
-    // 如果同时有线程在 record_table_fp（需要写锁），可能死锁
+    // 如果同时有线程在 put_result（内部 record_table_fp 需要写锁），可能死锁
 
     let handle1 = thread::spawn(|| {
         // 模拟正常缓存操作
@@ -71,10 +67,15 @@ fn test_bug_deadlock_read_write_lock() {
     });
 
     let handle3 = thread::spawn(|| {
-        // 模拟并发记录操作
+        // 模拟并发记录操作（put_result 内部自动 record_table_fp）
         for i in 0..100 {
             let fp = format!("query_{}", i);
-            record_table_fp("test_table", &fp);
+            let response = DsqpResponse {
+                table: "test_table".to_string(),
+                operation: "select".to_string(),
+                ..Default::default()
+            };
+            put(fp, response, None, "test_table");
         }
     });
 

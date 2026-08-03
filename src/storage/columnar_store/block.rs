@@ -932,13 +932,13 @@ unsafe fn simd_sum_f64_avx2(slice: &[f64]) -> f64 {
     let len = slice.len();
     let mut i = 0;
     while i + 4 <= len {
-        let vals = _mm256_loadu_pd(slice[i..].as_ptr());
+        let vals = unsafe { _mm256_loadu_pd(slice[i..].as_ptr()) };
         acc = _mm256_add_pd(acc, vals);
         i += 4;
     }
     // 水平归约
     let mut buf = [0f64; 4];
-    _mm256_storeu_pd(buf.as_mut_ptr(), acc);
+    unsafe { _mm256_storeu_pd(buf.as_mut_ptr(), acc) };
     let mut sum = buf[0] + buf[1] + buf[2] + buf[3];
     // 标量尾部
     while i < len {
@@ -974,13 +974,14 @@ unsafe fn simd_sum_i64_avx2(slice: &[i64]) -> i64 {
     let len = slice.len();
     let mut i = 0;
     while i + 4 <= len {
-        let vals = _mm256_loadu_si256(slice[i..].as_ptr() as *const __m256i);
+        let vals =
+            unsafe { _mm256_loadu_si256(slice[i..].as_ptr() as *const __m256i) };
         acc = _mm256_add_epi64(acc, vals);
         i += 4;
     }
     // 水平归约
     let mut buf = [0i64; 4];
-    _mm256_storeu_si256(buf.as_mut_ptr() as *mut __m256i, acc);
+    unsafe { _mm256_storeu_si256(buf.as_mut_ptr() as *mut __m256i, acc) };
     let mut sum = buf[0].wrapping_add(buf[1]).wrapping_add(buf[2]).wrapping_add(buf[3]);
     while i < len {
         sum = sum.wrapping_add(slice[i]);

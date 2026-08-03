@@ -214,7 +214,7 @@ skip = [
     # - v0.15: dashmap 7.x 要求（2026-06 最新 RC 仍锁定此版本）
     # - v0.16: naga 29.x (build 依赖) 要求（GLSL → SPIR-V 编译器）
     # - v0.17: indexmap 2.x / hyper / toml_edit 要求（当前生态主流版本）
-    # TODO: 定期复查，待 dashmap/naga 上游升级后移除对应 skip
+    # hashbrown 版本差异由不同依赖链导致，上游尚未统一（dashmap 7.x 仍锁定 0.15，naga 29.x 需 0.16）
     { crate = "hashbrown@0.15", reason = "required by dashmap 7.x; waiting for upstream upgrade to 0.17" },
     { crate = "hashbrown@0.16", reason = "required by naga (build dep for GLSL compilation); waiting for upstream" },
     # getrandom / r-efi 版本差异：

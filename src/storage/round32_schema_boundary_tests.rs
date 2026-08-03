@@ -109,7 +109,6 @@ fn test_entity_def_very_large_fields() {
             zone_map: false,
             embed: false,
             max_length: None,
-            max_length: None,
         })
         .collect();
 
@@ -186,7 +185,6 @@ fn test_entity_def_primary_key_method() {
                 zone_map: false,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -199,7 +197,6 @@ fn test_entity_def_primary_key_method() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
             max_length: None,
             },
         ],
@@ -225,7 +222,6 @@ fn test_entity_def_primary_key_method() {
             indexed: false,
             zone_map: false,
             embed: false,
-            max_length: None,
             max_length: None,
         }],
         relations: HashMap::new(),
@@ -253,7 +249,6 @@ fn test_entity_def_find_field() {
                 zone_map: false,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -266,7 +261,6 @@ fn test_entity_def_find_field() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
             max_length: None,
             },
         ],
@@ -303,7 +297,6 @@ fn test_entity_def_indexed_fields() {
                 zone_map: false,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "status".to_string(),
@@ -317,7 +310,6 @@ fn test_entity_def_indexed_fields() {
                 zone_map: false,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -330,7 +322,6 @@ fn test_entity_def_indexed_fields() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
             max_length: None,
             },
         ],
@@ -363,7 +354,6 @@ fn test_entity_def_zone_map_fields() {
                 zone_map: true,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "timestamp".to_string(),
@@ -377,7 +367,6 @@ fn test_entity_def_zone_map_fields() {
                 zone_map: true,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -390,7 +379,6 @@ fn test_entity_def_zone_map_fields() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
             max_length: None,
             },
         ],
@@ -423,7 +411,6 @@ fn test_entity_def_embed_fields() {
                 zone_map: false,
                 embed: true,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "content".to_string(),
@@ -437,7 +424,6 @@ fn test_entity_def_embed_fields() {
                 zone_map: false,
                 embed: true,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "id".to_string(),
@@ -450,7 +436,6 @@ fn test_entity_def_embed_fields() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
             max_length: None,
             },
         ],
@@ -483,7 +468,6 @@ fn test_entity_def_hidden_field_names() {
                 zone_map: false,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "token".to_string(),
@@ -497,7 +481,6 @@ fn test_entity_def_hidden_field_names() {
                 zone_map: false,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -510,7 +493,6 @@ fn test_entity_def_hidden_field_names() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
             max_length: None,
             },
         ],
@@ -543,7 +525,6 @@ fn test_entity_def_sensitive_field_names() {
                 zone_map: false,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "email".to_string(),
@@ -557,7 +538,6 @@ fn test_entity_def_sensitive_field_names() {
                 zone_map: false,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -570,7 +550,6 @@ fn test_entity_def_sensitive_field_names() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
             max_length: None,
             },
         ],
@@ -603,7 +582,6 @@ fn test_entity_def_validate_fields() {
                 zone_map: false,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -616,7 +594,6 @@ fn test_entity_def_validate_fields() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
             max_length: None,
             },
         ],
@@ -657,7 +634,6 @@ fn test_field_def_empty_name() {
         zone_map: false,
         embed: false,
             max_length: None,
-            max_length: None,
     };
 
     let json = serde_json::to_string(&field).unwrap();
@@ -680,7 +656,6 @@ fn test_field_def_very_long_name() {
         indexed: false,
         zone_map: false,
         embed: false,
-            max_length: None,
             max_length: None,
     };
 
@@ -713,7 +688,6 @@ fn test_field_def_all_types() {
             indexed: false,
             zone_map: false,
             embed: false,
-            max_length: None,
             max_length: None,
         };
 
@@ -795,7 +769,6 @@ fn test_field_def_default_values() {
             indexed: false,
             zone_map: false,
             embed: false,
-            max_length: None,
             max_length: None,
         };
 
@@ -932,7 +905,6 @@ fn test_schema_serialize_deserialize() {
                 zone_map: true,
                 embed: false,
             max_length: None,
-            max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -945,7 +917,6 @@ fn test_schema_serialize_deserialize() {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
             max_length: None,
             },
         ],
@@ -1018,7 +989,6 @@ fn test_unicode_field_names() {
             indexed: false,
             zone_map: false,
             embed: false,
-            max_length: None,
             max_length: None,
         };
 

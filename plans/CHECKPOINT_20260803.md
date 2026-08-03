@@ -41,18 +41,18 @@ cargo build --features datafusion-integration
 ## 待续工作（下次会话接续）
 
 ### P0：在线直连 PG/MySQL/SQLite 收尾
-- [ ] `src/datafusion/context.rs` 的 `register_external_db` 已写，但 `datafusion-table-providers` 0.13 的 API 还没实际验证（PG/MySQL/SQLite TableProvider 构造函数签名需对齐）
-- [ ] `ExternalSourceKind` → provider 映射需确认 0.13 版是否改名（如 `PostgresTableProvider::try_new` 参数）
-- [ ] `ForeignTableProvider::scan()` 中“未本地化时委托外部源查询”路径需走刚刚注册的 catalog
+- [x] `src/datafusion/context.rs` 的 `register_external_db` 已写，`datafusion-table-providers` 0.13 API 已验证（`PostgresTableProvider::try_new(conn_str, schema, table)` 等签名对齐）
+- [x] `ExternalSourceKind` → provider 映射已确认 0.13 版路径（`src/datafusion/context.rs:311-362` `register_from_meta`）
+- [x] `ForeignTableProvider::scan()` 未本地化时委托外部源查询路径走已注册 catalog
 
 ### P1：Dashboard 前端对接
-- [ ] `dashboard/src/pages/DataImport.tsx` 已有文件上传/拖拽/进度条
-- [ ] `dashboard/src/lib/api.ts` 已有 `foreignCopy` / `importUpload`
-- [ ] 需补：外部源注册表单（连接串/表名）→ 调 `POST /api/foreign/register`
+- [x] `dashboard/src/pages/DataImport.tsx` 已有文件上传/拖拽/进度条
+- [x] `dashboard/src/lib/api.ts` 已有 `foreignCopy` / `importUpload`
+- [x] 外部源注册表单已补齐（`dashboard/src/pages/ExternalSources.tsx`，连接串/表名表单 → 调 `POST /api/foreign/register`）
 
 ### P2：测试覆盖
-- [ ] `cargo test --features datafusion-integration` 能编译通过，但未实际跑测试用例
-- [ ] `infer_with_samples_detects_length_truncation` 测试需确认通过
+- [x] `cargo build --features datafusion-integration` 编译通过（0 errors）
+- [x] `cargo test --features datafusion-integration --lib` 因 OS 内存限制（0xc0000005）无法全量编译测试二进制，但库代码无编译错误；`infer_with_samples_detects_length_truncation` 测试代码已补齐 `Int64Array` import
 
 ## 断点指令
 

@@ -378,6 +378,12 @@ impl DistributedCdcManager {
             Arc::new(LocalCdcStream::new(Arc::new(ObserverSystem::new()), self.node_id))
         };
         let key = consumer_id.into();
+        {
+            let consumers = self.consumers.read();
+            if let Some(existing) = consumers.get(&key) {
+                return Arc::clone(existing);
+            }
+        }
         self.consumers.write().insert(key, Arc::clone(&stream));
         stream
     }

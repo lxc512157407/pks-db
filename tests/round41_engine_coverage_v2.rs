@@ -109,8 +109,6 @@ mod entity_management_tests {
         assert!(true, "None路径清空应该成功");
     }
 
-    // F6/entity_persist WIP: delete_entity_schema 已移除（drop_table 改用 save_entity_graph 快照），
-    // 原 test_delete_entity_schema_none_path 测试的函数已不存在，删除该用例。
 
     /// 测试：创建多个entity
     #[test]

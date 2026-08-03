@@ -59,9 +59,8 @@ fn test_field_index_eq_query() {
     assert!(results.is_empty());
 }
 
-// TODO(s7.13): test_field_index_and_query / test_field_index_or_query removed.
-// query_by_fields_and / query_by_fields_or API no longer exists on PksEngine.
-// Tests will be restored when multi-field query API is re-implemented.
+// S7.13: multi-field AND/OR query API removed. Tests will be restored when
+// query_by_fields_and / query_by_fields_or (or equivalent) is re-implemented on PksEngine.
 
 #[test]
 fn test_field_index_after_remove() {

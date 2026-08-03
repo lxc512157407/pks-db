@@ -39,10 +39,6 @@ fn clear() {
 fn invalidate_table(t: &str) {
     RC_CM.invalidate_table(t);
 }
-// TODO: record_table_fp 在实例级 CacheManager 无等价，该测试可能需重写
-fn record_table_fp(_t: &str, _fp: &str) {
-    // put_result 内部已记录映射；此处保留签名兼容
-}
 fn stats() -> CacheStats {
     RC_CM.result_stats()
 }
@@ -168,7 +164,7 @@ proptest! {
         clear();
     }
 
-    /// 不变量 5：record_table_fp 对同一 fp 重复记录后，invalidate_table 仅失效一次（去重）。
+    /// 不变量 5：put_result 内部 record_table_fp 对同一 fp 重复记录后，invalidate_table 仅失效一次（去重）。
     #[test]
     fn prop_record_table_fp_dedup_keeps_mapping_unique(
         repeats in 1usize..6,
@@ -179,17 +175,15 @@ proptest! {
         let table = unique_table("dedup");
         let fp = "dedup_inv_fp";
 
-        // Act — 重复记录 repeats 次
+        // Act — 重复记录 repeats 次（通过 put_result 内部自动 record_table_fp）
         for _ in 0..repeats {
-            record_table_fp(&table, fp);
+            put(
+                fp.to_string(),
+                DsqpResponse::ok("select", &table, vec![], None),
+                None,
+                &table,
+            );
         }
-        // put 后该 fp 在缓存中
-        put(
-            fp.to_string(),
-            DsqpResponse::ok("select", &table, vec![], None),
-            None,
-            &table,
-        );
         prop_assert!(get(fp).is_some());
 
         // Assert — 去重后 invalidate_table 仍能正确失效（无悬挂重复条目）

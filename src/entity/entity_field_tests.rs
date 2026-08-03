@@ -298,7 +298,6 @@ fn field_def_debug_contains_fields() {
         indexed: true,
         zone_map: false,
         embed: true,
-            max_length: None,
         max_length: None,
     };
 
@@ -327,7 +326,6 @@ fn field_def_default_none_roundtrip() {
         indexed: false,
         zone_map: false,
         embed: false,
-            max_length: None,
         max_length: None,
     };
 

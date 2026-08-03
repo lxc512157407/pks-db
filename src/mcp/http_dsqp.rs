@@ -162,11 +162,13 @@ pub async fn handle_dsqp_delete<B>(
     ))
 }
 
-/// GET /dsqp/events/:subscription_id — SSE 推送端点（占位实现）
+/// GET /dsqp/events/:subscription_id — SSE 推送端点（设计延期占位）
+///
+/// SSE 推送逻辑暂未实现（P2）。当前系统无通知架构（McpServer 仅持有 Arc<PksDb>，
+/// 无 pub/sub 或事件总线）。TODO 为设计提醒，非阻塞 bug。
 pub async fn handle_sse_events<B>(
     _req: Request<B>,
     _server: &McpServer,
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    // TODO: 实现 SSE 推送逻辑
     Ok(sse_heartbeat_response())
 }

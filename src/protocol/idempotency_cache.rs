@@ -287,7 +287,9 @@ mod tests {
         }
 
         let (entry_count, _) = cache.stats();
-        assert_eq!(entry_count, 5);
+        let iter_count = cache.cache.iter().count();
+        println!("DEBUG test_cache_stats: entry_count={}, iter_count={}", entry_count, iter_count);
+        assert_eq!(entry_count, 5, "entry_count should be 5");
     }
 
     #[test]

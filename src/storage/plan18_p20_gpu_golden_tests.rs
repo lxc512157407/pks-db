@@ -262,49 +262,9 @@ fn golden_batch_insert_serialization_format() {
     assert_eq!(bytes.len(), 33, "序列化总长度应为 33 字节");
 }
 
-// === G5: BufferPoolCore 池化（旧 size-class API，GPU K5 重构后已废弃）===
-
-/// G5: BufferPoolCore 池化 — acquire/reuse/release/clear 全链路
-#[cfg(any())] // TODO: 重写为 VulkanBufferPool (try_acquire/release/drain_all)
-#[test]
-fn golden_buffer_pool_acquire_reuse_release() {
-    let mut pool = BufferPoolCore::new(); // max_per_class=8
-
-    // 首次 acquire → 新分配（alloc_count=1, reuse=0）
-    let b1 = pool.acquire(100); // Tiny (≤1KB)
-    assert_eq!(pool.stats().alloc_count, 1);
-    assert_eq!(pool.stats().reuse_count, 0);
-    assert_eq!(b1.class, BufferSizeClass::Tiny);
-
-    // release 归还
-    pool.release(b1);
-    assert_eq!(pool.free_pool[&b1.class].len(), 1);
-
-    // 再次 acquire 同级别 → 命中复用（alloc=1, reuse=1）
-    let b2 = pool.acquire(100);
-    assert_eq!(pool.stats().alloc_count, 1, "应复用归还的 buffer");
-    assert_eq!(pool.stats().reuse_count, 1);
-    assert_eq!(b2.id, b1.id, "复用 buffer ID 应相同");
-
-    // clear 后池为空
-    pool.release(b2);
-    pool.clear();
-    assert!(pool.free_pool.is_empty(), "clear 后空闲池应清空");
-}
-
-/// G5b: BufferPoolCore 分级正确（边界值）
-#[cfg(any())] // TODO: 新 VulkanBufferPool 无 size class，此用例需重新设计
-#[test]
-fn golden_buffer_pool_size_class_boundaries() {
-    assert_eq!(BufferSizeClass::classify(0), BufferSizeClass::Tiny);
-    assert_eq!(BufferSizeClass::classify(1024), BufferSizeClass::Tiny);
-    assert_eq!(BufferSizeClass::classify(1025), BufferSizeClass::Small);
-    assert_eq!(BufferSizeClass::classify(65536), BufferSizeClass::Small);
-    assert_eq!(BufferSizeClass::classify(65537), BufferSizeClass::Medium);
-    assert_eq!(BufferSizeClass::classify(16_777_217), BufferSizeClass::Huge);
-    assert_eq!(BufferSizeClass::Tiny.capacity(), 1024);
-    assert_eq!(BufferSizeClass::Huge.capacity(), 268_435_456);
-}
+// === G5: BufferPoolCore 池化（旧 size-class API，GPU K5 重构后已移除）===
+// VulkanBufferPool 采用精确 size key，无 size class；旧 golden 用例已不适用。
+// 如需覆盖，应在 src/storage/gpu/buffer_pool.rs 添加单元测试覆盖 try_acquire/release/drain_all。
 
 // === G6: FenceSyncCore 状态机 ===
 

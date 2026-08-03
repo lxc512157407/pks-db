@@ -38,10 +38,6 @@ fn clear() {
 fn invalidate_table(t: &str) {
     RC_CM.invalidate_table(t);
 }
-// TODO: record_table_fp 在实例级 CacheManager 无等价，该测试可能需重写
-fn record_table_fp(_t: &str, _fp: &str) {
-    // put_result 内部已记录映射；此处保留签名兼容
-}
 fn stats() -> CacheStats {
     RC_CM.result_stats()
 }
@@ -235,14 +231,6 @@ fn test_cache_stats() {
     );
 }
 
-#[test]
-fn test_cache_record_table_fp() {
-    // Act: 记录表的指纹
-    record_table_fp("test_table", "fp_test_record");
-
-    // Assert: 验证记录成功（这里我们验证函数不panic）
-    // 实际验证需要在后续查询中体现
-}
 
 // ============================================================================
 // 边界和错误处理测试

@@ -7,7 +7,7 @@
 //! 4. execute_notify 渠道验证边界
 //! 5. execute_script 安全检查边界
 
-use crate::executor::actuate::ActionType;
+use crate::executor::ActionType;
 
 #[cfg(test)]
 mod actuate_boundary_tests {

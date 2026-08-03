@@ -10,8 +10,9 @@
 //! 配对：e(P, Q) ∈ GT（Fp12 目标群）
 //!
 //! 实现成熟度: [Full]（配对核心算法已实现；G2 群运算已修复并通过 on-curve
-//! 验证 + 配对双线性验证 + KAT。hash_to_g2 已移除（A-57 / CV-2-4），需 cofactor
-//! 清除先于再引入；sm9_pairing_correctness_tests 8/8 + sm9_kat_tests 8/8 全绿）
+//! 验证 + 配对双线性验证 + KAT。hash_to_g2 已移除（A-57 / CV-2-4），废弃未使用
+//! 且存在 cofactor 子群攻击风险，不再恢复；sm9_pairing_correctness_tests 8/8
+//! + sm9_kat_tests 8/8 全绿）
 
 /// CP-ABE 密文策略属性基加密（W11，简化实现 [Partial]）
 pub mod cp_abe;

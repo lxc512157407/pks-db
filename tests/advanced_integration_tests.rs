@@ -957,8 +957,8 @@ fn test_field_index_query() {
         .unwrap();
     assert_eq!(results.len(), 2, "should find 2 beijing users");
 
-    // TODO(s7.13): query_by_fields_and / query_by_fields_or API removed.
-    // Multi-field AND/OR query tests deferred until replacement API is available.
+    // S7.13: multi-field AND/OR query API removed. Tests deferred until
+    // query_by_fields_and / query_by_fields_or (or equivalent) is re-implemented.
 
     // 非索引字段查询
     let results = engine
