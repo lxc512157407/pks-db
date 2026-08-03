@@ -295,8 +295,29 @@ impl<'a> CopyEngine<'a> {
         // 2. 校验 condition 防 SQL 注入
         validate_condition(condition)?;
 
-        // 3. 执行 SELECT
-        let sql = format!("SELECT * FROM {} WHERE {}", external_table, condition);
+        // 3. 执行 SELECT —— 注入 ORDER BY 保证行序确定性（A4 续传正确性）。
+        //
+        // 断点续传靠 `start_offset` 按位置跳过已写行；若 SELECT 无 ORDER BY，源端
+        // 可能以任意顺序返回行，恢复时跳过的就不是同一批行 → 漏写/重写。
+        // 关键：ORDER BY 必须在**首次执行**与**续传**中都存在——否则首次（无序）崩溃后，
+        // 续传（有序）的行序与首次不同，位置跳过反而错位。故无条件注入。
+        // 列序取自推断的源 schema（`entity.fields` 严格映射源列），对全部列做元组排序，
+        // 构成全序，跨次执行稳定可复现。
+        let order_clause = if entity.fields.is_empty() {
+            String::new()
+        } else {
+            let cols = entity
+                .fields
+                .iter()
+                .map(|f| quote_col(&f.name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(" ORDER BY {}", cols)
+        };
+        let sql = format!(
+            "SELECT * FROM {} WHERE {}{}",
+            external_table, condition, order_clause
+        );
 
         // 2a. 查询源行数（填充 rows_in_source）。断点续传场景下源行数仍是全量计数。
         // COUNT 失败时静默回退到 0，前端显示"-"。
@@ -767,6 +788,14 @@ impl<'a> CopyEngine<'a> {
 // ===== 辅助函数：Row 转换 =====
 // RecordBatch → HashMap<String, Value>（与 StorageBackend::insert_many 兼容）
 
+/// 引用单个列名（不含 `.`），用于 ORDER BY 子句。
+///
+/// 与 `quote_ident` 不同，本函数**不**按 `.` 拆分——列名（如 CSV 表头 `first.name`）
+/// 必须作为单个标识符整体引用，否则会被误判为 schema.table。双引号包裹，内嵌双引号转义为 `""`。
+fn quote_col(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
 /// RecordBatch → Vec<HashMap<String, Value>>（与 StorageBackend::insert_many 兼容）。
 fn record_batches_to_rows_map(
     batches: &[RecordBatch],
@@ -976,23 +1005,8 @@ pub fn persist_foreign_table_meta(db: &PksDb, meta: &ForeignTableMeta) -> PksRes
 /// 误删；若未命中（尚未迁移的旧 key 或极端碰撞）则回退 scan 定位。
 pub fn delete_foreign_table_meta(db: &PksDb, source_id: &str) -> PksResult<bool> {
     ensure_foreign_tables_table(db)?;
-    let key = crate::datafusion::mapping_engine::stable_str_key(source_id);
     let storage = db.storage();
-    // 快路径：O(1) 点查 + source_id 校验
-    if let Some(row) = storage.get(SYS_FOREIGN_TABLES, key)? {
-        let matches = row
-            .field_names
-            .iter()
-            .zip(row.values.iter())
-            .find(|(k, _)| k.as_str() == "source_id")
-            .and_then(|(_, v)| v.as_str())
-            == Some(source_id);
-        if matches {
-            storage.delete(SYS_FOREIGN_TABLES, key)?;
-            return Ok(true);
-        }
-    }
-    // 慢路径：scan 定位（兼容旧 key + 碰撞兜底）
+    // scan 定位（按 source_id 字段匹配，防哈希碰撞误删），再用该行存储 key 删除
     for row in storage.scan(SYS_FOREIGN_TABLES)? {
         let row_id = row
             .field_names

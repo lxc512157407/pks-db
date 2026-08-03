@@ -664,6 +664,36 @@ pub fn list_tasks(db: &PksDb) -> PksResult<Vec<MigrationTask>> {
     Ok(tasks)
 }
 
+/// 启动时回收孤儿任务：将所有 `Running` 任务重置为 `Paused`，返回回收数量。
+///
+/// 服务崩溃/重启后，任何 `Running` 任务都是孤儿——执行它的 `tokio::task` 已随进程消失，
+/// 任务却永久停留在 `Running`（前端表现为"卡住不动"的僵尸态）。
+///
+/// 翻为 `Paused` 让用户可见、可手动恢复或删除。`Running → Paused` 是合法转换
+///（`update_task_status` 仅拦截从终态迁出的请求）。
+pub fn recover_orphan_tasks(db: &PksDb) -> PksResult<usize> {
+    ensure_migration_tasks_table(db)?;
+    let orphans: Vec<String> = list_tasks(db)?
+        .into_iter()
+        .filter(|t| matches!(t.status, TaskStatus::Running))
+        .map(|t| t.task_id)
+        .collect();
+    let n = orphans.len();
+    for task_id in &orphans {
+        match update_task_status(db, task_id, TaskStatus::Paused) {
+            Ok(()) => tracing::info!(
+                %task_id,
+                "启动回收：Running → Paused（进程重启前的孤儿任务）"
+            ),
+            Err(e) => tracing::warn!(%task_id, error = %e, "回收孤儿任务失败"),
+        }
+    }
+    if n > 0 {
+        tracing::info!(recovered = n, "启动孤儿任务回收完成");
+    }
+    Ok(n)
+}
+
 /// 更新任务状态（状态机转换）。
 pub fn update_task_status(
     db: &PksDb,

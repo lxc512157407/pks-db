@@ -568,6 +568,10 @@ impl RaftStateMachine for PksDbStateMachine {
                 table_count, MAX_SNAPSHOT_TABLES
             )));
         }
+        // Bug 2 修复：收集快照中的表名，用于后续重初始化 generation。
+        // 不能用 list_tables()——快照可能含 row_count=0 的表（insert_binary 未调用
+        // → namespace 未创建 → list_tables 漏掉这些表 → generation 重初始化丢失）。
+        let mut snapshot_tables: Vec<String> = Vec::with_capacity(table_count as usize);
         for _ in 0..table_count {
             let name_len = read_u32(data, &mut pos)? as usize;
             if pos + name_len > data.len() {
@@ -579,6 +583,7 @@ impl RaftStateMachine for PksDbStateMachine {
                 .map_err(|e| crate::error::PksError::Internal(format!("表名 UTF-8 错误: {}", e)))?
                 .to_string();
             pos += name_len;
+            snapshot_tables.push(table.clone());
 
             let row_count = read_u32(data, &mut pos)?;
             for _ in 0..row_count {
@@ -615,15 +620,19 @@ impl RaftStateMachine for PksDbStateMachine {
         // 校验（任何读旧 generation 的缓存都会 mismatch 而失效），防止 Snapshot 前
         // 的过期缓存数据在恢复后返回（缓存中毒）。clear() 由 DashMap 保证原子性。
         // 用 clear 而非"递增现有项"：避免已删除表的残留 generation 条目漏网。
+        //
+        // 表名来源：从快照解析的 snapshot_tables（包含 row_count=0 的空表），
+        // 而非 list_tables()——后者只返回已注册 namespace，空表未 insert_binary
+        // → namespace 不存在 → 漏初始化 generation。
         if let Some(gens) = self.table_generations.lock().clone() {
             gens.clear();
-            // 为存储中现存的表初始化 generation=1（快照已重建这些表的数据）
-            if let Ok(tables) = self.storage.list_tables() {
-                for table in tables {
-                    gens.insert(table, Arc::new(AtomicU64::new(1)));
-                }
+            for table in &snapshot_tables {
+                gens.insert(table.clone(), Arc::new(AtomicU64::new(1)));
             }
-            tracing::info!("快照恢复后已重置 table_generations（清空+重初始化）");
+            tracing::info!(
+                table_count = snapshot_tables.len(),
+                "快照恢复后已重置 table_generations（清空+重初始化）"
+            );
         }
 
         tracing::info!(

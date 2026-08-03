@@ -538,8 +538,8 @@ export default function DataImport() {
                       setShowRiskModal(false)
                       const currentMappings = editableMappings.length > 0 ? editableMappings : (preview?.mappings || [])
                       const payload: any = {
-                        target_table,
-                        write_mode,
+                        target_table: targetTable,
+                        write_mode: writeMode,
                         mappings: currentMappings,
                       }
                       if (sourceMode === 'database') {

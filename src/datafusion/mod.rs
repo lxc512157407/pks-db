@@ -54,7 +54,7 @@ pub use mapping_engine::{
 };
 pub use migration_tasks::{
     create_task, create_version, delete_task, ensure_versions_table, fail_task, generate_task_id,
-    get_task, get_version, list_tasks, list_versions, migration_tasks_entity_def,
+    get_task, get_version, list_tasks, list_versions, migration_tasks_entity_def, recover_orphan_tasks,
     update_task_progress, update_task_status, rollback_version, MigrationTask, MigrationVersion,
     RollbackResult, SYS_MIGRATION_TASKS, SYS_MIGRATION_VERSIONS, TaskPerfConfig, TaskStatus,
 };

@@ -1,25 +1,21 @@
 import { useState, useEffect } from 'react'
 import {
-  Database, Upload, CloudUpload, RefreshCw, ArrowRight, Loader2,
-  CheckCircle, AlertTriangle, Zap, Search,
+  Database, Upload, CloudUpload, ArrowRight,
+  AlertTriangle, Zap, Search,
 } from 'lucide-react'
 import { api, type ForeignLocalizationInfo } from '../lib/api'
 
 export default function DataIntegration() {
   const [tables, setTables] = useState<ForeignLocalizationInfo[]>([])
-  const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
   async function loadList() {
-    setLoading(true)
     setError('')
     try {
       const resp = await api.foreignStats()
       setTables(resp.data.tables || [])
     } catch (e: any) {
       setError(e.message)
-    } finally {
-      setLoading(false)
     }
   }
 

@@ -12,6 +12,8 @@ use pks_db::storage::bitcask_backend::BitcaskBackend;
 #[cfg(feature = "distributed")]
 use pks_db::storage::pks_backend::StorageBackend;
 #[cfg(feature = "distributed")]
+use pks_db::distributed::state_machine::RaftStateMachine;
+#[cfg(feature = "distributed")]
 use std::sync::Arc;
 
 // ============================================================================
@@ -36,8 +38,9 @@ fn bug2_restore_snapshot_resets_table_generations() {
         data,
     };
 
+    // 用内存后端构造状态机（避免 Windows 下 ":memory:" 路径无效）
     let storage: Arc<dyn StorageBackend> =
-        Arc::new(BitcaskBackend::open_path(std::path::Path::new(":memory:")).expect("open"));
+        Arc::new(BitcaskBackend::open_memory().expect("open_memory"));
     let sm = pks_db::distributed::state_machine::PksDbStateMachine::new(storage);
 
     let gens = std::sync::Arc::new(dashmap::DashMap::new());

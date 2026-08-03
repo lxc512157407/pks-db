@@ -311,54 +311,45 @@ impl PksSqlRouter {
     /// 提取SQL模式（用于模式缓存）
     /// 将具体值替换为占位符，相同结构的SQL生成相同的模式指纹
     fn extract_sql_pattern(&self, sql: &str) -> String {
-        // 简单的SQL模式提取：将数字和字符串字面量替换为占位符
-        // 使用简单的字符串替换，避免regex依赖
-        let mut pattern = sql.to_string();
-
-        // 替换单引号字符串
-        let mut chars = pattern.chars().peekable();
-        let mut result = String::new();
+        // SQL模式提取：将数字和字符串字面量替换为占位符 '?'
+        // 使用简单的状态机，避免regex依赖
+        let mut chars = sql.chars().peekable();
+        let mut result = String::with_capacity(sql.len());
         let mut in_string = false;
         let mut string_char = ' ';
 
         while let Some(c) = chars.next() {
+            if in_string {
+                if c == string_char {
+                    // 结束字符串字面量（闭合引号保留，内容已折叠为单个 '?'）
+                    in_string = false;
+                    result.push(c);
+                }
+                // 字符串内的字符一律丢弃（已被开头的 '?' 折叠）
+                // 注意：转义引号（''）在 SQL 中表示字面量内的一个引号，这里简化处理
+                continue;
+            }
             match c {
                 '\'' | '"' => {
-                    if in_string && c == string_char {
-                        // 结束字符串
-                        in_string = false;
-                        result.push(c);
-                    } else if !in_string {
-                        // 开始字符串
-                        in_string = true;
-                        string_char = c;
-                        result.push(c);
-                    } else {
-                        // 字符串内的引号
-                        result.push(c);
-                    }
-                }
-                '0'..='9' if !in_string => {
-                    // 替换数字
+                    // 开始字符串字面量：用单个 '?' 替代整个内容
+                    in_string = true;
+                    string_char = c;
                     result.push('?');
-                    // 跳过连续的数字
+                    result.push(c);
+                }
+                '0'..='9' => {
+                    // 替换连续数字为单个 '?'
+                    result.push('?');
                     while chars.peek().map(|&ch| ch.is_ascii_digit()).unwrap_or(false) {
                         chars.next();
                     }
-                }
-                _ if in_string => {
-                    result.push(c);
                 }
                 _ => {
                     result.push(c);
                 }
             }
         }
-
-        // 替换完整字符串字面量为 '?'
-        // 简单起见，我们只做基本处理
-        pattern = result;
-        pattern
+        result
     }
 
     /// 路由内核：简单查询（含 UPDATE 等可转译写）→ DSQP 转译执行；否则 DataFusion 兜底 + 写缓存。
@@ -800,5 +791,39 @@ mod foreign_table_routing_tests {
 
         meta.write().unwrap().localized = true;
         assert!(meta.read().unwrap().localized, "修改后应为已本地化");
+    }
+
+    /// B3 回归测试：字符串字面量必须折叠为 '?'，使 `name='alice'` 与 `name='bob'`
+    /// 生成相同的 SQL 模式（否则 AST 模式缓存对带字符串谓词的查询命中率≈0）。
+    #[test]
+    fn extract_sql_pattern_folds_string_literals() {
+        let db = crate::engine::PksDb::open_memory().expect("open_memory");
+        let router = PksSqlRouter::new(Arc::new(db));
+
+        // 两个不同字符串值的查询应产生相同模式
+        let p1 = router.extract_sql_pattern("SELECT * FROM users WHERE name = 'alice'");
+        let p2 = router.extract_sql_pattern("SELECT * FROM users WHERE name = 'bob'");
+        assert_eq!(p1, p2, "字符串字面量必须折叠为 '?'，否则缓存模式无法命中");
+
+        // 数字字面量也应折叠
+        let p3 = router.extract_sql_pattern("SELECT * FROM t WHERE id = 1");
+        let p4 = router.extract_sql_pattern("SELECT * FROM t WHERE id = 999");
+        assert_eq!(p3, p4, "数字字面量必须折叠为 '?'");
+
+        // 结构不同的查询应产生不同模式
+        assert_ne!(p1, p3, "结构不同的查询应产生不同模式");
+
+        // 双引号字符串也应折叠
+        let p5 = router.extract_sql_pattern("SELECT * FROM users WHERE name = \"alice\"");
+        let p6 = router.extract_sql_pattern("SELECT * FROM users WHERE name = \"bob\"");
+        assert_eq!(p5, p6, "双引号字符串字面量也必须折叠");
+
+        // 验证折叠后模式包含且仅包含一个 '?'（而非逐字拷贝的字符串内容）
+        assert!(
+            !p1.contains("alice") && !p1.contains("bob"),
+            "模式不应包含原字符串内容: {p1}"
+        );
+        // 标准模式形如: SELECT * FROM users WHERE name = '?'
+        assert_eq!(p1, "SELECT * FROM users WHERE name = '?'");
     }
 }

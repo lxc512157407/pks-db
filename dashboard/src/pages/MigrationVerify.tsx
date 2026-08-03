@@ -22,6 +22,11 @@ interface VerificationReport {
   source_row_count: number
   target_row_count: number
   field_count: number
+  target_field_count: number
+  pk_duplicate_count: number
+  pk_duplicate_samples: string[]
+  null_loss_count: number
+  null_loss_samples: SampleComparison[]
   errors: string[]
   precision_warnings: string[]
   sample_results: SampleComparison[]
@@ -230,8 +235,63 @@ function VerifyReport({ report }: { report: VerificationReport }) {
           value={diff > 0 ? `+${diff.toLocaleString()}` : diff.toLocaleString()}
           color={diff === 0 ? 'text-success' : 'text-warning'}
         />
-        <StatBox label="字段数" value={report.field_count.toString()} />
+        <StatBox
+          label="字段数（源/目标）"
+          value={`${report.field_count} / ${report.target_field_count ?? 0}`}
+          color={report.field_count === (report.target_field_count ?? 0) ? 'text-success' : 'text-warning'}
+        />
       </div>
+
+      {/* 主键唯一性检查 */}
+      {report.pk_duplicate_count > 0 && (
+        <div className="rounded-xl border border-danger/30 bg-danger/5 p-4 space-y-2">
+          <div className="flex items-center gap-2 text-sm font-medium text-danger">
+            <AlertTriangle className="h-4 w-4" /> 主键重复（{report.pk_duplicate_count} 条）
+          </div>
+          <div className="pl-6 text-xs text-danger/90">
+            目标表存在重复主键值，可能导致数据覆盖或查询异常。
+          </div>
+          {report.pk_duplicate_samples.length > 0 && (
+            <div className="pl-6 text-xs text-text-muted">
+              示例：{report.pk_duplicate_samples.map((s) => `"${s}"`).join('、')}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 空值丢失检查 */}
+      {report.null_loss_count > 0 && (
+        <div className="rounded-xl border border-danger/30 bg-danger/5 p-4 space-y-2">
+          <div className="flex items-center gap-2 text-sm font-medium text-danger">
+            <XCircle className="h-4 w-4" /> 空值丢失（{report.null_loss_count} 字段）
+          </div>
+          <div className="pl-6 text-xs text-danger/90">
+            源中非空的字段在目标中变为空，表示可能存在数据丢失。
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-border text-text-muted">
+                  <th className="py-2 text-left font-medium">字段</th>
+                  <th className="py-2 text-left font-medium">源（非空数）</th>
+                  <th className="py-2 text-left font-medium">目标（非空数）</th>
+                  <th className="py-2 text-left font-medium">差异说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.null_loss_samples.map((s, i) => (
+                  <tr key={i} className="border-b border-border/50">
+                    <td className="py-1.5 text-text-primary">{s.field}</td>
+                    <td className="py-1.5 font-mono text-text-secondary">{fmt(s.source_value)}</td>
+                    <td className="py-1.5 font-mono text-text-secondary">{fmt(s.target_value)}</td>
+                    <td className="py-1.5 text-text-muted">{s.diff_note || '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* 错误列表 */}
       {report.errors.length > 0 && (
@@ -293,7 +353,11 @@ function VerifyReport({ report }: { report: VerificationReport }) {
       )}
 
       {/* 无抽样数据时的提示 */}
-      {report.sample_results.length === 0 && report.errors.length === 0 && report.status === 'passed' && (
+      {report.sample_results.length === 0 &&
+        report.errors.length === 0 &&
+        report.pk_duplicate_count === 0 &&
+        report.null_loss_count === 0 &&
+        report.status === 'passed' && (
         <div className="rounded-xl border border-success/30 bg-success/5 p-4 text-center text-sm text-success">
           <CheckCircle className="mx-auto mb-1 h-5 w-5" />
           全部通过，无抽样差异

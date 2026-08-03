@@ -280,6 +280,26 @@ impl PksDb {
         // 含 ../ 或 / 会跨目录读写。PaxBackend::create_table 有同等校验（defense-in-depth）。
         crate::protocol::validate::validate_table_name(&entity.table_name)?;
 
+        // 自动注入系统全局标识列 _pks_uid（数据湖语义，对用户透明）。
+        // 仅当 entity 未定义该字段，且 entity 已有用户业务字段时注入——避免空 entity
+        //（如 CSV 导入的 LIMIT 0 schema 探测失败场景）被注入后只剩 _pks_uid，
+        // 破坏 storage 层"空 field_names → 保留全部 HashMap 列"的兜底分支。
+        // 详见 executor::uid。
+        let mut entity = entity;
+        let has_user_fields = entity
+            .fields
+            .iter()
+            .any(|f| !f.name.starts_with("_pks_"));
+        if has_user_fields && !crate::executor::uid::entity_has_uid_field(&entity.fields) {
+            entity.fields.push(crate::entity::field::FieldDef {
+                name: crate::executor::uid::UID_FIELD.into(),
+                field_type: crate::entity::field::FieldType::String,
+                primary_key: false,
+                nullable: true, // insert 时留空，后台异步回填
+                ..Default::default()
+            });
+        }
+
         self.storage.create_table(&entity)?;
         // 实例级注册：entity_graph + relation_graph 同步更新
         crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity.clone());

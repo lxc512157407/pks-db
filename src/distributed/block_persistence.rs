@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn shared_wal_write_and_read() {
-        let wal = Arc::new(PalfWal::new(1, true));
+        let wal: Arc<dyn SharedWal + Send + Sync> = Arc::new(PalfWal::new(1, true));
         let persistence = SharedWalBlockPersistence::new(Arc::clone(&wal));
 
         let block = WarmBlock {
@@ -163,9 +163,10 @@ mod tests {
 
     #[test]
     fn read_missing_returns_none() {
-        let wal = Arc::new(PalfWal::new(1, true));
+        let wal: Arc<dyn SharedWal + Send + Sync> = Arc::new(PalfWal::new(1, true));
         let persistence = SharedWalBlockPersistence::new(wal);
-        let result = persistence.read_block(99, &[]).unwrap();
+        let empty_handle: Vec<u8> = Vec::new();
+        let result = persistence.read_block(99, &empty_handle).unwrap();
         assert!(result.is_none());
     }
 }

@@ -42,6 +42,7 @@ pub mod hybrid_search;
 mod insert;
 pub mod intent;
 mod join;
+pub mod uid;
 /// JOIN 规约（execute_vectorized_join/execute_smart_join 的入参聚合，需对外可见以供调用方构造）
 pub use join::JoinSpec;
 mod kg_ops;

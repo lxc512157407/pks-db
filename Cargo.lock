@@ -4238,6 +4238,7 @@ dependencies = [
  "arc-swap",
  "ash",
  "async-trait",
+ "base64",
  "calamine",
  "chrono",
  "coverage-helper",

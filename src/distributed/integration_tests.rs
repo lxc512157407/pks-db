@@ -271,6 +271,9 @@ impl StorageBackend for TestStorage {
     fn rollback(&self, _: &str) -> PksResult<()> {
         Ok(())
     }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────────────────

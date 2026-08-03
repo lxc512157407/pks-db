@@ -140,6 +140,31 @@ impl DsqpExecutor {
             }
         }
 
+        // 异步回填 _pks_uid（仅当表含该系统列时）。insert 热路径不阻塞，
+        // 后台精准回填刚写入的 keys，零全表扫描。crash 后 WAL 重放可继续（幂等）。
+        let entity_has_uid = self
+            .get_entity(&req.table)
+            .map(|e| crate::executor::uid::entity_has_uid_field(&e.fields))
+            .unwrap_or(false);
+        if entity_has_uid {
+            let keys: Vec<i64> = batch_refs.iter().map(|(k, _)| *k).collect();
+            let storage = std::sync::Arc::clone(&self.storage);
+            let table = req.table.clone();
+            // 仅在 Tokio 运行时存在时异步回填；单元测试/CLI 无运行时上下文时
+            // 同步执行（数据量小，不影响热路径）。
+            match tokio::runtime::Handle::try_current() {
+                Ok(handle) => {
+                    handle.spawn_blocking(move || {
+                        crate::executor::uid::backfill_uids(storage, table, keys);
+                    });
+                }
+                Err(_) => {
+                    // 无运行时：同步回填（crash 后 WAL 重放幂等，安全性不受影响）
+                    crate::executor::uid::backfill_uids(storage, table, keys);
+                }
+            }
+        }
+
         let total = results.len() as u64;
         Ok(DsqpResponse::ok("insert", &req.table, results, Some(total)))
     }

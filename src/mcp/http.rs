@@ -112,6 +112,15 @@ pub async fn serve_http(
     // Plan3 §7：启动迁移调度器后台循环（每 60s 检查 cron 规则）
     #[cfg(feature = "datafusion-integration")]
     {
+        // 启动孤儿任务回收：把进程重启前残留的 Running 任务翻为 Paused，
+        // 避免"永久 Running"僵尸态（执行它的 tokio::task 已随旧进程消失）。
+        match crate::datafusion::recover_orphan_tasks(&server.db) {
+            Ok(n) if n > 0 => {
+                eprintln!("启动回收：{n} 个孤儿迁移任务（Running → Paused）")
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("启动孤儿任务回收失败（不影响启动）: {e}"),
+        }
         crate::datafusion::start_scheduler(std::sync::Arc::clone(&server.db));
     }
 
@@ -465,6 +474,16 @@ where
                 return Ok(unauthorized_response());
             }
             admin::migration::handle_versions_list(req, server).await
+        }
+        #[cfg(feature = "datafusion-integration")]
+        (Method::POST, "/api/migration/versions/rollback") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
+            }
+            admin::migration::handle_version_rollback(req, server).await
         }
         // ============================================
         // 联邦查询 / 本地化 API（Phase 3，需 sql-compat feature）

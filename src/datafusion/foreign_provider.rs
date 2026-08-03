@@ -227,8 +227,16 @@ mod tests {
     use datafusion::datasource::MemTable;
 
     fn dummy_mem_table() -> Arc<dyn TableProvider> {
+        use datafusion::arrow::array::Int64Array;
+        use datafusion::arrow::record_batch::RecordBatch;
         let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
-        Arc::new(MemTable::try_new(schema, vec![]).unwrap())
+        // DataFusion 拒绝零分区的 MemTable（"No partitions provided"），
+        // 故构造一个空（0 行）分区而非空 Vec。
+        let empty_batch = RecordBatch::try_new(Arc::clone(&schema), vec![
+            Arc::new(Int64Array::from(Vec::<i64>::new())),
+        ])
+        .unwrap();
+        Arc::new(MemTable::try_new(schema, vec![vec![empty_batch]]).unwrap())
     }
 
     #[test]

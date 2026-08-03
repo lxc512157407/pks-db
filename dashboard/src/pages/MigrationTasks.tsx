@@ -17,6 +17,15 @@ interface MigrationTaskDto {
   rows_skipped: number
   last_offset: number
   batch_size: number
+  // §十 性能调优字段（旧记录可能缺失，故 optional）
+  parallelism?: number
+  buffer_mb?: number
+  memory_limit_mb?: number
+  index_strategy?: string
+  enable_compression?: boolean
+  enable_vectorized_write?: boolean
+  enable_encryption?: boolean
+  enable_checksum?: boolean
   created_at: string
   started_at?: string
   completed_at?: string

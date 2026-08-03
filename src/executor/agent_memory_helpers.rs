@@ -12,6 +12,8 @@ use std::collections::HashMap;
 
 #[cfg(feature = "distributed")]
 use crate::distributed::cdc::CdcStream;
+#[cfg(feature = "distributed")]
+use std::sync::Arc;
 
 impl DsqpExecutor {
     /// M9: 从 push 队列取出待推送事件

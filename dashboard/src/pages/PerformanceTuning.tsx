@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Gauge, Save, RefreshCw, Loader2, CheckCircle, AlertTriangle, Info } from 'lucide-react'
-import { api, getBatchSize, setBatchSize, DEFAULT_BATCH_SIZE } from '../lib/api'
+import { api, DEFAULT_BATCH_SIZE, getPerfConfig, setPerfConfig, type PerfConfig } from '../lib/api'
 
 /**
  * 性能调优面板
@@ -26,9 +26,71 @@ const READONLY_CONSTANTS = [
   { label: '导出行数上限', value: '1,000,000', note: '单次 export 最大行数（export.rs MAX_EXPORT_LIMIT）' },
 ]
 
+/* ─── §十 性能调优字段小组件 ─── */
+
+function PerfNumberField({
+  label,
+  value,
+  min,
+  max,
+  onChange,
+  hint,
+}: {
+  label: string
+  value: number
+  min: number
+  max: number
+  onChange: (v: number) => void
+  hint?: string
+}) {
+  return (
+    <div>
+      <label className="block text-xs font-medium text-text-primary">{label}</label>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        value={value}
+        onChange={(e) => onChange(Math.max(min, Math.min(max, Number(e.target.value))))}
+        className="mt-1 w-full rounded border border-border bg-bg-panel px-2 py-1 text-right text-xs font-mono text-text-primary focus:border-accent focus:outline-none"
+      />
+      {hint && <p className="mt-0.5 text-[10px] text-text-muted">{hint}</p>}
+    </div>
+  )
+}
+
+function PerfToggle({
+  label,
+  desc,
+  checked,
+  onChange,
+}: {
+  label: string
+  desc: string
+  checked: boolean
+  onChange: (v: boolean) => void
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border bg-bg-panel px-3 py-2 hover:bg-bg-hover">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-0.5 accent-accent"
+      />
+      <div className="min-w-0">
+        <div className="text-xs font-medium text-text-primary">{label}</div>
+        <div className="text-[10px] text-text-muted">{desc}</div>
+      </div>
+    </label>
+  )
+}
+
 export default function PerformanceTuning() {
   const [config, setConfig] = useState<Record<string, any>>({})
-  const [batchSize, setBatchSizeState] = useState(getBatchSize())
+  // §十 性能调优配置（8 字段，覆盖 batch_size + 7 高级参数）
+  const [perf, setPerf] = useState<PerfConfig>(getPerfConfig())
+  const [perfSaved, setPerfSaved] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -78,15 +140,31 @@ export default function PerformanceTuning() {
     }))
   }
 
-  function applyBatchSize() {
-    setBatchSize(batchSize)
-    setSaved(true)
-    setTimeout(() => setSaved(false), 3000)
+  // §十 应用全部性能调优参数（写入 localStorage + 同步 batch_size 旧键）
+  function applyPerf() {
+    setPerfConfig(perf)
+    setPerfSaved(true)
+    setTimeout(() => setPerfSaved(false), 3000)
   }
 
-  function resetBatchSize() {
-    setBatchSizeState(DEFAULT_BATCH_SIZE)
-    setBatchSize(DEFAULT_BATCH_SIZE)
+  function resetPerf() {
+    const defaults: PerfConfig = {
+      batch_size: DEFAULT_BATCH_SIZE,
+      parallelism: 4,
+      buffer_mb: 64,
+      memory_limit_mb: 1024,
+      index_strategy: 'realtime',
+      enable_compression: true,
+      enable_vectorized_write: true,
+      enable_encryption: false,
+      enable_checksum: false,
+    }
+    setPerf(defaults)
+    setPerfConfig(defaults)
+  }
+
+  function updatePerf<K extends keyof PerfConfig>(key: K, value: PerfConfig[K]) {
+    setPerf((prev) => ({ ...prev, [key]: value }))
   }
 
   if (loading) {
@@ -161,41 +239,75 @@ export default function PerformanceTuning() {
         </div>
       </div>
 
-      {/* ② 数据导入批次大小（会话级默认）*/}
+      {/* ② 数据导入 §十 性能调优（基本参数 + 高级开关） */}
       <div className="rounded-xl border border-border bg-bg-card">
-        <div className="border-b border-border px-4 py-2.5">
-          <h2 className="text-sm font-medium text-text-primary">数据导入批次大小</h2>
-          <p className="text-[11px] text-text-muted">CopyEngine 单批写入行数（防 OOM 分批粒度），注入后续导入/复制请求</p>
-        </div>
-        <div className="px-4 py-3">
-          <div className="flex items-center gap-3">
-            <input
-              type="number"
-              min={100}
-              max={1_000_000}
-              value={batchSize}
-              onChange={(e) => setBatchSizeState(Math.max(1, Number(e.target.value)))}
-              className="w-40 rounded border border-border bg-bg-panel px-2 py-1 text-right text-sm font-mono text-text-primary focus:border-accent focus:outline-none"
-            />
-            <span className="text-xs text-text-muted">行 / 批</span>
-            <button onClick={applyBatchSize}
+        <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+          <div>
+            <h2 className="text-sm font-medium text-text-primary">数据导入性能调优</h2>
+            <p className="text-[11px] text-text-muted">§十 8 项参数：单批写入行数、并行度、内存/缓冲、索引策略 + 4 高级开关；注入后续导入/复制请求</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={applyPerf}
               className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs text-white hover:bg-accent-hover">
               <Save className="h-3 w-3" /> 应用到本会话
             </button>
-            <button onClick={resetBatchSize}
+            <button onClick={resetPerf}
               className="rounded-lg border border-border bg-bg-card px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">
-              恢复默认 ({DEFAULT_BATCH_SIZE.toLocaleString()})
+              恢复默认
             </button>
-            {saved && (
+            {perfSaved && (
               <span className="flex items-center gap-1 text-xs text-success">
                 <CheckCircle className="h-3 w-3" /> 已设置
               </span>
             )}
           </div>
-          <div className="mt-2 flex items-start gap-1.5 text-[11px] text-text-muted">
-            <Info className="mt-px h-3 w-3 shrink-0" />
-            <span>较小值降低内存峰值但增加写入轮次；较大值提升吞吐但占用更多内存。默认 {DEFAULT_BATCH_SIZE.toLocaleString()}。此值为浏览器本地存储，不影响已运行的任务。</span>
+        </div>
+
+        {/* 基本参数 */}
+        <div className="grid grid-cols-1 gap-3 px-4 py-3 sm:grid-cols-2">
+          <PerfNumberField label="单批写入行数 (batch_size)" value={perf.batch_size} min={1} max={1_000_000}
+            onChange={(v) => updatePerf('batch_size', v)}
+            hint="CopyEngine 单批写入行数（防 OOM 分批粒度）。默认 10,000" />
+          <PerfNumberField label="并行度 (parallelism)" value={perf.parallelism} min={1} max={64}
+            onChange={(v) => updatePerf('parallelism', v)}
+            hint="Arrow 解码并行线程数（写入仍串行因表级 2PL 锁）。默认 4" />
+          <PerfNumberField label="缓冲区 (buffer_mb)" value={perf.buffer_mb} min={1} max={65536}
+            onChange={(v) => updatePerf('buffer_mb', v)}
+            hint="复制引擎缓冲区大小（MB）。默认 64" />
+          <PerfNumberField label="内存限制 (memory_limit_mb)" value={perf.memory_limit_mb} min={1} max={1048576}
+            onChange={(v) => updatePerf('memory_limit_mb', v)}
+            hint="超限后强制分批写入（MB）。默认 1024" />
+        </div>
+
+        {/* 索引策略 + 高级开关 */}
+        <div className="grid grid-cols-1 gap-3 border-t border-border px-4 py-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs font-medium text-text-primary">索引策略 (index_strategy)</label>
+            <select value={perf.index_strategy}
+              onChange={(e) => updatePerf('index_strategy', e.target.value as PerfConfig['index_strategy'])}
+              className="mt-1 w-full rounded border border-border bg-bg-panel px-2 py-1 text-xs text-text-primary focus:border-accent focus:outline-none">
+              <option value="realtime">实时索引（写入即建，默认）</option>
+              <option value="rebuild">导入后重建</option>
+              <option value="none">不建索引</option>
+            </select>
+            <p className="mt-0.5 text-[10px] text-text-muted">大表批量导入可选 rebuild 以减少写入开销</p>
           </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 border-t border-border px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
+          <PerfToggle label="启用压缩" desc="parquet ZSTD 导出 + 写入压缩" checked={perf.enable_compression}
+            onChange={(v) => updatePerf('enable_compression', v)} />
+          <PerfToggle label="向量化写入" desc="批量构造值，跳过 per-row HashMap" checked={perf.enable_vectorized_write}
+            onChange={(v) => updatePerf('enable_vectorized_write', v)} />
+          <PerfToggle label="数据加密" desc="写入前对 String 值 SM4-CBC 加密" checked={perf.enable_encryption}
+            onChange={(v) => updatePerf('enable_encryption', v)} />
+          <PerfToggle label="校验和" desc="每批写入后计算 CRC32 并记日志" checked={perf.enable_checksum}
+            onChange={(v) => updatePerf('enable_checksum', v)} />
+        </div>
+
+        <div className="flex items-start gap-1.5 border-t border-border px-4 py-2 text-[11px] text-text-muted">
+          <Info className="mt-px h-3 w-3 shrink-0" />
+          <span>以上参数为浏览器本地存储，注入后续 importExecute / foreignCopy / migrationExecute / taskCreate 请求体；不影响已运行的任务。非法值由后端钳制到安全范围。</span>
         </div>
       </div>
 

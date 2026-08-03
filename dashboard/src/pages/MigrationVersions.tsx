@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { ShieldCheck, RefreshCw, ChevronRight, FileText } from 'lucide-react'
+import { ShieldCheck, RefreshCw, ChevronRight, FileText, RotateCcw, Loader2 } from 'lucide-react'
 import { api } from '../lib/api'
 
 interface MigrationVersion {
@@ -21,6 +21,9 @@ export default function MigrationVersions() {
   const [error, setError] = useState('')
   const [targetTable, setTargetTable] = useState('')
   const [selected, setSelected] = useState<MigrationVersion | null>(null)
+  const [rollingBack, setRollingBack] = useState(false)
+  const [rollbackMsg, setRollbackMsg] = useState('')
+  const [confirmRollback, setConfirmRollback] = useState(false)
 
   async function loadList() {
     if (!targetTable) {
@@ -42,6 +45,22 @@ export default function MigrationVersions() {
   useEffect(() => {
     if (targetTable) loadList()
   }, [targetTable])
+
+  async function doRollback() {
+    if (!selected) return
+    setRollingBack(true)
+    setRollbackMsg('')
+    setConfirmRollback(false)
+    try {
+      const resp = await api.versionRollback(selected.version_id)
+      const r = resp.data
+      setRollbackMsg(r?.message || '回滚完成')
+    } catch (e: any) {
+      setRollbackMsg(e.message)
+    } finally {
+      setRollingBack(false)
+    }
+  }
 
   return (
     <div className="animate-fade-in space-y-4">
@@ -176,6 +195,51 @@ export default function MigrationVersions() {
               <div className="text-text-muted">备注</div>
               <div className="mt-0.5 text-text-secondary">{selected.note || '（无）'}</div>
             </div>
+          </div>
+
+          {/* 回滚操作 */}
+          <div className="mt-4 border-t border-border pt-4">
+            {!selected.rollback_script ? (
+              <div className="flex items-center gap-2 text-xs text-text-muted">
+                <RotateCcw className="h-3.5 w-3.5" />
+                该版本无回滚脚本，无法回滚
+              </div>
+            ) : confirmRollback ? (
+              <div className="space-y-2">
+                <div className="text-xs text-danger">
+                  确认回滚版本 {selected.version_id}？这将执行回滚脚本，删除该版本导入的数据，操作不可撤销。
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={doRollback}
+                    disabled={rollingBack}
+                    className="flex items-center gap-1.5 rounded-lg bg-danger px-3 py-1.5 text-xs text-white hover:opacity-90 disabled:opacity-40"
+                  >
+                    {rollingBack ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                    确认回滚
+                  </button>
+                  <button
+                    onClick={() => setConfirmRollback(false)}
+                    disabled={rollingBack}
+                    className="rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-40"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmRollback(true)}
+                disabled={rollingBack}
+                className="flex items-center gap-1.5 rounded-lg border border-danger/30 bg-danger/5 px-3 py-1.5 text-xs text-danger hover:bg-danger/10 disabled:opacity-40"
+              >
+                {rollingBack ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                回滚此版本
+              </button>
+            )}
+            {rollbackMsg && (
+              <div className="mt-2 text-xs text-text-secondary">{rollbackMsg}</div>
+            )}
           </div>
         </div>
       )}

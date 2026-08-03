@@ -429,16 +429,11 @@ where
         _ => crate::datafusion::WriteMode::Overwrite,
     };
 
-    // 1. 创建会话 + CopyEngine
+    // 1. 创建会话（executor 内部按 task 性能调优参数构建 CopyEngine，此处无需提前创建）
     let ctx = std::sync::Arc::new(crate::datafusion::PksSessionContext::new(&server.db));
-    let batch_size = body
-        .get("batch_size")
-        .and_then(|v| v.as_u64())
-        .map(|n| n as usize);
-    let copy_engine = match batch_size {
-        Some(n) => crate::datafusion::CopyEngine::new(&server.db, &ctx).with_batch_size(n),
-        None => crate::datafusion::CopyEngine::new(&server.db, &ctx),
-    };
+
+    // §十 解析性能调优参数（缺失/非法值由 TaskPerfConfig::from_body 钳制到安全默认）
+    let perf = crate::datafusion::TaskPerfConfig::from_body(&body);
 
     let task_source: String;
     let external_table_name: String;
@@ -551,7 +546,15 @@ where
         total_rows: 0,
         rows_skipped: 0,
         last_offset: 0,
-        batch_size: 10000,
+        batch_size: perf.batch_size,
+        parallelism: perf.parallelism,
+        buffer_mb: perf.buffer_mb,
+        memory_limit_mb: perf.memory_limit_mb,
+        index_strategy: perf.index_strategy,
+        enable_compression: perf.enable_compression,
+        enable_vectorized_write: perf.enable_vectorized_write,
+        enable_encryption: perf.enable_encryption,
+        enable_checksum: perf.enable_checksum,
         created_at: chrono::Utc::now().to_rfc3339(),
         started_at: None,
         completed_at: None,
@@ -663,10 +666,17 @@ where
     };
 
     let ctx = std::sync::Arc::new(crate::datafusion::PksSessionContext::new(&server.db));
-    let engine = match body.get("batch_size").and_then(|v| v.as_u64()) {
-        Some(n) => crate::datafusion::CopyEngine::new(&server.db, &ctx).with_batch_size(n as usize),
-        None => crate::datafusion::CopyEngine::new(&server.db, &ctx),
-    };
+    // §十 应用任务级性能调优参数（同步复制路径）
+    let perf = crate::datafusion::TaskPerfConfig::from_body(&body);
+    let engine = crate::datafusion::CopyEngine::new(&server.db, &ctx)
+        .with_batch_size(perf.batch_size as usize)
+        .with_parallelism(perf.parallelism as usize)
+        .with_buffer_mb(perf.buffer_mb as usize)
+        .with_memory_limit_mb(perf.memory_limit_mb as usize)
+        .with_compression(perf.enable_compression)
+        .with_vectorized_write(perf.enable_vectorized_write)
+        .with_encryption(perf.enable_encryption)
+        .with_checksum(perf.enable_checksum);
 
     match engine.copy(external_table, target_table, condition, mode).await {
         Ok(stats) => Ok(json_response(
@@ -1009,6 +1019,12 @@ where
             StatusCode::BAD_REQUEST,
             &err(&format!("unregister_external: {e}")),
         ));
+    }
+
+    // 同步删除持久化的 __foreign_tables 元数据行（此前仅清内存 DashMap，
+    // 重启后 load_foreign_tables 会把已注销的表重新加载回来）
+    if let Err(e) = crate::datafusion::copy_engine::delete_foreign_table_meta(&server.db, source_id) {
+        tracing::warn!(source_id = %source_id, error = %e, "删除持久化外部表元数据失败");
     }
 
     Ok(json_response(StatusCode::OK, &ok(json!({ "unregistered": true }))))
@@ -1407,7 +1423,6 @@ where
     let write_mode = body.get("write_mode").and_then(|v| v.as_str()).unwrap_or("append");
     let condition = body.get("condition").and_then(|v| v.as_str()).unwrap_or("1=1");
     let total_rows = body.get("total_rows").and_then(|v| v.as_i64()).unwrap_or(0);
-    let batch_size = body.get("batch_size").and_then(|v| v.as_i64()).unwrap_or(10000);
 
     if name.is_empty() || source.is_empty() || target.is_empty() {
         return Ok(json_response(
@@ -1415,6 +1430,9 @@ where
             &err("name, source, target are required"),
         ));
     }
+
+    // §十 解析性能调优参数（batch_size 含在内，缺失/非法值钳制到安全默认）
+    let perf = crate::datafusion::TaskPerfConfig::from_body(&body);
 
     let task = crate::datafusion::MigrationTask {
         task_id: crate::datafusion::generate_task_id(),
@@ -1428,7 +1446,15 @@ where
         total_rows,
         rows_skipped: 0,
         last_offset: 0,
-        batch_size,
+        batch_size: perf.batch_size,
+        parallelism: perf.parallelism,
+        buffer_mb: perf.buffer_mb,
+        memory_limit_mb: perf.memory_limit_mb,
+        index_strategy: perf.index_strategy,
+        enable_compression: perf.enable_compression,
+        enable_vectorized_write: perf.enable_vectorized_write,
+        enable_encryption: perf.enable_encryption,
+        enable_checksum: perf.enable_checksum,
         created_at: chrono::Utc::now().to_rfc3339(),
         started_at: None,
         completed_at: None,
@@ -1490,6 +1516,109 @@ pub async fn handle_task_detail<B>(req: Request<B>, server: &McpServer) -> BoxRe
 }
 
 #[cfg(feature = "datafusion-integration")]
+/// 恢复一个暂停的迁移任务：翻 Running → 重新 spawn 执行器（A3 修复）。
+///
+/// 此前 `handle_task_status` 的 `resume` 分支只翻了一个 `Running` 标志，无人执行，
+/// 任务永远卡在 Running。本函数补上真正重启执行路径：
+/// - **文件模式**：从 `task.source`（形如 `import: <path>` 之外，`source` 存原始路径）
+///   重新注册临时外部表，再 `execute_import`（内部按 `start_offset = last_offset` 续传）。
+/// - **数据库模式**：连接凭据不落盘（安全），无法静默重建外部表注册——
+///   返回 409，提示用户重新发起导入（`execute_import` 会用现有 `last_offset` 续传）。
+async fn resume_migration_task(task_id: &str, server: &McpServer) -> BoxRes {
+    use crate::datafusion::{get_task, update_task_status, TaskStatus};
+
+    let task = match get_task(&server.db, task_id) {
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            return Ok(json_response(
+                StatusCode::NOT_FOUND,
+                &err(&format!("任务 '{task_id}' 不存在")),
+            ))
+        }
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &err(&format!("get_task: {e}")),
+            ))
+        }
+    };
+
+    // 仅 Paused 可恢复；Failed/Cancelled 需重新发起
+    if !matches!(task.status, TaskStatus::Paused) {
+        return Ok(json_response(
+            StatusCode::CONFLICT,
+            &err(&format!(
+                "仅 Paused 任务可恢复，当前状态为 {:?}",
+                task.status
+            )),
+        ));
+    }
+
+    // 数据库模式 source 形如 "database: <conn>"——凭据不落盘，无法静默重建。
+    if task.source.starts_with("database:") {
+        return Ok(json_response(
+            StatusCode::CONFLICT,
+            &err(
+                "数据库直连任务因连接凭据不落盘，无法自动恢复；请重新发起导入（已写入的行不会重复，续传起点已保留）",
+            ),
+        ));
+    }
+
+    // 文件模式：从 source（绝对路径）解析格式
+    let file_path = task.source.as_str();
+    let format = match std::path::Path::new(file_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase())
+        .as_deref()
+    {
+        Some("csv") => "csv",
+        Some("parquet") => "parquet",
+        Some("json") | Some("ndjson") => "json",
+        _ => "csv", // 默认 csv（与首次导入默认一致）
+    }
+    .to_string();
+
+    // 翻 Running（执行器内部也会翻，但提前翻让前端立即看到"恢复中"）
+    if let Err(e) = update_task_status(&server.db, task_id, TaskStatus::Running) {
+        return Ok(json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &err(&format!("update_task_status(Running): {e}")),
+        ));
+    }
+
+    // 重新 spawn 执行器——execute_import 内部会读 task.last_offset 作为续传起点
+    let db = std::sync::Arc::clone(&server.db);
+    let task_id_owned = task_id.to_string();
+    let target = task.target.clone();
+    let write_mode: crate::datafusion::WriteMode = match task.write_mode.as_str() {
+        "append" => crate::datafusion::WriteMode::Append,
+        "upsert" => crate::datafusion::WriteMode::Upsert,
+        _ => crate::datafusion::WriteMode::Overwrite,
+    };
+    let file_path_owned = file_path.to_string();
+    tokio::spawn(async move {
+        let executor = crate::datafusion::MigrationExecutor::new(db);
+        let result = executor
+            .execute_import(&task_id_owned, &file_path_owned, &format, &target, write_mode)
+            .await;
+        if let Err(e) = result {
+            tracing::error!(error = %e, "恢复任务执行失败");
+        }
+    });
+
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "updated": true,
+            "resumed": true,
+            "task_id": task_id,
+            "message": "任务已恢复执行，从上次断点续传",
+        })),
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
 /// POST /api/migration/tasks/status
 ///
 /// 更新任务状态（暂停/恢复/取消/完成）。
@@ -1513,8 +1642,16 @@ where
     }
 
     use crate::datafusion::TaskStatus;
+
+    // resume 需要重新 spawn 执行器——仅翻一个 Running 标志却无人执行就是僵尸态
+    //（这正是 A3 要修的 bug）。单独处理：校验源可重建 → 翻 Running → spawn。
+    // 数据库模式因连接凭据未持久化（安全考虑），无法重建外部表注册，返回明确错误。
+    if action == "resume" {
+        return resume_migration_task(task_id, server).await;
+    }
+
     let new_status = match action {
-        "start" | "resume" => TaskStatus::Running,
+        "start" => TaskStatus::Running,
         "pause" => TaskStatus::Paused,
         "cancel" => TaskStatus::Cancelled,
         "complete" => TaskStatus::Completed,
@@ -1540,6 +1677,32 @@ where
             StatusCode::INTERNAL_SERVER_ERROR,
             &err(&format!("update_task_status: {e}")),
         ));
+    }
+
+    // 审计：迁移任务暂停/取消（Plan3 §9，容错模式）
+    if matches!(action, "pause" | "cancel" | "resume") {
+        use crate::protocol::audit_log::AuditInput;
+        let mut filters = std::collections::HashMap::new();
+        filters.insert("task_id".into(), json!(task_id));
+        filters.insert("action".into(), json!(action));
+        let _ = server.db.executor.audit_manager.audit(
+            "migration-system",
+            AuditInput {
+                operation: if action == "pause" {
+                    "migration_pause"
+                } else if action == "cancel" {
+                    "migration_cancel"
+                } else {
+                    "migration_resume"
+                },
+                table: "",
+                filters: &filters,
+                result: "ok",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+            },
+        );
     }
 
     Ok(json_response(StatusCode::OK, &ok(json!({ "updated": true }))))

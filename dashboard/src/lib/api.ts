@@ -32,6 +32,74 @@ export function setBatchSize(n: number): void {
   if (n > 0) localStorage.setItem(BATCH_SIZE_KEY, String(n))
 }
 
+/**
+ * §十 性能调优配置（8 个参数，对应后端 MigrationTask/CopyEngine）。
+ *
+ * 这些值由性能调优面板（PerformanceTuning.tsx）写入 localStorage，
+ * 在 importExecute / foreignCopy / migrationExecute / taskCreate 调用时
+ * 自动注入，与 getBatchSize() 同模式但覆盖全部字段。
+ */
+export interface PerfConfig {
+  batch_size: number // 单批写入行数，默认 10000
+  parallelism: number // 并行度，默认 4
+  buffer_mb: number // 缓冲区大小（MB），默认 64
+  memory_limit_mb: number // 内存限制（MB），默认 1024
+  index_strategy: 'realtime' | 'rebuild' | 'none' // 索引策略，默认 realtime
+  enable_compression: boolean // 启用压缩，默认 true
+  enable_vectorized_write: boolean // 启用向量化写入，默认 true
+  enable_encryption: boolean // 启用数据加密，默认 false
+  enable_checksum: boolean // 启用校验和，默认 false
+}
+
+export const DEFAULT_PERF_CONFIG: PerfConfig = {
+  batch_size: DEFAULT_BATCH_SIZE,
+  parallelism: 4,
+  buffer_mb: 64,
+  memory_limit_mb: 1024,
+  index_strategy: 'realtime',
+  enable_compression: true,
+  enable_vectorized_write: true,
+  enable_encryption: false,
+  enable_checksum: false,
+}
+
+const PERF_KEY = 'pks_perf_config'
+
+/** 读取性能调优配置（缺失字段回退到 DEFAULT_PERF_CONFIG）。 */
+export function getPerfConfig(): PerfConfig {
+  const raw = localStorage.getItem(PERF_KEY)
+  if (!raw) return { ...DEFAULT_PERF_CONFIG }
+  try {
+    const parsed = JSON.parse(raw)
+    return { ...DEFAULT_PERF_CONFIG, ...parsed }
+  } catch {
+    return { ...DEFAULT_PERF_CONFIG }
+  }
+}
+
+/** 持久化性能调优配置。 */
+export function setPerfConfig(cfg: PerfConfig): void {
+  localStorage.setItem(PERF_KEY, JSON.stringify(cfg))
+  // 同步旧键（向后兼容仅读 batch_size 的逻辑）
+  setBatchSize(cfg.batch_size)
+}
+
+/** 返回注入到请求体的 perf 字段子集（用于 importExecute / foreignCopy 等自动注入）。 */
+export function perfBody(): Partial<PerfConfig> {
+  const cfg = getPerfConfig()
+  return {
+    batch_size: cfg.batch_size,
+    parallelism: cfg.parallelism,
+    buffer_mb: cfg.buffer_mb,
+    memory_limit_mb: cfg.memory_limit_mb,
+    index_strategy: cfg.index_strategy,
+    enable_compression: cfg.enable_compression,
+    enable_vectorized_write: cfg.enable_vectorized_write,
+    enable_encryption: cfg.enable_encryption,
+    enable_checksum: cfg.enable_checksum,
+  }
+}
+
 function nextId(): number {
   return ++requestId
 }
@@ -52,6 +120,23 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw new Error(body.error?.message || body.message || `HTTP ${resp.status}`)
   }
   return resp.json()
+}
+
+/// 二进制下载辅助（导出 parquet/csv/xlsx 等 Blob）。
+/// 与 request() 相同的鉴权头注入，但返回 resp.blob() 而非 resp.json()。
+async function requestBlob(path: string, options: RequestInit = {}): Promise<Blob> {
+  const headers: Record<string, string> = {
+    ...options.headers as Record<string, string>,
+  }
+  const key = getApiKey()
+  if (key) headers['Authorization'] = `Bearer ${key}`
+  const resp = await fetch(`${BASE_URL}${path}`, { ...options, headers })
+  if (resp.status === 401) throw new Error('未授权：请在设置中配置 API Key')
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => ({}))
+    throw new Error(body.error?.message || body.message || `HTTP ${resp.status}`)
+  }
+  return resp.blob()
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -175,6 +260,8 @@ export interface ImportStats {
   rows_in_source: number
   rows_skipped: number
   elapsed_secs: number
+  // 异步导入模式返回 task_id（同步模式不返回）
+  task_id?: string
 }
 
 export interface ForeignLocalizationInfo {
@@ -242,7 +329,7 @@ export const api = {
   importExecute: (data: ImportExecuteRequest) =>
     request<ApiResponse<ImportStats>>('/api/import/execute', {
       method: 'POST',
-      body: JSON.stringify({ batch_size: getBatchSize(), ...data }),
+      body: JSON.stringify({ ...perfBody(), ...data }),
     }),
 
   // 联邦查询 / 本地化（Phase 3）
@@ -259,11 +346,15 @@ export const api = {
   foreignStats: () => request<ApiResponse<{ tables: ForeignLocalizationInfo[] }>>('/api/foreign/stats'),
 
   // 数据导出（Phase 2）
-  exportTable: (table: string, format?: string, limit?: number) => {
-    const params = new URLSearchParams({ table, format: format || 'csv', limit: String(limit || 100000) })
-    return request<Blob>(`/api/export/table?${params}`, {
+  exportTable: (table: string, format?: string, limit?: number, compression?: string) => {
+    const params = new URLSearchParams({
+      table,
+      format: format || 'csv',
+      limit: String(limit || 100000),
+      compression: compression || 'zstd',
+    })
+    return requestBlob(`/api/export/table?${params}`, {
       headers: { 'Accept': 'application/octet-stream' },
-      responseType: 'blob',
     }).then((blob) => {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -274,12 +365,11 @@ export const api = {
       return true
     })
   },
-  exportQuery: (sql: string, format?: string) =>
-    request<Blob>('/api/export/query', {
+  exportQuery: (sql: string, format?: string, compression?: string) =>
+    requestBlob('/api/export/query', {
       method: 'POST',
-      body: JSON.stringify({ sql, format: format || 'csv' }),
+      body: JSON.stringify({ sql, format: format || 'csv', compression: compression || 'zstd' }),
       headers: { 'Accept': 'application/octet-stream' },
-      responseType: 'blob',
     }).then((blob) => {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -316,7 +406,7 @@ export const api = {
   foreignCopy: (data: { external_table: string; target_table: string; condition?: string; write_mode?: string }) =>
     request<ApiResponse<any>>('/api/foreign/copy', {
       method: 'POST',
-      body: JSON.stringify({ batch_size: getBatchSize(), ...data }),
+      body: JSON.stringify({ ...perfBody(), ...data }),
     }),
   foreignUnregister: (source_id: string) =>
     request<ApiResponse<any>>('/api/foreign/unregister', {
@@ -343,10 +433,10 @@ export const api = {
     }),
 
   // 迁移任务管理（Plan3 五）
-  taskCreate: (data: { name: string; source: string; target: string; write_mode?: string; condition?: string; batch_size?: number }) =>
+  taskCreate: (data: { name: string; source: string; target: string; write_mode?: string; condition?: string } & Partial<PerfConfig>) =>
     request<ApiResponse<{ task_id: string; created: boolean }>>('/api/migration/tasks/create', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ...perfBody(), ...data }),
     }),
   taskList: () => request<ApiResponse<{ tasks: any[] }>>('/api/migration/tasks'),
   taskDetail: (task_id: string) =>
@@ -368,10 +458,10 @@ export const api = {
     target_table: string
     write_mode?: string
     name?: string
-  }) =>
+  } & Partial<PerfConfig>) =>
     request<ApiResponse<{ task_id: string; status: string }>>('/api/migration/execute', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ...perfBody(), ...data }),
     }),
 
   // 迁移后验证（Plan3 六）
@@ -410,6 +500,11 @@ export const api = {
     }),
   versionsList: (target_table: string) =>
     request<ApiResponse<{ versions: any[] }>>(`/api/migration/versions?target_table=${encodeURIComponent(target_table)}`),
+  versionRollback: (version_id: string) =>
+    request<ApiResponse<{ version_id: string; target_table: string; executed: boolean; message: string }>>(
+      '/api/migration/versions/rollback',
+      { method: 'POST', body: JSON.stringify({ version_id }) },
+    ),
 
   // 审计日志（Plan3 九）
   auditLog: (limit?: number, table?: string) => {

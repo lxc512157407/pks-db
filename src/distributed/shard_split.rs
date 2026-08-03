@@ -36,6 +36,7 @@ use super::shard_router::{
 use super::remote_backend::NodeRpcClient;
 use super::types::{ClusterConfig, NodeId};
 use crate::error::{PksError, PksResult};
+use crate::storage::pks_backend::Row;
 
 // ────────────────────────────────────────────────────────────────────────────────
 // 迁移计划
@@ -341,8 +342,20 @@ impl MigrationExecutor {
         let mut report = MigrationReport::default();
         const MAX_ERRORS: usize = 50;
 
+        // Phase 1: 收集所有源数据快照（在迁移写入前完成全部扫描）
+        //
+        // 关键正确性约束：迁移过程中 remote_insert 会修改目标节点数据，若边扫边迁，
+        // 后扫描的节点会读到前面迁移写入的数据 → rows_scanned 虚高 + 重复迁移。
+        // 改为两阶段：先快照所有源节点的行，再统一执行迁移。
+        //
+        // 按 (table, old_leader) 去重：多个 from_shard 可能映射到同一个物理 Leader
+        // （3 节点 4 分片时必有一个节点同时 Leader 两个分片），逐 shard 扫描会重复计数。
+        let mut scanned_nodes: std::collections::HashSet<(String, NodeId)> =
+            std::collections::HashSet::new();
+        // (table, old_leader, rows) — 迁移前快照
+        let mut snapshots: Vec<(String, NodeId, Vec<Row>)> = Vec::new();
+
         for (table, from_shard) in sources.keys() {
-            // 旧 Leader：从当前路由器查询
             let old_leader = match self.router.shard_leader(*from_shard) {
                 Some(node) => node,
                 None => {
@@ -354,7 +367,10 @@ impl MigrationExecutor {
                 }
             };
 
-            // 扫描旧 Leader 的全量行数据
+            if !scanned_nodes.insert((table.clone(), old_leader)) {
+                continue;
+            }
+
             let rows = match self.rpc.remote_scan(old_leader, table, &HashMap::new()) {
                 Ok(rows) => rows,
                 Err(e) => {
@@ -368,10 +384,13 @@ impl MigrationExecutor {
 
             report.rows_scanned += rows.len() as u64;
             report.sources_processed += 1;
+            snapshots.push((table.clone(), old_leader, rows));
+        }
 
+        // Phase 2: 基于快照执行迁移（写入不再影响扫描结果）
+        for (table, old_leader, rows) in snapshots {
             for row in rows {
-                // 用新配置重新计算目标分片
-                let new_route = match new_router.route(table, row.key) {
+                let new_route = match new_router.route(&table, row.key) {
                     Some(route) => route,
                     None => {
                         report.rows_failed += 1;
@@ -387,21 +406,17 @@ impl MigrationExecutor {
 
                 let (_new_shard, new_leader) = new_route;
 
-                // 同节点：跳过（数据已在正确的物理节点上）
                 if new_leader == old_leader {
                     report.rows_skipped += 1;
                     continue;
                 }
 
-                // 先写后删：插入到新 Leader
                 match self
                     .rpc
-                    .remote_insert(new_leader, table, row.key, &row.values)
+                    .remote_insert(new_leader, &table, row.key, &row.values)
                 {
                     Ok(()) => {
-                        // 插入成功后删除旧 Leader 上的数据
-                        // 删除失败不致命（残留数据不影响正确性，只是占用空间）
-                        if let Err(e) = self.rpc.remote_delete(old_leader, table, row.key) {
+                        if let Err(e) = self.rpc.remote_delete(old_leader, &table, row.key) {
                             tracing::warn!(
                                 table = %table,
                                 key = row.key,
@@ -441,7 +456,7 @@ impl MigrationExecutor {
 mod tests {
     use super::*;
     use super::super::remote_backend::InMemoryRpc;
-    use super::super::shard_router::{ShardConfig, ShardId, ShardRouter};
+    use super::super::shard_router::{ShardConfig, ShardId, ShardPlacement, ShardRouter};
     use super::super::types::{NodeAddr, NodeId};
     use crate::entity::EntityDef;
     use crate::error::PksResult;
@@ -1005,7 +1020,7 @@ mod tests {
             })
         }) {
             let (sid, new_leader) = placement;
-            new_map.insert(super::ShardPlacement::new(sid, new_leader, Vec::new()));
+            new_map.insert(ShardPlacement::new(sid, new_leader, Vec::new()));
         }
 
         // 用 plan_rebalance 到相同 count，但 cluster 不同导致 map 不同

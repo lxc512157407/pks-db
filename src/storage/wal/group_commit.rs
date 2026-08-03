@@ -141,6 +141,38 @@ impl GroupCommitWal {
         Ok(lsns)
     }
 
+    /// 批量同步写入 WAL（阻塞等待 group-commit fsync 完成）
+    ///
+    /// 与 `write_batch_async` 的区别：通过 per-batch `done_tx` 同步等待后台
+    /// fsync 线程确认落盘后才返回。用于需要立即可读性的场景（如 SharedWal
+    /// append 后 read_from 必须看到刚写入的条目）。
+    pub fn write_batch_sync(&self, mut entries: Vec<WalEntry>) -> io::Result<Vec<u64>> {
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let n = entries.len() as u64;
+        let start = self.lsn.fetch_add(n, Ordering::SeqCst);
+        let mut lsns = Vec::with_capacity(entries.len());
+        for (next_lsn, entry) in (start..).zip(entries.iter_mut()) {
+            entry.lsn = next_lsn;
+            entry.checksum = entry.compute_checksum();
+            lsns.push(next_lsn);
+        }
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let req = WalWriteRequest {
+            entries,
+            done_tx: Some(done_tx),
+        };
+        self.tx
+            .send(req)
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL channel closed"))?;
+        // 阻塞等待 fsync 完成
+        done_rx
+            .recv()
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL fsync ack lost"))?;
+        Ok(lsns)
+    }
+
     /// 获取当前 LSN
     pub fn current_lsn(&self) -> u64 {
         self.lsn.load(Ordering::Relaxed)

@@ -193,6 +193,16 @@ where
         let _ = ctx.session_context().deregister_table(&source_name);
     }
 
+    // 审计：迁移验证（容错模式，失败不影响响应）
+    audit_migration(
+        server,
+        "migration_verify",
+        target_table,
+        &[("source", json!(source_name)), ("status", json!(report.status))],
+        "ok",
+        0,
+    );
+
     Ok(json_response(StatusCode::OK, &ok(json!(report))))
 }
 
@@ -261,6 +271,9 @@ where
         _ => crate::datafusion::WriteMode::Overwrite,
     };
 
+    // §十 解析性能调优参数（缺失/非法值由 TaskPerfConfig::from_body 钳制到安全默认）
+    let perf = crate::datafusion::TaskPerfConfig::from_body(&body);
+
     // 1. 创建迁移任务（Pending 状态）
     let task = crate::datafusion::MigrationTask {
         task_id: crate::datafusion::generate_task_id(),
@@ -274,7 +287,15 @@ where
         total_rows: 0,
         rows_skipped: 0,
         last_offset: 0,
-        batch_size: 10000,
+        batch_size: perf.batch_size,
+        parallelism: perf.parallelism,
+        buffer_mb: perf.buffer_mb,
+        memory_limit_mb: perf.memory_limit_mb,
+        index_strategy: perf.index_strategy,
+        enable_compression: perf.enable_compression,
+        enable_vectorized_write: perf.enable_vectorized_write,
+        enable_encryption: perf.enable_encryption,
+        enable_checksum: perf.enable_checksum,
         created_at: chrono::Utc::now().to_rfc3339(),
         started_at: None,
         completed_at: None,
@@ -389,6 +410,21 @@ where
         ));
     }
 
+    // 审计：调度规则创建
+    audit_migration(
+        server,
+        "migration_schedule",
+        target,
+        &[
+            ("action", json!("create")),
+            ("rule_id", json!(rule_id)),
+            ("cron", json!(cron)),
+            ("source", json!(source)),
+        ],
+        "ok",
+        0,
+    );
+
     Ok(json_response(StatusCode::OK, &ok(json!({ "rule_id": rule_id, "created": true }))))
 }
 
@@ -431,7 +467,18 @@ pub async fn handle_schedule_delete<B>(req: Request<B>, server: &McpServer) -> B
     }
 
     match crate::datafusion::delete_schedule(&server.db, &rule_id) {
-        Ok(true) => Ok(json_response(StatusCode::OK, &ok(json!({ "deleted": true })))),
+        Ok(true) => {
+            // 审计：调度规则删除
+            audit_migration(
+                server,
+                "migration_schedule",
+                "",
+                &[("action", json!("delete")), ("rule_id", json!(rule_id))],
+                "ok",
+                0,
+            );
+            Ok(json_response(StatusCode::OK, &ok(json!({ "deleted": true }))))
+        }
         Ok(false) => Ok(json_response(
             StatusCode::NOT_FOUND,
             &err(&format!("调度规则 '{rule_id}' 不存在")),
@@ -478,4 +525,87 @@ pub async fn handle_versions_list<B>(req: Request<B>, server: &McpServer) -> Box
     };
 
     Ok(json_response(StatusCode::OK, &ok(json!({ "versions": versions }))))
+}
+
+/// POST /api/migration/versions/rollback
+///
+/// 回滚指定迁移版本——执行其记录的 `rollback_script`（通常是 DELETE FROM ...）。
+///
+/// # 请求体
+///
+/// ```json
+/// { "version_id": "ver_20260803_001" }
+/// ```
+pub async fn handle_version_rollback<B>(req: Request<B>, server: &McpServer) -> BoxRes
+where
+    B: BodyExt + Send + Unpin,
+{
+    let body = match parse_body(req).await {
+        Ok(v) => v,
+        Err(resp) => return Ok(resp),
+    };
+
+    let version_id = body
+        .get("version_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    if version_id.is_empty() {
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err("version_id is required"),
+        ));
+    }
+
+    let ctx = crate::datafusion::PksSessionContext::new(&server.db);
+    let result = match crate::datafusion::rollback_version(&server.db, &ctx, version_id).await {
+        Ok(r) => r,
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &err(&format!("rollback_version: {e}")),
+            ))
+        }
+    };
+
+    // 审计：版本回滚（容错模式）
+    audit_migration(
+        server,
+        "migration_rollback",
+        &result.target_table,
+        &[("version_id", json!(result.version_id)), ("executed", json!(result.executed))],
+        if result.executed { "ok" } else { "skipped" },
+        0,
+    );
+
+    Ok(json_response(StatusCode::OK, &ok(json!(result))))
+}
+
+/// 记录迁移生命周期操作的审计日志（post-commit，容错模式 `let _ =`）。
+///
+/// 复用 import.rs 的 audit_import 容错模式：审计写入失败不影响业务响应。
+fn audit_migration(
+    server: &McpServer,
+    operation: &str,
+    table: &str,
+    extra: &[(&str, Value)],
+    result: &str,
+    rows: u64,
+) {
+    use crate::protocol::audit_log::AuditInput;
+    let mut filters = std::collections::HashMap::new();
+    for (k, v) in extra {
+        filters.insert((*k).to_string(), v.clone());
+    }
+    let _ = server.db.executor.audit_manager.audit(
+        "migration-system",
+        AuditInput {
+            operation,
+            table,
+            filters: &filters,
+            result,
+            rows_affected: rows,
+            trace_id: None,
+            ip: None,
+        },
+    );
 }

@@ -945,15 +945,79 @@ fn mapping_templates_entity_def() -> crate::entity::EntityDef {
     }
 }
 
-/// 确保 `__mapping_templates` 表存在（幂等）。
-pub fn ensure_mapping_templates_table(db: &crate::engine::PksDb) -> PksResult<()> {
+/// 由任意字符串生成稳定的 i64 存储 key。
+///
+/// 用于以"名称"为逻辑主键的系统表（`__mapping_templates` / `__foreign_tables`）。
+///
+/// 取代旧的"字节求和"策略——后者对 anagram（如 `"ab"` / `"ba"`）必碰撞，
+/// 导致同名行互相覆盖。这里用 SipHash（`DefaultHasher` 固定种子）：
+/// - **确定性**：同一进程内同一字符串恒等；
+/// - **碰撞概率 ~2^-64**，工程上可忽略；读路径仍带名称校验 + scan 兜底，
+///   故即便碰撞也不会取错行。
+pub fn stable_str_key(name: &str) -> i64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    name.hash(&mut h);
+    h.finish() as i64
+}
+
+/// 一次性把 `__mapping_templates` 中所有行的存储 key 迁移到 `stable_str_key`。
+///
+/// 旧数据用"字节求和"写入，key 与新算法不一致；这里对每行按其 `name` 字段
+/// 重算新 key，若 `row.key != new_key` 则在新 key 下重插、删除旧 key。
+/// 幂等：再次运行时所有行 key 已正确，不产生任何写操作。
+fn migrate_template_keys(db: &crate::engine::PksDb) -> PksResult<()> {
     let storage = db.storage();
-    match storage.scan(SYS_MAPPING_TEMPLATES) {
-        Ok(_) => Ok(()),
-        Err(crate::error::PksError::TableNotFound(_)) => {
-            db.create_table(mapping_templates_entity_def())
+    let rows = storage.scan(SYS_MAPPING_TEMPLATES)?;
+    for row in &rows {
+        let name = row
+            .field_names
+            .iter()
+            .zip(row.values.iter())
+            .find(|(k, _)| k.as_str() == "name")
+            .and_then(|(_, v)| v.as_str())
+            .unwrap_or_default();
+        let new_key = stable_str_key(name);
+        if row.key == new_key {
+            continue;
         }
-        Err(e) => Err(e),
+        let values: HashMap<String, serde_json::Value> = row
+            .field_names
+            .iter()
+            .zip(row.values.iter())
+            .map(|(k, v)| (k.clone(), v.to_json_value()))
+            .collect();
+        storage.insert(SYS_MAPPING_TEMPLATES, new_key, values)?;
+        storage.delete(SYS_MAPPING_TEMPLATES, row.key)?;
+    }
+    Ok(())
+}
+
+/// 判断错误是否表示"表/命名空间不存在"（两种形态都要识别）。
+///
+/// 存储层（bitcask）对不存在的表 scan 会返回 `StorageError("namespace not found: X")`，
+/// 而非 `TableNotFound`。`ensure_*` 函数需要两者都当作"表缺失 → 可创建"。
+pub(crate) fn is_table_missing(e: &crate::error::PksError) -> bool {
+    match e {
+        crate::error::PksError::TableNotFound(_) => true,
+        crate::error::PksError::StorageError(msg) => msg.contains("namespace not found"),
+        _ => false,
+    }
+}
+
+/// 确保 `__mapping_templates` 表存在（幂等），并把旧"字节求和" key 迁移到稳定 key。
+///
+/// **探测方式**：用 `entity_graph`（schema 注册表）判断表是否已 `create_table`，
+/// 而非 `storage.scan()`。原因：scan 对「namespace 不存在」与「namespace 存在但 0 行」
+/// 都返回 `Ok(empty)`（count().unwrap_or(0)==0 快路径），无法区分，导致此函数误判
+/// 表已存在而跳过建表，后续 load_template 的 `get()` 才报 "namespace not found"。
+pub fn ensure_mapping_templates_table(db: &crate::engine::PksDb) -> PksResult<()> {
+    if db.entity_graph().contains_key(SYS_MAPPING_TEMPLATES) {
+        // 表已存在：兼容旧版本写入的"字节求和" key（迁移是幂等的）
+        migrate_template_keys(db)
+    } else {
+        db.create_table(mapping_templates_entity_def())
     }
 }
 
@@ -988,17 +1052,18 @@ pub fn save_template(db: &crate::engine::PksDb, template: &MappingTemplate) -> P
         ),
     ]);
 
-    // name 的哈希作为 key（与 persist_foreign_table_meta 同样的稳定 key 策略）
-    let key = template
-        .name
-        .bytes()
-        .map(|b| b as i64)
-        .fold(0i64, |acc, b| acc.wrapping_add(b));
+    // name 的稳定哈希作为 key（SipHash，碰撞概率 ~2^-64；旧"字节求和"策略对
+    // anagram 必碰撞，已由 ensure_mapping_templates_table 一次性迁移）
+    let key = stable_str_key(&template.name);
 
     storage.insert(SYS_MAPPING_TEMPLATES, key, values)
 }
 
 /// 加载指定名称的模板。
+///
+/// 读路径用 `scan` 全表 + Rust 端按 `name` 字段过滤。模板表行数很少（用户保存的
+/// 映射模板，通常几十个量级），scan 的开销可忽略，且避免了 `get()` 在部分 backend
+/// 上对刚创建的 namespace 报 "namespace not found" 的兼容性问题。
 pub fn load_template(
     db: &crate::engine::PksDb,
     name: &str,
@@ -1006,23 +1071,16 @@ pub fn load_template(
     ensure_mapping_templates_table(db)?;
     let storage = db.storage();
     let rows = storage.scan(SYS_MAPPING_TEMPLATES)?;
-
     for row in rows {
-        let map: std::collections::HashMap<String, &crate::storage::pks_backend::CompactValue> = row
-            .field_names
-            .iter()
-            .zip(row.values.iter())
-            .map(|(k, v)| (k.clone(), v))
-            .collect();
-
-        let row_name = map
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
-        if row_name != name {
-            continue;
+        let map: std::collections::HashMap<String, &crate::storage::pks_backend::CompactValue> =
+            row.field_names
+                .iter()
+                .zip(row.values.iter())
+                .map(|(k, v)| (k.clone(), v))
+                .collect();
+        if map.get("name").and_then(|v| v.as_str()) == Some(name) {
+            return Ok(Some(row_to_template(&map)?));
         }
-        return Ok(Some(row_to_template(&map)?));
     }
     Ok(None)
 }
@@ -1050,17 +1108,26 @@ pub fn list_templates(db: &crate::engine::PksDb) -> PksResult<Vec<MappingTemplat
 }
 
 /// 删除指定名称的模板。返回是否确实删除了。
+///
+/// 用 `scan` 定位行（按 `name` 字段匹配，防哈希碰撞误删），再用该行的存储 key 删除。
+/// 模板表行数少，scan 开销可忽略，且避免了 `get()` 在部分 backend 上的 namespace 兼容性问题。
 pub fn delete_template(db: &crate::engine::PksDb, name: &str) -> PksResult<bool> {
     ensure_mapping_templates_table(db)?;
-    if load_template(db, name)?.is_none() {
-        return Ok(false);
+    let storage = db.storage();
+    for row in storage.scan(SYS_MAPPING_TEMPLATES)? {
+        let row_name = row
+            .field_names
+            .iter()
+            .zip(row.values.iter())
+            .find(|(k, _)| k.as_str() == "name")
+            .and_then(|(_, v)| v.as_str())
+            .unwrap_or_default();
+        if row_name == name {
+            storage.delete(SYS_MAPPING_TEMPLATES, row.key)?;
+            return Ok(true);
+        }
     }
-    let key = name
-        .bytes()
-        .map(|b| b as i64)
-        .fold(0i64, |acc, b| acc.wrapping_add(b));
-    db.storage().delete(SYS_MAPPING_TEMPLATES, key)?;
-    Ok(true)
+    Ok(false)
 }
 
 /// 记录一次模板套用：use_count += 1，last_used = now。
@@ -1612,6 +1679,60 @@ mod tests {
             .find(|m| m.source_field == "age")
             .expect("age mapping exists");
         assert!(age_mapping.risk.is_none());
+    }
+
+    /// A5 回归测试：anagram 名字（"ab"/"ba"）在旧"字节求和"策略下必碰撞
+    /// （和均为 195），互相覆盖。SipHash key 后两者应独立存取。
+    #[test]
+    fn template_anagram_names_no_collision() {
+        let db = crate::engine::PksDb::open_memory().expect("open_memory");
+        let engine = MappingEngine::new();
+
+        let source_schema = Arc::new(Schema::new(vec![
+            datafusion::arrow::datatypes::Field::new("id", DataType::Int64, false),
+        ]));
+        let target = EntityDef {
+            table_name: "t".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let result = engine.infer(&source_schema, &target);
+
+        // 保存 "ab" → 再保存 "ba"（旧策略 "ba" 会覆盖 "ab"）
+        let t_ab = MappingTemplate::from_result("ab", "CSV", "t", &result);
+        let t_ba = MappingTemplate::from_result("ba", "CSV", "t", &result);
+        save_template(&db, &t_ab).expect("save ab");
+        save_template(&db, &t_ba).expect("save ba");
+
+        // 两者必须独立存在（旧策略下 load "ab" 会返回 None）
+        let loaded_ab = load_template(&db, "ab").expect("load ab").expect("ab exists");
+        let loaded_ba = load_template(&db, "ba").expect("load ba").expect("ba exists");
+        assert_eq!(loaded_ab.name, "ab");
+        assert_eq!(loaded_ba.name, "ba");
+
+        // list 应返回 2 个（不是 1 个）
+        let all = list_templates(&db).expect("list");
+        assert_eq!(all.len(), 2, "两个 anagram 模板应独立存在");
+
+        // 删除 "ab" 不应影响 "ba"
+        assert!(delete_template(&db, "ab").expect("delete ab"));
+        assert!(load_template(&db, "ab").expect("load ab").is_none());
+        assert!(load_template(&db, "ba").expect("load ba").is_some());
+    }
+
+    /// A5 回归测试：`stable_str_key` 确定性 + anagram 不碰撞。
+    #[test]
+    fn stable_str_key_deterministic_and_no_anagram_collision() {
+        assert_eq!(stable_str_key("hello"), stable_str_key("hello"));
+        // "ab" 与 "ba" 字节和都是 195，但 SipHash 结果必须不同
+        assert_ne!(stable_str_key("ab"), stable_str_key("ba"));
+        assert_ne!(stable_str_key("listen"), stable_str_key("silent"));
     }
 }
 

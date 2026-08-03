@@ -133,6 +133,8 @@ ash = { version = "0.38", optional = true }
 memmap2 = "0.9.11"  # 0.9.10 有 unsound 指针漏洞（RUSTSEC-2026-0186），0.9.11 已修复
 crc32fast = "1"
 arc-swap = "1"
+# Base64 编解码（§十 迁移加密：SM4 密文 base64 编码存储）
+base64 = "0.22"
 # Value compression — Snappy: fast compress/decompress, ideal for JSON documents
 snap = "1"
 # Regex filter support for DSQP
