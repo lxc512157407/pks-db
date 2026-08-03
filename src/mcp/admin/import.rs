@@ -567,6 +567,7 @@ where
 
     // 后台 spawn 执行（不阻塞 HTTP 响应）
     let db = std::sync::Arc::clone(&server.db);
+    let ctx_spawn = std::sync::Arc::clone(&ctx);
     let task_id_spawn = task_id.clone();
     let external_table_spawn = external_table_name.clone();
     let target_spawn = target_table.to_string();
@@ -575,10 +576,12 @@ where
     tokio::spawn(async move {
         let executor = crate::datafusion::MigrationExecutor::new(db);
         let result = if is_db {
+            // 数据库直连：复用 handler 已注册外部表的 context（跨 context 会找不到表）
             executor
-                .execute_copy(&task_id_spawn, &external_table_spawn, &target_spawn, mode_spawn)
+                .execute_copy_with_ctx(&ctx_spawn, &task_id_spawn, &external_table_spawn, &target_spawn, mode_spawn)
                 .await
         } else {
+            // 文件模式：execute_import 内部自行注册文件
             executor
                 .execute_import(&task_id_spawn, &external_table_spawn, "csv", &target_spawn, mode_spawn)
                 .await

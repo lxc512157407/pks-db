@@ -249,13 +249,47 @@ impl MigrationExecutor {
 
     /// 执行复制任务（外部表已注册，直接复制）。
     ///
+    /// 内部创建新的 `PksSessionContext`。若外部表注册在另一个 context 上
+    /// （如 HTTP handler 注册后 `tokio::spawn`），请改用 [`execute_copy_with_ctx`]。
+    ///
     /// 与 `execute_import` 的区别：
     /// - 不注册源文件（外部表已通过 `/api/foreign/register` 或其它方式注册）
     /// - 不注销临时表
-    ///
-    /// 适用于数据库直连等已注册外部表的复制场景。
     pub async fn execute_copy(
         &self,
+        task_id: &str,
+        external_table: &str,
+        target_table: &str,
+        write_mode: WriteMode,
+    ) -> PksResult<CopyStats> {
+        let ctx = PksSessionContext::new(&self.db);
+        self.run_copy_core(&ctx, task_id, external_table, target_table, write_mode)
+            .await
+    }
+
+    /// 执行复制任务——使用调用方已注册外部表的 context。
+    ///
+    /// 解决跨 context 问题：HTTP handler 注册外部表后 `tokio::spawn`，
+    /// 原来的 `execute_copy` 内部新建 context 看不到已注册的表。
+    /// 本方法直接复用调用方的 context，无需重新注册。
+    pub async fn execute_copy_with_ctx(
+        &self,
+        ctx: &PksSessionContext,
+        task_id: &str,
+        external_table: &str,
+        target_table: &str,
+        write_mode: WriteMode,
+    ) -> PksResult<CopyStats> {
+        self.run_copy_core(ctx, task_id, external_table, target_table, write_mode)
+            .await
+    }
+
+    /// 复制核心逻辑（断点续传 + 进度回调 + 取消检查 + 终态/版本记录）。
+    ///
+    /// 由 `execute_copy` 和 `execute_copy_with_ctx` 共用。
+    async fn run_copy_core(
+        &self,
+        ctx: &PksSessionContext,
         task_id: &str,
         external_table: &str,
         target_table: &str,
@@ -273,13 +307,12 @@ impl MigrationExecutor {
             .map(|t| t.last_offset)
             .unwrap_or(0);
 
-        // 3. 构建 session + CopyEngine
-        let ctx = PksSessionContext::new(&self.db);
-        let copy_engine = CopyEngine::new(&self.db, &ctx);
+        // 3. 构建 CopyEngine（context 由调用方提供）
+        let copy_engine = CopyEngine::new(&self.db, ctx);
 
         // 4. 探测源数据总行数（断点续传场景下不重算）
         if start_offset == 0 {
-            let total_rows = match count_source_rows(&ctx, external_table).await {
+            let total_rows = match count_source_rows(ctx, external_table).await {
                 Ok(n) => n,
                 Err(e) => {
                     tracing::warn!(error = %e, task_id, "探测源行数失败，进度条将显示相对进度");
@@ -596,7 +629,7 @@ mod tests {
         create_task(&executor.db, &task).unwrap();
 
         let stats = executor
-            .execute_copy(&task_id, "__mem_source", "copy_target", WriteMode::Overwrite)
+            .execute_copy_with_ctx(&ctx, &task_id, "__mem_source", "copy_target", WriteMode::Overwrite)
             .await
             .unwrap();
 
