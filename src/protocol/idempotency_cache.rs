@@ -127,7 +127,12 @@ impl IdempotencyCache {
     }
 
     /// 获取缓存统计信息
+    ///
+    /// 调用前会先执行 `run_pending_tasks()` 刷新内部状态，
+    /// 确保 `entry_count` 反映最新数据（moka 的 entry_count 在 insert 后
+    /// 需要 run_pending_tasks 才能立即生效）。
     pub fn stats(&self) -> (usize, u64) {
+        self.cache.run_pending_tasks();
         (
             self.cache.entry_count() as usize,
             self.cache.weighted_size(),
@@ -287,9 +292,7 @@ mod tests {
         }
 
         let (entry_count, _) = cache.stats();
-        let iter_count = cache.cache.iter().count();
-        println!("DEBUG test_cache_stats: entry_count={}, iter_count={}", entry_count, iter_count);
-        assert_eq!(entry_count, 5, "entry_count should be 5");
+        assert_eq!(entry_count, 5);
     }
 
     #[test]
