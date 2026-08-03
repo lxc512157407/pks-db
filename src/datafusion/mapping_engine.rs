@@ -14,7 +14,7 @@
 //! for r in result.risks { ... }
 //! ```
 
-use crate::datafusion::arrow_conv::{arrow_to_pks, arrow_schema_to_entity};
+use crate::datafusion::arrow_conv::{arrow_to_pks, arrow_schema_to_entity, field_type_to_arrow};
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::PksResult;
 use datafusion::arrow::array::{Array, Int64Array, LargeStringArray, StringArray};
@@ -205,10 +205,12 @@ pub fn sample_column_max_lengths(
             let len = col.len();
             for j in 0..len {
                 if !col.is_null(j) {
+                    // 按字符数计量长度（与目标 max_length 的字符语义一致）。
+                    // 若按字节计量，UTF-8 中文每字符占 3 字节，会导致 source_len 偏大、误报 LengthTruncation。
                     let value_len = if let Some(arr) = col.as_any().downcast_ref::<StringArray>() {
-                        arr.value(j).len()
+                        arr.value(j).chars().count()
                     } else if let Some(arr) = col.as_any().downcast_ref::<LargeStringArray>() {
-                        arr.value(j).len()
+                        arr.value(j).chars().count()
                     } else {
                         continue;
                     };
@@ -619,23 +621,6 @@ pub fn apply_mapping(
         );
     }
     Ok(out)
-}
-
-/// PKS FieldType → Arrow DataType（目标列 schema 用）。
-fn field_type_to_arrow(ft: &FieldType) -> ArrowDt {
-    use FieldType::*;
-    match ft {
-        I64 => ArrowDt::Int64,
-        F64 => ArrowDt::Float64,
-        Bool => ArrowDt::Boolean,
-        String | Json => ArrowDt::Utf8,
-        Bytes => ArrowDt::Binary,
-        Date => ArrowDt::Date32,
-        Timestamp => ArrowDt::Timestamp(TimeUnit::Microsecond, None),
-        Decimal { precision, scale } => ArrowDt::Decimal128(*precision, *scale as i8),
-        Uuid => ArrowDt::FixedSizeBinary(16),
-        _ => ArrowDt::Utf8,
-    }
 }
 
 /// 按规则转换单个 Arrow array。
@@ -1604,7 +1589,8 @@ mod tests {
         let engine = MappingEngine::new();
         let result = engine.infer_with_samples(&source_schema, &target, &[batch]);
 
-        // name 列应产生 LengthTruncation 风险（25 > 10）
+        // name 列应产生 LengthTruncation 风险（12 > 10）
+        // "这是一个非常长的部门名称" = 12 个中文字符
         let name_mapping = result
             .mappings
             .iter()
@@ -1613,7 +1599,7 @@ mod tests {
         assert!(name_mapping.risk.is_some());
         match &name_mapping.risk {
             Some(RiskLevel::LengthTruncation { source_len, target_len }) => {
-                assert_eq!(*source_len, 25);
+                assert_eq!(*source_len, 12);
                 assert_eq!(*target_len, 10);
             }
             _ => panic!("expected LengthTruncation"),
