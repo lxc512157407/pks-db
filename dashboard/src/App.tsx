@@ -30,6 +30,7 @@ import MigrationVerify from './pages/MigrationVerify'
 import MigrationSchedules from './pages/MigrationSchedules'
 import MigrationVersions from './pages/MigrationVersions'
 import Columnar from './pages/Columnar'
+import AuditLog from './pages/AuditLog'
 
 const queryClient = new QueryClient()
 
@@ -70,6 +71,7 @@ export default function App() {
               <Route path="/migration-schedules" element={<MigrationSchedules />} />
               <Route path="/migration-versions" element={<MigrationVersions />} />
               <Route path="/columnar" element={<Columnar />} />
+              <Route path="/audit-log" element={<AuditLog />} />
             </Routes>
           </main>
         </div>

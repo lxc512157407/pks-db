@@ -605,6 +605,13 @@ where
             }
             admin::import::handle_task_delete(req, server).await
         }
+        #[cfg(feature = "datafusion-integration")]
+        (Method::GET, "/api/audit") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::import::handle_audit_list(req, server).await
+        }
         // ============================================
 
         _ => Ok(not_found_response()),

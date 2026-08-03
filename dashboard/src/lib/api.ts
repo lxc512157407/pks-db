@@ -128,9 +128,23 @@ export interface PreviewResponse {
   total_rows: number
 }
 
+export interface ImportSource {
+  type: 'file' | 'database'
+  path?: string
+  format?: string
+  db_type?: 'postgresql' | 'mysql' | 'sqlite'
+  host?: string
+  port?: number
+  user?: string
+  password?: string
+  database?: string
+  table?: string
+}
+
 export interface ImportExecuteRequest {
-  file_path: string
-  format: string
+  file_path?: string
+  format?: string
+  source?: ImportSource
   target_table: string
   write_mode?: 'overwrite' | 'append' | 'upsert'
   mappings?: any[]
@@ -200,10 +214,10 @@ export const api = {
     request<ApiResponse<any>>('/api/crypto/sm2', { method: 'POST', body: JSON.stringify({ message }) }),
 
   // 数据导入（Phase 2）
-  importPreview: (file_path: string, format: string, target_table: string) =>
+  importPreview: (data: { file_path?: string; format?: string; source?: ImportSource; target_table: string }) =>
     request<ApiResponse<PreviewResponse>>('/api/import/preview', {
       method: 'POST',
-      body: JSON.stringify({ file_path, format, target_table }),
+      body: JSON.stringify(data),
     }),
   importExecute: (data: ImportExecuteRequest) =>
     request<ApiResponse<ImportStats>>('/api/import/execute', {
@@ -376,6 +390,15 @@ export const api = {
     }),
   versionsList: (target_table: string) =>
     request<ApiResponse<{ versions: any[] }>>(`/api/migration/versions?target_table=${encodeURIComponent(target_table)}`),
+
+  // 审计日志（Plan3 九）
+  auditLog: (limit?: number, table?: string) => {
+    const params = new URLSearchParams()
+    if (limit) params.set('limit', String(limit))
+    if (table) params.set('table', table)
+    const qs = params.toString()
+    return request<ApiResponse<{ total: number; entries: any[] }>>(`/api/audit${qs ? '?' + qs : ''}`)
+  },
 }
 
 // ════════════════════════════════════════════════════════════════

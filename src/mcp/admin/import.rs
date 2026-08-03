@@ -159,32 +159,132 @@ where
         .and_then(|v| v.as_str())
         .unwrap_or("imported_table");
 
-    if file_path.is_empty() {
+    // 数据库直连模式：source.type = "database"
+    let source_obj = body.get("source");
+    let is_database_mode = source_obj.is_some()
+        && source_obj
+            .and_then(|v| v.get("type"))
+            .and_then(|v| v.as_str())
+            == Some("database");
+
+    if !is_database_mode && file_path.is_empty() {
         return Ok(json_response(
             StatusCode::BAD_REQUEST,
-            &err("file_path is required"),
+            &err("file_path is required (or provide source object for database mode)"),
         ));
     }
 
     // 1. 创建 DataFusion 会话
     let ctx = crate::datafusion::PksSessionContext::new(&server.db);
 
-    // 2. 预览文件（schema + 前 10 行）
-    let preview = match crate::datafusion::file_reader::preview_file(&ctx, file_path, format, 10)
-        .await
-    {
-        Ok(p) => p,
-        Err(e) => {
+    // 2. 根据模式获取 schema + 预览数据
+    let (preview_schema, preview_batches, total_rows): (
+        Arc<datafusion::arrow::datatypes::Schema>,
+        Vec<datafusion::arrow::record_batch::RecordBatch>,
+        i64,
+    );
+
+    if is_database_mode {
+        // --- 数据库直连预览 ---
+        let src = source_obj.unwrap();
+        let db_type = src
+            .get("db_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("postgresql");
+        let host = src.get("host").and_then(|v| v.as_str()).unwrap_or("");
+        let port = src.get("port").and_then(|v| v.as_u64()).unwrap_or(5432);
+        let user = src.get("user").and_then(|v| v.as_str()).unwrap_or("");
+        let password = src.get("password").and_then(|v| v.as_str()).unwrap_or("");
+        let database = src.get("database").and_then(|v| v.as_str()).unwrap_or("");
+        let table = src.get("table").and_then(|v| v.as_str()).unwrap_or("");
+
+        if host.is_empty() || database.is_empty() || table.is_empty() {
             return Ok(json_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &err(&format!("preview_file: {e}")),
-            ))
+                StatusCode::BAD_REQUEST,
+                &err("database mode requires: host, database, table"),
+            ));
         }
-    };
+
+        let conn_str = format!("{db_type}://{user}:{password}@{host}:{port}/{database}");
+        let temp_name = "__preview_source";
+
+        let kind = match db_type.to_lowercase().as_str() {
+            "postgres" | "postgresql" => crate::datafusion::ExternalSourceKind::Postgres {
+                conn_str: conn_str.clone(),
+                schema: "public".to_string(),
+                table: table.to_string(),
+            },
+            "mysql" => crate::datafusion::ExternalSourceKind::MySql {
+                conn_str: conn_str.clone(),
+                schema: "public".to_string(),
+                table: table.to_string(),
+            },
+            "sqlite" => crate::datafusion::ExternalSourceKind::Sqlite {
+                path: database.to_string(),
+                table: table.to_string(),
+            },
+            _ => crate::datafusion::ExternalSourceKind::Generic {
+                conn_str: conn_str.clone(),
+                table: table.to_string(),
+            },
+        };
+
+        let meta = crate::datafusion::ForeignTableMeta {
+            source_id: temp_name.into(),
+            source_table: format!("{database}.{table}"),
+            pks_table: target_table.into(),
+            kind: Some(kind),
+            localized: false,
+            ..Default::default()
+        };
+
+        if let Err(e) = ctx.register_from_meta(&meta).await {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("register external source: {e}")),
+            ));
+        }
+
+        let sql = format!("SELECT * FROM {temp_name} LIMIT 10");
+        let batches = match ctx.sql(&sql).await {
+            Ok(b) => b,
+            Err(e) => {
+                let _ = ctx.unregister_external(temp_name);
+                return Ok(json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &err(&format!("query external source failed: {e}")),
+                ));
+            }
+        };
+
+        let _ = ctx.unregister_external(temp_name);
+
+        preview_schema = batches.first().map(|b| b.schema()).unwrap_or_else(|| {
+            Arc::new(datafusion::arrow::datatypes::Schema::empty())
+        });
+        preview_batches = batches;
+        total_rows = 0;
+    } else {
+        // --- 文件预览（原有逻辑）---
+        let preview = match crate::datafusion::file_reader::preview_file(&ctx, file_path, format, 10)
+            .await
+        {
+            Ok(p) => p,
+            Err(e) => {
+                return Ok(json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &err(&format!("preview_file: {e}")),
+                ))
+            }
+        };
+        preview_schema = preview.schema;
+        preview_batches = preview.preview_rows;
+        total_rows = preview.total_rows;
+    }
 
     // 3. 自动推断映射
     let source_entity = crate::datafusion::arrow_conv::arrow_schema_to_entity(
-        &preview.schema,
+        &preview_schema,
         target_table,
     );
 
@@ -197,7 +297,7 @@ where
         .unwrap_or_else(|| source_entity.clone());
 
     let engine = crate::datafusion::MappingEngine::new();
-    let mapping_result = engine.infer_with_samples(&preview.schema, &target_entity, &preview.preview_rows);
+    let mapping_result = engine.infer_with_samples(&preview_schema, &target_entity, &preview_batches);
 
     // 4. 序列化
     let source_fields: Vec<Value> = source_entity
@@ -243,8 +343,8 @@ where
         })
         .collect();
 
-    // 5. 预览行 → JSON 数组
-    let preview_rows = batches_to_json_rows(&preview.preview_rows);
+    // 5. 预览行 -> JSON 数组
+    let preview_rows = batches_to_json_rows(&preview_batches);
 
     Ok(json_response(
         StatusCode::OK,
@@ -253,7 +353,7 @@ where
             "mappings": mappings_json,
             "risks": risks_json,
             "preview_rows": preview_rows,
-            "total_rows": preview.total_rows,
+            "total_rows": total_rows,
         })),
     ))
 }
@@ -296,10 +396,17 @@ where
         .and_then(|v| v.as_str())
         .unwrap_or("overwrite");
 
-    if file_path.is_empty() {
+    let is_database_mode = body.get("source").is_some()
+        && body
+            .get("source")
+            .and_then(|v| v.get("type"))
+            .and_then(|v| v.as_str())
+            == Some("database");
+
+    if !is_database_mode && file_path.is_empty() {
         return Ok(json_response(
             StatusCode::BAD_REQUEST,
-            &err("file_path is required"),
+            &err("file_path is required (or provide source object for database mode)"),
         ));
     }
 
@@ -313,23 +420,98 @@ where
     let ctx = std::sync::Arc::new(crate::datafusion::PksSessionContext::new(&server.db));
     let copy_engine = crate::datafusion::CopyEngine::new(&server.db, &ctx);
 
-    // 2. 注册文件为外部表
-    let temp_name = "__import_source";
-    if let Err(e) = ctx
-        .register_external_file(temp_name, file_path, format)
-        .await
-    {
-        return Ok(json_response(
-            StatusCode::BAD_REQUEST,
-            &err(&format!("register_external_file: {e}")),
-        ));
+    let task_source: String;
+    let external_table_name: String;
+
+    if is_database_mode {
+        // --- 数据库直连模式 ---
+        let src = body.get("source").unwrap();
+        let db_type = src
+            .get("db_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("postgresql");
+        let host = src.get("host").and_then(|v| v.as_str()).unwrap_or("");
+        let port = src.get("port").and_then(|v| v.as_u64()).unwrap_or(5432);
+        let user = src.get("user").and_then(|v| v.as_str()).unwrap_or("");
+        let password = src.get("password").and_then(|v| v.as_str()).unwrap_or("");
+        let database = src.get("database").and_then(|v| v.as_str()).unwrap_or("");
+        let table = src.get("table").and_then(|v| v.as_str()).unwrap_or("");
+
+        if host.is_empty() || database.is_empty() || table.is_empty() {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("database mode requires: host, database, table"),
+            ));
+        }
+
+        let conn_str = format!("{db_type}://{user}:{password}@{host}:{port}/{database}");
+        let source_id = format!("db_import_{}", chrono::Utc::now().format("%Y%m%d%H%M%S"));
+
+        let kind = match db_type.to_lowercase().as_str() {
+            "postgres" | "postgresql" => crate::datafusion::ExternalSourceKind::Postgres {
+                conn_str: conn_str.clone(),
+                schema: "public".to_string(),
+                table: table.to_string(),
+            },
+            "mysql" => crate::datafusion::ExternalSourceKind::MySql {
+                conn_str: conn_str.clone(),
+                schema: "public".to_string(),
+                table: table.to_string(),
+            },
+            "sqlite" => crate::datafusion::ExternalSourceKind::Sqlite {
+                path: database.to_string(),
+                table: table.to_string(),
+            },
+            _ => crate::datafusion::ExternalSourceKind::Generic {
+                conn_str: conn_str.clone(),
+                table: table.to_string(),
+            },
+        };
+
+        let meta = crate::datafusion::ForeignTableMeta {
+            source_id: source_id.clone(),
+            source_table: format!("{database}.{table}"),
+            pks_table: target_table.into(),
+            kind: Some(kind),
+            localized: false,
+            ..Default::default()
+        };
+
+        if let Err(e) = ctx.register_from_meta(&meta).await {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("register external source: {e}")),
+            ));
+        }
+
+        // 持久化到 __foreign_tables
+        if let Err(e) = crate::datafusion::persist_foreign_table_meta(&server.db, &meta) {
+            tracing::warn!(error = %e, "持久化外部表元数据失败");
+        }
+
+        task_source = format!("database: {db_type}://{host}:{port}/{database}/{table}");
+        external_table_name = source_id;
+    } else {
+        // --- 文件模式（原有逻辑）---
+        let temp_name = "__import_source";
+        if let Err(e) = ctx
+            .register_external_file(temp_name, file_path, format)
+            .await
+        {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("register_external_file: {e}")),
+            ));
+        }
+        task_source = file_path.into();
+        external_table_name = temp_name.into();
     }
 
-    // 3. 创建迁移任务 + 后台执行（返回 task_id，前端轮询进度）
+    // 2. 创建迁移任务 + 后台执行（返回 task_id，前端轮询进度）
     let task = crate::datafusion::MigrationTask {
         task_id: crate::datafusion::generate_task_id(),
         name: format!("import: {target_table}"),
-        source: file_path.into(),
+        source: task_source,
         target: target_table.into(),
         write_mode: write_mode.into(),
         condition: "1=1".into(),
@@ -355,23 +537,30 @@ where
     // 后台 spawn 执行（不阻塞 HTTP 响应）
     let db = std::sync::Arc::clone(&server.db);
     let task_id_spawn = task_id.clone();
-    let file_path_spawn = file_path.to_string();
-    let format_spawn = format.to_string();
+    let external_table_spawn = external_table_name.clone();
     let target_spawn = target_table.to_string();
     let mode_spawn = mode.clone();
+    let is_db = is_database_mode;
     tokio::spawn(async move {
         let executor = crate::datafusion::MigrationExecutor::new(db);
-        let _ = executor
-            .execute_import(&task_id_spawn, &file_path_spawn, &format_spawn, &target_spawn, mode_spawn)
-            .await;
+        let result = if is_db {
+            executor
+                .execute_copy(&task_id_spawn, &external_table_spawn, &target_spawn, mode_spawn)
+                .await
+        } else {
+            executor
+                .execute_import(&task_id_spawn, &external_table_spawn, "csv", &target_spawn, mode_spawn)
+                .await
+        };
+        let _ = result;
     });
 
     // 审计：导入任务已创建（不等待完成）
     audit_import(
         server,
         target_table,
-        file_path,
-        format,
+        &external_table_name,
+        if is_database_mode { "database" } else { format },
         write_mode,
         "started",
         0,
@@ -1390,4 +1579,37 @@ fn audit_localize(
             ip: None,
         },
     );
+}
+
+#[cfg(feature = "datafusion-integration")]
+/// GET /api/audit
+///
+/// 查询审计日志（最近 N 条，按时间倒序）。
+///
+/// 查询参数：
+/// - `limit`: 最大返回条数，默认 100
+/// - `table`: 按表名过滤（可选）
+pub async fn handle_audit_list<B>(req: Request<B>, server: &McpServer) -> BoxRes {
+    let query = req.uri().query().unwrap_or_default();
+    let params = parse_query_params(query);
+    let limit: usize = params
+        .get("limit")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100);
+    let table_filter = params.get("table").map(|v| v.as_str());
+
+    let entries = server
+        .db
+        .executor
+        .audit_manager
+        .query_audit_log(limit, table_filter);
+    let total = server.db.executor.audit_manager.audit_log_count();
+
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "total": total,
+            "entries": entries,
+        })),
+    ))
 }

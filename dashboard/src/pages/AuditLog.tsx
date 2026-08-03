@@ -1,0 +1,141 @@
+import { useState, useEffect } from 'react'
+import { ScrollText, RefreshCw } from 'lucide-react'
+import { api } from '../lib/api'
+
+interface AuditEntry {
+  timestamp: string
+  agent_id: string
+  operation: string
+  table: string
+  filters: any
+  result: string
+  rows_affected: number
+  trace_id?: string | null
+  ip?: string | null
+}
+
+export default function AuditLog() {
+  const [entries, setEntries] = useState<AuditEntry[]>([])
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [tableFilter, setTableFilter] = useState('')
+  const [limit] = useState(100)
+
+  async function loadLog() {
+    setLoading(true)
+    setError('')
+    try {
+      const resp = await api.auditLog(limit, tableFilter || undefined)
+      setEntries(resp.data?.entries || [])
+      setTotal(resp.data?.total || 0)
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadLog()
+  }, [tableFilter])
+
+  return (
+    <div className="animate-fade-in space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="flex items-center gap-2 text-xl font-semibold text-text-primary">
+          <ScrollText className="h-5 w-5 text-accent" /> 审计日志
+        </h1>
+        <div className="flex items-center gap-2">
+          <input
+            value={tableFilter}
+            onChange={(e) => setTableFilter(e.target.value)}
+            placeholder="按表名过滤（可选）"
+            className="rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs focus:border-accent focus:outline-none"
+          />
+          <button
+            onClick={loadLog}
+            disabled={loading}
+            className="flex items-center gap-1 rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-40"
+          >
+            {loading && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
+            刷新
+          </button>
+        </div>
+      </div>
+
+      <p className="text-xs text-text-muted">
+        最近 {entries.length} 条审计记录（共 {total} 条）。展示所有写操作（import / export / localize / query）的审计 trail。
+      </p>
+
+      {error && (
+        <div className="rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
+          {error}
+        </div>
+      )}
+
+      <div className="rounded-xl border border-border bg-bg-card">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-border text-text-secondary">
+                <th className="px-4 py-3 font-medium">时间</th>
+                <th className="px-4 py-3 font-medium">操作</th>
+                <th className="px-4 py-3 font-medium">表</th>
+                <th className="px-4 py-3 font-medium">操作者</th>
+                <th className="px-4 py-3 font-medium">结果</th>
+                <th className="px-4 py-3 font-medium">影响行数</th>
+                <th className="px-4 py-3 font-medium">来源 IP</th>
+                <th className="px-4 py-3 font-medium">详情</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {entries.length === 0 && !loading && (
+                <tr>
+                  <td colSpan={8} className="px-4 py-8 text-center text-text-muted">
+                    暂无审计记录
+                  </td>
+                </tr>
+              )}
+              {entries.map((entry, idx) => (
+                <tr key={`${entry.timestamp}-${idx}`} className="hover:bg-bg-hover/50">
+                  <td className="px-4 py-2.5 font-mono text-text-secondary">
+                    {entry.timestamp}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="rounded-full bg-bg-panel px-2 py-0.5 text-text-primary">
+                      {entry.operation}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 font-mono">{entry.table}</td>
+                  <td className="px-4 py-2.5 text-text-secondary">{entry.agent_id}</td>
+                  <td className="px-4 py-2.5">
+                    {entry.result === 'success' ? (
+                      <span className="text-emerald-600">成功</span>
+                    ) : (
+                      <span className="text-rose-600">失败</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 font-mono">{entry.rows_affected.toLocaleString()}</td>
+                  <td className="px-4 py-2.5 font-mono text-text-secondary">
+                    {entry.ip || '-'}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <details className="group">
+                      <summary className="cursor-pointer text-accent hover:underline">
+                        查看参数
+                      </summary>
+                      <pre className="mt-1 rounded-lg bg-bg-panel p-2 text-[10px] text-text-secondary">
+                        {JSON.stringify(entry.filters, null, 2)}
+                      </pre>
+                    </details>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}

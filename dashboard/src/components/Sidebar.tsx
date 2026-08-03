@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   CalendarClock,
   FileText,
+  ScrollText,
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 
@@ -45,6 +46,7 @@ const navGroups = [
       { to: '/migration-verify', icon: ShieldCheck, label: '迁移验证' },
       { to: '/migration-schedules', icon: CalendarClock, label: '迁移调度' },
       { to: '/migration-versions', icon: FileText, label: '迁移版本' },
+      { to: '/audit-log', icon: ScrollText, label: '审计日志' },
       { to: '/query', icon: Code2, label: '查询编辑器' },
     ],
   },

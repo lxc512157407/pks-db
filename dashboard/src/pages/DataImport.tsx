@@ -22,6 +22,16 @@ export default function DataImport() {
   const [format, setFormat] = useState('csv')
   const [targetTable, setTargetTable] = useState('')
   const [writeMode, setWriteMode] = useState<'overwrite' | 'append' | 'upsert'>('overwrite')
+  // 源模式：文件 / 数据库直连
+  const [sourceMode, setSourceMode] = useState<'file' | 'database'>('file')
+  // 数据库直连表单
+  const [dbType, setDbType] = useState('postgresql')
+  const [dbHost, setDbHost] = useState('')
+  const [dbPort, setDbPort] = useState(5432)
+  const [dbUser, setDbUser] = useState('')
+  const [dbPassword, setDbPassword] = useState('')
+  const [dbDatabase, setDbDatabase] = useState('')
+  const [dbTable, setDbTable] = useState('')
   // 方向：导入到 PKS / 从 PKS 导出
   const [direction, setDirection] = useState<'import' | 'export'>('import')
   // 导出表单
@@ -260,7 +270,23 @@ export default function DataImport() {
     setEditableMappings([])
     setAcknowledgedRisks(false)
     try {
-      const resp = await api.importPreview(filePath, format, targetTable || 'imported_table')
+      const payload: any = { target_table: targetTable || 'imported_table' }
+      if (sourceMode === 'database') {
+        payload.source = {
+          type: 'database',
+          db_type: dbType,
+          host: dbHost,
+          port: dbPort,
+          user: dbUser,
+          password: dbPassword,
+          database: dbDatabase,
+          table: dbTable,
+        }
+      } else {
+        payload.file_path = filePath
+        payload.format = format
+      }
+      const resp = await api.importPreview(payload)
       setPreview(resp.data)
       // 初始化可编辑映射（深拷贝）
       setEditableMappings(resp.data.mappings.map((m: any) => ({ ...m })))
@@ -284,13 +310,27 @@ export default function DataImport() {
     setStats(null)
     setError('')
     try {
-      const resp = await api.importExecute({
-        file_path: filePath,
-        format,
+      const payload: any = {
         target_table: targetTable,
         write_mode: writeMode,
         mappings: currentMappings,
-      })
+      }
+      if (sourceMode === 'database') {
+        payload.source = {
+          type: 'database',
+          db_type: dbType,
+          host: dbHost,
+          port: dbPort,
+          user: dbUser,
+          password: dbPassword,
+          database: dbDatabase,
+          table: dbTable,
+        }
+      } else {
+        payload.file_path = filePath
+        payload.format = format
+      }
+      const resp = await api.importExecute(payload)
       // 新版后端返回 task_id（后台异步执行），旧版直接返回 stats
       const task_id = resp.data?.task_id
       if (task_id) {
@@ -428,63 +468,189 @@ export default function DataImport() {
         <div className="col-span-2 space-y-3">
           <div className="rounded-xl border border-border bg-bg-card p-5 space-y-3">
             <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
-              <FileText className="h-4 w-4 text-accent" /> 源文件
+              <FileText className="h-4 w-4 text-accent" /> 数据源
             </h2>
 
-            <div className="space-y-1">
-              <label className="text-xs text-text-secondary">源文件</label>
-              <div className="flex gap-2">
-                <input
-                  type="file"
-                  accept=".csv,.xlsx,.xls,.parquet,.json,.ndjson"
-                  onChange={handleFileUpload}
-                  disabled={uploading}
-                  className="flex-1 rounded-lg border border-border bg-bg-panel px-3 py-2 text-xs file:mr-2 file:rounded-md file:border-0 file:bg-accent file:px-2 file:py-1 file:text-xs file:text-white hover:file:bg-accent-hover focus:border-accent focus:outline-none disabled:opacity-40"
-                />
-                {uploading && (
-                  <span className="flex items-center gap-1 text-[10px] text-text-muted">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    {uploadProgress || '上传中...'}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 text-[10px] text-text-muted">
-                <span>或输入服务器路径：</span>
-                <input
-                  value={filePath}
-                  onChange={(e) => setFilePath(e.target.value)}
-                  placeholder="/path/to/data.csv"
-                  className="flex-1 rounded border border-border bg-bg-panel px-2 py-1 text-[11px] focus:border-accent focus:outline-none"
-                />
-              </div>
+            {/* 源模式切换 */}
+            <div className="flex items-center gap-1 rounded-lg border border-border bg-bg-panel p-1">
+              <button
+                type="button"
+                onClick={() => setSourceMode('file')}
+                className={`flex-1 rounded-md px-3 py-1.5 text-xs transition-colors ${
+                  sourceMode === 'file'
+                    ? 'bg-accent text-white'
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                离线文件
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceMode('database')}
+                className={`flex-1 rounded-md px-3 py-1.5 text-xs transition-colors ${
+                  sourceMode === 'database'
+                    ? 'bg-accent text-white'
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                数据库直连
+              </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs text-text-secondary">格式</label>
-                <select
-                  value={format}
-                  onChange={(e) => setFormat(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
-                >
-                  <option value="csv">CSV</option>
-                  <option value="parquet">Parquet</option>
-                  <option value="json">JSON (ndjson)</option>
-                </select>
+            {sourceMode === 'file' && (
+              <>
+                <div className="space-y-1">
+                  <label className="text-xs text-text-secondary">源文件</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="file"
+                      accept=".csv,.xlsx,.xls,.parquet,.json,.ndjson"
+                      onChange={handleFileUpload}
+                      disabled={uploading}
+                      className="flex-1 rounded-lg border border-border bg-bg-panel px-3 py-2 text-xs file:mr-2 file:rounded-md file:border-0 file:bg-accent file:px-2 file:py-1 file:text-xs file:text-white hover:file:bg-accent-hover focus:border-accent focus:outline-none disabled:opacity-40"
+                    />
+                    {uploading && (
+                      <span className="flex items-center gap-1 text-[10px] text-text-muted">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        {uploadProgress || '上传中...'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-[10px] text-text-muted">
+                    <span>或输入服务器路径：</span>
+                    <input
+                      value={filePath}
+                      onChange={(e) => setFilePath(e.target.value)}
+                      placeholder="/path/to/data.csv"
+                      className="flex-1 rounded border border-border bg-bg-panel px-2 py-1 text-[11px] focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs text-text-secondary">格式</label>
+                    <select
+                      value={format}
+                      onChange={(e) => setFormat(e.target.value)}
+                      className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                    >
+                      <option value="csv">CSV</option>
+                      <option value="xlsx">Excel (.xlsx/.xls)</option>
+                      <option value="parquet">Parquet</option>
+                      <option value="json">JSON (ndjson)</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-text-secondary">写入模式</label>
+                    <select
+                      value={writeMode}
+                      onChange={(e) => setWriteMode(e.target.value as any)}
+                      className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                    >
+                      <option value="overwrite">Overwrite（覆盖）</option>
+                      <option value="append">Append（追加）</option>
+                      <option value="upsert">Upsert（更新或插入）</option>
+                    </select>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {sourceMode === 'database' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs text-text-secondary">数据库类型</label>
+                    <select
+                      value={dbType}
+                      onChange={(e) => setDbType(e.target.value)}
+                      className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                    >
+                      <option value="postgresql">PostgreSQL</option>
+                      <option value="mysql">MySQL / 达梦</option>
+                      <option value="sqlite">SQLite</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-text-secondary">写入模式</label>
+                    <select
+                      value={writeMode}
+                      onChange={(e) => setWriteMode(e.target.value as any)}
+                      className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                    >
+                      <option value="overwrite">Overwrite（覆盖）</option>
+                      <option value="append">Append（追加）</option>
+                      <option value="upsert">Upsert（更新或插入）</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs text-text-secondary">主机</label>
+                    <input
+                      value={dbHost}
+                      onChange={(e) => setDbHost(e.target.value)}
+                      placeholder="10.0.0.1"
+                      className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-text-secondary">端口</label>
+                    <input
+                      type="number"
+                      value={dbPort}
+                      onChange={(e) => setDbPort(Number(e.target.value))}
+                      className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs text-text-secondary">用户名</label>
+                    <input
+                      value={dbUser}
+                      onChange={(e) => setDbUser(e.target.value)}
+                      placeholder="postgres"
+                      className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-text-secondary">密码</label>
+                    <input
+                      type="password"
+                      value={dbPassword}
+                      onChange={(e) => setDbPassword(e.target.value)}
+                      placeholder="********"
+                      className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs text-text-secondary">数据库</label>
+                    <input
+                      value={dbDatabase}
+                      onChange={(e) => setDbDatabase(e.target.value)}
+                      placeholder="erp"
+                      className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-text-secondary">源表</label>
+                    <input
+                      value={dbTable}
+                      onChange={(e) => setDbTable(e.target.value)}
+                      placeholder="public.orders"
+                      className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-text-muted">
+                  连接密码仅用于本次预览/导入，不会持久化。
+                </p>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs text-text-secondary">写入模式</label>
-                <select
-                  value={writeMode}
-                  onChange={(e) => setWriteMode(e.target.value as any)}
-                  className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
-                >
-                  <option value="overwrite">Overwrite（覆盖）</option>
-                  <option value="append">Append（追加）</option>
-                  <option value="upsert">Upsert（更新或插入）</option>
-                </select>
-              </div>
-            </div>
+            )}
           </div>
         </div>
 
@@ -508,7 +674,7 @@ export default function DataImport() {
 
             <button
               onClick={doPreview}
-              disabled={previewing || !filePath}
+              disabled={previewing || !(sourceMode === 'file' ? filePath : (dbHost && dbDatabase && dbTable))}
               className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-bg-panel px-4 py-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-40"
             >
               {previewing ? (
@@ -521,7 +687,7 @@ export default function DataImport() {
 
             <button
               onClick={doImport}
-              disabled={importing || !filePath || !targetTable}
+              disabled={importing || !targetTable || !(sourceMode === 'file' ? filePath : (dbHost && dbDatabase && dbTable))}
               className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs text-white hover:bg-accent-hover disabled:opacity-40"
             >
               {importing ? (
@@ -540,7 +706,7 @@ export default function DataImport() {
 
             <button
               onClick={doAsyncImport}
-              disabled={asyncImporting || (!filePath && !uploading) || !targetTable}
+              disabled={asyncImporting || (sourceMode !== 'file') || (!filePath && !uploading) || !targetTable}
               className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-accent/40 bg-accent-dim px-4 py-2 text-xs text-accent hover:bg-accent/10 disabled:opacity-40"
             >
               {asyncImporting ? (
