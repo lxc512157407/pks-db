@@ -165,6 +165,158 @@ pub fn resolve_and_validate(url: &str) -> PksResult<()> {
     Ok(())
 }
 
+/// 从数据库连接串提取 host。
+///
+/// 数据库连接串格式为 `scheme://[user[:password]@]host[:port][/database]`，
+/// 与 HTTP URL 不同，它可能包含 userinfo（`user:password@`），导致 `extract_host`
+/// 的端口剥离逻辑失效（`user:pw@host:5432` 含两个冒号）。本函数先剥离 userinfo，
+/// 再剥离 port，返回裸 host。
+///
+/// 支持 IPv6（`[::1]:5432`）和 SQLite 文件路径（返回 None）。
+///
+/// # 示例
+/// ```
+/// # use pks_db::net_guard::extract_db_host;
+/// assert_eq!(extract_db_host("postgres://admin:pw@10.0.0.1:5432/erp"), Some("10.0.0.1".into()));
+/// assert_eq!(extract_db_host("mysql://root@db.example.com:3306/log"), Some("db.example.com".into()));
+/// assert_eq!(extract_db_host("sqlite:///path/to/db.sqlite"), None);
+/// ```
+pub fn extract_db_host(conn_str: &str) -> Option<String> {
+    let trimmed = conn_str.trim();
+
+    // SQLite 是文件路径，没有网络 host
+    let lower = trimmed.to_lowercase();
+    if lower.starts_with("sqlite://") || lower.starts_with("sqlite:") {
+        return None;
+    }
+
+    // 剥离 scheme
+    let after_scheme = trimmed.split_once("://").map(|(_, rest)| rest)?;
+    // 剥离 path / query / fragment
+    let authority = after_scheme
+        .split_once('/')
+        .map(|(auth, _)| auth)
+        .unwrap_or(after_scheme);
+    let authority = authority
+        .split_once('?')
+        .map(|(auth, _)| auth)
+        .unwrap_or(authority);
+
+    // 剥离 userinfo（user[:password]@host）
+    let host_port = authority.rsplit_once('@').map(|(_, hp)| hp).unwrap_or(authority);
+
+    // IPv6 方括号格式：[::1]:5432
+    if let Some(rest) = host_port.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return Some(rest[..end].to_string());
+        }
+    }
+
+    // 剥离端口（裸 IPv4 / 域名：最后一个 `:port`）。
+    // 注意：此处的 host_port 不再含 userinfo（已剥离），故最多一个冒号（端口分隔符）。
+    let host = host_port
+        .rsplit_once(':')
+        .map(|(h, _)| h)
+        .unwrap_or(host_port);
+
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_string())
+    }
+}
+
+/// 校验数据库连接的目标 host 是否安全（非内网/回环/云元数据）。
+///
+/// 与 [`resolve_and_validate`] 同等深度：先文本层检查（`is_unsafe_host`），
+/// 再 DNS 解析所有返回 IP 逐个 `is_ip_unsafe`（DNS rebinding 防护）。
+///
+/// 用于 `/api/import/preview`、`/api/import/execute`、`/api/foreign/register`
+/// 等数据库直连入口点的 SSRF 防护。
+///
+/// # 返回
+/// - `Ok(())`：host 为公网地址
+/// - `Err`：指向内网/回环/云元数据，或 DNS 解析失败
+pub fn validate_db_host(host: &str) -> PksResult<()> {
+    let host = host.trim().trim_end_matches('.');
+    if host.is_empty() {
+        return Err(PksError::ValidationError("数据库 host 为空".into()));
+    }
+
+    // 1. 文本层检查：拦截内网域名、私有段 IP、云元数据、link-local
+    if is_unsafe_host(host) {
+        return Err(PksError::ValidationError(format!(
+            "数据库主机指向受限内网地址: {}",
+            host
+        )));
+    }
+
+    // 2. IPv6 特殊处理（规范化 + IPv4 映射地址检查）
+    if host.contains(':') {
+        let normalized = normalize_ipv6(host);
+        if is_unsafe_ipv6(&normalized) {
+            return Err(PksError::ValidationError(format!(
+                "数据库主机 IPv6 指向受限内网: {}",
+                host
+            )));
+        }
+        if is_ipv4_mapped_unsafe(host) {
+            return Err(PksError::ValidationError(format!(
+                "数据库主机 IPv6 映射内网地址: {}",
+                host
+            )));
+        }
+        // 合法 IPv6 直接放行（文本层已过）
+        return Ok(());
+    }
+
+    // 3. 若 host 本身就是 IP 地址，直接判定
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_ip_unsafe(ip) {
+            return Err(PksError::ValidationError(format!(
+                "数据库 IP 指向受限内网: {}",
+                host
+            )));
+        }
+        return Ok(());
+    }
+
+    // 4. DNS 解析：检查所有返回的 IP（DNS rebinding 防护）
+    let mut resolved = false;
+    if let Ok(addrs) = (host, 0u16).to_socket_addrs() {
+        for addr in addrs {
+            resolved = true;
+            if is_ip_unsafe(addr.ip()) {
+                return Err(PksError::ValidationError(format!(
+                    "数据库主机 DNS 解析返回受限内网地址: {} -> {}",
+                    host,
+                    addr.ip()
+                )));
+            }
+        }
+    }
+
+    if !resolved {
+        return Err(PksError::ValidationError(format!(
+            "数据库主机 DNS 解析失败: {}",
+            host
+        )));
+    }
+
+    Ok(())
+}
+
+/// 校验数据库连接串的目标 host 是否安全。
+///
+/// 等价于 `extract_db_host(conn_str)` → `validate_db_host(host)`。
+/// SQLite 连接串（无 host）直接放行。
+pub fn validate_db_conn_str(conn_str: &str) -> PksResult<()> {
+    match extract_db_host(conn_str) {
+        Some(host) => validate_db_host(&host),
+        None => Ok(()), // SQLite 等本地文件连接串无网络 host
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +394,83 @@ mod tests {
 
         // 注意：真实的DNS rebinding 测试需要网络访问和 mock DNS 服务器
         // 此测试验证基础逻辑，实际部署应在集成测试中验证
+    }
+
+    #[test]
+    fn extract_db_host_handles_userinfo() {
+        // 标准含 userinfo 的连接串（两个冒号：password 与 port 分隔）
+        assert_eq!(
+            extract_db_host("postgres://admin:secret@10.0.0.1:5432/erp"),
+            Some("10.0.0.1".into())
+        );
+        // 仅用户名（无密码）
+        assert_eq!(
+            extract_db_host("mysql://root@db.example.com:3306/log"),
+            Some("db.example.com".into())
+        );
+        // 无 userinfo、无端口
+        assert_eq!(
+            extract_db_host("postgres://db.example.com/erp"),
+            Some("db.example.com".into())
+        );
+        // 无 userinfo、有端口
+        assert_eq!(
+            extract_db_host("mysql://db.example.com:3306/log"),
+            Some("db.example.com".into())
+        );
+        // IPv6 方括号格式
+        assert_eq!(
+            extract_db_host("postgres://u:p@[2001:db8::1]:5432/db"),
+            Some("2001:db8::1".into())
+        );
+        // SQLite 文件路径 → None
+        assert_eq!(extract_db_host("sqlite:///path/to/db.sqlite"), None);
+        assert_eq!(extract_db_host("sqlite::memory:"), None);
+        // 带 query 参数
+        assert_eq!(
+            extract_db_host("postgres://u:p@host.example.com:5432/db?sslmode=require"),
+            Some("host.example.com".into())
+        );
+    }
+
+    #[test]
+    fn validate_db_host_blocks_internal() {
+        // 回环
+        assert!(validate_db_host("127.0.0.1").is_err());
+        assert!(validate_db_host("localhost").is_err());
+        assert!(validate_db_host("0.0.0.0").is_err());
+        // 私有段
+        assert!(validate_db_host("10.0.0.1").is_err());
+        assert!(validate_db_host("192.168.1.1").is_err());
+        assert!(validate_db_host("172.16.0.1").is_err());
+        // 云元数据 / link-local
+        assert!(validate_db_host("169.254.169.254").is_err());
+        // 内部域名后缀
+        assert!(validate_db_host("db.internal").is_err());
+        assert!(validate_db_host("cache.local").is_err());
+        // 空 host
+        assert!(validate_db_host("").is_err());
+        assert!(validate_db_host("   ").is_err());
+    }
+
+    #[test]
+    fn validate_db_host_allows_public_ip() {
+        // 公网 IP 应通过（不依赖 DNS）
+        assert!(validate_db_host("8.8.8.8").is_ok()); // Google DNS
+        assert!(validate_db_host("93.184.216.34").is_ok()); // example.com
+    }
+
+    #[test]
+    fn validate_db_conn_str_end_to_end() {
+        // 内网 host（含完整连接串）→ 拦截
+        assert!(validate_db_conn_str("postgres://admin:pw@127.0.0.1:5432/erp").is_err());
+        assert!(validate_db_conn_str("mysql://root:pw@10.0.0.1:3306/log").is_err());
+        assert!(validate_db_conn_str("postgres://user:pw@169.254.169.254:5432/cloud").is_err());
+
+        // 公网 host → 放行
+        assert!(validate_db_conn_str("postgres://admin:pw@8.8.8.8:5432/erp").is_ok());
+
+        // SQLite → 无 host，放行
+        assert!(validate_db_conn_str("sqlite:///path/to/db.sqlite").is_ok());
     }
 }

@@ -5,9 +5,14 @@
 //! Bug 6：PksDb::open_path 在 auto_id.dat 存在时，恢复后表数据与 AUTO_ID
 //!       均正确（不需全表扫描重建 auto_id）。
 
-use pks_db::storage::bitcask_backend::BitcaskBackend;
-use pks_db::storage::pks_backend::{CompactValue, SmallStr, StorageBackend};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::storage::pks_backend::{CompactValue, SmallStr};
+#[cfg(feature = "distributed")]
+use pks_db::storage::bitcask_backend::BitcaskBackend;
+#[cfg(feature = "distributed")]
+use pks_db::storage::pks_backend::StorageBackend;
+#[cfg(feature = "distributed")]
+use std::sync::Arc;
 
 // ============================================================================
 // Bug 2：restore_snapshot 后 table_generations 清空+重初始化
@@ -88,7 +93,10 @@ fn bug6_recover_from_disk_preserves_data_and_auto_id() {
             ],
             ..Default::default()
         };
-        db.storage().create_table(&entity).expect("create_table");
+        // 使用 PksDb::create_table（公开 API），它会持久化 entity_graph.json + auto_id.dat。
+        // 若改用 db.storage().create_table()（raw API），schema 不会落盘 → reopen 后
+        // load_entity_graph 找不到文件 → entity_graph 为空 → scan 解码出空 values。
+        db.create_table(entity).expect("create_table");
         db.storage()
             .insert_binary(
                 "seq",
@@ -129,4 +137,16 @@ fn bug6_recover_from_disk_preserves_data_and_auto_id() {
         .expect("insert 51");
     let rows = db.storage().scan("seq").expect("scan after auto insert");
     assert_eq!(rows.len(), 2, "AUTO_ID 正常应允许插入 51");
+    // 验证两行都在且值正确（V3 格式解码依赖 entity_graph 恢复后的 schema）
+    let keys: Vec<i64> = rows.iter().map(|r| r.key).collect();
+    assert!(keys.contains(&50), "key 50 应在结果中");
+    assert!(keys.contains(&51), "key 51 应在结果中");
+    // 验证值解码正确（entity_graph 已恢复 → V3 decode 应产出非空 values）
+    for r in &rows {
+        assert!(
+            !r.values.is_empty(),
+            "key {} 的 values 不应为空（entity_graph schema 已恢复）",
+            r.key
+        );
+    }
 }

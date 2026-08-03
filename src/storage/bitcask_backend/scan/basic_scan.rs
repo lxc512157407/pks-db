@@ -14,13 +14,8 @@ impl BitcaskBackend {
         // 注意：drop_table 后底层 namespace 数据仍存在（由 GC 回收）。
         // 表存在性校验由 executor 层（execute_select/execute_drop_table 维护的 entity_graph）负责，
         // 此处不在 storage 层重复检查，避免与 storage 层 entity_graph 同步时序冲突引发回归。
-        if let Some(table_cache) = self.record_cache.read().get(table) {
-            if !table_cache.is_empty() {
-                let mut rows: Vec<Row> = table_cache.values().map(|row| (**row).clone()).collect();
-                rows.sort_unstable_by_key(|r| r.key);
-                return Ok(rows);
-            }
-        }
+        // 注意：此处不提前走 record_cache 短路返回。record_cache 仅由 get/insert/update 维护，
+        // 对 scan 场景不完整（scan 本身不写 cache），短路会丢行。
         let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {

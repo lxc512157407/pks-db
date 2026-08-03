@@ -5,6 +5,8 @@
 //! 2. 字段数量（源 schema vs 目标 entity）
 //! 3. 精度风险（复用 `MappingEngine` 的风险检测：PrecisionLoss / TypeNarrowing）
 //! 4. 抽样比对（前 N 行逐字段比较，标记一致/警告/不一致）
+//! 5. 主键唯一性（目标表主键值是否重复）
+//! 6. 空值丢失（源非空 → 目标变空的字段，基于抽样比对）
 //!
 //! # 自包含设计
 //!
@@ -77,6 +79,16 @@ pub struct VerificationReport {
     pub target_row_count: u64,
     /// 字段数量（源 schema 字段数）。
     pub field_count: usize,
+    /// 目标字段数量（目标 entity 字段数，无 entity 时为 0）。
+    pub target_field_count: usize,
+    /// 主键重复数（目标表主键值出现 >1 次的重复条目总数）。
+    pub pk_duplicate_count: u64,
+    /// 主键重复值示例（最多 10 个）。
+    pub pk_duplicate_samples: Vec<String>,
+    /// 空值丢失数（源非空 → 目标变空的字段数，基于抽样）。
+    pub null_loss_count: u64,
+    /// 空值丢失明细（抽样中检测到的 null 丢失）。
+    pub null_loss_samples: Vec<SampleComparison>,
     /// 错误列表（行数不一致等硬错误）。
     pub errors: Vec<String>,
     /// 精度/类型风险警告（非致命）。
@@ -137,6 +149,11 @@ pub async fn verify_migration(
                 source_row_count: 0,
                 target_row_count: 0,
                 field_count: 0,
+                target_field_count: 0,
+                pk_duplicate_count: 0,
+                pk_duplicate_samples: vec![],
+                null_loss_count: 0,
+                null_loss_samples: vec![],
                 errors,
                 precision_warnings,
                 sample_results: vec![],
@@ -160,6 +177,11 @@ pub async fn verify_migration(
                     source_row_count: source_count,
                     target_row_count: 0,
                     field_count: 0,
+                    target_field_count: 0,
+                    pk_duplicate_count: 0,
+                    pk_duplicate_samples: vec![],
+                    null_loss_count: 0,
+                    null_loss_samples: vec![],
                     errors,
                     precision_warnings,
                     sample_results: vec![],
@@ -187,6 +209,11 @@ pub async fn verify_migration(
                 source_row_count: source_count,
                 target_row_count: target_count,
                 field_count: 0,
+                target_field_count: 0,
+                pk_duplicate_count: 0,
+                pk_duplicate_samples: vec![],
+                null_loss_count: 0,
+                null_loss_samples: vec![],
                 errors,
                 precision_warnings,
                 sample_results: vec![],
@@ -198,6 +225,17 @@ pub async fn verify_migration(
 
     let field_count = source_schema.fields().len();
     let target_entity = db.entity_graph().get(target_table).map(|e| e.clone());
+    let target_field_count = target_entity
+        .as_ref()
+        .map(|e| e.fields.len())
+        .unwrap_or(0);
+
+    // 字段数对比（源 schema vs 目标 entity）
+    if target_field_count > 0 && field_count != target_field_count {
+        errors.push(format!(
+            "字段数量不一致：源 {field_count} 字段 vs 目标 {target_field_count} 字段"
+        ));
+    }
 
     // 精度风险检测（仅当目标 entity 存在时）
     if let Some(ref entity) = target_entity {
@@ -219,7 +257,27 @@ pub async fn verify_migration(
             .push(format!("目标表 '{target_table}' 无 EntityDef，跳过精度风险检测"));
     }
 
-    // 3. 抽样比对
+    // 5. 主键唯一性检查（目标 entity 若有 primary_key 字段）
+    let (pk_duplicate_count, pk_duplicate_samples) = match check_pk_uniqueness(
+        db,
+        target_table,
+        target_entity.as_ref(),
+    ) {
+        Ok((count, samples)) => {
+            if count > 0 {
+                errors.push(format!(
+                    "主键重复：目标表 '{target_table}' 有 {count} 条主键重复记录"
+                ));
+            }
+            (count, samples)
+        }
+        Err(e) => {
+            errors.push(format!("主键唯一性检查失败: {e}"));
+            (0, vec![])
+        }
+    };
+
+    // 6. 抽样比对
     let sample_results = match sample_comparison(db, session, source_table, target_table, sample_size)
         .await
     {
@@ -231,7 +289,34 @@ pub async fn verify_migration(
         }
     };
 
-    // 4. 汇总状态
+    // 7. 空值丢失检测（基于抽样数据，源非空 → 目标变空）
+    let null_loss_samples = match check_null_loss(
+        db,
+        session,
+        source_table,
+        target_table,
+        sample_size,
+        target_entity.as_ref(),
+    )
+    .await
+    {
+        Ok(samples) => {
+            let count = samples.len() as u64;
+            if count > 0 {
+                errors.push(format!(
+                    "空值丢失：检测到 {count} 个字段出现「源非空 → 目标变空」"
+                ));
+            }
+            samples
+        }
+        Err(e) => {
+            // 空值丢失检测失败不致命
+            errors.push(format!("空值丢失检测失败: {e}"));
+            vec![]
+        }
+    };
+
+    // 8. 汇总状态
     let status = if errors.iter().any(|e| e.contains("行数不一致")) {
         VerificationStatus::RowCountMismatch
     } else if !errors.is_empty() {
@@ -240,12 +325,19 @@ pub async fn verify_migration(
         VerificationStatus::Passed
     };
 
+    let null_loss_count = null_loss_samples.len() as u64;
+
     Ok(VerificationReport {
         source_table: source_table.into(),
         target_table: target_table.into(),
         source_row_count: source_count,
         target_row_count: target_count,
         field_count,
+        target_field_count,
+        pk_duplicate_count,
+        pk_duplicate_samples,
+        null_loss_count,
+        null_loss_samples,
         errors,
         precision_warnings,
         sample_results,
@@ -255,6 +347,172 @@ pub async fn verify_migration(
 }
 
 // ===== 内部辅助函数 =====
+
+/// 主键唯一性检查：扫描目标表全部行，统计主键值出现次数，找出重复值。
+///
+/// 仅当目标 entity 存在且定义了 `primary_key` 字段时执行。
+/// 返回 (重复条目总数, 重复值示例列表最多 10 个)。
+fn check_pk_uniqueness(
+    db: &PksDb,
+    target_table: &str,
+    target_entity: Option<&crate::entity::entity_def::EntityDef>,
+) -> PksResult<(u64, Vec<String>)> {
+    let entity = match target_entity {
+        Some(e) => e,
+        None => return Ok((0, vec![])),
+    };
+    let pk_field = match entity.primary_key() {
+        Some(f) => f.name.clone(),
+        None => return Ok((0, vec![])), // 无主键定义，跳过
+    };
+
+    // 扫描目标表全部行，提取主键值
+    let rows = db.storage().scan(target_table)?;
+    let mut counts: std::collections::HashMap<String, u64> =
+        std::collections::HashMap::new();
+    for row in &rows {
+        let pk_val = row
+            .field_names
+            .iter()
+            .position(|name| name == &pk_field)
+            .and_then(|idx| row.values.get(idx))
+            .map(|v| match v {
+                crate::storage::pks_backend::CompactValue::String(s) => s.clone(),
+                crate::storage::pks_backend::CompactValue::SmallStr(s) => s.to_string(),
+                crate::storage::pks_backend::CompactValue::I64(i) => i.to_string(),
+                crate::storage::pks_backend::CompactValue::F64(f) => f.to_string(),
+                crate::storage::pks_backend::CompactValue::Bool(b) => b.to_string(),
+                other => other.to_string(),
+            })
+            .unwrap_or_default();
+        *counts.entry(pk_val).or_insert(0) += 1;
+    }
+
+    // 统计重复
+    let mut duplicate_count = 0u64;
+    let mut duplicate_samples = Vec::new();
+    for (val, cnt) in &counts {
+        if *cnt > 1 {
+            duplicate_count += cnt - 1; // 每个 PK 值额外多出的重复数
+            if duplicate_samples.len() < 10 {
+                duplicate_samples.push(format!("{val} (×{cnt})"));
+            }
+        }
+    }
+    duplicate_samples.sort();
+
+    Ok((duplicate_count, duplicate_samples))
+}
+
+/// 空值丢失检测：比对源/目标各前 N 行抽样，找出「源非空 → 目标变空」的字段。
+///
+/// 仅检测共有的字段名。返回 `SampleComparison` 列表（status=Mismatch）。
+async fn check_null_loss(
+    db: &PksDb,
+    session: &PksSessionContext,
+    source_table: &str,
+    target_table: &str,
+    sample_size: usize,
+    _target_entity: Option<&crate::entity::entity_def::EntityDef>,
+) -> PksResult<Vec<SampleComparison>> {
+    if sample_size == 0 {
+        return Ok(vec![]);
+    }
+
+    // 源抽样（DataFusion）
+    let src_sql = format!(
+        "SELECT * FROM {} LIMIT {}",
+        quote_ident(source_table),
+        sample_size
+    );
+    let src_batches = session
+        .sql(&src_sql)
+        .await
+        .map_err(|e| crate::error::PksError::StorageError(format!("空值丢失检测-源查询失败: {e}")))?;
+    let src_rows = record_batches_to_rows(&src_batches);
+
+    // 目标抽样（优先 storage.scan）
+    let tgt_rows: Vec<serde_json::Value> = match db.storage().scan(target_table) {
+        Ok(rows) => rows
+            .iter()
+            .take(sample_size)
+            .map(|row| {
+                let mut map = serde_json::Map::new();
+                for (name, val) in row.field_names.iter().zip(row.values.iter()) {
+                    let v = match val {
+                        crate::storage::pks_backend::CompactValue::Null => serde_json::Value::Null,
+                        crate::storage::pks_backend::CompactValue::Bool(b) => serde_json::json!(b),
+                        crate::storage::pks_backend::CompactValue::I64(i) => serde_json::json!(i),
+                        crate::storage::pks_backend::CompactValue::F64(f) => serde_json::json!(f),
+                        crate::storage::pks_backend::CompactValue::String(s) => serde_json::json!(s),
+                        crate::storage::pks_backend::CompactValue::SmallStr(s) => {
+                            serde_json::json!(s.as_str())
+                        }
+                        other => serde_json::json!(other.to_string()),
+                    };
+                    map.insert(name.clone(), v);
+                }
+                serde_json::Value::Object(map)
+            })
+            .collect(),
+        Err(_) => {
+            // 回退 DataFusion
+            let tgt_sql = format!(
+                "SELECT * FROM {} LIMIT {}",
+                quote_ident(target_table),
+                sample_size
+            );
+            let tgt_batches = session.sql(&tgt_sql).await.map_err(|e| {
+                crate::error::PksError::StorageError(format!("空值丢失检测-目标查询失败: {e}"))
+            })?;
+            record_batches_to_rows(&tgt_batches)
+        }
+    };
+
+    // 逐字段检测：对每个共有字段，找出源非空但目标为空的位置。
+    // 注意：行序不保证一致（PAX 按 key 返回），因此这里采用「聚合统计」而非逐行对齐——
+    // 若某字段在源中非空出现次数 > 目标中非空出现次数，则视为有空值丢失。
+    let mut results = Vec::new();
+
+    // 收集源字段名集合
+    let src_fields: std::collections::HashSet<String> = src_rows
+        .iter()
+        .filter_map(|r| r.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()))
+        .flatten()
+        .collect();
+
+    for field in &src_fields {
+        // 统计源中该字段非空次数
+        let src_non_null = src_rows
+            .iter()
+            .filter_map(|r| r.get(field))
+            .filter(|v| !v.is_null())
+            .count();
+        let tgt_non_null = tgt_rows
+            .iter()
+            .filter_map(|r| r.get(field))
+            .filter(|v| !v.is_null())
+            .count();
+
+        if src_non_null > tgt_non_null {
+            results.push(SampleComparison {
+                row_index: 0,
+                field: field.clone(),
+                source_value: serde_json::json!(format!("非空 ×{src_non_null}")),
+                target_value: serde_json::json!(format!("非空 ×{tgt_non_null}")),
+                status: SampleStatus::Mismatch,
+                diff_note: format!(
+                    "空值丢失：源非空 {src_non_null} 个 → 目标非空仅 {tgt_non_null} 个（丢失 {}）",
+                    src_non_null - tgt_non_null
+                ),
+            });
+        }
+    }
+
+    Ok(results)
+}
+
+
 
 /// 执行 `SELECT COUNT(*) FROM <table>`，返回行数。
 async fn count_rows(session: &PksSessionContext, table: &str) -> PksResult<u64> {
@@ -621,6 +879,19 @@ mod tests {
             report.sample_results.is_empty(),
             "一致数据不应产生差异记录"
         );
+        assert_eq!(
+            report.pk_duplicate_count, 0,
+            "无重复主键，pk_duplicate_count 应为 0"
+        );
+        assert!(report.pk_duplicate_samples.is_empty());
+        assert_eq!(report.null_loss_count, 0, "无空值丢失");
+        // 字段数一致（源 2 字段，目标 entity 也应有 2 字段）
+        assert_eq!(report.field_count, 2, "源字段数为 2");
+        assert_eq!(
+            report.target_field_count, 2,
+            "目标字段数应为 2，实际: {}",
+            report.target_field_count
+        );
 
         let _ = ctx.session_context().deregister_table("verify_src_match");
     }
@@ -706,6 +977,11 @@ mod tests {
             source_row_count: 100,
             target_row_count: 95,
             field_count: 5,
+            target_field_count: 5,
+            pk_duplicate_count: 0,
+            pk_duplicate_samples: vec![],
+            null_loss_count: 0,
+            null_loss_samples: vec![],
             errors: vec![],
             precision_warnings: vec![],
             sample_results: vec![],

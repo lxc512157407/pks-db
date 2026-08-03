@@ -35,6 +35,19 @@ use crate::error::PksResult;
 use chrono::Utc;
 use std::sync::Arc;
 
+/// 对 SQL 标识符做标准双引号转义（DataFusion 标准 SQL 方言）。
+/// 规则：内嵌双引号加倍 `"` → `""`，整体用 `"..."` 包裹。
+fn quote_ident(ident: &str) -> String {
+    if ident.starts_with('"') && ident.ends_with('"') {
+        // 已引用过，只需转义内嵌引号
+        ident.replace('"', "\"\"")
+    } else if ident.contains('"') || ident.contains(' ') || ident.contains('.') {
+        format!("\"{}\"", ident.replace('"', "\"\""))
+    } else {
+        ident.into()
+    }
+}
+
 /// 迁移执行器——在后台异步执行导入任务并追踪进度。
 ///
 /// 持有 `Arc<PksDb>`（owned），可整体 move 进 `tokio::spawn`。
@@ -398,7 +411,7 @@ async fn count_source_rows(
     ctx: &crate::datafusion::PksSessionContext,
     table: &str,
 ) -> crate::error::PksResult<i64> {
-    let sql = format!("SELECT COUNT(*) AS cnt FROM {table}");
+    let sql = format!("SELECT COUNT(*) AS cnt FROM {}", quote_ident(table));
     let batches = ctx
         .sql(&sql)
         .await
@@ -430,16 +443,21 @@ mod tests {
     use datafusion::arrow::array::{Float64Array, Int64Array, RecordBatch, StringArray};
     use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
     use datafusion::datasource::{MemTable, TableProvider};
+    use tempfile::NamedTempFile;
 
-    /// 创建临时 CSV 文件。
-    fn make_csv(name: &str, rows: usize) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("__pks_exec_{name}.csv"));
+    /// 创建临时 CSV 文件（使用 NamedTempFile，drop 时自动删除，避免泄漏到 /tmp）。
+    fn make_csv(rows: usize) -> NamedTempFile {
         let mut content = String::from("id,name,score\n");
         for i in 1..=rows {
             content.push_str(&format!("{i},user_{i},{}\n", (i * 10) as f64));
         }
-        std::fs::write(&path, content).unwrap();
-        path
+        let mut tmp = tempfile::Builder::new()
+            .suffix(".csv")
+            .tempfile()
+            .expect("create temp csv");
+        use std::io::Write;
+        tmp.write_all(content.as_bytes()).expect("write temp csv");
+        tmp
     }
 
     #[tokio::test]
@@ -447,11 +465,12 @@ mod tests {
         let db = PksDb::open_memory().unwrap();
         let executor = MigrationExecutor::new(Arc::new(db));
 
-        let csv_path = make_csv("complete", 3);
+        let csv_path = make_csv(3);
+        let csv_str = csv_path.path().to_str().unwrap().to_string();
         let task = MigrationTask {
             task_id: generate_task_id(),
             name: "test import".into(),
-            source: csv_path.to_str().unwrap().into(),
+            source: csv_str.clone().into(),
             target: "exec_target".into(),
             write_mode: "overwrite".into(),
             condition: "1=1".into(),
@@ -472,7 +491,7 @@ mod tests {
         let stats = executor
             .execute_import(
                 &task_id,
-                csv_path.to_str().unwrap(),
+                &csv_str,
                 "csv",
                 "exec_target",
                 WriteMode::Overwrite,
