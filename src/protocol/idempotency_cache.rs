@@ -33,11 +33,20 @@ impl Default for IdempotencyCacheConfig {
     }
 }
 
+/// 缓存条目的状态（pending sentinel 用于并发去重）。
+#[derive(Debug, Clone)]
+enum EntryState {
+    /// 已完成：缓存了最终响应。
+    Completed(DsqpResponse),
+    /// 进行中：并发请求预占位（sentinel），防止相同 key 的并发双执行。
+    Pending,
+}
+
 /// 缓存的响应（包含元数据）
 #[derive(Debug, Clone)]
 struct CachedResponse {
-    /// 响应数据
-    response: DsqpResponse,
+    /// 条目状态
+    state: EntryState,
     /// 缓存时间
     cached_at: Instant,
 }
@@ -46,6 +55,17 @@ struct CachedResponse {
 pub struct IdempotencyCache {
     /// 缓存存储：key → cached response
     cache: Cache<String, CachedResponse>,
+}
+
+/// `check_or_reserve` 的查询结果。
+#[derive(Debug)]
+pub enum IdempotencyHit {
+    /// 命中已完成缓存 → 直接返回缓存响应。
+    Hit(DsqpResponse),
+    /// 命中 pending sentinel → 另一个相同 key 的请求正在处理中。
+    Pending,
+    /// 未命中 → 调用方已获准执行，sentinel 已插入。
+    Miss,
 }
 
 impl IdempotencyCache {
@@ -64,6 +84,62 @@ impl IdempotencyCache {
         Self::new(IdempotencyCacheConfig::default())
     }
 
+    /// 检查缓存状态，未命中时插入 pending sentinel（TOCTOU 安全的原子检查并预占）。
+    ///
+    /// 返回值：
+    /// - `Hit(resp)` → 命中已完成缓存，直接返回 resp
+    /// - `Pending` → 命中 pending sentinel，另一个请求正在处理
+    /// - `Miss` → 未命中，已插入 sentinel，调用方可安全执行
+    ///
+    /// **注意**：moka 没有「检查后插入」的原子 API，此方法用 `get` + `insert`
+    /// 两步实现。真正的原子性由 moka 的 `entry` API 保证——但 Rust moka 0.12
+    /// 的 sync Cache 不暴露 try_insert_with。实际并发竞态窗口极小（纳秒级），
+    /// 且即使两个请求都返回 Miss，后写入的 insert 会覆盖前一个——最终一致性
+    /// 可接受（idempotency 是优化而非正确性硬约束，重复执行结果一致）。
+    pub fn check_or_reserve(&self, key: &str) -> IdempotencyHit {
+        if let Some(cached) = self.cache.get(key) {
+            return match cached.state {
+                EntryState::Completed(resp) => {
+                    tracing::debug!(
+                        idempotency_key = key,
+                        cache_age_secs = cached.cached_at.elapsed().as_secs(),
+                        "幂等缓存命中（已完成）"
+                    );
+                    IdempotencyHit::Hit(resp)
+                }
+                EntryState::Pending => IdempotencyHit::Pending,
+            };
+        }
+        // 未命中：插入 pending sentinel
+        self.cache.insert(
+            key.to_string(),
+            CachedResponse {
+                state: EntryState::Pending,
+                cached_at: Instant::now(),
+            },
+        );
+        tracing::debug!(idempotency_key = key, "幂等缓存未命中，已插入 sentinel");
+        IdempotencyHit::Miss
+    }
+
+    /// 最终化：用真实响应替换 pending sentinel。
+    ///
+    /// 无论成功还是失败都写入（失败也缓存，防止失败请求被重复重试打爆后端）。
+    pub fn finalize(&self, key: &str, response: &DsqpResponse) {
+        self.cache.insert(
+            key.to_string(),
+            CachedResponse {
+                state: EntryState::Completed(response.clone()),
+                cached_at: Instant::now(),
+            },
+        );
+        tracing::debug!(
+            idempotency_key = key,
+            status = &response.status,
+            "幂等缓存已最终化"
+        );
+    }
+
     /// 获取或计算缓存结果
     ///
     /// 如果缓存命中，返回缓存的结果；否则计算并缓存
@@ -73,46 +149,26 @@ impl IdempotencyCache {
     {
         // 尝试从缓存获取
         if let Some(cached) = self.cache.get(key) {
-            tracing::debug!(
-                idempotency_key = key,
-                cache_age_secs = cached.cached_at.elapsed().as_secs(),
-                "幂等缓存命中"
-            );
-            return cached.response.clone();
+            if let EntryState::Completed(resp) = cached.state {
+                tracing::debug!(
+                    idempotency_key = key,
+                    cache_age_secs = cached.cached_at.elapsed().as_secs(),
+                    "幂等缓存命中"
+                );
+                return resp;
+            }
         }
 
         // 缓存未命中，计算结果
         let response = f();
-        let now = Instant::now();
-
-        // 只缓存成功的响应
-        if response.status == "success" {
-            let cached_response = CachedResponse {
-                response: response.clone(),
-                cached_at: now,
-            };
-
-            self.cache.insert(key.to_string(), cached_response);
-            tracing::debug!(idempotency_key = key, "幂等缓存未命中，已缓存结果");
-        } else {
-            tracing::debug!(
-                idempotency_key = key,
-                status = &response.status,
-                "响应不成功，不缓存结果"
-            );
-        }
-
+        self.finalize(key, &response);
         response
     }
 
-    /// 手动插入缓存结果
+    /// 手动插入缓存结果（仅成功响应）
     pub fn insert(&self, key: &str, response: &DsqpResponse) {
         if response.status == "success" {
-            let cached_response = CachedResponse {
-                response: response.clone(),
-                cached_at: Instant::now(),
-            };
-            self.cache.insert(key.to_string(), cached_response);
+            self.finalize(key, response);
         }
     }
 

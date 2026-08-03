@@ -66,7 +66,7 @@ distributed-grpc = ["distributed", "dep:prost", "dep:reqwest", "http-server"]
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。
-datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy"]
+datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy", "dep:futures"]
 # SQL 全栈便捷开关：sql_compat 解析转译（简单→DSQP）+ datafusion 兜底（复杂→DataFusion）。
 sql-full = ["sql-compat", "datafusion-integration"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
@@ -200,6 +200,8 @@ sqlparser = { version = "0.62", optional = true }
 datafusion = { version = "54", optional = true }
 # datafusion 的 TableProvider trait 标注了 #[async_trait]，impl 侧需要该宏。
 async-trait = { version = "0.1", optional = true }
+# futures StreamExt — 用于 copy_engine 流式消费 SendableRecordBatchStream（datafusion 54 传递依赖，不新增下载）。
+futures = { version = "0.3", optional = true }
 # Parquet writer（导出 .parquet 用真 parquet 格式，替代之前的 Arrow IPC 伪装）。
 # 版本与 datafusion 54 传递依赖对齐（arrow 59 同源）。
 parquet = { version = "59", optional = true, default-features = false, features = ["arrow"] }

@@ -760,19 +760,15 @@ fn fill_default(array: &StdArc<dyn Array>, default_val: &serde_json::Value) -> S
 /// 对一批 RecordBatch 应用 FieldMapping 时，支持 Default 规则在数组级别生效。
 ///
 /// 与 `apply_mapping` 逻辑相同，但额外处理 `Default`：先转类型再填充缺省值。
+///
+/// # 参数
+/// - `target_schema`: 预构建的目标 Schema（由 [`build_target_schema`] 生成）。流式场景下
+///   只需构建一次，避免每批重复推导。
 pub fn apply_mapping_with_defaults(
     batches: &[RecordBatch],
     mappings: &[FieldMapping],
+    target_schema: StdArc<Schema>,
 ) -> crate::error::PksResult<Vec<RecordBatch>> {
-    let target_fields: Vec<Field> = mappings
-        .iter()
-        .map(|m| {
-            let dt = field_type_to_arrow(&m.target_type);
-            Field::new(&m.target_field, dt, true)
-        })
-        .collect();
-    let target_schema = StdArc::new(Schema::new(target_fields));
-
     let mut out = Vec::with_capacity(batches.len());
     for batch in batches {
         let mut columns: Vec<StdArc<dyn Array>> = Vec::with_capacity(mappings.len());
@@ -797,6 +793,17 @@ pub fn apply_mapping_with_defaults(
         );
     }
     Ok(out)
+}
+
+/// 从 FieldMapping 规则预构建目标 Schema（供流式逐批 apply_mapping 使用）。
+///
+/// 列名 = `target_field`，类型 = `target_type`，nullable = true。
+pub fn build_target_schema(mappings: &[FieldMapping]) -> StdArc<Schema> {
+    let fields: Vec<Field> = mappings
+        .iter()
+        .map(|m| Field::new(&m.target_field, field_type_to_arrow(&m.target_type), true))
+        .collect();
+    StdArc::new(Schema::new(fields))
 }
 
 #[inline]
@@ -1733,6 +1740,88 @@ mod tests {
         // "ab" 与 "ba" 字节和都是 195，但 SipHash 结果必须不同
         assert_ne!(stable_str_key("ab"), stable_str_key("ba"));
         assert_ne!(stable_str_key("listen"), stable_str_key("silent"));
+    }
+
+    /// A2+C2 回归：流式逐批 apply_mapping_with_defaults + build_target_schema 组合。
+    /// 模拟"两个 batch 流式到达，每批独立做列重命名+类型转换"的场景，验证：
+    /// 1) build_target_schema 只构建一次，两批复用结果一致；
+    /// 2) 跨批的列名/类型转换结果正确（Direct + Truncate）。
+    #[test]
+    fn streaming_apply_mapping_multi_batch() {
+        use crate::entity::FieldType;
+        use datafusion::arrow::array::{AsArray as _, Int64Array, StringArray};
+        use datafusion::arrow::datatypes::{DataType, Field};
+        use std::sync::Arc as StdArc;
+
+        // 源 schema: src_id Int64, src_name Utf8
+        let src_schema = StdArc::new(datafusion::arrow::datatypes::Schema::new(vec![
+            Field::new("src_id", DataType::Int64, false),
+            Field::new("src_name", DataType::Utf8, false),
+        ]));
+
+        // 两个批次（模拟流式逐批到达）
+        let batch1 = RecordBatch::try_new(
+            src_schema.clone(),
+            vec![
+                StdArc::new(Int64Array::from(vec![1, 2])),
+                StdArc::new(StringArray::from(vec!["alice", "bob"])),
+            ],
+        )
+        .unwrap();
+        let batch2 = RecordBatch::try_new(
+            src_schema.clone(),
+            vec![
+                StdArc::new(Int64Array::from(vec![3])),
+                StdArc::new(StringArray::from(vec!["charlie_the_long_name"])),
+            ],
+        )
+        .unwrap();
+
+        // 映射规则：src_id→id (Direct), src_name→name (Truncate 5)
+        let mappings = vec![
+            FieldMapping {
+                source_field: "src_id".into(),
+                target_field: "id".into(),
+                source_type: "Int64".into(),
+                target_type: FieldType::I64,
+                transform: TransformRule::Direct,
+                risk: None,
+            },
+            FieldMapping {
+                source_field: "src_name".into(),
+                target_field: "name".into(),
+                source_type: "Utf8".into(),
+                target_type: FieldType::String,
+                transform: TransformRule::Truncate(5),
+                risk: None,
+            },
+        ];
+
+        // 预构建目标 schema（流式场景只构建一次）
+        let target_schema = build_target_schema(&mappings);
+        assert_eq!(target_schema.fields().len(), 2);
+        assert_eq!(target_schema.field(0).name(), "id");
+        assert_eq!(target_schema.field(1).name(), "name");
+
+        // 第一批
+        let out1 = apply_mapping_with_defaults(&[batch1], &mappings, target_schema.clone()).unwrap();
+        assert_eq!(out1.len(), 1);
+        assert_eq!(out1[0].num_rows(), 2);
+        let id_col1 = out1[0]
+            .column(0)
+            .as_primitive::<datafusion::arrow::datatypes::Int64Type>();
+        assert_eq!(id_col1.value(0), 1);
+        assert_eq!(id_col1.value(1), 2);
+        let name_col1 = out1[0].column(1).as_string::<i32>();
+        assert_eq!(name_col1.value(0), "alice");
+        assert_eq!(name_col1.value(1), "bob"); // len ≤ 5, 不截断
+
+        // 第二批（复用同一 target_schema）
+        let out2 = apply_mapping_with_defaults(&[batch2], &mappings, target_schema).unwrap();
+        assert_eq!(out2.len(), 1);
+        assert_eq!(out2[0].num_rows(), 1);
+        let name_col2 = out2[0].column(1).as_string::<i32>();
+        assert_eq!(name_col2.value(0), "charl"); // Truncate(5) → "charl"
     }
 }
 

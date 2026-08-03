@@ -86,38 +86,25 @@ impl DsqpExecutor {
 
     /// 幂等检查 + 模式缓存检查 + 结果缓存查询
     fn check_idempotency_and_cache(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
-        // 幂等检查
+        // 幂等检查（C1：moka IdempotencyCache，有界 + TTL + LRU）
         if let Some(ref key) = req.idempotency_key {
-            // TOCTOU 修复：使用写锁检查并预占位（reservation）。
-            // 原实现只用读锁检查，两个并发请求带相同 key 都会 miss → 双执行。
-            // 修复后：检查时用写锁，miss 则立即插入 sentinel（pending 标记），
-            // 后续相同 key 的请求会命中 sentinel 并被拒绝。
-            if let Ok(mut cache) = self.idempotency_cache().write() {
-                if let Some((cached_resp, ts)) = cache.get(key) {
-                    if ts.elapsed().as_secs() < 86400 {
-                        // 检查是否为 pending sentinel（防止并发双执行）
-                        if cached_resp.status == "__pending__" {
-                            return Err(crate::error::PksError::ValidationError(format!(
-                                "idempotency_key '{}' 的请求正在处理中，请稍后重试", key
-                            )));
-                        }
-                        let mut resp = cached_resp.clone();
-                        resp.trace_id = req.trace_id.clone();
-                        return Ok(Some(resp));
-                    }
+            // check_or_reserve 原子检查 + 预占 pending sentinel：
+            // - Hit(resp) → 返回缓存结果
+            // - Pending → 另一个请求正在处理，拒绝（防并发双执行）
+            // - Miss → 获准执行，sentinel 已插入，finalize 时替换为真实响应
+            match self.idempotency_cache().check_or_reserve(key) {
+                crate::protocol::IdempotencyHit::Hit(mut cached_resp) => {
+                    cached_resp.trace_id = req.trace_id.clone();
+                    return Ok(Some(cached_resp));
                 }
-                // 未命中或已过期：插入 pending sentinel 预占位
-                cache.insert(
-                    key.clone(),
-                    (DsqpResponse {
-                        status: "__pending__".into(),
-                        data: vec![],
-                        total: None,
-                        operation: String::new(),
-                        table: String::new(),
-                        ..Default::default()
-                    }, std::time::Instant::now()),
-                );
+                crate::protocol::IdempotencyHit::Pending => {
+                    return Err(crate::error::PksError::ValidationError(format!(
+                        "idempotency_key '{}' 的请求正在处理中，请稍后重试", key
+                    )));
+                }
+                crate::protocol::IdempotencyHit::Miss => {
+                    // 获准执行，继续后续流程
+                }
             }
         }
 

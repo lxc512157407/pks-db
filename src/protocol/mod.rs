@@ -21,7 +21,7 @@ pub mod validate;
 // Re-export all public types so external `use crate::protocol::X` still works
 pub use event::{ChangeEvent, ChangeEventType};
 pub use filter::{FilterOp, parse_filter, parse_update_operation};
-pub use idempotency_cache::{IdempotencyCache, IdempotencyCacheConfig};
+pub use idempotency_cache::{IdempotencyCache, IdempotencyCacheConfig, IdempotencyHit};
 pub use operation::DsqpOperation;
 pub use rate_limiter::{RateLimitConfig, RateLimiter};
 pub use request::DsqpRequest;

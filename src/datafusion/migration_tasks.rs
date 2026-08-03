@@ -24,6 +24,12 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use crate::datafusion::mapping_engine::FieldMapping;
+
+fn default_field_mappings() -> Vec<FieldMapping> {
+    Vec::new()
+}
+
 /// `__migration_tasks` 系统表名。
 pub const SYS_MIGRATION_TASKS: &str = "__migration_tasks";
 
@@ -367,6 +373,9 @@ pub struct MigrationTask {
     /// 启用校验和。
     #[serde(default)]
     pub enable_checksum: bool,
+    /// 字段映射规则（空 = 直通，按源列名→目标列名逐对映射）。
+    #[serde(default = "default_field_mappings")]
+    pub field_mappings: Vec<FieldMapping>,
     /// 创建时间（RFC3339）。
     pub created_at: String,
     /// 开始执行时间。
@@ -503,6 +512,7 @@ impl MigrationTask {
             enable_vectorized_write: true,
             enable_encryption: false,
             enable_checksum: false,
+            field_mappings: Vec::new(),
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,
@@ -826,6 +836,10 @@ fn task_to_values(task: &MigrationTask) -> std::collections::HashMap<String, ser
         ("enable_vectorized_write".into(), json!(task.enable_vectorized_write)),
         ("enable_encryption".into(), json!(task.enable_encryption)),
         ("enable_checksum".into(), json!(task.enable_checksum)),
+        (
+            "field_mappings".into(),
+            json!(serde_json::to_string(&task.field_mappings).unwrap_or_default()),
+        ),
         ("created_at".into(), json!(task.created_at)),
         ("started_at".into(), task.started_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
         ("completed_at".into(), task.completed_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
@@ -842,6 +856,12 @@ fn values_to_task(map: &std::collections::HashMap<String, crate::storage::pks_ba
     };
     let get_i64 = |k: &str| map.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
     let get_bool = |k: &str| map.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let get_field_mappings = |k: &str| -> Vec<crate::datafusion::mapping_engine::FieldMapping> {
+        map.get(k)
+            .and_then(|v| v.as_str())
+            .map(|s| serde_json::from_str(s).unwrap_or_default())
+            .unwrap_or_default()
+    };
 
     Ok(MigrationTask {
         task_id: get_str("task_id"),
@@ -876,6 +896,7 @@ fn values_to_task(map: &std::collections::HashMap<String, crate::storage::pks_ba
         enable_vectorized_write: map.get("enable_vectorized_write").and_then(|v| v.as_bool()).unwrap_or(true),
         enable_encryption: get_bool("enable_encryption"),
         enable_checksum: get_bool("enable_checksum"),
+        field_mappings: get_field_mappings("field_mappings"),
         created_at: get_str("created_at"),
         started_at: get_opt_str("started_at"),
         completed_at: get_opt_str("completed_at"),
@@ -952,6 +973,7 @@ mod tests {
             enable_vectorized_write: true,
             enable_encryption: false,
             enable_checksum: false,
+            field_mappings: Vec::new(),
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,
@@ -989,6 +1011,7 @@ mod tests {
             enable_vectorized_write: true,
             enable_encryption: false,
             enable_checksum: false,
+            field_mappings: Vec::new(),
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,
@@ -1034,6 +1057,7 @@ mod tests {
             enable_vectorized_write: true,
             enable_encryption: false,
             enable_checksum: false,
+            field_mappings: Vec::new(),
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: Some(chrono::Utc::now().to_rfc3339()),
             completed_at: None,
@@ -1079,6 +1103,7 @@ mod tests {
                 enable_vectorized_write: true,
                 enable_encryption: false,
                 enable_checksum: false,
+                field_mappings: Vec::new(),
                 created_at: chrono::Utc::now().to_rfc3339(),
                 started_at: None,
                 completed_at: None,
@@ -1095,5 +1120,72 @@ mod tests {
         // 终态可删除
         assert!(delete_task(&db, "task_list_0").unwrap());
         assert_eq!(list_tasks(&db).unwrap().len(), 2);
+    }
+
+    /// A3 回归：进程重启后残留的 Running 孤儿任务必须被回收为 Paused，
+    /// 否则前端永远卡在"运行中"僵尸态。
+    #[test]
+    fn recover_orphan_tasks_flips_running_to_paused() {
+        let db = PksDb::open_memory().expect("open_memory");
+        // 制造 3 个 Running 孤儿 + 2 个其它状态（不应被动）
+        let mk = |id: &str, status: TaskStatus| {
+            let t = MigrationTask {
+                task_id: id.into(),
+                name: "orphan".into(),
+                source: "/tmp/x.csv".into(),
+                target: "tbl".into(),
+                write_mode: "append".into(),
+                condition: "1=1".into(),
+                status,
+                rows_processed: 0,
+                total_rows: 0,
+                rows_skipped: 0,
+                last_offset: 0,
+                batch_size: 1000,
+                parallelism: 4,
+                buffer_mb: 64,
+                memory_limit_mb: 1024,
+                index_strategy: "realtime".into(),
+                enable_compression: true,
+                enable_vectorized_write: true,
+                enable_encryption: false,
+                enable_checksum: false,
+                field_mappings: Vec::new(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                started_at: None,
+                completed_at: None,
+                error_message: None,
+            };
+            create_task(&db, &t).unwrap();
+        };
+        mk("orphan_1", TaskStatus::Running);
+        mk("orphan_2", TaskStatus::Running);
+        mk("orphan_3", TaskStatus::Running);
+        mk("keep_pending", TaskStatus::Pending);
+        mk("keep_done", TaskStatus::Completed);
+
+        let recovered = recover_orphan_tasks(&db).unwrap();
+        assert_eq!(recovered, 3, "应回收 3 个 Running 孤儿");
+
+        // 3 个孤儿 → Paused
+        for id in &["orphan_1", "orphan_2", "orphan_3"] {
+            assert_eq!(
+                get_task(&db, id).unwrap().unwrap().status,
+                TaskStatus::Paused,
+                "孤儿 {id} 应已翻为 Paused"
+            );
+        }
+        // 非孤儿不动
+        assert_eq!(
+            get_task(&db, "keep_pending").unwrap().unwrap().status,
+            TaskStatus::Pending
+        );
+        assert_eq!(
+            get_task(&db, "keep_done").unwrap().unwrap().status,
+            TaskStatus::Completed
+        );
+
+        // 二次回收应为 0（已无 Running）
+        assert_eq!(recover_orphan_tasks(&db).unwrap(), 0);
     }
 }

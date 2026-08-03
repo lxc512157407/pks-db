@@ -242,6 +242,8 @@ impl<'a> CopyEngine<'a> {
     ///   调方（MigrationExecutor）据此响应用户的暂停/取消请求。
     /// - `start_offset`：从第 N 行之后开始复制（跳过已写入的行），实现断点续传。
     ///   断点续传场景下 condition 应与首次执行一致（如 "1=1"），确保行序可复现。
+    /// - `mappings`：字段映射规则（空 = 直通）。非空时在写入前按规则转换列名/类型，
+    ///   使目标 PKS 表结构由映射决定，而非源表 schema。
     ///
     /// # 中止语义
     ///
@@ -255,6 +257,7 @@ impl<'a> CopyEngine<'a> {
         condition: &str,
         mode: WriteMode,
         start_offset: i64,
+        mappings: &[crate::datafusion::mapping_engine::FieldMapping],
         on_progress: &(dyn Fn(i64) + Send + Sync),
         should_cancel: &(dyn Fn() -> bool + Send + Sync),
     ) -> crate::error::PksResult<CopyStats> {
@@ -272,7 +275,13 @@ impl<'a> CopyEngine<'a> {
             })?;
 
         // 1. 推断 schema + 建表（仅首次/Overwrite 时需要；断点续传时表已存在）
-        let entity = self.infer_entity_from_external(external_table, pks_table).await?;
+        // C2：有字段映射时，目标表结构由映射规则决定（目标列名 + 目标类型），
+        // 而非源表 schema。否则按源表 schema 建表（直通）。
+        let entity = if mappings.is_empty() {
+            self.infer_entity_from_external(external_table, pks_table).await?
+        } else {
+            build_entity_from_mappings(pks_table, mappings)
+        };
         let storage = self.db.storage();
         let table_exists = self.table_exists(storage.as_ref(), pks_table)?;
         if start_offset == 0 {
@@ -326,19 +335,70 @@ impl<'a> CopyEngine<'a> {
             .await
             .unwrap_or(0);
 
-        let batches = self
+        // A2 真流式：用 SendableRecordBatchStream 逐批消费，避免一次性把全量数据
+        // 物化进内存。内存峰值从「全量行数」降到「batch_size 行」级别。
+        use futures::StreamExt as _;
+        let mut stream = self
             .session
-            .sql(&sql)
+            .sql_dataframe(&sql)
             .await
-            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion query failed: {e}")))?;
+            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion query failed: {e}")))?
+            .execute_stream()
+            .await
+            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion execute_stream failed: {e}")))?;
 
-        // 3. 分批写入 + 每批检查取消 + 跳过 start_offset
-        let batch_size = self.batch_size;
+        // C2 字段映射：预构建目标 Schema（流式逐批复用，避免每批重复推导）。
+        // 空映射 = 直通（无转换开销）。build_target_schema 已返回 Arc<Schema>。
+        let target_schema: Option<Arc<datafusion::arrow::datatypes::Schema>> = if mappings.is_empty() {
+            None
+        } else {
+            Some(crate::datafusion::mapping_engine::build_target_schema(mappings))
+        };
+
+        // 3. 流式分批写入 + 每批检查取消 + 跳过 start_offset
+        let batch_size = self.batch_size.max(1);
         let mut skipped = 0i64; // 本次跳过的行数（断点续传已写部分）
         let mut written = 0i64; // 本次实际写入的行数
         let mut skipped_errors = 0i64; // 本次因类型转换错误跳过的行数
 
-        for chunk in batches.chunks(batch_size) {
+        // 行级缓冲：累积到 batch_size 行后 flush 一次，保留写入批量化。
+        let mut buffer: Vec<RecordBatch> = Vec::new();
+        let mut buffer_rows: usize = 0;
+
+        loop {
+            // 填充缓冲至 batch_size 行（或流耗尽）
+            while buffer_rows < batch_size {
+                match stream.next().await {
+                    Some(Ok(batch)) => {
+                        buffer_rows += batch.num_rows();
+                        buffer.push(batch);
+                    }
+                    Some(Err(e)) => {
+                        return Err(crate::error::PksError::StorageError(format!(
+                            "DataFusion stream error: {e}"
+                        )));
+                    }
+                    None => break,
+                }
+            }
+            if buffer.is_empty() {
+                break; // 流耗尽且缓冲为空 → 结束
+            }
+
+            // C2 字段映射：转换列名/类型（空映射直通，零拷贝 move）
+            let chunk_batches: Vec<RecordBatch> = if let Some(ref schema) = target_schema {
+                let mapped = crate::datafusion::mapping_engine::apply_mapping_with_defaults(
+                    &buffer,
+                    mappings,
+                    schema.clone(),
+                )?;
+                buffer.clear();
+                mapped
+            } else {
+                std::mem::take(&mut buffer)
+            };
+            buffer_rows = 0;
+
             // 每批前检查是否应取消
             if should_cancel() {
                 tracing::info!(
@@ -356,7 +416,7 @@ impl<'a> CopyEngine<'a> {
                 });
             }
 
-            let rows_map = record_batches_to_rows_map(chunk);
+            let rows_map = record_batches_to_rows_map(&chunk_batches);
             if rows_map.is_empty() {
                 continue;
             }
@@ -594,7 +654,7 @@ impl<'a> CopyEngine<'a> {
             }
         }
 
-        // 3. 执行 SELECT 获取外部数据
+        // 3. 执行 SELECT 获取外部数据（A2 真流式）
         let sql = format!("SELECT * FROM {} WHERE {}", external_table, condition);
 
         // 3a. 查询源行数（填充 rows_in_source，供前端"源行数"统计卡展示）。
@@ -604,19 +664,47 @@ impl<'a> CopyEngine<'a> {
             .await
             .unwrap_or(0);
 
-        let batches = self
+        use futures::StreamExt as _;
+        let mut stream = self
             .session
-            .sql(&sql)
+            .sql_dataframe(&sql)
             .await
-            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion query failed: {e}")))?;
+            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion query failed: {e}")))?
+            .execute_stream()
+            .await
+            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion execute_stream failed: {e}")))?;
 
         // 4. 转换 + 分批写入（防 OOM）
-        let batch_size = self.batch_size;
+        let batch_size = self.batch_size.max(1);
         let mut total_rows = 0i64;
         let mut total_skipped = 0i64;
 
-        for chunk in batches.chunks(batch_size) {
-            let rows_map = record_batches_to_rows_map(chunk);
+        // 行级缓冲：累积到 batch_size 行后 flush 一次。
+        let mut buffer: Vec<RecordBatch> = Vec::new();
+        let mut buffer_rows: usize = 0;
+
+        loop {
+            while buffer_rows < batch_size {
+                match stream.next().await {
+                    Some(Ok(batch)) => {
+                        buffer_rows += batch.num_rows();
+                        buffer.push(batch);
+                    }
+                    Some(Err(e)) => {
+                        return Err(crate::error::PksError::StorageError(format!(
+                            "DataFusion stream error: {e}"
+                        )));
+                    }
+                    None => break,
+                }
+            }
+            if buffer.is_empty() {
+                break;
+            }
+            let chunk_batches = std::mem::take(&mut buffer);
+            buffer_rows = 0;
+
+            let rows_map = record_batches_to_rows_map(&chunk_batches);
             if rows_map.is_empty() {
                 continue;
             }
@@ -794,6 +882,36 @@ impl<'a> CopyEngine<'a> {
 /// 必须作为单个标识符整体引用，否则会被误判为 schema.table。双引号包裹，内嵌双引号转义为 `""`。
 fn quote_col(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// 从 FieldMapping 规则构建 EntityDef（目标表 schema）。
+///
+/// 当 `copy_cancellable` 带非空 mappings 调用时，目标表结构由映射规则决定：
+/// - 列名 = `target_field`
+/// - 类型 = `target_type`（FieldMapping 中声明的目标类型）
+/// - 主键/可空 = 保守默认（false/true），等待后续 DDL 调整
+///
+/// 这与 `infer_entity_from_external`（源 schema 直通）互斥，由调用方二选一。
+fn build_entity_from_mappings(
+    pks_table: &str,
+    mappings: &[crate::datafusion::mapping_engine::FieldMapping],
+) -> crate::entity::EntityDef {
+    use crate::entity::field::FieldDef;
+    let fields: Vec<FieldDef> = mappings
+        .iter()
+        .map(|m| FieldDef {
+            name: m.target_field.clone(),
+            field_type: m.target_type.clone(),
+            primary_key: false,
+            nullable: true,
+            ..Default::default()
+        })
+        .collect();
+    crate::entity::EntityDef {
+        table_name: pks_table.to_string(),
+        fields,
+        ..Default::default()
+    }
 }
 
 /// RecordBatch → Vec<HashMap<String, Value>>（与 StorageBackend::insert_many 兼容）。

@@ -242,6 +242,10 @@ impl MigrationExecutor {
                 "1=1",
                 write_mode,
                 start_offset,
+                &task
+                    .as_ref()
+                    .map(|t| t.field_mappings.as_slice())
+                    .unwrap_or_default(),
                 &move |rows_processed: i64| {
                     if let Err(e) = update_task_progress(
                         &db_for_progress,
@@ -421,6 +425,7 @@ mod tests {
             enable_vectorized_write: true,
             enable_encryption: false,
             enable_checksum: false,
+            field_mappings: Vec::new(),
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,
@@ -474,6 +479,7 @@ mod tests {
             enable_vectorized_write: true,
             enable_encryption: false,
             enable_checksum: false,
+            field_mappings: Vec::new(),
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,
@@ -544,6 +550,7 @@ mod tests {
             enable_vectorized_write: true,
             enable_encryption: false,
             enable_checksum: false,
+            field_mappings: Vec::new(),
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,

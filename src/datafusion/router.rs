@@ -177,6 +177,16 @@ impl PksSqlRouter {
             return;
         }
 
+        // B2 去重：同一外部表的并发查询只触发一次后台复制。
+        // 标记存 PksDb（长驻），router 每请求新建故不能存自身。
+        if !self.db.try_start_localizing(&table) {
+            tracing::debug!(
+                table = %table,
+                "已有后台本地化任务在进行，跳过重复 spawn"
+            );
+            return;
+        }
+
         let db = Arc::clone(&self.db);
         let table_name = table.clone();
         let cond = condition.clone();
@@ -189,24 +199,65 @@ impl PksSqlRouter {
 
         // detach 到后台，不阻塞当前查询
         tokio::spawn(async move {
-            // 构建独立 ctx（会从 __foreign_tables 恢复外部表注册信息）
+            // 构建独立 ctx（会从 __foreign_tables 恢复外部表元数据；catalog 注册
+            // 由 CopyEngine.copy_where 内部按需重建）。
             let ctx = PksSessionContext::new(&db);
             let engine = crate::datafusion::CopyEngine::new(&db, &ctx);
-            match engine
+            let result = engine
                 .copy_where(&table_name, &table_name, &cond)
-                .await
-            {
+                .await;
+
+            // 无论成功失败都释放去重标记，让后续查询可重试
+            db.finish_localizing(&table_name);
+
+            match result {
                 Ok(stats) => {
                     tracing::info!(
                         table = %table_name,
                         rows_copied = stats.rows_copied,
                         "后台自动按需本地化完成"
                     );
-                    // 本地化完成后，更新 ForeignTableMeta
+                    // B2 核心修复：本地化完成后必须【落盘】localized=true。
+                    // 此前只改了本 spawn 内局部 ctx 的内存 meta，进程重启/新请求的
+                    // router 根本看不到 → localized 永远 false → 永远走联邦查询路径。
+                    //
+                    // 同步更新本 ctx 的 provider 包装器（swap_to_local），使本 ctx 后续
+                    // 查询立即切到 PKS 本地表 provider（DSQP 快路径）。
                     if let Some(handle) = ctx.get_foreign_table_meta(&table_name) {
                         if let Ok(mut meta) = handle.write() {
                             meta.localized = true;
                             meta.last_copy_at = Some(chrono::Utc::now().to_rfc3339());
+                            // 落盘（localized=true 持久化到 __foreign_tables）
+                            if let Err(e) = crate::datafusion::persist_foreign_table_meta(&db, &meta) {
+                                tracing::warn!(
+                                    table = %table_name,
+                                    error = %e,
+                                    "落盘 localized=true 失败（本 ctx 已切，但新请求看不到）"
+                                );
+                            }
+                        }
+                    }
+                    // provider 切换：把 ForeignTableProvider 的内部 provider 换成 PKS 本地表
+                    if let Some(ftp) = ctx.get_foreign_provider(&table_name) {
+                        // 取本地 PKS 表的 entity（已由 copy_where 建表写入 entity_graph）
+                        if let Some(entity) = db.entity_graph().get(&table_name).map(|e| Arc::new(e.clone())) {
+                            let pks_provider = crate::datafusion::PksTableProvider::new(
+                                db.storage(),
+                                table_name.clone(),
+                                entity,
+                            );
+                            if let Err(e) = ftp.swap_to_local(Arc::new(pks_provider)) {
+                                tracing::warn!(
+                                    table = %table_name,
+                                    error = %e,
+                                    "swap_to_local 失败（本 ctx 查询仍走外部源）"
+                                );
+                            }
+                        } else {
+                            tracing::warn!(
+                                table = %table_name,
+                                "swap_to_local 跳过：entity_graph 中无本地表定义（copy_where 未建表？）"
+                            );
                         }
                     }
                 }

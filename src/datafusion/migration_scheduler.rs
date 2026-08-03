@@ -367,6 +367,7 @@ async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) {
         enable_vectorized_write: true,
         enable_encryption: false,
         enable_checksum: false,
+        field_mappings: Vec::new(),
         created_at: Utc::now().to_rfc3339(),
         started_at: None,
         completed_at: None,

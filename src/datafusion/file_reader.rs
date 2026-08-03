@@ -282,41 +282,107 @@ fn build_excel_array(
 /// 读取文件并只返回 schema + 前 N 行（预览用）。
 ///
 /// Phase 2-3 `/api/import/preview` 直接调用此函数。
+///
+/// A2 LIMIT 下推：对 CSV/Parquet/JSON 格式，把 `LIMIT N` 下推进 SQL，
+/// 避免把整个文件物化进内存；总行数用 `COUNT(*)` 单独查询。
+/// Excel（calamine）无法下推 LIMIT，仍读全量后截取。
 pub async fn preview_file(
     ctx: &PksSessionContext,
     path: &str,
     format: &str,
     limit: usize,
 ) -> PksResult<PreviewResult> {
-    let batches = read_file(ctx, "_preview_tmp", path, format).await?;
-    let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();
+    match format.to_lowercase().as_str() {
+        "xlsx" | "xls" | "ods" => {
+            // Excel 无法下推 LIMIT，读全量后截取
+            let batches = read_excel(ctx, path, None).await?;
+            let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();
 
-    let mut preview_batches = Vec::with_capacity(batches.len());
-    let mut remaining = limit;
-    for batch in batches {
-        if remaining == 0 {
-            break;
+            let mut preview_batches = Vec::with_capacity(batches.len());
+            let mut remaining = limit;
+            for batch in batches {
+                if remaining == 0 {
+                    break;
+                }
+                let nrows = batch.num_rows();
+                if nrows <= remaining {
+                    preview_batches.push(batch);
+                    remaining -= nrows;
+                } else {
+                    preview_batches.push(batch.slice(0, remaining));
+                    remaining = 0;
+                }
+            }
+
+            let schema = preview_batches
+                .first()
+                .map(|b| b.schema())
+                .unwrap_or_else(|| Arc::new(datafusion::arrow::datatypes::Schema::empty()));
+
+            Ok(PreviewResult {
+                schema,
+                preview_rows: preview_batches,
+                total_rows,
+            })
         }
-        let nrows = batch.num_rows();
-        if nrows <= remaining {
-            preview_batches.push(batch);
-            remaining -= nrows;
-        } else {
-            preview_batches.push(batch.slice(0, remaining));
-            remaining = 0;
+        _ => {
+            // CSV/Parquet/JSON：注册临时表 + LIMIT 下推 + COUNT(*)
+            let name = "_preview_tmp";
+            ctx.register_external_file(name, path, format)
+                .await
+                .map_err(df_err)?;
+
+            // LIMIT 下推：只读前 N 行
+            let preview_sql =
+                format!("SELECT * FROM {} LIMIT {}", quote_ident(name), limit);
+            let preview_batches = match ctx.sql(&preview_sql).await {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = ctx.session_context().deregister_table(name);
+                    return Err(df_err(e));
+                }
+            };
+
+            // COUNT(*) 获取总行数（失败时回退到 preview 行数）
+            let count_sql = format!("SELECT COUNT(*) AS cnt FROM {}", quote_ident(name));
+            let total_rows = match ctx.sql(&count_sql).await {
+                Ok(cb) => extract_count(&cb),
+                Err(_) => preview_batches.iter().map(|b| b.num_rows()).sum(),
+            };
+
+            let _ = ctx.session_context().deregister_table(name);
+
+            let schema = preview_batches
+                .first()
+                .map(|b| b.schema())
+                .unwrap_or_else(|| Arc::new(datafusion::arrow::datatypes::Schema::empty()));
+
+            Ok(PreviewResult {
+                schema,
+                preview_rows: preview_batches,
+                total_rows,
+            })
         }
     }
+}
 
-    let schema = preview_batches
-        .first()
-        .map(|b| b.schema())
-        .unwrap_or_else(|| Arc::new(datafusion::arrow::datatypes::Schema::empty()));
-
-    Ok(PreviewResult {
-        schema,
-        preview_rows: preview_batches,
-        total_rows,
-    })
+/// 从 `SELECT COUNT(*)` 的结果批次中提取行数（支持 Int64/UInt64）。
+fn extract_count(batches: &[RecordBatch]) -> usize {
+    batches
+        .iter()
+        .find_map(|b| {
+            if b.num_columns() == 0 || b.num_rows() == 0 {
+                return None;
+            }
+            use datafusion::arrow::array::AsArray;
+            let col = b.column(0);
+            match col.data_type() {
+                DataType::Int64 => Some(col.as_primitive::<datafusion::arrow::datatypes::Int64Type>().value(0) as usize),
+                DataType::UInt64 => Some(col.as_primitive::<datafusion::arrow::datatypes::UInt64Type>().value(0) as usize),
+                _ => None,
+            }
+        })
+        .unwrap_or(0)
 }
 
 /// 预览结果（schema + 前 N 行 + 总行数）。

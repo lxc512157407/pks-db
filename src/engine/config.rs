@@ -130,6 +130,7 @@ impl PksDb {
             registry,
             config_holder: super::config_holder::ConfigHolder::new(config.clone()),
             table_handles: dashmap::DashMap::new(),
+            localizing: dashmap::DashSet::new(),
             cache_manager,
             ttl_manager,
             #[cfg(feature = "distributed")]

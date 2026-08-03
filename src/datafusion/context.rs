@@ -11,7 +11,7 @@
 //! - [`PksSessionContext::register_external_db`]
 //! - [`PksSessionContext::infer_external_schema`]
 
-use crate::datafusion::foreign_provider::{ExternalSourceKind, ForeignTableMeta};
+use crate::datafusion::foreign_provider::{ExternalSourceKind, ForeignTableMeta, ForeignTableProvider};
 use crate::datafusion::pks_provider::PksTableProvider;
 use crate::engine::PksDb;
 use crate::entity::EntityDef;
@@ -32,6 +32,12 @@ pub struct PksSessionContext {
     ///
     /// QueryRouter 通过此表判断哪些是外部表（用于路由决策和按需复制触发）。
     foreign_tables: Arc<dashmap::DashMap<String, Arc<RwLock<ForeignTableMeta>>>>,
+    /// 外部表 provider 包装器注册表：DataFusion 注册名 → ForeignTableProvider 句柄。
+    ///
+    /// 本地化完成后由 router 调 `ForeignTableProvider::swap_to_local()` 把内部 provider
+    /// 从外部源（ListingTable/Postgres…）替换为 PKS 本地表 provider，后续查询即走 DSQP 快路径。
+    /// 与 `foreign_tables` 一一对应（同一注册名）。
+    foreign_providers: Arc<dashmap::DashMap<String, Arc<ForeignTableProvider>>>,
 }
 
 impl PksSessionContext {
@@ -72,6 +78,7 @@ impl PksSessionContext {
             storage: db.storage(),
             entity_graph: db.entity_graph(),
             foreign_tables,
+            foreign_providers: Arc::new(dashmap::DashMap::new()),
         }
     }
 
@@ -122,6 +129,18 @@ impl PksSessionContext {
         self.register_all()?;
         let df = self.ctx.sql(sql).await?;
         df.collect().await
+    }
+
+    /// 同 [`sql`]，但返回未执行的 `DataFrame`（供流式消费 `execute_stream`）。
+    ///
+    /// 调用方负责 `.execute_stream().await` + `while let Some(batch) = stream.next().await`。
+    /// 仍在内部执行 `register_all()`。
+    pub async fn sql_dataframe(
+        &self,
+        sql: &str,
+    ) -> datafusion::common::Result<datafusion::dataframe::DataFrame> {
+        self.register_all()?;
+        self.ctx.sql(sql).await
     }
 
     /// 取内部 DataFusion `SessionContext`（仅用于文件读/注册临时表等高级用例）。
@@ -185,6 +204,43 @@ impl PksSessionContext {
             localized: false,
             ..Default::default()
         };
+        self.wrap_foreign_provider(name, meta).await?;
+        Ok(())
+    }
+
+    /// 把 catalog 中**已注册的原生 provider**（ListingTable / 任何 `register_csv` 等产物）
+    /// 替换为 `ForeignTableProvider` 包装器，并登记到 `foreign_providers` 映射。
+    ///
+    /// 实现步骤（幂等、对 DataFusion catalog 透明）：
+    /// 1. `table_provider(name)` 取出已注册的原生 provider；
+    /// 2. `deregister_table(name)` 摘除原生条目；
+    /// 3. 包成 `ForeignTableProvider::new(raw, meta)`，重新 `register_table`；
+    /// 4. 在 `foreign_providers` + `foreign_tables` 两个映射中登记。
+    ///
+    /// 调用方必须先用 `register_csv/parquet/json`（或等价方式）把原生 provider 放进 catalog，
+    /// 否则步骤 1 取不到 provider，将回退为仅登记元数据（无 swap 能力，记 warn）。
+    async fn wrap_foreign_provider(
+        &self,
+        name: &str,
+        meta: ForeignTableMeta,
+    ) -> datafusion::common::Result<()> {
+        let raw = self.ctx.table_provider(name).await.ok();
+        if let Some(raw_provider) = raw {
+            // 摘除原生条目，换上 ForeignTableProvider 包装器
+            self.ctx.deregister_table(name)?;
+            let ftp = Arc::new(ForeignTableProvider::new(raw_provider, meta.clone()));
+            self.ctx.register_table(
+                name.to_string(),
+                Arc::clone(&ftp) as Arc<dyn TableProvider>,
+            )?;
+            self.foreign_providers.insert(name.to_string(), ftp);
+        } else {
+            // 原生 provider 未进 catalog（罕见：格式不支持 / 注册失败被吞）→ 仅记元数据
+            tracing::warn!(
+                table = name,
+                "wrap_foreign_provider: catalog 中无原生 provider，仅登记元数据（无 swap_to_local 能力）"
+            );
+        }
         self.foreign_tables
             .insert(name.to_string(), Arc::new(RwLock::new(meta)));
         Ok(())
@@ -316,8 +372,17 @@ impl PksSessionContext {
             };
 
             if let Some(provider) = provider {
-                self.ctx.register_table(name, provider)?;
-                meta.localized = true; // 已注册 catalog，视为可直连
+                // 已成功构建原生 provider（PG/MySQL/SQLite TableFactory）。
+                // 包成 ForeignTableProvider 再注册，使后续本地化可 swap_to_local 切到 PKS 表。
+                //
+                // 注：此处不改 meta.localized——"catalog 可直连"≠"已本地化到 PKS"。
+                // 路由层用 localized 标志决定是否走联邦查询路径，未本地化时仍走外部源查询。
+                let ftp = Arc::new(ForeignTableProvider::new(provider, meta.clone()));
+                self.ctx.register_table(
+                    name,
+                    Arc::clone(&ftp) as Arc<dyn TableProvider>,
+                )?;
+                self.foreign_providers.insert(name.to_string(), ftp);
             }
         }
 
@@ -358,6 +423,17 @@ impl PksSessionContext {
         name: &str,
     ) -> Option<Arc<RwLock<ForeignTableMeta>>> {
         self.foreign_tables.get(name).map(|e| Arc::clone(e.value()))
+    }
+
+    /// 获取指定外部表的 `ForeignTableProvider` 包装器句柄（供本地化完成后 `swap_to_local`）。
+    ///
+    /// 仅当外部表经 [`register_external_file`] / [`register_external_db`] 注册（已包成
+    /// `ForeignTableProvider`）时返回 `Some`。PKS 原生表或未注册的外部名返回 `None`。
+    pub fn get_foreign_provider(
+        &self,
+        name: &str,
+    ) -> Option<Arc<ForeignTableProvider>> {
+        self.foreign_providers.get(name).map(|e| Arc::clone(e.value()))
     }
 
     /// 判断指定表名是否为外部表（QueryRouter 路由决策用）。

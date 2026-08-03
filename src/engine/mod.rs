@@ -45,6 +45,12 @@ pub struct PksDb {
     config_holder: config_holder::ConfigHolder,
     /// 表级组合句柄（Plan 5 S5.14/S5.15）
     table_handles: dashmap::DashMap<String, Arc<TableHandle>>,
+    /// 后台本地化去重集合：正在复制的外部表名。
+    ///
+    /// 路由器是每请求新建（非长驻），无法在自身存这个状态；放在 PksDb（长驻 + Arc 共享）
+    /// 让同一外部表的并发查询只触发**一次**后台复制，避免重复 spawn 浪费资源。
+    /// 复制结束（成功/失败）必须移除条目。
+    localizing: dashmap::DashSet<String>,
     /// S-3 修复：实例级缓存管理器（替代全局静态缓存）
     pub(crate) cache_manager: Arc<CacheManager>,
     /// S-3 修复：实例级TTL管理器（替代全局静态TTL）
@@ -118,6 +124,7 @@ impl PksDb {
             registry,
             config_holder: config_holder::ConfigHolder::default(),
             table_handles: dashmap::DashMap::new(),
+            localizing: dashmap::DashSet::new(),
             cache_manager,
             ttl_manager,
             #[cfg(feature = "distributed")]
@@ -444,6 +451,20 @@ impl PksDb {
     /// 获取实体注册表引用（供测试和 executor 共享）
     pub fn entity_graph(&self) -> Arc<dashmap::DashMap<String, EntityDef>> {
         Arc::clone(&self.entity_graph)
+    }
+
+    /// 尝试把 `table` 标记为"正在后台本地化"。返回 true 表示抢占成功（应由调用方
+    /// spawn 复制任务），false 表示已有复制任务在进行（应跳过，防重复 spawn）。
+    ///
+    /// 配对 [`finish_localizing`] 在复制结束（成功/失败）后调用以释放标记。
+    /// 标记存进程内存（非持久化）：进程重启后自然清空，无需恢复。
+    pub fn try_start_localizing(&self, table: &str) -> bool {
+        self.localizing.insert(table.to_string())
+    }
+
+    /// 释放 `table` 的"正在本地化"标记。复制任务结束（成功/失败）后必须调用。
+    pub fn finish_localizing(&self, table: &str) {
+        self.localizing.remove(table);
     }
 
     /// 手动刷盘（KV 刷盘 + 向量索引持久化）

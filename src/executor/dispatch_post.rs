@@ -328,13 +328,12 @@ impl DsqpExecutor {
         }
     }
 
-    /// 幂等结果缓存
+    /// 幂等结果缓存（C1：moka IdempotencyCache）
     fn handle_cache_and_idempotent(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
         if let Some(ref key) = req.idempotency_key {
-            if let Ok(mut cache) = self.idempotency_cache().write() {
-                cache.retain(|_, (_, ts)| ts.elapsed().as_secs() < 86400);
-                cache.insert(key.clone(), (response.clone(), std::time::Instant::now()));
-            }
+            // finalize 用真实响应替换 pending sentinel（无论成功/失败都写入，
+            // 失败也缓存防重复重试打爆后端）
+            self.idempotency_cache().finalize(key, response);
         }
     }
 

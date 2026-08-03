@@ -72,8 +72,12 @@ pub struct DsqpExecutor {
     pub(crate) alt_indexes: RwLock<AltIndexManager>,
     /// CAMAL 调优器实例映射 (table_name -> CamalTuner)
     pub(crate) camal_tuners: RwLock<HashMap<String, CamalTuner>>,
-    /// 幂等缓存 (idempotency_key -> (response, timestamp))
-    pub(crate) idempotency_cache: RwLock<HashMap<String, (DsqpResponse, std::time::Instant)>>,
+    /// 幂等缓存 (idempotency_key -> response)
+    ///
+    /// C1 修复：从无界 `RwLock<HashMap>` 替换为有界 moka `IdempotencyCache`
+    ///（默认 1000 条 + 24h TTL + LRU 淘汰）。原 HashMap 无容量上限，在高频
+    /// 幂等请求场景下会无限增长导致 OOM。
+    pub(crate) idempotency_cache: Arc<crate::protocol::IdempotencyCache>,
     /// 索引重建读写锁
     pub(crate) index_rebuild_lock: RwLock<()>,
     /// 知识图谱管理器
@@ -189,7 +193,7 @@ impl DsqpExecutor {
             graph_indexes: RwLock::new(HashMap::new()),
             alt_indexes: RwLock::new(AltIndexManager::new()),
             camal_tuners: RwLock::new(HashMap::new()),
-            idempotency_cache: RwLock::new(HashMap::new()),
+            idempotency_cache: Arc::new(crate::protocol::IdempotencyCache::with_defaults()),
             index_rebuild_lock: RwLock::new(()),
             kg_graphs: RwLock::new(KgManager::new()),
             graph_rag_engines: RwLock::new(HashMap::new()),
@@ -750,9 +754,7 @@ impl DsqpExecutor {
     }
 
     /// 获取幂等缓存的引用
-    pub(crate) fn idempotency_cache(
-        &self,
-    ) -> &RwLock<HashMap<String, (DsqpResponse, std::time::Instant)>> {
+    pub(crate) fn idempotency_cache(&self) -> &Arc<crate::protocol::IdempotencyCache> {
         &self.idempotency_cache
     }
 
