@@ -11,6 +11,7 @@ use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
 
+use crate::datafusion::quote_ident;
 use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;
 
@@ -71,6 +72,11 @@ where
 
     let table = params.get("table").map(|v| v.as_str()).unwrap_or_default();
     let format = params.get("format").map(|v| v.as_str()).unwrap_or("csv");
+    // §十 parquet 压缩 codec（默认 zstd）；对非 parquet 格式无影响。
+    let compression = params
+        .get("compression")
+        .map(|v| v.as_str())
+        .unwrap_or("zstd");
     // 安全修复：limit 未封顶，调用方可传任意 usize 强制 DataFusion 物化巨大结果集。
     // 此端点不走 validate_request，故在此本地封顶。与 ABSOLUTE_MAX_LIMIT 对齐。
     const MAX_EXPORT_LIMIT: usize = 1_000_000;
@@ -100,7 +106,7 @@ where
         }
     };
 
-    let bytes = export_batches(&batches, format, table);
+    let bytes = export_batches(&batches, format, table, compression);
     match bytes {
         Ok((content_type, body)) => {
             // 审计：导出成功
@@ -147,6 +153,11 @@ where
         .get("format")
         .and_then(|v| v.as_str())
         .unwrap_or("csv");
+    // §十 parquet 压缩 codec（默认 zstd）；对非 parquet 格式无影响。
+    let compression = body
+        .get("compression")
+        .and_then(|v| v.as_str())
+        .unwrap_or("zstd");
 
     if sql.is_empty() {
         return Ok(json_response(
@@ -166,7 +177,7 @@ where
         }
     };
 
-    let bytes = export_batches(&batches, format, "query_result");
+    let bytes = export_batches(&batches, format, "query_result", compression);
     match bytes {
         Ok((content_type, body)) => {
             // 审计：查询导出成功
@@ -197,6 +208,7 @@ fn export_batches(
     batches: &[datafusion::arrow::record_batch::RecordBatch],
     format: &str,
     table_name: &str,
+    compression: &str,
 ) -> Result<(String, Bytes), String> {
     match format.to_lowercase().as_str() {
         "csv" => export_csv(batches).map(|b| ("text/csv".into(), b)),
@@ -207,7 +219,9 @@ fn export_batches(
                 b,
             )
         }),
-        "parquet" => export_parquet(batches).map(|b| ("application/octet-stream".into(), b)),
+        "parquet" => {
+            export_parquet(batches, compression).map(|b| ("application/octet-stream".into(), b))
+        }
         _ => Err(format!("不支持的导出格式: {}（支持 csv/json/xlsx/parquet）", format)),
     }
 }
@@ -294,8 +308,12 @@ fn export_xlsx(
 ///
 /// 使用 `parquet` crate 的 `ArrowWriter`，生成可被任何标准 Parquet reader
 /// （duckdb / spark / pandas / pyarrow）读取的文件。
+///
+/// `compression` 控制 parquet 列存压缩 codec（§十 enable_compression 透传）：
+/// "none" / "snappy" / "zstd" / "gzip"，默认 "zstd"（兼顾压缩比与速度）。
 fn export_parquet(
     batches: &[datafusion::arrow::record_batch::RecordBatch],
+    compression: &str,
 ) -> Result<Bytes, String> {
     use parquet::arrow::ArrowWriter;
 
@@ -306,9 +324,15 @@ fn export_parquet(
         batches[0].schema()
     };
 
+    // §十 根据 compression 参数构建 WriterProperties（默认 ZSTD level 3）。
+    let codec = parquet_compression(compression);
+    let props = parquet::file::properties::WriterProperties::builder()
+        .set_compression(codec)
+        .build();
+
     // ArrowWriter 需要 Write；Vec<u8> 满足。
     let mut writer =
-        ArrowWriter::try_new(&mut buf, schema, None).map_err(|e| format!("Parquet writer 构造失败: {e}"))?;
+        ArrowWriter::try_new(&mut buf, schema, Some(props)).map_err(|e| format!("Parquet writer 构造失败: {e}"))?;
     for batch in batches {
         writer
             .write(batch)
@@ -318,6 +342,21 @@ fn export_parquet(
         .close()
         .map_err(|e| format!("Parquet close 失败: {e}"))?;
     Ok(Bytes::from(buf))
+}
+
+/// §十 将压缩参数字符串映射为 parquet `Compression` codec。
+///
+/// 支持：`none`（不压缩）、`snappy`（最快）、`zstd`（默认，最佳综合比，level 3）、
+/// `gzip`（最大兼容，level 6）。未知值回退到 `zstd`。
+fn parquet_compression(s: &str) -> parquet::basic::Compression {
+    use parquet::basic::{Compression, GzipLevel, ZstdLevel};
+    match s.to_lowercase().as_str() {
+        "none" | "uncompressed" => Compression::UNCOMPRESSED,
+        "snappy" => Compression::SNAPPY,
+        "gzip" => Compression::GZIP(GzipLevel::try_new(6).unwrap()),
+        // 默认：ZSTD level 3（zstd 推荐的平衡点）
+        _ => Compression::ZSTD(ZstdLevel::try_new(3).unwrap()),
+    }
 }
 
 /// 把 Arrow 数组的第 i 个元素转为字符串。
@@ -356,15 +395,6 @@ fn arrow_value_to_string(array: &dyn datafusion::arrow::array::Array, i: usize) 
             .map(|a| a.value(i).to_string())
             .unwrap_or_default(),
         _ => format!("{:?}", array),
-    }
-}
-
-/// 给标识符加双引号（简单防注入）。
-fn quote_ident(ident: &str) -> String {
-    if ident.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        ident.to_string()
-    } else {
-        format!("\"{}\"", ident.replace('"', "\"\""))
     }
 }
 

@@ -27,26 +27,35 @@
 //! 调方（`GET /api/migration/tasks/detail`）可实时读取进度。
 
 use crate::datafusion::{
-    create_version, fail_task, get_task, update_task_progress, update_task_status, CopyEngine,
-    CopyStats, MigrationVersion, PksSessionContext, TaskStatus, WriteMode,
+    create_version, fail_task, get_task, quote_ident, update_task_progress, update_task_status,
+    CopyEngine, CopyStats, MigrationVersion, PksSessionContext, TaskStatus, WriteMode,
 };
 use crate::engine::PksDb;
 use crate::error::PksResult;
 use chrono::Utc;
 use std::sync::Arc;
 
-/// 对 SQL 标识符做标准双引号转义（DataFusion 标准 SQL 方言）。
-/// 规则：内嵌双引号加倍 `"` → `""`，整体用 `"..."` 包裹。
-fn quote_ident(ident: &str) -> String {
-    if ident.starts_with('"') && ident.ends_with('"') {
-        // 已引用过，只需转义内嵌引号
-        ident.replace('"', "\"\"")
-    } else if ident.contains('"') || ident.contains(' ') || ident.contains('.') {
-        format!("\"{}\"", ident.replace('"', "\"\""))
-    } else {
-        ident.into()
+/// 版本记录元信息——由不同调用方提供，避免 `run_copy_core` 硬编码。
+struct VersionMeta {
+    source: String,
+    rollback_script: Option<String>,
+    note: String,
+}
+
+impl VersionMeta {
+    /// 数据库直连导入：生成 DELETE 回滚脚本。
+    fn db_import(external_table: &str, target_table: &str) -> Self {
+        VersionMeta {
+            source: external_table.to_string(),
+            rollback_script: Some(format!("DELETE FROM {} WHERE 1=1", target_table)),
+            note: format!("数据库直连导入: {} -> {}", external_table, target_table),
+        }
     }
 }
+
+/// 对 SQL 标识符做标准双引号转义（DataFusion 标准 SQL 方言）。
+/// 规则：内嵌双引号加倍 `"` → `""`，整体用 `"..."` 包裹。
+/// 探测外部表（已注册为 DataFusion catalog）的总行数。
 
 /// 迁移执行器——在后台异步执行导入任务并追踪进度。
 ///
@@ -85,23 +94,9 @@ impl MigrationExecutor {
         target_table: &str,
         write_mode: WriteMode,
     ) -> PksResult<CopyStats> {
-        // 1. 标记 Running
-        if let Err(e) = update_task_status(&self.db, task_id, TaskStatus::Running) {
-            tracing::warn!(error = %e, task_id, "更新任务状态为 Running 失败（继续执行）");
-        }
-
-        // 2. 读取断点续传起点（若任务之前被暂停过，last_offset > 0）
-        let start_offset = crate::datafusion::migration_tasks::get_task(&self.db, task_id)
-            .ok()
-            .flatten()
-            .map(|t| t.last_offset)
-            .unwrap_or(0);
-
-        // 3. 构建 session + CopyEngine
         let ctx = PksSessionContext::new(&self.db);
-        let copy_engine = CopyEngine::new(&self.db, &ctx);
 
-        // 4. 注册源文件为临时外部表
+        // 注册源文件为临时外部表
         let temp_name = "__migration_source";
         if let Err(e) = ctx.register_external_file(temp_name, file_path, format).await {
             let msg = format!("register_external_file 失败: {e}");
@@ -109,152 +104,30 @@ impl MigrationExecutor {
             return Err(crate::error::PksError::StorageError(msg));
         }
 
-        // 4b. 探测源数据总行数（轻量 COUNT(*)），填入 task.total_rows 让进度条有效
-        //     断点续传场景下不重算（total_rows 已在首次运行时设好）
-        if start_offset == 0 {
-            let total_rows = match count_source_rows(&ctx, temp_name).await {
-                Ok(n) => n,
-                Err(e) => {
-                    tracing::warn!(error = %e, task_id, "探测源行数失败，进度条将显示相对进度");
-                    0
-                }
-            };
-            if total_rows > 0 {
-                if let Err(e) = crate::datafusion::migration_tasks::set_task_total_rows(
-                    &self.db,
-                    task_id,
-                    total_rows,
-                ) {
-                    tracing::warn!(error = %e, task_id, "写入 total_rows 失败（不影响复制）");
-                }
-            }
-        }
-
-        // 5. 可取消 + 断点续传复制
-        //    进度回调：每批写入后持久化 rows_processed + last_offset
-        //    取消回调：每批写入前检查任务状态（Paused/Cancelled → 中止）
-        let db_for_progress = Arc::clone(&self.db);
-        let task_id_owned = task_id.to_string();
-        let db_for_cancel = Arc::clone(&self.db);
-        let task_id_cancel = task_id.to_string();
-        let result = copy_engine
-            .copy_cancellable(
+        let result = self
+            .run_copy_core(
+                &ctx,
+                task_id,
                 temp_name,
                 target_table,
-                "1=1",
                 write_mode,
-                start_offset,
-                &move |rows_processed: i64| {
-                    // 持久化进度（全局累计 = start_offset + 本次写入）
-                    if let Err(e) = update_task_progress(
-                        &db_for_progress,
-                        &task_id_owned,
-                        rows_processed,
-                        0,
-                        rows_processed, // last_offset = 全局累计行数
-                    ) {
-                        tracing::warn!(error = %e, "更新任务进度失败（不影响复制）");
-                    }
-                },
-                &move || {
-                    // 检查任务是否被用户暂停/取消
-                    match crate::datafusion::migration_tasks::get_task(&db_for_cancel, &task_id_cancel) {
-                        Ok(Some(task)) => {
-                            matches!(
-                                task.status,
-                                TaskStatus::Paused | TaskStatus::Cancelled
-                            )
-                        }
-                        _ => false,
-                    }
+                VersionMeta {
+                    source: file_path.to_string(),
+                    rollback_script: None,
+                    note: format!("自动生成于任务 {}", task_id),
                 },
             )
             .await;
 
-        // 6. 注销临时表（无论成功失败）
+        // 注销临时表（无论成功失败）
         let _ = ctx.session_context().deregister_table(temp_name);
-
-        // 7. 更新任务终态
-        match result {
-            Ok(stats) => {
-                // 检查是否被取消（而非自然完成）
-                let was_cancelled = crate::datafusion::migration_tasks::get_task(&self.db, task_id)
-                    .ok()
-                    .flatten()
-                    .map(|t| matches!(t.status, TaskStatus::Paused | TaskStatus::Cancelled))
-                    .unwrap_or(false);
-
-                if !was_cancelled {
-                    // 正常完成：把最终跳过行数持久化到任务
-                    if stats.rows_skipped > 0 {
-                        // rows_processed 已在回调中更新，这里仅补 rows_skipped
-                        if let Ok(Some(t)) =
-                            crate::datafusion::migration_tasks::get_task(&self.db, task_id)
-                        {
-                            let _ = crate::datafusion::migration_tasks::update_task_progress(
-                                &self.db,
-                                task_id,
-                                t.rows_processed,
-                                t.rows_skipped + stats.rows_skipped,
-                                t.last_offset,
-                            );
-                        }
-                    }
-                    if let Err(e) =
-                        update_task_status(&self.db, task_id, TaskStatus::Completed)
-                    {
-                        tracing::warn!(error = %e, task_id, "更新任务状态为 Completed 失败");
-                    }
-
-                    // 记录版本（Plan3 九）
-                    let version_id = format!("ver_{}", Utc::now().format("%Y%m%d_%H%M%S"));
-                    let write_mode_str = match write_mode {
-                        crate::datafusion::WriteMode::Append => "append",
-                        crate::datafusion::WriteMode::Overwrite => "overwrite",
-                        crate::datafusion::WriteMode::Upsert => "upsert",
-                    };
-                    let version = MigrationVersion {
-                        version_id: version_id.clone(),
-                        task_id: task_id.to_string(),
-                        target_table: target_table.to_string(),
-                        source: file_path.to_string(),
-                        write_mode: write_mode_str.into(),
-                        rows_processed: stats.rows_copied,
-                        rows_skipped: stats.rows_skipped,
-                        created_at: Utc::now().to_rfc3339(),
-                        rollback_script: None,
-                        note: Some(format!("自动生成于任务 {}", task_id)),
-                    };
-                    if let Err(e) = create_version(&self.db, &version) {
-                        tracing::warn!(error = %e, version_id, "创建版本记录失败");
-                    }
-                }
-                tracing::info!(
-                    task_id,
-                    target_table,
-                    rows_copied = stats.rows_copied,
-                    rows_skipped = stats.rows_skipped,
-                    cancelled = was_cancelled,
-                    "迁移任务执行结束"
-                );
-                Ok(stats)
-            }
-            Err(e) => {
-                let msg = format!("copy_engine 失败: {e}");
-                let _ = fail_task(&self.db, task_id, &msg);
-                Err(e)
-            }
-        }
+        result
     }
 
     /// 执行复制任务（外部表已注册，直接复制）。
     ///
     /// 内部创建新的 `PksSessionContext`。若外部表注册在另一个 context 上
     /// （如 HTTP handler 注册后 `tokio::spawn`），请改用 [`execute_copy_with_ctx`]。
-    ///
-    /// 与 `execute_import` 的区别：
-    /// - 不注册源文件（外部表已通过 `/api/foreign/register` 或其它方式注册）
-    /// - 不注销临时表
     pub async fn execute_copy(
         &self,
         task_id: &str,
@@ -263,15 +136,21 @@ impl MigrationExecutor {
         write_mode: WriteMode,
     ) -> PksResult<CopyStats> {
         let ctx = PksSessionContext::new(&self.db);
-        self.run_copy_core(&ctx, task_id, external_table, target_table, write_mode)
-            .await
+        self.run_copy_core(
+            &ctx,
+            task_id,
+            external_table,
+            target_table,
+            write_mode,
+            VersionMeta::db_import(external_table, target_table),
+        )
+        .await
     }
 
     /// 执行复制任务——使用调用方已注册外部表的 context。
     ///
     /// 解决跨 context 问题：HTTP handler 注册外部表后 `tokio::spawn`，
     /// 原来的 `execute_copy` 内部新建 context 看不到已注册的表。
-    /// 本方法直接复用调用方的 context，无需重新注册。
     pub async fn execute_copy_with_ctx(
         &self,
         ctx: &PksSessionContext,
@@ -280,13 +159,21 @@ impl MigrationExecutor {
         target_table: &str,
         write_mode: WriteMode,
     ) -> PksResult<CopyStats> {
-        self.run_copy_core(ctx, task_id, external_table, target_table, write_mode)
-            .await
+        self.run_copy_core(
+            ctx,
+            task_id,
+            external_table,
+            target_table,
+            write_mode,
+            VersionMeta::db_import(external_table, target_table),
+        )
+        .await
     }
 
     /// 复制核心逻辑（断点续传 + 进度回调 + 取消检查 + 终态/版本记录）。
     ///
-    /// 由 `execute_copy` 和 `execute_copy_with_ctx` 共用。
+    /// 由 `execute_import`、`execute_copy`、`execute_copy_with_ctx` 共用。
+    /// `version_meta` 控制版本记录的 source/rollback/note 字段。
     async fn run_copy_core(
         &self,
         ctx: &PksSessionContext,
@@ -294,21 +181,34 @@ impl MigrationExecutor {
         external_table: &str,
         target_table: &str,
         write_mode: WriteMode,
+        version_meta: VersionMeta,
     ) -> PksResult<CopyStats> {
         // 1. 标记 Running
         if let Err(e) = update_task_status(&self.db, task_id, TaskStatus::Running) {
             tracing::warn!(error = %e, task_id, "更新任务状态为 Running 失败（继续执行）");
         }
 
-        // 2. 读取断点续传起点
-        let start_offset = crate::datafusion::migration_tasks::get_task(&self.db, task_id)
+        // 2. 读取断点续传起点 + §十 性能调优配置（从持久化任务读取）
+        let task = crate::datafusion::migration_tasks::get_task(&self.db, task_id)
             .ok()
-            .flatten()
-            .map(|t| t.last_offset)
-            .unwrap_or(0);
+            .flatten();
+        let start_offset = task.as_ref().map(|t| t.last_offset).unwrap_or(0);
 
-        // 3. 构建 CopyEngine（context 由调用方提供）
-        let copy_engine = CopyEngine::new(&self.db, ctx);
+        // 3. 构建 CopyEngine（context 由调用方提供）并应用任务级 §十 性能调优参数。
+        //    batch_size/parallelism 等此前被完全忽略（致命 wiring 缺陷），此处修复。
+        let copy_engine = CopyEngine::new(&self.db, ctx)
+            .with_batch_size(task.as_ref().map(|t| t.batch_size as usize).unwrap_or(10_000))
+            .with_parallelism(task.as_ref().map(|t| t.parallelism as usize).unwrap_or(4))
+            .with_buffer_mb(task.as_ref().map(|t| t.buffer_mb as usize).unwrap_or(64))
+            .with_memory_limit_mb(
+                task.as_ref().map(|t| t.memory_limit_mb as usize).unwrap_or(1024),
+            )
+            .with_compression(task.as_ref().map(|t| t.enable_compression).unwrap_or(true))
+            .with_vectorized_write(
+                task.as_ref().map(|t| t.enable_vectorized_write).unwrap_or(true),
+            )
+            .with_encryption(task.as_ref().map(|t| t.enable_encryption).unwrap_or(false))
+            .with_checksum(task.as_ref().map(|t| t.enable_checksum).unwrap_or(false));
 
         // 4. 探测源数据总行数（断点续传场景下不重算）
         if start_offset == 0 {
@@ -405,13 +305,13 @@ impl MigrationExecutor {
                         version_id: version_id.clone(),
                         task_id: task_id.to_string(),
                         target_table: target_table.to_string(),
-                        source: external_table.to_string(),
+                        source: version_meta.source,
                         write_mode: write_mode_str.into(),
                         rows_processed: stats.rows_copied,
                         rows_skipped: stats.rows_skipped,
                         created_at: Utc::now().to_rfc3339(),
-                        rollback_script: Some(format!("DELETE FROM {} WHERE 1=1", target_table)),
-                        note: Some(format!("数据库直连导入: {} -> {}", external_table, target_table)),
+                        rollback_script: version_meta.rollback_script,
+                        note: Some(version_meta.note),
                     };
                     if let Err(e) = create_version(&self.db, &version) {
                         tracing::warn!(error = %e, version_id, "创建版本记录失败");
@@ -513,6 +413,14 @@ mod tests {
             rows_skipped: 0,
             last_offset: 0,
             batch_size: 10000,
+            parallelism: 4,
+            buffer_mb: 64,
+            memory_limit_mb: 1024,
+            index_strategy: "realtime".into(),
+            enable_compression: true,
+            enable_vectorized_write: true,
+            enable_encryption: false,
+            enable_checksum: false,
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,
@@ -558,6 +466,14 @@ mod tests {
             rows_skipped: 0,
             last_offset: 0,
             batch_size: 10000,
+            parallelism: 4,
+            buffer_mb: 64,
+            memory_limit_mb: 1024,
+            index_strategy: "realtime".into(),
+            enable_compression: true,
+            enable_vectorized_write: true,
+            enable_encryption: false,
+            enable_checksum: false,
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,
@@ -620,6 +536,14 @@ mod tests {
             rows_skipped: 0,
             last_offset: 0,
             batch_size: 10000,
+            parallelism: 4,
+            buffer_mb: 64,
+            memory_limit_mb: 1024,
+            index_strategy: "realtime".into(),
+            enable_compression: true,
+            enable_vectorized_write: true,
+            enable_encryption: false,
+            enable_checksum: false,
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,

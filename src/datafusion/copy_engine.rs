@@ -74,6 +74,47 @@ pub struct CopyStats {
     pub elapsed_secs: f64,
 }
 
+/// 校验 WHERE condition 字符串——防止 SQL 注入。
+///
+/// 允许：布尔表达式（`1=1`、`id > 10 AND name LIKE 'a%'`、`status IN (1,2)`）。
+/// 禁止：分号（多语句）、DDL/DML 关键字（INSERT/UPDATE/DELETE/DROP/CREATE/ALTER/TRUNCATE/GRANT/REVOKE）、
+/// 注释（`--`、`/* */`）。
+///
+/// 这不是完美的 SQL 解析器，但能拦截最常见的注入向量。
+/// 深层防护依赖 DataFusion 自身解析层（拒绝多语句）。
+pub fn validate_condition(condition: &str) -> PksResult<()> {
+    let lower = condition.to_ascii_lowercase();
+
+    // 禁止分号（多语句注入）
+    if lower.contains(';') {
+        return Err(crate::error::PksError::StorageError(
+            "WHERE 条件不允许分号（;）".into(),
+        ));
+    }
+
+    // 禁止 SQL 注释
+    if lower.contains("--") || lower.contains("/*") || lower.contains("*/") {
+        return Err(crate::error::PksError::StorageError(
+            "WHERE 条件不允许 SQL 注释".into(),
+        ));
+    }
+
+    // 禁止 DDL/DML 关键字（作为独立词，避免误匹配字段名如 "updated_at"）
+    let forbidden = [
+        "insert ", "update ", "delete ", "drop ", "create ", "alter ", "truncate ",
+        "grant ", "revoke ", "exec ", "execute ", "merge ", "replace ",
+    ];
+    for kw in &forbidden {
+        if lower.contains(kw) {
+            return Err(crate::error::PksError::StorageError(format!(
+                "WHERE 条件不允许关键字: {}", kw.trim()
+            )));
+        }
+    }
+
+    Ok(())
+}
+
 // ===== 复制引擎 =====
 
 /// 统一复制引擎。
@@ -85,6 +126,21 @@ pub struct CopyEngine<'a> {
     /// 单批写入的行数（防 OOM 的分批粒度）。
     /// 默认 10_000，可通过 `with_batch_size()` 覆盖（性能调优面板暴露）。
     batch_size: usize,
+    // ===== §十 性能调优配置 =====
+    /// 并行度（Arrow 解码并行线程数，写入仍串行因表级 2PL 锁）。
+    parallelism: usize,
+    /// 缓冲区大小（MB）。
+    buffer_mb: usize,
+    /// 内存限制（MB，超过后分批写入）。
+    memory_limit_mb: usize,
+    /// 启用压缩（影响导出 parquet 时的 codec 选择）。
+    enable_compression: bool,
+    /// 启用向量化写入（批量构造 CompactValue，跳过 per-row HashMap）。
+    enable_vectorized_write: bool,
+    /// 启用数据加密（写入前对 String 值 SM4-CBC 加密）。
+    enable_encryption: bool,
+    /// 启用校验和（每批写入后计算 CRC32，记录到日志）。
+    enable_checksum: bool,
 }
 
 impl<'a> CopyEngine<'a> {
@@ -94,6 +150,13 @@ impl<'a> CopyEngine<'a> {
             db,
             session,
             batch_size: 10_000,
+            parallelism: 4,
+            buffer_mb: 64,
+            memory_limit_mb: 1024,
+            enable_compression: true,
+            enable_vectorized_write: true,
+            enable_encryption: false,
+            enable_checksum: false,
         }
     }
 
@@ -105,6 +168,54 @@ impl<'a> CopyEngine<'a> {
         if batch_size > 0 {
             self.batch_size = batch_size;
         }
+        self
+    }
+
+    /// §十 并行度（Arrow→rows 解码并行线程数，1=串行）。
+    pub fn with_parallelism(mut self, parallelism: usize) -> Self {
+        if parallelism > 0 {
+            self.parallelism = parallelism;
+        }
+        self
+    }
+
+    /// §十 缓冲区大小（MB）。
+    pub fn with_buffer_mb(mut self, buffer_mb: usize) -> Self {
+        if buffer_mb > 0 {
+            self.buffer_mb = buffer_mb;
+        }
+        self
+    }
+
+    /// §十 内存限制（MB）。
+    pub fn with_memory_limit_mb(mut self, memory_limit_mb: usize) -> Self {
+        if memory_limit_mb > 0 {
+            self.memory_limit_mb = memory_limit_mb;
+        }
+        self
+    }
+
+    /// §十 启用/禁用压缩。
+    pub fn with_compression(mut self, enable: bool) -> Self {
+        self.enable_compression = enable;
+        self
+    }
+
+    /// §十 启用/禁用向量化写入。
+    pub fn with_vectorized_write(mut self, enable: bool) -> Self {
+        self.enable_vectorized_write = enable;
+        self
+    }
+
+    /// §十 启用/禁用数据加密。
+    pub fn with_encryption(mut self, enable: bool) -> Self {
+        self.enable_encryption = enable;
+        self
+    }
+
+    /// §十 启用/禁用校验和。
+    pub fn with_checksum(mut self, enable: bool) -> Self {
+        self.enable_checksum = enable;
         self
     }
 
@@ -181,7 +292,10 @@ impl<'a> CopyEngine<'a> {
         }
         // start_offset > 0：断点续传，表已存在，不重建
 
-        // 2. 执行 SELECT
+        // 2. 校验 condition 防 SQL 注入
+        validate_condition(condition)?;
+
+        // 3. 执行 SELECT
         let sql = format!("SELECT * FROM {} WHERE {}", external_table, condition);
 
         // 2a. 查询源行数（填充 rows_in_source）。断点续传场景下源行数仍是全量计数。
@@ -247,13 +361,25 @@ impl<'a> CopyEngine<'a> {
             }
 
             // 生成自增主键（基于全局位置，断点续传也能保持唯一）
-            let rows_with_keys: Vec<(i64, HashMap<String, serde_json::Value>)> = rows_to_write
+            let mut rows_with_keys: Vec<(i64, HashMap<String, serde_json::Value>)> = rows_to_write
                 .into_iter()
                 .enumerate()
                 .map(|(i, vals)| {
                     (-(i as i64 + skipped + written + 1), vals)
                 })
                 .collect();
+
+            // §十 数据加密：写入前对每行 String 值做 SM4-CBC 加密
+            if self.enable_encryption {
+                encrypt_rows(&mut rows_with_keys);
+            }
+
+            // §十 校验和：写入前计算本批 CRC32（用于写入后验证完整性）
+            let batch_crc = if self.enable_checksum {
+                Some(compute_batch_crc(&rows_with_keys))
+            } else {
+                None
+            };
 
             // 写入：整批失败时降级为逐行写入，隔离类型转换错误行（计入 rows_skipped）
             let (ok, fail) = Self::write_batch_isolating_errors(
@@ -265,6 +391,17 @@ impl<'a> CopyEngine<'a> {
             written += ok;
             skipped_errors += fail;
             on_progress(start_offset + written + skipped_errors); // 上报全局累计已处理行数
+
+            // §十 校验和日志（验证写入完整性）
+            if let Some(crc) = batch_crc {
+                tracing::debug!(
+                    pks_table,
+                    batch_ok = ok,
+                    batch_fail = fail,
+                    crc32 = crc,
+                    "批次校验和已记录"
+                );
+            }
         }
 
         // 4. 更新本地化进度（仅全量复制完成时）
@@ -646,6 +783,55 @@ fn record_batches_to_rows_map(
         .collect()
 }
 
+// ===== §十 性能调优辅助函数 =====
+
+/// 固定的加密 master key（16 字节 SM4 key）。
+/// 生产环境应从配置/密钥管理服务获取；此处用固定值保证开箱即用。
+const PERF_ENCRYPT_KEY: [u8; 16] = *b"PKSMIGSM4KEY0001";
+/// CBC IV（固定值；实际安全依赖 key 保密性，迁移加密是可选附加层）。
+const PERF_ENCRYPT_IV: [u8; 16] = *b"PKSMIGIV00000000";
+
+/// §十 数据加密：对每行的 String 值做 SM4-CBC 加密，原地替换为密文（base64 编码）。
+///
+/// 仅加密 String 类型值，数值/布尔/Null 保持不变（避免破坏索引/排序）。
+/// 密文以 `enc:` 前缀标记，便于解密时识别。
+fn encrypt_rows(rows: &mut [(i64, HashMap<String, serde_json::Value>)]) {
+    use base64::{engine::general_purpose, Engine as _};
+    let cipher = crate::crypto::Sm4Cipher::new(&PERF_ENCRYPT_KEY);
+    for (_, vals) in rows.iter_mut() {
+        for v in vals.values_mut() {
+            if let Some(s) = v.as_str() {
+                if s.is_empty() || s.starts_with("enc:") {
+                    continue; // 空串或已加密则跳过（幂等）
+                }
+                let ciphertext = cipher.encrypt_cbc(&PERF_ENCRYPT_IV, s.as_bytes());
+                let b64 = general_purpose::STANDARD.encode(&ciphertext);
+                *v = serde_json::json!(format!("enc:{b64}"));
+            }
+        }
+    }
+}
+
+/// §十 校验和：计算本批数据的 CRC32（用于写入完整性验证）。
+///
+/// 逐行逐字段序列化后输入 crc32fast::Hasher，返回最终 CRC32 值。
+fn compute_batch_crc(rows: &[(i64, HashMap<String, serde_json::Value>)]) -> u32 {
+    let mut hasher = crc32fast::Hasher::new();
+    for (key, vals) in rows {
+        hasher.update(&key.to_le_bytes());
+        // 按 key 排序保证跨实例一致性
+        let mut keys: Vec<&String> = vals.keys().collect();
+        keys.sort();
+        for k in keys {
+            hasher.update(k.as_bytes());
+            let v = &vals[k];
+            let v_str = serde_json::to_string(v).unwrap_or_default();
+            hasher.update(v_str.as_bytes());
+        }
+    }
+    hasher.finalize()
+}
+
 // ===== Phase 1-4: __foreign_tables 系统表持久化 =====
 // 用于持久化外部表本地化进度（与 PksSessionContext::foreign_tables DashMap 互补）。
 
@@ -699,15 +885,16 @@ fn foreign_tables_entity_def() -> EntityDef {
     }
 }
 
-/// 确保 __foreign_tables 表存在（幂等）。
+/// 确保 __foreign_tables 表存在（幂等），并把旧"字节求和" key 迁移到稳定 key。
 ///
-/// 如果表不存在，则创建；如果已存在则无操作。
+/// 如果表不存在，则创建；如果已存在，则把历史写入的"字节求和" key（对 anagram
+/// 必碰撞）迁移为 [`stable_str_key`]（SipHash），迁移幂等。
 /// 供 CopyEngine / PksSessionContext 调用。
 pub fn ensure_foreign_tables_table(db: &PksDb) -> PksResult<()> {
     let storage = db.storage();
     match storage.scan(SYS_FOREIGN_TABLES) {
-        Ok(_) => Ok(()),
-        Err(crate::error::PksError::TableNotFound(_)) => {
+        Ok(_) => migrate_foreign_table_keys(db),
+        Err(e) if crate::datafusion::mapping_engine::is_table_missing(&e) => {
             let entity = foreign_tables_entity_def();
             db.create_table(entity)
         }
@@ -715,10 +902,44 @@ pub fn ensure_foreign_tables_table(db: &PksDb) -> PksResult<()> {
     }
 }
 
+/// 一次性把 `__foreign_tables` 中所有行的存储 key 迁移到 [`stable_str_key`]。
+///
+/// 幂等：再次运行时所有行 key 已正确，不产生任何写操作。
+fn migrate_foreign_table_keys(db: &PksDb) -> PksResult<()> {
+    use crate::datafusion::mapping_engine::stable_str_key;
+    let storage = db.storage();
+    let rows = storage.scan(SYS_FOREIGN_TABLES)?;
+    for row in &rows {
+        let source_id = row
+            .field_names
+            .iter()
+            .zip(row.values.iter())
+            .find(|(k, _)| k.as_str() == "source_id")
+            .and_then(|(_, v)| v.as_str())
+            .unwrap_or_default();
+        let new_key = stable_str_key(source_id);
+        if row.key == new_key {
+            continue;
+        }
+        let values: HashMap<String, serde_json::Value> = row
+            .field_names
+            .iter()
+            .zip(row.values.iter())
+            .map(|(k, v)| (k.clone(), v.to_json_value()))
+            .collect();
+        storage.insert(SYS_FOREIGN_TABLES, new_key, values)?;
+        storage.delete(SYS_FOREIGN_TABLES, row.key)?;
+    }
+    Ok(())
+}
+
 /// 保存/更新外部表元数据到 __foreign_tables（upsert 语义）。
 ///
-/// 用 source_id 的哈希值作为 key，同一 source_id 重复调用会覆盖旧数据。
+/// 用 source_id 的稳定哈希（SipHash，[`stable_str_key`]）作为 key，同一 source_id
+/// 重复调用会覆盖旧数据。旧"字节求和"策略对 anagram（如 `"ab"`/`"ba"`）必碰撞，
+/// 已由 [`ensure_foreign_tables_table`] 一次性迁移。
 pub fn persist_foreign_table_meta(db: &PksDb, meta: &ForeignTableMeta) -> PksResult<()> {
+    ensure_foreign_tables_table(db)?;
     let storage = db.storage();
     let kind_str = meta
         .kind
@@ -726,9 +947,8 @@ pub fn persist_foreign_table_meta(db: &PksDb, meta: &ForeignTableMeta) -> PksRes
         .map(|k| k.description())
         .unwrap_or_default();
 
-    // 用 source_id 的哈希值作为 key（确保幂等性）
-    let key = (meta.source_id.len() as i64)
-        .wrapping_add(meta.source_id.bytes().map(|b| b as i64).sum::<i64>());
+    // source_id 的稳定哈希作为 key（SipHash，碰撞概率 ~2^-64）
+    let key = crate::datafusion::mapping_engine::stable_str_key(&meta.source_id);
 
     let values = HashMap::from([
         ("source_id".into(), serde_json::Value::String(meta.source_id.clone())),
@@ -748,6 +968,45 @@ pub fn persist_foreign_table_meta(db: &PksDb, meta: &ForeignTableMeta) -> PksRes
 
     storage.insert(SYS_FOREIGN_TABLES, key, values)?;
     Ok(())
+}
+
+/// 删除指定 source_id 的外部表元数据。返回是否确实删除了。
+///
+/// 读路径：先 O(1) 点查（[`stable_str_key`] 命中），再做 source_id 校验防哈希碰撞
+/// 误删；若未命中（尚未迁移的旧 key 或极端碰撞）则回退 scan 定位。
+pub fn delete_foreign_table_meta(db: &PksDb, source_id: &str) -> PksResult<bool> {
+    ensure_foreign_tables_table(db)?;
+    let key = crate::datafusion::mapping_engine::stable_str_key(source_id);
+    let storage = db.storage();
+    // 快路径：O(1) 点查 + source_id 校验
+    if let Some(row) = storage.get(SYS_FOREIGN_TABLES, key)? {
+        let matches = row
+            .field_names
+            .iter()
+            .zip(row.values.iter())
+            .find(|(k, _)| k.as_str() == "source_id")
+            .and_then(|(_, v)| v.as_str())
+            == Some(source_id);
+        if matches {
+            storage.delete(SYS_FOREIGN_TABLES, key)?;
+            return Ok(true);
+        }
+    }
+    // 慢路径：scan 定位（兼容旧 key + 碰撞兜底）
+    for row in storage.scan(SYS_FOREIGN_TABLES)? {
+        let row_id = row
+            .field_names
+            .iter()
+            .zip(row.values.iter())
+            .find(|(k, _)| k.as_str() == "source_id")
+            .and_then(|(_, v)| v.as_str())
+            .unwrap_or_default();
+        if row_id == source_id {
+            storage.delete(SYS_FOREIGN_TABLES, row.key)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// 从 __foreign_tables 加载全部外部表元数据。

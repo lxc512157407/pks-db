@@ -55,8 +55,8 @@ pub use mapping_engine::{
 pub use migration_tasks::{
     create_task, create_version, delete_task, ensure_versions_table, fail_task, generate_task_id,
     get_task, get_version, list_tasks, list_versions, migration_tasks_entity_def,
-    update_task_progress, update_task_status, MigrationTask, MigrationVersion, SYS_MIGRATION_TASKS,
-    SYS_MIGRATION_VERSIONS, TaskStatus,
+    update_task_progress, update_task_status, rollback_version, MigrationTask, MigrationVersion,
+    RollbackResult, SYS_MIGRATION_TASKS, SYS_MIGRATION_VERSIONS, TaskPerfConfig, TaskStatus,
 };
 pub use migration_executor::MigrationExecutor;
 pub use migration_scheduler::{
@@ -69,3 +69,33 @@ pub use verification::{
 };
 #[cfg(feature = "sql-compat")]
 pub use router::{ForeignLocalizationInfo, PksSqlRouter, RouteResult};
+
+/// SQL 标识符安全引用（DataFusion 标准 SQL 用双引号包裹标识符）。
+///
+/// 处理 `schema.table` 形式：分别引用两段，输出 `"schema"."table"`。
+/// 转义内嵌双引号（`"` → `""`）。
+pub fn quote_ident(ident: &str) -> String {
+    ident
+        .split('.')
+        .map(quote_single_ident)
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// 引用单个标识符段（不含 `.`）。
+fn quote_single_ident(seg: &str) -> String {
+    let needs_quote = seg.is_empty()
+        || seg.contains('"')
+        || seg.contains(' ')
+        || seg
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false)
+        || seg.chars().any(|c| !c.is_ascii_alphanumeric() && c != '_');
+    if needs_quote {
+        format!("\"{}\"", seg.replace('"', "\"\""))
+    } else {
+        seg.into()
+    }
+}

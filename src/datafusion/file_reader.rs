@@ -9,7 +9,7 @@
 //!   - 不污染 PKS 全局 catalog：读完后自动注销临时表
 //!   - 错误类型统一为 `crate::error::PksError`
 
-use crate::datafusion::PksSessionContext;
+use crate::datafusion::{quote_ident, PksSessionContext};
 use crate::error::PksResult;
 use calamine::Data;
 use datafusion::arrow::array::{
@@ -326,14 +326,7 @@ pub struct PreviewResult {
     pub total_rows: usize,
 }
 
-/// 给标识符加双引号（简单防注入）。
-fn quote_ident(ident: &str) -> String {
-    if ident.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        ident.to_string()
-    } else {
-        format!("\"{}\"", ident.replace('"', "\"\""))
-    }
-}
+/// 给标识符加双引号（简单防注入）——已迁移至 `crate::datafusion::quote_ident`。
 
 #[cfg(test)]
 mod tests {

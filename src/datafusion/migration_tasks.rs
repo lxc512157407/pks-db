@@ -20,11 +20,46 @@ use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::PksResult;
 use crate::engine::PksDb;
 use crate::storage::pks_backend::CompactValue;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// `__migration_tasks` 系统表名。
 pub const SYS_MIGRATION_TASKS: &str = "__migration_tasks";
+
+/// 全局 per-task 锁注册表——防止进度回调与暂停/取消之间的 TOCTOU 竞态。
+///
+/// 问题场景：`update_task_progress` 执行 read-modify-write 整行（含 status 字段），
+/// 与用户 `update_task_status(Paused)` 并发时，进度回调会用旧的 status 覆盖 Paused。
+///
+/// 解决：所有 task 写操作在 read-modify-write 期间持有该 task 的 Mutex，
+/// 保证串行化。锁按 task_id 惰性创建，完成任务可安全残留（条目很小）。
+static TASK_LOCKS: once_cell::sync::Lazy<dashmap::DashMap<String, Mutex<()>>> =
+    once_cell::sync::Lazy::new(dashmap::DashMap::new);
+
+/// per-task 锁守卫——持有 DashMap slot 的 Ref 和 MutexGuard。
+///
+/// 必须同时持有两者：Ref 防止 entry 被删除，Guard 提供互斥。
+/// Drop 顺序：先 drop Guard，再 drop Ref（struct 字段声明顺序保证）。
+pub struct TaskLockGuard {
+    _guard: parking_lot::MutexGuard<'static, ()>,
+    _ref: dashmap::mapref::one::Ref<'static, String, Mutex<()>>,
+}
+
+fn task_lock(task_id: &str) -> TaskLockGuard {
+    let r = TASK_LOCKS
+        .entry(task_id.to_string())
+        .or_insert_with(|| Mutex::new(()))
+        .downgrade();
+    // SAFETY: TASK_LOCKS 是 'static（Lazy 静态变量），entry 永不删除。
+    let mutex_ref: &'static Mutex<()> = unsafe {
+        std::mem::transmute::<&Mutex<()>, &'static Mutex<()>>(&*r)
+    };
+    TaskLockGuard {
+        _guard: mutex_ref.lock(),
+        _ref: r,
+    }
+}
 
 /// 迁移任务状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,12 +159,17 @@ fn versions_entity_def() -> EntityDef {
     }
 }
 
-/// 确保 `__migration_versions` 表存在。
+/// 确保 `__migration_versions` 表存在（含旧 key 迁移到 SipHash）。
 pub fn ensure_versions_table(db: &PksDb) -> PksResult<()> {
     let storage = db.storage();
     match storage.scan(SYS_MIGRATION_VERSIONS) {
-        Ok(_) => Ok(()),
-        Err(crate::error::PksError::TableNotFound(_)) => db.create_table(versions_entity_def()),
+        Ok(_) => {
+            migrate_version_keys(db)?;
+            Ok(())
+        }
+        Err(e) if crate::datafusion::mapping_engine::is_table_missing(&e) => {
+            db.create_table(versions_entity_def())
+        }
         Err(e) => Err(e),
     }
 }
@@ -138,7 +178,7 @@ pub fn ensure_versions_table(db: &PksDb) -> PksResult<()> {
 pub fn create_version(db: &PksDb, version: &MigrationVersion) -> PksResult<()> {
     ensure_versions_table(db)?;
     let values = version_to_values(version);
-    let key = hash_str(&version.version_id);
+    let key = crate::datafusion::mapping_engine::stable_str_key(&version.version_id);
     db.storage().insert(SYS_MIGRATION_VERSIONS, key, values)
 }
 
@@ -170,6 +210,63 @@ pub fn get_version(db: &PksDb, version_id: &str) -> PksResult<Option<MigrationVe
         }
     }
     Ok(None)
+}
+
+/// 回滚执行结果。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RollbackResult {
+    pub version_id: String,
+    pub target_table: String,
+    pub executed: bool,
+    pub message: String,
+}
+
+/// 回滚指定版本。
+///
+/// 载入版本记录，若 `rollback_script` 存在则经 DataFusion 会话执行（通常是 DELETE FROM ...），
+/// 否则返回 `executed=false` 并说明原因。
+///
+/// 注意：回滚脚本的正确性由创建版本时的调用方保证（应在导入前生成与导入逆操作匹配的脚本）。
+pub async fn rollback_version(
+    db: &PksDb,
+    ctx: &crate::datafusion::PksSessionContext,
+    version_id: &str,
+) -> PksResult<RollbackResult> {
+    let version = match get_version(db, version_id)? {
+        Some(v) => v,
+        None => {
+            return Ok(RollbackResult {
+                version_id: version_id.into(),
+                target_table: String::new(),
+                executed: false,
+                message: format!("版本 {version_id} 不存在"),
+            });
+        }
+    };
+
+    let script = match &version.rollback_script {
+        Some(s) if !s.trim().is_empty() => s.clone(),
+        _ => {
+            return Ok(RollbackResult {
+                version_id: version.version_id.clone(),
+                target_table: version.target_table.clone(),
+                executed: false,
+                message: "该版本未记录回滚脚本，无法回滚".into(),
+            });
+        }
+    };
+
+    // 执行回滚脚本（通常是 DELETE FROM <table> WHERE ...）
+    ctx.sql(&script).await.map_err(|e| {
+        crate::error::PksError::StorageError(format!("回滚脚本执行失败: {e}"))
+    })?;
+
+    Ok(RollbackResult {
+        version_id: version.version_id.clone(),
+        target_table: version.target_table.clone(),
+        executed: true,
+        message: format!("已执行回滚脚本（影响 {} 行导入数据）", version.rows_processed),
+    })
 }
 
 fn version_to_values(version: &MigrationVersion) -> HashMap<String, serde_json::Value> {
@@ -211,10 +308,6 @@ fn values_to_version(map: &HashMap<String, CompactValue>) -> PksResult<Migration
     })
 }
 
-fn hash_str(s: &str) -> i64 {
-    s.bytes().map(|b| b as i64).fold(0i64, |a, b| a.wrapping_add(b))
-}
-
 /// 迁移任务。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MigrationTask {
@@ -249,6 +342,31 @@ pub struct MigrationTask {
     /// 批次大小。
     #[serde(default = "default_batch_size")]
     pub batch_size: i64,
+    // ===== §十 性能调优配置 =====
+    /// 并行度（Arrow 解码并行线程数，写入仍串行因表级 2PL 锁）。
+    #[serde(default = "default_parallelism")]
+    pub parallelism: i64,
+    /// 缓冲区大小（MB）。
+    #[serde(default = "default_buffer_mb")]
+    pub buffer_mb: i64,
+    /// 内存限制（MB，超过后分批写入）。
+    #[serde(default = "default_memory_limit_mb")]
+    pub memory_limit_mb: i64,
+    /// 索引策略："realtime"（实时更新）|"rebuild"（迁移后重建）。
+    #[serde(default = "default_index_strategy")]
+    pub index_strategy: String,
+    /// 启用压缩。
+    #[serde(default = "default_true")]
+    pub enable_compression: bool,
+    /// 启用向量化写入。
+    #[serde(default = "default_true")]
+    pub enable_vectorized_write: bool,
+    /// 启用数据加密。
+    #[serde(default)]
+    pub enable_encryption: bool,
+    /// 启用校验和。
+    #[serde(default)]
+    pub enable_checksum: bool,
     /// 创建时间（RFC3339）。
     pub created_at: String,
     /// 开始执行时间。
@@ -268,6 +386,130 @@ fn default_write_mode() -> String {
 fn default_batch_size() -> i64 {
     10000
 }
+fn default_parallelism() -> i64 {
+    4
+}
+fn default_buffer_mb() -> i64 {
+    64
+}
+fn default_memory_limit_mb() -> i64 {
+    1024
+}
+fn default_index_strategy() -> String {
+    "realtime".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+
+/// §十 性能调优配置（从 HTTP 请求体解析，带安全默认值与范围钳制）。
+///
+/// 统一 `handle_migration_execute` / `handle_import_execute` / `handle_task_create`
+/// 三处对 batch_size/parallelism/buffer_mb/memory_limit_mb/index_strategy + 4 个高级
+/// 开关的解析逻辑，避免重复代码与不一致默认值。
+#[derive(Debug, Clone)]
+pub struct TaskPerfConfig {
+    pub batch_size: i64,
+    pub parallelism: i64,
+    pub buffer_mb: i64,
+    pub memory_limit_mb: i64,
+    pub index_strategy: String,
+    pub enable_compression: bool,
+    pub enable_vectorized_write: bool,
+    pub enable_encryption: bool,
+    pub enable_checksum: bool,
+}
+
+impl Default for TaskPerfConfig {
+    fn default() -> Self {
+        Self {
+            batch_size: default_batch_size(),
+            parallelism: default_parallelism(),
+            buffer_mb: default_buffer_mb(),
+            memory_limit_mb: default_memory_limit_mb(),
+            index_strategy: default_index_strategy(),
+            enable_compression: true,
+            enable_vectorized_write: true,
+            enable_encryption: false,
+            enable_checksum: false,
+        }
+    }
+}
+
+impl TaskPerfConfig {
+    /// 从 JSON 请求体解析性能调优参数：缺失字段用默认值，非法值钳制到安全范围，
+    /// index_strategy 仅接受白名单（防注入）。
+    pub fn from_body(body: &serde_json::Value) -> Self {
+        let mut cfg = Self::default();
+        let Some(obj) = body.as_object() else {
+            return cfg;
+        };
+        if let Some(v) = obj.get("batch_size").and_then(|v| v.as_i64()) {
+            cfg.batch_size = v.clamp(1, 1_000_000);
+        }
+        if let Some(v) = obj.get("parallelism").and_then(|v| v.as_i64()) {
+            cfg.parallelism = v.clamp(1, 64);
+        }
+        if let Some(v) = obj.get("buffer_mb").and_then(|v| v.as_i64()) {
+            cfg.buffer_mb = v.clamp(1, 65536);
+        }
+        if let Some(v) = obj.get("memory_limit_mb").and_then(|v| v.as_i64()) {
+            cfg.memory_limit_mb = v.clamp(1, 1_048_576);
+        }
+        if let Some(v) = obj.get("index_strategy").and_then(|v| v.as_str()) {
+            cfg.index_strategy = match v {
+                "rebuild" | "realtime" | "none" => v.to_string(),
+                _ => default_index_strategy(),
+            };
+        }
+        if let Some(v) = obj.get("enable_compression").and_then(|v| v.as_bool()) {
+            cfg.enable_compression = v;
+        }
+        if let Some(v) = obj.get("enable_vectorized_write").and_then(|v| v.as_bool()) {
+            cfg.enable_vectorized_write = v;
+        }
+        if let Some(v) = obj.get("enable_encryption").and_then(|v| v.as_bool()) {
+            cfg.enable_encryption = v;
+        }
+        if let Some(v) = obj.get("enable_checksum").and_then(|v| v.as_bool()) {
+            cfg.enable_checksum = v;
+        }
+        cfg
+    }
+}
+
+impl MigrationTask {
+    /// 填充 §十 性能调优字段为默认值（用于构造时不想逐字段填写的场景）。
+    /// 用法：`MigrationTask { task_id: ..., ..MigrationTask::perf_defaults("...", "...", "...") }`
+    pub fn perf_defaults(task_id: &str, source: &str, target: &str) -> Self {
+        MigrationTask {
+            task_id: task_id.into(),
+            name: task_id.into(),
+            source: source.into(),
+            target: target.into(),
+            write_mode: default_write_mode(),
+            condition: String::new(),
+            status: TaskStatus::Pending,
+            rows_processed: 0,
+            total_rows: 0,
+            rows_skipped: 0,
+            last_offset: 0,
+            batch_size: default_batch_size(),
+            parallelism: default_parallelism(),
+            buffer_mb: default_buffer_mb(),
+            memory_limit_mb: default_memory_limit_mb(),
+            index_strategy: default_index_strategy(),
+            enable_compression: true,
+            enable_vectorized_write: true,
+            enable_encryption: false,
+            enable_checksum: false,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            started_at: None,
+            completed_at: None,
+            error_message: None,
+        }
+    }
+}
 
 /// 构造 `__migration_tasks` 系统表的 EntityDef。
 pub fn migration_tasks_entity_def() -> EntityDef {
@@ -286,6 +528,14 @@ pub fn migration_tasks_entity_def() -> EntityDef {
             FieldDef { name: "rows_skipped".into(), field_type: FieldType::I64, ..Default::default() },
             FieldDef { name: "last_offset".into(), field_type: FieldType::I64, ..Default::default() },
             FieldDef { name: "batch_size".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef { name: "parallelism".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef { name: "buffer_mb".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef { name: "memory_limit_mb".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef { name: "index_strategy".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef { name: "enable_compression".into(), field_type: FieldType::Bool, ..Default::default() },
+            FieldDef { name: "enable_vectorized_write".into(), field_type: FieldType::Bool, ..Default::default() },
+            FieldDef { name: "enable_encryption".into(), field_type: FieldType::Bool, ..Default::default() },
+            FieldDef { name: "enable_checksum".into(), field_type: FieldType::Bool, ..Default::default() },
             FieldDef { name: "created_at".into(), field_type: FieldType::String, ..Default::default() },
             FieldDef { name: "started_at".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
             FieldDef { name: "completed_at".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
@@ -299,11 +549,77 @@ pub fn migration_tasks_entity_def() -> EntityDef {
 pub fn ensure_migration_tasks_table(db: &PksDb) -> PksResult<()> {
     let storage = db.storage();
     match storage.scan(SYS_MIGRATION_TASKS) {
-        Ok(_) => Ok(()),
-        Err(crate::error::PksError::TableNotFound(_)) => {
+        Ok(rows) => {
+            // 迁移旧 key（字节求和 → SipHash），幂等
+            use crate::datafusion::mapping_engine::stable_str_key;
+            for row in &rows {
+                let task_id = row
+                    .field_names
+                    .iter()
+                    .zip(row.values.iter())
+                    .find(|(k, _)| k.as_str() == "task_id")
+                    .and_then(|(_, v)| v.as_str())
+                    .unwrap_or_default();
+                let new_key = stable_str_key(task_id);
+                if row.key != new_key {
+                    let map: HashMap<String, serde_json::Value> = row
+                        .field_names
+                        .iter()
+                        .zip(row.values.iter())
+                        .map(|(k, v)| (k.clone(), compact_to_json(v)))
+                        .collect();
+                    storage.insert(SYS_MIGRATION_TASKS, new_key, map)?;
+                    storage.delete(SYS_MIGRATION_TASKS, row.key)?;
+                }
+            }
+            Ok(())
+        }
+        Err(e) if crate::datafusion::mapping_engine::is_table_missing(&e) => {
             db.create_table(migration_tasks_entity_def())
         }
         Err(e) => Err(e),
+    }
+}
+
+/// 一次性把 `__migration_tasks` 中旧 key（字节求和）迁移到 `stable_str_key`（SipHash）。
+/// 将 `__migration_versions` 表的旧 key（wrapping_add hash）迁移到 SipHash（stable_str_key）。
+fn migrate_version_keys(db: &PksDb) -> PksResult<()> {
+    use crate::datafusion::mapping_engine::stable_str_key;
+    let storage = db.storage();
+    for row in storage.scan(SYS_MIGRATION_VERSIONS)? {
+        let version_id = row
+            .field_names
+            .iter()
+            .zip(row.values.iter())
+            .find(|(k, _)| k.as_str() == "version_id")
+            .and_then(|(_, v)| v.as_str())
+            .unwrap_or_default();
+        let new_key = stable_str_key(version_id);
+        if row.key != new_key {
+            let map: HashMap<String, serde_json::Value> = row
+                .field_names
+                .iter()
+                .zip(row.values.iter())
+                .map(|(k, v)| (k.clone(), compact_to_json(v)))
+                .collect();
+            storage.insert(SYS_MIGRATION_VERSIONS, new_key, map)?;
+            storage.delete(SYS_MIGRATION_VERSIONS, row.key)?;
+        }
+    }
+    Ok(())
+}
+
+/// CompactValue → serde_json::Value 转换（迁移 key 时重建 HashMap<String, Value>）。
+fn compact_to_json(v: &crate::storage::pks_backend::CompactValue) -> serde_json::Value {
+    use crate::storage::pks_backend::CompactValue;
+    match v {
+        CompactValue::Null => serde_json::Value::Null,
+        CompactValue::Bool(b) => serde_json::json!(b),
+        CompactValue::I64(i) => serde_json::json!(i),
+        CompactValue::F64(f) => serde_json::json!(f),
+        CompactValue::String(s) => serde_json::json!(s),
+        CompactValue::SmallStr(s) => serde_json::json!(s.as_str()),
+        other => serde_json::json!(other.to_string()),
     }
 }
 
@@ -354,6 +670,7 @@ pub fn update_task_status(
     task_id: &str,
     new_status: TaskStatus,
 ) -> PksResult<()> {
+    let _guard = task_lock(task_id);
     let mut task = get_task(db, task_id)?
         .ok_or_else(|| crate::error::PksError::StorageError(format!("任务 '{task_id}' 不存在")))?;
 
@@ -384,6 +701,8 @@ pub fn update_task_status(
 }
 
 /// 更新任务进度（rows_processed / last_offset）。
+///
+/// 持有 per-task 锁，防止与 `update_task_status` 并发时 status 字段被覆盖。
 pub fn update_task_progress(
     db: &PksDb,
     task_id: &str,
@@ -391,6 +710,7 @@ pub fn update_task_progress(
     rows_skipped: i64,
     last_offset: i64,
 ) -> PksResult<()> {
+    let _guard = task_lock(task_id);
     let mut task = get_task(db, task_id)?
         .ok_or_else(|| crate::error::PksError::StorageError(format!("任务 '{task_id}' 不存在")))?;
     task.rows_processed = rows_processed;
@@ -404,6 +724,7 @@ pub fn update_task_progress(
 /// 设置任务的源数据总行数（用于进度条百分比计算）。
 /// 在迁移执行前探测源行数后调用一次。
 pub fn set_task_total_rows(db: &PksDb, task_id: &str, total_rows: i64) -> PksResult<()> {
+    let _guard = task_lock(task_id);
     let mut task = get_task(db, task_id)?
         .ok_or_else(|| crate::error::PksError::StorageError(format!("任务 '{task_id}' 不存在")))?;
     task.total_rows = total_rows;
@@ -414,6 +735,7 @@ pub fn set_task_total_rows(db: &PksDb, task_id: &str, total_rows: i64) -> PksRes
 
 /// 设置任务错误信息并标记为失败。
 pub fn fail_task(db: &PksDb, task_id: &str, error: &str) -> PksResult<()> {
+    let _guard = task_lock(task_id);
     let mut task = get_task(db, task_id)?
         .ok_or_else(|| crate::error::PksError::StorageError(format!("任务 '{task_id}' 不存在")))?;
     task.status = TaskStatus::Failed;
@@ -446,8 +768,9 @@ pub fn delete_task(db: &PksDb, task_id: &str) -> PksResult<bool> {
 
 // ===== 辅助函数 =====
 
+/// 用 task_id 的稳定哈希（SipHash）作为存储 key。
 fn task_key(task_id: &str) -> i64 {
-    task_id.bytes().map(|b| b as i64).fold(0i64, |a, b| a.wrapping_add(b))
+    crate::datafusion::mapping_engine::stable_str_key(task_id)
 }
 
 fn task_to_values(task: &MigrationTask) -> std::collections::HashMap<String, serde_json::Value> {
@@ -465,6 +788,14 @@ fn task_to_values(task: &MigrationTask) -> std::collections::HashMap<String, ser
         ("rows_skipped".into(), json!(task.rows_skipped)),
         ("last_offset".into(), json!(task.last_offset)),
         ("batch_size".into(), json!(task.batch_size)),
+        ("parallelism".into(), json!(task.parallelism)),
+        ("buffer_mb".into(), json!(task.buffer_mb)),
+        ("memory_limit_mb".into(), json!(task.memory_limit_mb)),
+        ("index_strategy".into(), json!(task.index_strategy)),
+        ("enable_compression".into(), json!(task.enable_compression)),
+        ("enable_vectorized_write".into(), json!(task.enable_vectorized_write)),
+        ("enable_encryption".into(), json!(task.enable_encryption)),
+        ("enable_checksum".into(), json!(task.enable_checksum)),
         ("created_at".into(), json!(task.created_at)),
         ("started_at".into(), task.started_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
         ("completed_at".into(), task.completed_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
@@ -480,6 +811,7 @@ fn values_to_task(map: &std::collections::HashMap<String, crate::storage::pks_ba
         })
     };
     let get_i64 = |k: &str| map.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+    let get_bool = |k: &str| map.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
 
     Ok(MigrationTask {
         task_id: get_str("task_id"),
@@ -494,6 +826,26 @@ fn values_to_task(map: &std::collections::HashMap<String, crate::storage::pks_ba
         rows_skipped: get_i64("rows_skipped"),
         last_offset: get_i64("last_offset"),
         batch_size: get_i64("batch_size"),
+        parallelism: {
+            let v = get_i64("parallelism");
+            if v == 0 { default_parallelism() } else { v }
+        },
+        buffer_mb: {
+            let v = get_i64("buffer_mb");
+            if v == 0 { default_buffer_mb() } else { v }
+        },
+        memory_limit_mb: {
+            let v = get_i64("memory_limit_mb");
+            if v == 0 { default_memory_limit_mb() } else { v }
+        },
+        index_strategy: {
+            let s = get_str("index_strategy");
+            if s.is_empty() { default_index_strategy() } else { s }
+        },
+        enable_compression: map.get("enable_compression").and_then(|v| v.as_bool()).unwrap_or(true),
+        enable_vectorized_write: map.get("enable_vectorized_write").and_then(|v| v.as_bool()).unwrap_or(true),
+        enable_encryption: get_bool("enable_encryption"),
+        enable_checksum: get_bool("enable_checksum"),
         created_at: get_str("created_at"),
         started_at: get_opt_str("started_at"),
         completed_at: get_opt_str("completed_at"),
@@ -562,6 +914,14 @@ mod tests {
             rows_skipped: 0,
             last_offset: 0,
             batch_size: 500,
+            parallelism: 4,
+            buffer_mb: 64,
+            memory_limit_mb: 1024,
+            index_strategy: "realtime".into(),
+            enable_compression: true,
+            enable_vectorized_write: true,
+            enable_encryption: false,
+            enable_checksum: false,
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,
@@ -591,6 +951,14 @@ mod tests {
             rows_skipped: 0,
             last_offset: 0,
             batch_size: 1000,
+            parallelism: 4,
+            buffer_mb: 64,
+            memory_limit_mb: 1024,
+            index_strategy: "realtime".into(),
+            enable_compression: true,
+            enable_vectorized_write: true,
+            enable_encryption: false,
+            enable_checksum: false,
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: None,
             completed_at: None,
@@ -628,6 +996,14 @@ mod tests {
             rows_skipped: 0,
             last_offset: 0,
             batch_size: 10,
+            parallelism: 4,
+            buffer_mb: 64,
+            memory_limit_mb: 1024,
+            index_strategy: "realtime".into(),
+            enable_compression: true,
+            enable_vectorized_write: true,
+            enable_encryption: false,
+            enable_checksum: false,
             created_at: chrono::Utc::now().to_rfc3339(),
             started_at: Some(chrono::Utc::now().to_rfc3339()),
             completed_at: None,
@@ -665,6 +1041,14 @@ mod tests {
                 rows_skipped: 0,
                 last_offset: 0,
                 batch_size: 1000,
+                parallelism: 4,
+                buffer_mb: 64,
+                memory_limit_mb: 1024,
+                index_strategy: "realtime".into(),
+                enable_compression: true,
+                enable_vectorized_write: true,
+                enable_encryption: false,
+                enable_checksum: false,
                 created_at: chrono::Utc::now().to_rfc3339(),
                 started_at: None,
                 completed_at: None,
