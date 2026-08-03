@@ -13,6 +13,25 @@ function getApiKey(): string {
   return localStorage.getItem('pks_api_key') || ''
 }
 
+/**
+ * 会话级默认批次大小（数据导入/复制引擎单批写入行数）。
+ *
+ * 性能调优面板（PerformanceTuning）设置此值，后续所有 importExecute /
+ * foreignCopy 调用在调用方未显式指定 batch_size 时自动注入。
+ */
+export const DEFAULT_BATCH_SIZE = 10_000
+const BATCH_SIZE_KEY = 'pks_batch_size'
+
+export function getBatchSize(): number {
+  const v = localStorage.getItem(BATCH_SIZE_KEY)
+  const n = v ? Number(v) : NaN
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_BATCH_SIZE
+}
+
+export function setBatchSize(n: number): void {
+  if (n > 0) localStorage.setItem(BATCH_SIZE_KEY, String(n))
+}
+
 function nextId(): number {
   return ++requestId
 }
@@ -148,6 +167,7 @@ export interface ImportExecuteRequest {
   target_table: string
   write_mode?: 'overwrite' | 'append' | 'upsert'
   mappings?: any[]
+  batch_size?: number
 }
 
 export interface ImportStats {
@@ -222,7 +242,7 @@ export const api = {
   importExecute: (data: ImportExecuteRequest) =>
     request<ApiResponse<ImportStats>>('/api/import/execute', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ batch_size: getBatchSize(), ...data }),
     }),
 
   // 联邦查询 / 本地化（Phase 3）
@@ -296,7 +316,7 @@ export const api = {
   foreignCopy: (data: { external_table: string; target_table: string; condition?: string; write_mode?: string }) =>
     request<ApiResponse<any>>('/api/foreign/copy', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ batch_size: getBatchSize(), ...data }),
     }),
   foreignUnregister: (source_id: string) =>
     request<ApiResponse<any>>('/api/foreign/unregister', {

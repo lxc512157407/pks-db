@@ -31,6 +31,7 @@ import MigrationSchedules from './pages/MigrationSchedules'
 import MigrationVersions from './pages/MigrationVersions'
 import Columnar from './pages/Columnar'
 import AuditLog from './pages/AuditLog'
+import PerformanceTuning from './pages/PerformanceTuning'
 
 const queryClient = new QueryClient()
 
@@ -72,6 +73,7 @@ export default function App() {
               <Route path="/migration-versions" element={<MigrationVersions />} />
               <Route path="/columnar" element={<Columnar />} />
               <Route path="/audit-log" element={<AuditLog />} />
+              <Route path="/performance" element={<PerformanceTuning />} />
             </Routes>
           </main>
         </div>

@@ -28,6 +28,7 @@ import {
   CalendarClock,
   FileText,
   ScrollText,
+  Gauge,
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 
@@ -78,6 +79,7 @@ const navGroups = [
       { to: '/gpu', icon: Zap, label: 'GPU 加速' },
       { to: '/crypto', icon: Shield, label: '国密安全' },
       { to: '/config', icon: Settings, label: '配置管理' },
+      { to: '/performance', icon: Gauge, label: '性能调优' },
       { to: '/settings', icon: KeyRound, label: '连接设置' },
     ],
   },

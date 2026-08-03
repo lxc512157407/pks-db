@@ -431,7 +431,14 @@ where
 
     // 1. 创建会话 + CopyEngine
     let ctx = std::sync::Arc::new(crate::datafusion::PksSessionContext::new(&server.db));
-    let copy_engine = crate::datafusion::CopyEngine::new(&server.db, &ctx);
+    let batch_size = body
+        .get("batch_size")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as usize);
+    let copy_engine = match batch_size {
+        Some(n) => crate::datafusion::CopyEngine::new(&server.db, &ctx).with_batch_size(n),
+        None => crate::datafusion::CopyEngine::new(&server.db, &ctx),
+    };
 
     let task_source: String;
     let external_table_name: String;
@@ -653,7 +660,10 @@ where
     };
 
     let ctx = std::sync::Arc::new(crate::datafusion::PksSessionContext::new(&server.db));
-    let engine = crate::datafusion::CopyEngine::new(&server.db, &ctx);
+    let engine = match body.get("batch_size").and_then(|v| v.as_u64()) {
+        Some(n) => crate::datafusion::CopyEngine::new(&server.db, &ctx).with_batch_size(n as usize),
+        None => crate::datafusion::CopyEngine::new(&server.db, &ctx),
+    };
 
     match engine.copy(external_table, target_table, condition, mode).await {
         Ok(stats) => Ok(json_response(

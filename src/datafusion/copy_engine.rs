@@ -82,12 +82,30 @@ pub struct CopyStats {
 pub struct CopyEngine<'a> {
     db: &'a PksDb,
     session: &'a PksSessionContext,
+    /// 单批写入的行数（防 OOM 的分批粒度）。
+    /// 默认 10_000，可通过 `with_batch_size()` 覆盖（性能调优面板暴露）。
+    batch_size: usize,
 }
 
 impl<'a> CopyEngine<'a> {
-    /// 创建复制引擎。
+    /// 创建复制引擎（默认批次大小 10_000）。
     pub fn new(db: &'a PksDb, session: &'a PksSessionContext) -> Self {
-        Self { db, session }
+        Self {
+            db,
+            session,
+            batch_size: 10_000,
+        }
+    }
+
+    /// 覆盖默认批次大小（单批写入行数）。
+    ///
+    /// 较小的值降低内存峰值但增加写入轮次；较大的值提升吞吐但占用更多内存。
+    /// 链式调用：`CopyEngine::new(db, ctx).with_batch_size(5000)`。
+    pub fn with_batch_size(mut self, batch_size: usize) -> Self {
+        if batch_size > 0 {
+            self.batch_size = batch_size;
+        }
+        self
     }
 
     // ===== 核心复制方法 =====
@@ -180,7 +198,7 @@ impl<'a> CopyEngine<'a> {
             .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion query failed: {e}")))?;
 
         // 3. 分批写入 + 每批检查取消 + 跳过 start_offset
-        let batch_size = 10_000usize;
+        let batch_size = self.batch_size;
         let mut skipped = 0i64; // 本次跳过的行数（断点续传已写部分）
         let mut written = 0i64; // 本次实际写入的行数
         let mut skipped_errors = 0i64; // 本次因类型转换错误跳过的行数
@@ -435,7 +453,7 @@ impl<'a> CopyEngine<'a> {
             .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion query failed: {e}")))?;
 
         // 4. 转换 + 分批写入（防 OOM）
-        let batch_size = 10_000usize;
+        let batch_size = self.batch_size;
         let mut total_rows = 0i64;
         let mut total_skipped = 0i64;
 
