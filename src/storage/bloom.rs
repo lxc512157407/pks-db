@@ -35,7 +35,12 @@ impl BloomFilter {
 
         // 最优位数: m = -n * ln(p) / (ln2)^2
         let ln2 = std::f64::consts::LN_2;
-        let num_bits = ((-n * p.ln()) / (ln2 * ln2)).ceil() as u32;
+        // 审计21 🟠-6 修复：大 expected_items 时 `(-n*ln(p))/(ln2^2)` 可超 u32::MAX。
+        // Rust 1.45+ 的 `as u32` 饱和到 u32::MAX（不再 UB），但随后
+        // `Vec::with_capacity(num_bits/8)` 仍会 OOM。clamp 到实际可分配上限
+        // （1<<32 bits = 512MiB，远超任何合理 Bloom）防止误用导致 OOM。
+        let num_bits_f = ((-n * p.ln()) / (ln2 * ln2)).ceil();
+        let num_bits = (num_bits_f.min(u32::MAX as f64) as u32).max(64);
         let num_bits = num_bits.max(64); // 至少 1 个 u64
 
         // 最优哈希函数数: k = (m/n) * ln2

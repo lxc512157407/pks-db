@@ -25,5 +25,6 @@ pub use presets::{
     TableEmbedConfig,
 };
 pub use provider::{
-    DummyProvider, EmbeddingProvider, PassthroughProvider, RemoteProvider, RemoteProviderConfig,
+    DUMMY_PROVIDER_SALT, DummyProvider, EmbeddingProvider, PassthroughProvider, RemoteProvider,
+    RemoteProviderConfig,
 };

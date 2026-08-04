@@ -1,0 +1,339 @@
+use crate::entity::EntityDef;
+use crate::error::{PksError, PksResult};
+use crate::storage::bitcask_backend::open::BitcaskBackend;
+use crate::storage::bitcask_backend::utils::{get_field_names, hashmap_to_row};
+use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+impl StorageBackend for BitcaskBackend {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn open(&self, _path: &Path) -> PksResult<()> {
+        // BitcaskBackend 不走 trait open() 路径，应使用 open_path() 或 open_memory()
+        Err(PksError::InvalidOperation(
+            "BitcaskBackend::open() 不可用，请使用 BitcaskBackend::open_path() 或 open_memory()"
+                .into(),
+        ))
+    }
+
+    fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
+        self.ensure_namespace(&entity.table_name)?;
+        // Bug修复：重复 create_table 应报错，而非静默覆盖 schema。
+        // 修复前用 eg.insert 直接覆盖，会导致旧数据与新 schema 不一致（数据损坏风险）。
+        // F7: 改用写锁保证「存在性检查 + 插入」原子。原 read() 下两线程可并发
+        // 双过 contains_key 检查后都 insert，后者静默覆盖前者 schema（TOCTOU）。
+        let eg = self.entity_graph.write();
+        if eg.contains_key(&entity.table_name) {
+            return Err(crate::error::PksError::ValidationError(format!(
+                "表 {} 已存在，create_table 拒绝覆盖（如需重建请先 drop_table）",
+                entity.table_name
+            )));
+        }
+        // 注册到 entity_graph（storage 层也需要维护 entity 注册表）
+        eg.insert(entity.table_name.clone(), entity.clone());
+        Ok(())
+    }
+
+    fn drop_table(&self, table: &str) -> PksResult<()> {
+        // F2: 物理删除该 namespace 的全部 key（逐个打 Remove tombstone）。
+        // 修复前只删 entity_graph + record_cache，物理数据残留 —— 更糟的是 compact()
+        // 会把残留表的 Insert 记录重新写回（ns 未注销 → latest 保留），空间永不回收。
+        // tombstone 后：下次 compact() 构造 latest 时 Remove 胜出 → 这些 key 被丢弃 →
+        // 物理回收；Remove 记录持久且 reopen 时重放，故重启安全。
+        //
+        // 只取 live_keys 的 key 快照（不读 value），避免大表 drop 时把全部 value 读进内存。
+        // namespace 不存在（表未在 engine 注册）时记 warn 后跳过。
+        match self.engine.get_ns_runtime(table) {
+            Ok(ns) => {
+                let keys: Vec<Vec<u8>> = ns.live_keys.collect_all();
+                for key in keys {
+                    if let Err(e) = self.engine.remove(table, &key) {
+                        tracing::warn!(
+                            table = %table,
+                            error = %e,
+                            "F2: drop_table 删除单个 key 失败，继续清理其余 key"
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    table = %table,
+                    error = %e,
+                    "F2: drop_table 取 namespace 失败（namespace 未注册？），跳过物理删除"
+                );
+            }
+        }
+        // 清理 entity_graph 注册（Plan 4 核心：删除实例级 schema 记录）
+        self.entity_graph.read().remove(table);
+        // 清理行缓存，防止已删除表的残留查询
+        self.record_cache.write().remove(table);
+        Ok(())
+    }
+
+    /// P4.R1：接收 PksDb 创建的 entity_graph Arc，替换自身空 DashMap。
+    ///
+    /// 使 storage 层的 schema 查询（get_field_names/deserialize_row_with_graph）
+    /// 能看到 create_table 写入的实体定义，修复 entity_graph 不同步问题。
+    fn inject_entity_graph(
+        &self,
+        entity_graph: std::sync::Arc<dashmap::DashMap<String, EntityDef>>,
+    ) {
+        *self.entity_graph.write() = entity_graph;
+    }
+
+    fn set_camal_cache(
+        &self,
+        cache: std::sync::Arc<crate::storage::camal_tuner::CamalParamsCache>,
+    ) {
+        // D3：转发给 PksEngine（及其内部 RegionManager），实例级 CAMAL 缓存
+        self.engine.set_camal_cache(cache);
+    }
+
+    fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let row = Row {
+            key,
+            field_names: field_names.clone(),
+            values: values.to_vec().into(),
+        };
+        BitcaskBackend::insert_row_impl(self, table, &row)
+    }
+
+    fn insert_many_binary(&self, table: &str, rows: &[(i64, &[CompactValue])]) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // 直接走零 clone 快路径（含 L3 自适应分批），跳过 Row/SmallVec 构造
+        // rows 已经是 &[(i64, &[CompactValue])]，无需任何 clone
+        BitcaskBackend::insert_many_binary_refs_impl(self, table, rows)
+    }
+
+    fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        self.insert_with_txn(table, key, values, None)
+    }
+
+    fn insert_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let row = hashmap_to_row(key, &values, &field_names);
+        BitcaskBackend::insert_row_with_txn_impl(self, table, &row, txn_id)
+    }
+
+    fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let binary_rows: Vec<_> = rows
+            .iter()
+            .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names)))
+            .collect();
+        BitcaskBackend::insert_many_rows_impl(self, table, &binary_rows)
+    }
+
+    /// K9：批量带事务归属写入，走真正的批量 journal 路径（替代 executor 逐条调用）
+    fn insert_many_with_txn(
+        &self,
+        table: &str,
+        rows: &[(i64, HashMap<String, Value>)],
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let binary_rows: Vec<_> = rows
+            .iter()
+            .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names)))
+            .collect();
+        BitcaskBackend::insert_many_rows_with_txn_impl(self, table, &binary_rows, txn_id)
+    }
+
+    fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
+        BitcaskBackend::get_raw_impl(self, table, key)
+    }
+
+    fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
+        BitcaskBackend::get_impl(self, table, key)
+    }
+
+    fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
+        BitcaskBackend::update_binary_impl(self, table, key, updates)
+    }
+
+    fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        BitcaskBackend::update_impl(self, table, key, values)
+    }
+
+    fn update_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        BitcaskBackend::update_with_txn_impl(self, table, key, values, txn_id)
+    }
+
+    fn update_many_with_txn(
+        &self,
+        table: &str,
+        keys: &[i64],
+        values: &HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        BitcaskBackend::update_many_with_txn_impl(self, table, keys, values, txn_id)
+    }
+
+    fn update_atomic(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &HashMap<String, Value>,
+    ) -> PksResult<()> {
+        BitcaskBackend::update_atomic_impl(self, table, key, atomic_data)
+    }
+
+    fn update_atomic_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        BitcaskBackend::update_atomic_with_txn_impl(self, table, key, atomic_data, txn_id)
+    }
+
+    fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
+        BitcaskBackend::delete_impl(self, table, key)
+    }
+
+    fn delete(&self, table: &str, key: i64) -> PksResult<()> {
+        self.delete_with_txn(table, key, None)
+    }
+
+    fn delete_with_txn(&self, table: &str, key: i64, txn_id: Option<&str>) -> PksResult<()> {
+        BitcaskBackend::delete_with_txn_impl(self, table, key, txn_id)
+    }
+
+    fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
+        BitcaskBackend::scan_raw_impl(self, table)
+    }
+
+    fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
+        BitcaskBackend::scan_impl(self, table)
+    }
+
+    fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
+        BitcaskBackend::scan_projected_impl(self, table, fields)
+    }
+
+    fn scan_filtered(&self, table: &str, filters: &HashMap<String, Value>) -> PksResult<Vec<Row>> {
+        BitcaskBackend::scan_filtered_hashmap_impl(self, table, filters)
+    }
+
+    fn scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
+        BitcaskBackend::scan_range_impl(self, table, start, end)
+    }
+
+    fn find_range_sorted(&self, field: &str, low: f64, high: f64) -> Vec<u64> {
+        BitcaskBackend::find_range_sorted_impl(self, field, low, high)
+    }
+
+    fn count(&self, table: &str) -> PksResult<u64> {
+        BitcaskBackend::count_impl(self, table)
+    }
+
+    fn list_tables(&self) -> PksResult<Vec<String>> {
+        BitcaskBackend::list_tables_impl(self)
+    }
+
+    fn flush(&self) -> PksResult<()> {
+        self.engine
+            .flush()
+            .map_err(|e| PksError::StorageError(e.to_string()))
+    }
+
+    fn apply_camal_config(
+        &self,
+        memtable_size: usize,
+        batch_count: usize,
+        flush_interval_ms: u64,
+    ) -> PksResult<()> {
+        self.engine
+            .apply_camal_config(memtable_size, batch_count, flush_interval_ms)
+            .map_err(|e| PksError::StorageError(e.to_string()))
+    }
+
+    fn set_region_size(&self, bytes: u64) -> PksResult<()> {
+        self.engine.set_max_region_bytes(bytes);
+        Ok(())
+    }
+
+    fn set_gc_threshold(&self, threshold: usize) -> PksResult<()> {
+        self.gc_sealed_threshold
+            .store(threshold, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+
+    fn set_region_size_mb(&self, mb: u64) -> PksResult<()> {
+        // STORAGE-016 修复：mb * 1024 * 1024 在 mb 较大时溢出 u64。
+        // 用 checked_mul 防止静默回绕。
+        let bytes = mb
+            .checked_mul(1024)
+            .and_then(|v| v.checked_mul(1024))
+            .ok_or_else(|| {
+                crate::error::PksError::ValidationError(format!(
+                    "region_size_mb {} * 1024 * 1024 overflows u64",
+                    mb
+                ))
+            })?;
+        self.engine.set_max_region_bytes(bytes);
+        Ok(())
+    }
+
+    fn set_flush_interval_ms(&self, ms: u64) -> PksResult<()> {
+        self.engine.set_flush_interval_ms(ms);
+        Ok(())
+    }
+
+    fn get_region_size_mb(&self) -> u64 {
+        self.engine.max_region_bytes() / (1024 * 1024)
+    }
+
+    fn get_flush_interval_ms(&self) -> u64 {
+        self.engine.flush_interval_ms()
+    }
+
+    fn get_gc_threshold(&self) -> usize {
+        self.gc_sealed_threshold
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn begin(&self, txn_id: &str) -> PksResult<Transaction> {
+        self.begin_impl(txn_id)
+    }
+
+    fn commit(&self, txn_id: &str) -> PksResult<()> {
+        self.commit_impl(txn_id)
+    }
+
+    fn rollback(&self, txn_id: &str) -> PksResult<()> {
+        self.rollback_impl(txn_id)
+    }
+}

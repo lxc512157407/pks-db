@@ -577,7 +577,7 @@ mod tools_translate_tests {
         let result = parse_agg_func("Count");
 
         // Assert
-        assert_eq!(result, AggregateFunction::Count, "应该解析为 Count");
+        assert_eq!(result.unwrap(), AggregateFunction::Count, "应该解析为 Count");
     }
 
     /// 测试：parse_agg_func 解析 Sum 聚合函数
@@ -587,7 +587,7 @@ mod tools_translate_tests {
         let result = parse_agg_func("Sum");
 
         // Assert
-        assert_eq!(result, AggregateFunction::Sum, "应该解析为 Sum");
+        assert_eq!(result.unwrap(), AggregateFunction::Sum, "应该解析为 Sum");
     }
 
     /// 测试：parse_agg_func 解析 Avg 聚合函数
@@ -597,7 +597,7 @@ mod tools_translate_tests {
         let result = parse_agg_func("Avg");
 
         // Assert
-        assert_eq!(result, AggregateFunction::Avg, "应该解析为 Avg");
+        assert_eq!(result.unwrap(), AggregateFunction::Avg, "应该解析为 Avg");
     }
 
     /// 测试：parse_agg_func 处理未知函数

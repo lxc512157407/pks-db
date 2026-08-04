@@ -320,7 +320,11 @@ fn extract_pagination(query: &Query) -> Option<Pagination> {
     if !has_limit && !has_offset {
         return None;
     }
-    let limit_val = limit.as_ref().and_then(expr_to_u64).unwrap_or(u64::MAX); // 仅 OFFSET 时无上限
+    let limit_val = limit
+        .as_ref()
+        .and_then(expr_to_u64)
+        .unwrap_or(MAX_LIMIT) // 仅 OFFSET 时默认上限
+        .min(MAX_LIMIT);
     let offset_val = offset
         .as_ref()
         .and_then(|o| expr_to_u64(&o.value))
@@ -371,7 +375,7 @@ fn extract_values_from_query(query: Query) -> Result<Vec<Vec<serde_json::Value>>
         SetExpr::Values(values) => {
             // 修复：提取所有行 VALUES，而非只取 first()
             // sqlparser 0.62 使用 rows 字段
-            values
+            let rows: Vec<Vec<serde_json::Value>> = values
                 .rows
                 .iter()
                 .map(|row| {
@@ -379,10 +383,21 @@ fn extract_values_from_query(query: Query) -> Result<Vec<Vec<serde_json::Value>>
                         .map(|expr| {
                             extract_expr_value(expr).map(|v| v.unwrap_or(serde_json::json!(null)))
                         })
-                        .collect()
+                        .collect::<Result<_, _>>()
                 })
-                .collect()
+                .collect::<Result<_, _>>()?;
+            if rows.len() > MAX_INSERT_ROWS {
+                return Err(format!(
+                    "INSERT 行数超过上限 ({}), 当前: {}",
+                    MAX_INSERT_ROWS,
+                    rows.len()
+                ));
+            }
+            Ok(rows)
         }
         _ => Err("INSERT-SELECT 暂不支持".into()),
     }
 }
+
+const MAX_INSERT_ROWS: usize = 65536;
+const MAX_LIMIT: u64 = 1_000_000;

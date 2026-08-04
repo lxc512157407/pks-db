@@ -11,6 +11,12 @@ impl QuotientFilter {
     /// 重置后用 `insert_hash_no_expand`（不做扩容判断，避免递归）重新插入。
     /// 扩容必然产生空槽，故重插不会再次触发扩容。
     pub(crate) fn expand(&mut self) {
+        // 审计21 🔴-3 修复：每次 expand quotient_bits+=1，连续 ~40 次后 >63 移位溢出。
+        // 上限 48（2^48 槽 = 256TiB 物理不可达），达上限拒绝扩容（insert 会以高负载继续，
+        // 假阳性率上升但不死循环——见 insert_hash_no_expand 仍能落位）。
+        if self.quotient_bits >= 48 {
+            return;
+        }
         // 先快照所有现存元素的完整哈希（used 槽的 hash_value 互异——同哈希在插入时即被去重）
         let old_hashes: Vec<u64> = self
             .slots

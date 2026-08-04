@@ -46,25 +46,9 @@ impl Sm4Xts {
     /// key1 和 key2 应为独立生成的随机密钥（禁止相同）。
     ///
     /// 🟠-5 修复（09-crypto 审计）：IEEE 1619 要求两个独立密钥。相同密钥使 XTS 退化为
-    /// ECB 级安全性（每个 sector 内块独立加密，无 tweak 扩散）。debug 构建下断言捕获
-    /// 开发期错误；release 构建不影响性能。安全关键路径请使用 `new_checked`。
-    pub fn new(key: &[u8; 32]) -> Self {
-        let mut k1 = [0u8; 16];
-        let mut k2 = [0u8; 16];
-        k1.copy_from_slice(&key[..16]);
-        k2.copy_from_slice(&key[16..]);
-        debug_assert_ne!(k1, k2, "SM4-XTS: key1 和 key2 必须不同（相同密钥退化为 ECB）");
-        Sm4Xts {
-            cipher1: Sm4Cipher::new(&k1),
-            cipher2: Sm4Cipher::new(&k2),
-        }
-    }
-
-    /// 创建 SM4-XTS 加密器（安全验证版）。
-    ///
-    /// 与 `new` 相同，但在 release 构建中也验证 key1 ≠ key2，
-    /// 返回 `Err` 而非静默接受退化密钥。
-    pub fn new_checked(key: &[u8; 32]) -> PksResult<Self> {
+    /// ECB 级安全性（每个 sector 内块独立加密，无 tweak 扩散）。release 构建也校验，
+    /// 返回 Err 而非静默接受退化密钥。
+    pub fn new(key: &[u8; 32]) -> PksResult<Self> {
         let mut k1 = [0u8; 16];
         let mut k2 = [0u8; 16];
         k1.copy_from_slice(&key[..16]);
@@ -78,6 +62,12 @@ impl Sm4Xts {
             cipher1: Sm4Cipher::new(&k1),
             cipher2: Sm4Cipher::new(&k2),
         })
+    }
+
+    /// 创建 SM4-XTS 加密器（安全验证版，已并入 `new`）。
+    #[deprecated(note = "new() 现在执行完整验证，请直接使用 Sm4Xts::new")]
+    pub fn new_checked(key: &[u8; 32]) -> PksResult<Self> {
+        Self::new(key)
     }
 
     /// 加密一个 sector（tweak 为 sector number 的小端 16 字节）。
@@ -281,7 +271,7 @@ mod tests {
     /// 整数倍明文：加解密 roundtrip 应恢复原文
     #[test]
     fn xts_roundtrip_multiple_blocks() {
-        let xts = Sm4Xts::new(&make_key(1));
+        let xts = Sm4Xts::new(&make_key(1)).unwrap();
         let plaintext = b"Hello, SM4-XTS disk encryption! This is 48 bytes exactly!!"; // 48 字节
         let ct = xts.encrypt_sector(plaintext, 42);
         assert_eq!(ct.len(), plaintext.len(), "密文长度应等于明文");
@@ -292,7 +282,7 @@ mod tests {
     /// 单块（16 字节）：roundtrip
     #[test]
     fn xts_roundtrip_single_block() {
-        let xts = Sm4Xts::new(&make_key(2));
+        let xts = Sm4Xts::new(&make_key(2)).unwrap();
         let plaintext = [0xAAu8; 16];
         let ct = xts.encrypt_sector(&plaintext, 0);
         assert_eq!(ct.len(), 16);
@@ -303,7 +293,7 @@ mod tests {
     /// 非整数倍（ciphertext stealing）：roundtrip
     #[test]
     fn xts_roundtrip_partial_block() {
-        let xts = Sm4Xts::new(&make_key(3));
+        let xts = Sm4Xts::new(&make_key(3)).unwrap();
         let plaintext = b"XTS with ciphertext stealing tail"; // 36 字节 = 2*16 + 4
         let ct = xts.encrypt_sector(plaintext, 7);
         assert_eq!(ct.len(), plaintext.len(), "CS 模式密文不扩展");
@@ -314,7 +304,7 @@ mod tests {
     /// 不同 sector number 产生不同密文（tweak 隔离）
     #[test]
     fn xts_different_sectors_produce_different_ciphertext() {
-        let xts = Sm4Xts::new(&make_key(4));
+        let xts = Sm4Xts::new(&make_key(4)).unwrap();
         let pt = [0x42u8; 16];
         let ct1 = xts.encrypt_sector(&pt, 1);
         let ct2 = xts.encrypt_sector(&pt, 2);

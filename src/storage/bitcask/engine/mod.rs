@@ -90,6 +90,8 @@ pub struct PksEngine {
     /// D3：CAMAL 调优参数缓存（实例级，替代全局 GLOBAL_CAMAL_CACHE）。OnceLock 由
     /// executor 经 StorageBackend::set_camal_cache 注入；未注入时 get 返回 None（无调优）。
     pub(crate) camal_cache: std::sync::OnceLock<Arc<crate::storage::camal_tuner::CamalParamsCache>>,
+    /// 🔴-2: compact 互斥锁，防止并发 compact 破坏数据
+    compact_lock: std::sync::Mutex<()>,
 }
 
 impl PksEngine {
@@ -248,6 +250,13 @@ impl PksEngine {
     }
 
     pub fn compact(&self) -> EngineResult<()> {
+        // 🔴-2: 防止并发 compact 破坏数据
+        let _compact_guard = self.compact_lock.lock().map_err(|_| {
+            EngineError::Io(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "compact lock poisoned",
+            ))
+        })?;
         self.regions.sync()?;
 
         let all_records = self.regions.recovery_scan()?;

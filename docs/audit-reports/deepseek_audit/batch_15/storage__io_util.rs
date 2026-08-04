@@ -1,0 +1,131 @@
+//! Repo 级持久化 IO 工具函数。
+//!
+//! 系统性观察 S-1: fsync 盲区是 repo 级系统性问题。
+//! 本模块封装「写 → fsync → rename → fsync 父目录」标准范式,
+//! 替代散落的 `std::fs::write + rename` 无 fsync 模式。
+
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+/// 写文件并 fsync 数据到磁盘。
+///
+/// 等效于 `std::fs::write` 但保证数据落盘（非仅 page cache）。
+/// 用于 auto_id.dat、配置等单次写入场景。
+pub fn pks_sync_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut f = OpenOptions::new().create(true).truncate(true).write(true).open(path)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    Ok(())
+}
+
+/// 追加文件并 fsync 数据到磁盘。
+///
+/// 用于追加式 WAL 等场景（write + sync_all 循环）。
+pub fn pks_sync_append(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut f = OpenOptions::new().create(true).append(true).open(path)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    Ok(())
+}
+
+/// 原子写入: write tmp → fsync tmp → rename → fsync 父目录。
+///
+/// POSIX 不保证 rename 前文件数据已落盘;本函数显式执行四步:
+/// 1. `write(tmp)`
+/// 2. `sync_all(tmp)` — 数据落盘
+/// 3. `rename(tmp, dst)` — 原子替换
+/// 4. `sync_all(parent_dir)` — 目录元数据落盘(保证 rename 持久)
+///
+/// tmp 文件名嵌入 PID 避免并发碰撞。
+pub fn pks_atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp_path = atomic_tmp_path(path);
+    {
+        let mut f = OpenOptions::new().create(true).truncate(true).write(true).open(&tmp_path)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp_path, path)?;
+    // fsync 父目录（Windows 上 File::sync_all 对目录是 no-op, Linux 上保证 rename 持久）
+    if let Some(parent) = path.parent() {
+        if let Ok(dir) = File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    Ok(())
+}
+
+/// 生成唯一 tmp 路径: 同目录 + 文件名嵌入 PID + ThreadId。
+///
+/// 嵌入 PID + ThreadId 避免同进程多线程并发写入同一 tmp 文件覆盖碰撞。
+fn atomic_tmp_path(path: &Path) -> PathBuf {
+    let pid = std::process::id();
+    let tid_hash = format!("{:?}", std::thread::current().id())
+        .bytes()
+        .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64))
+        % 1_000_000;
+    match path.file_name() {
+        Some(name) => path.with_file_name(format!(
+            "{}.tmp.{}.{}",
+            name.to_string_lossy(),
+            pid,
+            tid_hash
+        )),
+        None => path.with_extension(format!("tmp.{}.{}", pid, tid_hash)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn sync_write_creates_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("test.txt");
+        pks_sync_write(&path, b"hello").unwrap();
+        let content = std::fs::read(&path).unwrap();
+        assert_eq!(&content, b"hello");
+    }
+
+    #[test]
+    fn sync_append_adds_data() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("test.log");
+        pks_sync_append(&path, b"line1\n").unwrap();
+        pks_sync_append(&path, b"line2\n").unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(content, "line1\nline2\n");
+    }
+
+    #[test]
+    fn atomic_write_replaces_existing() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("target.json");
+        std::fs::write(&path, b"old").unwrap();
+        pks_atomic_write(&path, b"new").unwrap();
+        let content = std::fs::read(&path).unwrap();
+        assert_eq!(&content, b"new");
+    }
+
+    #[test]
+    fn atomic_write_creates_missing() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("new.json");
+        pks_atomic_write(&path, b"data").unwrap();
+        assert!(path.exists());
+        let content = std::fs::read(&path).unwrap();
+        assert_eq!(&content, b"data");
+    }
+
+    #[test]
+    fn atomic_write_no_tmp_leftover() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("clean.json");
+        pks_atomic_write(&path, b"data").unwrap();
+        // tmp 文件不应残留
+        let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(entries.len(), 1);
+    }
+}

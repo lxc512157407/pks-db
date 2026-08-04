@@ -1172,11 +1172,9 @@ fn force_save_template(db: &crate::engine::PksDb, template: &MappingTemplate) ->
         ),
     ]);
 
-    let key = template
-        .name
-        .bytes()
-        .map(|b| b as i64)
-        .fold(0i64, |acc, b| acc.wrapping_add(b));
+    // 01 🟠-1 修复：force_save_template 必须与 save/load/delete 使用同一 key 算法（SipHash），
+    // 否则 anagram 名（"ab"/"ba"）字节和相同导致覆盖。
+    let key = stable_str_key(&template.name);
     storage.insert(SYS_MAPPING_TEMPLATES, key, values)
 }
 

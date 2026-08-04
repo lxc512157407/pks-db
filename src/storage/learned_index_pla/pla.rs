@@ -217,6 +217,11 @@ impl PiecewiseLinearIndex {
     }
 
     /// 预测 key 对应的位置及误差上界
+    ///
+    /// 审计21 🟠-5 契约文档：返回的位置 `(pos, err)` 仅保证 `pos >= 0`（已 max(0)），
+    /// **无上界**——可能超过实际数据长度。调用方必须用 `min(pos, len)` 截断后才能用作
+    /// 数组索引。当前唯一消费方 `bitcask/region/types/sorted_index.rs:116-120` 已正确截断。
+    /// 误差上界 `err` 为 i64 可能为负（表示预测精度）；用作误差范围时取 abs。
     pub fn predict(&self, key: f64) -> (u64, i64) {
         if self.segments.is_empty() {
             return (0, 0);

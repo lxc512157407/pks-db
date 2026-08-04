@@ -789,29 +789,29 @@ fn test_parse_select_multiple_dots() {
 #[test]
 fn test_parse_agg_func_recognizes_all_functions() {
     // Arrange & Act & Assert
-    assert_eq!(parse_agg_func("count"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("sum"), AggregateFunction::Sum);
-    assert_eq!(parse_agg_func("avg"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("max"), AggregateFunction::Max);
-    assert_eq!(parse_agg_func("min"), AggregateFunction::Min);
+    assert_eq!(parse_agg_func("count").unwrap(), AggregateFunction::Count);
+    assert_eq!(parse_agg_func("sum").unwrap(), AggregateFunction::Sum);
+    assert_eq!(parse_agg_func("avg").unwrap(), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("max").unwrap(), AggregateFunction::Max);
+    assert_eq!(parse_agg_func("min").unwrap(), AggregateFunction::Min);
 }
 
 #[test]
 fn test_parse_agg_func_case_insensitive() {
     // Arrange & Act & Assert
-    assert_eq!(parse_agg_func("COUNT"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("Avg"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("AVERAGE"), AggregateFunction::Avg);
-    assert_eq!(parse_agg_func("MEAN"), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("COUNT").unwrap(), AggregateFunction::Count);
+    assert_eq!(parse_agg_func("Avg").unwrap(), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("AVERAGE").unwrap(), AggregateFunction::Avg);
+    assert_eq!(parse_agg_func("MEAN").unwrap(), AggregateFunction::Avg);
 }
 
 #[test]
-fn test_parse_agg_func_unknown_defaults_to_count() {
-    // Arrange & Act
+fn test_parse_agg_func_unknown_returns_err() {
+    // Arrange & Act — A-83-3：未知聚合函数现在返回 Err（不再回退默认 Count）
     let result = parse_agg_func("unknown");
 
     // Assert
-    assert_eq!(result, AggregateFunction::Count);
+    assert!(result.is_err());
 }
 
 // ============================================================================

@@ -485,22 +485,21 @@ fn parse_legacy_operation_known_ops_case_insensitive(
     assert_eq!(result, expected, "操作 {:?} 应解析为正确变体", case);
 }
 
-/// parse_agg_func 对未知函数名回退到 Count。
+/// parse_agg_func 对未知函数名返回 Err（A-83-3：不再回退默认 Count）。
 #[rstest]
 #[case::unknown_str("unknown")]
 #[case::empty("")]
 #[case::median("median")]
 #[case::stddev("stddev")]
 #[case::variance("variance")]
-fn parse_agg_func_unknown_falls_back_to_count(#[case] case: &str) {
+fn parse_agg_func_unknown_returns_err(#[case] case: &str) {
     // Act
     let result = parse_agg_func(case);
 
-    // Assert — 未知函数回退到 Count
-    assert_eq!(
-        result,
-        AggregateFunction::Count,
-        "未知函数 {:?} 应回退到 Count",
+    // Assert — A-83-3：未知函数现在返回 Err
+    assert!(
+        result.is_err(),
+        "未知函数 {:?} 应返回 Err",
         case
     );
 }
@@ -521,7 +520,7 @@ fn parse_agg_func_known_functions(#[case] case: &str, #[case] expected: Aggregat
     let result = parse_agg_func(case);
 
     // Assert
-    assert_eq!(result, expected, "函数 {:?} 应解析为正确变体", case);
+    assert_eq!(result.unwrap(), expected, "函数 {:?} 应解析为正确变体", case);
 }
 
 // ============================================================================

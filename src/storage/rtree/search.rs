@@ -247,8 +247,13 @@ impl RTreeIndex {
     }
 
     /// 统计：所有叶子条目总数（不含墓碑）
+    ///
+    /// 审计21 🟠-3 修复：原 `self.count - self.tombstoned.len()` 是双减——`count`
+    /// 本身已不含墓碑（见 types.rs:147 注释「条目总数（不含墓碑）」），再减一次
+    /// 会在 tombstoned 非空时得到错误结果（debug 下 usize 下溢 panic / release wrap）。
+    /// 当前无插入墓碑的路径（tombstoned 恒空），故 latent；改为直接返回 count。
     pub fn count_alive(&self) -> usize {
-        self.count - self.tombstoned.len()
+        self.count
     }
 }
 

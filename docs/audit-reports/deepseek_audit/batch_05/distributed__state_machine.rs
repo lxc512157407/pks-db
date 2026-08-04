@@ -1,0 +1,969 @@
+//! Raft 状态机抽象
+//!
+//! 遵循 [plans/分布式.md §三-3.3](file:///f:/datachain/pks-db/plans/分布式.md)。
+//!
+//! ## 设计
+//!
+//! Raft 的 Apply 阶段将已提交的 `RaftLogEntry`（即 `WalEntry`）应用到存储引擎。
+//! `RaftStateMachine` trait 定义了这个 Apply 接口，使 Raft 逻辑与存储引擎解耦。
+//!
+//! ## Apply 流程
+//!
+//! ```text
+//! RaftStateMachine::apply(RaftLogEntry) →
+//!   1. 写 WalEntry 到本地 WAL 文件（fsync）
+//!   2. Apply 到存储引擎（PAX/Bitcask）
+//!   3. 更新 last_applied = (term, index)
+//! ```
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use parking_lot::Mutex;
+
+use super::types::RaftLogEntry;
+use crate::error::PksResult;
+use crate::storage::wal::{WalEntry, WalOpType};
+use crate::storage::pks_backend::StorageBackend;
+
+/// 已应用的 Raft 日志位置（term, index）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct AppliedPosition {
+    pub term: u64,
+    pub index: u64,
+}
+
+/// Raft 状态机 trait
+///
+/// Raft 框架在日志被 commit（多数派确认）后，按 index 顺序调用 `apply` 将日志应用到状态机。
+pub trait RaftStateMachine: Send + Sync {
+    /// 应用一条已提交的日志条目到状态机
+    ///
+    /// 实现：
+    /// 1. 写 WalEntry 到本地 WAL（fsync）
+    /// 2. Apply 到存储引擎
+    /// 3. 更新 last_applied
+    fn apply(&self, entry: &RaftLogEntry) -> PksResult<()>;
+
+    /// 创建快照（用于日志压缩 + 新节点全量同步）
+    ///
+    /// 返回快照数据和快照对应的 `last_included_index`。
+    fn create_snapshot(&self) -> PksResult<Snapshot>;
+
+    /// 从快照恢复状态机（新节点加入 / 日志压缩后恢复）
+    fn restore_snapshot(&self, snapshot: &Snapshot) -> PksResult<()>;
+
+    /// 当前已应用的日志位置
+    fn last_applied(&self) -> AppliedPosition;
+
+    /// 从本地 WAL 条目重放恢复状态（Follower 重启后调用）
+    ///
+    /// 默认实现为空（不支持 WAL 恢复的状态机）。
+    /// 返回成功 apply 的条目数。
+    fn recover_from_wal(&self, _entries: &[WalEntry]) -> usize {
+        0
+    }
+}
+
+/// 快照数据
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    /// 快照中包含的最后一条日志的 index
+    pub last_included_index: u64,
+    /// 快照中包含的最后一条日志的 term
+    pub last_included_term: u64,
+    /// 序列化的快照数据
+    pub data: Vec<u8>,
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// ParallelRaft Phase 3: 乱序 Apply 支持
+// ────────────────────────────────────────────────────────────────────────────────
+
+/// 乱序 Apply 待执行队列（PolarFS look-behind-buffer 思路简化版）
+///
+/// ## 设计
+///
+/// 标准 Raft 状态机按 index 顺序 Apply，限制了并发度。
+/// ParallelRaft 允许乱序 Apply，但**有依赖关系的日志必须保持因果序**：
+///
+/// - **无依赖关系**（不同 table 的 Insert/Update/Delete）→ 可并行 Apply
+/// - **有依赖关系**（同一 key 的 Update→Update、Delete→Insert）→ 仍需顺序
+///
+/// 本实现采用简化策略：
+/// 1. 用 `BTreeMap<u64, RaftLogEntry>` 暂存未到 apply 时机的日志
+/// 2. `next_to_apply` 维护"下一个可 Apply 的 index"
+/// 3. 收到日志时：
+///    - index == next_to_apply → 立即 Apply 并推进
+///    - index > next_to_apply → 放入 pending（hole）
+///    - index < next_to_apply → 跳过（重复）
+/// 4. 推进 next_to_apply 时尝试 drain pending 中的可 Apply 日志
+///
+/// ## 与存储引擎的协调
+///
+/// 当前 PksDb 的 `StorageBackend` 写路径已经支持并发（内部有锁），
+/// 简单把 Apply 拆成多线程调用是安全的。完整版需引入依赖图分析。
+pub struct ParallelApplier {
+    /// 底层状态机（按序 Apply）
+    inner: Arc<dyn RaftStateMachine>,
+    /// 下一个待 Apply 的 index
+    next_to_apply: AtomicU64,
+    /// pending 队列（hole 后到达的日志）
+    pending: Mutex<std::collections::BTreeMap<u64, super::types::RaftLogEntry>>,
+    /// 乱序 Apply 统计
+    stats: ParallelStats,
+}
+
+/// 乱序 Apply 统计
+#[derive(Debug, Default)]
+struct ParallelStats {
+    /// 立即 Apply 次数（无 hole）
+    immediate: AtomicU64,
+    /// 缓冲到 pending 的次数（hole）
+    buffered: AtomicU64,
+    /// 从 pending drain 的次数
+    drained: AtomicU64,
+}
+
+impl ParallelApplier {
+    pub fn new(inner: Arc<dyn RaftStateMachine>) -> Self {
+        let next = inner.last_applied().index + 1;
+        Self {
+            inner,
+            next_to_apply: AtomicU64::new(next),
+            pending: Mutex::new(std::collections::BTreeMap::new()),
+            stats: ParallelStats::default(),
+        }
+    }
+
+    /// 提交一条日志到 Apply 队列
+    ///
+    /// - 立即可 Apply（index == next）→ 同步 Apply
+    /// - 需等待前置 → 放入 pending
+    /// - 重复 → 跳过
+    pub fn submit(&self, entry: &super::types::RaftLogEntry) -> PksResult<()> {
+        let next = self.next_to_apply.load(Ordering::Acquire);
+
+        if entry.index < next {
+            // 已 Apply 过（重复或乱序到达的旧日志）
+            tracing::trace!(
+                index = entry.index,
+                next,
+                "ParallelApplier: 跳过已 Apply 日志"
+            );
+            return Ok(());
+        }
+
+        if entry.index == next {
+            // 立即 Apply
+            self.stats.immediate.fetch_add(1, Ordering::Relaxed);
+            self.apply_one(entry)?;
+            self.drain_pending()?;
+        } else {
+            // Hole：index > next，缓冲到 pending
+            self.stats.buffered.fetch_add(1, Ordering::Relaxed);
+            tracing::debug!(
+                index = entry.index,
+                next,
+                "ParallelApplier: hole 检测，缓冲到 pending"
+            );
+            let mut pending = self.pending.lock();
+            pending.insert(entry.index, entry.clone());
+        }
+
+        Ok(())
+    }
+
+    /// Apply 单条日志（带幂等保护）
+    fn apply_one(&self, entry: &super::types::RaftLogEntry) -> PksResult<()> {
+        self.inner.apply(entry)?;
+        self.next_to_apply.store(entry.index + 1, Ordering::Release);
+        Ok(())
+    }
+
+    /// 从 pending 中连续 drain 出可 Apply 的日志
+    fn drain_pending(&self) -> PksResult<()> {
+        loop {
+            let next = self.next_to_apply.load(Ordering::Acquire);
+            let mut pending = self.pending.lock();
+
+            match pending.remove(&next) {
+                Some(entry) => {
+                    drop(pending);
+                    self.stats.drained.fetch_add(1, Ordering::Relaxed);
+                    self.apply_one(&entry)?;
+                }
+                None => return Ok(()),
+            }
+        }
+    }
+
+    /// 当前已 Apply 的最大 index（内部方法）
+    pub fn applied_position(&self) -> AppliedPosition {
+        let next = self.next_to_apply.load(Ordering::Acquire);
+        AppliedPosition {
+            term: 0, // 简化：不追踪 term
+            index: next.saturating_sub(1),
+        }
+    }
+
+    /// pending 队列大小（用于监控）
+    pub fn pending_len(&self) -> usize {
+        self.pending.lock().len()
+    }
+
+    /// 统计信息快照
+    pub fn stats(&self) -> (u64, u64, u64) {
+        (
+            self.stats.immediate.load(Ordering::Relaxed),
+            self.stats.buffered.load(Ordering::Relaxed),
+            self.stats.drained.load(Ordering::Relaxed),
+        )
+    }
+}
+
+impl RaftStateMachine for ParallelApplier {
+    fn apply(&self, entry: &super::types::RaftLogEntry) -> PksResult<()> {
+        // 委托给 submit（带 hole 处理 + drain）
+        self.submit(entry)
+    }
+
+    fn create_snapshot(&self) -> PksResult<Snapshot> {
+        self.inner.create_snapshot()
+    }
+
+    fn restore_snapshot(&self, snapshot: &Snapshot) -> PksResult<()> {
+        self.inner.restore_snapshot(snapshot)?;
+        // 恢复后重置 next_to_apply
+        let pos = snapshot.last_included_index;
+        self.next_to_apply.store(pos + 1, Ordering::Release);
+        self.pending.lock().clear();
+        Ok(())
+    }
+
+    fn last_applied(&self) -> AppliedPosition {
+        self.applied_position()
+    }
+
+    fn recover_from_wal(&self, entries: &[WalEntry]) -> usize {
+        // 顺序恢复（避免乱序恢复的复杂性）
+        self.inner.recover_from_wal(entries)
+    }
+}
+
+/// PksDb 的 Raft 状态机适配器
+///
+/// 将 Raft 已提交的 `WalEntry` 应用到 `StorageBackend`。
+///
+/// **注意**：当前为简化版——直接调用 `StorageBackend` 方法。
+/// 完整版需接入 `GroupCommitWal`（Follower 收到 AppendEntries 后写本地 WAL 再 Apply），
+/// 以及 `AriesRecovery`（崩溃恢复时从 `last_applied` 重放）。
+pub struct PksDbStateMachine {
+    /// 本地存储后端
+    storage: Arc<dyn StorageBackend>,
+    /// 已应用的 term（原子，用于并发读取）
+    applied_term: AtomicU64,
+    /// 已应用的 index（原子，单调递增）
+    applied_index: AtomicU64,
+    /// 缓存失效回调（Phase 2 分布式缓存中毒修复）。
+    ///
+    /// 当 DML 经 Raft apply 时（Leader 本地 apply + Follower 复制 apply 都走
+    /// `apply_wal_entry`），对受影响表调用此回调——失效本地 CacheManager 并
+    /// 推进 generation 计数器。None 时跳过（单节点由 dispatch_post 兜底）。
+    /// 通过回调解耦，避免 distributed 模块硬依赖 executor/cache 类型。
+    invalidate_hook: parking_lot::Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>>,
+    /// 共享表版本号 map（Phase 2 / Bug 2 补全）。restore_snapshot 后清空+重初始化，
+    /// 防止 Snapshot 前的旧缓存条目通过 generation 校验（防 Snapshot 后缓存中毒）。
+    /// 由 executor 共享注入；None 时跳过（分布式未启用 / 单节点）。
+    table_generations:
+        parking_lot::Mutex<Option<Arc<dashmap::DashMap<String, Arc<AtomicU64>>>>>,
+    /// 🟠-2 修复：快照生成写冻结锁。
+    ///
+    /// `create_snapshot` 持有期间阻止 `apply_wal_entry` 修改 storage，
+    /// 保证逐表 scan_raw 读到同一逻辑时间点的全量视图（跨表一致性）。
+    /// create_snapshot 频率低（日志压缩时触发），apply 每次仅短暂持锁，开销可忽略。
+    snapshot_freeze: parking_lot::Mutex<()>,
+}
+
+impl PksDbStateMachine {
+    pub fn new(storage: Arc<dyn StorageBackend>) -> Self {
+        Self {
+            storage,
+            applied_term: AtomicU64::new(0),
+            applied_index: AtomicU64::new(0),
+            invalidate_hook: parking_lot::Mutex::new(None),
+            table_generations: parking_lot::Mutex::new(None),
+            // 🟠-2: 快照冻结锁初始化为未锁定
+            snapshot_freeze: parking_lot::Mutex::new(()),
+        }
+    }
+
+    /// 注入缓存失效回调（Leader + Follower 都经 apply_wal_entry 触发，保证跨节点失效）。
+    pub fn set_invalidate_hook<F>(&self, hook: F)
+    where
+        F: Fn(&str) + Send + Sync + 'static,
+    {
+        *self.invalidate_hook.lock() = Some(Box::new(hook));
+    }
+
+    /// 注入共享表版本号 map（Bug 2：snapshot 恢复后清空+重初始化所需）。
+    pub fn set_table_generations(
+        &self,
+        gens: Arc<dashmap::DashMap<String, Arc<AtomicU64>>>,
+    ) {
+        *self.table_generations.lock() = Some(gens);
+    }
+
+    /// 恢复 last_applied（从持久化文件加载）
+    pub fn restore_applied(&self, pos: AppliedPosition) {
+        self.applied_term.store(pos.term, Ordering::SeqCst);
+        self.applied_index.store(pos.index, Ordering::SeqCst);
+    }
+
+    /// 从本地 WAL 日志重放恢复状态
+    ///
+    /// Follower 重启后调用。遍历 WAL 条目，逐条 apply 到存储引擎，
+    /// 最终设置 `last_applied` 为最大 LSN。
+    ///
+    /// **注意**：此方法假设 WAL 条目已按 LSN 排序。
+    /// 在 ARIES 恢复之后调用（Redo/Undo 已完成）。
+    pub fn recover_from_wal_entries(&self, entries: &[WalEntry]) -> usize {
+        let mut applied_count = 0;
+        let mut max_lsn = 0u64;
+
+        for entry in entries {
+            // 跳过 Checkpoint 信号
+            if matches!(entry.op_type, crate::storage::wal::WalOpType::Checkpoint)
+                && entry.data.is_empty()
+            {
+                continue;
+            }
+
+            // 重放到存储引擎
+            let raft_entry = RaftLogEntry {
+                term: 0, // 重启时 term 未知，从 Leader 的 AppendEntries 学习
+                index: entry.lsn,
+                wal_entry: entry.clone(),
+                membership: None,
+            };
+
+            if self.apply(&raft_entry).is_ok() {
+                applied_count += 1;
+                if entry.lsn > max_lsn {
+                    max_lsn = entry.lsn;
+                }
+            }
+        }
+
+        // 恢复 last_applied
+        if max_lsn > 0 {
+            self.restore_applied(AppliedPosition {
+                term: 0,
+                index: max_lsn,
+            });
+        }
+
+        tracing::info!(
+            applied_count,
+            max_lsn,
+            "从 WAL 重放恢复完成"
+        );
+
+        applied_count
+    }
+
+    /// 将 WalEntry 应用到存储引擎
+    ///
+    /// 根据 `WalOpType` 分发到对应的 `StorageBackend` 方法。
+    fn apply_wal_entry(&self, entry: &WalEntry) -> PksResult<()> {
+        let mut is_dml = false;
+        match entry.op_type {
+            WalOpType::Insert => {
+                // 🟠-2: create_snapshot 持有 snapshot_freeze 锁期间,此处阻塞,
+                // 保证 snapshot 逐表 scan_raw 读到全量一致视图。
+                let _freeze_guard = self.snapshot_freeze.lock();
+                let values = decode_compact_values(&entry.data);
+                self.storage.insert_binary(&entry.table, entry.key, &values)?;
+                is_dml = true;
+            }
+            WalOpType::Update => {
+                let _freeze_guard = self.snapshot_freeze.lock();
+                let values = decode_compact_values(&entry.data);
+                self.storage.update_binary(&entry.table, entry.key, &values)?;
+                is_dml = true;
+            }
+            WalOpType::Delete => {
+                let _freeze_guard = self.snapshot_freeze.lock();
+                self.storage.delete_binary(&entry.table, entry.key)?;
+                is_dml = true;
+            }
+            WalOpType::Commit => {
+                self.storage.commit(&entry.txn_id.to_string())?;
+            }
+            WalOpType::Abort => {
+                self.storage.rollback(&entry.txn_id.to_string())?;
+            }
+            WalOpType::Begin => {
+                self.storage.begin(&entry.txn_id.to_string())?;
+            }
+            WalOpType::Checkpoint | WalOpType::CLR => {
+                // Checkpoint/CLR 由 WAL 恢复引擎处理，状态机 Apply 时跳过
+            }
+            WalOpType::CreateTable => {
+                // DDL：从 data 反序列化 EntityDef，在 Follower 上建表（幂等）
+                let entity: crate::entity::EntityDef = serde_json::from_slice(&entry.data)
+                    .map_err(|e| crate::error::PksError::Internal(
+                        format!("CreateTable 反序列化 EntityDef 失败: {e}")
+                    ))?;
+                self.storage.create_table(&entity)?;
+            }
+            WalOpType::DropTable => {
+                // DDL：Follower 上删表（幂等）
+                self.storage.drop_table(&entry.table)?;
+            }
+            WalOpType::ColdBlockEviction => {
+                // Cold tier eviction is handled by TieredStore + BlockPersistence;
+                // the state machine does not need to replay it.
+            }
+        }
+        // 缓存中毒修复（Phase 2 分布式）：DML apply 后失效本地缓存 + 推进 generation。
+        // Leader 本地 apply 与 Follower 复制 apply 都经此路径，跨节点失效天然成立。
+        if is_dml {
+            if let Some(hook) = self.invalidate_hook.lock().as_ref() {
+                hook(&entry.table);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 从二进制数据解码 CompactValue[]
+///
+/// 使用 `binary_codec` 的 `decode_value_from_bytes` 逐条解码，
+/// 直到数据耗尽或遇到无效字节。空数据返回空 Vec。
+fn decode_compact_values(data: &[u8]) -> Vec<crate::storage::pks_backend::CompactValue> {
+    if data.is_empty() {
+        return Vec::new();
+    }
+    let mut values = Vec::new();
+    let mut pos = 0;
+    while pos < data.len() {
+        match crate::storage::binary_codec::decoding::decode_value_from_bytes(&data[pos..]) {
+            Some((cv, consumed)) => {
+                values.push(cv);
+                pos += consumed;
+            }
+            None => break,
+        }
+    }
+    values
+}
+
+impl RaftStateMachine for PksDbStateMachine {
+    fn apply(&self, entry: &RaftLogEntry) -> PksResult<()> {
+        // 防止重复 apply（幂等保护）
+        let current_index = self.applied_index.load(Ordering::SeqCst);
+        if entry.index <= current_index {
+            tracing::debug!(
+                index = entry.index,
+                current = current_index,
+                "跳过已 Apply 的日志条目（幂等保护）"
+            );
+            return Ok(());
+        }
+
+        // Apply WalEntry 到存储引擎
+        self.apply_wal_entry(&entry.wal_entry)?;
+
+        // 更新 last_applied
+        self.applied_term.store(entry.term, Ordering::SeqCst);
+        self.applied_index.store(entry.index, Ordering::SeqCst);
+
+        Ok(())
+    }
+
+    fn create_snapshot(&self) -> PksResult<Snapshot> {
+        let index = self.applied_index.load(Ordering::SeqCst);
+        let term = self.applied_term.load(Ordering::SeqCst);
+
+        // 🟠-2 修复：快照生成期间冻结 storage 写入，保证全表 scan_raw 读到同一逻辑时间点。
+        // create_snapshot 频率低（日志压缩时触发），持有时间 ~scan 全表耗时（秒级）。
+        // 正常 DML apply 每次仅短暂持锁（单次 insert/update/delete），开销可忽略。
+        let _freeze_guard = self.snapshot_freeze.lock();
+
+        // 序列化全表数据为二进制快照
+        // 格式：[table_count: u32] [对每个表: name_len(u32) name(utf8) row_count(u32) [key(i64) val_len(u32) val(bytes)]...]
+        let mut data = Vec::new();
+        let tables = self.storage.list_tables().unwrap_or_default();
+
+        data.extend_from_slice(&(tables.len() as u32).to_le_bytes());
+        for table in &tables {
+            let name_bytes = table.as_bytes();
+            data.extend_from_slice(&(name_bytes.len() as u32).to_le_bytes());
+            data.extend_from_slice(name_bytes);
+
+            let rows = self.storage.scan_raw(table)?;
+            data.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+            for (key, val) in &rows {
+                data.extend_from_slice(&key.to_le_bytes());
+                data.extend_from_slice(&(val.len() as u32).to_le_bytes());
+                data.extend_from_slice(val);
+            }
+        }
+
+        tracing::info!(
+            tables = tables.len(),
+            bytes = data.len(),
+            index,
+            term,
+            "快照创建完成"
+        );
+
+        Ok(Snapshot {
+            last_included_index: index,
+            last_included_term: term,
+            data,
+        })
+    }
+
+    fn restore_snapshot(&self, snapshot: &Snapshot) -> PksResult<()> {
+        if snapshot.data.is_empty() {
+            // 空快照：只恢复 last_applied
+            self.restore_applied(AppliedPosition {
+                term: snapshot.last_included_term,
+                index: snapshot.last_included_index,
+            });
+            return Ok(());
+        }
+
+        let data = &snapshot.data[..];
+        let mut pos = 0;
+
+        fn read_u32(data: &[u8], pos: &mut usize) -> PksResult<u32> {
+            if *pos + 4 > data.len() {
+                return Err(crate::error::PksError::Internal(
+                    "快照数据截断: u32".into(),
+                ));
+            }
+            let v = u32::from_le_bytes([
+                data[*pos],
+                data[*pos + 1],
+                data[*pos + 2],
+                data[*pos + 3],
+            ]);
+            *pos += 4;
+            Ok(v)
+        }
+
+        fn read_i64(data: &[u8], pos: &mut usize) -> PksResult<i64> {
+            if *pos + 8 > data.len() {
+                return Err(crate::error::PksError::Internal(
+                    "快照数据截断: i64".into(),
+                ));
+            }
+            let v = i64::from_le_bytes([
+                data[*pos],
+                data[*pos + 1],
+                data[*pos + 2],
+                data[*pos + 3],
+                data[*pos + 4],
+                data[*pos + 5],
+                data[*pos + 6],
+                data[*pos + 7],
+            ]);
+            *pos += 8;
+            Ok(v)
+        }
+
+        let table_count = read_u32(data, &mut pos)?;
+        // 安全修复：table_count 来自网络（Raft 对端快照），未封顶时恶意/损坏的
+        // 快照可声称 table_count = u32::MAX，在首次截断前空转 ~43 亿次循环。
+        // 实际表名/行数读取有截断守卫会提前退出，这里补齐顶层对称校验省 CPU。
+        const MAX_SNAPSHOT_TABLES: u32 = 1_000_000;
+        if table_count > MAX_SNAPSHOT_TABLES {
+            return Err(crate::error::PksError::CapacityExceeded(format!(
+                "快照声明 {} 个表，超过上限 {}（拒绝 CPU 耗尽）",
+                table_count, MAX_SNAPSHOT_TABLES
+            )));
+        }
+        // Bug 2 修复：收集快照中的表名，用于后续重初始化 generation。
+        // 不能用 list_tables()——快照可能含 row_count=0 的表（insert_binary 未调用
+        // → namespace 未创建 → list_tables 漏掉这些表 → generation 重初始化丢失）。
+        let mut snapshot_tables: Vec<String> = Vec::with_capacity(table_count as usize);
+        for _ in 0..table_count {
+            let name_len = read_u32(data, &mut pos)? as usize;
+            if pos + name_len > data.len() {
+                return Err(crate::error::PksError::Internal(
+                    "快照数据截断: 表名".into(),
+                ));
+            }
+            let table = std::str::from_utf8(&data[pos..pos + name_len])
+                .map_err(|e| crate::error::PksError::Internal(format!("表名 UTF-8 错误: {}", e)))?
+                .to_string();
+            pos += name_len;
+            snapshot_tables.push(table.clone());
+
+            let row_count = read_u32(data, &mut pos)?;
+            for _ in 0..row_count {
+                let key = read_i64(data, &mut pos)?;
+                let val_len = read_u32(data, &mut pos)? as usize;
+                if pos + val_len > data.len() {
+                    return Err(crate::error::PksError::Internal(
+                        "快照数据截断: 行数据".into(),
+                    ));
+                }
+                let val = data[pos..pos + val_len].to_vec();
+                pos += val_len;
+
+                // 反序列化 CompactValue 并写入存储
+                let mut values = Vec::new();
+                let mut remaining = &val[..];
+                while let Some((cv, consumed)) =
+                    crate::storage::binary_codec::decoding::decode_value_from_bytes(remaining)
+                {
+                    values.push(cv);
+                    remaining = &remaining[consumed..];
+                }
+                self.storage.insert_binary(&table, key, &values)?;
+            }
+        }
+
+        self.restore_applied(AppliedPosition {
+            term: snapshot.last_included_term,
+            index: snapshot.last_included_index,
+        });
+
+        // Bug 2 补全（snapshot→generation 联动）：Snapshot 恢复后清空并重初始化
+        // 所有表的 generation。这使该节点内存中残留的旧缓存条目无法通过 generation
+        // 校验（任何读旧 generation 的缓存都会 mismatch 而失效），防止 Snapshot 前
+        // 的过期缓存数据在恢复后返回（缓存中毒）。clear() 由 DashMap 保证原子性。
+        // 用 clear 而非"递增现有项"：避免已删除表的残留 generation 条目漏网。
+        //
+        // 表名来源：从快照解析的 snapshot_tables（包含 row_count=0 的空表），
+        // 而非 list_tables()——后者只返回已注册 namespace，空表未 insert_binary
+        // → namespace 不存在 → 漏初始化 generation。
+        if let Some(gens) = self.table_generations.lock().clone() {
+            gens.clear();
+            for table in &snapshot_tables {
+                gens.insert(table.clone(), Arc::new(AtomicU64::new(1)));
+            }
+            tracing::info!(
+                table_count = snapshot_tables.len(),
+                "快照恢复后已重置 table_generations（清空+重初始化）"
+            );
+        }
+
+        tracing::info!(
+            index = snapshot.last_included_index,
+            term = snapshot.last_included_term,
+            bytes = snapshot.data.len(),
+            "快照恢复完成"
+        );
+
+        Ok(())
+    }
+
+    fn last_applied(&self) -> AppliedPosition {
+        AppliedPosition {
+            term: self.applied_term.load(Ordering::SeqCst),
+            index: self.applied_index.load(Ordering::SeqCst),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::wal::{WalEntry, WalOpType};
+
+    // 测试用 mock 存储后端
+    struct MockStorage;
+
+    impl StorageBackend for MockStorage {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn open(&self, _path: &std::path::Path) -> PksResult<()> {
+            Ok(())
+        }
+        fn create_table(
+            &self,
+            _entity: &crate::entity::EntityDef,
+        ) -> PksResult<()> {
+            Ok(())
+        }
+        fn drop_table(&self, _table: &str) -> PksResult<()> {
+            Ok(())
+        }
+        fn insert_binary(
+            &self,
+            _table: &str,
+            _key: i64,
+            _values: &[crate::storage::pks_backend::CompactValue],
+        ) -> PksResult<()> {
+            Ok(())
+        }
+        fn get_raw(
+            &self,
+            _table: &str,
+            _key: i64,
+        ) -> PksResult<Option<std::sync::Arc<Vec<u8>>>> {
+            Ok(None)
+        }
+        fn get(
+            &self,
+            _table: &str,
+            _key: i64,
+        ) -> PksResult<Option<std::sync::Arc<crate::storage::pks_backend::Row>>> {
+            Ok(None)
+        }
+        fn update_binary(
+            &self,
+            _table: &str,
+            _key: i64,
+            _updates: &[crate::storage::pks_backend::CompactValue],
+        ) -> PksResult<()> {
+            Ok(())
+        }
+        fn update(
+            &self,
+            _table: &str,
+            _key: i64,
+            _values: std::collections::HashMap<String, serde_json::Value>,
+        ) -> PksResult<()> {
+            Ok(())
+        }
+        fn update_atomic(
+            &self,
+            _table: &str,
+            _key: i64,
+            _atomic_data: &std::collections::HashMap<String, serde_json::Value>,
+        ) -> PksResult<()> {
+            Ok(())
+        }
+        fn delete_binary(&self, _table: &str, _key: i64) -> PksResult<()> {
+            Ok(())
+        }
+        fn scan_raw(&self, _table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
+            Ok(Vec::new())
+        }
+        fn scan(
+            &self,
+            _table: &str,
+        ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
+            Ok(Vec::new())
+        }
+        fn scan_projected(
+            &self,
+            _table: &str,
+            _fields: &[String],
+        ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
+            Ok(Vec::new())
+        }
+        fn scan_filtered(
+            &self,
+            _table: &str,
+            _filters: &std::collections::HashMap<String, serde_json::Value>,
+        ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
+            Ok(Vec::new())
+        }
+        fn scan_range(
+            &self,
+            _table: &str,
+            _start: i64,
+            _end: i64,
+        ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
+            Ok(Vec::new())
+        }
+        fn count(&self, _table: &str) -> PksResult<u64> {
+            Ok(0)
+        }
+        fn flush(&self) -> PksResult<()> {
+            Ok(())
+        }
+        fn begin(
+            &self,
+            _txn_id: &str,
+        ) -> PksResult<crate::storage::pks_backend::Transaction> {
+            Ok(crate::storage::pks_backend::Transaction {
+                txn_id: _txn_id.to_string(),
+                status: crate::storage::pks_backend::TransactionStatus::Active,
+                snapshot: std::collections::HashMap::new(),
+                begin_ts: 0,
+                commit_ts: None,
+            })
+        }
+        fn commit(&self, _txn_id: &str) -> PksResult<()> {
+            Ok(())
+        }
+        fn rollback(&self, _txn_id: &str) -> PksResult<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn state_machine_apply_advances_index() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        let entry = RaftLogEntry::new(
+            1,
+            1,
+            WalEntry::new(1, 0, 0, WalOpType::Insert, "test".into(), 1, vec![]),
+        );
+        sm.apply(&entry).unwrap();
+        assert_eq!(sm.last_applied().index, 1);
+        assert_eq!(sm.last_applied().term, 1);
+    }
+
+    #[test]
+    fn state_machine_idempotent_apply() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        let entry = RaftLogEntry::new(
+            1,
+            5,
+            WalEntry::new(1, 0, 0, WalOpType::Insert, "test".into(), 1, vec![]),
+        );
+        sm.apply(&entry).unwrap();
+        assert_eq!(sm.last_applied().index, 5);
+
+        // 再次 apply 同一条 → 幂等跳过
+        sm.apply(&entry).unwrap();
+        assert_eq!(sm.last_applied().index, 5);
+    }
+
+    #[test]
+    fn state_machine_snapshot_restore() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let sm = PksDbStateMachine::new(storage);
+
+        // Apply 一些日志
+        for i in 1..=10 {
+            let entry = RaftLogEntry::new(
+                1,
+                i,
+                WalEntry::new(i, 0, 0, WalOpType::Insert, "test".into(), i as i64, vec![]),
+            );
+            sm.apply(&entry).unwrap();
+        }
+
+        // 创建快照
+        let snapshot = sm.create_snapshot().unwrap();
+        assert_eq!(snapshot.last_included_index, 10);
+
+        // 从快照恢复（新状态机）
+        let sm2 = PksDbStateMachine::new(Arc::new(MockStorage) as Arc<dyn StorageBackend>);
+        sm2.restore_snapshot(&snapshot).unwrap();
+        assert_eq!(sm2.last_applied().index, 10);
+    }
+
+    // ─── ParallelApplier 测试（ParallelRaft Phase 3） ──────────────────
+
+    fn make_parallel_applier() -> ParallelApplier {
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
+        let inner: Arc<dyn RaftStateMachine> =
+            Arc::new(PksDbStateMachine::new(storage));
+        ParallelApplier::new(inner)
+    }
+
+    #[test]
+    fn parallel_applier_sequential_apply() {
+        // 顺序提交 3 条日志，应立即 Apply
+        let applier = make_parallel_applier();
+
+        for i in 1..=3u64 {
+            let entry = RaftLogEntry::new(
+                1,
+                i,
+                WalEntry::new(i, 0, 0, WalOpType::Insert, "test".into(), i as i64, vec![]),
+            );
+            applier.submit(&entry).unwrap();
+        }
+
+        assert_eq!(applier.applied_position().index, 3);
+        assert_eq!(applier.pending_len(), 0);
+
+        let (immediate, buffered, drained) = applier.stats();
+        assert_eq!(immediate, 3);
+        assert_eq!(buffered, 0);
+        assert_eq!(drained, 0);
+    }
+
+    #[test]
+    fn parallel_applier_hole_buffering() {
+        // 提交 index=1，然后跳到 index=3（hole）→ index=3 应进入 pending
+        let applier = make_parallel_applier();
+
+        let e1 = RaftLogEntry::new(
+            1, 1,
+            WalEntry::new(1, 0, 0, WalOpType::Insert, "test".into(), 1, vec![]),
+        );
+        applier.submit(&e1).unwrap();
+        assert_eq!(applier.applied_position().index, 1);
+        assert_eq!(applier.pending_len(), 0);
+
+        // 提交 index=3（跳过 2）→ 应缓冲
+        let e3 = RaftLogEntry::new(
+            1, 3,
+            WalEntry::new(3, 0, 0, WalOpType::Insert, "test".into(), 3, vec![]),
+        );
+        applier.submit(&e3).unwrap();
+        assert_eq!(applier.applied_position().index, 1); // 仍为 1
+        assert_eq!(applier.pending_len(), 1); // index=3 在 pending
+
+        // 提交 index=2 → 立即 Apply + drain index=3
+        let e2 = RaftLogEntry::new(
+            1, 2,
+            WalEntry::new(2, 0, 0, WalOpType::Insert, "test".into(), 2, vec![]),
+        );
+        applier.submit(&e2).unwrap();
+        assert_eq!(applier.applied_position().index, 3); // 推进到 3
+        assert_eq!(applier.pending_len(), 0); // pending 清空
+
+        let (immediate, buffered, drained) = applier.stats();
+        assert_eq!(immediate, 2); // index=1, 2 立即 Apply
+        assert_eq!(buffered, 1);  // index=3 缓冲
+        assert_eq!(drained, 1);   // index=3 从 pending drain
+    }
+
+    #[test]
+    fn parallel_applier_idempotent() {
+        // 重复提交同一条 → 跳过
+        let applier = make_parallel_applier();
+
+        let e1 = RaftLogEntry::new(
+            1, 1,
+            WalEntry::new(1, 0, 0, WalOpType::Insert, "test".into(), 1, vec![]),
+        );
+        applier.submit(&e1).unwrap();
+        assert_eq!(applier.applied_position().index, 1);
+
+        // 重复提交 → 幂等
+        applier.submit(&e1).unwrap();
+        assert_eq!(applier.applied_position().index, 1);
+
+        let (immediate, _, _) = applier.stats();
+        assert_eq!(immediate, 1); // 只统计一次
+    }
+
+    #[test]
+    fn parallel_applier_multi_hole_chain() {
+        // 复杂场景：1 → 5 → 3 → 2 → 4，验证最终全部 Apply
+        let applier = make_parallel_applier();
+
+        let entries: Vec<(u64, i64)> = vec![(1, 1), (5, 5), (3, 3), (2, 2), (4, 4)];
+
+        for (idx, key) in &entries {
+            let e = RaftLogEntry::new(
+                1, *idx,
+                WalEntry::new(*idx, 0, 0, WalOpType::Insert, "test".into(), *key, vec![]),
+            );
+            applier.submit(&e).unwrap();
+        }
+
+        assert_eq!(applier.applied_position().index, 5);
+        assert_eq!(applier.pending_len(), 0);
+    }
+}

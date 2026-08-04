@@ -1,0 +1,40 @@
+# 批次 32 / 32  （36 个文件）
+
+源路径（相对 `src/`，本批按“模块入口优先”排序）：
+
+- `storage/vector/svfusion/mod.rs`
+- `storage/vector/svfusion/async_prefetch.rs`
+- `storage/vector/svfusion/engine.rs`
+- `storage/vector/svfusion/engine_helpers.rs`
+- `storage/vector/svfusion/types.rs`
+- `storage/vector/svfusion/vector_store.rs`
+- `storage/vector/tests/mod.rs`
+- `storage/vector/tests/advantage_report.rs`
+- `storage/vector/tests/bench_hybrid.rs`
+- `storage/vector/tests/bench_scale.rs`
+- `storage/vector/tests/distance_basic.rs`
+- `storage/vector/tests/hnsw_ops.rs`
+- `storage/vector/tests/recall_eval.rs`
+- `storage/vector/tests/tuner_integration.rs`
+- `storage/vector/tests/tuner_ivf2.rs`
+- `storage/vector/tests/v5_advantage_report.rs`
+- `storage/vector/transql/mod.rs`
+- `storage/vector/transql/inference.rs`
+- `storage/vector/transql/inference_helpers.rs`
+- `storage/vector/transql/intent.rs`
+- `storage/vector/transql/rl_tuning.rs`
+- `storage/vector/turbo_quant/mod.rs`
+- `storage/vector/turbo_quant/compressor.rs`
+- `storage/vector/turbo_quant/quantizer.rs`
+- `storage/vector/turbo_quant/scheduler.rs`
+- `storage/vector/turbo_quant/scheduler_tests.rs`
+- `storage/wal/mod.rs`
+- `storage/wal/checkpoint.rs`
+- `storage/wal/group_commit.rs`
+- `storage/wal/group_commit_batch.rs`
+- `storage/wal/group_commit_io.rs`
+- `storage/wal/reader.rs`
+- `storage/wal/recovery.rs`
+- `storage/wal/tests.rs`
+- `storage/wal/types.rs`
+- `storage/wal/wal_manager.rs`

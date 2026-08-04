@@ -1,0 +1,289 @@
+//! 实现成熟度: [Partial]
+//!
+mod drop_table;
+/// v3.8 论文优化操作执行器
+///
+/// - BatchVectorSearch: GPU 批量向量搜索（FlashANNS）
+/// - VectorMerge: HNSW 索引合并（HNSW-Merger）
+/// - CreateView / DropView / QueryView: 增量物化视图（DBSP）
+mod helpers;
+
+use super::DsqpExecutor;
+use crate::error::PksResult;
+use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
+use crate::storage::pks_backend::Row;
+use crate::storage::vector::VectorId;
+
+use serde_json::json;
+use std::collections::HashMap;
+
+use helpers::*;
+
+// ── DsqpExecutor 实现 ────────────────────────────────────────────
+
+impl DsqpExecutor {
+    /// 批量向量搜索（FlashANNS, SIGMOD 2026）
+    pub fn execute_batch_vector_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let (queries, k) = parse_batch_search_params(req);
+        if queries.is_empty() {
+            return Ok(DsqpResponse {
+                status: "success".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "batch_vector_search".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            });
+        }
+        let _index_read_guard = self.index_rebuild_lock.read();
+        let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
+        // H74 修复：批量搜索是只读操作，使用 read() + clone Arc 避免写锁阻塞
+        let store_arc = {
+            let stores = self.vector_stores().read().map_err(|e| {
+                crate::error::PksError::Internal(format!("获取向量索引失败: {}", e))
+            })?;
+            match stores.get(&store_key) {
+                Some(s) => std::sync::Arc::clone(s),
+                None => return Ok(batch_search_store_not_found(&req.table)),
+            }
+        };
+        let mut store = store_arc.lock();
+        let results = collect_batch_search_results(&mut store, &queries, k);
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data: results,
+            total: Some(queries.len() as u64),
+            operation: "batch_vector_search".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+
+    /// 向量索引合并（HNSW-Merger, SIGMOD 2026）
+    ///
+    /// 采用 snapshot+insert 方式桥接两层：
+    /// 1. 读锁获取源 VectorStore 的向量快照
+    /// 2. 写锁获取目标 VectorStore，逐条 insert
+    pub fn execute_vector_merge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let data = req.data_map();
+        let source_table = data
+            .get("source_table")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if source_table.is_empty() {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "vector_merge".into(),
+                table: req.table.clone(),
+                error: Some("source_table is required".into()),
+                error_code: Some(DsqpErrorCode::InvalidRequest),
+                ..Default::default()
+            });
+        }
+        tracing::info!(
+            "vector merge: {} -> {}, using row-level insert",
+            source_table,
+            req.table
+        );
+        let source_rows = self.storage.scan(source_table)?;
+        let merged_count = self.merge_source_rows(&source_rows, &req.table);
+        let vec_merged =
+            self.merge_vector_indices(source_table, &req.table, req.vector_field.as_deref());
+
+        let mut result = HashMap::new();
+        result.insert("merged_count".into(), json!(merged_count));
+        result.insert("vector_index_merged".into(), json!(vec_merged));
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data: vec![result],
+            total: Some(merged_count),
+            operation: "vector_merge".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+
+    /// 逐行将源表数据合并到目标表
+    fn merge_source_rows(&self, source_rows: &[Row], target_table: &str) -> u64 {
+        let mut count = 0u64;
+        for row in source_rows {
+            let json_map: HashMap<String, serde_json::Value> = row
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                .collect();
+            if self.storage.insert(target_table, row.key, json_map).is_ok() {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// 合并源表和目标表的向量索引（HNSW-Merger, SIGMOD 2026）
+    fn merge_vector_indices(
+        &self,
+        source_table: &str,
+        target_table: &str,
+        vector_field: Option<&str>,
+    ) -> usize {
+        let _index_write_guard = self.index_rebuild_lock.write();
+        let source_data: Vec<(VectorId, Vec<f32>, Option<Vec<u8>>)> = {
+            let stores = match self.vector_stores().read() {
+                Ok(s) => s,
+                Err(_) => return 0,
+            };
+            let source_key = Self::vector_store_key(source_table, vector_field);
+            let store = match stores.get(&source_key) {
+                Some(s) => s,
+                _ => return 0,
+            };
+            let store = store.lock();
+            if store.is_empty() {
+                return 0;
+            }
+            store
+                .snapshot()
+                .into_iter()
+                .map(|(id, vec)| {
+                    let meta = store.metadata.get(&id).cloned();
+                    (id, vec, meta)
+                })
+                .collect()
+        };
+
+        if source_data.is_empty() {
+            return 0;
+        }
+
+        tracing::info!(
+            source_table = source_table,
+            target_table = target_table,
+            vector_count = source_data.len(),
+            "HNSW-Merger: merging vector indices via snapshot+insert"
+        );
+
+        let mut merged = 0usize;
+        if let Ok(mut stores) = self.vector_stores().write() {
+            let target_key = Self::vector_store_key(target_table, vector_field);
+            if let Some(store) = stores.get_mut(&target_key) {
+                let mut store = store.lock();
+                for (id, vec, meta) in source_data {
+                    if store.insert_raw_meta(id, vec, meta) {
+                        merged += 1;
+                    }
+                }
+            }
+        }
+        merged
+    }
+
+    /// 创建增量物化视图（DBSP, VLDB 2025）
+    pub fn execute_create_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        use crate::storage::materialized_view::ViewDefinition;
+        let data = req.data_map();
+        let (view_name, view_type_str) = match parse_create_view_params(&data) {
+            Some(p) => p,
+            None => {
+                return Ok(invalid_view_response(
+                    &req.table,
+                    "view_name is required".into(),
+                ));
+            }
+        };
+        let vt = match parse_view_type(&data) {
+            Some(vt) => vt,
+            None => {
+                return Ok(invalid_view_response(
+                    &req.table,
+                    format!("unknown view_type: {}", view_type_str),
+                ));
+            }
+        };
+        let def = ViewDefinition {
+            name: view_name.clone(),
+            source_table: req.table.clone(),
+            view_type: vt,
+        };
+        match self.view_manager.create_view(&self.observers, def) {
+            Ok(_) => Ok(build_view_created_response(
+                &view_name,
+                &view_type_str,
+                &req.table,
+            )),
+            Err(e) => Ok(build_view_error_response(e, &req.table)),
+        }
+    }
+
+    /// 删除物化视图
+    pub fn execute_drop_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let data = req.data_map();
+        let view_name = data.get("view_name").and_then(|v| v.as_str()).unwrap_or("");
+        let dropped = self.view_manager.drop_view(&self.observers, view_name);
+        let mut result = HashMap::new();
+        result.insert("view_name".into(), json!(view_name));
+        result.insert("dropped".into(), json!(dropped));
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data: vec![result],
+            total: Some(if dropped { 1 } else { 0 }),
+            operation: "drop_view".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+    // B62: execute_drop_table moved to drop_table.rs (tie-lv 3, 56 lines)
+    // Removed 122-line inline impl to eliminate duplication (tie-lv 22)
+    /// 查询物化视图（O(1) 直接返回缓存结果，DBSP Z-set 增强）
+    ///
+    /// W5: 接入 ZSetView 增量查询。当视图在 materialized_view 中不存在时，
+    /// 回退到 ZSetView 提供表级基数统计（O(1)）。同时为所有查询附加
+    /// zset_cardinality 字段。
+    pub fn execute_query_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let data = req.data_map();
+        let view_name = data.get("view_name").and_then(|v| v.as_str()).unwrap_or("");
+
+        // W5: ZSetView 增量统计（表级基数，O(1)）
+        let zset_cardinality = self
+            .zset_view
+            .read()
+            .map(|zv| zv.cardinality(&req.table))
+            .unwrap_or(0);
+
+        match self.view_manager.query_view(view_name) {
+            Some(result) => {
+                let mut resp = build_view_query_response(result, &req.table);
+                // 附加 ZSetView 增量统计
+                if let Some(map) = resp.data.get_mut(0) {
+                    map.insert("zset_cardinality".into(), json!(zset_cardinality));
+                }
+                Ok(resp)
+            }
+            None => {
+                // 视图未注册时，回退到 ZSetView 统计（表级基数）
+                let mut result = HashMap::new();
+                result.insert("table".into(), json!(req.table));
+                result.insert("zset_cardinality".into(), json!(zset_cardinality));
+                result.insert("source".into(), json!("zset_view"));
+                Ok(DsqpResponse {
+                    status: "success".into(),
+                    data: vec![result],
+                    total: Some(1),
+                    operation: "query_view".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                })
+            }
+        }
+    }
+}

@@ -3,7 +3,7 @@
 //! 内存模型: 64 分片 × 初始 1024 槽 × 32 bytes/槽 = 2 MB
 //! 负载因子 0.75 触发扩容。读路径: seqlock 无锁。
 
-use super::hash::hash_key;
+use super::hash::{hash_key_seeded, random_seed};
 use super::shard::{INITIAL_CAPACITY, NUM_SHARDS, Shard, ShardInner};
 use super::slot::*;
 
@@ -29,8 +29,11 @@ pub enum ReplaceResult {
 /// 2. overflow map 支持退化回 OCCUPIED（emdb 永不退化）
 /// 3. 线性探测 + tombstone 复用（与 emdb 一致）
 /// 4. 读路径: seqlock 无锁（与 emdb 一致）
+/// 5. 🔴-5: 每实例随机 seed 缓解哈希洪水 DoS
 pub struct Index {
     pub(crate) shards: Vec<Shard>,
+    /// 🔴-5: 每实例随机种子，混入 `hash_key_seeded`
+    hash_seed: u64,
 }
 
 impl std::fmt::Debug for Index {
@@ -48,14 +51,21 @@ impl Default for Index {
 }
 
 impl Index {
-    /// 创建新的哈希索引，初始化 64 个分片
+    /// 创建新的哈希索引，初始化 64 个分片，生成随机哈希种子
     pub fn new() -> Self {
+        let hash_seed = random_seed();
         let shards: Vec<Shard> = (0..NUM_SHARDS)
             .map(|_| Shard {
                 inner: parking_lot::RwLock::new(ShardInner::new(INITIAL_CAPACITY)),
             })
             .collect();
-        Self { shards }
+        Self { shards, hash_seed }
+    }
+
+    /// 🔴-5: 对 key 计算带种子的哈希值
+    #[inline]
+    pub fn hash(&self, key: &[u8]) -> u64 {
+        hash_key_seeded(key, self.hash_seed)
     }
 
     /// 根据哈希值计算分片索引
@@ -67,7 +77,7 @@ impl Index {
     /// 返回 key 所在的分片索引（供 insert_many 按分片分组用）
     #[inline]
     pub fn key_shard_index(&self, key: &[u8]) -> usize {
-        let h = hash_key(key);
+        let h = self.hash(key);
         self.shard_index(h)
     }
 
@@ -79,7 +89,7 @@ impl Index {
 
     /// 查找 key 对应的文件偏移
     pub fn get(&self, key: &[u8]) -> Option<u64> {
-        let h = hash_key(key);
+        let h = self.hash(key);
         let shard = &self.shards[self.shard_index(h)];
         let inner = shard.inner.read();
         for idx in inner.probe(h) {

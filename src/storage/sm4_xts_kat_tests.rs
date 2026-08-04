@@ -25,7 +25,7 @@ fn kat_single_block_deterministic_output() {
     let sector_num: u64 = 0;
     let plaintext = [0x42u8; 16];
 
-    let xts = Sm4Xts::new(&key);
+    let xts = Sm4Xts::new(&key).unwrap();
     let ciphertext = xts.encrypt_sector(&plaintext, sector_num);
 
     // 确定性：输出不等于输入（非恒等映射）
@@ -58,7 +58,7 @@ fn kat_roundtrip_all_key_patterns() {
 
     for key in &test_cases {
         for &sector_num in &sectors {
-            let xts = Sm4Xts::new(key);
+            let xts = Sm4Xts::new(key).unwrap();
             let data = vec![0x55u8; 64]; // 4 blocks
 
             let ciphertext = xts.encrypt_sector(&data, sector_num);
@@ -83,7 +83,7 @@ fn kat_gf128_alpha_chain() {
     // 通过间接方法验证：相邻明文块在相同明文下产生不同密文
 
     let key = [0x77u8; 32];
-    let xts = Sm4Xts::new(&key);
+    let xts = Sm4Xts::new(&key).unwrap();
     let sector_num: u64 = 0;
 
     // 8 个相同的明文块
@@ -112,7 +112,7 @@ fn kat_gf128_alpha_chain() {
 fn kat_sector_sensitivity() {
     // KAT-4: sector 灵敏性 — 相邻 sector number 产生完全不同的密文
     let key = [0x33u8; 32];
-    let xts = Sm4Xts::new(&key);
+    let xts = Sm4Xts::new(&key).unwrap();
     let plaintext = vec![0x66u8; 32];
 
     let ca = xts.encrypt_sector(&plaintext, 100);
@@ -136,8 +136,8 @@ fn kat_key_separation() {
     let key_a = [0x01u8; 32];
     let key_b = [0x02u8; 32];
 
-    let ca = Sm4Xts::new(&key_a).encrypt_sector(&plaintext, sector_num);
-    let cb = Sm4Xts::new(&key_b).encrypt_sector(&plaintext, sector_num);
+    let ca = Sm4Xts::new(&key_a).unwrap().encrypt_sector(&plaintext, sector_num);
+    let cb = Sm4Xts::new(&key_b).unwrap().encrypt_sector(&plaintext, sector_num);
 
     assert_ne!(ca, cb, "Different keys must produce different ciphertext");
 }
@@ -146,7 +146,7 @@ fn kat_key_separation() {
 fn kat_large_data_integrity() {
     // KAT-6: 大数据完整性 — 4096 字节 roundtrip
     let key = [0xABu8; 32];
-    let xts = Sm4Xts::new(&key);
+    let xts = Sm4Xts::new(&key).unwrap();
     let sector_num: u64 = 0x10FF;
 
     let plaintext: Vec<u8> = (0..4096).map(|i| (i * 7 + 3) as u8).collect();
@@ -176,7 +176,7 @@ fn kat_xex_structure_correctness() {
         k
     };
 
-    let xts = Sm4Xts::new(&key);
+    let xts = Sm4Xts::new(&key).unwrap();
     let sector_num: u64 = 0;
     let zero_plaintext = [0u8; 16];
 
@@ -194,7 +194,7 @@ fn kat_xex_structure_correctness() {
 fn kat_cross_block_independence() {
     // KAT-8: 跨块独立性 — 修改一个块不影响其他块的解密
     let key = [0xBBu8; 32];
-    let xts = Sm4Xts::new(&key);
+    let xts = Sm4Xts::new(&key).unwrap();
     let sector_num: u64 = 0;
 
     let plaintext = vec![0x44u8; 48]; // 3 blocks

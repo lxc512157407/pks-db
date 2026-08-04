@@ -32,12 +32,31 @@ use serde::{Deserialize, Serialize};
 /// offsets: [ 0, 3, 8, 8 ]   // len = n+1
 /// ```
 /// 第 i 个元素 = `&bytes[offsets[i]..offsets[i+1]]`
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct VarLenBuffer {
     /// 所有元素字节连续拼接
     bytes: Vec<u8>,
     /// offsets[i] = 第 i 个元素的起始偏移；len = n+1，offsets[n] = bytes.len()
     offsets: Vec<u32>,
+}
+
+// 审计20 🟠-2 完整修复：derive(Deserialize) 会绕过 from_raw 校验，直接接受任意 offsets。
+// 手写 Deserialize 以复用 from_raw 的不变量校验（非空/首0/单调/≤bytes.len()），
+// 使磁盘/不可信数据经 serde 反序列化时也受保护（修了一半 → 修全）。
+impl<'de> Deserialize<'de> for VarLenBuffer {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Raw {
+            bytes: Vec<u8>,
+            offsets: Vec<u32>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        VarLenBuffer::from_raw(raw.bytes, raw.offsets)
+            .ok_or_else(|| serde::de::Error::custom("VarLenBuffer offsets 不变量校验失败（非空/首0/单调/上界）"))
+    }
 }
 
 impl VarLenBuffer {
@@ -127,8 +146,20 @@ impl VarLenBuffer {
     }
 
     /// 从已分离的 bytes + offsets 构造（反序列化用）
-    pub fn from_raw(bytes: Vec<u8>, offsets: Vec<u32>) -> Self {
-        Self { bytes, offsets }
+    ///
+    /// 审计20 🟠-2 修复：原直接接受任意 offsets，get/get_str 首次切片 panic。
+    /// 现校验：① offsets 非空且首元素 0 ② 单调非递减 ③ 全部 ≤ bytes.len()，失败返回 None。
+    pub fn from_raw(bytes: Vec<u8>, offsets: Vec<u32>) -> Option<Self> {
+        if offsets.is_empty() || offsets[0] != 0 {
+            return None;
+        }
+        let bytes_len = bytes.len() as u32;
+        for w in offsets.windows(2) {
+            if w[0] > w[1] || w[1] > bytes_len {
+                return None;
+            }
+        }
+        Some(Self { bytes, offsets })
     }
 }
 
@@ -310,6 +341,39 @@ impl ColumnValue {
 // 存储层：批量连续 typed buffer（SIMD ready）
 // ========================================================================
 
+/// 半字节（nibble）打包的 I4 缓冲区。
+///
+/// 每字节存 2 个 -8~7 的值：行 i 的值在 `buf[i/2]` 的高/低 nibble。
+/// **审计20 🟠-3 修复**：原 `I4(Vec<u8>)` 用 `buf.len()*2` 作行数，奇数行返回 n+1
+/// （尾部 padding nibble 被计为幻影第 n+1 行，get(n) 返回 I4(0) 而非 None）。
+/// 现显式跟踪逻辑行数 `len`，消除 padding 歧义。
+#[derive(Debug, Clone, PartialEq)]
+pub struct I4Buffer {
+    pub(crate) buf: Vec<u8>,
+    /// 逻辑行数（= 打包前的值个数，奇数时尾部 padding 不计入）
+    pub(crate) len: usize,
+}
+
+impl I4Buffer {
+    /// 从已打包字节构造（逻辑行数必须 ≤ buf.len()*2）
+    pub fn from_packed(buf: Vec<u8>, len: usize) -> Self {
+        debug_assert!(len <= buf.len() * 2, "I4 逻辑行数超出缓冲容量");
+        Self { buf, len }
+    }
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    #[inline]
+    pub fn buf(&self) -> &[u8] {
+        &self.buf
+    }
+}
+
 /// 列存储类型（25 变体，不含 Null）
 ///
 /// 每个变体是一个连续的 typed buffer（`Vec<T>`），物理内存连续、同质、SIMD 友好。
@@ -321,7 +385,7 @@ impl ColumnValue {
 pub enum TypedColumn {
     // ── 整数（有符号）──
     /// 半字节打包（每字节存 2 个值，范围 -8~7）；行号 i 的值在 buf[i/2] 的高/低 nibble
-    I4(Vec<u8>),
+    I4(I4Buffer),
     I8(Vec<i8>),
     I16(Vec<i16>),
     I32(Vec<i32>),
@@ -368,7 +432,7 @@ impl TypedColumn {
     /// 行数
     pub fn len(&self) -> usize {
         match self {
-            TypedColumn::I4(buf) => buf.len() * 2,
+            TypedColumn::I4(i4) => i4.len(),
             TypedColumn::I8(v) => v.len(),
             TypedColumn::I16(v) => v.len(),
             TypedColumn::I32(v) => v.len(),
@@ -405,11 +469,13 @@ impl TypedColumn {
     /// I4 会解包 nibble；其他变体直接 Vec 索引。
     pub fn get(&self, row: usize) -> Option<ColumnValue> {
         match self {
-            TypedColumn::I4(buf) => {
-                let byte_idx = row / 2;
-                if byte_idx >= buf.len() {
+            TypedColumn::I4(i4) => {
+                // 审计20 🟠-3: 用逻辑行数 i4.len 作上界，消除 padding 幻影值
+                if row >= i4.len {
                     return None;
                 }
+                let buf = &i4.buf;
+                let byte_idx = row / 2;
                 let packed = buf[byte_idx];
                 let nibble = if row % 2 == 0 {
                     (packed >> 4) & 0x0F
@@ -598,7 +664,7 @@ impl TypedColumn {
                     // 尾部奇数个：高 nibble 存值，低 nibble 0
                     buf.push((odd << 4) as u8 & 0xF0);
                 }
-                TypedColumn::I4(buf)
+                TypedColumn::I4(I4Buffer::from_packed(buf, n))
             }
             TargetType::I8 => {
                 let mut v = Vec::with_capacity(n);

@@ -1,7 +1,7 @@
 use super::error::EngineResult;
 use super::namespace::NamespaceRuntime;
 use crate::storage::bitcask::format;
-use crate::storage::bitcask::vlog::VLogRef;
+use crate::storage::bitcask::vlog::{VLogRef, VLOG_REF_SIZE};
 
 impl super::PksEngine {
     /// 解码单条记录并交付 value — `for_each_value_direct` / `for_each_value_at_ptrs` / `for_each_value_in_regions` 共享
@@ -40,6 +40,12 @@ impl super::PksEngine {
 
         if record_type == format::TAG_VLOG_INSERT {
             let vlog_ref_start = header_size + key_len;
+            // AUDIT-15 🔴-3: 大 key 会使 vlog_ref_start 超过零拷贝切片固定长度(4361B),
+            // 直接 &slice[vlog_ref_start..] 会越界 panic。先做边界检查,与
+            // direct_scan_helpers::process_vlog_insert 一致。
+            if vlog_ref_start + VLOG_REF_SIZE > slice.len() {
+                return;
+            }
             let Some(vref) = VLogRef::decode(&slice[vlog_ref_start..]) else {
                 return;
             };

@@ -11,9 +11,12 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;
+
+use datafusion::arrow::array::Array;
 
 use super::{err, ok};
 
@@ -192,7 +195,7 @@ where
     let (preview_schema, preview_batches, total_rows): (
         Arc<datafusion::arrow::datatypes::Schema>,
         Vec<datafusion::arrow::record_batch::RecordBatch>,
-        i64,
+        usize,
     );
 
     if is_database_mode {
@@ -432,6 +435,22 @@ where
         ));
     }
 
+    // 03-mcp 🟠-1 修复：文件模式必须走 validate_import_path（canonicalize + PKS_IMPORT_DIR 白名单），
+    // 防止认证后任意文件读（/etc/shadow、应用密钥等）。
+    let safe_file_path = if is_database_mode || file_path.is_empty() {
+        String::new()
+    } else {
+        match crate::datafusion::validate_import_path(file_path) {
+            Ok(p) => p.display().to_string(),
+            Err(e) => {
+                return Ok(json_response(
+                    StatusCode::BAD_REQUEST,
+                    &err(&format!("invalid import path: {e}")),
+                ))
+            }
+        }
+    };
+
     let mode = match write_mode {
         "append" => crate::datafusion::WriteMode::Append,
         "upsert" => crate::datafusion::WriteMode::Upsert,
@@ -564,6 +583,7 @@ where
         enable_vectorized_write: perf.enable_vectorized_write,
         enable_encryption: perf.enable_encryption,
         enable_checksum: perf.enable_checksum,
+        field_mappings: Vec::new(),
         created_at: chrono::Utc::now().to_rfc3339(),
         started_at: None,
         completed_at: None,
@@ -1464,6 +1484,7 @@ where
         enable_vectorized_write: perf.enable_vectorized_write,
         enable_encryption: perf.enable_encryption,
         enable_checksum: perf.enable_checksum,
+        field_mappings: Vec::new(),
         created_at: chrono::Utc::now().to_rfc3339(),
         started_at: None,
         completed_at: None,

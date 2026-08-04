@@ -42,7 +42,10 @@ impl PqCodec {
         }
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
-        let is_inner_product = self.config.metric_code == 2;
+        // 审计21 🔴-1 修复：Cosine(0)/IP(2) 都走点积路径；仅 L2(1) 走平方差。
+        // 原代码仅 IP(==2) 走点积，Cosine(0) 误落 L2 → 静默错误近邻。
+        // DiskANN 约定建索引前归一化（见 tests.rs normalize），归一化后 Cosine≡IP。
+        let is_inner_product = self.config.metric_code != 1;
         let mut code = Vec::with_capacity(num_subspaces);
         for s in 0..num_subspaces {
             let offset = s * sub_dim;
@@ -108,7 +111,8 @@ impl PqCodec {
                 return f32::MAX;
             }
         }
-        if self.config.metric_code == 2 {
+        if self.config.metric_code != 1 {
+            // 审计21 🔴-1: Cosine(0) 与 IP(2) 走点积；仅 L2(1) 走平方差
             return self.asymmetric_distance_ip(query, code);
         }
         let num_subspaces = self.config.num_subspaces;
@@ -158,7 +162,8 @@ impl PqCodec {
         for s in 0..num_subspaces {
             let offset = s * sub_dim;
             let sub_query = &query[offset..offset + sub_dim];
-            let dists: Vec<f32> = if self.config.metric_code == 2 {
+            let dists: Vec<f32> = if self.config.metric_code != 1 {
+                // 审计21 🔴-1: Cosine/IP → 点积（-dot）；L2 → 平方差
                 self.codebooks[s]
                     .iter()
                     .map(|centroid| {

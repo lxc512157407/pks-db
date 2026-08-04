@@ -1,0 +1,356 @@
+//! gRPC 跨节点 DML 转发客户端
+//!
+//! 实现 `NodeRpcClient` trait，通过 gRPC-over-HTTP 将 DML 请求转发到远程节点。
+//! 与 `GrpcTransport`（Raft 复制）使用相同的 HTTP/2 + protobuf 框架。
+
+#![cfg(feature = "distributed-grpc")]
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use prost::Message as ProstMessage;
+
+use crate::distributed::types::{ClusterConfig, NodeId};
+use crate::error::{PksError, PksResult};
+use crate::storage::pks_backend::{CompactValue, Row};
+
+use super::remote_backend::NodeRpcClient;
+
+/// gRPC 跨节点 DML 转发客户端
+///
+/// 使用 reqwest HTTP/2 客户端发送 protobuf 编码的 DML 请求。
+pub struct GrpcNodeClient {
+    peer_addrs: HashMap<NodeId, String>,
+    client: reqwest::blocking::Client,
+    timeout: Duration,
+    api_key: Option<String>,
+}
+
+impl GrpcNodeClient {
+    pub fn new(config: &ClusterConfig) -> Self {
+        let peer_addrs: HashMap<NodeId, String> = config
+            .nodes
+            .iter()
+            .filter(|n| n.id != config.local_id)
+            .map(|n| (n.id, format!("http://{}/dsqp", n.rpc_addr)))
+            .collect();
+
+        let client = reqwest::blocking::Client::builder()
+            .http2_prior_knowledge()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .expect("gRPC HTTP/2 client 构建失败");
+
+        // 集群内部通信共享同一 API key（通过 PKS_SERVER_API_KEY 环境变量配置）
+        let api_key = std::env::var("PKS_SERVER_API_KEY").ok();
+
+        Self {
+            peer_addrs,
+            client,
+            timeout: Duration::from_secs(5),
+            api_key,
+        }
+    }
+
+    /// 发送 DSQP JSON 请求到远程节点
+    ///
+    /// Phase 1 简化：使用 DSQP JSON 协议转发 DML（复用现有 HTTP API）。
+    /// 后续 Phase 2 可替换为 protobuf 二进制协议。
+    fn send_dsqp(&self, target: NodeId, body_json: &str) -> Result<String, PksError> {
+        let addr = self
+            .peer_addrs
+            .get(&target)
+            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+
+        let mut req = self
+            .client
+            .post(addr)
+            .header("content-type", "application/json");
+
+        // 集群内部通信携带共享 API key，使远程节点能通过鉴权
+        if let Some(ref key) = self.api_key {
+            req = req.header("authorization", format!("Bearer {}", key));
+        }
+
+        let response = req
+            .body(body_json.to_string())
+            .send()
+            .map_err(|e| PksError::Internal(format!("DSQP 转发失败: {}", e)))?;
+
+        let status = response.status();
+        let body = response
+            .text()
+            .map_err(|e| PksError::Internal(format!("响应读取失败: {}", e)))?;
+
+        if !status.is_success() {
+            return Err(PksError::Internal(format!(
+                "远程节点返回错误: {} body={}",
+                status, body
+            )));
+        }
+
+        Ok(body)
+    }
+}
+
+impl NodeRpcClient for GrpcNodeClient {
+    fn remote_insert(
+        &self,
+        target: NodeId,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> PksResult<()> {
+        // Phase 1: 使用 DSQP JSON 协议转发 insert
+        let body = serde_json::json!({
+            "operation": "insert",
+            "table": table,
+            "data": {
+                "key": key,
+                "values": values.iter().map(|v| compact_value_to_json(v)).collect::<Vec<_>>(),
+            }
+        });
+        let _ = self.send_dsqp(target, &body.to_string())?;
+        Ok(())
+    }
+
+    fn remote_update(
+        &self,
+        target: NodeId,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> PksResult<()> {
+        let body = serde_json::json!({
+            "operation": "update",
+            "table": table,
+            "data": {
+                "key": key,
+                "values": values.iter().map(|v| compact_value_to_json(v)).collect::<Vec<_>>(),
+            }
+        });
+        let _ = self.send_dsqp(target, &body.to_string())?;
+        Ok(())
+    }
+
+    fn remote_get(
+        &self,
+        target: NodeId,
+        table: &str,
+        key: i64,
+    ) -> PksResult<Option<Arc<Row>>> {
+        let body = serde_json::json!({
+            "operation": "get",
+            "table": table,
+            "filters": { "key": key },
+        });
+        let resp = self.send_dsqp(target, &body.to_string())?;
+
+        // 解析响应
+        let resp_json: serde_json::Value =
+            serde_json::from_str(&resp).map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+
+        let data = resp_json["data"].as_array();
+        match data {
+            Some(arr) if !arr.is_empty() => {
+                let row_obj = arr[0].as_object().ok_or_else(|| {
+                    PksError::Internal("remote_get: data[0] 不是对象".into())
+                })?;
+
+                // 提取字段名和值（跳过 "key" 字段，它已在 Row.key 中）
+                let mut field_names: Vec<String> = Vec::new();
+                let mut values: smallvec::SmallVec<[CompactValue; 8]> = smallvec::smallvec![];
+                for (k, v) in row_obj {
+                    if k == "key" {
+                        continue;
+                    }
+                    field_names.push(k.clone());
+                    values.push(CompactValue::from(v.clone()));
+                }
+
+                let row = Row {
+                    key,
+                    field_names: Arc::new(field_names),
+                    values,
+                };
+                Ok(Some(Arc::new(row)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn remote_scan(
+        &self,
+        target: NodeId,
+        table: &str,
+        filters: &HashMap<String, serde_json::Value>,
+    ) -> PksResult<Vec<Row>> {
+        let mut body = serde_json::json!({
+            "operation": "scan",
+            "table": table,
+        });
+        if !filters.is_empty() {
+            body["filters"] = serde_json::to_value(filters).unwrap();
+        }
+        let resp = self.send_dsqp(target, &body.to_string())?;
+
+        let resp_json: serde_json::Value =
+            serde_json::from_str(&resp).map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+
+        let data = resp_json["data"].as_array();
+        match data {
+            Some(arr) => {
+                let rows: Vec<Row> = arr
+                    .iter()
+                    .filter_map(|r| r.as_object().map(|obj| {
+                        let key = obj.get("key").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let mut field_names: Vec<String> = Vec::new();
+                        let mut values: smallvec::SmallVec<[CompactValue; 8]> = smallvec::smallvec![];
+                        for (k, v) in obj {
+                            if k == "key" {
+                                continue;
+                            }
+                            field_names.push(k.clone());
+                            values.push(CompactValue::from(v.clone()));
+                        }
+                        Row {
+                            key,
+                            field_names: Arc::new(field_names),
+                            values,
+                        }
+                    }))
+                    .collect();
+                Ok(rows)
+            }
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn remote_delete(
+        &self,
+        target: NodeId,
+        table: &str,
+        key: i64,
+    ) -> PksResult<()> {
+        let body = serde_json::json!({
+            "operation": "delete",
+            "table": table,
+            "filters": { "key": key },
+        });
+        let _ = self.send_dsqp(target, &body.to_string())?;
+        Ok(())
+    }
+
+    /// 转发 2PC Prepare（Phase 1）
+    ///
+    /// 通过 DSQP 内部操作 `_2pc_prepare` 转发到目标节点的 `/dsqp` 端点。
+    /// 远程节点解析 `txn_id` + `ops`，对每个 op 加写锁 + 写 undo log，返回投票结果。
+    fn remote_prepare(
+        &self,
+        target: NodeId,
+        txn_id: &str,
+        ops: &[(String, i64, Vec<u8>)],
+    ) -> PksResult<bool> {
+        // Phase 1 简化：用 DSQP JSON 转发，ops 序列化为 [table, key, hex(values)] 数组
+        // values 是 CompactValue 的二进制编码，用 hex 传输保证 JSON 安全
+        let ops_json: Vec<serde_json::Value> = ops
+            .iter()
+            .map(|(table, key, values)| {
+                serde_json::json!({
+                    "table": table,
+                    "key": key,
+                    "values_hex": hex::encode(values),
+                })
+            })
+            .collect();
+
+        let body = serde_json::json!({
+            "operation": "_2pc_prepare",
+            "txn_id": txn_id,
+            "ops": ops_json,
+        });
+        let resp = self.send_dsqp(target, &body.to_string())?;
+        // 响应 JSON: {"vote": "ack" | "nack"}
+        let resp_json: serde_json::Value =
+            serde_json::from_str(&resp).map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+        Ok(resp_json["vote"].as_str() == Some("ack"))
+    }
+
+    /// 转发 2PC Commit（Phase 2）
+    fn remote_commit(&self, target: NodeId, txn_id: &str) -> PksResult<()> {
+        let body = serde_json::json!({
+            "operation": "_2pc_commit",
+            "txn_id": txn_id,
+        });
+        let _ = self.send_dsqp(target, &body.to_string())?;
+        Ok(())
+    }
+
+    /// 转发 2PC Rollback（Phase 2）
+    fn remote_rollback(&self, target: NodeId, txn_id: &str) -> PksResult<()> {
+        let body = serde_json::json!({
+            "operation": "_2pc_rollback",
+            "txn_id": txn_id,
+        });
+        let _ = self.send_dsqp(target, &body.to_string())?;
+        Ok(())
+    }
+}
+
+/// CompactValue → JSON 转换（Phase 1 简化）
+fn compact_value_to_json(v: &CompactValue) -> serde_json::Value {
+    match v {
+        CompactValue::Null => serde_json::Value::Null,
+        CompactValue::Bool(b) => serde_json::Value::Bool(*b),
+        CompactValue::I64(n) => serde_json::Value::Number((*n).into()),
+        CompactValue::U64(n) => serde_json::Value::Number((*n).into()),
+        CompactValue::F64(f) => {
+            serde_json::Number::from_f64(*f)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null)
+        }
+        CompactValue::SmallStr(s) => serde_json::Value::String(s.to_string()),
+        CompactValue::String(s) => serde_json::Value::String(s.clone()),
+        CompactValue::Json(v) => v.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_value_to_json_basic() {
+        assert_eq!(compact_value_to_json(&CompactValue::Null), serde_json::Value::Null);
+        assert_eq!(
+            compact_value_to_json(&CompactValue::I64(42)),
+            serde_json::Value::Number(42.into())
+        );
+        assert_eq!(
+            compact_value_to_json(&CompactValue::String("hello".into())),
+            serde_json::Value::String("hello".into())
+        );
+    }
+
+    #[test]
+    fn grpc_node_client_creation() {
+        let config = ClusterConfig::three_node(
+            1,
+            vec![
+                crate::distributed::types::NodeAddr {
+                    id: NodeId::new(1),
+                    rpc_addr: "127.0.0.1:18001".parse().unwrap(),
+                    internal_addr: None,
+                },
+                crate::distributed::types::NodeAddr {
+                    id: NodeId::new(2),
+                    rpc_addr: "127.0.0.1:18002".parse().unwrap(),
+                    internal_addr: None,
+                },
+            ],
+        );
+        let client = GrpcNodeClient::new(&config);
+        assert_eq!(client.peer_addrs.len(), 1);
+    }
+}

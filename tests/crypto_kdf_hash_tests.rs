@@ -13,34 +13,34 @@ use pks_db::error::PksError;
 
 #[test]
 fn kdf_zero_len_returns_empty() {
-    assert_eq!(kdf(b"material", 0).len(), 0);
+    assert_eq!(kdf(b"material", 0).unwrap().len(), 0);
 }
 
 #[test]
 fn kdf_single_round_and_partial() {
     // 1 轮（32 字节）
-    let one = kdf(b"material", 32);
+    let one = kdf(b"material", 32).unwrap();
     assert_eq!(one.len(), 32);
     // 不足一轮：33 字节 = 2 轮后截断，且前 32 字节与单轮一致
-    let partial = kdf(b"material", 33);
+    let partial = kdf(b"material", 33).unwrap();
     assert_eq!(partial.len(), 33);
     assert_eq!(&partial[..32], &one[..]);
 }
 
 #[test]
 fn kdf_multi_round_and_determinism() {
-    let a = kdf(b"k", 100);
-    let b = kdf(b"k", 100);
+    let a = kdf(b"k", 100).unwrap();
+    let b = kdf(b"k", 100).unwrap();
     assert_eq!(a, b);
     assert_eq!(a.len(), 100);
     // 不同密钥材料产生不同输出
-    let c = kdf(b"K", 100);
+    let c = kdf(b"K", 100).unwrap();
     assert_ne!(a, c);
 }
 
 #[test]
 fn kdf_empty_material() {
-    let out = kdf(&[], 32);
+    let out = kdf(&[], 32).unwrap();
     assert_eq!(out.len(), 32);
 }
 

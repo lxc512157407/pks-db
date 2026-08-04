@@ -749,3 +749,38 @@ proptest! {
         prop_assert!(qf.count() <= qf.capacity());
     }
 }
+
+// ============================================================================
+// 审计21 🔴-3 回归：remainder_bits / quotient_bits 移位溢出防护
+// 原代码 new() 只 clamp quotient_bits，remainder_bits 无上界 → decompose 中
+// `1u64 << remainder_bits` 在 >=64 时 debug panic / release UB。
+// expand() 每次 quotient_bits+=1 无上限 → 连续 ~40 次后 >63 移位溢出。
+// ============================================================================
+
+#[test]
+fn new_clamps_remainder_bits_above_63_does_not_panic() {
+    // remainder_bits=64 在原代码会触发 `1u64 << 64` 移位溢出（panic/UB）。
+    // 修复后 clamp 到 63，构造与基本操作正常。
+    let mut qf = QuotientFilter::new(4, 64);
+    qf.insert(b"audit21-red3-overflow");
+    assert!(qf.contains(b"audit21-red3-overflow"));
+}
+
+#[test]
+fn new_clamps_remainder_bits_huge() {
+    // 极端值（u32::MAX）同样不得 panic
+    let mut qf = QuotientFilter::new(8, u32::MAX);
+    qf.insert(b"remainder-clamp");
+    assert!(qf.contains(b"remainder-clamp"));
+    assert!(qf.count() >= 1);
+}
+
+#[test]
+fn new_quotient_bits_clamped_to_24() {
+    // 与既有 BUG-11 一致：quotient_bits clamp 到 24（2^24=16M 槽）
+    let mut qf = QuotientFilter::new(64, 8);
+    qf.insert(b"quotient-clamp");
+    assert!(qf.contains(b"quotient-clamp"));
+    assert_eq!(qf.capacity(), 1usize << 24);
+}
+

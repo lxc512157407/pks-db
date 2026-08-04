@@ -477,7 +477,8 @@ impl TwoPhaseCoordinator {
             let local_id = self.local_id;
             let rpc = Arc::clone(&self.rpc);
             let backend = Arc::clone(&self.local_backend);
-            let is_local = self.shard_router.shard_leader(shard) == Some(local_id);
+            let shard_leader_opt = self.shard_router.shard_leader(shard);
+            let is_local = shard_leader_opt == Some(local_id);
 
             handles.push(thread::spawn(move || {
                 // 持久化 Prepare 记录
@@ -492,10 +493,13 @@ impl TwoPhaseCoordinator {
                         _ => (shard, Vote::Nack),
                     }
                 } else {
+                    // 远程参与者：RPC target 是分片 leader（不是协调者自己的 local_id）
+                    // 修复前错误地把 local_id 当 target 传 → grpc_node_client 过滤 local_id → 必返"未知节点"
+                    let target = shard_leader_opt.unwrap_or(local_id);
                     let raw_ops: Vec<(String, i64, Vec<u8>)> = ops.iter()
                         .map(|op| (op.table.clone(), op.key, op.values.clone()))
                         .collect();
-                    match rpc.remote_prepare(local_id, &txn_id, &raw_ops) {
+                    match rpc.remote_prepare(target, &txn_id, &raw_ops) {
                         Ok(true) => (shard, Vote::Ack),
                         _ => (shard, Vote::Nack),
                     }
@@ -529,13 +533,15 @@ impl TwoPhaseCoordinator {
             let local_id = self.local_id;
             let rpc = Arc::clone(&self.rpc);
             let backend = Arc::clone(&self.local_backend);
-            let is_local = self.shard_router.shard_leader(shard) == Some(local_id);
+            let shard_leader_opt = self.shard_router.shard_leader(shard);
+            let is_local = shard_leader_opt == Some(local_id);
 
             handles.push(thread::spawn(move || {
                 if is_local {
                     backend.commit(&txn_id)
                 } else {
-                    rpc.remote_commit(local_id, &txn_id)
+                    let target = shard_leader_opt.unwrap_or(local_id);
+                    rpc.remote_commit(target, &txn_id)
                 }
             }));
         }
@@ -584,13 +590,15 @@ impl TwoPhaseCoordinator {
             let local_id = self.local_id;
             let rpc = Arc::clone(&self.rpc);
             let backend = Arc::clone(&self.local_backend);
-            let is_local = self.shard_router.shard_leader(shard) == Some(local_id);
+            let shard_leader_opt = self.shard_router.shard_leader(shard);
+            let is_local = shard_leader_opt == Some(local_id);
 
             handles.push(thread::spawn(move || {
                 if is_local {
                     backend.rollback(&txn_id)
                 } else {
-                    rpc.remote_rollback(local_id, &txn_id)
+                    let target = shard_leader_opt.unwrap_or(local_id);
+                    rpc.remote_rollback(target, &txn_id)
                 }
             }));
         }

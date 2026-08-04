@@ -83,10 +83,13 @@ impl QueryTracer {
         }
     }
 
-    /// 创建追踪上下文
-    pub fn create_context(&self, query: &str) -> TraceContext {
+    /// 创建追踪上下文（禁用时返回 None 避免无意义开销）
+    pub fn create_context(&self, query: &str) -> Option<TraceContext> {
+        if !self.enabled {
+            return None;
+        }
         self.trace_sequence.fetch_add(1, Ordering::Relaxed);
-        TraceContext::new(query.to_string())
+        Some(TraceContext::new(query.to_string()))
     }
 
     /// 启用追踪

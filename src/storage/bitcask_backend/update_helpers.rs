@@ -106,6 +106,28 @@ impl BitcaskBackend {
     ///
     /// 从 old_bytes 反序列化（或建空 Row），按字段顺序应用 updates，
     /// 返回 (row, sealed_bytes)。sealed_bytes 用于与新值做相等比较。
+    /// 16-🟠-3: per-key 分片锁，保证 Read-Modify-Write 原子性。
+    ///
+    /// 此前仅 `update_atomic_with_txn_impl`（$inc 等算子更新）持 per-key 锁，
+    /// 普通的 `update_with_txn_impl` / `update_binary_with_txn_impl` 不持锁。
+    /// 这导致并发对同一 (table, key) 的普通 update 也会丢失更新：
+    ///   线程A: get(k) → [v=1] → set(x=2) → insert
+    ///   线程B: get(k) → [v=1] → set(y=3) → insert   ← 覆盖 A 的 x=2
+    /// 抽成公共 helper，三个 update 路径统一调用，消除 RMW 竞态。
+    ///
+    /// 锁键格式 `"table\0key"`，与 atomic 路径一致；hash 到固定 2^16 分片，
+    /// 固定内存开销。返回的 guard 在调用方持有至 RMW 完成（insert 之后）。
+    pub(crate) fn lock_key_for_update(
+        &self,
+        table: &str,
+        key: i64,
+    ) -> parking_lot::MutexGuard<'_, ()> {
+        let lock_key = format!("{}\0{}", table, key);
+        let shard = (crate::storage::bitcask::index::hash_key(lock_key.as_bytes()) as usize)
+            % super::open::KEY_LOCK_SHARDS;
+        self.key_locks[shard].lock()
+    }
+
     pub(crate) fn assemble_binary_row(
         &self,
         table: &str,

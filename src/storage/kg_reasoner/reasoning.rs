@@ -15,6 +15,14 @@ use crate::storage::graph_store::VertexId;
 /// A-42 fix: 前向推理最大迭代次数不再是硬编码
 pub const DEFAULT_FORWARD_REASON_MAX_ITERATIONS: usize = 10;
 
+/// 审计 23 🔴-1：单条规则推理的绑定组合数硬上限。
+///
+/// `apply_rule` 对多前提规则做嵌套循环 join，绑定数随前提数指数增长 O(N^k)；
+/// 规则与图均来自 MCP 用户输入（`kg_forward_reason` 的 `rules` 字段 + `kg_add` 三元组），
+/// 全通配符前提会返回整张图。无上限时单个请求即可造成 CPU/内存资源 DoS。
+/// 此常量在 join 放大点截断，将单规则工作量限制为 ~MAX_RULE_BINDINGS × (单前提匹配数)。
+pub const MAX_RULE_BINDINGS: usize = 10_000;
+
 impl KnowledgeGraph {
     /// 添加推理规则
     pub fn add_rule(&mut self, rule: InferenceRule) {
@@ -69,14 +77,17 @@ impl KnowledgeGraph {
             return vec![];
         }
 
+        // 审计 23 🔴-1：首前提匹配数同样截断（全通配符前提会返回整张图）。
         let mut all_bindings: Vec<HashMap<String, String>> = first_matches
             .iter()
+            .take(MAX_RULE_BINDINGS)
             .map(|t| rule.premises[0].bindings(t))
             .collect();
 
+        let mut capped = false;
         for premise in &rule.premises[1..] {
             let mut new_bindings = Vec::new();
-            for binding in &all_bindings {
+            'outer: for binding in &all_bindings {
                 let concrete = self.bind_pattern(premise, binding);
                 let matches = self.query_immutable(&concrete);
                 for m in matches {
@@ -85,12 +96,28 @@ impl KnowledgeGraph {
                         new_binding.insert(k, v);
                     }
                     new_bindings.push(new_binding);
+                    // 嵌套循环 join 放大点截断，防止笛卡尔积 O(N^k) 资源 DoS。
+                    if new_bindings.len() >= MAX_RULE_BINDINGS {
+                        capped = true;
+                        break 'outer;
+                    }
                 }
             }
             all_bindings = new_bindings;
             if all_bindings.is_empty() {
                 return vec![];
             }
+            if capped {
+                break;
+            }
+        }
+
+        if capped {
+            tracing::warn!(
+                rule_name = %rule.name,
+                limit = MAX_RULE_BINDINGS,
+                "前向推理绑定数达到上限并截断（审计 23 🔴-1：防笛卡尔积 join DoS）"
+            );
         }
 
         all_bindings

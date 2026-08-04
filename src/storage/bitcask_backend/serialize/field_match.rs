@@ -51,12 +51,15 @@ pub fn raw_field_matches_binary_opt(
             Some(idx) => idx,
             None => return Some(false),
         };
-        if (bitmap >> field_idx) & 1 == 0 {
+        // 16-🟠-1: V2 bitmap 是 u64（最多 64 位）。field_idx >= 64 时（schema 演化到 >64 字段，
+        // 旧 V2 行留在磁盘）shift 越界：debug panic（DoS）/ release 读错 bit（数据损坏）。
+        // 与 fast_scan.rs:51 的 `i < 64 &&` 守卫一致。>= 64 的字段按 Null 处理。
+        if field_idx >= 64 || (bitmap >> field_idx) & 1 == 0 {
             return Some(matches!(op, FilterOp::IsNull(true)));
         }
         let mut pos = 16;
         for i in 0..field_idx {
-            if (bitmap >> i) & 1 == 1 {
+            if i < 64 && (bitmap >> i) & 1 == 1 {
                 if let Some(size) = skip_value(&data[pos..]) {
                     pos += size;
                 } else {

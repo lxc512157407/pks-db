@@ -26,6 +26,7 @@ use pks_db::storage::kg_reasoner::{KnowledgeGraph, Triple};
 use pks_db::storage::pax_backend::PaxBlock;
 use pks_db::storage::secure_record::{decode_record, is_secure_record};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ========== GraphRAG 社区检测安全防护验证 ==========
 
@@ -92,9 +93,9 @@ fn bughunt_r8_verify_pax_block_get_row_out_of_bounds() {
     let block = PaxBlock::rotate_from_rows(&rows, &field_names);
 
     // offset 越界 → None（不 panic）
-    assert!(block.get_row(0, &field_names).is_some());
-    assert!(block.get_row(1, &field_names).is_none());
-    assert!(block.get_row(9999, &field_names).is_none());
+    assert!(block.get_row(0, &Arc::new(field_names.clone())).is_some());
+    assert!(block.get_row(1, &Arc::new(field_names.clone())).is_none());
+    assert!(block.get_row(9999, &Arc::new(field_names.clone())).is_none());
 }
 
 /// 验证 PaxBlock::scan_rows 处理空块

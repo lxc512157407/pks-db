@@ -116,8 +116,7 @@ impl AuditLogBuffer {
 
 /// S-3 FIXED: 实例级审计日志管理器 — 支持多实例隔离
 ///
-/// 🟠-2 修复（07-protocol 审计）：新增可选文件持久化（append-only jsonl + fsync）。
-/// 默认纯内存（向后兼容）；启用后审计日志同时写入内存缓冲和磁盘文件。
+/// 实例级审计日志管理器（纯内存实现）。
 pub struct AuditLogManager {
     buffer: RwLock<AuditLogBuffer>,
 }
@@ -136,7 +135,7 @@ impl AuditLogManager {
         Self::default()
     }
 
-    /// 🟠-2：从 AuditConfig 创建（enabled=false 时返回纯内存实例）
+    /// 从 AuditConfig 创建（当前版本纯内存实现，config 参数保留用于后续持久化扩展）
     pub fn from_config(_config: &crate::config::AuditConfig) -> crate::error::PksResult<Self> {
         Ok(Self::new())
     }

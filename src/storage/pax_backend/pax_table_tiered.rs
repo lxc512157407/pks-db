@@ -99,12 +99,32 @@ impl super::PaxTable {
             block.columns.clear();
         }
 
-        let evicted = self.tiered.evict_over_budget();
-        if let Some(ref persistence) = self.persistence {
-            for warm in evicted {
-                if let Err(e) = persistence.write_block(warm.block_idx, &warm) {
-                    tracing::warn!(block = warm.block_idx, error = %e, "persist cold block failed");
+        // 🔴-1 修复（审计报告 24）：Warm→Cold 淘汰必须在持久化成功后才生效。
+        // 原实现 evict_over_budget 先把块移出 warm 并标 cold，随后：
+        //   - persistence == None → 整个 Vec 被 drop，数据静默永久丢失；
+        //   - write_block 返回 Err → warm 被消费、仅 warn 日志，数据丢失，且
+        //     cold_blocks 仍记录为 cold → 后续 cold→hot 读取吞错返回空/陈旧数据。
+        // 修复：(a) 没有 cold 持久化后端时不淘汰（宁可 warm 超预算，不可丢数据）；
+        //       (b) write_block 失败时用 add_warm 回滚淘汰（add_warm 会移除 cold 标记）。
+        if self.persistence.is_some() {
+            let evicted = self.tiered.evict_over_budget();
+            let mut rollback = Vec::new();
+            if let Some(ref persistence) = self.persistence {
+                for warm in evicted {
+                    if let Err(e) = persistence.write_block(warm.block_idx, &warm) {
+                        tracing::warn!(
+                            block = warm.block_idx,
+                            error = %e,
+                            "persist cold block failed; 回滚淘汰，块保留在 warm 层"
+                        );
+                        rollback.push(warm);
+                    }
                 }
+            }
+            // 回滚：write_block 失败的块重新放回 warm 层并移除 cold 标记。
+            // （延迟到 persistence 借用释放后再可变借用 self.tiered。）
+            for warm in rollback {
+                self.tiered.add_warm(warm.block_idx, warm);
             }
         }
     }

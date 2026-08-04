@@ -133,8 +133,19 @@ where
             }
 
             let temp_name = "__verify_source";
+            // 🟠-1 修复（03-mcp 审计）：文件模式必须走 validate_import_path（canonicalize + PKS_IMPORT_DIR 白名单），
+            // 防止认证后任意文件读（/etc/shadow、应用密钥等）。
+            let safe_path = match crate::datafusion::validate_import_path(path) {
+                Ok(p) => p.display().to_string(),
+                Err(e) => {
+                    return Ok(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &err(&format!("invalid migration source path: {e}")),
+                    ))
+                }
+            };
             if let Err(e) = ctx
-                .register_external_file(temp_name, path, format)
+                .register_external_file(temp_name, &safe_path, format)
                 .await
             {
                 return Ok(json_response(
@@ -304,6 +315,7 @@ where
         enable_vectorized_write: perf.enable_vectorized_write,
         enable_encryption: perf.enable_encryption,
         enable_checksum: perf.enable_checksum,
+        field_mappings: Vec::new(),
         created_at: chrono::Utc::now().to_rfc3339(),
         started_at: None,
         completed_at: None,

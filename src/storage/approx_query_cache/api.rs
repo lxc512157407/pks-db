@@ -33,14 +33,15 @@ impl ApproxQueryCache {
         fields: &[String],
     ) -> Option<(Vec<u8>, u64)> {
         let key = query_fingerprint(table, filters, fields);
-        if let Ok(mut cache) = self.cache.write() {
-            if let Some(result) = cache.get_and_touch(&key) {
-                return Some(result);
-            }
-            let features = ApproxCache::filters_to_features(filters);
-            if let Some(result) = cache.semantic_lookup(table, &features) {
-                return Some(result);
-            }
+        // 🟠-2 修复（审计报告 27）：锁中毒时不再静默跳过（否则读路径永久 miss），
+        // 通过 into_inner() 恢复守卫——ApproxCache 无危险的半完成状态。
+        let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
+        if let Some(result) = cache.get_and_touch(&key) {
+            return Some(result);
+        }
+        let features = ApproxCache::filters_to_features(filters);
+        if let Some(result) = cache.semantic_lookup(table, &features) {
+            return Some(result);
         }
         None
     }
@@ -68,9 +69,8 @@ impl ApproxQueryCache {
             }
         };
         let feature_vec = ApproxCache::filters_to_features(filters);
-        if let Ok(mut cache) = self.cache.write() {
-            cache.put_binary(key, binary, total, feature_vec);
-        }
+        let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
+        cache.put_binary(key, binary, total, feature_vec);
 
         let mut tables = self
             .registered_tables
@@ -79,9 +79,8 @@ impl ApproxQueryCache {
         if !tables.iter().any(|t| t == table) {
             let cache_arc = Arc::clone(&self.cache);
             let _observer_id = observers.register_observer(table, move |event| {
-                if let Ok(mut cache) = cache_arc.write() {
-                    cache.invalidate_table(&event.table);
-                }
+                let mut cache = cache_arc.write().unwrap_or_else(|p| p.into_inner());
+                cache.invalidate_table(&event.table);
             });
             tables.push(table.to_string());
         }
@@ -89,32 +88,31 @@ impl ApproxQueryCache {
 
     /// 失效指定表的所有缓存。
     pub fn invalidate_table(&self, table: &str) {
-        if let Ok(mut cache) = self.cache.write() {
-            cache.invalidate_table(table);
-        }
+        // 🟠-2 修复（审计报告 27）：失效路径中毒时静默跳过 → 陈旧读持续到 TTL。
+        // 这是最危险的 fail-open，必须恢复守卫执行失效。
+        let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
+        cache.invalidate_table(table);
     }
 
     /// 缓存统计 → (entries, total_hits)。
     pub fn stats(&self) -> (usize, u64) {
-        match self.cache.read() {
-            Ok(cache) => cache.stats(),
-            _ => (0, 0),
-        }
+        self.cache
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .stats()
     }
 
     /// 配置缓存参数。
     pub fn configure(&self, ttl_secs: u64, max_entries: usize) {
-        if let Ok(mut cache) = self.cache.write() {
-            cache.default_ttl = ttl_secs;
-            cache.max_entries = max_entries;
-        }
+        let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
+        cache.default_ttl = ttl_secs;
+        cache.max_entries = max_entries;
     }
 
     /// 清空全部近似查询缓存。
     pub fn clear(&self) {
-        if let Ok(mut cache) = self.cache.write() {
-            cache.clear();
-        }
+        let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
+        cache.clear();
     }
 }
 

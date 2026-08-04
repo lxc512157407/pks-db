@@ -27,9 +27,25 @@ pub fn extract_filters_from_query(
 pub fn extract_filters_from_expr(
     expr: &Expr,
 ) -> Result<HashMap<String, serde_json::Value>, String> {
+    const MAX_EXPR_DEPTH: usize = 100;
+    if expr_depth(expr) > MAX_EXPR_DEPTH {
+        return Err(format!("WHERE 表达式嵌套过深 (>{})，交 DataFusion 处理", MAX_EXPR_DEPTH));
+    }
     let mut filters = HashMap::new();
     translate_expr_to_filters(expr, &mut filters)?;
     Ok(filters)
+}
+
+/// 计算表达式递归深度
+fn expr_depth(expr: &Expr) -> usize {
+    match expr {
+        Expr::BinaryOp { left, right, .. } => {
+            1 + std::cmp::max(expr_depth(left), expr_depth(right))
+        }
+        Expr::UnaryOp { expr, .. } => 1 + expr_depth(expr),
+        Expr::Nested(e) => 1 + expr_depth(e),
+        _ => 1,
+    }
 }
 
 /// 递归转译表达式为 filters

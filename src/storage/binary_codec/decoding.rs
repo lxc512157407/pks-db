@@ -184,8 +184,22 @@ fn skip_value_depth(bytes: &[u8], depth: u32) -> Option<usize> {
     let tag = bytes[0];
     match tag {
         0x00 => Some(1),
-        0x01 => Some(2),
-        0x02..=0x04 => Some(9),
+        // 审计20 🟠-1 修复：镜像 decode_value 守卫。原对 0x01/0x02-04 直接返回 Some(2)/Some(9)
+        // 不校验缓冲长度（String 分支已修 BUG-6），截断标签致 consumed>len → 调用方越界 panic。
+        0x01 => {
+            if bytes.len() >= 2 {
+                Some(2)
+            } else {
+                None
+            }
+        }
+        0x02..=0x04 => {
+            if bytes.len() >= 9 {
+                Some(9)
+            } else {
+                None
+            }
+        }
         0x05 => {
             if bytes.len() < 5 {
                 None

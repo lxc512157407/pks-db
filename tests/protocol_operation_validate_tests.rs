@@ -248,7 +248,7 @@ fn response_ok_with_warnings() {
 
 #[test]
 fn response_dry_run_valid() {
-    let r = DsqpResponse::dry_run_result(true, vec![], vec![]);
+    let r = DsqpResponse::dry_run_result(true, vec![], vec![]), "test_table");
     assert_eq!(r.status, "success");
     assert_eq!(r.valid, Some(true));
     assert!(r.error.is_none());
@@ -257,7 +257,7 @@ fn response_dry_run_valid() {
 
 #[test]
 fn response_dry_run_invalid_empty_errors() {
-    let r = DsqpResponse::dry_run_result(false, vec![], vec![]);
+    let r = DsqpResponse::dry_run_result(false, vec![], vec![]), "test_table");
     assert_eq!(r.status, "error");
     assert_eq!(r.valid, Some(false));
     assert_eq!(r.error.as_deref(), Some("Validation failed"));
@@ -271,7 +271,7 @@ fn response_dry_run_invalid_with_errors() {
         json!({"issue": "missing"}),
         json!({"issue": "type"}),
     ];
-    let r = DsqpResponse::dry_run_result(false, errs, vec![]);
+    let r = DsqpResponse::dry_run_result(false, errs, vec![]), "test_table");
     let msg = r.error.unwrap();
     assert!(msg.contains("3 errors")); // plural
     assert!(msg.contains("bad field"));
@@ -281,7 +281,7 @@ fn response_dry_run_invalid_with_errors() {
 #[test]
 fn response_dry_run_invalid_single_error_singular() {
     let errs: Vec<Value> = vec![json!({"issue": "solo"})];
-    let r = DsqpResponse::dry_run_result(false, errs, vec![]);
+    let r = DsqpResponse::dry_run_result(false, errs, vec![]), "test_table");
     let msg = r.error.unwrap();
     assert!(msg.contains("1 error")); // 单数（无 's'）
     assert!(!msg.contains("1 errors"));
@@ -293,7 +293,7 @@ fn response_dry_run_invalid_more_than_five_truncates() {
     let errs: Vec<Value> = (0..6)
         .map(|i| json!({"issue": format!("e{}", i)}))
         .collect();
-    let r = DsqpResponse::dry_run_result(false, errs, vec![]);
+    let r = DsqpResponse::dry_run_result(false, errs, vec![]), "test_table");
     let msg = r.error.unwrap();
     assert!(msg.contains("+1 more"));
     // 第 6 条详情不应出现（被截断）
@@ -304,7 +304,7 @@ fn response_dry_run_invalid_more_than_five_truncates() {
 fn response_dry_run_missing_issue_uses_placeholder() {
     // 错误对象无 issue 字段 → unwrap_or("?")
     let errs: Vec<Value> = vec![json!({"code": 1})];
-    let r = DsqpResponse::dry_run_result(false, errs, vec![]);
+    let r = DsqpResponse::dry_run_result(false, errs, vec![]), "test_table");
     let msg = r.error.unwrap();
     assert!(msg.contains('?'));
 }

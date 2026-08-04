@@ -1,0 +1,166 @@
+/// 全表扫描和投影扫描实现
+use crate::error::{PksError, PksResult};
+use crate::storage::bitcask_backend::open::BitcaskBackend;
+use crate::storage::bitcask_backend::serialize::{
+    deserialize_row_projected_opt, deserialize_row_with_graph,
+};
+use crate::storage::bitcask_backend::utils::get_field_names;
+use crate::storage::pks_backend::Row;
+use std::sync::Arc;
+
+#[allow(dead_code)]
+impl BitcaskBackend {
+    pub(crate) fn scan_impl(&self, table: &str) -> PksResult<Vec<Row>> {
+        // 注意：drop_table 后底层 namespace 数据仍存在（由 GC 回收）。
+        // 表存在性校验由 executor 层（execute_select/execute_drop_table 维护的 entity_graph）负责，
+        // 此处不在 storage 层重复检查，避免与 storage 层 entity_graph 同步时序冲突引发回归。
+        // 注意：此处不提前走 record_cache 短路返回。record_cache 仅由 get/insert/update 维护，
+        // 对 scan 场景不完整（scan 本身不写 cache），短路会丢行。
+        let shared_fn = get_field_names(table, &self.entity_graph_arc());
+        let capacity = self.engine.count(table).unwrap_or(0) as usize;
+        if capacity == 0 {
+            return Ok(Vec::new());
+        }
+        // Bug修复：并发场景下 record_count 可能虚高（并发 insert 同 key 多线程都走 Inserted 分支），
+        // 导致 with_capacity 收到超过 isize::MAX 的值而 panic（capacity overflow）。
+        // 此处预分配仅为性能优化，用真实值或保守上限的较小者，避免 panic。
+        let safe_capacity = capacity.min(1_048_576);
+        let mut rows: Vec<Row> = Vec::with_capacity(safe_capacity);
+
+        // 正确性优先：顺序扫描 live value 视图，避免 direct index 残留旧 offset 导致漏读。
+        // 使用 deserialize_row_with_graph 统一处理 V2/V3/自描述格式，避免 fast_scan_row
+        // 遗漏 V3（schema-aware 无 tag）数据。
+        self.engine
+            .for_each_value(table, |value_bytes| {
+                if let Ok(plain) = self.open_value_bytes(value_bytes) {
+                    if let Some(row) = deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()) {
+                        rows.push(row);
+                    }
+                }
+            })
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        rows.sort_unstable_by_key(|r| r.key);
+        Ok(rows)
+    }
+
+    pub(crate) fn scan_projected_impl(
+        &self,
+        table: &str,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
+        if fields.is_empty() {
+            return self.scan_impl(table);
+        }
+        let shared_fn = get_field_names(table, &self.entity_graph_arc());
+        let field_indices: Vec<usize> = fields
+            .iter()
+            .filter_map(|f| shared_fn.iter().position(|s| s == f))
+            .collect();
+        if field_indices.is_empty() {
+            return Ok(Vec::new());
+        }
+        let projected_fn: Arc<Vec<String>> = Arc::new(
+            field_indices
+                .iter()
+                .map(|&i| shared_fn[i].clone())
+                .collect(),
+        );
+        let capacity = self.engine.count(table).unwrap_or(0) as usize;
+        if capacity == 0 {
+            return Ok(Vec::new());
+        }
+        // Bug修复：同 scan_impl，并发下 record_count 虚高可能触发 capacity overflow。
+        let safe_capacity = capacity.min(1_048_576);
+        let mut rows: Vec<Row> = Vec::with_capacity(safe_capacity);
+        let pf = &projected_fn;
+        let fi = &field_indices;
+        let sf = &shared_fn;
+
+        // 与 scan_impl 保持一致，基于 live value 视图投影，避免 direct index 旧 offset 漏读。
+        self.engine
+            .for_each_value(table, |value_bytes| {
+                if let Ok(plain) = self.open_value_bytes(value_bytes) {
+                    if let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
+                        rows.push(row);
+                    }
+                }
+            })
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        rows.sort_unstable_by_key(|r| r.key);
+        Ok(rows)
+    }
+
+    pub(crate) fn scan_raw_impl(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
+        if self.secure_provider.is_none() {
+            if let Ok(result) = self.engine.scan_raw_direct(table) {
+                return Ok(result);
+            }
+        }
+        let mut result: Vec<(i64, Vec<u8>)> = Vec::new();
+        self.engine
+            .for_each_value(table, |value_bytes| {
+                let opened = self.open_value_bytes(value_bytes);
+                let value_bytes = opened.as_deref().unwrap_or(value_bytes);
+                // 铁律 9 修复：必须同时识别 FORMAT_BINCODE 与 FORMAT_V2。
+                // 两种格式的物理布局一致：[format 1B][key 8B][payload]，因此 key/raw
+                // 提取逻辑相同。此前仅检查 FORMAT_BINCODE，导致所有 schema-aware 写入
+                // （serialize_row_safe 在 schema 已注册时产出 FORMAT_V2）被静默丢弃，
+                // scan_raw 对含数据表恒返回空。与 scan_direct_foreach 的快路径
+                // （process_inline_insert/process_vlog_insert）保持格式覆盖一致。
+                if !value_bytes.is_empty()
+                    && (value_bytes[0] == crate::storage::bitcask::format::FORMAT_BINCODE
+                        || value_bytes[0] == crate::storage::bitcask::format::FORMAT_V2
+                        || value_bytes[0] == crate::storage::binary_codec::FORMAT_V3)
+                    && value_bytes.len() > 9
+                {
+                    if let Ok(key_bytes) = value_bytes[1..9].try_into() {
+                        let key = i64::from_le_bytes(key_bytes);
+                        let raw = value_bytes[9..].to_vec();
+                        result.push((key, raw));
+                    }
+                } else if !value_bytes.is_empty() {
+                    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(value_bytes) {
+                        if let Some(key) = val.get("key").and_then(|k| k.as_i64()) {
+                            result.push((key, value_bytes.to_vec()));
+                        }
+                    }
+                }
+            })
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        result.sort_unstable_by_key(|(k, _)| *k);
+        Ok(result)
+    }
+
+    /// 带格式字节的原始扫描：返回 (key, fmt, payload)
+    ///
+    /// 用于 rotate_hot_to_cold 直解路径，需要 fmt 区分 V2 / 自描述格式。
+    pub(crate) fn scan_raw_fmt_impl(&self, table: &str) -> PksResult<Vec<(i64, u8, Vec<u8>)>> {
+        // rotate 专用路径：key_index 是 HashMap，block 内 key 不需要排序。
+        // 去掉 sort 省 O(N log N)，10 万行约省 15-30ms。
+        if self.secure_provider.is_none() {
+            if let Ok(result) = self.engine.scan_raw_fmt_direct(table) {
+                return Ok(result);
+            }
+        }
+        let mut result: Vec<(i64, u8, Vec<u8>)> = Vec::new();
+        self.engine
+            .for_each_value(table, |value_bytes| {
+                let opened = self.open_value_bytes(value_bytes);
+                let value_bytes = opened.as_deref().unwrap_or(value_bytes);
+                if !value_bytes.is_empty()
+                    && (value_bytes[0] == crate::storage::bitcask::format::FORMAT_BINCODE
+                        || value_bytes[0] == crate::storage::bitcask::format::FORMAT_V2)
+                    && value_bytes.len() > 9
+                {
+                    if let Ok(key_bytes) = value_bytes[1..9].try_into() {
+                        let key = i64::from_le_bytes(key_bytes);
+                        let fmt = value_bytes[0];
+                        let raw = value_bytes[9..].to_vec();
+                        result.push((key, fmt, raw));
+                    }
+                }
+            })
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        Ok(result)
+    }
+}

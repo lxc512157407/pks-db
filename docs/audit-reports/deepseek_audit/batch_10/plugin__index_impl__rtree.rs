@@ -1,0 +1,230 @@
+//! R-Tree 索引插件
+//!
+//! 第一个走升级后 IndexPlugin trait 的"真索引插件"。
+//! 后续 HNSW/DiskANN 逐步迁移到此 trait。
+//!
+//! 支持的列类型：TypedColumn::Point、TypedColumn::Rect
+//! 查询能力：窗口查询、包含查询、KNN、半径查询
+
+use std::any::Any;
+
+use crate::error::PksResult;
+use crate::plugin::index::{IndexCapability, IndexHit, IndexPlugin, IndexQuery};
+use crate::plugin::registry::Plugin;
+use crate::plugin::types::PluginCategory;
+use crate::storage::columnar_store::types::TypedColumn;
+use crate::storage::rtree::geom::Mbr;
+use crate::storage::rtree::types::{RTreeConfig, RTreeIndex, RowId};
+
+/// R-Tree 索引插件
+pub struct RTreeIndexPlugin {
+    config: RTreeConfig,
+}
+
+impl RTreeIndexPlugin {
+    /// 使用指定配置创建
+    pub fn new(config: RTreeConfig) -> Self {
+        Self { config }
+    }
+
+    /// 使用默认配置创建
+    pub fn new_default() -> Self {
+        Self::new(RTreeConfig::default())
+    }
+}
+
+impl Plugin for RTreeIndexPlugin {
+    fn name(&self) -> &str {
+        "index:pks.rtree"
+    }
+
+    fn version(&self) -> (u32, u32, u32) {
+        (0, 1, 0)
+    }
+
+    fn category(&self) -> PluginCategory {
+        PluginCategory::Index
+    }
+
+    fn as_index_plugin(&self) -> Option<&dyn IndexPlugin> {
+        Some(self)
+    }
+}
+
+/// 能力常量（const，避免每次调用分配）
+static CAPABILITIES: &[IndexCapability] = &[
+    IndexCapability::Build,
+    IndexCapability::Search,
+    IndexCapability::Knn,
+];
+
+static SUPPORTED_TYPES: &[&str] = &["point", "rect"];
+
+impl IndexPlugin for RTreeIndexPlugin {
+    fn index_type(&self) -> &str {
+        "rtree"
+    }
+
+    fn capabilities(&self) -> &'static [IndexCapability] {
+        CAPABILITIES
+    }
+
+    fn supported_column_types(&self) -> &'static [&'static str] {
+        SUPPORTED_TYPES
+    }
+
+    fn build(
+        &self,
+        column: &TypedColumn,
+        row_ids: &[u64],
+    ) -> PksResult<Box<dyn Any + Send + Sync>> {
+        let tree = match column {
+            TypedColumn::Point(points) => {
+                RTreeIndex::build_from_points(points, row_ids, self.config.clone())
+            }
+            TypedColumn::Rect(rects) => {
+                RTreeIndex::build_from_rects(rects, row_ids, self.config.clone())
+            }
+            other => {
+                return Err(crate::error::PksError::StorageError(format!(
+                    "R-Tree 仅支持 Point/Rect 列，实际为 {:?}",
+                    other.column_type()
+                )));
+            }
+        };
+        Ok(Box::new(tree))
+    }
+
+    fn search(
+        &self,
+        index: &dyn Any,
+        query: &IndexQuery<'_>,
+    ) -> PksResult<Vec<IndexHit>> {
+        let tree = index
+            .downcast_ref::<RTreeIndex>()
+            .ok_or_else(|| {
+                crate::error::PksError::StorageError(
+                    "索引类型不匹配，期望 RTreeIndex".into(),
+                )
+            })?;
+
+        // 按查询类型分派
+        if let Some(rect) = query.query_mbr {
+            // 窗口查询
+            let mbr = Mbr::from_rect(rect);
+            let hits: Vec<RowId> = tree.search_window(&mbr);
+            Ok(hits
+                .into_iter()
+                .map(|id| IndexHit {
+                    row_id: id,
+                    score: None,
+                })
+                .collect())
+        } else if let Some(point) = query.query_point {
+            if let Some(k) = query.top_k {
+                // KNN
+                let hits = tree.search_knn([point[0] as f32, point[1] as f32], k);
+                Ok(hits
+                    .into_iter()
+                    .map(|(id, score)| IndexHit {
+                        row_id: id,
+                        score: Some(score),
+                    })
+                    .collect())
+            } else if let Some(r) = query.radius {
+                // 半径查询
+                let hits =
+                    tree.search_radius([point[0] as f32, point[1] as f32], r);
+                Ok(hits
+                    .into_iter()
+                    .map(|(id, score)| IndexHit {
+                        row_id: id,
+                        score: Some(score),
+                    })
+                    .collect())
+            } else {
+                // 包含查询
+                let hits = tree.search_contains([point[0] as f32, point[1] as f32]);
+                Ok(hits
+                    .into_iter()
+                    .map(|id| IndexHit {
+                        row_id: id,
+                        score: None,
+                    })
+                    .collect())
+            }
+        } else {
+            Err(crate::error::PksError::StorageError(
+                "R-Tree 查询需要 query_mbr 或 query_point".into(),
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::registry::PluginRegistry;
+    use std::sync::Arc;
+
+    #[test]
+    fn test_plugin_metadata() {
+        let plugin = RTreeIndexPlugin::new_default();
+        assert_eq!(plugin.name(), "index:pks.rtree");
+        assert_eq!(plugin.version(), (0, 1, 0));
+        assert_eq!(plugin.category(), PluginCategory::Index);
+        assert_eq!(plugin.index_type(), "rtree");
+        assert!(plugin.capabilities().contains(&IndexCapability::Build));
+        assert!(plugin.capabilities().contains(&IndexCapability::Search));
+        assert!(plugin.capabilities().contains(&IndexCapability::Knn));
+        assert!(plugin.supported_column_types().contains(&"point"));
+        assert!(plugin.supported_column_types().contains(&"rect"));
+    }
+
+    #[test]
+    fn test_plugin_registration() {
+        let registry = PluginRegistry::new();
+        registry
+            .register(Arc::new(RTreeIndexPlugin::new_default()))
+            .expect("R-Tree 插件注册应成功");
+        assert!(registry.contains("index:pks.rtree"));
+    }
+
+    #[test]
+    fn test_plugin_build_and_search_points() {
+        let plugin = RTreeIndexPlugin::new_default();
+
+        // 构建测试数据
+        let points = vec![
+            [0.0, 0.0],
+            [1.0, 1.0],
+            [2.0, 2.0],
+            [3.0, 3.0],
+            [5.0, 5.0],
+        ];
+        let row_ids: Vec<u64> = vec![0, 1, 2, 3, 4];
+        let column = TypedColumn::Point(points.clone());
+
+        // build
+        let index = plugin.build(&column, &row_ids).expect("build 应成功");
+
+        // 窗口查询
+        let query = IndexQuery {
+            column: &column,
+            query_mbr: Some([0.0, 0.0, 2.5, 2.5]),
+            query_point: None,
+            top_k: None,
+            radius: None,
+        };
+        let hits = plugin.search(index.as_ref(), &query).expect("search 应成功");
+        assert_eq!(hits.len(), 3); // (0,0)(1,1)(2,2)
+    }
+
+    #[test]
+    fn test_plugin_build_rejects_wrong_type() {
+        let plugin = RTreeIndexPlugin::new_default();
+        let column = TypedColumn::I32(vec![1, 2, 3]);
+        let result = plugin.build(&column, &[0, 1, 2]);
+        assert!(result.is_err());
+    }
+}

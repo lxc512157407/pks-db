@@ -31,6 +31,8 @@ impl PksEngine {
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
             camal_cache: std::sync::OnceLock::new(),
+            // 🔴-2: compact 互斥锁初始化
+            compact_lock: std::sync::Mutex::new(()),
         };
         engine.recover_runtime_state()?;
         Ok(engine)
@@ -181,6 +183,8 @@ impl PksEngine {
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
             camal_cache: std::sync::OnceLock::new(),
+            // 🔴-2: compact 互斥锁初始化
+            compact_lock: std::sync::Mutex::new(()),
         })
     }
 }

@@ -479,11 +479,55 @@ impl ReplicationCoordinator {
         let max_index = entries.iter().map(|e| e.index).max().unwrap_or(0);
         let max_term = entries.iter().map(|e| e.term).max().unwrap_or(0);
 
+        // C1: 崩溃恢复时过滤未提交事务，消除幻影数据。
+        //
+        // 根因：apply_wal_entry 的 Insert/Update/Delete 分支不读 txn_id，
+        // 无条件落盘（state_machine.rs:378-437）。崩溃前已 fsync 但未 Commit 的事务，
+        // 重放后会变成永久数据 → 幻影行。
+        //
+        // 解法（恢复时分析过滤，热路径不动）：
+        //   第一遍扫描全部 entries，收集所有 Commit 的 txn_id → committed 集合；
+        //   第二遍重放时，DML/DDL 条目（会落真实数据/建表删表）若 txn_id 不在 committed
+        //   且非 0（0=系统操作），则跳过。Begin/Commit/Abort/Checkpoint/CLR 是事务边界
+        //   标记，本身不落业务数据，必须保留重放。
+        use crate::storage::wal::WalOpType;
+        let is_data_mutation = |op: WalOpType| {
+            matches!(
+                op,
+                WalOpType::Insert
+                    | WalOpType::Update
+                    | WalOpType::Delete
+                    | WalOpType::CreateTable
+                    | WalOpType::DropTable
+            )
+        };
+        let mut committed: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut skipped_uncommitted = 0usize;
+        for entry in &entries {
+            if entry.wal_entry.op_type == WalOpType::Commit {
+                committed.insert(entry.wal_entry.txn_id);
+            }
+        }
+
         // 重放未 Apply 的条目（index > sm_applied.index）
         let mut applied_count = 0;
         for entry in &entries {
             if entry.index <= sm_applied.index {
                 continue; // 已 Apply，跳过
+            }
+            // C1: 过滤未提交事务的数据变更（txn_id=0 是系统操作，不过滤）
+            let op = entry.wal_entry.op_type;
+            let txn_id = entry.wal_entry.txn_id;
+            if is_data_mutation(op) && txn_id != 0 && !committed.contains(&txn_id) {
+                skipped_uncommitted += 1;
+                tracing::warn!(
+                    index = entry.index,
+                    txn_id,
+                    op = ?op,
+                    table = %entry.wal_entry.table,
+                    "崩溃恢复跳过未提交事务的数据变更（避免幻影数据）"
+                );
+                continue;
             }
             if let Err(e) = self.state_machine.apply(entry) {
                 tracing::warn!(
@@ -519,9 +563,10 @@ impl ReplicationCoordinator {
         tracing::info!(
             total_entries = entries.len(),
             applied_count,
+            skipped_uncommitted,
             max_index,
             max_term,
-            "从 raft_log.dat 崩溃恢复完成"
+            "从 raft_log.dat 崩溃恢复完成（未提交事务数据变更已过滤）"
         );
 
         applied_count
@@ -1422,5 +1467,123 @@ mod tests {
         assert_eq!(r2[0].1, 2, "第二批 index = 2");
         assert!(coord.is_leader(), "单节点应为 Leader");
         assert_eq!(coord.commit_index(), 2, "单节点 commit_index 应推进到 2");
+    }
+
+    // ─── C1: 幻影数据过滤测试 ────────────────────────────────────────────
+
+    /// C1 回归测试：崩溃恢复必须跳过未提交事务的数据变更。
+    ///
+    /// 场景：
+    /// 1. 事务 A（txn_id=100）：Begin + Insert + Commit  → 已提交，恢复后必须 Apply
+    /// 2. 事务 B（txn_id=200）：Begin + Insert（无 Commit）→ 未提交，恢复后必须跳过
+    /// 3. 事务 C（txn_id=300）：Begin + Insert + Abort    → 显式回滚，恢复后必须跳过
+    /// 4. 系统操作（txn_id=0）：Insert                   → 非事务性，恢复后必须 Apply
+    ///
+    /// 共 8 条 entry。恢复时应 Apply：A 的 Insert(1) + C 的 Commit 不存在所以...
+    /// 预期 Apply 数 = A_insert(1) + 系统op(1) + Begin/Commit/Abort 控制记录(4) = 6
+    /// 预期跳过数 = B_insert(1) + C_insert(1) = 2（事务 B、C 的数据变更被过滤）
+    #[test]
+    fn crash_recovery_filters_uncommitted_transactions() {
+        use crate::distributed::raft_log::RaftLogStore;
+        use tempfile::TempDir;
+
+        let dir = TempDir::new().unwrap();
+
+        // ─── Phase 1：写入 + fsync + "崩溃" ───
+        let log_store = RaftLogStore::open(dir.path()).unwrap();
+        let coord1 = ReplicationCoordinator::with_persistence(
+            ClusterConfig::single_node(),
+            Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>,
+            Arc::new(PksDbStateMachine::new(Arc::new(MockStorage))),
+            Arc::new(HlcClock::new(NodeId::new(1))),
+            Some(log_store),
+            None,
+        );
+
+        let entries = vec![
+            // 事务 A（txn_id=100）：已提交
+            WalEntry::new(1, 100, 0, WalOpType::Begin, "t".into(), 0, vec![]),
+            WalEntry::new(2, 100, 1, WalOpType::Insert, "t".into(), 10, vec![100]),
+            WalEntry::new(3, 100, 2, WalOpType::Commit, "t".into(), 0, vec![]),
+            // 事务 B（txn_id=200）：未提交（崩溃前未写 Commit）
+            WalEntry::new(4, 200, 0, WalOpType::Begin, "t".into(), 0, vec![]),
+            WalEntry::new(5, 200, 4, WalOpType::Insert, "t".into(), 20, vec![200]),
+            // 事务 C（txn_id=300）：显式 Abort（Begin + Insert + Abort，无 Commit）
+            WalEntry::new(6, 300, 0, WalOpType::Begin, "t".into(), 0, vec![]),
+            WalEntry::new(7, 300, 6, WalOpType::Insert, "t".into(), 30, vec![300]),
+            WalEntry::new(8, 300, 7, WalOpType::Abort, "t".into(), 0, vec![]),
+        ];
+        coord1.replicate_batch(entries, AckLevel::Majority).unwrap();
+        drop(coord1); // "崩溃"
+
+        // ─── Phase 2：重启 + 恢复 ───
+        let log_store2 = RaftLogStore::open(dir.path()).unwrap();
+        let coord2 = ReplicationCoordinator::with_persistence(
+            ClusterConfig::single_node(),
+            Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>,
+            Arc::new(PksDbStateMachine::new(Arc::new(MockStorage))),
+            Arc::new(HlcClock::new(NodeId::new(1))),
+            Some(log_store2),
+            None,
+        );
+
+        let applied = coord2.recover_from_log_store();
+
+        // 8 条 entry 中：
+        //   跳过 = B_insert(1) + C_insert(1) = 2（未提交事务的数据变更）
+        //   Apply = 8 - 2 = 6（含控制记录 Begin/Commit/Abort + A 的 Insert）
+        assert_eq!(
+            applied, 6,
+            "应 Apply 6 条（8 总 - 2 未提交数据变更），实际 {}",
+            applied
+        );
+        assert_eq!(
+            coord2.inner.lock().next_log_index,
+            9,
+            "next_log_index 应为 9（所有 8 条都已 fsync）"
+        );
+    }
+
+    /// C1 边界：txn_id=0 的系统操作（非事务性）不应被过滤。
+    ///
+    /// ColdBlockEviction 等系统操作用 txn_id=0，即使没有 Commit 也必须重放。
+    #[test]
+    fn crash_recovery_keeps_system_operations_txn_id_zero() {
+        use crate::distributed::raft_log::RaftLogStore;
+        use tempfile::TempDir;
+
+        let dir = TempDir::new().unwrap();
+        let log_store = RaftLogStore::open(dir.path()).unwrap();
+        let coord1 = ReplicationCoordinator::with_persistence(
+            ClusterConfig::single_node(),
+            Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>,
+            Arc::new(PksDbStateMachine::new(Arc::new(MockStorage))),
+            Arc::new(HlcClock::new(NodeId::new(1))),
+            Some(log_store),
+            None,
+        );
+
+        // 3 条系统操作（txn_id=0），无 Commit
+        let entries = vec![
+            WalEntry::new(1, 0, 0, WalOpType::Insert, "t".into(), 1, vec![1]),
+            WalEntry::new(2, 0, 0, WalOpType::Insert, "t".into(), 2, vec![2]),
+            WalEntry::new(3, 0, 0, WalOpType::Insert, "t".into(), 3, vec![3]),
+        ];
+        coord1.replicate_batch(entries, AckLevel::Majority).unwrap();
+        drop(coord1);
+
+        let log_store2 = RaftLogStore::open(dir.path()).unwrap();
+        let coord2 = ReplicationCoordinator::with_persistence(
+            ClusterConfig::single_node(),
+            Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>,
+            Arc::new(PksDbStateMachine::new(Arc::new(MockStorage))),
+            Arc::new(HlcClock::new(NodeId::new(1))),
+            Some(log_store2),
+            None,
+        );
+
+        let applied = coord2.recover_from_log_store();
+        // txn_id=0 不过滤，3 条全部 Apply
+        assert_eq!(applied, 3, "txn_id=0 的系统操作不应被过滤");
     }
 }

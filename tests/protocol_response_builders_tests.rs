@@ -145,7 +145,7 @@ fn ok_with_warnings_multiple_preserves_order_and_data() {
 #[test]
 fn dry_run_result_valid_true_produces_success() {
     // Act
-    let resp = DsqpResponse::dry_run_result(true, vec![], vec![]);
+    let resp = DsqpResponse::dry_run_result(true, vec![], vec![]), "test_table");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -164,7 +164,7 @@ fn dry_run_result_valid_true_preserves_warnings() {
     let warnings = vec![DsqpWarning::result_truncated(50)];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(true, vec![], warnings);
+    let resp = DsqpResponse::dry_run_result(true, vec![], warnings), "test_table");
 
     // Assert
     assert_eq!(resp.valid, Some(true));
@@ -180,7 +180,7 @@ fn dry_run_result_valid_true_preserves_warnings() {
 #[test]
 fn dry_run_result_invalid_empty_errors_uses_generic_message() {
     // Act
-    let resp = DsqpResponse::dry_run_result(false, vec![], vec![]);
+    let resp = DsqpResponse::dry_run_result(false, vec![], vec![]), "test_table");
 
     // Assert
     assert_eq!(resp.status, "error");
@@ -205,7 +205,7 @@ fn dry_run_result_invalid_single_error_uses_singular() {
     let errors = vec![json!({"issue": "missing field 'name'"})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
 
     // Assert — "1 error" 单数
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -229,7 +229,7 @@ fn dry_run_result_invalid_two_errors_uses_plural() {
     let errors = vec![json!({"issue": "err1"}), json!({"issue": "err2"})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
 
     // Assert — "2 errors" 复数
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -256,7 +256,7 @@ fn dry_run_result_five_errors_shows_all_no_truncation() {
         .collect();
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -277,7 +277,7 @@ fn dry_run_result_six_errors_truncates_with_suffix() {
         .collect();
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -303,7 +303,7 @@ fn dry_run_result_ten_errors_truncates_correctly() {
         .collect();
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -321,7 +321,7 @@ fn dry_run_result_missing_issue_field_falls_back_to_question_mark() {
     let errors = vec![json!({"detail": "something"})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -335,7 +335,7 @@ fn dry_run_result_non_string_issue_falls_back_to_question_mark() {
     let errors = vec![json!({"issue": 42})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -350,7 +350,7 @@ fn dry_run_result_invalid_preserves_warnings() {
     let errors = vec![json!({"issue": "bad"})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, warnings);
+    let resp = DsqpResponse::dry_run_result(false, errors, warnings), "test_table");
 
     // Assert
     assert_eq!(resp.warnings.len(), 1);
@@ -429,7 +429,7 @@ proptest! {
         let warnings: Vec<DsqpWarning> = (0..n_warnings)
             .map(|i| DsqpWarning::result_truncated(i * 10))
             .collect();
-        let resp = DsqpResponse::dry_run_result(true, vec![], warnings);
+        let resp = DsqpResponse::dry_run_result(true, vec![], warnings), "test_table");
         prop_assert_eq!(resp.status, "success");
         prop_assert_eq!(resp.valid, Some(true));
         prop_assert_eq!(resp.error, None);
@@ -442,7 +442,7 @@ proptest! {
         n in 1usize..20
     ) {
         let errors: Vec<Value> = (0..n).map(|i| json!({"issue": format!("e{}", i)})).collect();
-        let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+        let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
         let msg = resp.error.as_deref().expect("应有 error");
         let expected_count_str = format!("{} error", n);
         prop_assert!(

@@ -13,12 +13,15 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
 
     // 尝试用 PostgreSQL 方言解析
     match Parser::new(&dialect).try_with_sql(sql) {
-        Ok(mut parser) => Ok(parser.parse_statements().unwrap_or_default()),
+        Ok(mut parser) => parser.parse_statements().map_err(|e| {
+            format!("SQL 解析失败 (PostgreSQL 方言: {})", e)
+        }),
         Err(e) => {
-            // 如果 PostgreSQL 方言失败，尝试 MySQL 方言
             let mysql_dialect = MySqlDialect {};
             match Parser::new(&mysql_dialect).try_with_sql(sql) {
-                Ok(mut parser) => Ok(parser.parse_statements().unwrap_or_default()),
+                Ok(mut parser) => parser.parse_statements().map_err(|e| {
+                    format!("SQL 解析失败 (MySQL 方言: {})", e)
+                }),
                 Err(mysql_e) => Err(format!(
                     "SQL 解析失败 (PostgreSQL: {}, MySQL: {})",
                     e, mysql_e

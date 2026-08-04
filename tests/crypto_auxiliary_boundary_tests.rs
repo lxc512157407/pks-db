@@ -409,7 +409,7 @@ fn kdf_large_non_multiple_output_correct_length() {
     let z = b"large-output-material";
 
     // Act
-    let derived = kdf(z, 1000);
+    let derived = kdf(z, 1000).unwrap();
 
     // Assert — 1000 = 31 * 32 + 8，需 32 轮，截断到 1000 字节
     assert_eq!(derived.len(), 1000, "输出长度应精确等于 1000");
@@ -429,11 +429,11 @@ fn kdf_prefix_consistency_across_lengths(#[case] out_len: usize) {
     let z = b"prefix-consistency";
 
     // Act
-    let derived = kdf(z, out_len);
+    let derived = kdf(z, out_len).unwrap();
 
     // Assert — 前 min(out_len, 32) 字节等于单轮 SM3(Z||ct=1) 的前缀
     assert_eq!(derived.len(), out_len);
-    let single = kdf(z, 32);
+    let single = kdf(z, 32).unwrap();
     let prefix_len = out_len.min(32);
     assert_eq!(&derived[..prefix_len], &single[..prefix_len]);
 }
@@ -445,8 +445,8 @@ fn kdf_determinism_across_repeated_calls() {
     let z = b"deterministic-check";
 
     // Act
-    let a = kdf(z, 80);
-    let b = kdf(z, 80);
+    let a = kdf(z, 80).unwrap();
+    let b = kdf(z, 80).unwrap();
 
     // Assert
     assert_eq!(a, b, "相同输入必须产生相同输出（确定性）");

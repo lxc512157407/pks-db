@@ -3,11 +3,34 @@
 //! 只作用于 .pax 文件里的列块字节，不改变内存中的 ColumnBlock 结构，避免破坏列裁剪和向量化扫描。
 
 use crate::error::{PksError, PksResult};
-use crate::storage::secure_record::{CryptoProvider, open_record, provider_from_env, seal_record};
+use crate::storage::secure_record::{
+    CryptoProvider, open_record, provider_from_env, seal_record,
+};
 use std::io;
+use std::sync::OnceLock;
 
 const COLUMN_CHUNK_MAGIC: &[u8; 4] = b"PKSC";
 const HEADER_LEN: usize = 8;
+
+/// 🔴-1 修复（审计报告 25）：进程级缓存的 PAX Secure Provider。
+///
+/// 原实现 seal/open 路径每次 I/O 都调 `provider_from_env()`，而默认的
+/// `GmCryptoProvider::from_env()` 会在 `CryptoGuard::new()` 中生成**新的随机 SM2
+/// 签名密钥对**——导致一个调用密封的记录无法被另一个调用（用不同 SM2 key）验签，
+/// PAX 路径下密封记录读取时验签必然失败。对比 bitcask_backend 在 open 时缓存
+/// provider（生命周期稳定），只有 PAX 路径有此 bug。
+///
+/// 修复：用 OnceLock 在进程内缓存首个成功构造的 provider，保证同一进程内 seal
+/// 与 open 共享同一组签名密钥。（CryptoProvider: Send + Sync，Arc<dyn> 可安全
+/// 放入 OnceLock。）
+static PAX_PROVIDER: OnceLock<Option<crate::storage::secure_record::SharedCryptoProvider>> =
+    OnceLock::new();
+
+fn cached_pax_provider() -> Option<crate::storage::secure_record::SharedCryptoProvider> {
+    PAX_PROVIDER
+        .get_or_init(provider_from_env)
+        .clone()
+}
 
 /// 判断是否为 ColumnChunkSecureRecord。
 pub fn is_column_chunk_secure(data: &[u8]) -> bool {
@@ -25,7 +48,7 @@ pub fn seal_column_chunk_if_enabled(raw: &[u8]) -> io::Result<Vec<u8>> {
         return Ok(raw.to_vec());
     }
     let provider =
-        provider_from_env().ok_or_else(|| io::Error::other("缺少 PAX Secure Provider"))?;
+        cached_pax_provider().ok_or_else(|| io::Error::other("缺少 PAX Secure Provider"))?;
     seal_column_chunk(provider.as_ref(), raw).map_err(to_io_error)
 }
 
@@ -43,7 +66,7 @@ pub fn open_column_chunk_if_secure(data: &[u8]) -> io::Result<Option<(Vec<u8>, u
         ));
     }
     let provider =
-        provider_from_env().ok_or_else(|| io::Error::other("缺少 PAX Secure Provider"))?;
+        cached_pax_provider().ok_or_else(|| io::Error::other("缺少 PAX Secure Provider"))?;
     let opened = open_column_chunk(Some(provider.as_ref()), &data[..end]).map_err(to_io_error)?;
     Ok(Some((opened, end)))
 }

@@ -223,7 +223,9 @@ impl DsqpExecutor {
 
     /// B12: 逆序执行补偿步骤
     ///
-    /// 优先使用自动捕获的快照数据，其次用用户定义的 compensation。
+    /// 审计 25 🔴-3 修复：原实现对单步失败仅记录 error 并继续循环，最后返回 Ok，
+    /// 导致 saga 整体失败被掩盖。现改为 best-effort 执行（尽力补偿每一步），
+    /// 但任一补偿失败即返回 Err，由调用方决定是否标记 saga 需人工介入。
     fn run_saga_compensations(
         &self,
         req: &DsqpRequest,
@@ -231,40 +233,52 @@ impl DsqpExecutor {
         snapshots: &HashMap<String, serde_json::Value>,
     ) -> PksResult<Vec<SagaStepResult>> {
         let mut results = Vec::new();
+        let mut had_error = false;
         for comp_name in completed_names.iter().rev() {
             let snapshot_data = snapshots.get(comp_name);
-            let comp_req = match self.build_compensation_request(req, comp_name, snapshot_data)? {
-                Some(req) => req,
-                None => continue, // 无快照也无补偿，跳过
+            let comp_reqs = match self.build_compensation_request(req, comp_name, snapshot_data)? {
+                reqs if reqs.is_empty() => continue, // 无快照也无补偿，跳过
+                reqs => reqs,
             };
-            match self.execute(&comp_req) {
+            for comp_req in comp_reqs {
+                match self.execute(&comp_req) {
                 Ok(_) => results.push(SagaStepResult {
                     name: format!("compensate_{}", comp_name),
                     success: true,
                     rows_affected: 1,
                     error: None,
                 }),
-                Err(comp_err) => results.push(SagaStepResult {
-                    name: format!("compensate_{}", comp_name),
-                    success: false,
-                    rows_affected: 0,
-                    error: Some(comp_err.to_string()),
-                }),
+                Err(comp_err) => {
+                    had_error = true;
+                    results.push(SagaStepResult {
+                        name: format!("compensate_{}", comp_name),
+                        success: false,
+                        rows_affected: 0,
+                        error: Some(comp_err.to_string()),
+                    });
+                }
+                }
             }
         }
-        Ok(results)
+        if had_error {
+            Err(PksError::Internal(
+                "saga 补偿步骤部分失败，可能需要人工介入".to_string(),
+            ))
+        } else {
+            Ok(results)
+        }
     }
 
     /// B12: 构建单个补偿请求（快照优先，其次用户定义）
     ///
-    /// B12fix: 快照是 JSON 数组（Vec<HashMap> 序列化）。update 补偿需要单个
-    /// Object 作为 data + 主键 filters 定位行；insert/delete 补偿可接受数组 data。
+    /// 审计 25 🔴-3 修复：update 补偿对快照数组为每行生成独立 DsqpRequest，
+    /// 避免多行 UPDATE 只恢复第一行。
     fn build_compensation_request(
         &self,
         req: &DsqpRequest,
         comp_name: &str,
         snapshot: Option<&serde_json::Value>,
-    ) -> PksResult<Option<DsqpRequest>> {
+    ) -> PksResult<Vec<DsqpRequest>> {
         let step = req.steps.iter().find(|s| s.name == comp_name);
         if let Some(snap) = snapshot {
             // 有自动快照：用逆向操作恢复
@@ -273,50 +287,64 @@ impl DsqpExecutor {
             );
             let table = step.map(|s| s.table.clone()).unwrap_or_default();
 
-            // update 补偿需要 Object data + id filters；其他操作用原始数组快照
-            let (data, filters) = if matches!(reverse_op, DsqpOperation::Update) {
-                Self::extract_snapshot_row_for_update(snap)
-            } else {
-                (snap.clone(), HashMap::new())
-            };
-
-            Ok(Some(DsqpRequest {
+            let base = DsqpRequest {
                 operation: reverse_op,
                 table,
-                data,
-                filters,
                 ..Default::default()
-            }))
+            };
+            let requests = if matches!(base.operation, DsqpOperation::Update) {
+                Self::extract_snapshot_rows_for_update(snap)
+                    .into_iter()
+                    .map(|(data, filters)| DsqpRequest {
+                        operation: base.operation.clone(),
+                        table: base.table.clone(),
+                        data,
+                        filters,
+                        ..Default::default()
+                    })
+                    .collect()
+            } else {
+                vec![DsqpRequest {
+                    operation: base.operation,
+                    table: base.table.clone(),
+                    data: snap.clone(),
+                    filters: HashMap::new(),
+                    ..Default::default()
+                }]
+            };
+            Ok(requests)
         } else if let Some(comp) = req.compensations.get(comp_name) {
-            Ok(Some(DsqpRequest {
+            Ok(vec![DsqpRequest {
                 operation: Self::parse_operation(&comp.operation)?,
                 table: comp.table.clone(),
                 data: serde_json::Value::Object(comp.data.clone().into_iter().collect()),
                 filters: comp.filters.clone(),
                 ..Default::default()
-            }))
+            }])
         } else {
-            Ok(None) // 无快照也无补偿，跳过
+            Ok(vec![]) // 无快照也无补偿，跳过
         }
     }
 
-    /// B12fix: 从快照数组提取第一行作为 update 补偿的 data，
-    /// 并从该行提取 id 字段作为 filters（定位行）。
-    /// 快照格式为 [{ "id": ..., "field": ... }, ...]（capture_saga_snapshot 产出）。
-    fn extract_snapshot_row_for_update(
+    /// 审计 25 🔴-3 修复：原实现只取快照数组第一行（`arr.first()`），多行 UPDATE
+    /// 补偿只恢复一行，其余行静默丢失。改为为每行生成独立的 (data, filters)。
+    fn extract_snapshot_rows_for_update(
         snap: &serde_json::Value,
-    ) -> (serde_json::Value, HashMap<String, serde_json::Value>) {
+    ) -> Vec<(serde_json::Value, HashMap<String, serde_json::Value>)> {
+        let mut results = Vec::new();
         if let Some(arr) = snap.as_array() {
-            if let Some(first) = arr.first() {
-                // 用 id 字段定位行（PKS-DB 绝大多数表用 id 做主键）
-                let filters = first
+            for row in arr {
+                let filters = row
                     .get("id")
                     .map(|id| HashMap::from([("id".to_string(), id.clone())]))
                     .unwrap_or_default();
-                return (first.clone(), filters);
+                results.push((row.clone(), filters));
             }
         }
-        (snap.clone(), HashMap::new())
+        if results.is_empty() {
+            results.push((snap.clone(), HashMap::new()));
+        }
+        results
     }
 }
 

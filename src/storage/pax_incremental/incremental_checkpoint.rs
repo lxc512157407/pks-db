@@ -153,6 +153,10 @@ impl IncrementalCheckpoint {
         }
 
         w.flush()?;
+        // 18-🔴-1: .pax_delta 同样需要 fsync + 父目录同步，否则 save_incremental
+        // 轮转 WAL 后崩溃 → 增量脏块丢失（与 .pax 同源的 fsync 盲区）。
+        w.get_ref().sync_all()?;
+        crate::storage::pax_backend::utils::sync_parent_dir(pax_path);
         Ok(())
     }
 
@@ -241,6 +245,14 @@ impl IncrementalCheckpoint {
     }
 
     /// 解析增量文件中的块数据
+    ///
+    /// 18-🔴-3 加固：
+    ///   - `num_dirty_blocks` 上界（MAX_DIRTY_BLOCKS）：防畸形头宣称 4G 块 →
+    ///     `Vec::with_capacity` OOM。1M 远超真实块数（单表千级已是极大）。
+    ///   - `payload_len == 0` 分支删除：原实现把「整个文件尾」传给回调并信任回调
+    ///     返回的 consumed 前进，既无法校验又让畸形文件能驱动越界读。
+    ///     delta 写入端（write_delta_block）总是用 encode_delta_payload 产生
+    ///     非空 payload，0 是畸形，应拒绝而非容错。
     fn read_delta_blocks<F>(
         &self,
         data: &[u8],
@@ -250,11 +262,23 @@ impl IncrementalCheckpoint {
     where
         F: FnMut(usize, &[u8]) -> io::Result<usize>,
     {
+        // packed struct 字段先拷出，避免后续多次取引用触发 unaligned 告警。
+        let num_dirty = { header.num_dirty_blocks };
+        const MAX_DIRTY_BLOCKS: usize = 1 << 20; // 1M 块，远超单表真实块数
+        if num_dirty as usize > MAX_DIRTY_BLOCKS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "delta num_dirty_blocks {num_dirty} exceeds MAX_DIRTY_BLOCKS {MAX_DIRTY_BLOCKS} (possible corruption)"
+                ),
+            ));
+        }
+
         let mut pos = std::mem::size_of::<DeltaFileHeader>();
-        let mut dirty_indices = Vec::with_capacity(header.num_dirty_blocks as usize);
+        let mut dirty_indices = Vec::with_capacity(num_dirty as usize);
         let bh_size = std::mem::size_of::<DeltaBlockHeader>();
 
-        for _ in 0..header.num_dirty_blocks {
+        for _ in 0..num_dirty {
             if pos + bh_size > data.len() {
                 break;
             }
@@ -263,28 +287,32 @@ impl IncrementalCheckpoint {
             };
             pos += bh_size;
 
-            let block_idx = bh.block_index as usize;
-            let payload_len = bh.payload_len as usize;
-            if payload_len > 0 {
-                if pos + payload_len > data.len() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "delta block payload truncated",
-                    ));
-                }
-                let payload = decode_delta_payload(&data[pos..pos + payload_len])?;
-                let consumed = read_block_fn(block_idx, &payload)?;
-                if consumed > payload.len() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "delta block over-read",
-                    ));
-                }
-                pos += payload_len;
-            } else {
-                let consumed = read_block_fn(block_idx, &data[pos..])?;
-                pos += consumed;
+            // packed 字段拷出再转，避免对 packed struct 取引用。
+            let block_idx = { bh.block_index } as usize;
+            let payload_len = { bh.payload_len } as usize;
+            // 18-🔴-3: payload_len==0 不再容错——写入端总产生非空 payload，
+            // 0 表示损坏，拒绝而非把整个文件尾交给回调。
+            if payload_len == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "delta block payload_len == 0 (corrupt or unsupported format)",
+                ));
             }
+            if pos + payload_len > data.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "delta block payload truncated",
+                ));
+            }
+            let payload = decode_delta_payload(&data[pos..pos + payload_len])?;
+            let consumed = read_block_fn(block_idx, &payload)?;
+            if consumed > payload.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "delta block over-read",
+                ));
+            }
+            pos += payload_len;
             dirty_indices.push(block_idx);
         }
 

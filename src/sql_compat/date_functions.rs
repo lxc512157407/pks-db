@@ -81,9 +81,19 @@ pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
                 .parse()
                 .map_err(|_| exec_error(format!("Invalid day: {}", date_parts[2])))?;
 
+            // AUDIT-14 🔴-2: parse 仅保证合法 u32,不保证 day>=1/month>=1。day=0 时
+            // (day-1) 为 u32 下溢:debug panic / release 静默 wrap 成巨大值→垃圾日期。
+            if day == 0 || day > 31 {
+                return Err(exec_error(format!("Invalid day: {}", day)));
+            }
+            if month == 0 || month > 12 {
+                return Err(exec_error(format!("Invalid month: {}", month)));
+            }
+
             // 计算天数（简化版本）
-            let days_since_epoch =
-                (year as i64 - 1970) * 365 + (month as i64 - 1) * 30 + (day - 1) as i64;
+            let days_since_epoch = (year as i64 - 1970) * 365
+                + (month as i64 - 1) * 30
+                + (day as i64 - 1);
 
             // 处理第二个参数 (INTERVAL expr unit)
             match &args[1] {

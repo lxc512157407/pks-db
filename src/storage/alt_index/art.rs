@@ -35,13 +35,34 @@ impl ArtNode {
 
     pub fn insert(&mut self, key: i64, value: usize, depth: usize) {
         if depth >= 8 {
-            if let ArtNode::Leaf {
-                key: leaf_key,
-                value: leaf_value,
-            } = self
-            {
-                if *leaf_key == key {
-                    *leaf_value = value;
+            // i64 的 8 个 be-byte 已全部消费。两个不同 key 理论上必然在更早的深度
+            // 分歧，但此 insert 是 `pub`（`#[doc(hidden)]`）——外部/未来调用方可能
+            // 直接触达 depth>=8 的节点。原实现在此处对 Empty/Inner 静默 `return`
+            // → 数据被丢弃。🟠-3 修复（审计报告 27）：补全 Empty 分支，并对理论上
+            // 不应发生的冲突打 warn 而非静默丢弃。
+            match self {
+                ArtNode::Leaf {
+                    key: leaf_key,
+                    value: leaf_value,
+                } => {
+                    if *leaf_key == key {
+                        *leaf_value = value;
+                    } else {
+                        tracing::warn!(
+                            ?key,
+                            existing_key = ?leaf_key,
+                            "ART insert: 两个不同 key 在 max depth=8 命中同一 Leaf，丢弃插入"
+                        );
+                    }
+                }
+                ArtNode::Empty => {
+                    *self = ArtNode::Leaf { key, value };
+                }
+                ArtNode::Inner { .. } => {
+                    tracing::warn!(
+                        ?key,
+                        "ART insert: 在 max depth=8 命中 Inner 节点（理论不可达），丢弃插入"
+                    );
                 }
             }
             return;

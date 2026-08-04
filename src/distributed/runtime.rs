@@ -25,6 +25,7 @@
 //! ```
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -201,6 +202,10 @@ pub struct DistributedRuntimeBuilder {
     cache_manager: Option<Arc<crate::cache::CacheManager>>,
     table_generations: Option<Arc<dashmap::DashMap<String, Arc<std::sync::atomic::AtomicU64>>>>,
     instance_id: Option<u64>,
+    /// G2: Raft 日志/状态持久化目录。
+    /// Some(dir) → build() 时 `RaftLogStore::open(dir)` + `RaftStateStore::open(dir)`
+    /// 并接通 `with_persistence`；None → 仅内存（测试用，崩溃即丢）。
+    raft_dir: Option<PathBuf>,
 }
 
 impl DistributedRuntimeBuilder {
@@ -258,6 +263,16 @@ impl DistributedRuntimeBuilder {
         self
     }
 
+    /// G2: 设置 Raft 日志/状态持久化目录。
+    ///
+    /// 传入后，`build()` 会打开 `RaftLogStore` + `RaftStateStore` 接通持久化，
+    /// 并在返回前调 `recover_from_log_store()` 崩溃恢复（G3）。
+    /// 不调此方法 → 仅内存协调器（测试用，进程重启即丢日志）。
+    pub fn raft_dir(mut self, dir: PathBuf) -> Self {
+        self.raft_dir = Some(dir);
+        self
+    }
+
     pub fn build(self) -> DistributedRuntime {
         let config = self.config.expect("config 必填");
         let transport = self.transport.expect("transport 必填");
@@ -295,13 +310,53 @@ impl DistributedRuntimeBuilder {
             sm.set_table_generations(gens_for_state_machine);
         }
 
-        // 构建复制协调器
-        let coordinator = Arc::new(ReplicationCoordinator::new(
+        // G2: 构建复制协调器。配置了 raft_dir 则打开持久化存储接通落盘；
+        // 否则退回纯内存协调器（测试用）。
+        let (log_store, state_store) = match &self.raft_dir {
+            Some(dir) => {
+                let ls = match super::raft_log::RaftLogStore::open(dir) {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            dir = %dir.display(),
+                            "RaftLogStore 打开失败，退化为内存模式（崩溃即丢日志）"
+                        );
+                        None
+                    }
+                };
+                let ss = match super::raft_log::RaftStateStore::open(dir) {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            dir = %dir.display(),
+                            "RaftStateStore 打开失败，退化为内存模式（崩溃即丢任期/投票）"
+                        );
+                        None
+                    }
+                };
+                (ls, ss)
+            }
+            None => (None, None),
+        };
+
+        let coordinator = Arc::new(ReplicationCoordinator::with_persistence(
             config.clone(),
             transport,
             sm,
             hlc,
+            log_store,
+            state_store,
         ));
+
+        // G3: 启动恢复 —— 重放 raft_log.dat 中未 Apply 的条目。
+        // 单节点场景下这等价于崩溃恢复（已 fsync 的日志 100% 不丢）；
+        // 多节点场景下 apply 已提交条目，commit_index 等 Leader AppendEntries 更新。
+        if self.raft_dir.is_some() {
+            let recovered = coordinator.recover_from_log_store();
+            tracing::info!(recovered_entries = recovered, "Raft 崩溃恢复完成");
+        }
 
         // P1-1: 构建 WAL 复制 Hook
         // 单节点模式 → Noop（零开销）；多节点 → RaftReplicationHook（按表级 AckLevel 路由）

@@ -2,7 +2,6 @@
 
 use std::sync::atomic::Ordering;
 
-use super::hash::hash_key;
 use super::hash_index::{Index, ReplaceResult};
 use super::shard::ShardInner;
 use super::slot::*;
@@ -25,7 +24,7 @@ impl Index {
     where
         F: Fn(u64) -> Option<Vec<u8>>,
     {
-        let h = hash_key(key);
+        let h = self.hash(key);
         let shard = &self.shards[self.shard_index(h)];
 
         // 预扩容：负载因子 > 75% 时主动扩容（Swiss Table 线性探测性能拐点）
@@ -35,8 +34,9 @@ impl Index {
             Self::grow(&mut inner);
         }
 
+        // 🔴-4: replace_attempt 会修改索引状态（occupied / overflow），必须持有写锁
         let result = {
-            let inner = shard.inner.read();
+            let inner = shard.inner.write();
             Self::replace_attempt(&inner, key, h, offset, &key_verifier)
         };
         match result {
@@ -45,7 +45,7 @@ impl Index {
                     let mut inner = shard.inner.write();
                     Self::grow(&mut inner);
                 }
-                let inner = shard.inner.read();
+                let inner = shard.inner.write();
                 Self::replace_attempt(&inner, key, h, offset, &key_verifier)
             }
             other => other,
@@ -59,9 +59,10 @@ impl Index {
     where
         F: Fn(u64) -> bool,
     {
-        let h = hash_key(key);
+        let h = self.hash(key);
         let shard = &self.shards[self.shard_index(h)];
-        let inner = shard.inner.read();
+        // 🟠-4: 删除需修改槽位状态 / overflow 退化，必须持有写锁
+        let inner = shard.inner.write();
         for idx in inner.probe(h) {
             let slot = &inner.slots[idx];
             let snap = loop {

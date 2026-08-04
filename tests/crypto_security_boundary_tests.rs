@@ -480,7 +480,7 @@ proptest! {
 #[test]
 fn kdf_zero_out_len_returns_empty() {
     // Act
-    let result = kdf(b"material", 0);
+    let result = kdf(b"material", 0).unwrap();
 
     // Assert
     assert!(result.is_empty(), "out_len=0 应返回空 Vec");
@@ -498,7 +498,7 @@ fn kdf_zero_out_len_returns_empty() {
 #[case(100)] // 三块 + 4 字节截断
 fn kdf_output_length_matches_out_len(#[case] out_len: usize) {
     // Act
-    let derived = kdf(b"test-material", out_len);
+    let derived = kdf(b"test-material", out_len).unwrap();
 
     // Assert — 长度严格等于 out_len
     assert_eq!(
@@ -518,7 +518,7 @@ fn kdf_empty_key_material_succeeds() {
     input.extend_from_slice(&1u32.to_be_bytes());
 
     // Act
-    let derived = kdf(b"", 32);
+    let derived = kdf(b"", 32).unwrap();
 
     // Assert — 等于 SM3(空 || ct=1)
     assert_eq!(derived.len(), 32);
@@ -532,7 +532,7 @@ fn kdf_large_key_material_succeeds() {
     let large = vec![0xCDu8; 1024];
 
     // Act
-    let derived = kdf(&large, 32);
+    let derived = kdf(&large, 32).unwrap();
 
     // Assert — 独立计算 SM3(large || ct=1)
     let mut input = Vec::with_capacity(1028);
@@ -549,7 +549,7 @@ fn kdf_counter_uses_big_endian_encoding() {
     let z = b"counter-test";
 
     // Act
-    let derived = kdf(z, 64);
+    let derived = kdf(z, 64).unwrap();
 
     // Assert — 第一块 || 第二块 == SM3(z||ct=1) || SM3(z||ct=2)
     let mut ct1 = Vec::new();
@@ -573,8 +573,8 @@ proptest! {
         key in "[a-zA-Z0-9]{1,32}",
         out_len in 0usize..128,
     ) {
-        let a = kdf(key.as_bytes(), out_len);
-        let b = kdf(key.as_bytes(), out_len);
+        let a = kdf(key.as_bytes(), out_len).unwrap();
+        let b = kdf(key.as_bytes(), out_len).unwrap();
         let a_len = a.len();
 
         prop_assert_eq!(a, b, "相同输入必须产出相同派生密钥");

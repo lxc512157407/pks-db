@@ -81,10 +81,14 @@ impl CrackIvfIndex {
             return;
         }
 
+        // 审计19 🟠-7 修复：split_threshold==0 时 `vectors.len()/0` → 整数除零 panic。
+        // CrackIvfConfig.split_threshold 是 pub 字段（无构造器校验），用户误设 0 即触发。
+        // 用 .max(1) 防 0；max(2) 已保证至少 2 个分区（保留原语义）。
+        let safe_threshold = self.config.split_threshold.max(1);
         let target_partitions = self
             .config
             .max_partitions
-            .min((self.vectors.len() / self.config.split_threshold).max(2));
+            .min((self.vectors.len() / safe_threshold).max(2));
 
         // 收集所有向量和 ID
         let all_data: Vec<(crate::storage::vector::hnsw::VectorId, Vec<f32>)> = self

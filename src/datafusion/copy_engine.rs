@@ -687,7 +687,7 @@ impl<'a> CopyEngine<'a> {
         validate_condition(condition)?;
 
         // 3. 执行 SELECT 获取外部数据（A2 真流式）
-        let sql = format!("SELECT * FROM {} WHERE {}", external_table, condition);
+        let sql = format!("SELECT * FROM {} WHERE {}", quote_col(external_table), condition);
 
         // 3a. 查询源行数（填充 rows_in_source，供前端"源行数"统计卡展示）。
         // COUNT 失败时静默回退到流式累计行数（total_rows），不阻塞复制。

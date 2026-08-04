@@ -296,3 +296,96 @@ fn test_block_stats() {
     assert_eq!(stats[0].row_count, 50);
     assert!(stats[0].zone_map.is_some());
 }
+
+// ============================================================================
+// 审计20 🟠-3 回归：I4 列 len() off-by-one（奇数行返回 n+1 幻影值）
+// 原代码 buf.len()*2 对奇数 n 返回 n+1，get(n) 读尾部 padding nibble 返回 I4(0) 而非 None。
+// 修复：I4Buffer 显式跟踪逻辑行数。
+// ============================================================================
+
+#[test]
+fn i4_column_odd_count_len_matches() {
+    // 5 个奇数值 → from_values 打包成 3 字节（末字节低 nibble 是 padding）
+    let vals: Vec<ColumnValue> = vec![
+        ColumnValue::I4(1), ColumnValue::I4(2), ColumnValue::I4(3),
+        ColumnValue::I4(-1), ColumnValue::I4(7),
+    ];
+    let (col, nulls) = TypedColumn::from_values(&vals);
+    assert!(nulls.iter().all(|&n| !n));
+    // 修复前：len() 返回 6（幻影）；修复后：5
+    assert_eq!(col.len(), 5, "I4 奇数行 len() 不得返回 n+1");
+    assert!(!col.is_empty());
+}
+
+#[test]
+fn i4_column_odd_count_get_at_n_returns_none_not_phantom() {
+    let vals: Vec<ColumnValue> = vec![
+        ColumnValue::I4(1), ColumnValue::I4(2), ColumnValue::I4(3),
+    ];
+    let (col, _) = TypedColumn::from_values(&vals);
+    // get(3) 在修复前返回 I4(0) 幻影值；修复后应返回 None
+    assert_eq!(col.get(3), None, "尾部 padding nibble 不得返回幻影 I4(0)");
+    assert_eq!(col.get(4), None);
+}
+
+#[test]
+fn i4_column_even_count_len_unchanged() {
+    let vals: Vec<ColumnValue> = vec![
+        ColumnValue::I4(1), ColumnValue::I4(2), ColumnValue::I4(3), ColumnValue::I4(4),
+    ];
+    let (col, _) = TypedColumn::from_values(&vals);
+    assert_eq!(col.len(), 4);
+    assert_eq!(col.get(3), Some(ColumnValue::I4(4)));
+    assert_eq!(col.get(4), None);
+}
+
+#[test]
+fn i4_column_empty_len_zero() {
+    let (col, _) = TypedColumn::from_values(&[]);
+    assert_eq!(col.len(), 0);
+    assert!(col.is_empty());
+}
+
+// ============================================================================
+// 审计20 🟠-2 回归：VarLenBuffer::from_raw 校验 offsets 不变量
+// 原代码直接接受任意 offsets，get/get_str 首次切片时 panic。
+// 修复：from_raw 校验 ① 非空且首元素 0 ② 单调非递减 ③ ≤ bytes.len()，失败返回 None。
+// ============================================================================
+
+#[test]
+fn varlenbuffer_from_raw_valid_offsets_ok() {
+    let bytes = b"foobar".to_vec();
+    let offsets = vec![0u32, 3, 6]; // "foo","bar"
+    let buf = VarLenBuffer::from_raw(bytes.clone(), offsets.clone());
+    assert!(buf.is_some());
+    let buf = buf.unwrap();
+    assert_eq!(buf.len(), 2);
+    assert_eq!(buf.get(0), Some(&b"foo"[..]));
+    assert_eq!(buf.get(1), Some(&b"bar"[..]));
+}
+
+#[test]
+fn varlenbuffer_from_raw_empty_offsets_rejected() {
+    let buf = VarLenBuffer::from_raw(vec![1, 2, 3], vec![]);
+    assert!(buf.is_none(), "空 offsets 必须拒绝");
+}
+
+#[test]
+fn varlenbuffer_from_raw_nonzero_first_offset_rejected() {
+    // 首元素非 0（无对应数据起点）
+    let buf = VarLenBuffer::from_raw(vec![1, 2], vec![1u32, 2]);
+    assert!(buf.is_none(), "首 offset 非 0 必须拒绝");
+}
+
+#[test]
+fn varlenbuffer_from_raw_non_monotonic_rejected() {
+    let buf = VarLenBuffer::from_raw(vec![1, 2, 3], vec![0u32, 3, 1]);
+    assert!(buf.is_none(), "非单调 offsets 必须拒绝");
+}
+
+#[test]
+fn varlenbuffer_from_raw_offset_exceeds_bytes_rejected() {
+    // offsets 末值 100 > bytes.len() 3 → 越界
+    let buf = VarLenBuffer::from_raw(vec![1, 2, 3], vec![0u32, 100]);
+    assert!(buf.is_none(), "offset 越界 bytes.len 必须拒绝");
+}

@@ -148,3 +148,55 @@ fn ivfpq_remove_then_search_excludes_id() {
     let ids: Vec<u64> = results.iter().map(|(id, _)| *id).collect();
     assert!(!ids.contains(&5), "已删除的 ID 5 不应出现在搜索结果中");
 }
+
+// ═══════════════════════════════════════════════════════════
+//  审计19 🔴-3 回归：search 必须校验 query 维度
+//  原代码 search 只校验 trained/total_inserted，不校验 query.len()==dim。
+//  pq_distance 中 &query[start..end] (end 可达 dim)，短 query → OOB panic。
+//  修复：query.len()!=dim 返回空 Vec（不 panic）。
+// ═══════════════════════════════════════════════════════════
+
+/// 短 query（长度 < dim）不得 panic，返回空结果
+#[test]
+fn ivfpq_search_short_query_returns_empty_not_panic() {
+    let mut index = IvfPqIndex::new(make_config());
+    index.train(&make_training_data());
+    for i in 0..10 {
+        index.insert(i, vec![i as f32 * 0.1; 16]);
+    }
+    // dim=16，传 8 维 query → 修复前 OOB panic，修复后空 Vec
+    let results = index.search(&[0.5f32; 8], 5);
+    assert!(results.is_empty(), "短 query（len<dim）必须返回空而非 panic");
+}
+
+/// 空 query 不得 panic
+#[test]
+fn ivfpq_search_empty_query_returns_empty_not_panic() {
+    let mut index = IvfPqIndex::new(make_config());
+    index.train(&make_training_data());
+    index.insert(0, vec![1.0f32; 16]);
+    let results = index.search(&[], 5);
+    assert!(results.is_empty(), "空 query 必须返回空而非 panic");
+}
+
+/// 长 query（len > dim）同样不得 panic
+#[test]
+fn ivfpq_search_long_query_returns_empty_not_panic() {
+    let mut index = IvfPqIndex::new(make_config());
+    index.train(&make_training_data());
+    index.insert(0, vec![1.0f32; 16]);
+    let results = index.search(&[0.5f32; 32], 5);
+    assert!(results.is_empty(), "长 query（len>dim）必须返回空而非 panic");
+}
+
+/// 正确维度 query 仍可搜索（守卫不误杀）
+#[test]
+fn ivfpq_search_correct_dim_query_works() {
+    let mut index = IvfPqIndex::new(make_config());
+    index.train(&make_training_data());
+    for i in 0..10 {
+        index.insert(i, vec![i as f32 * 0.1; 16]);
+    }
+    let results = index.search(&[0.5f32; 16], 5);
+    assert!(!results.is_empty(), "正确维度 query 必须返回结果");
+}

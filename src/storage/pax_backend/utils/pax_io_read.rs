@@ -7,8 +7,7 @@ use std::io::{self};
 // 读取（反序列化）— 基于字节切片
 // ========================================================================
 
-/// 从字节切片解析 PaxBlock
-#[allow(dead_code)]
+/// 从字节切片解析 PaxBlock（生产路径：pax_io_table.rs::load_blocks 调用）
 pub fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<(PaxBlock, usize)> {
     let mut pos = 0;
 
@@ -19,6 +18,16 @@ pub fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<
         ));
     }
     let row_count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
+    // 18-🟠-1: row_count 来自不可信磁盘头，u32 可达 4G。若不加界，
+    // read_keys_from_slice 会 Vec::with_capacity(4G) → OOM。
+    // 单块真实行数远小于 1<<20，超出即判损坏。
+    const MAX_ROWS: usize = 1 << 20;
+    if row_count > MAX_ROWS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("row_count {row_count} exceeds MAX_ROWS {MAX_ROWS} (possible corruption)"),
+        ));
+    }
     pos += 4;
 
     let keys = read_keys_from_slice(data, &mut pos, row_count)?;

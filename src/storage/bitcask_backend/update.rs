@@ -32,6 +32,9 @@ impl BitcaskBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
+        // 16-🟠-3: per-key 锁，保证 RMW 原子性（与 atomic 路径一致）。
+        // guard 持有至函数返回（insert 之后）。
+        let _key_guard = self.lock_key_for_update(table, key);
         let key_bytes = key.to_le_bytes();
 
         // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
@@ -209,6 +212,8 @@ impl BitcaskBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
+        // 16-🟠-3: per-key 锁，保证 RMW 原子性（与 atomic 路径一致）。
+        let _key_guard = self.lock_key_for_update(table, key);
         let key_bytes = key.to_le_bytes();
 
         let old_bytes = self
@@ -261,15 +266,9 @@ impl BitcaskBackend {
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
 
-        // Bug修复（I1 分片锁版）：per-key 锁保证 Read-Modify-Write 原子性。
-        // 没有这把锁，并发 $inc 会丢失更新（get→modify→insert 之间被其他线程覆盖）。
-        // 锁键用 "table\0key" 格式，避免 table 名含分隔符导致碰撞；
-        // 通过 hash_key 映射到固定 2^16 分片之一（固定内存，不随 key 基数增长）。
-        // parking_lot::Mutex::lock 直接返回 guard（不中毒，无 Result），消除 S8 风险。
-        let lock_key = format!("{}\0{}", table, key);
-        let shard = (crate::storage::bitcask::index::hash_key(lock_key.as_bytes()) as usize)
-            % super::open::KEY_LOCK_SHARDS;
-        let _guard = self.key_locks[shard].lock();
+        // 16-🟠-3: per-key 锁抽成公共 helper（lock_key_for_update），
+        // 三个 update 路径统一调用。原内联分片逻辑移至 helper。
+        let _guard = self.lock_key_for_update(table, key);
 
         let key_bytes = key.to_le_bytes();
 

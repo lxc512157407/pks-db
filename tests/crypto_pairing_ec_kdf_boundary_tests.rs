@@ -813,7 +813,7 @@ fn kdf_output_length_matches_request_exactly() {
     let material = b"length-contract-test";
 
     // Act
-    let out = kdf(material, 47);
+    let out = kdf(material, 47).unwrap();
 
     // Assert
     assert_eq!(out.len(), 47, "KDF 输出长度必须精确等于请求");
@@ -823,7 +823,7 @@ fn kdf_output_length_matches_request_exactly() {
 #[test]
 fn kdf_zero_length_returns_empty_vec() {
     // Act
-    let out = kdf(b"material", 0);
+    let out = kdf(b"material", 0).unwrap();
 
     // Assert
     assert!(out.is_empty(), "KDF(z, 0) 必须返回空向量");
@@ -839,7 +839,7 @@ fn kdf_one_byte_is_first_byte_of_sm3_counter_one() {
     let expected_full = Sm3Hash::hash(&input);
 
     // Act
-    let out = kdf(z, 1);
+    let out = kdf(z, 1).unwrap();
 
     // Assert
     assert_eq!(out.len(), 1);
@@ -853,7 +853,7 @@ fn kdf_one_byte_is_first_byte_of_sm3_counter_one() {
 #[test]
 fn kdf_empty_material_succeeds() {
     // Act
-    let out = kdf(&[], 32);
+    let out = kdf(&[], 32).unwrap();
 
     // Assert
     assert_eq!(out.len(), 32, "空材料也应产生 32 字节输出");
@@ -870,7 +870,7 @@ fn kdf_kat_standard_sm3_vector_abc() {
     let expected = Sm3Hash::hash(&input);
 
     // Act
-    let derived = kdf(z, 32);
+    let derived = kdf(z, 32).unwrap();
 
     // Assert
     assert_eq!(
@@ -897,7 +897,7 @@ fn kdf_kat_two_block_counter_sequence() {
     expected.extend_from_slice(&block2);
 
     // Act
-    let derived = kdf(z, 64);
+    let derived = kdf(z, 64).unwrap();
 
     // Assert
     assert_eq!(
@@ -913,7 +913,7 @@ fn kdf_large_output_512_bytes_no_panic() {
     let z = b"stress-large-output";
 
     // Act
-    let out = kdf(z, 512);
+    let out = kdf(z, 512).unwrap();
 
     // Assert
     assert_eq!(out.len(), 512, "大输出长度应精确匹配");
@@ -926,8 +926,8 @@ fn kdf_prefix_consistency_across_lengths() {
     let z = b"prefix-consistency";
 
     // Act
-    let short = kdf(z, 32);
-    let long = kdf(z, 64);
+    let short = kdf(z, 32).unwrap();
+    let long = kdf(z, 64).unwrap();
 
     // Assert
     assert_eq!(&short[..], &long[..32], "计数器模式前缀必须一致");
@@ -1064,8 +1064,8 @@ mod proptest_invariants {
             len_short in 1usize..32,
             len_long in 33usize..64,
         ) {
-            let short = pks_db::crypto::kdf::kdf(&material, len_short);
-            let long = pks_db::crypto::kdf::kdf(&material, len_long);
+            let short = pks_db::crypto::kdf::kdf(&material, len_short).unwrap();
+            let long = pks_db::crypto::kdf::kdf(&material, len_long).unwrap();
 
             // 短输出必须是长输出的前缀（同一计数器序列的首块）
             prop_assert!(
@@ -1098,8 +1098,8 @@ mod proptest_invariants {
             material in prop::collection::vec(any::<u8>(), 0..64),
             out_len in 0usize..128,
         ) {
-            let a = pks_db::crypto::kdf::kdf(&material, out_len);
-            let b = pks_db::crypto::kdf::kdf(&material, out_len);
+            let a = pks_db::crypto::kdf::kdf(&material, out_len).unwrap();
+            let b = pks_db::crypto::kdf::kdf(&material, out_len).unwrap();
             let expected_len = a.len();
 
             prop_assert_eq!(a, b, "KDF must be deterministic (len={}, out_len={})", material.len(), out_len);

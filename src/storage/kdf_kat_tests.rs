@@ -25,7 +25,7 @@ fn kdf_single_block_matches_sm3_counter_1() {
     let expected = Sm3Hash::hash(&input);
 
     // Act
-    let derived = kdf(z, 32);
+    let derived = kdf(z, 32).unwrap();
 
     // Assert — KDF 第一轮应精确等于 SM3(Z || ct=1)
     assert_eq!(derived, expected, "KDF(Z,32) 应等于 SM3(Z || ct=1)");
@@ -54,7 +54,7 @@ fn kdf_multi_block_matches_sm3_counter_sequence() {
     expected.extend_from_slice(&block2[..16]);
 
     // Act
-    let derived = kdf(z, 48);
+    let derived = kdf(z, 48).unwrap();
 
     // Assert
     assert_eq!(
@@ -70,8 +70,8 @@ fn kdf_counter_mode_prefix_consistent() {
     let key_material = b"prefix-consistency-test-material";
 
     // Act
-    let klen_32 = kdf(key_material, 32);
-    let klen_64 = kdf(key_material, 64);
+    let klen_32 = kdf(key_material, 32).unwrap();
+    let klen_64 = kdf(key_material, 64).unwrap();
 
     // Assert — 计数器模式：前缀可叠加
     assert_eq!(&klen_32[..], &klen_64[..32], "KDF 计数器模式前缀应一致");
@@ -85,7 +85,7 @@ fn kdf_output_length_matches_request() {
     let requested_len = 48;
 
     // Act
-    let derived = kdf(key_material, requested_len);
+    let derived = kdf(key_material, requested_len).unwrap();
 
     // Assert
     assert_eq!(derived.len(), requested_len, "KDF 输出长度应精确匹配请求");
@@ -99,8 +99,8 @@ fn kdf_distinguishes_different_material() {
     let material_b = b"material-b";
 
     // Act
-    let derived_a = kdf(material_a, 32);
-    let derived_b = kdf(material_b, 32);
+    let derived_a = kdf(material_a, 32).unwrap();
+    let derived_b = kdf(material_b, 32).unwrap();
 
     // Assert
     assert_ne!(derived_a, derived_b, "不同密钥材料应产生不同 KDF 输出");
@@ -116,7 +116,7 @@ fn kdf_zero_length_returns_empty() {
     // Arrange
     let key_material = b"test-material";
     // Act
-    let derived = kdf(key_material, 0);
+    let derived = kdf(key_material, 0).unwrap();
     // Assert
     assert!(derived.is_empty(), "KDF(Z, 0) 应返回空向量");
 }
@@ -130,7 +130,7 @@ fn kdf_one_byte_output() {
     input.extend_from_slice(&1u32.to_be_bytes());
     let full_hash = Sm3Hash::hash(&input);
     // Act
-    let derived = kdf(key_material, 1);
+    let derived = kdf(key_material, 1).unwrap();
     // Assert
     assert_eq!(derived.len(), 1, "out_len=1 应精确输出 1 字节");
     assert_eq!(derived[0], full_hash[0], "应为完整 SM3 输出的首字节");
@@ -142,8 +142,8 @@ fn kdf_31_bytes_single_block_truncation() {
     // Arrange
     let key_material = b"boundary-31";
     // Act
-    let derived_31 = kdf(key_material, 31);
-    let derived_32 = kdf(key_material, 32);
+    let derived_31 = kdf(key_material, 31).unwrap();
+    let derived_32 = kdf(key_material, 32).unwrap();
     // Assert — 31 字节应等于 32 字节的前 31 字节
     assert_eq!(derived_31.len(), 31);
     assert_eq!(
@@ -159,8 +159,8 @@ fn kdf_33_bytes_two_block_truncation() {
     // Arrange
     let key_material = b"boundary-33";
     // Act
-    let derived_33 = kdf(key_material, 33);
-    let derived_64 = kdf(key_material, 64);
+    let derived_33 = kdf(key_material, 33).unwrap();
+    let derived_64 = kdf(key_material, 64).unwrap();
     // Assert — 33 字节应等于 64 字节的前 33 字节
     assert_eq!(derived_33.len(), 33);
     assert_eq!(
@@ -176,8 +176,8 @@ fn kdf_65_bytes_three_block_truncation() {
     // Arrange
     let key_material = b"boundary-65";
     // Act
-    let derived_65 = kdf(key_material, 65);
-    let derived_96 = kdf(key_material, 96);
+    let derived_65 = kdf(key_material, 65).unwrap();
+    let derived_96 = kdf(key_material, 96).unwrap();
     // Assert
     assert_eq!(derived_65.len(), 65);
     assert_eq!(
@@ -193,7 +193,7 @@ fn kdf_empty_key_material_works() {
     // Arrange
     let key_material: &[u8] = &[];
     // Act
-    let derived = kdf(key_material, 32);
+    let derived = kdf(key_material, 32).unwrap();
     // Assert
     assert_eq!(derived.len(), 32, "空材料也应产生 32 字节输出");
 }
@@ -204,7 +204,7 @@ fn kdf_large_output_no_panic() {
     // Arrange
     let key_material = b"stress-test";
     // Act
-    let derived = kdf(key_material, 1024);
+    let derived = kdf(key_material, 1024).unwrap();
     // Assert
     assert_eq!(derived.len(), 1024, "大输出长度应精确匹配");
 }
@@ -215,8 +215,8 @@ fn kdf_deterministic_same_input_same_output() {
     // Arrange
     let key_material = b"deterministic-test";
     // Act
-    let a = kdf(key_material, 64);
-    let b = kdf(key_material, 64);
+    let a = kdf(key_material, 64).unwrap();
+    let b = kdf(key_material, 64).unwrap();
     // Assert
     assert_eq!(a, b, "相同输入应产生相同输出");
 }
@@ -234,7 +234,7 @@ fn kdf_counter_starts_at_one() {
     input_ct0.extend_from_slice(&0u32.to_be_bytes());
     let hash_ct0 = Sm3Hash::hash(&input_ct0);
     // Act
-    let derived = kdf(key_material, 32);
+    let derived = kdf(key_material, 32).unwrap();
     // Assert
     assert_eq!(derived, hash_ct1, "KDF 计数器应从 1 开始");
     assert_ne!(derived, hash_ct0, "KDF 不应从 ct=0 开始");
@@ -257,7 +257,7 @@ mod proptest_invariants {
             material in prop::collection::vec(any::<u8>(), 0..128),
             out_len in 0usize..512,
         ) {
-            let derived = kdf(&material, out_len);
+            let derived = kdf(&material, out_len).unwrap();
             assert_eq!(derived.len(), out_len,
                 "KDF 输出长度应等于请求长度 (material_len={}, out_len={})",
                 material.len(), out_len);
@@ -271,8 +271,8 @@ mod proptest_invariants {
             m in 0usize..64,
         ) {
             prop_assume!(n <= m);
-            let short = kdf(&material, n);
-            let long = kdf(&material, m);
+            let short = kdf(&material, n).unwrap();
+            let long = kdf(&material, m).unwrap();
             assert_eq!(&short[..], &long[..n],
                 "KDF(Z,{}) 应为 KDF(Z,{}) 的前 {} 字节", n, m, n);
         }
@@ -283,8 +283,8 @@ mod proptest_invariants {
             material in prop::collection::vec(any::<u8>(), 0..64),
             out_len in 0usize..128,
         ) {
-            let a = kdf(&material, out_len);
-            let b = kdf(&material, out_len);
+            let a = kdf(&material, out_len).unwrap();
+            let b = kdf(&material, out_len).unwrap();
             assert_eq!(a, b, "KDF 必须是确定性的");
         }
 
@@ -295,8 +295,8 @@ mod proptest_invariants {
             b in prop::collection::vec(any::<u8>(), 1..32),
         ) {
             prop_assume!(a != b);
-            let out_a = kdf(&a, 32);
-            let out_b = kdf(&b, 32);
+            let out_a = kdf(&a, 32).unwrap();
+            let out_b = kdf(&b, 32).unwrap();
             assert_ne!(out_a, out_b,
                 "不同密钥材料应产生不同 KDF 输出 (len_a={}, len_b={})",
                 a.len(), b.len());
@@ -310,7 +310,7 @@ mod proptest_invariants {
         ) {
             // 请求 extra_blocks*32 + 10 字节，验证每个块的 SM3
             let out_len = extra_blocks * 32 + 10;
-            let derived = kdf(&material, out_len);
+            let derived = kdf(&material, out_len).unwrap();
             for block_idx in 0..extra_blocks {
                 let mut expected_input = material.clone();
                 expected_input.extend_from_slice(&((block_idx + 1) as u32).to_be_bytes());

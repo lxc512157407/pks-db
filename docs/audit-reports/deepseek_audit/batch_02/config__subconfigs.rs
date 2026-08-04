@@ -1,0 +1,257 @@
+/// PKS-DB 子配置定义
+///
+/// 将各模块可调参数集中外部化，供 PksConfig 组合使用。
+/// 默认值保持当前代码中的硬编码值，确保零配置即可运行。
+use serde::{Deserialize, Serialize};
+
+use crate::storage::vector::DistanceMetric;
+
+/// Bitcask 存储引擎配置
+///
+/// 统一定义 Bitcask 引擎的所有可调参数，替代旧的 `BitcaskParams`（S1.23）。
+/// 字段类型统一为 `u64`/`usize`，避免 `u32` 溢出风险。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BitcaskConfig {
+    /// 单个 region 封存阈值（MB），默认 64MB
+    pub region_size_mb: u64,
+    /// GC 触发阈值：已封存 region 数量达到该值时触发，默认 4
+    pub gc_threshold_regions: usize,
+    /// Journal 刷盘间隔（毫秒），默认 10ms
+    ///
+    /// 该字段仍被 Bitcask JournalWriter、CAMAL 调优、运行时配置导出/热更新使用，
+    /// 不能标记为 deprecated，否则会掩盖真实配置链路。
+    pub flush_interval_ms: u64,
+    /// 写入缓冲区大小（KB），攒批后一次刷盘，默认 256KB
+    ///
+    /// CAMAL 调优器专属参数，控制 batch 最大字节数。
+    pub batch_buffer_kb: u64,
+}
+
+impl Default for BitcaskConfig {
+    fn default() -> Self {
+        Self {
+            region_size_mb: 64,
+            gc_threshold_regions: 4,
+            flush_interval_ms: 10,
+            batch_buffer_kb: 256,
+        }
+    }
+}
+
+/// HNSW 向量索引配置
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct HnswConfig {
+    /// 每层最大邻居数，默认 16
+    pub m: usize,
+    /// 底层最大邻居数，默认 32
+    pub m0: usize,
+    /// 构建时搜索宽度，默认 200
+    pub ef_construction: usize,
+    /// 查询时搜索宽度，默认 100
+    pub ef_search: usize,
+    /// 层级乘数，默认 1 / ln(16)
+    pub level_mult: f64,
+    /// 距离度量，默认 Cosine
+    pub metric: DistanceMetric,
+    /// 向量维度，默认 128
+    pub dim: usize,
+    /// PQ 压缩子空间数（0 = 不压缩），默认 0
+    pub pq_m: usize,
+    /// SHG 早停耐心值，默认 5
+    pub search_patience: usize,
+}
+
+impl Default for HnswConfig {
+    fn default() -> Self {
+        Self {
+            m: 16,
+            m0: 32,
+            ef_construction: 200,
+            ef_search: 100,
+            level_mult: 1.0 / (16.0f64).ln(),
+            metric: DistanceMetric::Cosine,
+            dim: 128,
+            pq_m: 0,
+            search_patience: 5,
+        }
+    }
+}
+
+/// BM25 变体
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub enum Bm25Variant {
+    /// 经典 Okapi BM25
+    #[default]
+    Classic,
+    /// BM25L：先长度归一化 tf，再饱和
+    Bm25L,
+    /// BM25+：低频匹配 boost
+    Bm25Plus,
+}
+
+/// BM25 全文检索配置
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Bm25Config {
+    /// 词频饱和度，默认 1.5
+    pub k1: f32,
+    /// 文档长度归一化，默认 0.75
+    pub b: f32,
+    /// BM25+ 的 delta 参数，默认 1.0
+    pub delta: f32,
+    /// 使用的 BM25 变体，默认 Classic
+    pub variant: Bm25Variant,
+}
+
+impl Default for Bm25Config {
+    fn default() -> Self {
+        Self {
+            k1: 1.5,
+            b: 0.75,
+            delta: 1.0,
+            variant: Bm25Variant::Classic,
+        }
+    }
+}
+
+/// 语义缓存配置
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SemanticCacheConfig {
+    /// 缓存命中相似度阈值（余弦距离），默认 0.02
+    pub similarity_threshold: f32,
+    /// 最大缓存条目数，默认 1000
+    pub max_entries: usize,
+    /// 默认 TTL（秒），默认 300
+    pub default_ttl_secs: u64,
+    /// RL 学习率，默认 0.1
+    pub learning_rate: f32,
+    /// RL 探索率初始值，默认 0.3
+    pub initial_epsilon: f32,
+    /// RL 探索率衰减，默认 0.995
+    pub epsilon_decay: f32,
+    /// RL 最小探索率，默认 0.05
+    pub min_epsilon: f32,
+    /// 滑动窗口大小，默认 100
+    pub reward_window: usize,
+    /// 距离度量，默认 Cosine
+    pub metric: DistanceMetric,
+}
+
+impl Default for SemanticCacheConfig {
+    fn default() -> Self {
+        Self {
+            similarity_threshold: 0.02,
+            max_entries: 1000,
+            default_ttl_secs: 300,
+            learning_rate: 0.1,
+            initial_epsilon: 0.3,
+            epsilon_decay: 0.995,
+            min_epsilon: 0.05,
+            reward_window: 100,
+            metric: DistanceMetric::Cosine,
+        }
+    }
+}
+
+/// 自学习引擎统一配置
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LearningConfig {
+    /// Unified 学习器学习率，默认 0.01
+    pub unified_learning_rate: f32,
+    /// LiTune 学习率，默认 0.1
+    pub litune_learning_rate: f32,
+    /// TransQL 学习率，默认 0.01
+    pub transql_learning_rate: f32,
+    /// GNN-RAG 学习率，默认 0.01
+    pub gnn_learning_rate: f32,
+    /// 缓存学习率，默认 0.1
+    pub cache_learning_rate: f32,
+}
+
+impl Default for LearningConfig {
+    fn default() -> Self {
+        Self {
+            unified_learning_rate: 0.01,
+            litune_learning_rate: 0.1,
+            transql_learning_rate: 0.01,
+            gnn_learning_rate: 0.01,
+            cache_learning_rate: 0.1,
+        }
+    }
+}
+
+/// 安全配置
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SecurityConfig {
+    /// TLS 最小版本，默认 "1.3"
+    pub tls_min_version: String,
+    /// Actuate 白名单（逗号分隔的模块名），默认空
+    pub actuate_whitelist: String,
+    /// SM2/SM9 私钥零化启用，默认 true
+    pub key_zeroize: bool,
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            tls_min_version: "1.3".to_string(),
+            actuate_whitelist: String::new(),
+            key_zeroize: true,
+        }
+    }
+}
+
+/// 插件开关配置
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PluginConfig {
+    /// 是否启用 DSQP 插件，默认 true
+    pub dsqp_enabled: bool,
+    /// 是否启用 Bitcask 插件，默认 true
+    pub bitcask_enabled: bool,
+    /// 是否启用 PAX 插件，默认 true
+    pub pax_enabled: bool,
+    /// 是否启用国密插件，默认 true
+    pub crypto_enabled: bool,
+}
+
+impl Default for PluginConfig {
+    fn default() -> Self {
+        Self {
+            dsqp_enabled: true,
+            bitcask_enabled: true,
+            pax_enabled: true,
+            crypto_enabled: true,
+        }
+    }
+}
+
+/// 审计日志配置（🟠-2 修复 07-protocol 审计：可配置文件持久化）
+///
+/// 默认 `enabled = false`（零行为变更，纯内存审计）。
+/// 启用后审计日志追加写入 `{dir}/{date}.jsonl`，定期 fsync。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AuditConfig {
+    /// 是否启用审计日志文件持久化（默认 false，纯内存）
+    pub enabled: bool,
+    /// 审计日志文件目录（相对于 data_dir 或绝对路径）
+    pub dir: String,
+    /// fsync 间隔（秒），0 = 每条同步刷盘
+    pub fsync_interval_secs: u64,
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            dir: "audit".to_string(),
+            fsync_interval_secs: 5,
+        }
+    }
+}

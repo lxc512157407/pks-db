@@ -68,3 +68,53 @@ pub fn hash_key(key: &[u8]) -> u64 {
     hash ^= hash >> 33;
     hash
 }
+
+/// fmix64 种子混合：将 seed 通过 fmix64 雪崩扩散到高位，
+/// 再与原始 hash 异或，使相同 key 在不同 seed 下映射到不同槽位。
+#[inline]
+fn fmix64_seed(mut hash: u64, seed: u64) -> u64 {
+    hash ^= seed;
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    hash ^= hash >> 33;
+    hash
+}
+
+/// 带种子的 wyhash 混合哈希函数
+///
+/// 与 `hash_key` 算法相同，但在 fmix64 雪崩前混入 `seed`，
+/// 使攻击者无法预计算碰撞链（哈希洪水 DoS 缓解）。
+///
+/// # 参数
+/// - `key`: 原始字节 key
+/// - `seed`: 每索引实例启动时随机生成的 64-bit 种子
+#[inline]
+pub fn hash_key_seeded(key: &[u8], seed: u64) -> u64 {
+    if key.is_empty() {
+        return EMPTY_KEY_HASH;
+    }
+    let hash = hash_key(key);
+    fmix64_seed(hash, seed)
+}
+
+/// 生成随机哈希种子（不引入外部依赖）
+///
+/// 混合高精度时间戳 + ASLR 栈地址熵，
+/// 每次索引实例创建时获得不同的 seed，缓解哈希洪水 DoS。
+#[inline]
+pub fn random_seed() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
+
+    // ASLR 熵：栈局部变量地址在每次调用时不同
+    let local = 0usize;
+    let addr = &local as *const _ as usize as u64;
+
+    ts ^ addr.wrapping_shl(13)
+}

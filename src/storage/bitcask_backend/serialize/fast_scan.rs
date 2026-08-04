@@ -162,7 +162,9 @@ pub fn fast_scan_values_v2_projected(
         }
     }
     for i in 0..num_fields {
-        if (bitmap >> i) & 1 == 1 {
+        // 16-🟠-1: 与 fast_scan_values_v2 (:51) 一致的 i<64 守卫。num_fields 可能 > 64
+        // （schema 演化），shift >= 64 时 debug panic / release 读错 bit。
+        if i < 64 && (bitmap >> i) & 1 == 1 {
             if (target_set >> i) & 1 == 1 {
                 let (val, consumed) = decode_value_from_bytes(&data[pos..])?;
                 values.push(val);

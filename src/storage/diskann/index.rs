@@ -9,7 +9,7 @@
 // - Adaptive index type selection
 
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -174,11 +174,42 @@ impl DiskAnnIndex {
     }
 
     /// Save index to file
+    ///
+    /// 审计21 🔴-2 修复（第 10 个 fsync 盲区）：原 `File::create(path)` 先截断现有文件
+    /// 再写、无 fsync 无原子换名——崩溃中途索引丢失/撕裂。修：写 path.tmp → fsync →
+    /// sync 父目录 → 原子 rename 覆盖目标（失败也不损坏原索引）。
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let ordered = self.with_vectors_in_layout_order();
-        let file = std::fs::File::create(path)?;
-        let writer = std::io::BufWriter::new(file);
-        serde_json::to_writer(writer, &ordered).map_err(io::Error::other)
+
+        // 1. 写临时文件（不触碰现有文件）
+        let mut tmp_path = path.as_os_str().to_owned();
+        tmp_path.push(".tmp");
+        let tmp_path = std::path::PathBuf::from(tmp_path);
+
+        let file = std::fs::File::create(&tmp_path)?;
+        let file = {
+            let mut writer = std::io::BufWriter::new(file);
+            serde_json::to_writer(&mut writer, &ordered).map_err(io::Error::other)?;
+            writer.flush()?;
+            // into_inner 取回底层 File handle（已 flush），用于 sync_all
+            writer
+                .into_inner()
+                .map_err(|e| io::Error::other(format!("BufWriter into_inner 失败: {e}")))?
+        };
+        // 2. fsync 索引内容到磁盘（flush 仅清空 BufWriter 到 File，sync_all 才落盘）
+        file.sync_all()?;
+        drop(file);
+
+        // 3. sync 父目录（保证目录项更新持久化）
+        if let Some(parent) = path.parent() {
+            if let Ok(dir) = std::fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
+        }
+
+        // 4. 原子 rename 覆盖目标
+        std::fs::rename(&tmp_path, path)?;
+        Ok(())
     }
 
     fn with_vectors_in_layout_order(&self) -> Self {

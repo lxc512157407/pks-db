@@ -238,6 +238,12 @@ impl DsqpExecutor {
             // F6: 迁移到实例级 cache_manager
             self.cache_manager
                 .invalidate_table(&self.cache_table_key(&req.table));
+            // 🟠-1 修复（审计报告 27）：approx_cache 与 exact cache 失效路径对称化。
+            // 原本 approx_cache 仅经 observer 回调失效，而 observer 仅在
+            // extract_change_id 返回 Some(id) 时触发——无 id/_id 列的表写操作不触发
+            // observer，approx_cache 会服务陈旧数据直到 60s TTL 过期。此处与 exact
+            // cache 一样无条件失效，用 req.table（与 put 一致）。
+            self.approx_cache.invalidate_table(&req.table);
             // 缓存中毒 fencing（Phase 2）：推进表版本号，使读窗口跨越本次写提交的
             // SELECT 放弃缓存写入。幂等（多次 fetch_add 无害）。
             self.bump_generation(&req.table);

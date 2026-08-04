@@ -114,7 +114,23 @@ pub fn flush_table_to_file_with(
     }
 
     w.flush()?;
+    // 18-🔴-1: 仅 flush 只把 BufWriter 内部缓冲推到 File handle，不保证落盘。
+    // checkpoint 路径在此之后会 wal.checkpoint() 轮转 WAL（fsync 并 rename 为 .wal.old），
+    // 若不先 fsync 数据文件，崩溃落在「页缓存未落盘 + WAL 已轮转」之间，
+    // 重启时 load_table_from_file 读到撕裂的 .pax 而 WAL 不再重放 → 检查点数据丢失。
+    // 必须 fsync 数据 + 父目录，且在 wal.checkpoint() 之前完成。
+    w.get_ref().sync_all()?;
+    sync_parent_dir(path);
     Ok(())
+}
+
+/// 同步父目录，保证文件 create/rename 的目录项更新落盘（POSIX 耐久性要求）。
+/// `sync_all`/`sync_data` 只刷文件自身数据+元数据，不刷父目录的目录项。
+/// Windows 上对目录句柄的 sync_all 是 FlushFileBuffers（基本 no-op），无副作用。
+pub(crate) fn sync_parent_dir(path: &Path) {
+    if let Ok(dir) = std::fs::File::open(path.parent().unwrap_or(Path::new("."))) {
+        let _ = dir.sync_all();
+    }
 }
 
 /// 写文件头（逐字段写入，避免 packed struct 引用 UB）

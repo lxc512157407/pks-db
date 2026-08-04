@@ -280,7 +280,7 @@ fn test_parse_agg_func_count() {
 
     // Assert
     assert_eq!(
-        result,
+        result.unwrap(),
         AggregateFunction::Count,
         "Should parse count function"
     );
@@ -295,7 +295,7 @@ fn test_parse_agg_func_sum() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result, AggregateFunction::Sum, "Should parse sum function");
+    assert_eq!(result.unwrap(), AggregateFunction::Sum, "Should parse sum function");
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn test_parse_agg_func_avg() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result, AggregateFunction::Avg, "Should parse avg function");
+    assert_eq!(result.unwrap(), AggregateFunction::Avg, "Should parse avg function");
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn test_parse_agg_func_min() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result, AggregateFunction::Min, "Should parse min function");
+    assert_eq!(result.unwrap(), AggregateFunction::Min, "Should parse min function");
 }
 
 #[test]
@@ -331,7 +331,7 @@ fn test_parse_agg_func_max() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result, AggregateFunction::Max, "Should parse max function");
+    assert_eq!(result.unwrap(), AggregateFunction::Max, "Should parse max function");
 }
 
 #[test]
@@ -344,7 +344,7 @@ fn test_parse_agg_func_case_insensitive() {
 
     // Assert
     assert_eq!(
-        result,
+        result.unwrap(),
         AggregateFunction::Count,
         "Should be case insensitive"
     );
@@ -352,34 +352,26 @@ fn test_parse_agg_func_case_insensitive() {
 
 #[test]
 fn test_parse_agg_func_invalid() {
-    // Arrange
+    // Arrange — A-83-3：无效函数名现在返回 Err（不再默认 Count）
     let func_str = "invalid_function";
 
     // Act
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(
-        result,
-        AggregateFunction::Count,
-        "Invalid function should default to Count"
-    );
+    assert!(result.is_err(), "Invalid function should return Err");
 }
 
 #[test]
 fn test_parse_agg_func_empty_string() {
-    // Arrange
+    // Arrange — A-83-3：空字符串现在返回 Err（不再默认 Count）
     let func_str = "";
 
     // Act
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(
-        result,
-        AggregateFunction::Count,
-        "Empty string should default to Count"
-    );
+    assert!(result.is_err(), "Empty string should return Err");
 }
 
 #[test]

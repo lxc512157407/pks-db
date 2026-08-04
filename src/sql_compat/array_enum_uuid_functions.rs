@@ -185,10 +185,12 @@ pub fn generate_uuid_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusio
     }
 
     use std::time::{SystemTime, UNIX_EPOCH};
+    // AUDIT-14 🔴-1: as_nanos() 返回 u128,to_be_bytes() = [u8;16],写入 [0..8](8元素)
+    // 必然 panic(长度不等)。先转 u64(纳秒 ~584 年不溢出),to_be_bytes() = [u8;8] 匹配。
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_nanos();
+        .as_nanos() as u64;
 
     let mut uuid_bytes = [0u8; 16];
     uuid_bytes[0..8].copy_from_slice(&timestamp.to_be_bytes());

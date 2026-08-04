@@ -24,7 +24,9 @@ impl BitcaskBackend {
             )));
         }
 
-        // W7: 分配 begin_ts（Snapshot Isolation 时间戳）
+        // W7: 分配 begin_ts。当前用于 commit_ts 递增基线；
+        // 注意：读路径尚未按 begin_ts 做 MVCC 可见性过滤（SI 未完整落地），
+        // 此时间戳暂不参与 read-your-writes 判定，勿据此假设已隔离。
         let begin_ts = self.timestamp_oracle.begin();
 
         let txn = Transaction {

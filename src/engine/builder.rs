@@ -190,6 +190,7 @@ impl PksDbBuilder {
     /// 构建 PksDb。
     pub fn build(mut self) -> PksResult<PksDb> {
         // A-82-6: 若用户未显式设置 registry，尝试从数据目录的 pks.toml 加载 PluginConfig。
+        // 同时（G1）解析 `[cluster]` 段：启用则注入 ClusterConfig，进入分布式路径。
         if !self.registry_explicit {
             if let Some(ref path) = self.path {
                 let cfg_path = path.join("pks.toml");
@@ -197,6 +198,18 @@ impl PksDbBuilder {
                     match crate::config::PksConfig::load(&cfg_path) {
                         Ok(config) => {
                             self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+                            // G1: [cluster] 段 → ClusterConfig（仅 distributed feature 下生效）
+                            #[cfg(feature = "distributed")]
+                            if self.cluster_config.is_none() {
+                                if let Some(cluster) = config.cluster.to_cluster_config() {
+                                    tracing::info!(
+                                        local_id = cluster.local_id.0,
+                                        node_count = cluster.node_count(),
+                                        "从 pks.toml [cluster] 段加载集群配置"
+                                    );
+                                    self.cluster_config = Some(cluster);
+                                }
+                            }
                         }
                         Err(e) => {
                             tracing::warn!(
@@ -287,12 +300,19 @@ impl PksDbBuilder {
             };
 
             // 2. 构造 DistributedRuntime（state_machine 持有原始 storage 引用）
-            let runtime = crate::distributed::runtime::DistributedRuntime::builder()
+            //    G2: 传 raft_dir 接通 RaftLogStore/RaftStateStore 落盘 + 崩溃恢复。
+            //    A1: hlc 提前 bind，build 后注入 init_distributed_hlc，使 next_txn_id 走 HLC。
+            let hlc = Arc::new(crate::distributed::hlc::HlcClock::new(local_id));
+            crate::executor::init_distributed_hlc(Arc::clone(&hlc));
+            let mut rt_builder = crate::distributed::runtime::DistributedRuntime::builder()
                 .config(cluster_config.clone())
                 .transport(Arc::clone(&transport))
                 .storage(Arc::clone(&local_storage) as Arc<dyn StorageBackend>)
-                .hlc(Arc::new(crate::distributed::hlc::HlcClock::new(local_id)))
-                .build();
+                .hlc(Arc::clone(&hlc));
+            if let Some(ref path) = self.path {
+                rt_builder = rt_builder.raft_dir(path.clone());
+            }
+            let runtime = rt_builder.build();
 
             // 3. 从 runtime 获取 hook（含表级 AckLevel 配置）
             let hook = runtime.replication_hook();

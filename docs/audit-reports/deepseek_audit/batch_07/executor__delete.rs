@@ -1,0 +1,124 @@
+/// 删除模块 - 负责处理 Delete 操作
+///
+/// 职责：
+/// 1. 根据过滤条件查找目标记录
+/// 2. 执行删除操作
+/// 3. 处理 TTL 过期数据
+///
+/// 安全机制：
+/// - 空过滤条件拒绝删除全表（防止误操作）
+/// - TTL 过期数据自动跳过
+use super::DsqpExecutor;
+use crate::error::{PksError, PksResult};
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+impl DsqpExecutor {
+    /// 执行删除操作
+    ///
+    /// # 参数
+    /// - `req`: 包含 filters（查找条件）
+    ///
+    /// # 返回
+    /// - 删除的记录数量
+    ///
+    /// # 安全机制
+    /// - 如果提供了 filters 但解析不出条件，拒绝删除（防止误删全表）
+    pub fn execute_delete(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 1. 提取过滤条件
+        let filters = self.extract_table_filters(&req.filters, &req.table);
+
+        // 2. 安全检查：防止误删全表（EXEC-001 修复）
+        // 空过滤条件拒绝删除全表——不带 filters 的 Delete 会清空整张表，
+        // 无确认无回滚，属于高危操作。需要清空全表请使用专用 API。
+        if req.filters.is_empty() {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "delete".into(),
+                table: req.table.clone(),
+                error: Some(
+                    "delete without filters is not allowed: \
+                     provide filters to target specific rows"
+                        .into(),
+                ),
+                error_code: None,
+                ..Default::default()
+            });
+        }
+
+        // 提供了 filters 但解析不出条件，同样拒绝删除（防止误删全表）
+        if filters.is_empty() {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "delete".into(),
+                table: req.table.clone(),
+                error: Some("filters provided but no matching conditions parsed".into()),
+                error_code: None,
+                ..Default::default()
+            });
+        }
+
+        // 脏读修复（Phase 3 表级 2PL）：取表写锁，覆盖 read-matching-rows → delete
+        // 的完整流程。与 SELECT 读锁互斥，消除并发 DELETE 与 SELECT 间的脏读。
+        let _delete_write_guard =
+            self.acquire_write_lock(&req.table, req.transaction_id())?;
+
+        // 3. 查找匹配的记录
+        let rows = if filters.is_empty() {
+            self.storage.scan(&req.table)?
+        } else {
+            // 主键点查短路：避免 scan_filtered 全表扫描（与 select/insert 对齐）
+            match self.try_pk_lookup(&req.table, &filters)? {
+                Some(arc_row) => vec![(*arc_row).clone()],
+                None => self.storage.scan_filtered(&req.table, &filters)?,
+            }
+        };
+
+        // 4. TTL 过滤：跳过已过期数据
+        let rows: Vec<_> = rows
+            .into_iter()
+            .filter(|row| {
+                !self.ttl_manager.has_ttl(&req.table, row.key)
+                    || !self.ttl_manager.is_expired(&req.table, row.key)
+            })
+            .collect();
+
+        // 5. 执行删除 + 清理索引（A61: 收集所有被删 key）
+        let count = rows.len();
+        let table = &req.table;
+        let txn_id = req.transaction_id();
+        let mut deleted_keys: Vec<i64> = Vec::with_capacity(count);
+        let _index_write_guard = self
+            .index_rebuild_lock
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+        for row in rows {
+            deleted_keys.push(row.key);
+            self.gsi_remove(row.key);
+            self.storage.delete_with_txn(table, row.key, txn_id)?;
+            self.remove_vector_index(table, row.key);
+            self.remove_text_index(table, row.key);
+        }
+
+        // 6. 构建响应（携带所有被删行的 id 以便 observer 事件推送）
+        let data: Vec<HashMap<String, Value>> = deleted_keys
+            .iter()
+            .map(|k| HashMap::from([("id".into(), json!(k))]))
+            .collect();
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data,
+            total: Some(count as u64),
+            operation: "delete".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+}

@@ -1,0 +1,665 @@
+//! `PksSessionContext` — 封装 DataFusion `SessionContext`，把 PKS 表注册进去并执行 SQL。
+//!
+//! 只读复用 `PksDb` 的 `storage()` / `entity_graph()` 公开访问器，不改核心。
+//! 调方拿到 `Vec<RecordBatch>`（Arrow 列存结果），可自行转换为 JSON 或其它格式。
+//!
+//! ## 外部数据源注册（plans/2.dashboard数据导入导出.md）
+//!
+//! 除 PKS 本地表外，还可注册外部数据源（CSV/Parquet/JSON 文件、PostgreSQL/MySQL 数据库）
+//! 为 DataFusion catalog，让 SQL 能像查本地表一样查外部数据。详见：
+//! - [`PksSessionContext::register_external_file`]
+//! - [`PksSessionContext::register_external_db`]
+//! - [`PksSessionContext::infer_external_schema`]
+
+use crate::datafusion::foreign_provider::{ExternalSourceKind, ForeignTableMeta, ForeignTableProvider};
+use crate::datafusion::pks_provider::PksTableProvider;
+use crate::engine::PksDb;
+use crate::entity::EntityDef;
+use crate::storage::pks_backend::StorageBackend;
+use datafusion::catalog::TableProvider;
+use datafusion::prelude::SessionContext;
+use std::sync::{Arc, RwLock};
+
+#[cfg(feature = "sql-compat")]
+use crate::sql_compat::functions::*;
+
+/// PKS 的 DataFusion 会话上下文。
+pub struct PksSessionContext {
+    ctx: SessionContext,
+    storage: Arc<dyn StorageBackend>,
+    entity_graph: Arc<dashmap::DashMap<String, EntityDef>>,
+    /// 外部表元数据注册表：DataFusion 注册名 → 元数据句柄。
+    ///
+    /// QueryRouter 通过此表判断哪些是外部表（用于路由决策和按需复制触发）。
+    foreign_tables: Arc<dashmap::DashMap<String, Arc<RwLock<ForeignTableMeta>>>>,
+    /// 外部表 provider 包装器注册表：DataFusion 注册名 → ForeignTableProvider 句柄。
+    ///
+    /// 本地化完成后由 router 调 `ForeignTableProvider::swap_to_local()` 把内部 provider
+    /// 从外部源（ListingTable/Postgres…）替换为 PKS 本地表 provider，后续查询即走 DSQP 快路径。
+    /// 与 `foreign_tables` 一一对应（同一注册名）。
+    foreign_providers: Arc<dashmap::DashMap<String, Arc<ForeignTableProvider>>>,
+}
+
+impl PksSessionContext {
+    /// 从 `PksDb` 构建：取只读 storage 引用 + entity 注册表。新建空 DataFusion 会话。
+    ///
+    /// **Phase 1-4**：自动从 `__foreign_tables` 系统表恢复外部表本地化进度。
+    pub fn new(db: &PksDb) -> Self {
+        let ctx = SessionContext::new();
+
+        // 🎯 注册自定义 SQL 函数（仅在启用 sql-compat feature 时）
+        #[cfg(feature = "sql-compat")]
+        {
+            Self::register_custom_functions(&ctx);
+        }
+
+        // 🎯 Phase 1-4：从 __foreign_tables 恢复外部表元数据
+        let foreign_tables = Arc::new(dashmap::DashMap::new());
+        match crate::datafusion::copy_engine::load_foreign_tables(db) {
+            Ok(entries) => {
+                for (name, meta) in entries {
+                    tracing::debug!(
+                        table = %name,
+                        localized = meta.localized,
+                        "从 __foreign_tables 恢复外部表元数据"
+                    );
+                    foreign_tables.insert(name, Arc::new(RwLock::new(meta)));
+                }
+            }
+            // 首次启动时 __foreign_tables 表不存在 → 忽略
+            Err(crate::error::PksError::TableNotFound(_)) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "加载 __foreign_tables 失败（忽略，使用空元数据）");
+            }
+        }
+
+        Self {
+            ctx,
+            storage: db.storage(),
+            entity_graph: db.entity_graph(),
+            foreign_tables,
+            foreign_providers: Arc::new(dashmap::DashMap::new()),
+        }
+    }
+
+    /// 注册单张表（若已注册则跳过）。
+    pub fn register_table(
+        &self,
+        table: &str,
+        entity: Arc<EntityDef>,
+    ) -> datafusion::common::Result<()> {
+        if self.ctx.table_exist(table)? {
+            return Ok(());
+        }
+        let provider = PksTableProvider::new(Arc::clone(&self.storage), table, entity);
+        let _replaced = self.ctx.register_table(
+            table.to_string(),
+            Arc::new(provider) as Arc<dyn TableProvider>,
+        )?;
+        Ok(())
+    }
+
+    /// 注册 `entity_graph` 中全部表（已注册的跳过）。幂等，可反复调用。
+    ///
+    /// Phase 4 优化：先查 `table_exist` 再 clone，避免热路径（每次 `sql()` 都调用）上
+    /// 对已注册表的冗余 clone。
+    pub fn register_all(&self) -> datafusion::common::Result<()> {
+        for entry in self.entity_graph.iter() {
+            if self.ctx.table_exist(entry.key())? {
+                continue;
+            }
+            let entity = Arc::new(entry.value().clone());
+            let provider = PksTableProvider::new(Arc::clone(&self.storage), entry.key(), entity);
+            let _replaced = self.ctx.register_table(
+                entry.key().to_string(),
+                Arc::new(provider) as Arc<dyn TableProvider>,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// 执行 SQL，返回 Arrow `RecordBatch` 列表。
+    ///
+    /// 自动确保所有已建表注册进 DataFusion 后再执行。复杂查询（JOIN/子查询/聚合）由
+    /// DataFusion 执行引擎承担——这是 DSQP 路径做不到的能力。
+    pub async fn sql(
+        &self,
+        sql: &str,
+    ) -> datafusion::common::Result<Vec<datafusion::arrow::record_batch::RecordBatch>> {
+        self.register_all()?;
+        let df = self.ctx.sql(sql).await?;
+        df.collect().await
+    }
+
+    /// 同 [`sql`]，但返回未执行的 `DataFrame`（供流式消费 `execute_stream`）。
+    ///
+    /// 调用方负责 `.execute_stream().await` + `while let Some(batch) = stream.next().await`。
+    /// 仍在内部执行 `register_all()`。
+    pub async fn sql_dataframe(
+        &self,
+        sql: &str,
+    ) -> datafusion::common::Result<datafusion::dataframe::DataFrame> {
+        self.register_all()?;
+        self.ctx.sql(sql).await
+    }
+
+    /// 取内部 DataFusion `SessionContext`（仅用于文件读/注册临时表等高级用例）。
+    pub fn session_context(&self) -> &SessionContext {
+        &self.ctx
+    }
+
+    // ===== 外部数据源注册（plans/2.dashboard数据导入导出.md Phase 1-5）=====
+
+    /// 注册外部文件（CSV/Parquet/JSON/Arrow）为 DataFusion 外部表。
+    ///
+    /// 注册后可通过 SQL 直接查询外部文件，例如：
+    /// ```sql
+    /// SELECT * FROM my_external_file WHERE amount > 100;
+    /// ```
+    ///
+    /// 路径A（一次性迁移）和路径B（联邦查询）都先调用此方法注册外部源。
+    pub async fn register_external_file(
+        &self,
+        name: &str,
+        file_path: &str,
+        format: &str,
+    ) -> datafusion::common::Result<()> {
+        // 用 DataFusion 47 内置 reader 注册文件（CsvReadOptions 等位于 prelude）
+        use datafusion::prelude::{CsvReadOptions, JsonReadOptions, ParquetReadOptions};
+        match format.to_lowercase().as_str() {
+            "csv" => {
+                self.ctx
+                    .register_csv(name, file_path, CsvReadOptions::new())
+                    .await?;
+            }
+            "parquet" => {
+                self.ctx
+                    .register_parquet(name, file_path, ParquetReadOptions::default())
+                    .await?;
+            }
+            "json" | "ndjson" => {
+                self.ctx
+                    .register_json(name, file_path, JsonReadOptions::default())
+                    .await?;
+            }
+            _ => {
+                return Err(datafusion::common::DataFusionError::Configuration(
+                    format!("Unsupported file format: {} (supported: csv, parquet, json)", format),
+                ));
+            }
+        }
+
+        // 记录外部表元数据
+        let kind = match format.to_lowercase().as_str() {
+            "csv" => ExternalSourceKind::Csv { path: file_path.into() },
+            "parquet" => ExternalSourceKind::Parquet { path: file_path.into() },
+            "json" | "ndjson" => ExternalSourceKind::Json { path: file_path.into() },
+            _ => unreachable!(),
+        };
+        let meta = ForeignTableMeta {
+            source_id: name.into(),
+            source_table: file_path.into(),
+            pks_table: name.into(),
+            kind: Some(kind),
+            localized: false,
+            ..Default::default()
+        };
+        self.wrap_foreign_provider(name, meta).await?;
+        Ok(())
+    }
+
+    /// 把 catalog 中**已注册的原生 provider**（ListingTable / 任何 `register_csv` 等产物）
+    /// 替换为 `ForeignTableProvider` 包装器，并登记到 `foreign_providers` 映射。
+    ///
+    /// 实现步骤（幂等、对 DataFusion catalog 透明）：
+    /// 1. `table_provider(name)` 取出已注册的原生 provider；
+    /// 2. `deregister_table(name)` 摘除原生条目；
+    /// 3. 包成 `ForeignTableProvider::new(raw, meta)`，重新 `register_table`；
+    /// 4. 在 `foreign_providers` + `foreign_tables` 两个映射中登记。
+    ///
+    /// 调用方必须先用 `register_csv/parquet/json`（或等价方式）把原生 provider 放进 catalog，
+    /// 否则步骤 1 取不到 provider，将回退为仅登记元数据（无 swap 能力，记 warn）。
+    async fn wrap_foreign_provider(
+        &self,
+        name: &str,
+        meta: ForeignTableMeta,
+    ) -> datafusion::common::Result<()> {
+        let raw = self.ctx.table_provider(name).await.ok();
+        if let Some(raw_provider) = raw {
+            // 摘除原生条目，换上 ForeignTableProvider 包装器
+            self.ctx.deregister_table(name)?;
+            let ftp = Arc::new(ForeignTableProvider::new(raw_provider, meta.clone()));
+            self.ctx.register_table(
+                name.to_string(),
+                Arc::clone(&ftp) as Arc<dyn TableProvider>,
+            )?;
+            self.foreign_providers.insert(name.to_string(), ftp);
+        } else {
+            // 原生 provider 未进 catalog（罕见：格式不支持 / 注册失败被吞）→ 仅记元数据
+            tracing::warn!(
+                table = name,
+                "wrap_foreign_provider: catalog 中无原生 provider，仅登记元数据（无 swap_to_local 能力）"
+            );
+        }
+        self.foreign_tables
+            .insert(name.to_string(), Arc::new(RwLock::new(meta)));
+        Ok(())
+    }
+
+    /// 注册外部数据库表为 DataFusion 外部表。
+    ///
+    /// 启用 `datafusion-table-providers` feature 时，真正通过 PG/MySQL/SQLite TableProvider 连接；
+    /// 否则只记录元数据（骨架模式，后续由别处补全 catalog 注册）。
+    pub async fn register_external_db(
+        &self,
+        name: &str,
+        kind: ExternalSourceKind,
+    ) -> datafusion::common::Result<()> {
+        let (source_table, pks_table) = match &kind {
+            ExternalSourceKind::Postgres { table, .. }
+            | ExternalSourceKind::MySql { table, .. }
+            | ExternalSourceKind::Sqlite { table, .. }
+            | ExternalSourceKind::Generic { table, .. } => (table.clone(), name.into()),
+            _ => (name.into(), name.into()),
+        };
+        let mut meta = ForeignTableMeta {
+            source_id: name.into(),
+            source_table,
+            pks_table,
+            kind: Some(kind.clone()),
+            localized: false,
+            ..Default::default()
+        };
+
+        // 用 datafusion-table-providers 真正注册 catalog（插件可选）。
+        //
+        // 注意：cfg 门禁必须是 `datafusion-integration`（pks-db 自身的 feature），
+        // 而非 `datafusion-table-providers`——后者是依赖名，不是 pks-db feature，
+        // 原写法 `#[cfg(feature = "datafusion-table-providers")]` 永远为 false（死代码）。
+        #[cfg(feature = "datafusion-integration")]
+        {
+            use datafusion::common::TableReference;
+
+            // 把 conn_str（scheme://user:pass@host:port/db）解析成各 provider 需要的参数 map。
+            // PG/MySQL 连接池接受 HashMap<String, SecretString>，键名 host/user/pass/db/port。
+            let provider: Option<Arc<dyn TableProvider>> = match &kind {
+                ExternalSourceKind::Postgres {
+                    conn_str, table, ..
+                } => {
+                    let params = parse_conn_str_params(conn_str);
+                    match datafusion_table_providers::postgres::pool::PostgresConnectionPool::new(params).await {
+                        Ok(pool) => {
+                            let factory = datafusion_table_providers::postgres::PostgresTableFactory::new(
+                                Arc::new(pool),
+                            );
+                            match factory
+                                .table_provider(TableReference::bare(table.clone()))
+                                .await
+                            {
+                                Ok(p) => Some(p),
+                                Err(e) => {
+                                    tracing::warn!(error = %e, table = %table, "PostgresTableFactory::table_provider 失败");
+                                    None
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "PostgresConnectionPool::new 失败");
+                            None
+                        }
+                    }
+                }
+                ExternalSourceKind::MySql {
+                    conn_str, table, ..
+                } => {
+                    let params = parse_conn_str_params(conn_str);
+                    match datafusion_table_providers::mysql::pool::MySQLConnectionPool::new(params).await {
+                        Ok(pool) => {
+                            let factory = datafusion_table_providers::mysql::MySQLTableFactory::new(
+                                Arc::new(pool),
+                            );
+                            match factory
+                                .table_provider(TableReference::bare(table.clone()))
+                                .await
+                            {
+                                Ok(p) => Some(p),
+                                Err(e) => {
+                                    tracing::warn!(error = %e, table = %table, "MySQLTableFactory::table_provider 失败");
+                                    None
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "MySQLConnectionPool::new 失败");
+                            None
+                        }
+                    }
+                }
+                ExternalSourceKind::Sqlite { path, table } => {
+                    let factory = datafusion_table_providers::sqlite::pool::SqliteConnectionPoolFactory::new(
+                        path,
+                        datafusion_table_providers::sql::db_connection_pool::Mode::File,
+                        std::time::Duration::from_secs(5),
+                    );
+                    match factory.build().await {
+                        Ok(pool) => {
+                            let factory = datafusion_table_providers::sqlite::SqliteTableFactory::new(
+                                Arc::new(pool),
+                            );
+                            match factory
+                                .table_provider(TableReference::bare(table.clone()))
+                                .await
+                            {
+                                Ok(p) => Some(p),
+                                Err(e) => {
+                                    tracing::warn!(error = %e, table = %table, "SqliteTableFactory::table_provider 失败");
+                                    None
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "SqliteConnectionPoolFactory::build 失败");
+                            None
+                        }
+                    }
+                }
+                ExternalSourceKind::Generic { conn_str, table } => {
+                    // 通用 ODBC/JDBC 暂不直接支持，需走 PG/MySQL 兼容协议。
+                    tracing::warn!(table = %table, conn = %conn_str, "Generic 外部源暂不支持直连，请改用 Postgres/MySql 协议接入");
+                    None
+                }
+                _ => None,
+            };
+
+            if let Some(provider) = provider {
+                // 已成功构建原生 provider（PG/MySQL/SQLite TableFactory）。
+                // 包成 ForeignTableProvider 再注册，使后续本地化可 swap_to_local 切到 PKS 表。
+                //
+                // 注：此处不改 meta.localized——"catalog 可直连"≠"已本地化到 PKS"。
+                // 路由层用 localized 标志决定是否走联邦查询路径，未本地化时仍走外部源查询。
+                let ftp = Arc::new(ForeignTableProvider::new(provider, meta.clone()));
+                self.ctx.register_table(
+                    name,
+                    Arc::clone(&ftp) as Arc<dyn TableProvider>,
+                )?;
+                self.foreign_providers.insert(name.to_string(), ftp);
+            }
+        }
+
+        self.foreign_tables
+            .insert(name.to_string(), Arc::new(RwLock::new(meta)));
+        Ok(())
+    }
+
+    /// 推断外部表的 schema（通过 DataFusion 查询 LIMIT 0）。
+    ///
+    /// 用于 CopyEngine 自动建表时获取字段定义。
+    pub async fn infer_external_schema(
+        &self,
+        external_table: &str,
+    ) -> datafusion::common::Result<datafusion::arrow::datatypes::SchemaRef> {
+        let sql = format!("SELECT * FROM {} LIMIT 0", external_table);
+        let batches = self.sql(&sql).await?;
+        if batches.is_empty() {
+            return Ok(Arc::new(datafusion::arrow::datatypes::Schema::empty()));
+        }
+        Ok(batches[0].schema())
+    }
+
+    /// 列出所有已注册的外部表元数据。
+    pub fn list_foreign_tables(&self) -> Vec<(String, ForeignTableMeta)> {
+        self.foreign_tables
+            .iter()
+            .filter_map(|entry| {
+                let meta = entry.value().read().ok()?.clone();
+                Some((entry.key().clone(), meta))
+            })
+            .collect()
+    }
+
+    /// 获取指定外部表的元数据句柄（供 QueryRouter / CopyEngine 读写本地化进度）。
+    pub fn get_foreign_table_meta(
+        &self,
+        name: &str,
+    ) -> Option<Arc<RwLock<ForeignTableMeta>>> {
+        self.foreign_tables.get(name).map(|e| Arc::clone(e.value()))
+    }
+
+    /// 获取指定外部表的 `ForeignTableProvider` 包装器句柄（供本地化完成后 `swap_to_local`）。
+    ///
+    /// 仅当外部表经 [`register_external_file`] / [`register_external_db`] 注册（已包成
+    /// `ForeignTableProvider`）时返回 `Some`。PKS 原生表或未注册的外部名返回 `None`。
+    pub fn get_foreign_provider(
+        &self,
+        name: &str,
+    ) -> Option<Arc<ForeignTableProvider>> {
+        self.foreign_providers.get(name).map(|e| Arc::clone(e.value()))
+    }
+
+    /// 判断指定表名是否为外部表（QueryRouter 路由决策用）。
+    pub fn is_foreign_table(&self, name: &str) -> bool {
+        self.foreign_tables.contains_key(name)
+    }
+
+    /// 从 `ForeignTableMeta` 注册外部数据源到 DataFusion catalog。
+    ///
+    /// 根据 `kind` 自动选择注册方式：
+    /// - `Csv/Parquet/Json/Arrow` → `register_external_file`
+    /// - `Postgres/MySql/Sqlite` → 骨架注册（元数据记录 + catalog 占位）
+    /// - `Generic` → 骨架注册
+    ///
+    /// 供 `/api/foreign/register` 端点调用。
+    pub async fn register_from_meta(
+        &self,
+        meta: &ForeignTableMeta,
+    ) -> datafusion::common::Result<()> {
+        match &meta.kind {
+            Some(ExternalSourceKind::Csv { path }) => {
+                self.register_external_file(&meta.source_id, path, "csv").await?;
+            }
+            Some(ExternalSourceKind::Parquet { path }) => {
+                self.register_external_file(&meta.source_id, path, "parquet").await?;
+            }
+            Some(ExternalSourceKind::Json { path }) => {
+                self.register_external_file(&meta.source_id, path, "json").await?;
+            }
+            Some(ExternalSourceKind::Arrow { path }) => {
+                // Arrow IPC 暂走 parquet 注册（DataFusion 不支持 Arrow 直接注册）
+                self.register_external_file(&meta.source_id, path, "parquet").await?;
+            }
+            Some(ExternalSourceKind::Postgres { conn_str, schema, table }) => {
+                // 骨架：记录元数据，实际 catalog 注册依赖 datafusion-postgres crate
+                self.register_external_db(&meta.source_id, ExternalSourceKind::Postgres {
+                    conn_str: conn_str.clone(),
+                    schema: schema.clone(),
+                    table: table.clone(),
+                }).await?;
+            }
+            Some(ExternalSourceKind::MySql { conn_str, schema, table }) => {
+                self.register_external_db(&meta.source_id, ExternalSourceKind::MySql {
+                    conn_str: conn_str.clone(),
+                    schema: schema.clone(),
+                    table: table.clone(),
+                }).await?;
+            }
+            Some(ExternalSourceKind::Sqlite { path, table }) => {
+                self.register_external_db(&meta.source_id, ExternalSourceKind::Sqlite {
+                    path: path.clone(),
+                    table: table.clone(),
+                }).await?;
+            }
+            Some(ExternalSourceKind::Generic { conn_str, table }) => {
+                self.register_external_db(&meta.source_id, ExternalSourceKind::Generic {
+                    conn_str: conn_str.clone(),
+                    table: table.clone(),
+                }).await?;
+            }
+            None => {
+                // 无 kind 信息：尝试当作文件处理
+                self.register_external_file(&meta.source_id, &meta.source_table, "csv").await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 注销外部数据源（从 DataFusion catalog + 内存元数据表移除）。
+    ///
+    /// 供 `/api/foreign/unregister` 端点调用。
+    pub fn unregister_external(&self, name: &str) -> datafusion::common::Result<()> {
+        self.ctx.deregister_table(name)?;
+        self.foreign_tables.remove(name);
+        Ok(())
+    }
+
+    /// 测试辅助：直接用 MemTable 注册一个外部表（跳过文件/数据库连接器）。
+    ///
+    /// 供 QueryRouter / CopyEngine 单元测试构造外部数据源用。
+    /// 生产代码用 [`register_external_file`](Self::register_external_file) /
+    /// [`register_external_db`](Self::register_external_db)。
+    #[cfg(test)]
+    pub fn register_mem_external_table(
+        &self,
+        name: &str,
+        provider: Arc<dyn TableProvider>,
+        localized: bool,
+    ) -> datafusion::common::Result<()> {
+        self.ctx
+            .register_table(name.to_string(), provider)?;
+        let meta = ForeignTableMeta {
+            source_id: name.into(),
+            source_table: format!("mem://{}", name),
+            pks_table: name.into(),
+            localized,
+            ..Default::default()
+        };
+        self.foreign_tables
+            .insert(name.to_string(), Arc::new(RwLock::new(meta)));
+        Ok(())
+    }
+
+    /// 🎯 注册自定义 SQL 函数（新类型系统支持）
+    #[cfg(feature = "sql-compat")]
+    fn register_custom_functions(ctx: &SessionContext) {
+        use datafusion::logical_expr::ScalarUDF;
+
+        // 注册日期函数
+        ctx.register_udf(create_now_udf().expect("now_udf"));
+        ctx.register_udf(create_current_date_udf().expect("current_date_udf"));
+        ctx.register_udf(create_date_add_udf().expect("date_add_udf"));
+        ctx.register_udf(create_date_sub_udf().expect("date_sub_udf"));
+        ctx.register_udf(create_date_format_udf().expect("date_format_udf"));
+
+        // 注册 Decimal 数学函数
+        ctx.register_udf(create_decimal_add_udf().expect("decimal_add_udf"));
+        ctx.register_udf(create_decimal_sub_udf().expect("decimal_sub_udf"));
+        ctx.register_udf(create_decimal_mul_udf().expect("decimal_mul_udf"));
+        ctx.register_udf(create_decimal_div_udf().expect("decimal_div_udf"));
+
+        // 注册 Array/Enum/UUID 函数
+        ctx.register_udf(create_array_length_udf().expect("array_length_udf"));
+        ctx.register_udf(create_array_get_udf().expect("array_get_udf"));
+        ctx.register_udf(create_array_contains_udf().expect("array_contains_udf"));
+        ctx.register_udf(create_is_valid_enum_udf().expect("is_valid_enum_udf"));
+        ctx.register_udf(create_generate_uuid_udf().expect("generate_uuid_udf"));
+    }
+}
+
+/// 把数据库连接串解析为 PG/MySQL 连接池需要的参数 map。
+///
+/// 连接串格式：`scheme://[user[:password]@]host[:port][/database]`
+/// （由 import handler 以 `{db_type}://{user}:{password}@{host}:{port}/{database}` 拼接）。
+///
+/// 返回的 map 键名与 datafusion-table-providers 约定一致：
+/// `host` / `user` / `pass` / `db` / `port`（PG 用 `port`，MySQL 用 `tcp_port`）。
+/// 同时写入 `tcp_port` 以兼容 MySQL 连接池。
+#[cfg(feature = "datafusion-integration")]
+fn parse_conn_str_params(conn_str: &str) -> std::collections::HashMap<String, secrecy::SecretString> {
+    use secrecy::SecretString;
+    use std::collections::HashMap;
+    let mut params: HashMap<String, SecretString> = HashMap::new();
+
+    let after_scheme = conn_str.split_once("://").map(|(_, r)| r).unwrap_or(conn_str);
+    // 剥离 path
+    let authority_db = after_scheme
+        .split_once('/')
+        .map(|(a, db)| (a, Some(db)))
+        .unwrap_or((after_scheme, None));
+
+    // 剥离 userinfo
+    let (userinfo, host_port) = match authority_db.0.rsplit_once('@') {
+        Some((info, hp)) => (Some(info), hp),
+        None => (None, authority_db.0),
+    };
+
+    // 解析 userinfo: user[:password]
+    if let Some(ui) = userinfo {
+        if let Some((u, p)) = ui.split_once(':') {
+            if !u.is_empty() {
+                params.insert("user".into(), SecretString::from(u.to_string()));
+            }
+            if !p.is_empty() {
+                params.insert("pass".into(), SecretString::from(p.to_string()));
+            }
+        } else if !ui.is_empty() {
+            params.insert("user".into(), SecretString::from(ui.to_string()));
+        }
+    }
+
+    // 解析 host[:port]
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (host_port, None),
+    };
+    if !host.is_empty() {
+        params.insert("host".into(), SecretString::from(host.to_string()));
+    }
+    if let Some(p) = port {
+        // PG 用 "port"，MySQL 用 "tcp_port"——两者都写入以兼容
+        params.insert("port".into(), SecretString::from(p.to_string()));
+        params.insert("tcp_port".into(), SecretString::from(p.to_string()));
+    }
+
+    // database（path 首段）
+    if let Some(db) = authority_db.1 {
+        let db = db.split(['?', '#']).next().unwrap_or(db);
+        if !db.is_empty() {
+            params.insert("db".into(), SecretString::from(db.to_string()));
+        }
+    }
+
+    params
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod conn_str_tests {
+    use super::parse_conn_str_params;
+    use secrecy::ExposeSecret;
+
+    #[test]
+    fn parses_full_conn_str() {
+        let p = parse_conn_str_params("postgres://admin:secret@db.example.com:5432/erp");
+        assert_eq!(p.get("user").unwrap().expose_secret(), "admin");
+        assert_eq!(p.get("pass").unwrap().expose_secret(), "secret");
+        assert_eq!(p.get("host").unwrap().expose_secret(), "db.example.com");
+        assert_eq!(p.get("port").unwrap().expose_secret(), "5432");
+        assert_eq!(p.get("db").unwrap().expose_secret(), "erp");
+    }
+
+    #[test]
+    fn parses_conn_str_without_password() {
+        let p = parse_conn_str_params("mysql://root@10.5.0.1:3306/logs");
+        assert_eq!(p.get("user").unwrap().expose_secret(), "root");
+        assert!(p.get("pass").is_none());
+        assert_eq!(p.get("host").unwrap().expose_secret(), "10.5.0.1");
+        assert_eq!(p.get("tcp_port").unwrap().expose_secret(), "3306");
+        assert_eq!(p.get("db").unwrap().expose_secret(), "logs");
+    }
+
+    #[test]
+    fn parses_conn_str_without_userinfo() {
+        let p = parse_conn_str_params("postgres://db.host/dbname");
+        assert!(p.get("user").is_none());
+        assert_eq!(p.get("host").unwrap().expose_secret(), "db.host");
+        assert_eq!(p.get("db").unwrap().expose_secret(), "dbname");
+    }
+}

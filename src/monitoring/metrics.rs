@@ -66,7 +66,15 @@ impl PerformanceMetrics {
         }
 
         // 更新查询类型统计
-        let mut stats = self.query_type_stats.write().unwrap();
+        const MAX_QUERY_TYPES: usize = 256;
+        let mut stats = if let Ok(s) = self.query_type_stats.write() {
+            s
+        } else {
+            return;
+        };
+        if stats.len() >= MAX_QUERY_TYPES && !stats.contains_key(query_type) {
+            return;
+        }
         let type_stat = stats
             .entry(query_type.to_string())
             .or_insert_with(|| QueryTypeStats {
@@ -97,7 +105,19 @@ impl PerformanceMetrics {
 
     /// 获取性能快照
     pub fn snapshot(&self) -> super::PerformanceSnapshot {
-        let query_stats = self.query_type_stats.read().unwrap();
+        let query_stats = if let Ok(s) = self.query_type_stats.read() {
+            s
+        } else {
+            return super::PerformanceSnapshot {
+                total_queries: self.total_queries.load(Ordering::Relaxed),
+                total_errors: self.total_errors.load(Ordering::Relaxed),
+                total_latency_us: self.total_latency_us.load(Ordering::Relaxed),
+                latency_percentiles: self.latency_histogram.percentiles(),
+                cache_hits: self.cache_hits.load(Ordering::Relaxed),
+                cache_misses: self.cache_misses.load(Ordering::Relaxed),
+            };
+        };
+
         let mut type_stats_summary = HashMap::new();
 
         for (query_type, stats) in query_stats.iter() {
@@ -116,12 +136,11 @@ impl PerformanceMetrics {
 
     /// 按查询类型获取统计
     pub fn query_type_stats(&self) -> HashMap<String, QueryTypeStats> {
-        self.query_type_stats
-            .read()
-            .unwrap()
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect()
+        if let Ok(s) = self.query_type_stats.read() {
+            s.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        } else {
+            HashMap::new()
+        }
     }
 
     /// 清空所有统计数据
@@ -259,7 +278,7 @@ impl MonitoringSystem {
     pub fn create_trace_context(&self, query: &str) -> Option<super::TraceContext> {
         self.tracer
             .as_ref()
-            .map(|tracer| tracer.create_context(query))
+            .and_then(|tracer| tracer.create_context(query))
     }
 
     /// 获取性能指标快照

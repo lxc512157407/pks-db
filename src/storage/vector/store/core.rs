@@ -174,6 +174,13 @@ impl VectorStore {
         if vector.len() != self.dim() {
             return false;
         }
+        // 审计19 🔴-2 修复：NaN/Inf 分量毒化召回率（sum_sq 为 NaN 绕过零范数守卫 →
+        // cosine 返回 NaN → 堆排序非传递 → 邻居选择损坏）。拒绝含 NaN/Inf 的向量，
+        // 与 turbo_quant/quantizer.rs:44 的 is_finite 守卫对齐。
+        if vector.iter().any(|x| !x.is_finite()) {
+            tracing::warn!(dim = self.dim(), "拒绝插入含 NaN/Inf 分量的向量");
+            return false;
+        }
         self.store_metadata_if_present(id, meta);
         self.update_bloom_filter(&vector);
         self.quantize_with_turbo(id, &vector);

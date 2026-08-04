@@ -2,7 +2,6 @@
 
 use std::sync::atomic::Ordering;
 
-use super::hash::hash_key;
 use super::hash_index::{Index, ReplaceResult};
 use super::shard::NUM_SHARDS;
 
@@ -23,7 +22,10 @@ impl Index {
         if items.is_empty() {
             return Vec::new();
         }
-        let hashes: Vec<u64> = items.iter().map(|(key, _)| hash_key(key)).collect();
+        let hashes: Vec<u64> = items
+            .iter()
+            .map(|(key, _)| self.hash(key))
+            .collect();
         let mut shard_groups: Vec<Vec<usize>> = vec![Vec::new(); NUM_SHARDS];
         for (i, h) in hashes.iter().enumerate() {
             shard_groups[self.shard_index(*h)].push(i);

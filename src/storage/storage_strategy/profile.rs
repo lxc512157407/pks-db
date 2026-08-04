@@ -215,7 +215,42 @@ fn total_memory_mb() -> u64 {
     }
     #[cfg(target_os = "windows")]
     {
-        4096
+        // 🟠-8 修复（审计报告 27）：原实现硬编码 4096MB，使 NVMe+多核+大内存的
+        // Windows 机器永远无法分类为 Server。改用 GlobalMemoryStatusEx 读取真实
+        // 物理内存（FFI 声明，不引入新 crate 依赖，与 crypto/rng.rs 同样模式）。
+        #[repr(C)]
+        struct MemoryStatusEx {
+            dw_length: u32,
+            dw_memory_load: u32,
+            ull_total_phys: u64,
+            ull_avail_phys: u64,
+            ull_total_page_file: u64,
+            ull_avail_page_file: u64,
+            ull_total_virtual: u64,
+            ull_avail_virtual: u64,
+            ull_avail_extended_virtual: u64,
+        }
+        unsafe extern "system" {
+            fn GlobalMemoryStatusEx(lpBuffer: *mut MemoryStatusEx) -> i32;
+        }
+        let mut status = MemoryStatusEx {
+            dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+            dw_memory_load: 0,
+            ull_total_phys: 0,
+            ull_avail_phys: 0,
+            ull_total_page_file: 0,
+            ull_avail_page_file: 0,
+            ull_total_virtual: 0,
+            ull_avail_virtual: 0,
+            ull_avail_extended_virtual: 0,
+        };
+        // SAFETY: 传入正确初始化 dw_length 的结构体指针；API 仅填充字段。
+        let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+        if ok != 0 && status.ull_total_phys > 0 {
+            status.ull_total_phys / (1024 * 1024)
+        } else {
+            4096 // Fallback（保守值），仅在 API 失败时使用
+        }
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
@@ -251,10 +286,94 @@ fn detect_storage_type() -> StorageType {
     }
     #[cfg(target_os = "windows")]
     {
-        StorageType::SataSSD
+        // 🟠-8 修复（审计报告 27）：原实现硬编码 SataSSD，使 NVMe Windows 机器
+        // 永远无法分类为 Server（classify_profile 需 NvmeSSD）→ 得 Standard（无
+        // 后台 GC、无物理分区、plan_cache 仅 200）。改为枚举物理驱动器，NVMe
+        // 命中则 NvmeSSD，否则保守返回 SataSSD。
+        detect_storage_type_windows().unwrap_or(StorageType::SataSSD)
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         StorageType::Unknown
+    }
+}
+
+/// Windows 存储类型探测：检测是否存在 NVMe 设备。
+///
+/// 优先用注册表枚举 SCSI 总线上的 NVMe 控制器（`SCSI\\NVMe` 友好名）；
+/// 若不可得则用 `wmic`/PowerShell 的退化路径。这里采用最稳的"检查系统盘符
+/// 所在设备的旋转特性 + 设备名包含 nvme"组合。为避免引入新依赖与外部进程
+/// 调用，用最保守的纯注册表扫描：遍历 `SYSTEM\CurrentControlSet\Enum\SCSI`
+/// 查找含 "NVMe" 的设备标识。
+#[cfg(target_os = "windows")]
+fn detect_storage_type_windows() -> Option<StorageType> {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    // 注册表 API（advapi32，系统自带）
+    #[repr(C)]
+    struct Hkey(*mut std::ffi::c_void);
+    type RegHandle = *mut std::ffi::c_void;
+
+    unsafe extern "system" {
+        fn RegOpenKeyExW(
+            hKey: RegHandle,
+            lpSubKey: *const u16,
+            ulOptions: u32,
+            samDesired: u32,
+            phkResult: *mut RegHandle,
+        ) -> i32;
+        fn RegEnumKeyW(
+            hKey: RegHandle,
+            dwIndex: u32,
+            lpName: *const u16,
+            lpcchName: *mut u32,
+        ) -> i32;
+        fn RegCloseKey(hKey: RegHandle) -> i32;
+    }
+    const HKEY_LOCAL_MACHINE: RegHandle = 0x8000_0002u32 as RegHandle;
+    const KEY_READ: u32 = 0x2_0019;
+    const ERROR_NO_MORE_ITEMS: i32 = 259;
+
+    let _ = Hkey(std::ptr::null_mut()); // 占位，保证类型存在（避免未使用警告）
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    let subkey = to_wide(r"SYSTEM\CurrentControlSet\Enum\SCSI");
+    let mut handle: RegHandle = std::ptr::null_mut();
+    // SAFETY: 打开只读注册表键，传入合法路径与出参指针。
+    if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_READ, &mut handle) } != 0 {
+        return None;
+    }
+    // 遍历子键名，匹配 NVMe 控制器（如 "Disk&Ven_NVMe&Prod_..."、含 "NVMe" 子串）
+    let mut found_nvme = false;
+    let mut idx: u32 = 0;
+    loop {
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        // SAFETY: len 标注 buf 容量，API 写入以 0 结尾的 UTF-16。
+        let rc = unsafe { RegEnumKeyW(handle, idx, buf.as_mut_ptr(), &mut len) };
+        if rc == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if rc != 0 {
+            break;
+        }
+        let name = String::from_utf16_lossy(&buf[..len as usize]);
+        if name.to_ascii_uppercase().contains("NVME") {
+            found_nvme = true;
+            break;
+        }
+        idx += 1;
+    }
+    unsafe { RegCloseKey(handle) };
+    if found_nvme {
+        Some(StorageType::NvmeSSD)
+    } else {
+        None // 无法判定非 NVMe（旋转特性需更复杂探测），调用方 fallback SataSSD
     }
 }

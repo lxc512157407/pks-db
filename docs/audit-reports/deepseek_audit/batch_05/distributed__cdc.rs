@@ -1,0 +1,492 @@
+//! Change Data Capture（CDC）— 分布式变更数据捕获骨架
+//!
+//! 遵循 [plans/分布式.md](file:///f:/datachain/pks-db/plans/分布式.md) 设计。
+//!
+//! ## 设计动机
+//!
+//! Phase 1/2 中，`ObserverSystem` 仅在单机实例内工作：
+//! ```text
+//!   Node A: ObserverSystem → 本地观察者回调
+//!   Node B: ObserverSystem → 本地观察者回调
+//!   （跨节点无事件传播）
+//! ```
+//!
+//! Phase 3/4 存算分离后，计算节点无本地存储，变更事件需从存储节点传播：
+//! ```text
+//!   Storage Node: DML → PaxBackend → ObserverSystem::dispatch_event()
+//!                                  ↓
+//!                           CdcChangeSet（一批变更）
+//!                                  ↓
+//!   Compute Node: CdcStream::pull(since) ← 跨节点事件流
+//!   Compute Node: 重放变更 → 更新本地缓存/索引
+//! ```
+//!
+//! ## 与现有基础设施的关系
+//!
+//! - `ObserverSystem`（[storage/observer.rs](file:///f:/datachain/pks-db/src/storage/observer.rs)）: 单机事件源，CDC 订阅其事件并转换为 `CdcChangeSet`
+//! - `ChangeSubscriber`（[pax_wal/types.rs](file:///f:/datachain/pks-db/src/storage/pax_wal/types.rs)）: PAX WAL 变更通知，可作为 CDC 补充源
+//! - `SharedWal`（Phase 3）: 提供全局 LSN 时间线，CDC 使用 `since_lsn` 保证Exactly-Once
+//! - `HlcClock`（[distributed/hlc.rs](file:///f:/datachain/pks-db/src/distributed/hlc.rs)）: 提供跨节点逻辑时钟
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use moka::sync::Cache;
+use parking_lot::RwLock;
+
+use crate::distributed::types::NodeId;
+use crate::error::PksResult;
+use crate::protocol::event::{ChangeEvent, ChangeEventType};
+use crate::storage::observer::ObserverSystem;
+
+// ────────────────────────────────────────────────────────────────────────────────
+// CdcChangeSet — 一批变更的原子集合
+// ────────────────────────────────────────────────────────────────────────────────
+
+/// 变更事件（包装 ObserverSystem 的 ChangeEvent，增加 CDC 元数据）
+#[derive(Debug, Clone)]
+pub struct CdcEvent {
+    /// 表名
+    pub table: String,
+    /// 主键
+    pub id: i64,
+    /// 变更类型
+    pub change_type: ChangeEventType,
+    /// 变更后数据（JSON）
+    pub after: HashMap<String, serde_json::Value>,
+    /// LSN（来自 SharedWal，用于 Exactly-Once 保证）
+    pub lsn: u64,
+    /// HLC 时间戳
+    pub timestamp: u64,
+    /// 来源节点 ID
+    pub source_node: NodeId,
+}
+
+/// 一批变更的原子集合（对应一个 WAL 批次 / 一个 Raft commit index）
+#[derive(Debug, Clone)]
+pub struct CdcChangeSet {
+    /// 变更事件列表
+    pub events: Vec<CdcEvent>,
+    /// 起始 LSN（包含）
+    pub start_lsn: u64,
+    /// 结束 LSN（包含）
+    pub end_lsn: u64,
+    /// Commit index（Raft 提交位点，用于过滤未提交变更）
+    pub commit_index: u64,
+    /// 来源 Leader 节点 ID
+    pub leader_id: NodeId,
+}
+
+impl CdcChangeSet {
+    pub fn new(events: Vec<CdcEvent>, start_lsn: u64, end_lsn: u64, commit_index: u64, leader_id: NodeId) -> Self {
+        Self {
+            events,
+            start_lsn,
+            end_lsn,
+            commit_index,
+            leader_id,
+        }
+    }
+
+    /// 变更事件数
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// CdcPosition — 消费位点
+// ────────────────────────────────────────────────────────────────────────────────
+
+/// CDC 消费位点（记录消费者已处理到哪个 LSN）
+#[derive(Debug, Clone)]
+pub struct CdcPosition {
+    /// 最后处理的 LSN
+    pub last_lsn: u64,
+    /// 最后处理的 commit_index
+    pub commit_index: u64,
+    /// 消费者 ID（用于多消费者并行消费）
+    pub consumer_id: String,
+    /// 更新时间戳
+    pub updated_at: u64,
+}
+
+impl CdcPosition {
+    pub fn new(consumer_id: impl Into<String>) -> Self {
+        Self {
+            last_lsn: 0,
+            commit_index: 0,
+            consumer_id: consumer_id.into(),
+            updated_at: 0,
+        }
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// CdcStream — 变更流接口（trait）
+// ────────────────────────────────────────────────────────────────────────────────
+
+/// 变更流接口（object-safe）
+pub trait CdcStream: Send + Sync {
+    /// 拉取自 `since_lsn` 以来的变更
+    fn pull(&self, since_lsn: u64, max_batch: usize) -> PksResult<CdcChangeSet>;
+
+    /// 提交位点（通知服务端已处理到 `position.last_lsn`）
+    fn commit(&self, position: &CdcPosition) -> PksResult<()>;
+
+    /// 当前全局 LSN
+    fn global_lsn(&self) -> u64;
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// LocalCdcStream — 单节点 CDC 流（包装 ObserverSystem）
+// ────────────────────────────────────────────────────────────────────────────────
+
+/// 单节点 CDC 流（包装本地 ObserverSystem）
+///
+/// Phase 3/4 骨架实现：直接从 ObserverSystem 的事件缓冲区构造 CdcChangeSet。
+/// 分布式场景下，后续可替换为从 SharedWal / Raft log 拉取。
+pub struct LocalCdcStream {
+    observer: Arc<ObserverSystem>,
+    node_id: NodeId,
+    /// 自增 LSN 计数器（本地单调递增，用于模拟全局 LSN）
+    next_lsn: std::sync::atomic::AtomicU64,
+}
+
+impl LocalCdcStream {
+    pub fn new(observer: Arc<ObserverSystem>, node_id: NodeId) -> Self {
+        Self {
+            observer,
+            node_id,
+            next_lsn: std::sync::atomic::AtomicU64::new(1),
+        }
+    }
+
+    /// 将 ObserverSystem 的 ChangeEvent 转换为 CdcEvent
+    fn convert_event(&self, table: &str, event: ChangeEvent) -> CdcEvent {
+        let lsn = self.next_lsn.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        CdcEvent {
+            table: table.to_string(),
+            id: event.id,
+            change_type: event.event_type,
+            after: event.data,
+            lsn,
+            timestamp: 0, // 骨架：省略 HLC 时间戳
+            source_node: self.node_id,
+        }
+    }
+}
+
+impl CdcStream for LocalCdcStream {
+    fn pull(&self, since_lsn: u64, max_batch: usize) -> PksResult<CdcChangeSet> {
+        // 骨架实现：遍历 ObserverSystem 所有表的事件缓冲区，取 since_lsn 之后的
+        let mut events = Vec::new();
+        let mut min_lsn = u64::MAX;
+        let mut max_lsn = 0u64;
+
+        let buffer = crate::lock_util::read_or_recover(self.observer.event_buffer());
+        for (table, evts) in buffer.iter() {
+            for ev in evts.iter() {
+                // 骨架：由于 ObserverSystem 不存储 LSN，这里用数组索引模拟
+                // 实际实现应基于 SharedWal LSN 过滤
+                let pseudo_lsn = events.len() as u64 + 1;
+                if pseudo_lsn > since_lsn && events.len() < max_batch {
+                    let cdc_evt = self.convert_event(table, ev.clone());
+                    min_lsn = min_lsn.min(cdc_evt.lsn);
+                    max_lsn = max_lsn.max(cdc_evt.lsn);
+                    events.push(cdc_evt);
+                }
+            }
+        }
+
+        Ok(CdcChangeSet::new(
+            events,
+            if min_lsn == u64::MAX { since_lsn + 1 } else { min_lsn },
+            if max_lsn == 0 { since_lsn } else { max_lsn },
+            0, // 骨架：commit_index
+            self.node_id,
+        ))
+    }
+
+    fn commit(&self, position: &CdcPosition) -> PksResult<()> {
+        tracing::debug!(
+            consumer = %position.consumer_id,
+            last_lsn = position.last_lsn,
+            "CDC commit（骨架：仅记录日志）"
+        );
+        Ok(())
+    }
+
+    fn global_lsn(&self) -> u64 {
+        self.next_lsn.load(std::sync::atomic::Ordering::Acquire) - 1
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// CdcProcessor — 事件处理器（应用到本地状态）
+// ────────────────────────────────────────────────────────────────────────────────
+
+/// CDC 事件处理器 trait（计算节点实现此接口消费变更）
+pub trait CdcProcessor: Send + Sync {
+    /// 应用一批变更事件
+    fn apply(&self, changeset: &CdcChangeSet) -> PksResult<()>;
+
+    /// 获取消费位点
+    fn position(&self) -> Option<CdcPosition>;
+
+    /// 提交消费位点
+    fn save_position(&self, position: &CdcPosition) -> PksResult<()>;
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// SharedWalCdcStream — 基于 SharedWal 的 CDC 流（Phase 3 存算分离）
+// ────────────────────────────────────────────────────────────────────────────────
+
+use crate::distributed::shared_wal::SharedWal;
+
+/// 基于 SharedWal 的 CDC 流（Phase 3 存算分离）
+///
+/// 计算节点无本地存储，无法使用 LocalCdcStream（依赖 ObserverSystem）。
+/// SharedWalCdcStream 直接从 SharedWal 读取 WAL 条目作为 CDC 事件流，
+/// 保证 Exactly-Once 语义（since_lsn 精确匹配）。
+///
+/// **与 LocalCdcStream 的关系**：
+/// - LocalCdcStream：存储节点使用，读本地 ObserverSystem（零拷贝）
+/// - SharedWalCdcStream：计算节点使用，读 SharedWal（跨节点一致）
+pub struct SharedWalCdcStream {
+    wal: Arc<dyn SharedWal>,
+    node_id: NodeId,
+}
+
+impl SharedWalCdcStream {
+    pub fn new(wal: Arc<dyn SharedWal>, node_id: NodeId) -> Self {
+        Self { wal, node_id }
+    }
+}
+
+impl CdcStream for SharedWalCdcStream {
+    fn pull(&self, since_lsn: u64, max_batch: usize) -> PksResult<CdcChangeSet> {
+        let entries = self.wal.read_from(since_lsn.saturating_add(1))?;
+        let events: Vec<CdcEvent> = entries
+            .into_iter()
+            .take(max_batch)
+            .map(|e| CdcEvent {
+                table: e.table.clone(),
+                id: e.key,
+                change_type: match e.op_type {
+                    crate::storage::wal::types::WalOpType::Insert => ChangeEventType::Insert,
+                    crate::storage::wal::types::WalOpType::Update => ChangeEventType::Update,
+                    crate::storage::wal::types::WalOpType::Delete => ChangeEventType::Delete,
+                    _ => ChangeEventType::Insert, // Begin/Commit 降级为 Insert
+                },
+                after: HashMap::new(), // 骨架：WAL 不存储完整行，需结合 snapshot/state_machine 重建
+                lsn: e.lsn,
+                timestamp: 0,
+                source_node: NodeId::new(0), // 骨架：WAL 条目不含 source_node
+            })
+            .collect();
+
+        let start_lsn = events.first().map(|e| e.lsn).unwrap_or(since_lsn + 1);
+        let end_lsn = events.last().map(|e| e.lsn).unwrap_or(since_lsn);
+
+        Ok(CdcChangeSet::new(events, start_lsn, end_lsn, end_lsn, self.node_id))
+    }
+
+    fn commit(&self, position: &CdcPosition) -> PksResult<()> {
+        tracing::debug!(
+            consumer = %position.consumer_id,
+            last_lsn = position.last_lsn,
+            "SharedWalCdcStream commit（骨架：仅记录日志）"
+        );
+        Ok(())
+    }
+
+    fn global_lsn(&self) -> u64 {
+        self.wal.last_lsn()
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// DistributedCdcManager — 分布式 CDC 管理器
+// ────────────────────────────────────────────────────────────────────────────────
+
+/// 分布式 CDC 管理器
+///
+/// 职责：
+/// 1. 订阅各存储节点的 ObserverSystem
+/// 2. 将 ChangeEvent 转换为 CdcChangeSet（附加 LSN / HLC）
+/// 3. 按 consumer group 分配变更分区
+/// 4. 提供 CdcStream 供计算节点拉取
+pub struct DistributedCdcManager {
+    node_id: NodeId,
+    /// 本地观察者（存储节点直连）
+    local_observer: Option<Arc<ObserverSystem>>,
+    /// 远程节点观察者（通过 RPC 订阅，骨架：仅元数据）
+    remote_observers: RwLock<HashMap<NodeId, Arc<ObserverSystem>>>,
+    /// 活跃的 CdcStream 消费者（moka LRU，容量上限 + TTL 自动淘汰，防无界增长）。
+    /// 旧实现用裸 HashMap，恶意/异常客户端传入大量不同 consumer_id 可 OOM。
+    consumers: Cache<String, Arc<dyn CdcStream + Send + Sync>>,
+    /// Phase 3: 共享 WAL（计算节点使用，优先于 local_observer）
+    shared_wal: Option<Arc<dyn SharedWal>>,
+}
+
+impl DistributedCdcManager {
+    pub fn new(node_id: NodeId) -> Self {
+        Self {
+            node_id,
+            local_observer: None,
+            remote_observers: RwLock::new(HashMap::new()),
+            consumers: Cache::builder()
+                .max_capacity(1_000) // 最多 1000 个活跃 consumer
+                .time_to_live(std::time::Duration::from_secs(3600)) // 1h TTL 自动淘汰
+                .build(),
+            shared_wal: None,
+        }
+    }
+
+    /// 注入本地 ObserverSystem（存储节点使用）
+    pub fn with_local_observer(mut self, observer: Arc<ObserverSystem>) -> Self {
+        self.local_observer = Some(observer);
+        self
+    }
+
+    /// Phase 3: 注入共享 WAL（计算节点使用）
+    ///
+    /// 注入后 `create_stream()` 将返回 `SharedWalCdcStream`，
+    /// 直接从 SharedWal 读取 WAL 条目作为 CDC 事件流。
+    pub fn with_shared_wal(mut self, wal: Arc<dyn SharedWal>) -> Self {
+        self.shared_wal = Some(wal);
+        self
+    }
+
+    /// 注册远程节点观察者（骨架）
+    pub fn register_remote_observer(&self, node_id: NodeId, observer: Arc<ObserverSystem>) {
+        self.remote_observers.write().insert(node_id, observer);
+    }
+
+    /// 创建 CdcStream（计算节点使用）
+    ///
+    /// 优先级：
+    /// 1. `shared_wal`（Phase 3 存算分离，从 SharedWal 读取 WAL 条目）
+    /// 2. `local_observer`（Phase 1/2 存储节点，从本地 ObserverSystem 读取）
+    /// 3. 空流（兜底）
+    ///
+    /// consumers 用 moka LRU 缓存（max 1000 + 1h TTL），防止不同 consumer_id
+    /// 无界增长 OOM（agent_memory_helpers.rs TODO 自证问题）。
+    pub fn create_stream(&self, consumer_id: impl Into<String>) -> Arc<dyn CdcStream + Send + Sync> {
+        let key = consumer_id.into();
+        // 先 clone 出依赖（Arc clone 廉价），使 init 闭包为 'static（moka get_with 要求）。
+        let shared_wal = self.shared_wal.clone();
+        let local_observer = self.local_observer.clone();
+        let node_id = self.node_id;
+        self.consumers.get_with(key, move || {
+            if let Some(wal) = shared_wal {
+                Arc::new(SharedWalCdcStream::new(wal, node_id))
+                    as Arc<dyn CdcStream + Send + Sync>
+            } else if let Some(obs) = local_observer {
+                Arc::new(LocalCdcStream::new(obs, node_id))
+                    as Arc<dyn CdcStream + Send + Sync>
+            } else {
+                Arc::new(LocalCdcStream::new(Arc::new(ObserverSystem::new()), node_id))
+                    as Arc<dyn CdcStream + Send + Sync>
+            }
+        })
+    }
+
+    /// 收集所有节点自上次拉取以来的变更（合并多个 ObserverSystem）
+    pub fn collect_changes(&self, since_lsn: u64, max_batch: usize) -> PksResult<CdcChangeSet> {
+        let mut all_events = Vec::new();
+        let mut start_lsn = since_lsn + 1;
+        let mut end_lsn = since_lsn;
+
+        // 1. 本地观察者
+        if let Some(ref obs) = self.local_observer {
+            let stream = LocalCdcStream::new(Arc::clone(obs), self.node_id);
+            let changeset = stream.pull(since_lsn, max_batch)?;
+            all_events.extend(changeset.events);
+            start_lsn = start_lsn.min(changeset.start_lsn);
+            end_lsn = end_lsn.max(changeset.end_lsn);
+        }
+
+        // 2. 远程观察者（骨架：暂不实际拉取，待 gRPC 订阅实现）
+        let remotes = self.remote_observers.read();
+        for (remote_node_id, obs) in remotes.iter() {
+            let stream = LocalCdcStream::new(Arc::clone(obs), *remote_node_id);
+            let changeset = stream.pull(since_lsn, max_batch)?;
+            all_events.extend(changeset.events);
+            start_lsn = start_lsn.min(changeset.start_lsn);
+            end_lsn = end_lsn.max(changeset.end_lsn);
+        }
+
+        // 按 LSN 排序（保证顺序）
+        all_events.sort_by_key(|e| e.lsn);
+
+        Ok(CdcChangeSet::new(all_events, start_lsn, end_lsn, 0, self.node_id))
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// 测试
+// ────────────────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_cdc_stream_pull_empty() {
+        let observer = Arc::new(ObserverSystem::new());
+        let stream = LocalCdcStream::new(observer, NodeId::new(1));
+        let changeset = stream.pull(0, 100).unwrap();
+        assert!(changeset.is_empty());
+        assert_eq!(stream.global_lsn(), 0);
+    }
+
+    #[test]
+    fn local_cdc_stream_pull_after_dispatch() {
+        let observer = Arc::new(ObserverSystem::new());
+        let event = ChangeEvent {
+            event_type: ChangeEventType::Insert,
+            table: "users".into(),
+            id: 1,
+            timestamp: 0,
+            data: HashMap::new(),
+        };
+        observer.dispatch_event(event);
+
+        let stream = LocalCdcStream::new(Arc::clone(&observer), NodeId::new(1));
+        let changeset = stream.pull(0, 100).unwrap();
+        assert_eq!(changeset.len(), 1);
+        assert_eq!(changeset.events[0].table, "users");
+        assert_eq!(changeset.events[0].id, 1);
+    }
+
+    #[test]
+    fn cdc_manager_collects_local_changes() {
+        let observer = Arc::new(ObserverSystem::new());
+        observer.dispatch_event(ChangeEvent {
+            event_type: ChangeEventType::Insert,
+            table: "orders".into(),
+            id: 100,
+            timestamp: 0,
+            data: HashMap::new(),
+        });
+
+        let manager = DistributedCdcManager::new(NodeId::new(1))
+            .with_local_observer(observer);
+        let changeset = manager.collect_changes(0, 100).unwrap();
+        assert_eq!(changeset.len(), 1);
+        assert_eq!(changeset.events[0].table, "orders");
+    }
+
+    #[test]
+    fn cdc_position_tracking() {
+        let pos = CdcPosition::new("consumer-1");
+        assert_eq!(pos.last_lsn, 0);
+        assert_eq!(pos.consumer_id, "consumer-1");
+    }
+}

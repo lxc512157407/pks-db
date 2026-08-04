@@ -1,0 +1,301 @@
+//! CRDT — 无冲突复制数据类型
+//!
+//! 基于 ICLP'26 "A Datalog Framework for CRDTs" (arXiv:2605.31569)
+//!
+//! 为多 AI Agent 共享数据提供无冲突复制：
+//!   - G-Counter：增长计数器（各副本独立递增，合并求和）
+//!   - LWW-Register：最后写入胜出寄存器（时间戳裁决）
+//!   - OR-Set：可观察移除集合（添加/删除不冲突）
+//!   - Merge 语义：DSQP data 字段天然支持 merge
+//!
+//! DSQP 用法：
+//! ```json
+//! // 写入（自动标记时间戳和副本ID）
+//! {"operation": "insert", "table": "shared", "data": {"key": "value"}, "replica_id": "agent-1"}
+//!
+//! // 合并（自动 CRDT merge）
+//! {"operation": "merge", "table": "shared", "data": {...}, "replica_id": "agent-2"}
+//! ```
+//!
+//! 实现成熟度: [Partial]
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+
+/// 副本 ID 类型
+pub type ReplicaId = String;
+
+/// 向量时钟（用于因果关系追踪）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct VectorClock {
+    /// replica_id -> counter
+    pub clocks: HashMap<ReplicaId, u64>,
+}
+
+impl VectorClock {
+    pub fn new() -> Self {
+        VectorClock {
+            clocks: HashMap::new(),
+        }
+    }
+
+    /// 递增本副本的计数器
+    pub fn increment(&mut self, replica_id: &str) -> u64 {
+        let counter = self.clocks.entry(replica_id.to_string()).or_insert(0);
+        // 边界保护：counter 达 u64::MAX 时饱和而非 panic（debug 溢出会 abort 进程）。
+        *counter = counter.saturating_add(1);
+        *counter
+    }
+
+    /// 合并另一个向量时钟（取各副本的最大值）
+    pub fn merge(&mut self, other: &VectorClock) {
+        for (replica, counter) in &other.clocks {
+            let entry = self.clocks.entry(replica.clone()).or_insert(0);
+            *entry = (*entry).max(*counter);
+        }
+    }
+
+    /// 判断 self 是否 happen-before other
+    pub fn happens_before(&self, other: &VectorClock) -> bool {
+        // self <= other 且至少一个严格小于
+        let mut strictly_less = false;
+        for (replica, counter) in &self.clocks {
+            let other_counter = other.clocks.get(replica).unwrap_or(&0);
+            if counter > other_counter {
+                return false;
+            }
+            if counter < other_counter {
+                strictly_less = true;
+            }
+        }
+        // 检查 other 是否有 self 没有的副本
+        for replica in other.clocks.keys() {
+            if !self.clocks.contains_key(replica) {
+                strictly_less = true;
+            }
+        }
+        strictly_less
+    }
+
+    /// 是否并发（无因果关系）
+    pub fn is_concurrent(&self, other: &VectorClock) -> bool {
+        !self.happens_before(other) && !other.happens_before(self) && self != other
+    }
+}
+
+impl PartialEq for VectorClock {
+    fn eq(&self, other: &Self) -> bool {
+        self.clocks == other.clocks
+    }
+}
+
+/// G-Counter（增长计数器）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GCounter {
+    /// replica_id -> count
+    pub counts: HashMap<ReplicaId, u64>,
+}
+
+impl Default for GCounter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GCounter {
+    pub fn new() -> Self {
+        GCounter {
+            counts: HashMap::new(),
+        }
+    }
+
+    /// 递增本副本的计数
+    pub fn increment(&mut self, replica_id: &str) -> u64 {
+        let count = self.counts.entry(replica_id.to_string()).or_insert(0);
+        // 边界保护：count 达 u64::MAX 时饱和而非 panic。
+        *count = count.saturating_add(1);
+        *count
+    }
+
+    /// 获取总值
+    pub fn value(&self) -> u64 {
+        // 边界保护：多副本求和可能溢出，饱和到 u64::MAX 而非 panic。
+        self.counts
+            .values()
+            .copied()
+            .fold(0u64, |acc, v| acc.saturating_add(v))
+    }
+
+    /// 合并另一个 G-Counter（取各副本的最大值）
+    pub fn merge(&mut self, other: &GCounter) {
+        for (replica, count) in &other.counts {
+            let entry = self.counts.entry(replica.clone()).or_insert(0);
+            *entry = (*entry).max(*count);
+        }
+    }
+}
+
+/// LWW-Register（最后写入胜出寄存器）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LwwRegister {
+    pub value: Value,
+    pub timestamp: u64,
+    pub replica_id: ReplicaId,
+}
+
+impl LwwRegister {
+    pub fn new(value: Value, timestamp: u64, replica_id: &str) -> Self {
+        LwwRegister {
+            value,
+            timestamp,
+            replica_id: replica_id.to_string(),
+        }
+    }
+
+    /// 合并：时间戳大的胜出；时间戳相同时，replica_id 字典序大的胜出
+    pub fn merge(&mut self, other: &LwwRegister) {
+        if other.timestamp > self.timestamp
+            || (other.timestamp == self.timestamp && other.replica_id > self.replica_id)
+        {
+            self.value = other.value.clone();
+            self.timestamp = other.timestamp;
+            self.replica_id = other.replica_id.clone();
+        }
+    }
+}
+
+/// OR-Set（可观察移除集合）
+/// 使用唯一 tag 追踪每个添加操作
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrSet {
+    /// element -> set of unique tags
+    pub elements: HashMap<String, Vec<String>>,
+    /// 已删除的 tags + 删除时间戳（墓碑）
+    /// H65 修复：添加时间戳支持过期清理
+    pub tombstones: Vec<(String, u64)>,
+    /// H65: 墓碑数量上限，超过后自动 GC（防止无限增长）
+    /// 默认 4096，可在 gc_tombstones 调用时覆盖
+    pub max_tombstones: usize,
+    /// H65 修复：墓碑过期时间（秒），0 表示不过期
+    #[serde(default)]
+    pub tombstone_ttl_secs: u64,
+}
+
+impl Default for OrSet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OrSet {
+    pub fn new() -> Self {
+        OrSet {
+            elements: HashMap::new(),
+            tombstones: Vec::new(),
+            max_tombstones: 4096,
+            tombstone_ttl_secs: 0,
+        }
+    }
+
+    /// H65 修复：设置墓碑过期时间（秒）
+    pub fn with_tombstone_ttl(mut self, ttl_secs: u64) -> Self {
+        self.tombstone_ttl_secs = ttl_secs;
+        self
+    }
+
+    /// 添加元素（每个添加操作有唯一 tag）
+    pub fn add(&mut self, element: &str, tag: &str) {
+        // 先移除墓碑
+        self.remove_tombstone(tag);
+        // 添加新 tag（去重：同一 tag 对同一元素重复 add 应幂等，
+        // 否则 remove 会把重复 tag 全部入墓碑，导致 tombstone_count 虚高）
+        let entry = self.elements.entry(element.to_string()).or_default();
+        if !entry.contains(&tag.to_string()) {
+            entry.push(tag.to_string());
+        }
+    }
+
+    /// 移除元素（将所有 tag 加入墓碑）
+    /// H65 修复：移除后自动检查并触发墓碑 GC
+    pub fn remove(&mut self, element: &str) {
+        if let Some(tags) = self.elements.remove(element) {
+            let now = Self::now_secs();
+            for tag in tags {
+                self.tombstones.push((tag, now));
+            }
+            // H65: 超过上限时自动 GC，防止墓碑无限增长
+            if self.tombstones.len() > self.max_tombstones {
+                let limit = self.max_tombstones;
+                self.gc_tombstones(limit);
+            }
+        }
+    }
+
+    /// 检查元素是否存在
+    pub fn contains(&self, element: &str) -> bool {
+        self.elements.contains_key(element) && !self.elements[element].is_empty()
+    }
+
+    /// 合并另一个 OR-Set
+    pub fn merge(&mut self, other: &OrSet) {
+        // 审查优化：构建墓碑位置索引（tag → Vec 下标），避免每次 find 线性扫描 O(m)
+        // 使用 owned String 键避免借用冲突（后续需 push 新墓碑到 self.tombstones）
+        let mut ts_index: std::collections::HashMap<String, usize> = self
+            .tombstones
+            .iter()
+            .enumerate()
+            .map(|(i, (t, _))| (t.clone(), i))
+            .collect();
+
+        // 合并墓碑（保留较新的时间戳）— O(1) 查找替代 O(m) find
+        for (tag, ts) in &other.tombstones {
+            if let Some(&idx) = ts_index.get(tag) {
+                if ts > &self.tombstones[idx].1 {
+                    self.tombstones[idx].1 = *ts;
+                }
+            } else {
+                ts_index.insert(tag.clone(), self.tombstones.len());
+                self.tombstones.push((tag.clone(), *ts));
+            }
+        }
+
+        // B88: 先清理本地元素中的墓碑，再合并 remote tags
+        // 原顺序是先添加 remote tags 再清理墓碑，可能导致墓碑中的 tag 被临时添加后 retain 遗漏
+        // 审查优化：复用 ts_index 构建 HashSet，无需重新遍历
+        let tombstoned_tags: std::collections::HashSet<String> = ts_index.into_keys().collect();
+        for (_, tags) in self.elements.iter_mut() {
+            tags.retain(|t| !tombstoned_tags.contains(t));
+        }
+        self.elements.retain(|_, tags| !tags.is_empty());
+
+        // 合并元素（复用 tombstoned_tags HashSet，O(1) 查找替代 is_tombstoned 的 O(m) 扫描）
+        for (element, tags) in &other.elements {
+            let tags_to_add: Vec<_> = tags
+                .iter()
+                .filter(|tag| !tombstoned_tags.contains(*tag))
+                .cloned()
+                .collect();
+            let entry = self.elements.entry(element.clone()).or_default();
+            for tag in &tags_to_add {
+                if !entry.contains(tag) {
+                    entry.push(tag.clone());
+                }
+            }
+        }
+
+        // H65 修复：merge 后如果墓碑超限，自动触发 GC
+        if self.tombstones.len() > self.max_tombstones {
+            let limit = self.max_tombstones;
+            self.gc_tombstones(limit);
+        }
+    }
+
+    fn remove_tombstone(&mut self, tag: &str) {
+        self.tombstones.retain(|(t, _)| t != tag);
+    }
+}
+
+/// `merge_data` 实现已移至 `crdt_merge` 模块，此处重新导出以保持
+/// `pks_db::storage::crdt::merge_data` 调用路径不变。
+pub use crate::storage::crdt_merge::merge_data;

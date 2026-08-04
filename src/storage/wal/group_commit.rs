@@ -174,10 +174,26 @@ impl GroupCommitWal {
         self.tx
             .send(req)
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL channel closed"))?;
-        // 阻塞等待 fsync 完成
-        done_rx
-            .recv()
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL fsync ack lost"))?;
+        // 17-🟠-2: 对齐 write() 的 30s 超时。此前用裸 recv()，后台 fsync 线程卡死
+        // （坏盘/NFS hang）时所有 write_batch_sync 调用方永久阻塞，且 Drop 的
+        // handle.join() 也永久阻塞 → 进程无法正常关闭。write_batch_sync 被 Raft
+        // 复制路径（shared_wal.rs）调用，必须可超时。
+        match done_rx.recv_timeout(WAL_SYNC_TIMEOUT) {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => return Err(io::Error::other(e)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "WAL write_batch_sync fsync 超时 30s，后台线程可能已 hang",
+                ));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "WAL fsync ack channel closed",
+                ));
+            }
+        }
         Ok(lsns)
     }
 

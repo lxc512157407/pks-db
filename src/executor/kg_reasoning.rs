@@ -117,12 +117,24 @@ impl DsqpExecutor {
             .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
         if let Some(graph) = graphs.get_mut(&req.table) {
             if let Some(rules) = req.data.get("rules").and_then(|v| v.as_array()) {
+                // 审计 23 🔴-1：限制单次请求注入的规则数（防 fixpoint 10 轮 × 海量规则放大）。
+                // 单规则内部的笛卡尔积 join 由 apply_rule 的 MAX_RULE_BINDINGS 兜底。
+                const MAX_RULES_PER_REQUEST: usize = 256;
+                let mut added = 0usize;
                 for rule_val in rules {
+                    if added >= MAX_RULES_PER_REQUEST {
+                        tracing::warn!(
+                            limit = MAX_RULES_PER_REQUEST,
+                            "kg_forward_reason 注入规则数达上限，多余规则已忽略（审计 23 🔴-1）"
+                        );
+                        break;
+                    }
                     if let Ok(rule) = serde_json::from_value::<
                         crate::storage::kg_reasoner::InferenceRule,
                     >(rule_val.clone())
                     {
                         graph.add_rule(rule);
+                        added += 1;
                     }
                 }
             }

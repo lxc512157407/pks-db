@@ -814,8 +814,7 @@ fn mcp_translate_filter_value_translates_math_inside_not() {
 #[case::count_upper("COUNT", AggregateFunction::Count)]
 #[case::average_alias("average", AggregateFunction::Avg)]
 #[case::mean_alias("mean", AggregateFunction::Avg)]
-#[case::unknown_defaults_count("median", AggregateFunction::Count)]
-fn mcp_parse_agg_func_handles_aliases_and_unknown_default(
+fn mcp_parse_agg_func_handles_aliases(
     #[case] raw: &str,
     #[case] expected: AggregateFunction,
 ) {
@@ -823,7 +822,14 @@ fn mcp_parse_agg_func_handles_aliases_and_unknown_default(
     let actual = pks_db::mcp::server::tools_translate::parse_agg_func(raw);
 
     // Assert
-    assert_eq!(actual, expected, "聚合函数字符串 {raw} 映射不符合预期");
+    assert_eq!(actual.unwrap(), expected, "聚合函数字符串 {raw} 映射不符合预期");
+}
+
+/// parse_agg_func 对未知聚合函数名返回 Err（A-83-3：不再静默回退默认 Count）。
+#[test]
+fn mcp_parse_agg_func_unknown_returns_err() {
+    let actual = pks_db::mcp::server::tools_translate::parse_agg_func("median");
+    assert!(actual.is_err(), "未知聚合函数应返回 Err 而非默认 Count");
 }
 
 /// query_fingerprint 应对 filters key 排序，但保留 fields 的调用方顺序语义。

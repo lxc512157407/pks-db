@@ -14,6 +14,7 @@
 //! 列越界容错、deleted 过滤、投影裁剪、bloom 构建等不变量。
 
 use pks_db::storage::columnar_store::ColumnValue;
+use std::sync::Arc;
 use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
 use pks_db::storage::pax_backend::PaxBlock;
 use pks_db::storage::pks_backend::CompactValue;
@@ -347,8 +348,8 @@ fn get_row_valid_offset_returns_some() {
     let names = fields(&["id", "name"]);
     let block = PaxBlock::rotate_from_rows(&rows, &names);
 
-    let r0 = block.get_row(0, &names).expect("offset 0 应返回 Some");
-    let r1 = block.get_row(1, &names).expect("offset 1 应返回 Some");
+    let r0 = block.get_row(0, &Arc::new(names.clone())).expect("offset 0 应返回 Some");
+    let r1 = block.get_row(1, &Arc::new(names.clone())).expect("offset 1 应返回 Some");
 
     assert_eq!(r0.key, 100);
     assert_eq!(r0.values[0], CompactValue::I64(100));
@@ -364,13 +365,13 @@ fn get_row_offset_out_of_range_returns_none() {
     let names = fields(&["a"]);
     let block = PaxBlock::rotate_from_rows(&rows, &names);
 
-    assert!(block.get_row(0, &names).is_some());
+    assert!(block.get_row(0, &Arc::new(names.clone())).is_some());
     assert!(
-        block.get_row(1, &names).is_none(),
+        block.get_row(1, &Arc::new(names.clone())).is_none(),
         "offset == row_count 应为 None"
     );
     assert!(
-        block.get_row(usize::MAX, &names).is_none(),
+        block.get_row(usize::MAX, &Arc::new(names.clone())).is_none(),
         "极大 offset 应为 None"
     );
 }
@@ -384,11 +385,11 @@ fn get_row_deleted_offset_returns_none() {
     block.deleted[0] = true;
 
     assert!(
-        block.get_row(0, &names).is_none(),
+        block.get_row(0, &Arc::new(names.clone())).is_none(),
         "已删除 offset 应返回 None"
     );
     assert!(
-        block.get_row(1, &names).is_some(),
+        block.get_row(1, &Arc::new(names.clone())).is_some(),
         "未删除 offset 应返回 Some"
     );
 }
@@ -401,7 +402,7 @@ fn get_row_extra_fields_become_null() {
     let block = PaxBlock::rotate_from_rows(&rows, &names);
     let extra = fields(&["a", "b", "c"]);
 
-    let r = block.get_row(0, &extra).expect("应返回 Some");
+    let r = block.get_row(0, &Arc::new(extra.clone())).expect("应返回 Some");
     assert_eq!(r.values.len(), 3);
     assert_eq!(r.values[0], CompactValue::I64(42));
     assert_eq!(r.values[1], CompactValue::Null);

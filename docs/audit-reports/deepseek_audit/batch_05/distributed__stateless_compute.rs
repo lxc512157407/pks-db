@@ -1,0 +1,405 @@
+//! 无状态计算节点（Stateless Compute Node）
+//!
+//! 遵循 [plans/分布式.md Phase 3](file:///f:/datachain/pks-db/plans/分布式.md) 存算分离设计。
+//!
+//! ## 设计动机
+//!
+//! Phase 1/2 中，每个节点同时承担计算和存储：
+//! ```text
+//!   Node = 计算（DsqpExecutor）+ 存储（PaxBackend）+ WAL（GroupCommitWal）+ Raft
+//! ```
+//!
+//! 节点宕机后，本地 WAL 和存储都需要恢复，RTO 受限于日志重放速度。
+//!
+//! Phase 3 将计算与存储解耦：
+//! ```text
+//!   Compute Node（无状态）         Storage Node（有状态）
+//!   ┌─────────────────┐          ┌─────────────────┐
+//!   │ DsqpExecutor    │          │ PaxBackend      │
+//!   │ PksSqlRouter    │          │ GroupCommitWal  │
+//!   │ SharedWal (read)│ ←─────→ │ SharedWal (write)│
+//!   │ 无本地 WAL      │          │ PAX + Bitcask   │
+//!   │ 无本地存储      │          │ Raft 共识       │
+//!   └─────────────────┘          └─────────────────┘
+//! ```
+//!
+//! ## 无状态保证
+//!
+//! 计算节点不持有任何需要恢复的本地状态：
+//! - **无本地 WAL**：所有写入通过 `SharedWal::append()` 发给共享日志服务
+//! - **无本地存储**：所有读取通过 `Arc<dyn StorageBackend>` 转发到存储节点
+//! - **可丢弃**：计算节点宕机后直接丢弃，新节点从 `SharedWal::read_from(last_lsn)` 恢复
+//! - **秒级扩缩容**：新节点启动 → 连接 SharedWal → 重放增量日志 → 加入服务
+//!
+//! ## 与 Phase 1/2 的关系
+//!
+//! Phase 1/2 的 `PksDb` 直接持有 `GroupCommitWal` + `PaxBackend`。
+//! Phase 3 的 `StatelessComputeNode` 持有 `SharedWal`（只读） + `RemoteShardBackend`（转发）。
+//!
+//! Phase 1/2 代码路径完全不变。Phase 3 是可选的新部署模式。
+
+use std::sync::Arc;
+
+use super::shared_wal::SharedWal;
+use super::types::{ClusterConfig, NodeId};
+use crate::distributed::remote_backend::{RemoteShardBackend, NodeRpcClient};
+use crate::distributed::shard_router::ShardRouter;
+use crate::error::PksResult;
+use crate::storage::pks_backend::StorageBackend;
+
+// ────────────────────────────────────────────────────────────────────────────────
+// EmptyStorageBackend — 空存储后端（计算节点无缓存时占位）
+// ────────────────────────────────────────────────────────────────────────────────
+
+/// 空存储后端（所有操作返回空 / Ok，无持久化）
+///
+/// 用于 StatelessComputeNode 在无本地缓存时作为 RemoteShardBackend 的 local 后端占位。
+#[derive(Debug, Clone, Default)]
+pub struct EmptyStorageBackend;
+
+impl crate::storage::pks_backend::StorageBackend for EmptyStorageBackend {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn open(&self, _: &std::path::Path) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn create_table(&self, _: &crate::entity::EntityDef) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn drop_table(&self, _: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn insert_binary(&self, _: &str, _: i64, _: &[crate::storage::pks_backend::CompactValue]) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn insert_many_binary(&self, _: &str, _: &[(i64, &[crate::storage::pks_backend::CompactValue])]) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn get_raw(&self, _: &str, _: i64) -> crate::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
+        Ok(None)
+    }
+    fn get(&self, _: &str, _: i64) -> crate::error::PksResult<Option<std::sync::Arc<crate::storage::pks_backend::Row>>> {
+        Ok(None)
+    }
+    fn update_binary(&self, _: &str, _: i64, _: &[crate::storage::pks_backend::CompactValue]) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn update(&self, _: &str, _: i64, _: std::collections::HashMap<String, serde_json::Value>) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn update_atomic(&self, _: &str, _: i64, _: &std::collections::HashMap<String, serde_json::Value>) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn delete_binary(&self, _: &str, _: i64) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn scan_raw(&self, _: &str) -> crate::error::PksResult<Vec<(i64, Vec<u8>)>> {
+        Ok(Vec::new())
+    }
+    fn scan(&self, _: &str) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+        Ok(Vec::new())
+    }
+    fn scan_projected(&self, _: &str, _: &[String]) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+        Ok(Vec::new())
+    }
+    fn scan_filtered(&self, _: &str, _: &std::collections::HashMap<String, serde_json::Value>) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+        Ok(Vec::new())
+    }
+    fn scan_range(&self, _: &str, _: i64, _: i64) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+        Ok(Vec::new())
+    }
+    fn count(&self, _: &str) -> crate::error::PksResult<u64> {
+        Ok(0)
+    }
+    fn flush(&self) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn begin(&self, _: &str) -> crate::error::PksResult<crate::storage::pks_backend::Transaction> {
+        Ok(crate::storage::pks_backend::Transaction {
+            txn_id: String::new(),
+            status: crate::storage::pks_backend::TransactionStatus::Active,
+            snapshot: std::collections::HashMap::new(),
+            begin_ts: 0,
+            commit_ts: None,
+        })
+    }
+    fn commit(&self, _: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+    fn rollback(&self, _: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// StatelessComputeNode — 无状态计算节点
+// ────────────────────────────────────────────────────────────────────────────────
+
+/// 无状态计算节点
+///
+/// Phase 3 部署模式：计算节点不持有本地 WAL 和存储，
+/// 所有写入通过 SharedWal 发给存储节点，所有读取通过 RemoteShardBackend 转发。
+///
+/// ## 生命周期
+///
+/// ```text
+///   1. 创建节点（指定 node_id + shared_wal + rpc）
+///   2. 连接 SharedWal，获取 last_lsn
+///   3. 重放增量日志（可选，用于缓存预热）
+///   4. 加入集群，开始服务
+///   5. 正常退出 → 通知集群
+///   6. 异常退出 → 直接丢弃（无状态，无恢复 needed）
+/// ```
+pub struct StatelessComputeNode {
+    /// 节点 ID
+    node_id: NodeId,
+    /// 共享 WAL（只读，用于恢复 + 时间戳对齐）
+    shared_wal: Arc<dyn SharedWal>,
+    /// 存储后端 RPC（转发 DML 到存储节点）
+    rpc: Arc<dyn NodeRpcClient>,
+    /// 分片路由器（决定数据路由到哪个存储节点）
+    shard_router: Arc<ShardRouter>,
+    /// 本地存储后端（用于本地缓存 / 临时状态，非持久化）
+    local_cache: Option<Arc<dyn StorageBackend>>,
+    /// 最后应用的 LSN（用于崩溃恢复时的增量重放）
+    last_applied_lsn: std::sync::atomic::AtomicU64,
+    /// 是否正在运行
+    running: std::sync::atomic::AtomicBool,
+}
+
+impl StatelessComputeNode {
+    /// 创建无状态计算节点
+    pub fn new(
+        node_id: NodeId,
+        shared_wal: Arc<dyn SharedWal>,
+        rpc: Arc<dyn NodeRpcClient>,
+        shard_router: Arc<ShardRouter>,
+    ) -> Self {
+        Self {
+            node_id,
+            shared_wal,
+            rpc,
+            shard_router,
+            local_cache: None,
+            last_applied_lsn: std::sync::atomic::AtomicU64::new(0),
+            running: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// 注入本地缓存后端（可选，用于热点数据缓存）
+    ///
+    /// 缓存是非持久化的，节点重启后清空。但可以加速重复读取。
+    pub fn with_local_cache(mut self, cache: Arc<dyn StorageBackend>) -> Self {
+        self.local_cache = Some(cache);
+        self
+    }
+
+    /// 节点 ID
+    pub fn node_id(&self) -> NodeId {
+        self.node_id
+    }
+
+    /// 是否为日志 Leader（用于直写优化）
+    pub fn is_log_leader(&self) -> bool {
+        self.shared_wal.is_leader()
+    }
+
+    /// 最后应用的 LSN
+    pub fn last_applied_lsn(&self) -> u64 {
+        self.last_applied_lsn
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// 启动节点
+    ///
+    /// 1. 从 SharedWal 读取 last_lsn
+    /// 2. 重放 last_applied_lsn 之后的增量日志（预热本地缓存）
+    /// 3. 标记为 running
+    pub fn start(&self) -> PksResult<()> {
+        if self.running.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return Err(crate::error::PksError::Internal(
+                "StatelessComputeNode 已在运行".into(),
+            ));
+        }
+
+        // 获取共享日志的最后 LSN
+        let wal_last = self.shared_wal.last_lsn();
+        let applied = self.last_applied_lsn();
+        tracing::info!(
+            node_id = ?self.node_id,
+            wal_last_lsn = wal_last,
+            applied_lsn = applied,
+            pending = wal_last.saturating_sub(applied),
+            "StatelessComputeNode 启动中"
+        );
+
+        // 增量重放（预热本地缓存）
+        if applied < wal_last && self.local_cache.is_some() {
+            let entries = self.shared_wal.read_from(applied + 1)?;
+            tracing::info!(
+                node_id = ?self.node_id,
+                entries = entries.len(),
+                "重放增量日志预热缓存"
+            );
+            // Phase 3 完整实现：将 entries 应用到本地缓存
+            // 当前骨架：记录日志但不实际重放（避免循环依赖）
+        }
+
+        Ok(())
+    }
+
+    /// 停止节点
+    ///
+    /// 无状态节点无需持久化任何状态，直接标记为 stopped。
+    pub fn stop(&self) {
+        self.running.store(false, std::sync::atomic::Ordering::Release);
+        tracing::info!(node_id = ?self.node_id, "StatelessComputeNode 已停止");
+    }
+
+    /// 是否在运行
+    pub fn is_running(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// 获取 RemoteShardBackend（供 DsqpExecutor 使用）
+    ///
+    /// 所有 DML 通过 RemoteShardBackend 路由到存储节点。
+    pub fn storage_backend(&self) -> Arc<dyn StorageBackend> {
+        // 构建 RemoteShardBackend：本地 cache（如有） + 无 Raft hook + 分片路由
+        // 计算节点无持久化本地存储，用一个空的 in-memory backend 占位
+        let local = self
+            .local_cache
+            .clone()
+            .unwrap_or_else(|| Arc::new(EmptyStorageBackend));
+
+        let backend = RemoteShardBackend::new(
+            local,
+            ClusterConfig::single_node(), // 计算节点不参与 Raft
+            Arc::new(super::wal_hook::NoopReplicationHook),
+            self.rpc.clone(),
+        )
+        .with_shard_router(self.shard_router.clone());
+
+        Arc::new(backend) as Arc<dyn StorageBackend>
+    }
+
+    /// 扩缩容：快速启动新计算节点（秒级）
+    ///
+    /// 典型流程：
+    /// 1. 创建 StatelessComputeNode（指定新 node_id）
+    /// 2. 连接已有 SharedWal 服务
+    /// 3. 获取集群最新 ShardRouter
+    /// 4. start() → 增量重放 → 加入负载均衡
+    pub fn scale_out(
+        node_id: NodeId,
+        shared_wal: Arc<dyn SharedWal>,
+        rpc: Arc<dyn NodeRpcClient>,
+        shard_router: Arc<ShardRouter>,
+    ) -> PksResult<Self> {
+        let node = Self::new(node_id, shared_wal, rpc, shard_router);
+        node.start()?;
+        Ok(node)
+    }
+
+    /// 缩容：优雅停止（完成进行中的请求后退出）
+    pub async fn scale_in(&self) -> PksResult<()> {
+        // 1. 标记为 draining（不再接受新请求）
+        // 2. 等待进行中的请求完成
+        // 3. stop()
+        self.stop();
+        Ok(())
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// 空后端占位（计算节点无缓存时使用）
+// ────────────────────────────────────────────────────────────────────────────────
+
+// EmptyBackend 定义在 pks_backend::utils，这里做 object-safe 包装
+// （避免在 stateless_compute 中强依赖具体后端类型）
+
+// ────────────────────────────────────────────────────────────────────────────────
+// 测试
+// ────────────────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::shared_wal::PalfWal;
+    use crate::distributed::shard_router::{ShardConfig, ShardRouter};
+    use crate::distributed::types::{NodeAddr, NodeId, AckLevel};
+    use crate::storage::wal::{WalEntry, WalOpType};
+
+    fn make_shard_router() -> Arc<ShardRouter> {
+        let config = Arc::new(ShardConfig::default());
+        let nodes = vec![NodeAddr {
+            id: NodeId::new(1),
+            rpc_addr: "127.0.0.1:8001".parse().unwrap(),
+            internal_addr: None,
+        }];
+        let shard_map = crate::distributed::shard_router::build_default_shard_map(4, &nodes, 3);
+        Arc::new(ShardRouter::new(config, shard_map, Vec::new()))
+    }
+
+    #[test]
+    fn stateless_node_creation() {
+        let wal = Arc::new(PalfWal::new(1, true));
+        let router = make_shard_router();
+        let node = StatelessComputeNode::new(NodeId::new(1), wal, Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
+
+        assert_eq!(node.node_id(), NodeId::new(1));
+        assert!(!node.is_running());
+    }
+
+    #[test]
+    fn stateless_node_start_stop() {
+        let wal = Arc::new(PalfWal::new(1, true));
+        let router = make_shard_router();
+        let node = StatelessComputeNode::new(NodeId::new(1), wal, Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
+
+        node.start().unwrap();
+        assert!(node.is_running());
+
+        node.stop();
+        assert!(!node.is_running());
+    }
+
+    #[test]
+    fn stateless_node_double_start_fails() {
+        let wal = Arc::new(PalfWal::new(1, true));
+        let router = make_shard_router();
+        let node = StatelessComputeNode::new(NodeId::new(1), wal, Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
+
+        node.start().unwrap();
+        assert!(node.start().is_err());
+    }
+
+    #[test]
+    fn stateless_node_last_lsn_tracking() {
+        let wal = Arc::new(PalfWal::new(1, true));
+        let router = make_shard_router();
+        let node = StatelessComputeNode::new(NodeId::new(1), wal.clone(), Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
+
+        // 写入一些日志
+        let e1 = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 1, vec![1]);
+        let e2 = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 2, vec![2]);
+        wal.append(&[e1, e2], AckLevel::LeaderOnly).unwrap();
+
+        node.start().unwrap();
+        // last_applied_lsn 初始为 0，start 后应仍为 0（骨架未实际重放）
+        assert_eq!(node.last_applied_lsn(), 0);
+    }
+
+    #[test]
+    fn palf_wal_is_leader_reflects_set_leader() {
+        let wal = Arc::new(PalfWal::new(1, false));
+        let router = make_shard_router();
+        let node = StatelessComputeNode::new(NodeId::new(1), wal.clone(), Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
+
+        assert!(!node.is_log_leader());
+
+        wal.set_leader(true);
+        assert!(node.is_log_leader());
+    }
+}

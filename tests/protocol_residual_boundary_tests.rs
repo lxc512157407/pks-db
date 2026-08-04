@@ -447,7 +447,7 @@ fn dry_run_result_null_issue_falls_back_to_question_mark() {
     let errors = vec![json!({"issue": null})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -465,7 +465,7 @@ fn dry_run_result_non_string_issue_types_fall_back_to_question_mark(#[case] issu
     let errors = vec![json!({"issue": issue_value})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -483,7 +483,7 @@ fn dry_run_result_completely_missing_issue_key_falls_back() {
     let errors = vec![json!({"code": 500, "detail": "internal"})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");

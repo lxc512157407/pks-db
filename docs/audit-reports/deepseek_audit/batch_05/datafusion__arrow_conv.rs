@@ -1,0 +1,495 @@
+//! Arrow 类型转换层（纯函数，无副作用）
+//!
+//! 把 PKS 存储类型（`FieldType` / `CompactValue` / `Row`）映射到 Arrow 内存格式。
+//! 建立在 `datafusion::arrow` re-export 之上，**不单独依赖 arrow crate**，杜绝版本错配。
+//!
+//! 设计：ColumnValue/CompactValue 与 Arrow 类型一一对应，按 `EntityDef` 字段类型选 builder。
+
+use crate::entity::{EntityDef, FieldDef, FieldType};
+use crate::storage::pks_backend::{CompactValue, Row};
+use datafusion::arrow::array::{
+    Array, ArrayRef, BinaryArray, BooleanArray, Date32Array, Float64Array, Int64Array, StringArray,
+    TimestampSecondArray,
+};
+use datafusion::arrow::datatypes::{DataType, Field, Fields, Schema, SchemaRef};
+use datafusion::arrow::error::{ArrowError, Result as ArrowResult};
+use datafusion::arrow::record_batch::RecordBatch;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// `FieldType` → Arrow `DataType`
+pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
+    match ft {
+        // 原有基础类型
+        FieldType::I64 => DataType::Int64,
+        FieldType::F64 => DataType::Float64,
+        FieldType::String => DataType::Utf8,
+        FieldType::Bool => DataType::Boolean,
+        FieldType::Bytes => DataType::Binary,
+        FieldType::Json => DataType::Utf8, // JSON 序列化为字符串存储
+
+        // 🎯 新增类型的 Arrow 映射
+        FieldType::Date => DataType::Date32, // Date 类型映射到 Arrow Date32
+        FieldType::Timestamp => {
+            DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Second, None)
+        } // 秒级时间戳
+        FieldType::Decimal { precision, scale } => {
+            // Decimal 类型映射到 Arrow Decimal128
+            DataType::Decimal128(*precision as u8, *scale as i8)
+        }
+        FieldType::Enum { .. } => DataType::Utf8, // Enum 作为字符串存储
+        FieldType::Array { .. } => DataType::List(
+            Arc::new(datafusion::arrow::datatypes::Field::new(
+                "item",
+                DataType::Utf8,
+                true,
+            )), // 简化：数组字段
+        ),
+        FieldType::Struct { .. } => DataType::Struct(
+            Fields::empty(), // 简化：空字段集合
+        ),
+        FieldType::Uuid => DataType::FixedSizeBinary(16), // UUID 固定16字节
+        FieldType::Serial => DataType::Int64,             // Serial 映射到 Int64
+    }
+}
+
+/// `&[FieldDef]` → Arrow `Schema`（字段顺序、nullability 对齐）。
+/// 支持任意列子集，便于投影下推（#2）。
+pub fn fields_to_schema(fields: &[FieldDef]) -> SchemaRef {
+    let arrow_fields: Vec<Field> = fields
+        .iter()
+        .map(|f| Field::new(&f.name, field_type_to_arrow(&f.field_type), f.nullable))
+        .collect();
+    Arc::new(Schema::new(arrow_fields))
+}
+
+/// `EntityDef` → Arrow `Schema`（全字段）。
+pub fn entity_to_arrow_schema(entity: &EntityDef) -> SchemaRef {
+    fields_to_schema(&entity.fields)
+}
+
+/// 从一组 `Row` 构建 `RecordBatch`，列由 `fields` 显式指定（支持投影子集，#2）。
+///
+/// - schema 取自 `fields_to_schema(fields)`。
+/// - 同表所有行共享同一份 `Arc<Vec<String>> field_names`（见 `Row` 文档），
+///   因此字段名→值索引的映射只构建一次；即便 `Row.field_names` 顺序与 `fields` 不同也能正确对齐。
+/// - 某字段在某行缺失或为 `CompactValue::Null` → 写入 Arrow null。
+pub fn rows_to_record_batch(rows: &[Row], fields: &[FieldDef]) -> ArrowResult<RecordBatch> {
+    let schema = fields_to_schema(fields);
+
+    // 字段名 → 值索引（同表行共享 field_names，取首行建立一次即可）
+    let index_map: HashMap<&str, usize> = rows
+        .first()
+        .map(|r| {
+            r.field_names
+                .iter()
+                .map(|n| n.as_str())
+                .enumerate()
+                .map(|(i, n)| (n, i))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let columns: Vec<ArrayRef> = fields
+        .iter()
+        .map(|f| {
+            let idx = index_map.get(f.name.as_str()).copied();
+            // 收集该列所有行（按 fields 顺序）
+            let col_vals: Vec<Option<&CompactValue>> = rows
+                .iter()
+                .map(|row| idx.and_then(|i| row.values.get(i)).filter(|v| !v.is_null()))
+                .collect();
+            build_column(&f.field_type, &col_vals)
+        })
+        .collect();
+
+    RecordBatch::try_new(schema, columns)
+}
+
+/// 按字段类型把一列 `CompactValue` 引用构建成 Arrow `ArrayRef`。
+fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
+    // 🎯 辅助函数：解析UUID字符串为字节
+    let parse_uuid_from_string = |hex_str: &str| -> Option<Vec<u8>> {
+        let hex_str: String = hex_str.chars().filter(|c| *c != '-').collect();
+        if hex_str.len() != 32 {
+            return None;
+        }
+        let mut bytes = [0u8; 16];
+        for i in 0..16 {
+            let byte_str = &hex_str[i * 2..i * 2 + 2];
+            bytes[i] = u8::from_str_radix(byte_str, 16).ok()?;
+        }
+        Some(bytes.to_vec())
+    };
+
+    match ft {
+        FieldType::I64 => {
+            let v: Vec<Option<i64>> = values
+                .iter()
+                .map(|opt| opt.and_then(|c| c.as_i64()))
+                .collect();
+            Arc::new(Int64Array::from(v))
+        }
+        FieldType::F64 => {
+            let v: Vec<Option<f64>> = values
+                .iter()
+                .map(|opt| opt.and_then(|c| c.as_f64()))
+                .collect();
+            Arc::new(Float64Array::from(v))
+        }
+        FieldType::String | FieldType::Json => {
+            // arrow 55 移除了 StringArray::From<Vec<...>>，改用 FromIterator（collect）。
+            let v: Vec<Option<String>> = values
+                .iter()
+                .map(|opt| {
+                    opt.map(|c| match c {
+                        CompactValue::SmallStr(s) => s.as_str().to_string(),
+                        CompactValue::String(s) => s.clone(),
+                        CompactValue::Json(j) => j.to_string(),
+                        other => other.to_string(),
+                    })
+                })
+                .collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Bool => {
+            let v: Vec<Option<bool>> = values
+                .iter()
+                .map(|opt| opt.and_then(|c| c.as_bool()))
+                .collect();
+            Arc::new(BooleanArray::from(v))
+        }
+        FieldType::Bytes => {
+            // CompactValue 无原生二进制变体，字符串类型按 UTF-8 字节退化处理。
+            let v: Vec<Option<Vec<u8>>> = values
+                .iter()
+                .map(|opt| {
+                    opt.map(|c| match c {
+                        CompactValue::SmallStr(s) => s.as_bytes().to_vec(),
+                        CompactValue::String(s) => s.clone().into_bytes(),
+                        other => other.to_string().into_bytes(),
+                    })
+                })
+                .collect();
+            Arc::new(v.into_iter().collect::<BinaryArray>())
+        }
+
+        // 🎯 新增类型的 Arrow 数组构建（简化处理）
+        FieldType::Date => {
+            // Date 类型作为 Int32 存储
+            let v: Vec<Option<i32>> = values
+                .iter()
+                .map(|opt| opt.and_then(|c| c.as_i64().map(|d| d as i32)))
+                .collect();
+            Arc::new(datafusion::arrow::array::Date32Array::from(v))
+        }
+        FieldType::Timestamp => {
+            // Timestamp 类型作为 Int64 存储
+            let v: Vec<Option<i64>> = values
+                .iter()
+                .map(|opt| opt.and_then(|c| c.as_i64()))
+                .collect();
+            Arc::new(datafusion::arrow::array::TimestampSecondArray::from(v))
+        }
+        FieldType::Decimal { .. } => {
+            // Decimal 类型暂时作为字符串存储
+            let v: Vec<Option<String>> = values
+                .iter()
+                .map(|opt| opt.map(|c| c.to_string()))
+                .collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Enum { .. } => {
+            // Enum 类型作为字符串存储
+            let v: Vec<Option<String>> = values
+                .iter()
+                .map(|opt| opt.map(|c| c.to_string()))
+                .collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Array { .. } => {
+            // Array 类型暂时作为 JSON 字符串存储
+            let v: Vec<Option<String>> = values
+                .iter()
+                .map(|opt| opt.map(|c| format!("{:?}", c)))
+                .collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Struct { .. } => {
+            // Struct 类型暂时作为 JSON 字符串存储
+            let v: Vec<Option<String>> = values
+                .iter()
+                .map(|opt| opt.map(|c| c.to_string()))
+                .collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        FieldType::Uuid => {
+            // UUID 类型作为 16字节固定二进制存储
+            let v: Vec<Option<Vec<u8>>> = values
+                .iter()
+                .map(|opt| {
+                    opt.and_then(|c| {
+                        let hex_str = c.to_string();
+                        // 尝试解析为UUID字符串
+                        parse_uuid_from_string(&hex_str)
+                    })
+                })
+                .collect();
+            Arc::new(v.into_iter().collect::<BinaryArray>())
+        }
+        FieldType::Serial => {
+            // Serial 类型作为 Int64 存储
+            let v: Vec<Option<i64>> = values
+                .iter()
+                .map(|opt| opt.and_then(|c| c.as_i64()))
+                .collect();
+            Arc::new(Int64Array::from(v))
+        }
+    }
+}
+
+// ===== Arrow → JSON 行（用于 HTTP/外部响应）=====
+
+/// 把 `RecordBatch` 列表转为 JSON 对象行（与 `rows_to_record_batch` 互逆）。
+/// 支持基础标量类型（Int64/Float64/Utf8/Boolean/Binary）+ null；未知类型取字符串形式。
+pub fn record_batches_to_rows(batches: &[RecordBatch]) -> Vec<serde_json::Value> {
+    let mut rows = Vec::new();
+    for batch in batches {
+        let schema = batch.schema();
+        let fields = schema.fields();
+        for i in 0..batch.num_rows() {
+            let mut obj = serde_json::Map::new();
+            for (j, field) in fields.iter().enumerate() {
+                obj.insert(
+                    field.name().clone(),
+                    array_value_to_json(batch.column(j), i),
+                );
+            }
+            rows.push(serde_json::Value::Object(obj));
+        }
+    }
+    rows
+}
+
+/// 取 Arrow `Array` 第 `i` 行的 JSON 值。
+fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Value {
+    if col.is_null(i) {
+        return serde_json::Value::Null;
+    }
+    let any = col.as_any();
+    if let Some(a) = any.downcast_ref::<Int64Array>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<Float64Array>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<StringArray>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<BooleanArray>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<BinaryArray>() {
+        serde_json::json!(a.value(i))
+    } else {
+        // 未知类型：兜底用 Debug 字符串，避免丢列
+        serde_json::json!(format!("{:?}", col.data_type()))
+    }
+}
+
+// ===== Arrow → PKS 类型（反向映射，用于推断外部表 schema）=====
+
+/// `Arrow DataType` → `PKS FieldType`（反向推断，用于导入时从源数据自动推断目标类型）。
+///
+/// # 映射规则
+///
+/// | Arrow DataType | PKS FieldType | 说明 |
+/// |---------------|---------------|------|
+/// | `Int64/Int32/UInt32` | `I64` | 整数统一映射 |
+/// | `Float64/Float32` | `F64` | 浮点数统一映射 |
+/// | `Boolean` | `Bool` | 布尔 |
+/// | `Utf8/Utf8View/LargeUtf8` | `String` | 文本统一映射 |
+/// | `Binary/LargeBinary` | `Bytes` | 二进制 |
+/// | `Date32/Date64` | `Date` | 日期 |
+/// | `Timestamp(_, _)` | `Timestamp` | 时间戳（精度信息丢失，统一为秒级） |
+/// | `Decimal128(p, s)` | `Decimal { precision, scale }` | 精度标度保留 |
+/// | `FixedSizeBinary(16)` | `Uuid` | UUID |
+/// | `List(_)` | `Array { element_type, length: None }` | 递归推断元素类型 |
+/// | `Struct(_)` | `Struct { fields }` | 递归推断字段 |
+/// | 其余 | `String` | 兜底为字符串 |
+pub fn arrow_to_pks(dt: &DataType) -> FieldType {
+    use datafusion::arrow::datatypes::DataType;
+    match dt {
+        DataType::Int64 | DataType::Int32 | DataType::UInt32 => FieldType::I64,
+        DataType::Float64 | DataType::Float32 => FieldType::F64,
+        DataType::Boolean => FieldType::Bool,
+        DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8 => FieldType::String,
+        DataType::Binary | DataType::LargeBinary => FieldType::Bytes,
+        DataType::Date32 | DataType::Date64 => FieldType::Date,
+        DataType::Timestamp(_, _) => FieldType::Timestamp,
+        DataType::Decimal128(p, s) => FieldType::Decimal {
+            precision: *p as u8,
+            scale: *s as i8 as u8,
+        },
+        DataType::FixedSizeBinary(16) => FieldType::Uuid,
+        DataType::List(f) => {
+            let elem = arrow_to_pks(f.data_type());
+            FieldType::Array {
+                element_type: Box::new(elem),
+                length: None,
+            }
+        }
+        DataType::Struct(fields) => {
+            let pks_fields: Vec<FieldDef> = fields
+                .iter()
+                .map(|f| FieldDef {
+                    name: f.name().clone(),
+                    field_type: arrow_to_pks(f.data_type()),
+                    nullable: f.is_nullable(),
+                    ..Default::default()
+                })
+                .collect();
+            FieldType::Struct { fields: pks_fields }
+        }
+        _ => FieldType::String, // 兜底
+    }
+}
+
+/// 从推断出的 Arrow Schema 构建 PKS `EntityDef`。
+///
+/// 用于导入时自动创建 PKS 目标表：源文件/外部库的 schema 经 DataFusion 推断为 Arrow Schema 后，
+/// 通过此函数转为 PKS 的 EntityDef，可直接 `create_table`。
+pub fn arrow_schema_to_entity(schema: &SchemaRef, table_name: &str) -> EntityDef {
+    let fields: Vec<FieldDef> = schema
+        .fields()
+        .iter()
+        .map(|f| FieldDef {
+            name: f.name().clone(),
+            field_type: arrow_to_pks(f.data_type()),
+            nullable: f.is_nullable(),
+            ..Default::default()
+        })
+        .collect();
+    EntityDef {
+        table_name: table_name.into(),
+        fields,
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+    use crate::storage::pks_backend::{CompactValue, Row};
+    use datafusion::arrow::array::Array;
+    use std::sync::Arc;
+
+    fn demo_entity() -> EntityDef {
+        EntityDef {
+            table_name: "users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "age".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn row(key: i64, field_names: Arc<Vec<String>>, values: Vec<CompactValue>) -> Row {
+        Row {
+            key,
+            field_names,
+            values: smallvec::SmallVec::from_vec(values),
+        }
+    }
+
+    fn small_str(s: &str) -> CompactValue {
+        CompactValue::SmallStr(crate::storage::pks_backend::SmallStr::new(s).unwrap())
+    }
+
+    #[test]
+    fn builds_schema_from_entity() {
+        let entity = demo_entity();
+        let schema = entity_to_arrow_schema(&entity);
+        assert_eq!(schema.fields().len(), 3);
+        assert_eq!(schema.field(0).data_type(), &DataType::Int64);
+        assert_eq!(schema.field(2).data_type(), &DataType::Utf8);
+    }
+
+    #[test]
+    fn converts_rows_to_batch_with_nulls() {
+        let entity = demo_entity();
+        let names = Arc::new(vec!["id".into(), "age".into(), "name".into()]);
+        let rows = vec![
+            row(
+                1,
+                Arc::clone(&names),
+                vec![
+                    CompactValue::I64(1),
+                    CompactValue::I64(30),
+                    small_str("Alice"),
+                ],
+            ),
+            row(
+                2,
+                Arc::clone(&names),
+                vec![
+                    CompactValue::I64(2),
+                    CompactValue::Null, // null → Arrow null
+                    small_str("Bob"),
+                ],
+            ),
+        ];
+        let batch = rows_to_record_batch(&rows, &entity.fields).unwrap();
+        assert_eq!(batch.num_rows(), 2);
+        assert_eq!(batch.num_columns(), 3);
+        // age 列第 2 行应为 null
+        let age = batch
+            .column(1)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap();
+        assert_eq!(age.value(0), 30);
+        // arrow 55：通过 nulls() 取 NullBuffer 判空
+        assert!(age.nulls().map(|n| n.is_null(1)).unwrap_or(false));
+    }
+
+    #[test]
+    fn empty_rows_produces_zero_row_batch() {
+        let entity = demo_entity();
+        let batch = rows_to_record_batch(&[], &entity.fields).unwrap();
+        assert_eq!(batch.num_rows(), 0);
+        assert_eq!(batch.num_columns(), 3);
+    }
+
+    #[test]
+    fn missing_field_becomes_null_column() {
+        // EntityDef 有 3 字段，但行里只有 2 字段 → 缺失列全 null
+        let entity = demo_entity();
+        let names = Arc::new(vec!["id".into(), "age".into()]);
+        let rows = vec![row(
+            1,
+            names,
+            vec![CompactValue::I64(1), CompactValue::I64(30)],
+        )];
+        let batch = rows_to_record_batch(&rows, &entity.fields).unwrap();
+        let name_col = batch
+            .column(2)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        assert!(name_col.nulls().map(|n| n.is_null(0)).unwrap_or(false));
+    }
+}

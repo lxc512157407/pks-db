@@ -281,6 +281,13 @@ impl Sm2KeyPair {
     ///
     /// **收益**：N 条签名省 N×(~2 μs) = 纯 kG 时间！
     pub fn batch_sign(&self, messages: &[&[u8]]) -> PksResult<Vec<Sm2Signature>> {
+        // 🟠-8 修复（09-crypto 审计）：SPKI 导入的 public-only keypair（d=0）不可签名。
+        // 若 d=0，s = (1+0)⁻¹·(k+r·0) = k mod n，直接泄漏 nonce k。
+        if self.private_key.is_zero() {
+            return Err(crate::error::PksError::CryptoError(
+                "SM2 批量签名失败：密钥对不含有效私钥（public-only keypair 不可签名）".into(),
+            ));
+        }
         let curve = Sm2Curve::params();
         let one_plus_d_inv = *self.one_plus_d_inv(); // 只算 1 次
         let neg_d = *self.neg_d(); // 只算 1 次

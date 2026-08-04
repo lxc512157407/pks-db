@@ -1,0 +1,456 @@
+//! StorageBackend trait 实现
+//!
+//! 将 PaxBackend 的 StorageBackend trait 实现从 mod.rs 拆分出来，
+//! 以满足单文件不超过 300 行的架构约束。
+//! 辅助函数和部分方法体已拆至 backend_helpers.rs。
+
+use super::backend_helpers::{apply_atomic_column_update, compact_values_to_map};
+use super::*;
+use crate::entity::EntityDef;
+use crate::error::PksError;
+use crate::storage::pax_wal::PaxWalOp;
+use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+impl StorageBackend for PaxBackend {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn open(&self, path: &Path) -> PksResult<()> {
+        if path.exists() {
+            // P4.R1 修复：从 schemas 目录加载 entity 定义
+            let schemas_dir = path.join("schemas");
+            if schemas_dir.exists()
+                && let Ok(entries) = std::fs::read_dir(&schemas_dir)
+            {
+                let eg = self.entity_graph_arc();
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("json")
+                        && let Some(table_name) = p.file_stem().and_then(|s| s.to_str())
+                        && let Ok(json) = std::fs::read_to_string(&p)
+                        && let Ok(entity) = serde_json::from_str::<crate::entity::EntityDef>(&json)
+                    {
+                        eg.insert(table_name.to_string(), entity);
+                    }
+                }
+            }
+
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("pax")
+                        && let Some(table_name) = p.file_stem().and_then(|s| s.to_str())
+                    {
+                        // P4.R1：从实例级 entity_graph 读取 schema，避免全局 static 污染多实例
+                        if let Some(entity) = self.entity_graph_arc().get(table_name)
+                            && let Ok(table) = utils::load_table_from_file(&p, &entity)
+                        {
+                            self.tables.insert(
+                                table_name.to_string(),
+                                Arc::new(parking_lot::Mutex::new(table)),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        let tables_ref = &self.tables;
+        // P4.R1：闭包外捕获 entity_graph Arc，避免闭包内借用 self 冲突
+        let entity_graph = self.entity_graph_arc();
+        self.wal
+            .wal_replay(|table, key, op| {
+                // 崩溃恢复：表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
+                if !tables_ref.contains_key(table)
+                    && let Some(entity) = entity_graph.get(table)
+                {
+                    tables_ref.insert(
+                        table.to_string(),
+                        Arc::new(self.create_pax_table(&entity)),
+                    );
+                }
+                if let Some(table_arc) = tables_ref.get(table) {
+                    let mut t = table_arc.lock();
+                    match op {
+                        PaxWalOp::Insert(values) => {
+                            t.insert_row(key, values.clone());
+                        }
+                        PaxWalOp::Update(updates) => {
+                            t.update_row(key, updates);
+                        }
+                        PaxWalOp::Delete => {
+                            t.delete_row(key);
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|e| PksError::DatabaseError(format!("WAL 重放失败: {}", e)))?;
+
+        self.sync_entity_graph();
+        Ok(())
+    }
+
+    fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
+        // 硬化：表名路径遍历校验（defense-in-depth，与 validate_request 互补）
+        crate::protocol::validate::validate_table_name(&entity.table_name)?;
+
+        // 同步在 bitcask 热区创建 namespace（insert/get/scan 需要）
+        crate::storage::pks_backend::StorageBackend::create_table(&self.bitcask, entity)?;
+
+        self.tables
+            .insert(entity.table_name.clone(), Arc::new(self.create_pax_table(entity)));
+        // 注册到 entity_graph（PAX backend 层也需要维护 entity 注册表）
+        // F7: 改用写锁，与 bitcask 后端一致，消除并发 create_table 的 TOCTOU 覆盖。
+        let eg = self.entity_graph.write();
+        eg.insert(entity.table_name.clone(), entity.clone());
+        // P4.R1 修复：同步持久化 entity 定义到 data_dir/schemas/（支持 WAL replay 无需 save）
+        if !self.data_dir.as_os_str().is_empty() {
+            let schemas_dir = self.data_dir.join("schemas");
+            if let Err(e) = std::fs::create_dir_all(&schemas_dir) {
+                // 忽略创建失败（可能权限问题或 data_dir 为空）
+                let _ = e;
+            } else {
+                let schema_path = schemas_dir.join(format!("{}.json", entity.table_name));
+                let json = serde_json::to_string_pretty(entity)
+                    .map_err(|e| PksError::StorageError(format!("schema 序列化失败: {}", e)))?;
+                // B50: 写失败必须返回错误（铁律 7），否则 WAL replay 找不到 schema 导致数据错乱
+                std::fs::write(&schema_path, json).map_err(|e| {
+                    PksError::StorageError(format!(
+                        "schema 持久化失败 {}: {}",
+                        schema_path.display(),
+                        e
+                    ))
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_table(&self, table: &str) -> PksResult<()> {
+        // 硬化：表名路径遍历校验（defense-in-depth）
+        crate::protocol::validate::validate_table_name(table)?;
+        // 同步清理 bitcask 热区 namespace
+        let _ = crate::storage::pks_backend::StorageBackend::drop_table(&self.bitcask, table);
+        // 清理 entity_graph 注册
+        self.entity_graph.read().remove(table);
+        // 删除内存表
+        self.tables.remove(table);
+        // 删除物理文件（.pax 数据 + schemas/{table}.json 定义）
+        if !self.data_dir.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(self.data_dir.join(format!("{}.pax", table)));
+            let _ = std::fs::remove_file(
+                self.data_dir
+                    .join("schemas")
+                    .join(format!("{}.json", table)),
+            );
+        }
+        Ok(())
+    }
+
+    /// P4.R1：接收 PksDb 创建的 entity_graph Arc，替换自身空 DashMap。
+    ///
+    /// 使 storage 层的 schema 查询（compact_values_to_map / WAL 重放建表）
+    /// 能看到 create_table 写入的实体定义，修复 entity_graph 不同步问题。
+    fn inject_entity_graph(&self, entity_graph: Arc<dashmap::DashMap<String, EntityDef>>) {
+        *self.entity_graph.write() = entity_graph;
+    }
+
+    fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        self.insert_with_txn(table, key, values, None)
+    }
+
+    fn insert_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        let old_row = self.get(table, key)?.map(|r| (*r).clone());
+        self.save_txn_snapshot(txn_id, table, key, old_row)?;
+        self.wal
+            .wal_append(table, key, PaxWalOp::Insert(values.clone()))
+            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        table_arc.lock().insert_row(key, values);
+        Ok(())
+    }
+
+    fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
+        for (key, values) in rows {
+            self.wal
+                .wal_append(table, *key, PaxWalOp::Insert(values.clone()))
+                .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+        }
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let mut t = table_arc.lock();
+        for (key, values) in rows {
+            t.insert_row(*key, values.clone());
+        }
+        Ok(())
+    }
+
+    fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+        crate::storage::pks_backend::StorageBackend::insert_binary(&self.bitcask, table, key, values)
+    }
+
+    /// 批量二进制写入——P0 阈值分流：
+    /// - 大批量 (≥8192 行) 且无活跃事务：直接构建列存 PaxBlock 并 register，跳过 bitcask 全链路
+    /// - 小批量或有活跃事务：走 bitcask 行存热区（低延迟点查友好 + 事务安全）
+    fn insert_many_binary(
+        &self,
+        table: &str,
+        rows: &[(i64, &[CompactValue])],
+    ) -> PksResult<()> {
+        const BULK_THRESHOLD: usize = 8192;
+        // 事务安全：有活跃事务时降级走 bitcask（直接列写不记快照，无法回滚）
+        let has_active_txn = !self.transactions.read().is_empty();
+        if !has_active_txn
+            && rows.len() >= BULK_THRESHOLD
+            && self.bulk_insert_columnar(table, rows)
+        {
+            return Ok(());
+        }
+        crate::storage::pks_backend::StorageBackend::insert_many_binary(&self.bitcask, table, rows)
+    }
+
+    fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
+        // 先查 bitcask 热区
+        if let Some(v) = crate::storage::pks_backend::StorageBackend::get_raw(&self.bitcask, table, key)? {
+            self.touch_heat(table);
+            return Ok(Some(v));
+        }
+
+        // miss 查 pax 列存
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let t = table_arc.lock();
+        if let Some(row) = t.get(key) {
+            let mut buf = Vec::with_capacity(row.values.len() * 16);
+            for val in row.values.iter() {
+                crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+            }
+            return Ok(Some(Arc::new(buf)));
+        }
+        Ok(None)
+    }
+
+    fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
+        // 先查 bitcask 热区（刚写入 + 未旋转的 sealed region）
+        let hot = crate::storage::pks_backend::StorageBackend::get(&self.bitcask, table, key)?;
+        if let Some(row) = hot {
+            self.touch_heat(table);
+            return Ok(Some(row));
+        }
+
+        // miss 查 pax 列存
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let t = table_arc.lock();
+        if let Some(row) = t.get(key) {
+            return Ok(Some(Arc::new(row)));
+        }
+        Ok(None)
+    }
+
+    fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
+        // 修复：先把 CompactValue 转成 HashMap，再写入 WAL（原代码写空 HashMap，崩溃恢复丢失更新）
+        let values = compact_values_to_map(table, updates, &self.entity_graph_arc());
+        self.wal
+            .wal_append(table, key, PaxWalOp::Update(values.clone()))
+            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let mut t = table_arc.lock();
+        t.update_row(key, &values);
+        Ok(())
+    }
+
+    fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        self.update_with_txn(table, key, values, None)
+    }
+
+    fn update_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        let old_row = self.get(table, key)?.map(|r| (*r).clone());
+        self.save_txn_snapshot(txn_id, table, key, old_row)?;
+        self.wal
+            .wal_append(table, key, PaxWalOp::Update(values.clone()))
+            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        table_arc.lock().update_row(key, &values);
+        Ok(())
+    }
+
+    fn update_atomic(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &HashMap<String, Value>,
+    ) -> PksResult<()> {
+        self.update_atomic_with_txn(table, key, atomic_data, None)
+    }
+
+    fn update_atomic_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        let old_row = self.get(table, key)?.map(|r| (*r).clone());
+        self.save_txn_snapshot(txn_id, table, key, old_row)?;
+        // 修复：原子列更新原代码没写 WAL，崩溃恢复丢失更新
+        self.wal
+            .wal_append(table, key, PaxWalOp::Update(atomic_data.clone()))
+            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let mut t = table_arc.lock();
+        t.flush_buffer();
+        apply_atomic_column_update(&mut t, key, atomic_data);
+        Ok(())
+    }
+
+    fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
+        self.delete_with_txn(table, key, None)
+    }
+
+    fn delete_with_txn(&self, table: &str, key: i64, txn_id: Option<&str>) -> PksResult<()> {
+        let old_row = self.get(table, key)?.map(|r| (*r).clone());
+        self.save_txn_snapshot(txn_id, table, key, old_row)?;
+        self.wal
+            .wal_append(table, key, PaxWalOp::Delete)
+            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        table_arc.lock().delete_row(key);
+        Ok(())
+    }
+
+    fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
+        let mut rows = self.do_scan(table)?;
+        let hot_rows = self.scan_bitcask(table)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_rows_by_key(&mut rows, hot_rows);
+        Ok(rows)
+    }
+
+    fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
+        let mut rows = self.do_scan_projected(table, fields)?;
+        let hot_rows = self.scan_projected_bitcask(table, fields)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_rows_by_key(&mut rows, hot_rows);
+        Ok(rows)
+    }
+
+    fn scan_filtered(&self, table: &str, filters: &HashMap<String, Value>) -> PksResult<Vec<Row>> {
+        let mut rows = self.do_scan_filtered(table, filters)?;
+        let hot_rows = self.scan_filtered_bitcask(table, filters)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_rows_by_key(&mut rows, hot_rows);
+        Ok(rows)
+    }
+
+    fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
+        let mut rows = self.do_scan_raw(table)?;
+        let hot_rows = self.scan_raw_bitcask(table)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_raw_by_key(&mut rows, hot_rows);
+        Ok(rows)
+    }
+
+    fn scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
+        let mut rows = self.do_scan_range(table, start, end)?;
+        let hot_rows = self.scan_range_bitcask(table, start, end)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_rows_by_key(&mut rows, hot_rows);
+        Ok(rows)
+    }
+
+    fn count(&self, table: &str) -> PksResult<u64> {
+        // Q1: 直接用 key_index.len()，跳过全表 scan + HashSet 去重
+        if let Some(table_arc) = self.tables.get(table) {
+            let t = table_arc.lock();
+            // key_index 已含 blocks + buffer 已注册的 keys
+            // 但 buffer/buffer_compact 未旋转的行不在 key_index 中，需补上
+            let compact_unflushed = t.buffer_compact.len();
+            let json_unflushed = t.buffer.len();
+            return Ok((t.key_index.len() + compact_unflushed + json_unflushed) as u64);
+        }
+        // 表不在 pax_tables，回退 bitcask
+        let hot_rows = self.scan_bitcask(table)?;
+        Ok(hot_rows.len() as u64)
+    }
+
+    fn list_tables(&self) -> PksResult<Vec<String>> {
+        Ok(self.tables.iter().map(|e| e.key().clone()).collect())
+    }
+
+    fn flush(&self) -> PksResult<()> {
+        for entry in self.tables.iter() {
+            let mut t = entry.value().lock();
+            t.flush_buffer();
+            t.flush_buffer_compact();
+        }
+        Ok(())
+    }
+
+    fn begin(&self, txn_id: &str) -> PksResult<Transaction> {
+        let begin_ts = self.timestamp_oracle.begin();
+        let txn = Transaction {
+            txn_id: txn_id.to_string(),
+            status: crate::storage::pks_backend::TransactionStatus::Active,
+            snapshot: HashMap::new(),
+            begin_ts,
+            commit_ts: None,
+        };
+        self.transactions
+            .write()
+            .insert(txn_id.to_string(), txn.clone());
+        Ok(txn)
+    }
+
+    fn commit(&self, txn_id: &str) -> PksResult<()> {
+        // W7: 分配 commit_ts 并从活跃集合移除
+        if let Some(txn) = self.transactions.write().get(txn_id) {
+            self.timestamp_oracle.commit(txn.begin_ts);
+        }
+        self.transactions.write().remove(txn_id);
+        Ok(())
+    }
+
+    fn rollback(&self, txn_id: &str) -> PksResult<()> {
+        self.do_rollback(txn_id)
+    }
+}

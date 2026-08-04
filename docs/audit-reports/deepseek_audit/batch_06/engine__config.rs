@@ -1,0 +1,228 @@
+/// PKS-DB 引擎配置接入模块
+///
+/// 提供 PksDb::open_with_config 和 export_config，将 PksConfig 与引擎实例关联。
+use std::sync::Arc;
+
+use crate::config::PksConfig;
+use crate::error::PksResult;
+use crate::plugin::PluginRegistry;
+use crate::storage::auto_embed::{AutoEmbedManager, EmbedPreset};
+
+use super::PksDb;
+use std::str::FromStr;
+
+/// 从配置初始化 AutoEmbedManager
+fn init_embed_manager(config: &PksConfig) -> AutoEmbedManager {
+    let embed_config = &config.embed;
+
+    // 尝试解析 provider
+    if let Ok(preset) = EmbedPreset::from_str(&embed_config.provider) {
+        match preset {
+            EmbedPreset::Dummy => {
+                return AutoEmbedManager::new_dummy(embed_config.dimension.max(256));
+            }
+            EmbedPreset::Passthrough => {
+                return AutoEmbedManager::new();
+            }
+            _ => {
+                // 远程服务预设
+                if let Some(service_config) =
+                    embed_config.get_service_config(&embed_config.provider)
+                {
+                    match service_config.to_remote_config() {
+                        Ok(remote_config) => {
+                            let mut mgr = AutoEmbedManager::new();
+                            mgr.set_provider(Box::new(
+                                crate::storage::auto_embed::RemoteProvider::new(remote_config),
+                            ));
+                            return mgr;
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                "初始化向量服务 {} 失败: {}, 使用 Dummy",
+                                embed_config.provider,
+                                e
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 默认使用 Dummy
+    tracing::info!(
+        "未配置向量服务，使用 DummyProvider (dim={})",
+        embed_config.dimension.max(256)
+    );
+    AutoEmbedManager::new_dummy(embed_config.dimension.max(256))
+}
+
+impl PksDb {
+    /// 使用指定配置打开持久化数据库
+    ///
+    /// 配置经校验后应用到存储后端，并加载已持久化的向量索引。
+    pub fn open_with_config(path: &std::path::Path, config: PksConfig) -> PksResult<Self> {
+        config.validate()?;
+        let registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+        let storage = registry.create_persistent_backend_by("bitcask", path)?;
+        let entity_graph = Arc::new(dashmap::DashMap::new());
+        let relation_graph = Arc::new(crate::entity::RelationGraph::new());
+        // P4.R1：把 entity_graph 注入到 storage 后端，使其与 PksDb 共享同一份注册表
+        storage.inject_entity_graph(Arc::clone(&entity_graph));
+        // F6: 实例级 CacheManager，与 executor 共享同一份 Arc
+        let cache_manager = Arc::new(crate::cache::CacheManager::with_defaults());
+        // S-3 修复：实例级TTL管理器，与executor共享同一份Arc
+        let ttl_manager = Arc::new(crate::storage::ttl::TtlManager::new());
+        // 🟠-2 修复：审计日志管理器根据 config.audit 决定是否启用文件持久化
+        let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::from_config(&config.audit)?);
+        // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
+        let view_manager =
+            Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
+        // D3：实例级 CAMAL 调优缓存，同步注入存储层
+        let camal_cache = Arc::new(crate::storage::camal_tuner::CamalParamsCache::new());
+        storage.set_camal_cache(Arc::clone(&camal_cache));
+        // 并发隔离基础设施：共享表锁 map + 表版本号 map（与 from_components 路径一致）
+        let table_locks = Arc::new(dashmap::DashMap::new());
+        let table_generations = Arc::new(dashmap::DashMap::new());
+        let executor = crate::executor::DsqpExecutor::new(Arc::clone(&storage))
+            .with_entity_graph(Arc::clone(&entity_graph))
+            .with_relation_graph(Arc::clone(&relation_graph))
+            .with_cache_manager(Arc::clone(&cache_manager))
+            .with_ttl_manager(Arc::clone(&ttl_manager))
+            .with_audit_manager(audit_manager)
+            .with_view_manager(view_manager)
+            .with_camal_cache(camal_cache)
+            .with_table_locks(Arc::clone(&table_locks))
+            .with_table_generations(Arc::clone(&table_generations));
+
+        // 从配置初始化 AutoEmbed
+        let embed_manager = init_embed_manager(&config);
+        let embed_config = crate::storage::auto_embed::EmbedConfig {
+            enabled: embed_manager.is_enabled(),
+            provider_type: config.embed.provider.clone(),
+            dimension: embed_manager.dimension(),
+            target_fields: Vec::new(),
+            remote_endpoint: None,
+        };
+
+        // 更新 executor 的 embed 状态
+        {
+            let mut mgr = executor.embed_manager().write().map_err(|e| {
+                crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
+            })?;
+            *mgr = embed_manager;
+        }
+        {
+            let mut cfg = executor.embed_config().write().map_err(|e| {
+                crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e))
+            })?;
+            *cfg = embed_config;
+        }
+
+        let executor = Arc::new(executor);
+        let db = Self {
+            storage,
+            executor,
+            entity_graph,
+            relation_graph,
+            persist_dir: Some(path.to_path_buf()),
+            registry,
+            config_holder: super::config_holder::ConfigHolder::new(config.clone()),
+            table_handles: dashmap::DashMap::new(),
+            localizing: dashmap::DashSet::new(),
+            cache_manager,
+            ttl_manager,
+            #[cfg(feature = "distributed")]
+            distributed: None,
+            #[cfg(feature = "distributed")]
+            shared_wal: None,
+            #[cfg(feature = "distributed")]
+            cxl_pool: None,
+            #[cfg(feature = "distributed")]
+            cdc_manager: None,
+        };
+        db.apply_config(&config)?;
+        // F8/F18: 与 open_path 共用 recover_from_disk，恢复 entity_graph / 向量索引 / AUTO_ID。
+        // 此前 open_with_config 完全缺失恢复，通过 config 打开已有库时表全部丢失、
+        // AUTO_ID 归零导致新插入覆盖既有数据。
+        db.recover_from_disk()?;
+        Ok(db)
+    }
+
+    /// 导出当前实例实际生效的配置快照
+    ///
+    /// 先读取 ArcSwap 中的配置快照，再用存储后端 getter 覆盖运行时参数。
+    /// 这样热切换后的非存储配置不会因导出默认值而丢失。
+    pub fn export_config(&self) -> PksResult<PksConfig> {
+        let mut config = self.config_holder.load().as_ref().clone();
+        config.bitcask.region_size_mb = self.storage.get_region_size_mb();
+        config.bitcask.flush_interval_ms = self.storage.get_flush_interval_ms();
+        config.bitcask.gc_threshold_regions = self.storage.get_gc_threshold();
+        // Plan 6: 从 registry 实际注册状态推导插件开关
+        // Plan 18 P1.1: name() 已升级为 "<category>:<vendor>.<name>" 格式
+        config.plugins.dsqp_enabled = self.registry.contains("protocol:pks.dsqp");
+        config.plugins.bitcask_enabled = self.registry.contains("storage:pks.bitcask");
+        config.plugins.pax_enabled = self.registry.contains("storage:pks.pax");
+        config.plugins.crypto_enabled = self.registry.contains("security:pks.sm_crypto");
+        Ok(config)
+    }
+
+    /// 原子切换配置并应用到存储后端。
+    pub fn update_config(&self, config: PksConfig) -> PksResult<()> {
+        config.validate()?;
+        self.apply_config(&config)?;
+        self.config_holder.store(config);
+        Ok(())
+    }
+
+    /// 获取当前配置快照。
+    pub fn config(&self) -> Arc<PksConfig> {
+        self.config_holder.load()
+    }
+
+    /// 将配置应用到存储后端
+    ///
+    /// S1.24 未消费配置清单（待对应 Plan 接入）：
+    /// 以下配置段已定义但尚未在运行时消费，会输出 warn 日志提醒用户。
+    fn apply_config(&self, config: &PksConfig) -> PksResult<()> {
+        self.storage
+            .set_region_size_mb(config.bitcask.region_size_mb)?;
+        self.storage
+            .set_flush_interval_ms(config.bitcask.flush_interval_ms)?;
+        self.storage
+            .set_gc_threshold(config.bitcask.gc_threshold_regions)?;
+
+        // 对未消费的配置段输出警告，提醒用户这些配置当前不会生效
+        let mut unapplied = Vec::new();
+        if config.hnsw.ef_construction > 0 || config.hnsw.m > 0 {
+            unapplied.push("hnsw");
+        }
+        if config.bm25.k1 > 0.0 || config.bm25.b > 0.0 {
+            unapplied.push("bm25");
+        }
+        if config.semantic_cache.similarity_threshold > 0.0 || config.semantic_cache.max_entries > 0
+        {
+            unapplied.push("semantic_cache");
+        }
+        if config.learning.unified_learning_rate > 0.0 || config.learning.gnn_learning_rate > 0.0 {
+            unapplied.push("learning");
+        }
+        if !config.security.actuate_whitelist.is_empty()
+            || !config.security.tls_min_version.is_empty()
+        {
+            unapplied.push("security");
+        }
+        if config.bitcask.batch_buffer_kb > 0 {
+            unapplied.push("bitcask.batch_buffer_kb");
+        }
+        if !unapplied.is_empty() {
+            tracing::warn!(
+                sections = %unapplied.join(", "),
+                "以下配置段已设置但尚未接入运行时，当前不会生效"
+            );
+        }
+
+        Ok(())
+    }
+}

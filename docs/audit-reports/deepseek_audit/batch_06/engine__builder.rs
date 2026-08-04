@@ -1,0 +1,436 @@
+//! PKS-DB 启动期 Builder。
+//!
+//! Builder 统一校验启动所需组件，避免 open_* 分支各自散落初始化逻辑。
+
+use crate::engine::PksDb;
+use crate::error::{PksError, PksResult};
+use crate::plugin::PluginRegistry;
+use crate::storage::pks_backend::StorageBackend;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// PKS-DB 启动期构建器。
+pub struct PksDbBuilder {
+    path: Option<PathBuf>,
+    engine: String,
+    registry: Arc<PluginRegistry>,
+    /// 用户是否已显式设置 registry（via with_registry / with_plugin_config）。
+    /// false → build() 会尝试从数据目录的 pks.toml 加载 PluginConfig 自动注册。
+    registry_explicit: bool,
+    /// 分布式集群配置（启用时构建 DistributedRuntime）
+    #[cfg(feature = "distributed")]
+    cluster_config: Option<crate::distributed::types::ClusterConfig>,
+    /// 用户注入的传输层（不指定时根据集群规模选择默认值）
+    #[cfg(feature = "distributed")]
+    transport: Option<Arc<dyn crate::distributed::transport::ReplicationTransport>>,
+    /// 用户注入的 RPC 客户端（不指定时根据集群规模选择默认值）
+    #[cfg(feature = "distributed")]
+    rpc_client: Option<Arc<dyn crate::distributed::remote_backend::NodeRpcClient>>,
+    /// Phase 3: 共享 WAL（None = Phase 1/2 本地 WAL 模式）
+    #[cfg(feature = "distributed")]
+    shared_wal: Option<Arc<dyn crate::distributed::shared_wal::SharedWal>>,
+    /// Phase 3: 无状态计算节点模式（true = 不持有本地 WAL/存储，全部转发）
+    #[cfg(feature = "distributed")]
+    stateless_mode: bool,
+    /// Phase 4: CXL 内存池（None = 未启用 CXL）
+    #[cfg(feature = "distributed")]
+    cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
+    /// Phase 3: TieredStore 冷分层持久化后端（SharedWalBlockPersistence）
+    #[cfg(feature = "distributed")]
+    block_persistence: Option<Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>>,
+    /// CDC 变更数据捕获管理器
+    #[cfg(feature = "distributed")]
+    cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
+}
+
+impl PksDbBuilder {
+    /// 创建内存数据库 Builder。
+    pub fn memory() -> Self {
+        Self {
+            path: None,
+            engine: "bitcask".to_string(),
+            registry: Arc::new(PluginRegistry::with_defaults()),
+            registry_explicit: false,
+            #[cfg(feature = "distributed")]
+            cluster_config: None,
+            #[cfg(feature = "distributed")]
+            transport: None,
+            #[cfg(feature = "distributed")]
+            rpc_client: None,
+            #[cfg(feature = "distributed")]
+            shared_wal: None,
+            #[cfg(feature = "distributed")]
+            stateless_mode: false,
+            #[cfg(feature = "distributed")]
+            cxl_pool: None,
+            #[cfg(feature = "distributed")]
+            block_persistence: None,
+            #[cfg(feature = "distributed")]
+            cdc_manager: None,
+        }
+    }
+
+    /// 创建持久化数据库 Builder。
+    pub fn persistent(path: impl AsRef<Path>) -> Self {
+        Self {
+            path: Some(path.as_ref().to_path_buf()),
+            engine: "bitcask".to_string(),
+            registry: Arc::new(PluginRegistry::with_defaults()),
+            registry_explicit: false,
+            #[cfg(feature = "distributed")]
+            cluster_config: None,
+            #[cfg(feature = "distributed")]
+            transport: None,
+            #[cfg(feature = "distributed")]
+            rpc_client: None,
+            #[cfg(feature = "distributed")]
+            shared_wal: None,
+            #[cfg(feature = "distributed")]
+            stateless_mode: false,
+            #[cfg(feature = "distributed")]
+            cxl_pool: None,
+            #[cfg(feature = "distributed")]
+            block_persistence: None,
+            #[cfg(feature = "distributed")]
+            cdc_manager: None,
+        }
+    }
+
+    /// 启用分布式模式（需 `distributed` feature）
+    ///
+    /// 传入集群配置后，`build()` 会自动创建 `DistributedRuntime`，
+    /// 将存储后端包装为 `RemoteShardBackend`。
+    #[cfg(feature = "distributed")]
+    pub fn with_cluster_config(mut self, config: crate::distributed::types::ClusterConfig) -> Self {
+        self.cluster_config = Some(config);
+        self
+    }
+
+    /// 注入自定义传输层（不指定时：单节点用 Passthrough，多节点用 GrpcTransport）
+    #[cfg(feature = "distributed")]
+    pub fn with_transport(mut self, transport: Arc<dyn crate::distributed::transport::ReplicationTransport>) -> Self {
+        self.transport = Some(transport);
+        self
+    }
+
+    /// 注入自定义 RPC 客户端（不指定时：单节点用 PassthroughRpc，多节点用 GrpcNodeClient）
+    #[cfg(feature = "distributed")]
+    pub fn with_rpc_client(mut self, client: Arc<dyn crate::distributed::remote_backend::NodeRpcClient>) -> Self {
+        self.rpc_client = Some(client);
+        self
+    }
+
+    /// Phase 3: 注入共享 WAL（启用存算分离模式）
+    ///
+    /// 传入 `SharedWal` 后，PksDb 将使用共享日志服务而非本地 GroupCommitWal。
+    /// 需同时启用 `distributed` feature。
+    #[cfg(feature = "distributed")]
+    pub fn with_shared_wal(mut self, wal: Arc<dyn crate::distributed::shared_wal::SharedWal>) -> Self {
+        self.shared_wal = Some(wal);
+        self.stateless_mode = true;
+        self
+    }
+
+    /// Phase 4: 注入 CXL 内存池（启用远程内存池化）
+    ///
+    /// 传入 `CxlMemoryPool` 后，热数据块可提升到 CXL 远程内存。
+    /// 需同时启用 `distributed` feature。
+    #[cfg(feature = "distributed")]
+    pub fn with_cxl_pool(mut self, pool: Arc<crate::distributed::cxl_memory::CxlMemoryPool>) -> Self {
+        self.cxl_pool = Some(pool);
+        self
+    }
+
+    /// Phase 3: 注入 TieredStore 冷分层持久化后端（SharedWalBlockPersistence）。
+    ///
+    /// 传入后，PaxBackend 创建的每个 PaxTable 都会自动获得此 persistence，
+    /// Warm 层淘汰块时序列化写入 SharedWal，避免数据丢失。
+    #[cfg(feature = "distributed")]
+    pub fn with_block_persistence(
+        mut self,
+        persistence: Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>,
+    ) -> Self {
+        self.block_persistence = Some(persistence);
+        self
+    }
+
+    /// 注入 CDC 管理器（用于变更数据捕获）
+    ///
+    /// 传入 `DistributedCdcManager` 后，可通过 `PksDb.cdc_stream()` 拉取变更流。
+    #[cfg(feature = "distributed")]
+    pub fn with_cdc_manager(mut self, manager: Arc<crate::distributed::cdc::DistributedCdcManager>) -> Self {
+        self.cdc_manager = Some(manager);
+        self
+    }
+
+    /// 选择存储引擎。
+    pub fn with_engine(mut self, engine: impl Into<String>) -> Self {
+        self.engine = engine.into();
+        self
+    }
+
+    /// 使用已有注册中心。
+    pub fn with_registry(mut self, registry: Arc<PluginRegistry>) -> Self {
+        self.registry = registry;
+        self.registry_explicit = true;
+        self
+    }
+
+    /// 按 PluginConfig 开关构建注册中心（Plan 6 P6.R20：配置驱动注册）。
+    ///
+    /// 默认 memory()/persistent() 用 `with_defaults()` 无条件全注册，配置开关失效；
+    /// 调用此方法后，仅注册 config 中 enabled=true 的插件，使 `PluginConfig`
+    /// 在所有 open_* 入口（不限于 open_with_config）都生效。
+    pub fn with_plugin_config(mut self, config: &crate::config::PluginConfig) -> Self {
+        self.registry = Arc::new(PluginRegistry::from_config(config));
+        self.registry_explicit = true;
+        self
+    }
+
+    /// 构建 PksDb。
+    pub fn build(mut self) -> PksResult<PksDb> {
+        // A-82-6: 若用户未显式设置 registry，尝试从数据目录的 pks.toml 加载 PluginConfig。
+        if !self.registry_explicit {
+            if let Some(ref path) = self.path {
+                let cfg_path = path.join("pks.toml");
+                if cfg_path.exists() {
+                    match crate::config::PksConfig::load(&cfg_path) {
+                        Ok(config) => {
+                            self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                config_path = %cfg_path.display(),
+                                error = %e,
+                                "加载 pks.toml 配置失败，使用默认插件注册"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Phase 3: 存算分离模式下使用空存储后端（所有读写通过 RemoteShardBackend 转发）
+        #[cfg(feature = "distributed")]
+        let local_storage: Arc<dyn StorageBackend> = if self.stateless_mode {
+            Arc::new(crate::distributed::stateless_compute::EmptyStorageBackend)
+        } else {
+            self.create_storage()?
+        };
+        #[cfg(not(feature = "distributed"))]
+        let local_storage = self.create_storage()?;
+
+        // Phase 3: 将 block_persistence 注入 PaxBackend（如果已配置）
+        #[cfg(feature = "distributed")]
+        if let Some(ref persistence) = self.block_persistence {
+            if let Some(pax_backend) = local_storage.as_any().downcast_ref::<crate::storage::pax_backend::PaxBackend>() {
+                pax_backend.inject_block_persistence(Arc::clone(persistence));
+                // 修复时序问题：open_path() 可能在 inject_block_persistence() 之前加载表，
+                // 因此需要在此补注入所有已存在的表。
+                pax_backend.inject_block_persistence_to_tables();
+            }
+        }
+
+        // Phase 4: CXL 内存池化（包装存储后端）
+        #[cfg(feature = "distributed")]
+        let local_storage: Arc<dyn StorageBackend> = if let Some(ref pool) = self.cxl_pool {
+            Arc::new(crate::distributed::cxl_memory::RemoteMemoryBackend::new(local_storage, Arc::clone(pool)))
+        } else {
+            local_storage
+        };
+
+        // ─── P0-4: 分布式模式接入 ──────────────────────────────────────────
+        //
+        // 层次关系（关键，避免死循环）：
+        //   PksDb.storage = RemoteShardBackend
+        //     ├─ local = 原始 storage（PaxBackend/BitcaskBackend）
+        //     ├─ hook  → coordinator → state_machine.apply → 原始 storage
+        //     └─ rpc   → 跨节点转发（Phase 1: PassthroughRpc）
+        //
+        // 用户 DML: RemoteShardBackend.insert_binary() → hook → coordinator → state_machine → 原始 storage
+        // 用户读: RemoteShardBackend.get() → 原始 storage（读不需要复制）
+        #[cfg(feature = "distributed")]
+        let (runtime_opt, wrapped_storage): (
+            Option<Arc<crate::distributed::runtime::DistributedRuntime>>,
+            Arc<dyn StorageBackend>,
+        ) = if let Some(cluster_config) = self.cluster_config.take() {
+            let local_id = cluster_config.local_id;
+            let node_count = cluster_config.nodes.len();
+            let is_single = cluster_config.replication.is_single_node();
+
+            // 1. 选择传输层（用户注入 > 默认值）
+            //
+            // 选择策略：
+            // - 单节点：PassthroughTransport（零开销）
+            // - 多节点 + distributed-grpc feature：GrpcTransport（真实网络复制）
+            // - 多节点 + 默认 feature：PassthroughTransport（带警告，仅供本地测试）
+            let transport = if let Some(t) = self.transport.take() {
+                t
+            } else if is_single {
+                Arc::new(crate::distributed::transport::PassthroughTransport)
+                    as Arc<dyn crate::distributed::transport::ReplicationTransport>
+            } else {
+                #[cfg(feature = "distributed-grpc")]
+                {
+                    use crate::distributed::grpc_transport::GrpcTransport;
+                    Arc::new(GrpcTransport::new(&cluster_config))
+                        as Arc<dyn crate::distributed::transport::ReplicationTransport>
+                }
+                #[cfg(not(feature = "distributed-grpc"))]
+                {
+                    tracing::warn!(
+                        nodes = node_count,
+                        "多节点模式未启用 `distributed-grpc` feature，回退到 PassthroughTransport（仅供本地测试）"
+                    );
+                    Arc::new(crate::distributed::transport::PassthroughTransport)
+                        as Arc<dyn crate::distributed::transport::ReplicationTransport>
+                }
+            };
+
+            // 2. 构造 DistributedRuntime（state_machine 持有原始 storage 引用）
+            let runtime = crate::distributed::runtime::DistributedRuntime::builder()
+                .config(cluster_config.clone())
+                .transport(Arc::clone(&transport))
+                .storage(Arc::clone(&local_storage) as Arc<dyn StorageBackend>)
+                .hlc(Arc::new(crate::distributed::hlc::HlcClock::new(local_id)))
+                .build();
+
+            // 3. 从 runtime 获取 hook（含表级 AckLevel 配置）
+            let hook = runtime.replication_hook();
+
+            // 4. 选择 RPC 客户端（用户注入 > 默认值）
+            let rpc: Arc<dyn crate::distributed::remote_backend::NodeRpcClient> =
+                if let Some(c) = self.rpc_client.take() {
+                    c
+                } else if is_single {
+                    use crate::distributed::remote_backend::PassthroughRpc;
+                    Arc::new(PassthroughRpc)
+                } else {
+                    #[cfg(feature = "distributed-grpc")]
+                    {
+                        use crate::distributed::grpc_node_client::GrpcNodeClient;
+                        Arc::new(GrpcNodeClient::new(&cluster_config))
+                            as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>
+                    }
+                    #[cfg(not(feature = "distributed-grpc"))]
+                    {
+                        use crate::distributed::remote_backend::PassthroughRpc;
+                        tracing::warn!(
+                            "多节点模式未启用 `distributed-grpc` feature，使用 PassthroughRpc（跨节点转发不可用）"
+                        );
+                        Arc::new(PassthroughRpc)
+                            as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>
+                    }
+                };
+
+            // 5. 用 RemoteShardBackend 包装原始 storage
+            //    - 多节点：构造 ShardRouter + TwoPhaseCoordinator，注入分片路由 + 跨分片 2PC
+            //    - 单节点：跳过 2PC（无跨分片场景，needs_two_phase 永远返回 false）
+            let remote_backend = if is_single {
+                crate::distributed::remote_backend::RemoteShardBackend::new(
+                    Arc::clone(&local_storage),
+                    cluster_config.clone(),
+                    hook,
+                    Arc::clone(&rpc),
+                )
+                .with_read_decider(Arc::clone(&runtime.read_decider))
+            } else {
+                // 构造默认分片路由（round-robin Leader 分配）
+                use crate::distributed::shard_router::{
+                    build_default_shard_map, ShardConfig, ShardRouter,
+                };
+                let shard_config = Arc::new(ShardConfig {
+                    replication_factor: cluster_config.replication.node_count,
+                    ..ShardConfig::default()
+                });
+                let shard_map = build_default_shard_map(
+                    shard_config.shard_count,
+                    &cluster_config.nodes,
+                    shard_config.replication_factor,
+                );
+                let shard_router = Arc::new(ShardRouter::new(
+                    shard_config,
+                    shard_map,
+                    Vec::new(), // 无亲和性组（Phase 2 增强项）
+                ));
+
+                // CommitLog 路径：数据目录下 2pc_commit.log
+                let commit_log_path = self
+                    .path
+                    .as_ref()
+                    .map(|p| p.join("2pc_commit.log"))
+                    .unwrap_or_else(|| std::path::PathBuf::from("2pc_commit.log"));
+
+                // 🟡-3 修复：临时 CommitLog 创建失败也应返回 Err 而非 panic。
+                // 磁盘满 / 容器只读 / 权限不足是生产常见场景（非极端），build() 已返回
+                // PksResult，调用方可以处理错误。此前 expect 会导致进程崩溃。
+                let commit_log = Arc::new(crate::distributed::two_phase::CommitLog::open(&commit_log_path)
+                    .or_else(|e| {
+                        tracing::warn!(error = %e, path = ?commit_log_path, "打开 2PC CommitLog 失败，跨分片事务将无法持久化");
+                        crate::distributed::two_phase::CommitLog::open(
+                            std::env::temp_dir().join(format!("pks-2pc-{}.log", std::process::id())),
+                        )
+                    })?);
+                let local_handle = Arc::new(
+                    crate::distributed::remote_backend::LocalBackendHandle::new(
+                        Arc::clone(&local_storage) as Arc<dyn StorageBackend>,
+                    ),
+                ) as Arc<dyn crate::distributed::two_phase::RemoteBackendHandle>;
+                let two_phase = Arc::new(
+                    crate::distributed::two_phase::TwoPhaseCoordinator::new(
+                        commit_log,
+                        Arc::clone(&shard_router),
+                        local_id,
+                        Arc::clone(&rpc) as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>,
+                        local_handle,
+                    ),
+                );
+
+                crate::distributed::remote_backend::RemoteShardBackend::new(
+                    Arc::clone(&local_storage),
+                    cluster_config,
+                    hook,
+                    Arc::clone(&rpc),
+                )
+                .with_read_decider(Arc::clone(&runtime.read_decider))
+                .with_shard_router(shard_router)
+                .with_two_phase(two_phase)
+            };
+
+            tracing::info!(
+                %local_id,
+                node_count,
+                single_node = is_single,
+                "分布式运行时已启用，storage 已包装为 RemoteShardBackend"
+            );
+
+            (Some(Arc::new(runtime)), Arc::new(remote_backend) as Arc<dyn StorageBackend>)
+        } else {
+            (None, local_storage)
+        };
+
+        #[cfg(not(feature = "distributed"))]
+        let wrapped_storage: Arc<dyn StorageBackend> = local_storage;
+
+        #[cfg(feature = "distributed")]
+        let mut db = PksDb::from_components(wrapped_storage, self.registry, self.path, self.shared_wal, self.cxl_pool, self.cdc_manager)?;
+        #[cfg(not(feature = "distributed"))]
+        let mut db = PksDb::from_components(wrapped_storage, self.registry, self.path)?;
+
+        #[cfg(feature = "distributed")]
+        {
+            db.distributed = runtime_opt;
+        }
+
+        Ok(db)
+    }
+
+    fn create_storage(&self) -> PksResult<Arc<dyn StorageBackend>> {
+        match &self.path {
+            Some(path) => self
+                .registry
+                .create_persistent_backend_by(&self.engine, path),
+            None => self.registry.create_memory_backend_by(&self.engine),
+        }
+        .map_err(|e| PksError::PluginError(e.to_string()))
+    }
+}

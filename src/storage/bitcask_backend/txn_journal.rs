@@ -4,10 +4,11 @@
 //!
 //! 现有事务撤销机制完全在内存中维护：`BitcaskBackend.transactions` 里每个
 //! `Transaction.snapshot: HashMap<String, Vec<u8>>` 记录了「写入前旧值」，`rollback_impl`
-//! 遍历该 map 还原数据。但 `engine.insert()` 是 write-through（数据落盘 journal），
-//! `commit_impl` 才 `engine.flush()`。一旦崩溃：
-//!   - 已落盘的 insert（含未提交事务的）会被 `recover_runtime_state` 无差别重建 →
-//!     **崩溃后未提交数据成为永久脏数据（幻影行）**。
+//! 遍历该 map 还原数据。但 `engine.insert()` 使用 `SyncPolicy::OnFlush` 时，
+//! payload 先进入 journal batch buffer，由 `commit_impl` 在事务提交前统一
+//! flush+mark_committed，不保证单条记录即时 fsync。一旦崩溃：
+//!   - journal batch buffer 中未 flush 的数据丢失 → 部分 insert 未落盘 →
+//!     recover_runtime_state 看不到这些记录（不会产生幻影行，但可能丢失已提交事务）。
 //!
 //! ## 本模块做什么
 //!

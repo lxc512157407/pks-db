@@ -380,6 +380,34 @@ fn skip_bool_returns_two() {
     assert_eq!(skip_value(&[0x01, 0x00]), Some(2));
 }
 
+// 审计20 🟠-1 回归：Bool/Numeric 标签在截断缓冲上不得返回 Some(>len)
+// 原代码对 0x01 返回 Some(2)、0x02..04 返回 Some(9)，不校验 bytes.len()，
+// 而同文件 String 分支已修 BUG-6。畸形 bitcask 值可达 → 调用方 pos+=consumed → OOB panic。
+#[test]
+fn skip_bool_truncated_tag_returns_none() {
+    // 仅有 tag 0x01，缺 payload 字节 → 不得声称 consumed=2
+    assert_eq!(skip_value(&[0x01]), None);
+}
+
+#[test]
+fn skip_numeric_truncated_tag_returns_none() {
+    // 0x02(I64) 只有 tag，缺 8 字节 payload
+    assert_eq!(skip_value(&[0x02]), None);
+    // 有部分 payload 但不足 8 字节
+    assert_eq!(skip_value(&[0x02, 0x00, 0x00, 0x00]), None);
+    // 0x03(F64) 同理
+    assert_eq!(skip_value(&[0x03, 0x01, 0x02]), None);
+    // 0x04(U64) 同理
+    assert_eq!(skip_value(&[0x04]), None);
+}
+
+#[test]
+fn skip_bool_full_payload_still_returns_two() {
+    // 修复后正常情况不受影响
+    assert_eq!(skip_value(&[0x01, 0x01]), Some(2));
+    assert_eq!(skip_value(&[0x01, 0x00]), Some(2));
+}
+
 #[test]
 fn skip_i64_returns_nine() {
     let bytes = encode_val(&CompactValue::I64(42));

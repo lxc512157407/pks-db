@@ -879,7 +879,7 @@ fn dry_run_result_exactly_five_errors_no_truncation() {
         .collect();
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![], "test_table");
 
     // Assert — 5 条恰好不截断，无 "(…+N more)" 后缀
     let error_msg = resp.error.as_ref().expect("应有错误消息");

@@ -228,15 +228,15 @@ fn test_parse_select_with_non_string_elements() {
 fn test_parse_agg_func_with_whitespace_variants() {
     // Arrange & Act & Assert
     // Note: parse_agg_func doesn't trim, so whitespace is part of the match
-    // These will fail to match and return the default Count
-    assert_eq!(parse_agg_func("  count  "), AggregateFunction::Count); // Has whitespace, doesn't match, returns default
-    assert_eq!(parse_agg_func("\tSUM\t"), AggregateFunction::Count); // Has whitespace, doesn't match, returns default
-    assert_eq!(parse_agg_func("\n avg\n"), AggregateFunction::Count); // Has whitespace, doesn't match, returns default
+    // A-83-3：带空格/制表符的输入无法匹配，现在返回 Err（不再静默回退默认 Count）
+    assert!(parse_agg_func("  count  ").is_err()); // Has whitespace, doesn't match
+    assert!(parse_agg_func("\tSUM\t").is_err()); // Has whitespace, doesn't match
+    assert!(parse_agg_func("\n avg\n").is_err()); // Has whitespace, doesn't match
 
-    // These should match correctly
-    assert_eq!(parse_agg_func("count"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("SUM"), AggregateFunction::Sum);
-    assert_eq!(parse_agg_func("avg"), AggregateFunction::Avg);
+    // These should match correctly (大小写不敏感)
+    assert_eq!(parse_agg_func("count").unwrap(), AggregateFunction::Count);
+    assert_eq!(parse_agg_func("SUM").unwrap(), AggregateFunction::Sum);
+    assert_eq!(parse_agg_func("avg").unwrap(), AggregateFunction::Avg);
 }
 
 #[test]

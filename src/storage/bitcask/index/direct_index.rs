@@ -98,6 +98,12 @@ impl DirectIndex {
     /// 同时推进 next_key（确保 collect_offsets 能扫描到）
     #[inline]
     pub fn set(&self, key: i64, offset: u64) {
+        // AUDIT-15 🔴-6: 负 i64 key 经 as usize 回绕为巨大 usize → ensure_capacity
+        // 尝试分配 ~EB 级 Vec → OOM abort。DirectIndex 仅适用于非负自增主键;
+        // 负 key 不写入(哈希索引仍由 insert 路径维护,是数据真实来源,故不丢失)。
+        if key < 0 {
+            return;
+        }
         let idx = key as usize;
         // 快速路径：容量足够，直接原子写
         {
@@ -126,6 +132,10 @@ impl DirectIndex {
     #[inline]
     pub fn set_batch(&self, start_key: i64, offsets: &[u64]) {
         if offsets.is_empty() {
+            return;
+        }
+        // AUDIT-15 🔴-6: 同 set —— 负 start_key 防止 as usize 回绕导致 OOM abort。
+        if start_key < 0 {
             return;
         }
         let start_idx = start_key as usize;

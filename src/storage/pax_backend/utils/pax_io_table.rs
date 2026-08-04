@@ -9,8 +9,7 @@ use std::io;
 use std::mem;
 use std::path::Path;
 
-/// 从 .pax 文件加载表
-#[allow(dead_code)]
+/// 从 .pax 文件加载表（生产路径：pax_backend/mod.rs::open_path 调用）
 pub fn load_table_from_file(
     path: &Path,
     entity: &EntityDef,

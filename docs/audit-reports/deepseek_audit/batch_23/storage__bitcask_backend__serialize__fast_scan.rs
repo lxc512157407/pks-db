@@ -1,0 +1,204 @@
+/// 快速扫描解码模块
+///
+/// 提供 V2 格式和自描述格式的快速 scan 解码、投影解码等功能，
+/// 用于全表扫描和投影查询的高效路径。
+/// 铁律一合规：所有解码路径均使用 CompactValue 二进制编码。
+use crate::storage::binary_codec::{FORMAT_V2, decode_value_from_bytes, skip_value};
+use crate::storage::bitcask::format::FORMAT_BINCODE;
+use crate::storage::pks_backend::{CompactValue, Row};
+use smallvec::SmallVec;
+use std::sync::Arc;
+
+use super::types::{decode_self_describing_payload, project_fields_from_self_describing};
+
+/// 完整格式快速 scan（bytes 含格式标识）
+#[doc(hidden)]
+pub fn fast_scan_row(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
+    if bytes.is_empty() {
+        return None;
+    }
+    match bytes[0] {
+        FORMAT_BINCODE if bytes.len() > 13 => {
+            let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+            decode_self_describing_payload(key, &bytes[9..], shared_fn)
+        }
+        FORMAT_V2 if bytes.len() >= 17 => {
+            // 修复 off-by-one bug：V2 格式最小为 FORMAT_V2(1) + key(8) + bitmap(8) = 17 字节，
+            // bitmap=0 时 payload 为空，>17 会拒绝合法的全 null 记录。
+            let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+            fast_scan_values_v2(key, &bytes[9..], shared_fn)
+        }
+        _ => None,
+    }
+}
+
+/// V2 格式快速 scan 解码（data 不含格式标识和 key）
+#[inline]
+#[doc(hidden)]
+pub fn fast_scan_values_v2(key: i64, data: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
+    if data.len() < 8 {
+        return None;
+    }
+    let bitmap = u64::from_le_bytes(data[0..8].try_into().ok()?);
+    let num_fields = shared_fn.len();
+    let mut pos = 8;
+    let mut values = SmallVec::with_capacity(num_fields);
+
+    for i in 0..num_fields {
+        // V2 bitmap 是 u64，最多 64 位。i >= 64 时无法表达，字段按 Null 处理。
+        // 这同时防御畸形/恶意数据：旧实现对 i>=64 执行 (bitmap >> i) 会
+        // debug panic / release 读错 bit，构成 DoS 与数据损坏风险。
+        let present = i < 64 && (bitmap >> i) & 1 == 1;
+        if present {
+            let (val, consumed) = decode_value_from_bytes(&data[pos..])?;
+            pos += consumed;
+            values.push(val);
+        } else {
+            values.push(CompactValue::Null);
+        }
+    }
+
+    Some(Row::with_shared_fields(key, shared_fn.clone(), values))
+}
+
+/// P2: V3 格式解码——无 tag，按 field_types 直读 raw LE
+/// data 布局: [bitmap 8B][raw values in field order]
+#[doc(hidden)]
+pub fn fast_scan_values_v3(
+    key: i64,
+    data: &[u8],
+    shared_fn: &Arc<Vec<String>>,
+    field_types: &[crate::entity::FieldType],
+) -> Option<Row> {
+    if data.len() < 8 {
+        return None;
+    }
+    let bitmap = u64::from_le_bytes(data[0..8].try_into().ok()?);
+    let num_fields = shared_fn.len();
+    let mut pos = 8;
+    let mut values = SmallVec::with_capacity(num_fields);
+
+    for i in 0..num_fields {
+        let present = i < 64 && (bitmap >> i) & 1 == 1;
+        if !present {
+            values.push(CompactValue::Null);
+            continue;
+        }
+        // 按 field_types 直读，无 tag
+        let ft = field_types.get(i).cloned().unwrap_or(crate::entity::FieldType::String);
+        let cv = match ft {
+            crate::entity::FieldType::I64 => {
+                if pos + 8 <= data.len() {
+                    let val = i64::from_le_bytes(data[pos..pos + 8].try_into().ok()?);
+                    pos += 8;
+                    CompactValue::I64(val)
+                } else {
+                    CompactValue::Null
+                }
+            }
+            crate::entity::FieldType::F64 => {
+                if pos + 8 <= data.len() {
+                    let val = f64::from_le_bytes(data[pos..pos + 8].try_into().ok()?);
+                    pos += 8;
+                    CompactValue::F64(val)
+                } else {
+                    CompactValue::Null
+                }
+            }
+            crate::entity::FieldType::Bool => {
+                if pos < data.len() {
+                    let val = data[pos] != 0;
+                    pos += 1;
+                    CompactValue::Bool(val)
+                } else {
+                    CompactValue::Null
+                }
+            }
+            _ => {
+                // String / Json / other: 4B len + bytes
+                if pos + 4 <= data.len() {
+                    let len = u32::from_le_bytes(data[pos..pos + 4].try_into().ok()?) as usize;
+                    pos += 4;
+                    if pos + len <= data.len() {
+                        let s = std::str::from_utf8(&data[pos..pos + len]).ok()?;
+                        pos += len;
+                        crate::storage::pks_backend::types::SmallStr::new(s)
+                            .map(CompactValue::SmallStr)
+                            .unwrap_or_else(|| CompactValue::String(s.to_string()))
+                    } else {
+                        CompactValue::Null
+                    }
+                } else {
+                    CompactValue::Null
+                }
+            }
+        };
+        values.push(cv);
+    }
+
+    Some(Row::with_shared_fields(key, shared_fn.clone(), values))
+}
+
+/// V2 投影解码（data 不含格式标识和 key）
+#[doc(hidden)]
+pub fn fast_scan_values_v2_projected(
+    key: i64,
+    data: &[u8],
+    full_fn: &Arc<Vec<String>>,
+    field_indices: &[usize],
+    projected_fn: &Arc<Vec<String>>,
+) -> Option<Row> {
+    if data.len() < 8 {
+        return None;
+    }
+    let bitmap = u64::from_le_bytes(data[0..8].try_into().ok()?);
+    let num_fields = full_fn.len();
+    let mut pos = 8;
+    let mut values = SmallVec::with_capacity(field_indices.len());
+    let mut target_set: u64 = 0;
+    for &idx in field_indices {
+        if idx < 64 {
+            target_set |= 1u64 << idx;
+        }
+    }
+    for i in 0..num_fields {
+        // 16-🟠-1: 与 fast_scan_values_v2 (:51) 一致的 i<64 守卫。num_fields 可能 > 64
+        // （schema 演化），shift >= 64 时 debug panic / release 读错 bit。
+        if i < 64 && (bitmap >> i) & 1 == 1 {
+            if (target_set >> i) & 1 == 1 {
+                let (val, consumed) = decode_value_from_bytes(&data[pos..])?;
+                values.push(val);
+                pos += consumed;
+            } else {
+                let consumed = skip_value(&data[pos..])?;
+                pos += consumed;
+            }
+        }
+    }
+    Some(Row::with_shared_fields(key, projected_fn.clone(), values))
+}
+
+/// 格式感知投影反序列化（bytes 含格式标识）
+#[inline(never)]
+#[doc(hidden)]
+pub fn deserialize_row_projected_opt(
+    bytes: &[u8],
+    full_fn: &Arc<Vec<String>>,
+    field_indices: &[usize],
+    projected_fn: &Arc<Vec<String>>,
+) -> Option<Row> {
+    if bytes.is_empty() {
+        return None;
+    }
+    match bytes[0] {
+        FORMAT_V2 if bytes.len() > 9 => {
+            let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+            fast_scan_values_v2_projected(key, &bytes[9..], full_fn, field_indices, projected_fn)
+        }
+        FORMAT_BINCODE if bytes.len() > 13 => {
+            let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+            project_fields_from_self_describing(key, &bytes[9..], field_indices, projected_fn)
+        }
+        _ => None,
+    }
+}

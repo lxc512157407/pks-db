@@ -33,7 +33,6 @@ use crate::datafusion::migration_executor::MigrationExecutor;
 use crate::datafusion::migration_tasks::{
     create_task, generate_task_id, update_task_status, MigrationTask, TaskStatus,
 };
-use crate::datafusion::mapping_engine::stable_str_key;
 use crate::engine::PksDb;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::{PksError, PksResult};

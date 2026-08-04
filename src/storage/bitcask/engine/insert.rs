@@ -56,10 +56,16 @@ impl super::PksEngine {
     ///
     /// 写入路径：
     /// 1. 根据 value 长度决定走 VLog 分离存储或行内存储
-    /// 2. 将编码后的 payload append 到 Region 日志（WriteThrough 模式含 fsync）
+    /// 2. 将编码后的 payload append 到 Region 日志
     /// 3. 通过 `index.replace` 更新主键哈希索引，区分新增/覆盖两种结果
     /// 4. 同步维护 live_keys、record_count、字段倒排索引
     /// 5. 若 namespace 启用了 DirectIndex 且 key 为 8 字节 i64，刷新 DirectIndex
+    ///
+    /// # 持久化保证
+    ///
+    /// `SyncPolicy::OnFlush` 不保证单条记录的即时 fsync：数据先进入 journal batch
+    /// buffer，由 `commit_impl` 在记录完成后统一 flush+mark_committed。
+    /// 崩溃恢复时 replay 从 last_committed 开始，不会丢失已提交记录。
     ///
     /// # 原子性保证（EXEC-006）
     ///

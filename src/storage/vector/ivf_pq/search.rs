@@ -86,6 +86,15 @@ impl IvfPqIndex {
         if !self.trained || self.total_inserted == 0 {
             return vec![];
         }
+        // 审计19 🟠-1 修复：k==0 时 `top_k_worst_first[0]` 索引空 Vec → panic。
+        // search 是 pub API，调用方可能传 k=0（如「只要计数不要结果」语义）。
+        if k == 0 {
+            return vec![];
+        }
+        // 审计19 🔴-3 同类：query 维度不匹配时 pq_distance 切片越界 panic
+        if query.len() != self.config.dim {
+            return vec![];
+        }
 
         // Step 1: 找到最近的 nprobe 个聚类
         let probe_clusters = self.find_probe_clusters_with_dists(query);

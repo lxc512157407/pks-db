@@ -10,8 +10,10 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 use crate::datafusion::quote_ident;
+use sqlparser::ast::Statement;
 use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;
 

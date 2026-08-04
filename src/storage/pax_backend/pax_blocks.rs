@@ -44,11 +44,12 @@ pub fn column_get_compact(col: &ColumnBlock, offset: usize) -> CompactValue {
 fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
     match data {
         // 整数（有符号）→ I64
-        TypedColumn::I4(buf) => {
-            let byte_idx = row / 2;
-            if byte_idx >= buf.len() {
+        TypedColumn::I4(i4) => {
+            if row >= i4.len() {
                 return CompactValue::Null;
             }
+            let buf = i4.buf();
+            let byte_idx = row / 2;
             let packed = buf[byte_idx];
             let nibble = if row % 2 == 0 {
                 (packed >> 4) & 0x0F

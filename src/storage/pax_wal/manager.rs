@@ -190,6 +190,14 @@ impl PaxWalManager {
     }
 
     /// 回放 WAL
+    ///
+    /// 17-🔴-1: 遇到首个损坏/撕裂帧时**停止重放**而非返回错误。
+    /// 数据库标准做法：尾部撕裂写（崩溃最常见的产物，最后一条帧只写了一半）
+    /// 停止重放即可——已重放的完整帧仍然有效，不应整体失败。区分两类错误：
+    ///   - `UnexpectedEof`：帧被截断 → 尾部撕裂，正常停止（info 日志）
+    ///   - `InvalidData`：CRC 不匹配 / op 非法 → 中间或帧内损坏，停止但告警（warn 日志）
+    ///     放弃其后所有记录，因为 CRC 是逐帧的，无法定位下一帧边界。
+    /// 闭包内部错误（apply_fn）仍硬传播——那是业务逻辑失败，不是帧损坏。
     pub fn wal_replay<F>(&self, mut apply_fn: F) -> io::Result<usize>
     where
         F: FnMut(&str, i64, &PaxWalOp) -> io::Result<()>,
@@ -201,30 +209,46 @@ impl PaxWalManager {
         let reader = WalReader::open(&wal_path)?;
         let mut count = 0;
         for (entry_index, entry) in reader.enumerate() {
-            let entry = entry.map_err(|e| {
-                io::Error::new(
-                    e.kind(),
-                    format!(
-                        "WAL replay 读取失败: path={}, entry_index={}, error={}",
-                        wal_path.display(),
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    // 尾部撕裂 / 帧损坏：停止重放，已读记录保留。
+                    if e.kind() == io::ErrorKind::UnexpectedEof {
+                        tracing::info!(
+                            path = %wal_path.display(),
+                            entry_index,
+                            error = %e,
+                            "WAL replay 在尾部撕裂帧停止（已重放 {} 条有效记录）",
+                            count
+                        );
+                    } else {
+                        tracing::warn!(
+                            path = %wal_path.display(),
+                            entry_index,
+                            error = %e,
+                            "WAL replay 在帧损坏处停止（已重放 {} 条有效记录）",
+                            count
+                        );
+                    }
+                    break;
+                }
+            };
+            let pax_entry = match PaxWalEntry::decode(&entry.data) {
+                Ok(pe) => pe,
+                Err(e) => {
+                    // 解码失败视为帧内容损坏：停止重放，已读记录保留。
+                    tracing::warn!(
+                        path = %wal_path.display(),
                         entry_index,
-                        e
-                    ),
-                )
-            })?;
-            let pax_entry = PaxWalEntry::decode(&entry.data).map_err(|e| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "WAL replay 解码失败: path={}, entry_index={}, lsn={}, error={}",
-                        wal_path.display(),
-                        entry_index,
-                        entry.lsn,
-                        e
-                    ),
-                )
-            })?;
-            // B86: 传播闭包内部错误，而非静默吞没
+                        lsn = entry.lsn,
+                        error = %e,
+                        "WAL replay 解码失败，在损坏帧停止（已重放 {} 条有效记录）",
+                        count
+                    );
+                    break;
+                }
+            };
+            // B86: 传播闭包内部错误，而非静默吞没（业务逻辑失败 ≠ 帧损坏）
             apply_fn(&pax_entry.table, pax_entry.key, &pax_entry.op)?;
             count += 1;
         }

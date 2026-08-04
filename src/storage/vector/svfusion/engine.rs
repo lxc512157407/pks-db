@@ -108,8 +108,11 @@ impl SVFusionEngine {
     /// Stage 1: 查询预处理
     pub(super) fn preprocess(&self, query: &[f32]) -> Vec<f32> {
         let norm: f32 = query.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if norm < 1e-10 {
-            query.to_vec()
+        // 审计19 🟠-6 修复：NaN/Inf query 使 norm 为 NaN，`norm < 1e-10` 为 false（NaN 比较
+        // 恒 false）→ 除以 NaN 传播 NaN 到整个查询向量 → 全 NaN 结果。
+        // turbo_quant/quantizer.rs:44 已修，svfusion 此处对齐。NaN/Inf → 返回零查询向量。
+        if !norm.is_finite() || norm < 1e-10 {
+            vec![0.0f32; query.len()]
         } else {
             query.iter().map(|x| x / norm).collect()
         }

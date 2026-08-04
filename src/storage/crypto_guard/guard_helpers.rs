@@ -146,68 +146,11 @@ pub(super) fn batch_wrap_key_impl(
         }
     }
 
-    // 基点 G 与主公钥 Ppub 转 u32 切片
-    let g_u32_x = {
-        let mut buf = [0u32; 8];
-        curve.gx.to_u32_slice(&mut buf)?;
-        buf
-    };
-    let g_u32_y = {
-        let mut buf = [0u32; 8];
-        curve.gy.to_u32_slice(&mut buf)?;
-        buf
-    };
-    let ppub_u32_x = {
-        let mut buf = [0u32; 8];
-        // H49 修复：EcPoint2 使用 Fp2 (a + bi)，取实部 a 的值部分
-        sm9_master.master_public.x.a.v.to_u32_slice(&mut buf)?;
-        buf
-    };
-    let ppub_u32_y = {
-        let mut buf = [0u32; 8];
-        // H49 修复：EcPoint2 使用 Fp2 (a + bi)，取实部 a 的值部分
-        sm9_master.master_public.y.a.v.to_u32_slice(&mut buf)?;
-        buf
-    };
-
-    // GPU 批量计算 [r]G 与 [r]Ppub
-    let r_g = gpu::batch_sm9_scalar_mul(&r_u32_scalars, &g_u32_x, &g_u32_y);
-    let r_ppub = gpu::batch_sm9_scalar_mul(&r_u32_scalars, &ppub_u32_x, &ppub_u32_y);
-
-    let mut results = Vec::with_capacity(n);
-    // 循环体访问多个 GPU 结果数组，保留索引循环
-    #[allow(clippy::needless_range_loop)]
-    for i in 0..n {
-        // GPU 返回无穷远点时 fallback 到 CPU 单条封装
-        if r_g.result_inf[i] != 0 || r_ppub.result_inf[i] != 0 {
-            results.push(sm9_wrap(
-                &sm9_master.master_public,
-                user_ids[i],
-                key_length,
-            )?);
-            continue;
-        }
-
-        let rx = U256::from_u32_slice(&r_g.result_x[i * 8..(i + 1) * 8])?;
-        let ry = U256::from_u32_slice(&r_g.result_y[i * 8..(i + 1) * 8])?;
-        let mut encapsulation = Vec::with_capacity(65);
-        encapsulation.push(0x04);
-        encapsulation.extend_from_slice(&rx.to_bytes_be());
-        encapsulation.extend_from_slice(&ry.to_bytes_be());
-
-        let qx = U256::from_u32_slice(&r_ppub.result_x[i * 8..(i + 1) * 8])?;
-        let qy = U256::from_u32_slice(&r_ppub.result_y[i * 8..(i + 1) * 8])?;
-
-        // KDF 派生对称密钥
-        let kdf_input = [
-            qx.to_bytes_be().to_vec(),
-            qy.to_bytes_be().to_vec(),
-            user_ids[i].to_vec(),
-        ]
-        .concat();
-        let key = super::integrity::sm9_kdf(&kdf_input, key_length);
-        results.push((key, encapsulation));
-    }
-
-    Ok(results)
+    // 审计 25 🔴-2 修复：原实现用 [r]Ppub 标量乘法坐标作为 KDF 输入，
+    // 但 SM9 wrap 需要配对结果 e(P1,Ppub)^r（Fp12 元素），两者完全不等价。
+    // 删除错误的 GPU/CPU 批量路径，统一委托 sm9_wrap（标准配对实现）。
+    user_ids
+        .iter()
+        .map(|&user_id| sm9_wrap(&sm9_master.master_public, user_id, key_length))
+        .collect()
 }

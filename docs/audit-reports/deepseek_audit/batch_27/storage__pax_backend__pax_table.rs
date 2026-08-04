@@ -1,0 +1,204 @@
+//! PAX 表管理模块
+//!
+//! PaxTable 是一张表的 PAX 存储，包含多个 PaxBlock 和写缓冲区
+
+use crate::entity::{EntityDef, FieldType};
+use crate::storage::aeris_filter::AerisFilter;
+use crate::storage::columnar_store::BLOCK_SIZE;
+use crate::storage::pax_double_buffer::DirtyBitmap;
+use crate::storage::pax_incremental::BlockDirtyMap;
+use crate::storage::pks_backend::{CompactValue, Row};
+use crate::storage::tiered_store::{BlockPersistence, TieredStore};
+use super::sharded_key_index::ShardedKeyIndex;
+use serde_json::Value;
+use rustc_hash::FxHashMap;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+// ========================================================================
+// PaxTable — 一张表的 PAX 存储
+// ========================================================================
+
+/// PAX 表：包含多个列式块和写缓冲区
+pub struct PaxTable {
+    /// 表 schema
+    pub field_names: Vec<String>,
+    /// field_names 的 Arc 缓存，所有 Row 物化复用，避免每次 clone Vec<String>
+    pub field_names_arc: Arc<Vec<String>>,
+    /// 字段类型（schema 驱动写入快速路径，零推断一遍扫描）
+    pub field_types: Vec<FieldType>,
+    /// field_name → field_index 映射
+    pub field_index: FxHashMap<String, usize>,
+    /// 已旋转的列式块
+    pub blocks: Vec<super::pax_blocks::PaxBlock>,
+    /// 写缓冲区（按 schema 字段顺序排列的 Vec<Value>，零 hash lookup）
+    pub buffer: Vec<(i64, Vec<Value>)>,
+    /// Binary write buffer (CompactValue 直通，零 ColumnValue 中转)
+    pub buffer_compact: Vec<(i64, Vec<CompactValue>)>,
+    /// key → (block_idx, row_offset) 索引（P9: 分片哈希，并行写入）
+    pub key_index: ShardedKeyIndex,
+    /// 总行数（含已删除）
+    pub total_rows: usize,
+    /// Aeris Filter — 自适应范围过滤器
+    pub aeris: AerisFilter,
+    /// 列级脏标记（增量 checkpoint 依据）
+    pub dirty: DirtyBitmap,
+    /// 块级脏标记（增量 checkpoint 只刷脏块）
+    pub block_dirty: BlockDirtyMap,
+    /// 三层内存管理器
+    pub tiered: TieredStore,
+    /// 冷分层持久化后端（Phase 3 TieredStore-SharedWal 集成）
+    pub persistence: Option<Arc<dyn BlockPersistence + Send + Sync>>,
+}
+
+impl PaxTable {
+    /// 创建新的 PAX 表
+    pub fn new(entity: &EntityDef) -> Self {
+        let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+        let field_names_arc = Arc::new(field_names.clone());
+        let field_types: Vec<FieldType> = entity.fields.iter().map(|f| f.field_type.clone()).collect();
+        let field_index: FxHashMap<String, usize> = field_names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name.clone(), i))
+            .collect();
+        PaxTable {
+            field_names,
+            field_names_arc,
+            field_types,
+            field_index,
+            blocks: Vec::new(),
+            buffer: Vec::with_capacity(BLOCK_SIZE),
+            buffer_compact: Vec::with_capacity(BLOCK_SIZE),
+            key_index: ShardedKeyIndex::new(),
+            total_rows: 0,
+            aeris: AerisFilter::new(),
+            dirty: DirtyBitmap::new(entity.fields.len()),
+            block_dirty: BlockDirtyMap::new(),
+            tiered: TieredStore::with_default(),
+            persistence: None,
+        }
+    }
+
+    /// 注入冷分层持久化后端
+    pub fn with_persistence(mut self, persistence: Arc<dyn BlockPersistence + Send + Sync>) -> Self {
+        self.persistence = Some(persistence);
+        self
+    }
+
+    /// 写入一行到缓冲区，满则旋转。
+    /// HashMap 在入口处一次性转成 Vec<Value>（按 schema 字段顺序），
+    /// 后续 flush_buffer/build_block 全用 index 访问，零 hash。
+    pub fn insert_row(&mut self, key: i64, mut values: HashMap<String, Value>) {
+        let vec: Vec<Value> = self
+            .field_names
+            .iter()
+            .map(|fname| values.remove(fname).unwrap_or(Value::Null))
+            .collect();
+        self.buffer.push((key, vec));
+        self.dirty.mark_all_dirty();
+
+        if self.buffer.len() >= BLOCK_SIZE {
+            self.flush_buffer();
+        }
+    }
+
+    /// Binary path: CompactValue 直通 buffer（零转换）
+    pub fn insert_compact_row(&mut self, key: i64, values: &[CompactValue]) {
+        self.buffer_compact.push((key, values.to_vec()));
+        self.dirty.mark_all_dirty();
+
+        if self.buffer_compact.len() >= BLOCK_SIZE {
+            self.flush_buffer_compact();
+        }
+    }
+
+    /// 点查
+    pub fn get(&self, key: i64) -> Option<Row> {
+        // 查询顺序反映数据新鲜度：buffer_compact（二进制路径）> buffer（JSON 路径）> blocks（已旋转列存）。
+        // 二进制路径是 DSQP 协议主路径，写入晚于 JSON 路径，必须先查以保证返回最新值。
+        // 逆序遍历（.rev()）取同 key 的最新写入，符合"后写覆盖先写"语义。
+        for (k, cvs) in self.buffer_compact.iter().rev() {
+            if *k == key {
+                return Some(super::utils::compact_slice_to_row(
+                    key,
+                    cvs,
+                    &self.field_names_arc,
+                ));
+            }
+        }
+
+        // JSON 缓冲区：Vec<Value> 按 schema 字段顺序，零 hash 直接 index。
+        for (k, values) in self.buffer.iter().rev() {
+            if *k == key {
+                let row_values: smallvec::SmallVec<[_; 8]> =
+                    values.iter().map(|v| CompactValue::from_json_value(v.clone())).collect();
+                return Some(Row {
+                    key,
+                    field_names: Arc::clone(&self.field_names_arc),
+                    values: row_values,
+                });
+            }
+        }
+
+        // 已旋转的列式块：key_index 定位 (block_idx, offset)，O(1) 索引 + 单行旋转。
+        if let Some((block_idx, offset)) = self.key_index.get(key)
+            && let Some(block) = self.blocks.get(block_idx)
+        {
+            return block.get_row(offset, &self.field_names_arc);
+        }
+
+        None
+    }
+
+    /// 更新一行
+    pub fn update_row(&mut self, key: i64, updates: &HashMap<String, Value>) -> bool {
+        // 修复：必须先刷 buffer_compact（binary/DSQP 路径），再刷 buffer（JSON 路径）。
+        // insert_compact_row 写入 buffer_compact，若不先 flush，key_index 缺失该 key，
+        // update_row 查 key_index 找不到行 → 静默返回 false → 更新丢失。
+        self.flush_buffer_compact();
+        self.flush_buffer();
+
+        if let Some((block_idx, offset)) = self.key_index.get(key)
+            && let Some(block) = self.blocks.get_mut(block_idx)
+            && offset < block.row_count
+            && !block.deleted[offset]
+        {
+            for (field_name, new_value) in updates {
+                if let Some(&col_idx) = self.field_index.get(field_name)
+                    && col_idx < block.columns.len()
+                {
+                    let col = &mut block.columns[col_idx];
+                    let cv = super::utils::json_to_column_value(new_value);
+                    if offset < col.row_count {
+                        col.set(offset, cv);
+                        col.compute_zone_map();
+                        self.dirty.mark_dirty(col_idx);
+                    }
+                }
+            }
+            self.block_dirty.mark_block_dirty(block_idx);
+            return true;
+        }
+        false
+    }
+
+    /// 删除一行
+    pub fn delete_row(&mut self, key: i64) -> bool {
+        // 同 update_row：先刷 buffer_compact 再刷 buffer，确保 key_index 完整。
+        self.flush_buffer_compact();
+        self.flush_buffer();
+
+        if let Some((block_idx, offset)) = self.key_index.get(key)
+            && let Some(block) = self.blocks.get_mut(block_idx)
+            && offset < block.row_count
+            && !block.deleted[offset]
+        {
+            block.deleted[offset] = true;
+            self.key_index.remove(key);
+            self.block_dirty.mark_block_dirty(block_idx);
+            return true;
+        }
+        false
+    }
+}

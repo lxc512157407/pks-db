@@ -200,7 +200,10 @@ impl GroupCommitWal {
         let (has_checkpoint, size_delta) = Self::write_records_batch(writer, batch, done_senders);
 
         // 单次 fsync（Group Commit 核心）
-        let fsync_result = writer.flush().and_then(|_| writer.get_ref().sync_data());
+        // 17-🔴-2: 用 sync_all 而非 sync_data（fdatasync）。WAL 是 append-only 持续增长的，
+        // 新增数据块涉及文件大小与分配元数据，fdatasync 不保证刷这些；掉电后 WAL 尾部
+        // 可能不可达（经典 fdatasync+append 陷阱）。sync_all 同时刷数据与元数据。
+        let fsync_result = writer.flush().and_then(|_| writer.get_ref().sync_all());
 
         *file_size += size_delta;
 

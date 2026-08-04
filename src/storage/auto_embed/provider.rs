@@ -5,10 +5,6 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-static DUMMY_PROVIDER_SALT_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "remote-embed")]
 use std::time::Duration;
 
@@ -84,26 +80,21 @@ pub struct DummyProvider {
     salt: u64,
 }
 
+/// DummyProvider 的固定 salt。
+///
+/// 🔴-2 修复（审计报告 26）：原实现用 `SystemTime::now()` + 全局计数器生成 salt，
+/// 导致每次进程重启（乃至每次 `new()`）salt 不同 → 同一文本生成完全不同的向量 →
+/// 持久化的 `$vector` 在重启后与新插入的向量不可比较，向量索引静默损坏。
+/// 改为固定常量，保证跨重启/跨实例的确定性。（非语义性是 DummyProvider 的已知
+/// 设计权衡，文档已说明如需语义级嵌入请切换 RemoteProvider。）
+pub const DUMMY_PROVIDER_SALT: u64 = 0xA5A5_A5A5_A5A5_A5A5;
+
 impl DummyProvider {
     pub fn new(dim: usize) -> Self {
         DummyProvider {
             dim,
-            salt: Self::generate_salt(),
+            salt: DUMMY_PROVIDER_SALT,
         }
-    }
-
-    fn generate_salt() -> u64 {
-        let duration = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let counter = DUMMY_PROVIDER_SALT_COUNTER.fetch_add(1, Ordering::Relaxed);
-        Self::fnv1a_hash(
-            &[
-                duration.as_nanos().to_le_bytes().as_slice(),
-                counter.to_le_bytes().as_slice(),
-            ]
-            .concat(),
-        )
     }
 
     /// FNV-1a 哈希

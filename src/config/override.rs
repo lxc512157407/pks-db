@@ -88,6 +88,8 @@ impl ConfigOverride {
             // embed 配置暂不支持覆盖，直接沿用 base
             embed: base.embed.clone(),
             audit: base.audit.clone(),
+            // cluster 配置不支持环境覆盖（集群拓扑只能由 pks.toml 声明）
+            cluster: base.cluster.clone(),
         }
     }
 }

@@ -36,11 +36,13 @@ impl GrpcNodeClient {
             .map(|n| (n.id, format!("http://{}/dsqp", n.rpc_addr)))
             .collect();
 
+        // 节点间 DSQP JSON 转发走 MCP /dsqp 端点（HTTP/1）。
+        // 修复前错误启用 http2_prior_knowledge() → h2 客户端连 h1 MCP server 握手必失败。
+        // 当前载荷是 JSON 非 protobuf，无需 HTTP/2。
         let client = reqwest::blocking::Client::builder()
-            .http2_prior_knowledge()
             .timeout(Duration::from_secs(5))
             .build()
-            .expect("gRPC HTTP/2 client 构建失败");
+            .expect("节点间 RPC client 构建失败");
 
         // 集群内部通信共享同一 API key（通过 PKS_SERVER_API_KEY 环境变量配置）
         let api_key = std::env::var("PKS_SERVER_API_KEY").ok();

@@ -37,8 +37,11 @@ pub struct BitcaskBackend {
     pub(crate) gc_sealed_threshold: Arc<AtomicUsize>,
     pub(crate) secure_provider: Option<SharedCryptoProvider>,
     _gc_worker: Option<GcWorker>,
-    /// W7: 简化 MVCC 时间戳预言机（事务 begin/commit/rollback 时调用）
-    pub(crate) timestamp_oracle: crate::storage::pks_backend::TimestampOracle,
+    /// W7: 简化 MVCC 时间戳预言机（事务 begin/commit/rollback 时调用）。
+    /// Arc 共享：同一实例也供后台 GC 闭包查询 active_count（🟠-1 修复），保证 GC
+    /// 在有活跃事务时不压缩（compact 会破坏快照可见性）。
+    pub(crate) timestamp_oracle:
+        std::sync::Arc<crate::storage::pks_backend::TimestampOracle>,
     /// Plan 3 S3.2：update_binary 新旧值相同跳过 insert 的累计次数（测试观测用）
     pub(crate) noop_skip_count: AtomicU64,
     /// P4.R1：实例级 entity 注册表（替代全局 ENTITY_GRAPH，消除跨实例污染）
@@ -80,12 +83,32 @@ impl BitcaskBackend {
         let gc_threshold = Arc::new(AtomicUsize::new(DEFAULT_GC_SEALED_THRESHOLD));
         let engine_for_check = Arc::clone(&engine);
         let gc_threshold_for_check = Arc::clone(&gc_threshold);
+        // 🟠-1 修复（审计报告 24）：GC check/compact 必须咨询 MVCC TimestampOracle。
+        // compact() 保留每个 key 的最新值并丢弃旧版本/删除标记；若并发长跑事务仍
+        // 引用被覆写/删除的版本，compact 会回收它 → 该事务的快照读取丢失数据。
+        // 用 Arc 共享同一 oracle 实例给 backend 字段和 GC 闭包。
+        let timestamp_oracle: Arc<crate::storage::pks_backend::TimestampOracle> =
+            Arc::new(crate::storage::pks_backend::TimestampOracle::new());
+        let oracle_for_check = Arc::clone(&timestamp_oracle);
         let check_fn = Arc::new(move || {
+            // 有活跃事务时推迟 GC（compact 会破坏快照可见性）
+            if oracle_for_check.active_count() > 0 {
+                return false;
+            }
             engine_for_check.sealed_region_count()
                 >= gc_threshold_for_check.load(std::sync::atomic::Ordering::Acquire)
         });
         let engine_for_compact = Arc::clone(&engine);
+        let oracle_for_compact = Arc::clone(&timestamp_oracle);
         let compact_fn = Arc::new(move || {
+            // 二次确认：check→compact 之间可能新开了事务
+            if oracle_for_compact.active_count() > 0 {
+                tracing::info!(
+                    "GC compact 推迟：检测到活跃事务（min_active_ts={}），跳过本轮压缩",
+                    oracle_for_compact.min_active_ts()
+                );
+                return;
+            }
             if let Err(e) = engine_for_compact.compact() {
                 tracing::warn!("内存模式后台 GC 压缩失败: {:?}", e);
             }
@@ -100,7 +123,7 @@ impl BitcaskBackend {
             gc_sealed_threshold: gc_threshold,
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
-            timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
+            timestamp_oracle,
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
             key_locks: (0..KEY_LOCK_SHARDS)
@@ -135,15 +158,36 @@ impl BitcaskBackend {
         // GC 阈值——运行时可被 CAMAL 调整
         let gc_threshold = Arc::new(AtomicUsize::new(DEFAULT_GC_SEALED_THRESHOLD));
 
+        // 🟠-1 修复（审计报告 24）：GC check/compact 必须咨询 MVCC TimestampOracle。
+        // compact() 保留每个 key 的最新值并丢弃旧版本/删除标记；并发长跑事务仍引用
+        // 被覆写/删除的版本时，compact 会回收它 → 快照读取丢失数据。用 Arc 共享
+        // 同一 oracle 实例给 backend 字段和 GC 闭包。
+        let timestamp_oracle: Arc<crate::storage::pks_backend::TimestampOracle> =
+            Arc::new(crate::storage::pks_backend::TimestampOracle::new());
+
         // 启动后台 GC — 复用 GcWorker 的循环/休眠/shutdown 逻辑
         let engine_for_check = Arc::clone(&engine);
         let gc_threshold_for_check = Arc::clone(&gc_threshold);
+        let oracle_for_check = Arc::clone(&timestamp_oracle);
         let check_fn = Arc::new(move || {
+            // 有活跃事务时推迟 GC（compact 会破坏快照可见性）
+            if oracle_for_check.active_count() > 0 {
+                return false;
+            }
             engine_for_check.sealed_region_count()
                 >= gc_threshold_for_check.load(std::sync::atomic::Ordering::Acquire)
         });
         let engine_for_compact = Arc::clone(&engine);
+        let oracle_for_compact = Arc::clone(&timestamp_oracle);
         let compact_fn = Arc::new(move || {
+            // 二次确认：check→compact 之间可能新开了事务
+            if oracle_for_compact.active_count() > 0 {
+                tracing::info!(
+                    "GC compact 推迟：检测到活跃事务（min_active_ts={}），跳过本轮压缩",
+                    oracle_for_compact.min_active_ts()
+                );
+                return;
+            }
             if let Err(e) = engine_for_compact.compact() {
                 tracing::warn!("后台 GC 压缩失败: {:?}", e);
             }
@@ -158,7 +202,7 @@ impl BitcaskBackend {
             gc_sealed_threshold: gc_threshold,
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
-            timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
+            timestamp_oracle,
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
             key_locks: (0..KEY_LOCK_SHARDS)

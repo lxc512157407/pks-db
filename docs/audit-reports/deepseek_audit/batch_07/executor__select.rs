@@ -1,0 +1,384 @@
+use super::DsqpExecutor;
+/// 查询模块 - 负责处理 Select 操作
+///
+/// 职责：
+/// 1. 解析查询条件（过滤、排序、分页）
+/// 2. 执行数据扫描（全表扫描或索引点查）
+/// 3. 投影（只返回需要的字段）
+///
+/// 设计模式：
+/// - 职责链模式：按顺序执行多个处理步骤
+/// - 短路优化：遇到主键点查直接返回
+use super::field_security::FieldSecurity;
+// F6: get_filter_plan / prepare_filter 迁移到实例级 self.cache_manager（见 resolve_filters）
+use crate::error::PksResult;
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::pks_backend::Row;
+use crate::storage::pks_backend::utils::filter::filter_rows;
+use crate::storage::planner::QueryPlanner;
+use serde_json::Value;
+use std::collections::HashMap;
+
+// A39: 实例级查询计划缓存已迁移至 DsqpExecutor.plan_cache（B81 实例化）
+// A59: 实例级全局二级索引已迁移至 DsqpExecutor.gsi（B81 实例化）
+// GSI 辅助函数（gsi_record_ptr / build_gsi_records）已统一至 select_gsi.rs
+
+impl DsqpExecutor {
+    /// 清空查询计划缓存。schema/table 变更后调用，避免复用陈旧计划。
+    pub(crate) fn clear_plan_cache(&self) {
+        // B81: 清理实例级 plan_cache
+        self.plan_cache.clear();
+    }
+
+    /// 执行查询操作 - 智能路由入口（薄路由由：短路检测 → 解析过滤 → 取行 → 后处理）。
+    pub fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 脏读修复（Phase 3 表级 2PL）：取表读锁，与写操作的写锁互斥，确保 SELECT
+        // 期间该表无未提交写对其可见（消除脏读）。语句级释放。自跳过：若本事务已
+        // 持该表写锁则不取读锁（防自死锁，write-through 天然 read-your-writes）。
+        //
+        // 注：复合查询（$or/$and/$not）与 JOIN 涉及多表，加锁有死锁风险且非脏读
+        // 主路径，暂不加锁（多表一致性属 Repeatable Read 范畴，后续项）。
+        let _select_read_guard = if self.has_compound_filters(&req.filters)
+            || !self.detect_join_tables(req).is_empty()
+        {
+            None
+        } else {
+            self.acquire_read_lock(&req.table, req.transaction_id())?
+        };
+        // 1. 复合查询检测（$or/$and/$not）
+        if self.has_compound_filters(&req.filters) {
+            return self.execute_compound_query(req);
+        }
+        // 2. JOIN 检测（跨表关联）
+        let join_tables = self.detect_join_tables(req);
+        if !join_tables.is_empty() {
+            return self.execute_select_joined(req, &join_tables);
+        }
+        // 3. 主键点查短路（P0 优化）
+        if let Some(resp) = self.try_pk_short_circuit(req)? {
+            return Ok(resp);
+        }
+        // 4. A39 查询计划（索引选择 / region 裁剪 / JOIN 路径）
+        let plan = self.build_query_plan(req);
+        // 5. 解析过滤条件（OPT-7 预编译缓存）
+        let filters = self.resolve_filters(req);
+        if !filters.is_empty() {
+            self.ensure_global_secondary_index(&req.table)?;
+        }
+        // 6. GSI 点查短路 + 扫描调度
+        let gsi_hit = self.probe_gsi(req, &filters);
+        let (rows, need_projection) = self.fetch_rows(req, &plan, &filters, gsi_hit)?;
+
+        // 安全防护：扫描行数预算检查。
+        // max_limit 只限制最终返回行数（分页后），但聚合查询（count/sum）
+        // 只返回 1 行却可能扫描全表。此处检查存储层返回的行数（分页前），
+        // 超过 max_scan_rows 则拒绝，防止聚合炸弹 / CPU 耗尽 DoS。
+        if rows.len() as u64 > self.max_scan_rows {
+            return Err(crate::error::PksError::CapacityExceeded(format!(
+                "scan budget exceeded: {} rows scanned (max {}). \
+                 Add indexed filters to narrow the scan range.",
+                rows.len(),
+                self.max_scan_rows
+            )));
+        }
+
+        // 7. 后处理（排序/投影/distinct/分页）
+        Ok(self.post_process_select(rows, req, need_projection))
+    }
+
+    /// A39: 构造查询计划器并生成执行计划
+    fn build_query_plan(&self, req: &DsqpRequest) -> crate::storage::planner::QueryPlan {
+        let planner = QueryPlanner::new(
+            std::sync::Arc::clone(&self.plan_cache),
+            std::sync::Arc::clone(&self.entity_graph),
+            std::sync::Arc::clone(&self.relation_graph),
+        );
+        let plan = planner.plan(req, None);
+        tracing::debug!(
+            fast_path = plan.fast_path,
+            indexed_fields = ?plan.indexed_filter_fields,
+            candidate_regions = ?plan.candidate_regions,
+            "查询计划已生成 (A39)"
+        );
+        plan
+    }
+
+    /// OPT-7: 优先从预编译缓存获取过滤条件，命中则跳过解析；否则解析并编译缓存。
+    fn resolve_filters(&self, req: &DsqpRequest) -> HashMap<String, Value> {
+        if let Some(ref fid) = req.filter_id {
+            if let Some(fp) = self.cache_manager.get_filter_plan(fid) {
+                tracing::debug!(filter_id = %fid, "OPT-7: filter plan 命中缓存");
+                return fp.to_filters_map();
+            }
+            // 缓存未命中，回退到正常解析并编译缓存
+            let f = self.extract_table_filters(&req.filters, &req.table);
+            if !f.is_empty() {
+                let new_fid = self.cache_manager.prepare_filter(&f);
+                tracing::debug!(filter_id = %new_fid, "OPT-7: 缓存未命中，已编译");
+            }
+            return f;
+        }
+        // 无 filter_id，正常解析并预编译缓存供后续复用
+        let f = self.extract_table_filters(&req.filters, &req.table);
+        if !f.is_empty() {
+            let fid = self.cache_manager.prepare_filter(&f);
+            tracing::debug!(filter_id = %fid, "OPT-7: 过滤条件已编译缓存");
+        }
+        f
+    }
+
+    /// A59: GSI 点查短路。命中时直接返回目标行集合，未命中返回 None。
+    fn probe_gsi(&self, req: &DsqpRequest, filters: &HashMap<String, Value>) -> Option<Vec<Row>> {
+        if filters.is_empty() {
+            return None;
+        }
+        let gsi = self.gsi.read();
+        let mut hit_rows = Vec::new();
+        for (field, value) in filters {
+            let Some(val_str) = value.as_str() else {
+                continue;
+            };
+            let keys = gsi.equality.lookup(field, val_str);
+            if keys.is_empty() {
+                continue;
+            }
+            tracing::debug!(hits = keys.len(), field = %field, "A59: GSI hit, point lookup");
+            for &key in keys {
+                if let Ok(Some(arc_row)) = self.storage.get(&req.table, key as i64) {
+                    hit_rows.push((*arc_row).clone());
+                }
+            }
+        }
+        if hit_rows.is_empty() {
+            return None;
+        }
+        // 安全修复：GSI 命中后必须用 filter_rows 做完整后过滤（含运算符对象）。
+        // 原先用 ad-hoc 等值匹配且遇到对象值直接 return true，
+        // 导致 {"id": 1, "secret": {"$ne": "public"}} 被短路绕过——
+        // GSI 用 id=1 命中后跳过 $ne 校验，错误返回不满足条件的行。
+        // 改用 filter_rows 统一处理所有 FilterOp（$ne/$gt/$regex/$in 等）。
+        let filtered: Vec<Row> = filter_rows(hit_rows, filters);
+        if filtered.is_empty() {
+            None
+        } else {
+            Some(filtered)
+        }
+    }
+
+    /// 扫描调度：GSI 命中 → 直接用；否则按 (无过滤+投影下推 / fast_path / 默认) 选路径。
+    fn fetch_rows(
+        &self,
+        req: &DsqpRequest,
+        plan: &crate::storage::planner::QueryPlan,
+        filters: &HashMap<String, Value>,
+        gsi_hit: Option<Vec<Row>>,
+    ) -> PksResult<(Vec<Row>, bool)> {
+        if let Some(gsi_rows) = gsi_hit {
+            // A59: GSI hit, use point query results directly
+            return Ok((gsi_rows, true));
+        }
+        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        match (filters.is_empty(), field_list) {
+            (true, Some(fields)) => {
+                // P1 optimization: projection pushdown
+                let rows = self.storage.scan_projected(&req.table, fields)?;
+                Ok((rows, false))
+            }
+            (false, _) if plan.fast_path => {
+                // A39: fast path - skip FilterOptimizer/FFX overhead
+                tracing::debug!("A39: fast_path active, skipping FilterOptimizer/FFX init");
+                Ok((self.storage.scan_filtered(&req.table, filters)?, true))
+            }
+            _ => Ok((self.execute_filtered_scan(req)?, true)),
+        }
+    }
+
+    /// 后处理：排序 → 投影/安全过滤 → distinct 去重 → 分页 → 构建响应。
+    fn post_process_select(
+        &self,
+        rows: Vec<Row>,
+        req: &DsqpRequest,
+        need_projection: bool,
+    ) -> DsqpResponse {
+        // 1. 排序
+        let sorted_rows = match self.apply_sorting(rows, req) {
+            Ok(r) => r,
+            Err(_) => {
+                return DsqpResponse::from_error(
+                    "select",
+                    &req.table,
+                    &crate::error::PksError::Internal("排序失败".into()),
+                );
+            }
+        };
+        // 2. 投影（A69: 提前到分页前，以便 distinct 在分页前去重）
+        let security = FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
+        let mut data = if need_projection {
+            self.apply_projection(sorted_rows, req, &security)
+        } else {
+            self.apply_security_filter(sorted_rows, &security)
+        };
+        // 3. distinct 去重（分页前执行，避免截断后行数不足）
+        if req.distinct {
+            Self::dedup_128bit(&mut data);
+        }
+        // 4. 记录总匹配行数（distinct 后、分页前）
+        let total = data.len() as u64;
+        // 5. 分页
+        let (offset, limit) = match &req.pagination {
+            Some(p) => (p.offset as usize, p.limit as usize),
+            None => (0, self.max_limit as usize),
+        };
+        let data: Vec<HashMap<String, Value>> = data.into_iter().skip(offset).take(limit).collect();
+        DsqpResponse {
+            status: "success".into(),
+            total: Some(total),
+            data,
+            operation: "select".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        }
+    }
+
+    /// K13: 128-bit 哈希去重（两组独立 u64 → 碰撞概率 ≈ 2^-128），消除每行
+    /// format! + Vec<String> + join 的 String 分配。哈希内容与旧 "k=v,..." 字符串键
+    /// 完全一致（按 key 排序、'=' 与 ',' 分隔），保留完全相同的去重语义；HashSet
+    /// 只存 16 字节而非变长 String。
+    fn dedup_128bit(data: &mut Vec<HashMap<String, Value>>) {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut seen: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+        data.retain(|row| {
+            let mut pairs: Vec<_> = row.iter().collect();
+            pairs.sort_by_key(|(k, _)| k.as_str());
+            // 两组独立哈希流（前缀 0u8 / 1u8 区分）→ 128-bit 去重键
+            let mut h1 = DefaultHasher::new();
+            let mut h2 = DefaultHasher::new();
+            0u8.hash(&mut h1);
+            1u8.hash(&mut h2);
+            pairs.len().hash(&mut h1);
+            pairs.len().hash(&mut h2);
+            for (i, (k, v)) in pairs.iter().enumerate() {
+                if i > 0 {
+                    ",".hash(&mut h1);
+                    ",".hash(&mut h2);
+                }
+                k.as_str().hash(&mut h1);
+                k.as_str().hash(&mut h2);
+                "=".hash(&mut h1);
+                "=".hash(&mut h2);
+                let vs = v.to_string();
+                vs.hash(&mut h1);
+                vs.hash(&mut h2);
+            }
+            seen.insert((h1.finish(), h2.finish()))
+        });
+    }
+
+    /// 尝试主键点查短路
+    ///
+    /// 安全修复：主键点查命中后，必须用全部过滤器做二次校验。
+    /// 原先找到 PK 行后直接返回，跳过了非 PK 过滤条件，
+    /// 导致 `{"id": 1, "secret": {"$ne": "public"}}` 错误返回
+    /// id=1 的行（即使 secret 不满足 $ne 条件）。
+    fn try_pk_short_circuit(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
+        let filters = self.extract_table_filters(&req.filters, &req.table);
+        if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
+            // 安全修复：PK 命中后，用 filter_rows 二次校验所有过滤条件
+            // （含 $ne/$gt/$regex/$in 等运算符对象）。
+            // 若只传了 PK 等值条件（无其他 filter），filter_rows 会原样通过。
+            let filtered = filter_rows(vec![(*row).clone()], &filters);
+            if filtered.is_empty() {
+                // PK 行不满足其他过滤条件 → 返回空结果（而非错误返回不匹配的行）
+                return Ok(Some(DsqpResponse {
+                    status: "success".into(),
+                    data: vec![],
+                    total: Some(0),
+                    operation: "select".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                }));
+            }
+            let security =
+                FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
+            let data: Vec<HashMap<String, Value>> = filtered
+                .into_iter()
+                .map(|r| self.row_to_json(&std::sync::Arc::new(r), req, &security))
+                .collect();
+            let total = data.len() as u64;
+            return Ok(Some(DsqpResponse {
+                status: "success".into(),
+                data,
+                total: Some(total),
+                operation: "select".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            }));
+        }
+        Ok(None)
+    }
+
+    /// 主键点查：通过 entity 主键定义直接 O(1) 查找
+    /// 复用于 select 短路和 upsert 存在性检查
+    pub(crate) fn try_pk_lookup(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Option<std::sync::Arc<Row>>> {
+        if let Some(entity) = self.get_entity(table) {
+            if let Some(pk) = entity.primary_key() {
+                if let Some(pk_val) = filters.get(&pk.name) {
+                    if let Some(key) = pk_val.as_i64() {
+                        return self.storage.get(table, key);
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// 执行过滤扫描，返回匹配的行列表
+    ///
+    /// # 架构说明：块级过滤在哪里生效
+    ///
+    /// 块级过滤（三级瀑布：Aeris → ZoneMap → Bloom）由存储后端在 `scan_filtered` 内部完成，
+    /// 不在 executor 层面调度。各后端实现如下：
+    ///
+    /// - **BitcaskBackend** (`bitcask_backend::scan::filtered_scan`)：
+    ///   - L1: FieldIndex 倒排索引（B68）→ 直接定位候选 key
+    ///   - L2: ZoneMap 块裁剪（A65）→ 跳过 min/max 不匹配的块
+    ///   - L3: 学习索引范围查找 → 按排序索引定位候选指针
+    ///   - L4: 逐行二进制字段匹配（行级过滤）
+    ///
+    /// - **PaxBackend** (`pax_backend::pax_table_scan::scan_filtered`)：
+    ///   - L1: Aeris 候选块筛选 → 范围条件裁剪块
+    ///   - L2: Bloom 块排除 → 等值条件裁剪块
+    ///   - L3: SIMD/标量行级过滤
+    ///   - L4: 缓冲区扫描
+    ///
+    /// # 历史：FilterOptimizer 为何被移除
+    ///
+    /// FilterOptimizer (`filter_optimizer::optimizer`) 设计为 executor 层的统一过滤调度器，
+    /// 通过 `TableFilterContext` 接收块级元数据（ZoneMap/Bloom/Aeris）后执行四级瀑布过滤。
+    /// 但 executor 层从未接入存储后端的真实元数据——`TableFilterContext::new(1)` 创建的是
+    /// 空上下文（1 个块、无元数据），导致 `select_strategy()` 恒返回 `FullScan`，
+    /// L1/L2/L3 三级全部跳过，候选列表恒为 `[0]`，"零候选提前终止"永远不可能触发。
+    ///
+    /// 因此移除了 executor 层的无效 FilterOptimizer 调用，块级过滤完全由存储后端内部负责。
+    fn execute_filtered_scan(&self, req: &DsqpRequest) -> PksResult<Vec<Row>> {
+        let filters = self.extract_table_filters(&req.filters, &req.table);
+        let rows = self.storage.scan_filtered(&req.table, &filters)?;
+        tracing::debug!(
+            table = %req.table,
+            scanned = rows.len(),
+            "H6: scan_filtered 单次过滤（块级+行级均由存储层内部完成）"
+        );
+        Ok(rows)
+    }
+}

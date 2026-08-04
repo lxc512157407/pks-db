@@ -9,12 +9,14 @@ use crate::error::{PksError, PksResult};
 use crate::storage::auto_embed::EmbedGlobalConfig;
 
 pub mod env_override;
+mod cluster;
 mod hierarchy;
 mod merge;
 mod r#override;
 mod override_types;
 mod subconfigs;
 
+pub use cluster::ClusterConfigSection;
 pub use hierarchy::ConfigHierarchy;
 pub use r#override::{
     BitcaskConfigOverride, Bm25ConfigOverride, ConfigOverride, HnswConfigOverride,
@@ -50,6 +52,8 @@ pub struct PksConfig {
     pub embed: EmbedGlobalConfig,
     /// 审计日志配置（🟠-2：可配置文件持久化，默认禁用）
     pub audit: AuditConfig,
+    /// 分布式集群配置（`[cluster]` 段，默认禁用=单机纯引擎模式）
+    pub cluster: ClusterConfigSection,
 }
 
 impl Default for PksConfig {
@@ -65,6 +69,7 @@ impl Default for PksConfig {
             plugins: PluginConfig::default(),
             embed: EmbedGlobalConfig::default(),
             audit: AuditConfig::default(),
+            cluster: ClusterConfigSection::default(),
         }
     }
 }

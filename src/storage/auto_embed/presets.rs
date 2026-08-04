@@ -220,13 +220,19 @@ impl EmbedPreset {
 }
 
 /// 向量服务配置（从配置文件解析）
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+///
+/// 🟠-4 修复（审计报告 26）：`api_key`/`secret_key` 在 Debug 输出和 Serialize
+/// （配置转储）中脱敏，避免凭据泄漏到日志/序列化产物。Deserialize 仍可从配置
+/// 文件读取（脱敏只影响输出方向）。
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct EmbedServiceConfig {
     /// 服务名称（预设名称或自定义）
     pub provider: String,
-    /// API Key（远程服务必需）
+    /// API Key（远程服务必需）— Debug/Serialize 脱敏
+    #[serde(skip_serializing)]
     pub api_key: Option<String>,
-    /// Secret Key（百度文心需要）
+    /// Secret Key（百度文心需要）— Debug/Serialize 脱敏
+    #[serde(skip_serializing)]
     pub secret_key: Option<String>,
     /// 模型名称
     pub model: Option<String>,
@@ -240,6 +246,29 @@ pub struct EmbedServiceConfig {
     pub timeout_ms: Option<u64>,
     /// 最大重试次数
     pub max_retries: Option<u32>,
+}
+
+impl std::fmt::Debug for EmbedServiceConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // api_key/secret_key 仅显示是否已设置，不打印明文。
+        f.debug_struct("EmbedServiceConfig")
+            .field("provider", &self.provider)
+            .field(
+                "api_key",
+                &self.api_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "secret_key",
+                &self.secret_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("model", &self.model)
+            .field("dimension", &self.dimension)
+            .field("base_url", &self.base_url)
+            .field("batch_size", &self.batch_size)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("max_retries", &self.max_retries)
+            .finish()
+    }
 }
 
 impl EmbedServiceConfig {

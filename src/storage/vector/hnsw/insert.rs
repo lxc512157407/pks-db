@@ -19,6 +19,10 @@ impl HnswIndex {
         if vector.len() != self.config.dim {
             return;
         }
+        // 审计19 🔴-2 修复：NaN/Inf 毒化召回率（见 store/core.rs 同名修复）
+        if vector.iter().any(|x| !x.is_finite()) {
+            return;
+        }
 
         let level = self.random_level();
         let nid = self.alloc_node_id();

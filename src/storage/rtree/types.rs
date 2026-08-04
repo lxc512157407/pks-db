@@ -202,7 +202,11 @@ impl RTreeIndex {
     }
 
     /// 获取节点可变引用
+    ///
+    /// 审计21 🟠-1 标注：此方法零调用方（grep 确认，仅本定义处）。标记 allow(dead_code)
+    /// 避免编译警告；如未来接入，注意 `.expect` 在节点 ID 无效时 panic（与 get_node 同）。
     #[inline]
+    #[allow(dead_code)]
     pub(crate) fn get_node_mut(&mut self, id: NodeId) -> &mut RTreeNode {
         self.nodes[id as usize]
             .as_mut()

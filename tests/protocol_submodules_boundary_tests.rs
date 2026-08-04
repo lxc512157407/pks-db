@@ -524,7 +524,7 @@ fn dry_run_result_valid_true_ignores_non_empty_errors() {
     let errors = vec![json!({"issue": "不应被处理"})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(true, errors, vec![]);
+    let resp = DsqpResponse::dry_run_result(true, errors, vec![], "test_table");
 
     // Assert — valid=true 时 errors 应被忽略，无错误消息
     assert_eq!(resp.status, "success");
@@ -540,7 +540,7 @@ fn dry_run_result_valid_true_ignores_non_empty_errors() {
 #[test]
 fn dry_run_result_invalid_empty_errors_uses_generic_fallback_message() {
     // Act
-    let resp = DsqpResponse::dry_run_result(false, vec![], vec![]);
+    let resp = DsqpResponse::dry_run_result(false, vec![], vec![]), "test_table");
 
     // Assert
     let error_msg = resp.error.as_ref().expect("应有兜底错误消息");

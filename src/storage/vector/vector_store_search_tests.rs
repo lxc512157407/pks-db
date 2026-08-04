@@ -468,3 +468,44 @@ fn post_search_feedback_fills_recent_features_without_panic() {
         "40 次 feedback 后 VecDeque 管理正常，search 仍可用"
     );
 }
+
+// ============================================================================
+// 审计19 🔴-2 回归：NaN/Inf 向量插入必须被拒绝
+// 原代码 insert 只校验 vector.len()!=dim，不校验 NaN/Inf 分量。
+// 单个 NaN 向量使 distance_cosine 返回 NaN → 堆排序非传递 → 毒化整个图的召回率。
+// 修复：insert 加 is_finite() 守卫，拒绝含 NaN/Inf 的向量。
+// ============================================================================
+
+#[test]
+fn vector_store_insert_rejects_nan_vector() {
+    let mut store = VectorStore::new(3);
+    let nan = f32::NAN;
+    // 含 NaN 分量 → 必须拒绝（返回 false）
+    let ok = store.insert(1, vec![1.0, nan, 0.0], None);
+    assert!(!ok, "插入含 NaN 的向量必须被拒绝（会毒化召回率）");
+}
+
+#[test]
+fn vector_store_insert_rejects_infinity_vector() {
+    let mut store = VectorStore::new(3);
+    let inf = f32::INFINITY;
+    let ok = store.insert(2, vec![1.0, inf, 0.0], None);
+    assert!(!ok, "插入含 Inf 的向量必须被拒绝");
+    let ok2 = store.insert(3, vec![f32::NEG_INFINITY, 0.0, 0.0], None);
+    assert!(!ok2, "插入含 -Inf 的向量必须被拒绝");
+}
+
+#[test]
+fn vector_store_insert_accepts_finite_vector() {
+    // 修复后正常有限向量仍可插入（守卫不误杀）
+    let mut store = VectorStore::new(3);
+    let ok = store.insert(1, vec![1.0, 2.0, 3.0], None);
+    assert!(ok, "正常有限向量必须可插入");
+}
+
+#[test]
+fn vector_store_insert_all_nan_rejected() {
+    let mut store = VectorStore::new(2);
+    let ok = store.insert(1, vec![f32::NAN, f32::NAN], None);
+    assert!(!ok, "全 NaN 向量必须被拒绝");
+}

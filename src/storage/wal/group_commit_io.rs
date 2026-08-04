@@ -61,11 +61,18 @@ impl GroupCommitWal {
         if *file_size < max_size {
             return;
         }
-        if let Err(e) = writer.flush().and_then(|_| writer.get_ref().sync_data()) {
+        // 17-🔴-2: 轮转前 sync_all（非 sync_data）：确保旧 WAL 的所有数据+元数据落盘，
+        // 否则 rename 后崩溃可能丢失已确认的尾部写入。
+        if let Err(e) = writer.flush().and_then(|_| writer.get_ref().sync_all()) {
             tracing::error!(error = %e, path = ?wal_path, "WAL pre-rotate sync failed");
             return;
         }
         let old_path = wal_path.with_extension("wal.old");
+        // 17-🟠-1: 轮转前清理上一次遗留的 .wal.old —— 否则每次 checkpoint 累积一个孤儿文件，
+        // 磁盘随时间填满（wal_replay 只读 pax.wal，.old 永不消费）。
+        if old_path.exists() {
+            let _ = std::fs::remove_file(&old_path);
+        }
         let final_old_path = if old_path.exists() {
             let ts = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -79,10 +86,16 @@ impl GroupCommitWal {
             tracing::error!(error = %e, old = ?wal_path, new = ?final_old_path, "WAL rename failed");
             return;
         }
+        // 17-🔴-2: rename 与新文件 create 的目录项更新不被文件自身 sync 持久化，
+        // 必须 fsync 父目录，否则掉电后新 pax.wal 可能不存在或 rename 未反映 →
+        // 轮转后已确认的写入消失。
+        sync_wal_parent_dir(wal_path);
         if let Ok(new_file) = OpenOptions::new().create(true).append(true).open(wal_path) {
             let old_writer =
                 std::mem::replace(writer, BufWriter::with_capacity(64 * 1024, new_file));
             drop(old_writer);
+            // 新文件创建后再次同步父目录，保证 create 的目录项落盘。
+            sync_wal_parent_dir(wal_path);
             *file_size = 0;
         } else {
             // STORAGE-004 修复：新文件 open 失败时记录错误，避免写入进入"黑洞"文件
@@ -156,6 +169,16 @@ impl GroupCommitWal {
                     let _ = tx.send(Err(format!("WAL fsync failed: {e}")));
                 }
             }
+        }
+    }
+}
+
+/// 同步 WAL 文件的父目录，保证 rename/create 的目录项落盘（17-🔴-2）。
+/// Windows 上对目录句柄 sync_all 基本为 no-op，无副作用。
+fn sync_wal_parent_dir(wal_path: &Path) {
+    if let Some(parent) = wal_path.parent() {
+        if let Ok(dir) = File::open(parent) {
+            let _ = dir.sync_all();
         }
     }
 }

@@ -15,7 +15,7 @@ proptest! {
         km in "[a-z]{0,20}",
         len in 0usize..256usize,
     ) {
-        prop_assert_eq!(kdf(km.as_bytes(), len).len(), len);
+        prop_assert_eq!(kdf(km.as_bytes(), len).unwrap().len(), len);
     }
 
     /// 不变量 2：kdf 确定性（相同输入 → 相同输出）
@@ -24,7 +24,7 @@ proptest! {
         km in "[a-z]{0,20}",
         len in 0usize..256usize,
     ) {
-        prop_assert_eq!(kdf(km.as_bytes(), len), kdf(km.as_bytes(), len));
+        prop_assert_eq!(kdf(km.as_bytes(), len).unwrap(), kdf(km.as_bytes(), len).unwrap());
     }
 
     /// 不变量 3：pkcs7 pad→unpad 往返恢复原文（所有合法 block_size 1..=255）
@@ -58,8 +58,8 @@ proptest! {
         km in "[a-z]{1,10}",
         short in 1usize..32usize,
     ) {
-        let s = kdf(km.as_bytes(), short);
-        let l = kdf(km.as_bytes(), short * 3);
+        let s = kdf(km.as_bytes(), short).unwrap();
+        let l = kdf(km.as_bytes(), short * 3).unwrap();
         prop_assert_eq!(&l[..short], &s[..]);
     }
 }

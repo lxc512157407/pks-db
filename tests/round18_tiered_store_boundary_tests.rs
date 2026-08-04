@@ -276,7 +276,7 @@ fn bug_18_014_warm_block_decompress_empty() {
         row_count: 0,
         original_size: 0,
         compressed_size: 0,
-        last_access: std::time::Instant::now(),
+        last_access: Some(std::time::Instant::now()),
     };
 
     let result = warm_block.decompress();
@@ -298,7 +298,7 @@ fn bug_18_015_warm_block_memory_usage() {
         row_count: 0,
         original_size: 0,
         compressed_size: 0,
-        last_access: std::time::Instant::now(),
+        last_access: Some(std::time::Instant::now()),
     };
 
     // memory = compressed_size + keys.len() * 8 + deleted.len()
@@ -315,7 +315,7 @@ fn bug_18_015_warm_block_memory_usage() {
         row_count: 4,
         original_size: 100,
         compressed_size: 50,
-        last_access: std::time::Instant::now(),
+        last_access: Some(std::time::Instant::now()),
     };
 
     // memory = 50 + 4 * 8 + 4 = 50 + 32 + 4 = 86

@@ -65,43 +65,59 @@ impl GpuContext {
     }
 
     /// 上传 f32 数据到 GPU buffer
+    ///
+    /// 🔴-1 修复（审计报告 26）：原实现对已被 create_buffer 预 bind 的 buffer 再次
+    /// allocate_memory + bind_buffer_memory——违反 Vulkan 规范（buffer 一旦绑定不可再绑），
+    /// 驱动通常返回 ERROR_TOO_MANY_OBJECTS 导致上传必败 → GPU 距离计算永久 CPU 回退；
+    /// 且成功路径会覆盖 buffer_mem 的原始 memory 记录造成孤立泄漏。改为与
+    /// upload_buffer_u32 一致：先查 buffer_mem 复用已绑定 memory，仅未绑定时才分配+绑定。
     pub(crate) fn upload_buffer(&self, buf: vk::Buffer, data: &[f32]) -> Result<(), String> {
+        let raw = buf.as_raw();
+        let data_bytes = std::mem::size_of_val(data) as u64;
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
-        let mem_type = self
-            .find_memory_type(
-                mem_reqs.memory_type_bits,
-                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-            )
-            .ok_or("No suitable memory type")?;
-        let alloc_info = vk::MemoryAllocateInfo::default()
-            .allocation_size(mem_reqs.size)
-            .memory_type_index(mem_type);
-        let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
-            .map_err(|e| format!("Failed to allocate memory: {}", e))?;
-        // BUG-GPU-01 修复：添加边界检查，防止buffer溢出
-        let data_bytes = std::mem::size_of_val(data);
-        let data_bytes_u64 = data_bytes as u64;
-        if data_bytes_u64 > mem_reqs.size {
+        // BUG-GPU-01 修复：边界检查提前到分配/bind 之前，防止 buffer 溢出
+        if data_bytes > mem_reqs.size {
             return Err(format!(
                 "upload_buffer data size {} bytes exceeds buffer capacity {} bytes ({} elements)",
-                data_bytes_u64,
+                data_bytes,
                 mem_reqs.size,
                 data.len()
             ));
         }
-
+        // 池化复用：buffer 已绑定 memory 时直接 map 写入，零分配开销，避免二次 bind
+        let existing = self.buffer_mem.read().get(&raw).copied();
+        let memory = if let Some(m) = existing {
+            m
+        } else {
+            // 首次：分配并绑定 HOST_VISIBLE|HOST_COHERENT 内存
+            let mem_type = self
+                .find_memory_type(
+                    mem_reqs.memory_type_bits,
+                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+                )
+                .ok_or("No suitable memory type")?;
+            let alloc_info = vk::MemoryAllocateInfo::default()
+                .allocation_size(mem_reqs.size)
+                .memory_type_index(mem_type);
+            let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
+                .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+            unsafe {
+                self.device
+                    .bind_buffer_memory(buf, memory, 0)
+                    .map_err(|e| format!("Failed to bind memory: {}", e))?;
+            }
+            self.buffer_mem.write().insert(raw, memory);
+            memory
+        };
+        // map + copy（已绑定内存复用，零分配）
         unsafe {
-            self.device
-                .bind_buffer_memory(buf, memory, 0)
-                .map_err(|e| format!("Failed to bind memory: {}", e))?;
             let ptr = self
                 .device
-                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+                .map_memory(memory, 0, data_bytes, vk::MemoryMapFlags::empty())
                 .map_err(|e| format!("Failed to map memory: {}", e))?;
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut f32, data.len());
             self.device.unmap_memory(memory);
         }
-        self.buffer_mem.write().insert(buf.as_raw(), memory);
         Ok(())
     }
 
@@ -346,16 +362,24 @@ impl GpuContext {
     }
 
     /// 等待 fence（确保上一次 GPU 操作完成）
+    ///
+    /// 🟠-1 修复（审计报告 26）：原实现用 u64::MAX（~5840 亿年）无限超时，GPU
+    /// hang/TDR 会永久冻结整个进程。改为有限超时（5s = 5_000_000_000 ns），
+    /// 超时返回 Err 让调用方回退，而非无限阻塞。
     pub(crate) fn wait_fence(&self) -> Result<(), String> {
+        const FENCE_TIMEOUT_NS: u64 = 5_000_000_000; // 5s
         unsafe {
-            self.device
-                .wait_for_fences(&[self.fence], true, u64::MAX)
-                .map_err(|e| format!("Failed to wait fence: {}", e))
+            match self.device.wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS) {
+                Ok(()) => Ok(()),
+                Err(vk::Result::TIMEOUT) => Err("GPU fence wait timed out (5s) — 疑似 GPU hang/TDR".into()),
+                Err(e) => Err(format!("Failed to wait fence: {}", e)),
+            }
         }
     }
 
     /// 重置 fence + 提交命令 + 等待完成
     pub(crate) fn submit_and_wait(&self) -> Result<(), String> {
+        const FENCE_TIMEOUT_NS: u64 = 5_000_000_000; // 5s
         unsafe {
             self.device
                 .reset_fences(&[self.fence])
@@ -365,9 +389,11 @@ impl GpuContext {
             self.device
                 .queue_submit(self.queue, &[submit_info], self.fence)
                 .map_err(|e| format!("Failed to submit: {}", e))?;
-            self.device
-                .wait_for_fences(&[self.fence], true, u64::MAX)
-                .map_err(|e| format!("Failed to wait fence: {}", e))
+            match self.device.wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS) {
+                Ok(()) => Ok(()),
+                Err(vk::Result::TIMEOUT) => Err("GPU fence wait timed out (5s) — 疑似 GPU hang/TDR".into()),
+                Err(e) => Err(format!("Failed to wait fence: {}", e)),
+            }
         }
     }
 
