@@ -7,6 +7,17 @@ use crate::plugin::embedding::EmbeddingPluginConfig;
 use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
 use crate::plugin::registry::{Plugin, PluginCategory};
 
+/// 判断 endpoint 是否指向本地回环（Ollama 默认本地服务，放行不触发 SSRF 拦截）。
+/// 审计 12 🟠-3：原 starts_with 前缀匹配可被 localhost.evil.com / 127.0.0.1@evil.com 绕过，
+/// 改为精确提取 URL authority host（剥离 scheme/path/userinfo/port）后比对。
+fn is_local_loopback_endpoint(endpoint: &str) -> bool {
+    let after_scheme = endpoint.split_once("://").map(|(_, r)| r).unwrap_or(endpoint);
+    let authority = after_scheme.split_once('/').map(|(a, _)| a).unwrap_or(after_scheme);
+    let host = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
+    host == "localhost" || host == "127.0.0.1"
+}
+
 /// Ollama Embedding 插件
 pub struct OllamaEmbeddingPlugin {
     endpoint: String,
@@ -79,8 +90,7 @@ impl OllamaEmbeddingPlugin {
         let endpoint = self.endpoint.as_str();
 
         // SSRF 防护：验证URL安全性（本地localhost除外）
-        if !endpoint.starts_with("http://localhost:") && !endpoint.starts_with("http://127.0.0.1:")
-        {
+        if !is_local_loopback_endpoint(endpoint) {
             crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
         }
 
@@ -127,8 +137,7 @@ impl OllamaEmbeddingPlugin {
         let endpoint = self.endpoint.as_str();
 
         // SSRF 防护：本地URL允许
-        if !endpoint.starts_with("http://localhost:") && !endpoint.starts_with("http://127.0.0.1:")
-        {
+        if !is_local_loopback_endpoint(endpoint) {
             crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
         }
 

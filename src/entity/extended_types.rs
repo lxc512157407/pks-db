@@ -59,29 +59,21 @@ pub enum ExtendedValue {
 impl ExtendedValue {
     /// 创建日期值（YYYY-MM-DD 格式）
     pub fn date(year: i32, month: u32, day: u32) -> Result<Self, String> {
-        // 简单验证
-        if !(1..=12).contains(&month) {
-            return Err(format!("Invalid month: {}", month));
-        }
-        if !(1..=31).contains(&day) {
-            return Err(format!("Invalid day: {}", day));
-        }
-
-        // 计算从 1970-01-01 开始的天数（简化版本）
-        let days_since_epoch = Self::days_since_epoch(year, month, day);
-
+        // 审计 11 🟠-2：原「每月30天+无闰年」手算错误。改用 chrono 格里高利历转换
+        let naive = chrono::NaiveDate::from_ymd_opt(year, month, day)
+            .ok_or_else(|| format!("Invalid date: {}-{:02}-{:02}", year, month, day))?;
+        let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
+        let days_since_epoch = (naive - epoch).num_days() as i32;
         Ok(ExtendedValue::Date(days_since_epoch))
     }
 
-    /// 计算从 Unix 纪元开始的天数
     fn days_since_epoch(year: i32, month: u32, day: u32) -> i32 {
-        // 简化计算，实际应该使用更精确的日历算法
-        let y = year as i64 - 1970;
-        let m = month as i64 - 1;
-        let d = day as i64 - 1;
-
-        // 近似计算（每年365天，不考虑闰年等复杂情况）
-        (y * 365 + m * 30 + d) as i32
+        let date = match chrono::NaiveDate::from_ymd_opt(year, month, day) {
+            Some(d) => d,
+            None => return 0,
+        };
+        let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
+        (date - epoch).num_days() as i32
     }
 
     /// 创建时间戳值（当前时间戳）
@@ -120,20 +112,23 @@ impl ExtendedValue {
 
     /// 验证 decimal 字符串是否有效
     fn is_valid_decimal(value: &str, scale: u8) -> bool {
-        // 检查是否包含有效数字
-        let parts: Vec<&str> = value.split('.').collect();
-        match parts.len() {
-            1 => parts[0].chars().all(|c| c.is_ascii_digit() || c == '-'), // 整数：校验全数字（含可选负号）
-            2 => {
-                // 小数
-                if parts[1].len() > scale as usize {
-                    return false;
-                }
-                parts[0].chars().all(|c| c.is_ascii_digit() || c == '-')
-                    && parts[1].chars().all(|c| c.is_ascii_digit())
-            }
-            _ => false,
+        // 审计 11 🟠-3：原 split('.')+逐字符校验接受空串/单点/1-2/--。改用状态机强制 [+-]?\d+(\.\d+)?
+        let bytes = value.as_bytes();
+        if bytes.is_empty() { return false; }
+        let mut i = 0;
+        if bytes[0] == b'+' || bytes[0] == b'-' { i += 1; }
+        let int_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
+        if i == int_start { return false; } // 缺整数数字：""/"-"/"."/"+" 均拒
+        if i < bytes.len() {
+            if bytes[i] != b'.' { return false; } // 整数后非点：1-2/1a
+            i += 1;
+            let frac_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
+            if i == frac_start { return false; } // 点后无数字：1.
+            if (i - frac_start) > scale as usize { return false; }
         }
+        i == bytes.len() // 必须消费完整串（拒 1.2.3/1.2x）
     }
 
     /// 创建 UUID 值
@@ -169,14 +164,10 @@ impl ExtendedValue {
             ExtendedValue::String(v) => v.clone(),
             ExtendedValue::Bool(v) => v.to_string(),
             ExtendedValue::Date(days) => {
-                // 简化：天数转回日期
-                let year = 1970 + (days / 365);
-                format!(
-                    "{}-{:02}-{:02}",
-                    year,
-                    (days % 365 / 30) + 1,
-                    (days % 30) + 1
-                )
+                // 审计 11 🟠-2：原 days/365 手算会还原出不存在的日期，改用 chrono 反推
+                let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
+                let date = epoch + chrono::Duration::days(*days as i64);
+                format!("{}", date.format("%Y-%m-%d"))
             }
             ExtendedValue::Timestamp(secs) => {
                 use std::time::{Duration, UNIX_EPOCH};
@@ -360,11 +351,10 @@ impl TypeConverter {
             ExtendedValue::String(v) => serde_json::json!(v),
             ExtendedValue::Bool(v) => serde_json::json!(v),
             ExtendedValue::Date(days) => {
-                // 简化：天数转回日期字符串
-                let year = 1970 + (days / 365);
-                let month = (days % 365 / 30) + 1;
-                let day = (days % 30) + 1;
-                serde_json::json!(format!("{}-{:02}-{:02}", year, month, day))
+                // 审计 11 🟠-2：与 to_display_string 同源 chrono 反推，保证 date→days→date 往返一致
+                let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
+                let date = epoch + chrono::Duration::days(*days as i64);
+                serde_json::json!(date.format("%Y-%m-%d").to_string())
             }
             ExtendedValue::Timestamp(secs) => {
                 serde_json::json!(secs)

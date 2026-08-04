@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::PksConfig;
 use super::r#override::ConfigOverride;
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 use crate::storage::binary_codec::pks_codec;
 
 /// 分层配置：支持 global / instance / table 三级覆盖
@@ -68,7 +68,9 @@ impl ConfigHierarchy {
     /// 错误通过 #[from] Postcard 传播，保留完整 source 链（铁律 19）。
     pub fn save_binary<P: AsRef<Path>>(&self, path: P) -> PksResult<()> {
         let bytes = pks_codec::serialize(self)?;
-        std::fs::write(path.as_ref(), bytes)?;
+        // 审计 10 🟠-3：分层配置（instance/table 覆盖）断电丢失防护，改用 atomic_write
+        crate::storage::io_util::pks_atomic_write(path.as_ref(), &bytes)
+            .map_err(|e| PksError::ConfigError(format!("分层配置写入失败: {}", e)))?;
         Ok(())
     }
 

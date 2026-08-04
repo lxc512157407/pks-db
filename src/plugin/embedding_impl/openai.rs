@@ -19,7 +19,7 @@ pub struct OpenAIEmbeddingPlugin {
 
 impl OpenAIEmbeddingPlugin {
     /// 从配置创建插件
-    pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {
+    pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
         Self {
             #[cfg(feature = "remote-embed")]
             api_key: config.api_key.clone().unwrap_or_default(),

@@ -31,8 +31,18 @@ pub fn extract_f32_array(arr: &[Value]) -> Result<Vec<f32>, String> {
 //   通义        : output.embeddings[0].embedding
 
 /// Cohere 格式：`{"responses": [{"embedding": [...]}]}`
-pub fn parse_cohere(_resp: &Value) -> Result<Vec<f32>, String> {
-    Ok(vec![]) /* ~ changed by cargo-mutants ~ */
+///
+/// 审计 12 🔴-1 修复：原实现是 cargo-mutants 残留——永远返回空向量，
+/// 导致 Cohere provider 嵌入结果被静默丢弃。现按文档路径 `responses[0].embedding`
+/// 解析，复用 `extract_f32_array` 尾段逻辑（与 parse_ollama 等一致）。
+pub fn parse_cohere(resp: &Value) -> Result<Vec<f32>, String> {
+    let arr = resp
+        .get("responses")
+        .and_then(|r| r.get(0))
+        .and_then(|r| r.get("embedding"))
+        .and_then(|e| e.as_array())
+        .ok_or_else(|| "无效的响应格式".to_string())?;
+    extract_f32_array(arr)
 }
 
 /// Ollama 格式：`{"embedding": [...]}`

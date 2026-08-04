@@ -22,13 +22,11 @@ pub fn register_entity(
     relation_graph: &RelationGraph,
     def: EntityDef,
 ) {
-    // B86: 先插入 entity_graph（DashMap::insert 是原子操作，不会失败）
-    let table_name = def.table_name.clone();
-    entity_graph.insert(table_name.clone(), def);
-    // 再更新 relation_graph（借用已插入的 def，即使此步 panic entity_graph 数据已安全）
-    if let Some(d) = entity_graph.get(&table_name) {
-        relation_graph.register_entity(&d);
-    }
+    // 审计 11 🟠-1：原 insert→get→if let Some 在并发 remove 下 get 返回 None 会导致
+    // relation_graph 静默跳过。改用 owned def 直接更新，消除 get 窗口；register/remove
+    // 顺序对齐（都 relation_graph 先、entity_graph 后），使分歧方向一致可自愈。
+    relation_graph.register_entity(&def);
+    entity_graph.insert(def.table_name.clone(), def);
 }
 
 /// 根据表名获取实体定义（实例级）。
@@ -48,8 +46,9 @@ pub fn remove_entity(
     relation_graph: &RelationGraph,
     table: &str,
 ) {
-    entity_graph.remove(table);
+    // 审计 11 🟠-1：与 register_entity 对齐顺序（relation_graph 先）
     relation_graph.remove_table(table);
+    entity_graph.remove(table);
 }
 
 /// 清空所有实体定义（实例级）。
