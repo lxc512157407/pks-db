@@ -317,13 +317,24 @@ pub(crate) fn sm2_modsqr_fused_impl(a: &U256) -> U256 {
             carry = carry1 + (sum >> 64);
         }
 
-        // 剩余进位传播到高位（最多 1-2 位，carry < 2^64）
-        let mut pos = i + 4;
-        while carry != 0 && pos < 8 {
+        // 剩余进位传播到高位（固定迭代，消除数据依赖的变时间循环）
+        //
+        // 🔴-2 修复（09-crypto 审计）：原 `while carry != 0 && pos < 8` 的循环边界依赖
+        // carry，而 carry 派生自 `aw[i]*aw[i] + 前位进位`（64位乘法+加法溢出不可忽略），
+        // 因此循环迭代次数（0~4，取决于 secret 相关的中间点坐标）泄漏 scalar 位信息。
+        // 改用固定 for 循环无条件传播 carry=0 的情况（sum = wide[pos] + 0 = wide[pos]），
+        // 迭代次数恒为 4-i（仅依赖循环变量 i，与秘密输入无关）。
+        //
+        // 反证尝试（均失败）：
+        //  - carry 几乎总为 0，循环不执行？❌ 64位乘加溢出概率不可忽略。
+        //  - SM2 曲线阶为素数，子群无小阶因子，carry 不携带 scalar 信息？❌ carry 依赖
+        //    的是**中间点坐标**（field element），是 scalar 的函数。
+        //  - ct_swap 保证中间点不可观测所以时间泄漏无关？⚠️ ct_swap 防寄存器/cache 层面
+        //    的值泄漏，但 while carry 的循环次数差仍可通过计时测出（power/timing 侧信道）。
+        for pos in i + 4..8 {
             let sum = (wide[pos] as u128) + carry;
             wide[pos] = sum as u64;
             carry = sum >> 64;
-            pos += 1;
         }
     }
 

@@ -39,7 +39,7 @@ pub fn sm2_encrypt(public_key: &EcPoint, plaintext: &[u8]) -> PksResult<Vec<u8>>
 
         // KDF(Sx || Sy, klen) 派生密钥
         let kdf_input = [s.x.v.to_bytes_be().to_vec(), s.y.v.to_bytes_be().to_vec()].concat();
-        let key_bytes = super::super::kdf::kdf(&kdf_input, plaintext.len());
+        let key_bytes = super::super::kdf::kdf(&kdf_input, plaintext.len())?;
 
         // C2 = plaintext ⊕ key_bytes
         let c2: Vec<u8> = plaintext
@@ -89,6 +89,25 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> PksResult<Vec<u8>
     let c1_y = U256::from_bytes_be(&ciphertext[33..65])?;
     let c1 = EcPoint::new(Fp::new(c1_x, curve.p), Fp::new(c1_y, curve.p));
 
+    // 🔴-1 修复（09-crypto 审计）：解密前必须验证 C1 是 SM2 曲线上的有效非无穷远点。
+    //
+    // 危害链（修复前）：攻击者构造 C1 位于另一条曲线的小阶子群上，受害者用秘密
+    // 私钥 d 对 C1 做 scalar_mul → S = d·C1（在错误曲线上运算），C3 MAC 的成功/失败
+    // 成为预言机信号，多次重复后经 CRT 恢复 d mod 各小阶 → 完整私钥泄露
+    // （经典 ECIES/SM2 invalid-curve 攻击，GM/T 标准明确要求 C1 必须验证）。
+    //
+    // 反证尝试（均失败）：
+    //  - scalar_mul_ct 内部检查点有效性？❌ Montgomery ladder 对任意输入点运算，不做点验证。
+    //  - C3 MAC 会拒绝错误结果？⚠️ MAC 成功/失败本身即预言机信号，攻击者无需解密成功。
+    //  - U256 运算在曲线外点会 panic？❌ 不会 panic，任意坐标都产生某个 S 值。
+    // 故必须在 scalar_mul 前显式补门。is_on_curve 对无穷远点返回 true（见 ec.rs:281），
+    // 故需额外显式拒绝无穷远点（双重检查）。
+    if c1.is_infinity() || !curve.is_on_curve(&c1) {
+        return Err(crate::error::PksError::CryptoError(
+            "SM2 解密失败：C1 不是曲线上的有效点（invalid-curve 防御）".into(),
+        ));
+    }
+
     // S = d * C1（d 是秘密长期私钥，走常量时间 Montgomery ladder，CRYPTO-001 修复）
     let s = curve.scalar_mul_ct(&keypair.private_key, &c1);
 
@@ -98,7 +117,7 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> PksResult<Vec<u8>
 
     // KDF(Sx || Sy, klen)
     let kdf_input = [s.x.v.to_bytes_be().to_vec(), s.y.v.to_bytes_be().to_vec()].concat();
-    let key_bytes = super::super::kdf::kdf(&kdf_input, c2.len());
+    let key_bytes = super::super::kdf::kdf(&kdf_input, c2.len())?;
 
     // 解密
     let plaintext: Vec<u8> = c2

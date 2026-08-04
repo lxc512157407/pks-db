@@ -55,6 +55,8 @@ mod padding;
 #[doc(hidden)]
 pub use padding::{pkcs7_pad, pkcs7_unpad};
 use zeroize::{Zeroize, ZeroizeOnDrop};
+use std::sync::atomic::{AtomicU64, Ordering};
+use crate::error::{PksError, PksResult};
 
 /// 系统参数 FK
 const FK: [u32; 4] = [0xA3B1BAC6, 0x56AA3350, 0x677D9197, 0xB27022DC];
@@ -140,6 +142,11 @@ pub struct Sm4Cipher {
     rk: [u32; 32],
     /// H47 修复：预计算逆序轮密钥，避免每次 decrypt_block 重新分配
     rk_rev: [u32; 32],
+    /// 🟠-6 修复：GCM 随机 nonce 使用计数（per-key）
+    /// NIST SP 800-38D：96-bit 随机 nonce 每密钥 ≤ 2^32 次调用（birthday bound）。
+    /// 超过此值后 nonce 碰撞概率急剧上升 → keystream 重用 → 机密性破坏。
+    #[zeroize(skip)]
+    gcm_nonce_count: AtomicU64,
 }
 
 impl Sm4Cipher {
@@ -168,7 +175,21 @@ impl Sm4Cipher {
             rk_rev[i] = rk[31 - i];
         }
 
-        Self { rk, rk_rev }
+        Self { rk, rk_rev, gcm_nonce_count: AtomicU64::new(0) }
+    }
+
+    /// 🟠-6：GCM nonce 使用计数（per-key 96-bit nonce ≤ 2^32 次调用）。
+    /// 超过上限返回错误，防止 birthday bound 碰撞致 keystream 重用。
+    fn check_gcm_nonce_limit(&self) -> PksResult<()> {
+        const GCM_MAX_NONCE_USES: u64 = 1u64 << 32;
+        let count = self.gcm_nonce_count.fetch_add(1, Ordering::Relaxed);
+        if count >= GCM_MAX_NONCE_USES {
+            return Err(PksError::ValidationError(format!(
+                "GCM 密钥 nonce 使用次数 {} 超过 NIST SP 800-38D 上限 2^32（birthday bound），请更换密钥",
+                count
+            )));
+        }
+        Ok(())
     }
 
     /// 加密单个 128-bit 块

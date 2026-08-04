@@ -10,7 +10,7 @@
 //!   - 错误类型统一为 `crate::error::PksError`
 
 use crate::datafusion::{quote_ident, PksSessionContext};
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 use calamine::Data;
 use datafusion::arrow::array::{
     BooleanArray, Date32Array, Float64Array, Int64Array, StringArray, TimestampSecondArray,
@@ -22,6 +22,41 @@ use std::sync::Arc;
 /// 把 DataFusion 错误转为 PKS 错误（统一 map_err）。
 fn df_err(e: datafusion::common::DataFusionError) -> crate::error::PksError {
     crate::error::PksError::StorageError(format!("DataFusion: {e}"))
+}
+
+/// 校验导入文件路径，防止任意文件读（03-mcp 🟠-1）。
+///
+/// 防护策略：
+/// 1. `canonicalize` 解析符号链接 + 相对路径 + `..` 越界 → 真实绝对路径
+/// 2. 路径必须落在导入目录白名单内（`PKS_IMPORT_DIR` 环境变量，默认 `temp_dir()`）
+/// 3. 符号链接被 canonicalize 展开，无法绕过
+///
+/// 默认白名单 = `std::env::temp_dir()`，与 upload 端点（`handle_import_upload`）
+/// 生成的 `upload_<ts>_<nanos>` 临时文件同目录，保证现有"upload → preview → execute"
+/// 流程不受影响。生产环境设 `PKS_IMPORT_DIR=/var/pks-import` 收紧范围。
+pub fn validate_import_path(file_path: &str) -> PksResult<std::path::PathBuf> {
+    let path = std::fs::canonicalize(file_path)
+        .map_err(|e| PksError::ValidationError(format!("无效或不存在路径 '{file_path}': {e}")))?;
+
+    // 白名单根目录：优先 PKS_IMPORT_DIR，回退到 temp_dir（与 upload 一致）
+    let import_root = match std::env::var("PKS_IMPORT_DIR") {
+        Ok(dir) if !dir.is_empty() => std::fs::canonicalize(&dir).map_err(|e| {
+            PksError::ValidationError(format!(
+                "PKS_IMPORT_DIR='{dir}' 无效或不存在: {e}"
+            ))
+        })?,
+        _ => std::env::temp_dir(),
+    };
+
+    if !path.starts_with(&import_root) {
+        return Err(PksError::ValidationError(format!(
+            "路径超出导入目录白名单: {} 不在 {} 内（设置 PKS_IMPORT_DIR 环境变量可调整白名单）",
+            path.display(),
+            import_root.display()
+        )));
+    }
+
+    Ok(path)
 }
 
 /// 把文件解析成 Vec<RecordBatch>。

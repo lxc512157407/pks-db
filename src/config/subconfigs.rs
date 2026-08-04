@@ -230,3 +230,28 @@ impl Default for PluginConfig {
         }
     }
 }
+
+/// 审计日志配置（🟠-2 修复 07-protocol 审计：可配置文件持久化）
+///
+/// 默认 `enabled = false`（零行为变更，纯内存审计）。
+/// 启用后审计日志追加写入 `{dir}/{date}.jsonl`，定期 fsync。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AuditConfig {
+    /// 是否启用审计日志文件持久化（默认 false，纯内存）
+    pub enabled: bool,
+    /// 审计日志文件目录（相对于 data_dir 或绝对路径）
+    pub dir: String,
+    /// fsync 间隔（秒），0 = 每条同步刷盘
+    pub fsync_interval_secs: u64,
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            dir: "audit".to_string(),
+            fsync_interval_secs: 5,
+        }
+    }
+}

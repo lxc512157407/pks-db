@@ -180,8 +180,6 @@ impl DsqpExecutor {
         row
     }
 
-    // TODO: cdc_stream_for creates a new stream per pull; the consumers map
-    // in DistributedCdcManager grows unbounded until process restart.
     #[cfg(feature = "distributed")]
     fn cdc_stream_for(
         &self,

@@ -14,6 +14,7 @@ use super::super::constant_time::constant_time_eq;
 use super::super::rng;
 use super::Sm4Cipher;
 use crate::error::{PksError, PksResult};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn gcm_bit_len(len: usize) -> PksResult<u64> {
     (len as u64)
@@ -21,9 +22,26 @@ fn gcm_bit_len(len: usize) -> PksResult<u64> {
         .ok_or_else(|| PksError::ValidationError("GCM input length exceeds 2^64-1 bits".into()))
 }
 
+/// NIST SP 800-38D 单消息上限：(2^39 - 256) bits = ~64 GB
+/// 超过此长度 counter 回绕会导致 keystream 重用。
+const GCM_MAX_MESSAGE_BITS: u64 = (1u64 << 39) - 256;
+
 fn validate_gcm_lengths(aad: &[u8], data: &[u8]) -> PksResult<()> {
-    gcm_bit_len(aad.len())?;
-    gcm_bit_len(data.len())?;
+    let aad_bits = gcm_bit_len(aad.len())?;
+    let data_bits = gcm_bit_len(data.len())?;
+    // 🟠-6 修复：单消息长度上限（NIST SP 800-38D），防止 counter 回绕致 keystream 重用
+    if data_bits > GCM_MAX_MESSAGE_BITS {
+        return Err(PksError::ValidationError(format!(
+            "GCM 明文长度 {} bits 超过 NIST SP 800-38D 上限 {} bits",
+            data_bits, GCM_MAX_MESSAGE_BITS
+        )));
+    }
+    if aad_bits > GCM_MAX_MESSAGE_BITS {
+        return Err(PksError::ValidationError(format!(
+            "GCM AAD 长度 {} bits 超过 NIST SP 800-38D 上限 {} bits",
+            aad_bits, GCM_MAX_MESSAGE_BITS
+        )));
+    }
     Ok(())
 }
 
@@ -141,6 +159,10 @@ impl Sm4Cipher {
     /// S2.6: 增加 `aad` 参数支持关联数据认证，禁止裸 GCM 无 AAD 模式。
     /// 若无需 AAD，可传入空切片 `&[]`。
     pub fn encrypt_with_random_nonce(&self, plaintext: &[u8], aad: &[u8]) -> PksResult<Vec<u8>> {
+        // 🟠-6：检查 per-key nonce 使用上限（NIST SP 800-38D birthday bound）
+        super::Sm4Cipher::check_gcm_nonce_limit(self)?;
+        validate_gcm_lengths(aad, plaintext)?;
+
         let mut nonce = [0u8; 12];
         rng::fill_random(&mut nonce)?;
 

@@ -214,6 +214,12 @@ impl Sm9Signature {
         let h1_p2 = ec2_scalar_mul_p2_public(&h1, &curve);
         let p_point = ec2_add(&h1_p2, master_public, &curve);
 
+        // 🟠-4 修复（09-crypto 审计）：sig.s 是攻击者可控的 G1 点，验签前必须验证 on-curve。
+        // 反证：❌ pairing 内部不做点验证，对任意 G1/G2 点都执行 Miller loop。
+        if sig.s.is_infinity() || !crate::crypto::ec::is_on_curve_sm9_g1(&sig.s, &curve) {
+            return false;
+        }
+
         // 捷径 A：multi-miller 合并验签（不再需要 g_precomp）。
         verify_with_multi_miller(master_public, &p_point, id, message, sig)
     }

@@ -21,6 +21,12 @@ pub struct ResultCache {
     hit_count: AtomicU64,
 }
 
+/// 🟡-1 修复（08-cache 审计）：每表 fp 映射条目上限。
+/// 超过此值时从头部截断，防止长期运行下 Vec 无限累积过期 fp。
+/// moka cache max_capacity=8192 + TTL=60s 限制速率，但 Vec 只在 DDL 时清空——
+/// 长期不变的表 + 极高查询多样性可能累积。截断为兜底防御。
+const MAX_TABLE_FP_ENTRIES: usize = 50_000;
+
 impl ResultCache {
     /// 创建新的结果缓存
     ///
@@ -82,11 +88,19 @@ impl ResultCache {
     }
 
     /// 记录表与指纹的映射关系
+    ///
+    /// 🟡-1 修复：Vec 超过 MAX_TABLE_FP_ENTRIES 时从头部截断，
+    /// 防止长期运行下 Vec 无限累积过期 fp 导致内存浪费。
     fn record_table_fp(&self, table: &str, fp: &str) {
         if let Ok(mut mapping) = self.table_fp_mapping.write() {
             let fps = mapping.entry(table.to_string()).or_default();
             if !fps.iter().any(|existing| existing == fp) {
                 fps.push(fp.to_string());
+                // 截断兜底：超过上限时丢弃最旧的指纹（FIFO）
+                if fps.len() > MAX_TABLE_FP_ENTRIES {
+                    let drop_count = fps.len() - MAX_TABLE_FP_ENTRIES;
+                    fps.drain(..drop_count);
+                }
             }
         }
     }

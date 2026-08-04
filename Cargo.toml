@@ -51,6 +51,8 @@ default = ["gpu"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 gpu = ["dep:ash"]
 manual-bench = []
+# KAT/test-vector 测试门控（09-crypto 🟠-2：sign_deterministic 仅在此 feature 下可用）
+test-vectors = []
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = []
 remote-embed = ["dep:reqwest"]

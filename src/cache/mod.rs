@@ -2,13 +2,14 @@
 ///
 /// v0.5 新增: 查询计划缓存（Plan Cache）— 模式指纹 + JOIN 路径缓存
 /// OPT-7 新增: Prepared Filter Plan Cache — 过滤条件预编译缓存
-/// Phase 3 新增: 统一缓存策略 + 智能管理
 ///
 /// S-3 修复：所有缓存实例化到 CacheManager，支持多实例隔离
+///
+/// 🟡-2 修复（08-cache 审计）：移除 IntelligentCacheManager（336 行死代码 + 动态值
+/// 从不回写 moka 的 no-op 假象）。with_intelligent() 在生产零调用，所有 intelligent_*
+/// 方法在 None 时直接 return。删除后简化 CacheManager，消除误导性「智能缓存」假象。
 pub mod filter_plan;
 pub mod fingerprint;
-pub mod intelligent;
-pub mod intelligent_config;
 pub mod plan_cache;
 pub mod result_cache;
 pub mod ttl_bridge;
@@ -33,8 +34,6 @@ pub struct CacheManager {
     plan_cache: plan_cache::PlanCache<plan_cache::CachedQueryPlan>,
     /// 过滤计划缓存
     filter_plan_cache: plan_cache::PlanCache<filter_plan::FilterPlan>,
-    /// 🎯 新增：智能缓存管理器（可选）
-    intelligent_manager: Option<intelligent::IntelligentCacheManager>,
 }
 
 impl CacheManager {
@@ -48,24 +47,6 @@ impl CacheManager {
             result_cache: result_cache::ResultCache::new(result_ttl_secs),
             plan_cache: plan_cache::PlanCache::new(plan_capacity),
             filter_plan_cache: plan_cache::PlanCache::new(filter_capacity),
-            intelligent_manager: None,
-        }
-    }
-
-    /// 🎯 新增：创建带智能缓存的缓存管理器
-    pub fn with_intelligent(
-        result_ttl_secs: u64,
-        plan_capacity: usize,
-        filter_capacity: usize,
-        intelligent_config: intelligent::IntelligentCacheConfig,
-    ) -> Self {
-        Self {
-            result_cache: result_cache::ResultCache::new(result_ttl_secs),
-            plan_cache: plan_cache::PlanCache::new(plan_capacity),
-            filter_plan_cache: plan_cache::PlanCache::new(filter_capacity),
-            intelligent_manager: Some(intelligent::IntelligentCacheManager::new(
-                intelligent_config,
-            )),
         }
     }
 
@@ -161,48 +142,6 @@ impl CacheManager {
         self.clear_results();
         self.clear_plans();
         self.clear_filter_plans();
-    }
-
-    // ==================== 🎯 智能缓存集成 ====================
-
-    /// 记录模式访问（用于智能缓存统计）
-    pub fn record_pattern_access(&self, pattern: &str, hit: bool) {
-        if let Some(ref manager) = self.intelligent_manager {
-            manager.record_access(pattern, hit);
-        }
-    }
-
-    /// 智能预热（触发高频模式预热）
-    pub fn intelligent_warmup(&self, patterns: Vec<String>) {
-        if let Some(ref manager) = self.intelligent_manager {
-            manager.intelligent_warmup(patterns);
-        }
-    }
-
-    /// 动态 TTL 调整
-    pub fn adjust_ttl_dynamically(&self) {
-        if let Some(ref manager) = self.intelligent_manager {
-            manager.adjust_ttl_dynamically();
-        }
-    }
-
-    /// 动态容量调整
-    pub fn adjust_capacity_dynamically(&self) {
-        if let Some(ref manager) = self.intelligent_manager {
-            manager.adjust_capacity_dynamically();
-        }
-    }
-
-    /// 获取智能缓存统计信息
-    pub fn intelligent_stats(&self) -> Option<intelligent::CacheOverallStats> {
-        self.intelligent_manager.as_ref().map(|m| m.overall_stats())
-    }
-
-    /// 获取热门模式排行
-    pub fn top_patterns(&self, limit: usize) -> Vec<intelligent::PatternRanking> {
-        self.intelligent_manager
-            .as_ref()
-            .map_or_else(Vec::new, |m| m.top_patterns(limit))
     }
 }
 

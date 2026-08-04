@@ -45,6 +45,7 @@ pub use copy_engine::{
     load_foreign_tables, persist_foreign_table_meta,
 };
 pub use file_reader::PreviewResult;
+pub use file_reader::validate_import_path;
 pub use foreign_provider::{ExternalSourceKind, ForeignTableMeta, ForeignTableProvider};
 pub use mapping_engine::{
     apply_mapping, apply_mapping_with_defaults, delete_template, ensure_mapping_templates_table,
