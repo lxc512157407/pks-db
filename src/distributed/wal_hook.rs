@@ -59,6 +59,12 @@ pub trait WalReplicationHook: Send + Sync {
 /// Raft 复制 Hook — 将 WAL 攒批输出转发到 ReplicationCoordinator
 pub struct RaftReplicationHook {
     coordinator: Arc<ReplicationCoordinator>,
+    /// C3: Multi-Raft 分片协调器（shard_id → coordinator）
+    /// None = 单 group 模式（所有写入走 coordinator）
+    /// Some = Multi-Raft 模式（按 shard 分发到不同 coordinator）
+    shard_coordinators: Option<HashMap<super::shard_router::ShardId, Arc<ReplicationCoordinator>>>,
+    /// C3: 分片路由器（用于计算 entry 属于哪个 shard）
+    shard_router: Option<Arc<super::shard_router::ShardRouter>>,
     /// 表级 AckLevel 配置（用于 per_table_ack 路由）
     per_table_ack: HashMap<String, AckLevel>,
     /// 全局默认 AckLevel
@@ -69,9 +75,22 @@ impl RaftReplicationHook {
     pub fn new(coordinator: Arc<ReplicationCoordinator>) -> Self {
         Self {
             coordinator,
+            shard_coordinators: None,
+            shard_router: None,
             per_table_ack: HashMap::new(),
             default_ack: AckLevel::Majority,
         }
+    }
+
+    /// C3: Multi-Raft 模式 — 注入分片协调器和路由器
+    pub fn with_multi_raft(
+        mut self,
+        shard_coordinators: HashMap<super::shard_router::ShardId, Arc<ReplicationCoordinator>>,
+        shard_router: Arc<super::shard_router::ShardRouter>,
+    ) -> Self {
+        self.shard_coordinators = Some(shard_coordinators);
+        self.shard_router = Some(shard_router);
+        self
     }
 
     /// 注入表级 AckLevel 配置
@@ -82,6 +101,8 @@ impl RaftReplicationHook {
     ) -> Self {
         Self {
             coordinator,
+            shard_coordinators: None,
+            shard_router: None,
             per_table_ack,
             default_ack,
         }
@@ -162,7 +183,29 @@ impl WalReplicationHook for RaftReplicationHook {
         // P1-1: 根据表名解析有效 AckLevel（per_table_ack 路由）
         let effective_ack = self.resolve_ack_level(&replicatable, ack_level);
 
-        // 转发给复制协调器
+        // C3: Multi-Raft 分发 — 按 shard 分组，各自转发到对应 coordinator
+        if let (Some(shard_map), Some(router)) = (&self.shard_coordinators, &self.shard_router)
+        {
+            // 按 shard 分组 entries
+            let mut by_shard: HashMap<super::shard_router::ShardId, Vec<WalEntry>> = HashMap::new();
+            for entry in replicatable {
+                let shard_id = router
+                    .compute_shard_id(&entry.table, entry.key)
+                    .unwrap_or(super::shard_router::ShardId::new(0));
+                by_shard.entry(shard_id).or_default().push(entry);
+            }
+
+            // 每个 shard 独立 replicate（不同 shard 的写入走不同 Raft 日志，互不阻塞）
+            for (shard_id, shard_entries) in by_shard {
+                let coordinator = shard_map
+                    .get(&shard_id)
+                    .unwrap_or(&self.coordinator);
+                coordinator.replicate_batch(shard_entries, effective_ack)?;
+            }
+            return Ok(());
+        }
+
+        // 单 group 模式：全部走默认 coordinator
         self.coordinator
             .replicate_batch(replicatable, effective_ack)
             .map(|_| ())

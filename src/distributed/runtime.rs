@@ -47,8 +47,13 @@ use crate::storage::pks_backend::StorageBackend;
 ///
 /// 构建方式：`DistributedRuntime::builder().build()`
 pub struct DistributedRuntime {
-    /// Raft 复制协调器
+    /// Raft 复制协调器（默认 shard_id=0，兼容单 group 场景）
     pub coordinator: Arc<ReplicationCoordinator>,
+    /// Multi-Raft：per-shard 协调器（shard_id=0 复用 coordinator）
+    ///
+    /// C2: 多节点模式下按 ShardMap 为每个 shard 构造独立 coordinator，
+    /// 每个 shard 有独立 Raft 日志（raft_log_{shard_id}.dat），互不阻塞。
+    shard_coordinators: parking_lot::RwLock<HashMap<super::shard_router::ShardId, Arc<ReplicationCoordinator>>>,
     /// Leader 选举管理器
     pub election: Arc<ElectionManager>,
     /// Follower Lease 读决策器
@@ -79,6 +84,42 @@ impl DistributedRuntime {
     /// - Hook 内部根据 per_table_ack 配置解析有效 AckLevel
     pub fn replication_hook(&self) -> Arc<dyn WalReplicationHook> {
         self.replication_hook.clone()
+    }
+
+    /// C2: 获取指定 shard 的 coordinator
+    ///
+    /// Multi-Raft：每个 shard 有独立的 coordinator 和 Raft 日志。
+    /// shard_id=0 返回默认 coordinator（兼容单 group 场景）。
+    /// 未注册的 shard 返回默认 coordinator（降级为单 group）。
+    pub fn coordinator_for_shard(
+        &self,
+        shard_id: super::shard_router::ShardId,
+    ) -> Arc<ReplicationCoordinator> {
+        if shard_id.0 == 0 {
+            return self.coordinator.clone();
+        }
+        let coordinators = self.shard_coordinators.read();
+        coordinators
+            .get(&shard_id)
+            .cloned()
+            .unwrap_or_else(|| self.coordinator.clone())
+    }
+
+    /// C2: 注册一个 per-shard coordinator
+    ///
+    /// 多节点启动时按 ShardMap 为每个 shard 构造独立 coordinator 后调用此方法注册。
+    pub fn register_shard_coordinator(
+        &self,
+        shard_id: super::shard_router::ShardId,
+        coordinator: Arc<ReplicationCoordinator>,
+    ) {
+        self.shard_coordinators.write().insert(shard_id, coordinator);
+    }
+
+    /// C2: 获取所有已注册的 shard ID 列表
+    pub fn shard_ids(&self) -> Vec<super::shard_router::ShardId> {
+        let coordinators = self.shard_coordinators.read();
+        coordinators.keys().copied().collect()
     }
 
     /// 处理 Leader 发来的 AppendEntries（含 heartbeat）
@@ -439,6 +480,7 @@ impl DistributedRuntimeBuilder {
 
         DistributedRuntime {
             coordinator,
+            shard_coordinators: parking_lot::RwLock::new(HashMap::new()),
             election,
             read_decider,
             redirect_guard,

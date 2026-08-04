@@ -48,6 +48,8 @@ use crate::storage::wal::WalEntry;
 /// 6. 推进 commitIndex
 /// 7. P1-2：成员变更（AddNode/RemoveNode 单步变更）
 pub struct ReplicationCoordinator {
+    /// 所属分片 ID（Multi-Raft：每个 shard 独立 coordinator + 独立 Raft 日志）
+    shard_id: super::shard_router::ShardId,
     /// 集群配置（RwLock 支持 P1-2 运行时成员变更）
     config: RwLock<ClusterConfig>,
     /// 传输层
@@ -85,25 +87,39 @@ struct RaftInner {
 }
 
 impl ReplicationCoordinator {
-    /// 创建复制协调器
+    /// 创建复制协调器（默认 shard_id=0，兼容单 group 场景）
     pub fn new(
         config: ClusterConfig,
         transport: Arc<dyn ReplicationTransport>,
         state_machine: Arc<dyn RaftStateMachine>,
         hlc: Arc<HlcClock>,
     ) -> Self {
-        Self::with_persistence(
+        Self::with_persistence(config, transport, state_machine, hlc, None, None)
+    }
+
+    /// 创建带持久化的复制协调器（默认 shard_id=0）
+    pub fn with_persistence(
+        config: ClusterConfig,
+        transport: Arc<dyn ReplicationTransport>,
+        state_machine: Arc<dyn RaftStateMachine>,
+        hlc: Arc<HlcClock>,
+        log_store: Option<super::raft_log::RaftLogStore>,
+        state_store: Option<super::raft_log::RaftStateStore>,
+    ) -> Self {
+        Self::with_persistence_for_shard(
+            super::shard_router::ShardId::new(0),
             config,
             transport,
             state_machine,
             hlc,
-            None,
-            None,
+            log_store,
+            state_store,
         )
     }
 
-    /// 创建带持久化的复制协调器
-    pub fn with_persistence(
+    /// 创建带持久化的复制协调器（Multi-Raft：指定 shard_id）
+    pub fn with_persistence_for_shard(
+        shard_id: super::shard_router::ShardId,
         config: ClusterConfig,
         transport: Arc<dyn ReplicationTransport>,
         state_machine: Arc<dyn RaftStateMachine>,
@@ -147,6 +163,7 @@ impl ReplicationCoordinator {
         };
 
         Self {
+            shard_id,
             config: RwLock::new(config),
             transport,
             state_machine,
@@ -168,6 +185,11 @@ impl ReplicationCoordinator {
                 next_index,
             }),
         }
+    }
+
+    /// 获取所属分片 ID
+    pub fn shard_id(&self) -> super::shard_router::ShardId {
+        self.shard_id
     }
 
     /// 持久化当前 Raft 状态（term + voted_for）
