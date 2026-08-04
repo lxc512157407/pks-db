@@ -72,6 +72,52 @@ pub(super) fn der_field_content(der: &[u8], pos: usize, expected_tag: u8) -> Opt
     der_field_content_bounded(&der[pos..], 0, expected_tag)
 }
 
+/// 解析 AlgorithmIdentifier（SEQUENCE { OID, params }），返回 (next_pos, oid_full_tlv_bytes)。
+///
+/// 🟠-1 修复（09-crypto 审计）：原 `skip_der_field` 直接跳过 AlgorithmIdentifier，
+/// 从不比较 OID —— 导致 RSA/EC-P256/Ed25519 的 PKCS#8/SPKI PEM 被当作 SM2 密钥接受
+/// （跨算法密钥混淆/算法替换）。本 helper 返回完整的 OID TLV 字节（含 tag+length+value），
+/// 供调用方与 `SM2_OID_DER` 严格比较。
+///
+/// 返回的 `oid_tlv` 是 AlgorithmIdentifier 内**第一个**字段（OID）的完整 TLV 字节切片，
+/// 长度恰为 SM2_OID_DER.len()（10 字节：1 tag + 1 length + 8 OID content）。
+pub(super) fn parse_algorithm_identifier(data: &[u8], pos: usize) -> Option<(usize, &[u8])> {
+    if pos >= data.len() {
+        return None;
+    }
+    // AlgorithmIdentifier 应是 SEQUENCE (tag 0x30)
+    let algo_inner = der_field_content_bounded(data, pos, 0x30)?;
+    let algo_end = pos + 1 + der_length_bytes(data, pos) + algo_inner.len();
+
+    // 第一个字段是 OID (tag 0x06)
+    let oid_tlv = first_tlv(algo_inner, 0x06)?;
+    Some((algo_end, oid_tlv))
+}
+
+/// 计算 data[pos..] 的 DER 长度字段占用的字节数（含 1 字节 tag 已在 pos）。
+fn der_length_bytes(data: &[u8], pos: usize) -> usize {
+    if pos + 1 >= data.len() {
+        return 1;
+    }
+    match decode_der_length(&data[pos + 1..]) {
+        Some((_, n)) => 1 + n,
+        None => 1,
+    }
+}
+
+/// 返回 data 中第一个 tag == expected_tag 的 TLV 的**完整**字节切片（tag+length+value）。
+fn first_tlv(data: &[u8], expected_tag: u8) -> Option<&[u8]> {
+    if data.is_empty() || data[0] != expected_tag {
+        return None;
+    }
+    let (len, len_bytes) = decode_der_length(&data[1..])?;
+    let end = 1 + len_bytes + len;
+    if end > data.len() {
+        return None;
+    }
+    Some(&data[..end])
+}
+
 /// 跳过 pos 位置的一个 DER 字段，返回下一个字段的开始位置
 pub(super) fn skip_der_field(data: &[u8], pos: usize) -> Option<usize> {
     if pos >= data.len() {

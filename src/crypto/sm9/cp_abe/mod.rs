@@ -21,9 +21,9 @@ use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp12;
 use super::super::rng;
-use super::g2::{EcPoint2, ec2_scalar_mul, g2_generator};
+use super::g2::{EcPoint2, ec2_scalar_mul_p2_ct, ec2_is_on_curve};
 use super::hash::hash_to_scalar;
-use super::pairing::{g1_generator, scalar_mul_ec, sm9_pairing};
+use super::pairing::{g1_generator, scalar_mul_p1_secret_window, sm9_pairing};
 use crate::error::{PksError, PksResult};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -35,12 +35,6 @@ fn attr_to_scalar(attr: &str, n: &U256) -> PksResult<U256> {
     let mut input = ATTR_H1_PREFIX.to_vec();
     input.extend_from_slice(attr.as_bytes());
     hash_to_scalar(&input, n)
-}
-
-/// 属性公钥点 H(i) = [H1(attr)]·P2（G2 点，确定性）
-fn attr_to_g2(attr: &str, curve: &Sm9Curve) -> PksResult<EcPoint2> {
-    let h = attr_to_scalar(attr, &curve.n)?;
-    Ok(ec2_scalar_mul(&h, &g2_generator(curve), curve))
 }
 
 // ============================================================================
@@ -76,7 +70,6 @@ impl CpAbeMasterKey {
     /// 随机选 α ∈ [1, n-1]，计算 P_pub = [α]·P2，g = e(P1, P_pub)。
     pub fn setup() -> PksResult<Self> {
         let curve = Sm9Curve::params();
-        let p2 = g2_generator(&curve);
         let p1 = g1_generator(&curve);
 
         loop {
@@ -87,8 +80,8 @@ impl CpAbeMasterKey {
                 continue;
             }
 
-            // 主公钥 P_pub = [α]·P2
-            let master_public_g2 = ec2_scalar_mul(&alpha, &p2, &curve);
+            // 主公钥 P_pub = [α]·P2（🟠-3：α 是主密钥，P2 固定基，走 CT 固定基路径）
+            let master_public_g2 = ec2_scalar_mul_p2_ct(&alpha, &curve);
             // g = e(P1, P_pub) = e(P1, [α]·P2)
             let g_alpha = sm9_pairing(&p1, &master_public_g2, &curve);
 
@@ -117,7 +110,6 @@ impl CpAbeMasterKey {
     /// 解密时：e(D_i, C_j) / e(D, C_0) = e(P1,P2)^(s(α+r)·H1⁻¹·H1 - rs) = e(P1,P2)^(sα)
     pub fn keygen(&self, attributes: &[String]) -> PksResult<CpAbeUserKey> {
         let curve = Sm9Curve::params();
-        let p1 = g1_generator(&curve);
 
         // 1. 随机 r ∈ [1, n-1]
         let r = loop {
@@ -133,8 +125,8 @@ impl CpAbeMasterKey {
         // 2. α + r mod n
         let alpha_plus_r = self.master_secret.add_mod(&r, &curve.n);
 
-        // 3. D = [r]·P1（盲化份）
-        let d_blind = scalar_mul_ec(&r, &p1, &curve);
+        // 3. D = [r]·P1（盲化份，🟠-3：r 是秘密标量，P1 固定基，走 CT 固定基路径）
+        let d_blind = scalar_mul_p1_secret_window(&r, &curve);
 
         // 4. 对每个属性 i：D_i = [(α+r)·H1(i)⁻¹]·P1
         let mut attr_keys = Vec::with_capacity(attributes.len());
@@ -143,7 +135,8 @@ impl CpAbeMasterKey {
             // H1(i)⁻¹ mod n（H1 ∈ [1,n-1]，可逆）
             let h_inv = h_i.inv_mod(&curve.n);
             let exp = alpha_plus_r.mul_mod(&h_inv, &curve.n);
-            let d_i = scalar_mul_ec(&exp, &p1, &curve);
+            // 🟠-3：exp 含主密钥 α+r，是秘密标量，P1 固定基，走 CT 固定基路径
+            let d_i = scalar_mul_p1_secret_window(&exp, &curve);
             attr_keys.push((attr.clone(), d_i));
         }
 
@@ -249,20 +242,21 @@ pub fn cp_abe_encrypt(
     for attr in policy {
         kdf_input.extend_from_slice(attr.as_bytes());
     }
-    let sym_key = crate::crypto::kdf::kdf(&kdf_input, key_length);
+    let sym_key = crate::crypto::kdf::kdf(&kdf_input, key_length)?;
 
-    // 4. C_0 = [s]·P2（锚点）
-    let p2 = g2_generator(&curve);
-    let c0 = ec2_scalar_mul(&s, &p2, &curve);
+    // 4. C_0 = [s]·P2（锚点，🟠-3：s 是秘密随机数，P2 固定基，走 CT 固定基路径）
+    let c0 = ec2_scalar_mul_p2_ct(&s, &curve);
 
-    // 5. 每属性 C_j = [s·H1(p_j)]·P2
-    //    通过 attr_to_g2 预计算属性公钥点 H(i)=[H1(attr)]·P2，再标乘 s：
-    //      [s]·([H1(attr)]·P2) = [s·H1(attr)]·P2  （标量乘法结合律，与原内联计算等价）
-    //    该改写让 attr_to_g2 进入生产路径，且结果点与原实现严格相同（CP-ABE 数学不变）。
+    // 5. 每属性 C_j = [s·H1(p_j)]·P2（标量结合律：先合并标量，再 fixed-base CT 乘法）
+    //
+    //    原写法：[s]·([H1(p_j)]·P2) = [s]·h_pt（可变基，非 CT）
+    //    改写后：combined = s·H1(p_j) mod n，c_j = [combined]·P2（固定基 CT）
+    //    数学等价（标量乘法结合律），但后者走 ec2_scalar_mul_p2_ct 消除 timing 泄漏。
     let mut c_components = Vec::with_capacity(policy.len());
     for attr in policy {
-        let h_pt = attr_to_g2(attr, &curve)?;
-        let c_j = ec2_scalar_mul(&s, &h_pt, &curve);
+        let h_i = attr_to_scalar(attr, &curve.n)?;
+        let combined = s.mul_mod(&h_i, &curve.n);
+        let c_j = ec2_scalar_mul_p2_ct(&combined, &curve);
         c_components.push((attr.clone(), c_j));
     }
 
@@ -330,10 +324,20 @@ pub fn cp_abe_decrypt(
         .map(|(_, pt)| pt)
         .ok_or_else(|| PksError::CryptoError("CP-ABE 解密：内部错误——密文缺少策略属性份".into()))?;
 
-    // 3. 配对计算
+    // 3. 配对计算（🟠-4：攻击者可控的密文点必须先验证 on-curve）
     // e(D_{p_1}, C_{p_1}) = e([(α+r)·H1⁻¹]·P1, [s·H1]·P2) = e(P1,P2)^(s(α+r))
+    // c_attr 和 c0 来自密文，攻击者可构造任意 G2 点喂入 pairing
+    if !super::g2::ec2_is_on_curve(c_attr, &curve) {
+        return Err(PksError::CryptoError(
+            "CP-ABE 解密失败：C_{p_1} 不是 SM9 G2 曲线上的有效点".into(),
+        ));
+    }
+    if !super::g2::ec2_is_on_curve(&ciphertext.c0, &curve) {
+        return Err(PksError::CryptoError(
+            "CP-ABE 解密失败：C_0 不是 SM9 G2 曲线上的有效点".into(),
+        ));
+    }
     let num = sm9_pairing(d_attr, c_attr, &curve);
-    // e(D, C_0) = e([r]·P1, [s]·P2) = e(P1,P2)^(rs)
     let den = sm9_pairing(&user_key.d_blind, &ciphertext.c0, &curve);
 
     // 4. 商 = num / den = e(P1,P2)^(s(α+r) - rs) = e(P1,P2)^(sα) = Y^s
@@ -355,6 +359,12 @@ pub fn cp_abe_decrypt(
             .map(|(_, pt)| pt);
 
         if let (Some(d_j), Some(c_j)) = (d_j, c_j) {
+            // 🟠-4：c_j 来自密文（攻击者可控），配对前验证 on-curve
+            if !super::g2::ec2_is_on_curve(c_j, &curve) {
+                return Err(PksError::CryptoError(
+                    "CP-ABE 解密失败：C_{p_j} 不是 SM9 G2 曲线上的有效点".into(),
+                ));
+            }
             let num_j = sm9_pairing(d_j, c_j, &curve);
             let ratio_j = num_j.mul(&den_inv);
             if ratio_j != gt_blinder {
@@ -370,7 +380,7 @@ pub fn cp_abe_decrypt(
     for attr in &ciphertext.policy {
         kdf_input.extend_from_slice(attr.as_bytes());
     }
-    Ok(crate::crypto::kdf::kdf(&kdf_input, key_length))
+    crate::crypto::kdf::kdf(&kdf_input, key_length)
 }
 
 // ============================================================================

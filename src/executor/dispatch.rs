@@ -14,6 +14,7 @@ use crate::error::PksResult;
 use crate::protocol::{
     DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion, validate_request,
 };
+use crate::protocol::idempotency_cache::IdempotencySentinelGuard;
 use crate::storage::approx_query_cache;
 
 impl DsqpExecutor {

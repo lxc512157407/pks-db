@@ -31,6 +31,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use moka::sync::Cache;
 use parking_lot::RwLock;
 
 use crate::distributed::types::NodeId;
@@ -326,8 +327,9 @@ pub struct DistributedCdcManager {
     local_observer: Option<Arc<ObserverSystem>>,
     /// 远程节点观察者（通过 RPC 订阅，骨架：仅元数据）
     remote_observers: RwLock<HashMap<NodeId, Arc<ObserverSystem>>>,
-    /// 活跃的 CdcStream 消费者
-    consumers: RwLock<HashMap<String, Arc<dyn CdcStream + Send + Sync>>>,
+    /// 活跃的 CdcStream 消费者（moka LRU，容量上限 + TTL 自动淘汰，防无界增长）。
+    /// 旧实现用裸 HashMap，恶意/异常客户端传入大量不同 consumer_id 可 OOM。
+    consumers: Cache<String, Arc<dyn CdcStream + Send + Sync>>,
     /// Phase 3: 共享 WAL（计算节点使用，优先于 local_observer）
     shared_wal: Option<Arc<dyn SharedWal>>,
 }
@@ -338,7 +340,10 @@ impl DistributedCdcManager {
             node_id,
             local_observer: None,
             remote_observers: RwLock::new(HashMap::new()),
-            consumers: RwLock::new(HashMap::new()),
+            consumers: Cache::builder()
+                .max_capacity(1_000) // 最多 1000 个活跃 consumer
+                .time_to_live(std::time::Duration::from_secs(3600)) // 1h TTL 自动淘汰
+                .build(),
             shared_wal: None,
         }
     }
@@ -369,23 +374,27 @@ impl DistributedCdcManager {
     /// 1. `shared_wal`（Phase 3 存算分离，从 SharedWal 读取 WAL 条目）
     /// 2. `local_observer`（Phase 1/2 存储节点，从本地 ObserverSystem 读取）
     /// 3. 空流（兜底）
+    ///
+    /// consumers 用 moka LRU 缓存（max 1000 + 1h TTL），防止不同 consumer_id
+    /// 无界增长 OOM（agent_memory_helpers.rs TODO 自证问题）。
     pub fn create_stream(&self, consumer_id: impl Into<String>) -> Arc<dyn CdcStream + Send + Sync> {
-        let stream: Arc<dyn CdcStream + Send + Sync> = if let Some(ref wal) = self.shared_wal {
-            Arc::new(SharedWalCdcStream::new(Arc::clone(wal), self.node_id))
-        } else if let Some(ref obs) = self.local_observer {
-            Arc::new(LocalCdcStream::new(Arc::clone(obs), self.node_id))
-        } else {
-            Arc::new(LocalCdcStream::new(Arc::new(ObserverSystem::new()), self.node_id))
-        };
         let key = consumer_id.into();
-        {
-            let consumers = self.consumers.read();
-            if let Some(existing) = consumers.get(&key) {
-                return Arc::clone(existing);
+        // 先 clone 出依赖（Arc clone 廉价），使 init 闭包为 'static（moka get_with 要求）。
+        let shared_wal = self.shared_wal.clone();
+        let local_observer = self.local_observer.clone();
+        let node_id = self.node_id;
+        self.consumers.get_with(key, move || {
+            if let Some(wal) = shared_wal {
+                Arc::new(SharedWalCdcStream::new(wal, node_id))
+                    as Arc<dyn CdcStream + Send + Sync>
+            } else if let Some(obs) = local_observer {
+                Arc::new(LocalCdcStream::new(obs, node_id))
+                    as Arc<dyn CdcStream + Send + Sync>
+            } else {
+                Arc::new(LocalCdcStream::new(Arc::new(ObserverSystem::new()), node_id))
+                    as Arc<dyn CdcStream + Send + Sync>
             }
-        }
-        self.consumers.write().insert(key, Arc::clone(&stream));
-        stream
+        })
     }
 
     /// 收集所有节点自上次拉取以来的变更（合并多个 ObserverSystem）

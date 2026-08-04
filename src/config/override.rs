@@ -87,6 +87,7 @@ impl ConfigOverride {
                 .unwrap_or_else(|| base.plugins.clone()),
             // embed 配置暂不支持覆盖，直接沿用 base
             embed: base.embed.clone(),
+            audit: base.audit.clone(),
         }
     }
 }

@@ -48,6 +48,8 @@ pub struct PksConfig {
     pub plugins: PluginConfig,
     /// 自动向量化配置（AI 原生核心功能）
     pub embed: EmbedGlobalConfig,
+    /// 审计日志配置（🟠-2：可配置文件持久化，默认禁用）
+    pub audit: AuditConfig,
 }
 
 impl Default for PksConfig {
@@ -62,6 +64,7 @@ impl Default for PksConfig {
             security: SecurityConfig::default(),
             plugins: PluginConfig::default(),
             embed: EmbedGlobalConfig::default(),
+            audit: AuditConfig::default(),
         }
     }
 }

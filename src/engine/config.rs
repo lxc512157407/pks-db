@@ -74,8 +74,8 @@ impl PksDb {
         let cache_manager = Arc::new(crate::cache::CacheManager::with_defaults());
         // S-3 修复：实例级TTL管理器，与executor共享同一份Arc
         let ttl_manager = Arc::new(crate::storage::ttl::TtlManager::new());
-        // D1：实例级审计管理器（替代全局 GLOBAL_AUDIT_MANAGER）
-        let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
+        // 🟠-2 修复：审计日志管理器根据 config.audit 决定是否启用文件持久化
+        let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::from_config(&config.audit)?);
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
         let view_manager =
             Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());

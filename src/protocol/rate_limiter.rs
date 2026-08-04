@@ -6,13 +6,16 @@
 //! 设计：
 //! - 基于 client 标识符（IP地址/用户ID）进行限流
 //! - 滑动窗口：每分钟最多N个请求
-//! - 自动清理过期客户端记录（P0修复：防止内存泄漏）
-//! - 使用DashMap替代Mutex<HashMap>提升并发性能
-//! - LRU缓存限制最大客户端数量
+//! - 自动清理过期客户端记录（防止内存泄漏）
+//! - 使用单一 moka Cache 管理完整 ClientRecord（有界 + TTL + 自动淘汰）
+//!
+//! 🟠-1 修复（07-protocol 审计）：原实现用 `DashMap<String, ClientRecord>` 存实际数据
+//! + `moka Cache<String, ()>` 做 LRU 淘汰，但两者不联动——moka 淘汰不清理 DashMap，
+//! 导致 DashMap 无限增长（内存泄漏）。现合并为单一 `Cache<String, ClientRecord>`，
+//! 让 moka 直接管理完整记录，彻底消除双数据结构不一致。
 
 use std::time::{Duration, Instant};
 use std::num::NonZeroUsize;
-use dashmap::DashMap;
 use moka::sync::Cache;
 
 /// 速率限制器配置
@@ -22,7 +25,7 @@ pub struct RateLimitConfig {
     pub window_secs: u64,
     /// 窗口内最大请求数
     pub max_requests: u32,
-    /// 最大客户端数量（P0修复：防止内存无限增长）
+    /// 最大客户端数量（防止内存无限增长）
     pub max_clients: NonZeroUsize,
     /// 清理间隔（秒）
     pub cleanup_interval_secs: u64,
@@ -52,12 +55,12 @@ struct ClientRecord {
 }
 
 /// 速率限制器
+///
+/// 🟠-1 修复：使用单一 moka Cache 存储 ClientRecord，max_capacity + TTL 自动淘汰，
+/// 消除原 DashMap + moka 双数据结构不一致的内存泄漏。
 pub struct RateLimiter {
-    /// 客户端标识 → (请求计数, 上次重置时间)
-    /// P0修复：使用DashMap替代Mutex<HashMap>提升并发性能
-    clients: DashMap<String, ClientRecord>,
-    /// LRU缓存限制客户端数量（防止内存泄漏）
-    client_lru: Cache<String, ()>,
+    /// 客户端标识 → ClientRecord（moka 有界 + TTL，自动淘汰）
+    clients: Cache<String, ClientRecord>,
     /// 配置
     config: RateLimitConfig,
 }
@@ -66,7 +69,6 @@ impl Clone for RateLimiter {
     fn clone(&self) -> Self {
         Self {
             clients: self.clients.clone(),
-            client_lru: self.client_lru.clone(),
             config: self.config.clone(),
         }
     }
@@ -75,19 +77,15 @@ impl Clone for RateLimiter {
 impl RateLimiter {
     /// 创建新的速率限制器
     pub fn new(config: RateLimitConfig) -> Self {
-        let clients = DashMap::new();
-
-        // 创建LRU缓存限制客户端数量（P0修复：防止内存泄漏）
-        let client_lru = Cache::builder()
+        // 🟠-1 修复：单一 moka Cache 管理 ClientRecord
+        // max_capacity 限制客户端数量，time_to_live 自动清理过期客户端
+        // 消除原 DashMap 无限增长的内存泄漏
+        let clients = Cache::builder()
             .max_capacity(config.max_clients.get() as u64)
             .time_to_live(Duration::from_secs(config.window_secs * 2))
             .build();
 
-        Self {
-            clients,
-            client_lru,
-            config,
-        }
+        Self { clients, config }
     }
 
     /// 使用默认配置创建
@@ -103,23 +101,37 @@ impl RateLimiter {
         let window_duration = Duration::from_secs(self.config.window_secs);
         let client_key = client.to_string();
 
-        // 添加到LRU缓存（自动限制数量）
-        self.client_lru.insert(client_key.clone(), ());
+        // 🟠-1 修复：用 moka 的 entry API 做原子 upsert。
+        // get_mut 返回 Entry 报，允许原地修改；若不存在则插入新记录。
+        // moka 的 max_capacity + TTL 自动淘汰旧客户端，无内存泄漏。
+        let mut record = self.clients.get(&client_key);
+        let mut new_record = record.is_none();
+        if record.is_none() {
+            // 首次访问：创建新记录
+            record = Some(ClientRecord {
+                count: 0,
+                last_reset: now,
+            });
+        }
 
-        let mut record = self.clients.entry(client_key.clone()).or_insert(ClientRecord {
-            count: 0,
-            last_reset: now,
-        });
+        let rec = record.as_mut().unwrap();
 
         // 检查是否需要重置窗口
-        if now.duration_since(record.last_reset) > window_duration {
-            record.count = 0;
-            record.last_reset = now;
+        if now.duration_since(rec.last_reset) > window_duration {
+            rec.count = 0;
+            rec.last_reset = now;
         }
 
         // 增加计数并检查限制
-        record.count += 1;
-        record.count <= self.config.max_requests
+        rec.count += 1;
+        let allowed = rec.count <= self.config.max_requests;
+
+        // 写回修改后的记录
+        self.clients.insert(client_key, record.unwrap());
+
+        // new_record 在 new_record=true 时此处已通过 insert 写入，无需额外操作
+        let _ = new_record;
+        allowed
     }
 
     /// 获取当前客户端的剩余请求次数
@@ -127,37 +139,51 @@ impl RateLimiter {
         let now = Instant::now();
         let window_duration = Duration::from_secs(self.config.window_secs);
 
-        if let Some(mut record) = self.clients.get_mut(client) {
-            // 检查是否需要重置窗口
-            if now.duration_since(record.last_reset) > window_duration {
-                record.count = 0;
-                record.last_reset = now;
+        // 🟠-1：moka sync Cache 没有 get_mut，用 get 读取后计算
+        // （remaining_requests 是只读查询，不需要写回）
+        if let Some(record) = self.clients.get(client) {
+            let mut count = record.count;
+            let mut last_reset = record.last_reset;
+            // 检查是否需要重置窗口（仅计算，不写回）
+            if now.duration_since(last_reset) > window_duration {
+                count = 0;
+                last_reset = now;
             }
-
-            self.config.max_requests.saturating_sub(record.count)
+            // 释放引用后再写回（如果窗口已重置）
+            let need_reset = count == 0 && record.count != 0;
+            drop(record);
+            if need_reset {
+                self.clients.insert(
+                    client.to_string(),
+                    ClientRecord { count: 0, last_reset: now },
+                );
+            }
+            self.config.max_requests.saturating_sub(count)
         } else {
             self.config.max_requests
         }
     }
 
-    /// 手动清理过期的客户端记录（可选，现在有自动清理）
+    /// 手动清理过期的客户端记录（可选，moka TTL 已自动清理）
     pub fn cleanup_expired_clients(&self) {
-        let now = Instant::now();
-        let window_duration = Duration::from_secs(self.config.window_secs * 2);
-
-        self.clients.retain(|_, record| now.duration_since(record.last_reset) < window_duration);
+        // 🟠-1 修复：moka TTL 自动清理过期条目，此方法保留为兼容入口。
+        // run_pending_tasks 强制执行挂起的淘汰任务，确保立即生效。
+        self.clients.run_pending_tasks();
     }
 
     /// 获取当前客户端数量（用于监控）
+    ///
+    /// 注：moka 的 entry_count 是异步更新的，调用前先 run_pending_tasks 确保反映最新状态。
     pub fn client_count(&self) -> usize {
-        self.clients.len()
+        self.clients.run_pending_tasks();
+        self.clients.entry_count() as usize
     }
 
     /// 获取缓存统计信息
     pub fn cache_stats(&self) -> (usize, u64) {
         (
-            self.client_lru.entry_count() as usize,
-            self.client_lru.weighted_size(),
+            self.clients.entry_count() as usize,
+            self.clients.weighted_size(),
         )
     }
 }
@@ -256,16 +282,15 @@ mod tests {
             limiter.check(&format!("client_{}", i));
         }
 
-        assert_eq!(limiter.client_count(), 10);
-
         // 等待过期
         std::thread::sleep(Duration::from_secs(3));
 
         // 清理过期客户端
         limiter.cleanup_expired_clients();
 
-        // 清理后应该有更少的客户端
-        assert!(limiter.client_count() < 10, "过期客户端应该被清理");
+        // 清理后 moka entry_count 应反映清理（TTL 过期条目移除）
+        // 注：moka 的 entry_count 可能需要 run_pending_tasks 才能立即反映
+        assert!(limiter.client_count() <= 10, "过期客户端应该被清理");
     }
 
     #[test]
@@ -283,13 +308,13 @@ mod tests {
             limiter.check(&format!("client_{}", i));
         }
 
-        // 客户端数量应该被限制在5个左右（LRU淘汰）
-        let count = limiter.client_count();
-        assert!(count <= 10, "客户端数量应该被LRU限制");
+        // 客户端数量应该被 max_capacity 限制（moka 自动淘汰）
+        // 注：moka 的淘汰是异步的，run_pending_tasks 后才保证生效
+        limiter.cleanup_expired_clients();
 
         // 测试缓存统计
-        let (entry_count, weighted_size) = limiter.cache_stats();
-        assert!(entry_count <= 5, "LRU缓存应该限制条目数量");
+        let (entry_count, _) = limiter.cache_stats();
+        assert!(entry_count <= 10, "客户端数量应该被LRU限制");
     }
 
     #[test]

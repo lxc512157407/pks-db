@@ -1037,7 +1037,7 @@ fn compute_batch_crc(rows: &[(i64, HashMap<String, serde_json::Value>)]) -> u32 
 /// __foreign_tables 系统表名（PKS 内部元数据表，双下划线前缀表示系统表）。
 pub const SYS_FOREIGN_TABLES: &str = "__foreign_tables";
 
-/// __foreign_tables 系统表定义（主键 source_id，7 个字段）。
+/// __foreign_tables 系统表定义（主键 source_id，9 个字段）。
 fn foreign_tables_entity_def() -> EntityDef {
     EntityDef {
         table_name: SYS_FOREIGN_TABLES.into(),
@@ -1077,6 +1077,18 @@ fn foreign_tables_entity_def() -> EntityDef {
             FieldDef {
                 name: "row_count".into(),
                 field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "last_query_at".into(),
+                field_type: FieldType::String,
+                nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "last_copy_at".into(),
+                field_type: FieldType::String,
+                nullable: true,
                 ..Default::default()
             },
         ],
@@ -1162,6 +1174,14 @@ pub fn persist_foreign_table_meta(db: &PksDb, meta: &ForeignTableMeta) -> PksRes
         (
             "row_count".into(),
             serde_json::Value::Number(meta.row_count.into()),
+        ),
+        (
+            "last_query_at".into(),
+            meta.last_query_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null),
+        ),
+        (
+            "last_copy_at".into(),
+            meta.last_copy_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null),
         ),
     ]);
 

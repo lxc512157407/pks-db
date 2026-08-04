@@ -99,9 +99,14 @@ impl Sm2KeyPair {
         })
     }
 
-    /// 导出私钥（32 字节）
-    pub fn export_private_key(&self) -> [u8; 32] {
-        self.private_key.to_bytes_be()
+    /// 导出私钥（32 字节，Zeroizing 包裹，离开作用域自动清零）
+    ///
+    /// 🟡-5 修复（09-crypto 审计）：原返回 `[u8;32]`，调用方栈帧残留私钥 d 明文副本，
+    /// core dump / cold boot / swap 可恢复。改返回 `Zeroizing<[u8;32]>`，Drop 时
+    /// 自动擦除。`Zeroizing` 实现 `Deref<Target=[u8;32]>`，大多数用法（`&x[..]`、
+    /// `x.len()`、`assert_eq!`）通过 deref 自动兼容；传给期望 `[u8;32]` 的函数需 `*x`。
+    pub fn export_private_key(&self) -> zeroize::Zeroizing<[u8; 32]> {
+        zeroize::Zeroizing::new(self.private_key.to_bytes_be())
     }
 
     /// 导出公钥（65 字节：04 || x || y）

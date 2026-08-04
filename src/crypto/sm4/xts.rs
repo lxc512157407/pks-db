@@ -26,6 +26,7 @@
 //! 实现成熟度: [Full]
 
 use super::Sm4Cipher;
+use crate::error::{PksError, PksResult};
 
 /// GF(2^128) 生成元 α = x^128 + x^7 + x^2 + x + 1 的低字节（其余为 0）
 const GF_ALPHA: u8 = 0x87;
@@ -43,15 +44,40 @@ impl Sm4Xts {
     ///
     /// `key` 必须为 32 字节：前 16 字节为 key1，后 16 字节为 key2。
     /// key1 和 key2 应为独立生成的随机密钥（禁止相同）。
+    ///
+    /// 🟠-5 修复（09-crypto 审计）：IEEE 1619 要求两个独立密钥。相同密钥使 XTS 退化为
+    /// ECB 级安全性（每个 sector 内块独立加密，无 tweak 扩散）。debug 构建下断言捕获
+    /// 开发期错误；release 构建不影响性能。安全关键路径请使用 `new_checked`。
     pub fn new(key: &[u8; 32]) -> Self {
         let mut k1 = [0u8; 16];
         let mut k2 = [0u8; 16];
         k1.copy_from_slice(&key[..16]);
         k2.copy_from_slice(&key[16..]);
+        debug_assert_ne!(k1, k2, "SM4-XTS: key1 和 key2 必须不同（相同密钥退化为 ECB）");
         Sm4Xts {
             cipher1: Sm4Cipher::new(&k1),
             cipher2: Sm4Cipher::new(&k2),
         }
+    }
+
+    /// 创建 SM4-XTS 加密器（安全验证版）。
+    ///
+    /// 与 `new` 相同，但在 release 构建中也验证 key1 ≠ key2，
+    /// 返回 `Err` 而非静默接受退化密钥。
+    pub fn new_checked(key: &[u8; 32]) -> PksResult<Self> {
+        let mut k1 = [0u8; 16];
+        let mut k2 = [0u8; 16];
+        k1.copy_from_slice(&key[..16]);
+        k2.copy_from_slice(&key[16..]);
+        if k1 == k2 {
+            return Err(PksError::ValidationError(
+                "SM4-XTS: key1 和 key2 必须不同（相同密钥退化为 ECB 级安全性）".into(),
+            ));
+        }
+        Ok(Sm4Xts {
+            cipher1: Sm4Cipher::new(&k1),
+            cipher2: Sm4Cipher::new(&k2),
+        })
     }
 
     /// 加密一个 sector（tweak 为 sector number 的小端 16 字节）。
@@ -59,22 +85,21 @@ impl Sm4Xts {
     /// `plaintext` 长度必须 ≥ 16 字节（XTS 不支持 < 1 块）。
     /// 密文长度与明文相同（ciphertext stealing）。
     pub fn encrypt_sector(&self, plaintext: &[u8], sector_num: u64) -> Vec<u8> {
-        assert!(
-            plaintext.len() >= 16,
-            "XTS 要求至少 1 个完整块（16 字节），实际 {}",
-            plaintext.len()
-        );
+        // 🟡-7 修复：原 assert! 对攻击者控制长度会 panic → DoS。改为优雅返回空 Vec。
+        // XTS 协议要求 ≥1 完整块，调用方契约；空 Vec 表示无效输入。
+        if plaintext.len() < 16 {
+            return Vec::new();
+        }
         let tweak = self.compute_initial_tweak(sector_num);
         xts_encrypt_data(&self.cipher1, &tweak, plaintext)
     }
 
     /// 解密一个 sector（与 encrypt_sector 对称）。
     pub fn decrypt_sector(&self, ciphertext: &[u8], sector_num: u64) -> Vec<u8> {
-        assert!(
-            ciphertext.len() >= 16,
-            "XTS 要求至少 1 个完整块（16 字节），实际 {}",
-            ciphertext.len()
-        );
+        // 🟡-7 修复：同 encrypt_sector，避免 panic DoS
+        if ciphertext.len() < 16 {
+            return Vec::new();
+        }
         let tweak = self.compute_initial_tweak(sector_num);
         xts_decrypt_data(&self.cipher1, &tweak, ciphertext)
     }

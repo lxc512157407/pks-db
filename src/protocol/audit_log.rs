@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 /// 审计日志条目
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,22 +115,55 @@ impl AuditLogBuffer {
 }
 
 /// S-3 FIXED: 实例级审计日志管理器 — 支持多实例隔离
+///
+/// 🟠-2 修复（07-protocol 审计）：新增可选文件持久化（append-only jsonl + fsync）。
+/// 默认纯内存（向后兼容）；启用后审计日志同时写入内存缓冲和磁盘文件。
 pub struct AuditLogManager {
     buffer: RwLock<AuditLogBuffer>,
+    /// 🟠-2：可选文件持久化器（None = 纯内存，默认）
+    persistence: Option<Arc<super::audit_log_persist::AuditPersistence>>,
 }
 
 impl Default for AuditLogManager {
     fn default() -> Self {
         Self {
             buffer: RwLock::new(AuditLogBuffer::new()),
+            persistence: None,
         }
     }
 }
 
 impl AuditLogManager {
-    /// 创建新的审计日志管理器
+    /// 创建新的审计日志管理器（纯内存，默认）
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 🟠-2 修复：创建带文件持久化的审计日志管理器
+    ///
+    /// 审计日志同时写入内存缓冲（供近期查询）和 `{dir}/{date}.jsonl`（持久化）。
+    /// fail-closed：持久化失败返回 Err，由调用方决定 propagate vs ignore。
+    pub fn with_persistence(
+        dir: impl Into<std::path::PathBuf>,
+        fsync_interval_secs: u64,
+    ) -> crate::error::PksResult<Self> {
+        let persistence = Arc::new(super::audit_log_persist::AuditPersistence::new(
+            dir,
+            fsync_interval_secs,
+        )?);
+        Ok(Self {
+            buffer: RwLock::new(AuditLogBuffer::new()),
+            persistence: Some(persistence),
+        })
+    }
+
+    /// 🟠-2：从 AuditConfig 创建（enabled=false 时返回纯内存实例）
+    pub fn from_config(config: &crate::config::AuditConfig) -> crate::error::PksResult<Self> {
+        if config.enabled {
+            Self::with_persistence(&config.dir, config.fsync_interval_secs)
+        } else {
+            Ok(Self::new())
+        }
     }
 
     /// 记录审计日志
@@ -166,8 +199,7 @@ impl AuditLogManager {
         // （audit 内部已 tracing::error，避免对已落盘操作返回假错误致客户端误重试）。
         match self.buffer.write() {
             Ok(mut buf) => {
-                buf.push(entry);
-                Ok(())
+                buf.push(entry.clone());
             }
             Err(_) => {
                 tracing::error!(
@@ -176,11 +208,29 @@ impl AuditLogManager {
                     table = %entry.table,
                     "审计日志写入锁中毒，审计条目丢失（PROTO-001：返回 Err）"
                 );
-                Err(crate::error::PksError::Internal(
+                return Err(crate::error::PksError::Internal(
                     "审计日志锁中毒，无法写入审计条目".into(),
-                ))
+                ));
             }
         }
+
+        // 🟠-2：持久化到磁盘（如果启用）
+        // fail-closed：持久化失败返回 Err，与锁中毒策略一致。
+        // 异步执行避免阻塞调用线程；但为确保审计不丢失，这里同步等待。
+        if let Some(ref persistence) = self.persistence {
+            let json_line = serde_json::to_string(&entry).unwrap_or_else(|_| "{}".to_string());
+            // 使用 blocking 让异步持久化在同步上下文中执行
+            // （调用方多为同步 executor.audit() 路径）
+            let persistence_clone = Arc::clone(persistence);
+            tokio::task::block_in_place(|| {
+                // 直接调用 async append，用 handle_nowait 模式
+                // 注：此处假设 runtime 已存在（executor 在 tokio runtime 内运行）
+                let rt = tokio::runtime::Handle::current();
+                rt.block_on(persistence_clone.append(&json_line))
+            })?;
+        }
+
+        Ok(())
     }
 
     /// 查询审计日志

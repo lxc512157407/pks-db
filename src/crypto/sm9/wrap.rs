@@ -79,7 +79,7 @@ pub(crate) fn sm9_wrap_with_g_precomp(
 /// 这里不缓存 KDF 结果（K 必须随随机 r 新鲜），只把 `fp12_to_bytes(w) || ID`
 /// 从“两次 Vec 分配 + concat”改为“一次预留 + 追加”。这是小优化，但 wrap/unwrap
 /// 都会走，且不改变任何密码学语义。
-fn kdf_from_gt_and_id(w: &Fp12, id: &[u8], key_length: usize) -> Vec<u8> {
+fn kdf_from_gt_and_id(w: &Fp12, id: &[u8], key_length: usize) -> PksResult<Vec<u8>> {
     let mut kdf_input = Vec::with_capacity(384 + id.len());
     fp12_extend_bytes(w, &mut kdf_input);
     kdf_input.extend_from_slice(id);
@@ -242,7 +242,7 @@ fn sm9_wrap_with_g(
         let w = gt_fixed_pow_secret(g_gt, &r);
 
         // 4. K = KDF(w || ID, klen)：只复用输入 buffer 构造，不缓存随机会话密钥。
-        let key = kdf_from_gt_and_id(&w, id, key_length);
+        let key = kdf_from_gt_and_id(&w, id, key_length)?;
 
         // 5. 封装数据 = R 的编码（65 字节）
         let encapsulation = r_point.to_uncompressed_bytes().to_vec();
@@ -282,13 +282,22 @@ pub fn sm9_unwrap(
     let r_y = U256::from_bytes_be(&encapsulation[33..65])?;
     let r_point = EcPoint::new(Fp::new(r_x, curve.p), Fp::new(r_y, curve.p));
 
+    // 🟠-4 修复（09-crypto 审计）：R 来自外部封装数据，攻击者可构造任意点。
+    // 配对前必须验证 on-curve + 非无穷远点，否则攻击者操控 R 可影响派生密钥。
+    // 反证：❌ pairing 内部不做点验证，对任意 G1/G2 点都执行 Miller loop。
+    if r_point.is_infinity() || !crate::crypto::ec::is_on_curve_sm9_g1(&r_point, &curve) {
+        return Err(PksError::CryptoError(
+            "SM9 解封失败：R 不是 SM9 G1 曲线上的有效点（invalid-curve 防御）".into(),
+        ));
+    }
+
     // 2. w' = e(R, Ppub)（G1×G2 配对，与 wrap 中 e(P1, Ppub)^r 一致）。
     // Ppub 是固定 G2 点，复用 Miller line 表；R 每个密文不同，仍在运行时求值。
     let ppub_lines = cached_miller_lines(master_public, &curve);
     let w = pairing_with_precomputed_g2(&r_point, &ppub_lines, &curve);
 
     // 3. K = KDF(w || ID, klen)：只复用输入 buffer 构造，不缓存解封结果。
-    Ok(kdf_from_gt_and_id(&w, user_id, key_length))
+    kdf_from_gt_and_id(&w, user_id, key_length)
 }
 
 #[cfg(test)]

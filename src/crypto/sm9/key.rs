@@ -89,7 +89,10 @@ pub(crate) fn compute_g_precomp(curve: &Sm9Curve, master_public: &EcPoint2) -> F
 ///
 /// `g_precomp` = e(P₁, P_pub) 是预计算的配对值，用于签名加速。
 /// 在 `generate()` 时计算一次，后续签名跳过配对运算（1.2s → 0.05s）。
-#[derive(Debug, ZeroizeOnDrop)]
+///
+/// 🟡-8 修复：移除 `#[derive(Debug)]`，手写 Debug 把 master_private 脱敏为 `<redacted>`，
+/// 防止日志/调试输出意外泄露主私钥。
+#[derive(ZeroizeOnDrop)]
 pub struct Sm9MasterKey {
     #[zeroize(skip)]
     pub master_public: EcPoint2,
@@ -99,6 +102,15 @@ pub struct Sm9MasterKey {
     /// 预计算配对值 g = e(P₁, P_pub)，公开参数无需清零
     #[zeroize(skip)]
     pub(crate) g_precomp: Fp12,
+}
+
+impl std::fmt::Debug for Sm9MasterKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sm9MasterKey")
+            .field("master_public", &self.master_public)
+            .field("master_private", &"<redacted>")
+            .finish_non_exhaustive()
+    }
 }
 
 impl Sm9MasterKey {

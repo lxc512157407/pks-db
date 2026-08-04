@@ -44,7 +44,8 @@ pub use copy_engine::{
     CopyEngine, CopyStats, SYS_FOREIGN_TABLES, WriteMode, ensure_foreign_tables_table,
     load_foreign_tables, persist_foreign_table_meta,
 };
-pub use file_reader::{PreviewResult, validate_import_path};
+pub use file_reader::PreviewResult;
+pub use file_reader::validate_import_path;
 pub use foreign_provider::{ExternalSourceKind, ForeignTableMeta, ForeignTableProvider};
 pub use mapping_engine::{
     apply_mapping, apply_mapping_with_defaults, delete_template, ensure_mapping_templates_table,
@@ -57,7 +58,6 @@ pub use migration_tasks::{
     get_task, get_version, list_tasks, list_versions, migration_tasks_entity_def, recover_orphan_tasks,
     update_task_progress, update_task_status, rollback_version, MigrationTask, MigrationVersion,
     RollbackResult, SYS_MIGRATION_TASKS, SYS_MIGRATION_VERSIONS, TaskPerfConfig, TaskStatus,
-    VersionStatus,
 };
 pub use migration_executor::MigrationExecutor;
 pub use migration_scheduler::{

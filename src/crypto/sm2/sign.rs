@@ -37,6 +37,15 @@ impl Sm2Signature {
     /// - 默认 ID 走 ZA 缓存，省 ~2μs/次
     /// - (1+d)^(-1) 和 -d 走 keypair 级缓存，省 ~1μs/次
     pub fn sign_with_id(keypair: &Sm2KeyPair, message: &[u8], id: &[u8]) -> PksResult<Self> {
+        // 🟠-8 修复（09-crypto 审计）：拒绝无私钥的 keypair 签名。
+        // from_public_key_bytes（SPKI 导入）设 d=0 且 has_private=false；
+        // d=0 时 s = k mod n 直接泄漏 nonce k（两个方程两个未知数 d,k → 私钥恢复）。
+        if !keypair.has_private {
+            return Err(crate::error::PksError::CryptoError(
+                "SM2 签名失败：密钥对不含有效私钥（SPKI 导入的 public-only keypair 不可签名）".into(),
+            ));
+        }
+
         let curve = Sm2Curve::params();
         let g = curve.generator();
 
@@ -88,8 +97,9 @@ impl Sm2Signature {
     /// [`sign`](Self::sign) / [`sign_with_id`](Self::sign_with_id)，
     /// 它们用 hedged nonce 生成 k，禁止复用。
     ///
-    /// 标记为 `#[doc(hidden)]` 是因为该接口仅供 KAT 测试调用，不应出现在
-    /// rustdoc 公开文档中（铁律 17 私有函数测试策略方案 2）。
+    /// 🟠-2 修复（09-crypto 审计）：gate 到 `test-vectors` feature，
+    /// 防止生产代码误用此函数（调用方控制 k → nonce 重用 → 私钥泄露）。
+    #[cfg(any(test, feature = "test-vectors"))]
     #[doc(hidden)]
     pub fn sign_deterministic(
         keypair: &Sm2KeyPair,
