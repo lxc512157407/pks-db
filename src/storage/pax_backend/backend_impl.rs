@@ -176,6 +176,8 @@ impl StorageBackend for PaxBackend {
             return Err(PksError::StorageError(format!("表 {} 不存在", table)));
         };
         table_arc.lock().insert_row(key, values);
+        // A3: 注册热区条目（ref+TTL 追踪）
+        self.hot_region.register(table, key);
         Ok(())
     }
 
@@ -195,7 +197,10 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
-        crate::storage::pks_backend::StorageBackend::insert_binary(&self.bitcask, table, key, values)
+        crate::storage::pks_backend::StorageBackend::insert_binary(&self.bitcask, table, key, values)?;
+        // A3: 注册热区条目
+        self.hot_region.register(table, key);
+        Ok(())
     }
 
     /// 批量二进制写入——P0 阈值分流：
@@ -221,6 +226,8 @@ impl StorageBackend for PaxBackend {
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         // 先查 bitcask 热区
         if let Some(v) = crate::storage::pks_backend::StorageBackend::get_raw(&self.bitcask, table, key)? {
+            // ref+TTL: touch 学习率（EWMA 频率更新 + TTL 刷新）
+            self.hot_region.touch(table, key);
             self.touch_heat(table);
             return Ok(Some(v));
         }
@@ -231,6 +238,8 @@ impl StorageBackend for PaxBackend {
         };
         let t = table_arc.lock();
         if let Some(row) = t.get(key) {
+            // A6: 冷→热自动提升——读到的冷区数据注册到热区
+            self.hot_region.register(table, key);
             let mut buf = Vec::with_capacity(row.values.len() * 16);
             for val in row.values.iter() {
                 crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
@@ -244,6 +253,8 @@ impl StorageBackend for PaxBackend {
         // 先查 bitcask 热区（刚写入 + 未旋转的 sealed region）
         let hot = crate::storage::pks_backend::StorageBackend::get(&self.bitcask, table, key)?;
         if let Some(row) = hot {
+            // ref+TTL: touch 学习率（EWMA 频率更新 + TTL 刷新）
+            self.hot_region.touch(table, key);
             self.touch_heat(table);
             return Ok(Some(row));
         }
@@ -254,6 +265,8 @@ impl StorageBackend for PaxBackend {
         };
         let t = table_arc.lock();
         if let Some(row) = t.get(key) {
+            // A6: 冷→热自动提升
+            self.hot_region.register(table, key);
             return Ok(Some(Arc::new(row)));
         }
         Ok(None)

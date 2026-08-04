@@ -12,6 +12,8 @@
 mod backend_helpers;
 mod backend_impl;
 pub mod core;
+/// 热区 ref+TTL 核心机制 + 学习率预测
+pub mod hot_region;
 mod mod_helpers;
 mod pax_blocks;
 mod pax_scan_filter;
@@ -171,9 +173,14 @@ pub struct PaxBackend {
     /// 冷区再异步旋转成 PaxBlock（列存）。读取时优先查 bitcask，miss 再走 pax 列存。
     pub(crate) bitcask: BitcaskBackend,
 
-    /// Phase 6: 表级热度追踪——记录每个表在 bitcask 热区的访问频率。
-    /// 旋转前检查热度：热的保留行存（点查快），冷的旋转列存（省空间）。
-    pub(crate) heat_tracker: parking_lot::Mutex<HashMap<String, TableHeat>>,
+    /// 热区 ref+TTL 管理器——per-key 引用计数 + EWMA 学习率 + 动态 TTL。
+    ///
+    /// 替代原 heat_tracker（朴素计数器），提供：
+    /// - ref_count：reader 持有时 +1，rotate 删除前检查（修复删除竞态）
+    /// - expires_at：TTL 到期后可旋转到冷区
+    /// - access_freq_ewma：指数衰减频率，替代朴素累加 count
+    /// - HeatPredictor：per-table 动态 TTL 自适应调优
+    pub(crate) hot_region: hot_region::HotRegionManager,
 
     /// Phase 3: TieredStore 冷分层持久化后端（SharedWalBlockPersistence）。
     ///
@@ -197,7 +204,7 @@ impl PaxBackend {
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             bitcask,
-            heat_tracker: parking_lot::Mutex::new(HashMap::new()),
+            hot_region: hot_region::HotRegionManager::new(),
             block_persistence: parking_lot::RwLock::new(None),
         };
         backend.sync_entity_graph();
@@ -224,7 +231,7 @@ impl PaxBackend {
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             bitcask,
-            heat_tracker: parking_lot::Mutex::new(HashMap::new()),
+            hot_region: hot_region::HotRegionManager::new(),
             block_persistence: parking_lot::RwLock::new(None),
         };
         backend.sync_entity_graph();
@@ -546,6 +553,64 @@ impl PaxBackend {
     /// 获取增量检查点统计
     pub fn incremental_stats(&self) -> IncrementalStats {
         self.incremental_stats.lock().clone()
+    }
+
+    /// A5: 启动后台 TTL 扫描线程
+    ///
+    /// 每 `interval` 毫秒扫描一次热区，将 ref==0 且已过期的 key 旋转到冷区（pax 列存）。
+    /// 替代原 `TtlManager` 的空转桩（ttl.rs:58-75）。
+    ///
+    /// **调用方式**：需要在 server 模式启动时调用一次。传入 `Arc<PaxBackend>` 的弱引用，
+    /// 避免 backend 被释放后线程还在持有强引用。
+    ///
+    /// 线程模型：std::thread + sleep（与 heartbeat/election 一致，不在 tokio 里跑）。
+    pub fn start_ttl_scanner(self: &Arc<Self>, interval: std::time::Duration) {
+        let weak = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name("pks-ttl-scanner".into())
+            .spawn(move || loop {
+                std::thread::sleep(interval);
+
+                let Some(backend) = weak.upgrade() else {
+                    tracing::debug!("PaxBackend 已释放，TTL 扫描线程退出");
+                    return;
+                };
+
+                // 收集可淘汰的 key
+                let evictable = backend.hot_region.collect_evictable();
+                if evictable.is_empty() {
+                    continue;
+                }
+
+                // 按 table 分组，批量 rotate
+                let mut by_table: HashMap<String, Vec<i64>> = HashMap::new();
+                for (table, key) in evictable {
+                    by_table.entry(table).or_default().push(key);
+                }
+
+                for (table, keys) in by_table {
+                    let total = keys.len();
+                    // rotate_hot_to_cold 会重新扫描整表，这里只做触发
+                    // （收集到的 key 是提示，实际 rotate 会处理所有可旋转的）
+                    match backend.rotate_hot_to_cold(&table) {
+                        Ok(rotated) => {
+                            tracing::debug!(
+                                table = %table,
+                                evictable = total,
+                                rotated,
+                                "TTL 扫描触发 rotate 完成"
+                            );
+                            // 记录淘汰事件（反馈学习率）
+                            // 暂无法精确判断 was_reaccessed，保守记 miss
+                            backend.hot_region.record_eviction(&table, false);
+                        }
+                        Err(e) => {
+                            tracing::warn!(table = %table, error = %e, "TTL 扫描 rotate 失败");
+                        }
+                    }
+                }
+            })
+            .expect("TTL scanner thread spawn 失败");
     }
 
     /// 提升 Warm 块回 Hot

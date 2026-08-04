@@ -232,23 +232,17 @@ impl PaxBackend {
     // Phase 6: 热度追踪（学习率）
     // ------------------------------------------------------------------
 
-    /// 记录表在 bitcask 热区的一次命中。
-    /// get/scan 命中 bitcask 时调用，用于旋转决策。
+    /// 记录表在 bitcask 热区的一次命中（学习率 touch）。
+    /// get/scan 命中 bitcask 时调用，更新 EWMA 频率 + 刷新 TTL。
     pub(super) fn touch_heat(&self, table: &str) {
-        let t = now_ms();
-        let mut tracker = self.heat_tracker.lock();
-        tracker.entry(table.to_string()).or_default().touch(t);
+        // 表级学习率 touch（per-key touch 在 get 路径单独调）
+        self.hot_region.touch(table, 0); // key=0 仅触发表级 predictor
     }
 
     /// 判断表的 bitcask 热区是否处于"热"状态。
     /// 热表跳过旋转（保留行存，点查快）。
     pub fn is_table_hot(&self, table: &str) -> bool {
-        let t = now_ms();
-        let tracker = self.heat_tracker.lock();
-        tracker
-            .get(table)
-            .map(|h| h.is_hot(t))
-            .unwrap_or(false)
+        self.hot_region.is_table_hot(table)
     }
 
     // ------------------------------------------------------------------
@@ -427,11 +421,35 @@ impl PaxBackend {
         }
 
         // 3. 异步清理 bitcask 热区（P5: rayon 线程池替代每次 thread::spawn）
+        //    A4 修复 🔴 删除竞态：跳过有活跃 reader 的 key（ref_count > 0）
         let engine = self.bitcask.engine.clone();
         let table_name = table.to_string();
-        let delete_keys: Vec<i64> = raw_rows.iter().map(|(k, _, _)| *k).collect();
+        let hot_region = &self.hot_region;
+        let delete_keys: Vec<i64> = raw_rows
+            .iter()
+            .map(|(k, _, _)| *k)
+            .filter(|&k| {
+                // ref_count == 0 才安全删除；>0 跳过（有 reader 在用）
+                let safe = !hot_region.has_readers(&table_name, k);
+                if !safe {
+                    tracing::debug!(
+                        table = %table_name, key = k,
+                        "rotate 跳过有活跃 reader 的 key（ref+TTL 保护）"
+                    );
+                }
+                safe
+            })
+            .collect();
         let key_count = delete_keys.len();
+        if key_count == 0 {
+            tracing::debug!("表 {table_name} 所有 key 有活跃 reader，跳过本次 rotate");
+            return Ok(0);
+        }
         tracing::debug!("异步 delete: 表 {table_name} 待清理 {key_count} keys");
+        // 清理已旋转 key 的热区元数据
+        for &k in &delete_keys {
+            self.hot_region.remove(&table_name, k);
+        }
         rayon::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 for key in delete_keys {

@@ -13,9 +13,22 @@
 
 mod codec;
 mod compress;
+/// Per-column 自适应编码（RLE / Delta / Bit-Packing / Dictionary）
+pub mod encoding;
 mod types;
 pub use codec::{deserialize_column, serialize_column};
 pub use compress::{
     compress_column, compress_columns, decompress_column, decompress_column_with_config,
 };
+pub use encoding::{choose_encoding, decode_column, encode_column, ColumnEncoding};
 pub use types::{CompressConfig, CompressStats, CompressedColumn, MAX_DECOMPRESS_SIZE};
+
+/// 序列化 &[ColumnValue] 为字节流（供 encoding.rs 的 Raw 路径使用）
+///
+/// 与 `serialize_column` 逻辑一致，但接收 `&[ColumnValue]` 而非 `&ColumnBlock`。
+pub fn serialize_column_values(values: &[crate::storage::columnar_store::ColumnValue]) -> Vec<u8> {
+    use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
+    // 构造临时 ColumnBlock（零拷贝语义：ColumnBlock 内部就是 Vec<ColumnValue>）
+    let block = ColumnBlock::from_values(values.to_vec());
+    serialize_column(&block)
+}
