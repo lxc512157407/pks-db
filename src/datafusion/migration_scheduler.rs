@@ -33,9 +33,11 @@ use crate::datafusion::migration_executor::MigrationExecutor;
 use crate::datafusion::migration_tasks::{
     create_task, generate_task_id, update_task_status, MigrationTask, TaskStatus,
 };
+use crate::datafusion::mapping_engine::stable_str_key;
 use crate::engine::PksDb;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::{PksError, PksResult};
+use crate::net_guard::validate_safe_url;
 use crate::storage::pks_backend::{CompactValue, StorageBackend};
 use chrono::{DateTime, Datelike, Timelike, Utc};
 use serde::{Deserialize, Serialize};
@@ -132,7 +134,7 @@ pub fn ensure_schedules_table(db: &PksDb) -> PksResult<()> {
 pub fn create_schedule(db: &PksDb, rule: &ScheduleRule) -> PksResult<()> {
     ensure_schedules_table(db)?;
     let storage = db.storage();
-    storage.insert(SYS_MIGRATION_SCHEDULES, hash_key(&rule.rule_id), rule_to_values(rule))
+    storage.insert(SYS_MIGRATION_SCHEDULES, stable_str_key(&rule.rule_id), rule_to_values(rule))
 }
 
 /// 获取调度规则。
@@ -170,7 +172,11 @@ pub fn delete_schedule(db: &PksDb, rule_id: &str) -> PksResult<bool> {
     if get_schedule(db, rule_id)?.is_none() {
         return Ok(false);
     }
-    storage.delete(SYS_MIGRATION_SCHEDULES, hash_key(rule_id))?;
+    // 兼容迁移：先尝试新 stable_str_key，失败则回退旧 hash_key
+    let key = stable_str_key(rule_id);
+    if storage.delete(SYS_MIGRATION_SCHEDULES, key).is_err() {
+        storage.delete(SYS_MIGRATION_SCHEDULES, hash_key(rule_id))?;
+    }
     Ok(true)
 }
 
@@ -182,7 +188,7 @@ fn update_last_run(db: &PksDb, rule_id: &str, now: &str) -> PksResult<()> {
     };
     rule.last_run_at = Some(now.into());
     let storage = db.storage();
-    storage.insert(SYS_MIGRATION_SCHEDULES, hash_key(rule_id), rule_to_values(&rule))
+    storage.insert(SYS_MIGRATION_SCHEDULES, stable_str_key(rule_id), rule_to_values(&rule))
 }
 
 /// 增量同步后更新 last_sync_time。
@@ -193,11 +199,13 @@ fn update_schedule_last_sync(db: &PksDb, rule_id: &str, new_sync_time: &str) -> 
     };
     rule.last_sync_time = Some(new_sync_time.into());
     let storage = db.storage();
-    storage.insert(SYS_MIGRATION_SCHEDULES, hash_key(rule_id), rule_to_values(&rule))
+    storage.insert(SYS_MIGRATION_SCHEDULES, stable_str_key(rule_id), rule_to_values(&rule))
 }
 
 /// 发送 webhook 通知。
 async fn notify_webhook(url: &str, payload: &serde_json::Value) -> PksResult<()> {
+    // 03-mcp 🟠-3 / SSRF 防御：webhook URL 必须通过 net_guard 校验
+    validate_safe_url(url)?;
     let client = reqwest::Client::new();
     let resp = client
         .post(url)
@@ -454,6 +462,7 @@ async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) {
 
 // ===== 辅助函数 =====
 
+/// 旧版字节求和 hash（已弃用，仅用于 delete_schedule 兼容旧数据）。
 fn hash_key(s: &str) -> i64 {
     s.bytes().map(|b| b as i64).fold(0i64, |a, b| a.wrapping_add(b))
 }
