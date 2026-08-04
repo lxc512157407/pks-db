@@ -3,7 +3,7 @@
 //! 实现 `NodeRpcClient` trait，通过 gRPC-over-HTTP 将 DML 请求转发到远程节点。
 //! 与 `GrpcTransport`（Raft 复制）使用相同的 HTTP/2 + protobuf 框架。
 
-#![cfg(feature = "distributed-grpc")]
+#![cfg(feature = "distributed")]
 
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -49,13 +49,13 @@ pub mod cdc;
 pub mod two_phase;
 pub mod snapshot;
 
-#[cfg(feature = "distributed-grpc")]
+#[cfg(feature = "distributed")]
 pub mod proto;
 
-#[cfg(feature = "distributed-grpc")]
+#[cfg(feature = "distributed")]
 pub mod grpc_transport;
 
-#[cfg(feature = "distributed-grpc")]
+#[cfg(feature = "distributed")]
 pub mod grpc_node_client;
 
 pub use hlc::HlcClock;

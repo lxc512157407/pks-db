@@ -12,57 +12,55 @@
 //! 2. **Heartbeat**（仅 Leader）— 每 heartbeat_interval 发送
 //!    - 空 AppendEntries 作为 heartbeat
 //!    - 维持 Leader 地位，防止 Follower 发起选举
+//!
+//! ## 线程模型（2026-08-05 修正）
+//!
+//! 这些循环在**专用 std::thread** 中运行，而非 tokio task。原因：
+//! - heartbeat 调用 `transport.append_entries`（`reqwest::blocking`），是同步阻塞 IO
+//! - 放在 tokio worker 线程会阻塞 event loop，影响所有 async 任务
+//! - `std::thread::sleep` + 同步 IO 是定时复制循环的正确模型，零调度开销
+//!
+//! 线程分工：
+//! ```
+//! tokio runtime (async)  → 入站：MCP HTTP server + RaftGrpcServer
+//! std::thread (sync)     → 出站复制：heartbeat + election tick（本模块）
+//! GroupCommitWal thread  → 后台 fsync（已有，不动）
+//! ```
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::interval;
-
 use super::election::ElectionManager;
 use super::replication::ReplicationCoordinator;
 
-/// 启动所有分布式后台任务
+/// 启动所有分布式后台任务（专用线程，立即返回）
 ///
-/// 在 tokio::spawn 中运行，永不返回。
-pub async fn start_background_tasks(
+/// 内部 spawn 两个专用 std::thread（heartbeat + election tick），各自无限循环。
+/// 调用方无需 await——这个方法立即返回，线程在后台运行。
+pub fn start_background_tasks(
     coordinator: Arc<ReplicationCoordinator>,
     election_manager: Arc<ElectionManager>,
     heartbeat_interval: Duration,
     tick_interval: Duration,
 ) {
-    let heartbeat_task = tokio::spawn(heartbeat_loop(
-        coordinator.clone(),
-        heartbeat_interval,
-    ));
+    let coord = coordinator.clone();
+    std::thread::Builder::new()
+        .name("pks-heartbeat".into())
+        .spawn(move || heartbeat_loop(coord, heartbeat_interval))
+        .expect("heartbeat thread spawn 失败");
 
-    let election_task = tokio::spawn(election_tick_loop(
-        election_manager.clone(),
-        tick_interval,
-    ));
-
-    // 任一 task 退出则整体退出（不应发生）
-    tokio::select! {
-        res = heartbeat_task => {
-            tracing::error!("heartbeat task 异常退出: {:?}", res);
-        }
-        res = election_task => {
-            tracing::error!("election tick task 异常退出: {:?}", res);
-        }
-    }
+    std::thread::Builder::new()
+        .name("pks-election-tick".into())
+        .spawn(move || election_tick_loop(election_manager, tick_interval))
+        .expect("election tick thread spawn 失败");
 }
 
-/// Heartbeat 循环
+/// Heartbeat 循环（专用线程，阻塞运行）
 ///
 /// 仅 Leader 发送心跳。每个间隔发送一次 AppendEntries(entries=[])。
-async fn heartbeat_loop(
-    coordinator: Arc<ReplicationCoordinator>,
-    interval_duration: Duration,
-) {
-    let mut tick = interval(interval_duration);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-
+fn heartbeat_loop(coordinator: Arc<ReplicationCoordinator>, interval_duration: Duration) {
     loop {
-        tick.tick().await;
+        std::thread::sleep(interval_duration);
 
         // 只有 Leader 发送 heartbeat
         let stats = coordinator.stats();
@@ -86,21 +84,15 @@ async fn heartbeat_loop(
     }
 }
 
-/// 选举 tick 循环
+/// 选举 tick 循环（专用线程，阻塞运行）
 ///
 /// 每 tick_interval 调用 ElectionManager::tick()。
 /// - Follower: 检查 election timeout 是否过期
 /// - Candidate: 检查选举是否超时
 /// - Leader: 无需操作
-async fn election_tick_loop(
-    election_manager: Arc<ElectionManager>,
-    interval_duration: Duration,
-) {
-    let mut tick = interval(interval_duration);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-
+fn election_tick_loop(election_manager: Arc<ElectionManager>, interval_duration: Duration) {
     loop {
-        tick.tick().await;
+        std::thread::sleep(interval_duration);
 
         let state = election_manager.tick();
         tracing::trace!(state = ?state, "election tick");
@@ -141,20 +133,18 @@ mod tests {
             config.replication.election_timeout_max(),
         ));
 
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let bg = tokio::spawn(start_background_tasks(
-                coordinator.clone(),
-                election_manager.clone(),
-                Duration::from_millis(50),
-                Duration::from_millis(50),
-            ));
+        // start_background_tasks 内部 spawn 专用线程并立即返回。
+        // 这里只验证它不 panic + 线程启动后能在 200ms 内选举出 Leader。
+        start_background_tasks(
+            coordinator.clone(),
+            election_manager.clone(),
+            Duration::from_millis(50),
+            Duration::from_millis(50),
+        );
 
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            bg.abort();
+        std::thread::sleep(Duration::from_millis(200));
 
-            let stats = coordinator.stats();
-            assert!(stats.role.is_leader(), "单节点应为 Leader");
-        });
+        let stats = coordinator.stats();
+        assert!(stats.role.is_leader(), "单节点应为 Leader");
     }
 }

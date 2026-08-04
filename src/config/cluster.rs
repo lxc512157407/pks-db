@@ -35,13 +35,16 @@ impl Default for ClusterConfigSection {
     }
 }
 
-/// 单个节点配置项
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct NodeConfigEntry {
-    pub id: u64,
-    /// `host:port`，解析为 `SocketAddr`。该端口同时用于 DSQP JSON 转发与内部 Raft 通信。
-    pub rpc_addr: String,
-}
+    /// 单个节点配置项
+    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+    pub struct NodeConfigEntry {
+        pub id: u64,
+        /// `host:port`，解析为 `SocketAddr`。
+        ///
+        /// 该端口用于 MCP/DSQP 外部通信（HTTP/1 JSON）。内部 Raft gRPC 通信
+        /// 自动派生到 `rpc_addr.port() + 1`（见 `to_cluster_config`），用户无需单独配置。
+        pub rpc_addr: String,
+    }
 
 impl ClusterConfigSection {
     /// 转换为运行时 `ClusterConfig`。
@@ -73,7 +76,13 @@ impl ClusterConfigSection {
             nodes.push(NodeAddr {
                 id: NodeId::new(n.id),
                 rpc_addr: addr,
-                internal_addr: None,
+                // 内部 Raft gRPC 端口自动派生：rpc_addr.port() + 1
+                // 客户端（GrpcTransport）和服务端（RaftGrpcServer）对称使用此地址。
+                // 用户只配 rpc_addr 一个端口，无需知道 internal_addr 的存在。
+                internal_addr: Some(SocketAddr::new(
+                    addr.ip(),
+                    addr.port().checked_add(1).unwrap_or(addr.port()),
+                )),
             });
         }
 

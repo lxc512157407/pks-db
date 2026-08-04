@@ -117,42 +117,41 @@ impl DistributedRuntime {
         self.coordinator.is_leader()
     }
 
-    /// 启动所有后台任务（阻塞，应在 tokio::spawn 中运行）
+    /// 获取集群配置引用
+    pub fn config(&self) -> &ClusterConfig {
+        &self.config
+    }
+
+    /// 启动所有后台任务（专用线程，立即返回）
     ///
-    /// 闭合三个回路：
-    /// 1. Leader heartbeat 发送
-    /// 2. Election tick 驱动
-    /// 3. Snapshot compaction 检查
-    pub async fn start_background_tasks(&self) {
+    /// 内部启动 3 个专用 std::thread：
+    /// 1. heartbeat + election tick（出站复制循环，sync IO）
+    /// 2. snapshot compaction 检查（30s 间隔）
+    ///
+    /// 这些循环在专用线程而非 tokio task 中运行——出站复制用 `reqwest::blocking`，
+    /// 放 tokio worker 会阻塞 event loop。std::thread + sleep 是定时循环的正确模型。
+    pub fn start_background_tasks(&self) {
         let coordinator = self.coordinator.clone();
         let election = self.election.clone();
         let snapshot = self.snapshot.clone();
 
         let heartbeat_interval = self.config.replication.heartbeat_interval();
         let tick_interval = Duration::from_millis(50);
+
+        // 线程 1+2: heartbeat + election tick（background.rs 内部再 spawn 两个线程）
+        super::background::start_background_tasks(
+            coordinator.clone(),
+            election,
+            heartbeat_interval,
+            tick_interval,
+        );
+
+        // 线程 3: 定期检查 snapshot compaction（仅 Leader 执行）
         let compaction_check_interval = Duration::from_secs(30);
-
-        // Task 1: heartbeat + election tick
-        let hb_coordinator = coordinator.clone();
-        let hb_election = election.clone();
-        let heartbeat_task = tokio::spawn(async move {
-            super::background::start_background_tasks(
-                hb_coordinator,
-                hb_election,
-                heartbeat_interval,
-                tick_interval,
-            )
-            .await
-        });
-
-        // Task 2: 定期检查是否需要 snapshot compaction
-        let compaction_task = tokio::spawn(async move {
-            let mut tick =
-                tokio::time::interval(compaction_check_interval);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-
-            loop {
-                tick.tick().await;
+        std::thread::Builder::new()
+            .name("pks-snapshot-compaction".into())
+            .spawn(move || loop {
+                std::thread::sleep(compaction_check_interval);
 
                 if !coordinator.is_leader() {
                     continue;
@@ -169,18 +168,66 @@ impl DistributedRuntime {
                         }
                     }
                 }
+            })
+            .expect("snapshot compaction thread spawn 失败");
+    }
+
+    /// 启动 Raft gRPC 服务端（专用线程 + 专用 tokio runtime，立即返回）
+    ///
+    /// 多节点模式时自动调用。RaftGrpcServer 监听本节点的 `internal_addr`
+    ///（= rpc_addr.port + 1），接收来自其他节点的 AppendEntries/RequestVote/InstallSnapshot。
+    ///
+    /// hyper 是 tokio-based，因此服务端需要自己的 tokio runtime。
+    /// 这个 runtime 与主 MCP server 的 runtime 隔离，互不干扰——
+    /// 入站连接管理正是 tokio async 的主场。
+    pub fn start_raft_server(&self) {
+        use crate::distributed::grpc_transport::{CoordinatorRpcHandler, RaftGrpcServer};
+
+        // 找到本节点的 internal_addr
+        let local_node = match self.config.local_addr() {
+            Some(n) => n,
+            None => {
+                tracing::error!("无法启动 Raft 服务端：本节点不在集群配置中");
+                return;
             }
+        };
+        let listen_addr = local_node.internal_addr.unwrap_or_else(|| {
+            // fallback：internal_addr 未设置时从 rpc_addr 派生
+            std::net::SocketAddr::new(
+                local_node.rpc_addr.ip(),
+                local_node
+                    .rpc_addr
+                    .port()
+                    .checked_add(1)
+                    .unwrap_or(local_node.rpc_addr.port()),
+            )
         });
 
-        // 等待任一 task 退出（不应发生）
-        tokio::select! {
-            _ = heartbeat_task => {
-                tracing::error!("heartbeat task 退出");
-            }
-            _ = compaction_task => {
-                tracing::error!("compaction task 退出");
-            }
-        }
+        let handler = Arc::new(CoordinatorRpcHandler::new(self.coordinator.clone()));
+
+        std::thread::Builder::new()
+            .name("pks-raft-grpc-server".into())
+            .spawn(move || {
+                // 专用 tokio runtime 跑 hyper HTTP/2 server
+                let rt = match tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        tracing::error!(error = %e, "Raft gRPC runtime 创建失败");
+                        return;
+                    }
+                };
+                rt.block_on(async move {
+                    let server = RaftGrpcServer::new(handler, listen_addr);
+                    tracing::info!(addr = %listen_addr, "Raft gRPC 服务端启动");
+                    if let Err(e) = server.serve().await {
+                        tracing::error!(error = %e, "Raft gRPC 服务端异常退出");
+                    }
+                });
+            })
+            .expect("raft grpc server thread spawn 失败");
     }
 }
 
@@ -462,19 +509,13 @@ mod tests {
             .build();
 
         let rt = Arc::new(rt);
-        let rt_clone = rt.clone();
 
-        let tokio_rt = tokio::runtime::Runtime::new().unwrap();
-        tokio_rt.block_on(async move {
-            let bg = tokio::spawn(async move {
-                rt_clone.start_background_tasks().await
-            });
+        // start_background_tasks 现在是同步的，内部 spawn 专用线程后立即返回
+        rt.start_background_tasks();
 
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            bg.abort();
+        std::thread::sleep(Duration::from_millis(200));
 
-            assert!(rt.is_leader());
-        });
+        assert!(rt.is_leader());
     }
 
     /// P1-1: 验证单节点模式下 `replication_hook()` 返回 Noop hook，零开销透传

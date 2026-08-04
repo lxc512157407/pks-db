@@ -274,29 +274,17 @@ impl PksDbBuilder {
             //
             // 选择策略：
             // - 单节点：PassthroughTransport（零开销）
-            // - 多节点 + distributed-grpc feature：GrpcTransport（真实网络复制）
-            // - 多节点 + 默认 feature：PassthroughTransport（带警告，仅供本地测试）
+            // - 多节点：GrpcTransport（真实网络复制，配置驱动自动启用）
             let transport = if let Some(t) = self.transport.take() {
                 t
             } else if is_single {
                 Arc::new(crate::distributed::transport::PassthroughTransport)
                     as Arc<dyn crate::distributed::transport::ReplicationTransport>
             } else {
-                #[cfg(feature = "distributed-grpc")]
-                {
-                    use crate::distributed::grpc_transport::GrpcTransport;
-                    Arc::new(GrpcTransport::new(&cluster_config))
-                        as Arc<dyn crate::distributed::transport::ReplicationTransport>
-                }
-                #[cfg(not(feature = "distributed-grpc"))]
-                {
-                    tracing::warn!(
-                        nodes = node_count,
-                        "多节点模式未启用 `distributed-grpc` feature，回退到 PassthroughTransport（仅供本地测试）"
-                    );
-                    Arc::new(crate::distributed::transport::PassthroughTransport)
-                        as Arc<dyn crate::distributed::transport::ReplicationTransport>
-                }
+                // 多节点：配置驱动自动启用 gRPC 传输（distributed feature 在 default 里）
+                use crate::distributed::grpc_transport::GrpcTransport;
+                Arc::new(GrpcTransport::new(&cluster_config))
+                    as Arc<dyn crate::distributed::transport::ReplicationTransport>
             };
 
             // 2. 构造 DistributedRuntime（state_machine 持有原始 storage 引用）
@@ -325,21 +313,10 @@ impl PksDbBuilder {
                     use crate::distributed::remote_backend::PassthroughRpc;
                     Arc::new(PassthroughRpc)
                 } else {
-                    #[cfg(feature = "distributed-grpc")]
-                    {
-                        use crate::distributed::grpc_node_client::GrpcNodeClient;
-                        Arc::new(GrpcNodeClient::new(&cluster_config))
-                            as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>
-                    }
-                    #[cfg(not(feature = "distributed-grpc"))]
-                    {
-                        use crate::distributed::remote_backend::PassthroughRpc;
-                        tracing::warn!(
-                            "多节点模式未启用 `distributed-grpc` feature，使用 PassthroughRpc（跨节点转发不可用）"
-                        );
-                        Arc::new(PassthroughRpc)
-                            as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>
-                    }
+                    // 多节点：配置驱动自动启用 gRPC RPC 客户端
+                    use crate::distributed::grpc_node_client::GrpcNodeClient;
+                    Arc::new(GrpcNodeClient::new(&cluster_config))
+                        as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>
                 };
 
             // 5. 用 RemoteShardBackend 包装原始 storage

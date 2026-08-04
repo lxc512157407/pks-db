@@ -313,7 +313,7 @@ jobs:
 
       - name: Distributed TCP network tests (Phase 1)
         if: runner.os != 'macOS-latest'
-        run: cargo test --features distributed-grpc --test tcp_network_tests ${{ matrix.cargo-flags }}
+        run: cargo test --test tcp_network_tests ${{ matrix.cargo-flags }}
 
   # Plan 13 S13.6: Coverage collection (Linux only, Windows blocked by std lib process bug)
   # See docs/coverage-baseline-2026-06-19.md "Blocker 1"

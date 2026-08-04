@@ -2,13 +2,16 @@
 //!
 //! 验证 [plans/分布式.md Phase 1](file:///f:/datachain/pks-db/plans/分布式.md) 验收标准。
 //!
-//! 生产路径的 GrpcTransport（HTTP/2 reqwest）与 RaftGrpcServer（HTTP/1 hyper)
-//! 协议版本不匹配，无法互通。为证明"分布式"名副其实，本测试绕过 gRPC 栈,
-//! 使用裸 TcpStream + prost 序列化构建 TcpTestTransport，验证真实网络 I/O。
+//! 本测试使用裸 TcpStream + prost 序列化构建 TcpTestTransport，验证真实网络 I/O
+//! 下的 Raft 协议正确性（3 节点复制 + Leader 选举 + proto 往返）。
+//!
+//! 注意：此测试验证 Raft 协议逻辑 + 真网络 I/O，但走的是自定义 TCP 传输，
+//! 不经过生产路径的 GrpcTransport（HTTP/2 reqwest）→ RaftGrpcServer（hyper）链路。
+//! 生产 gRPC 链路的端到端测试见 `grpc_e2e_tests.rs`。
 //!
 //! 帧格式：[tag:u8][len:u32 BE][proto_bytes]
 //!
-//! 运行：cargo test --features distributed-grpc --test tcp_network_tests
+//! 运行：cargo test --test tcp_network_tests
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

@@ -47,7 +47,7 @@ name = "pks-cli"
 path = "src/cli/main.rs"
 
 [features]
-default = ["gpu"]
+default = ["gpu", "distributed"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 gpu = ["dep:ash"]
 manual-bench = []
@@ -59,12 +59,9 @@ remote-embed = ["dep:reqwest"]
 sql-compat = ["dep:sqlparser"]
 # 分布式复制（plans/分布式.md Phase 1）：Raft 主从复制 + 自动故障切换。
 # 统一日志流（WalEntry 即 Raft Log Entry 载荷），复用 GroupCommitWal 攒批窗口。
-# 单节点模式为 passthrough，零开销。传输层为 trait 抽象，不强绑 gRPC 实现。
-distributed = []
-# 分布式 gRPC 传输层（plans/分布式.md §4.2）：节点间 Raft 复制 + 跨分片 DML 转发。
-# 架构分层：外部客户端走 HTTP/JSON + DSQP，节点内部走 gRPC/protobuf。
-# tonic 原生 tokio 集成，HTTP/2 多路复用（heartbeat 与复制并行），双向流式（snapshot 分块）。
-distributed-grpc = ["distributed", "dep:prost", "dep:reqwest", "http-server"]
+# 单节点模式为 passthrough，零开销。配 [cluster] 多节点时自动启动 gRPC 复制服务端，
+# 用户无需知道 feature flag——配置驱动，不是编译开关。
+distributed = ["dep:prost", "dep:reqwest", "http-server"]
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。

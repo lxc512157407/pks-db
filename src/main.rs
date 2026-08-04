@@ -100,13 +100,17 @@ fn run_server_mode(args: &[String]) -> bool {
     rt.block_on(async move {
         #[cfg(feature = "distributed")]
         {
-            use std::sync::Arc;
             if db.is_distributed() {
-                if let Some(rt) = db.distributed() {
-                    let rt_clone = Arc::clone(rt);
-                    tokio::spawn(async move {
-                        rt_clone.start_background_tasks().await;
-                    });
+                if let Some(dist_rt) = db.distributed() {
+                    // 启动后台任务（heartbeat + election tick + snapshot compaction）
+                    // 内部 spawn 专用 std::thread，立即返回，不阻塞 tokio runtime
+                    dist_rt.start_background_tasks();
+
+                    // 多节点模式：启动 Raft gRPC 服务端（接收 AppendEntries/RequestVote）
+                    // 单节点模式跳过（无 peer 需要通信）
+                    if !dist_rt.config().replication.is_single_node() {
+                        dist_rt.start_raft_server();
+                    }
                 }
             }
         }

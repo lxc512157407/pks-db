@@ -9,7 +9,7 @@
 //! 2. **构建速度**：纯宏展开，无 protoc 调用开销
 //! 3. **可读性**：消息定义与 Rust struct 同源，无 .proto 维护
 
-#![cfg(feature = "distributed-grpc")]
+#![cfg(feature = "distributed")]
 
 use prost::Message;
 

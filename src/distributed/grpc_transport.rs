@@ -11,7 +11,7 @@
 //!
 //! 这是最简单的可行方案：gRPC 本质就是 HTTP/2 + protobuf + 5字节帧头。
 
-#![cfg(feature = "distributed-grpc")]
+#![cfg(feature = "distributed")]
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -91,11 +91,22 @@ pub struct GrpcTransport {
 
 impl GrpcTransport {
     pub fn new(config: &ClusterConfig) -> Self {
+        // 客户端连接 peer 的 internal_addr（Raft gRPC 端口 = rpc_addr.port + 1），
+        // 与 RaftGrpcServer bind 的端口对称。
         let peer_addrs: HashMap<NodeId, String> = config
             .nodes
             .iter()
             .filter(|n| n.id != config.local_id)
-            .map(|n| (n.id, format!("http://{}", n.rpc_addr)))
+            .map(|n| {
+                let addr = n.internal_addr.unwrap_or_else(|| {
+                    // fallback：internal_addr 未设置时从 rpc_addr 派生
+                    std::net::SocketAddr::new(
+                        n.rpc_addr.ip(),
+                        n.rpc_addr.port().checked_add(1).unwrap_or(n.rpc_addr.port()),
+                    )
+                });
+                (n.id, format!("http://{}", addr))
+            })
             .collect();
 
         let client = reqwest::blocking::Client::builder()
@@ -255,6 +266,70 @@ impl RaftGrpcServer {
                 }
             });
         }
+    }
+}
+
+// ── CoordinatorRpcHandler：把入站 gRPC RPC 接到 ReplicationCoordinator ──────────────
+
+/// Raft 协调器的 gRPC 入站适配器。
+///
+/// 实现 `RpcHandler`，将 proto 请求解码为 transport 层类型，
+/// 转发给 `ReplicationCoordinator` 的入站方法（`handle_append_entries` 等），
+/// 再将响应编码回 proto。
+///
+/// 所有方法都是 `&self`（coordinator 内部用 `parking_lot::Mutex` 同步），
+/// 因此 `Arc<ReplicationCoordinator>` 可直接共享，无需外部锁。
+pub struct CoordinatorRpcHandler {
+    coordinator: Arc<crate::distributed::replication::ReplicationCoordinator>,
+}
+
+impl CoordinatorRpcHandler {
+    pub fn new(coordinator: Arc<crate::distributed::replication::ReplicationCoordinator>) -> Self {
+        Self { coordinator }
+    }
+}
+
+impl RpcHandler for CoordinatorRpcHandler {
+    fn handle_append_entries(
+        &self,
+        req: AppendEntriesRequestProto,
+    ) -> AppendEntriesResponseProto {
+        // AppendEntries 的 proto→transport 转换是 fallible（TryFrom，Error=String）
+        match AppendEntriesRequest::try_from(req) {
+            Ok(req) => {
+                let resp = self.coordinator.handle_append_entries(req);
+                AppendEntriesResponseProto::from(&resp)
+            }
+            Err(e) => {
+                // 不静默产生全零请求：返回 success=false 让 Leader 重试
+                tracing::warn!(error = %e, "AppendEntries proto→transport 解码失败");
+                AppendEntriesResponseProto {
+                    term: self.coordinator.current_term(),
+                    success: false,
+                    match_index: 0,
+                }
+            }
+        }
+    }
+
+    fn handle_request_vote(&self, req: RequestVoteRequestProto) -> RequestVoteResponseProto {
+        let req: RequestVoteRequest = req.into();
+        // 用现有 try_vote（简化版 RequestVote，与出站语义一致）
+        let granted = self.coordinator.try_vote(req.candidate_id, req.term);
+        let term = self.coordinator.current_term();
+        RequestVoteResponseProto {
+            term,
+            vote_granted: granted,
+        }
+    }
+
+    fn handle_install_snapshot(
+        &self,
+        req: InstallSnapshotRequestProto,
+    ) -> InstallSnapshotResponseProto {
+        let req: InstallSnapshotRequest = req.into();
+        let resp = self.coordinator.handle_install_snapshot(req);
+        InstallSnapshotResponseProto::from(&resp)
     }
 }
 
