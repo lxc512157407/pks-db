@@ -14,7 +14,6 @@ use crate::error::PksResult;
 use crate::protocol::{
     DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion, validate_request,
 };
-use crate::protocol::idempotency_cache::IdempotencySentinelGuard;
 use crate::storage::approx_query_cache;
 
 impl DsqpExecutor {
@@ -43,6 +42,7 @@ impl DsqpExecutor {
         if let Some(cached) = self.check_idempotency_and_cache(req)? {
             return Ok(cached);
         }
+        // 错误路径 sentinel 清理守卫（P5 RAII）
         if !self.verify_entity_table(req) {
             return Err(crate::error::PksError::TableNotFound(req.table.clone()));
         }
@@ -69,7 +69,9 @@ impl DsqpExecutor {
         let response = self.route_operation(req)?;
 
         // 后置处理
-        self.finalize_response(req, response, gen_before)
+        let result = self.finalize_response(req, response, gen_before);
+        _sentinel.mark_cleaned();
+        result
     }
 
     /// Plan 10 M2：记录查询指标（成功/失败 + 延迟）

@@ -241,6 +241,14 @@ where
         .get("file_path")
         .and_then(|v| v.as_str())
         .unwrap_or_default();
+    let safe_file_path = if file_path.is_empty() {
+        String::new()
+    } else {
+        match crate::datafusion::validate_import_path(file_path) {
+            Ok(p) => p.display().to_string(),
+            Err(e) => return Ok(json_response(StatusCode::BAD_REQUEST, &err(&format!("invalid migration path: {e}")))),
+        }
+    };
     let format = body
         .get("format")
         .and_then(|v| v.as_str())
@@ -278,7 +286,7 @@ where
     let task = crate::datafusion::MigrationTask {
         task_id: crate::datafusion::generate_task_id(),
         name: name.into(),
-        source: file_path.into(),
+        source: safe_file_path.into(),
         target: target_table.into(),
         write_mode: write_mode.into(),
         condition: "1=1".into(),
@@ -313,7 +321,7 @@ where
     // 2. 后台 spawn 执行（不阻塞当前请求）
     let db = std::sync::Arc::clone(&server.db);
     let task_id_spawn = task_id.clone();
-    let file_path_spawn = file_path.to_string();
+    let file_path_spawn = safe_file_path.clone();
     let target_spawn = target_table.to_string();
     tokio::spawn(async move {
         let executor = crate::datafusion::MigrationExecutor::new(db);

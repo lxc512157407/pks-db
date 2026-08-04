@@ -38,9 +38,9 @@ impl Sm2Signature {
     /// - (1+d)^(-1) 和 -d 走 keypair 级缓存，省 ~1μs/次
     pub fn sign_with_id(keypair: &Sm2KeyPair, message: &[u8], id: &[u8]) -> PksResult<Self> {
         // 🟠-8 修复（09-crypto 审计）：拒绝无私钥的 keypair 签名。
-        // from_public_key_bytes（SPKI 导入）设 d=0 且 has_private=false；
+        // from_public_key_bytes（SPKI 导入）设 private_key=U256::ZERO；
         // d=0 时 s = k mod n 直接泄漏 nonce k（两个方程两个未知数 d,k → 私钥恢复）。
-        if !keypair.has_private {
+        if keypair.private_key.is_zero() {
             return Err(crate::error::PksError::CryptoError(
                 "SM2 签名失败：密钥对不含有效私钥（SPKI 导入的 public-only keypair 不可签名）".into(),
             ));

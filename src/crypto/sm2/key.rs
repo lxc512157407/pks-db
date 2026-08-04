@@ -23,6 +23,11 @@ pub struct Sm2KeyPair {
     pub private_key: U256,
     #[zeroize(skip)]
     pub public_key: EcPoint,
+    /// 🟠-8 修复（09-crypto 审计）：标记此 keypair 是否持有有效私钥。
+    /// `from_public_key_bytes`（SPKI 导入）设 d=0 且 has_private=false，
+    /// 签名入口据此拒绝，防止 d=0 时 `s = k mod n` 直接泄漏 nonce。
+    #[zeroize(skip)]
+    pub(crate) has_private: bool,
     /// 默认 ID（"1234567812345678"）对应的 ZA 缓存
     /// 首次访问时计算并缓存，后续复用。约省 2μs/次签名。
     #[zeroize(skip)]
@@ -65,6 +70,7 @@ impl Sm2KeyPair {
                 return Ok(Self {
                     private_key: d,
                     public_key: pk,
+            has_private: true,
                     za_default: OnceLock::new(),
                     one_plus_d_inv: OnceLock::new(),
                     neg_d: OnceLock::new(),
@@ -91,6 +97,7 @@ impl Sm2KeyPair {
         Ok(Self {
             private_key: d,
             public_key: pk,
+            has_private: true,
             za_default: OnceLock::new(),
             one_plus_d_inv: OnceLock::new(),
             neg_d: OnceLock::new(),
@@ -142,6 +149,7 @@ impl Sm2KeyPair {
         Ok(Self {
             private_key: U256::ZERO,
             public_key: pk,
+            has_private: false,
             za_default: OnceLock::new(),
             one_plus_d_inv: OnceLock::new(),
             neg_d: OnceLock::new(),

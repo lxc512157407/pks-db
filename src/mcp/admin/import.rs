@@ -169,6 +169,15 @@ where
             .and_then(|v| v.as_str())
             == Some("database");
 
+    let safe_file_path = if is_database_mode || file_path.is_empty() {
+        String::new()
+    } else {
+        match crate::datafusion::validate_import_path(file_path) {
+            Ok(p) => p.display().to_string(),
+            Err(e) => return Ok(json_response(StatusCode::BAD_REQUEST, &err(&format!("invalid import path: {e}")))),
+        }
+    };
+
     if !is_database_mode && file_path.is_empty() {
         return Ok(json_response(
             StatusCode::BAD_REQUEST,
@@ -279,7 +288,7 @@ where
         total_rows = 0;
     } else {
         // --- 文件预览（原有逻辑）---
-        let preview = match crate::datafusion::file_reader::preview_file(&ctx, file_path, format, 10)
+        let preview = match crate::datafusion::file_reader::preview_file(&ctx, &safe_file_path, format, 10)
             .await
         {
             Ok(p) => p,
@@ -521,7 +530,7 @@ where
         // --- 文件模式（原有逻辑）---
         let temp_name = "__import_source";
         if let Err(e) = ctx
-            .register_external_file(temp_name, file_path, format)
+            .register_external_file(temp_name, &safe_file_path, format)
             .await
         {
             return Ok(json_response(
@@ -529,7 +538,7 @@ where
                 &err(&format!("register_external_file: {e}")),
             ));
         }
-        task_source = file_path.into();
+        task_source = safe_file_path.into();
         external_table_name = temp_name.into();
     }
 
