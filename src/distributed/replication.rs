@@ -1510,7 +1510,7 @@ mod tests {
             WalEntry::new(5, 200, 4, WalOpType::Insert, "t".into(), 20, vec![200]),
             // 事务 C（txn_id=300）：显式 Abort（Begin + Insert + Abort，无 Commit）
             WalEntry::new(6, 300, 0, WalOpType::Begin, "t".into(), 0, vec![]),
-            WalEntry::new(7, 300, 6, WalOpType::Insert, "t".into(), 30, vec![300]),
+            WalEntry::new(7, 300, 6, WalOpType::Insert, "t".into(), 30, vec![30]),
             WalEntry::new(8, 300, 7, WalOpType::Abort, "t".into(), 0, vec![]),
         ];
         coord1.replicate_batch(entries, AckLevel::Majority).unwrap();
