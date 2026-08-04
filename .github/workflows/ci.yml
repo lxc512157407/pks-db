@@ -315,6 +315,13 @@ jobs:
         if: runner.os != 'macOS-latest'
         run: cargo test --test tcp_network_tests ${{ matrix.cargo-flags }}
 
+      # 生产 gRPC 链路端到端（GrpcTransport → RaftGrpcServer → CoordinatorRpcHandler）
+      # 这是验证 🔴-NEW（RaftGrpcServer 从未启动）修复的真测试，必须跑。
+      # 注：tcp_network_tests 用自定义 TCP 传输绕过 gRPC 栈，本测试才走生产 HTTP/2 路径。
+      - name: Distributed gRPC e2e tests (生产链路验证门)
+        if: runner.os != 'macOS-latest'
+        run: cargo test --test grpc_e2e_tests ${{ matrix.cargo-flags }}
+
   # Plan 13 S13.6: Coverage collection (Linux only, Windows blocked by std lib process bug)
   # See docs/coverage-baseline-2026-06-19.md "Blocker 1"
   coverage:
