@@ -89,6 +89,7 @@ fn wal_op_type_to_u32(op: &WalOpType) -> u32 {
         WalOpType::Abort => 7,
         WalOpType::CreateTable => 8,
         WalOpType::DropTable => 9,
+        WalOpType::ColdBlockEviction => 10,
     }
 }
 
@@ -104,6 +105,7 @@ fn u32_to_wal_op_type(v: u32) -> Option<WalOpType> {
         7 => Some(WalOpType::Abort),
         8 => Some(WalOpType::CreateTable),
         9 => Some(WalOpType::DropTable),
+        10 => Some(WalOpType::ColdBlockEviction),
         _ => None,
     }
 }

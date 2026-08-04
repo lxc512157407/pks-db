@@ -9,7 +9,8 @@ use pks_db::storage::{
     bloom::FieldBloomFilters,
     columnar_store::{ColumnBlock, ColumnValue},
     pax_compress::{compress_column, decompress_column, serialize_column, CompressConfig},
-    pax_wal::{PaxWalManager, PaxWalOp},
+    pax_backend::wal_codec::{PaxWalEntry, PaxWalOp},
+    wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType},
 };
 
 use super::benchmark_core::BenchSuite;
@@ -159,7 +160,8 @@ impl BenchSuite {
         println!("\n[5/10] WAL (Write-Ahead Log)...");
         let dir = tempfile::TempDir::new().unwrap();
         let wal_path = dir.path();
-        let wal = PaxWalManager::new_with_wal(wal_path).unwrap();
+        // 直接使用 GroupCommitWal（不再经 PaxWalManager 薄包装层）
+        let wal = GroupCommitWal::new(WalConfig::new(wal_path.join("pax.wal"))).unwrap();
 
         let n = 100_000;
         let start = Instant::now();
@@ -167,7 +169,15 @@ impl BenchSuite {
             let mut fields = HashMap::new();
             fields.insert("age".to_string(), serde_json::json!(i % 100));
             fields.insert("city".to_string(), serde_json::json!(format!("city_{}", i % 1000)));
-            wal.wal_append("bench_table", i as i64, PaxWalOp::Insert(fields)).unwrap();
+            let entry = PaxWalEntry {
+                table: "bench_table".to_string(),
+                key: i as i64,
+                op: PaxWalOp::Insert(fields),
+            };
+            wal.write(WalEntry::new(
+                0, 0, 0, WalOpType::Insert,
+                "bench_table".to_string(), i as i64, entry.encode(),
+            )).unwrap();
         }
         self.record("WAL append (100K ops)", start, n, "serde_json serialization");
         drop(wal);

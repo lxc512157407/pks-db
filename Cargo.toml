@@ -171,7 +171,7 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net", "signal", "time", "fs", "io-util"] }
 
 # HTTP 服务器（可选）
-hyper = { version = "1", features = ["server", "http1"], optional = true }
+hyper = { version = "1", features = ["server", "http1", "http2"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 http-body-util = { version = "0.1", optional = true }
 

@@ -24,6 +24,10 @@ mod sharded_key_index;
 #[cfg(test)]
 mod tests;
 pub mod utils;
+/// WAL entry 编解码（替代已删除的 `pax_wal` 模块）
+pub mod wal_codec;
+/// 重导出：供外部（benchmark 等）直接使用 PaxWalEntry/PaxWalOp 类型
+pub use wal_codec::{PaxWalEntry, PaxWalOp};
 
 pub use pax_blocks::PaxBlock;
 pub use pax_table::PaxTable;
@@ -69,8 +73,9 @@ use crate::error::{PksError, PksResult};
 use crate::storage::gpu::GpuExecutorRouter;
 use crate::storage::pax_incremental::{IncrementalCheckpoint, IncrementalStats};
 use crate::storage::bitcask_backend::BitcaskBackend;
-use crate::storage::pax_wal::PaxWalManager;
+use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
 use crate::storage::pks_backend::{Row, StorageBackend, Transaction};
+// wal_codec 模块在同一 crate 的 super::* 中已通过 mod wal_codec 声明，直接引用
 use parking_lot::RwLock;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -134,7 +139,15 @@ pub struct PaxBackend {
     /// 取表时先 clone Arc 释放分片锁，再锁单表，避免长期持有分片锁。
     tables: dashmap::DashMap<String, Arc<parking_lot::Mutex<PaxTable>>>,
     gpu_router: GpuExecutorRouter,
-    wal: PaxWalManager,
+    /// 入口处 GroupCommitWal（攒批 + fsync）。
+    ///
+    /// **架构说明**：单机和分布式走同一套 WAL 逻辑。此字段是入口 WAL 的直接引用，
+    /// 不是独立的引擎层 WAL。`None` = 纯内存模式（不持久化）。
+    ///
+    /// 原 `PaxWalManager` 是 `GroupCommitWal` 的薄包装层（编码 PaxWalOp → 调
+    /// `GroupCommitWal::write`），自身不做攒批。删除后直接持有 GroupCommitWal，
+    /// DML 路径用 `wal_codec` 编解码后调 `GroupCommitWal::write()`。
+    wal: Option<Arc<GroupCommitWal>>,
     /// data_dir 用于 entity schema 持久化（在 save/open 时自动保存/加载）
     data_dir: PathBuf,
     transactions: RwLock<HashMap<String, Transaction>>,
@@ -176,7 +189,7 @@ impl PaxBackend {
         let backend = PaxBackend {
             tables: dashmap::DashMap::new(),
             gpu_router: GpuExecutorRouter::new(),
-            wal: PaxWalManager::new_in_memory(),
+            wal: None,
             data_dir: PathBuf::new(),
             transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
@@ -193,15 +206,18 @@ impl PaxBackend {
 
     /// 创建带 WAL 持久化的引擎
     pub fn new_with_wal(data_dir: impl AsRef<Path>) -> std::io::Result<Self> {
-        let wal = PaxWalManager::new_with_wal(&data_dir)?;
-        let data_dir = data_dir.as_ref().to_path_buf();
-        let bitcask = BitcaskBackend::open_path(&data_dir)
+        let dir = data_dir.as_ref().to_path_buf();
+        std::fs::create_dir_all(&dir)?;
+        // 直接构造 GroupCommitWal（不再经 PaxWalManager 薄包装层）。
+        // 攒批 + fsync 在此入口统一完成，单机/分布式走同一套逻辑。
+        let wal = GroupCommitWal::new(WalConfig::new(dir.join("pax.wal")))?;
+        let bitcask = BitcaskBackend::open_path(&dir)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         let backend = PaxBackend {
             tables: dashmap::DashMap::new(),
             gpu_router: GpuExecutorRouter::new(),
-            wal,
-            data_dir,
+            wal: Some(Arc::new(wal)),
+            data_dir: dir,
             transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
@@ -287,6 +303,181 @@ impl PaxBackend {
         self.entity_graph.read().clone()
     }
 
+    // ─── WAL 辅助方法（封装对 GroupCommitWal 的直接访问） ──────────
+    //
+    // 这些方法替代原 PaxWalManager 的同名方法。攒批 + fsync 由 GroupCommitWal
+    // 内部完成，此层只做 PaxWalOp ↔ WalEntry 的编解码转换。
+
+    /// WAL 是否启用（持久化模式）
+    pub fn wal_is_enabled(&self) -> bool {
+        self.wal.is_some()
+    }
+
+    /// 追加单条 WAL 条目（编码 + 写入 GroupCommitWal）
+    fn wal_append(&self, table: &str, key: i64, op: wal_codec::PaxWalOp) -> std::io::Result<u64> {
+        let Some(ref wal) = self.wal else {
+            return Ok(0);
+        };
+        let entry = wal_codec::PaxWalEntry {
+            table: table.to_string(),
+            key,
+            op,
+        };
+        // PaxWalOp → WalOpType 映射（与 GroupCommitWal 帧格式对齐）
+        let wal_op = match &entry.op {
+            wal_codec::PaxWalOp::Insert(_) => WalOpType::Insert,
+            wal_codec::PaxWalOp::Update(_) => WalOpType::Update,
+            wal_codec::PaxWalOp::Delete => WalOpType::Delete,
+        };
+        let data = entry.encode();
+        // STORAGE-005：同步写入 write()（等 fsync），保证持久化语义
+        wal.write(WalEntry::new(0, 0, 0, wal_op, table.to_string(), key, data))
+    }
+
+    /// 批量追加 WAL 条目（1 次 LSN 分配 + 1 次 channel 交互）
+    fn wal_append_batch(
+        &self,
+        entries: Vec<(String, i64, wal_codec::PaxWalOp)>,
+    ) -> std::io::Result<u64> {
+        let Some(ref wal) = self.wal else {
+            return Ok(0);
+        };
+        if entries.is_empty() {
+            return Ok(0);
+        }
+        let mut wal_entries = Vec::with_capacity(entries.len());
+        for (table, key, op) in entries {
+            let pax_entry = wal_codec::PaxWalEntry {
+                table: table.clone(),
+                key,
+                op,
+            };
+            let data = pax_entry.encode();
+            let wal_op = match &pax_entry.op {
+                wal_codec::PaxWalOp::Insert(_) => WalOpType::Insert,
+                wal_codec::PaxWalOp::Update(_) => WalOpType::Update,
+                wal_codec::PaxWalOp::Delete => WalOpType::Delete,
+            };
+            wal_entries.push(WalEntry::new(0, 0, 0, wal_op, table, key, data));
+        }
+        let lsns = wal.write_batch_async(wal_entries)?;
+        Ok(lsns.last().copied().unwrap_or(0))
+    }
+
+    /// 同步屏障：等待所有异步 WAL 写入持久化到磁盘
+    ///
+    /// 发送一个同步写入（barrier），阻塞到后台线程 flush 完所有前置异步条目。
+    fn wal_sync(&self) -> std::io::Result<()> {
+        let Some(ref wal) = self.wal else {
+            return Ok(());
+        };
+        // 编码一个合法的空 Insert entry 作为 barrier
+        // table="" + key=0 + Insert(empty map) — replay 时因 table 不存在会被跳过
+        let barrier_entry = wal_codec::PaxWalEntry {
+            table: String::new(),
+            key: 0,
+            op: wal_codec::PaxWalOp::Insert(HashMap::new()),
+        };
+        wal.write(WalEntry::new(
+            0,
+            0,
+            0,
+            WalOpType::Insert,
+            String::new(),
+            0,
+            barrier_entry.encode(),
+        ))?;
+        Ok(())
+    }
+
+    /// WAL 检查点（轮转 pax.wal → pax.wal.old）
+    ///
+    /// 发送 Checkpoint 信号给后台线程；后台线程在 `flush_batch` 内识别信号后
+    /// 调用 `maybe_rotate_file`（flush→rename→reopen），保证文件句柄同步切换。
+    fn wal_checkpoint(&self) -> std::io::Result<()> {
+        let Some(ref wal) = self.wal else {
+            return Ok(());
+        };
+        wal.write(WalEntry::new(
+            0,
+            0,
+            0,
+            WalOpType::Checkpoint,
+            String::new(),
+            0,
+            Vec::new(),
+        ))?;
+        Ok(())
+    }
+
+    /// 回放 WAL（崩溃恢复）
+    ///
+    /// 17-🔴-1: 遇到首个损坏/撕裂帧时**停止重放**而非返回错误（尾部撕裂写是崩溃最
+    /// 常见产物，停止即可——已重放完整帧仍有效）。
+    ///   - `UnexpectedEof`：帧被截断 → 尾部撕裂，正常停止（info 日志）
+    ///   - `InvalidData`：CRC 不匹配 / op 非法 → 中间或帧内损坏，停止但告警（warn 日志）
+    /// 闭包内部错误（apply_fn）仍硬传播——那是业务逻辑失败，不是帧损坏。
+    pub fn wal_replay<F>(&self, mut apply_fn: F) -> std::io::Result<usize>
+    where
+        F: FnMut(&str, i64, &wal_codec::PaxWalOp) -> std::io::Result<()>,
+    {
+        let wal_path = self.data_dir.join("pax.wal");
+        if !wal_path.exists() {
+            return Ok(0);
+        }
+        let reader = WalReader::open(&wal_path)?;
+        let mut count = 0;
+        for (entry_index, entry) in reader.enumerate() {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                        tracing::info!(
+                            path = %wal_path.display(),
+                            entry_index,
+                            error = %e,
+                            "WAL replay 在尾部撕裂帧停止（已重放 {} 条有效记录）",
+                            count
+                        );
+                    } else {
+                        tracing::warn!(
+                            path = %wal_path.display(),
+                            entry_index,
+                            error = %e,
+                            "WAL replay 在帧损坏处停止（已重放 {} 条有效记录）",
+                            count
+                        );
+                    }
+                    break;
+                }
+            };
+            let pax_entry = match wal_codec::PaxWalEntry::decode(&entry.data) {
+                Ok(pe) => pe,
+                Err(e) => {
+                    tracing::warn!(
+                        path = %wal_path.display(),
+                        entry_index,
+                        lsn = entry.lsn,
+                        error = %e,
+                        "WAL replay 解码失败，在损坏帧停止（已重放 {} 条有效记录）",
+                        count
+                    );
+                    break;
+                }
+            };
+            // B86: 传播闭包内部错误
+            apply_fn(&pax_entry.table, pax_entry.key, &pax_entry.op)?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    /// 获取当前 LSN（供测试观测）
+    #[doc(hidden)]
+    pub fn wal_current_lsn(&self) -> u64 {
+        self.wal.as_ref().map_or(0, |w| w.current_lsn())
+    }
+
     /// 增量持久化
     pub fn save_incremental(&self, path: &Path) -> PksResult<()> {
         // A4: create_dir_all 失败必须传播，否则后续写入静默失败
@@ -346,8 +537,7 @@ impl PaxBackend {
             }
         }
 
-        self.wal
-            .checkpoint()
+        self.wal_checkpoint()
             .map_err(|e| PksError::StorageError(format!("WAL checkpoint 失败: {}", e)))?;
 
         Ok(())
@@ -418,8 +608,7 @@ impl PaxBackend {
         }
         self.incremental.reset();
 
-        self.wal
-            .checkpoint()
+        self.wal_checkpoint()
             .map_err(|e| PksError::StorageError(format!("WAL checkpoint 失败: {}", e)))?;
 
         Ok(())
@@ -552,7 +741,6 @@ impl PaxBackend {
         let tables_ref = &backend.tables;
         let entity_graph = backend.entity_graph.read().clone();
         backend
-            .wal
             .wal_replay(|table, key, op| {
                 // 表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
                 if !tables_ref.contains_key(table)
@@ -566,13 +754,13 @@ impl PaxBackend {
                 if let Some(table_arc) = tables_ref.get(table) {
                     let mut t = table_arc.lock();
                     match op {
-                        crate::storage::pax_wal::PaxWalOp::Insert(values) => {
+                        wal_codec::PaxWalOp::Insert(values) => {
                             t.insert_row(key, values.clone());
                         }
-                        crate::storage::pax_wal::PaxWalOp::Update(updates) => {
+                        wal_codec::PaxWalOp::Update(updates) => {
                             t.update_row(key, updates);
                         }
-                        crate::storage::pax_wal::PaxWalOp::Delete => {
+                        wal_codec::PaxWalOp::Delete => {
                             t.delete_row(key);
                         }
                     }

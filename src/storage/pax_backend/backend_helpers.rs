@@ -476,7 +476,7 @@ impl PaxBackend {
         };
 
         // Phase 1.5: 批量写 WAL（write-ahead，必须在数据注册前完成）
-        if self.wal.is_enabled() {
+        if self.wal_is_enabled() {
             let wal_entries: Vec<_> = rows
                 .iter()
                 .map(|(key, vals)| {
@@ -486,14 +486,18 @@ impl PaxBackend {
                             map.insert(field_names[i].clone(), val.to_json_value());
                         }
                     }
-                    (table.to_string(), *key, crate::storage::PaxWalOp::Insert(map))
+                    (
+                        table.to_string(),
+                        *key,
+                        super::wal_codec::PaxWalOp::Insert(map),
+                    )
                 })
                 .collect();
-            if self.wal.wal_append_batch(wal_entries).is_err() {
+            if self.wal_append_batch(wal_entries).is_err() {
                 return false; // WAL 写入失败，回退到 bitcask 路径
             }
             // 同步屏障：确保 WAL 条目已落盘，防止崩溃丢失
-            let _ = self.wal.wal_sync();
+            let _ = self.wal_sync();
         }
 
         // Phase 2: 锁外并行构建 blocks（无竞争，rayon 全速跑）
@@ -544,7 +548,7 @@ impl PaxBackend {
         };
 
         // Phase 1.5: 批量写 WAL（write-ahead，必须在数据注册前完成）
-        if self.wal.is_enabled() {
+        if self.wal_is_enabled() {
             let wal_entries: Vec<_> = keys
                 .iter()
                 .enumerate()
@@ -574,15 +578,15 @@ impl PaxBackend {
                     (
                         table.to_string(),
                         key,
-                        crate::storage::PaxWalOp::Insert(map),
+                        super::wal_codec::PaxWalOp::Insert(map),
                     )
                 })
                 .collect();
-            if self.wal.wal_append_batch(wal_entries).is_err() {
+            if self.wal_append_batch(wal_entries).is_err() {
                 return false; // WAL 写入失败，回退到 bitcask 路径
             }
             // 同步屏障：确保 WAL 条目已落盘，防止崩溃丢失
-            let _ = self.wal.wal_sync();
+            let _ = self.wal_sync();
         }
 
         // Phase 2: 锁外并行构建 blocks（无竞争，rayon 全速跑）

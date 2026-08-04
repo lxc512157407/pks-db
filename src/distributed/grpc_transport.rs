@@ -222,9 +222,10 @@ impl RaftGrpcServer {
     /// 启动 gRPC server（阻塞，应在 tokio::spawn 中运行）
     pub async fn serve(self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         use hyper::body::Incoming;
-        use hyper::server::conn::http1;
+        use hyper::server::conn::http2;
         use hyper::service::service_fn;
         use hyper::{Request, Response};
+        use hyper_util::rt::TokioExecutor;
         use hyper_util::rt::TokioIo;
         use tokio::net::TcpListener;
 
@@ -244,9 +245,8 @@ impl RaftGrpcServer {
                     async move { handle_grpc_request(handler, req).await }
                 });
 
-                if let Err(e) = http1::Builder::new()
+                if let Err(e) = http2::Builder::new(TokioExecutor::default())
                     .serve_connection(io, svc)
-                    .with_upgrades()
                     .await
                 {
                     if !e.to_string().contains("connection closed") {

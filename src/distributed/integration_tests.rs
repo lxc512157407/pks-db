@@ -18,7 +18,7 @@ use crate::distributed::transport::{
     InstallSnapshotResponse, PassthroughTransport, ReplicationTransport, RequestVoteRequest,
     RequestVoteResponse, TransportError,
 };
-use crate::distributed::types::{AckLevel, ClusterConfig, NodeAddr, NodeId, ReplicationConfig};
+use crate::distributed::types::{AckLevel, ClusterConfig, NodeAddr, NodeId};
 use crate::error::PksResult;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
 use crate::storage::wal::{WalEntry, WalOpType};

@@ -8,7 +8,6 @@ use super::backend_helpers::{apply_atomic_column_update, compact_values_to_map};
 use super::*;
 use crate::entity::EntityDef;
 use crate::error::PksError;
-use crate::storage::pax_wal::PaxWalOp;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
 use std::collections::HashMap;
 use std::path::Path;
@@ -61,34 +60,33 @@ impl StorageBackend for PaxBackend {
         let tables_ref = &self.tables;
         // P4.R1：闭包外捕获 entity_graph Arc，避免闭包内借用 self 冲突
         let entity_graph = self.entity_graph_arc();
-        self.wal
-            .wal_replay(|table, key, op| {
-                // 崩溃恢复：表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
-                if !tables_ref.contains_key(table)
-                    && let Some(entity) = entity_graph.get(table)
-                {
-                    tables_ref.insert(
-                        table.to_string(),
-                        Arc::new(self.create_pax_table(&entity)),
-                    );
-                }
-                if let Some(table_arc) = tables_ref.get(table) {
-                    let mut t = table_arc.lock();
-                    match op {
-                        PaxWalOp::Insert(values) => {
-                            t.insert_row(key, values.clone());
-                        }
-                        PaxWalOp::Update(updates) => {
-                            t.update_row(key, updates);
-                        }
-                        PaxWalOp::Delete => {
-                            t.delete_row(key);
-                        }
+        self.wal_replay(|table, key, op| {
+            // 崩溃恢复：表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
+            if !tables_ref.contains_key(table)
+                && let Some(entity) = entity_graph.get(table)
+            {
+                tables_ref.insert(
+                    table.to_string(),
+                    Arc::new(self.create_pax_table(&entity)),
+                );
+            }
+            if let Some(table_arc) = tables_ref.get(table) {
+                let mut t = table_arc.lock();
+                match op {
+                    wal_codec::PaxWalOp::Insert(values) => {
+                        t.insert_row(key, values.clone());
+                    }
+                    wal_codec::PaxWalOp::Update(updates) => {
+                        t.update_row(key, updates);
+                    }
+                    wal_codec::PaxWalOp::Delete => {
+                        t.delete_row(key);
                     }
                 }
-                Ok(())
-            })
-            .map_err(|e| PksError::DatabaseError(format!("WAL 重放失败: {}", e)))?;
+            }
+            Ok(())
+        })
+        .map_err(|e| PksError::DatabaseError(format!("WAL 重放失败: {}", e)))?;
 
         self.sync_entity_graph();
         Ok(())
@@ -172,8 +170,7 @@ impl StorageBackend for PaxBackend {
     ) -> PksResult<()> {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
-        self.wal
-            .wal_append(table, key, PaxWalOp::Insert(values.clone()))
+        self.wal_append(table, key, wal_codec::PaxWalOp::Insert(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::StorageError(format!("表 {} 不存在", table)));
@@ -184,8 +181,7 @@ impl StorageBackend for PaxBackend {
 
     fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
         for (key, values) in rows {
-            self.wal
-                .wal_append(table, *key, PaxWalOp::Insert(values.clone()))
+            self.wal_append(table, *key, wal_codec::PaxWalOp::Insert(values.clone()))
                 .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         }
         let Some(table_arc) = self.tables.get(table) else {
@@ -266,8 +262,7 @@ impl StorageBackend for PaxBackend {
     fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
         // 修复：先把 CompactValue 转成 HashMap，再写入 WAL（原代码写空 HashMap，崩溃恢复丢失更新）
         let values = compact_values_to_map(table, updates, &self.entity_graph_arc());
-        self.wal
-            .wal_append(table, key, PaxWalOp::Update(values.clone()))
+        self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::StorageError(format!("表 {} 不存在", table)));
@@ -290,8 +285,7 @@ impl StorageBackend for PaxBackend {
     ) -> PksResult<()> {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
-        self.wal
-            .wal_append(table, key, PaxWalOp::Update(values.clone()))
+        self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::StorageError(format!("表 {} 不存在", table)));
@@ -319,8 +313,7 @@ impl StorageBackend for PaxBackend {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         // 修复：原子列更新原代码没写 WAL，崩溃恢复丢失更新
-        self.wal
-            .wal_append(table, key, PaxWalOp::Update(atomic_data.clone()))
+        self.wal_append(table, key, wal_codec::PaxWalOp::Update(atomic_data.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::StorageError(format!("表 {} 不存在", table)));
@@ -338,8 +331,7 @@ impl StorageBackend for PaxBackend {
     fn delete_with_txn(&self, table: &str, key: i64, txn_id: Option<&str>) -> PksResult<()> {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
-        self.wal
-            .wal_append(table, key, PaxWalOp::Delete)
+        self.wal_append(table, key, wal_codec::PaxWalOp::Delete)
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::StorageError(format!("表 {} 不存在", table)));

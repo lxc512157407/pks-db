@@ -97,7 +97,19 @@ fn run_server_mode(args: &[String]) -> bool {
         eprintln!("致命错误: 创建 tokio runtime 失败: {}", e);
         std::process::exit(1);
     });
-    rt.block_on(async {
+    rt.block_on(async move {
+        #[cfg(feature = "distributed")]
+        {
+            use std::sync::Arc;
+            if db.is_distributed() {
+                if let Some(rt) = db.distributed() {
+                    let rt_clone = Arc::clone(rt);
+                    tokio::spawn(async move {
+                        rt_clone.start_background_tasks().await;
+                    });
+                }
+            }
+        }
         pks_db::mcp::http::serve_http(db, addr)
             .await
             .unwrap_or_else(|e| {

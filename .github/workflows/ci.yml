@@ -311,6 +311,10 @@ jobs:
       - name: Plan 3 - Persistence & WAL recovery
         run: cargo test --test persistence_tests ${{ matrix.cargo-flags }}
 
+      - name: Distributed TCP network tests (Phase 1)
+        if: runner.os != 'macOS-latest'
+        run: cargo test --features distributed-grpc --test tcp_network_tests ${{ matrix.cargo-flags }}
+
   # Plan 13 S13.6: Coverage collection (Linux only, Windows blocked by std lib process bug)
   # See docs/coverage-baseline-2026-06-19.md "Blocker 1"
   coverage:

@@ -23,6 +23,7 @@ use parking_lot::Mutex;
 
 use super::types::RaftLogEntry;
 use crate::error::PksResult;
+use crate::storage::binary_codec::decoding::decode_compact_values;
 use crate::storage::wal::{WalEntry, WalOpType};
 use crate::storage::pks_backend::StorageBackend;
 
@@ -255,10 +256,9 @@ impl RaftStateMachine for ParallelApplier {
 ///
 /// 将 Raft 已提交的 `WalEntry` 应用到 `StorageBackend`。
 ///
-/// **注意**：当前为简化版——直接调用 `StorageBackend` 方法。
-/// 完整版需接入 `GroupCommitWal`（Follower 收到 AppendEntries 后写本地 WAL 再 Apply），
-/// 以及 `AriesRecovery`（崩溃恢复时从 `last_applied` 重放）。
-pub struct PksDbStateMachine {
+    /// **注意**：当前为简化版——直接调用 `StorageBackend` 方法。
+    /// 完整版需接入 `GroupCommitWal`（Follower 收到 AppendEntries 后写本地 WAL 再 Apply）。
+    pub struct PksDbStateMachine {
     /// 本地存储后端
     storage: Arc<dyn StorageBackend>,
     /// 已应用的 term（原子，用于并发读取）
@@ -410,7 +410,9 @@ impl PksDbStateMachine {
                 // Checkpoint/CLR 由 WAL 恢复引擎处理，状态机 Apply 时跳过
             }
             WalOpType::CreateTable => {
-                // DDL：从 data 反序列化 EntityDef，在 Follower 上建表（幂等）
+                // 🟠-2 修复：DDL 也需阻塞，防止 create_snapshot 的 list_tables→scan_raw
+                // 窗口期发生表结构变更导致跨表快照不一致。
+                let _freeze_guard = self.snapshot_freeze.lock();
                 let entity: crate::entity::EntityDef = serde_json::from_slice(&entry.data)
                     .map_err(|e| crate::error::PksError::Internal(
                         format!("CreateTable 反序列化 EntityDef 失败: {e}")
@@ -418,7 +420,7 @@ impl PksDbStateMachine {
                 self.storage.create_table(&entity)?;
             }
             WalOpType::DropTable => {
-                // DDL：Follower 上删表（幂等）
+                let _freeze_guard = self.snapshot_freeze.lock();
                 self.storage.drop_table(&entry.table)?;
             }
             WalOpType::ColdBlockEviction => {
@@ -435,28 +437,6 @@ impl PksDbStateMachine {
         }
         Ok(())
     }
-}
-
-/// 从二进制数据解码 CompactValue[]
-///
-/// 使用 `binary_codec` 的 `decode_value_from_bytes` 逐条解码，
-/// 直到数据耗尽或遇到无效字节。空数据返回空 Vec。
-fn decode_compact_values(data: &[u8]) -> Vec<crate::storage::pks_backend::CompactValue> {
-    if data.is_empty() {
-        return Vec::new();
-    }
-    let mut values = Vec::new();
-    let mut pos = 0;
-    while pos < data.len() {
-        match crate::storage::binary_codec::decoding::decode_value_from_bytes(&data[pos..]) {
-            Some((cv, consumed)) => {
-                values.push(cv);
-                pos += consumed;
-            }
-            None => break,
-        }
-    }
-    values
 }
 
 impl RaftStateMachine for PksDbStateMachine {

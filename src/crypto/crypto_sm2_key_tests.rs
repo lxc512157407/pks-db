@@ -53,8 +53,9 @@ fn from_private_key_roundtrips_exported_key() {
     let original = Sm2KeyPair::generate().expect("生成密钥对应成功");
     let priv_bytes = original.export_private_key();
 
-    // Act
-    let restored = Sm2KeyPair::from_private_key(&priv_bytes).expect("恢复密钥对应成功");
+    // Act — export_private_key 返回 Zeroizing<[u8;32]>，from_private_key 需 &[u8]，
+    // 通过 deref 强制转换：&priv_bytes[..] 取切片引用
+    let restored = Sm2KeyPair::from_private_key(&priv_bytes[..]).expect("恢复密钥对应成功");
 
     // Assert — 公钥字节应完全一致
     assert_eq!(
@@ -63,8 +64,8 @@ fn from_private_key_roundtrips_exported_key() {
         "恢复的公钥应与原始公钥一致"
     );
     assert_eq!(
-        restored.export_private_key(),
-        priv_bytes,
+        *restored.export_private_key(),
+        *priv_bytes,
         "恢复的私钥应与导出的私钥一致"
     );
 }

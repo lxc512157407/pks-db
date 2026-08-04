@@ -18,19 +18,13 @@
 //! 实现：
 //!   使用 crossbeam channel 做无锁队列，后台线程批量 fsync
 
-pub mod checkpoint;
 pub mod group_commit;
 pub mod group_commit_batch;
 pub mod group_commit_io;
 pub mod reader;
-pub mod recovery;
 pub mod types;
-pub mod wal_manager;
 
 // 重新导出公共 API
-pub use checkpoint::{CheckpointDirtyPage, CheckpointTxn, decode_checkpoint, encode_checkpoint};
 pub use group_commit::GroupCommitWal;
 pub use reader::WalReader;
-pub use recovery::AriesRecovery;
 pub use types::{WalConfig, WalEntry, WalOpType};
-pub use wal_manager::WalTxnManager;

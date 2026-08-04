@@ -262,3 +262,43 @@ fn skip_object_values_depth(bytes: &[u8], depth: u32) -> Option<usize> {
     }
     Some(pos)
 }
+
+/// 从连续二进制流解码 `CompactValue[]`
+///
+/// 用于 WAL entry.data 的解码：`insert_binary` / `update_binary` 等路径
+/// 将 `&[CompactValue]` 逐条序列化拼接成一段字节流，此函数做逆运算——
+/// 逐条调用 `decode_value_from_bytes` 直到数据耗尽或遇到无效字节。
+///
+/// 空数据返回空 Vec（合法场景：Delete 操作 / 无字段的 Insert）。
+///
+/// **统一编解码**：单机引擎 WAL 路径与分布式 Raft apply 路径均用此格式，
+/// 不再有 `PaxWalEntry` 的独立编解码（已随 `pax_wal` 模块删除）。
+pub fn decode_compact_values(data: &[u8]) -> Vec<CompactValue> {
+    if data.is_empty() {
+        return Vec::new();
+    }
+    let mut values = Vec::new();
+    let mut pos = 0;
+    while pos < data.len() {
+        match decode_value_from_bytes(&data[pos..]) {
+            Some((cv, consumed)) => {
+                values.push(cv);
+                pos += consumed;
+            }
+            None => break,
+        }
+    }
+    values
+}
+
+/// 将 `&[CompactValue]` 编码为连续二进制流（`decode_compact_values` 的逆运算）
+///
+/// 用于 WAL entry.data 的编码：DML 路径把行数据序列化后存入 `WalEntry.data`。
+/// 每个值用 `encode_value_to_bytes` 逐条拼接。
+pub fn encode_compact_values(values: &[CompactValue]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(values.len() * 16);
+    for val in values {
+        crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+    }
+    buf
+}

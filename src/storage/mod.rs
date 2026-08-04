@@ -39,7 +39,6 @@ pub mod pax_compress;
 pub mod pax_double_buffer;
 pub mod pax_incremental;
 pub mod pax_parallel;
-pub mod pax_wal;
 pub mod pipeline;
 pub mod pipeline_condition;
 pub mod pipeline_core;
@@ -94,7 +93,6 @@ pub use pax_incremental::{
     BlockDirtyMap, DoubleBuffer, DoubleBufferState, IncrementalCheckpoint, IncrementalStats,
 };
 pub use pax_parallel::{adaptive_threshold, parallel_scan_blocks, parallel_scan_filtered_blocks};
-pub use pax_wal::{ChangeNotification, ChangeSubscriber, PaxWalEntry, PaxWalManager, PaxWalOp};
 pub use pks_backend::{Row, StorageBackend};
 pub use planner::{QueryPlan, QueryPlanner};
 pub use region::{RegionManager, RegionMeta, RegionState, StripeStats, ZoneMapCondition};
@@ -143,9 +141,6 @@ mod alt_index_index_tests;
 
 #[cfg(test)]
 mod alt_index_manager_tests;
-
-#[cfg(test)]
-mod aries_recovery_tests;
 
 #[cfg(test)]
 mod audit_log_helpers_tests;
@@ -565,12 +560,6 @@ mod pax_scan_filter_tests;
 mod pax_table_scan_tests;
 
 #[cfg(test)]
-mod pax_wal_manager_tests;
-
-#[cfg(test)]
-mod pax_wal_types_tests;
-
-#[cfg(test)]
 mod pdx_layout_tests;
 
 #[cfg(test)]
@@ -817,9 +806,6 @@ mod round62_storage_strategy_boundary_tests;
 mod round63_net_guard_boundary_tests;
 
 #[cfg(test)]
-mod round64_pax_wal_boundary_tests;
-
-#[cfg(test)]
 mod round66_pax_incremental_boundary_tests;
 
 #[cfg(test)]
@@ -1058,12 +1044,6 @@ mod storage_pax_incremental_double_buffer_tests;
 
 #[cfg(test)]
 mod storage_pax_parallel_tests;
-
-#[cfg(test)]
-mod storage_pax_wal_boundary_tests;
-
-#[cfg(test)]
-mod storage_pax_wal_tests;
 
 #[cfg(test)]
 mod storage_pipeline_condition_tests;
