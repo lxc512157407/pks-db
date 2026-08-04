@@ -174,6 +174,16 @@ pub struct DsqpExecutor {
     /// 事务已持写锁的表名集合（txn_id → {table}）。与 `txn_write_guards` 配合：
     /// guards 持锁，此集合做重入/自跳过判断（guards 内无表名）。
     pub(crate) held_write_tables: RwLock<HashMap<String, std::collections::HashSet<String>>>,
+    /// 🟡-2 修复：per-table 自增 ID 计数器（替代全局 `static AUTO_ID`）。
+    ///
+    /// **背景**：原全局 `AUTO_ID: AtomicU64` 让所有表共享一个计数器空间，
+    /// 导致：(1) recover_from_disk 必须 scan 全库取全局 max；(2) 分布式多 shard
+    /// 各自进程 static 互不可见，跨 shard 的 id 实际已会冲突（全局唯一由 `_pks_uid`
+    /// 承担，`id` 只需 per-table 唯一）。
+    ///
+    /// **设计**：`table_name → AtomicU64`。insert 时按表 fetch_add。
+    /// 全局唯一性由 `_pks_uid`（node + counter + epoch_ms）保证，`id` 只管物理定位。
+    pub(crate) auto_id_table: Arc<DashMap<String, AtomicU64>>,
 }
 
 impl DsqpExecutor {
@@ -245,6 +255,8 @@ impl DsqpExecutor {
             table_generations: Arc::new(DashMap::new()),
             txn_write_guards: parking_lot::Mutex::new(HashMap::new()),
             held_write_tables: RwLock::new(HashMap::new()),
+            // 🟡-2: per-table auto_id 计数器初始化为空（首次使用时按需创建）
+            auto_id_table: Arc::new(DashMap::new()),
         }
     }
 
@@ -344,6 +356,30 @@ impl DsqpExecutor {
     ) -> Self {
         self.table_generations = table_generations;
         self
+    }
+
+    /// 🟡-2: 为指定表获取下一个 auto_id（per-table 计数器）。
+    ///
+    /// 首次为某表调用时，自动创建从 1 开始的计数器。
+    /// 与全局 `_pks_uid` 独立：`_pks_uid` 管全局唯一（数据湖语义），
+    /// `id` 管物理定位（单表内唯一即可）。
+    pub fn next_auto_id(&self, table: &str) -> u64 {
+        let entry = self
+            .auto_id_table
+            .entry(table.to_string())
+            .or_insert_with(|| AtomicU64::new(1));
+        entry.fetch_add(1, Ordering::SeqCst)
+    }
+
+    /// 🟡-2: 为指定表恢复 auto_id 计数器（recover_from_disk 调用）。
+    ///
+    /// 将指定表的计数器推过已存在最大 id + 1，避免重启后 id 冲突覆盖。
+    pub fn recover_auto_id_for_table(&self, table: &str, max_existing: u64) {
+        let entry = self
+            .auto_id_table
+            .entry(table.to_string())
+            .or_insert_with(|| AtomicU64::new(1));
+        entry.fetch_max(max_existing.saturating_add(1), Ordering::SeqCst);
     }
 
     /// 注入 CDC 管理器（构造器模式，Phase 4 变更数据捕获）

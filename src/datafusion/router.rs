@@ -10,6 +10,7 @@
 
 use crate::datafusion::cache::DataFusionCache;
 use crate::datafusion::context::PksSessionContext;
+use crate::datafusion::foreign_provider::ForeignTableMeta;
 use crate::engine::PksDb;
 use crate::protocol::DsqpResponse;
 use datafusion::arrow::record_batch::RecordBatch;
@@ -464,8 +465,24 @@ impl PksSqlRouter {
                 // 并记录 last_query_at；前端可通过 /api/foreign/localize 手动触发全量本地化。
                 if let Some(first) = tables.first() {
                     if let Some(meta_handle) = self.ctx.get_foreign_table_meta(first) {
-                        if let Ok(mut meta) = meta_handle.write() {
-                            meta.last_query_at = Some(chrono::Utc::now().to_rfc3339());
+                        // 先在内存更新 last_query_at，再克隆出 meta 落盘
+                        // （落盘到 __foreign_tables，避免重启丢失）
+                        let to_persist: Option<ForeignTableMeta> = {
+                            if let Ok(mut meta) = meta_handle.write() {
+                                meta.last_query_at = Some(chrono::Utc::now().to_rfc3339());
+                                Some(meta.clone())
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(meta) = to_persist {
+                            if let Err(e) = crate::datafusion::persist_foreign_table_meta(&self.db, &meta) {
+                                tracing::warn!(
+                                    table = %first,
+                                    error = %e,
+                                    "落盘 last_query_at 失败（内存已更新，重启会丢失）"
+                                );
+                            }
                         }
                     }
                 }

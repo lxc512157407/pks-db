@@ -28,7 +28,7 @@
 
 use crate::datafusion::{
     create_version, fail_task, get_task, quote_ident, update_task_progress, update_task_status,
-    CopyEngine, CopyStats, MigrationVersion, PksSessionContext, TaskStatus, WriteMode,
+    CopyEngine, CopyStats, MigrationVersion, PksSessionContext, TaskStatus, VersionStatus, WriteMode,
 };
 use crate::engine::PksDb;
 use crate::error::PksResult;
@@ -316,6 +316,9 @@ impl MigrationExecutor {
                         created_at: Utc::now().to_rfc3339(),
                         rollback_script: version_meta.rollback_script,
                         note: Some(version_meta.note),
+                        status: VersionStatus::Active,
+                        key_range_min: stats.key_range_min,
+                        key_range_max: stats.key_range_max,
                     };
                     if let Err(e) = create_version(&self.db, &version) {
                         tracing::warn!(error = %e, version_id, "创建版本记录失败");

@@ -572,7 +572,11 @@ where
         server,
         "migration_rollback",
         &result.target_table,
-        &[("version_id", json!(result.version_id)), ("executed", json!(result.executed))],
+        &[
+            ("version_id", json!(result.version_id)),
+            ("executed", json!(result.executed)),
+            ("message", json!(result.message)),
+        ],
         if result.executed { "ok" } else { "skipped" },
         0,
     );

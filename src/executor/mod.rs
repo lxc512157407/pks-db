@@ -82,49 +82,66 @@ pub use state::DsqpExecutor;
 //   ALT_INDEXES, CAMAL_TUNERS, IDEMPOTENCY_CACHE, INDEX_REBUILD_LOCK, KG_GRAPHS,
 //   GRAPH_RAG_ENGINES, COLUMNAR_TABLES, EMBED_MANAGER, EMBED_CONFIG — 以上
 //   全部迁移至 DsqpExecutor 实例字段，支持多租户/并发测试隔离。
-// STATIC_OK: 原子计数器，线程安全递增
-static AUTO_ID: AtomicU64 = AtomicU64::new(1);
+// 🟡-2: AUTO_ID 也已移入 DsqpExecutor.auto_id_table (per-table DashMap)，
+//       recover_auto_id/current_auto_id 全局函数废弃，改用 executor 方法。
+// STATIC_OK: 原子事务ID计数器，线程安全递增
+// 分布式模式（feature=distributed）下由 HLC 全局时钟接管，见 next_txn_id()
+static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// 恢复 AUTO_ID：reopen 持久化库后，将计数器推过已存在最大 id，避免 id 冲突覆盖。
-/// 传 0 或小于当前值的值无效果（fetch_max 只增不减）。
-pub fn recover_auto_id(max_existing: u64) {
-    AUTO_ID.fetch_max(max_existing.saturating_add(1), Ordering::SeqCst);
-}
-
-/// 获取当前 AUTO_ID 值（用于持久化）
-pub fn current_auto_id() -> u64 {
-    AUTO_ID.load(Ordering::SeqCst)
-}
-
-/// 从持久化文件恢复 AUTO_ID，避免启动时全表扫描
+/// 从持久化文件恢复 per-table AUTO_ID，避免启动时全表扫描。
 ///
-/// 如果文件存在且值有效，直接恢复；否则返回 None，调用方需走全表扫描逻辑。
-pub fn load_auto_id_from_file(persist_dir: &std::path::Path) -> Option<u64> {
+/// 格式：JSON HashMap `{"table1": max_id1, "table2": max_id2}`
+/// 兼容旧格式（单值 u64 字符串）：迁移为 `{"_default": value}`。
+/// 返回 true 表示成功加载，false 表示文件不存在或格式无法解析。
+pub fn load_auto_id_from_file(executor: &DsqpExecutor, persist_dir: &std::path::Path) -> bool {
     let path = persist_dir.join("auto_id.dat");
     if !path.exists() {
-        return None;
+        return false;
     }
-    match std::fs::read_to_string(&path) {
-        Ok(content) => {
-            let val = content.trim().parse::<u64>().ok()?;
-            if val > 0 {
-                recover_auto_id(val);
-                Some(val)
-            } else {
-                None
+    let content = match std::fs::read_to_string(&path) {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+
+    // 尝试新格式：JSON HashMap
+    if let Ok(map) = serde_json::from_str::<std::collections::HashMap<String, u64>>(&content) {
+        for (table, max_id) in map {
+            if max_id > 0 {
+                executor.recover_auto_id_for_table(&table, max_id);
             }
         }
-        Err(_) => None,
+        return true;
     }
+
+    // 兼容旧格式：单值 u64 字符串
+    if let Ok(val) = content.trim().parse::<u64>() {
+        if val > 0 {
+            // 迁移：所有未显式恢复的表回退到此值
+            executor.recover_auto_id_for_table("_default", val);
+        }
+        return true;
+    }
+
+    false
 }
 
-/// 将当前 AUTO_ID 值持久化到文件
+/// 将 per-table AUTO_ID 计数器持久化到文件。
 ///
-/// 在 create_table / drop_table / insert 等变更操作后调用，确保重启后不丢失。
-pub fn save_auto_id_to_file(persist_dir: &std::path::Path) -> std::io::Result<()> {
+/// 格式：JSON HashMap `{"table1": current_max1, ...}`
+/// 在 create_table / drop_table 等变更操作后调用，确保重启后不丢失。
+pub fn save_auto_id_to_file(executor: &DsqpExecutor, persist_dir: &std::path::Path) -> std::io::Result<()> {
     let path = persist_dir.join("auto_id.dat");
-    let current = current_auto_id();
-    std::fs::write(&path, current.to_string())
+    let mut map: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    for entry in executor.auto_id_table.iter() {
+        let current = entry.value().load(Ordering::SeqCst);
+        if current > 0 {
+            map.insert(entry.key().clone(), current);
+        }
+    }
+    let json = serde_json::to_string_pretty(&map).map_err(|e| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, format!("序列化 auto_id 失败: {}", e))
+    })?;
+    crate::storage::io_util::pks_atomic_write(&path, json.as_bytes())
 }
 // STATIC_OK: 原子事务ID计数器，线程安全递增
 // 分布式模式（feature=distributed）下由 HLC 全局时钟接管，见 next_txn_id()

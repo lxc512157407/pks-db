@@ -1,9 +1,11 @@
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use super::reader::WalReader;
 use super::types::{WalConfig, WalEntry, WalOpType, WalWriteRequest};
 
 /// B38: WAL 同步写入超时（30s）—— 防止后台 fsync hang 导致调用方永久阻塞
@@ -31,11 +33,17 @@ impl GroupCommitWal {
             std::fs::create_dir_all(parent)?;
         }
 
+        // 🟠-1 修复：从已有 WAL 扫描 max lsn 作为初值，避免重启后 lsn 从 1 重来与残留 WAL 条目碰撞。
+        // 此前 `AtomicU64::new(1)` 始终从 1 开始，未 checkpoint 就重启时新条目与旧条目 lsn 重复，
+        // 导致 CDC since_lsn 拉取重复/漏取、prev_lsn Undo 链断裂。
+        // 与 RaftLogStore::open 的 read_existing 对齐（raft_log.rs:561）。
+        let seed_lsn = seed_lsn_from_existing_wal(&config.path);
+
         // B41: 改 bounded channel 利用背压限流，防止慢消费者 OOM
         // 容量 10000：足够吸收批量导入突发，同时在 fsync 落后时让生产者阻塞等待
         let (tx, rx) = crossbeam_channel::bounded::<WalWriteRequest>(10000);
         let shutdown = Arc::new(AtomicBool::new(false));
-        let lsn = Arc::new(AtomicU64::new(1));
+        let lsn = Arc::new(AtomicU64::new(seed_lsn));
 
         let wal_path = config.path.clone();
         // 铁律 3/9：阈值聚合为 BatchPolicy，消除 too_many_arguments
@@ -207,5 +215,35 @@ impl Drop for GroupCommitWal {
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+    }
+}
+
+// ===== 🟠-1 LSN 重播种辅助函数 =====
+
+/// 从已有 WAL 文件扫描 max lsn，返回 max+1 作为新 LSN 初值。
+///
+/// 若文件不存在或为空/损坏，返回 1（安全默认）。
+/// 与 RaftLogStore::open 的 read_existing 对齐（raft_log.rs:561）。
+fn seed_lsn_from_existing_wal(path: &Path) -> u64 {
+    if !path.exists() {
+        return 1;
+    }
+    match WalReader::open(path) {
+        Ok(reader) => {
+            let mut max_lsn = 0u64;
+            for entry in reader {
+                if let Ok(ref e) = entry {
+                    if e.lsn > max_lsn {
+                        max_lsn = e.lsn;
+                    }
+                }
+                // 遇到 corrupt/truncated → 停止（尾部撕裂写入安全截断）
+                if entry.is_err() {
+                    break;
+                }
+            }
+            max_lsn + 1
+        }
+        Err(_) => 1,
     }
 }

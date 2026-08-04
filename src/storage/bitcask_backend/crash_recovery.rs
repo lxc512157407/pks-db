@@ -178,6 +178,15 @@ impl BitcaskBackend {
             tracing::warn!(error = %e, "崩溃恢复后 flush 失败");
         }
 
+        // 🟠-2 修复：undo 失败(幻影行残留 / 旧值未恢复)不应静默带脏启动。
+        // 若 failed_count > 0,返回 Err 让运维介入,而非伪装成功。
+        if failed_count > 0 {
+            return Err(PksError::StorageError(format!(
+                "崩溃恢复 undo 失败: {} 条 undo 未成功(幻影行/旧值残留)，数据库带脏数据启动",
+                failed_count
+            )));
+        }
+
         tracing::info!(
             undone = undone_count,
             failed = failed_count,

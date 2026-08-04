@@ -64,6 +64,7 @@ pub mod vector;
 pub mod wal;
 pub mod zone_map;
 pub mod zset_view;
+pub mod io_util;
 
 pub use auto_embed::{
     AutoEmbedManager, DummyProvider, EmbedConfig, EmbeddingProvider, PassthroughProvider,

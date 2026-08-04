@@ -154,6 +154,10 @@ pub struct RaftLogStore {
     shutdown: Arc<AtomicBool>,
     /// 已 fsync 到的最后一个 index（原子读取）
     synced_index: Arc<AtomicU64>,
+    /// 🟠-3: index → term 映射（持久化 index 的 term 记录）。
+    /// Follower 的 handle_append_entries 用此映射做 prevLogTerm 一致性检查，
+    /// 防止日志分叉（不同 term 的冲突条目被错误接受）。
+    term_for_index: parking_lot::Mutex<HashMap<u64, u64>>,
 }
 
 impl RaftLogStore {
@@ -169,8 +173,8 @@ impl RaftLogStore {
         std::fs::create_dir_all(dir)?;
         let path = dir.join("raft_log.dat");
 
-        // 读取已有日志，找到最大 index
-        let (next_index, _existing) = Self::read_existing(&path)?;
+        // 读取已有日志，找到最大 index + 重建 index→term 映射（🟠-3）
+        let (next_index, existing) = Self::read_existing(&path)?;
 
         let file = OpenOptions::new()
             .create(true)
@@ -207,6 +211,8 @@ impl RaftLogStore {
             handle: Some(handle),
             shutdown,
             synced_index,
+            // 🟠-3: 用 read_existing 返回的映射初始化
+            term_for_index: parking_lot::Mutex::new(existing),
         })
     }
 
@@ -329,6 +335,14 @@ impl RaftLogStore {
             self.next_index = last.index + 1;
         }
 
+        // 🟠-3: 更新 index→term 映射（持久化条目的 term 记录）
+        {
+            let mut map = self.term_for_index.lock();
+            for entry in entries {
+                map.insert(entry.index, entry.term);
+            }
+        }
+
         // 4. fsync 策略
         if wait_fsync {
             let last_index = entries.last().map(|e| e.index).unwrap_or(0);
@@ -395,6 +409,12 @@ impl RaftLogStore {
     /// 已 fsync 到的最后 index
     pub fn synced_index(&self) -> u64 {
         self.synced_index.load(Ordering::SeqCst)
+    }
+
+    /// 🟠-3: 查询指定 index 的 term（Follower prevLogTerm 一致性检查用）。
+    /// 返回 None 表示该 index 不存在于本地日志中。
+    pub fn term_for_index(&self, index: u64) -> Option<u64> {
+        self.term_for_index.lock().get(&index).copied()
     }
 
     // ─── 序列化 ──────────────────────────────────────────────────────
@@ -587,6 +607,15 @@ impl RaftLogStore {
         // 2. 读取保留的条目（index < from_index）
         let all = Self::read_all_entries(&self.path)?;
         let kept: Vec<&RaftLogEntry> = all.iter().filter(|e| e.index < from_index).collect();
+
+        // 🟠-3: 重建 term_for_index 映射（截断后仅含保留条目）
+        {
+            let mut map = self.term_for_index.lock();
+            map.clear();
+            for entry in &kept {
+                map.insert(entry.index, entry.term);
+            }
+        }
 
         // 3. 重写文件
         self.file.get_ref().sync_all()?;

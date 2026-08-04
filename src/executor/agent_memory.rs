@@ -6,13 +6,12 @@
 //! 3. Remember：短期/长期记忆存储
 //! 4. Recall：基于 BM25 的记忆检索
 
-use super::{AUTO_ID, DsqpExecutor};
+use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::agent_memory;
 use serde_json::json;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 
 impl DsqpExecutor {
     /// 注册观察者（Push 模式 - 事件自动写入 push 队列，客户端通过 push action 拉取）
@@ -104,7 +103,8 @@ impl DsqpExecutor {
         let mem =
             agent_memory::create_memory(&content, memory_type.clone(), importance, req.data_map());
 
-        let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
+        // 🟡-2: per-table auto_id（替代全局 AUTO_ID）
+        let key = self.next_auto_id(&req.table) as i64;
         let mut values = HashMap::new();
         values.insert("id".into(), json!(mem.id));
         values.insert("content".into(), json!(content));

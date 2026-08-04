@@ -360,15 +360,16 @@ impl PksDbBuilder {
                     .map(|p| p.join("2pc_commit.log"))
                     .unwrap_or_else(|| std::path::PathBuf::from("2pc_commit.log"));
 
-                // 构造 TwoPhaseCoordinator
+                // 🟡-3 修复：临时 CommitLog 创建失败也应返回 Err 而非 panic。
+                // 磁盘满 / 容器只读 / 权限不足是生产常见场景（非极端），build() 已返回
+                // PksResult，调用方可以处理错误。此前 expect 会导致进程崩溃。
                 let commit_log = Arc::new(crate::distributed::two_phase::CommitLog::open(&commit_log_path)
-                    .unwrap_or_else(|e| {
+                    .or_else(|e| {
                         tracing::warn!(error = %e, path = ?commit_log_path, "打开 2PC CommitLog 失败，跨分片事务将无法持久化");
-                        // 失败时用 /dev/null 等价物（内存临时目录），保证不阻塞启动
                         crate::distributed::two_phase::CommitLog::open(
                             std::env::temp_dir().join(format!("pks-2pc-{}.log", std::process::id())),
-                        ).expect("临时 CommitLog 创建失败")
-                    }));
+                        )
+                    })?);
                 let local_handle = Arc::new(
                     crate::distributed::remote_backend::LocalBackendHandle::new(
                         Arc::clone(&local_storage) as Arc<dyn StorageBackend>,

@@ -1,4 +1,3 @@
-use super::AUTO_ID;
 /// 插入模块 - 负责处理 Insert 和 Upsert 操作
 ///
 /// 职责：
@@ -16,7 +15,6 @@ use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::bm25::TextPostingIndex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 
 impl DsqpExecutor {
     /// 执行插入操作（批量优化）
@@ -68,16 +66,15 @@ impl DsqpExecutor {
                 }
             }
 
-            // 优先使用用户提供的主键值；未提供时回退 AUTO_ID
-            // 安全修复：只计算一次 key 并复用。原实现计算了两次（第65行用于检查，
-            // 第84行用于插入），AUTO_ID 路径每次 fetch_add 消耗不同 ID，导致：
-            // 1) 每行浪费一个 ID（ID 序列出现空洞）
-            // 2) 检查用的 key 和实际插入的 key 不同，重复检查无意义
+            // 优先使用用户提供的主键值；未提供时回退 per-table AUTO_ID
+            // 🟡-2: 改为 per-table 计数器（替代全局 AUTO_ID）。
+            // 全局唯一由 _pks_uid 承担，id 只需单表内唯一。
+            // 安全修复：只计算一次 key 并复用（原实现计算两次，浪费 ID + 检查/插入 key 不一致）。
             let key = pk_field_name
                 .as_ref()
                 .and_then(|pk| row_data.get(pk))
                 .and_then(|v| v.as_i64())
-                .unwrap_or_else(|| AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64);
+                .unwrap_or_else(|| self.next_auto_id(&req.table) as i64);
 
             // 检查主键是否已存在（仅对用户提供的主键值有意义）
             if pk_field_name.is_some()

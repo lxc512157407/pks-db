@@ -277,6 +277,12 @@ pub struct PksDbStateMachine {
     /// 由 executor 共享注入；None 时跳过（分布式未启用 / 单节点）。
     table_generations:
         parking_lot::Mutex<Option<Arc<dashmap::DashMap<String, Arc<AtomicU64>>>>>,
+    /// 🟠-2 修复：快照生成写冻结锁。
+    ///
+    /// `create_snapshot` 持有期间阻止 `apply_wal_entry` 修改 storage，
+    /// 保证逐表 scan_raw 读到同一逻辑时间点的全量视图（跨表一致性）。
+    /// create_snapshot 频率低（日志压缩时触发），apply 每次仅短暂持锁，开销可忽略。
+    snapshot_freeze: parking_lot::Mutex<()>,
 }
 
 impl PksDbStateMachine {
@@ -287,6 +293,8 @@ impl PksDbStateMachine {
             applied_index: AtomicU64::new(0),
             invalidate_hook: parking_lot::Mutex::new(None),
             table_generations: parking_lot::Mutex::new(None),
+            // 🟠-2: 快照冻结锁初始化为未锁定
+            snapshot_freeze: parking_lot::Mutex::new(()),
         }
     }
 
@@ -371,16 +379,21 @@ impl PksDbStateMachine {
         let mut is_dml = false;
         match entry.op_type {
             WalOpType::Insert => {
+                // 🟠-2: create_snapshot 持有 snapshot_freeze 锁期间,此处阻塞,
+                // 保证 snapshot 逐表 scan_raw 读到全量一致视图。
+                let _freeze_guard = self.snapshot_freeze.lock();
                 let values = decode_compact_values(&entry.data);
                 self.storage.insert_binary(&entry.table, entry.key, &values)?;
                 is_dml = true;
             }
             WalOpType::Update => {
+                let _freeze_guard = self.snapshot_freeze.lock();
                 let values = decode_compact_values(&entry.data);
                 self.storage.update_binary(&entry.table, entry.key, &values)?;
                 is_dml = true;
             }
             WalOpType::Delete => {
+                let _freeze_guard = self.snapshot_freeze.lock();
                 self.storage.delete_binary(&entry.table, entry.key)?;
                 is_dml = true;
             }
@@ -472,6 +485,11 @@ impl RaftStateMachine for PksDbStateMachine {
     fn create_snapshot(&self) -> PksResult<Snapshot> {
         let index = self.applied_index.load(Ordering::SeqCst);
         let term = self.applied_term.load(Ordering::SeqCst);
+
+        // 🟠-2 修复：快照生成期间冻结 storage 写入，保证全表 scan_raw 读到同一逻辑时间点。
+        // create_snapshot 频率低（日志压缩时触发），持有时间 ~scan 全表耗时（秒级）。
+        // 正常 DML apply 每次仅短暂持锁（单次 insert/update/delete），开销可忽略。
+        let _freeze_guard = self.snapshot_freeze.lock();
 
         // 序列化全表数据为二进制快照
         // 格式：[table_count: u32] [对每个表: name_len(u32) name(utf8) row_count(u32) [key(i64) val_len(u32) val(bytes)]...]

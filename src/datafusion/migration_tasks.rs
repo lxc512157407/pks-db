@@ -121,6 +121,43 @@ impl TaskStatus {
 /// `__migration_versions` 系统表名。
 pub const SYS_MIGRATION_VERSIONS: &str = "__migration_versions";
 
+/// 迁移版本状态。
+///
+/// 状态机：`Active` →（回滚）→ `RolledBack`（终态，不可再变更）。
+/// 已回滚的版本再次回滚会被拒绝（防止重复删除）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionStatus {
+    /// 活跃（导入完成，可回滚）。
+    #[default]
+    Active,
+    /// 已回滚（回滚执行过的终态）。
+    RolledBack,
+}
+
+impl VersionStatus {
+    /// 字符串表示（持久化用）。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            VersionStatus::Active => "active",
+            VersionStatus::RolledBack => "rolled_back",
+        }
+    }
+
+    /// 从字符串解析（未知值回退为 Active）。
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "rolled_back" => VersionStatus::RolledBack,
+            _ => VersionStatus::Active,
+        }
+    }
+
+    /// 是否已回滚（终态）。
+    pub fn is_rolled_back(&self) -> bool {
+        matches!(self, VersionStatus::RolledBack)
+    }
+}
+
 /// 迁移版本记录（每次成功导入生成一条）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MigrationVersion {
@@ -140,10 +177,19 @@ pub struct MigrationVersion {
     pub rows_skipped: i64,
     /// 版本时间（RFC3339）。
     pub created_at: String,
-    /// 回滚脚本（可选，用于回滚该版本）。
+    /// 回滚脚本（可选，用于精确 key 区间不可用时的兜底回滚）。
     pub rollback_script: Option<String>,
     /// 备注。
     pub note: Option<String>,
+    /// 版本状态（Active / RolledBack）。
+    #[serde(default)]
+    pub status: VersionStatus,
+    /// 本次写入的自增主键区间下界（最负值）。精确回滚按此区间逐 key 删除。
+    #[serde(default)]
+    pub key_range_min: Option<i64>,
+    /// 本次写入的自增主键区间上界（最接近 0 的值）。
+    #[serde(default)]
+    pub key_range_max: Option<i64>,
 }
 
 fn versions_entity_def() -> EntityDef {
@@ -160,6 +206,9 @@ fn versions_entity_def() -> EntityDef {
             FieldDef { name: "created_at".into(), field_type: FieldType::String, ..Default::default() },
             FieldDef { name: "rollback_script".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
             FieldDef { name: "note".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
+            FieldDef { name: "status".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef { name: "key_range_min".into(), field_type: FieldType::I64, nullable: true, ..Default::default() },
+            FieldDef { name: "key_range_max".into(), field_type: FieldType::I64, nullable: true, ..Default::default() },
         ],
         ..Default::default()
     }
@@ -227,12 +276,16 @@ pub struct RollbackResult {
     pub message: String,
 }
 
-/// 回滚指定版本。
+/// 回滚指定版本——优先用精确 key 区间逐行删除，回退到 rollback_script。
 ///
-/// 载入版本记录，若 `rollback_script` 存在则经 DataFusion 会话执行（通常是 DELETE FROM ...），
-/// 否则返回 `executed=false` 并说明原因。
+/// 回滚策略（按安全优先级）：
+/// 1. **精确 key 区间删除**（推荐）：版本记录了 `key_range_min/max` 时，遍历该区间
+///    逐 key 调 `storage.delete`，只删本次导入写入的行，不影响其它版本/手动写入的数据。
+/// 2. **回滚脚本兜底**：无 key 区间时（旧版本记录），执行 `rollback_script`（通常是
+///    `DELETE FROM ... WHERE ...`，正确性由生成方保证）。
+/// 3. 无任何回滚信息 → 返回 `executed=false`。
 ///
-/// 注意：回滚脚本的正确性由创建版本时的调用方保证（应在导入前生成与导入逆操作匹配的脚本）。
+/// 回滚成功后版本状态置为 `RolledBack`（终态，防重复回滚）。
 pub async fn rollback_version(
     db: &PksDb,
     ctx: &crate::datafusion::PksSessionContext,
@@ -250,6 +303,62 @@ pub async fn rollback_version(
         }
     };
 
+    // 防重复回滚：已回滚的版本不可再回滚
+    if version.status.is_rolled_back() {
+        return Ok(RollbackResult {
+            version_id: version.version_id.clone(),
+            target_table: version.target_table.clone(),
+            executed: false,
+            message: "该版本已回滚（终态，不可重复回滚）".into(),
+        });
+    }
+
+    // 策略 1：精确 key 区间删除（最安全，只删本次写入的行）
+    if let (Some(min), Some(max)) = (version.key_range_min, version.key_range_max) {
+        if min > max {
+            // 区间非法（min 应是最负值），记录后继续尝试脚本回滚
+            tracing::warn!(version_id, min, max, "key_range_min > key_range_max，区间非法");
+        } else {
+            // 安全防护：区间异常大时拒绝（防误删全表）
+            let range_span = max - min + 1;
+            if range_span > 10_000_000 {
+                return Ok(RollbackResult {
+                    version_id: version.version_id.clone(),
+                    target_table: version.target_table.clone(),
+                    executed: false,
+                    message: format!(
+                        "key 区间跨度过大（{range_span}，上限 10_000_000），疑似数据错误，拒绝回滚"
+                    ),
+                });
+            }
+            let storage = db.storage();
+            // 获取表写锁，防回滚期间有并发写入
+            let _guard = db.executor.acquire_write_lock(&version.target_table, None).map_err(|e| {
+                crate::error::PksError::StorageError(format!("回滚获取表写锁失败: {e}"))
+            })?;
+            let mut deleted = 0i64;
+            for key in min..=max {
+                // 预检查存在性：降级逐行写入时某些 key 可能不存在（被跳过），
+                // delete_binary 对不存在 key 是静默 Ok，这里用 get 确保计数准确。
+                if storage.get(&version.target_table, key)?.is_some() {
+                    storage.delete_binary(&version.target_table, key)?;
+                    deleted += 1;
+                }
+            }
+            // 回写状态为 RolledBack
+            mark_version_rolled_back(db, &version.version_id)?;
+            return Ok(RollbackResult {
+                version_id: version.version_id.clone(),
+                target_table: version.target_table.clone(),
+                executed: true,
+                message: format!(
+                    "已精确回滚：删除 {deleted} 行（key 区间 [{min}, {max}]），版本标记为已回滚"
+                ),
+            });
+        }
+    }
+
+    // 策略 2：回滚脚本兜底（旧版本无 key 区间时）
     let script = match &version.rollback_script {
         Some(s) if !s.trim().is_empty() => s.clone(),
         _ => {
@@ -257,22 +366,46 @@ pub async fn rollback_version(
                 version_id: version.version_id.clone(),
                 target_table: version.target_table.clone(),
                 executed: false,
-                message: "该版本未记录回滚脚本，无法回滚".into(),
+                message: "该版本未记录 key 区间或回滚脚本，无法回滚".into(),
             });
         }
     };
+
+    tracing::warn!(
+        version_id,
+        script = %script,
+        "版本无 key 区间，回退到 rollback_script（注意：整表 DELETE 会影响其它版本数据）"
+    );
 
     // 执行回滚脚本（通常是 DELETE FROM <table> WHERE ...）
     ctx.sql(&script).await.map_err(|e| {
         crate::error::PksError::StorageError(format!("回滚脚本执行失败: {e}"))
     })?;
 
+    // 回写状态为 RolledBack
+    mark_version_rolled_back(db, &version.version_id)?;
+
     Ok(RollbackResult {
         version_id: version.version_id.clone(),
         target_table: version.target_table.clone(),
         executed: true,
-        message: format!("已执行回滚脚本（影响 {} 行导入数据）", version.rows_processed),
+        message: format!(
+            "已执行回滚脚本（影响 {} 行导入数据），版本标记为已回滚",
+            version.rows_processed
+        ),
     })
+}
+
+/// 把指定版本的状态更新为 `RolledBack`。
+fn mark_version_rolled_back(db: &PksDb, version_id: &str) -> PksResult<()> {
+    let mut version = match get_version(db, version_id)? {
+        Some(v) => v,
+        None => return Ok(()), // 版本已被并发删除，幂等返回
+    };
+    version.status = VersionStatus::RolledBack;
+    let key = crate::datafusion::mapping_engine::stable_str_key(&version.version_id);
+    let values = version_to_values(&version);
+    db.storage().insert(SYS_MIGRATION_VERSIONS, key, values)
 }
 
 fn version_to_values(version: &MigrationVersion) -> HashMap<String, serde_json::Value> {
@@ -288,6 +421,9 @@ fn version_to_values(version: &MigrationVersion) -> HashMap<String, serde_json::
         ("created_at".into(), json!(version.created_at)),
         ("rollback_script".into(), version.rollback_script.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
         ("note".into(), version.note.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
+        ("status".into(), json!(version.status.as_str())),
+        ("key_range_min".into(), version.key_range_min.map(|v| json!(v)).unwrap_or(serde_json::Value::Null)),
+        ("key_range_max".into(), version.key_range_max.map(|v| json!(v)).unwrap_or(serde_json::Value::Null)),
     ])
 }
 
@@ -298,7 +434,8 @@ fn values_to_version(map: &HashMap<String, CompactValue>) -> PksResult<Migration
             if v.is_null() { None } else { v.as_str().map(|s| s.to_string()) }
         })
     };
-    let get_i64 = |k: &str| map.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+    let get_i64 = |k: &str| map.get(k).and_then(|v| v.as_i64());
+    let get_opt_i64 = |k: &str| map.get(k).and_then(|v| v.as_i64());
 
     Ok(MigrationVersion {
         version_id: get_str("version_id"),
@@ -306,11 +443,14 @@ fn values_to_version(map: &HashMap<String, CompactValue>) -> PksResult<Migration
         target_table: get_str("target_table"),
         source: get_str("source"),
         write_mode: get_str("write_mode"),
-        rows_processed: get_i64("rows_processed"),
-        rows_skipped: get_i64("rows_skipped"),
+        rows_processed: get_i64("rows_processed").unwrap_or(0),
+        rows_skipped: get_i64("rows_skipped").unwrap_or(0),
         created_at: get_str("created_at"),
         rollback_script: get_opt_str("rollback_script"),
         note: get_opt_str("note"),
+        status: VersionStatus::from_str(&get_str("status")),
+        key_range_min: get_opt_i64("key_range_min"),
+        key_range_max: get_opt_i64("key_range_max"),
     })
 }
 

@@ -72,6 +72,11 @@ pub struct CopyStats {
     pub rows_skipped: i64,
     /// 复制耗时（秒）。
     pub elapsed_secs: f64,
+    /// 本次写入的自增主键区间下界（最负值，如 -200）。
+    /// 用于精确回滚——按此区间逐 key 删除即可，不影响其它版本数据。
+    pub key_range_min: Option<i64>,
+    /// 本次写入的自增主键区间上界（最接近 0 的值，如 -1）。
+    pub key_range_max: Option<i64>,
 }
 
 /// 校验 WHERE condition 字符串——防止 SQL 注入。
@@ -360,6 +365,9 @@ impl<'a> CopyEngine<'a> {
         let mut skipped = 0i64; // 本次跳过的行数（断点续传已写部分）
         let mut written = 0i64; // 本次实际写入的行数
         let mut skipped_errors = 0i64; // 本次因类型转换错误跳过的行数
+        // 追踪本次写入的自增主键区间，用于精确回滚（rollback_version 按 key 逐行删除）。
+        let mut key_range_min: Option<i64> = None; // 最负值（如 -500）
+        let mut key_range_max: Option<i64> = None; // 最接近 0 的值（如 -1）
 
         // 行级缓冲：累积到 batch_size 行后 flush 一次，保留写入批量化。
         let mut buffer: Vec<RecordBatch> = Vec::new();
@@ -413,6 +421,8 @@ impl<'a> CopyEngine<'a> {
                     rows_in_source: 0,
                     rows_skipped: skipped_errors,
                     elapsed_secs: start.elapsed().as_secs_f64(),
+                    key_range_min,
+                    key_range_max,
                 });
             }
 
@@ -469,6 +479,17 @@ impl<'a> CopyEngine<'a> {
                 &rows_with_keys,
                 mode,
             )?;
+            // 更新本次写入的 key 区间（rows_with_keys 已按 key 升序排列：最负在前）。
+            // 用于精确回滚——只删本次写入的 key，不影响其它版本数据。
+            if ok > 0 {
+                if let Some(first_key) = rows_with_keys.first().map(|(k, _)| *k) {
+                    key_range_min = Some(key_range_min.map_or(first_key, |m| m.min(first_key)));
+                }
+                // 最后一个成功写入的 key（逐行降级时未必是最后一行，用近似末值即可，回滚时按区间扫描会精确判断存在性）
+                if let Some(last_key) = rows_with_keys.last().map(|(k, _)| *k) {
+                    key_range_max = Some(key_range_max.map_or(last_key, |m| m.max(last_key)));
+                }
+            }
             written += ok;
             skipped_errors += fail;
             on_progress(start_offset + written + skipped_errors); // 上报全局累计已处理行数
@@ -490,6 +511,12 @@ impl<'a> CopyEngine<'a> {
             || condition.trim().eq_ignore_ascii_case("true");
         if is_full_copy {
             let now = chrono::Utc::now().to_rfc3339();
+            // 保留 router 之前可能写入的 last_query_at（避免复制时把它清空）。
+            let existing_last_query = self
+                .session
+                .get_foreign_table_meta(pks_table)
+                .and_then(|h| h.read().ok().map(|m| m.last_query_at.clone()))
+                .flatten();
             let meta = ForeignTableMeta {
                 source_id: pks_table.into(),
                 source_table: external_table.into(),
@@ -498,7 +525,7 @@ impl<'a> CopyEngine<'a> {
                 localized: is_full_copy,
                 rows_copied: start_offset + written,
                 row_count: start_offset + written,
-                last_query_at: None,
+                last_query_at: existing_last_query,
                 last_copy_at: Some(now.clone()),
             };
             if let Err(e) = persist_foreign_table_meta(self.db, &meta) {
@@ -519,6 +546,8 @@ impl<'a> CopyEngine<'a> {
             rows_in_source: source_row_count,
             rows_skipped: skipped_errors,
             elapsed_secs: start.elapsed().as_secs_f64(),
+            key_range_min,
+            key_range_max,
         })
     }
 
@@ -654,6 +683,9 @@ impl<'a> CopyEngine<'a> {
             }
         }
 
+        // 2b. 校验 condition 防 SQL 注入（与 copy_cancellable:305 对齐）
+        validate_condition(condition)?;
+
         // 3. 执行 SELECT 获取外部数据（A2 真流式）
         let sql = format!("SELECT * FROM {} WHERE {}", external_table, condition);
 
@@ -678,6 +710,9 @@ impl<'a> CopyEngine<'a> {
         let batch_size = self.batch_size.max(1);
         let mut total_rows = 0i64;
         let mut total_skipped = 0i64;
+        // 追踪本次写入的自增主键区间，用于精确回滚。
+        let mut key_range_min: Option<i64> = None;
+        let mut key_range_max: Option<i64> = None;
 
         // 行级缓冲：累积到 batch_size 行后 flush 一次。
         let mut buffer: Vec<RecordBatch> = Vec::new();
@@ -719,6 +754,15 @@ impl<'a> CopyEngine<'a> {
             // 写入：整批失败时降级为逐行写入，隔离错误行
             let (ok, fail) =
                 Self::write_batch_isolating_errors(storage.as_ref(), pks_table, &rows_with_keys, mode)?;
+            // 更新 key 区间
+            if ok > 0 {
+                if let Some(first_key) = rows_with_keys.first().map(|(k, _)| *k) {
+                    key_range_min = Some(key_range_min.map_or(first_key, |m| m.min(first_key)));
+                }
+                if let Some(last_key) = rows_with_keys.last().map(|(k, _)| *k) {
+                    key_range_max = Some(key_range_max.map_or(last_key, |m| m.max(last_key)));
+                }
+            }
             total_rows += ok;
             total_skipped += fail;
             // 进度回调：上报累计已写入行数
@@ -728,6 +772,12 @@ impl<'a> CopyEngine<'a> {
         // 5. 更新本地化进度（__foreign_tables 系统表 + 内存 DashMap）
         let is_full_copy = condition.trim() == "1=1" || condition.trim().eq_ignore_ascii_case("true");
         let now = chrono::Utc::now().to_rfc3339();
+        // 保留 router 之前可能写入的 last_query_at（避免复制时把它清空）。
+        let existing_last_query = self
+            .session
+            .get_foreign_table_meta(pks_table)
+            .and_then(|h| h.read().ok().map(|m| m.last_query_at.clone()))
+            .flatten();
         let meta = ForeignTableMeta {
             source_id: pks_table.into(),
             source_table: external_table.into(),
@@ -736,7 +786,7 @@ impl<'a> CopyEngine<'a> {
             localized: is_full_copy,
             rows_copied: total_rows,
             row_count: if is_full_copy { total_rows } else { 0 },
-            last_query_at: None,
+            last_query_at: existing_last_query,
             last_copy_at: Some(now.clone()),
         };
 
@@ -768,6 +818,8 @@ impl<'a> CopyEngine<'a> {
             },
             rows_skipped: total_skipped,
             elapsed_secs: elapsed,
+            key_range_min,
+            key_range_max,
         })
     }
 

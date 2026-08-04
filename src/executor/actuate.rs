@@ -11,12 +11,11 @@
 //! - 真实副作用：写入存储 / 发送网络请求，禁止返回 "simulated"
 
 use super::actuate_helpers::now_secs;
-use super::{AUTO_ID, DsqpExecutor};
+use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 
 /// 动作类型枚举
 #[derive(Debug, Clone)]
@@ -124,7 +123,8 @@ impl DsqpExecutor {
             .unwrap_or_default();
 
         let now = now_secs();
-        let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
+        // 🟡-2: per-table auto_id（替代全局 AUTO_ID）
+        let key = self.next_auto_id("trigger_log") as i64;
 
         let mut values = HashMap::new();
         values.insert("id".into(), json!(key));
@@ -165,7 +165,8 @@ impl DsqpExecutor {
         let message = payload.get("message").cloned().unwrap_or(Value::Null);
         let recipient = payload.get("recipient").cloned().unwrap_or(Value::Null);
         let now = now_secs();
-        let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
+        // 🟡-2: per-table auto_id（替代全局 AUTO_ID）
+        let key = self.next_auto_id("notification_log") as i64;
 
         let mut values = HashMap::new();
         values.insert("id".into(), json!(key));
@@ -245,7 +246,8 @@ impl DsqpExecutor {
         }
 
         let now = now_secs();
-        let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
+        // 🟡-2: per-table auto_id（替代全局 AUTO_ID）
+        let key = self.next_auto_id("script_log") as i64;
 
         let mut values = HashMap::new();
         values.insert("id".into(), json!(key));

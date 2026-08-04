@@ -67,19 +67,12 @@ pub fn save_entity_graph(
 
     // F3: 原子写入 — 先写临时文件再 rename，避免写入中途崩溃导致 entity_graph.json
     // 半写损坏（重启 load_entity_graph 解析失败 → 全部 schema 丢失）。
-    // 复用 executor/backup_ops.rs 的 tmp+rename 范式：临时文件必须与目标在同一目录
-    // （同一文件系统）才能保证 rename 的原子性。
-    let tmp_path = schema_dir.join("entity_graph.json.tmp");
-    if let Err(e) = std::fs::write(&tmp_path, &json) {
+    // 🟠-1 修复：使用 pks_atomic_write 封装 write→sync_all→rename→sync_all(dir)
+    // 保证 rename 前数据已落盘（POSIX rename 不保证 file data 先于目录项持久化）。
+    // 🟡-1 修复：tmp 文件名嵌入 PID + ThreadId，避免并发 DDL 写同一 tmp 文件导致覆盖。
+    if let Err(e) = crate::storage::io_util::pks_atomic_write(&path, json.as_bytes()) {
         return Err(crate::error::PksError::IoError(format!(
-            "写入 entity_graph.json.tmp 失败: {}",
-            e
-        )));
-    }
-    if let Err(e) = std::fs::rename(&tmp_path, &path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(crate::error::PksError::IoError(format!(
-            "原子替换 entity_graph.json 失败: {}",
+            "原子写入 entity_graph.json 失败: {}",
             e
         )));
     }

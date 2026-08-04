@@ -673,8 +673,18 @@ impl ReplicationCoordinator {
             return Ok(1); // 只有 Leader 自己
         }
 
+        // 🟠-3 修复：prev_log_term 不再简化假设为当前 term，而是从本地日志查真实 term。
+        // 日志分叉场景下（分区+选举），同一 index 可能有不同 term 的条目，
+        // prevLogTerm 检查是 Raft 防止冲突的核心机制。
         let prev_log_index = entries.first().map(|e| e.index).unwrap_or(1) - 1;
-        let prev_log_term = term; // 简化：假设 prev_log_term == current_term
+        let prev_log_term = if prev_log_index == 0 {
+            0
+        } else if let Some(ref store) = self.log_store {
+            store.lock().term_for_index(prev_log_index).unwrap_or(term)
+        } else {
+            // 无 log_store（纯内存模式）：回退到原简化假设
+            term
+        };
 
         let leader_commit = self.inner.lock().commit_index;
 
@@ -840,7 +850,28 @@ impl ReplicationCoordinator {
         };
         inner.role = NodeRole::Follower;
         inner.known_leader = Some(request.leader_id);
-        let prev_ok = request.prev_log_index <= inner.commit_index;
+
+        // 🟠-3 修复：prevLogIndex/prevLogTerm 一致性检查。
+        // 此前仅比较 index（prev_log_index <= commit_index），不查 term，导致日志分叉场景下
+        // Follower 错误接受冲突条目。改为：
+        // 1. prev_log_index == 0：Follower 空日志，视为匹配（Leader 从头开始重传）
+        // 2. prev_log_index <= commit_index：已 commit 的条目 term 隐含匹配（Raft 保证已 commit 不可撤）
+        // 3. prev_log_index > commit_index：必须查本地 term_for_index 与 request.prev_log_term 比较
+        let prev_ok = {
+            if request.prev_log_index == 0 {
+                true
+            } else if request.prev_log_index <= inner.commit_index {
+                true
+            } else if let Some(ref store) = self.log_store {
+                match store.lock().term_for_index(request.prev_log_index) {
+                    Some(local_term) => local_term == request.prev_log_term,
+                    None => false,
+                }
+            } else {
+                // 无 log_store（纯内存模式）：回退到原 index-only 检查
+                request.prev_log_index <= inner.commit_index
+            }
+        };
 
         if term_changed {
             drop(inner);

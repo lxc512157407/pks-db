@@ -217,50 +217,48 @@ impl PksDb {
             None => return Ok(()),
         };
 
-        // 优先从持久化文件恢复 AUTO_ID，避免全表扫描
-        let auto_id_loaded = crate::executor::load_auto_id_from_file(path);
-        if auto_id_loaded.is_some() {
-            tracing::debug!(auto_id = ?auto_id_loaded, "从 auto_id.dat 恢复 AUTO_ID");
+        // 🟡-2 修复：per-table auto_id 恢复。
+        // 优先从持久化文件加载每张表的 max_id；文件不存在才 per-table 全表扫描。
+        let auto_id_loaded = crate::executor::load_auto_id_from_file(&self.executor, path);
+        if auto_id_loaded {
+            tracing::debug!("从 auto_id.dat 恢复 per-table AUTO_ID");
         }
 
-        let mut mx = 0u64;
-        for e in self
+        let entities: Vec<_> = self
             .entity_graph
             .iter()
             .map(|e| e.value().clone())
-            .collect::<Vec<_>>()
-        {
+            .collect();
+        for e in &entities {
             // F1: create_table 恢复时，Bitcask 后端对已注册表返回 ValidationError（正常恢复），
             // 此类错误容忍；其他真实错误（IO/损坏）必须传播，否则 entity_graph 有表而 storage 无注册。
-            match self.storage.create_table(&e) {
+            match self.storage.create_table(e) {
                 Ok(()) => {}
                 Err(crate::error::PksError::ValidationError(_)) => {} // 已注册，正常恢复路径
                 Err(e) => return Err(e),
             }
-            // 仅在 auto_id 文件不存在时才扫描表数据
-            if auto_id_loaded.is_none() {
+            // 仅在 auto_id 文件未加载成功时，per-table 全表扫描取 max(id) 恢复该表计数器
+            if !auto_id_loaded {
                 if let Ok(r) = self.execute(&DsqpRequest {
                     operation: crate::protocol::DsqpOperation::Select,
-                    table: e.table_name,
+                    table: e.table_name.clone(),
                     ..Default::default()
                 }) {
-                    mx = mx.max(
-                        r.data
-                            .iter()
-                            .filter_map(|v| v.get("id").and_then(|x| x.as_i64()))
-                            .map(|i| i as u64)
-                            .max()
-                            .unwrap_or(0),
-                    );
+                    let table_max = r
+                        .data
+                        .iter()
+                        .filter_map(|v| v.get("id").and_then(|x| x.as_i64()))
+                        .map(|i| i as u64)
+                        .max()
+                        .unwrap_or(0);
+                    self.executor.recover_auto_id_for_table(&e.table_name, table_max);
                 }
             }
         }
-        // 如果文件不存在，用扫描结果恢复
-        if auto_id_loaded.is_none() {
-            crate::executor::recover_auto_id(mx);
-            // 持久化到文件，下次启动可直接加载
+        // 如果文件不存在，用扫描结果持久化 per-table auto_id（下次启动走快路径）
+        if !auto_id_loaded {
             // F10: 持久化失败不再静默吞掉 —— AUTO_ID 丢失会导致重启后覆盖既有数据。
-            crate::executor::save_auto_id_to_file(path).map_err(|e| {
+            crate::executor::save_auto_id_to_file(&self.executor, path).map_err(|e| {
                 crate::error::PksError::IoError(format!("持久化 auto_id.dat 失败: {}", e))
             })?;
         }
@@ -317,10 +315,10 @@ impl PksDb {
         self.cache_manager.invalidate_on_ddl(&entity.table_name);
         // 持久化 entity_graph 到磁盘（reopen 时恢复）
         entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
-        // 持久化 AUTO_ID，避免下次启动全表扫描
+        // 持久化 per-table AUTO_ID，避免下次启动全表扫描
         // F10: 持久化失败不再静默吞掉（原 let _ 会掩盖磁盘满/权限错误）。
         if let Some(ref dir) = self.persist_dir {
-            crate::executor::save_auto_id_to_file(dir).map_err(|e| {
+            crate::executor::save_auto_id_to_file(&self.executor, dir).map_err(|e| {
                 crate::error::PksError::IoError(format!("持久化 auto_id.dat 失败: {}", e))
             })?;
         }

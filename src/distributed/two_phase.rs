@@ -184,6 +184,9 @@ impl CommitLog {
             shard,
         }.encode().as_bytes())?;
         writer.flush()?;
+        // 🟠-1 修复：BufWriter::flush 仅推到 page cache,需 sync_all 保证落盘。
+        // CommitLog 是 2PC 唯一的崩溃恢复依据;不 fsync → 断电后 find_in_doubt 漏判 → 远程参与者锁悬挂。
+        writer.get_ref().sync_all()?;
         Ok(())
     }
 
@@ -195,6 +198,8 @@ impl CommitLog {
             committed,
         }.encode().as_bytes())?;
         writer.flush()?;
+        // 🟠-1 修复：同上,Decision 落盘是 always-abort 恢复策略的前提。
+        writer.get_ref().sync_all()?;
         Ok(())
     }
 
