@@ -299,6 +299,21 @@ impl Sm2Curve {
         EcPoint::new(p.x, p.y.neg())
     }
 }
+
+/// 验证 G1 点是否在 SM9 曲线上（y² = x³ + b，a=0）
+///
+/// 🟠-4 修复（09-crypto 审计）：SM9 协议中 R（封装）、sig.s（签名）、
+/// c0/c_j（CP-ABE 密文）均来自外部/攻击者，配对前必须验证 on-curve。
+/// SM9 G1 曲线方程为 y² = x³ + b（a=0），比 SM2 少一项 ax。
+pub fn is_on_curve_sm9_g1(p: &EcPoint, curve: &Sm9Curve) -> bool {
+    if p.is_infinity() {
+        return true;
+    }
+    let lhs = p.y.sqr();
+    let rhs = p.x.sqr().mul(&p.x).add(&Fp::new(curve.b, p.x.p));
+    lhs == rhs
+}
+
 /// SM9 曲线参数（GM/T 0044-2025）
 #[derive(Debug)]
 pub struct Sm9Curve {

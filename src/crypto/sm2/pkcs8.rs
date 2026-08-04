@@ -16,7 +16,7 @@
 
 use super::der_util::{
     SM2_OID_DER, der_context_constructed, der_field_content, der_sequence_content, der_tag_length,
-    encode_bit_string, skip_der_field,
+    encode_bit_string, parse_algorithm_identifier, skip_der_field,
 };
 use crate::crypto::sm2::key::Sm2KeyPair;
 use crate::error::{PksError, PksResult};
@@ -115,12 +115,22 @@ fn decode_private_key_info(der: &[u8]) -> PksResult<Vec<u8>> {
     let pos = skip_der_field(pki_inner, 0)
         .ok_or_else(|| PksError::ValidationError("PKCS#8: version 字段解析失败".into()))?;
 
-    // 跳过 AlgorithmIdentifier (SEQUENCE)
-    let pos = skip_der_field(pki_inner, pos)
+    // 🟠-1 修复（09-crypto 审计）：解析 AlgorithmIdentifier 并验证 OID == SM2_OID_DER。
+    //
+    // 原代码用 `skip_der_field` 直接跳过 AlgorithmIdentifier，从不比较 OID，
+    // 导致 RSA/EC-P256/Ed25519 的 PKCS#8 PEM 被当作 SM2 密钥接受（跨算法密钥混淆）。
+    // 反证尝试：❌ skip_der_field 完全跳过，OID 字节从未被读取。
+    let (algo_end, oid_tlv) = parse_algorithm_identifier(pki_inner, pos)
         .ok_or_else(|| PksError::ValidationError("PKCS#8: AlgorithmIdentifier 解析失败".into()))?;
+    if oid_tlv != SM2_OID_DER {
+        return Err(PksError::ValidationError(format!(
+            "PKCS#8: 算法 OID 不匹配（期望 SM2 1.2.156.10197.1.301，实际 {:02X?}）",
+            oid_tlv
+        )));
+    }
 
     // privateKey OCTET STRING → ECPrivateKey DER 字节
-    let octet_content = der_field_content(pki_inner, pos, 0x04).ok_or_else(|| {
+    let octet_content = der_field_content(pki_inner, algo_end, 0x04).ok_or_else(|| {
         PksError::ValidationError("PKCS#8: privateKey OCTET STRING 解析失败".into())
     })?;
 

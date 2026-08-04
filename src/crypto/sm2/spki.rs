@@ -17,7 +17,7 @@
 
 use super::der_util::{
     SM2_OID_DER, decode_der_length, der_sequence_content, der_tag_length, encode_bit_string,
-    skip_der_field,
+    parse_algorithm_identifier,
 };
 use crate::crypto::sm2::key::Sm2KeyPair;
 use crate::error::{PksError, PksResult};
@@ -81,17 +81,27 @@ fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
     let spki_inner = der_sequence_content(der)
         .ok_or_else(|| PksError::ValidationError("SPKI: 无法解析 SEQUENCE 头部".into()))?;
 
-    // 跳过 AlgorithmIdentifier (SEQUENCE)
-    let pos = skip_der_field(spki_inner, 0)
+    // 🟠-1 修复（09-crypto 审计）：解析 AlgorithmIdentifier 并验证 OID == SM2_OID_DER。
+    //
+    // 原代码用 `skip_der_field` 直接跳过 AlgorithmIdentifier，从不比较 OID，
+    // 导致 RSA/EC-P256/Ed25519 的 SPKI PEM 被当作 SM2 公钥接受（跨算法密钥混淆）。
+    // 反证尝试：❌ skip_der_field 完全跳过，OID 字节从未被读取。
+    let (algo_end, oid_tlv) = parse_algorithm_identifier(spki_inner, 0)
         .ok_or_else(|| PksError::ValidationError("SPKI: AlgorithmIdentifier 解析失败".into()))?;
+    if oid_tlv != SM2_OID_DER {
+        return Err(PksError::ValidationError(format!(
+            "SPKI: 算法 OID 不匹配（期望 SM2 1.2.156.10197.1.301，实际 {:02X?}）",
+            oid_tlv
+        )));
+    }
 
     // 提取 BIT STRING：跳过 tag(0x03) + length + unused_bits(0x00)
-    if pos + 3 >= spki_inner.len() || spki_inner[pos] != 0x03 {
+    if algo_end + 3 >= spki_inner.len() || spki_inner[algo_end] != 0x03 {
         return Err(PksError::ValidationError(
             "SPKI: BIT STRING 标签缺失".into(),
         ));
     }
-    let (bitstring_len, len_bytes) = decode_der_length(&spki_inner[pos + 1..])
+    let (bitstring_len, len_bytes) = decode_der_length(&spki_inner[algo_end + 1..])
         .ok_or_else(|| PksError::ValidationError("SPKI: BIT STRING 长度解析失败".into()))?;
     // BIT STRING: unused_bits(1) + data
     if bitstring_len < 1 {
@@ -99,7 +109,7 @@ fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
             "SPKI: BIT STRING 数据为空".into(),
         ));
     }
-    let data_start = pos + 1 + len_bytes + 1; // 跳过 tag + length + unused_bits
+    let data_start = algo_end + 1 + len_bytes + 1; // 跳过 tag + length + unused_bits
     let data_len = bitstring_len - 1; // 去掉 unused bits 字节
     let data_end = data_start + data_len;
     if data_end > spki_inner.len() {
