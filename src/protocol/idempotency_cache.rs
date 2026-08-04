@@ -177,6 +177,16 @@ impl IdempotencyCache {
         self.cache.invalidate(key);
     }
 
+    /// 如果 key 仍处于 Pending 状态，则移除（错误路径清理 sentinel）。
+    pub fn remove_pending(&self, key: &str) {
+        if let Some(cached) = self.cache.get(key) {
+            if matches!(cached.state, EntryState::Pending) {
+                self.cache.invalidate(key);
+                tracing::debug!(idempotency_key = key, "移除 pending sentinel（错误路径清理）");
+            }
+        }
+    }
+
     /// 清空所有缓存
     pub fn clear(&self) {
         self.cache.invalidate_all();
@@ -193,6 +203,34 @@ impl IdempotencyCache {
             self.cache.entry_count() as usize,
             self.cache.weighted_size(),
         )
+    }
+}
+
+/// RAII sentinel 守卫：构造时记录 pending key，drop 时若未 mark_cleaned 则清理。
+pub struct IdempotencySentinelGuard<'a> {
+    cache: &'a IdempotencyCache,
+    key: Option<String>,
+    cleaned: bool,
+}
+impl<'a> IdempotencySentinelGuard<'a> {
+    pub fn new(cache: &'a IdempotencyCache, key: Option<&str>) -> Self {
+        Self {
+            cache,
+            key: key.map(|s| s.to_string()),
+            cleaned: false,
+        }
+    }
+    pub fn mark_cleaned(&mut self) {
+        self.cleaned = true;
+    }
+}
+impl<'a> Drop for IdempotencySentinelGuard<'a> {
+    fn drop(&mut self) {
+        if let Some(ref key) = self.key {
+            if !self.cleaned {
+                self.cache.remove_pending(key);
+            }
+        }
     }
 }
 

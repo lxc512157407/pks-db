@@ -28,8 +28,9 @@
 
 use crate::datafusion::{
     create_version, fail_task, get_task, quote_ident, update_task_progress, update_task_status,
-    CopyEngine, CopyStats, MigrationVersion, PksSessionContext, TaskStatus, VersionStatus, WriteMode,
+    CopyEngine, CopyStats, MigrationVersion, PksSessionContext, TaskStatus, WriteMode,
 };
+use crate::datafusion::migration_tasks::VersionStatus;
 use crate::engine::PksDb;
 use crate::error::PksResult;
 use chrono::Utc;

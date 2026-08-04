@@ -14,6 +14,7 @@ use crate::error::PksResult;
 use crate::protocol::{
     DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion, validate_request,
 };
+use crate::protocol::idempotency_cache::IdempotencySentinelGuard;
 use crate::storage::approx_query_cache;
 
 impl DsqpExecutor {
@@ -43,6 +44,7 @@ impl DsqpExecutor {
             return Ok(cached);
         }
         // 错误路径 sentinel 清理守卫（P5 RAII）
+        let mut _sentinel = IdempotencySentinelGuard::new(self.idempotency_cache(), req.idempotency_key.as_deref());
         if !self.verify_entity_table(req) {
             return Err(crate::error::PksError::TableNotFound(req.table.clone()));
         }
