@@ -143,9 +143,6 @@ pub fn save_auto_id_to_file(executor: &DsqpExecutor, persist_dir: &std::path::Pa
     })?;
     crate::storage::io_util::pks_atomic_write(&path, json.as_bytes())
 }
-// STATIC_OK: 原子事务ID计数器，线程安全递增
-// 分布式模式（feature=distributed）下由 HLC 全局时钟接管，见 next_txn_id()
-static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// 全局 HLC 时钟句柄（分布式模式下初始化，未初始化时回退到本地计数器）
 #[cfg(feature = "distributed")]

@@ -166,6 +166,25 @@ where
         ));
     }
 
+    let stmts = crate::sql_compat::parser::parse_sql(sql);
+    let stmts = match stmts {
+        Ok(s) => s,
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("SQL parse error: {e}")),
+            ));
+        }
+    };
+    for stmt in &stmts {
+        if !matches!(stmt, Statement::Query(_)) {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("仅允许 SELECT 查询，禁止写操作"),
+            ));
+        }
+    }
+
     let ctx = crate::datafusion::PksSessionContext::new(&server.db);
     let batches = match ctx.sql(sql).await {
         Ok(b) => b,
