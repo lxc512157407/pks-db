@@ -14,7 +14,7 @@
 //! for r in result.risks { ... }
 //! ```
 
-use crate::datafusion::arrow_conv::{arrow_to_pks, arrow_schema_to_entity, field_type_to_arrow};
+use crate::datafusion::arrow_conv::{arrow_schema_to_entity, arrow_to_pks, field_type_to_arrow};
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::PksResult;
 use datafusion::arrow::array::{Array, Int64Array, LargeStringArray, StringArray};
@@ -60,7 +60,10 @@ pub enum RiskLevel {
     /// 精度丢失：decimal(p,s) → i64/f64（小数位截断）。
     PrecisionLoss { detail: String },
     /// 长度截断：源长度 > 目标长度。
-    LengthTruncation { source_len: usize, target_len: usize },
+    LengthTruncation {
+        source_len: usize,
+        target_len: usize,
+    },
     /// 必填字段未映射：目标有 NOT NULL 但源无对应字段。
     MissingRequired { target_field: String },
 }
@@ -69,8 +72,12 @@ impl RiskLevel {
     /// 风险提示文案。
     pub fn message(&self) -> &'static str {
         match self {
-            RiskLevel::TypeNarrowing { .. } => "类型缩窄：源列为文本，目标为数值，无法解析的行将被跳过",
-            RiskLevel::PrecisionLoss { .. } => "精度丢失：源为高精度小数，目标为整数/浮点，小数位将丢失",
+            RiskLevel::TypeNarrowing { .. } => {
+                "类型缩窄：源列为文本，目标为数值，无法解析的行将被跳过"
+            }
+            RiskLevel::PrecisionLoss { .. } => {
+                "精度丢失：源为高精度小数，目标为整数/浮点，小数位将丢失"
+            }
             RiskLevel::LengthTruncation { .. } => "长度截断：源字符串超过目标最大长度，将被截断",
             RiskLevel::MissingRequired { .. } => "必填缺失：目标字段为必填，但源数据无对应字段",
         }
@@ -268,8 +275,7 @@ impl MappingEngine {
                 Some((src_idx, _score)) => {
                     source_matched[src_idx] = true;
                     let src = &source_fields[src_idx];
-                    let (transform, risk) =
-                        self.determine_transform_and_risk(src, target_field);
+                    let (transform, risk) = self.determine_transform_and_risk(src, target_field);
                     // 风险同时记录到字段映射和结果风险列表
                     if let Some(r) = &risk {
                         result.risks.push(r.clone());
@@ -313,7 +319,11 @@ impl MappingEngine {
             if m.risk.is_some() {
                 continue; // 已有更高优先级风险，不覆盖
             }
-            let target_field = match target_entity.fields.iter().find(|f| f.name == m.target_field) {
+            let target_field = match target_entity
+                .fields
+                .iter()
+                .find(|f| f.name == m.target_field)
+            {
                 Some(f) => f,
                 None => continue,
             };
@@ -399,7 +409,9 @@ impl MappingEngine {
         // 类型兼容性矩阵
         let (transform, base_risk) = match (&src_dt, tgt_ft) {
             // 整数 → 整数（直接映射）
-            (DataType::Int64 | DataType::Int32 | DataType::UInt32, FieldType::I64) => (Direct, None),
+            (DataType::Int64 | DataType::Int32 | DataType::UInt32, FieldType::I64) => {
+                (Direct, None)
+            }
 
             // 浮点 → 浮点（直接映射）
             (DataType::Float64 | DataType::Float32, FieldType::F64) => (Direct, None),
@@ -435,10 +447,7 @@ impl MappingEngine {
             // Decimal → F64（精度丢失）
             (DataType::Decimal128(_, _), FieldType::F64) => {
                 let risk = Some(RiskLevel::PrecisionLoss {
-                    detail: format!(
-                        "源 Decimal → 目标 F64，{} 的小数位将丢失",
-                        source.name
-                    ),
+                    detail: format!("源 Decimal → 目标 F64，{} 的小数位将丢失", source.name),
                 });
                 (Direct, risk)
             }
@@ -520,12 +529,18 @@ fn arrow_type_display(dt: &DataType) -> String {
         List(f) => format!("List<{}>", arrow_type_display(f.data_type())),
         LargeList(f) => format!("LargeList<{}>", arrow_type_display(f.data_type())),
         Struct(fields) => {
-            let inner: Vec<String> =
-                fields.iter().map(|f| format!("{}: {}", f.name(), arrow_type_display(f.data_type()))).collect();
+            let inner: Vec<String> = fields
+                .iter()
+                .map(|f| format!("{}: {}", f.name(), arrow_type_display(f.data_type())))
+                .collect();
             format!("Struct<{}>", inner.join(", "))
         }
         Dictionary(key, value) => {
-            format!("Dictionary<{}, {}>", arrow_type_display(key), arrow_type_display(value))
+            format!(
+                "Dictionary<{}, {}>",
+                arrow_type_display(key),
+                arrow_type_display(value)
+            )
         }
         _ => format!("{:?}", dt),
     }
@@ -583,45 +598,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
 
 use datafusion::arrow::datatypes::{DataType as ArrowDt, Field, Schema};
 use std::sync::Arc as StdArc;
-
-/// 把源 RecordBatch 按 `FieldMapping` 列表逐列转换，生成目标 RecordBatch。
-///
-/// Phase 2-2 MVP：仅覆盖 `Direct` / `ToString` / `ParseInt` / `ParseFloat`。
-/// 其余规则保持源列直通，避免硬卡编译。
-pub fn apply_mapping(
-    batches: &[RecordBatch],
-    mappings: &[FieldMapping],
-) -> crate::error::PksResult<Vec<RecordBatch>> {
-    let target_fields: Vec<Field> = mappings
-        .iter()
-        .map(|m| {
-            let dt = field_type_to_arrow(&m.target_type);
-            Field::new(&m.target_field, dt, true)
-        })
-        .collect();
-    let target_schema = StdArc::new(Schema::new(target_fields));
-
-    let mut out = Vec::with_capacity(batches.len());
-    for batch in batches {
-        let mut columns: Vec<StdArc<dyn Array>> = Vec::with_capacity(mappings.len());
-        for m in mappings {
-            let src_idx = batch.schema().index_of(&m.source_field).map_err(|_| {
-                crate::error::PksError::StorageError(format!(
-                    "源列 '{}' 不在输入数据中",
-                    m.source_field
-                ))
-            })?;
-            let array = batch.column(src_idx);
-            let transformed = transform_array(array, &m.transform)?;
-            columns.push(transformed);
-        }
-        out.push(
-            RecordBatch::try_new(target_schema.clone(), columns)
-                .map_err(|e| crate::error::PksError::StorageError(format!("RecordBatch build failed: {e}")))?,
-        );
-    }
-    Ok(out)
-}
 
 /// 按规则转换单个 Arrow array。
 ///
@@ -684,7 +660,10 @@ fn convert_timestamp_to_millis(array: &StdArc<dyn Array>) -> StdArc<dyn Array> {
 }
 
 /// 把 Float64 数组四舍五入到指定小数位。
-fn round_float64(array: &StdArc<dyn Array>, decimals: u8) -> crate::error::PksResult<StdArc<dyn Array>> {
+fn round_float64(
+    array: &StdArc<dyn Array>,
+    decimals: u8,
+) -> crate::error::PksResult<StdArc<dyn Array>> {
     use datafusion::arrow::array::Float64Array;
     let factor = 10f64.powi(decimals as i32);
     let src = array
@@ -699,7 +678,10 @@ fn round_float64(array: &StdArc<dyn Array>, decimals: u8) -> crate::error::PksRe
 }
 
 /// 把 Utf8 数组截断到指定长度。
-fn truncate_utf8(array: &StdArc<dyn Array>, max_len: usize) -> crate::error::PksResult<StdArc<dyn Array>> {
+fn truncate_utf8(
+    array: &StdArc<dyn Array>,
+    max_len: usize,
+) -> crate::error::PksResult<StdArc<dyn Array>> {
     use datafusion::arrow::array::StringArray;
     let src = array
         .as_any()
@@ -788,8 +770,9 @@ pub fn apply_mapping_with_defaults(
             columns.push(transformed);
         }
         out.push(
-            RecordBatch::try_new(target_schema.clone(), columns)
-                .map_err(|e| crate::error::PksError::StorageError(format!("RecordBatch build failed: {e}")))?,
+            RecordBatch::try_new(target_schema.clone(), columns).map_err(|e| {
+                crate::error::PksError::StorageError(format!("RecordBatch build failed: {e}"))
+            })?,
         );
     }
     Ok(out)
@@ -1046,11 +1029,26 @@ pub fn save_template(db: &crate::engine::PksDb, template: &MappingTemplate) -> P
         .map_err(|e| crate::error::PksError::StorageError(format!("serialize mappings: {e}")))?;
 
     let values = std::collections::HashMap::from([
-        ("name".into(), serde_json::Value::String(template.name.clone())),
-        ("source_type".into(), serde_json::Value::String(template.source_type.clone())),
-        ("target_table".into(), serde_json::Value::String(template.target_table.clone())),
-        ("mappings_json".into(), serde_json::Value::String(mappings_json)),
-        ("use_count".into(), serde_json::Value::Number(use_count.into())),
+        (
+            "name".into(),
+            serde_json::Value::String(template.name.clone()),
+        ),
+        (
+            "source_type".into(),
+            serde_json::Value::String(template.source_type.clone()),
+        ),
+        (
+            "target_table".into(),
+            serde_json::Value::String(template.target_table.clone()),
+        ),
+        (
+            "mappings_json".into(),
+            serde_json::Value::String(mappings_json),
+        ),
+        (
+            "use_count".into(),
+            serde_json::Value::Number(use_count.into()),
+        ),
         (
             "last_used".into(),
             last_used
@@ -1071,10 +1069,7 @@ pub fn save_template(db: &crate::engine::PksDb, template: &MappingTemplate) -> P
 /// 读路径用 `scan` 全表 + Rust 端按 `name` 字段过滤。模板表行数很少（用户保存的
 /// 映射模板，通常几十个量级），scan 的开销可忽略，且避免了 `get()` 在部分 backend
 /// 上对刚创建的 namespace 报 "namespace not found" 的兼容性问题。
-pub fn load_template(
-    db: &crate::engine::PksDb,
-    name: &str,
-) -> PksResult<Option<MappingTemplate>> {
+pub fn load_template(db: &crate::engine::PksDb, name: &str) -> PksResult<Option<MappingTemplate>> {
     ensure_mapping_templates_table(db)?;
     let storage = db.storage();
     let rows = storage.scan(SYS_MAPPING_TEMPLATES)?;
@@ -1100,12 +1095,12 @@ pub fn list_templates(db: &crate::engine::PksDb) -> PksResult<Vec<MappingTemplat
 
     let mut templates = Vec::with_capacity(rows.len());
     for row in rows {
-        let map: std::collections::HashMap<String, &crate::storage::pks_backend::CompactValue> = row
-            .field_names
-            .iter()
-            .zip(row.values.iter())
-            .map(|(k, v)| (k.clone(), v))
-            .collect();
+        let map: std::collections::HashMap<String, &crate::storage::pks_backend::CompactValue> =
+            row.field_names
+                .iter()
+                .zip(row.values.iter())
+                .map(|(k, v)| (k.clone(), v))
+                .collect();
         if let Ok(t) = row_to_template(&map) {
             templates.push(t);
         }
@@ -1139,9 +1134,8 @@ pub fn delete_template(db: &crate::engine::PksDb, name: &str) -> PksResult<bool>
 
 /// 记录一次模板套用：use_count += 1，last_used = now。
 pub fn record_template_use(db: &crate::engine::PksDb, name: &str) -> PksResult<()> {
-    let mut t = load_template(db, name)?.ok_or_else(|| {
-        crate::error::PksError::StorageError(format!("模板 '{name}' 不存在"))
-    })?;
+    let mut t = load_template(db, name)?
+        .ok_or_else(|| crate::error::PksError::StorageError(format!("模板 '{name}' 不存在")))?;
     t.use_count += 1;
     t.last_used = Some(chrono::Utc::now().to_rfc3339());
     // save 会保留旧 use_count/last_used，所以这里先临时覆盖再存——
@@ -1157,11 +1151,26 @@ fn force_save_template(db: &crate::engine::PksDb, template: &MappingTemplate) ->
         .map_err(|e| crate::error::PksError::StorageError(format!("serialize mappings: {e}")))?;
 
     let values = std::collections::HashMap::from([
-        ("name".into(), serde_json::Value::String(template.name.clone())),
-        ("source_type".into(), serde_json::Value::String(template.source_type.clone())),
-        ("target_table".into(), serde_json::Value::String(template.target_table.clone())),
-        ("mappings_json".into(), serde_json::Value::String(mappings_json)),
-        ("use_count".into(), serde_json::Value::Number(template.use_count.into())),
+        (
+            "name".into(),
+            serde_json::Value::String(template.name.clone()),
+        ),
+        (
+            "source_type".into(),
+            serde_json::Value::String(template.source_type.clone()),
+        ),
+        (
+            "target_table".into(),
+            serde_json::Value::String(template.target_table.clone()),
+        ),
+        (
+            "mappings_json".into(),
+            serde_json::Value::String(mappings_json),
+        ),
+        (
+            "use_count".into(),
+            serde_json::Value::Number(template.use_count.into()),
+        ),
         (
             "last_used".into(),
             template
@@ -1201,9 +1210,8 @@ fn row_to_template(
         .get("mappings_json")
         .and_then(|v| v.as_str())
         .unwrap_or("[]");
-    let mappings: Vec<FieldMapping> = serde_json::from_str(mappings_json).map_err(|e| {
-        crate::error::PksError::StorageError(format!("deserialize mappings: {e}"))
-    })?;
+    let mappings: Vec<FieldMapping> = serde_json::from_str(mappings_json)
+        .map_err(|e| crate::error::PksError::StorageError(format!("deserialize mappings: {e}")))?;
     let use_count = map.get("use_count").and_then(|v| v.as_i64()).unwrap_or(0);
     let last_used = map
         .get("last_used")
@@ -1294,7 +1302,11 @@ mod tests {
 
         // 应匹配 3 个字段
         assert_eq!(result.mappings.len(), 3);
-        assert!(result.risks.is_empty(), "精确匹配不应有风险: {:?}", result.risks);
+        assert!(
+            result.risks.is_empty(),
+            "精确匹配不应有风险: {:?}",
+            result.risks
+        );
     }
 
     #[test]
@@ -1330,7 +1342,11 @@ mod tests {
         };
 
         let result = engine.infer(&source_schema, &target);
-        assert_eq!(result.mappings.len(), 2, "期望精确匹配 user_id + 模糊匹配 phone");
+        assert_eq!(
+            result.mappings.len(),
+            2,
+            "期望精确匹配 user_id + 模糊匹配 phone"
+        );
     }
 
     #[test]
@@ -1338,9 +1354,11 @@ mod tests {
         let engine = MappingEngine::new();
 
         // 源为 Utf8，目标为 I64 → TypeNarrowing 风险
-        let source_schema = Arc::new(Schema::new(vec![
-            datafusion::arrow::datatypes::Field::new("id", DataType::Utf8, false),
-        ]));
+        let source_schema = Arc::new(Schema::new(vec![datafusion::arrow::datatypes::Field::new(
+            "id",
+            DataType::Utf8,
+            false,
+        )]));
 
         let target = EntityDef {
             table_name: "t".into(),
@@ -1361,23 +1379,18 @@ mod tests {
             TransformRule::ParseInt
         ));
         assert!(result.risks.len() >= 1);
-        assert!(matches!(
-            result.risks[0],
-            RiskLevel::TypeNarrowing { .. }
-        ));
+        assert!(matches!(result.risks[0], RiskLevel::TypeNarrowing { .. }));
     }
 
     #[test]
     fn infer_detects_precision_loss() {
         let engine = MappingEngine::new();
 
-        let source_schema = Arc::new(Schema::new(vec![
-            datafusion::arrow::datatypes::Field::new(
-                "price",
-                DataType::Decimal128(18, 4),
-                false,
-            ),
-        ]));
+        let source_schema = Arc::new(Schema::new(vec![datafusion::arrow::datatypes::Field::new(
+            "price",
+            DataType::Decimal128(18, 4),
+            false,
+        )]));
 
         let target = EntityDef {
             table_name: "t".into(),
@@ -1391,10 +1404,12 @@ mod tests {
         };
 
         let result = engine.infer(&source_schema, &target);
-        assert!(result.risks.iter().any(|r| matches!(
-            r,
-            RiskLevel::PrecisionLoss { .. }
-        )));
+        assert!(
+            result
+                .risks
+                .iter()
+                .any(|r| matches!(r, RiskLevel::PrecisionLoss { .. }))
+        );
     }
 
     #[test]
@@ -1402,9 +1417,11 @@ mod tests {
         let engine = MappingEngine::new();
 
         // 源只有 user_id，目标有 user_id + name（NOT NULL）
-        let source_schema = Arc::new(Schema::new(vec![
-            datafusion::arrow::datatypes::Field::new("user_id", DataType::Int64, false),
-        ]));
+        let source_schema = Arc::new(Schema::new(vec![datafusion::arrow::datatypes::Field::new(
+            "user_id",
+            DataType::Int64,
+            false,
+        )]));
 
         let target = EntityDef {
             table_name: "t".into(),
@@ -1427,10 +1444,12 @@ mod tests {
 
         let result = engine.infer(&source_schema, &target);
         assert_eq!(result.mappings.len(), 1);
-        assert!(result.risks.iter().any(|r| matches!(
-            r,
-            RiskLevel::MissingRequired { .. }
-        )));
+        assert!(
+            result
+                .risks
+                .iter()
+                .any(|r| matches!(r, RiskLevel::MissingRequired { .. }))
+        );
     }
 
     #[test]
@@ -1438,9 +1457,11 @@ mod tests {
         let engine = MappingEngine::new();
 
         // 源只有 user_id，目标有 user_id + name（NULLable）→ 不应有风险
-        let source_schema = Arc::new(Schema::new(vec![
-            datafusion::arrow::datatypes::Field::new("user_id", DataType::Int64, false),
-        ]));
+        let source_schema = Arc::new(Schema::new(vec![datafusion::arrow::datatypes::Field::new(
+            "user_id",
+            DataType::Int64,
+            false,
+        )]));
 
         let target = EntityDef {
             table_name: "t".into(),
@@ -1475,8 +1496,13 @@ mod tests {
     #[test]
     fn risk_severity_ordering() {
         let risks = vec![
-            RiskLevel::LengthTruncation { source_len: 10, target_len: 5 },
-            RiskLevel::MissingRequired { target_field: "x".into() },
+            RiskLevel::LengthTruncation {
+                source_len: 10,
+                target_len: 5,
+            },
+            RiskLevel::MissingRequired {
+                target_field: "x".into(),
+            },
             RiskLevel::PrecisionLoss { detail: "".into() },
             RiskLevel::TypeNarrowing { detail: "".into() },
         ];
@@ -1518,7 +1544,9 @@ mod tests {
         let template = MappingTemplate::from_result("test_template", "CSV", "users", &result);
 
         save_template(&db, &template).expect("save");
-        let loaded = load_template(&db, "test_template").expect("load").expect("exists");
+        let loaded = load_template(&db, "test_template")
+            .expect("load")
+            .expect("exists");
         assert_eq!(loaded.name, "test_template");
         assert_eq!(loaded.source_type, "CSV");
         assert_eq!(loaded.target_table, "users");
@@ -1531,9 +1559,11 @@ mod tests {
         let db = crate::engine::PksDb::open_memory().expect("open_memory");
         let engine = MappingEngine::new();
 
-        let source_schema = Arc::new(Schema::new(vec![
-            datafusion::arrow::datatypes::Field::new("id", DataType::Int64, false),
-        ]));
+        let source_schema = Arc::new(Schema::new(vec![datafusion::arrow::datatypes::Field::new(
+            "id",
+            DataType::Int64,
+            false,
+        )]));
         let target = EntityDef {
             table_name: "t".into(),
             fields: vec![FieldDef {
@@ -1547,8 +1577,16 @@ mod tests {
         };
         let result = engine.infer(&source_schema, &target);
 
-        save_template(&db, &MappingTemplate::from_result("tpl_a", "PG", "t", &result)).unwrap();
-        save_template(&db, &MappingTemplate::from_result("tpl_b", "MySQL", "t", &result)).unwrap();
+        save_template(
+            &db,
+            &MappingTemplate::from_result("tpl_a", "PG", "t", &result),
+        )
+        .unwrap();
+        save_template(
+            &db,
+            &MappingTemplate::from_result("tpl_b", "MySQL", "t", &result),
+        )
+        .unwrap();
 
         let list = list_templates(&db).unwrap();
         assert_eq!(list.len(), 2);
@@ -1566,9 +1604,11 @@ mod tests {
     #[test]
     fn template_record_use() {
         let db = crate::engine::PksDb::open_memory().expect("open_memory");
-        let source_schema = Arc::new(Schema::new(vec![
-            datafusion::arrow::datatypes::Field::new("id", DataType::Int64, false),
-        ]));
+        let source_schema = Arc::new(Schema::new(vec![datafusion::arrow::datatypes::Field::new(
+            "id",
+            DataType::Int64,
+            false,
+        )]));
         let target = EntityDef {
             table_name: "t".into(),
             fields: vec![FieldDef {
@@ -1580,7 +1620,11 @@ mod tests {
             ..Default::default()
         };
         let result = MappingEngine::new().infer(&source_schema, &target);
-        save_template(&db, &MappingTemplate::from_result("used_tpl", "CSV", "t", &result)).unwrap();
+        save_template(
+            &db,
+            &MappingTemplate::from_result("used_tpl", "CSV", "t", &result),
+        )
+        .unwrap();
 
         record_template_use(&db, "used_tpl").unwrap();
         let loaded = load_template(&db, "used_tpl").unwrap().expect("exists");
@@ -1591,9 +1635,11 @@ mod tests {
     #[test]
     fn template_save_overwrite_keeps_use_count() {
         let db = crate::engine::PksDb::open_memory().expect("open_memory");
-        let source_schema = Arc::new(Schema::new(vec![
-            datafusion::arrow::datatypes::Field::new("id", DataType::Int64, false),
-        ]));
+        let source_schema = Arc::new(Schema::new(vec![datafusion::arrow::datatypes::Field::new(
+            "id",
+            DataType::Int64,
+            false,
+        )]));
         let target = EntityDef {
             table_name: "t".into(),
             fields: vec![FieldDef {
@@ -1610,10 +1656,17 @@ mod tests {
         record_template_use(&db, "overwrite_tpl").unwrap();
 
         // 覆盖映射规则（use_count 应保留）
-        tpl.mappings.push(FieldMapping::direct("new_col", "new_col", "Utf8", FieldType::String));
+        tpl.mappings.push(FieldMapping::direct(
+            "new_col",
+            "new_col",
+            "Utf8",
+            FieldType::String,
+        ));
         save_template(&db, &tpl).unwrap();
 
-        let loaded = load_template(&db, "overwrite_tpl").unwrap().expect("exists");
+        let loaded = load_template(&db, "overwrite_tpl")
+            .unwrap()
+            .expect("exists");
         assert_eq!(loaded.use_count, 1);
         assert_eq!(loaded.mappings.len(), 2);
     }
@@ -1670,7 +1723,10 @@ mod tests {
             .expect("name mapping exists");
         assert!(name_mapping.risk.is_some());
         match &name_mapping.risk {
-            Some(RiskLevel::LengthTruncation { source_len, target_len }) => {
+            Some(RiskLevel::LengthTruncation {
+                source_len,
+                target_len,
+            }) => {
                 assert_eq!(*source_len, 12);
                 assert_eq!(*target_len, 10);
             }
@@ -1693,9 +1749,11 @@ mod tests {
         let db = crate::engine::PksDb::open_memory().expect("open_memory");
         let engine = MappingEngine::new();
 
-        let source_schema = Arc::new(Schema::new(vec![
-            datafusion::arrow::datatypes::Field::new("id", DataType::Int64, false),
-        ]));
+        let source_schema = Arc::new(Schema::new(vec![datafusion::arrow::datatypes::Field::new(
+            "id",
+            DataType::Int64,
+            false,
+        )]));
         let target = EntityDef {
             table_name: "t".into(),
             fields: vec![FieldDef {
@@ -1716,8 +1774,12 @@ mod tests {
         save_template(&db, &t_ba).expect("save ba");
 
         // 两者必须独立存在（旧策略下 load "ab" 会返回 None）
-        let loaded_ab = load_template(&db, "ab").expect("load ab").expect("ab exists");
-        let loaded_ba = load_template(&db, "ba").expect("load ba").expect("ba exists");
+        let loaded_ab = load_template(&db, "ab")
+            .expect("load ab")
+            .expect("ab exists");
+        let loaded_ba = load_template(&db, "ba")
+            .expect("load ba")
+            .expect("ba exists");
         assert_eq!(loaded_ab.name, "ab");
         assert_eq!(loaded_ba.name, "ba");
 
@@ -1802,7 +1864,8 @@ mod tests {
         assert_eq!(target_schema.field(1).name(), "name");
 
         // 第一批
-        let out1 = apply_mapping_with_defaults(&[batch1], &mappings, target_schema.clone()).unwrap();
+        let out1 =
+            apply_mapping_with_defaults(&[batch1], &mappings, target_schema.clone()).unwrap();
         assert_eq!(out1.len(), 1);
         assert_eq!(out1[0].num_rows(), 2);
         let id_col1 = out1[0]
@@ -1822,4 +1885,3 @@ mod tests {
         assert_eq!(name_col2.value(0), "charl"); // Truncate(5) → "charl"
     }
 }
-

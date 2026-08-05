@@ -20,10 +20,10 @@
 //! - [`router`]：`PksSqlRouter`，DSQP / DataFusion 双路由（需同时启用 `sql-compat`）。
 
 pub mod arrow_conv;
-pub mod copy_engine;
 #[cfg(feature = "sql-compat")]
 pub mod cache;
 pub mod context;
+pub mod copy_engine;
 pub mod file_reader;
 pub mod foreign_provider;
 pub mod mapping_engine;
@@ -31,11 +31,11 @@ pub mod migration_executor;
 pub mod migration_scheduler;
 pub mod migration_tasks;
 pub mod pks_provider;
-pub mod verification;
 #[cfg(feature = "sql-compat")]
 pub mod router;
 #[cfg(feature = "sql-compat")]
 pub mod router_utils;
+pub mod verification;
 
 #[cfg(feature = "sql-compat")]
 pub use cache::{CacheStats, DataFusionCache};
@@ -48,28 +48,29 @@ pub use file_reader::PreviewResult;
 pub use file_reader::validate_import_path;
 pub use foreign_provider::{ExternalSourceKind, ForeignTableMeta, ForeignTableProvider};
 pub use mapping_engine::{
-    apply_mapping, apply_mapping_with_defaults, delete_template, ensure_mapping_templates_table,
-    list_templates, load_template, record_template_use, save_template, FieldMapping,
-    MappingEngine, MappingResult, MappingTemplate, RiskLevel, SourceFieldInfo, TransformRule,
-    SYS_MAPPING_TEMPLATES,
-};
-pub use migration_tasks::{
-    create_task, create_version, delete_task, ensure_versions_table, fail_task, generate_task_id,
-    get_task, get_version, list_tasks, list_versions, migration_tasks_entity_def, recover_orphan_tasks,
-    update_task_progress, update_task_status, rollback_version, MigrationTask, MigrationVersion,
-    RollbackResult, SYS_MIGRATION_TASKS, SYS_MIGRATION_VERSIONS, TaskPerfConfig, TaskStatus,
+    FieldMapping, MappingEngine, MappingResult, MappingTemplate, RiskLevel, SYS_MAPPING_TEMPLATES,
+    SourceFieldInfo, TransformRule, apply_mapping_with_defaults, delete_template,
+    ensure_mapping_templates_table, list_templates, load_template, record_template_use,
+    save_template,
 };
 pub use migration_executor::MigrationExecutor;
 pub use migration_scheduler::{
-    create_schedule, cron_match, delete_schedule, ensure_schedules_table, get_schedule,
-    list_schedules, start_scheduler, ScheduleRule, SYS_MIGRATION_SCHEDULES,
+    SYS_MIGRATION_SCHEDULES, ScheduleRule, create_schedule, cron_match, delete_schedule,
+    ensure_schedules_table, get_schedule, list_schedules, start_scheduler,
+};
+pub use migration_tasks::{
+    MigrationTask, MigrationVersion, RollbackResult, SYS_MIGRATION_TASKS, SYS_MIGRATION_VERSIONS,
+    TaskPerfConfig, TaskStatus, create_task, create_version, delete_task, ensure_versions_table,
+    fail_task, generate_task_id, get_task, get_version, list_tasks, list_versions,
+    migration_tasks_entity_def, recover_orphan_tasks, rollback_version, update_task_progress,
+    update_task_status,
 };
 pub use pks_provider::PksTableProvider;
-pub use verification::{
-    verify_migration, SampleComparison, SampleStatus, VerificationReport, VerificationStatus,
-};
 #[cfg(feature = "sql-compat")]
 pub use router::{ForeignLocalizationInfo, PksSqlRouter, RouteResult};
+pub use verification::{
+    SampleComparison, SampleStatus, VerificationReport, VerificationStatus, verify_migration,
+};
 
 /// SQL 标识符安全引用（DataFusion 标准 SQL 用双引号包裹标识符）。
 ///

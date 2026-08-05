@@ -2,8 +2,8 @@
 //!
 //! 提供API密钥认证、CORS策略、安全限制等功能。
 
-use hyper::{Request, Response};
 use hyper::header::HeaderValue;
+use hyper::{Request, Response};
 use subtle::ConstantTimeEq;
 
 /// 读取 CORS 允许的 Origin 白名单（PKS_SERVER_ALLOWED_ORIGINS，逗号分隔）。
@@ -93,9 +93,9 @@ pub fn check_auth<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
 
-    // 支持 "Bearer <key>" 格式
-    let provided = if let Some(token) = auth_header.strip_prefix("Bearer ") {
-        token.as_bytes()
+    // 支持 "Bearer <key>" 格式（RFC 6750: scheme 大小写不敏感）
+    let provided = if auth_header.len() >= 7 && auth_header[..7].eq_ignore_ascii_case("Bearer ") {
+        auth_header[7..].as_bytes()
     } else {
         // 也支持原始 key（无 Bearer 前缀，向后兼容）
         auth_header.as_bytes()

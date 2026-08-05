@@ -27,14 +27,12 @@ impl Bitmap {
 
     /// 设置指定位
     ///
-    /// #33 FIX: 超过 MAX_BITMAP_BITS 时记录告警但不 panic（避免数据路径中断）
+    /// #33 FIX: 超过 MAX_BITMAP_BITS 时静默返回（避免数据路径中断），
+    /// 替换原 debug_assert!（release 构建不 panic 但不阻止越界写入）。
     pub fn set(&mut self, pos: u32) {
-        debug_assert!(
-            pos < MAX_BITMAP_BITS,
-            "Bitmap::set pos {} exceeds max {}",
-            pos,
-            MAX_BITMAP_BITS
-        );
+        if pos >= MAX_BITMAP_BITS {
+            return;
+        }
         let word = pos as usize / 64;
         let bit = pos as usize % 64;
         while self.bits.len() <= word {

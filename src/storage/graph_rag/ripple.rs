@@ -83,7 +83,7 @@ fn ripple_bfs(
             continue;
         }
 
-        // 已访问且分数更高则跳过
+        // 已访问且分数更高则跳过（raw vs raw， hotspot boost 延迟到输出时计算）
         if let Some(&(existing_score, existing_hops)) = visited.get(&entity)
             && existing_score >= score
             && existing_hops <= hops
@@ -91,24 +91,15 @@ fn ripple_bfs(
             continue;
         }
 
-        // 热点加成
-        let deg = sketch.query_degree(&entity);
-        let is_hotspot = deg.total_weight > 0;
-        let final_score = if is_hotspot {
-            score * config.hotspot_boost
-        } else {
-            score
-        };
-
-        visited.insert(entity.clone(), (final_score, hops));
+        visited.insert(entity.clone(), (score, hops));
 
         if visited.len() >= config.max_entities {
             break;
         }
 
-        // 扩散：查找所有相邻实体
+        // 扩散：查找所有相邻实体（next_score 用 raw score，邻居自身的 hotspot boost 延迟到其被访问时）
         if hops < config.max_hops {
-            let next_score = final_score * config.decay;
+            let next_score = score * config.decay;
             if next_score < config.min_score {
                 continue;
             }
@@ -116,14 +107,19 @@ fn ripple_bfs(
         }
     }
 
-    // 转换为结果并排序
+    // 转换为结果并排序（此时才应用 hotspot boost，保证 visited 中存的是 raw 分数）
     let mut results: Vec<RippleEntity> = visited
         .into_iter()
-        .map(|(entity, (score, hops))| {
+        .map(|(entity, (raw_score, hops))| {
             let deg = sketch.query_degree(&entity);
+            let final_score = if deg.total_weight > 0 {
+                raw_score * config.hotspot_boost
+            } else {
+                raw_score
+            };
             RippleEntity {
                 entity,
-                ripple_score: score,
+                ripple_score: final_score,
                 hops,
                 is_hotspot: deg.total_weight > 0,
             }

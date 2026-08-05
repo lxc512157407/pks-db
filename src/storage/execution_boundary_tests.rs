@@ -9,8 +9,7 @@
 ///   - materialize 操作边界
 ///
 /// 铁律 16/17：集成测试放 tests/，AAA + 精确断言
-use crate::execution::{Bitmap, Predicate};
-use crate::storage::columnar_store::ColumnValue;
+use crate::execution::Bitmap;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -700,102 +699,6 @@ mod batch_evaluate_tests {
         let bitmap = crate::execution::batch_evaluate_hashmap(&rows, &filters);
         // 复杂过滤器应该被跳过（视为匹配）
         assert_eq!(bitmap.count(), 1);
-    }
-}
-
-#[cfg(test)]
-mod predicate_tests {
-    use super::*;
-
-    /// 测试：Eq 谓词构造
-    #[test]
-    fn test_predicate_eq() {
-        let pred = Predicate::Eq("age".to_string(), ColumnValue::I64(25));
-        match pred {
-            Predicate::Eq(field, value) => {
-                assert_eq!(field, "age");
-                assert!(matches!(value, ColumnValue::I64(25)));
-            }
-            _ => panic!("Wrong predicate type"),
-        }
-    }
-
-    /// 测试：And 谓词构造
-    #[test]
-    fn test_predicate_and() {
-        let pred = Predicate::And(vec![
-            Predicate::Eq("age".to_string(), ColumnValue::I64(25)),
-            Predicate::Eq("name".to_string(), ColumnValue::Str("Alice".to_string())),
-        ]);
-        match pred {
-            Predicate::And(preds) => {
-                assert_eq!(preds.len(), 2);
-            }
-            _ => panic!("Wrong predicate type"),
-        }
-    }
-
-    /// 测试：IsNull 谓词
-    #[test]
-    fn test_predicate_is_null() {
-        let pred = Predicate::IsNull("name".to_string());
-        match pred {
-            Predicate::IsNull(field) => {
-                assert_eq!(field, "name");
-            }
-            _ => panic!("Wrong predicate type"),
-        }
-    }
-
-    /// 测试：IsNotNull 谓词
-    #[test]
-    fn test_predicate_is_not_null() {
-        let pred = Predicate::IsNotNull("name".to_string());
-        match pred {
-            Predicate::IsNotNull(field) => {
-                assert_eq!(field, "name");
-            }
-            _ => panic!("Wrong predicate type"),
-        }
-    }
-
-    /// 测试：所有比较运算符
-    #[test]
-    fn test_all_comparison_operators() {
-        let predicates = vec![
-            Predicate::Eq("field".to_string(), ColumnValue::I64(1)),
-            Predicate::Neq("field".to_string(), ColumnValue::I64(1)),
-            Predicate::Gt("field".to_string(), ColumnValue::I64(1)),
-            Predicate::Gte("field".to_string(), ColumnValue::I64(1)),
-            Predicate::Lt("field".to_string(), ColumnValue::I64(1)),
-            Predicate::Lte("field".to_string(), ColumnValue::I64(1)),
-        ];
-
-        // 验证所有谓词都能正确构造
-        assert_eq!(predicates.len(), 6);
-    }
-
-    /// 测试：嵌套 And/Or 谓词
-    #[test]
-    fn test_nested_predicates() {
-        let pred = Predicate::And(vec![
-            Predicate::Or(vec![
-                Predicate::Eq("a".to_string(), ColumnValue::I64(1)),
-                Predicate::Eq("b".to_string(), ColumnValue::I64(2)),
-            ]),
-            Predicate::Eq("c".to_string(), ColumnValue::I64(3)),
-        ]);
-
-        match pred {
-            Predicate::And(preds) => {
-                assert_eq!(preds.len(), 2);
-                match &preds[0] {
-                    Predicate::Or(inner) => assert_eq!(inner.len(), 2),
-                    _ => panic!("Expected Or predicate"),
-                }
-            }
-            _ => panic!("Expected And predicate"),
-        }
     }
 }
 

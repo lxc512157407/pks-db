@@ -18,33 +18,6 @@
 //!
 //! 实现成熟度: [Full] — 位图引擎 + 向量化批量评估完整实现，已接入 JOIN 主链路
 
-use crate::storage::columnar_store::ColumnValue;
-
-/// 过滤谓词
-#[derive(Debug, Clone)]
-pub enum Predicate {
-    /// 等值匹配 field == value
-    Eq(String, ColumnValue),
-    /// 不等 field != value
-    Neq(String, ColumnValue),
-    /// 大于 field > value
-    Gt(String, ColumnValue),
-    /// 大于等于 field >= value
-    Gte(String, ColumnValue),
-    /// 小于 field < value
-    Lt(String, ColumnValue),
-    /// 小于等于 field <= value
-    Lte(String, ColumnValue),
-    /// AND 组合
-    And(Vec<Predicate>),
-    /// OR 组合
-    Or(Vec<Predicate>),
-    /// IS NULL
-    IsNull(String),
-    /// IS NOT NULL
-    IsNotNull(String),
-}
-
 /// 位图：标记哪些行匹配
 #[derive(Debug, Clone)]
 pub struct Bitmap {

@@ -6,4 +6,4 @@
 
 pub mod ffx_engine;
 
-pub use ffx_engine::{Bitmap, Predicate, batch_evaluate, batch_evaluate_hashmap};
+pub use ffx_engine::{batch_evaluate, batch_evaluate_hashmap, Bitmap};

@@ -114,19 +114,35 @@ impl ExtendedValue {
     fn is_valid_decimal(value: &str, scale: u8) -> bool {
         // 审计 11 🟠-3：原 split('.')+逐字符校验接受空串/单点/1-2/--。改用状态机强制 [+-]?\d+(\.\d+)?
         let bytes = value.as_bytes();
-        if bytes.is_empty() { return false; }
+        if bytes.is_empty() {
+            return false;
+        }
         let mut i = 0;
-        if bytes[0] == b'+' || bytes[0] == b'-' { i += 1; }
+        if bytes[0] == b'+' || bytes[0] == b'-' {
+            i += 1;
+        }
         let int_start = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
-        if i == int_start { return false; } // 缺整数数字：""/"-"/"."/"+" 均拒
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == int_start {
+            return false;
+        } // 缺整数数字：""/"-"/"."/"+" 均拒
         if i < bytes.len() {
-            if bytes[i] != b'.' { return false; } // 整数后非点：1-2/1a
+            if bytes[i] != b'.' {
+                return false;
+            } // 整数后非点：1-2/1a
             i += 1;
             let frac_start = i;
-            while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
-            if i == frac_start { return false; } // 点后无数字：1.
-            if (i - frac_start) > scale as usize { return false; }
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i == frac_start {
+                return false;
+            } // 点后无数字：1.
+            if (i - frac_start) > scale as usize {
+                return false;
+            }
         }
         i == bytes.len() // 必须消费完整串（拒 1.2.3/1.2x）
     }
@@ -171,11 +187,17 @@ impl ExtendedValue {
             }
             ExtendedValue::Timestamp(secs) => {
                 use std::time::{Duration, UNIX_EPOCH};
+                if *secs < 0 {
+                    return format!("Invalid negative timestamp: {} seconds", secs);
+                }
                 let datetime = UNIX_EPOCH + Duration::from_secs(*secs as u64);
                 format!("{:?}", datetime) // 简化格式
             }
             ExtendedValue::TimestampMs(ms) => {
                 use std::time::{Duration, UNIX_EPOCH};
+                if *ms < 0 {
+                    return format!("Invalid negative timestamp: {} milliseconds", ms);
+                }
                 let datetime = UNIX_EPOCH + Duration::from_millis(*ms as u64);
                 format!("{:?}", datetime) // 简化格式
             }

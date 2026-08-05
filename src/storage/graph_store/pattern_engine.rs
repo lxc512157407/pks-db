@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::pattern::{EdgeDir, GraphPattern, MatchResult};
 use super::types::{GraphStore, VertexId};
+use tracing::warn;
 
 impl GraphStore {
     /// 图模式匹配（Cypher 子集）
@@ -68,10 +69,7 @@ impl GraphStore {
     }
 
     /// 解析起始节点 → 候选 VertexId 列表
-    fn resolve_start_nodes(
-        &self,
-        pattern: &GraphPattern,
-    ) -> (String, Vec<VertexId>) {
+    fn resolve_start_nodes(&self, pattern: &GraphPattern) -> (String, Vec<VertexId>) {
         // 策略 1: 有属性约束的节点 → IndexSeek
         if let Some(seed) = pattern.seed_node() {
             // 尝试按 name 属性查找
@@ -159,11 +157,7 @@ impl GraphStore {
     }
 
     /// CSR 邻居展开（支持变长边）
-    fn expand_neighbors(
-        &self,
-        src: VertexId,
-        edge: &super::pattern::EdgePattern,
-    ) -> Vec<VertexId> {
+    fn expand_neighbors(&self, src: VertexId, edge: &super::pattern::EdgePattern) -> Vec<VertexId> {
         if !edge.is_variable_length() {
             // 固定 1 跳
             return self.neighbors_by_dir(src, edge.direction, edge.label.as_deref());
@@ -270,8 +264,13 @@ impl GraphStore {
                 if val.as_str() != Some(vertex_label) {
                     return false;
                 }
+            } else {
+                // 其他属性暂不支持（GraphStore 当前只有 label），记录警告便于排查
+                warn!(
+                    "matches_props: property '{}' = {:?} 不被 GraphStore 支持，将被静默忽略",
+                    key, val
+                );
             }
-            // 其他属性暂不支持（GraphStore 当前只有 label）
         }
         true
     }
