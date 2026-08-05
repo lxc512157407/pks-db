@@ -272,6 +272,11 @@ impl RaftStateMachine for ParallelApplier {
     /// 推进 generation 计数器。None 时跳过（单节点由 dispatch_post 兜底）。
     /// 通过回调解耦，避免 distributed 模块硬依赖 executor/cache 类型。
     invalidate_hook: parking_lot::Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>>,
+    /// ShardConfigChange 回调：apply 分片配置变更时，通知 runtime 切路由 + rebuild coordinator。
+    /// None 时跳过（单节点/未注入）。回调收到 (ShardConfig, ShardMap) 的反序列化结果。
+    shard_config_hook: parking_lot::Mutex<
+        Option<Box<dyn Fn(&super::shard_router::ShardConfig, &super::shard_router::ShardMap) + Send + Sync>>,
+    >,
     /// 共享表版本号 map（Phase 2 / Bug 2 补全）。restore_snapshot 后清空+重初始化，
     /// 防止 Snapshot 前的旧缓存条目通过 generation 校验（防 Snapshot 后缓存中毒）。
     /// 由 executor 共享注入；None 时跳过（分布式未启用 / 单节点）。
@@ -292,6 +297,7 @@ impl PksDbStateMachine {
             applied_term: AtomicU64::new(0),
             applied_index: AtomicU64::new(0),
             invalidate_hook: parking_lot::Mutex::new(None),
+            shard_config_hook: parking_lot::Mutex::new(None),
             table_generations: parking_lot::Mutex::new(None),
             // 🟠-2: 快照冻结锁初始化为未锁定
             snapshot_freeze: parking_lot::Mutex::new(()),
@@ -304,6 +310,14 @@ impl PksDbStateMachine {
         F: Fn(&str) + Send + Sync + 'static,
     {
         *self.invalidate_hook.lock() = Some(Box::new(hook));
+    }
+
+    /// 注入分片配置变更回调（apply ShardConfigChange 时触发，runtime 切路由 + rebuild）。
+    pub fn set_shard_config_hook<F>(&self, hook: F)
+    where
+        F: Fn(&super::shard_router::ShardConfig, &super::shard_router::ShardMap) + Send + Sync + 'static,
+    {
+        *self.shard_config_hook.lock() = Some(Box::new(hook));
     }
 
     /// 注入共享表版本号 map（Bug 2：snapshot 恢复后清空+重初始化所需）。
@@ -426,6 +440,25 @@ impl PksDbStateMachine {
             WalOpType::ColdBlockEviction => {
                 // Cold tier eviction is handled by TieredStore + BlockPersistence;
                 // the state machine does not need to replay it.
+            }
+            WalOpType::ShardConfigChange => {
+                // 集群级分片配置变更：反序列化 (ShardConfig, ShardMap) → 回调 runtime 切路由。
+                // data = serde_json 序列化的 (ShardConfig, ShardMap) 元组。
+                let (config, map): (
+                    super::shard_router::ShardConfig,
+                    super::shard_router::ShardMap,
+                ) = serde_json::from_slice(&entry.data).map_err(|e| {
+                    crate::error::PksError::Internal(format!(
+                        "ShardConfigChange 反序列化失败: {e}"
+                    ))
+                })?;
+                if let Some(hook) = self.shard_config_hook.lock().as_ref() {
+                    hook(&config, &map);
+                } else {
+                    tracing::warn!(
+                        "ShardConfigChange apply 但无 shard_config_hook，路由未切换（单节点？）"
+                    );
+                }
             }
         }
         // 缓存中毒修复（Phase 2 分布式）：DML apply 后失效本地缓存 + 推进 generation。

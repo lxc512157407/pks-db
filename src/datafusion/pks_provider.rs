@@ -12,15 +12,14 @@ use crate::datafusion::arrow_conv::{
 use crate::entity::{EntityDef, FieldDef};
 use crate::storage::pks_backend::StorageBackend;
 use async_trait::async_trait;
-use datafusion::arrow::array::{Field, Fields, Schema, UInt64Array};
-use datafusion::arrow::datatypes::SchemaRef;
+use datafusion::arrow::array::UInt64Array;
+use datafusion::arrow::datatypes::{Field, Schema, SchemaRef};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::catalog::{Session, TableProvider};
 use datafusion::common::{DataFusionError, Result, Statistics};
 use datafusion::datasource::MemTable;
 use datafusion::logical_expr::dml::InsertOp;
 use datafusion::logical_expr::{Expr, Operator, TableProviderFilterPushDown, TableType};
-use datafusion::physical_plan::memory::MemoryExec;
 use datafusion::physical_plan::ExecutionPlan;
 use datafusion::scalar::ScalarValue;
 use std::any::Any;
@@ -208,7 +207,8 @@ impl TableProvider for PksTableProvider {
             })?;
 
         // 3. batch → (i64 主键, HashMap 行)
-        let rows = record_batches_to_pk_rows(&batches, &pk_name).map_err(DataFusionError::External)?;
+        let rows = record_batches_to_pk_rows(&batches, &pk_name)
+            .map_err(|e| DataFusionError::External(e.into()))?;
         let count = rows.len() as u64;
 
         // 4. Overwrite 语义：先清空（PKS 无 truncate-by-key，用 scan+delete 兜底）
@@ -224,7 +224,7 @@ impl TableProvider for PksTableProvider {
         }
 
         // 6. 返回单行 count plan
-        Ok(count_plan(count))
+        Ok(count_plan(state, count).await?)
     }
 
     /// DML 删除：filters 是 DataFusion 解析的 WHERE 条件。
@@ -233,10 +233,10 @@ impl TableProvider for PksTableProvider {
     /// （PKS storage 的 delete 接收主键，不接收条件，故需先 scan 取主键。）
     async fn delete_from(
         &self,
-        _state: &dyn Session,
+        state: &dyn Session,
         filters: Vec<Expr>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        // filters → 行 → 取每行主键 → storage.delete
+        // filters → 行 → 取每行主键（row.key）→ storage.delete
         let push_filters = build_push_filters(&filters);
         let rows = if !push_filters.is_empty() {
             self.storage
@@ -245,37 +245,17 @@ impl TableProvider for PksTableProvider {
         } else {
             // 无 filter = DELETE FROM t（全删）
             self.truncate_table()?;
-            return Ok(count_plan(0)); // 行数未知，返回 0（语义上 truncate 不计行数）
+            return Ok(count_plan(state, 0).await?); // 行数未知，返回 0（语义上 truncate 不计行数）
         };
-
-        // 找主键字段下标
-        let pk_name = self
-            .entity
-            .primary_key()
-            .map(|f| f.name.clone())
-            .ok_or_else(|| {
-                DataFusionError::Execution(format!(
-                    "表 {} 无主键，DELETE 无法定位行",
-                    self.table
-                ))
-            })?;
-        let pk_idx = self
-            .entity
-            .fields
-            .iter()
-            .position(|f| f.name == pk_name)
-            .ok_or_else(|| DataFusionError::Execution("主键字段不在 entity.fields 中".into()))?;
 
         let mut deleted: u64 = 0;
         for row in &rows {
-            if let Some(pk_val) = row.values.get(pk_idx) {
-                let key = compact_value_to_i64(pk_val);
-                if self.storage.delete(&self.table, key).is_ok() {
-                    deleted += 1;
-                }
+            // Row 结构自带 key: i64（主键），无需从 values 提取
+            if self.storage.delete(&self.table, row.key).is_ok() {
+                deleted += 1;
             }
         }
-        Ok(count_plan(deleted))
+        Ok(count_plan(state, deleted).await?)
     }
 
     /// DML 更新：DataFusion 已把 SET + WHERE 解析成 (列, 新值表达式) + filters。
@@ -284,12 +264,10 @@ impl TableProvider for PksTableProvider {
     /// assignments 的 Expr 求值复杂（可能含子查询），首版仅支持字面量赋值（`SET col = 123`）。
     async fn update(
         &self,
-        _state: &dyn Session,
+        state: &dyn Session,
         assignments: Vec<(String, Expr)>,
         filters: Vec<Expr>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        use datafusion::logical_expr::Expr;
-
         // assignments → HashMap<列, 新值>（仅字面量）
         let mut updates: HashMap<String, serde_json::Value> = HashMap::new();
         for (col, expr) in &assignments {
@@ -314,49 +292,41 @@ impl TableProvider for PksTableProvider {
                 .map_err(|e| DataFusionError::External(format!("PKS scan 失败: {e}").into()))?
         };
 
-        let pk_name = self
-            .entity
-            .primary_key()
-            .map(|f| f.name.clone())
-            .ok_or_else(|| DataFusionError::Execution(format!("表 {} 无主键", self.table)))?;
-        let pk_idx = self
-            .entity
-            .fields
-            .iter()
-            .position(|f| f.name == pk_name)
-            .ok_or_else(|| DataFusionError::Execution("主键不在 entity.fields".into()))?;
-
         let mut updated: u64 = 0;
         for row in &rows {
-            let key = match row.values.get(pk_idx).map(compact_value_to_i64) {
-                Some(k) => k,
-                None => continue,
-            };
-            // 取原行 → 应用更新 → 重写
-            if let Ok(Some(_existing)) = self.storage.get(&self.table, key) {
-                // PKS storage::update 签名：update(table, key, field, value) 单字段
-                // 多字段 UPDATE 循环调（与 executor update 行为一致）
-                for (field, value) in &updates {
-                    let v_str = serde_json::to_string(value).unwrap_or_default();
-                    self.storage
-                        .update(&self.table, key, field, &v_str)
-                        .map_err(|e| {
-                            DataFusionError::External(
-                                format!("PKS update 失败: {e}").into(),
-                            )
-                        })?;
+            // Row.key 是 i64 主键；storage.update 签名是 (table, key, HashMap<字段,Value>)
+            // 先取原行 → 合并 updates → 整行重写
+            if let Ok(Some(existing)) = self.storage.get(&self.table, row.key) {
+                // existing 是 Arc<Row>，以原行为基础应用 updates 覆盖
+                let mut new_values: HashMap<String, serde_json::Value> = HashMap::new();
+                for (i, fname) in existing.field_names.iter().enumerate() {
+                    if let Some(cv) = existing.values.get(i) {
+                        new_values.insert(
+                            fname.clone(),
+                            compact_value_to_json(cv).unwrap_or(serde_json::Value::Null),
+                        );
+                    }
                 }
+                // 覆盖被 SET 的字段
+                for (k, v) in &updates {
+                    new_values.insert(k.clone(), v.clone());
+                }
+                self.storage
+                    .update(&self.table, row.key, new_values)
+                    .map_err(|e| {
+                        DataFusionError::External(format!("PKS update 失败: {e}").into())
+                    })?;
                 updated += 1;
             }
         }
-        Ok(count_plan(updated))
+        Ok(count_plan(state, updated).await?)
     }
 
     /// TRUNCATE：清空全表。
-    async fn truncate(&self, _state: &dyn Session) -> Result<Arc<dyn ExecutionPlan>> {
+    async fn truncate(&self, state: &dyn Session) -> Result<Arc<dyn ExecutionPlan>> {
         let count = self.storage.count(&self.table).unwrap_or(0) as u64;
         self.truncate_table()?;
-        Ok(count_plan(count))
+        Ok(count_plan(state, count).await?)
     }
 }
 
@@ -364,25 +334,13 @@ impl PksTableProvider {
     /// 清空整表（scan 全部主键 → 逐行 delete）。
     /// PKS storage 无原子 truncate，用此兜底（小表可接受；大表建议用 DROP+CREATE）。
     fn truncate_table(&self) -> Result<()> {
-        let pk_name = self.entity.primary_key().map(|f| f.name.clone()).ok_or_else(|| {
-            DataFusionError::Execution(format!("表 {} 无主键，无法 truncate", self.table))
-        })?;
-        let pk_idx = self
-            .entity
-            .fields
-            .iter()
-            .position(|f| f.name == pk_name)
-            .ok_or_else(|| DataFusionError::Execution("主键不在 entity.fields".into()))?;
-
         let rows = self
             .storage
             .scan(&self.table)
             .map_err(|e| DataFusionError::External(format!("PKS scan 失败: {e}").into()))?;
         for row in &rows {
-            if let Some(pk_val) = row.values.get(pk_idx) {
-                let key = compact_value_to_i64(pk_val);
-                let _ = self.storage.delete(&self.table, key);
-            }
+            // Row.key 自带 i64 主键
+            let _ = self.storage.delete(&self.table, row.key);
         }
         Ok(())
     }
@@ -395,25 +353,46 @@ async fn collect_batches(
     plan: Arc<dyn ExecutionPlan>,
     state: &dyn Session,
 ) -> Result<Vec<RecordBatch>> {
-    use datafusion::physical_plan::execute_stream;
-    use futures::TryStreamExt;
-    let stream = execute_stream(plan, state.task_ctx())?;
-    let mut batches = Vec::new();
-    tokio::pin!(stream);
-    while let Some(batch) = stream.try_next().await? {
-        batches.push(batch);
-    }
-    Ok(batches)
+    // DataFusion 54: collect(plan: Arc<dyn ExecutionPlan>, context: Arc<TaskContext>) -> Vec<RecordBatch>
+    datafusion::physical_plan::collect(plan, state.task_ctx()).await
 }
 
 /// 构造一个返回单行 UInt64 "count" 的 ExecutionPlan（DML 返回契约）。
-fn count_plan(count: u64) -> Arc<dyn ExecutionPlan> {
-    let schema = Arc::new(Schema::new(vec![Field::new("count", UInt64Array::DATA_TYPE, false)]));
+///
+/// 用 MemTable 包装一个只含 count 单行的 batch，取它的 scan plan 作为返回值。
+/// async 因为 MemTable::scan 是 async。
+async fn count_plan(
+    state: &dyn Session,
+    count: u64,
+) -> Result<Arc<dyn ExecutionPlan>> {
+    use datafusion::arrow::datatypes::DataType;
+    let schema = Arc::new(Schema::new(vec![Field::new(
+        "count",
+        DataType::UInt64,
+        false,
+    )]));
     let array = Arc::new(UInt64Array::from(vec![count]));
     let batch = RecordBatch::try_new(schema.clone(), vec![array])
-        .expect("count batch 构造不会失败（单列单行 UInt64）");
-    let partition = vec![vec![batch]];
-    Arc::new(MemoryExec::try_new(&partition, schema, None).expect("MemoryExec 构造不会失败"))
+        .map_err(|e| DataFusionError::External(format!("count batch 构造失败: {e}").into()))?;
+    let mem_table = MemTable::try_new(schema, vec![vec![batch]])
+        .map_err(|e| DataFusionError::External(format!("MemTable 构造失败: {e}").into()))?;
+    // 复用 scan 的调用模式（与 pks_provider.rs:124 一致）：scan(state, projection, &[], limit)
+    mem_table.scan(state, None, &[], None).await
+}
+
+/// `CompactValue` → `serde_json::Value`（UPDATE 合并原行时用）。
+fn compact_value_to_json(v: &crate::storage::pks_backend::CompactValue) -> Option<serde_json::Value> {
+    use crate::storage::pks_backend::CompactValue;
+    match v {
+        CompactValue::Null => Some(serde_json::Value::Null),
+        CompactValue::Bool(b) => Some(serde_json::json!(b)),
+        CompactValue::I64(n) => Some(serde_json::json!(n)),
+        CompactValue::U64(n) => Some(serde_json::json!(n)),
+        CompactValue::F64(n) => Some(serde_json::json!(n)),
+        CompactValue::SmallStr(s) => Some(serde_json::json!(s.as_str())),
+        CompactValue::String(s) => Some(serde_json::json!(s)),
+        _ => None,
+    }
 }
 
 /// `CompactValue` → `i64`（主键提取用）。仅整数类型；其它返回 None。

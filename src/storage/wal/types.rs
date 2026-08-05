@@ -92,6 +92,11 @@ pub enum WalOpType {
     DropTable = 9,
     /// 冷分层淘汰（data = bincode 序列化的 WarmBlock）
     ColdBlockEviction = 10,
+    /// 集群级分片配置变更（data = serde_json 序列化的 (ShardConfig, ShardMap)）
+    ///
+    /// 走 Raft 决议：全集群 apply → 各节点切路由 + rebuild coordinator。
+    /// 两阶段正确性：搬数据在提交此 entry 前完成。
+    ShardConfigChange = 11,
 }
 
 impl WalOpType {
@@ -109,6 +114,7 @@ impl WalOpType {
             8 => Some(Self::CreateTable),
             9 => Some(Self::DropTable),
             10 => Some(Self::ColdBlockEviction),
+            11 => Some(Self::ShardConfigChange),
             _ => None,
         }
     }

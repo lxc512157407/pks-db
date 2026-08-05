@@ -20,7 +20,7 @@ use crate::storage::wal::WalEntry;
 // ────────────────────────────────────────────────────────────────────────────────
 
 /// 节点 ID（集群内唯一）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct NodeId(pub u64);
 
 impl NodeId {

@@ -211,6 +211,15 @@ impl PksDb {
         Ok(())
     }
 
+    /// 手动触发分片合并（shard_count 减半）。需 shard_count >= 2。
+    #[cfg(feature = "distributed")]
+    pub fn merge_shards(&self, tables: &[String]) -> crate::error::PksResult<()> {
+        let rt = self.distributed.as_ref()
+            .ok_or_else(|| crate::error::PksError::Internal("merge_shards 需分布式模式".into()))?;
+        rt.merge_shards(tables)?;
+        Ok(())
+    }
+
     /// 是否已启用分布式模式
     #[cfg(feature = "distributed")]
     pub fn is_distributed(&self) -> bool {

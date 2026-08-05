@@ -361,6 +361,23 @@ impl DistributedRuntime {
         Ok(report)
     }
 
+    /// 触发分片合并（shard_count 减半）。
+    ///
+    /// 与 split 对称：plan_merge(old_count/2) → execute → rebuild coordinator。
+    /// 合并后旧 shard 的 coordinator 被 rebuild 自然清理（重建整个 map）。
+    /// 需 shard_count >= 2。
+    pub fn merge_shards(&self, tables: &[String]) -> PksResult<super::shard_split::MigrationReport> {
+        let (router, rpc) = self.shard_migration_deps()?;
+        let plan = super::shard_split::ShardManager::plan_merge(
+            &router,
+            &self.config,
+            &[],
+            tables,
+        )?;
+        let report = self.run_migration(plan, rpc, &router, &[])?;
+        Ok(report)
+    }
+
     /// 取得分片迁移依赖（router + rpc），缺失则报错。
     fn shard_migration_deps(
         &self,
@@ -1414,6 +1431,51 @@ mod tests {
         );
 
         // 新 shard 都有 coordinator
+        for sid in rt.shard_ids() {
+            let _ = rt.coordinator_for_shard(sid).current_term();
+        }
+    }
+
+    /// D5：runtime.merge_shards 端到端 —— 合并后 shard_count 减半 + coordinator 清理。
+    ///
+    /// 先 split 到 8，再 merge 回 4，验证减半 + 旧 shard coordinator 被清理（rebuild 整个 map）。
+    #[test]
+    fn dynamic_merge_halves_and_cleans_coordinators() {
+        use crate::distributed::remote_backend::PassthroughRpc;
+        let (config, router) = make_multi_shard_env(1);
+        let router_clone = Arc::clone(&router);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .with_rpc_client(Arc::new(PassthroughRpc) as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>)
+            .build();
+
+        // 先 split 4→8
+        rt.split_shards(&["users".to_string()]).expect("split 应成功");
+        assert_eq!(router_clone.config().shard_count, 8);
+        let after_split = rt.shard_ids().len();
+
+        // merge 8→4
+        let _ = rt.merge_shards(&["users".to_string()]).expect("merge 应成功");
+        assert_eq!(
+            router_clone.config().shard_count,
+            4,
+            "merge 后 shard_count 应减半"
+        );
+
+        // shard coordinator 应减少（旧 shard 被清理）
+        let after_merge = rt.shard_ids().len();
+        assert!(
+            after_merge < after_split,
+            "merge 后 shard coordinator 应减少: {} → {}",
+            after_split,
+            after_merge
+        );
+
+        // 剩余 shard 都有 coordinator
         for sid in rt.shard_ids() {
             let _ = rt.coordinator_for_shard(sid).current_term();
         }

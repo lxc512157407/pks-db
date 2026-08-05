@@ -27,7 +27,7 @@ use super::types::{NodeId, NodeAddr};
 // ────────────────────────────────────────────────────────────────────────────────
 
 /// 分片 ID（集群内唯一）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct ShardId(pub u32);
 
 impl ShardId {
@@ -53,7 +53,7 @@ impl std::fmt::Display for ShardId {
 /// | **Hash**（默认） | OLTP、随机写入 | 负载均衡 | 范围查询需全分片扫描 |
 /// | **Range** | 时序数据、日志 | 范围查询高效 | 热点写入（最新分片） |
 /// | **Affinity** | 有外键关联的表组 | JOIN 零跨网络 | 需手动指定亲和组 |
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ShardStrategy {
     /// 哈希分片：key % shard_count
     Hash,
@@ -72,7 +72,7 @@ impl Default for ShardStrategy {
 // ────────────────────────────────────────────────────────────────────────────────
 
 /// 分片配置
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ShardConfig {
     /// 分片总数（默认 4）
     pub shard_count: u32,
@@ -125,7 +125,7 @@ impl AffinityGroup {
 // ────────────────────────────────────────────────────────────────────────────────
 
 /// 分片放置信息
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ShardPlacement {
     /// 分片 ID
     pub shard_id: ShardId,
@@ -149,7 +149,7 @@ impl ShardPlacement {
 ///
 /// 全局元数据，由 Raft 共识集群管理。
 /// 每个路由节点本地缓存，通过 Lease 保证一致性。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ShardMap {
     /// shard_id → 放置信息
     pub placements: HashMap<ShardId, ShardPlacement>,
