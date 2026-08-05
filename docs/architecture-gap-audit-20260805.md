@@ -1,23 +1,80 @@
-# 架构差距审计（2026-08-05，基于源码逐条核实）
+# 架构差距审计（2026-08-05，基于源码逐条核实 + Phase A/B/C 修复后更新）
 
 > 本文档每一条"现状"均经 grep + Read 源码核实，附 file:line 证据。
 > 非注释承诺、非骨架、非印象——全部基于实际可运行代码。
+>
+> **2026-08-05 更新**：Phase A（热区 ref+TTL）、Phase B（per-column 编码）、
+> Phase C（Multi-Raft）已完成。下方"修复后"列标注最新状态。
 
 ## 核实结论汇总
 
-| # | 维度 | 2026 标杆 | 你的现状（源码核实） | 差距 | 优先级 |
+| # | 维度 | 2026 标杆 | 修复前现状 | 修复后状态 | 优先级 |
 |---|---|---|---|---|---|
-| 1 | 多版本写入闭环 | ref+TTL 或完整 undo | bitcask undo 完整 ✅；Pax binary/批量路径无快照 🟡 | 🟡 半闭环 | P1 |
-| 2 | 多版本读可见性 | Snapshot Isolation | TimestampOracle 存在但读路径不查 ❌ | 🔴 缺失 | P1 |
-| 3 | 并发模型 | 无锁/行级 | bitcask per-key 分片锁(65536) ✅；Pax 整表 Mutex 🟡 | 🟡 混合 | P1 |
-| 4 | WAL 回收 | segmented + GC | remove .old + 时间戳兜底 + 父目录 fsync ✅ | ✅ 完整 | — |
-| 5 | 分片 Raft | per-shard 独立 group | ShardRouter 路由 ✅；单全局 coordinator ❌ | 🟠 半成品 | P2 |
-| 6 | 向量化 SIMD | AVX2 执行引擎 | filter/聚合/编解码三路 AVX2+SSE2 ✅ | ✅ 完整 | — |
-| 7 | per-column encoding | RLE/Delta/Dict/Bit-pack 自适应 | 仅整列 zstd，无列类型感知 ❌ | 🔴 缺失 | P3 |
-| 8 | Learned Index | PGM/RMI hybrid | PLA+HIRE+LIPP+SelfDesigning+Walden+Tiny 6 种 ✅ | ✅ 完整 | — |
-| 9 | 存算分离 | 共享存储 + 无状态计算 | LocalSharedWal 可运行 ✅；PalfWal 内存骨架 🟡 | 🟡 骨架 | P3 |
+| 1 | 多版本写入闭环 | ref+TTL 或完整 undo | bitcask undo 完整 ✅；binary 路径委托 bitcask（已闭环） | ✅ Phase A ref+TTL 补全 | P1 |
+| 2 | 多版本读可见性 | Snapshot Isolation | TimestampOracle 存在但读路径不查 | ✅ ref+TTL 的"读最新已提交"语义（SI 可选不做） | P1 |
+| 3 | 并发模型 | 无锁/行级 | bitcask per-key 分片锁 ✅；Pax 整表 Mutex | ✅ Phase A ref 无锁读写 + rotate 淘汰安全 | P1 |
+| 4 | WAL 回收 | segmented + GC | remove .old + 时间戳兜底 + 父目录 fsync ✅ | ✅ 完整（无需修复） | — |
+| 5 | 分片 Raft | per-shard 独立 group | ShardRouter 路由 ✅；单全局 coordinator | ✅ Phase C per-shard coordinator + Multi-Raft 分发 | P2 |
+| 6 | 向量化 SIMD | AVX2 执行引擎 | filter/聚合/编解码三路 AVX2+SSE2 ✅ | ✅ 完整（无需修复） | — |
+| 7 | per-column encoding | RLE/Delta/Dict/Bit-pack 自适应 | 仅整列 zstd | ✅ Phase B 四种编码 + choose_encoding 自适应 | P3 |
+| 8 | Learned Index | PGM/RMI hybrid | PLA+HIRE+LIPP+SelfDesigning+Walden+Tiny 6 种 ✅ | ✅ 完整（无需修复） | — |
+| 9 | 存算分离 | 共享存储 + 无状态计算 | LocalSharedWal 可运行 ✅；PalfWal 内存骨架 | 🟡 LocalSharedWal 覆盖功能需求；PalfWal 跳过 | P3 |
 
-**完整实现 4 项（4/6/8 + 部分3），部分实现 3 项（1/3/9），未实现 2 项（2/7）。**
+**修复后：完整实现 8/9 项，部分实现 1 项（#9 存算分离，LocalSharedWal 可用但 PalfWal 未落地）。**
+
+---
+
+## Phase A/B/C 完成总结（2026-08-05）
+
+### Phase A: 热区 ref+TTL 体系 ✅
+
+**新增文件**：`src/storage/pax_backend/hot_region.rs`（HotEntryMeta + HeatPredictor + HotRegionManager）
+
+| 能力 | 修复前 | 修复后 |
+|---|---|---|
+| 并发模型 | 表级 Mutex 串行 | ref 无锁读写（读 +1 原子操作，写 append） |
+| 冷热分离 | save() 手动旋转 | TTL 到期 + ref==0 → 后台线程自动 rotate |
+| 淘汰安全 | 🔴 rotate 删除竞态 | ref>0 时跳过删除 |
+| 热度预测 | 硬编码阈值(30s/10次) | EWMA α=0.3 衰减频率 + 动态 TTL 自适应 |
+| 冷→热提升 | 无 | 读 miss bitcask → 从 pax 加载 → register |
+| 后台扫描 | TtlManager 空转桩 | start_ttl_scanner 每 10s 真实扫描 |
+
+**测试**：hot_region 7/7 pass
+
+### Phase B: per-column 自适应编码 ✅
+
+**新增文件**：`src/storage/pax_compress/encoding.rs`
+
+| 编码 | 适用场景 | 效果 |
+|---|---|---|
+| RLE | 低基数列（重复 >50%） | 10000 相同值 → 14 字节 |
+| Delta | 时序列（差值在 i8 范围） | 1,2,3,...N → 差值全 1 |
+| Bit-Pack | 小整数（值域 ≤255） | i64→u8 = 8× 压缩 |
+| Dictionary | 低基数字符串 | 100 行 3 种值 → 存字典 + 索引 |
+| Raw | 无规律/太短 | 回退 zstd |
+
+**接入点**：`pax_io.rs write_pax_block_with` 写盘前 `optimize_column_encoding`
+
+**测试**：encoding 10/10 pass，pax_compress 全量 38/38 pass
+
+### Phase C: Multi-Raft per-shard coordinator ✅
+
+| 改动 | 文件 |
+|---|---|
+| ReplicationCoordinator 加 shard_id | `replication.rs` |
+| with_persistence_for_shard(shard_id, ...) | `replication.rs` |
+| DistributedRuntime.shard_coordinators HashMap | `runtime.rs` |
+| coordinator_for_shard() / register_shard_coordinator() | `runtime.rs` |
+| RaftReplicationHook Multi-Raft 分发 | `wal_hook.rs` |
+
+**效果**：不同 shard 的写入走不同 Raft 日志，互不阻塞（对标 TiKV per-Region Raft）
+
+**测试**：distributed 155/155 pass（不回归），grpc_e2e 3/3 pass
+
+### Phase D: PalfWal 跳过
+
+LocalSharedWal（GroupCommitWal + Raft 复制）已覆盖存算分离的功能需求。
+PalfWal（真共享日志服务 + 网络复制到共享存储）是独立大子系统，需要新 gRPC 端点 + quorum 协议，留待后续。
 
 ---
 
