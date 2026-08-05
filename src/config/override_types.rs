@@ -26,6 +26,15 @@ pub struct BitcaskConfigOverride {
     /// 批量写入缓冲区（KB），CAMAL 专属
     #[serde(default)]
     pub batch_buffer_kb: Option<u64>,
+    /// 🟠-24：是否启用存储加密
+    #[serde(default)]
+    pub enable_encryption: Option<bool>,
+    /// 🟠-24：加密 provider 名称
+    #[serde(default)]
+    pub crypto_provider: Option<String>,
+    /// 是否启用 LZ4 值压缩
+    #[serde(default)]
+    pub enable_compression: Option<bool>,
 }
 
 /// HNSW 配置覆盖

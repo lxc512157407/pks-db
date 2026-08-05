@@ -109,6 +109,35 @@ pub(crate) fn parse_value_to_json(
     }
 }
 
+/// 🟠-22：带 field_types 的解码（支持 V3 typeless 格式）。
+///
+/// 关系型表的 schema（field_names + field_types）由 create_table 时注册。
+/// V3 格式需要 field_types 做 typeless decode；V2/BINCODE 只需 field_names。
+pub(crate) fn parse_value_to_json_with_types(
+    value: &[u8],
+    field_names: &[String],
+    field_types: &[crate::entity::FieldType],
+) -> Option<serde_json::Value> {
+    use crate::storage::bitcask::format::{FORMAT_BINCODE, FORMAT_V2};
+    use crate::storage::binary_codec::FORMAT_V3;
+
+    if value.len() > 9 && value[0] == FORMAT_V3 {
+        // V3 typeless 格式：需要 field_names + field_types
+        let shared = std::sync::Arc::new(field_names.to_vec());
+        let key = i64::from_le_bytes(value[1..9].try_into().ok()?);
+        let row = crate::storage::bitcask_backend::serialize::fast_scan::fast_scan_values_v3(
+            key,
+            &value[9..],
+            &shared,
+            field_types,
+        )?;
+        return row_to_json(&row);
+    }
+    // V2 / BINCODE / JSON：复用已有函数（field_names 足够）
+    let shared = std::sync::Arc::new(field_names.to_vec());
+    parse_value_to_json(value, Some(&shared))
+}
+
 /// 将 Row 转为 serde_json::Value（铁律 22 公共函数，提取重复逻辑）
 fn row_to_json(row: &crate::storage::pks_backend::Row) -> Option<serde_json::Value> {
     let mut map = serde_json::Map::new();
@@ -126,12 +155,15 @@ pub fn build_sorted_indexes(
 ) -> (
     HashMap<String, super::types::SortedFieldIndex>,
     super::types::FieldZoneMap,
+    std::collections::HashMap<u16, super::types::FieldZoneMap>,
 ) {
     use super::super::format::{self, Record};
     use super::types::{FieldZoneMap, SortedFieldIndex};
 
     let mut field_values: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
     let mut field_zone = FieldZoneMap::default();
+    // 🟠-22：按 ns_id 隔离的 ZoneMap
+    let mut field_zones_by_ns: std::collections::HashMap<u16, FieldZoneMap> = std::collections::HashMap::new();
     // A-47 延伸：收集 Namespace 记录中的 schema（字段名列表），
     // 用于解码 V2 格式的 Insert 记录。
     // Namespace 记录在 Insert 之前写入，遍历时先到先收录。
@@ -155,6 +187,10 @@ pub fn build_sorted_indexes(
                         if let Some(obj) = row.as_object() {
                             for (field, val) in obj {
                                 field_zone.update_from_value(field, val);
+                                field_zones_by_ns
+                                    .entry(ns_id)
+                                    .or_default()
+                                    .update_from_value(field, val);
                                 if let Some(n) = val.as_f64() {
                                     field_values
                                         .entry(field.clone())
@@ -185,5 +221,5 @@ pub fn build_sorted_indexes(
         sorted_indexes.insert(field, idx);
     }
 
-    (sorted_indexes, field_zone)
+    (sorted_indexes, field_zone, field_zones_by_ns)
 }

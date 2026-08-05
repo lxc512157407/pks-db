@@ -26,6 +26,23 @@ pub struct BitcaskConfig {
     ///
     /// CAMAL 调优器专属参数，控制 batch 最大字节数。
     pub batch_buffer_kb: u64,
+    /// 🟠-24：是否启用存储加密（SecureRecord 国密套件 SM3+SM2+SM9+SM4-GCM）。
+    ///
+    /// 默认 false（零行为变更）。启用后写入时 seal_record 加密、读取时 open_record 解密。
+    /// 替代旧的环境变量 `PKSDB_SECURE_RECORD=1`，支持 Dashboard 热切换。
+    ///
+    /// 注意：WAL/压缩不在此配置，WAL 由入口处 PksDb.shared_wal 统一处理，
+    /// 压缩由 pipeline_core 独立管理。
+    pub enable_encryption: bool,
+    /// 🟠-24：加密 provider 选择，默认 "gmcrypto"（SM4-GCM），可选 "internal"。
+    ///
+    /// 仅当 enable_encryption=true 时生效。
+    pub crypto_provider: String,
+    /// 是否启用 LZ4 值压缩。
+    ///
+    /// 默认 false。启用后写入时先 LZ4 压缩明文再 seal（加密），读取时先 open（解密）再解压。
+    /// 基于 magic 探测（0xFF 首字节）实现新旧数据混存兼容。
+    pub enable_compression: bool,
 }
 
 impl Default for BitcaskConfig {
@@ -35,6 +52,9 @@ impl Default for BitcaskConfig {
             gc_threshold_regions: 4,
             flush_interval_ms: 10,
             batch_buffer_kb: 256,
+            enable_encryption: false,
+            crypto_provider: "gmcrypto".to_string(),
+            enable_compression: false,
         }
     }
 }

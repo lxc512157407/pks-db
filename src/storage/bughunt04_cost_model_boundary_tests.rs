@@ -17,6 +17,7 @@ fn make_params(
         gc_threshold_regions: gc_threshold,
         flush_interval_ms: 10,
         batch_buffer_kb,
+        ..Default::default()
     }
 }
 

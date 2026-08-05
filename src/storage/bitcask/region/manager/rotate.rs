@@ -62,7 +62,7 @@ impl RegionManager {
         next_region: u16,
         journal: &Journal,
     ) -> std::io::Result<()> {
-        let (sorted_indexes, field_zone) = build_sorted_indexes(region_id, journal);
+        let (sorted_indexes, field_zone, field_zones_by_ns) = build_sorted_indexes(region_id, journal);
         let path = region_path(&self.base_path, next_region);
         let next_journal = Arc::new(Journal::open(&path, self.sync_policy)?);
         let next_file_size = next_journal.file_size();
@@ -80,6 +80,7 @@ impl RegionManager {
                 meta.state = RegionState::Sealed;
                 meta.file_size = journal.file_size();
                 meta.field_zone = field_zone;
+                meta.field_zones_by_ns = field_zones_by_ns;
                 meta.sorted_indexes = sorted_indexes;
             }
             metas.insert(

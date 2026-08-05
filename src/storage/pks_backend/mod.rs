@@ -29,6 +29,18 @@ pub use types::{CompactValue, Row, SmallStr};
 // Re-export utilities for external use
 pub use utils::{apply_update_operation_to_value, eval_filter_op, filter_rows, project_fields};
 
+/// 后端无关的已封印 Region 元数据（供 filter_optimizer 做区域级裁剪）。
+///
+/// 由具体后端（如 BitcaskBackend）从自身 RegionManager 转换而来。
+/// `field_min`/`field_max` 为该字段在该 Region 内的数值 min/max（None = 无统计）。
+#[derive(Debug, Clone, Default)]
+pub struct SealedRegionMeta {
+    /// Region ID
+    pub region_id: u32,
+    /// 字段 → (min, max) ZoneMap
+    pub field_ranges: std::collections::HashMap<String, (Option<f64>, Option<f64>)>,
+}
+
 /// StorageBackend trait — 统一存储后端接口
 ///
 /// BitcaskBackend 等具体实现需实现此 trait
@@ -278,6 +290,35 @@ pub trait StorageBackend: Send + Sync {
         Ok(()) // 默认空实现
     }
 
+    /// 🟠-24：热切换存储加密开关（供 Dashboard 配置驱动）。
+    ///
+    /// - `enable=true` + `provider_name`：启用 SecureRecord 加密
+    /// - `enable=false`：关闭加密，后续写入明文（旧密文仍可读取）
+    /// - 默认空实现（不支持加密的后端忽略）
+    fn set_encryption(&self, _enable: bool, _provider_name: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+
+    /// 🟠-24：读取当前加密是否启用（供 export_config 导出实际生效值）
+    fn get_encryption_enabled(&self) -> bool {
+        false
+    }
+
+    /// 🟠-24：读取当前加密 provider 名称（供 export_config 导出）
+    fn get_crypto_provider(&self) -> String {
+        "gmcrypto".to_string()
+    }
+
+    /// 热切换 LZ4 值压缩开关（供 Dashboard 配置驱动）。
+    fn set_compression(&self, _enable: bool) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+
+    /// 读取压缩是否启用
+    fn get_compression_enabled(&self) -> bool {
+        false
+    }
+
     /// 设置 Journal 刷盘间隔（毫秒），供配置系统外部化使用
     fn set_flush_interval_ms(&self, _ms: u64) -> crate::error::PksResult<()> {
         Ok(()) // 默认空实现
@@ -367,5 +408,33 @@ pub trait StorageBackend: Send + Sync {
     /// - `RemoteShardBackend` 覆盖：通过 `TwoPhaseCoordinator` 并行 rollback 所有分片
     fn rollback_two_phase(&self, _txn_id: &str) -> crate::error::PksResult<()> {
         Ok(())
+    }
+
+    /// 🟠-23：返回指定表的已封印 Region 元数据（供 filter_optimizer 做区域级裁剪）。
+    ///
+    /// - 默认实现：返回空 Vec（不支持 Region 裁剪的后端，如 PaxBackend/MemoryBackend）
+    /// - `BitcaskBackend` 覆盖：从 `PksEngine` 的 RegionManager 提取已封印 Region 的
+    ///   FieldZoneMap，转换为 `SealedRegionMeta` 返回。
+    /// - executor 调用 `build_filter_context` + `FilterOptimizer::filter` 后，
+    ///   得到候选 Region ID 列表，用于加速范围/等值扫描。
+    fn sealed_region_metas(&self, _table: &str) -> crate::error::PksResult<Vec<SealedRegionMeta>> {
+        Ok(Vec::new())
+    }
+
+    /// 🟠-23：在指定候选 Region 集合上执行过滤扫描（scan_filtered 的区域裁剪版）。
+    ///
+    /// - 默认实现：退化为全表 `scan_filtered`（不裁剪，保持正确性）
+    /// - `BitcaskBackend` 覆盖：使用 `engine.for_each_value_in_regions` 只扫描候选 Region，
+    ///   跳过被 ZoneMap 裁剪掉的 Region，减少 I/O。
+    /// - `candidate_region_ids` 为空时返回空结果（调用方负责传入合理候选集）。
+    fn scan_filtered_in_regions(
+        &self,
+        table: &str,
+        filters: &std::collections::HashMap<String, serde_json::Value>,
+        candidate_region_ids: &[u32],
+    ) -> crate::error::PksResult<Vec<Row>> {
+        // 默认：忽略 region 裁剪，退化为全表过滤扫描
+        let _ = candidate_region_ids;
+        self.scan_filtered(table, filters)
     }
 }

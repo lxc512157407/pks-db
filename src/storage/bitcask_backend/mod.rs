@@ -7,7 +7,8 @@ mod crash_recovery;
 mod delete;
 mod get;
 mod insert;
-mod open;
+pub mod open;
+mod region_prune;
 mod scan;
 mod secure;
 #[doc(hidden)]

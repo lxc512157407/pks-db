@@ -44,6 +44,12 @@ fn optimal_shard_count() -> usize {
     shards
 }
 
+/// 🟠-22：namespace schema（字段名+类型），供 append 路径解码 V2/V3 格式
+pub(crate) struct NsSchema {
+    pub field_names: Vec<String>,
+    pub field_types: Vec<crate::entity::FieldType>,
+}
+
 /// Region 管理器
 pub struct RegionManager {
     pub(crate) base_path: PathBuf,
@@ -58,6 +64,8 @@ pub struct RegionManager {
     pub(crate) write_shards: usize,
     /// D3：CAMAL 调优参数缓存（实例级）。由 PksEngine::set_camal_cache 转发注入。
     pub(crate) camal_cache: std::sync::OnceLock<Arc<crate::storage::camal_tuner::CamalParamsCache>>,
+    /// 🟠-22：ns_id → 完整字段名+类型列表（用于 append 路径解码 V2/V3 格式更新 ZoneMap）。
+    pub(crate) ns_schemas: parking_lot::RwLock<HashMap<u16, Arc<NsSchema>>>,
 }
 
 impl RegionManager {
@@ -80,6 +88,7 @@ impl RegionManager {
             memory: false,
             write_shards: 0,
             camal_cache: std::sync::OnceLock::new(),
+            ns_schemas: parking_lot::RwLock::new(HashMap::new()),
         })
     }
 
@@ -117,17 +126,18 @@ impl RegionManager {
         if let Ok(records) = journal.recovery_scan() {
             for (payload, _) in records {
                 meta.record_count += 1;
-                if let Ok(crate::storage::bitcask::format::Record::Insert { key, value, .. }) =
+                if let Ok(crate::storage::bitcask::format::Record::Insert { ns_id, key, value, .. }) =
                     crate::storage::bitcask::format::decode_record(&payload)
                 {
                     meta.key_zone.update(key);
                     // A91/A-20/A-21/A-47: 统一调用公共函数处理格式字节（铁律 22）
                     // 原三处各自实现格式判断，仅此处（build_meta_from_journal）正确，
                     // helpers.rs / ops.rs 仅尝试 JSON 解析导致 BINCODE 失效，现统一收敛。
+                    // 🟠-22：按 ns_id 隔离 ZoneMap，避免跨表污染。
                     if let Some(row) = parse_value_to_json(value, None) {
                         if let Some(obj) = row.as_object() {
                             for (field, val) in obj {
-                                meta.field_zone.update_from_value(field, val);
+                                meta.update_field(ns_id, field, val);
                             }
                         }
                     }
@@ -157,6 +167,7 @@ impl RegionManager {
             memory: true,
             write_shards: shard_count,
             camal_cache: std::sync::OnceLock::new(),
+            ns_schemas: parking_lot::RwLock::new(HashMap::new()),
         })
     }
 
@@ -167,5 +178,33 @@ impl RegionManager {
                 format!("region {} not found", region_id),
             )
         })
+    }
+
+    /// 返回所有已封印 Region 的元数据（用于 ZoneMap/Bloom 裁剪）
+    pub fn sealed_regions(&self) -> Vec<RegionMeta> {
+        let metas = self.metas.read();
+        metas
+            .values()
+            .filter(|m| m.state == RegionState::Sealed)
+            .cloned()
+            .collect()
+    }
+
+    /// 🟠-22：注册 namespace 的完整字段名+类型列表（供 append 路径解码 V2/V3 格式更新 ZoneMap）。
+    ///
+    /// 由 BitcaskBackend::create_table 调用。
+    pub fn register_ns_schema(
+        &self,
+        ns_id: u16,
+        field_names: Vec<String>,
+        field_types: Vec<crate::entity::FieldType>,
+    ) {
+        self.ns_schemas.write().insert(
+            ns_id,
+            Arc::new(NsSchema {
+                field_names,
+                field_types,
+            }),
+        );
     }
 }

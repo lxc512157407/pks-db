@@ -2,8 +2,10 @@
 use crate::entity;
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask::engine::PksEngine;
+use crate::storage::bitcask::core::BitcaskEngineCore;
 use crate::storage::bitcask_backend::txn_journal::TxnJournal;
 use crate::storage::gc_worker::GcWorker;
+use crate::storage::pipeline_core::builder::{DynPipeline, PipelineBuilder};
 use crate::storage::pks_backend::Row;
 use crate::storage::secure_record::provider_for_test;
 use crate::storage::secure_record::{SharedCryptoProvider, provider_from_env};
@@ -35,7 +37,9 @@ pub struct BitcaskBackend {
     pub(crate) record_cache: PLRwLock<HashMap<String, HashMap<i64, Arc<Row>>>>,
     /// GC 触发阈值（运行时可被 CAMAL 调整）
     pub(crate) gc_sealed_threshold: Arc<AtomicUsize>,
-    pub(crate) secure_provider: Option<SharedCryptoProvider>,
+    pub(crate) secure_provider: parking_lot::RwLock<Option<SharedCryptoProvider>>,
+    /// 是否启用 LZ4 值压缩（运行时可热切换）
+    pub(crate) compression_enabled: std::sync::atomic::AtomicBool,
     _gc_worker: Option<GcWorker>,
     /// W7: 简化 MVCC 时间戳预言机（事务 begin/commit/rollback 时调用）。
     /// Arc 共享：同一实例也供后台 GC 闭包查询 active_count（🟠-1 修复），保证 GC
@@ -68,6 +72,12 @@ pub struct BitcaskBackend {
     /// 锁粒度：仅在 append/mark_* 时短暂持有（纯内存操作），persist 在持锁内调用
     ///（commit/rollback 已是低频终态路径，可接受）。
     pub(crate) txn_journal: Mutex<TxnJournal>,
+    /// 🟠-24 pipeline_core：存储管道装饰器栈（可选）。
+    ///
+    /// 当启用时，get/scan 路径通过 pipeline 做异步解密/解压；
+    /// insert 路径仍走传统 `seal_value_bytes`（保持 direct_index/MVCC 兼容）。
+    /// None 表示关闭 pipeline，行为与旧版完全一致。
+    pub(crate) pipeline: Option<Arc<DynPipeline>>,
 }
 
 /// per-key 原子操作锁的分片数（2^16，固定内存，哈希分布均匀）。
@@ -121,7 +131,8 @@ impl BitcaskBackend {
             transactions: std::sync::RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
-            secure_provider: load_secure_provider(),
+            secure_provider: parking_lot::RwLock::new(load_secure_provider()),
+            compression_enabled: std::sync::atomic::AtomicBool::new(false),
             _gc_worker: gc_worker,
             timestamp_oracle,
             noop_skip_count: AtomicU64::new(0),
@@ -130,15 +141,70 @@ impl BitcaskBackend {
                 .map(|_| Arc::new(parking_lot::Mutex::new(())))
                 .collect(),
             txn_journal: Mutex::new(TxnJournal::disabled()),
+            pipeline: None,
         })
     }
 
     /// 测试专用：打开带固定 SecureRecord provider 的内存后端（铁律 16/17：迁移到 tests/ 后必须可访问）。
     #[doc(hidden)]
     pub fn open_memory_secure_for_test() -> PksResult<Self> {
-        let mut backend = Self::open_memory()?;
-        backend.secure_provider = Some(provider_for_test([7u8; 16])?);
+        let backend = Self::open_memory()?;
+        *backend.secure_provider.write() = Some(provider_for_test([7u8; 16])?);
         Ok(backend)
+    }
+
+    /// 🟠-24：使用 pipeline_core 装饰器栈打开内存后端。
+    ///
+    /// 启用 CryptoLayer（SecureRecord 加密），可选 CompressionLayer / WalLayer。
+    /// 适合测试 pipeline 路径或 Dashboard 配置驱动场景。
+    pub fn open_memory_with_pipeline(
+        enable_crypto: bool,
+        enable_compression: bool,
+        enable_wal: bool,
+    ) -> PksResult<Self> {
+        let mut backend = Self::open_memory()?;
+        backend.init_pipeline(enable_crypto, enable_compression, enable_wal)?;
+        Ok(backend)
+    }
+
+    /// 根据 Dashboard 配置初始化 pipeline_core 装饰器栈。
+    ///
+    /// CryptoLayer 使用 SecureRecordEncryptor 保持与现有 secure_record 格式兼容。
+    pub fn init_pipeline(
+        &mut self,
+        enable_crypto: bool,
+        enable_compression: bool,
+        enable_wal: bool,
+    ) -> PksResult<()> {
+        // 确保 pipeline 专用 namespace 存在（忽略已存在错误）
+        const PIPELINE_NS: &str = "__pipeline_core__";
+        if self.engine.namespace_id(PIPELINE_NS).is_err() {
+            match self.engine.create_namespace(PIPELINE_NS) {
+                Ok(()) => {}
+                Err(crate::storage::bitcask::engine::EngineError::NamespaceExists(_)) => {}
+                Err(e) => return Err(PksError::StorageError(e.to_string())),
+            }
+        }
+        let core = Box::new(BitcaskEngineCore::from_backend(self));
+        let mut builder = PipelineBuilder::new();
+        if enable_crypto {
+            let encryptor = crate::storage::bitcask_backend::secure::SecureRecordEncryptor::new(
+                self.secure_provider.read().clone(),
+            );
+            builder = builder.with_crypto(Box::new(encryptor));
+        }
+        if enable_compression {
+            builder = builder.with_compression(Box::new(
+                crate::storage::pipeline_core::compress::NoopCompressor,
+            ));
+        }
+        if enable_wal {
+            builder = builder.with_wal(Arc::new(
+                crate::storage::pipeline_core::wal::InMemoryWal::new(),
+            ));
+        }
+        self.pipeline = Some(Arc::new(builder.build(core)));
+        Ok(())
     }
 
     pub fn open_path(path: &Path) -> PksResult<Self> {
@@ -200,7 +266,8 @@ impl BitcaskBackend {
             transactions: std::sync::RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
-            secure_provider: load_secure_provider(),
+            secure_provider: parking_lot::RwLock::new(load_secure_provider()),
+            compression_enabled: std::sync::atomic::AtomicBool::new(false),
             _gc_worker: gc_worker,
             timestamp_oracle,
             noop_skip_count: AtomicU64::new(0),
@@ -209,6 +276,7 @@ impl BitcaskBackend {
                 .map(|_| Arc::new(parking_lot::Mutex::new(())))
                 .collect(),
             txn_journal: Mutex::new(TxnJournal::open(path)),
+            pipeline: None,
         };
 
         // Phase 4：engine.recover_runtime_state 已无差别重放所有 journal insert（含
@@ -319,8 +387,24 @@ impl BitcaskBackend {
                         let _ = self.engine.enable_direct_index(table, cap);
                     }
                 }
+                // 🟠-22：注册完整字段名+类型列表，供 append 路径解码 V2/V3 格式更新 ZoneMap
+                if let Ok(ns_id) = self.engine.namespace_id(table) {
+                    let field_names: Vec<String> =
+                        ent.fields.iter().map(|f| f.name.clone()).collect();
+                    let field_types: Vec<crate::entity::FieldType> =
+                        ent.fields.iter().map(|f| f.field_type.clone()).collect();
+                    self.engine.regions.register_ns_schema(ns_id, field_names, field_types);
+                }
             }
         }
         Ok(())
+    }
+
+    /// 🟠-24：热切换加密 provider（供 Dashboard 配置驱动）。
+    ///
+    /// 传入 None 关闭加密（后续写入明文），传入 Some(provider) 启用加密。
+    /// 已有数据不受影响：open_value_bytes 靠 is_secure_record magic 探测幂等解密。
+    pub(crate) fn set_secure_provider(&self, provider: Option<SharedCryptoProvider>) {
+        *self.secure_provider.write() = provider;
     }
 }

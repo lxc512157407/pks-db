@@ -28,6 +28,7 @@
 mod conditions;
 mod context;
 pub mod optimizer;
+mod region_bridge;
 mod scalar;
 mod stats;
 
@@ -35,6 +36,7 @@ mod stats;
 pub use conditions::{FilterCondition, FilterGroup};
 pub use context::{BlockFilterMeta, TableFilterContext};
 pub use optimizer::FilterOptimizer;
+pub use region_bridge::build_filter_context;
 pub use scalar::{evaluate_condition, filter_rows};
 pub use stats::{
     FilterStats, FilterStrategy, estimate_selectivity, order_by_selectivity, select_strategy,

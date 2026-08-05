@@ -189,6 +189,21 @@ impl DsqpExecutor {
                 tracing::debug!("A39: fast_path active, skipping FilterOptimizer/FFX init");
                 Ok((self.storage.scan_filtered(&req.table, filters)?, true))
             }
+            (false, _) => {
+                // 🟠-23: filter_optimizer 区域级裁剪路径。
+                // 从存储后端获取已封印 Region 的 ZoneMap，用 FilterOptimizer 做区域裁剪，
+                // 再只扫描候选 Region。裁剪失败或无收益时退化为 scan_filtered。
+                match self.scan_filtered_optimized(req, filters) {
+                    Ok(rows) => Ok((rows, true)),
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            "🟠-23: filter_optimizer 裁剪失败，退化为全表 scan_filtered"
+                        );
+                        Ok((self.storage.scan_filtered(&req.table, filters)?, true))
+                    }
+                }
+            }
             _ => Ok((self.execute_filtered_scan(req)?, true)),
         }
     }
@@ -380,5 +395,264 @@ impl DsqpExecutor {
             "H6: scan_filtered 单次过滤（块级+行级均由存储层内部完成）"
         );
         Ok(rows)
+    }
+
+    /// 🟠-23：使用 filter_optimizer 做区域级裁剪的过滤扫描。
+    ///
+    /// 流程:
+    /// 1. 从存储后端获取已封印 Region 元数据 (`sealed_region_metas`)
+    /// 2. 转换为 filter_optimizer 的 `TableFilterContext`
+    /// 3. 将 DSQP 过滤条件转为 `FilterCondition`，执行 `FilterOptimizer::filter`
+    /// 4. 得到候选 Region ID，调用 `scan_filtered_in_regions` 只扫描候选 Region
+    ///
+    /// 降级条件（自动回退到全表 scan_filtered）:
+    /// - 无已封印 Region（数据全在 Active region）
+    /// - 过滤条件无法转为 FilterCondition（非数值/非等值）
+    /// - 候选 Region 数 = 总 Region 数（裁剪无收益）
+    /// - FilterOptimizer 返回空候选集（提前终止，返回空结果）
+    fn scan_filtered_optimized(
+        &self,
+        req: &DsqpRequest,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Vec<Row>> {
+        // 1. 获取已封印 Region 元数据
+        let sealed = self.storage.sealed_region_metas(&req.table)?;
+        if sealed.is_empty() {
+            tracing::debug!(table = %req.table, "🟠-23: 无已封印 Region，退化为全表扫描");
+            return self.storage.scan_filtered(&req.table, filters);
+        }
+
+        // 2. 转换为 TableFilterContext（复用 region_bridge 的转换逻辑）
+        let ctx = build_region_filter_context(&sealed);
+
+        // 3. 将 DSQP filters 转为 FilterCondition
+        let group = match dsqp_filters_to_filter_group(filters) {
+            Some(g) if !g.conditions.is_empty() => g,
+            _ => {
+                tracing::debug!(
+                    table = %req.table,
+                    "🟠-23: 过滤条件不可裁剪，退化为全表扫描"
+                );
+                return self.storage.scan_filtered(&req.table, filters);
+            }
+        };
+
+        // 4. 执行 FilterOptimizer 裁剪
+        let mut optimizer = crate::storage::filter_optimizer::FilterOptimizer::new();
+        let (candidates, stats) = optimizer.filter(&group, &ctx);
+
+        tracing::debug!(
+            table = %req.table,
+            total_regions = stats.total_blocks,
+            after_prune = stats.final_candidates,
+            after_zone_map = stats.after_zone_map,
+            "🟠-23: filter_optimizer 区域裁剪完成"
+        );
+
+        // 空候选 → 提前终止，无需扫描
+        if candidates.is_empty() {
+            tracing::debug!(table = %req.table, "🟠-23: 候选 Region 为空，提前终止");
+            return Ok(Vec::new());
+        }
+
+        // 裁剪无收益（候选 = 全部）→ 退化为全表扫描避免额外开销
+        if candidates.len() == sealed.len() {
+            tracing::debug!(table = %req.table, "🟠-23: 裁剪无收益，退化为全表扫描");
+            return self.storage.scan_filtered(&req.table, filters);
+        }
+
+        // 5. 映射候选 block 索引 → Region ID
+        let candidate_ids: Vec<u32> = candidates
+            .iter()
+            .map(|&idx| sealed.get(idx).map(|m| m.region_id).unwrap_or(0))
+            .collect();
+
+        // 6. 只扫描候选 Region
+        self.storage
+            .scan_filtered_in_regions(&req.table, filters, &candidate_ids)
+    }
+}
+
+/// 将后端无关的 SealedRegionMeta 列表转为 filter_optimizer 的 TableFilterContext。
+///
+/// 每个 SealedRegionMeta 对应一个 block，其 field_ranges 转为列级 ZoneMap。
+fn build_region_filter_context(
+    sealed: &[crate::storage::pks_backend::SealedRegionMeta],
+) -> crate::storage::filter_optimizer::TableFilterContext {
+    use crate::storage::columnar_store::ColumnValue;
+    use crate::storage::filter_optimizer::TableFilterContext;
+    use crate::storage::zone_map::ZoneMap;
+
+    let num_blocks = sealed.len();
+    let mut ctx = TableFilterContext::new(num_blocks);
+    for (block_idx, meta) in sealed.iter().enumerate() {
+        for (field, (min, max)) in &meta.field_ranges {
+            let zm = ZoneMap {
+                min: min.map(ColumnValue::F64).unwrap_or(ColumnValue::Null),
+                max: max.map(ColumnValue::F64).unwrap_or(ColumnValue::Null),
+                null_count: 0,
+                distinct_count: 0,
+            };
+            ctx.set_block_zone_map(block_idx, field.clone(), zm);
+        }
+    }
+    ctx
+}
+
+/// 将 DSQP 的 HashMap<String, Value> 过滤条件转为 filter_optimizer 的 FilterGroup。
+///
+/// 仅提取可裁剪的条件（数值比较/等值），跳过不支持的条件。
+/// 返回 None 表示无任何条件可裁剪。
+fn dsqp_filters_to_filter_group(
+    filters: &HashMap<String, Value>,
+) -> Option<crate::storage::filter_optimizer::FilterGroup> {
+    use crate::storage::columnar_store::ColumnValue;
+    use crate::storage::filter_optimizer::{FilterCondition, FilterGroup};
+
+    let mut conditions = Vec::new();
+    for (field, value) in filters {
+        // 支持 $gt/$gte/$lt/$lte/$between 运算符对象
+        if let Value::Object(obj) = value {
+            if let Some(v) = obj.get("$gt").and_then(|v| value_to_column_value(v)) {
+                conditions.push(FilterCondition::Gt {
+                    field: field.clone(),
+                    value: v,
+                });
+            }
+            if let Some(v) = obj.get("$gte").and_then(|v| value_to_column_value(v)) {
+                conditions.push(FilterCondition::Gte {
+                    field: field.clone(),
+                    value: v,
+                });
+            }
+            if let Some(v) = obj.get("$lt").and_then(|v| value_to_column_value(v)) {
+                conditions.push(FilterCondition::Lt {
+                    field: field.clone(),
+                    value: v,
+                });
+            }
+            if let Some(v) = obj.get("$lte").and_then(|v| value_to_column_value(v)) {
+                conditions.push(FilterCondition::Lte {
+                    field: field.clone(),
+                    value: v,
+                });
+            }
+            continue;
+        }
+        // 裸标量值 → 等值条件
+        if let Some(cv) = value_to_column_value(value) {
+            conditions.push(FilterCondition::Eq {
+                field: field.clone(),
+                value: cv,
+            });
+        }
+    }
+
+    if conditions.is_empty() {
+        return None;
+    }
+    Some(FilterGroup { conditions })
+}
+
+/// 将 serde_json::Value 转为 ColumnValue（仅数值/字符串类型）。
+fn value_to_column_value(v: &Value) -> Option<crate::storage::columnar_store::ColumnValue> {
+    use crate::storage::columnar_store::ColumnValue;
+    match v {
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64() {
+                Some(ColumnValue::F64(f))
+            } else {
+                None
+            }
+        }
+        Value::String(s) => Some(ColumnValue::Str(s.clone())),
+        Value::Bool(b) => Some(ColumnValue::Bool(*b)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod filter_optimizer_wiring_tests {
+    use super::*;
+    use crate::storage::pks_backend::SealedRegionMeta;
+
+    #[test]
+    fn dsqp_filters_to_filter_group_extracts_range() {
+        let mut filters = HashMap::new();
+        filters.insert(
+            "age".to_string(),
+            serde_json::json!({"$gt": 25}),
+        );
+        let group = dsqp_filters_to_filter_group(&filters).expect("应提取出条件");
+        assert_eq!(group.conditions.len(), 1);
+        assert!(group.conditions[0].is_range());
+    }
+
+    #[test]
+    fn dsqp_filters_to_filter_group_extracts_equality() {
+        let mut filters = HashMap::new();
+        filters.insert("name".to_string(), serde_json::json!("Alice"));
+        let group = dsqp_filters_to_filter_group(&filters).expect("应提取出条件");
+        assert_eq!(group.conditions.len(), 1);
+        assert!(group.conditions[0].is_equality());
+    }
+
+    #[test]
+    fn dsqp_filters_to_filter_group_returns_none_for_unsupported() {
+        let mut filters = HashMap::new();
+        filters.insert("data".to_string(), serde_json::json!([1, 2, 3]));
+        assert!(dsqp_filters_to_filter_group(&filters).is_none());
+    }
+
+    #[test]
+    fn build_region_filter_context_maps_field_ranges() {
+        let mut field_ranges = HashMap::new();
+        field_ranges.insert("age".to_string(), (Some(10.0), Some(50.0)));
+        let sealed = vec![SealedRegionMeta {
+            region_id: 0,
+            field_ranges,
+        }];
+        let ctx = build_region_filter_context(&sealed);
+        assert_eq!(ctx.num_blocks, 1);
+        let zm = ctx.block_metas[0]
+            .zone_maps
+            .get("age")
+            .expect("age zone map 应存在");
+        assert!(zm.min.as_f64().unwrap_or(f64::NAN) - 10.0 < f64::EPSILON);
+        assert!(zm.max.as_f64().unwrap_or(f64::NAN) - 50.0 < f64::EPSILON);
+    }
+
+    /// 端到端：sealed regions + DSQP 过滤 → FilterOptimizer 裁剪
+    #[test]
+    fn end_to_end_dsqp_filter_prunes_regions() {
+        // 两个 region: age ∈ [10,30] 和 age ∈ [40,60]
+        let mut r0 = HashMap::new();
+        r0.insert("age".to_string(), (Some(10.0), Some(30.0)));
+        let mut r1 = HashMap::new();
+        r1.insert("age".to_string(), (Some(40.0), Some(60.0)));
+        let sealed = vec![
+            SealedRegionMeta {
+                region_id: 0,
+                field_ranges: r0,
+            },
+            SealedRegionMeta {
+                region_id: 5,
+                field_ranges: r1,
+            },
+        ];
+
+        let ctx = build_region_filter_context(&sealed);
+        let mut filters = HashMap::new();
+        filters.insert("age".to_string(), serde_json::json!({"$gt": 35}));
+        let group =
+            dsqp_filters_to_filter_group(&filters).expect("应提取出范围条件");
+
+        let mut optimizer = crate::storage::filter_optimizer::FilterOptimizer::new();
+        let (candidates, stats) = optimizer.filter(&group, &ctx);
+        assert_eq!(stats.total_blocks, 2);
+        // age>35 应裁剪掉 region 0 (age<=30)，只保留 region 5
+        assert_eq!(candidates.len(), 1);
+        // 候选索引 1 对应 sealed[1].region_id = 5
+        assert_eq!(sealed[candidates[0]].region_id, 5);
     }
 }

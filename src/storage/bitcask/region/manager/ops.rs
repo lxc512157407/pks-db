@@ -1,4 +1,4 @@
-use super::super::helpers::{pack_record_ptr, parse_value_to_json, unpack_record_ptr};
+use super::super::helpers::{pack_record_ptr, parse_value_to_json, parse_value_to_json_with_types, unpack_record_ptr};
 /// RegionManager 追加/读取/同步操作
 use super::core::RegionManager;
 use crate::storage::bitcask::format;
@@ -160,14 +160,23 @@ impl RegionManager {
         meta.file_size = file_size;
         meta.record_count += 1;
         match format::decode_record(payload) {
-            Ok(format::Record::Insert { key, value, .. }) => {
+            Ok(format::Record::Insert { ns_id, key, value, .. }) => {
                 meta.key_zone.update(key);
-                // append 路径无 schema（Namespace 记录在 region 封存时才统一扫描），
-                // V2 格式在此阶段返回 None，由封存时 build_sorted_indexes 补全。
-                if let Some(row) = parse_value_to_json(value, None) {
+                // 🟠-22：查 ns_schema 解码 V2/V3 格式
+                let schema = self.ns_schemas.read().get(&ns_id).cloned();
+                let parsed = if let Some(ref s) = schema {
+                    parse_value_to_json_with_types(
+                        value,
+                        &s.field_names,
+                        &s.field_types,
+                    )
+                } else {
+                    parse_value_to_json(value, None)
+                };
+                if let Some(row) = parsed {
                     if let Some(obj) = row.as_object() {
                         for (field, val) in obj {
-                            meta.field_zone.update_from_value(field, val);
+                            meta.update_field(ns_id, field, val);
                         }
                     }
                 }

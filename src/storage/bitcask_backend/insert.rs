@@ -79,16 +79,11 @@ impl BitcaskBackend {
         let plain = self.serialize_row_for_table(row, table);
         let data = self.seal_value_bytes(&plain)?;
         let key_bytes = row.key.to_le_bytes();
-        let offset = self
-            .engine
+        // DirectIndex 由 engine.insert 内部 refresh_direct_index 自动维护（engine/insert.rs:122），
+        // 无需 backend 层重复 di.set。
+        self.engine
             .insert(table, &key_bytes, &data)
             .map_err(|e| PksError::StorageError(e.to_string()))?;
-        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
-            let di_guard = ns.direct_index.read();
-            if let Some(ref di) = *di_guard {
-                di.set(row.key, offset);
-            }
-        }
         // A76: 为所属事务保存插入记录快照（rollback 时删除该行）
         self.save_insert_to_snapshot(table, row.key, txn_id)?;
         self.record_cache
@@ -132,18 +127,11 @@ impl BitcaskBackend {
             .map(|(key, data)| Ok((key, self.seal_value_bytes(&data)?)))
             .collect::<PksResult<_>>()?;
 
-        let offsets = self
-            .engine
+        // DirectIndex 由 engine.insert_many 内部 refresh_direct_index 自动维护，
+        // 无需 backend 层重复 di.set。
+        self.engine
             .insert_many(table, &pairs)
             .map_err(|e| PksError::StorageError(e.to_string()))?;
-        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
-            let di_guard = ns.direct_index.read();
-            if let Some(ref di) = *di_guard {
-                for (i, &off) in offsets.iter().enumerate() {
-                    di.set(rows[i].0, off);
-                }
-            }
-        }
         // 快路径：txn_id 为 None 时跳过事务快照（save_insert_to_snapshot 内部也会短路）
         if txn_id.is_some() {
             for (key, _row) in rows {
@@ -254,27 +242,11 @@ impl BitcaskBackend {
             })
             .collect::<PksResult<_>>()?;
 
-        let offsets = self
-            .engine
+        // DirectIndex 由 engine.insert_many 内部 refresh_direct_index 自动维护，
+        // 无需 backend 层重复 di.set/set_batch。
+        self.engine
             .insert_many(table, &pairs)
             .map_err(|e| PksError::StorageError(e.to_string()))?;
-        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
-            let di_guard = ns.direct_index.read();
-            if let Some(ref di) = *di_guard {
-                // 快路径：连续 i64 key → set_batch
-                if rows.len() >= 2 {
-                    let first = rows[0].0;
-                    let last = rows[rows.len() - 1].0;
-                    if last == first + rows.len() as i64 - 1 {
-                        di.set_batch(first, &offsets);
-                        return Ok(());
-                    }
-                }
-                for (i, &off) in offsets.iter().enumerate() {
-                    di.set(rows[i].0, off);
-                }
-            }
-        }
         Ok(())
     }
 
@@ -303,23 +275,13 @@ impl BitcaskBackend {
             })
             .collect::<PksResult<_>>()?;
 
+        // DirectIndex 由 engine.insert_many_raw 内部 refresh_direct_index 自动维护（engine/insert.rs:346-349），
+        // 无需 backend 层重复 di.set。
         let count = self
             .engine
             .insert_many_raw(table, &pairs)
             .map_err(|e| PksError::StorageError(e.to_string()))?;
 
-        // 刷新 DirectIndex
-        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
-            let di_guard = ns.direct_index.read();
-            if let Some(ref di) = *di_guard {
-                for (key, _) in rows {
-                    let key_bytes = key.to_le_bytes();
-                    if let Some(off) = ns.index.get(&key_bytes) {
-                        di.set(*key, off);
-                    }
-                }
-            }
-        }
         Ok(count)
     }
 }

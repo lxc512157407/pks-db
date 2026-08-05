@@ -35,6 +35,18 @@ impl StorageBackend for BitcaskBackend {
         }
         // 注册到 entity_graph（storage 层也需要维护 entity 注册表）
         eg.insert(entity.table_name.clone(), entity.clone());
+        drop(eg);
+
+        // 🟠-22：注册完整字段名+类型列表，供 append 路径解码 V2/V3 格式更新 ZoneMap。
+        // ensure_namespace 在 entity_graph.insert 之前执行，此时 schema 尚未注册，
+        // 所以在这里补注册。
+        if let Ok(ns_id) = self.engine.namespace_id(&entity.table_name) {
+            let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+            let field_types: Vec<crate::entity::FieldType> =
+                entity.fields.iter().map(|f| f.field_type.clone()).collect();
+            self.engine.regions.register_ns_schema(ns_id, field_names, field_types);
+        }
+
         Ok(())
     }
 
@@ -251,6 +263,24 @@ impl StorageBackend for BitcaskBackend {
         BitcaskBackend::scan_range_impl(self, table, start, end)
     }
 
+    /// 🟠-23：返回指定表的已封印 Region 元数据（供 filter_optimizer 做区域级裁剪）
+    fn sealed_region_metas(
+        &self,
+        table: &str,
+    ) -> PksResult<Vec<crate::storage::pks_backend::SealedRegionMeta>> {
+        BitcaskBackend::sealed_region_metas_impl(self, table)
+    }
+
+    /// 🟠-23：在候选 Region 集合上执行过滤扫描（区域裁剪版 scan_filtered）
+    fn scan_filtered_in_regions(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+        candidate_region_ids: &[u32],
+    ) -> PksResult<Vec<Row>> {
+        BitcaskBackend::scan_filtered_in_regions_impl(self, table, filters, candidate_region_ids)
+    }
+
     fn find_range_sorted(&self, field: &str, low: f64, high: f64) -> Vec<u64> {
         BitcaskBackend::find_range_sorted_impl(self, field, low, high)
     }
@@ -305,6 +335,36 @@ impl StorageBackend for BitcaskBackend {
             })?;
         self.engine.set_max_region_bytes(bytes);
         Ok(())
+    }
+
+    /// 🟠-24：热切换加密开关——从配置创建 provider 并替换 secure_provider。
+    fn set_encryption(&self, enable: bool, provider_name: &str) -> PksResult<()> {
+        let provider =
+            crate::storage::secure_record::provider_from_config(enable, provider_name);
+        *self.secure_provider.write() = provider;
+        Ok(())
+    }
+
+    /// 🟠-24：读取加密是否启用（secure_provider 是否存在）
+    fn get_encryption_enabled(&self) -> bool {
+        self.secure_provider.read().is_some()
+    }
+
+    /// 🟠-24：读取加密 provider 名称（从环境变量，与 provider_from_config 一致）
+    fn get_crypto_provider(&self) -> String {
+        std::env::var("PKSDB_CRYPTO_PROVIDER").unwrap_or_else(|_| "gmcrypto".to_string())
+    }
+
+    /// 热切换 LZ4 压缩开关
+    fn set_compression(&self, enable: bool) -> PksResult<()> {
+        self.compression_enabled
+            .store(enable, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+
+    fn get_compression_enabled(&self) -> bool {
+        self.compression_enabled
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn set_flush_interval_ms(&self, ms: u64) -> PksResult<()> {

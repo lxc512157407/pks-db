@@ -91,7 +91,7 @@ impl BitcaskBackend {
     }
 
     pub(crate) fn scan_raw_impl(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        if self.secure_provider.is_none() {
+        if self.secure_provider.read().is_none() {
             if let Ok(result) = self.engine.scan_raw_direct(table) {
                 return Ok(result);
             }
@@ -137,7 +137,7 @@ impl BitcaskBackend {
     pub(crate) fn scan_raw_fmt_impl(&self, table: &str) -> PksResult<Vec<(i64, u8, Vec<u8>)>> {
         // rotate 专用路径：key_index 是 HashMap，block 内 key 不需要排序。
         // 去掉 sort 省 O(N log N)，10 万行约省 15-30ms。
-        if self.secure_provider.is_none() {
+        if self.secure_provider.read().is_none() {
             if let Ok(result) = self.engine.scan_raw_fmt_direct(table) {
                 return Ok(result);
             }

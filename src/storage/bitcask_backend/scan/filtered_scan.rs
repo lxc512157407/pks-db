@@ -61,14 +61,24 @@ impl BitcaskBackend {
         let safe_capacity = capacity.min(1_048_576);
         let mut rows: Vec<Row> = Vec::with_capacity(safe_capacity);
 
+        // 加密兼容修复：启用加密后，engine 返回的 value_bytes 是密文（首字节 0x50 = 'P'），
+        // 直接做 raw_field_matches_binary 会因首字节不匹配 FORMAT_V2(0x02)/BINCODE(0x01)
+        // 而落入 JSON 解析分支，对密文解析必失败 → 静默返回空结果。
+        // 修复：先 open_value_bytes 解密再匹配。无 provider 时 open 原样返回（快路径不变）。
         self.engine
             .for_each_value_direct(table, |value_bytes| {
+                // 解密（无 provider 时原样返回，零开销）
+                let plain = match self.open_value_bytes(value_bytes) {
+                    Ok(p) => p,
+                    Err(_) => return, // 解密失败跳过该行
+                };
+                let plain_ref = plain.as_slice();
                 let passes = filters.iter().all(|(field, cv_val)| {
                     let op = FilterOp::Eq(cv_val.clone().into());
-                    raw_field_matches_binary(value_bytes, field, cv_val, &op, &shared_fn)
+                    raw_field_matches_binary(plain_ref, field, cv_val, &op, &shared_fn)
                 });
                 if passes {
-                    if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
+                    if let Some(row) = deserialize_row_shared(plain_ref, &shared_fn) {
                         rows.push(row);
                     }
                 }

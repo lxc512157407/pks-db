@@ -22,6 +22,23 @@ pub fn provider_from_env() -> Option<SharedCryptoProvider> {
     }
 }
 
+/// 🟠-24：从 Dashboard 配置创建生产 Provider（替代环境变量开关）。
+///
+/// - `enable=false` → None（不加密，明文透传）
+/// - `enable=true` + `provider_name="internal"` → InternalProvider
+/// - `enable=true` + 其他 → GmCryptoProvider（SM4-GCM）
+///
+/// provider 内部仍从环境变量读取密钥（PKSDB_SM4_KEY 等），与 provider_from_env 一致。
+pub fn provider_from_config(enable: bool, provider_name: &str) -> Option<SharedCryptoProvider> {
+    if !enable {
+        return None;
+    }
+    match provider_name {
+        "internal" => InternalProvider::from_env().map(arc_provider),
+        _ => GmCryptoProvider::from_env().map(arc_provider),
+    }
+}
+
 /// 创建测试 Provider。
 ///
 /// 使用 InternalProvider（不经过 SM9 DEK 封装），避免 SM9 配对双线性未完全实现

@@ -159,6 +159,10 @@ impl PksDb {
         config.bitcask.region_size_mb = self.storage.get_region_size_mb();
         config.bitcask.flush_interval_ms = self.storage.get_flush_interval_ms();
         config.bitcask.gc_threshold_regions = self.storage.get_gc_threshold();
+        // 🟠-24：导出实际加密状态（而非配置默认值）
+        config.bitcask.enable_encryption = self.storage.get_encryption_enabled();
+        config.bitcask.crypto_provider = self.storage.get_crypto_provider();
+        config.bitcask.enable_compression = self.storage.get_compression_enabled();
         // Plan 6: 从 registry 实际注册状态推导插件开关
         // Plan 18 P1.1: name() 已升级为 "<category>:<vendor>.<name>" 格式
         config.plugins.dsqp_enabled = self.registry.contains("protocol:pks.dsqp");
@@ -192,6 +196,11 @@ impl PksDb {
             .set_flush_interval_ms(config.bitcask.flush_interval_ms)?;
         self.storage
             .set_gc_threshold(config.bitcask.gc_threshold_regions)?;
+        // 🟠-24：热切换加密开关（Dashboard 配置驱动，替代 PKSDB_SECURE_RECORD 环境变量）
+        self.storage
+            .set_encryption(config.bitcask.enable_encryption, &config.bitcask.crypto_provider)?;
+        // 压缩开关
+        self.storage.set_compression(config.bitcask.enable_compression)?;
 
         // 对未消费的配置段输出警告，提醒用户这些配置当前不会生效
         let mut unapplied = Vec::new();

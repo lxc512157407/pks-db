@@ -92,6 +92,16 @@ fn apply_bitcask_env<R: EnvReader>(cfg: &mut BitcaskConfig, env: &R) -> PksResul
     if let Some(v) = read_env::<_, R>(env, "bitcask", "batch_buffer_kb")? {
         cfg.batch_buffer_kb = v;
     }
+    // 🟠-24：加密配置环境变量覆盖（PKS_BITCASK_ENABLE_ENCRYPTION / PKS_BITCASK_CRYPTO_PROVIDER）
+    if let Some(v) = read_env::<bool, R>(env, "bitcask", "enable_encryption")? {
+        cfg.enable_encryption = v;
+    }
+    if let Some(v) = read_env::<String, R>(env, "bitcask", "crypto_provider")? {
+        cfg.crypto_provider = v;
+    }
+    if let Some(v) = read_env::<bool, R>(env, "bitcask", "enable_compression")? {
+        cfg.enable_compression = v;
+    }
     Ok(())
 }
 

@@ -18,5 +18,5 @@ pub use provider::CryptoProvider;
 pub use record_ops::{open_record, seal_record};
 #[doc(hidden)]
 pub use selector::provider_for_test;
-pub use selector::{SharedCryptoProvider, provider_from_env};
+pub use selector::{SharedCryptoProvider, provider_from_config, provider_from_env};
 pub use types::{ENC_SM4_GCM, EncryptedBlob, SIG_NONE, SIG_SM2, SecureRecord};

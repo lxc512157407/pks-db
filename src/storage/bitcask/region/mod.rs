@@ -6,7 +6,9 @@
 mod helpers;
 mod manager;
 mod types;
+mod zone_map_pruner;
 
 pub use helpers::{discover_region_ids, pack_record_ptr, region_path, unpack_record_ptr};
 pub use manager::RegionManager;
 pub use types::*;
+pub use zone_map_pruner::ZoneMapPruner;

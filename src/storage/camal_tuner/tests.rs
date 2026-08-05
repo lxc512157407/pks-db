@@ -176,6 +176,7 @@ fn test_camal_record_observation() {
         gc_threshold_regions: 4,
         batch_buffer_kb: 1024,
         flush_interval_ms: 5,
+        ..Default::default()
     };
     tuner.record_observation(good_params.clone(), initial_cost * 0.5);
 

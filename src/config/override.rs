@@ -116,6 +116,9 @@ impl_override_apply!(BitcaskConfigOverride, BitcaskConfig, {
     gc_threshold_regions,
     flush_interval_ms,
     batch_buffer_kb,
+    enable_encryption,
+    crypto_provider,
+    enable_compression,
 });
 
 impl_override_apply!(HnswConfigOverride, HnswConfig, {

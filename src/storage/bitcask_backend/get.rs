@@ -2,6 +2,7 @@
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::deserialize_row_with_graph;
+use crate::storage::core::StorageCore;
 use crate::storage::pks_backend::Row;
 use std::sync::Arc;
 
