@@ -84,9 +84,8 @@ pub use state::DsqpExecutor;
 //   全部迁移至 DsqpExecutor 实例字段，支持多租户/并发测试隔离。
 // 🟡-2: AUTO_ID 也已移入 DsqpExecutor.auto_id_table (per-table DashMap)，
 //       recover_auto_id/current_auto_id 全局函数废弃，改用 executor 方法。
-// STATIC_OK: 原子事务ID计数器，线程安全递增
-// 分布式模式（feature=distributed）下由 HLC 全局时钟接管，见 next_txn_id()
-static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
+// TXN_ID_COUNTER 已迁移为 DsqpExecutor 实例字段（state.rs），
+// 非分布式模式下 next_txn_id() 使用实例级计数器；分布式模式由 HLC 接管。
 
 /// 从持久化文件恢复 per-table AUTO_ID，避免启动时全表扫描。
 ///
@@ -153,19 +152,6 @@ static DISTRIBUTED_HLC: once_cell::sync::OnceCell<Arc<crate::distributed::HlcClo
 #[cfg(feature = "distributed")]
 pub fn init_distributed_hlc(hlc: Arc<crate::distributed::HlcClock>) {
     let _ = DISTRIBUTED_HLC.set(hlc);
-}
-
-/// 生成下一个全局 txn_id
-///
-/// - 分布式模式且 HLC 已初始化：使用 HLC 时钟（plans/分布式.md §三-3.4）
-/// - 其他情况：使用本地 AtomicU64 计数器（现有行为，零开销）
-#[inline]
-pub(crate) fn next_txn_id() -> u64 {
-    #[cfg(feature = "distributed")]
-    if let Some(hlc) = DISTRIBUTED_HLC.get() {
-        return hlc.now().encode();
-    }
-    TXN_ID_COUNTER.fetch_add(1, Ordering::SeqCst)
 }
 
 /// L8: 事务 TTL（秒）。僵尸事务阈值，超过则拒绝 commit/rollback。

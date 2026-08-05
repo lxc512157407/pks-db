@@ -28,7 +28,7 @@ impl DsqpExecutor {
         // 1. 获取或生成事务 ID
         // M7 修复：忽略客户端传入的 transaction_id，始终由服务端生成，防止伪造
         let txn_id = {
-            let id = next_txn_id();
+            let id = self.next_txn_id();
             format!("txn_{}", id)
         };
 

@@ -126,7 +126,7 @@ impl DsqpExecutor {
             })
             .join(format!("saga_journal_{}.jsonl", self.instance_id));
         // EXEC-010 修复：saga_id 用单调递增计数器，避免同毫秒并发生成相同 ID 导致 journal 互相覆盖
-        let saga_id = format!("saga_{}", crate::executor::next_txn_id());
+        let saga_id = format!("saga_{}", self.next_txn_id());
         Self::ensure_no_incomplete_saga(&journal_path)?;
 
         let mut step_results = Vec::new();

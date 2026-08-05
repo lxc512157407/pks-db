@@ -184,6 +184,10 @@ pub struct DsqpExecutor {
     /// **设计**：`table_name → AtomicU64`。insert 时按表 fetch_add。
     /// 全局唯一性由 `_pks_uid`（node + counter + epoch_ms）保证，`id` 只管物理定位。
     pub(crate) auto_id_table: Arc<DashMap<String, AtomicU64>>,
+    /// 实例级 txn_id 计数器（替代进程级 `static TXN_ID_COUNTER`）。
+    ///
+    /// 非分布式模式下 `next_txn_id()` 使用此字段；分布式模式由 HLC 接管。
+    pub(crate) txn_id_counter: AtomicU64,
 }
 
 impl DsqpExecutor {
@@ -257,7 +261,22 @@ impl DsqpExecutor {
             held_write_tables: RwLock::new(HashMap::new()),
             // 🟡-2: per-table auto_id 计数器初始化为空（首次使用时按需创建）
             auto_id_table: Arc::new(DashMap::new()),
+            // TXN_ID_COUNTER 迁移：实例级 txn_id 计数器，替代进程级 static。
+            // 非分布式模式下 next_txn_id() 使用此字段；分布式模式由 HLC 接管。
+            txn_id_counter: AtomicU64::new(1),
         }
+    }
+
+    /// 生成下一个全局 txn_id（实例方法，Plan 4 Phase 2：替代进程级 TXN_ID_COUNTER）。
+    ///
+    /// - 分布式模式且 HLC 已初始化：使用 HLC 时钟（plans/分布式.md §三-3.4）
+    /// - 其他情况：使用实例级 AtomicU64 计数器（单实例内单调递增，零开销）
+    pub(crate) fn next_txn_id(&self) -> u64 {
+        #[cfg(feature = "distributed")]
+        if let Some(hlc) = crate::executor::DISTRIBUTED_HLC.get() {
+            return hlc.now().encode();
+        }
+        self.txn_id_counter.fetch_add(1, Ordering::SeqCst)
     }
 
     /// 注入共享实体注册表（构造器模式，Plan 4 P4.R1 实例隔离）
@@ -588,7 +607,7 @@ impl DsqpExecutor {
     ) -> PksResult<Vec<DsqpResponse>> {
         // F4: 服务端生成 txn_id，登记开始时间
         let txn_id = {
-            let id = super::next_txn_id();
+            let id = self.next_txn_id();
             format!("txn_batch_{}", id)
         };
 
