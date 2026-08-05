@@ -209,8 +209,8 @@ async-trait = { version = "0.1", optional = true }
 # futures StreamExt — 用于 copy_engine 流式消费 SendableRecordBatchStream（datafusion 54 传递依赖，不新增下载）。
 futures = { version = "0.3", optional = true }
 # Parquet writer（导出 .parquet 用真 parquet 格式，替代之前的 Arrow IPC 伪装）。
-# 版本与 datafusion 54 传递依赖对齐（arrow 59 同源）。
-parquet = { version = "59", optional = true, default-features = false, features = ["arrow"] }
+# 必须与 datafusion 54 传递依赖的 parquet 58.4.0 同源，否则 ArrowWriter 的 arrow 类型分裂（E0308）。
+parquet = { version = "58", optional = true, default-features = false, features = ["arrow"] }
 # 外部数据库 TableProvider（PG/MySQL/SQLite），默认不启用，按需打包。
 datafusion-table-providers = { version = "0.13", optional = true, default-features = false, features = ["postgres", "mysql", "sqlite"] }
 # secrecy — SecretString 包装，datafusion-table-providers 连接参数类型（PG/MySQL 连接池需要）。

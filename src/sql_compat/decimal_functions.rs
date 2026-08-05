@@ -169,7 +169,7 @@ mod udf_impl {
 
     type DecimalFn = fn(&[ScalarValue]) -> Result<ScalarValue, DataFusionError>;
 
-    #[derive(Debug)]
+    #[derive(Debug, PartialEq, Eq, Hash)]
     pub struct DecimalUdf {
         name: &'static str,
         func: DecimalFn,
@@ -187,9 +187,6 @@ mod udf_impl {
     }
 
     impl ScalarUDFImpl for DecimalUdf {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
         fn name(&self) -> &str {
             self.name
         }

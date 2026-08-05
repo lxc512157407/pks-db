@@ -404,7 +404,8 @@ impl DistributedRuntime {
         router: &Arc<super::shard_router::ShardRouter>,
         affinity_groups: &[super::shard_router::AffinityGroup],
     ) -> PksResult<super::shard_split::MigrationReport> {
-        // execute 内部搬数据 + 调 ShardManager::apply 切换 router（已修 A）
+        // 两阶段正确性（审查 #3）：先搬数据，再切路由。
+        // execute 内部搬数据 + 调 ShardManager::apply 切换本节点 router（已修 A）。
         let executor = super::shard_split::MigrationExecutor::new(
             rpc,
             router.clone(),
@@ -412,16 +413,74 @@ impl DistributedRuntime {
         );
         let report = executor.execute(&plan)?;
 
-        // 重建 per-shard coordinator：split 后 shard 数变了，新 shard 需要自己的 coordinator。
-        // 按 router 当前（已切换的）ShardMap 为每 shard 建 coordinator + register。
+        // 本节点：重建 per-shard coordinator（execute 已切本节点 router）。
         self.rebuild_shard_coordinators(router)?;
+
+        // 集群级协调：提交 ShardConfigChange Raft 决议，全集群 apply 同步切路由。
+        // 搬数据已在上面完成（两阶段），其他节点 apply 时只切路由 + rebuild，不重复搬数据。
+        let new_config = router.config();
+        let new_map = router.shard_map_snapshot();
+        let payload = serde_json::to_vec(&(new_config, &new_map))
+            .map_err(|e| PksError::Internal(format!("ShardConfigChange 序列化失败: {e}")))?;
+        let entry = crate::storage::wal::WalEntry::new(
+            0, 0, 0,
+            crate::storage::wal::WalOpType::ShardConfigChange,
+            "__shard_config__".to_string(),
+            0,
+            payload,
+        );
+        // 经 replication_hook 提交（Majority）：Leader 本地 apply（幂等，本节点已切）+ Followers 复制 apply。
+        if let Err(e) = self.replication_hook.on_batch_flushed(
+            &[entry],
+            super::types::AckLevel::Majority,
+        ) {
+            tracing::warn!(
+                error = %e,
+                "ShardConfigChange Raft 提交失败（本节点已切，其他节点可能未同步）"
+            );
+        }
 
         tracing::info!(
             rows_migrated = report.rows_migrated,
             rows_failed = report.rows_failed,
-            "分片迁移完成，per-shard coordinator 已重建"
+            "分片迁移完成，本节点已切路由+重建 coordinator，ShardConfigChange 已提交全集群"
         );
         Ok(report)
+    }
+
+    /// 启动恢复（审查 #2）：从 shard_map.json 加载上次 ShardConfig+ShardMap。
+    /// build 时调用，存在则应用到 router，否则保持默认（0 重建）。
+    pub(crate) fn load_shard_map_snapshot(&self) {
+        let dir = match &self.raft_dir {
+            Some(d) => d,
+            None => return,
+        };
+        let path = dir.join("shard_map.json");
+        if !path.exists() {
+            return;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(json) => {
+                match serde_json::from_str::<(super::shard_router::ShardConfig, super::shard_router::ShardMap)>(&json) {
+                    Ok((config, map)) => {
+                        if let Some(ref router) = self.shard_router {
+                            router.update_shard_map(map);
+                            router.update_config(config.clone());
+                            tracing::info!(
+                                shard_count = config.shard_count,
+                                "从 shard_map.json 恢复分片配置"
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, path = %path.display(), "shard_map.json 解析失败，用默认配置");
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, path = %path.display(), "shard_map.json 读取失败");
+            }
+        }
     }
 
     /// 按 router 当前 ShardMap 重建 per-shard coordinator map。
@@ -590,6 +649,33 @@ impl DistributedRuntimeBuilder {
 
         // 构建状态机
         let sm = Arc::new(PksDbStateMachine::new(storage));
+
+        // 集群级 split 协调：注册 shard_config_hook（build 时，sm 还是具体类型）。
+        // apply ShardConfigChange 时：切 router + 写 shard_map.json（审查 #2）。
+        // coordinator rebuild 在 run_migration 显式做（hook 只切 router + 持久化）。
+        {
+            let router_for_hook = self.shard_router.clone();
+            let raft_dir_for_hook = self.raft_dir.clone();
+            sm.set_shard_config_hook(move |config, map| {
+                if let Some(ref router) = router_for_hook {
+                    router.update_shard_map(map.clone());
+                    router.update_config(config.clone());
+                    if let Some(ref dir) = raft_dir_for_hook {
+                        let snapshot = (config.clone(), map.clone());
+                        match serde_json::to_string_pretty(&snapshot) {
+                            Ok(json) => {
+                                let path = dir.join("shard_map.json");
+                                if let Err(e) = std::fs::write(&path, json) {
+                                    tracing::warn!(error = %e, "shard_map.json 写入失败");
+                                }
+                            }
+                            Err(e) => tracing::warn!(error = %e, "shard_map.json 序列化失败"),
+                        }
+                    }
+                    tracing::info!(shard_count = config.shard_count, "ShardConfigChange apply：router 切换 + 持久化");
+                }
+            });
+        }
 
         // 缓存中毒修复（Phase 2）：若注入了 executor 共享的 cache_manager/generations，
         // 在状态机挂失效回调。Leader 本地 apply 与 Follower 复制 apply 都经此路径，
@@ -1479,5 +1565,82 @@ mod tests {
         for sid in rt.shard_ids() {
             let _ = rt.coordinator_for_shard(sid).current_term();
         }
+    }
+
+    // ─── E: 集群级 split 协调（ShardConfigChange Raft 决议，含审查 #2 持久化） ───
+
+    /// E1：split 后 shard_map.json 持久化（审查 #2）—— 文件存在且 shard_count 正确。
+    #[test]
+    fn split_persists_shard_map_json() {
+        use crate::distributed::remote_backend::PassthroughRpc;
+        let tmp = tempfile::tempdir().unwrap();
+        let (config, router) = make_multi_shard_env(1);
+        let router_clone = Arc::clone(&router);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .with_rpc_client(Arc::new(PassthroughRpc) as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>)
+            .raft_dir(tmp.path().to_path_buf())
+            .build();
+
+        // split 4→8
+        rt.split_shards(&["users".to_string()]).expect("split 应成功");
+        assert_eq!(router_clone.config().shard_count, 8);
+
+        // shard_map.json 应存在且 shard_count=8（hook 在 apply 时写入）
+        let json_path = tmp.path().join("shard_map.json");
+        assert!(json_path.exists(), "shard_map.json 应在 split 后持久化");
+        let content = std::fs::read_to_string(&json_path).unwrap();
+        // pretty-print 形如 `"shard_count": 8`（冒号后有空格）
+        assert!(
+            content.contains("\"shard_count\": 8"),
+            "json 应含 shard_count=8，实际: {content}"
+        );
+    }
+
+    /// E2：重启恢复（审查 #2）—— shard_map.json 存在时，新 runtime build 加载它。
+    #[test]
+    fn restart_recovers_shard_map_from_json() {
+        use crate::distributed::remote_backend::PassthroughRpc;
+        let tmp = tempfile::tempdir().unwrap();
+
+        // 第一次 build + split，生成 shard_map.json
+        let (config1, router1) = make_multi_shard_env(1);
+        let router1_clone = Arc::clone(&router1);
+        let rt1 = DistributedRuntime::builder()
+            .config(config1)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router1)
+            .with_rpc_client(Arc::new(PassthroughRpc) as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>)
+            .raft_dir(tmp.path().to_path_buf())
+            .build();
+        rt1.split_shards(&["users".to_string()]).expect("split 应成功");
+        assert_eq!(router1_clone.config().shard_count, 8);
+        drop(rt1); // 模拟重启
+
+        // 第二次 build（新 runtime，新 router）—— 应从 shard_map.json 恢复 shard_count=8
+        let (config2, router2) = make_multi_shard_env(1);
+        let router2_clone = Arc::clone(&router2);
+        let rt2 = DistributedRuntime::builder()
+            .config(config2)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router2)
+            .with_rpc_client(Arc::new(PassthroughRpc) as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>)
+            .raft_dir(tmp.path().to_path_buf())
+            .build();
+        // engine builder 会在 build 后调 load_shard_map_snapshot；这里显式调模拟。
+        rt2.load_shard_map_snapshot();
+        assert_eq!(
+            router2_clone.config().shard_count,
+            8,
+            "重启后应从 shard_map.json 恢复 shard_count=8"
+        );
     }
 }

@@ -356,6 +356,14 @@ impl ShardRouter {
             replication_factor: config.replication_factor,
         }
     }
+
+    /// 快照当前 ShardMap（深拷贝，供 ShardConfigChange Raft 决议序列化用）。
+    pub fn shard_map_snapshot(&self) -> ShardMap {
+        let map = self.shard_map.read();
+        ShardMap {
+            placements: map.placements.clone(),
+        }
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────────────────

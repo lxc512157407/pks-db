@@ -256,7 +256,7 @@ mod udf_impl {
 
     type ArrayFn = fn(&[ScalarValue]) -> Result<ScalarValue, DataFusionError>;
 
-    #[derive(Debug)]
+    #[derive(Debug, PartialEq, Eq, Hash)]
     pub struct ArrayUdf {
         name: &'static str,
         func: ArrayFn,
@@ -274,9 +274,6 @@ mod udf_impl {
     }
 
     impl ScalarUDFImpl for ArrayUdf {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
         fn name(&self) -> &str {
             self.name
         }

@@ -263,7 +263,8 @@ where
     let format = body
         .get("format")
         .and_then(|v| v.as_str())
-        .unwrap_or("csv");
+        .unwrap_or("csv")
+        .to_string();
     let target_table = body
         .get("target_table")
         .and_then(|v| v.as_str())
@@ -297,7 +298,7 @@ where
     let task = crate::datafusion::MigrationTask {
         task_id: crate::datafusion::generate_task_id(),
         name: name.into(),
-        source: safe_file_path.into(),
+        source: safe_file_path.clone().into(),
         target: target_table.into(),
         write_mode: write_mode.into(),
         condition: "1=1".into(),
@@ -341,7 +342,7 @@ where
             .execute_import(
                 &task_id_spawn,
                 &file_path_spawn,
-                format,
+                &format,
                 &target_spawn,
                 mode,
             )

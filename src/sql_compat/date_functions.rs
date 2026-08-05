@@ -304,7 +304,7 @@ mod now_udf_impl {
     use datafusion::common::{DataFusionError, Result};
     use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
 
-    #[derive(Debug)]
+    #[derive(Debug, PartialEq, Eq, Hash)]
     pub struct NowUdf {
         signature: Signature,
     }
@@ -318,9 +318,6 @@ mod now_udf_impl {
     }
 
     impl ScalarUDFImpl for NowUdf {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
         fn name(&self) -> &str {
             "now"
         }
@@ -356,7 +353,7 @@ mod current_date_udf_impl {
     use datafusion::common::{DataFusionError, Result};
     use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
 
-    #[derive(Debug)]
+    #[derive(Debug, PartialEq, Eq, Hash)]
     pub struct CurrentDateUdf {
         signature: Signature,
     }
@@ -370,9 +367,6 @@ mod current_date_udf_impl {
     }
 
     impl ScalarUDFImpl for CurrentDateUdf {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
         fn name(&self) -> &str {
             "current_date"
         }
@@ -408,7 +402,7 @@ mod date_add_udf_impl {
     use datafusion::common::{DataFusionError, Result};
     use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
 
-    #[derive(Debug)]
+    #[derive(Debug, PartialEq, Eq, Hash)]
     pub struct DateAddUdf {
         signature: Signature,
     }
@@ -422,9 +416,6 @@ mod date_add_udf_impl {
     }
 
     impl ScalarUDFImpl for DateAddUdf {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
         fn name(&self) -> &str {
             "date_add"
         }
@@ -460,7 +451,7 @@ mod date_sub_udf_impl {
     use datafusion::common::{DataFusionError, Result};
     use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
 
-    #[derive(Debug)]
+    #[derive(Debug, PartialEq, Eq, Hash)]
     pub struct DateSubUdf {
         signature: Signature,
     }
@@ -474,9 +465,6 @@ mod date_sub_udf_impl {
     }
 
     impl ScalarUDFImpl for DateSubUdf {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
         fn name(&self) -> &str {
             "date_sub"
         }
@@ -512,7 +500,7 @@ mod date_format_udf_impl {
     use datafusion::common::{DataFusionError, Result};
     use datafusion::logical_expr::{ScalarFunctionArgs, ScalarUDFImpl, Signature};
 
-    #[derive(Debug)]
+    #[derive(Debug, PartialEq, Eq, Hash)]
     pub struct DateFormatUdf {
         signature: Signature,
     }
@@ -526,9 +514,6 @@ mod date_format_udf_impl {
     }
 
     impl ScalarUDFImpl for DateFormatUdf {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
         fn name(&self) -> &str {
             "date_format"
         }

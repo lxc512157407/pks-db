@@ -526,6 +526,10 @@ impl PksDbBuilder {
                 "分布式运行时已启用，storage 已包装为 RemoteShardBackend"
             );
 
+            // 集群级 split 协调：从 shard_map.json 恢复（审查 #2）。
+            // shard_config_hook 在 runtime build() 内部注册（sm 还是具体类型时）。
+            runtime.load_shard_map_snapshot();
+
             (Some(Arc::new(runtime)), Arc::new(remote_backend) as Arc<dyn StorageBackend>)
         } else {
             (None, local_storage)

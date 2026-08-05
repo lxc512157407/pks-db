@@ -47,7 +47,7 @@ where
     let body_bytes = match collected {
         Ok(c) => c.to_bytes(),
         Err(_) => {
-            let error_resp = SqlResponse::error("请求体读取失败");
+            let error_resp = SqlResponse::error("请求体读取失败".to_string());
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &serde_json::to_value(&error_resp)
