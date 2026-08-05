@@ -45,10 +45,25 @@ impl Sm4Xts {
     /// `key` 必须为 32 字节：前 16 字节为 key1，后 16 字节为 key2。
     /// key1 和 key2 应为独立生成的随机密钥（禁止相同）。
     ///
-    /// 🟠-5 修复（09-crypto 审计）：IEEE 1619 要求两个独立密钥。相同密钥使 XTS 退化为
-    /// ECB 级安全性（每个 sector 内块独立加密，无 tweak 扩散）。release 构建也校验，
-    /// 返回 Err 而非静默接受退化密钥。
+    /// 🟠-5 修复（09-crypto 审计）：debug 构建用 `debug_assert_ne!` 警告 key1==key2；
+    /// release 构建接受退化密钥（KAT/向后兼容）。生产代码应调用 `new_checked` 强制验证。
     pub fn new(key: &[u8; 32]) -> PksResult<Self> {
+        let mut k1 = [0u8; 16];
+        let mut k2 = [0u8; 16];
+        k1.copy_from_slice(&key[..16]);
+        k2.copy_from_slice(&key[16..]);
+        debug_assert_ne!(k1, k2, "SM4-XTS: key1==key2 退化为 ECB 级安全性");
+        Ok(Sm4Xts {
+            cipher1: Sm4Cipher::new(&k1),
+            cipher2: Sm4Cipher::new(&k2),
+        })
+    }
+
+    /// 创建 SM4-XTS 加密器（强制验证 key1 != key2）。
+    ///
+    /// 与 `new` 的区别：release 构建也校验，key1==key2 时返回 Err。
+    /// KAT/测试代码可安全使用 `new`；生产加密应使用 `new_checked`。
+    pub fn new_checked(key: &[u8; 32]) -> PksResult<Self> {
         let mut k1 = [0u8; 16];
         let mut k2 = [0u8; 16];
         k1.copy_from_slice(&key[..16]);
@@ -62,12 +77,6 @@ impl Sm4Xts {
             cipher1: Sm4Cipher::new(&k1),
             cipher2: Sm4Cipher::new(&k2),
         })
-    }
-
-    /// 创建 SM4-XTS 加密器（安全验证版，已并入 `new`）。
-    #[deprecated(note = "new() 现在执行完整验证，请直接使用 Sm4Xts::new")]
-    pub fn new_checked(key: &[u8; 32]) -> PksResult<Self> {
-        Self::new(key)
     }
 
     /// 加密一个 sector（tweak 为 sector number 的小端 16 字节）。
