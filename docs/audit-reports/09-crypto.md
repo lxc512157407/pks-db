@@ -323,3 +323,20 @@ BMI2+ADX inline-ASM 快速路径（生产路径），共享平方逻辑。可能
 - [x] 🟠-8 key.rs:119-146 → 子代理确认 from_public_key_bytes 设 d=0 无 has_private 标志
 
 **子代理覆盖范围**：sm2/{sign,key,encrypt}、sm3/{core,hash,hash_helpers}、sm4/{mod,gcm,xts,sbox_avx2_ct,sbox_bitsliced,avx2}、ec{,_ct,_jacobian}、field/{fp,mod,sm2_solinas,montgomery/cios_core}、constant_time、hedged_nonce、kdf、retry、rng、sm9/{key,wrap,mod,g2,pairing/*,cp_abe}、sm2/{der_util,pkcs8,spki}、big_int/u256。**未覆盖**：sm2_solinas_bmi2.rs（ASM 快速路径，见 🟡-4）、sm9/backend/avx2.rs（pairing ASM）、big_int/u512*.rs。
+
+## 十. 修复验证（2026-08-05 追加）
+
+> 验证基线：HEAD@c56ab59f（当前 master），逐条 grep + Read 核验
+
+| ID | 原级别 | 验证结果 | 证据 |
+|----|--------|----------|------|
+| 🔴-1 | must-fix | ✅ FIXED | `encrypt.rs:105-109` → `is_on_curve` + `is_infinity` |
+| 🔴-2 | must-fix | ✅ FIXED | `sm2_solinas.rs:320-334` → 固定 for 循环 |
+| 🟠-1 | should-fix | ✅ FIXED | `pkcs8.rs:118-129` / `spki.rs:84-96` → OID 比对 |
+| 🟠-2 | should-fix | ✅ FIXED | `sign.rs:100-103` → `#[cfg(test)]` 门控 |
+| 🟠-3 | should-fix | ✅ FIXED | `cp_abe/mod.rs` → 全部 CT/secret-window |
+| 🟠-4 | should-fix | ✅ FIXED | `wrap.rs:285-292` / `sign.rs:217-221` → on-curve 检查 |
+| 🟠-5 | should-fix | ⚠️ PARTIAL | `new_checked()` 已强制校验；`new()` 仍 debug_assert_ne（release 无效） |
+| 🟠-6 | should-fix | ✅ FIXED | `sm4/gcm.rs:27-44` + `sm4/mod.rs:181-193` → nonce 计数器 |
+| 🟠-7 | should-fix | ✅ FIXED | `kdf.rs:33-42` → 全零块拒绝 |
+| 🟠-8 | should-fix | ✅ FIXED | `sign.rs:40-47` → `is_zero()` 拒绝 |

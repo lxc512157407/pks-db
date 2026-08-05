@@ -250,3 +250,16 @@ pub fn write_async(...) -> Result<u64> {
 - [x] 轮转文件不清理用 grep 全树确认（remove_file.*wal 零命中）
 - [x] 反证表无空行
 - [x] 无 unsafe（grep 确认）
+
+---
+
+## 2026-08-05 复核
+
+| ID | 原定级 | 复核状态 | 证据（当前 file:line） |
+|----|--------|----------|------------------------|
+| 🔴-0 ARIES 死代码 | 🔴 | **已修复（删除）** | `src/storage/pax_wal/` 目录已删除；`AriesRecovery`/`WalTxnManager` 全树零命中 |
+| 🔴-1 wal_replay 首帧损坏即中止 | 🔴 | **已修复** | `src/storage/wal/reader.rs:32-46` 新 WalReader 返回 `Some(Err)` 并推进 `pos`，后续有效帧可继续读 |
+| 🔴-2 sync_data + 无 dir fsync | 🔴 | **已修复** | `group_commit_batch.rs:206` 改 `writer.get_ref().sync_all()`；`group_commit_io.rs:92,98,178-184` rename/create 后调 `sync_wal_parent_dir()` |
+| 🟠-1 .wal.old 永不清理 | 🟠 | **已修复** | `group_commit_io.rs:73-74` rename 前 `if old_path.exists() { remove_file(old_path) }` |
+
+**结论**：本报告全部 4 条已修复。修复提交 `9fd0648a` / `b78f59c7`。

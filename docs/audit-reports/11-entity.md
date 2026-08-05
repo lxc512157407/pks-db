@@ -224,3 +224,17 @@ extended_types.rs 的日期数学（🟠-2）是经典的「手写日期逻辑�
 - [x] 🟡-4 cov_r7_entity.rs → grep `cov_r7` mod 声明零命中；ls 确认 src/entity/ 和 src/storage/ 各一份
 
 **子代理覆盖范围**：全部 9 文件逐行读取。主审计人额外核验：registry.rs 全文、extended_types.rs:165-205 + 356-372、engine/mod.rs:277-319 + 35-38、grep register_entity/crate::monitoring/ddl_lock。
+
+---
+
+## 2026-08-05 复核
+
+| ID | 原定级 | 复核状态 | 证据（当前 file:line） |
+|----|--------|----------|------------------------|
+| 🟠-1 | 🟠 | **已修复** | `registry.rs:25-29` 改为 `relation_graph.register_entity(&def)` 先于 `entity_graph.insert`；`remove_entity`（:49-52）同序 |
+| 🟠-2 | 🟠 | **已修复** | `extended_types.rs:166-171` 改用 `chrono::NaiveDate::from_ymd_opt(1970,1,1)` + `chrono::Duration::days(*days as i64)` |
+| 🟠-3 | 🟠 | **已修复** | `extended_types.rs:114-132` 字节级状态机拒非法 decimal 格式 |
+| 🟡-1 | 🟡 | **仍存在** | `extended_types.rs:172-176` `Duration::from_secs(*secs as u64)` 对负 `i64` 仍 wrap → panic |
+| 🟡-4 | 🟡 | **仍存在** | `src/entity/cov_r7_entity.rs` 7438B 孤儿文件，mod.rs 未声明，grep `cov_r7` 全仓零引用 |
+
+**结论**：3/5 🟠 已修复；🟡-1 负时间戳 panic、🟡-4 孤儿文件待处理。修复提交 `98449296`。

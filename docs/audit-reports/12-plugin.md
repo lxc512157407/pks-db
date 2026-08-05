@@ -126,7 +126,7 @@ pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {  // line 23 — �
 
 ---
 
-### 🟠-2：embedding_impl/* 全部 6 个云厂商插件是死代码 — 生产用独立 auto_embed 系统
+### 🟠-2：embedding_impl/* 6 个云厂商插件是 built-but-not-wired — plugin trait 完整，但 storage/auto_embed 独立系统未桥接
 
 **位置**：整个 `embedding_impl/` 子目录（cohere/ollama/openai/tongyi/volcengine/zhipu + response_parse）
 
@@ -135,13 +135,19 @@ pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {  // line 23 — �
 - 这些文件中的 `mgr.provider_name()` 调用是 `AutoEmbedManager` 的方法，**非** plugin trait 的 `provider_name()`
 - 6 个 EmbeddingPlugin struct 仅被 `embedding_plugin_tests.rs` / `embedding_plugin_boundary_tests.rs` 引用
 - `EmbeddingPlugin` trait 从未被生产代码通过 `as_embedding_plugin()` 调用
+- `plan23-embedding-plugin.md` 明确设计意图："用户可以选择使用插件自动向量化或自己向量化"；`auto_embed/presets.rs` 有 13 个服务商预设配置
+
+**本质**：两套互补的嵌入系统未桥接
+- `plugin/embedding_impl/`：6 个完整插件（HTTP + SSRF + 错误处理 + 响应解析），实现 `EmbeddingPlugin` trait
+- `storage::auto_embed/`：独立系统（Passthrough/Dummy/RemoteProvider），实现 `EmbeddingProvider` trait
+- `auto_embed/RemoteProvider` 的 `call_remote_api`（`provider.rs:286-292`）只认 OpenAI `data[0].embedding` 格式，不调用 `embedding_impl/response_parse.rs` 的 `parse_cohere` / `parse_tongyi` / `parse_ollama`
 
 **危害**：
-1. 维护负担：6 个 provider 的 HTTP/API 逻辑（~800 行）+ SSRF 校验维护成本，但生产零使用
-2. 混淆：两套嵌入系统并存（plugin/embedding_impl vs storage/auto_embed），未来开发者不确定改哪个
-3. 🔴-1 的 cargo-mutants 残留正是因为死代码缺乏生产调用方才未被及时发现
+1. 国内模型（通义/火山/智谱）的专有响应解析器写好了但生产不可达——用户无法使用这些模型做自动向量化
+2. 维护负担：6 个 provider 的 HTTP/API 逻辑（~800 行）+ SSRF 校验维护成本，但生产零使用
+3. 混淆：两套嵌入系统并存，未来开发者不确定改哪个
 
-**修复**：删除 embedding_impl/（若 auto_embed 是正式路径），或删除 auto_embed（若 embedding_impl 是目标路径）。**不应两套并存**。
+**修复方向**：在 `auto_embed/RemoteProvider` 中桥接 `embedding_impl/response_parse.rs` 的专有解析器，或让 `embedding_impl` 插件实现 `EmbeddingProvider` trait。不应删除任一系统。
 
 ---
 
@@ -153,7 +159,7 @@ pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {  // line 23 — �
 - `http://localhost.evil.com:` — 前缀匹配 `http://localhost` 但解析到 evil.com
 - `http://127.0.0.1@evil.com:` — 前缀匹配但 userinfo 重定向到 evil.com
 
-**缓解**：endpoint 来自 operator config（`config.extra["endpoint"]`），非用户输入，低风险。且此模块是死代码（🟠-2）。
+**缓解**：endpoint 来自 operator config（`config.extra["endpoint"]`），非用户输入，低风险。且此模块是 built-but-not-wired（🟠-2）。
 
 **修复**：用 URL 解析后比较 host，非前缀字符串匹配。
 
@@ -185,7 +191,7 @@ pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {  // line 23 — �
 `registry.rs:347-391`：`create_memory_backend_by`/`create_persistent_backend_by` 在读锁内调用 backend 构造（含文件 I/O）→ 串行化所有 registry 访问。延迟/DoAS 隐患（非安全）。
 
 ### 🟡-3：Ollama embed_image image_path 未校验
-`ollama.rs:126-173`：`image_path` 直接进 JSON body 无 SSRF/URL 校验（缓解：发往 localhost）。死代码故 latent。
+`ollama.rs:126-173`：`image_path` 直接进 JSON body 无 SSRF/URL 校验（缓解：发往 localhost）。built-but-not-wired 故 latent。
 
 ### 🟡-4：三个占位 trait 无实现
 `observability.rs:9`（ObservabilityPlugin）、`optimizer.rs:9`（QueryOptimizerPlugin）、`security.rs:40`（SecurityPolicyPlugin）— trait 定义存在但零实现零调用方。
@@ -200,7 +206,7 @@ pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {  // line 23 — �
 `rtree.rs:126,137,147`：`point[0] as f32` — KNN/radius/contains 查询精度损失。RTree 内部用 f32 故需转换。
 
 ### ⚪-2：reqwest::Client 每 call 新建
-6 个 provider 每次 embed 新建 Client（无连接复用）。性能非安全。死代码故无实际影响。
+6 个 provider 每次 embed 新建 Client（无连接复用）。性能非安全。built-but-not-wired 故无实际影响。
 
 ### ⚪-3：is_valid_plugin_name 无长度上限
 `types.rs:65`：格式校验严格但无长度限制。config 驱动故低风险。
@@ -215,13 +221,13 @@ pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {  // line 23 — �
 1. cargo-mutants 运行后未 `git checkout` 恢复源码
 2. 变异被意外提交
 3. CI 未捕获（测试与实现矛盾但测试未运行/未失败报告）
-4. 死代码（🟠-2）缺乏生产调用方，变异无法被集成测试捕获
+4. built-but-not-wired（🟠-2）缺乏生产调用方，变异无法被集成测试捕获
 
 **建议**：cargo-mutants 必须在干净工作树运行，运行后 `git checkout -- .` 恢复。CI 应增加「源码中不含 `cargo-mutants` 标记」的检查。
 
 ### 观察 S-2：双嵌入系统并存
 
-plugin/embedding_impl（6 云厂商，死代码）与 storage/auto_embed（生产路径）是两套独立的嵌入系统。这种「并行实现」模式在 repo 中反复出现（见 07-protocol 的 IdempotencyCache vs RwLock<HashMap>、08-cache 的 IntelligentCacheManager vs moka）。**根因是增量开发中新系统未替换旧系统，旧系统未删除**。建议建立「一个功能一个实现」原则，新系统上线时删除旧系统。
+plugin/embedding_impl（6 云厂商，built-but-not-wired）与 storage/auto_embed（生产路径）是两套独立的嵌入系统。这种「并行实现」模式在 repo 中反复出现（见 07-protocol 的 IdempotencyCache vs RwLock<HashMap>、08-cache 的 IntelligentCacheManager vs moka）。**根因是增量开发中新系统未完全替代旧系统，旧系统保留为插件选项**。建议建立「一个功能一个实现」原则，新系统上线时明确旧系统定位。
 
 ### 观察 S-3：feature 门控的编译验证缺失
 
@@ -235,8 +241,8 @@ plugin/embedding_impl（6 云厂商，死代码）与 storage/auto_embed（生�
 |---|---|---|---|---|
 | 🔴-1 | Cohere 嵌入永远返回空向量 | cargo-mutants 残留 | 低（恢复函数体） | **P0** |
 | 🟠-1 | remote-embed 不可编译 | _config/config 不匹配 | 低（重命名） | **P1** |
-| 🟠-2 | embedding_impl 全死代码 | 双系统维护混乱 | 中（删除/合并） | **P1** |
-| 🟠-3 | Ollama SSRF 绕过 | localhost 前缀检查 | 低（URL 解析） | P2（死代码故降级） |
+| 🟠-2 | embedding_impl built-but-not-wired | 双系统维护混乱 | 中（删除/合并） | **P1** |
+| 🟠-3 | Ollama SSRF 绕过 | localhost 前缀检查 | 低（URL 解析） | P2（built-but-not-wired 故降级） |
 | 🟠-4 | with_defaults .expect | 启动 panic（设计合理） | — | 保留 |
 | 🟡-1 | plugins 无上限 | config 驱动 | 低 | P4 |
 | 🟡-4 | 占位 trait 无实现 | 维护负担 | 低（删除） | P4 |
@@ -264,8 +270,20 @@ plugin/embedding_impl（6 云厂商，死代码）与 storage/auto_embed（生�
 - [x] 🔴-1 测试矛盾 → Read embedding_plugin_response_parse_tests.rs:53-55 确认断言非空；mod.rs:44-45 确认 #[cfg(test)]
 - [x] 🔴-1 parse_cohere 无 cfg gate → Read response_parse.rs:34 确认 `pub fn`；grep 确认无 cfg
 - [x] 🟠-1 cohere.rs:23 → Read 确认 `_config` 参数 + line 27 `config` 引用不匹配
-- [x] 🟠-2 embedding_impl 死代码 → 子代理 grep 确认生产用 storage::auto_embed；6 provider 仅测试引用
+- [x] 🟠-2 embedding_impl built-but-not-wired → 子代理 grep 确认生产用 storage::auto_embed；6 provider 仅测试引用
 - [x] 🟠-3 ollama.rs:82-85 → 子代理确认 localhost 前缀检查绕过 validate_safe_url
 - [x] 🟠-4 registry.rs:144-156 → 子代理确认 5 处 .expect，with_defaults 构造函数
 
 **子代理覆盖范围**：全部 20 文件逐行读取。主审计人额外核验：response_parse.rs:1-45（parse_cohere + extract_f32_array + parse_ollama 对比）、cohere.rs:18-57（from_config + Plugin impl）、测试文件 1-20 + 50-62、mod.rs:40-51（测试模块声明）。
+
+---
+
+## 2026-08-05 复核
+
+| ID | 原定级 | 复核状态 | 证据（当前 file:line） |
+|----|--------|----------|------------------------|
+| 🔴-1 | 🔴 | **已修复** | `response_parse.rs:38-46` 正常解析 `responses[0].embedding` + `extract_f32_array`；cargo-mutants 残留已清除 |
+| 🟠-1 | 🟠 | **已修复** | `cohere.rs:23` 等 6 处参数名统一为 `config`，引用一致 |
+| 🟠-2 | 🟠 | **仍存在** | 生产路径用 `storage::auto_embed::RemoteProvider`，6 个 `embedding_impl` 插件仅测试引用 |
+
+**结论**：🔴-1/🟠-1 已修复；🟠-2 embedding_impl built-but-not-wired 待处理。修复提交 `98449296`。

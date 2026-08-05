@@ -19,9 +19,9 @@ use thiserror::Error;
 
 // 重新导出辅助函数（来自兄弟模块 router_utils）
 pub use super::router_utils::{
-    InvalidationScope, collect_table, expr_has_function, expr_has_subquery,
-    extract_where_clause, is_complex_statement, leaf_name, proj_has_function,
-    statement_table_names, write_invalidation_for_stmt,
+    InvalidationScope, collect_table, expr_has_function, expr_has_subquery, extract_where_clause,
+    is_complex_statement, leaf_name, proj_has_function, statement_table_names,
+    write_invalidation_for_stmt,
 };
 
 /// 工作项1：成本感知路由的大表阈值。
@@ -204,9 +204,7 @@ impl PksSqlRouter {
             // 由 CopyEngine.copy_where 内部按需重建）。
             let ctx = PksSessionContext::new(&db);
             let engine = crate::datafusion::CopyEngine::new(&db, &ctx);
-            let result = engine
-                .copy_where(&table_name, &table_name, &cond)
-                .await;
+            let result = engine.copy_where(&table_name, &table_name, &cond).await;
 
             // 无论成功失败都释放去重标记，让后续查询可重试
             db.finish_localizing(&table_name);
@@ -229,7 +227,9 @@ impl PksSqlRouter {
                             meta.localized = true;
                             meta.last_copy_at = Some(chrono::Utc::now().to_rfc3339());
                             // 落盘（localized=true 持久化到 __foreign_tables）
-                            if let Err(e) = crate::datafusion::persist_foreign_table_meta(&db, &meta) {
+                            if let Err(e) =
+                                crate::datafusion::persist_foreign_table_meta(&db, &meta)
+                            {
                                 tracing::warn!(
                                     table = %table_name,
                                     error = %e,
@@ -241,7 +241,11 @@ impl PksSqlRouter {
                     // provider 切换：把 ForeignTableProvider 的内部 provider 换成 PKS 本地表
                     if let Some(ftp) = ctx.get_foreign_provider(&table_name) {
                         // 取本地 PKS 表的 entity（已由 copy_where 建表写入 entity_graph）
-                        if let Some(entity) = db.entity_graph().get(&table_name).map(|e| Arc::new(e.clone())) {
+                        if let Some(entity) = db
+                            .entity_graph()
+                            .get(&table_name)
+                            .map(|e| Arc::new(e.clone()))
+                        {
                             let pks_provider = crate::datafusion::PksTableProvider::new(
                                 db.storage(),
                                 table_name.clone(),
@@ -445,8 +449,7 @@ impl PksSqlRouter {
                 self.ctx
                     .get_foreign_table_meta(t)
                     .map(|meta_handle| {
-                        let localized =
-                            meta_handle.read().map(|m| m.localized).unwrap_or(false);
+                        let localized = meta_handle.read().map(|m| m.localized).unwrap_or(false);
                         !localized
                     })
                     .unwrap_or(false)
@@ -476,7 +479,9 @@ impl PksSqlRouter {
                             }
                         };
                         if let Some(meta) = to_persist {
-                            if let Err(e) = crate::datafusion::persist_foreign_table_meta(&self.db, &meta) {
+                            if let Err(e) =
+                                crate::datafusion::persist_foreign_table_meta(&self.db, &meta)
+                            {
                                 tracing::warn!(
                                     table = %first,
                                     error = %e,

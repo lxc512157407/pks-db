@@ -7,7 +7,7 @@
 
 ---
 
-## ⚠️ 框架性发现：整个模块在生产中是死代码
+## ⚠️ 框架性发现：整个模块是未完成功能（built-but-not-wired）
 
 **这是本报告最重要的结论，先于所有逐文件发现。**
 
@@ -19,7 +19,13 @@
    - `MonitoringSystem` 构造（`metrics.rs:191`）在 monitoring/ 之外**零命中**
 3. `executor/dispatch.rs:82` 和 `dispatch_post.rs:84` 的 `record_query` 是**另一个模块**（`crate::metrics` at lib.rs:43），签名不同（`(success, latency_us)` vs monitoring 的 `(query_type, success, latency_us)`）—— 子代理已确认是误报
 
-**结论**：monitoring 模块被编译进二进制但**从未被任何运行时路径实例化或调用**。全部 1205 行是死重量（编译时间 + 二进制体积）。下方所有逐文件发现因此都是 **latent（潜伏）**——它们不会在生产中触发，但若未来有人接入此模块则会激活。
+**结论**：monitoring 模块被编译进二进制但**从未被任何运行时路径实例化或调用**。它是**未完成功能**，不是死代码：
+- `mcp/admin/system.rs:40` 注释明确"复用 `monitoring::api::MonitoringRequestType::Health` 模式"
+- `mcp/admin/mod.rs:1` 声明"为 Dashboard 提供 RESTful 管理接口"
+- `datafusion/router.rs:282` 提到"供 Dashboard 的'本地化进度'面板使用"
+- 5 个子模块（metrics/api/tracer/histogram/logger）实现完整，数据库可观测性是刚需
+
+下方所有逐文件发现因此都是 **latent（潜伏）**——它们不会在生产中触发，但若未来有人接入此模块则会激活。
 
 ---
 
@@ -52,7 +58,7 @@
 
 ## 🟠 应当修复（Should-Fix）
 
-> **注意**：以下所有 🟠 均为 latent——因模块死代码而未在生产触发。若模块被接入则为真实 🟠。评级保留 🟠 以反映「若启用则有 bug」的真实风险。
+> **注意**：以下所有 🟠 均为 latent——因模块未接线而未在生产触发。若模块被接入则为真实 🟠。评级保留 🟠 以反映「若启用则有 bug」的真实风险。
 
 ### 🟠-1：metrics.rs 三处 RwLock .unwrap() — lock poisoning 即 panic
 
@@ -67,7 +73,7 @@
 | 反证论点 | 验证 | 结论 |
 |---|---|---|
 | RwLock 在 Rust 中不会死锁（无重入） | ⚠️ 无重入但可因持有锁时 panic 而中毒；monitoring 被其他 panic 线程的 Drop 调用触发 | 缓解不足 |
-| 模块死代码故不触发 | ✅ 当前为 latent，但评级保留以防未来接入 | 降级但不消解 |
+| 模块未接线故不触发 | ✅ 当前为 latent，但评级保留以防未来接入 | 降级但不消解 |
 
 **修复**：改用 `if let Ok(guard) = ... { ... } else { return default }`。
 
@@ -94,7 +100,7 @@
 
 **位置**：`tracer.rs:74`（`enabled: bool` 字段）、`tracer.rs:87-90`（create_context 无条件创建）
 
-**危害**：`QueryTracer.enabled` 从未被 `create_context` 检查 → `enable()`/`disable()`/`is_enabled()` 全是死代码/误导。禁用追踪后仍创建 TraceContext → 无效的开关 → 性能浪费 + 误导运维。
+**危害**：`QueryTracer.enabled` 从未被 `create_context` 检查 → `enable()`/`disable()`/`is_enabled()` 全是无效实现/误导。禁用追踪后仍创建 TraceContext → 无效的开关 → 性能浪费 + 误导运维。
 
 **修复**：`create_context` 开头加 `if !self.enabled { return None }`。
 
@@ -136,15 +142,15 @@
 
 ## 系统性观察
 
-### 观察 S-1：死代码模块的安全审计困境
+### 观察 S-1：未完成功能模块的审计困境
 
-monitoring 模块是「**编译进二进制但从未运行**」的典型案例。这制造了审计困境：
+monitoring 模块是「**编译进二进制但尚未接线**」的典型案例。这制造了审计困境：
 - 所有发现都是 latent（当前不触发）
 - 但 latent ≠ 安全——模块存在的每一天都是「一行 `MonitoringSystem::new()` 就激活全部 bug」的潜在风险
-- 二进制体积和编译时间被浪费（1205 行死代码）
+- 二进制体积和编译时间被浪费（1205 行未接线代码）
 - 维护负担：未来开发者可能「修复」此模块以为它在工作
 
-**建议**：要么删除整个模块，要么用 `#[cfg(feature = "monitoring")]` 门控并在 Cargo.toml default-features 排除。当前状态是「最差组合」——编译了但不运行。
+**建议**：补全接线（Dashboard REST API / datafusion 进度面板），或暂用 `#[cfg(feature = "monitoring")]` 门控直到接线完成。当前状态是「功能就绪但未集成」——与「最差组合」（编译了但不运行且无接线计划）有本质区别。
 
 ### 观察 S-2：metrics.rs 不一致的锁错误处理
 
@@ -166,7 +172,7 @@ tracer.rs 用 `SystemTime`（wall-clock）测 duration（🟡-3），而 metrics
 | 🟡-1 | 除零 panic | max_samples=0 | 低（+1 行校验） | P3 |
 | 🟡-2 | 日志注入 | 无转义 | 低（serde_json） | P3 |
 | 🟡-3 | 时长错误 | wall-clock | 低（改 Instant） | P3 |
-| 框架 | 1205 行死代码 | 编译/体积/维护 | 低（删除或 cfg） | **P2** |
+| 框架 | 1205 行未接线代码 | 编译/体积/维护 | 低（接线或 cfg） | **P2** |
 
 ---
 
@@ -178,13 +184,13 @@ tracer.rs 用 `SystemTime`（wall-clock）测 duration（🟡-3），而 metrics
 | 框架 | dispatch.rs 的 record_query 可能调它 | ❌ 不同模块（crate::metrics vs crate::monitoring），签名不同 |
 | 🟠-1 | RwLock 不会中毒 | ⚠️ 持锁线程 panic 即中毒 |
 | 🟠-2 | query_type 是固定枚举 | ⚠️ 接收 &str 非枚举，取决于调用方 |
-| 🟡-2 | logger 无攻击者输入 | ✅ 模块死代码，latent |
+| 🟡-2 | logger 无攻击者输入 | ✅ 模块未接线，latent |
 
 ---
 
 ## 验证门
 
-本报告核心声明（模块死代码）经主审计人独立 grep 核验：
+本报告核心声明（模块未接线）经主审计人独立 grep 核验：
 - [x] `grep -rn "crate::monitoring" src/ --include='*.rs' | grep -v "src/monitoring/"` → 仅 api.rs:5 + metrics.rs:5（内部）+ system.rs:40（文档注释）
 - [x] `grep -rn "MonitoringSystem" src/` → 仅 mod.rs:19(pub use) + api.rs(内部) + metrics.rs(定义) → **生产零构造**
 - [x] lib.rs:45 确认 `pub mod monitoring` 存在（被编译）
@@ -192,4 +198,17 @@ tracer.rs 用 `SystemTime`（wall-clock）测 duration（🟡-3），而 metrics
 - [x] 🟠-1 metrics.rs:69/100/121 → 子代理确认 .unwrap()；metrics.rs:136 确认 if let Ok（不一致）
 - [x] 🟠-3 tracer.rs:74,87-90 → 子代理确认 enabled 未被检查
 
-**子代理覆盖范围**：全部 6 文件逐行读取。主审计人额外核验：模块死代码声明（grep 双重确认）、metrics.rs 锁不一致、dispatch.rs record_query 归属。
+**子代理覆盖范围**：全部 6 文件逐行读取。主审计人额外核验：模块未接线声明（grep 双重确认）、metrics.rs 锁不一致、dispatch.rs record_query 归属。
+
+---
+
+## 2026-08-05 复核
+
+| ID | 原定级 | 复核状态 | 证据（当前 file:line） |
+|----|--------|----------|------------------------|
+| 框架性：整个模块未接线 | — | **仍存在** | `crate::monitoring` 在 `monitoring/` 外零生产引用；grep `MonitoringSystem`/`PerformanceMetrics`/`QueryTracer` 全树仅测试 + 模块内部 |
+| 🟠-1 | 🟠 | **已修复** | `metrics.rs:70,108` 改为 `if let Ok(s) = ...write()/read()` |
+| 🟠-2 | 🟠 | **部分修复** | `metrics.rs:69-76` 加了 `MAX_QUERY_TYPES=256` 上限，超出新 type 直接 return；HashMap 本身仍无容量上界 |
+| 🟠-3 | 🟠 | **已修复** | `tracer.rs:88-90` `create_context` 开头 `if !self.enabled { return None; }` |
+
+**结论**：🟠-1/🟠-3 已修复；🟠-2 部分修复（256 类型上限但 HashMap 无界）；框架性未接线仍存在。修复提交约 `53113225`。

@@ -14,9 +14,9 @@
 //! 两者都必须已注册为 DataFusion catalog（PKS 本地表或外部表均可查询）。
 //! 调方（通常是 `/api/migration/verify` handler）负责外部文件的临时注册与注销。
 
-use crate::datafusion::{quote_ident, PksSessionContext};
 use crate::datafusion::arrow_conv::record_batches_to_rows;
 use crate::datafusion::mapping_engine::{MappingEngine, RiskLevel};
+use crate::datafusion::{PksSessionContext, quote_ident};
 use crate::engine::PksDb;
 use crate::error::PksResult;
 use datafusion::arrow::array::Int64Array;
@@ -258,42 +258,39 @@ pub async fn verify_migration(
             }
         }
     } else {
-        precision_warnings
-            .push(format!("目标表 '{target_table}' 无 EntityDef，跳过精度风险检测"));
+        precision_warnings.push(format!(
+            "目标表 '{target_table}' 无 EntityDef，跳过精度风险检测"
+        ));
     }
 
     // 5. 主键唯一性检查（优先用 entity.primary_key()，回退到目标首列——
     //    CSV/导入路径通常将首列标记为主键）
-    let (pk_duplicate_count, pk_duplicate_samples) = match check_pk_uniqueness(
-        db,
-        target_table,
-        target_entity.as_ref(),
-    ) {
-        Ok((count, samples)) => {
-            if count > 0 {
-                errors.push(format!(
-                    "主键重复：目标表 '{target_table}' 有 {count} 条主键重复记录"
-                ));
+    let (pk_duplicate_count, pk_duplicate_samples) =
+        match check_pk_uniqueness(db, target_table, target_entity.as_ref()) {
+            Ok((count, samples)) => {
+                if count > 0 {
+                    errors.push(format!(
+                        "主键重复：目标表 '{target_table}' 有 {count} 条主键重复记录"
+                    ));
+                }
+                (count, samples)
             }
-            (count, samples)
-        }
-        Err(e) => {
-            errors.push(format!("主键唯一性检查失败: {e}"));
-            (0, vec![])
-        }
-    };
+            Err(e) => {
+                errors.push(format!("主键唯一性检查失败: {e}"));
+                (0, vec![])
+            }
+        };
 
     // 6. 抽样比对
-    let sample_results = match sample_comparison(db, session, source_table, target_table, sample_size)
-        .await
-    {
-        Ok(s) => s,
-        Err(e) => {
-            // 抽样失败不致命，记录后继续
-            errors.push(format!("抽样比对失败: {e}"));
-            vec![]
-        }
-    };
+    let sample_results =
+        match sample_comparison(db, session, source_table, target_table, sample_size).await {
+            Ok(s) => s,
+            Err(e) => {
+                // 抽样失败不致命，记录后继续
+                errors.push(format!("抽样比对失败: {e}"));
+                vec![]
+            }
+        };
 
     // 7. 空值丢失检测（基于抽样数据，源非空 → 目标变空）
     let null_loss_samples = match check_null_loss(
@@ -375,7 +372,6 @@ fn probe_target_field_count(db: &PksDb, target_table: &str) -> Option<usize> {
     }
 }
 
-
 /// 主键唯一性检查：扫描目标表全部行，统计主键值出现次数，找出重复值。
 ///
 /// 仅当目标 entity 存在且定义了 `primary_key` 字段时执行。
@@ -395,17 +391,13 @@ fn check_pk_uniqueness(
     let rows = db.storage().scan(target_table)?;
     if pk_field.is_none() {
         // 从首行的 field_names 取首列作为主键启发式
-        pk_field = rows
-            .first()
-            .and_then(|r| r.field_names.first())
-            .cloned();
+        pk_field = rows.first().and_then(|r| r.field_names.first()).cloned();
     }
     let pk_field = match pk_field {
         Some(f) => f,
         None => return Ok((0, vec![])), // 无法确定主键列，跳过
     };
-    let mut counts: std::collections::HashMap<String, u64> =
-        std::collections::HashMap::new();
+    let mut counts: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
     for row in &rows {
         let pk_val = row
             .field_names
@@ -461,10 +453,9 @@ async fn check_null_loss(
         quote_ident(source_table),
         sample_size
     );
-    let src_batches = session
-        .sql(&src_sql)
-        .await
-        .map_err(|e| crate::error::PksError::StorageError(format!("空值丢失检测-源查询失败: {e}")))?;
+    let src_batches = session.sql(&src_sql).await.map_err(|e| {
+        crate::error::PksError::StorageError(format!("空值丢失检测-源查询失败: {e}"))
+    })?;
     let src_rows = record_batches_to_rows(&src_batches);
 
     // 目标抽样（优先 storage.scan）
@@ -480,7 +471,9 @@ async fn check_null_loss(
                         crate::storage::pks_backend::CompactValue::Bool(b) => serde_json::json!(b),
                         crate::storage::pks_backend::CompactValue::I64(i) => serde_json::json!(i),
                         crate::storage::pks_backend::CompactValue::F64(f) => serde_json::json!(f),
-                        crate::storage::pks_backend::CompactValue::String(s) => serde_json::json!(s),
+                        crate::storage::pks_backend::CompactValue::String(s) => {
+                            serde_json::json!(s)
+                        }
                         crate::storage::pks_backend::CompactValue::SmallStr(s) => {
                             serde_json::json!(s.as_str())
                         }
@@ -511,7 +504,9 @@ async fn check_null_loss(
     let mut results = Vec::new();
 
     // 主键字段名（在 storage 行中作为 Row.key 独立存储，不进 field_names，需跳过）
-    let pk_field = target_entity.and_then(|e| e.primary_key()).map(|f| f.name.clone());
+    let pk_field = target_entity
+        .and_then(|e| e.primary_key())
+        .map(|f| f.name.clone());
 
     // 收集源字段名集合，排除主键（主键在目标里是 key 不是字段，比较无意义）
     // 也排除系统列（_pks_uid 等）
@@ -569,8 +564,6 @@ async fn check_null_loss(
 
     Ok(results)
 }
-
-
 
 /// 执行 `SELECT COUNT(*) FROM <table>`，返回行数。
 async fn count_rows(session: &PksSessionContext, table: &str) -> PksResult<u64> {
@@ -681,7 +674,9 @@ async fn sample_comparison(
                         crate::storage::pks_backend::CompactValue::Bool(b) => serde_json::json!(b),
                         crate::storage::pks_backend::CompactValue::I64(i) => serde_json::json!(i),
                         crate::storage::pks_backend::CompactValue::F64(f) => serde_json::json!(f),
-                        crate::storage::pks_backend::CompactValue::String(s) => serde_json::json!(s),
+                        crate::storage::pks_backend::CompactValue::String(s) => {
+                            serde_json::json!(s)
+                        }
                         crate::storage::pks_backend::CompactValue::SmallStr(s) => {
                             serde_json::json!(s.as_str())
                         }
@@ -699,10 +694,9 @@ async fn sample_comparison(
                 quote_ident(target_table),
                 sample_size
             );
-            let tgt_batches = session
-                .sql(&tgt_sql)
-                .await
-                .map_err(|e| crate::error::PksError::StorageError(format!("目标抽样查询失败: {e}")))?;
+            let tgt_batches = session.sql(&tgt_sql).await.map_err(|e| {
+                crate::error::PksError::StorageError(format!("目标抽样查询失败: {e}"))
+            })?;
             record_batches_to_rows(&tgt_batches)
         }
     };
@@ -731,7 +725,10 @@ async fn sample_comparison(
                 source_value: src_val,
                 target_value: serde_json::Value::Null,
                 status: SampleStatus::Mismatch,
-                diff_note: format!("源中存在但目标缺失（源 {} 次，目标 {} 次）", count, tgt_count),
+                diff_note: format!(
+                    "源中存在但目标缺失（源 {} 次，目标 {} 次）",
+                    count, tgt_count
+                ),
             });
         }
     }
@@ -751,7 +748,10 @@ async fn sample_comparison(
                 source_value: serde_json::Value::Null,
                 target_value: tgt_val,
                 status: SampleStatus::Mismatch,
-                diff_note: format!("目标中存在但源缺失（目标 {} 次，源 {} 次）", count, src_count),
+                diff_note: format!(
+                    "目标中存在但源缺失（目标 {} 次，源 {} 次）",
+                    count, src_count
+                ),
             });
         }
     }
@@ -780,15 +780,13 @@ fn normalize_row(row: &serde_json::Value) -> String {
         }
     }
     // BTreeMap 自动按键排序
-    let sorted: std::collections::BTreeMap<&String, &serde_json::Value> =
-        obj.iter().collect();
+    let sorted: std::collections::BTreeMap<&String, &serde_json::Value> = obj.iter().collect();
     serde_json::to_string(&sorted).unwrap_or_default()
 }
 
 /// 将行列表转为「规范化行 → 出现次数」的 multiset。
 fn rows_to_normalized_set(rows: &[serde_json::Value]) -> std::collections::HashMap<String, usize> {
-    let mut set: std::collections::HashMap<String, usize> =
-        std::collections::HashMap::new();
+    let mut set: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for row in rows {
         let key = normalize_row(row);
         *set.entry(key).or_insert(0) += 1;
@@ -803,7 +801,10 @@ fn rows_to_normalized_set(rows: &[serde_json::Value]) -> std::collections::HashM
 /// - 数字近似相等（如 100.0 == 100）→ Consistent
 /// - 小数位差异（如 100.5 vs 100）→ Warning（精度差异）
 /// - 其余 → Mismatch
-fn compare_values(source: &serde_json::Value, target: &serde_json::Value) -> (SampleStatus, String) {
+fn compare_values(
+    source: &serde_json::Value,
+    target: &serde_json::Value,
+) -> (SampleStatus, String) {
     // Null 处理
     if source.is_null() && target.is_null() {
         return (SampleStatus::Consistent, String::new());
@@ -927,10 +928,7 @@ mod tests {
             "完全相同的表应通过验证，errors: {:?}",
             report.errors
         );
-        assert!(
-            report.sample_results.is_empty(),
-            "一致数据不应产生差异记录"
-        );
+        assert!(report.sample_results.is_empty(), "一致数据不应产生差异记录");
         assert_eq!(
             report.pk_duplicate_count, 0,
             "无重复主键，pk_duplicate_count 应为 0"
@@ -992,32 +990,28 @@ mod tests {
 
     #[test]
     fn compare_values_null_both() {
-        let (status, _) =
-            compare_values(&serde_json::Value::Null, &serde_json::Value::Null);
+        let (status, _) = compare_values(&serde_json::Value::Null, &serde_json::Value::Null);
         assert_eq!(status, SampleStatus::Consistent);
     }
 
     #[test]
     fn compare_values_number_precision() {
         // 100.0 == 100（数值相等，精度不同）→ Consistent
-        let (status, _) =
-            compare_values(&serde_json::json!(100.0), &serde_json::json!(100));
+        let (status, _) = compare_values(&serde_json::json!(100.0), &serde_json::json!(100));
         assert_eq!(status, SampleStatus::Consistent);
     }
 
     #[test]
     fn compare_values_decimal_diff() {
         // 小数位差异 → Warning
-        let (status, note) =
-            compare_values(&serde_json::json!(100.5), &serde_json::json!(100));
+        let (status, note) = compare_values(&serde_json::json!(100.5), &serde_json::json!(100));
         assert_eq!(status, SampleStatus::Warning);
         assert!(note.contains("精度差异"));
     }
 
     #[test]
     fn compare_values_string_diff() {
-        let (status, _) =
-            compare_values(&serde_json::json!("alice"), &serde_json::json!("bob"));
+        let (status, _) = compare_values(&serde_json::json!("alice"), &serde_json::json!("bob"));
         assert_eq!(status, SampleStatus::Mismatch);
     }
 

@@ -185,3 +185,16 @@ let mut blocks = Vec::with_capacity(header.num_dirty_blocks as usize);  // :254 
 - [x] read_delta/has_delta_file 死代码用 grep 全树确认零生产调用
 - [x] 反证表无空行
 - [x] unsafe 全部健全（AVX2 运行时门控 + 边界守卫；get_unchecked 密度高但有运行时 col_idx<len 守卫）
+
+---
+
+## 2026-08-05 复核
+
+| ID | 原定级 | 复核状态 | 证据（当前 file:line） |
+|----|--------|----------|------------------------|
+| 🔴-1 .pax 不 fsync | 🔴 | **已修复** | `pax_io.rs:116-122` `w.flush()?` 后 `w.get_ref().sync_all()?` + `sync_parent_dir(path)` |
+| 🔴-2 .pax_delta 写了不读 | 🔴 | **已修复** | `mod.rs:790-794` `apply_incremental_delta` 在 open_path 中调用；`:894` 调 `incremental.read_delta(...)` |
+| 🔴-3 read_delta_blocks 无界 + payload_len==0 | 🔴 | **已修复** | `incremental_checkpoint.rs:268-275` `MAX_DIRTY_BLOCKS=1<<20`；`:295-300` `payload_len==0` 返回 Err |
+| 🟠-1 row_count 无上界 | 🟠 | **已修复** | `pax_io_read.rs:20-30` `MAX_ROWS=1<<20` 超限返回 Err |
+
+**结论**：本报告全部 4 条已修复。修复提交 `b78f59c7` / `97a33fc7` / `3e21add0` / `46164344`。

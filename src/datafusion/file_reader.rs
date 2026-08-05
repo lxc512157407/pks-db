@@ -9,7 +9,7 @@
 //!   - 不污染 PKS 全局 catalog：读完后自动注销临时表
 //!   - 错误类型统一为 `crate::error::PksError`
 
-use crate::datafusion::{quote_ident, PksSessionContext};
+use crate::datafusion::{PksSessionContext, quote_ident};
 use crate::error::{PksError, PksResult};
 use calamine::Data;
 use datafusion::arrow::array::{
@@ -41,9 +41,7 @@ pub fn validate_import_path(file_path: &str) -> PksResult<std::path::PathBuf> {
     // 白名单根目录：优先 PKS_IMPORT_DIR，回退到 temp_dir（与 upload 一致）
     let import_root = match std::env::var("PKS_IMPORT_DIR") {
         Ok(dir) if !dir.is_empty() => std::fs::canonicalize(&dir).map_err(|e| {
-            PksError::ValidationError(format!(
-                "PKS_IMPORT_DIR='{dir}' 无效或不存在: {e}"
-            ))
+            PksError::ValidationError(format!("PKS_IMPORT_DIR='{dir}' 无效或不存在: {e}"))
         })?,
         _ => std::env::temp_dir(),
     };
@@ -109,7 +107,7 @@ pub async fn read_excel(
     path: &str,
     sheet: Option<&str>,
 ) -> PksResult<Vec<RecordBatch>> {
-    use calamine::{open_workbook_auto, Reader};
+    use calamine::{Reader, open_workbook_auto};
 
     let mut sheets = open_workbook_auto(path)
         .map_err(|e| crate::error::PksError::StorageError(format!("打开 Excel 文件失败: {e}")))?;
@@ -118,18 +116,18 @@ pub async fn read_excel(
     let sheet_names = sheets.sheet_names();
     let sheet_name = match sheet {
         Some(s) => s.to_string(),
-        None => sheet_names.first().cloned().unwrap_or_else(|| "Sheet1".to_string()),
+        None => sheet_names
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Sheet1".to_string()),
     };
 
     // 读取工作表数据
-    let range = sheets.worksheet_range(&sheet_name).map_err(|e| {
-        crate::error::PksError::StorageError(format!("读取工作表失败: {e}"))
-    })?;
+    let range = sheets
+        .worksheet_range(&sheet_name)
+        .map_err(|e| crate::error::PksError::StorageError(format!("读取工作表失败: {e}")))?;
 
-    let rows: Vec<Vec<Data>> = range
-        .rows()
-        .map(|r| r.to_vec())
-        .collect();
+    let rows: Vec<Vec<Data>> = range.rows().map(|r| r.to_vec()).collect();
     if rows.is_empty() {
         return Ok(vec![]);
     }
@@ -237,70 +235,82 @@ fn build_excel_array(
         DataType::Int64 => {
             let arr: Vec<Option<i64>> = values
                 .iter()
-                .map(|v| v.as_ref().and_then(|d| match d {
-                    Data::Int(i) => Some(*i),
-                    Data::Float(f) => Some(*f as i64),
-                    _ => None,
-                }))
+                .map(|v| {
+                    v.as_ref().and_then(|d| match d {
+                        Data::Int(i) => Some(*i),
+                        Data::Float(f) => Some(*f as i64),
+                        _ => None,
+                    })
+                })
                 .collect();
             Arc::new(Int64Array::from(arr))
         }
         DataType::Float64 => {
             let arr: Vec<Option<f64>> = values
                 .iter()
-                .map(|v| v.as_ref().and_then(|d| match d {
-                    Data::Float(f) => Some(*f),
-                    Data::Int(i) => Some(*i as f64),
-                    _ => None,
-                }))
+                .map(|v| {
+                    v.as_ref().and_then(|d| match d {
+                        Data::Float(f) => Some(*f),
+                        Data::Int(i) => Some(*i as f64),
+                        _ => None,
+                    })
+                })
                 .collect();
             Arc::new(Float64Array::from(arr))
         }
         DataType::Boolean => {
             let arr: Vec<Option<bool>> = values
                 .iter()
-                .map(|v| v.as_ref().and_then(|d| match d {
-                    Data::Bool(b) => Some(*b),
-                    _ => None,
-                }))
+                .map(|v| {
+                    v.as_ref().and_then(|d| match d {
+                        Data::Bool(b) => Some(*b),
+                        _ => None,
+                    })
+                })
                 .collect();
             Arc::new(BooleanArray::from(arr))
         }
         DataType::Timestamp(TimeUnit::Second, None) => {
             let arr: Vec<Option<i64>> = values
                 .iter()
-                .map(|v| v.as_ref().and_then(|d| match d {
-                    Data::DateTime(excel_dt) => {
-                        let serial = excel_dt.as_f64();
-                        let secs = (serial * 86400.0) as i64;
-                        Some(secs)
-                    }
-                    Data::DateTimeIso(s) => {
-                        use chrono::DateTime;
-                        DateTime::parse_from_rfc3339(s).ok().map(|dt| dt.timestamp())
-                    }
-                    _ => None,
-                }))
+                .map(|v| {
+                    v.as_ref().and_then(|d| match d {
+                        Data::DateTime(excel_dt) => {
+                            let serial = excel_dt.as_f64();
+                            let secs = (serial * 86400.0) as i64;
+                            Some(secs)
+                        }
+                        Data::DateTimeIso(s) => {
+                            use chrono::DateTime;
+                            DateTime::parse_from_rfc3339(s)
+                                .ok()
+                                .map(|dt| dt.timestamp())
+                        }
+                        _ => None,
+                    })
+                })
                 .collect();
             Arc::new(TimestampSecondArray::from(arr))
         }
         DataType::Utf8 => {
             let arr: Vec<Option<String>> = values
                 .iter()
-                .map(|v| v.as_ref().map(|d| match d {
-                    Data::String(s) => s.clone(),
-                    Data::Int(i) => i.to_string(),
-                    Data::Float(f) => f.to_string(),
-                    Data::Bool(b) => b.to_string(),
-                    Data::DateTime(excel_dt) => {
-                        let serial = excel_dt.as_f64();
-                        format!("{}", serial)
-                    }
-                    Data::DateTimeIso(s) => s.clone(),
-                    Data::DurationIso(s) => s.clone(),
-                    Data::Empty => String::new(),
-                    Data::Error(e) => format!("ERR:{}", e),
-                }))
+                .map(|v| {
+                    v.as_ref().map(|d| match d {
+                        Data::String(s) => s.clone(),
+                        Data::Int(i) => i.to_string(),
+                        Data::Float(f) => f.to_string(),
+                        Data::Bool(b) => b.to_string(),
+                        Data::DateTime(excel_dt) => {
+                            let serial = excel_dt.as_f64();
+                            format!("{}", serial)
+                        }
+                        Data::DateTimeIso(s) => s.clone(),
+                        Data::DurationIso(s) => s.clone(),
+                        Data::Empty => String::new(),
+                        Data::Error(e) => format!("ERR:{}", e),
+                    })
+                })
                 .collect();
             Arc::new(StringArray::from(arr))
         }
@@ -368,8 +378,7 @@ pub async fn preview_file(
                 .map_err(df_err)?;
 
             // LIMIT 下推：只读前 N 行
-            let preview_sql =
-                format!("SELECT * FROM {} LIMIT {}", quote_ident(name), limit);
+            let preview_sql = format!("SELECT * FROM {} LIMIT {}", quote_ident(name), limit);
             let preview_batches = match ctx.sql(&preview_sql).await {
                 Ok(b) => b,
                 Err(e) => {
@@ -412,8 +421,14 @@ fn extract_count(batches: &[RecordBatch]) -> usize {
             use datafusion::arrow::array::AsArray;
             let col = b.column(0);
             match col.data_type() {
-                DataType::Int64 => Some(col.as_primitive::<datafusion::arrow::datatypes::Int64Type>().value(0) as usize),
-                DataType::UInt64 => Some(col.as_primitive::<datafusion::arrow::datatypes::UInt64Type>().value(0) as usize),
+                DataType::Int64 => Some(
+                    col.as_primitive::<datafusion::arrow::datatypes::Int64Type>()
+                        .value(0) as usize,
+                ),
+                DataType::UInt64 => Some(
+                    col.as_primitive::<datafusion::arrow::datatypes::UInt64Type>()
+                        .value(0) as usize,
+                ),
                 _ => None,
             }
         })
@@ -455,18 +470,25 @@ mod tests {
 
     #[test]
     fn infer_excel_column_type_mixed() {
-        let values = vec![Some(Data::Int(1)), Some(Data::Float(2.5)), Some(Data::Empty)];
+        let values = vec![
+            Some(Data::Int(1)),
+            Some(Data::Float(2.5)),
+            Some(Data::Empty),
+        ];
         assert_eq!(infer_excel_column_type(&values), DataType::Utf8);
     }
 
     #[test]
     fn infer_excel_column_type_datetime() {
         use calamine::ExcelDateTimeType;
-        let values = vec![Some(Data::DateTime(calamine::ExcelDateTime::new(
-            44927.0,
-            ExcelDateTimeType::DateTime,
-            false,
-        ))), Some(Data::Empty)];
+        let values = vec![
+            Some(Data::DateTime(calamine::ExcelDateTime::new(
+                44927.0,
+                ExcelDateTimeType::DateTime,
+                false,
+            ))),
+            Some(Data::Empty),
+        ];
         assert_eq!(
             infer_excel_column_type(&values),
             DataType::Timestamp(TimeUnit::Second, None)

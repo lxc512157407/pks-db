@@ -106,13 +106,25 @@ pub fn validate_condition(condition: &str) -> PksResult<()> {
 
     // 禁止 DDL/DML 关键字（作为独立词，避免误匹配字段名如 "updated_at"）
     let forbidden = [
-        "insert ", "update ", "delete ", "drop ", "create ", "alter ", "truncate ",
-        "grant ", "revoke ", "exec ", "execute ", "merge ", "replace ",
+        "insert ",
+        "update ",
+        "delete ",
+        "drop ",
+        "create ",
+        "alter ",
+        "truncate ",
+        "grant ",
+        "revoke ",
+        "exec ",
+        "execute ",
+        "merge ",
+        "replace ",
     ];
     for kw in &forbidden {
         if lower.contains(kw) {
             return Err(crate::error::PksError::StorageError(format!(
-                "WHERE 条件不允许关键字: {}", kw.trim()
+                "WHERE 条件不允许关键字: {}",
+                kw.trim()
             )));
         }
     }
@@ -283,7 +295,8 @@ impl<'a> CopyEngine<'a> {
         // C2：有字段映射时，目标表结构由映射规则决定（目标列名 + 目标类型），
         // 而非源表 schema。否则按源表 schema 建表（直通）。
         let entity = if mappings.is_empty() {
-            self.infer_entity_from_external(external_table, pks_table).await?
+            self.infer_entity_from_external(external_table, pks_table)
+                .await?
         } else {
             build_entity_from_mappings(pks_table, mappings)
         };
@@ -347,18 +360,27 @@ impl<'a> CopyEngine<'a> {
             .session
             .sql_dataframe(&sql)
             .await
-            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion query failed: {e}")))?
+            .map_err(|e| {
+                crate::error::PksError::StorageError(format!("DataFusion query failed: {e}"))
+            })?
             .execute_stream()
             .await
-            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion execute_stream failed: {e}")))?;
+            .map_err(|e| {
+                crate::error::PksError::StorageError(format!(
+                    "DataFusion execute_stream failed: {e}"
+                ))
+            })?;
 
         // C2 字段映射：预构建目标 Schema（流式逐批复用，避免每批重复推导）。
         // 空映射 = 直通（无转换开销）。build_target_schema 已返回 Arc<Schema>。
-        let target_schema: Option<Arc<datafusion::arrow::datatypes::Schema>> = if mappings.is_empty() {
-            None
-        } else {
-            Some(crate::datafusion::mapping_engine::build_target_schema(mappings))
-        };
+        let target_schema: Option<Arc<datafusion::arrow::datatypes::Schema>> =
+            if mappings.is_empty() {
+                None
+            } else {
+                Some(crate::datafusion::mapping_engine::build_target_schema(
+                    mappings,
+                ))
+            };
 
         // 3. 流式分批写入 + 每批检查取消 + 跳过 start_offset
         let batch_size = self.batch_size.max(1);
@@ -455,9 +477,7 @@ impl<'a> CopyEngine<'a> {
             let mut rows_with_keys: Vec<(i64, HashMap<String, serde_json::Value>)> = rows_to_write
                 .into_iter()
                 .enumerate()
-                .map(|(i, vals)| {
-                    (-(i as i64 + skipped + written + 1), vals)
-                })
+                .map(|(i, vals)| (-(i as i64 + skipped + written + 1), vals))
                 .collect();
 
             // §十 数据加密：写入前对每行 String 值做 SM4-CBC 加密
@@ -507,8 +527,8 @@ impl<'a> CopyEngine<'a> {
         }
 
         // 4. 更新本地化进度（仅全量复制完成时）
-        let is_full_copy = condition.trim() == "1=1"
-            || condition.trim().eq_ignore_ascii_case("true");
+        let is_full_copy =
+            condition.trim() == "1=1" || condition.trim().eq_ignore_ascii_case("true");
         if is_full_copy {
             let now = chrono::Utc::now().to_rfc3339();
             // 保留 router 之前可能写入的 last_query_at（避免复制时把它清空）。
@@ -574,19 +594,17 @@ impl<'a> CopyEngine<'a> {
                     }
                 }
             }
-            WriteMode::Upsert => {
-                match storage.insert_many_with_txn(pks_table, rows, None) {
-                    Ok(()) => return Ok((rows.len() as i64, 0)),
-                    Err(batch_err) => {
-                        tracing::warn!(
-                            table = pks_table,
-                            error = %batch_err,
-                            batch_size = rows.len(),
-                            "整批 Upsert 写入失败，降级为逐行写入以隔离错误行"
-                        );
-                    }
+            WriteMode::Upsert => match storage.insert_many_with_txn(pks_table, rows, None) {
+                Ok(()) => return Ok((rows.len() as i64, 0)),
+                Err(batch_err) => {
+                    tracing::warn!(
+                        table = pks_table,
+                        error = %batch_err,
+                        batch_size = rows.len(),
+                        "整批 Upsert 写入失败，降级为逐行写入以隔离错误行"
+                    );
                 }
-            }
+            },
         }
 
         // 降级：逐行写入，失败的行计入 skipped
@@ -596,7 +614,9 @@ impl<'a> CopyEngine<'a> {
             let one = (*key, vals.clone());
             let one_slice = std::slice::from_ref(&one);
             let res = match mode {
-                WriteMode::Append | WriteMode::Overwrite => storage.insert_many(pks_table, one_slice),
+                WriteMode::Append | WriteMode::Overwrite => {
+                    storage.insert_many(pks_table, one_slice)
+                }
                 WriteMode::Upsert => storage.insert_many_with_txn(pks_table, one_slice, None),
             };
             match res {
@@ -663,7 +683,9 @@ impl<'a> CopyEngine<'a> {
             })?;
 
         // 1. 推断外部表 schema（无论目标表是否存在，都需要 entity 用于建表/重建）
-        let entity = self.infer_entity_from_external(external_table, pks_table).await?;
+        let entity = self
+            .infer_entity_from_external(external_table, pks_table)
+            .await?;
 
         // 2. 根据写入模式处理目标表
         let storage = self.db.storage();
@@ -687,7 +709,11 @@ impl<'a> CopyEngine<'a> {
         validate_condition(condition)?;
 
         // 3. 执行 SELECT 获取外部数据（A2 真流式）
-        let sql = format!("SELECT * FROM {} WHERE {}", quote_col(external_table), condition);
+        let sql = format!(
+            "SELECT * FROM {} WHERE {}",
+            quote_col(external_table),
+            condition
+        );
 
         // 3a. 查询源行数（填充 rows_in_source，供前端"源行数"统计卡展示）。
         // COUNT 失败时静默回退到流式累计行数（total_rows），不阻塞复制。
@@ -701,10 +727,16 @@ impl<'a> CopyEngine<'a> {
             .session
             .sql_dataframe(&sql)
             .await
-            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion query failed: {e}")))?
+            .map_err(|e| {
+                crate::error::PksError::StorageError(format!("DataFusion query failed: {e}"))
+            })?
             .execute_stream()
             .await
-            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion execute_stream failed: {e}")))?;
+            .map_err(|e| {
+                crate::error::PksError::StorageError(format!(
+                    "DataFusion execute_stream failed: {e}"
+                ))
+            })?;
 
         // 4. 转换 + 分批写入（防 OOM）
         let batch_size = self.batch_size.max(1);
@@ -752,8 +784,12 @@ impl<'a> CopyEngine<'a> {
                 .collect();
 
             // 写入：整批失败时降级为逐行写入，隔离错误行
-            let (ok, fail) =
-                Self::write_batch_isolating_errors(storage.as_ref(), pks_table, &rows_with_keys, mode)?;
+            let (ok, fail) = Self::write_batch_isolating_errors(
+                storage.as_ref(),
+                pks_table,
+                &rows_with_keys,
+                mode,
+            )?;
             // 更新 key 区间
             if ok > 0 {
                 if let Some(first_key) = rows_with_keys.first().map(|(k, _)| *k) {
@@ -770,7 +806,8 @@ impl<'a> CopyEngine<'a> {
         }
 
         // 5. 更新本地化进度（__foreign_tables 系统表 + 内存 DashMap）
-        let is_full_copy = condition.trim() == "1=1" || condition.trim().eq_ignore_ascii_case("true");
+        let is_full_copy =
+            condition.trim() == "1=1" || condition.trim().eq_ignore_ascii_case("true");
         let now = chrono::Utc::now().to_rfc3339();
         // 保留 router 之前可能写入的 last_query_at（避免复制时把它清空）。
         let existing_last_query = self
@@ -826,7 +863,11 @@ impl<'a> CopyEngine<'a> {
     // ===== 辅助方法 =====
 
     /// 检查 PKS 表是否存在。
-    fn table_exists(&self, storage: &dyn StorageBackend, table: &str) -> crate::error::PksResult<bool> {
+    fn table_exists(
+        &self,
+        storage: &dyn StorageBackend,
+        table: &str,
+    ) -> crate::error::PksResult<bool> {
         // 通过 scan 尝试读取（若表不存在会报错）
         match storage.scan(table) {
             Ok(_) => Ok(true),
@@ -840,11 +881,7 @@ impl<'a> CopyEngine<'a> {
     /// 执行 `SELECT COUNT(*) FROM <external_table> WHERE <condition>`，从第一个
     /// 非空 batch 的首列（Int64）读取计数值。COUNT 查询失败时静默返回 None，
     /// 调用方回退到流式累计行数，不阻塞主复制流程。
-    async fn count_source_rows(
-        &self,
-        external_table: &str,
-        condition: &str,
-    ) -> Option<i64> {
+    async fn count_source_rows(&self, external_table: &str, condition: &str) -> Option<i64> {
         use datafusion::arrow::array::Int64Array;
 
         // condition 可能含子查询/特殊字符，用括号包裹保证 SQL 合法
@@ -866,7 +903,10 @@ impl<'a> CopyEngine<'a> {
                 }
             }
             // 某些外部源可能返回 Int32/UInt64；尝试数值字符串解析兜底
-            if let Some(s) = col.as_any().downcast_ref::<datafusion::arrow::array::StringArray>() {
+            if let Some(s) = col
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::StringArray>()
+            {
                 if s.len() > 0 {
                     return s.value(0).parse::<i64>().ok();
                 }
@@ -883,11 +923,9 @@ impl<'a> CopyEngine<'a> {
     ) -> crate::error::PksResult<EntityDef> {
         // 通过 DataFusion 查询外部表，取前 0 行获取 schema
         let sql = format!("SELECT * FROM {} LIMIT 0", external_table);
-        let batches = self
-            .session
-            .sql(&sql)
-            .await
-            .map_err(|e| crate::error::PksError::StorageError(format!("DataFusion schema probe failed: {e}")))?;
+        let batches = self.session.sql(&sql).await.map_err(|e| {
+            crate::error::PksError::StorageError(format!("DataFusion schema probe failed: {e}"))
+        })?;
         if batches.is_empty() {
             // 极端情况：外部表为空 → 返回空 schema（后续可用 DDL 调整）
             return Ok(EntityDef {
@@ -967,16 +1005,12 @@ fn build_entity_from_mappings(
 }
 
 /// RecordBatch → Vec<HashMap<String, Value>>（与 StorageBackend::insert_many 兼容）。
-fn record_batches_to_rows_map(
-    batches: &[RecordBatch],
-) -> Vec<HashMap<String, serde_json::Value>> {
+fn record_batches_to_rows_map(batches: &[RecordBatch]) -> Vec<HashMap<String, serde_json::Value>> {
     let json_rows = arrow_conv::record_batches_to_rows(batches);
     json_rows
         .into_iter()
         .filter_map(|v| match v {
-            serde_json::Value::Object(map) => {
-                Some(map.into_iter().collect::<HashMap<_, _>>())
-            }
+            serde_json::Value::Object(map) => Some(map.into_iter().collect::<HashMap<_, _>>()),
             _ => None,
         })
         .collect()
@@ -995,7 +1029,7 @@ const PERF_ENCRYPT_IV: [u8; 16] = *b"PKSMIGIV00000000";
 /// 仅加密 String 类型值，数值/布尔/Null 保持不变（避免破坏索引/排序）。
 /// 密文以 `enc:` 前缀标记，便于解密时识别。
 fn encrypt_rows(rows: &mut [(i64, HashMap<String, serde_json::Value>)]) {
-    use base64::{engine::general_purpose, Engine as _};
+    use base64::{Engine as _, engine::general_purpose};
     let cipher = crate::crypto::Sm4Cipher::new(&PERF_ENCRYPT_KEY);
     for (_, vals) in rows.iter_mut() {
         for v in vals.values_mut() {
@@ -1162,9 +1196,18 @@ pub fn persist_foreign_table_meta(db: &PksDb, meta: &ForeignTableMeta) -> PksRes
     let key = crate::datafusion::mapping_engine::stable_str_key(&meta.source_id);
 
     let values = HashMap::from([
-        ("source_id".into(), serde_json::Value::String(meta.source_id.clone())),
-        ("source_table".into(), serde_json::Value::String(meta.source_table.clone())),
-        ("pks_table".into(), serde_json::Value::String(meta.pks_table.clone())),
+        (
+            "source_id".into(),
+            serde_json::Value::String(meta.source_id.clone()),
+        ),
+        (
+            "source_table".into(),
+            serde_json::Value::String(meta.source_table.clone()),
+        ),
+        (
+            "pks_table".into(),
+            serde_json::Value::String(meta.pks_table.clone()),
+        ),
         ("kind".into(), serde_json::Value::String(kind_str)),
         ("localized".into(), serde_json::Value::Bool(meta.localized)),
         (
@@ -1177,11 +1220,17 @@ pub fn persist_foreign_table_meta(db: &PksDb, meta: &ForeignTableMeta) -> PksRes
         ),
         (
             "last_query_at".into(),
-            meta.last_query_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null),
+            meta.last_query_at
+                .clone()
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
         ),
         (
             "last_copy_at".into(),
-            meta.last_copy_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null),
+            meta.last_copy_at
+                .clone()
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
         ),
     ]);
 
@@ -1242,14 +1291,28 @@ pub fn load_foreign_tables(db: &PksDb) -> PksResult<Vec<(String, ForeignTableMet
                 source_id.clone(),
                 ForeignTableMeta {
                     source_id,
-                    source_table: map.get("source_table")?.as_str().unwrap_or_default().to_string(),
-                    pks_table: map.get("pks_table")?.as_str().unwrap_or_default().to_string(),
+                    source_table: map
+                        .get("source_table")?
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    pks_table: map
+                        .get("pks_table")?
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
                     kind,
                     localized: map.get("localized")?.as_bool().unwrap_or(false),
                     rows_copied: map.get("rows_copied")?.as_i64().unwrap_or(0),
                     row_count: map.get("row_count")?.as_i64().unwrap_or(0),
-                    last_query_at: map.get("last_query_at").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                    last_copy_at: map.get("last_copy_at").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                    last_query_at: map
+                        .get("last_query_at")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                    last_copy_at: map
+                        .get("last_copy_at")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
                 },
             ))
         })
@@ -1307,4 +1370,3 @@ fn parse_external_source_kind(s: &str) -> ExternalSourceKind {
         table: "unknown".into(),
     }
 }
-

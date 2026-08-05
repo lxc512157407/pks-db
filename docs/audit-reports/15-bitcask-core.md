@@ -370,3 +370,19 @@ index 模块的 seqlock 设计**内存安全**（无 UB，原子量正确），�
 - [x] 🟠-8 engine/mod.rs:116-146 → 子代理确认 decode_kv_probe None → KeyNotFound 无 fallback
 
 **子代理覆盖范围**：journal/core.rs + reader.rs + types.rs、format/全部 5 文件、core.rs、cpu_cache.rs、mod.rs（第一路）；index/全部 10 文件（第二路）；region/全部 10 文件 + vlog/全部 4 文件 + engine/全部 14 文件（第三路）。主审计人额外核验：journal/core.rs:35-94、engine/mod.rs:245-339、direct_scan.rs:20-74、hash.rs 全文、hash_index_write.rs:30-183、open.rs:6-21。
+
+---
+
+## 2026-08-05 复核
+
+| ID | 原定级 | 复核状态 | 证据（当前 file:line） |
+|----|--------|----------|------------------------|
+| 🔴-1 | 🔴 | **仍存在（设计选择）** | `engine/open.rs:17` 仍 `SyncPolicy::OnFlush`；`journal/types.rs:76-100` flush_batch 仍只 `write_all+flush` 无 `sync_data` |
+| 🔴-2 | 🔴 | **部分缓解** | `engine/mod.rs:252-259` 加了 `compact_lock` 防并发 compact；`reset_storage_for_compact()`（:316-351）重写 namespace 注册记录。但 swap 空文件后重插的 crash 窗口仍在 |
+| 🔴-3 | 🔴 | **已修复** | `direct_scan.rs:46-48` 加了 `vlog_ref_start + VLOG_REF_SIZE > slice.len()` 守卫 |
+| 🔴-4 | 🔴 | **已修复** | `hash_index_write.rs:38-40` `replace_attempt` 取 `shard.inner.write()` 写锁 |
+| 🔴-5 | 🔴 | **已修复** | `hash.rs:94` 新增 `hash_key_seeded(key, seed)`；`hash_index.rs:68` `Index::hash` 用 seeded 版本，`Index::new()`（:56）生成 `random_seed()` |
+| 🔴-6 | 🔴 | **已修复** | `direct_index.rs:104-106` `set()` 加 `if key < 0 { return; }` |
+| 🟠-1 | 🟠 | **部分缓解** | `journal/core.rs:42-47` `let _ =` 仍在；但 `io_loop` Drop（:494-527）前 `sync_all` 兜底 |
+
+**结论**：4/7 🔴 已修复；🔴-1 OnFlush 默认、🔴-2 compact crash 窗口仍未消除；🟠-1 AsyncFlush 吞错误部分缓解。主要修复提交 `fc8ad5ca` / `9fd0648a`。

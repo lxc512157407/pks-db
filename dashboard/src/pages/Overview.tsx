@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Activity, AlertCircle, Database, Zap, TrendingUp } from 'lucide-react'
+import { Activity, AlertCircle, Database, Gauge, Zap, TrendingUp } from 'lucide-react'
 import { api, type MetricsInfo, type SystemInfo } from '../lib/api'
 import { formatLatency, formatNumber, formatPercent } from '../lib/utils'
 
@@ -68,6 +68,12 @@ export default function Overview() {
       color: 'text-success',
     },
     {
+      label: 'P50 延迟',
+      value: formatLatency(metrics?.p50_latency_us || 0),
+      icon: Gauge,
+      color: 'text-success',
+    },
+    {
       label: '缓存命中率',
       value: formatPercent(metrics?.cache_hit_rate || 0),
       icon: TrendingUp,
@@ -94,7 +100,7 @@ export default function Overview() {
       </div>
 
       {/* 卡片 */}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         {cards.map((card) => (
           <div
             key={card.label}
@@ -137,6 +143,9 @@ export default function Overview() {
             <Row label="成功查询" value={String((metrics?.query_count || 0) - (metrics?.error_count || 0))} />
             <Row label="错误查询" value={String(metrics?.error_count || 0)} danger />
             <Row label="总延迟" value={formatLatency(metrics?.total_latency_us || 0)} />
+            <Row label="P50 延迟" value={formatLatency(metrics?.p50_latency_us || 0)} />
+            <Row label="P95 延迟" value={formatLatency(metrics?.p95_latency_us || 0)} />
+            <Row label="P99 延迟" value={formatLatency(metrics?.p99_latency_us || 0)} />
           </div>
         </div>
 

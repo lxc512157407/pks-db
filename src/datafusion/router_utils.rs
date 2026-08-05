@@ -168,8 +168,12 @@ pub fn expr_has_function(e: &Expr) -> bool {
 pub fn extract_where_clause(sql: &str) -> Option<String> {
     let stmts = crate::sql_compat::parser::parse_sql(sql).ok()?;
     let stmt = stmts.into_iter().next()?;
-    let Statement::Query(query) = stmt else { return None; };
-    let SetExpr::Select(select) = &*query.body else { return None; };
+    let Statement::Query(query) = stmt else {
+        return None;
+    };
+    let SetExpr::Select(select) = &*query.body else {
+        return None;
+    };
     // 仅单表查询才按需复制（多表 JOIN 无法简单映射 condition）
     if select.from.len() != 1 {
         return None;

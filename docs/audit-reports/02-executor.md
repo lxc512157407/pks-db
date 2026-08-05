@@ -282,3 +282,15 @@ call.rs / actuate_helpers.rs 的 SSRF 防护（文本校验 + DNS 复检 + 禁�
 **未精读文件**（72 文件中抽样 15 个核心 + 5 个外部副作用，剩余为向量/图/空间/KG/列存等专项操作处理器，属功能层非数据完整性核心，留待后续按需深审）：vector_ops / vector_search / graph_ops / graph_query / kg_ops / kg_reasoning / spatial_ops / columnar_ops / join / aggregate / backup_helpers / backup_v3_sections / paper_ops / diskann_ops / select_gsi / select_postprocess / hybrid_search / intent / field_security / compound / dedup_graph_altindex_camal / auto_embed / graph_rag / learner / learning / utils / admin / pipeline/* / saga 相关。
 
 **下一步**：继续 `src/mcp` 模块（HTTP/注入面）。
+
+## 十. 修复验证（2026-08-05 追加）
+
+> 验证基线：HEAD@c56ab59f（当前 master），逐条 grep + Read 核验
+
+| ID | 原级别 | 验证结果 | 证据 |
+|----|--------|----------|------|
+| 🟠-1 | should-fix | ✅ FIXED | `dispatch.rs:47` → RAII guard + Drop 清理 sentinel |
+| 🟠-2 | should-fix | ✅ FIXED | `cdc.rs:332-346` → moka Cache(max=1000, TTL=1h) |
+| 🟡-1 | can-fix | ❌ STILL EXISTS | `actuate_helpers.rs:45,80` — resolve_and_validate 与 connect 间有时间窗口 |
+| 🟡-2 | can-fix | ❌ STILL EXISTS | `select.rs:41-47` — 注释承认已知限制 |
+| 🟡-3 | can-fix | ❌ STILL EXISTS | `insert.rs:142-163` — spawn_blocking 未传递 txn_id |

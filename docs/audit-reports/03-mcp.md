@@ -297,3 +297,16 @@ MCP/HTTP 模块是 PKS-DB 对外的**唯一网络入口**，承担：
 **未精读文件**（admin/ 子模块的功能性文件，非性能/安全核心）：admin/system.rs / admin/gpu.rs / admin/cluster.rs / admin/transql.rs / admin/crypto.rs（部分）/ admin/config.rs（部分）；server/ 子模块（MCP tools/handlers/registry/jsonrpc，属协议适配层，注入面经 /dsqp 已覆盖）。
 
 **下一步**：继续 `src/distributed` 模块（可靠性：block_persistence / shard_split / shared_wal / state_machine）。
+
+## 十. 修复验证（2026-08-05 追加）
+
+> 验证基线：HEAD@c56ab59f（当前 master），逐条 grep + Read 核验
+
+| ID | 原级别 | 验证结果 | 证据 |
+|----|--------|----------|------|
+| 🟠-1 | should-fix | ✅ FIXED | `import.rs:178,443` / `migration.rs:138` → `validate_import_path()` |
+| 🟠-2 | should-fix | ✅ FIXED | `copy_engine.rs:687` → `validate_condition()` |
+| 🟠-3 | should-fix | ✅ FIXED | `export.rs:171-188` → AST 解析仅允许 SELECT |
+| 🟡-1 | can-fix | ❌ STILL EXISTS | `export.rs:120-123` — table 未 sanitize 拼入 Content-Disposition |
+| 🟡-2 | can-fix | ❌ STILL EXISTS | `http.rs:1050` — 无 subscription 归属校验 |
+| 🟡-3 | can-fix | ❌ STILL EXISTS | `http_security.rs:97` — strip_prefix 大小写敏感 |

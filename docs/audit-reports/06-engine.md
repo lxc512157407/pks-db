@@ -326,3 +326,16 @@ drop_table 正确做法是用 `save_entity_graph` 覆写全量（mod.rs:355 已�
 - [x] create_table 无跨方法锁 → Read mod.rs:277-333 确认（table_locks 在 executor 层）
 - [x] Drop::flush → Read mod.rs:629-639 确认 flush + ttl shutdown
 - [x] execute_batch_async 无并发限制 → grep JoinSet/Semaphore → 无 Semaphore，仅 JoinSet（tokio 阻塞线程池内部排队）
+
+## 九. 修复验证（2026-08-05 追加）
+
+> 验证基线：HEAD@c56ab59f（当前 master），逐条 grep + Read 核验
+
+| ID | 原级别 | 验证结果 | 证据 |
+|----|--------|----------|------|
+| 🟠-1 | should-fix | ✅ FIXED | `entity_persist.rs:73` → `pks_atomic_write()` |
+| 🟡-1 | can-fix | ✅ FIXED | `io_util.rs:61-76` → PID+TID 嵌入 tmp 名 |
+| 🟡-2 | can-fix | ✅ FIXED | `mod.rs:220-264` → 优先 load_auto_id_from_file |
+| 🟡-3 | can-fix | ✅ FIXED | `builder.rs:360-369` → `.or_else(|e| ...)?` |
+| 🟡-4 | can-fix | ✅ FIXED | `vector/persist.rs:100` → `sync_all()` |
+| 🟡-5 | can-fix | ✅ FIXED | `executor/mod.rs:143` → `pks_atomic_write()` |

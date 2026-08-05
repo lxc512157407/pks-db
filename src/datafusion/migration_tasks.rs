@@ -16,9 +16,9 @@
 //!                  Failed                Cancelled
 //! ```
 
+use crate::engine::PksDb;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::PksResult;
-use crate::engine::PksDb;
 use crate::storage::pks_backend::CompactValue;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -58,9 +58,8 @@ fn task_lock(task_id: &str) -> TaskLockGuard {
         .or_insert_with(|| Mutex::new(()))
         .downgrade();
     // SAFETY: TASK_LOCKS 是 'static（Lazy 静态变量），entry 永不删除。
-    let mutex_ref: &'static Mutex<()> = unsafe {
-        std::mem::transmute::<&Mutex<()>, &'static Mutex<()>>(&*r)
-    };
+    let mutex_ref: &'static Mutex<()> =
+        unsafe { std::mem::transmute::<&Mutex<()>, &'static Mutex<()>>(&*r) };
     TaskLockGuard {
         _guard: mutex_ref.lock(),
         _ref: r,
@@ -112,7 +111,10 @@ impl TaskStatus {
 
     /// 是否为终态（不可再变更）。
     pub fn is_terminal(&self) -> bool {
-        matches!(self, TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled)
+        matches!(
+            self,
+            TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled
+        )
     }
 }
 
@@ -196,19 +198,77 @@ fn versions_entity_def() -> EntityDef {
     EntityDef {
         table_name: SYS_MIGRATION_VERSIONS.into(),
         fields: vec![
-            FieldDef { name: "version_id".into(), field_type: FieldType::String, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "task_id".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "target_table".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "source".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "write_mode".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "rows_processed".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "rows_skipped".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "created_at".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "rollback_script".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
-            FieldDef { name: "note".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
-            FieldDef { name: "status".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "key_range_min".into(), field_type: FieldType::I64, nullable: true, ..Default::default() },
-            FieldDef { name: "key_range_max".into(), field_type: FieldType::I64, nullable: true, ..Default::default() },
+            FieldDef {
+                name: "version_id".into(),
+                field_type: FieldType::String,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "task_id".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "target_table".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "source".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "write_mode".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "rows_processed".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "rows_skipped".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "created_at".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "rollback_script".into(),
+                field_type: FieldType::String,
+                nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "note".into(),
+                field_type: FieldType::String,
+                nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "status".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "key_range_min".into(),
+                field_type: FieldType::I64,
+                nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "key_range_max".into(),
+                field_type: FieldType::I64,
+                nullable: true,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     }
@@ -317,7 +377,12 @@ pub async fn rollback_version(
     if let (Some(min), Some(max)) = (version.key_range_min, version.key_range_max) {
         if min > max {
             // 区间非法（min 应是最负值），记录后继续尝试脚本回滚
-            tracing::warn!(version_id, min, max, "key_range_min > key_range_max，区间非法");
+            tracing::warn!(
+                version_id,
+                min,
+                max,
+                "key_range_min > key_range_max，区间非法"
+            );
         } else {
             // 安全防护：区间异常大时拒绝（防误删全表）
             let range_span = max - min + 1;
@@ -333,9 +398,12 @@ pub async fn rollback_version(
             }
             let storage = db.storage();
             // 获取表写锁，防回滚期间有并发写入
-            let _guard = db.executor.acquire_write_lock(&version.target_table, None).map_err(|e| {
-                crate::error::PksError::StorageError(format!("回滚获取表写锁失败: {e}"))
-            })?;
+            let _guard = db
+                .executor
+                .acquire_write_lock(&version.target_table, None)
+                .map_err(|e| {
+                    crate::error::PksError::StorageError(format!("回滚获取表写锁失败: {e}"))
+                })?;
             let mut deleted = 0i64;
             for key in min..=max {
                 // 预检查存在性：降级逐行写入时某些 key 可能不存在（被跳过），
@@ -378,9 +446,9 @@ pub async fn rollback_version(
     );
 
     // 执行回滚脚本（通常是 DELETE FROM <table> WHERE ...）
-    ctx.sql(&script).await.map_err(|e| {
-        crate::error::PksError::StorageError(format!("回滚脚本执行失败: {e}"))
-    })?;
+    ctx.sql(&script)
+        .await
+        .map_err(|e| crate::error::PksError::StorageError(format!("回滚脚本执行失败: {e}")))?;
 
     // 回写状态为 RolledBack
     mark_version_rolled_back(db, &version.version_id)?;
@@ -419,19 +487,54 @@ fn version_to_values(version: &MigrationVersion) -> HashMap<String, serde_json::
         ("rows_processed".into(), json!(version.rows_processed)),
         ("rows_skipped".into(), json!(version.rows_skipped)),
         ("created_at".into(), json!(version.created_at)),
-        ("rollback_script".into(), version.rollback_script.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
-        ("note".into(), version.note.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
+        (
+            "rollback_script".into(),
+            version
+                .rollback_script
+                .clone()
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        ),
+        (
+            "note".into(),
+            version
+                .note
+                .clone()
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        ),
         ("status".into(), json!(version.status.as_str())),
-        ("key_range_min".into(), version.key_range_min.map(|v| json!(v)).unwrap_or(serde_json::Value::Null)),
-        ("key_range_max".into(), version.key_range_max.map(|v| json!(v)).unwrap_or(serde_json::Value::Null)),
+        (
+            "key_range_min".into(),
+            version
+                .key_range_min
+                .map(|v| json!(v))
+                .unwrap_or(serde_json::Value::Null),
+        ),
+        (
+            "key_range_max".into(),
+            version
+                .key_range_max
+                .map(|v| json!(v))
+                .unwrap_or(serde_json::Value::Null),
+        ),
     ])
 }
 
 fn values_to_version(map: &HashMap<String, CompactValue>) -> PksResult<MigrationVersion> {
-    let get_str = |k: &str| map.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let get_str = |k: &str| {
+        map.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
     let get_opt_str = |k: &str| {
         map.get(k).and_then(|v| {
-            if v.is_null() { None } else { v.as_str().map(|s| s.to_string()) }
+            if v.is_null() {
+                None
+            } else {
+                v.as_str().map(|s| s.to_string())
+            }
         })
     };
     let get_i64 = |k: &str| map.get(k).and_then(|v| v.as_i64());
@@ -666,30 +769,131 @@ pub fn migration_tasks_entity_def() -> EntityDef {
     EntityDef {
         table_name: SYS_MIGRATION_TASKS.into(),
         fields: vec![
-            FieldDef { name: "task_id".into(), field_type: FieldType::String, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "source".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "target".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "write_mode".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "condition".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "status".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "rows_processed".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "total_rows".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "rows_skipped".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "last_offset".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "batch_size".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "parallelism".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "buffer_mb".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "memory_limit_mb".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "index_strategy".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "enable_compression".into(), field_type: FieldType::Bool, ..Default::default() },
-            FieldDef { name: "enable_vectorized_write".into(), field_type: FieldType::Bool, ..Default::default() },
-            FieldDef { name: "enable_encryption".into(), field_type: FieldType::Bool, ..Default::default() },
-            FieldDef { name: "enable_checksum".into(), field_type: FieldType::Bool, ..Default::default() },
-            FieldDef { name: "created_at".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "started_at".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
-            FieldDef { name: "completed_at".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
-            FieldDef { name: "error_message".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
+            FieldDef {
+                name: "task_id".into(),
+                field_type: FieldType::String,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "source".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "target".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "write_mode".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "condition".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "status".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "rows_processed".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "total_rows".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "rows_skipped".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "last_offset".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "batch_size".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "parallelism".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "buffer_mb".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "memory_limit_mb".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "index_strategy".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "enable_compression".into(),
+                field_type: FieldType::Bool,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "enable_vectorized_write".into(),
+                field_type: FieldType::Bool,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "enable_encryption".into(),
+                field_type: FieldType::Bool,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "enable_checksum".into(),
+                field_type: FieldType::Bool,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "created_at".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "started_at".into(),
+                field_type: FieldType::String,
+                nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "completed_at".into(),
+                field_type: FieldType::String,
+                nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "error_message".into(),
+                field_type: FieldType::String,
+                nullable: true,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     }
@@ -845,11 +1049,7 @@ pub fn recover_orphan_tasks(db: &PksDb) -> PksResult<usize> {
 }
 
 /// 更新任务状态（状态机转换）。
-pub fn update_task_status(
-    db: &PksDb,
-    task_id: &str,
-    new_status: TaskStatus,
-) -> PksResult<()> {
+pub fn update_task_status(db: &PksDb, task_id: &str, new_status: TaskStatus) -> PksResult<()> {
     let _guard = task_lock(task_id);
     let mut task = get_task(db, task_id)?
         .ok_or_else(|| crate::error::PksError::StorageError(format!("任务 '{task_id}' 不存在")))?;
@@ -973,7 +1173,10 @@ fn task_to_values(task: &MigrationTask) -> std::collections::HashMap<String, ser
         ("memory_limit_mb".into(), json!(task.memory_limit_mb)),
         ("index_strategy".into(), json!(task.index_strategy)),
         ("enable_compression".into(), json!(task.enable_compression)),
-        ("enable_vectorized_write".into(), json!(task.enable_vectorized_write)),
+        (
+            "enable_vectorized_write".into(),
+            json!(task.enable_vectorized_write),
+        ),
         ("enable_encryption".into(), json!(task.enable_encryption)),
         ("enable_checksum".into(), json!(task.enable_checksum)),
         (
@@ -981,17 +1184,46 @@ fn task_to_values(task: &MigrationTask) -> std::collections::HashMap<String, ser
             json!(serde_json::to_string(&task.field_mappings).unwrap_or_default()),
         ),
         ("created_at".into(), json!(task.created_at)),
-        ("started_at".into(), task.started_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
-        ("completed_at".into(), task.completed_at.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
-        ("error_message".into(), task.error_message.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null)),
+        (
+            "started_at".into(),
+            task.started_at
+                .clone()
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        ),
+        (
+            "completed_at".into(),
+            task.completed_at
+                .clone()
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        ),
+        (
+            "error_message".into(),
+            task.error_message
+                .clone()
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        ),
     ])
 }
 
-fn values_to_task(map: &std::collections::HashMap<String, crate::storage::pks_backend::CompactValue>) -> PksResult<MigrationTask> {
-    let get_str = |k: &str| map.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+fn values_to_task(
+    map: &std::collections::HashMap<String, crate::storage::pks_backend::CompactValue>,
+) -> PksResult<MigrationTask> {
+    let get_str = |k: &str| {
+        map.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
     let get_opt_str = |k: &str| {
         map.get(k).and_then(|v| {
-            if v.is_null() { None } else { v.as_str().map(|s| s.to_string()) }
+            if v.is_null() {
+                None
+            } else {
+                v.as_str().map(|s| s.to_string())
+            }
         })
     };
     let get_i64 = |k: &str| map.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
@@ -1030,10 +1262,20 @@ fn values_to_task(map: &std::collections::HashMap<String, crate::storage::pks_ba
         },
         index_strategy: {
             let s = get_str("index_strategy");
-            if s.is_empty() { default_index_strategy() } else { s }
+            if s.is_empty() {
+                default_index_strategy()
+            } else {
+                s
+            }
         },
-        enable_compression: map.get("enable_compression").and_then(|v| v.as_bool()).unwrap_or(true),
-        enable_vectorized_write: map.get("enable_vectorized_write").and_then(|v| v.as_bool()).unwrap_or(true),
+        enable_compression: map
+            .get("enable_compression")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        enable_vectorized_write: map
+            .get("enable_vectorized_write")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
         enable_encryption: get_bool("enable_encryption"),
         enable_checksum: get_bool("enable_checksum"),
         field_mappings: get_field_mappings("field_mappings"),
@@ -1044,7 +1286,9 @@ fn values_to_task(map: &std::collections::HashMap<String, crate::storage::pks_ba
     })
 }
 
-fn row_to_map(row: &crate::storage::pks_backend::Row) -> std::collections::HashMap<String, crate::storage::pks_backend::CompactValue> {
+fn row_to_map(
+    row: &crate::storage::pks_backend::Row,
+) -> std::collections::HashMap<String, crate::storage::pks_backend::CompactValue> {
     row.field_names
         .iter()
         .zip(row.values.iter())
@@ -1162,7 +1406,10 @@ mod tests {
 
         // Pending → Running → Completed
         update_task_status(&db, &tid, TaskStatus::Running).unwrap();
-        assert_eq!(get_task(&db, &tid).unwrap().unwrap().status, TaskStatus::Running);
+        assert_eq!(
+            get_task(&db, &tid).unwrap().unwrap().status,
+            TaskStatus::Running
+        );
 
         update_task_status(&db, &tid, TaskStatus::Completed).unwrap();
         let final_task = get_task(&db, &tid).unwrap().unwrap();
@@ -1229,7 +1476,11 @@ mod tests {
                 target: "t".into(),
                 write_mode: "append".into(),
                 condition: "1=1".into(),
-                status: if i == 0 { TaskStatus::Completed } else { TaskStatus::Pending },
+                status: if i == 0 {
+                    TaskStatus::Completed
+                } else {
+                    TaskStatus::Pending
+                },
                 rows_processed: 0,
                 total_rows: 0,
                 rows_skipped: 0,

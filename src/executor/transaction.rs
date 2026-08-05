@@ -9,7 +9,7 @@
 //! - 批量事务：通过 DSQP 协议的 transaction 字段
 
 use super::DsqpExecutor;
-use super::{next_txn_id, TXN_TTL_SECS};
+use super::TXN_TTL_SECS;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::json;

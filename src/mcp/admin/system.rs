@@ -3,7 +3,7 @@
 /// 端点：
 ///  - GET /api/info     — 版本、feature 标志、运行时间
 ///  - GET /api/health   — 健康状态（healthy/warning/critical）
-///  - GET /api/metrics  — 性能指标（QPS/延迟/缓存命中）
+///  - GET /api/metrics  — 性能指标（QPS/延迟/缓存命中/P50/P95/P99）
 use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::{Response, StatusCode};
@@ -37,36 +37,22 @@ pub fn handle_info(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::E
 
 /// GET /api/health — 健康检查
 ///
-/// 复用 `monitoring::api::MonitoringRequestType::Health` 模式：
-/// 直接读取 `PksMetrics` 实例快照并计算健康度。
+/// 基于 MonitoringSystem::health_status() 计算健康度。
 pub fn handle_health(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    let metrics = server.db.executor.metrics.snapshot();
-    let total = metrics.query_count;
-    let errors = metrics.error_count;
-    let error_rate = if total > 0 {
-        errors as f64 / total as f64
-    } else {
-        0.0
-    };
-    let avg_latency_us = if total > 0 {
-        metrics.total_latency_us / total
-    } else {
-        0
-    };
-    let status = if error_rate > 0.1 {
-        "critical"
-    } else if error_rate > 0.01 {
-        "warning"
-    } else {
-        "healthy"
+    let health = server.db.executor.metrics.health_status();
+    let status = match health.status {
+        crate::monitoring::HealthStatusValue::Healthy => "healthy",
+        crate::monitoring::HealthStatusValue::Warning => "warning",
+        crate::monitoring::HealthStatusValue::Critical => "critical",
     };
 
     let data = json!({
         "status": status,
-        "query_count": total,
-        "error_count": errors,
-        "error_rate": error_rate,
-        "avg_latency_us": avg_latency_us,
+        "uptime_secs": health.uptime_secs,
+        "query_count": health.total_queries,
+        "error_count": (health.total_queries as f64 * health.error_rate).round() as u64,
+        "error_rate": health.error_rate,
+        "avg_latency_us": (health.avg_latency_ms * 1000.0).round() as u64,
     });
 
     Ok(json_response(StatusCode::OK, &ok(data)))
@@ -74,27 +60,34 @@ pub fn handle_health(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper:
 
 /// GET /api/metrics — 性能指标
 ///
-/// 返回 query_count / error_count / total_latency_us / avg_latency_us
-/// （与 `src/metrics.rs::MetricsSnapshot` 字段对齐）
+/// 基于 MonitoringSystem::performance_snapshot() 返回 enriched metrics。
 pub fn handle_metrics(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    let snap = server.db.executor.metrics.snapshot();
-    let avg = if snap.query_count > 0 {
-        snap.total_latency_us / snap.query_count
+    let perf = server.db.executor.metrics.performance_snapshot();
+    let avg = if perf.total_queries > 0 {
+        perf.total_latency_us / perf.total_queries
     } else {
         0
     };
     let cache = server.db.cache_stats();
-    let cache_hit_rate = if cache.total_hits + cache.entries as u64 > 0 {
-        cache.total_hits as f64 / (cache.total_hits + cache.entries as u64) as f64
+    let total_cache = cache.total_hits + cache.entries as u64;
+    let cache_hit_rate = if total_cache > 0 {
+        cache.total_hits as f64 / total_cache as f64
     } else {
         0.0
     };
 
+    let p50 = perf.latency_percentiles.iter().find(|(p, _)| *p == 0.5).map(|(_, v)| *v);
+    let p95 = perf.latency_percentiles.iter().find(|(p, _)| *p == 0.95).map(|(_, v)| *v);
+    let p99 = perf.latency_percentiles.iter().find(|(p, _)| *p == 0.99).map(|(_, v)| *v);
+
     let data = json!({
-        "query_count": snap.query_count,
-        "error_count": snap.error_count,
-        "total_latency_us": snap.total_latency_us,
+        "query_count": perf.total_queries,
+        "error_count": perf.total_errors,
+        "total_latency_us": perf.total_latency_us,
         "avg_latency_us": avg,
+        "p50_latency_us": p50,
+        "p95_latency_us": p95,
+        "p99_latency_us": p99,
         "cache_entries": cache.entries,
         "cache_total_hits": cache.total_hits,
         "cache_hit_rate": cache_hit_rate,

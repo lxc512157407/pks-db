@@ -294,3 +294,18 @@ Follower 重启后 commit_index=0，若在 Leader AppendEntries 到达前收到�
 ---
 
 **结论**：distributed 模块**无 🔴**，3 条 🟠（其中 🟠-1 一行可修且影响持久性承诺，建议优先）。三大架构风险中 linearizability 与 table-generation-recovery 已闭合，仅 snapshot 原子性（🟠-2）未闭合。Phase 1/2 生产路径（LocalSharedWal + Raft + 2PC always-abort + Leader Lease）可靠性达标；Phase 3 骨架（PalfWal / block index）已正确标注为非生产，不计入缺陷。
+
+## 修复验证（2026-08-05 追加）
+
+> 验证基线：HEAD@c56ab59f（当前 master），逐条 grep + Read 核验
+
+| ID | 原级别 | 验证结果 | 证据 |
+|----|--------|----------|------|
+| 🟠-1 | should-fix | ✅ FIXED | `two_phase.rs:189,202` → `sync_all()` |
+| 🟠-2 | should-fix | ✅ FIXED | `state_machine.rs:472` → `snapshot_freeze.lock()` |
+| 🟠-3 | should-fix | ✅ FIXED | `replication.rs:743-754,921-941` → `term_for_index()` |
+| 🟡-1 | can-fix | ❌ STILL EXISTS | `replication.rs:651,669,718` — persist_entries 返回 ()，仅 warn |
+| 🟡-2 | can-fix | ❌ STILL EXISTS | `shared_wal.rs:356` — `let _ = ack_level` |
+| 🟡-3 | can-fix | ✅ FIXED | `cdc.rs:332-346` → moka Cache |
+| 🟡-4 | can-fix | ❌ STILL EXISTS | `two_phase.rs:483,539,596` — thread::spawn 每分片 |
+| 🟡-5 | can-fix | ❌ STILL EXISTS | `replication.rs:466` — commit_index 保持 0 |

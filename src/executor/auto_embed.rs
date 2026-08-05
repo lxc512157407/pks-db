@@ -7,11 +7,83 @@
 
 use super::DsqpExecutor;
 use crate::error::PksResult;
+use crate::plugin::embedding::{EmbeddingPlugin, EmbeddingPluginConfig};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::auto_embed::{AutoEmbedManager, EmbedConfig, EmbedPreset};
 use serde_json::json;
 use std::collections::HashMap;
 use std::str::FromStr;
+use std::sync::Arc;
+
+/// 尝试从 embedding_impl 插件创建 AutoEmbedManager。
+///
+/// 支持的 provider 名称：zhipu, openai, cohere, tongyi, volcengine, ollama
+/// 返回 None 表示 provider 不是插件名，调用方应继续尝试 EmbedPreset 路径。
+fn create_manager_from_plugin(
+    provider: &str,
+    api_key: Option<&str>,
+    _dimension: usize,
+    endpoint: Option<&str>,
+) -> Option<PksResult<AutoEmbedManager>> {
+    use crate::plugin::embedding_impl::{
+        CohereEmbeddingPlugin, OllamaEmbeddingPlugin, OpenAIEmbeddingPlugin,
+        TongyiEmbeddingPlugin, VolcEngineEmbeddingPlugin, ZhipuEmbeddingPlugin,
+    };
+    use crate::storage::auto_embed::PluginEmbeddingProvider;
+
+    let mut cfg = EmbeddingPluginConfig::default();
+    cfg.api_key = api_key.map(String::from);
+    if let Some(ep) = endpoint {
+        cfg.extra.insert("endpoint".to_string(), ep.to_string());
+    }
+
+    let plugin: Arc<dyn EmbeddingPlugin> = match provider {
+        "zhipu" => {
+            cfg.provider = "zhipu".into();
+            cfg.text_model = Some("embedding-3".into());
+            Arc::new(ZhipuEmbeddingPlugin::from_config(&cfg))
+        }
+        "openai" => {
+            cfg.provider = "openai".into();
+            cfg.text_model = Some("text-embedding-3-small".into());
+            Arc::new(OpenAIEmbeddingPlugin::from_config(&cfg))
+        }
+        "cohere" => {
+            cfg.provider = "cohere".into();
+            cfg.text_model = Some("embed-english-v3.0".into());
+            cfg.image_model = Some("embed-english-v3.0".into());
+            Arc::new(CohereEmbeddingPlugin::from_config(&cfg))
+        }
+        "tongyi" | "通义" => {
+            cfg.provider = "tongyi".into();
+            cfg.text_model = Some("text-embedding-v3".into());
+            cfg.image_model = Some("multimodal-embedding-v1".into());
+            Arc::new(TongyiEmbeddingPlugin::from_config(&cfg))
+        }
+        "volcengine" | "volc" | "bytedance" | "字节" => {
+            cfg.provider = "volcengine".into();
+            cfg.text_model = Some("doubao-embedding".into());
+            Arc::new(VolcEngineEmbeddingPlugin::from_config(&cfg))
+        }
+        "ollama" => {
+            cfg.provider = "ollama".into();
+            cfg.text_model = Some("nomic-embed-text".into());
+            if !cfg.extra.contains_key("endpoint") {
+                cfg.extra.insert(
+                    "endpoint".into(),
+                    "http://localhost:11434/api/embeddings".into(),
+                );
+            }
+            Arc::new(OllamaEmbeddingPlugin::from_config(&cfg))
+        }
+        _ => return None,
+    };
+
+    let adapter = PluginEmbeddingProvider::new(plugin);
+    let mut mgr = AutoEmbedManager::new();
+    mgr.set_provider(Box::new(adapter));
+    Some(Ok(mgr))
+}
 
 /// 从配置创建 AutoEmbedManager
 fn create_manager_from_config(
@@ -20,7 +92,12 @@ fn create_manager_from_config(
     dimension: usize,
     endpoint: Option<&str>,
 ) -> PksResult<AutoEmbedManager> {
-    // 尝试解析为预设
+    // 路径1：优先尝试 embedding_impl 插件（cohere/zhipu/openai/tongyi/volcengine/ollama）
+    if let Some(result) = create_manager_from_plugin(provider, api_key, dimension, endpoint) {
+        return result;
+    }
+
+    // 路径2：EmbedPreset 预设
     if let Ok(preset) = EmbedPreset::from_str(provider) {
         match preset {
             EmbedPreset::Dummy => {
@@ -66,7 +143,7 @@ fn create_manager_from_config(
 
     // 未知 provider，返回错误
     Err(crate::error::PksError::ConfigError(format!(
-        "未知的 provider: {}，支持的值：dummy/passthrough/zhipu/tongyi/moonshot/baidu/ollama/localai/openai/cohere",
+        "未知的 provider: {}，支持的值：dummy/passthrough/zhipu/tongyi/moonshot/baidu/ollama/localai/openai/cohere/volcengine",
         provider
     )))
 }

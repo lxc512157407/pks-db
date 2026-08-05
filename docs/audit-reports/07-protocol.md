@@ -308,3 +308,15 @@ RateLimiter 用 `DashMap` 存实际数据 + `moka Cache` 做 LRU 淘汰。但两
 - [x] $in/$nin cap → Read filter.rs:400-414 确认 MAX_IN_LIST_ITEMS=10k
 - [x] FromStr 双维护 → Read operation_helpers.rs:13-103 + operation.rs:70 对比确认
 - [x] GLOBAL_AUDIT_MANAGER shim → Read audit_log.rs:219-235 + grep 生产调用确认走实例
+
+## 九. 修复验证（2026-08-05 追加）
+
+> 验证基线：HEAD@c56ab59f（当前 master），逐条 grep + Read 核验
+
+| ID | 原级别 | 验证结果 | 证据 |
+|----|--------|----------|------|
+| 🟠-1 | should-fix | ✅ FIXED | `rate_limiter.rs:61-63` → 单一 moka Cache |
+| 🟠-2 | should-fix | ❌ STILL EXISTS | `audit_log.rs:119` — audit_log_persist.rs 存在但从未接入 |
+| 🟡-1 | can-fix | ✅ FIXED | `state.rs:210` → 生产路径使用 IdempotencyCache |
+| 🟡-2 | can-fix | ✅ FIXED | `operation_helpers.rs:4-12` → 统一 FromStr |
+| 🟡-3 | can-fix | ✅ FIXED | `intelligent.rs` 已删除 |

@@ -157,3 +157,15 @@ B99 检查（core.rs:264）只校验码本索引，不校验 query 长度。对�
 - [x] DiskANN Cosine→L2 已在报告 21 核验
 - [x] persist.rs:97 无 sync_all——grep 确认
 - [x] 反证表无空行
+
+---
+
+## 2026-08-05 复核
+
+| ID | 原定级 | 复核状态 | 证据（当前 file:line） |
+|----|--------|----------|------------------------|
+| 🔴-1 save_store 无 fsync | 🔴 | **已修复** | `persist.rs:97-100` `w.flush()?` 后 `w.get_ref().sync_all()?` |
+| 🔴-2 NaN/Inf 不校验 | 🔴 | **已修复** | `store/core.rs:180-183` `if vector.iter().any(|x| !x.is_finite()) { return false; }`；`hnsw/insert.rs:23` 同样守卫 |
+| 🔴-3 query 维度不校验 | 🔴 | **已修复** | `ivf_pq/search.rs:95-96` `if query.len() != self.config.dim { return vec![]; }` |
+
+**结论**：本报告全部 3 条已修复。修复提交 `b78f59c7` / `46164344`。

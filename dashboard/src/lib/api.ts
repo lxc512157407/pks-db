@@ -191,6 +191,7 @@ export interface HealthInfo {
   error_count: number
   error_rate: number
   avg_latency_us: number
+  uptime_secs?: number
 }
 
 export interface MetricsInfo {
@@ -198,6 +199,9 @@ export interface MetricsInfo {
   error_count: number
   total_latency_us: number
   avg_latency_us: number
+  p50_latency_us?: number
+  p95_latency_us?: number
+  p99_latency_us?: number
   cache_entries: number
   cache_total_hits: number
   cache_hit_rate: number

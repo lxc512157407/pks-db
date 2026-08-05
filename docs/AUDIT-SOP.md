@@ -188,13 +188,14 @@
 > | 模块 | 步骤 1 | 步骤 2 | 最终结论 | 理由 |
 > |------|--------|--------|---------|------|
 > | `consistency/` | MVCC/2PL/恢复在别处已有成熟实现 | stub + `check_consistency()` 全硬编码 `true` | **删除** | 接线未完成 + 已被替代 |
-> | `embedding_impl/*` 6 插件 | 生产走 `storage::auto_embed` | 实现完整、单测齐全 | **待决策** | 能力已被替代，但多租户隔离能力可能仍有产品价值 |
+> | `embedding_impl/*` 6 插件 | `storage::auto_embed` 是正式路径 | 6  provider-specific parser 完整 | **built-but-not-wired（设计意图两套并存）** | `plan23-embedding-plugin.md` 明确"用户可以选择使用插件自动向量化或自己向量化"；插件化是产品设计，不是死代码 |
 > | `Predicate` 枚举 | `batch_evaluate` 用 `HashMap`，类型不兼容 | 实现完整但与接口不匹配 | **删除** | 接线不可能（类型层不匹配），文档 `[Full]` 标注欺骗 |
-> | `monitoring/` | 无对等实现 | 实现完整 | **待决策** | 可能是计划中的可观测性功能，也可能是已被 Prometheus 替代 |
+> | `monitoring/` | 无对等实现 | 实现完整（5 子模块） | **未完成功能，需接线** | `mcp/admin/system.rs:40` 注释明确"复用 monitoring::api::MonitoringRequestType::Health 模式"；Dashboard 可观测性刚需 |
 > | `filter_optimizer/` | DataFusion 自身有优化器 | 实现完整、仅 bench 调用 | **待决策** | 自定义优化逻辑可能仍有价值，需 DataFusion 规则集成评估 |
 >
 > **判定原则**：
 > - "有价值未接入"的典型信号：有完整实现 + 有单测 + 模块内部自洽 + 有文档说明设计意图。
+> - "planned usage 明确"的信号：其他模块的注释/docstring 明确说"复用 X::Y 模式"或"为 Dashboard 提供..."——即使尚未接线，也属于未完成功能而非死代码。
 > - "已被替代的残留"的典型信号：stub 实现 / 硬编码返回 / 类型与现有接口不兼容 / `pub use` 后零引用。
 > - 删除前必须完成步骤 4：检查是否有文档、README、外部 crate 依赖它的公开 API。
 

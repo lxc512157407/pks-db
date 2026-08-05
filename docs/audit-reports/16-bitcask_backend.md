@@ -223,3 +223,17 @@ let present = i < 64 && (bitmap >> i) & 1 == 1;
 - [x] 死代码用 grep 全树确认零引用
 - [x] 无 unsafe（grep 确认）
 - [x] 生产可达 panic：仅 🟠-1 的 debug panic（release 为静默损坏）
+
+---
+
+## 2026-08-05 复核
+
+| ID | 原定级 | 复核状态 | 证据（当前 file:line） |
+|----|--------|----------|------------------------|
+| 🔴-1 | 🔴 | **已修复** | `txn_journal.rs:283-284` `append_frame` 每帧 `file.write_all(&frame)?; file.sync_all()?`；`compact()`（:518-524）同样 `sync_all()` + `dir.sync_all()` |
+| 🟠-1 | 🟠 | **已修复** | `serialize/fast_scan.rs:167` + `field_match.rs:57,62` 三处 V2 bitmap 移位均补 `i < 64` / `field_idx >= 64` 守卫 |
+| 🟠-3 | 🟠 | **已修复** | `update.rs:37` `update_with_txn_impl` + `update.rs:216` `update_binary_with_txn_impl` 均调 `lock_key_for_update` |
+| 🟠-4 | 🟡 | **仍存在（已注明）** | `backend_helpers.rs:28-29` 注释坦承「SI 未完整落地，此时间戳暂不参与 read-your-writes 判定」；`get.rs:12-42` 无 begin_ts 可见性过滤 |
+| 🟡-1 | 🟡 | **仍存在** | `journal/core.rs:416` `swap_file` rename 后无 `sync_parent_dir` |
+
+**结论**：🔴-1/🟠-1/🟠-3 已修复；🟠-4 SI 注释不一致、🟡-1 swap_file dir fsync 待处理。修复提交 `fc8ad5ca` / `6ab3c37f`。

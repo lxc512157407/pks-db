@@ -294,3 +294,16 @@ fn hash_key(s: &str) -> i64 {
 | 🟠-5 | `migration_scheduler.rs:199` | `rg "validate.*url\|net_guard" migration_scheduler.rs` → 空 | 推翻失败 → 保留 |
 | 🟠-6 | `migration_tasks.rs:692` | 读 task_key 定义确认 wrapping_add；读 migrate_task_keys 确认每次 ensure 迁移 | 推翻失败 → 保留 |
 | 🟡-3 | `copy_engine.rs:368` | 代入 start_offset=5, i=0, skipped=5, written=0 → key=-(0+5+0+1)=-6；重试 start_offset=5 → 同 → 位置确定 | 推翻成功 → 降为 ⚪（正确代码） |
+
+## 7. 修复验证（2026-08-05 追加）
+
+> 验证基线：HEAD@c56ab59f（当前 master），逐条 grep + Read 核验
+
+| ID | 原级别 | 验证结果 | 证据 |
+|----|--------|----------|------|
+| 🟠-1 | should-fix | ✅ FIXED | `mapping_engine.rs:1177` → `stable_str_key()` |
+| 🟠-2 | should-fix | ✅ FIXED | `router.rs:250` → `swap_to_local()` 接入 copy_where |
+| 🟠-3 | should-fix | ⚠️ PARTIAL | `apply_mapping_with_defaults` 已接入 copy_cancellable；`apply_mapping` 仍无生产调用 |
+| 🟠-4 | should-fix | ✅ FIXED | `copy_engine.rs:687` → `validate_condition()` 已添加 |
+| 🟠-5 | should-fix | ✅ FIXED | `migration_scheduler.rs:207` → `validate_safe_url()` |
+| 🟠-6 | should-fix | ⚠️ PARTIAL | `task_key` → stable_str_key；`hash_key` 残留为 delete_schedule 兼容旧数据 |

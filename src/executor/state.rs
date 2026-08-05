@@ -97,11 +97,11 @@ pub struct DsqpExecutor {
     pub(crate) diskann_indices: RwLock<HashMap<String, crate::storage::diskann::DiskAnnIndex>>,
     /// 实例级学习状态（Plan 4 Phase 3：TransQL 引擎 + WorkloadTuner）
     pub(crate) learning_state: super::learning::TableLearningState,
-    /// 基础监控计数器（Plan 10 M1/M2：实例级查询数 + 延迟累计）
+    /// 实例级增强监控系统（Plan 10：替换基础 PksMetrics，提供百分位/健康度/日志）
     ///
     /// 通过 execute() 入口/出口埋点记录，避免侵入各操作处理器。
-    /// 多实例隔离：每个 DsqpExecutor 持有独立计数器，不共享全局状态。
-    pub(crate) metrics: crate::metrics::PksMetrics,
+    /// 多实例隔离：每个 DsqpExecutor 持有独立 MonitoringSystem，不共享全局状态。
+    pub(crate) metrics: crate::monitoring::MonitoringSystem,
     /// B81: 实例级查询计划缓存（替代全局 PLAN_CACHE_VALUE）
     pub(crate) plan_cache: Arc<crate::cache::PlanCache<Value>>,
     /// F6: 实例级结果缓存 + 过滤计划缓存（替代全局 QUERY_CACHE / FILTER_PLAN_CACHE）。
@@ -219,7 +219,12 @@ impl DsqpExecutor {
             txn_start_times: RwLock::new(HashMap::new()),
             diskann_indices: RwLock::new(HashMap::new()),
             learning_state: super::learning::TableLearningState::new(),
-            metrics: crate::metrics::PksMetrics::new(),
+            metrics: crate::monitoring::MonitoringSystem::new(
+                crate::monitoring::MonitoringConfig {
+                    enable_logging: false,
+                    ..Default::default()
+                },
+            ),
             plan_cache: Arc::new(crate::cache::PlanCache::new(512)),
             // F6: 默认创建独立 CacheManager；PksDb 会通过 with_cache_manager 注入共享实例。
             cache_manager: Arc::new(crate::cache::CacheManager::with_defaults()),

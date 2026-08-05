@@ -16,10 +16,12 @@
 
 mod config;
 mod manager;
+mod plugin_adapter;
 mod presets;
 mod provider;
 pub use config::EmbedConfig;
 pub use manager::AutoEmbedManager;
+pub use plugin_adapter::PluginEmbeddingProvider;
 pub use presets::{
     EmbedCacheConfig, EmbedFallbackConfig, EmbedGlobalConfig, EmbedPreset, EmbedServiceConfig,
     TableEmbedConfig,

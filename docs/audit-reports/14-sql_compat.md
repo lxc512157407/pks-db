@@ -279,3 +279,18 @@ let days_since_epoch = (year as i64 - 1970) * 365 + (month as i64 - 1) * 30 + (d
 - [x] 🟠-4 parser.rs:16,21 → 子代理确认 `unwrap_or_default()` 吞错误
 
 **子代理覆盖范围**：全部 10 文件逐行读取 + 全部 unwrap/expect 逐一标注为安全/危险（含行号 + 理由）。主审计人额外核验：array_enum_uuid_functions.rs:185-210（generate_uuid 全文）、date_functions.rs:78-107（date_add_impl 全文）。
+
+---
+
+## 2026-08-05 复核
+
+| ID | 原定级 | 复核状态 | 证据（当前 file:line） |
+|----|--------|----------|------------------------|
+| 🔴-1 | 🔴 | **已修复** | `array_enum_uuid_functions.rs:193` `as_nanos() as u64` 截断为 u64，`to_be_bytes()` = `[u8;8]` 匹配 `[0..8]` |
+| 🔴-2 | 🔴 | **已修复** | `date_functions.rs:86-91` 加 `day==0`/`day>31` 和 `month==0`/`month>12` 检查；`(day as i64 - 1)` 先转 i64 |
+| 🟠-1 | 🟠 | **已修复** | `translator_filters.rs:30-33` `MAX_EXPR_DEPTH=100` + `expr_depth()` 守卫 |
+| 🟠-2 | 🟠 | **已修复** | `translator.rs:389,402` `MAX_INSERT_ROWS=65536` 超限返回 Err |
+| 🟠-3 | 🟠 | **已修复** | `translator.rs:323-327` `.unwrap_or(MAX_LIMIT).min(MAX_LIMIT)`，`MAX_LIMIT=1_000_000` |
+| 🟠-4 | 🟠 | **已修复** | `parser.rs:16-28` `map_err` 传播错误，无 `unwrap_or_default` |
+
+**结论**：本报告全部 6 条已修复。修复提交 `98449296` / `b78f59c7`。

@@ -165,3 +165,15 @@ ColumnBlock 层因 `row_count` 前置检查（block.rs:595）屏蔽了此 bug。
 - [x] skip_value vs decode_value 对比已读源码确认（decode 有守卫，skip 无）
 - [x] 反证表无空行
 - [x] AVX2 unsafe 健全性已确认
+
+---
+
+## 2026-08-05 复核（基线 `14e094de` → HEAD `c56ab59f`）
+
+| ID | 原定级 | 复核状态 | 证据（当前 file:line） |
+|----|--------|----------|------------------------|
+| 🟠-1 | 🟠 | **已修复** | `decoding.rs:189-201`：0x01 分支 `bytes.len() >= 2`；0x02..0x04 分支 `bytes.len() >= 9`，不足返回 None |
+| 🟠-2 | 🟠 | **已修复** | `types.rs:152-163` `from_raw` 校验非空/首0/单调/≤bytes.len()；手写 `Deserialize` 委托 `from_raw`（:46-60） |
+| 🟠-3 | 🟠 | **已修复** | `types.rs:350-375` `I4Buffer` 加 `len: usize` 字段，`len()` 返回 `self.len` 非 `buf.len()*2` |
+
+**结论**：本报告全部 🟠 已修复。修复提交 `3e21add0` / `97a33fc7` / `b78f59c7`。

@@ -26,11 +26,11 @@
 //! 每批写入后调用 `update_task_progress` 持久化累计行数到 `__migration_tasks`。
 //! 调方（`GET /api/migration/tasks/detail`）可实时读取进度。
 
-use crate::datafusion::{
-    create_version, fail_task, get_task, quote_ident, update_task_progress, update_task_status,
-    CopyEngine, CopyStats, MigrationVersion, PksSessionContext, TaskStatus, WriteMode,
-};
 use crate::datafusion::migration_tasks::VersionStatus;
+use crate::datafusion::{
+    CopyEngine, CopyStats, MigrationVersion, PksSessionContext, TaskStatus, WriteMode,
+    create_version, fail_task, get_task, quote_ident, update_task_progress, update_task_status,
+};
 use crate::engine::PksDb;
 use crate::error::PksResult;
 use chrono::Utc;
@@ -99,7 +99,10 @@ impl MigrationExecutor {
 
         // 注册源文件为临时外部表
         let temp_name = "__migration_source";
-        if let Err(e) = ctx.register_external_file(temp_name, file_path, format).await {
+        if let Err(e) = ctx
+            .register_external_file(temp_name, file_path, format)
+            .await
+        {
             let msg = format!("register_external_file 失败: {e}");
             let _ = fail_task(&self.db, task_id, &msg);
             return Err(crate::error::PksError::StorageError(msg));
@@ -198,15 +201,23 @@ impl MigrationExecutor {
         // 3. 构建 CopyEngine（context 由调用方提供）并应用任务级 §十 性能调优参数。
         //    batch_size/parallelism 等此前被完全忽略（致命 wiring 缺陷），此处修复。
         let copy_engine = CopyEngine::new(&self.db, ctx)
-            .with_batch_size(task.as_ref().map(|t| t.batch_size as usize).unwrap_or(10_000))
+            .with_batch_size(
+                task.as_ref()
+                    .map(|t| t.batch_size as usize)
+                    .unwrap_or(10_000),
+            )
             .with_parallelism(task.as_ref().map(|t| t.parallelism as usize).unwrap_or(4))
             .with_buffer_mb(task.as_ref().map(|t| t.buffer_mb as usize).unwrap_or(64))
             .with_memory_limit_mb(
-                task.as_ref().map(|t| t.memory_limit_mb as usize).unwrap_or(1024),
+                task.as_ref()
+                    .map(|t| t.memory_limit_mb as usize)
+                    .unwrap_or(1024),
             )
             .with_compression(task.as_ref().map(|t| t.enable_compression).unwrap_or(true))
             .with_vectorized_write(
-                task.as_ref().map(|t| t.enable_vectorized_write).unwrap_or(true),
+                task.as_ref()
+                    .map(|t| t.enable_vectorized_write)
+                    .unwrap_or(true),
             )
             .with_encryption(task.as_ref().map(|t| t.enable_encryption).unwrap_or(false))
             .with_checksum(task.as_ref().map(|t| t.enable_checksum).unwrap_or(false));
@@ -222,9 +233,7 @@ impl MigrationExecutor {
             };
             if total_rows > 0 {
                 if let Err(e) = crate::datafusion::migration_tasks::set_task_total_rows(
-                    &self.db,
-                    task_id,
-                    total_rows,
+                    &self.db, task_id, total_rows,
                 ) {
                     tracing::warn!(error = %e, task_id, "写入 total_rows 失败（不影响复制）");
                 }
@@ -258,14 +267,14 @@ impl MigrationExecutor {
                         tracing::warn!(error = %e, "更新任务进度失败（不影响复制）");
                     }
                 },
-                &move || {
-                    match crate::datafusion::migration_tasks::get_task(&db_for_cancel, &task_id_cancel) {
-                        Ok(Some(task)) => matches!(
-                            task.status,
-                            TaskStatus::Paused | TaskStatus::Cancelled
-                        ),
-                        _ => false,
+                &move || match crate::datafusion::migration_tasks::get_task(
+                    &db_for_cancel,
+                    &task_id_cancel,
+                ) {
+                    Ok(Some(task)) => {
+                        matches!(task.status, TaskStatus::Paused | TaskStatus::Cancelled)
                     }
+                    _ => false,
                 },
             )
             .await;
@@ -293,9 +302,7 @@ impl MigrationExecutor {
                             );
                         }
                     }
-                    if let Err(e) =
-                        update_task_status(&self.db, task_id, TaskStatus::Completed)
-                    {
+                    if let Err(e) = update_task_status(&self.db, task_id, TaskStatus::Completed) {
                         tracing::warn!(error = %e, task_id, "更新任务状态为 Completed 失败");
                     }
 
@@ -343,7 +350,6 @@ impl MigrationExecutor {
             }
         }
     }
-
 }
 
 /// 探测外部表（已注册为 DataFusion catalog）的总行数。
@@ -379,7 +385,7 @@ async fn count_source_rows(
 mod tests {
     use super::*;
     use crate::datafusion::migration_tasks::{
-        create_task, generate_task_id, get_task, MigrationTask,
+        MigrationTask, create_task, generate_task_id, get_task,
     };
     use datafusion::arrow::array::{Float64Array, Int64Array, RecordBatch, StringArray};
     use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
@@ -493,7 +499,13 @@ mod tests {
         create_task(&executor.db, &task).unwrap();
 
         let result = executor
-            .execute_import(&task_id, "/nonexistent/bad.csv", "csv", "bad_target", WriteMode::Overwrite)
+            .execute_import(
+                &task_id,
+                "/nonexistent/bad.csv",
+                "csv",
+                "bad_target",
+                WriteMode::Overwrite,
+            )
             .await;
 
         assert!(result.is_err(), "不存在的文件应返回错误");
@@ -524,9 +536,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let provider = Arc::new(
-            MemTable::try_new(schema.clone(), vec![vec![batch]]).unwrap(),
-        );
+        let provider = Arc::new(MemTable::try_new(schema.clone(), vec![vec![batch]]).unwrap());
 
         // 通过测试辅助方法注册为外部表（跳过真实数据库连接）
         let ctx = PksSessionContext::new(&executor.db);
@@ -564,7 +574,13 @@ mod tests {
         create_task(&executor.db, &task).unwrap();
 
         let stats = executor
-            .execute_copy_with_ctx(&ctx, &task_id, "__mem_source", "copy_target", WriteMode::Overwrite)
+            .execute_copy_with_ctx(
+                &ctx,
+                &task_id,
+                "__mem_source",
+                "copy_target",
+                WriteMode::Overwrite,
+            )
             .await
             .unwrap();
 
@@ -576,4 +592,3 @@ mod tests {
         assert!(final_task.completed_at.is_some());
     }
 }
-

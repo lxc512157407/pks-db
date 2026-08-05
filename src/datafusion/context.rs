@@ -11,7 +11,9 @@
 //! - [`PksSessionContext::register_external_db`]
 //! - [`PksSessionContext::infer_external_schema`]
 
-use crate::datafusion::foreign_provider::{ExternalSourceKind, ForeignTableMeta, ForeignTableProvider};
+use crate::datafusion::foreign_provider::{
+    ExternalSourceKind, ForeignTableMeta, ForeignTableProvider,
+};
 use crate::datafusion::pks_provider::PksTableProvider;
 use crate::engine::PksDb;
 use crate::entity::EntityDef;
@@ -183,17 +185,24 @@ impl PksSessionContext {
                     .await?;
             }
             _ => {
-                return Err(datafusion::common::DataFusionError::Configuration(
-                    format!("Unsupported file format: {} (supported: csv, parquet, json)", format),
-                ));
+                return Err(datafusion::common::DataFusionError::Configuration(format!(
+                    "Unsupported file format: {} (supported: csv, parquet, json)",
+                    format
+                )));
             }
         }
 
         // 记录外部表元数据
         let kind = match format.to_lowercase().as_str() {
-            "csv" => ExternalSourceKind::Csv { path: file_path.into() },
-            "parquet" => ExternalSourceKind::Parquet { path: file_path.into() },
-            "json" | "ndjson" => ExternalSourceKind::Json { path: file_path.into() },
+            "csv" => ExternalSourceKind::Csv {
+                path: file_path.into(),
+            },
+            "parquet" => ExternalSourceKind::Parquet {
+                path: file_path.into(),
+            },
+            "json" | "ndjson" => ExternalSourceKind::Json {
+                path: file_path.into(),
+            },
             _ => unreachable!(),
         };
         let meta = ForeignTableMeta {
@@ -229,10 +238,8 @@ impl PksSessionContext {
             // 摘除原生条目，换上 ForeignTableProvider 包装器
             self.ctx.deregister_table(name)?;
             let ftp = Arc::new(ForeignTableProvider::new(raw_provider, meta.clone()));
-            self.ctx.register_table(
-                name.to_string(),
-                Arc::clone(&ftp) as Arc<dyn TableProvider>,
-            )?;
+            self.ctx
+                .register_table(name.to_string(), Arc::clone(&ftp) as Arc<dyn TableProvider>)?;
             self.foreign_providers.insert(name.to_string(), ftp);
         } else {
             // 原生 provider 未进 catalog（罕见：格式不支持 / 注册失败被吞）→ 仅记元数据
@@ -287,11 +294,16 @@ impl PksSessionContext {
                     conn_str, table, ..
                 } => {
                     let params = parse_conn_str_params(conn_str);
-                    match datafusion_table_providers::postgres::pool::PostgresConnectionPool::new(params).await {
+                    match datafusion_table_providers::postgres::pool::PostgresConnectionPool::new(
+                        params,
+                    )
+                    .await
+                    {
                         Ok(pool) => {
-                            let factory = datafusion_table_providers::postgres::PostgresTableFactory::new(
-                                Arc::new(pool),
-                            );
+                            let factory =
+                                datafusion_table_providers::postgres::PostgresTableFactory::new(
+                                    Arc::new(pool),
+                                );
                             match factory
                                 .table_provider(TableReference::bare(table.clone()))
                                 .await
@@ -313,7 +325,9 @@ impl PksSessionContext {
                     conn_str, table, ..
                 } => {
                     let params = parse_conn_str_params(conn_str);
-                    match datafusion_table_providers::mysql::pool::MySQLConnectionPool::new(params).await {
+                    match datafusion_table_providers::mysql::pool::MySQLConnectionPool::new(params)
+                        .await
+                    {
                         Ok(pool) => {
                             let factory = datafusion_table_providers::mysql::MySQLTableFactory::new(
                                 Arc::new(pool),
@@ -336,16 +350,18 @@ impl PksSessionContext {
                     }
                 }
                 ExternalSourceKind::Sqlite { path, table } => {
-                    let factory = datafusion_table_providers::sqlite::pool::SqliteConnectionPoolFactory::new(
-                        path,
-                        datafusion_table_providers::sql::db_connection_pool::Mode::File,
-                        std::time::Duration::from_secs(5),
-                    );
+                    let factory =
+                        datafusion_table_providers::sqlite::pool::SqliteConnectionPoolFactory::new(
+                            path,
+                            datafusion_table_providers::sql::db_connection_pool::Mode::File,
+                            std::time::Duration::from_secs(5),
+                        );
                     match factory.build().await {
                         Ok(pool) => {
-                            let factory = datafusion_table_providers::sqlite::SqliteTableFactory::new(
-                                Arc::new(pool),
-                            );
+                            let factory =
+                                datafusion_table_providers::sqlite::SqliteTableFactory::new(
+                                    Arc::new(pool),
+                                );
                             match factory
                                 .table_provider(TableReference::bare(table.clone()))
                                 .await
@@ -378,10 +394,8 @@ impl PksSessionContext {
                 // 注：此处不改 meta.localized——"catalog 可直连"≠"已本地化到 PKS"。
                 // 路由层用 localized 标志决定是否走联邦查询路径，未本地化时仍走外部源查询。
                 let ftp = Arc::new(ForeignTableProvider::new(provider, meta.clone()));
-                self.ctx.register_table(
-                    name,
-                    Arc::clone(&ftp) as Arc<dyn TableProvider>,
-                )?;
+                self.ctx
+                    .register_table(name, Arc::clone(&ftp) as Arc<dyn TableProvider>)?;
                 self.foreign_providers.insert(name.to_string(), ftp);
             }
         }
@@ -418,10 +432,7 @@ impl PksSessionContext {
     }
 
     /// 获取指定外部表的元数据句柄（供 QueryRouter / CopyEngine 读写本地化进度）。
-    pub fn get_foreign_table_meta(
-        &self,
-        name: &str,
-    ) -> Option<Arc<RwLock<ForeignTableMeta>>> {
+    pub fn get_foreign_table_meta(&self, name: &str) -> Option<Arc<RwLock<ForeignTableMeta>>> {
         self.foreign_tables.get(name).map(|e| Arc::clone(e.value()))
     }
 
@@ -429,11 +440,10 @@ impl PksSessionContext {
     ///
     /// 仅当外部表经 [`register_external_file`] / [`register_external_db`] 注册（已包成
     /// `ForeignTableProvider`）时返回 `Some`。PKS 原生表或未注册的外部名返回 `None`。
-    pub fn get_foreign_provider(
-        &self,
-        name: &str,
-    ) -> Option<Arc<ForeignTableProvider>> {
-        self.foreign_providers.get(name).map(|e| Arc::clone(e.value()))
+    pub fn get_foreign_provider(&self, name: &str) -> Option<Arc<ForeignTableProvider>> {
+        self.foreign_providers
+            .get(name)
+            .map(|e| Arc::clone(e.value()))
     }
 
     /// 判断指定表名是否为外部表（QueryRouter 路由决策用）。
@@ -455,48 +465,77 @@ impl PksSessionContext {
     ) -> datafusion::common::Result<()> {
         match &meta.kind {
             Some(ExternalSourceKind::Csv { path }) => {
-                self.register_external_file(&meta.source_id, path, "csv").await?;
+                self.register_external_file(&meta.source_id, path, "csv")
+                    .await?;
             }
             Some(ExternalSourceKind::Parquet { path }) => {
-                self.register_external_file(&meta.source_id, path, "parquet").await?;
+                self.register_external_file(&meta.source_id, path, "parquet")
+                    .await?;
             }
             Some(ExternalSourceKind::Json { path }) => {
-                self.register_external_file(&meta.source_id, path, "json").await?;
+                self.register_external_file(&meta.source_id, path, "json")
+                    .await?;
             }
             Some(ExternalSourceKind::Arrow { path }) => {
                 // Arrow IPC 暂走 parquet 注册（DataFusion 不支持 Arrow 直接注册）
-                self.register_external_file(&meta.source_id, path, "parquet").await?;
+                self.register_external_file(&meta.source_id, path, "parquet")
+                    .await?;
             }
-            Some(ExternalSourceKind::Postgres { conn_str, schema, table }) => {
+            Some(ExternalSourceKind::Postgres {
+                conn_str,
+                schema,
+                table,
+            }) => {
                 // 骨架：记录元数据，实际 catalog 注册依赖 datafusion-postgres crate
-                self.register_external_db(&meta.source_id, ExternalSourceKind::Postgres {
-                    conn_str: conn_str.clone(),
-                    schema: schema.clone(),
-                    table: table.clone(),
-                }).await?;
+                self.register_external_db(
+                    &meta.source_id,
+                    ExternalSourceKind::Postgres {
+                        conn_str: conn_str.clone(),
+                        schema: schema.clone(),
+                        table: table.clone(),
+                    },
+                )
+                .await?;
             }
-            Some(ExternalSourceKind::MySql { conn_str, schema, table }) => {
-                self.register_external_db(&meta.source_id, ExternalSourceKind::MySql {
-                    conn_str: conn_str.clone(),
-                    schema: schema.clone(),
-                    table: table.clone(),
-                }).await?;
+            Some(ExternalSourceKind::MySql {
+                conn_str,
+                schema,
+                table,
+            }) => {
+                self.register_external_db(
+                    &meta.source_id,
+                    ExternalSourceKind::MySql {
+                        conn_str: conn_str.clone(),
+                        schema: schema.clone(),
+                        table: table.clone(),
+                    },
+                )
+                .await?;
             }
             Some(ExternalSourceKind::Sqlite { path, table }) => {
-                self.register_external_db(&meta.source_id, ExternalSourceKind::Sqlite {
-                    path: path.clone(),
-                    table: table.clone(),
-                }).await?;
+                self.register_external_db(
+                    &meta.source_id,
+                    ExternalSourceKind::Sqlite {
+                        path: path.clone(),
+                        table: table.clone(),
+                    },
+                )
+                .await?;
             }
             Some(ExternalSourceKind::Generic { conn_str, table }) => {
-                self.register_external_db(&meta.source_id, ExternalSourceKind::Generic {
-                    conn_str: conn_str.clone(),
-                    table: table.clone(),
-                }).await?;
+                self.register_external_db(
+                    &meta.source_id,
+                    ExternalSourceKind::Generic {
+                        conn_str: conn_str.clone(),
+                        table: table.clone(),
+                    },
+                )
+                .await?;
             }
             None => {
                 // 无 kind 信息：尝试当作文件处理
-                self.register_external_file(&meta.source_id, &meta.source_table, "csv").await?;
+                self.register_external_file(&meta.source_id, &meta.source_table, "csv")
+                    .await?;
             }
         }
         Ok(())
@@ -523,8 +562,7 @@ impl PksSessionContext {
         provider: Arc<dyn TableProvider>,
         localized: bool,
     ) -> datafusion::common::Result<()> {
-        self.ctx
-            .register_table(name.to_string(), provider)?;
+        self.ctx.register_table(name.to_string(), provider)?;
         let meta = ForeignTableMeta {
             source_id: name.into(),
             source_table: format!("mem://{}", name),
@@ -573,12 +611,17 @@ impl PksSessionContext {
 /// `host` / `user` / `pass` / `db` / `port`（PG 用 `port`，MySQL 用 `tcp_port`）。
 /// 同时写入 `tcp_port` 以兼容 MySQL 连接池。
 #[cfg(feature = "datafusion-integration")]
-fn parse_conn_str_params(conn_str: &str) -> std::collections::HashMap<String, secrecy::SecretString> {
+fn parse_conn_str_params(
+    conn_str: &str,
+) -> std::collections::HashMap<String, secrecy::SecretString> {
     use secrecy::SecretString;
     use std::collections::HashMap;
     let mut params: HashMap<String, SecretString> = HashMap::new();
 
-    let after_scheme = conn_str.split_once("://").map(|(_, r)| r).unwrap_or(conn_str);
+    let after_scheme = conn_str
+        .split_once("://")
+        .map(|(_, r)| r)
+        .unwrap_or(conn_str);
     // 剥离 path
     let authority_db = after_scheme
         .split_once('/')

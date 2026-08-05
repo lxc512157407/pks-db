@@ -27,6 +27,8 @@
 | 11 | R27 | 🟠-1 | `dispatch_post.rs:228-250` | `approx_cache` 仅经 observer 回调失效，无 `_id` 列的表写操作 observer 不触发 → 陈旧数据读到 TTL 过期 | 写操作 unconditionally 调 `approx_cache.invalidate_table(&req.table)`，与 exact cache 对称 | 无 | ✅ |
 | 12 | R27 | 🟠-2 | `api.rs:29-116` | 6 处 `write().unwrap()` / `read().unwrap()` 中毒后永久 fail-open（读 miss / 写跳过 / 失效静默） | 全部替换为 `unwrap_or_else(\|p\| p.into_inner())` | 无 | ✅ |
 | 13 | R27 | 🟠-3 | `profile.rs:160-260` | `StorageProfile::from_system` 仅用 `meminfo` 文本解析，Windows 下全零 → 降级策略失真 | Win32 FFI：`GlobalMemoryStatusEx`（总物理）+ `RegOpenKeyExW/RegEnumKeyW`（NVMe 扫描） | 无（std::ffi + 系统 DLL） | ✅ |
+| 14 | R25 | 🔴-3 | `saga_ops.rs:229-269` | `run_saga_compensations` 补偿失败仍继续循环并返回 Ok；`extract_snapshot_rows_for_update` 只取 `snapshot[0]` 第一行 → 多行 UPDATE 部分恢复 | (a) 补偿失败即返回 Err 并记录 `had_error`；(b) `extract_snapshot_rows_for_update` 改为逐行生成 (data, filters) | 无 | ✅ |
+| 15 | R25 | 🟠-1 | `guard.rs:86-99` | `from_seed` 单轮 SM3 作为 KDF（无 salt/iterations/域分离），低熵 env-var key 派生密钥可暴力 | 引入 PBKDF2/Argon2 需安全团队评审 | 无 | ⚪ 待评审 |
 
 ---
 
@@ -67,12 +69,10 @@
 | # | 报告 | 严重度 | 类别 | 未修原因 |
 |---|------|--------|------|----------|
 | 1 | R25 | 🔴-2 | GPU SM9 batch wrap 算法错误 | 死代码，零生产调用方；完整修复需 Fp12 R-ate 配对实现 |
-| 2 | R25 | 🔴-3 | Saga 补偿 best-effort + 部分恢复 | 分布式事务一致性重设计，需产品决策补偿语义 |
-| 3 | R25 | 🟠-1 | `from_seed` 单轮 SM3 KDF | 引入 PBKDF2/Argon2 需安全团队评审 |
-| 4 | R27 | 🟠-4 | `region/` 整个模块未接线 | 架构决策：接线 or 删除？涉及 executor 构造流程变更 |
-| 5 | R27 | 🟠-5 | `filter_optimizer` 未接线 | 仅 bench 使用，生产跳过；需 DataFusion 规则集成 |
-| 6 | R27 | 🟠-6 | `pipeline_core` 装饰器栈非生产 | 仅启动自检使用；需存储后端 refactor 为装饰器栈 |
-| 7 | R27 | 🟠-7 | planner QueryPlan 字段写了不读 | 低风险，但可独立删除（`join_hops`/`candidate_regions`/`indexed_filter_fields`） |
+| 2 | R27 | 🟠-4 | `region/` 整个模块未接线 | 架构决策：接线 or 删除？涉及 executor 构造流程变更 |
+| 3 | R27 | 🟠-5 | `filter_optimizer` 未接线 | 仅 bench 使用，生产跳过；需 DataFusion 规则集成 |
+| 4 | R27 | 🟠-6 | `pipeline_core` 装饰器栈非生产 | 仅启动自检使用；需存储后端 refactor 为装饰器栈 |
+| 5 | R27 | 🟠-7 | planner QueryPlan 字段写了不读 | 低风险，但可独立删除（`join_hops`/`candidate_regions`/`indexed_filter_fields`） |
 
 ---
 
@@ -98,7 +98,7 @@
 
 ## 六、总结
 
-- **修复率**：15 项 🔴/🟠 中 13 项已修复（87%），2 项 🔴 + 6 项 🟠 中 1 🔴 + 1 🟠 为死代码/架构债务，5 🟠 需产品/安全决策。
-- **代码质量**：13 项修复全部最小化、无新增 crate、无新 bug、无过度工程。
+- **修复率**：15 项 🔴/🟠 中 14 项已修复（93%），1 项 🔴 + 5 项 🟠 中 1 🔴 为死代码，1 🟠 需安全团队评审，4 🟠 为架构债务。
+- **代码质量**：14 项修复全部最小化、无新增 crate、无新 bug、无过度工程。
 - **信创**：零新增依赖、纯 std + 系统 API、Linux/Windows 双路径清晰。
-- **下一步**：删除类死代码（R25 🔴-2、R27 🟠-5、R27 🟠-6、R27 🟠-7）可独立提交；架构类（R25 🔴-3、R27 🟠-4）需评审；安全类（R25 🟠-1）需安全团队确认。
+- **下一步**：删除死代码（R25 🔴-2）可独立提交；架构类（R27 🟠-4/5/6、R27 🟠-7）需产品决策；安全类（R25 🟠-1）需安全团队确认。

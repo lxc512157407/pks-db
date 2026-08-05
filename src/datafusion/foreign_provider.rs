@@ -23,9 +23,9 @@ use async_trait::async_trait;
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::catalog::{Session, TableProvider};
 use datafusion::common::Result;
+use datafusion::logical_expr::Expr;
 use datafusion::logical_expr::{TableProviderFilterPushDown, TableType};
 use datafusion::physical_plan::ExecutionPlan;
-use datafusion::logical_expr::Expr;
 use std::any::Any;
 use std::sync::{Arc, RwLock};
 
@@ -41,9 +41,17 @@ pub enum ExternalSourceKind {
     /// Arrow IPC 文件。
     Arrow { path: String },
     /// PostgreSQL（DataFusion PostgresTableProvider，需要 datafusion-postgres crate）。
-    Postgres { conn_str: String, schema: String, table: String },
+    Postgres {
+        conn_str: String,
+        schema: String,
+        table: String,
+    },
     /// MySQL（DataFusion MySQLTableProvider）。
-    MySql { conn_str: String, schema: String, table: String },
+    MySql {
+        conn_str: String,
+        schema: String,
+        table: String,
+    },
     /// SQLite（DataFusion SQLiteTableProvider）。
     Sqlite { path: String, table: String },
     /// 通用 ODBC/JDBC（达梦/金仓等国产库走 PG/MySQL 兼容协议）。
@@ -75,7 +83,11 @@ impl ExternalSourceKind {
             | Self::MySql { conn_str, .. }
             | Self::Generic { conn_str, .. } => Some(conn_str.as_str()),
             // 文件类型：CSV/Parquet/JSON/Arrow/SQLite 无网络连接串
-            Self::Csv { .. } | Self::Parquet { .. } | Self::Json { .. } | Self::Arrow { .. } | Self::Sqlite { .. } => None,
+            Self::Csv { .. }
+            | Self::Parquet { .. }
+            | Self::Json { .. }
+            | Self::Arrow { .. }
+            | Self::Sqlite { .. } => None,
         }
     }
 }
@@ -131,7 +143,11 @@ pub struct ForeignTableProvider {
 
 impl std::fmt::Debug for ForeignTableProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let meta = self.meta.read().map(|m| m.source_table.clone()).unwrap_or_default();
+        let meta = self
+            .meta
+            .read()
+            .map(|m| m.source_table.clone())
+            .unwrap_or_default();
         f.debug_struct("ForeignTableProvider")
             .field("source_table", &meta)
             .finish()
@@ -160,12 +176,11 @@ impl ForeignTableProvider {
     /// 切换后，后续查询会走 PKS DSQP 快路径（因为内部 provider 是 PksTableProvider）。
     /// 同时把元数据的 `localized` 标记为 true。
     pub fn swap_to_local(&self, pks_provider: Arc<PksTableProvider>) -> Result<()> {
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|e| datafusion::common::DataFusionError::External(
+        let mut inner = self.inner.write().map_err(|e| {
+            datafusion::common::DataFusionError::External(
                 format!("ForeignTableProvider inner lock poisoned: {e}").into(),
-            ))?;
+            )
+        })?;
         *inner = pks_provider;
         if let Ok(mut m) = self.meta.write() {
             m.localized = true;
@@ -232,9 +247,10 @@ mod tests {
         let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
         // DataFusion 拒绝零分区的 MemTable（"No partitions provided"），
         // 故构造一个空（0 行）分区而非空 Vec。
-        let empty_batch = RecordBatch::try_new(Arc::clone(&schema), vec![
-            Arc::new(Int64Array::from(Vec::<i64>::new())),
-        ])
+        let empty_batch = RecordBatch::try_new(
+            Arc::clone(&schema),
+            vec![Arc::new(Int64Array::from(Vec::<i64>::new()))],
+        )
         .unwrap();
         Arc::new(MemTable::try_new(schema, vec![vec![empty_batch]]).unwrap())
     }
@@ -273,7 +289,9 @@ mod tests {
 
     #[test]
     fn source_kind_description() {
-        let csv = ExternalSourceKind::Csv { path: "/tmp/a.csv".into() };
+        let csv = ExternalSourceKind::Csv {
+            path: "/tmp/a.csv".into(),
+        };
         assert_eq!(csv.description(), "CSV:/tmp/a.csv");
 
         let pg = ExternalSourceKind::Postgres {

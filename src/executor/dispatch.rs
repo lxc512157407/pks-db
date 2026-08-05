@@ -31,7 +31,7 @@ impl DsqpExecutor {
 
         // 统一埋点：Ok 且 response.error 为 None 视为成功；Err 或带 error 视为失败
         let success = result.as_ref().map(|r| r.error.is_none()).unwrap_or(false);
-        self.record_metrics(is_metrics_op, started, success);
+        self.record_metrics(is_metrics_op, started, success, &req.operation.to_string());
         result
     }
 
@@ -76,15 +76,15 @@ impl DsqpExecutor {
         result
     }
 
-    /// Plan 10 M2：记录查询指标（成功/失败 + 延迟）
+    /// Plan 10 M2：记录查询指标（成功/失败 + 延迟 + 查询类型）
     ///
     /// 跳过 metrics 自身查询，避免观测自身导致计数膨胀。
-    fn record_metrics(&self, skip: bool, started: std::time::Instant, success: bool) {
+    fn record_metrics(&self, skip: bool, started: std::time::Instant, success: bool, query_type: &str) {
         if skip {
             return;
         }
         let latency_us = started.elapsed().as_micros() as u64;
-        self.metrics.record_query(success, latency_us);
+        self.metrics.record_query(query_type, success, latency_us);
     }
 
     // ─── 前置处理 ───

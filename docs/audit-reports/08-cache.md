@@ -189,3 +189,13 @@ cache 模块是 moka 的**正确使用范例**：
 - [x] invalidate_on_ddl 生产调用 → grep → engine/mod.rs:310,353 + executor/paper_ops/drop_table.rs:149
 - [x] fingerprint 长度前缀 → Read fingerprint.rs:25-28 确认 `(bytes.len() as u64).to_le_bytes()`
 - [x] intelligent.rs unwrap 8 处 → grep `\.unwrap()` → lines 59,77,89,120,163,164,232,238
+
+## 七. 修复验证（2026-08-05 追加）
+
+> 验证基线：HEAD@c56ab59f（当前 master），逐条 grep + Read 核验
+
+| ID | 原级别 | 验证结果 | 证据 |
+|----|--------|----------|------|
+| 🟡-1 | can-fix | ✅ FIXED | `result_cache.rs:24-28,94-106` → MAX=50000 + drain |
+| 🟡-2 | can-fix | ✅ FIXED | `intelligent.rs` 文件已删除 |
+| 🟡-3 | can-fix | ✅ FIXED | 随 🟡-2 删除消除 |

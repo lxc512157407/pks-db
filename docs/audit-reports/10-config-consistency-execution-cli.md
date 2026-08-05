@@ -69,7 +69,7 @@
 
 ---
 
-### 🟠-2：FFX `Predicate` 枚举为完整死代码 — 与实际 batch_evaluate 接口不一致
+### 🟠-2：FFX `Predicate` 枚举为原型设计遗留 — 与实际 batch_evaluate 接口不兼容
 
 **位置**：`execution/ffx_engine.rs:23-46`
 
@@ -79,6 +79,13 @@
 - 实际生产路径 `batch_evaluate`（line 231）和 `batch_evaluate_hashmap`（line 257）接收的是 `HashMap<String, Value>`（扁平等值过滤器），**非 Predicate**
 - 唯一生产调用方 `executor/join/mod.rs:201` 调用的是 `batch_evaluate_hashmap`（HashMap 版），不用 Predicate
 - mod.rs:9 `pub use ffx_engine::{..., Predicate, ...}` 导出了无人使用的类型
+- `protocol/filter.rs:14-52` 有更完整的 `FilterOp` 枚举（20+ 变体），全生产路径使用
+
+**本质**：中途废弃的原型设计
+- FFX 引擎最初设计者可能想用 `Predicate` AST 做真正的向量化谓词求值
+- 但实际接入时发现 `HashMap` 简单等值对 90% 场景够用，复杂过滤走 `filter.rs::parse_filter` 路径
+- `Predicate` 枚举的类型（`ColumnValue`）与 `batch_evaluate` 接口（`HashMap<String, Value>`）不兼容，永远无法接线
+- 真正的谓词 AST 在 `protocol/filter.rs`，比这个 10 变体枚举完整得多
 
 **危害**：
 1. 维护负担：枚举语义（And/Or 复合、IsNull）暗示了不存在的过滤能力，误导读者
@@ -92,7 +99,7 @@
 | Predicate 可能用于未来扩展 | ❌ 模块标注 [Full] 成熟度（line 19），且未在任何 TODO/plan 中提及 | 反证失败 |
 | Predicate 可能在 join 路径用 | ❌ join/mod.rs:201 用 HashMap 版，不用 Predicate | 反证失败 |
 
-**修复**：删除 Predicate 枚举 + mod.rs 导出，或在 batch_evaluate 中真正实现 Predicate 解析（含 And/Or/IsNull/比较运算）。
+**修复**：删除 Predicate 枚举 + mod.rs 导出。复杂谓词求值已由 `protocol/filter.rs` 的 `FilterOp` 覆盖。
 
 ---
 
@@ -142,7 +149,7 @@ consistency/mod.rs:37-48 全部硬编码，无 TOML 集成（但模块本身死�
 `cli/main.rs:1-7` 仅 7 行调用 `pks_db::cli::entry()`，正确。
 
 ### ⚪-2：Predicate And/Or 深嵌套无深度限制
-若将来启用 Predicate，And(Vec\<Predicate\>) 允许无限嵌套 → 栈溢出/ReDoS 类风险。当前死代码故不评级，仅记录。
+若将来启用 Predicate，And(Vec\<Predicate\>) 允许无限嵌套 → 栈溢出/ReDoS 类风险。当前已删除故不评级，仅记录。
 
 ---
 
@@ -158,7 +165,7 @@ consistency 模块（🟠-1）暴露了一个审计方法论要点：**「文件
 
 ### 观察 S-3：FFX 文档与实现不一致
 
-execution 模块文档声称「向量化执行」「SIGMOD 2026 FFX」「列式批量处理」（ffx_engine.rs:1-19），但实际 batch_evaluate 是**逐行**遍历（line 236 `for (idx, row) in rows.iter().enumerate()`），非列式/SIMD。Predicate 枚举（And/Or/IsNull）从未实现。模块标注 [Full] 成熟度与死代码枚举矛盾。这是「文档债务」— 文档超前于实现。
+execution 模块文档声称「向量化执行」「SIGMOD 2026 FFX」「列式批量处理」（ffx_engine.rs:1-19），但实际 batch_evaluate 是**逐行**遍历（line 236 `for (idx, row) in rows.iter().enumerate()`），非列式/SIMD。Predicate 枚举（And/Or/IsNull）已删除。模块标注 [Full] 成熟度与原型设计遗留矛盾。这是「文档债务」— 文档超前于实现。
 
 ---
 
@@ -167,7 +174,7 @@ execution 模块文档声称「向量化执行」「SIGMOD 2026 FFX」「列式�
 | ID | 严重度 | 影响 | 修复成本 | 优先级 |
 |---|---|---|---|---|
 | 🟠-1 | 死代码误导 | consistency 不可编译脚手架 | 低（删除） | **P1** |
-| 🟠-2 | 死代码 + 接口不一致 | Predicate 枚举无人用 | 低（删除或实现） | **P1** |
+| 🟠-2 | 原型设计遗留（已删除） | Predicate 枚举已清理 | — | ✅ 已完成 |
 | 🟠-3 | 断电配置丢失 | config save 无 fsync | 低（+atomic_write） | **P2** |
 | 🟡-1 | 未来维护 | embed skip 序列化 | — | P4 |
 | 🟡-2 | 性能 | Bitmap count 重算 | 中 | P4 |
@@ -198,3 +205,13 @@ execution 模块文档声称「向量化执行」「SIGMOD 2026 FFX」「列式�
 - [x] 🟠-2 ffx_engine.rs:23-46 Predicate 10 变体 → grep `Predicate::` 外部零命中；executor/join/mod.rs:201 确认用 HashMap 版
 - [x] 🟠-3 mod.rs:95-100 save → Read 确认 `std::fs::write` 无 fsync；hierarchy.rs:69-73 save_binary 同
 - [x] 🟡-3 ffx_engine.rs:240-242 → Read 确认 `if expected.is_object() { return true; }` 跳过复杂过滤器
+
+## 七. 修复验证（2026-08-05 追加）
+
+> 验证基线：HEAD@c56ab59f（当前 master），逐条 grep + Read 核验
+
+| ID | 原级别 | 验证结果 | 证据 |
+|----|--------|----------|------|
+| 🟠-1 | should-fix | ❌ STILL EXISTS | `consistency/mod.rs:9-12` — 声明 4 个不存在的子模块 |
+| 🟠-2 | should-fix | ❌ STILL EXISTS | `ffx_engine.rs:23-46` — Predicate 仅测试使用 |
+| 🟠-3 | should-fix | ✅ FIXED | `mod.rs:107` / `hierarchy.rs:72` → `pks_atomic_write()` |

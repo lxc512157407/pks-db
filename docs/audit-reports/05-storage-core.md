@@ -311,3 +311,13 @@ per-table 行缓存，大表全量 scan 会填满。**⚪ — 与 cache 模块�
 ---
 
 **结论**：storage 持久化核心**1 🔴（txn_journal 无 fsync，P0 一行级修复但影响 ACID）+ 2 🟠（lsn 不重播种 / undo 失败静默）+ 3 🟡 + 3 ⚪**。WAL 子系统（group_commit + ARIES + reader + checkpoint）是本模块最稳健部分——fsync 严格、CRC 全校验、边界安全、背压到位。bitcask journal 同样达标。**唯一持久化盲区是 txn_journal（🔴-1）**，与 04-distributed 的 2PC CommitLog 形成模式性遗漏，建议统一"持久化点必 fsync"检查。本次未覆盖列存/vector/graph 等功能子系统（非崩溃恢复路径），留待后续专项。
+
+## 修复验证（2026-08-05 追加）
+
+> 验证基线：HEAD@c56ab59f（当前 master），逐条 grep + Read 核验
+
+| ID | 原级别 | 验证结果 | 证据 |
+|----|--------|----------|------|
+| 🔴-1 | must-fix | ✅ FIXED | `txn_journal.rs:284` → `append_frame` + `sync_all` |
+| 🟠-1 | should-fix | ✅ FIXED | `group_commit.rs:40-46` → `seed_lsn_from_existing_wal()` |
+| 🟠-2 | should-fix | ✅ FIXED | `crash_recovery.rs:183-188` → `failed_count > 0` 返回 Err |
