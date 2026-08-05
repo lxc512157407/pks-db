@@ -21,6 +21,7 @@ use super::rrf::{HybridResult, RrfParams, reciprocal_rank_fusion};
 use crate::storage::vector::VectorStore;
 
 /// 混合搜索引擎：BM25 + HNSW + RRF 备用实现
+#[allow(dead_code)]
 pub struct HybridSearcher {
     /// BM25 全文索引
     bm25: TextPostingIndex,

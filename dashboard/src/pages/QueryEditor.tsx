@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Play, Loader2 } from 'lucide-react'
 import { db, executeSql } from '../lib/api'
+import Editor from '@monaco-editor/react'
 
 const TOOLS = [
   { name: 'list_tables', args: '{}', label: '列出表' },
@@ -81,17 +82,45 @@ export default function QueryEditor() {
           <div className="border-b border-border px-4 py-2 text-xs text-text-muted">
             {mode === 'rpc' ? `工具: ${toolName}` : 'SQL'}
           </div>
-          {mode === 'rpc' ? (
-            <>
-              <input value={toolName} onChange={(e) => setToolName(e.target.value)} placeholder="工具名"
-                className="border-b border-border bg-transparent px-4 py-2 text-sm font-mono text-text-primary focus:outline-none" />
-              <textarea value={argsStr} onChange={(e) => setArgsStr(e.target.value)} spellCheck={false}
-                className="flex-1 resize-none bg-transparent p-4 font-mono text-sm text-text-primary focus:outline-none" />
-            </>
-          ) : (
-            <textarea value={sql} onChange={(e) => setSql(e.target.value)} spellCheck={false}
-              className="flex-1 resize-none bg-transparent p-4 font-mono text-sm text-text-primary focus:outline-none" />
-          )}
+          <div className="flex flex-1 flex-col overflow-hidden">
+            {mode === 'rpc' ? (
+              <>
+                <input value={toolName} onChange={(e) => setToolName(e.target.value)} placeholder="工具名"
+                  className="border-b border-border bg-transparent px-4 py-2 text-sm font-mono text-text-primary focus:outline-none" />
+                <div className="flex-1">
+                  <Editor
+                    height="100%"
+                    defaultLanguage="json"
+                    value={argsStr}
+                    onChange={(val) => setArgsStr(val ?? '')}
+                    options={{
+                      minimap: { enabled: false },
+                      fontSize: 13,
+                      lineNumbers: 'on',
+                      scrollBeyondLastLine: false,
+                      wordWrap: 'on',
+                      padding: { top: 8, bottom: 8 },
+                    }}
+                  />
+                </div>
+              </>
+            ) : (
+              <Editor
+                height="100%"
+                defaultLanguage="sql"
+                value={sql}
+                onChange={(val) => setSql(val ?? '')}
+                options={{
+                  minimap: { enabled: false },
+                  fontSize: 13,
+                  lineNumbers: 'on',
+                  scrollBeyondLastLine: false,
+                  wordWrap: 'on',
+                  padding: { top: 8, bottom: 8 },
+                }}
+              />
+            )}
+          </div>
         </div>
 
         <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-bg-card">

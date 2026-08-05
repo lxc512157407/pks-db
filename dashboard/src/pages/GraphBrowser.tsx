@@ -1,12 +1,61 @@
 import { useState } from 'react'
 import { Network, ExternalLink, Loader2, GitBranch, Search } from 'lucide-react'
 import { db } from '../lib/api'
+import ReactForceGraph2D from 'react-force-graph-2d'
+
+function toGraphData(raw: any): { nodes: any[]; links: any[] } {
+  const data = raw?.data ?? raw
+  if (!Array.isArray(data)) return { nodes: [], links: [] }
+
+  // 如果已经是 { nodes, links/edges } 格式
+  if (data.length === 0) return { nodes: [], links: [] }
+  const first = data[0]
+  if (first?.nodes && (first?.links || first?.edges)) {
+    return { nodes: first.nodes, links: first.links ?? first.edges }
+  }
+
+  const nodeMap = new Map<string, any>()
+  const links: any[] = []
+
+  for (const row of data) {
+    // shortest_path: [{ path: [...], hop_count: N }]
+    if (Array.isArray(row.path)) {
+      const labels = row.path.filter((x: any) => typeof x === 'string')
+      for (let i = 0; i < labels.length; i++) {
+        const id = labels[i]
+        if (!nodeMap.has(id)) nodeMap.set(id, { id, name: id })
+        if (i + 1 < labels.length) {
+          const target = labels[i + 1]
+          if (!nodeMap.has(target)) nodeMap.set(target, { id: target, name: target })
+          links.push({ source: id, target })
+        }
+      }
+      continue
+    }
+
+    // graph_query_edge: [{ from, to, estimated_weight, is_heavy }]
+    const src = String(row.from ?? row.src ?? row.source ?? '')
+    const dst = String(row.to ?? row.dst ?? row.target ?? '')
+    if (!src || !dst) continue
+    if (!nodeMap.has(src)) nodeMap.set(src, { id: src, name: src })
+    if (!nodeMap.has(dst)) nodeMap.set(dst, { id: dst, name: dst })
+    links.push({
+      source: src,
+      target: dst,
+      estimated_weight: row.estimated_weight,
+      is_heavy: row.is_heavy,
+    })
+  }
+
+  return { nodes: Array.from(nodeMap.values()), links }
+}
 
 export default function GraphBrowser() {
   const [table, setTable] = useState('')
   const [srcNode, setSrcNode] = useState('')
   const [dstNode, setDstNode] = useState('')
   const [result, setResult] = useState<any>(null)
+  const [graphData, setGraphData] = useState<{ nodes: any[]; links: any[] } | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -15,9 +64,11 @@ export default function GraphBrowser() {
     setLoading(true)
     setError('')
     setResult(null)
+    setGraphData(null)
     try {
       const r = await db.graphQueryEdge(table, srcNode)
       setResult(r)
+      setGraphData(toGraphData(r))
     } catch (e: any) {
       setError(e.message)
     } finally {
@@ -30,9 +81,11 @@ export default function GraphBrowser() {
     setLoading(true)
     setError('')
     setResult(null)
+    setGraphData(null)
     try {
       const r = await db.graphShortestPath(table, srcNode, dstNode)
       setResult(r)
+      setGraphData(toGraphData(r))
     } catch (e: any) {
       setError(e.message)
     } finally {
@@ -70,6 +123,8 @@ export default function GraphBrowser() {
             <GitBranch className="h-4 w-4 text-accent" /> 最短路径
           </h2>
           <div className="flex gap-2">
+            <input value={table} onChange={(e) => setTable(e.target.value)} placeholder="图表名"
+              className="w-32 rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none" />
             <input value={srcNode} onChange={(e) => setSrcNode(e.target.value)} placeholder="源节点"
               className="w-32 rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none" />
             <input value={dstNode} onChange={(e) => setDstNode(e.target.value)} placeholder="目标节点"
@@ -84,7 +139,27 @@ export default function GraphBrowser() {
 
       {error && <p className="text-sm text-danger">{error}</p>}
 
-      {result && (
+      {graphData && graphData.nodes.length > 0 && (
+        <div className="rounded-xl border border-border bg-bg-card" style={{ height: '500px' }}>
+          <div className="border-b border-border px-4 py-2 text-xs text-text-muted">
+            图谱可视化（{graphData.nodes.length} 节点 / {graphData.links.length} 边）
+          </div>
+          <ReactForceGraph2D
+            graphData={graphData}
+            height={468}
+            nodeLabel="name"
+            nodeAutoColorBy="id"
+            linkDirectionalArrowLength={3.5}
+            linkDirectionalArrowRelPos={1}
+            onNodeClick={(node: any) => {
+              setSrcNode(node.id)
+              setDstNode('')
+            }}
+          />
+        </div>
+      )}
+
+      {result && (!graphData || graphData.nodes.length === 0) && (
         <div className="rounded-xl border border-border bg-bg-card">
           <div className="border-b border-border px-4 py-2 text-xs text-text-muted">结果</div>
           <pre className="max-h-96 overflow-auto p-4 font-mono text-xs text-text-secondary">{JSON.stringify(result, null, 2)}</pre>

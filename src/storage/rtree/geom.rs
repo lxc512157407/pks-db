@@ -9,6 +9,9 @@
 //! f64→f32 转换可能产生精度损失，但 MBR 是近似过滤层（粗筛），
 //! 精确几何仍在主列存中，最终由 ST_Contains 等精确谓词兜底。
 //! 保证零假阴性（不漏结果），允许少量假阳性（多读几行）。
+//!
+//! 审计 21 🟠-4 修复：from_point / from_rect 对 f64 坐标做 epsilon 扩展，
+//! 避免截断后边界点被推出 MBR 造成假阴性。
 
 /// 最小外包矩形
 ///
@@ -23,12 +26,17 @@ pub struct Mbr {
 }
 
 impl Mbr {
+    /// f64→f32 MBR 精度保护 epsilon（半个 ULPs），防止边界点被截断推出 MBR。
+    const EPS: f32 = 0.5 * f32::EPSILON;
+
     /// 从 f64 点构造（点的 MBR 退化为点）
     #[inline]
     pub fn from_point(p: [f64; 2]) -> Self {
+        let x = p[0] as f32;
+        let y = p[1] as f32;
         Self {
-            min: [p[0] as f32, p[1] as f32],
-            max: [p[0] as f32, p[1] as f32],
+            min: [x - Self::EPS, y - Self::EPS],
+            max: [x + Self::EPS, y + Self::EPS],
         }
     }
 
@@ -42,8 +50,8 @@ impl Mbr {
     #[inline]
     pub fn from_rect(r: [f64; 4]) -> Self {
         Self {
-            min: [r[0] as f32, r[1] as f32],
-            max: [r[2] as f32, r[3] as f32],
+            min: [r[0] as f32 - Self::EPS, r[1] as f32 - Self::EPS],
+            max: [r[2] as f32 + Self::EPS, r[3] as f32 + Self::EPS],
         }
     }
 

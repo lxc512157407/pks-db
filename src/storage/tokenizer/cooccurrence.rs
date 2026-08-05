@@ -11,13 +11,17 @@ use super::char_util::{is_cjk, is_separator};
 pub(super) struct CooccurrenceEngine {
     bigram_counts: HashMap<(char, char), u64>,
     unigram_counts: HashMap<char, u64>,
+    /// 审计22 🟡-2：无界增长防护上限（约 100K 独立词/二元组）。
+    /// 语料极大时 oldest 条目被丢弃，保持内存 bounded。
+    max_entries: usize,
 }
 
 impl CooccurrenceEngine {
     pub(super) fn new() -> Self {
         CooccurrenceEngine {
-            bigram_counts: HashMap::new(),
-            unigram_counts: HashMap::new(),
+            bigram_counts: HashMap::with_capacity(4096),
+            unigram_counts: HashMap::with_capacity(4096),
+            max_entries: 100_000,
         }
     }
 
@@ -31,8 +35,18 @@ impl CooccurrenceEngine {
             return;
         }
         for i in 0..chars.len() {
+            if self.unigram_counts.len() >= self.max_entries
+                && !self.unigram_counts.contains_key(&chars[i])
+            {
+                self.evict_oldest_unigram();
+            }
             *self.unigram_counts.entry(chars[i]).or_insert(0) += 1;
             if i + 1 < chars.len() {
+                if self.bigram_counts.len() >= self.max_entries
+                    && !self.bigram_counts.contains_key(&(chars[i], chars[i + 1]))
+                {
+                    self.evict_oldest_bigram();
+                }
                 *self
                     .bigram_counts
                     .entry((chars[i], chars[i + 1]))
@@ -81,5 +95,19 @@ impl CooccurrenceEngine {
             .collect();
         words.sort_by_key(|b| std::cmp::Reverse(b.1));
         words
+    }
+
+    /// 达到上限时淘汰 unigram 中任意一个非目标键，保持 bounded growth。
+    fn evict_oldest_unigram(&mut self) {
+        if let Some((&k, _)) = self.unigram_counts.iter().next() {
+            self.unigram_counts.remove(&k);
+        }
+    }
+
+    /// 达到上限时淘汰 bigram 中任意一个非目标键，保持 bounded growth。
+    fn evict_oldest_bigram(&mut self) {
+        if let Some((&k, _)) = self.bigram_counts.iter().next() {
+            self.bigram_counts.remove(&k);
+        }
     }
 }

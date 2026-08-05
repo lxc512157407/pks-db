@@ -191,7 +191,9 @@
 > | `embedding_impl/*` 6 插件 | `storage::auto_embed` 是正式路径 | 6  provider-specific parser 完整 | **built-but-not-wired（设计意图两套并存）** | `plan23-embedding-plugin.md` 明确"用户可以选择使用插件自动向量化或自己向量化"；插件化是产品设计，不是死代码 |
 > | `Predicate` 枚举 | `batch_evaluate` 用 `HashMap`，类型不兼容 | 实现完整但与接口不匹配 | **删除** | 接线不可能（类型层不匹配），文档 `[Full]` 标注欺骗 |
 > | `monitoring/` | 无对等实现 | 实现完整（5 子模块） | **未完成功能，需接线** | `mcp/admin/system.rs:40` 注释明确"复用 monitoring::api::MonitoringRequestType::Health 模式"；Dashboard 可观测性刚需 |
-> | `filter_optimizer/` | DataFusion 自身有优化器 | 实现完整、仅 bench 调用 | **待决策** | 自定义优化逻辑可能仍有价值，需 DataFusion 规则集成评估 |
+> | `filter_optimizer/` | 无（生产走存储后端内部过滤） | 四级瀑布框架完整，但 L1 Aeris 依赖无构造点，`equality_value/group_by_field` 零调用方 | **built-but-not-wired，需接线** | 与 `pipeline_core/` 互补：filter_optimizer 决定扫哪些 Block，pipeline_core 负责 bytes 进出磁盘变换；生产当前全扫后内存过滤，接入后可减少 IO 量 |
+> | `pipeline_core/` | 无（生产内嵌在 bitcask_backend/secure.rs） | 装饰器栈逻辑自洽，有单测，SM4/SM2 加密层已实现 | **built-but-not-wired，需接线** | 与 `filter_optimizer/` 互补：filter_optimizer 减少扫描量，pipeline_core 减少单次 IO bytes 数 + 提供 Dashboard 运行时加密开关；当前 `seal_value_bytes/open_value_bytes` 分散在各操作，接入后可集中管理 + 异步批处理 |
+> | `region/` | `bitcask/region/manager/core.rs`（生产 RegionManager） | ZoneMap/Bloom/GC 框架完整，有单测，但与生产 `RegionMeta` 类型不兼容 | **built-but-not-wired，需接线** | 作为下一代 Region 架构参考；接入后为 filter_optimizer 提供 Region 级 ZoneMap/Bloom 裁剪数据 |
 >
 > **判定原则**：
 > - "有价值未接入"的典型信号：有完整实现 + 有单测 + 模块内部自洽 + 有文档说明设计意图。

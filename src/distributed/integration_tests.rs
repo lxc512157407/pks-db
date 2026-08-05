@@ -477,7 +477,7 @@ fn hlc_global_uniqueness_across_nodes() {
 
 #[test]
 fn leader_election_after_leader_failure() {
-    let (c1, c2, c3, _, _, _, t1, _, _) = build_three_node_cluster();
+    let (c1, c2, _c3, _, _, _, t1, _, _) = build_three_node_cluster();
 
     // Node 1 是初始 Leader
     c1.become_leader(1);

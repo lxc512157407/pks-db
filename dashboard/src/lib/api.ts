@@ -1,13 +1,12 @@
 /**
  * API 客户端 — 复用 pks-db 现有 HTTP 端点
  *
- * 通道 1：POST /dsqp   — JSON-RPC 2.0 tools/call 协议
+ * 通道 1：POST /dsqp   — JSON-RPC 2.0 tools/call 协议（已拆分为 `dsqp.ts`）
  * 通道 2：GET /api/*   — 6 个聚合只读端点
  * 通道 3：POST /sql    — SQL 兼容
  */
 
 const BASE_URL = import.meta.env.VITE_API_BASE || ''
-let requestId = 0
 
 function getApiKey(): string {
   return localStorage.getItem('pks_api_key') || ''
@@ -100,10 +99,6 @@ export function perfBody(): Partial<PerfConfig> {
   }
 }
 
-function nextId(): number {
-  return ++requestId
-}
-
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -137,39 +132,6 @@ async function requestBlob(path: string, options: RequestInit = {}): Promise<Blo
     throw new Error(body.error?.message || body.message || `HTTP ${resp.status}`)
   }
   return resp.blob()
-}
-
-// ════════════════════════════════════════════════════════════════
-//  JSON-RPC 2.0 — /dsqp 端点
-// ════════════════════════════════════════════════════════════════
-
-interface JsonRpcResponse {
-  jsonrpc: '2.0'
-  id: number | null
-  result?: { content: Array<{ type: string; text: string }>; isError: boolean }
-  error?: { code: number; message: string }
-}
-
-async function callTool<T = any>(name: string, args: Record<string, any> = {}): Promise<T> {
-  const rpc = {
-    jsonrpc: '2.0',
-    id: nextId(),
-    method: 'tools/call',
-    params: { name, arguments: args },
-  }
-  const resp = await request<JsonRpcResponse>('/dsqp', {
-    method: 'POST',
-    body: JSON.stringify(rpc),
-  })
-  if (resp.error) throw new Error(resp.error.message)
-  const text = resp.result?.content?.[0]?.text
-  if (resp.result?.isError) throw new Error(text || 'Tool returned error')
-  if (!text) return null as T
-  try {
-    return JSON.parse(text) as T
-  } catch {
-    return text as T
-  }
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -537,69 +499,14 @@ export async function executeSql(sql: string): Promise<SqlResponse> {
 }
 
 // ════════════════════════════════════════════════════════════════
-//  业务操作 — 全部走 /dsqp
+//  通道 1：DSQP（已拆分为 dsqp.ts）
 // ════════════════════════════════════════════════════════════════
 
-export const db = {
-  // 表管理
-  listTables: () => callTool<{ tables: string[] }>('list_tables'),
-  createTable: (table_name: string, fields: any[]) =>
-    callTool('create_table', { table_name, fields }),
-  dropTable: (table: string) =>
-    callTool('admin', { action: 'drop_table', table }),
+export { db } from './dsqp'
 
-  // CRUD
-  select: (table: string, opts?: { limit?: number; offset?: number; filters?: Record<string, any> }) =>
-    callTool('dsqp_execute', {
-      operation: 'query',
-      table,
-      limit: opts?.limit ?? 20,
-      offset: opts?.offset ?? 0,
-      filters: opts?.filters,
-    }),
-  insert: (table: string, data: any) =>
-    callTool('dsqp_execute', { operation: 'insert', table, data }),
-  update: (table: string, data: any, filters: Record<string, any>) =>
-    callTool('dsqp_execute', { operation: 'update', table, data, filters }),
-  delete: (table: string, filters: Record<string, any>) =>
-    callTool('dsqp_execute', { operation: 'delete', table, filters }),
-
-  // 向量
-  vectorSearch: (table: string, vector: number[], topK = 10) =>
-    callTool('search_similar', { table, query: vector, top_k: topK }),
-  hybridSearch: (table: string, queryText: string, topK = 10) =>
-    callTool('dsqp_execute', { operation: 'query', table, query_text: queryText, top_k: topK }),
-
-  // 记忆
-  remember: (table: string, content: string) =>
-    callTool('insert_and_remember', { table, data: { content } }),
-  recall: (table: string, queryText: string, topK = 5) =>
-    callTool('dsqp_execute', { operation: 'query', table, query_text: queryText, top_k: topK }),
-
-  // 图谱
-  graphQueryEdge: (table: string, src: string) =>
-    callTool('dsqp_execute', { operation: 'graph', table, src }),
-  graphShortestPath: (table: string, src: string, dst: string) =>
-    callTool('dsqp_execute', { operation: 'graph', table, src, dst, mode: 'shortest_path' }),
-
-  // 统计
-  getStats: () => callTool('get_stats'),
-
-  // 备份恢复
-  admin: (action: string, path: string) =>
-    callTool('admin', { action, path }),
-
-  // 事务
-  dsqp: (operation: string, args?: Record<string, any>) =>
-    callTool('dsqp_execute', { operation, ...args }),
-
-  // 索引维护 / Embedding
-  actuate: (action: string, args?: Record<string, any>) =>
-    callTool('dsqp_execute', { operation: 'actuate', action, ...args }),
-
-  // 通用：执行任意 JSON-RPC 调用（供查询编辑器使用）
-  rawCall: (name: string, args: Record<string, any>) => callTool(name, args),
-}
+// ════════════════════════════════════════════════════════════════
+//  认证辅助
+// ════════════════════════════════════════════════════════════════
 
 /** 设置/获取 API Key */
 export function setApiKey(key: string) {

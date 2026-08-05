@@ -204,15 +204,18 @@ impl TextPostingIndex {
         match self.params.variant {
             Bm25Variant::Classic => {
                 let norm = 1.0 - b + b * (doc_len / avgdl.max(0.001));
-                idf * (tf * (k1 + 1.0)) / (tf + k1 * norm)
+                let denominator = tf + k1 * norm;
+                idf * (tf * (k1 + 1.0)) / denominator.max(0.001)
             }
             Bm25Variant::BM25L => {
                 let tf_adjusted = tf / (1.0 - b + b * (doc_len / avgdl.max(0.001)));
-                idf * (tf_adjusted * (k1 + 1.0)) / (tf_adjusted + k1)
+                let denominator = tf_adjusted + k1;
+                idf * (tf_adjusted * (k1 + 1.0)) / denominator.max(0.001)
             }
             Bm25Variant::BM25Plus => {
                 let norm = 1.0 - b + b * (doc_len / avgdl.max(0.001));
-                idf * ((tf * (k1 + 1.0)) / (tf + k1 * norm) + self.params.delta)
+                let denominator = tf + k1 * norm;
+                idf * ((tf * (k1 + 1.0)) / denominator.max(0.001) + self.params.delta)
             }
         }
     }

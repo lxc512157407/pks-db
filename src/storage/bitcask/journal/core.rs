@@ -414,6 +414,10 @@ impl Journal {
 
         // 3. 原子 rename
         fs::rename(replacement_path, &self.path)?;
+        // 3.5 父目录 fsync：保证 rename 的目录项更新落盘（POSIX 耐久性要求）
+        if let Ok(dir) = std::fs::File::open(self.path.parent().unwrap_or(Path::new("."))) {
+            let _ = dir.sync_all();
+        }
 
         // 4. 重新打开
         let new_file = OpenOptions::new()

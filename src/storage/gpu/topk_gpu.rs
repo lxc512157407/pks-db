@@ -83,6 +83,10 @@ impl GpuContext {
     }
 
     /// GPU TOP-K 选择（返回最小的 k 个元素的索引和值）
+    ///
+    /// 审计 26 ⚪-1：当前零生产调用方（GPU TOP-K 尚未接线），标注
+    /// `allow(dead_code)` 避免编译警告；保留实现供未来 GPU 路径启用。
+    #[allow(dead_code)]
     pub fn topk(&self, values: &[f32], k: usize) -> Result<(Vec<usize>, Vec<f32>), String> {
         let n = values.len();
         if n == 0 || k == 0 {

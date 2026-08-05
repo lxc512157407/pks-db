@@ -624,13 +624,14 @@ fn test_remove_nonexistent_doc_no_effect() {
 #[test]
 fn test_remove_doc_cleans_term_postings() {
     let mut index = TextPostingIndex::new();
-    index.insert_doc(1, "unique_term common");
-    index.insert_doc(2, "other_term common");
+    // 审计修复：uniqueterm 不含分隔符，避免 tokenize 拆分后与 other doc 的 term 混淆
+    index.insert_doc(1, "uniqueterm common");
+    index.insert_doc(2, "otherterm common");
 
     index.remove_doc(1);
 
-    let results = index.search("unique_term", 5);
-    assert!(results.is_empty(), "doc1 被移除后 unique_term 应无结果");
+    let results = index.search("uniqueterm", 5);
+    assert!(results.is_empty(), "doc1 被移除后 uniqueterm 应无结果");
     // common term 还有 doc2
     let common_results = index.search("common", 5);
     assert_eq!(common_results.len(), 1);
