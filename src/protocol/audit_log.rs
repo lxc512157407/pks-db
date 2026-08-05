@@ -116,15 +116,18 @@ impl AuditLogBuffer {
 
 /// S-3 FIXED: 实例级审计日志管理器 — 支持多实例隔离
 ///
-/// 实例级审计日志管理器（纯内存实现）。
+/// 实例级审计日志管理器。内存环形缓冲为主，可选挂接文件持久化（`AuditLogPersistence`）。
 pub struct AuditLogManager {
     buffer: RwLock<AuditLogBuffer>,
+    /// 🟠-1 修复（07-protocol）：可选文件持久化。None = 纯内存（默认/向后兼容）。
+    persistence: Option<crate::protocol::audit_log_persist::AuditLogPersistence>,
 }
 
 impl Default for AuditLogManager {
     fn default() -> Self {
         Self {
             buffer: RwLock::new(AuditLogBuffer::new()),
+            persistence: None,
         }
     }
 }
@@ -135,9 +138,38 @@ impl AuditLogManager {
         Self::default()
     }
 
-    /// 从 AuditConfig 创建（当前版本纯内存实现，config 参数保留用于后续持久化扩展）
-    pub fn from_config(_config: &crate::config::AuditConfig) -> crate::error::PksResult<Self> {
-        Ok(Self::new())
+    /// 从 AuditConfig 创建。
+    ///
+    /// 🟠-1 修复（07-protocol）：当 `config.enabled == true` 时启用文件持久化，
+    /// 否则纯内存（向后兼容）。`config.dir` 为绝对路径或相对当前工作目录。
+    pub fn from_config(config: &crate::config::AuditConfig) -> crate::error::PksResult<Self> {
+        let persistence = if config.enabled {
+            match crate::protocol::audit_log_persist::AuditLogPersistence::new(&config.dir) {
+                Ok(p) => {
+                    tracing::info!(
+                        dir = %config.dir,
+                        fsync_interval_secs = config.fsync_interval_secs,
+                        "审计日志文件持久化已启用"
+                    );
+                    Some(p)
+                }
+                Err(e) => {
+                    // fail-open：持久化初始化失败不阻断启动，降级为纯内存并告警
+                    tracing::warn!(
+                        dir = %config.dir,
+                        error = %e,
+                        "审计日志持久化初始化失败，降级为纯内存（审计记录重启将丢失）"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Ok(Self {
+            buffer: RwLock::new(AuditLogBuffer::new()),
+            persistence,
+        })
     }
 
     /// 记录审计日志
@@ -185,6 +217,22 @@ impl AuditLogManager {
                 return Err(crate::error::PksError::Internal(
                     "审计日志锁中毒，无法写入审计条目".into(),
                 ));
+            }
+        }
+
+        // 🟠-1 修复（07-protocol）：写入文件持久化（fail-open）。
+        // 持久化失败仅记录错误日志，不阻断已成功的业务操作、不向调用方返回假错误。
+        // 设计权衡：审计 fail-open（丢失审计条目）比 fail-closed（已落盘操作报错致客户端误重试）
+        // 对业务更安全；若需 fail-closed，调用方可检查 persistence 是否 Some。
+        if let Some(p) = &self.persistence {
+            if let Err(e) = p.append(&entry) {
+                tracing::warn!(
+                    agent = %entry.agent_id,
+                    op = %entry.operation,
+                    table = %entry.table,
+                    error = %e,
+                    "审计日志文件持久化失败（fail-open：内存已记录，文件未写入）"
+                );
             }
         }
 

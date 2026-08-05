@@ -289,6 +289,80 @@ impl CoordinatorRpcHandler {
     }
 }
 
+/// Multi-Raft RPC handler：按消息的 shard_id 路由到对应 coordinator。
+///
+/// 持有 shard_id → coordinator 映射 + 一个默认 coordinator（shard 0/未知 shard 回退）。
+/// 用于 per-shard 独立选举：每个 shard 的 AppendEntries/RequestVote/InstallSnapshot
+/// 各路由到自己的 coordinator，互不串扰。
+pub struct MultiShardRpcHandler {
+    default_coordinator: Arc<crate::distributed::replication::ReplicationCoordinator>,
+    shard_coordinators: std::collections::HashMap<u32, Arc<crate::distributed::replication::ReplicationCoordinator>>,
+}
+
+impl MultiShardRpcHandler {
+    pub fn new(
+        default_coordinator: Arc<crate::distributed::replication::ReplicationCoordinator>,
+        shard_coordinators: std::collections::HashMap<u32, Arc<crate::distributed::replication::ReplicationCoordinator>>,
+    ) -> Self {
+        Self {
+            default_coordinator,
+            shard_coordinators,
+        }
+    }
+
+    fn coord_for(&self, shard_id: u32) -> &Arc<crate::distributed::replication::ReplicationCoordinator> {
+        self.shard_coordinators
+            .get(&shard_id)
+            .unwrap_or(&self.default_coordinator)
+    }
+}
+
+impl RpcHandler for MultiShardRpcHandler {
+    fn handle_append_entries(
+        &self,
+        req: AppendEntriesRequestProto,
+    ) -> AppendEntriesResponseProto {
+        match AppendEntriesRequest::try_from(req) {
+            Ok(req) => {
+                let coord = self.coord_for(req.shard_id);
+                let resp = coord.handle_append_entries(req);
+                AppendEntriesResponseProto::from(&resp)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "AppendEntries proto→transport 解码失败");
+                AppendEntriesResponseProto {
+                    shard_id: self.default_coordinator.shard_id().0,
+                    term: self.default_coordinator.current_term(),
+                    success: false,
+                    match_index: 0,
+                }
+            }
+        }
+    }
+
+    fn handle_request_vote(&self, req: RequestVoteRequestProto) -> RequestVoteResponseProto {
+        let req: RequestVoteRequest = req.into();
+        let coord = self.coord_for(req.shard_id);
+        let granted = coord.try_vote(req.candidate_id, req.term);
+        let term = coord.current_term();
+        RequestVoteResponseProto {
+            shard_id: req.shard_id,
+            term,
+            vote_granted: granted,
+        }
+    }
+
+    fn handle_install_snapshot(
+        &self,
+        req: InstallSnapshotRequestProto,
+    ) -> InstallSnapshotResponseProto {
+        let req: InstallSnapshotRequest = req.into();
+        let coord = self.coord_for(req.shard_id);
+        let resp = coord.handle_install_snapshot(req);
+        InstallSnapshotResponseProto::from(&resp)
+    }
+}
+
 impl RpcHandler for CoordinatorRpcHandler {
     fn handle_append_entries(
         &self,
@@ -304,6 +378,7 @@ impl RpcHandler for CoordinatorRpcHandler {
                 // 不静默产生全零请求：返回 success=false 让 Leader 重试
                 tracing::warn!(error = %e, "AppendEntries proto→transport 解码失败");
                 AppendEntriesResponseProto {
+                    shard_id: self.coordinator.shard_id().0,
                     term: self.coordinator.current_term(),
                     success: false,
                     match_index: 0,
@@ -318,6 +393,7 @@ impl RpcHandler for CoordinatorRpcHandler {
         let granted = self.coordinator.try_vote(req.candidate_id, req.term);
         let term = self.coordinator.current_term();
         RequestVoteResponseProto {
+            shard_id: self.coordinator.shard_id().0,
             term,
             vote_granted: granted,
         }

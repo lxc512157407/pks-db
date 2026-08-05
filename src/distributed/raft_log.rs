@@ -166,12 +166,41 @@ impl RaftLogStore {
         Self::open_with_config(dir, RaftLogConfig::default())
     }
 
+    /// 打开指定 shard 的日志文件（Multi-Raft：每个 shard 独立日志）。
+    ///
+    /// shard_id=0 用 `raft_log.dat`（兼容单 group 模式）；
+    /// shard_id>0 用 `raft_log_{shard_id}.dat`。
+    pub fn open_for_shard(dir: &Path, shard_id: super::shard_router::ShardId) -> io::Result<Self> {
+        Self::open_for_shard_with_config(dir, shard_id, RaftLogConfig::default())
+    }
+
+    pub fn open_for_shard_with_config(
+        dir: &Path,
+        shard_id: super::shard_router::ShardId,
+        config: RaftLogConfig,
+    ) -> io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let fname = if shard_id.0 == 0 {
+            "raft_log.dat".to_string()
+        } else {
+            format!("raft_log_{}.dat", shard_id.0)
+        };
+        let path = dir.join(&fname);
+        Self::finish_open(dir, path, config)
+    }
+
     /// 打开或创建日志文件，使用自定义配置
     ///
     /// 配置参数可通过 `update_config()` 在运行时热更新。
     pub fn open_with_config(dir: &Path, config: RaftLogConfig) -> io::Result<Self> {
         std::fs::create_dir_all(dir)?;
         let path = dir.join("raft_log.dat");
+        Self::finish_open(dir, path, config)
+    }
+
+    /// 共用的打开逻辑（open_with_config / open_for_shard_with_config 共享）
+    fn finish_open(dir: &Path, path: PathBuf, config: RaftLogConfig) -> io::Result<Self> {
+        let _ = dir;
 
         // 读取已有日志，找到最大 index + 重建 index→term 映射（🟠-3）
         let (next_index, existing) = Self::read_existing(&path)?;
@@ -674,6 +703,21 @@ impl RaftStateStore {
         std::fs::create_dir_all(dir)?;
         let path = dir.join("raft_state.dat");
         Ok(Self { path })
+    }
+
+    /// 打开指定 shard 的状态文件（Multi-Raft：每个 shard 独立任期/投票记录）。
+    ///
+    /// shard_id=0 用 `raft_state.dat`；shard_id>0 用 `raft_state_{shard_id}.dat`。
+    pub fn open_for_shard(dir: &Path, shard_id: super::shard_router::ShardId) -> io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let fname = if shard_id.0 == 0 {
+            "raft_state.dat".to_string()
+        } else {
+            format!("raft_state_{}.dat", shard_id.0)
+        };
+        Ok(Self {
+            path: dir.join(fname),
+        })
     }
 
     /// 持久化状态

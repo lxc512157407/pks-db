@@ -271,6 +271,79 @@ pub fn record_batches_to_rows(batches: &[RecordBatch]) -> Vec<serde_json::Value>
     rows
 }
 
+/// `RecordBatch` → `Vec<(主键 i64, 行 HashMap)>`（供 `TableProvider::insert_into` 写入 PKS 后端）。
+///
+/// 与 [`record_batches_to_rows`] 的区别：本函数同时提取主键（按 `pk_field_name`），
+/// 返回 `insert_many` 直接消费的 `(i64, HashMap<String, Value>)` 格式。
+///
+/// - 主键字段存在且为整数：取出作为返回元组的 key；同时**保留**在 HashMap 里（与 DSQP insert 行为一致）。
+/// - 主键字段缺失或非整数：返回 `Err`（调用方决定是否回退 auto_increment——
+///   PKS 的 auto_increment 在 executor 层，storage 层 insert_many 不做，故这里要求显式主键）。
+pub fn record_batches_to_pk_rows(
+    batches: &[RecordBatch],
+    pk_field_name: &str,
+) -> Result<Vec<(i64, HashMap<String, serde_json::Value>)>, String> {
+    let mut out = Vec::new();
+    for batch in batches {
+        let schema = batch.schema();
+        let fields = schema.fields();
+        // 主键列下标
+        let pk_idx = fields
+            .iter()
+            .position(|f| f.name() == pk_field_name)
+            .ok_or_else(|| {
+                format!("batch 缺少主键列 '{pk_field_name}'（无法转换，请确认 schema）")
+            })?;
+        let pk_array = batch.column(pk_idx);
+        for i in 0..batch.num_rows() {
+            // 提取主键 i64
+            let pk = extract_i64(pk_array.as_ref(), i)?;
+            // 组装整行
+            let mut row_map: HashMap<String, serde_json::Value> = HashMap::new();
+            for (j, field) in fields.iter().enumerate() {
+                row_map.insert(field.name().clone(), array_value_to_json(batch.column(j), i));
+            }
+            out.push((pk, row_map));
+        }
+    }
+    Ok(out)
+}
+
+/// 从 Arrow Array 第 `i` 行提取 `i64`（主键用）。支持 Int64/Int32/UInt32 等整数类型。
+fn extract_i64(col: &dyn Array, i: usize) -> Result<i64, String> {
+    use datafusion::arrow::array::{
+        Int16Array, Int32Array, Int64Array, Int8Array, UInt16Array, UInt32Array, UInt64Array,
+        UInt8Array,
+    };
+    if col.is_null(i) {
+        return Err("主键字段为 NULL".into());
+    }
+    let any = col.as_any();
+    if let Some(a) = any.downcast_ref::<Int64Array>() {
+        Ok(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<Int32Array>() {
+        Ok(a.value(i) as i64)
+    } else if let Some(a) = any.downcast_ref::<Int16Array>() {
+        Ok(a.value(i) as i64)
+    } else if let Some(a) = any.downcast_ref::<Int8Array>() {
+        Ok(a.value(i) as i64)
+    } else if let Some(a) = any.downcast_ref::<UInt32Array>() {
+        Ok(a.value(i) as i64)
+    } else if let Some(a) = any.downcast_ref::<UInt16Array>() {
+        Ok(a.value(i) as i64)
+    } else if let Some(a) = any.downcast_ref::<UInt8Array>() {
+        Ok(a.value(i) as i64)
+    } else if let Some(a) = any.downcast_ref::<UInt64Array>() {
+        // u64 → i64 可能溢出，但 PKS 主键是 i64，超大 u64 本就不该作主键
+        Ok(a.value(i) as i64)
+    } else {
+        Err(format!(
+            "主键列类型 {:?} 不是整数（无法作 i64 主键）",
+            col.data_type()
+        ))
+    }
+}
+
 /// 取 Arrow `Array` 第 `i` 行的 JSON 值。
 fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Value {
     if col.is_null(i) {

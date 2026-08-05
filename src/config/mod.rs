@@ -16,7 +16,7 @@ mod r#override;
 mod override_types;
 mod subconfigs;
 
-pub use cluster::ClusterConfigSection;
+pub use cluster::{ClusterConfigSection, ClusterMode};
 pub use hierarchy::ConfigHierarchy;
 pub use r#override::{
     BitcaskConfigOverride, Bm25ConfigOverride, ConfigOverride, HnswConfigOverride,
@@ -54,6 +54,8 @@ pub struct PksConfig {
     pub audit: AuditConfig,
     /// 分布式集群配置（`[cluster]` 段，默认禁用=单机纯引擎模式）
     pub cluster: ClusterConfigSection,
+    /// 存储后端配置（`[storage]` 段，控制冷层位置无关）
+    pub storage: StorageConfig,
 }
 
 impl Default for PksConfig {
@@ -70,6 +72,7 @@ impl Default for PksConfig {
             embed: EmbedGlobalConfig::default(),
             audit: AuditConfig::default(),
             cluster: ClusterConfigSection::default(),
+            storage: StorageConfig::default(),
         }
     }
 }

@@ -3,32 +3,59 @@
 //! `TieredStore` is a pure in-memory data structure and has no I/O semantics.
 //! `PaxTable` holds an optional `Arc<dyn BlockPersistence>` and calls it when
 //! evicting Warm blocks to Cold or promoting Cold blocks back to Warm.
+//!
+//! ## table 维度（2026-08-06 补）
+//!
+//! 所有方法的首参数 `table: &str` 让后端实现能按表隔离存储：
+//! - `LocalFileBlockPersistence`：`{data_dir}/cold/{table}/{block_idx}.blk`
+//! - `ObjectStoreBlockPersistence`：`{prefix}/{table}/{block_idx}.blk`（S3 object key）
+//! - `SharedWalBlockPersistence`：编码进 WAL key（`__cold_block__:{table}:{idx}`）
+//!
+//! 这样不同表的块互不干扰，对象存储可按表前缀分区列出/清理。
 
 use crate::storage::tiered_store::warm_block::WarmBlock;
 
 /// Handle returned by `write_block`, identifying the persisted block.
-/// For SharedWal this is the raw LSN bytes; for other backends it can be any
-/// opaque location token.
+/// For SharedWal this is the raw LSN bytes; for LocalFile/ObjectStore it is the
+/// file path / object key bytes. Opaque to the caller.
 pub type BlockHandle = Vec<u8>;
 
 /// Persistence backend for cold-tier blocks.
 ///
 /// Implementations:
-/// - [`crate::distributed::block_persistence::SharedWalBlockPersistence`] — store cold blocks in SharedWal
-/// - future: disk file backend, remote object store, etc.
+/// - [`crate::storage::tiered_store::backends::LocalFileBlockPersistence`] — 块落到本地盘
+/// - [`crate::storage::tiered_store::backends::ObjectStoreBlockPersistence`] — S3/OSS/MinIO
+/// - [`crate::distributed::block_persistence::SharedWalBlockPersistence`] — 块进 SharedWal
+/// - [`crate::storage::tiered_store::backends::RemoteBlockPersistence`] — 存算分离 RPC 转发
 pub trait BlockPersistence: Send + Sync {
     /// Persist a `WarmBlock`. Returns a handle that can be passed to `read_block`.
-    fn write_block(&self, block_idx: usize, warm_block: &WarmBlock) -> Result<BlockHandle, String>;
+    ///
+    /// `table` + `block_idx` 共同定位一个块；同一后端实例服务所有表。
+    fn write_block(
+        &self,
+        table: &str,
+        block_idx: usize,
+        warm_block: &WarmBlock,
+    ) -> Result<BlockHandle, String>;
 
     /// Read back a previously persisted block. Returns `None` if the block
     /// has been evicted from the persistence backend (e.g., WAL truncation).
-    fn read_block(&self, block_idx: usize, handle: &BlockHandle) -> Result<Option<WarmBlock>, String>;
+    fn read_block(
+        &self,
+        table: &str,
+        block_idx: usize,
+        handle: &BlockHandle,
+    ) -> Result<Option<WarmBlock>, String>;
 
     /// Delete a persisted block. Called when a cold block is promoted back
     /// to Warm/Hot and is no longer needed in cold storage.
-    fn delete_block(&self, block_idx: usize, handle: &BlockHandle) -> Result<(), String>;
+    fn delete_block(&self, table: &str, block_idx: usize, handle: &BlockHandle)
+    -> Result<(), String>;
 
     /// Look up the LSN for a previously persisted block, if known.
+    /// 主要供 SharedWal 后端使用（handle = LSN）；本地盘/对象存储后端返回 None。
     /// Default implementation returns `None` (no LSN tracking).
-    fn lsn_for(&self, _block_idx: usize) -> Option<u64> { None }
+    fn lsn_for(&self, _table: &str, _block_idx: usize) -> Option<u64> {
+        None
+    }
 }

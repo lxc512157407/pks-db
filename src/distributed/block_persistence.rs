@@ -26,14 +26,14 @@ pub fn deserialize_warm_block(bytes: &[u8]) -> Result<WarmBlock, postcard::Error
 /// SharedWal-backed block persistence.
 ///
 /// Each cold block is stored as a single `WalEntry` with `op_type = ColdBlockEviction`.
-/// The `key` field carries the `block_idx`, and `data` carries the postcard-serialized
-/// `WarmBlock`.
+/// The `key` field carries `__cold_block__:{table}:{block_idx}`, and `data` carries
+/// the postcard-serialized `WarmBlock`.
 pub struct SharedWalBlockPersistence {
     wal: Arc<dyn SharedWal + Send + Sync + 'static>,
-    /// block_idx → LSN mapping (in-memory index for fast lookup).
+    /// (table, block_idx) → LSN mapping (in-memory index for fast lookup).
     /// In a real deployment this would be stored in a metadata table or
     /// separate index WAL stream.
-    index: RwLock<std::collections::HashMap<usize, u64>>,
+    index: RwLock<std::collections::HashMap<(String, usize), u64>>,
 }
 
 impl SharedWalBlockPersistence {
@@ -46,20 +46,30 @@ impl SharedWalBlockPersistence {
     }
 
     /// Look up the LSN for a previously persisted block, if known.
-    pub fn lsn_for(&self, block_idx: usize) -> Option<u64> {
-        self.index.read().get(&block_idx).copied()
+    pub fn lsn_for(&self, table: &str, block_idx: usize) -> Option<u64> {
+        self.index
+            .read()
+            .get(&(table.to_string(), block_idx))
+            .copied()
     }
 }
 
 impl BlockPersistence for SharedWalBlockPersistence {
-    fn write_block(&self, block_idx: usize, warm_block: &WarmBlock) -> Result<Vec<u8>, String> {
+    fn write_block(
+        &self,
+        table: &str,
+        block_idx: usize,
+        warm_block: &WarmBlock,
+    ) -> Result<Vec<u8>, String> {
         let data = serialize_warm_block(warm_block).map_err(|e| format!("serialize: {e}"))?;
+        // table → WalEntry.table（表名字段），block_idx → WalEntry.key（i64 定位）。
+        // 这是 WalEntry 的原生字段语义，不需自定义字符串编码。
         let entry = WalEntry::new(
             0,
             0,
             0,
             WalOpType::ColdBlockEviction,
-            format!("__cold_block__:{block_idx}"),
+            table.to_string(),
             block_idx as i64,
             data,
         );
@@ -68,17 +78,22 @@ impl BlockPersistence for SharedWalBlockPersistence {
             .append(&[entry], crate::distributed::types::AckLevel::LeaderOnly)
             .map_err(|e| format!("wal append: {e}"))?;
         let lsn = lsns.into_iter().next().unwrap_or(0);
-        self.index.write().insert(block_idx, lsn);
+        self.index.write().insert((table.to_string(), block_idx), lsn);
         Ok(lsn.to_le_bytes().to_vec())
     }
 
-    fn read_block(&self, block_idx: usize, handle: &BlockHandle) -> Result<Option<WarmBlock>, String> {
+    fn read_block(
+        &self,
+        table: &str,
+        block_idx: usize,
+        handle: &BlockHandle,
+    ) -> Result<Option<WarmBlock>, String> {
         // Decode LSN from handle (little-endian u64)
         let lsn = if handle.len() >= 8 {
             u64::from_le_bytes(handle[..8].try_into().unwrap_or_default())
         } else {
             // Fallback: try index lookup
-            self.lsn_for(block_idx).unwrap_or(0)
+            self.lsn_for(table, block_idx).unwrap_or(0)
         };
 
         if lsn == 0 {
@@ -89,7 +104,12 @@ impl BlockPersistence for SharedWalBlockPersistence {
             .wal
             .read_from(lsn)
             .map_err(|e| format!("wal read_from: {e}"))?;
-        let entry = entries.into_iter().find(|e| e.op_type == WalOpType::ColdBlockEviction && e.key == block_idx as i64);
+        // table 维度隔离：table 字段 + block_idx(key) 双重定位
+        let entry = entries.into_iter().find(|e| {
+            e.op_type == WalOpType::ColdBlockEviction
+                && e.table == table
+                && e.key == block_idx as i64
+        });
         let entry = match entry {
             Some(e) => e,
             None => return Ok(None),
@@ -104,10 +124,22 @@ impl BlockPersistence for SharedWalBlockPersistence {
         }
     }
 
-    fn delete_block(&self, block_idx: usize, _handle: &BlockHandle) -> Result<(), String> {
-        self.index.write().remove(&block_idx);
+    fn delete_block(
+        &self,
+        table: &str,
+        block_idx: usize,
+        _handle: &BlockHandle,
+    ) -> Result<(), String> {
+        self.index.write().remove(&(table.to_string(), block_idx));
         // Actual WAL truncation is managed externally (SharedWal::truncate).
         Ok(())
+    }
+
+    fn lsn_for(&self, table: &str, block_idx: usize) -> Option<u64> {
+        self.index
+            .read()
+            .get(&(table.to_string(), block_idx))
+            .copied()
     }
 }
 
@@ -153,8 +185,8 @@ mod tests {
             last_access: Some(std::time::Instant::now()),
         };
 
-        let handle = persistence.write_block(42, &block).unwrap();
-        let loaded = persistence.read_block(42, &handle).unwrap();
+        let handle = persistence.write_block("test_table", 42, &block).unwrap();
+        let loaded = persistence.read_block("test_table", 42, &handle).unwrap();
         assert!(loaded.is_some());
         let loaded = loaded.unwrap();
         assert_eq!(loaded.block_idx, 42);
@@ -166,7 +198,7 @@ mod tests {
         let wal: Arc<dyn SharedWal + Send + Sync> = Arc::new(PalfWal::new(1, true));
         let persistence = SharedWalBlockPersistence::new(wal);
         let empty_handle: Vec<u8> = Vec::new();
-        let result = persistence.read_block(99, &empty_handle).unwrap();
+        let result = persistence.read_block("test_table", 99, &empty_handle).unwrap();
         assert!(result.is_none());
     }
 }

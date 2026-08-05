@@ -55,6 +55,13 @@ pub struct PksDb {
     pub(crate) cache_manager: Arc<CacheManager>,
     /// S-3 修复：实例级TTL管理器（替代全局静态TTL）
     ttl_manager: Arc<TtlManager>,
+    /// SQL 跨请求事务的 SessionContext 注册表（实例级，跨 HTTP 请求共享）。
+    ///
+    /// 让 `BEGIN/COMMIT/ROLLBACK` 能跨请求工作：BEGIN 时分配 txn_id 并存专属 context，
+    /// 后续请求带 txn_id 取出复用，COMMIT/ROLLBACK 注销。详见 `txn_session_registry` 模块。
+    #[cfg(feature = "datafusion-integration")]
+    pub(crate) txn_session_registry:
+        Arc<crate::datafusion::txn_session_registry::TxnSessionRegistry>,
     /// 分布式运行时（启用 distributed feature 时可用）
     #[cfg(feature = "distributed")]
     pub(crate) distributed: Option<Arc<crate::distributed::runtime::DistributedRuntime>>,
@@ -67,6 +74,9 @@ pub struct PksDb {
     /// CDC 变更数据捕获管理器（None = 未启用 CDC）
     #[cfg(feature = "distributed")]
     pub(crate) cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
+    /// Phase 3: 无状态计算节点（存算分离模式下持有，build 后可 start/stop）
+    #[cfg(feature = "distributed")]
+    pub(crate) compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>>,
 }
 
 impl PksDb {
@@ -77,6 +87,7 @@ impl PksDb {
         #[cfg(feature = "distributed")] shared_wal: Option<Arc<dyn crate::distributed::shared_wal::SharedWal>>,
         #[cfg(feature = "distributed")] cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
         #[cfg(feature = "distributed")] cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
+        #[cfg(feature = "distributed")] compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>>,
     ) -> PksResult<Self> {
         Self::validate_pipeline_components()?;
         let entity_graph = Arc::new(dashmap::DashMap::new());
@@ -127,6 +138,10 @@ impl PksDb {
             localizing: dashmap::DashSet::new(),
             cache_manager,
             ttl_manager,
+            #[cfg(feature = "datafusion-integration")]
+            txn_session_registry: Arc::new(
+                crate::datafusion::txn_session_registry::TxnSessionRegistry::new(),
+            ),
             #[cfg(feature = "distributed")]
             distributed: None,
             #[cfg(feature = "distributed")]
@@ -135,6 +150,8 @@ impl PksDb {
             cxl_pool,
             #[cfg(feature = "distributed")]
             cdc_manager,
+            #[cfg(feature = "distributed")]
+            compute_node,
         })
     }
 
@@ -151,10 +168,47 @@ impl PksDb {
         PksDbBuilder::memory().build()
     }
 
+    /// SQL 跨请求事务的 SessionContext 注册表（供 `/api/sql` handler BEGIN/COMMIT/ROLLBACK）。
+    #[cfg(feature = "datafusion-integration")]
+    pub fn txn_session_registry(
+        &self,
+    ) -> &Arc<crate::datafusion::txn_session_registry::TxnSessionRegistry> {
+        &self.txn_session_registry
+    }
+
     /// 获取分布式运行时（仅启用 distributed feature 且通过 with_cluster_config 构建时可用）
     #[cfg(feature = "distributed")]
     pub fn distributed(&self) -> Option<&Arc<crate::distributed::runtime::DistributedRuntime>> {
         self.distributed.as_ref()
+    }
+
+    /// 获取无状态计算节点（仅 with_stateless_compute 构建时可用）
+    ///
+    /// build 后需手动调 `.start()` 才会增量重放 SharedWal 预热缓存（若有 local_cache）。
+    #[cfg(feature = "distributed")]
+    pub fn compute_node(&self) -> Option<&Arc<crate::distributed::stateless_compute::StatelessComputeNode>> {
+        self.compute_node.as_ref()
+    }
+
+    /// 手动触发分片分裂（shard_count 翻倍）。
+    ///
+    /// ⚠️ 单节点视角触发，假设本节点有全集群 rpc 访问。生产级需集群协调。
+    /// 需分布式模式 + 注入 rpc_client（builder.with_rpc_client）。
+    #[cfg(feature = "distributed")]
+    pub fn split_shards(&self, tables: &[String]) -> crate::error::PksResult<()> {
+        let rt = self.distributed.as_ref()
+            .ok_or_else(|| crate::error::PksError::Internal("split_shards 需分布式模式".into()))?;
+        rt.split_shards(tables)?;
+        Ok(())
+    }
+
+    /// 手动触发重平衡到指定 shard 数。
+    #[cfg(feature = "distributed")]
+    pub fn rebalance_shards(&self, target_count: u32, tables: &[String]) -> crate::error::PksResult<()> {
+        let rt = self.distributed.as_ref()
+            .ok_or_else(|| crate::error::PksError::Internal("rebalance_shards 需分布式模式".into()))?;
+        rt.rebalance_shards(target_count, tables)?;
+        Ok(())
     }
 
     /// 是否已启用分布式模式

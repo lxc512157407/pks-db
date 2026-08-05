@@ -134,12 +134,6 @@ impl Mbr {
         (self.max[0] - self.min[0]) * (self.max[1] - self.min[1])
     }
 
-    /// 插入 other 后面积增量（R* ChooseSubtree 关键指标）
-    #[inline]
-    pub fn enlargement(&self, other: &Mbr) -> f32 {
-        self.union(other).area() - self.area()
-    }
-
     /// overlap enlargement — R* 非叶节点选择关键指标
     /// 计算 self 与 siblings 的 overlap 在加入 other 前后的差值
     pub fn overlap_enlargement(&self, other: &Mbr, siblings: &[Mbr]) -> f32 {
@@ -187,14 +181,6 @@ impl Mbr {
             0.0
         };
         dx * dx + dy * dy
-    }
-
-    /// MBR 周长（R* Split 选轴用，两个维度边长之和 × 2）
-    #[inline]
-    pub fn margin(&self) -> f32 {
-        let w = self.max[0] - self.min[0];
-        let h = self.max[1] - self.min[1];
-        2.0 * (w + h)
     }
 
     /// 中心点
@@ -273,13 +259,9 @@ mod tests {
     }
 
     #[test]
-    fn test_area_and_enlargement() {
+    fn test_area() {
         let m = Mbr::from_rect_f32([0.0, 0.0, 2.0, 3.0]);
         assert_eq!(m.area(), 6.0);
-
-        let other = Mbr::from_rect_f32([2.0, 0.0, 3.0, 3.0]);
-        // union = [0,0,3,3] → area 9; original area 6 → enlargement 3
-        assert!((m.enlargement(&other) - 3.0).abs() < 0.001);
     }
 
     #[test]
@@ -297,12 +279,6 @@ mod tests {
 
         // 点在下方
         assert_eq!(m.mindist_sq([1.0, -1.0]), 1.0); // dx=0, dy=1 → 1
-    }
-
-    #[test]
-    fn test_margin() {
-        let m = Mbr::from_rect_f32([0.0, 0.0, 2.0, 3.0]);
-        assert_eq!(m.margin(), 10.0); // 2*(2+3)
     }
 
     #[test]

@@ -1,4 +1,6 @@
 pub mod audit_log;
+/// 🟠-1（07-protocol）：审计日志文件持久化（JSONL）。默认禁用，由 AuditConfig.enabled 开启。
+pub mod audit_log_persist;
 /// DSQP protocol v0.5 -- Dynamic Static Query Protocol
 pub mod audit_log_helpers;
 pub mod event;

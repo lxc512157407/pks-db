@@ -1039,4 +1039,155 @@ mod tests {
         let in_doubt = coord.commit_log().find_in_doubt().unwrap();
         assert!(!in_doubt.contains(&"txn_cleanup".to_string()));
     }
+
+    // ─── C: 跨分片端到端测试（2026-08-06） ──────────────────────────────
+
+    /// 找出两个落入不同 shard 的 key（保证测试确实跨分片）。
+    fn find_cross_shard_keys(router: &ShardRouter) -> (i64, i64) {
+        for k1 in 0i64..500 {
+            for k2 in (k1 + 1)..500 {
+                if let (Some(s1), Some(s2)) =
+                    (router.compute_shard_id("txn_t", k1), router.compute_shard_id("txn_t", k2))
+                {
+                    if s1 != s2 {
+                        return (k1, k2);
+                    }
+                }
+            }
+        }
+        panic!("找不到两个不同 shard 的 key");
+    }
+
+    /// C1：跨两分片事务 commit — prepare 两 shard 都 ack → commit → 两分片都提交。
+    #[test]
+    fn e2e_cross_shard_commit_both_visible() {
+        let (coord, _local_handle, _rpc, _dir) = make_coordinator();
+        let (k1, k2) = find_cross_shard_keys(&coord.shard_router);
+        // 确认确实跨分片
+        let ops_keys = vec![("txn_t".to_string(), k1), ("txn_t".to_string(), k2)];
+        assert!(coord.needs_two_phase(&ops_keys).unwrap(), "应需要 2PC");
+
+        let ops = vec![
+            TxnOp {
+                table: "txn_t".into(),
+                key: k1,
+                op_type: TxnOpType::Insert,
+                values: vec![],
+            },
+            TxnOp {
+                table: "txn_t".into(),
+                key: k2,
+                op_type: TxnOpType::Insert,
+                values: vec![],
+            },
+        ];
+        coord.execute("txn_commit", &ops).expect("跨分片 commit 应成功");
+
+        // commit_log 应记录 COMMIT 决策
+        let in_doubt = coord.commit_log().find_in_doubt().unwrap();
+        assert!(
+            !in_doubt.contains(&"txn_commit".to_string()),
+            "已提交事务不应 in-doubt"
+        );
+    }
+
+    /// C2：一分片 nack → rollback → 事务中止。
+    ///
+    /// 让本地 backend 在 prepare 阶段对某 txn 返回 nack，验证整体回滚。
+    #[test]
+    fn e2e_cross_shard_nack_rolls_back() {
+        // 构造一个本地 handle，对 txn_nack 的 prepare 返回 false
+        let dir = tempfile::TempDir::new().unwrap();
+        let commit_log = Arc::new(CommitLog::open(dir.path().join("2pc.log")).unwrap());
+        let nodes = make_nodes(3);
+        let local_id = NodeId::new(1);
+        let shard_map = build_default_shard_map(4, &nodes, 3);
+        let router = Arc::new(ShardRouter::new(
+            Arc::new(ShardConfig::default()),
+            shard_map,
+            Vec::new(),
+        ));
+        let local_handle = Arc::new(MockHandle::new());
+        // 让本地 prepare 失败
+        *local_handle.fail_prepare.lock() = Some("txn_nack".into());
+        let rpc = Arc::new(MockRpcClient::new());
+        for node in &nodes {
+            if node.id != local_id {
+                rpc.register_remote(node.id, Arc::new(MockHandle::new()));
+            }
+        }
+        let coord = TwoPhaseCoordinator::new(
+            commit_log,
+            router,
+            local_id,
+            rpc.clone(),
+            local_handle.clone(),
+        );
+
+        let (k1, k2) = find_cross_shard_keys(&coord.shard_router);
+        let ops = vec![
+            TxnOp {
+                table: "txn_t".into(),
+                key: k1,
+                op_type: TxnOpType::Insert,
+                values: vec![],
+            },
+            TxnOp {
+                table: "txn_t".into(),
+                key: k2,
+                op_type: TxnOpType::Insert,
+                values: vec![],
+            },
+        ];
+        let result = coord.execute("txn_nack", &ops);
+        assert!(result.is_err(), "prepare nack 应导致事务失败");
+
+        // 远程参与者应被 rollback（nack 触发回滚）
+        let remote_rolled_back: bool = rpc
+            .remote_backends
+            .lock()
+            .values()
+            .any(|h| h.rollbacked.lock().contains_key("txn_nack"));
+        assert!(
+            remote_rolled_back,
+            "至少一个远程参与者应被 rollback（2PC 中止协议）"
+        );
+    }
+
+    /// C3：in-doubt 事务恢复 — 模拟 prepare 持久化后、decision 写入前崩溃。
+    ///
+    /// 真实崩溃点：log_prepare 已落盘但 log_decision 未写。重启后 find_in_doubt
+    /// 应找到该事务，恢复流程 commit/abort 后移出。
+    #[test]
+    fn e2e_in_doubt_recovery_end_to_end() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let log_path = dir.path().join("2pc.log");
+
+        // 第一阶段：写 prepare 记录，模拟崩溃前（不写 decision）
+        {
+            let commit_log = Arc::new(CommitLog::open(&log_path).unwrap());
+            commit_log.log_prepare("txn_crash", ShardId::new(1)).unwrap();
+            commit_log.log_prepare("txn_crash", ShardId::new(2)).unwrap();
+            // 故意不 log_decision —— 模拟此处崩溃
+        }
+        // drop commit_log 模拟进程退出（文件句柄关闭，数据落盘）
+
+        // 第二阶段：重启，重开同一 commit_log，find_in_doubt 应找到 txn_crash
+        let commit_log2 = Arc::new(CommitLog::open(&log_path).unwrap());
+        let in_doubt = commit_log2.find_in_doubt().unwrap();
+        assert!(
+            in_doubt.contains(&"txn_crash".to_string()),
+            "崩溃后重启应发现 in-doubt 事务: {:?}",
+            in_doubt
+        );
+
+        // 恢复：记 decision(commit) → txn_crash 移出 in-doubt
+        commit_log2.log_decision("txn_crash", true).unwrap();
+        let in_doubt_after = commit_log2.find_in_doubt().unwrap();
+        assert!(
+            !in_doubt_after.contains(&"txn_crash".to_string()),
+            "记 decision 后应移出 in-doubt: {:?}",
+            in_doubt_after
+        );
+    }
 }

@@ -41,7 +41,7 @@
 use std::sync::Arc;
 
 use super::shared_wal::SharedWal;
-use super::types::{ClusterConfig, NodeId};
+use super::types::{ClusterConfig, NodeId, ReplicationConfig};
 use crate::distributed::remote_backend::{RemoteShardBackend, NodeRpcClient};
 use crate::distributed::shard_router::ShardRouter;
 use crate::error::PksResult;
@@ -234,16 +234,71 @@ impl StatelessComputeNode {
             "StatelessComputeNode 启动中"
         );
 
-        // 增量重放（预热本地缓存）
-        if applied < wal_last && self.local_cache.is_some() {
-            let entries = self.shared_wal.read_from(applied + 1)?;
-            tracing::info!(
-                node_id = ?self.node_id,
-                entries = entries.len(),
-                "重放增量日志预热缓存"
-            );
-            // Phase 3 完整实现：将 entries 应用到本地缓存
-            // 当前骨架：记录日志但不实际重放（避免循环依赖）
+        // 增量重放（预热本地缓存）。无 local_cache 时跳过（纯无状态计算节点无需重放）。
+        if applied < wal_last {
+            if let Some(ref cache) = self.local_cache {
+                let entries = self.shared_wal.read_from(applied + 1)?;
+                tracing::info!(
+                    node_id = ?self.node_id,
+                    entries = entries.len(),
+                    "重放增量日志预热本地缓存"
+                );
+                let mut last_ok_lsn = applied;
+                use crate::storage::wal::WalOpType;
+                for entry in &entries {
+                    // 只重放数据 DML（Insert/Update/Delete）；DDL/事务控制/冷块淘汰不重放。
+                    match entry.op_type {
+                        WalOpType::Insert | WalOpType::Update | WalOpType::Delete => {
+                            // data = PaxWalEntry 编码（含 table/key + op）；优先用 entry 的 table/key
+                            match crate::storage::pax_backend::wal_codec::PaxWalEntry::decode(
+                                &entry.data,
+                            ) {
+                                Ok(pe) => {
+                                    let r = match pe.op {
+                                        crate::storage::pax_backend::wal_codec::PaxWalOp::Insert(fields) => {
+                                            cache.insert(&entry.table, entry.key, fields)
+                                        }
+                                        crate::storage::pax_backend::wal_codec::PaxWalOp::Update(fields) => {
+                                            cache.update(&entry.table, entry.key, fields)
+                                        }
+                                        crate::storage::pax_backend::wal_codec::PaxWalOp::Delete => {
+                                            cache.delete(&entry.table, entry.key)
+                                        }
+                                    };
+                                    if let Err(e) = r {
+                                        tracing::warn!(
+                                            node_id = ?self.node_id,
+                                            lsn = entry.lsn,
+                                            table = %entry.table,
+                                            error = %e,
+                                            "增量重放：应用 entry 失败，跳过"
+                                        );
+                                    } else {
+                                        last_ok_lsn = entry.lsn;
+                                    }
+                                }
+                                Err(e) => {
+                                    tracing::warn!(
+                                        node_id = ?self.node_id,
+                                        lsn = entry.lsn,
+                                        error = %e,
+                                        "增量重放：PaxWalEntry 解码失败，跳过"
+                                    );
+                                }
+                            }
+                        }
+                        // CreateTable/DropTable/Begin/Commit/Checkpoint/CLR/Abort/ColdBlockEviction：
+                        // 计算节点不持久化 schema/事务，跳过（但推进 lsn）。
+                        _ => {
+                            last_ok_lsn = entry.lsn;
+                        }
+                    }
+                }
+                self.last_applied_lsn.store(
+                    last_ok_lsn,
+                    std::sync::atomic::Ordering::Release,
+                );
+            }
         }
 
         Ok(())
@@ -273,9 +328,17 @@ impl StatelessComputeNode {
             .clone()
             .unwrap_or_else(|| Arc::new(EmptyStorageBackend));
 
+        // ClusterConfig.local_id = 本计算节点 ID（保证 is_target_leader 对所有
+        // 存储节点返回 false → 全部走 shard_router 转发，不读本机 EmptyStorageBackend）。
+        // 原 single_node() 硬编码 local_id=NodeId(1)，会与存储节点 ID 冲突导致误判本地读。
+        let compute_config = ClusterConfig {
+            local_id: self.node_id,
+            nodes: Vec::new(),
+            replication: ReplicationConfig::default(),
+        };
         let backend = RemoteShardBackend::new(
             local,
-            ClusterConfig::single_node(), // 计算节点不参与 Raft
+            compute_config,
             Arc::new(super::wal_hook::NoopReplicationHook),
             self.rpc.clone(),
         )

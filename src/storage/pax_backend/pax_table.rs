@@ -21,6 +21,8 @@ use std::sync::Arc;
 
 /// PAX 表：包含多个列式块和写缓冲区
 pub struct PaxTable {
+    /// 表名（冷层 BlockPersistence 按 table 维度隔离存储）
+    pub table_name: String,
     /// 表 schema
     pub field_names: Vec<String>,
     /// field_names 的 Arc 缓存，所有 Row 物化复用，避免每次 clone Vec<String>
@@ -63,6 +65,7 @@ impl PaxTable {
             .map(|(i, name)| (name.clone(), i))
             .collect();
         PaxTable {
+            table_name: entity.table_name.clone(),
             field_names,
             field_names_arc,
             field_types,

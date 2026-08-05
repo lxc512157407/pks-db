@@ -4,19 +4,62 @@
 //!
 //! 启用 `datafusion-integration` 时走 [`PksSqlRouter`]（双路由 + 执行缓存 + DataFusion 兜底），
 //! 否则退回 `SqlCompatPlugin`（仅 sqlparser 转译 DSQP）。
+//!
+//! ## 跨请求 SQL 事务
+//! `BEGIN/COMMIT/ROLLBACK` 通过 `TxnSessionRegistry` 跨 HTTP 请求工作：
+//! - `BEGIN`（请求不带 `transaction_id`）：服务端分配 txn_id，建专属 context 存注册表，
+//!   在响应的 `message` 字段返回 txn_id。客户端在后续请求里带上 `{"transaction_id": "txn_sql_N"}`。
+//! - 事务中间语句（带 `transaction_id`）：从注册表取 context，用 `PksSqlRouter::with_context` 复用执行。
+//! - `COMMIT/ROLLBACK`（带 `transaction_id`）：取 context 执行该语句后注销。
 
 use crate::engine::PksDb;
 use crate::sql_compat::{SqlRequest, SqlResponse};
 use std::sync::Arc;
 
+/// 判断 SQL 是否为事务控制语句（BEGIN/COMMIT/ROLLBACK）。
+///
+/// 用前缀匹配而非完整解析，因为这些语句形式简单且无参数化变体（BEGIN / BEGIN TRANSACTION /
+/// START TRANSACTION / COMMIT / COMMIT TRANSACTION / ROLLBACK / ROLLBACK TRANSACTION）。
+/// 大小写不敏感；去前导空白和分号。
+fn classify_txn_control(sql: &str) -> Option<&'static str> {
+    let s = sql.trim().trim_end_matches(';').trim().to_lowercase();
+    let s = s.as_str();
+    if s == "begin"
+        || s == "begin transaction"
+        || s == "begin work"
+        || s == "start transaction"
+        || s == "start"
+    {
+        Some("begin")
+    } else if s == "commit" || s == "commit transaction" || s == "commit work" {
+        Some("commit")
+    } else if s == "rollback" || s == "rollback transaction" || s == "rollback work" {
+        Some("rollback")
+    } else {
+        None
+    }
+}
+
 /// 处理 POST /sql 请求
 ///
-/// 请求格式：{"sql": "SELECT * FROM users WHERE age > 18"}
-/// 响应格式：SqlResponse JSON
+/// 请求格式：{"sql": "...", "transaction_id": null | "txn_sql_N"}
+/// 响应格式：SqlResponse JSON（BEGIN 时 txn_id 在 `message` 字段）
 pub async fn handle_sql_post(sql_request: SqlRequest, db: &Arc<PksDb>) -> SqlResponse {
     let start = std::time::Instant::now();
 
-    // 启用 DataFusion 集成时：走双路由 + 缓存 + DataFusion 兜底
+    // ─── 跨请求事务控制语句（BEGIN/COMMIT/ROLLBACK）──────────────────────────
+    // 这些语句不走 router.execute_rows（查询路径），直接操作 TxnSessionRegistry。
+    if let Some(kind) = classify_txn_control(&sql_request.sql) {
+        return handle_txn_control(kind, &sql_request, db, start).await;
+    }
+
+    // ─── 事务中间语句：带 transaction_id 时复用注册表里的 context ──────────────
+    #[cfg(feature = "datafusion-integration")]
+    if let Some(txn_id) = sql_request.transaction_id.as_deref() {
+        return execute_in_txn(txn_id, &sql_request.sql, db, start).await;
+    }
+
+    // ─── 自动提交路径（默认）：每请求新建 router ──────────────────────────────
     #[cfg(feature = "datafusion-integration")]
     {
         let router = crate::datafusion::PksSqlRouter::new(Arc::clone(db));
@@ -37,5 +80,99 @@ pub async fn handle_sql_post(sql_request: SqlRequest, db: &Arc<PksDb>) -> SqlRes
         let _ = start; // 此路径内部自带计时
         let plugin = crate::sql_compat::SqlCompatPlugin::new(Arc::clone(db));
         plugin.execute(&sql_request.sql).await
+    }
+}
+
+/// 处理 BEGIN/COMMIT/ROLLBACK（跨请求事务控制）。
+#[cfg(feature = "datafusion-integration")]
+async fn handle_txn_control(
+    kind: &str,
+    sql_request: &SqlRequest,
+    db: &Arc<PksDb>,
+    start: std::time::Instant,
+) -> SqlResponse {
+    let registry = db.txn_session_registry();
+    match kind {
+        "begin" => {
+            // BEGIN：若请求已带 transaction_id，视为续接已有事务（幂等返回原 id 对应的新 context）。
+            // 通常客户端 BEGIN 时不带 txn_id，服务端新建。
+            if sql_request.transaction_id.is_some() {
+                return SqlResponse::error(
+                    "BEGIN 不应携带 transaction_id（请先 COMMIT/ROLLBACK 当前事务）".into(),
+                );
+            }
+            match registry.begin(db) {
+                Ok((txn_id, _ctx)) => SqlResponse {
+                    success: true,
+                    rows: vec![],
+                    message: Some(format!(
+                        "事务已开始；后续请求请带 {{\"transaction_id\": \"{txn_id}\"}}，直到 COMMIT/ROLLBACK"
+                    )),
+                    execution_time_us: Some(start.elapsed().as_micros() as u64),
+                },
+                Err(e) => SqlResponse::error(format!("开启事务失败: {e}")),
+            }
+        }
+        "commit" | "rollback" => {
+            let txn_id = match sql_request.transaction_id.as_deref() {
+                Some(id) => id,
+                None => {
+                    return SqlResponse::error(format!(
+                        "{kind} 必须携带 transaction_id（事务由 BEGIN 开始时返回的 id）"
+                    ));
+                }
+            };
+            // 取出 context 并执行 COMMIT/ROLLBACK SQL（让 DataFusion 提交/回滚其事务状态）
+            match registry.get(txn_id) {
+                Some(ctx) => {
+                    let outcome = ctx.sql(&sql_request.sql).await;
+                    // 无论 DataFusion 执行结果如何，都注销注册表条目（释放 context）
+                    registry.remove(txn_id);
+                    match outcome {
+                        Ok(_batches) => SqlResponse {
+                            success: true,
+                            rows: vec![],
+                            message: Some(format!("事务 {kind} 完成（txn_id={txn_id}）")),
+                            execution_time_us: Some(start.elapsed().as_micros() as u64),
+                        },
+                        Err(e) => SqlResponse::error(format!(
+                            "事务 {kind} 时 DataFusion 报错（context 已注销）: {e}"
+                        )),
+                    }
+                }
+                None => SqlResponse::error(format!(
+                    "transaction_id={txn_id} 不存在或已超时注销（请重新 BEGIN）"
+                )),
+            }
+        }
+        _ => SqlResponse::error(format!("未知事务控制语句: {kind}")),
+    }
+}
+
+/// 在已存在的跨请求事务内执行 SQL（复用注册表里的 context）。
+#[cfg(feature = "datafusion-integration")]
+async fn execute_in_txn(
+    txn_id: &str,
+    sql: &str,
+    db: &Arc<PksDb>,
+    start: std::time::Instant,
+) -> SqlResponse {
+    let registry = db.txn_session_registry();
+    match registry.get(txn_id) {
+        Some(ctx) => {
+            let router = crate::datafusion::PksSqlRouter::with_context(Arc::clone(db), ctx);
+            match router.execute_rows(sql).await {
+                Ok(rows) => SqlResponse {
+                    success: true,
+                    rows,
+                    message: Some(format!("（事务 {txn_id} 内执行）")),
+                    execution_time_us: Some(start.elapsed().as_micros() as u64),
+                },
+                Err(e) => SqlResponse::error(format!("事务内执行失败: {e}")),
+            }
+        }
+        None => SqlResponse::error(format!(
+            "transaction_id={txn_id} 不存在或已超时注销（请重新 BEGIN）"
+        )),
     }
 }

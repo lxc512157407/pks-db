@@ -70,13 +70,26 @@ pub struct ForeignLocalizationInfo {
 /// DSQP / DataFusion 双路由器。
 pub struct PksSqlRouter {
     db: Arc<PksDb>,
-    ctx: PksSessionContext,
+    ctx: Arc<PksSessionContext>,
     cache: DataFusionCache,
 }
 
 impl PksSqlRouter {
     pub fn new(db: Arc<PksDb>) -> Self {
-        let ctx = PksSessionContext::new(&db);
+        let ctx = Arc::new(PksSessionContext::new(&db));
+        Self {
+            db,
+            ctx,
+            cache: DataFusionCache::new(),
+        }
+    }
+
+    /// 跨请求 SQL 事务路径：复用已存在的 `PksSessionContext`（来自 `TxnSessionRegistry`）。
+    ///
+    /// 与 `new()` 的区别：`new()` 每次构建全新 context（自动提交模式，请求结束即弃）；
+    /// 本方法复用注册表里的 context，使 BEGIN/COMMIT/ROLLBACK 跨请求生效。
+    /// `db` 仍传入以便路由判断（DSQP 直译路径需要）。
+    pub fn with_context(db: Arc<PksDb>, ctx: Arc<PksSessionContext>) -> Self {
         Self {
             db,
             ctx,

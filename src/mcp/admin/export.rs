@@ -8,6 +8,7 @@
 
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
+use hyper::header::HeaderValue;
 use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -114,13 +115,24 @@ where
             // 审计：导出成功
             let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();
             audit_export(server, table, format, "success", total_rows as u64);
+            // 🟡-2 修复（03-mcp）：table 来自用户输入，直接拼入 Content-Disposition
+            // 可注入 \r\n 导致 header 注入。先 sanitize 再用 HeaderValue::from_str 兜底校验。
+            let safe_table: String = table
+                .chars()
+                .filter(|c| !c.is_control() && *c != '"' && *c != '\\')
+                .collect();
+            let cd_value = HeaderValue::from_str(&format!(
+                "attachment; filename=\"{}.{}\"",
+                safe_table,
+                file_ext(format)
+            ))
+            .unwrap_or_else(|_| {
+                HeaderValue::from_static("attachment; filename=\"export.bin\"")
+            });
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header("Content-Type", content_type)
-                .header(
-                    "Content-Disposition",
-                    format!("attachment; filename=\"{}.{}\"", table, file_ext(format)),
-                )
+                .header("Content-Disposition", cd_value)
                 .body(Full::new(body))
                 .unwrap())
         }
@@ -204,13 +216,17 @@ where
             // 审计：查询导出成功
             let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();
             audit_export(server, "query_result", format, "success", total_rows as u64);
+            let cd_value = HeaderValue::from_str(&format!(
+                "attachment; filename=\"query_result.{}\"",
+                file_ext(format)
+            ))
+            .unwrap_or_else(|_| {
+                HeaderValue::from_static("attachment; filename=\"query_result.bin\"")
+            });
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header("Content-Type", content_type)
-                .header(
-                    "Content-Disposition",
-                    format!("attachment; filename=\"query_result.{}\"", file_ext(format)),
-                )
+                .header("Content-Disposition", cd_value)
                 .body(Full::new(body))
                 .unwrap())
         }

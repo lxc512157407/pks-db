@@ -93,6 +93,17 @@ impl RaftReplicationHook {
         self
     }
 
+    /// 注入表级 AckLevel 配置（builder 链式，配合 with_multi_raft 使用）
+    pub fn with_ack_levels(
+        mut self,
+        per_table_ack: HashMap<String, AckLevel>,
+        default_ack: AckLevel,
+    ) -> Self {
+        self.per_table_ack = per_table_ack;
+        self.default_ack = default_ack;
+        self
+    }
+
     /// 注入表级 AckLevel 配置
     pub fn with_ack_config(
         coordinator: Arc<ReplicationCoordinator>,

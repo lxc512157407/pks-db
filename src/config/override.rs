@@ -90,6 +90,8 @@ impl ConfigOverride {
             audit: base.audit.clone(),
             // cluster 配置不支持环境覆盖（集群拓扑只能由 pks.toml 声明）
             cluster: base.cluster.clone(),
+            // storage 配置不支持环境覆盖（冷层后端选择由 pks.toml 声明）
+            storage: base.storage.clone(),
         }
     }
 }

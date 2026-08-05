@@ -116,7 +116,7 @@ impl ReplicationTransport for DirectTransport {
         _target: NodeId,
         _request: InstallSnapshotRequest,
     ) -> Result<InstallSnapshotResponse, TransportError> {
-        Ok(InstallSnapshotResponse { term: 0 })
+        Ok(InstallSnapshotResponse { shard_id: 0, term: 0 })
     }
 }
 
@@ -368,12 +368,13 @@ fn build_three_node_cluster() -> (
             RpcRequest::RequestVote(r) => {
                 // 简化：直接返回投票（完整版应通过 ElectionManager）
                 RpcResponse::RequestVote(RequestVoteResponse {
+                    shard_id: 0,
                     term: r.term,
                     vote_granted: c1_for_handler.try_vote(r.candidate_id, r.term),
                 })
             }
             RpcRequest::InstallSnapshot(_) => {
-                RpcResponse::InstallSnapshot(InstallSnapshotResponse { term: 0 })
+                RpcResponse::InstallSnapshot(InstallSnapshotResponse { shard_id: 0, term: 0 })
             }
         }
     }));
@@ -386,12 +387,13 @@ fn build_three_node_cluster() -> (
             }
             RpcRequest::RequestVote(r) => {
                 RpcResponse::RequestVote(RequestVoteResponse {
+                    shard_id: 0,
                     term: r.term,
                     vote_granted: c2_for_handler.try_vote(r.candidate_id, r.term),
                 })
             }
             RpcRequest::InstallSnapshot(_) => {
-                RpcResponse::InstallSnapshot(InstallSnapshotResponse { term: 0 })
+                RpcResponse::InstallSnapshot(InstallSnapshotResponse { shard_id: 0, term: 0 })
             }
         }
     }));
@@ -404,12 +406,13 @@ fn build_three_node_cluster() -> (
             }
             RpcRequest::RequestVote(r) => {
                 RpcResponse::RequestVote(RequestVoteResponse {
+                    shard_id: 0,
                     term: r.term,
                     vote_granted: c3_for_handler.try_vote(r.candidate_id, r.term),
                 })
             }
             RpcRequest::InstallSnapshot(_) => {
-                RpcResponse::InstallSnapshot(InstallSnapshotResponse { term: 0 })
+                RpcResponse::InstallSnapshot(InstallSnapshotResponse { shard_id: 0, term: 0 })
             }
         }
     }));
@@ -495,6 +498,7 @@ fn leader_election_after_leader_failure() {
 
     // Node 2 广播 RequestVote
     let vote_req = RequestVoteRequest {
+        shard_id: 0,
         term: 2,
         candidate_id: NodeId::new(2),
         last_log_index: c2.commit_index(),

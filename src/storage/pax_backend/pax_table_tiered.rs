@@ -34,10 +34,10 @@ impl super::PaxTable {
         // If promotion failed and block is in cold tier, try cold recovery
         if promoted.is_none() && self.tiered.is_cold(block_idx) {
             if let Some(ref persistence) = self.persistence {
-                if let Some(lsn) = persistence.lsn_for(block_idx) {
+                if let Some(lsn) = persistence.lsn_for(&self.table_name, block_idx) {
                     let handle = lsn.to_le_bytes().to_vec();
                     if let Some(warm) = persistence
-                        .read_block(block_idx, &handle)
+                        .read_block(&self.table_name, block_idx, &handle)
                         .unwrap_or(None)
                     {
                         // Add back to warm store, then retry promotion
@@ -52,7 +52,7 @@ impl super::PaxTable {
                                 block.evicted = false;
                             }
                             // Clean up cold persistence index
-                            let _ = persistence.delete_block(block_idx, &handle);
+                            let _ = persistence.delete_block(&self.table_name, block_idx, &handle);
                             return;
                         }
                     }
@@ -111,7 +111,7 @@ impl super::PaxTable {
             let mut rollback = Vec::new();
             if let Some(ref persistence) = self.persistence {
                 for warm in evicted {
-                    if let Err(e) = persistence.write_block(warm.block_idx, &warm) {
+                    if let Err(e) = persistence.write_block(&self.table_name, warm.block_idx, &warm) {
                         tracing::warn!(
                             block = warm.block_idx,
                             error = %e,

@@ -10,6 +10,19 @@
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
+/// 集群部署模式
+///
+/// - `coupled`（默认）：传统耦合架构，每节点 = 计算 + 存储 + WAL + Raft
+/// - `disaggregated`：存算分离，本节点角色由是否有本地 path 决定
+///   （有 path = 存储节点；无 path = 计算节点，行级 RPC 转发）
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ClusterMode {
+    #[default]
+    Coupled,
+    Disaggregated,
+}
+
 /// `[cluster]` 配置段
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -22,6 +35,8 @@ pub struct ClusterConfigSection {
     pub replication_factor: usize,
     /// 启用即走分布式路径；未配置 `[cluster]` 段时为 None（单机纯引擎模式）
     pub enabled: bool,
+    /// 部署模式（coupled / disaggregated）
+    pub mode: ClusterMode,
 }
 
 impl Default for ClusterConfigSection {
@@ -31,6 +46,7 @@ impl Default for ClusterConfigSection {
             nodes: Vec::new(),
             replication_factor: 1,
             enabled: false,
+            mode: ClusterMode::default(),
         }
     }
 }

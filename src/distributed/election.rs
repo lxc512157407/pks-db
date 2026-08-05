@@ -212,6 +212,7 @@ impl ElectionManager {
         let last_log_term = term - 1;
 
         let request = RequestVoteRequest {
+            shard_id: self.coordinator.shard_id().0,
             term,
             candidate_id: self.local_id,
             last_log_index,
@@ -251,6 +252,7 @@ impl ElectionManager {
         // 如果请求的 term < 当前 term，拒绝
         if request.term < current_term {
             return RequestVoteResponse {
+                shard_id: request.shard_id,
                 term: current_term,
                 vote_granted: false,
             };
@@ -270,6 +272,7 @@ impl ElectionManager {
 
         let response_term = self.coordinator.current_term();
         RequestVoteResponse {
+            shard_id: request.shard_id,
             term: response_term,
             vote_granted,
         }

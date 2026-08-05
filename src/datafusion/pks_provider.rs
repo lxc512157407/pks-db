@@ -1,19 +1,26 @@
 //! `PksTableProvider` — 把 PKS 存储适配成 DataFusion 数据源。
 //!
-//! 实现 [`TableProvider`]，**只读**消费 `StorageBackend`（通过 `PksDb::storage()` 访问器），
+//! 实现 [`TableProvider`]，**读 + 写**消费 `StorageBackend`（通过 `PksDb::storage()` 访问器），
 //! 不修改任何存储/执行核心。schema 取自 `EntityDef`；scan 全量行后交给 DataFusion 做投影/过滤/聚合。
+//! `insert_into` / `update` / `delete_from` / `truncate` 把 DataFusion DML 落到 PKS 后端，
+//! 让 `INSERT INTO t SELECT ...` 等"DSQP 转译不了的复杂写"也能工作（DataFusion 算 SELECT，
+//! 本 provider 收 RecordBatch → 转 PKS 行 → storage.insert_many）。
 
 use crate::datafusion::arrow_conv::{
-    entity_to_arrow_schema, fields_to_schema, rows_to_record_batch,
+    entity_to_arrow_schema, fields_to_schema, record_batches_to_pk_rows, rows_to_record_batch,
 };
 use crate::entity::{EntityDef, FieldDef};
 use crate::storage::pks_backend::StorageBackend;
 use async_trait::async_trait;
+use datafusion::arrow::array::{Field, Fields, Schema, UInt64Array};
 use datafusion::arrow::datatypes::SchemaRef;
+use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::catalog::{Session, TableProvider};
 use datafusion::common::{DataFusionError, Result, Statistics};
 use datafusion::datasource::MemTable;
+use datafusion::logical_expr::dml::InsertOp;
 use datafusion::logical_expr::{Expr, Operator, TableProviderFilterPushDown, TableType};
+use datafusion::physical_plan::memory::MemoryExec;
 use datafusion::physical_plan::ExecutionPlan;
 use datafusion::scalar::ScalarValue;
 use std::any::Any;
@@ -166,6 +173,282 @@ impl TableProvider for PksTableProvider {
         let mut stats = Statistics::new_unknown(self.schema().as_ref());
         stats.num_rows = num_rows;
         Some(stats)
+    }
+
+    /// DML 写入：把 DataFusion 算好的 RecordBatch 落到 PKS 后端。
+    ///
+    /// DataFusion 已把复杂 SQL（`INSERT INTO t SELECT ... FROM JOIN`）的 SELECT 部分算完，
+    /// 传进来的 `input` plan 执行后产出"要插入的行"。本方法：
+    /// 1. 执行 input plan 收集 RecordBatch（复杂度在此消化，不再有 SQL 层逻辑）
+    /// 2. 按 `entity.primary_key()` 把 batch 转成 `(i64 主键, HashMap 行)`
+    /// 3. 调 `storage.insert_many`（PKS 现有写路径，与 DSQP/CopyEngine 同一条）
+    /// 4. 返回单行 UInt64 "count" plan（DataFusion 契约要求）
+    ///
+    /// **InsertOp 处理**：Append/Replace 都走 insert_many（PKS upsert 语义天然覆盖 Replace）；
+    /// Overwrite 当前按"清空再插"语义实现（先 storage.delete_all 再 insert）。
+    async fn insert_into(
+        &self,
+        state: &dyn Session,
+        input: Arc<dyn ExecutionPlan>,
+        insert_op: InsertOp,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        // 1. 执行 input plan 收集 batch
+        let batches = collect_batches(input, state).await?;
+
+        // 2. 取主键字段名（PKS schema 决定，非来自 batch）
+        let pk_name = self
+            .entity
+            .primary_key()
+            .map(|f| f.name.clone())
+            .ok_or_else(|| {
+                DataFusionError::Execution(format!(
+                    "表 {} 无主键字段定义，无法执行 INSERT（PKS 要求 i64 主键）",
+                    self.table
+                ))
+            })?;
+
+        // 3. batch → (i64 主键, HashMap 行)
+        let rows = record_batches_to_pk_rows(&batches, &pk_name).map_err(DataFusionError::External)?;
+        let count = rows.len() as u64;
+
+        // 4. Overwrite 语义：先清空（PKS 无 truncate-by-key，用 scan+delete 兜底）
+        if matches!(insert_op, InsertOp::Overwrite) {
+            self.truncate_table()?;
+        }
+
+        // 5. 写入（复用 CopyEngine 同款 storage.insert_many 路径）
+        if !rows.is_empty() {
+            self.storage
+                .insert_many(&self.table, &rows)
+                .map_err(|e| DataFusionError::External(format!("PKS insert_many 失败: {e}").into()))?;
+        }
+
+        // 6. 返回单行 count plan
+        Ok(count_plan(count))
+    }
+
+    /// DML 删除：filters 是 DataFusion 解析的 WHERE 条件。
+    ///
+    /// 当前简化实现：把 filters 下推成 DSQP 过滤格式，扫描匹配行，逐行 delete。
+    /// （PKS storage 的 delete 接收主键，不接收条件，故需先 scan 取主键。）
+    async fn delete_from(
+        &self,
+        _state: &dyn Session,
+        filters: Vec<Expr>,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        // filters → 行 → 取每行主键 → storage.delete
+        let push_filters = build_push_filters(&filters);
+        let rows = if !push_filters.is_empty() {
+            self.storage
+                .scan_filtered(&self.table, &push_filters)
+                .map_err(|e| DataFusionError::External(format!("PKS scan_filtered 失败: {e}").into()))?
+        } else {
+            // 无 filter = DELETE FROM t（全删）
+            self.truncate_table()?;
+            return Ok(count_plan(0)); // 行数未知，返回 0（语义上 truncate 不计行数）
+        };
+
+        // 找主键字段下标
+        let pk_name = self
+            .entity
+            .primary_key()
+            .map(|f| f.name.clone())
+            .ok_or_else(|| {
+                DataFusionError::Execution(format!(
+                    "表 {} 无主键，DELETE 无法定位行",
+                    self.table
+                ))
+            })?;
+        let pk_idx = self
+            .entity
+            .fields
+            .iter()
+            .position(|f| f.name == pk_name)
+            .ok_or_else(|| DataFusionError::Execution("主键字段不在 entity.fields 中".into()))?;
+
+        let mut deleted: u64 = 0;
+        for row in &rows {
+            if let Some(pk_val) = row.values.get(pk_idx) {
+                let key = compact_value_to_i64(pk_val);
+                if self.storage.delete(&self.table, key).is_ok() {
+                    deleted += 1;
+                }
+            }
+        }
+        Ok(count_plan(deleted))
+    }
+
+    /// DML 更新：DataFusion 已把 SET + WHERE 解析成 (列, 新值表达式) + filters。
+    ///
+    /// 当前简化实现：scan 匹配行 → 按 assignments 改值 → 用 storage.update 重写。
+    /// assignments 的 Expr 求值复杂（可能含子查询），首版仅支持字面量赋值（`SET col = 123`）。
+    async fn update(
+        &self,
+        _state: &dyn Session,
+        assignments: Vec<(String, Expr)>,
+        filters: Vec<Expr>,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        use datafusion::logical_expr::Expr;
+
+        // assignments → HashMap<列, 新值>（仅字面量）
+        let mut updates: HashMap<String, serde_json::Value> = HashMap::new();
+        for (col, expr) in &assignments {
+            if let Some(v) = expr_to_json_value(expr) {
+                updates.insert(col.clone(), v);
+            } else {
+                return Err(DataFusionError::NotImplemented(format!(
+                    "UPDATE SET {col} = {expr:?}：仅支持字面量赋值（数字/字符串/布尔/NULL）"
+                )));
+            }
+        }
+
+        // scan 匹配行
+        let push_filters = build_push_filters(&filters);
+        let rows = if !push_filters.is_empty() {
+            self.storage
+                .scan_filtered(&self.table, &push_filters)
+                .map_err(|e| DataFusionError::External(format!("PKS scan_filtered 失败: {e}").into()))?
+        } else {
+            self.storage
+                .scan(&self.table)
+                .map_err(|e| DataFusionError::External(format!("PKS scan 失败: {e}").into()))?
+        };
+
+        let pk_name = self
+            .entity
+            .primary_key()
+            .map(|f| f.name.clone())
+            .ok_or_else(|| DataFusionError::Execution(format!("表 {} 无主键", self.table)))?;
+        let pk_idx = self
+            .entity
+            .fields
+            .iter()
+            .position(|f| f.name == pk_name)
+            .ok_or_else(|| DataFusionError::Execution("主键不在 entity.fields".into()))?;
+
+        let mut updated: u64 = 0;
+        for row in &rows {
+            let key = match row.values.get(pk_idx).map(compact_value_to_i64) {
+                Some(k) => k,
+                None => continue,
+            };
+            // 取原行 → 应用更新 → 重写
+            if let Ok(Some(_existing)) = self.storage.get(&self.table, key) {
+                // PKS storage::update 签名：update(table, key, field, value) 单字段
+                // 多字段 UPDATE 循环调（与 executor update 行为一致）
+                for (field, value) in &updates {
+                    let v_str = serde_json::to_string(value).unwrap_or_default();
+                    self.storage
+                        .update(&self.table, key, field, &v_str)
+                        .map_err(|e| {
+                            DataFusionError::External(
+                                format!("PKS update 失败: {e}").into(),
+                            )
+                        })?;
+                }
+                updated += 1;
+            }
+        }
+        Ok(count_plan(updated))
+    }
+
+    /// TRUNCATE：清空全表。
+    async fn truncate(&self, _state: &dyn Session) -> Result<Arc<dyn ExecutionPlan>> {
+        let count = self.storage.count(&self.table).unwrap_or(0) as u64;
+        self.truncate_table()?;
+        Ok(count_plan(count))
+    }
+}
+
+impl PksTableProvider {
+    /// 清空整表（scan 全部主键 → 逐行 delete）。
+    /// PKS storage 无原子 truncate，用此兜底（小表可接受；大表建议用 DROP+CREATE）。
+    fn truncate_table(&self) -> Result<()> {
+        let pk_name = self.entity.primary_key().map(|f| f.name.clone()).ok_or_else(|| {
+            DataFusionError::Execution(format!("表 {} 无主键，无法 truncate", self.table))
+        })?;
+        let pk_idx = self
+            .entity
+            .fields
+            .iter()
+            .position(|f| f.name == pk_name)
+            .ok_or_else(|| DataFusionError::Execution("主键不在 entity.fields".into()))?;
+
+        let rows = self
+            .storage
+            .scan(&self.table)
+            .map_err(|e| DataFusionError::External(format!("PKS scan 失败: {e}").into()))?;
+        for row in &rows {
+            if let Some(pk_val) = row.values.get(pk_idx) {
+                let key = compact_value_to_i64(pk_val);
+                let _ = self.storage.delete(&self.table, key);
+            }
+        }
+        Ok(())
+    }
+}
+
+// ===== DML 辅助函数（模块私有）=====
+
+/// 执行一个 ExecutionPlan，收集所有 RecordBatch。
+async fn collect_batches(
+    plan: Arc<dyn ExecutionPlan>,
+    state: &dyn Session,
+) -> Result<Vec<RecordBatch>> {
+    use datafusion::physical_plan::execute_stream;
+    use futures::TryStreamExt;
+    let stream = execute_stream(plan, state.task_ctx())?;
+    let mut batches = Vec::new();
+    tokio::pin!(stream);
+    while let Some(batch) = stream.try_next().await? {
+        batches.push(batch);
+    }
+    Ok(batches)
+}
+
+/// 构造一个返回单行 UInt64 "count" 的 ExecutionPlan（DML 返回契约）。
+fn count_plan(count: u64) -> Arc<dyn ExecutionPlan> {
+    let schema = Arc::new(Schema::new(vec![Field::new("count", UInt64Array::DATA_TYPE, false)]));
+    let array = Arc::new(UInt64Array::from(vec![count]));
+    let batch = RecordBatch::try_new(schema.clone(), vec![array])
+        .expect("count batch 构造不会失败（单列单行 UInt64）");
+    let partition = vec![vec![batch]];
+    Arc::new(MemoryExec::try_new(&partition, schema, None).expect("MemoryExec 构造不会失败"))
+}
+
+/// `CompactValue` → `i64`（主键提取用）。仅整数类型；其它返回 None。
+fn compact_value_to_i64(v: &crate::storage::pks_backend::CompactValue) -> Option<i64> {
+    use crate::storage::pks_backend::CompactValue;
+    match v {
+        CompactValue::I64(n) => Some(*n),
+        CompactValue::SmallStr(s) => s.as_str().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+/// `Expr` → JSON 值（仅字面量，UPDATE SET col = <字面量> 用）。
+fn expr_to_json_value(expr: &datafusion::logical_expr::Expr) -> Option<serde_json::Value> {
+    use datafusion::logical_expr::Expr;
+    use datafusion::scalar::ScalarValue;
+    match expr {
+        Expr::Literal(scalar, _) => Some(scalar_value_to_json(scalar)),
+        _ => None,
+    }
+}
+
+/// `ScalarValue` → JSON 值。
+fn scalar_value_to_json(s: &ScalarValue) -> serde_json::Value {
+    match s {
+        ScalarValue::Int64(Some(n)) => serde_json::json!(n),
+        ScalarValue::Int32(Some(n)) => serde_json::json!(n),
+        ScalarValue::Float64(Some(n)) => serde_json::json!(n),
+        ScalarValue::Float32(Some(n)) => serde_json::json!(n),
+        ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) | ScalarValue::Utf8View(Some(s)) => {
+            serde_json::json!(s)
+        }
+        ScalarValue::Boolean(Some(b)) => serde_json::json!(b),
+        ScalarValue::Null => serde_json::Value::Null,
+        _ => serde_json::json!(format!("{s}")),
     }
 }
 

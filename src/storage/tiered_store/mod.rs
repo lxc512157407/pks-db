@@ -17,6 +17,7 @@
 //!   - 热点数据永远在 Hot 层，冷数据自动降级
 //!   - 适合嵌入式场景（内存紧张但数据量大）
 
+pub mod backends;
 pub mod config;
 pub mod persistence;
 pub mod store;

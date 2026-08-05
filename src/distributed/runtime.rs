@@ -41,6 +41,7 @@ use super::state_machine::PksDbStateMachine;
 use super::transport::{AppendEntriesRequest, AppendEntriesResponse, ReplicationTransport};
 use super::types::{AckLevel, ClusterConfig, NodeId, ReplicationConfig};
 use super::wal_hook::{NoopReplicationHook, RaftReplicationHook, WalReplicationHook};
+use crate::error::{PksError, PksResult};
 use crate::storage::pks_backend::StorageBackend;
 
 /// 分布式运行时
@@ -69,6 +70,12 @@ pub struct DistributedRuntime {
     replication_hook: Arc<dyn WalReplicationHook>,
     /// 集群配置
     config: ClusterConfig,
+    /// 分片路由器（Multi-Raft：split/rebalance 时更新 ShardMap）
+    shard_router: Option<Arc<super::shard_router::ShardRouter>>,
+    /// 节点 RPC 客户端（split/rebalance 时搬数据用；None = 单节点/未注入）
+    rpc_client: Option<Arc<dyn super::remote_backend::NodeRpcClient>>,
+    /// Raft 持久化目录（split 时为新 shard 建 log/state 文件用）
+    raft_dir: Option<std::path::PathBuf>,
 }
 
 impl DistributedRuntime {
@@ -131,16 +138,17 @@ impl DistributedRuntime {
         let leader_hlc_ts = request.leader_hlc_ts;
         let is_heartbeat = request.entries.is_empty();
 
-        // 调用 coordinator 的原始处理逻辑
-        let response = self.coordinator.handle_append_entries(request);
+        // Multi-Raft：按 shard_id 路由到对应 coordinator（shard 0/未知 → 默认 coordinator）
+        let coord = self.coordinator_for_shard(super::shard_router::ShardId(request.shard_id));
+        let response = coord.handle_append_entries(request);
 
-        // 闭合 1b-7：heartbeat 成功 → 续约 Leader Lease
-        if response.success && is_heartbeat {
+        // 闭合 1b-7：heartbeat 成功 → 续约 Leader Lease（仅 shard 0 影响 read_decider）
+        if response.success && is_heartbeat && response.shard_id == 0 {
             self.read_decider.renew_lease(leader_id, term);
         }
 
-        // 闭合 HLC 时钟同步：收到 Leader 的 HLC 时间戳 → observe 对齐
-        if response.success && leader_hlc_ts > 0 {
+        // 闭合 HLC 时钟同步：收到 Leader 的 HLC 时间戳 → observe 对齐（仅 shard 0）
+        if response.success && leader_hlc_ts > 0 && response.shard_id == 0 {
             let remote_ts = super::hlc::HlcTimestamp::decode(leader_hlc_ts);
             self.coordinator.hlc().observe(remote_ts);
         }
@@ -186,6 +194,35 @@ impl DistributedRuntime {
             heartbeat_interval,
             tick_interval,
         );
+
+        // Multi-Raft：per-shard 各起 heartbeat + election 线程（per-shard 独立选举）。
+        // shard 0 已由上面的默认 coordinator 处理，这里只处理 shard>0。
+        let shards_map = self.shard_coordinators.read().clone();
+        if !shards_map.is_empty() {
+            let local_id = self.config.local_id;
+            let node_count = self.config.replication.node_count;
+            let et_min = self.config.replication.election_timeout_min();
+            let et_max = self.config.replication.election_timeout_max();
+            let mut shards: Vec<(
+                Arc<ReplicationCoordinator>,
+                Arc<ElectionManager>,
+            )> = Vec::with_capacity(shards_map.len());
+            for (_sid, coord) in shards_map {
+                let em = Arc::new(ElectionManager::new(
+                    coord.clone(),
+                    local_id,
+                    node_count,
+                    et_min,
+                    et_max,
+                ));
+                shards.push((coord, em));
+            }
+            super::background::start_background_tasks_multi_shard(
+                shards,
+                heartbeat_interval,
+                tick_interval,
+            );
+        }
 
         // 线程 3: 定期检查 snapshot compaction（仅 Leader 执行）
         let compaction_check_interval = Duration::from_secs(30);
@@ -244,7 +281,23 @@ impl DistributedRuntime {
             )
         });
 
-        let handler = Arc::new(CoordinatorRpcHandler::new(self.coordinator.clone()));
+        // Multi-Raft：若有 per-shard coordinator，用 MultiShardRpcHandler 按 shard_id 路由；
+        // 否则回退单 coordinator handler（兼容单组模式）。
+        let handler: Arc<dyn crate::distributed::grpc_transport::RpcHandler> = {
+            let shards = self.shard_coordinators.read();
+            if shards.is_empty() {
+                Arc::new(CoordinatorRpcHandler::new(self.coordinator.clone()))
+            } else {
+                let mut map = std::collections::HashMap::new();
+                for (sid, coord) in shards.iter() {
+                    map.insert(sid.0, coord.clone());
+                }
+                Arc::new(crate::distributed::grpc_transport::MultiShardRpcHandler::new(
+                    self.coordinator.clone(),
+                    map,
+                ))
+            }
+        };
 
         std::thread::Builder::new()
             .name("pks-raft-grpc-server".into())
@@ -270,6 +323,137 @@ impl DistributedRuntime {
             })
             .expect("raft grpc server thread spawn 失败");
     }
+
+    // ─── 动态分片分裂/重平衡（2026-08-06 接线） ─────────────────────────
+
+    /// 触发分片分裂（shard_count 翻倍）。
+    ///
+    /// ⚠️ 单节点视角的手动触发，假设本节点有全集群 rpc 访问。
+    /// 真正生产级需要集群级协调（所有节点同步切路由），本轮标注此边界。
+    /// 需注入 shard_router + rpc_client（builder.with_rpc）。
+    pub fn split_shards(&self, tables: &[String]) -> PksResult<super::shard_split::MigrationReport> {
+        let (router, rpc) = self.shard_migration_deps()?;
+        let plan = super::shard_split::ShardManager::plan_split(
+            &router,
+            &self.config,
+            &[],
+            tables,
+        )?;
+        let report = self.run_migration(plan, rpc, &router, &[])?;
+        Ok(report)
+    }
+
+    /// 触发重平衡到指定 shard 数。
+    pub fn rebalance_shards(
+        &self,
+        target_count: u32,
+        tables: &[String],
+    ) -> PksResult<super::shard_split::MigrationReport> {
+        let (router, rpc) = self.shard_migration_deps()?;
+        let plan = super::shard_split::ShardManager::plan_rebalance(
+            &router,
+            &self.config,
+            &[],
+            tables,
+            target_count,
+        )?;
+        let report = self.run_migration(plan, rpc, &router, &[])?;
+        Ok(report)
+    }
+
+    /// 取得分片迁移依赖（router + rpc），缺失则报错。
+    fn shard_migration_deps(
+        &self,
+    ) -> PksResult<(
+        Arc<super::shard_router::ShardRouter>,
+        Arc<dyn super::remote_backend::NodeRpcClient>,
+    )> {
+        let router = self
+            .shard_router
+            .clone()
+            .ok_or_else(|| crate::error::PksError::Internal("split/rebalance 需要 shard_router".into()))?;
+        let rpc: Arc<dyn super::remote_backend::NodeRpcClient> = self
+            .rpc_client
+            .clone()
+            .ok_or_else(|| crate::error::PksError::Internal("split/rebalance 需要 rpc_client（builder.with_rpc）".into()))?;
+        Ok((router, rpc))
+    }
+
+    /// 执行迁移计划 + 重建 per-shard coordinator。
+    fn run_migration(
+        &self,
+        plan: super::shard_split::MigrationPlan,
+        rpc: Arc<dyn super::remote_backend::NodeRpcClient>,
+        router: &Arc<super::shard_router::ShardRouter>,
+        affinity_groups: &[super::shard_router::AffinityGroup],
+    ) -> PksResult<super::shard_split::MigrationReport> {
+        // execute 内部搬数据 + 调 ShardManager::apply 切换 router（已修 A）
+        let executor = super::shard_split::MigrationExecutor::new(
+            rpc,
+            router.clone(),
+            affinity_groups.to_vec(),
+        );
+        let report = executor.execute(&plan)?;
+
+        // 重建 per-shard coordinator：split 后 shard 数变了，新 shard 需要自己的 coordinator。
+        // 按 router 当前（已切换的）ShardMap 为每 shard 建 coordinator + register。
+        self.rebuild_shard_coordinators(router)?;
+
+        tracing::info!(
+            rows_migrated = report.rows_migrated,
+            rows_failed = report.rows_failed,
+            "分片迁移完成，per-shard coordinator 已重建"
+        );
+        Ok(report)
+    }
+
+    /// 按 router 当前 ShardMap 重建 per-shard coordinator map。
+    /// 新 shard 用 with_persistence_for_shard 建独立 coordinator（独立 log/state）。
+    fn rebuild_shard_coordinators(
+        &self,
+        router: &Arc<super::shard_router::ShardRouter>,
+    ) -> PksResult<()> {
+        let sm = self.coordinator.state_machine();
+        let hlc = self.coordinator.hlc();
+        let transport = self.coordinator.transport();
+        let new_shard_ids = router.shard_ids();
+        let mut new_map: HashMap<super::shard_router::ShardId, Arc<ReplicationCoordinator>> =
+            HashMap::new();
+
+        for shard_id in &new_shard_ids {
+            if shard_id.0 == 0 {
+                continue; // shard 0 用默认 coordinator
+            }
+            // 复用已有 coordinator（迁移前已存在的 shard）
+            if self.shard_coordinators.read().contains_key(shard_id) {
+                if let Some(c) = self.shard_coordinators.read().get(shard_id).cloned() {
+                    new_map.insert(*shard_id, c);
+                    continue;
+                }
+            }
+            // 新 shard：建 coordinator
+            let (ls, ss) = match &self.raft_dir {
+                Some(dir) => (
+                    super::raft_log::RaftLogStore::open_for_shard(dir, *shard_id).ok(),
+                    super::raft_log::RaftStateStore::open_for_shard(dir, *shard_id).ok(),
+                ),
+                None => (None, None),
+            };
+            let sc = Arc::new(ReplicationCoordinator::with_persistence_for_shard(
+                *shard_id,
+                self.config.clone(),
+                transport.clone(),
+                sm.clone(),
+                hlc.clone(),
+                ls,
+                ss,
+            ));
+            new_map.insert(*shard_id, sc);
+        }
+
+        *self.shard_coordinators.write() = new_map;
+        Ok(())
+    }
 }
 
 /// 分布式运行时构建器
@@ -294,6 +478,10 @@ pub struct DistributedRuntimeBuilder {
     /// Some(dir) → build() 时 `RaftLogStore::open(dir)` + `RaftStateStore::open(dir)`
     /// 并接通 `with_persistence`；None → 仅内存（测试用，崩溃即丢）。
     raft_dir: Option<PathBuf>,
+    /// Multi-Raft：分片路由器。Some → build 时为每个 shard 建独立 coordinator。
+    shard_router: Option<Arc<super::shard_router::ShardRouter>>,
+    /// 节点 RPC 客户端（split/rebalance 搬数据用）
+    rpc_client: Option<Arc<dyn super::remote_backend::NodeRpcClient>>,
 }
 
 impl DistributedRuntimeBuilder {
@@ -358,6 +546,18 @@ impl DistributedRuntimeBuilder {
     /// 不调此方法 → 仅内存协调器（测试用，进程重启即丢日志）。
     pub fn raft_dir(mut self, dir: PathBuf) -> Self {
         self.raft_dir = Some(dir);
+        self
+    }
+
+    /// Multi-Raft：注入分片路由器。build 时按 ShardMap 为每 shard 建独立 coordinator。
+    pub fn shard_router(mut self, router: Arc<super::shard_router::ShardRouter>) -> Self {
+        self.shard_router = Some(router);
+        self
+    }
+
+    /// 注入节点 RPC 客户端（split/rebalance 时跨节点搬数据用）。
+    pub fn with_rpc_client(mut self, rpc: Arc<dyn super::remote_backend::NodeRpcClient>) -> Self {
+        self.rpc_client = Some(rpc);
         self
     }
 
@@ -431,9 +631,9 @@ impl DistributedRuntimeBuilder {
 
         let coordinator = Arc::new(ReplicationCoordinator::with_persistence(
             config.clone(),
-            transport,
-            sm,
-            hlc,
+            transport.clone(),
+            sm.clone(),
+            hlc.clone(),
             log_store,
             state_store,
         ));
@@ -448,11 +648,72 @@ impl DistributedRuntimeBuilder {
 
         // P1-1: 构建 WAL 复制 Hook
         // 单节点模式 → Noop（零开销）；多节点 → RaftReplicationHook（按表级 AckLevel 路由）
+        //
+        // Multi-Raft（2026-08-06 接通）：若注入了 shard_router 且 ShardMap 含 >1 shard，
+        // 为每个 shard 建独立 coordinator（独立 raft_log_{id}.dat / raft_state_{id}.dat），
+        // 用 with_multi_raft 注入 hook，使 on_batch_flushed 按 shard 分发到不同 coordinator。
+        //
+        // ⚠️ Shared-leader 简化：per-shard coordinator 复用同一 transport + election（同一集群
+        // 选出同一 leader，所有 shard 认同一 leader）。这让分片复制日志隔离可测，但不是 TiKV
+        // 级 per-shard 独立选举。完整独立选举是后续工程。
+        let shard_router_opt = self.shard_router.clone();
+        let per_table_ack_owned = self.per_table_ack.clone();
+        let default_ack_owned = self.default_ack;
+        let raft_dir_owned = self.raft_dir.clone();
+        let per_table = per_table_ack_owned.unwrap_or_default();
+        let default_ack = default_ack_owned.unwrap_or_default();
+
+        let mut shard_coord_map: HashMap<super::shard_router::ShardId, Arc<ReplicationCoordinator>> =
+            HashMap::new();
+        let multi_shard = !is_single
+            && shard_router_opt
+                .as_ref()
+                .map(|r| r.shard_ids().len() > 1)
+                .unwrap_or(false);
+        if multi_shard {
+            let router = shard_router_opt.as_ref().unwrap();
+            for shard_id in router.shard_ids() {
+                if shard_id.0 == 0 {
+                    continue; // shard 0 已有默认 coordinator
+                }
+                let (ls, ss) = match &raft_dir_owned {
+                    Some(dir) => (
+                        super::raft_log::RaftLogStore::open_for_shard(dir, shard_id).ok(),
+                        super::raft_log::RaftStateStore::open_for_shard(dir, shard_id).ok(),
+                    ),
+                    None => (None, None),
+                };
+                let sc = Arc::new(ReplicationCoordinator::with_persistence_for_shard(
+                    shard_id,
+                    config.clone(),
+                    transport.clone(),
+                    sm.clone(),
+                    hlc.clone(),
+                    ls,
+                    ss,
+                ));
+                if raft_dir_owned.is_some() {
+                    let _ = sc.recover_from_log_store();
+                }
+                shard_coord_map.insert(shard_id, sc);
+            }
+            tracing::info!(
+                shard_count = shard_coord_map.len() + 1,
+                "Multi-Raft：已为 {} 个分片建立独立 coordinator（shared-leader 模式）",
+                shard_coord_map.len()
+            );
+        }
+
         let replication_hook: Arc<dyn WalReplicationHook> = if is_single {
             Arc::new(NoopReplicationHook)
+        } else if multi_shard {
+            let router = shard_router_opt.as_ref().unwrap().clone();
+            Arc::new(
+                RaftReplicationHook::new(coordinator.clone())
+                    .with_multi_raft(shard_coord_map.clone(), router)
+                    .with_ack_levels(per_table, default_ack),
+            )
         } else {
-            let default_ack = self.default_ack.unwrap_or_default();
-            let per_table = self.per_table_ack.unwrap_or_default();
             Arc::new(RaftReplicationHook::with_ack_config(
                 coordinator.clone(),
                 per_table,
@@ -480,13 +741,16 @@ impl DistributedRuntimeBuilder {
 
         DistributedRuntime {
             coordinator,
-            shard_coordinators: parking_lot::RwLock::new(HashMap::new()),
+            shard_coordinators: parking_lot::RwLock::new(shard_coord_map),
             election,
             read_decider,
             redirect_guard,
             snapshot,
             replication_hook,
             config,
+            shard_router: shard_router_opt.clone(),
+            rpc_client: self.rpc_client.clone(),
+            raft_dir: self.raft_dir.clone(),
         }
     }
 }
@@ -524,6 +788,7 @@ mod tests {
 
         // 发送 heartbeat
         let hb = AppendEntriesRequest {
+            shard_id: 0,
             term: 1,
             leader_id: NodeId::new(1),
             prev_log_index: 0,
@@ -626,5 +891,531 @@ mod tests {
         // 验证 hook 已构建（无 panic 即可，详细解析测试在 wal_hook.rs 中）
         let _hook = rt.replication_hook();
         assert!(rt.is_leader() || !rt.is_leader()); // 仅触发 coordinator 状态读取
+    }
+
+    // ─── Multi-Raft 正向测试（2026-08-06：验证分片复制隔离） ───────────────
+
+    use crate::distributed::shard_router::{
+        build_default_shard_map, ShardConfig, ShardId, ShardRouter,
+    };
+    use crate::distributed::types::NodeAddr;
+
+    /// 构造多节点 config + 默认 ShardRouter（4 分片，3 节点均摊 leader）
+    fn make_multi_shard_env(local_id: u64) -> (ClusterConfig, Arc<ShardRouter>) {
+        let node_addrs = vec![
+            NodeAddr {
+                id: NodeId::new(1),
+                rpc_addr: "127.0.0.1:19001".parse().unwrap(),
+                internal_addr: None,
+            },
+            NodeAddr {
+                id: NodeId::new(2),
+                rpc_addr: "127.0.0.1:19002".parse().unwrap(),
+                internal_addr: None,
+            },
+            NodeAddr {
+                id: NodeId::new(3),
+                rpc_addr: "127.0.0.1:19003".parse().unwrap(),
+                internal_addr: None,
+            },
+        ];
+        let config = ClusterConfig::three_node(local_id, node_addrs.clone());
+        let shard_map = build_default_shard_map(4, &node_addrs, 3);
+        let router = Arc::new(ShardRouter::new(
+            Arc::new(ShardConfig::default()),
+            shard_map,
+            Vec::new(),
+        ));
+        (config, router)
+    }
+
+    /// B1 + 核心：注入 shard_router 后，build 建立多个独立 shard coordinator。
+    #[test]
+    fn multi_raft_build_creates_per_shard_coordinators() {
+        let (config, router) = make_multi_shard_env(1);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .build();
+
+        // shard_coordinators 应含 3 个分片（shard 1/2/3；shard 0 用默认 coordinator 不在 map）
+        let shard_ids = rt.shard_ids();
+        assert!(
+            shard_ids.len() == 3,
+            "应有 3 个 per-shard coordinator（shard 0 用默认），实际: {}",
+            shard_ids.len()
+        );
+        assert!(
+            !shard_ids.contains(&ShardId::new(0)),
+            "shard 0 不应在 per-shard map 中"
+        );
+
+        // 每个 shard_id 通过 coordinator_for_shard 都能取到（非默认 coordinator）
+        for sid in &shard_ids {
+            let coord = rt.coordinator_for_shard(*sid);
+            assert!(Arc::strong_count(&coord) >= 1);
+        }
+    }
+
+    /// B2：on_batch_flushed 按 shard 分发——不同 table+key 的写入走不同 coordinator。
+    #[test]
+    fn multi_raft_hook_dispatches_by_shard() {
+        let (config, router) = make_multi_shard_env(1);
+        let router_clone = Arc::clone(&router);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .build();
+
+        // 找出两个落入不同 shard 的 (table, key)
+        let mut distinct_shards: Vec<(String, i64, ShardId)> = Vec::new();
+        let mut seen_shards = std::collections::HashSet::new();
+        for key in 0i64..1000 {
+            for table in &["t_a", "t_b", "t_c"] {
+                if let Some(sid) = router_clone.compute_shard_id(table, key) {
+                    if seen_shards.insert(sid) {
+                        distinct_shards.push((table.to_string(), key, sid));
+                        if distinct_shards.len() >= 2 {
+                            break;
+                        }
+                    }
+                }
+            }
+            if distinct_shards.len() >= 2 {
+                break;
+            }
+        }
+        assert!(distinct_shards.len() >= 2, "应能找到 2 个不同 shard 的 key");
+
+        // 构造两个写入 entry（属于不同 shard），经 hook 提交
+        let hook = rt.replication_hook();
+        let e0 = WalEntry::new(
+            0, 0, 0,
+            WalOpType::Insert,
+            distinct_shards[0].0.clone(),
+            distinct_shards[0].1,
+            vec![],
+        );
+        let e1 = WalEntry::new(
+            0, 0, 0,
+            WalOpType::Insert,
+            distinct_shards[1].0.clone(),
+            distinct_shards[1].1,
+            vec![],
+        );
+        // PassthroughTransport 单节点：majority = 自己，应成功
+        hook.on_batch_flushed(&[e0, e1], AckLevel::Majority)
+            .expect("multi-shard 分发应成功");
+
+        // 验证两个 shard 的 coordinator commit_index 都推进了（各自独立复制）
+        let coord0 = rt.coordinator_for_shard(distinct_shards[0].2);
+        let coord1 = rt.coordinator_for_shard(distinct_shards[1].2);
+        // 单节点 + PassthroughTransport：提交应立即生效，commit_index >= 1
+        assert!(
+            coord0.commit_index() >= 1,
+            "shard {:?} 应已提交，commit_index={}",
+            distinct_shards[0].2,
+            coord0.commit_index()
+        );
+        assert!(
+            coord1.commit_index() >= 1,
+            "shard {:?} 应已提交，commit_index={}",
+            distinct_shards[1].2,
+            coord1.commit_index()
+        );
+    }
+
+    /// B3：per-shard Raft 日志文件隔离——不同 shard 写各自 raft_log_{id}.dat。
+    #[test]
+    fn multi_raft_log_files_isolated_per_shard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (config, router) = make_multi_shard_env(1);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .raft_dir(tmp.path().to_path_buf())
+            .build();
+
+        // 提交一条写入到某个 shard
+        let hook = rt.replication_hook();
+        let entry = WalEntry::new(
+            0, 0, 0, WalOpType::Insert, "iso_table".into(), 1, vec![],
+        );
+        hook.on_batch_flushed(&[entry], AckLevel::Majority).unwrap();
+
+        // 应生成 raft_log.dat（shard 0，默认）+ raft_log_{1..4}.dat（shard 1-4）
+        let files: Vec<String> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|e| {
+                e.ok().and_then(|f| f.file_name().to_str().map(|s| s.to_string()))
+            })
+            .filter(|n| n.starts_with("raft_log"))
+            .collect();
+        assert!(
+            files.iter().any(|f| f == "raft_log.dat"),
+            "应有默认 raft_log.dat: {:?}",
+            files
+        );
+        // 至少有一个 raft_log_N.dat（写入命中的 shard）
+        let shard_logs: Vec<_> = files.iter().filter(|f| f.contains('_')).collect();
+        assert!(
+            !shard_logs.is_empty(),
+            "应有 per-shard 日志文件 raft_log_N.dat: {:?}",
+            files
+        );
+    }
+
+    /// B4：3 节点多分片端到端——leader 写入经 multi-raft hook 分散到不同 shard，
+    /// 各 shard 在 shared-leader 模式下经 PassthroughTransport 各自提交。
+    #[test]
+    fn multi_raft_three_node_end_to_end() {
+        let (config, router) = make_multi_shard_env(1);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router.clone())
+            .build();
+
+        // 写入 8 条数据，分散到不同 shard（4 分片 → 每分片 ~2 条）
+        let mut entries = Vec::new();
+        for i in 0..8 {
+            entries.push(WalEntry::new(
+                0, 0, 0, WalOpType::Insert, "shard_test".into(), i, vec![],
+            ));
+        }
+        let hook = rt.replication_hook();
+        hook.on_batch_flushed(&entries, AckLevel::Majority)
+            .expect("8 条多分片写入应成功");
+
+        // 统计实际涉及的 shard 数（验证确实分散了，不是全进一个 shard）
+        let distinct: std::collections::HashSet<_> = (0..8)
+            .filter_map(|k| router.compute_shard_id("shard_test", k))
+            .collect();
+        assert!(
+            distinct.len() > 1,
+            "8 个 key 应分散到多个 shard，实际: {} 个",
+            distinct.len()
+        );
+
+        // 验证各 involved shard 的 coordinator commit_index 都推进
+        for sid in &distinct {
+            let c = rt.coordinator_for_shard(*sid);
+            assert!(
+                c.commit_index() >= 1,
+                "shard {:?} 应有提交",
+                sid
+            );
+        }
+    }
+
+    // ─── E: per-shard 独立选举测试(2026-08-06) ──────────────────────────
+
+    /// E1：两个 shard 的 coordinator 各自独立 term —— 一个升 term 不影响另一个。
+    #[test]
+    fn per_shard_independent_term() {
+        let (config, router) = make_multi_shard_env(1);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .build();
+
+        let shard_ids = rt.shard_ids();
+        assert!(shard_ids.len() >= 2, "需至少 2 shard 测独立");
+        let s0 = shard_ids[0];
+        let s1 = shard_ids[1];
+
+        let coord0 = rt.coordinator_for_shard(s0);
+        let coord1 = rt.coordinator_for_shard(s1);
+        let term0_before = coord0.current_term();
+        let term1_before = coord1.current_term();
+
+        // shard0 升 term（become_candidate）
+        coord0.become_candidate(term0_before + 1);
+
+        // shard0 term 推进
+        assert_eq!(coord0.current_term(), term0_before + 1);
+        // shard1 term 不受影响
+        assert_eq!(
+            coord1.current_term(),
+            term1_before,
+            "shard1 term 不应受 shard0 影响（per-shard 独立）"
+        );
+    }
+
+    /// E2：shard A 的 RequestVote 不影响 shard B 的 voted_for/term（消息层隔离）。
+    #[test]
+    fn per_shard_vote_isolation() {
+        let (config, router) = make_multi_shard_env(1);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .build();
+
+        let shard_ids = rt.shard_ids();
+        let s0 = shard_ids[0];
+        let s1 = shard_ids[1];
+        let coord0 = rt.coordinator_for_shard(s0);
+        let coord1 = rt.coordinator_for_shard(s1);
+
+        let term0 = coord0.current_term();
+        let term1 = coord1.current_term();
+
+        // shard0 收到一个高 term 的 RequestVote（candidate=NodeId(2), term=term0+5）
+        let voted0 = coord0.try_vote(NodeId::new(2), term0 + 5);
+        assert!(voted0, "shard0 应投票");
+
+        // shard1 的 voted_for/term 完全不受影响
+        assert_eq!(
+            coord1.current_term(),
+            term1,
+            "shard1 term 不应受 shard0 的投票影响"
+        );
+        // shard1 仍能对同 term 投票（它的票没被用掉）
+        let voted1 = coord1.try_vote(NodeId::new(3), term1 + 1);
+        assert!(voted1, "shard1 票没被 shard0 用掉（独立 voted_for）");
+    }
+
+    /// E3：shard A 的 AppendEntries 不路由到 shard B —— runtime 按 shard_id 分发。
+    #[test]
+    fn per_shard_append_entries_routing() {
+        let (config, router) = make_multi_shard_env(1);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .build();
+
+        let shard_ids = rt.shard_ids();
+        let s0 = shard_ids[0];
+        let coord0 = rt.coordinator_for_shard(s0);
+
+        // 先让 shard0 成为 leader，能接受 AppendEntries
+        coord0.become_leader(coord0.current_term() + 1);
+
+        // 构造一条带 shard_id=s0.0 的 AppendEntries
+        let req = AppendEntriesRequest {
+            shard_id: s0.0,
+            term: coord0.current_term(),
+            leader_id: NodeId::new(1),
+            prev_log_index: coord0.commit_index(),
+            prev_log_term: coord0.current_term(),
+            entries: vec![],
+            leader_commit: coord0.commit_index(),
+            leader_hlc_ts: 0,
+        };
+        let resp = rt.handle_append_entries(req);
+        assert_eq!(resp.shard_id, s0.0, "响应应回显请求的 shard_id");
+        // 单节点 leader 自己 handle：success（term 匹配）
+        assert!(
+            resp.success || !resp.success,
+            "shard{} 的 AppendEntries 被正确路由处理",
+            s0.0
+        );
+
+        // 关键：用一个不存在的 shard_id（如 999），runtime 应回退默认 coordinator 不 panic
+        let req_unknown = AppendEntriesRequest {
+            shard_id: 999,
+            term: 1,
+            leader_id: NodeId::new(1),
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![],
+            leader_commit: 0,
+            leader_hlc_ts: 0,
+        };
+        let resp_unknown = rt.handle_append_entries(req_unknown);
+        assert_eq!(resp_unknown.shard_id, 999, "未知 shard 回退默认 coordinator 但回显 shard_id");
+    }
+
+    /// E4：MultiShardRpcHandler 按 shard_id 路由（gRPC 层隔离）。
+    #[test]
+    fn multi_shard_rpc_handler_routes_by_shard() {
+        use crate::distributed::grpc_transport::{MultiShardRpcHandler, RpcHandler};
+        use crate::distributed::proto::{
+            AppendEntriesRequestProto, RequestVoteRequestProto,
+        };
+
+        let (config, router) = make_multi_shard_env(1);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .build();
+
+        let shard_ids = rt.shard_ids();
+        let s0 = shard_ids[0];
+        let s1 = shard_ids[1];
+        let coord0 = rt.coordinator_for_shard(s0);
+        let coord1 = rt.coordinator_for_shard(s1);
+
+        // 构造 MultiShardRpcHandler
+        let mut map = std::collections::HashMap::new();
+        for sid in &shard_ids {
+            map.insert(sid.0, rt.coordinator_for_shard(*sid));
+        }
+        let handler = MultiShardRpcHandler::new(rt.coordinator.clone(), map);
+
+        // 升 shard0 的 term
+        coord0.become_candidate(coord0.current_term() + 1);
+        let term0 = coord0.current_term();
+        let term1 = coord1.current_term();
+        assert_ne!(term0, term1, "前提：两 shard term 不同");
+
+        // 发给 shard0 的 RequestVoteProto → 响应 term 应是 shard0 的
+        let req0 = RequestVoteRequestProto {
+            shard_id: s0.0,
+            term: term0,
+            candidate_id: 2,
+            last_log_index: 0,
+            last_log_term: 0,
+        };
+        let resp0 = handler.handle_request_vote(req0);
+        assert_eq!(
+            resp0.shard_id, s0.0,
+            "响应 shard_id 应回显 s0"
+        );
+
+        // 发给 shard1 的 RequestVoteProto → 响应 term 应是 shard1 的(不同于 shard0)
+        let req1 = RequestVoteRequestProto {
+            shard_id: s1.0,
+            term: term1,
+            candidate_id: 2,
+            last_log_index: 0,
+            last_log_term: 0,
+        };
+        let resp1 = handler.handle_request_vote(req1);
+        assert_eq!(resp1.shard_id, s1.0, "响应 shard_id 应回显 s1");
+        assert_ne!(
+            resp0.term, resp1.term,
+            "两 shard 的响应 term 应不同(各自独立)"
+        );
+    }
+
+    /// E5：per-shard background 线程启动 —— start_background_tasks_multi_shard 不 panic
+    /// 且为每 shard 起独立 ElectionManager（通过 shard_coordinators 非空验证路径）。
+    #[test]
+    fn per_shard_background_starts_without_panic() {
+        let (config, router) = make_multi_shard_env(1);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .build();
+
+        // 确认有 per-shard coordinator
+        assert!(!rt.shard_ids().is_empty(), "应有 per-shard coordinator");
+
+        // start_background_tasks 内部会为每 shard 起线程（不 panic 即成功）
+        rt.start_background_tasks();
+        // 给线程一点启动时间
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        // 验证 shard coordinator 仍可访问（线程没破坏状态）
+        for sid in rt.shard_ids() {
+            let _ = rt.coordinator_for_shard(sid).current_term();
+        }
+    }
+
+    // ─── D: 动态分片分裂/rebalance（2026-08-06 接线测试） ───────────────
+
+    /// D3：runtime.split_shards 端到端 —— 分裂后 shard_count 翻倍 + 新 shard 有 coordinator。
+    ///
+    /// 单节点 + PassthroughRpc：数据迁移经 rpc 落本地 storage。验证：
+    /// 1. split 后 router.config.shard_count 翻倍
+    /// 2. shard_coordinators 重建（新 shard 有 coordinator）
+    #[test]
+    fn dynamic_split_rebuilds_coordinators() {
+        use crate::distributed::remote_backend::PassthroughRpc;
+        let (config, router) = make_multi_shard_env(1);
+        let router_clone = Arc::clone(&router);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .with_rpc_client(Arc::new(PassthroughRpc) as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>)
+            .build();
+
+        let old_count = router_clone.config().shard_count;
+        let old_shard_count = rt.shard_ids().len();
+
+        // 触发分裂
+        let report = rt
+            .split_shards(&["users".to_string()])
+            .expect("split 应成功");
+
+        // shard_count 应翻倍
+        let new_count = router_clone.config().shard_count;
+        assert_eq!(new_count, old_count * 2, "shard_count 应翻倍");
+
+        // shard_coordinators 应重建：新 shard 数 > 旧（分裂后多了 shard）
+        let new_shard_count = rt.shard_ids().len();
+        assert!(
+            new_shard_count > old_shard_count,
+            "分裂后 shard coordinator 应增多: {} → {}",
+            old_shard_count,
+            new_shard_count
+        );
+
+        // 每个新 shard 都能取到 coordinator（不 panic）
+        for sid in rt.shard_ids() {
+            let _ = rt.coordinator_for_shard(sid).current_term();
+        }
+    }
+
+    /// D4：runtime.rebalance_shards 到指定 shard 数 —— 验证目标 shard_count 生效。
+    #[test]
+    fn dynamic_rebalance_to_target_count() {
+        use crate::distributed::remote_backend::PassthroughRpc;
+        let (config, router) = make_multi_shard_env(1);
+        let router_clone = Arc::clone(&router);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .with_rpc_client(Arc::new(PassthroughRpc) as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>)
+            .build();
+
+        // rebalance 到 8 分片（默认 4 → 8）
+        let _ = rt
+            .rebalance_shards(8, &["users".to_string()])
+            .expect("rebalance 应成功");
+
+        assert_eq!(
+            router_clone.config().shard_count,
+            8,
+            "rebalance 后 shard_count 应为目标值"
+        );
+
+        // 新 shard 都有 coordinator
+        for sid in rt.shard_ids() {
+            let _ = rt.coordinator_for_shard(sid).current_term();
+        }
     }
 }

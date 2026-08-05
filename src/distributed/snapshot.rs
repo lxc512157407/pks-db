@@ -80,6 +80,7 @@ impl SnapshotManager {
             // 说明 Follower 落后太多，需要 InstallSnapshot
             if match_idx < snapshot.last_included_index {
                 let request = InstallSnapshotRequest {
+                    shard_id: self.coordinator.shard_id().0,
                     term: stats.current_term,
                     leader_id: self.coordinator.known_leader().unwrap_or(NodeId::new(0)),
                     last_included_index: snapshot.last_included_index,

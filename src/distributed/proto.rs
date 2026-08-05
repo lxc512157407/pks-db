@@ -152,6 +152,8 @@ impl TryFrom<RaftLogEntryProto> for RaftLogEntry {
 
 #[derive(Clone, PartialEq, Message)]
 pub struct AppendEntriesRequestProto {
+    #[prost(uint32, tag = "8")]
+    pub shard_id: u32,
     #[prost(uint64, tag = "1")]
     pub term: u64,
     /// NodeId as u64
@@ -173,6 +175,7 @@ pub struct AppendEntriesRequestProto {
 impl From<&AppendEntriesRequest> for AppendEntriesRequestProto {
     fn from(r: &AppendEntriesRequest) -> Self {
         Self {
+            shard_id: r.shard_id,
             term: r.term,
             leader_id: r.leader_id.0,
             prev_log_index: r.prev_log_index,
@@ -193,6 +196,7 @@ impl TryFrom<AppendEntriesRequestProto> for AppendEntriesRequest {
             entries.push(e.try_into()?);
         }
         Ok(Self {
+            shard_id: p.shard_id,
             term: p.term,
             leader_id: NodeId(p.leader_id),
             prev_log_index: p.prev_log_index,
@@ -206,6 +210,8 @@ impl TryFrom<AppendEntriesRequestProto> for AppendEntriesRequest {
 
 #[derive(Clone, PartialEq, Message)]
 pub struct AppendEntriesResponseProto {
+    #[prost(uint32, tag = "4")]
+    pub shard_id: u32,
     #[prost(uint64, tag = "1")]
     pub term: u64,
     #[prost(bool, tag = "2")]
@@ -217,6 +223,7 @@ pub struct AppendEntriesResponseProto {
 impl From<&AppendEntriesResponse> for AppendEntriesResponseProto {
     fn from(r: &AppendEntriesResponse) -> Self {
         Self {
+            shard_id: r.shard_id,
             term: r.term,
             success: r.success,
             match_index: r.match_index,
@@ -227,6 +234,7 @@ impl From<&AppendEntriesResponse> for AppendEntriesResponseProto {
 impl From<AppendEntriesResponseProto> for AppendEntriesResponse {
     fn from(p: AppendEntriesResponseProto) -> Self {
         Self {
+            shard_id: p.shard_id,
             term: p.term,
             success: p.success,
             match_index: p.match_index,
@@ -238,6 +246,8 @@ impl From<AppendEntriesResponseProto> for AppendEntriesResponse {
 
 #[derive(Clone, PartialEq, Message)]
 pub struct RequestVoteRequestProto {
+    #[prost(uint32, tag = "5")]
+    pub shard_id: u32,
     #[prost(uint64, tag = "1")]
     pub term: u64,
     #[prost(uint64, tag = "2")]
@@ -251,6 +261,7 @@ pub struct RequestVoteRequestProto {
 impl From<&RequestVoteRequest> for RequestVoteRequestProto {
     fn from(r: &RequestVoteRequest) -> Self {
         Self {
+            shard_id: r.shard_id,
             term: r.term,
             candidate_id: r.candidate_id.0,
             last_log_index: r.last_log_index,
@@ -262,6 +273,7 @@ impl From<&RequestVoteRequest> for RequestVoteRequestProto {
 impl From<RequestVoteRequestProto> for RequestVoteRequest {
     fn from(p: RequestVoteRequestProto) -> Self {
         Self {
+            shard_id: p.shard_id,
             term: p.term,
             candidate_id: NodeId(p.candidate_id),
             last_log_index: p.last_log_index,
@@ -272,6 +284,8 @@ impl From<RequestVoteRequestProto> for RequestVoteRequest {
 
 #[derive(Clone, PartialEq, Message)]
 pub struct RequestVoteResponseProto {
+    #[prost(uint32, tag = "3")]
+    pub shard_id: u32,
     #[prost(uint64, tag = "1")]
     pub term: u64,
     #[prost(bool, tag = "2")]
@@ -281,6 +295,7 @@ pub struct RequestVoteResponseProto {
 impl From<&RequestVoteResponse> for RequestVoteResponseProto {
     fn from(r: &RequestVoteResponse) -> Self {
         Self {
+            shard_id: r.shard_id,
             term: r.term,
             vote_granted: r.vote_granted,
         }
@@ -290,6 +305,7 @@ impl From<&RequestVoteResponse> for RequestVoteResponseProto {
 impl From<RequestVoteResponseProto> for RequestVoteResponse {
     fn from(p: RequestVoteResponseProto) -> Self {
         Self {
+            shard_id: p.shard_id,
             term: p.term,
             vote_granted: p.vote_granted,
         }
@@ -300,6 +316,8 @@ impl From<RequestVoteResponseProto> for RequestVoteResponse {
 
 #[derive(Clone, PartialEq, Message)]
 pub struct InstallSnapshotRequestProto {
+    #[prost(uint32, tag = "7")]
+    pub shard_id: u32,
     #[prost(uint64, tag = "1")]
     pub term: u64,
     #[prost(uint64, tag = "2")]
@@ -317,6 +335,7 @@ pub struct InstallSnapshotRequestProto {
 impl From<&InstallSnapshotRequest> for InstallSnapshotRequestProto {
     fn from(r: &InstallSnapshotRequest) -> Self {
         Self {
+            shard_id: r.shard_id,
             term: r.term,
             leader_id: r.leader_id.0,
             last_included_index: r.last_included_index,
@@ -330,6 +349,7 @@ impl From<&InstallSnapshotRequest> for InstallSnapshotRequestProto {
 impl From<InstallSnapshotRequestProto> for InstallSnapshotRequest {
     fn from(p: InstallSnapshotRequestProto) -> Self {
         Self {
+            shard_id: p.shard_id,
             term: p.term,
             leader_id: NodeId(p.leader_id),
             last_included_index: p.last_included_index,
@@ -342,19 +362,27 @@ impl From<InstallSnapshotRequestProto> for InstallSnapshotRequest {
 
 #[derive(Clone, PartialEq, Message)]
 pub struct InstallSnapshotResponseProto {
+    #[prost(uint32, tag = "2")]
+    pub shard_id: u32,
     #[prost(uint64, tag = "1")]
     pub term: u64,
 }
 
 impl From<&InstallSnapshotResponse> for InstallSnapshotResponseProto {
-    fn from(r: &InstallSnapshotResponse) -> Self {
-        Self { term: r.term }
+    fn from(p: &InstallSnapshotResponse) -> Self {
+        Self {
+            shard_id: p.shard_id,
+            term: p.term,
+        }
     }
 }
 
 impl From<InstallSnapshotResponseProto> for InstallSnapshotResponse {
     fn from(p: InstallSnapshotResponseProto) -> Self {
-        Self { term: p.term }
+        Self {
+            shard_id: p.shard_id,
+            term: p.term,
+        }
     }
 }
 
@@ -395,6 +423,7 @@ mod tests {
     #[test]
     fn append_entries_roundtrip() {
         let req = AppendEntriesRequest {
+            shard_id: 0,
             term: 5,
             leader_id: NodeId(1),
             prev_log_index: 10,
@@ -424,6 +453,7 @@ mod tests {
     #[test]
     fn request_vote_roundtrip() {
         let req = RequestVoteRequest {
+            shard_id: 0,
             term: 3,
             candidate_id: NodeId(2),
             last_log_index: 100,
@@ -440,6 +470,7 @@ mod tests {
     #[test]
     fn vote_response_roundtrip() {
         let resp = RequestVoteResponse {
+            shard_id: 0,
             term: 5,
             vote_granted: true,
         };
@@ -453,6 +484,7 @@ mod tests {
     #[test]
     fn install_snapshot_roundtrip() {
         let req = InstallSnapshotRequest {
+            shard_id: 0,
             term: 7,
             leader_id: NodeId(1),
             last_included_index: 100,

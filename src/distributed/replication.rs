@@ -348,9 +348,19 @@ impl ReplicationCoordinator {
         self.config.read().replication.is_single_node()
     }
 
-    /// HLC 时钟引用（供 runtime 做 peer 时钟对齐）
+    /// HLC 时钟引用（供 runtime 做 peer 时钟对齐 / split 重建 coordinator）
     pub fn hlc(&self) -> &Arc<HlcClock> {
         &self.hlc
+    }
+
+    /// 传输层引用（split 重建 per-shard coordinator 时复用）
+    pub fn transport(&self) -> &Arc<dyn ReplicationTransport> {
+        &self.transport
+    }
+
+    /// 状态机引用（split 重建 per-shard coordinator 时复用）
+    pub fn state_machine(&self) -> &Arc<dyn RaftStateMachine> {
+        &self.state_machine
     }
 
     /// 当前已知的 Leader 节点 ID（Follower 视角）
@@ -381,6 +391,7 @@ impl ReplicationCoordinator {
         // 1. 检查 term
         if request.term < inner.current_term {
             return super::transport::InstallSnapshotResponse {
+                shard_id: request.shard_id,
                 term: inner.current_term,
             };
         }
@@ -418,6 +429,7 @@ impl ReplicationCoordinator {
         }
 
         super::transport::InstallSnapshotResponse {
+            shard_id: request.shard_id,
             term: response_term,
         }
     }
@@ -756,6 +768,7 @@ impl ReplicationCoordinator {
         let leader_commit = self.inner.lock().commit_index;
 
         let request = AppendEntriesRequest {
+            shard_id: self.shard_id.0,
             term,
             leader_id: self.config.read().local_id,
             prev_log_index,
@@ -901,6 +914,7 @@ impl ReplicationCoordinator {
         // 1. 检查 term
         if request.term < inner.current_term {
             return AppendEntriesResponse {
+                shard_id: request.shard_id,
                 term: inner.current_term,
                 success: false,
                 match_index: inner.commit_index,
@@ -951,6 +965,7 @@ impl ReplicationCoordinator {
         // 简化：如果 prev_log_index <= commit_index，视为匹配
         if !prev_ok {
             return AppendEntriesResponse {
+                shard_id: request.shard_id,
                 term: self.inner.lock().current_term,
                 success: false,
                 match_index: self.inner.lock().commit_index,
@@ -974,6 +989,7 @@ impl ReplicationCoordinator {
                         "Follower Apply 失败"
                     );
                     return AppendEntriesResponse {
+                        shard_id: request.shard_id,
                         term: self.inner.lock().current_term,
                         success: false,
                         match_index: 0,
@@ -992,6 +1008,7 @@ impl ReplicationCoordinator {
         }
 
         AppendEntriesResponse {
+            shard_id: request.shard_id,
             term: self.inner.lock().current_term,
             success: true,
             match_index,
@@ -1147,6 +1164,7 @@ impl ReplicationCoordinator {
 
         let mut ack_count = 1; // 自己算一票
         let request = AppendEntriesRequest {
+            shard_id: self.shard_id.0,
             term,
             leader_id,
             prev_log_index: next_index.saturating_sub(1),

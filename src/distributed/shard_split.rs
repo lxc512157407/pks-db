@@ -448,6 +448,11 @@ impl MigrationExecutor {
             "迁移执行完成"
         );
 
+        // 关键正确性：搬完数据后必须切换路由表（ShardMap + ShardConfig）。
+        // 否则新写入仍走旧路由 → 数据不一致（搬到新 shard 但写入落旧 shard）。
+        // ShardManager::apply 原子更新 router 的 shard_map + config。
+        ShardManager::apply(&self.router, plan);
+
         Ok(report)
     }
 }

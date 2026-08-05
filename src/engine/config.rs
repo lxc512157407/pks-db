@@ -133,6 +133,10 @@ impl PksDb {
             localizing: dashmap::DashSet::new(),
             cache_manager,
             ttl_manager,
+            #[cfg(feature = "datafusion-integration")]
+            txn_session_registry: Arc::new(
+                crate::datafusion::txn_session_registry::TxnSessionRegistry::new(),
+            ),
             #[cfg(feature = "distributed")]
             distributed: None,
             #[cfg(feature = "distributed")]
@@ -141,6 +145,8 @@ impl PksDb {
             cxl_pool: None,
             #[cfg(feature = "distributed")]
             cdc_manager: None,
+            #[cfg(feature = "distributed")]
+            compute_node: None,
         };
         db.apply_config(&config)?;
         // F8/F18: 与 open_path 共用 recover_from_disk，恢复 entity_graph / 向量索引 / AUTO_ID。

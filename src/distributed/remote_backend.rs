@@ -118,6 +118,41 @@ pub trait NodeRpcClient: Send + Sync {
 
     /// 转发 Rollback 请求到目标节点（2PC Phase 2）
     fn remote_rollback(&self, target: NodeId, txn_id: &str) -> PksResult<()>;
+
+    /// 存算分离：转发冷块读取到存储节点（计算节点 → 存储节点）。
+    ///
+    /// 返回 postcard 序列化的 WarmBlock bytes；`handle` 是 write_block 时存储节点
+    /// 返回的不透明 token（对 SharedWal 是 LSN bytes）。
+    /// 默认实现返回不支持，仅存算分离部署需要实现。
+    fn remote_fetch_block(
+        &self,
+        target: NodeId,
+        table: &str,
+        block_idx: usize,
+        handle: &[u8],
+    ) -> PksResult<Vec<u8>> {
+        let _ = (target, table, block_idx, handle);
+        Err(PksError::ConfigError(
+            "remote_fetch_block 未配置：当前 RPC 客户端不支持存算分离冷块读取".into(),
+        ))
+    }
+
+    /// 存算分离：转发冷块写入到存储节点（计算节点 evict → 存储节点落盘）。
+    ///
+    /// `warm_bytes` 是 postcard 序列化的 WarmBlock；返回存储节点分配的不透明 handle。
+    /// 默认实现返回不支持。
+    fn remote_store_block(
+        &self,
+        target: NodeId,
+        table: &str,
+        block_idx: usize,
+        warm_bytes: &[u8],
+    ) -> PksResult<Vec<u8>> {
+        let _ = (target, table, block_idx, warm_bytes);
+        Err(PksError::ConfigError(
+            "remote_store_block 未配置：当前 RPC 客户端不支持存算分离冷块写入".into(),
+        ))
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────────────────

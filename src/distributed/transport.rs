@@ -19,6 +19,8 @@ use super::types::{NodeId, RaftLogEntry};
 /// AppendEntries RPC 请求
 #[derive(Debug, Clone)]
 pub struct AppendEntriesRequest {
+    /// 分片 ID（Multi-Raft：每个 shard 独立 Raft 组；0 = 默认/单组兼容）
+    pub shard_id: u32,
     /// Leader 的任期号
     pub term: u64,
     /// Leader ID
@@ -40,7 +42,9 @@ pub struct AppendEntriesRequest {
 /// AppendEntries RPC 响应
 #[derive(Debug, Clone)]
 pub struct AppendEntriesResponse {
-    /// 响应方的当前任期号（用于 Leader 发现自己已过时）
+    /// 分片 ID（回显请求的 shard_id）
+    pub shard_id: u32,
+    /// 响方的当前任期号（用于 Leader 发现自己已过时）
     pub term: u64,
     /// 是否成功（prevLogIndex/prevLogTerm 匹配）
     pub success: bool,
@@ -51,6 +55,8 @@ pub struct AppendEntriesResponse {
 /// RequestVote RPC 请求
 #[derive(Debug, Clone)]
 pub struct RequestVoteRequest {
+    /// 分片 ID（Multi-Raft：每个 shard 独立选举）
+    pub shard_id: u32,
     /// 候选人的任期号
     pub term: u64,
     /// 候选人 ID
@@ -64,6 +70,8 @@ pub struct RequestVoteRequest {
 /// RequestVote RPC 响应
 #[derive(Debug, Clone)]
 pub struct RequestVoteResponse {
+    /// 分片 ID（回显请求的 shard_id）
+    pub shard_id: u32,
     /// 响应方的当前任期号
     pub term: u64,
     /// 是否投票
@@ -73,6 +81,8 @@ pub struct RequestVoteResponse {
 /// InstallSnapshot RPC 请求（日志压缩后新节点全量同步）
 #[derive(Debug, Clone)]
 pub struct InstallSnapshotRequest {
+    /// 分片 ID（Multi-Raft：每个 shard 独立快照）
+    pub shard_id: u32,
     /// Leader 的任期号
     pub term: u64,
     /// Leader ID
@@ -90,6 +100,8 @@ pub struct InstallSnapshotRequest {
 /// InstallSnapshot RPC 响应
 #[derive(Debug, Clone)]
 pub struct InstallSnapshotResponse {
+    /// 分片 ID（回显请求的 shard_id）
+    pub shard_id: u32,
     /// 响应方的当前任期号
     pub term: u64,
 }
@@ -195,6 +207,7 @@ impl ReplicationTransport for PassthroughTransport {
             .map(|e| e.index)
             .unwrap_or(request.prev_log_index);
         Ok(AppendEntriesResponse {
+            shard_id: request.shard_id,
             term: request.term,
             success: true,
             match_index,
@@ -207,6 +220,7 @@ impl ReplicationTransport for PassthroughTransport {
         request: RequestVoteRequest,
     ) -> Result<RequestVoteResponse, TransportError> {
         Ok(RequestVoteResponse {
+            shard_id: request.shard_id,
             term: request.term,
             vote_granted: true,
         })
@@ -218,6 +232,7 @@ impl ReplicationTransport for PassthroughTransport {
         request: InstallSnapshotRequest,
     ) -> Result<InstallSnapshotResponse, TransportError> {
         Ok(InstallSnapshotResponse {
+            shard_id: request.shard_id,
             term: request.term,
         })
     }
@@ -382,6 +397,7 @@ mod tests {
     fn passthrough_append_entries_success() {
         let transport = PassthroughTransport;
         let req = AppendEntriesRequest {
+            shard_id: 0,
             term: 1,
             leader_id: NodeId::new(1),
             prev_log_index: 0,
@@ -405,6 +421,7 @@ mod tests {
     fn passthrough_request_vote_granted() {
         let transport = PassthroughTransport;
         let req = RequestVoteRequest {
+            shard_id: 0,
             term: 1,
             candidate_id: NodeId::new(1),
             last_log_index: 0,
@@ -420,6 +437,7 @@ mod tests {
         let result = transport.append_entries(
             NodeId::new(2),
             AppendEntriesRequest {
+                shard_id: 0,
                 term: 1,
                 leader_id: NodeId::new(1),
                 prev_log_index: 0,

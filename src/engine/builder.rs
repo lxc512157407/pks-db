@@ -32,12 +32,25 @@ pub struct PksDbBuilder {
     /// Phase 3: 无状态计算节点模式（true = 不持有本地 WAL/存储，全部转发）
     #[cfg(feature = "distributed")]
     stateless_mode: bool,
+    /// Phase 3: 计算节点的分片路由器（with_stateless_compute 注入）
+    #[cfg(feature = "distributed")]
+    shard_router: Option<Arc<crate::distributed::shard_router::ShardRouter>>,
+    /// Phase 3: 计算节点 ID（with_stateless_compute 可设，默认从 cluster 推导）
+    #[cfg(feature = "distributed")]
+    compute_node_id: Option<crate::distributed::types::NodeId>,
+    /// Phase 3: 集群部署模式（从 pks.toml [cluster].mode 读，决定存算分离角色）
+    #[cfg(feature = "distributed")]
+    cluster_mode: crate::config::ClusterMode,
     /// Phase 4: CXL 内存池（None = 未启用 CXL）
     #[cfg(feature = "distributed")]
     cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
-    /// Phase 3: TieredStore 冷分层持久化后端（SharedWalBlockPersistence）
-    #[cfg(feature = "distributed")]
+    /// 冷分层持久化后端（LocalFile / ObjectStore / SharedWal / Remote）
+    ///
+    /// 默认：本地有 path 时自动用 LocalFileBlockPersistence（消除原 None 死路径）。
+    /// 分布式模式下由 with_block_persistence 注入 SharedWalBlockPersistence。
     block_persistence: Option<Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>>,
+    /// `[storage]` 段配置（冷层后端选择），从 pks.toml 加载
+    storage_config: crate::config::StorageConfig,
     /// CDC 变更数据捕获管理器
     #[cfg(feature = "distributed")]
     cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
@@ -62,9 +75,15 @@ impl PksDbBuilder {
             #[cfg(feature = "distributed")]
             stateless_mode: false,
             #[cfg(feature = "distributed")]
-            cxl_pool: None,
+            shard_router: None,
             #[cfg(feature = "distributed")]
+            compute_node_id: None,
+            #[cfg(feature = "distributed")]
+            cluster_mode: crate::config::ClusterMode::default(),
+            #[cfg(feature = "distributed")]
+            cxl_pool: None,
             block_persistence: None,
+            storage_config: crate::config::StorageConfig::default(),
             #[cfg(feature = "distributed")]
             cdc_manager: None,
         }
@@ -88,9 +107,15 @@ impl PksDbBuilder {
             #[cfg(feature = "distributed")]
             stateless_mode: false,
             #[cfg(feature = "distributed")]
-            cxl_pool: None,
+            shard_router: None,
             #[cfg(feature = "distributed")]
+            compute_node_id: None,
+            #[cfg(feature = "distributed")]
+            cluster_mode: crate::config::ClusterMode::default(),
+            #[cfg(feature = "distributed")]
+            cxl_pool: None,
             block_persistence: None,
+            storage_config: crate::config::StorageConfig::default(),
             #[cfg(feature = "distributed")]
             cdc_manager: None,
         }
@@ -120,14 +145,41 @@ impl PksDbBuilder {
         self
     }
 
-    /// Phase 3: 注入共享 WAL（启用存算分离模式）
+    /// 注入共享 WAL（存储节点 + 计算节点都用，不等于无状态）。
     ///
-    /// 传入 `SharedWal` 后，PksDb 将使用共享日志服务而非本地 GroupCommitWal。
-    /// 需同时启用 `distributed` feature。
+    /// 语义拆分（2026-08-06）：`with_shared_wal` 只注入共享日志服务，不再自动进
+    /// 无状态模式——存储节点也用 SharedWal（Raft 共识）但它有持久化本地存储。
+    /// 要进无状态计算节点模式，需显式调 `with_stateless_compute`。
     #[cfg(feature = "distributed")]
     pub fn with_shared_wal(mut self, wal: Arc<dyn crate::distributed::shared_wal::SharedWal>) -> Self {
         self.shared_wal = Some(wal);
+        self
+    }
+
+    /// 查询当前部署模式（供 main.rs 决定是否走计算节点路径）。
+    /// 默认 Coupled；从 pks.toml [cluster].mode 加载。
+    #[cfg(feature = "distributed")]
+    pub fn cluster_mode(&self) -> crate::config::ClusterMode {
+        self.cluster_mode
+    }
+
+    /// Phase 3: 显式进无状态计算节点模式（存算分离）。
+    ///
+    /// 传入 RPC 客户端 + 分片路由器后，build() 会：
+    /// - 用 EmptyStorageBackend 占位（无本地 PaxTable）
+    /// - 组装 RemoteShardBackend 作 PksDb.storage（行级 RPC 转发到存储节点）
+    /// - 构造 StatelessComputeNode 存入 PksDb（build 后可 start()）
+    /// - 不注入 block_persistence（计算节点无 PaxTable，不 evict 冷块）
+    #[cfg(feature = "distributed")]
+    pub fn with_stateless_compute(
+        mut self,
+        rpc: Arc<dyn crate::distributed::remote_backend::NodeRpcClient>,
+        shard_router: Arc<crate::distributed::shard_router::ShardRouter>,
+    ) -> Self {
         self.stateless_mode = true;
+        self.rpc_client = Some(rpc);
+        // shard_router 复用 transport 字段不合适，单独存
+        self.shard_router = Some(shard_router);
         self
     }
 
@@ -141,11 +193,10 @@ impl PksDbBuilder {
         self
     }
 
-    /// Phase 3: 注入 TieredStore 冷分层持久化后端（SharedWalBlockPersistence）。
+    /// 注入冷分层持久化后端（覆盖默认 LocalFile）。
     ///
-    /// 传入后，PaxBackend 创建的每个 PaxTable 都会自动获得此 persistence，
-    /// Warm 层淘汰块时序列化写入 SharedWal，避免数据丢失。
-    #[cfg(feature = "distributed")]
+    /// 分布式模式传入 SharedWalBlockPersistence；存算分离计算节点传入 RemoteBlockPersistence；
+    /// 对象存储模式由 builder 内部按 `[storage].cold_tier = "object_store"` 自动注入。
     pub fn with_block_persistence(
         mut self,
         persistence: Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>,
@@ -198,6 +249,8 @@ impl PksDbBuilder {
                     match crate::config::PksConfig::load(&cfg_path) {
                         Ok(config) => {
                             self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+                            // 冷层后端配置（[storage] 段，所有 feature 下生效）
+                            self.storage_config = config.storage.clone();
                             // G1: [cluster] 段 → ClusterConfig（仅 distributed feature 下生效）
                             #[cfg(feature = "distributed")]
                             if self.cluster_config.is_none() {
@@ -209,6 +262,11 @@ impl PksDbBuilder {
                                     );
                                     self.cluster_config = Some(cluster);
                                 }
+                            }
+                            // Phase 3: 捕获部署模式（coupled / disaggregated）
+                            #[cfg(feature = "distributed")]
+                            {
+                                self.cluster_mode = config.cluster.mode;
                             }
                         }
                         Err(e) => {
@@ -232,8 +290,58 @@ impl PksDbBuilder {
         #[cfg(not(feature = "distributed"))]
         let local_storage = self.create_storage()?;
 
-        // Phase 3: 将 block_persistence 注入 PaxBackend（如果已配置）
+        // 冷层持久化后端注入。无 stateless（存算分离计算节点无本地存储）时：
+        //   - 用户显式 with_block_persistence → 用之（分布式 SharedWal / 对象存储等）
+        //   - 否则按 [storage].cold_tier 配置自动选择默认
+        //   - 都未指定且本地有 path → LocalFileBlockPersistence（消除原 None 死路径）
         #[cfg(feature = "distributed")]
+        let is_stateless = self.stateless_mode;
+        #[cfg(not(feature = "distributed"))]
+        let is_stateless = false;
+
+        if !is_stateless && self.block_persistence.is_none() {
+            use crate::config::ColdTierBackend as Ctb;
+            self.block_persistence = match self.storage_config.cold_tier {
+                // 用户显式指定对象存储
+                Ctb::ObjectStore => {
+                    #[cfg(feature = "object-store")]
+                    {
+                        Some(Arc::new(
+                            crate::storage::tiered_store::backends::ObjectStoreBlockPersistence::from_config(
+                                &self.storage_config.object_store,
+                            )
+                            .map_err(|e| PksError::ConfigError(e))?,
+                        ))
+                    }
+                    #[cfg(not(feature = "object-store"))]
+                    {
+                        return Err(PksError::ConfigError(
+                            "[storage].cold_tier = \"object_store\" 需启用 object-store feature".into(),
+                        ));
+                    }
+                }
+                // SharedWal / Rpc 由分布式代码路径用 with_block_persistence 显式注入；
+                // 若走到这里说明未注入，保持 None（分布式接线由下游 runtime 负责）。
+                Ctb::SharedWal | Ctb::Rpc => None,
+                // 默认：本地有 path → LocalFile；纯内存无 path → None
+                Ctb::LocalFile => {
+                    if let Some(ref path) = self.path {
+                        match crate::storage::tiered_store::backends::LocalFileBlockPersistence::new(
+                            path.join("cold"),
+                        ) {
+                            Ok(p) => Some(p.into_arc()),
+                            Err(e) => {
+                                tracing::warn!(error = %e, "创建 LocalFileBlockPersistence 失败，冷层回退 None");
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    }
+                }
+            };
+        }
+
         if let Some(ref persistence) = self.block_persistence {
             if let Some(pax_backend) = local_storage.as_any().downcast_ref::<crate::storage::pax_backend::PaxBackend>() {
                 pax_backend.inject_block_persistence(Arc::clone(persistence));
@@ -300,12 +408,25 @@ impl PksDbBuilder {
             if let Some(ref path) = self.path {
                 rt_builder = rt_builder.raft_dir(path.clone());
             }
-            let runtime = rt_builder.build();
-
-            // 3. 从 runtime 获取 hook（含表级 AckLevel 配置）
-            let hook = runtime.replication_hook();
-
-            // 4. 选择 RPC 客户端（用户注入 > 默认值）
+            // Multi-Raft：多节点模式自动建默认 ShardMap（4 分片，按节点数均摊 leader）
+            // 注入 shard_router → runtime build 为每 shard 建独立 coordinator。
+            // 单节点模式跳过（无意义）。计算节点模式(stateless)也跳过（不复制）。
+            if !is_single && !self.stateless_mode {
+                use crate::distributed::shard_router::{
+                    build_default_shard_map, ShardConfig, ShardRouter,
+                };
+                let shard_nodes: Vec<crate::distributed::types::NodeAddr> =
+                    cluster_config.nodes.clone();
+                let shard_map =
+                    build_default_shard_map(4, &shard_nodes, cluster_config.replication.node_count);
+                let router = Arc::new(ShardRouter::new(
+                    Arc::new(ShardConfig::default()),
+                    shard_map,
+                    Vec::new(),
+                ));
+                rt_builder = rt_builder.shard_router(router);
+            }
+            // 4. 选择 RPC 客户端（用户注入 > 默认值）—— 提前到 build 前，注入 runtime 供 split/rebalance
             let rpc: Arc<dyn crate::distributed::remote_backend::NodeRpcClient> =
                 if let Some(c) = self.rpc_client.take() {
                     c
@@ -318,6 +439,11 @@ impl PksDbBuilder {
                     Arc::new(GrpcNodeClient::new(&cluster_config))
                         as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>
                 };
+            rt_builder = rt_builder.with_rpc_client(rpc.clone());
+            let runtime = rt_builder.build();
+
+            // 3. 从 runtime 获取 hook（含表级 AckLevel 配置）
+            let hook = runtime.replication_hook();
 
             // 5. 用 RemoteShardBackend 包装原始 storage
             //    - 多节点：构造 ShardRouter + TwoPhaseCoordinator，注入分片路由 + 跨分片 2PC
@@ -408,8 +534,60 @@ impl PksDbBuilder {
         #[cfg(not(feature = "distributed"))]
         let wrapped_storage: Arc<dyn StorageBackend> = local_storage;
 
+        // Phase 3: 无状态计算节点模式 → 构造 StatelessComputeNode，其 storage_backend() 作 PksDb.storage
         #[cfg(feature = "distributed")]
-        let mut db = PksDb::from_components(wrapped_storage, self.registry, self.path, self.shared_wal, self.cxl_pool, self.cdc_manager)?;
+        let compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>> =
+            if self.stateless_mode {
+                if let (Some(rpc), Some(router)) = (self.rpc_client.take(), self.shard_router.take()) {
+                    let node_id = self.compute_node_id.unwrap_or_else(|| {
+                        self.cluster_config
+                            .as_ref()
+                            .map(|c| c.local_id)
+                            .unwrap_or(crate::distributed::types::NodeId(1))
+                    });
+                    // 计算节点用 SharedWal（如注入）做增量重放预热；无 SharedWal 时用本地 PalfWal 占位
+                    let wal = self.shared_wal.take().unwrap_or_else(|| {
+                        Arc::new(crate::distributed::shared_wal::PalfWal::new(
+                            node_id.0 as u32, true,
+                        ))
+                    });
+                    let node = Arc::new(
+                        crate::distributed::stateless_compute::StatelessComputeNode::new(
+                            node_id, wal, rpc, router,
+                        ),
+                    );
+                    // 用 StatelessComputeNode 的 storage_backend()（RemoteShardBackend）覆盖 local_storage
+                    let _ = local_storage; // 原 EmptyStorageBackend 已在 node 内部重建
+                    // 覆盖：stateless 模式下 wrapped_storage 应来自 compute_node
+                    Some(node)
+                } else {
+                    tracing::warn!("stateless_mode=true 但未提供 rpc/shard_router，回退非计算节点模式");
+                    None
+                }
+            } else {
+                None
+            };
+
+        // stateless 模式：storage 取自 StatelessComputeNode.storage_backend()
+        #[cfg(feature = "distributed")]
+        let final_storage: Arc<dyn StorageBackend> = if let Some(ref cn) = compute_node {
+            cn.storage_backend()
+        } else {
+            wrapped_storage
+        };
+        #[cfg(not(feature = "distributed"))]
+        let final_storage = wrapped_storage;
+
+        #[cfg(feature = "distributed")]
+        let mut db = PksDb::from_components(
+            final_storage,
+            self.registry,
+            self.path,
+            self.shared_wal,
+            self.cxl_pool,
+            self.cdc_manager,
+            compute_node,
+        )?;
         #[cfg(not(feature = "distributed"))]
         let mut db = PksDb::from_components(wrapped_storage, self.registry, self.path)?;
 

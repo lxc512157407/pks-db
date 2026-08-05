@@ -35,6 +35,13 @@ fn extract_object_name(obj_name: &ObjectName) -> String {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SqlRequest {
     pub sql: String,
+    /// 跨请求 SQL 事务：None=自动提交（每请求独立 context），
+    /// Some(id)=继续指定事务（从 TxnSessionRegistry 取专属 context）。
+    ///
+    /// BEGIN 时不传（服务端生成新 txn_id 并返回），BEGIN 之后的所有语句都要带上返回的 txn_id，
+    /// 直到 COMMIT/ROLLBACK。
+    #[serde(default)]
+    pub transaction_id: Option<String>,
 }
 
 /// SQL 查询响应

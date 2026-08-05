@@ -248,6 +248,8 @@ pub fn delete_schedule(db: &PksDb, rule_id: &str) -> PksResult<bool> {
     // 兼容迁移：先尝试新 stable_str_key，失败则回退旧 hash_key
     let key = stable_str_key(rule_id);
     if storage.delete(SYS_MIGRATION_SCHEDULES, key).is_err() {
+        // hash_key 已 #[deprecated]，此回退是刻意保留的旧数据兼容路径
+        #[allow(deprecated)]
         storage.delete(SYS_MIGRATION_SCHEDULES, hash_key(rule_id))?;
     }
     Ok(true)
@@ -546,7 +548,12 @@ async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) {
 
 // ===== 辅助函数 =====
 
-/// 旧版字节求和 hash（已弃用，仅用于 delete_schedule 兼容旧数据）。
+/// 旧版字节求和 hash（🟠-6：已弃用，仅用于 delete_schedule 兼容旧数据回退）。
+///
+/// **不要用于新代码**：字节求和易碰撞（"ab"=="ba"）。新写入一律用 `stable_str_key`（SipHash）。
+/// 此函数保留是为了删除旧数据残留的 key（`delete_schedule` 先尝试新 key，失败回退此函数）。
+/// 待确认所有部署的 SYS_MIGRATION_SCHEDULES 已迁移到新 key 后，可删除此函数及其调用。
+#[deprecated(note = "use stable_str_key for new keys; retained only for legacy data compat in delete_schedule")]
 fn hash_key(s: &str) -> i64 {
     s.bytes()
         .map(|b| b as i64)

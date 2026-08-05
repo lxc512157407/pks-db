@@ -13,6 +13,9 @@ fn main() {
     }
     #[cfg(feature = "http-server")]
     {
+        if run_compute_node_mode(&args) {
+            return;
+        }
         if run_server_mode(&args) {
             return;
         }
@@ -38,6 +41,160 @@ fn run_mcp_mode(args: &[String]) -> bool {
     let server = pks_db::mcp::McpServer::new(db);
     server.serve();
     true
+}
+
+/// Phase 3: 无状态计算节点模式（存算分离）
+///
+/// 触发：`--compute-node` 显式参数，或 pks.toml `[cluster].mode = "disaggregated"`
+/// 且本节点未配置 --data-dir（无本地存储 = 计算节点角色）。
+///
+/// 流程：
+/// 1. 从 --data-dir/pks.toml 读 [cluster] 配置
+/// 2. 构造 GrpcNodeClient（转发 DML 到存储节点）+ ShardRouter
+/// 3. PksDbBuilder::with_stateless_compute(rpc, router).build()
+/// 4. compute_node.start()（增量重放预热缓存，若有 local_cache）
+/// 5. serve_http（与存储节点同一 HTTP API，但读写经 RPC 透明转发）
+#[cfg(feature = "http-server")]
+fn run_compute_node_mode(args: &[String]) -> bool {
+    use pks_db::engine::PksDbBuilder;
+
+    let explicit = args.iter().any(|a| a == "--compute-node");
+    let data_dir = parse_data_dir(args).or_else(|| std::env::var("PKS_DATA_DIR").ok());
+    let server_arg = args.iter().find(|a| a.starts_with("--server")).map(|s| s.as_str());
+    let addr_str: String = server_arg
+        .and_then(|s| parse_http_addr(s, args).map(|x| x.to_string()))
+        .or_else(|| std::env::var("PKS_SERVER_HOST").ok())
+        .unwrap_or_else(|| "127.0.0.1:3000".to_string());
+    let addr: std::net::SocketAddr = addr_str.parse().unwrap_or_else(|e| {
+        eprintln!("致命错误: 无效的 --server 地址 '{}': {}", addr_str, e);
+        std::process::exit(1);
+    });
+
+    // 从 pks.toml 读 [cluster] 配置（计算节点也需要知道集群拓扑）
+    let cfg_path = data_dir
+        .as_deref()
+        .map(std::path::Path::new)
+        .map(|d| d.join("pks.toml"))
+        .or_else(|| {
+            // 无 data_dir 时尝试当前目录 / PKS_CONFIG_PATH
+            std::env::var("PKS_CONFIG_PATH").ok().map(std::path::PathBuf::from)
+        });
+
+    let cluster_cfg = match cfg_path.as_ref().filter(|p| p.exists()) {
+        Some(p) => match pks_db::config::PksConfig::load(p) {
+            Ok(c) => c.cluster,
+            Err(e) => {
+                eprintln!("致命错误: 加载 {} 失败: {}", p.display(), e);
+                std::process::exit(1);
+            }
+        },
+        None => {
+            if explicit {
+                eprintln!("致命错误: --compute-node 需要 pks.toml 配置集群拓扑（[cluster] 段）");
+                std::process::exit(1);
+            }
+            return false; // 非显式且无配置 → 不是计算节点模式
+        }
+    };
+
+    // 判定角色：显式 --compute-node，或 disaggregated 模式且无 data_dir（无本地存储）
+    #[cfg(feature = "distributed")]
+    {
+        use pks_db::config::ClusterMode;
+        let is_compute = explicit
+            || (cluster_cfg.mode == ClusterMode::Disaggregated && data_dir.is_none());
+        if !is_compute {
+            return false;
+        }
+        if !cluster_cfg.enabled {
+            eprintln!("致命错误: 计算节点模式需 [cluster].enabled = true");
+            std::process::exit(1);
+        }
+
+        let runtime_cluster = match cluster_cfg.to_cluster_config() {
+            Some(c) => c,
+            None => {
+                eprintln!("致命错误: [cluster] 配置非法，无法转换为运行时配置");
+                std::process::exit(1);
+            }
+        };
+
+        // 构造 RPC 客户端（DSQP JSON over HTTP 转发到存储节点）
+        let rpc: std::sync::Arc<dyn pks_db::distributed::remote_backend::NodeRpcClient> =
+            std::sync::Arc::new(pks_db::distributed::grpc_node_client::GrpcNodeClient::new(
+                &runtime_cluster,
+            ));
+
+        // 构造分片路由器（按 [cluster].nodes 建默认 shard map）
+        use pks_db::distributed::shard_router::{
+            build_default_shard_map, ShardConfig, ShardRouter,
+        };
+        let shard_nodes: Vec<pks_db::distributed::types::NodeAddr> = runtime_cluster
+            .nodes
+            .iter()
+            .map(|n| pks_db::distributed::types::NodeAddr {
+                id: n.id,
+                rpc_addr: n.rpc_addr,
+                internal_addr: None,
+            })
+            .collect();
+        let shard_map = build_default_shard_map(4, &shard_nodes, runtime_cluster.replication.node_count);
+        let router = std::sync::Arc::new(ShardRouter::new(
+            std::sync::Arc::new(ShardConfig::default()),
+            shard_map,
+            Vec::new(),
+        ));
+
+        let mut builder = PksDbBuilder::memory().with_stateless_compute(rpc, router);
+        if let Some(ref dir) = data_dir {
+            builder = PksDbBuilder::persistent(dir).with_stateless_compute(
+                std::sync::Arc::new(pks_db::distributed::grpc_node_client::GrpcNodeClient::new(
+                    &runtime_cluster,
+                )),
+                std::sync::Arc::new(ShardRouter::new(
+                    std::sync::Arc::new(ShardConfig::default()),
+                    build_default_shard_map(4, &shard_nodes, runtime_cluster.replication.node_count),
+                    Vec::new(),
+                )),
+            );
+        }
+        let db = builder.build().unwrap_or_else(|e| {
+            eprintln!("致命错误: 构建计算节点失败: {}", e);
+            std::process::exit(1);
+        });
+
+        // 启动计算节点（增量重放预热缓存，若有 local_cache）
+        if let Some(cn) = db.compute_node() {
+            if let Err(e) = cn.start() {
+                tracing::warn!(error = %e, "计算节点 start 失败（继续服务，无缓存预热）");
+            }
+        }
+
+        eprintln!(
+            "PKS-DB v{} — Compute Node (stateless, forwards to storage nodes)",
+            pks_db::PKS_DB_VERSION
+        );
+        let rt = tokio::runtime::Runtime::new().unwrap_or_else(|e| {
+            eprintln!("致命错误: 创建 tokio runtime 失败: {}", e);
+            std::process::exit(1);
+        });
+        rt.block_on(async move {
+            pks_db::mcp::http::serve_http(db, addr)
+                .await
+                .unwrap_or_else(|e| {
+                    eprintln!("致命错误: HTTP server 启动失败: {}", e);
+                    std::process::exit(1);
+                });
+        });
+        return true;
+    }
+
+    #[cfg(not(feature = "distributed"))]
+    {
+        let _ = (explicit, data_dir, addr);
+        eprintln!("计算节点模式需要 distributed feature");
+        false
+    }
 }
 
 /// HTTP 服务器模式：启动 HTTP Server（三足鼎立架构）

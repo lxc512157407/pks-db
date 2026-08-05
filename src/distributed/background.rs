@@ -55,6 +55,32 @@ pub fn start_background_tasks(
         .expect("election tick thread spawn 失败");
 }
 
+/// Multi-Raft：为每个 shard 各起 heartbeat + election tick 线程（per-shard 独立选举）。
+///
+/// `shards` 含每个 shard 的 (coordinator, ElectionManager)。每个 shard 各 2 个线程，
+/// 互不影响：shard A 的 election timeout 不触发 shard B 重选，shard A 的 leader
+/// 只发 shard A 的 heartbeat。
+///
+/// 线程数 = shard_count × 2。默认 4 shard = 8 线程，生产可接受。
+pub fn start_background_tasks_multi_shard(
+    shards: Vec<(Arc<ReplicationCoordinator>, Arc<ElectionManager>)>,
+    heartbeat_interval: Duration,
+    tick_interval: Duration,
+) {
+    for (idx, (coord, election)) in shards.into_iter().enumerate() {
+        let hb_coord = coord.clone();
+        std::thread::Builder::new()
+            .name(format!("pks-heartbeat-shard{idx}"))
+            .spawn(move || heartbeat_loop(hb_coord, heartbeat_interval))
+            .expect("heartbeat thread spawn 失败");
+
+        std::thread::Builder::new()
+            .name(format!("pks-election-shard{idx}"))
+            .spawn(move || election_tick_loop(election, tick_interval))
+            .expect("election tick thread spawn 失败");
+    }
+}
+
 /// Heartbeat 循环（专用线程，阻塞运行）
 ///
 /// 仅 Leader 发送心跳。每个间隔发送一次 AppendEntries(entries=[])。

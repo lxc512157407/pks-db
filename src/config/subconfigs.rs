@@ -275,3 +275,102 @@ impl Default for AuditConfig {
         }
     }
 }
+
+// ========================================================================
+// 存储后端配置（2026-08-06：冷层位置无关）
+// ========================================================================
+
+/// 冷层（PAX 列存块级 evict）持久化后端选择。
+///
+/// - `local_file`：本地盘（默认）。块落 `{data_dir}/cold/{table}/{idx}.blk`
+/// - `object_store`：对象存储（S3/OSS/MinIO），需启用 `object-store` feature
+/// - `shared_wal`：分布式共享日志（集群内冷存，与 SharedWalBlockPersistence 对齐）
+/// - `rpc`：存算分离模式下计算节点转发到存储节点
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ColdTierBackend {
+    #[default]
+    LocalFile,
+    ObjectStore,
+    SharedWal,
+    Rpc,
+}
+
+/// 对象存储（S3/OSS/MinIO/Azure Blob/GCS）配置。
+///
+/// 用 `object_store` crate 统一适配，`backend` 字段选择协议。
+/// 本地/MinIO 测试用 `memory`（InMemoryStore，无需外部环境）或 `local`（本地文件作 mock）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ObjectStoreConfig {
+    /// 后端协议：s3 | azure | gcs | local | memory
+    pub backend: String,
+    /// endpoint URL（S3: https://s3.amazonaws.com；MinIO: http://localhost:9000）
+    pub endpoint: String,
+    /// bucket / container 名
+    pub bucket: String,
+    /// 对象 key 前缀（多租户隔离 / 路径分区），如 `pks-db/cold`
+    pub prefix: String,
+    /// region（S3 用，如 us-east-1）
+    pub region: String,
+    /// access key id（生产建议走环境变量 / IAM role，此处留空）
+    pub access_key_id: String,
+    /// secret access key（同上）
+    pub secret_access_key: String,
+    /// 是否允许非 HTTPS（MinIO 本地测试用）
+    pub allow_http: bool,
+}
+
+impl Default for ObjectStoreConfig {
+    fn default() -> Self {
+        Self {
+            backend: "memory".to_string(),
+            endpoint: String::new(),
+            bucket: "pks-db".to_string(),
+            prefix: "cold".to_string(),
+            region: String::new(),
+            access_key_id: String::new(),
+            secret_access_key: String::new(),
+            allow_http: false,
+        }
+    }
+}
+
+/// 存算分离 RPC 存储节点配置（计算节点 → 存储节点）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct RpcStorageConfig {
+    /// 目标存储节点 ID（对应 [cluster].nodes 中某节点）
+    pub target_node: u64,
+}
+
+impl Default for RpcStorageConfig {
+    fn default() -> Self {
+        Self { target_node: 0 }
+    }
+}
+
+/// 存储后端总配置（`[storage]` 段）。
+///
+/// 控制冷层持久化后端选择。热层（bitcask）和入口 WAL 不受此配置影响——
+/// 它们永远本地（fsync 约束），见 `wal-single-at-distributed-entry`。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StorageConfig {
+    /// 冷层后端选择（默认 local_file）
+    pub cold_tier: ColdTierBackend,
+    /// `[storage.object_store]` 段（仅 cold_tier = "object_store" 时生效）
+    pub object_store: ObjectStoreConfig,
+    /// `[storage.rpc]` 段（仅 cold_tier = "rpc" 时生效）
+    pub rpc: RpcStorageConfig,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            cold_tier: ColdTierBackend::default(),
+            object_store: ObjectStoreConfig::default(),
+            rpc: RpcStorageConfig::default(),
+        }
+    }
+}

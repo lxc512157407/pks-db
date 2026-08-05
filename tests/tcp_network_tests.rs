@@ -550,6 +550,7 @@ fn build_tcp_three_node_cluster(
             }
             RpcRequest::RequestVote(r) => {
                 RpcResponse::RequestVote(RequestVoteResponse {
+                    shard_id: r.shard_id,
                     term: r.term,
                     vote_granted: c1_h.try_vote(r.candidate_id, r.term),
                 })
@@ -568,6 +569,7 @@ fn build_tcp_three_node_cluster(
             }
             RpcRequest::RequestVote(r) => {
                 RpcResponse::RequestVote(RequestVoteResponse {
+                    shard_id: r.shard_id,
                     term: r.term,
                     vote_granted: c2_h.try_vote(r.candidate_id, r.term),
                 })
@@ -586,6 +588,7 @@ fn build_tcp_three_node_cluster(
             }
             RpcRequest::RequestVote(r) => {
                 RpcResponse::RequestVote(RequestVoteResponse {
+                    shard_id: r.shard_id,
                     term: r.term,
                     vote_granted: c3_h.try_vote(r.candidate_id, r.term),
                 })

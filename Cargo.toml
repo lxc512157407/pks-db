@@ -62,6 +62,9 @@ sql-compat = ["dep:sqlparser"]
 # 单节点模式为 passthrough，零开销。配 [cluster] 多节点时自动启动 gRPC 复制服务端，
 # 用户无需知道 feature flag——配置驱动，不是编译开关。
 distributed = ["dep:prost", "dep:reqwest", "http-server"]
+# 对象存储冷层后端（S3/OSS/MinIO/Azure/GCS）— [storage].cold_tier = "object_store"
+# 同时启用 object_store 的 aws/gcp/azure 协议支持；memory/local 默认即有。
+object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_store/gcp", "object_store/azure"]
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。
@@ -110,6 +113,10 @@ moka = { version = "0.12", features = ["sync"] }
 dashmap = "7.0.0-rc2"
 parking_lot = "0.12"
 once_cell = "1"
+# 对象存储冷层后端（S3/OSS/MinIO/Azure Blob/GCS）— feature object-store
+object_store = { version = "0.11", optional = true }
+# bytes（object_store PutPayload/GetResult 的原生类型，仅在 object-store feature 下用）
+bytes = { version = "1", optional = true }
 # Unicode NFC 规范化（字段安全绕过防护：NFC/NFD 组合字符攻击）
 unicode-normalization = "0.1"
 # Excel 读取（.xlsx/.xls/.ods）

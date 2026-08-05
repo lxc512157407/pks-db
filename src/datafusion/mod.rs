@@ -35,6 +35,7 @@ pub mod pks_provider;
 pub mod router;
 #[cfg(feature = "sql-compat")]
 pub mod router_utils;
+pub mod txn_session_registry;
 pub mod verification;
 
 #[cfg(feature = "sql-compat")]
