@@ -37,7 +37,7 @@
 //! ```
 
 use crate::datafusion::foreign_provider::{ExternalSourceKind, ForeignTableMeta};
-use crate::datafusion::{PksSessionContext, arrow_conv};
+use crate::datafusion::{PksSessionContext, arrow_conv, quote_ident};
 use crate::engine::PksDb;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::PksResult;
@@ -884,10 +884,14 @@ impl<'a> CopyEngine<'a> {
     async fn count_source_rows(&self, external_table: &str, condition: &str) -> Option<i64> {
         use datafusion::arrow::array::Int64Array;
 
+        // condition 需先通过 validate_condition（与主复制流程一致），失败时静默回退 None
+        validate_condition(condition).ok()?;
+
         // condition 可能含子查询/特殊字符，用括号包裹保证 SQL 合法
         let sql = format!(
             "SELECT COUNT(*) AS cnt FROM {} WHERE ({})",
-            external_table, condition
+            quote_ident(external_table),
+            condition
         );
         let batches = self.session.sql(&sql).await.ok()?;
         for batch in &batches {
@@ -922,7 +926,7 @@ impl<'a> CopyEngine<'a> {
         pks_table: &str,
     ) -> crate::error::PksResult<EntityDef> {
         // 通过 DataFusion 查询外部表，取前 0 行获取 schema
-        let sql = format!("SELECT * FROM {} LIMIT 0", external_table);
+        let sql = format!("SELECT * FROM {} LIMIT 0", quote_ident(external_table));
         let batches = self.session.sql(&sql).await.map_err(|e| {
             crate::error::PksError::StorageError(format!("DataFusion schema probe failed: {e}"))
         })?;
