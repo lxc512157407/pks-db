@@ -38,7 +38,7 @@ impl GraphRagEngine {
         &self,
         seeds: &[String],
     ) -> (Vec<RippleEntity>, Vec<String>, HashMap<String, f64>) {
-        let ripple = semantic_ripple(&self.kg, &self.sketch, seeds, &RippleConfig::default());
+        let ripple = semantic_ripple(&*self.kg.read().unwrap(), &self.sketch, seeds, &RippleConfig::default());
         let mut expanded = seeds.to_vec();
         for re in &ripple {
             if !expanded.contains(&re.entity) {
@@ -72,7 +72,7 @@ impl GraphRagEngine {
 
     /// 知识图谱统计信息
     pub fn kg_stats(&self) -> super::super::kg_reasoner::KgStats {
-        self.kg.stats()
+        self.kg.read().unwrap().stats()
     }
 
     /// 热点草图统计：(边数, 节点数)
@@ -87,7 +87,7 @@ impl GraphRagEngine {
 
     /// 基于种子实体的涟漪搜索（自定义配置）
     pub fn ripple_search(&self, seeds: &[String], config: &RippleConfig) -> Vec<RippleEntity> {
-        semantic_ripple(&self.kg, &self.sketch, seeds, config)
+        semantic_ripple(&*self.kg.read().unwrap(), &self.sketch, seeds, config)
     }
 
     /// 查询实体关联的文档 ID 列表

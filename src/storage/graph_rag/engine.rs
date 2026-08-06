@@ -11,7 +11,8 @@
 //! 实现成熟度: [Partial]
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::sync::RwLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -57,7 +58,12 @@ pub struct ScoreBreakdown {
 /// (`communities_cache`/`communities_dirty`) 确保写锁下也不会与其他读者竞争。
 /// 若未来移除 `&mut self` 要求，需确保所有字段都通过 Mutex/RwLock 保护。
 pub struct GraphRagEngine {
-    pub(crate) kg: KnowledgeGraph,
+    /// KG 图数据——修复双图漂移：改为 Arc<RwLock<KnowledgeGraph>>，
+    /// 与 KgManager 共享同一份图数据（不再内嵌私有副本）。
+    ///
+    /// `None` = 兼容旧路径（new() 时创建私有副本，向后兼容）；
+    /// `Some` = 共享模式（with_shared_kg() 注入，读写同一份 KG）。
+    pub(crate) kg: Arc<RwLock<KnowledgeGraph>>,
     pub(crate) sketch: HourglassSketch,
     pub(crate) entity_vectors: VectorStore,
     pub(crate) doc_vectors: VectorStore,
@@ -80,7 +86,32 @@ pub struct GraphRagEngine {
 impl GraphRagEngine {
     pub fn new(dim: usize) -> Self {
         GraphRagEngine {
-            kg: KnowledgeGraph::new(),
+            // 修复双图漂移：new() 仍创建独立 KG（向后兼容），
+            // 生产路径用 with_shared_kg() 注入共享实例
+            kg: Arc::new(RwLock::new(KnowledgeGraph::new())),
+            sketch: HourglassSketch::with_default(),
+            entity_vectors: VectorStore::new(dim),
+            doc_vectors: VectorStore::new(dim),
+            embed_manager: AutoEmbedManager::new_dummy(dim),
+            extractor: EntityExtractor::with_default(),
+            doc_entity_map: HashMap::new(),
+            entity_doc_map: HashMap::new(),
+            communities_cache: Mutex::new(Vec::new()),
+            communities_dirty: Mutex::new(true),
+            dim,
+            gnn_retriever: None,
+            diff_retriever: None,
+            digra_index: None,
+        }
+    }
+
+    /// 修复双图漂移：注入共享 KG 实例（与 KgManager 共享同一份图数据）
+    ///
+    /// 生产路径应使用此构造方法，确保 GraphRagEngine 的 RAG 检索
+    /// 能看到 kg_ops 写入的三元组（不再有私有副本导致的数据漂移）。
+    pub fn with_shared_kg(dim: usize, kg: Arc<RwLock<KnowledgeGraph>>) -> Self {
+        GraphRagEngine {
+            kg,
             sketch: HourglassSketch::with_default(),
             entity_vectors: VectorStore::new(dim),
             doc_vectors: VectorStore::new(dim),
@@ -109,7 +140,7 @@ impl GraphRagEngine {
 
     /// 知识图谱中的实体数量（F4: 供 executor 判断是否达到自动启用阈值）
     pub fn entity_count(&self) -> usize {
-        self.kg.entities().len()
+        self.kg.read().unwrap().entities().len()
     }
 
     /// 启用 GNN-RAG 增强：GNN 多跳推理 + D-RAG 可微检索 + DIGRA 动态图索引
@@ -119,13 +150,14 @@ impl GraphRagEngine {
     /// 启用后 search() 会增加 GNN 检索作为第三路 RRF 融合。
     pub fn enable_gnn_rag(&mut self, num_layers: usize) -> PksResult<()> {
         // 生成实体 embedding（复用已有 embed_manager）
+        let kg_guard = self.kg.read().unwrap();
         let mut embeddings = HashMap::new();
-        for entity in self.kg.entities() {
+        for entity in kg_guard.entities() {
             embeddings.insert(entity.clone(), self.embed_manager.embed(&entity)?);
         }
         // 构建 GNN 检索器
         self.gnn_retriever = Some(gnn_search::build_gnn_from_kg(
-            &self.kg,
+            &kg_guard,
             &embeddings,
             num_layers,
         ));
@@ -204,14 +236,16 @@ impl GraphRagEngine {
 
         // 图感知重排序
         let communities = self.get_communities();
+        let kg_guard = self.kg.read().unwrap();
         let reranked = graph_rerank(
             &fused,
-            &self.kg,
+            &kg_guard,
             &communities,
             &seed_entities,
             &self.doc_entity_map,
             &RerankConfig::default(),
         );
+        drop(kg_guard);
 
         // 构建最终结果
         let entity_community_map = super::engine_build::build_entity_community_map(&communities);
@@ -234,7 +268,7 @@ impl GraphRagEngine {
                 .communities_cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            *cache = detect_communities(&self.kg);
+            *cache = detect_communities(&*self.kg.read().unwrap());
             *dirty = false;
         }
         self.communities_cache

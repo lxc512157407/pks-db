@@ -27,8 +27,9 @@ impl GraphRagEngine {
     /// 将三元组插入知识图谱，返回唯一实体列表
     pub(crate) fn insert_triples_to_kg(&mut self, triples: &[ExtractedTriple]) -> Vec<String> {
         let mut entities: Vec<String> = Vec::new();
+        let mut kg = self.kg.write().unwrap();
         for triple in triples {
-            self.kg.add_triple(Triple::new(
+            kg.add_triple(Triple::new(
                 &triple.subject,
                 &triple.predicate,
                 &triple.object,
