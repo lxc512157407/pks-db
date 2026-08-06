@@ -37,18 +37,26 @@ impl AsyncIoWorker {
         while let Ok(task) = rx.recv() {
             match task {
                 AsyncTask::Write(chunk) => {
-                    // 写入失败仅记日志：与同步模式不同，异步模式下前台已返回成功，
-                    // 这里写失败无法回滚（fire-and-forget）。但 Drop 会 sync_all 兜底。
-                    let _ = file.write_all(&chunk);
+                    // 异步模式：前台已返回成功，这里写失败无法回滚。
+                    // WAL 在入口层已 fsync 保证持久性，此处仅记录错误日志便于排查。
+                    if let Err(e) = file.write_all(&chunk) {
+                        tracing::error!(error = %e, "AsyncFlush write_all 失败");
+                    }
                 }
                 AsyncTask::Sync(ack) => {
-                    let _ = file.flush();
-                    let _ = file.sync_data();
+                    if let Err(e) = file.flush() {
+                        tracing::error!(error = %e, "AsyncFlush flush 失败");
+                    }
+                    if let Err(e) = file.sync_data() {
+                        tracing::error!(error = %e, "AsyncFlush sync_data 失败");
+                    }
                     let _ = ack.send(());
                 }
                 AsyncTask::UpdateFile(new_file, ack) => {
                     // 先 sync 旧文件，再切换到新文件
-                    let _ = file.sync_all();
+                    if let Err(e) = file.sync_all() {
+                        tracing::error!(error = %e, "AsyncFlush sync_all(旧文件) 失败");
+                    }
                     file = new_file;
                     let _ = ack.send(());
                 }
@@ -56,7 +64,9 @@ impl AsyncIoWorker {
             }
         }
         // 线程退出前最后一次 sync，确保所有 pending 数据落盘
-        let _ = file.sync_all();
+        if let Err(e) = file.sync_all() {
+            tracing::error!(error = %e, "AsyncFlush 线程退出 sync_all 失败");
+        }
     }
 }
 

@@ -57,7 +57,7 @@ impl GraphStore {
             // 遍历所有顶点
             for vid in 0..self.vertex_count() {
                 if let Some(label) = self.vertex_label(vid) {
-                    if node.matches_label(label) && self.matches_props(node, label) {
+                    if node.matches_label(label) && self.matches_props(node, vid, label) {
                         let mut mr = MatchResult::new();
                         mr.bind(&node.var, label);
                         results.push(mr);
@@ -257,19 +257,48 @@ impl GraphStore {
         }
     }
 
-    /// 检查节点属性约束（当前只支持 name = label）
-    fn matches_props(&self, node: &super::pattern::NodePattern, vertex_label: &str) -> bool {
+    /// 检查节点属性约束。
+    ///
+    /// name 属性比较 vertex_label（label 就是 name）；
+    /// 其他属性比较 vertex_props 中存储的实际值（vertex_property(vid, key)）。
+    fn matches_props(
+        &self,
+        node: &super::pattern::NodePattern,
+        vid: super::types::VertexId,
+        vertex_label: &str,
+    ) -> bool {
         for (key, val) in &node.props {
             if key == "name" {
                 if val.as_str() != Some(vertex_label) {
                     return false;
                 }
             } else {
-                // 其他属性暂不支持（GraphStore 当前只有 label），记录警告便于排查
-                warn!(
-                    "matches_props: property '{}' = {:?} 不被 GraphStore 支持，将被静默忽略",
-                    key, val
-                );
+                // 从 vertex_props 取实际属性值做比较
+                if let Some(prop_val) = self.vertex_property(vid, key) {
+                    // prop_val 是 ColumnValue，val 是 PropValue，分别取值比较
+                    let matches = match (prop_val.as_str(), val) {
+                        (Some(prop_s), super::pattern::PropValue::Str(val_s)) => prop_s == val_s,
+                        _ => {
+                            // 数值比较
+                            let prop_n = prop_val.as_f64();
+                            let val_n = match val {
+                                super::pattern::PropValue::Int(i) => Some(*i as f64),
+                                super::pattern::PropValue::Float(f) => Some(*f),
+                                _ => None,
+                            };
+                            match (prop_n, val_n) {
+                                (Some(a), Some(b)) => (a - b).abs() < f64::EPSILON,
+                                _ => false,
+                            }
+                        }
+                    };
+                    if !matches {
+                        return false;
+                    }
+                } else {
+                    // 属性不存在 → 不匹配
+                    return false;
+                }
             }
         }
         true

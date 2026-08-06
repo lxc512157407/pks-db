@@ -37,11 +37,15 @@ impl ZoneMapCondition {
 }
 
 /// 比较两个 JSON 值用于 Zone Map。
-/// 支持 I64 和 F64 比较。不可比较类型返回 Equal（无法裁剪）。
+/// 支持 I64（精确）和 F64 比较。不可比较类型返回 Equal（无法裁剪）。
 fn compare_values(a: &serde_json::Value, b: &serde_json::Value) -> std::cmp::Ordering {
     use serde_json::Value;
     match (a, b) {
         (Value::Number(an), Value::Number(bn)) => {
+            // 优先 i64 精确比较（避免 >2^53 的整数走 f64 丢精度）
+            if let (Some(ai), Some(bi)) = (an.as_i64(), bn.as_i64()) {
+                return ai.cmp(&bi);
+            }
             let af = an.as_f64().unwrap_or(0.0);
             let bf = bn.as_f64().unwrap_or(0.0);
             af.partial_cmp(&bf).unwrap_or(std::cmp::Ordering::Equal)

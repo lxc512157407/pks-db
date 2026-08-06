@@ -150,14 +150,15 @@ impl ApproxCache {
     }
 
     /// 将 filters 映射为特征向量（用于语义近似匹配）
+    ///
+    /// 5 维特征：[field_count, hash_avg, has_range, nested_ratio, keys_hash]
+    /// keys_hash：对 filter 的 key 列表做独立 hash，增加区分度降低碰撞概率。
     pub fn filters_to_features(filters: &HashMap<String, Value>) -> Vec<f32> {
         let n = filters.len();
         let field_count = (n as f32 / 20.0).min(1.0);
 
         let hash_avg = if n > 0 {
             // DJB2 hash 累加：用 wrapping_add 防止多个 u64 hash 相加溢出
-            // 理论依据：Kirsch-Mitzenmacher (2006) "Using Hash to Solve AMV"
-            // 多个独立 hash 的线性组合只需 wrapping 运算即可保持均匀分布
             let sum: u64 = filters
                 .values()
                 .map(|v| {
@@ -169,7 +170,8 @@ impl ApproxCache {
                     h
                 })
                 .fold(0u64, |acc, h| acc.wrapping_add(h));
-            (sum % 10000) as f32 / 10000.0
+            // 模从 10000 扩大到 1000000，降低碰撞概率（桶数 ×100）
+            (sum % 1_000_000) as f32 / 1_000_000.0
         } else {
             0.0
         };
@@ -182,7 +184,20 @@ impl ApproxCache {
         let nested_count = filters.values().filter(|v| v.is_object()).count();
         let nested_ratio = (nested_count as f32 / (n.max(1) as f32)).min(1.0);
 
-        vec![field_count, hash_avg, has_range, nested_ratio]
+        // 第 5 维：对 key 列表做独立 hash（与 value hash 正交，增维降低碰撞）
+        let keys_hash = if n > 0 {
+            let mut kh: u64 = 5381;
+            for key in filters.keys() {
+                for byte in key.bytes() {
+                    kh = kh.wrapping_mul(33).wrapping_add(byte as u64);
+                }
+            }
+            (kh % 1_000_000) as f32 / 1_000_000.0
+        } else {
+            0.0
+        };
+
+        vec![field_count, hash_avg, has_range, nested_ratio, keys_hash]
     }
 
     /// 余弦相似度
