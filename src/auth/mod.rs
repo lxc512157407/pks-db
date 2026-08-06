@@ -28,14 +28,25 @@
 //!   - [`crate::mcp::http_security`] 的 `check_auth:82` → 待增 SM9 签名认证分支（S23.0 收尾）
 //!   - [`crate::executor::dispatch`] `:56` → `authorize` 已挂（无注入 Authorizer 时放行）
 
+pub mod leader_dml_hooks;
 pub mod principal;
+pub mod principal_context;
 pub mod rbac;
 pub mod session;
 pub mod sm9_auth;
+pub mod sm9_node;
 
+pub use leader_dml_hooks::{
+    ApplyAfterHook, ApplyBeforeHook, ApplyContext, AuditApplyHook, AuditLeaderAfterHook,
+    AuditLogManagerLogger, AuthzBeforeHook, BeforeAction, DmlContext, HookManager,
+    LeaderDmlAfterHook, LeaderDmlBeforeHook, LogContext, NoopWriteLogger, WriteLogger,
+};
 pub use principal::{Credential, CredentialKind, Principal, PrincipalKind};
+pub use principal_context::{current as current_principal, scope as scope_principal};
 pub use rbac::{
-    AuthzDecision, AuthorizationContext, Authorizer, Permission, Privilege, Resource, Role,
+    AuthzDecision, AuthorizationContext, Authorizer, DenyAllAuthorizer, Permission, Privilege,
+    RbacAuthorizer, Resource, Role, RoleRegistry,
 };
 pub use session::{DEFAULT_SESSION_TTL_SECS, Session, SessionStore};
 pub use sm9_auth::{ReplayWindow, Sm9Authenticator, canonical_request, sm3_hash};
+pub use sm9_node::{NodeIdentity, SignedNodeMessage};

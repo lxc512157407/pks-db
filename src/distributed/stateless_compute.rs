@@ -76,6 +76,9 @@ impl crate::storage::pks_backend::StorageBackend for EmptyStorageBackend {
     fn insert_many_binary(&self, _: &str, _: &[(i64, &[crate::storage::pks_backend::CompactValue])]) -> crate::error::PksResult<()> {
         Ok(())
     }
+    fn replace_binary(&self, _: &str, _: i64, _: &[crate::storage::pks_backend::CompactValue]) -> crate::error::PksResult<()> {
+        Ok(())
+    }
     fn get_raw(&self, _: &str, _: i64) -> crate::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
         Ok(None)
     }

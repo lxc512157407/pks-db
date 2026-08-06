@@ -203,6 +203,13 @@ impl StorageBackend for PaxBackend {
         Ok(())
     }
 
+    fn replace_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+        crate::storage::pks_backend::StorageBackend::replace_binary(&self.bitcask, table, key, values)?;
+        // A3: 注册热区条目（ref+TTL 追踪）
+        self.hot_region.register(table, key);
+        Ok(())
+    }
+
     /// 批量二进制写入——P0 阈值分流：
     /// - 大批量 (≥8192 行) 且无活跃事务：直接构建列存 PaxBlock 并 register，跳过 bitcask 全链路
     /// - 小批量或有活跃事务：走 bitcask 行存热区（低延迟点查友好 + 事务安全）

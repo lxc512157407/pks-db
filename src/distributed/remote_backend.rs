@@ -57,6 +57,11 @@ pub struct RemoteShardBackend {
     shard_router: Option<Arc<ShardRouter>>,
     /// Phase 2 跨分片 2PC 协调器（None = 未启用 2PC）
     two_phase: Option<Arc<TwoPhaseCoordinator>>,
+    /// Plan 23：请求层钩子管理器（leader_dml 前置/后置）。
+    ///
+    /// `None` = 未启用钩子（默认，非破坏，等价现有行为）。
+    /// 注入后 leader_dml 在 WAL 之前调 run_leader_before（可短路）、之后调 run_leader_after。
+    hook_manager: Option<Arc<crate::auth::HookManager>>,
 }
 
 /// 节点 RPC 客户端抽象
@@ -434,6 +439,7 @@ impl RemoteShardBackend {
             read_decider: None,
             shard_router: None,
             two_phase: None,
+            hook_manager: None,
         }
     }
 
@@ -446,6 +452,14 @@ impl RemoteShardBackend {
     /// Phase 2：注入 2PC 协调器
     pub fn with_two_phase(mut self, coord: Arc<TwoPhaseCoordinator>) -> Self {
         self.two_phase = Some(coord);
+        self
+    }
+
+    /// Plan 23：注入请求层钩子管理器（leader_dml 前置/后置）。
+    ///
+    /// 不设置则 hook_manager = None，leader_dml 跳过钩子（零开销，完全兼容现有行为）。
+    pub fn with_hook_manager(mut self, mgr: Arc<crate::auth::HookManager>) -> Self {
+        self.hook_manager = Some(mgr);
         self
     }
 
@@ -469,6 +483,7 @@ impl RemoteShardBackend {
             read_decider: None,
             shard_router: None,
             two_phase: None,
+            hook_manager: None,
         }
     }
 
@@ -646,6 +661,21 @@ impl RemoteShardBackend {
         key: i64,
         values: &[CompactValue],
     ) -> PksResult<()> {
+        // 【Plan 23】构造请求层上下文（含 task-local Principal）
+        let dml_ctx = crate::auth::DmlContext {
+            op_type: op_type.clone(),
+            table: table.to_string(),
+            key,
+            principal: crate::auth::principal_context::current().map(Arc::new),
+        };
+
+        // 【请求层·前置钩子】可短路（权限/限流）。None = 未配置钩子，跳过。
+        if let Some(mgr) = &self.hook_manager {
+            if let Some(r) = mgr.run_leader_before(&dml_ctx) {
+                return r;
+            }
+        }
+
         // 单节点模式：直接写本地（Noop hook 不做 Apply，需显式写）
         if self.config.replication.is_single_node() {
             return match op_type {
@@ -672,8 +702,15 @@ impl RemoteShardBackend {
             key,
             self.serialize_values(values),
         );
-        self.hook
-            .on_batch_flushed(&[entry], super::types::AckLevel::Majority)
+        let result = self.hook
+            .on_batch_flushed(&[entry], super::types::AckLevel::Majority);
+
+        // 【请求层·后置钩子】仅通知（审计/日志）
+        if let Some(mgr) = &self.hook_manager {
+            mgr.run_leader_after(&dml_ctx, &result);
+        }
+
+        result
     }
 }
 

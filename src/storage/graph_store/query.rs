@@ -304,7 +304,9 @@ impl GraphStore {
 
         let mut paths = Vec::new();
         for &start in &starts {
-            self.dfs_chain(start, edge_labels, 0, &mut vec![start], &mut paths);
+            let mut visited = HashSet::new();
+            visited.insert(start);
+            self.dfs_chain(start, edge_labels, 0, &mut vec![start], &mut paths, &mut visited);
         }
         paths
     }
@@ -316,6 +318,7 @@ impl GraphStore {
         depth: usize,
         path: &mut Vec<VertexId>,
         results: &mut Vec<Vec<VertexId>>,
+        visited: &mut HashSet<VertexId>,
     ) {
         if depth >= edge_labels.len() {
             results.push(path.clone());
@@ -329,9 +332,13 @@ impl GraphStore {
                 .map(|l| l == expected_label)
                 .unwrap_or(false);
             if label_matches {
+                if !visited.insert(target.dst) {
+                    continue;
+                }
                 path.push(target.dst);
-                self.dfs_chain(target.dst, edge_labels, depth + 1, path, results);
+                self.dfs_chain(target.dst, edge_labels, depth + 1, path, results, visited);
                 path.pop();
+                visited.remove(&target.dst);
             }
         }
     }

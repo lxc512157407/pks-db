@@ -288,6 +288,15 @@ impl RaftStateMachine for ParallelApplier {
     /// 保证逐表 scan_raw 读到同一逻辑时间点的全量视图（跨表一致性）。
     /// create_snapshot 频率低（日志压缩时触发），apply 每次仅短暂持锁，开销可忽略。
     snapshot_freeze: parking_lot::Mutex<()>,
+    /// Plan 23：状态机层钩子管理器（apply_wal_entry 前置/后置）。
+    ///
+    /// Leader 本地 apply + Follower 回放都走 `apply_wal_entry`，钩子在此处执行。
+    /// 审计/CDC 等需去重的钩子挂在这；权限不应在这检查（已由 leader_dml 请求层保证）。
+    apply_hook_manager: parking_lot::Mutex<Option<Arc<crate::auth::HookManager>>>,
+    /// P3-4：ACL 变更回调（apply_wal_entry 遇到 CreateRole/DropRole/Grant/Revoke 时触发）。
+    ///
+    /// 持有 `Arc<RoleRegistry>` 的引用，使 ACL 变更经 Raft apply 后即时生效于所有节点。
+    acl_change_hook: parking_lot::Mutex<Option<Arc<crate::auth::rbac::RoleRegistry>>>,
 }
 
 impl PksDbStateMachine {
@@ -301,6 +310,8 @@ impl PksDbStateMachine {
             table_generations: parking_lot::Mutex::new(None),
             // 🟠-2: 快照冻结锁初始化为未锁定
             snapshot_freeze: parking_lot::Mutex::new(()),
+            apply_hook_manager: parking_lot::Mutex::new(None),
+            acl_change_hook: parking_lot::Mutex::new(None),
         }
     }
 
@@ -326,6 +337,20 @@ impl PksDbStateMachine {
         gens: Arc<dashmap::DashMap<String, Arc<AtomicU64>>>,
     ) {
         *self.table_generations.lock() = Some(gens);
+    }
+
+    /// Plan 23：注入状态机层钩子管理器（apply_wal_entry 前置/后置）。
+    ///
+    /// 审计/CDC 等关注最终状态的钩子挂在这。不设置则跳过（兼容现有行为）。
+    pub fn set_apply_hook_manager(&self, mgr: Arc<crate::auth::HookManager>) {
+        *self.apply_hook_manager.lock() = Some(mgr);
+    }
+
+    /// P3-4：注入共享 RoleRegistry 引用（ACL 变更经 Raft apply 后即时生效）。
+    ///
+    /// 在 `PksDbBuilder::build()` 中与 `RbacAuthorizer` 共享同一 `Arc<RoleRegistry>` 实例。
+    pub fn set_role_registry(&self, registry: Arc<crate::auth::rbac::RoleRegistry>) {
+        *self.acl_change_hook.lock() = Some(registry);
     }
 
     /// 恢复 last_applied（从持久化文件加载）
@@ -390,6 +415,12 @@ impl PksDbStateMachine {
     ///
     /// 根据 `WalOpType` 分发到对应的 `StorageBackend` 方法。
     fn apply_wal_entry(&self, entry: &WalEntry) -> PksResult<()> {
+        // 【状态机层·前置钩子】审计/监控（不可短路，只读）
+        if let Some(mgr) = self.apply_hook_manager.lock().as_ref() {
+            let ctx = crate::auth::ApplyContext::from_entry(entry);
+            mgr.run_apply_before(&ctx);
+        }
+
         let mut is_dml = false;
         match entry.op_type {
             WalOpType::Insert => {
@@ -469,6 +500,52 @@ impl PksDbStateMachine {
                     );
                 }
             }
+            WalOpType::CreateRole => {
+                if let Some(registry) = self.acl_change_hook.lock().as_ref() {
+                    let role: crate::auth::rbac::Role = serde_json::from_slice(&entry.data).map_err(|e| {
+                        crate::error::PksError::Internal(format!("CreateRole 反序列化失败: {e}"))
+                    })?;
+                    registry.create_role(role)?;
+                } else {
+                    tracing::debug!("CreateRole apply 但无 acl_change_hook，跳过");
+                }
+            }
+            WalOpType::DropRole => {
+                if let Some(registry) = self.acl_change_hook.lock().as_ref() {
+                    let role_name = String::from_utf8(entry.data.clone()).map_err(|e| {
+                        crate::error::PksError::Internal(format!("DropRole 解码失败: {e}"))
+                    })?;
+                    registry.drop_role(&role_name)?;
+                } else {
+                    tracing::debug!("DropRole apply 但无 acl_change_hook，跳过");
+                }
+            }
+            WalOpType::GrantPermission => {
+                if let Some(registry) = self.acl_change_hook.lock().as_ref() {
+                    let (role_name, permission): (String, crate::auth::rbac::Permission) =
+                        serde_json::from_slice(&entry.data).map_err(|e| {
+                            crate::error::PksError::Internal(format!(
+                                "GrantPermission 反序列化失败: {e}"
+                            ))
+                        })?;
+                    registry.grant_permission(&role_name, permission.privilege, permission.resource)?;
+                } else {
+                    tracing::debug!("GrantPermission apply 但无 acl_change_hook，跳过");
+                }
+            }
+            WalOpType::RevokePermission => {
+                if let Some(registry) = self.acl_change_hook.lock().as_ref() {
+                    let (role_name, privilege, resource): (String, crate::auth::rbac::Privilege, crate::auth::rbac::Resource) =
+                        serde_json::from_slice(&entry.data).map_err(|e| {
+                            crate::error::PksError::Internal(format!(
+                                "RevokePermission 反序列化失败: {e}"
+                            ))
+                        })?;
+                    registry.revoke_permission(&role_name, privilege, &resource)?;
+                } else {
+                    tracing::debug!("RevokePermission apply 但无 acl_change_hook，跳过");
+                }
+            }
         }
         // 缓存中毒修复（Phase 2 分布式）：DML apply 后失效本地缓存 + 推进 generation。
         // Leader 本地 apply 与 Follower 复制 apply 都经此路径，跨节点失效天然成立。
@@ -477,7 +554,16 @@ impl PksDbStateMachine {
                 hook(&entry.table);
             }
         }
-        Ok(())
+
+        let result = Ok(());
+
+        // 【状态机层·后置钩子】CDC/缓存失效/事件发布（不可短路）
+        if let Some(mgr) = self.apply_hook_manager.lock().as_ref() {
+            let ctx = crate::auth::ApplyContext::from_entry(entry);
+            mgr.run_apply_after(&ctx, &result);
+        }
+
+        result
     }
 }
 

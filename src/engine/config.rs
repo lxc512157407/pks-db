@@ -6,7 +6,10 @@ use std::sync::Arc;
 use crate::config::PksConfig;
 use crate::error::PksResult;
 use crate::plugin::PluginRegistry;
+use crate::protocol::audit_log::AuditLogManager;
 use crate::storage::auto_embed::{AutoEmbedManager, EmbedPreset};
+use crate::auth::{DenyAllAuthorizer, RoleRegistry};
+use crate::auth::rbac::RbacAuthorizer;
 
 use super::PksDb;
 use std::str::FromStr;
@@ -106,7 +109,9 @@ impl PksDb {
             .with_view_manager(view_manager)
             .with_camal_cache(camal_cache)
             .with_table_locks(Arc::clone(&table_locks))
-            .with_table_generations(Arc::clone(&table_generations));
+            .with_table_generations(Arc::clone(&table_generations))
+            // Plan 23 S23.1：注入 RBAC 授权器（fail-closed 默认，仅超管理员放行）
+            .with_authorizer(Arc::new(RbacAuthorizer::new(Arc::new(RoleRegistry::default()))));
 
         // 从配置初始化 AutoEmbed
         let embed_manager = init_embed_manager(&config);
@@ -118,48 +123,33 @@ impl PksDb {
             remote_endpoint: None,
         };
 
-        // 更新 executor 的 embed 状态
+        let persist_dir = Some(path.to_path_buf());
+        let mut db = Self::from_components(
+            storage,
+            registry,
+            persist_dir,
+            audit_manager,
+            #[cfg(feature = "distributed")] None,
+            #[cfg(feature = "distributed")] None,
+            #[cfg(feature = "distributed")] None,
+            #[cfg(feature = "distributed")] None,
+            #[cfg(feature = "distributed")] None,
+        )?;
+
+        // 更新 executor 的 embed 状态（from_components 创建的 executor 需要单独设置）
         {
-            let mut mgr = executor.embed_manager().write().map_err(|e| {
+            let mut mgr = db.executor.embed_manager().write().map_err(|e| {
                 crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
             })?;
             *mgr = embed_manager;
         }
         {
-            let mut cfg = executor.embed_config().write().map_err(|e| {
+            let mut cfg = db.executor.embed_config().write().map_err(|e| {
                 crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e))
             })?;
             *cfg = embed_config;
         }
 
-        let executor = Arc::new(executor);
-        let db = Self {
-            storage,
-            executor,
-            entity_graph,
-            relation_graph,
-            persist_dir: Some(path.to_path_buf()),
-            registry,
-            config_holder: super::config_holder::ConfigHolder::new(config.clone()),
-            table_handles: dashmap::DashMap::new(),
-            localizing: dashmap::DashSet::new(),
-            cache_manager,
-            ttl_manager,
-            #[cfg(feature = "datafusion-integration")]
-            txn_session_registry: Arc::new(
-                crate::datafusion::txn_session_registry::TxnSessionRegistry::new(),
-            ),
-            #[cfg(feature = "distributed")]
-            distributed: None,
-            #[cfg(feature = "distributed")]
-            shared_wal: None,
-            #[cfg(feature = "distributed")]
-            cxl_pool: None,
-            #[cfg(feature = "distributed")]
-            cdc_manager: None,
-            #[cfg(feature = "distributed")]
-            compute_node: None,
-        };
         db.apply_config(&config)?;
         // F8/F18: 与 open_path 共用 recover_from_disk，恢复 entity_graph / 向量索引 / AUTO_ID。
         // 此前 open_with_config 完全缺失恢复，通过 config 打开已有库时表全部丢失、

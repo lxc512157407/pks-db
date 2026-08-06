@@ -8,6 +8,11 @@ use crate::plugin::PluginRegistry;
 use crate::storage::pks_backend::StorageBackend;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(feature = "distributed")]
+use crate::auth::{
+    AuditApplyHook, AuditLeaderAfterHook, AuditLogManagerLogger, AuthzBeforeHook, DenyAllAuthorizer,
+    HookManager, NoopWriteLogger, WriteLogger,
+};
 
 /// PKS-DB 启动期构建器。
 pub struct PksDbBuilder {
@@ -54,6 +59,9 @@ pub struct PksDbBuilder {
     /// CDC 变更数据捕获管理器
     #[cfg(feature = "distributed")]
     cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
+    /// P3：节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
+    #[cfg(feature = "distributed")]
+    node_auth_config: Option<Arc<crate::distributed::node_auth::NodeAuthConfig>>,
 }
 
 impl PksDbBuilder {
@@ -118,6 +126,8 @@ impl PksDbBuilder {
             storage_config: crate::config::StorageConfig::default(),
             #[cfg(feature = "distributed")]
             cdc_manager: None,
+            #[cfg(feature = "distributed")]
+            node_auth_config: None,
         }
     }
 
@@ -211,6 +221,13 @@ impl PksDbBuilder {
     #[cfg(feature = "distributed")]
     pub fn with_cdc_manager(mut self, manager: Arc<crate::distributed::cdc::DistributedCdcManager>) -> Self {
         self.cdc_manager = Some(manager);
+        self
+    }
+
+    /// P3：注入节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
+    #[cfg(feature = "distributed")]
+    pub fn with_node_auth(mut self, config: Arc<crate::distributed::node_auth::NodeAuthConfig>) -> Self {
+        self.node_auth_config = Some(config);
         self
     }
 
@@ -359,6 +376,14 @@ impl PksDbBuilder {
             local_storage
         };
 
+        // 审计管理器：builder 创建（降级模式），传入 from_components attach storage，
+        // 再从 db.executor 取回已 attach 的实例注入 hook_manager，解决构造顺序问题。
+        // 必须在分布式 if-let 之前声明，供后续 from_components 与 hook 注入共用。
+        let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
+
+        #[cfg(feature = "distributed")]
+        let mut hook_manager: Option<Arc<crate::auth::HookManager>> = None;
+
         // ─── P0-4: 分布式模式接入 ──────────────────────────────────────────
         //
         // 层次关系（关键，避免死循环）：
@@ -391,8 +416,11 @@ impl PksDbBuilder {
             } else {
                 // 多节点：配置驱动自动启用 gRPC 传输（distributed feature 在 default 里）
                 use crate::distributed::grpc_transport::GrpcTransport;
-                Arc::new(GrpcTransport::new(&cluster_config))
-                    as Arc<dyn crate::distributed::transport::ReplicationTransport>
+                let mut gt = GrpcTransport::new(&cluster_config);
+                if let Some(ref cfg) = self.node_auth_config {
+                    gt = gt.with_auth(Arc::new(crate::distributed::node_auth::NodeAuthenticator::new(Arc::clone(cfg))));
+                }
+                Arc::new(gt) as Arc<dyn crate::distributed::transport::ReplicationTransport>
             };
 
             // 2. 构造 DistributedRuntime（state_machine 持有原始 storage 引用）
@@ -407,6 +435,10 @@ impl PksDbBuilder {
                 .hlc(Arc::clone(&hlc));
             if let Some(ref path) = self.path {
                 rt_builder = rt_builder.raft_dir(path.clone());
+            }
+            // P3：注入节点 SM9 认证配置
+            if let Some(ref cfg) = self.node_auth_config {
+                rt_builder = rt_builder.with_node_auth(Arc::clone(cfg));
             }
             // Multi-Raft：多节点模式自动建默认 ShardMap（4 分片，按节点数均摊 leader）
             // 注入 shard_router → runtime build 为每 shard 建独立 coordinator。
@@ -445,6 +477,12 @@ impl PksDbBuilder {
             // 3. 从 runtime 获取 hook（含表级 AckLevel 配置）
             let hook = runtime.replication_hook();
 
+            // Plan 23：构建请求层钩子管理器（leader_dml 前置/后置）。
+            // DenyAllAuthorizer 作为安全默认（fail-closed），生产环境应通过 builder 注入 RbacAuthorizer。
+            let hm = Arc::new(HookManager::new()
+                .with_leader_before(Arc::new(AuthzBeforeHook::new(Arc::new(DenyAllAuthorizer)))));
+            hook_manager = Some(Arc::clone(&hm));
+
             // 5. 用 RemoteShardBackend 包装原始 storage
             //    - 多节点：构造 ShardRouter + TwoPhaseCoordinator，注入分片路由 + 跨分片 2PC
             //    - 单节点：跳过 2PC（无跨分片场景，needs_two_phase 永远返回 false）
@@ -456,6 +494,7 @@ impl PksDbBuilder {
                     Arc::clone(&rpc),
                 )
                 .with_read_decider(Arc::clone(&runtime.read_decider))
+                .with_hook_manager(Arc::clone(&hm))
             } else {
                 // 构造默认分片路由（round-robin Leader 分配）
                 use crate::distributed::shard_router::{
@@ -517,6 +556,7 @@ impl PksDbBuilder {
                 .with_read_decider(Arc::clone(&runtime.read_decider))
                 .with_shard_router(shard_router)
                 .with_two_phase(two_phase)
+                .with_hook_manager(Arc::clone(&hm))
             };
 
             tracing::info!(
@@ -582,22 +622,47 @@ impl PksDbBuilder {
         #[cfg(not(feature = "distributed"))]
         let final_storage = wrapped_storage;
 
+        // P3-4：创建共享 RoleRegistry（executor 的 RbacAuthorizer + state_machine 的 acl_change_hook 共用）
+        #[cfg(feature = "distributed")]
+        let role_registry = Arc::new(crate::auth::RoleRegistry::default());
+
         #[cfg(feature = "distributed")]
         let mut db = PksDb::from_components(
             final_storage,
             self.registry,
             self.path,
+            audit_manager.clone(),
             self.shared_wal,
             self.cxl_pool,
             self.cdc_manager,
             compute_node,
+            Some(Arc::clone(&role_registry)),
         )?;
         #[cfg(not(feature = "distributed"))]
-        let mut db = PksDb::from_components(wrapped_storage, self.registry, self.path)?;
+        let mut db = PksDb::from_components(wrapped_storage, self.registry, self.path, audit_manager.clone())?;
 
         #[cfg(feature = "distributed")]
         {
+            // from_components 内已 attach storage，现在把审计钩子注入 hook_manager。
+            if let Some(ref hook_manager) = hook_manager {
+                let attached = db.executor.audit_manager.clone();
+                hook_manager.push_leader_after(Arc::new(AuditLeaderAfterHook::new(vec![
+                    Arc::new(AuditLogManagerLogger::new(attached.clone())),
+                ])));
+                hook_manager.push_apply_after(Arc::new(AuditApplyHook::new(vec![
+                    Arc::new(AuditLogManagerLogger::new(attached)),
+                ])));
+            }
+
             db.distributed = runtime_opt;
+
+            // P3-4：把共享 RoleRegistry 注入 state_machine（ACL 变更经 Raft apply 后即时生效）
+            if let Some(ref rt) = db.distributed {
+                let sm = rt.coordinator.state_machine().clone();
+                if let Ok(pks_sm) = sm.downcast::<crate::distributed::state_machine::PksDbStateMachine>() {
+                    pks_sm.set_role_registry(Arc::clone(&role_registry));
+                }
+            }
         }
 
         Ok(db)

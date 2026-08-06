@@ -119,7 +119,11 @@ impl DsqpExecutor {
         let keys: Vec<i64> = rows.iter().map(|r| r.key).collect();
 
         // 批量更新存储层（一次 journal append，而非逐行 get+insert）
-        if has_operators {
+        if req.is_put_mode() {
+            // PUT 全量替换：直接覆盖所有字段（忽略原子操作符）
+            self.storage
+                .replace_many_with_txn(&req.table, &keys, &data_map, txn_id)?;
+        } else if has_operators {
             // 原子操作（$inc 等）仍需逐行 per-key 锁
             for &key in &keys {
                 self.storage
@@ -145,11 +149,14 @@ impl DsqpExecutor {
                 self.remove_vector_index(&req.table, *key);
                 self.remove_text_index(&req.table, *key);
                 let mut row_data = data_map.clone();
-                if let Some(existing) = self.storage.get(&req.table, *key)? {
-                    for (k, v) in existing.iter() {
-                        row_data
-                            .entry(k.to_string())
-                            .or_insert_with(|| v.to_json_value());
+                if !req.is_put_mode() {
+                    // PATCH 模式：合并现有值（保留未更新的字段）
+                    if let Some(existing) = self.storage.get(&req.table, *key)? {
+                        for (k, v) in existing.iter() {
+                            row_data
+                                .entry(k.to_string())
+                                .or_insert_with(|| v.to_json_value());
+                        }
                     }
                 }
                 self.rebuild_indexes(&req.table, *key, &mut row_data)?;

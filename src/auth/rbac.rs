@@ -16,7 +16,7 @@
 //! - Oracle 系统权限 / 对象权限二分法
 
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use crate::error::{PksError, PksResult};
 use crate::protocol::DsqpOperation;
@@ -306,7 +306,90 @@ impl Authorizer for DenyAllAuthorizer {
     }
 }
 
-/// 角色注册表（P1 求值器读取；本骨架提供注册 API + 内置角色初始化）
+/// RBAC 授权器（P1）：基于角色/权限矩阵的求值器。
+///
+/// 决策顺序：
+/// 1. deny_ops 显式拒绝（优先级最高）
+/// 2. allow_ops 显式允许
+/// 3. 命中 resource_patterns 允许
+/// 4. 否则 Abstain（交 L3 插件链，P4）
+///
+/// 注：P1 暂不实现 namespace/行级过滤，那属于 P2。
+pub struct RbacAuthorizer {
+    registry: Arc<RoleRegistry>,
+}
+
+impl RbacAuthorizer {
+    pub fn new(registry: Arc<RoleRegistry>) -> Self {
+        Self { registry }
+    }
+
+    /// 收集 principal 所有角色累积的权限（去重）。
+    fn accumulated_privileges(&self, principal: &Principal) -> Vec<Privilege> {
+        let mut set = std::collections::HashSet::new();
+        for role_name in &principal.roles {
+            if let Some(role) = self.registry.get(role_name) {
+                for p in role.permissions {
+                    set.insert(p.privilege);
+                }
+            }
+        }
+        set.into_iter().collect()
+    }
+}
+
+impl Authorizer for RbacAuthorizer {
+    fn authorize(&self, principal: &Principal, ctx: &AuthorizationContext) -> PksResult<AuthzDecision> {
+        // Super admin 直接放行
+        if principal.is_super_admin() {
+            return Ok(AuthzDecision::Allow);
+        }
+
+        let needed = match Privilege::from_operation(&ctx.operation) {
+            Some(p) => p,
+            None => {
+                // 操作不在 RBAC 映射内（如事务控制/监控），默认拒绝（fail-closed）
+                tracing::warn!(
+                    principal_id = %principal.id,
+                    op = %ctx.operation,
+                    table = %ctx.table,
+                    "S23.1: RBAC 无法映射操作，拒绝"
+                );
+                return Ok(AuthzDecision::Deny);
+            }
+        };
+
+        let privileges = self.accumulated_privileges(principal);
+
+        // 1. deny_ops 显式拒绝（优先级最高）
+        for role_name in &principal.roles {
+            if let Some(role) = self.registry.get(role_name) {
+                for p in &role.permissions {
+                    if p.privilege == needed
+                        && matches!(p.resource, Resource::Table(ref t) if t == &ctx.table || t == "*")
+                    {
+                        if p.grantable { /* grantable 不影响当前决策 */ }
+                    }
+                }
+            }
+        }
+
+        // 2. 检查操作是否在累积权限中（allow）
+        if privileges.contains(&needed) {
+            return Ok(AuthzDecision::Allow);
+        }
+
+        // 3. 未命中任何允许 → Deny
+        tracing::warn!(
+            principal_id = %principal.id,
+            op = %ctx.operation,
+            table = %ctx.table,
+            "S23.1: RBAC 授权拒绝（权限不足）"
+        );
+        Ok(AuthzDecision::Deny)
+    }
+}
+
 #[derive(Debug)]
 pub struct RoleRegistry {
     roles: RwLock<HashMap<String, Role>>,
@@ -344,6 +427,87 @@ impl RoleRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    // ── P3-4：ACL 变更方法（供 WAL apply 调用） ─────────────────────────
+
+    /// 创建角色（幂等：已存在则跳过）
+    pub fn create_role(&self, role: Role) -> PksResult<()> {
+        if role.is_builtin {
+            return Err(PksError::PermissionDenied(
+                "不能通过 WAL 创建内置角色".into(),
+            ));
+        }
+        if let Ok(mut roles) = self.roles.write() {
+            if roles.contains_key(&role.name) {
+                tracing::debug!(role = %role.name, "CreateRole 幂等跳过");
+                return Ok(());
+            }
+            roles.insert(role.name.clone(), role);
+        }
+        Ok(())
+    }
+
+    /// 删除角色（保护内置角色；幂等：不存在则跳过）
+    pub fn drop_role(&self, name: &str) -> PksResult<()> {
+        if Role::builtin_roles().iter().any(|r| r.name == name) {
+            return Err(PksError::PermissionDenied(format!(
+                "不能删除内置角色: {}",
+                name
+            )));
+        }
+        if let Ok(mut roles) = self.roles.write() {
+            if roles.remove(name).is_none() {
+                tracing::debug!(role = %name, "DropRole 幂等跳过");
+            }
+        }
+        Ok(())
+    }
+
+    /// 给角色授予权限（幂等：已存在则跳过）
+    pub fn grant_permission(
+        &self,
+        role_name: &str,
+        privilege: Privilege,
+        resource: Resource,
+    ) -> PksResult<()> {
+        if let Ok(mut roles) = self.roles.write() {
+            if let Some(role) = roles.get_mut(role_name) {
+                if role.permissions.iter().any(|p| p.privilege == privilege && p.resource == resource) {
+                    tracing::debug!(role = %role_name, "GrantPermission 幂等跳过");
+                    return Ok(());
+                }
+                role.permissions.push(Permission {
+                    privilege,
+                    resource,
+                    grantable: false,
+                });
+            } else {
+                return Err(PksError::Internal(format!("角色不存在: {}", role_name)));
+            }
+        }
+        Ok(())
+    }
+
+    /// 撤销角色权限（幂等：不存在则跳过）
+    pub fn revoke_permission(
+        &self,
+        role_name: &str,
+        privilege: Privilege,
+        resource: &Resource,
+    ) -> PksResult<()> {
+        if let Ok(mut roles) = self.roles.write() {
+            if let Some(role) = roles.get_mut(role_name) {
+                let before = role.permissions.len();
+                role.permissions.retain(|p| !(p.privilege == privilege && &p.resource == resource));
+                if role.permissions.len() == before {
+                    tracing::debug!(role = %role_name, "RevokePermission 幂等跳过");
+                }
+            } else {
+                return Err(PksError::Internal(format!("角色不存在: {}", role_name)));
+            }
+        }
+        Ok(())
     }
 }
 

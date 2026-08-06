@@ -97,6 +97,14 @@ pub enum WalOpType {
     /// 走 Raft 决议：全集群 apply → 各节点切路由 + rebuild coordinator。
     /// 两阶段正确性：搬数据在提交此 entry 前完成。
     ShardConfigChange = 11,
+    /// ACL：创建角色（data = serde_json 序列化的 Role）
+    CreateRole = 12,
+    /// ACL：删除角色（data = role_name 字符串）
+    DropRole = 13,
+    /// ACL：给角色授予权限（data = serde_json 序列化的 (String, Permission)）
+    GrantPermission = 14,
+    /// ACL：撤销角色权限（data = serde_json 序列化的 (role_name: String, privilege: Privilege, resource: Resource)）
+    RevokePermission = 15,
 }
 
 impl WalOpType {
@@ -115,6 +123,10 @@ impl WalOpType {
             9 => Some(Self::DropTable),
             10 => Some(Self::ColdBlockEviction),
             11 => Some(Self::ShardConfigChange),
+            12 => Some(Self::CreateRole),
+            13 => Some(Self::DropRole),
+            14 => Some(Self::GrantPermission),
+            15 => Some(Self::RevokePermission),
             _ => None,
         }
     }
@@ -138,6 +150,14 @@ impl WalOpType {
     /// 是否是 DDL 操作（修改 schema）
     pub fn is_ddl(&self) -> bool {
         matches!(self, Self::CreateTable | Self::DropTable)
+    }
+
+    /// 是否是 ACL 操作（修改角色/权限）
+    pub fn is_acl(&self) -> bool {
+        matches!(
+            self,
+            Self::CreateRole | Self::DropRole | Self::GrantPermission | Self::RevokePermission
+        )
     }
 }
 

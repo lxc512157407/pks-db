@@ -218,6 +218,8 @@ impl DirectIndex {
     }
 
     /// CAS 推进 next_key 到 max(next_key, key+1)，带退避
+    ///
+    /// 兜底：超过 yield 阈值后 park_timeout，避免 CAS 竞争激烈时 CPU 空转。
     fn advance_next_key(next_key: &AtomicU64, key: i64) {
         let new_next = (key + 1) as u64;
         let mut spin_count = 0u32;
@@ -235,8 +237,10 @@ impl DirectIndex {
             spin_count += 1;
             if spin_count < 16 {
                 std::hint::spin_loop();
-            } else {
+            } else if spin_count < 1024 {
                 std::thread::yield_now();
+            } else {
+                std::thread::park_timeout(std::time::Duration::from_micros(100));
             }
         }
     }

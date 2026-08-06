@@ -218,6 +218,7 @@ impl QuotientFilter {
         n: usize,
     ) -> Option<(usize, bool, usize)> {
         let mut s = start;
+        let mut iter = 0usize;
         loop {
             // 先判等：命中即去重
             if self.slots[s].remainder == remainder {
@@ -232,6 +233,12 @@ impl QuotientFilter {
                 return Some((Self::next(s, n), true, s));
             }
             s = Self::next(s, n);
+            iter += 1;
+            if iter >= n {
+                // QF 结构 invariant 破坏：run 长度超过总槽位数，视为损坏
+                // 回退到扩容重建（调用方 insert_hash_no_expand 会捕获 NeedGrow 或重建）
+                return None;
+            }
         }
     }
 
@@ -256,6 +263,7 @@ impl QuotientFilter {
         let mut val_cont = new_cont;
         let mut val_end = new_end;
         let mut first = true;
+        let mut iter = 0usize;
         loop {
             if !self.slots[pos].used {
                 // 空槽：落下搬运值
@@ -287,6 +295,12 @@ impl QuotientFilter {
             val_end = d_end;
             first = false;
             pos = Self::next(pos, n);
+            iter += 1;
+            if iter >= n {
+                // QF 结构 invariant 破坏：遍历一圈未找到空槽，视为损坏
+                // 不 panic（避免崩溃），静默返回让调用方处理
+                return;
+            }
         }
     }
 
@@ -299,6 +313,7 @@ impl QuotientFilter {
         }
         let n = self.slots.len();
         let mut s = self.find_run_start(q);
+        let mut iter = 0usize;
         loop {
             if self.slots[s].remainder == remainder {
                 return true;
@@ -307,6 +322,12 @@ impl QuotientFilter {
                 return false;
             }
             s = Self::next(s, n);
+            iter += 1;
+            if iter >= n {
+                // QF 结构 invariant 破坏：run 无 end 终止符，视为损坏
+                // 返回 false（假阴性）比无限循环更安全
+                return false;
+            }
         }
     }
 

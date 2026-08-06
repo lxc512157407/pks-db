@@ -131,6 +131,26 @@ impl SessionStore {
         session
     }
 
+    /// 颁发新会话，使用调用方指定的 session_id（集成 MCP/HTTP session 时使用）。
+    ///
+    /// 例如：MCP `mcp-session-id` 可直接作为 auth session_id，无需两层 session 映射。
+    pub fn issue_with_id(&self, principal: Principal, session_id: String) -> Session {
+        let now = now_secs();
+        let session = Session {
+            id: session_id,
+            principal,
+            seq: next_seq(),
+            created_at: now,
+            last_active: now,
+            expires_at: now.saturating_add(self.ttl_secs),
+        };
+
+        let mut inner = self.inner.write();
+        self.evict_to_quota(&mut inner, &session.principal.id);
+        inner.insert(session.id.clone(), session.clone());
+        session
+    }
+
     /// 按 session_id 取已验证 Principal（命中且未过期）。命中即刷新活跃时间。
     pub fn get(&self, session_id: &str) -> Option<Principal> {
         let now = now_secs();

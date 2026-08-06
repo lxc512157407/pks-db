@@ -41,6 +41,7 @@ use super::http_helpers::{
 use super::http_mcp;
 use super::http_security::{apply_cors_policy, check_auth};
 use super::http_session::SessionManager;
+use crate::auth::session::SessionStore;
 #[cfg(feature = "sql-compat")]
 use super::http_sql;
 use super::http_sse;
@@ -70,6 +71,11 @@ pub async fn serve_http(
     let server = Arc::new(McpServer::new(db));
     let sessions = Arc::new(SessionManager::new());
     let limiter = Arc::new(RateLimiter::with_defaults());
+    // Plan 23：auth 会话存储（HTTP 边界认证 + task-local Principal 传递）
+    let auth_sessions = Arc::new(SessionStore::new(
+        crate::auth::session::DEFAULT_SESSION_TTL_SECS,
+        crate::auth::session::DEFAULT_MAX_SESSIONS_PER_PRINCIPAL,
+    ));
 
     // 铁律 20：从环境变量读取 API Key。非 loopback 监听默认必须认证。
     let api_key = std::env::var("PKS_SERVER_API_KEY").ok();
@@ -637,123 +643,6 @@ where
     }
 }
 
-/// POST /dsqp — 处理 DSQP 请求
-///
-/// 2025-11-25 Streamable HTTP:
-///   - Accept: application/json → 同步 JSON 响应
-///   - Accept: text/event-stream → SSE 流式响应
-///   - 首次请求自动创建 session（返回 Mcp-Session-Id）
-async fn handle_dsqp_post(
-    req: Request<hyper::body::Incoming>,
-    server: &McpServer,
-    sessions: &SessionManager,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    // 先提取 headers（collect 会 move req）
-    let accept = req
-        .headers()
-        .get("accept")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/json")
-        .to_string();
-    let want_sse = accept.contains("text/event-stream");
-
-    // 检查 Content-Length 是否超过上限（防止内存耗尽）
-    if let Some(content_len) = req.headers().get("content-length") {
-        if let Ok(len_str) = content_len.to_str() {
-            if let Ok(len) = len_str.parse::<usize>() {
-                if len > MAX_BODY_SIZE {
-                    return Ok(json_response(
-                        StatusCode::BAD_REQUEST,
-                        &json!({
-                            "jsonrpc": "2.0", "id": null,
-                            "error": { "code": -32700, "message": format!("Body too large: {} bytes (max {})", len, MAX_BODY_SIZE) }
-                        }),
-                    ));
-                }
-            }
-        }
-    }
-
-    let session_id = extract_or_create_session(&req, sessions);
-
-    // 流式读取 body：累计超过上限立即拒绝，避免 collect() 先聚合完整请求体
-    let mut body = Vec::new();
-    let mut incoming = req.into_body();
-    while let Some(frame_result) = incoming.frame().await {
-        let frame = match frame_result {
-            Ok(frame) => frame,
-            Err(e) => {
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    &json!({
-                        "jsonrpc": "2.0", "id": null,
-                        "error": { "code": -32700, "message": format!("Body read error: {}", e) }
-                    }),
-                ));
-            }
-        };
-        if let Some(chunk) = frame.data_ref() {
-            if body.len().saturating_add(chunk.len()) > MAX_BODY_SIZE {
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    &json!({
-                        "jsonrpc": "2.0", "id": null,
-                        "error": { "code": -32700, "message": format!("Body too large: exceeds {} bytes", MAX_BODY_SIZE) }
-                    }),
-                ));
-            }
-            body.extend_from_slice(chunk);
-        }
-    }
-    let body_str = match std::str::from_utf8(&body) {
-        Ok(s) => s,
-        Err(_) => {
-            return Ok(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({
-                    "jsonrpc": "2.0", "id": null,
-                    "error": { "code": -32700, "message": "Invalid UTF-8" }
-                }),
-            ));
-        }
-    };
-
-    // 分布式 LeaderRedirect：Follower 收到写请求时返回 307 重定向到 Leader
-    // 单节点模式 / Leader 节点 / 读请求 → check_leader_redirect 返回 None
-    if let Some(redirect) = check_leader_redirect(server, body_str) {
-        return Ok(redirect);
-    }
-
-    // 2PC RPC：内部跨节点事务控制（prepare/commit/rollback）
-    // 在进入常规 DSQP 执行路径前拦截，避免递归 RPC + 操作级鉴权误拦截
-    #[cfg(feature = "distributed")]
-    if let Some(resp) = handle_2pc_rpc(server, body_str) {
-        return Ok(json_response(StatusCode::OK, &resp));
-    }
-
-    // 处理请求（可能是单条或批量）
-    let is_batch = body_str.trim_start().starts_with('[');
-
-    if want_sse {
-        // SSE 流式响应模式
-        http_sse::build_sse_response(body_str, is_batch, server, &session_id)
-    } else if is_batch {
-        // 同步批量响应
-        let responses = handle_batch(body_str, server);
-        Ok(session_json_response(
-            StatusCode::OK,
-            &responses,
-            &session_id,
-        ))
-    } else {
-        // 同步单条响应
-        let response = server.handle_raw(body_str);
-        let val = serde_json::to_value(&response)
-            .unwrap_or_else(|_| json!({"error": "response serialization failed"}));
-        Ok(session_json_response(StatusCode::OK, &val, &session_id))
-    }
-}
-
 /// GET /dsqp — SSE 连接（服务端推送 notifications）
 async fn handle_dsqp_get_sse(
     req: Request<hyper::body::Incoming>,
@@ -795,6 +684,29 @@ async fn handle_dsqp_delete(
         StatusCode::OK,
         &json!({ "status": "closed" }),
     ))
+}
+
+/// 从 JSON-RPC body 提取 session_id（用于 auth 会话查找）。
+///
+/// 优先从 `params.session_id` 取，其次 `params.via.session_id`。
+/// 批量请求取第一个元素的 session_id。
+fn extract_session_id(body_str: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(body_str).ok()?;
+    let obj = match v {
+        serde_json::Value::Object(ref o) => o,
+        serde_json::Value::Array(ref arr) => arr.first()?.as_object()?,
+        _ => return None,
+    };
+    let params = obj.get("params")?.as_object()?;
+    params
+        .get("session_id")
+        .and_then(|v| v.as_str().map(|s| s.to_string()))
+        .or_else(|| {
+            params
+                .get("via")
+                .and_then(|v| v.get("session_id"))
+                .and_then(|v| v.as_str().map(|s| s.to_string()))
+        })
 }
 
 /// 处理批量 JSON-RPC 请求

@@ -6,6 +6,15 @@ use std::collections::HashMap;
 use super::operation::DsqpOperation;
 use super::types::{AggregateSpec, OrderBy, Pagination};
 
+/// 更新模式：PATCH = 增量合并（默认），PUT = 全量替换
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateMode {
+    #[default]
+    Patch,
+    Put,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DsqpRequest {
     pub operation: DsqpOperation,
@@ -17,6 +26,9 @@ pub struct DsqpRequest {
     /// 操作数据：对象=单条操作，数组=批量操作
     #[serde(default = "default_data")]
     pub data: Value,
+    /// 更新模式：PATCH（增量合并）/ PUT（全量替换），默认 PATCH
+    #[serde(default)]
+    pub update_mode: UpdateMode,
     #[serde(default)]
     pub via: HashMap<String, String>,
     #[serde(default)]
@@ -187,6 +199,7 @@ impl Default for DsqpRequest {
             filters: HashMap::new(),
             fields: HashMap::new(),
             data: Value::Object(serde_json::Map::new()),
+            update_mode: UpdateMode::default(),
             via: HashMap::new(),
             pagination: None,
             order_by: Vec::new(),
@@ -303,6 +316,11 @@ impl DsqpRequest {
                 .unwrap_or_default(),
             _ => HashMap::new(),
         }
+    }
+
+    /// 是否为 PUT 模式（全量替换）
+    pub fn is_put_mode(&self) -> bool {
+        matches!(self.update_mode, UpdateMode::Put)
     }
 
     /// 获取 data 作为 Vec<HashMap>（批量操作时使用）

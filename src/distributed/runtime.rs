@@ -76,6 +76,8 @@ pub struct DistributedRuntime {
     rpc_client: Option<Arc<dyn super::remote_backend::NodeRpcClient>>,
     /// Raft 持久化目录（split 时为新 shard 建 log/state 文件用）
     raft_dir: Option<std::path::PathBuf>,
+    /// P3：节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
+    node_auth_config: Option<Arc<crate::distributed::node_auth::NodeAuthConfig>>,
 }
 
 impl DistributedRuntime {
@@ -314,7 +316,10 @@ impl DistributedRuntime {
                     }
                 };
                 rt.block_on(async move {
-                    let server = RaftGrpcServer::new(handler, listen_addr);
+                    let mut server = RaftGrpcServer::new(handler, listen_addr);
+                    if let Some(ref cfg) = self.node_auth_config {
+                        server = server.with_node_auth(Arc::new(crate::distributed::node_auth::NodeAuthenticator::new(Arc::clone(cfg))));
+                    }
                     tracing::info!(addr = %listen_addr, "Raft gRPC 服务端启动");
                     if let Err(e) = server.serve().await {
                         tracing::error!(error = %e, "Raft gRPC 服务端异常退出");
@@ -558,6 +563,8 @@ pub struct DistributedRuntimeBuilder {
     shard_router: Option<Arc<super::shard_router::ShardRouter>>,
     /// 节点 RPC 客户端（split/rebalance 搬数据用）
     rpc_client: Option<Arc<dyn super::remote_backend::NodeRpcClient>>,
+    /// P3：节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
+    node_auth_config: Option<Arc<crate::distributed::node_auth::NodeAuthConfig>>,
 }
 
 impl DistributedRuntimeBuilder {
@@ -634,6 +641,12 @@ impl DistributedRuntimeBuilder {
     /// 注入节点 RPC 客户端（split/rebalance 时跨节点搬数据用）。
     pub fn with_rpc_client(mut self, rpc: Arc<dyn super::remote_backend::NodeRpcClient>) -> Self {
         self.rpc_client = Some(rpc);
+        self
+    }
+
+    /// P3：注入节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
+    pub fn with_node_auth(mut self, config: Arc<crate::distributed::node_auth::NodeAuthConfig>) -> Self {
+        self.node_auth_config = Some(config);
         self
     }
 
@@ -854,6 +867,7 @@ impl DistributedRuntimeBuilder {
             shard_router: shard_router_opt.clone(),
             rpc_client: self.rpc_client.clone(),
             raft_dir: self.raft_dir.clone(),
+            node_auth_config: self.node_auth_config.clone(),
         }
     }
 }

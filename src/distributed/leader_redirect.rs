@@ -8,15 +8,12 @@
 //! 2. 如果 Follower 收到写请求，返回 `307 Temporary Redirect` 到 Leader 地址
 //! 3. Leader 故障时，客户端轮询重试直到新 Leader 选出
 //!
-//! ## 与 DSQP HTTP Server 集成
+//! ## 与权限系统关系
 //!
-//! 在 `mcp::http::handle_request()` 中插入 `LeaderRedirectGuard`：
-//!
-//! ```ignore
-//! if !coordinator.is_leader() && is_write_request(&req) {
-//!     return redirect_to_leader(&coordinator);
-//! }
-//! ```
+//! 本模块只决定"去哪处理请求"（路由），不决定"能不能处理"（授权）。
+//! 授权在 DSQP executor 层统一执行（`dispatch_guard::authorize()`），
+//! 无论是 Leader 本地还是 Follower 转发，都走同一套 authz 逻辑。
+//! 因此本模块不做权限检查。
 
 use std::net::SocketAddr;
 use std::sync::Arc;

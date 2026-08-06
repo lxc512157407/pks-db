@@ -231,6 +231,68 @@ impl StorageBackend for BitcaskBackend {
         BitcaskBackend::update_atomic_with_txn_impl(self, table, key, atomic_data, txn_id)
     }
 
+    fn replace_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let row = Row {
+            key,
+            field_names: field_names.clone(),
+            values: values.to_vec().into(),
+        };
+        BitcaskBackend::replace_row_impl(self, table, &row)
+    }
+
+    fn replace_many_binary(
+        &self,
+        table: &str,
+        rows: &[(i64, &[CompactValue])],
+    ) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        BitcaskBackend::replace_many_binary_refs_impl(self, table, rows)
+    }
+
+    fn replace(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        self.replace_with_txn(table, key, values, None)
+    }
+
+    fn replace_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let row = hashmap_to_row(key, &values, &field_names);
+        BitcaskBackend::replace_row_with_txn_impl(self, table, &row, txn_id)
+    }
+
+    fn replace_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
+        self.replace_many_with_txn(table, rows, None)
+    }
+
+    fn replace_many_with_txn(
+        &self,
+        table: &str,
+        rows: &[(i64, HashMap<String, Value>)],
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let binary_rows: Vec<_> = rows
+            .iter()
+            .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names)))
+            .collect();
+        BitcaskBackend::replace_many_rows_with_txn_impl(self, table, &binary_rows, txn_id)
+    }
+
     fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
         BitcaskBackend::delete_impl(self, table, key)
     }

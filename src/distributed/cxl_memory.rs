@@ -261,6 +261,9 @@ impl StorageBackend for RemoteMemoryBackend {
     fn insert_many_binary(&self, table: &str, rows: &[(i64, &[crate::storage::pks_backend::CompactValue])]) -> PksResult<()> {
         self.inner.insert_many_binary(table, rows)
     }
+    fn replace_binary(&self, table: &str, key: i64, data: &[crate::storage::pks_backend::CompactValue]) -> PksResult<()> {
+        self.inner.replace_binary(table, key, data)
+    }
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         self.inner.get_raw(table, key)
     }

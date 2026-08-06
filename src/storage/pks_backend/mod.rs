@@ -71,6 +71,26 @@ pub trait StorageBackend: Send + Sync {
         Ok(())
     }
 
+    /// 全二进制全量替换（PUT 语义）：覆盖已有行，允许主键相同
+    fn replace_binary(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> crate::error::PksResult<()>;
+
+    /// 批量全量替换（核心接口）
+    fn replace_many_binary(
+        &self,
+        table: &str,
+        rows: &[(i64, &[CompactValue])],
+    ) -> crate::error::PksResult<()> {
+        for (key, values) in rows {
+            self.replace_binary(table, *key, values)?;
+        }
+        Ok(())
+    }
+
     /// JSON 兼容写入
     fn insert(
         &self,
@@ -79,6 +99,16 @@ pub trait StorageBackend: Send + Sync {
         values: std::collections::HashMap<String, serde_json::Value>,
     ) -> crate::error::PksResult<()> {
         self.insert_with_txn(table, key, values, None)
+    }
+
+    /// JSON 兼容全量替换（PUT 语义）
+    fn replace(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()> {
+        self.replace_with_txn(table, key, values, None)
     }
 
     /// 带事务归属的 JSON 写入
@@ -94,6 +124,19 @@ pub trait StorageBackend: Send + Sync {
         let field_names: Vec<String> = values.keys().cloned().collect();
         let compact_values = utils::values_to_compact(&values, &field_names);
         self.insert_binary(table, key, &compact_values)
+    }
+
+    /// 带事务归属的 JSON 全量替换（PUT 语义）
+    fn replace_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        let field_names: Vec<String> = values.keys().cloned().collect();
+        let compact_values = utils::values_to_compact(&values, &field_names);
+        self.replace_binary(table, key, &compact_values)
     }
 
     /// 批量 JSON 写入
@@ -125,6 +168,30 @@ pub trait StorageBackend: Send + Sync {
         self.insert_many_binary(table, &ptr_rows)
     }
 
+    /// 批量 JSON 全量替换（PUT 语义）
+    fn replace_many(
+        &self,
+        table: &str,
+        rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)],
+    ) -> crate::error::PksResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let field_names: Vec<String> = rows[0].1.keys().cloned().collect();
+        let binary_rows: Vec<(i64, Vec<CompactValue>)> = rows
+            .iter()
+            .map(|(key, values)| {
+                let compact_values = utils::values_to_compact(values, &field_names);
+                (*key, compact_values)
+            })
+            .collect();
+        let ptr_rows: Vec<(i64, &[CompactValue])> = binary_rows
+            .iter()
+            .map(|(k, v)| (*k, v.as_slice()))
+            .collect();
+        self.replace_many_binary(table, &ptr_rows)
+    }
+
     /// 批量带事务归属的 JSON 写入（K9：executor 批量 insert 入口）
     ///
     /// 默认实现退化为逐条 `insert_with_txn`；支持批量 journal 的后端（BitcaskBackend）
@@ -137,6 +204,19 @@ pub trait StorageBackend: Send + Sync {
     ) -> crate::error::PksResult<()> {
         for (key, values) in rows {
             self.insert_with_txn(table, *key, values.clone(), txn_id)?;
+        }
+        Ok(())
+    }
+
+    /// 批量带事务归属的 JSON 全量替换（PUT 语义）
+    fn replace_many_with_txn(
+        &self,
+        table: &str,
+        rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)],
+        txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        for (key, values) in rows {
+            self.replace_with_txn(table, *key, values.clone(), txn_id)?;
         }
         Ok(())
     }

@@ -1,16 +1,30 @@
 # Plan 23：权限系统（统一身份认证 + 授权引擎）
 
-> **状态**：🔄 进行中（S23.0 骨架搭建中）
+> **状态**：🔄 进行中（S23.0 骨架完成 + executor 临时闸门已挂；WAL 层统一闸门待分布式收尾）
 > **优先级**：P0（安全红线，地基漏洞）
-> **依赖**：[Plan 14](plan14.md)（安全红线）、[Plan 16](plan16.md)（SM9 已 Full）、[crypto-strategy-2026.md](../docs/crypto-strategy-2026.md)、[权限系统设计.md](../docs/权限系统设计.md)
+> **依赖**：[Plan 14](plan14.md)（安全红线）、[Plan 16](plan16.md)（SM9 已 Full）、[crypto-strategy-2026.md](../docs/crypto-strategy-2026.md)、[权限系统设计.md](../docs/权限系统设计.md)、**[分布式.md](分布式.md)（WAL 层闸门依赖其收尾）**
 > **预估任务数**：5 个 Section（S23.0 – S23.4）
 > **预计周期**：4 – 5 周（P0 地基 1 周，P1 RBAC 1.5 周，P2 RLS 1 周，P3 分布式 1 周，P4 插件 0.5 周）
 > **对标**：PostgreSQL RLS / Oracle VPD（内置）、Amazon Cedar / Google Zanzibar / OpenFGA（插件）、GB/T 38635 SM9-IBC（认证）
 > **设计文档**：[权限系统设计.md](../docs/权限系统设计.md)（本 Plan 是其落地执行）
 
+> **修订（2026-08-06 r3）— 闸门位置最终定论**：
+>
+> 经分布式文档（[分布式.md §九.5](分布式.md) + Phase 1 决策）与源码核验，**权限闸门的最终位置 = `RemoteShardBackend::leader_dml`（[remote_backend.rs:642](../src/distributed/remote_backend.rs)）开头**。理由：
+> - **WAL 之前**：`leader_dml` 在构造 `WalEntry`（`:666`）和 `hook.on_batch_flushed`（`:676`，进 Raft Log）**之前**——权限不过，根本不进 WAL/Raft/复制。
+> - **DSQP + SQL 汇合点**：两条写路径最终都调 `StorageBackend::insert_binary/update_binary/delete_binary`，在 `RemoteShardBackend` 实现里全部汇入 `leader_dml`。
+> - **单节点 = 分布式特例**：单节点也包 `RemoteShardBackend`（[builder.rs:452](../src/engine/builder.rs)），也走 `leader_dml`（单节点分支 `:650-663` 直接写 local，无 Raft 复制）。**一个位置覆盖两种模式。**
+>
+> **现状缺口（阻塞 WAL 层闸门落地，依赖分布式收尾）**：
+> 1. `leader_dml` 与 `StorageBackend::insert_binary` **无 Principal 参数**——权限检查需"谁在写"，但 Principal 当前只到 executor 层（`resolve_principal`），到不了 storage 层。
+> 2. `insert_binary` 是 trait 方法，签名固定 `(table, key, values)`。改签名是侵入式大改（Bitcask/Pax/RemoteShard 全改）；推荐用 **task-local 线程上下文**（Principal 存线程局部变量，`leader_dml` 读取，签名不变）。
+> 3. 非 `distributed` feature 的纯嵌入式路径无 `RemoteShardBackend`（闸门需 trait 层 fallback）。
+>
+> **过渡方案（已落地）**：闸门暂挂 `executor.authorize`（[dispatch.rs:59](../src/executor/dispatch.rs)，WAL 写之前、覆盖 DSQP 主路径）。等分布式收尾（leader_dml 统一 + Principal 传递）后，上移到 `leader_dml`，executor 闸门降为 SQL/DataFusion 绕过点的兜底。
+
 > **触发原因**：
 > 1. **地基漏洞**：[`dispatch_guard.rs:40`](../src/executor/dispatch_guard.rs) 的 `agent_id` 来自 `req.via`，客户端自报、未验证——任何授权基于它都是摆设。
-> 2. **SM9 用错**：[`dispatch_guard.rs:115`](../src/executor/dispatch_guard.rs) 自签自验（服务端主密钥签了再验），不认证调用方，且白白消耗一次配对运算。
+> 2. **SM9 用错**：[`dispatch_guard.rs:115`](../src/executor/dispatch_guard.rs) 自签自验（服务端主密钥签了再验），不认证调用方，且白白消耗一次配对运算。**（已移除，r2）**
 > 3. **缺统一授权**：沙箱（默认关闭）+ 向量库 RBAC（opt-in，仅向量）+ 字段脱敏（展示层），无统一 RBAC/RLS/列级。
 
 ---
@@ -127,7 +141,67 @@ HTTP 边界认证（或会话命中）后，把**已验证** Principal 注入 `r
 - [x] 防重放：相同 nonce 在窗口内第二次拒绝
 - [x] `Sm9Authenticator` 不持有任何私钥（仅 master_public），证明服务端零密钥依赖
 - [x] 会话层：issue/get/invalidate/配额淘汰/吊销全 Principal 测试通过
+- [x] executor 临时闸门已挂（[`dispatch.rs:59`](../src/executor/dispatch.rs) `authorize`，默认关闭非破坏）
+- [x] SM9 自签自验已移除（[`dispatch_guard.rs`](../src/executor/dispatch_guard.rs)）
 - [ ] 现有 `cargo build --release` 不回归（待最终集成验证）
+
+---
+
+## S23.0bis — WAL 层统一闸门（最终位置，依赖分布式收尾）
+
+> **定位**：权限闸门的**最终形态**。S23.0 的 executor 闸门是过渡；本节把闸门上移到 WAL（Raft Log）之前的真正统一入口 `leader_dml`。
+>
+> **为什么必须在这里**（结合 [分布式.md §九.5](分布式.md) + Phase 1 决策 + 源码核验）：
+> - 文档明确"Raft Log = WAL"，DML 经 `leader_dml() → hook → coordinator → state_machine`
+> - [`leader_dml`](../src/distributed/remote_backend.rs:642) 在构造 `WalEntry`（`:666`）和 `hook.on_batch_flushed`（`:676`）**之前**
+> - DSQP（executor→storage）与 SQL（PksTableProvider→storage）两条写路径，最终都调 `insert_binary/update_binary/delete_binary`，在 `RemoteShardBackend` 全部汇入 `leader_dml`
+> - 单节点 = 分布式特例：[`builder.rs:452`](../src/engine/builder.rs) 单节点也包 `RemoteShardBackend`，也走 `leader_dml`（单节点分支直接写 local）
+>
+> **阻塞项（依赖分布式 Phase 收尾，非权限自身能解决）**：
+
+### S23.0bis.1 Principal 传递到 storage 层（核心阻塞）
+
+`leader_dml(op_type, table, key, values)` 与 `StorageBackend::insert_binary(table, key, values)` **均无 Principal 参数**。权限检查需"谁在写"，但当前 Principal 只到 executor 层（[`resolve_principal`](../src/executor/dispatch_guard.rs)，从 `req.via` 解析），传不到 storage 层。
+
+**方案对比**：
+
+| 方案 | 做法 | 侵入性 | 推荐 |
+|------|------|--------|------|
+| **A. 改 trait 签名** | `insert_binary(..., principal: &Principal)` | 🔴 高：Bitcask/Pax/RemoteShard/CopyEngine/PksTableProvider 全改 + 所有调用点 | ❌ 破坏面太大 |
+| **B. task-local 上下文** | `thread_local! { static CURRENT_PRINCIPAL: RefCell<Option<Principal>> }`，executor 入口 set，leader_dml 读 | 🟢 低：签名不变，仅 executor 入口 + leader_dml 两处改 | ✅ **推荐** |
+| **C. WalEntry 携带** | 把 principal_id 编进 WalEntry | 🟡 中：改 WalEntry 结构，影响 Raft 日志格式 | ⚠️ 可选（顺带让审计/复制可见身份） |
+
+**推荐 B**：executor 在 `execute_dispatch` 入口（authorize 之后）set task-local，`leader_dml` 读 task-local 做授权。签名零改动。
+- 注意：异步路径（`execute_async` / spawn_blocking）需跨线程传递，task-local 要用 `tokio::task_local!` 而非 `thread_local!`。
+- 纯嵌入式（无 `distributed` feature，无 RemoteShardBackend）：task-local 仍在，trait 层加一道可选 fallback 检查（或嵌入式约定无 auth）。
+
+### S23.0bis.2 单节点 leader_dml 已存在（无需新建）
+
+源码核验：[`builder.rs:451-458`](../src/engine/builder.rs) 单节点分支**已构造 `RemoteShardBackend`**（无 ShardRouter/2PC）。单节点写也经 `leader_dml`（单节点分支 [`remote_backend.rs:650-663`](../src/distributed/remote_backend.rs) 直接写 local，不走 Raft hook）。
+
+**结论**：闸门挂 `leader_dml` 开头，单节点/多节点**一处覆盖**，无需为单节点另建入口。
+
+### S23.0bis.3 DDL 闸门（create_table/drop_table 也走 hook）
+
+[`create_table`](../src/distributed/remote_backend.rs:689) / [`drop_table`](../src/distributed/remote_backend.rs:708) 也调 `hook.on_batch_flushed`（`:704`/`:720`）。DDL 闸门挂这两个方法开头（或复用 `leader_dml` 的 DDL 变体），覆盖 `CreateTable`/`DropTable` 系统权限。
+
+### S23.0bis 落地步骤（分布式收尾后执行）
+
+- [ ] **B1** Principal task-local 机制（`src/auth/principal_context.rs`，tokio::task_local）
+- [ ] **B2** executor 入口 set task-local（authorize 之后）
+- [ ] **B3** `leader_dml` 开头读 task-local + 授权检查（WAL 之前）
+- [ ] **B4** `create_table`/`drop_table` 开头补 DDL 授权
+- [ ] **B5** 纯嵌入式（无 distributed feature）的 trait 层 fallback
+- [ ] **B6** executor.authorize 降级为 SQL/DataFusion 绕过点的兜底（不删，双层防御）
+- [ ] **B7** 测试：单节点 + 多节点两条路径都验证闸门生效
+
+### S23.0bis 验收
+
+- [ ] `leader_dml` 闸门：未授权写 → PermissionDenied，且**不进 WAL/Raft**（日志可见"在 WAL 之前被拒"）
+- [ ] DSQP 路径与 SQL（PksTableProvider）路径**都**被闸门拦截（验证汇合点）
+- [ ] 单节点模式闸门同样生效（单节点=分布式特例）
+- [ ] task-local 跨异步（execute_async）正确传递 Principal
+- [ ] 现有 `cargo build --release` + 全量测试不回归
 
 ---
 

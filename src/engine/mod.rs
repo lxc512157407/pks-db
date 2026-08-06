@@ -84,10 +84,12 @@ impl PksDb {
         storage: Arc<dyn StorageBackend>,
         registry: Arc<PluginRegistry>,
         persist_dir: Option<std::path::PathBuf>,
+        audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
         #[cfg(feature = "distributed")] shared_wal: Option<Arc<dyn crate::distributed::shared_wal::SharedWal>>,
         #[cfg(feature = "distributed")] cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
         #[cfg(feature = "distributed")] cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
         #[cfg(feature = "distributed")] compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>>,
+        role_registry: Option<Arc<crate::auth::rbac::RoleRegistry>>,
     ) -> PksResult<Self> {
         Self::validate_pipeline_components()?;
         let entity_graph = Arc::new(dashmap::DashMap::new());
@@ -101,18 +103,8 @@ impl PksDb {
         let cache_manager = Arc::new(CacheManager::with_defaults());
         // S-3 修复：创建实例级TTL管理器
         let ttl_manager = Arc::new(TtlManager::new());
-        // D1：实例级审计管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）。
-        // v2：绑定 storage + 启动后台 writer 线程，审计记录异步写入内置表 __audit_log。
-        // attach 失败 fail-open：降级为纯日志模式（审计不落表但不阻断启动）。
-        let mut audit_manager = crate::protocol::audit_log::AuditLogManager::new();
-        if let Err(e) = audit_manager.attach_storage(
-            Arc::clone(&storage),
-            &entity_graph,
-            &relation_graph,
-        ) {
-            tracing::warn!(error = %e, "审计表初始化失败，审计降级为纯日志（不落表）");
-        }
-        let audit_manager = Arc::new(audit_manager);
+        // D1：实例级审计管理器已由调用方（PksDbBuilder / open_with_config）创建并 attach storage。
+        // 此处直接使用，保证 hook 与 executor 共享同一实例。
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
         let view_manager =
             Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
@@ -134,7 +126,9 @@ impl PksDb {
                 .with_camal_cache(camal_cache)
                 .with_table_locks(Arc::clone(&table_locks))
                 .with_table_generations(Arc::clone(&table_generations))
-                .with_saga_journal_dir_opt(persist_dir.clone()),
+                .with_saga_journal_dir_opt(persist_dir.clone())
+                // Plan 23 S23.1：注入 RBAC 授权器（fail-closed 默认，仅超管理员放行）
+                .with_authorizer(Arc::new(crate::auth::rbac::RbacAuthorizer::new(role_registry.unwrap_or_else(|| Arc::new(crate::auth::RoleRegistry::default()))))),
         );
         Ok(Self {
             storage,

@@ -65,11 +65,24 @@ impl Index {
         let inner = shard.inner.write();
         for idx in inner.probe(h) {
             let slot = &inner.slots[idx];
-            let snap = loop {
+            let snap = 'read: loop {
                 if let Some(s) = slot.read() {
-                    break s;
+                    break 'read s;
                 }
-                std::hint::spin_loop();
+                let mut spin_count = 0u32;
+                loop {
+                    if let Some(s) = slot.read() {
+                        break 'read s;
+                    }
+                    spin_count += 1;
+                    if spin_count < 16 {
+                        std::hint::spin_loop();
+                    } else if spin_count < 1024 {
+                        std::thread::yield_now();
+                    } else {
+                        std::thread::park_timeout(std::time::Duration::from_micros(100));
+                    }
+                }
             };
             match snap.state {
                 STATE_EMPTY => return None,
@@ -134,11 +147,24 @@ impl Index {
         let (mut first_tomb, mut first_empty) = (None, None);
         for idx in inner.probe(hash) {
             let slot = &inner.slots[idx];
-            let snap = loop {
+            let snap = 'read: loop {
                 if let Some(s) = slot.read() {
-                    break s;
+                    break 'read s;
                 }
-                std::hint::spin_loop();
+                let mut spin_count = 0u32;
+                loop {
+                    if let Some(s) = slot.read() {
+                        break 'read s;
+                    }
+                    spin_count += 1;
+                    if spin_count < 16 {
+                        std::hint::spin_loop();
+                    } else if spin_count < 1024 {
+                        std::thread::yield_now();
+                    } else {
+                        std::thread::park_timeout(std::time::Duration::from_micros(100));
+                    }
+                }
             };
             match snap.state {
                 STATE_EMPTY => {

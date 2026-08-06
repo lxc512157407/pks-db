@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use prost::Message as ProstMessage;
 
+use crate::distributed::node_auth::NodeAuthenticator;
 use crate::distributed::proto::*;
 use crate::distributed::transport::{
     AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest, InstallSnapshotResponse,
@@ -31,6 +32,9 @@ use crate::distributed::types::{ClusterConfig, NodeAddr, NodeId};
 const PATH_APPEND_ENTRIES: &str = "/pksdb.raft.RaftService/AppendEntries";
 const PATH_REQUEST_VOTE: &str = "/pksdb.raft.RaftService/RequestVote";
 const PATH_INSTALL_SNAPSHOT: &str = "/pksdb.raft.RaftService/InstallSnapshot";
+
+// gRPC 节点认证 header（P3：SM9 签名）
+const HEADER_NODE_SIGNATURE: &str = "x-pks-node-signature";
 
 // ── gRPC 帧编解码 ───────────────────────────────────────────────────────────────
 
@@ -79,6 +83,8 @@ pub trait RpcHandler: Send + Sync {
 ///
 /// 实现 `ReplicationTransport` trait，通过 HTTP/2 连接与 peer 节点通信。
 /// 使用 `reqwest`（已有依赖）发送 HTTP/2 + protobuf 请求。
+///
+/// P3：可选 SM9 节点签名认证（通过 `with_auth()` 注入）。
 pub struct GrpcTransport {
     local_id: NodeId,
     /// peer 地址 map
@@ -87,6 +93,8 @@ pub struct GrpcTransport {
     client: reqwest::blocking::Client,
     /// RPC 超时
     timeout: Duration,
+    /// P3：节点 SM9 认证器（None = 禁用节点签名，兼容现有单测）
+    node_auth: Option<Arc<NodeAuthenticator>>,
 }
 
 impl GrpcTransport {
@@ -120,7 +128,14 @@ impl GrpcTransport {
             peer_addrs,
             client,
             timeout: Duration::from_secs(5),
+            node_auth: None,
         }
+    }
+
+    /// P3：注入 SM9 节点认证器（启用节点间签名验证）
+    pub fn with_auth(mut self, auth: Arc<NodeAuthenticator>) -> Self {
+        self.node_auth = Some(auth);
+        self
     }
 
     /// 发送 gRPC unary 请求
@@ -145,12 +160,24 @@ impl GrpcTransport {
         let body_bytes = request.encode_to_vec();
         let frame = encode_grpc_frame(&body_bytes);
 
-        // 发送 HTTP/2 POST
-        let response = self
+        // P3：SM9 签名（将 proto bytes 作为签名 body）
+        let mut request_builder = self
             .client
             .post(&url)
             .header("content-type", "application/grpc")
-            .header("te", "trailers")
+            .header("te", "trailers");
+        if let Some(auth) = &self.node_auth {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            let signed = auth.sign_message(body_bytes.clone(), now_ms)?;
+            let sig_bytes = postcard::to_allocvec(&signed).unwrap_or_default();
+            request_builder = request_builder.header(HEADER_NODE_SIGNATURE, base64::Engine::encode(&base64::engine::general_purpose::STANDARD, sig_bytes));
+        }
+
+        // 发送 HTTP/2 POST
+        let response = request_builder
             .body(frame)
             .send()
             .map_err(|e| TransportError::Other(format!("gRPC 请求失败: {}", e)))?;
@@ -217,9 +244,13 @@ impl crate::distributed::transport::ReplicationTransport for GrpcTransport {
 /// gRPC Raft Server
 ///
 /// 使用 hyper HTTP/2 server 接收 gRPC 请求，分发到 RpcHandler。
+///
+/// P3：可选 SM9 节点认证器（验证入站 RPC 的签名）。
 pub struct RaftGrpcServer {
     handler: Arc<dyn RpcHandler>,
     listen_addr: SocketAddr,
+    /// P3：节点 SM9 认证器（None = 禁用节点签名验证）
+    node_auth: Option<Arc<NodeAuthenticator>>,
 }
 
 impl RaftGrpcServer {
@@ -227,10 +258,19 @@ impl RaftGrpcServer {
         Self {
             handler,
             listen_addr,
+            node_auth: None,
         }
     }
 
+    /// P3：注入 SM9 节点认证器（验证入站 RPC 的节点签名）
+    pub fn with_node_auth(mut self, auth: Arc<NodeAuthenticator>) -> Self {
+        self.node_auth = Some(auth);
+        self
+    }
+
     /// 启动 gRPC server（阻塞，应在 tokio::spawn 中运行）
+    ///
+    /// P3：若 `node_auth` 存在，每个入站连接在路由到 handler 前先验签。
     pub async fn serve(self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         use hyper::body::Incoming;
         use hyper::server::conn::http2;
@@ -251,9 +291,12 @@ impl RaftGrpcServer {
 
             tokio::spawn(async move {
                 let io = TokioIo::new(stream);
+                let handler = handler.clone();
+                let node_auth = self.node_auth.clone();
                 let svc = service_fn(move |req: Request<Incoming>| {
                     let handler = handler.clone();
-                    async move { handle_grpc_request(handler, req).await }
+                    let auth = node_auth.clone();
+                    async move { handle_grpc_request(handler, auth, req).await }
                 });
 
                 if let Err(e) = http2::Builder::new(TokioExecutor::default())
@@ -412,6 +455,7 @@ impl RpcHandler for CoordinatorRpcHandler {
 /// 处理 gRPC 请求
 async fn handle_grpc_request(
     handler: Arc<dyn RpcHandler>,
+    node_auth: Option<Arc<NodeAuthenticator>>,
     req: hyper::Request<hyper::body::Incoming>,
 ) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, hyper::Error> {
     use hyper::{Response, StatusCode};
@@ -440,6 +484,46 @@ async fn handle_grpc_request(
                 .unwrap());
         }
     };
+
+    // P3：SM9 节点签名验证（在路由到 handler 之前验签）
+    if let Some(auth) = node_auth.as_ref() {
+        match req.headers().get(HEADER_NODE_SIGNATURE) {
+            Some(header_val) => {
+                let sig_bytes = match base64::Engine::decode(&base64::engine::general_purpose::STANDARD, header_val.to_str().unwrap_or_default()) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        return Ok(Response::builder()
+                            .status(StatusCode::UNAUTHORIZED)
+                            .body(Full::new(hyper::body::Bytes::from(format!("base64 解码失败: {}", e))))
+                            .unwrap());
+                    }
+                };
+                let signed: crate::auth::sm9_node::SignedNodeMessage = match postcard::from_bytes(&sig_bytes) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        return Ok(Response::builder()
+                            .status(StatusCode::UNAUTHORIZED)
+                            .body(Full::new(hyper::body::Bytes::from(format!("SignedNodeMessage 反序列化失败: {}", e))))
+                            .unwrap());
+                    }
+                };
+                if let Err(e) = auth.verify_message(&signed) {
+                    tracing::warn!(error = %e, "gRPC 节点签名验证失败");
+                    return Ok(Response::builder()
+                        .status(StatusCode::FORBIDDEN)
+                        .body(Full::new(hyper::body::Bytes::from(format!("节点签名验证失败: {}", e))))
+                        .unwrap());
+                }
+            }
+            None => {
+                tracing::warn!("gRPC 请求缺少节点签名 header");
+                return Ok(Response::builder()
+                    .status(StatusCode::UNAUTHORIZED)
+                    .body(Full::new(hyper::body::Bytes::from("缺少节点签名".into())))
+                    .unwrap());
+            }
+        }
+    }
 
     // 路由到对应 handler
     let response_frame = match path.as_str() {

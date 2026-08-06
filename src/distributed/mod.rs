@@ -48,6 +48,7 @@ pub mod cxl_memory;
 pub mod cdc;
 pub mod two_phase;
 pub mod snapshot;
+pub mod node_auth;
 
 #[cfg(feature = "distributed")]
 pub mod proto;

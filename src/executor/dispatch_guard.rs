@@ -12,6 +12,7 @@ use super::DsqpExecutor;
 use crate::auth::{Principal, PrincipalKind};
 use crate::error::PksResult;
 use crate::protocol::{DsqpOperation, DsqpRequest};
+use std::collections::HashMap;
 
 /// 从 `req.via` 解析已验证 Principal（Plan 23 S23.0）
 ///
@@ -110,9 +111,9 @@ impl DsqpExecutor {
     /// **非破坏默认**：未注入 `Authorizer`（`self.authorizer.is_none()`）时直接放行，
     /// 仅沙箱生效——等价现有行为，嵌入式/未启用 auth 的部署零改动。
     ///
-    /// 注入了授权器时：从 `req.via` 解析已验证 Principal（S23.0 由 HTTP 边界写入），
-    /// 委托 `Authorizer::authorize` 决策。无 Principal（未认证）→ 用匿名主体，
-    /// 由授权器决定（`DenyAllAuthorizer` 会拒绝，`RbacAuthorizer` 按 public 角色）。
+    /// 注入了授权器时：优先从 task-local `principal_context::current()` 取已验证 Principal
+    /// （HTTP/gRPC 边界 `scope_principal` 注入）；task-local 无值则回退到 `req.via`
+    /// （兼容已有 `_verified_*` 写入）。最终无 Principal → 匿名主体，由授权器决定。
     ///
     /// 集成点：[`crate::executor::dispatch::execute_dispatch`] 在 `check_sandbox` 后调用。
     #[doc(hidden)]
@@ -121,8 +122,9 @@ impl DsqpExecutor {
             Some(a) => a,
             None => return Ok(()), // 默认未启用：放行（非破坏）
         };
-        // 从 via 取已验证 Principal；未认证则匿名（授权器决定是否放行）
-        let principal = resolve_principal(req);
+        // 优先 task-local（HTTP 边界 scope_principal 注入），回退 req.via
+        let principal = crate::auth::principal_context::current()
+            .unwrap_or_else(|| resolve_principal(req));
         let ctx = crate::auth::AuthorizationContext {
             operation: req.operation.clone(),
             table: req.table.clone(),
@@ -181,5 +183,52 @@ impl DsqpExecutor {
                 "CryptoGuard SM3 完整性校验已执行"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{rbac::RbacAuthorizer, RoleRegistry};
+    use std::sync::Arc;
+
+    /// 集成测试：anonymous 请求 + RbacAuthorizer → 应被拒绝
+    #[test]
+    fn authorize_denies_anonymous_with_rbac() {
+        let storage = Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
+        let executor = DsqpExecutor::new(storage)
+            .with_authorizer(Arc::new(RbacAuthorizer::new(Arc::new(RoleRegistry::default()))));
+
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "t".into(),
+            via: HashMap::new(), // 无 _verified_* → anonymous
+            ..Default::default()
+        };
+
+        let result = executor.authorize(&req);
+        assert!(result.is_err(), "anonymous 应被 RbacAuthorizer 拒绝");
+    }
+
+    /// 集成测试：super_admin 请求 + RbacAuthorizer → 应放行
+    #[test]
+    fn authorize_allows_super_admin_with_rbac() {
+        let storage = Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
+        let executor = DsqpExecutor::new(storage)
+            .with_authorizer(Arc::new(RbacAuthorizer::new(Arc::new(RoleRegistry::default()))));
+
+        let mut via = HashMap::new();
+        via.insert("_verified_principal_id".into(), "root".into());
+        via.insert("_verified_kind".into(), "user".into());
+        via.insert("_verified_roles".into(), "super_admin".into());
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "t".into(),
+            via,
+            ..Default::default()
+        };
+
+        let result = executor.authorize(&req);
+        assert!(result.is_ok(), "super_admin 应被放行");
     }
 }

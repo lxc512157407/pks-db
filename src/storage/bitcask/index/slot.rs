@@ -82,7 +82,9 @@ impl Slot {
 
     /// 获取 seqlock 写锁（CAS 偶数 → 奇数），返回原始 seq 值
     ///
-    /// IDX4 修复：添加 spin 退避策略，超过阈值后 yield_now() 避免 CPU 空转。
+    /// 兜底策略：
+    /// - spin 32 次后 `yield_now()`
+    /// - yield 阈值后 `park_timeout(100µs)` 让出 CPU，避免永久空转
     #[inline]
     pub(crate) fn acquire_write(&self) -> u64 {
         let mut spin_count = 0u32;
@@ -99,8 +101,10 @@ impl Slot {
             spin_count += 1;
             if spin_count < 32 {
                 std::hint::spin_loop();
-            } else {
+            } else if spin_count < 1024 {
                 std::thread::yield_now();
+            } else {
+                std::thread::park_timeout(std::time::Duration::from_micros(100));
             }
         }
     }
