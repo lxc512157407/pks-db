@@ -171,7 +171,9 @@ impl GrpcTransport {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as u64;
-            let signed = auth.sign_message(body_bytes.clone(), now_ms)?;
+            let signed = auth
+                .sign_message(body_bytes.clone(), now_ms)
+                .map_err(|e| TransportError::Other(format!("节点消息签名失败: {}", e)))?;
             let sig_bytes = postcard::to_allocvec(&signed).unwrap_or_default();
             request_builder = request_builder.header(HEADER_NODE_SIGNATURE, base64::Engine::encode(&base64::engine::general_purpose::STANDARD, sig_bytes));
         }
@@ -284,15 +286,16 @@ impl RaftGrpcServer {
         tracing::info!(addr = %self.listen_addr, "Raft gRPC server 启动");
 
         let handler = self.handler.clone();
+        let node_auth = self.node_auth.clone();
 
         loop {
             let (stream, peer_addr) = listener.accept().await?;
             let handler = handler.clone();
+            let node_auth = node_auth.clone();
 
             tokio::spawn(async move {
                 let io = TokioIo::new(stream);
                 let handler = handler.clone();
-                let node_auth = self.node_auth.clone();
                 let svc = service_fn(move |req: Request<Incoming>| {
                     let handler = handler.clone();
                     let auth = node_auth.clone();
@@ -432,7 +435,12 @@ impl RpcHandler for CoordinatorRpcHandler {
 
     fn handle_request_vote(&self, req: RequestVoteRequestProto) -> RequestVoteResponseProto {
         let req: RequestVoteRequest = req.into();
-        // 用现有 try_vote（简化版 RequestVote，与出站语义一致）
+        // ⚠️ 已知简化：try_vote 只检查 term + voted_for，不检查 Raft §5.4.1
+        // Election Restriction（候选者 last_log_index/last_log_term 不能比投票者旧）。
+        // 出站 broadcast_request_vote 也不检查（两端对称）。
+        // 风险：日志较旧的节点可能当选 Leader → 已提交的日志可能被覆盖。
+        // 当前影响：单 Leader 选举场景下无差异（初始 term=0 全部一致）；
+        // 完整实现需在 try_vote 加 last_log_index/last_log_term 比较。
         let granted = self.coordinator.try_vote(req.candidate_id, req.term);
         let term = self.coordinator.current_term();
         RequestVoteResponseProto {
@@ -463,6 +471,12 @@ async fn handle_grpc_request(
 
     let path = req.uri().path().to_string();
 
+    // P3：SM9 节点签名 header 必须在 req.collect()（消费 body 所有权）之前取出，
+    // 否则 req 被 move 后无法再读 headers。
+    let node_sig_header: Option<hyper::header::HeaderValue> = node_auth
+        .as_ref()
+        .and_then(|_| req.headers().get(HEADER_NODE_SIGNATURE).cloned());
+
     // 收集请求体
     let body_bytes = match req.collect().await {
         Ok(collected) => collected.to_bytes().to_vec(),
@@ -487,7 +501,7 @@ async fn handle_grpc_request(
 
     // P3：SM9 节点签名验证（在路由到 handler 之前验签）
     if let Some(auth) = node_auth.as_ref() {
-        match req.headers().get(HEADER_NODE_SIGNATURE) {
+        match node_sig_header.as_ref() {
             Some(header_val) => {
                 let sig_bytes = match base64::Engine::decode(&base64::engine::general_purpose::STANDARD, header_val.to_str().unwrap_or_default()) {
                     Ok(b) => b,
@@ -519,7 +533,7 @@ async fn handle_grpc_request(
                 tracing::warn!("gRPC 请求缺少节点签名 header");
                 return Ok(Response::builder()
                     .status(StatusCode::UNAUTHORIZED)
-                    .body(Full::new(hyper::body::Bytes::from("缺少节点签名".into())))
+                    .body(Full::new(hyper::body::Bytes::from("缺少节点签名")))
                     .unwrap());
             }
         }

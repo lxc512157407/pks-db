@@ -121,19 +121,25 @@ fn choose_i64_encoding(values: &[Option<i64>]) -> ColumnEncoding {
     }
 
     // 2. Delta：相邻差值范围
-    let mut max_delta = 0i64;
-    let mut min_delta = 0i64;
-    for i in 1..non_null.len() {
-        let delta = non_null[i] - non_null[i - 1];
-        if delta > max_delta {
-            max_delta = delta;
+    // 🔴 修复 Null 交错 bug：encode_delta 在全部值上算 delta（Null→0），
+    // 如果列有 Null，non_null 上的 delta 范围检查不覆盖实际编码。
+    // 正确做法：有 Null 的列不用 Delta（避免 Null↦0 导致的差值越界）。
+    let has_null = non_null.len() < values.len();
+    if !has_null {
+        let mut max_delta = 0i64;
+        let mut min_delta = 0i64;
+        for i in 1..non_null.len() {
+            let delta = non_null[i] - non_null[i - 1];
+            if delta > max_delta {
+                max_delta = delta;
+            }
+            if delta < min_delta {
+                min_delta = delta;
+            }
         }
-        if delta < min_delta {
-            min_delta = delta;
+        if max_delta <= 127 && min_delta >= -128 {
+            return ColumnEncoding::Delta;
         }
-    }
-    if max_delta <= 127 && min_delta >= -128 {
-        return ColumnEncoding::Delta;
     }
 
     // 3. Bit-Packing：值域范围

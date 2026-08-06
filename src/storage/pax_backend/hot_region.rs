@@ -379,6 +379,25 @@ impl HotRegionManager {
         self.entries.write().remove(&k);
     }
 
+    /// **TOCTOU 安全删除**：仅当 ref_count == 0 时才移除元数据
+    ///
+    /// 修复 rotate_hot_to_cold 的 TOCTOU 竞态：
+    /// 旧代码先 has_readers(read lock) 检查 ref==0，释放 read lock 后 remove(write lock)。
+    /// 在两把锁之间，reader 可以 acquire(+1 ref)，导致 remove 删掉了一个有 reader 的 entry。
+    ///
+    /// 此方法在 **同一个 write lock** 内检查 ref_count 并删除，消除竞态窗口。
+    /// 如果 ref_count > 0（reader 在检查期间 acquire 了），返回 false 不删除。
+    pub fn try_remove_if_no_readers(&self, table: &str, key: i64) -> bool {
+        let k = Self::entry_key(table, key);
+        let mut entries = self.entries.write();
+        if let Some(meta) = entries.get(&k) {
+            if meta.ref_count() > 0 {
+                return false; // reader 在检查期间 acquire 了，放弃删除
+            }
+        }
+        entries.remove(&k).is_some()
+    }
+
     /// 扫描所有可淘汰的 key（后台线程调用）
     ///
     /// 返回 (table, key) 列表，调用方负责执行实际旋转。

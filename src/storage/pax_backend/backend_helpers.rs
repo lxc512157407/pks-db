@@ -447,9 +447,17 @@ impl PaxBackend {
         }
         tracing::debug!("异步 delete: 表 {table_name} 待清理 {key_count} keys");
         // 清理已旋转 key 的热区元数据
+        // TOCTOU 安全：try_remove_if_no_readers 在同一个 write lock 内检查 ref_count + 删除，
+        // 消除 has_readers 检查到 remove 之间的竞态窗口。
+        // 如果 reader 在此期间 acquire 了（ref>0），跳过删除，下次 rotate 再处理。
+        let mut actually_deleted = Vec::new();
         for &k in &delete_keys {
-            self.hot_region.remove(&table_name, k);
+            if self.hot_region.try_remove_if_no_readers(&table_name, k) {
+                actually_deleted.push(k);
+            }
         }
+        // 只删除通过 CAS 检查的 key
+        let delete_keys = actually_deleted;
         rayon::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 for key in delete_keys {

@@ -52,7 +52,7 @@ fn get_or_create_creates_new_graph() {
 fn get_or_create_returns_existing_graph() {
     let mut mgr = KgManager::new();
     {
-        let g = mgr.get_or_create("g");
+        let mut g = mgr.get_or_create("g");
         g.add_triple(t("a", "b", "c"));
     }
     // 再次获取应保留数据
@@ -91,7 +91,7 @@ fn get_mut_returns_none_for_missing() {
 fn get_mut_allows_modification() {
     let mut mgr = KgManager::new();
     mgr.get_or_create("g");
-    if let Some(g) = mgr.get_mut("g") {
+    if let Some(mut g) = mgr.get_mut("g") {
         g.add_triple(t("s", "p", "o"));
     }
     assert_eq!(

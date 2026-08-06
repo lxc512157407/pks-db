@@ -361,12 +361,19 @@ impl SharedWal for PalfWal {
             ));
         }
 
+        // 🔴 修复 LSN 双重分配 bug：
+        // 旧代码先分配 global_lsn 写内存，再委托 local.append()（GroupCommitWal 再分配一套 LSN）。
+        // 两套 LSN 分叉 → 重启恢复错位。
+        // 修复：有 local 时直接委托，返回 local 的 LSN（GroupCommitWal 的 LSN 是权威的）。
+        if let Some(ref local) = self.local {
+            return local.append(entries, ack_level);
+        }
+
+        // 纯内存模式（测试用）：分配 global_lsn 写内存 Vec
         let mut guard = self.entries.lock();
         let mut lsns = Vec::with_capacity(entries.len());
         for e in entries {
             let lsn = self.global_lsn.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            // 将分配的 global_lsn 回填到 wal_entry.lsn，确保 read_from 返回的
-            // WalEntry 携带正确 LSN（调用方可通过 entry.lsn 而非 PalfLogEntry.global_lsn 读取）。
             let mut entry_clone = e.clone();
             entry_clone.lsn = lsn;
             let entry = PalfLogEntry::new(lsn, entry_clone, self.node_id, 0);
@@ -374,23 +381,11 @@ impl SharedWal for PalfWal {
             lsns.push(lsn);
         }
 
-        // ack_level 处理：
-        // - 有 local（LocalSharedWal）：委托 local.append() → GroupCommitWal fsync + Raft 复制
-        // - 无 local（纯内存测试模式）：Majority 仅 debug log 标注
-        //
-        // 不重复造轮子：LocalSharedWal 已实现完整的 fsync + Raft 多数派 ACK。
-        // PalfWal 只需在 Majority 模式委托给它。Phase 3 真共享存储时替换 local 后端。
         if matches!(ack_level, AckLevel::Majority | AckLevel::Parallel) {
-            if let Some(ref local) = self.local {
-                // 委托 LocalSharedWal：GroupCommitWal fsync + Raft hook on_batch_flushed
-                drop(guard); // 先释放内存锁，避免与 local 的 WAL 路径死锁
-                local.append(entries, ack_level)?;
-            } else {
-                tracing::debug!(
-                    ?ack_level,
-                    "PalfWal: Majority 模式无 local 后端，仅内存写入（测试模式）"
-                );
-            }
+            tracing::debug!(
+                ?ack_level,
+                "PalfWal: Majority 模式无 local 后端，仅内存写入（测试模式）"
+            );
         }
         Ok(lsns)
     }

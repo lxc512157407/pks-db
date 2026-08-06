@@ -281,7 +281,7 @@ fn test_kg_manager() {
     let mut mgr = KgManager::new();
     mgr.get_or_create("family");
     {
-        let kg = mgr.get_mut("family").unwrap();
+        let mut kg = mgr.get_mut("family").unwrap();
         kg.add_triple(Triple::new("A", "rel", "B"));
     }
     assert!(mgr.list().contains(&"family"));
