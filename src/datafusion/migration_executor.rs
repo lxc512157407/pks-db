@@ -48,7 +48,12 @@ impl VersionMeta {
     fn db_import(external_table: &str, target_table: &str) -> Self {
         VersionMeta {
             source: external_table.to_string(),
-            rollback_script: Some(format!("DELETE FROM {} WHERE 1=1", target_table)),
+            // target_table 用 quote_ident 包裹，防止回滚脚本执行时 SQL 注入
+            // （rollback_script 会经 ctx.sql() 执行，见 migration_tasks.rs）
+            rollback_script: Some(format!(
+                "DELETE FROM {} WHERE 1=1",
+                quote_ident(target_table)
+            )),
             note: format!("数据库直连导入: {} -> {}", external_table, target_table),
         }
     }
