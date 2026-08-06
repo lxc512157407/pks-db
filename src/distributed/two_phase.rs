@@ -461,57 +461,54 @@ impl TwoPhaseCoordinator {
     }
 
     /// Phase 1: 并行 Prepare 所有参与者
+    ///
+    /// 使用 std::thread::scope（借用 &self，无需 Arc clone，scope 结束自动 join）。
     fn prepare_all(
         &self,
         txn_id: &str,
         ops_by_shard: &HashMap<ShardId, Vec<TxnOp>>,
     ) -> PksResult<HashMap<ShardId, Vote>> {
-        use std::thread;
+        let results = std::thread::scope(|s| {
+            let handlers: Vec<_> = ops_by_shard
+                .iter()
+                .map(|(shard, ops)| {
+                    s.spawn(|| {
+                        let shard = *shard;
+                        let local_id = self.local_id;
+                        let shard_leader_opt = self.shard_router.shard_leader(shard);
+                        let is_local = shard_leader_opt == Some(local_id);
 
-        let mut handles = Vec::new();
-        for (shard, ops) in ops_by_shard.iter() {
-            let shard = *shard;
-            let ops = ops.clone();
-            let txn_id = txn_id.to_string();
-            let commit_log = Arc::clone(&self.commit_log);
-            let local_id = self.local_id;
-            let rpc = Arc::clone(&self.rpc);
-            let backend = Arc::clone(&self.local_backend);
-            let shard_leader_opt = self.shard_router.shard_leader(shard);
-            let is_local = shard_leader_opt == Some(local_id);
+                        // 持久化 Prepare 记录
+                        if let Err(e) = self.commit_log.log_prepare(txn_id, shard) {
+                            tracing::error!(txn_id = %txn_id, shard = ?shard, "2PC prepare log 失败: {}", e);
+                            return (shard, Vote::Nack);
+                        }
 
-            handles.push(thread::spawn(move || {
-                // 持久化 Prepare 记录
-                if let Err(e) = commit_log.log_prepare(&txn_id, shard) {
-                    tracing::error!(txn_id = %txn_id, shard = ?shard, "2PC prepare log 失败: {}", e);
-                    return (shard, Vote::Nack);
-                }
+                        if is_local {
+                            match self.local_backend.prepare_commit(txn_id, ops) {
+                                Ok(true) => (shard, Vote::Ack),
+                                _ => (shard, Vote::Nack),
+                            }
+                        } else {
+                            let target = shard_leader_opt.unwrap_or(local_id);
+                            let raw_ops: Vec<(String, i64, Vec<u8>)> = ops.iter()
+                                .map(|op| (op.table.clone(), op.key, op.values.clone()))
+                                .collect();
+                            match self.rpc.remote_prepare(target, txn_id, &raw_ops) {
+                                Ok(true) => (shard, Vote::Ack),
+                                _ => (shard, Vote::Nack),
+                            }
+                        }
+                    })
+                })
+                .collect();
 
-                if is_local {
-                    match backend.prepare_commit(&txn_id, &ops) {
-                        Ok(true) => (shard, Vote::Ack),
-                        _ => (shard, Vote::Nack),
-                    }
-                } else {
-                    // 远程参与者：RPC target 是分片 leader（不是协调者自己的 local_id）
-                    // 修复前错误地把 local_id 当 target 传 → grpc_node_client 过滤 local_id → 必返"未知节点"
-                    let target = shard_leader_opt.unwrap_or(local_id);
-                    let raw_ops: Vec<(String, i64, Vec<u8>)> = ops.iter()
-                        .map(|op| (op.table.clone(), op.key, op.values.clone()))
-                        .collect();
-                    match rpc.remote_prepare(target, &txn_id, &raw_ops) {
-                        Ok(true) => (shard, Vote::Ack),
-                        _ => (shard, Vote::Nack),
-                    }
-                }
-            }));
-        }
+            handlers
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<HashMap<_, _>>()
+        });
 
-        let mut results = HashMap::new();
-        for handle in handles {
-            let (shard, vote) = handle.join().unwrap();
-            results.insert(shard, vote);
-        }
         Ok(results)
     }
 
@@ -519,36 +516,40 @@ impl TwoPhaseCoordinator {
     ///
     /// 本地参与者直接 commit，远程参与者通过 RPC 发送 commit 决定。
     /// 远程节点收到 `_2pc_commit` 后 commit 事务，使数据可见。
+    /// Phase 2 Commit: 向所有参与者发送 Commit
+    ///
+    /// 使用 std::thread::scope（借用 &self，scope 结束自动 join）。
     fn commit_all(
         &self,
         txn_id: &str,
         ops_by_shard: &HashMap<ShardId, Vec<TxnOp>>,
     ) -> PksResult<()> {
-        use std::thread;
+        let results = std::thread::scope(|s| {
+            let handlers: Vec<_> = ops_by_shard
+                .iter()
+                .map(|(shard, _)| {
+                    s.spawn(|| {
+                        let shard = *shard;
+                        let local_id = self.local_id;
+                        let shard_leader_opt = self.shard_router.shard_leader(shard);
+                        let is_local = shard_leader_opt == Some(local_id);
 
-        let mut handles = Vec::new();
-        for (shard, _ops) in ops_by_shard.iter() {
-            let shard = *shard;
-            let txn_id = txn_id.to_string();
-            let local_id = self.local_id;
-            let rpc = Arc::clone(&self.rpc);
-            let backend = Arc::clone(&self.local_backend);
-            let shard_leader_opt = self.shard_router.shard_leader(shard);
-            let is_local = shard_leader_opt == Some(local_id);
+                        if is_local {
+                            self.local_backend.commit(txn_id)
+                        } else {
+                            let target = shard_leader_opt.unwrap_or(local_id);
+                            self.rpc.remote_commit(target, txn_id)
+                        }
+                    })
+                })
+                .collect();
 
-            handles.push(thread::spawn(move || {
-                if is_local {
-                    backend.commit(&txn_id)
-                } else {
-                    let target = shard_leader_opt.unwrap_or(local_id);
-                    rpc.remote_commit(target, &txn_id)
-                }
-            }));
-        }
+            handlers.into_iter().map(|h| h.join()).collect::<Vec<_>>()
+        });
 
         let mut first_err: Option<PksError> = None;
-        for handle in handles {
-            match handle.join() {
+        for result in results {
+            match result {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
                     tracing::error!(txn_id = %txn_id, error = %e, "2PC commit 部分参与者失败");
@@ -575,37 +576,37 @@ impl TwoPhaseCoordinator {
 
     /// Phase 2 Abort: 向所有参与者发送 Rollback
     ///
-    /// 本地参与者直接 rollback，远程参与者通过 RPC 发送 rollback。
+    /// 使用 std::thread::scope。Abort 是 best-effort：记录错误但不阻塞其他参与者的 rollback。
     fn abort_all(
         &self,
         txn_id: &str,
         ops_by_shard: &HashMap<ShardId, Vec<TxnOp>>,
     ) -> PksResult<()> {
-        use std::thread;
+        let results = std::thread::scope(|s| {
+            let handlers: Vec<_> = ops_by_shard
+                .iter()
+                .map(|(shard, _)| {
+                    s.spawn(|| {
+                        let shard = *shard;
+                        let local_id = self.local_id;
+                        let shard_leader_opt = self.shard_router.shard_leader(shard);
+                        let is_local = shard_leader_opt == Some(local_id);
 
-        let mut handles = Vec::new();
-        for (shard, _ops) in ops_by_shard.iter() {
-            let shard = *shard;
-            let txn_id = txn_id.to_string();
-            let local_id = self.local_id;
-            let rpc = Arc::clone(&self.rpc);
-            let backend = Arc::clone(&self.local_backend);
-            let shard_leader_opt = self.shard_router.shard_leader(shard);
-            let is_local = shard_leader_opt == Some(local_id);
+                        if is_local {
+                            self.local_backend.rollback(txn_id)
+                        } else {
+                            let target = shard_leader_opt.unwrap_or(local_id);
+                            self.rpc.remote_rollback(target, txn_id)
+                        }
+                    })
+                })
+                .collect();
 
-            handles.push(thread::spawn(move || {
-                if is_local {
-                    backend.rollback(&txn_id)
-                } else {
-                    let target = shard_leader_opt.unwrap_or(local_id);
-                    rpc.remote_rollback(target, &txn_id)
-                }
-            }));
-        }
+            handlers.into_iter().map(|h| h.join()).collect::<Vec<_>>()
+        });
 
-        // Abort 是 best-effort：记录错误但不阻塞其他参与者的 rollback
-        for handle in handles {
-            match handle.join() {
+        for result in results {
+            match result {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
                     tracing::warn!(txn_id = %txn_id, error = %e, "2PC rollback 部分参与者失败（best-effort）");

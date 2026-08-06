@@ -194,6 +194,10 @@ impl ObserverSystem {
     }
 
     /// 拉取 push 队列中的待推送事件（取出并清空队列）
+    ///
+    /// 注意：subscription_id 是全局自增计数器，当前未绑定到用户/会话。
+    /// 在单 API key 模式下（当前默认鉴权模式）不存在 IDOR 问题——所有请求共享同一 key。
+    /// 未来引入多用户/多租户时，需在此处校验 subscription_id 归属。
     pub fn drain_push_events(&self, subscription_id: u64) -> Vec<ChangeEvent> {
         let mut queues = crate::lock_util::write_or_recover(&self.push_queues);
         queues

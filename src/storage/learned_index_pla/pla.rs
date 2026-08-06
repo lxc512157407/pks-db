@@ -109,23 +109,57 @@ impl PiecewiseLinearIndex {
         self.trained_samples = keys.len().min(positions.len());
         let n = self.trained_samples;
         let monotonic_positions = Self::pava_monotonic_positions(&positions[..n]);
+        let max_err = self.max_error as f64;
+
+        // 基于误差界的贪心段合并：
+        // 从 i 开始，逐步扩展段直到加入下一个点会导致预测误差超过 max_error。
+        // 这样连续的近似线性点被合并成一个长段，大幅减少段数。
         let mut i = 0;
         while i < n {
-            let end_idx = (i + 1).min(n - 1);
-            let slope = if (keys[end_idx] - keys[i]).abs() > 1e-15 {
-                ((monotonic_positions[end_idx] - monotonic_positions[i])
-                    / (keys[end_idx] - keys[i]))
-                    .max(0.0)
-            } else {
-                0.0
+            // 段起点 i，尝试扩展到尽可能远的点
+            let mut end_idx = (i + 1).min(n - 1);
+
+            // 用前两个点建立初始线性模型
+            let compute_model = |lo: usize, hi: usize| -> (f64, f64) {
+                let slope = if (keys[hi] - keys[lo]).abs() > 1e-15 {
+                    ((monotonic_positions[hi] - monotonic_positions[lo])
+                        / (keys[hi] - keys[lo]))
+                        .max(0.0)
+                } else {
+                    0.0
+                };
+                let intercept = monotonic_positions[lo] - slope * keys[lo];
+                (slope, intercept)
             };
-            let intercept = monotonic_positions[i] - slope * keys[i];
+
+            // 贪心扩展：尝试把更多点纳入当前段
+            while end_idx + 1 < n {
+                let next = end_idx + 1;
+                let (slope, intercept) = compute_model(i, next);
+                // 检查段内所有点的误差是否在界内
+                let mut ok = true;
+                for j in i..=next {
+                    let err = (slope * keys[j] + intercept - positions[j] as f64).abs();
+                    if err > max_err {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    end_idx = next;
+                } else {
+                    break;
+                }
+            }
+
+            // 用最终段端点计算精确模型
+            let (slope, intercept) = compute_model(i, end_idx);
             let mut min_err = 0i64;
-            let mut max_err = 0i64;
+            let mut max_err_i = 0i64;
             for j in i..=end_idx {
                 let err = (slope * keys[j] + intercept - positions[j] as f64).round() as i64;
                 min_err = min_err.min(err);
-                max_err = max_err.max(err);
+                max_err_i = max_err_i.max(err);
             }
             self.segments.push(LinearSegment {
                 key_start: keys[i],
@@ -133,7 +167,7 @@ impl PiecewiseLinearIndex {
                 slope,
                 intercept,
                 min_error: min_err,
-                max_error: max_err,
+                max_error: max_err_i,
             });
             i = end_idx + 1;
         }
