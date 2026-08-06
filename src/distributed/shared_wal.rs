@@ -298,24 +298,47 @@ pub struct PalfWal {
     is_leader: std::sync::atomic::AtomicBool,
     /// Leader 地址（用于客户端重定向）
     leader_addr: parking_lot::Mutex<Option<std::net::SocketAddr>>,
-    /// 日志条目存储（Phase 3 实现：替换为共享存储后端）
-    /// 当前为内存 Vec，仅用于骨架验证
+    /// 日志条目存储（内存缓存 + read_from 快速读取）
     entries: parking_lot::Mutex<Vec<PalfLogEntry>>,
     /// 日志截断点（低于此 LSN 的条目可被清理）
     truncate_point: std::sync::atomic::AtomicU64,
+    /// **复用已有基础设施**：LocalSharedWal 内含 GroupCommitWal(攒批fsync) + Raft hook(多数派复制)
+    /// PalfWal 的 Majority 模式直接委托 local，不重复造轮子。
+    /// Phase 3 真共享存储（S3/EBS）时替换为远程后端。
+    local: Option<Arc<LocalSharedWal>>,
 }
 
 impl PalfWal {
-    /// 创建 PALF 共享日志实例
+    /// 创建 PALF 共享日志实例（内存模式，测试用）
     pub fn new(node_id: u32, is_leader: bool) -> Self {
         Self {
-            // LSN 从 1 开始（0 保留），与 GroupCommitWal 的 LSN 分配语义一致。
             global_lsn: std::sync::atomic::AtomicU64::new(1),
             node_id,
             is_leader: std::sync::atomic::AtomicBool::new(is_leader),
             leader_addr: parking_lot::Mutex::new(None),
             entries: parking_lot::Mutex::new(Vec::new()),
             truncate_point: std::sync::atomic::AtomicU64::new(0),
+            local: None,
+        }
+    }
+
+    /// 创建 PALF 共享日志实例（生产模式，复用 LocalSharedWal 的 fsync + Raft 复制）
+    ///
+    /// 不重复造轮子：Majority 模式委托 `local.append()`（GroupCommitWal fsync + Raft hook）。
+    /// Phase 3 真共享存储（S3/EBS）时，替换 local 为远程后端实现。
+    pub fn with_local(
+        node_id: u32,
+        is_leader: bool,
+        local: Arc<LocalSharedWal>,
+    ) -> Self {
+        Self {
+            global_lsn: std::sync::atomic::AtomicU64::new(1),
+            node_id,
+            is_leader: std::sync::atomic::AtomicBool::new(is_leader),
+            leader_addr: parking_lot::Mutex::new(None),
+            entries: parking_lot::Mutex::new(Vec::new()),
+            truncate_point: std::sync::atomic::AtomicU64::new(0),
+            local: Some(local),
         }
     }
 
@@ -351,16 +374,23 @@ impl SharedWal for PalfWal {
             lsns.push(lsn);
         }
 
-        // ack_level 处理（Phase C Multi-Raft）：
-        // - LeaderOnly：Leader 本地写入即返回（当前行为）
-        // - Majority/Parallel：需要等待多数派 ACK，网络复制待 Phase 3 实现
-        // 当前所有 ack_level 都走 Leader 本地写入路径，网络复制尚未实现。
-        // 这是已知的未完成功能，不是 bug——使用 PalfWal 时应理解 majority 语义尚未生效。
+        // ack_level 处理：
+        // - 有 local（LocalSharedWal）：委托 local.append() → GroupCommitWal fsync + Raft 复制
+        // - 无 local（纯内存测试模式）：Majority 仅 debug log 标注
+        //
+        // 不重复造轮子：LocalSharedWal 已实现完整的 fsync + Raft 多数派 ACK。
+        // PalfWal 只需在 Majority 模式委托给它。Phase 3 真共享存储时替换 local 后端。
         if matches!(ack_level, AckLevel::Majority | AckLevel::Parallel) {
-            tracing::debug!(
-                ?ack_level,
-                "PalfWal: 多数派 ACK 尚未实现（Phase 3），当前仅 Leader 本地写入"
-            );
+            if let Some(ref local) = self.local {
+                // 委托 LocalSharedWal：GroupCommitWal fsync + Raft hook on_batch_flushed
+                drop(guard); // 先释放内存锁，避免与 local 的 WAL 路径死锁
+                local.append(entries, ack_level)?;
+            } else {
+                tracing::debug!(
+                    ?ack_level,
+                    "PalfWal: Majority 模式无 local 后端，仅内存写入（测试模式）"
+                );
+            }
         }
         Ok(lsns)
     }
