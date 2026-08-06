@@ -83,6 +83,15 @@ impl StorageBackend for TestStorage {
             .insert(key, values.to_vec());
         Ok(())
     }
+    fn replace_binary(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> pks_db::error::PksResult<()> {
+        // PUT 语义：覆盖已有行。Mock 用 HashMap insert 天然覆盖。
+        self.insert_binary(table, key, values)
+    }
     fn get_raw(&self, _: &str, _: i64) -> pks_db::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
         Ok(None)
     }

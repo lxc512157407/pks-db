@@ -62,6 +62,10 @@ pub struct RemoteShardBackend {
     /// `None` = 未启用钩子（默认，非破坏，等价现有行为）。
     /// 注入后 leader_dml 在 WAL 之前调 run_leader_before（可短路）、之后调 run_leader_after。
     hook_manager: Option<Arc<crate::auth::HookManager>>,
+    /// Phase 3 存算分离：计算节点无本地状态，所有读写必须经 shard_router 转发。
+    ///
+    /// `true` 时 `should_read_locally()` 强制返回 false，防止读操作落到 EmptyStorageBackend。
+    stateless_mode: bool,
 }
 
 /// 节点 RPC 客户端抽象
@@ -440,6 +444,7 @@ impl RemoteShardBackend {
             shard_router: None,
             two_phase: None,
             hook_manager: None,
+            stateless_mode: false,
         }
     }
 
@@ -472,6 +477,15 @@ impl RemoteShardBackend {
         self
     }
 
+    /// Phase 3：标记为存算分离模式（计算节点无本地状态）。
+    ///
+    /// 设置后 `should_read_locally()` 强制返回 false，所有读操作经 shard_router 转发到存储节点，
+    /// 避免落到 EmptyStorageBackend 返回空结果。
+    pub fn with_stateless_mode(mut self, stateless: bool) -> Self {
+        self.stateless_mode = stateless;
+        self
+    }
+
     /// 单节点模式（passthrough 透传到本地 backend，零开销）
     pub fn single_node(local: Arc<dyn StorageBackend>) -> Self {
         Self {
@@ -484,6 +498,7 @@ impl RemoteShardBackend {
             shard_router: None,
             two_phase: None,
             hook_manager: None,
+            stateless_mode: false,
         }
     }
 
@@ -605,7 +620,11 @@ impl RemoteShardBackend {
     /// - Leader / 单节点 → 本地读
     /// - Follower + LeaseRead（Lease 安全窗口内）→ 本地读（零 RTT）
     /// - Follower + ReadIndex / RedirectToLeader → 转发到 Leader（保证线性一致）
+    /// - 存算分离（stateless_mode）→ 强制远程读，避免落到 EmptyStorageBackend
     fn should_read_locally(&self) -> bool {
+        if self.stateless_mode {
+            return false;
+        }
         if self.is_local_leader() {
             return true;
         }

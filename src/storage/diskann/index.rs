@@ -63,9 +63,22 @@ impl DiskAnnIndex {
 
     /// Build index from vectors
     pub fn build(&mut self, vectors: &[(u64, Vec<f32>)]) {
+        // 审计19 🔴-2 防御性补强（二轮交叉验证归档项）：
+        // DiskANN.build 是独立批量入口（不经 store/core 的 NaN 守卫）。
+        // 当前无生产调用方（仅 bench/standalone），但 PQ 编码 + Vamana 图构造
+        // 遇 NaN/Inf 会污染 codebook 与邻居排序（非传递比较 → 图结构损坏）。
+        // 低成本防御：过滤掉含 NaN/Inf 分量的向量（宽松语义，不拒绝整批）。
+        let vectors: Vec<(u64, Vec<f32>)> = vectors
+            .iter()
+            .filter(|(_, v)| v.iter().all(|x| x.is_finite()))
+            .cloned()
+            .collect();
+        if vectors.is_empty() {
+            return;
+        }
         let mut new_vectors = HashMap::new();
         if self.keep_vectors_in_memory {
-            for (id, vec) in vectors {
+            for (id, vec) in &vectors {
                 new_vectors.insert(*id, vec.clone());
             }
         }
@@ -78,7 +91,7 @@ impl DiskAnnIndex {
         );
         let pq_codec = PqCodec::new(pq_config);
         let mut new_graph = VamanaGraph::new(self.config.clone(), pq_codec);
-        new_graph.build(vectors);
+        new_graph.build(&vectors);
 
         self.vectors = new_vectors;
         self.layout_order = new_layout_order;

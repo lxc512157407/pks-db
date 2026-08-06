@@ -67,6 +67,7 @@ impl ExtendedValue {
         Ok(ExtendedValue::Date(days_since_epoch))
     }
 
+    /// 日期转天数（与 chrono 对齐的内部辅助）
     fn days_since_epoch(year: i32, month: u32, day: u32) -> i32 {
         let date = match chrono::NaiveDate::from_ymd_opt(year, month, day) {
             Some(d) => d,

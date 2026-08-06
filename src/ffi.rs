@@ -53,7 +53,7 @@ static NEXT_HANDLE_ID: Lazy<std::sync::atomic::AtomicUsize> =
 
 /// E1（ENGINE-016）：FFI 入参长度上限。恶意/越界 *_len 触发的 from_raw_parts/分配
 /// 在此截断，防 OOM/越界读。64MB 足以覆盖合法 path/json/DSQP 请求。
-const MAX_FFI_INPUT_LEN: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_FFI_INPUT_LEN: usize = 64 * 1024 * 1024;
 
 /// 打开数据库，返回句柄
 ///
@@ -128,24 +128,24 @@ pub unsafe extern "C" fn pks_db_execute(
     // BugHunt-17 修复：从句柄 ID 获取实际数据库引用并在锁作用域内完成所有操作
     let input = unsafe { std::slice::from_raw_parts(input_ptr, input_len) };
 
-    let response = {
-        let storage = HANDLE_STORAGE.lock();
-        match storage.get(&handle) {
-            Some(entry) => execute_on_db(entry.db.as_ref(), input),
-            None => return std::ptr::null(), // 句柄无效
+    // 🟠-1 修复：单次锁内完成 get + execute + 写入，消除两阶段锁竞态。
+    // 原实现分两阶段锁：第一阶段 get 获取 db 引用后释放锁，第二阶段 get_mut 写入结果；
+    // 中间窗口 pks_db_close 可移除 entry，导致第二阶段返回 None、已计算结果被静默丢弃。
+    // 修复：整段持有锁，与 pks_db_create_table 同模式。
+    let result_ptr = {
+        let mut storage = HANDLE_STORAGE.lock();
+        match storage.get_mut(&handle) {
+            Some(entry) => {
+                let response = execute_on_db(entry.db.as_ref(), input);
+                entry.result = response;
+                LAST_HANDLE.store(handle, std::sync::atomic::Ordering::SeqCst);
+                entry.result.as_ptr()
+            }
+            None => std::ptr::null(),
         }
     };
 
-    // D2：写入本 handle 专属缓冲（不再用全局 RESULT_BUFFER，消除并发覆盖/UAF）
-    LAST_HANDLE.store(handle, std::sync::atomic::Ordering::SeqCst);
-    let mut storage = HANDLE_STORAGE.lock();
-    match storage.get_mut(&handle) {
-        Some(entry) => {
-            entry.result = response;
-            entry.result.as_ptr()
-        }
-        None => std::ptr::null(), // 极端：两次锁之间 handle 被 close（C 侧契约禁止）
-    }
+    result_ptr
 }
 
 /// 通过句柄创建表
@@ -223,7 +223,7 @@ pub unsafe extern "C" fn pks_db_close(handle: PksDbHandle) {
 pub extern "C" fn pks_db_result_len() -> usize {
     let last = LAST_HANDLE.load(std::sync::atomic::Ordering::SeqCst);
     if last == 0 {
-        return 0;
+        return RESULT_BUFFER.lock().len();
     }
     HANDLE_STORAGE
         .lock()
