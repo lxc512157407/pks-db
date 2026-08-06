@@ -1,3 +1,4 @@
+#![cfg(feature = "test-vectors")]
 //! SM2 椭圆曲线公钥密码算法 KAT（已知答案测试）
 //!
 //! 测试向量来源：

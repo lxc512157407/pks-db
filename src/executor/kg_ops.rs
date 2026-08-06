@@ -41,7 +41,7 @@ impl DsqpExecutor {
             .kg_graphs()
             .write()
             .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;
-        let graph = graphs.get_or_create(&req.table);
+        let mut graph = graphs.get_or_create(&req.table);
 
         // 3. 批量添加（如果包含 entries）
         let mut added = 0;

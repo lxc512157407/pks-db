@@ -92,12 +92,13 @@ impl DsqpExecutor {
             req.table
         );
         let source_rows = self.storage.scan(source_table)?;
-        let merged_count = self.merge_source_rows(&source_rows, &req.table);
+        let (merged_count, skipped_count) = self.merge_source_rows(&source_rows, &req.table);
         let vec_merged =
             self.merge_vector_indices(source_table, &req.table, req.vector_field.as_deref());
 
         let mut result = HashMap::new();
         result.insert("merged_count".into(), json!(merged_count));
+        result.insert("skipped_count".into(), json!(skipped_count));
         result.insert("vector_index_merged".into(), json!(vec_merged));
         Ok(DsqpResponse {
             status: "success".into(),
@@ -112,18 +113,24 @@ impl DsqpExecutor {
     }
 
     /// 逐行将源表数据合并到目标表
-    fn merge_source_rows(&self, source_rows: &[Row], target_table: &str) -> u64 {
-        let mut count = 0u64;
+    ///
+    /// 返回 `(inserted, skipped)`：inserted 为成功插入行数，skipped 为因唯一键冲突等
+    /// 原因被丢弃的行数。调用方可据此判断是否有数据丢失。
+    fn merge_source_rows(&self, source_rows: &[Row], target_table: &str) -> (u64, u64) {
+        let mut inserted = 0u64;
+        let mut skipped = 0u64;
         for row in source_rows {
             let json_map: HashMap<String, serde_json::Value> = row
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_json_value()))
                 .collect();
             if self.storage.insert(target_table, row.key, json_map).is_ok() {
-                count += 1;
+                inserted += 1;
+            } else {
+                skipped += 1;
             }
         }
-        count
+        (inserted, skipped)
     }
 
     /// 合并源表和目标表的向量索引（HNSW-Merger, SIGMOD 2026）
@@ -206,6 +213,12 @@ impl DsqpExecutor {
                 ));
             }
         };
+        if self.entity_graph.get(&req.table).is_none() {
+            return Ok(invalid_view_response(
+                &req.table,
+                format!("源表 '{}' 不存在", req.table),
+            ));
+        }
         let def = ViewDefinition {
             name: view_name.clone(),
             source_table: req.table.clone(),
@@ -225,6 +238,18 @@ impl DsqpExecutor {
     pub fn execute_drop_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let data = req.data_map();
         let view_name = data.get("view_name").and_then(|v| v.as_str()).unwrap_or("");
+        if view_name.is_empty() {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "drop_view".into(),
+                table: req.table.clone(),
+                error: Some("view_name is required".into()),
+                error_code: Some(DsqpErrorCode::InvalidRequest),
+                ..Default::default()
+            });
+        }
         let dropped = self.view_manager.drop_view(&self.observers, view_name);
         let mut result = HashMap::new();
         result.insert("view_name".into(), json!(view_name));

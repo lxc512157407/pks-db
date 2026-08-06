@@ -45,7 +45,7 @@ pub const BUILTIN_VECTOR_SEARCH: &str = "vector_search";
 /// 系统权限 / 对象权限（Oracle 二分法）
 ///
 /// 映射到 DSQP 9 个标准操作 + DDL + 管理类。详见设计文档 §6.2。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Privilege {
     // —— 系统权限 ——
     CreateTable,
@@ -125,7 +125,7 @@ impl Privilege {
 }
 
 /// 授权对象层级：cluster > tenant > namespace > table > column > row
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Resource {
     /// 全集群（系统权限挂这里）
     Cluster,
@@ -165,7 +165,7 @@ fn matches_pattern(pattern: &str, name: &str) -> bool {
 }
 
 /// 一条权限授权
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Permission {
     pub privilege: Privilege,
     pub resource: Resource,
@@ -174,7 +174,7 @@ pub struct Permission {
 }
 
 /// 角色 —— 权限集合 + 可选行过滤/列策略/QPS
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Role {
     pub name: String,
     pub permissions: Vec<Permission>,

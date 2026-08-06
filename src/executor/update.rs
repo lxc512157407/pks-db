@@ -121,8 +121,11 @@ impl DsqpExecutor {
         // 批量更新存储层（一次 journal append，而非逐行 get+insert）
         if req.is_put_mode() {
             // PUT 全量替换：直接覆盖所有字段（忽略原子操作符）
+            // replace_many_with_txn 要 per-row 的 (key, values)；PUT 模式下所有行套用同一 data_map
+            let replace_rows: Vec<(i64, std::collections::HashMap<String, serde_json::Value>)> =
+                keys.iter().map(|k| (*k, data_map.clone())).collect();
             self.storage
-                .replace_many_with_txn(&req.table, &keys, &data_map, txn_id)?;
+                .replace_many_with_txn(&req.table, &replace_rows, txn_id)?;
         } else if has_operators {
             // 原子操作（$inc 等）仍需逐行 per-key 锁
             for &key in &keys {

@@ -174,7 +174,8 @@ impl GrpcTransport {
             let signed = auth
                 .sign_message(body_bytes.clone(), now_ms)
                 .map_err(|e| TransportError::Other(format!("节点消息签名失败: {}", e)))?;
-            let sig_bytes = postcard::to_allocvec(&signed).unwrap_or_default();
+            let sig_bytes = postcard::to_allocvec(&signed)
+                .map_err(|e| TransportError::Other(format!("节点消息序列化失败: {}", e)))?;
             request_builder = request_builder.header(HEADER_NODE_SIGNATURE, base64::Engine::encode(&base64::engine::general_purpose::STANDARD, sig_bytes));
         }
 

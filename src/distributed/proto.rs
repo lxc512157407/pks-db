@@ -91,6 +91,10 @@ fn wal_op_type_to_u32(op: &WalOpType) -> u32 {
         WalOpType::DropTable => 9,
         WalOpType::ColdBlockEviction => 10,
         WalOpType::ShardConfigChange => 11,
+        WalOpType::CreateRole => 12,
+        WalOpType::DropRole => 13,
+        WalOpType::GrantPermission => 14,
+        WalOpType::RevokePermission => 15,
     }
 }
 
@@ -108,6 +112,10 @@ fn u32_to_wal_op_type(v: u32) -> Option<WalOpType> {
         9 => Some(WalOpType::DropTable),
         10 => Some(WalOpType::ColdBlockEviction),
         11 => Some(WalOpType::ShardConfigChange),
+        12 => Some(WalOpType::CreateRole),
+        13 => Some(WalOpType::DropRole),
+        14 => Some(WalOpType::GrantPermission),
+        15 => Some(WalOpType::RevokePermission),
         _ => None,
     }
 }

@@ -57,6 +57,34 @@ impl EcPoint {
         out
     }
 
+    /// 从未压缩字节还原仿射点（`to_uncompressed_bytes` 的逆运算）。
+    ///
+    /// 格式：`0x04 || x(32) || y(32)` = 65 字节。`p` 是曲线素数域（SM2/SM9 不同，
+    /// 由调用方传入）。点合法性（是否在曲线上）由调用方按具体曲线校验。
+    pub fn from_uncompressed_bytes(bytes: &[u8], p: U256) -> crate::error::PksResult<Self> {
+        use crate::error::{PksError, PksResult};
+        if bytes.len() != 65 {
+            return Err(PksError::ValidationError(format!(
+                "EcPoint 未压缩编码必须 65 字节，实际 {}",
+                bytes.len()
+            )));
+        }
+        if bytes[0] != 0x04 {
+            return Err(PksError::ValidationError(
+                "EcPoint 未压缩编码必须以 0x04 开头".into(),
+            ));
+        }
+        let x = U256::from_bytes_be(&bytes[1..33])?;
+        let y = U256::from_bytes_be(&bytes[33..65])?;
+        // Fp 元素要求 v < p
+        if !x.lt(&p) || !y.lt(&p) {
+            return Err(PksError::ValidationError(
+                "EcPoint 坐标超出素数域范围".into(),
+            ));
+        }
+        Ok(EcPoint::new(Fp::new(x, p), Fp::new(y, p)))
+    }
+
     /// 无分支选择：当 mask 为全 1 时返回 a，mask 为全 0 时返回 b
     pub fn select(a: &EcPoint, b: &EcPoint, mask: u64) -> Self {
         let mut result = *b;

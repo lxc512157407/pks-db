@@ -610,6 +610,7 @@ impl ColumnBlock {
     /// 向量化扫描：批量获取指定行范围
     ///
     /// 返回 owned ColumnValue（从 typed buffer 解包）。
+    /// Null 行按 null_bitmap 返回 ColumnValue::Null，不返回占位值。
     pub fn scan_range(&self, start: usize, end: usize) -> Vec<(usize, ColumnValue)> {
         if start >= self.row_count || end < start {
             return Vec::new();
@@ -619,7 +620,12 @@ impl ColumnBlock {
 
         if self.pending.is_empty() {
             for i in start..end {
-                if let Some(v) = self.data.get(i) {
+                if i >= self.row_count {
+                    break;
+                }
+                if self.null_bitmap.get(i).copied().unwrap_or(false) {
+                    result.push((i, ColumnValue::Null));
+                } else if let Some(v) = self.data.get(i) {
                     result.push((i, v));
                 }
             }
@@ -641,16 +647,20 @@ impl ColumnBlock {
         let mut result = Vec::new();
 
         if self.pending.is_empty() {
-            // finalize 后：从 typed buffer 逐行解包
             for i in 0..self.row_count {
-                if let Some(v) = self.data.get(i) {
-                    if predicate(&v) {
-                        result.push(i);
+                let v = if self.null_bitmap.get(i).copied().unwrap_or(false) {
+                    ColumnValue::Null
+                } else {
+                    match self.data.get(i) {
+                        Some(v) => v,
+                        None => continue,
                     }
+                };
+                if predicate(&v) {
+                    result.push(i);
                 }
             }
         } else {
-            // 未 finalize：直接遍历 pending
             for (i, v) in self.pending.iter().enumerate() {
                 if predicate(v) {
                     result.push(i);

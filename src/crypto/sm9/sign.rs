@@ -120,6 +120,40 @@ pub(crate) fn verify_with_multi_miller(
 }
 
 impl Sm9Signature {
+    /// 序列化为定长字节：`h(32) || s_uncompressed(65)` = 97 字节。
+    ///
+    /// 用于 HTTP 头（base64）/ 节点间消息（postcard）/ 持久化等场景的紧凑编码。
+    /// 与 [`from_bytes`] 对称。
+    pub fn to_bytes(&self) -> [u8; 97] {
+        let mut out = [0u8; 97];
+        out[..32].copy_from_slice(&self.h.to_bytes_be());
+        let s_bytes = self.s.to_uncompressed_bytes();
+        out[32..97].copy_from_slice(&s_bytes);
+        out
+    }
+
+    /// 从 97 字节还原（`to_bytes` 的逆运算）。
+    ///
+    /// 用 SM9 曲线（G1）参数还原点，并校验点在曲线上，防注入非法点导致验签异常。
+    pub fn from_bytes(bytes: &[u8]) -> PksResult<Self> {
+        if bytes.len() != 97 {
+            return Err(PksError::ValidationError(format!(
+                "Sm9Signature 编码必须 97 字节，实际 {}",
+                bytes.len()
+            )));
+        }
+        let h = U256::from_bytes_be(&bytes[..32])?;
+        let curve = Sm9Curve::params();
+        let s = EcPoint::from_uncompressed_bytes(&bytes[32..97], curve.p)?;
+        // 校验还原的点在 SM9 G1 曲线上（防注入）
+        if !super::super::ec::is_on_curve_sm9_g1(&s, &curve) {
+            return Err(PksError::ValidationError(
+                "Sm9Signature 的 S 点不在 SM9 G1 曲线上".into(),
+            ));
+        }
+        Ok(Self { h, s })
+    }
+
     /// 签名（GM/T 0044 标准算法）
     ///
     /// 步骤：

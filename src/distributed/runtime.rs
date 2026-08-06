@@ -301,6 +301,9 @@ impl DistributedRuntime {
             }
         };
 
+        // 提前 clone 出 node_auth_config（Option<Arc>），避免 &self 逃逸到 'static 线程
+        let node_auth_config = self.node_auth_config.clone();
+
         std::thread::Builder::new()
             .name("pks-raft-grpc-server".into())
             .spawn(move || {
@@ -317,7 +320,7 @@ impl DistributedRuntime {
                 };
                 rt.block_on(async move {
                     let mut server = RaftGrpcServer::new(handler, listen_addr);
-                    if let Some(ref cfg) = self.node_auth_config {
+                    if let Some(ref cfg) = node_auth_config {
                         server = server.with_node_auth(Arc::new(crate::distributed::node_auth::NodeAuthenticator::new(Arc::clone(cfg))));
                     }
                     tracing::info!(addr = %listen_addr, "Raft gRPC 服务端启动");

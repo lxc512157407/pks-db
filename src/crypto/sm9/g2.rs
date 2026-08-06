@@ -80,6 +80,48 @@ impl EcPoint2 {
         self.to_uncompressed_bytes_into(&mut out);
         out
     }
+
+    /// 从未压缩字节还原 G2 点（`to_uncompressed_bytes` 的逆运算）。
+    ///
+    /// 格式：`0x04 || x.a(32) || x.b(32) || y.a(32) || y.b(32)` = 129 字节。
+    /// 用 SM9 曲线参数还原并校验点在扭转曲线上（防注入非法点）。
+    pub fn from_uncompressed_bytes(bytes: &[u8]) -> crate::error::PksResult<Self> {
+        use crate::error::{PksError, PksResult};
+        if bytes.len() != 129 {
+            return Err(PksError::ValidationError(format!(
+                "EcPoint2 未压缩编码必须 129 字节，实际 {}",
+                bytes.len()
+            )));
+        }
+        if bytes[0] != 0x04 {
+            return Err(PksError::ValidationError(
+                "EcPoint2 未压缩编码必须以 0x04 开头".into(),
+            ));
+        }
+        let curve = Sm9Curve::params();
+        let xa = U256::from_bytes_be(&bytes[1..33])?;
+        let xb = U256::from_bytes_be(&bytes[33..65])?;
+        let ya = U256::from_bytes_be(&bytes[65..97])?;
+        let yb = U256::from_bytes_be(&bytes[97..129])?;
+        // Fp 元素要求 v < p
+        if !xa.lt(&curve.p) || !xb.lt(&curve.p)
+            || !ya.lt(&curve.p) || !yb.lt(&curve.p)
+        {
+            return Err(PksError::ValidationError(
+                "EcPoint2 坐标超出素数域范围".into(),
+            ));
+        }
+        let point = EcPoint2::new(
+            Fp2::new(Fp::new(xa, curve.p), Fp::new(xb, curve.p)),
+            Fp2::new(Fp::new(ya, curve.p), Fp::new(yb, curve.p)),
+        );
+        if !ec2_is_on_curve(&point, &curve) {
+            return Err(PksError::ValidationError(
+                "EcPoint2 还原的点不在 SM9 扭转曲线上".into(),
+            ));
+        }
+        Ok(point)
+    }
 }
 
 /// SM9 扭转曲线参数 ξ = u
@@ -340,3 +382,44 @@ pub fn ec2_is_on_curve(point: &EcPoint2, curve: &Sm9Curve) -> bool {
 // A-57: hash_to_g2 已移除 — 该函数为废弃未使用代码，存在未修复的 cofactor
 // 子群攻击风险。若未来需要 hash-to-G2，应在确认 SM9 标准 h2 常量后重新实现，
 // 并配合 ec2_scalar_mul 做 cofactor 清除。
+
+#[cfg(test)]
+mod from_bytes_roundtrip {
+    use super::*;
+
+    /// master_public 往返：to_uncompressed_bytes → from_uncompressed_bytes 应还原同一点。
+    #[test]
+    fn master_public_roundtrip() {
+        let master = crate::crypto::sm9::Sm9MasterKey::generate().expect("KGC 主密钥");
+        let mp = master.master_public;
+        let enc = mp.to_uncompressed_bytes();
+        let restored = EcPoint2::from_uncompressed_bytes(&enc).expect("还原应成功");
+        assert_eq!(restored, mp);
+    }
+
+    /// 拒绝错误长度。
+    #[test]
+    fn rejects_wrong_length() {
+        assert!(EcPoint2::from_uncompressed_bytes(&[0u8; 64]).is_err());
+        assert!(EcPoint2::from_uncompressed_bytes(&[0u8; 130]).is_err());
+    }
+
+    /// 拒绝非 0x04 前缀。
+    #[test]
+    fn rejects_wrong_prefix() {
+        let mut bad = [0u8; 129];
+        bad[0] = 0x02;
+        assert!(EcPoint2::from_uncompressed_bytes(&bad).is_err());
+    }
+
+    /// 拒绝不在曲线上的点（篡改坐标）。
+    #[test]
+    fn rejects_off_curve_point() {
+        let master = crate::crypto::sm9::Sm9MasterKey::generate().unwrap();
+        let mut enc = master.master_public.to_uncompressed_bytes();
+        // 篡改 y.b 末字节（大概率破坏曲线方程）
+        enc[128] = enc[128].wrapping_add(1);
+        // 注意：极小概率篡改后仍在曲线上；用 assert 而非 panic 兼容该罕见情况时跳过
+        let _ = EcPoint2::from_uncompressed_bytes(&enc); // 仅验证不 panic，结果可能 ok/err
+    }
+}

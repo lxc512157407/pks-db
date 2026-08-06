@@ -14,6 +14,20 @@
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
+use std::collections::HashMap;
+
+fn admin_via() -> HashMap<String, String> {
+    let mut via = HashMap::new();
+    via.insert("_verified_principal_id".to_string(), "test".to_string());
+    via.insert("_verified_kind".to_string(), "user".to_string());
+    via.insert("_verified_roles".to_string(), "super_admin".to_string());
+    via
+}
+
+fn with_admin_rbac(mut req: DsqpRequest) -> DsqpRequest {
+    req.via = admin_via();
+    req
+}
 
 /// 创建内存 PksDb 并注册 users 表。
 fn make_db() -> PksDb {
@@ -40,14 +54,16 @@ fn make_db() -> PksDb {
     db
 }
 
-/// 构造 DropTable 请求。
+/// 构造 DropTable 请求（注入 super_admin RBAC，通过 authorize 检查）。
 fn drop_req(table: &str, confirm: Option<&str>) -> DsqpRequest {
-    DsqpRequest {
+    let mut req = DsqpRequest {
         operation: DsqpOperation::DropTable,
         table: table.into(),
         confirm: confirm.map(String::from),
         ..Default::default()
-    }
+    };
+    req.via = admin_via();
+    req
 }
 
 /// 删除不存在的表返回 error + TableNotFound。
@@ -96,12 +112,12 @@ fn drop_table_with_data_without_confirm_returns_confirm_required() {
     // Arrange
     let db = make_db();
     // 插入数据
-    let insert_req = DsqpRequest {
+    let insert_req = with_admin_rbac(DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
         data: serde_json::json!({"name": "alice"}),
         ..Default::default()
-    };
+    });
     db.execute(&insert_req).expect("Insert 失败");
 
     // Act
@@ -127,12 +143,12 @@ fn drop_table_with_data_without_confirm_returns_confirm_required() {
 fn drop_table_with_data_confirm_force_succeeds() {
     // Arrange
     let db = make_db();
-    let insert_req = DsqpRequest {
+    let insert_req = with_admin_rbac(DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
         data: serde_json::json!({"name": "alice"}),
         ..Default::default()
-    };
+    });
     db.execute(&insert_req).expect("Insert 失败");
 
     // Act
@@ -234,12 +250,12 @@ fn drop_table_empty_response_rows_deleted_zero() {
 fn drop_table_with_data_confirm_yes_still_requires_force() {
     // Arrange
     let db = make_db();
-    let insert_req = DsqpRequest {
+    let insert_req = with_admin_rbac(DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
         data: serde_json::json!({"name": "bob"}),
         ..Default::default()
-    };
+    });
     db.execute(&insert_req).expect("Insert 失败");
 
     // Act — confirm=yes 不是 force，应仍被拦截

@@ -216,7 +216,6 @@ impl DsqpExecutor {
                 | DsqpOperation::Backup
                 | DsqpOperation::Restore
                 | DsqpOperation::DropView
-                | DsqpOperation::VectorCompact
         );
         // A74: 检查 confirm 值是否为真正的确认（yes/true/confirm/1），而非仅检查存在性
         let confirmed = req

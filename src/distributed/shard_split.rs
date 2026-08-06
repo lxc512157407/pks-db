@@ -84,6 +84,9 @@ impl MigrationPlan {
 pub struct ShardManager;
 
 impl ShardManager {
+    /// 分片数上限（防止元数据爆炸 + shard_coordinators 内存泄漏）。
+    pub const MAX_SHARD_COUNT: u32 = 1024;
+
     /// 计算分裂计划：将 shard_count 翻倍
     ///
     /// **前提**：当前 `shard_count > 0`。
@@ -107,6 +110,13 @@ impl ShardManager {
         }
 
         let new_count = old_count * 2;
+        if new_count > Self::MAX_SHARD_COUNT {
+            return Err(PksError::Internal(format!(
+                "分片分裂失败：目标 shard_count={} 超过上限 {}",
+                new_count,
+                Self::MAX_SHARD_COUNT
+            )));
+        }
         Self::build_migration_plan(router, new_count, cluster, affinity_groups, tables)
     }
 
@@ -143,6 +153,13 @@ impl ShardManager {
             return Err(PksError::Internal(
                 "重平衡失败：target_count 不能为 0".into(),
             ));
+        }
+        if target_count > Self::MAX_SHARD_COUNT {
+            return Err(PksError::Internal(format!(
+                "重平衡失败：目标 shard_count={} 超过上限 {}",
+                target_count,
+                Self::MAX_SHARD_COUNT
+            )));
         }
         Self::build_migration_plan(router, target_count, cluster, affinity_groups, tables)
     }

@@ -72,10 +72,32 @@ pub async fn serve_http(
     let sessions = Arc::new(SessionManager::new());
     let limiter = Arc::new(RateLimiter::with_defaults());
     // Plan 23：auth 会话存储（HTTP 边界认证 + task-local Principal 传递）
-    let auth_sessions = Arc::new(SessionStore::new(
+    // 用 SessionPolicy 带上新鲜度门（三级失效：Read 宽松 / Write 30min / Schema 10min）。
+    let auth_sessions = Arc::new(SessionStore::with_policy(
         crate::auth::session::DEFAULT_SESSION_TTL_SECS,
         crate::auth::session::DEFAULT_MAX_SESSIONS_PER_PRINCIPAL,
+        crate::auth::session::SessionPolicy::default(),
     ));
+
+    // SM9 用户认证信任锚：从 PKS_SM9_MASTER_PUBLIC（hex 未压缩 master_public，258 hex=129 字节）加载。
+    // 未配置 → None，SM9 请求直接 401（回退 API Key）。Arc 单例保证 ReplayWindow 跨请求生效。
+    let sm9_auth: Option<Arc<crate::auth::Sm9Authenticator>> =
+        match std::env::var("PKS_SM9_MASTER_PUBLIC") {
+            Ok(hex) => match crate::auth::Sm9Authenticator::from_master_public_hex(&hex) {
+                Ok(a) => {
+                    eprintln!("  Authentication: SM9 user auth enabled (PKS_SM9_MASTER_PUBLIC)");
+                    Some(Arc::new(a))
+                }
+                Err(e) => {
+                    eprintln!("  WARNING: PKS_SM9_MASTER_PUBLIC 解析失败，SM9 认证不可用: {e}");
+                    None
+                }
+            },
+            Err(_) => {
+                eprintln!("  Authentication: SM9 not configured (set PKS_SM9_MASTER_PUBLIC to enable)");
+                None
+            }
+        };
 
     // 铁律 20：从环境变量读取 API Key。非 loopback 监听默认必须认证。
     let api_key = std::env::var("PKS_SERVER_API_KEY").ok();
@@ -150,6 +172,8 @@ pub async fn serve_http(
                 let api_key = Arc::clone(&api_key);
                 let limiter = Arc::clone(&limiter);
                 let permit = Arc::clone(&semaphore);
+                let auth_sessions = Arc::clone(&auth_sessions);
+                let sm9_auth = sm9_auth.clone();
 
                 tokio::spawn(async move {
                     // B39: 获取 permit，超过 MAX_CONCURRENT_CONNECTIONS 则等待
@@ -166,6 +190,8 @@ pub async fn serve_http(
                         let sessions = Arc::clone(&sessions);
                         let api_key = Arc::clone(&api_key);
                         let limiter = Arc::clone(&limiter);
+                        let auth_sessions = Arc::clone(&auth_sessions);
+                        let sm9_auth = sm9_auth.clone();
                         let client_addr = remote.ip().to_string();
                         async move {
                             // 捕获请求 Origin 供 CORS 后处理（A1：白名单回显）
@@ -174,7 +200,7 @@ pub async fn serve_http(
                                 .get("origin")
                                 .and_then(|v| v.to_str().ok())
                                 .map(|s| s.to_string());
-                            let mut resp = handle_request(req, &server, &sessions, &api_key, &limiter, &client_addr).await?;
+                            let mut resp = handle_request(req, &server, &sessions, &api_key, &limiter, &client_addr, &auth_sessions, &sm9_auth).await?;
                             apply_cors_policy(&mut resp, origin.as_deref());
                             Ok::<Response<Full<Bytes>>, hyper::Error>(resp)
                         }
@@ -193,6 +219,10 @@ pub async fn serve_http(
 }
 
 /// 主请求路由：根据 method + path 分发
+///
+/// SM9 认证分流：带 `Authorization: SM9 ...` 头的 POST 请求走中间件（读 body →
+/// 验签 → issue/get 会话 → scope_principal 包裹下游 handler）；其余走原 check_auth。
+/// 非 SM9 路径（API Key）100% 保留，未配 PKS_SM9_MASTER_PUBLIC 时完全回退现状。
 pub async fn handle_request<B>(
     req: Request<B>,
     server: &McpServer,
@@ -200,12 +230,30 @@ pub async fn handle_request<B>(
     api_key: &Option<String>,
     limiter: &RateLimiter,
     client_addr: &str,
+    auth_sessions: &crate::auth::session::SessionStore,
+    sm9_auth: &Option<Arc<crate::auth::Sm9Authenticator>>,
 ) -> Result<Response<Full<Bytes>>, hyper::Error>
 where
     B: http_body_util::BodyExt + Send + Unpin,
+    B::Error: std::fmt::Display,
     {
     let path = req.uri().path();
     let method = req.method().clone();
+
+    // ── SM9 认证分流（仅对 SM9 scheme 的 POST 请求走独立路径） ──────────────
+    // 设计：SM9 签名覆盖 body，须读完 body 后验签，故 SM9 请求整体交给中间件处理。
+    // 这样 API Key/None 路径的 req 完全不被触碰，原 match 原样保留（非破坏）。
+    if method == Method::POST
+        && matches!(
+            super::http_security::classify_auth(&req),
+            super::http_security::AuthMethod::Sm9
+        )
+    {
+        return super::sm9_auth_middleware::dispatch_sm9(
+            req, server, sessions, api_key, limiter, client_addr, auth_sessions, sm9_auth,
+        )
+        .await;
+    }
 
     match (method, path) {
         (Method::GET, "/health") => Ok(health_response()),

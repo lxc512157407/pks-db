@@ -757,7 +757,7 @@ impl StorageBackend for RemoteShardBackend {
             0,
             entity_json,
         );
-        let _ = self.hook.on_batch_flushed(&[entry], super::types::AckLevel::Majority);
+        self.hook.on_batch_flushed(&[entry], super::types::AckLevel::Majority)?;
         Ok(())
     }
 
@@ -773,7 +773,7 @@ impl StorageBackend for RemoteShardBackend {
             0,
             vec![],
         );
-        let _ = self.hook.on_batch_flushed(&[entry], super::types::AckLevel::Majority);
+        self.hook.on_batch_flushed(&[entry], super::types::AckLevel::Majority)?;
         Ok(())
     }
 

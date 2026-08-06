@@ -211,6 +211,8 @@ impl crate::executor::DsqpExecutor {
 
         // 构造文件名前缀：table__*
         let prefix = format!("{}__", table.replace("::", "__"));
+        // 默认向量字段（vector_field=None / Some("$vector")）的文件名为 table.pksv（无 __ 分隔符）
+        let exact_default = format!("{}.pksv", table.replace("::", "__"));
 
         // 读取目录并删除匹配的文件
         let entries = std::fs::read_dir(&vec_dir)?;
@@ -219,8 +221,10 @@ impl crate::executor::DsqpExecutor {
         for entry in entries.flatten() {
             let path = entry.path();
             if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
-                // 检查文件名是否以 table__ 开头且以 .pksv 结尾
-                if file_name.starts_with(&prefix) && file_name.ends_with(".pksv") {
+                // 匹配命名向量字段（table__field.pksv）或默认向量字段（table.pksv）
+                let matches = file_name == exact_default
+                    || (file_name.starts_with(&prefix) && file_name.ends_with(".pksv"));
+                if matches {
                     // 二次安全检查：防止目录遍历攻击
                     if file_name.contains('/')
                         || file_name.contains('\\')

@@ -10,7 +10,7 @@
 //!
 //! 实现成熟度: [Partial]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::super::kg_reasoner::KnowledgeGraph;
 use super::super::vector::graph_gnn_rag::{
@@ -18,7 +18,7 @@ use super::super::vector::graph_gnn_rag::{
 };
 
 /// 实体名哈希为 u64 ID（与 engine.rs entity_hash 保持一致）
-fn entity_hash(entity: &str) -> u64 {
+pub(crate) fn entity_hash(entity: &str) -> u64 {
     let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
     for &byte in entity.as_bytes() {
         hash ^= byte as u64;
@@ -161,13 +161,13 @@ pub(crate) fn build_digra_from_docs(entity_doc_map: &HashMap<String, Vec<u64>>) 
     index
 }
 
-/// DIGRA 范围过滤：返回满足条件的实体关联文档
+/// DIGRA 范围过滤：返回满足条件的实体关联文档（HashSet 以支持 O(1) contains）
 pub(crate) fn digra_filter_docs(
     index: &DigraIndex,
     entity_doc_map: &HashMap<String, Vec<u64>>,
     low: f64,
     high: f64,
-) -> Vec<u64> {
+) -> HashSet<u64> {
     let filtered = index.range_search(&RangeFilter {
         field: "doc_count".into(),
         low,
@@ -178,7 +178,7 @@ pub(crate) fn digra_filter_docs(
         .map(|e| (entity_hash(e), e.as_str()))
         .collect();
 
-    let mut docs = Vec::new();
+    let mut docs = HashSet::new();
     for nid in filtered {
         if let Some(entity) = id_to_entity.get(&nid)
             && let Some(doc_ids) = entity_doc_map.get(*entity)

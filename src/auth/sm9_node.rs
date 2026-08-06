@@ -22,11 +22,13 @@
 //! - 本模块只负责"签名/验签"，不负责"密钥存储"（私钥应存 HSM/KMS/环境变量，不应明文落盘）
 //! - 防重放依赖 `ReplicationTransport` 传入的 nonce/timestamp（见 `SignedNodeMessage`）
 
-use crate::auth::sm9_auth::{Sm9Authenticator, canonical_request, sm3_hash};
+use crate::auth::sm9_auth::{canonical_request, now_secs};
+use crate::crypto::rng::random_bytes;
+use crate::crypto::sm9::{EcPoint2, Sm9Signature, Sm9UserKey};
 use crate::error::{PksError, PksResult};
 
 /// 节点身份标识（集群内唯一）
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct NodeIdentity {
     /// 节点在集群的 ID（与 `NodeId` 对应）
     pub node_id: String,
@@ -45,71 +47,79 @@ impl NodeIdentity {
 
 /// 带签名的节点间消息
 ///
-/// 发送方：用自己私钥对 `(body, nonce, timestamp)` 签名，附上 `from` 身份。
-/// 接收方：用 `from.ibe_id` + `master_public` 验签，检查 nonce/timestamp 防重放。
-#[derive(Debug, Clone)]
+/// 发送方：用自己 SM9 用户私钥对 `(body, nonce, timestamp)` 签名，附上 `from` 身份。
+/// 接收方：用 `from.ibe_id` + 集群 `master_public` 验签，检查 timestamp 防重放。
+///
+/// 序列化用 postcard（grpc_transport 用），故派生 Serialize/Deserialize。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SignedNodeMessage {
     /// 发送方身份
     pub from: NodeIdentity,
     /// 原始消息体（protobuf/JSON 序列化后的 bytes）
     pub body: Vec<u8>,
-    /// 随机数（防重放，接收方缓存 recent nonces）
-    pub nonce: [u8; 32],
-    /// 消息时间戳（毫秒，接收方检查窗口）
-    pub timestamp_ms: u64,
-    /// SM9 签名（对 canonical_request(nonce, timestamp, body) 签名）
+    /// 随机数 hex（防重放，接收方可缓存 recent nonces）
+    pub nonce: String,
+    /// 消息时间戳（秒，与用户认证一致；接收方检查窗口）
+    pub timestamp: u64,
+    /// SM9 签名的原始字节（Sm9Signature::to_bytes，97 字节；接收方 from_bytes 还原）
     pub signature: Vec<u8>,
 }
+
+/// 节点间消息的固定 method/path（节点间不是 HTTP，用占位标识纳入 canonical_request）
+const NODE_METHOD: &str = "NODE";
+const NODE_PATH: &str = "/raft";
 
 impl SignedNodeMessage {
     /// 构造并签名（发送方调用）
     ///
-    /// `signer` 是发送方的 `Sm9Authenticator`（持有私钥）。
+    /// `user_key` 是本节点的 SM9 用户私钥（由 KGC 为 `identity.ibe_id` 派生，
+    /// 启动时从 KMS/环境变量注入）。`now_secs` 是当前秒级时间戳。
     pub fn sign(
         identity: NodeIdentity,
         body: Vec<u8>,
-        signer: &Sm9Authenticator,
-        now_ms: u64,
+        user_key: &Sm9UserKey,
+        now_secs: u64,
     ) -> PksResult<Self> {
-        let nonce = rand::random::<[u8; 32]>();
-        let message = canonical_request(&nonce, &now_ms.to_le_bytes(), &body);
-        let signature = signer.sign_client_request(&message)?;
+        // 32 字节随机 nonce（hex 化以便纳入 canonical_request 的 &str nonce 字段）
+        let raw = random_bytes(32)?;
+        let nonce: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        let message = canonical_request(NODE_METHOD, NODE_PATH, now_secs, &nonce, &body);
+        let sig = Sm9Signature::sign(user_key, &message)?;
         Ok(Self {
             from: identity,
             body,
             nonce,
-            timestamp_ms: now_ms,
-            signature,
+            timestamp: now_secs,
+            signature: sig.to_bytes().to_vec(),
         })
     }
 
     /// 验签（接收方调用）
     ///
-    /// `master_public` 是集群共享公参；`replay_window` 是防重放窗口（毫秒）。
-    pub fn verify(
-        &self,
-        master_public: &sm9::MasterPublic,
-        replay_window_ms: u64,
-    ) -> PksResult<()> {
+    /// `master_public` 是集群共享公参；`replay_window_secs` 是防重放窗口（秒）。
+    pub fn verify(&self, master_public: &EcPoint2, replay_window_secs: u64) -> PksResult<()> {
         // 1. 检查时间戳（拒绝过期消息）
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        if now_ms.saturating_sub(self.timestamp_ms) > replay_window_ms {
+        let now = now_secs();
+        if now.saturating_sub(self.timestamp) > replay_window_secs {
             return Err(PksError::PermissionDenied(format!(
-                "节点消息过期：timestamp={}，now={}，窗口={}ms",
-                self.timestamp_ms, now_ms, replay_window_ms
+                "节点消息过期：timestamp={}，now={}，窗口={}s",
+                self.timestamp, now, replay_window_secs
             )));
         }
 
         // 2. 重放 nonce 检查（TODO：接入共享 nonce 缓存，P3 细化）
-        // 现阶段只检查时间戳，nonce 去重留给后续分布式 nonce 存储
+        //    现阶段只检查时间戳，nonce 去重留给后续分布式 nonce 存储
 
-        // 3. 验签（用 from.ibe_id 作为 SM9 标识）
-        let message = canonical_request(&self.nonce, &self.timestamp_ms.to_le_bytes(), &self.body);
-        let authenticator = Sm9Authenticator::new(master_public.clone());
-        authenticator.verify_request(&message, &self.signature, &self.from.ibe_id)?;
+        // 3. 还原 Sm9Signature 并验签（用 from.ibe_id 作为 SM9 标识）
+        let sig = Sm9Signature::from_bytes(&self.signature)?;
+        let message = canonical_request(NODE_METHOD, NODE_PATH, self.timestamp, &self.nonce, &self.body);
+        let ok = Sm9Signature::verify(master_public, self.from.ibe_id.as_bytes(), &message, &sig);
+        if !ok {
+            return Err(PksError::PermissionDenied(format!(
+                "节点消息 SM9 验签失败 (ibe_id={})",
+                self.from.ibe_id
+            )));
+        }
 
         Ok(())
     }
@@ -118,54 +128,60 @@ impl SignedNodeMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::sm9::Sm9MasterKey;
 
     /// 单元测试：自签自验通过（正常路径）
     #[test]
     fn sign_and_verify_roundtrip() {
-        let (_master_public, _master_key) = sm9::sm9_setup();
-        let authenticator = Sm9Authenticator::new(_master_public.clone());
-        let node_id = _master_public.clone();
+        let master = Sm9MasterKey::generate().expect("KGC 主密钥生成");
+        let user_key = master
+            .generate_user_key(b"node-1@cluster")
+            .expect("节点私钥派生");
 
         // 构造节点身份
         let identity = NodeIdentity::new("node-1", "node-1@cluster");
 
         // 生成签名消息
         let body = b"append_entries payload".to_vec();
-        let msg = SignedNodeMessage::sign(identity.clone(), body.clone(), &authenticator, 1000)
-            .expect("签名失败");
+        let now = crate::auth::sm9_auth::now_secs();
+        let msg =
+            SignedNodeMessage::sign(identity.clone(), body.clone(), &user_key, now)
+                .expect("签名失败");
 
         // 验签
-        let result = msg.verify(&_master_public, 60_000);
+        let result = msg.verify(&master.master_public, 3_600);
         assert!(result.is_ok(), "自签自验应通过: {:?}", result.err());
     }
 
     /// 单元测试：篡改 body 被拒绝
     #[test]
     fn verify_rejects_tampered_body() {
-        let (_master_public, _master_key) = sm9::sm9_setup();
-        let authenticator = Sm9Authenticator::new(_master_public.clone());
+        let master = Sm9MasterKey::generate().unwrap();
+        let user_key = master.generate_user_key(b"node-1@cluster").unwrap();
 
         let identity = NodeIdentity::new("node-1", "node-1@cluster");
         let body = b"append_entries payload".to_vec();
-        let mut msg = SignedNodeMessage::sign(identity, body, &authenticator, 1000).unwrap();
+        let now = crate::auth::sm9_auth::now_secs();
+        let mut msg = SignedNodeMessage::sign(identity, body, &user_key, now).unwrap();
         msg.body[0] = msg.body[0].wrapping_add(1); // 篡改
 
-        let result = msg.verify(&_master_public, 60_000);
+        let result = msg.verify(&master.master_public, 3_600);
         assert!(result.is_err(), "篡改 body 应被拒绝");
     }
 
     /// 单元测试：过期消息被拒绝
     #[test]
     fn verify_rejects_expired_timestamp() {
-        let (_master_public, _master_key) = sm9::sm9_setup();
-        let authenticator = Sm9Authenticator::new(_master_public.clone());
+        let master = Sm9MasterKey::generate().unwrap();
+        let user_key = master.generate_user_key(b"node-1@cluster").unwrap();
 
         let identity = NodeIdentity::new("node-1", "node-1@cluster");
         let body = b"append_entries payload".to_vec();
-        let msg = SignedNodeMessage::sign(identity, body, &authenticator, 1000).unwrap();
+        // timestamp=1（很久以前）
+        let msg = SignedNodeMessage::sign(identity, body, &user_key, 1).unwrap();
 
-        // 窗口 1 秒，但 timestamp 是 1000（很久以前）→ 应过期
-        let result = msg.verify(&_master_public, 1_000);
+        // 窗口 10 秒，但 timestamp 是 1（很久以前）→ 应过期
+        let result = msg.verify(&master.master_public, 10);
         assert!(result.is_err(), "过期消息应被拒绝");
     }
 }

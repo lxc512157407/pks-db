@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use parking_lot::RwLock;
 
-use crate::auth::sm9_auth::Sm9Authenticator;
 use crate::auth::sm9_node::{NodeIdentity, SignedNodeMessage};
+use crate::crypto::sm9::{EcPoint2, Sm9UserKey};
 use crate::distributed::types::NodeId;
 use crate::error::PksResult;
 
@@ -27,29 +27,54 @@ use crate::error::PksResult;
 // ──────────────────────────────────────────────────────────────────────────────
 
 /// 节点认证配置（启动时构造，注入到 Transport / RPC 层）
+///
+/// 私钥（`local_user_key`）由 KGC 为 `local_identity.ibe_id` 派生，启动时从
+/// KMS/环境变量注入。未配置私钥的节点只能验签（Follower-only / 只读对端），
+/// 不能发送带签名的消息。
 pub struct NodeAuthConfig {
     /// 本节点身份
     pub local_identity: NodeIdentity,
+    /// 本节点 SM9 用户私钥（签名用；未配置则本节点不签名，仅验签对端）
+    pub local_user_key: Option<Sm9UserKey>,
     /// 集群 SM9 master_public（用于验签）
-    pub master_public: sm9::MasterPublic,
+    pub master_public: EcPoint2,
     /// 已知对端节点身份映射（NodeId -> NodeIdentity）
     pub peer_identities: RwLock<std::collections::HashMap<NodeId, NodeIdentity>>,
-    /// 消息有效期窗口（毫秒）
-    pub replay_window_ms: u64,
+    /// 消息有效期窗口（秒，与用户认证一致）
+    pub replay_window_secs: u64,
+}
+
+impl Clone for NodeAuthConfig {
+    /// 手动实现 Clone：RwLock 不派生 Clone，需读出内部 HashMap 再克隆。
+    fn clone(&self) -> Self {
+        Self {
+            local_identity: self.local_identity.clone(),
+            local_user_key: self.local_user_key.clone(),
+            master_public: self.master_public.clone(),
+            peer_identities: RwLock::new(self.peer_identities.read().clone()),
+            replay_window_secs: self.replay_window_secs,
+        }
+    }
 }
 
 impl NodeAuthConfig {
     /// 创建最小配置（仅本节点 + master_public，对端身份后续动态注册）
-    pub fn new(
-        local_identity: NodeIdentity,
-        master_public: sm9::MasterPublic,
-    ) -> Arc<Self> {
+    pub fn new(local_identity: NodeIdentity, master_public: EcPoint2) -> Arc<Self> {
         Arc::new(Self {
             local_identity,
+            local_user_key: None,
             master_public,
             peer_identities: RwLock::new(std::collections::HashMap::new()),
-            replay_window_ms: 60_000,
+            replay_window_secs: 3_600,
         })
+    }
+
+    /// 注入本节点 SM9 用户私钥（启用出站签名）
+    pub fn with_local_user_key(mut self: Arc<Self>, key: Sm9UserKey) -> Arc<Self> {
+        // Arc::try_unwrap 失败时克隆内部值（已派生 Clone）
+        let mut s = Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
+        s.local_user_key = Some(key);
+        Arc::new(s)
     }
 
     /// 注册对端节点身份
@@ -58,10 +83,10 @@ impl NodeAuthConfig {
         self
     }
 
-    /// 设置重放窗口（毫秒）
-    pub fn with_replay_window(self: Arc<Self>, window_ms: u64) -> Arc<Self> {
+    /// 设置重放窗口（秒）
+    pub fn with_replay_window(self: Arc<Self>, window_secs: u64) -> Arc<Self> {
         let mut s = Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
-        s.replay_window_ms = window_ms;
+        s.replay_window_secs = window_secs;
         Arc::new(s)
     }
 
@@ -78,23 +103,28 @@ impl NodeAuthConfig {
 /// 节点认证器（发送/接收时调用）
 pub struct NodeAuthenticator {
     config: Arc<NodeAuthConfig>,
-    signer: Sm9Authenticator,
 }
 
 impl NodeAuthenticator {
     /// 基于配置创建认证器
     pub fn new(config: Arc<NodeAuthConfig>) -> Self {
-        let signer = Sm9Authenticator::new(config.master_public.clone());
-        Self { config, signer }
+        Self { config }
     }
 
     /// 发送方：对消息体签名（返回 `SignedNodeMessage`，调用方负责序列化到 transport）
-    pub fn sign_message(&self, body: Vec<u8>, now_ms: u64) -> PksResult<SignedNodeMessage> {
+    ///
+    /// 未配置 `local_user_key` 时返回错误（本节点无签名能力）。
+    pub fn sign_message(&self, body: Vec<u8>, now_secs: u64) -> PksResult<SignedNodeMessage> {
+        let key = self.config.local_user_key.as_ref().ok_or_else(|| {
+            crate::error::PksError::InvalidOperation(
+                "本节点未配置 SM9 用户私钥，无法对出站消息签名".into(),
+            )
+        })?;
         SignedNodeMessage::sign(
             self.config.local_identity.clone(),
             body,
-            &self.signer,
-            now_ms,
+            key,
+            now_secs,
         )
     }
 
@@ -102,7 +132,7 @@ impl NodeAuthenticator {
     ///
     /// 返回 `Ok(remote_node_id)` 表示验签通过且对端身份可信。
     pub fn verify_message(&self, msg: &SignedNodeMessage) -> PksResult<NodeId> {
-        msg.verify(&self.config.master_public, self.config.replay_window_ms)?;
+        msg.verify(&self.config.master_public, self.config.replay_window_secs)?;
 
         let peers = self.config.peer_identities.read();
         for (node_id, identity) in peers.iter() {

@@ -341,9 +341,12 @@ impl<'a> CopyEngine<'a> {
                 .join(", ");
             format!(" ORDER BY {}", cols)
         };
+        // 🟠-1 修复（mcp/admin 审计）：external_table 必须引号包裹，防止 SQL 注入
+        // （copy_with_progress 同方法已正确使用 quote_col，此处对齐）。
         let sql = format!(
             "SELECT * FROM {} WHERE {}{}",
-            external_table, condition, order_clause
+            quote_col(external_table),
+            condition, order_clause
         );
 
         // 2a. 查询源行数（填充 rows_in_source）。断点续传场景下源行数仍是全量计数。

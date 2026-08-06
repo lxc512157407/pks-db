@@ -11,6 +11,28 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
+/// 构造带 super_admin RBAC 的 DropTable 请求（通过 authorize 检查）。
+fn drop_req(table: &str, confirm: Option<&str>) -> DsqpRequest {
+    let mut req = DsqpRequest {
+        operation: DsqpOperation::DropTable,
+        table: table.into(),
+        confirm: confirm.map(String::from),
+        ..Default::default()
+    };
+    req.via.insert("_verified_principal_id".to_string(), "test".to_string());
+    req.via.insert("_verified_kind".to_string(), "user".to_string());
+    req.via.insert("_verified_roles".to_string(), "super_admin".to_string());
+    req
+}
+
+/// 构造带 super_admin RBAC 的通用请求。
+fn with_admin_rbac(mut req: DsqpRequest) -> DsqpRequest {
+    req.via.insert("_verified_principal_id".to_string(), "test".to_string());
+    req.via.insert("_verified_kind".to_string(), "user".to_string());
+    req.via.insert("_verified_roles".to_string(), "super_admin".to_string());
+    req
+}
+
 /// 构造测试用 entity
 fn make_entity(name: &str) -> EntityDef {
     EntityDef {
@@ -44,11 +66,11 @@ fn drop_table_removes_entity_registration() {
 
     db.drop_table("users_dt1").expect("drop_table 失败");
 
-    let req = DsqpRequest {
+    let req = with_admin_rbac(DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users_dt1".into(),
         ..Default::default()
-    };
+    });
     let result = db.execute(&req);
     assert!(
         result.is_err(),
@@ -67,12 +89,12 @@ fn drop_table_allows_recreate_same_name() {
     db.create_table(make_entity("temp_dt3"))
         .expect("重新建表失败");
 
-    let req = DsqpRequest {
+    let req = with_admin_rbac(DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "temp_dt3".into(),
         data: json!({"id": 1, "name": "rebuilt"}),
         ..Default::default()
-    };
+    });
     let resp = db.execute(&req).expect("execute 失败");
     assert_eq!(resp.status, "success", "重建表后插入应成功");
 }
@@ -85,21 +107,21 @@ fn drop_table_preserves_other_tables() {
         .expect("建表 keep 失败");
     db.create_table(make_entity("drop_dt4"))
         .expect("建表 drop 失败");
-    let insert_keep = DsqpRequest {
+    let insert_keep = with_admin_rbac(DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "keep_dt4".into(),
         data: json!({"id": 1, "name": "persisted"}),
         ..Default::default()
-    };
+    });
     db.execute(&insert_keep).expect("写入 keep 失败");
 
     db.drop_table("drop_dt4").expect("drop_table 失败");
 
-    let select = DsqpRequest {
+    let select = with_admin_rbac(DsqpRequest {
         operation: DsqpOperation::Select,
         table: "keep_dt4".into(),
         ..Default::default()
-    };
+    });
     let resp = db.execute(&select).expect("execute 失败");
     assert_eq!(resp.status, "success", "其他表不受影响");
     assert_eq!(resp.total, Some(1), "keep 表数据应保留");
@@ -114,12 +136,7 @@ fn drop_table_preserves_other_tables() {
 fn drop_table_nonexistent_returns_error() {
     let db = PksDb::open_memory().expect("创建内存引擎失败");
 
-    let req = DsqpRequest {
-        operation: DsqpOperation::DropTable,
-        table: "ghost_dt7".into(),
-        confirm: Some("force".into()),
-        ..Default::default()
-    };
+    let req = drop_req("ghost_dt7", Some("force"));
     let resp = db.execute(&req).expect("execute 失败");
 
     assert_eq!(resp.status, "error", "删除不存在的表应返回 error");
@@ -140,12 +157,7 @@ fn drop_table_empty_succeeds_without_force() {
     db.create_table(make_entity("empty_dt8")).expect("建表失败");
     // 不插入任何数据
 
-    let req = DsqpRequest {
-        operation: DsqpOperation::DropTable,
-        table: "empty_dt8".into(),
-        // 不设 confirm
-        ..Default::default()
-    };
+    let req = drop_req("empty_dt8", None);
     let resp = db.execute(&req).expect("execute 失败");
 
     assert_eq!(
@@ -162,20 +174,16 @@ fn drop_table_with_data_requires_force() {
     db.create_table(make_entity("data_dt9")).expect("建表失败");
 
     // 插入数据
-    let insert = DsqpRequest {
+    let insert = with_admin_rbac(DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "data_dt9".into(),
         data: json!({"id": 1, "name": "valuable"}),
         ..Default::default()
-    };
+    });
     db.execute(&insert).expect("插入数据失败");
 
     // 不带 force 尝试删除
-    let req = DsqpRequest {
-        operation: DsqpOperation::DropTable,
-        table: "data_dt9".into(),
-        ..Default::default()
-    };
+    let req = drop_req("data_dt9", None);
     let resp = db.execute(&req).expect("execute 失败");
 
     assert_eq!(resp.status, "error", "有数据的表不应被直接删除");
@@ -199,22 +207,17 @@ fn drop_table_with_data_and_force_succeeds() {
 
     // 插入 3 条数据
     for i in 1..=3 {
-        let insert = DsqpRequest {
+        let insert = with_admin_rbac(DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "forced_dt10".into(),
             data: json!({"id": i, "name": format!("item{}", i)}),
             ..Default::default()
-        };
+        });
         db.execute(&insert).expect("插入数据失败");
     }
 
     // 带 force 删除
-    let req = DsqpRequest {
-        operation: DsqpOperation::DropTable,
-        table: "forced_dt10".into(),
-        confirm: Some("force".into()),
-        ..Default::default()
-    };
+    let req = drop_req("forced_dt10", Some("force"));
     let resp = db.execute(&req).expect("execute 失败");
 
     assert_eq!(resp.status, "success", "带 force 应成功删除有数据的表");

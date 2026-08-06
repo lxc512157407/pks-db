@@ -345,7 +345,8 @@ impl StatelessComputeNode {
             Arc::new(super::wal_hook::NoopReplicationHook),
             self.rpc.clone(),
         )
-        .with_shard_router(self.shard_router.clone());
+        .with_shard_router(self.shard_router.clone())
+        .with_stateless_mode(true);
 
         Arc::new(backend) as Arc<dyn StorageBackend>
     }

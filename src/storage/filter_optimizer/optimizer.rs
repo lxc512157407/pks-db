@@ -225,7 +225,7 @@ impl FilterOptimizer {
         // BugHunt-R2 FIX (BUG-18): block_idx 可能超出 block_metas 范围
         let meta = match ctx.block_metas.get(block_idx) {
             Some(m) => m,
-            None => return true, // 索引越界，安全降级放行
+            None => return false, // 索引越界，安全降级排除（与 pass_zone_map 一致）
         };
         let bloom = match &meta.bloom {
             Some(b) => b,

@@ -72,12 +72,17 @@ pub trait StorageBackend: Send + Sync {
     }
 
     /// 全二进制全量替换（PUT 语义）：覆盖已有行，允许主键相同
+    ///
+    /// 默认实现转发到 `insert_binary`（对语义不区分覆盖/插入的后端/mock 等价）。
+    /// 真实存储后端（bitcask/pax）按需 override 以实现 PUT 与 INSERT 的差异。
     fn replace_binary(
         &self,
         table: &str,
         key: i64,
         values: &[CompactValue],
-    ) -> crate::error::PksResult<()>;
+    ) -> crate::error::PksResult<()> {
+        self.insert_binary(table, key, values)
+    }
 
     /// 批量全量替换（核心接口）
     fn replace_many_binary(

@@ -105,6 +105,41 @@ pub fn check_auth<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
     provided.ct_eq(expected).into()
 }
 
+/// 请求的认证方式分类（供 SM9 / API Key 双轨分发用）。
+///
+/// `classify_auth` 只看 Authorization scheme 决定走哪条路径，**不做验签**——
+/// SM9 验签需读 body（签名覆盖 body），留到中间件在读 body 后做。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthMethod {
+    /// `Authorization: Bearer ...`（API Key 路径，原 check_auth 逻辑）
+    ApiKey,
+    /// `Authorization: SM9 id=...`（SM9 用户认证路径，走中间件）
+    Sm9,
+    /// 无 Authorization 头（交由 check_auth 决定 401 或放行）
+    None,
+}
+
+/// 按 Authorization 头的 scheme 分类请求。
+///
+/// - `SM9 ...` → `Sm9`
+/// - 非空且非 SM9（如 `Bearer ...`）→ `ApiKey`
+/// - 空 → `None`
+pub fn classify_auth<B>(req: &Request<B>) -> AuthMethod {
+    let auth_header = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if auth_header.is_empty() {
+        return AuthMethod::None;
+    }
+    if crate::auth::sm9_auth::is_sm9_authorization(auth_header) {
+        AuthMethod::Sm9
+    } else {
+        AuthMethod::ApiKey
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

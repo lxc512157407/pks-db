@@ -105,7 +105,7 @@ impl PksDb {
             .with_relation_graph(Arc::clone(&relation_graph))
             .with_cache_manager(Arc::clone(&cache_manager))
             .with_ttl_manager(Arc::clone(&ttl_manager))
-            .with_audit_manager(audit_manager)
+            .with_audit_manager(Arc::clone(&audit_manager))
             .with_view_manager(view_manager)
             .with_camal_cache(camal_cache)
             .with_table_locks(Arc::clone(&table_locks))

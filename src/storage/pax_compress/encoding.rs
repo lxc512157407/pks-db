@@ -401,9 +401,19 @@ fn encode_dictionary(values: &[ColumnValue], buf: &mut Vec<u8>) {
     use std::collections::HashMap;
     let mut dict: HashMap<String, u32> = HashMap::new();
     let mut dict_vec: Vec<String> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
+    let mut indices: Vec<Option<u32>> = Vec::new();
+    let mut null_bitmask: Vec<u64> = Vec::new();
 
-    for v in values {
+    for (row, v) in values.iter().enumerate() {
+        if v.is_null() {
+            indices.push(None);
+            let word = row / 64;
+            if word >= null_bitmask.len() {
+                null_bitmask.resize(word + 1, 0);
+            }
+            null_bitmask[word] |= 1u64 << (row % 64);
+            continue;
+        }
         let s = match v {
             ColumnValue::Str(s) => s.as_str(),
             _ => "",
@@ -416,21 +426,27 @@ fn encode_dictionary(values: &[ColumnValue], buf: &mut Vec<u8>) {
             dict_vec.push(s.to_string());
             idx
         };
-        indices.push(idx);
+        indices.push(Some(idx));
+        let word = row / 64;
+        if word >= null_bitmask.len() {
+            null_bitmask.resize(word + 1, 0);
+        }
     }
 
-    // 字典大小
     buf.extend_from_slice(&(dict_vec.len() as u32).to_le_bytes());
-    // 字典条目
     for s in &dict_vec {
         let sb = s.as_bytes();
         buf.extend_from_slice(&(sb.len() as u32).to_le_bytes());
         buf.extend_from_slice(sb);
     }
-    // 索引
+    buf.extend_from_slice(&(null_bitmask.len() as u32).to_le_bytes());
+    for word in &null_bitmask {
+        buf.extend_from_slice(&word.to_le_bytes());
+    }
     buf.extend_from_slice(&(indices.len() as u32).to_le_bytes());
     for idx in &indices {
-        buf.extend_from_slice(&idx.to_le_bytes());
+        let raw = idx.unwrap_or(u32::MAX);
+        buf.extend_from_slice(&raw.to_le_bytes());
     }
 }
 
@@ -456,6 +472,21 @@ fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
         pos += len;
     }
 
+    // null bitmask 长度 + 数据
+    if pos + 4 > data.len() {
+        return Ok(Vec::new());
+    }
+    let mask_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+    pos += 4;
+    let mut null_words: Vec<u64> = Vec::with_capacity(mask_len);
+    for _ in 0..mask_len {
+        if pos + 8 > data.len() {
+            break;
+        }
+        null_words.push(u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()));
+        pos += 8;
+    }
+
     if pos + 4 > data.len() {
         return Ok(Vec::new());
     }
@@ -463,13 +494,18 @@ fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     pos += 4;
 
     let mut values = Vec::with_capacity(index_count);
-    for _ in 0..index_count {
+    for i in 0..index_count {
         if pos + 4 > data.len() {
             break;
         }
         let idx = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
         pos += 4;
-        if idx < dict.len() {
+        let word = i / 64;
+        let bit = i % 64;
+        let is_null = word < null_words.len() && (null_words[word] & (1u64 << bit)) != 0;
+        if is_null {
+            values.push(ColumnValue::Null);
+        } else if idx < dict.len() {
             values.push(ColumnValue::Str(dict[idx].clone().into()));
         } else {
             values.push(ColumnValue::Null);

@@ -240,6 +240,157 @@ fn hex_encode(bytes: &[u8]) -> String {
     s
 }
 
+// ──────────────────────────────────────────────────────────────────────────────
+// 配置加载 + HTTP 头解析（中间件 sm9_auth_middleware 消费）
+// ──────────────────────────────────────────────────────────────────────────────
+
+/// SM9 认证相关的 HTTP 头名称（全小写，hyper 头名大小写不敏感）。
+pub const HEADER_SM9_TIMESTAMP: &str = "x-pks-timestamp";
+pub const HEADER_SM9_NONCE: &str = "x-pks-nonce";
+pub const HEADER_SM9_SIGNATURE: &str = "x-pks-signature";
+pub const HEADER_SM9_ROLES: &str = "x-pks-roles";
+/// 会话 ID 头（客户端首次认证后拿到，后续请求带上即复用会话，免去重复验签）。
+pub const HEADER_SESSION_ID: &str = "x-pks-session";
+
+impl Sm9Authenticator {
+    /// 从 hex 编码的未压缩 master_public（258 hex = 129 字节）加载。
+    ///
+    /// 部署时把 KGC 导出的 master_public 以 hex 存入环境变量
+    /// `PKS_SM9_MASTER_PUBLIC`，服务端启动用本方法构造信任锚。
+    /// hex 非法 / 长度不对 / 点不在曲线上均报错。
+    pub fn from_master_public_hex(hex: &str) -> PksResult<Self> {
+        let bytes = hex_decode(hex)?;
+        let mp = EcPoint2::from_uncompressed_bytes(&bytes)?;
+        Ok(Self::new(mp))
+    }
+}
+
+/// 轻量 hex 解码（仅偶数长度 + 合法字符）。
+fn hex_decode(hex: &str) -> PksResult<Vec<u8>> {
+    if hex.len() % 2 != 0 {
+        return Err(PksError::ValidationError("hex 长度必须为偶数".into()));
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let bytes = hex.as_bytes();
+    for chunk in bytes.chunks(2) {
+        let hi = hex_nibble(chunk[0])?;
+        let lo = hex_nibble(chunk[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
+}
+
+fn hex_nibble(c: u8) -> PksResult<u8> {
+    match c {
+        b'0'..=b'9' => Ok(c - b'0'),
+        b'a'..=b'f' => Ok(c - b'a' + 10),
+        b'A'..=b'F' => Ok(c - b'A' + 10),
+        _ => Err(PksError::ValidationError(format!(
+            "hex 含非法字符: {:?}",
+            c as char
+        ))),
+    }
+}
+
+/// 判断 Authorization 头是否为 SM9 scheme（大小写不敏感）。
+///
+/// `SM9 id=...` → true；`Bearer ...` / 空 → false。
+pub fn is_sm9_authorization(auth_header: &str) -> bool {
+    auth_header
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("sm9 ")
+}
+
+/// 从 `Authorization: SM9 id=<identity>` 头解析出 identity。
+///
+/// 返回纯身份串（不含 `id=` 前缀）。scheme 不是 SM9 或缺 id 则报错。
+pub fn parse_sm9_scheme(auth_header: &str) -> PksResult<String> {
+    let h = auth_header.trim_start();
+    let lower = h.to_ascii_lowercase();
+    if !lower.starts_with("sm9 ") {
+        return Err(PksError::ValidationError(
+            "Authorization 头不是 SM9 scheme".into(),
+        ));
+    }
+    let rest = h[4..].trim_start(); // 跳过 "sm9 "
+    let id = rest
+        .strip_prefix("id=")
+        .ok_or_else(|| PksError::ValidationError("SM9 头缺 id= 字段".into()))?;
+    if id.is_empty() {
+        return Err(PksError::ValidationError("SM9 身份 id 为空".into()));
+    }
+    Ok(id.trim().to_string())
+}
+
+/// 从 HTTP 头解析出的 SM9 凭据（验签前的中间态）。
+#[derive(Debug, Clone)]
+pub struct Sm9Credential {
+    /// 身份串（来自 `SM9 id=`）
+    pub id: String,
+    /// 时间戳（秒）
+    pub timestamp: u64,
+    /// nonce（防重放）
+    pub nonce: String,
+    /// SM9 签名（base64 解码后还原）
+    pub signature: Sm9Signature,
+    /// 客户端声明的角色（来自 `X-PKS-Roles`，逗号分隔；当前信任，P1 再接目录表强校验）
+    pub roles: Vec<String>,
+}
+
+/// 集中构造 Sm9Credential（中间件入口）：把各 header 的字符串值解析、组装成凭据。
+///
+/// - `timestamp` / `nonce`：必需，缺失报错
+/// - `signature_b64`：base64 编码的 Sm9Signature 字节（97 字节解码后）
+/// - `roles_str`：可选，逗号分隔；缺失视为空角色列表
+pub fn build_sm9_credential(
+    id: &str,
+    timestamp: Option<impl AsRef<str>>,
+    nonce: Option<impl AsRef<str>>,
+    signature_b64: impl AsRef<str>,
+    roles_str: Option<impl AsRef<str>>,
+) -> PksResult<Sm9Credential> {
+    use base64::Engine;
+    let ts_str = timestamp
+        .as_ref()
+        .ok_or_else(|| PksError::ValidationError("缺少 X-PKS-Timestamp 头".into()))?;
+    let timestamp: u64 = ts_str
+        .as_ref()
+        .trim()
+        .parse()
+        .map_err(|_| PksError::ValidationError("X-PKS-Timestamp 不是合法整数".into()))?;
+    let nonce = nonce
+        .as_ref()
+        .ok_or_else(|| PksError::ValidationError("缺少 X-PKS-Nonce 头".into()))?
+        .as_ref()
+        .trim()
+        .to_string();
+    if nonce.is_empty() {
+        return Err(PksError::ValidationError("X-PKS-Nonce 为空".into()));
+    }
+    let sig_bytes = base64::engine::general_purpose::STANDARD
+        .decode(signature_b64.as_ref().trim())
+        .map_err(|e| PksError::ValidationError(format!("X-PKS-Signature base64 解码失败: {e}")))?;
+    let signature = Sm9Signature::from_bytes(&sig_bytes)?;
+    let roles = roles_str
+        .as_ref()
+        .map(|s| {
+            s.as_ref()
+                .split(',')
+                .map(|r| r.trim().to_string())
+                .filter(|r| !r.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Sm9Credential {
+        id: id.to_string(),
+        timestamp,
+        nonce,
+        signature,
+        roles,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +494,73 @@ mod tests {
         let _pub_only = authenticator.master_public();
         // master 本身（含私钥）在本测试作用域结束后 Drop 自动清零（ZeroizeOnDrop）
         drop(master);
+    }
+
+    // ── 配置加载 + 头解析测试 ──────────────────────────────────────────────
+
+    #[test]
+    fn from_master_public_hex_roundtrip() {
+        let (master, _auth) = fixture();
+        let hex = hex_encode(&master.master_public.to_uncompressed_bytes());
+        // 129 字节 = 258 hex 字符
+        assert_eq!(hex.len(), 258);
+        let restored = Sm9Authenticator::from_master_public_hex(&hex).expect("hex 加载应成功");
+        assert_eq!(restored.master_public(), master.master_public);
+    }
+
+    #[test]
+    fn from_master_public_hex_rejects_garbage() {
+        assert!(Sm9Authenticator::from_master_public_hex("xyz").is_err(), "奇数长度");
+        assert!(Sm9Authenticator::from_master_public_hex("00").is_err(), "长度不对");
+        assert!(Sm9Authenticator::from_master_public_hex(&"04".repeat(65)).is_err(), "非曲线点");
+    }
+
+    #[test]
+    fn is_sm9_scheme_detection() {
+        assert!(is_sm9_authorization("SM9 id=agent@t1"));
+        assert!(is_sm9_authorization("sm9 id=x"), "小写也应识别");
+        assert!(is_sm9_authorization("  SM9 id=x"), "前导空格容忍");
+        assert!(!is_sm9_authorization("Bearer abc"));
+        assert!(!is_sm9_authorization(""));
+    }
+
+    #[test]
+    fn parse_sm9_scheme_extracts_id() {
+        assert_eq!(parse_sm9_scheme("SM9 id=agent@t1").unwrap(), "agent@t1");
+        assert!(parse_sm9_scheme("Bearer x").is_err(), "非 SM9 scheme 拒绝");
+        assert!(parse_sm9_scheme("SM9 foo=bar").is_err(), "缺 id= 拒绝");
+        assert!(parse_sm9_scheme("SM9 id=").is_err(), "空 id 拒绝");
+    }
+
+    #[test]
+    fn build_sm9_credential_roundtrip_and_errors() {
+        let (master, _auth) = fixture();
+        let id = "agent@t1";
+        let user_key = master.generate_user_key(id.as_bytes()).unwrap();
+        let canonical = canonical_request("POST", "/dsqp", 1000, "n1", b"body");
+        let sig = Sm9Signature::sign(&user_key, &canonical).unwrap();
+        use base64::Engine;
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+
+        // 正常路径
+        let cred = build_sm9_credential(id, Some("1000"), Some("n1"), &sig_b64, Some("admin,user"))
+            .expect("合法凭据应构造成功");
+        assert_eq!(cred.id, id);
+        assert_eq!(cred.timestamp, 1000);
+        assert_eq!(cred.nonce, "n1");
+        assert_eq!(cred.roles, vec!["admin".to_string(), "user".to_string()]);
+
+        // 缺 timestamp
+        let no_ts: Option<&str> = None;
+        let no_roles: Option<&str> = None;
+        assert!(build_sm9_credential(id, no_ts, Some("n1"), &sig_b64, no_roles).is_err());
+        // 非法 timestamp
+        assert!(build_sm9_credential(id, Some("abc"), Some("n1"), &sig_b64, no_roles).is_err());
+        // 空 nonce
+        assert!(build_sm9_credential(id, Some("1"), Some(""), &sig_b64, no_roles).is_err());
+        // 非法 base64
+        assert!(build_sm9_credential(id, Some("1"), Some("n"), "!!!notb64!!!", no_roles).is_err());
+        // 签名字节长度错（应 97 字节）
+        assert!(build_sm9_credential(id, Some("1"), Some("n"), "AA==", no_roles).is_err());
     }
 }

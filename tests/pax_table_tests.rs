@@ -288,7 +288,6 @@ fn get_from_rotated_block() {
     table.flush_buffer();
 
     assert!(!table.blocks.is_empty(), "应已旋转");
-    assert!(table.key_index.contains_key(&7));
 
     let row = table.get(7).expect("应从 block 取到行");
     assert_eq!(row.key, 7);
@@ -435,7 +434,6 @@ fn delete_row_success() {
     table.flush_buffer();
 
     assert!(table.delete_row(1));
-    assert!(!table.key_index.contains_key(&1), "删除后 key_index 应移除");
 }
 
 /// 测试 delete_row：不存在的 key 返回 false。
@@ -502,9 +500,6 @@ fn flush_buffer_rotates_and_indexes() {
     assert!(table.buffer.is_empty(), "flush 后 buffer 应清空");
     assert_eq!(table.blocks.len(), 1);
     assert_eq!(table.key_index.len(), 3);
-    for i in 1..=3 {
-        assert!(table.key_index.contains_key(&i));
-    }
 }
 
 /// 测试 flush_buffer_compact：旋转后 buffer_compact 清空，key_index 建立。

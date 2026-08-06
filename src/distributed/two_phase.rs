@@ -322,7 +322,6 @@ pub struct TwoPhaseCoordinator {
     rpc: Arc<dyn NodeRpcClient>,
     local_backend: Arc<dyn RemoteBackendHandle>,
     in_flight: RwLock<HashMap<String, TwoPhaseState>>,
-    prepare_timeout: std::time::Duration,
     /// Prepare 阶段缓存的 ops_by_shard（供 commit/rollback 复用）
     ops_cache: RwLock<HashMap<String, HashMap<ShardId, Vec<TxnOp>>>>,
 }
@@ -343,15 +342,8 @@ impl TwoPhaseCoordinator {
             rpc,
             local_backend,
             in_flight: RwLock::new(HashMap::new()),
-            prepare_timeout: std::time::Duration::from_secs(30),
             ops_cache: RwLock::new(HashMap::new()),
         }
-    }
-
-    /// 设置 Prepare 超时
-    pub fn with_prepare_timeout(mut self, timeout: std::time::Duration) -> Self {
-        self.prepare_timeout = timeout;
-        self
     }
 
     /// 判断是否需要 2PC

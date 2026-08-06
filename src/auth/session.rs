@@ -70,6 +70,10 @@ pub struct Session {
     pub last_active: u64,
     /// 过期时间（Unix 秒）
     pub expires_at: u64,
+    /// 最近一次完整 SM9 验签时间（Unix 秒）—— 新鲜度门用。
+    ///
+    /// issue 时初始化为创建时间；敏感操作要求 last_auth 在窗口内（如 DDL 10min）。
+    pub last_auth: u64,
 }
 
 impl Session {
@@ -87,6 +91,7 @@ pub struct SessionStore {
     inner: RwLock<HashMap<String, Session>>,
     ttl_secs: u64,
     max_sessions_per_principal: usize,
+    policy: SessionPolicy,
 }
 
 impl Default for SessionStore {
@@ -95,6 +100,7 @@ impl Default for SessionStore {
             inner: RwLock::new(HashMap::new()),
             ttl_secs: DEFAULT_SESSION_TTL_SECS,
             max_sessions_per_principal: DEFAULT_MAX_SESSIONS_PER_PRINCIPAL,
+            policy: SessionPolicy::default(),
         }
     }
 }
@@ -106,6 +112,7 @@ impl SessionStore {
             inner: RwLock::new(HashMap::new()),
             ttl_secs,
             max_sessions_per_principal,
+            policy: SessionPolicy::default(),
         }
     }
 
@@ -122,6 +129,7 @@ impl SessionStore {
             created_at: now,
             last_active: now,
             expires_at: now.saturating_add(self.ttl_secs),
+            last_auth: now,
         };
 
         let mut inner = self.inner.write();
@@ -143,6 +151,7 @@ impl SessionStore {
             created_at: now,
             last_active: now,
             expires_at: now.saturating_add(self.ttl_secs),
+            last_auth: now,
         };
 
         let mut inner = self.inner.write();
@@ -243,9 +252,157 @@ impl SessionStore {
             }
         }
     }
+
+    // ── 新鲜度门（敏感操作要求最近的完整 SM9 验签） ────────────────────────
+
+    /// 刷新 last_auth（再次通过完整 SM9 验签后调用，重开敏感操作窗口）。
+    pub fn refresh_auth(&self, session_id: &str) -> bool {
+        let now = now_secs();
+        let mut inner = self.inner.write();
+        if let Some(s) = inner.get_mut(session_id) {
+            s.last_auth = now;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 新鲜度检查：给定会话 + 操作敏感度，判断是否需要重新做 SM9 握手。
+    ///
+    /// - 过期/不存在会话 → `Expired`（客户端需重新认证）
+    /// - 敏感操作且距 last_auth 超过其窗口 → `Stale`（客户端需重签刷新 last_auth）
+    /// - 否则 → `Fresh`（放行）
+    pub fn check_freshness(&self, session_id: &str, sensitivity: OpSensitivity) -> FreshnessResult {
+        let now = now_secs();
+        let mut inner = self.inner.write();
+        let session = match inner.get_mut(session_id) {
+            Some(s) => s,
+            None => return FreshnessResult::Expired,
+        };
+        if session.is_expired(now) {
+            inner.remove(session_id);
+            return FreshnessResult::Expired;
+        }
+        // 距最近完整验签的秒数
+        let since_auth = now.saturating_sub(session.last_auth);
+        match self.policy.window_for(sensitivity) {
+            None => {} // Read 无上限：会话有效即放行
+            Some(window) if since_auth > window => {
+                return FreshnessResult::Stale { since_auth, window };
+            }
+            Some(_) => {}
+        }
+        // 放行：顺便刷新活跃时间
+        session.last_active = now;
+        FreshnessResult::Fresh
+    }
+
+    /// 距上次完整验签的秒数（监控/调试用）。
+    pub fn last_auth_secs(&self, session_id: &str) -> Option<u64> {
+        let now = now_secs();
+        self.inner
+            .read()
+            .get(session_id)
+            .map(|s| now.saturating_sub(s.last_auth))
+    }
+
+    /// 会话在给定时刻是否有效（未过期）。测试辅助，不刷新活跃时间。
+    pub fn is_valid_at(&self, session_id: &str, now: u64) -> bool {
+        self.inner
+            .read()
+            .get(session_id)
+            .map(|s| !s.is_expired(now))
+            .unwrap_or(false)
+    }
 }
 
-/// 生成会话 ID：`pks_sess_<时间戳>_<16 hex 随机>`
+// ──────────────────────────────────────────────────────────────────────────────
+// 会话新鲜度策略（三级失效模型）
+// ──────────────────────────────────────────────────────────────────────────────
+
+/// 操作敏感度分级（决定需要多近的 SM9 完整验签）。
+///
+/// 模型：读操作宽松，DML 适中，DDL（结构性破坏）严格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OpSensitivity {
+    /// 读（SELECT/查询）：会话有效即可，无需新鲜验签
+    Read,
+    /// 写（INSERT/UPDATE/DELETE）：需中等新鲜的验签
+    Write,
+    /// 结构变更（CREATE/DROP/ALTER/TRUNCATE）：需很新鲜的验签（默认 10min）
+    Schema,
+}
+
+/// 会话新鲜度策略：各敏感度级别的窗口（秒）。
+///
+/// 默认（用户选定的"宽松"档）：
+/// - Read：无上限（会话有效即放行）
+/// - Write：30min
+/// - Schema：10min
+///
+/// 可通过 `with_policy` 收紧/放宽。所有窗口均受会话绝对 TTL（默认 8h）约束。
+#[derive(Debug, Clone, Copy)]
+pub struct SessionPolicy {
+    /// Read 的新鲜窗口（秒）；None = 无上限（仅受 TTL 约束）
+    pub read_window_secs: Option<u64>,
+    /// Write 的新鲜窗口（秒）
+    pub write_window_secs: u64,
+    /// Schema/DDL 的新鲜窗口（秒）
+    pub schema_window_secs: u64,
+}
+
+impl Default for SessionPolicy {
+    fn default() -> Self {
+        Self {
+            read_window_secs: None, // 读宽松：会话有效即可
+            write_window_secs: 30 * 60,
+            schema_window_secs: 10 * 60,
+        }
+    }
+}
+
+impl SessionPolicy {
+    /// 取给定敏感度的新鲜窗口（None 表示无上限）。
+    pub fn window_for(&self, s: OpSensitivity) -> Option<u64> {
+        match s {
+            OpSensitivity::Read => self.read_window_secs,
+            OpSensitivity::Write => Some(self.write_window_secs),
+            OpSensitivity::Schema => Some(self.schema_window_secs),
+        }
+    }
+}
+
+/// 新鲜度检查结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FreshnessResult {
+    /// 放行：会话有效且敏感度窗口内。
+    Fresh,
+    /// 过期：会话不存在或已过 TTL —— 客户端需重新认证（重新走 SM9 握手）。
+    Expired,
+    /// 陈旧：会话有效但距上次完整验签超过窗口 —— 客户端需重签刷新 last_auth。
+    Stale {
+        /// 距上次完整验签的秒数
+        since_auth: u64,
+        /// 该敏感度要求的新鲜窗口（秒）
+        window: u64,
+    },
+}
+
+impl SessionStore {
+    /// 带自定义新鲜度策略构造（高安全场景收紧窗口）。
+    pub fn with_policy(
+        ttl_secs: u64,
+        max_sessions_per_principal: usize,
+        policy: SessionPolicy,
+    ) -> Self {
+        Self {
+            inner: RwLock::new(HashMap::new()),
+            ttl_secs,
+            max_sessions_per_principal,
+            policy,
+        }
+    }
+}
 ///
 /// 用项目内 CSPRNG（`crypto::rng`），非可猜测。128 bit 熵足够防爆破。
 fn generate_session_id() -> String {
@@ -334,5 +491,115 @@ mod tests {
         assert!(id.starts_with("pks_sess_"), "前缀应为 pks_sess_");
         // 时间戳 + 32 hex 字符随机
         assert!(id.len() > "pks_sess_".len() + 32);
+    }
+
+    // ── 新鲜度门测试 ──────────────────────────────────────────────────────
+
+    /// 测试辅助：直接把会话的 last_auth 设为指定时间（模拟"很久前验签过"）。
+    fn set_last_auth(store: &SessionStore, session_id: &str, last_auth: u64) {
+        store
+            .inner
+            .write()
+            .get_mut(session_id)
+            .unwrap()
+            .last_auth = last_auth;
+    }
+
+    #[test]
+    fn freshness_read_always_fresh_within_ttl() {
+        // 读宽松：会话有效即放行，无论 last_auth 多旧
+        let store = SessionStore::default();
+        let s = store.issue(p("agent-1"));
+        // 把 last_auth 推到很久以前（模拟上次验签很久）
+        set_last_auth(&store, &s.id, 1);
+        // 读仍应 Fresh（Read 窗口 None）
+        assert_eq!(
+            store.check_freshness(&s.id, OpSensitivity::Read),
+            FreshnessResult::Fresh
+        );
+    }
+
+    #[test]
+    fn freshness_schema_stale_after_window() {
+        // 用很短的 schema 窗口（1 秒）构造 store
+        let policy = SessionPolicy {
+            read_window_secs: None,
+            write_window_secs: 60,
+            schema_window_secs: 1,
+        };
+        let store = SessionStore::with_policy(3600, 16, policy);
+        let s = store.issue(p("agent-1"));
+        // last_auth 设为 35 分钟前，schema 窗口 1 秒 → Stale
+        let now = now_secs();
+        set_last_auth(&store, &s.id, now.saturating_sub(35 * 60));
+        match store.check_freshness(&s.id, OpSensitivity::Schema) {
+            FreshnessResult::Stale { window, .. } => assert_eq!(window, 1),
+            other => panic!("35min 前验签 + 1s schema 窗口应 Stale，实际 {:?}", other),
+        }
+        // Write 窗口 60s，35min 也应 Stale
+        assert!(matches!(
+            store.check_freshness(&s.id, OpSensitivity::Write),
+            FreshnessResult::Stale { .. }
+        ));
+    }
+
+    #[test]
+    fn freshness_schema_fresh_within_window() {
+        let policy = SessionPolicy {
+            read_window_secs: None,
+            write_window_secs: 60,
+            schema_window_secs: 3600, // 1 小时窗口
+        };
+        let store = SessionStore::with_policy(7200, 16, policy);
+        let s = store.issue(p("agent-1"));
+        // last_auth 设为 5 分钟前，schema 窗口 1 小时 → Fresh
+        let now = now_secs();
+        set_last_auth(&store, &s.id, now.saturating_sub(5 * 60));
+        assert_eq!(
+            store.check_freshness(&s.id, OpSensitivity::Schema),
+            FreshnessResult::Fresh
+        );
+    }
+
+    #[test]
+    fn freshness_expired_when_session_missing() {
+        let store = SessionStore::default();
+        assert_eq!(
+            store.check_freshness("pks_sess_bogus", OpSensitivity::Read),
+            FreshnessResult::Expired
+        );
+    }
+
+    #[test]
+    fn refresh_auth_extends_window() {
+        // refresh_auth 后，原本 Stale 的应变 Fresh
+        let policy = SessionPolicy {
+            read_window_secs: None,
+            write_window_secs: 1,
+            schema_window_secs: 1,
+        };
+        let store = SessionStore::with_policy(3600, 16, policy);
+        let s = store.issue(p("agent-1"));
+        // last_auth 推到很久以前 → Schema Stale
+        let now = now_secs();
+        set_last_auth(&store, &s.id, now.saturating_sub(35 * 60));
+        assert!(matches!(
+            store.check_freshness(&s.id, OpSensitivity::Schema),
+            FreshnessResult::Stale { .. }
+        ));
+        // 模拟客户端重签 → refresh_auth 把 last_auth 刷到现在
+        assert!(store.refresh_auth(&s.id));
+        assert_eq!(
+            store.check_freshness(&s.id, OpSensitivity::Schema),
+            FreshnessResult::Fresh
+        );
+    }
+
+    #[test]
+    fn policy_default_windows() {
+        let p = SessionPolicy::default();
+        assert_eq!(p.window_for(OpSensitivity::Read), None);
+        assert_eq!(p.window_for(OpSensitivity::Write), Some(30 * 60));
+        assert_eq!(p.window_for(OpSensitivity::Schema), Some(10 * 60));
     }
 }

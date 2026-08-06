@@ -293,7 +293,9 @@ impl DsqpExecutor {
                 ..Default::default()
             };
             let requests = if matches!(base.operation, DsqpOperation::Update) {
-                Self::extract_snapshot_rows_for_update(snap)
+                let pk_field = self.get_entity(&base.table)
+                    .and_then(|e| e.primary_key().map(|f| f.name.clone()));
+                Self::extract_snapshot_rows_for_update(snap, pk_field.as_deref())
                     .into_iter()
                     .map(|(data, filters)| DsqpRequest {
                         operation: base.operation.clone(),
@@ -328,15 +330,18 @@ impl DsqpExecutor {
 
     /// 审计 25 🔴-3 修复：原实现只取快照数组第一行（`arr.first()`），多行 UPDATE
     /// 补偿只恢复一行，其余行静默丢失。改为为每行生成独立的 (data, filters)。
+    /// 修复：使用实际主键字段名（而非硬编码 "id"）构造 filters。
     fn extract_snapshot_rows_for_update(
         snap: &serde_json::Value,
+        pk_field: Option<&str>,
     ) -> Vec<(serde_json::Value, HashMap<String, serde_json::Value>)> {
+        let pk_field = pk_field.unwrap_or("id");
         let mut results = Vec::new();
         if let Some(arr) = snap.as_array() {
             for row in arr {
                 let filters = row
-                    .get("id")
-                    .map(|id| HashMap::from([("id".to_string(), id.clone())]))
+                    .get(pk_field)
+                    .map(|v| HashMap::from([(pk_field.to_string(), v.clone())]))
                     .unwrap_or_default();
                 results.push((row.clone(), filters));
             }

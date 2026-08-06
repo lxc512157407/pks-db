@@ -64,6 +64,14 @@ pub trait RaftStateMachine: Send + Sync {
     fn recover_from_wal(&self, _entries: &[WalEntry]) -> usize {
         0
     }
+
+    /// 下转型支持：返回 `&dyn Any`，供调用方按具体类型 downcast（如 builder.rs
+    /// 把 `Arc<dyn RaftStateMachine>` 转回 `PksDbStateMachine` 注入 RoleRegistry）。
+    ///
+    /// 默认返回空 Any（不支持下转型的实现）；具体状态机实现应覆盖此方法。
+    fn as_any(&self) -> &dyn std::any::Any {
+        &()
+    }
 }
 
 /// 快照数据
@@ -602,7 +610,7 @@ impl RaftStateMachine for PksDbStateMachine {
         // 序列化全表数据为二进制快照
         // 格式：[table_count: u32] [对每个表: name_len(u32) name(utf8) row_count(u32) [key(i64) val_len(u32) val(bytes)]...]
         let mut data = Vec::new();
-        let tables = self.storage.list_tables().unwrap_or_default();
+        let tables = self.storage.list_tables()?;
 
         data.extend_from_slice(&(tables.len() as u32).to_le_bytes());
         for table in &tables {
@@ -776,6 +784,10 @@ impl RaftStateMachine for PksDbStateMachine {
             term: self.applied_term.load(Ordering::SeqCst),
             index: self.applied_index.load(Ordering::SeqCst),
         }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

@@ -35,6 +35,8 @@ pub mod http_session;
 mod http_sql;
 #[cfg(feature = "http-server")]
 pub mod http_sse;
+#[cfg(feature = "http-server")]
+mod sm9_auth_middleware;
 
 pub use server::McpServer;
 

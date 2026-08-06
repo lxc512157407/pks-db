@@ -94,6 +94,8 @@ impl PksDbBuilder {
             storage_config: crate::config::StorageConfig::default(),
             #[cfg(feature = "distributed")]
             cdc_manager: None,
+            #[cfg(feature = "distributed")]
+            node_auth_config: None,
         }
     }
 
@@ -658,8 +660,8 @@ impl PksDbBuilder {
 
             // P3-4：把共享 RoleRegistry 注入 state_machine（ACL 变更经 Raft apply 后即时生效）
             if let Some(ref rt) = db.distributed {
-                let sm = rt.coordinator.state_machine().clone();
-                if let Ok(pks_sm) = sm.downcast::<crate::distributed::state_machine::PksDbStateMachine>() {
+                let sm = rt.coordinator.state_machine();
+                if let Some(pks_sm) = sm.as_any().downcast_ref::<crate::distributed::state_machine::PksDbStateMachine>() {
                     pks_sm.set_role_registry(Arc::clone(&role_registry));
                 }
             }
