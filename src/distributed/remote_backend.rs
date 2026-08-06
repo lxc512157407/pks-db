@@ -773,6 +773,30 @@ impl StorageBackend for RemoteShardBackend {
         }
     }
 
+    /// 全量替换（PUT 语义）：覆盖已有行。
+    ///
+    /// 走与 insert 相同的 leader/转发路由。KV 存储中 replace 为幂等覆盖写，
+    /// 复用 Insert op_type 经 Raft 复制（apply 时覆盖目标行）；单节点分支显式
+    /// 调本地 `replace_binary` 以走 replace_row_impl（允许覆盖已存在主键）。
+    fn replace_binary(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> PksResult<()> {
+        if self.is_target_leader(table, key) {
+            // Leader：单节点走本地 replace_row_impl；多节点走 Raft（Insert op，apply 覆盖）
+            if self.config.replication.is_single_node() {
+                self.local.replace_binary(table, key, values)
+            } else {
+                self.leader_dml(crate::storage::wal::WalOpType::Insert, table, key, values)
+            }
+        } else {
+            // 非 Leader：转发（语义上 PUT 全量写，复用 insert 通道）
+            self.rpc.remote_insert(self.resolve_target_node(table, key), table, key, values)
+        }
+    }
+
     /// 批量插入优化：将多行合并为一次 Raft replicate_batch，减少复制延迟
     fn insert_many_with_txn(
         &self,
