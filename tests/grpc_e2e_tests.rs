@@ -111,6 +111,7 @@ fn grpc_append_entries_reaches_follower() {
 
     // 发送 AppendEntries（term=1，空 entries = heartbeat）
     let request = AppendEntriesRequest {
+        shard_id: 0,
         term: 1,
         leader_id: NodeId::new(1),
         prev_log_index: 0,
@@ -119,8 +120,6 @@ fn grpc_append_entries_reaches_follower() {
         leader_commit: 0,
         leader_hlc_ts: 0,
     };
-
-    // 通过真正的 gRPC HTTP/2 发送到 Follower
     let response = leader_transport
         .append_entries(NodeId::new(2), request)
         .expect("AppendEntries 应通过 gRPC 到达 Follower");
@@ -175,6 +174,7 @@ fn grpc_request_vote_reaches_follower() {
     let leader_transport = GrpcTransport::new(&config);
 
     let request = RequestVoteRequest {
+        shard_id: 0,
         term: 5,
         candidate_id: NodeId::new(1),
         last_log_index: 0,
@@ -221,6 +221,7 @@ fn grpc_unreachable_node_returns_error() {
     let transport = GrpcTransport::new(&config);
 
     let request = AppendEntriesRequest {
+        shard_id: 0,
         term: 1,
         leader_id: NodeId::new(1),
         prev_log_index: 0,
