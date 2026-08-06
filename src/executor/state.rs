@@ -80,7 +80,11 @@ pub struct DsqpExecutor {
     pub(crate) idempotency_cache: Arc<crate::protocol::IdempotencyCache>,
     /// 索引重建读写锁
     pub(crate) index_rebuild_lock: RwLock<()>,
-    /// 知识图谱管理器
+    /// 知识图谱管理器（共享 KG，kg_ops / kg_reasoning 读写）
+    ///
+    /// 注意：GraphRagEngine（graph_rag_engines）有自己私有的 KnowledgeGraph 实例，
+    /// 两套 KG 目前不同步。这是已知技术债——详见 `plans/KG-plan.md` 统一重构计划
+    /// （引入 GraphStore 统一存储，状态：调研完成，待落地）。
     pub(crate) kg_graphs: RwLock<KgManager>,
     /// GraphRAG 引擎实例映射 (table_name -> GraphRagEngine)
     pub(crate) graph_rag_engines:
@@ -137,6 +141,14 @@ pub struct DsqpExecutor {
     pub(crate) crypto_guard: std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
     /// A58: 最近一次 SM3 完整性哈希（实例级隔离）
     pub(crate) last_integrity_hash: std::sync::RwLock<[u8; 32]>,
+    /// 权限系统（Plan 23 S23.0）：可选授权器。
+    ///
+    /// `None` = 未启用（默认，非破坏，等价现有行为——所有请求放行，仅沙箱生效）。
+    /// `Some` = 启用授权：`dispatch.rs:56` 在 `check_sandbox` 后调用 `authorize`。
+    ///
+    /// 注入方式：`DsqpExecutor::with_authorizer(...)`。嵌入式无 auth，不注入；
+    /// HTTP/gRPC 边界（S23.0 收尾）由 `PksDbBuilder` 从 `[auth]` 配置构造并注入。
+    pub(crate) authorizer: Option<Arc<dyn crate::auth::Authorizer>>,
     /// S-3 修复：实例级TTL管理器（替代全局静态TTL）
     pub(crate) ttl_manager: Arc<crate::storage::ttl::TtlManager>,
     /// D1：实例级审计日志管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）。
@@ -245,6 +257,8 @@ impl DsqpExecutor {
                     .expect("B2: CryptoGuard 配置非法，禁止静默降级为未启用状态"),
             ),
             last_integrity_hash: std::sync::RwLock::new([0u8; 32]),
+            // Plan 23 S23.0：默认未启用授权（非破坏）；HTTP/gRPC 边界通过 with_authorizer 注入
+            authorizer: None,
             // S-3 修复：默认创建独立TtlManager；PksDb会通过with_ttl_manager注入共享实例
             ttl_manager: Arc::new(crate::storage::ttl::TtlManager::new()),
             // D1：默认独立 AuditLogManager；PksDb 通过 with_audit_manager 注入共享实例
@@ -327,6 +341,16 @@ impl DsqpExecutor {
         audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
     ) -> Self {
         self.audit_manager = audit_manager;
+        self
+    }
+
+    /// 注入授权器（构造器模式，Plan 23 S23.0）
+    ///
+    /// `None`（默认）= 未启用授权，所有请求放行（仅沙箱生效，向后兼容）。
+    /// HTTP/gRPC 边界从 `[auth]` 配置构造授权器（如基于 `RoleRegistry` 的
+    /// `RbacAuthorizer`，P1 实现）并注入。嵌入式无 auth，不调用此方法。
+    pub fn with_authorizer(mut self, authorizer: Arc<dyn crate::auth::Authorizer>) -> Self {
+        self.authorizer = Some(authorizer);
         self
     }
 

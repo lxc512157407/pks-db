@@ -103,6 +103,11 @@ pub fn entity_has_uid_field(fields: &[crate::entity::field::FieldDef]) -> bool {
 
 /// 异步回填指定表、指定 keys 的 `_pks_uid`。
 ///
+/// `_pks_uid` 是数据湖级别的全局唯一资源标识（格式 `pks-{epoch_ms}-{node}-{counter}`），
+/// 通过它可以追溯资源属于哪个节点、什么时间创建的。它与业务事务原子性无关——
+/// 是元数据标记，不是业务数据的一部分。异步回填是正确的设计选择：
+/// 不应阻塞 insert 热路径，也不需要在用户事务的锁范围内执行。
+///
 /// 对每个 key：读行 → 若 `_pks_uid` 为 NULL/缺失 → 生成 → `update_with_txn`。
 /// 幂等：已填的行跳过，重入安全（crash 后 WAL 重放可继续）。
 ///
