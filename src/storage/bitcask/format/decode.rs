@@ -47,8 +47,8 @@ pub fn decode_record(payload: &[u8]) -> io::Result<Record<'_>> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "empty payload"));
     }
     let tag = payload[0];
-    let encrypted = (tag & TAG_ENCRYPTED_BIT) != 0;
-    let record_type = tag & !TAG_ENCRYPTED_BIT;
+    let encrypted = crate::storage::secure_record::provider_utils::is_encrypted(tag);
+    let record_type = crate::storage::secure_record::provider_utils::clear_encrypted_tag(tag);
     let mut pos = 1;
 
     match record_type {

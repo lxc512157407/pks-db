@@ -20,7 +20,7 @@ impl super::PksEngine {
             return;
         }
         let tag = slice[0];
-        let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+        let record_type = crate::storage::secure_record::provider_utils::clear_encrypted_tag(tag);
         let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
         if ns_id != expected_ns {
             return;

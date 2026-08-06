@@ -1,13 +1,19 @@
 use super::planner_core::QueryPlanner;
 use super::types::QueryPlan;
 use crate::cache::PlanCache;
+use crate::entity::{EntityDef, RelationGraph};
 use crate::protocol::{DsqpOperation, DsqpRequest};
+use dashmap::DashMap;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 fn make_planner() -> QueryPlanner {
-    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)))
+    QueryPlanner::new(
+        Arc::new(PlanCache::<Value>::new(100)),
+        Arc::new(DashMap::<String, EntityDef>::new()),
+        Arc::new(RelationGraph::new()),
+    )
 }
 
 fn make_request(
@@ -27,7 +33,11 @@ fn make_request(
 #[test]
 fn test_query_planner_new() {
     let cache = Arc::new(PlanCache::<Value>::new(64));
-    let planner = QueryPlanner::new(cache);
+    let planner = QueryPlanner::new(
+        cache,
+        Arc::new(DashMap::<String, EntityDef>::new()),
+        Arc::new(RelationGraph::new()),
+    );
     let req = make_request(DsqpOperation::Select, "users", HashMap::new());
     let cached = planner.cached_plan(&req);
     assert!(cached.is_none());

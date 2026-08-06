@@ -1,13 +1,19 @@
 use super::planner_core::QueryPlanner;
 use crate::cache::PlanCache;
+use crate::entity::{EntityDef, RelationGraph};
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use crate::storage::region::RegionManager;
+use dashmap::DashMap;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 fn make_planner() -> QueryPlanner {
-    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)))
+    QueryPlanner::new(
+        Arc::new(PlanCache::<Value>::new(100)),
+        Arc::new(DashMap::<String, EntityDef>::new()),
+        Arc::new(RelationGraph::new()),
+    )
 }
 
 fn make_request(

@@ -113,7 +113,6 @@ pub fn verify_sm2_signature(guard: &CryptoGuard, data: &[u8], sig: &[u8]) -> Pks
 
 /// 判断是否已加密（检查 tag bit 7）
 #[inline]
-#[allow(dead_code)] // 公共 API，供外部调用
 pub fn is_encrypted(tag: u8) -> bool {
     tag & 0x80 != 0
 }

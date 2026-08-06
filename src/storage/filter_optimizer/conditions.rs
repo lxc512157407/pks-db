@@ -137,14 +137,6 @@ impl FilterCondition {
         (range.0 <= range.1).then_some(range)
     }
 
-    /// 提取等值（用于 Bloom Filter）
-    pub fn equality_value(&self) -> Option<&ColumnValue> {
-        match self {
-            FilterCondition::Eq { value, .. } => Some(value),
-            _ => None,
-        }
-    }
-
     /// 提取字符串等值
     pub fn equality_str(&self) -> Option<&str> {
         match self {
@@ -179,14 +171,5 @@ impl FilterGroup {
     pub fn and(mut self, cond: FilterCondition) -> Self {
         self.conditions.push(cond);
         self
-    }
-
-    /// 按字段分组条件
-    pub fn group_by_field(&self) -> HashMap<&str, Vec<&FilterCondition>> {
-        let mut groups: HashMap<&str, Vec<&FilterCondition>> = HashMap::new();
-        for cond in &self.conditions {
-            groups.entry(cond.field()).or_default().push(cond);
-        }
-        groups
     }
 }
