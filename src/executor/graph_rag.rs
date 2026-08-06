@@ -11,7 +11,7 @@ use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::graph_rag::{
     GraphRagEngine, build_communities_response, build_graph_rag_search_response,
 };
-use crate::storage::kg_reasoner::Triple;
+// Triple 不再需要手动导入（双图漂移修复后共享 KG 直接写入）
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -34,32 +34,32 @@ impl DsqpExecutor {
             .ok_or_else(|| crate::error::PksError::ValidationError("需要 doc_id 字段".into()))?;
 
         // GraphRagEngine.insert_doc 一次性完成实体抽取 + 向量化 + KG 构建，
-        // 并返回已抽取的三元组，避免调用方重复抽取（B33）
+        // 并返回已抽取的三元组。修复双图漂移：GraphRagEngine 与 KgManager
+        // 共享同一个 Arc<RwLock<KnowledgeGraph>>，不再需要重复写入 KG_GRAPHS。
         let extracted = {
             let mut engines = self.graph_rag_engines().write().map_err(|e| {
                 crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
             })?;
+
+            // 修复双图漂移：从 KgManager 获取共享 KG Arc，
+            // 注入 GraphRagEngine::with_shared_kg() → 两个引擎共享同一份图数据
+            let shared_kg = {
+                let mut kg = self
+                    .kg_graphs()
+                    .write()
+                    .map_err(|e| crate::error::PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
+                kg.shared_arc(&req.table)
+            };
+
             let engine = engines
                 .entry(req.table.clone())
-                .or_insert_with(|| GraphRagEngine::new(DEFAULT_DIM));
+                .or_insert_with(|| GraphRagEngine::with_shared_kg(DEFAULT_DIM, shared_kg));
             engine.insert_doc(doc_id, text)?
         };
         let entity_count = extracted.len();
 
-        // 复用 engine 已抽取的三元组写入 KG_GRAPHS（与 engine 内部 KG 保持一致）
-        let mut kg = self
-            .kg_graphs()
-            .write()
-            .map_err(|e| crate::error::PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
-        if let Some(graph) = kg.get_mut(&req.table) {
-            for triplet in &extracted {
-                graph.add_triple(Triple::new(
-                    &triplet.subject,
-                    &triplet.predicate,
-                    &triplet.object,
-                ));
-            }
-        }
+        // 双图漂移修复后：三元组已通过共享 KG 直接写入（insert_doc → insert_triples_to_kg
+        // → self.kg.write() → 与 KgManager 是同一个 Arc），无需再手动复制到 kg_graphs。
 
         Ok(DsqpResponse {
             status: "success".into(),

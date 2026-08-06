@@ -82,9 +82,8 @@ pub struct DsqpExecutor {
     pub(crate) index_rebuild_lock: RwLock<()>,
     /// 知识图谱管理器（共享 KG，kg_ops / kg_reasoning 读写）
     ///
-    /// 注意：GraphRagEngine（graph_rag_engines）有自己私有的 KnowledgeGraph 实例，
-    /// 两套 KG 目前不同步。这是已知技术债——详见 `plans/KG-plan.md` 统一重构计划
-    /// （引入 GraphStore 统一存储，状态：调研完成，待落地）。
+    /// 修复双图漂移：KgManager 内部持有 Arc<RwLock<KnowledgeGraph>>，
+    /// GraphRagEngine 通过 with_shared_kg() 注入同一个 Arc，两者共享同一份图数据。
     pub(crate) kg_graphs: RwLock<KgManager>,
     /// GraphRAG 引擎实例映射 (table_name -> GraphRagEngine)
     pub(crate) graph_rag_engines:
