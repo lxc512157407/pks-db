@@ -101,8 +101,18 @@ impl PksDb {
         let cache_manager = Arc::new(CacheManager::with_defaults());
         // S-3 修复：创建实例级TTL管理器
         let ttl_manager = Arc::new(TtlManager::new());
-        // D1：实例级审计管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）
-        let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
+        // D1：实例级审计管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）。
+        // v2：绑定 storage + 启动后台 writer 线程，审计记录异步写入内置表 __audit_log。
+        // attach 失败 fail-open：降级为纯日志模式（审计不落表但不阻断启动）。
+        let mut audit_manager = crate::protocol::audit_log::AuditLogManager::new();
+        if let Err(e) = audit_manager.attach_storage(
+            Arc::clone(&storage),
+            &entity_graph,
+            &relation_graph,
+        ) {
+            tracing::warn!(error = %e, "审计表初始化失败，审计降级为纯日志（不落表）");
+        }
+        let audit_manager = Arc::new(audit_manager);
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
         let view_manager =
             Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
@@ -395,8 +405,9 @@ impl PksDb {
                 rows_affected: 0,
                 trace_id: None,
                 ip: None,
+                extend: None,
             },
-        )?;
+        );
         Ok(())
     }
 
@@ -408,6 +419,14 @@ impl PksDb {
         // Bug 修复: 检查表是否存在，删除不存在的表应该返回错误
         if !self.entity_graph.contains_key(table) {
             return Err(crate::error::PksError::TableNotFound(table.to_string()));
+        }
+        // 不可变表保护（第三层防御）：__audit_log 等表禁止 DROP。
+        // 第一层（validate_request）覆盖 DSQP DropTable；此层覆盖公共 API 与分布式回放。
+        if crate::protocol::system_tables::is_immutable_table(table) {
+            return Err(crate::error::PksError::PermissionDenied(format!(
+                "表 '{}' 为不可变系统表（append-only），禁止 drop",
+                table
+            )));
         }
 
         // 删除 storage 中的表
@@ -431,8 +450,9 @@ impl PksDb {
                 rows_affected: 0,
                 trace_id: None,
                 ip: None,
+                extend: None,
             },
-        )?;
+        );
         Ok(())
     }
 
@@ -447,7 +467,28 @@ impl PksDb {
     pub fn clear_all_schemas(&self) {
         // 清空内存注册表（entity_graph + relation_graph）
         // 清空内存注册表（entity_graph + relation_graph）
+        // 不可变表保护（第三层防御）：保留 __audit_log 等不可变系统表的 schema 注册，
+        // 否则 clear 后审计表在 entity_graph 中消失、无法被 Select（数据仍在但 schema 丢了）。
+        let immutable: Vec<String> = self
+            .entity_graph
+            .iter()
+            .map(|r| r.key().clone())
+            .filter(|t| crate::protocol::system_tables::is_immutable_table(t))
+            .collect();
         crate::entity::clear_entities(&self.entity_graph, &self.relation_graph);
+        // 重建不可变系统表的 schema 注册（数据未动，仅 entity_graph 被清空）
+        if !immutable.is_empty() {
+            let storage = self.storage.clone();
+            for t in &immutable {
+                let entity = crate::protocol::audit_table::audit_log_entity_def();
+                let _ = storage.create_table(&entity);
+                crate::entity::register_entity(
+                    &self.entity_graph,
+                    &self.relation_graph,
+                    entity,
+                );
+            }
+        }
         self.executor.clear_plan_cache();
         // 清空持久化的 schema 目录
         entity_persist::clear_entity_schemas(&self.persist_dir);
@@ -461,6 +502,7 @@ impl PksDb {
                 rows_affected: 0,
                 trace_id: None,
                 ip: None,
+                extend: None,
             },
         );
     }
@@ -479,6 +521,36 @@ impl PksDb {
     pub fn cache_stats(&self) -> crate::cache::CacheStats {
         // F6: 迁移到实例级 cache_manager
         self.cache_manager.result_stats()
+    }
+
+    /// 查询审计日志（倒序，最新在前）。供运维/测试直接访问内置 `__audit_log` 表。
+    ///
+    /// `limit` 最多返回条数；`table_filter` 为 Some(t) 时只返回目标表相关记录。
+    pub fn query_audit_log(
+        &self,
+        limit: usize,
+        table_filter: Option<&str>,
+    ) -> Vec<crate::protocol::audit_log::AuditEntry> {
+        self.executor.audit_manager.query_audit_log(limit, table_filter)
+    }
+
+    /// 审计日志总条数（= `__audit_log` 表行数）。
+    pub fn audit_log_count(&self) -> usize {
+        self.executor.audit_manager.audit_log_count()
+    }
+
+    /// 诊断用：直接访问 storage 后端（仅供测试/运维排查）。
+    #[doc(hidden)]
+    pub fn storage_handle(&self) -> &Arc<dyn crate::storage::pks_backend::StorageBackend> {
+        &self.storage
+    }
+
+    /// 诊断用：直接访问 entity_graph（仅供测试/运维排查）。
+    #[doc(hidden)]
+    pub fn entity_graph_handle(
+        &self,
+    ) -> &Arc<dashmap::DashMap<String, crate::entity::EntityDef>> {
+        &self.entity_graph
     }
 
     /// 清空缓存

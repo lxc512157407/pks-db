@@ -1,8 +1,10 @@
 pub mod audit_log;
-/// 🟠-1（07-protocol）：审计日志文件持久化（JSONL）。默认禁用，由 AuditConfig.enabled 开启。
-pub mod audit_log_persist;
 /// DSQP protocol v0.5 -- Dynamic Static Query Protocol
 pub mod audit_log_helpers;
+/// 审计日志内置系统表定义（`__audit_log`）与惰性建表。
+pub mod audit_table;
+/// 系统不可变表保护机制（append-only 系统表清单 + 校验 helper）。
+pub mod system_tables;
 pub mod event;
 pub mod filter;
 pub mod idempotency_cache;
@@ -37,6 +39,9 @@ pub use types::{
     UpdateOperation,
 };
 pub use validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};
+pub use system_tables::{
+    IMMUTABLE_TABLES, is_immutable_table, is_op_allowed_on_immutable,
+};
 
 #[cfg(test)]
 mod bughunt02_protocol_boundary_tests;

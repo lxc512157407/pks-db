@@ -1,0 +1,41 @@
+//! 权限系统：统一身份认证（AuthN）+ 授权（AuthZ）
+//!
+//! 设计文档：[`docs/权限系统设计.md`](../../docs/权限系统设计.md)
+//! 落地计划：[`plans/plan23-权限系统.md`](../../plans/plan23-权限系统.md)
+//!
+//! # 分层
+//!
+//! ```text
+//! ┌─ L3  策略插件   SecurityPolicyPlugin（ABAC/ReBAC/JIT/Macaroon）   ← P4
+//! ├─ L2  对象级授权  RLS 行过滤 + 列权限 + 作用域                      ← P2
+//! ├─ L1  RBAC 主干   角色×{操作,对象} 矩阵 + 角色层次                  ← P1（rbac）
+//! └─ L0  身份认证    Principal + SM9/SM2/API-Key，已验证，绑入 via     ← P0（principal + sm9_auth）
+//! ```
+//!
+//! # 认证主角：SM9（IBC）
+//!
+//! 公钥即身份字符串，服务端只需 KGC 主公钥即可验签任何身份——免证书、免 PKI、
+//! 免公钥注册表。天然契合分布式 / AI Agent / 多租户，且满足信创合规（GB/T 38635）。
+//!
+//! # 当前状态
+//!
+//! - **P0 骨架（本提交）**：Principal/Credential 模型 + SM9 IBC 认证器（真实可用）+
+//!   RBAC 类型/内置角色定义。SM9 认证器带完整单元测试。
+//! - **集成点**（S23.0 已部分打开，非破坏默认关闭）：
+//!   - [`crate::executor::dispatch_guard`] 的自签自验已移除（用错位置的 SM9），
+//!     `authorize()` 单点已挂入执行链；真正的客户端 SM9 验签由 HTTP/gRPC 边界调用
+//!     [`crate::auth::Sm9Authenticator::verify_request`]
+//!   - [`crate::mcp::http_security`] 的 `check_auth:82` → 待增 SM9 签名认证分支（S23.0 收尾）
+//!   - [`crate::executor::dispatch`] `:56` → `authorize` 已挂（无注入 Authorizer 时放行）
+
+pub mod principal;
+pub mod rbac;
+pub mod session;
+pub mod sm9_auth;
+
+pub use principal::{Credential, CredentialKind, Principal, PrincipalKind};
+pub use rbac::{
+    AuthzDecision, AuthorizationContext, Authorizer, Permission, Privilege, Resource, Role,
+};
+pub use session::{DEFAULT_SESSION_TTL_SECS, Session, SessionStore};
+pub use sm9_auth::{ReplayWindow, Sm9Authenticator, canonical_request, sm3_hash};

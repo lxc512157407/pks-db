@@ -312,22 +312,22 @@ fn last_integrity_hash_reflects_latest_sm3_write() {
 }
 
 // ============================================================
-// 补充：SM9 签名验证路径 + trace_id 边界
+// 补充：crypto_pre_check 路由稳定性
 // ============================================================
+//
+// Plan 23 S23.0 修正：原 crypto_pre_check 对 Delete/Actuate/Backup 调用
+// sm9_signature_verify（自签自验，已移除——那不认证调用方且白耗一次配对）。
+// 真正的客户端 SM9 验签在 auth::Sm9Authenticator，由 HTTP/gRPC 边界调用。
+// 现 crypto_pre_check 只保留 SM3 数据完整性哈希（Insert/Update）。下列测试
+// 验证移除后 Delete/Backup 路径仍稳定返回 Ok（空操作，不崩溃）。
 
-/// Delete 操作配合 trace_id=None 时，sm9_signature_verify 的 payload 应正确构造。
-///
-/// 验证 sm9_signature_verify L129-134 的 payload 格式：
-/// `"{}|{}|{}"`(operation, table, trace_id.unwrap_or(""))
-/// trace_id=None 时第三段为空字符串。
+/// Delete 操作配合 trace_id=None 时应稳定通过（SM9 自签自验已移除，现为空操作）。
 #[test]
 fn crypto_pre_check_delete_with_none_trace_id_succeeds() {
     let executor = make_executor();
     let mut req = make_req(DsqpOperation::Delete, "trace_test_table");
-    // 显式设置 trace_id = None
     req.trace_id = None;
     let result = executor.crypto_pre_check(&req);
-    // SM9 不可用时跳过（返回 Ok），可用时验证通过也返回 Ok
     assert!(
         result.is_ok(),
         "trace_id=None 时 Delete 应成功，实际: {:?}",
@@ -335,7 +335,7 @@ fn crypto_pre_check_delete_with_none_trace_id_succeeds() {
     );
 }
 
-/// Backup 操作配合 Some(trace_id) 时应正常路由到 SM9 验证。
+/// Backup 操作配合 Some(trace_id) 时应稳定通过（SM9 自签自验已移除）。
 #[test]
 fn crypto_pre_check_backup_with_trace_id_succeeds() {
     let executor = make_executor();

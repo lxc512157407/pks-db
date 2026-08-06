@@ -42,7 +42,9 @@ impl DsqpExecutor {
     /// HTTPS URL：当启用 `remote-embed` feature 时用 reqwest，否则返回明确错误
     pub(crate) fn execute_webhook(&self, url: &str, payload: &Value) -> PksResult<Value> {
         // A-72 + A4：SSRF 防护——文本校验 + DNS 解析复检（堵 DNS rebinding）
-        crate::net_guard::resolve_and_validate(url)?;
+        // 🟠-1 修复：resolve_and_validate 返回解析到的合法 SocketAddr，
+        // 用 IP 直接连接（IP pinning），避免二次 DNS 解析导致 rebinding。
+        let safe_addrs = crate::net_guard::resolve_and_validate(url)?;
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err(PksError::ValidationError("无效的 Webhook URL".into()));
         }
@@ -77,8 +79,22 @@ impl DsqpExecutor {
             body
         );
 
-        let mut stream = TcpStream::connect((host.as_str(), port)).map_err(|e| {
-            PksError::Internal(format!("Webhook TCP 连接失败 ({}:{}): {}", host, port, e))
+        // 🟠-1 修复：优先用 resolve_and_validate 返回的安全地址连接（IP pinning），
+        // 避免 TcpStream::connect((host, port)) 二次 DNS 解析导致 rebinding。
+        let connect_target: std::net::SocketAddr = if let Some(first) = safe_addrs.first() {
+            // 用解析到的安全 IP + 原始端口重建 SocketAddr
+            std::net::SocketAddr::new(first.ip(), port)
+        } else {
+            // host 本身是 IP（已通过校验），或解析结果为空（IP 直连场景）
+            std::net::SocketAddr::new(
+                host.parse().map_err(|_| {
+                    PksError::Internal(format!("无法解析 host 为 IP: {}", host))
+                })?,
+                port,
+            )
+        };
+        let mut stream = TcpStream::connect(connect_target).map_err(|e| {
+            PksError::Internal(format!("Webhook TCP 连接失败 ({}): {}", connect_target, e))
         })?;
         stream
             .set_read_timeout(Some(Duration::from_secs(15)))

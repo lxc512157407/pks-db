@@ -1,0 +1,411 @@
+//! L1 RBAC 主干 —— 角色 × {权限, 对象} 矩阵（P1 实现，本文件为骨架）
+//!
+//! 现有沙箱 [`crate::storage::sandbox`] 的 `SandboxPolicy { allowed_operations,
+//! allowed_tables, max_qps }` **就是一个角色**；本模块把它泛化为标准 RBAC。
+//!
+//! # 状态
+//!
+//! 本文件提供 P1 所需的全部类型定义、内置角色名常量、内置角色定义，
+//! 以及 `Authorizer` trait 与 fail-closed 占位实现 `DenyAllAuthorizer`。
+//! 真正的权限矩阵求值逻辑（`evaluate`）在 Plan 23 S23.1 填实。
+//!
+//! # 对标
+//!
+//! - NIST RBAC（INCITS 359-2004）：角色层次 + 约束 + 职责分离
+//! - SQL DCL：GRANT / REVOKE / WITH GRANT OPTION
+//! - Oracle 系统权限 / 对象权限二分法
+
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+use crate::error::{PksError, PksResult};
+use crate::protocol::DsqpOperation;
+
+use super::Principal;
+
+// ── 内置角色名常量 ────────────────────────────────────────────────────
+
+/// 超管（短路授权，等价现有全局 API Key 持有者）
+pub const BUILTIN_SUPER_ADMIN: &str = "super_admin";
+/// DBA（建表/改结构/管理索引，无用户管理）
+pub const BUILTIN_DBA: &str = "dba";
+/// 读写（CRUD，无 DDL/无管理）
+pub const BUILTIN_READ_WRITE: &str = "read_write";
+/// 只读（query/get/search 系列）
+pub const BUILTIN_READ_ONLY: &str = "read_only";
+/// 公共（最小权限，匿名主体默认）
+pub const BUILTIN_PUBLIC: &str = "public";
+/// Agent 作用域（= 现有沙箱：绑定具体表/操作 + QPS）
+pub const BUILTIN_AGENT_SCOPED: &str = "agent_scoped";
+/// 向量检索专用（折叠 [`crate::storage::vector::rbac`]）
+pub const BUILTIN_VECTOR_SEARCH: &str = "vector_search";
+
+// ── 权限模型 ─────────────────────────────────────────────────────────
+
+/// 系统权限 / 对象权限（Oracle 二分法）
+///
+/// 映射到 DSQP 9 个标准操作 + DDL + 管理类。详见设计文档 §6.2。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Privilege {
+    // —— 系统权限 ——
+    CreateTable,
+    Drop,
+    Alter,
+    Truncate,
+    CreateNamespace,
+    ManageUsers,
+    ManageRoles,
+    ClusterAdmin,
+    Backup,
+    Export,
+    // —— 对象权限 ——
+    Select,
+    Insert,
+    Update,
+    Delete,
+    References,
+    Usage,
+    Execute,
+}
+
+impl Privilege {
+    /// 将 DSQP 操作映射到所需的对象权限（授权检查的入口）
+    ///
+    /// 返回 `None` 表示该操作无需对象权限——事务控制（Begin/Commit/Rollback）、
+    /// 监控（Metrics）、索引维护/构建、配置类等，由系统权限或内部逻辑判定，
+    /// P1 真正求值器接入时细化。
+    ///
+    /// 注意：建表/改表/清空在 PKS-DB 里走 `PksDb::create_table()` 等**引擎 API 方法**，
+    /// 不是 DSQP 操作，因此此处不映射——对应 `CreateTable`/`Alter`/`Truncate` 等
+    /// 系统权限在 API 方法层检查（P1）。
+    pub fn from_operation(op: &DsqpOperation) -> Option<Privilege> {
+        use DsqpOperation::*;
+        match op {
+            // 读 / 检索类 → SELECT（含向量/文本/混合/空间/DiskANN/图/列存/KG 读）
+            Select | Aggregate
+            | ColumnarScan | ColumnarAggregate | ColumnarFilter
+            | VectorSearch | TextSearch | HybridSearch
+            | SpatialSearch | SpatialKnn
+            | DiskAnnSearch | VectorRangeSearch | BatchVectorSearch
+            | GraphRagSearch | GraphRagBatchSearch | GraphRagCommunities
+            | GraphMatch | GraphKhop | GraphShortestPath
+            | GraphQueryEdge | GraphQueryDegree | GraphTopNodes
+            | AltIndexLookup | AltIndexStats
+            | KgQuery | KgPathQuery | KgTransitiveClosure | KgForwardReason | KgStats
+            | VectorStats | QueryView => Some(Privilege::Select),
+
+            // 写入类 → INSERT
+            Insert | BulkInsert | Upsert | BulkUpsert
+            | ColumnarInsert | GraphRagInsert | KgAddTriple | GraphAddEdge => {
+                Some(Privilege::Insert)
+            }
+
+            // 更新 / 修改类 → UPDATE
+            Update | AutoEmbed => Some(Privilege::Update),
+
+            // 删除类 → DELETE
+            Delete | Forget => Some(Privilege::Delete),
+
+            // DDL 删除 → DROP（对象级）
+            DropTable | DropView => Some(Privilege::Drop),
+
+            // 执行 / Agent 类 → EXECUTE
+            Call | Actuate | Remember | Recall | Saga | Pipeline | CamalTune => {
+                Some(Privilege::Execute)
+            }
+
+            // 备份 / 恢复 → BACKUP
+            Backup | Restore => Some(Privilege::Backup),
+
+            // 其余（事务控制、监控、索引构建/维护、配置、Dedup/Vector 维护、
+            // CreateView、Observe/Subscribe 等）暂返回 None，P1 细化。
+            _ => None,
+        }
+    }
+}
+
+/// 授权对象层级：cluster > tenant > namespace > table > column > row
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Resource {
+    /// 全集群（系统权限挂这里）
+    Cluster,
+    /// 租户作用域
+    Tenant(String),
+    /// namespace（≈ schema，存储分区，非安全边界）
+    Namespace(String),
+    /// 具体表
+    Table(String),
+    /// 表通配（如 `"memory_*"`，授权时展开）
+    TablePattern(String),
+    /// 具体列 (table, column)
+    Column(String, String),
+}
+
+impl Resource {
+    /// 判断给定表名是否被本资源覆盖（通配匹配）
+    pub fn covers_table(&self, table: &str) -> bool {
+        match self {
+            Resource::Cluster => true,
+            Resource::Table(t) => t == table,
+            Resource::TablePattern(pat) => matches_pattern(pat, table),
+            _ => false,
+        }
+    }
+}
+
+/// shell-glob 风格通配（仅支持 `*` 前缀/后缀，足够 RBAC 场景）
+fn matches_pattern(pattern: &str, name: &str) -> bool {
+    if let Some(suffix) = pattern.strip_prefix('*') {
+        name.ends_with(suffix)
+    } else if let Some(prefix) = pattern.strip_suffix('*') {
+        name.starts_with(prefix)
+    } else {
+        pattern == name
+    }
+}
+
+/// 一条权限授权
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Permission {
+    pub privilege: Privilege,
+    pub resource: Resource,
+    /// 是否可转授（`WITH GRANT OPTION`，仿 Oracle/PG）
+    pub grantable: bool,
+}
+
+/// 角色 —— 权限集合 + 可选行过滤/列策略/QPS
+#[derive(Debug, Clone)]
+pub struct Role {
+    pub name: String,
+    pub permissions: Vec<Permission>,
+    pub is_builtin: bool,
+}
+
+impl Role {
+    /// 构造内置角色定义表（P1 求值器与目录表初始化共用）
+    ///
+    /// 详见设计文档 §6.3 角色层次。
+    pub fn builtin_roles() -> Vec<Role> {
+        use Privilege::*;
+        vec![
+            Role {
+                name: BUILTIN_SUPER_ADMIN.into(),
+                permissions: vec![Permission {
+                    privilege: ClusterAdmin,
+                    resource: Resource::Cluster,
+                    grantable: true,
+                }],
+                is_builtin: true,
+            },
+            Role {
+                name: BUILTIN_DBA.into(),
+                permissions: vec![
+                    perm(CreateTable, Resource::Cluster),
+                    perm(Drop, Resource::Cluster),
+                    perm(Alter, Resource::Cluster),
+                    perm(Truncate, Resource::Cluster),
+                    perm(CreateNamespace, Resource::Cluster),
+                ],
+                is_builtin: true,
+            },
+            Role {
+                name: BUILTIN_READ_WRITE.into(),
+                permissions: vec![
+                    perm(Select, Resource::Cluster),
+                    perm(Insert, Resource::Cluster),
+                    perm(Update, Resource::Cluster),
+                    perm(Delete, Resource::Cluster),
+                ],
+                is_builtin: true,
+            },
+            Role {
+                name: BUILTIN_READ_ONLY.into(),
+                permissions: vec![perm(Select, Resource::Cluster)],
+                is_builtin: true,
+            },
+            Role {
+                name: BUILTIN_PUBLIC.into(),
+                permissions: vec![],
+                is_builtin: true,
+            },
+            // agent_scoped / vector_search 的 permissions 来自运行时沙箱/向量 RBAC，
+            // 此处仅声明角色存在，具体权限在 P1 折叠时注入。
+            Role {
+                name: BUILTIN_AGENT_SCOPED.into(),
+                permissions: vec![],
+                is_builtin: true,
+            },
+            Role {
+                name: BUILTIN_VECTOR_SEARCH.into(),
+                permissions: vec![perm(Select, Resource::Cluster)],
+                is_builtin: true,
+            },
+        ]
+    }
+}
+
+fn perm(p: Privilege, r: Resource) -> Permission {
+    Permission {
+        privilege: p,
+        resource: r,
+        grantable: false,
+    }
+}
+
+// ── 授权决策 ─────────────────────────────────────────────────────────
+
+/// 授权决策结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthzDecision {
+    Allow,
+    Deny,
+    /// 未决（内置层未命中）→ 交 L3 策略插件链（P4）
+    Abstain,
+}
+
+impl AuthzDecision {
+    pub fn is_allow(self) -> bool {
+        matches!(self, AuthzDecision::Allow)
+    }
+}
+
+/// 授权上下文：一次 DSQP 请求解析出的 (操作, 目标资源)
+#[derive(Debug, Clone)]
+pub struct AuthorizationContext {
+    /// 请求 DSQP 操作
+    pub operation: DsqpOperation,
+    /// 目标表（namespace 级授权待 P1 扩展）
+    pub table: String,
+}
+
+/// 授权器 trait —— L1 RBAC 求值入口
+///
+/// 实现者：
+/// - `DenyAllAuthorizer`（本文件）：fail-closed 占位，P1 前的默认
+/// - `RbacAuthorizer`（P1）：真正的角色权限矩阵求值
+/// - 插件链（P4）：聚合多 `Authorizer` 决策
+pub trait Authorizer: Send + Sync {
+    /// 检查 principal 是否可对 ctx 执行操作
+    fn authorize(&self, principal: &Principal, ctx: &AuthorizationContext) -> PksResult<AuthzDecision>;
+}
+
+/// fail-closed 占位授权器
+///
+/// **非超管一律拒绝**。在 P1 真正的 `RbacAuthorizer` 接入前作为安全默认，
+/// 确保任何接入授权器的路径不会因"未实现"而放行。
+pub struct DenyAllAuthorizer;
+
+impl Authorizer for DenyAllAuthorizer {
+    fn authorize(&self, principal: &Principal, _ctx: &AuthorizationContext) -> PksResult<AuthzDecision> {
+        if principal.is_super_admin() {
+            return Ok(AuthzDecision::Allow);
+        }
+        Err(PksError::PermissionDenied(
+            "RBAC 未启用：仅超管放行（fail-closed 占位）".into(),
+        ))
+    }
+}
+
+/// 角色注册表（P1 求值器读取；本骨架提供注册 API + 内置角色初始化）
+#[derive(Debug)]
+pub struct RoleRegistry {
+    roles: RwLock<HashMap<String, Role>>,
+}
+
+impl Default for RoleRegistry {
+    fn default() -> Self {
+        let registry = Self {
+            roles: RwLock::new(HashMap::new()),
+        };
+        for role in Role::builtin_roles() {
+            registry.register(role);
+        }
+        registry
+    }
+}
+
+impl RoleRegistry {
+    /// 注册 / 覆盖角色
+    pub fn register(&self, role: Role) {
+        if let Ok(mut roles) = self.roles.write() {
+            roles.insert(role.name.clone(), role);
+        }
+    }
+
+    /// 查询角色定义
+    pub fn get(&self, name: &str) -> Option<Role> {
+        self.roles.read().ok().and_then(|r| r.get(name).cloned())
+    }
+
+    /// 已注册角色数
+    pub fn len(&self) -> usize {
+        self.roles.read().map(|r| r.len()).unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_roles_registered() {
+        let reg = RoleRegistry::default();
+        assert!(reg.get(BUILTIN_SUPER_ADMIN).is_some());
+        assert!(reg.get(BUILTIN_PUBLIC).is_some());
+        assert!(reg.get(BUILTIN_AGENT_SCOPED).is_some());
+        assert_eq!(reg.len(), 7);
+    }
+
+    #[test]
+    fn privilege_from_operation_mapping() {
+        assert_eq!(
+            Privilege::from_operation(&DsqpOperation::Select),
+            Some(Privilege::Select)
+        );
+        assert_eq!(
+            Privilege::from_operation(&DsqpOperation::Insert),
+            Some(Privilege::Insert)
+        );
+        assert_eq!(
+            Privilege::from_operation(&DsqpOperation::Call),
+            Some(Privilege::Execute)
+        );
+    }
+
+    #[test]
+    fn resource_pattern_matching() {
+        // 后缀通配 "memory_*" → 匹配 "memory_" 开头的任意表
+        assert!(Resource::TablePattern("memory_*".into()).covers_table("memory_events"));
+        assert!(Resource::TablePattern("memory_*".into()).covers_table("memory_xyz"));
+        assert!(!Resource::TablePattern("memory_*".into()).covers_table("memory")); // 无下划线分隔
+        assert!(!Resource::TablePattern("memory_*".into()).covers_table("messages"));
+        // 前缀通配 "*_events" → 匹配 "_events" 结尾的任意表
+        assert!(Resource::TablePattern("*_events".into()).covers_table("memory_events"));
+        assert!(Resource::TablePattern("*_events".into()).covers_table("audit_events"));
+        // 精确 / 特殊
+        assert!(Resource::Cluster.covers_table("anything"));
+        assert!(Resource::Table("users".into()).covers_table("users"));
+        assert!(!Resource::Table("users".into()).covers_table("orders"));
+    }
+
+    #[test]
+    fn deny_all_allows_super_admin_only() {
+        let authz = DenyAllAuthorizer;
+        let ctx = AuthorizationContext {
+            operation: DsqpOperation::Select,
+            table: "messages".into(),
+        };
+        // 超管放行
+        assert_eq!(
+            authz.authorize(&Principal::super_admin("root"), &ctx).unwrap(),
+            AuthzDecision::Allow
+        );
+        // 非超管 fail-closed
+        let err = authz.authorize(&Principal::anonymous(), &ctx).unwrap_err();
+        assert!(matches!(err, PksError::PermissionDenied(_)));
+    }
+}

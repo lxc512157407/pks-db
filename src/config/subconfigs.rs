@@ -253,23 +253,28 @@ impl Default for PluginConfig {
 
 /// 审计日志配置（🟠-2 修复 07-protocol 审计：可配置文件持久化）
 ///
-/// 默认 `enabled = false`（零行为变更，纯内存审计）。
-/// 启用后审计日志追加写入 `{dir}/{date}.jsonl`，定期 fsync。
+/// v2 变更：审计记录现在存于内置系统表 `__audit_log`，走与普通表一致的存储路径
+/// （冷热区 + 崩溃重放），不再使用独立 JSONL 文件。下列字段语义：
+/// - `enabled`：保留，语义为"是否记录审计到表"（默认 true，v2 起审计表始终建表）。
+/// - `dir` / `fsync_interval_secs`：**已废弃**。保留字段仅为旧 TOML 配置向后兼容
+///   （旧配置含 `[audit] dir="..."` 不会报错），但不再生效。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AuditConfig {
-    /// 是否启用审计日志文件持久化（默认 false，纯内存）
+    /// 是否记录审计日志（默认 true，v2 起审计表始终建表）
     pub enabled: bool,
-    /// 审计日志文件目录（相对于 data_dir 或绝对路径）
+    /// **已废弃**（v2）：审计日志文件目录。不再生效，保留仅为旧配置兼容。
+    #[deprecated(note = "v2: 审计改用内置表 __audit_log，dir 字段不再生效")]
     pub dir: String,
-    /// fsync 间隔（秒），0 = 每条同步刷盘
+    /// **已废弃**（v2）：fsync 间隔。不再生效，保留仅为旧配置兼容。
+    #[deprecated(note = "v2: 审计改用内置表 __audit_log，fsync_interval_secs 字段不再生效")]
     pub fsync_interval_secs: u64,
 }
 
 impl Default for AuditConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             dir: "audit".to_string(),
             fsync_interval_secs: 5,
         }

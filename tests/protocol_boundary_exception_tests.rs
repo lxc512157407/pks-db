@@ -19,7 +19,6 @@
 //! - types.rs：枚举全变体 serde roundtrip（参数化）、SortDirection 小写序列化。
 
 use pks_db::PksError;
-use pks_db::protocol::audit_log::AuditLogBuffer;
 use pks_db::protocol::audit_log_helpers::{is_leap_year, unix_to_utc};
 use pks_db::protocol::filter::{FilterOp, parse_filter};
 use pks_db::protocol::operation::DsqpOperation;
@@ -1021,62 +1020,6 @@ fn is_leap_year_boundary_cases(#[case] year: u32, #[case] expected: bool) {
 
     // Assert
     assert_eq!(result, expected, "年份 {} 闰年判定错误", year);
-}
-
-/// AuditLogBuffer recent(0) 在满环时应返回空（验证 head 计算不越界）。
-#[test]
-fn audit_buffer_recent_zero_on_full_ring_returns_empty() {
-    // Arrange — 构造 capacity=3 的满环
-    let mut buf = AuditLogBuffer::new();
-    buf.capacity = 3;
-    buf.entries = (0..3)
-        .map(|i| pks_db::protocol::audit_log::AuditEntry {
-            timestamp: format!("2026-01-0{}T00:00:00.000Z", i + 1),
-            agent_id: format!("agent{}", i),
-            operation: "insert".into(),
-            table: "t".into(),
-            filters: json!({}),
-            result: "success".into(),
-            rows_affected: 0,
-            trace_id: None,
-            ip: None,
-        })
-        .collect();
-    buf.head = 0;
-    buf.len = 3;
-
-    // Act
-    let result = buf.recent(0);
-
-    // Assert — recent(0) 应返回空 Vec，不触发 head 索引计算
-    assert!(result.is_empty(), "recent(0) 应返回空");
-}
-
-/// AuditLogBuffer filter_by_table 在 limit=0 时应返回空（truncate(0)）。
-#[test]
-fn audit_buffer_filter_by_table_zero_limit_returns_empty() {
-    // Arrange — 构造有匹配数据的 buffer
-    let mut buf = AuditLogBuffer::new();
-    buf.capacity = 3;
-    buf.entries = vec![pks_db::protocol::audit_log::AuditEntry {
-        timestamp: "2026-01-01T00:00:00.000Z".into(),
-        agent_id: "a".into(),
-        operation: "insert".into(),
-        table: "users".into(),
-        filters: json!({}),
-        result: "success".into(),
-        rows_affected: 0,
-        trace_id: None,
-        ip: None,
-    }];
-    buf.head = 0;
-    buf.len = 1;
-
-    // Act
-    let result = buf.filter_by_table("users", 0);
-
-    // Assert — limit=0 truncate 为空
-    assert!(result.is_empty(), "filter_by_table limit=0 应返回空");
 }
 
 // ===========================================================================

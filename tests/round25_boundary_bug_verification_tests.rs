@@ -9,7 +9,7 @@
 //! validate、value_compress、zone_map。
 
 use pks_db::net_guard::validate_safe_url;
-use pks_db::protocol::audit_log::{AuditEntry, AuditLogBuffer};
+use pks_db::protocol::audit_log::AuditEntry;
 use pks_db::protocol::filter::{FilterOp, parse_filter};
 use pks_db::protocol::operation::DsqpOperation;
 use pks_db::protocol::request::DsqpRequest;
@@ -32,6 +32,7 @@ fn entry(table: &str) -> AuditEntry {
         rows_affected: 1,
         trace_id: None,
         ip: None,
+        extend: None,
     }
 }
 
@@ -91,94 +92,6 @@ fn ssrf_accepts_mixedcase_scheme_to_safe_host() {
     assert!(
         validate_safe_url("HTTPS://api.openai.com").is_ok(),
         "HTTPS:// 大写 scheme 指向安全主机应被接受（RFC 3986 scheme 大小写不敏感）"
-    );
-}
-
-// ============================================================================
-// audit_log 环形缓冲 — 边界容量
-// ============================================================================
-
-/// capacity=0 时 push 不应 panic（防御性：零容量应是无副作用 no-op）。
-/// 当前实现走 else 分支：entries[0] 越界 + % 0 除零 panic。
-#[test]
-fn audit_log_capacity_zero_push_is_noop_not_panic() {
-    let mut buf = AuditLogBuffer {
-        entries: Vec::new(),
-        capacity: 0,
-        head: 0,
-        len: 0,
-    };
-    // 不应 panic；零容量下 push 为 no-op
-    buf.push(entry("x"));
-    assert_eq!(buf.len(), 0, "capacity=0 时 push 应为 no-op，len 保持 0");
-    assert!(buf.recent(10).is_empty(), "capacity=0 时 recent 应为空");
-}
-
-/// capacity=1 的环形：push 两条后只保留最新一条。
-#[test]
-fn audit_log_capacity_one_keeps_latest_only() {
-    let mut buf = AuditLogBuffer {
-        entries: Vec::new(),
-        capacity: 1,
-        head: 0,
-        len: 0,
-    };
-    buf.push(entry("first"));
-    buf.push(entry("second"));
-    assert_eq!(buf.len(), 1, "capacity=1 最多保留 1 条");
-    let r = buf.recent(10);
-    assert_eq!(r.len(), 1);
-    assert_eq!(r[0].table, "second", "应保留最新一条");
-}
-
-/// recent(0) 应返回空，不应 panic。
-#[test]
-fn audit_log_recent_limit_zero_is_empty() {
-    let mut buf = AuditLogBuffer {
-        entries: Vec::new(),
-        capacity: 4,
-        head: 0,
-        len: 0,
-    };
-    buf.push(entry("a"));
-    buf.push(entry("b"));
-    assert!(buf.recent(0).is_empty(), "recent(0) 应返回空");
-}
-
-/// filter_by_table(table, 0) 应返回空（truncate(0)）。
-#[test]
-fn audit_log_filter_by_table_limit_zero_is_empty() {
-    let mut buf = AuditLogBuffer {
-        entries: Vec::new(),
-        capacity: 4,
-        head: 0,
-        len: 0,
-    };
-    buf.push(entry("t"));
-    assert!(
-        buf.filter_by_table("t", 0).is_empty(),
-        "filter_by_table(_, 0) 应返回空"
-    );
-}
-
-/// 容量满后再多写：recent 顺序应为最新→最旧，且数量不超过容量。
-#[test]
-fn audit_log_full_ring_recent_order() {
-    let mut buf = AuditLogBuffer {
-        entries: Vec::new(),
-        capacity: 3,
-        head: 0,
-        len: 0,
-    };
-    for i in 0..6 {
-        buf.push(entry(&format!("t{i}")));
-    }
-    assert_eq!(buf.len(), 3);
-    let r = buf.recent(10);
-    assert_eq!(
-        r.iter().map(|e| e.table.as_str()).collect::<Vec<_>>(),
-        vec!["t5", "t4", "t3"],
-        "环形满后 recent 应为最新→最旧，仅保留最后 3 条"
     );
 }
 

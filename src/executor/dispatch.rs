@@ -55,6 +55,9 @@ impl DsqpExecutor {
         // A50: 多租户安全沙箱检查 — 仅当已注册沙箱策略时生效（默认开放模式）
         self.check_sandbox(req)?;
 
+        // Plan 23 S23.0：授权检查 — 仅当注入了 Authorizer 时生效（默认未启用，非破坏）
+        self.authorize(req)?;
+
         // M2: 国密加密守卫提取为独立方法
         self.crypto_pre_check(req)?;
 

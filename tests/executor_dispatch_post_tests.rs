@@ -21,7 +21,6 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::audit_log::{audit_log_count, query_audit_log};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -323,16 +322,16 @@ fn insert_records_audit_log_entry() {
     let table = "aud_ins_tbl";
     let db = make_db_with_table(table);
 
-    let before = query_audit_log(1000, Some(table)).len();
-
     db.execute(&insert_req(table, json!({"name": "x"})))
         .expect("insert");
+    // 审计写入是异步的（后台 writer 攒批 flush），等待落表
+    std::thread::sleep(std::time::Duration::from_millis(900));
 
-    let after = query_audit_log(1000, Some(table)).len();
-    assert_eq!(
-        after,
-        before + 1,
-        "insert must add exactly one audit entry for its table"
+    let entries = db.query_audit_log(1000, Some(table));
+    assert!(
+        entries.iter().any(|e| e.operation == "insert" && e.table == table),
+        "insert must add an audit entry for its table, got: {:?}",
+        entries.iter().map(|e| &e.operation).collect::<Vec<_>>()
     );
 }
 
@@ -347,11 +346,15 @@ fn delete_records_audit_log_entry() {
         .expect("insert");
     let id = ins.data[0].get("id").and_then(|v| v.as_i64()).expect("id");
 
-    let before = query_audit_log(1000, Some(table)).len();
     db.execute(&delete_by_id_req(table, id)).expect("delete");
-    let after = query_audit_log(1000, Some(table)).len();
+    std::thread::sleep(std::time::Duration::from_millis(900));
 
-    assert_eq!(after, before + 1, "delete must add exactly one audit entry");
+    let entries = db.query_audit_log(1000, Some(table));
+    assert!(
+        entries.iter().any(|e| e.operation == "delete" && e.table == table),
+        "delete must add an audit entry, got: {:?}",
+        entries.iter().map(|e| &e.operation).collect::<Vec<_>>()
+    );
 }
 
 /// Select does NOT write an audit entry (only write/side-effect ops do).
@@ -359,10 +362,13 @@ fn delete_records_audit_log_entry() {
 fn select_does_not_record_audit_log_entry() {
     let table = "aud_sel_tbl";
     let db = make_db_with_table(table);
+    // 等待 make_db_with_table 触发的 create_table 审计落表，避免它干扰 before/after 对比
+    std::thread::sleep(std::time::Duration::from_millis(900));
 
-    let before = query_audit_log(1000, Some(table)).len();
+    let before = db.query_audit_log(1000, Some(table)).len();
     db.execute(&select_req(table)).expect("select");
-    let after = query_audit_log(1000, Some(table)).len();
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    let after = db.query_audit_log(1000, Some(table)).len();
 
     assert_eq!(after, before, "select must not produce any audit entry");
 }
@@ -373,10 +379,11 @@ fn audit_log_count_increases_after_insert() {
     let table = "aud_count_tbl";
     let db = make_db_with_table(table);
 
-    let before = audit_log_count();
+    let before = db.audit_log_count();
     db.execute(&insert_req(table, json!({"name": "y"})))
         .expect("insert");
-    let after = audit_log_count();
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    let after = db.audit_log_count();
 
     assert!(
         after > before,

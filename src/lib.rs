@@ -27,6 +27,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+pub mod auth;
 pub mod cache;
 pub mod cli;
 pub mod config;

@@ -717,13 +717,16 @@ impl ReplicationCoordinator {
                 }
             }
             Err(e) => {
+                // Raft 设计：复制失败时 Leader 本地已持久化（WAL fsync），
+                // commit_index 不推进（majority 未达成）。
+                // Follower 会在下一次 AppendEntries heartbeat 时通过 prevLogIndex 追上。
+                // 返回 Ok 是故意的——调用方拿到 (term, index)，但数据尚未 committed。
+                // 如果 Leader 此时 crash 且未达成 majority，该条目可能被新 Leader 覆盖。
                 tracing::warn!(
                     error = %e,
                     entries = raft_entries.len(),
-                    "Raft 复制部分失败（Leader 本地已 Apply）"
+                    "Raft 复制失败：Leader 本地已持久化但 commit_index 未推进（majority 未达成）"
                 );
-                // Leader 本地已 Apply，即使复制失败也不回滚
-                // Follower 会在下一次 AppendEntries 时通过 prevLogIndex 对齐
             }
         }
 

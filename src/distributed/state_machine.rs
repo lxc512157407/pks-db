@@ -434,8 +434,17 @@ impl PksDbStateMachine {
                 self.storage.create_table(&entity)?;
             }
             WalOpType::DropTable => {
-                let _freeze_guard = self.snapshot_freeze.lock();
-                self.storage.drop_table(&entry.table)?;
+                // 不可变表保护（第三层防御）：分布式 WAL 回放也跳过不可变系统表，
+                // 防止某节点 DropTable 日志把审计表删掉。保护一致性的核心约束。
+                if crate::protocol::system_tables::is_immutable_table(&entry.table) {
+                    tracing::warn!(
+                        table = %entry.table,
+                        "分布式回放跳过 drop_table：目标为不可变系统表"
+                    );
+                } else {
+                    let _freeze_guard = self.snapshot_freeze.lock();
+                    self.storage.drop_table(&entry.table)?;
+                }
             }
             WalOpType::ColdBlockEviction => {
                 // Cold tier eviction is handled by TieredStore + BlockPersistence;

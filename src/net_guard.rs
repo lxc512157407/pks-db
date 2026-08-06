@@ -117,13 +117,16 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
 /// 后续查询切换为内网 IP（如 127.0.0.1）。本函数在解析后逐 IP 复检，拦截此类攻击。
 ///
 /// # 返回
-/// - `Ok(())`：所有 IP 地址均为公网地址
+/// - `Ok(Vec<SocketAddr>)`：所有 IP 地址均为公网地址，返回解析结果供调用方直接连接
 /// - `Err(PksError::ValidationError)`：存在内网地址或解析失败
-pub fn resolve_and_validate(url: &str) -> PksResult<()> {
+///
+/// 🟠-1 修复：返回解析到的 SocketAddr 列表，调用方用 IP 直接连接（IP pinning），
+/// 避免 DNS rebinding TOCTOU（校验时解析到公网 IP，实际连接时 DNS 变指向内网）。
+pub fn resolve_and_validate(url: &str) -> PksResult<Vec<std::net::SocketAddr>> {
     // 1. 先文本层检查（防止进制 IP 绕过 DNS 层检查）
     validate_safe_url(url)?;
 
-    // 2. 提取 host（域名或 IP）
+    // 2. 提取 host（域名或 IP）+ 端口
     let url_lower = url.to_lowercase();
     let after_scheme = if url_lower.starts_with("http://") {
         &url[7..]
@@ -140,10 +143,11 @@ pub fn resolve_and_validate(url: &str) -> PksResult<()> {
                 host
             )));
         }
-        return Ok(());
+        return Ok(vec![]);
     }
 
-    // 4. DNS 解析：检查所有返回的 IP 地址
+    // 4. DNS 解析：检查所有返回的 IP 地址，收集合法地址供调用方 pinning
+    let mut safe_addrs = Vec::new();
     let mut resolved = false;
     if let Ok(addrs) = (host as &str).to_socket_addrs() {
         for addr in addrs {
@@ -155,6 +159,7 @@ pub fn resolve_and_validate(url: &str) -> PksResult<()> {
                     addr.ip()
                 )));
             }
+            safe_addrs.push(addr);
         }
     }
 
@@ -162,7 +167,7 @@ pub fn resolve_and_validate(url: &str) -> PksResult<()> {
         return Err(PksError::ValidationError(format!("DNS 解析失败: {}", host)));
     }
 
-    Ok(())
+    Ok(safe_addrs)
 }
 
 /// 从数据库连接串提取 host。

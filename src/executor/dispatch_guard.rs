@@ -1,15 +1,61 @@
-/// 安全守卫模块 — 沙箱权限检查与国密加密校验
+/// 安全守卫模块 — 沙箱权限检查 + 授权决策 + 国密加密校验
 ///
 /// 职责：
 /// 1. 多租户安全沙箱（A50）
-/// 2. 国密 SM3 完整性哈希 + SM9 签名验证（A57/A58）
+/// 2. 授权检查（Plan 23 S23.0：RBAC/ABAC 决策入口，默认未启用=放行）
+/// 3. 国密 SM3 完整性哈希 + SM9 签名验证（A57/A58）
 ///
 /// S-3 instance-ize: SANDBOX/CRYPTO_GUARD/LAST_INTEGRITY_HASH 已从全局 static
 /// 迁移为 DsqpExecutor 实例字段（sandbox/crypto_guard/last_integrity_hash），
 /// 支持多实例隔离和测试隔离。
 use super::DsqpExecutor;
+use crate::auth::{Principal, PrincipalKind};
 use crate::error::PksResult;
 use crate::protocol::{DsqpOperation, DsqpRequest};
+
+/// 从 `req.via` 解析已验证 Principal（Plan 23 S23.0）
+///
+/// HTTP/gRPC 边界认证成功后，把已验证身份写入 `via`：
+/// - `via["_verified_principal_id"]` = Principal id
+/// - `via["_verified_kind"]` = `user`/`service`/`agent`/`node`
+/// - `via["_verified_roles"]` = 逗号分隔角色名
+/// - `via["_verified_tenant"]` = 租户 id（可选）
+///
+/// 未认证（字段缺失）→ 返回匿名主体（`Principal::anonymous()`），由授权器决定
+/// 是否放行（`DenyAllAuthorizer` 拒绝，`RbacAuthorizer` 按 public 角色）。
+///
+/// **信任来源**：`via` 里的 `_verified_*` 字段必须由**已通过 L0 认证**的边界写入，
+/// 而非客户端自填。客户端若直接伪造这些字段，会被边界认证挡在外面（S23.0 集成）。
+fn resolve_principal(req: &DsqpRequest) -> Principal {
+    // 未认证或字段缺失 → 匿名
+    let Some(id) = req.via.get("_verified_principal_id") else {
+        return Principal::anonymous();
+    };
+    let kind = req
+        .via
+        .get("_verified_kind")
+        .and_then(|s| match s.as_str() {
+            "user" => Some(PrincipalKind::User),
+            "service" => Some(PrincipalKind::ServiceAccount),
+            "agent" => Some(PrincipalKind::Agent),
+            "node" => Some(PrincipalKind::Node),
+            _ => None,
+        })
+        .unwrap_or(PrincipalKind::User);
+    let roles = req
+        .via
+        .get("_verified_roles")
+        .map(|s| s.split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect())
+        .unwrap_or_default();
+    let tenant_id = req.via.get("_verified_tenant").cloned();
+    Principal {
+        id: id.clone(),
+        kind,
+        tenant_id,
+        roles,
+        enabled: true,
+    }
+}
 
 impl DsqpExecutor {
     /// A58: 获取最近一次 CryptoGuard SM3 完整性哈希
@@ -59,19 +105,60 @@ impl DsqpExecutor {
         Ok(())
     }
 
+    /// Plan 23 S23.0：授权检查（RBAC/ABAC 决策入口）
+    ///
+    /// **非破坏默认**：未注入 `Authorizer`（`self.authorizer.is_none()`）时直接放行，
+    /// 仅沙箱生效——等价现有行为，嵌入式/未启用 auth 的部署零改动。
+    ///
+    /// 注入了授权器时：从 `req.via` 解析已验证 Principal（S23.0 由 HTTP 边界写入），
+    /// 委托 `Authorizer::authorize` 决策。无 Principal（未认证）→ 用匿名主体，
+    /// 由授权器决定（`DenyAllAuthorizer` 会拒绝，`RbacAuthorizer` 按 public 角色）。
+    ///
+    /// 集成点：[`crate::executor::dispatch::execute_dispatch`] 在 `check_sandbox` 后调用。
+    #[doc(hidden)]
+    pub fn authorize(&self, req: &DsqpRequest) -> PksResult<()> {
+        let authorizer = match &self.authorizer {
+            Some(a) => a,
+            None => return Ok(()), // 默认未启用：放行（非破坏）
+        };
+        // 从 via 取已验证 Principal；未认证则匿名（授权器决定是否放行）
+        let principal = resolve_principal(req);
+        let ctx = crate::auth::AuthorizationContext {
+            operation: req.operation.clone(),
+            table: req.table.clone(),
+        };
+        match authorizer.authorize(&principal, &ctx)? {
+            crate::auth::AuthzDecision::Allow => Ok(()),
+            crate::auth::AuthzDecision::Deny | crate::auth::AuthzDecision::Abstain => {
+                tracing::warn!(
+                    principal_id = %principal.id,
+                    op = %req.operation,
+                    table = %req.table,
+                    "S23.0: 授权拒绝"
+                );
+                Err(crate::error::PksError::PermissionDenied(format!(
+                    "授权拒绝：{} 无权对 {} 执行 {:?}",
+                    principal.id, req.table, req.operation
+                )))
+            }
+        }
+    }
+
     /// M2: 国密加密守卫（SM3 完整性哈希 + SM9 签名验证）
     ///
     /// 铁律 17 §4 方案 2：暴露为 `#[doc(hidden)] pub` 以支持集成测试精确隔离。
+    ///
+    /// **Plan 23 S23.0 修正**：移除了原 `sm9_signature_verify` 调用——那是"自签自验"
+    ///（服务端用主密钥签了再验），既不认证调用方，又白白消耗一次 SM9 配对运算。
+    /// 真正的客户端 SM9 验签在 [`crate::auth::Sm9Authenticator::verify_request`]，
+    /// 由 HTTP/gRPC 边界调用（S23.0 集成），验签通过后写 `via["_verified_*"]`，
+    /// 本模块的 [`DsqpExecutor::authorize`] 据此决策。
+    ///
+    /// 保留 SM3 数据完整性哈希（Insert/Update）——这是数据完整性用途，非身份认证。
     #[doc(hidden)]
     pub fn crypto_pre_check(&self, req: &DsqpRequest) -> PksResult<()> {
         if matches!(req.operation, DsqpOperation::Insert | DsqpOperation::Update) {
             self.sm3_integrity_hash(req);
-        }
-        if matches!(
-            req.operation,
-            DsqpOperation::Delete | DsqpOperation::Actuate | DsqpOperation::Backup
-        ) {
-            self.sm9_signature_verify(req)?;
         }
         Ok(())
     }
@@ -94,52 +181,5 @@ impl DsqpExecutor {
                 "CryptoGuard SM3 完整性校验已执行"
             );
         }
-    }
-
-    /// SM9 签名验证
-    fn sm9_signature_verify(&self, req: &DsqpRequest) -> PksResult<()> {
-        let guard = match self.crypto_guard.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => {
-                tracing::error!("CRYPTO_GUARD 锁中毒，恢复并继续 SM9 签名验证");
-                poisoned.into_inner()
-            }
-        };
-        if let Some(ref crypto) = *guard {
-            let payload = format!(
-                "{}|{}|{}",
-                req.operation,
-                req.table,
-                req.trace_id.as_deref().unwrap_or("")
-            );
-            match crypto.sm9_sign(payload.as_bytes()) {
-                Ok(sig) => {
-                    let verified = crypto.sm9_verify(&sig, payload.as_bytes()).unwrap_or(false);
-                    tracing::debug!(
-                        table = %req.table,
-                        op = %req.operation,
-                        verified,
-                        "A57: SM9 sign/verify executed"
-                    );
-                    if !verified {
-                        return Err(crate::error::PksError::PermissionDenied(
-                            "SM9 verification failed".into(),
-                        ));
-                    }
-                }
-                Err(_) => {
-                    // EXEC-002 修复：签名不可用时 fail-closed（拒绝），不再静默放行
-                    tracing::error!(
-                        table = %req.table,
-                        op = %req.operation,
-                        "A57: SM9 签名不可用（G2/Fp2 点模型未实现），拒绝请求（fail-closed）"
-                    );
-                    return Err(crate::error::PksError::PermissionDenied(
-                        "SM9 签名服务不可用，请求被拒绝（fail-closed）".into(),
-                    ));
-                }
-            }
-        }
-        Ok(())
     }
 }

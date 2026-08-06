@@ -212,7 +212,17 @@ impl TableProvider for PksTableProvider {
         let count = rows.len() as u64;
 
         // 4. Overwrite 语义：先清空（PKS 无 truncate-by-key，用 scan+delete 兜底）
+        // 不可变表保护（第二层防御）：__audit_log 等表禁止 Overwrite（会先 truncate）。
         if matches!(insert_op, InsertOp::Overwrite) {
+            if crate::protocol::system_tables::is_immutable_table(&self.table) {
+                return Err(DataFusionError::External(
+                    format!(
+                        "表 '{}' 为不可变系统表，禁止 INSERT OVERWRITE（会触发清空）",
+                        self.table
+                    )
+                    .into(),
+                ));
+            }
             self.truncate_table()?;
         }
 
@@ -236,6 +246,12 @@ impl TableProvider for PksTableProvider {
         state: &dyn Session,
         filters: Vec<Expr>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
+        // 不可变表保护（第二层防御）
+        if crate::protocol::system_tables::is_immutable_table(&self.table) {
+            return Err(DataFusionError::External(
+                format!("表 '{}' 为不可变系统表，禁止 DELETE", self.table).into(),
+            ));
+        }
         // filters → 行 → 取每行主键（row.key）→ storage.delete
         let push_filters = build_push_filters(&filters);
         let rows = if !push_filters.is_empty() {
@@ -268,6 +284,12 @@ impl TableProvider for PksTableProvider {
         assignments: Vec<(String, Expr)>,
         filters: Vec<Expr>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
+        // 不可变表保护（第二层防御）
+        if crate::protocol::system_tables::is_immutable_table(&self.table) {
+            return Err(DataFusionError::External(
+                format!("表 '{}' 为不可变系统表，禁止 UPDATE", self.table).into(),
+            ));
+        }
         // assignments → HashMap<列, 新值>（仅字面量）
         let mut updates: HashMap<String, serde_json::Value> = HashMap::new();
         for (col, expr) in &assignments {
@@ -324,6 +346,12 @@ impl TableProvider for PksTableProvider {
 
     /// TRUNCATE：清空全表。
     async fn truncate(&self, state: &dyn Session) -> Result<Arc<dyn ExecutionPlan>> {
+        // 不可变表保护（第二层防御）
+        if crate::protocol::system_tables::is_immutable_table(&self.table) {
+            return Err(DataFusionError::External(
+                format!("表 '{}' 为不可变系统表，禁止 TRUNCATE", self.table).into(),
+            ));
+        }
         let count = self.storage.count(&self.table).unwrap_or(0) as u64;
         self.truncate_table()?;
         Ok(count_plan(state, count).await?)

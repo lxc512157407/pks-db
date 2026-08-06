@@ -1731,6 +1731,7 @@ where
                 rows_affected: 0,
                 trace_id: None,
                 ip: None,
+                extend: None,
             },
         );
     }
@@ -1792,6 +1793,7 @@ fn audit_import(
             rows_affected: rows,
             trace_id: None,
             ip: None,
+            extend: None,
         },
     );
 }
@@ -1819,6 +1821,7 @@ fn audit_localize(
             rows_affected: rows,
             trace_id: None,
             ip: None,
+            extend: None,
         },
     );
 }

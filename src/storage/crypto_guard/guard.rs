@@ -81,11 +81,12 @@ impl CryptoGuard {
 
     /// 从种子创建确定性加密守卫
     ///
-    /// SM2 私钥 = SM3(seed || "sm2"), SM9 私钥 = SM3(seed || "sm9")
+    /// 使用 GM/T 0009 标准 KDF（计数器模式 SM3）从种子派生 SM2/SM9 私钥，
     /// 确保相同种子始终产生相同密钥对，避免 save/load 密钥不一致。
+    /// KDF 包含全零块检测，比单轮 SM3 更安全（防 hash-to-all-zero 退化）。
     pub fn from_seed(seed: &[u8]) -> PksResult<Self> {
-        let sm2_priv = Sm3Hash::hash(&[seed, b"sm2"].concat());
-        let sm9_priv = Sm3Hash::hash(&[seed, b"sm9"].concat());
+        let sm2_priv = crate::crypto::kdf::kdf(&[seed, b"sm2"].concat(), 32)?;
+        let sm9_priv = crate::crypto::kdf::kdf(&[seed, b"sm9"].concat(), 32)?;
         let sm9_master = Sm9MasterKey::from_private_key(&sm9_priv)?;
         let key_ring = Self::new_key_ring(0, &sm9_master);
         Ok(Self {

@@ -296,6 +296,7 @@ impl DsqpExecutor {
                     rows_affected: response.data.len() as u64,
                     trace_id: req.trace_id.as_deref(),
                     ip: None,
+                    extend: None,
                 },
             ) {
                 tracing::error!(

@@ -484,6 +484,7 @@ fn audit_export(
             rows_affected: rows,
             trace_id: None,
             ip: None,
+            extend: None,
         },
     );
 }

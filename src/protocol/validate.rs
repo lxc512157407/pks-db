@@ -32,6 +32,16 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
     // 在 dispatch 层统一拦截，比在每个 `format!` 调用点分散校验更可靠。
     if !req.table.is_empty() {
         validate_table_name(&req.table)?;
+        // 不可变系统表保护（第一层防御）：__audit_log 等表只允许 Select/Insert/BulkInsert。
+        // 覆盖所有 DSQP 操作（含 Forget 直删路径），在 route_operation 之前统一拦截。
+        if super::system_tables::is_immutable_table(&req.table)
+            && !super::system_tables::is_op_allowed_on_immutable(&req.operation)
+        {
+            return Err(crate::error::PksError::PermissionDenied(format!(
+                "表 '{}' 为不可变系统表（append-only），禁止 {:?} 操作（仅允许 select/insert）",
+                req.table, req.operation
+            )));
+        }
     }
     // VAL1：绝对上限兜底 — 即使调用方传入 u64::MAX，也按 ABSOLUTE_MAX_LIMIT 截断
     let effective_limit = max_limit.min(ABSOLUTE_MAX_LIMIT);

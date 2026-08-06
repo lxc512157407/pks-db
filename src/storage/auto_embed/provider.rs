@@ -258,7 +258,8 @@ impl RemoteProvider {
         use serde_json::json;
 
         // A-76 + A4：SSRF 防护——文本校验 + DNS 解析复检（堵 DNS rebinding）
-        crate::net_guard::resolve_and_validate(&self.config.endpoint).map_err(|e| e.to_string())?;
+        // 🟠-1：resolve_and_validate 返回解析地址，reqwest 场景暂未 pinning。
+        let _safe_addrs = crate::net_guard::resolve_and_validate(&self.config.endpoint).map_err(|e| e.to_string())?;
 
         let body = json!({
             "input": text,

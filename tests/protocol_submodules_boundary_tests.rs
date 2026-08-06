@@ -17,7 +17,7 @@ use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use pks_db::protocol::audit_log::{AuditEntry, AuditLogBuffer};
+use pks_db::protocol::audit_log::AuditEntry;
 use pks_db::protocol::audit_log_helpers::{is_leap_year, unix_to_utc};
 use pks_db::protocol::event::{ChangeEvent, ChangeEventType};
 use pks_db::protocol::operation::DsqpOperation;
@@ -26,7 +26,7 @@ use pks_db::protocol::response_batch::{DsqpBatchTransaction, DsqpInteractiveTran
 use pks_db::protocol::response_warning::DsqpWarning;
 
 // ===========================================================================
-// audit_log.rs — AuditEntry / AuditLogBuffer 边界
+// audit_log.rs — AuditEntry 边界
 // ===========================================================================
 
 /// AuditEntry 的 rows_affected 取 u64::MAX 时应通过 serde 往返完整保留。
@@ -43,6 +43,7 @@ fn audit_entry_preserves_max_rows_affected_through_serde() {
         rows_affected: u64::MAX,
         trace_id: Some("trace-1".into()),
         ip: Some("10.0.0.1".into()),
+        extend: None,
     };
 
     // Act
@@ -72,6 +73,7 @@ fn audit_entry_preserves_empty_string_and_none_fields_through_serde() {
         rows_affected: 0,
         trace_id: None,
         ip: None,
+        extend: None,
     };
 
     // Act
@@ -102,6 +104,7 @@ fn audit_entry_clone_is_independent_from_original() {
         rows_affected: 5,
         trace_id: None,
         ip: None,
+        extend: None,
     };
 
     // Act — 克隆后修改副本的字符串与数字字段
@@ -132,6 +135,7 @@ fn audit_entry_debug_output_contains_key_fields() {
         rows_affected: 0,
         trace_id: None,
         ip: None,
+        extend: None,
     };
 
     // Act
@@ -160,6 +164,7 @@ fn audit_entry_preserves_unicode_and_control_chars_in_strings() {
         rows_affected: 0,
         trace_id: Some(raw.into()),
         ip: None,
+        extend: None,
     };
 
     // Act
@@ -169,55 +174,6 @@ fn audit_entry_preserves_unicode_and_control_chars_in_strings() {
     // Assert — 特殊字符原样往返
     assert_eq!(parsed.agent_id, raw, "Unicode/控制字符应原样保留");
     assert_eq!(parsed.trace_id.as_deref(), Some(raw));
-}
-
-/// AuditLogBuffer::new() 默认容量应为 10000 且初始状态为空。
-#[test]
-fn audit_log_buffer_new_defaults_to_capacity_10000_and_empty() {
-    // Act
-    let buf = AuditLogBuffer::new();
-
-    // Assert
-    assert_eq!(buf.capacity, 10000, "默认容量应为 10000");
-    assert_eq!(buf.len(), 0, "新缓冲区长度应为 0");
-    assert!(buf.is_empty(), "新缓冲区应为空");
-    assert!(buf.recent(10).is_empty(), "空缓冲区 recent 应返回空");
-}
-
-/// AuditLogBuffer::filter_by_table 用空串过滤时应匹配 table 为空的条目。
-#[test]
-fn audit_log_buffer_filter_by_table_empty_string_matches_empty_table_entries() {
-    // Arrange — 一条 table 为空、一条 table 非空
-    let mut buf = AuditLogBuffer::new();
-    buf.push(make_audit_entry("t1", "real_table"));
-    buf.push(make_audit_entry("t2", ""));
-
-    // Act — 用空串过滤
-    let result = buf.filter_by_table("", 100);
-
-    // Assert — 仅匹配 table 为空的条目
-    assert_eq!(result.len(), 1, "空串应只匹配 table 为空的条目");
-    assert_eq!(result[0].agent_id, "t2");
-}
-
-/// AuditLogBuffer::recent(1) 应只返回最新一条。
-#[test]
-fn audit_log_buffer_recent_limit_one_returns_latest_only() {
-    // Arrange
-    let mut buf = AuditLogBuffer::new();
-    buf.push(make_audit_entry("first", "t"));
-    buf.push(make_audit_entry("second", "t"));
-    buf.push(make_audit_entry("third", "t"));
-
-    // Act
-    let result = buf.recent(1);
-
-    // Assert — 倒序，limit=1 取最新（最后写入的 third）
-    assert_eq!(result.len(), 1);
-    assert_eq!(
-        result[0].agent_id, "third",
-        "recent(1) 应返回最新写入的条目"
-    );
 }
 
 // ===========================================================================
@@ -540,7 +496,7 @@ fn dry_run_result_valid_true_ignores_non_empty_errors() {
 #[test]
 fn dry_run_result_invalid_empty_errors_uses_generic_fallback_message() {
     // Act
-    let resp = DsqpResponse::dry_run_result(false, vec![], vec![]), "test_table");
+    let resp = DsqpResponse::dry_run_result(false, vec![], vec![], "test_table");
 
     // Assert
     let error_msg = resp.error.as_ref().expect("应有兜底错误消息");
@@ -690,21 +646,6 @@ proptest! {
 // ===========================================================================
 // 辅助函数
 // ===========================================================================
-
-/// 构造一条 AuditEntry 测试夹具。
-fn make_audit_entry(agent_id: &str, table: &str) -> AuditEntry {
-    AuditEntry {
-        timestamp: "2026-07-01T00:00:00.000Z".into(),
-        agent_id: agent_id.into(),
-        operation: "insert".into(),
-        table: table.into(),
-        filters: json!({}),
-        result: "success".into(),
-        rows_affected: 1,
-        trace_id: None,
-        ip: None,
-    }
-}
 
 /// 断言字符串同时包含两个子串（用于 Debug 输出的宽松匹配）。
 fn debug_err_contains_both(s: &str, a: &str, b: &str) -> bool {

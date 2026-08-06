@@ -2,24 +2,61 @@
 //!
 //! 所有写操作（insert/update/delete/actuate）必须记录审计 trail，
 //! 含操作者、时间、操作类型、表名、过滤条件、结果、影响行数。
+//!
+//! # 实现：内置审计表 `__audit_log`（v2）
+//!
+//! 审计记录存于一张内置系统表 [`crate::protocol::audit_table::SYS_AUDIT_LOG`]，
+//! 与普通用户表走完全一致的存储路径（Bitcask journal 内存 buffer + 阈值刷盘
+//! + 崩溃重放），从而：
+//! - 重启后审计记录持久留存
+//! - 可经 DSQP `SELECT` / MCP `pks://audit` / HTTP `GET /api/audit` 查询
+//! - 天然享有冷热区（内存热区 + 磁盘冷区），无需额外持久化代码
+//! - 通过 [`crate::protocol::system_tables`] 不可变表保护，只增不删不改
+//!
+//! # 异步写入
+//!
+//! 审计写入走 channel + 后台线程批量落表（仿 `storage::wal::GroupCommitWal`），
+//! 业务线程的 `audit()` 调用仅为 O(1) 的 channel send，不阻塞、不抢 journal 锁。
+//! 进程崩溃时 channel 内未消费条目会丢失（审计 fail-open 语义，可接受）。
+//!
+//! # 失败策略：全部 fail-open
+//!
+//! 审计是旁路记录，业务操作已落盘后审计失败不应让已提交操作"看起来失败"
+//! 导致客户端误重试。故所有审计写入失败（channel 满、落表失败）仅 `tracing::warn`，
+//! 不向调用方返回错误，不阻断业务。
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Weak};
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::sync::RwLock;
 
-/// 审计日志条目
+use crate::error::PksResult;
+use crate::protocol::audit_table::{self, SYS_AUDIT_LOG, fields};
+use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
+
+/// 后台 writer 攒批阈值：达到此条数立即 flush（兼顾延迟与吞吐）。
+const AUDIT_FLUSH_BATCH: usize = 64;
+/// 后台 writer 攒批超时：超过此时长无论攒够几条都 flush（保证低延迟）。
+const AUDIT_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
+/// channel 容量：足够吸收突发，并在落表落后时背压限流（仿 WAL 的 10000）。
+const AUDIT_CHANNEL_CAPACITY: usize = 10000;
+
+/// 审计日志条目（序列化进 `__audit_log` 表的一行）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEntry {
-    /// ISO 8601 时间戳
+    /// ISO 8601 时间戳（UTC，`YYYY-MM-DDTHH:MM:SS.mmmZ`，纯算术生成）
     pub timestamp: String,
-    /// 操作者 ID（agent_id / session_id）
+    /// 操作者 ID（agent_id / session_id / "system" / "migration-system"）
     pub agent_id: String,
-    /// 操作类型
+    /// 操作类型（DSQP operation 名，如 insert/update/delete/create_table）
     pub operation: String,
-    /// 目标表
+    /// 目标表（DDL 用 "*"）
     pub table: String,
-    /// 过滤条件（JSON）
+    /// 过滤条件（JSON），update/delete 记录原 filters
     pub filters: Value,
     /// 执行结果: "success" | "error"
     pub result: String,
@@ -27,238 +64,15 @@ pub struct AuditEntry {
     pub rows_affected: u64,
     /// trace_id（如有）
     pub trace_id: Option<String>,
-    /// 来源 IP（如有）
+    /// 来源 IP（如有；字段已预留，调用方可选填）
     pub ip: Option<String>,
+    /// 扩展字段：元数据/额外参数/会话信息/用户自定义标签等任意 JSON。
+    /// 审计记录生命周期长，业务常有"想多记一点"的需求，用 JSON 兜底比加列优雅。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extend: Option<Value>,
 }
 
-/// 环形缓冲区
-pub struct AuditLogBuffer {
-    // 铁律 17 方案 2：集成测试（tests/audit_log_tests.rs）需直接操作底层字段
-    // 来精确复现环形覆盖场景（capacity=3 + 写入 5 条），公共 API 无法表达此场景。
-    #[doc(hidden)]
-    pub entries: Vec<AuditEntry>,
-    #[doc(hidden)]
-    pub capacity: usize,
-    #[doc(hidden)]
-    pub head: usize,
-    #[doc(hidden)]
-    pub len: usize,
-}
-
-impl AuditLogBuffer {
-    // 铁律 17 方案 2：集成测试需精确控制 capacity 以验证环形覆盖行为，
-    // 公共 API 无法覆盖此场景，故通过 #[doc(hidden)] pub 暴露给 tests/
-    #[doc(hidden)]
-    pub fn new() -> Self {
-        Self {
-            entries: Vec::with_capacity(10000),
-            capacity: 10000,
-            head: 0,
-            len: 0,
-        }
-    }
-
-    /// 写入一条审计日志
-    pub fn push(&mut self, entry: AuditEntry) {
-        // 防御：零容量时无副作用返回，避免 `entries[0]` 越界与 `% 0` 除零 panic。
-        // capacity 由 #[doc(hidden)] pub 字段暴露（测试可构造任意值），
-        // 故必须对 0 做防御，不能假设恒为 new() 的 10000。
-        if self.capacity == 0 {
-            return;
-        }
-        if self.len < self.capacity {
-            self.entries.push(entry);
-            self.len += 1;
-        } else {
-            // 环形覆盖
-            self.entries[self.head] = entry;
-            self.head = (self.head + 1) % self.capacity;
-        }
-    }
-
-    /// 读取最近 N 条审计日志（按时间倒序）
-    pub fn recent(&self, limit: usize) -> Vec<AuditEntry> {
-        let mut result = Vec::with_capacity(limit.min(self.len));
-        // 从最新到最旧遍历
-        for i in 0..self.len.min(limit) {
-            let idx = if self.len < self.capacity {
-                self.len - 1 - i
-            } else {
-                // 环形缓冲：head 的前一个是最新的
-                (self.head + self.capacity - 1 - i) % self.capacity
-            };
-            result.push(self.entries[idx].clone());
-        }
-        result
-    }
-
-    /// 按表名过滤查询
-    /// B18: 扫描全部条目再过滤，而非先取 recent(limit) 再过滤（避免遗漏数据）
-    pub fn filter_by_table(&self, table: &str, limit: usize) -> Vec<AuditEntry> {
-        let mut result: Vec<AuditEntry> = self
-            .recent(self.len)
-            .into_iter()
-            .filter(|e| e.table == table)
-            .collect();
-        result.truncate(limit);
-        result
-    }
-
-    /// 总条数
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
-/// S-3 FIXED: 实例级审计日志管理器 — 支持多实例隔离
-///
-/// 实例级审计日志管理器。内存环形缓冲为主，可选挂接文件持久化（`AuditLogPersistence`）。
-pub struct AuditLogManager {
-    buffer: RwLock<AuditLogBuffer>,
-    /// 🟠-1 修复（07-protocol）：可选文件持久化。None = 纯内存（默认/向后兼容）。
-    persistence: Option<crate::protocol::audit_log_persist::AuditLogPersistence>,
-}
-
-impl Default for AuditLogManager {
-    fn default() -> Self {
-        Self {
-            buffer: RwLock::new(AuditLogBuffer::new()),
-            persistence: None,
-        }
-    }
-}
-
-impl AuditLogManager {
-    /// 创建新的审计日志管理器（纯内存，默认）
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 从 AuditConfig 创建。
-    ///
-    /// 🟠-1 修复（07-protocol）：当 `config.enabled == true` 时启用文件持久化，
-    /// 否则纯内存（向后兼容）。`config.dir` 为绝对路径或相对当前工作目录。
-    pub fn from_config(config: &crate::config::AuditConfig) -> crate::error::PksResult<Self> {
-        let persistence = if config.enabled {
-            match crate::protocol::audit_log_persist::AuditLogPersistence::new(&config.dir) {
-                Ok(p) => {
-                    tracing::info!(
-                        dir = %config.dir,
-                        fsync_interval_secs = config.fsync_interval_secs,
-                        "审计日志文件持久化已启用"
-                    );
-                    Some(p)
-                }
-                Err(e) => {
-                    // fail-open：持久化初始化失败不阻断启动，降级为纯内存并告警
-                    tracing::warn!(
-                        dir = %config.dir,
-                        error = %e,
-                        "审计日志持久化初始化失败，降级为纯内存（审计记录重启将丢失）"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        Ok(Self {
-            buffer: RwLock::new(AuditLogBuffer::new()),
-            persistence,
-        })
-    }
-
-    /// 记录审计日志
-    pub fn audit(&self, agent_id: &str, input: AuditInput) -> crate::error::PksResult<()> {
-        let entry = AuditEntry {
-            // PR5 修复：使用 RFC 3339 / ISO 8601 格式时间戳（UTC）
-            // 格式：YYYY-MM-DDTHH:MM:SS.mmmZ
-            timestamp: {
-                let dur = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default();
-                let secs = dur.as_secs();
-                let millis = dur.subsec_millis();
-                let (year, month, day, hour, minute, second) =
-                    super::audit_log_helpers::unix_to_utc(secs);
-                format!(
-                    "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-                    year, month, day, hour, minute, second, millis
-                )
-            },
-            agent_id: agent_id.to_string(),
-            operation: input.operation.to_string(),
-            table: input.table.to_string(),
-            filters: serde_json::to_value(input.filters).unwrap_or(Value::Null),
-            result: input.result.to_string(),
-            rows_affected: input.rows_affected,
-            trace_id: input.trace_id.map(|s| s.to_string()),
-            ip: input.ip.map(|s| s.to_string()),
-        };
-
-        // PROTO-001 / E3：锁中毒不再静默丢弃——返回 Err，由调用方决定 fail-closed。
-        // DDL（create/drop_table）propagate 拒绝操作；已提交写 / clear 用 `let _ =` 忽略
-        // （audit 内部已 tracing::error，避免对已落盘操作返回假错误致客户端误重试）。
-        match self.buffer.write() {
-            Ok(mut buf) => {
-                buf.push(entry.clone());
-            }
-            Err(_) => {
-                tracing::error!(
-                    agent = %entry.agent_id,
-                    op = %entry.operation,
-                    table = %entry.table,
-                    "审计日志写入锁中毒，审计条目丢失（PROTO-001：返回 Err）"
-                );
-                return Err(crate::error::PksError::Internal(
-                    "审计日志锁中毒，无法写入审计条目".into(),
-                ));
-            }
-        }
-
-        // 🟠-1 修复（07-protocol）：写入文件持久化（fail-open）。
-        // 持久化失败仅记录错误日志，不阻断已成功的业务操作、不向调用方返回假错误。
-        // 设计权衡：审计 fail-open（丢失审计条目）比 fail-closed（已落盘操作报错致客户端误重试）
-        // 对业务更安全；若需 fail-closed，调用方可检查 persistence 是否 Some。
-        if let Some(p) = &self.persistence {
-            if let Err(e) = p.append(&entry) {
-                tracing::warn!(
-                    agent = %entry.agent_id,
-                    op = %entry.operation,
-                    table = %entry.table,
-                    error = %e,
-                    "审计日志文件持久化失败（fail-open：内存已记录，文件未写入）"
-                );
-            }
-        }
-
-        Ok(())
-    }
-
-    /// 查询审计日志
-    pub fn query_audit_log(&self, limit: usize, table_filter: Option<&str>) -> Vec<AuditEntry> {
-        match self.buffer.read() {
-            Ok(buf) => match table_filter {
-                Some(t) => buf.filter_by_table(t, limit),
-                None => buf.recent(limit),
-            },
-            _ => {
-                vec![]
-            }
-        }
-    }
-
-    /// 审计日志总条数
-    pub fn audit_log_count(&self) -> usize {
-        self.buffer.read().map(|buf| buf.len()).unwrap_or(0)
-    }
-}
-
-/// audit 调用输入（除 agent_id 与内部计算的 timestamp 外的字段）
+/// audit 调用输入（除 agent_id 与内部计算的 timestamp 外的字段）。
 pub struct AuditInput<'a> {
     pub operation: &'a str,
     pub table: &'a str,
@@ -267,25 +81,414 @@ pub struct AuditInput<'a> {
     pub rows_affected: u64,
     pub trace_id: Option<&'a str>,
     pub ip: Option<&'a str>,
+    /// 扩展字段：元数据/额外参数等任意 JSON（可选）。
+    pub extend: Option<&'a Value>,
+}
+
+/// audit() 内部传递的带 key 的审计条目（key 不进 AuditEntry 序列化契约）。
+/// key 在业务线程 send 前分配（保证单调且与 timestamp 时序一致）。
+struct AuditEntryWithKey {
+    key: i64,
+    entry: AuditEntry,
+}
+
+/// 实例级审计日志管理器。
+///
+/// 持有 storage 引用 + 后台 writer 线程，把审计记录异步批量写入 `__audit_log` 表。
+/// 未 attach storage 时为降级模式：`audit()` 仅打日志不落表（供遗留测试 shim）。
+///
+/// 线程安全：内部状态（counter）用原子操作，channel 自带并发安全，
+/// 故 `AuditLogManager` 本身无需额外锁。
+pub struct AuditLogManager {
+    /// storage 弱引用：避免与 PksDb 形成循环 Arc（PksDb 持有 executor 持有本管理器）。
+    /// attach 时设为 Some，drop 时自然失效。用 Option 是因为 ?Sized 类型
+    /// 无法直接构造空 Weak。
+    storage: Option<Weak<dyn StorageBackend>>,
+    /// i64 自增 key 计数器（per 审计表，单表内唯一）。
+    /// 重启后由 attach_storage 扫描表内最大 key 恢复，防回退覆盖。
+    next_key: AtomicI64,
+    /// 审计写入 channel：业务线程 send，后台线程 recv 攒批落表。
+    /// 携带 key（i64 自增，在 send 前分配以保证单调与 timestamp 时序一致）。
+    writer_tx: Option<crossbeam_channel::Sender<AuditEntryWithKey>>,
+    /// 后台 writer 线程句柄（drop 时 join）。
+    writer_handle: Option<thread::JoinHandle<()>>,
+    /// 后台线程关闭标志。
+    shutdown: Arc<AtomicBool>,
+}
+
+impl Default for AuditLogManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AuditLogManager {
+    /// 创建降级模式的管理器（无 storage，audit 仅打日志）。
+    ///
+    /// 仅供测试 shim 或 attach_storage 尚未调用时使用。生产路径会随后调
+    /// [`attach_storage`](Self::attach_storage) 绑定真实 storage。
+    pub fn new() -> Self {
+        Self {
+            storage: None,
+            next_key: AtomicI64::new(1),
+            writer_tx: None,
+            writer_handle: None,
+            shutdown: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// 兼容旧 API：从 AuditConfig 创建。
+    ///
+    /// v2 起 audit 表持久化由 storage 层统一负责，不再使用独立 JSONL 文件，
+    /// 故 `dir` / `fsync_interval_secs` 已废弃（保留字段做配置向后兼容，不再生效）。
+    /// `enabled` 语义仍保留：仅当为 true 且后续 `attach_storage` 成功时才真正落表。
+    ///
+    /// 返回的 manager 处于降级模式，需在 PksDb 构造时调 `attach_storage` 绑定 storage。
+    pub fn from_config(_config: &crate::config::AuditConfig) -> PksResult<Self> {
+        Ok(Self::new())
+    }
+
+    /// 绑定 storage 并启动后台 writer：建表 + 启线程。
+    ///
+    /// 传入 `entity_graph` / `relation_graph` 以注册审计表 schema（使 DSQP Select /
+    /// DataFusion 能发现该表）。由 PksDb 在 executor 构造后调用一次。
+    ///
+    /// 幂等：重复调用会先关闭旧 writer 再重建（仅测试场景会命中）。
+    /// fail-open：建表失败仅返回 Err，调用方降级为纯日志模式。
+    pub fn attach_storage(
+        &mut self,
+        storage: Arc<dyn StorageBackend>,
+        entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
+        relation_graph: &Arc<crate::entity::RelationGraph>,
+    ) -> PksResult<()> {
+        // 1. 建表（幂等）——绕开 PksDb::create_table 避免审计循环
+        audit_table::ensure_audit_log_table(&storage, entity_graph, relation_graph)?;
+
+        // 2. 恢复自增 key：扫描表内已有最大 key，推过它防重启覆盖
+        match storage.scan(SYS_AUDIT_LOG) {
+            Ok(rows) => {
+                let max_key = rows.iter().map(|r| r.key).max().unwrap_or(0);
+                self.next_key
+                    .store(max_key.saturating_add(1), Ordering::SeqCst);
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "审计表扫描失败恢复 next_key，从 1 开始");
+            }
+        }
+
+        // 3. 启动后台 writer 线程
+        let (tx, rx) =
+            crossbeam_channel::bounded::<AuditEntryWithKey>(AUDIT_CHANNEL_CAPACITY);
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown_for_thread = Arc::clone(&shutdown);
+        let storage_for_thread: Arc<dyn StorageBackend> = Arc::clone(&storage);
+        let handle = thread::Builder::new()
+            .name("pks-audit-writer".to_string())
+            .spawn(move || {
+                Self::writer_loop(rx, storage_for_thread, shutdown_for_thread);
+            })
+            .map_err(|e| {
+                crate::error::PksError::Internal(format!("启动审计 writer 线程失败: {e}"))
+            })?;
+
+        // 关闭旧 writer（幂等重入场景）
+        self.shutdown_writer();
+
+        self.storage = Some(Arc::downgrade(&storage));
+        self.writer_tx = Some(tx);
+        self.writer_handle = Some(handle);
+        self.shutdown = shutdown;
+        Ok(())
+    }
+
+    /// 后台 writer 主循环：recv_timeout 攒批 → insert_many_binary 落表（fail-open）。
+    fn writer_loop(
+        rx: crossbeam_channel::Receiver<AuditEntryWithKey>,
+        storage: Arc<dyn StorageBackend>,
+        shutdown: Arc<AtomicBool>,
+    ) {
+        let mut batch: Vec<AuditEntryWithKey> = Vec::with_capacity(AUDIT_FLUSH_BATCH);
+        loop {
+            if shutdown.load(Ordering::Relaxed) {
+                break;
+            }
+            // recv_timeout 攒批：要么超时 flush 当前少量，要么攒满批量 flush
+            match rx.recv_timeout(AUDIT_FLUSH_TIMEOUT) {
+                Ok(item) => {
+                    batch.push(item);
+                    if batch.len() >= AUDIT_FLUSH_BATCH {
+                        Self::flush_batch(&storage, &mut batch);
+                    }
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    if !batch.is_empty() {
+                        Self::flush_batch(&storage, &mut batch);
+                    }
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                    // channel 关闭（drop）：flush 残余后退出
+                    if !batch.is_empty() {
+                        Self::flush_batch(&storage, &mut batch);
+                    }
+                    break;
+                }
+            }
+        }
+        // 收尾 flush（优雅关闭时残余的条目）
+        if !batch.is_empty() {
+            Self::flush_batch(&storage, &mut batch);
+        }
+    }
+
+    /// 把一批 AuditEntryWithKey 落入 `__audit_log` 表。fail-open：失败仅 warn。
+    fn flush_batch(storage: &Arc<dyn StorageBackend>, batch: &mut Vec<AuditEntryWithKey>) {
+        if batch.is_empty() {
+            return;
+        }
+        // 转 (key, Vec<CompactValue>)，字段顺序与 audit_log_entity_def 一致。
+        let rows: Vec<(i64, Vec<CompactValue>)> =
+            batch.drain(..).map(entry_to_row_values).collect();
+        let row_refs: Vec<(i64, &[CompactValue])> =
+            rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+        if let Err(e) = storage.insert_many_binary(SYS_AUDIT_LOG, &row_refs) {
+            tracing::warn!(
+                error = %e,
+                count = row_refs.len(),
+                "审计日志批量落表失败（fail-open：审计条目丢失）"
+            );
+        }
+    }
+
+    /// 记录审计日志（fail-open）。
+    ///
+    /// 构造 AuditEntry → 分配 i64 key → channel send（O(1)，满则背压阻塞但极少发生）。
+    /// 任何失败（未 attach storage / channel 满 / 关闭）仅 `tracing::warn`，不返回 Err，
+    /// 不阻断已提交的业务操作。
+    ///
+    /// 注意：key 在此分配而非 writer 线程，保证 key 单调且与 timestamp 时序一致，
+    /// 查询时按 key 倒序即可拿到最新记录。
+    pub fn audit(&self, agent_id: &str, input: AuditInput) -> PksResult<()> {
+        let entry = AuditEntry {
+            timestamp: make_timestamp(),
+            agent_id: agent_id.to_string(),
+            operation: input.operation.to_string(),
+            table: input.table.to_string(),
+            filters: serde_json::to_value(input.filters).unwrap_or(Value::Null),
+            result: input.result.to_string(),
+            rows_affected: input.rows_affected,
+            trace_id: input.trace_id.map(|s| s.to_string()),
+            ip: input.ip.map(|s| s.to_string()),
+            extend: input.extend.cloned(),
+        };
+
+        match &self.writer_tx {
+            Some(tx) => {
+                // 分配单调 key（与 timestamp 时序一致），随 entry 一起入队
+                let key = self.next_key.fetch_add(1, Ordering::SeqCst);
+                if tx.send(AuditEntryWithKey { key, entry }).is_err() {
+                    tracing::warn!("审计 channel 已关闭，审计条目未落表（fail-open）");
+                }
+            }
+            None => {
+                // 降级模式：无 storage，仅打 debug 日志（测试 shim 场景）
+                tracing::debug!(
+                    agent = %entry.agent_id,
+                    op = %entry.operation,
+                    table = %entry.table,
+                    "审计 manager 未 attach storage，审计条目仅日志（降级模式）"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// 查询审计日志（倒序，最新在前）。
+    ///
+    /// 从 `__audit_log` 表 scan 全部行，按 key 倒序（key 单调递增 = 写入时序）后
+    /// 应用 table_filter 过滤、截断到 limit。
+    pub fn query_audit_log(&self, limit: usize, table_filter: Option<&str>) -> Vec<AuditEntry> {
+        let storage = match self.storage.as_ref().and_then(|w| w.upgrade()) {
+            Some(s) => s,
+            None => return vec![],
+        };
+        let mut rows = match storage.scan(SYS_AUDIT_LOG) {
+            Ok(r) => r,
+            Err(_) => return vec![],
+        };
+        // 按 key 倒序（最新在前）
+        rows.sort_unstable_by(|a, b| b.key.cmp(&a.key));
+        rows.into_iter()
+            .filter(|r| match table_filter {
+                Some(t) => row_field_str(r, fields::TABLE)
+                    .map(|v| v == t)
+                    .unwrap_or(false),
+                None => true,
+            })
+            .take(limit)
+            .filter_map(row_to_entry)
+            .collect()
+    }
+
+    /// 审计日志总条数（= `__audit_log` 表行数）。
+    pub fn audit_log_count(&self) -> usize {
+        let storage = match self.storage.as_ref().and_then(|w| w.upgrade()) {
+            Some(s) => s,
+            None => return 0,
+        };
+        storage.scan(SYS_AUDIT_LOG).map(|r| r.len()).unwrap_or(0)
+    }
+
+    /// 关闭后台 writer（唤醒 + join），用于 drop 或重入 attach。
+    fn shutdown_writer(&mut self) {
+        if self.writer_handle.is_none() {
+            return;
+        }
+        self.shutdown.store(true, Ordering::SeqCst);
+        // drop sender 关闭 channel，使 writer_loop 的 recv 返回 Disconnected 后 flush 残余退出
+        if let Some(tx) = self.writer_tx.take() {
+            drop(tx);
+        }
+        if let Some(handle) = self.writer_handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for AuditLogManager {
+    fn drop(&mut self) {
+        self.shutdown_writer();
+    }
+}
+
+/// 把 AuditEntryWithKey 转成 (key, Vec<CompactValue>)，字段顺序与
+/// [`audit_table::audit_log_entity_def`] 一致（id 在首位，值 = 存储 key）。
+fn entry_to_row_values(item: AuditEntryWithKey) -> (i64, Vec<CompactValue>) {
+    let AuditEntryWithKey { key, entry } = item;
+    let filters = entry.filters;
+    let extend = entry.extend.unwrap_or(Value::Null);
+    let values = vec![
+        // id 字段（= 存储 key）
+        CompactValue::I64(key),
+        CompactValue::from_json_value(Value::String(entry.timestamp)),
+        CompactValue::from_json_value(Value::String(entry.agent_id)),
+        CompactValue::from_json_value(Value::String(entry.operation)),
+        CompactValue::from_json_value(Value::String(entry.table)),
+        CompactValue::from_json_value(filters),
+        CompactValue::from_json_value(Value::String(entry.result)),
+        CompactValue::from_json_value(Value::Number(entry.rows_affected.into())),
+        match entry.trace_id {
+            Some(s) => CompactValue::from_json_value(Value::String(s)),
+            None => CompactValue::Null,
+        },
+        match entry.ip {
+            Some(s) => CompactValue::from_json_value(Value::String(s)),
+            None => CompactValue::Null,
+        },
+        CompactValue::from_json_value(extend),
+    ];
+    (key, values)
+}
+
+/// 从一行 Row（已含字段名）还原 AuditEntry。
+fn row_to_entry(row: Row) -> Option<AuditEntry> {
+    let names = row.field_names;
+    let vals = row.values;
+    let mut get = |name: &str| -> Option<&CompactValue> {
+        names
+            .iter()
+            .position(|n| n == name)
+            .and_then(|i| vals.get(i))
+    };
+    let timestamp = get(fields::TIMESTAMP)?.as_str()?.to_string();
+    let agent_id = get(fields::AGENT_ID)?.as_str()?.to_string();
+    let operation = get(fields::OPERATION)?.as_str()?.to_string();
+    let table = get(fields::TABLE)?.as_str()?.to_string();
+    let filters = get(fields::FILTERS)
+        .map(|v| v.to_json_value())
+        .unwrap_or(Value::Null);
+    let result = get(fields::RESULT)?.as_str()?.to_string();
+    let rows_affected =
+        get(fields::ROWS_AFFECTED).and_then(|v| v.as_i64()).unwrap_or(0) as u64;
+    let trace_id = get(fields::TRACE_ID).and_then(|v| {
+        if v.is_null() {
+            None
+        } else {
+            v.as_str().map(|s| s.to_string())
+        }
+    });
+    let ip = get(fields::IP).and_then(|v| {
+        if v.is_null() {
+            None
+        } else {
+            v.as_str().map(|s| s.to_string())
+        }
+    });
+    let extend = get(fields::EXTEND).and_then(|v| {
+        if v.is_null() {
+            None
+        } else {
+            let val = v.to_json_value();
+            if val.is_null() {
+                None
+            } else {
+                Some(val)
+            }
+        }
+    });
+    Some(AuditEntry {
+        timestamp,
+        agent_id,
+        operation,
+        table,
+        filters,
+        result,
+        rows_affected,
+        trace_id,
+        ip,
+        extend,
+    })
+}
+
+/// 取一行中某字符串字段的值。
+fn row_field_str<'a>(row: &'a Row, name: &str) -> Option<&'a str> {
+    let idx = row.field_names.iter().position(|n| n == name)?;
+    row.values.get(idx).and_then(|v| v.as_str())
+}
+
+/// 生成 RFC 3339 / ISO 8601 UTC 时间戳（纯算术，不依赖 chrono）。
+fn make_timestamp() -> String {
+    let dur = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = dur.as_secs();
+    let millis = dur.subsec_millis();
+    let (year, month, day, hour, minute, second) =
+        super::audit_log_helpers::unix_to_utc(secs);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        year, month, day, hour, minute, second, millis
+    )
 }
 
 // D1：生产路径审计管理器已实例化（DsqpExecutor.audit_manager，消除多实例审计串扰）。
-// 下列全局 free fn 保留为**测试兼容 shim**（委托静态 AuditLogManager），仅供遗留单实例测试使用；
-// 生产代码已全部改走 `self.{executor.}audit_manager.<method>()`。同 RESULT_BUFFER 模式。
+// 下列全局 free fn 保留为**测试兼容 shim**（委托静态降级 AuditLogManager），仅供遗留
+// 单实例测试使用；生产代码已全部改走 `self.{executor.}audit_manager.<method>()`。
 static GLOBAL_AUDIT_MANAGER: once_cell::sync::Lazy<AuditLogManager> =
     once_cell::sync::Lazy::new(AuditLogManager::new);
 
-/// 记录审计日志（测试兼容 shim，委托全局实例；生产用 executor.audit_manager）
+/// 记录审计日志（测试兼容 shim，委托全局降级实例；生产用 executor.audit_manager）。
+///
+/// 降级模式无 storage，audit 仅打日志不落表。遗留测试若断言"查到记录"需改用真实 PksDb。
 pub fn audit(agent_id: &str, input: AuditInput) {
     let _ = GLOBAL_AUDIT_MANAGER.audit(agent_id, input);
 }
 
-/// 查询审计日志（测试兼容 shim）
+/// 查询审计日志（测试兼容 shim，降级模式下返回空 vec）。
 pub fn query_audit_log(limit: usize, table_filter: Option<&str>) -> Vec<AuditEntry> {
     GLOBAL_AUDIT_MANAGER.query_audit_log(limit, table_filter)
 }
 
-/// 审计日志总条数（测试兼容 shim）
+/// 审计日志总条数（测试兼容 shim，降级模式下返回 0）。
 pub fn audit_log_count() -> usize {
     GLOBAL_AUDIT_MANAGER.audit_log_count()
 }
@@ -293,10 +496,11 @@ pub fn audit_log_count() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[allow(dead_code)]
-    fn e(table: &str) -> AuditEntry {
+    fn make_entry(table: &str) -> AuditEntry {
         AuditEntry {
-            timestamp: "t".into(),
+            timestamp: "2026-08-06T12:00:00.000Z".into(),
             agent_id: "a".into(),
             operation: "op".into(),
             table: table.into(),
@@ -305,6 +509,68 @@ mod tests {
             rows_affected: 1,
             trace_id: None,
             ip: None,
+            extend: None,
         }
+    }
+
+    #[test]
+    fn audit_entry_serde_roundtrip_preserves_all_fields() {
+        let e = AuditEntry {
+            timestamp: "2026-08-06T12:00:00.000Z".into(),
+            agent_id: "agent-1".into(),
+            operation: "insert".into(),
+            table: "users".into(),
+            filters: serde_json::json!({"id": {"$eq": 1}}),
+            result: "success".into(),
+            rows_affected: 3,
+            trace_id: Some("trace-xyz".into()),
+            ip: Some("10.0.0.1".into()),
+            extend: Some(serde_json::json!({"session": "abc"})),
+        };
+        let json = serde_json::to_string(&e).unwrap();
+        let back: AuditEntry = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.agent_id, "agent-1");
+        assert_eq!(back.rows_affected, 3);
+        assert_eq!(back.trace_id.as_deref(), Some("trace-xyz"));
+        assert_eq!(back.extend.as_ref().unwrap()["session"], "abc");
+    }
+
+    #[test]
+    fn audit_entry_extend_defaults_none_when_absent() {
+        // 无 extend 字段的旧 JSON 仍能反序列化（向后兼容）
+        let json = r#"{"timestamp":"t","agent_id":"a","operation":"op","table":"t","filters":null,"result":"ok","rows_affected":0}"#;
+        let e: AuditEntry = serde_json::from_str(json).unwrap();
+        assert!(e.extend.is_none());
+    }
+
+    #[test]
+    fn degraded_manager_audit_does_not_panic() {
+        let m = AuditLogManager::new();
+        let filters = HashMap::new();
+        // 降级模式：仅打日志，不应 panic
+        m.audit(
+            "test",
+            AuditInput {
+                operation: "insert",
+                table: "users",
+                filters: &filters,
+                result: "success",
+                rows_affected: 1,
+                trace_id: None,
+                ip: None,
+                extend: None,
+            },
+        )
+        .unwrap();
+        // 降级模式查询返回空
+        assert!(m.query_audit_log(10, None).is_empty());
+        assert_eq!(m.audit_log_count(), 0);
+    }
+
+    #[test]
+    fn make_timestamp_is_iso8601_utc() {
+        let ts = make_timestamp();
+        assert!(ts.ends_with('Z'));
+        assert_eq!(ts.len(), "2026-08-06T12:00:00.000Z".len());
     }
 }

@@ -100,7 +100,9 @@ impl DsqpExecutor {
         }
 
         // A-84-1 + A4：SSRF 防护——文本校验 + DNS 解析复检（堵 DNS rebinding）
-        crate::net_guard::resolve_and_validate(url)?;
+        // 注意：reqwest 自行解析 DNS，无法完全 IP pin。resolve_and_validate 提供首跳校验。
+        // 🟠-1：返回值包含解析地址，reqwest 场景暂未 pinning（需自定义 connector）。
+        let _safe_addrs = crate::net_guard::resolve_and_validate(url)?;
 
         #[cfg(feature = "remote-embed")]
         {

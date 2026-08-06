@@ -108,3 +108,6 @@ _stress_tmp/
 memory/
 questions/
 
+
+# ZCode agent session artifacts (plans/transcripts)
+.zcode/

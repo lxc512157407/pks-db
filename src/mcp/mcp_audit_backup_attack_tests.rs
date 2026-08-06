@@ -38,6 +38,12 @@ fn make_server() -> McpServer {
     McpServer::new(db)
 }
 
+/// 等待审计后台 writer 把 channel 内条目 flush 落表（v2：审计异步写入内置表）。
+/// writer 攒批超时为 500ms，sleep 900ms 足够覆盖一轮 flush。
+fn wait_audit_flush() {
+    std::thread::sleep(std::time::Duration::from_millis(900));
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 //  Backup 路径安全
 // ═══════════════════════════════════════════════════════════════════════
@@ -90,6 +96,7 @@ fn insert_operation_is_audited() {
     }));
 
     // 通过 pks://audit 资源或直接查询审计日志验证
+    wait_audit_flush();
     let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#);
     assert!(resp.result.is_some());
     let result_str = serde_json::to_string(&resp.result.unwrap()).unwrap_or_default();
@@ -111,6 +118,7 @@ fn delete_operation_is_audited() {
         "filters": {"id": 1}
     }));
 
+    wait_audit_flush();
     let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#);
     let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
     // 审计日志应包含 delete 操作记录
@@ -132,6 +140,7 @@ fn update_operation_is_audited() {
         "filters": {"id": 1}
     }));
 
+    wait_audit_flush();
     let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#);
     let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
     assert!(result_str.contains("update"), "审计日志应记录 update 操作");
@@ -146,6 +155,7 @@ fn audit_log_records_table_name() {
         "data": {"id": 1, "name": "alice"}
     }));
 
+    wait_audit_flush();
     let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#);
     let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
     // 审计日志应包含表名
@@ -168,6 +178,7 @@ fn audit_log_records_success_and_error() {
         "data": {"id": 1, "name": "dup"}
     }));
 
+    wait_audit_flush();
     let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#);
     let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
     // 审计日志应同时记录成功和失败

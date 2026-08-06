@@ -351,9 +351,17 @@ impl SharedWal for PalfWal {
             lsns.push(lsn);
         }
 
-        // LeaderOnly 模式：不等多数派确认
-        // Majority/Parallel：Phase 3 实现网络复制
-        let _ = ack_level;
+        // ack_level 处理（Phase C Multi-Raft）：
+        // - LeaderOnly：Leader 本地写入即返回（当前行为）
+        // - Majority/Parallel：需要等待多数派 ACK，网络复制待 Phase 3 实现
+        // 当前所有 ack_level 都走 Leader 本地写入路径，网络复制尚未实现。
+        // 这是已知的未完成功能，不是 bug——使用 PalfWal 时应理解 majority 语义尚未生效。
+        if matches!(ack_level, AckLevel::Majority | AckLevel::Parallel) {
+            tracing::debug!(
+                ?ack_level,
+                "PalfWal: 多数派 ACK 尚未实现（Phase 3），当前仅 Leader 本地写入"
+            );
+        }
         Ok(lsns)
     }
 

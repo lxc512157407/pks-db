@@ -74,8 +74,20 @@ impl PksDb {
         let cache_manager = Arc::new(crate::cache::CacheManager::with_defaults());
         // S-3 修复：实例级TTL管理器，与executor共享同一份Arc
         let ttl_manager = Arc::new(crate::storage::ttl::TtlManager::new());
-        // 🟠-2 修复：审计日志管理器根据 config.audit 决定是否启用文件持久化
-        let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::from_config(&config.audit)?);
+        // v2：审计日志管理器绑定 storage + 启动后台 writer 线程，审计记录异步写入
+        // 内置表 __audit_log（不再使用独立 JSONL 文件持久化）。
+        // attach 失败 fail-open：降级为纯日志模式（审计不落表但不阻断启动）。
+        let mut audit_manager = crate::protocol::audit_log::AuditLogManager::from_config(
+            &config.audit,
+        )?;
+        if let Err(e) = audit_manager.attach_storage(
+            Arc::clone(&storage),
+            &entity_graph,
+            &relation_graph,
+        ) {
+            tracing::warn!(error = %e, "审计表初始化失败，审计降级为纯日志（不落表）");
+        }
+        let audit_manager = Arc::new(audit_manager);
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
         let view_manager =
             Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
