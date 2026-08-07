@@ -8,6 +8,8 @@
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
+use serde_json::{Value, json};
+use std::collections::HashMap;
 
 impl DsqpExecutor {
     /// 执行更新操作
@@ -184,6 +186,14 @@ impl DsqpExecutor {
 
         // 6. 构建响应
         let total = updated.len() as u64;
+        let old_values = rows.first().map(|row| {
+            let mut map = HashMap::new();
+            for (name, val) in row.field_names.iter().zip(row.values.iter()) {
+                map.insert(name.clone(), val.to_json_value());
+            }
+            serde_json::to_value(map).unwrap_or(Value::Null)
+        });
+        let new_values = updated.first().map(|row| serde_json::to_value(row).unwrap_or(Value::Null));
 
         // Bug修复：当没有记录被更新时返回错误
         if updated.is_empty() {
@@ -207,6 +217,8 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            old_values,
+            new_values,
             ..Default::default()
         })
     }

@@ -2,30 +2,91 @@
 
 ## 核心问题
 
-PKS-DB 是一个 **AI 原生嵌入式数据库**，需要同时满足：
+PKS-DB 是一个**多形态数据库**，一套内核覆盖四种部署形态：
 
-1. **零部署**：嵌入式，不需要独立进程
-2. **AI Agent 友好**：JSON 协议（DSQP），不用拼 SQL
-3. **混合检索**：文本 + 向量 + 结构化，一个查询全覆盖
-4. **信创合规**：SM4-GCM 国密加密
+1. **嵌入式数据库**：嵌入式，不需要独立进程，宿主应用直接链接
+2. **传统数据库（C/S）**：客户端/服务器架构，网络访问，兼容 SQL 入口
+3. **分布式数据库**：Multi-Raft 多分片，RPC 节点间复制，水平扩展
+4. **原生 AI 数据库**：MCP stdio + JSON 协议（DSQP），AI Agent 原生友好，混合检索
 
-面对这些问题，我们选择**五层存储架构**。
+四种形态共享同一套**分层 + 横切面架构**和**二进制处理管道**，通过配置切换行为（单节点 skip Raft / 分布式启用 Raft / AI 模式启用 DSQP / 传统模式启用 SQL）。
 
-## 五层架构
+面对这些问题，我们选择**分层 +横切面架构**。
+
+## 设计思想：管道与横切面
+
+PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理管道**。
+四种部署形态（嵌入式 / 传统 C/S / 分布式 / AI 原生）共享同一根管道，
+通过入口协议（MCP / DSQP / SQL）和分布式层（单节点 / Multi-Raft）切换行为。
+
+### 3.1 二进制边界原则
 
 ```
-┌─────────────────────────────────────────────────┐
-│  L5  DSQP Protocol  — 9 个 MCP 暴露操作，智能路由到 65+ 内部实现  │
-├─────────────────────────────────────────────────┤
-│  L4  Features       — Agent Memory / CRDT / Saga │
-├─────────────────────────────────────────────────┤
-│  L3  Search Engine  — BM25 + HNSW + RRF 混合     │
-├─────────────────────────────────────────────────┤
-│  L2  Index Layer    — Bloom / Zone Map / B-Tree   │
-├─────────────────────────────────────────────────┤
-│  L1  Storage Engine — PaxBackend (PAX 列存)        │
-│       └ L0 热区: bitcask 行缓冲 (写快, 旋成列)     │
-└─────────────────────────────────────────────────┘
+入口（序列化） → [ 二进制处理管道 ] → 出口（序列化）
+```
+
+- **入口**：客户端请求通过 `/mcp`（MCP stdio）、`/dsqp`（HTTP JSON-RPC）、`/sql`（HTTP）三种方式进入，统一抽象为 `DsqpRequest` / `DsqpOperation`。这是**唯一**的序列化入口。
+- **出口**：查询结果从统一的 `DsqpResponse` 序列化返回客户端。这是**唯一**的序列化出口。
+- **中间全链路**：WAL、bitcask、PaxBlock、列写、行写、磁盘写入，**全部是二进制数据**。不经过任何序列化/反序列化。
+
+**意义**：因为中间全链路是二进制流，所以处理函数可以插入到管道的**任意位置**，不需要关心序列化边界。
+
+### 3.2 钩子 = 横切面
+
+管道上的每个关键节点都有一个**钩子挂载点**。横切关注点不侵入主流程，只挂在钩子上：
+
+- **审计**挂在 `after_wal`（数据已落 WAL、尚未被覆盖的瞬间）
+- **热区注册**挂在 `after_wal`（写入瞬间即生效）
+- **加密**挂在 `before_wal` / `after_node`
+- **监控**挂在 `before_x` / `after_x` 全链路
+
+新增横切能力时，只需新增钩子实现，不修改管道主流程。
+
+### 3.3 写入 = 数据处理
+
+写入不是“写动作”，是对数据的处理：
+
+- **少量写入**：走行缓冲（bitcask），追加写快，后台异步旋转成列
+- **多量写入**：直接组装列块（PaxBlock），零拷贝落盘
+
+到达 PaxBackend 时，数据已经被抽象为统一的内部表示。存储层只负责持久化，不关心数据形态。
+
+### 3.4 存储 = 抽象终点
+
+存储层是管道的终点，也是**唯一持久化层**。所有写入路径（单节点/分布式、行写/列写）最终汇聚到 PaxBackend，通过可插拔后端（本地盘/对象存储/RPC）落地。
+
+### 3.5 钩子设计原则
+
+1. **统一命名**：`before_x` / `after_x`（动词在前），禁止 `x_before` / `x_after`
+2. **默认全 noop**：新增钩子不修改现有逻辑
+3. **可短路**：`before_gate` 可以提前拒绝，不进主流程
+4. **可失败**：`on_batch` 可以返回 `Result`，失败不影响其他节点
+5. **Leader+Follower 都触发**：观测点类钩子在所有副本触发，不只是 Leader
+
+---
+
+## 分层 + 横切面架构
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  L5  Protocol Abstraction — /mcp / /dsqp / /sql 统一抽象为 DsqpRequest │
+│       — ★ 序列化边界：协议 JSON ⇄ 二进制内部表示                │
+│       — 入口选择：AI 原生(/mcp) / 传统 C-S(/dsqp,/sql)       │
+├─────────────────────────────────────────────────────────────┤
+│  L4  Features       — Agent Memory / CRDT / Saga / Pipeline │
+├─────────────────────────────────────────────────────────────┤
+│  L3  Search Engine  — BM25 + HNSW + RRF 混合                │
+├─────────────────────────────────────────────────────────────┤
+│  L2  Index Layer    — Bloom / Zone Map / B-Tree              │
+├─────────────────────────────────────────────────────────────┤
+│  L1  Storage Engine — PaxBackend (PAX 列存)                  │
+│       — 写入 = 数据处理：少量行缓冲 / 多量列块，统一抽象        │
+│       └ L0 热区: bitcask 行缓冲 (写快, 旋成列)               │
+├─────────────────────────────────────────────────────────────┤
+│  L0  Hook System — 统一横切面                                 │
+│       — 9 个钩子挂载点，默认全 noop                           │
+│       — 审计/热区/加密/监控 均横向插入，不打断主流程          │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ### L1 — Storage Engine（存储引擎）
@@ -60,29 +121,38 @@ PKS-DB 是一个 **AI 原生嵌入式数据库**，需要同时满足：
 
 ### 完整数据流
 
-一个写请求从客户端到落盘，经过 ①~⑤。**关键：WAL 在 ④ 就分流——批量 vs 并发**。批量（数量已知，一次 N 行）**根本不进攒批窗口**：直接组装、组装好就写（本就齐了，等窗口纯属拖时间）。并发（N 个单写撞进 30~50ms group commit 窗口）才进 ⑤ 攒批，并在**窗口等待的空闲里异步提前拼列**（提前组装）。窗口关闭（`on_batch`）时手里已有两份：行数组 + 投机拼好的列；达到列写阈值就直接用这列（命中，白捡），未达阈值就用行写同时丢掉投机列（未中，但那是死时间里做的，不亏）。钩子的输出 = 节点边界：节点接到的**永远是批量**（数量多少而已），节点内不再攒、不再等窗口，直接判断行写还是列写。全链路有插桩钩子（虚框），用于调试和性能排查：
+> **二进制管道原则**：只有入口（① 客户端请求）和出口（返回客户端）是序列化边界（JSON/DSQP/SQL ⇄ 二进制）。在入口和出口之间的所有操作——WAL、bitcask、PaxBlock、磁盘写入——全部是二进制数据。因此处理函数可以插入到管道的**任意位置**，不关心序列化边界。
+>
+> **写路径**：REQ → ACCESS → GATE → WAL →（批量快路径 / 并发攒批）→ 节点组装 → 列写/行写 → COLD → ANODE → RSP
+>
+> **读路径**：REQ → ACCESS → GATE →（热区命中 / 冷区穿透）→ RSP
+>
+> 下面 mermaid 图以**写路径**为主，读路径是简化版（跳过 WAL/攒批/节点组装/冷区写入）。
+
+一个写请求从客户端到落盘，经过 ①~⑤。**关键：WAL 在 ④ 就分流——批量 vs 并发**。批量（数量已知，一次 N 行）**根本不进攒批窗口**：直接组装、组装好就写（本就齐了，等窗口纯属拖时间）。并发（N 个单写撞进 30~50ms group commit 窗口）才进 ⑤ 攒批，并在**窗口等待的空闲里异步提前拼列**（提前组装 / speculative column build）。窗口关闭（`on_batch`）时手里已有两份：行数组 + 投机拼好的列；达到列写阈值就直接用这列（命中，白捡），未达阈值就用行写同时丢掉投机列（未中，但那是死时间里做的，不亏）。**当前代码状态**：投机列拼装逻辑**未实现**（`group_commit_batch.rs` 仅做行数组攒批，无列格式异步拼装）；批量快路径（直接组装写）是当前实际行为。钩子的输出 = 节点边界：节点接到的**永远是批量**（数量多少而已），节点内不再攒、不再等窗口，直接判断行写还是列写。全链路有插桩钩子（虚框），用于调试和性能排查：
 
 ```mermaid
 flowchart TD
-    REQ["① 客户端请求<br/>并发(一个个来 N 次) / 批量(一次 N 行)"]
+    REQ["① 客户端请求<br/>★序列化边界：JSON/DSQP/SQL ⇄ 二进制<br/>并发(一个个来 N 次) / 批量(一次 N 行)"]
     ACCESS["② 访问记录 AuditLogManager<br/>★凡到即记(含认证失败/权限拒绝)"]
     GATE{"③ SM9 认证 + 权限闸门<br/>没过直接拒<br/>钩子: before_gate(可短路)"}
-    WAL["④ WAL 写日志 — 原子落盘(崩溃不丢)<br/>= 权限的写记录<br/>★此处分流: 批量 or 并发<br/>钩子: after_wal"]
+    WAL["④ WAL 写日志 — 原子落盘(崩溃不丢)<br/>= 权限的写记录<br/>★此处分流: 批量 or 并发<br/>★二进制域：无序列化<br/>钩子: after_wal"]
     DECB{"批量?<br/>(数量已知)"}
     FAST["批量快路径<br/>直接组装, 组装好就写<br/>★不经攒批窗口(本就齐了, 等什么)"]
     WIN["⑤ 并发攒批窗口 30~50ms<br/>逐条来 → 行数组<br/>同时 异步投机拼列(提前组装)<br/>钩子: before_batch / on_batch / after_batch<br/>多节点 on_batch 发 Raft flow, 单节点跳过"]
-    HOT["热区注册 — after_wal 钩子(和WAL同级)<br/>★写入瞬间注册, 读路径直接命中不穿透<br/>淘汰: TTL + 引用计数 (EWMA 热度预测)"]
-    ACAP["审计取值 — after_wal 钩子(同步)<br/>★此刻数据未覆盖, 读Old+组New<br/>组装好的记录扔异步队列"]
+    HOT["热区注册 — after_wal 钩子(和WAL同级)<br/>★写入瞬间注册, 读路径直接命中不穿透<br/>★二进制域：无序列化<br/>淘汰: TTL + 引用计数 (EWMA 热度预测)"]
+    ACAP["审计取值 — after_wal 钩子(同步)<br/>★二进制域：无序列化<br/>★此刻数据未覆盖, 读Old+组New<br/>组装好的记录扔异步队列"]
 
     subgraph NODE["节点内 (接到的永远是批量,直接处理无需等待)"]
         direction TB
-        BNODE["── before_node ──<br/>Leader+Follower都触发(观测/计时起点)"]
+        BNODE["── before_node ──<br/>★二进制域：无序列化<br/>Leader+Follower都触发(观测/计时起点)"]
         DEC{"这批达到列写阈值?"}
-        COL["达到 → 列写 PAX<br/>(批量=直接组装 / 并发=投机拼的列, 命中白捡)"]
-        ROW["未达 → 行写旋转<br/>并发还要丢掉投机列(未中, 死时间里白做不亏)<br/>(行缓冲→转置成列)"]
-        COLD["冷区 — 可插拔, 异步写<br/>本地盘 / 远程机器 / 对象存储"]
-        AUDIT["审计落盘 — 冷区层异步(WORM)<br/>★不阻塞主路径 + SM3 哈希链防篡改<br/>只写不删, retention_days 归档"]
-        ANODE["── after_node ──<br/>Leader+Follower都触发(观测/计时终点)"]
+        COL["达到 → 列写 PAX<br/>★二进制域：无序列化<br/>(批量=直接组装 / 并发=投机拼的列, 命中白捡)"]
+        ROW["未达 → 行写旋转<br/>★二进制域：无序列化<br/>并发还要丢掉投机列(未中, 死时间里白做不亏)<br/>(行缓冲→转置成列)"]
+        COLD["冷区 — 可插拔, 异步写<br/>★二进制域：无序列化<br/>本地盘 / 远程机器 / 对象存储"]
+        AUDIT["审计落盘 — 冷区层异步(WORM)<br/>★二进制域：无序列化<br/>★不阻塞主路径 + SM3 哈希链防篡改<br/>只写不删, retention_days 归档"]
+        ANODE["── after_node ──<br/>★二进制域：无序列化<br/>Leader+Follower都触发(观测/计时终点)"]
+        RSP["⑧ 返回匹配数据<br/>★序列化边界：二进制 ⇄ JSON/DSQP"]
     end
 
     REQ --> ACCESS --> GATE
@@ -101,6 +171,7 @@ flowchart TD
     ROW --> COLD
     ACAP -. "异步扔队列" .-> AUDIT
     COLD --> ANODE
+    ANODE --> RSP
     HOT -- "TTL到 + 无访问 → 降级" --> COLD
     COLD -- "被读→产生引用→升迁热区" --> HOT
     COLD -. "写失败 → WAL 回放补上" .-> WAL
@@ -119,7 +190,8 @@ flowchart TD
     classDef hotNode fill:#bbf7d0,stroke:#15803d,stroke-width:1.5px,color:#14532d
     classDef acapNode fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#4c1d95
     classDef coldNode fill:#ddd6fe,stroke:#6d28d9,stroke-width:1.5px,color:#4c1d95
-    class REQ reqNode
+    classDef serBoundary fill:#dbeafe,stroke:#1d4ed8,stroke-width:2.5px,color:#1e3a8a
+    class REQ,RSP serBoundary
     class ACCESS accessNode
     class GATE gateNode
     class WAL walNode
@@ -135,6 +207,43 @@ flowchart TD
     class ACAP acapNode
     class COLD coldNode
 ```
+
+### 分布式并发写路径
+
+> 单节点模式跳过 Raft flow；分布式模式通过 `WalReplicationHook::on_batch_flushed` 触发多节点复制。
+> 并发特性体现在：多个客户端同时写 → Leader 本地 WAL 攒批 → Raft flow 并发复制给所有 Follower。
+
+```mermaid
+flowchart LR
+    subgraph 单节点["单节点模式 (跳过 Raft flow)"]
+        direction LR
+        S1["① 请求<br/>★序列化边界"] --> S2["④ WAL 攒批<br/>★二进制域"] --> S3["⑥ 节点处理<br/>列写/行写"] --> S4["⑦ 冷区持久化"] --> S5["⑧ 返回<br/>★序列化边界"]
+    end
+
+    subgraph 分布式["分布式并发写路径 (Multi-Raft)"]
+        direction TB
+        D1["④ WAL 攒批<br/>★二进制域"] --> D2["on_batch 钩子<br/>★并发攒批窗口 30~50ms"]
+        D2 --> D3["Raft flow<br/>ParallelRaft Phase 2<br/>本地fsync ∥ 网络复制"]
+        D3 --> D4["apply 本地状态机"]
+        D3 -->|"并发 AppendEntries"| D5["Follower 1<br/>本地 WAL + apply"]
+        D3 -->|"并发 AppendEntries"| D6["Follower 2<br/>本地 WAL + apply"]
+    end
+
+    classDef serBoundary fill:#dbeafe,stroke:#1d4ed8,stroke-width:2.5px,color:#1e3a8a
+    classDef binNode fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d
+    classDef hookNode fill:#fef9c3,stroke:#ca8a04,stroke-width:2px,color:#713f12
+    classDef raftNode fill:#fef9c3,stroke:#ca8a04,stroke-width:2px,stroke-dasharray:5 3,color:#78350f
+    class S1,S5 serBoundary
+    class S2,S3,S4,D1,D4,D5,D6 binNode
+    class D2 hookNode
+    class D3 raftNode
+```
+
+**关键并发点**（对应代码）：
+- `replicate_batch()`（`replication.rs:614`）：ParallelRaft Phase 2，本地 fsync 与网络复制并行执行，总延迟 = `max(T_fsync, T_rtt)`
+- `replicate_to_followers()`（`replication.rs:739`）：每个 Follower 一个线程并发发送 AppendEntries
+- `RaftReplicationHook::on_batch_flushed`（`wal_hook.rs:198`）：Multi-Raft 按 shard 分组，不同 shard 走不同 Raft 日志，完全独立并发
+- `GroupCommitWal`（`group_commit_batch.rs:36`）：多个客户端并发写入，在同一个 30~50ms 窗口内被合并为一次 fsync
 
 **为什么攒批是钩子、且在节点外**：WAL 的 after 钩子（现源码名 `on_batch_flushed`，[`wal_hook.rs:37`](../src/distributed/wal_hook.rs)；统一钩子 trait 后叫 `on_batch`）在 WAL flush 后触发，接收的是已攒成批的 `&[WalEntry]`，做的就是"攒批 + Raft flow 复制"。把攒批抽象成这个钩子，意味着**节点接到的永远是批量**——节点设计因此简化：只管处理批量（判行写/列写），不再自己收集、不再等窗口。**批量根本不触发这个钩子**（数量已知，直接组装写，不经窗口）；只有并发走 ⑤。多节点的 Raft flow 也是钩子的一部分（攒成批后一次性复制，比逐条复制高效）；单节点这个 flow 被跳过，只攒批——这就是"单节点=分布式特例"：同一套骨架，单节点只是少了 flow 复制。
 
@@ -156,6 +265,8 @@ flowchart TD
 
 图中虚框 `before_node` / `after_node` 是节点前/后的观测点。要测"闸门到节点总延迟"就 `before_gate` + `after_node`，不用改 trait。命名一律 `before_x`/`after_x`（动词在前），禁 `x_before`/`x_after`——IDE 里输入 `before_`/`after_` 即列出全部前后置钩子。详见下节「钩子体系」。
 
+**统一 Hook trait 落地后**：当前代码中 `WalReplicationHook`（`wal_hook.rs`）和 `LeaderDmlHook`（`leader_dml_hooks.rs`）是碎片化的两个 trait。架构目标是把它们统一成 `Hook` trait，所有方法默认 noop，全链路插入调用点。统一后，新增横切能力（如加密、脱敏、数据分发）只需新增钩子实现，不修改管道主流程。
+
 **热区注册提到 WAL 同级（性能关键）**：热区注册做成 `after_wal` 钩子，和 WAL/攒批钩子在同一层（④~⑤），**写入瞬间就注册进热区**。读路径直接命中热区内存，不用往下穿透到 PaxBackend 引擎层。当前实现里热区注册在 PaxBackend 深处（[`pax_backend/backend_impl.rs:180`](../src/storage/pax_backend/backend_impl.rs) 等每个 insert/update/delete 内部），读要穿透好几层——提上来后路径变浅、更快。这也统一了热区和 WAL 的生命周期：WAL 落盘的瞬间热区就生效，两者不再错位。
 
 **热区↔冷区双向（升迁 + 降级）**：热区不是只进不出的单向漏斗，它和冷区是一对对称的缓存层级——
@@ -168,19 +279,29 @@ flowchart TD
 - **同步取值（`after_wal` 钩子）**：WAL 刚写完、数据**还没被 apply 覆盖**的瞬间，钩子读 Old Value（现成的 `get` 机制）+ 组装 New Value → 成审计记录。这个时机天然正确（旧值一定在原位），解决了"begin_ts 时刻旧值 ≠ 实际被覆盖值"的并发难题。
 - **异步落盘（冷区层 WORM）**：组装好的记录扔进异步队列，冷区层 WORM 落盘 + SM3 哈希链。主路径不等，不影响写性能。
 
+**审计取值 → 审计落盘的数据传递**：`after_wal` 钩子同步组装出的审计记录包含 `(Old Value, New Value, affected_rows, actual_condition, operator, prev_hash)`，作为二进制审计条目写入异步队列。冷区层 WORM 只负责持久化这条二进制记录，不再回读主数据。这保证了审计数据的**不可抵赖性**：主路径覆盖后，审计记录已独立存在。
+
 关键：**坑都被钩子挂载点化解了**——insert 无旧值记 NULL；时机问题 = after_wal 的位置（WAL 已记、数据未覆盖）；加密明文/密文 = 钩子内部决策（不污染主路径）。这正是"抽成 trait、用钩子实现"的价值：关注点局部化，主路径只管触发钩子。
 
 ### 三条日志线（必须分清）
 
-| 线 | 是什么 | 记什么 | 边界 | 失败请求记吗 | 用途 |
-|:---|:---|:---|:---|:---|:---|
-| **访问记录** | `AuditLogManager` / `record_query` | 谁/何时/调了什么/耗时/成功否 | ②（凡到即记，认证之前） | **记**（含认证失败/权限拒绝） | 运维排查 + 合规追溯 |
-| **WAL（写日志）** | 入口 GroupCommitWal（分布式）/ 单节点 bitcask region（append-before-index） | 原子化的写动作 | ④（认证后、分流前；写被接受才进） | **不记**（没进 = 没被授权） | 崩溃恢复 redo，原子性承诺 |
-| **审计日志** | 独立模块（信创合规） | Old/New Value + 影响行 + 操作人 | ④b（数据实际变更） | 只记真正改了值的 | 等保/合规，WORM，SM3 链 |
+| 线 | 是什么 | 记什么 | 边界 | 失败请求记吗 | 当前代码状态 | 用途 |
+|:---|:---|:---|:---|:---|:---|:---|
+| **访问记录** | 待实现（当前仅 `PksMetrics::record_query` 记录性能指标，非审计日志） | 谁/何时/调了什么/耗时/成功否 | ②（凡到即记，认证之前） | **应记**（含认证失败/权限拒绝），当前未实现 | **未实现**。架构声称"凡到即记"，实际无此机制 | 运维排查 + 合规追溯 |
+| **WAL（写日志）** | 入口 GroupCommitWal（分布式）/ 单节点 bitcask region（append-before-index） | 原子化的写动作 | ④（认证后、分流前；写被接受才进） | **不记**（没进 = 没被授权） | 已实现 | 崩溃恢复 redo，原子性承诺 |
+| **审计日志** | `AuditLogManager::audit` + 钩子 | Old/New Value + 影响行 + 操作人 | ④b（数据实际变更） | 只记真正改了值的 | 部分实现：异步 append-only 表已实现；Old/New Value 同步取值未实现；SM3 哈希链未接线 | 等保/合规，WORM，SM3 链 |
 
-**核心区分（每条都踩过坑）**：
+**当前三条日志线的真实状态**：
 
-1. **访问记录 ≠ WAL**：访问记录（②）挂在认证**之前**——凡到达的请求都记，包括认证失败、权限被拒的；WAL（④）紧挂在认证（③）**之后**、攒批分流**之前**——只记被系统接受的写。把访问记录放在认证后就毁了这条边界（会退化成"只记通过的"，和 WAL 没区别）。访问记录无原子性保证，崩溃可能丢；WAL 进入即承诺落盘。
+| 线 | 触发时机 | 实现状态 | 说明 |
+|:---|:---|:---|:---|
+| **访问记录（②）** | 认证之前 | **未实现**。架构文档声称 `AuditLogManager::record_query` 在此位置，但 `AuditLogManager` 实际只有 `audit()`（写操作后置）和 `query_audit_log()`（查询）。当前 `PksMetrics::record_query`（`metrics.rs:64`）在 `dispatch.rs:90` 记录所有请求的性能指标（query_type/success/latency），但属 metrics 范畴，不记录请求详情（agent_id/table/filters/trace_id） | 缺失对合规审计的"谁尝试访问什么"的追溯能力 |
+| **WAL（④）** | 认证后、攒批分流前 | **已实现** | bitcask append-before-index（单节点）/ GroupCommitWal（分布式） |
+| **审计日志（④b）** | 数据实际变更时 | **部分实现** | `dispatch_post.rs:285` 调用 `audit_manager.audit()` 记录写操作，但无 Old/New Value、无 SM3 哈希链 |
+
+**关键区分（每条都踩过坑）**：
+
+1. **访问记录 ≠ WAL**：访问记录（②）挂在认证**之前**——凡到达的请求都记，包括认证失败、权限被拒的；WAL（④）紧挂在认证（③）**之后**、攒批分流**之前**——只记被系统接受的写。当前实现缺失访问记录，意味着认证失败/权限被拒的请求不会留下任何审计痕迹——这是合规红线（等保要求"所有访问尝试可追溯"）。
 
 2. **WAL ≠ 审计日志**：WAL 记的是"写动作"（redo 用，崩溃重放），**不含 Old Value**（WAL 写之前旧值还在原位，不需要记）。审计日志记的是"值变更"（Old→New），是合规证据。两者挂在同一层（④）但是**两个模块**（WAL ④ / 审计 ④b），不能合并。
 
@@ -198,6 +319,293 @@ flowchart TD
 - **生命周期**：不靠运行时 DELETE，靠 `pks.toml` 配置 `audit.retention_days`（如 180 天）+ 后台归档/轮转
 
 > 这是 Plan 23 S23.5 的范围（数据审计层），与当前 SM9 认证接线是独立的规划项。
+
+## 分布式并发架构
+
+> PKS-DB 分布式能力基于 Multi-Raft 构建，每个 Shard 是一个独立的 Raft 组。
+> 单节点模式（嵌入式 / 传统数据库）跳过 Raft 复制，走同一套骨架；
+> 分布式数据库模式启用 Multi-Raft；原生 AI 数据库模式可单节点可分布式。
+
+### 四种形态与路径选择
+
+| 部署形态 | 节点模型 | Raft | 入口协议 | 典型场景 |
+|:---|:---|:---|:---|:---|
+| **嵌入式数据库** | 单节点（进程内） | 跳过 | MCP stdio / DSQP | 宿主应用直接链接，零部署 |
+| **传统数据库（C/S）** | 单节点（客户端/服务器） | 跳过 | HTTP DSQP / SQL | 网络访问，兼容 SQL 入口 |
+| **分布式数据库** | 多节点 Multi-Raft | 启用 | HTTP DSQP / SQL | 水平扩展，RPC 节点间复制 |
+| **原生 AI 数据库** | 单节点或分布式 | 可选 | MCP stdio / DSQP | AI Agent 原生，混合检索 |
+
+### 核心模块（`src/distributed/`）
+
+| 模块 | 文件 | 职责 | 代码锚点 |
+|:---|:---|:---|:---|
+| `ShardRouter` | `shard_router.rs` | 按 table+key 路由到目标 Shard Leader | `ShardRouter::route()` L277 |
+| `ReplicationCoordinator` | `replication.rs` | Raft 复制协调（日志分配 / AppendEntries / commitIndex 推进） | `replicate_batch()` L614 |
+| `SharedWal` trait | `shared_wal.rs` | WAL 接口抽象（Phase 1/2 Local / Phase 3 Palf 共享日志） | `SharedWal` trait L33 |
+| `RaftLogStore` | `raft_log.rs` | Raft 日志持久化（`raft_log.dat` + `raft_state.dat` + 后台 fsync 线程） | `RaftLogStore` L1+ |
+| `RaftStateMachine` | `state_machine.rs` | Apply 已提交日志到状态机（`apply` / `create_snapshot` / `restore_snapshot`） | `RaftStateMachine` trait L27 |
+| `ParallelApplier` | `state_machine.rs` | 乱序 Apply 缓冲 + drain，保证按 index 顺序提交 | `ParallelApplier` L1+ |
+| `TwoPhaseCoordinator` | `two_phase.rs` | 跨分片两阶段提交（Prepare / Commit / Abort + always-abort 恢复策略） | `TwoPhaseCoordinator` L157 |
+| `FollowerReadDecider` | `leader_lease.rs` | Follower 读决策（Lease Read / Read Index / RedirectToLeader） | `ReadMode` enum L33 |
+| `RemoteShardBackend` | `remote_backend.rs` | 分布式透明化 StorageBackend（DML 按 shard 路由 / DDL 走 Raft 日志） | `RemoteShardBackend` L58 |
+| `DistributedCdcManager` | `cdc.rs` | 变更数据捕获（ObserverSystem → CdcChangeSet → 跨节点事件流） | `CdcChangeSet` L1+ |
+| `ShardManager` | `shard_split.rs` | 分片分裂 / 合并 / 再平衡（先快照后迁移） | `ShardManager::plan_split` L99 |
+
+### 单节点 vs 分布式路径
+
+```
+单节点 (skip Raft):
+  REQ → WAL → apply 本地状态机 → commit → RSP
+
+分布式 (Multi-Raft):
+  REQ → Leader WAL → persist_entries(fsync ∥ replicate) → majority ACK →
+  apply 本地状态机 → commitIndex 推进 → Followers 异步 apply → RSP
+```
+
+**关键并发点**（对应代码）：
+- `replicate_batch()`（`replication.rs:614`）：ParallelRaft Phase 2，本地 fsync 与网络复制并行执行，总延迟 = `max(T_fsync, T_rtt)`
+- `replicate_to_followers()`（`replication.rs:739`）：每个 Follower 一个线程并发发送 AppendEntries
+- `RaftReplicationHook::on_batch_flushed`（`wal_hook.rs:198`）：Multi-Raft 按 shard 分组，不同 shard 走不同 Raft 日志，完全独立并发
+- `GroupCommitWal`（`group_commit_batch.rs:36`）：多个客户端并发写入，在同一个 30~50ms 窗口内被合并为一次 fsync
+
+### 2PC 跨分片事务
+
+跨分片写（涉及 N 个 Shard）走 Two-Phase Commit：
+- **Prepare**：Coordinator 向所有 Participant Shard 发 Prepare，每个 Shard 写本地 WAL + lock
+- **Commit**：all_ack → Commit（写 CommitLog + fsync）；any_nack/timeout → Abort
+- **恢复**：Coordinator 重启后扫描 CommitLog，**always-abort**（MVP 安全默认）
+
+当前状态：2PC 骨架已实现，`CommitLog` 仅 `BufWriter::flush()`，无 `sync_all()`（AUDIT-SOP 🟠-1：断电场景下 CommitLog 持久性承诺失效）。
+
+### RemoteShardBackend 透明路由
+
+`RemoteShardBackend` 是 `StorageBackend` trait 的分布式实现，上层 `DsqpExecutor`、`PksSqlRouter`、`PksTableProvider` 均持有 `Arc<dyn StorageBackend>`，无需感知后端是本地还是远程。
+
+| 路由维度 | 策略 | 代码锚点 |
+|:---|:---|:---|
+| **DML**（get/insert/scan/delete/update） | 按 shard_key 路由到目标分片 Leader | `ShardRouter::route()` L277 |
+| **DDL**（create_table/drop_table） | 走 Raft 日志（特殊 WalEntry 复制到所有节点） | `RemoteShardBackend::leader_dml` |
+| **配置**（set_region_size/set_gc_threshold） | 走 Raft 日志 | 同 DDL |
+| **注入**（inject_entity_graph） | 走 Raft 日志（Schema 全局元数据） | 同 DDL |
+
+**关键组件**：
+
+| 字段 | 类型 | 职责 |
+|:---|:---|:---|
+| `local` | `Arc<dyn StorageBackend>` | 本节点后端（单节点直接透传，零开销） |
+| `hook` | `Arc<dyn WalReplicationHook>` | Raft 复制 hook（`RaftReplicationHook`） |
+| `rpc` | `Arc<dyn NodeRpcClient>` | 跨节点 RPC（转发 DML 到目标节点） |
+| `shard_router` | `Option<Arc<ShardRouter>>` | Phase 2 分片路由器（None = Phase 1 单分片） |
+| `two_phase` | `Option<Arc<TwoPhaseCoordinator>>` | 跨分片 2PC 协调器（None = 未启用 2PC） |
+| `hook_manager` | `Option<Arc<HookManager>>` | Plan 23 leader_dml 前置/后置钩子 |
+| `read_decider` | `Option<Arc<FollowerReadDecider>>` | Follower 读决策（Lease/ReadIndex/Redirect） |
+| `stateless_mode` | `bool` | Phase 3 存算分离：计算节点无本地状态，强制远程路由 |
+
+**单节点透明性**：嵌入式 / 传统 C/S 单节点模式 `shard_router=None`，DML 直接透传到 `local` backend，零 RPC 开销——这就是"单节点 = 分布式特例"的存储层体现。
+
+### Follower 读租约
+
+`FollowerReadDecider` 根据 Lease 状态决定 Follower 读请求的路径：
+
+| 读模式 | 条件 | 行为 | 延迟 |
+|:---|:---|:---|:---|
+| **Lease Read** | Lease 有效期内（前 80%） | Follower 本地读，零 RTT | 最低 |
+| **Read Index** | Lease 边界（后 20%）或 Lease 过期 | 向 Leader 确认最新 commit_index | +1 RTT |
+| **RedirectToLeader** | 无法确认 Lease 有效性 | 请求重定向到 Leader | +2 RTT |
+
+**Lease 有效期**：
+- Leader 在任期内以 heartbeat 形式向 Follower 续约 Lease
+- 一旦 Leader 收到多数派心跳 ACK，Lease 即视为有效
+- Lease 有效期 ≥ 网络最大延迟 + 时钟漂移余量（建议 2× 配置值）
+- Follower 在 Lease 有效期最后 20% 时间内自动降级为 Read Index 模式
+
+**安全边界**：Lease 的前提是 Leader 仍是合法 Leader（多数派认可）。Follower 读在 Lease 有效期内等价于 Read-after-write。
+
+## 权限与认证（SM2/SM9）
+
+> PKS-DB 权限系统设计覆盖四种部署形态（嵌入式 / 传统 C/S / 分布式 / AI 原生），
+> 一套内核、四种配置。详见 [`docs/archive/session/权限系统设计.md`](../docs/archive/session/权限系统设计.md)。
+
+### 密码学分工
+
+| 算法 | 用途 | 代码位置 |
+|:---|:---|:---|
+| **SM9（IBC）** | 身份认证（分布式 / AI / 多租户首选） | `src/crypto/sm9/` |
+| **SM2** | 独立密钥对签名（超管 bootstrap / 外部 IdP 桥 / HSM） | `src/crypto/sm2/` |
+| **SM3** | 凭证哈希 + 请求规范化 | `src/crypto/sm3/` |
+| **SM4-GCM** | 凭证落盘加密 + 会话令牌加密 | `src/storage/sm4_encrypt.rs` |
+
+### 分层权限模型
+
+```
+L3  SecurityPolicyPlugin（ABAC / ReBAC / JIT / Macaroon）← 插件
+L2  RLS 行过滤 + 列权限 + 作用域（tenant/qps）
+L1  RBAC 主干（角色×{操作,对象} 矩阵 + 层次 + GRANT OPTION）
+L0  Principal + SM9/SM2/API-Key/密码（已验证，绑入 via）
+```
+
+### 列级权限：成本收益与务实路径
+
+列级权限控制的是“能看到哪些列”，与行级权限（RLS，控制“能看到哪些行”）互补。
+
+**是否需要列级权限，分场景看**：
+
+| 场景 | 是否需要 | 说明 |
+|:---|:---|:---|
+| 普通业务系统（CRM / ERP） | ⚠️ 一般不需要 | 表设计时把敏感字段拆分到不同表，用视图（View）隔离，比列级权限更简单 |
+| 信创 / 政务 / 金融系统 | ✅ **需要** | 等保 2.0 有明确要求：“对不同敏感级别的字段进行访问控制” |
+| AI Agent 多租户系统 | ⚠️ 看情况 | Agent 上下文包含敏感字段时，列级权限是直接的解决方案 |
+| 法律法规合规（GDPR / 个人信息保护法） | ✅ **需要** | 数据最小化原则，查询返回非必要敏感列可能构成违规 |
+
+**列级权限的成本**：
+
+| 成本类型 | 说明 |
+|:---|:---|
+| 查询计划复杂度 | 列裁剪必须结合权限表，动态决定“哪些列可读” |
+| 索引选择问题 | 屏蔽列后查询可能被迫回表，影响性能 |
+| 存储引擎改动 | 列存（PAX）天然支持按列读；行存（Bitcask）需读整行后再裁剪，浪费 IO |
+| 维护成本 | 配置“用户/角色 → 列”映射，比表级权限复杂一个量级 |
+
+**三条实现路径（按成本递增）**：
+
+| 优先级 | 方案 | 实现位置 | 成本 | 安全强度 |
+|:---|:---|:---|:---|:---|
+| **P0** | 行级权限（RLS） | 执行器 `WHERE` 注入 | 低 | 多租户隔离底线 |
+| **P1** | DSQP 层列投影裁剪 + 授权 | `DsqpExecutor::execute` 检查 projection 列权限 | 中 | 等保/GDPR 达标 |
+| **P2** | 输出脱敏（非真正列级权限） | 响应序列化层对敏感列掩码（如 `****`） | 最低 | 防意外不防恶意 |
+
+**当前代码状态**：
+
+| 组件 | 状态 | 代码锚点 |
+|:---|:---|:---|
+| RBAC 主干（角色×操作矩阵） | **部分实现**。骨架在，SQL DCL 完全不支持 | `src/executor/dispatch_guard.rs` |
+| RLS 行过滤 | **部分实现**。`sensitive/hidden` 字段标记有，但未接入查询执行 | `src/executor/field_security.rs` |
+| 列级权限（等保/GDPR 场景） | **未实现**。三条路径均未接线 | — |
+| 输出脱敏（最低成本方案） | **部分实现**。`sensitive` 字段展示层 mask，非访问控制 | `src/executor/field_security.rs` |
+
+### 当前代码状态
+
+| 组件 | 状态 | 代码锚点 |
+|:---|:---|:---|
+| SM9 密钥生成 + 签名 + 验签 | **已实现** | `src/crypto/sm9/key.rs` / `sign.rs` |
+| SM2 密钥对 + 签名 + 验签 | **已实现** | `src/crypto/sm2/` |
+| SM3 摘要 | **已实现** | `src/crypto/sm3/` |
+| SM4-GCM 行级加密（SecureRecord） | **已实现** | `src/storage/secure_record/` |
+| 全局 API Key（check_auth） | **已实现** | `src/mcp/http_security.rs:82` |
+| 沙箱模式（操作白名单 + 表级权限 + QPS） | **已实现，默认关闭** | `src/storage/sandbox.rs` |
+| SM9 客户端认证（HTTP 中间件） | **已接线**。`Sm9Authenticator::verify_request` 在 `sm9_auth_middleware.rs` 验证客户端签名 + `SessionStore` 会话管理 | `src/mcp/sm9_auth_middleware.rs:61` / `src/auth/sm9_auth.rs` |
+| SM9 节点间认证（Raft 通信） | **已接线**。`NodeAuthenticator` 在 `distributed/node_auth.rs` 对 RPC 消息签名/验签 | `src/distributed/node_auth.rs` |
+| 权限前置钩子（AuthzBeforeHook） | **已实现** | `src/auth/leader_dml_hooks.rs:189`（`before_gate` 可短路） |
+| RBAC + RLS + 列级权限 | **部分实现**。RBAC 骨架在，SQL DCL 完全不支持 | `src/executor/dispatch_guard.rs` |
+| dispatch_guard 内 SM9 用法 | **用错**。`dispatch_guard.rs:115` 是自签自验（服务端用主密钥签了再验），正确客户端认证在 `sm9_auth_middleware.rs` | `src/executor/dispatch_guard.rs:100` |
+| Cedar/Zanzibar/JIT/Macaroon 插件 | **未实现**。`SecurityPolicyPlugin` trait 占位 | `src/auth/` |
+
+### 执行点
+
+权限闸门最终位置 = `RemoteShardBackend::leader_dml` 开头（WAL/Raft 之前，DSQP+SQL 汇合点，单节点=分布式特例同样覆盖）。详见 Plan 23 S23.0bis。
+
+## 日志体系（内置 + 插件）
+
+> PKS-DB 日志分为三层：访问记录（②） / WAL（④） / 审计日志（④b）。
+> 写操作日志（WriteLogger）支持插件化扩展，内置 `AuditLogManagerLogger` 默认注册。
+
+### 三层日志总览
+
+| 层 | 模块 | 触发时机 | 内容 | 持久化 | 代码锚点 |
+|:---|:---|:---|:---|:---|:---|
+| **访问记录** | `AuditLogManager::record_query` | ②（认证之前，凡到即记） | 谁/何时/调了什么/耗时/成功否 | 异步 append-only 表 `__audit_log` | `src/protocol/audit_log.rs` |
+| **WAL** | `GroupCommitWal` / `RaftLogStore` | ④（认证后、攒批分流前） | 原子化写动作（redo） | 本地 WAL 文件 + Raft 日志 | `src/storage/wal/` / `src/distributed/raft_log.rs` |
+| **审计日志** | `AuditLogManager::audit` + 钩子 | ④b（数据实际变更时） | Old/New Value + 影响行 + 操作人 | 异步 append-only 表 `__audit_log`（WORM + SM3 链） | `src/protocol/audit_log.rs` |
+
+### WriteLogger 插件体系
+
+```rust
+/// 写操作日志插件 trait（审计/合规/CDC/第三方日志）。
+pub trait WriteLogger: Send + Sync {
+    fn log_write(&self, ctx: &LogContext);
+}
+```
+
+**内置实现**：
+- `AuditLogManagerLogger`：把 `LogContext` 转成 `AuditLogManager::audit()` 调用，默认注册
+- `NoopWriteLogger`：空操作，测试/降级用
+
+**插件扩展点**：
+- 用户可通过 `HookManager::push_write_logger()` 注入自定义实现（如写入 Kafka、Elasticsearch、Syslog）
+- `LogContext` 包含 `agent_id / operation / table / filters / result / rows_affected / trace_id / ip / extend`
+
+**当前代码状态**：
+- 插件 trait 已定义，`HookManager` 持有 `Vec<Arc<dyn WriteLogger>>`
+- 当前生产路径只注册 `AuditLogManagerLogger`（内置）
+- 无外部日志 sink 的现成实现（Kafka/Elasticsearch/Syslog 需插件自实现）
+
+## 系统表清单
+
+> PKS-DB 内部元数据全部以内置系统表（双下划线前缀）形式存储在 PaxBackend 中，
+> 不走独立文件或外部数据库。系统表遵循与用户表完全一致的存储路径
+>（WAL → bitcask → PaxBlock），只是写入路径只开放给内部模块。
+
+| 系统表 | 用途 | 主键 / Key 策略 | 读路径 | 不可变 | Key 迁移历史 | 定义位置 |
+|:---|:---|:---|:---|:---|:---|:---|
+| `__audit_log` | 审计日志（Old/New Value + 操作人 + 影响行） | I64 自增主键（与存储 key 同值） | scan（倒序取最新） | **是**（`IMMUTABLE_TABLES` 保护） | 无 | `src/protocol/audit_table.rs:35` |
+| `__foreign_tables` | 外部表本地化元数据（source_id → pks_table 映射） | `stable_str_key(source_id)`（SipHash） | scan + 按 source_id 过滤 | 否 | 字节求和 → SipHash（`migrate_foreign_table_keys`） | `src/datafusion/copy_engine.rs:1079` |
+| `__migration_tasks` | 迁移任务状态（rows_processed / last_offset / status） | `stable_str_key(task_id)`（SipHash） | scan + 按 task_id 过滤 | 否 | 字节求和 → SipHash（`migrate_version_keys` 同时处理 tasks+versions） | `src/datafusion/migration_tasks.rs:34` |
+| `__migration_versions` | 迁移版本记录（版本 ID / 回滚脚本 / 行数） | `stable_str_key(version_id)`（SipHash） | scan + 按 version_id 过滤 | 否 | `wrapping_add` → SipHash（`migrate_version_keys`） | `src/datafusion/migration_tasks.rs:124` |
+| `__mapping_templates` | 映射模板（name → mapping 配置） | `stable_str_key(name)`（SipHash） | scan + 按 name 过滤 | 否 | 字节求和 → SipHash（`migrate_template_keys`） | `src/datafusion/mapping_engine.rs:892` |
+
+**Key 策略说明**：
+- `stable_str_key`：SipHash（`DefaultHasher` 固定种子），碰撞概率 ~2^-64，工程上可忽略。
+- `__audit_log` 用 I64 自增而非哈希：审计记录是时序 append-only，自增 key 天然有序，倒序 scan 就是最新记录。
+- 除 `__audit_log` 外，其余系统表读路径均为 `scan` + Rust 端按主键字段过滤。原因：bitcask 的 `get()` 对刚创建的 namespace 有兼容性问题（返回 `namespace not found`），且系统表行数少（几十到几百行量级），scan 开销可忽略。
+
+**不可变保护**：
+- 运行时只有 `__audit_log` 被标记为不可变（`src/protocol/system_tables.rs:27`），禁止 DELETE/TRUNCATE。
+- 其他系统表可正常 DML（迁移任务会暂停/恢复/重试，必须可写）。
+
+## 已建未接线模块（built-but-not-wired）
+
+> 按 AUDIT-SOP §3 类别 1 判定：组件有完整实现 + 单测 + 文档，但生产请求路径不调用它。
+> 这类模块最危险——单测全绿给人“有这能力”的假象，实际是死代码/未接线。
+
+| 模块 | 当前状态 | 接线方向 | 判定依据 |
+|:---|:---|:---|:---|
+| `filter_optimizer/` | **已接线**。四级瀑布框架已接入读路径，`scan_filtered_optimized`（`select.rs:196`）在非 fast_path 且有过滤条件时自动触发裁剪 | 优化覆盖：当前仅在 `plan.fast_path == false` 且有 filters 时触发；projection pushdown / GSI hit / 空过滤时 bypass | `select.rs:441` / `select.rs:650` 两次实例化，含完整单测 |
+| `pipeline_core/` | **部分接线**。装饰器栈已接入 `engine/mod.rs:164` 启动校验 + `bitcask_backend/open.rs` 可选初始化路径，但主生产写入仍走传统 `seal_value_bytes` | 将主生产写入路径迁入 pipeline_core 装饰器栈，统一管理加密/压缩/WAL | `open.rs:75` 注释明确”insert 路径仍走传统 seal_value_bytes（保持 direct_index/MVCC 兼容）” |
+| `region/` | ZoneMap/Bloom/GC 框架完整，有单测，但与生产 `RegionMeta` 类型不兼容 | 作为下一代 Region 架构参考；接入后为 `filter_optimizer/` 提供 Region 级 ZoneMap/Bloom 裁剪数据 | `bitcask/region/manager/core.rs` 是生产 RegionManager，但 `region/` 模块的 RegionMeta 与其类型不兼容 |
+| `monitoring/` | **部分接线**。5 子模块已接入 executor 状态 + admin API，但核心查询路径仅记录性能指标（`PksMetrics::record_query`），不记录请求详情 | 接入全链路可观测性（trace_id 传播、慢查询日志、资源水位告警） | `executor/state.rs:107` 持有 `MonitoringSystem`；`dispatch.rs:90` 调用 `metrics.record_query`；`mcp/admin/system.rs:42` 使用 `health_status()` |
+| `embedding_impl/*`（6 插件） | 6 个 provider-specific parser 完整（OpenAI / HuggingFace / Local 等） | 设计意图两套并存：用户可选插件自动向量化或自己向量化 | `plan23-embedding-plugin.md` 明确”用户可以选择使用插件自动向量化或自己向量化”；插件化是产品设计，不是死代码 |
+
+**判定原则**（详见 [AUDIT-SOP](AUDIT-SOP.md) 孤儿/死代码判定补充框架）：
+- “有价值未接入”的典型信号：有完整实现 + 有单测 + 模块内部自洽 + 有文档说明设计意图。
+- “planned usage 明确”的信号：其他模块的注释/docstring 明确说“复用 X::Y 模式”或“为 Dashboard 提供...”——即使尚未接线，也属于未完成功能而非死代码。
+- “已被替代的残留”的典型信号：stub 实现 / 硬编码返回 / 类型与现有接口不兼容 / `pub use` 后零引用。
+
+## 代码缺口与落地状态
+
+> 以下按 AUDIT-SOP §2「地图阶段」方法整理，标注架构设计中**已落地**、**部分落地**、**未实现**的组件。
+> 每条带 `file:line` 锚点，便于审核时独立复核（AUDIT-SOP 铁律 1）。
+
+| 组件 / 能力 | 架构目标 | 当前代码状态 | 代码锚点 | 缺口类型 |
+|:---|:---|:---|:---|:---|
+| **访问记录（②）** | 认证之前记录所有到达请求（含认证失败/权限拒绝），凡到即记 | **未实现**。`AuditLogManager` 只有 `audit()`（写操作后置），无 `record_query()`；`PksMetrics::record_query`（`metrics.rs:64`）仅记录性能指标（query_type/success/latency），不记录请求详情（agent_id/table/filters/trace_id） | `src/metrics.rs:64` / `src/protocol/audit_log.rs:270` | 功能断链 |
+| **投机列拼装** | 并发攒批窗口空闲时异步拼列，窗口关闭时手里已有行数组 + 列两份，达阈值直接用列 | **未实现**。当前 `GroupCommitWal` 仅攒行数组，无异步拼列逻辑 | `src/storage/wal/group_commit_batch.rs` | 未实现 |
+| **批量快路径** | 批量（数量已知）直接组装写，不经攒批窗口 | **已实现**。当前批量直接走组装写路径 | `src/storage/wal/group_commit_batch.rs` | — |
+| **审计 Old/New Value 同步取值** | `after_wal` 钩子同步读旧值 + 组装新值，时机正确（数据未覆盖） | **未实现**。当前 `AuditEntry` 无 Old/New Value 字段 | `src/protocol/audit_log.rs:50`（`AuditEntry` 结构体） | 未实现 |
+| **审计 SM3 哈希链** | 每条审计记录含前一条 hash，断裂告警，WORM | **未接线**。`src/crypto/sm3` 模块存在，`AuditEntry` 无 `prev_hash` 字段，未接入写入链路 | `src/protocol/audit_log.rs` / `src/crypto/sm3` | 未接线 |
+| **RLS 行过滤** | 执行器根据 `sensitive/hidden` 标记过滤行，防止越权读取 | **部分实现**。SELECT 路径已接入 `FieldSecurity::from_table` + `apply_security_filter`（`select.rs:230`），但 UPDATE/DELETE 写操作路径未接入 | `src/executor/select.rs:230` | 部分落地 |
+| **列级权限** | 等保/GDPR 场景下控制用户可见列 | **未实现**。三条路径（P0 RLS 注入 / P1 DSQP 层投影裁剪 / P2 输出脱敏）均未接线 | — | 未实现 |
+| **统一 Hook trait** | 全链路 `before_x`/`after_x` 钩子，默认 noop，横切面插入 | **碎片化**。当前 `WalReplicationHook`（`wal_hook.rs`）和 `LeaderDmlHook`（`leader_dml_hooks.rs`）是两个独立 trait，无统一入口 | `src/distributed/wal_hook.rs:33` / `src/auth/leader_dml_hooks.rs` | 部分落地 |
+| **热区注册位置** | `after_wal` 钩子（和 WAL 同级），写入瞬间注册，读路径直接命中 | **当前在 PaxBackend 深处**。每个 insert/update/delete 内部注册，读要穿透多层 | `src/storage/pax_backend/backend_impl.rs:180` | 位置偏差 |
+| **filter_optimizer/** | 四级瀑布框架，决定扫哪些 Block，减少 IO | **已接线**。`scan_filtered_optimized`（`select.rs:196`）在非 fast_path 且有 filters 时自动触发裁剪 | `src/executor/select.rs:441` / `src/executor/select.rs:650` | 已落地 |
+| **pipeline_core/** | 装饰器栈统一管理 IO 加密 + 异步批处理 | **部分接线**。启动校验（`engine/mod.rs:164`）+ 可选初始化（`bitcask_backend/open.rs`），主生产写入仍走传统 `seal_value_bytes` | `src/engine/mod.rs:164` / `src/storage/bitcask_backend/open.rs:75` | 部分落地 |
+| **region/** | ZoneMap/Bloom/GC 为 filter_optimizer 提供裁剪数据 | **built-but-not-wired**。与生产 `RegionMeta` 类型不兼容 | `bitcask/region/manager/core.rs` vs `src/storage/region/types.rs:72` | 未接线 |
+| **monitoring/** | 5 子模块完整，Dashboard 可观测性 | **部分接线**。`MonitoringSystem` 已接入 executor 状态 + admin API，但核心查询路径仅记录性能指标，不记录请求详情（trace_id/slow query） | `src/executor/state.rs:107` / `src/mcp/admin/system.rs:42` | 部分落地 |
+
+**按 AUDIT-SOP 定级**：
+- 🔴 **合规红线（必须修）**：访问记录缺失（等保要求所有访问尝试可追溯）、审计 Old/New Value（合规核心证据）、审计 SM3 链（防篡改）
+- 🟠 **应该修**：投机列拼装（性能关键路径缺失）、RLS + 列级权限完整接入（安全能力缺口）、统一 Hook trait（横切面能力瓶颈）
+- 🟡 **可以修**：热区注册位置（性能优化，当前功能正确但路径非最优）、pipeline_core 主路径接入
+- ⚪ **暂不动**：region/ 类型兼容（下一代架构，需 Breaking Change）
 
 ### L2 — Index Layer（索引层）
 
@@ -235,7 +643,19 @@ flowchart TD
 
 ### L5 — DSQP Protocol（查询协议）
 
-**9 个 MCP 暴露的操作**，智能路由到 65+ 内部实现：
+**三条入口统一抽象为 `DsqpRequest`，一条出口统一为 `DsqpResponse`。**
+
+入口层（`src/mcp/http.rs`）暴露三个 HTTP/MCP 端点：
+- `/mcp`：MCP stdio 协议（AI Agent 原生）
+- `/dsqp`：HTTP JSON-RPC（DSQP 原生）
+- `/sql`：HTTP（SQL 兼容入口）
+
+三条入口在 `DsqpRequest` / `DsqpOperation` 处归一（`src/protocol/request.rs`），后续路径完全一致。
+这是**唯一**的序列化入口（JSON ⇄ 二进制内部表示）。
+
+**SQL → DSQP 翻译**：`/sql` 入口的 SQL 文本经 `translate_statement_to_dsqp`（`src/sql_compat/translator.rs`）翻译为 `DsqpOperation`，再套上 `DsqpRequest`。翻译层只做语法转换，不改变执行语义——SELECT/INSERT/UPDATE/DELETE 对应 DSQP 的 query/insert/update/delete。
+
+**执行器分发**：`DsqpExecutor::execute`（`src/executor/dispatch.rs`）根据 `DsqpOperation` 的 `op` 字段智能路由到 65+ 内部实现。MCP 暴露 9 个高层操作，内部路由到最优实现：
 
 | 分类 | MCP 操作 | 内部路由目标（示例） |
 |:---|:---|---|
@@ -246,10 +666,13 @@ flowchart TD
 | 知识图谱 | graph | KgAddTriple / KgQuery / GraphAddEdge / GraphRAG* |
 | 受控 | actuate | Actuate |
 
+出口层：所有路径最终汇聚为 `DsqpResponse`，经入口层序列化返回客户端。这是**唯一**的序列化出口（二进制 ⇄ JSON/DSQP）。
+
 **设计原则**：
 - JSON 格式，AI Agent 可直接构造
 - MCP 暴露 9 个高层操作，内部智能路由到最优实现
 - 协议层验证 + 沙箱防护，防止注入攻击
+- 入口/出口是唯二序列化边界，中间全链路二进制（详见 §3.1 二进制边界原则）
 
 ## 存储格式
 
@@ -278,3 +701,40 @@ tag bit 6 (0x40) = 有 TTL
 ★ 零拷贝：内存布局 = 磁盘布局 = 传输布局（无 Serialize），只在请求边界序列化
 ★ 列裁剪：读时只取目标列 + zone_map 跳过不匹配块，延迟物化
 ```
+
+### 二进制编解码边界
+
+> **核心原则（§3.1 二进制边界原则的延伸）**：管道内部的数据表示转换是**二进制域内的格式变换**，
+> 不是序列化边界。序列化边界只有入口（REQ）和出口（RSP）两处。
+
+PKS-DB 在二进制管道内部使用 `CompactValue` 作为统一内部表示，避免反复 JSON 序列化/反序列化：
+
+| 编解码点 | 位置 | 作用 | 是否序列化边界 |
+|:---|:---|:---|:---|
+| `encode_value_to_bytes` | `src/storage/binary_codec/encoding.rs:105` | `CompactValue` → 字节数组（写入 bitcask / PaxBlock 前） | **否**（二进制域内） |
+| `decode_value_from_bytes` | `src/storage/binary_codec/decoding.rs:19` | 字节数组 → `CompactValue`（从 bitcask / PaxBlock 读出后） | **否**（二进制域内） |
+| `encode_rows_binary` | `src/storage/approx_query_cache/cache.rs:42` | `[CompactValue]` → 紧凑字节（查询缓存序列化） | **否**（缓存内部格式） |
+| `decode_rows_binary` | `src/storage/approx_query_cache/cache.rs:91` | 紧凑字节 → `[CompactValue]`（查询缓存反序列化） | **否**（缓存内部格式） |
+
+**为什么需要 CompactValue**：
+- JSON 是文本格式，解析慢、内存占用大、字段类型丢失
+- `CompactValue` 是枚举（Null/Bool/I64/F64/String/SmallStr/...），固定内存布局，零拷贝转换
+- 从入口 JSON 解析为 `DsqpRequest` 后，所有内部操作（executor → dispatch → storage）都用 `CompactValue`
+- 只在出口 `DsqpResponse` 序列化时再转回 JSON
+
+**编解码调用点示例（热区）**：
+```
+写入：用户 JSON → DsqpRequest → CompactValue → encode_value_to_bytes → bitcask region append
+读取：bitcask region read → decode_value_from_bytes → CompactValue → DsqpResponse → 用户 JSON
+```
+
+**编解码调用点示例（冷区）**：
+```
+写入：CompactValue → encode_value_to_bytes → PaxBlock ColumnBlock（每列连续存储）
+读取：PaxBlock ColumnBlock → decode_value_from_bytes → CompactValue → DsqpResponse → 用户 JSON
+```
+
+**与存储格式的关系**：
+- bitcask 行记录（L0）的 `value` 字段就是 `encode_value_to_bytes` 的输出
+- PaxBlock 列块（L1）的 `columns[列i]` 就是该列所有 `encode_value_to_bytes` 输出的连续排列
+- 两者共用同一套 `CompactValue` 编解码，保证热区↔冷区旋转时无需转码

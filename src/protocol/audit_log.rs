@@ -70,6 +70,24 @@ pub struct AuditEntry {
     /// 审计记录生命周期长，业务常有"想多记一点"的需求，用 JSON 兜底比加列优雅。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extend: Option<Value>,
+    /// 记录类型：`access`（访问记录，认证前记录所有到达请求）/ `audit`（审计日志，数据实际变更时）。
+    ///
+    /// 等保要求：所有访问尝试（含认证失败/权限拒绝）必须可追溯。
+    /// 访问记录记"谁尝试访问什么"，审计日志记"什么数据被变更"。
+    #[serde(default = "default_record_type")]
+    pub record_type: String,
+    /// 变更前旧值（INSERT 为 None，UPDATE/DELETE 为变更前行的 JSON 对象）。
+    /// 用于等保审计：对比旧值/新值可追溯具体字段变更。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_value: Option<Value>,
+    /// 变更后新值（DELETE 为 None，INSERT/UPDATE 为变更后行的 JSON 对象）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_value: Option<Value>,
+}
+
+/// 默认记录类型为 `audit`（向后兼容，旧数据无此字段视为审计日志）。
+pub fn default_record_type() -> String {
+    "audit".into()
 }
 
 /// audit 调用输入（除 agent_id 与内部计算的 timestamp 外的字段）。
@@ -83,6 +101,10 @@ pub struct AuditInput<'a> {
     pub ip: Option<&'a str>,
     /// 扩展字段：元数据/额外参数等任意 JSON（可选）。
     pub extend: Option<&'a Value>,
+    /// 变更前旧值（INSERT 为 None，UPDATE/DELETE 为变更前行）。
+    pub old_value: Option<&'a Value>,
+    /// 变更后新值（DELETE 为 None，INSERT/UPDATE 为变更后行）。
+    pub new_value: Option<&'a Value>,
 }
 
 /// audit() 内部传递的带 key 的审计条目（key 不进 AuditEntry 序列化契约）。
@@ -267,6 +289,11 @@ impl AuditLogManager {
     ///
     /// 注意：key 在此分配而非 writer 线程，保证 key 单调且与 timestamp 时序一致，
     /// 查询时按 key 倒序即可拿到最新记录。
+    ///
+    /// # 记录类型
+    ///
+    /// 默认 `record_type = "audit"`（数据实际变更时记录）。
+    /// 访问记录（认证前所有到达请求）用 `record_access()`。
     pub fn audit(&self, agent_id: &str, input: AuditInput) -> PksResult<()> {
         let entry = AuditEntry {
             timestamp: make_timestamp(),
@@ -279,6 +306,9 @@ impl AuditLogManager {
             trace_id: input.trace_id.map(|s| s.to_string()),
             ip: input.ip.map(|s| s.to_string()),
             extend: input.extend.cloned(),
+            record_type: "audit".into(),
+            old_value: input.old_value.cloned(),
+            new_value: input.new_value.cloned(),
         };
 
         match &self.writer_tx {
@@ -296,6 +326,68 @@ impl AuditLogManager {
                     op = %entry.operation,
                     table = %entry.table,
                     "审计 manager 未 attach storage，审计条目仅日志（降级模式）"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// 记录访问日志（fail-open）。
+    ///
+    /// 在认证**之前**调用，记录所有到达的请求（含认证失败、权限拒绝）。
+    /// 等保要求：所有访问尝试必须可追溯。
+    ///
+    /// 与 `audit()` 的区别：
+    /// - `audit()` 记"数据变更"（写操作后置，有 Old/New Value）
+    /// - `record_access()` 记"访问尝试"（认证前，只有请求元数据）
+    ///
+    /// # 参数
+    ///
+    /// - `method/http_method`: 请求方法（GET/POST 等）
+    /// - `path`: 请求路径（/dsqp / /sql / /mcp 等）
+    /// - `agent_id`: 尝试访问的主体 ID（匿名/API Key 标识/SM9 identity）
+    /// - `result`: "attempt"（尝试）/ "success"（成功）/ "auth_failed"（认证失败）/ "denied"（权限拒绝）
+    pub fn record_access(
+        &self,
+        method: &str,
+        path: &str,
+        agent_id: &str,
+        result: &str,
+        trace_id: Option<&str>,
+        ip: Option<&str>,
+    ) -> PksResult<()> {
+        let entry = AuditEntry {
+            timestamp: make_timestamp(),
+            agent_id: agent_id.to_string(),
+            // 访问记录用 "access" 作为伪操作类型，实际方法/路径记在 filters
+            operation: "access".into(),
+            table: path.to_string(),
+            filters: serde_json::json!({
+                "method": method,
+                "path": path,
+            }),
+            result: result.into(),
+            rows_affected: 0,
+            trace_id: trace_id.map(|s| s.to_string()),
+            ip: ip.map(|s| s.to_string()),
+            extend: None,
+            record_type: "access".into(),
+            old_value: None,
+            new_value: None,
+        };
+
+        match &self.writer_tx {
+            Some(tx) => {
+                let key = self.next_key.fetch_add(1, Ordering::SeqCst);
+                if tx.send(AuditEntryWithKey { key, entry }).is_err() {
+                    tracing::warn!("审计 channel 已关闭，访问记录未落表（fail-open）");
+                }
+            }
+            None => {
+                tracing::debug!(
+                    agent = %entry.agent_id,
+                    path = %entry.table,
+                    "审计 manager 未 attach storage，访问记录仅日志（降级模式）"
                 );
             }
         }
@@ -366,6 +458,8 @@ fn entry_to_row_values(item: AuditEntryWithKey) -> (i64, Vec<CompactValue>) {
     let AuditEntryWithKey { key, entry } = item;
     let filters = entry.filters;
     let extend = entry.extend.unwrap_or(Value::Null);
+    let old_value = entry.old_value.unwrap_or(Value::Null);
+    let new_value = entry.new_value.unwrap_or(Value::Null);
     let values = vec![
         // id 字段（= 存储 key）
         CompactValue::I64(key),
@@ -385,6 +479,9 @@ fn entry_to_row_values(item: AuditEntryWithKey) -> (i64, Vec<CompactValue>) {
             None => CompactValue::Null,
         },
         CompactValue::from_json_value(extend),
+        CompactValue::from_json_value(old_value),
+        CompactValue::from_json_value(new_value),
+        CompactValue::from_json_value(Value::String(entry.record_type)),
     ];
     (key, values)
 }
@@ -435,6 +532,15 @@ fn row_to_entry(row: Row) -> Option<AuditEntry> {
             }
         }
     });
+    // 向后兼容：旧数据无 old_value/new_value 字段，默认视为 None
+    let old_value = get(fields::OLD_VALUE)
+        .and_then(|v| if v.is_null() { None } else { Some(v.to_json_value()) });
+    let new_value = get(fields::NEW_VALUE)
+        .and_then(|v| if v.is_null() { None } else { Some(v.to_json_value()) });
+    // 向后兼容：旧数据无 record_type 字段，默认视为 "audit"
+    let record_type = get(fields::RECORD_TYPE)
+        .and_then(|v| v.as_str().map(|s| s.to_string()))
+        .unwrap_or_else(|| "audit".into());
     Some(AuditEntry {
         timestamp,
         agent_id,
@@ -446,6 +552,9 @@ fn row_to_entry(row: Row) -> Option<AuditEntry> {
         trace_id,
         ip,
         extend,
+        record_type,
+        old_value,
+        new_value,
     })
 }
 

@@ -49,6 +49,12 @@ pub mod fields {
     pub const IP: &str = "ip";
     /// 扩展字段：元数据/额外参数/会话信息/用户自定义标签等任意 JSON。
     pub const EXTEND: &str = "extend";
+    /// 变更前旧值（UPDATE/DELETE 有值，INSERT 为 NULL）。
+    pub const OLD_VALUE: &str = "old_value";
+    /// 变更后新值（INSERT/UPDATE 有值，DELETE 为 NULL）。
+    pub const NEW_VALUE: &str = "new_value";
+    /// 记录类型：access（访问记录）/ audit（审计日志）。
+    pub const RECORD_TYPE: &str = "record_type";
 }
 
 /// `__audit_log` 系统表定义。
@@ -122,6 +128,23 @@ pub fn audit_log_entity_def() -> EntityDef {
                 name: fields::EXTEND.into(),
                 field_type: FieldType::Json,
                 nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: fields::OLD_VALUE.into(),
+                field_type: FieldType::Json,
+                nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: fields::NEW_VALUE.into(),
+                field_type: FieldType::Json,
+                nullable: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: fields::RECORD_TYPE.into(),
+                field_type: FieldType::String,
                 ..Default::default()
             },
         ],

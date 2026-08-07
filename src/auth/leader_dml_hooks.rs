@@ -170,6 +170,8 @@ impl WriteLogger for AuditLogManagerLogger {
                 trace_id: ctx.trace_id.as_deref(),
                 ip: ctx.ip.as_deref(),
                 extend: ctx.extend.as_ref(),
+                old_value: None,
+                new_value: None,
             },
         );
     }

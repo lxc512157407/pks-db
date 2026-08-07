@@ -93,6 +93,14 @@ impl DsqpExecutor {
         let table = &req.table;
         let txn_id = req.transaction_id();
         let mut deleted_keys: Vec<i64> = Vec::with_capacity(count);
+        // 保存删除前的旧值用于审计（P0-2 等保 Old/New Value）
+        let old_values = rows.first().map(|row| {
+            let mut map = std::collections::HashMap::new();
+            for (name, val) in row.field_names.iter().zip(row.values.iter()) {
+                map.insert(name.clone(), val.to_json_value());
+            }
+            serde_json::to_value(map).unwrap_or(Value::Null)
+        });
         let _index_write_guard = self
             .index_rebuild_lock
             .write()
@@ -110,7 +118,7 @@ impl DsqpExecutor {
             .iter()
             .map(|k| HashMap::from([("id".into(), json!(k))]))
             .collect();
-        Ok(DsqpResponse {
+        let mut resp = Ok(DsqpResponse {
             status: "success".into(),
             data,
             total: Some(count as u64),
@@ -119,6 +127,10 @@ impl DsqpExecutor {
             error: None,
             error_code: None,
             ..Default::default()
-        })
+        });
+        if let Some(old) = old_values {
+            resp.as_mut().unwrap().old_values = Some(old);
+        }
+        resp
     }
 }

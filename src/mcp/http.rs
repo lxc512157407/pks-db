@@ -58,6 +58,47 @@ pub(super) const MAX_BATCH_COUNT: usize = 1000;
 /// B39: 最大并发连接数（防止 Slowloris / 连接数 OOM）
 const MAX_CONCURRENT_CONNECTIONS: usize = 1024;
 
+// ── 访问记录辅助 ──────────────────────────────────────────────────────────────
+
+/// 从 HTTP 请求提取尝试访问的主体 ID（用于访问记录，认证前）。
+///
+/// 返回规则：
+/// - SM9 Authorization 头含 `id=` → 提取该 identity（未验签，仅用于追溯）
+/// - 其他 Authorization 头 → "api_key_user"
+/// - 无 Authorization 头 → "anonymous"
+pub(crate) fn extract_agent_id<B>(req: &Request<B>) -> String {
+    if let Some(auth_header) = req.headers().get("authorization") {
+        if let Ok(s) = auth_header.to_str() {
+            if let Some(rest) = s.strip_prefix("SM9 ") {
+                if let Some(id) = rest.strip_prefix("id=") {
+                    return id.to_string();
+                }
+            }
+            return "api_key_user".to_string();
+        }
+    }
+    "anonymous".to_string()
+}
+
+/// 记录访问日志（fail-open，不阻断主流程）。
+pub(crate) fn record_access_log(
+    audit_manager: &crate::protocol::audit_log::AuditLogManager,
+    method: &Method,
+    path: &str,
+    agent_id: &str,
+    result: &str,
+    client_addr: &str,
+) {
+    let _ = audit_manager.record_access(
+        method.as_str(),
+        path,
+        agent_id,
+        result,
+        None, // trace_id 在 DSQP 层记录，HTTP 层暂无统一 header
+        Some(client_addr),
+    );
+}
+
 /// 启动 MCP Streamable HTTP Server（阻塞运行）
 ///
 /// 安全：通过 `PKS_SERVER_API_KEY` 环境变量配置 API Key 认证（铁律 20）。
@@ -249,74 +290,198 @@ where
             super::http_security::AuthMethod::Sm9
         )
     {
+        // SM9 路径：在 dispatch_sm9 内部记录访问（含验签前的 attempt）
         return super::sm9_auth_middleware::dispatch_sm9(
             req, server, sessions, api_key, limiter, client_addr, auth_sessions, sm9_auth,
         )
         .await;
     }
 
-    match (method, path) {
-        (Method::GET, "/health") => Ok(health_response()),
+    // ① 访问记录（非 SM9 路径）：认证前记录所有到达请求（含后续可能的认证失败/权限拒绝）
+    let agent_id = extract_agent_id(&req);
+    record_access_log(
+        &server.db.executor.audit_manager,
+        &method,
+        path,
+        &agent_id,
+        "attempt",
+        client_addr,
+    );
+
+    match (method.as_str(), path) {
+        ("GET", "/health") => Ok(health_response()),
         // 三足鼎立架构：/mcp给AI Agent，/dsqp给机器，/sql给人类
-        (Method::OPTIONS, "/mcp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
-        (Method::POST, "/mcp") => {
+        ("OPTIONS", "/mcp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
+        ("POST", "/mcp") => {
             // AI Agent端点 - MCP协议专用
             if !check_auth(&req, api_key) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    &agent_id,
+                    "auth_failed",
+                    client_addr,
+                );
                 return Ok(unauthorized_response());
             }
+            record_access_log(
+                &server.db.executor.audit_manager,
+                &method,
+                path,
+                &agent_id,
+                "success",
+                client_addr,
+            );
             if !limiter.check(client_addr) {
                 return Ok(rate_limited_response());
             }
             http_mcp::handle_mcp_post(req, server, sessions).await
         }
-        (Method::OPTIONS, "/dsqp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
-        (Method::POST, "/dsqp") => {
+        ("OPTIONS", "/dsqp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
+        ("POST", "/dsqp") => {
             // 机器/微服务端点 - DSQP直通
             if !check_auth(&req, api_key) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    &agent_id,
+                    "auth_failed",
+                    client_addr,
+                );
                 return Ok(unauthorized_response());
             }
+            record_access_log(
+                &server.db.executor.audit_manager,
+                &method,
+                path,
+                &agent_id,
+                "success",
+                client_addr,
+            );
             if !limiter.check(client_addr) {
                 return Ok(rate_limited_response());
             }
             http_dsqp::handle_dsqp_post(req, server, sessions).await
         }
-        (Method::GET, "/mcp") => {
+        ("GET", "/mcp") => {
             if !check_auth(&req, api_key) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    &agent_id,
+                    "auth_failed",
+                    client_addr,
+                );
                 return Ok(unauthorized_response());
             }
+            record_access_log(
+                &server.db.executor.audit_manager,
+                &method,
+                path,
+                &agent_id,
+                "success",
+                client_addr,
+            );
             http_mcp::handle_mcp_get_sse(req, sessions).await
         }
-        (Method::DELETE, "/mcp") => {
+        ("DELETE", "/mcp") => {
             if !check_auth(&req, api_key) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    &agent_id,
+                    "auth_failed",
+                    client_addr,
+                );
                 return Ok(unauthorized_response());
             }
+            record_access_log(
+                &server.db.executor.audit_manager,
+                &method,
+                path,
+                &agent_id,
+                "success",
+                client_addr,
+            );
             http_mcp::handle_mcp_delete(req, sessions).await
         }
-        (Method::GET, "/dsqp") => {
+        ("GET", "/dsqp") => {
             if !check_auth(&req, api_key) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    &agent_id,
+                    "auth_failed",
+                    client_addr,
+                );
                 return Ok(unauthorized_response());
             }
+            record_access_log(
+                &server.db.executor.audit_manager,
+                &method,
+                path,
+                &agent_id,
+                "success",
+                client_addr,
+            );
             http_dsqp::handle_dsqp_get_sse(req, sessions).await
         }
-        (Method::DELETE, "/dsqp") => {
+        ("DELETE", "/dsqp") => {
             if !check_auth(&req, api_key) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    &agent_id,
+                    "auth_failed",
+                    client_addr,
+                );
                 return Ok(unauthorized_response());
             }
+            record_access_log(
+                &server.db.executor.audit_manager,
+                &method,
+                path,
+                &agent_id,
+                "success",
+                client_addr,
+            );
             http_dsqp::handle_dsqp_delete(req, sessions).await
         }
         // SQL 兼容插件端点（复用现有HTTP服务）
         #[cfg(feature = "sql-compat")]
-        (Method::POST, "/sql") => {
+        ("POST", "/sql") => {
             if !check_auth(&req, api_key) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    &agent_id,
+                    "auth_failed",
+                    client_addr,
+                );
                 return Ok(unauthorized_response());
             }
+            record_access_log(
+                &server.db.executor.audit_manager,
+                &method,
+                path,
+                &agent_id,
+                "success",
+                client_addr,
+            );
             if !limiter.check(client_addr) {
                 return Ok(rate_limited_response());
             }
             http_sql::handle_sql_post_internal(req, server).await
         }
         // DSQP 规范：SSE 推送订阅端点 /dsqp/events/:subscription_id
-        (Method::GET, path) if path.starts_with("/dsqp/events/") => {
+        ("GET", path) if path.starts_with("/dsqp/events/") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -327,63 +492,63 @@ where
         // Admin API for Dashboard (/api/*)
         // 只暴露 DSQP 无法覆盖的聚合只读端点
         // ============================================
-        (Method::GET, "/api/info") => {
+        ("GET", "/api/info") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::system::handle_info(server)
         }
-        (Method::GET, "/api/health") => {
+        ("GET", "/api/health") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::system::handle_health(server)
         }
-        (Method::GET, "/api/metrics") => {
+        ("GET", "/api/metrics") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::system::handle_metrics(server)
         }
-        (Method::GET, "/api/config") => {
+        ("GET", "/api/config") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::config::handle_get_config(server)
         }
-        (Method::PUT, "/api/config") => {
+        ("PUT", "/api/config") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::config::handle_put_config(req, server).await
         }
-        (Method::POST, "/api/config/reload") => {
+        ("POST", "/api/config/reload") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::config::handle_reload_config(server)
         }
         // GPU 加速
-        (Method::GET, "/api/gpu") => {
+        ("GET", "/api/gpu") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::gpu::handle_gpu_info()
         }
-        (Method::PUT, "/api/gpu/thresholds") => {
+        ("PUT", "/api/gpu/thresholds") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::gpu::handle_set_thresholds(req).await
         }
         // 国密
-        (Method::GET, "/api/crypto") => {
+        ("GET", "/api/crypto") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::crypto::handle_crypto_info()
         }
-        (Method::POST, "/api/crypto/sm3") => {
+        ("POST", "/api/crypto/sm3") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -392,7 +557,7 @@ where
             }
             admin::crypto::handle_sm3(req).await
         }
-        (Method::POST, "/api/crypto/sm4") => {
+        ("POST", "/api/crypto/sm4") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -401,7 +566,7 @@ where
             }
             admin::crypto::handle_sm4(req).await
         }
-        (Method::POST, "/api/crypto/sm2") => {
+        ("POST", "/api/crypto/sm2") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -410,7 +575,7 @@ where
             }
             admin::crypto::handle_sm2(req).await
         }
-        (Method::GET, "/api/crypto/sm9") => {
+        ("GET", "/api/crypto/sm9") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -418,13 +583,13 @@ where
         }
         // ============================================
         // 集群 / TransQL
-        (Method::GET, "/api/cluster") => {
+        ("GET", "/api/cluster") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::cluster::handle_cluster_info(server)
         }
-        (Method::GET, "/api/transql") => {
+        ("GET", "/api/transql") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -433,7 +598,7 @@ where
         // ============================================
         // 数据导入（Phase 2-3，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/import/upload") => {
+        ("POST", "/api/import/upload") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -443,7 +608,7 @@ where
             admin::import::handle_import_upload(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/import/preview") => {
+        ("POST", "/api/import/preview") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -453,7 +618,7 @@ where
             admin::import::handle_import_preview(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/import/execute") => {
+        ("POST", "/api/import/execute") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -464,7 +629,7 @@ where
         }
         // 数据导出（Phase 2，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
-        (Method::GET, "/api/export/table") => {
+        ("GET", "/api/export/table") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
