@@ -233,6 +233,97 @@ impl LeaderDmlBeforeHook for AuthzBeforeHook {
     }
 }
 
+// ── 内置实现：会话新鲜度前置钩子（SM9 路径专属，请求层，可短路）──────────
+
+/// `WalOpType` → 操作敏感度（决定需要多近的 SM9 完整验签）。
+///
+/// 与 [`crate::auth::session::OpSensitivity`] 对齐：
+/// - `CreateTable` / `DropTable` → `Schema`（结构性破坏，需很新鲜的验签）
+/// - `Insert` / `Update` / `Delete` → `Write`
+/// - 其他（Begin/Commit/Checkpoint/...）→ `None`（非用户写，不强制新鲜度）
+///
+/// 返回 `None` 的操作（如内部 Checkpoint/CLR）跳过新鲜度检查——它们不是
+/// 用户发起的破坏性写， freshness 门不约束系统内部操作。
+pub fn map_wal_op_to_sensitivity(op: &WalOpType) -> Option<super::session::OpSensitivity> {
+    use super::session::OpSensitivity;
+    match op {
+        WalOpType::CreateTable | WalOpType::DropTable => Some(OpSensitivity::Schema),
+        WalOpType::Insert | WalOpType::Update | WalOpType::Delete => Some(OpSensitivity::Write),
+        // 系统内部操作（事务控制 / 检查点 / 冷淘汰 / ACL / 分片变更）非用户破坏性写
+        _ => None,
+    }
+}
+
+/// 会话新鲜度前置钩子：SM9 会话的"距上次完整验签多久"是否在敏感度窗口内。
+///
+/// # 行为（非破坏）
+///
+/// - **无 task-local `AuthSnapshot`**（API Key / 嵌入式无 auth）→ `Continue`。
+///   新鲜度是 SM9 会话的专属约束，非 SM9 路径不强制。
+/// - **操作不在分级表**（`map_wal_op_to_sensitivity` 返回 `None`）→ `Continue`。
+/// - **`Fresh`**（在窗口内）→ `Continue`。
+/// - **`Stale`**（超窗口）→ `ShortCircuit(PermissionDenied)`，提示客户端重签。
+///   注意：会话本身仍有效（TTL 内），仅敏感操作需更近的验签——客户端重做一次
+///   SM9 握手（带原 session_id）即可 `refresh_auth` 续窗口，无需重新登录。
+///
+/// # 挂载顺序
+///
+/// 必须挂在 [`AuthzBeforeHook`] **之后**（先验权限，再验新鲜度）——权限拒绝
+/// 比新鲜度陈旧更优先短路，避免向未授权主体泄露新鲜度状态。
+pub struct FreshnessBeforeHook;
+
+impl FreshnessBeforeHook {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for FreshnessBeforeHook {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LeaderDmlBeforeHook for FreshnessBeforeHook {
+    fn before(&self, ctx: &DmlContext) -> BeforeAction {
+        // 1. SM9 路径才有新鲜度快照；API Key/嵌入式无 task-local → 放行
+        let Some(snapshot) = crate::auth::principal_context::current_auth() else {
+            return BeforeAction::Continue;
+        };
+        // 2. 操作敏感度分级；非用户写（Checkpoint/事务控制）不约束
+        let Some(sensitivity) = map_wal_op_to_sensitivity(&ctx.op_type) else {
+            return BeforeAction::Continue;
+        };
+        // 3. 纯本地窗口计算（不查 SessionStore，读 task-local 快照）
+        let now = crate::auth::sm9_auth::now_secs();
+        match snapshot.check(sensitivity, now) {
+            super::session::FreshnessResult::Fresh => BeforeAction::Continue,
+            super::session::FreshnessResult::Expired => {
+                // 理论不可达：会话 TTL 在 issue/get 时已校验；防御性短路
+                BeforeAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                    "会话已过期，请重新 SM9 认证（session={}）",
+                    snapshot.session_id
+                ))))
+            }
+            super::session::FreshnessResult::Stale { since_auth, window } => {
+                tracing::info!(
+                    principal = ?ctx.principal.as_ref().map(|p| p.id.as_str()),
+                    op = ?ctx.op_type,
+                    sensitivity = ?sensitivity,
+                    since_auth,
+                    window,
+                    session = %snapshot.session_id,
+                    "新鲜度门：敏感操作距上次验签超窗，要求重签"
+                );
+                BeforeAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                    "操作 {:?} 需更近的 SM9 验签（距上次 {}s > 窗口 {}s），请重签刷新会话",
+                    ctx.op_type, since_auth, window
+                ))))
+            }
+        }
+    }
+}
+
 // ── 内置实现：审计后置钩子（状态机层，Leader+Follower 都记）─────────────
 
 /// 审计后置钩子（apply 层）：记录写操作的最终结果。

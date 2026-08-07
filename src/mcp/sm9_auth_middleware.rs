@@ -16,7 +16,7 @@
 //! - 未配置 `PKS_SM9_MASTER_PUBLIC` 时 `sm9_auth=None`，SM9 请求直接 401
 
 use crate::auth::principal_context;
-use crate::auth::session::SessionStore;
+use crate::auth::session::{SessionPolicy, SessionStore};
 use crate::auth::sm9_auth::{
     self, build_sm9_credential, canonical_request, parse_sm9_scheme, HEADER_SESSION_ID,
     HEADER_SM9_NONCE, HEADER_SM9_ROLES, HEADER_SM9_SIGNATURE, HEADER_SM9_TIMESTAMP,
@@ -43,6 +43,10 @@ pub enum Sm9AuthOutcome {
         session_id: String,
         /// session 是否本次新建（首次认证）；后续请求带 X-PKS-Session 复用
         session_new: bool,
+        /// 最近一次完整 SM9 验签时间（freshness 钩子据此判断敏感操作窗口）
+        last_auth: u64,
+        /// 新鲜度策略（随会话快照注入 task-local）
+        policy: SessionPolicy,
         /// 重组后的 Request（headers + 还原的 Full<Bytes> body），可直接交给下游 handler
         req: Request<Full<Bytes>>,
     },
@@ -133,21 +137,23 @@ where
     )?;
 
     // 4. 会话：有 X-PKS-Session → 复用；无 → issue
-    let (session_id, session_new) = match existing_session {
+    //    get_session 同时校验过期 + 拿 last_auth（freshness 钩子需要）
+    let policy = session_store.policy();
+    let (session_id, session_new, last_auth) = match existing_session {
         Some(sid) => {
-            // 复用：能 get 到说明会话有效（含 idle/TTL）；get 不到则重发
-            match session_store.get(&sid) {
-                Some(_) => (sid.to_string(), false),
+            // 复用：能 get_session 到说明会话有效（含 idle/TTL）；get 不到则重发
+            match session_store.get_session(&sid) {
+                Some(s) => (sid.to_string(), false, s.last_auth),
                 None => {
                     // 旧会话已失效，但本次 SM9 验签已通过，直接发新会话
                     let s = session_store.issue(principal.clone());
-                    (s.id, true)
+                    (s.id, true, s.last_auth)
                 }
             }
         }
         None => {
             let s = session_store.issue(principal.clone());
-            (s.id, true)
+            (s.id, true, s.last_auth)
         }
     };
 
@@ -158,6 +164,8 @@ where
         principal,
         session_id,
         session_new,
+        last_auth,
+        policy,
         req,
     })
 }
@@ -177,21 +185,11 @@ fn sm9_unavailable_response() -> Response<Full<Bytes>> {
         .unwrap()
 }
 
-/// 在已认证的 SM9 Principal 作用域内执行 handler，注入 task-local。
-///
-/// `scope_principal(Some(principal), f)` 让下游 `principal_context::current()` 能取到
-/// 身份（dispatch_guard / remote_backend 已消费此 task-local）。
-pub async fn run_with_principal<F, R>(principal: Option<Principal>, f: F) -> R
-where
-    F: std::future::Future<Output = R>,
-{
-    principal_context::scope(principal, f).await
-}
-
 /// SM9 请求的完整分发入口（由 http.rs 的 handle_request 在判定为 SM9 scheme 时调用）。
 ///
 /// 流程：`authenticate` 读 body 验签 + issue/get 会话 → 重组 `Request<Full<Bytes>>`
-/// → 按 path 分发到对应下游 handler（在 `scope_principal` 内执行）→ 给响应附上
+/// → 按 path 分发到对应下游 handler（在 `scope_with_auth` 内执行，同时注入 Principal
+/// + 会话新鲜度快照，供 leader_dml 前置的 freshness 钩子消费）→ 给响应附上
 /// `X-PKS-Session` 头（客户端后续请求带上即复用会话，免去重复验签）。
 ///
 /// 仅处理 POST `/mcp` `/dsqp` `/sql` 三个带 body 的端点；其余 SM9 请求返回 404。
@@ -219,13 +217,15 @@ where
     };
 
     // 非 SM9 不应进入此函数（调用方已按 classify_auth 过滤），防御性处理
-    let (principal, session_id, session_new, req) = match outcome {
+    let (principal, session_id, session_new, last_auth, policy, req) = match outcome {
         Sm9AuthOutcome::Authenticated {
             principal,
             session_id,
             session_new,
+            last_auth,
+            policy,
             req,
-        } => (principal, session_id, session_new, req),
+        } => (principal, session_id, session_new, last_auth, policy, req),
         Sm9AuthOutcome::Passthrough => {
             // 理论不可达：classify_auth 已判定 Sm9 才进入此函数
             return Ok(super::http_helpers::unauthorized_response());
@@ -237,12 +237,17 @@ where
         return Ok(super::http_helpers::rate_limited_response());
     }
 
-    // 3. 在 scope_principal 内分发到下游 handler（注入 task-local Principal，
-    //    供 dispatch_guard / remote_backend 消费）
+    // 3. 在 scope_with_auth 内分发到下游 handler（同时注入 task-local Principal
+    //    + 会话新鲜度快照，供 leader_dml 前置的 freshness 钩子消费）
     use hyper::Method;
     let p_for_dispatch = path.clone();
     let principal_for_scope = Some(principal.clone());
-    let mut resp = run_with_principal(principal_for_scope, async {
+    let auth_snapshot = Some(principal_context::AuthSnapshot {
+        session_id: session_id.clone(),
+        last_auth,
+        policy,
+    });
+    let mut resp = principal_context::scope_with_auth(principal_for_scope, auth_snapshot, async {
         match (Method::POST, p_for_dispatch.as_str()) {
             (_, "/mcp") => super::http_mcp::handle_mcp_post(req, server, sessions).await,
             (_, "/dsqp") => super::http_dsqp::handle_dsqp_post(req, server, sessions).await,

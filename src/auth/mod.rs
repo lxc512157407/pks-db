@@ -38,11 +38,15 @@ pub mod sm9_node;
 
 pub use leader_dml_hooks::{
     ApplyAfterHook, ApplyBeforeHook, ApplyContext, AuditApplyHook, AuditLeaderAfterHook,
-    AuditLogManagerLogger, AuthzBeforeHook, BeforeAction, DmlContext, HookManager,
-    LeaderDmlAfterHook, LeaderDmlBeforeHook, LogContext, NoopWriteLogger, WriteLogger,
+    AuditLogManagerLogger, AuthzBeforeHook, BeforeAction, DmlContext, FreshnessBeforeHook,
+    HookManager, LeaderDmlAfterHook, LeaderDmlBeforeHook, LogContext, NoopWriteLogger,
+    WriteLogger, map_wal_op_to_sensitivity,
 };
 pub use principal::{Credential, CredentialKind, Principal, PrincipalKind};
-pub use principal_context::{current as current_principal, scope as scope_principal};
+pub use principal_context::{
+    current as current_principal, current_auth, scope as scope_principal, scope_with_auth,
+    AuthSnapshot,
+};
 pub use rbac::{
     AuthzDecision, AuthorizationContext, Authorizer, DenyAllAuthorizer, Permission, Privilege,
     RbacAuthorizer, Resource, Role, RoleRegistry,

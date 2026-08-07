@@ -116,6 +116,14 @@ impl SessionStore {
         }
     }
 
+    /// 当前新鲜度策略（供 HTTP 边界构造 task-local `AuthSnapshot` 快照用）。
+    ///
+    /// freshness 钩子在 leader_dml 前置层零查询判断窗口，需要这份策略；
+    /// 不持有 `SessionStore`，避免跨层注入。
+    pub fn policy(&self) -> SessionPolicy {
+        self.policy
+    }
+
     /// 颁发新会话。调用方需**先**通过 `Sm9Authenticator::verify_request` 拿到
     /// 已验证 `Principal`，再传给本方法。
     ///

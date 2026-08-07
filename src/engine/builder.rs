@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[cfg(feature = "distributed")]
 use crate::auth::{
     AuditApplyHook, AuditLeaderAfterHook, AuditLogManagerLogger, AuthzBeforeHook, DenyAllAuthorizer,
-    HookManager, NoopWriteLogger, WriteLogger,
+    FreshnessBeforeHook, HookManager, NoopWriteLogger, WriteLogger,
 };
 
 /// PKS-DB 启动期构建器。
@@ -481,8 +481,12 @@ impl PksDbBuilder {
 
             // Plan 23：构建请求层钩子管理器（leader_dml 前置/后置）。
             // DenyAllAuthorizer 作为安全默认（fail-closed），生产环境应通过 builder 注入 RbacAuthorizer。
+            // 前置钩子链顺序：权限（拒绝未授权）→ 新鲜度（SM9 会话敏感操作窗口）。
+            //   权限拒绝比新鲜度陈旧更优先短路，避免向未授权主体泄露新鲜度状态。
+            //   FreshnessBeforeHook 无 task-local AuthSnapshot 时直接放行（API Key/嵌入式）。
             let hm = Arc::new(HookManager::new()
-                .with_leader_before(Arc::new(AuthzBeforeHook::new(Arc::new(DenyAllAuthorizer)))));
+                .with_leader_before(Arc::new(AuthzBeforeHook::new(Arc::new(DenyAllAuthorizer))))
+                .with_leader_before(Arc::new(FreshnessBeforeHook)));
             hook_manager = Some(Arc::clone(&hm));
 
             // 5. 用 RemoteShardBackend 包装原始 storage
