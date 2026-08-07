@@ -297,6 +297,8 @@ impl DsqpExecutor {
                     trace_id: req.trace_id.as_deref(),
                     ip: None,
                     extend: None,
+                    old_value: response.old_values.as_ref(),
+                    new_value: response.new_values.as_ref(),
                 },
             ) {
                 tracing::error!(

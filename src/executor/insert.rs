@@ -163,7 +163,10 @@ impl DsqpExecutor {
         }
 
         let total = results.len() as u64;
-        Ok(DsqpResponse::ok("insert", &req.table, results, Some(total)))
+        let new_values = results.first().map(|row| serde_json::to_value(row).unwrap_or(Value::Null));
+        let mut resp = DsqpResponse::ok("insert", &req.table, results, Some(total));
+        resp.new_values = new_values;
+        Ok(resp)
     }
 
     /// 执行 Upsert 操作（主键点查短路优化）

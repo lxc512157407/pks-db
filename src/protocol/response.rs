@@ -60,6 +60,13 @@ pub struct DsqpResponse {
     // "hybrid" | "hybrid_auto_embed" | "text_only_fallback"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_mode: Option<String>,
+    // ── 审计 Old/New Value（P0-2 等保审计）──
+    // old_values: 变更前行数据（UPDATE/DELETE 有值，INSERT 为 None）
+    // new_values: 变更后行数据（INSERT/UPDATE 有值，DELETE 为 None）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_values: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_values: Option<Value>,
 }
 
 impl Default for DsqpResponse {
@@ -83,6 +90,8 @@ impl Default for DsqpResponse {
             trace_id: None,
             has_more: None,
             search_mode: None,
+            old_values: None,
+            new_values: None,
         }
     }
 }
@@ -114,6 +123,8 @@ impl DsqpResponse {
             trace_id: None,
             has_more: None,
             search_mode: None,
+            old_values: None,
+            new_values: None,
         }
     }
 
@@ -139,6 +150,8 @@ impl DsqpResponse {
             trace_id: None,
             has_more: None,
             search_mode: None,
+            old_values: None,
+            new_values: None,
         }
     }
 
@@ -170,6 +183,8 @@ impl DsqpResponse {
             trace_id: None,
             has_more: None,
             search_mode: None,
+            old_values: None,
+            new_values: None,
         }
     }
 

@@ -101,6 +101,8 @@ impl DsqpResponse {
             trace_id: None,
             has_more: None,
             search_mode: None,
+            old_values: None,
+            new_values: None,
         }
     }
 
@@ -125,6 +127,8 @@ impl DsqpResponse {
             trace_id: None,
             has_more: None,
             search_mode: None,
+            old_values: None,
+            new_values: None,
         }
     }
 }

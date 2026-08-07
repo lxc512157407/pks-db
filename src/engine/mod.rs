@@ -400,6 +400,8 @@ impl PksDb {
                 trace_id: None,
                 ip: None,
                 extend: None,
+                old_value: None,
+                new_value: None,
             },
         );
         Ok(())
@@ -445,6 +447,8 @@ impl PksDb {
                 trace_id: None,
                 ip: None,
                 extend: None,
+                old_value: None,
+                new_value: None,
             },
         );
         Ok(())
@@ -497,6 +501,8 @@ impl PksDb {
                 trace_id: None,
                 ip: None,
                 extend: None,
+                old_value: None,
+                new_value: None,
             },
         );
     }

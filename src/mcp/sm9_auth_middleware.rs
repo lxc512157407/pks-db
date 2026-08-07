@@ -210,10 +210,16 @@ where
 {
     let path = req.uri().path().to_string();
 
+    // 访问记录已在调用方（handle_request）记录为 "attempt"，此处仅记录结果
+    let access_result = std::cell::Cell::new("attempt");
+
     // 1. 认证（读 body + 验签 + 会话）；失败 → 401（authenticate 已构造响应）
     let outcome = match authenticate(req, sm9_auth, session_store).await {
         Ok(o) => o,
-        Err(resp) => return Ok(resp),
+        Err(resp) => {
+            access_result.set("auth_failed");
+            return Ok(resp);
+        }
     };
 
     // 非 SM9 不应进入此函数（调用方已按 classify_auth 过滤），防御性处理
@@ -227,6 +233,7 @@ where
             req,
         } => (principal, session_id, session_new, last_auth, policy, req),
         Sm9AuthOutcome::Passthrough => {
+            access_result.set("auth_failed");
             // 理论不可达：classify_auth 已判定 Sm9 才进入此函数
             return Ok(super::http_helpers::unauthorized_response());
         }
@@ -234,8 +241,11 @@ where
 
     // 2. 限流（与 API Key 路径一致）
     if !limiter.check(client_addr) {
+        access_result.set("rate_limited");
         return Ok(super::http_helpers::rate_limited_response());
     }
+
+    access_result.set("success");
 
     // 3. 在 scope_with_auth 内分发到下游 handler（同时注入 task-local Principal
     //    + 会话新鲜度快照，供 leader_dml 前置的 freshness 钩子消费）
@@ -269,6 +279,16 @@ where
             hyper::header::HeaderValue::from_static("1"),
         );
     }
+
+    // 访问记录结果落表（认证 + 限流均已通过）
+    let _ = server.db.executor.audit_manager.record_access(
+        Method::POST.as_str(),
+        &path,
+        &principal.id,
+        access_result.get(),
+        None,
+        Some(client_addr),
+    );
 
     Ok(resp)
 }
