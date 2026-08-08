@@ -709,24 +709,40 @@ impl ReplicationCoordinator {
                     AckLevel::Majority | AckLevel::Parallel => {
                         // 已等待 majority ACK（Parallel 不等 fsync，Majority 等 fsync）
                         self.advance_commit_index_multi(last_index, acked_count);
+                        // 🔴 安全修复：majority 未达成时必须返回 Err——否则客户端收到假成功，
+                        // Leader crash 后该条目被新 Leader 覆盖 = 数据真丢失。
+                        let majority = self.config.read().replication.majority();
+                        if acked_count < majority {
+                            tracing::warn!(
+                                acked_count,
+                                majority,
+                                entries = raft_entries.len(),
+                                "Raft 写入未达 majority：Leader 本地已持久化但未 committed，拒绝向客户端报告成功"
+                            );
+                            return Err(crate::error::PksError::Internal(format!(
+                                "Raft 复制未达多数派（{}/{}），写入未 committed，请重试",
+                                acked_count, majority
+                            )));
+                        }
                     }
                     AckLevel::LeaderOnly => {
                         // 不等待 ACK，commit_index 由后台 heartbeat 推进
-                        // 但 Leader 本地已 Apply，写入不会丢（只要 Leader 不宕机）
+                        // ⚠️ LeaderOnly 风险：Leader crash 时未复制的写入会丢，仅在容忍丢数据的场景使用
                     }
                 }
             }
             Err(e) => {
-                // Raft 设计：复制失败时 Leader 本地已持久化（WAL fsync），
-                // commit_index 不推进（majority 未达成）。
-                // Follower 会在下一次 AppendEntries heartbeat 时通过 prevLogIndex 追上。
-                // 返回 Ok 是故意的——调用方拿到 (term, index)，但数据尚未 committed。
-                // 如果 Leader 此时 crash 且未达成 majority，该条目可能被新 Leader 覆盖。
+                // 🔴 安全修复：复制失败（网络错误）时不能返回 Ok——客户端会以为成功。
+                // Leader 本地已持久化但 majority 未达成，commit_index 未推进。
+                // 必须返回 Err 让客户端知道写入未确认，由客户端决定重试。
                 tracing::warn!(
                     error = %e,
                     entries = raft_entries.len(),
-                    "Raft 复制失败：Leader 本地已持久化但 commit_index 未推进（majority 未达成）"
+                    "Raft 复制失败：Leader 本地已持久化但 commit_index 未推进，拒绝向客户端报告成功"
                 );
+                return Err(crate::error::PksError::Internal(format!(
+                    "Raft 复制失败（{}），写入未 committed，请重试", e
+                )));
             }
         }
 
