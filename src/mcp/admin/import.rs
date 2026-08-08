@@ -1732,6 +1732,8 @@ where
                 trace_id: None,
                 ip: None,
                 extend: None,
+                new_value: None,
+                old_value: None,
             },
         );
     }
@@ -1794,6 +1796,8 @@ fn audit_import(
             trace_id: None,
             ip: None,
             extend: None,
+            new_value: None,
+            old_value: None,
         },
     );
 }
@@ -1822,6 +1826,8 @@ fn audit_localize(
             trace_id: None,
             ip: None,
             extend: None,
+            new_value: None,
+            old_value: None,
         },
     );
 }

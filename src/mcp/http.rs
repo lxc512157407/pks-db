@@ -695,7 +695,7 @@ where
             admin::export::handle_export_table(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/export/query") => {
+        ("POST", "/api/export/query") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -704,7 +704,7 @@ where
         // ============================================
         // 迁移后验证 API（Plan3 六，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/migration/verify") => {
+        ("POST", "/api/migration/verify") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -715,7 +715,7 @@ where
         }
         // 异步迁移执行（Plan3 五，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/migration/execute") => {
+        ("POST", "/api/migration/execute") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -726,35 +726,35 @@ where
         }
         // 迁移调度规则 API（Plan3 七，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/migration/schedules") => {
+        ("POST", "/api/migration/schedules") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::migration::handle_schedule_create(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::GET, "/api/migration/schedules") => {
+        ("GET", "/api/migration/schedules") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::migration::handle_schedule_list(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::DELETE, "/api/migration/schedules") => {
+        ("DELETE", "/api/migration/schedules") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::migration::handle_schedule_delete(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::GET, "/api/migration/versions") => {
+        ("GET", "/api/migration/versions") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::migration::handle_versions_list(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/migration/versions/rollback") => {
+        ("POST", "/api/migration/versions/rollback") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -766,7 +766,7 @@ where
         // ============================================
         // 联邦查询 / 本地化 API（Phase 3，需 sql-compat feature）
         #[cfg(feature = "sql-compat")]
-        (Method::POST, "/api/foreign/localize") => {
+        ("POST", "/api/foreign/localize") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -776,7 +776,7 @@ where
             admin::import::handle_foreign_localize(req, server).await
         }
         #[cfg(feature = "sql-compat")]
-        (Method::POST, "/api/foreign/copy") => {
+        ("POST", "/api/foreign/copy") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -786,7 +786,7 @@ where
             admin::import::handle_foreign_copy(req, server).await
         }
         #[cfg(feature = "sql-compat")]
-        (Method::POST, "/api/foreign/query") => {
+        ("POST", "/api/foreign/query") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -796,7 +796,7 @@ where
             admin::import::handle_foreign_query(req, server).await
         }
         #[cfg(feature = "sql-compat")]
-        (Method::GET, "/api/foreign/stats") => {
+        ("GET", "/api/foreign/stats") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -804,7 +804,7 @@ where
         }
         // 外部数据源注册/注销（Phase 3-4）
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/foreign/register") => {
+        ("POST", "/api/foreign/register") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -814,7 +814,7 @@ where
             admin::import::handle_foreign_register(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/foreign/unregister") => {
+        ("POST", "/api/foreign/unregister") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -826,35 +826,35 @@ where
         // ============================================
         // 映射模板 API（Phase 2-5，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/mapping/templates/save") => {
+        ("POST", "/api/mapping/templates/save") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::import::handle_template_save(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::GET, "/api/mapping/templates") => {
+        ("GET", "/api/mapping/templates") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::import::handle_template_list(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::GET, "/api/mapping/templates/load") => {
+        ("GET", "/api/mapping/templates/load") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::import::handle_template_load(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::DELETE, "/api/mapping/templates/delete") => {
+        ("DELETE", "/api/mapping/templates/delete") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::import::handle_template_delete(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/mapping/templates/use") => {
+        ("POST", "/api/mapping/templates/use") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -862,7 +862,7 @@ where
         }
         // 迁移任务管理（Plan3 五）
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/migration/tasks/create") => {
+        ("POST", "/api/migration/tasks/create") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -872,21 +872,21 @@ where
             admin::import::handle_task_create(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::GET, "/api/migration/tasks") => {
+        ("GET", "/api/migration/tasks") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::import::handle_task_list(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::GET, "/api/migration/tasks/detail") => {
+        ("GET", "/api/migration/tasks/detail") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::import::handle_task_detail(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::POST, "/api/migration/tasks/status") => {
+        ("POST", "/api/migration/tasks/status") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
@@ -896,14 +896,14 @@ where
             admin::import::handle_task_status(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::DELETE, "/api/migration/tasks/delete") => {
+        ("DELETE", "/api/migration/tasks/delete") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::import::handle_task_delete(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        (Method::GET, "/api/audit") => {
+        ("GET", "/api/audit") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }

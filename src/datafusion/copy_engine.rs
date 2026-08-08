@@ -484,6 +484,7 @@ impl<'a> CopyEngine<'a> {
                 .collect();
 
             // §十 数据加密：写入前对每行 String 值做 SM4-CBC 加密
+            #[cfg(feature = "crypto-gm")]
             if self.enable_encryption {
                 encrypt_rows(&mut rows_with_keys);
             }
@@ -1027,14 +1028,18 @@ fn record_batches_to_rows_map(batches: &[RecordBatch]) -> Vec<HashMap<String, se
 
 /// 固定的加密 master key（16 字节 SM4 key）。
 /// 生产环境应从配置/密钥管理服务获取；此处用固定值保证开箱即用。
+/// §十 数据加密：SM4-CBC 密钥/IV（仅在 crypto-gm feature 下编译）。
+#[cfg(feature = "crypto-gm")]
 const PERF_ENCRYPT_KEY: [u8; 16] = *b"PKSMIGSM4KEY0001";
 /// CBC IV（固定值；实际安全依赖 key 保密性，迁移加密是可选附加层）。
+#[cfg(feature = "crypto-gm")]
 const PERF_ENCRYPT_IV: [u8; 16] = *b"PKSMIGIV00000000";
 
 /// §十 数据加密：对每行的 String 值做 SM4-CBC 加密，原地替换为密文（base64 编码）。
 ///
 /// 仅加密 String 类型值，数值/布尔/Null 保持不变（避免破坏索引/排序）。
 /// 密文以 `enc:` 前缀标记，便于解密时识别。
+#[cfg(feature = "crypto-gm")]
 fn encrypt_rows(rows: &mut [(i64, HashMap<String, serde_json::Value>)]) {
     use base64::{Engine as _, engine::general_purpose};
     let cipher = crate::crypto::Sm4Cipher::new(&PERF_ENCRYPT_KEY);

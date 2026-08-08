@@ -632,6 +632,8 @@ fn audit_migration(
             trace_id: None,
             ip: None,
             extend: None,
+            new_value: None,
+            old_value: None,
         },
     );
 }
