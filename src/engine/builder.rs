@@ -9,10 +9,7 @@ use crate::storage::pks_backend::StorageBackend;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "distributed")]
-use crate::auth::{
-    AuditApplyHook, AuditLeaderAfterHook, AuditLogManagerLogger, AuthzBeforeHook, DenyAllAuthorizer,
-    FreshnessBeforeHook, HookManager, NoopWriteLogger, WriteLogger,
-};
+use crate::auth::{AuditLogManagerLogger, DenyAllAuthorizer, WriteLogger};
 
 /// PKS-DB 启动期构建器。
 pub struct PksDbBuilder {
@@ -160,11 +157,11 @@ impl PksDbBuilder {
 
     /// 启用统一钩子体系（PksHook / HookRegistry）。
     ///
-    /// 平替期与旧 `HookManager` 并存：build() 会构造 `HookRegistry`，用适配器把现有
-    /// 插件（AuthzBeforeHook/FreshnessBeforeHook/AuditLeaderAfterHook/AuditApplyHook）
-    /// 注册为 `PksHook`，注入 RemoteShardBackend + StateMachine + LocalSharedWal。
-    /// 旧 hook_manager 路径保留，两者都跑；验证等价后旧体系退役。
-    /// 不调用则 hook_registry = None，完全走旧路径（默认，零行为变化）。
+    /// build() 会构造 `HookRegistry`，把权限/新鲜度/审计/访问记录/热区等横切能力
+    /// 注册为 `PksHook`，注入 RemoteShardBackend（③闸门/单节点 after_wal）+
+    /// StateMachine（节点前/后）+ LocalSharedWal（after_wal）。
+    /// 默认即启用（`unified_hooks = true`）。关闭则 hook_registry = None，
+    /// leader_dml 跳过闸门（零开销，适用于嵌入式无 auth 场景）。
     #[cfg(feature = "distributed")]
     pub fn enable_unified_hooks(mut self) -> Self {
         self.unified_hooks = true;
@@ -401,11 +398,8 @@ impl PksDbBuilder {
 
         // 审计管理器：builder 创建（降级模式），传入 from_components attach storage，
         // 再从 db.executor 取回已 attach 的实例注入 hook_manager，解决构造顺序问题。
-        // 必须在分布式 if-let 之前声明，供后续 from_components 与 hook 注入共用。
+        // 必须在分布式 if-let 之前声明，供后续 from_components 与统一钩子 registry 共用。
         let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
-
-        #[cfg(feature = "distributed")]
-        let mut hook_manager: Option<Arc<crate::auth::HookManager>> = None;
 
         // ─── P0-4: 分布式模式接入 ──────────────────────────────────────────
         //
@@ -502,19 +496,12 @@ impl PksDbBuilder {
             // 3. 从 runtime 获取 hook（含表级 AckLevel 配置）
             let hook = runtime.replication_hook();
 
-            // Plan 23：构建请求层钩子管理器（leader_dml 前置/后置）。
-            // DenyAllAuthorizer 作为安全默认（fail-closed），生产环境应通过 builder 注入 RbacAuthorizer。
-            // 前置钩子链顺序：权限（拒绝未授权）→ 新鲜度（SM9 会话敏感操作窗口）。
-            //   权限拒绝比新鲜度陈旧更优先短路，避免向未授权主体泄露新鲜度状态。
-            //   FreshnessBeforeHook 无 task-local AuthSnapshot 时直接放行（API Key/嵌入式）。
-            let hm = Arc::new(HookManager::new()
-                .with_leader_before(Arc::new(AuthzBeforeHook::new(Arc::new(DenyAllAuthorizer))))
-                .with_leader_before(Arc::new(FreshnessBeforeHook)));
-            hook_manager = Some(Arc::clone(&hm));
-
             // 5. 用 RemoteShardBackend 包装原始 storage
             //    - 多节点：构造 ShardRouter + TwoPhaseCoordinator，注入分片路由 + 跨分片 2PC
             //    - 单节点：跳过 2PC（无跨分片场景，needs_two_phase 永远返回 false）
+            //
+            //    注：旧的请求层 HookManager 已删除；权限/新鲜度/审计现统一经
+            //    PksHook registry（下方 hook_registry 构造）由 RemoteShardBackend/StateMachine 触发。
             let remote_backend = if is_single {
                 crate::distributed::remote_backend::RemoteShardBackend::new(
                     Arc::clone(&local_storage),
@@ -523,7 +510,6 @@ impl PksDbBuilder {
                     Arc::clone(&rpc),
                 )
                 .with_read_decider(Arc::clone(&runtime.read_decider))
-                .with_hook_manager(Arc::clone(&hm))
             } else {
                 // 构造默认分片路由（round-robin Leader 分配）
                 use crate::distributed::shard_router::{
@@ -585,7 +571,6 @@ impl PksDbBuilder {
                 .with_read_decider(Arc::clone(&runtime.read_decider))
                 .with_shard_router(shard_router)
                 .with_two_phase(two_phase)
-                .with_hook_manager(Arc::clone(&hm))
             };
 
             tracing::info!(
@@ -661,15 +646,16 @@ impl PksDbBuilder {
         let hook_registry: Option<Arc<crate::hooks::HookRegistry>> = if self.unified_hooks {
             use crate::hooks::adapters::{AccessLogHook, AuditLeaderHook, AuditNodeHook, AuthzHook, FreshnessHook};
             let attached = audit_manager.clone();
+            let logger: Arc<dyn WriteLogger> = Arc::new(AuditLogManagerLogger::new(attached.clone()));
+            // 前置链顺序：权限（拒绝未授权）→ 新鲜度（SM9 会话敏感操作窗口）。
+            //   权限拒绝比新鲜度陈旧更优先短路，避免向未授权主体泄露新鲜度状态。
+            //   DenyAllAuthorizer 作为安全默认（fail-closed），生产环境应通过 builder 注入 RbacAuthorizer。
+            //   FreshnessHook 无 task-local AuthSnapshot 时直接放行（API Key/嵌入式）。
             let mut reg = crate::hooks::HookRegistry::new()
-                .with(Arc::new(AuthzHook::new(AuthzBeforeHook::new(Arc::new(DenyAllAuthorizer)))))
-                .with(Arc::new(FreshnessHook::new(FreshnessBeforeHook)))
-                .with(Arc::new(AuditLeaderHook::new(AuditLeaderAfterHook::new(vec![
-                    Arc::new(AuditLogManagerLogger::new(attached.clone())),
-                ]))))
-                .with(Arc::new(AuditNodeHook::new(AuditApplyHook::new(vec![
-                    Arc::new(AuditLogManagerLogger::new(attached.clone())),
-                ]))))
+                .with(Arc::new(AuthzHook::new(Arc::new(DenyAllAuthorizer))))
+                .with(Arc::new(FreshnessHook::new()))
+                .with(Arc::new(AuditLeaderHook::new(vec![Arc::clone(&logger)])))
+                .with(Arc::new(AuditNodeHook::new(vec![Arc::clone(&logger)])))
                 .with(Arc::new(AccessLogHook::new(attached.clone())));
             // 热区注册钩子：从 PaxBackend 取 shared_hot_region 句柄（非 PaxBackend 跳过）
             // 注意：local_storage 在上面 L604/L608 被 move 进 wrapped_storage，
@@ -715,16 +701,9 @@ impl PksDbBuilder {
 
         #[cfg(feature = "distributed")]
         {
-            // from_components 内已 attach storage，现在把审计钩子注入 hook_manager。
-            if let Some(ref hook_manager) = hook_manager {
-                let attached = db.executor.audit_manager.clone();
-                hook_manager.push_leader_after(Arc::new(AuditLeaderAfterHook::new(vec![
-                    Arc::new(AuditLogManagerLogger::new(attached.clone())),
-                ])));
-                hook_manager.push_apply_after(Arc::new(AuditApplyHook::new(vec![
-                    Arc::new(AuditLogManagerLogger::new(attached)),
-                ])));
-            }
+            // 旧请求层 HookManager 已删除；审计钩子现由 hook_registry 内的
+            // AuditLeaderHook/AuditNodeHook 直接持有 AuditLogManagerLogger（包装同一
+            // audit_manager，from_components 内 attach storage 后即可写表），无需二次注入。
 
             db.distributed = runtime_opt;
 

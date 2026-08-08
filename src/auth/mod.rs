@@ -40,10 +40,7 @@ pub mod sm9_auth;
 pub mod sm9_node;
 
 pub use leader_dml_hooks::{
-    ApplyAfterHook, ApplyBeforeHook, ApplyContext, AuditApplyHook, AuditLeaderAfterHook,
-    AuditLogManagerLogger, AuthzBeforeHook, BeforeAction, DmlContext, FreshnessBeforeHook,
-    HookManager, LeaderDmlAfterHook, LeaderDmlBeforeHook, LogContext, NoopWriteLogger,
-    WriteLogger, map_wal_op_to_sensitivity,
+    AuditLogManagerLogger, LogContext, NoopWriteLogger, WriteLogger, map_wal_op_to_sensitivity,
 };
 pub use principal::{Credential, CredentialKind, Principal, PrincipalKind};
 pub use principal_context::{

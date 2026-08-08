@@ -296,13 +296,8 @@ impl RaftStateMachine for ParallelApplier {
     /// 保证逐表 scan_raw 读到同一逻辑时间点的全量视图（跨表一致性）。
     /// create_snapshot 频率低（日志压缩时触发），apply 每次仅短暂持锁，开销可忽略。
     snapshot_freeze: parking_lot::Mutex<()>,
-    /// Plan 23：状态机层钩子管理器（apply_wal_entry 前置/后置）。
-    ///
-    /// Leader 本地 apply + Follower 回放都走 `apply_wal_entry`，钩子在此处执行。
-    /// 审计/CDC 等需去重的钩子挂在这；权限不应在这检查（已由 leader_dml 请求层保证）。
-    apply_hook_manager: parking_lot::Mutex<Option<Arc<crate::auth::HookManager>>>,
-    /// 统一钩子注册中心（PksHook，新体系）的节点前/后挂载点。
-    /// None = 走旧 apply_hook_manager 路径（兼容）。Leader+Follower 都触发。
+    /// 统一钩子注册中心（PksHook）的节点前/后挂载点。
+    /// None = 未启用（节点前/后跳过）。Leader+Follower 都触发。
     apply_hook_registry: parking_lot::Mutex<Option<Arc<crate::hooks::HookRegistry>>>,
     /// P3-4：ACL 变更回调（apply_wal_entry 遇到 CreateRole/DropRole/Grant/Revoke 时触发）。
     ///
@@ -321,7 +316,6 @@ impl PksDbStateMachine {
             table_generations: parking_lot::Mutex::new(None),
             // 🟠-2: 快照冻结锁初始化为未锁定
             snapshot_freeze: parking_lot::Mutex::new(()),
-            apply_hook_manager: parking_lot::Mutex::new(None),
             apply_hook_registry: parking_lot::Mutex::new(None),
             acl_change_hook: parking_lot::Mutex::new(None),
         }
@@ -351,15 +345,8 @@ impl PksDbStateMachine {
         *self.table_generations.lock() = Some(gens);
     }
 
-    /// Plan 23：注入状态机层钩子管理器（apply_wal_entry 前置/后置）。
-    ///
-    /// 审计/CDC 等关注最终状态的钩子挂在这。不设置则跳过（兼容现有行为）。
-    pub fn set_apply_hook_manager(&self, mgr: Arc<crate::auth::HookManager>) {
-        *self.apply_hook_manager.lock() = Some(mgr);
-    }
-
     /// 统一钩子体系：注入 `HookRegistry`（节点前/后挂载点，Leader+Follower 都触发）。
-    /// 平替期与 `apply_hook_manager` 并存。不设置则跳过（兼容）。
+    /// 不设置则跳过。
     pub fn set_apply_hook_registry(&self, reg: Arc<crate::hooks::HookRegistry>) {
         *self.apply_hook_registry.lock() = Some(reg);
     }
@@ -433,16 +420,7 @@ impl PksDbStateMachine {
     ///
     /// 根据 `WalOpType` 分发到对应的 `StorageBackend` 方法。
     fn apply_wal_entry(&self, entry: &WalEntry) -> PksResult<()> {
-        // 【状态机层·前置钩子】审计/监控（不可短路，只读）——新体系优先
-        if self.apply_hook_registry.lock().is_none() {
-            // 旧体系回退（未启用统一钩子时）
-            if let Some(mgr) = self.apply_hook_manager.lock().as_ref() {
-                let ctx = crate::auth::ApplyContext::from_entry(entry);
-                mgr.run_apply_before(&ctx);
-            }
-        }
-
-        // 【统一钩子体系】节点前（before_node，Leader+Follower 都触发）。
+        // 【统一钩子体系】节点前（before_node，Leader+Follower 都触发，不可短路，只读）。
         if let Some(reg) = self.apply_hook_registry.lock().as_ref() {
             let hctx = crate::hooks::HookCtx::from_entry(entry);
             reg.run_before_node(&hctx);
@@ -583,14 +561,6 @@ impl PksDbStateMachine {
         }
 
         let result = Ok(());
-
-        // 【状态机层·后置钩子】CDC/缓存失效/事件发布（不可短路）——新体系优先
-        if self.apply_hook_registry.lock().is_none() {
-            if let Some(mgr) = self.apply_hook_manager.lock().as_ref() {
-                let ctx = crate::auth::ApplyContext::from_entry(entry);
-                mgr.run_apply_after(&ctx, &result);
-            }
-        }
 
         // 【统一钩子体系】节点后（after_node，Leader+Follower 都触发）。
         // 缓存失效/分片变更/ACL 变更/审计最终结果挂这（按 op_type 区分子事件）。

@@ -1,70 +1,88 @@
-//! 旧钩子插件 → 统一 `PksHook` 的适配器（平替期，增量并存）。
+//! 统一 `PksHook` 适配器：把横切能力（权限/新鲜度/审计/复制/热区/访问记录）
+//! 直接实现为 `PksHook`，挂到 `HookRegistry` 的挂载点。
 //!
-//! 每个适配器包装一个现有的旧 trait 实现（`AuthzBeforeHook`/`FreshnessBeforeHook`/
-//! `AuditLeaderAfterHook`/`AuditApplyHook`/`WalReplicationHook`），实现 `PksHook`，
-//! 把 `HookCtx` 转成旧的 `DmlContext`/`ApplyContext` 后委托给被包装对象。
+//! 旧钩子体系（`HookManager` + `LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/
+//! `ApplyBeforeHook`/`ApplyAfterHook` 四 trait + `DmlContext`/`ApplyContext`/
+//! `BeforeAction`）已删除。本文件直接持有底层依赖（`Authorizer`/`WriteLogger`），
+//! 在挂载点方法里内联等价逻辑，不再委托旧 impl。
 //!
-//! **目的**：新 `HookRegistry` 能跑现有插件，旧插件代码与调用点不改；
-//! 验证等价后再逐步把旧 trait 迁出（详见 `hook-system-design.md` §7）。
-//!
-//! 注意：本文件只做"薄适配"——不复制旧插件逻辑，全部委托。
+//! 保留 `WriteLogger`/`LogContext`（审计 logger 插件 trait，被本文件的审计适配器持有）。
+//! `WalReplicationHook`（Raft 复制核心）仍在 `distributed/wal_hook.rs`，被 `RaftFlowHook` 包装。
 
 use super::{GateAction, HookCtx, PksHook};
-use crate::auth::leader_dml_hooks::{
-    ApplyAfterHook, ApplyContext, AuditApplyHook, AuditLeaderAfterHook, AuthzBeforeHook,
-    BeforeAction, DmlContext, FreshnessBeforeHook, LeaderDmlAfterHook, LeaderDmlBeforeHook,
-};
+use crate::auth::leader_dml_hooks::{LogContext, WriteLogger};
+use crate::auth::rbac::{AuthorizationContext, Authorizer};
+use crate::auth::{map_wal_op_to_sensitivity, session};
 use crate::distributed::types::AckLevel;
 use crate::distributed::wal_hook::WalReplicationHook;
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 use crate::storage::wal::WalEntry;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-// ── HookCtx → 旧 Context 的转换 ───────────────────────────────────────
+// ── 辅助函数（原 leader_dml_hooks.rs，随旧 impl 一并内联至此）──────────
 
-impl HookCtx {
-    /// 转成请求层旧 Context（③闸门/④WAL，Leader 路径）。
-    /// 用于委托给 `LeaderDmlBeforeHook`/`LeaderDmlAfterHook`。
-    pub(crate) fn to_dml_ctx(&self) -> DmlContext {
-        DmlContext {
-            op_type: self.op_type,
-            table: self.table.clone(),
-            key: self.key,
-            principal: self.principal.clone(),
-        }
-    }
+/// 取当前 Unix 秒（FreshnessHook 专用，避免直接依赖 sm9_auth::now_secs）。
+///
+/// crypto-gm 关闭时 sm9_auth 模块整体不编译，此处用纯系统时钟兜底。
+#[cfg(feature = "crypto-gm")]
+fn freshness_now_secs() -> u64 {
+    crate::auth::sm9_auth::now_secs()
+}
+#[cfg(not(feature = "crypto-gm"))]
+fn freshness_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
-    /// 转成状态机层旧 Context（节点前/后，Leader+Follower）。
-    /// 用于委托给 `ApplyBeforeHook`/`ApplyAfterHook`。lsn 缺失时用 0。
-    pub(crate) fn to_apply_ctx(&self) -> ApplyContext {
-        ApplyContext {
-            lsn: self.lsn.unwrap_or(0),
-            op_type: self.op_type,
-            table: self.table.clone(),
-            key: self.key,
-        }
+/// WalOpType → DsqpOperation 映射（授权检查需要 DsqpOperation）。
+///
+/// CreateTable 无对应 DSQP 操作（建表走 API），系统权限检查待 P1。
+fn map_wal_op_to_dsqp(op: &crate::storage::wal::WalOpType) -> Option<crate::protocol::DsqpOperation> {
+    use crate::protocol::DsqpOperation;
+    use crate::storage::wal::WalOpType;
+    match op {
+        WalOpType::Insert => Some(DsqpOperation::Insert),
+        WalOpType::Update => Some(DsqpOperation::Update),
+        WalOpType::Delete => Some(DsqpOperation::Delete),
+        WalOpType::DropTable => Some(DsqpOperation::DropTable),
+        WalOpType::CreateTable => None,
+        _ => None,
     }
 }
 
-/// 旧 `BeforeAction` → 新 `GateAction`。
-fn before_to_gate(action: BeforeAction) -> GateAction {
-    match action {
-        BeforeAction::Continue => GateAction::Continue,
-        BeforeAction::ShortCircuit(r) => GateAction::ShortCircuit(r),
+/// WalOpType → 审计操作字符串映射（只映射用户可见的 DML/DDL）。
+fn wal_op_to_audit_str(op: &crate::storage::wal::WalOpType) -> &'static str {
+    use crate::storage::wal::WalOpType;
+    match op {
+        WalOpType::Insert => "insert",
+        WalOpType::Update => "update",
+        WalOpType::Delete => "delete",
+        WalOpType::CreateTable => "create_table",
+        WalOpType::DropTable => "drop_table",
+        _ => "",
     }
 }
 
-// ── 权限前置钩子适配器 ────────────────────────────────────────────────
+// ── 权限前置钩子（before_gate，可短路）──────────────────────────────
 
-/// `AuthzBeforeHook` → `PksHook`（override `before_gate`）。
+/// 权限前置钩子：检查 Principal 对 (op, table) 是否有写权限。
+///
+/// - Principal = None（未认证）→ ShortCircuit(PermissionDenied)（网络部署 fail-closed）
+/// - 权限不足 → ShortCircuit(PermissionDenied)
+/// - 通过 → Continue
+///
+/// 嵌入式无 auth：不注入此钩子，自然放行。
 pub struct AuthzHook {
-    inner: AuthzBeforeHook,
+    authorizer: Arc<dyn Authorizer>,
 }
 
 impl AuthzHook {
-    pub fn new(inner: AuthzBeforeHook) -> Self {
-        Self { inner }
+    pub fn new(authorizer: Arc<dyn Authorizer>) -> Self {
+        Self { authorizer }
     }
 }
 
@@ -73,21 +91,62 @@ impl PksHook for AuthzHook {
         "authz"
     }
     fn before_gate(&self, ctx: &HookCtx) -> GateAction {
-        let dml = ctx.to_dml_ctx();
-        before_to_gate(LeaderDmlBeforeHook::before(&self.inner, &dml))
+        let principal = match &ctx.principal {
+            Some(p) => p,
+            None => {
+                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                    "leader_dml 权限钩子：未认证请求被拒绝（fail-closed）".into(),
+                )));
+            }
+        };
+        let Some(op) = map_wal_op_to_dsqp(&ctx.op_type) else {
+            return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                "leader_dml 权限钩子：未知操作类型 {:?}",
+                ctx.op_type
+            ))));
+        };
+        let authz_ctx = AuthorizationContext {
+            operation: op,
+            table: ctx.table.clone(),
+        };
+        match self.authorizer.authorize(principal, &authz_ctx) {
+            Ok(decision) if decision.is_allow() => GateAction::Continue,
+            Ok(_) => GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                "权限拒绝：{} 无权对 {} 执行 {:?}",
+                principal.id, ctx.table, ctx.op_type
+            )))),
+            Err(e) => GateAction::ShortCircuit(Err(e)),
+        }
     }
 }
 
-// ── 会话新鲜度前置钩子适配器 ──────────────────────────────────────────
+// ── 会话新鲜度前置钩子（before_gate，须挂在 AuthzHook 后）──────────────
 
-/// `FreshnessBeforeHook` → `PksHook`（override `before_gate`，须挂在 AuthzHook 后）。
-pub struct FreshnessHook {
-    inner: FreshnessBeforeHook,
-}
+/// 会话新鲜度前置钩子：SM9 会话的"距上次完整验签多久"是否在敏感度窗口内。
+///
+/// # 行为（非破坏）
+///
+/// - **无 task-local `AuthSnapshot`**（API Key / 嵌入式无 auth）→ `Continue`。
+///   新鲜度是 SM9 会话的专属约束，非 SM9 路径不强制。
+/// - **操作不在分级表**（`map_wal_op_to_sensitivity` 返回 `None`）→ `Continue`。
+/// - **`Fresh`**（在窗口内）→ `Continue`。
+/// - **`Stale`**（超窗口）→ `ShortCircuit(PermissionDenied)`，提示客户端重签。
+///
+/// # 挂载顺序
+///
+/// 必须挂在 [`AuthzHook`] **之后**（先验权限，再验新鲜度）——权限拒绝
+/// 比新鲜度陈旧更优先短路，避免向未授权主体泄露新鲜度状态。
+pub struct FreshnessHook;
 
 impl FreshnessHook {
-    pub fn new(inner: FreshnessBeforeHook) -> Self {
-        Self { inner }
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for FreshnessHook {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -96,24 +155,58 @@ impl PksHook for FreshnessHook {
         "freshness"
     }
     fn before_gate(&self, ctx: &HookCtx) -> GateAction {
-        let dml = ctx.to_dml_ctx();
-        before_to_gate(LeaderDmlBeforeHook::before(&self.inner, &dml))
+        // 1. SM9 路径才有新鲜度快照；API Key/嵌入式无 task-local → 放行
+        let Some(snapshot) = crate::auth::principal_context::current_auth() else {
+            return GateAction::Continue;
+        };
+        // 2. 操作敏感度分级；非用户写（Checkpoint/事务控制）不约束
+        let Some(sensitivity) = map_wal_op_to_sensitivity(&ctx.op_type) else {
+            return GateAction::Continue;
+        };
+        // 3. 纯本地窗口计算（不查 SessionStore，读 task-local 快照）
+        let now = freshness_now_secs();
+        match snapshot.check(sensitivity, now) {
+            session::FreshnessResult::Fresh => GateAction::Continue,
+            session::FreshnessResult::Expired => {
+                // 理论不可达：会话 TTL 在 issue/get 时已校验；防御性短路
+                GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                    "会话已过期，请重新 SM9 认证（session={}）",
+                    snapshot.session_id
+                ))))
+            }
+            session::FreshnessResult::Stale { since_auth, window } => {
+                tracing::info!(
+                    principal = ?ctx.principal.as_ref().map(|p| p.id.as_str()),
+                    op = ?ctx.op_type,
+                    sensitivity = ?sensitivity,
+                    since_auth,
+                    window,
+                    session = %snapshot.session_id,
+                    "新鲜度门：敏感操作距上次验签超窗，要求重签"
+                );
+                GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                    "操作 {:?} 需更近的 SM9 验签（距上次 {}s > 窗口 {}s），请重签刷新会话",
+                    ctx.op_type, since_auth, window
+                ))))
+            }
+        }
     }
 }
 
-// ── 请求层审计后置钩子适配器 ──────────────────────────────────────────
+// ── 请求层审计后置钩子（after_gate）──────────────────────────────────
 
-/// `AuditLeaderAfterHook` → `PksHook`。
+/// 请求层审计钩子：在 `after_gate`（闸门已通过、WAL 前）记 DML 操作尝试。
 ///
-/// 旧实现挂在 leader_dml 后（即 ③闸门后/④WAL前）。新架构里它映射到 `after_gate`
-/// （闸门已通过、WAL 前的"放行了什么"观测点）。
+/// 映射到 `after_gate`：闸门已通过、WAL 前的"放行了什么"观测点。
+/// 当前 `after_gate` 不传最终结果，按"操作已尝试"保守记 success——
+/// 真正的最终结果审计在 `after_node`（[`AuditNodeHook`]），那时有 apply 结果。
 pub struct AuditLeaderHook {
-    inner: AuditLeaderAfterHook,
+    loggers: Vec<Arc<dyn WriteLogger>>,
 }
 
 impl AuditLeaderHook {
-    pub fn new(inner: AuditLeaderAfterHook) -> Self {
-        Self { inner }
+    pub fn new(loggers: Vec<Arc<dyn WriteLogger>>) -> Self {
+        Self { loggers }
     }
 }
 
@@ -122,24 +215,48 @@ impl PksHook for AuditLeaderHook {
         "audit_leader"
     }
     fn after_gate(&self, ctx: &HookCtx) {
-        // 注意：旧 after 接收 result；after_gate 当前不传 result。
-        // leader_dml 后置审计关心的是"操作尝试结果"，用 Ok 作为保守值——
-        // 真正的最终结果审计在 after_node（AuditNodeHook），那时有 apply 结果。
-        let dml = ctx.to_dml_ctx();
-        LeaderDmlAfterHook::after(&self.inner, &dml, &Ok(()));
+        // 仅 Insert/Update/Delete 走请求层审计（DDL/Follower 回放由状态机层覆盖）
+        let op_str = match ctx.op_type {
+            crate::storage::wal::WalOpType::Insert => "insert",
+            crate::storage::wal::WalOpType::Update => "update",
+            crate::storage::wal::WalOpType::Delete => "delete",
+            _ => return,
+        };
+        let log_ctx = LogContext {
+            agent_id: ctx
+                .principal
+                .as_ref()
+                .map(|p| p.id.clone())
+                .unwrap_or_else(|| "system".into()),
+            operation: op_str.into(),
+            table: ctx.table.clone(),
+            filters: HashMap::new(),
+            // after_gate 不传最终结果，保守记 success；最终结果审计在 after_node。
+            result: "success".into(),
+            rows_affected: 1,
+            trace_id: None,
+            ip: None,
+            extend: None,
+        };
+        for logger in &self.loggers {
+            logger.log_write(&log_ctx);
+        }
     }
 }
 
-// ── 状态机层审计后置钩子适配器 ────────────────────────────────────────
+// ── 状态机层审计后置钩子（after_node）────────────────────────────────
 
-/// `AuditApplyHook` → `PksHook`（override `after_node`）。
+/// 状态机层审计钩子（apply 后）：记录写操作的最终结果。
+///
+/// 注意去重：同一 lsn 在 Leader 和每个 Follower 各 apply 一次，状态机层
+/// 审计钩子需按 lsn 去重（Leader 记一次即可，或幂等写入审计表）。
 pub struct AuditNodeHook {
-    inner: AuditApplyHook,
+    loggers: Vec<Arc<dyn WriteLogger>>,
 }
 
 impl AuditNodeHook {
-    pub fn new(inner: AuditApplyHook) -> Self {
-        Self { inner }
+    pub fn new(loggers: Vec<Arc<dyn WriteLogger>>) -> Self {
+        Self { loggers }
     }
 }
 
@@ -148,8 +265,24 @@ impl PksHook for AuditNodeHook {
         "audit_node"
     }
     fn after_node(&self, ctx: &HookCtx, result: &PksResult<()>) {
-        let apply = ctx.to_apply_ctx();
-        ApplyAfterHook::after_apply(&self.inner, &apply, result)
+        let op_str = wal_op_to_audit_str(&ctx.op_type);
+        if op_str.is_empty() {
+            return;
+        }
+        let log_ctx = LogContext {
+            agent_id: "system".into(),
+            operation: op_str.into(),
+            table: ctx.table.clone(),
+            filters: HashMap::new(),
+            result: if result.is_ok() { "success" } else { "error" }.into(),
+            rows_affected: 0,
+            trace_id: None,
+            ip: None,
+            extend: None,
+        };
+        for logger in &self.loggers {
+            logger.log_write(&log_ctx);
+        }
     }
 }
 
@@ -367,22 +500,31 @@ mod tests {
     use crate::storage::wal::WalOpType;
 
     #[test]
-    fn authz_hook_adapts_before_gate() {
-        // DenyAll：任何 principal 都被拒。验证适配器把 before_gate 委托到旧 before。
-        let authz = AuthzBeforeHook::new(std::sync::Arc::new(
-            crate::auth::DenyAllAuthorizer,
-        ));
-        let hook = AuthzHook::new(authz);
+    fn authz_hook_denies_unauthenticated_and_deny_all() {
+        // 未认证 → 短路；超管 + DenyAll → 也被拒。
+        let hook = AuthzHook::new(Arc::new(crate::auth::DenyAllAuthorizer));
         let mut ctx = HookCtx::request(WalOpType::Insert, "t", 1);
         ctx.principal = Some(Arc::new(Principal::super_admin("admin")));
-        let action = hook.before_gate(&ctx);
-        // DenyAll → ShortCircuit
-        assert!(matches!(action, GateAction::ShortCircuit(_)));
+        assert!(matches!(
+            hook.before_gate(&ctx),
+            GateAction::ShortCircuit(_)
+        ));
     }
 
     #[test]
-    fn freshness_hook_adapts_and_passes_without_snapshot() {
-        let hook = FreshnessHook::new(FreshnessBeforeHook::new());
+    fn authz_hook_denies_when_no_principal() {
+        // 无 principal（None）→ fail-closed 短路
+        let hook = AuthzHook::new(Arc::new(crate::auth::DenyAllAuthorizer));
+        let ctx = HookCtx::request(WalOpType::Insert, "t", 1);
+        assert!(matches!(
+            hook.before_gate(&ctx),
+            GateAction::ShortCircuit(_)
+        ));
+    }
+
+    #[test]
+    fn freshness_hook_passes_without_snapshot() {
+        let hook = FreshnessHook::new();
         let ctx = HookCtx::request(WalOpType::Insert, "t", 1);
         let action = hook.before_gate(&ctx);
         assert!(matches!(action, GateAction::Continue));
@@ -401,7 +543,7 @@ mod tests {
     #[test]
     fn registry_runs_adapted_hooks() {
         // 端到端：把适配器注册进 registry，跑一遍 run_before_gate。
-        let reg = HookRegistry::new().with(Arc::new(FreshnessHook::new(FreshnessBeforeHook::new())));
+        let reg = HookRegistry::new().with(Arc::new(FreshnessHook::new()));
         let ctx = HookCtx::request(WalOpType::Insert, "t", 1);
         assert!(reg.run_before_gate(&ctx).is_none()); // 放行
     }

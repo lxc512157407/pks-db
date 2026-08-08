@@ -57,17 +57,11 @@ pub struct RemoteShardBackend {
     shard_router: Option<Arc<ShardRouter>>,
     /// Phase 2 跨分片 2PC 协调器（None = 未启用 2PC）
     two_phase: Option<Arc<TwoPhaseCoordinator>>,
-    /// Plan 23：请求层钩子管理器（leader_dml 前置/后置）。
+    /// 统一钩子注册中心（PksHook）。
     ///
-    /// `None` = 未启用钩子（默认，非破坏，等价现有行为）。
-    /// 注入后 leader_dml 在 WAL 之前调 run_leader_before（可短路）、之后调 run_leader_after。
-    hook_manager: Option<Arc<crate::auth::HookManager>>,
-    /// 统一钩子注册中心（PksHook，新体系）。
-    ///
-    /// `None` = 未启用（默认，走旧 hook_manager 路径，非破坏）。
+    /// `None` = 未启用（默认，leader_dml 跳过闸门，零开销）。
     /// 注入后 leader_dml 的③闸门(before_gate/after_gate)、单节点 after_wal、
     /// state_machine 的节点前/后(before_node/after_node)都经此 registry 触发。
-    /// 平替期与 hook_manager 并存：两者都跑；验证等价后旧 hook_manager 退役。
     hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
     /// Phase 3 存算分离：计算节点无本地状态，所有读写必须经 shard_router 转发。
     ///
@@ -450,7 +444,6 @@ impl RemoteShardBackend {
             read_decider: None,
             shard_router: None,
             two_phase: None,
-            hook_manager: None,
             hook_registry: None,
             stateless_mode: false,
         }
@@ -468,19 +461,10 @@ impl RemoteShardBackend {
         self
     }
 
-    /// Plan 23：注入请求层钩子管理器（leader_dml 前置/后置）。
+    /// 统一钩子体系：注入 `HookRegistry`（PksHook）。
     ///
-    /// 不设置则 hook_manager = None，leader_dml 跳过钩子（零开销，完全兼容现有行为）。
-    pub fn with_hook_manager(mut self, mgr: Arc<crate::auth::HookManager>) -> Self {
-        self.hook_manager = Some(mgr);
-        self
-    }
-
-    /// 统一钩子体系：注入 `HookRegistry`（PksHook，新体系）。
-    ///
-    /// 不设置则 hook_registry = None，走旧 hook_manager 路径（完全兼容现有行为）。
+    /// 不设置则 hook_registry = None，leader_dml 跳过闸门（零开销）。
     /// 注入后 leader_dml 的③闸门、单节点 after_wal、节点前/后经此 registry 触发。
-    /// 平替期与 hook_manager 并存。
     pub fn with_hook_registry(mut self, registry: Arc<crate::hooks::HookRegistry>) -> Self {
         self.hook_registry = Some(registry);
         self
@@ -515,7 +499,6 @@ impl RemoteShardBackend {
             read_decider: None,
             shard_router: None,
             two_phase: None,
-            hook_manager: None,
             hook_registry: None,
             stateless_mode: false,
         }
@@ -686,38 +669,6 @@ impl RemoteShardBackend {
         buf
     }
 
-    /// 【请求层·前置钩子】统一入口：构造 DmlContext 并跑 leader_before 链。
-    ///
-    /// DML 与 DDL 共用此入口，让 `leader_dml` 真正成为**所有用户写的唯一前置闸门**
-    /// （此前 DDL 的 create/drop_table 绕过了前置钩子，是个缺陷）。
-    ///
-    /// 返回 `Ok(())` 表示放行（无 hook_manager 或全部 Continue）；`Err` 表示短路拒绝
-    /// （权限/新鲜度/限流）。调用方拿到 `Err` 应直接返回，不进 WAL/Raft。
-    fn run_leader_before(
-        &self,
-        op_type: crate::storage::wal::WalOpType,
-        table: &str,
-        key: i64,
-    ) -> PksResult<()> {
-        // 新体系优先：有 hook_registry 时由 before_gate 接管（leader_dml L745 调 run_before_gate）
-        if self.hook_registry.is_some() {
-            return Ok(());
-        }
-        // 旧体系回退（hook_manager）：平替期保留，未启用统一钩子时使用
-        if let Some(mgr) = &self.hook_manager {
-            let ctx = crate::auth::DmlContext {
-                op_type: op_type.clone(),
-                table: table.to_string(),
-                key,
-                principal: crate::auth::principal_context::current().map(Arc::new),
-            };
-            if let Some(r) = mgr.run_leader_before(&ctx) {
-                return r;
-            }
-        }
-        Ok(())
-    }
-
     /// P1-3: Leader 执行 DML 操作
     ///
     /// - **单节点模式**（NoopReplicationHook）：直接写本地 storage（零开销透传）
@@ -731,19 +682,9 @@ impl RemoteShardBackend {
         key: i64,
         values: &[CompactValue],
     ) -> PksResult<()> {
-        // 【请求层·前置钩子】可短路（权限/限流/新鲜度）。DDL 也走此入口（见
-        // create_table/drop_table），保证 leader 前置钩子是所有用户写的唯一闸门。
-        self.run_leader_before(op_type.clone(), table, key)?;
-
-        // 【Plan 23】构造请求层上下文（含 task-local Principal）——后置钩子复用
-        let dml_ctx = crate::auth::DmlContext {
-            op_type: op_type.clone(),
-            table: table.to_string(),
-            key,
-            principal: crate::auth::principal_context::current().map(Arc::new),
-        };
-
-        // 【统一钩子体系】③ 闸门前置（before_gate，可短路）。平替期与旧 run_leader_before 并存。
+        // 【统一钩子体系】③ 闸门前置（before_gate，可短路：权限/限流/新鲜度）。
+        // 这是 DML 的唯一前置闸门（DDL/batch 等无 Principal 的内部写路径不挂此门，
+        // 旧 hook_manager 已删除，不再有 run_leader_before 回退）。
         if let Some(reg) = &self.hook_registry {
             let mut hctx = crate::hooks::HookCtx::request(op_type, table, key);
             hctx.values = Some(values.to_vec());
@@ -792,14 +733,6 @@ impl RemoteShardBackend {
         let result = self.hook
             .on_batch_flushed(&[entry], super::types::AckLevel::Majority);
 
-        // 【请求层·后置钩子】仅通知（审计/日志）——新体系优先
-        if self.hook_registry.is_none() {
-            // 旧体系回退（未启用统一钩子时）
-            if let Some(mgr) = &self.hook_manager {
-                mgr.run_leader_after(&dml_ctx, &result);
-            }
-        }
-
         // 【统一钩子体系】③ 闸门后置（after_gate）。多节点的 after_wal/on_batch 由
         // LocalSharedWal 触发（那里有 WalEntry 列表 + ack_level）；此处只补 after_gate。
         if let Some(reg) = &self.hook_registry {
@@ -821,10 +754,6 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
-        // 【请求层·前置钩子】DDL 也走 leader 前置闸门（权限/新鲜度），
-        // 在本地执行前短路——避免本地已建表却返回拒绝，留下半成品 schema。
-        self.run_leader_before(crate::storage::wal::WalOpType::CreateTable, &entity.table_name, 0)?;
-
         // DDL：本地执行 + 走 Raft 日志
         self.local.create_table(entity)?;
         // Raft 复制（DDL 是一条特殊 WalEntry，data 字段携带 EntityDef JSON）
@@ -844,10 +773,6 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn drop_table(&self, table: &str) -> PksResult<()> {
-        // 【请求层·前置钩子】DROP TABLE 是最危险的结构性破坏，必须在本地执行前
-        // 走 leader 前置闸门（权限 + Schema 级新鲜度 10min）。
-        self.run_leader_before(crate::storage::wal::WalOpType::DropTable, table, 0)?;
-
         // DDL：本地执行 + 走 Raft 日志
         self.local.drop_table(table)?;
         let entry = crate::storage::wal::WalEntry::new(
@@ -890,11 +815,9 @@ impl StorageBackend for RemoteShardBackend {
         values: &[CompactValue],
     ) -> PksResult<()> {
         if self.is_target_leader(table, key) {
-            // 【请求层·前置钩子】单节点分支原直接 local（PUT 覆盖语义），绕过闸门；
-            // 多节点分支走 leader_dml（已含前置钩子）。统一在方法头查一次。
-            // replace 语义=Insert op（apply 覆盖目标行），敏感度按 Write 计。
-            self.run_leader_before(crate::storage::wal::WalOpType::Insert, table, key)?;
-            // Leader：单节点走本地 replace_row_impl；多节点走 Raft（Insert op，apply 覆盖）
+            // Leader：单节点走本地 replace_row_impl；多节点走 Raft（Insert op，apply 覆盖）。
+            // 多节点分支经 leader_dml（已含 before_gate 闸门）；单节点分支无 Principal 上下文，
+            // 不挂闸门（与其它无身份写路径一致）。
             if self.config.replication.is_single_node() {
                 self.local.replace_binary(table, key, values)
             } else {
@@ -916,11 +839,6 @@ impl StorageBackend for RemoteShardBackend {
         if rows.is_empty() {
             return Ok(());
         }
-
-        // 【请求层·前置钩子】批量插入是 CopyEngine/导入的热路径，原实现各分支都绕过
-        // leader_dml 前置闸门（单节点直接 local / 多节点 Leader 直接 on_batch_flushed）。
-        // 同表同操作，查一次即可（rows[0].0 仅作 DmlContext.key 占位，不参与决策）。
-        self.run_leader_before(crate::storage::wal::WalOpType::Insert, table, rows[0].0)?;
 
         // 单节点模式：直接委托本地批量写入（已有批量优化，绕过逐条 Raft）
         if self.config.replication.is_single_node() {
@@ -1048,9 +966,7 @@ impl StorageBackend for RemoteShardBackend {
         // 注意：原子更新（$inc 等）语义在 Raft binary 路径（update_binary 不做原子
         // 递增）下会退化为覆盖，故仅 Leader 本地执行保证原子语义，非 Leader 转发
         // 整个 atomic_data 让 Leader 本地跑 update_atomic（保证原子性不丢失）。
-        // 【请求层·前置钩子】虽为保原子性直接 local，仍须查权限/新鲜度（Update 级）。
         if self.is_target_leader(table, key) {
-            self.run_leader_before(crate::storage::wal::WalOpType::Update, table, key)?;
             self.local.update_atomic(table, key, atomic_data)
         } else {
             // 非 Leader：转发原子操作整体到 Leader。复用 remote_update 走值集合；
