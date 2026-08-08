@@ -65,6 +65,8 @@ pub struct RequestVoteRequest {
     pub last_log_index: u64,
     /// 候选人最后一条日志的 term
     pub last_log_term: u64,
+    /// P3 Pre-Vote: 是否预投票（不增 term、不改 voted_for、不 step down）
+    pub pre_vote: bool,
 }
 
 /// RequestVote RPC 响应
@@ -426,6 +428,7 @@ mod tests {
             candidate_id: NodeId::new(1),
             last_log_index: 0,
             last_log_term: 0,
+            pre_vote: false,
         };
         let resp = transport.request_vote(NodeId::new(1), req).unwrap();
         assert!(resp.vote_granted);

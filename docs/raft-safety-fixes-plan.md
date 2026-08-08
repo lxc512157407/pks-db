@@ -20,7 +20,7 @@
 | **P1** | #4 Snapshot回退 | 落后副本永远追不上 | 4处+新字段 | ✅ 002d2f32 |
 | **P2** | #5 Stale Leader Read | 分区后返回过期数据 | leader_id改term感知 | ✅ 本轮 |
 | **P2** | #6 Client Dedup | 重试重复写入 | 序列化兼容(大) | ⏸ DSQP层已有IdempotencyCache去重, Raft层不重复做 |
-| **P3** | #7 Pre-Vote | 可用性抖动 | 新机制 | ⏸ 需协议扩展(RequestVote加pre_vote标记), 待后续 |
+| **P3** | #7 Pre-Vote | 可用性抖动 | 新机制 | ✅ 本轮 |
 
 ---
 

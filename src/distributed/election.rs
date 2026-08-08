@@ -182,15 +182,38 @@ impl ElectionManager {
     /// 通常由 `tick()` 在 election timeout 后自动调用。
     /// 测试中可直接调用以模拟故障切换。
     pub fn start_election(&self) {
-        // P3 Pre-Vote（规划中）：完整 Pre-Vote 需扩展 RequestVote 协议（加 pre_vote 标记
-        // + try_vote 不改 voted_for 的分支），当前仅做正式选举。
-        // TODO: 加 pre_vote: bool 到 RequestVoteRequest + transport 序列化 + handle_request_vote 分支
-        let term = self.coordinator.current_term() + 1;
+        // P3 Pre-Vote: 正式自增 term 前，先发 pre-vote 探多数派。
+        // pre-vote 不增 term、不改 voted_for、不 step down——防止 disruptive server。
+        let current_term = self.coordinator.current_term();
+        let last_log_index = self.coordinator.next_log_index().saturating_sub(1);
+        let last_log_term = self.coordinator.last_log_term(last_log_index);
 
+        let pre_vote_req = RequestVoteRequest {
+            shard_id: self.coordinator.shard_id().0,
+            term: current_term, // 不增 term
+            candidate_id: self.local_id,
+            last_log_index,
+            last_log_term,
+            pre_vote: true,
+        };
+        let pre_votes = self.coordinator.broadcast_request_vote(&pre_vote_req);
+        let majority = self.node_count / 2 + 1;
+        if pre_votes < majority {
+            tracing::info!(
+                node = %self.local_id,
+                pre_votes,
+                majority,
+                "Pre-Vote 未获多数派，放弃选举（避免 disruptive）"
+            );
+            return;
+        }
+
+        // Pre-vote 通过 → 正式选举
+        let term = current_term + 1;
         tracing::info!(
             node = %self.local_id,
             term,
-            "发起 Leader 选举（Candidate）"
+            "Pre-Vote 通过，发起正式 Leader 选举（Candidate）"
         );
 
         // 更新状态
@@ -219,6 +242,7 @@ impl ElectionManager {
             candidate_id: self.local_id,
             last_log_index,
             last_log_term,
+            pre_vote: false, // 正式选举
         };
 
         let votes = self.coordinator.broadcast_request_vote(&request);
@@ -257,6 +281,20 @@ impl ElectionManager {
                 shard_id: request.shard_id,
                 term: current_term,
                 vote_granted: false,
+            };
+        }
+
+        // P3 Pre-Vote: 预投票不改任何状态（不 step down、不记 voted_for）
+        if request.pre_vote {
+            let granted = self.coordinator.pre_vote(
+                request.term,
+                request.last_log_index,
+                request.last_log_term,
+            );
+            return RequestVoteResponse {
+                shard_id: request.shard_id,
+                term: self.coordinator.current_term(), // 返回自己的 term（不更新）
+                vote_granted: granted,
             };
         }
 

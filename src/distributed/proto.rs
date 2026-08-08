@@ -266,6 +266,8 @@ pub struct RequestVoteRequestProto {
     pub last_log_index: u64,
     #[prost(uint64, tag = "4")]
     pub last_log_term: u64,
+    #[prost(bool, tag = "6")]
+    pub pre_vote: bool,
 }
 
 impl From<&RequestVoteRequest> for RequestVoteRequestProto {
@@ -276,6 +278,7 @@ impl From<&RequestVoteRequest> for RequestVoteRequestProto {
             candidate_id: r.candidate_id.0,
             last_log_index: r.last_log_index,
             last_log_term: r.last_log_term,
+            pre_vote: r.pre_vote,
         }
     }
 }
@@ -288,6 +291,7 @@ impl From<RequestVoteRequestProto> for RequestVoteRequest {
             candidate_id: NodeId(p.candidate_id),
             last_log_index: p.last_log_index,
             last_log_term: p.last_log_term,
+            pre_vote: p.pre_vote,
         }
     }
 }
@@ -468,6 +472,7 @@ mod tests {
             candidate_id: NodeId(2),
             last_log_index: 100,
             last_log_term: 2,
+            pre_vote: false,
         };
         let proto = RequestVoteRequestProto::from(&req);
         let bytes = proto.encode_to_vec();

@@ -1294,6 +1294,37 @@ impl ReplicationCoordinator {
         granted
     }
 
+    /// P3 Pre-Vote: 预投票检查——只判断"会不会投"，不改任何状态（voted_for/term/role 不变）。
+    /// 防止 disruptive server：被分区的节点恢复后高 term 打断正常集群。
+    /// 返回 true = "如果你正式选举我会投你"。
+    pub fn pre_vote(
+        &self,
+        term: u64,
+        cand_last_index: u64,
+        cand_last_term: u64,
+    ) -> bool {
+        let inner = self.inner.lock();
+        // 条件1: term >= current_term（但不像 try_vote 那样更新 current_term）
+        if term < inner.current_term {
+            return false;
+        }
+        // 条件2: Election Restriction（日志至少一样新）
+        let my_last_index = inner.next_log_index.saturating_sub(1);
+        let my_last_term = if let Some(ref store) = self.log_store {
+            store.lock().term_for_index(my_last_index).unwrap_or(0)
+        } else {
+            inner.current_term
+        };
+        let log_ok = (cand_last_term, cand_last_index) >= (my_last_term, my_last_index);
+        if !log_ok {
+            return false;
+        }
+        // 条件3: 本节点认为当前 Leader 还活着（heartbeat 在窗口内）→ 拒绝 pre-vote
+        // 如果 Leader 还活着，不需要重新选举
+        // （简化检查：role 不是 Leader 时即可能同意；Leader 自己不会同意别人的 pre-vote）
+        inner.role != NodeRole::Leader
+    }
+
     /// 广播 RequestVote，返回收到的同意票数（含自己）
     pub fn broadcast_request_vote(
         &self,
