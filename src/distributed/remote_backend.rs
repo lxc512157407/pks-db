@@ -699,6 +699,11 @@ impl RemoteShardBackend {
         table: &str,
         key: i64,
     ) -> PksResult<()> {
+        // 新体系优先：有 hook_registry 时由 before_gate 接管（leader_dml L745 调 run_before_gate）
+        if self.hook_registry.is_some() {
+            return Ok(());
+        }
+        // 旧体系回退（hook_manager）：平替期保留，未启用统一钩子时使用
         if let Some(mgr) = &self.hook_manager {
             let ctx = crate::auth::DmlContext {
                 op_type: op_type.clone(),
@@ -787,9 +792,12 @@ impl RemoteShardBackend {
         let result = self.hook
             .on_batch_flushed(&[entry], super::types::AckLevel::Majority);
 
-        // 【请求层·后置钩子】仅通知（审计/日志）
-        if let Some(mgr) = &self.hook_manager {
-            mgr.run_leader_after(&dml_ctx, &result);
+        // 【请求层·后置钩子】仅通知（审计/日志）——新体系优先
+        if self.hook_registry.is_none() {
+            // 旧体系回退（未启用统一钩子时）
+            if let Some(mgr) = &self.hook_manager {
+                mgr.run_leader_after(&dml_ctx, &result);
+            }
         }
 
         // 【统一钩子体系】③ 闸门后置（after_gate）。多节点的 after_wal/on_batch 由

@@ -433,10 +433,13 @@ impl PksDbStateMachine {
     ///
     /// 根据 `WalOpType` 分发到对应的 `StorageBackend` 方法。
     fn apply_wal_entry(&self, entry: &WalEntry) -> PksResult<()> {
-        // 【状态机层·前置钩子】审计/监控（不可短路，只读）
-        if let Some(mgr) = self.apply_hook_manager.lock().as_ref() {
-            let ctx = crate::auth::ApplyContext::from_entry(entry);
-            mgr.run_apply_before(&ctx);
+        // 【状态机层·前置钩子】审计/监控（不可短路，只读）——新体系优先
+        if self.apply_hook_registry.lock().is_none() {
+            // 旧体系回退（未启用统一钩子时）
+            if let Some(mgr) = self.apply_hook_manager.lock().as_ref() {
+                let ctx = crate::auth::ApplyContext::from_entry(entry);
+                mgr.run_apply_before(&ctx);
+            }
         }
 
         // 【统一钩子体系】节点前（before_node，Leader+Follower 都触发）。
@@ -581,10 +584,12 @@ impl PksDbStateMachine {
 
         let result = Ok(());
 
-        // 【状态机层·后置钩子】CDC/缓存失效/事件发布（不可短路）
-        if let Some(mgr) = self.apply_hook_manager.lock().as_ref() {
-            let ctx = crate::auth::ApplyContext::from_entry(entry);
-            mgr.run_apply_after(&ctx, &result);
+        // 【状态机层·后置钩子】CDC/缓存失效/事件发布（不可短路）——新体系优先
+        if self.apply_hook_registry.lock().is_none() {
+            if let Some(mgr) = self.apply_hook_manager.lock().as_ref() {
+                let ctx = crate::auth::ApplyContext::from_entry(entry);
+                mgr.run_apply_after(&ctx, &result);
+            }
         }
 
         // 【统一钩子体系】节点后（after_node，Leader+Follower 都触发）。

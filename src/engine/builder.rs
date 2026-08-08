@@ -32,7 +32,7 @@ pub struct PksDbBuilder {
     #[cfg(feature = "distributed")]
     rpc_client: Option<Arc<dyn crate::distributed::remote_backend::NodeRpcClient>>,
     /// 统一钩子体系（PksHook）开关：true 时 build() 构造 `HookRegistry` 注入
-    /// RemoteShardBackend + StateMachine + LocalSharedWal。默认 false（走旧 hook_manager）。
+    /// RemoteShardBackend + StateMachine + LocalSharedWal。**默认 true**（新体系接管）。
     #[cfg(feature = "distributed")]
     unified_hooks: bool,
     /// Phase 3: 共享 WAL（None = Phase 1/2 本地 WAL 模式）
@@ -83,7 +83,7 @@ impl PksDbBuilder {
             #[cfg(feature = "distributed")]
             rpc_client: None,
             #[cfg(feature = "distributed")]
-            unified_hooks: false,
+            unified_hooks: true,
             #[cfg(feature = "distributed")]
             shared_wal: None,
             #[cfg(feature = "distributed")]
@@ -119,7 +119,7 @@ impl PksDbBuilder {
             #[cfg(feature = "distributed")]
             rpc_client: None,
             #[cfg(feature = "distributed")]
-            unified_hooks: false,
+            unified_hooks: true,
             #[cfg(feature = "distributed")]
             shared_wal: None,
             #[cfg(feature = "distributed")]
