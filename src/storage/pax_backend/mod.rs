@@ -180,7 +180,7 @@ pub struct PaxBackend {
     /// - expires_at：TTL 到期后可旋转到冷区
     /// - access_freq_ewma：指数衰减频率，替代朴素累加 count
     /// - HeatPredictor：per-table 动态 TTL 自适应调优
-    pub(crate) hot_region: hot_region::HotRegionManager,
+    pub(crate) hot_region: Arc<hot_region::HotRegionManager>,
 
     /// Phase 3: TieredStore 冷分层持久化后端（SharedWalBlockPersistence）。
     ///
@@ -204,7 +204,7 @@ impl PaxBackend {
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             bitcask,
-            hot_region: hot_region::HotRegionManager::new(),
+            hot_region: Arc::new(hot_region::HotRegionManager::new()),
             block_persistence: parking_lot::RwLock::new(None),
         };
         backend.sync_entity_graph();
@@ -231,7 +231,7 @@ impl PaxBackend {
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             bitcask,
-            hot_region: hot_region::HotRegionManager::new(),
+            hot_region: Arc::new(hot_region::HotRegionManager::new()),
             block_persistence: parking_lot::RwLock::new(None),
         };
         backend.sync_entity_graph();
@@ -250,6 +250,15 @@ impl PaxBackend {
         *self.entity_graph.get_mut() = eg;
         self.sync_entity_graph();
         self
+    }
+
+    /// 共享热区管理器的 Arc 句柄（供 HotRegionHook 在 after_wal 挂载点注册热区）。
+    ///
+    /// 架构目标：热区注册从 PaxBackend 深处（每个 insert/update/delete 内部）提至
+    /// after_wal 钩子（写入瞬间即注册）。现有深处的 register 调用保留（幂等：
+    /// register 只刷新 ref/TTL），钩子层的 register 是叠加触发，读路径直接命中。
+    pub fn shared_hot_region(&self) -> Arc<hot_region::HotRegionManager> {
+        Arc::clone(&self.hot_region)
     }
 
     /// Phase 3: 注入冷分层持久化后端（SharedWalBlockPersistence）。

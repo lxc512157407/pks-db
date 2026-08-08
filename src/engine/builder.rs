@@ -31,6 +31,10 @@ pub struct PksDbBuilder {
     /// 用户注入的 RPC 客户端（不指定时根据集群规模选择默认值）
     #[cfg(feature = "distributed")]
     rpc_client: Option<Arc<dyn crate::distributed::remote_backend::NodeRpcClient>>,
+    /// 统一钩子体系（PksHook）开关：true 时 build() 构造 `HookRegistry` 注入
+    /// RemoteShardBackend + StateMachine + LocalSharedWal。默认 false（走旧 hook_manager）。
+    #[cfg(feature = "distributed")]
+    unified_hooks: bool,
     /// Phase 3: 共享 WAL（None = Phase 1/2 本地 WAL 模式）
     #[cfg(feature = "distributed")]
     shared_wal: Option<Arc<dyn crate::distributed::shared_wal::SharedWal>>,
@@ -79,6 +83,8 @@ impl PksDbBuilder {
             #[cfg(feature = "distributed")]
             rpc_client: None,
             #[cfg(feature = "distributed")]
+            unified_hooks: false,
+            #[cfg(feature = "distributed")]
             shared_wal: None,
             #[cfg(feature = "distributed")]
             stateless_mode: false,
@@ -112,6 +118,8 @@ impl PksDbBuilder {
             transport: None,
             #[cfg(feature = "distributed")]
             rpc_client: None,
+            #[cfg(feature = "distributed")]
+            unified_hooks: false,
             #[cfg(feature = "distributed")]
             shared_wal: None,
             #[cfg(feature = "distributed")]
@@ -147,6 +155,19 @@ impl PksDbBuilder {
     #[cfg(feature = "distributed")]
     pub fn with_transport(mut self, transport: Arc<dyn crate::distributed::transport::ReplicationTransport>) -> Self {
         self.transport = Some(transport);
+        self
+    }
+
+    /// 启用统一钩子体系（PksHook / HookRegistry）。
+    ///
+    /// 平替期与旧 `HookManager` 并存：build() 会构造 `HookRegistry`，用适配器把现有
+    /// 插件（AuthzBeforeHook/FreshnessBeforeHook/AuditLeaderAfterHook/AuditApplyHook）
+    /// 注册为 `PksHook`，注入 RemoteShardBackend + StateMachine + LocalSharedWal。
+    /// 旧 hook_manager 路径保留，两者都跑；验证等价后旧体系退役。
+    /// 不调用则 hook_registry = None，完全走旧路径（默认，零行为变化）。
+    #[cfg(feature = "distributed")]
+    pub fn enable_unified_hooks(mut self) -> Self {
+        self.unified_hooks = true;
         self
     }
 
@@ -632,6 +653,28 @@ impl PksDbBuilder {
         #[cfg(feature = "distributed")]
         let role_registry = Arc::new(crate::auth::RoleRegistry::default());
 
+        // 统一钩子体系：enable_unified_hooks 时构造 HookRegistry（入口层共享实例）。
+        // 传给 from_components 存入 PksDb.hook_registry，供 HTTP/mcp（访问记录②）和
+        // 分布式层（③闸门/④WAL/节点）共同触发。注册的插件：Authz/Freshness/AuditLeader/
+        // AuditNode/AccessLog（适配器平替现有插件 + 新增横切点）。
+        let hook_registry: Option<Arc<crate::hooks::HookRegistry>> = if self.unified_hooks {
+            use crate::hooks::adapters::{AccessLogHook, AuditLeaderHook, AuditNodeHook, AuthzHook, FreshnessHook};
+            let attached = audit_manager.clone();
+            Some(Arc::new(crate::hooks::HookRegistry::new()
+                .with(Arc::new(AuthzHook::new(AuthzBeforeHook::new(Arc::new(DenyAllAuthorizer)))))
+                .with(Arc::new(FreshnessHook::new(FreshnessBeforeHook)))
+                .with(Arc::new(AuditLeaderHook::new(AuditLeaderAfterHook::new(vec![
+                    Arc::new(AuditLogManagerLogger::new(attached.clone())),
+                ]))))
+                .with(Arc::new(AuditNodeHook::new(AuditApplyHook::new(vec![
+                    Arc::new(AuditLogManagerLogger::new(attached.clone())),
+                ]))))
+                .with(Arc::new(AccessLogHook::new(attached)))
+            ))
+        } else {
+            None
+        };
+
         #[cfg(feature = "distributed")]
         let mut db = PksDb::from_components(
             final_storage,
@@ -643,9 +686,10 @@ impl PksDbBuilder {
             self.cdc_manager,
             compute_node,
             Some(Arc::clone(&role_registry)),
+            hook_registry,
         )?;
         #[cfg(not(feature = "distributed"))]
-        let mut db = PksDb::from_components(wrapped_storage, self.registry, self.path, audit_manager.clone())?;
+        let mut db = PksDb::from_components(wrapped_storage, self.registry, self.path, audit_manager.clone(), None, None)?;
 
         #[cfg(feature = "distributed")]
         {
@@ -661,6 +705,18 @@ impl PksDbBuilder {
             }
 
             db.distributed = runtime_opt;
+
+            // ─── 统一钩子体系：把 PksDb.hook_registry 注入分布式层 ───────────────
+            // registry 已在 from_components 前构造并存入 PksDb（入口层共享实例）。
+            // 这里把它注入 StateMachine（节点前/后挂载点）和 LocalSharedWal（after_wal）。
+            if let Some(ref reg) = db.hook_registry {
+                if let Some(ref rt) = db.distributed {
+                    let sm = rt.coordinator.state_machine();
+                    if let Some(pks_sm) = sm.as_any().downcast_ref::<crate::distributed::state_machine::PksDbStateMachine>() {
+                        pks_sm.set_apply_hook_registry(Arc::clone(reg));
+                    }
+                }
+            }
 
             // P3-4：把共享 RoleRegistry 注入 state_machine（ACL 变更经 Raft apply 后即时生效）
             if let Some(ref rt) = db.distributed {

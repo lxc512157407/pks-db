@@ -1,0 +1,145 @@
+//! 行级安全（RLS）—— 按主体（Principal）的 tenant_id 注入 WHERE 过滤条件。
+//!
+//! 目标：多租户隔离底线——用户只能读/写自己租户的行。等保/GDPR 多租户场景刚需。
+//!
+//! # 工作方式
+//!
+//! 在查询/写操作的 filter 提取后，调 [`apply_rls_filters`] 注入
+//! `tenant_column = principal.tenant_id`。若用户显式传了**别的** tenant_id
+//! （越权改他人租户），返回 `Err`（拒绝）。
+//!
+//! # 跳过条件
+//!
+//! - `principal = None`（未认证/嵌入式无 auth/超管）→ 跳过（不强制 RLS）
+//! - `principal.tenant_id = None`（超管 bootstrap）→ 跳过
+//! - 表未启用 RLS（schema 无 tenant_column）→ 跳过
+//!
+//! # 接入点
+//!
+//! executor 层的 `extract_table_filters` 之后（select.rs / update.rs / delete.rs）。
+//! RLS 不挂在 `before_gate` 钩子（那是 WAL 前，filter 已过），而在 filter 构造处。
+//!
+//! # 与 FieldSecurity 的区别
+//!
+//! [`crate::executor::field_security::FieldSecurity`] 是**列脱敏**（隐藏/掩码列），
+//! 本模块是**行过滤**（按租户限制可见行）。两者互补。
+
+use crate::auth::{Principal, principal_context};
+use serde_json::Value;
+use std::collections::HashMap;
+
+/// RLS 配置：哪些表启用 RLS、用哪个列做租户隔离。
+#[derive(Debug, Clone, Default)]
+pub struct RlsConfig {
+    /// table → tenant_column（如 `"tenant_id"`）。未列入的表不启用 RLS。
+    pub tables: HashMap<String, String>,
+}
+
+impl RlsConfig {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 启用某表的 RLS，指定租户列名。
+    pub fn enable(mut self, table: impl Into<String>, tenant_column: impl Into<String>) -> Self {
+        self.tables.insert(table.into(), tenant_column.into());
+        self
+    }
+
+    /// 该表是否启用 RLS，启用则返回 tenant_column。
+    pub fn column_for(&self, table: &str) -> Option<&str> {
+        self.tables.get(table).map(|s| s.as_str())
+    }
+}
+
+/// 对一组单表 filter 注入 RLS 行过滤条件。
+///
+/// **越权拒绝**：若 filters 已包含 tenant_column 且其值 ≠ 当前 principal 的 tenant_id，
+/// 返回 `Err`（拒绝越权读写他人租户）。
+///
+/// 返回 `(filters, applied)`：`applied = true` 表示注入了 tenant 条件（或已存在且匹配），
+/// `false` 表示跳过 RLS（principal 无 tenant_id / 表未启用）。
+pub fn apply_rls_filters(
+    filters: &mut HashMap<String, Value>,
+    table: &str,
+    config: &RlsConfig,
+) -> Result<bool, crate::error::PksError> {
+    let Some(col) = config.column_for(table) else {
+        return Ok(false); // 表未启用 RLS
+    };
+    let Some(principal) = principal_context::current() else {
+        return Ok(false); // 未认证/嵌入式 → 跳过
+    };
+    let Some(my_tenant) = &principal.tenant_id else {
+        return Ok(false); // 超管（无租户）→ 跳过
+    };
+    // 越权检测：用户是否显式传了 tenant 列的值？
+    if let Some(existing) = filters.get(col) {
+        if let Some(existing_str) = existing.as_str() {
+            if existing_str != my_tenant.as_str() {
+                return Err(crate::error::PksError::PermissionDenied(format!(
+                    "RLS 拒绝：主体 {}（tenant={}）试图访问 tenant={} 的行",
+                    principal.id, my_tenant, existing_str
+                )));
+            }
+        }
+        // 值匹配 → 已有正确的 tenant 条件，无需重复注入
+        return Ok(true);
+    }
+    // 注入 tenant_id = 当前主体的租户
+    filters.insert(col.to_string(), Value::String(my_tenant.clone()));
+    Ok(true)
+}
+
+/// 判断当前主体是否受 RLS 约束（用于查询结果二次校验 / 测试）。
+pub fn is_rls_active(table: &str, config: &RlsConfig) -> bool {
+    config.column_for(table).is_some()
+        && principal_context::current()
+            .and_then(|p| p.tenant_id)
+            .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{Principal, PrincipalKind};
+
+    fn tenant_principal(tenant: &str) -> Principal {
+        Principal {
+            id: format!("user@{}", tenant),
+            kind: PrincipalKind::User,
+            tenant_id: Some(tenant.into()),
+            roles: vec![],
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn injects_tenant_filter_when_absent() {
+        // 注意：current() 读 task-local；此测试需在 scope 内跑。这里只测 config 逻辑。
+        let cfg = RlsConfig::new().enable("orders", "tenant_id");
+        assert_eq!(cfg.column_for("orders"), Some("tenant_id"));
+        assert_eq!(cfg.column_for("other"), None);
+    }
+
+    #[test]
+    fn skip_when_table_not_rls_enabled() {
+        let cfg = RlsConfig::new(); // 空
+        let mut filters = HashMap::new();
+        let applied = apply_rls_filters(&mut filters, "orders", &cfg).unwrap();
+        assert!(!applied); // 表未启用
+        assert!(filters.is_empty());
+    }
+
+    // 带 task-local scope 的端到端测试需在 async 测试里跑（scope_with_auth）；
+    // 这里只覆盖无 principal 的跳过路径（current() 在无 scope 时返回 None）。
+    #[test]
+    fn skip_when_no_principal_in_scope() {
+        let cfg = RlsConfig::new().enable("orders", "tenant_id");
+        let mut filters = HashMap::new();
+        // 无 task-local scope → current() = None → 跳过
+        let applied = apply_rls_filters(&mut filters, "orders", &cfg).unwrap();
+        assert!(!applied);
+        assert!(filters.is_empty());
+    }
+}

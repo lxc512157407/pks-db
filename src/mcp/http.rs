@@ -290,7 +290,8 @@ where
             super::http_security::AuthMethod::Sm9
         )
     {
-        // SM9 路径：在 dispatch_sm9 内部记录访问（含验签前的 attempt）
+        // SM9 路径：访问记录（②凡到即记）在 dispatch_sm9 内部经统一钩子 registry 触发，
+        // 覆盖认证前的 attempt + 各失败/成功分支（钩子实现 = AccessLogHook）。
         return super::sm9_auth_middleware::dispatch_sm9(
             req, server, sessions, api_key, limiter, client_addr, auth_sessions, sm9_auth,
         )

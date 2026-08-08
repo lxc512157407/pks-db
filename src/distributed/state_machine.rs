@@ -301,6 +301,9 @@ impl RaftStateMachine for ParallelApplier {
     /// Leader 本地 apply + Follower 回放都走 `apply_wal_entry`，钩子在此处执行。
     /// 审计/CDC 等需去重的钩子挂在这；权限不应在这检查（已由 leader_dml 请求层保证）。
     apply_hook_manager: parking_lot::Mutex<Option<Arc<crate::auth::HookManager>>>,
+    /// 统一钩子注册中心（PksHook，新体系）的节点前/后挂载点。
+    /// None = 走旧 apply_hook_manager 路径（兼容）。Leader+Follower 都触发。
+    apply_hook_registry: parking_lot::Mutex<Option<Arc<crate::hooks::HookRegistry>>>,
     /// P3-4：ACL 变更回调（apply_wal_entry 遇到 CreateRole/DropRole/Grant/Revoke 时触发）。
     ///
     /// 持有 `Arc<RoleRegistry>` 的引用，使 ACL 变更经 Raft apply 后即时生效于所有节点。
@@ -319,6 +322,7 @@ impl PksDbStateMachine {
             // 🟠-2: 快照冻结锁初始化为未锁定
             snapshot_freeze: parking_lot::Mutex::new(()),
             apply_hook_manager: parking_lot::Mutex::new(None),
+            apply_hook_registry: parking_lot::Mutex::new(None),
             acl_change_hook: parking_lot::Mutex::new(None),
         }
     }
@@ -352,6 +356,12 @@ impl PksDbStateMachine {
     /// 审计/CDC 等关注最终状态的钩子挂在这。不设置则跳过（兼容现有行为）。
     pub fn set_apply_hook_manager(&self, mgr: Arc<crate::auth::HookManager>) {
         *self.apply_hook_manager.lock() = Some(mgr);
+    }
+
+    /// 统一钩子体系：注入 `HookRegistry`（节点前/后挂载点，Leader+Follower 都触发）。
+    /// 平替期与 `apply_hook_manager` 并存。不设置则跳过（兼容）。
+    pub fn set_apply_hook_registry(&self, reg: Arc<crate::hooks::HookRegistry>) {
+        *self.apply_hook_registry.lock() = Some(reg);
     }
 
     /// P3-4：注入共享 RoleRegistry 引用（ACL 变更经 Raft apply 后即时生效）。
@@ -427,6 +437,12 @@ impl PksDbStateMachine {
         if let Some(mgr) = self.apply_hook_manager.lock().as_ref() {
             let ctx = crate::auth::ApplyContext::from_entry(entry);
             mgr.run_apply_before(&ctx);
+        }
+
+        // 【统一钩子体系】节点前（before_node，Leader+Follower 都触发）。
+        if let Some(reg) = self.apply_hook_registry.lock().as_ref() {
+            let hctx = crate::hooks::HookCtx::from_entry(entry);
+            reg.run_before_node(&hctx);
         }
 
         let mut is_dml = false;
@@ -569,6 +585,13 @@ impl PksDbStateMachine {
         if let Some(mgr) = self.apply_hook_manager.lock().as_ref() {
             let ctx = crate::auth::ApplyContext::from_entry(entry);
             mgr.run_apply_after(&ctx, &result);
+        }
+
+        // 【统一钩子体系】节点后（after_node，Leader+Follower 都触发）。
+        // 缓存失效/分片变更/ACL 变更/审计最终结果挂这（按 op_type 区分子事件）。
+        if let Some(reg) = self.apply_hook_registry.lock().as_ref() {
+            let hctx = crate::hooks::HookCtx::from_entry(entry);
+            reg.run_after_node(&hctx, &result);
         }
 
         result

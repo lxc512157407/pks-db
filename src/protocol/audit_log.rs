@@ -83,6 +83,11 @@ pub struct AuditEntry {
     /// 变更后新值（DELETE 为 None，INSERT/UPDATE 为变更后行的 JSON 对象）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_value: Option<Value>,
+    /// SM3 哈希链：本条目的哈希 = SM3(prev_hash || canonical(self_without_prev_hash))。
+    /// `None` 表示旧数据迁移期（向后兼容）；新写入总是 Some(hex)。
+    /// 作用：防篡改——任何篡改导致链断裂，`verify_audit_chain` 即可检出。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_hash: Option<String>,
 }
 
 /// 默认记录类型为 `audit`（向后兼容，旧数据无此字段视为审计日志）。
@@ -136,6 +141,10 @@ pub struct AuditLogManager {
     writer_handle: Option<thread::JoinHandle<()>>,
     /// 后台线程关闭标志。
     shutdown: Arc<AtomicBool>,
+    /// SM3 哈希链的"上一条 hash"游标（writer 线程持续更新，verify 读取）。
+    /// attach_storage 时扫表取最后一条的 hash 恢复，保证重启后链连续。
+    /// 全零 = 空表/未恢复（第一条记录 hash = SM3(zeros || canonical)）。
+    last_hash: Arc<std::sync::Mutex<[u8; 32]>>,
 }
 
 impl Default for AuditLogManager {
@@ -156,6 +165,7 @@ impl AuditLogManager {
             writer_tx: None,
             writer_handle: None,
             shutdown: Arc::new(AtomicBool::new(false)),
+            last_hash: Arc::new(std::sync::Mutex::new([0u8; 32])),
         }
     }
 
@@ -186,15 +196,28 @@ impl AuditLogManager {
         // 1. 建表（幂等）——绕开 PksDb::create_table 避免审计循环
         audit_table::ensure_audit_log_table(&storage, entity_graph, relation_graph)?;
 
-        // 2. 恢复自增 key：扫描表内已有最大 key，推过它防重启覆盖
+        // 2. 恢复自增 key + SM3 链 last_hash：扫描表内已有记录
         match storage.scan(SYS_AUDIT_LOG) {
             Ok(rows) => {
                 let max_key = rows.iter().map(|r| r.key).max().unwrap_or(0);
                 self.next_key
                     .store(max_key.saturating_add(1), Ordering::SeqCst);
+                // 恢复 SM3 链：取最后一条记录的 prev_hash 作为续链游标。
+                // 按 key 降序找第一条有 prev_hash 的记录（迁移期旧数据可能 None）。
+                let mut sorted = rows;
+                sorted.sort_unstable_by(|a, b| b.key.cmp(&a.key));
+                if let Some(last) = sorted.first() {
+                    if let Some(h) = row_to_entry(last.clone()) {
+                        if let Some(hex) = &h.prev_hash {
+                            if let Ok(bytes) = hex_to_bytes32(hex) {
+                                *self.last_hash.lock().unwrap() = bytes;
+                            }
+                        }
+                    }
+                }
             }
             Err(e) => {
-                tracing::warn!(error = %e, "审计表扫描失败恢复 next_key，从 1 开始");
+                tracing::warn!(error = %e, "审计表扫描失败恢复 next_key/last_hash，从零开始");
             }
         }
 
@@ -204,10 +227,11 @@ impl AuditLogManager {
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_for_thread = Arc::clone(&shutdown);
         let storage_for_thread: Arc<dyn StorageBackend> = Arc::clone(&storage);
+        let last_hash_for_thread = Arc::clone(&self.last_hash);
         let handle = thread::Builder::new()
             .name("pks-audit-writer".to_string())
             .spawn(move || {
-                Self::writer_loop(rx, storage_for_thread, shutdown_for_thread);
+                Self::writer_loop(rx, storage_for_thread, shutdown_for_thread, last_hash_for_thread);
             })
             .map_err(|e| {
                 crate::error::PksError::Internal(format!("启动审计 writer 线程失败: {e}"))
@@ -228,6 +252,7 @@ impl AuditLogManager {
         rx: crossbeam_channel::Receiver<AuditEntryWithKey>,
         storage: Arc<dyn StorageBackend>,
         shutdown: Arc<AtomicBool>,
+        last_hash: Arc<std::sync::Mutex<[u8; 32]>>,
     ) {
         let mut batch: Vec<AuditEntryWithKey> = Vec::with_capacity(AUDIT_FLUSH_BATCH);
         loop {
@@ -239,18 +264,18 @@ impl AuditLogManager {
                 Ok(item) => {
                     batch.push(item);
                     if batch.len() >= AUDIT_FLUSH_BATCH {
-                        Self::flush_batch(&storage, &mut batch);
+                        Self::flush_batch(&storage, &mut batch, &last_hash);
                     }
                 }
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                     if !batch.is_empty() {
-                        Self::flush_batch(&storage, &mut batch);
+                        Self::flush_batch(&storage, &mut batch, &last_hash);
                     }
                 }
                 Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
                     // channel 关闭（drop）：flush 残余后退出
                     if !batch.is_empty() {
-                        Self::flush_batch(&storage, &mut batch);
+                        Self::flush_batch(&storage, &mut batch, &last_hash);
                     }
                     break;
                 }
@@ -258,14 +283,32 @@ impl AuditLogManager {
         }
         // 收尾 flush（优雅关闭时残余的条目）
         if !batch.is_empty() {
-            Self::flush_batch(&storage, &mut batch);
+            Self::flush_batch(&storage, &mut batch, &last_hash);
         }
     }
 
     /// 把一批 AuditEntryWithKey 落入 `__audit_log` 表。fail-open：失败仅 warn。
-    fn flush_batch(storage: &Arc<dyn StorageBackend>, batch: &mut Vec<AuditEntryWithKey>) {
+    ///
+    /// **SM3 哈希链**：按 key 升序逐条计算 `SM3(prev || canonical(entry))`，
+    /// 写回 entry.prev_hash 并推进 last_hash 游标。保证链式不可篡改。
+    fn flush_batch(
+        storage: &Arc<dyn StorageBackend>,
+        batch: &mut Vec<AuditEntryWithKey>,
+        last_hash: &Arc<std::sync::Mutex<[u8; 32]>>,
+    ) {
         if batch.is_empty() {
             return;
+        }
+        // 按 key 升序，保证哈希链顺序 = 写入时序
+        batch.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+        // 逐条链式计算 SM3
+        {
+            let mut prev = last_hash.lock().unwrap();
+            for item in batch.iter_mut() {
+                let this_hash = compute_entry_hash(&prev, &item.entry);
+                item.entry.prev_hash = Some(bytes32_to_hex(&this_hash));
+                *prev = this_hash;
+            }
         }
         // 转 (key, Vec<CompactValue>)，字段顺序与 audit_log_entity_def 一致。
         let rows: Vec<(i64, Vec<CompactValue>)> =
@@ -309,6 +352,7 @@ impl AuditLogManager {
             record_type: "audit".into(),
             old_value: input.old_value.cloned(),
             new_value: input.new_value.cloned(),
+            prev_hash: None, // 由 flush_batch 链式计算后填充
         };
 
         match &self.writer_tx {
@@ -374,6 +418,7 @@ impl AuditLogManager {
             record_type: "access".into(),
             old_value: None,
             new_value: None,
+            prev_hash: None, // 由 flush_batch 链式计算后填充
         };
 
         match &self.writer_tx {
@@ -430,6 +475,50 @@ impl AuditLogManager {
         storage.scan(SYS_AUDIT_LOG).map(|r| r.len()).unwrap_or(0)
     }
 
+    /// 校验 SM3 哈希链完整性：扫表按 key 升序，逐条重算 hash 比对存储的 prev_hash。
+    ///
+    /// 返回 `Ok(())` 表示链完整无篡改；`Err(String)` 描述第一个断裂点（key + 期望/实际 hash）。
+    /// 迁移期旧数据（prev_hash = None）：跳过校验该条，但以其后的数据续链。
+    pub fn verify_audit_chain(&self) -> Result<(), String> {
+        let storage = match self.storage.as_ref().and_then(|w| w.upgrade()) {
+            Some(s) => s,
+            None => return Err("审计 storage 未 attach，无法校验".into()),
+        };
+        let mut rows = storage
+            .scan(SYS_AUDIT_LOG)
+            .map_err(|e| format!("审计表扫描失败: {e}"))?;
+        rows.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+        let mut prev: [u8; 32] = [0u8; 32];
+        for row in &rows {
+            let entry = match row_to_entry(row.clone()) {
+                Some(e) => e,
+                None => continue, // 解析失败的行跳过（不阻断校验）
+            };
+            let expected = compute_entry_hash(&prev, &entry);
+            match &entry.prev_hash {
+                None => {
+                    // 迁移期旧数据：无 hash，用它之后的链续（prev 推进为期望值）
+                    prev = expected;
+                }
+                Some(hex) => {
+                    let actual = hex_to_bytes32(hex).map_err(|_| {
+                        format!("key={} 的 prev_hash 不是合法 hex: {}", row.key, hex)
+                    })?;
+                    if actual != expected {
+                        return Err(format!(
+                            "SM3 哈希链断裂：key={} 期望={} 实际={}",
+                            row.key,
+                            bytes32_to_hex(&expected),
+                            bytes32_to_hex(&actual)
+                        ));
+                    }
+                    prev = actual;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// 关闭后台 writer（唤醒 + join），用于 drop 或重入 attach。
     fn shutdown_writer(&mut self) {
         if self.writer_handle.is_none() {
@@ -482,6 +571,10 @@ fn entry_to_row_values(item: AuditEntryWithKey) -> (i64, Vec<CompactValue>) {
         CompactValue::from_json_value(old_value),
         CompactValue::from_json_value(new_value),
         CompactValue::from_json_value(Value::String(entry.record_type)),
+        match entry.prev_hash {
+            Some(s) => CompactValue::from_json_value(Value::String(s)),
+            None => CompactValue::Null,
+        },
     ];
     (key, values)
 }
@@ -541,6 +634,14 @@ fn row_to_entry(row: Row) -> Option<AuditEntry> {
     let record_type = get(fields::RECORD_TYPE)
         .and_then(|v| v.as_str().map(|s| s.to_string()))
         .unwrap_or_else(|| "audit".into());
+    // 向后兼容：旧数据无 prev_hash 字段，默认视为 None（迁移期）
+    let prev_hash = get(fields::PREV_HASH).and_then(|v| {
+        if v.is_null() {
+            None
+        } else {
+            v.as_str().map(|s| s.to_string())
+        }
+    });
     Some(AuditEntry {
         timestamp,
         agent_id,
@@ -555,6 +656,7 @@ fn row_to_entry(row: Row) -> Option<AuditEntry> {
         record_type,
         old_value,
         new_value,
+        prev_hash,
     })
 }
 
@@ -562,6 +664,57 @@ fn row_to_entry(row: Row) -> Option<AuditEntry> {
 fn row_field_str<'a>(row: &'a Row, name: &str) -> Option<&'a str> {
     let idx = row.field_names.iter().position(|n| n == name)?;
     row.values.get(idx).and_then(|v| v.as_str())
+}
+
+// ── SM3 哈希链辅助函数 ────────────────────────────────────────────────
+
+/// 把 [u8;32] 转成小写 hex 字符串。
+fn bytes32_to_hex(bytes: &[u8; 32]) -> String {
+    let mut s = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(s, "{:02x}", b);
+    }
+    s
+}
+
+/// 把 hex 字符串转回 [u8;32]。长度/字符非法返回 Err。
+fn hex_to_bytes32(hex: &str) -> Result<[u8; 32], ()> {
+    if hex.len() != 64 {
+        return Err(());
+    }
+    let mut out = [0u8; 32];
+    let bytes = hex.as_bytes();
+    for i in 0..32 {
+        let hi = hex_nibble(bytes[i * 2])?;
+        let lo = hex_nibble(bytes[i * 2 + 1])?;
+        out[i] = (hi << 4) | lo;
+    }
+    Ok(out)
+}
+
+fn hex_nibble(c: u8) -> Result<u8, ()> {
+    match c {
+        b'0'..=b'9' => Ok(c - b'0'),
+        b'a'..=b'f' => Ok(c - b'a' + 10),
+        b'A'..=b'F' => Ok(c - b'A' + 10),
+        _ => Err(()),
+    }
+}
+
+/// 计算一条审计记录的链式哈希：`SM3(prev_hash || canonical(entry_without_prev_hash))`。
+///
+/// canonical 序列化：用 serde_json 把 entry（prev_hash 置 None 后）序列成确定性 JSON。
+/// 这保证：① 同一条目在任何节点算出同样的 hash；② 篡改任何字段 → hash 变 → 链断。
+fn compute_entry_hash(prev: &[u8; 32], entry: &AuditEntry) -> [u8; 32] {
+    // 临时克隆，置 None 避免自引用（prev_hash 不参与自己的哈希）
+    let mut canonical = entry.clone();
+    canonical.prev_hash = None;
+    let json = serde_json::to_vec(&canonical).unwrap_or_default();
+    let mut buf = Vec::with_capacity(32 + json.len());
+    buf.extend_from_slice(prev);
+    buf.extend_from_slice(&json);
+    crate::crypto::sm3::Sm3Hash::hash(&buf)
 }
 
 /// 生成 RFC 3339 / ISO 8601 UTC 时间戳（纯算术，不依赖 chrono）。

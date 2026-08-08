@@ -77,6 +77,9 @@ pub struct PksDb {
     /// Phase 3: 无状态计算节点（存算分离模式下持有，build 后可 start/stop）
     #[cfg(feature = "distributed")]
     pub(crate) compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>>,
+    /// 统一钩子注册中心（PksHook）。入口层共享实例——HTTP/mcp（访问记录②）
+    /// 和分布式层（③闸门/④WAL/节点）都经此触发。None = 走旧路径（兼容）。
+    pub(crate) hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
 }
 
 impl PksDb {
@@ -90,6 +93,7 @@ impl PksDb {
         #[cfg(feature = "distributed")] cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
         #[cfg(feature = "distributed")] compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>>,
         role_registry: Option<Arc<crate::auth::rbac::RoleRegistry>>,
+        hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
     ) -> PksResult<Self> {
         Self::validate_pipeline_components()?;
         let entity_graph = Arc::new(dashmap::DashMap::new());
@@ -156,6 +160,7 @@ impl PksDb {
             cdc_manager,
             #[cfg(feature = "distributed")]
             compute_node,
+            hook_registry,
         })
     }
 
@@ -192,6 +197,12 @@ impl PksDb {
     #[cfg(feature = "distributed")]
     pub fn compute_node(&self) -> Option<&Arc<crate::distributed::stateless_compute::StatelessComputeNode>> {
         self.compute_node.as_ref()
+    }
+
+    /// 统一钩子注册中心（入口层共享）。HTTP/mcp 层经此触发 `on_access`（访问记录②）；
+    /// 分布式层触发 ③闸门/④WAL/节点。None = 未启用（走旧路径）。
+    pub fn hook_registry(&self) -> Option<&Arc<crate::hooks::HookRegistry>> {
+        self.hook_registry.as_ref()
     }
 
     /// 手动触发分片分裂（shard_count 翻倍）。

@@ -352,6 +352,26 @@ fn test_create_table_success() {
 - [ ] **基准测试**：添加Criterion benchmark
 - [ ] **优化说明**：说明为何这样优化
 
+#### 6. 插件优先（Plugin-First）—— 强制开发范式
+
+> **这是 PKS-DB 的核心开发规范，不是建议。** 详见 [architecture.md §3.6](docs/architecture.md)。
+
+PKS-DB 的钩子管道（[`src/hooks/`](src/hooks/)：`PksHook` trait 10 挂载点 + `HookRegistry`）已建好。**任何横切能力（访问记录、权限、审计、热区、加密、脱敏、CDC、监控……）默认按插件开发，挂到挂载点，而不是写进主路径。**
+
+**新功能 PR 必须回答**：
+- [ ] **这功能能做成 `PksHook` 插件挂载吗？** 能 → 走插件路径（override 关心的挂载点方法，注册进 `HookRegistry`）。
+- [ ] **如果写进了主路径（`leader_dml`/`dispatch_sm9`/executor），为什么不能做成插件？** 答不上来就回退重做成插件。
+- [ ] **主路径是否 import 了具体插件类型？** 禁止——主路径只认 `HookRegistry`，不认任何 `XxxHook`。
+
+**三步法**：
+1. 功能逻辑写成 `PksHook` 实现（override 关心方法，其余继承默认 noop）
+2. 在 builder / 配置里注册进 `HookRegistry`（安装即挂载，不安装即不存在）
+3. 同一挂载点可多插件组合（按注册顺序执行）
+
+**已有插件先例**：`AccessLogHook`(on_access) / `AuthzHook`·`FreshnessHook`(before_gate) / `HotRegionHook`·`AuditValueHook`(after_wal) / `RaftFlowHook`(on_batch)。详见 `src/hooks/adapters.rs`。
+
+**禁止的反模式**：把横切逻辑散写到主路径每个分支（这就是钩子要消除的）；让主路径依赖具体插件类型；插件绕过挂载点直接改主路径状态。
+
 ---
 
 ## 📝 CLA（Contributor License Agreement）

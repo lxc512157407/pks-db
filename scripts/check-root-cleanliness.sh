@@ -27,6 +27,8 @@ ALLOW_PATTERNS=(
     'README.md'
     'CHANGELOG.md'
     'CONTRIBUTING.md'
+    # AGENTS.md — ZCode/AI agent 项目指令文件（等同 CONTRIBUTING，自动加载）
+    'AGENTS.md'
     'LICENSE'
     'FAQ.md'
     'INSTALL.md'

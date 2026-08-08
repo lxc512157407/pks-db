@@ -55,6 +55,8 @@ pub mod fields {
     pub const NEW_VALUE: &str = "new_value";
     /// 记录类型：access（访问记录）/ audit（审计日志）。
     pub const RECORD_TYPE: &str = "record_type";
+    /// SM3 哈希链：本条目的链式哈希（防篡改）。旧数据迁移期为 NULL。
+    pub const PREV_HASH: &str = "prev_hash";
 }
 
 /// `__audit_log` 系统表定义。
@@ -145,6 +147,12 @@ pub fn audit_log_entity_def() -> EntityDef {
             FieldDef {
                 name: fields::RECORD_TYPE.into(),
                 field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: fields::PREV_HASH.into(),
+                field_type: FieldType::String,
+                nullable: true,
                 ..Default::default()
             },
         ],

@@ -54,7 +54,13 @@ impl DsqpExecutor {
         filters: &HashMap<String, Value>,
         table: &str,
     ) -> HashMap<String, Value> {
-        extract_table_filters(filters, table, &self.entity_graph)
+        let mut extracted = extract_table_filters(filters, table, &self.entity_graph);
+        // L2 RLS：按当前 Principal.tenant_id 注入行过滤条件（越权拒绝）。
+        // 无 principal / 表未启用 RLS / 超管 → apply_rls_filters 返回 Ok(false) 跳过。
+        if let Err(e) = crate::auth::apply_rls_filters(&mut extracted, table, &self.rls_config) {
+            tracing::warn!(error = %e, table, "RLS 行过滤拒绝（越权）");
+        }
+        extracted
     }
 
     /// 实例方法：检测是否包含复合查询条件

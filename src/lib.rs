@@ -38,6 +38,8 @@ pub mod error;
 pub mod execution;
 pub mod executor;
 pub mod ffi;
+/// 统一钩子体系（PksHook）—— 写数据流 ③~节点 的横切面入口。
+pub mod hooks;
 /// B109: 锁中毒统一恢复工具
 pub mod lock_util;
 pub mod mcp;

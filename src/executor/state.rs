@@ -153,6 +153,9 @@ pub struct DsqpExecutor {
     /// D1：实例级审计日志管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）。
     /// 内部已自带 RwLock，外层只 Arc 共享。PksDb 注入同一份，确保衍生执行器审计一致。
     pub(crate) audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
+    /// L2 行级安全（RLS）配置：哪些表启用多租户行过滤。
+    /// 默认空（不启用）。由 builder/config 注入；executor 的 extract_table_filters 自动应用。
+    pub(crate) rls_config: crate::auth::RlsConfig,
     /// D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER，消除多实例视图定义/数据串扰）。
     /// 内部已自带 Arc<RwLock>，外层只 Arc 共享。
     pub(crate) view_manager: Arc<crate::storage::materialized_view::MaterializedViewManager>,
@@ -262,6 +265,8 @@ impl DsqpExecutor {
             ttl_manager: Arc::new(crate::storage::ttl::TtlManager::new()),
             // D1：默认独立 AuditLogManager；PksDb 通过 with_audit_manager 注入共享实例
             audit_manager: Arc::new(crate::protocol::audit_log::AuditLogManager::new()),
+            // L2 RLS：默认空配置（不启用）；builder/config 通过 with_rls_config 注入
+            rls_config: crate::auth::RlsConfig::new(),
             // D3：默认独立 MaterializedViewManager；PksDb 通过 with_view_manager 注入共享实例
             view_manager: Arc::new(
                 crate::storage::materialized_view::MaterializedViewManager::new(),
@@ -340,6 +345,13 @@ impl DsqpExecutor {
         audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
     ) -> Self {
         self.audit_manager = audit_manager;
+        self
+    }
+
+    /// 注入 RLS 配置（构造器模式）。启用后 executor 的 extract_table_filters
+    /// 自动按当前 Principal.tenant_id 注入行过滤条件，越权（传别人 tenant_id）拒绝。
+    pub fn with_rls_config(mut self, config: crate::auth::RlsConfig) -> Self {
+        self.rls_config = config;
         self
     }
 

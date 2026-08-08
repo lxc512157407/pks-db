@@ -110,6 +110,8 @@ pub struct LocalSharedWal {
     default_ack: AckLevel,
     /// WAL 文件路径（用于 read_from 恢复）
     wal_path: PathBuf,
+    /// 统一钩子注册中心（PksHook，新体系）。None = 走旧 hook 路径（兼容）。
+    hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
 }
 
 impl LocalSharedWal {
@@ -125,6 +127,7 @@ impl LocalSharedWal {
             hook,
             default_ack,
             wal_path,
+            hook_registry: None,
         }
     }
 
@@ -138,7 +141,14 @@ impl LocalSharedWal {
             hook: Arc::new(super::wal_hook::NoopReplicationHook),
             default_ack: AckLevel::LeaderOnly,
             wal_path,
+            hook_registry: None,
         }
+    }
+
+    /// 注入统一钩子注册中心（after_wal / on_batch 挂载点）。
+    pub fn with_hook_registry(mut self, reg: Arc<crate::hooks::HookRegistry>) -> Self {
+        self.hook_registry = Some(reg);
+        self
     }
 
     /// 获取底层 GroupCommitWal（用于需要 fsync 保证的场景）
@@ -158,18 +168,60 @@ impl SharedWal for LocalSharedWal {
         for e in &mut wal_entries {
             e.checksum = e.compute_checksum();
         }
+
+        // 【统一钩子体系】⑤ 攒批前 → before_batch（批量组装前的观测点/计时起点）。
+        // 与 after_batch 成对：测"一批从攒批到复制完成的总耗时"。
+        if let Some(reg) = &self.hook_registry {
+            if let Some(first) = wal_entries.first() {
+                let hctx = crate::hooks::HookCtx::from_entry(first);
+                reg.run_before_batch(&hctx);
+            }
+        }
+
+        // 【统一钩子体系】④ WAL 落盘前 → before_wal（最后一个"还没落盘"的观测点）。
+        // 与 after_wal 成对：要测"WAL 写入耗时"就 override before_wal + after_wal。
+        if let Some(reg) = &self.hook_registry {
+            for e in &wal_entries {
+                let hctx = crate::hooks::HookCtx::from_entry(e);
+                reg.run_before_wal(&hctx);
+            }
+        }
+
         let lsns = self.wal.write_batch_sync(wal_entries.clone())?;
+
+        // 【统一钩子体系】④ WAL 落盘后、Raft 复制前 → after_wal。
+        // 热区注册、审计取值（读 Old + 组 New）挂这：此时数据还没被 apply 覆盖，
+        // 读旧值的时机天然正确。不可失败（观测/注册，不阻断主路径）。
+        if let Some(reg) = &self.hook_registry {
+            for e in &wal_entries {
+                let hctx = crate::hooks::HookCtx::from_entry(e);
+                reg.run_after_wal(&hctx);
+            }
+        }
 
         // 触发 Raft 复制（使用调用方指定的 ack_level，或回退到默认值）
         let ack = match ack_level {
             AckLevel::Majority | AckLevel::Parallel | AckLevel::LeaderOnly => ack_level,
             _ => self.default_ack,
         };
-        let _ = self
+        // ⑤ on_batch（Raft flow）——始终走旧 hook。
+        // Raft 复制是关键路径、不易平替；registry 暂不接管 on_batch（RaftFlowHook
+        // 适配器预留给后续全量迁移）。after_wal 已在上面经 registry 叠加触发。
+        let result = self
             .hook
             .on_batch_flushed(&wal_entries, ack)
-            .map_err(|e| crate::error::PksError::Internal(format!("Raft 复制失败: {}", e)))?;
+            .map(|_| ())
+            .map_err(|e| crate::error::PksError::Internal(format!("Raft 复制失败: {}", e)));
 
+        // 【统一钩子体系】⑤ 攒批后 → after_batch（批量已发出、完成前的观测终点）。
+        if let Some(reg) = &self.hook_registry {
+            if let Some(first) = wal_entries.first() {
+                let hctx = crate::hooks::HookCtx::from_entry(first);
+                reg.run_after_batch(&hctx, &result);
+            }
+        }
+
+        result?;
         Ok(lsns)
     }
 

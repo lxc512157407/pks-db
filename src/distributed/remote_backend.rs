@@ -62,6 +62,13 @@ pub struct RemoteShardBackend {
     /// `None` = 未启用钩子（默认，非破坏，等价现有行为）。
     /// 注入后 leader_dml 在 WAL 之前调 run_leader_before（可短路）、之后调 run_leader_after。
     hook_manager: Option<Arc<crate::auth::HookManager>>,
+    /// 统一钩子注册中心（PksHook，新体系）。
+    ///
+    /// `None` = 未启用（默认，走旧 hook_manager 路径，非破坏）。
+    /// 注入后 leader_dml 的③闸门(before_gate/after_gate)、单节点 after_wal、
+    /// state_machine 的节点前/后(before_node/after_node)都经此 registry 触发。
+    /// 平替期与 hook_manager 并存：两者都跑；验证等价后旧 hook_manager 退役。
+    hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
     /// Phase 3 存算分离：计算节点无本地状态，所有读写必须经 shard_router 转发。
     ///
     /// `true` 时 `should_read_locally()` 强制返回 false，防止读操作落到 EmptyStorageBackend。
@@ -444,6 +451,7 @@ impl RemoteShardBackend {
             shard_router: None,
             two_phase: None,
             hook_manager: None,
+            hook_registry: None,
             stateless_mode: false,
         }
     }
@@ -465,6 +473,16 @@ impl RemoteShardBackend {
     /// 不设置则 hook_manager = None，leader_dml 跳过钩子（零开销，完全兼容现有行为）。
     pub fn with_hook_manager(mut self, mgr: Arc<crate::auth::HookManager>) -> Self {
         self.hook_manager = Some(mgr);
+        self
+    }
+
+    /// 统一钩子体系：注入 `HookRegistry`（PksHook，新体系）。
+    ///
+    /// 不设置则 hook_registry = None，走旧 hook_manager 路径（完全兼容现有行为）。
+    /// 注入后 leader_dml 的③闸门、单节点 after_wal、节点前/后经此 registry 触发。
+    /// 平替期与 hook_manager 并存。
+    pub fn with_hook_registry(mut self, registry: Arc<crate::hooks::HookRegistry>) -> Self {
+        self.hook_registry = Some(registry);
         self
     }
 
@@ -498,6 +516,7 @@ impl RemoteShardBackend {
             shard_router: None,
             two_phase: None,
             hook_manager: None,
+            hook_registry: None,
             stateless_mode: false,
         }
     }
@@ -719,9 +738,18 @@ impl RemoteShardBackend {
             principal: crate::auth::principal_context::current().map(Arc::new),
         };
 
+        // 【统一钩子体系】③ 闸门前置（before_gate，可短路）。平替期与旧 run_leader_before 并存。
+        if let Some(reg) = &self.hook_registry {
+            let mut hctx = crate::hooks::HookCtx::request(op_type, table, key);
+            hctx.values = Some(values.to_vec());
+            if let Some(r) = reg.run_before_gate(&hctx) {
+                return r; // ShortCircuit：不进 WAL
+            }
+        }
+
         // 单节点模式：直接写本地（Noop hook 不做 Apply，需显式写）
         if self.config.replication.is_single_node() {
-            return match op_type {
+            let result = match op_type {
                 crate::storage::wal::WalOpType::Insert => {
                     self.local.insert_binary(table, key, values)
                 }
@@ -733,6 +761,17 @@ impl RemoteShardBackend {
                 }
                 _ => Ok(()),
             };
+            // 【统一钩子体系】④ 单节点 WAL（bitcask 即 WAL）落盘后的 after_wal。
+            // 单节点也注册热区/审计取值——以前埋在 PaxBackend 深处、漏单节点路径。
+            if let Some(reg) = &self.hook_registry {
+                let mut hctx = crate::hooks::HookCtx::request(op_type, table, key);
+                hctx.values = Some(values.to_vec());
+                if result.is_ok() {
+                    reg.run_after_wal(&hctx);
+                }
+                reg.run_after_gate(&hctx);
+            }
+            return result;
         }
 
         // 多节点模式：通过 Raft hook 复制
@@ -751,6 +790,13 @@ impl RemoteShardBackend {
         // 【请求层·后置钩子】仅通知（审计/日志）
         if let Some(mgr) = &self.hook_manager {
             mgr.run_leader_after(&dml_ctx, &result);
+        }
+
+        // 【统一钩子体系】③ 闸门后置（after_gate）。多节点的 after_wal/on_batch 由
+        // LocalSharedWal 触发（那里有 WalEntry 列表 + ack_level）；此处只补 after_gate。
+        if let Some(reg) = &self.hook_registry {
+            let hctx = crate::hooks::HookCtx::request(op_type, table, key);
+            reg.run_after_gate(&hctx);
         }
 
         result

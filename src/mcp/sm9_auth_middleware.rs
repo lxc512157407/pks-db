@@ -210,14 +210,28 @@ where
 {
     let path = req.uri().path().to_string();
 
-    // 访问记录已在调用方（handle_request）记录为 "attempt"，此处仅记录结果
-    let access_result = std::cell::Cell::new("attempt");
+    // ② 访问记录（认证之前，凡到即记）：经统一钩子 registry 触发 on_access。
+    // agent_id 从**未验签**的 Authorization 头提取（仅追溯用，不代表已认证）。
+    // 关键：访问记录的本质是"有人来访问了，还没验证"——必须在 authenticate 之前。
+    let agent_id = super::http::extract_agent_id(&req);
+    let access_ctx = crate::hooks::AccessCtx {
+        method: "POST".into(),
+        path: path.clone(),
+        agent_id: agent_id.clone(),
+        ip: Some(client_addr.into()),
+        principal_id: None,
+    };
+    if let Some(reg) = server.db.hook_registry() {
+        reg.run_on_access(&access_ctx, crate::hooks::AccessResult::Attempt);
+    }
 
-    // 1. 认证（读 body + 验签 + 会话）；失败 → 401（authenticate 已构造响应）
+    // 1. 认证（读 body + 验签 + 会话）；失败 → 401 + 经钩子记 auth_failed
     let outcome = match authenticate(req, sm9_auth, session_store).await {
         Ok(o) => o,
         Err(resp) => {
-            access_result.set("auth_failed");
+            if let Some(reg) = server.db.hook_registry() {
+                reg.run_on_access(&access_ctx, crate::hooks::AccessResult::AuthFailed);
+            }
             return Ok(resp);
         }
     };
@@ -233,19 +247,21 @@ where
             req,
         } => (principal, session_id, session_new, last_auth, policy, req),
         Sm9AuthOutcome::Passthrough => {
-            access_result.set("auth_failed");
-            // 理论不可达：classify_auth 已判定 Sm9 才进入此函数
+            // 理论不可达：classify_auth 已判定 Sm9 才进入此函数，防御性记 auth_failed
+            if let Some(reg) = server.db.hook_registry() {
+                reg.run_on_access(&access_ctx, crate::hooks::AccessResult::AuthFailed);
+            }
             return Ok(super::http_helpers::unauthorized_response());
         }
     };
 
-    // 2. 限流（与 API Key 路径一致）
+    // 2. 限流（与 API Key 路径一致）；超限 → 429 + 经钩子记 rate_limited
     if !limiter.check(client_addr) {
-        access_result.set("rate_limited");
+        if let Some(reg) = server.db.hook_registry() {
+            reg.run_on_access(&access_ctx, crate::hooks::AccessResult::RateLimited);
+        }
         return Ok(super::http_helpers::rate_limited_response());
     }
-
-    access_result.set("success");
 
     // 3. 在 scope_with_auth 内分发到下游 handler（同时注入 task-local Principal
     //    + 会话新鲜度快照，供 leader_dml 前置的 freshness 钩子消费）
@@ -280,15 +296,14 @@ where
         );
     }
 
-    // 访问记录结果落表（认证 + 限流均已通过）
-    let _ = server.db.executor.audit_manager.record_access(
-        Method::POST.as_str(),
-        &path,
-        &principal.id,
-        access_result.get(),
-        None,
-        Some(client_addr),
-    );
+    // ② 访问记录：认证 + 限流均通过 → 经钩子记 success（用已验证的 principal.id）
+    if let Some(reg) = server.db.hook_registry() {
+        let ctx_with_principal = crate::hooks::AccessCtx {
+            principal_id: Some(principal.id.clone()),
+            ..access_ctx
+        };
+        reg.run_on_access(&ctx_with_principal, crate::hooks::AccessResult::Success);
+    }
 
     Ok(resp)
 }

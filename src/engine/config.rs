@@ -133,7 +133,8 @@ impl PksDb {
             #[cfg(feature = "distributed")] None,
             #[cfg(feature = "distributed")] None,
             #[cfg(feature = "distributed")] None,
-            #[cfg(feature = "distributed")] None,
+            None,
+            None,
         )?;
 
         // 更新 executor 的 embed 状态（from_components 创建的 executor 需要单独设置）
