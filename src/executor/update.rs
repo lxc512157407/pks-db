@@ -84,8 +84,14 @@ impl DsqpExecutor {
 
         // ── 阶段1：存储层批量更新（无全局索引锁）──
         // 检查表是否有辅助索引（向量/文本/embed），如果没有则完全跳过 index_rebuild_lock
+        #[cfg(feature = "vector-search")]
         let has_vec = self.vector_stores().read().unwrap().contains_key(&req.table);
+        #[cfg(not(feature = "vector-search"))]
+        let has_vec = false;
+        #[cfg(feature = "fulltext")]
         let has_text = self.text_indexes().read().unwrap().contains_key(&req.table);
+        #[cfg(not(feature = "fulltext"))]
+        let has_text = false;
         let has_embed = self
             .get_entity(&req.table)
             .map(|e| !e.embed_fields().is_empty())

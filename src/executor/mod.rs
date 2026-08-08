@@ -14,9 +14,12 @@ mod actuate;
 pub use actuate::ActionType;
 mod actuate_helpers;
 mod admin;
+#[cfg(feature = "ai-native")]
 mod agent_memory;
+#[cfg(feature = "ai-native")]
 mod agent_memory_helpers;
 mod aggregate;
+#[cfg(feature = "ai-native")]
 mod auto_embed;
 mod backup_helpers;
 mod backup_ops;
@@ -27,6 +30,7 @@ pub mod columnar_ops;
 mod compound;
 mod dedup_graph_altindex_camal;
 mod delete;
+#[cfg(feature = "vector-search")]
 mod diskann_ops;
 mod dispatch;
 // mod dispatch_optimized; // 🔴 暂时禁用：未完成的性能优化版本，有编译错误
@@ -34,10 +38,14 @@ mod dispatch_guard;
 mod dispatch_post;
 mod dispatch_validate;
 pub mod field_security;
+#[cfg(feature = "graph")]
 mod graph_ops;
+#[cfg(feature = "graph")]
 mod graph_query;
+#[cfg(feature = "graph")]
 mod graph_rag;
 /// 混合检索统一入口 — 集成测试通过 pks_db::executor::hybrid_search 访问
+#[cfg(feature = "fulltext")]
 pub mod hybrid_search;
 mod insert;
 pub mod intent;
@@ -45,24 +53,31 @@ mod join;
 pub mod uid;
 /// JOIN 规约（execute_vectorized_join/execute_smart_join 的入参聚合，需对外可见以供调用方构造）
 pub use join::JoinSpec;
+#[cfg(feature = "graph")]
 mod kg_ops;
+#[cfg(feature = "graph")]
 mod kg_reasoning;
 /// 统一学习器接口 — BugHunt-19 深度边界测试需要访问
+#[cfg(feature = "vector-search")]
 pub mod learner;
 /// 表级学习状态管理 — 集成测试通过 pks_db::executor::learning 访问
+#[cfg(feature = "vector-search")]
 pub mod learning;
 mod paper_ops;
 mod pipeline;
 mod select;
 mod select_gsi;
 mod select_postprocess;
+#[cfg(feature = "spatial")]
 mod spatial_ops;
 mod state;
 mod table_lock;
 mod transaction;
 mod update;
 mod utils;
+#[cfg(feature = "vector-search")]
 mod vector_ops;
+#[cfg(feature = "vector-search")]
 mod vector_search;
 
 // 从 state.rs 导出 DsqpExecutor

@@ -15,6 +15,7 @@ use crate::protocol::{
     DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion, validate_request,
 };
 use crate::protocol::idempotency_cache::IdempotencySentinelGuard;
+#[cfg(feature = "approx-query")]
 use crate::storage::approx_query_cache;
 
 impl DsqpExecutor {
@@ -139,6 +140,7 @@ impl DsqpExecutor {
                 return Ok(Some((*cached).clone()));
             }
             // 近似查询缓存：命中时直接解码返回，跳过执行
+            #[cfg(feature = "approx-query")]
             if let Some((binary, total)) =
                 self.approx_cache.get(&req.table, &req.filters, &all_fields)
             {
@@ -275,15 +277,23 @@ impl DsqpExecutor {
             DsqpOperation::Pipeline => self.execute_pipeline(req)?,
 
             // 向量检索
+            #[cfg(feature = "vector-search")]
             DsqpOperation::VectorSearch => self.execute_vector_search(req)?,
+            #[cfg(feature = "fulltext")]
             DsqpOperation::TextSearch => self.execute_text_search(req)?,
+            #[cfg(all(feature = "vector-search", feature = "fulltext"))]
             DsqpOperation::HybridSearch => self.execute_hybrid_search(req)?,
 
             // Agent Memory
+            #[cfg(feature = "ai-native")]
             DsqpOperation::Observe => self.execute_observe(req)?,
+            #[cfg(feature = "ai-native")]
             DsqpOperation::Subscribe => self.execute_subscribe(req)?,
+            #[cfg(feature = "ai-native")]
             DsqpOperation::Remember => self.execute_remember(req)?,
+            #[cfg(feature = "ai-native")]
             DsqpOperation::Recall => self.execute_recall(req)?,
+            #[cfg(feature = "ai-native")]
             DsqpOperation::Forget => self.execute_forget(req)?,
 
             // 外部动作和远程调用
@@ -291,47 +301,71 @@ impl DsqpExecutor {
             DsqpOperation::Call => self.execute_call(req)?,
 
             // Auto-Embed
+            #[cfg(feature = "ai-native")]
             DsqpOperation::AutoEmbedConfig => self.execute_auto_embed_config(req)?,
+            #[cfg(feature = "ai-native")]
             DsqpOperation::AutoEmbedStatus => self.execute_auto_embed_status(req)?,
+            #[cfg(feature = "ai-native")]
             DsqpOperation::AutoEmbed => self.execute_auto_embed(req)?,
 
             // GraphRAG
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphRagInsert => self.execute_graph_rag_insert(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphRagSearch => self.execute_graph_rag_search(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphRagCommunities => self.execute_graph_rag_communities(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphRagBatchSearch => self.execute_graph_rag_batch_search(req)?,
 
             // DiskANN
+            #[cfg(feature = "vector-search")]
             DsqpOperation::DiskAnnSearch => self.execute_diskann_search(req)?,
 
             // v5.0: 空间索引（R-Tree）
+            #[cfg(feature = "spatial")]
             DsqpOperation::SpatialBuildIndex => {
                 super::spatial_ops::execute_spatial_build_index(self, req)?
             }
+            #[cfg(feature = "spatial")]
             DsqpOperation::SpatialSearch => {
                 super::spatial_ops::execute_spatial_search(self, req)?
             }
+            #[cfg(feature = "spatial")]
             DsqpOperation::SpatialKnn => {
                 super::spatial_ops::execute_spatial_knn(self, req)?
             }
 
             // 图操作
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphAddEdge => self.execute_graph_add_edge(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphQueryEdge => self.execute_graph_query_edge(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphQueryDegree => self.execute_graph_query_degree(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphTopNodes => self.execute_graph_top_nodes(req)?,
-            // v3.9: GraphStore 原生图查询
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphMatch => self.execute_graph_match(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphKhop => self.execute_graph_khop(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphShortestPath => self.execute_graph_shortest_path(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::GraphPageRank => self.execute_graph_pagerank(req)?,
 
             // 知识图谱
+            #[cfg(feature = "graph")]
             DsqpOperation::KgAddTriple => self.execute_kg_add_triple(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::KgQuery => self.execute_kg_query(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::KgPathQuery => self.execute_kg_path_query(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::KgTransitiveClosure => self.execute_kg_transitive_closure(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::KgForwardReason => self.execute_kg_forward_reason(req)?,
+            #[cfg(feature = "graph")]
             DsqpOperation::KgStats => self.execute_kg_stats(req)?,
 
             // 去重
@@ -339,8 +373,11 @@ impl DsqpExecutor {
             DsqpOperation::DedupFind => self.execute_dedup_find(req)?,
 
             // ALT-Index
+            #[cfg(feature = "learned-index")]
             DsqpOperation::AltIndexBuild => self.execute_alt_index_build(req)?,
+            #[cfg(feature = "learned-index")]
             DsqpOperation::AltIndexLookup => self.execute_alt_index_lookup(req)?,
+            #[cfg(feature = "learned-index")]
             DsqpOperation::AltIndexStats => self.execute_alt_index_stats(req)?,
 
             // CAMAL 调优
@@ -359,16 +396,25 @@ impl DsqpExecutor {
             DsqpOperation::Restore => self.execute_restore(req)?,
 
             // 索引维护
+            #[cfg(feature = "vector-search")]
             DsqpOperation::VectorCompact => self.execute_vector_compact(req)?,
+            #[cfg(feature = "vector-search")]
             DsqpOperation::VectorRangeSearch => self.execute_vector_range_search(req)?,
+            #[cfg(feature = "vector-search")]
             DsqpOperation::DedupVector => self.execute_vector_dedup(req)?,
 
             // v3.8 论文优化
+            #[cfg(feature = "vector-search")]
             DsqpOperation::BatchVectorSearch => self.execute_batch_vector_search(req)?,
+            #[cfg(feature = "vector-search")]
             DsqpOperation::VectorMerge => self.execute_vector_merge(req)?,
+            #[cfg(feature = "vector-search")]
             DsqpOperation::VectorStats => self.execute_vector_stats(req)?,
+            #[cfg(feature = "mat-view")]
             DsqpOperation::CreateView => self.execute_create_view(req)?,
+            #[cfg(feature = "mat-view")]
             DsqpOperation::DropView => self.execute_drop_view(req)?,
+            #[cfg(feature = "mat-view")]
             DsqpOperation::QueryView => self.execute_query_view(req)?,
             DsqpOperation::DropTable => self.execute_drop_table(req)?,
 

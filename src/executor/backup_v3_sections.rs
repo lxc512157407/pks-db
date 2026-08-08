@@ -10,25 +10,44 @@
 //! - GraphIndex 导出 heavy_edges（重量级边），恢复时逐条 add_edge
 
 use super::DsqpExecutor;
-use crate::error::{PksError, PksResult};
+#[cfg(any(feature = "graph", feature = "fulltext"))]
+use crate::error::PksError;
+use crate::error::PksResult;
+#[cfg(feature = "graph")]
 use serde_json::json;
-use std::io::{Read, Write};
+#[cfg(any(feature = "graph", feature = "fulltext"))]
+use std::io::Read;
+use std::io::Write;
 
 impl DsqpExecutor {
     /// B14: 写入 v3 扩展段（KG + TextIndex + GraphIndex）
     ///
     /// 返回 (kg_triples, text_tables, graph_edges) 统计数据。
+    #[allow(unused_mut, unused_variables, unused_assignments)]
     pub(super) fn write_v3_extra_sections<W: Write>(
         &self,
         w: &mut W,
     ) -> PksResult<(u64, u32, u64)> {
-        let kg = self.write_kg_section(w)?;
-        let text = self.write_text_index_tables(w)?;
-        let graph = self.write_graph_edges(w)?;
+        let mut kg = 0u64;
+        let mut text = 0u32;
+        let mut graph = 0u64;
+        #[cfg(feature = "graph")]
+        {
+            kg = self.write_kg_section(w)?;
+        }
+        #[cfg(feature = "fulltext")]
+        {
+            text = self.write_text_index_tables(w)?;
+        }
+        #[cfg(feature = "graph")]
+        {
+            graph = self.write_graph_edges(w)?;
+        }
         Ok((kg, text, graph))
     }
 
     /// B14: 写入 KG 三元组段
+    #[cfg(feature = "graph")]
     fn write_kg_section<W: Write>(&self, w: &mut W) -> PksResult<u64> {
         let kg = self
             .kg_graphs()
@@ -49,6 +68,7 @@ impl DsqpExecutor {
     }
 
     /// B14: 写入文本索引表名段（仅表名，恢复时从 KV 重建索引）
+    #[cfg(feature = "fulltext")]
     fn write_text_index_tables<W: Write>(&self, w: &mut W) -> PksResult<u32> {
         let indexes = self
             .text_indexes()
@@ -63,6 +83,7 @@ impl DsqpExecutor {
     }
 
     /// B14: 写入图流索引边段
+    #[cfg(feature = "graph")]
     fn write_graph_edges<W: Write>(&self, w: &mut W) -> PksResult<u64> {
         let indexes = self
             .graph_indexes()
@@ -87,6 +108,7 @@ impl DsqpExecutor {
     }
 
     /// B14: 写入 [u32 len][UTF-8 bytes] 格式的字符串
+    #[cfg(any(feature = "graph", feature = "fulltext"))]
     fn write_string_entry<W: Write>(w: &mut W, s: &str) -> PksResult<()> {
         let bytes = s.as_bytes();
         w.write_all(&(bytes.len() as u32).to_le_bytes())?;
@@ -95,6 +117,7 @@ impl DsqpExecutor {
     }
 
     /// B14: 读取 KG 三元组段并恢复
+    #[cfg(feature = "graph")]
     pub(super) fn read_kg_section<R: Read>(&self, r: &mut R) -> PksResult<u64> {
         // EXEC-003 修复：KG 段长度上限校验
         const MAX_NAME_LEN: usize = 256;
@@ -155,6 +178,7 @@ impl DsqpExecutor {
     ///
     /// 读取备份时记录的表名列表，然后扫描每个表的所有行，
     /// 提取文本字段重建 BM25 索引。
+    #[cfg(feature = "fulltext")]
     pub(super) fn rebuild_text_indexes<R: Read>(&self, r: &mut R) -> PksResult<u32> {
         // EXEC-003（E2）：恢复时长度上限校验，防止恶意/损坏备份 OOM
         const MAX_TABLES: usize = 100_000;
@@ -212,6 +236,7 @@ impl DsqpExecutor {
     }
 
     /// A-41: 使用与 index_text_if_present 一致的字段名优先顺序查找文本字段
+    #[cfg(feature = "fulltext")]
     fn find_text_field(row: &crate::storage::pks_backend::Row) -> Option<&str> {
         const PRIORITY_FIELDS: &[&str] =
             &["$text", "content", "text", "body", "description", "title"];
@@ -228,6 +253,7 @@ impl DsqpExecutor {
     }
 
     /// B14: 读取图流索引边段并恢复
+    #[cfg(feature = "graph")]
     pub(super) fn read_graph_edges<R: Read>(&self, r: &mut R) -> PksResult<u64> {
         // EXEC-003（E2）：恢复时长度上限校验，防止恶意/损坏备份 OOM
         const MAX_TABLES: usize = 100_000;

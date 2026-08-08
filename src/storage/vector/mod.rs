@@ -1,3 +1,12 @@
+// distance 模块始终编译：config/subconfigs.rs 的 DistanceMetric + env_override 的 parse 依赖它。
+// distance 模块纯计算（无外部依赖），~100 行，始终编译不影响包大小。
+#[doc(hidden)]
+pub mod distance;
+#[doc(hidden)]
+pub mod distance_neon;
+
+// 以下全部子模块仅在 vector-search feature 下编译
+#[cfg(feature = "vector-search")]
 mod crack_ivf;
 /// 向量检索引擎 — PKS-DB 最核心的检索模块
 ///
@@ -34,82 +43,123 @@ mod crack_ivf;
 /// ## 自适应
 /// - **QuakeAdaptive** — 自适应分区选择
 /// - **VectorStream** — 流式向量处理
-// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
-#[doc(hidden)]
-pub mod distance;
-// 铁律 17 §4：#[doc(hidden)] pub 暴露给私有模块的bug hunting测试
-#[doc(hidden)]
-pub mod distance_neon;
+#[cfg(feature = "vector-search")]
 mod engine_router;
-// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
+#[cfg(feature = "vector-search")]
 #[doc(hidden)]
 pub mod ensemble_bloom;
+#[cfg(feature = "vector-search")]
 #[doc(hidden)]
 pub mod gptuner;
+#[cfg(feature = "vector-search")]
 mod gptuner_helpers;
+#[cfg(feature = "vector-search")]
 pub mod graph_gnn_rag;
+#[cfg(feature = "vector-search")]
 mod graph_vector;
+#[cfg(feature = "vector-search")]
 mod hnsw;
+#[cfg(feature = "vector-search")]
 mod hnsw_ops;
+#[cfg(feature = "vector-search")]
 pub mod hybrid_optimizer;
+#[cfg(feature = "vector-search")]
 pub mod id_compression;
+#[cfg(feature = "vector-search")]
 pub(crate) mod ivf2;
+#[cfg(feature = "vector-search")]
 mod ivf2_helpers;
+#[cfg(feature = "vector-search")]
 pub(crate) mod ivf_pq;
+#[cfg(feature = "vector-search")]
 #[doc(hidden)]
 pub mod litune;
+#[cfg(feature = "vector-search")]
 mod meta_codec;
+#[cfg(feature = "vector-search")]
 pub mod pdx_layout;
+#[cfg(feature = "vector-search")]
 mod persist;
+#[cfg(feature = "vector-search")]
 pub mod quake_adaptive;
+#[cfg(feature = "vector-search")]
 pub(crate) mod rbac;
+#[cfg(feature = "vector-search")]
 #[doc(hidden)]
 pub mod self_learning;
+#[cfg(feature = "vector-search")]
 pub(crate) mod semantic_cache;
+#[cfg(feature = "vector-search")]
 #[doc(hidden)]
 pub mod sq;
+#[cfg(feature = "vector-search")]
 mod store;
+#[cfg(feature = "vector-search")]
 pub(crate) mod svfusion;
+#[cfg(feature = "vector-search")]
 #[doc(hidden)]
 pub mod transql;
+#[cfg(feature = "vector-search")]
 pub mod turbo_quant;
+#[cfg(feature = "vector-search")]
 pub(crate) mod vector_stream;
+#[cfg(feature = "vector-search")]
 mod vector_stream_helpers;
+#[cfg(feature = "vector-search")]
 pub(crate) mod watermark;
+#[cfg(feature = "vector-search")]
 mod watermark_helpers;
 
+#[cfg(feature = "vector-search")]
 pub use crack_ivf::{CrackIvfConfig, CrackIvfIndex};
+// distance 始终编译（不受 vector-search feature 控制）
 pub use distance::{DistanceMetric, distance, normalize};
 pub use distance_neon::distance_neon;
+#[cfg(feature = "vector-search")]
 pub use engine_router::{EngineType, RouterConfig, VectorEngineRouter};
+#[cfg(feature = "vector-search")]
 pub use gptuner::{DatasetProfile, GPTuner, GPTunerConfig, GPTunerStats, TuningRecommendation};
+#[cfg(feature = "vector-search")]
 pub use graph_vector::{GraphEdge, GraphVectorIndex, GraphVectorNode, HybridQuery, HybridResult};
+#[cfg(feature = "vector-search")]
 pub use hnsw::{HnswConfig, HnswIndex, SearchBudget, VectorId};
-// 铁律 17 §4：暴露统计结构给集成测试（不污染 rustdoc）
+#[cfg(feature = "vector-search")]
 #[doc(hidden)]
 pub use hnsw::{FastHnswStats, RevisitingPgStats};
+#[cfg(feature = "vector-search")]
 pub use ivf_pq::{IvfPqConfig, IvfPqIndex};
+#[cfg(feature = "vector-search")]
 pub use ivf2::{AttrFilter, AttrValue, Ivf2Config, Ivf2Index};
+#[cfg(feature = "vector-search")]
 pub use litune::{
     DotKnobSelector, LiTuneConfig, LiTuneOptimizer, LiTuneStats, QueryObservation, TunableParam,
 };
+#[cfg(feature = "vector-search")]
 pub use persist::{load_store, save_store};
+#[cfg(feature = "vector-search")]
 pub use rbac::{Permission, Role, User, VectorRbac};
+#[cfg(feature = "vector-search")]
 pub use semantic_cache::{
     SemanticCacheConfig, SemanticCacheOptimizer, SemanticCacheStats, SmartCacheManager,
     VCacheThresholdManager,
 };
+#[cfg(feature = "vector-search")]
 pub use sq::{SqCodec, SqConfig};
+#[cfg(feature = "vector-search")]
 pub use store::{SearchResult, VectorStore, meta_lookup};
+#[cfg(feature = "vector-search")]
 pub use svfusion::{SVFusionConfig, SVFusionEngine, SVFusionStats};
+#[cfg(feature = "vector-search")]
 pub use transql::{
     QueryFeatures, QueryIntent, RerankFeatures, SearchIntentParams, TransqlConfig, TransqlEngine,
     TransqlStats,
 };
+#[cfg(feature = "vector-search")]
 pub use vector_stream::{
     StreamEvent, StreamOperator, StreamResult, VectorStreamConfig, VectorStreamEngine,
 };
+#[cfg(feature = "vector-search")]
 pub use watermark::{VectorWatermark, WatermarkConfig, WatermarkVerifyResult};
 
-#[cfg(test)]
+#[cfg(all(test, feature = "vector-search"))]
 mod tests;

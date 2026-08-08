@@ -91,44 +91,58 @@ impl DsqpExecutor {
 
     /// 清理向量索引中指定文档
     pub(super) fn remove_vector_index(&self, table: &str, key: i64) {
-        // B130: 锁失败时记录 error，而非静默忽略导致索引残留
-        let mut stores = match self.vector_stores().write() {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::error!(
-                    error = %e,
-                    table,
-                    key,
-                    "B130: vector_stores 写锁中毒，索引清理未执行（索引残留）"
-                );
-                return;
-            }
-        };
-        // 清理主表索引
-        if let Some(vs) = stores.get_mut(table) {
-            vs.lock().remove(key as u64);
+        #[cfg(not(feature = "vector-search"))]
+        {
+            let _ = (table, key);
         }
-        // A86: 清理多向量字段索引（table::field 格式）
-        let prefix = format!("{}::", table);
-        for (store_key, vs) in stores.iter_mut() {
-            if store_key.starts_with(&prefix) {
+        #[cfg(feature = "vector-search")]
+        {
+            // B130: 锁失败时记录 error，而非静默忽略导致索引残留
+            let mut stores = match self.vector_stores().write() {
+                Ok(s) => s,
+                Err(e) => {
+                    tracing::error!(
+                        error = %e,
+                        table,
+                        key,
+                        "B130: vector_stores 写锁中毒，索引清理未执行（索引残留）"
+                    );
+                    return;
+                }
+            };
+            // 清理主表索引
+            if let Some(vs) = stores.get_mut(table) {
                 vs.lock().remove(key as u64);
+            }
+            // A86: 清理多向量字段索引（table::field 格式）
+            let prefix = format!("{}::", table);
+            for (store_key, vs) in stores.iter_mut() {
+                if store_key.starts_with(&prefix) {
+                    vs.lock().remove(key as u64);
+                }
             }
         }
     }
 
     /// 清理文本索引中指定文档
     pub(super) fn remove_text_index(&self, table: &str, key: i64) {
-        // B130: 锁中毒必须记录，否则索引残留无告警
-        let mut indexes = match self.text_indexes().write() {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::error!(error = ?e, table = table, "B130: text_indexes 写锁中毒，文本索引清理未执行");
-                return;
+        #[cfg(not(feature = "fulltext"))]
+        {
+            let _ = (table, key);
+        }
+        #[cfg(feature = "fulltext")]
+        {
+            // B130: 锁中毒必须记录，否则索引残留无告警
+            let mut indexes = match self.text_indexes().write() {
+                Ok(s) => s,
+                Err(e) => {
+                    tracing::error!(error = ?e, table = table, "B130: text_indexes 写锁中毒，文本索引清理未执行");
+                    return;
+                }
+            };
+            if let Some(idx) = indexes.get_mut(table) {
+                idx.remove_doc(key as u64);
             }
-        };
-        if let Some(idx) = indexes.get_mut(table) {
-            idx.remove_doc(key as u64);
         }
     }
 
@@ -147,6 +161,7 @@ impl DsqpExecutor {
             self.auto_embed_if_needed(table, data);
         }
         // 重建向量索引
+        #[cfg(feature = "vector-search")]
         self.index_vector_if_present(table, key, data)?;
         // 重建文本索引
         self.index_text_if_present(table, key, data);
@@ -159,58 +174,65 @@ impl DsqpExecutor {
     /// 若无 schema 配置则回退到全局 embed 常见字段。
     /// 嵌入结果写入 data["$vector"]。
     pub(super) fn auto_embed_if_needed(&self, table: &str, data: &mut HashMap<String, Value>) {
-        if data.contains_key("$vector") {
-            return;
+        #[cfg(not(feature = "ai-native"))]
+        {
+            let _ = (table, data);
         }
-
-        // 优先从 schema 读取 embed: true 的字段
-        let embed_field_names: Vec<String> = self
-            .get_entity(table)
-            .map(|e| e.embed_fields().iter().map(|f| f.name.clone()).collect())
-            .unwrap_or_default();
-
-        let text = if !embed_field_names.is_empty() {
-            // schema 配置了 embed 字段：取第一个非空值
-            embed_field_names
-                .iter()
-                .find_map(|f| data.get(f).and_then(|v| v.as_str()))
-        } else {
-            // 无 schema 配置：检查全局 embed 是否启用
-            let embed_enabled = self
-                .embed_config()
-                .read()
-                .map(|c| c.enabled)
-                .unwrap_or(false);
-            if !embed_enabled {
+        #[cfg(feature = "ai-native")]
+        {
+            if data.contains_key("$vector") {
                 return;
             }
-            // 尝试常见文本字段
-            data.get("$text")
-                .or_else(|| data.get("content"))
-                .or_else(|| data.get("text"))
-                .or_else(|| data.get("body"))
-                .or_else(|| data.get("description"))
-                .or_else(|| data.get("title"))
-                .and_then(|v| v.as_str())
-        };
 
-        if let Some(text) = text {
-            if !text.is_empty() {
-                if let Ok(mgr) = self.embed_manager().read() {
-                    match mgr.try_embed(text) {
-                        Ok(embedding) => {
-                            data.insert(
-                                "$vector".into(),
-                                Value::Array(
-                                    embedding
-                                        .into_iter()
-                                        .map(|f| serde_json::json!(f))
-                                        .collect(),
-                                ),
-                            );
-                        }
-                        Err(e) => {
-                            tracing::error!(error = %e, "自动嵌入失败，跳过写入 $vector");
+            // 优先从 schema 读取 embed: true 的字段
+            let embed_field_names: Vec<String> = self
+                .get_entity(table)
+                .map(|e| e.embed_fields().iter().map(|f| f.name.clone()).collect())
+                .unwrap_or_default();
+
+            let text = if !embed_field_names.is_empty() {
+                // schema 配置了 embed 字段：取第一个非空值
+                embed_field_names
+                    .iter()
+                    .find_map(|f| data.get(f).and_then(|v| v.as_str()))
+            } else {
+                // 无 schema 配置：检查全局 embed 是否启用
+                let embed_enabled = self
+                    .embed_config()
+                    .read()
+                    .map(|c| c.enabled)
+                    .unwrap_or(false);
+                if !embed_enabled {
+                    return;
+                }
+                // 尝试常见文本字段
+                data.get("$text")
+                    .or_else(|| data.get("content"))
+                    .or_else(|| data.get("text"))
+                    .or_else(|| data.get("body"))
+                    .or_else(|| data.get("description"))
+                    .or_else(|| data.get("title"))
+                    .and_then(|v| v.as_str())
+            };
+
+            if let Some(text) = text {
+                if !text.is_empty() {
+                    if let Ok(mgr) = self.embed_manager().read() {
+                        match mgr.try_embed(text) {
+                            Ok(embedding) => {
+                                data.insert(
+                                    "$vector".into(),
+                                    Value::Array(
+                                        embedding
+                                            .into_iter()
+                                            .map(|f| serde_json::json!(f))
+                                            .collect(),
+                                    ),
+                                );
+                            }
+                            Err(e) => {
+                                tracing::error!(error = %e, "自动嵌入失败，跳过写入 $vector");
+                            }
                         }
                     }
                 }

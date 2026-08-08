@@ -1,14 +1,20 @@
 pub mod adaptive_cache;
 pub mod aeris_filter;
+#[cfg(feature = "ai-native")]
 pub mod agent_memory;
-pub mod alt_index;
-pub mod approx_query_cache;
-pub mod approximate_query;
+// auto_embed 始终编译：EmbedGlobalConfig/EmbedConfig 是 PksConfig 字段类型（纯数据结构，~1120行）
 pub mod auto_embed;
+#[cfg(feature = "learned-index")]
+pub mod alt_index;
+#[cfg(feature = "approx-query")]
+pub mod approx_query_cache;
+#[cfg(feature = "approx-query")]
+pub mod approximate_query;
 pub mod binary_codec;
 pub mod bitcask;
 pub mod bitcask_backend;
 pub mod bloom;
+#[cfg(feature = "fulltext")]
 pub mod bm25;
 pub mod camal_tuner;
 pub mod column_chunk_secure;
@@ -19,19 +25,29 @@ pub mod crdt;
 pub mod crdt_merge;
 #[cfg(feature = "crypto-gm")]
 pub mod crypto_guard;
+#[cfg(feature = "vector-search")]
 pub mod diskann;
 pub mod field_index;
 pub mod filter_optimizer;
 pub mod gc_worker;
 pub mod gpu;
+#[cfg(feature = "graph")]
 pub mod graph_rag;
+#[cfg(feature = "graph")]
 pub mod graph_stream;
+#[cfg(feature = "graph")]
 pub mod graph_store;
+#[cfg(feature = "vector-search")]
 pub mod hnsw_persist;
+#[cfg(feature = "graph")]
 pub mod kg_reasoner;
+#[cfg(feature = "learned-index")]
 pub mod learned_index;
+#[cfg(feature = "learned-index")]
 pub mod learned_index_pla;
+#[cfg(feature = "mat-view")]
 pub mod materialized_view;
+#[cfg(feature = "mat-view")]
 pub mod materialized_view_helpers;
 pub mod observe;
 pub mod observer;
@@ -47,6 +63,7 @@ pub mod pks_backend;
 pub mod planner;
 pub mod quotient_filter;
 pub mod region;
+#[cfg(feature = "spatial")]
 pub mod rtree;
 pub mod saga;
 pub mod sandbox;
@@ -57,15 +74,19 @@ pub mod storage_strategy;
 pub mod table;
 pub mod text_dedup;
 pub mod tiered_store;
+#[cfg(feature = "fulltext")]
 pub mod tokenizer;
 pub mod ttl;
 pub mod value_compress;
+// vector 始终编译（distance 模块供 config DistanceMetric 使用），
+// 但内部重子模块在 vector/mod.rs 内按 vector-search feature 门控
 pub mod vector;
 pub mod wal;
 pub mod zone_map;
 pub mod zset_view;
 pub mod io_util;
 
+// auto_embed 重导出始终可用（config 层依赖 EmbedGlobalConfig/EmbedConfig）
 pub use auto_embed::{
     AutoEmbedManager, DummyProvider, EmbedConfig, EmbeddingProvider, PassthroughProvider,
 };
@@ -73,6 +94,7 @@ pub use bitcask_backend::BitcaskBackend;
 pub use bloom::{BloomFilter, FieldBloomFilters};
 #[cfg(feature = "crypto-gm")]
 pub use crypto_guard::{CryptoGuard, IntegrityRecord, SM2_SIG_SIZE, SM3_HASH_SIZE};
+#[cfg(feature = "vector-search")]
 pub use diskann::{
     DiskAnnIndex, PqCodec, PqConfig, VamanaConfig, VamanaGraph, VectorIndexType, select_index_type,
 };
@@ -82,10 +104,12 @@ pub use filter_optimizer::{
     evaluate_condition, filter_rows, select_strategy,
 };
 pub use gc_worker::{GcWorker, NoopGcWorker};
+#[cfg(feature = "graph")]
 pub use graph_rag::{
     Community, EntityExtractor, GraphRagEngine, GraphRagResult, detect_communities, graph_rerank,
     semantic_ripple,
 };
+#[cfg(feature = "vector-search")]
 pub use hnsw_persist::{load_vectors, rebuild_hnsw_from_vectors, save_vectors};
 pub use observe::{ChangeBus, ChangeEvent, ChangeObserver, ChangeOp};
 pub use pax_backend::PaxBackend;

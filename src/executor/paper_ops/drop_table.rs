@@ -87,9 +87,11 @@ impl crate::executor::DsqpExecutor {
 
     /// B62: 级联清理目标表关联的各类索引（向量/文本/去重）。
     fn cascade_cleanup_indexes(&self, table: &str) {
+        #[cfg(feature = "vector-search")]
         if let Ok(mut vs) = self.vector_stores.write() {
             vs.remove(table);
         }
+        #[cfg(feature = "fulltext")]
         if let Ok(mut ti) = self.text_indexes.write() {
             ti.remove(table);
         }

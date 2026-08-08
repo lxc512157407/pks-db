@@ -8,16 +8,23 @@ use crate::entity::{EntityDef, RelationGraph};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpBatchTransaction, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::ChangeBus;
+#[cfg(feature = "learned-index")]
 use crate::storage::alt_index::AltIndexManager;
+#[cfg(feature = "approx-query")]
 use crate::storage::approx_query_cache::ApproxQueryCache;
+#[cfg(feature = "fulltext")]
 use crate::storage::bm25::TextPostingIndex;
 use crate::storage::camal_tuner::CamalTuner;
 use crate::storage::columnar_store::ColumnarManager;
+#[cfg(feature = "graph")]
 use crate::storage::graph_stream::GraphStreamIndex;
+#[cfg(feature = "graph")]
 use crate::storage::kg_reasoner::KgManager;
+#[cfg(feature = "learned-index")]
 use crate::storage::learned_index::AdaptiveRouter;
 use crate::storage::pks_backend::StorageBackend;
 use crate::storage::text_dedup::TextDedupIndex;
+#[cfg(feature = "vector-search")]
 use crate::storage::vector::VectorStore;
 use crate::storage::zset_view::ZSetView;
 use dashmap::DashMap;
@@ -61,15 +68,27 @@ pub struct DsqpExecutor {
     #[doc(hidden)]
     pub max_scan_rows: u64,
     /// 向量存储实例映射 (table_name -> VectorStore)
+    #[cfg(feature = "vector-search")]
     pub(crate) vector_stores: RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>>,
+    #[cfg(not(feature = "vector-search"))]
+    pub(crate) vector_stores: (),
     /// 文本索引实例映射 (table_name -> TextPostingIndex)
+    #[cfg(feature = "fulltext")]
     pub(crate) text_indexes: RwLock<HashMap<String, TextPostingIndex>>,
+    #[cfg(not(feature = "fulltext"))]
+    pub(crate) text_indexes: (),
     /// 文本去重索引实例映射 (table_name -> TextDedupIndex)
     pub(crate) dedup_indexes: RwLock<HashMap<String, TextDedupIndex>>,
     /// 图流索引实例映射 (table_name -> GraphStreamIndex)
+    #[cfg(feature = "graph")]
     pub(crate) graph_indexes: RwLock<HashMap<String, GraphStreamIndex>>,
+    #[cfg(not(feature = "graph"))]
+    pub(crate) graph_indexes: (),
     /// 备选索引管理器
+    #[cfg(feature = "learned-index")]
     pub(crate) alt_indexes: RwLock<AltIndexManager>,
+    #[cfg(not(feature = "learned-index"))]
+    pub(crate) alt_indexes: (),
     /// CAMAL 调优器实例映射 (table_name -> CamalTuner)
     pub(crate) camal_tuners: RwLock<HashMap<String, CamalTuner>>,
     /// 幂等缓存 (idempotency_key -> response)
@@ -84,22 +103,41 @@ pub struct DsqpExecutor {
     ///
     /// 修复双图漂移：KgManager 内部持有 Arc<RwLock<KnowledgeGraph>>，
     /// GraphRagEngine 通过 with_shared_kg() 注入同一个 Arc，两者共享同一份图数据。
+    #[cfg(feature = "graph")]
     pub(crate) kg_graphs: RwLock<KgManager>,
+    #[cfg(not(feature = "graph"))]
+    pub(crate) kg_graphs: (),
     /// GraphRAG 引擎实例映射 (table_name -> GraphRagEngine)
+    #[cfg(feature = "graph")]
     pub(crate) graph_rag_engines:
         RwLock<HashMap<String, crate::storage::graph_rag::GraphRagEngine>>,
+    #[cfg(not(feature = "graph"))]
+    pub(crate) graph_rag_engines: (),
     /// 列存管理器
     pub(crate) columnar_tables: RwLock<ColumnarManager>,
     /// 自动嵌入管理器
+    #[cfg(feature = "ai-native")]
     pub(crate) embed_manager: RwLock<crate::storage::auto_embed::AutoEmbedManager>,
+    #[cfg(not(feature = "ai-native"))]
+    pub(crate) embed_manager: (),
     /// 嵌入配置
+    #[cfg(feature = "ai-native")]
     pub(crate) embed_config: RwLock<crate::storage::auto_embed::EmbedConfig>,
+    #[cfg(not(feature = "ai-native"))]
+    pub(crate) embed_config: (),
     /// 事务开始时间映射 (txn_id -> Instant)
     pub(crate) txn_start_times: RwLock<HashMap<String, std::time::Instant>>,
     /// DiskANN indices mapped by table name — S-3: instance-ized from global static
-    pub(crate) diskann_indices: RwLock<HashMap<String, crate::storage::diskann::DiskAnnIndex>>,
+    #[cfg(feature = "vector-search")]
+    pub(crate) diskann_indices:
+        RwLock<HashMap<String, crate::storage::diskann::DiskAnnIndex>>,
+    #[cfg(not(feature = "vector-search"))]
+    pub(crate) diskann_indices: (),
     /// 实例级学习状态（Plan 4 Phase 3：TransQL 引擎 + WorkloadTuner）
+    #[cfg(feature = "vector-search")]
     pub(crate) learning_state: super::learning::TableLearningState,
+    #[cfg(not(feature = "vector-search"))]
+    pub(crate) learning_state: (),
     /// 实例级增强监控系统（Plan 10：替换基础 PksMetrics，提供百分位/健康度/日志）
     ///
     /// 通过 execute() 入口/出口埋点记录，避免侵入各操作处理器。
@@ -118,11 +156,17 @@ pub struct DsqpExecutor {
     #[cfg(feature = "distributed")]
     pub(crate) cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
     /// M13: 实例级 LAI 自适应路由器，替代全局 ADAPTIVE_ROUTER。
+    #[cfg(feature = "learned-index")]
     pub(crate) adaptive_router: RwLock<AdaptiveRouter>,
+    #[cfg(not(feature = "learned-index"))]
+    pub(crate) adaptive_router: (),
     /// M13: 实例级变更广播总线，替代全局 CHANGE_BUS。
     pub(crate) change_bus: Arc<ChangeBus>,
     /// 实例级近似查询缓存（替代全局静态 approx_cache）
+    #[cfg(feature = "approx-query")]
     pub(crate) approx_cache: ApproxQueryCache,
+    #[cfg(not(feature = "approx-query"))]
+    pub(crate) approx_cache: (),
     /// W5: 实例级 DBSP Z-set 增量物化视图（替代全局 VIEWS static）
     pub(crate) zset_view: RwLock<ZSetView>,
     /// Saga 事务日志目录（实例级隔离）
@@ -164,7 +208,10 @@ pub struct DsqpExecutor {
     pub(crate) rls_config: crate::auth::RlsConfig,
     /// D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER，消除多实例视图定义/数据串扰）。
     /// 内部已自带 Arc<RwLock>，外层只 Arc 共享。
+    #[cfg(feature = "mat-view")]
     pub(crate) view_manager: Arc<crate::storage::materialized_view::MaterializedViewManager>,
+    #[cfg(not(feature = "mat-view"))]
+    pub(crate) view_manager: (),
     /// D3：实例级 CAMAL 调优参数缓存（替代全局 GLOBAL_CAMAL_CACHE）。
     /// 经 StorageBackend::set_camal_cache 注入到 bitcask PksEngine/RegionManager，与存储层共享同一份。
     pub(crate) camal_cache: Arc<crate::storage::camal_tuner::CamalParamsCache>,
@@ -221,24 +268,72 @@ impl DsqpExecutor {
             max_limit: 10_000,
             // 单次查询最多扫描 100 万行（覆盖合理聚合场景，挡住全表扫描 DoS）
             max_scan_rows: 1_000_000,
-            vector_stores: RwLock::new(HashMap::new()),
-            text_indexes: RwLock::new(HashMap::new()),
+            vector_stores: {
+                #[cfg(feature = "vector-search")]
+                { RwLock::new(HashMap::new()) }
+                #[cfg(not(feature = "vector-search"))]
+                { () }
+            },
+            text_indexes: {
+                #[cfg(feature = "fulltext")]
+                { RwLock::new(HashMap::new()) }
+                #[cfg(not(feature = "fulltext"))]
+                { () }
+            },
             dedup_indexes: RwLock::new(HashMap::new()),
-            graph_indexes: RwLock::new(HashMap::new()),
-            alt_indexes: RwLock::new(AltIndexManager::new()),
+            graph_indexes: {
+                #[cfg(feature = "graph")]
+                { RwLock::new(HashMap::new()) }
+                #[cfg(not(feature = "graph"))]
+                { () }
+            },
+            alt_indexes: {
+                #[cfg(feature = "learned-index")]
+                { RwLock::new(AltIndexManager::new()) }
+                #[cfg(not(feature = "learned-index"))]
+                { () }
+            },
             camal_tuners: RwLock::new(HashMap::new()),
             idempotency_cache: Arc::new(crate::protocol::IdempotencyCache::with_defaults()),
             index_rebuild_lock: RwLock::new(()),
-            kg_graphs: RwLock::new(KgManager::new()),
-            graph_rag_engines: RwLock::new(HashMap::new()),
+            kg_graphs: {
+                #[cfg(feature = "graph")]
+                { RwLock::new(KgManager::new()) }
+                #[cfg(not(feature = "graph"))]
+                { () }
+            },
+            graph_rag_engines: {
+                #[cfg(feature = "graph")]
+                { RwLock::new(HashMap::new()) }
+                #[cfg(not(feature = "graph"))]
+                { () }
+            },
             columnar_tables: RwLock::new(ColumnarManager::new()),
-            embed_manager: RwLock::new(crate::storage::auto_embed::AutoEmbedManager::new_dummy(
-                256,
-            )),
-            embed_config: RwLock::new(crate::storage::auto_embed::EmbedConfig::default()),
+            embed_manager: {
+                #[cfg(feature = "ai-native")]
+                { RwLock::new(crate::storage::auto_embed::AutoEmbedManager::new_dummy(256)) }
+                #[cfg(not(feature = "ai-native"))]
+                { () }
+            },
+            embed_config: {
+                #[cfg(feature = "ai-native")]
+                { RwLock::new(crate::storage::auto_embed::EmbedConfig::default()) }
+                #[cfg(not(feature = "ai-native"))]
+                { () }
+            },
             txn_start_times: RwLock::new(HashMap::new()),
-            diskann_indices: RwLock::new(HashMap::new()),
-            learning_state: super::learning::TableLearningState::new(),
+            diskann_indices: {
+                #[cfg(feature = "vector-search")]
+                { RwLock::new(HashMap::new()) }
+                #[cfg(not(feature = "vector-search"))]
+                { () }
+            },
+            learning_state: {
+                #[cfg(feature = "vector-search")]
+                { super::learning::TableLearningState::new() }
+                #[cfg(not(feature = "vector-search"))]
+                { () }
+            },
             metrics: crate::monitoring::MonitoringSystem::new(
                 crate::monitoring::MonitoringConfig {
                     enable_logging: false,
@@ -254,9 +349,19 @@ impl DsqpExecutor {
             observers: Arc::new(crate::storage::observer::ObserverSystem::new()),
             #[cfg(feature = "distributed")]
             cdc_manager: None,
-            adaptive_router: RwLock::new(AdaptiveRouter::new()),
+            adaptive_router: {
+                #[cfg(feature = "learned-index")]
+                { RwLock::new(AdaptiveRouter::new()) }
+                #[cfg(not(feature = "learned-index"))]
+                { () }
+            },
             change_bus: ChangeBus::new(),
-            approx_cache: ApproxQueryCache::new(),
+            approx_cache: {
+                #[cfg(feature = "approx-query")]
+                { ApproxQueryCache::new() }
+                #[cfg(not(feature = "approx-query"))]
+                { () }
+            },
             zset_view: RwLock::new(ZSetView::new()),
             saga_journal_dir: None,
             sandbox: std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new()),
@@ -281,9 +386,12 @@ impl DsqpExecutor {
             // L2 RLS：默认空配置（不启用）；builder/config 通过 with_rls_config 注入
             rls_config: crate::auth::RlsConfig::new(),
             // D3：默认独立 MaterializedViewManager；PksDb 通过 with_view_manager 注入共享实例
-            view_manager: Arc::new(
-                crate::storage::materialized_view::MaterializedViewManager::new(),
-            ),
+            view_manager: {
+                #[cfg(feature = "mat-view")]
+                { Arc::new(crate::storage::materialized_view::MaterializedViewManager::new()) }
+                #[cfg(not(feature = "mat-view"))]
+                { () }
+            },
             // D3：默认独立 CamalParamsCache；PksDb 通过 with_camal_cache 注入并同步到存储层
             camal_cache: Arc::new(crate::storage::camal_tuner::CamalParamsCache::new()),
             // v5.0：初始化空的索引插件表（R-Tree 由 PksDb 注入或按需注册）
@@ -379,6 +487,7 @@ impl DsqpExecutor {
     }
 
     /// 注入共享 MaterializedViewManager（构造器模式，D3 实例级物化视图隔离）
+    #[cfg(feature = "mat-view")]
     pub fn with_view_manager(
         mut self,
         view_manager: Arc<crate::storage::materialized_view::MaterializedViewManager>,
@@ -831,12 +940,14 @@ impl DsqpExecutor {
     }
 
     /// 获取向量存储实例映射的引用
+    #[cfg(feature = "vector-search")]
     #[allow(dead_code)]
     pub(crate) fn vector_stores(&self) -> &RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>> {
         &self.vector_stores
     }
 
     /// 获取文本索引实例映射的引用
+    #[cfg(feature = "fulltext")]
     pub(crate) fn text_indexes(&self) -> &RwLock<HashMap<String, TextPostingIndex>> {
         &self.text_indexes
     }
@@ -847,11 +958,13 @@ impl DsqpExecutor {
     }
 
     /// 获取图流索引实例映射的引用
+    #[cfg(feature = "graph")]
     pub(crate) fn graph_indexes(&self) -> &RwLock<HashMap<String, GraphStreamIndex>> {
         &self.graph_indexes
     }
 
     /// 获取备选索引管理器的引用
+    #[cfg(feature = "learned-index")]
     pub(crate) fn alt_indexes(&self) -> &RwLock<AltIndexManager> {
         &self.alt_indexes
     }
@@ -872,11 +985,13 @@ impl DsqpExecutor {
     }
 
     /// 获取知识图谱管理器的引用
+    #[cfg(feature = "graph")]
     pub(crate) fn kg_graphs(&self) -> &RwLock<KgManager> {
         &self.kg_graphs
     }
 
     /// 获取 GraphRAG 引擎实例映射的引用
+    #[cfg(feature = "graph")]
     pub(crate) fn graph_rag_engines(
         &self,
     ) -> &RwLock<HashMap<String, crate::storage::graph_rag::GraphRagEngine>> {
@@ -889,11 +1004,13 @@ impl DsqpExecutor {
     }
 
     /// 获取自动嵌入管理器的引用
+    #[cfg(feature = "ai-native")]
     pub(crate) fn embed_manager(&self) -> &RwLock<crate::storage::auto_embed::AutoEmbedManager> {
         &self.embed_manager
     }
 
     /// 获取嵌入配置的引用
+    #[cfg(feature = "ai-native")]
     pub(crate) fn embed_config(&self) -> &RwLock<crate::storage::auto_embed::EmbedConfig> {
         &self.embed_config
     }
@@ -906,11 +1023,13 @@ impl DsqpExecutor {
     }
 
     /// 获取 TransQL 引擎的 RwLock 引用
+    #[cfg(feature = "vector-search")]
     pub(crate) fn transql_engine(&self) -> &RwLock<crate::storage::vector::transql::TransqlEngine> {
         &self.learning_state.transql.engine
     }
 
     /// 获取 WorkloadTuner 的引用
+    #[cfg(feature = "vector-search")]
     pub(crate) fn workload_tuner(
         &self,
     ) -> &crate::storage::vector::self_learning::workload::WorkloadTuner {

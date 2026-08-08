@@ -47,7 +47,7 @@ name = "pks-cli"
 path = "src/cli/main.rs"
 
 [features]
-default = ["gpu", "distributed", "crypto-gm"]
+default = ["gpu", "distributed", "crypto-gm", "vector-search", "fulltext", "graph", "ai-native", "learned-index", "spatial", "approx-query", "mat-view"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 gpu = ["dep:ash"]
 manual-bench = []
@@ -95,6 +95,28 @@ sm4-aesni = []
 # metrics feature 已移除（2026-06-26）：prometheus crate 为死依赖，metrics feature 启用即编译失败
 # （group_commit_batch.rs 调了不存在的 metrics::counter!）。obs-prometheus 插件零依赖手拼文本，不走此 crate。
 full = ["http-server", "remote-embed", "sec-xinchuang"]
+
+# ── 存储层增值能力 feature 化（编译时按需打包）──────────────────────────
+# 核心引擎（bitcask + pax_backend + pks_backend + codec + wal）永远编译。
+# 以下 8 组为增值能力，关掉=不编译进二进制（减小包大小/编译时间）。
+# 设计原则与 crypto-gm/distributed 一致：安装即生效，不安装即不存在。
+
+# 向量检索：HNSW/DiskANN/IVF-PQ + SIMD 距离计算（distance 模块始终编译供 config 使用）
+vector-search = []
+# 全文检索：BM25 倒排索引 + 分词器
+fulltext = []
+# 知识图谱：GraphRAG + 图存储 + KG 推理（硬依赖 vector-search + fulltext + ai-native）
+graph = ["vector-search", "fulltext", "ai-native"]
+# AI 原生：自动向量化嵌入 + Agent 记忆（EmbedConfig/EmbedGlobalConfig 始终编译供 config 使用）
+ai-native = []
+# 学习索引：PLA/LIPP/WALDEN/HIRE + 备选索引（ART/GPL）（PLA 内部用 quake_adaptive 预测器）
+learned-index = ["vector-search"]
+# 空间索引：R-Tree
+spatial = []
+# 近似查询：采样聚合 + 查询结果缓存
+approx-query = []
+# 物化视图：增量维护视图 + 物化视图管理器
+mat-view = []
 
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }

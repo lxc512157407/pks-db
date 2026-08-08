@@ -13,6 +13,7 @@
 mod index_ops;
 mod search_ops;
 mod search_ops_helpers;
+#[cfg(all(feature = "vector-search", feature = "fulltext"))]
 mod text_hybrid_ops;
 
 pub(crate) use search_ops_helpers::build_search_results_public;

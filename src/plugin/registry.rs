@@ -151,6 +151,7 @@ impl PluginRegistry {
         registry
             .register(Arc::new(crate::plugin::SmCryptoPlugin))
             .expect("B123: 核心插件 SmCryptoPlugin 注册失败（不应发生）");
+        #[cfg(feature = "spatial")]
         registry
             .register(Arc::new(crate::plugin::RTreeIndexPlugin::new_default()))
             .expect("B123: 核心插件 RTreeIndexPlugin 注册失败（不应发生）");

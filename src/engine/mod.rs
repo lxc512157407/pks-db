@@ -18,6 +18,7 @@ mod config_holder;
 #[doc(hidden)]
 pub mod entity_persist;
 mod table_handles;
+#[cfg(feature = "vector-search")]
 mod vector_persist;
 
 pub use builder::PksDbBuilder;
@@ -110,6 +111,7 @@ impl PksDb {
         // D1：实例级审计管理器已由调用方（PksDbBuilder / open_with_config）创建并 attach storage。
         // 此处直接使用，保证 hook 与 executor 共享同一实例。
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
+        #[cfg(feature = "mat-view")]
         let view_manager =
             Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
         // D3：实例级 CAMAL 调优缓存（替代全局 GLOBAL_CAMAL_CACHE），同步注入存储层
@@ -119,14 +121,16 @@ impl PksDb {
         // fencing）。主执行器与衍生执行器必须共享同一份，否则并发写跨执行器不互斥。
         let table_locks = Arc::new(dashmap::DashMap::new());
         let table_generations = Arc::new(dashmap::DashMap::new());
+        let executor = DsqpExecutor::new(Arc::clone(&storage))
+            .with_entity_graph(Arc::clone(&entity_graph))
+            .with_relation_graph(Arc::clone(&relation_graph))
+            .with_cache_manager(Arc::clone(&cache_manager))
+            .with_ttl_manager(Arc::clone(&ttl_manager))
+            .with_audit_manager(audit_manager);
+        #[cfg(feature = "mat-view")]
+        let executor = executor.with_view_manager(view_manager);
         let executor = Arc::new(
-            DsqpExecutor::new(Arc::clone(&storage))
-                .with_entity_graph(Arc::clone(&entity_graph))
-                .with_relation_graph(Arc::clone(&relation_graph))
-                .with_cache_manager(Arc::clone(&cache_manager))
-                .with_ttl_manager(Arc::clone(&ttl_manager))
-                .with_audit_manager(audit_manager)
-                .with_view_manager(view_manager)
+            executor
                 .with_camal_cache(camal_cache)
                 .with_table_locks(Arc::clone(&table_locks))
                 .with_table_generations(Arc::clone(&table_generations))
@@ -303,6 +307,7 @@ impl PksDb {
     /// 恢复行为完全对等（此前 open_with_config 完全缺失恢复 → 表丢失、AUTO_ID 归零覆盖既有数据）。
     pub(crate) fn recover_from_disk(&self) -> PksResult<()> {
         // F9: load_vector_stores 内部失败现已记录日志，不阻塞启动
+        #[cfg(feature = "vector-search")]
         vector_persist::load_vector_stores(&self.persist_dir, &self.executor);
         // P4.R1: 恢复 entity_graph + storage 注册 + AUTO_ID（reopen 后表可查、id 不覆盖）
         entity_persist::load_entity_graph(
@@ -635,6 +640,7 @@ impl PksDb {
     /// 手动刷盘（KV 刷盘 + 向量索引持久化）
     pub fn flush(&self) -> PksResult<()> {
         self.storage.flush()?;
+        #[cfg(feature = "vector-search")]
         vector_persist::save_vector_stores(&self.persist_dir, &self.executor)?;
         Ok(())
     }

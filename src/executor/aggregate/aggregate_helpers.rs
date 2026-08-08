@@ -1,6 +1,7 @@
 //! 聚合辅助函数 - 从 aggregate.rs 拆分出的纯函数
 
 use crate::protocol::{AggregateFunction, AggregateSpec};
+#[cfg(feature = "approx-query")]
 use crate::storage::approximate_query::{
     ApproxParams, approx_avg, approx_count, approx_count_distinct, approx_sum,
 };
@@ -181,6 +182,7 @@ fn op_passes(op: &str, rv: &Value, threshold: &Value) -> bool {
 // ── 结果构建 ───────────────────────────────────────────────────
 
 /// 将行转换为近似聚合模块可消费的 JSON 对象
+#[cfg(feature = "approx-query")]
 fn rows_to_json_values(rows: &[Row]) -> Vec<Value> {
     rows.iter()
         .map(|row| {
@@ -197,6 +199,7 @@ fn rows_to_json_values(rows: &[Row]) -> Vec<Value> {
 }
 
 /// 对大数据量无分组聚合执行近似聚合
+#[cfg(feature = "approx-query")]
 pub(super) fn build_approx_results(
     rows: &[Row],
     agg_spec: &AggregateSpec,

@@ -652,7 +652,14 @@ where
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            admin::transql::handle_transql_info(server)
+            #[cfg(feature = "vector-search")]
+            {
+                admin::transql::handle_transql_info(server)
+            }
+            #[cfg(not(feature = "vector-search"))]
+            {
+                Ok(not_found_response())
+            }
         }
         // ============================================
         // 数据导入（Phase 2-3，需 datafusion-integration feature）

@@ -30,6 +30,7 @@ pub use embedding_impl::{
 };
 pub use index::IndexPlugin;
 pub use index::{IndexCapability, IndexHit, IndexQuery};
+#[cfg(feature = "spatial")]
 pub use index_impl::RTreeIndexPlugin;
 pub use observability::ObservabilityPlugin;
 pub use protocol::DsqpProtocolPlugin;

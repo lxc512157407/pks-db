@@ -7,13 +7,16 @@
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
+#[cfg(feature = "learned-index")]
 use crate::storage::alt_index::AltIndexConfig;
+#[cfg(feature = "graph")]
 use crate::storage::graph_stream as gs;
 use serde_json::json;
 use std::collections::HashMap;
 
 impl DsqpExecutor {
     /// 图节点度数查询
+    #[cfg(feature = "graph")]
     pub fn execute_graph_query_degree(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let node = req
             .node
@@ -49,6 +52,7 @@ impl DsqpExecutor {
     }
 
     /// Top-K 节点查询
+    #[cfg(feature = "graph")]
     pub fn execute_graph_top_nodes(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let top_k = req.top_k.unwrap_or(10);
         let indexes = self
@@ -90,6 +94,7 @@ impl DsqpExecutor {
     }
 
     /// ALT-Index 构建
+    #[cfg(feature = "learned-index")]
     pub fn execute_alt_index_build(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let max_error = req
             .data
@@ -156,6 +161,7 @@ impl DsqpExecutor {
     }
 
     /// ALT-Index 查询
+    #[cfg(feature = "learned-index")]
     pub fn execute_alt_index_lookup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let key = req
             .key
@@ -208,6 +214,7 @@ impl DsqpExecutor {
     }
 
     /// ALT-Index 统计
+    #[cfg(feature = "learned-index")]
     pub fn execute_alt_index_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let indexes = self
             .alt_indexes()

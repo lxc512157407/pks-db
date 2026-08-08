@@ -49,6 +49,7 @@ use crate::entity::EntityDef;
 use crate::error::PksResult;
 use crate::protocol::{ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::ChangeOp;
+#[cfg(feature = "learned-index")]
 use crate::storage::learned_index::QueryType;
 use dashmap::DashMap;
 use serde_json::Value;
@@ -56,6 +57,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// 记录查询模式到 LAI AdaptiveRouter
+#[cfg(feature = "learned-index")]
 fn record_lai_query(
     router: &std::sync::RwLock<crate::storage::learned_index::AdaptiveRouter>,
     table: &str,
@@ -85,6 +87,7 @@ fn record_lai_query(
 }
 
 /// 根据过滤条件推断查询类型
+#[cfg(feature = "learned-index")]
 fn classify_lai_query_type(filters: &HashMap<String, Value>) -> QueryType {
     if filters.is_empty() {
         return QueryType::FullScan;
@@ -168,19 +171,22 @@ impl DsqpExecutor {
         self.handle_cache_and_idempotent(req, &mut response);
 
         if req.operation == DsqpOperation::Select {
-            let table_total = self
-                .storage
-                .count(&req.table)
-                .unwrap_or_else(|_| response.total.unwrap_or(1));
-            record_lai_query(
-                &self.adaptive_router,
-                &req.table,
-                &req.filters,
-                response.total,
-                table_total,
-                &self.entity_graph,
-            );
-            tracing::debug!(table = %req.table, table_total, "query recorded for LAI");
+            #[cfg(feature = "learned-index")]
+            {
+                let table_total = self
+                    .storage
+                    .count(&req.table)
+                    .unwrap_or_else(|_| response.total.unwrap_or(1));
+                record_lai_query(
+                    &self.adaptive_router,
+                    &req.table,
+                    &req.filters,
+                    response.total,
+                    table_total,
+                    &self.entity_graph,
+                );
+                tracing::debug!(table = %req.table, table_total, "query recorded for LAI");
+            }
 
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
             let cache_table = self.cache_table_key(&req.table);
@@ -211,6 +217,7 @@ impl DsqpExecutor {
             // 因为缓存已是实例隔离，无需 instance_id 前缀；这也修复了原先
             // cache_get 用 req.table 但 cache_put 用 cache_table 导致键不匹配、
             // 缓存永远不命中的 bug。
+            #[cfg(feature = "approx-query")]
             self.approx_cache.put(
                 &self.observers,
                 &req.table,
@@ -243,6 +250,7 @@ impl DsqpExecutor {
             // extract_change_id 返回 Some(id) 时触发——无 id/_id 列的表写操作不触发
             // observer，approx_cache 会服务陈旧数据直到 60s TTL 过期。此处与 exact
             // cache 一样无条件失效，用 req.table（与 put 一致）。
+            #[cfg(feature = "approx-query")]
             self.approx_cache.invalidate_table(&req.table);
             // 缓存中毒 fencing（Phase 2）：推进表版本号，使读窗口跨越本次写提交的
             // SELECT 放弃缓存写入。幂等（多次 fetch_add 无害）。

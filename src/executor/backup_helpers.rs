@@ -21,6 +21,7 @@ pub(super) type TableSection = (String, usize, Vec<(u64, Vec<f32>)>, Vec<Option<
 
 impl DsqpExecutor {
     /// 写入单个表的二进制数据
+    #[cfg(feature = "vector-search")]
     pub(super) fn write_table_section<W: Write>(
         w: &mut W,
         table_name: &str,

@@ -23,12 +23,15 @@
 //!
 //! 实现成熟度: [Full]
 
+// hybrid 模块引用 vector-search 的 VectorStore，仅在 vector-search 开启时编译
+#[cfg(feature = "vector-search")]
 mod hybrid;
 mod index;
 mod predictor;
 mod rrf;
 
 // 重导出公共类型和函数，保持外部接口不变
+#[cfg(feature = "vector-search")]
 pub use hybrid::HybridSearcher;
 pub use index::{Bm25Params, Bm25Variant, TextPostingIndex};
 pub use predictor::QueryPredictor;

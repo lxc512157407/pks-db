@@ -19,6 +19,7 @@ pub mod import;
 #[cfg(feature = "datafusion-integration")]
 pub mod migration;
 pub mod system;
+#[cfg(feature = "vector-search")]
 pub mod transql;
 
 /// 构建成功 JSON 响应

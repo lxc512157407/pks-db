@@ -39,11 +39,17 @@
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
+#[cfg(feature = "vector-search")]
 use parking_lot::Mutex as PLMutex;
+#[cfg(feature = "vector-search")]
 use serde_json::json;
+#[cfg(feature = "vector-search")]
 use std::collections::HashMap;
+#[cfg(feature = "vector-search")]
 use std::io::{Read, Write};
+#[cfg(feature = "vector-search")]
 use std::path::Path;
+#[cfg(feature = "vector-search")]
 use std::sync::Arc;
 
 /// 计算备份文件校验和（32 字节）。
@@ -67,6 +73,23 @@ fn backup_checksum(data: &[u8]) -> [u8; 32] {
 impl DsqpExecutor {
     /// 执行备份操作（二进制格式）
     pub fn execute_backup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        #[cfg(not(feature = "vector-search"))]
+        {
+            // .pksb 格式以向量索引为中心（头部 num_tables = 向量存储数 + 每表一段向量段）。
+            // 未启用 vector-search 时不存在 VectorStore，该格式无意义，返回明确错误而非崩溃。
+            let _ = req;
+            return Err(PksError::Internal(
+                "备份功能需要启用 vector-search 特性（.pksb 格式以向量索引为中心）".into(),
+            ));
+        }
+        #[cfg(feature = "vector-search")]
+        {
+            self.execute_backup_inner(req)
+        }
+    }
+
+    #[cfg(feature = "vector-search")]
+    fn execute_backup_inner(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let path_str = req
             .backup_path
             .as_ref()
@@ -186,6 +209,24 @@ impl DsqpExecutor {
 
     /// 执行恢复操作（二进制格式）
     pub fn execute_restore(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        #[cfg(not(feature = "vector-search"))]
+        {
+            // .pksb 格式以向量索引为中心（头部 num_tables + 每表一段向量段）。
+            // 未启用 vector-search 时不存在 VectorStore，恢复该格式无意义，返回明确错误。
+            let _ = req;
+            return Err(PksError::Internal(
+                "恢复功能需要启用 vector-search 特性（.pksb 格式以向量索引为中心）".into(),
+            ));
+        }
+        #[cfg(feature = "vector-search")]
+        {
+            self.execute_restore_inner(req)
+        }
+    }
+
+    #[cfg(feature = "vector-search")]
+    #[allow(unused_mut)]
+    fn execute_restore_inner(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let path_str = req
             .backup_path
             .as_ref()
@@ -295,10 +336,21 @@ impl DsqpExecutor {
         }
 
         // B14: version 3 — 恢复 KG 三元组 + 重建 TextIndex + 恢复 GraphIndex
+        // 各段读取按 feature 门控：对应 feature 关闭时，write_v3_extra_sections 仅写入
+        // 零计数字节，恢复阶段跳过读取（write 端与 read 端门控对称）。
         if version >= 3 {
-            total_kg_triples = self.read_kg_section(&mut r)?;
-            total_text_rebuilt = self.rebuild_text_indexes(&mut r)?;
-            total_graph_edges = self.read_graph_edges(&mut r)?;
+            #[cfg(feature = "graph")]
+            {
+                total_kg_triples = self.read_kg_section(&mut r)?;
+            }
+            #[cfg(feature = "fulltext")]
+            {
+                total_text_rebuilt = self.rebuild_text_indexes(&mut r)?;
+            }
+            #[cfg(feature = "graph")]
+            {
+                total_graph_edges = self.read_graph_edges(&mut r)?;
+            }
         }
 
         Ok(DsqpResponse::ok(

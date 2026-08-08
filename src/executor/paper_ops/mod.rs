@@ -12,6 +12,7 @@ use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
+#[cfg(feature = "vector-search")]
 use crate::storage::vector::VectorId;
 
 use serde_json::json;
@@ -23,6 +24,7 @@ use helpers::*;
 
 impl DsqpExecutor {
     /// 批量向量搜索（FlashANNS, SIGMOD 2026）
+    #[cfg(feature = "vector-search")]
     pub fn execute_batch_vector_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let (queries, k) = parse_batch_search_params(req);
         if queries.is_empty() {
@@ -68,6 +70,7 @@ impl DsqpExecutor {
     /// 采用 snapshot+insert 方式桥接两层：
     /// 1. 读锁获取源 VectorStore 的向量快照
     /// 2. 写锁获取目标 VectorStore，逐条 insert
+    #[cfg(feature = "vector-search")]
     pub fn execute_vector_merge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let data = req.data_map();
         let source_table = data
@@ -116,6 +119,7 @@ impl DsqpExecutor {
     ///
     /// 返回 `(inserted, skipped)`：inserted 为成功插入行数，skipped 为因唯一键冲突等
     /// 原因被丢弃的行数。调用方可据此判断是否有数据丢失。
+    #[cfg(feature = "vector-search")]
     fn merge_source_rows(&self, source_rows: &[Row], target_table: &str) -> (u64, u64) {
         let mut inserted = 0u64;
         let mut skipped = 0u64;
@@ -134,6 +138,7 @@ impl DsqpExecutor {
     }
 
     /// 合并源表和目标表的向量索引（HNSW-Merger, SIGMOD 2026）
+    #[cfg(feature = "vector-search")]
     fn merge_vector_indices(
         &self,
         source_table: &str,
@@ -192,6 +197,7 @@ impl DsqpExecutor {
     }
 
     /// 创建增量物化视图（DBSP, VLDB 2025）
+    #[cfg(feature = "mat-view")]
     pub fn execute_create_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         use crate::storage::materialized_view::ViewDefinition;
         let data = req.data_map();
@@ -235,6 +241,7 @@ impl DsqpExecutor {
     }
 
     /// 删除物化视图
+    #[cfg(feature = "mat-view")]
     pub fn execute_drop_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let data = req.data_map();
         let view_name = data.get("view_name").and_then(|v| v.as_str()).unwrap_or("");
@@ -272,6 +279,7 @@ impl DsqpExecutor {
     /// W5: 接入 ZSetView 增量查询。当视图在 materialized_view 中不存在时，
     /// 回退到 ZSetView 提供表级基数统计（O(1)）。同时为所有查询附加
     /// zset_cardinality 字段。
+    #[cfg(feature = "mat-view")]
     pub fn execute_query_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let data = req.data_map();
         let view_name = data.get("view_name").and_then(|v| v.as_str()).unwrap_or("");

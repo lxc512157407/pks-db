@@ -12,6 +12,7 @@
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
+#[cfg(feature = "fulltext")]
 use crate::storage::bm25::TextPostingIndex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -106,8 +107,14 @@ impl DsqpExecutor {
             .insert_many_with_txn(&req.table, &batch_refs, req.transaction_id())?;
 
         // 批量写入后处理索引和 TTL（仅当表有辅助索引时才获取锁）
+        #[cfg(feature = "vector-search")]
         let has_vec = self.vector_stores().read().unwrap().contains_key(&req.table);
+        #[cfg(not(feature = "vector-search"))]
+        let has_vec = false;
+        #[cfg(feature = "fulltext")]
         let has_text = self.text_indexes().read().unwrap().contains_key(&req.table);
+        #[cfg(not(feature = "fulltext"))]
+        let has_text = false;
         let has_embed = self
             .get_entity(&req.table)
             .map(|e| !e.embed_fields().is_empty())
@@ -129,6 +136,7 @@ impl DsqpExecutor {
                 .write()
                 .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
             for (key, values) in &batch_refs {
+                #[cfg(feature = "vector-search")]
                 self.index_vector_if_present(&req.table, *key, values)?;
                 self.index_text_if_present(&req.table, *key, values);
                 if let Some(row) = self.storage.get(&req.table, *key)? {
@@ -284,21 +292,28 @@ impl DsqpExecutor {
         key: i64,
         values: &HashMap<String, Value>,
     ) {
-        let text_val = values
-            .get("$text")
-            .or_else(|| values.get("content"))
-            .or_else(|| values.get("text"))
-            .or_else(|| values.get("body"))
-            .or_else(|| values.get("description"))
-            .or_else(|| values.get("title"));
-        if let Some(text_val) = text_val {
-            if let Some(text) = text_val.as_str() {
-                if !text.is_empty() {
-                    if let Ok(mut indexes) = self.text_indexes.write() {
-                        let index = indexes
-                            .entry(table.to_string())
-                            .or_insert_with(TextPostingIndex::new);
-                        index.insert_doc(key as u64, text);
+        #[cfg(not(feature = "fulltext"))]
+        {
+            let _ = (table, key, values);
+        }
+        #[cfg(feature = "fulltext")]
+        {
+            let text_val = values
+                .get("$text")
+                .or_else(|| values.get("content"))
+                .or_else(|| values.get("text"))
+                .or_else(|| values.get("body"))
+                .or_else(|| values.get("description"))
+                .or_else(|| values.get("title"));
+            if let Some(text_val) = text_val {
+                if let Some(text) = text_val.as_str() {
+                    if !text.is_empty() {
+                        if let Ok(mut indexes) = self.text_indexes.write() {
+                            let index = indexes
+                                .entry(table.to_string())
+                                .or_insert_with(TextPostingIndex::new);
+                            index.insert_doc(key as u64, text);
+                        }
                     }
                 }
             }

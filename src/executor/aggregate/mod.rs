@@ -3,9 +3,11 @@
 mod aggregate_helpers;
 
 use aggregate_helpers::{
-    GroupedRows, build_approx_results, build_grouped_results, compute_agg_value_joined,
+    GroupedRows, build_grouped_results, compute_agg_value_joined,
     matches_having,
 };
+#[cfg(feature = "approx-query")]
+use aggregate_helpers::build_approx_results;
 
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
@@ -49,6 +51,7 @@ impl DsqpExecutor {
         };
 
         // 大数据量近似聚合
+        #[cfg(feature = "approx-query")]
         if rows.len() > 100_000 && agg_spec.group_by.is_empty() && agg_spec.having.is_empty() {
             return self.build_approx_response(&rows, agg_spec, req);
         }
@@ -102,6 +105,7 @@ impl DsqpExecutor {
     }
 
     /// 大数据量近似聚合响应
+    #[cfg(feature = "approx-query")]
     fn build_approx_response(
         &self,
         rows: &[crate::storage::pks_backend::Row],

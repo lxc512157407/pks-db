@@ -2,6 +2,7 @@
 ///
 /// 从 paper_ops.rs 拆分，降低单文件行数。
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
+#[cfg(feature = "vector-search")]
 use crate::storage::vector::VectorStore;
 
 use serde_json::json;
@@ -10,6 +11,7 @@ use std::collections::HashMap;
 // ── 批量搜索辅助 ──────────────────────────────────────────────────
 
 /// 从请求中解析批量向量搜索参数（queries 向量列表和 k 值）
+#[cfg(feature = "vector-search")]
 pub(super) fn parse_batch_search_params(req: &DsqpRequest) -> (Vec<Vec<f32>>, usize) {
     let queries: Vec<Vec<f32>> = req
         .data_map()
@@ -26,6 +28,7 @@ pub(super) fn parse_batch_search_params(req: &DsqpRequest) -> (Vec<Vec<f32>>, us
 
 /// 对每条查询向量执行搜索，收集全部结果行
 /// 使用 batch_search 走 GustANN 分区调度 + GPU 批量计算，而非串行逐条
+#[cfg(feature = "vector-search")]
 pub(super) fn collect_batch_search_results(
     store: &mut VectorStore,
     queries: &[Vec<f32>],
@@ -50,6 +53,7 @@ pub(super) fn collect_batch_search_results(
 }
 
 /// 构建向量存储未找到时的错误响应
+#[cfg(feature = "vector-search")]
 pub(super) fn batch_search_store_not_found(table: &str) -> DsqpResponse {
     DsqpResponse {
         status: "error".into(),
@@ -66,6 +70,7 @@ pub(super) fn batch_search_store_not_found(table: &str) -> DsqpResponse {
 // ── 物化视图辅助 ──────────────────────────────────────────────────
 
 /// 解析并验证创建视图请求参数（view_name 和 view_type）
+#[cfg(feature = "mat-view")]
 pub(super) fn parse_create_view_params(
     data: &HashMap<String, serde_json::Value>,
 ) -> Option<(String, String)> {
@@ -86,6 +91,7 @@ pub(super) fn parse_create_view_params(
 }
 
 /// 构建视图参数校验失败响应
+#[cfg(feature = "mat-view")]
 pub(super) fn invalid_view_response(table: &str, error: String) -> DsqpResponse {
     DsqpResponse {
         status: "error".into(),
@@ -100,6 +106,7 @@ pub(super) fn invalid_view_response(table: &str, error: String) -> DsqpResponse 
 }
 
 /// 解析聚合视图参数
+#[cfg(feature = "mat-view")]
 fn parse_aggregate_view_type(
     data: &HashMap<String, serde_json::Value>,
 ) -> crate::storage::materialized_view::ViewType {
@@ -122,6 +129,7 @@ fn parse_aggregate_view_type(
 }
 
 /// 解析视图类型参数并构造 ViewType
+#[cfg(feature = "mat-view")]
 pub(super) fn parse_view_type(
     data: &HashMap<String, serde_json::Value>,
 ) -> Option<crate::storage::materialized_view::ViewType> {
@@ -151,6 +159,7 @@ pub(super) fn parse_view_type(
 }
 
 /// 构建视图创建成功响应
+#[cfg(feature = "mat-view")]
 pub(super) fn build_view_created_response(
     view_name: &str,
     view_type_str: &str,
@@ -173,6 +182,7 @@ pub(super) fn build_view_created_response(
 }
 
 /// 构建视图创建失败响应
+#[cfg(feature = "mat-view")]
 pub(super) fn build_view_error_response(error: String, table: &str) -> DsqpResponse {
     let mut result = HashMap::new();
     result.insert("error".into(), json!(error));
@@ -189,6 +199,7 @@ pub(super) fn build_view_error_response(error: String, table: &str) -> DsqpRespo
 }
 
 /// 构建视图查询结果响应（根据结果类型分发）
+#[cfg(feature = "mat-view")]
 pub(super) fn build_view_query_response(
     result: crate::storage::materialized_view::ViewQueryResult,
     table: &str,

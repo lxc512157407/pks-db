@@ -7,14 +7,17 @@ use crate::config::PksConfig;
 use crate::error::PksResult;
 use crate::plugin::PluginRegistry;
 use crate::protocol::audit_log::AuditLogManager;
+#[cfg(feature = "ai-native")]
 use crate::storage::auto_embed::{AutoEmbedManager, EmbedPreset};
 use crate::auth::{DenyAllAuthorizer, RoleRegistry};
 use crate::auth::rbac::RbacAuthorizer;
 
 use super::PksDb;
+#[cfg(feature = "ai-native")]
 use std::str::FromStr;
 
 /// 从配置初始化 AutoEmbedManager
+#[cfg(feature = "ai-native")]
 fn init_embed_manager(config: &PksConfig) -> AutoEmbedManager {
     let embed_config = &config.embed;
 
@@ -92,6 +95,7 @@ impl PksDb {
         }
         let audit_manager = Arc::new(audit_manager);
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
+        #[cfg(feature = "mat-view")]
         let view_manager =
             Arc::new(crate::storage::materialized_view::MaterializedViewManager::new());
         // D3：实例级 CAMAL 调优缓存，同步注入存储层
@@ -105,8 +109,10 @@ impl PksDb {
             .with_relation_graph(Arc::clone(&relation_graph))
             .with_cache_manager(Arc::clone(&cache_manager))
             .with_ttl_manager(Arc::clone(&ttl_manager))
-            .with_audit_manager(Arc::clone(&audit_manager))
-            .with_view_manager(view_manager)
+            .with_audit_manager(Arc::clone(&audit_manager));
+        #[cfg(feature = "mat-view")]
+        let executor = executor.with_view_manager(view_manager);
+        let executor = executor
             .with_camal_cache(camal_cache)
             .with_table_locks(Arc::clone(&table_locks))
             .with_table_generations(Arc::clone(&table_generations))
@@ -114,7 +120,9 @@ impl PksDb {
             .with_authorizer(Arc::new(RbacAuthorizer::new(Arc::new(RoleRegistry::default()))));
 
         // 从配置初始化 AutoEmbed
+        #[cfg(feature = "ai-native")]
         let embed_manager = init_embed_manager(&config);
+        #[cfg(feature = "ai-native")]
         let embed_config = crate::storage::auto_embed::EmbedConfig {
             enabled: embed_manager.is_enabled(),
             provider_type: config.embed.provider.clone(),
@@ -138,12 +146,14 @@ impl PksDb {
         )?;
 
         // 更新 executor 的 embed 状态（from_components 创建的 executor 需要单独设置）
+        #[cfg(feature = "ai-native")]
         {
             let mut mgr = db.executor.embed_manager().write().map_err(|e| {
                 crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
             })?;
             *mgr = embed_manager;
         }
+        #[cfg(feature = "ai-native")]
         {
             let mut cfg = db.executor.embed_config().write().map_err(|e| {
                 crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e))
