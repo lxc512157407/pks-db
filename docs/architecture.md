@@ -2,22 +2,23 @@
 
 ## 核心问题
 
-PKS-DB 是一个**多形态数据库**，一套内核覆盖四种部署形态：
+PKS-DB 是一个**多形态数据库**，一套内核覆盖五种部署形态：
 
 1. **嵌入式数据库**：嵌入式，不需要独立进程，宿主应用直接链接
 2. **传统数据库（C/S）**：客户端/服务器架构，网络访问，兼容 SQL 入口
 3. **分布式数据库**：Multi-Raft 多分片，RPC 节点间复制，水平扩展
 4. **原生 AI 数据库**：MCP stdio + JSON 协议（DSQP），AI Agent 原生友好，混合检索
+5. **云原生数据库**（规划中）：存算分离 + 对象存储冷层 + 无状态计算节点 + K8s Operator 编排，弹性伸缩
 
-四种形态共享同一套**分层 + 横切面架构**和**二进制处理管道**，通过配置切换行为（单节点 skip Raft / 分布式启用 Raft / AI 模式启用 DSQP / 传统模式启用 SQL）。
+五种形态共享同一套**分层 + 横切面架构**和**二进制处理管道**，通过配置切换行为（单节点 skip Raft / 分布式启用 Raft / AI 模式启用 DSQP / 传统模式启用 SQL / 云原生启用存算分离）。
 
 面对这些问题，我们选择**分层 +横切面架构**。
 
 ## 设计思想：管道与横切面
 
 PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理管道**。
-四种部署形态（嵌入式 / 传统 C/S / 分布式 / AI 原生）共享同一根管道，
-通过入口协议（MCP / DSQP / SQL）和分布式层（单节点 / Multi-Raft）切换行为。
+五种部署形态（嵌入式 / 传统 C/S / 分布式 / AI 原生 / 云原生）共享同一根管道，
+通过入口协议（MCP / DSQP / SQL）和分布式层（单节点 / Multi-Raft / 存算分离）切换行为。
 
 ### 3.1 二进制边界原则
 
@@ -366,7 +367,7 @@ flowchart LR
 > 单节点模式（嵌入式 / 传统数据库）跳过 Raft 复制，走同一套骨架；
 > 分布式数据库模式启用 Multi-Raft；原生 AI 数据库模式可单节点可分布式。
 
-### 四种形态与路径选择
+### 五种形态与路径选择
 
 | 部署形态 | 节点模型 | Raft | 入口协议 | 典型场景 |
 |:---|:---|:---|:---|:---|
@@ -374,6 +375,11 @@ flowchart LR
 | **传统数据库（C/S）** | 单节点（客户端/服务器） | 跳过 | HTTP DSQP / SQL | 网络访问，兼容 SQL 入口 |
 | **分布式数据库** | 多节点 Multi-Raft | 启用 | HTTP DSQP / SQL | 水平扩展，RPC 节点间复制 |
 | **原生 AI 数据库** | 单节点或分布式 | 可选 | MCP stdio / DSQP | AI Agent 原生，混合检索 |
+| **云原生数据库** | 存算分离 + 无状态计算节点 | 启用（存储节点侧） | HTTP DSQP / SQL | 对象存储冷层 + K8s 弹性伸缩 |
+
+> **形态递进关系**：嵌入式 → 传统 C/S → 分布式 → AI 原生 / 云原生。前四种共享同一存储节点（状态本地），
+> 云原生形态把存储层下沉到对象存储（S3/OSS），计算节点无状态可秒级扩缩容。五种形态不是互斥的——
+> AI 原生可叠加在分布式之上，云原生可叠加在分布式之上。
 
 ### 核心模块（`src/distributed/`）
 
@@ -461,10 +467,90 @@ flowchart LR
 
 **安全边界**：Lease 的前提是 Leader 仍是合法 Leader（多数派认可）。Follower 读在 Lease 有效期内等价于 Read-after-write。
 
+### 云原生形态（存算分离）
+
+> 第五种部署形态。前四种形态的**真相均在本地**（WAL 本地 fsync + 本地存储），
+> 云原生形态把**冷层下沉到对象存储**（S3/OSS），计算节点无状态可秒级扩缩容。
+> 这是 PKS-DB 从"有分布式能力的单机数据库"向"云原生数据库"演进的关键一步。
+
+#### 架构分层
+
+```
+┌──────────────────────────────────────────────────────────┐
+│                   K8s Operator / Helm                     │
+│  (CRD: PKSCluster → 自动编排存储/计算节点 + HPA 弹性伸缩)  │
+├──────────────┬───────────────────────────────────────────┤
+│  计算节点层   │  无状态 (StatelessComputeNode)              │
+│ (可秒级扩缩) │  · 缓存热区在内存（命中=零网络）            │
+│              │  · miss → RPC 拉取冷块 / 对象存储直读       │
+│              │  · WAL 在入口层（攒批后转发存储节点）        │
+├──────────────┼───────────────────────────────────────────┤
+│  存储节点层   │  有状态 (Multi-Raft Group)                  │
+│ (水平扩展)   │  · WAL + Raft 日志持久化（本地磁盘）         │
+│              │  · 热区 bitcask 行缓冲                      │
+│              │  · 冷区→对象存储（BlockPersistence S3 后端） │
+├──────────────┴───────────────────────────────────────────┤
+│              共享存储层 (Shared Storage)                    │
+│  S3 / OSS / MinIO — 冷层 PaxBlock 列块（不可变对象）       │
+│  · 计算节点和存储节点共享读权限                             │
+│  · 对象不可变 = 天然 crash-safe                            │
+└──────────────────────────────────────────────────────────┘
+```
+
+#### 已有基础（不是从零开始）
+
+| 能力 | 当前状态 | 代码锚点 |
+|:---|:---|:---|
+| **冷层后端可插拔** | ✅ 已实现。`BlockPersistence` trait 三后端：`LocalFile`（默认）/ `ObjectStoreBackend`（feature `object-store`）/ RPC（存算分离） | `src/storage/cold_tier/` |
+| **无状态计算节点** | ✅ 已接线。`StatelessComputeNode` 接入 PksDb + 增量重放 + `--compute-node` 入口 | `src/compute/stateless_node.rs` |
+| **存算分离模式切换** | ✅ 已实现。`[cluster].mode = Coupled \| Disaggregated` + `with_shared_wal` 语义拆分 | `src/builder.rs` |
+| **PAX 冷层零拷贝** | ✅ 已实现。PaxBlock 内存布局=磁盘布局=传输布局，对象存储读出的字节可直接使用 | `src/storage/pax_backend/pax_blocks.rs` |
+
+#### 云原生缺口（三阶段路线图）
+
+**Phase 1 — 对象存储冷层接通**（存储层独立性）
+
+| 缺口 | 说明 | 优先级 |
+|:---|:---|:---|
+| S3/OSS 后端实战验证 | `ObjectStoreBackend` 已实现但未在真实 S3/OSS 上跑过端到端 | 🟠 |
+| 冷块生命周期管理 | 对象前缀策略（table/shard/block_id）、过期清理、版本管理 | 🟠 |
+| 多级缓存 | 计算节点本地 SSD 缓存层（miss S3 后缓存到本地 NVMe） | 🟡 |
+
+**Phase 2 — 服务发现 + 弹性计算**（运维层）
+
+| 缺口 | 说明 | 优先级 |
+|:---|:---|:---|
+| 服务发现 + 自动加入集群 | 节点启动自动注册、感知拓扑变化（当前靠静态 `pks.toml` 配置） | 🔴 |
+| 计算节点 HPA 自动伸缩 | 按 QPS / CPU 自动扩缩计算节点（K8s HPA + 自定义 metrics） | 🟠 |
+| 连接池 + 请求路由 | 计算节点间负载均衡（客户端→任意计算节点→自动路由） | 🟠 |
+
+**Phase 3 — K8s Operator 编排**（部署层）
+
+| 缺口 | 说明 | 优先级 |
+|:---|:---|:---|
+| K8s Operator (CRD) | `PKSCluster` CRD + controller，声明式管理集群生命周期 | 🟠 |
+| Helm Chart | 一键部署 / 滚动升级 / 版本回滚 | 🟡 |
+| 备份恢复到对象存储 | 全量快照 → S3，PITR 从 S3 恢复 | 🟡 |
+| 监控集成 | Prometheus ServiceMonitor + Grafana Dashboard 模板 | 🟡 |
+
+#### 与分布式形态的关系
+
+云原生**不是替代**分布式，而是在分布式基础上叠加存算分离：
+
+| 维度 | 分布式形态 | 云原生形态 |
+|:---|:---|:---|
+| 冷层位置 | 本地磁盘 | 对象存储（S3/OSS） |
+| 计算节点状态 | 有状态（持有 Raft Group） | 无状态（可秒级扩缩） |
+| 扩缩容速度 | 分钟级（需迁移 Raft Group） | 秒级（计算节点无状态） |
+| 存储成本 | 本地 SSD | 对象存储（10× 便宜） |
+| 适用场景 | 低延迟、数据密集 | 弹性、大规模冷数据 |
+
+**演进路径**：分布式 → 云原生是一个连续光谱，不是非此即彼。混合形态（部分 shard 本地、部分 shard 存算分离）也是合法配置。
+
 ## 权限与认证（SM2/SM9）
 
-> PKS-DB 权限系统设计覆盖四种部署形态（嵌入式 / 传统 C/S / 分布式 / AI 原生），
-> 一套内核、四种配置。详见 [`docs/archive/session/权限系统设计.md`](../docs/archive/session/权限系统设计.md)。
+> PKS-DB 权限系统设计覆盖五种部署形态（嵌入式 / 传统 C/S / 分布式 / AI 原生 / 云原生），
+> 一套内核、五种配置。详见 [`docs/archive/session/权限系统设计.md`](../docs/archive/session/权限系统设计.md)。
 
 ### 密码学分工
 
@@ -642,12 +728,17 @@ pub trait WriteLogger: Send + Sync {
 | **pipeline_core/** | 装饰器栈统一管理 IO 加密 + 异步批处理 | **部分接线**。启动校验（`engine/mod.rs:164`）+ 可选初始化（`bitcask_backend/open.rs`），主生产写入仍走传统 `seal_value_bytes` | `src/engine/mod.rs:164` / `src/storage/bitcask_backend/open.rs:75` | 部分落地 |
 | **region/** | ZoneMap/Bloom/GC 为 filter_optimizer 提供裁剪数据 | **built-but-not-wired**。与生产 `RegionMeta` 类型不兼容 | `bitcask/region/manager/core.rs` vs `src/storage/region/types.rs:72` | 未接线 |
 | **monitoring/** | 5 子模块完整，Dashboard 可观测性 | **部分接线**。`MonitoringSystem` 已接入 executor 状态 + admin API，但核心查询路径仅记录性能指标，不记录请求详情（trace_id/slow query） | `src/executor/state.rs:107` / `src/mcp/admin/system.rs:42` | 部分落地 |
+| **冷层对象存储后端** | S3/OSS 冷层，存算分离基础 | **已实现（待实战验证）**。`BlockPersistence` trait 三后端（LocalFile 默认 / `ObjectStoreBackend` feature object-store / RPC 存算分离）+ `[storage]` 配置驱动；LocalFile 消除 None 死路径 | `src/storage/cold_tier/` | 已落地 |
+| **无状态计算节点** | 存算分离计算节点，秒级扩缩容 | **已接线**。`StatelessComputeNode` 接入 PksDb + 增量重放 + `--compute-node` 入口；`[cluster].mode=Coupled\|Disaggregated` + `with_shared_wal` 语义拆分 | `src/compute/stateless_node.rs` / `src/builder.rs` | 已落地 |
+| **服务发现 + 自动加入集群** | 节点启动自动注册、感知拓扑 | **未实现**。当前靠静态 `pks.toml` 配置节点列表 | — | 未实现 |
+| **K8s Operator (CRD)** | 声明式管理集群生命周期 | **未实现**。无 Operator / Helm Chart | — | 未实现 |
 
 **按 AUDIT-SOP 定级**：
 - ✅ **合规红线（已全部闭合）**：访问记录（已实现 `record_access`）、审计 Old/New Value（已实现 `AuditValueHook`）、审计 SM3 链（已实现 `prev_hash` + `flush_batch` 链式 + `verify_audit_chain`）
 - 🟠 **应该修**：投机列拼装（**规划中未实现**，需先有负载证据）、RLS + 列级权限完整接入（RLS 行过滤已实现 `auth/rls.rs`；列级权限未接线）、统一 Hook trait（**已落地** `src/hooks/` PksHook trait + Registry + 适配器，平替期增量并存）
 - 🟡 **可以修**：pipeline_core 主路径接入（热区注册位置已提至 after_wal）
 - ⚪ **暂不动**：region/ 类型兼容（下一代架构，需 Breaking Change）
+- ☁️ **云原生演进（三阶段，详见上文"云原生形态"小节）**：Phase 1 对象存储实战验证 → Phase 2 服务发现+弹性计算 → Phase 3 K8s Operator 编排
 
 ### L2 — Index Layer（索引层）
 
