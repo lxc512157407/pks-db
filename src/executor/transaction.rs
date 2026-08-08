@@ -297,7 +297,15 @@ impl DsqpExecutor {
                 }
             }
 
-            // 推进表版本号（缓存 fencing）
+            // 推进表版本号（缓存 fencing）+ 清除该表的 SELECT 结果缓存。
+            // 关键：OCC 显式事务的 INSERT 在缓冲期（COMMIT 前）不会触发
+            // handle_write_side_effects 的 invalidate_table（数据还在内存工作集），
+            // 此时并发 SELECT 会读到存储空结果并缓存 `[]`。若 COMMIT 仅
+            // bump_generation 而不清缓存，后续 SELECT 仍会命中这条过期 `[]`。
+            // 因此 COMMIT 刷盘后必须同时 invalidate_table 清掉这条过期缓存，
+            // 让后续 SELECT 回源读到刚提交的行。
+            self.cache_manager
+                .invalidate_table(&self.cache_table_key(table));
             self.bump_generation(table);
         }
 

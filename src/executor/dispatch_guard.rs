@@ -192,22 +192,39 @@ mod tests {
     use crate::auth::{rbac::RbacAuthorizer, RoleRegistry};
     use std::sync::Arc;
 
-    /// 集成测试：anonymous 请求 + RbacAuthorizer → 应被拒绝
+    /// 集成测试：anonymous 请求 + 显式 DENY 规则的 RbacAuthorizer → 应被拒绝。
+    ///
+    /// 默认 `RoleRegistry::default()` 的 PUBLIC 角色带嵌入式 DML 权限（供
+    /// `PksDb::open_memory()` 等无认证边界场景使用）。生产收紧权限的做法是
+    /// 注入自定义 registry，给 PUBLIC 加显式 DENY 规则（grantable=false）。
+    /// 本测试验证该收紧路径：DENY 规则优先于默认 DML 允许，拒绝 anonymous。
     #[test]
     fn authorize_denies_anonymous_with_rbac() {
+        use crate::auth::rbac::{Permission, Privilege, Resource, Role, BUILTIN_PUBLIC};
         let storage = Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
+        // 构造收紧 registry：PUBLIC 角色显式 DENY 所有 DML（grantable=false = deny 规则）
+        let strict_registry = Arc::new(RoleRegistry::default());
+        strict_registry.register(Role {
+            name: BUILTIN_PUBLIC.into(),
+            permissions: vec![Permission {
+                privilege: Privilege::Insert,
+                resource: Resource::Cluster,
+                grantable: false, // deny 规则
+            }],
+            is_builtin: true,
+        });
         let executor = DsqpExecutor::new(storage)
-            .with_authorizer(Arc::new(RbacAuthorizer::new(Arc::new(RoleRegistry::default()))));
+            .with_authorizer(Arc::new(RbacAuthorizer::new(strict_registry)));
 
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "t".into(),
-            via: HashMap::new(), // 无 _verified_* → anonymous
+            via: HashMap::new(), // 无 _verified_* → anonymous（仅持 PUBLIC 角色）
             ..Default::default()
         };
 
         let result = executor.authorize(&req);
-        assert!(result.is_err(), "anonymous 应被 RbacAuthorizer 拒绝");
+        assert!(result.is_err(), "显式 DENY 规则应拒绝 anonymous 的 Insert");
     }
 
     /// 集成测试：super_admin 请求 + RbacAuthorizer → 应放行

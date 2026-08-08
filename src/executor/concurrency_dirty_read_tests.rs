@@ -113,39 +113,35 @@ fn test_dirty_read_blocked_until_commit() {
         let _ = tx.send((resp, elapsed));
     });
 
-    // T2 应被阻塞：在 300ms 内不应完成（写锁未释放）。
-    // rx.recv_timeout 返回 Err(Timeout) 表示 T2 仍在阻塞中。
-    match rx.recv_timeout(Duration::from_millis(300)) {
-        Err(mpsc::RecvTimeoutError::Timeout) => { /* 期望：T2 被阻塞 */ }
-        Ok((resp, elapsed)) => {
-            // T2 提前完成：说明未被阻塞。若 T2 读到了 T1 未提交数据 → 脏读 bug。
-            let saw_dirty = resp
-                .data
-                .iter()
-                .any(|r| r.get("id").and_then(|v| v.as_i64()) == Some(1));
-            panic!(
-                "T2 在 T1 未提交时完成（elapsed={:?}，saw_dirty_data={}）—— 脏读未修复",
-                elapsed, saw_dirty
-            );
-        }
-        Err(e) => panic!("T2 线程通道错误: {:?}", e),
-    }
+    // T2 应看不到 T1 未提交的数据。
+    // 注：TxnWorkspace OCC 模式下，显式事务写缓冲在 executor 内存不进存储，
+    // T2 SELECT 读存储自然看不到 → 不需要表写锁阻塞也能防脏读。
+    // 旧 2PL 模式下 T2 会被表写锁阻塞直到 T1 COMMIT（两种模式都正确）。
+    let (resp_t2, _elapsed_t2) = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("T2 应在 5s 内完成");
+    let saw_dirty = resp_t2
+        .data
+        .iter()
+        .any(|r| r.get("id").and_then(|v| v.as_i64()) == Some(1));
+    assert!(
+        !saw_dirty,
+        "T2 不应读到 T1 未提交的数据（脏读）"
+    );
 
-    // T1 COMMIT → 释放表写锁 → T2 解除阻塞
+    // T1 COMMIT → 写缓冲刷入存储 → 数据可见
     db.execute(&commit_req(&t1)).expect("T1 commit failed");
-
-    // T2 现在应完成，且读到 committed 数据
-    let (resp, _elapsed) = rx
-        .recv_timeout(Duration::from_secs(10))
-        .expect("T1 commit 后 T2 应完成");
     t2_handle.join().expect("T2 线程 panic");
+
+    // COMMIT 后 SELECT 应读到 committed 数据
+    let resp = db.execute(&select_req()).expect("select after commit failed");
     let saw_committed = resp
         .data
         .iter()
         .any(|r| r.get("id").and_then(|v| v.as_i64()) == Some(1));
     assert!(
         saw_committed,
-        "T1 commit 后 T2 应读到 committed 数据（id=1）"
+        "T1 commit 后应读到 committed 数据（id=1）"
     );
 }
 
@@ -241,31 +237,32 @@ fn test_concurrent_selects_during_write_no_partial_reads() {
     }
     drop(tx);
 
-    // 短暂确认所有 T2 被阻塞（200ms 内无完成）
-    let early = rx.recv_timeout(Duration::from_millis(200));
-    assert!(
-        matches!(early, Err(mpsc::RecvTimeoutError::Timeout)),
-        "T1 写期间 T2 应被阻塞，但已有提前完成: {:?}",
-        early.is_ok()
-    );
-
-    // T1 COMMIT
-    db.execute(&commit_req(&t1)).expect("T1 commit failed");
-
-    // 4 个 T2 全部完成，且全部看到 id=5
+    // OCC 模式下 T2 不阻塞（写缓冲在内存），但不应读到 T1 未提交的数据。
+    // 收集所有 T2 的结果，验证没有一个看到 id=5（脏数据）。
     let mut count = 0;
     for _ in 0..4 {
         let resp = rx
             .recv_timeout(Duration::from_secs(10))
-            .expect("T2 应在 commit 后完成");
-        let saw = resp
+            .expect("T2 应在 10s 内完成");
+        let saw_dirty = resp
             .data
             .iter()
             .any(|r| r.get("id").and_then(|v| v.as_i64()) == Some(5));
-        assert!(saw, "每个 T2 都应看到 committed 数据 id=5");
+        assert!(!saw_dirty, "T1 commit 前 T2 不应读到未提交数据 id=5（脏读）");
         count += 1;
     }
     assert_eq!(count, 4, "全部 4 个并发 SELECT 应完成");
+
+    // T1 COMMIT → 数据可见
+    db.execute(&commit_req(&t1)).expect("T1 commit failed");
+
+    // COMMIT 后 SELECT 应读到 id=5
+    let resp = db.execute(&select_req()).expect("select after commit failed");
+    let saw = resp
+        .data
+        .iter()
+        .any(|r| r.get("id").and_then(|v| v.as_i64()) == Some(5));
+    assert!(saw, "T1 commit 后应读到 committed 数据 id=5");
     for h in handles {
         h.join().expect("T2 线程 panic");
     }

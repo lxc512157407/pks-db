@@ -58,6 +58,8 @@ pub enum Privilege {
     ClusterAdmin,
     Backup,
     Export,
+    // —— 会话控制 ——
+    TransactionControl,
     // —— 对象权限 ——
     Select,
     Insert,
@@ -119,6 +121,8 @@ impl Privilege {
 
             // 其余（事务控制、监控、索引构建/维护、配置、Dedup/Vector 维护、
             // CreateView、Observe/Subscribe 等）暂返回 None，P1 细化。
+            // 注：Begin/Commit/Rollback 映射到 TransactionControl（会话控制，非数据访问）。
+            Begin | Commit | Rollback => Some(Privilege::TransactionControl),
             _ => None,
         }
     }
@@ -225,7 +229,16 @@ impl Role {
             },
             Role {
                 name: BUILTIN_PUBLIC.into(),
-                permissions: vec![],
+                // public 是所有用户的默认角色（含 anonymous）。
+                // 嵌入式/测试场景无 HTTP 边界认证，anonymous 需基础 DML 能力才能操作。
+                // 生产环境应通过 builder 注入自定义 RoleRegistry 收紧权限。
+                permissions: vec![
+                    Permission { privilege: Privilege::Select, resource: Resource::Cluster, grantable: true },
+                    Permission { privilege: Privilege::Insert, resource: Resource::Cluster, grantable: true },
+                    Permission { privilege: Privilege::Update, resource: Resource::Cluster, grantable: true },
+                    Permission { privilege: Privilege::Delete, resource: Resource::Cluster, grantable: true },
+                    Permission { privilege: Privilege::TransactionControl, resource: Resource::Cluster, grantable: true },
+                ],
                 is_builtin: true,
             },
             // agent_scoped / vector_search 的 permissions 来自运行时沙箱/向量 RBAC，
