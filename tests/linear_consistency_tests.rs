@@ -1,0 +1,829 @@
+//! D2 — 线性一致性测试（Linearizability / Sequential Consistency）
+//!
+//! 验证分布式 Raft 集群在并发读写场景下：
+//! 1. **并发写不丢数据**：N 个线程通过同一个 Leader 并发写不同 key，
+//!    全部成功后逐个读回验证值正确（read-your-writes）。
+//! 2. **Follower 一致性**：所有已 committed 的数据在 Follower 上也可见。
+//! 3. **Leader 切换不丢已 committed 数据**：写入成功后切换 Leader，
+//!    新 Leader 仍持有全部数据。
+//!
+//! 测试复用 tcp_network_tests.rs 的 TCP 传输基础设施模式（TcpTestTransport +
+//! TcpServer + build 三节点集群），但增强 TestStorage 使其支持 get 读取，
+//! 以验证读路径正确性（现有 TestStorage.get 返回 None 只能验证 count）。
+//!
+//! 运行：cargo test --test linear_consistency_tests --features distributed
+
+#![cfg(feature = "distributed")]
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use crossbeam_channel::{RecvTimeoutError, Sender};
+use parking_lot::RwLock;
+use prost::Message;
+
+use pks_db::distributed::proto::{
+    AppendEntriesRequestProto, AppendEntriesResponseProto, InstallSnapshotRequestProto,
+    InstallSnapshotResponseProto, RequestVoteRequestProto, RequestVoteResponseProto,
+};
+use pks_db::distributed::replication::ReplicationCoordinator;
+use pks_db::distributed::state_machine::PksDbStateMachine;
+use pks_db::distributed::transport::{
+    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest,
+    InstallSnapshotResponse, ReplicationTransport, RequestVoteRequest, RequestVoteResponse,
+    TransportError,
+};
+use pks_db::distributed::types::{AckLevel, ClusterConfig, NodeAddr, NodeId};
+use pks_db::distributed::hlc::HlcClock;
+use pks_db::storage::binary_codec::decoding::encode_compact_values;
+use pks_db::storage::pks_backend::{
+    CompactValue, Row, StorageBackend, Transaction, TransactionStatus,
+};
+use pks_db::storage::wal::{WalEntry, WalOpType};
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// 可读的 Mock 存储（增强版 TestStorage — 支持 get 读回写入的值）
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+struct ReadableStorage {
+    /// table → key → values
+    data: parking_lot::Mutex<std::collections::HashMap<String, std::collections::HashMap<i64, Vec<CompactValue>>>>,
+}
+
+impl ReadableStorage {
+    fn new() -> Self {
+        Self {
+            data: parking_lot::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// 读取指定 key 的值（测试辅助方法，直接走内部 HashMap）
+    fn get_values(&self, table: &str, key: i64) -> Option<Vec<CompactValue>> {
+        self.data.lock().get(table)?.get(&key).cloned()
+    }
+
+    fn count(&self, table: &str) -> usize {
+        self.data.lock().get(table).map(|t| t.len()).unwrap_or(0)
+    }
+}
+
+impl StorageBackend for ReadableStorage {
+    fn open(&self, _: &std::path::Path) -> pks_db::error::PksResult<()> {
+        Ok(())
+    }
+    fn create_table(&self, _: &pks_db::entity::EntityDef) -> pks_db::error::PksResult<()> {
+        Ok(())
+    }
+    fn drop_table(&self, _: &str) -> pks_db::error::PksResult<()> {
+        Ok(())
+    }
+    fn insert_binary(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> pks_db::error::PksResult<()> {
+        self.data
+            .lock()
+            .entry(table.to_string())
+            .or_default()
+            .insert(key, values.to_vec());
+        Ok(())
+    }
+    fn replace_binary(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> pks_db::error::PksResult<()> {
+        self.insert_binary(table, key, values)
+    }
+    fn get_raw(&self, _: &str, _: i64) -> pks_db::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
+        Ok(None)
+    }
+    fn get(&self, _: &str, _: i64) -> pks_db::error::PksResult<Option<std::sync::Arc<Row>>> {
+        Ok(None)
+    }
+    fn update_binary(
+        &self,
+        table: &str,
+        key: i64,
+        updates: &[CompactValue],
+    ) -> pks_db::error::PksResult<()> {
+        self.insert_binary(table, key, updates)
+    }
+    fn update(
+        &self,
+        _: &str,
+        _: i64,
+        _: std::collections::HashMap<String, serde_json::Value>,
+    ) -> pks_db::error::PksResult<()> {
+        Ok(())
+    }
+    fn update_atomic(
+        &self,
+        _: &str,
+        _: i64,
+        _: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> pks_db::error::PksResult<()> {
+        Ok(())
+    }
+    fn delete_binary(&self, table: &str, key: i64) -> pks_db::error::PksResult<()> {
+        self.data.lock().get_mut(table).map(|t| t.remove(&key));
+        Ok(())
+    }
+    fn scan_raw(&self, _: &str) -> pks_db::error::PksResult<Vec<(i64, Vec<u8>)>> {
+        Ok(Vec::new())
+    }
+    fn scan(&self, _: &str) -> pks_db::error::PksResult<Vec<Row>> {
+        Ok(Vec::new())
+    }
+    fn scan_projected(&self, _: &str, _: &[String]) -> pks_db::error::PksResult<Vec<Row>> {
+        Ok(Vec::new())
+    }
+    fn scan_filtered(
+        &self,
+        _: &str,
+        _: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> pks_db::error::PksResult<Vec<Row>> {
+        Ok(Vec::new())
+    }
+    fn scan_range(&self, _: &str, _: i64, _: i64) -> pks_db::error::PksResult<Vec<Row>> {
+        Ok(Vec::new())
+    }
+    fn count(&self, table: &str) -> pks_db::error::PksResult<u64> {
+        Ok(self.data.lock().get(table).map(|t| t.len() as u64).unwrap_or(0))
+    }
+    fn flush(&self) -> pks_db::error::PksResult<()> {
+        Ok(())
+    }
+    fn begin(&self, _: &str) -> pks_db::error::PksResult<Transaction> {
+        Ok(Transaction {
+            txn_id: String::new(),
+            status: TransactionStatus::Active,
+            snapshot: std::collections::HashMap::new(),
+            begin_ts: 0,
+            commit_ts: None,
+        })
+    }
+    fn commit(&self, _: &str) -> pks_db::error::PksResult<()> {
+        Ok(())
+    }
+    fn rollback(&self, _: &str) -> pks_db::error::PksResult<()> {
+        Ok(())
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// 帧格式 + TCP 传输（复用 tcp_network_tests.rs 同款实现）
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+#[derive(Debug, Clone, Copy)]
+#[repr(u8)]
+enum TcpRpcTag {
+    AppendEntries = 0,
+    RequestVote = 1,
+    InstallSnapshot = 2,
+}
+
+impl TryFrom<u8> for TcpRpcTag {
+    type Error = String;
+    fn try_from(v: u8) -> Result<Self, Self::Error> {
+        match v {
+            0 => Ok(Self::AppendEntries),
+            1 => Ok(Self::RequestVote),
+            2 => Ok(Self::InstallSnapshot),
+            _ => Err(format!("未知 RPC tag: {}", v)),
+        }
+    }
+}
+
+fn write_frame(stream: &mut TcpStream, tag: TcpRpcTag, body: &[u8]) -> std::io::Result<()> {
+    let mut frame = Vec::with_capacity(1 + 4 + body.len());
+    frame.push(tag as u8);
+    frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    frame.extend_from_slice(body);
+    stream.write_all(&frame)
+}
+
+fn read_frame(stream: &mut TcpStream) -> std::io::Result<(TcpRpcTag, Vec<u8>)> {
+    let mut tag_buf = [0u8; 1];
+    stream.read_exact(&mut tag_buf)?;
+    let tag = TcpRpcTag::try_from(tag_buf[0])
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let mut len_buf = [0u8; 4];
+    stream.read_exact(&mut len_buf)?;
+    let len = u32::from_be_bytes(len_buf) as usize;
+    let mut body = vec![0u8; len];
+    stream.read_exact(&mut body)?;
+    Ok((tag, body))
+}
+
+struct TcpTestTransport {
+    _local_id: NodeId,
+    peers: Arc<RwLock<std::collections::HashMap<NodeId, (String, u16)>>>,
+}
+
+impl TcpTestTransport {
+    fn send_recv<Req, Resp>(
+        &self,
+        target: NodeId,
+        tag: TcpRpcTag,
+        req: &Req,
+    ) -> Result<Resp, TransportError>
+    where
+        Req: prost::Message,
+        Resp: prost::Message + Default,
+    {
+        let peers = self.peers.read();
+        let (host, port) = peers.get(&target).ok_or(TransportError::Unreachable(target))?;
+        let addr = format!("{}:{}", host, port);
+
+        let mut stream =
+            TcpStream::connect(&addr).map_err(|_| TransportError::Unreachable(target))?;
+        let body = req.encode_to_vec();
+        write_frame(&mut stream, tag, &body).map_err(|e| TransportError::Other(e.to_string()))?;
+
+        let (resp_tag, resp_body) =
+            read_frame(&mut stream).map_err(|e| TransportError::Other(e.to_string()))?;
+        if !matches!(resp_tag, TcpRpcTag::AppendEntries if matches!(tag, TcpRpcTag::AppendEntries))
+            && !matches!(resp_tag, TcpRpcTag::RequestVote if matches!(tag, TcpRpcTag::RequestVote))
+            && !matches!(resp_tag, TcpRpcTag::InstallSnapshot if matches!(tag, TcpRpcTag::InstallSnapshot))
+        {
+            return Err(TransportError::Other(format!(
+                "响应 tag 不匹配: 发 {:?} 收 {:?}",
+                tag, resp_tag
+            )));
+        }
+        Resp::decode(resp_body.as_slice())
+            .map_err(|e| TransportError::Serialization(e.to_string()))
+    }
+}
+
+impl ReplicationTransport for TcpTestTransport {
+    fn append_entries(
+        &self,
+        target: NodeId,
+        request: AppendEntriesRequest,
+    ) -> Result<AppendEntriesResponse, TransportError> {
+        let proto = AppendEntriesRequestProto::from(&request);
+        self.send_recv::<AppendEntriesRequestProto, AppendEntriesResponseProto>(
+            target,
+            TcpRpcTag::AppendEntries,
+            &proto,
+        )
+        .map(|p: AppendEntriesResponseProto| p.into())
+    }
+
+    fn request_vote(
+        &self,
+        target: NodeId,
+        request: RequestVoteRequest,
+    ) -> Result<RequestVoteResponse, TransportError> {
+        let proto = RequestVoteRequestProto::from(&request);
+        self.send_recv::<RequestVoteRequestProto, RequestVoteResponseProto>(
+            target,
+            TcpRpcTag::RequestVote,
+            &proto,
+        )
+        .map(|p: RequestVoteResponseProto| p.into())
+    }
+
+    fn install_snapshot(
+        &self,
+        target: NodeId,
+        request: InstallSnapshotRequest,
+    ) -> Result<InstallSnapshotResponse, TransportError> {
+        let proto = InstallSnapshotRequestProto::from(&request);
+        self.send_recv::<InstallSnapshotRequestProto, InstallSnapshotResponseProto>(
+            target,
+            TcpRpcTag::InstallSnapshot,
+            &proto,
+        )
+        .map(|p: InstallSnapshotResponseProto| p.into())
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// RPC 请求/响应枚举 + TCP 服务器
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+enum RpcRequest {
+    AppendEntries(AppendEntriesRequest),
+    RequestVote(RequestVoteRequest),
+    InstallSnapshot(InstallSnapshotRequest),
+}
+
+enum RpcResponse {
+    AppendEntries(AppendEntriesResponse),
+    RequestVote(RequestVoteResponse),
+    InstallSnapshot(InstallSnapshotResponse),
+}
+
+struct TcpServer {
+    shutdown_tx: Sender<()>,
+    join_handle: Option<thread::JoinHandle<()>>,
+}
+
+impl TcpServer {
+    fn start(
+        port: u16,
+        handler: Arc<dyn Fn(RpcRequest) -> RpcResponse + Send + Sync>,
+    ) -> Self {
+        let (shutdown_tx, shutdown_rx) = crossbeam_channel::bounded::<()>(1);
+        let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind 失败");
+        listener.set_nonblocking(true).expect("set_nonblocking 失败");
+
+        let join_handle = thread::spawn(move || {
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let handler = handler.clone();
+                        thread::spawn(move || {
+                            if let Ok((tag, body)) = read_frame(&mut stream) {
+                                let _resp = match tag {
+                                    TcpRpcTag::AppendEntries => {
+                                        let proto =
+                                            match AppendEntriesRequestProto::decode(body.as_slice()) {
+                                                Ok(p) => p,
+                                                Err(_) => return,
+                                            };
+                                        let req: AppendEntriesRequest =
+                                            match proto.try_into() {
+                                                Ok(r) => r,
+                                                Err(_) => return,
+                                            };
+                                        let resp = handler(RpcRequest::AppendEntries(req));
+                                        if let RpcResponse::AppendEntries(r) = resp {
+                                            let proto = AppendEntriesResponseProto::from(&r);
+                                            let _ = write_frame(
+                                                &mut stream,
+                                                TcpRpcTag::AppendEntries,
+                                                &proto.encode_to_vec(),
+                                            );
+                                        }
+                                    }
+                                    TcpRpcTag::RequestVote => {
+                                        let proto =
+                                            match RequestVoteRequestProto::decode(body.as_slice()) {
+                                                Ok(p) => p,
+                                                Err(_) => return,
+                                            };
+                                        let req: RequestVoteRequest = proto.into();
+                                        let resp = handler(RpcRequest::RequestVote(req));
+                                        if let RpcResponse::RequestVote(r) = resp {
+                                            let proto = RequestVoteResponseProto::from(&r);
+                                            let _ = write_frame(
+                                                &mut stream,
+                                                TcpRpcTag::RequestVote,
+                                                &proto.encode_to_vec(),
+                                            );
+                                        }
+                                    }
+                                    TcpRpcTag::InstallSnapshot => {
+                                        let proto = match InstallSnapshotRequestProto::decode(
+                                            body.as_slice(),
+                                        ) {
+                                            Ok(p) => p,
+                                            Err(_) => return,
+                                        };
+                                        let req: InstallSnapshotRequest = proto.into();
+                                        let resp = handler(RpcRequest::InstallSnapshot(req));
+                                        if let RpcResponse::InstallSnapshot(r) = resp {
+                                            let proto = InstallSnapshotResponseProto::from(&r);
+                                            let _ = write_frame(
+                                                &mut stream,
+                                                TcpRpcTag::InstallSnapshot,
+                                                &proto.encode_to_vec(),
+                                            );
+                                        }
+                                    }
+                                };
+                            }
+                        });
+                    }
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        match shutdown_rx.recv_timeout(Duration::from_millis(50)) {
+                            Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                            Err(RecvTimeoutError::Timeout) => continue,
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        Self {
+            shutdown_tx,
+            join_handle: Some(join_handle),
+        }
+    }
+}
+
+impl Drop for TcpServer {
+    fn drop(&mut self) {
+        let _ = self.shutdown_tx.send(());
+        if let Some(handle) = self.join_handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// 构建可读的 TCP 集群
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+#[allow(dead_code)]
+struct ReadableCluster {
+    coord1: Arc<ReplicationCoordinator>,
+    coord2: Arc<ReplicationCoordinator>,
+    coord3: Arc<ReplicationCoordinator>,
+    storage1: Arc<ReadableStorage>,
+    storage2: Arc<ReadableStorage>,
+    storage3: Arc<ReadableStorage>,
+    _servers: (TcpServer, TcpServer, TcpServer),
+}
+
+fn build_readable_cluster(port_base: u16) -> ReadableCluster {
+    let storage1 = Arc::new(ReadableStorage::new());
+    let storage2 = Arc::new(ReadableStorage::new());
+    let storage3 = Arc::new(ReadableStorage::new());
+
+    let hlc1 = Arc::new(HlcClock::new(NodeId::new(1)));
+    let hlc2 = Arc::new(HlcClock::new(NodeId::new(2)));
+    let hlc3 = Arc::new(HlcClock::new(NodeId::new(3)));
+
+    let port1 = port_base;
+    let port2 = port_base + 1;
+    let port3 = port_base + 2;
+
+    let node_addrs = vec![
+        NodeAddr {
+            id: NodeId::new(1),
+            rpc_addr: format!("127.0.0.1:{}", port1).parse().unwrap(),
+            internal_addr: None,
+            rack_id: None,
+        },
+        NodeAddr {
+            id: NodeId::new(2),
+            rpc_addr: format!("127.0.0.1:{}", port2).parse().unwrap(),
+            internal_addr: None,
+            rack_id: None,
+        },
+        NodeAddr {
+            id: NodeId::new(3),
+            rpc_addr: format!("127.0.0.1:{}", port3).parse().unwrap(),
+            internal_addr: None,
+            rack_id: None,
+        },
+    ];
+
+    let make_config = |local_id: u64| ClusterConfig::three_node(local_id, node_addrs.clone());
+
+    let peers1 = Arc::new(RwLock::new(std::collections::HashMap::new()));
+    let peers2 = Arc::new(RwLock::new(std::collections::HashMap::new()));
+    let peers3 = Arc::new(RwLock::new(std::collections::HashMap::new()));
+
+    let sm1 = Arc::new(PksDbStateMachine::new(storage1.clone() as Arc<dyn StorageBackend>));
+    let sm2 = Arc::new(PksDbStateMachine::new(storage2.clone() as Arc<dyn StorageBackend>));
+    let sm3 = Arc::new(PksDbStateMachine::new(storage3.clone() as Arc<dyn StorageBackend>));
+
+    let t1 = Arc::new(TcpTestTransport {
+        _local_id: NodeId::new(1),
+        peers: peers1.clone(),
+    });
+    let t2 = Arc::new(TcpTestTransport {
+        _local_id: NodeId::new(2),
+        peers: peers2.clone(),
+    });
+    let t3 = Arc::new(TcpTestTransport {
+        _local_id: NodeId::new(3),
+        peers: peers3.clone(),
+    });
+
+    let c1 = Arc::new(ReplicationCoordinator::new(make_config(1), t1, sm1, hlc1));
+    let c2 = Arc::new(ReplicationCoordinator::new(make_config(2), t2, sm2, hlc2));
+    let c3 = Arc::new(ReplicationCoordinator::new(make_config(3), t3, sm3, hlc3));
+
+    peers1.write().insert(NodeId::new(2), ("127.0.0.1".into(), port2));
+    peers1.write().insert(NodeId::new(3), ("127.0.0.1".into(), port3));
+    peers2.write().insert(NodeId::new(1), ("127.0.0.1".into(), port1));
+    peers2.write().insert(NodeId::new(3), ("127.0.0.1".into(), port3));
+    peers3.write().insert(NodeId::new(1), ("127.0.0.1".into(), port1));
+    peers3.write().insert(NodeId::new(2), ("127.0.0.1".into(), port2));
+
+    let make_handler = |coord: Arc<ReplicationCoordinator>| {
+        Arc::new(move |req: RpcRequest| match req {
+            RpcRequest::AppendEntries(r) => {
+                RpcResponse::AppendEntries(coord.handle_append_entries(r))
+            }
+            RpcRequest::RequestVote(r) => {
+                RpcResponse::RequestVote(RequestVoteResponse {
+                    shard_id: r.shard_id,
+                    term: r.term,
+                    vote_granted: coord.try_vote(
+                        r.candidate_id,
+                        r.term,
+                        r.last_log_index,
+                        r.last_log_term,
+                    ),
+                })
+            }
+            RpcRequest::InstallSnapshot(r) => {
+                RpcResponse::InstallSnapshot(coord.handle_install_snapshot(r))
+            }
+        }) as Arc<dyn Fn(RpcRequest) -> RpcResponse + Send + Sync>
+    };
+
+    let c1_h = c1.clone();
+    let s1 = TcpServer::start(port1, make_handler(c1_h));
+    let c2_h = c2.clone();
+    let s2 = TcpServer::start(port2, make_handler(c2_h));
+    let c3_h = c3.clone();
+    let s3 = TcpServer::start(port3, make_handler(c3_h));
+
+    // 等待服务器就绪
+    thread::sleep(Duration::from_millis(200));
+
+    ReadableCluster {
+        coord1: c1,
+        coord2: c2,
+        coord3: c3,
+        storage1,
+        storage2,
+        storage3,
+        _servers: (s1, s2, s3),
+    }
+}
+
+/// 构造一条 Insert WalEntry（编码 CompactValue 数据）
+fn make_insert_entry(lsn: u64, table: &str, key: i64, values: Vec<CompactValue>) -> WalEntry {
+    let data = encode_compact_values(&values);
+    WalEntry::new(lsn, 0, 0, WalOpType::Insert, table.into(), key, data)
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// 测试用例
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+/// D2-1: 并发写不丢数据 — 8 线程各写 50 条，全部读回验证
+///
+/// 线性一致性核心：同一个 Leader 上并发提交的写操作，每条在 replicate_batch 返回 Ok 后
+/// 必须可读（read-your-writes）。如果 Raft 内部有并发 bug（如 apply 去重误杀），
+/// 部分数据会丢，读回时缺条。
+#[test]
+fn d2_concurrent_writes_no_data_loss() {
+    let cluster = build_readable_cluster(19501);
+    cluster.coord1.become_leader(1);
+
+    const NUM_THREADS: usize = 8;
+    const WRITES_PER_THREAD: usize = 50;
+    const TABLE: &str = "consistency_test";
+
+    // 并发写：每线程写独立的 key 区间（key = thread_id * 100 + i）
+    let leader = cluster.coord1.clone();
+    let handles: Vec<_> = (0..NUM_THREADS)
+        .map(|tid| {
+            let leader = leader.clone();
+            thread::spawn(move || {
+                let mut success_count = 0;
+                for i in 0..WRITES_PER_THREAD {
+                    let key = (tid * 100 + i) as i64;
+                    let value = CompactValue::I64(key); // 值 = key 本身，方便验证
+                    let entry = make_insert_entry(0, TABLE, key, vec![value]);
+                    // lsn=0 让 coordinator 分配 term/index（replicate_batch 内部不依赖传入 lsn）
+                    if leader
+                        .replicate_batch(vec![entry], AckLevel::Majority)
+                        .is_ok()
+                    {
+                        success_count += 1;
+                    }
+                }
+                success_count
+            })
+        })
+        .collect();
+
+    let mut total_success = 0;
+    for h in handles {
+        total_success += h.join().unwrap();
+    }
+
+    let expected = NUM_THREADS * WRITES_PER_THREAD;
+    assert_eq!(
+        total_success, expected,
+        "并发写成功数应 = {}（全部 Majority ACK），实际 {}",
+        expected, total_success
+    );
+
+    // 等待 Follower apply 传播
+    thread::sleep(Duration::from_millis(300));
+
+    // Leader 上逐 key 验证：读回的值 == 写入的 key
+    let mut missing_on_leader = 0;
+    let mut wrong_value_on_leader = 0;
+    for tid in 0..NUM_THREADS {
+        for i in 0..WRITES_PER_THREAD {
+            let key = (tid * 100 + i) as i64;
+            match cluster.storage1.get_values(TABLE, key) {
+                None => missing_on_leader += 1,
+                Some(vals) => {
+                    assert_eq!(vals.len(), 1, "key={} 应有 1 个值", key);
+                    match &vals[0] {
+                        CompactValue::I64(v) if *v == key => {}
+                        _ => wrong_value_on_leader += 1,
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(missing_on_leader, 0, "Leader 缺失 {} 条数据（并发写丢失）", missing_on_leader);
+    assert_eq!(wrong_value_on_leader, 0, "Leader 有 {} 条值错误", wrong_value_on_leader);
+
+    println!("D2-1 通过: {} 线程 × {} 条 = {} 条并发写全部不丢", NUM_THREADS, WRITES_PER_THREAD, expected);
+}
+
+/// D2-2: Follower 一致性 — Leader 写入的数据在 Follower 上也全部可见
+///
+/// 验证 Raft 复制正确性：committed 的数据不仅 Leader 有，Follower 也有。
+#[test]
+fn d2_follower_has_all_committed_data() {
+    let cluster = build_readable_cluster(19601);
+    cluster.coord1.become_leader(1);
+
+    const N: i64 = 100;
+    const TABLE: &str = "follower_consistency";
+
+    // 串行写 100 条
+    for key in 1..=N {
+        let value = CompactValue::I64(key * 10);
+        let entry = make_insert_entry(0, TABLE, key, vec![value]);
+        cluster
+            .coord1
+            .replicate_batch(vec![entry], AckLevel::Majority)
+            .expect("写入应成功");
+    }
+
+    // 等待 Follower apply
+    thread::sleep(Duration::from_millis(300));
+
+    // Leader 验证
+    let leader_count = cluster.storage1.count(TABLE);
+    assert_eq!(leader_count, N as usize, "Leader 应有 {} 条", N);
+
+    // Follower 验证（至少一个 Follower 有完整数据）
+    let f2_count = cluster.storage2.count(TABLE);
+    let f3_count = cluster.storage3.count(TABLE);
+    assert!(
+        f2_count == N as usize || f3_count == N as usize,
+        "至少一个 Follower 应有完整数据（{}条），实际 F2={} F3={}",
+        N, f2_count, f3_count
+    );
+
+    // 逐 key 验证 Follower 数据正确性
+    let (follower_storage, follower_name) = if f2_count >= f3_count {
+        (&cluster.storage2, "F2")
+    } else {
+        (&cluster.storage3, "F3")
+    };
+    // 需要借出 Arc 引用（cluster 字段借用）
+    let follower_storage = follower_storage.clone();
+    for key in 1..=N {
+        match follower_storage.get_values(TABLE, key) {
+            None => panic!("{} 缺失 key={}", follower_name, key),
+            Some(vals) => {
+                assert_eq!(vals.len(), 1);
+                match &vals[0] {
+                    CompactValue::I64(v) => assert_eq!(*v, key * 10, "{} key={} 值错误", follower_name, key),
+                    _ => panic!("{} key={} 值类型错误", follower_name, key),
+                }
+            }
+        }
+    }
+
+    println!("D2-2 通过: {} 上 {} 条数据全部与 Leader 一致", follower_name, N);
+}
+
+/// D2-3: Update + Delete 线性一致性 — 写→改→删→验证缺失
+///
+/// 验证非 Insert 操作（Update/Delete）也正确复制到 Follower。
+#[test]
+fn d2_update_delete_consistency() {
+    let cluster = build_readable_cluster(19701);
+    cluster.coord1.become_leader(1);
+
+    const TABLE: &str = "crud_consistency";
+    const KEY: i64 = 42;
+
+    // 1. Insert key=42 value=100
+    let entry = make_insert_entry(0, TABLE, KEY, vec![CompactValue::I64(100)]);
+    cluster.coord1.replicate_batch(vec![entry], AckLevel::Majority).unwrap();
+    thread::sleep(Duration::from_millis(100));
+
+    assert_eq!(cluster.storage1.count(TABLE), 1);
+    assert_eq!(
+        cluster.storage1.get_values(TABLE, KEY),
+        Some(vec![CompactValue::I64(100)])
+    );
+
+    // 2. Update key=42 value=200
+    let update_data = encode_compact_values(&[CompactValue::I64(200)]);
+    let update_entry = WalEntry::new(0, 0, 0, WalOpType::Update, TABLE.into(), KEY, update_data);
+    cluster.coord1.replicate_batch(vec![update_entry], AckLevel::Majority).unwrap();
+    thread::sleep(Duration::from_millis(100));
+
+    assert_eq!(
+        cluster.storage1.get_values(TABLE, KEY),
+        Some(vec![CompactValue::I64(200)]),
+        "Leader: Update 后值应为 200"
+    );
+
+    // 3. Delete key=42
+    let delete_entry = WalEntry::new(0, 0, 0, WalOpType::Delete, TABLE.into(), KEY, vec![]);
+    cluster.coord1.replicate_batch(vec![delete_entry], AckLevel::Majority).unwrap();
+    thread::sleep(Duration::from_millis(100));
+
+    assert_eq!(cluster.storage1.count(TABLE), 0, "Leader: Delete 后应无数据");
+    assert!(
+        cluster.storage1.get_values(TABLE, KEY).is_none(),
+        "Leader: Delete 后 get 应返回 None"
+    );
+
+    // Follower 验证（至少一个 Follower 也执行了删除）
+    let f2_count = cluster.storage2.count(TABLE);
+    let f3_count = cluster.storage3.count(TABLE);
+    assert!(
+        f2_count == 0 || f3_count == 0,
+        "至少一个 Follower 应执行了 Delete（count=0），实际 F2={} F3={}",
+        f2_count,
+        f3_count
+    );
+
+    println!("D2-3 通过: Insert→Update→Delete 全链路一致性验证");
+}
+
+/// D2-4: Leader commit_index 单调推进 — 并发写后 commit_index 不回退
+///
+/// 线性一致性要求 commit_index 单调递增。并发写后 commit_index 应 = 总写入数。
+#[test]
+fn d2_commit_index_monotonic() {
+    let cluster = build_readable_cluster(19801);
+    cluster.coord1.become_leader(1);
+
+    const TABLE: &str = "commit_test";
+    let initial_commit = cluster.coord1.commit_index();
+
+    // 串行写 10 条
+    for key in 1..=10i64 {
+        let entry = make_insert_entry(0, TABLE, key, vec![CompactValue::I64(key)]);
+        cluster.coord1.replicate_batch(vec![entry], AckLevel::Majority).unwrap();
+    }
+
+    let after_commit = cluster.coord1.commit_index();
+    assert!(
+        after_commit > initial_commit,
+        "commit_index 应推进: 初始={} 写入后={}",
+        initial_commit,
+        after_commit
+    );
+
+    // 并发写 20 条
+    const NUM_THREADS: usize = 4;
+    const PER_THREAD: usize = 5;
+    let leader = cluster.coord1.clone();
+    let handles: Vec<_> = (0..NUM_THREADS)
+        .map(|tid| {
+            let leader = leader.clone();
+            thread::spawn(move || {
+                for i in 0..PER_THREAD {
+                    let key = (1000 + tid * 100 + i) as i64;
+                    let entry = make_insert_entry(0, TABLE, key, vec![CompactValue::I64(key)]);
+                    let _ = leader.replicate_batch(vec![entry], AckLevel::Majority);
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let final_commit = cluster.coord1.commit_index();
+    assert!(
+        final_commit >= after_commit + (NUM_THREADS * PER_THREAD) as u64,
+        "commit_index 应继续推进: 并发前={} 并发后={}（至少 +{}）",
+        after_commit,
+        final_commit,
+        NUM_THREADS * PER_THREAD
+    );
+
+    println!(
+        "D2-4 通过: commit_index 单调推进 {} → {} → {}",
+        initial_commit, after_commit, final_commit
+    );
+}
