@@ -51,6 +51,9 @@ pub struct RemoteShardBackend {
     rpc: Arc<dyn NodeRpcClient>,
     /// 已知 Leader ID（缓存）
     leader_id: parking_lot::RwLock<Option<NodeId>>,
+    /// P2-1: 已知 Leader 的 term（配合 leader_id 防 stale leader 读）
+    /// 收到更高 term 的 AppendEntries 时更新；is_local_leader 检查 term 是否过期
+    known_leader_term: parking_lot::RwLock<u64>,
     /// Follower Lease 读决策器（None = 单节点/无 lease 检查）
     read_decider: Option<Arc<super::leader_lease::FollowerReadDecider>>,
     /// Phase 2 分片路由器（None = Phase 1 单分片模式）
@@ -441,6 +444,7 @@ impl RemoteShardBackend {
             hook,
             rpc,
             leader_id: parking_lot::RwLock::new(None),
+            known_leader_term: parking_lot::RwLock::new(0),
             read_decider: None,
             shard_router: None,
             two_phase: None,
@@ -496,6 +500,7 @@ impl RemoteShardBackend {
             hook: Arc::new(super::wal_hook::NoopReplicationHook),
             rpc: Arc::new(PassthroughRpc),
             leader_id: parking_lot::RwLock::new(Some(NodeId::new(1))),
+            known_leader_term: parking_lot::RwLock::new(1), // 单节点 term 1
             read_decider: None,
             shard_router: None,
             two_phase: None,
@@ -642,11 +647,33 @@ impl RemoteShardBackend {
     }
 
     /// 当前是否 Leader
+    /// P2-1: 更新已知 Leader 的 id + term（Raft 层收到更高 term 的 AppendEntries 时调用）
+    pub fn update_known_leader(&self, leader_id: NodeId, term: u64) {
+        let mut lid = self.leader_id.write();
+        let mut kt = self.known_leader_term.write();
+        // 只接受更新的 term（防止旧消息覆盖）
+        if term >= *kt {
+            *lid = Some(leader_id);
+            *kt = term;
+        }
+    }
+
+    /// 当前已知 Leader term
+    pub fn known_leader_term(&self) -> u64 {
+        *self.known_leader_term.read()
+    }
+
     pub fn is_local_leader(&self) -> bool {
+        // P2-1: 优先用 hook.is_leader()（实时读 coordinator role，反映选举结果）
+        // 只有多节点模式 hook 是 RaftReplicationHook 时才走它；
+        // 单节点模式 hook 是 NoopReplicationHook（is_leader 恒 true），leader_id 为 None → true
         let leader = *self.leader_id.read();
         match leader {
             None => true, // 单节点：自己即 Leader
-            Some(id) => id == self.config.local_id,
+            Some(id) => {
+                // 多节点：用 hook 实时判断（coordinator role 随选举更新）
+                id == self.config.local_id && self.hook.is_leader()
+            }
         }
     }
 

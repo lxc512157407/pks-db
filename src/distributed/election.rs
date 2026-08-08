@@ -182,6 +182,9 @@ impl ElectionManager {
     /// 通常由 `tick()` 在 election timeout 后自动调用。
     /// 测试中可直接调用以模拟故障切换。
     pub fn start_election(&self) {
+        // P3 Pre-Vote（规划中）：完整 Pre-Vote 需扩展 RequestVote 协议（加 pre_vote 标记
+        // + try_vote 不改 voted_for 的分支），当前仅做正式选举。
+        // TODO: 加 pre_vote: bool 到 RequestVoteRequest + transport 序列化 + handle_request_vote 分支
         let term = self.coordinator.current_term() + 1;
 
         tracing::info!(

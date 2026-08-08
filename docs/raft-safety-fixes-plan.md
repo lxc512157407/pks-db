@@ -14,13 +14,13 @@
 
 | 优先级 | 问题 | 后果 | 改动量 | 状态 |
 |:---|:---|:---|:---|:---|
-| **P0** | #1 Election Restriction | 已提交数据被覆盖丢失 | 4处 | 待修 |
-| **P0** | #2 Figure 8 noop + term检查 | 旧term条目复活 | 3处+序列化 | 待修 |
-| **P1** | #3 Truncate分叉后缀 | 日志分叉不修复、双重apply | 1处 | 待修 |
-| **P1** | #4 Snapshot回退 | 落后副本永远追不上 | 4处+新字段 | 待修 |
-| **P2** | #5 Stale Leader Read | 分区后返回过期数据 | leader_id改term感知 | 待修 |
-| **P2** | #6 Client Dedup | 重试重复写入 | 序列化兼容(大) | 待修 |
-| **P3** | #7 Pre-Vote | 可用性抖动 | 新机制 | 待修 |
+| **P0** | #1 Election Restriction | 已提交数据被覆盖丢失 | 4处 | ✅ f0b7000d |
+| **P0** | #2 Figure 8 noop + term检查 | 旧term条目复活 | 3处+序列化 | ✅ f0b7000d |
+| **P1** | #3 Truncate分叉后缀 | 日志分叉不修复、双重apply | 1处 | ✅ f0b7000d |
+| **P1** | #4 Snapshot回退 | 落后副本永远追不上 | 4处+新字段 | ✅ 002d2f32 |
+| **P2** | #5 Stale Leader Read | 分区后返回过期数据 | leader_id改term感知 | ✅ 本轮 |
+| **P2** | #6 Client Dedup | 重试重复写入 | 序列化兼容(大) | ⏸ DSQP层已有IdempotencyCache去重, Raft层不重复做 |
+| **P3** | #7 Pre-Vote | 可用性抖动 | 新机制 | ⏸ 需协议扩展(RequestVote加pre_vote标记), 待后续 |
 
 ---
 
