@@ -273,6 +273,14 @@ impl RaftStateMachine for ParallelApplier {
     applied_term: AtomicU64,
     /// 已应用的 index（原子，单调递增）
     applied_index: AtomicU64,
+    /// 已应用 index 集合——精确去重，支持乱序/并发 apply。
+    ///
+    /// `applied_index`（高水位）只能防止"重放已 apply 的最大 index"，
+    /// 但并发 replicate_batch 会乱序 apply（index=6 的线程先于 index=2 的线程完成），
+    /// 导致 `2 <= 6` 误判 → entry@2 被静默跳过 = 数据丢失。
+    /// HashSet 确保每个 index 恰好 apply 一次，不依赖顺序。
+    /// restore_snapshot 时清空（快照已含全部状态，旧 set 作废）。
+    applied_indices: parking_lot::Mutex<std::collections::HashSet<u64>>,
     /// 缓存失效回调（Phase 2 分布式缓存中毒修复）。
     ///
     /// 当 DML 经 Raft apply 时（Leader 本地 apply + Follower 复制 apply 都走
@@ -311,6 +319,7 @@ impl PksDbStateMachine {
             storage,
             applied_term: AtomicU64::new(0),
             applied_index: AtomicU64::new(0),
+            applied_indices: parking_lot::Mutex::new(std::collections::HashSet::new()),
             invalidate_hook: parking_lot::Mutex::new(None),
             shard_config_hook: parking_lot::Mutex::new(None),
             table_generations: parking_lot::Mutex::new(None),
@@ -362,6 +371,8 @@ impl PksDbStateMachine {
     pub fn restore_applied(&self, pos: AppliedPosition) {
         self.applied_term.store(pos.term, Ordering::SeqCst);
         self.applied_index.store(pos.index, Ordering::SeqCst);
+        // 快照恢复后，旧 applied_indices 全部作废（快照已含全部状态）
+        self.applied_indices.lock().clear();
     }
 
     /// 从本地 WAL 日志重放恢复状态
@@ -575,21 +586,27 @@ impl PksDbStateMachine {
 
 impl RaftStateMachine for PksDbStateMachine {
     fn apply(&self, entry: &RaftLogEntry) -> PksResult<()> {
-        // 防止重复 apply（幂等保护）
-        let current_index = self.applied_index.load(Ordering::SeqCst);
-        if entry.index <= current_index {
-            tracing::debug!(
-                index = entry.index,
-                current = current_index,
-                "跳过已 Apply 的日志条目（幂等保护）"
-            );
-            return Ok(());
+        // 防止重复 apply（精确去重）。
+        //
+        /// 此前用高水位 `entry.index <= applied_index` 判重，在并发 replicate_batch
+        /// 场景下会误杀：index=6 的线程先 apply 后，index=2 的线程发现 `2 <= 6`
+        /// 就静默跳过 → 数据丢失。改用 HashSet 精确记录每个已 apply 的 index，
+        /// 与 apply 顺序无关（CheckPoint/CLR 等空 op 也记录，防重复消耗）。
+        {
+            let mut applied = self.applied_indices.lock();
+            if !applied.insert(entry.index) {
+                tracing::debug!(
+                    index = entry.index,
+                    "跳过已 Apply 的日志条目（幂等保护）"
+                );
+                return Ok(());
+            }
         }
 
         // Apply WalEntry 到存储引擎
         self.apply_wal_entry(&entry.wal_entry)?;
 
-        // 更新 last_applied
+        // 更新 last_applied（高水位，仍用于 snapshot/restore 的快位置）
         self.applied_term.store(entry.term, Ordering::SeqCst);
         self.applied_index.store(entry.index, Ordering::SeqCst);
 

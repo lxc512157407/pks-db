@@ -783,6 +783,10 @@ mod tests {
             trace_id: None,
             ip: None,
             extend: None,
+            old_value: None,
+            new_value: None,
+            prev_hash: None,
+            record_type: "audit".into(),
         }
     }
 
@@ -799,6 +803,10 @@ mod tests {
             trace_id: Some("trace-xyz".into()),
             ip: Some("10.0.0.1".into()),
             extend: Some(serde_json::json!({"session": "abc"})),
+            old_value: None,
+            new_value: None,
+            prev_hash: None,
+            record_type: "audit".into(),
         };
         let json = serde_json::to_string(&e).unwrap();
         let back: AuditEntry = serde_json::from_str(&json).unwrap();
@@ -832,6 +840,8 @@ mod tests {
                 trace_id: None,
                 ip: None,
                 extend: None,
+                old_value: None,
+                new_value: None,
             },
         )
         .unwrap();

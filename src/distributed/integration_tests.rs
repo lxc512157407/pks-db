@@ -458,8 +458,8 @@ fn three_node_majority_replication() {
     let result = c1.replicate_batch(entries, AckLevel::Majority).unwrap();
 
     assert_eq!(result.len(), 3);
-    // Leader commit_index 应推进到 3
-    assert_eq!(c1.commit_index(), 3);
+    // Leader commit_index 应推进到 4（Figure 8 noop 占 index 1 + 3 条数据 = last_index=4）
+    assert_eq!(c1.commit_index(), 4);
 
     // Leader 数据已写入
     assert_eq!(s1.count("users").unwrap(), 3);
@@ -506,7 +506,8 @@ fn leader_election_after_leader_failure() {
     // 写入一些数据
     let entry = WalEntry::new(1, 0, 0, WalOpType::Insert, "t".into(), 1, vec![]);
     c1.replicate_batch(vec![entry], AckLevel::Majority).unwrap();
-    assert_eq!(c1.commit_index(), 1);
+    // Figure 8 noop 占 index 1 + 1 条数据(index 2) → commit_index=2
+    assert_eq!(c1.commit_index(), 2);
 
     // Node 1 故障：注入失败
     t1.inject_failure();
@@ -515,11 +516,13 @@ fn leader_election_after_leader_failure() {
     c2.become_candidate(2);
 
     // Node 2 广播 RequestVote
+    // last_log_index 必须用 next_log_index-1（实际日志末尾），不是 commit_index
+    // （Follower 收到条目但 leader_commit 尚未追上时 commit_index 落后于实际日志）
     let vote_req = RequestVoteRequest {
         shard_id: 0,
         term: 2,
         candidate_id: NodeId::new(2),
-        last_log_index: c2.commit_index(),
+        last_log_index: c2.next_log_index().saturating_sub(1),
         last_log_term: 1,
         pre_vote: false,
     };
@@ -556,19 +559,21 @@ fn network_partition_leader_isolation() {
     // Leader 写入数据（Majority 已复制到多数派）
     let entry = WalEntry::new(1, 0, 0, WalOpType::Insert, "t".into(), 1, vec![]);
     c1.replicate_batch(vec![entry], AckLevel::Majority).unwrap();
-    assert_eq!(c1.commit_index(), 1);
+    // Figure 8 noop 占 index 1 + 1 条数据(index 2) → commit_index=2
+    assert_eq!(c1.commit_index(), 2);
 
     // ─── 1. 模拟分区：Node1（Leader）对所有 Follower 不可达 ───
     t1.inject_failure();
 
     // ─── 2. 等待选举超时，剩余多数派选出新 Leader ───
-    // Node2 发起选举（term=2，日志比 Node1 一样新：commit_index=1）
+    // Node2 发起选举（term=2）
     c2.become_candidate(2);
+    // last_log_index 必须用 next_log_index-1（实际日志末尾），不是 commit_index
     let vote_req = RequestVoteRequest {
         shard_id: 0,
         term: 2,
         candidate_id: NodeId::new(2),
-        last_log_index: c2.commit_index(),
+        last_log_index: c2.next_log_index().saturating_sub(1),
         last_log_term: 1,
         pre_vote: false,
     };
@@ -628,8 +633,8 @@ fn follower_apply_in_order() {
         .collect();
     c1.replicate_batch(entries, AckLevel::Majority).unwrap();
 
-    // Leader commit_index 推进到 5
-    assert_eq!(c1.commit_index(), 5);
+    // Leader commit_index 推进到 6（Figure 8 noop 占 index 1 + 5 条数据 = last_index=6）
+    assert_eq!(c1.commit_index(), 6);
 
     // Leader 数据已写入
     assert_eq!(s1.count("orders").unwrap(), 5);

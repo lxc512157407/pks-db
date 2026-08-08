@@ -882,18 +882,64 @@ impl ReplicationCoordinator {
             .filter(|pid| !peers_need_snapshot.contains(pid))
             .collect();
 
-        // 并行发送给所有 Follower（使用 std::thread::scope，避免 rayon 依赖）
+        // 并行发送给所有 Follower（带 per-peer 重试：日志不匹配时降 next_index 重发）
         let majority = self.config.read().replication.majority();
-
         let transport_ref = &self.transport;
+
         let results: Vec<(NodeId, Result<AppendEntriesResponse, TransportError>)> =
             std::thread::scope(|s| {
                 let handles: Vec<_> = peers_ae
                     .iter()
                     .map(|&peer_id| {
-                        let req_clone = request.clone();
+                        let req_owned = request.clone();
                         s.spawn(move || {
-                            let resp = transport_ref.append_entries(peer_id, req_clone);
+                            // per-peer 重试循环：Follower 拒绝时降 next_index 退后重发，
+                            // 直到 Follower 接受或退到 prev_log_index=0（从头重传）。
+                            let mut resp = transport_ref.append_entries(peer_id, req_owned.clone());
+                            let mut retries = 0;
+                            while retries < entries.len() + 2 {
+                                match &resp {
+                                    Ok(r) if !r.success => {
+                                        // Follower 日志不匹配，降 next_index 重试
+                                        let prev_idx = {
+                                            let inner = self.inner.lock();
+                                            let ni = inner.next_index.get(&peer_id).copied().unwrap_or(1);
+                                            ni.saturating_sub(1)
+                                        };
+                                        // 如果已经退到 0 仍失败，放弃重试
+                                        if prev_idx == 0 && retries > 0 {
+                                            break;
+                                        }
+                                        self.decrement_next_index(peer_id);
+                                        let ni = {
+                                            let inner = self.inner.lock();
+                                            inner.next_index.get(&peer_id).copied().unwrap_or(1)
+                                        };
+                                        // 构造退后后的请求：prev_log_index = ni-1
+                                        let prev_log_index = ni.saturating_sub(1);
+                                        let prev_log_term = if prev_log_index == 0 {
+                                            0
+                                        } else if let Some(ref store) = self.log_store {
+                                            store.lock().term_for_index(prev_log_index).unwrap_or(term)
+                                        } else {
+                                            term // 内存模式回退
+                                        };
+                                        let retry_req = AppendEntriesRequest {
+                                            shard_id: req_owned.shard_id,
+                                            term: req_owned.term,
+                                            leader_id: req_owned.leader_id,
+                                            prev_log_index,
+                                            prev_log_term,
+                                            entries: entries.to_vec(),
+                                            leader_commit: req_owned.leader_commit,
+                                            leader_hlc_ts: req_owned.leader_hlc_ts,
+                                        };
+                                        resp = transport_ref.append_entries(peer_id, retry_req);
+                                        retries += 1;
+                                    }
+                                    _ => break,
+                                }
+                            }
                             (peer_id, resp)
                         })
                     })
@@ -923,10 +969,9 @@ impl ReplicationCoordinator {
                             majority,
                             "Follower ACK 成功"
                         );
-                    } else {
-                        // Follower 日志不匹配，降低 next_index 重试
-                        self.decrement_next_index(peer_id);
                     }
+                    // success=false 的 Follower 已在 per-peer 重试循环中尽力追齐，
+                    // 仍失败则跳过（heartbeat 会后续补齐）。
                 }
                 Err(e) => {
                     tracing::warn!(peer = %peer_id, error = %e, "Follower 复制失败");
@@ -1070,8 +1115,12 @@ impl ReplicationCoordinator {
                     None => false,
                 }
             } else {
-                // 无 log_store（纯内存模式）：回退到原 index-only 检查
-                request.prev_log_index <= inner.commit_index
+                // 无 log_store（纯内存模式）：用 next_log_index 判定——
+                // next_log_index 是下一个预期 index，若 prev_log_index < next_log_index
+                // 说明该位置已被此前 AppendEntries 填充（内存模式按顺序 apply，
+                // 不保留 term 历史但保证 index 连续）。term 匹配性由 Leader 的
+                // current_term 保守保证（内存模式 batch 全用 current_term 构造）。
+                request.prev_log_index < inner.next_log_index
             }
         };
 
@@ -1085,11 +1134,12 @@ impl ReplicationCoordinator {
         // 3. 检查 prevLogIndex/prevLogTerm 匹配
         // 简化：如果 prev_log_index <= commit_index，视为匹配
         if !prev_ok {
+            let inner = self.inner.lock();
             return AppendEntriesResponse {
                 shard_id: request.shard_id,
-                term: self.inner.lock().current_term,
+                term: inner.current_term,
                 success: false,
-                match_index: self.inner.lock().commit_index,
+                match_index: inner.commit_index,
             };
         }
 
@@ -1142,11 +1192,17 @@ impl ReplicationCoordinator {
             request.entries.last().map(|e| e.index).unwrap_or(request.prev_log_index)
         };
 
-        // 5. 更新 commitIndex
+        // 5. 更新 commitIndex + next_log_index
         {
             let mut inner = self.inner.lock();
             if request.leader_commit > inner.commit_index {
                 inner.commit_index = request.leader_commit.min(match_index);
+            }
+            // 内存模式（无 log_store）下，next_log_index 不由 persist_entries 更新，
+            // 必须在此显式推进，否则后续 AppendEntries 的 prev_ok 检查
+            // （prev_log_index < next_log_index）永远失败 → 必须重试。
+            if match_index >= inner.next_log_index {
+                inner.next_log_index = match_index + 1;
             }
         }
 
@@ -1252,20 +1308,29 @@ impl ReplicationCoordinator {
         if term < inner.current_term {
             return false;
         }
+
+        // Election Restriction：候选人的日志至少与本机一样新
+        //
+        // 关键：必须在更新 current_term 之前捕获 my_last_term，
+        // 否则更新后的 current_term 会变成 candidate_term，
+        // 导致 memory 模式下 my_last_term 被高估 → 错误拒绝合法候选人。
+        let my_last_index = inner.next_log_index.saturating_sub(1);
+        let my_last_term = if let Some(ref store) = self.log_store {
+            store.lock().term_for_index(my_last_index).unwrap_or(0)
+        } else {
+            // 无 log_store（纯内存模式）：本机日志条目全由此前收到的
+            // AppendEntries 带入（其 term ≤ 更新前的 current_term），
+            // 用更新前的 current_term 作保守上界。
+            inner.current_term
+        };
+
+        // 更新任期（如果 Leader 的 term 更高）—— 在捕获 my_last_term 之后
         if term > inner.current_term {
             inner.current_term = term;
             inner.voted_for = None;
             inner.role = NodeRole::Follower;
         }
 
-        // Election Restriction：候选人的日志至少与本机一样新
-        let my_last_index = inner.next_log_index.saturating_sub(1);
-        let my_last_term = if let Some(ref store) = self.log_store {
-            store.lock().term_for_index(my_last_index).unwrap_or(0)
-        } else {
-            // 无 log_store（纯内存模式）：用 current_term 作保守估计
-            inner.current_term
-        };
         let log_up_to_date = (cand_last_term, cand_last_index) >= (my_last_term, my_last_index);
         if !log_up_to_date {
             tracing::warn!(

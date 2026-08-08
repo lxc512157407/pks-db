@@ -9,7 +9,7 @@
 use crate::crypto::big_int::U256;
 use crate::crypto::ec::Sm2Curve;
 use crate::crypto::rng;
-use crate::crypto::sm2::{Sm2KeyPair, Sm2Signature, compute_za};
+use crate::crypto::sm2::{Sm2KeyPair, Sm2Signature, compute_za, DEFAULT_ID};
 use crate::crypto::sm3::Sm3Hash;
 use crate::crypto::sm9::{Sm9MasterKey, sm9_wrap};
 use crate::error::PksResult;
@@ -24,8 +24,7 @@ pub(super) fn batch_sign_impl(
     messages: &[&[u8]],
 ) -> PksResult<Vec<Sm2Signature>> {
     let curve = Sm2Curve::params();
-    let default_id = b"1234567890ABCDEF";
-    let za = compute_za(&sm2_keypair.public_key, default_id)?;
+    let za = compute_za(&sm2_keypair.public_key, DEFAULT_ID)?;
 
     // 预计算每条消息的哈希值 e（SM3(za || msg)），GPU 阶段需要
     let e_values: Vec<U256> = messages

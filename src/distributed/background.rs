@@ -27,32 +27,45 @@
 //! GroupCommitWal thread  → 后台 fsync（已有，不动）
 //! ```
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::election::ElectionManager;
 use super::replication::ReplicationCoordinator;
 
+/// 后台线程停止标志。`start_background_tasks` 返回 `Arc<AtomicBool>`，
+/// 调用方 `store(true)` 即可让 heartbeat + election 线程在下一次循环退出。
+/// 测试中 Drop guard 会自动停止，防止永生线程泄漏导致资源耗尽。
+pub type StopFlag = Arc<AtomicBool>;
+
 /// 启动所有分布式后台任务（专用线程，立即返回）
 ///
-/// 内部 spawn 两个专用 std::thread（heartbeat + election tick），各自无限循环。
-/// 调用方无需 await——这个方法立即返回，线程在后台运行。
+/// 内部 spawn 两个专用 std::thread（heartbeat + election tick），各自循环直到
+/// 返回的 `StopFlag` 被设为 true。调用方无需 await——这个方法立即返回，
+/// 线程在后台运行。
 pub fn start_background_tasks(
     coordinator: Arc<ReplicationCoordinator>,
     election_manager: Arc<ElectionManager>,
     heartbeat_interval: Duration,
     tick_interval: Duration,
-) {
+) -> StopFlag {
+    let stop = Arc::new(AtomicBool::new(false));
+
     let coord = coordinator.clone();
+    let stop_hb = stop.clone();
     std::thread::Builder::new()
         .name("pks-heartbeat".into())
-        .spawn(move || heartbeat_loop(coord, heartbeat_interval))
+        .spawn(move || heartbeat_loop(coord, heartbeat_interval, stop_hb))
         .expect("heartbeat thread spawn 失败");
 
+    let stop_el = stop.clone();
     std::thread::Builder::new()
         .name("pks-election-tick".into())
-        .spawn(move || election_tick_loop(election_manager, tick_interval))
+        .spawn(move || election_tick_loop(election_manager, tick_interval, stop_el))
         .expect("election tick thread spawn 失败");
+
+    stop
 }
 
 /// Multi-Raft：为每个 shard 各起 heartbeat + election tick 线程（per-shard 独立选举）。
@@ -62,30 +75,36 @@ pub fn start_background_tasks(
 /// 只发 shard A 的 heartbeat。
 ///
 /// 线程数 = shard_count × 2。默认 4 shard = 8 线程，生产可接受。
+/// 返回的 `StopFlag` 为 true 时所有 shard 的线程同步退出。
 pub fn start_background_tasks_multi_shard(
     shards: Vec<(Arc<ReplicationCoordinator>, Arc<ElectionManager>)>,
     heartbeat_interval: Duration,
     tick_interval: Duration,
-) {
+) -> StopFlag {
+    let stop = Arc::new(AtomicBool::new(false));
     for (idx, (coord, election)) in shards.into_iter().enumerate() {
         let hb_coord = coord.clone();
+        let stop_hb = stop.clone();
         std::thread::Builder::new()
             .name(format!("pks-heartbeat-shard{idx}"))
-            .spawn(move || heartbeat_loop(hb_coord, heartbeat_interval))
+            .spawn(move || heartbeat_loop(hb_coord, heartbeat_interval, stop_hb))
             .expect("heartbeat thread spawn 失败");
 
+        let stop_el = stop.clone();
         std::thread::Builder::new()
             .name(format!("pks-election-shard{idx}"))
-            .spawn(move || election_tick_loop(election, tick_interval))
+            .spawn(move || election_tick_loop(election, tick_interval, stop_el))
             .expect("election tick thread spawn 失败");
     }
+    stop
 }
 
 /// Heartbeat 循环（专用线程，阻塞运行）
 ///
 /// 仅 Leader 发送心跳。每个间隔发送一次 AppendEntries(entries=[])。
-fn heartbeat_loop(coordinator: Arc<ReplicationCoordinator>, interval_duration: Duration) {
-    loop {
+/// `stop` 为 true 时退出循环。
+fn heartbeat_loop(coordinator: Arc<ReplicationCoordinator>, interval_duration: Duration, stop: StopFlag) {
+    while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(interval_duration);
 
         // 只有 Leader 发送 heartbeat
@@ -116,8 +135,8 @@ fn heartbeat_loop(coordinator: Arc<ReplicationCoordinator>, interval_duration: D
 /// - Follower: 检查 election timeout 是否过期
 /// - Candidate: 检查选举是否超时
 /// - Leader: 无需操作
-fn election_tick_loop(election_manager: Arc<ElectionManager>, interval_duration: Duration) {
-    loop {
+fn election_tick_loop(election_manager: Arc<ElectionManager>, interval_duration: Duration, stop: StopFlag) {
+    while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(interval_duration);
 
         let state = election_manager.tick();
@@ -161,7 +180,7 @@ mod tests {
 
         // start_background_tasks 内部 spawn 专用线程并立即返回。
         // 这里只验证它不 panic + 线程启动后能在 200ms 内选举出 Leader。
-        start_background_tasks(
+        let stop = start_background_tasks(
             coordinator.clone(),
             election_manager.clone(),
             Duration::from_millis(50),
@@ -172,5 +191,8 @@ mod tests {
 
         let stats = coordinator.stats();
         assert!(stats.role.is_leader(), "单节点应为 Leader");
+
+        // 停止后台线程，防止永生线程泄漏导致全量测试时资源耗尽
+        stop.store(true, Ordering::Relaxed);
     }
 }

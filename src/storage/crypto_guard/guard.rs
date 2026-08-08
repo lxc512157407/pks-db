@@ -86,7 +86,23 @@ impl CryptoGuard {
     /// KDF 包含全零块检测，比单轮 SM3 更安全（防 hash-to-all-zero 退化）。
     pub fn from_seed(seed: &[u8]) -> PksResult<Self> {
         let sm2_priv = crate::crypto::kdf::kdf(&[seed, b"sm2"].concat(), 32)?;
-        let sm9_priv = crate::crypto::kdf::kdf(&[seed, b"sm9"].concat(), 32)?;
+        let sm9_priv_raw = crate::crypto::kdf::kdf(&[seed, b"sm9"].concat(), 32)?;
+        // KDF 输出是 256 位，可能 ≥ SM9 曲线阶数 n。
+        // from_private_key 会拒绝 ks ≥ n，导致确定性种子不稳定失败。
+        // 按 GM/T 0044 约束 ks ∈ [1, n-1]：mod (n-1) 后 +1，保证非零且在域内。
+        let sm9_priv = {
+            use crate::crypto::big_int::{U256, U512};
+            use crate::crypto::ec::Sm9Curve;
+            let ks = U256::from_bytes_be(&sm9_priv_raw)?;
+            let curve = Sm9Curve::params();
+            let n = &curve.n;
+            // ks mod (n-1) → [0, n-2]，+1 → [1, n-1]
+            let n_minus_1 = n.sub_mod(&U256::ONE, n);
+            let ks_u512 = U512::from_u256(U256::ZERO, ks);
+            let (_, remainder) = ks_u512.div_rem(&n_minus_1);
+            let ks_valid = remainder.add_mod(&U256::ONE, n);
+            ks_valid.to_bytes_be().to_vec()
+        };
         let sm9_master = Sm9MasterKey::from_private_key(&sm9_priv)?;
         let key_ring = Self::new_key_ring(0, &sm9_master);
         Ok(Self {
@@ -269,7 +285,21 @@ impl CryptoGuard {
         key_length: usize,
     ) -> PksResult<Vec<(Vec<u8>, Vec<u8>)>> {
         self.batch_wrap_key_versioned(user_ids, key_length)
-            .map(|items| items.into_iter().map(|(key, enc, _)| (key, enc)).collect())
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|(key, versioned_enc, _)| {
+                        // batch_wrap_key_versioned 在封装前加了 4 字节版本头，
+                        // 此公共 API 返回纯封装数据（剥离版本头，保持 SM9 标准 65 字节）。
+                        let enc = if versioned_enc.len() >= KEY_VERSION_HEADER_SIZE {
+                            versioned_enc[KEY_VERSION_HEADER_SIZE..].to_vec()
+                        } else {
+                            versioned_enc
+                        };
+                        (key, enc)
+                    })
+                    .collect()
+            })
     }
 
     // 三元组（key, versioned_encapsulation, version）为一次性包装输出，语义紧凑不宜拆

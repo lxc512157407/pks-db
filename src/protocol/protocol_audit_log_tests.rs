@@ -31,6 +31,10 @@ fn audit_entry_full_serde_roundtrip() {
         trace_id: Some("trace-xyz".into()),
         ip: Some("10.0.0.1".into()),
         extend: Some(json!({"session": "abc", "meta": [1, 2, 3]})),
+        old_value: None,
+        new_value: None,
+        prev_hash: None,
+        record_type: "audit".into(),
     };
     let s = serde_json::to_string(&e).unwrap();
     let back: AuditEntry = serde_json::from_str(&s).unwrap();
@@ -74,6 +78,10 @@ fn audit_entry_extend_skip_serializing_when_none() {
         trace_id: None,
         ip: None,
         extend: None,
+        old_value: None,
+        new_value: None,
+        prev_hash: None,
+        record_type: "audit".into(),
     };
     let s = serde_json::to_string(&e).unwrap();
     assert!(
@@ -100,6 +108,10 @@ fn audit_entry_extend_with_complex_json() {
         trace_id: None,
         ip: None,
         extend: Some(extend.clone()),
+        old_value: None,
+        new_value: None,
+        prev_hash: None,
+        record_type: "audit".into(),
     };
     let s = serde_json::to_string(&e).unwrap();
     let back: AuditEntry = serde_json::from_str(&s).unwrap();
@@ -125,6 +137,8 @@ fn global_shim_audit_does_not_panic_in_degraded_mode() {
             trace_id: None,
             ip: None,
             extend: None,
+            old_value: None,
+            new_value: None,
         },
     );
     // 降级模式下查询返回空、count 为 0（无 storage）
@@ -157,6 +171,8 @@ fn audit_input_with_extend_field() {
         trace_id: Some("trace-1"),
         ip: Some("192.168.1.1"),
         extend: Some(&extra),
+        old_value: None,
+        new_value: None,
     };
     // 构造成功即可（degraded 模式 audit 不落表）
     audit("test-extend", input);

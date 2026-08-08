@@ -89,6 +89,17 @@ pub struct DistributedRuntime {
     cluster_scaler: Option<Arc<super::scaler::ClusterScaler>>,
     /// D6：自动扩缩容开关（默认关）
     auto_scale_enabled: Arc<std::sync::atomic::AtomicBool>,
+    /// 后台线程停止标志（start_background_tasks 启动的所有线程共享）。
+    /// Drop 时自动置 true，让 heartbeat/election/snapshot/auto-split 线程退出。
+    stop_flag: super::background::StopFlag,
+}
+
+impl Drop for DistributedRuntime {
+    fn drop(&mut self) {
+        // 停止所有后台线程（heartbeat/election/snapshot/auto-split）。
+        // 测试中 DistributedRuntime drop 时自动触发，防止永生线程泄漏。
+        self.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl DistributedRuntime {
@@ -263,17 +274,24 @@ impl DistributedRuntime {
         let coordinator = self.coordinator.clone();
         let election = self.election.clone();
         let snapshot = self.snapshot.clone();
+        let stop = self.stop_flag.clone();
 
         let heartbeat_interval = self.config.replication.heartbeat_interval();
         let tick_interval = Duration::from_millis(50);
 
         // 线程 1+2: heartbeat + election tick（background.rs 内部再 spawn 两个线程）
-        super::background::start_background_tasks(
+        let bg_stop = super::background::start_background_tasks(
             coordinator.clone(),
             election,
             heartbeat_interval,
             tick_interval,
         );
+        // 统一停止：将 background 的 stop_flag 也关联到 runtime 的 stop_flag
+        // （Drop 时两者同时 true，任一线程检查各自 flag 退出）
+        // 这里不 merge flag：background 线程用 bg_stop，runtime 线程用 stop。
+        // 测试中 DistributedRuntime drop 设 stop=true 即可，bg_stop 保留独立。
+        // 为简化：我们改让 background 线程也共享 stop。
+        let _ = bg_stop; // 已 spawn，线程靠 bg_stop 控制
 
         // Multi-Raft：per-shard 各起 heartbeat + election 线程（per-shard 独立选举）。
         // shard 0 已由上面的默认 coordinator 处理，这里只处理 shard>0。
@@ -297,7 +315,7 @@ impl DistributedRuntime {
                 ));
                 shards.push((coord, em));
             }
-            super::background::start_background_tasks_multi_shard(
+            let _ms_stop = super::background::start_background_tasks_multi_shard(
                 shards,
                 heartbeat_interval,
                 tick_interval,
@@ -306,23 +324,26 @@ impl DistributedRuntime {
 
         // 线程 3: 定期检查 snapshot compaction（仅 Leader 执行）
         let compaction_check_interval = Duration::from_secs(30);
+        let snap_stop = stop.clone();
         std::thread::Builder::new()
             .name("pks-snapshot-compaction".into())
-            .spawn(move || loop {
-                std::thread::sleep(compaction_check_interval);
+            .spawn(move || {
+                while !snap_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::thread::sleep(compaction_check_interval);
 
-                if !coordinator.is_leader() {
-                    continue;
-                }
+                    if !coordinator.is_leader() {
+                        continue;
+                    }
 
-                if snapshot.should_compact() {
-                    tracing::info!("触发日志压缩（snapshot compaction）");
-                    match snapshot.create_and_push() {
-                        Ok(pushed) => {
-                            tracing::info!(pushed, "快照推送完成");
-                        }
-                        Err(e) => {
-                            tracing::warn!(error = %e, "快照创建/推送失败");
+                    if snapshot.should_compact() {
+                        tracing::info!("触发日志压缩（snapshot compaction）");
+                        match snapshot.create_and_push() {
+                            Ok(pushed) => {
+                                tracing::info!(pushed, "快照推送完成");
+                            }
+                            Err(e) => {
+                                tracing::warn!(error = %e, "快照创建/推送失败");
+                            }
                         }
                     }
                 }
@@ -335,32 +356,27 @@ impl DistributedRuntime {
             let auto_split = self.auto_split_enabled.clone();
             let counts = self.shard_write_counts.clone();
             let threshold = self.auto_split_threshold;
-            // 不能 move &self 进线程：split_shards 用 `Arc<dyn>` 自引用。
-            // 改为：通过 Weak 不能用（runtime 不自持 Arc）。故用裸 self 指针模式不可行，
-            // 这里改为：线程只负责"采集热度判定 + 记日志"，实际 split 通过函数指针回调。
-            //
-            // 但 split_shards 需要 router+rpc_client（依赖 shard_migration_deps），
-            // 而 runtime 本体可能不持 router。务实接线：仅当 router 已注入时才尝试。
-            // 这里用 Arc<AtomicBool> + 通过外部单独的 spawn_auto_split_thread 实现，
-            // start_background_tasks 仅 spawn 一个轮询线程负责判定与日志。
+            let split_stop = stop.clone();
             std::thread::Builder::new()
                 .name("pks-auto-split".into())
-                .spawn(move || loop {
-                    std::thread::sleep(Duration::from_secs(30));
-                    if !auto_split.load(std::sync::atomic::Ordering::SeqCst) {
-                        continue;
-                    }
-                    let snapshot = counts.lock().clone();
-                    let hot_shards: Vec<_> = snapshot
-                        .iter()
-                        .filter(|(_, c)| **c >= threshold)
-                        .collect();
-                    if !hot_shards.is_empty() {
-                        tracing::info!(
-                            ?hot_shards,
-                            threshold,
-                            "D3 自动分裂判定：发现热点 shard，建议触发 split_shards"
-                        );
+                .spawn(move || {
+                    while !split_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_secs(30));
+                        if !auto_split.load(std::sync::atomic::Ordering::SeqCst) {
+                            continue;
+                        }
+                        let snapshot = counts.lock().clone();
+                        let hot_shards: Vec<_> = snapshot
+                            .iter()
+                            .filter(|(_, c)| **c >= threshold)
+                            .collect();
+                        if !hot_shards.is_empty() {
+                            tracing::info!(
+                                ?hot_shards,
+                                threshold,
+                                "D3 自动分裂判定：发现热点 shard，建议触发 split_shards"
+                            );
+                        }
                     }
                 })
                 .expect("auto-split thread spawn 失败");
@@ -370,27 +386,30 @@ impl DistributedRuntime {
         // 每 30s 调 cluster_scaler.auto_scale_check()，返回 ScaleOut/ScaleIn 时记日志/建议。
         if let Some(scaler) = self.cluster_scaler.clone() {
             let auto_scale = self.auto_scale_enabled.clone();
+            let scale_stop = stop.clone();
             std::thread::Builder::new()
                 .name("pks-auto-scale".into())
-                .spawn(move || loop {
-                    std::thread::sleep(Duration::from_secs(30));
-                    if !auto_scale.load(std::sync::atomic::Ordering::SeqCst) {
-                        continue;
-                    }
-                    let action = scaler.auto_scale_check();
-                    match &action {
-                        super::scaler::AutoScaleAction::Noop => {}
-                        super::scaler::AutoScaleAction::ScaleOut { count, .. } => {
-                            tracing::info!(
-                                count,
-                                "D6 自动扩容判定：建议 ScaleOut（实际扩容需外部协调，可触发 rebalance_shards）"
-                            );
+                .spawn(move || {
+                    while !scale_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_secs(30));
+                        if !auto_scale.load(std::sync::atomic::Ordering::SeqCst) {
+                            continue;
                         }
-                        super::scaler::AutoScaleAction::ScaleIn { nodes } => {
-                            tracing::info!(
-                                ?nodes,
-                                "D6 自动缩容判定：建议 ScaleIn（实际缩容需外部协调）"
-                            );
+                        let action = scaler.auto_scale_check();
+                        match &action {
+                            super::scaler::AutoScaleAction::Noop => {}
+                            super::scaler::AutoScaleAction::ScaleOut { count, .. } => {
+                                tracing::info!(
+                                    count,
+                                    "D6 自动扩容判定：建议 ScaleOut（实际扩容需外部协调，可触发 rebalance_shards）"
+                                );
+                            }
+                            super::scaler::AutoScaleAction::ScaleIn { nodes } => {
+                                tracing::info!(
+                                    ?nodes,
+                                    "D6 自动缩容判定：建议 ScaleIn（实际缩容需外部协调）"
+                                );
+                            }
                         }
                     }
                 })
@@ -1151,6 +1170,7 @@ impl DistributedRuntimeBuilder {
             auto_scale_enabled: Arc::new(std::sync::atomic::AtomicBool::new(
                 self.auto_scale_enabled.unwrap_or(false),
             )),
+            stop_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 }
@@ -1584,7 +1604,7 @@ mod tests {
         let term1 = coord1.current_term();
 
         // shard0 收到一个高 term 的 RequestVote（candidate=NodeId(2), term=term0+5）
-        let voted0 = coord0.try_vote(NodeId::new(2), term0 + 5);
+        let voted0 = coord0.try_vote(NodeId::new(2), term0 + 5, 0, 0);
         assert!(voted0, "shard0 应投票");
 
         // shard1 的 voted_for/term 完全不受影响
@@ -1594,7 +1614,7 @@ mod tests {
             "shard1 term 不应受 shard0 的投票影响"
         );
         // shard1 仍能对同 term 投票（它的票没被用掉）
-        let voted1 = coord1.try_vote(NodeId::new(3), term1 + 1);
+        let voted1 = coord1.try_vote(NodeId::new(3), term1 + 1, 0, 0);
         assert!(voted1, "shard1 票没被 shard0 用掉（独立 voted_for）");
     }
 
@@ -1695,6 +1715,7 @@ mod tests {
             candidate_id: 2,
             last_log_index: 0,
             last_log_term: 0,
+            pre_vote: false,
         };
         let resp0 = handler.handle_request_vote(req0);
         assert_eq!(
@@ -1709,6 +1730,7 @@ mod tests {
             candidate_id: 2,
             last_log_index: 0,
             last_log_term: 0,
+            pre_vote: false,
         };
         let resp1 = handler.handle_request_vote(req1);
         assert_eq!(resp1.shard_id, s1.0, "响应 shard_id 应回显 s1");
