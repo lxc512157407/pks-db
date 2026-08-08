@@ -17,6 +17,7 @@ pub mod columnar_store;
 pub mod core;
 pub mod crdt;
 pub mod crdt_merge;
+#[cfg(feature = "crypto-gm")]
 pub mod crypto_guard;
 pub mod diskann;
 pub mod field_index;
@@ -70,6 +71,7 @@ pub use auto_embed::{
 };
 pub use bitcask_backend::BitcaskBackend;
 pub use bloom::{BloomFilter, FieldBloomFilters};
+#[cfg(feature = "crypto-gm")]
 pub use crypto_guard::{CryptoGuard, IntegrityRecord, SM2_SIG_SIZE, SM3_HASH_SIZE};
 pub use diskann::{
     DiskAnnIndex, PqCodec, PqConfig, VamanaConfig, VamanaGraph, VectorIndexType, select_index_type,

@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use prost::Message as ProstMessage;
 
+#[cfg(feature = "crypto-gm")]
 use crate::distributed::node_auth::NodeAuthenticator;
 use crate::distributed::proto::*;
 use crate::distributed::transport::{
@@ -27,6 +28,15 @@ use crate::distributed::transport::{
     RequestVoteRequest, RequestVoteResponse, TransportError,
 };
 use crate::distributed::types::{ClusterConfig, NodeAddr, NodeId};
+
+/// 节点 SM9 认证器句柄类型。
+///
+/// crypto-gm 启用 = `Option<Arc<NodeAuthenticator>>`；关闭 = `Option<()>`（恒 None，
+/// 节点间签名验证/签名路径整体不编译）。None 语义两种情况一致。
+#[cfg(feature = "crypto-gm")]
+type NodeAuthOpt = Option<Arc<NodeAuthenticator>>;
+#[cfg(not(feature = "crypto-gm"))]
+type NodeAuthOpt = Option<()>;
 
 // gRPC 路径常量
 const PATH_APPEND_ENTRIES: &str = "/pksdb.raft.RaftService/AppendEntries";
@@ -94,7 +104,7 @@ pub struct GrpcTransport {
     /// RPC 超时
     timeout: Duration,
     /// P3：节点 SM9 认证器（None = 禁用节点签名，兼容现有单测）
-    node_auth: Option<Arc<NodeAuthenticator>>,
+    node_auth: NodeAuthOpt,
 }
 
 impl GrpcTransport {
@@ -133,6 +143,7 @@ impl GrpcTransport {
     }
 
     /// P3：注入 SM9 节点认证器（启用节点间签名验证）
+    #[cfg(feature = "crypto-gm")]
     pub fn with_auth(mut self, auth: Arc<NodeAuthenticator>) -> Self {
         self.node_auth = Some(auth);
         self
@@ -166,6 +177,7 @@ impl GrpcTransport {
             .post(&url)
             .header("content-type", "application/grpc")
             .header("te", "trailers");
+        #[cfg(feature = "crypto-gm")]
         if let Some(auth) = &self.node_auth {
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -253,7 +265,7 @@ pub struct RaftGrpcServer {
     handler: Arc<dyn RpcHandler>,
     listen_addr: SocketAddr,
     /// P3：节点 SM9 认证器（None = 禁用节点签名验证）
-    node_auth: Option<Arc<NodeAuthenticator>>,
+    node_auth: NodeAuthOpt,
 }
 
 impl RaftGrpcServer {
@@ -266,6 +278,7 @@ impl RaftGrpcServer {
     }
 
     /// P3：注入 SM9 节点认证器（验证入站 RPC 的节点签名）
+    #[cfg(feature = "crypto-gm")]
     pub fn with_node_auth(mut self, auth: Arc<NodeAuthenticator>) -> Self {
         self.node_auth = Some(auth);
         self
@@ -464,7 +477,7 @@ impl RpcHandler for CoordinatorRpcHandler {
 /// 处理 gRPC 请求
 async fn handle_grpc_request(
     handler: Arc<dyn RpcHandler>,
-    node_auth: Option<Arc<NodeAuthenticator>>,
+    node_auth: NodeAuthOpt,
     req: hyper::Request<hyper::body::Incoming>,
 ) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, hyper::Error> {
     use hyper::{Response, StatusCode};
@@ -474,9 +487,12 @@ async fn handle_grpc_request(
 
     // P3：SM9 节点签名 header 必须在 req.collect()（消费 body 所有权）之前取出，
     // 否则 req 被 move 后无法再读 headers。
+    #[cfg(feature = "crypto-gm")]
     let node_sig_header: Option<hyper::header::HeaderValue> = node_auth
         .as_ref()
         .and_then(|_| req.headers().get(HEADER_NODE_SIGNATURE).cloned());
+    #[cfg(not(feature = "crypto-gm"))]
+    let _ = &node_auth;
 
     // 收集请求体
     let body_bytes = match req.collect().await {
@@ -501,6 +517,7 @@ async fn handle_grpc_request(
     };
 
     // P3：SM9 节点签名验证（在路由到 handler 之前验签）
+    #[cfg(feature = "crypto-gm")]
     if let Some(auth) = node_auth.as_ref() {
         match node_sig_header.as_ref() {
             Some(header_val) => {

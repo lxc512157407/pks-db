@@ -21,6 +21,7 @@ pub trait GpuExecutor: Send + Sync {
     fn batch_insert_serialize(&self, input: &BatchInsertInput) -> BatchInsertResult;
 
     /// 批量聚合 reduce（SUM/MIN/MAX/COUNT）
+    #[cfg(feature = "gpu")]
     fn batch_reduce(&self, data: &[f32], op: super::reduce_gpu::ReduceOp) -> f32;
 }
 
@@ -44,6 +45,7 @@ impl GpuExecutor for CpuExecutor {
         batch_insert_serialize_cpu(input)
     }
 
+    #[cfg(feature = "gpu")]
     fn batch_reduce(&self, data: &[f32], op: super::reduce_gpu::ReduceOp) -> f32 {
         super::reduce_gpu::batch_reduce_cpu(data, op)
     }
@@ -204,6 +206,7 @@ impl GpuExecutorRouter {
 
     /// 批量聚合 reduce（带阈值路由）
     /// P4：>GPU_REDUCE_THRESHOLD 元素时走 GPU tree reduce
+    #[cfg(feature = "gpu")]
     pub fn batch_reduce_with_threshold(
         &self,
         data: &[f32],

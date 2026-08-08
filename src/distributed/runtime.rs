@@ -77,6 +77,7 @@ pub struct DistributedRuntime {
     /// Raft 持久化目录（split 时为新 shard 建 log/state 文件用）
     raft_dir: Option<std::path::PathBuf>,
     /// P3：节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
+    #[cfg(feature = "crypto-gm")]
     node_auth_config: Option<Arc<crate::distributed::node_auth::NodeAuthConfig>>,
 }
 
@@ -302,6 +303,7 @@ impl DistributedRuntime {
         };
 
         // 提前 clone 出 node_auth_config（Option<Arc>），避免 &self 逃逸到 'static 线程
+        #[cfg(feature = "crypto-gm")]
         let node_auth_config = self.node_auth_config.clone();
 
         std::thread::Builder::new()
@@ -320,6 +322,7 @@ impl DistributedRuntime {
                 };
                 rt.block_on(async move {
                     let mut server = RaftGrpcServer::new(handler, listen_addr);
+                    #[cfg(feature = "crypto-gm")]
                     if let Some(ref cfg) = node_auth_config {
                         server = server.with_node_auth(Arc::new(crate::distributed::node_auth::NodeAuthenticator::new(Arc::clone(cfg))));
                     }
@@ -567,6 +570,7 @@ pub struct DistributedRuntimeBuilder {
     /// 节点 RPC 客户端（split/rebalance 搬数据用）
     rpc_client: Option<Arc<dyn super::remote_backend::NodeRpcClient>>,
     /// P3：节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
+    #[cfg(feature = "crypto-gm")]
     node_auth_config: Option<Arc<crate::distributed::node_auth::NodeAuthConfig>>,
 }
 
@@ -648,6 +652,7 @@ impl DistributedRuntimeBuilder {
     }
 
     /// P3：注入节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
+    #[cfg(feature = "crypto-gm")]
     pub fn with_node_auth(mut self, config: Arc<crate::distributed::node_auth::NodeAuthConfig>) -> Self {
         self.node_auth_config = Some(config);
         self
@@ -870,6 +875,7 @@ impl DistributedRuntimeBuilder {
             shard_router: shard_router_opt.clone(),
             rpc_client: self.rpc_client.clone(),
             raft_dir: self.raft_dir.clone(),
+            #[cfg(feature = "crypto-gm")]
             node_auth_config: self.node_auth_config.clone(),
         }
     }

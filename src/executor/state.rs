@@ -137,7 +137,13 @@ pub struct DsqpExecutor {
     pub sandbox: std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>,
     /// A57/A58: 实例级国密加密守卫（替代全局 CRYPTO_GUARD static）
     /// from_env() 返回 Option<CryptoGuard>，None 表示未启用加密
+    ///
+    /// crypto-gm 关闭时 CryptoGuard 不编译，该字段退化为 `Option<()>` 占位
+    /// （永远为 None，完整性哈希路径跳过）。
+    #[cfg(feature = "crypto-gm")]
     pub(crate) crypto_guard: std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
+    #[cfg(not(feature = "crypto-gm"))]
+    pub(crate) crypto_guard: std::sync::Mutex<Option<()>>,
     /// A58: 最近一次 SM3 完整性哈希（实例级隔离）
     pub(crate) last_integrity_hash: std::sync::RwLock<[u8; 32]>,
     /// 权限系统（Plan 23 S23.0）：可选授权器。
@@ -254,10 +260,17 @@ impl DsqpExecutor {
             zset_view: RwLock::new(ZSetView::new()),
             saga_journal_dir: None,
             sandbox: std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new()),
-            crypto_guard: std::sync::Mutex::new(
-                crate::storage::crypto_guard::CryptoGuard::from_env()
-                    .expect("B2: CryptoGuard 配置非法，禁止静默降级为未启用状态"),
-            ),
+            crypto_guard: std::sync::Mutex::new({
+                #[cfg(feature = "crypto-gm")]
+                {
+                    crate::storage::crypto_guard::CryptoGuard::from_env()
+                        .expect("B2: CryptoGuard 配置非法，禁止静默降级为未启用状态")
+                }
+                #[cfg(not(feature = "crypto-gm"))]
+                {
+                    None
+                }
+            }),
             last_integrity_hash: std::sync::RwLock::new([0u8; 32]),
             // Plan 23 S23.0：默认未启用授权（非破坏）；HTTP/gRPC 边界通过 with_authorizer 注入
             authorizer: None,

@@ -58,6 +58,15 @@ pub(super) const MAX_BATCH_COUNT: usize = 1000;
 /// B39: 最大并发连接数（防止 Slowloris / 连接数 OOM）
 const MAX_CONCURRENT_CONNECTIONS: usize = 1024;
 
+/// SM9 用户认证器句柄类型。
+///
+/// crypto-gm 启用 = `Option<Arc<Sm9Authenticator>>`；关闭 = `Option<()>`（恒 None，
+/// SM9 认证路径整体不编译，请求全部走 API Key）。两种情况下 None 语义一致。
+#[cfg(feature = "crypto-gm")]
+pub(super) type Sm9AuthRef = Option<Arc<crate::auth::Sm9Authenticator>>;
+#[cfg(not(feature = "crypto-gm"))]
+pub(super) type Sm9AuthRef = Option<()>;
+
 // ── 访问记录辅助 ──────────────────────────────────────────────────────────────
 
 /// 从 HTTP 请求提取尝试访问的主体 ID（用于访问记录，认证前）。
@@ -122,6 +131,9 @@ pub async fn serve_http(
 
     // SM9 用户认证信任锚：从 PKS_SM9_MASTER_PUBLIC（hex 未压缩 master_public，258 hex=129 字节）加载。
     // 未配置 → None，SM9 请求直接 401（回退 API Key）。Arc 单例保证 ReplayWindow 跨请求生效。
+    //
+    // crypto-gm 关闭时 Sm9Authenticator 不编译，sm9_auth 恒为 None（SM9 认证整体不可用）。
+    #[cfg(feature = "crypto-gm")]
     let sm9_auth: Option<Arc<crate::auth::Sm9Authenticator>> =
         match std::env::var("PKS_SM9_MASTER_PUBLIC") {
             Ok(hex) => match crate::auth::Sm9Authenticator::from_master_public_hex(&hex) {
@@ -139,6 +151,8 @@ pub async fn serve_http(
                 None
             }
         };
+    #[cfg(not(feature = "crypto-gm"))]
+    let sm9_auth: Option<()> = None;
 
     // 铁律 20：从环境变量读取 API Key。非 loopback 监听默认必须认证。
     let api_key = std::env::var("PKS_SERVER_API_KEY").ok();
@@ -272,7 +286,7 @@ pub async fn handle_request<B>(
     limiter: &RateLimiter,
     client_addr: &str,
     auth_sessions: &crate::auth::session::SessionStore,
-    sm9_auth: &Option<Arc<crate::auth::Sm9Authenticator>>,
+    sm9_auth: &Sm9AuthRef,
 ) -> Result<Response<Full<Bytes>>, hyper::Error>
 where
     B: http_body_util::BodyExt + Send + Unpin,
@@ -292,10 +306,19 @@ where
     {
         // SM9 路径：访问记录（②凡到即记）在 dispatch_sm9 内部经统一钩子 registry 触发，
         // 覆盖认证前的 attempt + 各失败/成功分支（钩子实现 = AccessLogHook）。
-        return super::sm9_auth_middleware::dispatch_sm9(
-            req, server, sessions, api_key, limiter, client_addr, auth_sessions, sm9_auth,
-        )
-        .await;
+        // crypto-gm 关闭时 classify_auth 永不返回 Sm9，此分支不可达，故整体 cfg 掉。
+        #[cfg(feature = "crypto-gm")]
+        {
+            return super::sm9_auth_middleware::dispatch_sm9(
+                req, server, sessions, api_key, limiter, client_addr, auth_sessions, sm9_auth,
+            )
+            .await;
+        }
+        // crypto-gm 关闭：classify_auth 不会返回 Sm9，这里理论上不可达。
+        #[cfg(not(feature = "crypto-gm"))]
+        {
+            return Ok(unauthorized_response());
+        }
     }
 
     // ① 访问记录（非 SM9 路径）：认证前记录所有到达请求（含后续可能的认证失败/权限拒绝）
@@ -547,7 +570,14 @@ where
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            admin::crypto::handle_crypto_info()
+            #[cfg(feature = "crypto-gm")]
+            {
+                admin::crypto::handle_crypto_info()
+            }
+            #[cfg(not(feature = "crypto-gm"))]
+            {
+                Ok(not_found_response())
+            }
         }
         ("POST", "/api/crypto/sm3") => {
             if !check_auth(&req, api_key) {
@@ -556,7 +586,14 @@ where
             if !limiter.check(client_addr) {
                 return Ok(rate_limited_response());
             }
-            admin::crypto::handle_sm3(req).await
+            #[cfg(feature = "crypto-gm")]
+            {
+                admin::crypto::handle_sm3(req).await
+            }
+            #[cfg(not(feature = "crypto-gm"))]
+            {
+                Ok(not_found_response())
+            }
         }
         ("POST", "/api/crypto/sm4") => {
             if !check_auth(&req, api_key) {
@@ -565,7 +602,14 @@ where
             if !limiter.check(client_addr) {
                 return Ok(rate_limited_response());
             }
-            admin::crypto::handle_sm4(req).await
+            #[cfg(feature = "crypto-gm")]
+            {
+                admin::crypto::handle_sm4(req).await
+            }
+            #[cfg(not(feature = "crypto-gm"))]
+            {
+                Ok(not_found_response())
+            }
         }
         ("POST", "/api/crypto/sm2") => {
             if !check_auth(&req, api_key) {
@@ -574,13 +618,27 @@ where
             if !limiter.check(client_addr) {
                 return Ok(rate_limited_response());
             }
-            admin::crypto::handle_sm2(req).await
+            #[cfg(feature = "crypto-gm")]
+            {
+                admin::crypto::handle_sm2(req).await
+            }
+            #[cfg(not(feature = "crypto-gm"))]
+            {
+                Ok(not_found_response())
+            }
         }
         ("GET", "/api/crypto/sm9") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
-            admin::crypto::handle_sm9_info()
+            #[cfg(feature = "crypto-gm")]
+            {
+                admin::crypto::handle_sm9_info()
+            }
+            #[cfg(not(feature = "crypto-gm"))]
+            {
+                Ok(not_found_response())
+            }
         }
         // ============================================
         // 集群 / TransQL

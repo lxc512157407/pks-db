@@ -54,16 +54,18 @@ pub use thresholds::{
 // 类型定义
 pub use types::{
     BatchInsertInput, BatchInsertResult, Bm25BatchInput, Bm25BatchParams, ColumnFilterInput,
-    FilterOp, FilterValue, GpuDistanceResult, ScanFilterResult, Sm2MulResult, Sm9MulResult,
+    FilterOp, FilterValue, GpuDistanceResult, ScanFilterResult,
 };
+#[cfg(feature = "crypto-gm")]
+pub use types::{Sm2MulResult, Sm9MulResult};
 
 #[cfg(feature = "gpu")]
 pub use types::GpuContext;
 
 // 公共 API 函数
-pub use public_api::{
-    batch_bm25_score, batch_distance, batch_sm2_scalar_mul, batch_sm3_hash, batch_sm9_scalar_mul,
-};
+pub use public_api::{batch_bm25_score, batch_distance};
+#[cfg(feature = "crypto-gm")]
+pub use public_api::{batch_sm2_scalar_mul, batch_sm3_hash, batch_sm9_scalar_mul};
 
 #[cfg(feature = "gpu")]
 pub use public_api::batch_bm25_score_gpu;

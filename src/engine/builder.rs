@@ -64,7 +64,7 @@ pub struct PksDbBuilder {
     #[cfg(feature = "distributed")]
     cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
     /// P3：节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
-    #[cfg(feature = "distributed")]
+    #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
     node_auth_config: Option<Arc<crate::distributed::node_auth::NodeAuthConfig>>,
 }
 
@@ -100,7 +100,7 @@ impl PksDbBuilder {
             storage_config: crate::config::StorageConfig::default(),
             #[cfg(feature = "distributed")]
             cdc_manager: None,
-            #[cfg(feature = "distributed")]
+            #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
             node_auth_config: None,
         }
     }
@@ -136,7 +136,7 @@ impl PksDbBuilder {
             storage_config: crate::config::StorageConfig::default(),
             #[cfg(feature = "distributed")]
             cdc_manager: None,
-            #[cfg(feature = "distributed")]
+            #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
             node_auth_config: None,
         }
     }
@@ -248,7 +248,7 @@ impl PksDbBuilder {
     }
 
     /// P3：注入节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
-    #[cfg(feature = "distributed")]
+    #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
     pub fn with_node_auth(mut self, config: Arc<crate::distributed::node_auth::NodeAuthConfig>) -> Self {
         self.node_auth_config = Some(config);
         self
@@ -440,6 +440,7 @@ impl PksDbBuilder {
                 // 多节点：配置驱动自动启用 gRPC 传输（distributed feature 在 default 里）
                 use crate::distributed::grpc_transport::GrpcTransport;
                 let mut gt = GrpcTransport::new(&cluster_config);
+                #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
                 if let Some(ref cfg) = self.node_auth_config {
                     gt = gt.with_auth(Arc::new(crate::distributed::node_auth::NodeAuthenticator::new(Arc::clone(cfg))));
                 }
@@ -460,6 +461,7 @@ impl PksDbBuilder {
                 rt_builder = rt_builder.raft_dir(path.clone());
             }
             // P3：注入节点 SM9 认证配置
+            #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
             if let Some(ref cfg) = self.node_auth_config {
                 rt_builder = rt_builder.with_node_auth(Arc::clone(cfg));
             }

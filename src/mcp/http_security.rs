@@ -133,9 +133,18 @@ pub fn classify_auth<B>(req: &Request<B>) -> AuthMethod {
     if auth_header.is_empty() {
         return AuthMethod::None;
     }
-    if crate::auth::sm9_auth::is_sm9_authorization(auth_header) {
-        AuthMethod::Sm9
-    } else {
+    // crypto-gm 关闭时无 SM9 认证，所有非空头一律按 ApiKey 处理。
+    #[cfg(feature = "crypto-gm")]
+    {
+        if crate::auth::sm9_auth::is_sm9_authorization(auth_header) {
+            AuthMethod::Sm9
+        } else {
+            AuthMethod::ApiKey
+        }
+    }
+    #[cfg(not(feature = "crypto-gm"))]
+    {
+        let _ = auth_header;
         AuthMethod::ApiKey
     }
 }

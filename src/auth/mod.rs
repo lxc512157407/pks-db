@@ -34,7 +34,9 @@ pub mod principal_context;
 pub mod rbac;
 pub mod rls;
 pub mod session;
+#[cfg(feature = "crypto-gm")]
 pub mod sm9_auth;
+#[cfg(feature = "crypto-gm")]
 pub mod sm9_node;
 
 pub use leader_dml_hooks::{
@@ -53,7 +55,9 @@ pub use rbac::{
     RbacAuthorizer, Resource, Role, RoleRegistry,
 };
 pub use session::{DEFAULT_SESSION_TTL_SECS, Session, SessionStore};
+#[cfg(feature = "crypto-gm")]
 pub use sm9_auth::{ReplayWindow, Sm9Authenticator, canonical_request, sm3_hash};
+#[cfg(feature = "crypto-gm")]
 pub use sm9_node::{NodeIdentity, SignedNodeMessage};
 /// 行级安全（RLS）：多租户行过滤 + 越权拒绝。
 pub use rls::{RlsConfig, apply_rls_filters, is_rls_active};

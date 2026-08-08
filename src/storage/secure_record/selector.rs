@@ -2,8 +2,12 @@
 //!
 //! 默认选择 GmCryptoProvider（自研 SM4-GCM，已移除 gmcrypto-core 依赖）；
 //! 可用环境变量回退 internal-sm。
+//!
+//! crypto-gm 关闭时所有国密 Provider 均不可用，函数返回 None（明文透传）。
 
+#[cfg(feature = "crypto-gm")]
 use super::gmcrypto_provider::GmCryptoProvider;
+#[cfg(feature = "crypto-gm")]
 use super::internal_provider::InternalProvider;
 use super::provider::CryptoProvider;
 use std::sync::Arc;
@@ -13,12 +17,19 @@ pub type SharedCryptoProvider = Arc<dyn CryptoProvider>;
 
 /// 从环境变量创建生产 Provider。
 pub fn provider_from_env() -> Option<SharedCryptoProvider> {
-    if std::env::var("PKSDB_SECURE_RECORD").ok().as_deref() != Some("1") {
-        return None;
+    #[cfg(not(feature = "crypto-gm"))]
+    {
+        None
     }
-    match provider_name().as_str() {
-        "internal" => InternalProvider::from_env().map(arc_provider),
-        _ => GmCryptoProvider::from_env().map(arc_provider),
+    #[cfg(feature = "crypto-gm")]
+    {
+        if std::env::var("PKSDB_SECURE_RECORD").ok().as_deref() != Some("1") {
+            return None;
+        }
+        match provider_name().as_str() {
+            "internal" => InternalProvider::from_env().map(arc_provider),
+            _ => GmCryptoProvider::from_env().map(arc_provider),
+        }
     }
 }
 
@@ -30,12 +41,20 @@ pub fn provider_from_env() -> Option<SharedCryptoProvider> {
 ///
 /// provider 内部仍从环境变量读取密钥（PKSDB_SM4_KEY 等），与 provider_from_env 一致。
 pub fn provider_from_config(enable: bool, provider_name: &str) -> Option<SharedCryptoProvider> {
-    if !enable {
-        return None;
+    #[cfg(not(feature = "crypto-gm"))]
+    {
+        let _ = (enable, provider_name);
+        None
     }
-    match provider_name {
-        "internal" => InternalProvider::from_env().map(arc_provider),
-        _ => GmCryptoProvider::from_env().map(arc_provider),
+    #[cfg(feature = "crypto-gm")]
+    {
+        if !enable {
+            return None;
+        }
+        match provider_name {
+            "internal" => InternalProvider::from_env().map(arc_provider),
+            _ => GmCryptoProvider::from_env().map(arc_provider),
+        }
     }
 }
 
@@ -48,13 +67,24 @@ pub fn provider_from_config(enable: bool, provider_name: &str) -> Option<SharedC
 /// 铁律 16/17：迁移到 tests/ 后必须可访问，使用 `#[doc(hidden)] pub` 暴露给集成测试。
 #[doc(hidden)]
 pub fn provider_for_test(key: [u8; 16]) -> crate::error::PksResult<SharedCryptoProvider> {
-    Ok(arc_provider(InternalProvider::new_for_test(key)?))
+    #[cfg(not(feature = "crypto-gm"))]
+    {
+        // crypto-gm 关闭时无 Provider 实现，返回明确错误。
+        Err(crate::error::PksError::StorageError(
+            "crypto-gm feature 关闭，SecureRecord Provider 不可用".into(),
+        ))
+    }
+    #[cfg(feature = "crypto-gm")]
+    {
+        Ok(arc_provider(InternalProvider::new_for_test(key)?))
+    }
 }
 
 fn provider_name() -> String {
     std::env::var("PKSDB_CRYPTO_PROVIDER").unwrap_or_else(|_| "gmcrypto".to_string())
 }
 
+#[allow(dead_code)]
 fn arc_provider<T: CryptoProvider + 'static>(provider: T) -> SharedCryptoProvider {
     Arc::new(provider)
 }

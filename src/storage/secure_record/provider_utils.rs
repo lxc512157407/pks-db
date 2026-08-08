@@ -5,9 +5,8 @@
 //! 供 InternalProvider / GmCryptoProvider 复用（铁律 22：消除双 provider 重复）。
 
 use super::types::{ENC_SM4_GCM, EncryptedBlob};
-use crate::crypto::sm2::Sm2Signature;
-use crate::crypto::sm4::gcm;
 use crate::error::{PksError, PksResult};
+#[cfg(feature = "crypto-gm")]
 use crate::storage::CryptoGuard;
 
 /// SM4 密钥大小（128-bit）
@@ -33,6 +32,7 @@ pub fn load_sm4_key_from_env() -> Option<[u8; SM4_KEY_SIZE]> {
 
 /// 生成 12 字节 GCM nonce。
 /// A-81 S-1 fix: 返回 PksResult 传播 OS 随机源失败，不再 panic。
+#[cfg(feature = "crypto-gm")]
 pub fn generate_nonce() -> PksResult<[u8; SM4_NONCE_SIZE]> {
     let mut nonce = [0u8; SM4_NONCE_SIZE];
     fill_random(&mut nonce)?;
@@ -41,7 +41,9 @@ pub fn generate_nonce() -> PksResult<[u8; SM4_NONCE_SIZE]> {
 
 /// SM4-GCM 加密，返回 nonce + ciphertext + tag。
 /// A-81 S-1 fix: generate_nonce 返回 PksResult，通过 ? 传播 OS 随机源错误。
+#[cfg(feature = "crypto-gm")]
 pub fn sm4_gcm_encrypt(key: &[u8; 16], plaintext: &[u8], aad: &[u8]) -> PksResult<Vec<u8>> {
+    use crate::crypto::sm4::gcm;
     let nonce = generate_nonce()?;
     let (ciphertext, tag) = gcm::sm4_gcm_encrypt(key, &nonce, aad, plaintext)
         .ok_or_else(|| PksError::StorageError("SM4-GCM 明文超过长度上限".into()))?;
@@ -53,7 +55,9 @@ pub fn sm4_gcm_encrypt(key: &[u8; 16], plaintext: &[u8], aad: &[u8]) -> PksResul
 }
 
 /// SM4-GCM 解密，输入为 nonce + ciphertext + tag。
+#[cfg(feature = "crypto-gm")]
 pub fn sm4_gcm_decrypt(key: &[u8; 16], aad: &[u8], data: &[u8]) -> PksResult<Vec<u8>> {
+    use crate::crypto::sm4::gcm;
     if data.len() < SM4_OVERHEAD {
         return Err(PksError::StorageError("SM4-GCM 密文长度不足".into()));
     }
@@ -71,6 +75,7 @@ pub fn sm4_gcm_decrypt(key: &[u8; 16], aad: &[u8], data: &[u8]) -> PksResult<Vec
 ///
 /// 两个 Provider 的 `sm4_gcm_encrypt` / `sm4_gcm_encrypt_with_key` 统一委托此处，
 /// 保证算法标识、blob 构造逻辑只有一份实现。
+#[cfg(feature = "crypto-gm")]
 pub fn sm4_gcm_encrypt_blob(
     key: &[u8; 16],
     plaintext: &[u8],
@@ -86,6 +91,7 @@ pub fn sm4_gcm_encrypt_blob(
 ///
 /// 两个 Provider 的 `sm4_gcm_decrypt` / `sm4_gcm_decrypt_with_key` 统一委托此处，
 /// 算法不匹配时返回统一错误，避免各 Provider 各写一份分支。
+#[cfg(feature = "crypto-gm")]
 pub fn sm4_gcm_decrypt_blob(
     key: &[u8; 16],
     blob: &EncryptedBlob,
@@ -101,7 +107,9 @@ pub fn sm4_gcm_decrypt_blob(
 ///
 /// 签名长度不为 64 字节时直接判定为验签失败（不当作错误），
 /// 其余解析失败按错误向上传播。
+#[cfg(feature = "crypto-gm")]
 pub fn verify_sm2_signature(guard: &CryptoGuard, data: &[u8], sig: &[u8]) -> PksResult<bool> {
+    use crate::crypto::sm2::Sm2Signature;
     if sig.len() != 64 {
         return Ok(false);
     }
@@ -139,12 +147,13 @@ fn decode_hex_16(hex: &str) -> Option<[u8; SM4_KEY_SIZE]> {
 
 /// A-81 S-1 fix: OS 随机源失败时传播错误而非 panic，
 /// 由上层调用者决定安全策略（调用方应拒绝继续加密操作）。
+#[cfg(feature = "crypto-gm")]
 fn fill_random(buf: &mut [u8]) -> PksResult<()> {
     fill_os_random(buf)
         .map_err(|_| PksError::Internal("OS 随机源不可用，无法生成安全 nonce".into()))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "crypto-gm"))]
 fn fill_os_random(buf: &mut [u8]) -> Result<(), ()> {
     #[link(name = "bcrypt")]
     unsafe extern "system" {
@@ -155,7 +164,7 @@ fn fill_os_random(buf: &mut [u8]) -> Result<(), ()> {
     if status == 0 { Ok(()) } else { Err(()) }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(all(not(target_os = "windows"), feature = "crypto-gm"))]
 fn fill_os_random(buf: &mut [u8]) -> Result<(), ()> {
     use std::io::Read;
     std::fs::File::open("/dev/urandom")

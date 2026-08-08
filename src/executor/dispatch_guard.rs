@@ -172,6 +172,7 @@ impl DsqpExecutor {
                 poisoned.into_inner()
             }
         };
+        #[cfg(feature = "crypto-gm")]
         if let Some(ref crypto) = *guard {
             let hash = crypto.hash_data(req.table.as_bytes());
             *crate::lock_util::write_or_recover(&self.last_integrity_hash) = hash;
@@ -181,6 +182,7 @@ impl DsqpExecutor {
                 "CryptoGuard SM3 完整性校验已执行"
             );
         }
+        // crypto-gm 关闭时 crypto_guard 永远为 None，此函数为 no-op。
     }
 }
 

@@ -9,6 +9,7 @@
 
 pub mod config;
 pub mod cluster;
+#[cfg(feature = "crypto-gm")]
 pub mod crypto;
 pub mod gpu;
 #[cfg(feature = "datafusion-integration")]

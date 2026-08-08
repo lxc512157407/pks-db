@@ -1,10 +1,14 @@
 //! SecureRecord Provider trait
 //!
 //! 只定义存储安全层需要的密码能力，不绑定具体实现。
+//!
+//! crypto-gm 关闭时该 trait 仍编译（无具体实现类），但 *_with_key 默认方法体
+//! 不可用（依赖 SM4-GCM blob 实现），改为返回未启用错误。
 
+#[cfg(feature = "crypto-gm")]
 use super::provider_utils::{sm4_gcm_decrypt_blob, sm4_gcm_encrypt_blob};
 use super::types::{EncryptedBlob, SIG_SM2};
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 
 /// 国密 Provider 能力抽象。
 pub trait CryptoProvider: Send + Sync {
@@ -23,7 +27,17 @@ pub trait CryptoProvider: Send + Sync {
         plaintext: &[u8],
         aad: &[u8],
     ) -> PksResult<EncryptedBlob> {
-        sm4_gcm_encrypt_blob(key, plaintext, aad)
+        #[cfg(feature = "crypto-gm")]
+        {
+            sm4_gcm_encrypt_blob(key, plaintext, aad)
+        }
+        #[cfg(not(feature = "crypto-gm"))]
+        {
+            let _ = (key, plaintext, aad);
+            Err(PksError::StorageError(
+                "crypto-gm feature 关闭，SM4-GCM 不可用".into(),
+            ))
+        }
     }
     /// 指定 DEK 的 SM4-GCM 解密。
     fn sm4_gcm_decrypt_with_key(
@@ -32,7 +46,17 @@ pub trait CryptoProvider: Send + Sync {
         blob: &EncryptedBlob,
         aad: &[u8],
     ) -> PksResult<Vec<u8>> {
-        sm4_gcm_decrypt_blob(key, blob, aad)
+        #[cfg(feature = "crypto-gm")]
+        {
+            sm4_gcm_decrypt_blob(key, blob, aad)
+        }
+        #[cfg(not(feature = "crypto-gm"))]
+        {
+            let _ = (key, blob, aad);
+            Err(PksError::StorageError(
+                "crypto-gm feature 关闭，SM4-GCM 不可用".into(),
+            ))
+        }
     }
     /// SM2 签名。
     fn sm2_sign(&self, data: &[u8]) -> PksResult<Vec<u8>>;

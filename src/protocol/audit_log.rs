@@ -714,7 +714,18 @@ fn compute_entry_hash(prev: &[u8; 32], entry: &AuditEntry) -> [u8; 32] {
     let mut buf = Vec::with_capacity(32 + json.len());
     buf.extend_from_slice(prev);
     buf.extend_from_slice(&json);
-    crate::crypto::sm3::Sm3Hash::hash(&buf)
+    // crypto-gm 启用用 SM3（国密合规），关闭降级 SHA-256（同为 32 字节摘要）。
+    #[cfg(feature = "crypto-gm")]
+    {
+        crate::crypto::sm3::Sm3Hash::hash(&buf)
+    }
+    #[cfg(not(feature = "crypto-gm"))]
+    {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(&buf);
+        hasher.finalize().into()
+    }
 }
 
 /// 生成 RFC 3339 / ISO 8601 UTC 时间戳（纯算术，不依赖 chrono）。

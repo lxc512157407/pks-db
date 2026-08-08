@@ -36,7 +36,19 @@ use std::time::SystemTime;
 use std::sync::atomic::{AtomicU64, Ordering};
 use parking_lot::RwLock;
 
-use super::{Principal, sm9_auth::now_secs};
+use super::Principal;
+#[cfg(feature = "crypto-gm")]
+use super::sm9_auth::now_secs;
+
+/// crypto-gm 关闭时的 now_secs 替身：与 sm9_auth::now_secs 行为一致（系统 Unix 秒）。
+/// 会话层的时间用途不依赖国密，故提供纯系统时钟回退。
+#[cfg(not(feature = "crypto-gm"))]
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
 /// 默认会话 TTL（8 小时，数据库长连接典型值）
 pub const DEFAULT_SESSION_TTL_SECS: u64 = 8 * 3600;

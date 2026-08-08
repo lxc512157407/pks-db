@@ -36,6 +36,7 @@ mod http_sql;
 #[cfg(feature = "http-server")]
 pub mod http_sse;
 #[cfg(feature = "http-server")]
+#[cfg(feature = "crypto-gm")]
 mod sm9_auth_middleware;
 
 pub use server::McpServer;

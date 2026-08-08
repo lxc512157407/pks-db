@@ -46,6 +46,24 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
+/// 计算备份文件校验和（32 字节）。
+///
+/// crypto-gm 启用时用 SM3，关闭时降级为 SHA-256（sha2 已在 deps）。
+/// 两者均产生 32 字节摘要，校验和长度不变，仅算法不同。
+fn backup_checksum(data: &[u8]) -> [u8; 32] {
+    #[cfg(feature = "crypto-gm")]
+    {
+        crate::crypto::sm3::Sm3Hash::hash(data)
+    }
+    #[cfg(not(feature = "crypto-gm"))]
+    {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(data);
+        hasher.finalize().into()
+    }
+}
+
 impl DsqpExecutor {
     /// 执行备份操作（二进制格式）
     pub fn execute_backup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
@@ -106,7 +124,7 @@ impl DsqpExecutor {
             // 重新读取临时文件内容计算 SM3
             let content = std::fs::read(&tmp_path)
                 .map_err(|e| PksError::Internal(format!("读取备份临时文件失败: {}", e)))?;
-            let checksum = crate::crypto::sm3::Sm3Hash::hash(&content);
+            let checksum = backup_checksum(&content);
 
             // 追加校验和到临时文件末尾
             let mut file = std::fs::OpenOptions::new()
@@ -205,7 +223,7 @@ impl DsqpExecutor {
             return Err(PksError::Internal("备份文件过小，无法包含校验和".into()));
         }
         let (content, stored_checksum) = all_bytes.split_at(all_bytes.len() - 32);
-        let computed_checksum = crate::crypto::sm3::Sm3Hash::hash(content);
+        let computed_checksum = backup_checksum(content);
         if computed_checksum != stored_checksum {
             return Err(PksError::Internal(
                 "备份文件校验和不匹配，文件可能已损坏或被篡改".into(),

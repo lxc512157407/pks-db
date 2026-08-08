@@ -9,6 +9,7 @@
 /// ```
 ///
 /// 注意：key 不加密（否则无法索引）
+#[cfg(feature = "crypto-gm")]
 use crate::crypto::sm4::Sm4Cipher;
 use crate::error::PksResult;
 use crate::storage::core::StorageCore;
@@ -66,6 +67,7 @@ impl Encryptor for XorEncryptor {
 }
 
 pub struct Sm4CbcEncryptor {
+    #[cfg(feature = "crypto-gm")]
     cipher: Sm4Cipher,
     // A-71：固定 IV 会导致相同明文产生相同密文（模式泄露）。
     // 保留字段仅为兼容 `new(key, iv)` 构造签名；encrypt/decrypt 不再使用它。
@@ -74,6 +76,7 @@ pub struct Sm4CbcEncryptor {
 }
 
 impl Sm4CbcEncryptor {
+    #[cfg(feature = "crypto-gm")]
     pub fn new(key: &[u8], iv: &[u8; 16]) -> PksResult<Self> {
         if key.len() != 16 {
             return Err(crate::error::PksError::StorageError(
@@ -89,6 +92,7 @@ impl Sm4CbcEncryptor {
     }
 }
 
+#[cfg(feature = "crypto-gm")]
 impl Encryptor for Sm4CbcEncryptor {
     fn encrypt(&self, plaintext: &[u8]) -> PksResult<Vec<u8>> {
         // A-71 修复：每次加密生成随机 IV，作为密文前缀传输。

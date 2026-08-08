@@ -49,6 +49,21 @@ use crate::protocol::audit_log::{AuditInput, AuditLogManager};
 
 // ── 上下文 ────────────────────────────────────────────────────────────
 
+/// 取当前 Unix 秒（FreshnessBeforeHook 专用，避免直接依赖 sm9_auth::now_secs）。
+///
+/// crypto-gm 关闭时 sm9_auth 模块整体不编译，此处用纯系统时钟兜底。
+#[cfg(feature = "crypto-gm")]
+fn freshness_now_secs() -> u64 {
+    crate::auth::sm9_auth::now_secs()
+}
+#[cfg(not(feature = "crypto-gm"))]
+fn freshness_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// 请求层执行上下文（leader_dml 前置/后置钩子共享，含 Principal）
 #[derive(Debug, Clone)]
 pub struct DmlContext {
@@ -297,7 +312,7 @@ impl LeaderDmlBeforeHook for FreshnessBeforeHook {
             return BeforeAction::Continue;
         };
         // 3. 纯本地窗口计算（不查 SessionStore，读 task-local 快照）
-        let now = crate::auth::sm9_auth::now_secs();
+        let now = freshness_now_secs();
         match snapshot.check(sensitivity, now) {
             super::session::FreshnessResult::Fresh => BeforeAction::Continue,
             super::session::FreshnessResult::Expired => {

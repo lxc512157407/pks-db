@@ -47,12 +47,16 @@ name = "pks-cli"
 path = "src/cli/main.rs"
 
 [features]
-default = ["gpu", "distributed"]
+default = ["gpu", "distributed", "crypto-gm"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 gpu = ["dep:ash"]
 manual-bench = []
 # KAT/test-vector 测试门控（09-crypto 🟠-2：sign_deterministic 仅在此 feature 下可用）
 test-vectors = []
+# 国密算法层（SM2/SM3/SM4/SM9 + big_int/field/ec/kdf/safegcd 等基础设施）。
+# 关掉 = 纯明文存储 + API Key 认证（无国密），二进制更小。
+# rng（通用 CSPRNG）始终常驻，不随此 feature 关闭。
+crypto-gm = []
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = []
 remote-embed = ["dep:reqwest"]

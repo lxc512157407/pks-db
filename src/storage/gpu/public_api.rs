@@ -2,7 +2,9 @@
 ///
 /// 提供统一的公共接口，自动在 GPU/CPU 之间切换
 /// 包含：向量距离、SM2/SM9 标量乘法、SM3 哈希、BM25 评分
-use super::types::{Bm25BatchInput, Bm25BatchParams, Sm2MulResult, Sm9MulResult};
+use super::types::{Bm25BatchInput, Bm25BatchParams};
+#[cfg(feature = "crypto-gm")]
+use super::types::{Sm2MulResult, Sm9MulResult};
 
 // ========================================================================
 // GPU 上下文缓存
@@ -103,11 +105,13 @@ pub(crate) fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec
 /// GPU 实现代码保留在 sm_gpu.rs，未来着色器算法改进后
 /// （Montgomery/Barrett 约简 + 预计算窗口法）可恢复调用：
 ///   `with_gpu_lock(|ctx| ctx.batch_sm2_scalar_mul(scalars, base_x, base_y))`
+#[cfg(feature = "crypto-gm")]
 pub fn batch_sm2_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm2MulResult {
     batch_sm2_scalar_mul_cpu(scalars, base_x, base_y)
 }
 
 /// CPU 回退：SM2 逐个标量乘法
+#[cfg(feature = "crypto-gm")]
 fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm2MulResult {
     // BugHunt-R2 FIX (BUG-16): SM2 私钥为 256 位 = 8 u32，未对齐时返回零
     if !scalars.len().is_multiple_of(8) {
@@ -161,11 +165,13 @@ fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
 ///
 /// 与 SM2 同理，GPU 标量乘法实测无效（逐位 mod_mul 串行依赖）。
 /// GPU 实现代码保留在 sm_gpu.rs，算法改进后可恢复调用。
+#[cfg(feature = "crypto-gm")]
 pub fn batch_sm9_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm9MulResult {
     batch_sm9_scalar_mul_cpu(scalars, base_x, base_y)
 }
 
 /// CPU 回退：SM9 逐个标量乘法
+#[cfg(feature = "crypto-gm")]
 fn batch_sm9_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm9MulResult {
     let count = scalars.len() / 8;
     let mut result_x = vec![0u32; count * 8];
@@ -208,6 +214,7 @@ fn batch_sm9_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
 // ========================================================================
 
 /// GPU 批量 SM3 哈希（静态缓存，自动回退 CPU）
+#[cfg(feature = "crypto-gm")]
 pub fn batch_sm3_hash(messages: &[u32]) -> Vec<u32> {
     #[cfg(feature = "gpu")]
     {
@@ -221,6 +228,7 @@ pub fn batch_sm3_hash(messages: &[u32]) -> Vec<u32> {
 }
 
 /// CPU 回退：逐个 SM3 哈希计算
+#[cfg(feature = "crypto-gm")]
 fn batch_sm3_hash_cpu(messages: &[u32]) -> Vec<u32> {
     // BugHunt-R2 FIX (BUG-17): SM3 512 位块 = 16 u32，未对齐时返回零
     if !messages.len().is_multiple_of(16) {
