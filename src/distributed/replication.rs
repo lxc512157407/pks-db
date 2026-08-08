@@ -440,6 +440,12 @@ impl ReplicationCoordinator {
             if request.last_included_index > inner.commit_index {
                 inner.commit_index = request.last_included_index;
             }
+            // P1-2: 更新 next_log_index + 快照边界 + 截断旧日志
+            inner.next_log_index = inner.next_log_index.max(request.last_included_index + 1);
+            if let Some(ref store) = self.log_store {
+                store.lock().set_last_included(request.last_included_index, request.last_included_term);
+                let _ = store.lock().truncate(request.last_included_index + 1);
+            }
             tracing::info!(
                 index = request.last_included_index,
                 term = request.last_included_term,
@@ -456,6 +462,10 @@ impl ReplicationCoordinator {
     /// Leader 主动创建快照（用于日志压缩）
     pub fn create_snapshot(&self) -> PksResult<super::state_machine::Snapshot> {
         let snapshot = self.state_machine.create_snapshot()?;
+        // P1-2: 持久化快照边界到 RaftLogStore（truncate 前 set）
+        if let Some(ref store) = self.log_store {
+            store.lock().set_last_included(snapshot.last_included_index, snapshot.last_included_term);
+        }
         // 清理快照对应的旧日志：删除 last_included_index 之后的日志
         // truncate(from_index) 保留 index < from_index 的条目
         let truncate_from = snapshot.last_included_index + 1;
@@ -816,13 +826,69 @@ impl ReplicationCoordinator {
             leader_hlc_ts: self.hlc.now().encode(),
         };
 
+        // P1-2: 快照回退——若某 peer 的 next_index 已被快照截断，改发 InstallSnapshot。
+        // 落后 Follower 的 AppendEntries 会一直失败（prev_log_index 条目已删），
+        // 必须用快照补齐才能追上。
+        let last_included = self
+            .log_store
+            .as_ref()
+            .map(|s| s.lock().last_included_index())
+            .unwrap_or(0);
+        let peers_need_snapshot: Vec<NodeId> = if last_included > 0 {
+            let inner = self.inner.lock();
+            peers
+                .iter()
+                .copied()
+                .filter(|&pid| {
+                    let ni = inner.next_index.get(&pid).copied().unwrap_or(1);
+                    ni <= last_included
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // 对需要快照的 peer 发 InstallSnapshot（非并行，快照传输本身较重）
+        for &peer_id in &peers_need_snapshot {
+            tracing::info!(
+                peer = ?peer_id,
+                last_included,
+                "P1-2: peer next_index <= last_included_index，改发 InstallSnapshot"
+            );
+            // 构造快照请求（先创建快照再发）
+            match self.create_snapshot() {
+                Ok(snapshot) => {
+                    let req = super::transport::InstallSnapshotRequest {
+                        shard_id: self.shard_id.0,
+                        term: self.inner.lock().current_term,
+                        leader_id: self.config.read().local_id,
+                        last_included_index: snapshot.last_included_index,
+                        last_included_term: snapshot.last_included_term,
+                        data: snapshot.data,
+                        done: true,  // 单次发送完整快照
+                    };
+                    if let Err(e) = self.install_snapshot_to_peer(peer_id, req) {
+                        tracing::warn!(peer = ?peer_id, error = %e, "InstallSnapshot 失败");
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(peer = ?peer_id, error = %e, "创建快照失败，无法 InstallSnapshot");
+                }
+            }
+        }
+        // 只对不需要快照的 peer 发 AppendEntries
+        let peers_ae: Vec<NodeId> = peers
+            .iter()
+            .copied()
+            .filter(|pid| !peers_need_snapshot.contains(pid))
+            .collect();
+
         // 并行发送给所有 Follower（使用 std::thread::scope，避免 rayon 依赖）
         let majority = self.config.read().replication.majority();
 
         let transport_ref = &self.transport;
         let results: Vec<(NodeId, Result<AppendEntriesResponse, TransportError>)> =
             std::thread::scope(|s| {
-                let handles: Vec<_> = peers
+                let handles: Vec<_> = peers_ae
                     .iter()
                     .map(|&peer_id| {
                         let req_clone = request.clone();

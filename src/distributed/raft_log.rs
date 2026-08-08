@@ -158,6 +158,12 @@ pub struct RaftLogStore {
     /// Follower 的 handle_append_entries 用此映射做 prevLogTerm 一致性检查，
     /// 防止日志分叉（不同 term 的冲突条目被错误接受）。
     term_for_index: parking_lot::Mutex<HashMap<u64, u64>>,
+    /// P1-2: 快照包含的最后一条日志 index（此 index 及之前的日志已被截断）。
+    /// term_for_index(i) 在 i <= last_included_index 时返回 last_included_term。
+    /// 0 = 无快照。
+    last_included_index: AtomicU64,
+    /// P1-2: last_included_index 对应的 term。
+    last_included_term: AtomicU64,
 }
 
 impl RaftLogStore {
@@ -242,6 +248,9 @@ impl RaftLogStore {
             synced_index,
             // 🟠-3: 用 read_existing 返回的映射初始化
             term_for_index: parking_lot::Mutex::new(existing),
+            // P1-2: 快照边界（初始 0 = 无快照；恢复时从 state 文件读）
+            last_included_index: AtomicU64::new(0),
+            last_included_term: AtomicU64::new(0),
         })
     }
 
@@ -443,7 +452,23 @@ impl RaftLogStore {
     /// 🟠-3: 查询指定 index 的 term（Follower prevLogTerm 一致性检查用）。
     /// 返回 None 表示该 index 不存在于本地日志中。
     pub fn term_for_index(&self, index: u64) -> Option<u64> {
+        // P1-2: index 在快照边界内 → 返回快照 term
+        let last_inc = self.last_included_index.load(Ordering::Relaxed);
+        if index <= last_inc && last_inc > 0 {
+            return Some(self.last_included_term.load(Ordering::Relaxed));
+        }
         self.term_for_index.lock().get(&index).copied()
+    }
+
+    /// P1-2: 获取快照包含的最后一条日志 index（0 = 无快照）
+    pub fn last_included_index(&self) -> u64 {
+        self.last_included_index.load(Ordering::Relaxed)
+    }
+
+    /// P1-2: 设置快照边界（create_snapshot 截断后 / handle_install_snapshot 恢复后调用）
+    pub fn set_last_included(&self, index: u64, term: u64) {
+        self.last_included_index.store(index, Ordering::Relaxed);
+        self.last_included_term.store(term, Ordering::Relaxed);
     }
 
     // ─── 序列化 ──────────────────────────────────────────────────────
