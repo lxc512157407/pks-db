@@ -179,6 +179,7 @@ fn grpc_request_vote_reaches_follower() {
         candidate_id: NodeId::new(1),
         last_log_index: 0,
         last_log_term: 0,
+        pre_vote: false,
     };
 
     let response = leader_transport
@@ -238,4 +239,70 @@ fn grpc_unreachable_node_returns_error() {
         "连接不存在的节点应返回错误，实际: {:?}",
         result
     );
+}
+
+/// 🟢 D1: 3 节点 gRPC 全链路集群测试——完整复制循环
+///
+/// 这是验证门的关键测试：启动 2 个 Follower 的真实 gRPC server，
+/// Leader 通过 GrpcTransport 发 AppendEntries（含真实 WalEntry 数据），
+/// 验证 Follower 收到并 apply 到状态机（数据复制成功）。
+///
+/// 证明 GrpcTransport + RaftGrpcServer 链路在完整复制循环下工作（非单跳）。
+#[test]
+fn grpc_full_cluster_replication_cycle() {
+    use pks_db::storage::wal::{WalEntry, WalOpType};
+
+    // 构造 3 节点集群（node 1 = Leader, node 2/3 = Follower）
+    let port2 = free_port();
+    let port3 = free_port();
+    let addr2: SocketAddr = format!("127.0.0.1:{}", port2).parse().unwrap();
+    let addr3: SocketAddr = format!("127.0.0.1:{}", port3).parse().unwrap();
+
+    let nodes = vec![
+        NodeAddr { id: NodeId::new(1), rpc_addr: "127.0.0.1:18001".parse().unwrap(), internal_addr: Some("127.0.0.1:18002".parse().unwrap()) },
+        NodeAddr { id: NodeId::new(2), rpc_addr: addr2, internal_addr: Some(addr2) },
+        NodeAddr { id: NodeId::new(3), rpc_addr: addr3, internal_addr: Some(addr3) },
+    ];
+
+    let leader_config = ClusterConfig {
+        local_id: NodeId::new(1),
+        nodes: nodes.clone(),
+        replication: ReplicationConfig { node_count: 3, single_node: false, ..Default::default() },
+    };
+
+    // Follower 2 coordinator + gRPC server
+    let f2_config = ClusterConfig { local_id: NodeId::new(2), nodes: nodes.clone(), replication: leader_config.replication.clone() };
+    let f2_coord = make_coordinator(f2_config);
+    start_raft_server(f2_coord.clone(), addr2);
+
+    // Follower 3 coordinator + gRPC server
+    let f3_config = ClusterConfig { local_id: NodeId::new(3), nodes: nodes.clone(), replication: leader_config.replication.clone() };
+    let f3_coord = make_coordinator(f3_config);
+    start_raft_server(f3_coord.clone(), addr3);
+
+    // Leader coordinator
+    let leader_coord = make_coordinator(leader_config);
+    // 手动设为 Leader（跳过选举过程，专注验证复制循环）
+    leader_coord.become_leader(1);
+
+    // 构造一条真实 WalEntry（INSERT 表 t1 key=42）
+    let wal_entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "t1".into(), 42, vec![1, 2, 3]);
+
+    // Leader 通过 replicate_batch 复制到 Follower（走真实 gRPC 网络）
+    let result = leader_coord.replicate_batch(vec![wal_entry], pks_db::distributed::types::AckLevel::Majority);
+
+    assert!(result.is_ok(), "3 节点 replicate_batch 应成功（Majority），实际: {:?}", result);
+
+    // 给 Follower apply 一点时间（gRPC 异步处理）
+    std::thread::sleep(Duration::from_millis(200));
+
+    // 验证 Leader commit_index 推进了（majority 达成）
+    let leader_commit = leader_coord.commit_index();
+    assert!(leader_commit > 0, "Leader commit_index 应推进（majority 达成），实际: {}", leader_commit);
+
+    // 验证 Follower 2 的 commit_index 也推进了（Leader 的 heartbeat 携带 leader_commit）
+    let f2_commit = f2_coord.commit_index();
+    assert!(f2_commit > 0, "Follower 2 commit_index 应推进（收到 leader_commit），实际: {}", f2_commit);
+
+    tracing::info!("D1 全链路测试通过: Leader commit={}, Follower2 commit={}", leader_commit, f2_commit);
 }

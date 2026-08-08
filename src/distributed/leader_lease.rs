@@ -90,13 +90,27 @@ impl FollowerReadDecider {
     /// 此处简化为：只要 heartbeat term ≥ 当前节点 term 即视为合法（与 Raft 协议一致）。
     pub fn renew_lease(&self, leader_id: NodeId, term: u64) {
         if !self.coordinator.is_leader() {
-            // 只在 Follower 视角续约
+            // D7: 从上次续约间隔推算 RTT（heartbeat 间隔 ≈ 2x RTT + 处理时间）
+            let now = Instant::now();
+            {
+                let lease = self.lease.lock();
+                if let Some(ref ls) = *lease {
+                    let elapsed = now.duration_since(ls.granted_at);
+                    if elapsed > Duration::from_millis(1) {
+                        let new_rtt = elapsed / 2;
+                        let mut rtt = self.estimated_rtt.lock();
+                        // EWMA 平滑：新 RTT 权重 30%
+                        *rtt = (*rtt * 7 + new_rtt * 3) / 10;
+                    }
+                }
+            }
+
             let rtt = *self.estimated_rtt.lock();
-            let duration = rtt * 2 + Duration::from_millis(50); // 2× RTT + 时钟漂移余量
+            let duration = rtt * 2 + Duration::from_millis(50);
 
             let mut lease = self.lease.lock();
             *lease = Some(LeaseState {
-                granted_at: Instant::now(),
+                granted_at: now,
                 duration,
                 leader_id,
                 term,
