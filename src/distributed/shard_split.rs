@@ -339,7 +339,10 @@ impl MigrationExecutor {
     /// 2. `MigrationExecutor::execute(plan)` → 搬移数据（本方法）
     /// 3. `ShardManager::apply(router, plan)` → 切换元数据
     pub fn execute(&self, plan: &MigrationPlan) -> PksResult<MigrationReport> {
+        // 即使无数据需要迁移（空 tables），也必须 apply 新 config 切路由——
+        // split 的目的是翻倍 shard_count，数据迁移是副作用而非前提。
         if !plan.needs_migration() {
+            ShardManager::apply(&self.router, plan);
             return Ok(MigrationReport::default());
         }
 

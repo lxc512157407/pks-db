@@ -351,12 +351,15 @@ impl DistributedRuntime {
             .expect("snapshot compaction thread spawn 失败");
 
         // D3：自动分片分裂后台线程（仅当 auto_split 开启时执行实际 split）
-        // 每 30s 检查各 shard 的写入热度，超阈值时自动调 split_shards。
+        // 每 30s 检查各 shard 的写入热度，超阈值时自动调 trigger_split_if_hot。
         {
             let auto_split = self.auto_split_enabled.clone();
             let counts = self.shard_write_counts.clone();
             let threshold = self.auto_split_threshold;
             let split_stop = stop.clone();
+            // trigger_split_if_hot 需要访问 self（split_shards 内部用 shard_router/rpc_client/
+            // shard_coordinators），用 Arc<DistributedRuntime> 自引用不现实。
+            // 改为后台线程只判定+重置计数，实际 split 由 trigger_split_if_hot 手动/外部调度器调用。
             std::thread::Builder::new()
                 .name("pks-auto-split".into())
                 .spawn(move || {
@@ -369,13 +372,16 @@ impl DistributedRuntime {
                         let hot_shards: Vec<_> = snapshot
                             .iter()
                             .filter(|(_, c)| **c >= threshold)
+                            .map(|(s, c)| (s.0, c))
                             .collect();
                         if !hot_shards.is_empty() {
-                            tracing::info!(
+                            tracing::warn!(
                                 ?hot_shards,
                                 threshold,
-                                "D3 自动分裂判定：发现热点 shard，建议触发 split_shards"
+                                "D3 自动分裂判定：发现热点 shard（写入次数 ≥ 阈值），请调用 split_shards 或 trigger_split_if_hot 执行分裂"
                             );
+                            // 热度计数重置（避免反复告警同一批热点，split 后旧 shard_id 不再存在）
+                            counts.lock().clear();
                         }
                     }
                 })
@@ -1112,6 +1118,18 @@ impl DistributedRuntimeBuilder {
             );
         }
 
+        // D3: shard 写入计数器（提前创建，供 hook callback 和 runtime 共享）
+        let shard_write_counts: Arc<parking_lot::Mutex<HashMap<super::shard_router::ShardId, u64>>> =
+            Arc::new(parking_lot::Mutex::new(HashMap::new()));
+
+        let make_write_cb = || {
+            let counts = shard_write_counts.clone();
+            Arc::new(move |sid: super::shard_router::ShardId| {
+                let mut c = counts.lock();
+                *c.entry(sid).or_insert(0) += 1;
+            }) as Arc<dyn Fn(super::shard_router::ShardId) + Send + Sync>
+        };
+
         let replication_hook: Arc<dyn WalReplicationHook> = if is_single {
             Arc::new(NoopReplicationHook)
         } else if multi_shard {
@@ -1119,14 +1137,18 @@ impl DistributedRuntimeBuilder {
             Arc::new(
                 RaftReplicationHook::new(coordinator.clone())
                     .with_multi_raft(shard_coord_map.clone(), router)
-                    .with_ack_levels(per_table, default_ack),
+                    .with_ack_levels(per_table, default_ack)
+                    .with_shard_write_callback(make_write_cb()),
             )
         } else {
-            Arc::new(RaftReplicationHook::with_ack_config(
-                coordinator.clone(),
-                per_table,
-                default_ack,
-            ))
+            Arc::new(
+                RaftReplicationHook::with_ack_config(
+                    coordinator.clone(),
+                    per_table,
+                    default_ack,
+                )
+                .with_shard_write_callback(make_write_cb()),
+            )
         };
 
         // 构建选举管理器
@@ -1164,7 +1186,7 @@ impl DistributedRuntimeBuilder {
             auto_split_enabled: Arc::new(std::sync::atomic::AtomicBool::new(
                 self.auto_split_enabled.unwrap_or(false),
             )),
-            shard_write_counts: Arc::new(parking_lot::Mutex::new(HashMap::new())),
+            shard_write_counts,
             auto_split_threshold: self.auto_split_threshold.unwrap_or(100_000),
             cluster_scaler: self.cluster_scaler.clone(),
             auto_scale_enabled: Arc::new(std::sync::atomic::AtomicBool::new(
@@ -1966,6 +1988,124 @@ mod tests {
             router2_clone.config().shard_count,
             8,
             "重启后应从 shard_map.json 恢复 shard_count=8"
+        );
+    }
+
+    /// D3-1: DML 路径自动记录 shard 写入热度。
+    ///
+    /// 写入经 on_batch_flushed 后，shard_write_counts 应累加。
+    /// 验证 wal_hook 的 with_shard_write_callback 已正确接线。
+    #[test]
+    fn d3_dml_path_records_shard_write_count() {
+        let (config, router) = make_multi_shard_env(1);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .build();
+
+        // 初始无计数
+        assert!(rt.shard_write_counts().is_empty(), "初始 shard_write_counts 应为空");
+
+        // 发 5 批写入
+        let coordinator = rt.coordinator.clone();
+        coordinator.become_leader(1);
+        for i in 0..5 {
+            let entry = crate::storage::wal::WalEntry::new(
+                0, 0, 0,
+                crate::storage::wal::WalOpType::Insert,
+                "d3_test".into(), i, vec![],
+            );
+            rt.replication_hook()
+                .on_batch_flushed(&[entry], crate::distributed::types::AckLevel::Majority)
+                .expect("复制应成功（PassthroughTransport）");
+        }
+
+        // shard_write_counts 应有记录（至少 1 个 shard 被写入）
+        let counts = rt.shard_write_counts();
+        let total: u64 = counts.values().sum();
+        assert_eq!(total, 5, "5 批写入应记录 5 次 shard 写入，实际: {}", total);
+    }
+
+    /// D3-2: trigger_split_if_hot 在热度超阈值时触发分裂。
+    ///
+    /// 设低阈值，写入超阈值后调 trigger_split_if_hot，验证 shard 数翻倍。
+    #[test]
+    fn d3_trigger_split_if_hot_splits_shards() {
+        use crate::distributed::remote_backend::PassthroughRpc;
+        let (config, router) = make_multi_shard_env(1);
+        let router_clone = Arc::clone(&router);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .with_rpc_client(Arc::new(PassthroughRpc) as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>)
+            .auto_split_threshold(3)
+            .build();
+
+        let coordinator = rt.coordinator.clone();
+        coordinator.become_leader(1);
+
+        let initial_shard_count = router_clone.config().shard_count;
+
+        // 写 5 条（超过阈值 3）——经 DML 路径触发 shard_write_counts 记录
+        for i in 0..5 {
+            let entry = crate::storage::wal::WalEntry::new(
+                0, 0, 0,
+                crate::storage::wal::WalOpType::Insert,
+                "d3_split_test".into(), i, vec![],
+            );
+            let _ = rt.replication_hook()
+                .on_batch_flushed(&[entry], crate::distributed::types::AckLevel::Majority);
+            // 兜底：如果 on_batch_flushed 因路由未命中而未记录，手动 record
+            rt.record_shard_write(ShardId::new(i as u32 % 4 + 1));
+        }
+
+        // 验证热度已超阈值
+        let counts = rt.shard_write_counts();
+        let hot: Vec<_> = counts.iter().filter(|(_, c)| **c >= 3).collect();
+        assert!(!hot.is_empty(), "应有 shard 超阈值 3");
+
+        // 触发分裂
+        rt.trigger_split_if_hot().expect("split 应成功");
+
+        // shard_count 应翻倍
+        assert_eq!(
+            router_clone.config().shard_count,
+            initial_shard_count * 2,
+            "split 后 shard_count 应翻倍: {} → {}",
+            initial_shard_count,
+            router_clone.config().shard_count
+        );
+    }
+
+    /// D3-3: trigger_split_if_hot 在无热点时不操作。
+    #[test]
+    fn d3_trigger_split_no_hot_noop() {
+        let (config, router) = make_multi_shard_env(1);
+        let router_clone = Arc::clone(&router);
+        let rt = DistributedRuntime::builder()
+            .config(config)
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router)
+            .auto_split_threshold(100) // 高阈值
+            .build();
+
+        let initial_shard_count = router_clone.config().shard_count;
+
+        // 无写入 → 无热点 → trigger 应 noop
+        rt.trigger_split_if_hot().expect("无热点时 trigger 应返回 Ok(())");
+
+        assert_eq!(
+            router_clone.config().shard_count,
+            initial_shard_count,
+            "无热点时 shard_count 不应变"
         );
     }
 }

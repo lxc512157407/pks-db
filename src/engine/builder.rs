@@ -46,6 +46,11 @@ pub struct PksDbBuilder {
     /// Phase 3: 集群部署模式（从 pks.toml [cluster].mode 读，决定存算分离角色）
     #[cfg(feature = "distributed")]
     cluster_mode: crate::config::ClusterMode,
+    /// D3: 自动分片分裂配置（从 pks.toml [cluster].auto_split / auto_split_threshold 读）
+    #[cfg(feature = "distributed")]
+    auto_split_enabled: bool,
+    #[cfg(feature = "distributed")]
+    auto_split_threshold: u64,
     /// Phase 4: CXL 内存池（None = 未启用 CXL）
     #[cfg(feature = "distributed")]
     cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
@@ -90,6 +95,10 @@ impl PksDbBuilder {
             #[cfg(feature = "distributed")]
             cluster_mode: crate::config::ClusterMode::default(),
             #[cfg(feature = "distributed")]
+            auto_split_enabled: false,
+            #[cfg(feature = "distributed")]
+            auto_split_threshold: 100_000,
+            #[cfg(feature = "distributed")]
             cxl_pool: None,
             block_persistence: None,
             storage_config: crate::config::StorageConfig::default(),
@@ -124,6 +133,10 @@ impl PksDbBuilder {
             compute_node_id: None,
             #[cfg(feature = "distributed")]
             cluster_mode: crate::config::ClusterMode::default(),
+            #[cfg(feature = "distributed")]
+            auto_split_enabled: false,
+            #[cfg(feature = "distributed")]
+            auto_split_threshold: 100_000,
             #[cfg(feature = "distributed")]
             cxl_pool: None,
             block_persistence: None,
@@ -301,6 +314,9 @@ impl PksDbBuilder {
                             #[cfg(feature = "distributed")]
                             {
                                 self.cluster_mode = config.cluster.mode;
+                                // D3: 捕获自动分片分裂配置
+                                self.auto_split_enabled = config.cluster.auto_split;
+                                self.auto_split_threshold = config.cluster.auto_split_threshold;
                             }
                         }
                         Err(e) => {
@@ -488,6 +504,10 @@ impl PksDbBuilder {
                         as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>
                 };
             rt_builder = rt_builder.with_rpc_client(rpc.clone());
+            // D3: 传递自动分片分裂配置
+            rt_builder = rt_builder
+                .auto_split(self.auto_split_enabled)
+                .auto_split_threshold(self.auto_split_threshold);
             let runtime = rt_builder.build();
 
             // 3. 从 runtime 获取 hook（含表级 AckLevel 配置）

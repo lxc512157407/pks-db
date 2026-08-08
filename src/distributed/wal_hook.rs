@@ -69,6 +69,9 @@ pub struct RaftReplicationHook {
     per_table_ack: HashMap<String, AckLevel>,
     /// 全局默认 AckLevel
     default_ack: AckLevel,
+    /// D3: shard 写入计数回调（每次复制成功后调用，供自动 split 判定热度）。
+    /// 注入后 `on_batch_flushed` 在每个 shard 复制成功后调一次。
+    shard_write_cb: Option<Arc<dyn Fn(super::shard_router::ShardId) + Send + Sync>>,
 }
 
 impl RaftReplicationHook {
@@ -79,6 +82,7 @@ impl RaftReplicationHook {
             shard_router: None,
             per_table_ack: HashMap::new(),
             default_ack: AckLevel::Majority,
+            shard_write_cb: None,
         }
     }
 
@@ -90,6 +94,15 @@ impl RaftReplicationHook {
     ) -> Self {
         self.shard_coordinators = Some(shard_coordinators);
         self.shard_router = Some(shard_router);
+        self
+    }
+
+    /// D3: 注入 shard 写入计数回调（每次复制成功后调用，供自动 split 判定热度）
+    pub fn with_shard_write_callback(
+        mut self,
+        cb: Arc<dyn Fn(super::shard_router::ShardId) + Send + Sync>,
+    ) -> Self {
+        self.shard_write_cb = Some(cb);
         self
     }
 
@@ -116,6 +129,7 @@ impl RaftReplicationHook {
             shard_router: None,
             per_table_ack,
             default_ack,
+            shard_write_cb: None,
         }
     }
 
@@ -212,6 +226,10 @@ impl WalReplicationHook for RaftReplicationHook {
                     .get(&shard_id)
                     .unwrap_or(&self.coordinator);
                 coordinator.replicate_batch(shard_entries, effective_ack)?;
+                // D3: 复制成功后记录 shard 写入热度
+                if let Some(ref cb) = self.shard_write_cb {
+                    cb(shard_id);
+                }
             }
             return Ok(());
         }
@@ -219,7 +237,12 @@ impl WalReplicationHook for RaftReplicationHook {
         // 单 group 模式：全部走默认 coordinator
         self.coordinator
             .replicate_batch(replicatable, effective_ack)
-            .map(|_| ())
+            .map(|_| {
+                // D3: 单 group 也记录（shard_id=0）
+                if let Some(ref cb) = self.shard_write_cb {
+                    cb(super::shard_router::ShardId::new(0));
+                }
+            })
     }
 
     fn is_leader(&self) -> bool {
