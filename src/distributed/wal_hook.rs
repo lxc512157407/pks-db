@@ -72,6 +72,9 @@ pub struct RaftReplicationHook {
     /// D3: shard 写入计数回调（每次复制成功后调用，供自动 split 判定热度）。
     /// 注入后 `on_batch_flushed` 在每个 shard 复制成功后调一次。
     shard_write_cb: Option<Arc<dyn Fn(super::shard_router::ShardId) + Send + Sync>>,
+    /// D9: CDC 事件回调（每次批次复制成功后调用，供 cdc_manager fan-out 变更事件）。
+    /// 接收完整的 WalEntry 切片，回调内部转为 CdcEvent 并调 fan_out_changeset。
+    cdc_cb: Option<Arc<dyn Fn(&[WalEntry]) + Send + Sync>>,
 }
 
 impl RaftReplicationHook {
@@ -83,6 +86,7 @@ impl RaftReplicationHook {
             per_table_ack: HashMap::new(),
             default_ack: AckLevel::Majority,
             shard_write_cb: None,
+            cdc_cb: None,
         }
     }
 
@@ -103,6 +107,15 @@ impl RaftReplicationHook {
         cb: Arc<dyn Fn(super::shard_router::ShardId) + Send + Sync>,
     ) -> Self {
         self.shard_write_cb = Some(cb);
+        self
+    }
+
+    /// D9: 注入 CDC 事件回调（每次批次复制成功后调用，供 cdc_manager fan-out）
+    pub fn with_cdc_callback(
+        mut self,
+        cb: Arc<dyn Fn(&[WalEntry]) + Send + Sync>,
+    ) -> Self {
+        self.cdc_cb = Some(cb);
         self
     }
 
@@ -130,6 +143,7 @@ impl RaftReplicationHook {
             per_table_ack,
             default_ack,
             shard_write_cb: None,
+            cdc_cb: None,
         }
     }
 
@@ -211,6 +225,11 @@ impl WalReplicationHook for RaftReplicationHook {
         // C3: Multi-Raft 分发 — 按 shard 分组，各自转发到对应 coordinator
         if let (Some(shard_map), Some(router)) = (&self.shard_coordinators, &self.shard_router)
         {
+            // D9: 批次复制前触发 CDC fan-out（Multi-Raft 路径）——先于消费 replicatable
+            if let Some(ref cdc_cb) = self.cdc_cb {
+                cdc_cb(&replicatable);
+            }
+
             // 按 shard 分组 entries
             let mut by_shard: HashMap<super::shard_router::ShardId, Vec<WalEntry>> = HashMap::new();
             for entry in replicatable {
@@ -242,7 +261,12 @@ impl WalReplicationHook for RaftReplicationHook {
                 if let Some(ref cb) = self.shard_write_cb {
                     cb(super::shard_router::ShardId::new(0));
                 }
-            })
+            })?;
+        // D9: 批次复制成功后触发 CDC fan-out（单 group 路径）
+        if let Some(ref cdc_cb) = self.cdc_cb {
+            cdc_cb(entries);
+        }
+        Ok(())
     }
 
     fn is_leader(&self) -> bool {

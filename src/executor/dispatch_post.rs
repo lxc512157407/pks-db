@@ -406,6 +406,40 @@ impl DsqpExecutor {
                 self.change_bus
                     .notify(&req.table, key.as_bytes(), change_op);
 
+                // D9: CDC 变更事件 fan-out（单节点路径，wal_hook 在分布式入口走）。
+                // 把变更转为 CdcEvent 并 fan_out 到已注册的 remote observer。
+                #[cfg(feature = "distributed")]
+                if let Some(ref cdc_mgr) = self.cdc_manager {
+                    use crate::distributed::cdc::{CdcChangeSet, CdcEvent};
+                    use std::sync::atomic::Ordering;
+                    let ev = CdcEvent {
+                        table: req.table.clone(),
+                        id,
+                        change_type: event_type.clone(),
+                        after: req.data_map(),
+                        lsn: 0, // 单节点无 WAL LSN，用 timestamp 做序号
+                        timestamp: self.observers.current_timestamp(),
+                        source_node: crate::distributed::types::NodeId::new(1),
+                    };
+                    let changeset = CdcChangeSet {
+                        events: vec![ev],
+                        start_lsn: 0,
+                        end_lsn: 0,
+                        commit_index: 0,
+                        leader_id: crate::distributed::types::NodeId::new(1),
+                    };
+                    cdc_mgr.fan_out_changeset(&changeset);
+                }
+
+                // D6: 负载均衡请求数计数（每次 DML 成功后递增）
+                #[cfg(feature = "distributed")]
+                if let Some(ref scaler) = self.cluster_scaler {
+                    // 对所有已注册 serving 节点递增（本节点处理了这次请求）
+                    for node in scaler.serving_nodes() {
+                        node.inc_requests();
+                    }
+                }
+
                 // W5: DBSP Z-set 增量更新 — 每次 Insert/Update/Delete 后维护 Z-set 状态
                 if let Ok(mut zv) = self.zset_view.write() {
                     zv.apply_change(&req.table, key.as_bytes(), change_op);

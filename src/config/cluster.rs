@@ -44,6 +44,9 @@ pub struct ClusterConfigSection {
     pub auto_split_threshold: u64,
     /// D6：自动负载均衡/扩缩容开关（默认关）。需配合 scaler 使用。
     pub auto_scale: bool,
+    /// D9：CDC 变更数据捕获开关（默认关）。开启后 builder 自动构造
+    /// DistributedCdcManager 并注入，DML 路径在写入后 fan-out 变更事件。
+    pub cdc_enabled: bool,
 }
 
 impl Default for ClusterConfigSection {
@@ -57,6 +60,7 @@ impl Default for ClusterConfigSection {
             auto_split: false,
             auto_split_threshold: 100_000,
             auto_scale: false,
+            cdc_enabled: false,
         }
     }
 }
@@ -70,6 +74,11 @@ impl Default for ClusterConfigSection {
         /// 该端口用于 MCP/DSQP 外部通信（HTTP/1 JSON）。内部 Raft gRPC 通信
         /// 自动派生到 `rpc_addr.port() + 1`（见 `to_cluster_config`），用户无需单独配置。
         pub rpc_addr: String,
+        /// D4：机架 ID（可选）。任一节点配了 `rack_id` 即启用 rack-aware 副本放置——
+        /// 同一分片的 Leader/Follower 优先分布到不同 rack，单 rack 整体故障不丢分片。
+        /// 全部留空（默认）→ 退化为 round-robin 轮转放置（现有行为不变）。
+        #[serde(default)]
+        pub rack_id: Option<String>,
     }
 
 impl ClusterConfigSection {
@@ -109,7 +118,8 @@ impl ClusterConfigSection {
                     addr.ip(),
                     addr.port().checked_add(1).unwrap_or(addr.port()),
                 )),
-                rack_id: None,
+                // D4：从配置透传 rack_id（未配→None→build_default_shard_map 退化为 round-robin）
+                rack_id: n.rack_id.clone(),
             });
         }
 
@@ -141,5 +151,72 @@ impl ClusterConfigSection {
             nodes,
             replication,
         })
+    }
+}
+
+#[cfg(all(test, feature = "distributed"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn d4_rack_id_propagates_to_runtime_config() {
+        // D4：NodeConfigEntry.rack_id → to_cluster_config → NodeAddr.rack_id
+        // 配置 3 节点跨 2 rack（Node1/2=rack-a, Node3=rack-b）
+        let cfg = ClusterConfigSection {
+            enabled: true,
+            local_id: 1,
+            nodes: vec![
+                NodeConfigEntry { id: 1, rpc_addr: "127.0.0.1:8001".into(), rack_id: Some("rack-a".into()) },
+                NodeConfigEntry { id: 2, rpc_addr: "127.0.0.1:8002".into(), rack_id: Some("rack-a".into()) },
+                NodeConfigEntry { id: 3, rpc_addr: "127.0.0.1:8003".into(), rack_id: Some("rack-b".into()) },
+            ],
+            replication_factor: 3,
+            ..Default::default()
+        };
+        let rt = cfg.to_cluster_config().expect("应生成运行时配置");
+        assert_eq!(rt.nodes.len(), 3);
+        // 逐节点验证 rack_id 透传
+        assert_eq!(rt.nodes[0].rack_id.as_deref(), Some("rack-a"));
+        assert_eq!(rt.nodes[1].rack_id.as_deref(), Some("rack-a"));
+        assert_eq!(rt.nodes[2].rack_id.as_deref(), Some("rack-b"));
+    }
+
+    #[test]
+    fn d4_no_rack_id_defaults_to_none() {
+        // 不配 rack_id（TOML serde default）→ None → build_default_shard_map 退化为 round-robin
+        let cfg = ClusterConfigSection {
+            enabled: true,
+            local_id: 1,
+            nodes: vec![
+                NodeConfigEntry { id: 1, rpc_addr: "127.0.0.1:8001".into(), rack_id: None },
+                NodeConfigEntry { id: 2, rpc_addr: "127.0.0.1:8002".into(), rack_id: None },
+            ],
+            replication_factor: 2,
+            ..Default::default()
+        };
+        let rt = cfg.to_cluster_config().expect("应生成运行时配置");
+        assert!(rt.nodes.iter().all(|n| n.rack_id.is_none()));
+    }
+
+    #[test]
+    fn d4_toml_round_trip_with_rack_id() {
+        // TOML 反序列化：rack_id 是可选字段，缺省=round-robin，配了=rack-aware
+        let toml = r#"
+            enabled = true
+            local_id = 1
+            replication_factor = 3
+            [[nodes]]
+            id = 1
+            rpc_addr = "127.0.0.1:8001"
+            rack_id = "rack-a"
+            [[nodes]]
+            id = 2
+            rpc_addr = "127.0.0.1:8002"
+            # 不配 rack_id → None
+        "#;
+        let cfg: ClusterConfigSection = toml::from_str(toml).expect("TOML 解析");
+        assert_eq!(cfg.nodes.len(), 2);
+        assert_eq!(cfg.nodes[0].rack_id.as_deref(), Some("rack-a"));
+        assert_eq!(cfg.nodes[1].rack_id, None);
     }
 }

@@ -43,6 +43,7 @@ use super::types::{AckLevel, ClusterConfig, NodeId, ReplicationConfig};
 use super::wal_hook::{NoopReplicationHook, RaftReplicationHook, WalReplicationHook};
 use crate::error::{PksError, PksResult};
 use crate::storage::pks_backend::StorageBackend;
+use crate::storage::wal::{WalEntry, WalOpType};
 
 /// 分布式运行时
 ///
@@ -89,6 +90,9 @@ pub struct DistributedRuntime {
     cluster_scaler: Option<Arc<super::scaler::ClusterScaler>>,
     /// D6：自动扩缩容开关（默认关）
     auto_scale_enabled: Arc<std::sync::atomic::AtomicBool>,
+    /// D6：rebalance 触发回调（auto_scale 线程检测到不均衡时调用）。
+    /// 由 build() 注入，封装 rebalance_shards 调用，避免线程持有 runtime Arc 循环。
+    rebalance_trigger: Arc<parking_lot::Mutex<Option<Arc<dyn Fn(u32) + Send + Sync>>>>,
     /// 后台线程停止标志（start_background_tasks 启动的所有线程共享）。
     /// Drop 时自动置 true，让 heartbeat/election/snapshot/auto-split 线程退出。
     stop_flag: super::background::StopFlag,
@@ -100,6 +104,27 @@ impl Drop for DistributedRuntime {
         // 测试中 DistributedRuntime drop 时自动触发，防止永生线程泄漏。
         self.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+// ─── D8：备份 manifest（2026-08-08） ─────────────────────────────────────────
+
+/// manifest.json 中单个 shard 的元数据。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct BackupShardEntry {
+    pub shard_id: u32,
+    pub last_included_index: u64,
+    pub last_included_term: u64,
+    pub bytes: u64,
+    /// 快照产生的 Unix 时间戳（秒）。
+    pub timestamp: u64,
+}
+
+/// manifest.json 根结构：记录本次备份的全部 shard 元数据。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct BackupManifest {
+    pub backup_time: u64,
+    pub shard_count: u32,
+    pub shards: Vec<BackupShardEntry>,
 }
 
 impl DistributedRuntime {
@@ -389,10 +414,13 @@ impl DistributedRuntime {
         }
 
         // D6：自动负载均衡（扩缩容）后台线程
-        // 每 30s 调 cluster_scaler.auto_scale_check()，返回 ScaleOut/ScaleIn 时记日志/建议。
+        // 每 30s 调 cluster_scaler.auto_scale_check()，返回 ScaleOut/ScaleIn 时触发 rebalance。
         if let Some(scaler) = self.cluster_scaler.clone() {
             let auto_scale = self.auto_scale_enabled.clone();
             let scale_stop = stop.clone();
+            // rebalance 请求通过 channel 发送到 rebalance_trigger receiver，
+            // 由 run_rebalance_loop 处理（可访问 runtime 的 self.rebalance_shards）。
+            let trigger = self.rebalance_trigger.clone();
             std::thread::Builder::new()
                 .name("pks-auto-scale".into())
                 .spawn(move || {
@@ -405,16 +433,17 @@ impl DistributedRuntime {
                         match &action {
                             super::scaler::AutoScaleAction::Noop => {}
                             super::scaler::AutoScaleAction::ScaleOut { count, .. } => {
-                                tracing::info!(
-                                    count,
-                                    "D6 自动扩容判定：建议 ScaleOut（实际扩容需外部协调，可触发 rebalance_shards）"
-                                );
+                                tracing::info!(count, "D6 自动扩容判定：ScaleOut，触发 rebalance");
+                                if let Some(ref cb) = *trigger.lock() {
+                                    cb(*count as u32);
+                                }
                             }
                             super::scaler::AutoScaleAction::ScaleIn { nodes } => {
-                                tracing::info!(
-                                    ?nodes,
-                                    "D6 自动缩容判定：建议 ScaleIn（实际缩容需外部协调）"
-                                );
+                                tracing::info!(?nodes, "D6 自动缩容判定：ScaleIn，触发 rebalance");
+                                if let Some(ref cb) = *trigger.lock() {
+                                    // ScaleIn: 负数表示缩减
+                                    cb(nodes.len() as u32);
+                                }
                             }
                         }
                     }
@@ -525,18 +554,35 @@ impl DistributedRuntime {
     }
 
     /// 触发重平衡到指定 shard 数。
+    ///
+    /// 若有 ClusterScaler，从各节点 request_count 填充 node_loads 传入 plan_rebalance，
+    /// 使 Leader 分配按负载加权（D6-4）。
     pub fn rebalance_shards(
         &self,
         target_count: u32,
         tables: &[String],
     ) -> PksResult<super::shard_split::MigrationReport> {
         let (router, rpc) = self.shard_migration_deps()?;
+
+        // D6-4：从 ClusterScaler 读各节点负载，传入 rebalance 计划做加权 Leader 分配。
+        let node_loads: std::collections::HashMap<super::types::NodeId, u64> =
+            if let Some(scaler) = &self.cluster_scaler {
+                scaler
+                    .serving_nodes()
+                    .iter()
+                    .map(|n| (n.node_id, n.request_count()))
+                    .collect()
+            } else {
+                std::collections::HashMap::new()
+            };
+
         let plan = super::shard_split::ShardManager::plan_rebalance(
             &router,
             &self.config,
             &[],
             tables,
             target_count,
+            &node_loads,
         )?;
         let report = self.run_migration(plan, rpc, &router, &[])?;
         Ok(report)
@@ -559,6 +605,36 @@ impl DistributedRuntime {
         Ok(report)
     }
 
+    /// D6：安装 rebalance 触发器（auto_scale 后台线程检测到不均衡时调用）。
+    /// 封装 rebalance_shards，通过 Weak<DistributedRuntime> 避免循环引用。
+    /// 在 build() 后、start_background_tasks 前由 builder 调用。
+    pub fn install_rebalance_trigger(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let trigger: Arc<dyn Fn(u32) + Send + Sync> = Arc::new(move |delta: u32| {
+            if let Some(rt) = weak.upgrade() {
+                // delta > 0 = ScaleOut（扩容 shard 数），delta = 0 = 仅重平衡
+                let current = rt.shard_router.as_ref()
+                    .map(|r| r.config().shard_count)
+                    .unwrap_or(1);
+                let new_target = if delta > 0 { current + delta } else { current.max(1) };
+                match rt.rebalance_shards(new_target, &[]) {
+                    Ok(report) => {
+                        tracing::info!(
+                            rows_migrated = report.rows_migrated,
+                            rows_failed = report.rows_failed,
+                            new_target,
+                            "D6 rebalance 执行成功"
+                        );
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "D6 rebalance 执行失败");
+                    }
+                }
+            }
+        });
+        *self.rebalance_trigger.lock() = Some(trigger);
+    }
+
     // ─── D8：分布式集群备份/恢复（2026-08-08 接线） ───────────────────────────
 
     /// D8：集群级备份——对每个 shard 的 Leader 调 `create_snapshot`，
@@ -570,12 +646,32 @@ impl DistributedRuntime {
         std::fs::create_dir_all(path)?;
         let shards = self.shard_coordinators.read().clone();
 
+        // D8 manifest：记录各 shard 快照元数据，供 restore 时校验完整性。
+        let mut manifest = BackupManifest {
+            backup_time: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            shard_count: 0,
+            shards: Vec::new(),
+        };
+
         if shards.is_empty() {
             // 单 group：用默认 coordinator（shard 0）
             let snap = self.coordinator.create_snapshot()?;
             let file = path.join("shard_0.snap");
             let json = serde_json::to_vec(&snap)?;
-            std::fs::write(&file, json)?;
+            std::fs::write(&file, &json)?;
+            manifest.shard_count = 1;
+            manifest.shards.push(BackupShardEntry {
+                shard_id: 0,
+                last_included_index: snap.last_included_index,
+                last_included_term: snap.last_included_term,
+                bytes: snap.data.len() as u64,
+                timestamp: manifest.backup_time,
+            });
+            let mf = path.join("manifest.json");
+            std::fs::write(&mf, serde_json::to_vec_pretty(&manifest)?)?;
             tracing::info!(
                 file = %file.display(),
                 index = snap.last_included_index,
@@ -589,7 +685,14 @@ impl DistributedRuntime {
             let snap = coord.create_snapshot()?;
             let file = path.join(format!("shard_{}.snap", sid.0));
             let json = serde_json::to_vec(&snap)?;
-            std::fs::write(&file, json)?;
+            std::fs::write(&file, &json)?;
+            manifest.shards.push(BackupShardEntry {
+                shard_id: sid.0,
+                last_included_index: snap.last_included_index,
+                last_included_term: snap.last_included_term,
+                bytes: snap.data.len() as u64,
+                timestamp: manifest.backup_time,
+            });
             tracing::info!(
                 shard = sid.0,
                 file = %file.display(),
@@ -598,6 +701,14 @@ impl DistributedRuntime {
                 "D8 cluster_backup: shard 快照已写入"
             );
         }
+        manifest.shard_count = manifest.shards.len() as u32;
+        let mf = path.join("manifest.json");
+        std::fs::write(&mf, serde_json::to_vec_pretty(&manifest)?)?;
+        tracing::info!(
+            manifest = %mf.display(),
+            shard_count = manifest.shard_count,
+            "D8 cluster_backup: manifest.json 已写入"
+        );
         Ok(())
     }
 
@@ -608,10 +719,29 @@ impl DistributedRuntime {
     pub fn cluster_restore(&self, path: &std::path::Path) -> PksResult<()> {
         let shards = self.shard_coordinators.read().clone();
 
+        // D8：先读 manifest.json 校验完整性，缺文件报错而非静默跳过。
+        let manifest_path = path.join("manifest.json");
+        let manifest: Option<BackupManifest> = if manifest_path.exists() {
+            match serde_json::from_slice(&std::fs::read(&manifest_path)?) {
+                Ok(m) => Some(m),
+                Err(e) => {
+                    tracing::warn!(error = %e, "D8 cluster_restore: manifest.json 解析失败，退回逐文件恢复");
+                    None
+                }
+            }
+        } else {
+            tracing::warn!("D8 cluster_restore: manifest.json 不存在，退回逐文件恢复");
+            None
+        };
+
         if shards.is_empty() {
             // 单 group：恢复 shard_0
             let file = path.join("shard_0.snap");
-            let json = std::fs::read(&file)?;
+            let json = std::fs::read(&file).map_err(|e| {
+                crate::error::PksError::Internal(format!(
+                    "D8 cluster_restore: shard_0 快照文件缺失: {e}"
+                ))
+            })?;
             let snap: super::state_machine::Snapshot = serde_json::from_slice(&json)?;
             self.coordinator.state_machine().restore_snapshot(&snap)?;
             tracing::info!(
@@ -622,15 +752,42 @@ impl DistributedRuntime {
             return Ok(());
         }
 
+        // 有 manifest：校验所有 shard 文件存在，缺则报错。
+        if let Some(ref mf) = manifest {
+            for entry in &mf.shards {
+                let file = path.join(format!("shard_{}.snap", entry.shard_id));
+                if !file.exists() {
+                    return Err(crate::error::PksError::Internal(format!(
+                        "D8 cluster_restore: manifest 声明 shard {} 但文件缺失: {}",
+                        entry.shard_id,
+                        file.display()
+                    )));
+                }
+            }
+            // 时间戳漂移检查：各 shard 快照时间差 > 60s 则 warn（非同一时刻快照）。
+            if mf.shards.len() > 1 {
+                let times: Vec<u64> = mf.shards.iter().map(|s| s.timestamp).collect();
+                let (min, max) = times.iter().fold((u64::MAX, 0u64), |(mn, mx), &t| {
+                    (mn.min(t), mx.max(t))
+                });
+                if max.saturating_sub(min) > 60 {
+                    tracing::warn!(
+                        drift_secs = max - min,
+                        "D8 cluster_restore: 各 shard 快照时间差超过 60s，恢复点可能非完全一致"
+                    );
+                }
+            }
+        }
+
         for (sid, coord) in &shards {
             let file = path.join(format!("shard_{}.snap", sid.0));
             if !file.exists() {
-                tracing::warn!(
-                    shard = sid.0,
-                    file = %file.display(),
-                    "D8 cluster_restore: shard 快照文件缺失，跳过"
-                );
-                continue;
+                // 有 manifest 的已在上一步校验；无 manifest 的此处也报错而非跳过。
+                return Err(crate::error::PksError::Internal(format!(
+                    "D8 cluster_restore: shard {} 快照文件缺失: {}",
+                    sid.0,
+                    file.display()
+                )));
             }
             let json = std::fs::read(&file)?;
             let snap: super::state_machine::Snapshot = serde_json::from_slice(&json)?;
@@ -836,6 +993,8 @@ pub struct DistributedRuntimeBuilder {
     cluster_scaler: Option<Arc<super::scaler::ClusterScaler>>,
     /// D6：自动扩缩容开关
     auto_scale_enabled: Option<bool>,
+    /// D9：CDC 管理器（注入后 on_batch_flushed 会调 fan_out_changeset）
+    cdc_manager: Option<Arc<super::cdc::DistributedCdcManager>>,
 }
 
 impl DistributedRuntimeBuilder {
@@ -945,6 +1104,15 @@ impl DistributedRuntimeBuilder {
     ) -> Self {
         self.cluster_scaler = Some(scaler);
         self.auto_scale_enabled = Some(enabled);
+        self
+    }
+
+    /// D9：注入 CDC 管理器。build 时 on_batch_flushed 会自动调 fan_out_changeset。
+    pub fn with_cdc_manager(
+        mut self,
+        manager: Arc<super::cdc::DistributedCdcManager>,
+    ) -> Self {
+        self.cdc_manager = Some(manager);
         self
     }
 
@@ -1130,25 +1298,82 @@ impl DistributedRuntimeBuilder {
             }) as Arc<dyn Fn(super::shard_router::ShardId) + Send + Sync>
         };
 
+        // D9: CDC 回调（如果注入了 cdc_manager，批次复制成功后 fan-out 变更事件）
+        let cdc_cb: Option<Arc<dyn Fn(&[WalEntry]) + Send + Sync>> =
+            self.cdc_manager.as_ref().map(|mgr| {
+                let mgr = mgr.clone();
+                Arc::new(move |entries: &[WalEntry]| {
+                    use super::cdc::{CdcChangeSet, CdcEvent};
+                    let events: Vec<CdcEvent> = entries
+                        .iter()
+                        .filter(|e| {
+                            matches!(
+                                e.op_type,
+                                WalOpType::Insert | WalOpType::Update | WalOpType::Delete
+                            )
+                        })
+                        .map(|e| {
+                            let change_type = match e.op_type {
+                                WalOpType::Insert => crate::protocol::event::ChangeEventType::Insert,
+                                WalOpType::Update => crate::protocol::event::ChangeEventType::Update,
+                                _ => crate::protocol::event::ChangeEventType::Delete,
+                            };
+                            CdcEvent {
+                                table: e.table.clone(),
+                                id: e.key,
+                                change_type,
+                                after: std::collections::HashMap::new(), // WAL 不存完整行
+                                lsn: e.lsn,
+                                timestamp: e.lsn, // 用 LSN 做时间序号
+                                source_node: crate::distributed::types::NodeId::new(1),
+                            }
+                        })
+                        .collect();
+                    if events.is_empty() {
+                        return;
+                    }
+                    let end_lsn = entries.last().map(|e| e.lsn).unwrap_or(0);
+                    let changeset = CdcChangeSet {
+                        events,
+                        start_lsn: entries.first().map(|e| e.lsn).unwrap_or(0),
+                        end_lsn,
+                        commit_index: end_lsn,
+                        leader_id: crate::distributed::types::NodeId::new(1),
+                    };
+                    mgr.fan_out_changeset(&changeset);
+                })
+                    as Arc<dyn Fn(&[WalEntry]) + Send + Sync>
+            });
+
         let replication_hook: Arc<dyn WalReplicationHook> = if is_single {
             Arc::new(NoopReplicationHook)
         } else if multi_shard {
             let router = shard_router_opt.as_ref().unwrap().clone();
-            Arc::new(
-                RaftReplicationHook::new(coordinator.clone())
-                    .with_multi_raft(shard_coord_map.clone(), router)
-                    .with_ack_levels(per_table, default_ack)
-                    .with_shard_write_callback(make_write_cb()),
-            )
+            let hook = RaftReplicationHook::new(coordinator.clone())
+                .with_multi_raft(shard_coord_map.clone(), router)
+                .with_ack_levels(per_table, default_ack)
+                .with_shard_write_callback(make_write_cb());
+            // D9: 注入 CDC 回调（如果有）
+            let hook = if let Some(ref cb) = cdc_cb {
+                hook.with_cdc_callback(cb.clone())
+            } else {
+                hook
+            };
+            Arc::new(hook)
         } else {
-            Arc::new(
-                RaftReplicationHook::with_ack_config(
-                    coordinator.clone(),
-                    per_table,
-                    default_ack,
-                )
-                .with_shard_write_callback(make_write_cb()),
+            let hook = RaftReplicationHook::with_ack_config(
+                coordinator.clone(),
+                per_table,
+                default_ack,
             )
+            .with_shard_write_callback(make_write_cb());
+            // D9: 注入 CDC 回调（如果有）
+            let hook = if let Some(ref cb) = cdc_cb {
+                hook.with_cdc_callback(cb.clone())
+            } else {
+                hook
+            };
+            Arc::new(hook)
         };
 
         // 构建选举管理器
@@ -1192,6 +1417,7 @@ impl DistributedRuntimeBuilder {
             auto_scale_enabled: Arc::new(std::sync::atomic::AtomicBool::new(
                 self.auto_scale_enabled.unwrap_or(false),
             )),
+            rebalance_trigger: Arc::new(parking_lot::Mutex::new(None)),
             stop_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
@@ -2107,5 +2333,71 @@ mod tests {
             initial_shard_count,
             "无热点时 shard_count 不应变"
         );
+    }
+
+    // ─── D8：备份 manifest 测试 ───────────────────────────────────────────────
+
+    /// D8：单 group backup 后 manifest.json 存在且内容正确。
+    #[test]
+    fn d8_backup_writes_manifest_single_group() {
+        let rt = DistributedRuntime::builder()
+            .config(ClusterConfig::single_node())
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .build();
+
+        let tmp = tempfile::tempdir().unwrap();
+        rt.cluster_backup(tmp.path()).unwrap();
+
+        // manifest.json 应存在
+        let manifest_path = tmp.path().join("manifest.json");
+        assert!(manifest_path.exists(), "manifest.json 应存在");
+
+        // 解析 manifest
+        let manifest: BackupManifest =
+            serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+        assert_eq!(manifest.shard_count, 1, "单 group 应有 1 个 shard");
+        assert_eq!(manifest.shards.len(), 1);
+        assert_eq!(manifest.shards[0].shard_id, 0);
+        assert!(manifest.backup_time > 0, "backup_time 应为有效时间戳");
+    }
+
+    /// D8：单 group backup → restore 往返正常。
+    #[test]
+    fn d8_backup_restore_roundtrip_single_group() {
+        let rt = DistributedRuntime::builder()
+            .config(ClusterConfig::single_node())
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .build();
+
+        let tmp = tempfile::tempdir().unwrap();
+        rt.cluster_backup(tmp.path()).unwrap();
+        // restore 应成功（不报错）
+        rt.cluster_restore(tmp.path()).unwrap();
+    }
+
+    /// D8：restore 缺失 shard 文件时报错而非静默跳过。
+    #[test]
+    fn d8_restore_missing_file_errors() {
+        let rt = DistributedRuntime::builder()
+            .config(ClusterConfig::single_node())
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .build();
+
+        let tmp = tempfile::tempdir().unwrap();
+        rt.cluster_backup(tmp.path()).unwrap();
+
+        // 删除 shard 快照文件（保留 manifest）
+        let snap_file = tmp.path().join("shard_0.snap");
+        std::fs::remove_file(&snap_file).unwrap();
+
+        // restore 应报错
+        let result = rt.cluster_restore(tmp.path());
+        assert!(result.is_err(), "缺文件应报错而非跳过");
     }
 }

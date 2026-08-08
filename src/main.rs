@@ -260,6 +260,8 @@ fn run_server_mode(args: &[String]) -> bool {
         {
             if db.is_distributed() {
                 if let Some(dist_rt) = db.distributed() {
+                    // D6: 安装 rebalance 触发器（后台线程检测到不均衡时回调）
+                    dist_rt.install_rebalance_trigger();
                     // 启动后台任务（heartbeat + election tick + snapshot compaction）
                     // 内部 spawn 专用 std::thread，立即返回，不阻塞 tokio runtime
                     dist_rt.start_background_tasks();

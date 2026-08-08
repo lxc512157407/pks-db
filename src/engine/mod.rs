@@ -75,6 +75,9 @@ pub struct PksDb {
     /// CDC 变更数据捕获管理器（None = 未启用 CDC）
     #[cfg(feature = "distributed")]
     pub(crate) cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
+    /// D6: 集群扩缩容调度器（None = 未启用自动负载均衡）
+    #[cfg(feature = "distributed")]
+    pub(crate) cluster_scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>>,
     /// Phase 3: 无状态计算节点（存算分离模式下持有，build 后可 start/stop）
     #[cfg(feature = "distributed")]
     pub(crate) compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>>,
@@ -92,6 +95,7 @@ impl PksDb {
         #[cfg(feature = "distributed")] shared_wal: Option<Arc<dyn crate::distributed::shared_wal::SharedWal>>,
         #[cfg(feature = "distributed")] cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
         #[cfg(feature = "distributed")] cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
+        #[cfg(feature = "distributed")] cluster_scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>>,
         #[cfg(feature = "distributed")] compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>>,
         role_registry: Option<Arc<crate::auth::rbac::RoleRegistry>>,
         hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
@@ -129,6 +133,11 @@ impl PksDb {
             .with_audit_manager(audit_manager);
         #[cfg(feature = "mat-view")]
         let executor = executor.with_view_manager(view_manager);
+        // D6/D9：注入 cdc_manager 和 cluster_scaler（在 Arc 包裹前）
+        #[cfg(feature = "distributed")]
+        let executor = executor
+            .with_cdc_manager(cdc_manager.clone())
+            .with_cluster_scaler(cluster_scaler.clone());
         let executor = Arc::new(
             executor
                 .with_camal_cache(camal_cache)
@@ -162,6 +171,8 @@ impl PksDb {
             cxl_pool,
             #[cfg(feature = "distributed")]
             cdc_manager,
+            #[cfg(feature = "distributed")]
+            cluster_scaler,
             #[cfg(feature = "distributed")]
             compute_node,
             hook_registry,

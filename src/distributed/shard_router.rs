@@ -468,6 +468,81 @@ pub fn build_default_shard_map(
     map
 }
 
+/// 构建负载感知的分片映射（D6-4）。
+///
+/// 与 `build_default_shard_map` 的区别：Leader 分配按 `node_loads` 加权——
+/// 负载低的节点优先当 Leader，负载高的节点靠后排。Follower 选择沿用 rack-aware 逻辑。
+///
+/// `node_loads` 缺失的节点按 load=0 处理（视为空闲）。
+/// 若 `node_loads` 为空则退化为 `build_default_shard_map`。
+pub fn build_load_aware_shard_map(
+    shard_count: u32,
+    nodes: &[NodeAddr],
+    replication_factor: usize,
+    node_loads: &HashMap<NodeId, u64>,
+) -> ShardMap {
+    if node_loads.is_empty() {
+        return build_default_shard_map(shard_count, nodes, replication_factor);
+    }
+
+    let mut map = ShardMap::new();
+    if nodes.is_empty() || shard_count == 0 {
+        return map;
+    }
+
+    // 按负载升序排列节点索引（负载低 → 优先当 leader）。
+    let mut sorted: Vec<usize> = (0..nodes.len()).collect();
+    sorted.sort_by_key(|&idx| node_loads.get(&nodes[idx].id).copied().unwrap_or(0));
+
+    let has_rack = nodes.iter().any(|n| n.rack_id.is_some());
+    let replica_needed = replication_factor.saturating_sub(1).min(nodes.len() - 1);
+
+    for i in 0..shard_count {
+        // Leader 从排序后的节点列表中 round-robin 选取——负载低的先轮到。
+        let leader_idx = sorted[(i as usize) % nodes.len()];
+        let leader = nodes[leader_idx].id;
+
+        let followers: Vec<NodeId> = if has_rack {
+            let leader_rack = nodes[leader_idx].rack_id.clone();
+            let mut candidates: Vec<usize> = (0..nodes.len())
+                .filter(|idx| *idx != leader_idx)
+                .collect();
+            candidates.sort_by_key(|&idx| {
+                nodes[idx].rack_id.as_ref() == leader_rack.as_ref()
+            });
+            let offset = (i as usize) % candidates.len().max(1);
+            candidates
+                .iter()
+                .cycle()
+                .skip(offset)
+                .take(candidates.len())
+                .copied()
+                .into_iter()
+                .take(replica_needed)
+                .map(|idx| nodes[idx].id)
+                .collect()
+        } else {
+            nodes
+                .iter()
+                .enumerate()
+                .cycle()
+                .skip(leader_idx + 1)
+                .filter(|(idx, _)| *idx != leader_idx)
+                .take(replica_needed)
+                .map(|(_, node)| node.id)
+                .collect()
+        };
+
+        map.insert(ShardPlacement::new(
+            ShardId::new(i),
+            leader,
+            followers,
+        ));
+    }
+
+    map
+}
+
 // ────────────────────────────────────────────────────────────────────────────────
 // 测试
 // ────────────────────────────────────────────────────────────────────────────────
@@ -644,5 +719,68 @@ mod tests {
         let (shard2, leader2) = router.route("users", 42).unwrap();
         assert_eq!(shard1, shard2);
         assert_eq!(leader1, leader2);
+    }
+
+    // ─── D6-5：负载感知分片映射测试 ────────────────────────────────────────────
+
+    /// D6-5：空 node_loads 退化为 build_default_shard_map。
+    #[test]
+    fn d6_load_aware_empty_loads_degrades_to_default() {
+        let nodes = make_nodes(3);
+        let loads = HashMap::new();
+        let map = build_load_aware_shard_map(4, &nodes, 3, &loads);
+        let default_map = build_default_shard_map(4, &nodes, 3);
+        assert_eq!(map.placements.len(), default_map.placements.len());
+        // leader 应完全一致
+        for sid in map.placements.keys() {
+            assert_eq!(
+                map.leader_of(*sid),
+                default_map.leader_of(*sid),
+                "shard {:?} 的 leader 应一致", sid
+            );
+        }
+    }
+
+    /// D6-5：负载最低的节点优先当 Leader（shard 0 的 leader = 负载最低节点）。
+    #[test]
+    fn d6_load_aware_lowest_load_becomes_first_leader() {
+        let nodes = make_nodes(3);
+        // node 2 负载最低（10），node 1 最高（1000）
+        let mut loads = HashMap::new();
+        loads.insert(NodeId::new(1), 1000u64);
+        loads.insert(NodeId::new(2), 10u64);
+        loads.insert(NodeId::new(3), 500u64);
+
+        let map = build_load_aware_shard_map(1, &nodes, 3, &loads);
+        // 排序后 node 2 负载最低 → shard 0 的 leader = node 2
+        assert_eq!(
+            map.leader_of(ShardId::new(0)),
+            Some(NodeId::new(2)),
+            "最低负载节点应为 shard 0 的 leader"
+        );
+    }
+
+    /// D6-5：负载加权后，低负载节点当 leader 的次数更多。
+    #[test]
+    fn d6_load_aware_low_load_node_leads_more_shards() {
+        let nodes = make_nodes(3);
+        let mut loads = HashMap::new();
+        loads.insert(NodeId::new(1), 0u64);   // 空闲
+        loads.insert(NodeId::new(2), 999u64); // 繁忙
+        loads.insert(NodeId::new(3), 999u64); // 繁忙
+
+        let map = build_load_aware_shard_map(6, &nodes, 3, &loads);
+        let leader_counts: HashMap<NodeId, u32> = {
+            let mut counts = HashMap::new();
+            for p in map.placements.values() {
+                *counts.entry(p.leader).or_insert(0) += 1;
+            }
+            counts
+        };
+        // node 1 排序后第一，round-robin 中 shard 0 和 shard 3 的 leader = node 1
+        assert!(
+            leader_counts.get(&NodeId::new(1)).copied().unwrap_or(0) >= 2,
+            "低负载节点应至少当 2 个 shard 的 leader"
+        );
     }
 }

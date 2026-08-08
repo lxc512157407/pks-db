@@ -51,6 +51,12 @@ pub struct PksDbBuilder {
     auto_split_enabled: bool,
     #[cfg(feature = "distributed")]
     auto_split_threshold: u64,
+    /// D6: 自动负载均衡/扩缩容配置（从 pks.toml [cluster].auto_scale 读）
+    #[cfg(feature = "distributed")]
+    auto_scale_enabled: bool,
+    /// D9: CDC 变更数据捕获开关（从 pks.toml [cluster].cdc_enabled 读）
+    #[cfg(feature = "distributed")]
+    cdc_enabled: bool,
     /// Phase 4: CXL 内存池（None = 未启用 CXL）
     #[cfg(feature = "distributed")]
     cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
@@ -99,6 +105,10 @@ impl PksDbBuilder {
             #[cfg(feature = "distributed")]
             auto_split_threshold: 100_000,
             #[cfg(feature = "distributed")]
+            auto_scale_enabled: false,
+            #[cfg(feature = "distributed")]
+            cdc_enabled: false,
+            #[cfg(feature = "distributed")]
             cxl_pool: None,
             block_persistence: None,
             storage_config: crate::config::StorageConfig::default(),
@@ -137,6 +147,10 @@ impl PksDbBuilder {
             auto_split_enabled: false,
             #[cfg(feature = "distributed")]
             auto_split_threshold: 100_000,
+            #[cfg(feature = "distributed")]
+            auto_scale_enabled: false,
+            #[cfg(feature = "distributed")]
+            cdc_enabled: false,
             #[cfg(feature = "distributed")]
             cxl_pool: None,
             block_persistence: None,
@@ -317,6 +331,10 @@ impl PksDbBuilder {
                                 // D3: 捕获自动分片分裂配置
                                 self.auto_split_enabled = config.cluster.auto_split;
                                 self.auto_split_threshold = config.cluster.auto_split_threshold;
+                                // D6: 捕获自动负载均衡配置
+                                self.auto_scale_enabled = config.cluster.auto_scale;
+                                // D9: 捕获 CDC 开关
+                                self.cdc_enabled = config.cluster.cdc_enabled;
                             }
                         }
                         Err(e) => {
@@ -425,6 +443,8 @@ impl PksDbBuilder {
         // 用户 DML: RemoteShardBackend.insert_binary() → hook → coordinator → state_machine → 原始 storage
         // 用户读: RemoteShardBackend.get() → 原始 storage（读不需要复制）
         #[cfg(feature = "distributed")]
+        let mut cluster_scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>> = None;
+        #[cfg(feature = "distributed")]
         let (runtime_opt, wrapped_storage): (
             Option<Arc<crate::distributed::runtime::DistributedRuntime>>,
             Arc<dyn StorageBackend>,
@@ -504,10 +524,41 @@ impl PksDbBuilder {
                         as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>
                 };
             rt_builder = rt_builder.with_rpc_client(rpc.clone());
+
+            // D6: 配置驱动构造 ClusterScaler（auto_scale=true 时构造并注入 runtime）
+            cluster_scaler = if self.auto_scale_enabled {
+                let scaler = Arc::new(crate::distributed::scaler::ClusterScaler::new());
+                for n in &cluster_config.nodes {
+                    let mut desc = crate::distributed::scaler::ComputeNodeDesc::new(n.id, n.rpc_addr);
+                    desc.state = crate::distributed::scaler::ComputeNodeState::Serving;
+                    scaler.register(desc);
+                }
+                scaler.set_target_count(cluster_config.nodes.len());
+                tracing::info!(local_id = ?cluster_config.local_id, "D6: auto_scale=true，ClusterScaler 已构造并注册节点");
+                Some(scaler)
+            } else {
+                None
+            };
+
+            // D9: 配置驱动构造 cdc_manager（用户未注入时，cdc_enabled=true 自动构造）
+            if self.cdc_manager.is_none() && self.cdc_enabled {
+                let mgr = Arc::new(crate::distributed::cdc::DistributedCdcManager::new(cluster_config.local_id));
+                tracing::info!("D9: cdc_enabled=true，已自动构造 DistributedCdcManager");
+                self.cdc_manager = Some(mgr);
+            }
+
             // D3: 传递自动分片分裂配置
             rt_builder = rt_builder
                 .auto_split(self.auto_split_enabled)
                 .auto_split_threshold(self.auto_split_threshold);
+            // D6: 传递集群扩缩容调度器
+            if let Some(ref scaler) = cluster_scaler {
+                rt_builder = rt_builder.with_cluster_scaler(Arc::clone(scaler), self.auto_scale_enabled);
+            }
+            // D9: 传递 CDC 管理器（注入后 on_batch_flushed 自动 fan-out 变更事件）
+            if let Some(ref mgr) = self.cdc_manager {
+                rt_builder = rt_builder.with_cdc_manager(Arc::clone(mgr));
+            }
             let runtime = rt_builder.build();
 
             // 3. 从 runtime 获取 hook（含表级 AckLevel 配置）
@@ -717,6 +768,7 @@ impl PksDbBuilder {
             self.shared_wal,
             self.cxl_pool,
             self.cdc_manager,
+            cluster_scaler,
             compute_node,
             Some(Arc::clone(&role_registry)),
             hook_registry,

@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::shard_router::{
-    build_default_shard_map, AffinityGroup, ShardConfig, ShardId, ShardMap, ShardRouter,
+    build_default_shard_map, build_load_aware_shard_map, AffinityGroup, ShardConfig, ShardId, ShardMap, ShardRouter,
 };
 use super::remote_backend::NodeRpcClient;
 use super::types::{ClusterConfig, NodeId};
@@ -117,7 +117,8 @@ impl ShardManager {
                 Self::MAX_SHARD_COUNT
             )));
         }
-        Self::build_migration_plan(router, new_count, cluster, affinity_groups, tables)
+        // split 不读负载（纯分裂，Leader 分布应保持稳定）
+        Self::build_migration_plan(router, new_count, cluster, affinity_groups, tables, &HashMap::new())
     }
 
     /// 计算合并计划：将 shard_count 减半
@@ -138,16 +139,21 @@ impl ShardManager {
         }
 
         let new_count = old_count / 2;
-        Self::build_migration_plan(router, new_count, cluster, affinity_groups, tables)
+        // merge 不读负载（纯合并，Leader 分布应保持稳定）
+        Self::build_migration_plan(router, new_count, cluster, affinity_groups, tables, &HashMap::new())
     }
 
-    /// 计算手动重平衡计划：调整到指定 shard_count
+    /// 计算手动重平衡计划：调整到指定 shard_count。
+    ///
+    /// `node_loads` 为各节点当前请求负载——负载低的优先当 Leader（D6-4）。
+    /// 传空 HashMap 退化为 round-robin。
     pub fn plan_rebalance(
         router: &ShardRouter,
         cluster: &ClusterConfig,
         affinity_groups: &[AffinityGroup],
         tables: &[String],
         target_count: u32,
+        node_loads: &HashMap<NodeId, u64>,
     ) -> PksResult<MigrationPlan> {
         if target_count == 0 {
             return Err(PksError::Internal(
@@ -161,7 +167,14 @@ impl ShardManager {
                 Self::MAX_SHARD_COUNT
             )));
         }
-        Self::build_migration_plan(router, target_count, cluster, affinity_groups, tables)
+        Self::build_migration_plan(
+            router,
+            target_count,
+            cluster,
+            affinity_groups,
+            tables,
+            node_loads,
+        )
     }
 
     /// 构建迁移计划的核心逻辑
@@ -175,6 +188,7 @@ impl ShardManager {
         cluster: &ClusterConfig,
         affinity_groups: &[AffinityGroup],
         tables: &[String],
+        node_loads: &HashMap<NodeId, u64>,
     ) -> PksResult<MigrationPlan> {
         let old_config = router.config();
 
@@ -186,11 +200,12 @@ impl ShardManager {
             replication_factor: old_config.replication_factor,
         };
 
-        // 2. 构建新分片映射（round-robin Leader 分配）
-        let new_map = build_default_shard_map(
+        // 2. 构建新分片映射（负载感知 Leader 分配——D6-4）
+        let new_map = build_load_aware_shard_map(
             new_count,
             &cluster.nodes,
             new_config.replication_factor,
+            node_loads,
         );
 
         // 3. 构建临时新路由器（用于计算新分片 + Leader）
@@ -737,6 +752,7 @@ mod tests {
             &[],
             &["users".into()],
             16,
+            &HashMap::new(),
         )
         .unwrap();
 
@@ -776,6 +792,7 @@ mod tests {
             &[],
             &["users".into()],
             4, // 同 count
+            &HashMap::new(),
         )
         .unwrap();
 
@@ -1070,6 +1087,7 @@ mod tests {
             &[],
             &["users".into()],
             4, // 相同 count
+            &HashMap::new(),
         )
         .unwrap();
 
