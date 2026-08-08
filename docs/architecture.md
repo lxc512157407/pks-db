@@ -121,7 +121,7 @@ PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理�
 │       └ L0 热区: bitcask 行缓冲 (写快, 旋成列)               │
 ├─────────────────────────────────────────────────────────────┤
 │  L0  Hook System — 统一横切面                                 │
-│       — 9 个钩子挂载点，默认全 noop                           │
+│       — 10 个钩子挂载点，默认全 noop                          │
 │       — 审计/热区/加密/监控 均横向插入，不打断主流程          │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -335,13 +335,13 @@ flowchart LR
 
 | 线 | 触发时机 | 实现状态 | 说明 |
 |:---|:---|:---|:---|
-| **访问记录（②）** | 认证之前 | **已实现**（commit bae51f79 P0-1）。`record_access()` 在 `sm9_auth_middleware.rs:284`（成功分支）+ `http.rs:302`（API Key 路径 attempt 前置）；SM9 认证失败/限流分支补记 | 合规审计"谁尝试访问什么"可追溯 |
+| **访问记录（②）** | 认证之前 | **已实现（钩子化）**。SM9 路径经 `run_on_access`（`sm9_auth_middleware.rs:225/305`，5 阶段 attempt→auth_failed/rate_limited/success）；API Key 路径 `record_access_log`（`http.rs:326`） | 合规审计"谁尝试访问什么"可追溯 |
 | **WAL（④）** | 认证后、攒批分流前 | **已实现** | bitcask append-before-index（单节点）/ GroupCommitWal（分布式） |
-| **审计日志（④b）** | 数据实际变更时 | **部分实现** | `dispatch_post.rs:285` 调用 `audit_manager.audit()` 记录写操作，但无 Old/New Value、无 SM3 哈希链 |
+| **审计日志（④b）** | 数据实际变更时 | **已实现** | `dispatch_post.rs:285` 调用 `audit_manager.audit()` 传 Old/New Value；`flush_batch` 链式 SM3 哈希链 + `verify_audit_chain` |
 
 **关键区分（每条都踩过坑）**：
 
-1. **访问记录 ≠ WAL**：访问记录（②）挂在认证**之前**——凡到达的请求都记，包括认证失败、权限被拒的；WAL（④）紧挂在认证（③）**之后**、攒批分流**之前**——只记被系统接受的写。当前实现缺失访问记录，意味着认证失败/权限被拒的请求不会留下任何审计痕迹——这是合规红线（等保要求"所有访问尝试可追溯"）。
+1. **访问记录 ≠ WAL**：访问记录（②）挂在认证**之前**——凡到达的请求都记，包括认证失败、权限被拒的；WAL（④）紧挂在认证（③）**之后**、攒批分流**之前**——只记被系统接受的写。访问记录已实现（`on_access` 钩子 + `AccessLogHook`，SM9 路径经 `run_on_access` 5 阶段全覆盖、API Key 路径直接调 `record_access`）。
 
 2. **WAL ≠ 审计日志**：WAL 记的是"写动作"（redo 用，崩溃重放），**不含 Old Value**（WAL 写之前旧值还在原位，不需要记）。审计日志记的是"值变更"（Old→New），是合规证据。两者挂在同一层（④）但是**两个模块**（WAL ④ / 审计 ④b），不能合并。
 
@@ -385,8 +385,8 @@ flowchart LR
 | `RaftLogStore` | `raft_log.rs` | Raft 日志持久化（`raft_log.dat` + `raft_state.dat` + 后台 fsync 线程） | `RaftLogStore` L1+ |
 | `RaftStateMachine` | `state_machine.rs` | Apply 已提交日志到状态机（`apply` / `create_snapshot` / `restore_snapshot`） | `RaftStateMachine` trait L27 |
 | `ParallelApplier` | `state_machine.rs` | 乱序 Apply 缓冲 + drain，保证按 index 顺序提交 | `ParallelApplier` L1+ |
-| `TwoPhaseCoordinator` | `two_phase.rs` | 跨分片两阶段提交（Prepare / Commit / Abort + always-abort 恢复策略） | `TwoPhaseCoordinator` L157 |
-| `FollowerReadDecider` | `leader_lease.rs` | Follower 读决策（Lease Read / Read Index / RedirectToLeader） | `ReadMode` enum L33 |
+| `TwoPhaseCoordinator` | `two_phase.rs` | 跨分片两阶段提交（Prepare / Commit / Abort + always-abort 恢复策略） | `TwoPhaseCoordinator` L318 |
+| `FollowerReadDecider` | `leader_lease.rs` | Follower 读决策（Lease Read / Read Index / RedirectToLeader） | `ReadMode` enum L31 |
 | `RemoteShardBackend` | `remote_backend.rs` | 分布式透明化 StorageBackend（DML 按 shard 路由 / DDL 走 Raft 日志） | `RemoteShardBackend` L58 |
 | `DistributedCdcManager` | `cdc.rs` | 变更数据捕获（ObserverSystem → CdcChangeSet → 跨节点事件流） | `CdcChangeSet` L1+ |
 | `ShardManager` | `shard_split.rs` | 分片分裂 / 合并 / 再平衡（先快照后迁移） | `ShardManager::plan_split` L99 |
@@ -472,8 +472,10 @@ flowchart LR
 |:---|:---|:---|
 | **SM9（IBC）** | 身份认证（分布式 / AI / 多租户首选） | `src/crypto/sm9/` |
 | **SM2** | 独立密钥对签名（超管 bootstrap / 外部 IdP 桥 / HSM） | `src/crypto/sm2/` |
-| **SM3** | 凭证哈希 + 请求规范化 | `src/crypto/sm3/` |
+| **SM3** | 凭证哈希 + 请求规范化 + 审计哈希链 | `src/crypto/sm3/` |
 | **SM4-GCM** | 凭证落盘加密 + 会话令牌加密 | `src/storage/secure_record/`（codec.rs / gmcrypto_provider.rs / internal_provider.rs） |
+
+> **`crypto-gm` Feature 门控**：上表全部国密算法（SM2/SM3/SM4/SM9 + big_int/field/ec 等基础设施）受 `crypto-gm` feature 门控（`Cargo.toml`，默认启用）。关闭后降级：SM9 认证→API Key、SM3 哈希链→SHA-256、SM4 加密→PassthroughEncryptor 明文、crypto_guard→跳过。`rng`（通用 CSPRNG）始终常驻。
 
 ### 分层权限模型
 
@@ -553,7 +555,7 @@ L0  Principal + SM9/SM2/API-Key/密码（已验证，绑入 via）
 
 | 层 | 模块 | 触发时机 | 内容 | 持久化 | 代码锚点 |
 |:---|:---|:---|:---|:---|:---|
-| **访问记录** | `AuditLogManager::record_query` | ②（认证之前，凡到即记） | 谁/何时/调了什么/耗时/成功否 | 异步 append-only 表 `__audit_log` | `src/protocol/audit_log.rs` |
+| **访问记录** | `AuditLogManager::record_access` / `on_access` 钩子 | ②（认证之前，凡到即记） | 谁/何时/调了什么/耗时/成功否 | 异步 append-only 表 `__audit_log` | `src/protocol/audit_log.rs` |
 | **WAL** | `GroupCommitWal` / `RaftLogStore` | ④（认证后、攒批分流前） | 原子化写动作（redo） | 本地 WAL 文件 + Raft 日志 | `src/storage/wal/` / `src/distributed/raft_log.rs` |
 | **审计日志** | `AuditLogManager::audit` + 钩子 | ④b（数据实际变更时） | Old/New Value + 影响行 + 操作人 | 异步 append-only 表 `__audit_log`（WORM + SM3 链） | `src/protocol/audit_log.rs` |
 
@@ -587,7 +589,7 @@ pub trait WriteLogger: Send + Sync {
 
 | 系统表 | 用途 | 主键 / Key 策略 | 读路径 | 不可变 | Key 迁移历史 | 定义位置 |
 |:---|:---|:---|:---|:---|:---|:---|
-| `__audit_log` | 审计日志（Old/New Value + 操作人 + 影响行） | I64 自增主键（与存储 key 同值） | scan（倒序取最新） | **是**（`IMMUTABLE_TABLES` 保护） | 无 | `src/protocol/audit_table.rs:35` |
+| `__audit_log` | 审计日志（Old/New Value + 操作人 + 影响行 + `prev_hash`(SM3链) + `record_type`(access/audit)） | I64 自增主键（与存储 key 同值） | scan（倒序取最新） | **是**（`IMMUTABLE_TABLES` 保护） | 无 | `src/protocol/audit_table.rs:35` |
 | `__foreign_tables` | 外部表本地化元数据（source_id → pks_table 映射） | `stable_str_key(source_id)`（SipHash） | scan + 按 source_id 过滤 | 否 | 字节求和 → SipHash（`migrate_foreign_table_keys`） | `src/datafusion/copy_engine.rs:1079` |
 | `__migration_tasks` | 迁移任务状态（rows_processed / last_offset / status） | `stable_str_key(task_id)`（SipHash） | scan + 按 task_id 过滤 | 否 | 字节求和 → SipHash（`migrate_version_keys` 同时处理 tasks+versions） | `src/datafusion/migration_tasks.rs:34` |
 | `__migration_versions` | 迁移版本记录（版本 ID / 回滚脚本 / 行数） | `stable_str_key(version_id)`（SipHash） | scan + 按 version_id 过滤 | 否 | `wrapping_add` → SipHash（`migrate_version_keys`） | `src/datafusion/migration_tasks.rs:124` |
@@ -634,7 +636,7 @@ pub trait WriteLogger: Send + Sync {
 | **审计 SM3 哈希链** | 每条审计记录含前一条 hash，断裂告警，WORM | **已实现**。`AuditEntry.prev_hash` + `flush_batch` 链式 SM3 + `attach_storage` 恢复 last_hash 续链 + `verify_audit_chain()` 校验 | `src/protocol/audit_log.rs` / `src/crypto/sm3` | 已落地 |
 | **RLS 行过滤** | 按 principal.tenant_id 注入 WHERE 条件，限制用户只能读写本租户的行 | **已实现**。`auth/rls.rs`（`RlsConfig` + `apply_rls_filters`）在 executor `extract_table_filters` 自动注入；select/update/delete 三路覆盖；越权（传别人 tenant_id）拒绝。注意：`FieldSecurity`（select.rs:230）是**列脱敏**非行过滤，两者互补 | `src/auth/rls.rs` / `src/executor/utils.rs:52` | 已落地 |
 | **列级权限** | 等保/GDPR 场景下控制用户可见列 | **未实现**。三条路径（P0 RLS 注入 / P1 DSQP 层投影裁剪 / P2 输出脱敏）均未接线 | — | 未实现 |
-| **统一 Hook trait** | 全链路 `before_x`/`after_x` 钩子，默认 noop，横切面插入 | **已落地（平替期增量并存）**。`src/hooks/mod.rs` 定义 `PksHook` trait（9 挂载点默认全 noop）+ `HookCtx` + `HookRegistry`；`src/hooks/adapters.rs` 用适配器把现有 5 插件（Authz/Freshness/AuditLeader/AuditNode/RaftFlow）注册为 PksHook。挂载点已接入 leader_dml/shared_wal/state_machine；`builder.enable_unified_hooks()` 注入。旧 6 trait 保留共存 | `src/hooks/mod.rs` / `src/hooks/adapters.rs` | 已落地 |
+| **统一 Hook trait** | 全链路 `before_x`/`after_x` 钩子，默认 noop，横切面插入 | **已落地（平替期增量并存）**。`src/hooks/mod.rs` 定义 `PksHook` trait（**10 挂载点**默认全 noop：`on_access`+`before_gate/after_gate/before_wal/after_wal/before_batch/on_batch/after_batch/before_node/after_node`）+ `HookCtx`/`AccessCtx` + `HookRegistry`；`src/hooks/adapters.rs` 有 **8 个插件实现**（5 适配器 Authz/Freshness/AuditLeader/AuditNode/RaftFlow + 3 新增 HotRegion/AuditValue/AccessLog）。挂载点 9/10 接入主路径（`on_batch`有意走旧hook）；`builder.enable_unified_hooks()` 注入。旧 6 trait 保留共存 | `src/hooks/mod.rs` / `src/hooks/adapters.rs` | 已落地 |
 | **热区注册位置** | `after_wal` 钩子（和 WAL 同级），写入瞬间注册，读路径直接命中 | **已提至 after_wal**。`HotRegionHook`（PksHook）在 `after_wal` 叠加触发注册；PaxBackend 深处的 `register` 调用保留（幂等）。`hot_region` 字段改为 `Arc<HotRegionManager>` 供钩子共享 | `src/hooks/adapters.rs`（HotRegionHook）/ `src/storage/pax_backend/mod.rs:183` | 已落地 |
 | **filter_optimizer/** | 四级瀑布框架，决定扫哪些 Block，减少 IO | **已接线**。`scan_filtered_optimized`（`select.rs:196`）在非 fast_path 且有 filters 时自动触发裁剪 | `src/executor/select.rs:441` / `src/executor/select.rs:650` | 已落地 |
 | **pipeline_core/** | 装饰器栈统一管理 IO 加密 + 异步批处理 | **部分接线**。启动校验（`engine/mod.rs:164`）+ 可选初始化（`bitcask_backend/open.rs`），主生产写入仍走传统 `seal_value_bytes` | `src/engine/mod.rs:164` / `src/storage/bitcask_backend/open.rs:75` | 部分落地 |

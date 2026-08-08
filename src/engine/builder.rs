@@ -657,12 +657,11 @@ impl PksDbBuilder {
 
         // 统一钩子体系：enable_unified_hooks 时构造 HookRegistry（入口层共享实例）。
         // 传给 from_components 存入 PksDb.hook_registry，供 HTTP/mcp（访问记录②）和
-        // 分布式层（③闸门/④WAL/节点）共同触发。注册的插件：Authz/Freshness/AuditLeader/
-        // AuditNode/AccessLog（适配器平替现有插件 + 新增横切点）。
+        // 分布式层（③闸门/④WAL/节点）共同触发。
         let hook_registry: Option<Arc<crate::hooks::HookRegistry>> = if self.unified_hooks {
             use crate::hooks::adapters::{AccessLogHook, AuditLeaderHook, AuditNodeHook, AuthzHook, FreshnessHook};
             let attached = audit_manager.clone();
-            Some(Arc::new(crate::hooks::HookRegistry::new()
+            let mut reg = crate::hooks::HookRegistry::new()
                 .with(Arc::new(AuthzHook::new(AuthzBeforeHook::new(Arc::new(DenyAllAuthorizer)))))
                 .with(Arc::new(FreshnessHook::new(FreshnessBeforeHook)))
                 .with(Arc::new(AuditLeaderHook::new(AuditLeaderAfterHook::new(vec![
@@ -671,8 +670,29 @@ impl PksDbBuilder {
                 .with(Arc::new(AuditNodeHook::new(AuditApplyHook::new(vec![
                     Arc::new(AuditLogManagerLogger::new(attached.clone())),
                 ]))))
-                .with(Arc::new(AccessLogHook::new(attached)))
-            ))
+                .with(Arc::new(AccessLogHook::new(attached.clone())));
+            // 热区注册钩子：从 PaxBackend 取 shared_hot_region 句柄（非 PaxBackend 跳过）
+            // 注意：local_storage 在上面 L604/L608 被 move 进 wrapped_storage，
+            // 这里用 wrapped_storage（最终 storage）downcast。
+            #[cfg(feature = "crypto-gm")]
+            {
+                if let Some(pax) = final_storage.as_any().downcast_ref::<crate::storage::pax_backend::PaxBackend>() {
+                    use crate::hooks::adapters::HotRegionHook;
+                    reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
+                }
+                use crate::hooks::adapters::AuditValueHook;
+                reg = reg.with(Arc::new(AuditValueHook::new(attached.clone(), Arc::clone(&final_storage))));
+            }
+            #[cfg(not(feature = "crypto-gm"))]
+            {
+                use crate::hooks::adapters::AuditValueHook;
+                reg = reg.with(Arc::new(AuditValueHook::new(attached.clone(), Arc::clone(&final_storage))));
+                if let Some(pax) = final_storage.as_any().downcast_ref::<crate::storage::pax_backend::PaxBackend>() {
+                    use crate::hooks::adapters::HotRegionHook;
+                    reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
+                }
+            }
+            Some(Arc::new(reg))
         } else {
             None
         };
