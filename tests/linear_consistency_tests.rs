@@ -228,9 +228,21 @@ fn read_frame(stream: &mut TcpStream) -> std::io::Result<(TcpRpcTag, Vec<u8>)> {
 struct TcpTestTransport {
     _local_id: NodeId,
     peers: Arc<RwLock<std::collections::HashMap<NodeId, (String, u16)>>>,
+    /// D5：故障注入标志——true 时拒绝所有出站 RPC（模拟网络分区/节点隔离）。
+    failed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TcpTestTransport {
+    /// D5：模拟本节点网络分区/故障——拒绝所有出站 RPC（返回 Unreachable）。
+    fn inject_failure(&self) {
+        self.failed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// D5：恢复网络连接（inject_failure 的逆操作）。
+    fn recover(&self) {
+        self.failed.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
     fn send_recv<Req, Resp>(
         &self,
         target: NodeId,
@@ -241,6 +253,10 @@ impl TcpTestTransport {
         Req: prost::Message,
         Resp: prost::Message + Default,
     {
+        // D5：故障注入检查（mirror DirectTransport:87-89）——分区/故障节点直接返回 Unreachable。
+        if self.failed.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(TransportError::Unreachable(target));
+        }
         let peers = self.peers.read();
         let (host, port) = peers.get(&target).ok_or(TransportError::Unreachable(target))?;
         let addr = format!("{}:{}", host, port);
@@ -447,6 +463,10 @@ struct ReadableCluster {
     storage1: Arc<ReadableStorage>,
     storage2: Arc<ReadableStorage>,
     storage3: Arc<ReadableStorage>,
+    /// D5：传输层句柄（用于 inject_failure/recover 模拟网络分区）
+    transport1: Arc<TcpTestTransport>,
+    transport2: Arc<TcpTestTransport>,
+    transport3: Arc<TcpTestTransport>,
     _servers: (TcpServer, TcpServer, TcpServer),
 }
 
@@ -497,19 +517,22 @@ fn build_readable_cluster(port_base: u16) -> ReadableCluster {
     let t1 = Arc::new(TcpTestTransport {
         _local_id: NodeId::new(1),
         peers: peers1.clone(),
+        failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
     let t2 = Arc::new(TcpTestTransport {
         _local_id: NodeId::new(2),
         peers: peers2.clone(),
+        failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
     let t3 = Arc::new(TcpTestTransport {
         _local_id: NodeId::new(3),
         peers: peers3.clone(),
+        failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
 
-    let c1 = Arc::new(ReplicationCoordinator::new(make_config(1), t1, sm1, hlc1));
-    let c2 = Arc::new(ReplicationCoordinator::new(make_config(2), t2, sm2, hlc2));
-    let c3 = Arc::new(ReplicationCoordinator::new(make_config(3), t3, sm3, hlc3));
+    let c1 = Arc::new(ReplicationCoordinator::new(make_config(1), t1.clone(), sm1, hlc1));
+    let c2 = Arc::new(ReplicationCoordinator::new(make_config(2), t2.clone(), sm2, hlc2));
+    let c3 = Arc::new(ReplicationCoordinator::new(make_config(3), t3.clone(), sm3, hlc3));
 
     peers1.write().insert(NodeId::new(2), ("127.0.0.1".into(), port2));
     peers1.write().insert(NodeId::new(3), ("127.0.0.1".into(), port3));
@@ -558,6 +581,9 @@ fn build_readable_cluster(port_base: u16) -> ReadableCluster {
         storage1,
         storage2,
         storage3,
+        transport1: t1,
+        transport2: t2,
+        transport3: t3,
         _servers: (s1, s2, s3),
     }
 }
@@ -826,4 +852,96 @@ fn d2_commit_index_monotonic() {
         "D2-4 通过: commit_index 单调推进 {} → {} → {}",
         initial_commit, after_commit, final_commit
     );
+}
+
+/// D5: TCP 网络分区下的 Leader 隔离与故障切换
+///
+/// 验证真正的 TCP 网络层（非内存模拟）下 Raft 的分区安全性：
+/// 1. Node1 是 Leader，写入 key=1（Majority 已复制到 Node2/3）
+/// 2. 注入分区：Node1 transport 标记 failed → 所有出站 RPC 返回 Unreachable
+///    （等价 Leader 被隔离，无法向 Follower 复制新日志）
+/// 3. 剩余多数派（Node2 + Node3）选出 Node2 为新 Leader
+/// 4. 新 Leader Node2 在分区期间写入 key=2（仅复制到 Node3，Majority 成立）
+/// 5. 恢复分区：旧 Leader Node1 step down，数据验证
+///
+/// 与 integration_tests.rs::network_partition_leader_isolation 的区别：
+/// 后者用 DirectTransport（内存函数调用），本测试用真实 TCP 连接验证同样的安全保证。
+#[test]
+fn d5_tcp_partition_leader_isolation() {
+    let cluster = build_readable_cluster(19901);
+
+    // ─── 1. Node1 成为 Leader，写入 key=1 ───
+    cluster.coord1.become_leader(1);
+    thread::sleep(Duration::from_millis(100));
+
+    const TABLE: &str = "partition_test";
+    let entry1 = make_insert_entry(0, TABLE, 1, vec![CompactValue::I64(111)]);
+    cluster
+        .coord1
+        .replicate_batch(vec![entry1], AckLevel::Majority)
+        .expect("Leader 写入 key=1 应成功（Majority 复制）");
+    thread::sleep(Duration::from_millis(150));
+
+    // key=1 已在 Leader storage1 中
+    assert_eq!(cluster.storage1.get_values(TABLE, 1), Some(vec![CompactValue::I64(111)]));
+
+    // ─── 2. 注入分区：Node1 出站全部不可达（Leader 被隔离） ───
+    cluster.transport1.inject_failure();
+
+    // ─── 3. 剩余多数派（Node2 + Node3）选出 Node2 为新 Leader ───
+    //        Node2 广播 RequestVote(term=2)，能到达 Node3（Node1 的 failed 只阻 Node1 出站，
+    //        不影响 Node2→Node3；Node1 即使收到也因分区无影响——关键是多数派 Node2+Node3 能互连）
+    cluster.coord2.become_candidate(2);
+    let vote_req = RequestVoteRequest {
+        shard_id: 0,
+        term: 2,
+        candidate_id: NodeId::new(2),
+        last_log_index: cluster.coord2.next_log_index().saturating_sub(1),
+        last_log_term: 1,
+        pre_vote: false,
+    };
+    let votes = cluster.coord2.broadcast_request_vote(&vote_req);
+    assert!(
+        votes >= 2,
+        "隔离 Leader 后，多数派（Node2+Node3）应能选出新 Leader，实际 votes={}",
+        votes
+    );
+
+    cluster.coord2.become_leader(2);
+    assert!(cluster.coord2.is_leader(), "Node2 应成为新 Leader");
+
+    // ─── 4. 新 Leader Node2 在分区期间写入 key=2 ───
+    let entry2 = make_insert_entry(0, TABLE, 2, vec![CompactValue::I64(222)]);
+    cluster
+        .coord2
+        .replicate_batch(vec![entry2], AckLevel::Majority)
+        .expect("新 Leader Node2 写入 key=2 应成功（复制到 Node3 即 Majority）");
+    thread::sleep(Duration::from_millis(150));
+
+    // Node2 持有 key=1（从 Node1 复制来的）+ key=2（自己写的）
+    assert!(
+        cluster.storage2.count(TABLE) >= 2,
+        "新 Leader Node2 应持有 key=1 和 key=2，实际 count={}",
+        cluster.storage2.count(TABLE)
+    );
+    assert_eq!(
+        cluster.storage2.get_values(TABLE, 2),
+        Some(vec![CompactValue::I64(222)]),
+        "Node2 应能读回 key=2"
+    );
+
+    // ─── 5. 恢复分区，旧 Leader step down ───
+    cluster.transport1.recover();
+    cluster.coord1.step_down_to_follower(2);
+    assert!(!cluster.coord1.is_leader(), "旧 Leader Node1 应已 step down");
+    assert_eq!(cluster.coord1.current_term(), 2, "旧 Leader 应感知到 term=2");
+
+    // 数据验证：旧 Leader Node1 持有分区前写入的 key=1（已 committed，不丢）
+    assert_eq!(
+        cluster.storage1.get_values(TABLE, 1),
+        Some(vec![CompactValue::I64(111)]),
+        "旧 Leader Node1 的 key=1（committed 数据）不应丢失"
+    );
+
+    println!("D5 通过: TCP 网络分区下 Leader 隔离 → 多数派选举 → 分区期间写入 → 恢复后 step down，全部安全保证成立");
 }

@@ -530,6 +530,80 @@ mod tests {
         assert!(matches!(action, GateAction::Continue));
     }
 
+    /// D-session-gate: FreshnessHook 放行窗口内的 Write，拦截超窗 Stale Write，
+    /// 且不影响 Read（Read 窗口=None 永远 Fresh）。
+    ///
+    /// AuthSnapshot 经 `scope_with_auth` 注入 task-local，FreshnessHook.before_gate
+    /// 通过 `current_auth()` 同步读取。
+    #[tokio::test]
+    async fn freshness_hook_blocks_stale_write() {
+        use crate::auth::{scope_with_auth, AuthSnapshot};
+        use crate::auth::session::{OpSensitivity, SessionPolicy};
+
+        let hook = FreshnessHook::new();
+
+        // ─── 场景 1：Write 在 30min 窗口内 → Fresh → 放行 ───
+        let now = freshness_now_secs();
+        let fresh_snapshot = AuthSnapshot {
+            session_id: "sess-fresh".into(),
+            last_auth: now, // 刚验签
+            policy: SessionPolicy::default(), // Write 窗口 = 30min
+        };
+        let ctx_write = HookCtx::request(WalOpType::Insert, "t", 1);
+        let action = scope_with_auth(None, Some(fresh_snapshot), async {
+            hook.before_gate(&ctx_write)
+        })
+        .await;
+        assert!(
+            matches!(action, GateAction::Continue),
+            "窗口内的 Write 应放行"
+        );
+
+        // ─── 场景 2：Write 超过 30min 窗口 → Stale → 短路 ───
+        let stale_snapshot = AuthSnapshot {
+            session_id: "sess-stale".into(),
+            last_auth: now.saturating_sub(31 * 60), // 31 分钟前验签
+            policy: SessionPolicy::default(),
+        };
+        let ctx_write2 = HookCtx::request(WalOpType::Update, "t", 2);
+        let action = scope_with_auth(None, Some(stale_snapshot), async {
+            hook.before_gate(&ctx_write2)
+        })
+        .await;
+        match action {
+            GateAction::ShortCircuit(Err(crate::error::PksError::PermissionDenied(msg))) => {
+                assert!(
+                    msg.contains("重签") || msg.contains("新鲜"),
+                    "拒绝信息应提示重签/新鲜度，实际: {}",
+                    msg
+                );
+            }
+            other => panic!("超窗 Write 应 ShortCircuit(PermissionDenied)，实际: {:?}", other),
+        }
+
+        // ─── 场景 3：Read 不受新鲜度约束（read_window_secs=None → 永远 Fresh） ───
+        //    用超窗的同一 snapshot，但通过 map_wal_op_to_sensitivity：
+        //    WalOpType 中没有 Read（Read 走查询路径不经 leader_dml），此处验证
+        //    非用户写操作（如 Checkpoint → sensitivity=None → 放行）不受影响。
+        let stale_snapshot2 = AuthSnapshot {
+            session_id: "sess-stale2".into(),
+            last_auth: now.saturating_sub(31 * 60),
+            policy: SessionPolicy::default(),
+        };
+        let ctx_checkpoint = HookCtx::request(WalOpType::Checkpoint, "t", 3);
+        let action = scope_with_auth(None, Some(stale_snapshot2), async {
+            hook.before_gate(&ctx_checkpoint)
+        })
+        .await;
+        assert!(
+            matches!(action, GateAction::Continue),
+            "非用户写（Checkpoint）不受新鲜度约束，应放行"
+        );
+
+        // 编译期确认 OpSensitivity 可用（防止 dead import warning）
+        let _ = OpSensitivity::Write;
+    }
+
     #[test]
     fn raft_flow_hook_delegates_on_batch_and_routing() {
         use crate::distributed::wal_hook::NoopReplicationHook;
