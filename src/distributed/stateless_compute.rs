@@ -404,6 +404,7 @@ mod tests {
             id: NodeId::new(1),
             rpc_addr: "127.0.0.1:8001".parse().unwrap(),
             internal_addr: None,
+            rack_id: None,
         }];
         let shard_map = crate::distributed::shard_router::build_default_shard_map(4, &nodes, 3);
         Arc::new(ShardRouter::new(config, shard_map, Vec::new()))

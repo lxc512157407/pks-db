@@ -48,6 +48,26 @@ pub struct NodeAddr {
     pub rpc_addr: SocketAddr,
     /// 内部通信地址（同一进程内使用，跳过网络栈）
     pub internal_addr: Option<SocketAddr>,
+    /// D4：机架 ID（rack-aware 副本放置用）。None = 无机架信息，退化为 round-robin。
+    pub rack_id: Option<String>,
+}
+
+impl NodeAddr {
+    /// D4：便捷构造（rack_id = None）
+    pub fn new(id: NodeId, rpc_addr: SocketAddr) -> Self {
+        Self {
+            id,
+            rpc_addr,
+            internal_addr: None,
+            rack_id: None,
+        }
+    }
+
+    /// D4：设置机架 ID（builder 风格）
+    pub fn with_rack(mut self, rack_id: impl Into<String>) -> Self {
+        self.rack_id = Some(rack_id.into());
+        self
+    }
 }
 
 /// 节点角色

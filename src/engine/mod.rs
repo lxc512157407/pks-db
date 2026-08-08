@@ -267,6 +267,27 @@ impl PksDb {
         self.cdc_manager.as_ref().map(|mgr| mgr.create_stream(consumer_id))
     }
 
+    /// D9：接线 CDC 跨节点事件流——为 CDC 管理器注册集群所有 peer 节点的远程观察者。
+    ///
+    /// 在分布式模式且 CDC 管理器 + 分布式运行时都已初始化时调用：
+    /// 从集群配置取出 peer id，调 `register_peer_observers`。
+    /// 之后 Leader 侧可调 `cdc_manager.fan_out_changeset` 把变更推送到 peer。
+    #[cfg(feature = "distributed")]
+    pub fn wire_cdc_peer_observers(&self) -> PksResult<()> {
+        let cdc = self.cdc_manager.as_ref().ok_or_else(|| {
+            crate::error::PksError::Internal(
+                "wire_cdc_peer_observers 需要 cdc_manager 已初始化".into(),
+            )
+        })?;
+        let runtime = self.distributed.as_ref().ok_or_else(|| {
+            crate::error::PksError::Internal(
+                "wire_cdc_peer_observers 需要 distributed 运行时已初始化".into(),
+            )
+        })?;
+        runtime.wire_cdc_peer_observers(cdc);
+        Ok(())
+    }
+
     /// 创建持久化数据库（自动加载向量索引 + entity 定义）
     pub fn open_path(path: &std::path::Path) -> PksResult<Self> {
         let db = PksDbBuilder::persistent(path).build()?;
@@ -640,6 +661,32 @@ impl PksDb {
         // 工作项3：复用主执行器——backup/restore 此前新建空执行器，
         // 导致导出的向量索引/GSI 为空（ENGINE-001 数据正确性问题）。复用修正之。
         self.executor.execute(&request)
+    }
+
+    /// D8：集群级备份——对每个 shard 的 Leader 调 create_snapshot，
+    /// 收集所有 shard 快照到目录（serde_json 序列化 `shard_{id}.snap`）。
+    ///
+    /// 仅在分布式模式（启用 distributed feature 且已注入 runtime）下有效；
+    /// 单机模式返回错误提示。
+    #[cfg(feature = "distributed")]
+    pub fn cluster_backup(&self, path: &str) -> PksResult<()> {
+        let runtime = self.distributed.as_ref().ok_or_else(|| {
+            crate::error::PksError::Internal(
+                "cluster_backup 需要 distributed feature 且已初始化分布式运行时".into(),
+            )
+        })?;
+        runtime.cluster_backup(std::path::Path::new(path))
+    }
+
+    /// D8：集群级恢复——从目录读各 shard 的快照并调 restore_snapshot。
+    #[cfg(feature = "distributed")]
+    pub fn cluster_restore(&self, path: &str) -> PksResult<()> {
+        let runtime = self.distributed.as_ref().ok_or_else(|| {
+            crate::error::PksError::Internal(
+                "cluster_restore 需要 distributed feature 且已初始化分布式运行时".into(),
+            )
+        })?;
+        runtime.cluster_restore(std::path::Path::new(path))
     }
 
     /// 异步执行 DSQP 请求（通过 spawn_blocking 避免阻塞 tokio 运行时）

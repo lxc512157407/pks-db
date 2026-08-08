@@ -1444,11 +1444,13 @@ mod tests {
                     id: NodeId::new(1),
                     rpc_addr: "127.0.0.1:8001".parse().unwrap(),
                     internal_addr: None,
+                    rack_id: None,
                 },
                 super::super::types::NodeAddr {
                     id: NodeId::new(2),
                     rpc_addr: "127.0.0.1:8002".parse().unwrap(),
                     internal_addr: None,
+                    rack_id: None,
                 },
             ],
         );
@@ -1490,16 +1492,19 @@ mod tests {
                     id: NodeId::new(1),
                     rpc_addr: "127.0.0.1:18001".parse().unwrap(),
                     internal_addr: None,
+                    rack_id: None,
                 },
                 super::super::types::NodeAddr {
                     id: NodeId::new(2),
                     rpc_addr: "127.0.0.1:18002".parse().unwrap(),
                     internal_addr: None,
+                    rack_id: None,
                 },
                 super::super::types::NodeAddr {
                     id: NodeId::new(3),
                     rpc_addr: "127.0.0.1:18003".parse().unwrap(),
                     internal_addr: None,
+                    rack_id: None,
                 },
             ],
         );

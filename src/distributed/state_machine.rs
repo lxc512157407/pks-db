@@ -75,7 +75,7 @@ pub trait RaftStateMachine: Send + Sync {
 }
 
 /// 快照数据
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Snapshot {
     /// 快照中包含的最后一条日志的 index
     pub last_included_index: u64,

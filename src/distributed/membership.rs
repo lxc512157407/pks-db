@@ -111,6 +111,7 @@ mod tests {
             id: NodeId::new(id),
             rpc_addr: format!("127.0.0.1:{}", port).parse::<SocketAddr>().unwrap(),
             internal_addr: None,
+            rack_id: None,
         }
     }
 

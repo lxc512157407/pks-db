@@ -802,6 +802,7 @@ mod tests {
                 id: NodeId::new(i as u64),
                 rpc_addr: format!("127.0.0.1:{}", 8000 + i).parse().unwrap(),
                 internal_addr: None,
+                rack_id: None,
             })
             .collect()
     }

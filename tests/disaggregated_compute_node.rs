@@ -28,6 +28,7 @@ fn make_router() -> Arc<ShardRouter> {
         id: NodeId(1),
         rpc_addr: "127.0.0.1:8001".parse().unwrap(),
         internal_addr: None,
+        rack_id: None,
     }];
     let shard_map = build_default_shard_map(4, &nodes, 1);
     Arc::new(ShardRouter::new(

@@ -368,6 +368,64 @@ impl DistributedCdcManager {
         self.remote_observers.write().insert(node_id, observer);
     }
 
+    /// D9：批量注册所有 peer 节点的远程观察者（接线入口）。
+    ///
+    /// 为每个 peer 创建一个独立的 `ObserverSystem` 并注册。Leader 侧 CDC 变更
+    /// 可通过 `fan_out_changeset` 推送到这些 peer observer，实现跨节点事件流。
+    /// 已注册的 peer 会覆盖（幂等）。本节点 id 自动跳过。
+    pub fn register_peer_observers(&self, peers: &[NodeId]) {
+        let mut remotes = self.remote_observers.write();
+        for peer in peers {
+            if *peer == self.node_id {
+                continue;
+            }
+            remotes
+                .entry(*peer)
+                .or_insert_with(|| Arc::new(ObserverSystem::new()));
+        }
+        tracing::info!(
+            peer_count = remotes.len(),
+            "D9: 已注册 peer 远程观察者（CDC 跨节点事件流接线）"
+        );
+    }
+
+    /// D9：Leader 侧把 CDC 变更推送（fan-out）到所有已注册的远程 observer。
+    ///
+    /// 将 changeset 中的每个事件 dispatch 到各 peer 的 ObserverSystem，
+    /// 使计算节点能通过 `collect_changes` 拉取到跨节点变更。
+    /// 这是简化版跨节点事件流（不走 RPC，直接 in-process dispatch；
+    /// 生产级实现应替换为 gRPC 订阅推流）。
+    pub fn fan_out_changeset(&self, changeset: &CdcChangeSet) -> usize {
+        let remotes = self.remote_observers.read();
+        if remotes.is_empty() {
+            return 0;
+        }
+        let mut pushed = 0;
+        for (_node_id, obs) in remotes.iter() {
+            for ev in &changeset.events {
+                obs.dispatch_event(ChangeEvent {
+                    event_type: ev.change_type.clone(),
+                    table: ev.table.clone(),
+                    id: ev.id,
+                    timestamp: ev.timestamp,
+                    data: ev.after.clone(),
+                });
+            }
+            pushed += 1;
+        }
+        tracing::debug!(
+            peer_count = pushed,
+            event_count = changeset.events.len(),
+            "D9: CDC changeset 已 fan-out 到 peer observer"
+        );
+        pushed
+    }
+
+    /// D9：已注册的远程 peer 数量（监控/测试用）。
+    pub fn remote_observer_count(&self) -> usize {
+        self.remote_observers.read().len()
+    }
+
     /// 创建 CdcStream（计算节点使用）
     ///
     /// 优先级：
@@ -488,5 +546,33 @@ mod tests {
         let pos = CdcPosition::new("consumer-1");
         assert_eq!(pos.last_lsn, 0);
         assert_eq!(pos.consumer_id, "consumer-1");
+    }
+
+    #[test]
+    fn d9_register_peer_observers_and_fanout() {
+        // D9：接线跨节点 CDC——注册 peer observer 后 fan_out 变更
+        let manager = DistributedCdcManager::new(NodeId::new(1));
+        manager.register_peer_observers(&[NodeId::new(1), NodeId::new(2), NodeId::new(3)]);
+        // 本节点(1)应被跳过，剩 node2 + node3 = 2 个远程 observer
+        assert_eq!(manager.remote_observer_count(), 2);
+
+        // 构造一个 changeset 并 fan-out
+        let changeset = CdcChangeSet::new(
+            vec![CdcEvent {
+                table: "users".into(),
+                id: 1,
+                change_type: ChangeEventType::Insert,
+                after: HashMap::new(),
+                lsn: 1,
+                timestamp: 0,
+                source_node: NodeId::new(1),
+            }],
+            1,
+            1,
+            1,
+            NodeId::new(1),
+        );
+        let pushed = manager.fan_out_changeset(&changeset);
+        assert_eq!(pushed, 2, "应推送到 2 个 peer observer");
     }
 }

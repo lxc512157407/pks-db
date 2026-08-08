@@ -77,6 +77,7 @@ fn grpc_append_entries_reaches_follower() {
         id: NodeId::new(2),
         rpc_addr: follower_addr,
         internal_addr: Some(internal_addr),
+        rack_id: None,
     };
     let config = ClusterConfig {
         local_id: NodeId::new(1), // Leader = node 1
@@ -85,6 +86,7 @@ fn grpc_append_entries_reaches_follower() {
                 id: NodeId::new(1),
                 rpc_addr: "127.0.0.1:18999".parse().unwrap(),
                 internal_addr: Some("127.0.0.1:19000".parse().unwrap()),
+                rack_id: None,
             },
             follower_node,
         ],
@@ -149,11 +151,13 @@ fn grpc_request_vote_reaches_follower() {
                 id: NodeId::new(1),
                 rpc_addr: "127.0.0.1:18997".parse().unwrap(),
                 internal_addr: Some("127.0.0.1:18998".parse().unwrap()),
+                rack_id: None,
             },
             NodeAddr {
                 id: NodeId::new(2),
                 rpc_addr: follower_addr,
                 internal_addr: Some(internal_addr),
+                rack_id: None,
             },
         ],
         replication: ReplicationConfig {
@@ -204,12 +208,14 @@ fn grpc_unreachable_node_returns_error() {
                 id: NodeId::new(1),
                 rpc_addr: "127.0.0.1:18995".parse().unwrap(),
                 internal_addr: Some("127.0.0.1:18996".parse().unwrap()),
+                rack_id: None,
             },
             // 端口 1（特权端口，通常无服务监听）
             NodeAddr {
                 id: NodeId::new(2),
                 rpc_addr: "127.0.0.1:18993".parse().unwrap(),
                 internal_addr: Some("127.0.0.1:18994".parse().unwrap()),
+                rack_id: None,
             },
         ],
         replication: ReplicationConfig {
@@ -259,9 +265,9 @@ fn grpc_full_cluster_replication_cycle() {
     let addr3: SocketAddr = format!("127.0.0.1:{}", port3).parse().unwrap();
 
     let nodes = vec![
-        NodeAddr { id: NodeId::new(1), rpc_addr: "127.0.0.1:18001".parse().unwrap(), internal_addr: Some("127.0.0.1:18002".parse().unwrap()) },
-        NodeAddr { id: NodeId::new(2), rpc_addr: addr2, internal_addr: Some(addr2) },
-        NodeAddr { id: NodeId::new(3), rpc_addr: addr3, internal_addr: Some(addr3) },
+        NodeAddr { id: NodeId::new(1), rpc_addr: "127.0.0.1:18001".parse().unwrap(), internal_addr: Some("127.0.0.1:18002".parse().unwrap()), rack_id: None },
+        NodeAddr { id: NodeId::new(2), rpc_addr: addr2, internal_addr: Some(addr2), rack_id: None },
+        NodeAddr { id: NodeId::new(3), rpc_addr: addr3, internal_addr: Some(addr3), rack_id: None },
     ];
 
     let leader_config = ClusterConfig {

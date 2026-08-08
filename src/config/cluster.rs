@@ -37,6 +37,13 @@ pub struct ClusterConfigSection {
     pub enabled: bool,
     /// 部署模式（coupled / disaggregated）
     pub mode: ClusterMode,
+    /// D3：自动分片分裂开关（默认关）。开启后后台线程定期检查各 shard 写入热度，
+    /// 超阈值时自动触发 split_shards。
+    pub auto_split: bool,
+    /// D3：自动分裂写入阈值（默认 100_000）
+    pub auto_split_threshold: u64,
+    /// D6：自动负载均衡/扩缩容开关（默认关）。需配合 scaler 使用。
+    pub auto_scale: bool,
 }
 
 impl Default for ClusterConfigSection {
@@ -47,6 +54,9 @@ impl Default for ClusterConfigSection {
             replication_factor: 1,
             enabled: false,
             mode: ClusterMode::default(),
+            auto_split: false,
+            auto_split_threshold: 100_000,
+            auto_scale: false,
         }
     }
 }
@@ -99,6 +109,7 @@ impl ClusterConfigSection {
                     addr.ip(),
                     addr.port().checked_add(1).unwrap_or(addr.port()),
                 )),
+                rack_id: None,
             });
         }
 

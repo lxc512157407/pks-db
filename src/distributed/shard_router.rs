@@ -133,6 +133,9 @@ pub struct ShardPlacement {
     pub leader: NodeId,
     /// 该分片的 Follower 节点列表
     pub followers: Vec<NodeId>,
+    /// D4：该分片所在机架（rack-aware 放置策略用）。None = 无机架信息。
+    #[serde(default)]
+    pub rack_id: Option<String>,
 }
 
 impl ShardPlacement {
@@ -141,6 +144,7 @@ impl ShardPlacement {
             shard_id,
             leader,
             followers,
+            rack_id: None,
         }
     }
 }
@@ -393,6 +397,10 @@ fn fnv_hash(data: &[u8]) -> u32 {
 /// - shard-1 → leader=node2, followers=[node3, node1]
 /// - shard-2 → leader=node3, followers=[node1, node2]
 /// - shard-3 → leader=node1, followers=[node2, node3]
+///
+/// **D4 rack-aware**：当节点带 `rack_id` 时，尽量把副本分散到不同 rack
+///（每个 shard 的 leader + followers 跨 rack，避免单 rack 故障丢副本）。
+/// 无 rack 信息时退化为原 round-robin。
 pub fn build_default_shard_map(
     shard_count: u32,
     nodes: &[NodeAddr],
@@ -404,17 +412,51 @@ pub fn build_default_shard_map(
         return map;
     }
 
+    // D4：检测是否有机架信息。任一节点带 rack_id 即启用 rack-aware 模式。
+    let has_rack = nodes.iter().any(|n| n.rack_id.is_some());
+    let replica_needed = replication_factor.saturating_sub(1).min(nodes.len() - 1);
+
     for i in 0..shard_count {
         let leader_idx = (i % nodes.len() as u32) as usize;
         let leader = nodes[leader_idx].id;
 
-        let followers: Vec<NodeId> = nodes
-            .iter()
-            .enumerate()
-            .filter(|&(idx, _)| idx != leader_idx)
-            .take(replication_factor.saturating_sub(1).min(nodes.len() - 1))
-            .map(|(_, node)| node.id)
-            .collect();
+        let followers: Vec<NodeId> = if has_rack {
+            // rack-aware：优先选与 leader 不同 rack 的节点；同 rack 仅作回退。
+            let leader_rack = nodes[leader_idx].rack_id.clone();
+            // 按节点顺序排列候选，跨 rack 优先，最后补同 rack。
+            let mut candidates: Vec<usize> = (0..nodes.len())
+                .filter(|idx| *idx != leader_idx)
+                .collect();
+            // 稳定排序：不同 rack 排前（rack 不同 → 0，相同 → 1）
+            candidates.sort_by_key(|&idx| {
+                nodes[idx].rack_id.as_ref() == leader_rack.as_ref()
+            });
+            // 轮转起点保证不同 shard 的 follower 分布有差异
+            let offset = (i as usize) % candidates.len().max(1);
+            let rotated: Vec<usize> = candidates
+                .iter()
+                .cycle()
+                .skip(offset)
+                .take(candidates.len())
+                .copied()
+                .collect();
+            rotated
+                .into_iter()
+                .take(replica_needed)
+                .map(|idx| nodes[idx].id)
+                .collect()
+        } else {
+            // 无 rack 信息：退化为 round-robin（从 leader 之后开始轮转）
+            nodes
+                .iter()
+                .enumerate()
+                .cycle()
+                .skip(leader_idx + 1)
+                .filter(|(idx, _)| *idx != leader_idx)
+                .take(replica_needed)
+                .map(|(_, node)| node.id)
+                .collect()
+        };
 
         map.insert(ShardPlacement::new(
             ShardId::new(i),
@@ -440,8 +482,60 @@ mod tests {
                 id: NodeId::new(i as u64),
                 rpc_addr: format!("127.0.0.1:{}", 8000 + i).parse().unwrap(),
                 internal_addr: None,
+                rack_id: None,
             })
             .collect()
+    }
+
+    #[test]
+    fn rack_aware_replica_placement() {
+        // 4 节点跨 2 机架：rack1={1,2}, rack2={3,4}
+        // rf=3 时，每个 shard 的 leader + 2 followers 应尽量跨 rack。
+        let nodes: Vec<NodeAddr> = vec![
+            NodeAddr {
+                id: NodeId::new(1),
+                rpc_addr: "127.0.0.1:8001".parse().unwrap(),
+                internal_addr: None,
+                rack_id: Some("rack1".into()),
+            },
+            NodeAddr {
+                id: NodeId::new(2),
+                rpc_addr: "127.0.0.1:8002".parse().unwrap(),
+                internal_addr: None,
+                rack_id: Some("rack1".into()),
+            },
+            NodeAddr {
+                id: NodeId::new(3),
+                rpc_addr: "127.0.0.1:8003".parse().unwrap(),
+                internal_addr: None,
+                rack_id: Some("rack2".into()),
+            },
+            NodeAddr {
+                id: NodeId::new(4),
+                rpc_addr: "127.0.0.1:8004".parse().unwrap(),
+                internal_addr: None,
+                rack_id: Some("rack2".into()),
+            },
+        ];
+
+        let map = build_default_shard_map(4, &nodes, 3);
+        // 每个 shard 的 3 个成员（leader + 2 followers）应至少跨 2 个 rack
+        for (_sid, p) in &map.placements {
+            let mut racks: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            let leader_rack = nodes.iter().find(|n| n.id == p.leader).and_then(|n| n.rack_id.as_deref());
+            if let Some(r) = leader_rack {
+                racks.insert(r);
+            }
+            for fid in &p.followers {
+                if let Some(r) = nodes.iter().find(|n| &n.id == fid).and_then(|n| n.rack_id.as_deref()) {
+                    racks.insert(r);
+                }
+            }
+            assert!(
+                racks.len() >= 2,
+                "shard {:?} 副本应跨 rack，实际 racks={:?}", p.shard_id, racks
+            );
+        }
     }
 
     #[test]

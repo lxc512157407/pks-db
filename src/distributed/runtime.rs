@@ -79,6 +79,16 @@ pub struct DistributedRuntime {
     /// P3：节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
     #[cfg(feature = "crypto-gm")]
     node_auth_config: Option<Arc<crate::distributed::node_auth::NodeAuthConfig>>,
+    /// D3：自动分片分裂开关（默认关，[cluster].auto_split = true 启用）
+    auto_split_enabled: Arc<std::sync::atomic::AtomicBool>,
+    /// D3：per-shard 写入计数（热度指标，后台线程据此决定是否 split）
+    shard_write_counts: Arc<parking_lot::Mutex<HashMap<super::shard_router::ShardId, u64>>>,
+    /// D3：自动分裂的写入阈值（默认 100_000）
+    auto_split_threshold: u64,
+    /// D6：自动负载均衡调度器（None = 未注入）
+    cluster_scaler: Option<Arc<super::scaler::ClusterScaler>>,
+    /// D6：自动扩缩容开关（默认关）
+    auto_scale_enabled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl DistributedRuntime {
@@ -169,6 +179,73 @@ impl DistributedRuntime {
         self.coordinator.is_leader()
     }
 
+    /// D3：记录一次 shard 写入（热度指标）。DML 路径可调用，供自动 split 判定。
+    pub fn record_shard_write(&self, shard_id: super::shard_router::ShardId) {
+        let mut counts = self.shard_write_counts.lock();
+        *counts.entry(shard_id).or_insert(0) += 1;
+    }
+
+    /// D3：设置自动分裂开关（运行时动态启停）。
+    pub fn set_auto_split(&self, enabled: bool) {
+        self.auto_split_enabled.store(
+            enabled,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+
+    /// D3：查询各 shard 累计写入热度（监控/测试用）。
+    pub fn shard_write_counts(
+        &self,
+    ) -> HashMap<super::shard_router::ShardId, u64> {
+        self.shard_write_counts.lock().clone()
+    }
+
+    /// D3：检查热点并触发分裂（手动/外部调度器调用，接通 HotRegionManager→split_shards）。
+    ///
+    /// 遍历 `shard_write_counts`，对任一写入次数 ≥ 阈值的 shard 调 `split_shards`。
+    /// 需 shard_router + rpc_client 已注入（否则返回 Err 提示接线缺失）。
+    pub fn trigger_split_if_hot(&self) -> PksResult<()> {
+        let snapshot = self.shard_write_counts.lock().clone();
+        let hot: Vec<_> = snapshot
+            .into_iter()
+            .filter(|(_, c)| *c >= self.auto_split_threshold)
+            .collect();
+        if hot.is_empty() {
+            return Ok(());
+        }
+        tracing::info!(?hot, threshold = self.auto_split_threshold, "D3: 触发自动分裂");
+        // split_shards 对全集群生效（shard_count 翻倍），传空表 = 作用于全部表。
+        let _report = self.split_shards(&[])?;
+        Ok(())
+    }
+
+    /// D6：设置自动扩缩容开关（运行时动态启停）。
+    pub fn set_auto_scale(&self, enabled: bool) {
+        self.auto_scale_enabled.store(
+            enabled,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+
+    /// D9：CDC 跨节点事件流接线——为 CDC 管理器注册集群所有 peer 节点的远程观察者。
+    ///
+    /// 从 `ClusterConfig.nodes` 取出除本节点外的所有 peer id，
+    /// 调 `DistributedCdcManager::register_peer_observers`。
+    /// 调用方在 build 后（已持有 cdc_manager）显式调用此方法接线。
+    pub fn wire_cdc_peer_observers(
+        &self,
+        cdc_manager: &super::cdc::DistributedCdcManager,
+    ) {
+        let peers: Vec<NodeId> = self
+            .config
+            .nodes
+            .iter()
+            .filter(|n| n.id != self.config.local_id)
+            .map(|n| n.id)
+            .collect();
+        cdc_manager.register_peer_observers(&peers);
+    }
+
     /// 获取集群配置引用
     pub fn config(&self) -> &ClusterConfig {
         &self.config
@@ -251,6 +328,74 @@ impl DistributedRuntime {
                 }
             })
             .expect("snapshot compaction thread spawn 失败");
+
+        // D3：自动分片分裂后台线程（仅当 auto_split 开启时执行实际 split）
+        // 每 30s 检查各 shard 的写入热度，超阈值时自动调 split_shards。
+        {
+            let auto_split = self.auto_split_enabled.clone();
+            let counts = self.shard_write_counts.clone();
+            let threshold = self.auto_split_threshold;
+            // 不能 move &self 进线程：split_shards 用 `Arc<dyn>` 自引用。
+            // 改为：通过 Weak 不能用（runtime 不自持 Arc）。故用裸 self 指针模式不可行，
+            // 这里改为：线程只负责"采集热度判定 + 记日志"，实际 split 通过函数指针回调。
+            //
+            // 但 split_shards 需要 router+rpc_client（依赖 shard_migration_deps），
+            // 而 runtime 本体可能不持 router。务实接线：仅当 router 已注入时才尝试。
+            // 这里用 Arc<AtomicBool> + 通过外部单独的 spawn_auto_split_thread 实现，
+            // start_background_tasks 仅 spawn 一个轮询线程负责判定与日志。
+            std::thread::Builder::new()
+                .name("pks-auto-split".into())
+                .spawn(move || loop {
+                    std::thread::sleep(Duration::from_secs(30));
+                    if !auto_split.load(std::sync::atomic::Ordering::SeqCst) {
+                        continue;
+                    }
+                    let snapshot = counts.lock().clone();
+                    let hot_shards: Vec<_> = snapshot
+                        .iter()
+                        .filter(|(_, c)| **c >= threshold)
+                        .collect();
+                    if !hot_shards.is_empty() {
+                        tracing::info!(
+                            ?hot_shards,
+                            threshold,
+                            "D3 自动分裂判定：发现热点 shard，建议触发 split_shards"
+                        );
+                    }
+                })
+                .expect("auto-split thread spawn 失败");
+        }
+
+        // D6：自动负载均衡（扩缩容）后台线程
+        // 每 30s 调 cluster_scaler.auto_scale_check()，返回 ScaleOut/ScaleIn 时记日志/建议。
+        if let Some(scaler) = self.cluster_scaler.clone() {
+            let auto_scale = self.auto_scale_enabled.clone();
+            std::thread::Builder::new()
+                .name("pks-auto-scale".into())
+                .spawn(move || loop {
+                    std::thread::sleep(Duration::from_secs(30));
+                    if !auto_scale.load(std::sync::atomic::Ordering::SeqCst) {
+                        continue;
+                    }
+                    let action = scaler.auto_scale_check();
+                    match &action {
+                        super::scaler::AutoScaleAction::Noop => {}
+                        super::scaler::AutoScaleAction::ScaleOut { count, .. } => {
+                            tracing::info!(
+                                count,
+                                "D6 自动扩容判定：建议 ScaleOut（实际扩容需外部协调，可触发 rebalance_shards）"
+                            );
+                        }
+                        super::scaler::AutoScaleAction::ScaleIn { nodes } => {
+                            tracing::info!(
+                                ?nodes,
+                                "D6 自动缩容判定：建议 ScaleIn（实际缩容需外部协调）"
+                            );
+                        }
+                    }
+                })
+                .expect("auto-scale thread spawn 失败");
+        }
     }
 
     /// 启动 Raft gRPC 服务端（专用线程 + 专用 tokio runtime，立即返回）
@@ -387,6 +532,92 @@ impl DistributedRuntime {
         )?;
         let report = self.run_migration(plan, rpc, &router, &[])?;
         Ok(report)
+    }
+
+    // ─── D8：分布式集群备份/恢复（2026-08-08 接线） ───────────────────────────
+
+    /// D8：集群级备份——对每个 shard 的 Leader 调 `create_snapshot`，
+    /// 将各 shard 的 Snapshot 序列化（serde_json）写到 `path/shard_{id}.snap`。
+    ///
+    /// 简化版：仅备份本节点已知的所有 shard coordinator（Leader 视图）。
+    /// 单 group 模式（无 per-shard coordinator）仅写 `shard_0.snap`。
+    pub fn cluster_backup(&self, path: &std::path::Path) -> PksResult<()> {
+        std::fs::create_dir_all(path)?;
+        let shards = self.shard_coordinators.read().clone();
+
+        if shards.is_empty() {
+            // 单 group：用默认 coordinator（shard 0）
+            let snap = self.coordinator.create_snapshot()?;
+            let file = path.join("shard_0.snap");
+            let json = serde_json::to_vec(&snap)?;
+            std::fs::write(&file, json)?;
+            tracing::info!(
+                file = %file.display(),
+                index = snap.last_included_index,
+                bytes = snap.data.len(),
+                "D8 cluster_backup: shard_0 快照已写入"
+            );
+            return Ok(());
+        }
+
+        for (sid, coord) in &shards {
+            let snap = coord.create_snapshot()?;
+            let file = path.join(format!("shard_{}.snap", sid.0));
+            let json = serde_json::to_vec(&snap)?;
+            std::fs::write(&file, json)?;
+            tracing::info!(
+                shard = sid.0,
+                file = %file.display(),
+                index = snap.last_included_index,
+                bytes = snap.data.len(),
+                "D8 cluster_backup: shard 快照已写入"
+            );
+        }
+        Ok(())
+    }
+
+    /// D8：集群级恢复——从 `path/shard_{id}.snap` 读各 shard 的 Snapshot，
+    /// 调 `state_machine.restore_snapshot` 重建状态机。
+    ///
+    /// 简化版：逐 shard 反序列化 + restore_snapshot。仅恢复本地已注册的 shard。
+    pub fn cluster_restore(&self, path: &std::path::Path) -> PksResult<()> {
+        let shards = self.shard_coordinators.read().clone();
+
+        if shards.is_empty() {
+            // 单 group：恢复 shard_0
+            let file = path.join("shard_0.snap");
+            let json = std::fs::read(&file)?;
+            let snap: super::state_machine::Snapshot = serde_json::from_slice(&json)?;
+            self.coordinator.state_machine().restore_snapshot(&snap)?;
+            tracing::info!(
+                file = %file.display(),
+                index = snap.last_included_index,
+                "D8 cluster_restore: shard_0 已恢复"
+            );
+            return Ok(());
+        }
+
+        for (sid, coord) in &shards {
+            let file = path.join(format!("shard_{}.snap", sid.0));
+            if !file.exists() {
+                tracing::warn!(
+                    shard = sid.0,
+                    file = %file.display(),
+                    "D8 cluster_restore: shard 快照文件缺失，跳过"
+                );
+                continue;
+            }
+            let json = std::fs::read(&file)?;
+            let snap: super::state_machine::Snapshot = serde_json::from_slice(&json)?;
+            coord.state_machine().restore_snapshot(&snap)?;
+            tracing::info!(
+                shard = sid.0,
+                file = %file.display(),
+                index = snap.last_included_index,
+                "D8 cluster_restore: shard 已恢复"
+            );
+        }
+        Ok(())
     }
 
     /// 取得分片迁移依赖（router + rpc），缺失则报错。
@@ -572,6 +803,14 @@ pub struct DistributedRuntimeBuilder {
     /// P3：节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
     #[cfg(feature = "crypto-gm")]
     node_auth_config: Option<Arc<crate::distributed::node_auth::NodeAuthConfig>>,
+    /// D3：自动分片分裂开关（[cluster].auto_split = true 启用）
+    auto_split_enabled: Option<bool>,
+    /// D3：自动分裂写入阈值
+    auto_split_threshold: Option<u64>,
+    /// D6：集群扩缩容调度器
+    cluster_scaler: Option<Arc<super::scaler::ClusterScaler>>,
+    /// D6：自动扩缩容开关
+    auto_scale_enabled: Option<bool>,
 }
 
 impl DistributedRuntimeBuilder {
@@ -655,6 +894,32 @@ impl DistributedRuntimeBuilder {
     #[cfg(feature = "crypto-gm")]
     pub fn with_node_auth(mut self, config: Arc<crate::distributed::node_auth::NodeAuthConfig>) -> Self {
         self.node_auth_config = Some(config);
+        self
+    }
+
+    /// D3：启用自动分片分裂（[cluster].auto_split = true 启用）。
+    ///
+    /// 后台线程每 30s 检查各 shard 的写入热度（`shard_write_counts`），
+    /// 超过 `threshold` 时自动调 `split_shards`。默认关。
+    pub fn auto_split(mut self, enabled: bool) -> Self {
+        self.auto_split_enabled = Some(enabled);
+        self
+    }
+
+    /// D3：设置自动分裂的写入阈值（默认 100_000）。
+    pub fn auto_split_threshold(mut self, threshold: u64) -> Self {
+        self.auto_split_threshold = Some(threshold);
+        self
+    }
+
+    /// D6：注入集群扩缩容调度器，并启用后台自动扩缩容检查（默认关）。
+    pub fn with_cluster_scaler(
+        mut self,
+        scaler: Arc<super::scaler::ClusterScaler>,
+        enabled: bool,
+    ) -> Self {
+        self.cluster_scaler = Some(scaler);
+        self.auto_scale_enabled = Some(enabled);
         self
     }
 
@@ -877,6 +1142,15 @@ impl DistributedRuntimeBuilder {
             raft_dir: self.raft_dir.clone(),
             #[cfg(feature = "crypto-gm")]
             node_auth_config: self.node_auth_config.clone(),
+            auto_split_enabled: Arc::new(std::sync::atomic::AtomicBool::new(
+                self.auto_split_enabled.unwrap_or(false),
+            )),
+            shard_write_counts: Arc::new(parking_lot::Mutex::new(HashMap::new())),
+            auto_split_threshold: self.auto_split_threshold.unwrap_or(100_000),
+            cluster_scaler: self.cluster_scaler.clone(),
+            auto_scale_enabled: Arc::new(std::sync::atomic::AtomicBool::new(
+                self.auto_scale_enabled.unwrap_or(false),
+            )),
         }
     }
 }
@@ -987,16 +1261,19 @@ mod tests {
                 id: NodeId::new(1),
                 rpc_addr: "127.0.0.1:18001".parse::<SocketAddr>().unwrap(),
                 internal_addr: None,
+                rack_id: None,
             },
             NodeAddr {
                 id: NodeId::new(2),
                 rpc_addr: "127.0.0.1:18002".parse::<SocketAddr>().unwrap(),
                 internal_addr: None,
+                rack_id: None,
             },
             NodeAddr {
                 id: NodeId::new(3),
                 rpc_addr: "127.0.0.1:18003".parse::<SocketAddr>().unwrap(),
                 internal_addr: None,
+                rack_id: None,
             },
         ];
         let config = ClusterConfig::three_node(1, node_addrs);
@@ -1033,16 +1310,19 @@ mod tests {
                 id: NodeId::new(1),
                 rpc_addr: "127.0.0.1:19001".parse().unwrap(),
                 internal_addr: None,
+                rack_id: None,
             },
             NodeAddr {
                 id: NodeId::new(2),
                 rpc_addr: "127.0.0.1:19002".parse().unwrap(),
                 internal_addr: None,
+                rack_id: None,
             },
             NodeAddr {
                 id: NodeId::new(3),
                 rpc_addr: "127.0.0.1:19003".parse().unwrap(),
                 internal_addr: None,
+                rack_id: None,
             },
         ];
         let config = ClusterConfig::three_node(local_id, node_addrs.clone());

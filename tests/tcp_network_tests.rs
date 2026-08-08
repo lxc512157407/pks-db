@@ -498,16 +498,19 @@ fn build_tcp_three_node_cluster(
             id: NodeId::new(1),
             rpc_addr: format!("127.0.0.1:{}", port1).parse().unwrap(),
             internal_addr: None,
+            rack_id: None,
         },
         NodeAddr {
             id: NodeId::new(2),
             rpc_addr: format!("127.0.0.1:{}", port2).parse().unwrap(),
             internal_addr: None,
+            rack_id: None,
         },
         NodeAddr {
             id: NodeId::new(3),
             rpc_addr: format!("127.0.0.1:{}", port3).parse().unwrap(),
             internal_addr: None,
+            rack_id: None,
         },
     ];
 

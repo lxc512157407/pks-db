@@ -490,6 +490,7 @@ mod tests {
                 id: NodeId::new(i),
                 rpc_addr: format!("127.0.0.1:{}", 18000 + i).parse().unwrap(),
                 internal_addr: None,
+                rack_id: None,
             })
             .collect();
         ClusterConfig::three_node(1, node_addrs)

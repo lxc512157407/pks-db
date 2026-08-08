@@ -344,11 +344,13 @@ mod tests {
                     id: NodeId::new(1),
                     rpc_addr: "127.0.0.1:18001".parse().unwrap(),
                     internal_addr: None,
+                    rack_id: None,
                 },
                 crate::distributed::types::NodeAddr {
                     id: NodeId::new(2),
                     rpc_addr: "127.0.0.1:18002".parse().unwrap(),
                     internal_addr: None,
+                    rack_id: None,
                 },
             ],
         );

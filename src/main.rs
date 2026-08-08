@@ -136,6 +136,7 @@ fn run_compute_node_mode(args: &[String]) -> bool {
                 id: n.id,
                 rpc_addr: n.rpc_addr,
                 internal_addr: None,
+                rack_id: None,
             })
             .collect();
         let shard_map = build_default_shard_map(4, &shard_nodes, runtime_cluster.replication.node_count);
