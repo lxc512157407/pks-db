@@ -348,10 +348,16 @@ fn forward_reason_multi_step_derivation() {
 // path_query 路径推理
 // ═══════════════════════════════════════════════════════════════
 
-/// 空谓词链 → 直接返回 [start]。
+/// 空谓词链 → 直接返回 [start]（前提：start 已注册到图中）。
+///
+/// 注：path_query 的存在性检查（entity_to_vid）在空谓词短路之前，
+/// 未注册的 start 会返回空。必须先 add_triple 注册 start，
+/// 与所有兄弟 path_query 测试一致（path_query_single_step 等）。
 #[test]
 fn path_query_empty_predicates_returns_start() {
-    let kg = KnowledgeGraph::new();
+    let mut kg = KnowledgeGraph::new();
+    kg.add_triple(Triple::new("alice", "knows", "bob"));
+
     let result = kg.path_query("alice", &[]);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0], "alice");

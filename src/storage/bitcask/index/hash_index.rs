@@ -10,7 +10,7 @@ use super::slot::*;
 // ── 公共操作结果 ────────────────────────────────────────────────────────
 
 /// 替换操作结果
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum ReplaceResult {
     /// 新插入，无旧值
     Inserted,

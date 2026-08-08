@@ -346,6 +346,12 @@ fn mask_value_two_char_string() {
 }
 
 /// Non-string JSON types pass through unchanged.
+///
+/// 契约：mask_value 仅对 String 掩码，其余类型（含 Object/Array 容器）原样返回。
+/// 此契约由 3 个测试文件一致支持：
+/// - 本测试（Object/Array passthrough）
+/// - tests/self_learning_executor_boundary_tests.rs mask_value_{object,array}_unchanged
+/// - tests/executor_ops_boundary_tests.rs mask_value_non_string_returns_unchanged
 #[test]
 fn mask_value_non_string_types_passthrough() {
     // Boolean
@@ -354,10 +360,10 @@ fn mask_value_non_string_types_passthrough() {
     assert_eq!(mask_value(&Value::Null), Value::Null);
     // Number (float)
     assert_eq!(mask_value(&json!(1.5)), json!(1.5));
-    // Array (complex type)
+    // Array (容器不递归，原样返回）
     assert_eq!(mask_value(&json!([1, 2, 3])), json!([1, 2, 3]));
-    // Object
-    assert_eq!(mask_value(&json!({"k": "v"})), json!({"k": "*****"}));
+    // Object (容器不递归，原样返回）
+    assert_eq!(mask_value(&json!({"k": "v"})), json!({"k": "v"}));
 }
 
 /// Long unicode string: keeps first and last char, masks middle.

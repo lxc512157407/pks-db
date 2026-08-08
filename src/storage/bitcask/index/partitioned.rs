@@ -35,10 +35,16 @@ pub(crate) fn thread_shard_index(num_shards: usize) -> usize {
 
 // ── PartitionedIndex ────────────────────────────────────────────────────
 
-/// 分区索引：N 个独立 Index，写入按线程亲和性路由，读取 fan-out。
+/// 分区索引：N 个独立 Index，写入按 **key 哈希** 路由，读取 fan-out。
 ///
 /// - `num_shards == 1`：退化为普通 Index，零额外开销
-/// - `num_shards > 1`：每个线程固定写一个分区，消除跨线程锁竞争
+/// - `num_shards > 1`：同一 key 恒落同一分区，保证 replace/覆盖语义正确；
+///   不同 key 分散到不同分区，仍能降低单分区锁竞争。
+///
+/// **历史教训**：此前写入按「线程亲和性」路由（每线程固定一个分区），
+/// 导致同一 key 被不同线程写入不同分区 → collect_all_offsets 读到多个
+/// offset 副本（concurrent_update_same_row 20 线程更新同一行产生 21 行）。
+/// 改为 key 哈希路由后，同一 key 恒落同一分区，replace 正确覆盖。
 ///
 /// 读路径 fan-out 复杂度 O(num_shards)，每次为一次 seqlock 无锁读，
 /// 8 分区下仍为亚微秒级。
@@ -69,24 +75,30 @@ impl PartitionedIndex {
         self.indexes.len()
     }
 
-    /// 获取当前线程的写入分区
+    /// 按 **key 哈希** 选定写入分区（同一 key 恒落同一分区，保证覆盖语义）。
+    ///
+    /// 复用 indexes[0] 的哈希函数：`hash(key) % num_shards`。
+    /// 单分区时短路返回 0。
     #[inline]
-    fn write_shard(&self) -> &Index {
-        let shard = if self.indexes.len() > 1 {
-            thread_shard_index(self.indexes.len())
-        } else {
-            0
-        };
+    fn shard_for_key(&self, key: &[u8]) -> &Index {
+        if self.indexes.len() <= 1 {
+            return &self.indexes[0];
+        }
+        let h = self.indexes[0].hash(key);
+        // hash_index 的 shard_index 取 % NUM_SHARDS（内部子分片），
+        // 此处需 PartitionedIndex 层的分区选择：用完整 hash % 顶层分区数。
+        let shard = (h as usize) % self.indexes.len();
         &self.indexes[shard]
     }
 
-    // ── 写入路径（线程亲和性路由） ──────────────────────────────────────
+    // ── 写入路径（key 哈希路由） ──────────────────────────────────────
 
     pub fn replace<F>(&self, key: &[u8], offset: u64, key_verifier: F) -> ReplaceResult
     where
         F: Fn(u64) -> Option<Vec<u8>>,
     {
-        self.write_shard().replace(key, offset, key_verifier)
+        self.shard_for_key(key)
+            .replace(key, offset, key_verifier)
     }
 
     pub fn replace_batch<F>(
@@ -97,7 +109,34 @@ impl PartitionedIndex {
     where
         F: Fn(u64) -> Option<Vec<u8>> + Copy,
     {
-        self.write_shard().replace_batch(items, key_verifier)
+        if self.indexes.len() <= 1 {
+            return self.indexes[0].replace_batch(items, key_verifier);
+        }
+        // 按目标分区分组，逐分区批量替换（保持 replace_batch 的批量优势）。
+        let mut groups: std::collections::HashMap<usize, Vec<usize>> =
+            std::collections::HashMap::with_capacity(self.indexes.len());
+        for (i, (key, _)) in items.iter().enumerate() {
+            let h = self.indexes[0].hash(key);
+            let shard = (h as usize) % self.indexes.len();
+            groups.entry(shard).or_default().push(i);
+        }
+        // results[k] 对应 items[k] 的结果（与 items 顺序对齐）
+        let mut results: Vec<(usize, ReplaceResult)> =
+            Vec::with_capacity(items.len());
+        results.resize(items.len(), (0, ReplaceResult::NeedGrow));
+        for (shard, global_indices) in groups {
+            // 构造该分区的子批次
+            let batch_items: Vec<(&[u8], u64)> =
+                global_indices.iter().map(|&gi| items[gi]).collect();
+            // shard_local_results 的索引是相对 batch_items 的
+            let shard_local_results =
+                self.indexes[shard].replace_batch(&batch_items, key_verifier);
+            for (local_idx, res) in shard_local_results {
+                let global_idx = global_indices[local_idx];
+                results[global_idx] = (global_idx, res);
+            }
+        }
+        results
     }
 
     // ── 读取路径（fan-out 搜索全部分区） ────────────────────────────────
