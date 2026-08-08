@@ -187,7 +187,7 @@ flowchart TD
         COL["达到 → 列写 PAX<br/>★二进制域：无序列化<br/>(批量=直接组装 / 并发=投机拼的列, 命中白捡)"]
         ROW["未达 → 行写旋转<br/>★二进制域：无序列化<br/>并发还要丢掉投机列(未中, 死时间里白做不亏)<br/>(行缓冲→转置成列)"]
         COLD["冷区 — 可插拔, 异步写<br/>★二进制域：无序列化<br/>本地盘 / 远程机器 / 对象存储"]
-        AUDIT["审计落盘 — 冷区层异步(WORM)<br/>★二进制域：无序列化<br/>★不阻塞主路径 + SM3 哈希链防篡改<br/>只写不删, retention_days 归档"]
+        AUDIT["审计落盘 — 冷区层异步(WORM)<br/>★二进制域：无序列化<br/>★不阻塞主路径 + SM3 哈希链防篡改<br/>只写不删（retention_days 归档为规划项，未实现）"]
         ANODE["── after_node ──<br/>★二进制域：无序列化<br/>Leader+Follower都触发(观测/计时终点)"]
         RSP["⑧ 返回匹配数据<br/>★序列化边界：二进制 ⇄ JSON/DSQP"]
     end
@@ -473,7 +473,7 @@ flowchart LR
 | **SM9（IBC）** | 身份认证（分布式 / AI / 多租户首选） | `src/crypto/sm9/` |
 | **SM2** | 独立密钥对签名（超管 bootstrap / 外部 IdP 桥 / HSM） | `src/crypto/sm2/` |
 | **SM3** | 凭证哈希 + 请求规范化 | `src/crypto/sm3/` |
-| **SM4-GCM** | 凭证落盘加密 + 会话令牌加密 | `src/storage/sm4_encrypt.rs` |
+| **SM4-GCM** | 凭证落盘加密 + 会话令牌加密 | `src/storage/secure_record/`（codec.rs / gmcrypto_provider.rs / internal_provider.rs） |
 
 ### 分层权限模型
 
@@ -534,7 +534,7 @@ L0  Principal + SM9/SM2/API-Key/密码（已验证，绑入 via）
 | 全局 API Key（check_auth） | **已实现** | `src/mcp/http_security.rs:82` |
 | 沙箱模式（操作白名单 + 表级权限 + QPS） | **已实现，默认关闭** | `src/storage/sandbox.rs` |
 | SM9 客户端认证（HTTP 中间件） | **已接线**。`Sm9Authenticator::verify_request` 在 `sm9_auth_middleware.rs` 验证客户端签名 + `SessionStore` 会话管理 | `src/mcp/sm9_auth_middleware.rs:61` / `src/auth/sm9_auth.rs` |
-| SM9 节点间认证（Raft 通信） | **已接线**。`NodeAuthenticator` 在 `distributed/node_auth.rs` 对 RPC 消息签名/验签 | `src/distributed/node_auth.rs` |
+| SM9 节点间认证（Raft 通信） | **已接线（opt-in，默认关）**。`NodeAuthenticator` 在 `distributed/node_auth.rs` 对 RPC 消息签名/验签；`node_auth_config` 默认 `None`，需 `.with_node_auth()` 显式启用 | `src/distributed/node_auth.rs` |
 | 权限前置钩子（AuthzBeforeHook） | **已实现** | `src/auth/leader_dml_hooks.rs:189`（`before_gate` 可短路） |
 | RBAC + RLS + 列级权限 | **部分实现**。RBAC 骨架在，SQL DCL 完全不支持 | `src/executor/dispatch_guard.rs` |
 | dispatch_guard 内 SM9 用法 | **已修复**（S23.0）。原 `dispatch_guard.rs:115` 的自签自验已移除（注释说明），正确客户端认证在 `sm9_auth_middleware.rs` | `src/executor/dispatch_guard.rs:153`（修复注释） |

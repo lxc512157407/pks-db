@@ -40,6 +40,21 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 
 详见 [`docs/architecture.md` §3.6](docs/architecture.md)。
 
+## ★ 编译时按需打包（Feature）—— 与插件挂载是一体两面
+
+插件优先解决"运行时按需挂载"；Feature 解决"编译时按需打包"。两者配合：
+- **运行时**：不需要的能力不挂载钩子（安装即生效，不安装即不存在）
+- **编译时**：不需要的能力不编译进二进制（`#[cfg(feature)]` 门控，控制包大小）
+
+后续新功能尽量做成 Cargo feature，不用就不打包。现有功能（如 SM2/SM3/SM4/SM9 国密）
+也应逐步 feature 化（`crypto-gm`，关掉=纯明文+API Key 认证）。
+
+**Feature 设计原则**：
+- 按使用场景切 feature，不按实现细节切（如 `crypto-gm` 整体国密，而非 sm2/sm3/sm4/sm9 各自一个——它们互相依赖拆不开）
+- 每个 feature 必须有 fallback（关掉时降级而非崩溃）：如 crypto 关→PassthroughEncryptor 明文 / API Key 认证
+- `default` feature 含生产必需项；`--no-default-features` + 挑选 feature = 最小化裁剪
+- 改动面大的 feature 化（如 crypto，40+ 文件级联）用独立 PR 做，不夹带
+
 ## 三条日志线（数据安全讨论必须先分清）
 
 讨论"日志/WAL/审计/丢失/防篡改"时，第一步先问指向哪条线，不能跨线混论：
