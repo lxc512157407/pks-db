@@ -30,7 +30,6 @@ pub struct PksDbBuilder {
     rpc_client: Option<Arc<dyn crate::distributed::remote_backend::NodeRpcClient>>,
     /// 统一钩子体系（PksHook）开关：true 时 build() 构造 `HookRegistry` 注入
     /// RemoteShardBackend + StateMachine + LocalSharedWal。**默认 true**（新体系接管）。
-    #[cfg(feature = "distributed")]
     unified_hooks: bool,
     /// Phase 3: 共享 WAL（None = Phase 1/2 本地 WAL 模式）
     #[cfg(feature = "distributed")]
@@ -79,7 +78,6 @@ impl PksDbBuilder {
             transport: None,
             #[cfg(feature = "distributed")]
             rpc_client: None,
-            #[cfg(feature = "distributed")]
             unified_hooks: true,
             #[cfg(feature = "distributed")]
             shared_wal: None,
@@ -115,7 +113,6 @@ impl PksDbBuilder {
             transport: None,
             #[cfg(feature = "distributed")]
             rpc_client: None,
-            #[cfg(feature = "distributed")]
             unified_hooks: true,
             #[cfg(feature = "distributed")]
             shared_wal: None,
@@ -644,41 +641,49 @@ impl PksDbBuilder {
         // 传给 from_components 存入 PksDb.hook_registry，供 HTTP/mcp（访问记录②）和
         // 分布式层（③闸门/④WAL/节点）共同触发。
         let hook_registry: Option<Arc<crate::hooks::HookRegistry>> = if self.unified_hooks {
-            use crate::hooks::adapters::{AccessLogHook, AuditLeaderHook, AuditNodeHook, AuthzHook, FreshnessHook};
-            let attached = audit_manager.clone();
-            let logger: Arc<dyn WriteLogger> = Arc::new(AuditLogManagerLogger::new(attached.clone()));
-            // 前置链顺序：权限（拒绝未授权）→ 新鲜度（SM9 会话敏感操作窗口）。
-            //   权限拒绝比新鲜度陈旧更优先短路，避免向未授权主体泄露新鲜度状态。
-            //   DenyAllAuthorizer 作为安全默认（fail-closed），生产环境应通过 builder 注入 RbacAuthorizer。
-            //   FreshnessHook 无 task-local AuthSnapshot 时直接放行（API Key/嵌入式）。
-            let mut reg = crate::hooks::HookRegistry::new()
-                .with(Arc::new(AuthzHook::new(Arc::new(DenyAllAuthorizer))))
-                .with(Arc::new(FreshnessHook::new()))
-                .with(Arc::new(AuditLeaderHook::new(vec![Arc::clone(&logger)])))
-                .with(Arc::new(AuditNodeHook::new(vec![Arc::clone(&logger)])))
-                .with(Arc::new(AccessLogHook::new(attached.clone())));
-            // 热区注册钩子：从 PaxBackend 取 shared_hot_region 句柄（非 PaxBackend 跳过）
-            // 注意：local_storage 在上面 L604/L608 被 move 进 wrapped_storage，
-            // 这里用 wrapped_storage（最终 storage）downcast。
-            #[cfg(feature = "crypto-gm")]
+            // distributed 关闭时适配器模块不编译（adapters.rs 依赖 distributed::types::AckLevel
+            // 和 distributed::wal_hook::WalReplicationHook），钩子注册跳过。
+            #[cfg(not(feature = "distributed"))]
             {
-                if let Some(pax) = final_storage.as_any().downcast_ref::<crate::storage::pax_backend::PaxBackend>() {
-                    use crate::hooks::adapters::HotRegionHook;
-                    reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
-                }
-                use crate::hooks::adapters::AuditValueHook;
-                reg = reg.with(Arc::new(AuditValueHook::new(attached.clone(), Arc::clone(&final_storage))));
+                None
             }
-            #[cfg(not(feature = "crypto-gm"))]
+            #[cfg(feature = "distributed")]
             {
-                use crate::hooks::adapters::AuditValueHook;
-                reg = reg.with(Arc::new(AuditValueHook::new(attached.clone(), Arc::clone(&final_storage))));
-                if let Some(pax) = final_storage.as_any().downcast_ref::<crate::storage::pax_backend::PaxBackend>() {
-                    use crate::hooks::adapters::HotRegionHook;
-                    reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
+                use crate::hooks::adapters::{AccessLogHook, AuditLeaderHook, AuditNodeHook, AuthzHook, FreshnessHook};
+                use crate::auth::{WriteLogger, AuditLogManagerLogger, DenyAllAuthorizer};
+                let attached = audit_manager.clone();
+                let logger: Arc<dyn WriteLogger> = Arc::new(AuditLogManagerLogger::new(attached.clone()));
+                // 前置链顺序：权限（拒绝未授权）→ 新鲜度（SM9 会话敏感操作窗口）。
+                //   权限拒绝比新鲜度陈旧更优先短路，避免向未授权主体泄露新鲜度状态。
+                //   DenyAllAuthorizer 作为安全默认（fail-closed），生产环境应通过 builder 注入 RbacAuthorizer。
+                //   FreshnessHook 无 task-local AuthSnapshot 时直接放行（API Key/嵌入式）。
+                let mut reg = crate::hooks::HookRegistry::new()
+                    .with(Arc::new(AuthzHook::new(Arc::new(DenyAllAuthorizer))))
+                    .with(Arc::new(FreshnessHook::new()))
+                    .with(Arc::new(AuditLeaderHook::new(vec![Arc::clone(&logger)])))
+                    .with(Arc::new(AuditNodeHook::new(vec![Arc::clone(&logger)])))
+                    .with(Arc::new(AccessLogHook::new(attached.clone())));
+                // 热区注册钩子：从 PaxBackend 取 shared_hot_region 句柄（非 PaxBackend 跳过）
+                #[cfg(feature = "crypto-gm")]
+                {
+                    if let Some(pax) = final_storage.as_any().downcast_ref::<crate::storage::pax_backend::PaxBackend>() {
+                        use crate::hooks::adapters::HotRegionHook;
+                        reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
+                    }
+                    use crate::hooks::adapters::AuditValueHook;
+                    reg = reg.with(Arc::new(AuditValueHook::new(attached.clone(), Arc::clone(&final_storage))));
                 }
+                #[cfg(not(feature = "crypto-gm"))]
+                {
+                    use crate::hooks::adapters::AuditValueHook;
+                    reg = reg.with(Arc::new(AuditValueHook::new(attached.clone(), Arc::clone(&final_storage))));
+                    if let Some(pax) = final_storage.as_any().downcast_ref::<crate::storage::pax_backend::PaxBackend>() {
+                        use crate::hooks::adapters::HotRegionHook;
+                        reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
+                    }
+                }
+                Some(Arc::new(reg))
             }
-            Some(Arc::new(reg))
         } else {
             None
         };
@@ -697,7 +702,7 @@ impl PksDbBuilder {
             hook_registry,
         )?;
         #[cfg(not(feature = "distributed"))]
-        let mut db = PksDb::from_components(wrapped_storage, self.registry, self.path, audit_manager.clone(), None, None)?;
+        let mut db = PksDb::from_components(final_storage, self.registry, self.path, audit_manager.clone(), None, None)?;
 
         #[cfg(feature = "distributed")]
         {

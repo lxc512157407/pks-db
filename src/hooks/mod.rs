@@ -32,11 +32,34 @@
 //! `WriteLogger`）在平替期间保留，通过适配器实现 `PksHook` 注册进同一 Registry。
 //! 验证等价后再逐步迁出旧 trait。
 
-/// 旧钩子插件 → `PksHook` 的适配器。
+/// 旧钩子插件 → `PksHook` 适配器。
+#[cfg(feature = "distributed")]
 pub mod adapters;
 
+/// AckLevel fallback（distributed feature 关闭时）。
+///
+/// `PksHook::on_batch` 的签名用到 `AckLevel`，但 `AckLevel` 定义在 `distributed` 模块。
+/// 关掉 distributed 时，提供等价的枚举让 trait 签名不变，钩子体系仍可用（on_batch 永远是 LeaderOnly）。
+#[cfg(not(feature = "distributed"))]
+mod ack_level_fallback {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AckLevel {
+        Majority,
+        LeaderOnly,
+        Parallel,
+    }
+    impl Default for AckLevel {
+        fn default() -> Self {
+            Self::LeaderOnly
+        }
+    }
+}
+
 use crate::auth::Principal;
+#[cfg(feature = "distributed")]
 use crate::distributed::types::AckLevel;
+#[cfg(not(feature = "distributed"))]
+use crate::hooks::ack_level_fallback::AckLevel;
 use crate::error::PksResult;
 use crate::storage::pks_backend::types::CompactValue;
 use crate::storage::wal::{WalEntry, WalOpType};
