@@ -206,10 +206,9 @@ impl ElectionManager {
         // 重置计时器（等待选举结果）
         self.timer.reset();
 
-        // 发送 RequestVote（在真实实现中应并行异步发送）
-        // 这里通过 coordinator 的 transport 发送
-        let last_log_index = self.coordinator.commit_index();
-        let last_log_term = term - 1;
+        // 发送 RequestVote——last_log_index/term 必须填真实值（Raft Election Restriction）
+        let last_log_index = self.coordinator.next_log_index().saturating_sub(1);
+        let last_log_term = self.coordinator.last_log_term(last_log_index);
 
         let request = RequestVoteRequest {
             shard_id: self.coordinator.shard_id().0,
@@ -267,8 +266,13 @@ impl ElectionManager {
             }
         }
 
-        // 检查是否已经投过票（Raft restriction: one vote per term）
-        let vote_granted = self.coordinator.try_vote(request.candidate_id, request.term);
+        // 检查是否已经投过票（Raft restriction: one vote per term + log up-to-date）
+        let vote_granted = self.coordinator.try_vote(
+            request.candidate_id,
+            request.term,
+            request.last_log_index,
+            request.last_log_term,
+        );
 
         let response_term = self.coordinator.current_term();
         RequestVoteResponse {

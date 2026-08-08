@@ -343,6 +343,25 @@ impl ReplicationCoordinator {
         self.inner.lock().commit_index
     }
 
+    /// 下一条要分配的日志 index（= 最后一条 + 1）
+    pub fn next_log_index(&self) -> u64 {
+        self.inner.lock().next_log_index
+    }
+
+    /// 查给定 index 的日志条目 term（用于 Election Restriction 的 last_log_term）
+    pub fn last_log_term(&self, index: u64) -> u64 {
+        if index == 0 {
+            return 0;
+        }
+        if let Some(ref store) = self.log_store {
+            if let Some(term) = store.lock().term_for_index(index) {
+                return term;
+            }
+        }
+        // 无 log_store 或查不到：回退到 current_term（保守估计）
+        self.inner.lock().current_term
+    }
+
     /// 是否为单节点模式
     pub fn is_single_node(&self) -> bool {
         self.config.read().replication.is_single_node()
@@ -903,10 +922,27 @@ impl ReplicationCoordinator {
     }
 
     /// 多节点模式：根据 ACK 数推进 commitIndex
+    /// P0-2 Figure 8：只推进 current_term 的条目（旧 term 条目不能直接 commit）
     fn advance_commit_index_multi(&self, last_index: u64, ack_count: usize) {
         let majority = self.config.read().replication.majority();
         if ack_count >= majority {
             let mut inner = self.inner.lock();
+            // Figure 8 安全检查：last_index 对应的条目 term 必须 == current_term
+            let last_term = if let Some(ref store) = self.log_store {
+                store.lock().term_for_index(last_index)
+            } else {
+                // 无 log_store：用 current_term 作保守值（当前 batch 全用 current_term 构造）
+                Some(inner.current_term)
+            };
+            if last_term != Some(inner.current_term) {
+                tracing::debug!(
+                    last_index,
+                    last_term = ?last_term,
+                    current_term = inner.current_term,
+                    "Figure 8: 拒绝推进 commit_index（条目非 current_term，等 noop commit 间接推进）"
+                );
+                return;
+            }
             if last_index > inner.commit_index {
                 inner.commit_index = last_index;
                 tracing::debug!(
@@ -996,6 +1032,28 @@ impl ReplicationCoordinator {
             // Heartbeat
             request.prev_log_index
         } else {
+            // P1-1: 截断分叉后缀——若本地已有相同 index 但不同 term 的条目，
+            // 从该 index 起截断（Raft Log Matching Property）。
+            // 不截断会导致日志分叉不被修复 + 双重 apply。
+            if let Some(ref store) = self.log_store {
+                for entry in &request.entries {
+                    if let Some(existing_term) = store.lock().term_for_index(entry.index) {
+                        if existing_term != entry.term {
+                            tracing::warn!(
+                                index = entry.index,
+                                local_term = existing_term,
+                                leader_term = entry.term,
+                                "日志分叉：截断从 index {} 开始的冲突条目", entry.index
+                            );
+                            if let Err(e) = store.lock().truncate(entry.index) {
+                                tracing::error!(error = %e, "截断分叉日志失败");
+                            }
+                            break; // truncate 已删掉该 index 及之后全部
+                        }
+                    }
+                }
+            }
+
             // Follower 先持久化完整 Raft 日志（含 WalEntry 数据），再 Apply
             // Follower 必须同步 fsync（Raft 持久化承诺）
             self.persist_entries(&request.entries, true);
@@ -1071,6 +1129,29 @@ impl ReplicationCoordinator {
         }
         drop(inner);
         self.persist_state();
+
+        // P0-2 Figure 8: 新 Leader 追加一条本 term 的 noop entry。
+        // Raft 论文 Figure 8 指出：Leader 不能用旧 term 的条目直接 commit。
+        // 新 Leader 必须先 commit 一条本 term 的 noop，establish authority 后才能
+        // 安全推进 commit_index 到旧 term 条目。noop 用 Checkpoint+空data占位（不改结构体）。
+        let noop_index = {
+            let mut inner = self.inner.lock();
+            let idx = inner.next_log_index;
+            inner.next_log_index += 1;
+            idx
+        };
+        let noop = RaftLogEntry {
+            term,
+            index: noop_index,
+            wal_entry: crate::storage::wal::WalEntry::new(
+                0, 0, 0,
+                crate::storage::wal::WalOpType::Checkpoint,
+                String::new(), 0, Vec::new(),
+            ),
+            membership: None,
+        };
+        self.persist_entries(&[noop], true);
+        tracing::info!(term, noop_index, "新 Leader 追加 Figure 8 noop entry");
     }
 
     /// 退回 Follower（收到更高 term 的消息）
@@ -1088,9 +1169,20 @@ impl ReplicationCoordinator {
     /// 尝试投票给某候选人（Raft restriction: one vote per term）
     ///
     /// 返回是否投票成功。
-    pub fn try_vote(&self, candidate: NodeId, term: u64) -> bool {
+    /// 尝试投票（Raft §5.4.1 Election Restriction）。
+    ///
+    /// 除了 term + voted_for 检查，还必须校验候选人的日志至少与本机一样新：
+    /// 先比 last_log_term（大则更新），term 相同再比 last_log_index。
+    /// 日志更旧的候选人不能当选——否则会覆盖已 commit 的数据。
+    pub fn try_vote(
+        &self,
+        candidate: NodeId,
+        term: u64,
+        cand_last_index: u64,
+        cand_last_term: u64,
+    ) -> bool {
         let mut inner = self.inner.lock();
-        // 只在 term >= current_term 且尚未投票时才投票
+        // 只在 term >= current_term 时才考虑
         if term < inner.current_term {
             return false;
         }
@@ -1099,6 +1191,28 @@ impl ReplicationCoordinator {
             inner.voted_for = None;
             inner.role = NodeRole::Follower;
         }
+
+        // Election Restriction：候选人的日志至少与本机一样新
+        let my_last_index = inner.next_log_index.saturating_sub(1);
+        let my_last_term = if let Some(ref store) = self.log_store {
+            store.lock().term_for_index(my_last_index).unwrap_or(0)
+        } else {
+            // 无 log_store（纯内存模式）：用 current_term 作保守估计
+            inner.current_term
+        };
+        let log_up_to_date = (cand_last_term, cand_last_index) >= (my_last_term, my_last_index);
+        if !log_up_to_date {
+            tracing::warn!(
+                candidate = ?candidate,
+                cand_last_term,
+                cand_last_index,
+                my_last_term,
+                my_last_index,
+                "Election Restriction: 候选人日志更旧，拒绝投票"
+            );
+            return false;
+        }
+
         let granted = match inner.voted_for {
             None => {
                 inner.voted_for = Some(candidate);

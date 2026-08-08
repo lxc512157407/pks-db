@@ -403,7 +403,7 @@ impl RpcHandler for MultiShardRpcHandler {
     fn handle_request_vote(&self, req: RequestVoteRequestProto) -> RequestVoteResponseProto {
         let req: RequestVoteRequest = req.into();
         let coord = self.coord_for(req.shard_id);
-        let granted = coord.try_vote(req.candidate_id, req.term);
+        let granted = coord.try_vote(req.candidate_id, req.term, req.last_log_index, req.last_log_term);
         let term = coord.current_term();
         RequestVoteResponseProto {
             shard_id: req.shard_id,
@@ -452,10 +452,8 @@ impl RpcHandler for CoordinatorRpcHandler {
         // ⚠️ 已知简化：try_vote 只检查 term + voted_for，不检查 Raft §5.4.1
         // Election Restriction（候选者 last_log_index/last_log_term 不能比投票者旧）。
         // 出站 broadcast_request_vote 也不检查（两端对称）。
-        // 风险：日志较旧的节点可能当选 Leader → 已提交的日志可能被覆盖。
-        // 当前影响：单 Leader 选举场景下无差异（初始 term=0 全部一致）；
-        // 完整实现需在 try_vote 加 last_log_index/last_log_term 比较。
-        let granted = self.coordinator.try_vote(req.candidate_id, req.term);
+        // Election Restriction 已在 try_vote 实现（last_log_index/term 比较）
+        let granted = self.coordinator.try_vote(req.candidate_id, req.term, req.last_log_index, req.last_log_term);
         let term = self.coordinator.current_term();
         RequestVoteResponseProto {
             shard_id: self.coordinator.shard_id().0,
