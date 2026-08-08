@@ -2,8 +2,17 @@
 //!
 //! 为三大并发 bug 修复提供统一锁原语：
 //! - **PK 插入 TOCTOU**：check-then-write 临界区纳入表写锁。
-//! - **脏读（表级 2PL → Read Committed）**：写事务持写锁到 COMMIT/ROLLBACK，
-//!   SELECT 持读锁；读写互斥消除运行期脏读。
+//! - **写写串行化**：不同事务对同一表的写互斥（到 COMMIT/ROLLBACK），保证
+//!   RMW 原子性（如余额扣款不超额）。
+//!
+//! # 读写不再互斥（OCC 工作集改造）
+//!
+//! 旧设计（表级 2PL）：读锁与写锁互斥 → 写持锁期间整表 SELECT 阻塞。
+//! 新设计：读锁恒成功不阻塞 → 写不阻塞读。正确性保证来自：
+//! - 显式事务的写在 executor 内存工作集里缓冲（不进存储）→ 其他事务读存储
+//!   不会脏读。
+//! - 自动提交写天然原子（一条语句=一个 commit）→ 读到的是已提交值。
+//! - 写写仍互斥 → RMW 串行化正确。
 //!
 //! # 为什么不用 `parking_lot::RwLock`
 //!
@@ -69,6 +78,11 @@ impl TxnTableLock {
     ///
     /// - `txn_id = Some(id)`：显式事务写锁，guard 可持久持有到 COMMIT。
     /// - `txn_id = None`：自动提交写锁（语句级，guard 离开作用域即释放）。
+    ///
+    /// # OCC 改造：写只等写，不等读
+    ///
+    /// 写锁只与写锁互斥（写写串行化保证 RMW 正确性），不再等读锁释放。
+    /// 读安全由 OCC 工作集保证（显式事务写在缓冲里，其他事务读存储不脏读）。
     pub fn try_write_for(
         self: &Arc<Self>,
         txn_id: Option<&str>,
@@ -78,11 +92,9 @@ impl TxnTableLock {
         let mut state = self.state.lock().unwrap();
         let deadline = std::time::Instant::now() + timeout;
         loop {
-            let free = state.txn_writer.is_none()
-                && state.txn_readers.is_empty()
-                && !state.autocommit_writer
-                && state.autocommit_readers == 0;
-            if free {
+            // 写只检查是否有其他写锁持有人（不检查读锁——读写不再互斥）
+            let write_free = state.txn_writer.is_none() && !state.autocommit_writer;
+            if write_free {
                 match &key {
                     Some(id) => state.txn_writer = Some(id.clone()),
                     None => state.autocommit_writer = true,
@@ -102,54 +114,35 @@ impl TxnTableLock {
         }
     }
 
-    /// 获取读锁（阻塞至成功或超时）。
+    /// 获取读锁（恒成功，不阻塞——读写不再互斥）。
     ///
-    /// 语义：与写锁互斥；但若当前显式事务已持该表写锁（自跳过）则不阻塞、
-    /// 不自死锁（write-through 存储天然支持事务内读到自己写入）。自动提交读
-    /// 与任何写互斥，但与其他读共享。
+    /// # OCC 工作集改造后的语义
+    ///
+    /// 读锁不再被写锁阻塞。正确性保证：
+    /// - 显式事务的写在 executor 工作集里缓冲（不进存储）→ 读存储看不到未提交写
+    /// - 自动提交写天然原子（一条语句=一个 commit）
+    /// - 写写仍互斥（`try_write_for` 不变）
+    ///
+    /// guard 保留 RAII 语义（Drop 时 release），但 acquire 本身永远立即成功。
     pub fn try_read_for(
         self: &Arc<Self>,
         txn_id: Option<&str>,
-        timeout: Duration,
+        _timeout: Duration,
     ) -> Result<TableReadGuard, LockTimeout> {
         let key = txn_id.map(|s| s.to_string());
         let mut state = self.state.lock().unwrap();
-        let deadline = std::time::Instant::now() + timeout;
-        loop {
-            let can_read = match &key {
-                Some(id) => {
-                    // 显式事务读：无任何自动提交写，且写者为空或写者就是自己
-                    !state.autocommit_writer
-                        && match &state.txn_writer {
-                            None => true,
-                            Some(w) => w == id, // 自跳过
-                        }
-                }
-                None => {
-                    // 自动提交读：与任何写互斥
-                    state.txn_writer.is_none() && !state.autocommit_writer
-                }
-            };
-            if can_read {
-                match &key {
-                    Some(id) => {
-                        state.txn_readers.insert(id.clone());
-                    }
-                    None => state.autocommit_readers += 1,
-                }
-                return Ok(TableReadGuard {
-                    lock: Arc::clone(self),
-                    txn_id: key,
-                    released: false,
-                });
+        match &key {
+            Some(id) => {
+                state.txn_readers.insert(id.clone());
             }
-            let now = std::time::Instant::now();
-            if now >= deadline {
-                return Err(LockTimeout);
-            }
-            let (s, _) = self.cv.wait_timeout(state, deadline - now).unwrap();
-            state = s;
+            None => state.autocommit_readers += 1,
         }
+        drop(state);
+        Ok(TableReadGuard {
+            lock: Arc::clone(self),
+            txn_id: key,
+            released: false,
+        })
     }
 
     fn release_write(&self, txn_id: &Option<String>) {
@@ -244,15 +237,15 @@ mod tests {
     use std::thread;
 
     #[test]
-    fn write_blocks_concurrent_read() {
-        // 写者持锁期间，读者必须等待
+    fn write_does_not_block_read() {
+        // OCC 改造后：写者持锁期间，读者不再被阻塞（恒成功）
         let lock = Arc::new(TxnTableLock::new());
         let _w = lock
             .try_write_for(Some("t1"), Duration::from_secs(1))
             .unwrap();
-        // 读应超时（写未释放）
+        // 读应立即成功（不再被写阻塞）
         let r = lock.try_read_for(Some("t2"), Duration::from_millis(100));
-        assert!(r.is_err(), "读必须被写阻塞");
+        assert!(r.is_ok(), "读不应被写阻塞（OCC 工作集改造后读写不互斥）");
     }
 
     #[test]
@@ -278,17 +271,15 @@ mod tests {
         let _r2 = lock
             .try_read_for(Some("t2"), Duration::from_secs(1))
             .unwrap();
-        // 两个读同时持有，写应被阻塞
-        let w = lock.try_write_for(Some("t3"), Duration::from_millis(100));
-        assert!(w.is_err(), "写必须被并发读阻塞");
     }
 
     #[test]
-    fn autocommit_write_blocks_read() {
+    fn autocommit_write_does_not_block_read() {
+        // 自动提交写持锁期间，读不再被阻塞
         let lock = Arc::new(TxnTableLock::new());
         let _w = lock.try_write_for(None, Duration::from_secs(1)).unwrap();
         let r = lock.try_read_for(None, Duration::from_millis(100));
-        assert!(r.is_err());
+        assert!(r.is_ok(), "自动提交写不应阻塞读");
     }
 
     #[test]
@@ -297,9 +288,15 @@ mod tests {
         let lock = Arc::new(TxnTableLock::new());
         let _r1 = lock.try_read_for(None, Duration::from_secs(1)).unwrap();
         let _r2 = lock.try_read_for(None, Duration::from_secs(1)).unwrap();
-        // 写被两个读阻塞
-        let w = lock.try_write_for(None, Duration::from_millis(100));
-        assert!(w.is_err(), "两个自动提交读期间写应被阻塞");
+    }
+
+    #[test]
+    fn write_write_still_mutually_exclusive() {
+        // 写写仍互斥：第一个写持锁，第二个写应超时
+        let lock = Arc::new(TxnTableLock::new());
+        let _w1 = lock.try_write_for(Some("t1"), Duration::from_secs(1)).unwrap();
+        let w2 = lock.try_write_for(Some("t2"), Duration::from_millis(100));
+        assert!(w2.is_err(), "写写仍必须互斥（保证 RMW 串行化）");
     }
 
     #[test]

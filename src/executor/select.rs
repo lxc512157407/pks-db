@@ -14,6 +14,7 @@ use super::field_security::FieldSecurity;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
+use crate::storage::pks_backend::types::CompactValue;
 use crate::storage::pks_backend::utils::filter::filter_rows;
 use crate::storage::planner::QueryPlanner;
 use serde_json::Value;
@@ -68,6 +69,15 @@ impl DsqpExecutor {
         // 6. GSI 点查短路 + 扫描调度
         let gsi_hit = self.probe_gsi(req, &filters);
         let (rows, need_projection) = self.fetch_rows(req, &plan, &filters, gsi_hit)?;
+
+        // OCC 工作集合并：显式事务合并 pending 写入（read-your-writes）。
+        // 存储读到的行 + 本事务未提交的 Insert/Update/Delete 合并，
+        // 让事务内 SELECT 能看到自己的写。自动提交不走工作集，直接读存储。
+        let rows = if let Some(txn_id) = req.transaction_id() {
+            self.merge_workspace_rows(txn_id, &req.table, rows, &filters)?
+        } else {
+            rows
+        };
 
         // 安全防护：扫描行数预算检查。
         // max_limit 只限制最终返回行数（分页后），但聚合查询（count/sum）
@@ -298,8 +308,23 @@ impl DsqpExecutor {
     /// 原先找到 PK 行后直接返回，跳过了非 PK 过滤条件，
     /// 导致 `{"id": 1, "secret": {"$ne": "public"}}` 错误返回
     /// id=1 的行（即使 secret 不满足 $ne 条件）。
+    ///
+    /// OCC 工作集：显式事务先查 pending 写入（read-your-writes），
+    /// 再查 snapshot（repeatable read），最后才查存储。
     fn try_pk_short_circuit(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         let filters = self.extract_table_filters(&req.filters, &req.table);
+
+        // OCC 工作集：显式事务先查 pending → snapshot
+        if let Some(txn_id) = req.transaction_id() {
+            if let Some(key) = self.extract_pk_key(&req.table, &filters) {
+                if let Some(resp) =
+                    self.workspace_pk_resolve(txn_id, &req.table, key, req, &filters)?
+                {
+                    return Ok(Some(resp));
+                }
+            }
+        }
+
         if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
             // 安全修复：PK 命中后，用 filter_rows 二次校验所有过滤条件
             // （含 $ne/$gt/$regex/$in 等运算符对象）。
@@ -356,6 +381,243 @@ impl DsqpExecutor {
             }
         }
         Ok(None)
+    }
+
+    // ── OCC 工作集合并辅助方法（显式事务 read-your-writes）──
+
+    /// 从过滤条件中提取主键 i64 值（若存在）。
+    fn extract_pk_key(&self, table: &str, filters: &HashMap<String, Value>) -> Option<i64> {
+        let entity = self.get_entity(table)?;
+        let pk = entity.primary_key()?;
+        let pk_val = filters.get(&pk.name)?;
+        pk_val.as_i64()
+    }
+
+    /// 主键点查的工作集解析：pending → snapshot → 存储读取后建快照。
+    ///
+    /// 返回 `Some(resp)` 表示工作集已解析（命中或确认缺失），`None` 表示需要回退到
+    /// 存储点查路径（如该 key 不在工作集中且未全表扫描）。
+    fn workspace_pk_resolve(
+        &self,
+        txn_id: &str,
+        table: &str,
+        key: i64,
+        req: &DsqpRequest,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Option<DsqpResponse>> {
+        // 提取 pending/snapshot 中的数据后立即释放锁，避免 &self 调用与锁冲突。
+        enum ResolveResult {
+            NotFound,          // 工作集无此 key，回退存储
+            Deleted,           // pending Delete
+            Rows(Vec<Row>),    // pending Insert/Update 或 snapshot 命中
+        }
+
+        let result = {
+            let mut ws_guard = self.txn_workspace.lock();
+            let Some(ws) = ws_guard.get_mut(txn_id) else {
+                drop(ws_guard);
+                // 无工作集：回退到存储点查（首次读会建快照）
+                return self.workspace_pk_from_storage(txn_id, table, key, req, filters);
+            };
+            let tw = ws.table_mut(table);
+
+            // 1. pending 优先（read-your-writes）
+            if let Some(pw) = tw.pending.get(&key) {
+                match pw {
+                    super::write_buffer::PendingWrite::Delete { .. } => ResolveResult::Deleted,
+                    super::write_buffer::PendingWrite::Insert { values, .. }
+                    | super::write_buffer::PendingWrite::Update { values, .. } => {
+                        let row = self.build_row_from_values(table, key, values.clone());
+                        ResolveResult::Rows(filter_rows(vec![row], filters))
+                    }
+                }
+            } else if let Some(snap) = tw.snapshot.get(&key) {
+                // 2. snapshot（repeatable read）
+                match snap {
+                    Some(row) => ResolveResult::Rows(filter_rows(vec![row.clone()], filters)),
+                    None => ResolveResult::Deleted, // 读时不存在 = 不返回行
+                }
+            } else {
+                // 3. 不在工作集 → 回退存储读
+                ResolveResult::NotFound
+            }
+        }; // ws_guard 在此释放
+
+        match result {
+            ResolveResult::NotFound => {
+                self.workspace_pk_from_storage(txn_id, table, key, req, filters)
+            }
+            ResolveResult::Deleted => Ok(Some(Self::empty_select_resp(req))),
+            ResolveResult::Rows(rows) => Ok(Some(self.row_to_resp(table, rows, req))),
+        }
+    }
+
+    /// 从存储读取行并存入工作集快照（首次读），后续读从快照取（防不可重复读）。
+    fn workspace_pk_from_storage(
+        &self,
+        txn_id: &str,
+        table: &str,
+        key: i64,
+        req: &DsqpRequest,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Option<DsqpResponse>> {
+        let row_opt = self.storage.get(table, key)?;
+        // 建快照（首次读固定行内容）
+        let mut ws_guard = self.txn_workspace.lock();
+        let ws = ws_guard
+            .entry(txn_id.to_string())
+            .or_insert_with(|| super::write_buffer::TxnWorkspace::new());
+        let tw = ws.table_mut(table);
+        tw.snapshot.insert(key, row_opt.as_ref().map(|r| (**r).clone()));
+        drop(ws_guard);
+
+        match row_opt {
+            None => Ok(Some(Self::empty_select_resp(req))),
+            Some(row) => {
+                let filtered = filter_rows(vec![(*row).clone()], filters);
+                if filtered.is_empty() {
+                    return Ok(Some(Self::empty_select_resp(req)));
+                }
+                Ok(Some(self.row_to_resp(table, filtered, req)))
+            }
+        }
+    }
+
+    /// 合并扫描结果与工作集 pending：删除已被本事务 Delete 的行，更新已 Update 的行，
+    /// 添加已 Insert 的新行（pending 中不在存储结果里的 Insert/Update 行）。
+    /// 首次扫描还会把全部存储行存入快照（防不可重复读 / 幻读）。
+    fn merge_workspace_rows(
+        &self,
+        txn_id: &str,
+        table: &str,
+        mut storage_rows: Vec<Row>,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Vec<Row>> {
+        let mut ws_guard = self.txn_workspace.lock();
+        // 无工作集 → 无 pending 合并，直接返回存储结果
+        let Some(ws) = ws_guard.get_mut(txn_id) else {
+            return Ok(storage_rows);
+        };
+        let tw = ws.table_mut(table);
+
+        // 首次扫描：把存储行存入快照（防不可重复读 / 幻读）。
+        // 后续扫描从快照固定行集。
+        if !tw.scanned {
+            for row in &storage_rows {
+                tw.snapshot.insert(row.key, Some(row.clone()));
+            }
+            tw.scanned = true;
+        }
+
+        // 1. 应用 pending 到已有行（Update 覆盖值，Delete 移除）
+        let pending_keys: Vec<i64> = tw.pending.keys().copied().collect();
+        for key in &pending_keys {
+            let pw = tw.pending.get(key).unwrap();
+            match pw {
+                super::write_buffer::PendingWrite::Delete { .. } => {
+                    storage_rows.retain(|r| r.key != *key);
+                }
+                super::write_buffer::PendingWrite::Update { values, .. } => {
+                    if let Some(pos) = storage_rows.iter().position(|r| r.key == *key) {
+                        storage_rows[pos] =
+                            self.build_row_from_values(table, *key, values.clone());
+                    }
+                    // 不在存储结果里：可能是匹配条件从"不匹配"变为"匹配"
+                    // 的 Update。用快照 / 存储值 + 更新值构造后补入。
+                    if !storage_rows.iter().any(|r| r.key == *key) {
+                        if let Some(Some(snap_row)) = tw.snapshot.get(key) {
+                            let mut merged = snap_row.clone();
+                            Self::merge_values_into_row(&mut merged, values);
+                            if Self::row_matches(&merged, filters) {
+                                storage_rows.push(merged);
+                            }
+                        }
+                    }
+                }
+                super::write_buffer::PendingWrite::Insert { values, .. } => {
+                    // Insert 的新行不在存储结果里 → 补入
+                    if !storage_rows.iter().any(|r| r.key == *key) {
+                        let row = self.build_row_from_values(table, *key, values.clone());
+                        if Self::row_matches(&row, filters) {
+                            storage_rows.push(row);
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(storage_rows)
+    }
+
+    /// 从 HashMap<String, Value> 构造 Row（用 entity 字段序，缺失字段填 Null）。
+    fn build_row_from_values(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+    ) -> Row {
+        let field_names: Vec<String> = self
+            .get_entity(table)
+            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
+            .unwrap_or_else(|| values.keys().cloned().collect());
+        let compact_values =
+            crate::storage::pks_backend::utils::values_to_compact(&values, &field_names);
+        Row {
+            key,
+            field_names: std::sync::Arc::new(field_names),
+            values: smallvec::SmallVec::from_vec(compact_values),
+        }
+    }
+
+    /// 将 pending Update 值合并到已有 Row（PATCH 语义：只覆盖提供的字段）。
+    fn merge_values_into_row(row: &mut Row, values: &HashMap<String, Value>) {
+        for (name, val) in values {
+            if let Some(pos) = row.field_names.iter().position(|n| n == name) {
+                row.values[pos] = CompactValue::from_json_value(val.clone());
+            }
+        }
+    }
+
+    /// 行是否匹配过滤条件（用于 pending 行补入前的校验）。
+    fn row_matches(row: &Row, filters: &HashMap<String, Value>) -> bool {
+        if filters.is_empty() {
+            return true;
+        }
+        let filtered = filter_rows(vec![row.clone()], filters);
+        !filtered.is_empty()
+    }
+
+    fn empty_select_resp(req: &DsqpRequest) -> DsqpResponse {
+        DsqpResponse {
+            status: "success".into(),
+            data: vec![],
+            total: Some(0),
+            operation: "select".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        }
+    }
+
+    fn row_to_resp(&self, _table: &str, rows: Vec<Row>, req: &DsqpRequest) -> DsqpResponse {
+        let security =
+            FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
+        let data: Vec<HashMap<String, Value>> = rows
+            .into_iter()
+            .map(|r| self.row_to_json(&r, req, &security))
+            .collect();
+        let total = data.len() as u64;
+        DsqpResponse {
+            status: "success".into(),
+            data,
+            total: Some(total),
+            operation: "select".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        }
     }
 
     /// 执行过滤扫描，返回匹配的行列表

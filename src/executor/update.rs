@@ -126,31 +126,34 @@ impl DsqpExecutor {
         // 提取所有 key
         let keys: Vec<i64> = rows.iter().map(|r| r.key).collect();
 
-        // 批量更新存储层（一次 journal append，而非逐行 get+insert）
-        if req.is_put_mode() {
-            // PUT 全量替换：直接覆盖所有字段（忽略原子操作符）
-            // replace_many_with_txn 要 per-row 的 (key, values)；PUT 模式下所有行套用同一 data_map
-            let replace_rows: Vec<(i64, std::collections::HashMap<String, serde_json::Value>)> =
-                keys.iter().map(|k| (*k, data_map.clone())).collect();
-            self.storage
-                .replace_many_with_txn(&req.table, &replace_rows, txn_id)?;
-        } else if has_operators {
-            // 原子操作（$inc 等）仍需逐行 per-key 锁
+        // OCC 工作集：显式事务缓冲到工作集（不写存储），自动提交直接写。
+        if let Some(txn_id) = txn_id {
+            // 显式事务：缓冲 Update 到工作集
             for &key in &keys {
-                self.storage
-                    .update_atomic_with_txn(&req.table, key, &data_map, txn_id)?;
+                self.buffer_update(txn_id, &req.table, key, data_map.clone());
             }
         } else {
-            // 普通更新走批量快路径
-            self.storage
-                .update_many_with_txn(&req.table, &keys, &data_map, txn_id)?;
+            // 自动提交：直接写存储（现有行为）
+            if req.is_put_mode() {
+                let replace_rows: Vec<(i64, std::collections::HashMap<String, serde_json::Value>)> =
+                    keys.iter().map(|k| (*k, data_map.clone())).collect();
+                self.storage
+                    .replace_many_with_txn(&req.table, &replace_rows, None)?;
+            } else if has_operators {
+                for &key in &keys {
+                    self.storage
+                        .update_atomic_with_txn(&req.table, key, &data_map, None)?;
+                }
+            } else {
+                self.storage
+                    .update_many_with_txn(&req.table, &keys, &data_map, None)?;
+            }
         }
 
         let updated_keys = keys;
 
-        // ── 阶段2：仅当表有辅助索引时才获取索引重建写锁 ──
-        // 无向量/文本/embed 索引的表完全跳过，消除全局锁瓶颈
-        if needs_index_rebuild {
+        // 索引更新：仅自动提交路径（显式事务延迟到 COMMIT 刷盘后）
+        if txn_id.is_none() && needs_index_rebuild {
             let _index_write_guard = self
                 .index_rebuild_lock
                 .write()
@@ -175,9 +178,26 @@ impl DsqpExecutor {
         }
 
         // ── 收集更新后的数据（无锁）──
+        // 自动提交：从存储读更新后的行。显式事务：从匹配行 + data_map 构造（行在缓冲里，存储读不到）。
         for key in &updated_keys {
-            if let Some(new_row) = self.storage.get(&req.table, *key)? {
-                // GSI 只在有辅助索引时才更新
+            if txn_id.is_some() {
+                // 显式事务：行在缓冲里，从匹配的旧行 + data_map 构造响应
+                let row_data: HashMap<String, Value> = if let Some(old_row) =
+                    rows.iter().find(|r| r.key == *key)
+                {
+                    let mut data: HashMap<String, Value> = old_row
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                        .collect();
+                    for (k, v) in &data_map {
+                        data.insert(k.clone(), v.clone());
+                    }
+                    data
+                } else {
+                    data_map.clone()
+                };
+                updated.push(row_data);
+            } else if let Some(new_row) = self.storage.get(&req.table, *key)? {
                 if needs_index_rebuild {
                     self.gsi_update(&new_row);
                 }

@@ -155,6 +155,8 @@ pub struct DsqpExecutor {
     /// Phase 4: CDC 变更数据捕获管理器（None = 未启用 CDC）
     #[cfg(feature = "distributed")]
     pub(crate) cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
+    #[cfg(not(feature = "distributed"))]
+    pub(crate) cdc_manager: (),
     /// M13: 实例级 LAI 自适应路由器，替代全局 ADAPTIVE_ROUTER。
     #[cfg(feature = "learned-index")]
     pub(crate) adaptive_router: RwLock<AdaptiveRouter>,
@@ -241,6 +243,18 @@ pub struct DsqpExecutor {
     /// 事务已持写锁的表名集合（txn_id → {table}）。与 `txn_write_guards` 配合：
     /// guards 持锁，此集合做重入/自跳过判断（guards 内无表名）。
     pub(crate) held_write_tables: RwLock<HashMap<String, std::collections::HashSet<String>>>,
+    /// D6: 集群扩缩容调度器（None = 未启用）。dispatch_post 在 DML 成功后调 inc_requests。
+    #[cfg(feature = "distributed")]
+    pub(crate) cluster_scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>>,
+    #[cfg(not(feature = "distributed"))]
+    pub(crate) cluster_scaler: (),
+    /// 事务私有工作集（OCC 写延迟 + 快照隔离）：txn_id → 该事务的工作集。
+    ///
+    /// 显式事务的写操作缓冲在 pending 里（不写存储），读操作建快照（防不可重复读）。
+    /// COMMIT 时取出 pending 逐条刷盘；ROLLBACK 直接清空（存储零改动）。
+    /// 自动提交（无 txn_id）不走工作集，直接读写存储（行为不变）。
+    pub(crate) txn_workspace:
+        parking_lot::Mutex<HashMap<String, super::write_buffer::TxnWorkspace>>,
     /// 🟡-2 修复：per-table 自增 ID 计数器（替代全局 `static AUTO_ID`）。
     ///
     /// **背景**：原全局 `AUTO_ID: AtomicU64` 让所有表共享一个计数器空间，
@@ -347,8 +361,6 @@ impl DsqpExecutor {
                 crate::storage::secondary_index::GlobalSecondaryIndex::new(),
             ),
             observers: Arc::new(crate::storage::observer::ObserverSystem::new()),
-            #[cfg(feature = "distributed")]
-            cdc_manager: None,
             adaptive_router: {
                 #[cfg(feature = "learned-index")]
                 { RwLock::new(AdaptiveRouter::new()) }
@@ -403,6 +415,19 @@ impl DsqpExecutor {
             table_generations: Arc::new(DashMap::new()),
             txn_write_guards: parking_lot::Mutex::new(HashMap::new()),
             held_write_tables: RwLock::new(HashMap::new()),
+            txn_workspace: parking_lot::Mutex::new(HashMap::new()),
+            cdc_manager: {
+                #[cfg(feature = "distributed")]
+                { None }
+                #[cfg(not(feature = "distributed"))]
+                { () }
+            },
+            cluster_scaler: {
+                #[cfg(feature = "distributed")]
+                { None }
+                #[cfg(not(feature = "distributed"))]
+                { () }
+            },
             // 🟡-2: per-table auto_id 计数器初始化为空（首次使用时按需创建）
             auto_id_table: Arc::new(DashMap::new()),
             // TXN_ID_COUNTER 迁移：实例级 txn_id 计数器，替代进程级 static。
@@ -723,6 +748,110 @@ impl DsqpExecutor {
             .or_insert_with(|| Arc::new(AtomicU64::new(0)))
             .clone();
         g.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    // ── OCC 工作集辅助方法 ──────────────────────────────────────────
+
+    /// 缓冲一条 Insert 到显式事务的工作集。
+    pub(crate) fn buffer_insert(
+        &self,
+        txn_id: &str,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+    ) {
+        let mut ws = self.txn_workspace.lock();
+        let tw = ws
+            .entry(txn_id.to_string())
+            .or_insert_with(|| super::write_buffer::TxnWorkspace::new());
+        tw.table_mut(table)
+            .pending
+            .insert(key, super::write_buffer::PendingWrite::Insert { key, values });
+    }
+
+    /// 缓冲一条 Update 到显式事务的工作集。
+    pub(crate) fn buffer_update(
+        &self,
+        txn_id: &str,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+    ) {
+        let mut ws = self.txn_workspace.lock();
+        let tw = ws
+            .entry(txn_id.to_string())
+            .or_insert_with(|| super::write_buffer::TxnWorkspace::new());
+        tw.table_mut(table)
+            .pending
+            .insert(key, super::write_buffer::PendingWrite::Update { key, values });
+    }
+
+    /// 缓冲一条 Delete 到显式事务的工作集。
+    pub(crate) fn buffer_delete(&self, txn_id: &str, table: &str, key: i64) {
+        let mut ws = self.txn_workspace.lock();
+        let tw = ws
+            .entry(txn_id.to_string())
+            .or_insert_with(|| super::write_buffer::TxnWorkspace::new());
+        tw.table_mut(table)
+            .pending
+            .insert(key, super::write_buffer::PendingWrite::Delete { key });
+    }
+
+    /// 检查某 key 是否已被本事务的工作集标记为已存在（pending Insert/Update）。
+    /// 用于 PK 重复检查：如果该事务自己已经 Insert 了这个 key，再 Insert 是重复。
+    pub(crate) fn workspace_has_pending_insert(
+        &self,
+        txn_id: &str,
+        table: &str,
+        key: i64,
+    ) -> bool {
+        let ws = self.txn_workspace.lock();
+        ws.get(txn_id)
+            .and_then(|t| t.table(table))
+            .map(|tw| {
+                matches!(
+                    tw.pending.get(&key),
+                    Some(super::write_buffer::PendingWrite::Insert { .. })
+                )
+            })
+            .unwrap_or(false)
+    }
+
+    /// 检查某 key 是否已被本事务删除（pending Delete）。
+    pub(crate) fn workspace_is_deleted(
+        &self,
+        txn_id: &str,
+        table: &str,
+        key: i64,
+    ) -> bool {
+        let ws = self.txn_workspace.lock();
+        ws.get(txn_id)
+            .and_then(|t| t.table(table))
+            .map(|tw| tw.is_deleted(key))
+            .unwrap_or(false)
+    }
+
+    /// 取出某事务的完整工作集（COMMIT 刷盘用），从 executor 移除。
+    pub(crate) fn take_workspace(
+        &self,
+        txn_id: &str,
+    ) -> Option<super::write_buffer::TxnWorkspace> {
+        self.txn_workspace.lock().remove(txn_id)
+    }
+
+    /// 丢弃某事务的工作集（ROLLBACK 调用）。
+    pub(crate) fn discard_workspace(&self, txn_id: &str) {
+        self.txn_workspace.lock().remove(txn_id);
+    }
+
+    /// 注入集群扩缩容调度器（构造器模式，D6）。
+    #[cfg(feature = "distributed")]
+    pub fn with_cluster_scaler(
+        mut self,
+        scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>>,
+    ) -> Self {
+        self.cluster_scaler = scaler;
+        self
     }
 
     #[doc(hidden)]

@@ -81,6 +81,13 @@ impl DsqpExecutor {
         // L8 修复：TTL 检查 — 僵尸事务拒绝 commit，避免长时间持有快照
         self.check_txn_ttl(txn_id)?;
 
+        // OCC 工作集刷盘：取出 pending 逐条写存储 + 更新索引，走现有 txn_journal 安全机制。
+        // 断电安全：逐条写时每条同步记 txn_journal undo 快照；部分写入断电后
+        // recover_pending_txns 回滚；全部写完 + storage.commit 后记 Commit 帧。
+        if let Some(workspace) = self.take_workspace(txn_id) {
+            self.flush_workspace_to_storage(txn_id, workspace)?;
+        }
+
         // 2. 调用存储后端提交事务
         self.storage.commit(txn_id)?;
 
@@ -131,6 +138,9 @@ impl DsqpExecutor {
 
         // L8 修复：TTL 检查 — 僵尸事务拒绝 rollback（回滚旧快照可能覆盖新写入）
         self.check_txn_ttl(txn_id)?;
+
+        // OCC 工作集：ROLLBACK 直接清空缓冲（存储零改动，未提交数据从未进存储）。
+        self.discard_workspace(txn_id);
 
         tracing::info!(
             txn_id = %txn_id,
@@ -194,6 +204,103 @@ impl DsqpExecutor {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// OCC 工作集刷盘：逐表逐条将 pending 写入存储 + 更新索引。
+    ///
+    /// 顺序：先处理 Delete（清旧值索引），再 Insert/Update（写新值 + 建索引）。
+    /// 索引更新统一在写存储后执行（此时行已落盘，索引指向一致）。
+    ///
+    /// 断电安全：所有写操作走 `_with_txn(..., Some(txn_id))`，
+    /// 存储后端（BitcaskBackend）在写时同步记 txn_journal undo 快照。
+    /// 若刷盘中途崩溃，recover_pending_txns 会回滚已写入的部分。
+    fn flush_workspace_to_storage(
+        &self,
+        txn_id: &str,
+        workspace: super::write_buffer::TxnWorkspace,
+    ) -> PksResult<()> {
+        let pending = workspace.into_pending();
+
+        for (table, writes) in &pending {
+            // 检测表是否有辅助索引（决定是否需要 index_rebuild_lock）
+            #[cfg(feature = "vector-search")]
+            let has_vec = self.vector_stores().read().unwrap().contains_key(table);
+            #[cfg(not(feature = "vector-search"))]
+            let has_vec = false;
+            #[cfg(feature = "fulltext")]
+            let has_text = self.text_indexes().read().unwrap().contains_key(table);
+            #[cfg(not(feature = "fulltext"))]
+            let has_text = false;
+            let has_embed = self
+                .get_entity(table)
+                .map(|e| !e.embed_fields().is_empty())
+                .unwrap_or(false);
+            let needs_index = has_vec || has_text || has_embed;
+
+            // 阶段1：写存储（逐条带 txn_id，走 txn_journal）
+            for (key, pw) in writes.iter() {
+                match pw {
+                    super::write_buffer::PendingWrite::Insert { values, .. } => {
+                        self.storage
+                            .insert_with_txn(table, *key, values.clone(), Some(txn_id))?;
+                    }
+                    super::write_buffer::PendingWrite::Update { values, .. } => {
+                        // PATCH 语义：合并存储中已有值
+                        let mut merged: HashMap<String, serde_json::Value> = self
+                            .storage
+                            .get(table, *key)?
+                            .map(|row| {
+                                row.iter()
+                                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        for (k, v) in values {
+                            merged.insert(k.clone(), v.clone());
+                        }
+                        self.storage
+                            .update_with_txn(table, *key, merged, Some(txn_id))?;
+                    }
+                    super::write_buffer::PendingWrite::Delete { .. } => {
+                        self.storage.delete_with_txn(table, *key, Some(txn_id))?;
+                    }
+                }
+            }
+
+            // 阶段2：更新索引（行已落盘，索引指向一致）
+            if needs_index {
+                let _index_write_guard = self
+                    .index_rebuild_lock
+                    .write()
+                    .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+                for (key, pw) in writes.iter() {
+                    match pw {
+                        super::write_buffer::PendingWrite::Delete { .. } => {
+                            self.remove_vector_index(table, *key);
+                            self.remove_text_index(table, *key);
+                            self.gsi_remove(*key);
+                        }
+                        super::write_buffer::PendingWrite::Insert { values, .. }
+                        | super::write_buffer::PendingWrite::Update { values, .. } => {
+                            // 先清旧索引值，再重建
+                            self.remove_vector_index(table, *key);
+                            self.remove_text_index(table, *key);
+                            let mut row_data = values.clone();
+                            self.rebuild_indexes(table, *key, &mut row_data)?;
+                            // GSI 从存储读取最终行更新
+                            if let Ok(Some(row)) = self.storage.get(table, *key) {
+                                self.gsi_update(&row);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 推进表版本号（缓存 fencing）
+            self.bump_generation(table);
+        }
+
         Ok(())
     }
 }

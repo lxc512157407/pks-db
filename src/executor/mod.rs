@@ -75,6 +75,7 @@ mod table_lock;
 mod transaction;
 mod update;
 mod utils;
+mod write_buffer;
 #[cfg(feature = "vector-search")]
 mod vector_ops;
 #[cfg(feature = "vector-search")]

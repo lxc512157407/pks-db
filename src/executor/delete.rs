@@ -88,7 +88,7 @@ impl DsqpExecutor {
             })
             .collect();
 
-        // 5. 执行删除 + 清理索引（A61: 收集所有被删 key）
+        // 5. 执行删除（OCC 工作集：显式事务缓冲，自动提交直接写存储）
         let count = rows.len();
         let table = &req.table;
         let txn_id = req.transaction_id();
@@ -101,16 +101,28 @@ impl DsqpExecutor {
             }
             serde_json::to_value(map).unwrap_or(Value::Null)
         });
-        let _index_write_guard = self
-            .index_rebuild_lock
-            .write()
-            .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
-        for row in rows {
+        for row in &rows {
             deleted_keys.push(row.key);
-            self.gsi_remove(row.key);
-            self.storage.delete_with_txn(table, row.key, txn_id)?;
-            self.remove_vector_index(table, row.key);
-            self.remove_text_index(table, row.key);
+            if let Some(txn_id) = txn_id {
+                // 显式事务：缓冲 Delete 到工作集（不写存储）
+                self.buffer_delete(txn_id, table, row.key);
+            } else {
+                // 自动提交：直接写存储（现有行为）
+                self.storage.delete_with_txn(table, row.key, None)?;
+            }
+        }
+
+        // 索引清理：仅自动提交路径（显式事务延迟到 COMMIT 刷盘后）
+        if txn_id.is_none() {
+            let _index_write_guard = self
+                .index_rebuild_lock
+                .write()
+                .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+            for row in &rows {
+                self.gsi_remove(row.key);
+                self.remove_vector_index(table, row.key);
+                self.remove_text_index(table, row.key);
+            }
         }
 
         // 6. 构建响应（携带所有被删行的 id 以便 observer 事件推送）

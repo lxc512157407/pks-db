@@ -81,6 +81,17 @@ impl DsqpExecutor {
             if pk_field_name.is_some()
                 && row_data.contains_key(pk_field_name.as_ref().unwrap())
             {
+                // OCC 工作集：显式事务先查工作集（自己已 Insert 的 key 算重复），
+                // 再查存储（已提交的 PK）。两者都没重复才放行。
+                if let Some(txn_id) = req.transaction_id() {
+                    if self.workspace_has_pending_insert(txn_id, &req.table, key) {
+                        return Err(PksError::ValidationError(format!(
+                            "Duplicate primary key '{}': key {} already exists in this transaction",
+                            pk_field_name.as_ref().unwrap(),
+                            key
+                        )));
+                    }
+                }
                 if let Some(_existing_row) = self.storage.get(&req.table, key)? {
                     return Err(PksError::ValidationError(format!(
                         "Duplicate primary key '{}': key {} already exists",
@@ -103,69 +114,80 @@ impl DsqpExecutor {
         // K9：批量写入（单次 journal append + 批量索引/缓存更新），
         // 替代此前逐条 insert_with_txn + values.clone() 的循环。
         let batch_refs: Vec<(i64, HashMap<String, Value>)> = batch;
-        self.storage
-            .insert_many_with_txn(&req.table, &batch_refs, req.transaction_id())?;
 
-        // 批量写入后处理索引和 TTL（仅当表有辅助索引时才获取锁）
-        #[cfg(feature = "vector-search")]
-        let has_vec = self.vector_stores().read().unwrap().contains_key(&req.table);
-        #[cfg(not(feature = "vector-search"))]
-        let has_vec = false;
-        #[cfg(feature = "fulltext")]
-        let has_text = self.text_indexes().read().unwrap().contains_key(&req.table);
-        #[cfg(not(feature = "fulltext"))]
-        let has_text = false;
-        let has_embed = self
-            .get_entity(&req.table)
-            .map(|e| !e.embed_fields().is_empty())
-            .unwrap_or(false);
-
-        // TTL 注册不需要索引锁
-        if let Some(ttl_secs) = req.ttl {
-            if ttl_secs > 0 {
-                for (key, _) in &batch_refs {
-                    self.ttl_manager.register(&req.table, *key, ttl_secs);
-                }
-            }
-        }
-
-        // 仅当表有辅助索引时才获取 index_rebuild_lock
-        if has_vec || has_text || has_embed {
-            let _index_write_guard = self
-                .index_rebuild_lock
-                .write()
-                .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+        // OCC 工作集：显式事务缓冲到工作集（不写存储），COMMIT 时刷盘。
+        // 自动提交：直接写存储（现有行为不变）。
+        if let Some(txn_id) = req.transaction_id() {
             for (key, values) in &batch_refs {
-                #[cfg(feature = "vector-search")]
-                self.index_vector_if_present(&req.table, *key, values)?;
-                self.index_text_if_present(&req.table, *key, values);
-                if let Some(row) = self.storage.get(&req.table, *key)? {
-                    self.gsi_update(&row);
-                }
+                self.buffer_insert(txn_id, &req.table, *key, values.clone());
             }
+        } else {
+            self.storage
+                .insert_many_with_txn(&req.table, &batch_refs, None)?;
         }
 
-        // 异步回填 _pks_uid（仅当表含该系统列时）。insert 热路径不阻塞，
-        // 后台精准回填刚写入的 keys，零全表扫描。crash 后 WAL 重放可继续（幂等）。
-        let entity_has_uid = self
-            .get_entity(&req.table)
-            .map(|e| crate::executor::uid::entity_has_uid_field(&e.fields))
-            .unwrap_or(false);
-        if entity_has_uid {
-            let keys: Vec<i64> = batch_refs.iter().map(|(k, _)| *k).collect();
-            let storage = std::sync::Arc::clone(&self.storage);
-            let table = req.table.clone();
-            // 仅在 Tokio 运行时存在时异步回填；单元测试/CLI 无运行时上下文时
-            // 同步执行（数据量小，不影响热路径）。
-            match tokio::runtime::Handle::try_current() {
-                Ok(handle) => {
-                    handle.spawn_blocking(move || {
-                        crate::executor::uid::backfill_uids(storage, table, keys);
-                    });
+        // 索引/TTL/_pks_uid 处理：仅自动提交路径立即执行。
+        // 显式事务的索引更新延迟到 COMMIT 刷盘后（缓冲期行不在存储，索引指向会不一致）。
+        if req.transaction_id().is_none() {
+            // 批量写入后处理索引和 TTL（仅当表有辅助索引时才获取锁）
+            #[cfg(feature = "vector-search")]
+            let has_vec = self.vector_stores().read().unwrap().contains_key(&req.table);
+            #[cfg(not(feature = "vector-search"))]
+            let has_vec = false;
+            #[cfg(feature = "fulltext")]
+            let has_text = self.text_indexes().read().unwrap().contains_key(&req.table);
+            #[cfg(not(feature = "fulltext"))]
+            let has_text = false;
+            let has_embed = self
+                .get_entity(&req.table)
+                .map(|e| !e.embed_fields().is_empty())
+                .unwrap_or(false);
+
+            // TTL 注册不需要索引锁
+            if let Some(ttl_secs) = req.ttl {
+                if ttl_secs > 0 {
+                    for (key, _) in &batch_refs {
+                        self.ttl_manager.register(&req.table, *key, ttl_secs);
+                    }
                 }
-                Err(_) => {
-                    // 无运行时：同步回填（crash 后 WAL 重放幂等，安全性不受影响）
-                    crate::executor::uid::backfill_uids(storage, table, keys);
+            }
+
+            // 仅当表有辅助索引时才获取 index_rebuild_lock
+            if has_vec || has_text || has_embed {
+                let _index_write_guard = self
+                    .index_rebuild_lock
+                    .write()
+                    .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+                for (key, values) in &batch_refs {
+                    #[cfg(feature = "vector-search")]
+                    self.index_vector_if_present(&req.table, *key, values)?;
+                    self.index_text_if_present(&req.table, *key, values);
+                    if let Some(row) = self.storage.get(&req.table, *key)? {
+                        self.gsi_update(&row);
+                    }
+                }
+            }
+        } // 显式事务索引/TTL 延迟到 COMMIT
+
+        // _pks_uid 回填：仅自动提交路径（显式事务延迟到 COMMIT 后，届时行已落盘）。
+        if req.transaction_id().is_none() {
+            let entity_has_uid = self
+                .get_entity(&req.table)
+                .map(|e| crate::executor::uid::entity_has_uid_field(&e.fields))
+                .unwrap_or(false);
+            if entity_has_uid {
+                let keys: Vec<i64> = batch_refs.iter().map(|(k, _)| *k).collect();
+                let storage = std::sync::Arc::clone(&self.storage);
+                let table = req.table.clone();
+                match tokio::runtime::Handle::try_current() {
+                    Ok(handle) => {
+                        handle.spawn_blocking(move || {
+                            crate::executor::uid::backfill_uids(storage, table, keys);
+                        });
+                    }
+                    Err(_) => {
+                        crate::executor::uid::backfill_uids(storage, table, keys);
+                    }
                 }
             }
         }
