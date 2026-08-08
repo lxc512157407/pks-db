@@ -14,19 +14,14 @@ use crate::error::PksResult;
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use std::collections::HashMap;
 
-/// 从 `req.via` 解析已验证 Principal（Plan 23 S23.0）
+/// ~~从 `req.via` 解析已验证 Principal（Plan 23 S23.0）~~
 ///
-/// HTTP/gRPC 边界认证成功后，把已验证身份写入 `via`：
-/// - `via["_verified_principal_id"]` = Principal id
-/// - `via["_verified_kind"]` = `user`/`service`/`agent`/`node`
-/// - `via["_verified_roles"]` = 逗号分隔角色名
-/// - `via["_verified_tenant"]` = 租户 id（可选）
+/// 🔴-auth-2 已废弃：无条件信任 `req.via["_verified_*"]` 是 authZ bypass 后门——
+/// 客户端可直接伪造这些字段冒充任意身份。已验证身份**只**经 task-local
+/// `principal_context::current()`（边界认证后 `scope_with_auth` 注入）获得。
 ///
-/// 未认证（字段缺失）→ 返回匿名主体（`Principal::anonymous()`），由授权器决定
-/// 是否放行（`DenyAllAuthorizer` 拒绝，`RbacAuthorizer` 按 public 角色）。
-///
-/// **信任来源**：`via` 里的 `_verified_*` 字段必须由**已通过 L0 认证**的边界写入，
-/// 而非客户端自填。客户端若直接伪造这些字段，会被边界认证挡在外面（S23.0 集成）。
+/// 保留函数体供历史测试引用，但生产路径不再调用。
+#[deprecated(note = "via 回退路径已删除（authZ bypass），用 principal_context::current()")]
 fn resolve_principal(req: &DsqpRequest) -> Principal {
     // 未认证或字段缺失 → 匿名
     let Some(id) = req.via.get("_verified_principal_id") else {
@@ -111,9 +106,12 @@ impl DsqpExecutor {
     /// **非破坏默认**：未注入 `Authorizer`（`self.authorizer.is_none()`）时直接放行，
     /// 仅沙箱生效——等价现有行为，嵌入式/未启用 auth 的部署零改动。
     ///
-    /// 注入了授权器时：优先从 task-local `principal_context::current()` 取已验证 Principal
-    /// （HTTP/gRPC 边界 `scope_principal` 注入）；task-local 无值则回退到 `req.via`
-    /// （兼容已有 `_verified_*` 写入）。最终无 Principal → 匿名主体，由授权器决定。
+    /// 注入了授权器时：从 task-local `principal_context::current()` 取已验证 Principal
+    /// （HTTP/gRPC 边界 `scope_with_auth` 注入）；无值 → 匿名主体，由授权器决定。
+    ///
+    /// 🔴-auth-2 修复：不再回退 `req.via["_verified_*"]`——该路径无条件信任客户端
+    /// 可伪造的字段（客户端直接填 `_verified_principal_id` 即冒充任意身份）。
+    /// 已验证身份**只能**经 task-local（边界认证后 scope_with_auth 注入）获得。
     ///
     /// 集成点：[`crate::executor::dispatch::execute_dispatch`] 在 `check_sandbox` 后调用。
     #[doc(hidden)]
@@ -122,9 +120,9 @@ impl DsqpExecutor {
             Some(a) => a,
             None => return Ok(()), // 默认未启用：放行（非破坏）
         };
-        // 优先 task-local（HTTP 边界 scope_principal 注入），回退 req.via
+        // 已验证身份只从 task-local 取（边界认证后注入）；无值=未认证=匿名
         let principal = crate::auth::principal_context::current()
-            .unwrap_or_else(|| resolve_principal(req));
+            .unwrap_or_else(Principal::anonymous);
         let ctx = crate::auth::AuthorizationContext {
             operation: req.operation.clone(),
             table: req.table.clone(),

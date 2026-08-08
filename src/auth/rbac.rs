@@ -297,6 +297,10 @@ pub struct DenyAllAuthorizer;
 
 impl Authorizer for DenyAllAuthorizer {
     fn authorize(&self, principal: &Principal, _ctx: &AuthorizationContext) -> PksResult<AuthzDecision> {
+        // 🟠-auth-3: 禁用主体即时拒绝
+        if !principal.enabled {
+            return Ok(AuthzDecision::Deny);
+        }
         if principal.is_super_admin() {
             return Ok(AuthzDecision::Allow);
         }
@@ -323,23 +327,15 @@ impl RbacAuthorizer {
     pub fn new(registry: Arc<RoleRegistry>) -> Self {
         Self { registry }
     }
-
-    /// 收集 principal 所有角色累积的权限（去重）。
-    fn accumulated_privileges(&self, principal: &Principal) -> Vec<Privilege> {
-        let mut set = std::collections::HashSet::new();
-        for role_name in &principal.roles {
-            if let Some(role) = self.registry.get(role_name) {
-                for p in role.permissions {
-                    set.insert(p.privilege);
-                }
-            }
-        }
-        set.into_iter().collect()
-    }
 }
 
 impl Authorizer for RbacAuthorizer {
     fn authorize(&self, principal: &Principal, ctx: &AuthorizationContext) -> PksResult<AuthzDecision> {
+        // 🟠-auth-3: 禁用主体即时拒绝（不论角色权限，enabled=false 一律 Deny）
+        if !principal.enabled {
+            return Ok(AuthzDecision::Deny);
+        }
+
         // Super admin 直接放行
         if principal.is_super_admin() {
             return Ok(AuthzDecision::Allow);
@@ -359,24 +355,44 @@ impl Authorizer for RbacAuthorizer {
             }
         };
 
-        let privileges = self.accumulated_privileges(principal);
-
-        // 1. deny_ops 显式拒绝（优先级最高）
+        // 🔴-auth-1 修复：逐角色逐权限检查，带 resource table 过滤。
+        // 1. deny 优先（显式拒绝最高优先级）——检查所有角色的所有权限，
+        //    命中 (privilege匹配 + resource覆盖目标表 + 非 grantable) 即 Deny
+        // 2. allow ——命中 (privilege匹配 + resource覆盖目标表) 即 Allow
+        // 3. 未命中 → Deny（fail-closed）
         for role_name in &principal.roles {
             if let Some(role) = self.registry.get(role_name) {
                 for p in &role.permissions {
-                    if p.privilege == needed
-                        && matches!(p.resource, Resource::Table(ref t) if t == &ctx.table || t == "*")
-                    {
-                        if p.grantable { /* grantable 不影响当前决策 */ }
+                    if p.privilege == needed && p.resource.covers_table(&ctx.table) {
+                        // deny: grantable=false 的权限表示"被拒绝此操作"
+                        // （约定：permission.grantable=false = deny 规则；true = allow 且可转授）
+                        if !p.grantable {
+                            tracing::warn!(
+                                principal_id = %principal.id,
+                                op = %ctx.operation,
+                                table = %ctx.table,
+                                role = %role.name,
+                                "S23.1: RBAC 显式拒绝（deny_ops）"
+                            );
+                            return Ok(AuthzDecision::Deny);
+                        }
                     }
                 }
             }
         }
 
-        // 2. 检查操作是否在累积权限中（allow）
-        if privileges.contains(&needed) {
-            return Ok(AuthzDecision::Allow);
+        // allow: 命中 (privilege匹配 + resource覆盖目标表 + grantable) 即 Allow
+        for role_name in &principal.roles {
+            if let Some(role) = self.registry.get(role_name) {
+                for p in &role.permissions {
+                    if p.privilege == needed
+                        && p.resource.covers_table(&ctx.table)
+                        && p.grantable
+                    {
+                        return Ok(AuthzDecision::Allow);
+                    }
+                }
+            }
         }
 
         // 3. 未命中任何允许 → Deny
@@ -384,7 +400,7 @@ impl Authorizer for RbacAuthorizer {
             principal_id = %principal.id,
             op = %ctx.operation,
             table = %ctx.table,
-            "S23.1: RBAC 授权拒绝（权限不足）"
+            "S23.1: RBAC 授权拒绝（权限不足或表不匹配）"
         );
         Ok(AuthzDecision::Deny)
     }
