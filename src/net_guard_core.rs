@@ -226,6 +226,14 @@ pub fn extract_host(after_scheme: &str) -> &str {
         .unwrap_or(after_scheme.len());
     let host_with_port = &after_scheme[..host_end];
 
+    // 🟠-net_guard-1 修复：剥离 userinfo（`user:pass@host` → `host`）。
+    // 防止 `http://evil:pass@127.0.0.1` 绕过 SSRF——不剥离时 host 含 `@`，
+    // check_ipv4 解析失败返回 None，内网地址漏过。
+    let host_with_port = match host_with_port.rfind('@') {
+        Some(at) => &host_with_port[at + 1..],
+        None => host_with_port,
+    };
+
     // IPv6 方括号格式：[::1]:8080 → 提取括号内部分
     if host_with_port.starts_with('[') {
         if let Some(end) = host_with_port.find(']') {

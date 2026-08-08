@@ -98,11 +98,14 @@ impl SignedNodeMessage {
     ///
     /// `master_public` 是集群共享公参；`replay_window_secs` 是防重放窗口（秒）。
     pub fn verify(&self, master_public: &EcPoint2, replay_window_secs: u64) -> PksResult<()> {
-        // 1. 检查时间戳（拒绝过期消息）
+        // 1. 检查时间戳（拒绝过期 + 未来时间戳消息）
+        // 🟠-sm9-node-ts 修复：用 abs_diff 替代 saturating_sub——后者对"未来时间戳"
+        // 饱和到 0，绕过 replay 窗口（攻击者把 timestamp 设为未来值即可重放）。
+        // abs_diff 双向：|now - timestamp| > window 即拒绝，过去/未来都挡。
         let now = now_secs();
-        if now.saturating_sub(self.timestamp) > replay_window_secs {
+        if now.abs_diff(self.timestamp) > replay_window_secs {
             return Err(PksError::PermissionDenied(format!(
-                "节点消息过期：timestamp={}，now={}，窗口={}s",
+                "节点消息时间戳超出窗口：timestamp={}，now={}，窗口={}s",
                 self.timestamp, now, replay_window_secs
             )));
         }
