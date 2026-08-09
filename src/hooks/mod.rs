@@ -25,12 +25,16 @@
 //! 唯一例外 `on_batch`：它是"执行"动作（返回 Result，可失败、可短路 Raft flow），
 //! 不是 before/after 观测点，不参与配对。
 //!
-//! # 新旧并存
+//! # 新旧并存（旧 trait 已基本清除）
 //!
-//! 本模块是新的统一 trait。现有 6 个散落 trait（`WalReplicationHook`/
-//! `LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook`/
-//! `WriteLogger`）在平替期间保留，通过适配器实现 `PksHook` 注册进同一 Registry。
-//! 验证等价后再逐步迁出旧 trait。
+//! 本模块是统一 trait。原 4 个散落的 before/after trait
+//! （`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook`
+//! + `HookManager`）已删除，逻辑内联进 `adapters.rs` 的 PksHook 实现。
+//! 仅保留两个仍是"被包装对象"而非待迁出旧 trait：
+//! - `WriteLogger`（`auth/leader_dml_hooks.rs`）：审计 logger 插件 trait，被本模块
+//!   的审计适配器持有；
+//! - `WalReplicationHook`（`distributed/wal_hook.rs`）：Raft 复制核心，被
+//!   `RaftFlowHook` 包装。`on_batch` 挂载点有意走它（不接管关键路径）。
 
 /// 旧钩子插件 → `PksHook` 适配器。
 #[cfg(feature = "distributed")]

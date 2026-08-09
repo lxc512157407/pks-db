@@ -38,6 +38,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use parking_lot::RwLock;
 
@@ -93,6 +94,8 @@ pub struct ComputeNodeDesc {
     pub start_ts: Option<u64>,
     /// 处理的请求数（用于负载均衡加权）
     pub request_count: std::sync::atomic::AtomicU64,
+    /// 最后心跳时间戳（秒），用于存活检测
+    pub last_heartbeat_ts: std::sync::atomic::AtomicU64,
 }
 
 impl ComputeNodeDesc {
@@ -104,7 +107,20 @@ impl ComputeNodeDesc {
             state: ComputeNodeState::Stopped,
             start_ts: None,
             request_count: std::sync::atomic::AtomicU64::new(0),
+            last_heartbeat_ts: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+
+    pub fn update_heartbeat(&self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        self.last_heartbeat_ts.store(now, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn last_heartbeat(&self) -> u64 {
+        self.last_heartbeat_ts.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn inc_requests(&self) {
@@ -128,6 +144,9 @@ impl Clone for ComputeNodeDesc {
             request_count: std::sync::atomic::AtomicU64::new(
                 self.request_count.load(std::sync::atomic::Ordering::Relaxed),
             ),
+            last_heartbeat_ts: std::sync::atomic::AtomicU64::new(
+                self.last_heartbeat_ts.load(std::sync::atomic::Ordering::Relaxed),
+            ),
         }
     }
 }
@@ -150,6 +169,9 @@ pub struct ClusterScaler {
     nodes: parking_lot::RwLock<HashMap<NodeId, ComputeNodeDesc>>,
     /// 目标计算节点数（自动扩缩容目标）
     target_count: parking_lot::RwLock<usize>,
+    /// D9：拓扑动态感知 — 有新节点加入时设为 true，
+    /// auto_scale_check 检查并清零，触发即时 rebalance 吸收新节点。
+    force_rebalance: std::sync::atomic::AtomicBool,
 }
 
 impl ClusterScaler {
@@ -158,6 +180,7 @@ impl ClusterScaler {
         Self {
             nodes: parking_lot::RwLock::new(HashMap::new()),
             target_count: parking_lot::RwLock::new(0),
+            force_rebalance: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -176,9 +199,16 @@ impl ClusterScaler {
     /// 获取可服务的节点列表（用于负载均衡轮转）
     pub fn serving_nodes(&self) -> Vec<ComputeNodeDesc> {
         let nodes = self.nodes.read();
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         nodes
             .values()
-            .filter(|d| d.state.can_serve())
+            .filter(|d| {
+                d.state.can_serve()
+                    && (d.last_heartbeat() == 0 || now.saturating_sub(d.last_heartbeat()) <= 30)
+            })
             .cloned()
             .collect()
     }
@@ -187,6 +217,12 @@ impl ClusterScaler {
     pub fn all_nodes(&self) -> Vec<ComputeNodeDesc> {
         let nodes = self.nodes.read();
         nodes.values().cloned().collect()
+    }
+
+    /// 按 node_id 查找节点描述（用于心跳更新等场景）。
+    pub fn node_by_id(&self, node_id: NodeId) -> Option<ComputeNodeDesc> {
+        let nodes = self.nodes.read();
+        nodes.get(&node_id).cloned()
     }
 
     /// 设置目标节点数（自动扩缩容目标）
@@ -242,7 +278,9 @@ impl ClusterScaler {
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
         );
-        tracing::info!(node_id = ?node_id, "节点开始 serving");
+        // D9：拓扑动态感知 — 新节点上线，触发即时 rebalance 吸收
+        self.force_rebalance.store(true, std::sync::atomic::Ordering::Release);
+        tracing::info!(node_id = ?node_id, "节点开始 serving，已触发 rebalance 标志");
         Ok(())
     }
 
@@ -261,6 +299,22 @@ impl ClusterScaler {
     ///
     /// 根据 target_count 与实际 serving_count 的差值，返回建议操作。
     pub fn auto_scale_check(&self) -> AutoScaleAction {
+        // D9：拓扑动态感知 — 优先处理新节点加入信号
+        if self.force_rebalance.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            let serving = self.serving_count();
+            let mut target = self.target_count.write();
+            // 自动吸收新节点：target_count 提升到 serving_count
+            if *target < serving {
+                *target = serving;
+            }
+            drop(target);
+            // count = 0 表示仅重平衡不扩容（rebalance_trigger 回调会保持当前 shard 数）
+            return AutoScaleAction::ScaleOut {
+                count: 0,
+                candidates: vec![],
+            };
+        }
+
         let needed = self.scale_out_needed();
         let excess = self.scale_in_needed();
 
@@ -406,13 +460,26 @@ mod tests {
 
         scaler.register(ComputeNodeDesc::new(NodeId::new(1), "127.0.0.1:8001".parse().unwrap()));
         scaler.mark_serving(NodeId::new(1)).unwrap();
-        scaler.register(ComputeNodeDesc::new(NodeId::new(2), "127.0.0.1:8002".parse().unwrap()));
-        scaler.mark_serving(NodeId::new(2)).unwrap();
-
+        // D9：第一个节点 mark_serving 触发 force_rebalance，
+        // 但 target(1) == serving(1)，不触发扩容，仅返回 rebalance 信号
         let action = scaler.auto_scale_check();
         match action {
-            AutoScaleAction::ScaleIn { nodes } => assert_eq!(nodes.len(), 1),
-            _ => panic!("应返回 ScaleIn"),
+            AutoScaleAction::ScaleOut { count, .. } => assert_eq!(count, 0),
+            _ => panic!("应返回 ScaleOut(count=0)"),
+        }
+
+        // 第二个节点加入
+        scaler.register(ComputeNodeDesc::new(NodeId::new(2), "127.0.0.1:8002".parse().unwrap()));
+        scaler.mark_serving(NodeId::new(2)).unwrap();
+        // D9：第二个节点 mark_serving 设置 force_rebalance，
+        // auto_scale_check 吸收新节点（target 自动提升到 serving_count=2）
+        let action = scaler.auto_scale_check();
+        match action {
+            AutoScaleAction::ScaleOut { count, .. } => {
+                assert_eq!(count, 0); // 仅重平衡，不扩容
+                assert_eq!(scaler.target_count(), 2); // target 已自动吸收
+            }
+            _ => panic!("应返回 ScaleOut(count=0)"),
         }
     }
 

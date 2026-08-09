@@ -70,6 +70,8 @@ pub struct RemoteShardBackend {
     ///
     /// `true` 时 `should_read_locally()` 强制返回 false，防止读操作落到 EmptyStorageBackend。
     stateless_mode: bool,
+    /// Phase 1b: 计算节点热行缓存（仅 stateless_mode 下启用，减少热键 RPC 跳数）。
+    compute_cache: Option<crate::distributed::compute_cache::ComputeNodeCache>,
 }
 
 /// 节点 RPC 客户端抽象
@@ -450,6 +452,7 @@ impl RemoteShardBackend {
             two_phase: None,
             hook_registry: None,
             stateless_mode: false,
+            compute_cache: None,
         }
     }
 
@@ -492,6 +495,20 @@ impl RemoteShardBackend {
         self
     }
 
+    /// Phase 1b: 注入计算节点热行缓存（仅 stateless_mode 下生效）。
+    pub fn with_compute_cache(mut self, cache: crate::distributed::compute_cache::ComputeNodeCache) -> Self {
+        self.compute_cache = Some(cache);
+        self
+    }
+
+    /// 若 cache 存在则注入，否则返回 self（供 StatelessComputeNode::storage_backend 链式调用）。
+    pub fn with_compute_cache_if_any(mut self, cache: Option<crate::distributed::compute_cache::ComputeNodeCache>) -> Self {
+        if cache.is_some() {
+            self.compute_cache = cache;
+        }
+        self
+    }
+
     /// 单节点模式（passthrough 透传到本地 backend，零开销）
     pub fn single_node(local: Arc<dyn StorageBackend>) -> Self {
         Self {
@@ -506,6 +523,7 @@ impl RemoteShardBackend {
             two_phase: None,
             hook_registry: None,
             stateless_mode: false,
+            compute_cache: None,
         }
     }
 
@@ -769,6 +787,17 @@ impl RemoteShardBackend {
 
         result
     }
+
+    /// Phase 1b: 失效计算节点缓存中的单行（写操作成功后调用）。
+    fn invalidate_cache_entry(&self, table: &str, key: i64) {
+        if self.stateless_mode {
+            if let Some(ref cache) = self.compute_cache {
+                cache.invalidate(table, key);
+            }
+            // 同步失效本地 PaxBackend 缓存，避免写后读到旧值
+            let _ = self.local.delete_binary(table, key);
+        }
+    }
 }
 
 impl StorageBackend for RemoteShardBackend {
@@ -821,13 +850,17 @@ impl StorageBackend for RemoteShardBackend {
         key: i64,
         values: &[CompactValue],
     ) -> PksResult<()> {
-        if self.is_target_leader(table, key) {
+        let result = if self.is_target_leader(table, key) {
             // 本节点是目标 shard Leader：执行 DML（单节点直接写 / 多节点走 Raft 复制）
             self.leader_dml(crate::storage::wal::WalOpType::Insert, table, key, values)
         } else {
             // 非 Leader：转发到目标 shard Leader
             self.rpc.remote_insert(self.resolve_target_node(table, key), table, key, values)
-        }
+        };
+        result?;
+        // Phase 1b: 写成功后失效本地缓存（compute node 可能刚写过期的 Row）
+        self.invalidate_cache_entry(table, key);
+        Ok(())
     }
 
     /// 全量替换（PUT 语义）：覆盖已有行。
@@ -841,7 +874,7 @@ impl StorageBackend for RemoteShardBackend {
         key: i64,
         values: &[CompactValue],
     ) -> PksResult<()> {
-        if self.is_target_leader(table, key) {
+        let result = if self.is_target_leader(table, key) {
             // Leader：单节点走本地 replace_row_impl；多节点走 Raft（Insert op，apply 覆盖）。
             // 多节点分支经 leader_dml（已含 before_gate 闸门）；单节点分支无 Principal 上下文，
             // 不挂闸门（与其它无身份写路径一致）。
@@ -853,7 +886,10 @@ impl StorageBackend for RemoteShardBackend {
         } else {
             // 非 Leader：转发（语义上 PUT 全量写，复用 insert 通道）
             self.rpc.remote_insert(self.resolve_target_node(table, key), table, key, values)
-        }
+        };
+        result?;
+        self.invalidate_cache_entry(table, key);
+        Ok(())
     }
 
     /// 批量插入优化：将多行合并为一次 Raft replicate_batch，减少复制延迟
@@ -903,10 +939,16 @@ impl StorageBackend for RemoteShardBackend {
                 })
                 .collect();
             // 一次提交全部 WalEntry（state_machine 批量 apply 到本地 + 复制到 Followers）
-            return self.hook.on_batch_flushed(
+            let result = self.hook.on_batch_flushed(
                 &entries,
                 super::types::AckLevel::Majority,
             );
+            result?;
+            // Phase 1b: 批量写入后失效所有受影响行的缓存
+            for (key, _) in rows {
+                self.invalidate_cache_entry(table, *key);
+            }
+            return Ok(());
         }
 
         // Follower：逐条转发到 Leader（Phase 2 可优化为批量 RPC）
@@ -915,6 +957,8 @@ impl StorageBackend for RemoteShardBackend {
             let field_names: Vec<String> = values.keys().cloned().collect();
             let compact = values_to_compact(values, &field_names);
             self.rpc.remote_insert(self.route_target(), table, *key, &compact)?;
+            // Phase 1b: 逐条转发成功后失效本地缓存
+            self.invalidate_cache_entry(table, *key);
         }
         Ok(())
     }
@@ -936,17 +980,47 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
+        // Phase 1b: 计算节点热行缓存（stateless_mode 下读穿透）
+        if self.stateless_mode {
+            if let Some(ref cache) = self.compute_cache {
+                if let Some(row) = cache.get(table, key) {
+                    return Ok(Some(row));
+                }
+            }
+            // Phase 1b: 本地缓存回退（miss 热行缓存后查本地 PaxBackend 缓存）
+            if let Ok(Some(row)) = self.local.get(table, key) {
+                // 回填热行缓存，后续请求直接命中
+                if let Some(cache) = &self.compute_cache {
+                    cache.insert(table, key, Arc::clone(&row));
+                }
+                return Ok(Some(row));
+            }
+        }
         // Phase 2 分片模式：先检查本节点是否持有目标 shard 数据
         if self.shard_router.is_some() && !self.is_target_leader(table, key) {
             // 数据不在本节点：转发到目标 shard Leader
-            return self.rpc.remote_get(self.resolve_target_node(table, key), table, key);
+            let row = self.rpc.remote_get(self.resolve_target_node(table, key), table, key)?;
+            // Phase 1b: RPC miss 后写缓存
+            if self.stateless_mode {
+                if let (Some(cache), Some(row)) = (&self.compute_cache, &row) {
+                    cache.insert(table, key, Arc::clone(row));
+                }
+            }
+            return Ok(row);
         }
         // 数据在本节点：Lease 读决策
         if self.should_read_locally() {
             self.local.get(table, key)
         } else {
             // Follower + Lease 过期：转发到 Leader（保证线性一致）
-            self.rpc.remote_get(self.route_target(), table, key)
+            let row = self.rpc.remote_get(self.route_target(), table, key)?;
+            // Phase 1b: RPC miss 后写缓存
+            if self.stateless_mode {
+                if let (Some(cache), Some(row)) = (&self.compute_cache, &row) {
+                    cache.insert(table, key, Arc::clone(row));
+                }
+            }
+            Ok(row)
         }
     }
 
@@ -956,11 +1030,14 @@ impl StorageBackend for RemoteShardBackend {
         key: i64,
         updates: &[CompactValue],
     ) -> PksResult<()> {
-        if self.is_target_leader(table, key) {
+        let result = if self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, updates)
         } else {
             self.rpc.remote_update(self.resolve_target_node(table, key), table, key, updates)
-        }
+        };
+        result?;
+        self.invalidate_cache_entry(table, key);
+        Ok(())
     }
 
     fn update(
@@ -975,12 +1052,15 @@ impl StorageBackend for RemoteShardBackend {
         // HashMap → CompactValue[] 后走 binary 路径（leader_dml / remote_update）。
         let compact: Vec<crate::storage::pks_backend::CompactValue> =
             values.into_iter().map(|(_, v)| v.into()).collect();
-        if self.is_target_leader(table, key) {
+        let result = if self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, &compact)
         } else {
             self.rpc
                 .remote_update(self.resolve_target_node(table, key), table, key, &compact)
-        }
+        };
+        result?;
+        self.invalidate_cache_entry(table, key);
+        Ok(())
     }
 
     fn update_atomic(
@@ -993,7 +1073,7 @@ impl StorageBackend for RemoteShardBackend {
         // 注意：原子更新（$inc 等）语义在 Raft binary 路径（update_binary 不做原子
         // 递增）下会退化为覆盖，故仅 Leader 本地执行保证原子语义，非 Leader 转发
         // 整个 atomic_data 让 Leader 本地跑 update_atomic（保证原子性不丢失）。
-        if self.is_target_leader(table, key) {
+        let result = if self.is_target_leader(table, key) {
             self.local.update_atomic(table, key, atomic_data)
         } else {
             // 非 Leader：转发原子操作整体到 Leader。复用 remote_update 走值集合；
@@ -1007,15 +1087,21 @@ impl StorageBackend for RemoteShardBackend {
                 .collect();
             self.rpc
                 .remote_update(self.resolve_target_node(table, key), table, key, &compact)
-        }
+        };
+        result?;
+        self.invalidate_cache_entry(table, key);
+        Ok(())
     }
 
     fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
-        if self.is_target_leader(table, key) {
+        let result = if self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Delete, table, key, &[])
         } else {
             self.rpc.remote_delete(self.resolve_target_node(table, key), table, key)
-        }
+        };
+        result?;
+        self.invalidate_cache_entry(table, key);
+        Ok(())
     }
 
     fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {

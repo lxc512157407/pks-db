@@ -16,6 +16,12 @@ pub struct TieredConfig {
     pub warm_budget: usize,
     /// 压缩配置
     pub compress_config: CompressConfig,
+    /// 是否启用冷块 GC（默认 true）
+    pub cold_gc_enabled: bool,
+    /// GC 扫描间隔（秒，默认 3600 = 1 小时）
+    pub cold_gc_interval_secs: u64,
+    /// 冷块保留期（天，默认 7 天）。超过此时间未访问的冷块将被删除。
+    pub cold_retention_days: u64,
 }
 
 impl Default for TieredConfig {
@@ -24,6 +30,9 @@ impl Default for TieredConfig {
             hot_budget: 64 * 1024 * 1024,   // 64 MB
             warm_budget: 256 * 1024 * 1024, // 256 MB
             compress_config: CompressConfig::default(),
+            cold_gc_enabled: true,
+            cold_gc_interval_secs: 3600,
+            cold_retention_days: 7,
         }
     }
 }
@@ -35,6 +44,9 @@ impl TieredConfig {
             hot_budget: 8 * 1024 * 1024,   // 8 MB
             warm_budget: 32 * 1024 * 1024, // 32 MB
             compress_config: CompressConfig::embedded(),
+            cold_gc_enabled: true,
+            cold_gc_interval_secs: 7200,
+            cold_retention_days: 3,
         }
     }
 
@@ -44,6 +56,9 @@ impl TieredConfig {
             hot_budget: 512 * 1024 * 1024,       // 512 MB
             warm_budget: 2 * 1024 * 1024 * 1024, // 2 GB
             compress_config: CompressConfig::default(),
+            cold_gc_enabled: true,
+            cold_gc_interval_secs: 1800,
+            cold_retention_days: 14,
         }
     }
 }

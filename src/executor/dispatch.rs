@@ -32,7 +32,9 @@ impl DsqpExecutor {
 
         // 统一埋点：Ok 且 response.error 为 None 视为成功；Err 或带 error 视为失败
         let success = result.as_ref().map(|r| r.error.is_none()).unwrap_or(false);
-        self.record_metrics(is_metrics_op, started, success, &req.operation.to_string());
+        // P1 #4：传递 trace_id + table 给监控系统（慢查询检测 + 全链路关联）
+        let trace_id = req.trace_id.as_deref();
+        self.record_metrics(is_metrics_op, started, success, &req.operation.to_string(), trace_id, &req.table);
         result
     }
 
@@ -80,15 +82,26 @@ impl DsqpExecutor {
         result
     }
 
-    /// Plan 10 M2：记录查询指标（成功/失败 + 延迟 + 查询类型）
+    /// Plan 10 M2：记录查询指标（成功/失败 + 延迟 + 查询类型）。
+    ///
+    /// P1 #4：额外传递 trace_id + table 给监控系统，启用慢查询检测和全链路日志关联。
     ///
     /// 跳过 metrics 自身查询，避免观测自身导致计数膨胀。
-    fn record_metrics(&self, skip: bool, started: std::time::Instant, success: bool, query_type: &str) {
+    fn record_metrics(
+        &self,
+        skip: bool,
+        started: std::time::Instant,
+        success: bool,
+        query_type: &str,
+        trace_id: Option<&str>,
+        table: &str,
+    ) {
         if skip {
             return;
         }
         let latency_us = started.elapsed().as_micros() as u64;
-        self.metrics.record_query(query_type, success, latency_us);
+        self.metrics
+            .record_query_detailed(query_type, success, latency_us, trace_id, table);
     }
 
     // ─── 前置处理 ───
@@ -137,6 +150,13 @@ impl DsqpExecutor {
                 &req.fields,
             );
             if let Some(cached) = self.cache_manager.get_result(&fp) {
+                // 自适应缓存追踪：精确值缓存命中
+                self.query_tracker.lock().track(
+                    &req.table,
+                    &req.operation.to_string(),
+                    true,
+                    cached.data.len() as u64,
+                );
                 return Ok(Some((*cached).clone()));
             }
             // 近似查询缓存：命中时直接解码返回，跳过执行
@@ -146,6 +166,13 @@ impl DsqpExecutor {
             {
                 let rows = approx_query_cache::decode_rows_binary(&binary);
                 tracing::debug!(table = %req.table, rows = rows.len(), "近似查询缓存命中");
+                // 自适应缓存追踪：近似缓存命中
+                self.query_tracker.lock().track(
+                    &req.table,
+                    &req.operation.to_string(),
+                    true,
+                    rows.len() as u64,
+                );
                 return Ok(Some(crate::protocol::DsqpResponse {
                     status: "success".into(),
                     data: rows,

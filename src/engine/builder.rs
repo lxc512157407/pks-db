@@ -60,6 +60,18 @@ pub struct PksDbBuilder {
     /// Phase 4: CXL 内存池（None = 未启用 CXL）
     #[cfg(feature = "distributed")]
     cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
+    /// Phase 1b: 计算节点行缓存容量（0 = 禁用，默认 10000）
+    #[cfg(feature = "distributed")]
+    compute_cache_capacity: usize,
+    /// Phase 1b: 计算节点行缓存 TTL（秒，默认 30）
+    #[cfg(feature = "distributed")]
+    compute_cache_ttl: u64,
+    /// Phase 1b: 计算节点本地缓存 backend（None = 不启用，用 EmptyStorageBackend 占位）
+    #[cfg(feature = "distributed")]
+    compute_local_cache: Option<Arc<dyn crate::storage::pks_backend::StorageBackend + Send + Sync>>,
+    /// Phase 2a: 集群扩缩容管理器（None = 不启用自动注册/心跳）
+    #[cfg(feature = "distributed")]
+    cluster_scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>>,
     /// 冷分层持久化后端（LocalFile / ObjectStore / SharedWal / Remote）
     ///
     /// 默认：本地有 path 时自动用 LocalFileBlockPersistence（消除原 None 死路径）。
@@ -110,6 +122,14 @@ impl PksDbBuilder {
             cdc_enabled: false,
             #[cfg(feature = "distributed")]
             cxl_pool: None,
+            #[cfg(feature = "distributed")]
+            compute_cache_capacity: 10_000,
+            #[cfg(feature = "distributed")]
+            compute_cache_ttl: 30,
+            #[cfg(feature = "distributed")]
+            compute_local_cache: None,
+            #[cfg(feature = "distributed")]
+            cluster_scaler: None,
             block_persistence: None,
             storage_config: crate::config::StorageConfig::default(),
             #[cfg(feature = "distributed")]
@@ -153,6 +173,14 @@ impl PksDbBuilder {
             cdc_enabled: false,
             #[cfg(feature = "distributed")]
             cxl_pool: None,
+            #[cfg(feature = "distributed")]
+            compute_cache_capacity: 10_000,
+            #[cfg(feature = "distributed")]
+            compute_cache_ttl: 30,
+            #[cfg(feature = "distributed")]
+            compute_local_cache: None,
+            #[cfg(feature = "distributed")]
+            cluster_scaler: None,
             block_persistence: None,
             storage_config: crate::config::StorageConfig::default(),
             #[cfg(feature = "distributed")]
@@ -237,11 +265,49 @@ impl PksDbBuilder {
         self
     }
 
-    /// Phase 4: 注入 CXL 内存池（启用远程内存池化）
+    /// Phase 1b: 配置计算节点行缓存容量（仅 stateless_mode 生效）。
+    ///
+    /// 默认 10000 行。设为 0 禁用行缓存（每次读都走 RPC）。
+    #[cfg(feature = "distributed")]
+    pub fn with_compute_cache_capacity(mut self, capacity: usize) -> Self {
+        self.compute_cache_capacity = capacity;
+        self
+    }
+
+    /// Phase 1b: 配置计算节点行缓存 TTL（秒，仅 stateless_mode 生效）。
+    ///
+    /// 默认 30s。idle 超时 = TTL / 3。
+    #[cfg(feature = "distributed")]
+    pub fn with_compute_cache_ttl(mut self, ttl_secs: u64) -> Self {
+        self.compute_cache_ttl = ttl_secs;
+        self
+    }
+
+    /// Phase 1b: 注入计算节点本地缓存 backend（增量重放 + 热键加速）。
+    ///
+    /// 传 `None` 或不调用 = 不启用本地缓存（stateless_mode 下每次读走 RPC）。
+    /// 典型值：`Arc::new(PaxBackend::memory())` 或 `Arc::new(PaxBackend::new_with_wal(path))`。
+    #[cfg(feature = "distributed")]
+    pub fn with_compute_local_cache(
+        mut self,
+        cache: Arc<dyn crate::storage::pks_backend::StorageBackend + Send + Sync>,
+    ) -> Self {
+        self.compute_local_cache = Some(cache);
+        self
+    }
+
+    /// Phase 2a: 注入集群扩缩容管理器（用于计算节点自动注册 + 心跳 + 服务发现）。
+    #[cfg(feature = "distributed")]
+    pub fn with_cluster_scaler(mut self, scaler: Arc<crate::distributed::scaler::ClusterScaler>) -> Self {
+        self.cluster_scaler = Some(scaler);
+        self
+    }
+
+    /// Phase 2：注入共享 WAL（计算节点增量重放 + 存储节点 Raft 日志）
     ///
     /// 传入 `CxlMemoryPool` 后，热数据块可提升到 CXL 远程内存。
-    /// 需同时启用 `distributed` feature。
-    #[cfg(feature = "distributed")]
+    /// 需同时启用 `distributed` + `experimental-cxl` feature。
+    #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
     pub fn with_cxl_pool(mut self, pool: Arc<crate::distributed::cxl_memory::CxlMemoryPool>) -> Self {
         self.cxl_pool = Some(pool);
         self
@@ -416,11 +482,19 @@ impl PksDbBuilder {
                 // 修复时序问题：open_path() 可能在 inject_block_persistence() 之前加载表，
                 // 因此需要在此补注入所有已存在的表。
                 pax_backend.inject_block_persistence_to_tables();
+
+                // 冷块 GC：按 TieredConfig 自动启动后台清理线程
+                let cfg = pax_backend.tiered_config();
+                if cfg.cold_gc_enabled {
+                    let interval = std::time::Duration::from_secs(cfg.cold_gc_interval_secs);
+                    let retention = std::time::Duration::from_secs(cfg.cold_retention_days * 86400);
+                    pax_backend.start_cold_gc(local_storage.clone(), interval, retention);
+                }
             }
         }
 
         // Phase 4: CXL 内存池化（包装存储后端）
-        #[cfg(feature = "distributed")]
+        #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
         let local_storage: Arc<dyn StorageBackend> = if let Some(ref pool) = self.cxl_pool {
             Arc::new(crate::distributed::cxl_memory::RemoteMemoryBackend::new(local_storage, Arc::clone(pool)))
         } else {
@@ -525,20 +599,22 @@ impl PksDbBuilder {
                 };
             rt_builder = rt_builder.with_rpc_client(rpc.clone());
 
-            // D6: 配置驱动构造 ClusterScaler（auto_scale=true 时构造并注入 runtime）
-            cluster_scaler = if self.auto_scale_enabled {
+            // D6: 配置驱动构造 ClusterScaler
+            // - stateless_mode 时：构造供计算节点自动注册 + 心跳
+            // - auto_scale=true 时： additionally 注入 runtime 做扩缩容
+            if self.stateless_mode || self.auto_scale_enabled {
                 let scaler = Arc::new(crate::distributed::scaler::ClusterScaler::new());
-                for n in &cluster_config.nodes {
-                    let mut desc = crate::distributed::scaler::ComputeNodeDesc::new(n.id, n.rpc_addr);
-                    desc.state = crate::distributed::scaler::ComputeNodeState::Serving;
-                    scaler.register(desc);
+                if self.auto_scale_enabled {
+                    for n in &cluster_config.nodes {
+                        let mut desc = crate::distributed::scaler::ComputeNodeDesc::new(n.id, n.rpc_addr);
+                        desc.state = crate::distributed::scaler::ComputeNodeState::Serving;
+                        scaler.register(desc);
+                    }
+                    scaler.set_target_count(cluster_config.nodes.len());
+                    tracing::info!(local_id = ?cluster_config.local_id, "D6: auto_scale=true，ClusterScaler 已构造并注册节点");
                 }
-                scaler.set_target_count(cluster_config.nodes.len());
-                tracing::info!(local_id = ?cluster_config.local_id, "D6: auto_scale=true，ClusterScaler 已构造并注册节点");
-                Some(scaler)
-            } else {
-                None
-            };
+                cluster_scaler = Some(scaler);
+            }
 
             // D9: 配置驱动构造 cdc_manager（用户未注入时，cdc_enabled=true 自动构造）
             if self.cdc_manager.is_none() && self.cdc_enabled {
@@ -677,11 +753,27 @@ impl PksDbBuilder {
                             node_id.0 as u32, true,
                         ))
                     });
-                    let node = Arc::new(
-                        crate::distributed::stateless_compute::StatelessComputeNode::new(
-                            node_id, wal, rpc, router,
-                        ),
+                    let mut node = crate::distributed::stateless_compute::StatelessComputeNode::new(
+                        node_id, wal, rpc, router,
                     );
+                    // Phase 1b: 按 builder 配置注入 ComputeNodeCache（capacity=0 时禁用）
+                    if self.compute_cache_capacity > 0 {
+                        node = node.with_compute_cache(
+                            crate::distributed::compute_cache::ComputeNodeCache::new(
+                                self.compute_cache_capacity as u64,
+                                self.compute_cache_ttl,
+                            ),
+                        );
+                    }
+                    // Phase 1b: 注入本地缓存（如有）
+                    if let Some(ref cache) = self.compute_local_cache {
+                        node = node.with_local_cache(cache.clone());
+                    }
+                    // Phase 2a: 注入 ClusterScaler（如有）
+                    if let Some(ref scaler) = self.cluster_scaler {
+                        node = node.with_cluster_scaler(scaler.clone());
+                    }
+                    let node = Arc::new(node);
                     // 用 StatelessComputeNode 的 storage_backend()（RemoteShardBackend）覆盖 local_storage
                     let _ = local_storage; // 原 EmptyStorageBackend 已在 node 内部重建
                     // 覆盖：stateless 模式下 wrapped_storage 应来自 compute_node
@@ -753,6 +845,12 @@ impl PksDbBuilder {
                         reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
                     }
                 }
+                // D9: CDC 钩子——cdc_enabled 时注册，复用 capture_old_new 投递真实 after 载荷。
+                // 统一走 PksHook 管道，替代原 WAL 转换旁路（after 恒空的问题）。
+                if let Some(ref cdc) = self.cdc_manager {
+                    use crate::hooks::adapters::CdcHook;
+                    reg = reg.with(Arc::new(CdcHook::new(Arc::clone(cdc), Arc::clone(&final_storage))));
+                }
                 Some(Arc::new(reg))
             }
         } else {
@@ -793,6 +891,16 @@ impl PksDbBuilder {
                     if let Some(pks_sm) = sm.as_any().downcast_ref::<crate::distributed::state_machine::PksDbStateMachine>() {
                         pks_sm.set_apply_hook_registry(Arc::clone(reg));
                     }
+                }
+            }
+
+            // ─── D9：CDC 接线——observer 注入 + peer observer 注册 ──────────────
+            // 1. 把 executor 的 ObserverSystem 注入 cdc_manager（create_stream 读非空流 + CdcHook dispatch 目标）
+            // 2. wire_cdc_peer_observers：原死代码（全仓库无调用方）→ build 后接线（peer observer 注册）
+            if let Some(ref cdc) = db.cdc_manager {
+                cdc.set_local_observer(Arc::clone(&db.executor.observers));
+                if let Err(e) = db.wire_cdc_peer_observers() {
+                    tracing::warn!(error = %e, "D9: wire_cdc_peer_observers 接线失败（非致命）");
                 }
             }
 

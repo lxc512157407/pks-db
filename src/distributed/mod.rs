@@ -35,6 +35,7 @@ pub mod wal_hook;
 
 pub mod background;
 pub mod block_persistence;
+pub mod compute_cache;
 pub mod leader_lease;
 pub mod leader_redirect;
 pub mod raft_log;
@@ -71,6 +72,7 @@ pub use types::{
 };
 pub use wal_hook::{NoopReplicationHook, RaftReplicationHook, ReplicatedWal, WalReplicationHook};
 pub use remote_backend::{InMemoryRpc, NodeRpcClient, PassthroughRpc, RemoteShardBackend};
+pub use compute_cache::ComputeNodeCache;
 pub use shard_router::{
     build_default_shard_map, AffinityGroup, ShardConfig, ShardId, ShardMap, ShardPlacement,
     ShardRouter, ShardStrategy,

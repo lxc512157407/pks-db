@@ -20,6 +20,26 @@ pub(super) fn health_response() -> Response<Full<Bytes>> {
     )
 }
 
+/// GET /healthz — K8s liveness probe（无 auth，始终返回 ok）
+pub(super) fn k8s_healthz_response() -> Response<Full<Bytes>> {
+    json_response(StatusCode::OK, &json!({ "status": "ok" }))
+}
+
+/// GET /readyz — K8s readiness probe（无 auth，检查 storage + Raft 是否已初始化）
+pub(super) fn k8s_readyz_response(server: &crate::mcp::server::McpServer) -> Response<Full<Bytes>> {
+    // Phase 3a: 简化 readiness 检查。
+    // - 分布式模式：检查 runtime 是否已初始化
+    // - 本地/计算节点模式：HTTP 服务启动即视为 ready
+    let ready = if server.db.is_distributed() {
+        server.db.distributed().is_some()
+    } else {
+        true
+    };
+    let status = if ready { "ready" } else { "not_ready" };
+    let code = if ready { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    json_response(code, &json!({ "status": status }))
+}
+
 /// SSE 心跳响应（text/event-stream）
 pub(super) fn sse_heartbeat_response() -> Response<Full<Bytes>> {
     let body = "event: ping\ndata: {}\n\n";

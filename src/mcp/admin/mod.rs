@@ -19,6 +19,8 @@ pub mod import;
 #[cfg(feature = "datafusion-integration")]
 pub mod migration;
 pub mod system;
+#[cfg(feature = "object-store")]
+pub mod backup;
 #[cfg(feature = "vector-search")]
 pub mod transql;
 

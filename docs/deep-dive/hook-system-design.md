@@ -1,5 +1,13 @@
 # 统一钩子体系设计（PksHook trait）
 
+> **⚡ 当前状态（2026-08-09 更新）**：本设计已落地。`PksHook` trait + `HookRegistry`
+> 已是唯一钩子体系。下文 §1 的 6 trait 基线表中，**4 个已删**
+> （`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook`
+> + `HookManager`），逻辑内联进 `src/hooks/adapters.rs` 的 8 个 PksHook 实现；
+> §7 平替步骤 1-6 全部执行完毕。**仅保留** `WriteLogger`（审计 logger trait，被
+> 审计适配器持有）+ `WalReplicationHook`（Raft 复制核心，被 `RaftFlowHook` 包装，
+> `on_batch` 挂载点有意走它不接管）。下文保留原始基线描述供追溯。
+
 > 目标：把现在散落在 2 个文件、6 个 trait、3 个 Context 的钩子体系，
 > 统一成一个 `PksHook` trait + 一个 Registry。平替（A 方案），不删原实现
 > 直到新实现验证通过。

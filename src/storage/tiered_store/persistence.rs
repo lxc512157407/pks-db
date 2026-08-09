@@ -58,4 +58,12 @@ pub trait BlockPersistence: Send + Sync {
     fn lsn_for(&self, _table: &str, _block_idx: usize) -> Option<u64> {
         None
     }
+
+    /// List all persisted blocks for a table.
+    ///
+    /// Returns `(block_idx, handle)` pairs. Default returns error (unsupported).
+    fn list_blocks(&self, table: &str) -> Result<Vec<(usize, BlockHandle)>, String> {
+        let _ = table;
+        Err("list_blocks not supported by this backend".into())
+    }
 }

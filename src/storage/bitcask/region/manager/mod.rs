@@ -6,7 +6,7 @@
 /// - `ops`: 追加/读取/同步等操作
 /// - `rotate`: 轮转和封印逻辑
 mod core;
-mod ops;
+pub mod ops;
 mod rotate;
 
 pub use core::RegionManager;

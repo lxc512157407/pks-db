@@ -390,6 +390,23 @@ impl StorageBackend for PaxBackend {
         Ok(rows)
     }
 
+    fn scan_filtered_projected(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
+        // PAX 列存路径：过滤+投影一步到位（命中的行只组装投影列）
+        let mut rows = self.do_scan_filtered_projected(table, filters, fields)?;
+        // bitcask 热区仍走全列过滤再投影（热区是行存，裁列收益小）
+        let hot_rows = self.scan_filtered_bitcask(table, filters)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        Self::merge_rows_by_key(&mut rows, hot_rows);
+        Ok(rows)
+    }
+
     fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
         let mut rows = self.do_scan_raw(table)?;
         let hot_rows = self.scan_raw_bitcask(table)?;

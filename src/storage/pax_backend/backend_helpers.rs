@@ -143,6 +143,25 @@ impl PaxBackend {
         Ok(t.scan_filtered(filters))
     }
 
+    /// 过滤+投影组合扫描（命中行只组装投影列）
+    pub(super) fn do_scan_filtered_projected(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
+        self.promote_warm_blocks(table);
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+        };
+        let t = table_arc.lock();
+        // GPU 路径暂不支持投影组合，退化为全列过滤
+        if let Some(gpu_rows) = self.gpu_scan_filtered(&t, filters) {
+            return Ok(gpu_rows);
+        }
+        Ok(t.scan_filtered_projected(filters, fields))
+    }
+
     /// 原始二进制扫描
     pub(super) fn do_scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
         let Some(table_arc) = self.tables.get(table) else {

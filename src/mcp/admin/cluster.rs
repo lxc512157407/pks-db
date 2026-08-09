@@ -2,19 +2,25 @@
 ///
 /// 端点：
 ///   GET /api/cluster — 集群拓扑、Leader、Term、节点列表
+///   GET /api/cluster/nodes — 计算节点列表（serving + all）
+///   POST /api/cluster/scale — 调整目标计算节点数
+///   POST /api/cluster/drain — 优雅停止单个计算节点
+///   POST /api/cluster/backup — 集群级快照备份（各 shard snapshot → 目录）
+///   POST /api/cluster/restore — 从备份目录恢复集群状态
 ///
 /// 复用已有的 DistributedRuntime 内部 API（coordinator.stats()），
 /// 不引入新逻辑，仅做 HTTP 暴露。
 
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
-use hyper::{Response, StatusCode};
+use hyper::{Request, Response, StatusCode};
 use serde_json::json;
 
 use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;
 
 use super::ok;
+use super::err;
 
 /// GET /api/cluster — 集群状态
 pub fn handle_cluster_info(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
@@ -55,4 +61,309 @@ pub fn handle_cluster_info(server: &McpServer) -> Result<Response<Full<Bytes>>, 
         "message": "分布式模式未启用（需编译时 --features distributed 并配置集群）",
     });
     Ok(json_response(StatusCode::OK, &ok(data)))
+}
+
+/// GET /api/cluster/nodes — 计算节点列表
+///
+/// 返回 serving_nodes() + all_nodes()，用于 dashboard 展示集群拓扑。
+pub fn handle_cluster_nodes(
+    server: &McpServer,
+) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    #[cfg(feature = "distributed")]
+    {
+        if let Some(ref scaler) = server.db.cluster_scaler {
+            let serving = scaler.serving_nodes();
+            let all = scaler.all_nodes();
+
+            let serving_json: Vec<serde_json::Value> = serving
+                .iter()
+                .map(|d| json!({
+                    "node_id": d.node_id.0,
+                    "rpc_addr": format!("{}", d.rpc_addr),
+                    "role": format!("{:?}", d.role),
+                    "state": format!("{:?}", d.state),
+                    "start_ts": d.start_ts,
+                    "request_count": d.request_count(),
+                    "last_heartbeat": d.last_heartbeat(),
+                }))
+                .collect();
+
+            let all_json: Vec<serde_json::Value> = all
+                .iter()
+                .map(|d| json!({
+                    "node_id": d.node_id.0,
+                    "rpc_addr": format!("{}", d.rpc_addr),
+                    "role": format!("{:?}", d.role),
+                    "state": format!("{:?}", d.state),
+                    "start_ts": d.start_ts,
+                    "request_count": d.request_count(),
+                    "last_heartbeat": d.last_heartbeat(),
+                }))
+                .collect();
+
+            let data = json!({
+                "serving": serving_json,
+                "all": all_json,
+                "target_count": scaler.target_count(),
+                "serving_count": serving.len(),
+            });
+
+            return Ok(json_response(StatusCode::OK, &ok(data)));
+        }
+    }
+
+    Ok(json_response(StatusCode::OK, &ok(json!({
+        "serving": [],
+        "all": [],
+        "target_count": 0,
+        "serving_count": 0,
+        "message": "ClusterScaler 未启用",
+    }))))
+}
+
+/// POST /api/cluster/scale — 调整目标计算节点数
+///
+/// Body: { "target": N }
+pub async fn handle_cluster_scale<B>(
+    req: Request<B>,
+    server: &McpServer,
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: BodyExt + Send + Unpin,
+{
+    let collected = match req.into_body().collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+    };
+
+    let body: serde_json::Value = match serde_json::from_slice(&collected) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("Invalid JSON: {}", e)),
+            ))
+        }
+    };
+
+    let target = match body.get("target").and_then(|v| v.as_u64()) {
+        Some(t) => t as usize,
+        None => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Missing or invalid 'target' field"),
+            ))
+        }
+    };
+
+    #[cfg(feature = "distributed")]
+    {
+        if let Some(ref scaler) = server.db.cluster_scaler {
+            scaler.set_target_count(target);
+            return Ok(json_response(StatusCode::OK, &ok(json!({
+                "target": target,
+                "message": format!("目标节点数已调整为 {}", target),
+            }))));
+        }
+    }
+
+    Ok(json_response(StatusCode::OK, &ok(json!({
+        "target": target,
+        "message": "ClusterScaler 未启用，配置已记录但不生效",
+    }))))
+}
+
+/// POST /api/cluster/drain — 优雅停止单个计算节点
+///
+/// Body: { "node_id": N }
+pub async fn handle_cluster_drain<B>(
+    req: Request<B>,
+    server: &McpServer,
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: BodyExt + Send + Unpin,
+{
+    let collected = match req.into_body().collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+    };
+
+    let body: serde_json::Value = match serde_json::from_slice(&collected) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("Invalid JSON: {}", e)),
+            ))
+        }
+    };
+
+    let node_id = match body.get("node_id").and_then(|v| v.as_u64()) {
+        Some(id) => crate::distributed::types::NodeId::new(id),
+        None => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Missing or invalid 'node_id' field"),
+            ))
+        }
+    };
+
+    #[cfg(feature = "distributed")]
+    {
+        if let Some(ref scaler) = server.db.cluster_scaler {
+            match scaler.drain_node(node_id) {
+                Ok(_) => {
+                    return Ok(json_response(StatusCode::OK, &ok(json!({
+                        "node_id": node_id.0,
+                        "message": format!("节点 {} 开始 draining", node_id.0),
+                    }))));
+                }
+                Err(e) => {
+                    return Ok(json_response(
+                        StatusCode::NOT_FOUND,
+                        &err(&format!("drain_node 失败: {}", e)),
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(json_response(StatusCode::OK, &ok(json!({
+        "node_id": node_id.0,
+        "message": "ClusterScaler 未启用",
+    }))))
+}
+
+/// POST /api/cluster/backup — 集群级快照备份
+///
+/// Body: { "path": "/data/backup/cluster_20260809" }
+///
+/// 对每个 shard 的 Leader 调 create_snapshot，序列化写到目录。
+/// 备份是本地 Leader 视图：仅备份本节点已知的 shard coordinator。
+pub async fn handle_cluster_backup<B>(
+    req: Request<B>,
+    server: &McpServer,
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: BodyExt + Send + Unpin,
+{
+    let collected = match req.into_body().collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+    };
+
+    let body: serde_json::Value = match serde_json::from_slice(&collected) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("Invalid JSON: {}", e)),
+            ))
+        }
+    };
+
+    let path = match body.get("path").and_then(|v| v.as_str()) {
+        Some(p) => p,
+        None => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Missing or invalid 'path' field"),
+            ))
+        }
+    };
+
+    #[cfg(feature = "distributed")]
+    {
+        if let Some(ref rt) = server.db.distributed {
+            match rt.cluster_backup(std::path::Path::new(path)) {
+                Ok(_) => {
+                    return Ok(json_response(StatusCode::OK, &ok(json!({
+                        "path": path,
+                        "message": format!("集群备份已写入 {}", path),
+                    }))));
+                }
+                Err(e) => {
+                    return Ok(json_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &err(&format!("cluster_backup 失败: {}", e)),
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "path": path,
+            "message": "分布式模式未启用（需编译时 --features distributed 并初始化集群）",
+        })),
+    ))
+}
+
+/// POST /api/cluster/restore — 从备份目录恢复集群状态
+///
+/// Body: { "path": "/data/backup/cluster_20260809" }
+///
+/// 从目录读各 shard 的 snapshot 并调 restore_snapshot 重建状态机。
+/// 仅恢复本地已注册的 shard；manifest 声明的文件缺失会报错。
+pub async fn handle_cluster_restore<B>(
+    req: Request<B>,
+    server: &McpServer,
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: BodyExt + Send + Unpin,
+{
+    let collected = match req.into_body().collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+    };
+
+    let body: serde_json::Value = match serde_json::from_slice(&collected) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("Invalid JSON: {}", e)),
+            ))
+        }
+    };
+
+    let path = match body.get("path").and_then(|v| v.as_str()) {
+        Some(p) => p,
+        None => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Missing or invalid 'path' field"),
+            ))
+        }
+    };
+
+    #[cfg(feature = "distributed")]
+    {
+        if let Some(ref rt) = server.db.distributed {
+            match rt.cluster_restore(std::path::Path::new(path)) {
+                Ok(_) => {
+                    return Ok(json_response(StatusCode::OK, &ok(json!({
+                        "path": path,
+                        "message": format!("集群状态已从 {} 恢复", path),
+                    }))));
+                }
+                Err(e) => {
+                    return Ok(json_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &err(&format!("cluster_restore 失败: {}", e)),
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "path": path,
+            "message": "分布式模式未启用（需编译时 --features distributed 并初始化集群）",
+        })),
+    ))
 }

@@ -3,7 +3,7 @@
 //! 覆盖 IndexLru 全部操作 + 私有 detach 的三分支（head/middle/tail）。
 //! IndexLru 是 pub(crate)，tests/ 外部不可达；detach 三分支只能内嵌直达（85.96% 缺口根因）。
 
-use super::IndexLru;
+use super::{IndexLru, TieredConfig, TieredStore};
 
 // ===== push_back =====
 
@@ -197,4 +197,34 @@ fn lru_order_reflects_touch_history() {
     assert_eq!(lru.pop_front(), Some(2));
     assert_eq!(lru.pop_front(), Some(0));
     assert_eq!(lru.pop_front(), None);
+}
+
+// ===== Cold block lifecycle =====
+
+#[test]
+fn cold_gc_evicts_expired_blocks() {
+    let mut store = TieredStore::new(TieredConfig::default());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    // 插入 3 个 cold block：0 新鲜、1 过期、2 新鲜
+    store.record_cold(0, b"h0".to_vec(), now);
+    store.record_cold(1, b"h1".to_vec(), now - 100);
+    store.record_cold(2, b"h2".to_vec(), now);
+
+    // retention = 50 秒 → 只应删 block 1
+    let expired = store.evict_cold_expired(50);
+    assert_eq!(expired.len(), 1);
+    assert_eq!(expired[0].0, 1);
+    assert_eq!(expired[0].1, b"h1".to_vec());
+
+    // 删除后 remove_cold
+    for (idx, _) in expired {
+        store.remove_cold(idx);
+    }
+    assert_eq!(store.cold_blocks.len(), 2);
+    assert!(store.get_cold_handle(0).is_some());
+    assert!(store.get_cold_handle(2).is_some());
 }

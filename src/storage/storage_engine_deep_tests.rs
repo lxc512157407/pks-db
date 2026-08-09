@@ -357,23 +357,23 @@ fn duplicate_primary_key_overwrites() {
         "test",
         json!({"id": 1, "name": "Alice", "age": 30}),
     ));
-    let _ = db.execute(&make_insert(
+
+    // 第二次插入相同主键应返回错误（不允许静默覆盖）
+    let result = db.execute(&make_insert(
         "test",
         json!({"id": 1, "name": "Bob", "age": 25}),
     ));
+    assert!(result.is_err(), "重复主键应报错而非静默覆盖");
 
+    // 验证第一条记录仍然存在
     let result = db.execute(&make_select("test"));
     let resp = result.unwrap();
-
-    // 应该只有1条记录（被覆盖）
-    assert_eq!(resp.data.len(), 1, "重复主键应覆盖");
-
-    // 应该是最后插入的值
+    assert_eq!(resp.data.len(), 1, "应只有1条记录");
     assert_eq!(
         resp.data[0].get("name").map(|v| v.clone()),
-        Some(json!("Bob"))
+        Some(json!("Alice"))
     );
-    assert_eq!(resp.data[0].get("age").map(|v| v.clone()), Some(json!(25)));
+    assert_eq!(resp.data[0].get("age").map(|v| v.clone()), Some(json!(30)));
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -400,21 +400,28 @@ fn insert_many_rows_consistency() {
 fn insert_overwrite_many_times() {
     let db = setup_db();
 
-    for i in 0..100 {
-        let _ = db.execute(&make_insert(
+    let _ = db.execute(&make_insert(
+        "test",
+        json!({"id": 1, "name": "version_0", "age": 0}),
+    ));
+
+    // 后续 99 次插入相同主键均应报错（不允许静默覆盖）
+    for i in 1..100 {
+        let result = db.execute(&make_insert(
             "test",
             json!({"id": 1, "name": format!("version_{}", i), "age": i}),
         ));
+        assert!(result.is_err(), "第 {} 次重复主键插入应报错", i);
     }
 
     let result = db.execute(&make_select("test"));
     let resp = result.unwrap();
-    assert_eq!(resp.data.len(), 1, "应只有1条记录（被覆盖100次）");
+    assert_eq!(resp.data.len(), 1, "应只有1条记录（首次插入保留）");
     assert_eq!(
         resp.data[0].get("name").map(|v| v.clone()),
-        Some(json!("version_99"))
+        Some(json!("version_0"))
     );
-    assert_eq!(resp.data[0].get("age").map(|v| v.clone()), Some(json!(99)));
+    assert_eq!(resp.data[0].get("age").map(|v| v.clone()), Some(json!(0)));
 }
 
 // ═══════════════════════════════════════════════════════════════════════

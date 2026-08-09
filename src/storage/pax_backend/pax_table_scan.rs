@@ -114,6 +114,39 @@ impl super::PaxTable {
 
     /// 过滤扫描 — 调度子函数完成 Aeris 筛选、块扫描（SIMD/标量）和缓冲区扫描
     pub fn scan_filtered(&self, filters: &HashMap<String, Value>) -> Vec<Row> {
+        self.scan_filtered_impl(filters, None)
+    }
+
+    /// 过滤+投影组合扫描 — WHERE 过滤后只组装投影列（跳过不关心的列）
+    ///
+    /// 例如 `SELECT a, b FROM t WHERE c = 5`：
+    /// 过滤条件列 c 直接从 block.columns 读取（与组装解耦），
+    /// 命中行只组装 a、b 两列，不读其余列，减少内存分配和 CPU 开销。
+    pub fn scan_filtered_projected(
+        &self,
+        filters: &HashMap<String, Value>,
+        fields: &[String],
+    ) -> Vec<Row> {
+        if fields.is_empty() {
+            return self.scan_filtered(filters);
+        }
+        // 构建投影规格：field_name → column index（与 scan_projected 一致的映射）
+        let col_indices: Vec<usize> = fields
+            .iter()
+            .filter_map(|f| self.field_index.get(f).copied())
+            .collect();
+        let proj = super::pax_scan_filter::ProjectionSpec {
+            col_indices,
+            field_names_arc: Arc::new(fields.to_vec()),
+        };
+        self.scan_filtered_impl(filters, Some(&proj))
+    }
+
+    fn scan_filtered_impl(
+        &self,
+        filters: &HashMap<String, Value>,
+        proj: Option<&super::pax_scan_filter::ProjectionSpec>,
+    ) -> Vec<Row> {
         let candidates = self.aeris_candidate_blocks(filters);
         let filter_specs = self.precompute_filter_specs(filters);
         let field_names_arc = Arc::clone(&self.field_names_arc);
@@ -122,7 +155,7 @@ impl super::PaxTable {
         let threshold = adaptive_threshold();
         let mut rows = if candidates.len() >= threshold {
             parallel_scan_filtered_blocks(&candidates, |i| {
-                self.scan_single_block(i, &filter_specs, filters, &field_names_arc, num_fields)
+                self.scan_single_block(i, &filter_specs, filters, &field_names_arc, num_fields, proj)
             })
         } else {
             let mut r = Vec::new();
@@ -133,12 +166,17 @@ impl super::PaxTable {
                     filters,
                     &field_names_arc,
                     num_fields,
+                    proj,
                 ));
             }
             r
         };
 
-        rows.extend(self.scan_buffer_filtered(filters));
+        // 缓冲区扫描（支持投影）
+        rows.extend(match proj {
+            Some(spec) => self.scan_buffer_filtered_projected(filters, spec),
+            None => self.scan_buffer_filtered(filters),
+        });
         rows
     }
 }

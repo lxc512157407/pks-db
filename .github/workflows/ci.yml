@@ -322,6 +322,40 @@ jobs:
         if: runner.os != 'macOS-latest'
         run: cargo test --test grpc_e2e_tests ${{ matrix.cargo-flags }}
 
+  # Plan 2/3 云原生：ObjectStore（S3/OSS/MinIO）冷层实战验证
+  object-store:
+    name: ObjectStore Cold Tier (MinIO)
+    runs-on: ubuntu-latest
+    services:
+      minio:
+        image: minio/minio:latest
+        ports:
+          - 9000:9000
+          - 9001:9001
+        env:
+          MINIO_ROOT_USER: minio
+          MINIO_ROOT_PASSWORD: minio123
+        options: >-
+          --health-cmd="curl -f http://localhost:9000/minio/health/live || exit 1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Create MinIO bucket
+        run: |
+          docker exec ${{ job.services.minio.id }} mkdir -p /data/pks-cold
+      - name: ObjectStore cold tier tests
+        env:
+          PKS_MINIO_ENDPOINT: http://localhost:9000
+          PKS_MINIO_BUCKET: pks-cold
+          PKS_MINIO_KEY: minio
+          PKS_MINIO_SECRET: minio123
+          PKS_MINIO_REGION: us-east-1
+        run: cargo test --features object-store --test cold_tier_minio_test -- --nocapture
+
   # Plan 13 S13.6: Coverage collection (Linux only, Windows blocked by std lib process bug)
   # See docs/coverage-baseline-2026-06-19.md "Blocker 1"
   coverage:

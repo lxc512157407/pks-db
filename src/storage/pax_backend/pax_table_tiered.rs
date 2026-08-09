@@ -34,12 +34,30 @@ impl super::PaxTable {
         // If promotion failed and block is in cold tier, try cold recovery
         if promoted.is_none() && self.tiered.is_cold(block_idx) {
             if let Some(ref persistence) = self.persistence {
-                if let Some(lsn) = persistence.lsn_for(&self.table_name, block_idx) {
-                    let handle = lsn.to_le_bytes().to_vec();
+                // 优先用 evict 时记录的真实 handle（ObjectStore/LocalFile/SharedWal 通用）；
+                // 兼容回退：SharedWal 后端（handle = LSN bytes，经 lsn_for 取）。
+                let handle: Option<Vec<u8>> = self
+                    .tiered
+                    .get_cold_handle(block_idx)
+                    .filter(|(h, _)| !h.is_empty())
+                    .map(|(h, _)| h.clone())
+                    .or_else(|| {
+                        persistence
+                            .lsn_for(&self.table_name, block_idx)
+                            .map(|lsn| lsn.to_le_bytes().to_vec())
+                    });
+                if let Some(handle) = handle {
                     if let Some(warm) = persistence
                         .read_block(&self.table_name, block_idx, &handle)
                         .unwrap_or(None)
                     {
+                        // Cold block 被访问，更新 last_access 避免 GC 误删
+                        let now_secs = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        self.tiered.touch_cold(block_idx, now_secs);
+
                         // Add back to warm store, then retry promotion
                         self.tiered.add_warm(block_idx, warm);
                         let retry = self.tiered.promote_block(block_idx);
@@ -111,13 +129,21 @@ impl super::PaxTable {
             let mut rollback = Vec::new();
             if let Some(ref persistence) = self.persistence {
                 for warm in evicted {
-                    if let Err(e) = persistence.write_block(&self.table_name, warm.block_idx, &warm) {
-                        tracing::warn!(
-                            block = warm.block_idx,
-                            error = %e,
-                            "persist cold block failed; 回滚淘汰，块保留在 warm 层"
-                        );
-                        rollback.push(warm);
+                    match persistence.write_block(&self.table_name, warm.block_idx, &warm) {
+                        Ok(handle) => {
+                            // 把真实 handle 记入 cold_blocks，供 ensure_block_hot
+                            // cold recovery 用 read_block 恢复（ObjectStore/LocalFile
+                            // 后端不认 lsn_for，只认 handle）。
+                            self.tiered.record_cold_handle(warm.block_idx, handle, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                block = warm.block_idx,
+                                error = %e,
+                                "persist cold block failed; 回滚淘汰，块保留在 warm 层"
+                            );
+                            rollback.push(warm);
+                        }
                     }
                 }
             }

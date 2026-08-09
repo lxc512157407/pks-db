@@ -111,3 +111,7 @@ questions/
 
 # ZCode agent session artifacts (plans/transcripts)
 .zcode/
+
+# Iterative audit snapshots (scripts/audit_pack.sh runtime output, root-level)
+.audit_pack_snapshot.tsv
+deepseek_audit/

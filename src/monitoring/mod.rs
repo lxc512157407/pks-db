@@ -43,6 +43,9 @@ pub struct MonitoringConfig {
     pub metrics_retention_secs: u64,
     /// 直方图精度（百分位数）
     pub histogram_percentiles: Vec<f64>,
+    /// 慢查询阈值（毫秒）。超过此值的查询以 WARN 级别记录（含 trace_id + table）。
+    /// 默认 100ms。
+    pub slow_query_threshold_ms: u64,
 }
 
 impl Default for MonitoringConfig {
@@ -54,6 +57,7 @@ impl Default for MonitoringConfig {
             enable_tracing: false,        // 默认关闭，需要时开启
             metrics_retention_secs: 3600, // 1小时
             histogram_percentiles: vec![0.5, 0.95, 0.99], // P50, P95, P99
+            slow_query_threshold_ms: 100, // 100ms
         }
     }
 }

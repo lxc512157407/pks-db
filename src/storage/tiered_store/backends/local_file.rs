@@ -167,6 +167,19 @@ impl BlockPersistence for LocalFileBlockPersistence {
         }
         Ok(())
     }
+
+    fn list_blocks(&self, table: &str) -> Result<Vec<(usize, BlockHandle)>, String> {
+        let sanitized = sanitize_table(table);
+        let mut result = Vec::new();
+        for ((t, idx), path) in self.index.read().iter() {
+            if *t == table {
+                // handle = 相对路径 bytes（与 write_block 返回一致）
+                let rel = path.strip_prefix(&self.cold_dir).unwrap_or(path);
+                result.push((*idx, rel.to_string_lossy().into_owned().into_bytes()));
+            }
+        }
+        Ok(result)
+    }
 }
 
 // 用于在 builder 里按 `Arc<dyn BlockPersistence>` 注入。

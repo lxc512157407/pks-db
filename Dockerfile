@@ -19,12 +19,10 @@ WORKDIR /build
 # 复制 Cargo 配置（利用 Docker 缓存）
 COPY Cargo.toml Cargo.lock ./
 COPY src/ ./src/
-COPY pks-db.* ./
 
 # 构建发布版本
-# --release: 优化编译
-# --features: 启用 GPU 支持（可根据需要禁用）
-RUN cargo build --release --features gpu
+# 默认 features 包含 distributed / gpu / crypto-gm 等生产必需项
+RUN cargo build --release
 
 # ================================
 # 阶段 2: 运行时镜像（最小化）
@@ -34,6 +32,7 @@ FROM debian:bookworm-slim
 # 安装运行时依赖
 RUN apt-get update && apt-get install -y \
     ca-certificates \
+    curl \
     libssl3 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -45,7 +44,6 @@ RUN mkdir -p /data && chown -R pks:pks /data
 
 # 从构建阶段复制二进制文件
 COPY --from=builder /build/target/release/pks-db /usr/local/bin/pks-db
-COPY --from=builder /build/target/release/pks-cli /usr/local/bin/pks-cli
 
 # 切换到非 root 用户
 USER pks
@@ -54,19 +52,16 @@ USER pks
 ENV PKS_DATA_DIR=/data
 
 # 暴露默认端口
-# 8080: HTTP API
-# 8443: HTTPS (如果启用)
-EXPOSE 8080
+# 3000: HTTP API (MCP / DSQP / SQL)
+EXPOSE 3000
 
-# 健康检查
+# Phase 3b: K8s HEALTHCHECK（无 auth 的 /healthz）
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD pks-cli ping || exit 1
+    CMD curl -f http://localhost:3000/healthz || exit 1
 
 # 设置入口点
 ENTRYPOINT ["/usr/local/bin/pks-db"]
 
-# 默认参数
-# --data-dir: 数据目录
-# --bind: 监听地址
-# --log-level: 日志级别
-CMD ["--data-dir", "/data", "--bind", "0.0.0.0:8080", "--log-level", "info"]
+# 默认参数：存储节点模式（持久化 + HTTP API）
+# - 计算节点模式: --compute-node --server 0.0.0.0:3000
+CMD ["--data-dir", "/data", "--server", "0.0.0.0:3000"]

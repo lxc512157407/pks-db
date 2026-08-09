@@ -1,6 +1,7 @@
 use super::super::warm_block::WarmBlock;
 /// TieredStore 降级/淘汰/晋升操作
 use super::core::TieredStore;
+use super::super::BlockHandle;
 use crate::storage::columnar_store::ColumnBlock;
 
 /// Warm → Hot 晋升结果：(列块, 主键, 删除标记, 行数)
@@ -57,7 +58,9 @@ impl TieredStore {
         let block_idx = self.warm_lru.pop_front()?;
         let warm = self.warm_blocks.remove(&block_idx)?;
         self.warm_memory -= warm.memory_usage();
-        self.cold_blocks.insert(block_idx);
+        // 占位空 handle；真实 handle 由 record_cold_handle 在 write_block 成功后补填。
+        // 若 write_block 失败走 add_warm 回滚，会从这里移除占位项。
+        self.cold_blocks.insert(block_idx, (Vec::new(), 0));
         self.stats.evictions += 1;
         Some(warm)
     }
@@ -135,7 +138,21 @@ impl TieredStore {
 
     /// 判断块是否在 Cold 层
     pub fn is_cold(&self, block_idx: usize) -> bool {
-        self.cold_blocks.contains(&block_idx)
+        self.cold_blocks.contains_key(&block_idx)
+    }
+
+    /// 记录 cold 块的持久化 handle（write_block 成功后调用）。
+    ///
+    /// evict_one 先插入空 Vec 占位；本方法在 PaxTable 层 write_block 成功后
+    /// 把真实 handle 补填进去，使后续 ensure_block_hot 的 cold recovery 能用
+    /// 真实 handle 调 read_block 恢复块。
+    pub fn record_cold_handle(&mut self, block_idx: usize, handle: BlockHandle, now_secs: u64) {
+        self.cold_blocks.insert(block_idx, (handle, now_secs));
+    }
+
+    /// 读取 cold 块的持久化 handle（ensure_block_hot cold recovery 用）。
+    pub fn get_cold_handle(&self, block_idx: usize) -> Option<&(BlockHandle, u64)> {
+        self.cold_blocks.get(&block_idx)
     }
 
     /// 将一个 WarmBlock 添加回 Warm 层（从冷分层恢复时使用）

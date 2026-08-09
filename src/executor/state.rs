@@ -145,6 +145,11 @@ pub struct DsqpExecutor {
     pub(crate) metrics: crate::monitoring::MonitoringSystem,
     /// B81: 实例级查询计划缓存（替代全局 PLAN_CACHE_VALUE）
     pub(crate) plan_cache: Arc<crate::cache::PlanCache<Value>>,
+    /// 下一代 Region 架构：后端无关的 RegionManager 视图（供 planner_core / gc_worker 使用）。
+    ///
+    /// None = 未启用 region 裁剪（回退到全表扫描）。
+    /// Some = 从 bitcask::RegionManager 转换而来的只读快照，每次 schema 变更时重建。
+    pub(crate) region_mgr: Option<Arc<crate::storage::region::RegionManager>>,
     /// F6: 实例级结果缓存 + 过滤计划缓存（替代全局 QUERY_CACHE / FILTER_PLAN_CACHE）。
     /// 由 PksDb 注入同一份 Arc，确保主执行器与衍生执行器（async/backup/restore）共享缓存。
     pub(crate) cache_manager: Arc<crate::cache::CacheManager>,
@@ -208,6 +213,14 @@ pub struct DsqpExecutor {
     /// L2 行级安全（RLS）配置：哪些表启用多租户行过滤。
     /// 默认空（不启用）。由 builder/config 注入；executor 的 extract_table_filters 自动应用。
     pub(crate) rls_config: crate::auth::RlsConfig,
+    /// L2 列级安全（Column-Level Security）策略：按角色控制可见列。
+    /// 默认空（不启用，所有列对所有角色可见）。由 builder/config 注入；
+    /// executor 的 SELECT 响应构建路径自动应用（移除不可见列）。
+    pub(crate) column_security: crate::auth::ColumnSecurity,
+    /// 自适应缓存查询追踪器：记录查询模式（表+操作+命中/未命中），生成缓存策略推荐。
+    /// 在 dispatch_post 的 finalize_response 中被喂入数据（SELECT/DML 均记录）。
+    /// recommend() 可通过 admin API 暴露为只读咨询。
+    pub(crate) query_tracker: parking_lot::Mutex<crate::storage::adaptive_cache::QueryTracker>,
     /// D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER，消除多实例视图定义/数据串扰）。
     /// 内部已自带 Arc<RwLock>，外层只 Arc 共享。
     #[cfg(feature = "mat-view")]
@@ -355,6 +368,8 @@ impl DsqpExecutor {
                 },
             ),
             plan_cache: Arc::new(crate::cache::PlanCache::new(512)),
+            // 下一代 Region 架构：默认 None，PksDb 注入 bitcask 转换后的 RegionManager
+            region_mgr: None,
             // F6: 默认创建独立 CacheManager；PksDb 会通过 with_cache_manager 注入共享实例。
             cache_manager: Arc::new(crate::cache::CacheManager::with_defaults()),
             gsi: parking_lot::RwLock::new(
@@ -397,6 +412,12 @@ impl DsqpExecutor {
             audit_manager: Arc::new(crate::protocol::audit_log::AuditLogManager::new()),
             // L2 RLS：默认空配置（不启用）；builder/config 通过 with_rls_config 注入
             rls_config: crate::auth::RlsConfig::new(),
+            // L2 列级安全：默认空策略（不启用，所有列对所有角色可见）
+            column_security: crate::auth::ColumnSecurity::permissive(),
+            // 自适应缓存追踪器：默认空，dispatch_post 自动喂入查询模式数据
+            query_tracker: parking_lot::Mutex::new(
+                crate::storage::adaptive_cache::QueryTracker::new(),
+            ),
             // D3：默认独立 MaterializedViewManager；PksDb 通过 with_view_manager 注入共享实例
             view_manager: {
                 #[cfg(feature = "mat-view")]
@@ -501,6 +522,13 @@ impl DsqpExecutor {
         self
     }
 
+    /// 注入列级安全策略（构造器模式）。启用后 executor 的 SELECT 响应自动
+    /// 按当前 Principal 角色移除不可见列（等保/GDPR 场景）。
+    pub fn with_column_security(mut self, security: crate::auth::ColumnSecurity) -> Self {
+        self.column_security = security;
+        self
+    }
+
     /// 注入授权器（构造器模式，Plan 23 S23.0）
     ///
     /// `None`（默认）= 未启用授权，所有请求放行（仅沙箱生效，向后兼容）。
@@ -561,6 +589,19 @@ impl DsqpExecutor {
         table_generations: Arc<DashMap<String, Arc<AtomicU64>>>,
     ) -> Self {
         self.table_generations = table_generations;
+        self
+    }
+
+    /// 注入 RegionManager 视图（下一代架构 Breaking Change 入口）。
+    ///
+    /// None = 不启用 region 裁剪（回退全表扫描）。
+    /// Some = 从 bitcask::RegionManager 转换而来的只读快照，
+    /// 供 planner_core::plan() 做 ZoneMap/Bloom 裁剪。
+    pub fn with_region_manager(
+        mut self,
+        region_mgr: Option<Arc<crate::storage::region::RegionManager>>,
+    ) -> Self {
+        self.region_mgr = region_mgr;
         self
     }
 

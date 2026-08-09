@@ -166,3 +166,79 @@ impl RegionMeta {
         record_idx / self.stripe_size
     }
 }
+
+// ========================================================================
+// bitcask::RegionMeta → region::RegionMeta 转换（下一代架构 Breaking Change）
+// ========================================================================
+
+impl From<crate::storage::bitcask::region::RegionMeta> for RegionMeta {
+    fn from(meta: crate::storage::bitcask::region::RegionMeta) -> Self {
+        use crate::storage::bitcask::region::RegionState as BitcaskState;
+
+        // 合并所有 namespace 的 ZoneMap，取全局 min/max
+        let mut field_ranges: HashMap<String, (Option<f64>, Option<f64>)> = HashMap::new();
+        for (_ns_id, field_zone) in meta.field_zones_by_ns {
+            for (field, range) in field_zone.fields {
+                match field_ranges.entry(field) {
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert((range.min, range.max));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut e) => {
+                        let (mut cur_min, mut cur_max) = e.get().clone();
+                        if range.min.is_some_and(|new_min| cur_min.map_or(true, |cur| new_min < cur)) {
+                            cur_min = range.min;
+                        }
+                        if range.max.is_some_and(|new_max| cur_max.map_or(true, |cur| new_max > cur)) {
+                            cur_max = range.max;
+                        }
+                        e.insert((cur_min, cur_max));
+                    }
+                }
+            }
+        }
+
+        let mut field_min = HashMap::new();
+        let mut field_max = HashMap::new();
+        for (field, (min, max)) in field_ranges {
+            field_min.insert(
+                field.clone(),
+                min.map(|v| {
+                    serde_json::Value::Number(
+                        serde_json::Number::from_f64(v).unwrap_or_else(|| serde_json::Number::from(0))
+                    )
+                }).unwrap_or(serde_json::Value::Null),
+            );
+            field_max.insert(
+                field,
+                max.map(|v| {
+                    serde_json::Value::Number(
+                        serde_json::Number::from_f64(v).unwrap_or_else(|| serde_json::Number::from(0))
+                    )
+                }).unwrap_or(serde_json::Value::Null),
+            );
+        }
+
+        let record_count = meta.record_count as u32;
+        Self {
+            region_id: meta.id as u32,
+            state: match meta.state {
+                BitcaskState::Open => RegionState::Active,
+                BitcaskState::Sealed => RegionState::Sealed,
+            },
+            record_count,
+            capacity: 0,
+            stripe_size: 0,
+            stripe_stats: vec![StripeStats {
+                stripe_id: 0,
+                record_count,
+                field_min,
+                field_max,
+                field_null_count: HashMap::new(),
+            }],
+            dead_count: 0,
+            avg_value_size: 0,
+            total_bytes: meta.file_size,
+            bloom_filters: FieldBloomFilters::default(),
+        }
+    }
+}

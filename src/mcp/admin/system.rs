@@ -4,6 +4,7 @@
 ///  - GET /api/info     — 版本、feature 标志、运行时间
 ///  - GET /api/health   — 健康状态（healthy/warning/critical）
 ///  - GET /api/metrics  — 性能指标（QPS/延迟/缓存命中/P50/P95/P99）
+///  - GET /api/cache/advice — 自适应缓存策略推荐（基于查询模式追踪）
 use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::{Response, StatusCode};
@@ -93,5 +94,48 @@ pub fn handle_metrics(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper
         "cache_hit_rate": cache_hit_rate,
     });
 
+    Ok(json_response(StatusCode::OK, &ok(data)))
+}
+
+/// GET /api/cache/advice — 自适应缓存策略推荐
+///
+/// 基于 QueryTracker 追踪的查询模式（表+操作+命中/未命中），生成每张表的缓存策略推荐。
+/// 只读咨询端点——不修改缓存行为，仅提供可观测性和调优建议。
+pub fn handle_cache_advice(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    let tracker = server.db.executor.query_tracker.lock();
+    let patterns: Vec<_> = tracker
+        .get_patterns()
+        .into_iter()
+        .map(|p| {
+            json!({
+                "table": p.table,
+                "operation": p.operation,
+                "hit_count": p.hit_count,
+                "miss_count": p.miss_count,
+                "avg_response_size": p.avg_response_size,
+                "heat_score": p.heat_score,
+            })
+        })
+        .collect();
+    let recommendations: Vec<_> = tracker
+        .recommend()
+        .into_iter()
+        .map(|r| {
+            json!({
+                "table": r.table,
+                "strategy": match r.strategy {
+                    crate::storage::adaptive_cache::CacheStrategy::Lru => "lru",
+                    crate::storage::adaptive_cache::CacheStrategy::Lfu => "lfu",
+                    crate::storage::adaptive_cache::CacheStrategy::Adaptive => "adaptive",
+                },
+                "reason": r.reason,
+                "estimated_hit_rate": r.estimated_hit_rate,
+            })
+        })
+        .collect();
+    let data = json!({
+        "patterns": patterns,
+        "recommendations": recommendations,
+    });
     Ok(json_response(StatusCode::OK, &ok(data)))
 }

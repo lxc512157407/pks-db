@@ -221,6 +221,7 @@ fn test_monitoring_system_custom_config() {
         enable_logging: false,
         enable_tracing: false,
         enable_cache: true,
+        ..Default::default()
     };
 
     let system = MonitoringSystem::new(config);
@@ -235,6 +236,37 @@ fn test_monitoring_system_record_query() {
 
     system.record_query("SELECT", true, 1000);
     system.record_query("INSERT", true, 500);
+
+    let snapshot = system.performance_snapshot();
+    assert_eq!(snapshot.total_queries, 2);
+}
+
+#[test]
+fn record_query_detailed_counts_queries() {
+    let system = MonitoringSystem::with_defaults();
+
+    // 带 trace_id + table 的详细记录
+    system.record_query_detailed("SELECT", true, 5_000, Some("trace-1"), "users");
+    system.record_query_detailed("INSERT", false, 500, None, "orders");
+
+    let snapshot = system.performance_snapshot();
+    assert_eq!(snapshot.total_queries, 2);
+    assert_eq!(snapshot.total_errors, 1);
+}
+
+#[test]
+fn record_query_detailed_slow_query_threshold() {
+    // 自定义慢查询阈值 50ms
+    let config = super::MonitoringConfig {
+        slow_query_threshold_ms: 50,
+        ..Default::default()
+    };
+    let system = MonitoringSystem::new(config);
+
+    // 5ms — 非慢查询
+    system.record_query_detailed("SELECT", true, 5_000, Some("fast"), "t");
+    // 60ms — 慢查询（> 50ms 阈值）
+    system.record_query_detailed("SELECT", true, 60_000, Some("slow"), "t");
 
     let snapshot = system.performance_snapshot();
     assert_eq!(snapshot.total_queries, 2);
@@ -437,6 +469,7 @@ fn test_monitoring_system_create_trace_context() {
         enable_logging: false,
         enable_tracing: true,
         enable_cache: true,
+        ..Default::default()
     };
 
     let system = MonitoringSystem::new(config);
@@ -454,6 +487,7 @@ fn test_monitoring_system_no_tracing() {
         enable_logging: false,
         enable_tracing: false,
         enable_cache: true,
+        ..Default::default()
     };
 
     let system = MonitoringSystem::new(config);

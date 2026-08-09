@@ -5,8 +5,22 @@
 
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
+use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// 过滤+投影组合时的投影规格。
+///
+/// - `col_indices`: 投影列在 PaxBlock.columns 中的索引（按 fields 顺序）
+/// - `field_names_arc`: 投影后的字段名列表（替代全列 field_names_arc）
+///
+/// 用于 `scan_filtered_projected`：WHERE 过滤后只组装投影列，跳过不关心的列。
+/// 过滤条件的列索引（filter_specs）独立于投影列——过滤直接读 block.columns[col_idx]，
+/// 与行组装解耦，因此投影不会影响过滤正确性。
+pub struct ProjectionSpec {
+    pub col_indices: Vec<usize>,
+    pub field_names_arc: Arc<Vec<String>>,
+}
 
 impl super::PaxTable {
     // ---- Aeris Filter 候选块筛选 ----
@@ -86,6 +100,38 @@ impl super::PaxTable {
         values
     }
 
+    /// 投影版行组装：只读 col_indices 指定的列（过滤+投影组合扫描用）
+    fn assemble_row_values_projected(
+        block: &super::pax_blocks::PaxBlock,
+        offset: usize,
+        col_indices: &[usize],
+    ) -> SmallVec<[CompactValue; 8]> {
+        let mut values = SmallVec::with_capacity(col_indices.len());
+        for &ci in col_indices {
+            let cv = if ci < block.columns.len() {
+                super::pax_blocks::column_get_compact(&block.columns[ci], offset)
+            } else {
+                CompactValue::Null
+            };
+            values.push(cv);
+        }
+        values
+    }
+
+    /// 根据投影规格组装输出行值（有投影裁列，无投影读全列）
+    #[inline]
+    fn assemble_row_for_output(
+        block: &super::pax_blocks::PaxBlock,
+        offset: usize,
+        num_fields: usize,
+        proj: Option<&ProjectionSpec>,
+    ) -> SmallVec<[CompactValue; 8]> {
+        match proj {
+            Some(spec) => Self::assemble_row_values_projected(block, offset, &spec.col_indices),
+            None => Self::assemble_row_values(block, offset, num_fields),
+        }
+    }
+
     // ---- SIMD 向量化过滤路径 ----
 
     /// 当只有单个 Int64 过滤条件时，使用 SIMD 指令加速过滤
@@ -96,11 +142,13 @@ impl super::PaxTable {
         target: i64,
         field_names_arc: &Arc<Vec<String>>,
         num_fields: usize,
+        proj: Option<&ProjectionSpec>,
     ) -> Option<Vec<Row>> {
         if col_idx >= block.columns.len() {
             return None;
         }
         let matched = super::utils::simd_filter_i64_eq(&block.columns[col_idx], target);
+        let out_names = proj.map(|p| &p.field_names_arc).unwrap_or(field_names_arc);
         let mut rows = Vec::new();
         for offset in matched {
             if offset >= block.row_count || block.deleted[offset] {
@@ -108,8 +156,8 @@ impl super::PaxTable {
             }
             rows.push(Row {
                 key: block.keys[offset],
-                field_names: Arc::clone(field_names_arc),
-                values: Self::assemble_row_values(block, offset, num_fields),
+                field_names: Arc::clone(out_names),
+                values: Self::assemble_row_for_output(block, offset, num_fields, proj),
             });
         }
         Some(rows)
@@ -123,6 +171,7 @@ impl super::PaxTable {
         op: &crate::protocol::FilterOp,
         field_names_arc: &Arc<Vec<String>>,
         num_fields: usize,
+        proj: Option<&ProjectionSpec>,
     ) -> Option<Vec<Row>> {
         use super::utils::{SimdCmp, simd_filter_i64};
 
@@ -159,6 +208,7 @@ impl super::PaxTable {
         };
 
         let matched = simd_filter_i64(&block.columns[col_idx], target, cmp);
+        let out_names = proj.map(|p| &p.field_names_arc).unwrap_or(field_names_arc);
         let mut rows = Vec::new();
         for offset in matched {
             if offset >= block.row_count || block.deleted[offset] {
@@ -166,8 +216,8 @@ impl super::PaxTable {
             }
             rows.push(Row {
                 key: block.keys[offset],
-                field_names: Arc::clone(field_names_arc),
-                values: Self::assemble_row_values(block, offset, num_fields),
+                field_names: Arc::clone(out_names),
+                values: Self::assemble_row_for_output(block, offset, num_fields, proj),
             });
         }
         Some(rows)
@@ -182,7 +232,9 @@ impl super::PaxTable {
         filter_specs: &[(usize, crate::protocol::FilterOp)],
         field_names_arc: &Arc<Vec<String>>,
         num_fields: usize,
+        proj: Option<&ProjectionSpec>,
     ) -> Vec<Row> {
+        let out_names = proj.map(|p| &p.field_names_arc).unwrap_or(field_names_arc);
         let mut block_rows = Vec::new();
         for offset in 0..block.row_count {
             if block.deleted[offset] {
@@ -200,8 +252,8 @@ impl super::PaxTable {
             if matched {
                 block_rows.push(Row {
                     key: block.keys[offset],
-                    field_names: Arc::clone(field_names_arc),
-                    values: Self::assemble_row_values(block, offset, num_fields),
+                    field_names: Arc::clone(out_names),
+                    values: Self::assemble_row_for_output(block, offset, num_fields, proj),
                 });
             }
         }
@@ -219,13 +271,15 @@ impl super::PaxTable {
         filters: &HashMap<String, Value>,
         field_names_arc: &Arc<Vec<String>>,
         num_fields: usize,
+        proj: Option<&ProjectionSpec>,
     ) -> Vec<Row> {
+        let out_names = proj.map(|p| &p.field_names_arc).unwrap_or(field_names_arc);
         let mut rows = Vec::new();
         for offset in 0..block.row_count {
             if block.deleted.get(offset).copied().unwrap_or(false) {
                 continue;
             }
-            // 物化当前行用于逻辑表达式求值
+            // 物化当前行用于逻辑表达式求值（逻辑算子需要全行字段查找）
             let values = Self::assemble_row_values(block, offset, num_fields);
             let row = Row {
                 key: block.keys[offset],
@@ -233,7 +287,16 @@ impl super::PaxTable {
                 values,
             };
             if super::utils::row_matches_filters(&row, filters) {
-                rows.push(row);
+                // 投影：匹配后只保留投影列（逻辑路径仍读全列用于求值，输出时裁列）
+                if let Some(spec) = proj {
+                    rows.push(Row {
+                        key: row.key,
+                        field_names: Arc::clone(out_names),
+                        values: Self::assemble_row_values_projected(block, offset, &spec.col_indices),
+                    });
+                } else {
+                    rows.push(row);
+                }
             }
         }
         rows
@@ -249,6 +312,7 @@ impl super::PaxTable {
         filters: &HashMap<String, Value>,
         field_names_arc: &Arc<Vec<String>>,
         num_fields: usize,
+        proj: Option<&ProjectionSpec>,
     ) -> Vec<Row> {
         let block = &self.blocks[block_idx];
         // P4: 含逻辑算子（$or/$and/$nor/$not）时跳过 zone_map 块裁剪（保守不漏），
@@ -259,6 +323,7 @@ impl super::PaxTable {
                 filters,
                 field_names_arc,
                 num_fields,
+                proj,
             );
         }
         if !super::utils::block_may_match(block, filters, &self.field_index) {
@@ -270,22 +335,42 @@ impl super::PaxTable {
         // SIMD 快路径：单个 Int64 条件（Eq/Ne/Gt/Gte/Lt/Lte）
         if filter_specs.len() == 1 {
             let (col_idx, op) = &filter_specs[0];
-            if let Some(rows) = Self::simd_scan_block_op(block, *col_idx, op, field_names_arc, num_fields) {
+            if let Some(rows) = Self::simd_scan_block_op(block, *col_idx, op, field_names_arc, num_fields, proj) {
                 return rows;
             }
         }
-        Self::scalar_scan_block(block, filter_specs, field_names_arc, num_fields)
+        Self::scalar_scan_block(block, filter_specs, field_names_arc, num_fields, proj)
     }
 
     // ---- 缓冲区过滤扫描 ----
 
     /// 扫描写缓冲区（未旋转的行），返回满足过滤条件的行
     pub(super) fn scan_buffer_filtered(&self, filters: &HashMap<String, Value>) -> Vec<Row> {
+        self.scan_buffer_filtered_impl(filters, None)
+    }
+
+    /// 扫描写缓冲区（未旋转的行），返回满足过滤条件的行（支持投影裁列）
+    pub(super) fn scan_buffer_filtered_projected(
+        &self,
+        filters: &HashMap<String, Value>,
+        proj: &ProjectionSpec,
+    ) -> Vec<Row> {
+        self.scan_buffer_filtered_impl(filters, Some(proj))
+    }
+
+    fn scan_buffer_filtered_impl(
+        &self,
+        filters: &HashMap<String, Value>,
+        proj: Option<&ProjectionSpec>,
+    ) -> Vec<Row> {
         let mut rows = Vec::new();
         for (key, vals) in &self.buffer {
             let row = super::utils::vec_values_to_row(*key, vals, &self.field_names);
             if super::utils::row_matches_filters(&row, filters) {
-                rows.push(row);
+                rows.push(match proj {
+                    Some(spec) => project_row(&row, spec),
+                    None => row,
+                });
             }
         }
         // buffer_compact（CompactValue 二进制路径）
@@ -293,10 +378,37 @@ impl super::PaxTable {
         for (key, cvs) in &self.buffer_compact {
             let row = super::utils::compact_slice_to_row(*key, cvs, field_names_arc);
             if super::utils::row_matches_filters(&row, filters) {
-                rows.push(row);
+                rows.push(match proj {
+                    Some(spec) => project_row(&row, spec),
+                    None => row,
+                });
             }
         }
         rows
+    }
+}
+
+/// 将全列行投影为只含投影列的新行（用于缓冲区扫描后的裁列）
+fn project_row(row: &Row, spec: &ProjectionSpec) -> Row {
+    let mut values = SmallVec::with_capacity(spec.col_indices.len());
+    // 构建 field_name → index 映射（row.field_names 与 spec.col_indices 索引空间不同）
+    let name_to_val_idx: HashMap<&str, usize> = row
+        .field_names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.as_str(), i))
+        .collect();
+    for field in spec.field_names_arc.iter() {
+        let cv = name_to_val_idx
+            .get(field.as_str())
+            .and_then(|&idx| row.values.get(idx).cloned())
+            .unwrap_or(CompactValue::Null);
+        values.push(cv);
+    }
+    Row {
+        key: row.key,
+        field_names: Arc::clone(&spec.field_names_arc),
+        values,
     }
 }
 

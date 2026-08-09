@@ -36,11 +36,29 @@ path = "src/bin/bench_vector.rs"
 [[bin]]
 name = "sm9_benchmark"
 path = "src/bin/sm9_benchmark.rs"
+required-features = ["crypto-gm"]
 
 [[bin]]
 name = "stage_timer"
 path = "src/bin/stage_timer.rs"
 required-features = ["manual-bench"]
+
+# 国密性能 bench——仅在 crypto-gm 开启时编译（关掉 crypto-gm 后 crypto::sm* 不存在，
+# 这些 bin 会 unresolved import）。门控后 --no-default-features（精简嵌入模式）跳过它们。
+[[bin]]
+name = "sm2_solinas_bench"
+path = "src/bin/sm2_solinas_bench.rs"
+required-features = ["crypto-gm"]
+
+[[bin]]
+name = "sm3_sm4_perf_test"
+path = "src/bin/sm3_sm4_perf_test.rs"
+required-features = ["crypto-gm"]
+
+[[bin]]
+name = "sm4_avx2_ct_bench"
+path = "src/bin/sm4_avx2_ct_bench.rs"
+required-features = ["crypto-gm"]
 
 [[bin]]
 name = "pks-cli"
@@ -92,6 +110,8 @@ sm4-avx2-ct = []
 # Plan 21 SM4 优化：AES-NI 硬件加速（需要 x86_64 + AES-NI 支持）
 # 利用 Intel 仿射等价专利，通过 AESENCLAST 指令加速 SM4 S-box，约 170x 提升
 sm4-aesni = []
+# Phase 4 实验性：CXL 内存池化（需 CXL 硬件驱动，当前仅内存模拟骨架）
+experimental-cxl = ["distributed"]
 # metrics feature 已移除（2026-06-26）：prometheus crate 为死依赖，metrics feature 启用即编译失败
 # （group_commit_batch.rs 调了不存在的 metrics::counter!）。obs-prometheus 插件零依赖手拼文本，不走此 crate。
 full = ["http-server", "remote-embed", "sec-xinchuang"]

@@ -159,6 +159,11 @@ fn run_compute_node_mode(args: &[String]) -> bool {
                 )),
             );
         }
+        // Phase 1b: 若配置启用，注入本地缓存（PaxBackend::memory() 纯内存，增量重放预热）
+        if cluster_cfg.compute_local_cache {
+            let local_cache = std::sync::Arc::new(pks_db::storage::pax_backend::PaxBackend::new());
+            builder = builder.with_compute_local_cache(local_cache);
+        }
         let db = builder.build().unwrap_or_else(|e| {
             eprintln!("致命错误: 构建计算节点失败: {}", e);
             std::process::exit(1);

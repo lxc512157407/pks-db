@@ -28,6 +28,8 @@ mod tests;
 pub mod utils;
 /// WAL entry 编解码（替代已删除的 `pax_wal` 模块）
 pub mod wal_codec;
+/// 冷层块备份管理器（对象存储灾备）
+pub mod backup;
 /// 重导出：供外部（benchmark 等）直接使用 PaxWalEntry/PaxWalOp 类型
 pub use wal_codec::{PaxWalEntry, PaxWalOp};
 
@@ -293,6 +295,20 @@ impl PaxBackend {
                     table.persistence = Some(Arc::clone(p));
                 }
             }
+        }
+    }
+
+    /// 是否已配置冷分层持久化后端。
+    pub fn has_block_persistence(&self) -> bool {
+        self.block_persistence.read().is_some()
+    }
+
+    /// 获取分层存储配置（取第一个已加载表的配置，无表则返回默认值）。
+    pub fn tiered_config(&self) -> crate::storage::tiered_store::TieredConfig {
+        if let Some(entry) = self.tables.iter().next() {
+            entry.value().lock().tiered.config().clone()
+        } else {
+            crate::storage::tiered_store::TieredConfig::default()
         }
     }
 
@@ -620,6 +636,71 @@ impl PaxBackend {
                 }
             })
             .expect("TTL scanner thread spawn 失败");
+    }
+
+    /// 启动冷块 GC 后台线程（按 retention 清理超期 cold block）。
+    ///
+    /// 线程模型：std::thread + sleep（与 TTL scanner 一致）。
+    /// 通过 `Arc<dyn StorageBackend>` 保持 backend 存活，支持 `&self` 调用点。
+    pub fn start_cold_gc(
+        &self,
+        storage: Arc<dyn crate::storage::pks_backend::StorageBackend>,
+        interval: std::time::Duration,
+        retention: std::time::Duration,
+    ) {
+        let retention_secs = retention.as_secs();
+        let weak = Arc::downgrade(&storage);
+        std::thread::Builder::new()
+            .name("pks-cold-gc".into())
+            .spawn(move || loop {
+                std::thread::sleep(interval);
+                let Some(storage_arc) = weak.upgrade() else {
+                    tracing::debug!("PaxBackend 已释放，Cold GC 线程退出");
+                    return;
+                };
+                let pax_backend = storage_arc
+                    .as_any()
+                    .downcast_ref::<PaxBackend>()
+                    .expect("start_cold_gc: storage is not PaxBackend");
+                // 快照表名 + Arc，避免遍历 DashMap 时持有闭包跨 sleep
+                let tables: Vec<(String, Arc<parking_lot::Mutex<PaxTable>>)> = pax_backend
+                    .tables
+                    .iter()
+                    .map(|entry| (entry.key().clone(), entry.value().clone()))
+                    .collect();
+                for (table_name, table_arc) in tables {
+                    let mut expired = Vec::new();
+                    {
+                        let t = table_arc.lock();
+                        if let Some(ref persistence) = t.persistence {
+                            expired = t.tiered.evict_cold_expired(retention_secs);
+                        }
+                    }
+                    if expired.is_empty() {
+                        continue;
+                    }
+                    let mut t = table_arc.lock();
+                    if let Some(ref persistence) = t.persistence {
+                        for (block_idx, handle) in expired {
+                            // 把 delete_block 结果先取出来，避免 persistence 引用与 t 的可变借用重叠
+                            let delete_result = {
+                                let p = if let Some(ref persistence) = t.persistence {
+                                    Some(persistence.delete_block(&table_name, block_idx, &handle))
+                                } else {
+                                    None
+                                };
+                                p
+                            };
+                            if let Some(Err(e)) = delete_result {
+                                tracing::warn!(table = %table_name, block = block_idx, error = %e, "cold GC delete_block failed");
+                            } else if delete_result.is_some() {
+                                t.tiered.remove_cold(block_idx);
+                            }
+                        }
+                    }
+                }
+            })
+            .expect("Cold GC thread spawn 失败");
     }
 
     /// 提升 Warm 块回 Hot

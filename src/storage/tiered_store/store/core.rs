@@ -5,6 +5,7 @@
 /// Replacement Cache". FAST 2003.
 use super::super::config::{Tier, TieredConfig, TieredStats};
 use super::super::warm_block::WarmBlock;
+use super::super::BlockHandle;
 use std::collections::HashMap;
 
 /// 索引双向链表节点（用于 O(1) LRU）
@@ -189,8 +190,13 @@ pub struct TieredStore {
     pub(crate) warm_lru: IndexLru,
     /// Warm 层总内存
     pub(crate) warm_memory: usize,
-    /// Cold 层块索引集合（H59: HashSet 实现 O(1) 删除）
-    pub(crate) cold_blocks: std::collections::HashSet<usize>,
+    /// Cold 层块索引 → (持久化 handle, 最后访问时间 unix_secs)。
+    ///
+    /// H59 原用 HashSet<usize>（O(1) 删除）；升级为 HashMap 以携带 handle，
+    /// 使 ensure_block_hot 的 cold recovery 能用真实 handle 调 read_block
+    /// 恢复块（LocalFile/ObjectStore 后端不认 lsn_for，只认 handle）。
+    /// evict_one 先插入空 Vec 占位，record_cold_handle 随后填真实 handle。
+    pub(crate) cold_blocks: HashMap<usize, (BlockHandle, u64)>,
     /// 统计
     pub(crate) stats: TieredStats,
 }
@@ -205,7 +211,7 @@ impl TieredStore {
             warm_blocks: HashMap::new(),
             warm_lru: IndexLru::new(),
             warm_memory: 0,
-            cold_blocks: std::collections::HashSet::new(),
+            cold_blocks: HashMap::new(),
             stats: TieredStats::default(),
         }
     }
@@ -260,6 +266,50 @@ impl TieredStore {
             return false; // 无可用空间，禁止升级
         }
         size_bytes <= available / 2
+    }
+
+    /// 获取分层存储配置（只读）
+    pub fn config(&self) -> &TieredConfig {
+        &self.config
+    }
+
+    // ========================================================================
+    // Cold block lifecycle（GC / expiration）
+    // ========================================================================
+
+    /// 记录 cold 块的写入时间（evict 成功后调用）。
+    pub fn record_cold(&mut self, block_idx: usize, handle: BlockHandle, now_secs: u64) {
+        self.cold_blocks.insert(block_idx, (handle, now_secs));
+    }
+
+    /// 更新 cold 块的访问时间（cold recovery / promote 成功后调用）。
+    pub fn touch_cold(&mut self, block_idx: usize, now_secs: u64) {
+        if let Some(entry) = self.cold_blocks.get_mut(&block_idx) {
+            entry.1 = now_secs;
+        }
+    }
+
+    /// 扫描并返回超过保留期的 cold block（不删除，由调用方删除持久化）。
+    pub fn evict_cold_expired(&self, retention_secs: u64) -> Vec<(usize, BlockHandle)> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        self.cold_blocks
+            .iter()
+            .filter_map(|(&idx, (handle, ts))| {
+                if now.saturating_sub(*ts) >= retention_secs {
+                    Some((idx, handle.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// 从 cold_blocks 移除一个块（删除成功后调用）。
+    pub fn remove_cold(&mut self, block_idx: usize) {
+        self.cold_blocks.remove(&block_idx);
     }
 }
 

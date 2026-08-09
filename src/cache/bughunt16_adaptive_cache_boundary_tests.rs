@@ -58,14 +58,20 @@ fn avg_response_size_converges() {
 #[test]
 fn heat_score_increases_with_hits() {
     let mut t = QueryTracker::new();
-    t.track("t", "op", true, 100);
-    let h1 = t.get_patterns()[0].heat_score;
+    // 先用其他模式填充 total_queries，使主模式 frequency < 1.0
+    for i in 0..5 {
+        t.track("other_t", &format!("op_{i}"), false, 50); // total=5
+    }
+    // 主模式第 1 次 hit：freq=1/6=0.167
+    t.track("t", "select", true, 100);
+    let h1 = t.get_patterns().iter().find(|p| p.operation == "select").unwrap().heat_score;
 
-    t.track("t", "op", true, 100);
-    let h2 = t.get_patterns()[0].heat_score;
+    // 主模式第 2 次 hit：freq=2/7=0.286（frequency 上升）
+    t.track("t", "select", true, 100);
+    let h2 = t.get_patterns().iter().find(|p| p.operation == "select").unwrap().heat_score;
 
-    // 命中率 100% → heat_score 应增加（频率上升）
-    assert!(h2 > h1, "heat_score 应随命中增加：{h1} -> {h2}");
+    // hit_ratio 恒 1.0（全命中），frequency 从 0.167 → 0.286，heat_score 应增加
+    assert!(h2 > h1, "heat_score 应随命中频率上升：{h1} -> {h2}");
 }
 
 #[test]

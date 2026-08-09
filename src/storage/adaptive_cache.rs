@@ -12,7 +12,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 查询模式统计
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,12 +51,14 @@ pub struct CacheRecommendation {
 /// 查询追踪器
 ///
 /// A-81 S-2: 增加 max_patterns 上限（默认 10_000），达到上限后驱逐 heat_score 最低的条目。
+///
+/// 实例隔离修复（原 process-global `static QUERY_COUNTER`）：计数器移入实例字段，
+/// 避免多个 DsqpExecutor 实例的热度分数互相污染（S-3 实例隔离原则）。
 pub struct QueryTracker {
     patterns: HashMap<String, QueryPattern>,
     max_patterns: usize,
+    total_queries: u64,
 }
-// STATIC_OK: 原子查询计数器
-static QUERY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Default for QueryTracker {
     fn default() -> Self {
@@ -70,6 +71,7 @@ impl QueryTracker {
         QueryTracker {
             patterns: HashMap::new(),
             max_patterns: 10_000,
+            total_queries: 0,
         }
     }
 
@@ -77,6 +79,7 @@ impl QueryTracker {
         QueryTracker {
             patterns: HashMap::new(),
             max_patterns,
+            total_queries: 0,
         }
     }
 
@@ -86,13 +89,15 @@ impl QueryTracker {
         if !self.patterns.contains_key(&key)
             && self.patterns.len() >= self.max_patterns
         {
+            // NaN 安全驱逐：NaN 的 partial_cmp 返回 None → 用 f32::MAX 权重使其成为
+            // 最高优先驱逐候选（NaN 模式不应留在追踪集中）
             if let Some(evict_key) = self
                 .patterns
                 .iter()
                 .min_by(|a, b| {
-                    a.1.heat_score
-                        .partial_cmp(&b.1.heat_score)
-                        .unwrap_or(std::cmp::Ordering::Equal)
+                    let a_score = if a.1.heat_score.is_nan() { f32::MAX } else { a.1.heat_score };
+                    let b_score = if b.1.heat_score.is_nan() { f32::MAX } else { b.1.heat_score };
+                    a_score.partial_cmp(&b_score).unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(k, _)| k.clone())
             {
@@ -121,14 +126,19 @@ impl QueryTracker {
         pattern.avg_response_size = (sum_u128 / total as u128).min(u64::MAX as u128) as u64;
 
         // 计算热度：hit_ratio * access_frequency
-        let total_queries = QUERY_COUNTER.fetch_add(1, Ordering::SeqCst) as f32 + 1.0;
+        self.total_queries = self.total_queries.saturating_add(1);
+        let total_queries = self.total_queries as f32;
         let pattern_total = (pattern.hit_count + pattern.miss_count) as f32;
         let hit_ratio = if pattern_total > 0.0 {
             pattern.hit_count as f32 / pattern_total
         } else {
             0.0
         };
-        let frequency = pattern_total / total_queries;
+        let frequency = if total_queries > 0.0 {
+            pattern_total / total_queries
+        } else {
+            0.0
+        };
         // H72 修复：frequency ∈ [0,1]，×100 后会远大于 hit_ratio(∈[0,1])，
         // 使 heat_score 几乎只由 frequency 主导，hit_ratio 的 0.7 权重失效。
         // 改为 frequency 直接参与加权（已归一化到 [0,1]）。

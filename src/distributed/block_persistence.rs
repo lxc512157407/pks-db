@@ -141,6 +141,17 @@ impl BlockPersistence for SharedWalBlockPersistence {
             .get(&(table.to_string(), block_idx))
             .copied()
     }
+
+    fn list_blocks(&self, table: &str) -> Result<Vec<(usize, BlockHandle)>, String> {
+        let index = self.index.read();
+        let mut result = Vec::new();
+        for ((t, idx), lsn) in index.iter() {
+            if *t == table {
+                result.push((*idx, lsn.to_le_bytes().to_vec()));
+            }
+        }
+        Ok(result)
+    }
 }
 
 #[cfg(test)]

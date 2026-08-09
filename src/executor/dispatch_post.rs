@@ -226,6 +226,16 @@ impl DsqpExecutor {
                 response.data.clone(),
                 response.total.unwrap_or(0),
             );
+            // 自适应缓存追踪：SELECT 执行到此处 = 缓存未命中（命中路径在 check_cache 提前返回）
+            {
+                let mut tracker = self.query_tracker.lock();
+                tracker.track(
+                    &req.table,
+                    &req.operation.to_string(),
+                    false, // 到 finalize_response 的 SELECT 必然未命中缓存
+                    response.data.len() as u64,
+                );
+            }
             return Ok(response);
         }
         Ok(response)
@@ -412,6 +422,7 @@ impl DsqpExecutor {
                 if let Some(ref cdc_mgr) = self.cdc_manager {
                     use crate::distributed::cdc::{CdcChangeSet, CdcEvent};
                     use std::sync::atomic::Ordering;
+                    let node_id = cdc_mgr.node_id();
                     let ev = CdcEvent {
                         table: req.table.clone(),
                         id,
@@ -419,14 +430,14 @@ impl DsqpExecutor {
                         after: req.data_map(),
                         lsn: 0, // 单节点无 WAL LSN，用 timestamp 做序号
                         timestamp: self.observers.current_timestamp(),
-                        source_node: crate::distributed::types::NodeId::new(1),
+                        source_node: node_id,
                     };
                     let changeset = CdcChangeSet {
                         events: vec![ev],
                         start_lsn: 0,
                         end_lsn: 0,
                         commit_index: 0,
-                        leader_id: crate::distributed::types::NodeId::new(1),
+                        leader_id: node_id,
                     };
                     cdc_mgr.fan_out_changeset(&changeset);
                 }

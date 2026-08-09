@@ -194,12 +194,19 @@ impl DsqpExecutor {
                 let rows = self.storage.scan_projected(&req.table, fields)?;
                 Ok((rows, false))
             }
-            (false, _) if plan.fast_path => {
+            (false, Some(fields)) => {
+                // 投影+过滤组合：WHERE 过滤后只组装投影列（避免读全部列）
+                let rows = self
+                    .storage
+                    .scan_filtered_projected(&req.table, filters, fields)?;
+                Ok((rows, false))
+            }
+            (false, None) if plan.fast_path => {
                 // A39: fast path - skip FilterOptimizer/FFX overhead
                 tracing::debug!("A39: fast_path active, skipping FilterOptimizer/FFX init");
                 Ok((self.storage.scan_filtered(&req.table, filters)?, true))
             }
-            (false, _) => {
+            (false, None) => {
                 // 🟠-23: filter_optimizer 区域级裁剪路径。
                 // 从存储后端获取已封印 Region 的 ZoneMap，用 FilterOptimizer 做区域裁剪，
                 // 再只扫描候选 Region。裁剪失败或无收益时退化为 scan_filtered。
@@ -255,7 +262,7 @@ impl DsqpExecutor {
             None => (0, self.max_limit as usize),
         };
         let data: Vec<HashMap<String, Value>> = data.into_iter().skip(offset).take(limit).collect();
-        DsqpResponse {
+        let mut resp = DsqpResponse {
             status: "success".into(),
             total: Some(total),
             data,
@@ -264,7 +271,13 @@ impl DsqpExecutor {
             error: None,
             error_code: None,
             ..Default::default()
+        };
+        // 列级安全：按当前 Principal 角色移除不可见列（等保/GDPR）。
+        // 空策略（默认）= filter_response 零开销 retain（所有列对所有角色可见）。
+        if let Some(principal) = crate::auth::principal_context::current() {
+            self.column_security.filter_response(&mut resp, &principal);
         }
+        resp
     }
 
     /// K13: 128-bit 哈希去重（两组独立 u64 → 碰撞概率 ≈ 2^-128），消除每行
@@ -350,7 +363,7 @@ impl DsqpExecutor {
                 .map(|r| self.row_to_json(&std::sync::Arc::new(r), req, &security))
                 .collect();
             let total = data.len() as u64;
-            return Ok(Some(DsqpResponse {
+            let mut resp = DsqpResponse {
                 status: "success".into(),
                 data,
                 total: Some(total),
@@ -359,7 +372,12 @@ impl DsqpExecutor {
                 error: None,
                 error_code: None,
                 ..Default::default()
-            }));
+            };
+            // 列级安全：PK 短路路径同样按角色移除不可见列
+            if let Some(principal) = crate::auth::principal_context::current() {
+                self.column_security.filter_response(&mut resp, &principal);
+            }
+            return Ok(Some(resp));
         }
         Ok(None)
     }

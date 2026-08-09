@@ -17,6 +17,9 @@ mod manager;
 mod types;
 mod zone_map;
 
+#[cfg(test)]
+mod tests;
+
 pub use manager::RegionManager;
 pub use types::{
     DEFAULT_REGION_CAPACITY, DEFAULT_STRIPE_SIZE, GC_DEAD_RATIO_THRESHOLD, RegionMeta, RegionState,

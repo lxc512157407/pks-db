@@ -63,8 +63,8 @@ fingerprint() {
 }
 
 # ---- 临时文件 ----
-LIST="$(mktemp)"; LIST_KEY="$(mktemp)"; NEW_SNAP="$(mktemp)"
-trap 'rm -f "$LIST" "$LIST_KEY" "$NEW_SNAP"' EXIT
+LIST="$(mktemp)"; LIST_KEY="$(mktemp)"; NEW_SNAP="$(mktemp)"; BATCH_RELS="$(mktemp)"
+trap 'rm -f "$LIST" "$LIST_KEY" "$NEW_SNAP" "$BATCH_RELS"' EXIT
 
 echo "► 收集 src/ 下的 .rs 文件 ..."
 # 1) 收集所有相对路径（相对 src/）
@@ -82,8 +82,7 @@ while IFS= read -r rel; do
     printf '%s\t%d\t%s\t%s\n' "$dir" "$e" "$file" "$rel"
 done < "$LIST" | sort -t$'\t' -k1,1 -k2,2n -k3,3 > "$LIST_KEY"
 
-NBATCH=$(( (TOTAL + BATCH_SIZE - 1) / BATCH_SIZE ))
-echo "► 共 $TOTAL 个文件 → $NBATCH 个批次（每批 $BATCH_SIZE）"
+echo "► 共 $TOTAL 个文件，按模块装箱（每批至多 $BATCH_SIZE，同一模块不跨批切断）..."
 
 # 3) 读旧快照（用于变更对比）
 declare -A OLD_FP=()
@@ -101,23 +100,62 @@ echo "► 清空并重建 $OUT_DIR ..."
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 
-# 5) 分批复制 + 指纹 + 变更判定 + 收集索引行
+# 5) 模块感知装箱：同一模块（直接父目录）的文件不跨批切断；
+#    小模块可合并凑满一批，大模块（>BATCH_SIZE）连续独占多批。
+# 预计算每个直接父目录的文件数
+declare -A DIR_COUNT=()
+while IFS=$'\t' read -r d _ _ _; do
+    [[ -z "$d" ]] && continue
+    DIR_COUNT["$d"]=$(( ${DIR_COUNT["$d"]:-0} + 1 ))
+done < "$LIST_KEY"
+
 declare -a CHANGES_NEW=() CHANGES_MOD=() CHANGES_DEL=() INDEX_ROWS=()
 declare -A seen=()
-i=0; batch_no=0; BDIR=""; lo=""
+: > "$BATCH_RELS"                       # 当前批次累积的 rel 列表
+batch_no=0; batch_count=0; CUR_BDIR=""; batch_first=""; batch_last=""; prev_dir="(init)"
+
+# 关闭当前批次：写清单 + 索引行
+close_batch() {
+    (( batch_count > 0 )) || return 0
+    local cnt="$batch_count"
+    {
+        echo "# 批次 ${batch_no}  （${cnt} 个文件）"
+        echo
+        echo "源路径（相对 \`src/\`，模块入口优先；同一模块不跨批切断）："
+        echo
+        sed 's/^/- `/' "$BATCH_RELS" | sed 's/$/`/'
+    } > "$CUR_BDIR/_BATCH_MANIFEST.md"
+    INDEX_ROWS+=( "| batch_$(printf '%02d' "$batch_no") | ${cnt} | \`${batch_first}\` … \`${batch_last}\` |" )
+    : > "$BATCH_RELS"
+    batch_count=0
+}
+
 while IFS=$'\t' read -r dir e file rel; do
     [[ -z "$rel" ]] && continue
-    if (( i % BATCH_SIZE == 0 )); then
-        batch_no=$(( i / BATCH_SIZE + 1 ))
-        BDIR="$OUT_DIR/$(printf 'batch_%02d' "$batch_no")"
-        mkdir -p "$BDIR"
-        lo="$rel"
+    group_size="${DIR_COUNT[$dir]:-1}"
+    need_new=0
+    if (( batch_count == 0 )); then
+        need_new=1                                     # 首批 / 刚关完
+    elif (( batch_count >= BATCH_SIZE )); then
+        need_new=1                                     # 当前批已满
+    elif [[ "$dir" != "$prev_dir" ]] && (( group_size > BATCH_SIZE - batch_count )); then
+        need_new=1                                     # 新模块组塞不进剩余空间 → 关旧批
     fi
-    hi="$rel"
+    if (( need_new )); then
+        close_batch
+        batch_no=$((batch_no+1))
+        CUR_BDIR="$OUT_DIR/$(printf 'batch_%02d' "$batch_no")"
+        mkdir -p "$CUR_BDIR"
+        batch_first="$rel"
+    fi
     # 扁平文件名并复制
     flat="${rel//\//$SEP}"
-    cp "$SRC_DIR/$rel" "$BDIR/$flat"
-    # 指纹
+    cp "$SRC_DIR/$rel" "$CUR_BDIR/$flat"
+    echo "$rel" >> "$BATCH_RELS"
+    batch_count=$((batch_count+1))
+    batch_last="$rel"
+    prev_dir="$dir"
+    # 指纹 + 变更判定
     fp="$(fingerprint "$SRC_DIR/$rel")"
     printf '%s\t%s\n' "$rel" "$fp" >> "$NEW_SNAP"
     seen["$rel"]=1
@@ -126,22 +164,9 @@ while IFS=$'\t' read -r dir e file rel; do
     else
         CHANGES_NEW+=("$rel")
     fi
-    # 批次末尾：写清单 + 索引行
-    if (( (i+1) % BATCH_SIZE == 0 )) || (( i == TOTAL-1 )); then
-        cnt=$(( i % BATCH_SIZE + 1 ))
-        start=$(( (batch_no-1)*BATCH_SIZE + 1 ))
-        {
-            echo "# 批次 ${batch_no} / ${NBATCH}  （${cnt} 个文件）"
-            echo
-            echo "源路径（相对 \`src/\`，本批按“模块入口优先”排序）："
-            echo
-            sed -n "${start},$(( i+1 ))p" "$LIST_KEY" | cut -f4 \
-                | sed 's/^/- `/' | sed 's/$/`/'
-        } > "$BDIR/_BATCH_MANIFEST.md"
-        INDEX_ROWS+=( "| batch_$(printf '%02d' "$batch_no") | ${cnt} | \`${lo}\` … \`${hi}\` |" )
-    fi
-    i=$((i+1))   # 用赋值而非 (( i++ ))：后者当 i 从 0 自增时退出码为 1，会被 set -e 误杀
 done < "$LIST_KEY"
+close_batch          # 关最后一批
+NBATCH="$batch_no"
 
 # 删除的文件（旧快照里有，本轮没见到）
 if (( had_snapshot )); then
@@ -159,7 +184,7 @@ mv "$NEW_SNAP" "$SNAPSHOT"
     echo
     echo "- 源目录: \`src/\`"
     echo "- 文件总数: ${TOTAL}"
-    echo "- 批次数: ${NBATCH}（每批 ${BATCH_SIZE}）"
+    echo "- 批次数: ${NBATCH}（每批至多 ${BATCH_SIZE}，同一模块不跨批切断）"
     echo "- 生成时间: $(date '+%Y-%m-%d %H:%M:%S')"
     [[ -n "$HASH_CMD" ]] && echo "- 变更指纹算法: \`${HASH_CMD}\`"
     echo

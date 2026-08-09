@@ -6,7 +6,7 @@
 //! 管理器）后保留为纯编解码工具。
 //!
 //! **架构变化**：原 `PaxWalManager` 是 `GroupCommitWal` 之上的薄包装层，自身不做
-//! 攒批（攒批由 `GroupCommitWal` 的 50ms 窗口完成）。它只做 `PaxWalOp → WalEntry`
+//! 攒批（攒批由 `GroupCommitWal` 的 1ms 窗口完成，可配 `max_batch_wait`）。它只做 `PaxWalOp → WalEntry`
 //! 的编码转换。删除后，`PaxBackend` 直接持有 `Option<Arc<GroupCommitWal>>`，DML 路径
 //! 用此模块的编解码函数构造 `WalEntry` 后直接调 `GroupCommitWal::write()`。
 //!

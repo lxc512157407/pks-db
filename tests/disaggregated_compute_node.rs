@@ -13,10 +13,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pks_db::distributed::remote_backend::{InMemoryRpc, NodeRpcClient};
-use pks_db::distributed::shared_wal::PalfWal;
+use pks_db::distributed::shared_wal::{PalfWal, SharedWal};
 use pks_db::distributed::shard_router::{build_default_shard_map, ShardConfig, ShardRouter};
 use pks_db::distributed::stateless_compute::StatelessComputeNode;
 use pks_db::distributed::types::{NodeAddr, NodeId};
+use pks_db::distributed::scaler::{ClusterScaler, ComputeNodeDesc};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::pax_backend::PaxBackend;
 use pks_db::storage::pks_backend::StorageBackend;
@@ -182,4 +183,50 @@ fn compute_node_start_replays_to_local_cache() {
     // 增量重放后，local_cache 应有 key=42
     let row = cache.get("users", 42).unwrap().unwrap();
     assert_eq!(row.key, 42);
+}
+
+/// Phase 2c: 计算节点启动后自动注册到 ClusterScaler，serving_nodes 包含本节点。
+#[test]
+fn compute_node_auto_registers_with_scaler() {
+    let tmp = TempDir::new().unwrap();
+    let storage: Arc<dyn StorageBackend> =
+        Arc::new(PaxBackend::new_with_wal(tmp.path()).unwrap());
+    storage.create_table(&make_entity()).unwrap();
+
+    let mut backends: HashMap<NodeId, Arc<dyn StorageBackend>> = HashMap::new();
+    backends.insert(NodeId(1), storage.clone());
+    let rpc: Arc<dyn NodeRpcClient> = Arc::new(InMemoryRpc::new(backends));
+
+    let wal: Arc<dyn SharedWal> = Arc::new(PalfWal::new(2, true));
+    let scaler = Arc::new(ClusterScaler::new());
+
+    let node = StatelessComputeNode::new(NodeId(2), wal, rpc, make_router())
+        .with_cluster_scaler(scaler.clone());
+
+    node.start().unwrap();
+
+    // 启动后 scaler.serving_nodes() 应包含 NodeId(2)
+    let serving = scaler.serving_nodes();
+    assert!(serving.iter().any(|d| d.node_id == NodeId(2)));
+}
+
+/// Phase 2c: set_target_count + auto_scale_check 触发 ScaleOut。
+#[test]
+fn scale_out_trigger_rebalance() {
+    let scaler = Arc::new(ClusterScaler::new());
+
+    // 先注册一个 serving 节点
+    let mut desc = ComputeNodeDesc::new(NodeId(1), "127.0.0.1:8001".parse().unwrap());
+    desc.state = pks_db::distributed::scaler::ComputeNodeState::Serving;
+    scaler.register(desc);
+
+    // 目标设为 2 → 应触发 ScaleOut
+    scaler.set_target_count(2);
+    let action = scaler.auto_scale_check();
+    match action {
+        pks_db::distributed::scaler::AutoScaleAction::ScaleOut { count, .. } => {
+            assert_eq!(count, 1);
+        }
+        _ => panic!("应返回 ScaleOut"),
+    }
 }

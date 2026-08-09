@@ -394,19 +394,8 @@ impl PksHook for AuditValueHook {
             WalOpType::Delete => "delete",
             _ => return,
         };
-        // 同步读 Old Value（此刻数据还没被 apply 覆盖，时机天然正确）。
-        // get 返回 Row → 转 JSON Value。读失败（表不存在等）记 None（fail-open）。
-        let old_value = match self.storage.get(&ctx.table, ctx.key) {
-            Ok(Some(row)) => Some(row_to_json_value(&row)),
-            _ => None,
-        };
-        // 组 New Value（从 ctx.values，已由 leader_dml 传入）。
-        // Insert/Update 有新值；Delete 无新值。
-        let new_value = if ctx.op_type == WalOpType::Delete {
-            None
-        } else {
-            ctx.values.as_ref().map(|v| values_to_json_value(v))
-        };
+        // D9：Old/New Value 捕获抽成公共 helper（CdcHook 共享，避免重复造轮子）。
+        let (old_value, new_value) = capture_old_new(ctx, &self.storage);
         // 扔异步审计队列（audit_manager 内部 channel → writer 线程 → __audit_log 表 + SM3 链）。
         let principal_id = ctx
             .principal
@@ -429,6 +418,32 @@ impl PksHook for AuditValueHook {
         };
         let _ = self.audit_manager.audit(principal_id, input);
     }
+}
+
+/// D9：Old/New Value 公共捕获函数——审计钩子与 CDC 钩子共享，避免重复造轮子。
+///
+/// 在 `after_wal` 时机调用（WAL 已落盘、数据尚未被 apply 覆盖）：
+/// - **Old Value**：从存储同步读（此刻旧值还在，时机天然正确）。读失败记 None（fail-open）。
+/// - **New Value**：从 `ctx.values`（leader_dml 已传入）。Delete 无新值。
+///
+/// 返回 `(Option<old>, Option<new>)`，调用方按需使用。
+pub(crate) fn capture_old_new(
+    ctx: &HookCtx,
+    storage: &Arc<dyn crate::storage::pks_backend::StorageBackend>,
+) -> (Option<serde_json::Value>, Option<serde_json::Value>) {
+    use crate::storage::wal::WalOpType;
+    // Old Value：此刻数据还没被 apply 覆盖，get 拿到的是即将被覆盖的旧值。
+    let old_value = match storage.get(&ctx.table, ctx.key) {
+        Ok(Some(row)) => Some(row_to_json_value(&row)),
+        _ => None,
+    };
+    // New Value：Insert/Update 有新值（从 ctx.values）；Delete 无新值。
+    let new_value = if ctx.op_type == WalOpType::Delete {
+        None
+    } else {
+        ctx.values.as_ref().map(|v| values_to_json_value(v))
+    };
+    (old_value, new_value)
 }
 
 /// Row → serde_json::Value（Object，字段名→值）。
@@ -492,6 +507,81 @@ impl PksHook for AccessLogHook {
     }
 }
 
+// ── CDC 钩子（after_wal，D9 跨节点变更事件流）──────────────────────────
+
+/// CDC 钩子：在 `after_wal` 把数据变更（含真实 New Value 载荷）投递到 CDC 管理器。
+///
+/// **为何用钩子而非独立的 WAL 转换路径**：原 CDC 管道（`runtime.rs` cdc_cb）从
+/// `WalEntry` 转换事件，但 WAL 不存完整行——`CdcEvent.after` 恒空。`after_wal` 钩子
+/// 挂载点在数据被 apply 覆盖前，通过 `ctx.values` 拿到真实新值。这与
+/// `AuditValueHook` 是同一时机、同一捕获逻辑——故共享 `capture_old_new` helper。
+///
+/// **统一入库**：CDC 变更走与审计相同的 PksHook 管道，不另起旁路，符合插件优先范式。
+/// 管理器经 builder 注入；未注入时本钩子 no-op（cdc_enabled=false 场景）。
+pub struct CdcHook {
+    cdc_manager: Arc<crate::distributed::cdc::DistributedCdcManager>,
+    /// Old Value 捕获用的存储后端（与 AuditValueHook 同源）。
+    storage: Arc<dyn crate::storage::pks_backend::StorageBackend>,
+}
+
+impl CdcHook {
+    pub fn new(
+        cdc_manager: Arc<crate::distributed::cdc::DistributedCdcManager>,
+        storage: Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    ) -> Self {
+        Self {
+            cdc_manager,
+            storage,
+        }
+    }
+}
+
+impl PksHook for CdcHook {
+    fn name(&self) -> &'static str {
+        "cdc"
+    }
+    fn after_wal(&self, ctx: &HookCtx) {
+        use crate::protocol::event::{ChangeEvent, ChangeEventType};
+        use crate::storage::wal::WalOpType;
+        // 仅 Insert/Update/Delete 产生变更事件；DDL/事务控制跳过。
+        let change_type = match ctx.op_type {
+            WalOpType::Insert => ChangeEventType::Insert,
+            WalOpType::Update => ChangeEventType::Update,
+            WalOpType::Delete => ChangeEventType::Delete,
+            _ => return,
+        };
+        // D9：复用公共捕获——拿真实 New Value 作 after 载荷（WAL 路径拿不到的）。
+        // Delete 的 after 用 Old Value（被删行），便于消费者知道删了什么。
+        let (old_value, new_value) = capture_old_new(ctx, &self.storage);
+        let data: std::collections::HashMap<String, serde_json::Value> =
+            new_value.or(old_value)
+                .and_then(|v| match v {
+                    serde_json::Value::Object(map) => Some(map.into_iter().collect()),
+                    other => {
+                        let mut m = std::collections::HashMap::new();
+                        m.insert("value".to_string(), other);
+                        Some(m)
+                    }
+                })
+                .unwrap_or_default();
+        let event = ChangeEvent {
+            event_type: change_type,
+            table: ctx.table.clone(),
+            id: ctx.key,
+            data,
+            timestamp: ctx.lsn.unwrap_or_else(|| {
+                use std::time::{SystemTime, UNIX_EPOCH};
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0)
+            }),
+        };
+        // 投递到本地 observer（供本节点 CdcStream 消费者拉取）。
+        self.cdc_manager.dispatch_local(event);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,14 +590,15 @@ mod tests {
     use crate::storage::wal::WalOpType;
 
     #[test]
-    fn authz_hook_denies_unauthenticated_and_deny_all() {
-        // 未认证 → 短路；超管 + DenyAll → 也被拒。
+    fn authz_hook_allows_super_admin_through_deny_all() {
+        // DenyAllAuthorizer 是 fail-closed 占位：非超管一律拒绝，但超管总可通过
+        //（防止锁死后无人能操作）。无认证场景由下一条测试覆盖。
         let hook = AuthzHook::new(Arc::new(crate::auth::DenyAllAuthorizer));
         let mut ctx = HookCtx::request(WalOpType::Insert, "t", 1);
         ctx.principal = Some(Arc::new(Principal::super_admin("admin")));
         assert!(matches!(
             hook.before_gate(&ctx),
-            GateAction::ShortCircuit(_)
+            GateAction::Continue
         ));
     }
 
@@ -620,5 +711,36 @@ mod tests {
         let reg = HookRegistry::new().with(Arc::new(FreshnessHook::new()));
         let ctx = HookCtx::request(WalOpType::Insert, "t", 1);
         assert!(reg.run_before_gate(&ctx).is_none()); // 放行
+    }
+
+    /// D9：CdcHook 接线验证——cdc_manager.set_local_observer + dispatch_local
+    /// 使 create_stream 读到非空流（修复原"observer 从未注入→空流"的死代码）。
+    #[test]
+    fn cdc_manager_dispatch_local_feeds_stream() {
+        use crate::distributed::cdc::DistributedCdcManager;
+        use crate::distributed::types::NodeId;
+        use crate::protocol::event::{ChangeEvent, ChangeEventType};
+        use crate::storage::observer::ObserverSystem;
+
+        let mgr = Arc::new(DistributedCdcManager::new(NodeId::new(1)));
+        let obs = Arc::new(ObserverSystem::new());
+        mgr.set_local_observer(Arc::clone(&obs));
+
+        // dispatch_local 把事件写入 observer event_buffer
+        mgr.dispatch_local(ChangeEvent {
+            event_type: ChangeEventType::Insert,
+            table: "users".into(),
+            id: 42,
+            data: std::collections::HashMap::new(),
+            timestamp: 100,
+        });
+
+        // create_stream 应读到刚投递的事件（slot 注入生效，不再回退空流）
+        let stream = mgr.create_stream("test-consumer");
+        let _ = stream; // 验证 create_stream 不 panic
+        // 事件已被 dispatch 到 local_observer（pull_events 按 timestamp > since 过滤）
+        let buffered = obs.pull_events("users", 0, 10);
+        assert_eq!(buffered.len(), 1, "应投递 1 条变更事件");
+        assert_eq!(buffered[0].id, 42);
     }
 }

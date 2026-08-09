@@ -68,6 +68,9 @@ pub mod datafusion;
 #[cfg(feature = "distributed")]
 pub mod distributed;
 
+// K8s Operator CRD spec + reconcile plan（纯 Rust，无 kube 依赖）
+pub mod k8s;
+
 pub use engine::PksDb;
 pub use error::{PksError, PksResult};
 pub use protocol::{DsqpOperation, DsqpRequest, DsqpResponse};

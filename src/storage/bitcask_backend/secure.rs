@@ -4,85 +4,9 @@
 
 use crate::error::PksResult;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::pipeline_core::crypto::{Encryptor, PassthroughEncryptor};
 use crate::storage::secure_record::{open_record, seal_record};
 use crate::storage::secure_record::CryptoProvider;
 use std::sync::Arc;
-
-// Re-export SecureRecordEncryptor for pipeline_core integration
-pub use self::adapter::SecureRecordEncryptor;
-
-mod adapter {
-    use super::*;
-
-    /// SecureRecordEncryptor — pipeline_core::Encryptor 适配器
-    ///
-    /// 内部委托给 `secure_record::seal_record/open_record`，
-    /// 保持磁盘格式兼容（SM3+SM2+SM9+SM4-GCM 完整国密套件）。
-    ///
-    /// 无 provider 时 fallback 为 PassthroughEncryptor（明文）。
-    pub struct SecureRecordEncryptor {
-        provider: Option<Arc<dyn CryptoProvider>>,
-    }
-
-    impl SecureRecordEncryptor {
-        /// 从 Option<SharedCryptoProvider> 创建
-        pub fn new(provider: Option<Arc<dyn CryptoProvider>>) -> Self {
-            Self { provider }
-        }
-
-        /// 从现有 BitcaskBackend 创建（复用其 secure_provider，读取 RwLock 当前值）
-        pub fn from_backend(backend: &BitcaskBackend) -> Self {
-            Self::new(backend.secure_provider.read().clone())
-        }
-    }
-
-    impl Encryptor for SecureRecordEncryptor {
-        fn encrypt(&self, plaintext: &[u8]) -> PksResult<Vec<u8>> {
-            match self.provider.as_deref() {
-                Some(p) => seal_record(p, plaintext),
-                None => PassthroughEncryptor.encrypt(plaintext),
-            }
-        }
-
-        fn decrypt(&self, ciphertext: &[u8]) -> PksResult<Vec<u8>> {
-            match self.provider.as_deref() {
-                Some(p) => open_record(Some(p), ciphertext),
-                None => PassthroughEncryptor.decrypt(ciphertext),
-            }
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use crate::storage::secure_record::provider_for_test;
-
-        #[test]
-        fn test_secure_record_encryptor_roundtrip() {
-            let provider = provider_for_test([7u8; 16]).unwrap();
-            let encryptor = SecureRecordEncryptor::new(Some(provider));
-
-            let plaintext = b"hello pipeline_core";
-            let ciphertext = encryptor.encrypt(plaintext).unwrap();
-            let decrypted = encryptor.decrypt(&ciphertext).unwrap();
-
-            assert_eq!(decrypted, plaintext);
-        }
-
-        #[test]
-        fn test_secure_record_encryptor_passthrough() {
-            let encryptor = SecureRecordEncryptor::new(None);
-
-            let plaintext = b"no encryption";
-            let ciphertext = encryptor.encrypt(plaintext).unwrap();
-            let decrypted = encryptor.decrypt(&ciphertext).unwrap();
-
-            assert_eq!(decrypted, plaintext);
-            assert_eq!(ciphertext, plaintext);
-        }
-    }
-}
 
 impl BitcaskBackend {
     /// 写入前：先压缩明文（如果启用），再 seal（加密）。

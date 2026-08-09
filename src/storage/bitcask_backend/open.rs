@@ -2,10 +2,8 @@
 use crate::entity;
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask::engine::PksEngine;
-use crate::storage::bitcask::core::BitcaskEngineCore;
 use crate::storage::bitcask_backend::txn_journal::TxnJournal;
 use crate::storage::gc_worker::GcWorker;
-use crate::storage::pipeline_core::builder::{DynPipeline, PipelineBuilder};
 use crate::storage::pks_backend::Row;
 use crate::storage::secure_record::provider_for_test;
 use crate::storage::secure_record::{SharedCryptoProvider, provider_from_env};
@@ -72,12 +70,6 @@ pub struct BitcaskBackend {
     /// 锁粒度：仅在 append/mark_* 时短暂持有（纯内存操作），persist 在持锁内调用
     ///（commit/rollback 已是低频终态路径，可接受）。
     pub(crate) txn_journal: Mutex<TxnJournal>,
-    /// 🟠-24 pipeline_core：存储管道装饰器栈（可选）。
-    ///
-    /// 当启用时，get/scan 路径通过 pipeline 做异步解密/解压；
-    /// insert 路径仍走传统 `seal_value_bytes`（保持 direct_index/MVCC 兼容）。
-    /// None 表示关闭 pipeline，行为与旧版完全一致。
-    pub(crate) pipeline: Option<Arc<DynPipeline>>,
 }
 
 /// per-key 原子操作锁的分片数（2^16，固定内存，哈希分布均匀）。
@@ -141,7 +133,6 @@ impl BitcaskBackend {
                 .map(|_| Arc::new(parking_lot::Mutex::new(())))
                 .collect(),
             txn_journal: Mutex::new(TxnJournal::disabled()),
-            pipeline: None,
         })
     }
 
@@ -151,60 +142,6 @@ impl BitcaskBackend {
         let backend = Self::open_memory()?;
         *backend.secure_provider.write() = Some(provider_for_test([7u8; 16])?);
         Ok(backend)
-    }
-
-    /// 🟠-24：使用 pipeline_core 装饰器栈打开内存后端。
-    ///
-    /// 启用 CryptoLayer（SecureRecord 加密），可选 CompressionLayer / WalLayer。
-    /// 适合测试 pipeline 路径或 Dashboard 配置驱动场景。
-    pub fn open_memory_with_pipeline(
-        enable_crypto: bool,
-        enable_compression: bool,
-        enable_wal: bool,
-    ) -> PksResult<Self> {
-        let mut backend = Self::open_memory()?;
-        backend.init_pipeline(enable_crypto, enable_compression, enable_wal)?;
-        Ok(backend)
-    }
-
-    /// 根据 Dashboard 配置初始化 pipeline_core 装饰器栈。
-    ///
-    /// CryptoLayer 使用 SecureRecordEncryptor 保持与现有 secure_record 格式兼容。
-    pub fn init_pipeline(
-        &mut self,
-        enable_crypto: bool,
-        enable_compression: bool,
-        enable_wal: bool,
-    ) -> PksResult<()> {
-        // 确保 pipeline 专用 namespace 存在（忽略已存在错误）
-        const PIPELINE_NS: &str = "__pipeline_core__";
-        if self.engine.namespace_id(PIPELINE_NS).is_err() {
-            match self.engine.create_namespace(PIPELINE_NS) {
-                Ok(()) => {}
-                Err(crate::storage::bitcask::engine::EngineError::NamespaceExists(_)) => {}
-                Err(e) => return Err(PksError::StorageError(e.to_string())),
-            }
-        }
-        let core = Box::new(BitcaskEngineCore::from_backend(self));
-        let mut builder = PipelineBuilder::new();
-        if enable_crypto {
-            let encryptor = crate::storage::bitcask_backend::secure::SecureRecordEncryptor::new(
-                self.secure_provider.read().clone(),
-            );
-            builder = builder.with_crypto(Box::new(encryptor));
-        }
-        if enable_compression {
-            builder = builder.with_compression(Box::new(
-                crate::storage::pipeline_core::compress::NoopCompressor,
-            ));
-        }
-        if enable_wal {
-            builder = builder.with_wal(Arc::new(
-                crate::storage::pipeline_core::wal::InMemoryWal::new(),
-            ));
-        }
-        self.pipeline = Some(Arc::new(builder.build(core)));
-        Ok(())
     }
 
     pub fn open_path(path: &Path) -> PksResult<Self> {
@@ -276,7 +213,6 @@ impl BitcaskBackend {
                 .map(|_| Arc::new(parking_lot::Mutex::new(())))
                 .collect(),
             txn_journal: Mutex::new(TxnJournal::open(path)),
-            pipeline: None,
         };
 
         // Phase 4：engine.recover_runtime_state 已无差别重放所有 journal insert（含

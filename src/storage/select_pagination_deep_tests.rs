@@ -80,10 +80,10 @@ fn select_limit_5_returns_5_rows() {
 }
 
 #[test]
-fn select_limit_0_rejected() {
+fn select_limit_0_returns_empty() {
     let db = setup_db_with_users();
-    let result = db.execute(&make_select_pagination(0, 0));
-    assert!(result.is_err(), "limit=0 应被拒绝（limit 必须 1-1000）");
+    let resp = db.execute(&make_select_pagination(0, 0)).unwrap();
+    assert_eq!(resp.data.len(), 0, "limit=0 应返回空结果集（SQL 标准允许 LIMIT 0）");
 }
 
 #[test]

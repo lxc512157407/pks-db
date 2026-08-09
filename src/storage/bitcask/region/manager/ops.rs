@@ -115,6 +115,14 @@ impl RegionManager {
         metas
     }
 
+    /// 返回 bitcask 内部的 RegionMeta 列表（供 `region::RegionManager::from_bitcask_metas` 转换）。
+    ///
+    /// 这是下一代架构的 Breaking Change 入口：将 bitcask 内部的 RegionMeta
+    /// 暴露给 `region/` 模块，使其能转换为后端无关的 `region::RegionMeta`。
+    pub fn region_metas(&self) -> Vec<crate::storage::bitcask::region::RegionMeta> {
+        self.metas()
+    }
+
     pub fn path(&self) -> &Path {
         &self.base_path
     }

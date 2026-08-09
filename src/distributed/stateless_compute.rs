@@ -42,6 +42,7 @@ use std::sync::Arc;
 
 use super::shared_wal::SharedWal;
 use super::types::{ClusterConfig, NodeId, ReplicationConfig};
+use super::scaler::{ClusterScaler, ComputeNodeState};
 use crate::distributed::remote_backend::{RemoteShardBackend, NodeRpcClient};
 use crate::distributed::shard_router::ShardRouter;
 use crate::error::PksResult;
@@ -165,10 +166,14 @@ pub struct StatelessComputeNode {
     shard_router: Arc<ShardRouter>,
     /// 本地存储后端（用于本地缓存 / 临时状态，非持久化）
     local_cache: Option<Arc<dyn StorageBackend>>,
+    /// Phase 1b: 热行缓存（stateless_mode 下减少热键 RPC 跳数）
+    compute_cache: Option<crate::distributed::compute_cache::ComputeNodeCache>,
+    /// 集群扩缩容管理器（可选，用于自动注册 + 心跳 + 服务发现）
+    cluster_scaler: Option<Arc<ClusterScaler>>,
     /// 最后应用的 LSN（用于崩溃恢复时的增量重放）
     last_applied_lsn: std::sync::atomic::AtomicU64,
     /// 是否正在运行
-    running: std::sync::atomic::AtomicBool,
+    running: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl StatelessComputeNode {
@@ -185,8 +190,10 @@ impl StatelessComputeNode {
             rpc,
             shard_router,
             local_cache: None,
+            compute_cache: None,
+            cluster_scaler: None,
             last_applied_lsn: std::sync::atomic::AtomicU64::new(0),
-            running: std::sync::atomic::AtomicBool::new(false),
+            running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -195,6 +202,24 @@ impl StatelessComputeNode {
     /// 缓存是非持久化的，节点重启后清空。但可以加速重复读取。
     pub fn with_local_cache(mut self, cache: Arc<dyn StorageBackend>) -> Self {
         self.local_cache = Some(cache);
+        self
+    }
+
+    /// Phase 1b: 注入热行缓存（可选，减少热键 RPC 跳数）。
+    ///
+    /// 与 `local_cache` 不同，`compute_cache` 缓存单行 Row 而非全表，
+    /// 适合热键重复读（如 session / config / hot record）。
+    pub fn with_compute_cache(
+        mut self,
+        cache: crate::distributed::compute_cache::ComputeNodeCache,
+    ) -> Self {
+        self.compute_cache = Some(cache);
+        self
+    }
+
+    /// Phase 2a: 注入集群扩缩容管理器（用于自动注册 + 心跳 + 服务发现）。
+    pub fn with_cluster_scaler(mut self, scaler: Arc<ClusterScaler>) -> Self {
+        self.cluster_scaler = Some(scaler);
         self
     }
 
@@ -304,6 +329,36 @@ impl StatelessComputeNode {
             }
         }
 
+        // Phase 2a: 启动成功后注册到 ClusterScaler + 后台心跳线程
+        if let Some(ref scaler) = self.cluster_scaler {
+            let node_id = self.node_id;
+            // 构造 ComputeNodeDesc 并注册
+            let desc = crate::distributed::scaler::ComputeNodeDesc::new(
+                node_id,
+                std::net::SocketAddr::from(([127, 0, 0, 1], 8080)), // TODO: 从配置读取实际 RPC 地址
+            );
+            scaler.register(desc);
+            let _ = scaler.mark_serving(node_id);
+            tracing::info!(node_id = ?node_id, "计算节点已注册到 ClusterScaler");
+
+            // 后台心跳线程：每 10s 更新 heartbeat + 清零请求数
+            let scaler = scaler.clone();
+            let running = Arc::clone(&self.running);
+            std::thread::Builder::new()
+                .name(format!("compute-heartbeat-{}", node_id.0))
+                .spawn(move || {
+                    while running.load(std::sync::atomic::Ordering::Acquire) {
+                        std::thread::sleep(std::time::Duration::from_secs(10));
+                        if let Some(desc) = scaler.node_by_id(node_id) {
+                            desc.update_heartbeat();
+                            desc.inc_requests(); // 周期清零 + 记录活跃
+                        }
+                    }
+                    tracing::info!(node_id = ?node_id, "心跳线程退出");
+                })
+                .expect("心跳线程 spawn 失败");
+        }
+
         Ok(())
     }
 
@@ -311,6 +366,9 @@ impl StatelessComputeNode {
     ///
     /// 无状态节点无需持久化任何状态，直接标记为 stopped。
     pub fn stop(&self) {
+        if let Some(ref scaler) = self.cluster_scaler {
+            let _ = scaler.unregister(self.node_id);
+        }
         self.running.store(false, std::sync::atomic::Ordering::Release);
         tracing::info!(node_id = ?self.node_id, "StatelessComputeNode 已停止");
     }
@@ -346,7 +404,8 @@ impl StatelessComputeNode {
             self.rpc.clone(),
         )
         .with_shard_router(self.shard_router.clone())
-        .with_stateless_mode(true);
+        .with_stateless_mode(true)
+        .with_compute_cache_if_any(self.compute_cache.clone());
 
         Arc::new(backend) as Arc<dyn StorageBackend>
     }

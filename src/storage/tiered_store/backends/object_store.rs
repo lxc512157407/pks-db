@@ -207,6 +207,17 @@ impl BlockPersistence for ObjectStoreBlockPersistence {
         }
         Ok(())
     }
+
+    fn list_blocks(&self, table: &str) -> Result<Vec<(usize, BlockHandle)>, String> {
+        let index = self.index.lock();
+        let mut result = Vec::new();
+        for ((t, idx), key) in index.iter() {
+            if *t == table {
+                result.push((*idx, key.clone().into_bytes()));
+            }
+        }
+        Ok(result)
+    }
 }
 
 impl ObjectStoreBlockPersistence {

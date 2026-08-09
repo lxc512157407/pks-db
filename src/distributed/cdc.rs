@@ -24,7 +24,6 @@
 //! ## 与现有基础设施的关系
 //!
 //! - `ObserverSystem`（[storage/observer.rs](file:///f:/datachain/pks-db/src/storage/observer.rs)）: 单机事件源，CDC 订阅其事件并转换为 `CdcChangeSet`
-//! - `ChangeSubscriber`（[pax_wal/types.rs](file:///f:/datachain/pks-db/src/storage/pax_wal/types.rs)）: PAX WAL 变更通知，可作为 CDC 补充源
 //! - `SharedWal`（Phase 3）: 提供全局 LSN 时间线，CDC 使用 `since_lsn` 保证Exactly-Once
 //! - `HlcClock`（[distributed/hlc.rs](file:///f:/datachain/pks-db/src/distributed/hlc.rs)）: 提供跨节点逻辑时钟
 
@@ -325,6 +324,12 @@ pub struct DistributedCdcManager {
     node_id: NodeId,
     /// 本地观察者（存储节点直连）
     local_observer: Option<Arc<ObserverSystem>>,
+    /// D9：运行时可注入的本地观察者槽（set_local_observer / dispatch_local 使用）。
+    ///
+    /// manager 已在 Arc 内，原 `local_observer` 字段在 `new()` 后不可变；
+    /// 此槽允许 builder 构造后注入 executor 的 ObserverSystem，供 CdcHook
+    /// 投递真实载荷事件 + `create_stream` 读到非空流。
+    local_observer_slot: RwLock<Option<Arc<ObserverSystem>>>,
     /// 远程节点观察者（通过 RPC 订阅，骨架：仅元数据）
     remote_observers: RwLock<HashMap<NodeId, Arc<ObserverSystem>>>,
     /// 活跃的 CdcStream 消费者（moka LRU，容量上限 + TTL 自动淘汰，防无界增长）。
@@ -339,6 +344,7 @@ impl DistributedCdcManager {
         Self {
             node_id,
             local_observer: None,
+            local_observer_slot: RwLock::new(None),
             remote_observers: RwLock::new(HashMap::new()),
             consumers: Cache::builder()
                 .max_capacity(1_000) // 最多 1000 个活跃 consumer
@@ -426,6 +432,34 @@ impl DistributedCdcManager {
         self.remote_observers.read().len()
     }
 
+    /// D9：本节点 ID（CdcHook 投递事件时填充 source_node）。
+    pub fn node_id(&self) -> NodeId {
+        self.node_id
+    }
+
+    /// D9：运行时注入本地 ObserverSystem（builder 在构造后调用）。
+    ///
+    /// `new()` 时 local_observer 为 None——builder 构造完 cdc_manager 后，
+    /// 拿到 executor 的 observer_system 调此方法注入，使 `create_stream` 读到非空流。
+    pub fn set_local_observer(&self, observer: Arc<ObserverSystem>) {
+        // local_observer 是 fn 构造时的 Option，但 manager 已在 Arc 后无法 take；
+        // 用 inner Mutex 持有，允许运行时替换（注入=从 None→Some）。
+        let mut slot = self.local_observer_slot.write();
+        *slot = Some(observer);
+    }
+
+    /// D9：本地 dispatch 入口——CdcHook 把变更事件投递到 local_observer。
+    ///
+    /// 与 fan_out_changeset（推送到 peer）不同，此方法把事件写入**本地**
+    /// ObserverSystem 的 event_buffer，供本节点的 CdcStream 消费者拉取。
+    /// 这样 CDC 事件源不再依赖 WAL（after 为空），而是在 after_wal 钩子
+    /// 时机（有完整 ctx.values）由 CdcHook 投递真实载荷。
+    pub fn dispatch_local(&self, event: crate::protocol::ChangeEvent) {
+        if let Some(ref obs) = *self.local_observer_slot.read() {
+            obs.dispatch_event(event);
+        }
+    }
+
     /// 创建 CdcStream（计算节点使用）
     ///
     /// 优先级：
@@ -439,7 +473,9 @@ impl DistributedCdcManager {
         let key = consumer_id.into();
         // 先 clone 出依赖（Arc clone 廉价），使 init 闭包为 'static（moka get_with 要求）。
         let shared_wal = self.shared_wal.clone();
-        let local_observer = self.local_observer.clone();
+        // D9：优先用运行时注入的 local_observer_slot（builder 注入的真实 observer），
+        // 回退到构造时的 local_observer（with_local_observer）。
+        let local_observer = self.local_observer_slot.read().clone().or(self.local_observer.clone());
         let node_id = self.node_id;
         self.consumers.get_with(key, move || {
             if let Some(wal) = shared_wal {

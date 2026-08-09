@@ -19,6 +19,7 @@ fn small_budget_config() -> TieredConfig {
         hot_budget: 100,
         warm_budget: 100,
         compress_config: Default::default(),
+        ..TieredConfig::default()
     }
 }
 

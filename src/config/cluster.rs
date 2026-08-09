@@ -47,6 +47,9 @@ pub struct ClusterConfigSection {
     /// D9：CDC 变更数据捕获开关（默认关）。开启后 builder 自动构造
     /// DistributedCdcManager 并注入，DML 路径在写入后 fan-out 变更事件。
     pub cdc_enabled: bool,
+    /// Phase 1b: 计算节点本地缓存开关（默认关）。开启后本节点（stateless_mode）
+    /// 会用 `PaxBackend::memory()` 作本地缓存，增量重放预热热键。
+    pub compute_local_cache: bool,
 }
 
 impl Default for ClusterConfigSection {
@@ -61,6 +64,7 @@ impl Default for ClusterConfigSection {
             auto_split_threshold: 100_000,
             auto_scale: false,
             cdc_enabled: false,
+            compute_local_cache: false,
         }
     }
 }

@@ -3,10 +3,10 @@
 //! 把单 journal 抽象成多 region journal，记录指针从「文件偏移」升级为
 //! 「region_id + region 内偏移」，为 Zone Map / 字段索引 / sealed region 打基础
 
-mod helpers;
-mod manager;
-mod types;
-mod zone_map_pruner;
+pub mod helpers;
+pub mod manager;
+pub mod types;
+pub mod zone_map_pruner;
 
 pub use helpers::{discover_region_ids, pack_record_ptr, region_path, unpack_record_ptr};
 pub use manager::RegionManager;
