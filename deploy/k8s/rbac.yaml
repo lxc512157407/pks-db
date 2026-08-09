@@ -1,0 +1,44 @@
+# PKS-DB RBAC 配置
+# ServiceAccount + Role + RoleBinding
+# 最小权限原则：Pod 仅需读取自身元数据和 ConfigMap/Secret
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pks-db
+  labels:
+    app: pks-db
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pks-db
+  labels:
+    app: pks-db
+rules:
+  # 读取 ConfigMap（集群配置）
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch"]
+  # 读取 Secret（API Key / SM9 密钥）
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+  # 读取 Pod 元数据（用于获取 POD_NAME / POD_NAMESPACE）
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pks-db
+  labels:
+    app: pks-db
+subjects:
+  - kind: ServiceAccount
+    name: pks-db
+    # namespace 继承当前 kubectl context 的 namespace（不硬编码 default）
+roleRef:
+  kind: Role
+  name: pks-db
+  apiGroup: rbac.authorization.k8s.io

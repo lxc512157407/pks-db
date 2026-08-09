@@ -1,0 +1,85 @@
+{{- /*
+PKS-DB Compute Deployment
+无状态计算节点：不挂载 PVC，副本可任意伸缩
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pks-db-compute
+  labels:
+    app: pks-db
+    role: compute
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+spec:
+  replicas: {{ .Values.cluster.computeReplicas }}
+  selector:
+    matchLabels:
+      app: pks-db
+      role: compute
+  template:
+    metadata:
+      labels:
+        app: pks-db
+        role: compute
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      serviceAccountName: pks-db
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: pks-db
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /usr/local/bin/pks-db
+          args:
+            - --compute-node
+            - --server
+            - "0.0.0.0:{{ .Values.network.httpPort }}"
+          ports:
+            - name: http
+              containerPort: {{ .Values.network.httpPort }}
+              protocol: TCP
+            - name: rpc
+              containerPort: {{ .Values.network.rpcPort }}
+              protocol: TCP
+          env:
+            - name: PKS_SERVER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: pks-db-secrets
+                  key: api-key
+            - name: PKS_SERVER_HOST
+              value: "0.0.0.0:{{ .Values.network.httpPort }}"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.network.httpPort }}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: {{ .Values.network.httpPort }}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources.compute | nindent 12 }}
+      {{- with .Values.affinity.compute }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

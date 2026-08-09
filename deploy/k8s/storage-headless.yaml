@@ -1,0 +1,26 @@
+# PKS-DB 存储节点 Headless Service
+#
+# 提供稳定的网络标识（DNS A 记录），用于：
+# 1. Raft 组成员发现（pks-db-storage-{i}.pks-db-storage.default.svc.cluster.local）
+# 2. 计算节点 gRPC 转发目标发现
+apiVersion: v1
+kind: Service
+metadata:
+  name: pks-db-storage
+  labels:
+    app: pks-db
+    role: storage
+spec:
+  type: ClusterIP
+  clusterIP: None  # Headless Service
+  publishNotReadyAddresses: true  # 选举期间未 ready 的节点也可被发现
+  selector:
+    app: pks-db
+    role: storage
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+    - name: rpc
+      port: 50051
+      targetPort: 50051

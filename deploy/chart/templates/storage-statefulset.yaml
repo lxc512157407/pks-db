@@ -1,0 +1,123 @@
+{{- /*
+PKS-DB Storage StatefulSet
+有状态存储节点：PVC 持久化数据 + Headless Service 稳定 DNS + Raft 复制
+*/ -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: pks-db-storage
+  labels:
+    app: pks-db
+    role: storage
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+spec:
+  serviceName: pks-db-storage
+  replicas: {{ .Values.cluster.storageReplicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: pks-db
+      role: storage
+  template:
+    metadata:
+      labels:
+        app: pks-db
+        role: storage
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      serviceAccountName: pks-db
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      {{- with .Values.affinity.storage.podAntiAffinity }}
+      affinity:
+        podAntiAffinity:
+          requiredDuringScheduling:
+            {{- toYaml . | nindent 12 }}
+      {{- end }}
+      containers:
+        - name: pks-db
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /usr/local/bin/pks-db
+          args:
+            - --data-dir
+            - /data
+            - --server
+            - "0.0.0.0:{{ .Values.network.httpPort }}"
+          ports:
+            - name: http
+              containerPort: {{ .Values.network.httpPort }}
+              protocol: TCP
+            - name: rpc
+              containerPort: {{ .Values.network.rpcPort }}
+              protocol: TCP
+          env:
+            - name: PKS_DATA_DIR
+              value: /data
+            - name: PKS_SERVER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: pks-db-secrets
+                  key: api-key
+            - name: PKS_SM9_MASTER_PUBLIC
+              valueFrom:
+                secretKeyRef:
+                  name: pks-db-secrets
+                  key: sm9-master-public
+                  optional: true
+            - name: PKS_SERVER_HOST
+              value: "0.0.0.0:{{ .Values.network.httpPort }}"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.network.httpPort }}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: {{ .Values.network.httpPort }}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources.storage | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/pks-db
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: pks-db-config
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app: pks-db
+          role: storage
+      spec:
+        accessModes:
+          - {{ .Values.storage.accessMode }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.size }}
+        {{- if .Values.storage.storageClass }}
+        storageClassName: {{ .Values.storage.storageClass }}
+        {{- end }}

@@ -1,0 +1,27 @@
+# PKS-DB 集群配置（ConfigMap）
+# 存储节点和计算节点共享此配置，定义集群拓扑和参数。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pks-db-config
+  labels:
+    app: pks-db
+data:
+  # 集群模式：Coupled（存算一体）| Disaggregated（存算分离）
+  cluster_mode: "Disaggregated"
+  # 存储节点副本数（StatefulSet 实际副本通过 replicas 控制）
+  storage_replicas: "3"
+  # 计算节点副本数（Deployment 实际副本通过 replicas 控制）
+  compute_replicas: "2"
+  # Raft 复制因子（必须 <= storage_replicas）
+  replication_factor: "3"
+  # 分片数
+  shard_count: "4"
+  # HTTP 监听端口
+  http_port: "3000"
+  # gRPC 内部通信端口（存储节点之间）
+  rpc_port: "50051"
+  # WAL 攒批窗口（微秒）
+  wal_batch_window_us: "1000"
+  # 选举心跳超时（毫秒）
+  election_timeout_ms: "5000"

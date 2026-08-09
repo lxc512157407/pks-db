@@ -1,0 +1,21 @@
+{{- /*
+PKS-DB ConfigMap Template
+集群配置（存储节点和计算节点共享）
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pks-db-config
+  labels:
+    app: pks-db
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+data:
+  cluster_mode: {{ .Values.cluster.mode | quote }}
+  storage_replicas: {{ .Values.cluster.storageReplicas | quote }}
+  compute_replicas: {{ .Values.cluster.computeReplicas | quote }}
+  replication_factor: {{ .Values.cluster.replicationFactor | quote }}
+  shard_count: {{ .Values.cluster.shardCount | quote }}
+  http_port: {{ .Values.network.httpPort | quote }}
+  rpc_port: {{ .Values.network.rpcPort | quote }}
+  wal_batch_window_us: "1000"
+  election_timeout_ms: "5000"

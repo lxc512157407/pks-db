@@ -1,0 +1,25 @@
+# PKS-DB 统一 Service（ClusterIP）
+# 对外暴露存储节点和计算节点的 HTTP API（3000）和 gRPC（50051）。
+# 外部客户端通过此 Service 访问集群，K8s 内部 DNS 解析到后端 Pod。
+apiVersion: v1
+kind: Service
+metadata:
+  name: pks-db
+  labels:
+    app: pks-db
+spec:
+  type: ClusterIP
+  selector:
+    # 同时匹配存储节点和计算节点（ role 标签区分）
+    app: pks-db
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+      protocol: TCP
+      # 存储节点和计算节点都暴露 3000，K8s Service 随机分发给就绪 Pod
+    - name: rpc
+      port: 50051
+      targetPort: 50051
+      protocol: TCP
+  # 不指定 sessionAffinity，默认 None（轮询）

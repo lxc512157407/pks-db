@@ -1,0 +1,15 @@
+apiVersion: v2
+name: pks-db
+description: PKS-DB Helm Chart (AI Agent 原生数据库)
+type: application
+version: 0.8.3  # 与 pks-db 版本一致
+appVersion: "0.8.3"
+keywords:
+  - database
+  - dsqp
+  - ai-agent
+  - distributed
+  - disaggregated
+maintainers:
+  - name: PKS-DB Team
+    email: team@pks-db.example.com

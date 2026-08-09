@@ -1,0 +1,26 @@
+PKS-DB 已安装！
+
+{{- if eq .Values.cluster.mode "Disaggregated" }}
+访问入口：
+  HTTP API : pks-db.default.svc.cluster.local:{{ .Values.network.httpPort }}
+  gRPC     : pks-db.default.svc.cluster.local:{{ .Values.network.rpcPort }}
+
+存储节点：
+  {{- range $i, $e := until (.Values.cluster.storageReplicas | int) }}
+  - pks-db-storage-{{ $i }}.pks-db-storage.default.svc.cluster.local:{{ $.Values.network.rpcPort }}
+  {{- end }}
+
+计算节点：
+  {{- range $i, $e := until (.Values.cluster.computeReplicas | int) }}
+  - pks-db-compute-{{ $i }}.pks-db-compute.default.svc.cluster.local:{{ $.Values.network.httpPort }}
+  {{- end }}
+{{- else }}
+访问入口：
+  HTTP API : pks-db.default.svc.cluster.local:{{ .Values.network.httpPort }}
+
+单节点模式（Coupled）无需额外配置。
+{{- end }}
+
+健康检查：
+  curl http://pks-db.default.svc.cluster.local:{{ .Values.network.httpPort }}/healthz
+  curl http://pks-db.default.svc.cluster.local:{{ .Values.network.httpPort }}/readyz

@@ -1,0 +1,74 @@
+{{- /*
+Grafana Dashboard for PKS-DB
+基于 /metrics 导出的 Prometheus 指标。
+*/ -}}
+{{- if .Values.monitoring.grafana.enabled -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pks-db-grafana-dashboard
+  labels:
+    grafana_dashboard: "true"
+    app: pks-db
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+data:
+  pks-db.json: |
+    {
+      "dashboard": {
+        "title": "PKS-DB 数据库监控",
+        "panels": [
+          {
+            "title": "QPS (Queries Per Second)",
+            "targets": [
+              {
+                "expr": "rate(pks_queries_total[5m])",
+                "legendFormat": "QPS"
+              }
+            ],
+            "type": "graph"
+          },
+          {
+            "title": "Query Error Rate",
+            "targets": [
+              {
+                "expr": "rate(pks_query_errors_total[5m]) / rate(pks_queries_total[5m]) * 100",
+                "legendFormat": "Error Rate %"
+              }
+            ],
+            "type": "graph"
+          },
+          {
+            "title": "Average Query Latency (ms)",
+            "targets": [
+              {
+                "expr": "rate(pks_query_latency_seconds_sum[5m]) / rate(pks_query_latency_seconds_count[5m]) * 1000",
+                "legendFormat": "Avg Latency ms"
+              }
+            ],
+            "type": "graph"
+          },
+          {
+            "title": "Cache Hit Rate",
+            "targets": [
+              {
+                "expr": "pks_cache_hit_rate",
+                "legendFormat": "Hit Rate"
+              }
+            ],
+            "type": "gauge"
+          },
+          {
+            "title": "Uptime",
+            "targets": [
+              {
+                "expr": "pks_uptime_seconds",
+                "legendFormat": "Uptime s"
+              }
+            ],
+            "type": "stat"
+          }
+        ],
+        "refresh": "30s"
+      }
+    }
+{{- end -}}

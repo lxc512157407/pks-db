@@ -1,0 +1,13 @@
+# Helm 打包忽略文件
+.git/
+.gitignore
+README.md
+docs/
+src/
+tests/
+target/
+Cargo.lock
+*.swp
+*.swo
+/CHANGELOG.md
+/HISTORY.md

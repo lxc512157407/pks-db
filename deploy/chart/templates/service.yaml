@@ -1,0 +1,28 @@
+{{- /*
+PKS-DB Service
+对外暴露存储节点和计算节点的 HTTP API 和 gRPC 端口
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: pks-db
+  labels:
+    app: pks-db
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "{{ .Values.network.httpPort }}"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  selector:
+    app: pks-db
+  ports:
+    - name: http
+      port: {{ .Values.network.httpPort }}
+      targetPort: {{ .Values.network.httpPort }}
+      protocol: TCP
+    - name: rpc
+      port: {{ .Values.network.rpcPort }}
+      targetPort: {{ .Values.network.rpcPort }}
+      protocol: TCP

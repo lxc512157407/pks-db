@@ -1,0 +1,46 @@
+{{- /*
+PKS-DB RBAC 配置
+ServiceAccount + Role + RoleBinding
+最小权限：Pod 仅需读取自身元数据和 ConfigMap/Secret
+*/ -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pks-db
+  labels:
+    app: pks-db
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pks-db
+  labels:
+    app: pks-db
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pks-db
+  labels:
+    app: pks-db
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+subjects:
+  - kind: ServiceAccount
+    name: pks-db
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: pks-db
+  apiGroup: rbac.authorization.k8s.io

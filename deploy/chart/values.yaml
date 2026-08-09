@@ -1,0 +1,99 @@
+# PKS-DB Helm Chart Values
+# 生产环境建议复制此文件为 values-prod.yaml 并覆盖敏感字段
+
+# ================================
+# 镜像配置
+# ================================
+image:
+  repository: pks-db
+  tag: "0.8.3"
+  pullPolicy: IfNotPresent
+
+# ================================
+# 集群拓扑
+# ================================
+cluster:
+  mode: "Disaggregated"  # Coupled | Disaggregated
+  storageReplicas: 3
+  computeReplicas: 2
+  replicationFactor: 3
+  shardCount: 4
+
+# ================================
+# 网络配置
+# ================================
+network:
+  httpPort: 3000
+  rpcPort: 50051
+
+# ================================
+# 存储配置（StatefulSet PVC）
+# ================================
+storage:
+  size: 20Gi
+  storageClass: ""  # 留空使用集群默认 StorageClass
+  accessMode: ReadWriteOnce
+
+# ================================
+# 资源限制
+# ================================
+resources:
+  storage:
+    requests:
+      cpu: "500m"
+      memory: "512Mi"
+    limits:
+      cpu: "2"
+      memory: "2Gi"
+  compute:
+    requests:
+      cpu: "200m"
+      memory: "256Mi"
+    limits:
+      cpu: "1"
+      memory: "1Gi"
+
+# ================================
+# 优雅关闭
+# ================================
+terminationGracePeriodSeconds: 30
+
+# ================================
+# 密钥（⚠️ 生产环境请使用 external-secrets / sealed-secrets）
+# ================================
+secrets:
+  apiKey: "REPLACE_WITH_64_CHAR_HEX_API_KEY"
+  sm9MasterPublic: ""
+
+# ================================
+# 节点亲和性 / 反亲和性（可选）
+# ================================
+affinity:
+  storage:
+    podAntiAffinity:
+      requiredDuringScheduling:
+        - labelSelector:
+            matchLabels:
+              app: pks-db
+              role: storage
+          topologyKey: kubernetes.io/hostname
+  compute: {}
+
+# ================================
+# 自动扩缩容（HPA，可选）
+# ================================
+autoscaling:
+  compute:
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+
+# ================================
+# 监控（Prometheus + Grafana）
+# ================================
+monitoring:
+  serviceMonitor:
+    enabled: true
+    scrapeInterval: 30s
+  grafana:
+    enabled: true

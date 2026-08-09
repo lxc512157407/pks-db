@@ -1,0 +1,22 @@
+{{- /*
+PKS-DB ServiceMonitor (Prometheus Operator)
+自动让 Prometheus 发现 /metrics 端点并抓取。
+需集群已安装 prometheus-operator（kube-prometheus-stack 等）。
+*/ -}}
+{{- if .Values.monitoring.serviceMonitor.enabled -}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: pks-db
+  labels:
+    app: pks-db
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app: pks-db
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.monitoring.serviceMonitor.scrapeInterval }}
+{{- end -}}

@@ -117,6 +117,8 @@ while IFS= read -r -d '' dpath; do
         src|tests|benches|examples|docs|scripts) ;;  # 核心项目目录
         # 开发相关目录
         dashboard|node_modules|fuzz|memory|plans|plugins|questions|sbom|sdk|shaders|target) ;;  # 开发目录
+        # 部署相关目录（Helm chart + K8s manifests + Docker compose）
+        deploy) ;;  # 部署目录
         # benchmark / 测试 fixture 目录（已入库的辅助数据目录）
         benchmarks|proptest-regressions|test_fixtures) ;;  # 测试/性能数据目录
         # 配置目录

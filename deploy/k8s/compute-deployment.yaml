@@ -1,0 +1,84 @@
+# PKS-DB 计算节点 Deployment
+# 无状态计算节点：不挂载 PVC，副本可任意伸缩（HPA 可后续接入）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pks-db-compute
+  labels:
+    app: pks-db
+    role: compute
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: pks-db
+      role: compute
+  template:
+    metadata:
+      labels:
+        app: pks-db
+        role: compute
+    spec:
+      terminationGracePeriodSeconds: 30
+      serviceAccountName: pks-db
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: pks-db
+          image: pks-db:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/local/bin/pks-db
+          args:
+            - --compute-node
+            - --server
+            - "0.0.0.0:3000"
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+            - name: rpc
+              containerPort: 50051
+              protocol: TCP
+          env:
+            - name: PKS_SERVER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: pks-db-secrets
+                  key: api-key
+            - name: PKS_SERVER_HOST
+              value: "0.0.0.0:3000"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          # Phase 3a: K8s 探针
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"

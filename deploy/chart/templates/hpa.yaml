@@ -1,0 +1,26 @@
+{{- /*
+PKS-DB Compute HPA
+自动扩缩容：基于 CPU 利用率伸缩无状态计算节点。
+*/ -}}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: pks-db-compute-hpa
+  labels:
+    app: pks-db
+    role: compute
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: pks-db-compute
+  minReplicas: {{ .Values.autoscaling.compute.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.compute.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.compute.targetCPUUtilizationPercentage }}
