@@ -141,23 +141,18 @@ impl IncrementalCheckpoint {
         }
 
         let delta_path = self.delta_path(pax_path);
-        let file = File::create(&delta_path)?;
-        let mut w = BufWriter::new(file);
-
-        // 写头
-        self.write_delta_header(&mut w, &dirty, total_blocks)?;
-
-        // 写每个脏块
-        for &block_idx in &dirty {
-            self.write_delta_block(&mut w, block_idx, &write_block_fn)?;
-        }
-
-        w.flush()?;
-        // 18-🔴-1: .pax_delta 同样需要 fsync + 父目录同步，否则 save_incremental
-        // 轮转 WAL 后崩溃 → 增量脏块丢失（与 .pax 同源的 fsync 盲区）。
-        w.get_ref().sync_all()?;
-        crate::storage::pax_backend::utils::sync_parent_dir(pax_path);
-        Ok(())
+        // 18-🔴-1 原子写：复用 io_util::pks_atomic_write_stream（同 .pax 路径的范式）。
+        // 原实现直接 File::create(&delta_path) 截断现有增量文件为 0 字节，
+        // 写入中途崩溃 → .pax_delta 损坏（0 字节/torn），而 save_incremental 可能已轮转 WAL →
+        // 重启时增量脏块无法重放 → 数据丢失。临时文件 + rename 保证原子替换。
+        let dirty_ref = &dirty;
+        crate::storage::io_util::pks_atomic_write_stream(&delta_path, |w| {
+            self.write_delta_header(w, dirty_ref, total_blocks)?;
+            for &block_idx in dirty_ref {
+                self.write_delta_block(w, block_idx, &write_block_fn)?;
+            }
+            Ok(())
+        })
     }
 
     /// 写增量文件头

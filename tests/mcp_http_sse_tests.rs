@@ -144,7 +144,7 @@ mod build_sse_response_tests {
         let server = setup_server();
         let invalid_session = "nonexistent_session";
 
-        let result = build_sse_response("test data", false, &server, invalid_session);
+        let result = build_sse_response("test data", false, &server, invalid_session, &SessionManager::new());
 
         assert!(result.is_ok(), "应返回成功响应");
 
@@ -161,7 +161,7 @@ mod build_sse_response_tests {
     fn test_build_sse_response_empty_session() {
         let server = setup_server();
 
-        let result = build_sse_response("test data", false, &server, "");
+        let result = build_sse_response("test data", false, &server, "", &SessionManager::new());
 
         assert!(result.is_ok(), "应返回成功响应");
         assert_eq!(
@@ -181,7 +181,7 @@ mod build_sse_response_tests {
         let valid_session = session_mgr.create();
 
         let test_data = r#"{"jsonrpc":"2.0","id":1,"result":{"status":"ok"}}"#;
-        let result = build_sse_response(test_data, false, &server, &valid_session);
+        let result = build_sse_response(test_data, false, &server, &valid_session, &session_mgr);
 
         assert!(result.is_ok(), "有效 session 应返回成功响应");
 
@@ -224,7 +224,7 @@ mod build_sse_response_tests {
         let valid_session = session_mgr.create();
 
         let test_data = r#"{"results":[{"id":1},{"id":2}]}"#;
-        let result = build_sse_response(test_data, true, &server, &valid_session);
+        let result = build_sse_response(test_data, true, &server, &valid_session, &session_mgr);
 
         assert!(result.is_ok(), "批量请求应返回成功响应");
 
@@ -243,7 +243,7 @@ mod build_sse_response_tests {
         let session_mgr = SessionManager::new();
         let valid_session = session_mgr.create();
 
-        let result = build_sse_response("test", false, &server, &valid_session);
+        let result = build_sse_response("test", false, &server, &valid_session, &session_mgr);
 
         assert!(result.is_ok(), "应返回成功响应");
 
@@ -274,7 +274,7 @@ mod build_sse_response_tests {
         let session_mgr = SessionManager::new();
         let valid_session = session_mgr.create();
 
-        let result = build_sse_response("test", false, &server, &valid_session);
+        let result = build_sse_response("test", false, &server, &valid_session, &session_mgr);
 
         assert!(result.is_ok(), "应返回成功响应");
 

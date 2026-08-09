@@ -98,7 +98,7 @@ where
 
     if want_sse {
         // SSE 流式响应
-        http_sse::build_sse_response(body_str, is_batch, server, &session_id)
+        http_sse::build_sse_response(body_str, is_batch, server, &session_id, sessions)
     } else if is_batch {
         // 批量响应
         let responses = crate::mcp::http::handle_batch(body_str, server);

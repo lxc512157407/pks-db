@@ -268,6 +268,7 @@ fn build_sse_response_rejects_invalid_session_id() {
         false,
         &server,
         "totally-fake-session-id",
+        &SessionManager::new(),
     );
 
     // Assert — H82 防护：返回 401
@@ -281,7 +282,7 @@ fn build_sse_response_rejects_invalid_session_id() {
 fn build_sse_response_rejects_empty_session_id() {
     let server = make_server();
 
-    let result = build_sse_response("{}", false, &server, "");
+    let result = build_sse_response("{}", false, &server, "", &SessionManager::new());
 
     assert!(result.is_ok());
     let resp = result.unwrap();
@@ -303,6 +304,7 @@ fn build_sse_response_valid_session_single_returns_sse() {
         false,
         &server,
         &session_id,
+        &mgr,
     );
 
     // Assert
@@ -344,7 +346,7 @@ fn build_sse_response_valid_session_batch_returns_sse() {
     // Act — 批量请求（数组）
     let batch_body =
         r#"[{"jsonrpc":"2.0","method":"ping","id":1},{"jsonrpc":"2.0","method":"ping","id":2}]"#;
-    let result = build_sse_response(batch_body, true, &server, &session_id);
+    let result = build_sse_response(batch_body, true, &server, &session_id, &mgr);
 
     // Assert
     assert!(result.is_ok());
@@ -376,6 +378,7 @@ fn build_sse_response_sets_cache_control_and_cors_headers() {
         false,
         &server,
         &session_id,
+        &mgr,
     );
     let resp = result.unwrap();
 
@@ -418,7 +421,7 @@ fn build_sse_response_invalid_json_body_does_not_panic() {
     let server = make_server();
 
     // Act — 非法 JSON 请求体
-    let result = build_sse_response("not valid json {{{", false, &server, &session_id);
+    let result = build_sse_response("not valid json {{{", false, &server, &session_id, &mgr);
 
     // Assert — 不 panic，返回 200 + SSE（内容是 error JSON-RPC）
     assert!(result.is_ok());
@@ -435,7 +438,7 @@ fn build_sse_response_empty_body_does_not_panic() {
     let session_id = mgr.create();
     let server = make_server();
 
-    let result = build_sse_response("", false, &server, &session_id);
+    let result = build_sse_response("", false, &server, &session_id, &mgr);
 
     assert!(result.is_ok());
     let resp = result.unwrap();
@@ -451,7 +454,7 @@ fn build_sse_response_batch_empty_array_returns_ok() {
     let session_id = mgr.create();
     let server = make_server();
 
-    let result = build_sse_response("[]", true, &server, &session_id);
+    let result = build_sse_response("[]", true, &server, &session_id, &mgr);
 
     assert!(result.is_ok());
     let resp = result.unwrap();
@@ -473,6 +476,7 @@ fn build_sse_response_batch_non_array_returns_error_in_sse() {
         true,
         &server,
         &session_id,
+        &mgr,
     );
 
     // Assert — handle_batch 对非数组 JSON 返回 parse error，但 SSE 包装不崩溃

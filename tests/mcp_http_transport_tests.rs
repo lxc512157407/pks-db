@@ -430,7 +430,7 @@ mod http_sse_tests {
         let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
 
         // Act
-        let response = build_sse_response(body_str, false, &server, &session_id).unwrap();
+        let response = build_sse_response(body_str, false, &server, &session_id, &sessions).unwrap();
 
         // Assert
         assert_eq!(response.status(), StatusCode::OK);
@@ -464,7 +464,7 @@ mod http_sse_tests {
         let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
 
         // Act
-        let response = build_sse_response(body_str, false, &server, fake_session_id).unwrap();
+        let response = build_sse_response(body_str, false, &server, fake_session_id, &SessionManager::new()).unwrap();
 
         // Assert
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -481,7 +481,7 @@ mod http_sse_tests {
         let body_str = r#"[{"jsonrpc":"2.0","method":"tools/list","id":1}]"#;
 
         // Act
-        let response = build_sse_response(body_str, true, &server, &session_id).unwrap();
+        let response = build_sse_response(body_str, true, &server, &session_id, &sessions).unwrap();
 
         // Assert
         assert_eq!(response.status(), StatusCode::OK);
@@ -505,7 +505,7 @@ mod http_sse_tests {
         let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
 
         // Act
-        let response = build_sse_response(body_str, false, &server, "").unwrap();
+        let response = build_sse_response(body_str, false, &server, "", &SessionManager::new()).unwrap();
 
         // Assert
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);

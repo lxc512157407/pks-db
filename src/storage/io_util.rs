@@ -55,10 +55,43 @@ pub fn pks_atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// 原子写入（流式版本）：write tmp → fsync tmp → rename → fsync 父目录。
+///
+/// 与 [`pks_atomic_write`] 相同的四步范式，但数据通过 `write_fn` 闭包流式写入
+/// （适用于 PAX 分块写入等无法一次性拿到完整 `&[u8]` 的场景）。
+/// 闭包接收 BufWriter，负责写入全部内容并 flush；fsync/rename 由本函数统一处理。
+pub fn pks_atomic_write_stream<F>(path: &Path, write_fn: F) -> std::io::Result<()>
+where
+    F: FnOnce(&mut std::io::BufWriter<File>) -> std::io::Result<()>,
+{
+    let tmp_path = atomic_tmp_path(path);
+    {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&tmp_path)?;
+        let mut w = std::io::BufWriter::new(file);
+        write_fn(&mut w)?;
+        w.flush()?;
+        // fsync 文件内容（rename 前必须确保数据落盘）
+        w.get_ref().sync_all()?;
+    }
+    // 原子 rename（同文件系统内目录项交换）
+    std::fs::rename(&tmp_path, path)?;
+    // fsync 父目录（Windows 上对目录是 no-op，Linux 上保证 rename 持久）
+    if let Some(parent) = path.parent() {
+        if let Ok(dir) = File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    Ok(())
+}
+
 /// 生成唯一 tmp 路径: 同目录 + 文件名嵌入 PID + ThreadId。
 ///
 /// 嵌入 PID + ThreadId 避免同进程多线程并发写入同一 tmp 文件覆盖碰撞。
-fn atomic_tmp_path(path: &Path) -> PathBuf {
+pub(crate) fn atomic_tmp_path(path: &Path) -> PathBuf {
     let pid = std::process::id();
     let tid_hash = format!("{:?}", std::thread::current().id())
         .bytes()

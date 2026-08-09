@@ -251,26 +251,55 @@ impl MonitoringSystem {
 
     /// 记录查询完成
     pub fn record_query(&self, query_type: &str, success: bool, latency_us: u64) {
+        self.record_query_detailed(query_type, success, latency_us, None, "");
+    }
+
+    /// 记录查询完成（带 trace_id + table，P1 #4 全链路可观测性）。
+    ///
+    /// 在 `record_query` 基础上增加：
+    /// - `trace_id`：请求级追踪 ID，写入结构化日志供跨行关联。
+    /// - `table`：操作的目标表名。
+    /// - 慢查询检测：latency 超过 `slow_query_threshold_ms` 时以 WARN 级别记录。
+    pub fn record_query_detailed(
+        &self,
+        query_type: &str,
+        success: bool,
+        latency_us: u64,
+        trace_id: Option<&str>,
+        table: &str,
+    ) {
+        // 性能指标收集（受 enable_performance 门控）
         if self.config.enable_performance {
             self.performance
                 .record_query(query_type, success, latency_us);
+        }
 
-            // 记录到结构化日志
-            if let Some(ref logger) = self.logger {
-                logger.log_query(query_type, success, latency_us);
-            }
+        // 结构化日志：独立于性能标志——只要 logger 存在就记录。
+        // 原实现把日志调用嵌在 enable_performance 块内，导致
+        // enable_logging=true + enable_performance=false 时查询日志静默丢失。
+        if let Some(ref logger) = self.logger {
+            let is_slow = latency_us >= self.config.slow_query_threshold_ms * 1000;
+            logger.log_query_with_trace(
+                query_type,
+                success,
+                latency_us,
+                trace_id,
+                table,
+                is_slow,
+            );
         }
     }
 
     /// 记录缓存命中
     pub fn record_cache_hit(&self, cache_type: &str, hit: bool) {
+        // 性能指标收集（受 enable_cache 门控）
         if self.config.enable_cache {
             self.performance.record_cache_hit(cache_type, hit);
+        }
 
-            // 记录到结构化日志
-            if let Some(ref logger) = self.logger {
-                logger.log_cache_access(cache_type, hit);
-            }
+        // 结构化日志：独立于缓存标志——只要 logger 存在就记录。
+        if let Some(ref logger) = self.logger {
+            logger.log_cache_access(cache_type, hit);
         }
     }
 
@@ -352,7 +381,11 @@ impl MonitoringSystem {
         output.push_str(&format!("pks_query_errors_total {}\n\n", perf.total_errors));
 
         output.push_str("# HELP pks_query_latency_seconds Query latency in seconds\n");
-        output.push_str("# TYPE pks_query_latency_seconds histogram\n");
+        // 用 summary 而非 histogram：我们存储的是预计算百分位数（quantile），
+        // 不是直方图桶（bucket）。histogram 需要 `{le="..."}` + `_bucket` 后缀，
+        // summary 需要 `{quantile="0.5"}` 小数标签。原 `# TYPE ... histogram`
+        // + `{percentile="P{}"}` 两者都不是，histogram_quantile() 无法消费。
+        output.push_str("# TYPE pks_query_latency_seconds summary\n");
         output.push_str(&format!(
             "pks_query_latency_seconds_sum {}\n",
             perf.total_latency_us as f64 / 1_000_000.0
@@ -362,13 +395,12 @@ impl MonitoringSystem {
             perf.total_queries
         ));
 
-        // 延迟百分位数
+        // 延迟百分位数（summary quantile 标签用小数，如 quantile="0.5"）
         for (percentile, value) in perf.latency_percentiles.iter() {
-            let label = (percentile * 100.0) as u64;
             let value_as_sec = (*value as f64) / 1_000_000.0;
             output.push_str(&format!(
-                "pks_query_latency_seconds{{percentile=\"P{}\"}} {}\n",
-                label, value_as_sec
+                "pks_query_latency_seconds{{quantile=\"{}\"}} {}\n",
+                percentile, value_as_sec
             ));
         }
 

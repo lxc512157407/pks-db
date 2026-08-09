@@ -19,7 +19,22 @@ use std::collections::HashMap;
 
 impl DsqpExecutor {
     /// 执行插入操作（批量优化）
+    ///
+    /// 取表写锁（PK TOCTOU 保护：把 PK 存在性检查与批量写入纳入同一临界区），
+    /// 然后委托给 [`execute_insert_locked`]。显式事务下锁持久持有到 COMMIT/ROLLBACK；
+    /// 自动提交下语句级释放。
     pub fn execute_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let _pk_write_guard =
+            self.acquire_write_lock(&req.table, req.transaction_id())?;
+        self.execute_insert_locked(req)
+    }
+
+    /// [`execute_insert`] 的已持锁版本（假定调用方已取表写锁）。
+    ///
+    /// 供 [`execute_upsert`] 复用：upsert 入口已取表写锁覆盖 update+insert 两分支，
+    /// 直接调本方法避免自动提交（`txn_id=None`）下重入 `acquire_write_lock` 导致自死锁
+    /// ——`acquire_write_lock` 的重入跳过仅覆盖显式事务 `Some(tid)`，不覆盖 `None`。
+    fn execute_insert_locked(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let rows = req.data_array();
         if rows.is_empty() {
             return Ok(DsqpResponse::ok("insert", &req.table, vec![], Some(0)));
@@ -43,12 +58,7 @@ impl DsqpExecutor {
             .get_entity(&req.table)
             .and_then(|e| e.primary_key().map(|f| f.name.clone()));
 
-        // PK TOCTOU 修复：取表写锁，把 PK 存在性检查（check）与批量写入（write）
-        // 纳入同一临界区，消除并发插入相同主键时的 check-then-write 竞态
-        // （否则两并发请求都通过 check 后各自写入，存储覆盖语义导致静默数据丢失）。
-        // 显式事务下锁持久持有到 COMMIT/ROLLBACK；自动提交下语句级释放。
-        let _pk_write_guard =
-            self.acquire_write_lock(&req.table, req.transaction_id())?;
+        // 调用方已持表写锁（execute_insert / execute_upsert 入口取锁）。
 
         // 批量生成 key 和构建 values
         let mut results = Vec::with_capacity(rows.len());
@@ -202,7 +212,8 @@ impl DsqpExecutor {
     /// 执行 Upsert 操作（主键点查短路优化）
     pub fn execute_upsert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // PK TOCTOU 修复：upsert 的 update 分支（read-existing → write）与 insert 分支
-        // 都需表写锁保护。在入口取锁，覆盖两分支；execute_insert 内部重入会自跳过。
+        // 都需表写锁保护。在入口取锁，覆盖两分支；insert 分支调 execute_insert_locked
+        // 复用已持锁（不能调 execute_insert——自动提交下重入 acquire_write_lock 会自死锁）。
         let _upsert_write_guard =
             self.acquire_write_lock(&req.table, req.transaction_id())?;
         let filters = self.extract_table_filters(&req.filters, &req.table);
@@ -221,7 +232,7 @@ impl DsqpExecutor {
         };
 
         let result = if existing.is_empty() {
-            let insert_resp = self.execute_insert(req)?;
+            let insert_resp = self.execute_insert_locked(req)?;
             let mut data = insert_resp.data;
             for row in &mut data {
                 row.insert("upsert_action".into(), json!("inserted"));

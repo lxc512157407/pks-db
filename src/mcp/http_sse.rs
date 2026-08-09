@@ -19,15 +19,18 @@ use hyper::{Response, StatusCode};
 /// 响应 Content-Type 为 text/event-stream，包含 Mcp-Session-Id header。
 ///
 /// H82 修复：校验 session_id 是否存在于 SESSIONS 中，防止 SSE 连接劫持。
+///
+/// ⚠️ 必须传入调用方持有的共享 `sessions` 引用，而不是 `SessionManager::new()` ——
+/// 后者构造空实例，`has()` 恒 false，导致所有 SSE 请求对已认证用户返回 401。
 pub fn build_sse_response(
     body_str: &str,
     is_batch: bool,
     server: &McpServer,
     session_id: &str,
+    sessions: &super::http_session::SessionManager,
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    // H82: 校验 session 是否有效
-    let session_mgr = super::http_session::SessionManager::new();
-    if !session_mgr.has(session_id) {
+    // H82: 校验 session 是否有效（用调用方传入的共享 sessions 实例）
+    if !sessions.has(session_id) {
         return Ok(Response::builder()
             .status(StatusCode::UNAUTHORIZED)
             .header("Content-Type", "application/json")

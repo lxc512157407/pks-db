@@ -103,25 +103,20 @@ pub fn flush_table_to_file_with(
         }
     }
 
-    let file = File::create(path)?;
-    let mut w = BufWriter::new(file);
-
-    write_header(&mut w, table, field_names)?;
-    write_field_names(&mut w, field_names)?;
-
-    for block in &table.blocks {
-        write_pax_block_with(&mut w, block, algo)?;
-    }
-
-    w.flush()?;
-    // 18-🔴-1: 仅 flush 只把 BufWriter 内部缓冲推到 File handle，不保证落盘。
-    // checkpoint 路径在此之后会 wal.checkpoint() 轮转 WAL（fsync 并 rename 为 .wal.old），
-    // 若不先 fsync 数据文件，崩溃落在「页缓存未落盘 + WAL 已轮转」之间，
-    // 重启时 load_table_from_file 读到撕裂的 .pax 而 WAL 不再重放 → 检查点数据丢失。
-    // 必须 fsync 数据 + 父目录，且在 wal.checkpoint() 之前完成。
-    w.get_ref().sync_all()?;
-    sync_parent_dir(path);
-    Ok(())
+    // 18-🔴-1 原子写：复用 io_util::pks_atomic_write_stream（write tmp → fsync →
+    // rename → fsync 父目录，tmp 路径嵌入 PID+TID 避免并发碰撞）。
+    // 原实现直接 File::create(path) 会立即把现有文件截断为 0 字节，若写入过程中
+    // 崩溃 → 目标路径留下 0 字节/torn 文件，重启时 load_table_from_file 读到损坏数据
+    // 而 WAL 可能已轮转不再重放 → 检查点数据丢失。临时文件 + rename 保证目标路径
+    // 要么是完整的旧文件、要么是完整的新文件，绝不出现中间态。
+    crate::storage::io_util::pks_atomic_write_stream(path, |w| {
+        write_header(w, table, field_names)?;
+        write_field_names(w, field_names)?;
+        for block in &table.blocks {
+            write_pax_block_with(w, block, algo)?;
+        }
+        Ok(())
+    })
 }
 
 /// 同步父目录，保证文件 create/rename 的目录项更新落盘（POSIX 耐久性要求）。

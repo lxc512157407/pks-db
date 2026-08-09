@@ -5,7 +5,6 @@ use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
 use crate::plugin::PluginRegistry;
 use crate::protocol::DsqpRequest;
-use crate::storage::pipeline_core::builder::PipelineBuilder;
 use crate::storage::pks_backend::StorageBackend;
 use crate::storage::table::TableHandle;
 use crate::storage::ttl::TtlManager;
@@ -38,6 +37,14 @@ pub struct PksDb {
     ///
     /// 与 entity_graph 同源，由 PksDb 持有共享 Arc，所有衍生 executor 注入同一份引用。
     relation_graph: Arc<RelationGraph>,
+    /// Schema 变更锁（实例级互斥）。
+    ///
+    /// 序列化 create_table / drop_table / clear_all_schemas 等 DDL 操作，
+    /// 防止并发 schema 变更导致 entity_graph 与 relation_graph 分歧（TOCTOU）：
+    /// register_entity 是「DashMap.insert + relation_graph.register」组合操作，
+    /// 两步之间若插入并发的 remove_entity，会导致两图状态不一致。
+    /// 读取 schema（get_entity / list_entities）走 DashMap 无锁读，不受影响。
+    schema_lock: Arc<parking_lot::Mutex<()>>,
     /// 向量索引持久化目录（open_path 时设置）
     persist_dir: Option<std::path::PathBuf>,
     /// 插件注册中心（Plan 6 插件化架构）
@@ -100,13 +107,21 @@ impl PksDb {
         role_registry: Option<Arc<crate::auth::rbac::RoleRegistry>>,
         hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
     ) -> PksResult<Self> {
-        Self::validate_pipeline_components()?;
         let entity_graph = Arc::new(dashmap::DashMap::new());
         let relation_graph = Arc::new(RelationGraph::new());
         // P4.R1：把 entity_graph 注入到 storage 后端，使其与 PksDb 共享同一份注册表。
         // 这样 create_table 写入的 schema 在 storage 层的 get_field_names /
         // deserialize_row_with_graph 查询中可见，修复 entity_graph 不同步问题。
         storage.inject_entity_graph(Arc::clone(&entity_graph));
+        // 下一代 Region 架构：从 BitcaskBackend 提取 RegionManager 视图，注入 executor
+        // 供 planner_core::plan() 做 ZoneMap/Bloom 裁剪（Breaking Change 入口）。
+        let region_mgr = storage
+            .as_any()
+            .downcast_ref::<crate::storage::bitcask_backend::open::BitcaskBackend>()
+            .map(|bb| {
+                let bitcask_metas = bb.engine.regions.region_metas();
+                Arc::new(crate::storage::region::RegionManager::from_bitcask_metas(bitcask_metas))
+            });
         // F6: 创建唯一的实例级 CacheManager，同时注入 executor 与 PksDb，
         // 确保主执行器与衍生执行器（async/backup/restore）共享同一份结果缓存。
         let cache_manager = Arc::new(CacheManager::with_defaults());
@@ -128,6 +143,7 @@ impl PksDb {
         let executor = DsqpExecutor::new(Arc::clone(&storage))
             .with_entity_graph(Arc::clone(&entity_graph))
             .with_relation_graph(Arc::clone(&relation_graph))
+            .with_region_manager(region_mgr)
             .with_cache_manager(Arc::clone(&cache_manager))
             .with_ttl_manager(Arc::clone(&ttl_manager))
             .with_audit_manager(audit_manager);
@@ -152,6 +168,7 @@ impl PksDb {
             executor,
             entity_graph,
             relation_graph,
+            schema_lock: Arc::new(parking_lot::Mutex::new(())),
             persist_dir,
             registry,
             config_holder: config_holder::ConfigHolder::default(),
@@ -177,14 +194,6 @@ impl PksDb {
             compute_node,
             hook_registry,
         })
-    }
-
-    fn validate_pipeline_components() -> PksResult<()> {
-        let core = Box::new(crate::storage::pax_backend::core::PaxCore::new());
-        let pipeline = PipelineBuilder::new().with_in_memory_wal().build(core);
-        crate::storage::core::StorageCore::put_raw(&pipeline, b"__startup_probe__", b"ok")?;
-        let _ = crate::storage::core::StorageCore::get_raw(&pipeline, b"__startup_probe__")?;
-        Ok(())
     }
 
     /// 创建内存数据库（自研 Bitcask 引擎）
@@ -395,6 +404,9 @@ impl PksDb {
     }
 
     pub fn create_table(&self, entity: EntityDef) -> PksResult<()> {
+        // Schema 变更锁：序列化 DDL 操作，防止并发 create/drop 导致
+        // entity_graph 与 relation_graph 分歧（register_entity 是组合操作）。
+        let _schema_guard = self.schema_lock.lock();
         // 硬化：表名路径遍历校验（在进入存储层前拦截）。
         // 表名会进入 format!("{}.pax", name) 等路径拼接（见 pax_backend/mod.rs），
         // 含 ../ 或 / 会跨目录读写。PaxBackend::create_table 有同等校验（defense-in-depth）。
@@ -460,6 +472,8 @@ impl PksDb {
     /// P4.R1：删除 entity_graph 和 relation_graph 中的记录，
     /// 同时更新 entity_graph.json，reopen 后不会重现。
     pub fn drop_table(&self, table: &str) -> PksResult<()> {
+        // Schema 变更锁：序列化 DDL 操作（与 create_table 互斥）。
+        let _schema_guard = self.schema_lock.lock();
         // Bug 修复: 检查表是否存在，删除不存在的表应该返回错误
         if !self.entity_graph.contains_key(table) {
             return Err(crate::error::PksError::TableNotFound(table.to_string()));
@@ -511,6 +525,8 @@ impl PksDb {
     /// 注意：此操作不可逆，调用前必须确认不再需要这些 schema。
     /// 仅清理 schema 定义，不清理表数据（数据由 storage 层独立管理）。
     pub fn clear_all_schemas(&self) {
+        // Schema 变更锁：序列化 DDL 操作（与 create/drop 互斥）。
+        let _schema_guard = self.schema_lock.lock();
         // 清空内存注册表（entity_graph + relation_graph）
         // 清空内存注册表（entity_graph + relation_graph）
         // 不可变表保护（第三层防御）：保留 __audit_log 等不可变系统表的 schema 注册，

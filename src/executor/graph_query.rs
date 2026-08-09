@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use crate::error::{PksError, PksResult};
 use crate::protocol::response_error_code::DsqpErrorCode;
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::graph_store::{format_results, parse_cypher};
+use crate::storage::graph_store::parse_cypher;
 
 use super::state::DsqpExecutor;
 
@@ -60,7 +60,6 @@ impl DsqpExecutor {
 
         let store = graph.graph();
         let results = store.match_pattern(&pattern);
-        let formatted = format_results(&results, &pattern.returns);
 
         let data: Vec<HashMap<String, Value>> = results
             .iter()
@@ -84,7 +83,7 @@ impl DsqpExecutor {
             total: Some(count as u64),
             operation: "graph_match".into(),
             table: req.table.clone(),
-            error: Some(format!("匹配 {} 行\n{}", count, formatted)),
+            error: None,
             error_code: None,
             ..Default::default()
         })
@@ -169,7 +168,7 @@ impl DsqpExecutor {
             total: Some(count as u64),
             operation: "graph_khop".into(),
             table: req.table.clone(),
-            error: Some(format!("从 '{}' 展开 {} 跳，到达 {} 个节点", node, k, count)),
+            error: None,
             error_code: None,
             ..Default::default()
         })
@@ -270,12 +269,7 @@ impl DsqpExecutor {
                     total: Some(1),
                     operation: "graph_shortest_path".into(),
                     table: req.table.clone(),
-                    error: Some(format!(
-                        "最短路径：{} → {}（{} 跳）",
-                        src,
-                        dst,
-                        vids.len().saturating_sub(1)
-                    )),
+                    error: None,
                     error_code: None,
                     ..Default::default()
                 })
@@ -355,7 +349,7 @@ impl DsqpExecutor {
             total: Some(count as u64),
             operation: "graph_pagerank".into(),
             table: req.table.clone(),
-            error: Some(format!("PageRank Top-{}（{} 次迭代）", count, max_iter)),
+            error: None,
             error_code: None,
             ..Default::default()
         })
