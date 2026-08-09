@@ -7,20 +7,36 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 /// 简化的直方图实现
+///
+/// # 窗口语义（#14 文档化，消费方务必注意）
+///
+/// 本直方图的统计量分属**两种不同的时间窗口**，混用会得出错误结论：
+///
+/// | 统计量 | 窗口 | 数据源 | 说明 |
+/// |--------|------|--------|------|
+/// | [`percentile`](Self::percentile) / [`mean`](Self::mean) | **滑动窗口**（最近 `max_samples` 个样本） | `values` 环形缓冲（`record` 满后循环覆盖旧值） | 只反映近期趋势，遗忘早期数据 |
+/// | [`max`](Self::max) / [`min`](Self::min) / [`sample_count`](Self::sample_count) | **全生命周期**（自 `new`/`clear` 起） | 原子计数器（`fetch_max`/`fetch_min`/`fetch_add` 只单调推进） | 累积极值与总计数，永不回退 |
+///
+/// 例如 `sample_count` 可能远大于 `values.len()`（前者统计全部记录，后者只留最近 `max_samples` 个）。
+/// 消费方若需"近窗口的 max/min"，应从 `percentile(1.0)` 或遍历 `values` 自行计算，
+/// 而非调用这里的 `max()`/`min()`（那是全生命周期值）。
 #[derive(Debug)]
 pub struct Histogram {
     /// 名称
     #[allow(dead_code)]
     name: String,
-    /// 观察值列表（简化实现，实际应使用更高效的算法）
+    /// 观察值列表（**滑动窗口**：满 `max_samples` 后循环覆盖旧值，仅保留最近 N 个样本）。
+    /// `percentile`/`mean` 基于此缓冲计算。
     values: Arc<RwLock<Vec<Duration>>>,
-    /// 采样计数
+    /// 采样计数（**全生命周期**：`fetch_add` 只增，覆盖旧值不回退）。
     sample_count: AtomicU64,
-    /// 最大样本数（避免内存溢出）
+    /// 最大样本数（滑动窗口容量，避免内存无限增长）
     max_samples: usize,
-    /// 记录的最大值（纳秒，原子操作，O(1) 读取）
+    /// 记录的最大值（**全生命周期**，纳秒，`fetch_max` 原子单调推进，O(1) 读取）。
     max_ns: AtomicU64,
-    /// 记录的最小值（纳秒，原子操作，O(1) 读取）
+    /// 记录的最小值（**全生命周期**，纳秒，`fetch_min` 原子单调推进，O(1) 读取）。
+    /// 注意：`min` 一旦记录了某小值，即使该样本被环形覆盖移出窗口也不会抬高
+    /// （`fetch_min` 只会取更小值）——这是全生命周期极值的固有特性。
     min_ns: AtomicU64,
 }
 
@@ -56,7 +72,7 @@ impl Histogram {
         }
     }
 
-    /// 计算百分位数
+    /// 计算百分位数（基于**滑动窗口** `values`：仅最近 `max_samples` 个样本，非全生命周期）。
     pub fn percentile(&self, percentile: f64) -> Option<Duration> {
         if let Ok(values) = self.values.read() {
             if values.is_empty() {
@@ -73,12 +89,13 @@ impl Histogram {
         }
     }
 
-    /// 获取样本数量
+    /// 获取样本数量（**全生命周期**：自 `new`/`clear` 起累计，非当前窗口大小；
+    /// 当前窗口大小用 `values.len()` 衡量）。
     pub fn sample_count(&self) -> u64 {
         self.sample_count.load(Ordering::Relaxed)
     }
 
-    /// 获取记录的最大值（O(1)，原子读取）
+    /// 获取记录的最大值（**全生命周期**极值，O(1) 原子读取；非滑动窗口的 max）。
     pub fn max(&self) -> Option<Duration> {
         let ns = self.max_ns.load(Ordering::Relaxed);
         if ns == 0 || self.sample_count() == 0 {
@@ -88,7 +105,7 @@ impl Histogram {
         }
     }
 
-    /// 获取记录的最小值（O(1)，原子读取）
+    /// 获取记录的最小值（**全生命周期**极值，O(1) 原子读取；非滑动窗口的 min）。
     pub fn min(&self) -> Option<Duration> {
         let ns = self.min_ns.load(Ordering::Relaxed);
         if ns == u64::MAX || self.sample_count() == 0 {
@@ -98,7 +115,7 @@ impl Histogram {
         }
     }
 
-    /// 计算平均值（需遍历缓冲区，O(n)）
+    /// 计算平均值（基于**滑动窗口** `values`：需遍历缓冲区 O(n)，仅最近 `max_samples` 个样本）。
     pub fn mean(&self) -> Option<Duration> {
         if let Ok(values) = self.values.read() {
             if values.is_empty() {

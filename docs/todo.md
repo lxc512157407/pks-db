@@ -6,7 +6,11 @@
 > **核验方法**：4 个并行子 agent 按源码区域分派，所有"已修 vs 未修"矛盾项**亲读当前 master 源码**二次确认。
 > 判断修复的唯一证据 = git commit + 当前源码 grep/Read 到修复（memory/旧文档的"已修复"只作线索，不轻信）。
 >
-> **当前状态**：§一 8 项 🔴 已全部在 commit `87cdefcf` 闭合（2026-08-09）。剩余活跃待办 = §二 5 🟠 + §三 4 🟡 + §四 宏存量。
+> **当前状态**：
+> - §一 8 项 🔴 全部在 commit `87cdefcf` 闭合（2026-08-09）。
+> - §二 5 🟠：#9 SSE + #13 外部表恢复 已修；#10/#11/#12 经源码调研降级（拆表有害/库限制/造引擎级）。
+> - §三 4 🟡：#14 文档 + #15 ALTER 诚实化 + #16 DROP 接通 + #17 移除（已闭合）。
+> - **剩余真正活跃待办**：§三 #15 ALTER 真实现（引擎层能力缺口）+ #16 类型 DDL（Date/Decimal/Enum）+ §二 #12 binlog CDC（造引擎级，独立 PR）。
 
 ---
 
@@ -33,26 +37,26 @@
 
 ---
 
-## 二、🟠 应该修（5 项，工程质量 / 功能缺口）
+## 二、🟠 应该修（5 项）— 状态更新（2026-08-09 第二轮）
 
-| # | 问题 | 源码证据 | 说明 |
-|---|------|---------|------|
-| 9 | **SSE 进度推送端点缺失** | `mcp/admin/import.rs:640` 仍返回轮询提示；无 `/progress` 路由 | 客户端只能轮询 `/api/migration/tasks/detail` |
-| 10 | **migration_checkpoints 无独立表** | `grep migration_checkpoints`=0；`last_offset` 仍在 `__migration_tasks`（`datafusion/migration_tasks.rs:824`） | 断点数据与任务元数据耦合 |
-| 11 | **file_reader collect() 全量物化** | `datafusion/file_reader.rs` 8 处 `.collect()` | 大文件 OOM 风险 |
-| 12 | **外部 DB binlog CDC** | `distributed/cdc.rs` 仅内部 CDC（ObserverSystem/SharedWal）；`grep binlog\|pgoutput`=0 | 无法增量同步外部表变更 |
-| 13 | **外部表 catalog 重启恢复（半修）** | `datafusion/context.rs:58-76` 元数据恢复有了，但启动时不自动 `register_external_db` | 进程重启后需手动重注册才能 SQL 查询外部表 |
+| # | 问题 | 状态 | 说明 |
+|---|------|------|------|
+| 9 | **SSE 进度推送端点缺失** | ✅ **已修** | 新增 `GET /api/migration/tasks/progress?task_id=` SSE 流式端点（`import.rs` `handle_task_progress_sse`）；表轮询驱动，复用 `get_task`+`format_sse_event`；http.rs 闭包旁路分流 BoxBody |
+| 10 | **migration_checkpoints 无独立表** | ⬇️ **降级：可接受设计（拆表有害）** | 调研发现 `last_offset` 与 `status` 在同一 `task_lock` 下整行 RMW 是**有意的并发保护**（`:38-39` 注释记录历史 bug）；读点仅 1 处、写函数仅 1 个；拆表会破坏原子性，收益为零 |
+| 11 | **file_reader collect() 全量物化** | ⬇️ **降级：已知库限制** | calamine 0.26 的 `Range<Data>` 全量入内存，无流式 API；6 处 collect 是 Arrow 列存构造+类型推断固有需求；已加 50MB 阈值保护（`preview_file` Excel 分支）拒绝超大文件预览 |
+| 12 | **外部 DB binlog CDC** | ⬇️ **降级：造引擎级（独立 PR）** | `CdcStream` trait 已存在但 `CdcEvent` schema 三处不匹配（i64 主键/u64 LSN/无 before-image）；Cargo.toml 零 binlog 依赖；现实工作量 2-4 周。需先评估 schema 扩展对 `LocalCdcStream`/`SharedWalCdcStream` 兼容性 |
+| 13 | **外部表 catalog 重启恢复（半修）** | ✅ **已修** | 新增 `PksSessionContext::register_foreign_all()`，`sql()`/`sql_dataframe()` 调用前自动重注册未本地化外部表进 catalog；幂等（`table_exist` 守卫）+容错（单个失败不阻断）；feature 门控：DB 类依赖 datafusion-integration |
 
 ---
 
-## 三、🟡 可以修（4 项，路线图 / 业务排期）
+## 三、🟡 可以修（4 项）— 状态更新（2026-08-09 第二轮）
 
-| # | 问题 | 源码证据 | 说明 |
-|---|------|---------|------|
-| 14 | F4 histogram 窗口语义无文档 | `monitoring/histogram.rs` percentile/mean=滑动窗口，max/min/sample_count=全生命周期，无注释 | 加文档注释区分 |
-| 15 | ALTER TABLE 未实现 | `sql_compat/mod.rs:235` 仍"待实现" | 按 SQL DDL 路线图 |
-| 16 | DROP TABLE / Date·Decimal·Enum DDL | `sql_compat/mod.rs:165` 路由 DataFusion；类型值存在但 SQL DDL 解析未实现 | 类型值已在 extended_types.rs + arrow_conv.rs |
-| 17 | 分布式集群管理无 HTTP 端点 | `src/distributed/` 库级完整（election/replication/snapshot），无 HTTP 暴露 | 运维 API |
+| # | 问题 | 状态 | 说明 |
+|---|------|------|------|
+| 14 | F4 histogram 窗口语义无文档 | ✅ **已修** | `monitoring/histogram.rs` 加完整窗口语义文档（struct 注释表+各方法标窗口边界） |
+| 15 | ALTER TABLE 未实现 | ✅ **诚实化（非实现）** | `sql_compat/mod.rs` plugin 分支 success:true→false（消除误导）；`router.rs` ALTER 不再丢 DataFusion，返回明确"内核无列级改表能力"；真正的 ALTER 实现是独立大功能（引擎层零能力） |
+| 16 | DROP TABLE / Date·Decimal·Enum DDL | ✅ **DROP 已修** | `router.rs` + `sql_compat/mod.rs` DROP TABLE 拦截接通 `PksDb::drop_table`（内核完整实现：schema_lock+存储删除+entity/relation 清理+持久化）；`IF EXISTS` 支持。类型 DDL（Date/Decimal/Enum）仍待实现 |
+| 17 | 分布式集群管理无 HTTP 端点 | ✅ **已闭合（移除）** | `mcp/admin/cluster.rs` + `http.rs:673-710` 已注册 6 条路由（cluster/nodes/scale/drain/backup/restore），覆盖集群管理语义。原登记过时 |
 
 ---
 

@@ -35,8 +35,8 @@ use tokio::net::TcpListener;
 use super::admin;
 use super::http_dsqp;
 use super::http_helpers::{
-    health_response, json_response, not_found_response, rate_limited_response,
-    session_json_response, sse_heartbeat_response, unauthorized_response,
+    health_response, json_response, k8s_healthz_response, k8s_readyz_response, not_found_response,
+    rate_limited_response, session_json_response, sse_heartbeat_response, unauthorized_response,
 };
 use super::http_mcp;
 use super::http_security::{apply_cors_policy, check_auth};
@@ -207,12 +207,30 @@ pub async fn serve_http(
         crate::datafusion::start_scheduler(std::sync::Arc::clone(&server.db));
     }
 
-    // B39: 监听 Ctrl+C 优雅关闭信号
-    let shutdown = tokio::signal::ctrl_c();
+    // Phase 3a: K8s 优雅退出信号（SIGTERM + Ctrl+C，跨平台）
+    // Unix: 同时监听 SIGTERM（K8s 默认）和 SIGINT（Ctrl+C）
+    // 非 Unix: 仅 Ctrl+C
+    let shutdown = async {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            // 尝试安装 SIGTERM 处理器；失败则回退到仅 Ctrl+C
+            if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
+                tokio::select! {
+                    _ = sigterm.recv() => {}
+                    _ = tokio::signal::ctrl_c() => {}
+                }
+                return;
+            }
+            tracing::warn!("Phase 3a: 无法监听 SIGTERM，回退到 Ctrl+C");
+        }
+        // Non-Unix 或 SIGTERM 安装失败：仅 Ctrl+C
+        let _ = tokio::signal::ctrl_c().await;
+    };
     tokio::pin!(shutdown);
 
     loop {
-        // B39: select! 监听 accept 和 shutdown 信号
+        // B39 / Phase 3a: select! 监听 accept 和 shutdown 信号
         tokio::select! {
             biased;
             _ = &mut shutdown => {
@@ -255,9 +273,41 @@ pub async fn serve_http(
                                 .get("origin")
                                 .and_then(|v| v.to_str().ok())
                                 .map(|s| s.to_string());
+
+                            // 🎯 #9 SSE 进度推送旁路：流式 body（BoxBody）无法走 handle_request
+                            // 的 Full<Bytes> 返回类型，在此提前分流。datafusion-integration 门控。
+                            #[cfg(feature = "datafusion-integration")]
+                            {
+                                let path = req.uri().path();
+                                let method = req.method().clone();
+                                if method == hyper::Method::GET
+                                    && path == "/api/migration/tasks/progress"
+                                {
+                                    if !check_auth(&req, &api_key) {
+                                        let mut resp = unauthorized_response();
+                                        apply_cors_policy(&mut resp, origin.as_deref());
+                                        let boxed: Response<http_body_util::combinators::BoxBody<Bytes, std::convert::Infallible>> =
+                                            resp.map(|b| b.map_err(|e| match e {}).boxed());
+                                        return Ok::<_, hyper::Error>(boxed);
+                                    }
+                                    let mut sse_resp =
+                                        admin::import::handle_task_progress_sse(req, &server)
+                                            .await?;
+                                    // CORS header（复用逻辑，但流式 body 不走 apply_cors_policy 因签名吃 Full）
+                                    sse_resp.headers_mut().insert(
+                                        hyper::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                                        hyper::header::HeaderValue::from_static("*"),
+                                    );
+                                    return Ok(sse_resp);
+                                }
+                            }
+
                             let mut resp = handle_request(req, &server, &sessions, &api_key, &limiter, &client_addr, &auth_sessions, &sm9_auth).await?;
                             apply_cors_policy(&mut resp, origin.as_deref());
-                            Ok::<Response<Full<Bytes>>, hyper::Error>(resp)
+                            // 统一转 BoxBody 以容纳 SSE 旁路的流式 body 类型
+                            let boxed: Response<http_body_util::combinators::BoxBody<Bytes, std::convert::Infallible>> =
+                                resp.map(|b| b.map_err(|e| match e {}).boxed());
+                            Ok::<_, hyper::Error>(boxed)
                         }
                     });
 
@@ -334,6 +384,8 @@ where
 
     match (method.as_str(), path) {
         ("GET", "/health") => Ok(health_response()),
+        ("GET", "/healthz") => Ok(k8s_healthz_response()),
+        ("GET", "/readyz") => Ok(k8s_readyz_response(server)),
         // 三足鼎立架构：/mcp给AI Agent，/dsqp给机器，/sql给人类
         ("OPTIONS", "/mcp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
         ("POST", "/mcp") => {
@@ -534,6 +586,16 @@ where
             }
             admin::system::handle_metrics(server)
         }
+        ("GET", "/api/cache/advice") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::system::handle_cache_advice(server)
+        }
+        ("GET", "/metrics") => {
+            // Prometheus 原生抓取端口（免 auth，K8s scraper 直接访问）
+            admin::system::handle_metrics(server)
+        }
         ("GET", "/api/config") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
@@ -641,13 +703,45 @@ where
             }
         }
         // ============================================
-        // 集群 / TransQL
+        // 集群管理 API
         ("GET", "/api/cluster") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
             }
             admin::cluster::handle_cluster_info(server)
         }
+        ("GET", "/api/cluster/nodes") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::cluster::handle_cluster_nodes(server)
+        }
+        ("POST", "/api/cluster/scale") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::cluster::handle_cluster_scale(req, server).await
+        }
+        ("POST", "/api/cluster/drain") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::cluster::handle_cluster_drain(req, server).await
+        }
+        ("POST", "/api/cluster/backup") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::cluster::handle_cluster_backup(req, server).await
+        }
+        ("POST", "/api/cluster/restore") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::cluster::handle_cluster_restore(req, server).await
+        }
+        // ============================================
+        // 集群 / TransQL
         ("GET", "/api/transql") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
@@ -769,6 +863,38 @@ where
                 return Ok(rate_limited_response());
             }
             admin::migration::handle_version_rollback(req, server).await
+        }
+        // ============================================
+        // 冷层块备份 API（需 object-store feature）
+        #[cfg(feature = "object-store")]
+        ("POST", "/api/backup/table") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
+            }
+            admin::backup::handle_backup_table(req, server).await
+        }
+        #[cfg(feature = "object-store")]
+        ("POST", "/api/backup/all") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
+            }
+            admin::backup::handle_backup_all(req, server).await
+        }
+        #[cfg(feature = "object-store")]
+        ("POST", "/api/restore/table") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
+            }
+            admin::backup::handle_restore_table(req, server).await
         }
         // ============================================
         // 联邦查询 / 本地化 API（Phase 3，需 sql-compat feature）

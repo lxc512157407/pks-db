@@ -162,18 +162,45 @@ impl SqlCompatPlugin {
                 }
             }
 
-            // DROP TABLE - 路由到 DataFusion
-            Statement::Drop { .. } => {
-                // DDL 语句应该直接路由到 DataFusion（不是在 PKS-DB 层实现）
+            // DROP TABLE - 接通内核 PksDb::drop_table（#16 修复）。
+            // 内核 drop_table 完整实现：schema_lock + 不可变表保护 + 存储删除 +
+            // entity/relation 清理 + 缓存失效 + 持久化。原先返回 success:false 提示走
+            // DataFusion，但 DataFusion 路径同样删不了（PksTableProvider 无 drop 钩子）。
+            Statement::Drop {
+                object_type: sqlparser::ast::ObjectType::Table,
+                names,
+                if_exists,
+                ..
+            } => {
                 let execution_time = start.elapsed().as_micros() as u64;
-                SqlResponse {
-                    success: false,
-                    rows: vec![],
-                    message: Some(
-                        "DROP TABLE 应通过 DataFusion 执行（使用 datafusion-integration feature）"
-                            .into(),
-                    ),
-                    execution_time_us: Some(execution_time),
+                let mut last_err: Option<String> = None;
+                for name in names {
+                    let full = extract_object_name(&name);
+                    let table = full.rsplit_once('.').map(|(_, b)| b.to_string()).unwrap_or(full);
+                    match self.db.drop_table(&table) {
+                        Ok(()) => {}
+                        // IF EXISTS：表不存在时静默跳过（SQL 语义）
+                        Err(crate::error::PksError::TableNotFound(_)) if if_exists => {}
+                        Err(e) => {
+                            last_err = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+                if let Some(err) = last_err {
+                    SqlResponse {
+                        success: false,
+                        rows: vec![],
+                        message: Some(format!("DROP TABLE 失败: {err}")),
+                        execution_time_us: Some(execution_time),
+                    }
+                } else {
+                    SqlResponse {
+                        success: true,
+                        rows: vec![],
+                        message: Some("DROP TABLE 执行成功".into()),
+                        execution_time_us: Some(execution_time),
+                    }
                 }
             }
 
@@ -226,13 +253,16 @@ impl SqlCompatPlugin {
                 }
             }
 
-            // ALTER TABLE - 暂时简化处理
+            // ALTER TABLE - 引擎层零列级改表能力，诚实化报错（#15 修复）。
+            // 原先返回 success:true 会误导用户以为已生效。
             Statement::AlterTable { .. } => {
                 let execution_time = start.elapsed().as_micros() as u64;
                 SqlResponse {
-                    success: true,
+                    success: false,
                     rows: vec![],
-                    message: Some("ALTER TABLE 操作已接收（表修改功能待实现）".into()),
+                    message: Some(
+                        "ALTER TABLE 暂不支持：PKS-DB 内核尚无列级改表能力，请通过 DSQP schema API 管理表结构".into(),
+                    ),
                     execution_time_us: Some(execution_time),
                 }
             }

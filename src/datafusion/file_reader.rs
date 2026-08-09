@@ -339,6 +339,27 @@ pub async fn preview_file(
 ) -> PksResult<PreviewResult> {
     match format.to_lowercase().as_str() {
         "xlsx" | "xls" | "ods" => {
+            // ⚠️ Excel 全量物化是 calamine 0.26 的库限制（#11）：
+            // `open_workbook_auto` → `worksheet_range` 把整张 sheet 解码进内存的 `Range<Data>`，
+            // 无流式/惰性读盘 API。`build_excel_array` 的 6 处 collect 是 Arrow 列存构造 +
+            // 类型推断（需扫全列）的固有需求。Rust 生态无成熟流式 Excel 读库。
+            // 保护：超阈值的 Excel 拒绝预览（避免大文件 OOM），提示用户用导入而非预览。
+            const EXCEL_PREVIEW_MAX_BYTES: u64 = 50 * 1024 * 1024; // 50MB
+            let file_size = match std::fs::metadata(path) {
+                Ok(m) => m.len(),
+                Err(e) => {
+                    return Err(crate::error::PksError::StorageError(format!(
+                        "读取文件元数据失败: {e}"
+                    )))
+                }
+            };
+            if file_size > EXCEL_PREVIEW_MAX_BYTES {
+                return Err(crate::error::PksError::StorageError(format!(
+                    "Excel 预览限制 {EXCEL_PREVIEW_MAX_BYTES}MB（当前 {file_size} 字节）：\
+                     calamine 需全量读入内存（库限制），大文件请用 /api/import/execute 导入而非预览"
+                )));
+            }
+
             // Excel 无法下推 LIMIT，读全量后截取
             let batches = read_excel(ctx, path, None).await?;
             let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();

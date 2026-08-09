@@ -120,6 +120,61 @@ impl PksSessionContext {
         Ok(())
     }
 
+    /// 重注册 `foreign_tables` 中的外部表进 DataFusion catalog（#13 修复）。
+    ///
+    /// **背景**：`PksSessionContext::new` 从 `__foreign_tables` 恢复了外部表元数据到
+    /// `foreign_tables` DashMap，但**未调 `register_from_meta`** 注册进 DataFusion
+    /// SessionContext catalog。重启后元数据在内存、catalog 查不到 → SQL 报 "table not found"。
+    ///
+    /// 本方法补全这一步：遍历 `foreign_tables`，对**未本地化**的外部表（`localized=false`）
+    /// 调 `register_from_meta` 注册进 catalog。已本地化的表由 `register_all` 从
+    /// `entity_graph` 以 `pks_table` 名注册，不在此重复（避免 source_id/pks_table 名冲突）。
+    ///
+    /// **幂等**：`register_from_meta` → `register_external_file`/`register_external_db`
+    /// 内部调 `ctx.register_table`，DataFusion 对同名表会替换（"deregister+register"），
+    /// 反复调用安全。
+    ///
+    /// **容错**：单个外部表注册失败（如 DB 连不上、文件丢失）只记 `warn!` 不中断，
+    /// 避免一个外部源故障导致整个会话不可用（与 `register_external_db` 内部容错一致）。
+    ///
+    /// **feature 门控**：DB 类外部表的真注册依赖 `datafusion-integration` feature；
+    /// 关闭该 feature 时 `register_external_db` 只记元数据、catalog 不注册（文件类
+    /// CSV/Parquet/JSON 走 `register_external_file` 不受此限，可正常恢复）。
+    pub async fn register_foreign_all(&self) {
+        for entry in self.foreign_tables.iter() {
+            let name = entry.key().clone();
+            let meta = match entry.value().read() {
+                Ok(m) => m.clone(),
+                Err(_) => {
+                    tracing::warn!(table = %name, "外部表 meta 锁中毒，跳过重注册");
+                    continue;
+                }
+            };
+            // 已本地化：表已在 entity_graph，由 register_all 注册为 pks_table 名。
+            // 此处若以 source_id 重复注册会与 pks_table 产生同名冲突或语义混淆，跳过。
+            if meta.localized {
+                continue;
+            }
+            // 幂等守卫：catalog 已有同表名则跳过（与 register_all 同款 table_exist 检查）。
+            match self.ctx.table_exist(&meta.source_id) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(table = %name, error = %e, "table_exist 查询失败，跳过重注册");
+                    continue;
+                }
+            }
+            tracing::info!(table = %name, source_id = %meta.source_id, "重启恢复：重注册外部表进 catalog");
+            if let Err(e) = self.register_from_meta(&meta).await {
+                tracing::warn!(
+                    table = %name,
+                    error = %e,
+                    "外部表重注册失败（忽略，该表联邦查询暂不可用）"
+                );
+            }
+        }
+    }
+
     /// 执行 SQL，返回 Arrow `RecordBatch` 列表。
     ///
     /// 自动确保所有已建表注册进 DataFusion 后再执行。复杂查询（JOIN/子查询/聚合）由
@@ -129,6 +184,7 @@ impl PksSessionContext {
         sql: &str,
     ) -> datafusion::common::Result<Vec<datafusion::arrow::record_batch::RecordBatch>> {
         self.register_all()?;
+        self.register_foreign_all().await;
         let df = self.ctx.sql(sql).await?;
         df.collect().await
     }
@@ -142,6 +198,7 @@ impl PksSessionContext {
         sql: &str,
     ) -> datafusion::common::Result<datafusion::dataframe::DataFrame> {
         self.register_all()?;
+        self.register_foreign_all().await;
         self.ctx.sql(sql).await
     }
 

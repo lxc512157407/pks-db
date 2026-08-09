@@ -434,14 +434,47 @@ impl PksSqlRouter {
     ) -> Result<RouteResult, RouterError> {
         use sqlparser::ast::Statement;
 
-        // 🎯 DDL 语句直接路由到 DataFusion（CREATE INDEX / ALTER TABLE / DROP / TRUNCATE）
+        // 🎯 DDL 语句处理
         if let Some(stmt) = stmt {
+            // DROP TABLE → 接通内核 PksDb::drop_table（#16 修复）。内核 drop_table 完整实现：
+            // schema_lock + 不可变表保护 + 存储删除 + entity/relation 清理 + 缓存失效 + 持久化。
+            // 不走 DataFusion：PksTableProvider 无 drop 钩子，且 register_all 每次从
+            // entity_graph 重注册，DataFusion DROP 连会话内"消失"都维持不住，更不删存储数据。
+            if let Statement::Drop {
+                object_type: sqlparser::ast::ObjectType::Table,
+                names,
+                if_exists,
+                ..
+            } = stmt
+            {
+                for name in names {
+                    let table = leaf_name(&name);
+                    match self.db.drop_table(&table) {
+                        Ok(()) => {}
+                        // IF EXISTS：表不存在时静默跳过（SQL 语义）
+                        Err(crate::error::PksError::TableNotFound(_)) if *if_exists => {}
+                        Err(e) => return Err(RouterError::Dsqp(e)),
+                    }
+                }
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+
+            // ALTER TABLE → 明确报错（#15 修复）。引擎层零列级改表能力，原先丢给 DataFusion
+            // 只会静默失败或误导用户（sql_compat plugin 分支曾返回 success:true 空响应）。
+            // 诚实化：返回明确"不支持"，引导用户通过 DSQP schema API 管理表结构。
+            if let Statement::AlterTable(..) = stmt {
+                return Err(RouterError::DataFusion(
+                    datafusion::common::DataFusionError::NotImplemented(
+                        "ALTER TABLE 暂不支持：PKS-DB 内核尚无列级改表能力，请通过 DSQP schema API 管理表结构".into(),
+                    ),
+                ));
+            }
+
+            // 其余 DDL（CREATE INDEX / DROP 非表对象 / TRUNCATE）→ DataFusion 处理
             match stmt {
                 Statement::CreateIndex { .. }
-                | Statement::AlterTable { .. }
                 | Statement::Drop { .. }
                 | Statement::Truncate { .. } => {
-                    // DDL → DataFusion 处理
                     let tables = statement_table_names(stmt);
                     let batches = self.ctx.sql(sql).await?;
                     self.cache
