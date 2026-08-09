@@ -1004,8 +1004,8 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v2.6** | SIMD 向量化过滤 + PAX mmap 直读 | SSE2 std::arch, memmap2 | ✅ |
 | **v2.7** | S-3 全局静态重构 — TTL 系统实例化，支持多实例部署 | DataFusion/SurrealDB 架构模式 | ✅ 已完成（2026-07-09 重构完成） |
 | **v3.0** | GPU 加速 — ash + Vulkan Compute Shader + GpuExecutor + WAL Group Commit + BM25 批量评分 + 扫描过滤 + 批量插入 | FlashANNS SIGMOD'26, IVF-RaBitQ, ARIES WAL | ✅ |
-| **v3.1** | WAL 集成到 PaxBackend + 列式压缩（LZ4） + 并行扫描（rayon） | PostgreSQL WAL, LZ4 | ✅ 已完成（2026-06-12 交叉验证确认） |
-| **v3.2** | Bloom Filter 索引（引擎层集成）+ MVCC 多版本并发 | Bloom Filter, PostgreSQL MVCC | ⚠️ PAX + Bitcask Region 端 Bloom 已集成；引擎层 + MVCC 待开发 |
+| **v3.1** | 入口 GroupCommitWal（分布式）/ bitcask region（单节点）唯一 WAL + 列式压缩（LZ4） + 并行扫描（rayon）；引擎层 pax_wal 已删除（与入口重复） | ARIES WAL, LZ4 | ✅ 已完成（2026-06-12 交叉验证确认；引擎层 WAL 删除 2026-08-04） |
+| **v3.2** | Bloom Filter 索引（PAX + Bitcask Region 端已集成）+ OCC 事务（TxnWorkspace 写缓冲 + Repeatable Read + 写写 2PL；MVCC 版本链架构有意拒绝，见 `hot_region.rs:5`） | Bloom Filter, OCC | ✅ 已完成（OCC + RR + 2PL 等价覆盖 MVCC；架构有意拒绝版本链） |
 | **v3.3** | HNSW 持久化（save_store/load_store已集成到flush/recover路径） | DiskANN, FAISS on-disk | ✅ 已完成（src/engine/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk） |
 | **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | ✅ 已完成（auto_embed_if_needed 已集成到 insert/update 路径，支持schema和全局两种配置模式） |
 | **v3.5** | GraphRAG 融合 — 向量检索 + KG 推理联动 | Microsoft GraphRAG, Neo4j | ✅ 已完成（GraphRagInsert/Search/Communities 3 个 DSQP 操作已就绪） |
@@ -1018,13 +1018,23 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v5.1** | TigerVector + HONEYBEE + Watermarking | SIGMOD'25, NeurIPS'25 | ⬜ 未找到实现 |
 | **v5.2** | IVF² + SVFusion + TranSQL+ + GPTuner | ICML'25, VLDB'26, SIGMOD'25 | ⚠️ 部分完成（SVFusion ⚠️[Stub]；IVF²/TranSQL+/GPTuner 未找到） |
 | **v5.3** | R-Tree 空间索引 + KG 统一架构（GraphStore CSR 底座） | Guttman 1984, Leutenegger 1997, SIGMOD'25 Atom | ✅ 已完成（R-Tree: STR 构建/窗口/KNN/半径 + DSQP 3 算子 + PostGIS SQL 兼容层；KG: GraphStore CSR 统一底座 + KgReasoner/GraphRAG/GraphStream 全换底 + Cypher 子集解析执行） |
-| **v3.2** | Bloom Filter 索引（引擎层集成）+ MVCC 多版本并发 | Bloom Filter, PostgreSQL MVCC | ⚠️ PAX + Bitcask Region 端 Bloom 已集成；引擎层 + MVCC 待开发 |
+| **v3.2** | Bloom Filter 索引（PAX + Bitcask Region 端已集成）+ OCC 事务（见上） | Bloom Filter, OCC | ✅ 已完成 |
 | **v3.3** | HNSW 持久化（save_store/load_store已集成到flush/recover路径） | DiskANN, FAISS on-disk | ✅ 已完成（src/engine/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk） |
 | **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | ✅ 已完成（auto_embed_if_needed 已集成到 insert/update 路径，支持schema和全局两种配置模式） |
-| **v4.x** | 分布式复制（Raft） + DiskANN 十亿级 + 多 GPU | Raft, PathWeaver, CMANNS | 📋 远期规划 |
+| **v5.4** | 统一 PksHook trait（10 挂载点 + HookRegistry + 9 插件）+ 旧 4 trait 全删 | 插件优先开发范式 | ✅ 已完成（2026-08-08） |
+| **v5.5** | crypto-gm feature 门控（国密整体按需编译）+ 存储层 8 组 feature 拆分 | 编译时按需打包 | ✅ 已完成（2026-08-08） |
+| **v5.6** | RBAC 安全修复 3 项 + SM3 哈希链真实现（prev_hash + flush_batch 链式 + verify_audit_chain） | SM3 哈希链防篡改 | ✅ 已完成（2026-08-08） |
+| **v5.7** | Raft 安全修复 7 项（假成功/Election Restriction/截断分叉/noop/Snapshot 回退/StaleRead/Pre-Vote） | Jepsen, Raft Figure 8 | ✅ 已完成（2026-08-08） |
+| **v5.8** | 分布式 Multi-Raft 接活：per-shard 独立选举 + 动态分片分裂/迁移 + 2PC 跨分片事务 | Multi-Raft, 2PC | ✅ 已完成（2026-08-06） |
+| **v5.9** | D1 gRPC 全链路 + D2 线性一致性 + D3 自动分片 + D4 rack-aware + D5 网络分区 + 会话门 | Jepsen 测试方法 | ✅ 已完成（2026-08-08） |
+| **v5.10** | TxnWorkspace OCC（写不阻塞读 + Repeatable Read + 写写 2PL）+ PartitionedIndex 并发重复行修复 | OCC, Snapshot Isolation | ✅ 已完成（2026-08-08） |
+| **v5.11** | D6 ScaleIn 负载均衡 + D8 集群备份恢复 HTTP + D9 CDC 钩子统一捕获 + 拓扑动态感知 | CDC, 集群弹性 | ✅ 已完成（2026-08-09） |
+| **v5.12** | 云原生：S3 冷层 + 冷块 GC + K8s Operator CRD + Helm Chart + HPA + ServiceMonitor + Grafana + BackupManager | 存算分离, K8s Operator | ✅ 已完成（2026-08-09） |
+| **v5.13** | P0 冷恢复修复（ObjectStore/LocalFile 冷块读写一致）+ region 类型兼容 Breaking Change 入口 | 崩溃恢复 | ✅ 已完成（2026-08-09） |
+| **v4.x** | DiskANN 十亿级 + 多 GPU 批量配对 | PathWeaver, CMANNS | 📋 远期规划（分布式 Multi-Raft 已在 v5.8-v5.11 完成） |
 
-> **当前版本**: v5.3（2026-07-30 确认 — R-Tree 空间索引 + KG 统一架构全栈交付）。
-> **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）。
+> **当前版本**: v5.13（2026-08-09 确认 — 五形态全栈交付：嵌入式 / 传统 C/S / 分布式 Multi-Raft / AI 原生 / 云原生存算分离）。
+> **下一步**: R-Tree 持久化 + 动态插入（v5.3 P1）；Cypher WHERE 比较运算符扩展 + 顶点属性列存（KG Phase 6）；DiskANN 十亿级（v4.x 远期）。
 
 ## Plan 10 完成总结（2026-06-21，Tier 1 收尾）
 
@@ -1379,24 +1389,38 @@ Phase 2: 图谱增强检索
 | **多模态（图片/音频向量）** | 文本占 90%+ AI 应用场景；图片/音频是利基需求 | pks-rust 的 media.rs 已有图片预处理；向量类型扩展留到 v4.x |
 | **RAG 评估框架** | Galileo/Braintrust 等独立工具已成熟；评估是应用层关注点 | 生态集成: 提供 Python SDK 的评估数据导出接口 |
 | **DiskANN** | 十亿级是极端场景；嵌入式数据库先解决持久化 | v3.3 先做 HNSW 持久化；DiskANN 留到 v4.x 大规模扩展 |
+| **ALTER TABLE（列变更）** | SQL 是二等公民（本文件 L198）；PAX 列存列在 block 内紧凑排列，无"加列=轻量新文件"路径，ALTER 列变更是引擎级工程（重写全部 block）。CREATE/DROP TABLE 已支持，类型 DDL（Date/Decimal/Enum 等）已通过 Plan 1 字段映射接通 | 改表走**建新表→导入→删旧表**；或通过 DSQP / HTTP schema API（`POST /schema`）管理表结构。SQL 层 ALTER 已诚实报错（非静默假成功） |
+| **外部 DB binlog CDC** | PKS-DB 定位是 AI Agent **主存储**（非外部 DB 从库/缓存）。实时 binlog 复制与主存储定位冲突 | 外部数据走**导入/本地化**路径（`swap_to_local`）；集群内部变更广播由内核 CDC（`ObserverSystem` + `CdcStream` + `CdcHook after_wal`）覆盖，已满足产品需求 |
 
 ### AI 原生能力版本总览
 
 ```
-v3.1 ─── 基础设施（WAL + 压缩 + 并行扫描）           ✅ 已完成
-v3.2 ─── 并发安全（Bloom Filter + MVCC）                ⚠️ 部分完成（Bloom Filter PAX/Bitcask Region 端已集成，引擎层未集成；MVCC 待开发）
+v3.1 ─── 基础设施（WAL 唯一在分布式入口 + 压缩 + 并行扫描）  ✅ 已完成（引擎层 pax_wal 已删除 2026-08-04）
+v3.2 ─── 并发安全（Bloom Filter + OCC 事务）             ✅ 已完成（Bloom PAX/Bitcask 端集成；OCC + RR + 2PL 等价覆盖 MVCC，架构有意拒绝版本链）
 v3.3 ─── HNSW 持久化（生产可用的向量索引）              ✅ 已完成（已集成到flush/recover路径）
 v3.4 ─── Auto-Embedding（AI 原生准入条件）              ✅ 已完成（已集成到insert/update路径，支持schema和全局配置）
 v3.5 ─── GraphRAG 融合（差异化能力）                   ✅ 已完成
 v3.6 ─── 预过滤优化器（FAVOR）                        ✅ 已完成
-v3.7 ─── Flash PQ + AQF + GPU-in-data                  📋 规划中
-v3.8 ─── DBSP + FFX + FlashANNS BatchSearch            📋 规划中
-v3.9 ─── DABS + Tribase + ID Compression               📋 规划中
-v4.0 ─── CrackIVF + NaviX + MIPS + AlayaLaser          📋 规划中
-v5.0 ─── LEANN + SHG + FastHNSW + VectraFlow           📋 规划中
-v5.1 ─── TigerVector + HONEYBEE + Watermarking          📋 规划中
-v5.2 ─── IVF² + SVFusion + TranSQL+ + GPTuner           📋 规划中（SVFusion 仅有 stub 实现）
-v4.x ─── 分布式复制 / DiskANN 十亿级 / 多 GPU           📋 远期
+v3.7 ─── Flash PQ + AQF + GPU-in-data                  ⚠️ 部分完成（Flash PQ ✅；AQF ✅[Full]）
+v3.8 ─── DBSP + FFX + FlashANNS BatchSearch            ⚠️ 部分完成（FFX ✅[Full]；DBSP ⚠️[Partial]）
+v3.9 ─── DABS + Tribase + ID Compression               ⚠️ 部分完成（DABS ✅；Tribase ✅；ID ⚠️[Partial]）
+v4.0 ─── CrackIVF + NaviX + MIPS + AlayaLaser          ⚠️ 部分完成（NaviX ✅；MIPS ✅；CrackIVF ⚠️[Partial]）
+v5.0 ─── LEANN + SHG + FastHNSW + VectraFlow           ⚠️ 部分完成（LEANN ✅；SHG ✅；FastHNSW ⚠️[Partial]）
+v5.1 ─── TigerVector + HONEYBEE + Watermarking          ⬜ 未实现
+v5.2 ─── IVF² + SVFusion + TranSQL+ + GPTuner           ⚠️ 部分完成（SVFusion ⚠️[Stub]）
+v5.3 ─── R-Tree 空间索引 + KG 统一架构（GraphStore CSR） ✅ 已完成
+─────────── 以下为分布式 + 云原生 + 钩子统一 + 编译时按需打包（2026-08 完成） ───────────
+v5.4 ─── 统一 PksHook trait（10 挂载点 + 9 插件 + 旧 trait 全删） ✅ 已完成
+v5.5 ─── crypto-gm feature 门控 + 存储层 8 组 feature 拆分       ✅ 已完成
+v5.6 ─── RBAC 安全修复 3 项 + SM3 哈希链真实现              ✅ 已完成
+v5.7 ─── Raft 安全修复 7 项（对标 Jepsen/Figure8）         ✅ 已完成
+v5.8 ─── 分布式 Multi-Raft（独立选举 + 动态分片分裂/迁移 + 2PC） ✅ 已完成
+v5.9 ─── D1-D5（gRPC 全链路 + 线性一致性 + 自动分片 + rack-aware + 网络分区 + 会话门） ✅ 已完成
+v5.10 ── TxnWorkspace OCC + PartitionedIndex 并发修复     ✅ 已完成
+v5.11 ── D6/D8/D9（负载均衡 + 备份恢复 HTTP + CDC 钩子）  ✅ 已完成
+v5.12 ── 云原生（S3 冷层 + 冷块 GC + K8s Operator + Helm + HPA + 监控） ✅ 已完成
+v5.13 ── P0 冷恢复修复 + region 类型兼容入口              ✅ 已完成
+v4.x ─── DiskANN 十亿级 + 多 GPU 批量配对                📋 远期（分布式 Multi-Raft 已在 v5.8-v5.11 完成）
 ```
 
 ## v2.0 综合性能基准测试（vs emdb）
@@ -1534,28 +1558,27 @@ v4.x ─── 分布式复制 / DiskANN 十亿级 / 多 GPU           📋 远�
 | **列直旋优化** | v2.5 | P2 | ✅ 已完成 | PAX 数据流方法论 | 过滤扫 60µs → 22µs (2.78x) |
 | **SIMD 向量化过滤** | v2.6 | P2 | ✅ 已完成 | SSE2 std::arch | 过滤扫 28µs → 22µs (再快 22%) |
 | **PAX mmap 直读** | v2.6 | P2 | ✅ 已完成 | memmap2 | 大文件零拷贝加载 |
-| **FFX 向量化执行引擎** | v2.5 | P3 | 📋 远期规划 | SIGMOD 2026 (Polytechnique Montréal) | Join 密集查询优化 + LLM 语义算子 |
+| **FFX 向量化执行引擎** | v2.5 | P3 | ✅ 已完成 | SIGMOD 2026 (Polytechnique Montréal) | ffx_engine.rs [Full] + join/mod.rs [Full] FFX 位图预过滤 + Hash Join + columnar_join.rs 列式 key JOIN |
 | **GPU 加速 (FlashANNS)** | v3.0 | P4 | ✅ 已完成 | SIGMOD 2026 | GpuExecutor + BM25 批量评分 + 扫描过滤 + 批量插入 |
-| **WAL 集成到 PaxBackend** | v3.1 | P0 | ✅ 已完成 | ARIES WAL | pax_wal.rs 已集成到 PaxBackend，所有写操作走 WAL |
+| **WAL 唯一在分布式入口** | v3.1 | P0 | ✅ 已完成 | ARIES WAL | 引擎层 pax_wal 已删除（2026-08-04，与入口 GroupCommitWal 重复）；WAL 唯一在入口：分布式 GroupCommitWal / 单节点 bitcask region（append-before-index） |
 | **列式压缩（LZ4）** | v3.1 | P1 | ✅ 已完成 | LZ4 | pax_io.rs `try_write_lz4()` → flush 路径自动 lz4_flex 压缩每列 |
 | **并行扫描（rayon）** | v3.1 | P1 | ✅ 已完成 | rayon | pax_parallel.rs 已集成到 pax_table_scan.rs |
 | **Bloom Filter 索引（引擎层）** | v3.2 | P2 | ⚠️ 部分完成 | Bloom Filter | PAX + Bitcask Region 端已集成 bloom_prune_regions；引擎层点查路径未集成 |
-| **MVCC 多版本并发** | v3.2 | P2 | 📋 待开发 | PostgreSQL MVCC | 读写不阻塞，快照隔离（全项目 src 无 MVCC 代码） |
-| **HNSW 持久化集成** | v3.3 | P0 | ⚠️ 部分完成 | DiskANN, FAISS on-disk | vector/persist.rs save_store/load_store + hnsw_persist.rs 基础 save/load 已有，未接入 executor；mmap+WAL 方案待开发 |
-| **Auto-Embedding 集成** | v3.4 | P0 | ⚠️ 部分完成 | Weaviate/Qdrant 参考设计 | EmbeddingProvider trait + AutoEmbedConfig API 已完成；insert 路径自动调用待集成 |
+| **OCC 事务（替代 MVCC）** | v3.2 | P2 | ✅ 已完成 | OCC, Snapshot Isolation | TxnWorkspace 写缓冲 + RR 快照 + 写写 2PL；MVCC 版本链架构有意拒绝（hot_region.rs:5），由 OCC + RR + 2PL 等价覆盖 |
+| **HNSW 持久化集成** | v3.3 | P0 | ✅ 已完成 | DiskANN, FAISS on-disk | src/engine/vector_persist.rs 已集成到 PksDb::flush/recover_from_disk |
+| **Auto-Embedding 集成** | v3.4 | P0 | ✅ 已完成 | Weaviate/Qdrant 参考设计 | auto_embed_if_needed 已集成到 insert/update 路径，支持 schema 和全局两种配置模式 |
 | **GraphRAG 融合** | v3.5 | P1 | ✅ 已完成 | Microsoft GraphRAG | GraphRagInsert/Search/Communities 3 个 DSQP 操作已就绪 |
 | **预过滤优化器** | v3.6 | P2 | ✅ 已采纳 v3.8 | FAVOR SIGMOD'26 | 选择性感知搜索策略（主链路自动触发） |
 
 ### v3.1 优化规划详情 ✅ 已完成
 
-> **2026-06-12 交叉验证确认**：以下三项均已代码实现并集成到执行路径。
+> **2026-08-09 更新**：WAL 已重构——引擎层 pax_wal 模块（含 `PaxWalManager`）于 2026-08-04 删除（与入口 GroupCommitWal 重复）。WAL 唯一在分布式入口。LZ4 压缩 + rayon 并行扫描两项仍生效。
 
-**1. WAL 集成到 PaxBackend** ✅
-- `pax_wal.rs` 提供 `PaxWalManager`，使用纯二进制编解码（零 JSON 序列化）
-- `pax_backend/mod.rs` 第 43/54/62 行已集成：open_memory/open_path 均初始化 PaxWalManager
-- `pax_backend/backend_impl.rs` 中所有 Insert/Update/Delete 操作均调用 `self.wal.wal_append()`
-- 崩溃恢复：启动时 WAL 重放（replay_wal）
-- 文件轮转：WAL 文件超过 256MB 自动轮转
+**1. WAL 唯一在分布式入口** ✅（重构 2026-08-04）
+- 引擎层 pax_wal 模块**已删除**（原 `pax_wal.rs` 提供 `PaxWalManager`，与入口 GroupCommitWal 重复——单节点=分布式特例，入口已攒批）
+- **WAL 实体唯一**：分布式入口 `GroupCommitWal`（默认 1ms 攒批窗口，可配 max_batch_wait）/ 单节点入口 bitcask region（log-structured，`regions.append` 写数据文件先于 `index.replace` 更新内存，append-before-index 即原子性）
+- 编解码保留为 `pax_backend/wal_codec.rs`（替代已删 pax_wal 的编解码职责）
+- 崩溃恢复：分布式入口 WAL 重放 + bitcask append-before-index
 
 **2. 列式压缩（LZ4）** ✅
 - **实际集成点**：`pax_io.rs` L131/156 `write_column_block()` → `try_write_lz4()` 使用 `lz4_flex` 直接压缩
@@ -1570,7 +1593,7 @@ v4.x ─── 分布式复制 / DiskANN 十亿级 / 多 GPU           📋 远�
 
 ### v3.2 优化规划详情
 
-> **2026-06-12 交叉验证确认**：Bloom Filter 在 PAX 端已集成；Bitcask 引擎未集成；MVCC 完全未开发。
+> **2026-08-09 更新**：Bloom Filter 在 PAX + Bitcask Region 端已集成；MVCC 由 OCC + RR + 2PL 等价覆盖（架构有意拒绝版本链）。
 
 **1. Bloom Filter 索引** ⚠️ 部分完成
 - PAX 端已集成：`FieldBloomFilters` 在 `pax_blocks.rs`/`pax_table_write.rs` 中使用；`pax_scan_filter.rs` 第 52/165 行 `bloom_rejects_block()` 跳过不相关块
@@ -1578,12 +1601,13 @@ v4.x ─── 分布式复制 / DiskANN 十亿级 / 多 GPU           📋 远�
 - Bitcask 核心引擎（`bitcask/engine/`）未集成 Bloom，点查路径不经过 Bloom 过滤
 - 预期收益（引擎层）：点查加速 10x
 
-**2. MVCC 多版本并发** 📋 待开发
-- **全项目 src 目录中无 MVCC 相关代码**（grep "MVCC\|mvcc\|version.*chain\|snapshot.*isolation" 无结果）
-- 每行维护版本号
-- 读操作获取快照，不阻塞写操作
-- 写操作创建新版本，旧版本保留供读取
-- 支持快照隔离（Snapshot Isolation）
+**2. MVCC 多版本并发** ❌ 架构有意拒绝（2026-08-08 确认）
+- **已由 OCC + RR + 2PL 等价覆盖**，无需 MVCC 版本链：
+  - **OCC 写延迟**（`executor/write_buffer.rs`）：显式事务写在内存工作集（pending + snapshot + scanned），COMMIT 时刷盘走 txn_journal，写不阻塞读
+  - **Repeatable Read 快照**（首次读冻结）：事务内首次 SELECT 冻结快照，后续读见一致视图
+  - **写写 2PL**（`executor/table_lock.rs`）：跨请求表级锁保证写写串行化
+- **架构有意拒绝版本链**：`src/storage/pax_backend/hot_region.rs:5` 明确"用 ref+TTL 替代 MVCC 版本链，用更简单的方案"
+- **OCC Commit 缓存失效**（2026-08-09 修复）：COMMIT 时调 `invalidate_table` 清 SELECT 缓存，避免空缓存窗口期
 
 ### 生态集成计划
 

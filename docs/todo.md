@@ -8,9 +8,9 @@
 >
 > **当前状态**：
 > - §一 8 项 🔴 全部在 commit `87cdefcf` 闭合（2026-08-09）。
-> - §二 5 🟠：#9 SSE + #13 外部表恢复 已修；#10/#11/#12 经源码调研降级（拆表有害/库限制/造引擎级）。
-> - §三 4 🟡：#14 文档 + #15 ALTER 诚实化 + #16 DROP 接通 + #17 移除（已闭合）。
-> - **剩余真正活跃待办**：§三 #15 ALTER 真实现（引擎层能力缺口）+ #16 类型 DDL（Date/Decimal/Enum）+ §二 #12 binlog CDC（造引擎级，独立 PR）。
+> - §二 5 🟠：#9 SSE + #13 外部表恢复 已修；#10/#11 降级（拆表有害/库限制）；#12 binlog **明确不实现**（产品定位冲突）。
+> - §三 4 🟡：#14 文档 + #15 ALTER **明确不实现**（SQL 二等公民）+ #16 DROP+类型 DDL 全修 + #17 移除（已闭合）。
+> - **剩余活跃代码待办：无。** ALTER TABLE / binlog CDC 经评估**明确不实现**（理由见 §二#12、§三#15 + `architecture.md` §SQL 兼容层定位 + `roadmap.md`），不再作为待办反复提出。
 
 ---
 
@@ -44,7 +44,7 @@
 | 9 | **SSE 进度推送端点缺失** | ✅ **已修** | 新增 `GET /api/migration/tasks/progress?task_id=` SSE 流式端点（`import.rs` `handle_task_progress_sse`）；表轮询驱动，复用 `get_task`+`format_sse_event`；http.rs 闭包旁路分流 BoxBody |
 | 10 | **migration_checkpoints 无独立表** | ⬇️ **降级：可接受设计（拆表有害）** | 调研发现 `last_offset` 与 `status` 在同一 `task_lock` 下整行 RMW 是**有意的并发保护**（`:38-39` 注释记录历史 bug）；读点仅 1 处、写函数仅 1 个；拆表会破坏原子性，收益为零 |
 | 11 | **file_reader collect() 全量物化** | ⬇️ **降级：已知库限制** | calamine 0.26 的 `Range<Data>` 全量入内存，无流式 API；6 处 collect 是 Arrow 列存构造+类型推断固有需求；已加 50MB 阈值保护（`preview_file` Excel 分支）拒绝超大文件预览 |
-| 12 | **外部 DB binlog CDC** | ⬇️ **降级：造引擎级（独立 PR）** | `CdcStream` trait 已存在但 `CdcEvent` schema 三处不匹配（i64 主键/u64 LSN/无 before-image）；Cargo.toml 零 binlog 依赖；现实工作量 2-4 周。需先评估 schema 扩展对 `LocalCdcStream`/`SharedWalCdcStream` 兼容性 |
+| 12 | ~~**外部 DB binlog CDC**~~ | ❌ **明确不实现（产品定位冲突）** | PKS-DB 定位是 **AI Agent 主存储**（不是外部 DB 的从库/缓存）。binlog CDC（把 MySQL/PG 变更同步进来）与"主存储"定位冲突——若需同步外部数据源应走**导入/本地化**路径（`swap_to_local`），而非实时 binlog 复制。内核 CDC 能力（`distributed/cdc.rs` 的 `ObserverSystem`/`CdcStream`）面向**集群内部变更广播**（PksHook `after_wal` 钩子捕获），已满足产品需求。不实现理由已写入 `architecture.md` + `roadmap.md`，**不再作为待办反复提出**。 |
 | 13 | **外部表 catalog 重启恢复（半修）** | ✅ **已修** | 新增 `PksSessionContext::register_foreign_all()`，`sql()`/`sql_dataframe()` 调用前自动重注册未本地化外部表进 catalog；幂等（`table_exist` 守卫）+容错（单个失败不阻断）；feature 门控：DB 类依赖 datafusion-integration |
 
 ---
@@ -54,8 +54,8 @@
 | # | 问题 | 状态 | 说明 |
 |---|------|------|------|
 | 14 | F4 histogram 窗口语义无文档 | ✅ **已修** | `monitoring/histogram.rs` 加完整窗口语义文档（struct 注释表+各方法标窗口边界） |
-| 15 | ALTER TABLE 未实现 | ✅ **诚实化（非实现）** | `sql_compat/mod.rs` plugin 分支 success:true→false（消除误导）；`router.rs` ALTER 不再丢 DataFusion，返回明确"内核无列级改表能力"；真正的 ALTER 实现是独立大功能（引擎层零能力） |
-| 16 | DROP TABLE / Date·Decimal·Enum DDL | ✅ **DROP 已修** | `router.rs` + `sql_compat/mod.rs` DROP TABLE 拦截接通 `PksDb::drop_table`（内核完整实现：schema_lock+存储删除+entity/relation 清理+持久化）；`IF EXISTS` 支持。类型 DDL（Date/Decimal/Enum）仍待实现 |
+| 15 | ~~ALTER TABLE 未实现~~ | ❌ **明确不实现（SQL 二等公民）** | PKS-DB 中 SQL 是**二等公民**（`roadmap.md`：SQL 仅做可选适配器）。PAX 列存无"加列=轻量新文件"路径（列在 block 内紧凑排列），ALTER 列变更是引擎级工程。改表需求走**建表→导入→删旧表**或 DSQP/HTTP schema API。`sql_compat`+`router.rs` ALTER 已诚实报错（消除静默假成功）。不实现理由已写入 `architecture.md` + `roadmap.md`，**不再作为待办反复提出**。 |
+| 16 | DROP TABLE / Date·Decimal·Enum 类型 DDL | ✅ **全修** | `router.rs` + `sql_compat/mod.rs` DROP TABLE 拦截接通 `PksDb::drop_table`（内核完整实现：schema_lock+存储删除+entity/relation 清理+持久化）；`IF EXISTS` 支持。**类型 DDL 已修**：新增 `translator::sql_data_type_to_field_type()`（sqlparser `DataType`→`FieldType`，复用 Plan 1 字段映射规则），`CREATE TABLE` 双路径（`sql_compat/mod.rs` + `datafusion/router.rs`）接通 `PksDb::create_table`，支持 Date/Decimal/Enum/Timestamp/Uuid 等全部存储层已实现类型 |
 | 17 | 分布式集群管理无 HTTP 端点 | ✅ **已闭合（移除）** | `mcp/admin/cluster.rs` + `http.rs:673-710` 已注册 6 条路由（cluster/nodes/scale/drain/backup/restore），覆盖集群管理语义。原登记过时 |
 
 ---

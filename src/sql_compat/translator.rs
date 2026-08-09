@@ -5,8 +5,108 @@
 
 // 重新导出过滤器提取模块（translator_filters 在 mod.rs 中声明为 sql_compat 直接子模块）
 use crate::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
-use sqlparser::ast::{Expr, Query, SetExpr, Statement, Value};
+use sqlparser::ast::{DataType, ExactNumberInfo, Expr, Query, SetExpr, Statement, Value};
 use std::collections::HashMap;
+
+/// SQL 类型（sqlparser `DataType`）→ PKS-DB `FieldType`（#16 类型 DDL）。
+///
+/// 存储层（FieldType 枚举 / Arrow 双向转译 / ExtendedValue 运行时值 / bitcask 写入编码）
+/// 对所有类型已实现，唯一缺口就是本转译 + CREATE TABLE 列解析。
+/// 映射规则对齐 `plans/1.数据库字段映射.md` §1.1 FieldType→Arrow 表与 §1.2 反向推断。
+pub fn sql_data_type_to_field_type(dt: &DataType) -> Result<crate::entity::field::FieldType, String> {
+    use crate::entity::field::FieldType;
+    use sqlparser::ast::DataType as Dt;
+    Ok(match dt {
+        // 整数族 → I64（PKS-DB 统一 i64 点查，不区分 int16/int32/int64）
+        Dt::Int(_)
+        | Dt::Integer(_)
+        | Dt::Int2(_)
+        | Dt::Int4(_)
+        | Dt::Int8(_)
+        | Dt::Int16
+        | Dt::Int32
+        | Dt::Int64
+        | Dt::BigInt(_)
+        | Dt::SmallInt(_)
+        | Dt::MediumInt(_) => FieldType::I64,
+        // 无符号整数 → 仍 I64（存储层未区分无符号，按有符号存）
+        Dt::IntUnsigned(_)
+        | Dt::IntegerUnsigned(_)
+        | Dt::Int4Unsigned(_)
+        | Dt::Int8Unsigned(_)
+        | Dt::BigIntUnsigned(_)
+        | Dt::SmallIntUnsigned(_)
+        | Dt::MediumIntUnsigned(_)
+        | Dt::Int2Unsigned(_) => FieldType::I64,
+        // 浮点族 → F64
+        Dt::Float(_)
+        | Dt::Float4
+        | Dt::Float8
+        | Dt::Float64
+        | Dt::Double(_)
+        | Dt::Real
+        | Dt::DoublePrecision => FieldType::F64,
+        // 无符号浮点
+        Dt::FloatUnsigned(_) | Dt::DoubleUnsigned(_) | Dt::DoublePrecisionUnsigned => FieldType::F64,
+        // Decimal/Numeric → Decimal{precision, scale}（保留精度标度，消除导入 F64 精度损失）
+        Dt::Decimal(info) | Dt::Numeric(info) | Dt::Dec(info) | Dt::BigNumeric(info)
+        | Dt::BigDecimal(info) => exact_number_to_decimal(info),
+        Dt::DecimalUnsigned(info) | Dt::DecUnsigned(info) => exact_number_to_decimal(info),
+        // 布尔
+        Dt::Boolean | Dt::Bool => FieldType::Bool,
+        // 日期/时间族
+        Dt::Date => FieldType::Date,
+        Dt::Timestamp(_, _) | Dt::TimestampNtz(_) | Dt::Datetime(_) | Dt::Time(_, _) => {
+            FieldType::Timestamp
+        }
+        // 字符串族
+        Dt::Varchar(_) | Dt::Nvarchar(_) | Dt::Char(_) | Dt::Character(_) | Dt::CharacterVarying(_)
+        | Dt::CharacterLargeObject(_) | Dt::String(_) | Dt::Text | Dt::TinyText
+        | Dt::MediumText | Dt::LongText | Dt::CharVarying(_) => FieldType::String,
+        // 二进制族
+        Dt::Blob(_) | Dt::Binary(_) | Dt::Varbinary(_) | Dt::Bytea | Dt::TinyBlob
+        | Dt::MediumBlob | Dt::LongBlob | Dt::Clob(_) => FieldType::Bytes,
+        // 枚举（MySQL/ClickHouse ENUM）→ Enum{values}
+        Dt::Enum(members, _) => FieldType::Enum {
+            values: members
+                .iter()
+                .map(|m| match m {
+                    sqlparser::ast::EnumMember::Name(n) => n.clone(),
+                    sqlparser::ast::EnumMember::NamedValue(n, _) => n.clone(),
+                })
+                .collect(),
+        },
+        // JSON → String（plans/1 §1.1 "Json→Utf8"，存储层统一按字符串存 JSON 文本）
+        Dt::JSON | Dt::JSONB => FieldType::String,
+        // UUID
+        Dt::Uuid => FieldType::Uuid,
+        // 其余未覆盖 → 兜底 String（与 plans/1 §1.2 arrow_to_pks 兜底一致）
+        _ => {
+            return Err(format!(
+                "SQL 类型 '{dt}' 暂未映射到 PKS-DB FieldType，默认按 String 处理失败（请通过 DSQP schema API 指定类型）"
+            ))
+        }
+    })
+}
+
+/// ExactNumberInfo（DECIMAL 精度标度）→ Decimal{precision, scale}。
+fn exact_number_to_decimal(info: &ExactNumberInfo) -> crate::entity::field::FieldType {
+    use crate::entity::field::FieldType;
+    match info {
+        ExactNumberInfo::None => FieldType::Decimal {
+            precision: 38,
+            scale: 0,
+        },
+        ExactNumberInfo::Precision(p) => FieldType::Decimal {
+            precision: *p as u8,
+            scale: 0,
+        },
+        ExactNumberInfo::PrecisionAndScale(p, s) => FieldType::Decimal {
+            precision: *p as u8,
+            scale: (*s).max(0) as u8,
+        },
+    }
+}
 
 // 重新导出过滤器模块的公共函数
 pub use super::translator_filters::{

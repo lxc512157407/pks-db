@@ -470,6 +470,53 @@ impl PksSqlRouter {
                 ));
             }
 
+            // CREATE TABLE → 接通内核 PksDb::create_table（#16 类型 DDL）。
+            // 解析列定义 → 构造 EntityDef → create_table。复用 translator 的类型转译。
+            if let Statement::CreateTable(ct) = stmt {
+                use crate::entity::{EntityDef, FieldDef};
+                use crate::sql_compat::translator::sql_data_type_to_field_type;
+
+                let table_name = leaf_name(&ct.name);
+                let mut fields = Vec::new();
+                for col in &ct.columns {
+                    let field_type = match sql_data_type_to_field_type(&col.data_type) {
+                        Ok(ft) => ft,
+                        Err(e) => {
+                            return Err(RouterError::Dsqp(crate::error::PksError::Internal(
+                                format!("列 '{}' 类型解析失败: {e}", col.name),
+                            )))
+                        }
+                    };
+                    let mut nullable = true;
+                    let mut primary_key = false;
+                    for opt_def in &col.options {
+                        use sqlparser::ast::ColumnOption;
+                        match &opt_def.option {
+                            ColumnOption::NotNull => nullable = false,
+                            ColumnOption::Null => nullable = true,
+                            ColumnOption::PrimaryKey(_) => {
+                                primary_key = true;
+                                nullable = false;
+                            }
+                            _ => {}
+                        }
+                    }
+                    fields.push(FieldDef {
+                        name: col.name.value.clone(),
+                        field_type,
+                        primary_key,
+                        nullable,
+                        ..Default::default()
+                    });
+                }
+                let mut entity = EntityDef::default();
+                entity.table_name = table_name.clone();
+                entity.fields = fields;
+                // create_table 会校验表名、注入 _pks_uid、持久化
+                self.db.create_table(entity)?;
+                return Ok(RouteResult::DataFusion(vec![]));
+            }
+
             // 其余 DDL（CREATE INDEX / DROP 非表对象 / TRUNCATE）→ DataFusion 处理
             match stmt {
                 Statement::CreateIndex { .. }

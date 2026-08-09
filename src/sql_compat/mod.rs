@@ -267,16 +267,106 @@ impl SqlCompatPlugin {
                 }
             }
 
-            // CREATE TABLE
-            Statement::CreateTable { .. } => {
+            // CREATE TABLE — 接通内核 PksDb::create_table（#16 类型 DDL）。
+            // 解析列定义（含类型/NOT NULL/PRIMARY KEY）→ 构造 EntityDef → create_table。
+            // 存储层对所有类型已实现（FieldType/Arrow/ExtendedValue/编码），本处补 SQL 转译闭环。
+            Statement::CreateTable(ct) => {
+                use crate::entity::{EntityDef, FieldDef};
+                use crate::sql_compat::translator::sql_data_type_to_field_type;
                 let execution_time = start.elapsed().as_micros() as u64;
-                SqlResponse {
-                    success: true,
-                    rows: vec![],
-                    message: Some(
-                        "CREATE TABLE 操作已接收（请使用 HTTP POST /schema API 创建表）".into(),
-                    ),
-                    execution_time_us: Some(execution_time),
+
+                let table_name = extract_object_name(&ct.name);
+                let leaf = table_name
+                    .rsplit_once('.')
+                    .map(|(_, b)| b.to_string())
+                    .unwrap_or(table_name);
+
+                // 构造列定义
+                let mut fields = Vec::new();
+                let mut pk_set = false;
+                for col in &ct.columns {
+                    let field_type = match sql_data_type_to_field_type(&col.data_type) {
+                        Ok(ft) => ft,
+                        Err(e) => {
+                            return SqlResponse {
+                                success: false,
+                                rows: vec![],
+                                message: Some(format!("列 '{}' 类型解析失败: {e}", col.name)),
+                                execution_time_us: Some(execution_time),
+                            };
+                        }
+                    };
+                    // 提取 NOT NULL / PRIMARY KEY / DEFAULT 约束
+                    let mut nullable = true;
+                    let mut primary_key = false;
+                    let mut default: Option<serde_json::Value> = None;
+                    for opt_def in &col.options {
+                        use sqlparser::ast::ColumnOption;
+                        match &opt_def.option {
+                            ColumnOption::NotNull => nullable = false,
+                            ColumnOption::Null => nullable = true,
+                            ColumnOption::PrimaryKey(_) => {
+                                primary_key = true;
+                                nullable = false;
+                            }
+                            ColumnOption::Default(expr) => {
+                                if let Ok(Some(v)) =
+                                    crate::sql_compat::translator::extract_expr_value(expr)
+                                {
+                                    default = Some(v);
+                                }
+                            }
+                            _ => {} // 其余约束（UNIQUE/CHECK/REFERENCES）暂忽略
+                        }
+                    }
+                    if primary_key {
+                        pk_set = true;
+                    }
+                    fields.push(FieldDef {
+                        name: col.name.value.clone(),
+                        field_type,
+                        primary_key,
+                        nullable,
+                        default,
+                        ..Default::default()
+                    });
+                }
+
+                if fields.is_empty() {
+                    return SqlResponse {
+                        success: false,
+                        rows: vec![],
+                        message: Some("CREATE TABLE 需至少定义一列".into()),
+                        execution_time_us: Some(execution_time),
+                    };
+                }
+
+                let mut entity = EntityDef::default();
+                entity.table_name = leaf.clone();
+                entity.fields = fields;
+
+                match self.db.create_table(entity) {
+                    Ok(()) => {
+                        let msg = if pk_set {
+                            format!("CREATE TABLE '{leaf}' 执行成功")
+                        } else {
+                            format!("CREATE TABLE '{leaf}' 执行成功（未定义主键）")
+                        };
+                        SqlResponse {
+                            success: true,
+                            rows: vec![],
+                            message: Some(msg),
+                            execution_time_us: Some(execution_time),
+                        }
+                    }
+                    // 注：create_table 对重名表是幂等的（返回已存在表，不报错），
+                    // 故 IF NOT EXISTS 无需特殊处理——重复创建天然安全。
+                    Err(e) => SqlResponse {
+                        success: false,
+                        rows: vec![],
+                        message: Some(format!("CREATE TABLE 失败: {e}")),
+                        execution_time_us: Some(execution_time),
+                    },
                 }
             }
 
