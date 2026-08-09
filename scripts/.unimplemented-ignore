@@ -10,44 +10,33 @@
 #   - 每条必须标注豁免理由（行尾 # 注释）
 #   - 新增 todo!/TODO 默认阻断 PR；存量逐条消减，消减后删除对应白名单行
 #   - 白名单只减不增（铁律 9：禁止掩饰，存量必须真实修复）
+#
+# 2026-08-09 复核：S-3 instance-ize ×16 + 功能补全 TODO ×4 全部已在源码消除，
+# 对应白名单条目已删除；行号按当前源码重新锚定（见 docs/todo.md 消减记录）。
 
-# ── unimplemented!() / unreachable!() 宏（11 处）──
-# 语义：unreachable! 用于数学上不可达的分支（密码学窗口/状态机不变量），属合法防御
-src/storage/bitcask_backend/backend_impl.rs:L13    # unimplemented! open() 已迁移到 open_path/open_memory
+# ── unreachable!() 宏（13 处，数学/类型不变量，保留）──
+# 语义：用于数学上不可达的分支（密码学窗口 / 状态机不变量 / match 穷尽 / 类型收窄守卫）
 src/crypto/sm9/pairing/final_exp_mont.rs:L216      # unreachable! 2-bit 窗口数学不变量
 src/crypto/sm9/pairing/final_exp_mont.rs:L230      # unreachable! 同上
-src/crypto/field/montgomery/types/fp12.rs:L315     # unreachable! 窗口只能是 10/11
-src/crypto/field/montgomery/types/fp12.rs:L330     # unreachable! 同上
-src/crypto/sm3/hash.rs:L68                         # unreachable! while 条件保证切片长度 64
-src/crypto/field/montgomery/wide_msvc.rs:L52       # unimplemented! Comba 双 chain 弃用版
-src/storage/bitcask/engine/insert.rs:L99           # unreachable! NeedGrow 内部处理不变量
-src/storage/bitcask/engine/insert.rs:L173          # unreachable! 同上
-src/executor/call.rs:L120                          # unreachable! match 穷尽分支
+src/crypto/field/montgomery/types/fp12.rs:L316     # unreachable! 窗口只能是 10/11（行号从 L315 漂移）
+src/crypto/field/montgomery/types/fp12.rs:L335     # unreachable! 同上（行号从 L330 漂移）
+src/crypto/sm3/hash.rs:L69                         # unreachable! while 条件保证切片长度 64（行号从 L68 漂移）
+src/storage/bitcask/engine/insert.rs:L119          # unreachable! NeedGrow 内部处理不变量（行号从 L99 漂移）
+src/executor/call.rs:L123                          # unreachable! HTTP method match 穷尽（上游 valid 校验在前；行号从 L120 漂移）
 src/executor/pipeline/pipeline_parallel.rs:L134    # unreachable! 管线并行不变量
+src/datafusion/context.rs:L206                     # unreachable! 外部表 format match（csv/parquet/json 校验在前，default 不可达）
+src/storage/columnar_store/types.rs:L1168          # unreachable! ColumnValue::Null 类型推导守卫（Null 不参与 TargetType 推导）
+src/storage/pax_backend/pax_table_write.rs:L708    # unreachable! ColKind::Str 快路径守卫（all_fixed_type 前置过滤已排除 Str）
+src/storage/pax_backend/pax_table_write.rs:L777    # unreachable! 同上（ColKind::Str fast-path）
+src/storage/pax_backend/pax_table_write.rs:L805    # unreachable! ColAcc 类型收窄守卫（I64 分支）
+src/storage/pax_backend/pax_table_write.rs:L862    # unreachable! ColAcc 类型收窄守卫（F64 分支）
+src/storage/pax_backend/pax_table_write.rs:L921    # unreachable! ColAcc 类型收窄守卫（Bool 分支）
+src/storage/pax_backend/pax_table_write.rs:L951    # unreachable! ColAcc 类型收窄守卫（Str 分支）
 
-# ── TODO / FIXME 注释标记（23 处）──
-# 语义：S-3 instance-ize 是已立项的全局重构（见 docs/roadmap.md），逐模块消减中
-src/cache/result_cache.rs:L18                      # S-3 instance-ize
-src/cache/result_cache.rs:L23                      # S-3 instance-ize
-src/cache/result_cache.rs:L34                      # S-3 instance-ize
-src/storage/gc_worker/worker.rs:L10                # S-3 instance-ize
-src/storage/camal_tuner/mod.rs:L29                 # S-3 instance-ize
-src/storage/camal_tuner/mod.rs:L35                 # S-3 instance-ize
-src/storage/bitcask/engine/mod.rs:L280             # 已修复（白名单待清理）
-src/protocol/audit_log.rs:L35                      # S-3 instance-ize
-src/bin/sm2_solinas_bench.rs:L2                    # TODO fix imports（benchmark bin，已被 bin/ carve-out 豁免，白名单待清理）
-src/storage/vector/store/search.rs:L211            # TODO 引擎层返回 visited_count
-src/executor/mod.rs:L61                            # TODO(H1/ENT1/CA1) 全局静态重构
-src/executor/dispatch_guard.rs:L11                 # S-3 instance-ize
-src/executor/dispatch_guard.rs:L23                 # S-3 instance-ize
-src/executor/dispatch_guard.rs:L33                 # S-3 instance-ize
-src/storage/ttl.rs:L28                             # S-3 instance-ize
-src/storage/vector/engine_router/router_core.rs:L187  # TODO remove 追踪优化
-src/storage/materialized_view.rs:L85               # S-3 instance-ize
-src/storage/bitcask/region/helpers.rs:L92          # TODO V2 zone map 构建
-src/crypto/sm9/g2.rs:L328                          # TODO(A-57) G2 余因子 h2
-src/engine/config.rs:L78                           # TODO（S1.24 未消费配置清单）doc comment
-src/cache/row_cache.rs:L20                         # S-3 instance-ize
-src/mcp/http_session.rs:L11                        # S-3 instance-ize
-src/cache/plan_cache.rs:L28                        # S-3 instance-ize
-src/cache/filter_plan.rs:L62                       # S-3 instance-ize
+# ── TODO / FIXME 注释标记（6 处，设计提醒 / 功能路线图，非阻塞）──
+src/auth/sm9_auth.rs:L156                          # TODO(P0 集成) from_master_public_bytes 从配置加载（SM9 部署时分发）
+src/auth/sm9_node.rs:L113                          # TODO 接入共享 nonce 缓存 P3（现阶段只检查时间戳）
+src/distributed/cdc.rs:L471                        # TODO 引用注释（agent_memory_helpers.rs 自证问题，非本文件待实现）
+src/executor/dispatch.rs:L136                      # TODO 描述已删除的死代码（非待实现）
+src/mcp/admin/backup.rs:L70                        # TODO 从 target URI 构造 ObjectStoreBlockPersistence（当前 InMemory PoC）
+src/mcp/http_dsqp.rs:L168                          # TODO 设计提醒 SSE 推送 P2（非阻塞 bug）

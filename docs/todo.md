@@ -1,97 +1,98 @@
-# PKS-DB 功能缺失清单（todo!/TODO 存量）
+# PKS-DB 待办清单（唯一活跃登记表）
 
-> **生成方式**：`bash scripts/check-unimplemented.sh` 反证扫描 + `.unimplemented-ignore` 白名单对齐
-> **维护原则**：白名单只减不增（铁律 9），每修复一条即从本文件和 `.unimplemented-ignore` 同步删除
-> **CI 阻断**：新增 `todo!`/`unimplemented!`/`TODO:`/`FIXME:` 会阻断 PR，除非同步加入白名单并说明理由
-
----
-
-## 概览
-
-| 类型 | 数量 | 阻断级别 |
-|------|------|---------|
-| `unreachable!` 宏（数学不变量） | 9 | Error（合法防御，保留） |
-| `unimplemented!` 宏 | 0 | ~~已清零~~ |
-| `TODO` / `FIXME` 注释标记 | 20 | Error（待实现功能） |
-| **当前存量** | **29** | |
-
-### 已修复记录
-
-| 日期 | 文件 | 修复内容 |
-|------|------|---------|
-| 2026-07-02 | [backend_impl.rs](file:///f:/datachain/pks-db/src/storage/bitcask_backend/backend_impl.rs#L13) | `unimplemented!` → `PksError::InvalidOperation`（避免运行时 panic） |
-| 2026-07-02 | [wide_msvc.rs](file:///f:/datachain/pks-db/src/crypto/field/montgomery/wide_msvc.rs#L52) | 删除弃用死代码 `mul_wide_mulx_adx_comba_msvc_unchecked` |
-| 2026-07-02 | .unimplemented-ignore | 清理 2 条冗余白名单（bitcask/engine/mod.rs:L280 已修复、sm2_solinas_bench.rs:L2 被 carve-out 豁免） |
-| 2026-07-02 | [executor/mod.rs:L61](file:///f:/datachain/pks-db/src/executor/mod.rs#L61) | `TODO(H1/ENT1/CA1)` → 设计决策注释（重构计划已完成） |
-| 2026-07-02 | .unimplemented-ignore | 修正 materialized_view.rs 行号偏移 L85→L86（拉取后），删除 executor/mod.rs:L61 条目 |
-| 2026-07-02 | [engine/config.rs:L78](file:///f:/datachain/pks-db/src/engine/config.rs#L78) | doc 注释 `TODO（S1.24...）` → 描述性注释 `S1.24 未消费配置清单（待对应 Plan 接入）` |
+> **2026-08-09 合并复核**：本文件合并了全仓 9 个 `*todo*.md` 的逐条源码核验结果，是**唯一活跃清单**。
+> 其余 8 个历史 todo 文件已归档至 [`docs/archive/session/`](archive/session/)（见末尾「归档索引」）。
+>
+> **核验方法**：4 个并行子 agent 按源码区域分派，所有"已修 vs 未修"矛盾项**亲读当前 master 源码**二次确认。
+> 判断修复的唯一证据 = git commit + 当前源码 grep/Read 到修复（memory/旧文档的"已修复"只作线索，不轻信）。
 
 ---
 
-## 一、宏调用（9 处）
+## 一、🔴 必须修（8 项，源码确认真实存在 / 可触发）
 
-### `unreachable!` — 数学不变量分支（9 处）
+| # | 问题 | 源码证据（亲读确认） | 修法 |
+|---|------|---------------------|------|
+| 1 | **E2 upsert 自动提交自死锁**（5s 超时→Deadlock） | `executor/insert.rs:204-207` 取表写锁后调 `execute_insert` 重入；注释"重入会自跳过"只覆盖显式事务 Some 不覆盖 None；`grep execute_insert_locked`=0 | 拆 `execute_insert` 为持锁入口 + `execute_insert_locked`（假定已持锁），upsert insert 分支改调后者 |
+| 2 | **E3 graph 成功响应误填 `error: Some`**（4 操作永远被误判失败） | `executor/graph_query.rs:87/172/273/358` 成功路径 `status:"success"` 但 `error: Some(...)` | 4 处成功路径 `error` 改 `None` |
+| 3 | **E4 SSE 对所有认证用户恒 401** | `mcp/http_sse.rs:29` 用空 `SessionManager::new()` 校验，与 `http.rs:122` 共享实例隔离；`has()` 恒 false | `build_sse_response` 增 `sessions: &SessionManager` 参数，2 调用方（`http_mcp.rs:101`/`http_dsqp.rs:94`）传入共享引用 |
+| 4 | **F1 Prometheus TYPE/quantile 非法**（histogram_quantile 无法消费） | `monitoring/metrics.rs:381` `# TYPE ... histogram` + `:396` `{percentile="P{}"}`（既非合法 histogram 也非 summary） | TYPE 改 `summary`，标签 `percentile="P{}"`→`quantile="0.5"`（小数） |
+| 5 | **F2 logger JSON 注入**（`"`/`\`/控制字符破坏 JSON 行） | `monitoring/logger.rs:48/52` 裸 `format!` 拼 message/key/value，无转义；`grep escape_json_string`=0 | 新增 `escape_json_string`（RFC 8259 §7），to_json 三处过此函数 |
+| 6 | **F3 logger 耦合功能标志**（`enable_logging=true`+功能标志=false 时日志静默丢） | `monitoring/metrics.rs:271-300` logger 调用嵌在 `enable_performance`/`enable_cache` 块内 | logger 调用提到功能标志块外，仅取决于 logger 是否存在 |
+| 7 | **18-🔴-1 flush 非原子写**（崩溃留 0 字节/torn 文件） | `storage/pax_backend/utils/pax_io.rs:106` + `pax_incremental/incremental_checkpoint.rs:144` 仍 `File::create`（只加了 fsync，没做 temp+rename） | 写临时文件 → `fsync` → `rename` 到目标路径 → sync 父目录 |
+| 8 | **register_entity 无 schema 变更锁**（并发建表 TOCTOU） | `entity/registry.rs:20-30` 仅靠 DashMap 原子性，无 schema mutation lock；`grep SchemaMutationLock`=0 | 加 schema mutation lock（建表/删表路径持有，与 relation_graph 边级锁协调） |
 
-语义：用于数学上不可达的分支（密码学窗口/状态机不变量），属合法防御性编程。
-
-| 文件 | 行 | 上下文 | 状态 |
-|------|----|----|------|
-| [fp12.rs](file:///f:/datachain/pks-db/src/crypto/field/montgomery/types/fp12.rs#L315) | L315 | 2-bit 窗口只能是 10/11 | 保留（不变量） |
-| [fp12.rs](file:///f:/datachain/pks-db/src/crypto/field/montgomery/types/fp12.rs#L330) | L330 | 同上 | 保留（不变量） |
-| [final_exp_mont.rs](file:///f:/datachain/pks-db/src/crypto/sm9/pairing/final_exp_mont.rs#L216) | L216 | highest 2-bit window can't be 0 | 保留（不变量） |
-| [final_exp_mont.rs](file:///f:/datachain/pks-db/src/crypto/sm9/pairing/final_exp_mont.rs#L230) | L230 | 同上 | 保留（不变量） |
-| [hash.rs](file:///f:/datachain/pks-db/src/crypto/sm3/hash.rs#L68) | L68 | while 条件保证切片长度 64 | 保留（不变量） |
-| [insert.rs](file:///f:/datachain/pks-db/src/storage/bitcask/engine/insert.rs#L99) | L99 | NeedGrow 内部处理不变量 | 保留（不变量） |
-| [insert.rs](file:///f:/datachain/pks-db/src/storage/bitcask/engine/insert.rs#L173) | L173 | 同上 | 保留（不变量） |
-| [call.rs](file:///f:/datachain/pks-db/src/executor/call.rs#L120) | L120 | match 穷尽分支 | 保留（不变量） |
-| [pipeline_parallel.rs](file:///f:/datachain/pks-db/src/executor/pipeline/pipeline_parallel.rs#L134) | L134 | 管线并行不变量 | 保留（不变量） |
-
----
-
-## 二、TODO 注释标记（22 处）
-
-### 2.1 S-3 instance-ize 全局静态重构（16 处）
-
-语义：已立项的全局 static 重构计划（见 `docs/roadmap.md`），将全局静态变量改为实例字段以支持多实例隔离。
-
-| 文件 | 行 |
-|------|----|
-| [result_cache.rs](file:///f:/datachain/pks-db/src/cache/result_cache.rs#L18) | L18 |
-| [result_cache.rs](file:///f:/datachain/pks-db/src/cache/result_cache.rs#L23) | L23 |
-| [result_cache.rs](file:///f:/datachain/pks-db/src/cache/result_cache.rs#L34) | L34 |
-| [gc_worker/worker.rs](file:///f:/datachain/pks-db/src/storage/gc_worker/worker.rs#L10) | L10 |
-| [camal_tuner/mod.rs](file:///f:/datachain/pks-db/src/storage/camal_tuner/mod.rs#L29) | L29 |
-| [camal_tuner/mod.rs](file:///f:/datachain/pks-db/src/storage/camal_tuner/mod.rs#L35) | L35 |
-| [audit_log.rs](file:///f:/datachain/pks-db/src/protocol/audit_log.rs#L35) | L35 |
-| [dispatch_guard.rs](file:///f:/datachain/pks-db/src/executor/dispatch_guard.rs#L11) | L11 |
-| [dispatch_guard.rs](file:///f:/datachain/pks-db/src/executor/dispatch_guard.rs#L23) | L23 |
-| [dispatch_guard.rs](file:///f:/datachain/pks-db/src/executor/dispatch_guard.rs#L33) | L33 |
-| [ttl.rs](file:///f:/datachain/pks-db/src/storage/ttl.rs#L28) | L28 |
-| [materialized_view.rs](file:///f:/datachain/pks-db/src/storage/materialized_view.rs#L85) | L85 |
-| [row_cache.rs](file:///f:/datachain/pks-db/src/cache/row_cache.rs#L20) | L20 |
-| [http_session.rs](file:///f:/datachain/pks-db/src/mcp/http_session.rs#L11) | L11 |
-| [plan_cache.rs](file:///f:/datachain/pks-db/src/cache/plan_cache.rs#L28) | L28 |
-| [filter_plan.rs](file:///f:/datachain/pks-db/src/cache/filter_plan.rs#L62) | L62 |
-
-### 2.2 功能补全 TODO（4 处）
-
-| 文件 | 行 | 内容 | 关联 |
-|------|----|------|------|
-| [sm9/g2.rs](file:///f:/datachain/pks-db/src/crypto/sm9/g2.rs#L328) | L328 | 应当乘以 G2 余因子 h2 | A-57 |
-| [store/search.rs](file:///f:/datachain/pks-db/src/storage/vector/store/search.rs#L211) | L211 | 引擎层返回 visited_count 信号 | 优化 |
-| [router_core.rs](file:///f:/datachain/pks-db/src/storage/vector/engine_router/router_core.rs#L187) | L187 | remove 追踪优化（替换后可能"复活"） | 优化 |
-| [region/helpers.rs](file:///f:/datachain/pks-db/src/storage/bitcask/region/helpers.rs#L92) | L92 | V2 zone map 构建（恢复时补充） | 恢复路径 |
+> ⚠️ **重要教训**：#1-#6 曾在 `docs/20260807-todo.md` §10/§12 + agent memory 中标"已修复"，
+> 但 2026-08-09 逐行亲读当前 master 确认**源码中根本不存在**（git log 2026-08-06~08-08 也无对应 commit）。
+> 这些是工作区临时改动，未 commit 即被刷新丢失。详见 memory `uncommitted-fixes-lost-on-refresh-20260809`。
+> 唯一真在源码中的同区域修复 = E1（`src/lock_util.rs:24-44` poison recovery，commit `e81c3616`）。
 
 ---
 
-## 消减计划
+## 二、🟠 应该修（5 项，工程质量 / 功能缺口）
 
-| 优先级 | 任务 | 预计消减条数 | 状态 |
-|--------|------|------------|------|
-| ~~P0~~ | ~~删除已修复的 2 条冗余白名单~~ | ~~2~~ | ✅ 已完成 |
-| ~~P2~~ | ~~unimplemented! 弃用代码清理（backend_impl / wide_msvc）~~ | ~~2~~ | ✅ 已完成 |
-| P1 | S-3 instance-ize 全局静态重构完成 | 16 | 待推进（架构级重构） |
-| ~~P3~~ | ~~executor/mod.rs:L61 TODO → 设计决策注释~~ | ~~1~~ | ✅ 已完成 |
-| P3 | 功能补全 TODO 逐条实现 | 4 | 待评估 |
-| P4 | unreachable! 不变量保留（合法防御，不消减） | 0 | 永久保留 |
-| **合计** | | **20 可消减 / 9 保留** | |
+| # | 问题 | 源码证据 | 说明 |
+|---|------|---------|------|
+| 9 | **SSE 进度推送端点缺失** | `mcp/admin/import.rs:640` 仍返回轮询提示；无 `/progress` 路由 | 客户端只能轮询 `/api/migration/tasks/detail` |
+| 10 | **migration_checkpoints 无独立表** | `grep migration_checkpoints`=0；`last_offset` 仍在 `__migration_tasks`（`datafusion/migration_tasks.rs:824`） | 断点数据与任务元数据耦合 |
+| 11 | **file_reader collect() 全量物化** | `datafusion/file_reader.rs` 8 处 `.collect()` | 大文件 OOM 风险 |
+| 12 | **外部 DB binlog CDC** | `distributed/cdc.rs` 仅内部 CDC（ObserverSystem/SharedWal）；`grep binlog\|pgoutput`=0 | 无法增量同步外部表变更 |
+| 13 | **外部表 catalog 重启恢复（半修）** | `datafusion/context.rs:58-76` 元数据恢复有了，但启动时不自动 `register_external_db` | 进程重启后需手动重注册才能 SQL 查询外部表 |
+
+---
+
+## 三、🟡 可以修（4 项，路线图 / 业务排期）
+
+| # | 问题 | 源码证据 | 说明 |
+|---|------|---------|------|
+| 14 | F4 histogram 窗口语义无文档 | `monitoring/histogram.rs` percentile/mean=滑动窗口，max/min/sample_count=全生命周期，无注释 | 加文档注释区分 |
+| 15 | ALTER TABLE 未实现 | `sql_compat/mod.rs:235` 仍"待实现" | 按 SQL DDL 路线图 |
+| 16 | DROP TABLE / Date·Decimal·Enum DDL | `sql_compat/mod.rs:165` 路由 DataFusion；类型值存在但 SQL DDL 解析未实现 | 类型值已在 extended_types.rs + arrow_conv.rs |
+| 17 | 分布式集群管理无 HTTP 端点 | `src/distributed/` 库级完整（election/replication/snapshot），无 HTTP 暴露 | 运维 API |
+
+---
+
+## 四、todo!/unimplemented! 宏存量（CI 阻断维度）
+
+> 与上文"语义待办"不同维度：本节是 `scripts/check-unimplemented.sh` 机械扫描的宏/注释标记。
+> 维护原则：白名单只减不增；新增 `todo!`/`unimplemented!`/`TODO:`/`FIXME:` 会阻断 PR。
+
+| 类型 | 数量 | 说明 |
+|------|------|------|
+| `unreachable!`（数学不变量 + match 穷尽） | 13 | 合法防御，永久保留 |
+| `unimplemented!` | 0 | 已清零 |
+| `TODO`/`FIXME` 注释（路线图/设计提醒） | 6 | 非阻塞 |
+
+**6 处 TODO 注释**：`auth/sm9_auth.rs:156`（P0 部署）/ `auth/sm9_node.rs:113`（P3 nonce）/ `distributed/cdc.rs:471`（引用）/ `executor/dispatch.rs:136`（历史说明）/ `mcp/admin/backup.rs:70`（对象存储路线图）/ `mcp/http_dsqp.rs:168`（SSE pub-sub P2）。
+白名单见 `scripts/.unimplemented-ignore`（CI 实际读取）。
+
+---
+
+## 五、✅ 已随进度真解决（摘要，源码核验通过）
+
+> 详见各归档文件。判断均以 git commit + 当前源码 grep 为准。
+
+- **16 项 S-3 instance-ize**（全局静态→实例字段）：全部完成（result_cache / gc_worker / audit_log / dispatch_guard / materialized_view / plan_cache / filter_plan 等）
+- **4 项功能补全 TODO**：sm9/g2.rs `hash_to_g2` 删除 / search.rs feedback_query / router_core.rs tombstone_log / region/helpers.rs V2 zone map
+- **18-🟠-3** Str→parse 静默变 0 → `types.rs:259/284` 改 `.parse().ok()` 返 None
+- **18-🟠-5** decompress 基数无界 → `pax_io_column.rs:61/92/117` + `pax_compress/compress.rs:61` + `value_compress.rs:85` 全加上限（256MB/64MB/1M）
+- **#3** CopyEngine 绕过表锁 → `copy_engine.rs:678` `acquire_write_lock`
+- **#18** KG 双图漂移 → `graph_rag/engine.rs:60` `kg` 改 `Arc<RwLock>` + `shared_arc()`
+- **#10 Monaco** / **#11 GraphBrowser** → `QueryEditor.tsx`/`GraphBrowser.tsx` 已接入
+- **DataFusion 54 API** → `cargo check --lib` + `cargo test --lib --no-run` 均 0 error
+- **SM3 哈希链**（P0-3）→ `audit_log.rs:90` prev_hash + `:294-325` flush_batch 链式 + `:482-520` verify 真迭代（替代了 bae51f79 虚假修复）
+- **E1** poison 死锁 → `lock_util.rs:24-44`（commit `e81c3616`，第七轮唯一真落地的 executor 修复）
+- 124 项历史 bug + 32 项 🔴 审计修复：多数已修（详见归档）
+
+---
+
+## 六、归档索引（历史 todo 文件，已合并至本文件后归档）
+
+| 原路径 | 归档位置 | 性质 |
+|--------|---------|------|
+| `docs/20260804-todo.md` | `docs/archive/session/docs_20260804-todo.md` | 10/11/12 报告审计修复跟踪（register_entity 锁提取至 §一#8） |
+| `docs/20260807-todo.md` | `docs/archive/session/docs_20260807-todo.md` | executor/monitoring 7 项 🔴 提取至 §一#1-#6（**注：原文 §10/§12 标"已修复"为误，源码未落地**） |
+| `src/doc/20260805-todo.md` | `docs/archive/session/src_20260805-todo.md` | 14 项审计复核（#1/#2/#6/#8 提取至 §二） |
+| `src/docs/20260807-todo.md` | `docs/archive/session/src_20260807-todo.md` | `docs/20260807-todo.md` 的重复副本 |
+| `plans/20260802-todo.md` | `docs/archive/session/plans_20260802-todo.md` | 124 bug 登记全清；功能缺口（ALTER/DROP/DDL）提取至 §三#15-#16 |
+
+> 早先已在归档区的 `docs/archive/session/20260804-todo.md`（32 项 🔴）、`20260805-todo.md`（37 项）、`plans/archive/20260730-todo.md` 保持原位（历史快照，与新归档同名但内容不同）。

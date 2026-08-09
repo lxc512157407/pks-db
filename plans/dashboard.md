@@ -1400,7 +1400,7 @@ useEffect(() => {
 
 | # | 功能模块 | 状态 | 说明 |
 |---|---------|------|------|
-| 14 | **分布式集群管理** | 后端完整（election/replication/snapshot），**无 HTTP/MCP 端点** | 需后端先补集群运维 API（列入 `src/doc/20260805-todo.md` #12） |
+| 14 | **分布式集群管理** | 后端完整（election/replication/snapshot），**无 HTTP/MCP 端点** | 需后端先补集群运维 API（列入 `docs/todo.md` §三#17） |
 | 15 | **TransQL 调试** | 内嵌推理组件，随查询自动运行 | 无法独立调用 |
 | 16 | **空间检索 (R-Tree)** | `spatial_build_index` + 空间查询，DSQP 内部支持 | 可暴露 |
 

@@ -157,9 +157,9 @@ pks-db 已有 **4 种传输层**，全部 76 个 DSQP 操作都已暴露：
 
 ## 后续待办（可选）
 
-- [x] ~~计划文件曾提到的 `lib/dsqp.ts`（76 个操作类型化封装）未独立成文件，逻辑分散在 `lib/api.ts` 与各页面中~~ → 仍待提取（列入 `src/doc/20260805-todo.md` #9）
-- [x] ~~Monaco 编辑器未接入 QueryEditor（当前为简化实现）~~ → 仍待接入（列入 `src/doc/20260805-todo.md` #10）
-- [x] ~~力导向图可视化未确认是否完整接入 GraphBrowser~~ → 仍待确认（列入 `src/doc/20260805-todo.md` #11）
+- [x] ~~计划文件曾提到的 `lib/dsqp.ts`（76 个操作类型化封装）未独立成文件，逻辑分散在 `lib/api.ts` 与各页面中~~ → ✅ 已完成（`dashboard/src/lib/dsqp.ts`）
+- [x] ~~Monaco 编辑器未接入 QueryEditor（当前为简化实现）~~ → ✅ 已完成（`QueryEditor.tsx:4 import Editor from '@monaco-editor/react'`）
+- [x] ~~力导向图可视化未确认是否完整接入 GraphBrowser~~ → ✅ 已完成（`GraphBrowser.tsx:4 react-force-graph-2d` + graphData 渲染）
 - [x] ~~文档同步：本文件原"已完成"清单长期未更新~~ → 本次已更新
 
 ## 2026-08-05 审计复核更新（基于 `docs/AUDIT-SOP.md`）
@@ -173,9 +173,9 @@ pks-db 已有 **4 种传输层**，全部 76 个 DSQP 操作都已暴露：
 | 3 | `tokio::spawn` 无去重 | 类别 6：后台本地化 spawn 无去重 | **已修复**：`src/engine/mod.rs:459` 有 `try_start_localizing` DashSet 去重 |
 | 4 | `update_task_progress` TOCTOU | 类别 7：读 task → 改 progress → 重序列化全部字段覆盖并发修改 | **已修复**：`src/datafusion/migration_tasks.rs:893` 有 `task_lock` per-task Mutex 串行化 |
 | 5 | bitcask journal 无 fsync | 类别 2：undo-log 全量 JSON 重写 + 从不 fsync | **已修复**：`src/storage/bitcask/journal/core.rs:46,51,59` 有 `sync_data`/`sync_all` |
-| 6 | Monaco 编辑器 | 待接入 | **仍待完成**（列入 `src/doc/20260805-todo.md` #10） |
-| 7 | 力导向图可视化 | 未确认完整接入 | **仍待确认**（列入 `src/doc/20260805-todo.md` #11） |
-| 8 | `lib/dsqp.ts` 独立封装 | 未独立成文件 | **仍待完成**（列入 `src/doc/20260805-todo.md` #9） |
+| 6 | Monaco 编辑器 | 待接入 | ✅ **已完成**（`QueryEditor.tsx` 已接入 `@monaco-editor/react`） |
+| 7 | 力导向图可视化 | 未确认完整接入 | ✅ **已完成**（`GraphBrowser.tsx` 已接入 `react-force-graph-2d`） |
+| 8 | `lib/dsqp.ts` 独立封装 | 未独立成文件 | ✅ **已完成**（`dashboard/src/lib/dsqp.ts`） |
 
 **新增未完成项（审计首次披露）**：
 
@@ -183,7 +183,7 @@ pks-db 已有 **4 种传输层**，全部 76 个 DSQP 操作都已暴露：
 |---|---------|--------|------|
 | 1 | `/api/foreign/progress/:source/:table` SSE 进度端点 | 🔴 | `import.rs` 无 SSE handler，用户只能轮询任务详情 |
 | 2 | `migration_checkpoints` 独立系统表 | 🔴 | 当前复用 `__migration_tasks`，断点数据与任务元数据耦合 |
-| 3 | CopyEngine 绕过 executor 层表锁 | 🔴 | `copy_engine.rs:652` 注释明确承认绕过表锁 |
+| 3 | CopyEngine 绕过 executor 层表锁 | 🔴 | ✅ **已修复**：`copy_engine.rs:678` 已加 `acquire_write_lock` |
 | 4 | 外部表 catalog 重启不持久化 | 🔴 | `__foreign_tables` 持久化 meta 但不恢复 catalog 条目 |
 | 5 | CopyEngine SQL 拼接理论注入面 | 🟠 | `validate_condition` + DataFusion 双重防护，残余理论面 |
 | 6 | 文件导入 `collect()` 全量物化 | 🟠 | `file_reader.rs` 多处 `.collect()` 全量加载，大文件可能 OOM |
@@ -193,4 +193,4 @@ pks-db 已有 **4 种传输层**，全部 76 个 DSQP 操作都已暴露：
 | 10 | SQL DDL `ALTER TABLE` / `DROP TABLE` 缺口 | ⚪ | 按业务排期 |
 | 11 | 类型系统 Date/Decimal/Enum DDL 完整支持 | ⚪ | 按业务排期 |
 
-完整清单见：`src/doc/20260805-todo.md`
+完整清单见：`docs/todo.md`（已合并原 `src/doc/20260805-todo.md` 等全部历史 todo 文件）
