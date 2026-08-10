@@ -385,7 +385,7 @@
 
 | 编号 | 严重度 | 问题 | 文件:行 | 状态 | 说明 |
 |:---|:---|:---|:---|:---|:---|
-| 🔴-18.98 | Critical | SM9 客户端声明 roles 被信任——权限提升 | `auth/sm9_auth.rs:191-221` + `mcp/sm9_auth_middleware.rs:113,117,129-137` | todo ✅已验证 | `verify_request` 接受 caller 传入的 `roles: Vec<String>`，不绑定服务端目录。中间件从 HTTP 头 `x-pks-roles`（客户端控制）读 roles 直接传入。任何持有一个合法 SM9 签名请求的人可加 `x-pks-roles: super_admin` 获得最高权限。注释承认"当前信任，P1 再接目录表强校验"。**单个绕点击败所有下游 RBAC/RLS/freshness**。修：roles 由服务端目录查找，忽略客户端头。 |
+| 🔴-18.98 | Critical | SM9 客户端声明 roles 被信任——权限提升 | `auth/sm9_auth.rs:195-226` + `mcp/sm9_auth_middleware.rs:129-137` | fixed | `verify_request` 移除 `roles: Vec<String>` 参数，返回 `Principal` 时 roles 固定为空列表（fail-closed）。中间件不再读取 `cred.roles.clone()` 传入。服务端目录表 lookup 留给 P1 接入；当前无角色 = 无授权（除非目录表后续填充）。 |
 | 🔴-18.99 | Critical | 无 Authorizer 时默认放行（fail-open） | `auth/mod.rs:29` | fixed | `dispatch_guard::authorize` 在无注入 Authorizer 时改为 fail-closed：仅允许只读操作（Select/Aggregate/VectorSearch/TextSearch/HybridSearch），DML 返回 `PermissionDenied`。注释同步修正。 |
 | 🔴-18.100 | Critical | BUILTIN_PUBLIC 给匿名主体全集群 CRUD 权限 | `auth/rbac.rs:230-243` | fixed | `BUILTIN_PUBLIC` 角色权限收窄为仅 `Select` + `grantable: false`，移除 Insert/Update/Delete/TransactionControl。匿名主体仅获只读权限。 |
 | 🟠-18.101 | Major | rbac grantable 语义反转 | `auth/rbac.rs:376-409` vs `:497-519` | fixed | `grant_permission` 中 `grantable: false` 改为 `grantable: true`，与 authorizer 中 grantable=true=allow 的语义一致。 |

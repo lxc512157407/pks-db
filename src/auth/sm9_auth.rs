@@ -185,7 +185,11 @@ impl Sm9Authenticator {
     /// - `sig`：客户端 SM9 签名
     /// - `timestamp` / `nonce`：防重放字段
     /// - `kind`：主体类型（决定返回 Principal 的 kind）
-    /// - `roles`：预置角色（来自系统目录表 `_pks_principals`，P1 接入）
+    ///
+    /// 🔴-18.98 修复：不再接受调用方传入的 `roles`。客户端通过 `X-PKS-Roles` 头声明的
+    /// 角色不可信（任何持有合法 SM9 签名的请求都可以声明 `super_admin`）。
+    /// roles 必须由服务端目录表 `_pks_principals`  lookup 注入（P1 接入）。
+    /// 当前返回空角色列表（fail-closed：无角色 = 无授权，除非目录表后续填充）。
     ///
     /// 返回已验证 `Principal`；任一检查失败 → `PksError::PermissionDenied`。
     pub fn verify_request(
@@ -196,7 +200,6 @@ impl Sm9Authenticator {
         timestamp: u64,
         nonce: &str,
         kind: PrincipalKind,
-        roles: Vec<String>,
     ) -> PksResult<Principal> {
         // 1. 时间戳窗口
         self.replay.check_timestamp(timestamp)?;
@@ -211,11 +214,13 @@ impl Sm9Authenticator {
         }
         // 4. 从 id 解析 tenant（约定格式 `<local>@<org>@<tenant>`，可选）
         let tenant_id = parse_tenant_from_id(id);
+        // 🔴-18.98: 客户端声明的 roles 不可信，此处固定空列表。
+        // 服务端目录表 lookup 应在 verify_request 调用方或后续中间件完成（P1）。
         Ok(Principal {
             id: id.to_string(),
             kind,
             tenant_id,
-            roles,
+            roles: vec![],
             enabled: true,
         })
     }
@@ -421,11 +426,12 @@ mod tests {
         let sig = Sm9Signature::sign(&user_key, &canonical).expect("签名");
 
         let principal = authenticator
-            .verify_request(id, &canonical, &sig, now_secs(), "nonce-1", PrincipalKind::Agent, vec!["agent_scoped".into()])
+            .verify_request(id, &canonical, &sig, now_secs(), "nonce-1", PrincipalKind::Agent)
             .expect("已验证 Principal");
         assert_eq!(principal.id, id);
         assert_eq!(principal.kind, PrincipalKind::Agent);
         assert_eq!(principal.tenant_id.as_deref(), Some("tenant1"));
+        assert!(principal.roles.is_empty(), "🔴-18.98: verify_request 应返回空 roles");
     }
 
     #[test]
@@ -440,7 +446,7 @@ mod tests {
         // 篡改 body → 规范化串变化 → 验签失败
         let tampered = canonical_request("POST", "/dsqp", now_secs(), "n1", b"body-B");
         let err = authenticator
-            .verify_request(id, &tampered, &sig, now_secs(), "n2", PrincipalKind::Agent, vec![])
+            .verify_request(id, &tampered, &sig, now_secs(), "n2", PrincipalKind::Agent)
             .unwrap_err();
         assert!(matches!(err, PksError::PermissionDenied(_)));
     }
@@ -454,7 +460,7 @@ mod tests {
 
         // 冒用他人身份 → 验签失败（IBC：私钥与 id 绑定）
         let err = authenticator
-            .verify_request("impostor-id", &canonical, &sig, now_secs(), "n2", PrincipalKind::Agent, vec![])
+            .verify_request("impostor-id", &canonical, &sig, now_secs(), "n2", PrincipalKind::Agent)
             .unwrap_err();
         assert!(matches!(err, PksError::PermissionDenied(_)));
     }
@@ -470,11 +476,11 @@ mod tests {
 
         // 首次通过
         authenticator
-            .verify_request(id, &canonical, &sig, ts, "nonce-X", PrincipalKind::Agent, vec![])
+            .verify_request(id, &canonical, &sig, ts, "nonce-X", PrincipalKind::Agent)
             .expect("首次应通过");
         // 相同 nonce 重放 → 拒绝
         let err = authenticator
-            .verify_request(id, &canonical, &sig, ts, "nonce-X", PrincipalKind::Agent, vec![])
+            .verify_request(id, &canonical, &sig, ts, "nonce-X", PrincipalKind::Agent)
             .unwrap_err();
         assert!(matches!(err, PksError::PermissionDenied(_)));
     }
@@ -489,7 +495,7 @@ mod tests {
         let sig = Sm9Signature::sign(&user_key, &canonical).unwrap();
 
         let err = authenticator
-            .verify_request(id, &canonical, &sig, stale, "n-old", PrincipalKind::Agent, vec![])
+            .verify_request(id, &canonical, &sig, stale, "n-old", PrincipalKind::Agent)
             .unwrap_err();
         assert!(matches!(err, PksError::PermissionDenied(_)));
     }

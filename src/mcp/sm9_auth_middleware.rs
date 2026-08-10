@@ -133,7 +133,6 @@ where
         cred.timestamp,
         &cred.nonce,
         PrincipalKind::Agent, // HTTP 入口天然是 Agent
-        cred.roles.clone(),
     )?;
 
     // 4. 会话：有 X-PKS-Session → 复用；无 → issue
