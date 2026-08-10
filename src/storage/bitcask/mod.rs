@@ -15,6 +15,7 @@ pub mod field_index;
 pub mod format;
 pub mod index;
 pub mod journal;
+pub mod loom_tests;
 pub mod region;
 pub mod vlog;
 
