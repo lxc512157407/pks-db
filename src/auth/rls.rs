@@ -10,9 +10,10 @@
 //!
 //! # 跳过条件
 //!
-//! - `principal = None`（未认证/嵌入式无 auth/超管）→ 跳过（不强制 RLS）
 //! - `principal.tenant_id = None`（超管 bootstrap）→ 跳过
 //! - 表未启用 RLS（schema 无 tenant_column）→ 跳过
+//! - **🟠-18.102 修复**：`principal = None`（无 principal 上下文）→ **fail-closed**，
+//!   返回 `PermissionDenied`。后台任务/内部调用必须显式设置 system principal。
 //!
 //! # 接入点
 //!
@@ -68,7 +69,11 @@ pub fn apply_rls_filters(
         return Ok(false); // 表未启用 RLS
     };
     let Some(principal) = principal_context::current() else {
-        return Ok(false); // 未认证/嵌入式 → 跳过
+        // 🟠-18.102: 无 principal 上下文 → fail-closed（拒绝而非跳过 RLS）
+        // 后台任务/内部调用如需访问 RLS 表，必须显式设置 system principal。
+        return Err(crate::error::PksError::PermissionDenied(
+            "RLS enforced：无 principal 上下文，拒绝访问（fail-closed）".into()
+        ));
     };
     let Some(my_tenant) = &principal.tenant_id else {
         return Ok(false); // 超管（无租户）→ 跳过
@@ -139,16 +144,14 @@ mod tests {
         assert!(filters.is_empty());
     }
 
-    // 带 task-local scope 的端到端测试需在 async 测试里跑（scope_with_auth）；
-    // 这里只覆盖无 principal 的跳过路径（current() 在无 scope 时返回 None）。
+    // 🟠-18.102 修复：无 principal 时 fail-closed（返回 Err 而非跳过）。
     #[test]
-    fn skip_when_no_principal_in_scope() {
+    fn fail_closed_when_no_principal_in_scope() {
         let cfg = RlsConfig::new().enable("orders", "tenant_id");
         let mut filters = HashMap::new();
-        // 无 task-local scope → current() = None → 跳过
-        let applied = apply_rls_filters(&mut filters, "orders", &cfg).unwrap();
-        assert!(!applied);
-        assert!(filters.is_empty());
+        // 无 task-local scope → current() = None → PermissionDenied
+        let err = apply_rls_filters(&mut filters, "orders", &cfg).unwrap_err();
+        assert!(matches!(err, crate::error::PksError::PermissionDenied(_)));
     }
 
     /// 🔴-2 回归：非字符串 tenant 值（数字/布尔）必须被拒绝（fail-loud），
