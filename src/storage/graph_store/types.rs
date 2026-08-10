@@ -160,6 +160,12 @@ impl GraphStore {
     /// 比 `add_edge` 逐条插入快 10×（一次 freeze 统一构建 CSR）。
     /// 顶点 ID 从边中自动推断，标签默认为 None。
     pub fn build_from_edges(edges: &[(VertexId, VertexId, &str)]) -> Self {
+        // BATCH4-🔴-4 修复：空 edges 直接返回空 GraphStore，
+        // 避免 unwrap_or(0) → ensure_vertices_up_to(0) 创建幻影顶点 0。
+        if edges.is_empty() {
+            return GraphStore::new();
+        }
+
         let mut store = GraphStore::new();
 
         // 推断最大顶点 ID，自动创建顶点

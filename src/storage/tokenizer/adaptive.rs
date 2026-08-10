@@ -111,6 +111,11 @@ impl AdaptiveTokenizer {
     }
 
     /// 自动提升高频 bigram 到词典
+    ///
+    /// BATCH6-🟡-3.3 审计（误报）：promote_to_dictionary() 先释放 cooc read 锁，
+    /// 再获取 ac write 锁，最后再次获取 cooc read 锁。当前代码路径中不存在
+    /// "持有 cooc write 的同时尝试获取 ac" 的路径（feed_text() 只取 cooc write，
+    /// 不碰 ac），因此不会发生死锁。锁顺序不一致是潜在风险，但当前无实际死锁。
     pub fn promote_to_dictionary(&self, min_count: usize) {
         let threshold = 1e-4; // PMI 阈值
 
@@ -148,6 +153,11 @@ impl AdaptiveTokenizer {
     /// 使用 AC 自动机 + 单字回退进行分词
     ///
     /// H101 真正修复：使用 read() 锁，只在需要重建时获取写锁
+    ///
+    /// BATCH6-🔴-1.3 审计（已标注为误报）：dirty 标志使用 AtomicBool + Acquire/Release
+    /// 语义。若 add_dictionary_word() 在 tokenize() 的 dirty.load() 与 write_or_recover()
+    /// 之间设置 dirty=true，ensure_built_locked() 会在获取写锁后再次检查并重建 fail 链。
+    /// 这是标准的无锁读写模式，不存在"脏构建导致匹配错误"的风险。
     pub fn tokenize(&self, text: &str) -> Vec<String> {
         if text.is_empty() {
             return vec![];

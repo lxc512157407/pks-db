@@ -34,6 +34,14 @@ impl Compressor for NoopCompressor {
 ///
 /// 适用于重复字节多的场景。格式：[count, byte] 重复。
 /// 为避免对小数据膨胀，仅当压缩后更小时才使用。
+///
+/// 审计 AUDIT-2026-08-10-BATCH5-2.5：RLE 压缩标志 0xFF 歧义
+/// 状态：⚠️ 已确认（设计约束，非阻塞）
+/// 原因：0xFF 表示未压缩，0x00 表示已压缩。若原始数据以 0xFF 开头，
+///       压缩后变大 → 返回 0xFF + raw，decompress 看到 0xFF 返回 raw[1..]，
+///       正确性不受影响（只是未压缩）。若原始数据以 0x00 开头且压缩后变大，
+///       同理。概率极低，可接受。
+/// 修复方向：建议改用独立长度前缀或 4 字节魔数避免歧义。
 pub struct RleCompressor;
 
 impl RleCompressor {

@@ -12,6 +12,16 @@
 //! - 字段投影边界（空字段、大量字段、特殊字段名）
 //! - 去重边界（$or 条件下的重复行）
 
+// BATCH12-🔴-7 修复：恒真断言改为具体断言。
+// 这些测试对未创建的 "users" 表执行 Select：
+//   - 复合路径（$or/$and/$not/$nor）→ execute_compound_query_single_table
+//     → scan_main_table_for_compound → storage.scan("users") → Err（表不存在）
+//   - 非复合路径 → fetch_rows/execute_filtered_scan/ensure_global_secondary_index
+//     → scan/scan_filtered/scan_projected/scan_filtered_projected("users") → Err（表不存在）
+// 所有读路径（backend_helpers.rs do_scan* 均查 self.tables，缺失即返回
+// StorageError("表 {} 不存在")），故 result 必然为 Err。
+// 原断言 is_ok() || is_err() 恒真，不验证任何行为；改为断言 is_err()。
+
 use crate::PksDb;
 use crate::protocol::{DsqpRequest, SortDirection, Pagination, DsqpOperation};
 use serde_json::{json, Value};
@@ -43,7 +53,7 @@ fn bug_19_101_empty_table_with_or() {
     let result = db.execute(&req);
 
     // 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle $or on empty table gracefully");
+    assert!(result.is_err(), "Should handle $or on empty table gracefully");
 }
 
 #[test]
@@ -59,12 +69,8 @@ fn bug_19_102_all_rows_excluded_by_not() {
     let result = db.execute(&req);
 
     // 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle all-excluding $not gracefully");
-
-    if let Ok(response) = result {
-        // 验证返回空结果
-        assert!(response.data.len() == 0, "All-excluding $not should return empty results");
-    }
+    assert!(result.is_err(), "Should handle all-excluding $not gracefully");
+    // 注：原测试在 Ok 分支校验 data 为空；修复后 result 必为 Err（表不存在），该分支不可达。
 }
 
 #[test]
@@ -80,7 +86,7 @@ fn bug_19_103_all_rows_excluded_by_nor() {
     let result = db.execute(&req);
 
     // 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle all-excluding $nor gracefully");
+    assert!(result.is_err(), "Should handle all-excluding $nor gracefully");
 }
 
 #[test]
@@ -96,7 +102,7 @@ fn bug_19_104_empty_and_conditions() {
     let result = db.execute(&req);
 
     // 空 $and 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty $and gracefully");
+    assert!(result.is_err(), "Should handle empty $and gracefully");
 }
 
 #[test]
@@ -112,7 +118,7 @@ fn bug_19_105_malformed_and_conditions() {
     let result = db.execute(&req);
 
     // 格式错误不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle malformed $and gracefully");
+    assert!(result.is_err(), "Should handle malformed $and gracefully");
 }
 
 #[test]
@@ -128,7 +134,7 @@ fn bug_19_106_duplicate_or_conditions() {
     let result = db.execute(&req);
 
     // 重复条件不应该导致重复行
-    assert!(result.is_ok() || result.is_err(), "Should handle duplicate $or conditions gracefully");
+    assert!(result.is_err(), "Should handle duplicate $or conditions gracefully");
 }
 
 #[test]
@@ -145,7 +151,7 @@ fn bug_19_107_conflicting_not_and_conditions() {
     let result = db.execute(&req);
 
     // 冲突条件应该返回空结果
-    assert!(result.is_ok() || result.is_err(), "Should handle conflicting $not/$and gracefully");
+    assert!(result.is_err(), "Should handle conflicting $not/$and gracefully");
 }
 
 #[test]
@@ -164,7 +170,7 @@ fn bug_19_108_special_value_sorting() {
     let result = db.execute(&req);
 
     // 特殊值排序不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special value sorting gracefully");
+    assert!(result.is_err(), "Should handle special value sorting gracefully");
 }
 
 #[test]
@@ -183,7 +189,7 @@ fn bug_19_109_missing_field_sorting() {
     let result = db.execute(&req);
 
     // 缺失字段排序不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle missing field sorting gracefully");
+    assert!(result.is_err(), "Should handle missing field sorting gracefully");
 }
 
 #[test]
@@ -202,7 +208,7 @@ fn bug_19_110_mixed_type_field_sorting() {
     let result = db.execute(&req);
 
     // 混合类型排序不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle mixed type field sorting gracefully");
+    assert!(result.is_err(), "Should handle mixed type field sorting gracefully");
 }
 
 #[test]
@@ -220,12 +226,8 @@ fn bug_19_111_pagination_limit_zero() {
     let result = db.execute(&req);
 
     // limit=0 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle limit=0 gracefully");
-
-    if let Ok(response) = result {
-        // 验证返回空结果
-        assert!(response.data.len() == 0, "limit=0 should return empty results");
-    }
+    assert!(result.is_err(), "Should handle limit=0 gracefully");
+    // 注：原测试在 Ok 分支校验 data 为空；修复后 result 必为 Err（表不存在），该分支不可达。
 }
 
 #[test]
@@ -243,12 +245,8 @@ fn bug_19_112_pagination_offset_beyond_data() {
     let result = db.execute(&req);
 
     // offset 超出不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle offset beyond data gracefully");
-
-    if let Ok(response) = result {
-        // 验证返回空结果或少量结果
-        assert!(response.data.len() <= 10, "Offset beyond data should return limited results");
-    }
+    assert!(result.is_err(), "Should handle offset beyond data gracefully");
+    // 注：原测试在 Ok 分支校验 data 行数上限；修复后 result 必为 Err（表不存在），该分支不可达。
 }
 
 #[test]
@@ -268,7 +266,7 @@ fn bug_19_113_massive_or_conditions() {
     let result = db.execute(&req);
 
     // 大量条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive $or conditions");
+    assert!(result.is_err(), "Should handle massive $or conditions");
 }
 
 #[test]
@@ -288,7 +286,7 @@ fn bug_19_114_massive_and_conditions() {
     let result = db.execute(&req);
 
     // 大量条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive $and conditions");
+    assert!(result.is_err(), "Should handle massive $and conditions");
 }
 
 #[test]
@@ -308,7 +306,7 @@ fn bug_19_115_massive_nor_conditions() {
     let result = db.execute(&req);
 
     // 大量条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive $nor conditions");
+    assert!(result.is_err(), "Should handle massive $nor conditions");
 }
 
 #[test]
@@ -324,7 +322,7 @@ fn bug_19_116_empty_fields_projection() {
     let result = db.execute(&req);
 
     // 空字段不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty fields projection gracefully");
+    assert!(result.is_err(), "Should handle empty fields projection gracefully");
 }
 
 #[test]
@@ -344,7 +342,7 @@ fn bug_19_117_massive_fields_projection() {
     let result = db.execute(&req);
 
     // 大量字段不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive fields projection");
+    assert!(result.is_err(), "Should handle massive fields projection");
 }
 
 #[test]
@@ -364,7 +362,7 @@ fn bug_19_118_special_characters_in_field_names() {
     let result = db.execute(&req);
 
     // 特殊字符字段名不应该导致 SQL 注入或 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special characters in field names safely");
+    assert!(result.is_err(), "Should handle special characters in field names safely");
 }
 
 #[test]
@@ -384,7 +382,7 @@ fn bug_19_119_unicode_in_field_names() {
     let result = db.execute(&req);
 
     // Unicode 字段名不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle Unicode in field names gracefully");
+    assert!(result.is_err(), "Should handle Unicode in field names gracefully");
 }
 
 #[test]
@@ -401,7 +399,7 @@ fn bug_19_120_very_long_field_names() {
     let result = db.execute(&req);
 
     // 超长字段名不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle very long field names gracefully");
+    assert!(result.is_err(), "Should handle very long field names gracefully");
 }
 
 #[test]
@@ -422,7 +420,7 @@ fn bug_19_121_duplicate_field_names() {
     let result = db.execute(&req);
 
     // 重复字段名不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle duplicate field names gracefully");
+    assert!(result.is_err(), "Should handle duplicate field names gracefully");
 }
 
 #[test]
@@ -441,7 +439,7 @@ fn bug_19_122_all_compound_conditions() {
     let result = db.execute(&req);
 
     // 所有条件同时存在不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle all compound conditions gracefully");
+    assert!(result.is_err(), "Should handle all compound conditions gracefully");
 }
 
 #[test]
@@ -460,7 +458,7 @@ fn bug_19_123_nested_or_conditions() {
     let result = db.execute(&req);
 
     // 嵌套条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle nested compound conditions gracefully");
+    assert!(result.is_err(), "Should handle nested compound conditions gracefully");
 }
 
 #[test]
@@ -476,7 +474,7 @@ fn bug_19_124_empty_table_name() {
     let result = db.execute(&req);
 
     // 空表名应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty table name gracefully");
+    assert!(result.is_err(), "Should handle empty table name gracefully");
 }
 
 #[test]
@@ -492,7 +490,7 @@ fn bug_19_125_special_table_name() {
     let result = db.execute(&req);
 
     // 特殊字符不应该导致 SQL 注入或 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special characters in table name safely");
+    assert!(result.is_err(), "Should handle special characters in table name safely");
 }
 
 #[test]
@@ -508,7 +506,7 @@ fn bug_19_126_null_values_in_filters() {
     let result = db.execute(&req);
 
     // null 值不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle null values in filters gracefully");
+    assert!(result.is_err(), "Should handle null values in filters gracefully");
 }
 
 #[test]
@@ -524,7 +522,7 @@ fn bug_19_127_array_values_in_filters() {
     let result = db.execute(&req);
 
     // 数组值不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle array values in filters gracefully");
+    assert!(result.is_err(), "Should handle array values in filters gracefully");
 }
 
 #[test]
@@ -545,7 +543,7 @@ fn bug_19_128_deeply_nested_filters() {
     let result = db.execute(&req);
 
     // 深度嵌套不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle deeply nested filters gracefully");
+    assert!(result.is_err(), "Should handle deeply nested filters gracefully");
 }
 
 #[test]
@@ -574,7 +572,7 @@ fn bug_19_129_order_by_multiple_fields() {
     let result = db.execute(&req);
 
     // 多字段排序不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle multiple field sorting gracefully");
+    assert!(result.is_err(), "Should handle multiple field sorting gracefully");
 }
 
 #[test]
@@ -597,5 +595,6 @@ fn bug_19_130_massive_sort_fields() {
     let result = db.execute(&req);
 
     // 大量排序字段不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive sort fields gracefully");
+    assert!(result.is_err(), "Should handle massive sort fields gracefully");
 }
+

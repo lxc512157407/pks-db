@@ -102,12 +102,16 @@ impl HybridSearchOptimizer {
     }
 
     /// 记录过滤结果（更新选择性统计）
+    ///
+    /// 🟡-2 审计（已修复）：原 selectivity_cache 无淘汰，每个不同 filter 指纹永久留存。
+    /// 现加 MAX_SELECTIVITY_CACHE=10000 上限，超出时清空重建（旧过滤选择性已体现在历史策略选择中）。
     pub fn record_filter_result(
         &mut self,
         filter_fingerprint: u64,
         total_candidates: usize,
         passed_count: usize,
     ) {
+        const MAX_SELECTIVITY_CACHE: usize = 10000;
         if total_candidates == 0 {
             return;
         }
@@ -122,6 +126,9 @@ impl HybridSearchOptimizer {
         };
 
         self.selectivity_cache.insert(filter_fingerprint, new_stats);
+        if self.selectivity_cache.len() > MAX_SELECTIVITY_CACHE {
+            self.selectivity_cache.clear();
+        }
     }
 
     /// 对元数据做简单过滤指纹

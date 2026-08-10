@@ -61,9 +61,23 @@ impl GlobalSecondaryIndex {
     }
 
     /// 删除指定 region 的所有索引条目
+    ///
+    /// BATCH13-🔴-3 修复备注：remove_region 按region_id删除索引数据，
+    /// 但 `initialized_tables` 按表名管理，无法从region_id反推哪些表受影响。
+    /// 若 region GC 删除了某表的全部索引数据，调用方应手动调用
+    /// `clear_table_initialized(table)` 重置标记，否则重建时 `is_table_initialized`
+    /// 返回 true 会跳过全表扫描，导致索引不完整。
     pub fn remove_region(&mut self, region_id: u16) {
         self.equality.remove_region(region_id);
         self.range.remove_region(region_id);
+    }
+
+    /// BATCH13-🔴-3 新增：清除表的初始化标记。
+    ///
+    /// 在 region GC 删除某表的索引数据后，调用方应调用此方法清除标记，
+    /// 确保下次 `ensure_index` 会重新全表扫描重建索引。
+    pub fn clear_table_initialized(&mut self, table: &str) {
+        self.initialized_tables.remove(table);
     }
 
     /// 总条目数

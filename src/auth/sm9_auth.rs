@@ -126,7 +126,14 @@ impl ReplayWindow {
                 "重放检测：nonce 已被使用 ({nonce})"
             )));
         }
-        // 简单容量控制：满则清最早条目（生产可换 LRU）
+        // 🟠-2 修复（内存膨胀）：低频持续发送不同 nonce 时，旧实现仅靠
+        // NONCE_CACHE_CAP 容量控制，过期条目永驻、长期运行逼近上限。此处插入前
+        // 顺手清扫超出时间窗口（2 × max_skew）的过期条目——它们不可能再命中合法
+        // 重放（时间戳校验会先拒），回收纯收益，无需等容量触顶。
+        let now = now_secs();
+        let expire_before = now.saturating_sub(self.max_skew_secs.saturating_mul(2));
+        seen.retain(|_, t| *t >= expire_before);
+        // 容量兜底：即便清扫后仍超上限（窗口内突发），按最旧淘汰
         if seen.len() >= NONCE_CACHE_CAP {
             prune_oldest(&mut seen);
         }
@@ -494,6 +501,30 @@ mod tests {
         let _pub_only = authenticator.master_public();
         // master 本身（含私钥）在本测试作用域结束后 Drop 自动清零（ZeroizeOnDrop）
         drop(master);
+    }
+
+    /// 🟠-2 回归：超出 2×max_skew 窗口的过期 nonce 条目应被回收，
+    /// 避免低频持续发送不同 nonce 导致内存无界增长。
+    #[test]
+    fn replay_window_prunes_expired_nonces() {
+        let window = ReplayWindow::new(DEFAULT_REPLAY_WINDOW_SECS);
+        let now = now_secs();
+        // 插入一个"很久以前"的过期 nonce（超出 2× 窗口）
+        let stale_ts = now.saturating_sub(DEFAULT_REPLAY_WINDOW_SECS * 3);
+        window
+            .check_and_remember("stale-nonce", stale_ts)
+            .expect("首次插入应成功");
+        assert!(window.seen.lock().unwrap().contains_key("stale-nonce"));
+        // 插入一个当前 nonce —— 触发过期清扫
+        window
+            .check_and_remember("fresh-nonce", now)
+            .expect("当前窗口内 nonce 应成功");
+        let seen = window.seen.lock().unwrap();
+        assert!(
+            !seen.contains_key("stale-nonce"),
+            "过期 nonce 应在后续插入时被回收"
+        );
+        assert!(seen.contains_key("fresh-nonce"));
     }
 
     // ── 配置加载 + 头解析测试 ──────────────────────────────────────────────

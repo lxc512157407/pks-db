@@ -12,6 +12,7 @@
 //! 铁律 29：阶段 2 边界+异常测试
 
 use crate::protocol::filter::{FilterOp, parse_filter};
+use std::sync::Arc;
 use serde_json::{Value, json};
 
 #[test]

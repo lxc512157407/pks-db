@@ -353,6 +353,13 @@ impl StorageBackend for PaxBackend {
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Delete)
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+        // 从 bitcask 热区删除（insert_many_binary 小批量走 bitcask，删除须同步）
+        crate::storage::pks_backend::StorageBackend::delete_with_txn(
+            &self.bitcask,
+            table,
+            key,
+            txn_id,
+        )?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::StorageError(format!("表 {} 不存在", table)));
         };

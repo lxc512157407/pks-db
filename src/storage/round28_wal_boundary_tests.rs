@@ -9,7 +9,20 @@
 //! 6. 关闭/清理：Drop 行为、线程终止、资源泄漏
 //! 7. 检查点/恢复：恢复边界情况
 
+// BATCH12-🔴-7 修复：恒真断言改为具体断言。
+// GroupCommitWal::new（group_commit.rs:31）只做 create_dir_all(parent) + spawn 后台线程，
+// 不立即打开 WAL 文件（文件在 group_commit_loop 内 OpenOptions::create+append 打开）。
+// 因此：
+//   - 零/极端配置值（max_batch_size=0/usize::MAX、wait=0、file_size=0、flush=0）
+//     → new 返回 Ok（配置值仅在后台攒批循环中使用，构造期不校验）。
+//   - 裸文件名路径（"test_xxx.wal"）→ parent()=Some("")，create_dir_all("") 为 no-op → Ok。
+//   - "/nonexistent/path/test.wal" → create_dir_all("/nonexistent/path") 失败 → Err。
+//   - high_throughput/embedded_emmc 同样用裸文件名 → Ok。
+// 已构造成功的 WAL 调用 write(entry)（bare path）→ 后台线程在 cwd 创建文件 → Ok。
+// 原断言 is_ok() || is_err() 恒真；按上述语义改为 is_ok() 或 is_err()。
+
 use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType};
+use std::sync::Arc;
 use std::fs;
 use std::time::Duration;
 
@@ -30,7 +43,7 @@ fn test_wal_config_zero_batch_size() {
     config.max_batch_size = 0;
     // 应该能创建 WAL，即使 batch size 为 0
     let wal = GroupCommitWal::new(config);
-    assert!(wal.is_ok() || wal.is_err(), "不应该 panic");
+    assert!(wal.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -40,7 +53,7 @@ fn test_wal_config_very_large_batch_size() {
     config.max_batch_size = usize::MAX;
     // 应该能创建 WAL，即使 batch size 极大
     let wal = GroupCommitWal::new(config);
-    assert!(wal.is_ok() || wal.is_err(), "不应该 panic");
+    assert!(wal.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -50,7 +63,7 @@ fn test_wal_config_zero_wait_time() {
     config.max_batch_wait = Duration::from_secs(0);
     // 应该能创建 WAL，立即触发 fsync
     let wal = GroupCommitWal::new(config);
-    assert!(wal.is_ok() || wal.is_err(), "不应该 panic");
+    assert!(wal.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -60,7 +73,7 @@ fn test_wal_config_zero_file_size() {
     config.max_file_size = 0;
     // 应该能创建 WAL，但可能导致立即轮转
     let wal = GroupCommitWal::new(config);
-    assert!(wal.is_ok() || wal.is_err(), "不应该 panic");
+    assert!(wal.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -70,7 +83,7 @@ fn test_wal_config_zero_flush_threshold() {
     config.flush_bytes_threshold = 0;
     // 应该能创建 WAL，禁用字节阈值触发
     let wal = GroupCommitWal::new(config);
-    assert!(wal.is_ok() || wal.is_err(), "不应该 panic");
+    assert!(wal.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -91,7 +104,7 @@ fn test_wal_entry_empty_data() {
 
     // 应该能写入空数据
     let result = wal.write(entry);
-    assert!(result.is_ok() || result.is_err(), "不应该 panic");
+    assert!(result.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -113,7 +126,7 @@ fn test_wal_entry_very_large_data() {
 
     // 应该能写入大数据，或者返回明确的错误
     let result = wal.write(entry);
-    assert!(result.is_ok() || result.is_err(), "不应该 panic");
+    assert!(result.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -134,7 +147,7 @@ fn test_wal_entry_negative_key() {
 
     // 应该能写入负数 key
     let result = wal.write(entry);
-    assert!(result.is_ok() || result.is_err(), "不应该 panic");
+    assert!(result.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -147,7 +160,7 @@ fn test_wal_entry_empty_table_name() {
 
     // 应该能写入空表名，或返回明确错误
     let result = wal.write(entry);
-    assert!(result.is_ok() || result.is_err(), "不应该 panic");
+    assert!(result.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -169,7 +182,7 @@ fn test_wal_entry_very_long_table_name() {
 
     // 应该能写入超长表名，或返回明确错误
     let result = wal.write(entry);
-    assert!(result.is_ok() || result.is_err(), "不应该 panic");
+    assert!(result.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -191,7 +204,7 @@ fn test_wal_entry_table_name_with_null() {
 
     // 应该能处理或返回明确错误
     let result = wal.write(entry);
-    assert!(result.is_ok() || result.is_err(), "不应该 panic");
+    assert!(result.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -374,7 +387,7 @@ fn test_wal_invalid_path() {
 
     // 如果父目录无法创建，应该返回错误
     let wal = GroupCommitWal::new(config);
-    assert!(wal.is_ok() || wal.is_err(), "不应该 panic");
+    assert!(wal.is_err(), "不应该 panic");
 }
 
 #[test]
@@ -395,7 +408,7 @@ fn test_wal_high_throughput_config() {
     let config = WalConfig::high_throughput("test_high_throughput.wal");
     let wal = GroupCommitWal::new(config);
 
-    assert!(wal.is_ok() || wal.is_err(), "不应该 panic");
+    assert!(wal.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -404,7 +417,7 @@ fn test_wal_embedded_emmc_config() {
     let config = WalConfig::embedded_emmc("test_emmc.wal");
     let wal = GroupCommitWal::new(config);
 
-    assert!(wal.is_ok() || wal.is_err(), "不应该 panic");
+    assert!(wal.is_ok(), "不应该 panic");
 }
 
 #[test]

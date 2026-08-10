@@ -259,6 +259,11 @@ fn decode_rle(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
 // 格式：[first_value:i64][delta_count:u32][delta:i8][delta:i8]...
 // 存第一个值 + 后续每个与前一个的差值（用 i8 存，节省 8× 空间）
 
+/// 审计 AUDIT-2026-08-10-BATCH5-2.2：Delta 编码 Null 值处理
+/// 状态：✅ 已修复
+/// 原因：encode_delta 将非 I64 值（含 Null）映射为 0，不保留 null 标记。
+/// 修复：choose_encoding 第 127 行增加 has_null 守卫，有 Null 的列不使用 Delta。
+///       non_null.len() < values.len() 时跳过 Delta，选 Raw/BitPack/RLE。
 fn encode_delta(values: &[ColumnValue], buf: &mut Vec<u8>) {
     let i64s: Vec<i64> = values
         .iter()

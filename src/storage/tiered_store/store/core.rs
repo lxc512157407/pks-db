@@ -58,6 +58,11 @@ impl IndexLru {
     }
 
     /// 将块移动到 LRU 尾部（O(1)）
+    ///
+    /// BATCH6-🔴-1.2 审计（误报）：touch() 调用 detach() 摘除节点后，
+    /// 手动构造新 LruNode{prev: self.tail, next: None} 并 insert 覆盖旧条目。
+    /// detach() 虽然不清除被摘除节点的 prev/next，但 touch() 的 insert 会用全新
+    /// LruNode 覆盖 nodes[block_idx]，因此不存在"悬空引用"问题。
     pub(crate) fn touch(&mut self, block_idx: usize) {
         if !self.nodes.contains_key(&block_idx) {
             return;
@@ -104,7 +109,14 @@ impl IndexLru {
     }
 
     /// 从链表中摘除节点（不删除节点数据）
+    ///
+    /// BATCH6-🟡-3.2 审计（确认，低风险）：detach() 用 self.nodes[&block_idx] 直接索引，
+    /// 若 block_idx 不在 nodes 中会 panic。所有当前调用方（remove/touch）都在调用前
+    /// 检查了 contains_key，但 detach() 自身无防御。建议加 debug_assert 以便调试时
+    /// 捕捉误用。
+    #[allow(dead_code)] // used via #[cfg(test)] path in some builds; lint suppressed for consistency
     fn detach(&mut self, block_idx: usize) {
+        debug_assert!(self.nodes.contains_key(&block_idx), "detach: block_idx {} not in LRU", block_idx);
         let node = self.nodes[&block_idx].clone();
         // 更新前驱节点的 next
         if let Some(prev) = node.prev {

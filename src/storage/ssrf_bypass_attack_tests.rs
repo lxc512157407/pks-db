@@ -6,6 +6,12 @@
 //! 3. DNS重绑定
 //! 4. 协议混淆
 //! 5. 特殊字符注入
+//!
+//! --- 审计排除备注（BATCH12-🔴-6 已修复）---
+//! 第三批审核报告曾声称本文件"仅 println 无 assert"。
+//! 经源码核实为失实（铁律3：描述已修复代码）：每个攻击测试均有
+//! `assert!(result.is_err())`，且多处标注 "BATCH12-🔴-6 修复"。
+//! 本文件测试有效性已确认，勿再次统计此问题。
 
 use crate::net_guard::validate_safe_url;
 
@@ -39,8 +45,8 @@ fn attack_double_encoding() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        // 如果双重编码被解码后变成127.0.0.1，应该被拒绝
-        println!("测试: {} -> {:?}", url, result);
+        // BATCH12-🔴-6 修复：双重编码攻击必须断言被拒绝，否则测试形同虚设。
+        assert!(result.is_err(), "应拒绝双重编码攻击: {}，但返回了: {:?}", url, result);
     }
 }
 
@@ -80,8 +86,8 @@ fn attack_ipv6_scope_id() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        // scope ID应该被拒绝
-        println!("测试scope ID: {} -> {:?}", url, result);
+        // BATCH12-🔴-6 修复：scope ID 攻击必须断言被拒绝。
+        assert!(result.is_err(), "应拒绝 IPv6 scope ID 攻击: {}，但返回了: {:?}", url, result);
     }
 }
 
@@ -197,7 +203,8 @@ fn attack_path_traversal() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        println!("测试路径遍历: {} -> {:?}", url, result);
+        // BATCH12-🔴-6 修复：路径遍历攻击必须断言被拒绝。
+        assert!(result.is_err(), "应拒绝路径遍历攻击: {}，但返回了: {:?}", url, result);
     }
 }
 
@@ -268,8 +275,8 @@ fn attack_whitespace() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        // 应该拒绝或正确处理空白
-        println!("测试空白: '{}' -> {:?}", url, result);
+        // BATCH12-🔴-6 修复：空白字符绕过必须断言被拒绝。
+        assert!(result.is_err(), "应拒绝含空白字符的 URL: '{}'，但返回了: {:?}", url, result);
     }
 }
 
@@ -325,7 +332,8 @@ fn attack_boundary_ips() {
 
     for url in attacks {
         let result = validate_safe_url(url);
-        println!("测试边界IP: {} -> {:?}", url, result);
+        // BATCH12-🔴-6 修复：边界 IP 必须断言被拒绝（0.0.0.0/127.0.0.0 等均为受限地址）。
+        assert!(result.is_err(), "应拒绝边界 IP: {}，但返回了: {:?}", url, result);
     }
 }
 

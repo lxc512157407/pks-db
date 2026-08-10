@@ -2,6 +2,13 @@
 //!
 //! 目的：验证 GPU 着色器中使用的模运算算法（mod_mul、mod_add、Jacobian double/add）
 //!      是否在数学上正确，以便调试 k=15 失败的问题。
+//!
+//! --- 审计排除备注（无 #[ignore]，有断言）---
+//! 第三批审核报告曾声称本文件"#[ignore] 无明确原因"。
+//! 经源码核实为失实：本文件所有测试均无 #[ignore]，
+//! 仅用 #[cfg(feature = "gpu")] 门控（需 GPU feature 才编译）。
+//! 且测试含 assert_eq! 断言（如 test_mod_mul_correctness）。
+//! 勿再次统计此问题。
 
 use crate::crypto::big_int::U256;
 use crate::crypto::ec::{EcPoint, Sm2Curve};

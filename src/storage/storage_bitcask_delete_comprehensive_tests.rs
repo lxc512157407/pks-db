@@ -16,15 +16,9 @@
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
 use crate::storage::bitcask::engine::PksEngine;
+use crate::storage::test_helpers::setup_test_engine;
 
 /// 创建测试引擎并初始化命名空间
-fn setup_test_engine() -> PksEngine {
-    let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine
-        .create_namespace("test_ns")
-        .expect("Failed to create namespace");
-    engine
-}
 
 // ==================== 空键和边界键测试 ====================
 
@@ -199,9 +193,10 @@ fn test_delete_maximum_key_boundary() {
     let result = engine.remove("test_ns", &max_key_64kb);
 
     // Assert - 应该优雅处理或拒绝超大键
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言
     assert!(
-        result.is_ok() || result.is_err(),
-        "64KB key should be handled gracefully"
+        result.is_ok(),
+        "64KB key delete on valid ns should succeed (not found → Ok(false))"
     );
 }
 
@@ -418,8 +413,8 @@ fn test_concurrent_delete_different_keys() {
     for handle in handles.into_iter().chain(handles2.into_iter()) {
         let result = handle.join().unwrap();
         assert!(
-            result.is_ok() || result.is_err(),
-            "Concurrent delete should complete"
+            result.is_ok(),
+            "Concurrent delete on valid ns should succeed"
         );
         if let Ok(true) = result {
             // Successfully deleted
@@ -443,8 +438,8 @@ fn test_delete_invalid_namespace() {
 
     // Assert - 应该返回错误或false
     assert!(
-        result.is_ok() || result.is_err(),
-        "Delete from nonexistent namespace should be handled"
+        result.is_err(),
+        "Delete from nonexistent namespace should return NamespaceNotFound error"
     );
 }
 
@@ -461,8 +456,8 @@ fn test_delete_with_null_byte_in_key() {
 
     // Assert - 应该优雅处理（接受或拒绝）
     assert!(
-        result.is_ok() || result.is_err(),
-        "Key with null bytes should be handled gracefully"
+        result.is_ok(),
+        "Key with null bytes delete on valid ns should succeed (not found → Ok(false))"
     );
 }
 
@@ -479,8 +474,8 @@ fn test_delete_with_unicode_key() {
 
     // Assert - 应该优雅处理
     assert!(
-        result.is_ok() || result.is_err(),
-        "Unicode key should be handled gracefully"
+        result.is_ok(),
+        "Unicode key delete on valid ns should succeed (not found → Ok(false))"
     );
 }
 
@@ -505,8 +500,8 @@ fn test_delete_extremely_large_key_size() {
 
         // Assert - 应该优雅处理
         assert!(
-            result.is_ok() || result.is_err(),
-            "Large key ({} bytes) should be handled gracefully",
+            result.is_ok(),
+            "Large key ({} bytes) delete on valid ns should succeed",
             size
         );
 

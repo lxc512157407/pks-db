@@ -6,6 +6,13 @@
 //! 1. CPU 计算 a * b mod p
 //! 2. GPU 计算 a * b mod p
 //! 3. 比较结果
+//!
+//! --- 审计排除备注（#[ignore] 均有原因字符串）---
+//! 第三批审核报告曾声称本文件"#[ignore] 无明确原因"。
+//! 经源码核实为失实：每个 #[ignore] 都带有原因字符串
+//! "SM2 GPU module refactored: internal scalar-mul diagnostic test is obsolete"。
+//! SM2 GPU 模块已重构（scalar-mul 迁移至 storage::gpu），
+//! 这些诊断测试已过时且有 panic 断言。勿再次统计此问题。
 
 use crate::crypto::big_int::U256;
 // SM2 GPU module refactored: pks_db::crypto::sm2::gpu was removed.

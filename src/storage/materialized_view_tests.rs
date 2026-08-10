@@ -14,6 +14,7 @@ use std::sync::Arc;
 #[test]
 fn test_view_definition_creation() {
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "user_summary".to_string(),
         source_table: "users".to_string(),
         view_type: ViewType::Projection {
@@ -95,6 +96,7 @@ fn test_agg_fn_avg() {
 #[test]
 fn test_view_definition_serialization() {
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection {
@@ -146,6 +148,7 @@ fn test_materialized_view_manager_create_projection_view() {
     let observers = Arc::new(ObserverSystem::new());
 
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "user_projection".to_string(),
         source_table: "users".to_string(),
         view_type: ViewType::Projection {
@@ -172,6 +175,7 @@ fn test_materialized_view_manager_create_filter_view() {
     condition.insert("status".to_string(), json!("active"));
 
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "active_users".to_string(),
         source_table: "users".to_string(),
         view_type: ViewType::Filter { condition },
@@ -192,6 +196,7 @@ fn test_materialized_view_manager_create_aggregate_view() {
     let observers = Arc::new(ObserverSystem::new());
 
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "order_summary".to_string(),
         source_table: "orders".to_string(),
         view_type: ViewType::Aggregate {
@@ -223,6 +228,7 @@ fn test_materialized_view_manager_query_aggregate_view_empty() {
     let observers = Arc::new(ObserverSystem::new());
 
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "empty_aggregate".to_string(),
         source_table: "test".to_string(),
         view_type: ViewType::Aggregate {
@@ -252,6 +258,7 @@ fn test_materialized_view_manager_query_projection_view_empty() {
     let observers = Arc::new(ObserverSystem::new());
 
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "empty_projection".to_string(),
         source_table: "test".to_string(),
         view_type: ViewType::Projection {
@@ -279,6 +286,7 @@ fn test_materialized_view_manager_drop_existing_view() {
     let observers = Arc::new(ObserverSystem::new());
 
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "to_drop".to_string(),
         source_table: "test".to_string(),
         view_type: ViewType::Projection {
@@ -312,6 +320,7 @@ fn test_materialized_view_manager_list_multiple_views() {
 
     for i in 0..3 {
         let definition = ViewDefinition {
+            primary_key: "id".to_string(),
             name: format!("view_{}", i),
             source_table: "test".to_string(),
             view_type: ViewType::Projection {
@@ -398,6 +407,7 @@ fn test_view_type_aggregate_avg() {
 #[test]
 fn test_view_definition_with_empty_fields() {
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "empty_projection".to_string(),
         source_table: "test".to_string(),
         view_type: ViewType::Projection { fields: vec![] },
@@ -419,6 +429,7 @@ fn test_view_definition_with_complex_filter() {
     condition.insert("score".to_string(), json!(100));
 
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "complex_filter".to_string(),
         source_table: "users".to_string(),
         view_type: ViewType::Filter { condition },
@@ -443,6 +454,7 @@ fn test_materialized_view_manager_multiple_operations() {
     // 创建多个视图
     let views = vec![
         ViewDefinition {
+            primary_key: "id".to_string(),
             name: "view1".to_string(),
             source_table: "table1".to_string(),
             view_type: ViewType::Projection {
@@ -450,6 +462,7 @@ fn test_materialized_view_manager_multiple_operations() {
             },
         },
         ViewDefinition {
+            primary_key: "id".to_string(),
             name: "view2".to_string(),
             source_table: "table2".to_string(),
             view_type: ViewType::Projection {

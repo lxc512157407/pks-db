@@ -79,6 +79,13 @@ pub(super) fn der_field_content(der: &[u8], pos: usize, expected_tag: u8) -> Opt
 /// （跨算法密钥混淆/算法替换）。本 helper 返回完整的 OID TLV 字节（含 tag+length+value），
 /// 供调用方与 `SM2_OID_DER` 严格比较。
 ///
+/// 🔴-3 修复（09-crypto 审计）：除验证 OID 外，还严格校验 AlgorithmIdentifier 的
+/// **第二字段（parameters）**。SM2 PKCS#8/SPKI 编码侧（`wrap_private_key_info`/
+/// `encode_spki`）写入的是 `SEQUENCE { OID, NULL }`——parameters 必须是 NULL（0x05 0x00）
+/// 或缺省（OPTIONAL）。攻击者可构造 OID 正确但 parameters 指向其他曲线（如 EC NamedCurve
+/// OID 1.2.840.10045.3.1.7 = P-256）的 PKCS#8，私钥 32 字节被当作 SM2 标量解析而通过校验，
+/// 造成静默的跨曲线混淆。本修复在 OID 比较之前拦截：parameters 非 NULL 则拒绝解析。
+///
 /// 返回的 `oid_tlv` 是 AlgorithmIdentifier 内**第一个**字段（OID）的完整 TLV 字节切片，
 /// 长度恰为 SM2_OID_DER.len()（10 字节：1 tag + 1 length + 8 OID content）。
 pub(super) fn parse_algorithm_identifier(data: &[u8], pos: usize) -> Option<(usize, &[u8])> {
@@ -91,6 +98,19 @@ pub(super) fn parse_algorithm_identifier(data: &[u8], pos: usize) -> Option<(usi
 
     // 第一个字段是 OID (tag 0x06)
     let oid_tlv = first_tlv(algo_inner, 0x06)?;
+
+    // 🔴-3 修复：验证 parameters 字段。
+    // AlgorithmIdentifier ::= SEQUENCE { algorithm OID, parameters ANY OPTIONAL }
+    // OID 之后的剩余字节（after_oid）必须是：
+    //   - 空（parameters 缺省，OPTIONAL），或
+    //   - 恰好 [0x05, 0x00]（NULL，与编码侧 wrap_private_key_info/encode_spki 一致）。
+    // 任何其他值（NamedCurve OID、EC Parameters SEQUENCE、截断数据、多余字段）→ None 拒绝。
+    // 这防止「OID 正确 + parameters 指向 P-256/secp256k1」的跨曲线混淆攻击。
+    let after_oid = &algo_inner[oid_tlv.len()..];
+    if !after_oid.is_empty() && after_oid != &[0x05, 0x00] {
+        return None;
+    }
+
     Some((algo_end, oid_tlv))
 }
 

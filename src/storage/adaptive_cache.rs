@@ -84,6 +84,12 @@ impl QueryTracker {
     }
 
     /// 记录一次查询
+    ///
+    /// 🟡-1 审计备注（batch 15）：达到 max_patterns 时用 min_by 线性扫描驱逐最低
+    /// heat_score 条目。经评估保留线性扫描：max_patterns=10_000，track() 是 per-query
+    /// 调用（非 per-row），10k 次 f32 比较约 1-2μs，远低于 query 执行耗时；改用
+    /// BinaryHeap 会增加代码复杂度且无实际瓶颈证据。若未来 profiling 证实此处为热点，
+    /// 再考虑换数据结构。
     pub fn track(&mut self, table: &str, operation: &str, cache_hit: bool, response_size: u64) {
         let key = format!("{}:{}", table, operation);
         if !self.patterns.contains_key(&key)

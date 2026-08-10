@@ -23,17 +23,22 @@ impl DsqpExecutor {
     /// - 添加成功的三元组数量
     pub fn execute_kg_add_triple(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 解析参数
+        // BATCH12-🔴-8 修复：空字符串字段也必须拒绝（原 as_deref().ok_or_else 只拒绝 None）。
+        // 测试注释一直期望空 subject/predicate/object 被拒绝，但实现漏了空字符串校验。
         let subject = req
             .subject
             .as_deref()
+            .filter(|s| !s.is_empty())
             .ok_or_else(|| PksError::ValidationError("subject 字段不能为空".into()))?;
         let predicate = req
             .predicate
             .as_deref()
+            .filter(|s| !s.is_empty())
             .ok_or_else(|| PksError::ValidationError("predicate 字段不能为空".into()))?;
         let object = req
             .object
             .as_deref()
+            .filter(|s| !s.is_empty())
             .ok_or_else(|| PksError::ValidationError("object 字段不能为空".into()))?;
 
         // 2. 获取知识图谱

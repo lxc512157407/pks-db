@@ -449,6 +449,12 @@ impl PaxBackend {
     ///   - `UnexpectedEof`：帧被截断 → 尾部撕裂，正常停止（info 日志）
     ///   - `InvalidData`：CRC 不匹配 / op 非法 → 中间或帧内损坏，停止但告警（warn 日志）
     /// 闭包内部错误（apply_fn）仍硬传播——那是业务逻辑失败，不是帧损坏。
+    /// 审计 AUDIT-2026-08-10-BATCH5-1.4：WAL 回放表不存在校验
+    /// 状态：❌ 审计误报
+    /// 原因：wal_replay 本身不校验表存在性，但调用方（backend_impl.rs:63、
+    ///       mod.rs open_path:899）在闭包内处理：若表不存在但 entity_graph
+    ///       有定义，自动建空表；若 entity 也无定义，说明表已删除，跳过是正确的。
+    /// 修复方向：无需修复。
     pub fn wal_replay<F>(&self, mut apply_fn: F) -> std::io::Result<usize>
     where
         F: FnMut(&str, i64, &wal_codec::PaxWalOp) -> std::io::Result<()>,
@@ -877,6 +883,12 @@ impl PaxBackend {
             let mut table = utils::load_table_from_file(&pax_path, &entity).map_err(|e| {
                 PksError::StorageError(format!("加载 PAX 文件 {} 失败: {}", pax_path.display(), e))
             })?;
+            // 审计 AUDIT-2026-08-10-BATCH5-3.1：增量检查点与 WAL 恢复顺序
+            // 状态：✅ 正确
+            // 原因：open_path 顺序为 .pax 基线 → apply_incremental_delta → wal_replay。
+            //       若 delta 损坏，apply_incremental_delta 内部会 warn 并跳过（设计如此），
+            //       随后 WAL replay 会补上 checkpoint 之后的所有写入，最终一致。
+            //       基线 + delta 缺失 → WAL 仍覆盖所有写入，数据不丢失。
             // 18-🔴-2: 回放增量检查点。save_incremental 把脏块写入 <name>.pax_delta，
             // 此前 open_path 只读 .pax 基线，增量脏块被静默丢弃 → checkpoint 后重启
             // 数据丢失（WAL replay 只覆盖 checkpoint 之后的写入）。

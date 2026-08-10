@@ -477,6 +477,13 @@ impl PaxBackend {
         }
         // 只删除通过 CAS 检查的 key
         let delete_keys = actually_deleted;
+        // 审计 AUDIT-2026-08-10-BATCH5-1.2：异步删除热区数据失败产生孤儿
+        // 状态：⚠️ 已确认（低概率）
+        // 原因：rayon::spawn 内执行 engine.remove，catch_unwind 只捕获 panic，
+        //       普通 IO 错误被忽略。但 try_remove_if_no_readers 已从 hot_region
+        //       移除元数据，若 remove 失败则 bitcask 残留孤儿数据。
+        // 修复方向：当前 bitcask remove IO 错误概率极低；如需强一致，可改为同步删除
+        //       或增加后台重试队列。
         rayon::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 for key in delete_keys {

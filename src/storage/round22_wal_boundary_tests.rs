@@ -13,6 +13,7 @@
 //! 8. LSN 边界
 
 use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType};
+use std::sync::Arc;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;

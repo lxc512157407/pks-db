@@ -61,17 +61,42 @@ impl FilterPlan {
     }
 }
 
+/// 规范化单个 Value 用于指纹计算（🟠-3 修复）。
+///
+/// `$in` 是集合语义——`{ "$in": [1,2,3] }` 与 `{ "$in": [3,1,2] }`
+/// 查询结果完全相同，应命中同一缓存条目。排序数组元素后重组，
+/// 使不同顺序产生相同指纹。其他操作符（$gte/$lte/$gt/$lt）天然顺序无关。
+fn normalize_value_for_fp(v: &Value) -> Value {
+    if let Value::Object(map) = v {
+        if let Some(Value::Array(items)) = map.get("$in") {
+            let mut sorted = items.clone();
+            sorted.sort_by(|a, b| {
+                serde_json::to_string(a)
+                    .unwrap_or_default()
+                    .cmp(&serde_json::to_string(b).unwrap_or_default())
+            });
+            let mut normalized = map.clone();
+            normalized.insert("$in".into(), Value::Array(sorted));
+            return Value::Object(normalized);
+        }
+    }
+    v.clone()
+}
+
 /// 计算过滤条件的指纹（用于 cache key）
 ///
 /// 将 HashMap 序列化为 JSON 字符串作为指纹，保证相同条件产生相同 key。
 /// P1 优化：返回 Arc<str> 避免字符串克隆，与 FilterPlan.fingerprint 类型一致。
+/// 🟠-3 修复：$in 数组经 normalize_value_for_fp 排序后参与指纹计算，
+/// 消除元素顺序差异导致的缓存假未命中。
 fn compute_filter_fingerprint(filters: &HashMap<String, Value>) -> Arc<str> {
     // 排序 key 保证相同条件产生相同指纹
     let mut keys: Vec<&String> = filters.keys().collect();
     keys.sort();
     let mut parts: Vec<String> = Vec::with_capacity(keys.len());
     for k in keys {
-        parts.push(format!("{}={}", k, filters[k]));
+        let normalized = normalize_value_for_fp(&filters[k]);
+        parts.push(format!("{}={}", k, normalized));
     }
     Arc::from(format!("filter:{}", parts.join("|")))
 }
@@ -125,4 +150,77 @@ fn compile_single_filter(v: &Value) -> FilterOp {
     }
     // 默认等值
     FilterOp::Eq(v.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 🟠-3 回归测试：$in 数组元素顺序不同应产生相同指纹。
+    /// $in 是集合语义，`[1,2,3]` 与 `[3,1,2]` 查询结果完全相同，
+    /// 应命中同一缓存条目。
+    #[test]
+    fn in_array_order_produces_same_fingerprint() {
+        let mut f1 = HashMap::new();
+        f1.insert(
+            "status".to_string(),
+            serde_json::json!({ "$in": [1, 2, 3] }),
+        );
+        let mut f2 = HashMap::new();
+        f2.insert(
+            "status".to_string(),
+            serde_json::json!({ "$in": [3, 1, 2] }),
+        );
+        let fp1 = compute_filter_fingerprint(&f1);
+        let fp2 = compute_filter_fingerprint(&f2);
+        assert_eq!(
+            fp1, fp2,
+            "$in 集合语义：不同元素顺序必须产生相同指纹"
+        );
+    }
+
+    /// 🟠-3 回归测试：$in 内容不同应产生不同指纹。
+    #[test]
+    fn in_array_different_content_produces_different_fingerprint() {
+        let mut f1 = HashMap::new();
+        f1.insert("status".to_string(), serde_json::json!({ "$in": [1, 2] }));
+        let mut f2 = HashMap::new();
+        f2.insert(
+            "status".to_string(),
+            serde_json::json!({ "$in": [1, 2, 3] }),
+        );
+        let fp1 = compute_filter_fingerprint(&f1);
+        let fp2 = compute_filter_fingerprint(&f2);
+        assert_ne!(fp1, fp2, "$in 不同内容必须产生不同指纹");
+    }
+
+    /// 🟠-3 回归测试：混合字符串与数字的 $in 也能正确归一化。
+    #[test]
+    fn in_array_mixed_types_normalizes_correctly() {
+        let mut f1 = HashMap::new();
+        f1.insert(
+            "tag".to_string(),
+            serde_json::json!({ "$in": ["a", 1, true] }),
+        );
+        let mut f2 = HashMap::new();
+        f2.insert(
+            "tag".to_string(),
+            serde_json::json!({ "$in": [true, 1, "a"] }),
+        );
+        let fp1 = compute_filter_fingerprint(&f1);
+        let fp2 = compute_filter_fingerprint(&f2);
+        assert_eq!(fp1, fp2, "混合类型 $in 也应按规范排序归一化");
+    }
+
+    /// 🟠-3 回归测试：等值（Eq）条件不受 normalize 影响。
+    #[test]
+    fn eq_filter_unchanged_by_normalize() {
+        let mut f1 = HashMap::new();
+        f1.insert("id".to_string(), serde_json::json!(42));
+        let mut f2 = HashMap::new();
+        f2.insert("id".to_string(), serde_json::json!(42));
+        let fp1 = compute_filter_fingerprint(&f1);
+        let fp2 = compute_filter_fingerprint(&f2);
+        assert_eq!(fp1, fp2);
+    }
 }

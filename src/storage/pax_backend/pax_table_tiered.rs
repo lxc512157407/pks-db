@@ -21,6 +21,13 @@ impl super::PaxTable {
         }
     }
 
+    /// 审计 AUDIT-2026-08-10-BATCH5-1.1：ensure_block_hot 冷层恢复静默降级
+    /// 状态：⚠️ 已确认，但已有修复覆盖
+    /// 原因：`persistence.read_block(...).unwrap_or(None)` 确实 swallowed IO 错误。
+    ///       但本文件 120-139 行的 🔴-1 修复已解决：无 persistence 时不淘汰；
+    ///       write_block 失败用 add_warm 回滚。cold recovery 路径的 read_block
+    ///       失败时块保持 evicted，但 warm→cold 淘汰已受保护。
+    /// 修复方向：无需额外修复；若需更强保证，可让 ensure_block_hot 返回 Result。
     /// 确保块在 Hot 层
     pub fn ensure_block_hot(&mut self, block_idx: usize) {
         if self.blocks.get(block_idx).is_some_and(|b| !b.evicted) {

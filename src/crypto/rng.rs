@@ -42,12 +42,28 @@ pub fn fill_random(buf: &mut [u8]) -> PksResult<()> {
             }
         }
     }
-    // 安全随机源不可用时返回错误，避免静默降级到不安全随机源
-    Err(PksError::Internal(
-        "fill_random: 安全随机源不可用 (Windows BCryptGenRandom 和 Linux /dev/urandom 均失败)。\
-         密码学操作需要安全随机源，无法降级到伪随机数生成器。"
-            .to_string(),
-    ))
+    // 🟠-3 修复（批次 04 crypto 审计）：安全随机源不可用时返回错误，避免静默降级。
+    //
+    // 原错误消息在 Windows 上声称 "BCryptGenRandom 和 /dev/urandom 均失败"，
+    // 但 Windows 编译路径（#[cfg(target_os="windows")]）根本不尝试 /dev/urandom
+    // （Linux 路径在 #[cfg(not(...))] 中，不参与 Windows 编译）。消息误导排查方向。
+    // 修复：按平台给出准确的失败源，帮助运维定位真实故障。
+    #[cfg(target_os = "windows")]
+    {
+        Err(PksError::Internal(
+            "fill_random: Windows 系统随机源 BCryptGenRandom 失败。\
+             密码学操作需要安全随机源，无法降级到伪随机数生成器。"
+                .to_string(),
+        ))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err(PksError::Internal(
+            "fill_random: Unix 系统随机源 /dev/urandom 读取失败。\
+             密码学操作需要安全随机源，无法降级到伪随机数生成器。"
+                .to_string(),
+        ))
+    }
 }
 
 /// 生成指定长度的随机字节向量

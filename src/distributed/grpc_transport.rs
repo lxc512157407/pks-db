@@ -546,11 +546,17 @@ async fn handle_grpc_request(
                 }
             }
             None => {
-                tracing::warn!("gRPC 请求缺少节点签名 header");
-                return Ok(Response::builder()
-                    .status(StatusCode::UNAUTHORIZED)
-                    .body(Full::new(hyper::body::Bytes::from("缺少节点签名")))
-                    .unwrap());
+                // 🟠-3 修复（batch 07 审计）：若配置 allow_legacy_unsigned=true，
+                // 允许未签名对端直连（滚动升级兼容）。升级完成后应恢复 false。
+                if auth.allow_legacy_unsigned() {
+                    tracing::debug!("gRPC 请求缺少节点签名 header，但 allow_legacy_unsigned=true，放行");
+                } else {
+                    tracing::warn!("gRPC 请求缺少节点签名 header");
+                    return Ok(Response::builder()
+                        .status(StatusCode::UNAUTHORIZED)
+                        .body(Full::new(hyper::body::Bytes::from("缺少节点签名")))
+                        .unwrap());
+                }
             }
         }
     }

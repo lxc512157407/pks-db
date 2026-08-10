@@ -8,6 +8,12 @@
 use crate::storage::pax_compress::CompressConfig;
 
 /// 分层存储配置
+///
+/// BATCH6-🟡-3.6 审计（设计注意）：TieredConfig 派生 Clone，允许绕过构造函数
+/// 直接 `TieredConfig { hot_budget: 0, .. }` 构造无效配置（如 hot_budget=0 导致
+/// size_aware_promote_allowed 永远返回 false）。当前所有构造路径均使用
+/// Default/embedded()/server()，不直接暴露字段；若未来开放用户配置，需在
+/// builder 层添加校验（hot_budget > 0, warm_budget > 0, hot < warm 等）。
 #[derive(Clone)]
 pub struct TieredConfig {
     /// Hot 层最大内存（字节），超出后降级到 Warm

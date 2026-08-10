@@ -8,6 +8,7 @@
 // - 并发安全测试
 
 use crate::crypto::sm3::{Sm3Hash, hmac_sm3};
+use std::sync::Arc;
 use crate::storage::gpu::is_gpu_available;
 
 /// GPU 操作全局互斥锁（Vulkan 上下文非线程安全）

@@ -56,6 +56,47 @@ fn fp6_mul_by_sparse_v_v2(x: &Fp6, y1: &Fp2, y2: &Fp2) -> Fp6 {
     }
 }
 
+/// 🔴-1 修复（09-crypto 审计）：Fp12 常量时间条件选择。
+///
+/// `ct_select(keep, x, y)`：mask=全 1(keep=true) 返回 x，mask=0(keep=false) 返回 y。
+/// 递归下沉到 U256::select_words，全程无分支，用于 pow/pow_u128 的指数字节选。
+///
+/// 背景说明：SM9 配对的最终幂指数依赖 `pow(&U256)` / `pow_u128(u128)`；原实现用
+/// `if exp_bit { result = result * base }` 的普通分支，使 `mul`（Fp12 全量乘 ~数千条指令）
+/// 是否执行直接由指数位决定——构成可测时序侧信道，泄漏指数的汉明重量。
+/// 本 helper 让每一轮无条件计算乘积，再按指数位做 ct-select，消除分支。
+fn ct_select_fp2(mask: u64, x: &Fp2, y: &Fp2) -> Fp2 {
+    Fp2 {
+        a: super::fp::Fp {
+            v: U256 {
+                words: U256::select_words(&x.a.v.words, &y.a.v.words, mask),
+            },
+            p: x.a.p,
+        },
+        b: super::fp::Fp {
+            v: U256 {
+                words: U256::select_words(&x.b.v.words, &y.b.v.words, mask),
+            },
+            p: x.b.p,
+        },
+    }
+}
+
+fn ct_select_fp6(mask: u64, x: &Fp6, y: &Fp6) -> Fp6 {
+    Fp6 {
+        a: ct_select_fp2(mask, &x.a, &y.a),
+        b: ct_select_fp2(mask, &x.b, &y.b),
+        c: ct_select_fp2(mask, &x.c, &y.c),
+    }
+}
+
+fn ct_select_fp12(mask: u64, x: &Fp12, y: &Fp12) -> Fp12 {
+    Fp12 {
+        a: ct_select_fp6(mask, &x.a, &y.a),
+        b: ct_select_fp6(mask, &x.b, &y.b),
+    }
+}
+
 impl Fp12 {
     /// 零元
     pub fn zero(p: U256) -> Self {
@@ -161,6 +202,15 @@ impl Fp12 {
     }
 
     /// U256 指数幂运算：self^exp
+    /// 🔴-1 修复（09-crypto 审计）：U256 指数模幂，固定 256 轮 + 常量时间选择。
+    ///
+    /// 原实现 `if (exp_bit) { result = result.mul(&base) }` 让 Fp12 全量乘（数千条指令）
+    /// 是否执行直接由指数位决定——构成时序侧信道，泄漏指数的汉明重量。这对 SM9
+    /// 最终幂指数链路（frobenius_p/p2/p3/p6 调用 `pow(&self.p)` 等）尤其危险。
+    ///
+    /// 修复：每轮无条件计算 `result * base`，再用 `ct_select_fp12` 按指数位选择——
+    /// bit=1 取乘积，bit=0 保持原值，全程无分支。底层 `mul`/`sqr` 本身已是固定
+    /// 指令数（无早退循环），故整条 pow 现为常量时间。
     pub fn pow(&self, exp: &U256) -> Self {
         let p = self.a.a.a.p;
         let mut result = Self::one(p);
@@ -168,23 +218,27 @@ impl Fp12 {
         for i in 0..256 {
             let word_idx = i / 64;
             let bit_idx = i % 64;
-            if (exp.words[word_idx] >> bit_idx) & 1 == 1 {
-                result = result.mul(&base);
-            }
+            let bit = (exp.words[word_idx] >> bit_idx) & 1;
+            // 无条件计算乘积，再按 bit 做 ct-select（不再用 if 分支）
+            let product = result.mul(&base);
+            let mask = 0u64.wrapping_sub(bit); // bit=1 → 全 1，bit=0 → 全 0
+            result = ct_select_fp12(mask, &product, &result);
             base = base.sqr();
         }
         result
     }
 
-    /// U512 指数幂运算：self^exp，exp 为 512-bit 大数
+    /// 🔴-1 修复（09-crypto 审计）：U512 指数模幂，固定 512 轮 + 常量时间选择。
+    /// 与 `pow`/`pow_u128` 同构，仅位宽不同。原 `if exp.bit(i)` 分支同样泄漏汉明重量。
     pub fn pow_u512(&self, exp: &super::super::big_int::U512) -> Self {
         let p = self.a.a.a.p;
         let mut result = Self::one(p);
         let mut base = *self;
         for i in 0..512 {
-            if exp.bit(i) {
-                result = result.mul(&base);
-            }
+            let bit = exp.bit(i) as u64;
+            let product = result.mul(&base);
+            let mask = 0u64.wrapping_sub(bit); // bit=1 → 全 1，bit=0 → 全 0
+            result = ct_select_fp12(mask, &product, &result);
             base = base.sqr();
         }
         result
@@ -214,18 +268,23 @@ impl Fp12 {
         }
     }
 
-    /// u128 指数幂运算：self^exp，用于最终幂指数的 SM9 特定分解常量
+    /// 🔴-1 修复（09-crypto 审计）：u128 指数模幂，固定 128 轮 + 常量时间选择。
+    ///
+    /// 原实现用 `while n > 0 { if n & 1 { result.mul(...) } n >>= 1 }`：
+    ///   1. 循环次数 = floor(log2(n))+1，泄漏指数位长度
+    ///   2. `if n & 1` 分支让 mul 是否执行由指数位决定，泄漏汉明重量
+    /// 双重泄漏对密钥材料构成时序侧信道。修复为固定 128 轮 + ct_select_fp12，
+    /// 与 `pow` 同构（只是位宽 128 而非 256）。
     pub fn pow_u128(&self, exp: u128) -> Self {
         let p = self.a.a.a.p;
         let mut result = Self::one(p);
         let mut base = *self;
-        let mut n = exp;
-        while n > 0 {
-            if n & 1 == 1 {
-                result = result.mul(&base);
-            }
+        for i in 0..128 {
+            let bit = ((exp >> i) & 1) as u64;
+            let product = result.mul(&base);
+            let mask = 0u64.wrapping_sub(bit); // bit=1 → 全 1，bit=0 → 全 0
+            result = ct_select_fp12(mask, &product, &result);
             base = base.sqr();
-            n >>= 1;
         }
         result
     }

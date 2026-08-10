@@ -132,6 +132,10 @@ pub(super) fn parallel_vector_score(
         a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
     });
     scored.truncate(k);
+    // 🟠-11 审计：select_nth_unstable_by 仅保证 pivot 处元素正确，
+    // 不保证前 k 个元素有序。调用方（如混合搜索）可能依赖结果有序，
+    // 补一次全排序使 top-k 结果确定。
+    scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
     scored
 }
 

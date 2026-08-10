@@ -10,6 +10,7 @@
 //! 7. 性能边界：大量文档、内存使用、查找性能
 
 use crate::storage::text_dedup::{TextDedupIndex, OphConfig, OphSketch, extract_shingles};
+use std::sync::Arc;
 
 #[test]
 fn test_dedup_config_default() {

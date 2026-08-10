@@ -105,6 +105,15 @@ impl LetheContinualLearner {
             })
             .map(|(i, _)| i);
 
+        // BATCH10-🔴-5 审计说明：上述蒸馏分支（importance < 0.3）在当前参数下不可达：
+        // - 新建 unit 的 importance 硬编码为 0.5（> 0.3）
+        // - 更新路径 importance = ln(access_count)，access_count ≥ 2 时 ≈ 0.693（> 0.3）
+        // 因此 `filter(... importance < 0.3)` 永远为空，min_idx 恒为 None，
+        // 容量满时一律走 LRU 分支（else 分支）。
+        //
+        // 设计意图：Lethe 论文中蒸馏分支应保护高重要性旧知识，但当前简化实现
+        // 的 importance 计算（ln(access_count)）和阈值（0.3）组合使蒸馏永不触发。
+        // 若需启用蒸馏，应调整 importance 初始化/更新公式或提高 plasticity_threshold。
         if let Some(idx) = min_idx {
             let old = &self.knowledge_units[idx];
             let mut distilled = new_unit;

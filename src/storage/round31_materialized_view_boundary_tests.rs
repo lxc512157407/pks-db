@@ -29,6 +29,7 @@ use std::sync::Arc;
 fn bug_31_001_empty_view_name() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection {
@@ -57,6 +58,7 @@ fn bug_31_001_empty_view_name() {
 fn bug_31_002_empty_source_table() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "".to_string(),
         view_type: ViewType::Projection {
@@ -85,6 +87,7 @@ fn bug_31_003_oversized_view_name() {
     let observers = Arc::new(ObserverSystem::new());
     let long_name = "a".repeat(100000);
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: long_name.clone(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection {
@@ -124,6 +127,7 @@ fn bug_31_004_special_char_view_names() {
 
     for name in special_names {
         let definition = ViewDefinition {
+            primary_key: "id".to_string(),
             name: name.to_string(),
             source_table: "test_table".to_string(),
             view_type: ViewType::Projection {
@@ -156,6 +160,7 @@ fn bug_31_004_special_char_view_names() {
 fn bug_31_005_projection_empty_fields() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection { fields: vec![] },
@@ -183,6 +188,7 @@ fn bug_31_005_projection_empty_fields() {
 fn bug_31_006_projection_single_field() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection {
@@ -202,6 +208,7 @@ fn bug_31_006_projection_single_field() {
 fn bug_31_007_projection_duplicate_fields() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection {
@@ -230,6 +237,7 @@ fn bug_31_008_projection_oversized_fields() {
     let observers = Arc::new(ObserverSystem::new());
     let fields: Vec<String> = (0..100000).map(|i| format!("field_{}", i)).collect();
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection { fields },
@@ -260,6 +268,7 @@ fn bug_31_008_projection_oversized_fields() {
 fn bug_31_009_filter_empty_condition() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Filter {
@@ -289,6 +298,7 @@ fn bug_31_010_filter_single_condition() {
     condition.insert("status".to_string(), json!("active"));
 
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Filter { condition },
@@ -324,6 +334,7 @@ fn bug_31_011_filter_special_value_conditions() {
         condition.insert("field".to_string(), value.clone());
 
         let definition = ViewDefinition {
+            primary_key: "id".to_string(),
             name: format!("test_view_{}", desc),
             source_table: "test_table".to_string(),
             view_type: ViewType::Filter {
@@ -356,6 +367,7 @@ fn bug_31_011_filter_special_value_conditions() {
 fn bug_31_012_aggregate_empty_field() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Aggregate {
@@ -384,6 +396,7 @@ fn bug_31_012_aggregate_empty_field() {
 fn bug_31_013_count_aggregation_function() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Aggregate {
@@ -416,6 +429,7 @@ fn bug_31_013_count_aggregation_function() {
 fn bug_31_014_sum_aggregation_function() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Aggregate {
@@ -451,6 +465,7 @@ fn bug_31_014_sum_aggregation_function() {
 fn bug_31_015_avg_aggregation_function() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Aggregate {
@@ -570,6 +585,7 @@ fn bug_31_020_drop_empty_view_name() {
 fn bug_31_021_drop_view_idempotency() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection {
@@ -615,6 +631,7 @@ fn bug_31_023_large_views_list() {
     // 创建 100 个视图
     for i in 0..100 {
         let definition = ViewDefinition {
+            primary_key: "id".to_string(),
             name: format!("test_view_{}", i),
             source_table: "test_table".to_string(),
             view_type: ViewType::Projection {
@@ -640,6 +657,7 @@ fn bug_31_024_mixed_type_views_list() {
     // 创建不同类型的视图
     let views_to_create = vec![
         ViewDefinition {
+            primary_key: "id".to_string(),
             name: "projection_view".to_string(),
             source_table: "test_table".to_string(),
             view_type: ViewType::Projection {
@@ -647,6 +665,7 @@ fn bug_31_024_mixed_type_views_list() {
             },
         },
         ViewDefinition {
+            primary_key: "id".to_string(),
             name: "filter_view".to_string(),
             source_table: "test_table".to_string(),
             view_type: ViewType::Filter {
@@ -658,6 +677,7 @@ fn bug_31_024_mixed_type_views_list() {
             },
         },
         ViewDefinition {
+            primary_key: "id".to_string(),
             name: "aggregate_view".to_string(),
             source_table: "test_table".to_string(),
             view_type: ViewType::Aggregate {
@@ -688,6 +708,7 @@ fn bug_31_024_mixed_type_views_list() {
 fn bug_31_025_concurrent_create_same_view() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection {
@@ -718,6 +739,7 @@ fn bug_31_025_concurrent_create_same_view() {
 fn bug_31_026_concurrent_drop_and_query() {
     let observers = Arc::new(ObserverSystem::new());
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection {
@@ -746,6 +768,7 @@ fn bug_31_027_concurrent_list_and_create() {
     // 先创建几个视图
     for i in 0..5 {
         let definition = ViewDefinition {
+            primary_key: "id".to_string(),
             name: format!("test_view_{}", i),
             source_table: "test_table".to_string(),
             view_type: ViewType::Projection {
@@ -758,6 +781,7 @@ fn bug_31_027_concurrent_list_and_create() {
     // 并发列表和创建新视图
     let list_result = list_views();
     let definition = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "new_view".to_string(),
         source_table: "test_table".to_string(),
         view_type: ViewType::Projection {

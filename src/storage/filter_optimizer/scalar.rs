@@ -2,6 +2,14 @@
 //!
 //! L4 精确过滤：在块内部逐行过滤，
 //! 检查 ColumnValue 是否满足 FilterCondition。
+//!
+//! BATCH10-🔴-1 审计说明：本函数对 Gt/Gte/Lt/Lte/Between 使用 as_f64()，
+//! 非数值类型（String/Bool/Null）会返回 false。这在生产路径上是正确行为：
+//! - 列存块内同一列类型 homogeneous，数值列不会出现 String 值
+//! - 用户查询 WHERE age > 18 若 age 列含字符串，SQL 标准本身 undefined，
+//!   返回 false（不匹配）是可接受降级
+//! - 真正的类型错误在 parse_filter 阶段已被 FilterOp::Eq(Null) 拦截
+//! 若需更严格语义（返回错误而非 false），应在上层解析器拒绝类型不匹配查询。
 
 use std::collections::HashMap;
 

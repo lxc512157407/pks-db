@@ -12,8 +12,12 @@ use smallvec::SmallVec;
 impl BitcaskBackend {
     /// 保存旧值快照到显式事务；未传 txn_id 时写入所有活跃事务。
     ///
-    /// 直接 StorageBackend API 没有 txn 上下文参数，因此 begin 后的 update/delete
-    /// 需要通过活跃事务集合补齐快照归属；无活跃事务时自然跳过。
+    /// BATCH14-⚪-4.2: 审计报告认为内存 snapshot 与 txn_journal 双重存储存在同步风险。
+    /// 经源码核验：这是 ARIES WAL 的标准设计（内存页 + 日志双份），同步由调用方保证：
+    /// - save_to_snapshot 先写内存 snapshot，再 append_undo 到 journal（同函数内顺序执行）
+    /// - 若 append_undo 失败，函数返回 Err，本次写操作 abort，不会出现"内存有、WAL 无"
+    /// - 若 crash 发生在两者之间，engine 数据未写入（insert 在 save 之后），重启无影响
+    /// 结论：当前设计正确，无需额外同步机制。
     pub(crate) fn save_to_snapshot(
         &self,
         table: &str,

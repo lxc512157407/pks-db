@@ -378,15 +378,19 @@ fn env_bm25_variant_invalid_returns_error(#[case] val: &str) {
 }
 
 // ========================================================================
-// actuate_whitelist 非法字符（B75 校验逻辑）
+// actuate_whitelist 非法字符（B75 校验逻辑，🟠-5 放宽后更新）
 // ========================================================================
 
-/// actuate_whitelist 含非法字符返回错误（参数化）
+/// actuate_whitelist 含 shell 危险字符/空白返回错误（参数化）。
+///
+/// 🟠-5（审计批次 03）调整：原测试将 `/` 和 `@` 判为非法，但它们是合法的
+/// 模块命名分隔符（`api/v1`、`notify@prod`），已放宽允许。此处仅保留真正
+/// 危险的字符——分号（shell 命令拼接）和空格（标识符中无意义）。
 #[rstest]
 #[case::semicolon("admin;rm")]
 #[case::space_in_token("ad min")]
-#[case::slash("a/b")]
-#[case::at_sign("a@b")]
+#[case::pipe("admin|cat")]
+#[case::dollar("admin$var")]
 fn env_actuate_whitelist_invalid_char_returns_error(#[case] val: &str) {
     // Arrange
     let mut cfg = PksConfig::default();

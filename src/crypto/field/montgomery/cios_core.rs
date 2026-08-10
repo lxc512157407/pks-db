@@ -1,12 +1,27 @@
 //! Montgomery CIOS 乘法核心实现（不含 benchmark）
 //!
 //! 默认路径只保留 Word-by-Word/CIOS Rust 基线；MSVC BMI2/ADX inline asm
-//! 隔离在 `cios_bmi2` 子模块中，避免寄存器压力风险污染主实现。
+// 隔离在 `cios_bmi2` 子模块中，避免寄存器压力风险污染主实现。
 //!
 //! 拆分自 cios.rs（Plan 21 Phase 1，铁律 2：核心逻辑 ≤400 行）。
 
 use crate::crypto::big_int::U256;
 
+// 🔴-2 安全说明（09-crypto 审计）：`cios_block_msvc` 汇编路径 triple-gated，
+// 三重门控保证生产构建零接触：
+//   1. `feature = "manual-bench"`：Cargo feature，默认关闭（Cargo.toml
+//      `[features] default = [...]` 不含 manual-bench）。用户必须显式
+//      `--features manual-bench` 才编译进二进制。
+//   2. `target_arch = "x86_64"` + `target_env = "msvc"`：仅 MSVC 工具链
+//      启用（inline asm 语法 `asm!` 当前仅支持 MSVC；GNU/Clang 走
+//      `cios_bmi2.rs` 的 `std::arch::x86_64`  intrinsics，不经过本模块）。
+//   3. 运行时 `is_x86_feature_detected!("bmi2")`：`montgomery_mul_cios_asm_experiment`
+//      和 `montgomery_mul_cios_blocked_experiment` 在入口处再检测 BMI2，
+//      不支持时直接走 Rust 基线（不抛 panic、不 UB）。
+//
+// 结果：release + 非 MSVC + 无 BMI2 CPU + 未开 manual-bench 五种组合
+// 均不进入汇编路径，生产构建零风险。asm 路径仅用于 Phase 3D benchmark
+// 实验测量，不作为 `Fp::mul()` 默认路径（见 `montgomery_mul_cios`）。
 #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
 #[path = "cios_block_msvc.rs"]
 mod cios_block_msvc;

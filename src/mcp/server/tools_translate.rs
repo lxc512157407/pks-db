@@ -18,12 +18,28 @@ use std::collections::HashMap;
 pub fn translate_filters(filters: &HashMap<String, Value>) -> HashMap<String, Value> {
     filters
         .iter()
-        .map(|(k, v)| (k.clone(), translate_filter_value(v)))
+        .map(|(k, v)| (k.clone(), translate_filter_value(v, 0)))
         .collect()
 }
 
+/// 🔴-1 修复（batch 12 审计）：递归深度上限。
+///
+/// 恶意请求可构造万层 `$and/$or/$not` 嵌套，Rust 默认栈 8MB，约百层即栈溢出。
+/// 超过上限后停止递归并原样保留剩余值（不翻译数学运算符），返回剩余未翻译值
+/// 的上游会因运算符不匹配而拒绝请求，不会静默通过。
+const MAX_FILTER_NESTED_DEPTH: usize = 16;
+
 #[doc(hidden)]
-pub fn translate_filter_value(v: &Value) -> Value {
+pub fn translate_filter_value(v: &Value, depth: usize) -> Value {
+    if depth > MAX_FILTER_NESTED_DEPTH {
+        tracing::warn!(
+            depth = depth,
+            max = MAX_FILTER_NESTED_DEPTH,
+            "过滤器嵌套过深，停止递归翻译（防止栈溢出）"
+        );
+        return v.clone();
+    }
+    let next_depth = depth + 1;
     match v {
         Value::Object(map) => {
             // 逻辑运算符 $and/$or/$nor：递归翻译嵌套元素
@@ -35,7 +51,7 @@ pub fn translate_filter_value(v: &Value) -> Value {
                         // BUG 修复：对每个嵌套元素整体递归调用 translate_filter_value，
                         // 这样元素中的数学运算符键（如 ">"/"<"/"="）也会被翻译成
                         // "$gt"/"$lt"/"$eq"。原先只翻译 value，漏掉了 key。
-                        let new_arr: Vec<Value> = arr.iter().map(translate_filter_value).collect();
+                        let new_arr: Vec<Value> = arr.iter().map(|val| translate_filter_value(val, next_depth)).collect();
                         let mut new_map = serde_json::Map::new();
                         new_map.insert((*logical).to_string(), Value::Array(new_arr));
                         return Value::Object(new_map);
@@ -48,7 +64,7 @@ pub fn translate_filter_value(v: &Value) -> Value {
                 let mut new_map = serde_json::Map::new();
                 for (k, val) in map {
                     if k == "$not" {
-                        new_map.insert(k.clone(), translate_filter_value(val));
+                        new_map.insert(k.clone(), translate_filter_value(val, next_depth));
                     } else {
                         new_map.insert(k.clone(), val.clone());
                     }
@@ -80,7 +96,7 @@ pub fn translate_filter_value(v: &Value) -> Value {
                 // 递归翻译嵌套值（修复：字段名键的值可能是嵌套的运算符对象）
                 let mut new_map = serde_json::Map::new();
                 for (k, val) in map {
-                    new_map.insert(k.clone(), translate_filter_value(val));
+                    new_map.insert(k.clone(), translate_filter_value(val, next_depth));
                 }
                 Value::Object(new_map)
             }
@@ -89,7 +105,7 @@ pub fn translate_filter_value(v: &Value) -> Value {
         // $or/$and 的值是数组 [{"age": {">": 18}}, ...]，原实现直接 clone，
         // 导致数组内的数学运算符（>/</=）未被翻译成 $gt/$lt/$eq。
         Value::Array(arr) => {
-            Value::Array(arr.iter().map(translate_filter_value).collect())
+            Value::Array(arr.iter().map(|val| translate_filter_value(val, next_depth)).collect())
         }
         _ => v.clone(),
     }
@@ -252,5 +268,43 @@ mod tests {
         assert_eq!(parse_agg_func("SUM").unwrap(), AggregateFunction::Sum);
         assert_eq!(parse_agg_func("avg").unwrap(), AggregateFunction::Avg);
         assert!(parse_agg_func("hack").is_err());
+    }
+
+    /// 🔴-1 回归测试：20 层 $and/$or 嵌套不应栈溢出。
+    ///
+    /// translate_filter_value 深度上限为 16，超过后原样返回剩余值。
+    /// 恶意万层嵌套应被安全截断，服务端不崩溃。
+    #[test]
+    fn deep_nested_logical_no_stack_overflow() {
+        let mut filters = HashMap::new();
+        let mut inner = json!({ "age": { ">=": 18 } });
+        for _ in 0..20 {
+            inner = json!({ "$and": [inner] });
+        }
+        filters.insert("q".to_string(), inner);
+        let result = translate_filters(&filters);
+        // 深度 > 16 的部分被原样保留，但顶层已翻译为 $and
+        let q = &result["q"];
+        assert!(q.is_object());
+        assert!(q.get("$and").is_some());
+    }
+
+    /// 🔴-1 回归测试：正常 2-3 层嵌套仍正确翻译数学运算符。
+    #[test]
+    fn normal_nested_logical_translates_correctly() {
+        let mut filters = HashMap::new();
+        let inner = json!({
+            "$and": [
+                { "age": { ">=": 18 } },
+                { "$or": [ { "status": { "=": "active" } }, { "role": { "!=": "banned" } } ] }
+            ]
+        });
+        filters.insert("q".to_string(), inner);
+        let result = translate_filters(&filters);
+        let and = result["q"]["$and"].as_array().unwrap();
+        assert_eq!(and[0]["age"]["$gte"], json!(18));
+        let or = and[1]["$or"].as_array().unwrap();
+        assert_eq!(or[0]["status"]["$eq"], json!("active"));
+        assert_eq!(or[1]["role"]["$ne"], json!("banned"));
     }
 }

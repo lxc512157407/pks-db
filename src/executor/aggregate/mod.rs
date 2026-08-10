@@ -130,14 +130,15 @@ impl DsqpExecutor {
     /// 安全防护（Bug 4）：GROUP BY 分组数上限，防止高基数列（如 UUID）
     /// 产生百万级 group key 撑爆内存。max_scan_rows 限制了扫描行数，
     /// 但每行的 group key 可能都不同 → HashMap key 数 = 行数。
+    /// BATCH10-🟠-1: 使用 self.max_scan_rows 替代硬编码 1_000_000，
+    /// 保证分组上限与扫描行数配置一致。
     fn build_grouped_response(
         &self,
         rows: &[crate::storage::pks_backend::Row],
         agg_spec: &AggregateSpec,
         req: &DsqpRequest,
     ) -> PksResult<DsqpResponse> {
-        // 分组数上限：与 max_scan_rows 一致（最差情况每行一个独立 group）
-        const MAX_GROUP_KEYS: usize = 1_000_000;
+        let max_groups = self.max_scan_rows as usize;
         let mut groups: HashMap<Vec<(String, Value)>, Vec<&crate::storage::pks_backend::Row>> =
             HashMap::new();
         for row in rows {
@@ -151,12 +152,12 @@ impl DsqpExecutor {
                     .collect()
             };
             // 安全检查：分组数超限时拒绝（防 OOM）
-            if !groups.contains_key(&group_key) && groups.len() >= MAX_GROUP_KEYS {
+            if !groups.contains_key(&group_key) && groups.len() >= max_groups {
                 return Err(PksError::CapacityExceeded(format!(
                     "GROUP BY cardinality too high: {} distinct groups (max {}). \
                      Use a less selective GROUP BY column or add pre-aggregation filters.",
                     groups.len(),
-                    MAX_GROUP_KEYS
+                    max_groups
                 )));
             }
             groups.entry(group_key).or_default().push(row);

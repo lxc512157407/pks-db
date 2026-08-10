@@ -6,14 +6,7 @@
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
 use crate::storage::bitcask::engine::PksEngine;
-
-fn setup_test_engine() -> PksEngine {
-    let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine
-        .create_namespace("test_ns")
-        .expect("Failed to create namespace");
-    engine
-}
+use crate::storage::test_helpers::setup_test_engine;
 
 // ==================== 基础学习索引测试 ====================
 
@@ -59,10 +52,8 @@ fn test_learned_index_delete() {
 fn test_learned_index_empty_key() {
     let engine = setup_test_engine();
     let result = engine.insert("test_ns", &[], b"value");
-    assert!(
-        result.is_ok() || result.is_err(),
-        "Empty key should be handled"
-    );
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言（空 key 在 valid ns 上应成功）
+    assert!(result.is_ok(), "Empty key on valid ns should be accepted");
 }
 
 #[test]

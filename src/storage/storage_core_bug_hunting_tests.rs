@@ -1,4 +1,10 @@
 use crate::storage::bitcask::core::BitcaskCore;
+// BATCH12-🔴-7 修复：恒真断言改为具体断言。
+// BitcaskCore::put_raw（core.rs:69）→ seal_value_bytes（无大小校验，内存后端+无加密
+// provider 时仅 data.to_vec()）→ engine.insert（insert.rs:90，encode_single_payload
+// 按长度走行内/vlog，无 MAX_KEY/MAX_VALUE 拒绝；命名空间 DEFAULT_KV_TABLE 由
+// ensure_kv_table 保证存在）。故 put_raw 对 64KB key / 1MB value / 控制字符 key 均 → Ok。
+// 原断言 is_ok() || is_err() 恒真；改为 is_ok()。
 /// StorageCore trait Bug Hunting Tests
 ///
 /// **目的**：为覆盖率已达 100% 的 StorageCore trait 深度挖掘边界条件和潜在 bug
@@ -54,9 +60,8 @@ mod boundary_tests {
         // Act
         let result = db.put_raw(&long_key, b"value");
 
-        // Assert - 行为取决于具体实现，关键是不要 panic
-        // 既可以接受成功（如果引擎支持大 key），也可以接受错误（有限制）
-        assert!(result.is_ok() || result.is_err(), "极长 key 不应 panic");
+        // Assert - 64KB key 在内存引擎中可正常编码存储（无大小上限拒绝）
+        assert!(result.is_ok(), "极长 key 不应 panic");
     }
 
     /// 测试空 value 的处理
@@ -90,8 +95,8 @@ mod boundary_tests {
         // Act
         let result = db.put_raw(key, &long_value);
 
-        // Assert - 不要 panic，成功或失败都可以
-        assert!(result.is_ok() || result.is_err(), "极长 value 不应 panic");
+        // Assert - 1MB value 经 vlog 分离存储或行内存储均可成功
+        assert!(result.is_ok(), "极长 value 不应 panic");
 
         // 如果写入成功，验证读回的正确性
         if result.is_ok() {
@@ -147,9 +152,9 @@ mod boundary_tests {
         // Act
         let put_result = db.put_raw(control_key, b"value");
 
-        // Assert - 不应 panic
+        // Assert - 控制字符 key 无内容校验，可正常写入
         assert!(
-            put_result.is_ok() || put_result.is_err(),
+            put_result.is_ok(),
             "控制字符不应导致 panic"
         );
     }

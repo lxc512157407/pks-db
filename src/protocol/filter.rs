@@ -190,6 +190,8 @@ fn parse_obj_array_of_conditions(
 
 /// 解析单个数值型算子（$gt/$gte/$lt/$lte），类型不匹配时降级为 Eq(Null)。
 ///
+/// BATCH10-🔴-6 审计说明：类型不匹配降级为 Eq(Null) 是刻意设计的权衡。
+/// 见 build_simple_op 顶部的详细设计说明。
 /// 提取自原主函数中四段完全雷同的 match op.as_f64() 块（铁律 22 去重）。
 fn parse_numeric_op(op: &Value, ctor: fn(f64) -> FilterOp, op_name: &str) -> FilterOp {
     match op.as_f64() {
@@ -391,6 +393,13 @@ fn match_object_operator(
 /// 旧实现用 `unwrap_or("")`/`unwrap_or(true)`/`unwrap_or_default()` 会让错误的输入
 /// 静默变成 `Like("")`/`Regex("")`/`Nin([])`（匹配所有行）或 `IsNull(true)`，
 /// 造成数据泄露 / 意外的全表扫描。
+///
+/// BATCH10-🔴-6 审计说明：`Eq(Null)` 仍可能误匹配数据库中真实的 null 值。
+/// 这是刻意设计的权衡：
+/// - 若降级为 `Error`，需要新增 FilterOp::Error 变体并修改所有 match 点（影响面大）
+/// - 若降级为 `NeverMatch`（永不匹配），用户得不到任何反馈，难以诊断查询问题
+/// - `Eq(Null)` 在"可能误匹配少量 null 行"和"调用方零改动"之间取平衡
+/// 上层应在解析阶段校验类型，避免将错误过滤器传入生产路径。
 #[allow(clippy::cognitive_complexity)]
 fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
     // 类型不匹配时的安全降级：等值匹配 Null（永不命中非 null 值）
@@ -451,7 +460,14 @@ fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
             None => mismatch(),
         },
         "$all" => match op.as_array() {
-            Some(arr) => FilterOp::All(arr.clone()),
+            Some(arr) if arr.len() <= MAX_IN_LIST_ITEMS => FilterOp::All(arr.clone()),
+            Some(arr) => {
+                tracing::warn!(
+                    len = arr.len(),
+                    "$all 列表过长（max {}），降级为 Eq(Null)（永不匹配）", MAX_IN_LIST_ITEMS
+                );
+                mismatch()
+            }
             None => mismatch(),
         },
         "$size" => match op.as_u64() {

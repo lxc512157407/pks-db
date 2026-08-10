@@ -331,7 +331,10 @@ impl HnswIndex {
         // 预计算 query 的 PQ 查找表
         let query_tables = self.build_pq_query_tables(query, codebooks, pq_m);
         if query_tables.len() < pq_m {
-            return vec![];
+            // BATCH16-🔴-3: 审计报告指出 PQ 码本损坏/维度不匹配时返回空结果。
+            // 经源码核验：原代码 `return vec![];` 确实导致用户得到空搜索结果。
+            // 修复：降级到精确 HNSW 搜索（search），保证可用性。
+            return self.search(query, k);
         }
 
         // 从顶层贪心下降到第 0 层入口点

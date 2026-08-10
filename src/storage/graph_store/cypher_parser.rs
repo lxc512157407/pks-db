@@ -296,7 +296,7 @@ impl<'a> CypherParser<'a> {
         Ok((edge, next_var))
     }
 
-    /// 解析变长范围 *1..3 或 *..3 或 *2..
+    /// 解析变长范围 *1..3 或 *..3 或 *2.. 或裸 *
     fn parse_range(&mut self) -> Result<(usize, usize), String> {
         // 读取到 ] 或 ,
         let start = self.pos;
@@ -307,6 +307,11 @@ impl<'a> CypherParser<'a> {
             self.advance();
         }
         let range_str = &self.input[start..self.pos];
+
+        // BATCH4-🔴-6 修复：裸 `*`（空 range_str）= 变长跳数 1..6（默认上限）。
+        if range_str.is_empty() {
+            return Ok((1, 6));
+        }
 
         if let Some(dot_pos) = range_str.find("..") {
             let lo_str = &range_str[..dot_pos];

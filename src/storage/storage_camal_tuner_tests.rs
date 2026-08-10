@@ -1,7 +1,16 @@
 // CAMAL Tuner 测试 - 使用私有 API，已全部注释
 //
+// --- BATCH12-🔴-3 审计备注（完全注释掉的测试文件） ---
+// 本文件所有测试体被 `/* ... */` 包裹，不参与编译与运行。
+// 原因：测试依赖私有类型 LsmParams/CompactionStyle 等，无法在公开测试层访问。
+// 建议：若 CAMAL Tuner 模块仍在使用，应将类型标记为 pub 或改用公共 API 间接验证；
+// 若模块已废弃，应删除整个文件，避免给人"已测试"的假象。
+//
 // 以下测试使用私有类型 LsmParams 和 CompactionStyle，不可用于公开测试
 // 如需测试，请使用公共 API 或将类型标记为 pub
+//
+// --- 第三批审核排除备注（已知，勿重复统计）---
+// 第三批审核报告再次列出此文件。已确认：刻意注释，非新问题。
 
 /*
 use crate::storage::camal_tuner::{LsmParams, CompactionStyle, WorkloadProfile, CostWeights, CostModel, CamalTuner};

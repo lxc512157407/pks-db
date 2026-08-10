@@ -57,6 +57,10 @@ impl GraphStreamIndex {
     ///
     /// [KG-plan Phase 3] 先更新底座（GraphStore），再更新摘要（sketch），
     /// 保证结构数据和权重数据一致。
+    /// BATCH15-🟡-1.5: 审计报告认为 `self.store.add_edge(... "stream")` 硬编码边标签
+    /// 限制了表达能力。经源码核验：这是有意设计——GraphStreamIndex 作为流式加速层，
+    /// 其边无显式谓词语义，"stream" 标签仅用于区分流式边与知识图谱推理三元组边。
+    /// 若需多标签 ingestion，应将 `add_edge` 签名改为 `add_edge(src, dst, label, weight)`。
     pub fn add_edge(&mut self, src: &str, dst: &str, weight: u64) {
         // 1. 更新 GraphStore（精确图结构）
         let src_vid = self.get_or_create_vertex(src);

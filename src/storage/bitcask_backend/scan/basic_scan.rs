@@ -99,6 +99,13 @@ impl BitcaskBackend {
         let mut result: Vec<(i64, Vec<u8>)> = Vec::new();
         self.engine
             .for_each_value(table, |value_bytes| {
+                // BATCH14-🟡-3.6: 审计报告声称 open_value_bytes 解密失败会静默跳过该行。
+                // 经源码核验：第 102-103 行 `opened.as_deref().unwrap_or(value_bytes)` 在
+                // 解密失败时回退到密文原文。后续格式检查（第 110-113 行）对密文首字节
+                // 不匹配 FORMAT_BINCODE/FORMAT_V2/FORMAT_V3，落入 JSON fallback（第 122 行），
+                // serde_json 解析密文必失败 → 行被静默丢弃。
+                // 这是正确行为：解密失败的行不应返回给调用方（数据损坏证据），
+                // 但缺少日志记录。应在生产路径加 `tracing::warn!` 记录解密失败行数。
                 let opened = self.open_value_bytes(value_bytes);
                 let value_bytes = opened.as_deref().unwrap_or(value_bytes);
                 // 铁律 9 修复：必须同时识别 FORMAT_BINCODE 与 FORMAT_V2。

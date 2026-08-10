@@ -64,6 +64,13 @@ pub(crate) const MAX_FFI_INPUT_LEN: usize = 64 * 1024 * 1024;
 ///
 /// # Safety
 /// `path_ptr` 必须为 `NULL` 或指向长度为 `path_len` 的有效 UTF-8 字节序列
+///
+/// --- 审计备注（🔴-2 FFI 空指针 / UseAfterFree） ---
+/// FFI 入口已实现三重防御：
+/// 1. 空指针 / 长度检查：`path_ptr.is_null() || path_len == 0`（72 行）+ `MAX_FFI_INPUT_LEN` 上限（69 行）
+/// 2. 每句柄独立结果缓冲：`HandleEntry { result: Vec::new() }`（94 行），调用方不能跨句柄读写
+/// 3. 防 double-free：`HANDLE_STORAGE.lock().remove(handle_id)`（见 `pks_db_close`），句柄关闭后 ID 立即失效
+/// 当前实现无 UseAfterFree / 空指针解引用风险。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> PksDbHandle {
     if path_len > MAX_FFI_INPUT_LEN {

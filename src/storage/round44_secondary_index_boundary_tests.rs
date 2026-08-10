@@ -6,14 +6,8 @@
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
 use crate::storage::bitcask::engine::PksEngine;
-
-fn setup_test_engine() -> PksEngine {
-    let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine
-        .create_namespace("test_ns")
-        .expect("Failed to create namespace");
-    engine
-}
+use crate::storage::test_helpers::setup_test_engine;
+use std::sync::Arc;
 
 // ==================== 基础索引操作测试 ====================
 
@@ -59,9 +53,10 @@ fn test_secondary_index_delete() {
 fn test_secondary_index_empty_key() {
     let engine = setup_test_engine();
     let result = engine.insert("test_ns", &[], b"value");
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言（空 key 在 valid ns 上应成功）
     assert!(
-        result.is_ok() || result.is_err(),
-        "Empty key should be handled"
+        result.is_ok(),
+        "Empty key on valid ns should be accepted"
     );
 }
 
@@ -289,28 +284,40 @@ fn test_secondary_index_delete_idempotent() {
 
 #[test]
 fn test_secondary_index_concurrent_insert() {
+    let engine = Arc::new(setup_test_engine());
+
     let handles: Vec<_> = (0..10)
         .map(|i| {
+            let engine = Arc::clone(&engine);
             std::thread::spawn(move || {
-                let engine = PksEngine::open_memory().expect("Failed to create engine");
-                engine
-                    .create_namespace("test_ns")
-                    .expect("Failed to create ns");
                 let key = format!("key_{}", i);
                 engine.insert("test_ns", key.as_bytes(), b"value")
             })
         })
         .collect();
 
+    let mut ok_count = 0;
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(result.is_ok(), "Concurrent insert should succeed");
+        if result.is_ok() {
+            ok_count += 1;
+        }
+    }
+    assert_eq!(ok_count, 10, "All 10 concurrent inserts should succeed");
+
+    for i in 0..10 {
+        let key = format!("key_{}", i);
+        assert!(
+            engine.get("test_ns", key.as_bytes()).unwrap().is_some(),
+            "key_{} should exist after concurrent insert",
+            i
+        );
     }
 }
 
 #[test]
 fn test_secondary_index_concurrent_read() {
-    let engine = setup_test_engine();
+    let engine = Arc::new(setup_test_engine());
 
     // 先插入数据
     for i in 0..100 {
@@ -322,11 +329,8 @@ fn test_secondary_index_concurrent_read() {
 
     let handles: Vec<_> = (0..10)
         .map(|_| {
-            std::thread::spawn(|| {
-                let engine = PksEngine::open_memory().expect("Failed to create engine");
-                engine
-                    .create_namespace("test_ns")
-                    .expect("Failed to create ns");
+            let engine = Arc::clone(&engine);
+            std::thread::spawn(move || {
                 let mut found = 0;
                 for i in 0..100 {
                     let key = format!("key_{}", i);
@@ -340,7 +344,8 @@ fn test_secondary_index_concurrent_read() {
         .collect();
 
     for handle in handles {
-        let _ = handle.join().unwrap();
+        let found = handle.join().unwrap();
+        assert_eq!(found, 100, "Concurrent reader should find all 100 keys");
     }
 }
 

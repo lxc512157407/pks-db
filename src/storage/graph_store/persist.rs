@@ -155,8 +155,24 @@ impl GraphStore {
             }
         }
 
-        std::fs::write(path, &buf).map_err(|e| {
-            PksError::IoError(format!("pksg: 写文件失败: {e}"))
+        // BATCH13-🔴-1 修复：原子写（temp + fsync + rename），防止崩溃损坏 .pksg 文件
+        let tmp_path = format!("{}.tmp", path.display());
+        {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp_path).map_err(|e| {
+                PksError::IoError(format!("pksg: 创建临时文件失败: {e}"))
+            })?;
+            f.write_all(&buf).map_err(|e| {
+                PksError::IoError(format!("pksg: 写临时文件失败: {e}"))
+            })?;
+            f.sync_all().map_err(|e| {
+                PksError::IoError(format!("pksg: fsync 失败: {e}"))
+            })?;
+        }
+        std::fs::rename(&tmp_path, path).map_err(|e| {
+            // 清理临时文件
+            let _ = std::fs::remove_file(&tmp_path);
+            PksError::IoError(format!("pksg: 原子 rename 失败: {e}"))
         })?;
 
         self.dirty = false;
@@ -303,6 +319,17 @@ impl GraphStore {
         let edge_count = read_u64(&mut cursor)?;
         let next_edge_id = read_u64(&mut cursor)?;
         let frozen_flag = read_u8(&mut cursor)?;
+        // BATCH4-🟠-11 修复：校验 vertex_count/edge_count 不超过剩余数据可容纳的合理上限。
+        // 每条边至少 3×8=24 字节 + 1 字节 label_len；每个顶点至少 8+1=9 字节。
+        // 用剩余字节 / 最小记录大小 作为上限，防止恶意 .pksg 触发 OOM。
+        let remaining = data.len() - cursor.position() as usize;
+        let max_vertices = remaining / 9;
+        let max_edges = remaining / 25;
+        if vertex_count as usize > max_vertices || edge_count as usize > max_edges {
+            return Err(PksError::IoError(format!(
+                "pksg: 文件声明 vertex_count={vertex_count} edge_count={edge_count} 超过剩余数据容量 (max_v={max_vertices}, max_e={max_edges})"
+            )));
+        }
 
         let mut store = GraphStore::new();
 

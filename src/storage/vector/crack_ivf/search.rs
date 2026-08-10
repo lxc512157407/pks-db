@@ -43,6 +43,16 @@ impl CrackIvfIndex {
             results.truncate(k);
 
             // 第一次查询后触发初始裂开
+            // BATCH16-🟡-10: 审计报告担心 `crack_all` 在首次查询时同步执行，可能阻塞搜索。
+            // 经源码核验：确实在首次查询路径上同步调用 `crack_all`（k-means 聚类）。
+            // 这是 Partial 实现的刻意设计——首次查询延迟（~10-50ms）换取后续查询加速。
+            //
+            // TODO(BATCH16-10): 生产环境应提供配置选项：
+            //   1. `async_crack: bool` — 后台线程异步触发，首次查询返回暴力结果，
+            //      后续查询等待裂开完成（需版本切换或结果刷新机制）。
+            //   2. `crack_threshold: usize` — 向量数超过阈值才触发，避免小数据集过度优化。
+            //   3. `split_threshold` 默认值增大（如 1000），延迟首次裂开时机。
+            // 当前实现适合开发/测试；生产环境建议至少增大 split_threshold。
             if self.query_count == 1 && self.vectors.len() >= self.config.split_threshold {
                 self.crack_all();
             }

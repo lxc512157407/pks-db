@@ -789,13 +789,21 @@ impl RemoteShardBackend {
     }
 
     /// Phase 1b: 失效计算节点缓存中的单行（写操作成功后调用）。
+    ///
+    /// 🟡-1 修复（batch 07 审计）：本方法仅在 `stateless_mode=true` 时被调用，
+    /// 此时 `self.local` 是 `EmptyStorageBackend`（不存储任何数据），
+    /// 原 `self.local.delete_binary()` 是永远空跑的无操作，容易误导读者以为
+    /// 「本地 PaxBackend 缓存」真的被清掉了。现移除该调用，仅保留
+    /// `compute_cache.invalidate()`——stateless 计算节点只需要失效热行缓存，
+    /// 不需要（也不能）碰本地存储。
+    ///
+    /// stateful 模式（stateless_mode=false）的缓存失效由写路径自身负责，
+    /// 不经过本方法。
     fn invalidate_cache_entry(&self, table: &str, key: i64) {
         if self.stateless_mode {
             if let Some(ref cache) = self.compute_cache {
                 cache.invalidate(table, key);
             }
-            // 同步失效本地 PaxBackend 缓存，避免写后读到旧值
-            let _ = self.local.delete_binary(table, key);
         }
     }
 }

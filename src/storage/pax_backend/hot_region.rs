@@ -286,6 +286,15 @@ impl HeatPredictor {
 ///
 /// 管理 per-key 的 HotEntryMeta + per-table 的 HeatPredictor。
 /// 读路径 acquire/release ref，写路径创建 HotEntry，后台扫描淘汰。
+///
+/// 审计 AUDIT-2026-08-10-BATCH5-3.2：hot_region 内存元数据崩溃恢复
+/// 状态：⚠️ 已确认（设计约束）
+/// 原因：hot_region 是内存结构，崩溃后丢失。重建依赖 bitcask 热区数据本身：
+///       WAL replay 调 insert_row/update_row/delete_row 时不会重新注册 hot_region，
+///       但 bitcask 数据仍在，后续查询通过 ensure_block_hot / promote_block
+///       逐步恢复热区元数据。
+/// 修复方向：当前设计可接受；如需加速恢复，可在 WAL replay 中增加 hot_region
+///       注册回放，但会增加 replay 复杂度。
 pub struct HotRegionManager {
     /// per-key 元数据：table\0key → HotEntryMeta
     entries: parking_lot::RwLock<HashMap<String, HotEntryMeta>>,

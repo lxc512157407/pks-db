@@ -46,6 +46,10 @@ impl GpuContext {
             cmd_buf,
             desc_pool,
         ) = Self::create_base_resources(&device, queue_family_index)?;
+        // BATCH4 处置（⚪ 设计选择，不修）：pipeline 创建失败时 fail-fast 返回 Err。
+        // 原因：共 8 个 pipeline 对象（1 个基础通用 + 7 个计算专用：sm2/sm3/sm9/cos/topk/scan/reduce），
+        // 全部是 GPU 上下文的核心功能。部分初始化需把每个字段改为 Option + 每次使用时检查，
+        // 是重大重构且无正确性收益。调用方 `get_gpu_ctx` 已妥善处理 Err → 全局回退 CPU（见 public_api.rs:20-26 缓存 Err + fallback）。这是刻意的全有或全无设计。
         let sm2 = Self::create_sm2_pipeline(&device, pipeline_cache)?;
         let sm9 = Self::create_sm9_pipeline(&device, pipeline_cache)?;
         let sm3 = Self::create_sm3_pipeline(&device, pipeline_cache)?;

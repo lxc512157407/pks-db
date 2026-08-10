@@ -79,6 +79,7 @@ fn agg_def(name: &str, table: &str, field: &str, function: AggFn) -> ViewDefinit
             field: field.into(),
             function,
         },
+        primary_key: "id".to_string(),
     }
 }
 

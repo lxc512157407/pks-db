@@ -237,32 +237,45 @@ impl U256 {
         self.pow_mod(&p.sub_mod256(&U256::new(2, 0, 0, 0)), p)
     }
 
-    /// 模 p 幂运算：self^exp mod p（左到右二进制平方乘法）
+    /// 模 p 幂运算：self^exp mod p（右到左固定 256 轮二进制平方乘法，常量时间）
     ///
-    /// 从最高有效位（MSB）开始向 LSB 迭代：
-    /// 1. result 初始化为 self（处理 MSB，已知为 1）
-    /// 2. 对每一位：先 result = result²，若该位为 1 则 result = result * self
+    /// 🟠-1 修复（09-crypto 审计）：原实现先从 MSB 向下扫描找到 `exp` 的最高有效位
+    /// （`start_bit`），再从该位开始迭代。该扫描循环的迭代次数 = (255 - MSB 位置)，
+    /// 直接泄漏指数的位长度——对 SM9/SM2 这类密钥材料（私钥标量 d、 nonce k、
+    /// 主密钥 ks）构成时序侧信道。
+    ///
+    /// 修复方案：改为**固定 256 轮**右到左（R→L）square-and-multiply：
+    ///   - 每轮无条件执行 `base = base² mod p`（square）
+    ///   - 每轮无条件执行 `result · base` 计算，但用 `select_words` 常量时间选择：
+    ///       exp 位 = 1 → 用乘积替换 result；exp 位 = 0 → 保持 result 不变
+    ///   - 总迭代数恒为 256（不随 exp 值变化），消除了 MSB 扫描的时序差异
+    ///
+    /// 底层 `sqr_mod`/`mul_mod`/`add_mod`/`sub_mod` 均已常量时间（CT select，
+    /// 见 CRYPTO-005/CRYPTO-008）；本修复补齐了模幂层的最后一处非常量时间分支。
+    ///
+    /// 安全性：抵抗时序侧信道。仍非常量时间内存访问（mul_mod 内 mul_wide 循环
+    /// 固定 16 次），已足够——完整抗侧信道需 bitsliced 实现，超出本函数范畴。
     pub fn pow_mod(&self, exp: &U256, p: &Self) -> Self {
-        let mut start_bit: i32 = 255;
-        while start_bit >= 0 {
-            let w = (start_bit as usize) / 64;
-            let b = (start_bit as usize) % 64;
-            if (exp.words[w] >> b) & 1 == 1 {
-                break;
-            }
-            start_bit -= 1;
-        }
-        if start_bit < 0 {
-            return U256::ONE;
-        }
-        let mut result = *self;
-        for i in (0..start_bit).rev() {
-            result = result.sqr_mod(p);
-            let w = (i as usize) / 64;
-            let b = (i as usize) % 64;
-            if (exp.words[w] >> b) & 1 == 1 {
-                result = result.mul_mod(self, p);
-            }
+        // 固定从 1 开始，逐位处理 exp 的 256 bit（右到左：bit 0 → bit 255）。
+        // 无论 exp 实际值如何，循环恒跑 256 轮——原 MSB 扫描的早退被消除。
+        let mut result = U256::ONE;
+        let mut base = *self;
+
+        for i in 0..256 {
+            let w = i / 64;
+            let b = i % 64;
+            let bit = (exp.words[w] >> b) & 1;
+
+            // 无条件计算乘积（即使 bit=0 也算，避免分支泄漏），
+            // 再用 select_words 按 bit 位选择：bit=1 取 product，bit=0 保持 result。
+            let product = result.mul_mod(&base, p);
+            let mask = 0u64.wrapping_sub(bit); // bit=1 → 全 1，bit=0 → 全 0
+            result = Self {
+                words: Self::select_words(&product.words, &result.words, mask),
+            };
+
+            // 无条件平方
+            base = base.sqr_mod(p);
         }
         result
     }

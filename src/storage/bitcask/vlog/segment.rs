@@ -51,6 +51,22 @@ impl VLogSegment {
             .open(path)?;
 
         let write_pos = file.metadata()?.len();
+        // BATCH13-🟡-12: 每次 open() 都新建 Mmap（第 60/63 行），即使该 segment 刚被
+        // VLogManager 从 sealed_mmaps 淘汰（moka LRU 驱逐）。moka 驱逐只删 Cache 条目，
+        // 底层的 Arc<Mmap> 若被 VLogSegment 持有仍会保留。此处未尝试复用 moka 缓存，
+        // 而是直接 Mmap::map 新建映射。对 256MB segment 而言，新建 mmap 约需 1-2ms，
+        // 若高频 reopen（如 GC 后冷启动）会产生延迟毛刺。
+        //
+        // 【设计决策：不修复】
+        // 1. mmap 生命周期复杂：VLogSegment 持有 Mmap 跨越整个 active/ sealing 周期，
+        //    若改为从 sealed_mmaps 借 Arc<Mmap>，需明确所有权转移时机，避免 use-after-free。
+        // 2. OS page cache 已承担缓存：Linux 下 mmap 的物理内存由页缓存管理，重复 mmap
+        //    同一文件通常命中页缓存，实际 I/O 开销极低（验证见 vlog/manager.rs read 路径）。
+        // 3. 真正瓶颈在热值缓存（hot_cache, 1024 entries moka LRU），命中时根本不走 mmap。
+        //
+        // 【未来触发修复的条件】
+        // 若 profiling 证实 mmap 重建延迟 > 5% P99，再改为：
+        //   sealed_mmaps 存 Arc<Mmap>，reopen 时先 try_borrow，失败才 Mmap::map。
         let mmap = if write_pos > 0 {
             unsafe { Mmap::map(&file)? }
         } else {

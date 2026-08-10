@@ -76,6 +76,9 @@ impl ESTuneManager {
     }
 
     /// 记录一个配置的分段性能
+    ///
+    /// 🟡-3 审计（已修复）：原实现对已 completed 的配置仍继续 push segment_metrics，
+    /// 导致 observations HashMap 无界增长。现提前返回 Stop，阻止重复追加。
     pub fn record_segment(&mut self, config_id: u64, segment_value: f32) -> EarlyStopDecision {
         // 先确保条目存在
         self.observations
@@ -88,6 +91,11 @@ impl ESTuneManager {
             });
 
         let obs = self.observations.get_mut(&config_id).unwrap();
+        // 🟡-3 修复：已完成的配置不再接受新 segment，防止 observations 无界增长。
+        if obs.completed {
+            return EarlyStopDecision::Stop(obs.final_performance.unwrap_or(0.0));
+        }
+
         // 读取 config_id 字段用于日志（消除 dead_code warning）
         tracing::debug!(
             obs_config_id = obs.config_id,

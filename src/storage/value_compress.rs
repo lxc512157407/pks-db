@@ -34,6 +34,12 @@ const MIN_RATIO: f64 = 0.85;
 /// 直接透传会被 `decompress` 误判为压缩数据并尝试 LZ4 解压（失败返回 None），
 /// 造成往返数据损坏。故此类数据即使压缩比不划算也强制走压缩路径，使输出
 /// 形如 `[0xFF][lz4...]`，`decompress` 可无歧义还原。
+///
+/// --- 审计备注（🔴-4 value_compress 0xFF 往返损坏） ---
+/// 防御已实现：
+/// - `compress`：`starts_with_magic` 检测（46 行）→ 强制压缩 + 前置 0xFF 魔字节
+/// - `decompress`：`MAX_DECOMPRESSED_SIZE = 64MB` 上限（85 行） + 畸形 size 头检查（86-87 行）
+/// 任意输入 x 满足 `decompress(compress(x)) == Some(x)` 不变量，无往返损坏风险。
 pub fn compress(value: &[u8]) -> Vec<u8> {
     let threshold =
         if global_config().profile == crate::storage::storage_strategy::StorageProfile::Embedded {

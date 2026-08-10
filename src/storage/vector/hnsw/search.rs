@@ -154,13 +154,25 @@ impl HnswIndex {
     {
         // 采样估算过滤选择率
         let sample_size = 100.min(self.nodes.len());
-        let matched = self
-            .nodes
-            .iter()
-            .filter_map(|n| n.as_ref())
-            .take(sample_size)
-            .filter(|n| filter(n.id))
-            .count();
+        // BATCH16-🔴-1: 审计报告指出采样无跨步，偏向靠前节点。
+        // 经源码核验：确实使用 .take(sample_size)，而 compute_ada_ef（同文件 L43-60）
+        // 已使用 stride = live_count / sample_size 跨步采样。此处修复为一致。
+        let live_count = self.id_map.len();
+        let stride = (live_count / sample_size).max(1);
+        let mut live_idx = 0usize;
+        let mut matched = 0usize;
+        for node_opt in &self.nodes {
+            let node = match node_opt {
+                Some(n) => n,
+                None => continue,
+            };
+            if live_idx.is_multiple_of(stride) && matched < sample_size {
+                if filter(node.id) {
+                    matched += 1;
+                }
+            }
+            live_idx += 1;
+        }
         let selectivity = if sample_size > 0 {
             matched as f32 / sample_size as f32
         } else {
@@ -206,6 +218,9 @@ impl HnswIndex {
             .max(self.config.ef_search)
             .max(k);
         let mut candidates = self.search_layer(query, curr_ep, ef, 0);
+        // BATCH16-🟡-7: 审计报告声称 ef 扩展循环可能无限。
+        // 经源码核验：实际使用 `for _ in 0..2` 固定 2 次迭代，非 while 循环。
+        // 配合 `ef >= self.nodes.len().max(k)` 终止条件，循环有界且安全。
         for _ in 0..2 {
             let matched = candidates
                 .iter()

@@ -412,15 +412,23 @@ impl Journal {
             writer.flush_batch()?;
         }
 
-        // 2. 关闭旧文件句柄（Windows 上 rename 要求目标文件未被打开）
-        let dummy = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(self.path.with_extension("tmp_swap"))?;
-        writer.file = dummy;
-        writer.write_pos = 0;
+    // 2. 关闭旧文件句柄（Windows 上 rename 要求目标文件未被打开）
+    let dummy = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(self.path.with_extension("tmp_swap"))?;
+    writer.file = dummy;
+    writer.write_pos = 0;
+
+    // BATCH13-🟠-7: swap_file 文件残留分析。
+    // 旧 journal 文件（原 self.path 内容）在步骤 3 被 replacement_path 的 rename 原子覆盖，
+    // 不存在"旧 journal 文件残留"问题。
+    // 本步骤创建的 dummy 文件（.tmp_swap 扩展名）在步骤 6 删除。
+    // 若进程在步骤 3~6 之间崩溃，.tmp_swap 文件会被 orphan，但它是空文件（truncate(true)），
+    // 下次 swap 会覆盖重建，不构成数据丢失。真实 journal 数据始终在 replacement_path →
+    // self.path 的 rename 链上，受目录 fsync 保护。
 
         // 3. 原子 rename
         fs::rename(replacement_path, &self.path)?;

@@ -127,6 +127,27 @@ mod cli_init_tests {
         // 不存在的目录应自动创建或返回错误
         let _ = result;
     }
+
+    /// 🟠-1 回归测试：init 空字符串路径必须被拒绝。
+    /// 空路径会让 PksDb::open_path("") 退化为当前目录，误操作生产数据。
+    #[test]
+    fn test_init_empty_string_path_rejected() {
+        let args = make_args(&["pks-cli", "init", ""]);
+        let result = cmd_init(&args);
+        assert!(result.is_err(), "空字符串路径必须被拒绝");
+        match result.unwrap_err() {
+            CliError::Usage(_) => {} // 期望 Usage 错误
+            other => panic!("空路径应返回 Usage 错误，实际: {:?}", other),
+        }
+    }
+
+    /// 🟠-1 回归测试：init 纯空白路径必须被拒绝。
+    #[test]
+    fn test_init_whitespace_only_path_rejected() {
+        let args = make_args(&["pks-cli", "init", "   "]);
+        let result = cmd_init(&args);
+        assert!(result.is_err(), "纯空白路径必须被拒绝");
+    }
 }
 
 #[cfg(test)]
@@ -151,6 +172,26 @@ mod cli_exec_tests {
         let args = make_args(&["pks-cli", "exec", db_path.to_str().unwrap()]);
         let result = cmd_exec(&args);
         assert!(result.is_err(), "缺少 JSON 文件应返回错误");
+    }
+
+    /// 🟠-1 回归测试：exec 空字符串 JSON 文件路径必须被拒绝。
+    #[test]
+    fn test_exec_empty_json_file_path_rejected() {
+        let temp_dir = TempDir::new().unwrap();
+        let db_path = temp_dir.path().join("test.db");
+
+        let args = make_args(&[
+            "pks-cli",
+            "exec",
+            db_path.to_str().unwrap(),
+            "",
+        ]);
+        let result = cmd_exec(&args);
+        assert!(result.is_err(), "空 JSON 文件路径必须被拒绝");
+        match result.unwrap_err() {
+            CliError::Usage(_) => {}
+            other => panic!("空 JSON 文件路径应返回 Usage 错误，实际: {:?}", other),
+        }
     }
 
     /// 测试：exec 不存在的 JSON 文件

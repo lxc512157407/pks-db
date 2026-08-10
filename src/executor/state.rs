@@ -702,8 +702,11 @@ impl DsqpExecutor {
             .entry(table.to_string())
             .or_insert_with(|| Arc::new(super::table_lock::TxnTableLock::new()))
             .clone();
+        // BATCH10-🟡-2: try_read_for 参数顺序为 (Duration, Option<&str>)。
+        // 在 OCC 工作集语义下，读锁恒成功（不阻塞），timeout 仅保留 API 对称性，
+        // 不生效。详见 table_lock.rs try_read_for 文档。
         let guard = lock
-            .try_read_for(txn_id, Self::TABLE_LOCK_TIMEOUT)
+            .try_read_for(Self::TABLE_LOCK_TIMEOUT, txn_id)
             .map_err(|_| PksError::DatabaseError("表读锁等待超时（疑似死锁）".into()))?;
         Ok(Some(guard))
     }

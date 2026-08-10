@@ -10,9 +10,9 @@
 //!
 //! 实现成熟度: [Partial]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::super::kg_reasoner::KnowledgeGraph;
+use super::super::kg_reasoner::Triple;
 use super::super::vector::graph_gnn_rag::{
     DifferentiableRetriever, DigraIndex, GnnRagRetriever, GraphEdge, GraphNode, RangeFilter,
 };
@@ -31,8 +31,12 @@ pub(crate) fn entity_hash(entity: &str) -> u64 {
 ///
 /// 将 KG 的实体作为图节点、三元组作为图边导入 GNN 检索器，
 /// 然后运行 GNN 消息传递计算每个节点的重要性分数。
+///
+/// 注意：本函数接收已克隆的 owned 实体集与三元组切片，而非 `&KnowledgeGraph`，
+/// 以便调用方在进入耗时的 embedding/GNN 构建前释放 KG 读锁（BATCH13-🔴-2）。
 pub(crate) fn build_gnn_from_kg(
-    kg: &KnowledgeGraph,
+    entities: &BTreeSet<String>,
+    triples: &[Triple],
     embeddings: &HashMap<String, Vec<f32>>,
     num_layers: usize,
 ) -> GnnRagRetriever {
@@ -49,21 +53,21 @@ pub(crate) fn build_gnn_from_kg(
         tracing::warn!("B91: 嵌入维度为 0，跳过 GNN 节点初始化（返回空检索器）");
         return retriever;
     }
-    for entity in kg.entities() {
-        let eid = entity_hash(&entity);
+    for entity in entities {
+        let eid = entity_hash(entity);
         let emb = embeddings
-            .get(&entity)
+            .get(entity)
             .cloned()
             .unwrap_or_else(|| vec![0.0; dim]);
         retriever.add_node(GraphNode {
             id: eid,
             embedding: emb,
-            label: entity,
+            label: entity.clone(),
         });
     }
 
     // 同步三元组为图边
-    for triple in kg.all_triples() {
+    for triple in triples {
         let src = entity_hash(&triple.subject);
         let tgt = entity_hash(&triple.object);
         retriever.add_edge(GraphEdge {

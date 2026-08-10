@@ -7,12 +7,7 @@
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
 use crate::storage::bitcask::engine::PksEngine;
-
-fn setup_test_engine() -> PksEngine {
-    let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine.create_namespace("test_ns").expect("Failed to create namespace");
-    engine
-}
+use crate::storage::test_helpers::setup_test_engine;
 
 // ==================== 向量维度边界测试 ====================
 
@@ -22,8 +17,9 @@ fn test_empty_vector() {
     let empty_vector: Vec<f32> = vec![];
 
     // 空向量应该被拒绝或优雅处理
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言
     let result = engine.insert("test_ns", b"empty_vec", &serde_json::to_vec(&empty_vector).unwrap());
-    assert!(result.is_ok() || result.is_err(), "Empty vector should be handled");
+    assert!(result.is_ok(), "Empty vector on valid ns should be accepted");
 }
 
 #[test]
@@ -59,7 +55,7 @@ fn test_large_vector() {
     let large_vec: Vec<f32> = (0..1536).map(|i| i as f32 / 1536.0).collect();
 
     let result = engine.insert("test_ns", b"large_vec", &serde_json::to_vec(&large_vec).unwrap());
-    assert!(result.is_ok() || result.is_err(), "Large 1536-dim vector should be handled");
+    assert!(result.is_ok(), "Large 1536-dim vector on valid ns should be accepted");
 }
 
 // ==================== 向量值边界测试 ====================
@@ -95,7 +91,7 @@ fn test_vector_with_nan() {
 
     let result = engine.insert("test_ns", b"nan_vec", &serde_json::to_vec(&vec).unwrap());
     // NaN应该被接受或拒绝
-    assert!(result.is_ok() || result.is_err(), "Vector with NaN should be handled");
+    assert!(result.is_ok(), "Vector with NaN on valid ns should be accepted");
 }
 
 #[test]
@@ -106,7 +102,7 @@ fn test_vector_with_infinity() {
 
     let result = engine.insert("test_ns", b"inf_vec", &serde_json::to_vec(&vec).unwrap());
     // Infinity应该被接受或拒绝
-    assert!(result.is_ok() || result.is_err(), "Vector with infinity should be handled");
+    assert!(result.is_ok(), "Vector with infinity on valid ns should be accepted");
 }
 
 #[test]
@@ -124,7 +120,7 @@ fn test_vector_with_extreme_values() {
     let vec = vec![f32::MIN, f32::MAX];
 
     let result = engine.insert("test_ns", b"extreme_vec", &serde_json::to_vec(&vec).unwrap());
-    assert!(result.is_ok() || result.is_err(), "Vector with extreme values should be handled");
+    assert!(result.is_ok(), "Vector with extreme values on valid ns should be accepted");
 }
 
 // ==================== 并发向量操作测试 ====================
@@ -142,7 +138,7 @@ fn test_concurrent_vector_insert() {
 
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(result.is_ok() || result.is_err(), "Concurrent vector insert should complete");
+        assert!(result.is_ok(), "Concurrent vector insert on valid ns should succeed");
     }
 }
 
@@ -169,7 +165,7 @@ fn test_concurrent_vector_read() {
 
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(result.is_ok() || result.is_err(), "Concurrent vector read should complete");
+        assert!(result.is_ok(), "Concurrent vector read on valid ns should succeed");
     }
 }
 

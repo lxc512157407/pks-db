@@ -25,7 +25,13 @@ impl FieldIndex {
     }
 
     /// 添加记录的字段值到索引
+    ///
+    /// BATCH10-🟠-3 保护：空字段名语义模糊（可能意外命中全表），
+    /// 此处拒绝空字符串，返回前不创建索引条目。
     pub fn add_record(&mut self, field_name: &str, value: &str, record_idx: u32) {
+        if field_name.is_empty() {
+            return;
+        }
         self.index
             .entry(field_name.to_string())
             .or_default()
@@ -35,11 +41,23 @@ impl FieldIndex {
     }
 
     /// 等值查询
+    ///
+    /// BATCH10-🟠-3 保护：空字段名与 `add_record` 对齐，直接返回 None。
     pub fn get_eq(&self, field_name: &str, value: &str) -> Option<&Bitmap> {
+        if field_name.is_empty() {
+            return None;
+        }
         self.index.get(field_name)?.get(value)
     }
 
     /// 不等值查询
+    /// 审计 AUDIT-2026-08-10-BATCH4-2.6：get_ne max_records 调用方责任
+    /// 状态：⚠️ 已确认（设计约束，非阻塞）
+    /// 原因：`max_records` 决定 `Bitmap::not` 的掩码宽度。调用方（RegionManager）
+    ///       传入的是该字段的 `record_count`，通常准确。若传入过小，超出掩码的位为 0
+    ///       （不在集合），会导致 `!=` 查询漏行。
+    /// 修复方向：当前调用链上 record_count 准确；如需更强保证，可改为从 Region 元数据
+    ///       获取真实总数，或使用无界 Bitmap。
     pub fn get_ne(&self, field_name: &str, value: &str, max_records: u32) -> Bitmap {
         match self.get_eq(field_name, value) {
             Some(bm) => bm.not(max_records),

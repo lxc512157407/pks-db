@@ -47,7 +47,7 @@ fn compress_single_element_round_trips() {
     assert_eq!(list.len(), 1);
     assert!(!list.is_empty());
     assert_eq!(list.decompress(), vec![42]);
-    assert_eq!(list.get(0), 42);
+    assert_eq!(list.get(0), Some(42));
 }
 
 /// 多元素压缩后解压应返回排序后的 ID（排序无关性）。
@@ -78,7 +78,7 @@ fn compress_identical_ids_uses_zero_bits_path() {
     assert_eq!(list.len(), 5);
     // bits_per_id=0 路径下 get 返回 base
     for i in 0..5 {
-        assert_eq!(list.get(i), 7, "get({}) 应返回 base", i);
+        assert_eq!(list.get(i), Some(7), "get({}) 应返回 base", i);
     }
 }
 
@@ -129,7 +129,7 @@ fn get_matches_decompress_at_each_index() {
     for i in 0..ids.len() {
         assert_eq!(
             list.get(i),
-            decompressed[i],
+            Some(decompressed[i]),
             "get({}) 应匹配 decompress[{}]",
             i,
             i
@@ -137,16 +137,16 @@ fn get_matches_decompress_at_each_index() {
     }
 }
 
-/// get 越界索引应返回 0。
+/// get 越界索引应返回 None。
 #[test]
-fn get_out_of_bounds_returns_zero() {
+fn get_out_of_bounds_returns_none() {
     // Arrange
     let ids = vec![10u64, 20, 30];
     let list = CompressedIdList::compress(&ids);
 
     // Act + Assert
-    assert_eq!(list.get(3), 0, "越界应返回 0");
-    assert_eq!(list.get(100), 0, "远越界应返回 0");
+    assert_eq!(list.get(3), None, "越界应返回 None");
+    assert_eq!(list.get(100), None, "远越界应返回 None");
 }
 
 // ============================================================
@@ -293,8 +293,8 @@ fn compress_with_max_u64_delta_uses_64_bits() {
     // 往返：排序后 [0, u64::MAX]
     assert_eq!(list.decompress(), vec![0, u64::MAX]);
     // get 精确
-    assert_eq!(list.get(0), 0);
-    assert_eq!(list.get(1), u64::MAX);
+    assert_eq!(list.get(0), Some(0));
+    assert_eq!(list.get(1), Some(u64::MAX));
 }
 
 // ============================================================
@@ -357,21 +357,21 @@ fn prefix_sum_index_get_returns_correct_values() {
 
     // Act + Assert — O(1) 访问每个元素
     for i in 0..sorted.len() {
-        assert_eq!(ps.get(i), sorted[i], "prefix_sum get({})", i);
+        assert_eq!(ps.get(i), Some(sorted[i]), "prefix_sum get({})", i);
     }
 }
 
-/// PrefixSumIndex::get 越界应返回 0。
+/// PrefixSumIndex::get 越界应返回 None。
 #[test]
-fn prefix_sum_index_get_out_of_bounds_returns_zero() {
+fn prefix_sum_index_get_out_of_bounds_returns_none() {
     // Arrange
     let ids = vec![10u64, 20, 30];
     let list = CompressedIdList::compress(&ids);
     let ps = list.build_prefix_sum().expect("应构建前缀和");
 
     // Act + Assert
-    assert_eq!(ps.get(3), 0, "越界应返回 0");
-    assert_eq!(ps.get(999), 0, "远越界应返回 0");
+    assert_eq!(ps.get(3), None, "越界应返回 None");
+    assert_eq!(ps.get(999), None, "远越界应返回 None");
 }
 
 /// compress 时已内建 prefix_sum（A31），get() 走 O(1) 路径而非 fallback。
@@ -386,8 +386,8 @@ fn compress_built_in_prefix_sum_enables_o1_get() {
     let v4 = list.get(4);
 
     // Assert
-    assert_eq!(v0, 1);
-    assert_eq!(v4, 5);
+    assert_eq!(v0, Some(1));
+    assert_eq!(v4, Some(5));
 }
 
 // ============================================================

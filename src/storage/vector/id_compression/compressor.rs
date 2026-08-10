@@ -123,14 +123,16 @@ impl CompressedIdList {
 
     /// 随机访问：解压第 index 个 ID — O(1)
     ///
-    /// compress 时已构建前缀和缓存，直接 O(1) 查询。
-    pub fn get(&self, index: usize) -> u64 {
+    /// 🟡-6 审计（已修复）：原 `index >= self.len` 时返回 0，但有效 ID 也可能为 0，
+    /// 越界与合法值无法区分。现改为 `Option<u64>`，越界返回 `None`，
+    /// 强迫调用方处理 OOB 情况。
+    pub fn get(&self, index: usize) -> Option<u64> {
         if index >= self.len as usize {
-            return 0;
+            return None;
         }
 
         if self.bits_per_id == 0 {
-            return self.base;
+            return Some(self.base);
         }
 
         // A31: 使用 compress 时预计算的前缀和，O(1) 随机访问
@@ -146,7 +148,7 @@ impl CompressedIdList {
                 val += d;
             }
         }
-        val
+        Some(val)
     }
 
     /// 批量随机访问：解压指定范围的 ID
@@ -252,11 +254,10 @@ pub struct PrefixSumIndex {
 
 impl PrefixSumIndex {
     /// O(1) 随机访问第 index 个 ID
-    pub fn get(&self, index: usize) -> u64 {
+    pub fn get(&self, index: usize) -> Option<u64> {
         self.prefix_sums
             .get(index)
             .map(|&ps| self.base + ps)
-            .unwrap_or(0)
     }
 
     /// 返回元素数量

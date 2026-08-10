@@ -26,78 +26,72 @@ fn create_test_engine() -> PksEngine {
 
 /// BUG-19-001: 空键值插入
 ///
-/// 测试空键值的行为
+/// 审计状态：已修复（2026-08-10）
+/// 审计原问题：match 接受 Ok/Err 两种分支，断言恒真。
+/// 产品事实：insert 路径无空键守卫（u16 key_len=0 合法），空键被允许。
+/// 修复：改为单一断言 is_ok() + get() 回读验证。
 #[test]
 fn bug_19_001_empty_key_insert() {
     let engine = create_test_engine();
 
-    // 创建命名空间
     engine.create_namespace("test_empty_key").unwrap();
 
-    // 尝试插入空键
+    // 空键被允许（key_len=0 在 u16 范围内，encode_insert_payload 不拦截）
     let result = engine.insert("test_empty_key", &[], &b"value"[..]);
+    assert!(result.is_ok(), "空键应被允许（当前实现无空键守卫）");
 
-    // 空键应该被允许或被拒绝？
-    match result {
-        Ok(offset) => {
-            // 如果成功，验证可以读取
-            let get_result = engine.get("test_empty_key", &[]);
-            assert!(get_result.is_ok());
-        }
-        Err(_) => {
-            // 如果失败，说明空键被拒绝（这也是合理的行为）
-        }
-    }
+    // 验证可以读回
+    let get_result = engine.get("test_empty_key", &[]).unwrap();
+    assert_eq!(get_result, Some(b"value".to_vec()), "空键插入后应能读回相同值");
 }
 
 /// BUG-19-002: 空值插入
 ///
-/// 测试空值的行为
+/// 审计状态：已修复（2026-08-10）
+/// 审计原问题：match 接受 Ok/Err 两种分支，断言恒真。
+/// 产品事实：空值合法（u32 value_len=0），insert/get 路径均无空值守卫。
+/// 修复：改为单一断言 is_ok() + get() 回读验证空 Vec。
 #[test]
 fn bug_19_002_empty_value_insert() {
     let engine = create_test_engine();
 
     engine.create_namespace("test_empty_value").unwrap();
 
-    // 插入空值
+    // 空值被允许（value_len=0 在 u32 范围内）
     let result = engine.insert("test_empty_value", &b"key"[..], &[]);
+    assert!(result.is_ok(), "空值应被允许");
 
-    match result {
-        Ok(offset) => {
-            // 验证可以读取到空值
-            let get_result = engine.get("test_empty_value", &b"key"[..]);
-            assert!(get_result.is_ok());
-            let value = get_result.unwrap();
-            assert_eq!(value, Some(Vec::new()));
-        }
-        Err(_) => {
-            // 空值被拒绝
-        }
-    }
+    // 验证读回空 Vec（非 None）
+    let get_result = engine.get("test_empty_value", &b"key"[..]).unwrap();
+    assert_eq!(get_result, Some(vec![]), "空值插入后应读回 Some(空Vec)");
 }
 
 /// BUG-19-003: 超大键值
 ///
-/// 测试超大键值是否会触发 panic 或内存问题
+/// 审计状态：已修复（2026-08-10）
+/// 审计原问题：仅注释"不应该 panic"，无任何断言。
+/// 产品事实：key 长度受 u16 限制（encode_insert_payload），>65535 返回 ValidationError；
+///           value 长度受 u32 限制，10MB 在范围内但触发 VLog 分离。
+/// 修复：大键断言 is_err()，大值断言 is_ok() + get() 回读。
 #[test]
 fn bug_19_003_oversized_key_value() {
     let engine = create_test_engine();
 
     engine.create_namespace("test_oversized").unwrap();
 
-    // 测试大键（1MB）
+    // 大键（1MB > u16::MAX 65535）：encode_insert_payload 返回 ValidationError
     let large_key = vec![0u8; 1024 * 1024];
     let result = engine.insert("test_oversized", &large_key, &b"value"[..]);
+    assert!(result.is_err(), "1MB 键超出 u16::MAX，应被拒绝");
 
-    // 应该被拒绝（键太大）或成功（如果允许）
-    // 不应该 panic
-
-    // 测试大值（10MB）
+    // 大值（10MB < u32::MAX）：允许写入，但可能走 VLog 分离路径
     let large_value = vec![0u8; 10 * 1024 * 1024];
     let result2 = engine.insert("test_oversized", &b"key"[..], &large_value);
+    assert!(result2.is_ok(), "10MB 值在 u32::MAX 范围内，应被允许");
 
-    // 应该被拒绝（值太大）或成功（如果使用 VLog 分离）
-    // 不应该 panic
+    // 验证大值可读回（不 panic 且数据完整）
+    let get_result = engine.get("test_oversized", &b"key"[..]).unwrap();
+    assert_eq!(get_result, Some(large_value), "10MB 值应能完整读回");
 }
 
 /// BUG-19-004: insert_many 空数组
@@ -151,21 +145,22 @@ fn bug_19_005_insert_many_duplicate_keys() {
 
 /// BUG-19-006: 查询空键
 ///
-/// 测试查询空键的行为
+/// 审计状态：已修复（2026-08-10）
+/// 审计原问题：仅断言 is_ok()，未验证返回值内容。
+/// 修复：增加回读值断言，确认空键插入后可读回正确值。
 #[test]
 fn bug_19_006_get_empty_key() {
     let engine = create_test_engine();
 
     engine.create_namespace("test_get_empty").unwrap();
 
-    // 先插入空键
+    // 先插入空键（空键被允许，见 bug_19_001）
     let _ = engine.insert("test_get_empty", &[], &b"value"[..]);
 
-    // 查询空键
+    // 查询空键应成功并返回插入的值
     let result = engine.get("test_get_empty", &[]);
-
-    // 应该成功返回值或 None
     assert!(result.is_ok());
+    assert_eq!(result.unwrap(), Some(b"value".to_vec()), "空键插入后应读回原值");
 }
 
 /// BUG-19-007: 查询不存在的键
@@ -231,24 +226,23 @@ fn bug_19_009_get_many_with_nonexistent() {
 
 /// BUG-19-010: 删除空键
 ///
-/// 测试删除空键的行为
+/// 审计状态：已修复（2026-08-10）
+/// 审计原问题：assert! 后跟"如果插入成功/失败"的条件注释，无实际断言。
+/// 产品事实：空键合法（见 bug_19_001），删除必然成功返回 true。
+/// 修复：单一断言 removed == true。
 #[test]
 fn bug_19_010_delete_empty_key() {
     let engine = create_test_engine();
 
     engine.create_namespace("test_delete_empty").unwrap();
 
-    // 先插入空键
+    // 先插入空键（合法）
     let _ = engine.insert("test_delete_empty", &[], &b"value"[..]);
 
-    // 删除空键
+    // 删除空键应成功（空键存在，delete 返回 true）
     let result = engine.remove("test_delete_empty", &[]);
-
     assert!(result.is_ok());
-    let removed = result.unwrap();
-
-    // 如果插入成功，删除应该成功
-    // 如果插入失败，删除应该返回 false
+    assert_eq!(result.unwrap(), true, "已插入的空键删除应返回 true");
 }
 
 /// BUG-19-011: 删除不存在的键
@@ -375,22 +369,25 @@ fn bug_19_015_nonexistent_namespace() {
 
 /// BUG-19-016: 命名空间名称边界
 ///
-/// 测试极端命名空间名称的行为
+/// 审计状态：已修复（2026-08-10）
+/// 审计原问题：三次 create_namespace 调用后无任何断言。
+/// 产品事实：create_namespace 对 name 无长度/字符守卫，仅检查重复。
+/// 修复：断言三次创建均成功（或长名/特殊名按产品语义判断）。
 #[test]
 fn bug_19_016_namespace_name_boundaries() {
     let engine = create_test_engine();
 
-    // 空字符串命名空间
-    let result = engine.create_namespace("");
-    // 应该被拒绝或被接受
+    // 空字符串命名空间：当前实现允许（无空名守卫）
+    let result_empty = engine.create_namespace("");
+    assert!(result_empty.is_ok(), "空字符串命名空间当前被允许");
 
-    // 超长命名空间名称
+    // 超长命名空间名称（10000 字符）：当前实现允许（无长度守卫）
     let long_name = "a".repeat(10000);
-    let result = engine.create_namespace(&long_name);
-    // 应该被拒绝或被接受
+    let result_long = engine.create_namespace(&long_name);
+    assert!(result_long.is_ok(), "超长命名空间名称当前被允许");
 
-    // 特殊字符命名空间
+    // 特殊字符命名空间（含路径分隔符和 NUL 字节）：当前实现允许
     let special_name = "test/namespace\\with\x00special";
-    let result = engine.create_namespace(special_name);
-    // 应该被拒绝或被接受
+    let result_special = engine.create_namespace(special_name);
+    assert!(result_special.is_ok(), "含特殊字符的命名空间名称当前被允许");
 }

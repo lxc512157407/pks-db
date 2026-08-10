@@ -416,7 +416,13 @@ impl PksHook for AuditValueHook {
             old_value: old_value.as_ref(),
             new_value: new_value.as_ref(),
         };
-        let _ = self.audit_manager.audit(principal_id, input);
+        // 🟡-1 修复：审计落盘失败不阻塞主路径，但需可观测，避免合规证据悄悄丢失。
+        if let Err(e) = self.audit_manager.audit(principal_id, input) {
+            tracing::error!(
+                error = %e,
+                "AuditValueHook 审计写入失败（after_wal，合规证据丢失）"
+            );
+        }
     }
 }
 

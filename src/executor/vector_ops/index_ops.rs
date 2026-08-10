@@ -81,7 +81,15 @@ impl DsqpExecutor {
                 field_name, expected, dim
             )));
         }
-        store.insert(key as u64, vector, meta);
+        // BATCH14-🔴-1 修复：检查 insert 返回值。
+        // insert 返回 false 表示向量含 NaN/Inf 或维度不匹配（维度已在上面检查），
+        // 原实况静默丢弃 bool → 上层报 Ok(()) 但向量未入库。
+        if !store.insert(key as u64, vector, meta) {
+            return Err(PksError::ValidationError(format!(
+                "向量插入失败：含 NaN/Inf 分量或维度不匹配 (field={}, dim={})",
+                field_name, dim
+            )));
+        }
         Ok(())
     }
 

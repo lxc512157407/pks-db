@@ -118,6 +118,10 @@ impl HireIndex {
     /// HIRE 混合查询：PLA 预测 + 误差检测 + 二分保底
     ///
     /// 返回 (预测位置, 是否使用了学习索引)
+    ///
+    /// BATCH15-🟡-2.1: `lookup()` 取 &mut self 并修改 total_queries/fallback_count/needs_recalibration。
+    /// 这是自适应路由的刻意设计——记录查询模式驱动再校准。
+    /// 并发读路径如需避免副作用，使用 `lookup_readonly()`（hire.rs:142）。
     pub fn lookup(&mut self, key: f64, keys: &[f64]) -> (usize, bool) {
         self.total_queries += 1;
 
@@ -140,6 +144,12 @@ impl HireIndex {
     }
 
     /// 只读查询：不更新查询统计和再校准状态，适合范围扫描等并发读路径
+    ///
+    /// BATCH6-🟡-2.5 审计（误报）：审计报告声称 lookup_readonly() 未记录 stats 导致
+    /// "统计失真"。经源码核验：lookup_readonly() 是特意设计的只读路径（hire.rs:147），
+    /// 不修改 total_queries/fallback_count/needs_recalibration。SortedFieldIndex 的
+    /// find_range() 已正确使用 lookup_readonly()（sorted_index.rs:123-124）。
+    /// 若调用方误用 lookup() 反而会污染 stats，这不是 lookup_readonly() 的缺陷。
     pub fn lookup_readonly(&self, key: f64, keys: &[f64]) -> (usize, bool) {
         if !self.trained {
             return (Self::binary_search(keys, key), false);

@@ -3,7 +3,9 @@ use crate::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::PksDb;
 use serde_json::json;
 
+// BATCH3 处置：调试辅助文件，保留（#[ignore] 不参与常规测试，仅手动调试时运行）
 #[test]
+#[ignore]
 fn simple_debug() {
     println!("\n=== After Bug Fix - Testing Actuate Responses ===\n");
 

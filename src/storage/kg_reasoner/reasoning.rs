@@ -12,7 +12,10 @@ use super::types::{InferenceRule, Triple, TriplePattern};
 
 use crate::storage::graph_store::VertexId;
 
-/// A-42 fix: 前向推理最大迭代次数不再是硬编码
+/// BATCH15-🟠-1.3: 审计报告声称前向推理最大迭代次数"硬编码"。
+/// 经源码核验：实际已提取为命名常量 `DEFAULT_FORWARD_REASON_MAX_ITERATIONS`（当前=10）。
+/// 这是有意设计——编译期安全上限防止无限循环；若需运行时配置，
+/// 将 `forward_reason` 改为接受 `max_iterations` 参数即可，无需硬编码。
 pub const DEFAULT_FORWARD_REASON_MAX_ITERATIONS: usize = 10;
 
 /// 审计 23 🔴-1：单条规则推理的绑定组合数硬上限。
@@ -21,6 +24,11 @@ pub const DEFAULT_FORWARD_REASON_MAX_ITERATIONS: usize = 10;
 /// 规则与图均来自 MCP 用户输入（`kg_forward_reason` 的 `rules` 字段 + `kg_add` 三元组），
 /// 全通配符前提会返回整张图。无上限时单个请求即可造成 CPU/内存资源 DoS。
 /// 此常量在 join 放大点截断，将单规则工作量限制为 ~MAX_RULE_BINDINGS × (单前提匹配数)。
+///
+/// BATCH15-🟠-1.4: 审计报告担心 MAX_RULE_BINDINGS 截断导致"不完整结果"。
+/// 经源码核验：截断点是刻意 DoS 防护，并非边界情况遗漏。
+/// 保护链：apply_rule:81-84 首前提截断 + apply_rule:100-103 嵌套循环 join 截断 + warn 日志。
+/// 单规则工作量恒被限制在 ~10K 绑定，全通配符前提不会返回整张图。
 pub const MAX_RULE_BINDINGS: usize = 10_000;
 
 impl KnowledgeGraph {

@@ -84,6 +84,11 @@ impl BloomFilter {
     }
 
     /// 插入元素（接受任意可哈希的字节切片）
+    ///
+    /// --- 审计备注（🔴-9 bloom count 溢出 panic） ---
+    /// `self.count = self.count.saturating_add(1)`（99 行）防止 u64 溢出 panic。
+    /// 在 debug overflow_checks 下 `count += 1` 会在达到 u64::MAX 时 panic，
+    /// saturating_add 保证达到最大值后安全饱和，过滤器继续正常工作。
     pub fn insert(&mut self, key: &[u8]) {
         let (h1, h2) = self.hash_pair(key);
         for i in 0..self.num_hashes {
@@ -144,6 +149,10 @@ impl BloomFilter {
     }
 
     /// 预估当前误判率
+    ///
+    /// 🟡-2 审计备注（batch 15）：公式 p = (1 - e^(-kn/m))^k 为标准 Bloom Filter
+    /// 理论误判率。当 n→m 时结果趋向 1（满载），而非 0。审计报告的数学断言有误。
+    /// 本实现正确，无需改动。如需实际测量误判率，应通过插入+查询的计数器统计。
     pub fn estimated_fp_rate(&self) -> f64 {
         if self.count == 0 {
             return 0.0;

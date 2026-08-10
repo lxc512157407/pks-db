@@ -8,13 +8,8 @@
 //! 铁律 17：AAA 模式 + 精确断言
 
 use crate::storage::bitcask::engine::PksEngine;
-
-/// 创建测试引擎并初始化命名空间
-fn setup_test_engine() -> PksEngine {
-    let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine.create_namespace("test_ns").expect("Failed to create namespace");
-    engine
-}
+use crate::storage::test_helpers::setup_test_engine;
+use std::sync::Arc;
 
 // ==================== 空键和空值测试 ====================
 
@@ -28,7 +23,8 @@ fn test_update_empty_key() {
     let result = engine.insert("test_ns", &[], new_value);
 
     // Assert - 空键应该被接受或拒绝
-    assert!(result.is_ok() || result.is_err(), "Update with empty key should be handled");
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言
+    assert!(result.is_ok(), "Update with empty key on valid ns should be accepted");
 }
 
 #[test]
@@ -329,7 +325,7 @@ fn test_concurrent_update_different_keys() {
     // Assert - 所有更新都应该成功
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(result.is_ok() || result.is_err(), "Concurrent update should complete");
+        assert!(result.is_ok(), "Concurrent update on valid ns should succeed");
     }
 }
 

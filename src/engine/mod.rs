@@ -449,7 +449,8 @@ impl PksDb {
                 crate::error::PksError::IoError(format!("持久化 auto_id.dat 失败: {}", e))
             })?;
         }
-        self.executor.audit_manager.audit(
+        // 🟡-1 修复：DDL 审计失败不阻塞建表，但需可观测（避免合规证据悄悄丢失）。
+        if let Err(e) = self.executor.audit_manager.audit(
             "system",
             crate::protocol::audit_log::AuditInput {
                 operation: "create_table",
@@ -463,7 +464,9 @@ impl PksDb {
                 old_value: None,
                 new_value: None,
             },
-        );
+        ) {
+            tracing::error!(error = %e, table = %entity.table_name, "create_table 审计写入失败（合规证据丢失）");
+        }
         Ok(())
     }
 
@@ -498,7 +501,8 @@ impl PksDb {
         self.cache_manager.invalidate_on_ddl(table);
         // 持久化更新后的 entity_graph（覆盖写入最新快照）
         entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
-        self.executor.audit_manager.audit(
+        // 🟡-1 修复：DDL 审计失败不阻塞删表，但需可观测。
+        if let Err(e) = self.executor.audit_manager.audit(
             "system",
             crate::protocol::audit_log::AuditInput {
                 operation: "drop_table",
@@ -512,7 +516,9 @@ impl PksDb {
                 old_value: None,
                 new_value: None,
             },
-        );
+        ) {
+            tracing::error!(error = %e, table = %table, "drop_table 审计写入失败（合规证据丢失）");
+        }
         Ok(())
     }
 

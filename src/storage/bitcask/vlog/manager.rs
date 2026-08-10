@@ -204,6 +204,14 @@ impl VLogManager {
     }
 
     /// 清理所有 vLog 文件
+    ///
+    /// BATCH13-🟠-8: 审计报告声称 clear_all 只删除当前活跃 segment 文件（第 219 行），
+    /// 导致封存 segment 文件永久残留。经源码核验，该报告**失实**：B120 修复（第 225 行注释）
+    /// 已接通目录扫描，会删除所有非当前活跃的 .vlog 文件。当前代码逻辑：
+    ///   1. 先删旧活跃 segment（第 219 行，直接已知路径）
+    ///   2. 再扫目录删所有 .vlog（第 227-248 行，B120）
+    ///   3. 清 sealed_mmaps + hot_cache（第 250-251 行）
+    /// 封存 segment 文件已被覆盖，不再残留。
     pub fn clear_all(&self) -> std::io::Result<()> {
         let mut segment = self.active_segment.lock();
         let new_id = {

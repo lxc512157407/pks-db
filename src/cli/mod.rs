@@ -68,6 +68,7 @@ pub fn cmd_init(args: &[String]) -> Result<(), CliError> {
     let path = args
         .get(2)
         .ok_or_else(|| CliError::Usage("init 需要参数 <path>".into()))?;
+    require_nonempty_path(path, "init")?;
     let db_path = Path::new(path);
 
     // 只创建父目录（如 pks-cli init /a/b/c/db 时确保 /a/b/c 存在）。
@@ -98,9 +99,11 @@ pub fn cmd_exec(args: &[String]) -> Result<(), CliError> {
     let path = args
         .get(2)
         .ok_or_else(|| CliError::Usage("exec 需要参数 <path>".into()))?;
+    require_nonempty_path(path, "exec")?;
     let json_file = args
         .get(3)
         .ok_or_else(|| CliError::Usage("exec 需要参数 <dsqp.json>".into()))?;
+    require_nonempty_path(json_file, "exec-json")?;
 
     let json_file_path = Path::new(json_file);
     let json_filename = json_file_path
@@ -140,6 +143,7 @@ pub fn cmd_stats(args: &[String]) -> Result<(), CliError> {
     let path = args
         .get(2)
         .ok_or_else(|| CliError::Usage("stats 需要参数 <path>".into()))?;
+    require_nonempty_path(path, "stats")?;
     let db_path = Path::new(path);
 
     // Bug #2 修复：stats命令不应该自动创建数据库
@@ -201,6 +205,18 @@ pub fn print_usage() {
     eprintln!("  pks-cli init <path>            初始化/打开持久化数据库");
     eprintln!("  pks-cli exec <path> <dsqp.json> 执行 DSQP JSON 文件");
     eprintln!("  pks-cli stats <path>           输出缓存与 metrics 状态");
+}
+
+/// 校验路径参数非空（🟠-1 修复：空/纯空白路径会导致 PksDb::open_path("") 在
+/// Windows 上退化为当前目录，误操作生产数据）。
+fn require_nonempty_path(path: &str, cmd: &str) -> Result<(), CliError> {
+    if path.trim().is_empty() {
+        return Err(CliError::Usage(format!(
+            "{} 需要非空 <path> 参数（收到空字符串）",
+            cmd
+        )));
+    }
+    Ok(())
 }
 
 /// 将 std::io::Error 转为用户友好消息（不暴露内部文件路径/系统调用细节）

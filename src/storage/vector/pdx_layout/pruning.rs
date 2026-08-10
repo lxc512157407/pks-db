@@ -209,8 +209,9 @@ pub(crate) fn pdx_process_single_dimension(
 
 /// 应用阈值剪枝（抽出自包含函数）
 pub(crate) fn pdx_apply_threshold_prune(candidates: &[(u64, f32)], pruned: &mut [bool], k: usize) {
-    // 审计19 🟠-2 修复：k==0 时下方 `distances[k-1]` = `distances[usize::MAX]` → usize 下溢 panic。
-    // （k==0 时 `candidates.len() <= k*2` 仅在 candidates 空时早退，非空会落到下溢）。
+    // 🟠-2 审计（已修复）：k==0 时下方 `distances[k-1]` = `distances[usize::MAX]`
+    // → usize 下溢 panic。（k==0 时 `candidates.len() <= k*2` 仅在 candidates 空时早退，
+    // 非空会落到下溢）。
     if k == 0 {
         return;
     }

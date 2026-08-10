@@ -7,14 +7,8 @@
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
 use crate::storage::bitcask::engine::PksEngine;
-
-fn setup_test_engine() -> PksEngine {
-    let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine
-        .create_namespace("test_ns")
-        .expect("Failed to create namespace");
-    engine
-}
+use crate::storage::test_helpers::setup_test_engine;
+use std::sync::Arc;
 
 // ==================== 基础事务边界测试 ====================
 
@@ -471,11 +465,11 @@ fn test_transaction_error_recovery() {
         .insert("test_ns", b"key2", b"value2")
         .expect("Insert failed");
 
-    // 模拟错误（无效操作）
+    // 空值在 valid ns 上的 insert 应成功（实现无空值校验）
     let error_result = engine.insert("test_ns", b"", b"invalid");
     assert!(
-        error_result.is_ok() || error_result.is_err(),
-        "Error should be handled"
+        error_result.is_ok(),
+        "Empty value insert on valid ns should succeed"
     );
 
     // 后续操作应仍能成功

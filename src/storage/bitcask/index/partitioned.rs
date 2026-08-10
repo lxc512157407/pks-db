@@ -79,9 +79,15 @@ impl PartitionedIndex {
     ///
     /// 复用 indexes[0] 的哈希函数：`hash(key) % num_shards`。
     /// 单分区时短路返回 0。
+    ///
+    /// BATCH13-🔴-2: `self.indexes` 为空时 `&self.indexes[0]` 会 panic。
+    /// `PartitionedIndex::new()` 已保证 `indexes.len() >= 1`（`num_shards.max(1)`），
+    /// 且全仓库仅 `namespace.rs` 通过 `new()` 构造，无直接 `PartitionedIndex { indexes: vec![] }`。
+    /// 此处保留防御性断言，防止未来有人直接构造空索引。
     #[inline]
     fn shard_for_key(&self, key: &[u8]) -> &Index {
         if self.indexes.len() <= 1 {
+            assert!(!self.indexes.is_empty(), "PartitionedIndex::indexes 不能为空");
             return &self.indexes[0];
         }
         let h = self.indexes[0].hash(key);
@@ -110,9 +116,14 @@ impl PartitionedIndex {
         F: Fn(u64) -> Option<Vec<u8>> + Copy,
     {
         if self.indexes.len() <= 1 {
+            assert!(!self.indexes.is_empty(), "PartitionedIndex::indexes 不能为空");
             return self.indexes[0].replace_batch(items, key_verifier);
         }
         // 按目标分区分组，逐分区批量替换（保持 replace_batch 的批量优势）。
+        // BATCH13-🟡-13: groups HashMap 在 for 循环结束后立即 drop，内存回收及时。
+        // 但若 items 极大（如 insert_many 100万行），HashMap 本身可能占用数 MB，
+        // 且 entry().or_default() 对首次出现的 shard 分配 Vec 会有多次 realloc。
+        // 可优化：预先按 shard 数分桶（如数组+Vec），避免 HashMap 开销。
         let mut groups: std::collections::HashMap<usize, Vec<usize>> =
             std::collections::HashMap::with_capacity(self.indexes.len());
         for (i, (key, _)) in items.iter().enumerate() {

@@ -13,6 +13,7 @@
 //! 10. 性能边界：深层嵌套、重复模式
 
 use crate::storage::tokenizer::{ADAPTIVE_TOKENIZER, feed_text_to_tokenizer, tokenize};
+use std::sync::Arc;
 
 #[test]
 fn test_tokenizer_empty_string() {

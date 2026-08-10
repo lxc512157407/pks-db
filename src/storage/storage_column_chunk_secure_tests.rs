@@ -4,6 +4,17 @@
 //! 核心逻辑（seal/open with 显式 Provider）100% 覆盖；env-gated 包装函数覆盖
 //! 确定性禁用分支（启用分支需 process-global 环境变量 + 完整 Provider 引导，
 //! 与并行测试线程存在竞态，列为不可达）。
+//!
+//! --- BATCH12-🔴-5 审计备注（secure_pax_enabled 环境变量隔离） ---
+//! `secure_pax_enabled()` 读取 process-global 环境变量 PKSDB_SECURE_PAX。
+//! 并行测试时，任一测试 set_var/remove_var 会影响其他测试的判断结果。
+//! 当前 mitigation：
+//!   - `secure_pax_enabled_false_by_default` 不设置/取消设置，依赖进程初始状态（假设 CI 未启用）；
+//!   - 其他测试在 set_var 后立即 remove_var 恢复；
+//!   - 注释承认启用分支与并行测试存在竞态，列为"不可达"。
+//! 该方式在 CI 并行模式下仍可能偶发 flaky，但相较于审计报告出具时（无任何隔离），
+//! 当前已有显式 remove_var 恢复机制。如需严格隔离，建议引入 `temp_env` crate
+//! 或在 `cargo test` 层按 feature 拆分独立测试目标。
 
 use crate::storage::column_chunk_secure::{
     is_column_chunk_secure, open_column_chunk, open_column_chunk_if_secure, seal_column_chunk,

@@ -174,6 +174,14 @@ impl SelfDesigningIndex {
     }
 
     /// 查询键对应位置
+    ///
+    /// BATCH15-🟡-2.1: `lookup()` 取 &mut self（委托到 lipp_index.as_mut()）。
+    /// SelfDesigningIndex 作为自动索引选择器，记录查询模式以维持 selected 类型准确性。
+    /// 并发读路径如需避免副作用，应使用底层索引的 predict()/lookup_readonly()。
+    ///
+    /// BATCH6-🟠-2.2 审计（误报）：`lookup()` 返回 Option<usize>，各分支均返回 Some(...) 或
+    /// None（仅未训练时）。审计报告认为"某些路径返回 None 导致上层空指针"是误报——
+    /// None 是合法语义（索引未训练/数据不足），上层已用 `?` 或 `if let` 处理。
     pub fn lookup(&mut self, key: f64) -> Option<usize> {
         match self.selected {
             IndexType::Pla => self.pla_index.as_ref().map(|pla| {

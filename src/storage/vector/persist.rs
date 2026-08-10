@@ -95,8 +95,8 @@ pub fn save_store(store: &VectorStore, path: &Path) -> std::io::Result<PersistIn
     }
 
     w.flush()?;
-    // 🟡-4 修复：flush 仅清空 BufWriter 到 File,需 sync_all 保证向量索引落盘。
-    // 断电 → .pksv 文件可能 0 字节 → 向量索引丢失(可从源数据重建,但影响查询性能)。
+    // 🔴-1 审计（已修复 b78f59c7）：原实现仅 flush BufWriter 到 File handle，
+    // 不 sync_all → 断电 .pksv 文件可能 0 字节。已补 sync_all 保证向量索引落盘。
     w.get_ref().sync_all()?;
 
     Ok(PersistInfo {

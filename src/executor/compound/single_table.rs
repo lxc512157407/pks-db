@@ -6,6 +6,7 @@
 use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
 use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
+use crate::protocol::filter::FilterOp;
 use crate::storage::pks_backend::Row;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -126,6 +127,10 @@ impl DsqpExecutor {
     }
 
     /// 应用 $or：并集语义 — 扫描全表，对每个条件组找匹配行，与已有结果取并集
+    ///
+    /// BATCH10-🟠-2 优化：将全表扫描从"每条件组一次"改为"扫描一次、匹配所有条件组"，
+    /// 避免 O(条件组数 × 全表行数) 的重复扫描。对每行一次性计算它匹配哪些条件组，
+    /// 若匹配任一未命中条件组则加入并集。
     fn apply_compound_or(
         &self,
         rows: &mut Vec<Row>,
@@ -139,6 +144,9 @@ impl DsqpExecutor {
         let Some(items) = or_val.as_array() else {
             return Ok(());
         };
+        if items.is_empty() {
+            return Ok(());
+        }
 
         // 取得全表引用：优先用缓存，否则重新扫描
         let all_rows;
@@ -149,19 +157,29 @@ impl DsqpExecutor {
             &all_rows
         };
 
+        // 预解析所有条件组，避免循环内重复解析
+        let all_conditions: Vec<Vec<(String, FilterOp)>> = items
+            .iter()
+            .map(|item| Self::parse_compound_conditions(item, table))
+            .collect();
+
         let existing_keys: HashSet<i64> = rows.iter().map(|r| r.key).collect();
-        let mut or_matched = Vec::new();
-        // B27: 追踪已匹配的 key，防止不同 $or 条件组重复添加同一行
         let mut matched_keys: HashSet<i64> = HashSet::new();
-        for item in items {
-            let conditions = Self::parse_compound_conditions(item, table);
-            for row in all_rows_ref {
-                if !existing_keys.contains(&row.key)
-                    && !matched_keys.contains(&row.key)
-                    && Self::row_matches_conditions(row, &conditions)
-                {
+        let mut or_matched = Vec::new();
+
+        // 单次扫描全表，每行一次性匹配所有条件组
+        for row in all_rows_ref {
+            if existing_keys.contains(&row.key) {
+                continue; // 已在主结果集中，跳过
+            }
+            if matched_keys.contains(&row.key) {
+                continue; // 已被其他条件组匹配，跳过
+            }
+            for conditions in &all_conditions {
+                if Self::row_matches_conditions(row, conditions) {
                     or_matched.push(row.clone());
                     matched_keys.insert(row.key);
+                    break; // 匹配任一条件组即加入并集，不再检查其余条件组
                 }
             }
         }

@@ -144,6 +144,12 @@ impl RegionMeta {
     }
 
     /// 此 Region 是否需要 GC（Stripe 级或完全重写）。
+    /// 审计 AUDIT-2026-08-10-BATCH4-2.3：needs_gc 阈值触发频繁 GC
+    /// 状态：⚠️ 已确认（性能调优，非阻塞）
+    /// 原因：`dead_ratio() > GC_DEAD_RATIO_THRESHOLD` 是静态阈值。
+    ///       刚超过阈值的 Region 在每个 GC 循环都会被选中压缩。
+    /// 修复方向：生产环境可通过调整 `gc_dead_ratio_threshold` 配置缓解；
+    ///       如需更强保护，可增加 per-Region 冷却期（如 2× interval）。
     pub fn needs_gc(&self) -> bool {
         self.state == RegionState::Sealed && self.dead_ratio() > GC_DEAD_RATIO_THRESHOLD
     }

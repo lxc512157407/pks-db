@@ -62,7 +62,10 @@ impl AuditLogManagerLogger {
 
 impl WriteLogger for AuditLogManagerLogger {
     fn log_write(&self, ctx: &LogContext) {
-        let _ = self.manager.audit(
+        // 🟡-1 修复（审计丢失无告警）：审计落盘失败仍不阻塞主路径（合规设计），
+        // 但不应静默吞掉——磁盘满/表锁等故障会让审计悄悄丢失而无任何痕迹，
+        // 违反合规可观测性。失败时打 error 日志，运维可见。
+        if let Err(e) = self.manager.audit(
             &ctx.agent_id,
             AuditInput {
                 operation: &ctx.operation,
@@ -76,7 +79,16 @@ impl WriteLogger for AuditLogManagerLogger {
                 old_value: None,
                 new_value: None,
             },
-        );
+        ) {
+            tracing::error!(
+                error = %e,
+                agent = %ctx.agent_id,
+                op = %ctx.operation,
+                table = %ctx.table,
+                trace_id = ?ctx.trace_id,
+                "审计日志写入失败（不阻塞主路径，但合规证据已丢失，请检查存储/磁盘）"
+            );
+        }
     }
 }
 

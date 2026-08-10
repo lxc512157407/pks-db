@@ -24,6 +24,13 @@ pub fn encode_i64_ordered(v: i64) -> u64 {
 ///
 /// 基于 tag 字节判断类型，然后按类型特定的规则比较。
 /// 返回 None 表示无法比较（格式错误）。
+///
+/// --- 审计备注（🔴-3 binary_codec 越界 panic） ---
+/// 各分支均实现长度守卫，防止切片越界：
+/// - Bool（0x01）：`a.len() < 2 || b.len() < 2` → None（BugHunt-R2 FIX BUG-4）
+/// - Numeric（0x02..=0x04）：`a.len() < 9 || b.len() < 9` → None
+/// - String（0x05）：`a.get(1..5)?` 安全取长度前缀 + `5 + len_a > a.len()` 边界检查（BugHunt-R2 FIX BUG-5）
+/// 调用方 `eval_filter_binary` 对 None 返回 false，不 panic。
 pub fn compare_encoded(a: &[u8], b: &[u8]) -> Option<Ordering> {
     if a.is_empty() || b.is_empty() {
         return None;

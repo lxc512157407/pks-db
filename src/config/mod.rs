@@ -89,11 +89,18 @@ impl PksConfig {
         let deserializer = toml::Deserializer::new(&content);
         let mut config: PksConfig =
             serde_ignored::deserialize(deserializer, |p| unused.push(p.to_string()))?;
+        // 🟠-3（审计批次 03）：未知字段告警改用 tracing::warn!（原为 eprintln!）。
+        //
+        // 原因：eprintln! 直接写 stderr，不经 tracing 管线。生产环境的日志聚合系统
+        // （Loki/ELK/Datadog）只采集 tracing 输出，stderr 的告警会被遗漏。配置中存在
+        // 未知字段往往意味着拼写错误（如 `region_siz_mb` 应为 `region_size_mb`），
+        // 运维必须能在日志平台搜到——否则错误的配置被静默忽略，参数实际未生效。
+        // 此处保持"不阻止启动"语义（未知字段已 serde_ignored 忽略），仅升级可观测通道。
         if !unused.is_empty() {
-            eprintln!(
-                "⚠️ 配置文件 {:?} 中存在未知字段（已忽略，不阻止启动）: {}",
-                path.as_ref(),
-                unused.join(", ")
+            tracing::warn!(
+                path = ?path.as_ref(),
+                unused_fields = ?unused,
+                "配置文件存在未知字段（已忽略，不阻止启动，可能是拼写错误）"
             );
         }
 
@@ -160,6 +167,54 @@ impl PksConfig {
                 self.semantic_cache.max_entries
             )));
         }
+
+        // 🟠-1（审计批次 03）：crypto_provider 与编译时 crypto-gm feature 一致性校验。
+        //
+        // 背景：BitcaskConfig.crypto_provider 默认 "gmcrypto"（SM4-GCM 国密实现），
+        // 但 GmCryptoProvider 只在 crypto-gm feature 启用时编译存在。若用户关闭
+        // crypto-gm（纯明文 + API Key 降级模式）却显式配 enable_encryption=true +
+        // crypto_provider="gmcrypto"，原实现仅在运行时尝试加载 provider 时才报
+        // CryptoError——配置加载/验证阶段无感知，错误暴露在写入路径深处，难以排查。
+        //
+        // 修复：在 validate() 中提前拦截。cfg!(feature) 是编译时常量，零运行时开销。
+        // 注意：enable_encryption 默认 false，零配置启动不触发此校验（无行为变更）。
+        if self.bitcask.enable_encryption
+            && self.bitcask.crypto_provider == "gmcrypto"
+            && !cfg!(feature = "crypto-gm")
+        {
+            return Err(PksError::ConfigError(
+                "bitcask.enable_encryption=true 且 crypto_provider=\"gmcrypto\"，\
+                 但编译时未启用 crypto-gm feature。\
+                 请启用 crypto-gm feature，或改用 crypto_provider=\"internal\"（非国密降级）"
+                    .to_string(),
+            ));
+        }
+
+        // 🟠-4（审计批次 03）：废弃的 audit 字段告警。
+        //
+        // 背景：AuditConfig.dir / fsync_interval_secs 已标记 #[deprecated]（v2 审计
+        // 改用内置表 __audit_log，走与普通表一致的存储路径，不再用独立 JSONL 文件）。
+        // 但旧 TOML 配置含 [audit] dir="/var/log/audit" 不会报错——serde 仍正常反序列化，
+        // 只是值不生效。用户可能误以为审计日志仍写入该目录，实际已存入 __audit_log 表。
+        //
+        // 修复：validate() 中检测非默认值时发出 tracing::warn!，让运维知道该字段已无效。
+        // #[allow(deprecated)] 抑制编译器废弃告警——这里是有意读取废弃字段做检测。
+        #[allow(deprecated)]
+        {
+            if self.audit.dir != AuditConfig::default().dir {
+                tracing::warn!(
+                    dir = %self.audit.dir,
+                    "[audit].dir 已废弃（v2 审计改用内置表 __audit_log），此配置值不再生效"
+                );
+            }
+            if self.audit.fsync_interval_secs != AuditConfig::default().fsync_interval_secs {
+                tracing::warn!(
+                    fsync_interval_secs = self.audit.fsync_interval_secs,
+                    "[audit].fsync_interval_secs 已废弃（v2 审计改用内置表 __audit_log），此配置值不再生效"
+                );
+            }
+        }
+
         Ok(())
     }
 }

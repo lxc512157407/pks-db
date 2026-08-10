@@ -12,6 +12,8 @@
 //! - 空 candidates 集合
 //! - 不存在的命名空间
 
+// BATCH12-🔴-7 修复：恒真断言 (is_ok() || is_err()) 改为具体断言。
+// 这些测试对未创建的 "default" namespace 操作，必然返回 NamespaceNotFound。
 use crate::storage::bitcask::engine::PksEngine;
 use std::collections::HashSet;
 
@@ -293,8 +295,8 @@ fn bug_19_1218_for_each_value_in_regions_empty_candidates() {
         call_count += 1;
     });
 
-    // 空 candidates 不应该 panic，可能因命名空间不存在而失败
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1218: 空 candidates 对未创建的 default 命名空间应返回错误");
     assert_eq!(call_count, 0);
 }
 
@@ -385,8 +387,8 @@ fn bug_19_1223_for_each_value_in_regions_zero_region_id() {
         call_count += 1;
     });
 
-    // 零 region ID 不应该 panic
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1223: 零 region ID 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -403,8 +405,8 @@ fn bug_19_1224_for_each_value_in_regions_max_region_id() {
         call_count += 1;
     });
 
-    // u16::MAX 不应该 panic
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1224: u16::MAX region ID 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -421,8 +423,8 @@ fn bug_19_1225_for_each_value_in_regions_many_candidates() {
         call_count += 1;
     });
 
-    // 大量 candidates 不应该 panic
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1225: 大量 candidates 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -439,8 +441,8 @@ fn bug_19_1226_for_each_value_in_regions_duplicate_ids() {
         call_count += 1;
     });
 
-    // HashSet 会自动去重，所以不会有问题
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1226: 重复 region ID 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 

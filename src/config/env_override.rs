@@ -225,19 +225,36 @@ fn apply_security_env<R: EnvReader>(cfg: &mut SecurityConfig, env: &R) -> PksRes
         cfg.key_zeroize = v;
     }
     // B57: 补齐 actuate_whitelist
-    // B75: 校验 actuate_whitelist 每个元素格式（仅允许字母/数字/下划线/连字符/点号/逗号）
+    // B75: 校验 actuate_whitelist 每个元素格式（防 shell 注入/路径遍历）。
+    // 🟠-5（审计批次 03）：放宽允许字符集，新增 ':' '/' '@'。
+    //
+    // 背景：原校验仅允许字母/数字/_/-/. ，会拒绝合法的模块命名约定：
+    //   - `http:module`（冒号分隔的协议:模块名，常见于 actuate webhook URL 中的 scheme）
+    //   - `api/v1`（斜杠分隔的版本路径，RESTful 命名空间）
+    //   - `notify@prod`（@ 分隔的实例标识，多环境区分）
+    //
+    // 安全考量：此处是格式预检（defense-in-depth），真正的安全边界在
+    // `actuate.rs::validate_actuate_target`（拒绝 ; | & $ ` 换行 等 shell 元字符 +
+    // 路径遍历 `..`）。此处仍拒绝空白字符（逗号是分隔符，空格在标识符中无意义）
+    // 和常见 shell 危险字符，做到双层防护。允许 :/@ 不削弱安全性——这些字符
+    // 在 shell 上下文中不是元字符（不会被 shell 解释为命令拼接/重定向）。
     if let Some(v) = read_env::<String, R>(env, "security", "actuate_whitelist")? {
         for item in v.split(',') {
             let trimmed = item.trim();
             if trimmed.is_empty() {
                 continue;
             }
-            if !trimmed
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
-            {
+            if !trimmed.chars().all(|c| {
+                c.is_ascii_alphanumeric()
+                    || c == '_'
+                    || c == '-'
+                    || c == '.'
+                    || c == ':' // 模块命名空间分隔（如 http:module）
+                    || c == '/' // 版本/路径分隔（如 api/v1）
+                    || c == '@' // 实例/环境标识（如 notify@prod）
+            }) {
                 return Err(PksError::ConfigError(format!(
-                    "actuate_whitelist 包含非法元素 '{}'（仅允许字母、数字、下划线、连字符、点号）",
+                    "actuate_whitelist 包含非法元素 '{}'（仅允许字母、数字、下划线、连字符、点号、冒号、斜杠、@）",
                     trimmed
                 )));
             }

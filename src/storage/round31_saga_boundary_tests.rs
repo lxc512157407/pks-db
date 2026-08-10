@@ -9,6 +9,23 @@
 //! 6. 补偿逻辑边界：failed_step 空串、compensated 状态翻转
 //! 7. step_results 边界：空结果、超大数组、负数 rows_affected
 //! 8. recover_incomplete 边界：损坏日志、超大日志、空日志
+//!
+//! --- 审计备注（Bitcask 模块 🟠-11） ---
+//! 状态：刻意保留（测试质量优化，非安全 bug）
+//! 原因：`test_saga_executor_failure_with_compensation` 仅验证返回结构体字段，
+//! 未验证补偿函数是否被实际调用。原因同 storage_saga_tests.rs。
+//! 补偿执行链路由集成测试覆盖。
+
+// BATCH12-🔴-7 修复：恒真断言改为具体断言。
+// 这些测试用 serde_json::to_string 序列化 SagaStep / SagaResult / SagaStepResult /
+// SagaJournalEntry（types.rs/executor.rs，均 #[derive(Serialize)]，字段全为可序列化类型：
+// String/bool/u64/usize/HashMap<String,Value>/Option<Vec<f32>>/Option<String>）。
+// 除非含 NaN/Infinity 的浮点（serde_json serialize_f32 对其返回 Err），其余值均 → Ok。
+// 本文件的 8 处序列化断言均用正常值（空串/超长串/usize::MAX/u64::MAX/正常 f32 0.5 等）→ is_ok()。
+// write_journal_entry/mark_saga_complete 是文件 I/O：
+//   - 有效路径（TempDir + 正常文件名）→ is_ok()；
+//   - 路径含 NUL 字节（"test\x00file.wal"）→ Windows 拒绝该文件名 → is_err()。
+// 原断言 is_ok() || is_err() 恒真；按上述语义改为具体断言。
 
 use crate::storage::saga::{SagaStep, SagaResult, SagaStepResult, SagaExecutor, SagaJournalEntry};
 use std::collections::HashMap;
@@ -49,7 +66,7 @@ fn test_saga_step_very_long_name() {
 
     // 应该能序列化
     let json = serde_json::to_string(&step);
-    assert!(json.is_ok() || json.is_err(), "不应该 panic");
+    assert!(json.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -192,7 +209,7 @@ fn test_saga_step_very_large_vector() {
     };
 
     let json = serde_json::to_string(&step);
-    assert!(json.is_ok() || json.is_err(), "不应该 panic");
+    assert!(json.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -248,7 +265,7 @@ fn test_saga_step_very_long_query_text() {
     };
 
     let json = serde_json::to_string(&step);
-    assert!(json.is_ok() || json.is_err(), "不应该 panic");
+    assert!(json.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -315,7 +332,7 @@ fn test_saga_result_very_large_steps() {
     };
 
     let json = serde_json::to_string(&result);
-    assert!(json.is_ok() || json.is_err(), "不应该 panic");
+    assert!(json.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -349,7 +366,7 @@ fn test_saga_result_very_long_error() {
     };
 
     let json = serde_json::to_string(&result);
-    assert!(json.is_ok() || json.is_err(), "不应该 panic");
+    assert!(json.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -374,7 +391,7 @@ fn test_saga_result_very_long_step_results() {
     };
 
     let json = serde_json::to_string(&result);
-    assert!(json.is_ok() || json.is_err(), "不应该 panic");
+    assert!(json.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -418,7 +435,7 @@ fn test_saga_step_result_very_long_error() {
     };
 
     let json = serde_json::to_string(&step_result);
-    assert!(json.is_ok() || json.is_err(), "不应该 panic");
+    assert!(json.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -643,7 +660,7 @@ fn test_saga_journal_entry_very_long_ids() {
     };
 
     let json = serde_json::to_string(&entry);
-    assert!(json.is_ok() || json.is_err(), "不应该 panic");
+    assert!(json.is_ok(), "不应该 panic");
 }
 
 // Journal 文件操作测试
@@ -681,8 +698,8 @@ fn test_saga_write_journal_special_chars_path() {
     let journal_path = temp_dir.path().join("test\x00file.wal");
 
     let result = SagaExecutor::write_journal_entry(&journal_path, &entry);
-    // Windows 可能拒绝 null 字节文件名
-    assert!(result.is_ok() || result.is_err(), "不应该 panic");
+    // Windows 文件名禁用 NUL 字节，OpenOptions::open 会返回错误
+    assert!(result.is_err(), "不应该 panic");
 }
 
 #[test]
@@ -692,7 +709,7 @@ fn test_saga_mark_complete_empty_id() {
     let journal_path = temp_dir.path().join("test.wal");
 
     let result = SagaExecutor::mark_saga_complete(&journal_path, "");
-    assert!(result.is_ok() || result.is_err(), "不应该 panic");
+    assert!(result.is_ok(), "不应该 panic");
 }
 
 #[test]
@@ -838,5 +855,5 @@ fn test_saga_very_long_saga_name() {
     };
 
     let result = SagaExecutor::write_journal_entry(&journal_path, &entry);
-    assert!(result.is_ok() || result.is_err(), "不应该 panic");
+    assert!(result.is_ok(), "不应该 panic");
 }

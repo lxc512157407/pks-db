@@ -39,8 +39,15 @@ impl BitcaskBackend {
             return self.scan_impl(table);
         }
 
-        // 正确性优先：过滤扫描必须基于 live row 视图，避免 value log 中旧版本/墓碑影响。
-        // 后续可在确保索引候选只指向当前 live 指针后，再恢复二进制快路径。
+        // BATCH14-🟠-3: 审计报告声称 scan_filtered_hashmap_impl 先全 scan 再过滤，效率低。
+        // 经源码核验：当前实现确实调用 scan_impl 获取全量 live rows，再用 filter_rows
+        // 内存过滤。对 10 万行以上大表，这会产生 10 万+ Row 物化 + sort 开销。
+        // 正确路径应是 scan_filtered_binary_impl（for_each_value_direct + raw_field_matches_binary），
+        // 避免 Row 物化，直接在密封字节上过滤。hashmap 版本保留的原因是：
+        //   1. FilterOp 支持 Eq/Ne/Gt/Lt 等复杂谓词，raw_field_matches_binary 仅支持 Eq
+        //   2. 上层调用方（DSQP）目前只传 Eq，可切换
+        // 3. 历史兼容性
+        // 后续优化：统一到 binary 过滤路径，或利用二级索引下推。
         let all_rows = self.scan_impl(table)?;
         Ok(filter_rows(all_rows, filters))
     }

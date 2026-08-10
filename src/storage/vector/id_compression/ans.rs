@@ -134,7 +134,9 @@ impl CompressedInvertedList {
     }
 
     /// 获取第 i 个向量 ID（在线随机访问）
-    pub fn get_id(&self, index: usize) -> u64 {
+    ///
+    /// 🟡-6 审计对齐：index 越界时返回 None（而非 0），与 CompressedIdList::get() 对齐。
+    pub fn get_id(&self, index: usize) -> Option<u64> {
         self.ids.get(index)
     }
 

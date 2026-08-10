@@ -113,8 +113,14 @@ pub fn batch_sm2_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
 /// CPU 回退：SM2 逐个标量乘法
 #[cfg(feature = "crypto-gm")]
 fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm2MulResult {
-    // BugHunt-R2 FIX (BUG-16): SM2 私钥为 256 位 = 8 u32，未对齐时返回零
+    // BugHunt-R2 FIX (BUG-16): SM2 私钥为 256 位 = 8 u32，未对齐时返回零。
+    // BATCH4-🟠-12 加固：未对齐输入不再静默，添加 warn 日志便于诊断。
+    // 返回类型保持不变（Sm2MulResult），因改 Result 会 break 公共 API。
     if !scalars.len().is_multiple_of(8) {
+        tracing::warn!(
+            scalar_len = scalars.len(),
+            "batch_sm2_scalar_mul_cpu: scalars 长度不是 8 的倍数，返回空结果"
+        );
         return Sm2MulResult {
             result_x: vec![],
             result_y: vec![],

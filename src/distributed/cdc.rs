@@ -190,9 +190,16 @@ impl CdcStream for LocalCdcStream {
         let buffer = crate::lock_util::read_or_recover(self.observer.event_buffer());
         for (table, evts) in buffer.iter() {
             for ev in evts.iter() {
-                // 骨架：由于 ObserverSystem 不存储 LSN，这里用数组索引模拟
-                // 实际实现应基于 SharedWal LSN 过滤
-                let pseudo_lsn = events.len() as u64 + 1;
+                // 🟠-1 修复（batch 07 审计）：用 `next_lsn` 原子计数器的当前值作为
+                // 过滤 LSN，而非 `events.len()`。前者与 `convert_event` 内
+                // `next_lsn.fetch_add(1)` 分配的正式 LSN 一致；后者在多表交错时
+                // 会因前面表已 push 的事件数而偏移，导致同一事件在不同次 pull 中
+                // 被错误地包含/排除（since_lsn 过滤不稳定）。
+                //
+                // 注意：此值在 `convert_event` 调用前读取，若并发 pull 会竞争
+                // next_lsn——但 LocalCdcStream 设计为单消费者，生产路径用
+                // SharedWalCdcStream（基于真实 WAL LSN），不受此限制。
+                let pseudo_lsn = self.next_lsn.load(std::sync::atomic::Ordering::Relaxed);
                 if pseudo_lsn > since_lsn && events.len() < max_batch {
                     let cdc_evt = self.convert_event(table, ev.clone());
                     min_lsn = min_lsn.min(cdc_evt.lsn);

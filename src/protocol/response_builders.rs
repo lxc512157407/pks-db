@@ -11,6 +11,9 @@ use super::response_warning::DsqpWarning;
 
 impl DsqpResponse {
     /// 构造带分页信息的成功响应
+    ///
+    /// BATCH10-🟡-1: 委托 `ok()` 构造，`truncated` 为 `None`。
+    /// 分页场景由 `has_more` 标记是否还有下一页。
     pub fn ok_with_pagination(
         operation: &str,
         table: &str,
@@ -42,6 +45,7 @@ impl DsqpResponse {
     ///
     /// A-83-3 修复：`errors` 不再被吞掉；
     /// 校验失败时在 `error` 字段中暴露错误数量与详情。
+    /// BATCH10-🟡-1: `truncated` 固定为 `None`（dry_run 不返回结果集，不存在截断）。
     pub fn dry_run_result(
         valid: bool,
         errors: Vec<Value>,
@@ -100,6 +104,7 @@ impl DsqpResponse {
             valid: Some(valid),
             trace_id: None,
             has_more: None,
+            truncated: None,
             search_mode: None,
             old_values: None,
             new_values: None,
@@ -107,6 +112,8 @@ impl DsqpResponse {
     }
 
     /// explain 执行计划结果
+    ///
+    /// BATCH10-🟡-1: `truncated` 固定为 `None`（explain 不返回结果集，不存在截断）。
     pub fn explain_result(operation: &str, table: &str, plan: Value) -> Self {
         Self {
             status: "success".into(),
@@ -126,6 +133,7 @@ impl DsqpResponse {
             valid: None,
             trace_id: None,
             has_more: None,
+            truncated: None,
             search_mode: None,
             old_values: None,
             new_values: None,

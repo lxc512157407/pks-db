@@ -6,14 +6,8 @@
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
 use crate::storage::bitcask::engine::PksEngine;
-
-fn setup_test_engine() -> PksEngine {
-    let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine
-        .create_namespace("test_ns")
-        .expect("Failed to create namespace");
-    engine
-}
+use crate::storage::test_helpers::setup_test_engine;
+use std::sync::Arc;
 
 // ==================== 基础直接索引测试 ====================
 

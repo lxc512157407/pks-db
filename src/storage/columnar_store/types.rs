@@ -1305,6 +1305,10 @@ pub enum Aggregation {
 /// 同类型值按自然序比较；跨类型值按类型 rank 排序。
 /// 时间类型（Date/Time/Timestamp）按底层整数比较。
 /// Decimal128 按 i128 比较（注意 scale 一致性由调用方保证）。
+///
+/// --- 审计备注（🔴-6 compare_values 跨类型 Equal） ---
+/// 跨类型值走 type_rank 保底排序，不同 ColumnValue 枚举变体映射到不同 u8 rank，
+/// 因此跨类型比较不会返回 Equal（BUG-7 已修复，见 bughunt_r2_columnar_store_tests.rs）。
 pub fn compare_values(a: &ColumnValue, b: &ColumnValue) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (a, b) {

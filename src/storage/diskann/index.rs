@@ -104,6 +104,14 @@ impl DiskAnnIndex {
     }
 
     /// Search with exact reranking using raw vectors
+    /// 审计 AUDIT-2026-08-10-BATCH4-2.2：search_and_rerank disk 模式不精确重排
+    /// 状态：⚠️ 已确认（设计取舍，非阻塞）
+    /// 原因：当 keep_vectors_in_memory=false 时，直接返回 PQ 近似 Top-k，
+    ///       不读取磁盘原始向量做精确 rerank。这是内存/精度权衡的设计决策：
+    ///       disk 模式牺牲召回率换取低 I/O，memory 模式走精确 rerank。
+    ///       函数名中的 "rerank" 在此模式下实际为"截断近似结果"。
+    /// 修复方向：如需 disk 模式精确 rerank，需增加批量向量预读 I/O 层；
+    ///           当前产品语义已明确，建议文档补充此行为。
     pub fn search_and_rerank(
         &self,
         query: &[f32],

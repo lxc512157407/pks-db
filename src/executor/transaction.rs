@@ -281,13 +281,40 @@ impl DsqpExecutor {
                             self.remove_text_index(table, *key);
                             self.gsi_remove(*key);
                         }
-                        super::write_buffer::PendingWrite::Insert { values, .. }
-                        | super::write_buffer::PendingWrite::Update { values, .. } => {
+                        super::write_buffer::PendingWrite::Insert { values, .. } => {
                             // 先清旧索引值，再重建
                             self.remove_vector_index(table, *key);
                             self.remove_text_index(table, *key);
                             let mut row_data = values.clone();
                             self.rebuild_indexes(table, *key, &mut row_data)?;
+                            // GSI 从存储读取最终行更新
+                            if let Ok(Some(row)) = self.storage.get(table, *key) {
+                                self.gsi_update(&row);
+                            }
+                        }
+                        super::write_buffer::PendingWrite::Update { values, .. } => {
+                            // 先清旧索引值，再重建
+                            self.remove_vector_index(table, *key);
+                            self.remove_text_index(table, *key);
+                            // BATCH10-🔴-1 修复：Update 重建索引必须使用完整行。
+                            // 阶段1已将合并后的完整行写入存储，此处从存储读取最终行
+                            // 并叠加本次更新字段，确保向量/文本索引重建时数据完整。
+                            // 原代码直接用 values（仅含更新字段）会导致索引永久丢失：
+                            // remove_vector_index 删除了旧向量，但 row_data 不含 $vector 字段，
+                            // index_vector_if_present 无法重建向量索引；文本索引同理。
+                            let mut full_row: HashMap<String, serde_json::Value> = self
+                                .storage
+                                .get(table, *key)?
+                                .map(|row| {
+                                    row.iter()
+                                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            for (k, v) in values {
+                                full_row.insert(k.clone(), v.clone());
+                            }
+                            self.rebuild_indexes(table, *key, &mut full_row)?;
                             // GSI 从存储读取最终行更新
                             if let Ok(Some(row)) = self.storage.get(table, *key) {
                                 self.gsi_update(&row);

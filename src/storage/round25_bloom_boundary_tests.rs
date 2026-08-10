@@ -9,6 +9,7 @@
 //! 6. 序列化/反序列化往返一致性
 
 use crate::storage::bloom::{BloomFilter, FieldBloomFilters};
+use std::sync::Arc;
 use serde_json::{from_value, to_value};
 
 #[test]

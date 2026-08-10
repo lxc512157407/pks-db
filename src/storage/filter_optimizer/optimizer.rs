@@ -174,6 +174,13 @@ impl FilterOptimizer {
     }
 
     /// 检查单个 ZoneMap 是否满足条件
+    /// 审计 AUDIT-2026-08-10-BATCH4-2.4：check_zone_map 未利用 null_count
+    /// 状态：⚠️ 已确认（微优化，非阻塞）
+    /// 原因：Between 条件调用 `zm.overlaps_range`，未检查 `zm.null_count`。
+    ///       若块全为 null，overlaps_range 可能返回 true（range 重叠），
+    ///       导致后续精确扫描浪费。
+    /// 修复方向：可增加 `if zm.null_count == zm.distinct_count + zm.null_count { return false; }`，
+    ///       但 null_count 为全块比例，非绝对零值，优化收益有限。
     fn check_zone_map(
         &self,
         cond: &FilterCondition,

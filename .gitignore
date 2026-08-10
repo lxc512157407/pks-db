@@ -115,3 +115,11 @@ questions/
 # Iterative audit snapshots (scripts/audit_pack.sh runtime output, root-level)
 .audit_pack_snapshot.tsv
 deepseek_audit/
+
+# 本地 Ollama 模型定义（含本机绝对路径，不入库；公共版见 scripts/archive/）
+qwen7b-instruct-q5.Modelfile
+qwen7b-instruct.Modelfile
+*.gguf
+
+# 本地工具运行时状态（ZCode/bancode cron 任务文件）
+.bancode/

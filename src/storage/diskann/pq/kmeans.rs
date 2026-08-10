@@ -13,6 +13,13 @@ pub fn kmeans(data: &[&[f32]], dim: usize, k: usize, max_iters: usize) -> Vec<Ve
     // 2) 原 `let k = k.min(n)` 遮蔽了入参 k，导致下方 `while centroids.len() < k`
     //    补齐循环成为死代码（k>n 时永远只返回 n 个质心，无法补齐到 k）。
     //    修复：初始化用 k_init=min(k,n)，补齐循环用原始入参 k。
+    //
+    // --- 审计备注（BATCH10-🟠-4 k>n 补齐循环已修复） ---
+    // 该 while 循环在修复前确为死代码：遮蔽后的 k 恒等于 n，
+    // centroids.len() 经 init_centroids(k_init) 后恒为 n，条件 `centroids.len() < k`
+    // 永远为假。BugHunt-18 引入 k_init 变量保留原始 k 后，循环变为可达：
+    //   当 k > n 时，init_centroids 返回 n 个质心，循环补齐剩余 k-n 个零质心，
+    //   保证返回值长度严格等于入参 k，满足 PQ 子空间量化器固定子集数目的契约。
     if data.is_empty() || k == 0 {
         return vec![vec![0.0; dim]; k];
     }

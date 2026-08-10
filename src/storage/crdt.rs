@@ -57,6 +57,16 @@ impl VectorClock {
     }
 
     /// 判断 self 是否 happen-before other
+    ///
+    /// BATCH11-🔴-1 审计备注（VectorClock::happens_before 空时钟偏序）：
+    /// 空向量时钟（self.clocks 为空）在因果上先于任何非空时钟，因为空时钟代表
+    /// "无任何事件发生的初始状态"。当前实现正确处理该 case：
+    ///   - 第一个 for 循环（self replicas）不执行；
+    ///   - 第二个 for 循环（other replicas）发现 other 有 replica 而 self 无，
+    ///     将 strictly_less 置为 true；
+    ///   - 最终返回 true，符合"空时钟先于一切"的因果直觉。
+    ///
+    /// 该 fix 已存在于当前代码，审计报告描述的是修复前的行为。
     pub fn happens_before(&self, other: &VectorClock) -> bool {
         // self <= other 且至少一个严格小于
         let mut strictly_less = false;
@@ -119,6 +129,14 @@ impl GCounter {
     }
 
     /// 获取总值
+    ///
+    /// --- BATCH11-🟠-8 审计备注（GCounter value() 溢出饱和） ---
+    /// 使用 `saturating_add` 而非 `checked_add`/`wrapping_add`：多副本求和溢出时静默饱和到
+    /// `u64::MAX`，不 panic 也不返回错误。设计取舍：
+    ///   - 返回 `Result<u64>` 会破坏现有 API 兼容性，且所有调用方需处理溢出分支；
+    ///   - `wrapping_add` 在极端场景（如 2^63 + 2^63）返回 0，对计数器语义更荒谬；
+    ///   - `saturating_add` 至少保证"计数不小于任何单副本"，为可接受的下界。
+    /// 当前选择：接受饱和损失，调用方若需精确大数应改用 `BigUint` 或分片计数器。
     pub fn value(&self) -> u64 {
         // 边界保护：多副本求和可能溢出，饱和到 u64::MAX 而非 panic。
         self.counts
@@ -238,6 +256,15 @@ impl OrSet {
     }
 
     /// 合并另一个 OR-Set
+    ///
+    /// BATCH10-🔴-4 修复说明：合并顺序已修正为"先清理墓碑，再合并 remote tags"。
+    /// 原实现先合并 remote tags 再清理墓碑，会导致墓碑中的 tag 被临时添加后
+    /// `retain` 遗漏（已删除元素复活）。当前实现：
+    /// 1. 构建 ts_index（本地墓碑位置索引）
+    /// 2. 合并 remote 墓碑（更新时间戳）
+    /// 3. 用 tombstoned_tags HashSet 一次性清理本地元素中的墓碑 tag
+    /// 4. 合并 remote 元素时过滤掉 tombstoned_tags
+    /// 保证 CRDT 收敛性：已删除元素不会被滞后副本复活。
     pub fn merge(&mut self, other: &OrSet) {
         // 审查优化：构建墓碑位置索引（tag → Vec 下标），避免每次 find 线性扫描 O(m)
         // 使用 owned String 键避免借用冲突（后续需 push 新墓碑到 self.tombstones）

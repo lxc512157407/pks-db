@@ -10,6 +10,13 @@ impl QuotientFilter {
     /// 创建两倍大小的新槽位数组，收集所有现存元素的完整哈希值，
     /// 重置后用 `insert_hash_no_expand`（不做扩容判断，避免递归）重新插入。
     /// 扩容必然产生空槽，故重插不会再次触发扩容。
+    ///
+    /// --- BATCH11-🟡-11 审计备注（expand FPR 跳变） ---
+    /// 扩容后 quotient_bits += 1 但 remainder_bits 不变，base_fpr = 2^(-remainder_bits) 不变；
+    /// 然而 load_factor = count / slots.len() 因 slots 翻倍而骤降（count 在重插后恢复原值），
+    /// 导致 false_positive_rate() 返回值在扩容瞬间跳变（降低）。
+    /// 这是 Adaptive Quotient Filter 的预期行为：容量扩张优先保证空间效率，FPR 随负载下降
+    /// 而非随容量扩张自动改善。若需 FPR 随容量同步改善，应在扩容时按比例增加 remainder_bits。
     pub(crate) fn expand(&mut self) {
         // 审计21 🔴-3 修复：每次 expand quotient_bits+=1，连续 ~40 次后 >63 移位溢出。
         // 上限 48（2^48 槽 = 256TiB 物理不可达），达上限拒绝扩容（insert 会以高负载继续，

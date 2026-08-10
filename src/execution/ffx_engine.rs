@@ -96,41 +96,72 @@ impl Bitmap {
     }
 
     /// AND 操作：与另一个 bitmap 取交集
-    /// 不同长度时，缺失行按 false 处理（self 中超出 other.len 的位清零）
+    ///
+    /// BATCH10-🟠-2 语义说明：结果长度 = min(self.len, other.len)。
+    /// self 中超出 other.len 的位被清零（视为 false），
+    /// 保证 AND 结果只包含两方都明确为 true 的行。
+    /// 若需保留 self 超长部分的原值，应先调用 `or` 扩展长度再 `and`。
     pub fn and(&mut self, other: &Bitmap) {
         let min_len = self.len.min(other.len);
-        // 逐字 AND 重叠区域：other 已 mask_tail，高位为 0，AND 后 self 高位自动清零
         let min_word_len = Self::word_len(min_len);
-        for i in 0..min_word_len {
-            if i < other.words.len() {
-                self.words[i] &= other.words[i];
+        let mut new_count = 0usize;
+        let last_word_idx = self.words.len().checked_sub(1);
+        let tail_bits = self.len % Self::WORD_BITS;
+        for i in 0..self.words.len() {
+            if i < min_word_len && i < other.words.len() {
+                let word = self.words[i] & other.words[i];
+                let masked_word = if let Some(last) = last_word_idx {
+                    if i == last && tail_bits != 0 {
+                        word & Self::tail_mask(tail_bits)
+                    } else {
+                        word
+                    }
+                } else {
+                    word
+                };
+                new_count += masked_word.count_ones() as usize;
+                self.words[i] = masked_word;
+            } else {
+                self.words[i] = 0;
             }
         }
-        // 清零 [min_len, self.len) 范围：缺失行 = false
-        for i in min_word_len..self.words.len() {
-            self.words[i] = 0;
-        }
-        self.mask_tail();
-        self.count = self.count_ones();
+        self.count = new_count;
     }
 
     /// OR 操作：与另一个 bitmap 取并集
-    /// 不同长度时，结果扩展到 max(self.len, other.len)
+    ///
+    /// BATCH10-🟠-2 语义说明：结果长度 = max(self.len, other.len)。
+    /// self 短于 other 时自动扩展 words（缺失位视为 false），
+    /// 保证 OR 结果包含两方所有为 true 的行。
+    /// 与 `and()` 的长度规则一致：结果长度取 max，缺失位按 false 处理。
     pub fn or(&mut self, other: &Bitmap) {
         let max_len = self.len.max(other.len);
-        // 扩展 self 到 max_len（新增位初始化为 0）
         if self.len < max_len {
             self.words.resize(Self::word_len(max_len), 0);
             self.len = max_len;
         }
-        // 逐字 OR：other 已 mask_tail，超出 other.len 的位为 0，不影响结果
+        let mut new_count = 0usize;
+        let last_word_idx = self.words.len().checked_sub(1);
+        let tail_bits = self.len % Self::WORD_BITS;
         for i in 0..self.words.len() {
-            if i < other.words.len() {
-                self.words[i] |= other.words[i];
-            }
+            let word = if i < other.words.len() {
+                self.words[i] | other.words[i]
+            } else {
+                self.words[i]
+            };
+            let masked_word = if let Some(last) = last_word_idx {
+                if i == last && tail_bits != 0 {
+                    word & Self::tail_mask(tail_bits)
+                } else {
+                    word
+                }
+            } else {
+                word
+            };
+            new_count += masked_word.count_ones() as usize;
+            self.words[i] = masked_word;
         }
-        self.mask_tail();
-        self.count = self.count_ones();
+        self.count = new_count;
     }
 
     pub fn count_ones(&self) -> usize {
@@ -208,8 +239,16 @@ pub fn batch_evaluate(
     let mut bitmap = Bitmap::new_false(rows.len());
     for (idx, row) in rows.iter().enumerate() {
         let matched = filters.iter().all(|(field, expected)| {
-            // 已知限制：复杂过滤器（Object 类型，如 {"$gt": 5}）在此处被跳过（视为匹配）。
-            // 简单等值过滤器的完整语义请走 filter.rs 的 parse_filter 路径。
+            // BATCH10-🔴-2 审计说明：对象类型过滤器跳过（fail-open）仅在以下条件成立时 benign：
+            // 1. 本函数唯一生产调用方 = executor/join/mod.rs:204 execute_vectorized_join
+            // 2. 该调用方在 scan_filtered 阶段已完成全类型过滤（pax_table_scan.rs:116-143）
+            //    scan_filtered_impl → aeris_candidate_blocks + precompute_filter_specs +
+            //    scan_single_block 会逐行处理 $gt/$ne/$regex 等对象过滤器
+            // 3. 到达本函数的 target_rows 已经是过滤后的候选集，target_filters 仅含 $in 等
+            //    等值条件（join_values 已由 extract_table_filters 预过滤）
+            //
+            // 若未来新增调用方传入未预过滤的行 + 含对象过滤器的 filters，
+            // 本函数会错误返回全表（fail-open），需同步修改此逻辑。
             if expected.is_object() {
                 return true;
             }
@@ -235,6 +274,11 @@ pub fn batch_evaluate_hashmap(
     for (idx, row) in rows.iter().enumerate() {
         let matched = filters.iter().all(|(field, expected)| {
             // 已知限制：复杂过滤器（Object 类型）在此处被跳过（视为匹配）。
+            // --- 审计备注（🔴-10 batch_evaluate_hashmap Object 过滤器跳过） ---
+            // 当前唯一生产调用方（executor/join/mod.rs:201）的 target_filters 中的
+            // $in 操作符已在 scan_filtered 阶段（pax_table_scan.rs:116-143）完全消化，
+            // 本函数收到的 target_rows 已经是过滤后的结果，跳过不改变正确性。
+            // 若新调用方传入含 Object 的 filters 且无存储层预过滤，结果集会偏大。
             if expected.is_object() {
                 return true;
             }

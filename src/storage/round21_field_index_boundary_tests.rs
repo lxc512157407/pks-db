@@ -12,6 +12,7 @@
 //! 7. 倒排索引边界（空值、重复值）
 
 use crate::storage::field_index::{Bitmap, FieldIndex};
+use std::sync::Arc;
 
 // ============================================================
 // Section 1: FieldIndex 边界测试

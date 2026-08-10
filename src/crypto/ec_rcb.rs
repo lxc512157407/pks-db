@@ -3,6 +3,12 @@
 //! 本模块保留 RCB 接口边界，但当前执行正确性优先的仿射 fallback。
 //! 第一轮复验发现原 RCB Algorithm 4/6 转录结果不在 SM2 曲线上，不能作为生产路径。
 //! 后续若恢复完备公式，必须先通过独立仿射参考实现的 golden test。
+//!
+//! ⚠️ **仅限 SM2 曲线**（🟠-2 审计批次 04）：本模块的 `affine_double` 硬编码
+//! `a = -3`（SM2 曲线参数 a = p-3），仅适用于 SM2（GB/T 32918.5-2017）。
+//! SM9 曲线 a=0，若复用本模块会产生错误结果。当前唯一生产调用方是
+//! `ec.rs::Sm2Curve::scalar_mul`（line 237）和 `Sm2Curve::add`（line 194-195），
+//! SM9 走独立的 `sm9/pairing/` 模块，不经此路径。
 
 use super::big_int::U256;
 use super::ec::{EcPoint, ec_add_affine};
@@ -23,6 +29,13 @@ fn fp_one(modulus: U256) -> Fp {
     Fp::new(U256::new(1, 0, 0, 0), modulus)
 }
 
+/// 仿射坐标倍点（SM2 专用）。
+///
+/// 🟠-2（审计批次 04）：倍点公式 `λ = (3x² + a) / 2y` 中的曲线参数 `a` 硬编码为
+/// `-3`（`p - 3`），这是 SM2 曲线的参数（a = -3）。SM9 曲线 a=0，不能复用此函数。
+///
+/// `_b` 参数当前未使用（原 RCB 完备公式需要 b，仿射 fallback 不需要），
+/// 保留签名以维持调用方 `ec_add_affine` 的闭包接口稳定。
 fn affine_double(point: &EcPoint, _b: Fp) -> EcPoint {
     if point.is_infinity() || point.y.is_zero() {
         return EcPoint::infinity(point.x.p);

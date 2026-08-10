@@ -126,6 +126,11 @@ pub fn encode_namespace_payload(
     let index_meta = if indexed_fields.is_empty() {
         Vec::new()
     } else {
+        // BATCH13-🟡-9: unwrap_or_else 吞序列化错误 → index_meta 为空 Vec，meta_len=0，
+        // 导致 indexed_fields 元数据静默丢失。对 Vec<String> 标准类型 to_vec 实际不会失败，
+        // 但理论上若未来注入自定义 Serializer 可能 panic/error。正确做法应传播错误：
+        // `serde_json::to_vec(indexed_fields).map_err(|e| PksError::ValidationError(...))?;`
+        // 保留当前 swallow 设计是因为 namespace 创建是控制面操作，失败已在调用侧处理。
         serde_json::to_vec(indexed_fields).unwrap_or_else(|e| {
             eprintln!("[pks-db] indexed_fields 序列化失败: {}", e);
             Vec::new()

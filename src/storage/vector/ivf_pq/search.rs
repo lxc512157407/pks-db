@@ -86,12 +86,13 @@ impl IvfPqIndex {
         if !self.trained || self.total_inserted == 0 {
             return vec![];
         }
-        // 审计19 🟠-1 修复：k==0 时 `top_k_worst_first[0]` 索引空 Vec → panic。
+        // 🟠-1 审计（已修复）：k==0 时 `top_k_worst_first[0]` 索引空 Vec → panic。
         // search 是 pub API，调用方可能传 k=0（如「只要计数不要结果」语义）。
         if k == 0 {
             return vec![];
         }
-        // 审计19 🔴-3 同类：query 维度不匹配时 pq_distance 切片越界 panic
+        // 🔴-3 审计（已修复）：query 维度不匹配时 pq_distance 切片越界 panic。
+        // 同 pdx_layout/pruning.rs:16 的 query.len()!=dim 守卫对齐。
         if query.len() != self.config.dim {
             return vec![];
         }
@@ -104,7 +105,13 @@ impl IvfPqIndex {
         let mut top_k_worst_first: Vec<f32> = Vec::with_capacity(k);
 
         for (cid, q_to_centroid) in &probe_clusters {
-            let _radius = self.cluster_radius(*cid);
+            let radius = self.cluster_radius(*cid);
+            // 🟡-1 审计（已修复）：cluster_radius 原计算但未用于剪枝。
+            // 三角不等式：对簇内任意向量 v，`dist(q,v) >= q_to_centroid - radius`。
+            // 若该下界已超过当前 top-k 最差距离 ×1.1，则整簇不可能贡献候选，提前跳过。
+            if top_k_worst_first.len() == k && *q_to_centroid - radius > top_k_worst_first[0] * 1.1 {
+                continue;
+            }
 
             for (vid, code) in &self.inverted_lists[*cid] {
                 // 细粒度三角不等式：预计算每个向量到中心的距离

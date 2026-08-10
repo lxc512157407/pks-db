@@ -44,6 +44,12 @@ fn sanitize_table(table: &str) -> String {
 }
 
 /// 对象存储冷层后端。
+///
+/// BATCH6-🟡-3.5 审计（确认，低风险）：ObjectStoreBlockPersistence 持有专用 tokio
+/// Runtime，用 block_on 桥接 async→sync。若 async 块内发生 panic（如 postcard
+/// 反序列化失败 unwrap），Runtime 被 poison，后续 block_on 调用直接 panic。
+/// 当前 async 块内无 unwrap/panic 路径，风险可控；若需防御，可用 `catch_unwind`
+/// 包裹 async 块并转 Err。
 pub struct ObjectStoreBlockPersistence {
     store: Arc<dyn ObjectStore>,
     /// 专用 runtime（block_on 桥接 async→sync）

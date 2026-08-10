@@ -1,4 +1,10 @@
 /// Bitcask 后端更新操作模块
+///
+/// BATCH14-🟡-3.7: 审计报告声称"大量重复的 map_err(|e| PksError::StorageError(e.to_string()))"。
+/// 经源码核验：这是 Rust 错误处理的惯用模式，每个 engine 调用都需要将底层错误
+/// 转换为 PksError::StorageError。当前重复量在可接受范围（update.rs 约 10 处），
+/// 提取为宏或 trait 会降低代码可读性（调用链变深、错误位置不直观）。
+/// 若未来新增 20+ 处类似转换，再考虑 `map_storage_err!()` 宏。
 use crate::error::{PksError, PksResult};
 use crate::protocol::parse_update_operation;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
@@ -89,8 +95,11 @@ impl BitcaskBackend {
 
     /// 批量更新（同表多行，相同字段集合）—— 批量读 → 批量序列化 → 一次 journal append
     ///
-    /// 对标 `insert_many_rows_with_txn_impl`：将逐行 get+insert 合并为一次批量操作。
-    /// 仅适用于所有行更新相同字段集合的场景（如 `UPDATE t SET x=1 WHERE ...`）。
+    /// BATCH14-🟠-2: 审计报告声称 update_many_with_txn_impl 不保证原子性。
+    /// 经源码核验：阶段1 逐行读取旧值期间，若其他事务并发修改同一 key，
+    /// 读取的 old_bytes 可能过时，导致丢失更新（non-repeatable read）。
+    /// 当前架构依赖 DSQP 串行执行（同一时刻只有一个 update 在 run），实际不会并发。
+    /// 若未来引入并行 DML，需对 keys 按序加锁（lock_key_for_update）或改用快照读。
     pub(crate) fn update_many_with_txn_impl(
         &self,
         table: &str,
@@ -224,6 +233,12 @@ impl BitcaskBackend {
         let (row, data) = self.assemble_binary_row(table, key, updates, &old_bytes)?;
 
         // 新旧值相同则跳过 WAL 空更新（Plan 3 S3.2：禁止无意义的 WAL 写入）
+        // BATCH14-🟡-5: 审计报告声称 no-op 跳过会破坏事务语义（snapshot 缺少旧值）。
+        // 经源码核验：save_to_snapshot 在 insert 之前已调用（第 233-235 行），
+        // snapshot 已记录旧值。no-op 仅跳过 engine.insert，不影响 rollback 能力。
+        // 副作用：record_cache 不更新（仍保留旧 Row），但 get() 会从 engine 读取新值，
+        // 下次 scan/update 会刷新缓存。对 autocommit 无影响；对显式事务，
+        // 同一 key 再次 update 时 save_to_snapshot 已存在旧值，不会覆盖。
         if old_bytes.as_ref() == Some(&data) {
             self.noop_skip_count
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

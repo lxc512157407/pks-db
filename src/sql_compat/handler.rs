@@ -21,8 +21,11 @@ use std::sync::Arc;
 /// 用前缀匹配而非完整解析，因为这些语句形式简单且无参数化变体（BEGIN / BEGIN TRANSACTION /
 /// START TRANSACTION / COMMIT / COMMIT TRANSACTION / ROLLBACK / ROLLBACK TRANSACTION）。
 /// 大小写不敏感；去前导空白和分号。
+/// AUDIT-14 🟠-2 修复：先去掉 SQL 注释再做前缀匹配，避免 `BEGIN -- comment\n` 漏识别。
 fn classify_txn_control(sql: &str) -> Option<&'static str> {
-    let s = sql.trim().trim_end_matches(';').trim().to_lowercase();
+    // 去掉 `--` 单行注释和 `/* ... */` 块注释
+    let no_comments = strip_sql_comments(sql);
+    let s = no_comments.trim().trim_end_matches(';').trim().to_lowercase();
     let s = s.as_str();
     if s == "begin"
         || s == "begin transaction"
@@ -38,6 +41,40 @@ fn classify_txn_control(sql: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// 去掉 SQL 注释（`--` 单行 + `/* ... */` 块），保留换行以便后续 trim。
+///
+/// AUDIT-14 🟠-2 修复背景：事务控制语句（BEGIN/COMMIT/ROLLBACK）通过前缀匹配识别，
+/// 但 SQL 允许在语句后/行内加注释，如 `BEGIN -- tx\n`。原实现直接 trim+lowercase，
+/// 会把注释内容混进匹配串，导致事务状态机漏识别。
+fn strip_sql_comments(sql: &str) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '-' && chars.peek() == Some(&'-') {
+            // `--` 单行注释：吃到行尾或 EOF
+            while let Some(ch) = chars.next() {
+                if ch == '\n' { break; }
+            }
+            out.push(' ');
+        } else if c == '/' && chars.peek() == Some(&'*') {
+            // `/* ... */` 块注释： greedily 吃到 `*/`， unmatched 吃到 EOF
+            chars.next(); // swallow `*`
+            let mut closed = false;
+            while let Some(ch) = chars.next() {
+                if ch == '*' && chars.peek() == Some(&'/') {
+                    chars.next();
+                    closed = true;
+                    break;
+                }
+            }
+            out.push(if closed { ' ' } else { ' ' });
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// 处理 POST /sql 请求

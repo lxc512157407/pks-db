@@ -1355,6 +1355,9 @@ pub fn parse_external_source_kind(s: &str) -> ExternalSourceKind {
     // 旧格式：description() 字符串（无 conn_str，仅 type:schema.table）
     parse_external_source_kind_legacy(s)
 }
+
+/// 旧版 description() 字符串反解析（兼容历史数据，conn_str 丢失）。
+fn parse_external_source_kind_legacy(s: &str) -> ExternalSourceKind {
     if let Some(rest) = s.strip_prefix("CSV:") {
         return ExternalSourceKind::Csv { path: rest.into() };
     }
@@ -1402,5 +1405,53 @@ pub fn parse_external_source_kind(s: &str) -> ExternalSourceKind {
     ExternalSourceKind::Generic {
         conn_str: s.into(),
         table: "unknown".into(),
+    }
+}
+
+#[cfg(test)]
+mod kind_roundtrip_tests {
+    use super::*;
+
+    #[test]
+    fn json_roundtrip_preserves_conn_str() {
+        let pg = ExternalSourceKind::Postgres {
+            conn_str: "postgres://user:pass@host:5432/db".into(),
+            schema: "public".into(),
+            table: "orders".into(),
+        };
+        let s = serialize_kind(&pg);
+        assert!(s.starts_with('{'), "should be JSON: {}", s);
+        let back = parse_external_source_kind(&s);
+        match back {
+            ExternalSourceKind::Postgres { conn_str, schema, table } => {
+                assert_eq!(conn_str, "postgres://user:pass@host:5432/db");
+                assert_eq!(schema, "public");
+                assert_eq!(table, "orders");
+            }
+            _ => panic!("wrong variant"),
+        }
+    }
+
+    #[test]
+    fn legacy_description_still_parses() {
+        let kind = parse_external_source_kind("PostgreSQL:public.orders");
+        match kind {
+            ExternalSourceKind::Postgres { schema, table, .. } => {
+                assert_eq!(schema, "public");
+                assert_eq!(table, "orders");
+            }
+            _ => panic!("wrong variant"),
+        }
+    }
+
+    #[test]
+    fn csv_json_roundtrip() {
+        let csv = ExternalSourceKind::Csv { path: "/data/x.csv".into() };
+        let s = serialize_kind(&csv);
+        let back = parse_external_source_kind(&s);
+        match back {
+            ExternalSourceKind::Csv { path } => assert_eq!(path, "/data/x.csv"),
+            _ => panic!("wrong variant"),
+        }
     }
 }

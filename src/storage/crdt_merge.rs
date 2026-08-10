@@ -87,6 +87,14 @@ fn merge_data_inner(
 // OrSet 墓碑管理与时间戳辅助方法
 impl OrSet {
     /// 获取当前时间戳（Unix 秒）
+    ///
+    /// --- BATCH11-🟡-12 审计备注（TTL 系统时间回拨） ---
+    /// 使用 `SystemTime::now()` 作为墓碑过期判定的时钟源。系统时间可被 NTP 回拨、手动调整、
+    /// 或虚拟机快照回滚，导致：
+    ///   - 时间回拨 → 墓碑 age 计算失真 → 本应过期的墓碑被判定为未过期（存活超期）；
+    ///   - 时间前跳 → 本应未过期的墓碑被判定为已过期（过早回收，滞后副本可能复活元素）。
+    /// 修复方向：改用单调时钟 `std::time::Instant` 或逻辑时钟（LSN/向量时钟）作为 TTL 基准。
+    /// 当前状态：注释记录风险，接受系统时间在单机部署下的不确定性。
     pub(crate) fn now_secs() -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

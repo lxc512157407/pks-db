@@ -122,7 +122,15 @@ impl VectorStore {
     }
 
     /// 创建新的向量存储（默认 HNSW，自动路由到 IVF-PQ）
+    ///
+    /// 🟠-8 审计：dim 无上界 → 巨型 Vec 分配 OOM。与 persist.rs:159 的
+    /// MAX_DIM=65536 对齐，拒绝超限维度。
     pub fn new(dim: usize) -> Self {
+        const MAX_DIM: usize = 1 << 16; // 65536，远超真实向量维度
+        assert!(
+            dim <= MAX_DIM,
+            "VectorStore::new: dim={dim} 超过上限 {MAX_DIM}（可能是持久化文件损坏）"
+        );
         Self::with_router(VectorEngineRouter::new(RouterConfig {
             dim,
             ..Default::default()
@@ -162,7 +170,9 @@ impl VectorStore {
 
     /// 插入向量（可选元数据 JSON 字符串）
     ///
-    /// 返回 false 表示维度不匹配
+    /// 返回 false 表示维度不匹配或向量含 NaN/Inf 分量。
+    /// BATCH14-🔴-1 修复：调用方（executor/vector_ops）现在检查此返回值，
+    /// 不再静默丢弃。NaN/Inf 向量返回 false 时上层报 ValidationError。
     ///
     /// P4.1 优化：先 move vector 到 router（主存储），
     /// 其余消费者从 router 检索后 clone，避免多次 clone 原始向量。
@@ -174,8 +184,8 @@ impl VectorStore {
         if vector.len() != self.dim() {
             return false;
         }
-        // 审计19 🔴-2 修复：NaN/Inf 分量毒化召回率（sum_sq 为 NaN 绕过零范数守卫 →
-        // cosine 返回 NaN → 堆排序非传递 → 邻居选择损坏）。拒绝含 NaN/Inf 的向量，
+        // 🔴-2 审计（已修复 46164344）：NaN/Inf 分量毒化召回率（sum_sq 为 NaN 绕过零范数守卫
+        // → cosine 返回 NaN → 堆排序非传递 → 邻居选择损坏）。拒绝含 NaN/Inf 的向量，
         // 与 turbo_quant/quantizer.rs:44 的 is_finite 守卫对齐。
         if vector.iter().any(|x| !x.is_finite()) {
             tracing::warn!(dim = self.dim(), "拒绝插入含 NaN/Inf 分量的向量");
@@ -250,6 +260,9 @@ impl VectorStore {
     }
 
     /// 将向量传播到二级索引（PDX 维度垂直 / IVF² / SVFusion / GraphVector）
+    // AUDIT-2026-08-10 处置（P2，未修）：propagate_to_secondary_indexes 对每个
+    // 二级索引各 clone 一次 vector（PDX/IVF²/SVFusion/GraphVector = 4 次 to_vec）。
+    // 修复：传 &[f32] 引用让各索引自行决定是否 clone。
     fn propagate_to_secondary_indexes(&mut self, id: VectorId, stored: &[f32]) {
         // PDX: 维度垂直存储（自 router 检索 clone）
         if let Some(ref mut pdx) = self.pdx_store {

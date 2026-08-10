@@ -379,15 +379,31 @@ impl PksDbBuilder {
                             // 冷层后端配置（[storage] 段，所有 feature 下生效）
                             self.storage_config = config.storage.clone();
                             // G1: [cluster] 段 → ClusterConfig（仅 distributed feature 下生效）
+                            // 🟠-2（审计批次 03）：to_cluster_config 现返回 Result。
+                            // 节点地址解析失败（拼写错误/格式非法）不再静默跳过——
+                            // 返回 Err 让调用方知晓，记 error 日志并跳过集群注入
+                            // （用户需修正 pks.toml 后重启，而非以残缺拓扑静默运行）。
                             #[cfg(feature = "distributed")]
                             if self.cluster_config.is_none() {
-                                if let Some(cluster) = config.cluster.to_cluster_config() {
-                                    tracing::info!(
-                                        local_id = cluster.local_id.0,
-                                        node_count = cluster.node_count(),
-                                        "从 pks.toml [cluster] 段加载集群配置"
-                                    );
-                                    self.cluster_config = Some(cluster);
+                                match config.cluster.to_cluster_config() {
+                                    Ok(Some(cluster)) => {
+                                        tracing::info!(
+                                            local_id = cluster.local_id.0,
+                                            node_count = cluster.node_count(),
+                                            "从 pks.toml [cluster] 段加载集群配置"
+                                        );
+                                        self.cluster_config = Some(cluster);
+                                    }
+                                    Ok(None) => {
+                                        // 集群未启用或退化为单节点，正常路径
+                                    }
+                                    Err(e) => {
+                                        tracing::error!(
+                                            error = %e,
+                                            "pks.toml [cluster] 段解析失败，集群配置未注入。\
+                                             请修正节点地址配置后重启"
+                                        );
+                                    }
                                 }
                             }
                             // Phase 3: 捕获部署模式（coupled / disaggregated）

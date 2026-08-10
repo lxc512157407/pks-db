@@ -84,6 +84,11 @@ pub fn select_strategy(conditions: &FilterGroup, ctx: &TableFilterContext) -> Fi
         .any(|c| c.is_range() && ctx.aeris_filters.contains_key(c.field()));
     // H62 修复：之前用 block_metas.first() 只检查第一个块是否有 Bloom/ZoneMap，
     // 导致其他块有索引时被错误判定为 FullScan。改为遍历任意块。
+    /// 审计 AUDIT-2026-08-10-BATCH4-3.3：select_strategy has_bloom 字段级检查
+    /// 状态：❌ 审计误报
+    /// 原因：第 87-93 行已通过 `b.has_field(c.field())` 做字段级验证，
+    ///       不是仅检查 bloom 存在。审计声称"未验证字段是否被索引"与源码不符。
+    /// 修复方向：无需修复。
     let has_bloom = conditions.conditions.iter().any(|c| {
         c.is_equality()
             && ctx

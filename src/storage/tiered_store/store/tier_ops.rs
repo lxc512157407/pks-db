@@ -54,6 +54,12 @@ impl TieredStore {
     }
 
     /// 淘汰一个 Warm 块到 Cold
+    ///
+    /// BATCH6-🔴-3.4 审计（已确认误报）：evict_one 通过 warm_lru.pop_front() 摘除
+    /// 头部节点（内部调 remove → detach + nodes.remove）。之后只从 warm_blocks
+    /// 取 WarmBlock、插入 cold_blocks 占位，不再次操作 warm_lru。
+    /// promote_block() 调用的 remove_from_warm_lru() 是独立路径，不经过 evict_one。
+    /// 结论：无重复摘除，无数据丢失风险。
     pub fn evict_one(&mut self) -> Option<WarmBlock> {
         let block_idx = self.warm_lru.pop_front()?;
         let warm = self.warm_blocks.remove(&block_idx)?;

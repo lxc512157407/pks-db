@@ -17,12 +17,14 @@ impl GraphRagEngine {
     /// 从查询文本抽取种子实体
     pub(super) fn extract_seed_entities(&self, query: &str) -> Vec<String> {
         let query_triples = self.extractor.extract(query, None);
+        // BATCH4-🔴-5 修复：原用 Vec::contains O(n²) 去重，改用 HashSet O(1)。
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut seeds: Vec<String> = Vec::new();
         for triple in &query_triples {
-            if !seeds.contains(&triple.subject) {
+            if seen.insert(triple.subject.clone()) {
                 seeds.push(triple.subject.clone());
             }
-            if !seeds.contains(&triple.object) {
+            if seen.insert(triple.object.clone()) {
                 seeds.push(triple.object.clone());
             }
         }
@@ -39,9 +41,11 @@ impl GraphRagEngine {
         seeds: &[String],
     ) -> (Vec<RippleEntity>, Vec<String>, HashMap<String, f64>) {
         let ripple = semantic_ripple(&*self.kg.read().unwrap(), &self.sketch, seeds, &RippleConfig::default());
+        // BATCH4-🔴-5 修复：同 extract_seed_entities，用 HashSet 去重。
+        let mut seen: std::collections::HashSet<&str> = seeds.iter().map(|s| s.as_str()).collect();
         let mut expanded = seeds.to_vec();
         for re in &ripple {
-            if !expanded.contains(&re.entity) {
+            if seen.insert(re.entity.as_str()) {
                 expanded.push(re.entity.clone());
             }
         }

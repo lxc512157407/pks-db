@@ -290,6 +290,11 @@ fn detect_storage_type() -> StorageType {
         // 永远无法分类为 Server（classify_profile 需 NvmeSSD）→ 得 Standard（无
         // 后台 GC、无物理分区、plan_cache 仅 200）。改为枚举物理驱动器，NVMe
         // 命中则 NvmeSSD，否则保守返回 SataSSD。
+        //
+        // BATCH6-🟡-3.1 审计（误报）：审计报告声称 Windows 下 detect_storage_type()
+        // 仍返回 SataSSD。经源码核验：当前实现已调用 detect_storage_type_windows()
+        // 扫描注册表 SCSI\\NVMe 控制器（profile.rs:309-379），命中则返回 NvmeSSD。
+        // 仅当注册表扫描失败/无 NVMe 时才 fallback SataSSD，这是正确的保守行为。
         detect_storage_type_windows().unwrap_or(StorageType::SataSSD)
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]

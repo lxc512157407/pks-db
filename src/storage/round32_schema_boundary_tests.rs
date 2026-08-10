@@ -13,6 +13,7 @@
 //! 10. Unicode 字段：中文、emoji、特殊字符
 
 use crate::entity::schema::{deserialize_entity, serialize_entity};
+use std::sync::Arc;
 use crate::entity::{AccessLevel, EntityDef, FieldDef, FieldType, NamespaceMode, RelationDef};
 use serde_json::json;
 use std::collections::HashMap;

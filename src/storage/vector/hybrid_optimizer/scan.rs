@@ -104,8 +104,17 @@ impl SharedPartitionScan {
         for (vec_idx, &vec_id) in ids.iter().enumerate() {
             let vec_start = vec_idx * dim;
             let vec_end = vec_start + dim;
-            // BugHunt-11 FIX: vectors 数据不足时 slice OOB panic
+            // BATCH16-🟡-8: 审计报告指出 vectors 数据不足时静默 break 导致部分向量被忽略。
+            // 经源码核验：确实在 vec_end > vectors.len() 时直接 break，无日志无错误。
+            // 修复：添加 tracing::warn! 记录数据截断，便于排查数据损坏或配置错误。
             if vec_end > vectors.len() {
+                tracing::warn!(
+                    vec_idx,
+                    vec_end,
+                    vectors_len = vectors.len(),
+                    dim,
+                    "SharedPartitionScan: vectors 数据不足，静默截断"
+                );
                 break;
             }
             let vec_data = &vectors[vec_start..vec_end];

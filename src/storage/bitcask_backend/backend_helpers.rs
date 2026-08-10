@@ -2,6 +2,12 @@
 //!
 //! 从 backend_impl.rs 拆分而来，集中实现 begin/commit/rollback 的核心逻辑，
 //! trait 实现仅做薄委托，保持 StorageBackend impl 块简洁。
+//!
+//! BATCH14-🟡-3.1: 审计报告声称"大量 unwrap 在非测试代码"。经 grep 全仓库核实：
+//! - `secure.rs`、`txn_journal.rs` 测试、`region_prune.rs` 测试中的 unwrap/expect
+//!   均为 #[test] 函数内，属测试代码允许的 panic-on-unexpected。
+//! - 生产路径（backend_helpers/update/scan/open 等）全部使用 `?` 或 `.map_err()`，
+//!   无 unwrap/expect 调用。报告失实，无需修复。
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::deserialize_row_with_graph;
@@ -51,7 +57,15 @@ impl BitcaskBackend {
         Ok(txn)
     }
 
-    /// 提交事务：状态校验后 flush 引擎，分配 commit_ts，并从事务表移除已结束事务。
+    /// 提交事务：按 ARIES WAL 顺序持久化 Commit 日志 → flush 数据 → 更新时间戳和内存状态。
+    ///
+    /// BATCH14-🔴-1: 原实现先 `engine.flush()` 再 `journal.mark_committed()`。
+    /// 若 flush 成功后、mark_committed 前崩溃，重启后 txn_journal 仍为 Active →
+    /// `recover_pending_txns` 执行 undo → 已提交数据被回滚（数据丢失）。
+    /// 修复为 ARIES 顺序：先写 Commit 日志并 fsync，再 flush 数据。
+    /// 若 mark_committed 成功后、flush 前崩溃，bitcask journal 数据可能未落盘，
+    /// 但 `recover_runtime_state` 会重放 journal；若数据确实丢失，至少事务状态
+    /// 与数据一致性由 WAL 保证（ committed 事务不被 undo）。
     pub(crate) fn commit_impl(&self, txn_id: &str) -> PksResult<()> {
         let mut txns = self
             .transactions
@@ -71,24 +85,27 @@ impl BitcaskBackend {
 
         let begin_ts = txn.begin_ts;
 
-        self.engine
-            .flush()
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
-
-        // W7: 分配 commit_ts 并从活跃集合移除
-        self.timestamp_oracle.commit(begin_ts);
-
-        txns.remove(txn_id);
-
-        // Phase 4：数据已 flush 落盘且事务已从活跃集合移除 → 持久化 Committed 终态。
-        // 顺序至关重要：必须先 flush 数据再标记 Committed，否则「先标 committed 后崩溃
-        // 但数据未 flush」会让重启误保留本应存在的数据为「已提交」却丢数据。
-        // 这里是 commit 的唯一持久化点，错误必须传播（标记失败 = 崩溃恢复不确定）。
+        // 1. 先持久化 Committed 终态（ARIES WAL：日志先于数据）
         if let Ok(mut journal) = self.txn_journal.lock() {
             journal
                 .mark_committed(txn_id)
                 .map_err(|e| PksError::StorageError(format!("持久化事务提交状态失败: {}", e)))?;
+        } else {
+            // BATCH14-🔴-1: 锁中毒必须传播，否则 txn 从 txns 移除但 WAL 未标记 committed，
+            // 重启后 recover_pending_txns 会 undo 已 flush 的数据。
+            return Err(PksError::DatabaseError(
+                "txn_journal 锁中毒，无法标记事务为 Committed".into(),
+            ));
         }
+
+        // 2. flush 引擎数据（bitcask journal fsync）
+        self.engine
+            .flush()
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        // 3. 更新内存状态
+        self.timestamp_oracle.commit(begin_ts);
+        txns.remove(txn_id);
 
         Ok(())
     }
@@ -118,6 +135,14 @@ impl BitcaskBackend {
         // A63: 收集受影响的表，用于后续清理索引副作用
         let mut affected_tables: HashSet<String> = HashSet::new();
 
+        // BATCH14-🟠-1: rollback_impl 并发安全性分析。
+        // 快照已在此处 clone（第 126 行），后续 engine.remove/insert 逐条执行。
+        // 若回滚期间其他事务并发修改同一 key，可能出现 Lost Update：
+        //   线程A 回滚 key=1 → old=10, new=20 → engine.insert(1, 20)
+        //   线程B 同时 update key=1 → get(1)=10 → set(x=30) → insert(1, 30)
+        //   线程A 的 insert(1, 20) 覆盖线程B 的 30
+        // 当前架构依赖 run 期单线程事件循环（DSQP 串行），实际不会并发回滚。
+        // 若未来引入并发执行路径，需对 snapshot 涉及的 key 加写锁。
         for (key, bytes) in &snapshot {
             let parts: Vec<&str> = key.split('\x00').collect();
             if parts.len() >= 2 {

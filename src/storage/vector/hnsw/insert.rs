@@ -19,7 +19,8 @@ impl HnswIndex {
         if vector.len() != self.config.dim {
             return;
         }
-        // 审计19 🔴-2 修复：NaN/Inf 毒化召回率（见 store/core.rs 同名修复）
+        // 🔴-2 审计（已修复 46164344）：同 store/core.rs 同名修复。
+        // NaN/Inf 毒化召回率，见该处注释。
         if vector.iter().any(|x| !x.is_finite()) {
             return;
         }
@@ -169,6 +170,14 @@ impl HnswIndex {
         }
         // 标记为墓碑节点，get_neighbors_layer 解压时自动过滤
         self.tombstoned_nodes.insert(nid);
+        // 🟠-10 审计：tombstoned_nodes 在 compress_all_neighbors 之前无界增长。
+        // 高频删除场景下 HashSet 可能膨胀到 O(inserted)。compress_all_neighbors
+        // 会过滤墓碑并清空本集合（insert.rs:218,245），但仅在 free_list 触发
+        // compact 路径（insert.rs:177）或手动调用时执行。
+        // 阈值：当墓碑数超过总槽位数 1/4 时触发压缩，平衡内存与压缩开销。
+        if self.tombstoned_nodes.len() > self.nodes.len() / 4 {
+            self.compress_all_neighbors();
+        }
 
         if self.entry_point == Some(nid) {
             self.entry_point = self.find_any_alive(nid);
@@ -181,6 +190,8 @@ impl HnswIndex {
     }
 
     /// 返回所有有效节点的 (VectorId, vector) 快照，用于持久化
+    // AUDIT-2026-08-10 处置（P2，未修）：snapshot() 全量 clone 所有向量，
+    // 瞬时内存翻倍。修复：返回迭代器或分批 snapshot。
     pub fn snapshot(&self) -> Vec<(VectorId, Vec<f32>)> {
         self.nodes
             .iter()

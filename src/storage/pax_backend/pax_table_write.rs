@@ -3,6 +3,13 @@
 //! 将 buffer/buffer_compact 旋转成列式 PaxBlock 的逻辑。
 //! 批量路径采用 fork-join：chunk 数超阈值时 rayon 并行构建 block 数据（CPU 密集），
 //! 再串行注册到表（&mut self，避免数据竞争）。
+//!
+//! 审计 AUDIT-2026-08-10-BATCH5-2.3：unsafe 块 SAFETY 注释
+//! 状态：⚠️ 已确认（非阻塞）
+//! 原因：多处 `slice.get_unchecked(col_idx)` 假设 col_idx < slice.len()，
+//!       调用方已通过 `if col_idx < slice.len()` 守卫，但未用 `// SAFETY:`
+//!       注释显式说明不变式，不利于后续审计。
+//! 修复方向：为每个 unsafe 块添加 SAFETY 注释，或改用 get() 让编译器推导。
 
 use crate::entity::FieldType;
 use crate::storage::bloom::FieldBloomFilters;

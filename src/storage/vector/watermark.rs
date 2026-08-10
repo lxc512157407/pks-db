@@ -57,6 +57,9 @@ pub struct VectorWatermark {
     watermarked_nodes: Vec<NodeId>,
     /// B104: 嵌入前记录的原始邻居对，用于验证时判断交换状态
     original_neighbor_pairs: HashMap<NodeId, (NodeId, NodeId)>,
+    /// 🟡-5 审计（已修复）：原 query_frequency 对每个被搜索的节点都永久记录，
+    /// 节点长期增删时 HashMap 不收缩。现 record_query 内加 MAX_QUERY_FREQUENCY_ENTRIES=100000
+    /// 上限，超出时清空重建，短期频率丢失不影响透明节点判定。
     query_frequency: HashMap<NodeId, u64>,
     /// M54: 持久化路径，用于跨进程重启恢复 original_neighbor_pairs
     state_path: Option<PathBuf>,
@@ -120,9 +123,18 @@ impl VectorWatermark {
     }
 
     /// 记录查询频率（在每次搜索时调用）
+    ///
+    /// 🟡-5 审计（已修复）：原 query_frequency 对每个被搜索的节点都永久记录，
+    /// 虽然理论上 bounded by HnswIndex.nodes.len()，但节点长期增删时 HashMap 不收缩。
+    /// 现加 MAX_QUERY_FREQUENCY_ENTRIES=100000 上限，超出时清空重建，
+    /// 短期频率丢失不影响透明节点判定（重新采样即可）。
     pub fn record_query(&mut self, node_id: NodeId) {
+        const MAX_QUERY_FREQUENCY_ENTRIES: usize = 100000;
         let count = self.query_frequency.entry(node_id).or_insert(0);
         *count = count.saturating_add(1);
+        if self.query_frequency.len() > MAX_QUERY_FREQUENCY_ENTRIES {
+            self.query_frequency.clear();
+        }
     }
 
     /// 识别透明节点（低查询频率、底层邻居 >= 3）

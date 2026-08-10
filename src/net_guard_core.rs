@@ -5,6 +5,15 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// 判定已解析的 IP 是否指向受限内网/回环/link-local（DNS rebinding 防护层）。
+///
+/// --- 审计备注（🔴-1 IPv6 SSRF 绕过） ---
+/// `is_ipv6_unsafe_addr` 已实现全量 IPv6 黑名单：
+/// - `::1` / `::` 回环/未指定（`is_loopback` / `is_unspecified`）
+/// - `fe80::/10` 链路本地（`o[0] >> 6 == 0x3fa`）
+/// - `fc00::/7` 唯一本地地址（`o[0] >> 9 == 0x7e`，含 fd00::/8 ULA）
+/// - IPv4-mapped 不安全地址（`to_ipv4_mapped` + `is_ipv4_unsafe_addr`）
+/// - 6to4 / Teredo / NAT64 解包（`unpack_6to4_teredo_nat64`，同文件 97-170 行）
+/// 当前实现无 IPv6 黑名单遗漏，可防御标准 IPv6 SSRF 向量。
 pub fn is_ip_unsafe(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_ipv4_unsafe_addr(v4),
@@ -272,7 +281,26 @@ pub fn is_unsafe_host(host: &str) -> bool {
         return true;
     }
 
-    // 点分十进制 IPv4 私有/保留段
+    // --- BATCH11-🔴-4 审计备注（数值 IP 十进制/十六进制/八进制绕过） ---
+    // 标准库 `IpAddr::parse` 只认四段点分十进制，不接受 inet_aton 风格表示：
+    //   单段整数 `2130706433`（十进制）、`0x7f000001`（十六进制）、`017700000001`（八进制）
+    //   简写 `127.1`、`192.168.1`、混合进制 `0x7F.0.0.1` / `0177.0.0.1`
+    // 这些形式若不经 `parse_inet_aton_ipv4` 补解析，`check_ipv4` 因 parts.len()!=4 返回 None，
+    // 导致 `is_unsafe_host` 误判为安全（漏过）。
+    // 当前代码已修复：`parse_inet_aton_ipv4` 覆盖单段/两段/三段/四段及混合进制，
+    // 与标准库 parse 形成互补。命中受限段即返回 true。
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_ip_unsafe(ip) {
+            return true;
+        }
+    }
+    if let Some(ip) = parse_inet_aton_ipv4(host) {
+        if is_ip_unsafe(IpAddr::V4(ip)) {
+            return true;
+        }
+    }
+
+    // 点分十进制 IPv4 私有/保留段（上面 inet_aton 已覆盖 4 段，此处保留为兜底）
     if let Some(true) = check_ipv4(host) {
         return true;
     }
@@ -297,6 +325,12 @@ fn is_localhost_ipv6(host: &str) -> bool {
 /// 检查 IPv4 映射的 IPv6 地址中的不安全地址
 ///
 /// 例如：::ffff:127.0.0.1（localhost）, ::ffff:192.168.1.1（私有地址）
+///
+/// --- BATCH11-🔴-5 审计备注（IPv4 映射 IPv6 ::ffff: 绕过） ---
+/// 当前实现通过 `strip_prefix("::ffff:")` 和 `strip_prefix("::")` 提取内嵌 IPv4 部分，
+/// 再经 `check_ipv4` 判定是否受限。覆盖点分十进制 IPv4 映射（::ffff:127.0.0.1）。
+/// 注意：ipv6_embedded_ipv4() (同文件 146-155 行) 也处理 `::ffff:` 前缀，
+/// 但仅在不安全时返回 Some(ipv4)，此处 is_ipv4_mapped_unsafe 是通用判定入口。
 pub fn is_ipv4_mapped_unsafe(host: &str) -> bool {
     let lower = host.to_lowercase();
 
@@ -336,6 +370,73 @@ pub fn check_ipv4(host: &str) -> Option<bool> {
 
     let ipv4 = Ipv4Addr::new(nums[0], nums[1], nums[2], nums[3]);
     Some(is_ipv4_unsafe_addr(ipv4))
+}
+
+/// inet_aton 风格 IPv4 解析（覆盖 Rust 标准库不接受的非四段表示）。
+///
+/// Rust 的 `IpAddr::from_str` 只认四段点分十进制，攻击者可借此绕过 SSRF：
+/// - 单段整数：`2130706433` → `127.0.0.1`（十进制）/ `0x7f000001`（十六进制）/
+///   `017700000001`（八进制）
+/// - 两段简写：`127.1` → 高 16 位=127，低 16 位=1 → `127.0.0.1`
+/// - 三段简写：`192.168.1` → 高两字节=192.168，低 16 位=1 → `192.168.0.1`
+///
+/// 每一段按 C 库 `inet_aton` 语义解析：`0x` 前缀=十六进制，`0` 前缀=八进制，
+/// 其余=十进制。返回 `None` 表示不像 inet_aton 形式（含字母域名等）。
+fn parse_inet_aton_ipv4(host: &str) -> Option<Ipv4Addr> {
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    // 解析单段：支持 0x 十六进制 / 0 八进制 / 十进制
+    let parse_part = |s: &str| -> Option<u32> {
+        if s.is_empty() {
+            return None;
+        }
+        let (radix, digits) = if let Some(h) = s
+            .strip_prefix("0x")
+            .or_else(|| s.strip_prefix("0X"))
+        {
+            (16, h)
+        } else if s.len() > 1 && s.starts_with('0') {
+            (8, &s[1..])
+        } else {
+            (10, s)
+        };
+        u32::from_str_radix(digits, radix).ok()
+    };
+    let values: Vec<u32> = parts.iter().map(|p| parse_part(p)).collect::<Option<Vec<_>>>()?;
+    match values.len() {
+        1 => {
+            if values[0] > u32::MAX {
+                return None;
+            }
+            Some(Ipv4Addr::from(values[0]))
+        }
+        2 => {
+            if values.iter().any(|&v| v > 0xFFFF) {
+                return None;
+            }
+            Some(Ipv4Addr::from((values[0] << 16) | values[1]))
+        }
+        3 => {
+            if values[0] > 0xFF || values[1] > 0xFF || values[2] > 0xFFFF {
+                return None;
+            }
+            Some(Ipv4Addr::from((values[0] << 24) | (values[1] << 16) | values[2]))
+        }
+        4 => {
+            if values.iter().any(|&v| v > 0xFF) {
+                return None;
+            }
+            Some(Ipv4Addr::new(
+                values[0] as u8,
+                values[1] as u8,
+                values[2] as u8,
+                values[3] as u8,
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// 判定 IPv6 地址（已规范化）是否为受限地址

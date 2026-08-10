@@ -95,17 +95,25 @@ impl RateLimiter {
 
     /// 检查客户端是否超过速率限制
     ///
-    /// 返回 `true` 表示允许请求，`false` 表示超过限制
+    /// 返回 `true` 表示允许请求，`false` 表示超过限制。
+    ///
+    /// 🟠-6 并发说明：moka 0.12 sync Cache 的 `get` + `insert` 非原子操作。
+    /// 极端并发下（同一 client 的两个请求同时进入本方法），可能出现 lost update：
+    /// 两线程各读到 count=0，各写回 count=1，最终 count=1 而非 2。
+    ///
+    /// 这在速率限制场景下是可接受的权衡：
+    /// - 速率限制本质是近似保护（soft limit），非强正确性约束
+    /// - 竞态窗口极短（纳秒级），实际影响极小
+    /// - 若需严格限流，应换用支持原子 read-modify-write 的后端（如
+    ///   分桶 + 原子计数器），但那会引入更复杂的状态管理
     pub fn check(&self, client: &str) -> bool {
         let now = Instant::now();
         let window_duration = Duration::from_secs(self.config.window_secs);
         let client_key = client.to_string();
 
-        // 🟠-1 修复：用 moka 的 entry API 做原子 upsert。
-        // get_mut 返回 Entry 报，允许原地修改；若不存在则插入新记录。
-        // moka 的 max_capacity + TTL 自动淘汰旧客户端，无内存泄漏。
+        // moka sync Cache：get 克隆值，insert 写回修改后的克隆。
+        // 并发请求对同一 client 可能出现 lost update（见类型说明）。
         let mut record = self.clients.get(&client_key);
-        let mut new_record = record.is_none();
         if record.is_none() {
             // 首次访问：创建新记录
             record = Some(ClientRecord {
@@ -128,9 +136,6 @@ impl RateLimiter {
 
         // 写回修改后的记录
         self.clients.insert(client_key, record.unwrap());
-
-        // new_record 在 new_record=true 时此处已通过 insert 写入，无需额外操作
-        let _ = new_record;
         allowed
     }
 

@@ -98,11 +98,15 @@ impl AdwinDetector {
     }
 
     /// 计算两个数的调和平均数
+    ///
+    /// BATCH10-🟡-1 修复：`2 * a * b` 在大数时可能溢出 u64，
+    /// 改用 `saturating_mul` 保证不 panic，溢出截断到 usize::MAX。
     fn harmonic_mean(a: usize, b: usize) -> usize {
         if a == 0 || b == 0 {
             return 0;
         }
-        2 * a * b / (a + b)
+        let two_usize = 2usize.saturating_mul(a);
+        two_usize.saturating_mul(b) / (a + b)
     }
 
     /// 返回检测到的漂移次数

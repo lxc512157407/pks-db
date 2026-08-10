@@ -1230,12 +1230,19 @@ impl ReplicationCoordinator {
     // ─── 选举支持方法（供 ElectionManager 调用）───
 
     /// 变为 Candidate，自增 term
+    ///
+    /// 🔴-1 修复（batch 07 审计）：更新 `current_term` + `voted_for` 后立即
+    /// `persist_state()`。若节点在此后 crash，重启会丢失本轮投票记录——
+    /// 两个候选人各自只拿到 1 票（自己），但都以为已有 1/2 票，可能同时认为
+    /// 自己当选，违反 Raft 最多一个 Leader 的保证。
     pub fn become_candidate(&self, new_term: u64) {
         let mut inner = self.inner.lock();
         inner.current_term = new_term;
         inner.role = NodeRole::Candidate;
         inner.voted_for = Some(self.config.read().local_id); // 投自己
         inner.known_leader = None;
+        drop(inner);
+        self.persist_state();
     }
 
     /// 变为 Leader
@@ -1329,6 +1336,14 @@ impl ReplicationCoordinator {
             inner.current_term = term;
             inner.voted_for = None;
             inner.role = NodeRole::Follower;
+            // 🔴-2 修复（batch 07 审计）：term 更新后立即持久化。
+            // 若后续 log_up_to_date 检查失败提前返回 false，或 voted_for 检查失败，
+            // 此处的 term 提升不会被 persist_state() 覆盖（后者仅在 granted=true 时调用）。
+            // 不持久化的后果：crash 后重启的节点 term 回退到旧值，可能接受过时 Leader
+            // 的 AppendEntries（该 Leader 已在本更高 term 当选，其旧 term 条目应被拒绝）。
+            drop(inner);
+            self.persist_state();
+            inner = self.inner.lock(); // persist_state 释放了锁，重新获取以继续 voted_for 检查
         }
 
         let log_up_to_date = (cand_last_term, cand_last_index) >= (my_last_term, my_last_index);

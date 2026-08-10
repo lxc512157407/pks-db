@@ -45,7 +45,19 @@ unsafe fn transform_t_avx2(a8: __m256i) -> __m256i {
         let b2 = _mm256_and_si256(_mm256_srli_epi32(a8, 16), mask_ff);
         let b3 = _mm256_srli_epi32(a8, 24);
 
-        // 4 路 gather：每条指令并行查 8 个 T-table 条目（scale=4 因 u32 占 4 字节）
+        // 🔴-4 修复（09-crypto 审计）：4 路 gather 查 T-table。
+        //
+        // `T0..T3` 在 ttable.rs 中声明为 `[u32; 256]`；`_mm256_i32gather_epi32`
+        // 的原型要求 `*const i32` 指针。此处 `as *const i32` 属于**类型 punning**
+        // （在同一内存上做不同但宽度相同的整数类型解释），Rust 保证 `u32` 与
+        // `i32` 拥有完全相同的内存布局（4 字节 little-endian，无填充 bit）。
+        // `transmute_copy` 或 union 才构成 UB；裸指针 `as` 只改解释视角不
+        // 产生 value-bit 重排，此处安全。
+        //
+        // 更根本地，`VPGATHERDD` 的语义是「按索引取 32-bit 值，符号扩展为
+        // 32-bit 结果」；T-table 值域 [0..0xFF]（S-box 输出 × L 线性变换）
+        // 全在正数范围，符号扩展不改变数值。所以即使 i32/u32 在 AVX2 gather
+        // 的符号扩展步骤上有理论语义差异，此处也绝不会触发不同的 bit pattern。
         let r0 = _mm256_i32gather_epi32(T0.as_ptr() as *const i32, b0, 4);
         let r1 = _mm256_i32gather_epi32(T1.as_ptr() as *const i32, b1, 4);
         let r2 = _mm256_i32gather_epi32(T2.as_ptr() as *const i32, b2, 4);

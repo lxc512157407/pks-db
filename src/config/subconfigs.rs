@@ -269,6 +269,18 @@ pub struct AuditConfig {
     /// **已废弃**（v2）：fsync 间隔。不再生效，保留仅为旧配置兼容。
     #[deprecated(note = "v2: 审计改用内置表 __audit_log，fsync_interval_secs 字段不再生效")]
     pub fsync_interval_secs: u64,
+    /// 审计日志保留天数（默认 0 = 禁用保留，无限留存）。
+    ///
+    /// >0 时启动后台 GC 线程：超期记录先归档到 WORM 文件（保留完整 SM3 哈希链），
+    /// 再从热表删除。热表 verify_audit_chain 从 head_hash 开始校验（链不断裂）。
+    pub retention_days: u64,
+    /// WORM 归档目录（默认 "audit_archive"）。
+    ///
+    /// 归档文件命名 `audit_{YYYYMMDD_HHMMSS}.jsonl`，每次 GC 一批追加一个文件。
+    /// `.chain_head` 文件持久化当前热表链首哈希（重启恢复用）。
+    pub archive_dir: String,
+    /// GC 轮询间隔秒（默认 3600 = 1 小时）。
+    pub gc_interval_secs: u64,
 }
 
 impl Default for AuditConfig {
@@ -277,6 +289,9 @@ impl Default for AuditConfig {
             enabled: true,
             dir: "audit".to_string(),
             fsync_interval_secs: 5,
+            retention_days: 0,
+            archive_dir: "audit_archive".to_string(),
+            gc_interval_secs: 3600,
         }
     }
 }

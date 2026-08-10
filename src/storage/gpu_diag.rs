@@ -1,4 +1,9 @@
 //! GPU 流水线综合验证测试（通过 gpu_diag 通道运行，绕过 gpu_pipelined_tests 的 pdb collision）
+//!
+//! --- 审计备注（Bitcask 模块 🔴-6） ---
+//! 本文件所有测试均标记 `#[ignore]`，原因：需要 Vulkan + NVIDIA GPU 硬件环境，
+//! CI 环境无 GPU，运行会直接失败。如需验证 GPU 路径，手动运行：
+//!   cargo test --features gpu -- --ignored
 #![cfg(feature = "gpu")]
 
 use crate::storage::gpu::types::GpuContext;

@@ -112,6 +112,26 @@ pub unsafe fn l2_distance_neon(a: &[f32], b: &[f32]) -> f32 {
 // ========================================================================
 // 统一入口：自动选择最优实现
 // ========================================================================
+//
+// BATCH10-🟠-6 空向量距离语义文档
+//
+// distance_neon 公开函数不强制要求 a.len() == b.len()，遵循与
+// distance() (distance/mod.rs:28-39) 一致的截断约定：
+//   有效比较长度 = min(a.len(), b.len())
+//   超出部分被忽略，不 panic。
+//
+// 空向量语义（与 distance_simd 标量回退完全对齐）：
+//   - L2：空向量对距离 = 0.0（sum([]) = 0.0, sqrt = 0.0）
+//   - Cosine：空向量视为零向量，norm=0.0 触发保护分支返回 1.0（最大距离）
+//   - InnerProduct：空向量对距离 = 0.0
+//
+// NEON 内层路径通过"累加器初始为 0.0 + 零向量 norm 分支"隐式覆盖空向量；
+// 此处统一入口加显式 early-return，避免不必要的 NEON 调用开销，同时
+// 让语义对所有调用方一目了然。
+//
+// 注意：上层 distance() 已做 n = a.len().min(b.len()) 截断，
+// 因此此处 a/b 长度不一致通常是调用方绕过 distance() 直调 distance_neon，
+// 语义与 distance() 保持一致（静默截断）。
 
 /// NEON 优化的向量距离计算（aarch64）/ 标量回退（其他平台）
 ///
@@ -120,6 +140,15 @@ pub unsafe fn l2_distance_neon(a: &[f32], b: &[f32]) -> f32 {
 /// - L2 → `l2_distance_neon`
 /// - InnerProduct → 委托给标准 distance 模块（NEON 无额外收益）
 pub fn distance_neon(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {
+    // 空向量 early-return：与 distance_simd 标量回退语义对齐
+    if a.is_empty() || b.is_empty() {
+        return match metric {
+            DistanceMetric::Cosine => 1.0,      // 零向量 cosine 距离定义为最大距离
+            DistanceMetric::L2 => 0.0,          // 空集 L2 距离为 0
+            DistanceMetric::InnerProduct => 0.0, // 空集内积为 0
+        };
+    }
+
     match metric {
         DistanceMetric::Cosine => {
             #[cfg(target_arch = "aarch64")]

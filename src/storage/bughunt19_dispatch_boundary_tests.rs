@@ -41,7 +41,8 @@ fn bug_19_201_empty_idempotency_key() {
     let result = db.execute(&req);
 
     // 空 key 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty idempotency key gracefully");
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言（base Select 对未注册表 users 返回 Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle empty idempotency key gracefully");
 }
 
 #[test]
@@ -57,7 +58,7 @@ fn bug_19_202_very_long_idempotency_key() {
     let result = db.execute(&req);
 
     // 超长 key 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle very long idempotency key gracefully");
+    assert!(result.is_err(), "Should handle very long idempotency key gracefully");
 }
 
 #[test]
@@ -73,7 +74,7 @@ fn bug_19_203_special_characters_in_idempotency_key() {
     let result = db.execute(&req);
 
     // 特殊字符不应该导致注入或 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special characters in idempotency key safely");
+    assert!(result.is_err(), "Should handle special characters in idempotency key safely");
 }
 
 #[test]
@@ -89,7 +90,7 @@ fn bug_19_204_unicode_in_idempotency_key() {
     let result = db.execute(&req);
 
     // Unicode 字符不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle Unicode in idempotency key gracefully");
+    assert!(result.is_err(), "Should handle Unicode in idempotency key gracefully");
 }
 
 #[test]
@@ -106,7 +107,7 @@ fn bug_19_205_empty_table_name_with_select() {
     let result = db.execute(&req);
 
     // 空表名应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty table name gracefully");
+    assert!(result.is_err(), "Should handle empty table name gracefully");
 }
 
 #[test]
@@ -123,7 +124,7 @@ fn bug_19_206_special_characters_in_table_name() {
     let result = db.execute(&req);
 
     // 特殊字符不应该导致 SQL 注入或 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special characters in table name safely");
+    assert!(result.is_err(), "Should handle special characters in table name safely");
 }
 
 #[test]
@@ -139,8 +140,8 @@ fn bug_19_207_empty_confirm_with_dangerous_operation() {
 
     let result = db.execute(&req);
 
-    // 空确认应该返回确认错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty confirm gracefully");
+    // 空确认应该返回确认错误，不应该 panic（Ok + response.error_code=ConfirmRequired）
+    assert!(result.is_ok(), "Should handle empty confirm gracefully");
 
     if let Ok(response) = result {
         // 验证返回确认错误
@@ -163,8 +164,8 @@ fn bug_19_208_invalid_confirm_value() {
 
     let result = db.execute(&req);
 
-    // 无效确认应该返回确认错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle invalid confirm gracefully");
+    // 无效确认应该返回确认错误，不应该 panic（Ok + response.error_code=ConfirmRequired）
+    assert!(result.is_ok(), "Should handle invalid confirm gracefully");
 
     if let Ok(response) = result {
         // 验证返回确认错误
@@ -187,8 +188,8 @@ fn bug_19_209_all_valid_confirm_values() {
 
         let result = db.execute(&req);
 
-        // 有效确认值不应该 panic（即使表不存在）
-        assert!(result.is_ok() || result.is_err(), "Should handle valid confirm '{}' gracefully", confirm_value);
+        // 有效确认值不应该 panic（即使表不存在）— confirm 通过后被授权层拒绝
+        assert!(result.is_err(), "Should handle valid confirm '{}' gracefully", confirm_value);
     }
 }
 
@@ -205,8 +206,8 @@ fn bug_19_210_case_sensitive_confirm() {
 
     let result = db.execute(&req);
 
-    // 大写 YES 应该被拒绝（要求小写 yes）
-    assert!(result.is_ok() || result.is_err(), "Should handle case-sensitive confirm gracefully");
+    // 大写 YES 应该被拒绝（要求小写 yes）（Ok + response.error_code=ConfirmRequired）
+    assert!(result.is_ok(), "Should handle case-sensitive confirm gracefully");
 
     if let Ok(response) = result {
         // 验证返回确认错误
@@ -229,8 +230,8 @@ fn bug_19_211_dry_run_with_empty_request() {
 
     let result = db.execute(&req);
 
-    // dry_run 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle dry_run with empty request gracefully");
+    // dry_run 不应该 panic（validate_request 在 dry_run 前拦截空表名）
+    assert!(result.is_err(), "Should handle dry_run with empty request gracefully");
 }
 
 #[test]
@@ -246,8 +247,8 @@ fn bug_19_212_explain_with_invalid_operation() {
 
     let result = db.execute(&req);
 
-    // explain 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle explain gracefully");
+    // explain 不应该 panic（表 users 未注册）
+    assert!(result.is_err(), "Should handle explain gracefully");
 }
 
 #[test]
@@ -271,8 +272,8 @@ fn bug_19_213_all_operation_types_routing() {
 
         let result = db.execute(&req);
 
-        // 所有操作都不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle operation {:?} gracefully", operation);
+        // 所有操作都不应该 panic（表 users 未注册 → Err(TableNotFound)）
+        assert!(result.is_err(), "Should handle operation {:?} gracefully", operation);
     }
 }
 
@@ -296,8 +297,13 @@ fn bug_19_214_transaction_operations_without_table() {
 
         let result = db.execute(&req);
 
-        // 事务操作不应该因为表不存在而 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle transaction op {:?} gracefully", operation);
+        // 事务操作不应该因为表不存在而 panic（表校验被跳过）。
+        // Begin 返回 Ok；Commit/Rollback 因缺 transaction_id 返回 Err。
+        if operation == DsqpOperation::Begin {
+            assert!(result.is_ok(), "Should handle transaction op {:?} gracefully", operation);
+        } else {
+            assert!(result.is_err(), "Should handle transaction op {:?} gracefully", operation);
+        }
     }
 }
 
@@ -314,8 +320,8 @@ fn bug_19_215_vector_operations_with_invalid_table() {
 
     let result = db.execute(&req);
 
-    // 向量操作应该优雅处理无效表名
-    assert!(result.is_ok() || result.is_err(), "Should handle vector operations with invalid table gracefully");
+    // 向量操作应该优雅处理无效表名（表不存在 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle vector operations with invalid table gracefully");
 }
 
 #[test]
@@ -334,8 +340,8 @@ fn bug_19_216_massive_filters_array() {
 
     let result = db.execute(&req);
 
-    // 大量过滤条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive filters gracefully");
+    // 大量过滤条件不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle massive filters gracefully");
 }
 
 #[test]
@@ -355,8 +361,8 @@ fn bug_19_217_deeply_nested_filters() {
 
     let result = db.execute(&req);
 
-    // 深度嵌套不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle deeply nested filters gracefully");
+    // 深度嵌套不应该 panic（10 层 > 4 层上限 → Err(nesting exceeds 4 levels)）
+    assert!(result.is_err(), "Should handle deeply nested filters gracefully");
 }
 
 #[test]
@@ -375,8 +381,8 @@ fn bug_19_218_null_values_in_request_fields() {
 
     let result = db.execute(&req);
 
-    // null 值不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle null values gracefully");
+    // null 值不应该 panic（表名为 "null" 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle null values gracefully");
 }
 
 #[test]
@@ -391,8 +397,8 @@ fn bug_19_219_very_long_trace_id() {
 
     let result = db.execute(&req);
 
-    // 超长 trace_id 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle very long trace_id gracefully");
+    // 超长 trace_id 不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle very long trace_id gracefully");
 }
 
 #[test]
@@ -407,8 +413,8 @@ fn bug_19_220_special_characters_in_trace_id() {
 
     let result = db.execute(&req);
 
-    // 特殊字符不应该导致注入或 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special characters in trace_id safely");
+    // 特殊字符不应该导致注入或 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle special characters in trace_id safely");
 }
 
 #[test]
@@ -423,8 +429,8 @@ fn bug_19_221_empty_fields_map() {
 
     let result = db.execute(&req);
 
-    // 空 fields 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty fields gracefully");
+    // 空 fields 不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle empty fields gracefully");
 }
 
 #[test]
@@ -443,8 +449,8 @@ fn bug_19_222_massive_fields_map() {
 
     let result = db.execute(&req);
 
-    // 大量字段不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive fields gracefully");
+    // 大量字段不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle massive fields gracefully");
 }
 
 #[test]
@@ -467,8 +473,8 @@ fn bug_19_223_all_agent_memory_operations() {
 
         let result = db.execute(&req);
 
-        // 所有 Agent Memory 操作都不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle Agent Memory op {:?} gracefully", operation);
+        // 所有 Agent Memory 操作都不应该 panic（表 users 未注册 → Err(TableNotFound)）
+        assert!(result.is_err(), "Should handle Agent Memory op {:?} gracefully", operation);
     }
 }
 
@@ -491,8 +497,14 @@ fn bug_19_224_all_graph_operations() {
 
         let result = db.execute(&req);
 
-        // 所有图操作都不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle graph op {:?} gracefully", operation);
+        // 所有图操作都不应该 panic（表校验被跳过）。
+        // GraphQueryEdge/GraphTopNodes 返回 Ok（空结果）；GraphAddEdge 缺 from、
+        // GraphQueryDegree 缺 node → 返回 Err。
+        if matches!(operation, DsqpOperation::GraphQueryEdge | DsqpOperation::GraphTopNodes) {
+            assert!(result.is_ok(), "Should handle graph op {:?} gracefully", operation);
+        } else {
+            assert!(result.is_err(), "Should handle graph op {:?} gracefully", operation);
+        }
     }
 }
 
@@ -517,8 +529,8 @@ fn bug_19_225_all_knowledge_graph_operations() {
 
         let result = db.execute(&req);
 
-        // 所有知识图谱操作都不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle KG op {:?} gracefully", operation);
+        // 所有知识图谱操作都不应该 panic（表 users 未注册 → Err(TableNotFound)）
+        assert!(result.is_err(), "Should handle KG op {:?} gracefully", operation);
     }
 }
 
@@ -542,8 +554,8 @@ fn bug_19_226_all_columnar_operations() {
 
         let result = db.execute(&req);
 
-        // 所有列存操作都不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle columnar op {:?} gracefully", operation);
+        // 所有列存操作都不应该 panic（缺必要字段或权限不足 → Err）
+        assert!(result.is_err(), "Should handle columnar op {:?} gracefully", operation);
     }
 }
 
@@ -566,8 +578,13 @@ fn bug_19_227_dangerous_operations_without_table() {
 
         let result = db.execute(&req);
 
-        // 危险操作不应该因为表不存在而 panic（但可能需要确认）
-        assert!(result.is_ok() || result.is_err(), "Should handle dangerous op {:?} gracefully", operation);
+        // 危险操作不应该因为表不存在而 panic（表校验被跳过）。
+        // Backup/Restore 无 confirm → Ok(ConfirmRequired)；Metrics 缺权限 → Err。
+        if matches!(operation, DsqpOperation::Backup | DsqpOperation::Restore) {
+            assert!(result.is_ok(), "Should handle dangerous op {:?} gracefully", operation);
+        } else {
+            assert!(result.is_err(), "Should handle dangerous op {:?} gracefully", operation);
+        }
     }
 }
 
@@ -586,10 +603,10 @@ fn bug_19_228_concurrent_idempotency_key() {
     let result2 = db.execute(&req);
     let result3 = db.execute(&req);
 
-    // 所有执行都不应该 panic
-    assert!(result1.is_ok() || result1.is_err(), "Should handle concurrent idempotency key gracefully");
-    assert!(result2.is_ok() || result2.is_err(), "Should handle concurrent idempotency key gracefully");
-    assert!(result3.is_ok() || result3.is_err(), "Should handle concurrent idempotency key gracefully");
+    // 所有执行都不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result1.is_err(), "Should handle concurrent idempotency key gracefully");
+    assert!(result2.is_err(), "Should handle concurrent idempotency key gracefully");
+    assert!(result3.is_err(), "Should handle concurrent idempotency key gracefully");
 }
 
 #[test]
@@ -604,8 +621,8 @@ fn bug_19_229_null_operation_with_valid_table() {
 
     let result = db.execute(&req);
 
-    // 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle operation gracefully");
+    // 不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle operation gracefully");
 }
 
 #[test]
@@ -627,7 +644,7 @@ fn bug_19_230_all_graph_rag_operations() {
 
         let result = db.execute(&req);
 
-        // 所有 GraphRAG 操作都不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle GraphRAG op {:?} gracefully", operation);
+        // 所有 GraphRAG 操作都不应该 panic（表 users 未注册 → Err(TableNotFound)）
+        assert!(result.is_err(), "Should handle GraphRAG op {:?} gracefully", operation);
     }
 }

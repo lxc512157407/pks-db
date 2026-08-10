@@ -81,11 +81,10 @@ fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
     let spki_inner = der_sequence_content(der)
         .ok_or_else(|| PksError::ValidationError("SPKI: 无法解析 SEQUENCE 头部".into()))?;
 
-    // 🟠-1 修复（09-crypto 审计）：解析 AlgorithmIdentifier 并验证 OID == SM2_OID_DER。
-    //
-    // 原代码用 `skip_der_field` 直接跳过 AlgorithmIdentifier，从不比较 OID，
-    // 导致 RSA/EC-P256/Ed25519 的 SPKI PEM 被当作 SM2 公钥接受（跨算法密钥混淆）。
-    // 反证尝试：❌ skip_der_field 完全跳过，OID 字节从未被读取。
+    // 🟠-1 + 🔴-3 修复（09-crypto 审计）：解析 AlgorithmIdentifier 并验证：
+    //   1. OID == SM2_OID_DER（🟠-1：防止 RSA/P256/Ed25519 公钥混淆）
+    //   2. parameters 字段为 NULL 或缺省（🔴-3：防止跨曲线参数注入）
+    // 两项校验均在共享 helper `parse_algorithm_identifier` 中完成。
     let (algo_end, oid_tlv) = parse_algorithm_identifier(spki_inner, 0)
         .ok_or_else(|| PksError::ValidationError("SPKI: AlgorithmIdentifier 解析失败".into()))?;
     if oid_tlv != SM2_OID_DER {

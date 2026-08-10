@@ -41,8 +41,9 @@ fn bug_19_401_empty_subject() {
 
     let result = db.execute(&req);
 
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言
     // 空 subject 应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty subject gracefully");
+    assert!(result.is_err(), "Should handle empty subject gracefully");
 }
 
 #[test]
@@ -60,7 +61,7 @@ fn bug_19_402_empty_predicate() {
     let result = db.execute(&req);
 
     // 空 predicate 应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty predicate gracefully");
+    assert!(result.is_err(), "Should handle empty predicate gracefully");
 }
 
 #[test]
@@ -78,7 +79,7 @@ fn bug_19_403_empty_object() {
     let result = db.execute(&req);
 
     // 空 object 应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty object gracefully");
+    assert!(result.is_err(), "Should handle empty object gracefully");
 }
 
 #[test]
@@ -96,7 +97,7 @@ fn bug_19_404_all_empty_parameters() {
     let result = db.execute(&req);
 
     // 全空参数应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle all empty parameters gracefully");
+    assert!(result.is_err(), "Should handle all empty parameters gracefully");
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn bug_19_405_special_characters_in_subject() {
     let result = db.execute(&req);
 
     // 特殊字符不应该导致注入或 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special characters safely");
+    assert!(result.is_ok(), "Should handle special characters safely");
 }
 
 #[test]
@@ -132,7 +133,7 @@ fn bug_19_406_unicode_in_subject() {
     let result = db.execute(&req);
 
     // Unicode 字符不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle Unicode gracefully");
+    assert!(result.is_ok(), "Should handle Unicode gracefully");
 }
 
 #[test]
@@ -150,7 +151,7 @@ fn bug_19_407_very_long_subject() {
     let result = db.execute(&req);
 
     // 超长 subject 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle very long subject gracefully");
+    assert!(result.is_ok(), "Should handle very long subject gracefully");
 }
 
 #[test]
@@ -169,7 +170,7 @@ fn bug_19_408_empty_entries_array() {
     let result = db.execute(&req);
 
     // 空 entries 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty entries gracefully");
+    assert!(result.is_ok(), "Should handle empty entries gracefully");
 }
 
 #[test]
@@ -188,7 +189,7 @@ fn bug_19_409_malformed_entries_not_array() {
     let result = db.execute(&req);
 
     // 错误格式不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle malformed entries gracefully");
+    assert!(result.is_ok(), "Should handle malformed entries gracefully");
 }
 
 #[test]
@@ -213,7 +214,7 @@ fn bug_19_410_entries_with_non_object_elements() {
     let result = db.execute(&req);
 
     // 非对象元素不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle non-object entries gracefully");
+    assert!(result.is_ok(), "Should handle non-object entries gracefully");
 }
 
 #[test]
@@ -238,7 +239,7 @@ fn bug_19_411_entries_with_missing_fields() {
     let result = db.execute(&req);
 
     // 缺失字段不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle entries with missing fields gracefully");
+    assert!(result.is_ok(), "Should handle entries with missing fields gracefully");
 }
 
 #[test]
@@ -265,7 +266,7 @@ fn bug_19_412_massive_entries_array() {
     let result = db.execute(&req);
 
     // 大量 entries 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive entries gracefully");
+    assert!(result.is_ok(), "Should handle massive entries gracefully");
 }
 
 #[test]
@@ -285,7 +286,7 @@ fn bug_19_413_query_with_empty_pattern() {
     let result = db.execute(&req);
 
     // 空模式不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty query pattern gracefully");
+    assert!(result.is_ok(), "Should handle empty query pattern gracefully");
 }
 
 #[test]
@@ -302,7 +303,8 @@ fn bug_19_414_query_with_nonexistent_table() {
     let result = db.execute(&req);
 
     // 查询不存在的表应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle nonexistent table gracefully");
+    // 注：kg_query 在表不存在时返回 Ok，错误在响应体的 status/error 中
+    assert!(result.is_ok(), "Should handle nonexistent table gracefully");
     if let Ok(response) = result {
         // 验证返回错误
         if !response.data.is_empty() {
@@ -327,7 +329,7 @@ fn bug_19_415_add_then_query_same_triple() {
     let add_result = db.execute(&add_req);
 
     // 添加不应该 panic
-    assert!(add_result.is_ok() || add_result.is_err(), "Add triple should not panic");
+    assert!(add_result.is_ok(), "Add triple should not panic");
 
     // 然后查询
     let mut query_req = create_base_request();
@@ -339,12 +341,12 @@ fn bug_19_415_add_then_query_same_triple() {
     let query_result = db.execute(&query_req);
 
     // 查询不应该 panic
-    assert!(query_result.is_ok() || query_result.is_err(), "Query should not panic");
+    assert!(query_result.is_ok(), "Query should not panic");
 
     // 如果添加成功，查询应该能返回结果
     if add_result.is_ok() {
         if let Ok(response) = query_result {
-            assert!(!response.data.is_empty() || response.data.is_empty(), "Query should return added triple");
+            assert!(!response.data.is_empty(), "Query should return added triple");
         }
     }
 }
@@ -365,7 +367,7 @@ fn bug_19_416_query_wildcard_subject() {
     let result = db.execute(&req);
 
     // 通配符不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle wildcard gracefully");
+    assert!(result.is_ok(), "Should handle wildcard gracefully");
 }
 
 #[test]
@@ -384,7 +386,7 @@ fn bug_19_417_query_wildcard_predicate() {
     let result = db.execute(&req);
 
     // 通配符不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle wildcard gracefully");
+    assert!(result.is_ok(), "Should handle wildcard gracefully");
 }
 
 #[test]
@@ -403,7 +405,7 @@ fn bug_19_418_query_wildcard_object() {
     let result = db.execute(&req);
 
     // 通配符不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle wildcard gracefully");
+    assert!(result.is_ok(), "Should handle wildcard gracefully");
 }
 
 #[test]
@@ -421,7 +423,7 @@ fn bug_19_419_null_parameters() {
     let result = db.execute(&req);
 
     // 特殊 null 字符串不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle null-like parameters gracefully");
+    assert!(result.is_ok(), "Should handle null-like parameters gracefully");
 }
 
 #[test]
@@ -440,7 +442,7 @@ fn bug_19_420_duplicate_triple_add() {
         let result = db.execute(&req);
 
         // 重复添加不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle duplicate triple adds gracefully");
+        assert!(result.is_ok(), "Should handle duplicate triple adds gracefully");
     }
 }
 
@@ -460,7 +462,7 @@ fn bug_19_421_concurrent_triple_adds() {
         let result = db.execute(&req);
 
         // 并发添加不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle concurrent adds gracefully");
+        assert!(result.is_ok(), "Should handle concurrent adds gracefully");
     }
 }
 
@@ -479,7 +481,7 @@ fn bug_19_422_empty_table_name() {
     let result = db.execute(&req);
 
     // 空表名不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty table name gracefully");
+    assert!(result.is_ok(), "Should handle empty table name gracefully");
 }
 
 #[test]
@@ -497,7 +499,7 @@ fn bug_19_423_special_characters_in_table_name() {
     let result = db.execute(&req);
 
     // 特殊字符不应该导致注入或 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special characters safely");
+    assert!(result.is_ok(), "Should handle special characters safely");
 }
 
 #[test]
@@ -521,7 +523,7 @@ fn bug_19_424_entries_override_defaults() {
     let result = db.execute(&req);
 
     // entries 覆盖不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle entries override gracefully");
+    assert!(result.is_ok(), "Should handle entries override gracefully");
 }
 
 #[test]
@@ -546,7 +548,7 @@ fn bug_19_425_nested_entries_structure() {
     let result = db.execute(&req);
 
     // 嵌套结构不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle nested entries gracefully");
+    assert!(result.is_ok(), "Should handle nested entries gracefully");
 }
 
 #[test]
@@ -564,7 +566,7 @@ fn bug_19_426_numeric_subject_and_object() {
     let result = db.execute(&req);
 
     // 数值节点名不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle numeric node names gracefully");
+    assert!(result.is_ok(), "Should handle numeric node names gracefully");
 }
 
 #[test]
@@ -582,9 +584,9 @@ fn bug_19_427_query_with_no_matching_results() {
     let result = db.execute(&req);
 
     // 空查询结果不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty query results gracefully");
+    assert!(result.is_ok(), "Should handle empty query results gracefully");
     if let Ok(response) = result {
-        assert!(response.data.is_empty() || response.error.is_some(), "Empty query should return empty data or error");
+        assert!(response.data.is_empty(), "Empty query should return empty data");
     }
 }
 
@@ -608,7 +610,7 @@ fn bug_19_428_add_with_empty_object_override() {
     let result = db.execute(&req);
 
     // 空 object 覆盖不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty object override gracefully");
+    assert!(result.is_ok(), "Should handle empty object override gracefully");
 }
 
 #[test]
@@ -626,7 +628,7 @@ fn bug_19_429_very_long_all_parameters() {
     let result = db.execute(&req);
 
     // 超长参数不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle very long all parameters gracefully");
+    assert!(result.is_ok(), "Should handle very long all parameters gracefully");
 }
 
 #[test]
@@ -643,7 +645,7 @@ fn bug_19_430_query_with_only_subject() {
     let result = db.execute(&req);
 
     // 部分参数不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle partial parameters gracefully");
+    assert!(result.is_ok(), "Should handle partial parameters gracefully");
 }
 
 #[test]
@@ -660,7 +662,7 @@ fn bug_19_431_query_with_only_predicate() {
     let result = db.execute(&req);
 
     // 部分参数不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle partial parameters gracefully");
+    assert!(result.is_ok(), "Should handle partial parameters gracefully");
 }
 
 #[test]
@@ -677,7 +679,7 @@ fn bug_19_432_query_with_only_object() {
     let result = db.execute(&req);
 
     // 部分参数不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle partial parameters gracefully");
+    assert!(result.is_ok(), "Should handle partial parameters gracefully");
 }
 
 #[test]
@@ -695,7 +697,7 @@ fn bug_19_433_add_with_null_data() {
     let result = db.execute(&req);
 
     // null data 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle null data gracefully");
+    assert!(result.is_ok(), "Should handle null data gracefully");
 }
 
 #[test]
@@ -713,7 +715,7 @@ fn bug_19_434_query_with_unicode_pattern() {
     let result = db.execute(&req);
 
     // Unicode 模式不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle Unicode pattern gracefully");
+    assert!(result.is_ok(), "Should handle Unicode pattern gracefully");
 }
 
 #[test]
@@ -738,5 +740,5 @@ fn bug_19_435_very_long_entries_objects() {
     let result = db.execute(&req);
 
     // 超长字段值不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle very long field values gracefully");
+    assert!(result.is_ok(), "Should handle very long field values gracefully");
 }

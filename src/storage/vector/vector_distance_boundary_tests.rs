@@ -7,6 +7,15 @@
 //!
 //! 已有覆盖（storage_vector_distance_neon_coverage_tests.rs）聚焦正常路径；
 //! 本文件聚焦边界与异常：dim=0、长度不匹配、自身距离、零向量保护、MAX f32。
+//!
+//! --- 审计备注（🟡-4 测试文件重复） ---
+//! 本文件与 storage/distance_neon_bug_hunting_tests.rs 存在大量重复边界用例
+//!（空向量、零向量、长度不匹配、特殊浮点值），两者独立维护易导致：
+//!   a) 同一边界条件在一处修复后另一处陈旧失效
+//!   b) CI 运行时间被重复用例线性放大
+//! 建议合并去重：以本文件为"官方边界测试"单一入口，将 bug_hunting_tests.rs
+//! 中有价值的边界断言迁移过来后标记 deprecated，避免双份维护。
+//! 当前状态：未合并（保持现状，仅记录审计发现）。
 
 use crate::storage::vector::{DistanceMetric, distance, distance_neon, normalize};
 use proptest::prelude::*;

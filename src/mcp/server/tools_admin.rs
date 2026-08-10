@@ -133,6 +133,13 @@ impl super::McpServer {
             .ok_or("missing 'action' field. Expected: backup|restore")?;
         let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
 
+        // 🟠-2 修复（batch 12 审计）：backup/restore 路径必须在 MCP 层做第一次校验，
+        // 防止恶意路径遍历（如 "../../../etc/passwd"）绕过后续执行器逻辑。
+        // validate_backup_path 会拒绝 .. / 绝对路径 / null 字节 + 强制 .pksb 扩展名。
+        if matches!(action, "backup" | "restore") {
+            crate::protocol::validate::validate_backup_path(path).map_err(|e| e.to_string())?;
+        }
+
         let operation = match action {
             "backup" => DsqpOperation::Backup,
             "restore" => DsqpOperation::Restore,

@@ -202,13 +202,10 @@ impl RegionManager {
 
     /// 批量更新 region meta：一次写锁，无逐行 decode/JSON 反序列化
     ///
-    /// 内存模式下完全跳过（封存时重建），避免 16 线程竞争全局 metas 写锁。
+    /// 内存模式下仅更新 record_count（封存时重建 zone map / field stats），
+    /// 避免 16 线程竞争全局 metas 写锁 + JSON 反序列化开销。
     /// 磁盘模式下一次锁更新 record_count + file_size。
     fn update_region_meta_batch(&self, region_id: u16, count: usize, file_size: u64) {
-        // 内存模式：完全跳过 meta 更新，record_count 由 NamespaceRuntime 维护
-        if self.memory {
-            return;
-        }
         let mut metas = self.metas.write();
         let meta = metas.entry(region_id).or_insert_with(|| {
             super::super::types::RegionMeta::new(
@@ -217,6 +214,11 @@ impl RegionManager {
                 file_size,
             )
         });
+        // BATCH13-🔴-4: 内存模式也必须累加 record_count。
+        // 原实现 `if self.memory { return; }` 导致批量插入的 record_count 永远为 0，
+        // 而单条插入（append → update_region_meta）又会累加，同表混用两种写入方式时
+        // meta.record_count 小于真实行数。Zone map / field stats 在内存模式下
+        // 由封存逻辑重建，但 record_count 是运行时统计，必须实时更新。
         meta.file_size = file_size;
         meta.record_count += count as u64;
     }

@@ -165,21 +165,23 @@ impl GnnRagRetriever {
         let mut scored: Vec<(u64, f32)> = self
             .node_embeddings
             .iter()
-            .map(|(&id, emb)| {
-                // B103: 余弦相似度维度一致性校验
+            .filter_map(|(&id, emb)| {
+                // BATCH16-🔴-9: 审计报告指出维度不匹配时相似度置 0 但重要性仍相乘，
+                // 导致高重要性节点错误排名靠前。经源码核验：确实如此。
+                // 修复：维度不匹配时通过 filter_map 跳过该节点（返回 None），不加入结果集。
                 let sim = if query.len() != emb.len() {
                     tracing::warn!(
                         id,
                         query_dim = query.len(),
                         emb_dim = emb.len(),
-                        "B103: 查询向量与节点嵌入维度不匹配，相似度置 0.0"
+                        "BATCH16-🔴-9: 查询向量与节点嵌入维度不匹配，跳过该节点"
                     );
-                    0.0
+                    None
                 } else {
-                    cosine_similarity(query, emb)
+                    Some(cosine_similarity(query, emb))
                 };
                 let importance = self.importance_scores.get(&id).copied().unwrap_or(1.0);
-                (id, sim * importance)
+                sim.map(|s| (id, s * importance))
             })
             .collect();
 

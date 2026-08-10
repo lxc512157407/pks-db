@@ -136,6 +136,9 @@ impl Index {
                 // 但 offset 已是该条目的文件偏移，调用方稍后会通过 key_verifier 校验，
                 // 这里直接返回 offset 以便读取路径继续走精确比对。
                 if k.len() == 16 {
+                    // BATCH13-🟡-10: `try_into().unwrap_or([0u8; 8])` 对 16 字节切片恒成功，
+                    // unwrap_or 实际不会触发。但若未来 k 长度不足 8（此处已判断 k.len()==16），
+                    // 会得到 0 填充的 hash/off，与真实 hash 不匹配，安全降级为 None。
                     let embedded_hash = u64::from_le_bytes(k[..8].try_into().unwrap_or([0u8; 8]));
                     let embedded_off = u64::from_le_bytes(k[8..16].try_into().unwrap_or([0u8; 8]));
                     if embedded_hash == hash && embedded_off == *off {
@@ -206,6 +209,10 @@ impl Index {
                     }
                 };
                 if snap.state == STATE_OCCUPIED {
+                    // BATCH13-🟠-5: slots 不存储完整 key（只存 hash+offset），此处无法提供真实 key。
+                    // 回调传 &[] 是设计行为：调用方（如 build_secondary_indexes）需通过 offset
+                    // 从文件读取 key+value，再做二级索引插入。若需 key，应改用 iter_entries
+                    // （返回 (hash, offset)）或从文件按 offset 反查。
                     callback(&[], snap.offset);
                 }
             }

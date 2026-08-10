@@ -80,6 +80,39 @@ pub struct PksSqlRouter {
     cache: DataFusionCache,
 }
 
+/// 将连接串中的密码替换为 `***`，用于列表展示。
+///
+/// 输入格式：`postgres://user:password@host:port/db`
+/// 输出格式：`postgres://user:***@host:port/db`
+///
+/// 文件路径（无 `://`）原样返回。
+fn mask_conn_str(conn_str: &str) -> String {
+    // 非 URL 格式（如 SQLite 路径）直接返回
+    if !conn_str.contains("://") {
+        return conn_str.to_string();
+    }
+    let scheme_end = conn_str.find("://").unwrap();
+    let scheme = &conn_str[..scheme_end + 3];
+    let rest = &conn_str[scheme_end + 3..];
+
+    // 查找 @ 分隔符（userinfo 和 host 之间）
+    if let Some(at_pos) = rest.rfind('@') {
+        let userinfo = &rest[..at_pos];
+        let host_part = &rest[at_pos..];
+
+        // 在 userinfo 中找密码分隔符
+        if let Some(colon_pos) = userinfo.find(':') {
+            let user = &userinfo[..colon_pos];
+            return format!("{}{}:***{}", scheme, user, host_part);
+        } else {
+            // 无密码（只有 user）
+            return format!("{}{}{}", scheme, userinfo, host_part);
+        }
+    }
+    // 无 @（异常格式），原样返回
+    conn_str.to_string()
+}
+
 impl PksSqlRouter {
     pub fn new(db: Arc<PksDb>) -> Self {
         let ctx = Arc::new(PksSessionContext::new(&db));
@@ -338,39 +371,6 @@ impl PksSqlRouter {
                 }
             })
             .collect()
-}
-
-/// 将连接串中的密码替换为 `***`，用于列表展示。
-///
-/// 输入格式：`postgres://user:password@host:port/db`
-/// 输出格式：`postgres://user:***@host:port/db`
-///
-/// 文件路径（无 `://`）原样返回。
-fn mask_conn_str(conn_str: &str) -> String {
-    // 非 URL 格式（如 SQLite 路径）直接返回
-    if !conn_str.contains("://") {
-        return conn_str.to_string();
-    }
-    let scheme_end = conn_str.find("://").unwrap();
-    let scheme = &conn_str[..scheme_end + 3];
-    let rest = &conn_str[scheme_end + 3..];
-
-    // 查找 @ 分隔符（userinfo 和 host 之间）
-    if let Some(at_pos) = rest.rfind('@') {
-        let userinfo = &rest[..at_pos];
-        let host_part = &rest[at_pos..];
-
-        // 在 userinfo 中找密码分隔符
-        if let Some(colon_pos) = userinfo.find(':') {
-            let user = &userinfo[..colon_pos];
-            return format!("{}{}:***{}", scheme, user, host_part);
-        } else {
-            // 无密码（只有 user）
-            return format!("{}{}{}", scheme, userinfo, host_part);
-        }
-    }
-    // 无 @（异常格式），原样返回
-    conn_str.to_string()
 }
 
     /// 路由执行一条 SQL。

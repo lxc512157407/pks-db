@@ -51,6 +51,11 @@ pub struct KnowledgeGraph {
     /// 推理结果缓存（派生三元组）
     pub(crate) derived: HashSet<Triple>,
     /// 查询计数器（原子操作，支持并发读）
+    ///
+    /// BATCH15-🟡-2.5: 审计报告担心 `query_count: AtomicU64` 暗示 KnowledgeGraph 线程安全。
+    /// 经源码核验：结构体文档已明确说明（graph.rs:31-35）"本结构体非线程安全，
+    /// query_count 使用 AtomicU64 仅为支持 &self 路径的只读统计，不意味着其他字段可并发写"。
+    /// 原子操作仅用于统计字段，不扩展为完整线程安全保证。
     pub(crate) query_count: AtomicU64,
     /// 三元组数量（增量跟踪，避免全图扫描）
     pub(crate) triple_count: usize,

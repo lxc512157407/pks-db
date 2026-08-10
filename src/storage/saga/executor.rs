@@ -93,6 +93,8 @@ impl SagaExecutor {
             .map_err(|e| format!("journal 缓存锁中毒: {e}"))?;
 
         // 若路径不在缓存中，打开文件并缓存句柄
+        // AUDIT-2026-08-10 处置（🟠，未修）：缓存 key 仅为路径，
+        // 文件被外部删除后 handle stale。修复：写失败时重试重新打开。
         let file = cache.entry(canonical).or_insert(
             OpenOptions::new()
                 .create(true)

@@ -149,15 +149,24 @@ impl GraphRagEngine {
     /// 初始化 DifferentiableRetriever 和 DigraIndex。
     /// 启用后 search() 会增加 GNN 检索作为第三路 RRF 融合。
     pub fn enable_gnn_rag(&mut self, num_layers: usize) -> PksResult<()> {
-        // 生成实体 embedding（复用已有 embed_manager）
-        let kg_guard = self.kg.read().unwrap();
+        // BATCH13-🔴-2 修复：释放读锁后再做 GNN 构建，避免长时间阻塞写操作
+        // 旧实现持锁贯穿 build_gnn_from_kg（含 embedding + GNN 消息传递），会阻塞所有并发写。
+        // 现在改为：在锁内克隆必要的 owned 数据（实体集 + 三元组），立即释放锁，再做耗时构建。
+        let (entities, triples) = {
+            let kg_guard = self.kg.read().unwrap();
+            // entities() 返回 BTreeSet<String>，all_triples() 返回 Vec<Triple>，均为 owned 克隆
+            (kg_guard.entities(), kg_guard.all_triples())
+        }; // 读锁在此处作用域结束时释放
+
+        // 生成实体 embedding（复用已有 embed_manager）— 不再持有 KG 读锁
         let mut embeddings = HashMap::new();
-        for entity in kg_guard.entities() {
-            embeddings.insert(entity.clone(), self.embed_manager.embed(&entity)?);
+        for entity in &entities {
+            embeddings.insert(entity.clone(), self.embed_manager.embed(entity)?);
         }
-        // 构建 GNN 检索器
+        // 构建 GNN 检索器（耗时：GNN 消息传递）— 不再持有 KG 读锁
         self.gnn_retriever = Some(gnn_search::build_gnn_from_kg(
-            &kg_guard,
+            &entities,
+            &triples,
             &embeddings,
             num_layers,
         ));

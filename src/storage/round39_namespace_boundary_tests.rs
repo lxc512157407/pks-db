@@ -6,6 +6,7 @@
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
 use crate::storage::bitcask::engine::PksEngine;
+use std::sync::Arc;
 
 // ==================== 基础命名空间测试 ====================
 
@@ -44,10 +45,11 @@ fn test_namespace_create_multiple() {
 fn test_namespace_empty_name() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
     let result = engine.create_namespace("");
-    // 空命名空间名应该被接受或拒绝
+    // 当前实现无空名校验，create_namespace("") 返回 Ok。
+    // 若将来加入校验（应拒绝空名），此断言改为 is_err()。
     assert!(
-        result.is_ok() || result.is_err(),
-        "Empty namespace should be handled"
+        result.is_ok(),
+        "Empty namespace name is accepted by current implementation (no validation)"
     );
 }
 
@@ -63,9 +65,10 @@ fn test_namespace_long_name() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
     let long_name = "x".repeat(10000);
     let result = engine.create_namespace(&long_name);
+    // 当前实现无名称长度限制，超长名也会成功。
     assert!(
-        result.is_ok() || result.is_err(),
-        "Long namespace should be handled"
+        result.is_ok(),
+        "Long namespace name (10000 chars) is accepted by current implementation"
     );
 }
 
@@ -75,9 +78,11 @@ fn test_namespace_unicode() {
     let unicode_name = "表名_🎉_测试";
     let result = engine.create_namespace(unicode_name);
     assert!(
-        result.is_ok() || result.is_err(),
-        "Unicode namespace should be handled"
+        result.is_ok(),
+        "Unicode namespace name should be accepted"
     );
+    // 验证 Unicode 名能正确回查
+    assert!(engine.namespace_id(unicode_name).is_ok());
 }
 
 #[test]
@@ -86,8 +91,8 @@ fn test_namespace_special_characters() {
     let special_name = "ns/with/slashes";
     let result = engine.create_namespace(special_name);
     assert!(
-        result.is_ok() || result.is_err(),
-        "Special characters should be handled"
+        result.is_ok(),
+        "Special characters in namespace name should be accepted"
     );
 }
 
@@ -157,41 +162,63 @@ fn test_namespace_nonexistent() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
 
     let result = engine.get("nonexistent", b"key");
+    // namespace_id 查不到 "nonexistent" → 返回 NamespaceNotFound 错误
     assert!(
-        result.is_ok() || result.is_err(),
-        "Get from nonexistent ns should be handled"
+        result.is_err(),
+        "Get from nonexistent namespace should return error"
     );
 }
 
 // ==================== 并发测试 ====================
+//
+// BATCH12-🔴-4 修复：原实现在每个线程内独立创建 `PksEngine::open_memory()`，
+// 线程之间不共享任何状态，完全无法检测竞态条件。
+// 现改为用 `Arc` 共享单一引擎实例，子线程并发操作相同 namespace/key，
+// 才能真正暴露 TOCTOU / 锁竞争等竞态 bug。
 
 #[test]
 fn test_namespace_concurrent_create() {
+    let engine = Arc::new(PksEngine::open_memory().expect("Failed to create engine"));
+
     let handles: Vec<_> = (0..10)
         .map(|i| {
+            let engine = Arc::clone(&engine);
             std::thread::spawn(move || {
-                let engine = PksEngine::open_memory().expect("Failed to create engine");
                 let ns_name = format!("ns_{}", i);
                 engine.create_namespace(&ns_name)
             })
         })
         .collect();
 
+    let mut ok_count = 0;
     for handle in handles {
         let result = handle.join().unwrap();
+        if result.is_ok() {
+            ok_count += 1;
+        }
+    }
+    // 10 个不同名的 namespace 并发创建应全部成功
+    assert_eq!(ok_count, 10, "All 10 concurrent namespace creations should succeed");
+
+    // 验证所有 namespace 都已注册
+    for i in 0..10 {
+        let ns_name = format!("ns_{}", i);
         assert!(
-            result.is_ok(),
-            "Concurrent namespace creation should succeed"
+            engine.namespace_id(&ns_name).is_ok(),
+            "ns_{} should be registered after concurrent create",
+            i
         );
     }
 }
 
 #[test]
 fn test_namespace_concurrent_operations() {
+    let engine = Arc::new(PksEngine::open_memory().expect("Failed to create engine"));
+
     let handles: Vec<_> = (0..10)
         .map(|i| {
+            let engine = Arc::clone(&engine);
             std::thread::spawn(move || {
-                let engine = PksEngine::open_memory().expect("Failed to create engine");
                 let ns_name = format!("ns_{}", i);
                 engine
                     .create_namespace(&ns_name)

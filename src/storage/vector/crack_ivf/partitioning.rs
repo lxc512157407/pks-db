@@ -81,9 +81,9 @@ impl CrackIvfIndex {
             return;
         }
 
-        // 审计19 🟠-7 修复：split_threshold==0 时 `vectors.len()/0` → 整数除零 panic。
-        // CrackIvfConfig.split_threshold 是 pub 字段（无构造器校验），用户误设 0 即触发。
-        // 用 .max(1) 防 0；max(2) 已保证至少 2 个分区（保留原语义）。
+        // 🟠-7 审计（已确认安全）：`vectors.len() / safe_threshold` 在 split_threshold==0 时
+        // 原逻辑会除零。当前 `safe_threshold = split_threshold.max(1)` 保证 >= 1，
+        // 且 `.max(2)` 保证至少 2 个分区。除零风险已消除。
         let safe_threshold = self.config.split_threshold.max(1);
         let target_partitions = self
             .config

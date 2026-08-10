@@ -93,6 +93,9 @@ pub struct DistributedRuntime {
     /// D6：rebalance 触发回调（auto_scale 线程检测到不均衡时调用）。
     /// 由 build() 注入，封装 rebalance_shards 调用，避免线程持有 runtime Arc 循环。
     rebalance_trigger: Arc<parking_lot::Mutex<Option<Arc<dyn Fn(i32) + Send + Sync>>>>,
+    /// D3：自动分裂触发回调（auto_split 线程检测到热点时调用）。
+    /// 与 rebalance_trigger 同构：用 Weak<Self> 打破 Arc 循环，运行时 upgrade。
+    split_trigger: Arc<parking_lot::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
     /// 后台线程停止标志（start_background_tasks 启动的所有线程共享）。
     /// Drop 时自动置 true，让 heartbeat/election/snapshot/auto-split 线程退出。
     stop_flag: super::background::StopFlag,
@@ -382,9 +385,7 @@ impl DistributedRuntime {
             let counts = self.shard_write_counts.clone();
             let threshold = self.auto_split_threshold;
             let split_stop = stop.clone();
-            // trigger_split_if_hot 需要访问 self（split_shards 内部用 shard_router/rpc_client/
-            // shard_coordinators），用 Arc<DistributedRuntime> 自引用不现实。
-            // 改为后台线程只判定+重置计数，实际 split 由 trigger_split_if_hot 手动/外部调度器调用。
+            let trigger = self.split_trigger.clone();
             std::thread::Builder::new()
                 .name("pks-auto-split".into())
                 .spawn(move || {
@@ -403,9 +404,17 @@ impl DistributedRuntime {
                             tracing::warn!(
                                 ?hot_shards,
                                 threshold,
-                                "D3 自动分裂判定：发现热点 shard（写入次数 ≥ 阈值），请调用 split_shards 或 trigger_split_if_hot 执行分裂"
+                                "D3 自动分裂判定：发现热点 shard（写入次数 ≥ 阈值），执行分裂"
                             );
-                            // 热度计数重置（避免反复告警同一批热点，split 后旧 shard_id 不再存在）
+                            // 🟠-2 修复（batch 07 审计）：调用 split_trigger 执行分裂。
+                            // 原实现仅打印 warn 并清空计数，auto_split=true 时代码路径
+                            // 实际不会触发任何分裂（需外部手动调用 trigger_split_if_hot）。
+                            // 现通过 install_split_trigger 注入的回调执行，与
+                            // rebalance_trigger 同构（Weak<Self> 升级模式）。
+                            if let Some(ref cb) = *trigger.lock() {
+                                cb();
+                            }
+                            // 热度计数重置（split 后旧 shard_id 不再存在）
                             counts.lock().clear();
                         }
                     }
@@ -644,6 +653,24 @@ impl DistributedRuntime {
             }
         });
         *self.rebalance_trigger.lock() = Some(trigger);
+    }
+
+    /// D3：安装自动分片分裂回调（供 auto_split 后台线程调用）。
+    ///
+    /// 与 `install_rebalance_trigger` 同构：用 `Weak<Self>` 打破 Arc 循环，
+    /// 后台线程检测到热点时 upgrade 为 `Arc<DistributedRuntime>` 并调
+    /// `trigger_split_if_hot()`。builder 默认不安装（`split_trigger` 为 None），
+    /// 用户需显式调用本方法启用自动分裂——与 `auto_split=true` 配合使用。
+    pub fn install_split_trigger(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let trigger: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            if let Some(rt) = weak.upgrade() {
+                if let Err(e) = rt.trigger_split_if_hot() {
+                    tracing::warn!(error = %e, "D3 自动分裂执行失败");
+                }
+            }
+        });
+        *self.split_trigger.lock() = Some(trigger);
     }
 
     // ─── D8：分布式集群备份/恢复（2026-08-08 接线） ───────────────────────────
@@ -1431,6 +1458,7 @@ impl DistributedRuntimeBuilder {
                 self.auto_scale_enabled.unwrap_or(false),
             )),
             rebalance_trigger: Arc::new(parking_lot::Mutex::new(None)),
+            split_trigger: Arc::new(parking_lot::Mutex::new(None)),
             stop_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }

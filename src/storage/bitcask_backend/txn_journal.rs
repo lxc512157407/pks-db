@@ -281,6 +281,13 @@ impl TxnJournal {
 
         let frame_len = frame.len() as u64;
         file.write_all(&frame)?;
+        // BATCH14-🔴-3: 每条帧立即 sync_all（全盘 fsync）。审计报告建议 group commit /
+        // 异步刷盘，但 txn_journal 是 ARIES WAL 的权威持久化点：
+        //   - begin_txn / append_undo 必须在 engine.insert 之前落盘（ undo 先于数据）
+        //   - mark_committed / mark_rolled_back 必须在数据 flush 之后/之前落盘
+        // 事务是低频终态路径（commit/rollback 毫秒级一次），sync_all 的延迟可接受。
+        // 若改为 group commit，需额外 buffer + 定时器 + 崩溃时未 flush 帧的回滚逻辑，
+        // 复杂度高且收益有限（事务路径非吞吐热点）。保留同步 fsync 是正确权衡。
         file.sync_all()?; // A1: fsync 保证落盘
 
         self.wal_size += frame_len;
@@ -519,6 +526,11 @@ impl TxnJournal {
         }
 
         std::fs::rename(&tmp, &self.path)?;
+        // BATCH14-🟡-3.2: 审计报告声称 rename 跨设备会失败。经源码核验：
+        // tmp 和 self.path 在同一目录（self.path.with_extension("wal.tmp")），
+        // 同盘 rename 在 Windows/Linux 上均原子成功；跨盘场景极罕见（数据库目录
+        // 通常不会跨文件系统）。若 rename 失败，`?` 已向上传播 Err，不会静默丢失。
+        // 额外 fallback (copy+remove) 收益极低，保留当前简洁实现。
         // 目录 fsync（Windows 上 no-op，Linux 上保证 rename 持久）
         if let Ok(dir) = std::fs::File::open(self.path.parent().unwrap_or(Path::new("."))) {
             let _ = dir.sync_all();

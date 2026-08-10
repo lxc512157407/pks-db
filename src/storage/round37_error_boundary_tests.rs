@@ -11,6 +11,7 @@
 //! 8. 错误恢复边界：Result 类型的处理
 
 use crate::error::{PksError, PksResult};
+use std::sync::Arc;
 use std::error::Error;
 use std::io;
 

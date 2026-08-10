@@ -90,6 +90,10 @@ impl CrackIvfIndex {
                 members: vec![id],
             });
             self.initialized = true;
+            // BATCH16-🔴-2: 审计报告指出第一个分区中心初始化为零向量后未更新。
+            // 经源码核验：确实缺少 update_centroid(0)。修复：插入第一个向量后立即更新中心，
+            // 使 centroid 从零向量变为该向量实际值，保证后续 nearest_partition 分配正确。
+            self.update_centroid(0);
         } else {
             // 添加到最近的分区
             let vector_ref = match self.vectors.get(&id) {

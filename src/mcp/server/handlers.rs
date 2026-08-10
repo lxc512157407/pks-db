@@ -5,6 +5,16 @@ use super::jsonrpc::{self, JsonRpcRequest, JsonRpcResponse};
 use super::registry;
 
 impl super::McpServer {
+    /// 检查是否允许通过 MCP 读取审计日志（🔴-3 修复）。
+    ///
+    /// `pks://audit` 包含操作历史，默认不允许 MCP 客户端读取。
+    /// 需显式设置环境变量 `PKS_DB_ALLOW_MCP_AUDIT=1` 才放行。
+    fn allow_mcp_audit_read() -> bool {
+        std::env::var("PKS_DB_ALLOW_MCP_AUDIT")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    }
+
     /// initialize：MCP 握手（2025-11-25 协议版本 + DSQP v1.5）
     pub fn handle_initialize(&self, req: JsonRpcRequest) -> JsonRpcResponse {
         // MCP2 修复：从 DsqpOperation 自动派生，不再硬编码 9 个类目
@@ -142,6 +152,14 @@ impl super::McpServer {
             "pks://info" => self.resource_info(),
             "pks://schema" => self.resource_schema(),
             "pks://audit" => {
+                if !Self::allow_mcp_audit_read() {
+                    return jsonrpc::error_with_data(
+                        req.id,
+                        -32603,
+                        "审计日志读取未授权：需设置环境变量 PKS_DB_ALLOW_MCP_AUDIT=1",
+                        json!({ "hint": "export PKS_DB_ALLOW_MCP_AUDIT=1" }),
+                    );
+                }
                 let entries = self.db.executor.audit_manager.query_audit_log(100, None);
                 json!({
                     "total": self.db.executor.audit_manager.audit_log_count(),

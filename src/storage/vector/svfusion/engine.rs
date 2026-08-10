@@ -108,8 +108,8 @@ impl SVFusionEngine {
     /// Stage 1: 查询预处理
     pub(super) fn preprocess(&self, query: &[f32]) -> Vec<f32> {
         let norm: f32 = query.iter().map(|x| x * x).sum::<f32>().sqrt();
-        // 审计19 🟠-6 修复：NaN/Inf query 使 norm 为 NaN，`norm < 1e-10` 为 false（NaN 比较
-        // 恒 false）→ 除以 NaN 传播 NaN 到整个查询向量 → 全 NaN 结果。
+        // 🟠-6 审计（已修复）：NaN/Inf query 使 norm 为 NaN，`norm < 1e-10` 为 false
+        // （NaN 比较恒 false）→ 除以 NaN 传播 NaN 到整个查询向量 → 全 NaN 结果。
         // turbo_quant/quantizer.rs:44 已修，svfusion 此处对齐。NaN/Inf → 返回零查询向量。
         if !norm.is_finite() || norm < 1e-10 {
             vec![0.0f32; query.len()]
@@ -247,12 +247,23 @@ impl SVFusionEngine {
         candidates: &[VectorId],
     ) -> HashMap<VectorId, Vec<f32>> {
         let mut result = HashMap::new();
-        let rt = tokio::runtime::Runtime::new().unwrap();
+        // BATCH14-🔴-2 修复：原实现每次调用 `Runtime::new().unwrap()` 新建 runtime，
+        // 开销大且在 async 上下文内会 panic（"Cannot start a runtime from within a runtime"）。
+        // 改为：优先复用当前 runtime（block_in_place + Handle::try_current），
+        // 无 runtime 上下文时才新建（同步调用路径才走此分支）。
 
         // 优先使用 VectorStore 的真实异步预取
         if let Some(store) = &self.vector_store {
             let prefetch_window = self.data.config.pipeline_depth * 32;
-            match rt.block_on(store.prefetch_batch(candidates, prefetch_window)) {
+            let fut = store.prefetch_batch(candidates, prefetch_window);
+            let outcome = match tokio::runtime::Handle::try_current() {
+                Ok(handle) => tokio::task::block_in_place(|| handle.block_on(fut)),
+                Err(_) => {
+                    let rt = tokio::runtime::Runtime::new().unwrap();
+                    rt.block_on(fut)
+                }
+            };
+            match outcome {
                 Ok(vectors) => {
                     self.data.stats.disk_prefetch_count += vectors.len();
                     return vectors;
@@ -265,7 +276,16 @@ impl SVFusionEngine {
 
         // 回退到 AsyncPrefetcher（使用 VectorStore 真实读取）
         if let (Some(prefetcher), Some(store)) = (&self.prefetcher, &self.vector_store) {
-            let _ = rt.block_on(prefetcher.prefetch_from_store(store, candidates));
+            let fut = prefetcher.prefetch_from_store(store, candidates);
+            match tokio::runtime::Handle::try_current() {
+                Ok(handle) => {
+                    let _ = tokio::task::block_in_place(|| handle.block_on(fut));
+                }
+                Err(_) => {
+                    let rt = tokio::runtime::Runtime::new().unwrap();
+                    let _ = rt.block_on(fut);
+                }
+            }
             for &id in candidates {
                 if let Some(v) = prefetcher.get_cached(id) {
                     result.insert(id, v);

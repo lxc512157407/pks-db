@@ -5,6 +5,16 @@ use super::search_helpers::query_features_fingerprint;
 
 impl VectorStore {
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
+        // BATCH14-🟠-4 修复：校验 query 维度。
+        // 原实现无校验，.zip 静默截断不同维度 → 错误距离 → 错误结果。
+        if query.len() != self.dim() {
+            tracing::warn!(
+                query_dim = query.len(),
+                store_dim = self.dim(),
+                "查询向量维度与索引不匹配，返回空结果"
+            );
+            return Vec::new();
+        }
         // A24: Ensemble Learned Bloom Filter 预筛（ICML 2025）
         // H40: 学习型布隆过滤器存在假阴性风险，不能据此直接返回空结果。
         // 预测为负时仅记录信号，仍继续执行搜索，保证召回率不被误杀。

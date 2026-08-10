@@ -115,11 +115,12 @@ fn decode_private_key_info(der: &[u8]) -> PksResult<Vec<u8>> {
     let pos = skip_der_field(pki_inner, 0)
         .ok_or_else(|| PksError::ValidationError("PKCS#8: version 字段解析失败".into()))?;
 
-    // 🟠-1 修复（09-crypto 审计）：解析 AlgorithmIdentifier 并验证 OID == SM2_OID_DER。
-    //
-    // 原代码用 `skip_der_field` 直接跳过 AlgorithmIdentifier，从不比较 OID，
-    // 导致 RSA/EC-P256/Ed25519 的 PKCS#8 PEM 被当作 SM2 密钥接受（跨算法密钥混淆）。
-    // 反证尝试：❌ skip_der_field 完全跳过，OID 字节从未被读取。
+    // 🟠-1 + 🔴-3 修复（09-crypto 审计）：解析 AlgorithmIdentifier 并验证：
+    //   1. OID == SM2_OID_DER（🟠-1：防止 RSA/P256/Ed25519 密钥混淆）
+    //   2. parameters 字段为 NULL 或缺省（🔴-3：防止 OID 正确但 parameters 指向其他曲线
+    //      的跨曲线混淆——如 NamedCurve OID 指向 P-256 而私钥被当 SM2 标量解析）
+    // 两项校验均在共享 helper `parse_algorithm_identifier` 中完成。
+    // 原代码用 `skip_der_field` 直接跳过 AlgorithmIdentifier，OID 和 parameters 均未验证。
     let (algo_end, oid_tlv) = parse_algorithm_identifier(pki_inner, pos)
         .ok_or_else(|| PksError::ValidationError("PKCS#8: AlgorithmIdentifier 解析失败".into()))?;
     if oid_tlv != SM2_OID_DER {

@@ -86,10 +86,14 @@ impl PksDb {
         let mut audit_manager = crate::protocol::audit_log::AuditLogManager::from_config(
             &config.audit,
         )?;
-        if let Err(e) = audit_manager.attach_storage(
+        // 提取 retention 配置（retention_days > 0 时启用 GC 线程 + head_hash 恢复）
+        let retention_cfg =
+            crate::protocol::audit_log::AuditLogManager::retention_from_config(&config.audit);
+        if let Err(e) = audit_manager.attach_storage_with_retention(
             Arc::clone(&storage),
             &entity_graph,
             &relation_graph,
+            retention_cfg,
         ) {
             tracing::warn!(error = %e, "审计表初始化失败，审计降级为纯日志（不落表）");
         }

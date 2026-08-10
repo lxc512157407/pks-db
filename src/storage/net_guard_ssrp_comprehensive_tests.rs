@@ -673,11 +673,10 @@ fn test_url_with_unicode() {
 
     for url in unicode_urls {
         let result = validate_safe_url(url);
-        // Unicode domains should be handled (accepted if not localhost/internal)
-        // Note: Actual IDN resolution is outside scope
+        // Unicode 公共域名（非 localhost/internal）应被接受
         assert!(
-            result.is_ok() || result.is_err(),
-            "Unicode URL should be handled: {}",
+            result.is_ok(),
+            "Unicode public domain URL should be accepted: {}",
             url
         );
     }

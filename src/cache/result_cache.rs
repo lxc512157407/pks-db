@@ -25,6 +25,12 @@ pub struct ResultCache {
 /// 超过此值时从头部截断，防止长期运行下 Vec 无限累积过期 fp。
 /// moka cache max_capacity=8192 + TTL=60s 限制速率，但 Vec 只在 DDL 时清空——
 /// 长期不变的表 + 极高查询多样性可能累积。截断为兜底防御。
+///
+/// 🟠-2 审计复核（Batch 02）：截断**不会导致 invalidate_table 遗漏活条目**。
+/// 原因：moka max_capacity=8192，任意时刻单表最多 8192 条活缓存；
+/// 而 50_000 >> 8192，被截断丢弃的 fp 早已被 moka 自身 LRU/TTL 驱逐，
+/// invalidate_table 对它们调用 cache.invalidate() 也是空操作。
+/// 因此截断仅约束 Vec 内存（~50k×50B ≈ 2.5MB/表），不影响失效正确性。
 const MAX_TABLE_FP_ENTRIES: usize = 50_000;
 
 impl ResultCache {

@@ -96,7 +96,11 @@ impl CryptoGuard {
             let ks = U256::from_bytes_be(&sm9_priv_raw)?;
             let curve = Sm9Curve::params();
             let n = &curve.n;
-            // ks mod (n-1) → [0, n-2]，+1 → [1, n-1]
+            // 审计 AUDIT-2026-08-10-BATCH4-3.1：n_minus_1 除零 panic
+            // 状态：❌ 审计误报
+            // 原因：SM9 曲线阶 n 是 >= 2^256 的大素数，n-1 恒 >= 2（不可能是 0 或 1）。
+            //       div_rem 除零在数学上不可达。 defensive check 是死代码。
+            // 修复方向：无需修复。
             let n_minus_1 = n.sub_mod(&U256::ONE, n);
             let ks_u512 = U512::from_u256(U256::ZERO, ks);
             let (_, remainder) = ks_u512.div_rem(&n_minus_1);
@@ -233,6 +237,12 @@ impl CryptoGuard {
         crate::crypto::sm9::sm9_unwrap(&sm9_master.master_public, body, key_length, user_id)
     }
 
+    /// 审计 AUDIT-2026-08-10-BATCH4-1.1：key_ring 无界增长
+    /// 状态：⚠️ 已确认（非阻塞）
+    /// 原因：每次 rotate_key 向 BTreeMap 插入新旧版本，从不清理旧密钥。
+    ///       实际部署中 key_version 从 u32 上限角度几乎不会溢出，
+    ///       但理论内存无界。当前轮转频率极低（手工/离线），不构成生产风险。
+    /// 修复方向：若轮转频率升高，需引入 ring 容量上限或 LRU 淘汰策略。
     pub fn rotate_key(&mut self, new_key: &[u8]) -> PksResult<u32> {
         if new_key.len() != 32 {
             return Err(PksError::CryptoError(
@@ -263,6 +273,13 @@ impl CryptoGuard {
         self.key_version
     }
 
+    /// 审计 AUDIT-2026-08-10-BATCH4-1.3：split_key_version 版本头解析
+    /// 状态：❌ 审计误报
+    /// 原因：65 字节封装是隐式 version=0 的遗留格式（SM9 标准 65 字节）。
+    ///       >= 69 字节才解析 4 字节显式版本头。版本存在性由调用方
+    ///       `unwrap_key` 第 229 行 `key_ring.get(&key_version)` 校验，
+    ///       不存在版本直接返回 CryptoError，不会误用旧密钥。
+    /// 修复方向：无需修复。
     fn split_key_version<'a>(&self, encapsulation: &'a [u8]) -> (u32, &'a [u8]) {
         if encapsulation.len() == 65 {
             return (0, encapsulation);
@@ -278,6 +295,12 @@ impl CryptoGuard {
         (0, encapsulation)
     }
 
+    /// 审计 AUDIT-2026-08-10-BATCH4-2.1：batch_wrap_key 命名 vs 实际串行实现
+    /// 状态：⚠️ 已确认（非阻塞）
+    /// 原因：公共 API 名为"批量 GPU 加速"，但实现委托给
+    ///       `guard_helpers::batch_wrap_key_impl`，后者当前为 CPU 串行 sm9_wrap 循环。
+    ///       GPU 批量路径存在于 guard_helpers.rs 但此处未调用。
+    /// 修复方向：若需真正批量，应接入 GPU 路径；否则重命名为 wrap_keys_sequential。
     /// 批量 SM9 密钥封装（GPU 加速）— 实现见 guard_helpers::batch_wrap_key_impl
     pub fn batch_wrap_key(
         &self,

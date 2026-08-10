@@ -229,6 +229,8 @@ impl DsqpExecutor {
             name: view_name.clone(),
             source_table: req.table.clone(),
             view_type: vt,
+            // BATCH4-🔴-10：默认 "id" 主键；未来从 schema 读取真实主键名
+            primary_key: "id".to_string(),
         };
         match self.view_manager.create_view(&self.observers, def) {
             Ok(_) => Ok(build_view_created_response(

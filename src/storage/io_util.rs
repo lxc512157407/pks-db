@@ -32,13 +32,23 @@ pub fn pks_sync_append(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// 原子写入: write tmp → fsync tmp → rename → fsync 父目录。
 ///
 /// POSIX 不保证 rename 前文件数据已落盘;本函数显式执行四步:
-/// 1. `write(tmp)`
-/// 2. `sync_all(tmp)` — 数据落盘
+/// 1. `create_dir_all(parent)` — 确保父目录存在（🟠-6 审计批次 03 新增）
+/// 2. `write(tmp)` + `sync_all(tmp)` — 数据落盘
 /// 3. `rename(tmp, dst)` — 原子替换
 /// 4. `sync_all(parent_dir)` — 目录元数据落盘(保证 rename 持久)
 ///
 /// tmp 文件名嵌入 PID 避免并发碰撞。
+///
+/// 🟠-6（审计批次 03）：新增 `create_dir_all(parent)`。原实现若父目录不存在，
+/// `OpenOptions::open(&tmp_path)` 直接返回 NotFound 错误——调用方需手动确保父目录。
+/// 此修复使 `ConfigHierarchy::save_binary`、`PksConfig::save` 等所有调用方
+/// 自动创建父目录，消除"save 到不存在目录失败"的易用性缺陷。
+/// `create_dir_all` 是幂等的（目录已存在时 no-op），对现有调用方零行为变更。
 pub fn pks_atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    // 🟠-6：确保父目录存在。幂等操作——目录已存在时无副作用。
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     let tmp_path = atomic_tmp_path(path);
     {
         let mut f = OpenOptions::new().create(true).truncate(true).write(true).open(&tmp_path)?;
@@ -64,6 +74,10 @@ pub fn pks_atomic_write_stream<F>(path: &Path, write_fn: F) -> std::io::Result<(
 where
     F: FnOnce(&mut std::io::BufWriter<File>) -> std::io::Result<()>,
 {
+    // 🟠-6：确保父目录存在（与 pks_atomic_write 对齐，幂等）
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     let tmp_path = atomic_tmp_path(path);
     {
         let file = OpenOptions::new()

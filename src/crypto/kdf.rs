@@ -34,11 +34,16 @@ pub fn kdf(key_material: &[u8], out_len: usize) -> PksResult<Vec<u8>> {
         // 若某轮 SM3 输出全零（hash-to-all-zero 退化，概率极低但非零），
         // 继续使用会导致密钥流中存在全零段 → 明文直通 → 弱密钥。
         // GM/T 0009 标准明确要求 KDF 必须拒绝全零块。
+        //
+        // 🟠-5 修复（批次 04 crypto 审计）：错误消息移除 `counter` 轮次。
+        // 原消息含 `counter` 值，攻击者通过大量 KDF 错误统计 counter 分布，
+        // 可推断调用方请求的 out_len 范围（counter = ceil(out_len/32)）。
+        // 虽信息泄露量小（1-2 bit），但合规场景（密评/等保）可能被审计标记，
+        // 符合"错误消息应最小化信息泄露"的防御原则。
         if hash.iter().all(|&b| b == 0) {
-            return Err(PksError::CryptoError(format!(
-                "KDF 派生失败：第 {} 轮输出全零块（密钥材料可能无效或退化）",
-                counter
-            )));
+            return Err(PksError::CryptoError(
+                "KDF 派生失败：输出块无效（密钥材料可能无效或退化）".into(),
+            ));
         }
 
         result.extend_from_slice(&hash);

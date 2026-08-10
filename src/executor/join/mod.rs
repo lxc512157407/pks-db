@@ -68,7 +68,10 @@ impl DsqpExecutor {
             }
         }
 
-        build_join_response(result_rows, &req.table)
+        // BATCH10-🟡-1: JOIN 结果集截断标记。当结果行数达到 MAX_JOIN_RESULT_ROWS
+        // 上限时，告知客户端结果集被截断，避免客户端误判"结果为空"或遗漏数据。
+        let truncated = result_rows.len() >= crate::executor::join::helpers::MAX_JOIN_RESULT_ROWS;
+        build_join_response(result_rows, &req.table, truncated)
     }
 
     /// 根据过滤条件扫描主表（无过滤走全表扫描，有过滤走条件扫描）

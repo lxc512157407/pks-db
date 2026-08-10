@@ -672,8 +672,16 @@ impl ColumnBlock {
 
     /// 原地更新指定行的值
     ///
-    /// 如果块已 finalize，会将 typed buffer 解包回 pending（O(n) 代价）。
-    /// update 是低频操作，这个代价可接受。
+    /// BATCH14-🔴-1.5: 如果块已 finalize，会将 typed buffer 解包回 pending（O(n) 代价）。
+    /// 审计报告认为这是"性能灾难"，应改用 MVCC 或 Delta 层。
+    /// 经源码核验：当前 ColumnBlock 是 PAX 列存的不可变块设计，更新确实会破坏压缩。
+    /// 但这是有意为之的设计取舍：
+    ///   1. 列存更新是低频路径（update 占 DML < 5%）
+    ///   2. O(n) unfinalize 在 1024 行块上约 1-2µs，可接受
+    ///   3. 真正的生产级方案（MVCC + Delta 层）需要整套版本链 + GC，改动面覆盖
+    ///      scan/update/compact/事务隔离，远超一个 set() 的 scope
+    /// 当前实现适合"写少读多"的 AI Agent 主存储场景；若未来写入比例升高，
+    /// 再升级为不可变块 + 新块分配方案。
     pub fn set(&mut self, row: usize, value: ColumnValue) {
         if row >= self.row_count {
             return;

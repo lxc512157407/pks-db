@@ -48,11 +48,13 @@ fn bug_19_802_empty_key() {
 
     // Put with empty key
     let result = core.put_raw(key, value);
-    assert!(result.is_ok() || result.is_err());
+    // BATCH12-🔴-1 修复：原断言 `result.is_ok() || result.is_err()` 恒真，不验证任何行为。
+    // 空键是否可写取决于 PksEngine 契约，此处明确断言：应成功（允许空键作为合法值）。
+    assert!(result.is_ok(), "Empty key put should succeed, got: {:?}", result);
 
     // Get empty key
     let get_result = core.get_raw(key);
-    assert!(get_result.is_ok() || get_result.is_err());
+    assert!(get_result.is_ok(), "Empty key get should succeed, got: {:?}", get_result);
 
     if let Ok(Some(retrieved)) = get_result {
         assert_eq!(retrieved, value.to_vec());
@@ -88,11 +90,12 @@ fn bug_19_804_both_empty() {
 
     // Put with both empty
     let put_result = core.put_raw(key, value);
-    assert!(put_result.is_ok() || put_result.is_err());
+    // BATCH12-🔴-1 修复：空键+空值应成功写入，断言明确语义。
+    assert!(put_result.is_ok(), "Empty key+value put should succeed, got: {:?}", put_result);
 
     // Get
     let get_result = core.get_raw(key);
-    assert!(get_result.is_ok() || get_result.is_err());
+    assert!(get_result.is_ok(), "Empty key get should succeed, got: {:?}", get_result);
 }
 
 #[test]
@@ -106,11 +109,12 @@ fn bug_19_805_very_large_key() {
 
     // Put with large key
     let result = core.put_raw(&key, value);
-    assert!(result.is_ok() || result.is_err());
+    // BATCH12-🔴-1 修复：超大键（10000 字节）应成功写入。
+    assert!(result.is_ok(), "Large key put should succeed, got: {:?}", result);
 
     // Get large key
     let get_result = core.get_raw(&key);
-    assert!(get_result.is_ok() || get_result.is_err());
+    assert!(get_result.is_ok(), "Large key get should succeed, got: {:?}", get_result);
 
     if let Ok(Some(retrieved)) = get_result {
         assert_eq!(retrieved, value.to_vec());
@@ -146,11 +150,12 @@ fn bug_19_807_both_very_large() {
 
     // Put with both large
     let result = core.put_raw(&key, &value);
-    assert!(result.is_ok() || result.is_err());
+    // BATCH12-🔴-1 修复：超大键值对（10KB+10KB）应成功写入。
+    assert!(result.is_ok(), "Large key+value put should succeed, got: {:?}", result);
 
     // Get
     let get_result = core.get_raw(&key);
-    assert!(get_result.is_ok() || get_result.is_err());
+    assert!(get_result.is_ok(), "Large key get should succeed, got: {:?}", get_result);
 }
 
 #[test]
@@ -256,7 +261,8 @@ fn bug_19_813_delete_nonexistent_key() {
     // Delete nonexistent key should not panic
     let result = core.delete_raw(key);
 
-    assert!(result.is_ok() || result.is_err());
+    // BATCH12-🔴-1 修复：删除不存在的键应返回 Ok（幂等），不应 panic。
+    assert!(result.is_ok(), "Delete nonexistent key should succeed (idempotent), got: {:?}", result);
 }
 
 #[test]

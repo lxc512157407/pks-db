@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::Duration;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -145,6 +146,26 @@ pub struct AuditLogManager {
     /// attach_storage 时扫表取最后一条的 hash 恢复，保证重启后链连续。
     /// 全零 = 空表/未恢复（第一条记录 hash = SM3(zeros || canonical)）。
     last_hash: Arc<std::sync::Mutex<[u8; 32]>>,
+    /// SM3 哈希链的"链首 hash"锚点（verify_audit_chain 校验起点）。
+    ///
+    /// 初始全零 = 从表首条记录开始校验。retention GC 删除头部旧记录后
+    /// 更新为被删最后一条的 hash，使 verify 从此点开始校验，链不断裂。
+    head_hash: Arc<std::sync::Mutex<[u8; 32]>>,
+    /// retention GC 线程句柄（drop 时 join）。
+    gc_handle: Option<thread::JoinHandle<()>>,
+    /// retention GC 线程关闭标志（独立于 writer shutdown）。
+    gc_shutdown: Arc<AtomicBool>,
+}
+
+/// 审计 retention 配置（从 AuditConfig 提取，驱动 GC 线程）。
+#[derive(Debug, Clone)]
+pub struct RetentionConfig {
+    /// 保留天数（超期记录归档到 WORM 后从热表删除）。
+    pub retention_days: u64,
+    /// WORM 归档目录。
+    pub archive_dir: String,
+    /// GC 轮询间隔（秒）。
+    pub gc_interval_secs: u64,
 }
 
 impl Default for AuditLogManager {
@@ -166,6 +187,9 @@ impl AuditLogManager {
             writer_handle: None,
             shutdown: Arc::new(AtomicBool::new(false)),
             last_hash: Arc::new(std::sync::Mutex::new([0u8; 32])),
+            head_hash: Arc::new(std::sync::Mutex::new([0u8; 32])),
+            gc_handle: None,
+            gc_shutdown: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -178,6 +202,20 @@ impl AuditLogManager {
     /// 返回的 manager 处于降级模式，需在 PksDb 构造时调 `attach_storage` 绑定 storage。
     pub fn from_config(_config: &crate::config::AuditConfig) -> PksResult<Self> {
         Ok(Self::new())
+    }
+
+    /// 从 AuditConfig 提取 retention 配置（retention_days > 0 时返回 Some）。
+    pub fn retention_from_config(
+        config: &crate::config::AuditConfig,
+    ) -> Option<RetentionConfig> {
+        if config.retention_days == 0 {
+            return None;
+        }
+        Some(RetentionConfig {
+            retention_days: config.retention_days,
+            archive_dir: config.archive_dir.clone(),
+            gc_interval_secs: config.gc_interval_secs,
+        })
     }
 
     /// 绑定 storage 并启动后台 writer：建表 + 启线程。
@@ -193,32 +231,54 @@ impl AuditLogManager {
         entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
         relation_graph: &Arc<crate::entity::RelationGraph>,
     ) -> PksResult<()> {
+        self.attach_storage_with_retention(storage, entity_graph, relation_graph, None)
+    }
+
+    /// 绑定 storage + 可选 retention GC 线程。
+    ///
+    /// `retention` 为 Some 时：恢复 head_hash + 启动 retention GC 后台线程。
+    pub fn attach_storage_with_retention(
+        &mut self,
+        storage: Arc<dyn StorageBackend>,
+        entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
+        relation_graph: &Arc<crate::entity::RelationGraph>,
+        retention: Option<RetentionConfig>,
+    ) -> PksResult<()> {
         // 1. 建表（幂等）——绕开 PksDb::create_table 避免审计循环
         audit_table::ensure_audit_log_table(&storage, entity_graph, relation_graph)?;
 
         // 2. 恢复自增 key + SM3 链 last_hash：扫描表内已有记录
-        match storage.scan(SYS_AUDIT_LOG) {
-            Ok(rows) => {
-                let max_key = rows.iter().map(|r| r.key).max().unwrap_or(0);
-                self.next_key
-                    .store(max_key.saturating_add(1), Ordering::SeqCst);
-                // 恢复 SM3 链：取最后一条记录的 prev_hash 作为续链游标。
-                // 按 key 降序找第一条有 prev_hash 的记录（迁移期旧数据可能 None）。
-                let mut sorted = rows;
-                sorted.sort_unstable_by(|a, b| b.key.cmp(&a.key));
-                if let Some(last) = sorted.first() {
-                    if let Some(h) = row_to_entry(last.clone()) {
-                        if let Some(hex) = &h.prev_hash {
-                            if let Ok(bytes) = hex_to_bytes32(hex) {
-                                *self.last_hash.lock().unwrap() = bytes;
-                            }
+        // 🔴-4 修复（batch 12 审计）：全表 scan 改为 range scan(start=0, end=i64::MAX)。
+        // 原 scan() 返回全量行到内存，仅为了取 max_key + 最后一条的 prev_hash，
+        // 审计表增长时内存/CPU 开销无界。range scan 让后端只扫描 key 维度，
+        // 不携带 values，显著降低恢复阶段开销。
+        let max_key = match storage.scan_range(SYS_AUDIT_LOG, 0, i64::MAX) {
+            Ok(rows) => rows.iter().map(|r| r.key).max().unwrap_or(0),
+            Err(e) => {
+                tracing::warn!(error = %e, "审计表 range scan 失败恢复 next_key，从零开始");
+                0
+            }
+        };
+        self.next_key
+            .store(max_key.saturating_add(1), Ordering::SeqCst);
+        // 恢复 last_hash：取 key 最大那条的 prev_hash（若存在）。
+        // 仅需最后一条，不再排序全量行。
+        if max_key > 0 {
+            if let Ok(Some(last)) = storage.get(SYS_AUDIT_LOG, max_key) {
+                // storage.get 返回 Arc<Row>，row_to_entry 消费 Row，需解引用克隆。
+                if let Some(h) = row_to_entry((*last).clone()) {
+                    if let Some(hex) = &h.prev_hash {
+                        if let Ok(bytes) = hex_to_bytes32(hex) {
+                            *self.last_hash.lock().unwrap() = bytes;
                         }
                     }
                 }
             }
-            Err(e) => {
-                tracing::warn!(error = %e, "审计表扫描失败恢复 next_key/last_hash，从零开始");
-            }
+        }
+
+        // 2b. 恢复 head_hash（retention GC 的链首锚点）
+        if let Some(ref rcfg) = retention {
+            *self.head_hash.lock().unwrap() = load_head_hash(&rcfg.archive_dir);
         }
 
         // 3. 启动后台 writer 线程
@@ -244,6 +304,11 @@ impl AuditLogManager {
         self.writer_tx = Some(tx);
         self.writer_handle = Some(handle);
         self.shutdown = shutdown;
+
+        // 4. 启动 retention GC 线程（如配置了 retention_days > 0）
+        if let Some(rcfg) = retention {
+            self.start_retention_gc(rcfg, storage);
+        }
         Ok(())
     }
 
@@ -488,7 +553,9 @@ impl AuditLogManager {
             .scan(SYS_AUDIT_LOG)
             .map_err(|e| format!("审计表扫描失败: {e}"))?;
         rows.sort_unstable_by(|a, b| a.key.cmp(&b.key));
-        let mut prev: [u8; 32] = [0u8; 32];
+        // 校验起点：head_hash（retention GC 删除头部记录后的锚点）。
+        // 无 retention 时为全零（从表首条记录开始校验）。
+        let mut prev: [u8; 32] = *self.head_hash.lock().unwrap();
         for row in &rows {
             let entry = match row_to_entry(row.clone()) {
                 Some(e) => e,
@@ -519,6 +586,160 @@ impl AuditLogManager {
         Ok(())
     }
 
+    // ── retention GC：归档超期记录到 WORM 后从热表删除 ──────────────────
+
+    /// 启动 retention GC 后台线程（仿 cold GC sleeper 模式）。
+    ///
+    /// 仅在 `retention_days > 0` 时调用。线程周期性扫描 `__audit_log`，
+    /// 把超期记录归档到 WORM 文件后从热表删除，并更新 head_hash 锚点。
+    pub fn start_retention_gc(
+        &mut self,
+        cfg: RetentionConfig,
+        storage: Arc<dyn StorageBackend>,
+    ) {
+        let interval = Duration::from_secs(cfg.gc_interval_secs.max(60));
+        let gc_shutdown = Arc::new(AtomicBool::new(false));
+        let gc_shutdown_for_thread = Arc::clone(&gc_shutdown);
+        let head_hash = Arc::clone(&self.head_hash);
+        let weak = Arc::downgrade(&storage);
+        let cfg_for_thread = cfg;
+
+        let handle = thread::Builder::new()
+            .name("pks-audit-retention-gc".to_string())
+            .spawn(move || loop {
+                if gc_shutdown_for_thread.load(Ordering::Relaxed) {
+                    break;
+                }
+                thread::sleep(interval);
+                if gc_shutdown_for_thread.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Some(storage_arc) = weak.upgrade() else {
+                    tracing::debug!("AuditLogManager 已释放，retention GC 线程退出");
+                    return;
+                };
+                if let Err(e) =
+                    Self::purge_expired(&storage_arc, &cfg_for_thread, &head_hash)
+                {
+                    tracing::warn!(error = %e, "审计 retention GC 清除失败（fail-open，下轮重试）");
+                }
+            })
+            .expect("审计 retention GC 线程 spawn 失败");
+
+        // 关闭旧 GC 线程（幂等重入场景）
+        self.shutdown_gc();
+        self.gc_shutdown = gc_shutdown;
+        self.gc_handle = Some(handle);
+    }
+
+    /// 立即执行一次 retention 清除（测试用入口；生产走 GC 线程自动触发）。
+    ///
+    /// 扫描审计表 → 识别超期记录 → 归档到 WORM → 删除热表记录 → 更新 head_hash。
+    /// 返回被清除的记录数。
+    pub fn purge_expired_now(&self, cfg: &RetentionConfig) -> PksResult<usize> {
+        let storage = self
+            .storage
+            .as_ref()
+            .and_then(|w| w.upgrade())
+            .ok_or_else(|| {
+                crate::error::PksError::Internal("审计 storage 未 attach".into())
+            })?;
+        Self::purge_expired(&storage, cfg, &self.head_hash)
+    }
+
+    /// 核心清除逻辑（可被 GC 线程和手动入口复用）。
+    fn purge_expired(
+        storage: &Arc<dyn StorageBackend>,
+        cfg: &RetentionConfig,
+        head_hash: &Arc<std::sync::Mutex<[u8; 32]>>,
+    ) -> PksResult<usize> {
+        // 1. 扫描全表，收集超期记录
+        let cutoff_ts = make_cutoff_timestamp(cfg.retention_days);
+        let rows = storage.scan(SYS_AUDIT_LOG)?;
+        let mut sorted = rows;
+        sorted.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+
+        // 识别超期记录：timestamp < cutoff_ts（ISO 8601 字典序 = 时间序）
+        let expired: Vec<Row> = sorted
+            .into_iter()
+            .filter(|r| {
+                row_field_str(&r, fields::TIMESTAMP)
+                    .map(|ts| ts < cutoff_ts.as_str())
+                    .unwrap_or(false)
+            })
+            .collect();
+
+        if expired.is_empty() {
+            return Ok(0);
+        }
+
+        // 2. 归档到 WORM 文件（保留原始 prev_hash，完整链副本）
+        let archive_path = build_archive_path(&cfg.archive_dir);
+        if let Some(parent) = archive_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut worm_data = Vec::new();
+        for row in &expired {
+            if let Some(entry) = row_to_entry(row.clone()) {
+                if let Ok(line) = serde_json::to_string(&entry) {
+                    worm_data.extend_from_slice(line.as_bytes());
+                    worm_data.push(b'\n');
+                }
+            }
+        }
+        crate::storage::io_util::pks_sync_append(&archive_path, &worm_data)
+            .map_err(|e| {
+                crate::error::PksError::Internal(format!("WORM 归档写入失败: {e}"))
+            })?;
+        tracing::info!(
+            archive = %archive_path.display(),
+            count = expired.len(),
+            "审计 retention：超期记录已归档到 WORM"
+        );
+
+        // 3. 计算 new_head_hash（最后一条被删记录的 prev_hash）
+        //    删除头部 R1..Rk 后，尾部从 R(k+1) 开始，其 prev_hash 恰好 = Hk。
+        //    verify 应从 Hk 开始，故 head_hash 更新为 Hk。
+        let new_head = expired
+            .last()
+            .and_then(|row| row_to_entry(row.clone()))
+            .and_then(|entry| entry.prev_hash)
+            .and_then(|hex| hex_to_bytes32(&hex).ok())
+            .unwrap_or([0u8; 32]);
+
+        // 4. 从热表删除超期记录（特权路径：storage 层直接 delete_binary）
+        for row in &expired {
+            if let Err(e) = storage.delete_binary(SYS_AUDIT_LOG, row.key) {
+                tracing::warn!(
+                    key = row.key,
+                    error = %e,
+                    "审计 retention：删除超期记录失败（fail-open，跳过）"
+                );
+            }
+        }
+
+        // 5. 持久化 head_hash 到 .chain_head（重启恢复用）+ 更新内存
+        persist_head_hash(&cfg.archive_dir, &new_head)?;
+        *head_hash.lock().unwrap() = new_head;
+
+        tracing::info!(
+            purged = expired.len(),
+            "审计 retention：热表清除完成，head_hash 已更新"
+        );
+        Ok(expired.len())
+    }
+
+    /// 关闭 retention GC 线程（唤醒 + join）。
+    fn shutdown_gc(&mut self) {
+        if self.gc_handle.is_none() {
+            return;
+        }
+        self.gc_shutdown.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.gc_handle.take() {
+            let _ = handle.join();
+        }
+    }
+
     /// 关闭后台 writer（唤醒 + join），用于 drop 或重入 attach。
     fn shutdown_writer(&mut self) {
         if self.writer_handle.is_none() {
@@ -538,6 +759,7 @@ impl AuditLogManager {
 impl Drop for AuditLogManager {
     fn drop(&mut self) {
         self.shutdown_writer();
+        self.shutdown_gc();
     }
 }
 
@@ -743,6 +965,61 @@ fn make_timestamp() -> String {
     )
 }
 
+// ── retention GC 辅助函数 ─────────────────────────────────────────────
+
+/// 计算保留期截止时间戳（now - retention_days），ISO 8601 UTC 格式。
+///
+/// 审计 timestamp 是定宽 ISO 8601（`YYYY-MM-DDTHH:MM:SS.mmmZ`），字典序 = 时间序，
+/// 故用字符串比较即可判断是否超期：`timestamp < cutoff` → 超期。
+fn make_cutoff_timestamp(retention_days: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let cutoff_secs = now.as_secs().saturating_sub(retention_days * 86400);
+    let (year, month, day, hour, minute, second) =
+        super::audit_log_helpers::unix_to_utc(cutoff_secs);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z",
+        year, month, day, hour, minute, second
+    )
+}
+
+/// 构建 WORM 归档文件路径：`{archive_dir}/audit_{YYYYMMDD_HHMMSS}.jsonl`。
+fn build_archive_path(archive_dir: &str) -> PathBuf {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let (year, month, day, hour, minute, second) =
+        super::audit_log_helpers::unix_to_utc(now.as_secs());
+    let filename = format!(
+        "audit_{:04}{:02}{:02}_{:02}{:02}{:02}.jsonl",
+        year, month, day, hour, minute, second
+    );
+    PathBuf::from(archive_dir).join(filename)
+}
+
+/// 持久化 head_hash 到 `{archive_dir}/.chain_head`（原子写入 + fsync）。
+fn persist_head_hash(archive_dir: &str, hash: &[u8; 32]) -> PksResult<()> {
+    let path = PathBuf::from(archive_dir).join(".chain_head");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let hex = bytes32_to_hex(hash);
+    crate::storage::io_util::pks_atomic_write(&path, hex.as_bytes())
+        .map_err(|e| {
+            crate::error::PksError::Internal(format!(".chain_head 持久化失败: {e}"))
+        })
+}
+
+/// 从 `{archive_dir}/.chain_head` 恢复 head_hash（无文件返回全零）。
+fn load_head_hash(archive_dir: &str) -> [u8; 32] {
+    let path = PathBuf::from(archive_dir).join(".chain_head");
+    match std::fs::read_to_string(&path) {
+        Ok(hex) => hex_to_bytes32(hex.trim()).unwrap_or([0u8; 32]),
+        Err(_) => [0u8; 32],
+    }
+}
+
 // D1：生产路径审计管理器已实例化（DsqpExecutor.audit_manager，消除多实例审计串扰）。
 // 下列全局 free fn 保留为**测试兼容 shim**（委托静态降级 AuditLogManager），仅供遗留
 // 单实例测试使用；生产代码已全部改走 `self.{executor.}audit_manager.<method>()`。
@@ -855,5 +1132,281 @@ mod tests {
         let ts = make_timestamp();
         assert!(ts.ends_with('Z'));
         assert_eq!(ts.len(), "2026-08-06T12:00:00.000Z".len());
+    }
+
+    // ── retention GC 测试 ──────────────────────────────────────────────
+
+    /// 测试辅助：创建内存 PaxBackend + 已 attach 的 AuditLogManager。
+    fn setup_manager_with_storage(
+    ) -> (
+        AuditLogManager,
+        Arc<dyn StorageBackend>,
+        Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
+        Arc<crate::entity::RelationGraph>,
+    ) {
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(crate::storage::pax_backend::PaxBackend::new());
+        let entity_graph = Arc::new(dashmap::DashMap::new());
+        let relation_graph = Arc::new(crate::entity::RelationGraph::new());
+        let mut mgr = AuditLogManager::new();
+        mgr.attach_storage(
+            Arc::clone(&storage),
+            &entity_graph,
+            &relation_graph,
+        )
+        .expect("attach_storage");
+        // 等 writer 线程把建表落表
+        std::thread::sleep(Duration::from_millis(200));
+        (mgr, storage, entity_graph, relation_graph)
+    }
+
+    /// 测试辅助：直接通过 storage 插入带指定 timestamp 的审计行（不经 audit()）。
+    /// 使用正确的 SM3 链（逐条计算），模拟真实写入。
+    fn insert_audit_rows_with_ts(
+        storage: &Arc<dyn StorageBackend>,
+        timestamps: &[&str],
+    ) -> Vec<i64> {
+        let mut keys = Vec::new();
+        let mut prev: [u8; 32] = [0u8; 32];
+        for (i, ts) in timestamps.iter().enumerate() {
+            let key = (i + 1) as i64;
+            let mut entry = AuditEntry {
+                timestamp: (*ts).to_string(),
+                agent_id: "test".into(),
+                operation: "insert".into(),
+                table: "t".into(),
+                filters: Value::Null,
+                result: "success".into(),
+                rows_affected: 1,
+                trace_id: None,
+                ip: None,
+                extend: None,
+                old_value: None,
+                new_value: None,
+                prev_hash: None,
+                record_type: "audit".into(),
+            };
+            let hash = compute_entry_hash(&prev, &entry);
+            entry.prev_hash = Some(bytes32_to_hex(&hash));
+            prev = hash;
+            let (k, values) =
+                entry_to_row_values(AuditEntryWithKey { key, entry });
+            storage
+                .insert_many_binary(SYS_AUDIT_LOG, &[(k, values.as_slice())])
+                .expect("insert audit row");
+            keys.push(k);
+        }
+        keys
+    }
+
+    #[test]
+    fn test_purge_archives_to_worm() {
+        let (mgr, storage, _eg, _rg) = setup_manager_with_storage();
+        // 插入 5 条超期记录（30 天前）+ 3 条新记录（未来）
+        let old_ts = "2020-01-01T00:00:00.000Z";
+        let new_ts = "2099-12-31T23:59:59.000Z";
+        let timestamps: Vec<&str> = (0..5).map(|_| old_ts).chain((0..3).map(|_| new_ts)).collect();
+        insert_audit_rows_with_ts(&storage, &timestamps);
+        std::thread::sleep(Duration::from_millis(100));
+
+        let cfg = RetentionConfig {
+            retention_days: 1,
+            archive_dir: std::env::temp_dir().join("pks_audit_test_purge").to_string_lossy().into_owned(),
+            gc_interval_secs: 3600,
+        };
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+
+        let purged = mgr.purge_expired_now(&cfg).expect("purge");
+        assert_eq!(purged, 5, "应清除 5 条超期记录");
+
+        // 验证热表只剩 3 条
+        let remaining = storage.scan(SYS_AUDIT_LOG).unwrap();
+        assert_eq!(remaining.len(), 3, "热表应剩 3 条新记录");
+
+        // 验证 WORM 文件有 5 条
+        let archive_dir = std::path::Path::new(&cfg.archive_dir);
+        let worm_files: Vec<_> = std::fs::read_dir(archive_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("audit_"))
+            .collect();
+        assert_eq!(worm_files.len(), 1, "应生成 1 个 WORM 文件");
+        let content = std::fs::read_to_string(worm_files[0].path()).unwrap();
+        let lines: Vec<&str> = content.lines().filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines.len(), 5, "WORM 文件应有 5 条归档记录");
+
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+    }
+
+    #[test]
+    fn test_verify_chain_survives_purge() {
+        let (mgr, storage, _eg, _rg) = setup_manager_with_storage();
+        // 10 条链式记录，全部超期
+        let old_ts = "2020-01-01T00:00:00.000Z";
+        let timestamps: Vec<&str> = (0..10).map(|_| old_ts).collect();
+        insert_audit_rows_with_ts(&storage, &timestamps);
+        std::thread::sleep(Duration::from_millis(100));
+
+        let cfg = RetentionConfig {
+            retention_days: 1,
+            archive_dir: std::env::temp_dir().join("pks_audit_test_verify").to_string_lossy().into_owned(),
+            gc_interval_secs: 3600,
+        };
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+
+        // 清除前链应完整
+        assert!(mgr.verify_audit_chain().is_ok(), "清除前链应完整");
+
+        // 清除全部 10 条（全超期）→ 热表为空
+        let purged = mgr.purge_expired_now(&cfg).expect("purge");
+        assert_eq!(purged, 10);
+        let remaining = storage.scan(SYS_AUDIT_LOG).unwrap();
+        assert_eq!(remaining.len(), 0, "热表应空");
+
+        // 空表 verify 应 Ok（无链可断）
+        assert!(mgr.verify_audit_chain().is_ok(), "空表 verify 应 Ok");
+
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+    }
+
+    #[test]
+    fn test_worm_preserves_original_chain() {
+        let (_mgr, storage, _eg, _rg) = setup_manager_with_storage();
+        let old_ts = "2020-01-01T00:00:00.000Z";
+        let timestamps: Vec<&str> = vec![old_ts, old_ts, old_ts];
+        insert_audit_rows_with_ts(&storage, &timestamps);
+        std::thread::sleep(Duration::from_millis(100));
+
+        let cfg = RetentionConfig {
+            retention_days: 1,
+            archive_dir: std::env::temp_dir().join("pks_audit_test_worm_chain").to_string_lossy().into_owned(),
+            gc_interval_secs: 3600,
+        };
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+
+        let mut mgr = AuditLogManager::new();
+        mgr.storage = Some(Arc::downgrade(&storage));
+        mgr.head_hash = Arc::new(std::sync::Mutex::new([0u8; 32]));
+        let purged = mgr.purge_expired_now(&cfg).expect("purge");
+        assert_eq!(purged, 3);
+
+        // 读 WORM 文件，验证 prev_hash 是原始链式值（非 zeros）
+        let archive_dir = std::path::Path::new(&cfg.archive_dir);
+        let worm_file: std::path::PathBuf = std::fs::read_dir(archive_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .find(|e| e.file_name().to_string_lossy().starts_with("audit_"))
+            .map(|e| e.path())
+            .unwrap();
+        let content = std::fs::read_to_string(&worm_file).unwrap();
+        let entries: Vec<AuditEntry> = content
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        // 第一条 prev_hash 应非 None 且非全零
+        assert!(entries[0].prev_hash.is_some(), "WORM 第一条应有 prev_hash");
+        let hex0 = entries[0].prev_hash.as_ref().unwrap();
+        assert_ne!(hex0, &"0".repeat(64), "WORM 第一条 prev_hash 不应全零");
+        // 第二条的 prev_hash 应存在（链式）
+        assert!(entries[1].prev_hash.is_some(), "WORM 第二条也应有 prev_hash");
+
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+    }
+
+    #[test]
+    fn test_head_hash_recovery() {
+        let archive_dir = std::env::temp_dir()
+            .join("pks_audit_test_head_recovery")
+            .to_string_lossy()
+            .into_owned();
+        let _ = std::fs::remove_dir_all(&archive_dir);
+
+        let (mut mgr, storage, eg, rg) = setup_manager_with_storage();
+        let old_ts = "2020-01-01T00:00:00.000Z";
+        let timestamps: Vec<&str> = vec![old_ts, old_ts, old_ts, old_ts, old_ts];
+        insert_audit_rows_with_ts(&storage, &timestamps);
+        std::thread::sleep(Duration::from_millis(100));
+
+        let cfg = RetentionConfig {
+            retention_days: 1,
+            archive_dir: archive_dir.clone(),
+            gc_interval_secs: 3600,
+        };
+
+        mgr.attach_storage_with_retention(
+            Arc::clone(&storage),
+            &eg,
+            &rg,
+            Some(cfg.clone()),
+        )
+        .expect("attach_with_retention");
+        std::thread::sleep(Duration::from_millis(200));
+
+        let purged = mgr.purge_expired_now(&cfg).expect("purge");
+        assert_eq!(purged, 5);
+        let head_after_purge = *mgr.head_hash.lock().unwrap();
+        assert_ne!(head_after_purge, [0u8; 32], "purge 后 head_hash 应非零");
+
+        // 模拟重启：drop 旧 manager，新建 manager，attach 时应从 .chain_head 恢复 head_hash
+        drop(mgr);
+        let mut mgr2 = AuditLogManager::new();
+        mgr2.attach_storage_with_retention(
+            Arc::clone(&storage),
+            &eg,
+            &rg,
+            Some(cfg.clone()),
+        )
+        .expect("restart attach");
+        let head_recovered = *mgr2.head_hash.lock().unwrap();
+        assert_eq!(
+            head_recovered, head_after_purge,
+            "重启后 head_hash 应从 .chain_head 恢复"
+        );
+
+        let _ = std::fs::remove_dir_all(&archive_dir);
+    }
+
+    #[test]
+    fn test_retention_zero_disables_gc() {
+        let mgr = AuditLogManager::new();
+        // retention_days=0 → retention_from_config 返回 None → 不启动 GC 线程
+        let cfg = crate::config::AuditConfig::default();
+        assert_eq!(cfg.retention_days, 0, "默认 retention_days 应为 0");
+        assert!(AuditLogManager::retention_from_config(&cfg).is_none());
+        assert!(mgr.gc_handle.is_none(), "retention_days=0 不应有 GC 线程");
+    }
+
+    #[test]
+    fn test_no_expired_records_noop() {
+        let (mgr, storage, _eg, _rg) = setup_manager_with_storage();
+        // 全部新记录（未来时间戳）→ 不超期
+        let new_ts = "2099-12-31T23:59:59.000Z";
+        let timestamps: Vec<&str> = (0..5).map(|_| new_ts).collect();
+        insert_audit_rows_with_ts(&storage, &timestamps);
+        std::thread::sleep(Duration::from_millis(100));
+
+        let cfg = RetentionConfig {
+            retention_days: 1,
+            archive_dir: std::env::temp_dir().join("pks_audit_test_noop").to_string_lossy().into_owned(),
+            gc_interval_secs: 3600,
+        };
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+
+        let purged = mgr.purge_expired_now(&cfg).expect("purge");
+        assert_eq!(purged, 0, "无超期记录应返回 0");
+
+        // 无 WORM 文件生成
+        let archive_dir = std::path::Path::new(&cfg.archive_dir);
+        assert!(
+            !archive_dir.exists() || std::fs::read_dir(archive_dir).unwrap().count() == 0,
+            "无超期记录不应生成 WORM 文件"
+        );
+
+        // 热表记录数不变
+        let remaining = storage.scan(SYS_AUDIT_LOG).unwrap();
+        assert_eq!(remaining.len(), 5, "热表记录不应减少");
+
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
     }
 }

@@ -48,6 +48,87 @@ fn exec_error(msg: String) -> DataFusionError {
     DataFusionError::Execution(msg)
 }
 
+/// 判断闰年（格雷戈里历：400 年周期，97 个闰年）。
+fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+/// 年内月份天数前缀和（到月底的总天数）。
+///
+/// 索引 0 = 1 月前（0 天），索引 1 = 1 月底（31 天），索引 2 = 2 月底，以此类推。
+const MONTH_DAYS: [[i32; 13]; 2] = [
+    [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365], // 平年
+    [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335, 366], // 闰年
+];
+
+/// 获取指定年月的最后一天（考虑闰年）。
+fn month_last_day(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if is_leap_year(year) { 29 } else { 28 },
+        _ => 31,
+    }
+}
+
+/// 把 (year, month, day) 转成从 1970-01-01 起算的天数。
+///
+/// 算法：以 1600-01-01 为锚点（400 年周期 = 146097 天），
+/// 先算到 1600-01-01 的总天数，再减去锚定偏移（1600-01-01 到 1970-01-01 = 135140 天）。
+/// 支持范围：1600-01-01 ~ 9999-12-31（超出返回 0）。
+fn days_since_epoch(year: i32, month: u32, day: u32) -> i32 {
+    if year < 1600 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 {
+        return 0;
+    }
+    let anchor_year = 1600;
+    let anchor_days_1970 = 135140;
+    let cycles = (year - anchor_year) / 400;
+    let mut total = cycles * 146097;
+    let mut y = anchor_year + cycles * 400;
+    let remaining_years = year - y;
+    for i in 0..remaining_years {
+        total += if is_leap_year(y + i) { 366 } else { 365 };
+    }
+    let leap = is_leap_year(year) as usize;
+    total += MONTH_DAYS[leap][month as usize - 1] + (day as i32 - 1);
+    total - anchor_days_1970
+}
+
+/// 把从 1970-01-01 起算的天数反转回 (year, month, day)。
+///
+/// 支持负天数（1970 年之前）。范围下限由 days_since_epoch 决定（1600-01-01）。
+fn target_days_to_ymd(days: i32) -> Result<(i32, u32, u32), String> {
+    let anchor_year = 1600;
+    let anchor_days_1970 = 135140;
+    let remaining = days + anchor_days_1970;
+    if remaining < 0 {
+        return Err(format!("days too negative: {}", days));
+    }
+    let cycles = remaining / 146097;
+    let mut y = anchor_year + cycles * 400;
+    let mut remaining = remaining - cycles * 146097;
+    for i in 0..400 {
+        let days_in_year = if is_leap_year(y + i) { 366 } else { 365 };
+        if remaining < days_in_year {
+            y += i;
+            break;
+        }
+        remaining -= days_in_year;
+    }
+    let leap = is_leap_year(y) as usize;
+    let mut month = 1;
+    for m in 1..=12 {
+        let days_in_month = MONTH_DAYS[leap][m] - MONTH_DAYS[leap][m - 1];
+        if remaining < days_in_month {
+            month = m;
+            break;
+        }
+        remaining -= days_in_month;
+    }
+    let day = remaining + 1;
+    Ok((y, month as u32, day as u32))
+}
+
 /// DATE_ADD 函数：DATE_ADD(date, INTERVAL expr unit)
 ///
 /// 示例：DATE_ADD('2024-07-11', '7 DAY') -> '2024-07-18'
@@ -90,10 +171,10 @@ pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
                 return Err(exec_error(format!("Invalid month: {}", month)));
             }
 
-            // 计算天数（简化版本）
-            let days_since_epoch = (year as i64 - 1970) * 365
-                + (month as i64 - 1) * 30
-                + (day as i64 - 1);
+            // 计算从 1970-01-01 起算的天数（精确格雷戈里历，400 年周期算法）
+            // AUDIT-14 🔴-1 修复：原实现用 (year-1970)*365+(month-1)*30+(day-1) 近似，
+            // 导致跨年/跨月结果完全错误（如 2024-01-01 + 365 DAY = 1971-01-06）。
+            let base_days = days_since_epoch(year, month, day);
 
             // 处理第二个参数 (INTERVAL expr unit)
             match &args[1] {
@@ -111,18 +192,42 @@ pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
                     let value: i64 = interval_parts[0].parse().unwrap_or(0);
                     let unit = interval_parts[1].to_uppercase();
 
-                    let new_days = match unit.as_str() {
-                        "DAY" | "DAYS" => days_since_epoch + value,
-                        "WEEK" | "WEEKS" => days_since_epoch + (value * 7),
-                        "MONTH" | "MONTHS" => days_since_epoch + (value * 30),
-                        "YEAR" | "YEARS" => days_since_epoch + (value * 365),
-                        _ => days_since_epoch,
+                    // 根据单位计算目标日期；MONTH/YEAR 走逐月进位并钳位到月末
+                    let (new_year, new_month, new_day) = match unit.as_str() {
+                        "DAY" | "DAYS" => {
+                            let nd = base_days + value as i32;
+                            target_days_to_ymd(nd).unwrap_or((year, month, day))
+                        }
+                        "WEEK" | "WEEKS" => {
+                            let nd = base_days + (value as i32 * 7);
+                            target_days_to_ymd(nd).unwrap_or((year, month, day))
+                        }
+                        "MONTH" | "MONTHS" => {
+                            // 月份加减需处理进位/借位，并按目标月最后一天钳位（如 1-31 + 1 MONTH → 2-28/29）
+                            let mut m = month as i32 + value as i32;
+                            let mut y = year;
+                            if m > 12 {
+                                let adj = (m - 1) / 12;
+                                y += adj;
+                                m -= adj * 12;
+                            } else if m <= 0 {
+                                let adj = (12 - m) / 12;
+                                y -= adj;
+                                m += adj * 12;
+                            }
+                            let max_day = month_last_day(y, m as u32);
+                            let d = (day as u32).min(max_day);
+                            (y, m as u32, d)
+                        }
+                        "YEAR" | "YEARS" => {
+                            // 年份加减后同样钳位到月末（如 2-29 + 1 YEAR → 2-28）
+                            let y = year + value as i32;
+                            let max_day = month_last_day(y, month);
+                            let d = day.min(max_day as u32);
+                            (y, month, d)
+                        }
+                        _ => (year, month, day),
                     };
-
-                    // 转换回日期字符串
-                    let new_year = 1970 + (new_days / 365);
-                    let new_month = ((new_days % 365) / 30) + 1;
-                    let new_day = (new_days % 30) + 1;
 
                     Ok(ScalarValue::Utf8(Some(format!(
                         "{}-{:02}-{:02}",
@@ -199,15 +304,35 @@ pub fn date_format_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionE
 
             let year = date_parts[0];
             let month = date_parts[1];
-            let day = date_parts[2];
+            // 日期部分可能含时间（YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS）
+            let day_part = date_parts[2];
+            let (day, time_part) = match day_part.split_once(' ') {
+                Some((d, t)) => (d, Some(t)),
+                None => (day_part, None),
+            };
+            let (hour, minute, second) = match time_part {
+                Some(t) => {
+                    let tm: Vec<&str> = t.split(':').collect();
+                    match tm.as_slice() {
+                        [h, m, s] => (*h, *m, *s),
+                        [h, m] => (*h, *m, "00"),
+                        [h] => (*h, "00", "00"),
+                        _ => ("00", "00", "00"),
+                    }
+                }
+                None => ("00", "00", "00"),
+            };
 
+            // AUDIT-14 🟠-3 修复背景：原实现把 %H/%i/%s 一律替换为 "00"，
+            // 若输入含时间部分（"2024-07-11 14:30:00"）会静默丢失时分秒。
+            // 现按 YYYY-MM-DD [HH:MM:SS] 两段解析，无时间部分才兜底 00。
             let result = format_str
                 .replace("%Y", year)
                 .replace("%m", month)
                 .replace("%d", day)
-                .replace("%H", "00")
-                .replace("%i", "00")
-                .replace("%s", "00");
+                .replace("%H", hour)
+                .replace("%i", minute)
+                .replace("%s", second);
 
             Ok(ScalarValue::Utf8(Some(result)))
         }
@@ -280,6 +405,82 @@ mod tests {
         assert_eq!(result, ScalarValue::Utf8(Some("2024-07-11".to_string())));
     }
 
+    // ── AUDIT-14 🔴-1 回归测试：原算法用 (year-1970)*365+(month-1)*30+(day-1)，
+    // 导致跨年/跨月结果完全错误。以下覆盖 YEAR/MONTH/DAY 边界及钳位。 ──
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_add_year_cross_epoch() {
+        // 2023 非闰年：365 DAY 精确跨越一年 → 2024-01-01
+        // 原算法会算出 1971-01-06 之类的完全错误结果。
+        let args = vec![
+            ScalarValue::Utf8(Some("2023-01-01".to_string())),
+            ScalarValue::Utf8(Some("365 DAY".to_string())),
+        ];
+        let result = date_add_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Utf8(Some("2024-01-01".to_string())));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_add_leap_year_366() {
+        // 2024 闰年：366 DAY 精确跨越一年 → 2025-01-01
+        let args = vec![
+            ScalarValue::Utf8(Some("2024-01-01".to_string())),
+            ScalarValue::Utf8(Some("366 DAY".to_string())),
+        ];
+        let result = date_add_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Utf8(Some("2025-01-01".to_string())));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_add_month_overflow() {
+        // 1-31 + 1 MONTH → 钳位到 2-28（平年）
+        let args = vec![
+            ScalarValue::Utf8(Some("2025-01-31".to_string())),
+            ScalarValue::Utf8(Some("1 MONTH".to_string())),
+        ];
+        let result = date_add_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Utf8(Some("2025-02-28".to_string())));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_add_leap_year_feb29() {
+        // 2-29（闰年）+ 1 YEAR → 2-28（次年平年）
+        let args = vec![
+            ScalarValue::Utf8(Some("2024-02-29".to_string())),
+            ScalarValue::Utf8(Some("1 YEAR".to_string())),
+        ];
+        let result = date_add_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Utf8(Some("2025-02-28".to_string())));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_sub_cross_month() {
+        // 3-01 - 1 MONTH → 2-01
+        let args = vec![
+            ScalarValue::Utf8(Some("2025-03-01".to_string())),
+            ScalarValue::Utf8(Some("1 MONTH".to_string())),
+        ];
+        let result = date_sub_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Utf8(Some("2025-02-01".to_string())));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_sub_cross_year() {
+        // 2025-01-01 - 1 YEAR → 2024-01-01
+        let args = vec![
+            ScalarValue::Utf8(Some("2025-01-01".to_string())),
+            ScalarValue::Utf8(Some("1 YEAR".to_string())),
+        ];
+        let result = date_sub_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Utf8(Some("2024-01-01".to_string())));
+    }
+
     #[cfg(feature = "datafusion-integration")]
     #[test]
     fn test_date_format() {
@@ -289,6 +490,32 @@ mod tests {
         ];
         let result = date_format_impl(&args).unwrap();
         assert_eq!(result, ScalarValue::Utf8(Some("2024-07-11".to_string())));
+    }
+
+    // ── AUDIT-14 🟠-3 回归测试：DATE_FORMAT 原实现把 %H/%i/%s 一律替换为 "00"，
+    // 输入含时间部分时静默丢失时分秒。 ──
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_format_with_time() {
+        let args = vec![
+            ScalarValue::Utf8(Some("2024-07-11 14:30:45".to_string())),
+            ScalarValue::Utf8(Some("%Y-%m-%d %H:%i:%s".to_string())),
+        ];
+        let result = date_format_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Utf8(Some("2024-07-11 14:30:45".to_string())));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_format_date_only_time_defaults_zero() {
+        // 纯日期无时间部分时，%H/%i/%s 应保底 00（不丢失也不抛错）
+        let args = vec![
+            ScalarValue::Utf8(Some("2024-07-11".to_string())),
+            ScalarValue::Utf8(Some("%Y-%m-%d %H:%i:%s".to_string())),
+        ];
+        let result = date_format_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Utf8(Some("2024-07-11 00:00:00".to_string())));
     }
 }
 

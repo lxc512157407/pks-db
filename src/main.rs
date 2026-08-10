@@ -111,10 +111,17 @@ fn run_compute_node_mode(args: &[String]) -> bool {
             std::process::exit(1);
         }
 
+        // 🟠-2（审计批次 03）：to_cluster_config 现返回 Result。
+        // 计算节点模式是显式分布式部署——节点地址解析失败属致命错误（拓扑不完整），
+        // 直接 exit(1) 而非静默降级。原实现 Some/None 二分支，现拆为 Ok(Some)/Ok(None)/Err 三分支。
         let runtime_cluster = match cluster_cfg.to_cluster_config() {
-            Some(c) => c,
-            None => {
-                eprintln!("致命错误: [cluster] 配置非法，无法转换为运行时配置");
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                eprintln!("致命错误: [cluster] 未启用或配置不完整，无法进入计算节点模式");
+                std::process::exit(1);
+            }
+            Err(e) => {
+                eprintln!("致命错误: [cluster] 配置解析失败: {}", e);
                 std::process::exit(1);
             }
         };

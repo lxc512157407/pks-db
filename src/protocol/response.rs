@@ -56,6 +56,11 @@ pub struct DsqpResponse {
     // ── 分页更多标记 ──
     #[serde(skip_serializing_if = "Option::is_none")]
     pub has_more: Option<bool>,
+    // ── JOIN/结果集截断标记 ──
+    // BATCH10-🟡-1: 当结果集因上限被截断时（如 JOIN 笛卡尔积保护），设为 true。
+    // 客户端据此判断是否需要翻页或追加查询，避免误判"结果为空"。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
     // ── 搜索模式（AI 原生智能降级）──
     // "hybrid" | "hybrid_auto_embed" | "text_only_fallback"
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,6 +94,7 @@ impl Default for DsqpResponse {
             valid: None,
             trace_id: None,
             has_more: None,
+            truncated: None,
             search_mode: None,
             old_values: None,
             new_values: None,
@@ -98,6 +104,9 @@ impl Default for DsqpResponse {
 
 impl DsqpResponse {
     /// 构造基础成功响应
+    ///
+    /// BATCH10-🟡-1: `truncated` 固定为 `None`，普通 SELECT/非 JOIN 场景不截断。
+    /// JOIN 超限场景由 `build_join_response` 单独设置 `truncated: Some(true)`。
     pub fn ok(
         operation: &str,
         table: &str,
@@ -122,6 +131,7 @@ impl DsqpResponse {
             valid: None,
             trace_id: None,
             has_more: None,
+            truncated: None,
             search_mode: None,
             old_values: None,
             new_values: None,
@@ -129,6 +139,8 @@ impl DsqpResponse {
     }
 
     /// 构造错误响应
+    ///
+    /// BATCH10-🟡-1: 错误响应不携带 `truncated`（语义上错误响应不存在"截断"）。
     pub fn err(operation: &str, table: &str, err: DsqpError) -> Self {
         let retryable = err.retryable();
         Self {
@@ -149,6 +161,7 @@ impl DsqpResponse {
             valid: None,
             trace_id: None,
             has_more: None,
+            truncated: None,
             search_mode: None,
             old_values: None,
             new_values: None,
@@ -163,6 +176,8 @@ impl DsqpResponse {
     }
 
     /// 构造带 operation+table 的简单错误响应（消除 124 处重复的 err 字面量）
+    ///
+    /// BATCH10-🟡-1: 错误响应不携带 `truncated`，语义上错误响应不存在"截断"。
     pub fn err_simple(operation: &str, table: &str, code: DsqpErrorCode, msg: &str) -> Self {
         Self {
             status: "error".into(),
@@ -182,6 +197,7 @@ impl DsqpResponse {
             valid: None,
             trace_id: None,
             has_more: None,
+            truncated: None,
             search_mode: None,
             old_values: None,
             new_values: None,
@@ -189,6 +205,8 @@ impl DsqpResponse {
     }
 
     /// 从 PksError 构造错误响应（统一 error_code 映射）
+    ///
+    /// BATCH10-🟡-1: 委托 `err_simple` 构造，不携带 `truncated`。
     pub fn from_error(operation: &str, table: &str, e: &crate::error::PksError) -> Self {
         use super::response_error_code::DsqpErrorCode;
         let code = match e {

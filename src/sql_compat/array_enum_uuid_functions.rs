@@ -13,6 +13,8 @@ use datafusion::logical_expr::{
 };
 #[cfg(feature = "datafusion-integration")]
 use datafusion::scalar::ScalarValue;
+#[cfg(feature = "datafusion-integration")]
+use std::io::Cursor;
 
 #[cfg(feature = "datafusion-integration")]
 fn to_scalar_value(col_val: &ColumnarValue) -> Result<ScalarValue, DataFusionError> {
@@ -38,6 +40,32 @@ fn exec_error(msg: String) -> DataFusionError {
     DataFusionError::Execution(msg)
 }
 
+/// 把逗号分隔的枚举值字符串拆成 Vec<&str>，支持双引号转义（值内含逗号不被拆分）。
+///
+/// AUDIT-14 🟠-1 修复：原实现 `valid_values_str.split(',').collect()` 会把含逗号的
+/// 枚举值（如 `'light green'` → `light,green`）错误拆成两个成员。
+/// 采用 csv crate 解析单行，默认 quoting=QuoteStyle::Necessary（含逗号即自动加引号）。
+#[cfg(feature = "datafusion-integration")]
+fn split_csv_values(s: &str) -> Vec<String> {
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .delimiter(b',')
+        .double_quote(true)
+        .escape(None)
+        .from_reader(Cursor::new(s));
+    let mut out = Vec::new();
+    if let Some(Ok(record)) = reader.records().next() {
+        for field in record.iter() {
+            out.push(field.trim().to_string());
+        }
+    }
+    if out.is_empty() {
+        // 兜底：整串 trimmed 当唯一值（空串/非 CSV 行）
+        out.push(s.trim().to_string());
+    }
+    out
+}
+
 /// IS_VALID_ENUM 函数：验证值是否在枚举有效值集合中
 #[cfg(feature = "datafusion-integration")]
 pub fn is_valid_enum_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
@@ -56,8 +84,10 @@ pub fn is_valid_enum_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusio
                 exec_error("IS_VALID_ENUM second argument cannot be NULL".to_string())
             })?;
 
-            let valid_values: Vec<&str> = valid_values_str.split(',').collect();
-            let is_valid = valid_values.contains(&value.as_str());
+            // AUDIT-14 🟠-1 修复：用 CSV 解析替代 str::split(',')，支持双引号包裹的含逗号值。
+            // 示例："active,inactive,pending" / "\"light green\",\"dark, red\"" 均正确拆分。
+            let valid_values: Vec<String> = split_csv_values(valid_values_str);
+            let is_valid = valid_values.iter().any(|v| v == value.as_str());
 
             Ok(ScalarValue::Boolean(Some(is_valid)))
         }
@@ -228,6 +258,31 @@ mod tests {
         let args = vec![
             ScalarValue::Utf8(Some("active".to_string())),
             ScalarValue::Utf8(Some("active,inactive,pending".to_string())),
+        ];
+        let result = is_valid_enum_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Boolean(Some(true)));
+    }
+
+    // ── AUDIT-14 🟠-1 回归测试：枚举值含逗号时不能被 str::split(',') 错误拆分。 ──
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_is_valid_enum_with_comma_in_value() {
+        // "light green" 含逗号，需整体匹配，不能拆成 "light" 和 " green"
+        let args = vec![
+            ScalarValue::Utf8(Some("light green".to_string())),
+            ScalarValue::Utf8(Some("\"light green\",\"dark, red\",blue".to_string())),
+        ];
+        let result = is_valid_enum_impl(&args).unwrap();
+        assert_eq!(result, ScalarValue::Boolean(Some(true)));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_is_valid_enum_with_comma_negative() {
+        let args = vec![
+            ScalarValue::Utf8(Some("dark, red".to_string())),
+            ScalarValue::Utf8(Some("\"light green\",\"dark, red\",blue".to_string())),
         ];
         let result = is_valid_enum_impl(&args).unwrap();
         assert_eq!(result, ScalarValue::Boolean(Some(true)));

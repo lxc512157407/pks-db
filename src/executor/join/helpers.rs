@@ -85,12 +85,15 @@ pub(super) fn collect_join_values(
 }
 
 /// 构建 JOIN 操作的响应
+///
+/// BATCH10-🟡-1: 增加 `truncated` 标记，当结果集因 MAX_JOIN_RESULT_ROWS 上限被截断时设为 true。
 pub(super) fn build_join_response(
     result_rows: Vec<HashMap<String, Value>>,
     table: &str,
+    truncated: bool,
 ) -> PksResult<DsqpResponse> {
     let total = result_rows.len() as u64;
-    Ok(DsqpResponse {
+    let mut response = DsqpResponse {
         status: "success".into(),
         data: result_rows,
         total: Some(total),
@@ -99,7 +102,11 @@ pub(super) fn build_join_response(
         error: None,
         error_code: None,
         ..Default::default()
-    })
+    };
+    if truncated {
+        response.truncated = Some(true);
+    }
+    Ok(response)
 }
 
 /// 批量提取目标表 join key 列并构建 hash map（FFX 向量化 JOIN 阶段 1）

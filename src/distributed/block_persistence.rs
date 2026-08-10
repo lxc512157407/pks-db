@@ -130,8 +130,13 @@ impl BlockPersistence for SharedWalBlockPersistence {
         block_idx: usize,
         _handle: &BlockHandle,
     ) -> Result<(), String> {
+        // 🟡-2 修复（batch 07 审计）：明确责任边界。
+        // 本方法仅移除内存索引（(table, block_idx) → LSN 映射），不截断 WAL。
+        // 原因：WAL 是全局追加日志，被多个 block/snapshot 条目共享引用；
+        // 只有当**同一 LSN 对应的所有 block** 都被删除后，才可安全 truncate。
+        // 该全局判断由外部 `SharedWal::truncate()` 负责（它扫描所有 block
+        // 索引的 alive 集合计算 truncate_point），本方法不掌握全局视图。
         self.index.write().remove(&(table.to_string(), block_idx));
-        // Actual WAL truncation is managed externally (SharedWal::truncate).
         Ok(())
     }
 

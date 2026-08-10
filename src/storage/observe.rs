@@ -118,17 +118,40 @@ impl ChangeBus {
         };
 
         if let Ok(mut inner) = self.inner.lock() {
-            // #9 FIX: 有界 channel 满时用 try_send 非阻塞发送，失败则移除慢消费者
-            inner
-                .subscribers
-                .retain(|tx| tx.try_send(event.clone()).is_ok());
+            // BATCH4-🔴-7 修复：原 retain(try_send.is_ok()) 在 channel Full 时
+            // 也移除订阅者，导致活但慢的消费者被永久剪枝。
+            // 现在仅移除 Disconnected（订阅者真正离开）；Full 时保留订阅者，
+            // 本次事件被丢弃但后续事件仍能送达。
+            inner.subscribers.retain(|tx| match tx.try_send(event.clone()) {
+                Ok(()) => true,
+                Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                    // channel 满但订阅者仍活着：保留，本次事件丢失
+                    tracing::warn!(
+                        table = %table,
+                        "ChangeBus 订阅者 channel 满，丢弃事件 (lsn={})",
+                        lsn
+                    );
+                    true
+                }
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
+            });
 
-            // 广播给表级订阅者
+            // 广播给表级订阅者（同样区分 Full / Disconnected）
             inner.table_subscribers.retain(|(t, tx)| {
-                if t == table {
-                    tx.try_send(event.clone()).is_ok()
-                } else {
-                    true // 保留非匹配的订阅者
+                if t != table {
+                    return true;
+                }
+                match tx.try_send(event.clone()) {
+                    Ok(()) => true,
+                    Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                        tracing::warn!(
+                            table = %table,
+                            "表级订阅者 channel 满，丢弃事件 (lsn={})",
+                            lsn
+                        );
+                        true
+                    }
+                    Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
                 }
             });
         }

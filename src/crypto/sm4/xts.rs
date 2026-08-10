@@ -27,6 +27,7 @@
 
 use super::Sm4Cipher;
 use crate::error::{PksError, PksResult};
+use tracing::warn;
 
 /// GF(2^128) 生成元 α = x^128 + x^7 + x^2 + x + 1 的低字节（其余为 0）
 const GF_ALPHA: u8 = 0x87;
@@ -40,19 +41,30 @@ pub struct Sm4Xts {
 }
 
 impl Sm4Xts {
-    /// 创建 SM4-XTS 加密器。
+    /// 🔴-5 修复（09-crypto 审计）：创建 SM4-XTS 加密器。
     ///
     /// `key` 必须为 32 字节：前 16 字节为 key1，后 16 字节为 key2。
     /// key1 和 key2 应为独立生成的随机密钥（禁止相同）。
     ///
-    /// 🟠-5 修复（09-crypto 审计）：debug 构建用 `debug_assert_ne!` 警告 key1==key2；
-    /// release 构建接受退化密钥（KAT/向后兼容）。生产代码应调用 `new_checked` 强制验证。
+    /// 原实现仅用 `debug_assert_ne!` 拦截退化密钥，release 构建完全不告警，
+    /// 且 panic DoS 风险（🟡-7 同类问题）。现升级为 `tracing::warn!`——
+    /// 无论 debug/release 均记录结构化告警（含 key 的指纹前 4 字节，便于
+    /// 运维排查哪条调用链传了弱密钥），同时不破坏 KAT/测试向量（它们
+    /// 故意使用 k1==k2 验证 XTS 边界行为）。
+    ///
+    /// 生产加密应优先使用 `new_checked`，它在任何构建下都返回 Err。
     pub fn new(key: &[u8; 32]) -> PksResult<Self> {
         let mut k1 = [0u8; 16];
         let mut k2 = [0u8; 16];
         k1.copy_from_slice(&key[..16]);
         k2.copy_from_slice(&key[16..]);
-        debug_assert_ne!(k1, k2, "SM4-XTS: key1==key2 退化为 ECB 级安全性");
+        if k1 == k2 {
+            warn!(
+                target: "crypto::sm4::xts",
+                key_prefix = format!("{:02X}{:02X}{:02X}{:02X}", k1[0], k1[1], k1[2], k1[3]),
+                "SM4-XTS: key1==key2 退化为 ECB 级安全性（应使用 new_checked 拒绝）"
+            );
+        }
         Ok(Sm4Xts {
             cipher1: Sm4Cipher::new(&k1),
             cipher2: Sm4Cipher::new(&k2),

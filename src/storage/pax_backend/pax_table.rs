@@ -117,6 +117,13 @@ impl PaxTable {
     }
 
     /// 点查
+    /// 审计 AUDIT-2026-08-10-BATCH5-2.1：buffer_compact/buffer 查询顺序
+    /// 状态：❌ 审计误报
+    /// 原因：方法注释（121-123 行）已明确 buffer_compact > buffer > blocks 顺序。
+    ///       DSQP 二进制路径写入晚于 JSON 路径，先查 buffer_compact 保证返回最新值。
+    ///       若 JSON 路径后写，update_row 会先 flush_buffer_compact 再 flush_buffer，
+    ///       保证 key_index 指向最新块。
+    /// 修复方向：无需修复。
     pub fn get(&self, key: i64) -> Option<Row> {
         // 查询顺序反映数据新鲜度：buffer_compact（二进制路径）> buffer（JSON 路径）> blocks（已旋转列存）。
         // 二进制路径是 DSQP 协议主路径，写入晚于 JSON 路径，必须先查以保证返回最新值。

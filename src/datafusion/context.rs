@@ -621,16 +621,18 @@ impl PksSessionContext {
         source_id: &str,
         new_kind: ExternalSourceKind,
     ) -> datafusion::common::Result<()> {
-        // 1. 读取旧 meta，提取本地化状态
+        // 1. 读取旧 meta，提取本地化状态（克隆出数据避免持有锁引用）
         let old_localization = self
             .get_foreign_table_meta(source_id)
-            .and_then(|h| h.read().ok())
-            .map(|m| LocalizationState {
-                localized: m.localized,
-                rows_copied: m.rows_copied,
-                row_count: m.row_count,
-                last_query_at: m.last_query_at.clone(),
-                last_copy_at: m.last_copy_at.clone(),
+            .and_then(|h| {
+                let guard = h.read().ok()?;
+                Some(LocalizationState {
+                    localized: guard.localized,
+                    rows_copied: guard.rows_copied,
+                    row_count: guard.row_count,
+                    last_query_at: guard.last_query_at.clone(),
+                    last_copy_at: guard.last_copy_at.clone(),
+                })
             });
 
         // 2. 注销旧的（从 catalog + DashMap 移除）

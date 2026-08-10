@@ -64,6 +64,11 @@ impl OphSketch {
     }
 
     /// 从文本生成 sketch
+    ///
+    /// --- 审计备注（🔴-8 text_dedup 除零） ---
+    /// `config.num_bins == 0` 时提前返回空 sketch（70-71 行），避免 `hash % 0` 除零 panic。
+    /// 空 bins 的 sketch 在 `jaccard_similarity`（长度不等直接返 0.0）和 `densify`
+    /// 等下游操作中均能正确处理，不产生错误结果。
     pub fn from_text(text: &str, config: &OphConfig, doc_id: u64) -> Self {
         // 退化配置保护：num_bins=0 时无 bin 可分配，`hash % 0` 会除零 panic。
         // 返回空 sketch（jaccard_similarity/densify 均已正确处理空 bins）。

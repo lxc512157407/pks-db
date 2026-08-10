@@ -14,19 +14,44 @@ impl GraphRagEngine {
     pub fn insert_doc(&mut self, doc_id: u64, text: &str) -> PksResult<Vec<ExtractedTriple>> {
         let triples = self.extractor.extract(text, Some(doc_id));
 
-        let entities = self.insert_triples_to_kg(&triples);
-        self.vectorize_entities(&entities, doc_id)?;
+        // BATCH4-🔴-9 修复：先做可能失败的向量化，成功后再写 KG。
+        // 原顺序：insert_triples_to_kg → vectorize_entities → vectorize_doc，
+        // 若 vectorize 失败，KG 已写入但向量缺失 → 数据不一致。
+        // 现在先 vectorize_doc（最可能失败的步骤，涉及 embed_manager 网络/模型），
+        // 全部成功后再 insert_triples_to_kg + doc_entity_map。
+
+        // 1. 先向量化文档（可能失败）
         self.vectorize_doc(doc_id, text)?;
 
+        // 2. 抽取实体并预向量化
+        let entities = self.extract_unique_entities(&triples);
+        self.vectorize_entities(&entities, doc_id)?;
+
+        // 3. 向量全部就绪后才写 KG
+        self.insert_triples_to_kg(&triples);
         self.doc_entity_map.insert(doc_id, entities);
         // B34: 使用线程安全的 mark_communities_dirty 方法
         self.mark_communities_dirty();
         Ok(triples)
     }
 
-    /// 将三元组插入知识图谱，返回唯一实体列表
-    pub(crate) fn insert_triples_to_kg(&mut self, triples: &[ExtractedTriple]) -> Vec<String> {
+    /// 从三元组提取唯一实体列表（不写 KG）
+    fn extract_unique_entities(&self, triples: &[ExtractedTriple]) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
         let mut entities: Vec<String> = Vec::new();
+        for triple in triples {
+            if seen.insert(triple.subject.clone()) {
+                entities.push(triple.subject.clone());
+            }
+            if seen.insert(triple.object.clone()) {
+                entities.push(triple.object.clone());
+            }
+        }
+        entities
+    }
+
+    /// 将三元组插入知识图谱
+    pub(crate) fn insert_triples_to_kg(&mut self, triples: &[ExtractedTriple]) {
         let mut kg = self.kg.write().unwrap();
         for triple in triples {
             kg.add_triple(Triple::new(
@@ -35,15 +60,7 @@ impl GraphRagEngine {
                 &triple.object,
             ));
             self.sketch.add_edge(&triple.subject, &triple.object, 1);
-
-            if !entities.contains(&triple.subject) {
-                entities.push(triple.subject.clone());
-            }
-            if !entities.contains(&triple.object) {
-                entities.push(triple.object.clone());
-            }
         }
-        entities
     }
 
     /// 实体向量化

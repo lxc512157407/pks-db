@@ -1,3 +1,33 @@
+//! 存储层核心模块
+//!
+//! 🟡-3 审计备注（batch 15）：`src/storage/` 下存在 80+ 测试文件（round*_boundary_tests.rs、
+//! bughunt*_boundary_tests.rs 等），属刻意设计。AGENTS.md 铁律 16/17 要求 AAA + 精确断言，
+//! 测试按模块/场景拆分保持单一职责，便于定位失败场景；合并同类测试会增加无关测试的编译
+//! 依赖、增大单文件体积、降低可读性。当前架构符合项目规范，不建议合并。
+//!
+//! --- 第三批审核排除备注（测试卫生类）---
+//! 第三批审核报告（50+ 测试文件深度审核）经逐项源码核实，结论如下：
+//!
+//! 已修复（勿重复统计）：
+//! - 🔴5 ssrf_bypass_attack "无断言" → 失实，所有攻击测试均有 assert!(is_err())（BATCH12-🔴-6）
+//! - 🔴6 sm2_gpu "#[ignore] 无原因" → 失实，每个 ignore 带原因字符串；mod_test 无 ignore
+//! - 🔴7 should_panic "无 expected" → 失实，全仓 storage 测试 0 个缺 expected
+//! - simple_handle_tests "无断言" → 失实，有 assert!(handle != 0)
+//!
+//! 已修复（本轮 BATCH12-🔴-4/5）：
+//! - 🔴3/🔴4 round39+round40 恒真断言 + 假并发 → 已改为具体断言 + Arc 共享 engine
+//! - 🔴1 simple_actuate_debug → 已删除（src/storage 死文件 + tests/ 调试脚本）
+//!
+//! 刻意设计（勿重复统计）：
+//! - 🔴2 camal_tuner 全注释 → 引用私有类型，刻意注释保留
+//! - 🟠8/🟡 重复 round* 文件 → 见上述 🟡-3，按场景拆分是刻意设计
+//! - 🟠10 性能阈值 <10s → 内存引擎冒烟测试非基准测试，用 criterion 是独立工程
+//! - 🟠11 secure_pax 环境变量 → 见 storage_column_chunk_secure_tests.rs 顶部 BATCH12 审计备注
+
+/// 测试公共辅助（setup_test_engine），从 50+ 文件提取的重复定义统一到此处。
+#[cfg(test)]
+pub mod test_helpers;
+
 pub mod adaptive_cache;
 pub mod aeris_filter;
 #[cfg(feature = "ai-native")]

@@ -119,6 +119,6 @@ fn prefix_sum_supports_random_access() {
     let prefix = compressed.build_prefix_sum().unwrap();
 
     for i in 0..100 {
-        assert_eq!(prefix.get(i), 100 + i as u64);
+        assert_eq!(prefix.get(i), Some(100 + i as u64));
     }
 }

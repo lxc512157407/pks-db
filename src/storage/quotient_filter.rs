@@ -393,6 +393,14 @@ impl QuotientFilter {
     }
 
     /// 预估假阳性率：FPR ≈ 2^(-remainder_bits) * load_factor
+    ///
+    /// --- BATCH11-🟡-11 审计备注（expand 后 FPR 跳变） ---
+    /// 公式 `base_fpr * load_factor` 中 base_fpr = 2^(-remainder_bits) 仅与 remainder_bits 挂钩，
+    /// load_factor = count / slots.len() 与当前负载挂钩。expand() 仅翻倍 slots.len() 而不改变
+    /// remainder_bits，因此扩容瞬间 load_factor 骤降，FPR 跳变（降低）。
+    /// 这是当前 Adaptive Quotient Filter 设计的预期行为：容量扩张保证空间效率，
+    /// FPR 改善依赖负载下降而非容量上升。若需 FPR 随容量同步改善，应在 expand 时
+    /// 按比例增加 remainder_bits（代价是槽位结构体变大）。
     pub fn false_positive_rate(&self) -> f64 {
         if self.count == 0 {
             return 0.0;

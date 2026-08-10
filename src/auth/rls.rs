@@ -75,13 +75,21 @@ pub fn apply_rls_filters(
     };
     // 越权检测：用户是否显式传了 tenant 列的值？
     if let Some(existing) = filters.get(col) {
-        if let Some(existing_str) = existing.as_str() {
-            if existing_str != my_tenant.as_str() {
-                return Err(crate::error::PksError::PermissionDenied(format!(
-                    "RLS 拒绝：主体 {}（tenant={}）试图访问 tenant={} 的行",
-                    principal.id, my_tenant, existing_str
-                )));
-            }
+        // 🔴-2 修复（租户隔离绕过）：tenant 列值必须为字符串。非字符串类型
+        // （数字/布尔/对象）此前落入 `as_str() = None` 分支被静默放行——既不
+        // 做越权比对也不注入正确条件，存储层匹配异常/全扫可致隔离失效。
+        // 现改为 fail-loud：拒绝非字符串 tenant 值。
+        let existing_str = existing.as_str().ok_or_else(|| {
+            crate::error::PksError::PermissionDenied(format!(
+                "RLS 拒绝：tenant 列 {} 的值必须为字符串，实际类型不匹配（value={}）",
+                col, existing
+            ))
+        })?;
+        if existing_str != my_tenant.as_str() {
+            return Err(crate::error::PksError::PermissionDenied(format!(
+                "RLS 拒绝：主体 {}（tenant={}）试图访问 tenant={} 的行",
+                principal.id, my_tenant, existing_str
+            )));
         }
         // 值匹配 → 已有正确的 tenant 条件，无需重复注入
         return Ok(true);
@@ -141,5 +149,52 @@ mod tests {
         let applied = apply_rls_filters(&mut filters, "orders", &cfg).unwrap();
         assert!(!applied);
         assert!(filters.is_empty());
+    }
+
+    /// 🔴-2 回归：非字符串 tenant 值（数字/布尔）必须被拒绝（fail-loud），
+    /// 不能静默放行绕过租户隔离。
+    #[tokio::test]
+    async fn rejects_non_string_tenant_value() {
+        let cfg = RlsConfig::new().enable("orders", "tenant_id");
+        let principal = tenant_principal("tenant-1");
+
+        // 数字 tenant_id
+        let mut filters = HashMap::new();
+        filters.insert("tenant_id".to_string(), Value::Number(123.into()));
+        let err = crate::auth::principal_context::scope(Some(principal.clone()), async {
+            apply_rls_filters(&mut filters, "orders", &cfg)
+        })
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err, crate::error::PksError::PermissionDenied(_)),
+            "非字符串 tenant 值应被拒绝，实际: {:?}",
+            err
+        );
+
+        // 布尔 tenant_id
+        let mut filters = HashMap::new();
+        filters.insert("tenant_id".to_string(), Value::Bool(true));
+        let err = crate::auth::principal_context::scope(Some(principal), async {
+            apply_rls_filters(&mut filters, "orders", &cfg)
+        })
+        .await
+        .unwrap_err();
+        assert!(matches!(err, crate::error::PksError::PermissionDenied(_)));
+    }
+
+    /// 🔴-2 对照：字符串且匹配的 tenant 值正常放行（Ok(true)）。
+    #[tokio::test]
+    async fn allows_matching_string_tenant_value() {
+        let cfg = RlsConfig::new().enable("orders", "tenant_id");
+        let principal = tenant_principal("tenant-1");
+        let mut filters = HashMap::new();
+        filters.insert("tenant_id".to_string(), Value::String("tenant-1".into()));
+        let applied = crate::auth::principal_context::scope(Some(principal), async {
+            apply_rls_filters(&mut filters, "orders", &cfg)
+        })
+        .await
+        .unwrap();
+        assert!(applied, "匹配的字符串 tenant 值应放行");
     }
 }

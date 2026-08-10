@@ -53,6 +53,9 @@ pub struct EnsembleLearnedBloomFilter {
 
 impl EnsembleLearnedBloomFilter {
     /// 创建新的集成布隆过滤器
+    ///
+    /// BATCH10-🔴-3 修复：`backup_bits_count` Floor 为 1，防止除零 panic。
+    /// 即使传入 0，`backup_size = backup_bits_count.max(1).div_ceil(64)` 保证 ≥1。
     pub fn new(feature_dim: usize, num_oracles: usize, backup_bits_count: usize) -> Self {
         let backup_bits_count = backup_bits_count.max(1);
         let backup_size = backup_bits_count.div_ceil(64);
@@ -68,7 +71,14 @@ impl EnsembleLearnedBloomFilter {
     }
 
     /// 插入元素
+    ///
+    /// 🟡-4 审计（已修复）：原 positive_set 无界增长 → 百万级插入内存泄漏。
+    /// 现加 MAX_POSITIVE_SET=10000 上限，超出时清空重建（训练样本已体现在权重中）。
     pub fn insert(&mut self, features: &[f32]) {
+        const MAX_POSITIVE_SET: usize = 10000;
+        if self.positive_set.len() >= MAX_POSITIVE_SET {
+            self.positive_set.clear();
+        }
         self.positive_set.push(features.to_vec());
         let hash = self.hash_features(features);
         let bit_idx = (hash as usize) % self.backup_size;
@@ -79,6 +89,9 @@ impl EnsembleLearnedBloomFilter {
     ///
     /// 返回 true = 可能在集合中（可能有假阳性）
     /// 返回 false = 一定不在集合中
+    ///
+    /// BATCH10-🔴-3 安全说明：`contains` 的 backup 路径同样依赖 `self.backup_size ≥ 1`，
+    /// 由构造函数保证。
     pub fn contains(&self, features: &[f32]) -> bool {
         let votes: usize = self
             .oracles

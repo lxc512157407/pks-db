@@ -124,10 +124,12 @@ impl TxnTableLock {
     /// - 写写仍互斥（`try_write_for` 不变）
     ///
     /// guard 保留 RAII 语义（Drop 时 release），但 acquire 本身永远立即成功。
+    /// BATCH10-🟡-2 文档：`timeout` 参数在当前 OCC 语义下不生效（读锁恒成功），
+    /// 仅为保持 API 对称性保留。不要依赖此参数实现超时逻辑。
     pub fn try_read_for(
         self: &Arc<Self>,
-        txn_id: Option<&str>,
         _timeout: Duration,
+        txn_id: Option<&str>,
     ) -> Result<TableReadGuard, LockTimeout> {
         let key = txn_id.map(|s| s.to_string());
         let mut state = self.state.lock().unwrap();
@@ -244,7 +246,7 @@ mod tests {
             .try_write_for(Some("t1"), Duration::from_secs(1))
             .unwrap();
         // 读应立即成功（不再被写阻塞）
-        let r = lock.try_read_for(Some("t2"), Duration::from_millis(100));
+        let r = lock.try_read_for(Duration::from_millis(100), Some("t2"));
         assert!(r.is_ok(), "读不应被写阻塞（OCC 工作集改造后读写不互斥）");
     }
 
@@ -256,7 +258,7 @@ mod tests {
             .try_write_for(Some("t1"), Duration::from_secs(1))
             .unwrap();
         let _r = lock
-            .try_read_for(Some("t1"), Duration::from_secs(1))
+            .try_read_for(Duration::from_secs(1), Some("t1"))
             .unwrap();
         // 若不自跳过，上面会超时 panic
     }
@@ -266,10 +268,10 @@ mod tests {
         // 多个事务可并发读
         let lock = Arc::new(TxnTableLock::new());
         let _r1 = lock
-            .try_read_for(Some("t1"), Duration::from_secs(1))
+            .try_read_for(Duration::from_secs(1), Some("t1"))
             .unwrap();
         let _r2 = lock
-            .try_read_for(Some("t2"), Duration::from_secs(1))
+            .try_read_for(Duration::from_secs(1), Some("t2"))
             .unwrap();
     }
 
@@ -278,7 +280,7 @@ mod tests {
         // 自动提交写持锁期间，读不再被阻塞
         let lock = Arc::new(TxnTableLock::new());
         let _w = lock.try_write_for(None, Duration::from_secs(1)).unwrap();
-        let r = lock.try_read_for(None, Duration::from_millis(100));
+        let r = lock.try_read_for(Duration::from_millis(100), None);
         assert!(r.is_ok(), "自动提交写不应阻塞读");
     }
 
@@ -286,8 +288,12 @@ mod tests {
     fn concurrent_autocommit_reads_shared() {
         // 多个自动提交读可并发（共享）
         let lock = Arc::new(TxnTableLock::new());
-        let _r1 = lock.try_read_for(None, Duration::from_secs(1)).unwrap();
-        let _r2 = lock.try_read_for(None, Duration::from_secs(1)).unwrap();
+        let _r1 = lock
+            .try_read_for(Duration::from_secs(1), None)
+            .unwrap();
+        let _r2 = lock
+            .try_read_for(Duration::from_secs(1), None)
+            .unwrap();
     }
 
     #[test]
@@ -313,7 +319,7 @@ mod tests {
             drop(w); // 跨线程 drop 释放
         });
         // 主线程尝试读，应等待然后成功
-        let r = lock2.try_read_for(Some("t2"), Duration::from_secs(2));
+        let r = lock2.try_read_for(Duration::from_secs(2), Some("t2"));
         h.join().unwrap();
         assert!(r.is_ok(), "跨线程释放后读者应能获取锁");
     }

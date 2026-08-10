@@ -36,6 +36,8 @@ const HEADER_SIZE: u64 = 64;
 /// 索引区域大小：1MB，最多支持 ~43690 个向量
 const INDEX_REGION_SIZE: u64 = 1024 * 1024;
 const INDEX_ENTRY_SIZE: u64 = 24;
+/// 索引区域最大容量（条目数）
+const INDEX_CAPACITY: usize = (INDEX_REGION_SIZE / INDEX_ENTRY_SIZE) as usize;
 
 /// 向量存储头信息
 #[derive(Debug, Clone)]
@@ -187,7 +189,17 @@ impl VectorStore {
 
         // 在 header 被移动前先保存 data_offset
         let data_offset = header.data_offset;
+        // 🟠-4 审计（已修复）：header.dim 来自文件头 u64 直接 cast usize，
+        // 未校验上界 → 恶意 .svf 声明超大 dim → `vec![0u8; dim*4]` OOM。
+        // 现加 MAX_DIM=65536 校验，对齐 persist.rs / VectorStore::new。
+        const MAX_DIM: usize = 1 << 16;
         let dim = header.dim;
+        if dim > MAX_DIM {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("SVFUSION: dim={dim} 超过上限 {MAX_DIM}"),
+            ));
+        }
 
         Ok(Self {
             path,
@@ -209,6 +221,16 @@ impl VectorStore {
                     self.dim,
                     vector.len()
                 ),
+            ));
+        }
+
+        // 🟠-5 审计（已修复）：flush_all 仅把 self.index  entries 顺序写进固定 1MB
+        // index_buf，超出 INDEX_CAPACITY 的条目会被静默丢弃（pos+size > buf.len 不写入）。
+        // 现提前在 put() 拒绝，close/flush_all 再防一遍，避免数据丢失。
+        if self.index.len() >= INDEX_CAPACITY {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("SVFUSION: index capacity exceeded ({} >= {})", self.index.len(), INDEX_CAPACITY),
             ));
         }
 
@@ -265,51 +287,32 @@ impl VectorStore {
 
     /// 异步预取向量（W12 核心）
     ///
-    /// 使用 tokio::spawn 并行读取，预取窗口机制
+    /// BATCH14-🔴-3 修复：原实现对每个向量 `tokio::spawn` + `File::open`，
+    /// 即 N 个向量 = N 次 open 系统调用。改为单次 open + 顺序异步读取
+    /// （tokio async I/O 天然并发交叠，无需 spawn 即可隐藏延迟）。
     pub async fn prefetch_batch(
         &self,
         ids: &[VectorId],
         prefetch_window: usize,
     ) -> Result<HashMap<VectorId, Vec<f32>>, std::io::Error> {
         let mut result = HashMap::new();
+        let data_size = (self.dim * 4) as usize;
 
-        // 预取窗口：分批读取
+        // 单次打开文件句柄，全部分批读取复用
+        let mut file = File::open(&self.path).await?;
+
         for chunk in ids.chunks(prefetch_window) {
-            let mut tasks = Vec::new();
-
             for &id in chunk {
                 if let Some(&offset) = self.index.get(&id) {
-                    let path = self.path.clone();
-                    let dim = self.dim;
+                    file.seek(SeekFrom::Start(offset)).await?;
+                    let mut vector_buf = vec![0u8; data_size];
+                    file.read_exact(&mut vector_buf).await?;
 
-                    // 异步任务读取单个向量
-                    let task = tokio::spawn(async move {
-                        let mut reader = File::open(&path).await?;
-                        reader.seek(SeekFrom::Start(offset)).await?;
-
-                        let mut vector_buf = vec![0u8; dim * 4];
-                        reader.read_exact(&mut vector_buf).await?;
-
-                        let vector: Vec<f32> = vector_buf
-                            .chunks(4)
-                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                            .collect();
-
-                        Ok::<(VectorId, Vec<f32>), std::io::Error>((id, vector))
-                    });
-
-                    tasks.push(task);
-                }
-            }
-
-            // 等待所有任务完成
-            for task in tasks {
-                match task.await {
-                    Ok(Ok((id, vector))) => {
-                        result.insert(id, vector);
-                    }
-                    Ok(Err(e)) => return Err(e),
-                    Err(e) => return Err(std::io::Error::other(e)),
+                    let vector: Vec<f32> = vector_buf
+                        .chunks(4)
+                        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                        .collect();
+                    result.insert(id, vector);
                 }
             }
         }
@@ -320,6 +323,15 @@ impl VectorStore {
     /// 刷新头信息和索引到磁盘
     pub async fn flush_all(&mut self) -> Result<(), std::io::Error> {
         if let Some(writer) = &mut self.writer {
+            // 🟠-5 审计（已修复）：索引条目数超过 INDEX_CAPACITY 时，
+            // 1MB index_buf 写不下 → 旧实现静默截断。现提前拒绝，避免数据丢失。
+            if self.index.len() > INDEX_CAPACITY {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("SVFUSION: index size {} exceeds capacity {}", self.index.len(), INDEX_CAPACITY),
+                ));
+            }
+
             // 写入更新后的头信息
             writer.seek(SeekFrom::Start(0)).await?;
             writer.write_all(&self.header.to_bytes()).await?;

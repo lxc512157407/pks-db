@@ -9,6 +9,15 @@
 //! - 表名边界（空表名、特殊表名、不存在的表）
 //! - 并发添加相同边
 //! - 特殊字符节点名
+//!
+//! --- BATCH12-🔴-7 修复完成（恒真断言 `assert!(ok || err)` 全部改为具体断言） ---
+//! 原本存在大量 `assert!(result.is_ok() || result.is_err())` 断言，该表达式恒为 true，
+//! 无法验证任何具体行为（成功/拒绝/错误码）。已根据 `execute_graph_add_edge`/
+//! `execute_graph_query_edge` 的业务契约（见 `src/executor/graph_ops.rs`）逐一改为
+//! 明确的 `assert!(result.is_ok())` 或 `assert!(result.is_err())`：
+//!   - 空/null from/to、缺失 from/to、负数/NaN/Infinity/溢出 weight、null/空对象/数组 data → is_err()
+//!   - 合法 from/to、零/正数 weight、缺省 weight(1.0)、特殊字符/Unicode/超长节点名、
+//!     表名校验跳过、自环边、GraphQueryEdge（含不存在表/边）→ is_ok()
 
 use crate::PksDb;
 use crate::protocol::{DsqpRequest, DsqpOperation};
@@ -44,7 +53,8 @@ fn bug_19_301_empty_from_parameter() {
     let result = db.execute(&req);
 
     // 空 from 应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty from gracefully");
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言
+    assert!(result.is_err(), "Should handle empty from gracefully");
 }
 
 #[test]
@@ -64,7 +74,7 @@ fn bug_19_302_empty_to_parameter() {
     let result = db.execute(&req);
 
     // 空 to 应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty to gracefully");
+    assert!(result.is_err(), "Should handle empty to gracefully");
 }
 
 #[test]
@@ -84,7 +94,7 @@ fn bug_19_303_null_from_parameter() {
     let result = db.execute(&req);
 
     // null from 应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle null from gracefully");
+    assert!(result.is_err(), "Should handle null from gracefully");
 }
 
 #[test]
@@ -104,7 +114,7 @@ fn bug_19_304_null_to_parameter() {
     let result = db.execute(&req);
 
     // null to 应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle null to gracefully");
+    assert!(result.is_err(), "Should handle null to gracefully");
 }
 
 #[test]
@@ -124,7 +134,7 @@ fn bug_19_305_negative_weight() {
     let result = db.execute(&req);
 
     // 负数 weight 应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle negative weight gracefully");
+    assert!(result.is_err(), "Should handle negative weight gracefully");
 }
 
 #[test]
@@ -143,8 +153,8 @@ fn bug_19_306_zero_weight() {
 
     let result = db.execute(&req);
 
-    // 零 weight 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle zero weight gracefully");
+    // 零 weight 应该被接受
+    assert!(result.is_ok(), "Should handle zero weight gracefully");
 }
 
 #[test]
@@ -163,8 +173,8 @@ fn bug_19_307_very_large_weight() {
 
     let result = db.execute(&req);
 
-    // 超大 weight 应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle very large weight gracefully");
+    // 超大 weight 应该返回错误（weight*1000 溢出 u64），不应该 panic
+    assert!(result.is_err(), "Should handle very large weight gracefully");
 }
 
 #[test]
@@ -183,8 +193,8 @@ fn bug_19_308_nan_weight() {
 
     let result = db.execute(&req);
 
-    // NaN weight 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle NaN weight gracefully");
+    // NaN weight 应该返回错误，不应该 panic
+    assert!(result.is_err(), "Should handle NaN weight gracefully");
 }
 
 #[test]
@@ -203,8 +213,8 @@ fn bug_19_309_infinity_weight() {
 
     let result = db.execute(&req);
 
-    // Infinity weight 应该返回错误或优雅处理
-    assert!(result.is_ok() || result.is_err(), "Should handle Infinity weight gracefully");
+    // Infinity weight 应该返回错误
+    assert!(result.is_err(), "Should handle Infinity weight gracefully");
 }
 
 #[test]
@@ -223,8 +233,8 @@ fn bug_19_310_numeric_from_and_to() {
 
     let result = db.execute(&req);
 
-    // 数值节点名不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle numeric from/to gracefully");
+    // 数值节点名（i64）会被转换为字符串，应该被接受
+    assert!(result.is_ok(), "Should handle numeric from/to gracefully");
 }
 
 #[test]
@@ -243,8 +253,8 @@ fn bug_19_311_special_characters_in_node_names() {
 
     let result = db.execute(&req);
 
-    // 特殊字符不应该导致注入或 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special characters in node names safely");
+    // 特殊字符节点名（非空字符串）应该被接受，不应该导致注入或 panic
+    assert!(result.is_ok(), "Should handle special characters in node names safely");
 }
 
 #[test]
@@ -263,8 +273,8 @@ fn bug_19_312_unicode_in_node_names() {
 
     let result = db.execute(&req);
 
-    // Unicode 字符不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle Unicode in node names gracefully");
+    // Unicode 节点名（非空字符串）应该被接受
+    assert!(result.is_ok(), "Should handle Unicode in node names gracefully");
 }
 
 #[test]
@@ -283,8 +293,8 @@ fn bug_19_313_very_long_node_names() {
 
     let result = db.execute(&req);
 
-    // 超长节点名不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle very long node names gracefully");
+    // 超长节点名（非空字符串）应该被接受
+    assert!(result.is_ok(), "Should handle very long node names gracefully");
 }
 
 #[test]
@@ -302,8 +312,8 @@ fn bug_19_314_missing_weight_field() {
 
     let result = db.execute(&req);
 
-    // 缺失 weight 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle missing weight gracefully");
+    // 缺失 weight 字段会使用默认值 1.0，应该被接受
+    assert!(result.is_ok(), "Should handle missing weight gracefully");
 }
 
 #[test]
@@ -322,8 +332,8 @@ fn bug_19_315_empty_table_name() {
 
     let result = db.execute(&req);
 
-    // 空表名不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty table name gracefully");
+    // 空表名：表名校验被跳过（仅作 HashMap key），from/to/weight 均合法，应被接受
+    assert!(result.is_ok(), "Should handle empty table name gracefully");
 }
 
 #[test]
@@ -342,8 +352,8 @@ fn bug_19_316_special_characters_in_table_name() {
 
     let result = db.execute(&req);
 
-    // 特殊字符不应该导致注入或 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special characters in table name safely");
+    // 特殊字符表名：表名校验被跳过（仅作 HashMap key），应被接受，不应该导致注入或 panic
+    assert!(result.is_ok(), "Should handle special characters in table name safely");
 }
 
 #[test]
@@ -362,8 +372,8 @@ fn bug_19_317_query_with_nonexistent_table() {
 
     let result = db.execute(&req);
 
-    // 查询不存在的表不应该 panic，应该返回空结果
-    assert!(result.is_ok() || result.is_err(), "Should handle nonexistent table gracefully");
+    // 查询不存在的表应返回 Ok（total: 0），不应该 panic
+    assert!(result.is_ok(), "Should handle nonexistent table gracefully");
     if let Ok(response) = result {
         assert_eq!(response.data.len(), 0, "Nonexistent table should return empty results");
     }
@@ -384,8 +394,8 @@ fn bug_19_318_query_with_empty_from() {
 
     let result = db.execute(&req);
 
-    // 空 from 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty from in query gracefully");
+    // 查询时空 from：query 不校验空字符串，且表无索引，应返回 Ok（空结果）
+    assert!(result.is_ok(), "Should handle empty from in query gracefully");
 }
 
 #[test]
@@ -403,8 +413,8 @@ fn bug_19_319_query_with_empty_to() {
 
     let result = db.execute(&req);
 
-    // 空 to 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty to in query gracefully");
+    // 查询时空 to：query 不校验空字符串，且表无索引，应返回 Ok（空结果）
+    assert!(result.is_ok(), "Should handle empty to in query gracefully");
 }
 
 #[test]
@@ -424,8 +434,8 @@ fn bug_19_320_concurrent_add_same_edge() {
 
         let result = db.execute(&req);
 
-        // 并发添加不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle concurrent edge adds gracefully");
+        // 合法边重复添加应该成功
+        assert!(result.is_ok(), "Should handle concurrent edge adds gracefully");
     }
 }
 
@@ -445,8 +455,8 @@ fn bug_19_321_add_self_loop() {
 
     let result = db.execute(&req);
 
-    // 自环边不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle self-loop edge gracefully");
+    // 自环边（from==to，均非空）应该被接受
+    assert!(result.is_ok(), "Should handle self-loop edge gracefully");
 }
 
 #[test]
@@ -466,8 +476,8 @@ fn bug_19_322_add_multiple_edges_same_pair() {
 
         let result = db.execute(&req);
 
-        // 重复添加不应该 panic
-        assert!(result.is_ok() || result.is_err(), "Should handle multiple adds gracefully");
+        // 重复添加合法边应该成功
+        assert!(result.is_ok(), "Should handle multiple adds gracefully");
     }
 }
 
@@ -483,8 +493,8 @@ fn bug_19_323_null_data_field() {
 
     let result = db.execute(&req);
 
-    // null data 应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle null data gracefully");
+    // null data（Value::Null）：get("from") 返回 None，应返回错误
+    assert!(result.is_err(), "Should handle null data gracefully");
 }
 
 #[test]
@@ -499,8 +509,8 @@ fn bug_19_324_empty_data_object() {
 
     let result = db.execute(&req);
 
-    // 空 data 应该返回错误（缺少 from/to），不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty data gracefully");
+    // 空 data 对象（缺少 from/to）应该返回错误，不应该 panic
+    assert!(result.is_err(), "Should handle empty data gracefully");
 }
 
 #[test]
@@ -515,8 +525,8 @@ fn bug_19_325_array_data_instead_of_object() {
 
     let result = db.execute(&req);
 
-    // 数组 data 应该返回错误或优雅处理
-    assert!(result.is_ok() || result.is_err(), "Should handle array data gracefully");
+    // 数组 data：数组上 get("from") 返回 None，应返回错误
+    assert!(result.is_err(), "Should handle array data gracefully");
 }
 
 #[test]
@@ -535,8 +545,8 @@ fn bug_19_326_string_from_and_to() {
 
     let result = db.execute(&req);
 
-    // 字符串节点名应该正常工作
-    assert!(result.is_ok() || result.is_err(), "Should handle string from/to gracefully");
+    // 字符串节点名（合法）应该正常工作
+    assert!(result.is_ok(), "Should handle string from/to gracefully");
 }
 
 #[test]
@@ -555,8 +565,8 @@ fn bug_19_327_mixed_type_from_to() {
 
     let result = db.execute(&req);
 
-    // 混合类型不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle mixed type from/to gracefully");
+    // 混合类型（字符串 from + i64 to）都会被转换为字符串，应该被接受
+    assert!(result.is_ok(), "Should handle mixed type from/to gracefully");
 }
 
 #[test]
@@ -575,8 +585,8 @@ fn bug_19_328_query_after_add() {
 
     let add_result = db.execute(&add_req);
 
-    // 添加边不应该 panic（即使表不存在）
-    assert!(add_result.is_ok() || add_result.is_err(), "Add edge should not panic");
+    // 添加合法边应该成功
+    assert!(add_result.is_ok(), "Add edge should not panic");
 
     // 然后查询
     let mut query_req = create_base_request();
@@ -588,8 +598,8 @@ fn bug_19_328_query_after_add() {
 
     let query_result = db.execute(&query_req);
 
-    // 查询不应该 panic
-    assert!(query_result.is_ok() || query_result.is_err(), "Query edge should not panic");
+    // 查询已添加的边应该成功
+    assert!(query_result.is_ok(), "Query edge should not panic");
 
     // 如果添加成功，查询应该能返回结果
     if add_result.is_ok() {
@@ -614,8 +624,8 @@ fn bug_19_329_query_nonexistent_edge() {
 
     let result = db.execute(&req);
 
-    // 查询不存在的边不应该 panic，应该返回结果（可能为空）
-    assert!(result.is_ok() || result.is_err(), "Should handle nonexistent edge gracefully");
+    // 查询不存在的边应返回 Ok（空结果），不应该 panic
+    assert!(result.is_ok(), "Should handle nonexistent edge gracefully");
 }
 
 #[test]
@@ -634,6 +644,6 @@ fn bug_19_330_very_small_weight() {
 
     let result = db.execute(&req);
 
-    // 小数值 weight 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle very small weight gracefully");
+    // 小正数 weight 应该被接受
+    assert!(result.is_ok(), "Should handle very small weight gracefully");
 }

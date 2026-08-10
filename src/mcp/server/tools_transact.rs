@@ -12,6 +12,12 @@ use std::collections::HashMap;
 use super::tools_translate::parse_legacy_operation;
 
 impl super::McpServer {
+    /// 🔴-2 修复（batch 12 审计）：saga/pipeline steps 数量上限。
+    ///
+    /// 恶意请求可注入数十万步骤导致 OOM（每个 step 含 filters/data/vector 等）。
+    /// 超过上限直接拒绝，保护服务端内存。
+    const MAX_TRANSACT_STEPS: usize = 10_000;
+
     /// 填充 transact(saga/pipeline) 的步骤、补偿、错误策略
     pub fn apply_transact_fields(&self, req: &mut DsqpRequest, args: &Value) -> Result<(), String> {
         match req.operation {
@@ -20,6 +26,14 @@ impl super::McpServer {
                     .get("steps")
                     .and_then(|v| v.as_array())
                     .ok_or("transact(saga) requires 'steps' array")?;
+
+                if steps_arr.len() > Self::MAX_TRANSACT_STEPS {
+                    return Err(format!(
+                        "transact(saga) steps 数量 {} 超过上限 {}（防止 OOM）",
+                        steps_arr.len(),
+                        Self::MAX_TRANSACT_STEPS
+                    ));
+                }
 
                 let default_table = steps_arr
                     .first()
@@ -103,6 +117,14 @@ impl super::McpServer {
                     .get("steps")
                     .and_then(|v| v.as_array())
                     .ok_or("transact(pipeline) requires 'steps' array")?;
+
+                if steps_arr.len() > Self::MAX_TRANSACT_STEPS {
+                    return Err(format!(
+                        "transact(pipeline) steps 数量 {} 超过上限 {}（防止 OOM）",
+                        steps_arr.len(),
+                        Self::MAX_TRANSACT_STEPS
+                    ));
+                }
 
                 let default_table = steps_arr
                     .first()
@@ -237,5 +259,82 @@ impl super::McpServer {
         }
 
         Ok(req)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::PksDb;
+    use serde_json::json;
+
+    /// 🔴-2 回归测试：saga steps 超过上限应被拒绝。
+    #[test]
+    fn saga_steps_over_limit_rejected() {
+        let db = PksDb::open_memory().unwrap();
+        let server = McpServer::new(db);
+        let mut req = DsqpRequest {
+            operation: DsqpOperation::Saga,
+            ..Default::default()
+        };
+        let mut steps = Vec::new();
+        for i in 0..(McpServer::MAX_TRANSACT_STEPS + 1) {
+            steps.push(json!({
+                "name": format!("step{}", i),
+                "operation": "insert",
+                "table": "t",
+                "filters": {},
+                "data": {}
+            }));
+        }
+        let args = json!({ "steps": steps });
+        let result = server.apply_transact_fields(&mut req, &args);
+        assert!(result.is_err(), "saga steps 超过上限应被拒绝");
+        let err = result.unwrap_err();
+        assert!(err.contains("超过上限"), "错误消息应包含'超过上限'：{}", err);
+    }
+
+    /// 🔴-2 回归测试：pipeline steps 超过上限应被拒绝。
+    #[test]
+    fn pipeline_steps_over_limit_rejected() {
+        let db = PksDb::open_memory().unwrap();
+        let server = McpServer::new(db);
+        let mut req = DsqpRequest {
+            operation: DsqpOperation::Pipeline,
+            ..Default::default()
+        };
+        let mut steps = Vec::new();
+        for i in 0..(McpServer::MAX_TRANSACT_STEPS + 1) {
+            steps.push(json!({
+                "name": format!("step{}", i),
+                "operation": "insert",
+                "table": "t",
+                "filters": {},
+                "data": {}
+            }));
+        }
+        let args = json!({ "steps": steps });
+        let result = server.apply_transact_fields(&mut req, &args);
+        assert!(result.is_err(), "pipeline steps 超过上限应被拒绝");
+        let err = result.unwrap_err();
+        assert!(err.contains("超过上限"), "错误消息应包含'超过上限'：{}", err);
+    }
+
+    /// 🔴-2 回归测试：正常数量 steps 应正常接受。
+    #[test]
+    fn normal_steps_count_accepted() {
+        let db = PksDb::open_memory().unwrap();
+        let server = McpServer::new(db);
+        let mut req = DsqpRequest {
+            operation: DsqpOperation::Saga,
+            ..Default::default()
+        };
+        let steps = vec![
+            json!({ "name": "step1", "operation": "insert", "table": "t", "filters": {}, "data": {} }),
+            json!({ "name": "step2", "operation": "insert", "table": "t", "filters": {}, "data": {} }),
+        ];
+        let args = json!({ "steps": steps });
+        let result = server.apply_transact_fields(&mut req, &args);
+        assert!(result.is_ok(), "正常 steps 数量应被接受：{}", result.unwrap_err());
     }
 }

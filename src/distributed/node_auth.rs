@@ -42,6 +42,12 @@ pub struct NodeAuthConfig {
     pub peer_identities: RwLock<std::collections::HashMap<NodeId, NodeIdentity>>,
     /// 消息有效期窗口（秒，与用户认证一致）
     pub replay_window_secs: u64,
+    /// 🟠-3 修复（batch 07 审计）：允许未签名对端直连（滚动升级兼容）。
+    ///
+    /// 生产集群全量启用 SM9 后应保持 `false`（默认）。
+    /// 滚动升级期间部分旧节点尚未支持 SM9 签名，设为 `true` 可避免 401 断连；
+    /// 升级完成后应立即关掉，恢复强制验签。
+    pub allow_legacy_unsigned: bool,
 }
 
 impl Clone for NodeAuthConfig {
@@ -53,6 +59,7 @@ impl Clone for NodeAuthConfig {
             master_public: self.master_public.clone(),
             peer_identities: RwLock::new(self.peer_identities.read().clone()),
             replay_window_secs: self.replay_window_secs,
+            allow_legacy_unsigned: self.allow_legacy_unsigned,
         }
     }
 }
@@ -66,11 +73,12 @@ impl NodeAuthConfig {
             master_public,
             peer_identities: RwLock::new(std::collections::HashMap::new()),
             replay_window_secs: 3_600,
+            allow_legacy_unsigned: false,
         })
     }
 
     /// 注入本节点 SM9 用户私钥（启用出站签名）
-    pub fn with_local_user_key(mut self: Arc<Self>, key: Sm9UserKey) -> Arc<Self> {
+    pub fn with_local_user_key(self: Arc<Self>, key: Sm9UserKey) -> Arc<Self> {
         // Arc::try_unwrap 失败时克隆内部值（已派生 Clone）
         let mut s = Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
         s.local_user_key = Some(key);
@@ -145,5 +153,10 @@ impl NodeAuthenticator {
             "未知节点身份: {:?}（不在 peer_identities 允许列表中）",
             msg.from
         )))
+    }
+
+    /// 🟠-3 辅助：是否允许未签名对端直连（滚动升级兼容）。
+    pub fn allow_legacy_unsigned(&self) -> bool {
+        self.config.allow_legacy_unsigned
     }
 }

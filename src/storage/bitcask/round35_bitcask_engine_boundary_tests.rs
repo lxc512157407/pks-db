@@ -46,8 +46,9 @@ fn test_engine_create_multiple_namespaces() {
 fn test_engine_create_empty_namespace() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
     let result = engine.create_namespace("");
-    // 空命名空间名应该被接受或拒绝
-    assert!(result.is_ok() || result.is_err(), "Empty namespace should be handled");
+    // 当前实现无空名校验，空名称被接受（与 round39 一致）。
+    // 若将来加入校验（应拒绝空名），此断言改为 is_err()。
+    assert!(result.is_ok(), "Empty namespace name is accepted by current implementation");
 }
 
 #[test]
@@ -55,7 +56,8 @@ fn test_engine_create_long_namespace() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
     let long_name = "x".repeat(10000);
     let result = engine.create_namespace(&long_name);
-    assert!(result.is_ok() || result.is_err(), "Long namespace should be handled");
+    // 当前实现无名称长度限制，超长名也会成功（与 round39 一致）。
+    assert!(result.is_ok(), "Long namespace name (10000 chars) is accepted by current implementation");
 }
 
 #[test]
@@ -63,7 +65,7 @@ fn test_engine_create_unicode_namespace() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
     let unicode_name = "表名_🎉_测试";
     let result = engine.create_namespace(unicode_name);
-    assert!(result.is_ok() || result.is_err(), "Unicode namespace should be handled");
+    assert!(result.is_ok(), "Unicode namespace name should be accepted");
 }
 
 // ==================== 命名空间隔离测试 ====================
@@ -113,7 +115,8 @@ fn test_namespace_nonexistent() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
 
     let result = engine.get("nonexistent", b"key");
-    assert!(result.is_ok() || result.is_err(), "Get from nonexistent ns should be handled");
+    // namespace_id 查不到 "nonexistent" → 返回 NamespaceNotFound 错误
+    assert!(result.is_err(), "Get from nonexistent namespace should return error");
 }
 
 // ==================== 键值边界测试 ====================
@@ -124,7 +127,8 @@ fn test_insert_empty_key() {
     engine.create_namespace("test_ns").expect("Failed to create ns");
 
     let result = engine.insert("test_ns", &[], b"value");
-    assert!(result.is_ok() || result.is_err(), "Empty key should be handled");
+    // 当前实现允许空键（与 round19 bug_19_001 一致）。
+    assert!(result.is_ok(), "Empty key is accepted by current implementation");
 }
 
 #[test]
@@ -143,7 +147,8 @@ fn test_insert_max_key() {
 
     let max_key = vec![1u8; 65535]; // u16::MAX
     let result = engine.insert("test_ns", &max_key, b"value");
-    assert!(result.is_ok() || result.is_err(), "Max key should be handled");
+    // 当前实现允许 u16::MAX 长度键（超过的才拒绝，见下一测试）。
+    assert!(result.is_ok(), "Max key (u16::MAX) is accepted by current implementation");
 }
 
 #[test]
@@ -163,56 +168,88 @@ fn test_insert_large_value() {
 
     let large_value = vec![1u8; 1048576]; // 1MB
     let result = engine.insert("test_ns", b"key", &large_value);
-    assert!(result.is_ok() || result.is_err(), "Large value should be handled");
+    // 当前实现允许 1MB 大值（VLog 分离路径）。
+    assert!(result.is_ok(), "Large value (1MB) is accepted by current implementation");
 }
 
 // ==================== 并发操作测试 ====================
+//
+// --- 审计备注（Bitcask 模块 🔴-3） ---
+// 状态：已修复
+// 原因：原实现在每个线程内独立创建 `PksEngine::open_memory()`，线程之间不共享任何状态，
+// 完全无法检测竞态条件（TOCTOU、锁竞争等）。
+// 修复：改用 `Arc` 共享单一引擎实例，子线程并发操作相同 namespace/key，
+// 才能真正暴露并发 bug。
 
 #[test]
 fn test_concurrent_insert() {
-    let handles: Vec<_> = (0..10).map(|i| {
-        std::thread::spawn(move || {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
-            let key = format!("key_{}", i);
-            engine.insert("test_ns", key.as_bytes(), b"value")
-        })
-    }).collect();
+    use std::sync::Arc;
+    let engine = Arc::new(PksEngine::open_memory().expect("Failed to create engine"));
+    engine.create_namespace("test_ns").expect("Failed to create ns");
 
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            let engine = Arc::clone(&engine);
+            std::thread::spawn(move || {
+                let key = format!("key_{}", i);
+                engine.insert("test_ns", key.as_bytes(), b"value")
+            })
+        })
+        .collect();
+
+    let mut ok_count = 0;
     for handle in handles {
-        let result = handle.join().unwrap();
-        assert!(result.is_ok(), "Concurrent insert should succeed");
+        if handle.join().unwrap().is_ok() {
+            ok_count += 1;
+        }
+    }
+    assert_eq!(ok_count, 10, "All 10 concurrent inserts should succeed");
+
+    // 验证所有 key 都已写入共享引擎
+    for i in 0..10 {
+        let key = format!("key_{}", i);
+        assert!(
+            engine.get("test_ns", key.as_bytes()).unwrap().is_some(),
+            "key_{} should exist after concurrent insert",
+            i
+        );
     }
 }
 
 #[test]
 fn test_concurrent_get() {
-    let engine = PksEngine::open_memory().expect("Failed to open engine");
+    use std::sync::Arc;
+    let engine = Arc::new(PksEngine::open_memory().expect("Failed to create engine"));
     engine.create_namespace("test_ns").expect("Failed to create ns");
 
     // 先插入数据
     for i in 0..100 {
         let key = format!("key_{}", i);
-        engine.insert("test_ns", key.as_bytes(), b"value").expect("Insert failed");
+        engine
+            .insert("test_ns", key.as_bytes(), b"value")
+            .expect("Insert failed");
     }
 
-    let handles: Vec<_> = (0..10).map(|_| {
-        std::thread::spawn(|| {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
-            let mut found = 0;
-            for i in 0..100 {
-                let key = format!("key_{}", i);
-                if engine.get("test_ns", key.as_bytes()).unwrap().is_some() {
-                    found += 1;
+    let handles: Vec<_> = (0..10)
+        .map(|_| {
+            let engine = Arc::clone(&engine);
+            std::thread::spawn(move || {
+                let mut found = 0;
+                for i in 0..100 {
+                    let key = format!("key_{}", i);
+                    if engine.get("test_ns", key.as_bytes()).unwrap().is_some() {
+                        found += 1;
+                    }
                 }
-            }
-            found
+                found
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
-        let _ = handle.join().unwrap();
+        let found = handle.join().unwrap();
+        // 所有线程共享同一引擎，应读到全部 100 个 key
+        assert_eq!(found, 100, "Concurrent reader should find all 100 keys");
     }
 }
 

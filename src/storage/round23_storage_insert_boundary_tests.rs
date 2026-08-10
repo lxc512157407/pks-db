@@ -8,13 +8,8 @@
 //! 铁律 17：AAA 模式 + 精确断言
 
 use crate::storage::bitcask::engine::PksEngine;
-
-/// 创建测试引擎并初始化命名空间
-fn setup_test_engine() -> PksEngine {
-    let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine.create_namespace("test_ns").expect("Failed to create namespace");
-    engine
-}
+use crate::storage::test_helpers::setup_test_engine;
+use std::sync::Arc;
 
 // ==================== 空键和空值测试 ====================
 
@@ -28,7 +23,8 @@ fn test_insert_empty_key() {
     let result = engine.insert("test_ns", &[], value);
 
     // Assert - 空键应该被接受或拒绝（取决于实现）
-    assert!(result.is_ok() || result.is_err(), "Empty key should be handled");
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言
+    assert!(result.is_ok(), "Empty key on valid ns should be accepted");
 }
 
 #[test]
@@ -59,7 +55,7 @@ fn test_insert_both_empty() {
     let result = engine.insert("test_ns", &[], &[]);
 
     // Assert
-    assert!(result.is_ok() || result.is_err(), "Empty key and value should be handled");
+    assert!(result.is_ok(), "Empty key and value on valid ns should be accepted");
 }
 
 // ==================== 键长度边界测试 ====================
@@ -303,7 +299,7 @@ fn test_insert_extremely_large_value() {
     let result = engine.insert("test_ns", key, &extremely_large_value);
 
     // Assert - 应该成功或优雅处理
-    assert!(result.is_ok() || result.is_err(), "Insert extremely large value should be handled");
+    assert!(result.is_ok(), "Insert extremely large value on valid ns should succeed");
 
     if result.is_ok() {
         // 如果插入成功，验证可以读取
@@ -411,7 +407,7 @@ fn test_insert_into_nonexistent_namespace() {
     let result = engine.insert("nonexistent_namespace", b"some_key", b"some_value");
 
     // Assert - 应该返回错误或自动创建命名空间
-    assert!(result.is_ok() || result.is_err(), "Insert into nonexistent namespace should be handled");
+    assert!(result.is_err(), "Insert into nonexistent namespace should return NamespaceNotFound error");
 }
 
 // ==================== 并发插入测试 ====================
@@ -435,7 +431,7 @@ fn test_concurrent_insert_different_keys() {
     // Assert - 所有插入都应该成功
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(result.is_ok() || result.is_err(), "Concurrent insert should complete");
+        assert!(result.is_ok(), "Concurrent insert on valid ns should succeed");
     }
 }
 
@@ -502,7 +498,7 @@ fn test_insert_with_null_bytes_in_key() {
     let result = engine.insert("test_ns", key_with_null, value);
 
     // Assert
-    assert!(result.is_ok() || result.is_err(), "Key with null bytes should be handled");
+    assert!(result.is_ok(), "Key with null bytes on valid ns should be accepted");
 
     if result.is_ok() {
         // 验证可以读取
@@ -541,7 +537,7 @@ fn test_insert_unicode_key() {
     let result = engine.insert("test_ns", unicode_key.as_bytes(), value);
 
     // Assert
-    assert!(result.is_ok() || result.is_err(), "Unicode key should be handled");
+    assert!(result.is_ok(), "Unicode key on valid ns should be accepted");
 
     if result.is_ok() {
         // 验证可以读取

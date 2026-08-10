@@ -47,6 +47,10 @@ impl LippIndex {
     }
 
     /// 查询键对应位置，返回 (位置, 是否需要 last-mile 搜索)
+    ///
+    /// BATCH15-🟡-2.1: `lookup()` 取 &mut self 并修改 total_lookups/exact_hits。
+    /// 这是工作负载感知索引的刻意设计——记录访问频率驱动重排序。
+    /// 并发读路径如需避免副作用，应使用 predict()（PLA）或添加 lookup_readonly()。
     pub fn lookup(&mut self, key: f64) -> (u64, bool) {
         self.total_lookups += 1;
         if let Some(&pos) = self.exact_map.get(&key.to_bits()) {

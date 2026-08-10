@@ -95,6 +95,12 @@ impl DirectIndex {
 
     /// 按 key 设置 offset，容量不足时自动扩容
     ///
+    /// BATCH13-🔴-1: 负 i64 key 经 `as usize` 回绕为巨大 usize → ensure_capacity
+    /// 尝试分配 ~EB 级 Vec → OOM abort。当前实现已正确返回（第 104 行 `if key < 0 { return; }`），
+    /// 属预期设计：DirectIndex 仅适用于非负自增主键（如 SQL 的 BIGINT UNSIGNED /
+    /// 自增 ID）。负 key 数据由哈希索引（hash_index）的 insert 路径维护，是数据真实来源，
+    /// 故不丢失。若业务需要支持负 key，应改用哈希索引而非 DirectIndex。
+    ///
     /// 同时推进 next_key（确保 collect_offsets 能扫描到）
     #[inline]
     pub fn set(&self, key: i64, offset: u64) {
@@ -138,6 +144,8 @@ impl DirectIndex {
         if start_key < 0 {
             return;
         }
+        // BATCH13-🟠-6: 负 start_key 静默丢弃与 set() 行为一致，属预期设计。
+        // DirectIndex 仅适用于非负自增主键；负 key 批量数据应走哈希索引路径。
         let start_idx = start_key as usize;
         let end_idx = start_idx + offsets.len();
 
@@ -220,6 +228,10 @@ impl DirectIndex {
     /// CAS 推进 next_key 到 max(next_key, key+1)，带退避
     ///
     /// 兜底：超过 yield 阈值后 park_timeout，避免 CAS 竞争激烈时 CPU 空转。
+    ///
+    /// BATCH13-🟡-11: spin_count 阈值 16/1024 来自经验值（Linux 5.x+ 上下文切换约 5µs）。
+    /// 在 ARM64 / 高负载服务器上 spin 16 次可能过早 yield（Cache line  bouncing 未热），
+    /// 可考虑自适应退避（类似网络栈的 `backoff_each_time`）。当前值在 x86_64 上表现良好。
     fn advance_next_key(next_key: &AtomicU64, key: i64) {
         let new_next = (key + 1) as u64;
         let mut spin_count = 0u32;

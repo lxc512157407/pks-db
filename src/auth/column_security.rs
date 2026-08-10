@@ -47,16 +47,28 @@ impl ColumnSecurityPolicy {
     /// 注册一条规则：指定表的指定列仅允许特定角色可见。
     ///
     /// 同一 (table, column) 多次调用会追加角色（不覆盖）。
+    ///
+    /// 🔴-1 加固：空字符串角色名被拒绝（不写入规则）。原先 `allow_role("t","c","")`
+    /// 会注册 `allowed_roles=[""]`——主体角色集永不含 `""`，导致该列对**所有**主体
+    /// 不可见（误配成"拒绝所有"）。这里直接忽略空角色，避免配置脚枪。
     pub fn allow_role(
         mut self,
         table: impl Into<String>,
         column: impl Into<String>,
         role: impl Into<String>,
     ) -> Self {
-        self.rules
-            .entry((table.into(), column.into()))
-            .or_default()
-            .push(role.into());
+        let table = table.into();
+        let column = column.into();
+        let r = role.into();
+        if r.is_empty() {
+            tracing::warn!(
+                table = %table,
+                column = %column,
+                "ColumnSecurityPolicy.allow_role 收到空角色名，已忽略（避免误配成拒绝所有）"
+            );
+            return self;
+        }
+        self.rules.entry((table, column)).or_default().push(r);
         self
     }
 
@@ -69,6 +81,14 @@ impl ColumnSecurityPolicy {
     ) -> Self {
         let table = table.into();
         let role = role.into();
+        // 🔴-1 加固：空角色名直接忽略（同 allow_role），避免误配成拒绝所有。
+        if role.is_empty() {
+            tracing::warn!(
+                table = %table,
+                "allow_role_for_columns 收到空角色名，已忽略"
+            );
+            return self;
+        }
         for col in columns {
             self.rules
                 .entry((table.clone(), col.as_ref().to_string()))
@@ -296,6 +316,31 @@ mod tests {
             assert!(!row.contains_key("ssn"));
             assert!(row.contains_key("id"));
         }
+    }
+
+    /// 🔴-1 回归：空字符串角色名应被忽略，不应写入规则（避免误配成"拒绝所有"）。
+    #[test]
+    fn empty_role_name_is_ignored() {
+        let policy = ColumnSecurityPolicy::new()
+            .allow_role("t", "salary", "")
+            .allow_role("t", "salary", "hr"); // 紧跟一个合法角色
+        // 空角色被忽略，salary 只注册了 hr
+        let roles = policy.allowed_roles("t", "salary").expect("应有规则");
+        assert_eq!(roles.len(), 1, "空角色应被忽略，仅保留 hr");
+        assert_eq!(roles[0], "hr");
+    }
+
+    /// 🔴-1 回归：allow_role_for_columns 同样忽略空角色名。
+    #[test]
+    fn empty_role_name_ignored_in_batch() {
+        let policy = ColumnSecurityPolicy::new()
+            .allow_role_for_columns("t", "", &["a", "b"]);
+        assert!(
+            policy.allowed_roles("t", "a").is_none(),
+            "空角色批量注册应整体忽略"
+        );
+        assert!(policy.allowed_roles("t", "b").is_none());
+        assert!(policy.is_empty(), "空角色批量注册不应产生任何规则");
     }
 
     /// 集成测试：DsqpExecutor + with_column_security + principal_context scope。

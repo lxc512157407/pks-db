@@ -1,7 +1,7 @@
 //! Pipeline 并行执行模块
 //!
 //! 职责：
-//! 1. 使用 std::thread::scope 真正并行执行所有步骤
+//! 1. 使用 rayon 线程池真正并行执行所有步骤（复用全局工作线程，避免每步骤创建 OS 线程）
 //! 2. 并行模式下不支持跨步骤条件依赖（context 为空）
 //! 3. 根据 ErrorPolicy 处理失败（FailFast 返回错误，Continue 容忍失败）
 
@@ -9,7 +9,9 @@ use super::super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::pipeline::{self as pipe, ErrorPolicy, PipelineExecutor, PipelineStepResult};
+use rayon::prelude::*;
 use serde_json::json;
+use std::panic;
 use tracing::error;
 
 impl DsqpExecutor {
@@ -68,79 +70,75 @@ impl DsqpExecutor {
         }
 
         // 并行执行所有步骤
-        let results: Vec<PipelineStepResult> = std::thread::scope(|s| {
-            let handles: Vec<_> = parallel_steps
-                .iter()
-                .map(|step| {
-                    let step_name = step.name.clone();
-                    let handle = s.spawn(move || {
-                        let operation = match Self::parse_operation(&step.operation) {
-                            Ok(op) => op,
-                            Err(e) => {
+        // BATCH10-🟠-3: 使用 rayon::par_iter 替代 std::thread::scope，
+        // 复用 rayon 全局工作线程池，避免为每个 Pipeline 步骤创建独立 OS 线程。
+        // catch_unwind 保留原语义：单步 panic 不炸毁整批，转为失败结果。
+        let results: Vec<PipelineStepResult> = parallel_steps
+            .par_iter()
+            .map(|step| {
+                let step_name = step.name.clone();
+                let execute_result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+                    let operation = match Self::parse_operation(&step.operation) {
+                        Ok(op) => op,
+                        Err(e) => {
+                            return PipelineStepResult {
+                                name: step.name.clone(),
+                                success: false,
+                                skipped: false,
+                                rows_affected: 0,
+                                attempts: 0,
+                                error: Some(e.to_string()),
+                                output: vec![],
+                            };
+                        }
+                    };
+                    let step_req = DsqpRequest {
+                        operation,
+                        table: step.table.clone(),
+                        data: serde_json::Value::Object(
+                            step.data.clone().into_iter().collect(),
+                        ),
+                        filters: step.filters.clone(),
+                        ..Default::default()
+                    };
+
+                    let max_attempts = step.retry.as_ref().map(|r| r.max_attempts).unwrap_or(1);
+                    // B11: 防御 max_attempts=0 导致的 panic，至少执行 1 次
+                    let max_attempts = max_attempts.max(1);
+                    for attempt in 0..max_attempts {
+                        match self.execute(&step_req) {
+                            Ok(resp) => {
+                                let output: Vec<serde_json::Value> =
+                                    resp.data.iter().map(|row| json!(row)).collect();
                                 return PipelineStepResult {
                                     name: step.name.clone(),
-                                    success: false,
+                                    success: true,
                                     skipped: false,
-                                    rows_affected: 0,
-                                    attempts: 0,
-                                    error: Some(e.to_string()),
-                                    output: vec![],
+                                    rows_affected: resp.total.unwrap_or(0),
+                                    attempts: attempt + 1,
+                                    error: None,
+                                    output,
                                 };
                             }
-                        };
-                        let step_req = DsqpRequest {
-                            operation,
-                            table: step.table.clone(),
-                            data: serde_json::Value::Object(
-                                step.data.clone().into_iter().collect(),
-                            ),
-                            filters: step.filters.clone(),
-                            ..Default::default()
-                        };
-
-                        let max_attempts = step.retry.as_ref().map(|r| r.max_attempts).unwrap_or(1);
-                        // B11: 防御 max_attempts=0 导致的 panic，至少执行 1 次
-                        let max_attempts = max_attempts.max(1);
-                        for attempt in 0..max_attempts {
-                            match self.execute(&step_req) {
-                                Ok(resp) => {
-                                    let output: Vec<serde_json::Value> =
-                                        resp.data.iter().map(|row| json!(row)).collect();
+                            Err(e) => {
+                                if attempt + 1 >= max_attempts {
                                     return PipelineStepResult {
                                         name: step.name.clone(),
-                                        success: true,
+                                        success: false,
                                         skipped: false,
-                                        rows_affected: resp.total.unwrap_or(0),
+                                        rows_affected: 0,
                                         attempts: attempt + 1,
-                                        error: None,
-                                        output,
+                                        error: Some(e.to_string()),
+                                        output: vec![],
                                     };
-                                }
-                                Err(e) => {
-                                    if attempt + 1 >= max_attempts {
-                                        return PipelineStepResult {
-                                            name: step.name.clone(),
-                                            success: false,
-                                            skipped: false,
-                                            rows_affected: 0,
-                                            attempts: attempt + 1,
-                                            error: Some(e.to_string()),
-                                            output: vec![],
-                                        };
-                                    }
                                 }
                             }
                         }
-                        unreachable!()
-                    });
-                    (step_name, handle)
-                })
-                .collect();
-
-            handles
-                .into_iter()
-                .map(|(step_name, h)| match h.join() {
-                    Ok(result) => result,
+                    }
+                    unreachable!()
+                }));
+                match execute_result {
+                    Ok(r) => r,
                     Err(panic_payload) => {
                         let msg = if let Some(s) = panic_payload.downcast_ref::<&str>() {
                             s.to_string()
@@ -164,9 +162,9 @@ impl DsqpExecutor {
                             output: vec![],
                         }
                     }
-                })
-                .collect()
-        });
+                }
+            })
+            .collect();
 
         // 检查并行结果
         let has_failure = results.iter().any(|r| !r.success && !r.skipped);

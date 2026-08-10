@@ -10,6 +10,7 @@
 //! 铁律 29：阶段 2 边界+异常测试
 
 use crate::protocol::{DsqpOperation, DsqpRequest};
+use std::sync::Arc;
 use crate::PksDb;
 use serde_json::json;
 use std::collections::HashMap;
@@ -662,8 +663,9 @@ fn test_graph_empty_table() {
     let req = create_graph_add_edge_request("node1", "node2", 1.0);
 
     let result = db.execute(&req);
-    // Empty table name - might be valid or invalid depending on implementation
-    assert!(result.is_ok() || result.is_err(), "空表名的行为应该确定");
+    // 表名校验被跳过（仅作 HashMap key），from/to/weight 均合法，应被接受
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言
+    assert!(result.is_ok(), "空表名的行为应该确定");
 }
 
 #[test]
@@ -712,8 +714,8 @@ fn test_graph_very_long_table() {
     };
 
     let result = db.execute(&req);
-    // Very long table name - should be handled gracefully
-    assert!(result.is_ok() || result.is_err(), "超长表名的行为应该确定");
+    // 超长表名：表名校验被跳过（仅作 HashMap key），应被接受
+    assert!(result.is_ok(), "超长表名的行为应该确定");
 }
 
 // ============================================================

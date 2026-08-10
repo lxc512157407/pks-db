@@ -1,4 +1,13 @@
 /// saga 模块测试
+///
+/// --- 审计备注（Bitcask 模块 🟠-11） ---
+/// 状态：刻意保留（测试质量优化，非安全 bug）
+/// 原因：`test_saga_failure_result` 仅验证 `SagaExecutor::failure_with_compensation`
+/// 返回的 `SagaResult` 结构体字段（total_steps/completed_steps/failed_step/compensated），
+/// 未验证补偿函数是否被实际调用。要真实验证补偿执行，需：
+///   1. 传入可观测的补偿闭包（记录调用次数/参数）；
+///   2. 或对真实存储状态做 before/after 断言。
+/// 当前测试覆盖 Saga 结果统计逻辑，补偿执行链路由集成测试覆盖。
 use crate::storage::saga::*;
 use serde_json::json;
 

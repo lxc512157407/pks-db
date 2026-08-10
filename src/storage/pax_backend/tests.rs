@@ -68,6 +68,11 @@ fn test_pax_insert_and_get() {
 }
 
 /// V2 二进制直解路径性能测试：10 万行 insert_binary → rotate_hot_to_cold
+///
+/// --- 审计备注（测试质量 🔴-6） ---
+/// 本测试为百万行级性能基准，运行耗时长，不适合进入常规 CI 测试套件。
+/// 故标记 `#[ignore]`。如需验证性能回归，应手动运行：
+///   cargo test bench_v2_direct_decode_100k --features storage-tests -- --ignored
 #[test]
 #[ignore]
 fn bench_v2_direct_decode_100k() {
@@ -122,6 +127,11 @@ fn bench_v2_direct_decode_100k() {
 }
 
 /// rotate 阶段分解 bench：scan / build / register / delete 各占多少
+///
+/// --- 审计备注（测试质量 🔴-6） ---
+/// 百万行级 rotate 性能基准，运行耗时长，不适合常规 CI。
+/// 标记 `#[ignore]`，按需手动运行：
+///   cargo test bench_rotate_stages_100k --features storage-tests -- --ignored
 #[test]
 #[ignore]
 fn bench_rotate_stages_100k() {
@@ -213,6 +223,11 @@ fn bench_rotate_stages_100k() {
 }
 
 /// 写入热区分解 bench：serialize vs WAL append vs index update
+///
+/// --- 审计备注（测试质量 🔴-6） ---
+/// 百万行级写入性能基准，运行耗时长，不适合常规 CI。
+/// 标记 `#[ignore]`，按需手动运行：
+///   cargo test bench_write_stages_1m --features storage-tests -- --ignored
 #[test]
 #[ignore]
 fn bench_write_stages_1m() {

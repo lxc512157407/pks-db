@@ -88,30 +88,40 @@ impl Default for ClusterConfigSection {
 impl ClusterConfigSection {
     /// 转换为运行时 `ClusterConfig`。
     ///
-    /// 返回 `None` 表示未启用或配置非法（已记 warn）。
+    /// 返回值语义（🟠-2 审计批次 03 修复）：
+    /// - `Ok(None)`：集群未启用（`enabled=false`）或启用了但未配节点（退化为单节点）
+    /// - `Ok(Some(cfg))`：成功生成运行时集群配置
+    /// - `Err(...)`：**任一节点地址解析失败**。原实现 `continue` 静默跳过坏节点，
+    ///   导致用户配 3 节点（replication_factor=3）实际只生效 2 节点——多数派计算
+    ///   偏差，集群可能永远无法达成共识。此属 AUDIT-SOP 类别 4（fail-open 异常路径），
+    ///   修复为 fail-loud：遇到无法解析的地址立即报错，强制用户修正配置。
     #[cfg(feature = "distributed")]
-    pub fn to_cluster_config(&self) -> Option<crate::distributed::types::ClusterConfig> {
+    pub fn to_cluster_config(
+        &self,
+    ) -> crate::error::PksResult<Option<crate::distributed::types::ClusterConfig>> {
         use crate::distributed::types::{ClusterConfig, NodeAddr, NodeId, ReplicationConfig};
+        use crate::error::PksError;
 
         if !self.enabled {
-            return None;
+            return Ok(None);
         }
 
         // 解析所有节点地址
         let mut nodes = Vec::with_capacity(self.nodes.len());
         for n in &self.nodes {
-            let addr: SocketAddr = match n.rpc_addr.parse() {
-                Ok(a) => a,
-                Err(e) => {
-                    tracing::warn!(
-                        node_id = n.id,
-                        rpc_addr = %n.rpc_addr,
-                        error = %e,
-                        "[cluster] 节点地址解析失败，跳过该节点"
-                    );
-                    continue;
-                }
-            };
+            // 🟠-2：节点地址解析失败不再 continue 静默跳过，直接返回 Err。
+            // 集群拓扑是安全关键配置——少一个节点可能导致 replication_factor
+            // 无法达到多数派，集群静默降级为不可用。fail-loud 优于 fail-open。
+            let addr: SocketAddr = n.rpc_addr.parse().map_err(|e| {
+                PksError::ConfigError(format!(
+                    "[cluster] 节点 {} (id={}) 地址 '{}' 解析失败: {}。\
+                     请检查 [cluster.nodes] 配置，格式应为 host:port",
+                    nodes.len() + 1,
+                    n.id,
+                    n.rpc_addr,
+                    e
+                ))
+            })?;
             nodes.push(NodeAddr {
                 id: NodeId::new(n.id),
                 rpc_addr: addr,
@@ -130,7 +140,7 @@ impl ClusterConfigSection {
         if nodes.is_empty() {
             // 启用了 cluster 但未配节点 → 退化为单节点
             tracing::warn!("[cluster].enabled=true 但 nodes 为空，退化为单节点模式");
-            return Some(ClusterConfig::single_node());
+            return Ok(Some(ClusterConfig::single_node()));
         }
 
         let single = nodes.len() <= 1;
@@ -150,11 +160,11 @@ impl ClusterConfigSection {
             ..Default::default()
         };
 
-        Some(ClusterConfig {
+        Ok(Some(ClusterConfig {
             local_id: NodeId::new(self.local_id),
             nodes,
             replication,
-        })
+        }))
     }
 }
 
@@ -177,7 +187,10 @@ mod tests {
             replication_factor: 3,
             ..Default::default()
         };
-        let rt = cfg.to_cluster_config().expect("应生成运行时配置");
+        let rt = cfg
+            .to_cluster_config()
+            .expect("应成功解析")
+            .expect("应生成运行时配置");
         assert_eq!(rt.nodes.len(), 3);
         // 逐节点验证 rack_id 透传
         assert_eq!(rt.nodes[0].rack_id.as_deref(), Some("rack-a"));
@@ -198,7 +211,10 @@ mod tests {
             replication_factor: 2,
             ..Default::default()
         };
-        let rt = cfg.to_cluster_config().expect("应生成运行时配置");
+        let rt = cfg
+            .to_cluster_config()
+            .expect("应成功解析")
+            .expect("应生成运行时配置");
         assert!(rt.nodes.iter().all(|n| n.rack_id.is_none()));
     }
 
@@ -222,5 +238,44 @@ mod tests {
         assert_eq!(cfg.nodes.len(), 2);
         assert_eq!(cfg.nodes[0].rack_id.as_deref(), Some("rack-a"));
         assert_eq!(cfg.nodes[1].rack_id, None);
+    }
+
+    /// 🟠-2（审计批次 03）：节点地址解析失败应返回 Err，而非静默跳过。
+    ///
+    /// 原实现 `continue` 跳过坏节点 → 用户配 3 节点实际只生效 2 节点，
+    /// replication_factor=3 的多数派（3/2+1=2）可能凑不齐 → 集群静默不可用。
+    /// 修复后 fail-loud：第一个坏地址就报错，阻止以残缺拓扑启动。
+    #[test]
+    fn o2_malformed_node_addr_returns_error_not_silent_skip() {
+        let cfg = ClusterConfigSection {
+            enabled: true,
+            local_id: 1,
+            nodes: vec![
+                NodeConfigEntry {
+                    id: 1,
+                    rpc_addr: "127.0.0.1:8001".into(),
+                    rack_id: None,
+                },
+                NodeConfigEntry {
+                    id: 2,
+                    rpc_addr: "not-a-valid-addr".into(), // 无法解析为 SocketAddr
+                    rack_id: None,
+                },
+            ],
+            replication_factor: 2,
+            ..Default::default()
+        };
+        let result = cfg.to_cluster_config();
+        assert!(
+            result.is_err(),
+            "坏地址应返回 Err 而非静默跳过，实际: {:?}",
+            result
+        );
+        let msg = format!("{}", result.unwrap_err());
+        assert!(
+            msg.contains("解析失败") || msg.contains("parse"),
+            "错误消息应说明地址解析失败: {}",
+            msg
+        );
     }
 }

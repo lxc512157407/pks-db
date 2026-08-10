@@ -21,6 +21,7 @@ fn create_projection_view_then_query() {
     let observers = new_observers();
     let mgr = MaterializedViewManager::new();
     let def = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_proj_view".into(),
         source_table: "test_source".into(),
         view_type: ViewType::Projection {
@@ -42,6 +43,7 @@ fn create_aggregate_view_returns_initial_zero() {
     let observers = new_observers();
     let mgr = MaterializedViewManager::new();
     let def = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_agg_view".into(),
         source_table: "test_source".into(),
         view_type: ViewType::Aggregate {
@@ -63,6 +65,7 @@ fn drop_view_returns_true_for_existing_false_for_missing() {
     let observers = new_observers();
     let mgr = MaterializedViewManager::new();
     let def = ViewDefinition {
+        primary_key: "id".to_string(),
         name: "test_drop_view".into(),
         source_table: "test_source".into(),
         view_type: ViewType::Projection {
@@ -88,6 +91,7 @@ fn list_views_includes_created_view() {
     let mgr = MaterializedViewManager::new();
     let view_name = "test_list_view";
     let def = ViewDefinition {
+        primary_key: "id".to_string(),
         name: view_name.into(),
         source_table: "test_source".into(),
         view_type: ViewType::Filter {
@@ -133,6 +137,7 @@ fn make_event(event_type: ChangeEventType, table: &str, data: Vec<(&str, Value)>
 }
 
 fn proj_def(name: &str, table: &str, fields: &[&str]) -> ViewDefinition {
+    primary_key: "id".to_string(),
     ViewDefinition {
         name: name.into(),
         source_table: table.into(),
@@ -143,6 +148,7 @@ fn proj_def(name: &str, table: &str, fields: &[&str]) -> ViewDefinition {
 }
 
 fn filter_def(name: &str, table: &str, condition: Vec<(&str, Value)>) -> ViewDefinition {
+    primary_key: "id".to_string(),
     ViewDefinition {
         name: name.into(),
         source_table: table.into(),
@@ -160,6 +166,7 @@ fn agg_def(name: &str, table: &str, field: &str, function: AggFn) -> ViewDefinit
             field: field.into(),
             function,
         },
+        primary_key: "id".to_string(),
     }
 }
 

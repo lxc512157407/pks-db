@@ -24,11 +24,15 @@ pub struct PdxBlock {
 
 impl PdxBlock {
     /// 创建新的空 Block
+    ///
+    /// 🟠-9 审计（已修复）：`dimensions * num_vectors` 原 unchecked 溢出 → debug panic / release 回绕。
+    /// 现用 checked_mul + expect，溢出时带明确信息 panic，不产生畸形 allocation。
     pub fn new(num_vectors: usize, dimensions: usize) -> Self {
+        let size = dimensions.checked_mul(num_vectors).expect("PdxBlock::new: dimensions * num_vectors overflow");
         Self {
             num_vectors,
             dimensions,
-            data: vec![0.0f32; dimensions * num_vectors],
+            data: vec![0.0f32; size],
             ids: Vec::with_capacity(num_vectors),
         }
     }

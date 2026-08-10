@@ -8,15 +8,10 @@
 //! 铁律 17：AAA 模式 + 精确断言
 
 use crate::storage::bitcask::engine::PksEngine;
+use crate::storage::test_helpers::setup_test_engine;
+use std::sync::Arc;
 
 /// 创建测试引擎并初始化命名空间
-fn setup_test_engine() -> PksEngine {
-    let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine
-        .create_namespace("test_ns")
-        .expect("Failed to create namespace");
-    engine
-}
 
 // ==================== 空键和边界键测试 ====================
 
@@ -248,16 +243,11 @@ fn test_get_from_nonexistent_namespace() {
     let result = engine.get("nonexistent_namespace", b"some_key");
 
     // Assert - 应该返回错误或None
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言
     assert!(
-        result.is_ok() || result.is_err(),
-        "Get from nonexistent namespace should be handled"
+        result.is_err(),
+        "Get from nonexistent namespace should return NamespaceNotFound error"
     );
-    if let Ok(value) = result {
-        assert!(
-            value.is_none(),
-            "Should return None for nonexistent namespace"
-        );
-    }
 }
 
 // ==================== 值大小边界测试 ====================
@@ -473,8 +463,8 @@ fn test_concurrent_get_different_keys() {
     for handle in handles {
         let result = handle.join().unwrap();
         assert!(
-            result.is_ok() || result.is_err(),
-            "Concurrent get should complete"
+            result.is_ok(),
+            "Concurrent get on valid ns should succeed"
         );
         if let Ok(Some(_)) = result {
             // Successfully retrieved
@@ -605,8 +595,8 @@ fn test_get_with_null_byte_in_key() {
 
     // Assert - 应该优雅处理
     assert!(
-        result.is_ok() || result.is_err(),
-        "Key with null bytes should be handled gracefully"
+        result.is_ok(),
+        "Get key with null bytes on valid ns should succeed"
     );
     if let Ok(retrieved) = result {
         assert!(retrieved.is_some(), "Key with null bytes should exist");
@@ -629,8 +619,8 @@ fn test_get_with_unicode_key() {
 
     // Assert - 应该优雅处理
     assert!(
-        result.is_ok() || result.is_err(),
-        "Unicode key should be handled gracefully"
+        result.is_ok(),
+        "Get unicode key on valid ns should succeed"
     );
     if let Ok(retrieved) = result {
         assert!(retrieved.is_some(), "Unicode key should exist");

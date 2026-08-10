@@ -62,6 +62,11 @@ impl DigraIndex {
 
         // 检查是否需要重建图索引
         if self.should_rebuild() {
+            // 🟡-7 审计（确认，产品设计）：insert_count>=rebuild_threshold 后每次 insert
+            // 都触发 rebuild_for_range → 全量 O(N) 重建（排序+邻居重建）。
+            // 当前 rebuild_threshold=1000 且 rebuild 后 reset insert_count，
+            // 实际是"每 1000 次插入全量重建"，非严格二次方，但高频写入场景开销大。
+            // 改为增量更新或异步重建可降本，但当前语义已明确，本轮注释标记。
             // B102: 空数据集边界处理 — fold(INFINITY) 在空集时返回 ±inf，
             // 导致 rebuild_for_range(+inf, -inf) 过滤掉所有数据。
             // 空数据集时跳过重建（保持现有图结构不变）。

@@ -440,6 +440,7 @@ fn serialize_deserialize_response_with_all_fields() {
         valid: Some(true),
         trace_id: Some("trace_xyz".to_string()),
         has_more: Some(false),
+        truncated: Some(false),
         search_mode: Some("hybrid".to_string()),
         new_values: None,
         old_values: None,

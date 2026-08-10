@@ -201,6 +201,12 @@ impl ShardedKeyIndex {
     }
 
     #[inline]
+    /// 审计 AUDIT-2026-08-10-BATCH5-1.3：ShardedKeyIndex remove 原子性
+    /// 状态：❌ 审计误报
+    /// 原因：insert_block_keys 保证同一 key 只存在于 seq 或 shards 之一：
+    ///       try_insert 成功 → 全在 seq；失败 → 全在 shards。单条 insert 只走 shards。
+    ///       remove 先查 seq（命中即返回），否则查 shards，与 insert 路径互斥。
+    /// 修复方向：无需修复。
     pub fn remove(&self, key: i64) {
         // R3: Vec 中的 key 标记为 None
         {

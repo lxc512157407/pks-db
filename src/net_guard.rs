@@ -143,7 +143,9 @@ pub fn resolve_and_validate(url: &str) -> PksResult<Vec<std::net::SocketAddr>> {
                 host
             )));
         }
-        return Ok(vec![]);
+        // 🟡-4 修复（API 一致性）：文档约定返回解析结果供调用方 IP pinning，
+        // 原先对直接 IP 输入返回空 Vec，调用方拿不到可连接地址。补回该地址。
+        return Ok(vec![std::net::SocketAddr::new(ip, 0)]);
     }
 
     // 4. DNS 解析：检查所有返回的 IP 地址，收集合法地址供调用方 pinning
@@ -477,5 +479,36 @@ mod tests {
 
         // SQLite → 无 host，放行
         assert!(validate_db_conn_str("sqlite:///path/to/db.sqlite").is_ok());
+    }
+
+    /// 🔴-4 回归：IPv4 非点分四段表示形式（简写/十进制/十六进制/八进制）应被拦截。
+    /// 这些形式此前让 `check_ipv4` 因 parts.len() != 4 返回 None 而漏过 SSRF 防护。
+    #[test]
+    fn validate_safe_url_blocks_ipv4_shorthand() {
+        // 点分简写：127.1 → 127.0.0.1（回环）
+        assert!(validate_safe_url("http://127.1").is_err(), "127.1 简写应拦截");
+        assert!(validate_safe_url("http://127.0.1").is_err(), "127.0.1 简写应拦截");
+        // 十进制整数：2130706433 → 127.0.0.1
+        assert!(
+            validate_safe_url("http://2130706433").is_err(),
+            "十进制整数 2130706433 应拦截"
+        );
+        // 十六进制：0x7f000001 → 127.0.0.1
+        assert!(
+            validate_safe_url("http://0x7f000001").is_err(),
+            "十六进制 0x7f000001 应拦截"
+        );
+    }
+
+    /// 🟡-4 回归：resolve_and_validate 对直接 IP 输入应返回非空 SocketAddr（供 pinning），
+    /// 不再返回空 Vec。
+    #[test]
+    fn resolve_and_validate_returns_pinned_addr_for_direct_ip() {
+        let addrs = resolve_and_validate("http://93.184.216.34").unwrap();
+        assert!(
+            !addrs.is_empty(),
+            "直接 IP 输入应返回非空地址列表供调用方 pinning"
+        );
+        assert_eq!(addrs[0].ip().to_string(), "93.184.216.34");
     }
 }

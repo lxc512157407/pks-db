@@ -7,7 +7,12 @@
 // 支持 softmax 输出和单步 SGD 训练，无需外部依赖。
 // ========================================================================
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use serde::{Deserialize, Serialize};
+
+static RAND_SEED: AtomicU64 = AtomicU64::new(0);
 
 /// 轻量级推理模型 — 纯矩阵运算 + softmax
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,16 +82,20 @@ impl TinyInferenceModel {
     }
 }
 
-/// 确定性伪随机因子生成（线程本地种子，用于 Xavier 初始化）
+/// 伪随机因子生成（用于 Xavier 初始化），每次调用引入时间+序列变化。
+///
+/// BATCH6-🔴-1.3 审计（已修复）：原 rand_factor() 使用 thread_local Cell<u64> 固定初值 12345，
+/// 导致 TinyInferenceModel::new() 每次调用在相同线程产生相同权重序列 → 不同模型实例
+/// 完全对称不可区分。已替换为 SystemTime+全局序列号引入跨实例随机性，无需 rand crate。
 fn rand_factor() -> f32 {
-    use std::cell::Cell;
-    thread_local! { static SEED: Cell<u64> = const { Cell::new(12345) }; }
-    SEED.with(|s| {
-        let mut seed = s.get();
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        s.set(seed);
-        ((seed >> 33) as f32) / (1u64 << 31) as f32 - 1.0
-    })
+    let seq = RAND_SEED.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64)
+        .unwrap_or(0);
+    let mut seed = nanos.wrapping_add(seq.wrapping_mul(6364136223846793005));
+    seed = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    ((seed >> 33) as f32) / (1u64 << 31) as f32 - 1.0
 }

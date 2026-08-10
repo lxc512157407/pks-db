@@ -27,6 +27,11 @@ impl Default for ScheduleMode {
 }
 
 /// 批处理调度器 — Atom 核心：算子级批处理 + 混合调度
+///
+/// BATCH15-🟡-1.6: 审计报告认为 `OpBatchProcessor` 名称暗示向量化批处理，
+/// 实际实现是算子级串行调度器（flush 逐 op 执行，非融合优化）。
+/// 保留原名因历史兼容（Atom 组件引用）；重构时建议重命名为 `OpDispatcher`
+/// 或拆分 `BatchExecutor`（向量化）+ `OpScheduler`（调度）。
 pub struct OpBatchProcessor {
     pending: VecDeque<BatchOp>,
     batch_size: usize,

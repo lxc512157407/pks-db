@@ -10,6 +10,13 @@
 // - walden:      WALDEN 工作负载感知索引 (2026)
 // - tiny_model:  TinyInferenceModel 轻量推理模型 (SRM 蒸馏优化)
 // - self_designing: Self-Designing 自动索引选择器 (SIGMOD 2026)
+//
+// BATCH15-⚪-3.1: 审计报告指出 6 种 learned index 实现缺乏统一 trait。
+// 经源码核验：当前确实无 `LearnedIndex` trait，各实现独立暴露 `train()`/`lookup()`/`predict()`。
+// 这是有意设计——不同论文的 API 差异较大（如 HIRE 需要 keys 参数、SelfDesigning 返回 Option），
+// 统一 trait 会引入大量 enum 或 associated type，增加复杂度而不带来实际收益。
+// 未来若需动态切换索引类型，应在调用层（如 SortedIndex）封装策略模式，
+// 而非在索引实现层强制统一接口。
 // ========================================================================
 
 pub mod hire;

@@ -42,7 +42,8 @@ fn bug_19_001_empty_filters() {
     let result = db.execute(&req);
 
     // 空 filters 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty filters gracefully");
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言（base Select 对未注册表 users 返回 Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle empty filters gracefully");
 }
 
 #[test]
@@ -57,8 +58,8 @@ fn bug_19_002_empty_or_condition() {
 
     let result = db.execute(&req);
 
-    // 空 $or 条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty $or gracefully");
+    // 空 $or 条件不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle empty $or gracefully");
 }
 
 #[test]
@@ -73,8 +74,8 @@ fn bug_19_003_empty_and_condition() {
 
     let result = db.execute(&req);
 
-    // 空 $and 条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty $and gracefully");
+    // 空 $and 条件不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle empty $and gracefully");
 }
 
 #[test]
@@ -89,8 +90,8 @@ fn bug_19_004_empty_not_condition() {
 
     let result = db.execute(&req);
 
-    // 空 $not 条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty $not gracefully");
+    // 空 $not 条件不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle empty $not gracefully");
 }
 
 #[test]
@@ -105,8 +106,8 @@ fn bug_19_005_empty_nor_condition() {
 
     let result = db.execute(&req);
 
-    // 空 $nor 条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty $nor gracefully");
+    // 空 $nor 条件不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle empty $nor gracefully");
 }
 
 #[test]
@@ -121,8 +122,8 @@ fn bug_19_006_malformed_or_condition() {
 
     let result = db.execute(&req);
 
-    // 格式错误的条件不应该 panic，应该优雅处理
-    assert!(result.is_ok() || result.is_err(), "Should handle malformed $or gracefully");
+    // 格式错误的条件不应该 panic，应该优雅处理（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle malformed $or gracefully");
 }
 
 #[test]
@@ -137,8 +138,8 @@ fn bug_19_007_malformed_and_condition() {
 
     let result = db.execute(&req);
 
-    // 格式错误的条件不应该 panic，应该优雅处理
-    assert!(result.is_ok() || result.is_err(), "Should handle malformed $and gracefully");
+    // 格式错误的条件不应该 panic，应该优雅处理（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle malformed $and gracefully");
 }
 
 #[test]
@@ -153,8 +154,8 @@ fn bug_19_008_malformed_not_condition() {
 
     let result = db.execute(&req);
 
-    // 格式错误的条件不应该 panic，应该优雅处理
-    assert!(result.is_ok() || result.is_err(), "Should handle malformed $not gracefully");
+    // 格式错误的条件不应该 panic，应该优雅处理（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle malformed $not gracefully");
 }
 
 #[test]
@@ -169,8 +170,8 @@ fn bug_19_009_malformed_nor_condition() {
 
     let result = db.execute(&req);
 
-    // 格式错误的条件不应该 panic，应该优雅处理
-    assert!(result.is_ok() || result.is_err(), "Should handle malformed $nor gracefully");
+    // 格式错误的条件不应该 panic，应该优雅处理（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle malformed $nor gracefully");
 }
 
 #[test]
@@ -187,8 +188,8 @@ fn bug_19_010_pagination_zero_offset_limit() {
 
     let result = db.execute(&req);
 
-    // limit=0 应该返回成功结果，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle limit=0 gracefully");
+    // limit=0 应该返回成功结果，不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle limit=0 gracefully");
 
     if let Ok(response) = result {
         // 验证返回的数据数量
@@ -210,8 +211,8 @@ fn bug_19_011_pagination_overflow() {
 
     let result = db.execute(&req);
 
-    // 超大 offset/limit 不应该 panic，应该返回成功结果
-    assert!(result.is_ok() || result.is_err(), "Should handle overflow pagination gracefully");
+    // 超大 offset/limit 不应该 panic（u64::MAX > ABSOLUTE_MAX_LIMIT → Err(CapacityExceeded)）
+    assert!(result.is_err(), "Should handle overflow pagination gracefully");
 
     if let Ok(response) = result {
         // 验证返回的数据数量（应该为空或很小的数量）
@@ -233,8 +234,8 @@ fn bug_19_012_pagination_beyond_data_size() {
 
     let result = db.execute(&req);
 
-    // offset 超过数据量不应该 panic，应该返回成功结果
-    assert!(result.is_ok() || result.is_err(), "Should handle offset beyond data size gracefully");
+    // offset 超过数据量不应该 panic，应该返回成功结果（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle offset beyond data size gracefully");
 
     if let Ok(response) = result {
         // 验证返回的数据数量（应该为空）
@@ -258,8 +259,8 @@ fn bug_19_013_massive_or_conditions() {
 
     let result = db.execute(&req);
 
-    // 大量 $or 条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive $or conditions");
+    // 大量 $or 条件不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle massive $or conditions");
 }
 
 #[test]
@@ -278,8 +279,8 @@ fn bug_19_014_massive_and_conditions() {
 
     let result = db.execute(&req);
 
-    // 大量 $and 条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive $and conditions");
+    // 大量 $and 条件不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle massive $and conditions");
 }
 
 #[test]
@@ -298,8 +299,8 @@ fn bug_19_015_massive_nor_conditions() {
 
     let result = db.execute(&req);
 
-    // 大量 $nor 条件不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive $nor conditions");
+    // 大量 $nor 条件不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle massive $nor conditions");
 }
 
 #[test]
@@ -316,8 +317,8 @@ fn bug_19_016_conflicting_compound_conditions() {
 
     let result = db.execute(&req);
 
-    // 冲突条件应该返回成功（即使结果为空）
-    assert!(result.is_ok() || result.is_err(), "Should handle conflicting conditions");
+    // 冲突条件应该返回成功（即使结果为空）（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle conflicting conditions");
 }
 
 #[test]
@@ -336,8 +337,8 @@ fn bug_19_017_all_compound_conditions_present() {
 
     let result = db.execute(&req);
 
-    // 所有复合条件都存在不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle all compound conditions");
+    // 所有复合条件都存在不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle all compound conditions");
 }
 
 #[test]
@@ -355,8 +356,8 @@ fn bug_19_018_numeric_sorting_boundary() {
 
     let result = db.execute(&req);
 
-    // 特殊数值排序不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle numeric sorting with special values");
+    // 特殊数值排序不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle numeric sorting with special values");
 }
 
 #[test]
@@ -374,8 +375,8 @@ fn bug_19_019_mixed_type_sorting() {
 
     let result = db.execute(&req);
 
-    // 混合类型排序不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle mixed type sorting");
+    // 混合类型排序不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle mixed type sorting");
 }
 
 #[test]
@@ -390,8 +391,8 @@ fn bug_19_020_empty_table_name() {
 
     let result = db.execute(&req);
 
-    // 空表名应该返回错误，不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle empty table name gracefully");
+    // 空表名应该返回错误，不应该 panic（validate_request 拦截空表名）
+    assert!(result.is_err(), "Should handle empty table name gracefully");
 }
 
 #[test]
@@ -406,8 +407,8 @@ fn bug_19_021_special_characters_in_table_name() {
 
     let result = db.execute(&req);
 
-    // 特殊字符不应该导致 SQL 注入或 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle special characters safely");
+    // 特殊字符不应该导致 SQL 注入或 panic（表名含 ; -- 但表不存在 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle special characters safely");
 }
 
 #[test]
@@ -422,8 +423,8 @@ fn bug_19_022_unicode_in_table_name() {
 
     let result = db.execute(&req);
 
-    // Unicode 字符不应该导致 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle Unicode characters gracefully");
+    // Unicode 字符不应该导致 panic（表 "用户表" 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle Unicode characters gracefully");
 }
 
 #[test]
@@ -438,8 +439,8 @@ fn bug_19_023_very_long_table_name() {
 
     let result = db.execute(&req);
 
-    // 超长表名不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle very long table names");
+    // 超长表名不应该 panic（10000 字符 > 256 上限 → Err(table name too long)）
+    assert!(result.is_err(), "Should handle very long table names");
 }
 
 #[test]
@@ -454,8 +455,8 @@ fn bug_19_024_null_in_filter_values() {
 
     let result = db.execute(&req);
 
-    // null 值不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle null values in filters");
+    // null 值不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle null values in filters");
 }
 
 #[test]
@@ -470,8 +471,8 @@ fn bug_19_025_nested_object_filters() {
 
     let result = db.execute(&req);
 
-    // 嵌套对象不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle nested object filters");
+    // 嵌套对象不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle nested object filters");
 }
 
 #[test]
@@ -486,8 +487,8 @@ fn bug_19_026_array_in_filter_values() {
 
     let result = db.execute(&req);
 
-    // 数组值不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle array values in filters");
+    // 数组值不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle array values in filters");
 }
 
 #[test]
@@ -507,8 +508,8 @@ fn bug_19_027_deeply_nested_filters() {
 
     let result = db.execute(&req);
 
-    // 深度嵌套不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle deeply nested filters");
+    // 深度嵌套不应该 panic（10 层 > 4 层上限 → Err(nesting exceeds 4 levels)）
+    assert!(result.is_err(), "Should handle deeply nested filters");
 }
 
 #[test]
@@ -524,8 +525,8 @@ fn bug_19_028_duplicate_filter_keys() {
 
     let result = db.execute(&req);
 
-    // 重复键不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle duplicate filter keys");
+    // 重复键不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle duplicate filter keys");
 }
 
 #[test]
@@ -540,8 +541,8 @@ fn bug_19_029_invalid_operation_type() {
 
     let result = db.execute(&req);
 
-    // 不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle operation types gracefully");
+    // 不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle operation types gracefully");
 }
 
 #[test]
@@ -561,6 +562,6 @@ fn bug_19_030_massive_fields_array() {
 
     let result = db.execute(&req);
 
-    // 大量字段不应该 panic
-    assert!(result.is_ok() || result.is_err(), "Should handle massive fields array");
+    // 大量字段不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    assert!(result.is_err(), "Should handle massive fields array");
 }

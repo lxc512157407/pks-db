@@ -6,7 +6,18 @@
 //!
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
+// BATCH12-🔴-7 修复：恒真断言改为具体断言。
+// serde_json::to_string 的行为（默认 features，无 arbitrary_precision）：
+//   - 字符串中的 NUL 字节 → 转义为 \u0000 → Ok。
+//   - f32/f64 的 NaN / Infinity → 默认 Formatter::write_f32/f64 返回 Err
+//     （JSON 标准不支持这些数值字面量）。
+// 因此：
+//   - null 字节 data → is_ok()；
+//   - NaN / Infinity 向量 → is_err()。
+// 原断言 is_ok() || is_err() 恒真；按上述语义改为具体断言。
+
 use crate::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
+use std::sync::Arc;
 use std::collections::HashMap;
 
 // ==================== JSON 序列化边界测试 ====================
@@ -170,8 +181,8 @@ fn test_serialize_request_with_null_bytes() {
     request.data = serde_json::json!("text\x00with\x00null");
 
     let serialized = serde_json::to_string(&request);
-    // JSON不能直接包含null字节，应该被处理或拒绝
-    assert!(serialized.is_ok() || serialized.is_err(), "Null bytes should be handled");
+    // JSON 字符串中的 NUL 字节会被转义为 \u0000，序列化成功
+    assert!(serialized.is_ok(), "Null bytes should be handled");
 }
 
 #[test]
@@ -225,8 +236,8 @@ fn test_serialize_request_with_nan() {
     request.vector = Some(vector);
 
     let serialized = serde_json::to_string(&request);
-    // NaN在JSON中不是标准的，应该被处理
-    assert!(serialized.is_ok() || serialized.is_err(), "NaN should be handled");
+    // NaN 不是合法 JSON 数值，serde_json 默认 Formatter 对其返回 Err
+    assert!(serialized.is_err(), "NaN should be handled");
 }
 
 #[test]
@@ -242,8 +253,8 @@ fn test_serialize_request_with_infinity() {
     request.vector = Some(vector);
 
     let serialized = serde_json::to_string(&request);
-    // Infinity在JSON中不是标准的，应该被处理
-    assert!(serialized.is_ok() || serialized.is_err(), "Infinity should be handled");
+    // Infinity 不是合法 JSON 数值，serde_json 默认 Formatter 对其返回 Err
+    assert!(serialized.is_err(), "Infinity should be handled");
 }
 
 // ==================== 反序列化错误恢复测试 ====================

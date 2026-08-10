@@ -35,6 +35,15 @@ pub struct ViewDefinition {
     pub source_table: String,
     /// 视图类型
     pub view_type: ViewType,
+    /// BATCH4-🔴-10 修复：源表主键字段名。
+    /// 默认 "id"（PKS-DB 约定）；自定义主键表需显式指定。
+    /// 投影/过滤视图用此字段定位行；聚合视图用此字段做 record_values key。
+    #[serde(default = "default_pk_field")]
+    pub primary_key: String,
+}
+
+fn default_pk_field() -> String {
+    "id".to_string()
 }
 
 /// 视图类型
@@ -124,12 +133,13 @@ impl MaterializedViewManager {
         // 注册 observer：源表变更时增量更新视图
         let obs_name = view_name.clone();
         let obs_view_type = view_type.clone();
+        let obs_pk = definition.primary_key.clone();
         let views_lock = Arc::clone(&self.views);
         let observer_id = observers.register_observer(&source_table, move |event| {
             if let Ok(mut views) = views_lock.write()
                 && let Some(state) = views.get_mut(&obs_name)
             {
-                incremental_update(&mut state.data, &obs_view_type, event);
+                incremental_update(&mut state.data, &obs_view_type, &obs_pk, event);
             }
         });
 
@@ -223,6 +233,12 @@ pub enum ViewQueryResult {
 // D3：生产路径物化视图已实例化（executor.view_manager，消除多实例串扰）。
 // 下列 free fn 保留为**测试兼容 shim**（委托静态 MaterializedViewManager），仅供遗留单实例测试；
 // 生产代码已改走 `self.{executor.}view_manager.<method>()`。同 audit/RESULT_BUFFER 模式。
+//
+// --- BATCH11-🔴-2 审计备注（GLOBAL_VIEW_MANAGER 多实例串扰） ---
+// 审计报告指出：多个 PksDb 实例共享同一个 GLOBAL_VIEW_MANAGER，视图定义会相互覆盖；
+// drop_view/list_views 锁中毒时返回 false/空列表，静默降级。
+// 当前状态：D3 已修复生产路径（实例级 view_manager），但 free fn 仍暴露给测试/遗留调用方，
+// 存在被误用的风险。短期不改动（测试依赖该 shim），留待 D3 完全收口后移除。
 static GLOBAL_VIEW_MANAGER: once_cell::sync::Lazy<MaterializedViewManager> =
     once_cell::sync::Lazy::new(MaterializedViewManager::new);
 

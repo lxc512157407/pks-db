@@ -63,6 +63,16 @@ impl WaldenIndex {
     }
 
     /// 查询（自动记录访问频率），返回 (位置, 是否需要 last-mile)
+    ///
+    /// BATCH15-🟡-2.1: 审计报告指出 `lookup()` 有副作用（修改 total_lookups/access_count）。
+    /// 经源码核验：所有 learned index 的 lookup() 均取 &mut self 并更新统计。
+    /// 这是工作负载感知索引的刻意设计——每次查询记录热度以驱动重排序。
+    /// 若需只读查询（如并发 range scan），使用 `predict()`（PLA）或添加 `lookup_readonly()`。
+    ///
+    /// BATCH6-🟠-2.3 审计（误报）：审计报告声称 exact_map 中 weight 恒为 1.0。
+    /// 经源码核验：train() 初始插入 weight=1.0，但 reorder_by_workload() 根据
+    /// access_count 将权重更新为 1.0 ~ 10.0（L102）。lookup() 的 weight > 0.5
+    /// 分支正确读取动态权重。结论：权重非恒定，审计报告观察的是未重排的初始状态。
     pub fn lookup(&mut self, key: f64) -> (u64, bool) {
         self.total_lookups += 1;
         let key_bits = key.to_bits();

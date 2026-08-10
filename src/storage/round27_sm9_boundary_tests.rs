@@ -11,6 +11,7 @@
 //! 签名和验证功能在私有模块中，无法从外部直接测试。
 
 use crate::crypto::sm9::{Sm9MasterKey, sm9_unwrap, sm9_wrap};
+use std::sync::Arc;
 use std::time::Instant;
 
 // ============================================================

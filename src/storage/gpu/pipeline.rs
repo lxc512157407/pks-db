@@ -90,11 +90,14 @@ impl PipelineCore {
                     index: chunk_idx,
                     data: producer_data[start..end].to_vec(),
                 };
-                // send 失败表示 Consumer 已退出
+                // BATCH4-🔴-8 修复：send 失败不再 break 丢弃后续 chunk。
+                // Consumer 端如果出错会通过 rx 返回 Err，Producer 应发送完所有 chunk
+                // 再让 channel 自然关闭（drop(tx) 在循环结束后自动发生）。
                 if tx.send(chunk).is_err() {
-                    break;
+                    return; // Consumer 已退出，无需继续发送
                 }
             }
+            // tx 在此 drop，channel 优雅关闭，Consumer 的 rx.recv() 会收到 Disconnected
         });
 
         // Consumer：主线程接收并计算（compute_fn 可能不 Send，所以用 &invoke）

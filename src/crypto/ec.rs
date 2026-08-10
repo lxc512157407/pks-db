@@ -343,7 +343,13 @@ pub fn is_on_curve_sm9_g1(p: &EcPoint, curve: &Sm9Curve) -> bool {
 }
 
 /// SM9 曲线参数（GM/T 0044-2025）
-#[derive(Debug)]
+///
+/// 🟠-1 修复（批次 04 crypto 审计）：加 `Clone, Copy` + `LazyLock` 缓存，
+/// 对齐 `Sm2Curve` 的 R1 优化模式。原实现每次 `params()` 重解析 5 个 hex 字符串
+/// （含 `hex_to_bytes` 的 `Vec` 分配 + `atoi` + `U256::from_bytes_be`），而 SM9
+/// 配对运算（sign/wrap/pairing/key/cp_abe 共 18 处调用点）每次都重新构造。
+/// 派生 Copy 因为内部仅含 U256（4×u64 数组，32 字节），复制开销远低于重解析。
+#[derive(Debug, Clone, Copy)]
 pub struct Sm9Curve {
     pub p: U256,
     pub b: U256,
@@ -353,8 +359,13 @@ pub struct Sm9Curve {
 }
 
 impl Sm9Curve {
+    /// 返回 SM9 曲线参数（🟠-1：LazyLock 全局缓存，仅首次调用解析 hex）。
+    ///
+    /// 18 个调用方（sign/wrap/pairing/key/cp_abe）均经此入口。
+    /// 优化前每次重解析 5 个 hex 字符串（含 atoi + Vec 分配），
+    /// 批量配对场景下累积开销可达毫秒级。
     pub fn params() -> Self {
-        Self {
+        static SM9_CURVE: LazyLock<Sm9Curve> = LazyLock::new(|| Sm9Curve {
             p: U256::from_bytes_be(&hex_to_bytes(
                 "B640000002A3A6F1D603AB4FF58EC74521F2934B1A7AEEDBE56F9B27E351457D",
             ))
@@ -372,6 +383,7 @@ impl Sm9Curve {
                 "21FE8DDA4F21E607631065125C395BBC1C1C00CBFA6024350C464CD70A3EA616",
             ))
             .expect("SM9 gy 参数无效"),
-        }
+        });
+        *SM9_CURVE
     }
 }

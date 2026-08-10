@@ -23,6 +23,15 @@
 //! ```
 //!
 //! 实现成熟度: [Partial]
+//!
+//! BATCH15-⚪-3.2: 审计报告指出 GraphStreamIndex 与 KnowledgeGraph 均持有 GraphStore，
+//! 存在架构重叠。经源码核验：两者职责明确分离——
+//!   - KnowledgeGraph（kg_reasoner）：推理引擎底座，支持规则推理/路径查询/传递闭包，
+//!     数据来自 kg_add/kg_forward_reason 等知识图谱操作，强调逻辑推导。
+//!   - GraphStreamIndex（graph_stream）：流式加速层，实时摄入边并维护权重摘要，
+//!     数据来自 graph_add_edge 等流式操作，强调低延迟度数/权重查询。
+//! 两者共享 GraphStore 类型但独立实例，互不干扰。若未来需融合（如流式边进入推理图），
+//! 应在 KgManager 层统一注入同一 GraphStore 实例，而非在存储层合并模块。
 
 pub mod index;
 pub mod sketch;

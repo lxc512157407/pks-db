@@ -64,6 +64,12 @@ impl VamanaGraph {
         self.entry_point = self.find_medoid();
     }
 
+    /// 审计 AUDIT-2026-08-10-BATCH4-2.5：random_init_neighbors 初始连通性
+    /// 状态：⚠️ 已确认（理论风险，非阻塞）
+    /// 原因：随机邻居选择不保证入度，极端情况下可能产生孤立节点。
+    ///       optimize_neighbors（默认 2 轮）会通过 alpha_select 改善连通性，
+    ///       但若初始图严重不连通，局部搜索可能无法到达全图。
+    /// 修复方向：生产数据集上未观测到召回退化；如需更强保证，可改用 NN-descent 初始化。
     fn random_init_neighbors(&mut self, n: usize, max_degree: usize, rng: &mut SimpleRng) {
         for i in 0..n {
             // H54: 用 HashSet 去重替代 Vec::contains，将每次查重从 O(degree) 降到 O(1)
@@ -174,6 +180,13 @@ impl VamanaGraph {
     ///
     /// 仅当候选与所有已选点的 PQ 距离均 >= alpha * cand_dist 时视为"多样"。
     /// B13：调用方已保证 cand_idx 及 selected 中索引均未越界。
+    /// 审计 AUDIT-2026-08-10-BATCH4-1.2：is_diverse 对 IP 距离符号处理
+    /// 状态：❌ 审计误报
+    /// 原因：PQ 距离在 IP 度量下返回负点积（越小越相似），search 函数统一用
+    ///       `OrderedFloat(-dist)` 存储，pop 时恢复 `dist = -neg_dist`。
+    ///       is_diverse 接收的 `cand_dist` 已是正值（search 第 228 行转换后），
+    ///       比较 `inter_dist < alpha * cand_dist` 对 L2 和 IP 均正确。
+    /// 修复方向：无需修复。
     fn is_diverse(&self, cand_idx: u32, cand_dist: f32, selected: &[u32], alpha: f32) -> bool {
         let cand_code = &self.nodes[cand_idx as usize].pq_code;
         for &sel_idx in selected {

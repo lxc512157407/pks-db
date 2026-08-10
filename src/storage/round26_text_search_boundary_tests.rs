@@ -6,14 +6,8 @@
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
 use crate::storage::bitcask::engine::PksEngine;
-
-fn setup_test_engine() -> PksEngine {
-    let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine
-        .create_namespace("test_ns")
-        .expect("Failed to create namespace");
-    engine
-}
+use crate::storage::test_helpers::setup_test_engine;
+use std::sync::Arc;
 
 // ==================== 文本长度边界测试 ====================
 
@@ -81,9 +75,10 @@ fn test_extremely_large_text() {
         b"extremely_large_text",
         extremely_large_text.as_bytes(),
     );
+    // BATCH12-🔴-7 修复：恒真断言改为具体断言
     assert!(
-        result.is_ok() || result.is_err(),
-        "Extremely large text should be handled"
+        result.is_ok(),
+        "Extremely large text on valid ns should be accepted"
     );
 }
 
@@ -191,8 +186,8 @@ fn test_text_with_null_bytes() {
 
     let result = engine.insert("test_ns", b"null_text", text_with_null.as_bytes());
     assert!(
-        result.is_ok() || result.is_err(),
-        "Text with null bytes should be handled"
+        result.is_ok(),
+        "Text with null bytes on valid ns should be accepted"
     );
 }
 
@@ -255,8 +250,8 @@ fn test_concurrent_text_insert() {
     for handle in handles {
         let result = handle.join().unwrap();
         assert!(
-            result.is_ok() || result.is_err(),
-            "Concurrent text insert should complete"
+            result.is_ok(),
+            "Concurrent text insert on valid ns should succeed"
         );
     }
 }
@@ -290,8 +285,8 @@ fn test_concurrent_text_read() {
     for handle in handles {
         let result = handle.join().unwrap();
         assert!(
-            result.is_ok() || result.is_err(),
-            "Concurrent text read should complete"
+            result.is_ok(),
+            "Concurrent text read on valid ns should succeed"
         );
     }
 }

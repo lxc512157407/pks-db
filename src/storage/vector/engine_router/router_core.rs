@@ -28,6 +28,11 @@ pub struct VectorEngineRouter {
     pub(crate) training_buffer: Vec<Vec<f32>>,
     /// 是否已完成 IVF-PQ 训练
     pub(crate) ivf_pq_trained: bool,
+    /// BATCH16-🔴-4: 审计报告指出 `train_ivf_pq` 在向量数不足 `nlist` 时返回但不设置任何标记，
+    /// 导致每次 insert 都重新触发训练，造成 O(N²) 开销。
+    /// 修复：添加 `ivf_pq_insufficient` 标记，训练失败（向量数 < nlist）时置为 true，
+    /// insert 条件增加 `!ivf_pq_insufficient` 检查，避免重复触发。
+    pub(crate) ivf_pq_insufficient: bool,
     /// UTune 不确定性感知索引选择器
     pub(crate) utune: RwLock<UTuneIndexSelector>,
     /// Quake 自适应分区管理器
@@ -81,6 +86,7 @@ impl VectorEngineRouter {
             active_engine: EngineType::Hnsw,
             training_buffer: Vec::new(),
             ivf_pq_trained: false,
+            ivf_pq_insufficient: false,
             config,
             utune: RwLock::new(UTuneIndexSelector::new()),
             quake: RwLock::new(QuakePartitionManager::new()),
@@ -125,7 +131,13 @@ impl VectorEngineRouter {
             self.training_buffer.push(stored.clone());
         }
         let total = self.hnsw.len();
-        if !self.ivf_pq_trained && total >= self.config.ivf_pq_threshold {
+        // BATCH16-🔴-4: 审计报告指出 `train_ivf_pq` 在向量数不足 nlist 时返回但不设置标记，
+        // 导致每次 insert 都重新触发训练。此处增加 `!ivf_pq_insufficient` 检查，
+        // 若训练已确认向量数不足，不再重复触发。
+        if !self.ivf_pq_trained
+            && !self.ivf_pq_insufficient
+            && total >= self.config.ivf_pq_threshold
+        {
             self.train_ivf_pq();
         }
         if self.config.auto_pq_threshold > 0
@@ -312,6 +324,9 @@ impl VectorEngineRouter {
         let snapshot: Vec<(VectorId, Vec<f32>)> = self.hnsw.snapshot();
         let all_vectors: Vec<Vec<f32>> = snapshot.iter().map(|(_, v)| v.clone()).collect();
         if all_vectors.len() < self.config.ivf_pq_config.nlist {
+            // BATCH16-🔴-4: 向量数不足 nlist，训练无法进行。
+            // 设置 `ivf_pq_insufficient = true` 防止每次 insert 都重新触发训练。
+            self.ivf_pq_insufficient = true;
             return;
         }
         if let Some(ref mut ivf) = self.ivf_pq {

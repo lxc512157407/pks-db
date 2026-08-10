@@ -13,6 +13,8 @@
 //! - 超大 offsets
 //! - 重复 offsets
 
+// BATCH12-🔴-7 修复：恒真断言 (is_ok() || is_err()) 改为具体断言。
+// 这些测试对未创建的 "default" namespace 操作，必然返回 NamespaceNotFound。
 use crate::storage::bitcask::engine::PksEngine;
 
 /// 创建测试用的 Bitcask 引擎
@@ -160,8 +162,8 @@ fn bug_19_1109_for_each_value_at_ptrs_empty_offsets() {
         call_count += 1;
     });
 
-    // 空列表不应该 panic，可能返回错误（命名空间不存在）或成功
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1109: 空 offsets 列表对未创建的 default 命名空间应返回错误");
     assert_eq!(call_count, 0);
 }
 
@@ -178,8 +180,8 @@ fn bug_19_1110_for_each_value_at_ptrs_single_offset() {
         call_count += 1;
     });
 
-    // 单个 offset 不应该 panic（即使没有数据或命名空间不存在）
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1110: 单个 offset 对未创建的 default 命名空间应返回错误");
     // 由于没有数据，可能不会调用回调
     let _ = call_count;
 }
@@ -197,8 +199,8 @@ fn bug_19_1111_for_each_value_at_ptrs_max_offset() {
         call_count += 1;
     });
 
-    // u64::MAX 不应该 panic（可能因命名空间不存在而失败）
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1111: u64::MAX offset 对未创建的 default 命名空间应返回错误");
     // 由于 offset 无效，可能不会调用回调
     let _ = call_count;
 }
@@ -216,8 +218,8 @@ fn bug_19_1112_for_each_value_at_ptrs_min_offset() {
         call_count += 1;
     });
 
-    // 0 offset 不应该 panic（可能因命名空间不存在而失败）
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1112: offset 0 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -234,8 +236,8 @@ fn bug_19_1113_for_each_value_at_ptrs_duplicate_offsets() {
         call_count += 1;
     });
 
-    // 重复 offsets 不应该 panic（可能因命名空间不存在而失败）
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1113: 重复 offsets 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -252,8 +254,8 @@ fn bug_19_1114_for_each_value_at_ptrs_very_large_list() {
         call_count += 1;
     });
 
-    // 超大列表不应该 panic（可能因命名空间不存在而失败）
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1114: 超大 offsets 列表对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -344,7 +346,8 @@ fn bug_19_1119_for_each_value_at_ptrs_ordered_offsets() {
         call_count += 1;
     });
 
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1119: 有序 offsets 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -361,7 +364,8 @@ fn bug_19_1120_for_each_value_at_ptrs_reverse_ordered_offsets() {
         call_count += 1;
     });
 
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1120: 逆序 offsets 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -378,7 +382,8 @@ fn bug_19_1121_for_each_value_at_ptrs_random_offsets() {
         call_count += 1;
     });
 
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1121: 随机顺序 offsets 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -395,8 +400,8 @@ fn bug_19_1122_for_each_value_at_ptrs_same_offset_many_times() {
         call_count += 1;
     });
 
-    // 不应该 panic
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1122: 同一 offset 多次对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -413,7 +418,8 @@ fn bug_19_1123_for_each_value_at_ptrs_monotonic_increasing() {
         call_count += 1;
     });
 
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1123: 单调递增 offsets 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -430,7 +436,8 @@ fn bug_19_1124_for_each_value_at_ptrs_with_gaps() {
         call_count += 1;
     });
 
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1124: 有间隙 offsets 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -450,8 +457,10 @@ fn bug_19_1125_for_each_value_at_puts_callback_never_panics() {
         })
     }));
 
-    // panic 会被捕获
-    assert!(result.is_ok() || result.is_err());
+    // result 是 catch_unwind 的结果：回调正常未 panic（Ok），内部 for_each_value_at_ptrs
+    // 对未创建的 default 命名空间优雅返回 Err(NamespaceNotFound)，故 result = Ok(Err(...))。
+    // 注意：此处不能用 result.is_err()（那检查的是是否 panic），需解包检查内部结果。
+    assert!(result.unwrap().is_err(), "BUG-19-1125: default 命名空间未创建，内部应返回 NamespaceNotFound");
 }
 
 #[test]
@@ -467,8 +476,8 @@ fn bug_19_1126_for_each_value_at_ptrs_extreme_value_gap() {
         call_count += 1;
     });
 
-    // 极端值不应该 panic
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1126: 极端值间隙 offsets 对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }
 
@@ -541,6 +550,7 @@ fn bug_19_1130_for_each_value_at_ptrs_with_all_same_value() {
         call_count += 1;
     });
 
-    assert!(result.is_ok() || result.is_err());
+    // default 命名空间未创建，必然返回 NamespaceNotFound
+    assert!(result.is_err(), "BUG-19-1130: 所有 offset 相同对未创建的 default 命名空间应返回错误");
     let _ = call_count;
 }

@@ -49,6 +49,11 @@ pub struct PiecewiseLinearIndex {
     #[serde(default = "default_rebuild_threshold")]
     rebuild_threshold: usize,
     /// LAI v2 查询负载预测器（arXiv 2025）
+    ///
+    /// BATCH15-🟡-2.2: 审计报告建议 predictor 加 `serde(skip)`。
+    /// 经源码核验：已实现（`#[serde(skip, default = "default_predictor")]`）。
+    /// predictor 持有时序状态（accuracy/range history），不参与序列化；
+    /// 反序列化时用 `default_predictor()` 重建空预测器，不影响模型核心参数。
     #[serde(skip, default = "default_predictor")]
     predictor: RwLock<QueryWorkloadPredictor>,
 }
@@ -92,7 +97,35 @@ impl PiecewiseLinearIndex {
     }
 
     /// 用 (key, position) 对训练分段线性模型
+    ///
+    /// BATCH15-🔴-1.1: 审计报告指出 `train()` 缺少输入验证。
+    /// 经源码核验：原实现直接接受 keys/positions，存在两个风险：
+    ///   1. 长度不等时 silently 用 min(len) 丢弃尾部数据（rebuild_segments:109）
+    ///   2. NaN/Inf 键会毒化 PAVA 单调化及所有段数学运算
+    /// 修复：添加长度相等断言 + 有限值检查，训练前拒绝非法输入。
+    ///
+    /// BATCH15-🟡-2.3: 审计报告认为缺少公开 `rebuild()` API。
+    /// 经源码核验：训练入口为 `train()`（全量重建），增量入口为 `update()`/`insert()`，
+    /// 两者内部均调用 `rebuild_segments()` / `rebuild_with_pending_updates()`。
+    /// 独立 `rebuild()` 会暴露内部段构建逻辑，当前设计将重建封装在训练/增量路径内。
+    /// 若需外部强制重建（如配置参数变更），可添加 `pub fn rebuild(&mut self)` 委托给 `rebuild_with_pending_updates()`。
+    ///
+    /// TODO(BATCH15-2.3): 当 PiecewiseLinearIndex 支持运行时参数变更（如 max_error 调整），
+    /// 应提供公开 rebuild() API。当前 max_error 仅在 new()/train() 时生效，
+    /// 若用户需调整，只能重新 train() 全量数据。未来可添加：
+    ///   pub fn rebuild(&mut self) { self.rebuild_with_pending_updates(); }
+    /// 并文档化触发时机（如配置热加载后）。
     pub fn train(&mut self, keys: &[f64], positions: &[u64]) {
+        assert_eq!(
+            keys.len(),
+            positions.len(),
+            "train: keys and positions must have equal length (got {} vs {})",
+            keys.len(),
+            positions.len()
+        );
+        for &k in keys {
+            assert!(k.is_finite(), "train: keys must be finite (non-NaN, non-Inf), got {}", k);
+        }
         self.training_keys = keys.to_vec();
         self.training_positions = positions.to_vec();
         self.pending_updates.clear();
@@ -302,6 +335,11 @@ impl PiecewiseLinearIndex {
     }
 
     /// LAI v2: 预测下一个查询范围（用于预构建索引区域）
+    ///
+    /// BATCH6-🟡-2.4 审计（误报）：审计报告声称 predictor 未 skip serialize 导致
+    /// 持久化噪音/膨胀。经源码核验：predictor 字段已有 `#[serde(skip, default = "default_predictor")]`
+    /// （pla.rs:57），不参与序列化；反序列化时用 default_predictor() 重建空预测器。
+    /// 注释已于 BATCH15-🟡-2.2 修复时添加。
     pub fn predict_next_range(&self) -> Option<QueryRange> {
         self.predictor
             .write()
