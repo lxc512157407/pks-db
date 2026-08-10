@@ -118,7 +118,30 @@ impl DsqpExecutor {
     pub fn authorize(&self, req: &DsqpRequest) -> PksResult<()> {
         let authorizer = match &self.authorizer {
             Some(a) => a,
-            None => return Ok(()), // 默认未启用：放行（非破坏）
+            // 无注入 Authorizer：fail-closed for DML，仅允许只读（Select）。
+            // 之前无条件 Ok(()) 放行 = 默认部署无认证全集群 CRUD，是安全漏洞。
+            // 嵌入式场景如需 DML，注入 RbacAuthorizer 或自定义 Authorizer 显式授权。
+            None => {
+                use crate::protocol::operation::DsqpOperation;
+                return match req.operation {
+                    DsqpOperation::Select
+                    | DsqpOperation::Aggregate
+                    | DsqpOperation::VectorSearch
+                    | DsqpOperation::TextSearch
+                    | DsqpOperation::HybridSearch => Ok(()),
+                    _ => {
+                        tracing::warn!(
+                            op = %req.operation,
+                            table = %req.table,
+                            "授权拒绝：未注入 Authorizer 时仅允许只读操作（fail-closed）"
+                        );
+                        Err(crate::error::PksError::PermissionDenied(format!(
+                            "授权拒绝：未配置 Authorizer 时禁止 {:?} 操作（需注入 Authorizer 或使用只读模式）",
+                            req.operation
+                        )))
+                    }
+                };
+            }
         };
         // 已验证身份只从 task-local 取（边界认证后注入）；无值=未认证=匿名
         let principal = crate::auth::principal_context::current()

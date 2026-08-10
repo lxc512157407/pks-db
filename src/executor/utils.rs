@@ -49,18 +49,22 @@ pub fn has_compound_filters(filters: &HashMap<String, Value>) -> bool {
 
 impl DsqpExecutor {
     /// 实例方法：提取单表过滤条件
+    ///
+    /// 🔴-17.4 修复：RLS 错误不再静默吞掉——`apply_rls_filters` 返回 `Err` 表示
+    /// 当前 Principal 越权（传入不属于本租户的 tenant_id），此时必须向上传播
+    /// `Err` 拒绝请求，而不是回退到"不带 RLS 条件"的全租户可见 filters。
+    /// 原实现只 `tracing::warn!` 然后继续返回不带 RLS 的 filters，等于绕过了
+    /// 跨租户隔离——攻击者传一个非法 tenant_id 即可让查询退化为全租户可见。
     pub fn extract_table_filters(
         &self,
         filters: &HashMap<String, Value>,
         table: &str,
-    ) -> HashMap<String, Value> {
+    ) -> crate::error::PksResult<HashMap<String, Value>> {
         let mut extracted = extract_table_filters(filters, table, &self.entity_graph);
         // L2 RLS：按当前 Principal.tenant_id 注入行过滤条件（越权拒绝）。
         // 无 principal / 表未启用 RLS / 超管 → apply_rls_filters 返回 Ok(false) 跳过。
-        if let Err(e) = crate::auth::apply_rls_filters(&mut extracted, table, &self.rls_config) {
-            tracing::warn!(error = %e, table, "RLS 行过滤拒绝（越权）");
-        }
-        extracted
+        crate::auth::apply_rls_filters(&mut extracted, table, &self.rls_config)?;
+        Ok(extracted)
     }
 
     /// 实例方法：检测是否包含复合查询条件

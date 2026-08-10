@@ -35,7 +35,7 @@ impl DsqpExecutor {
     /// 直接调本方法避免自动提交（`txn_id=None`）下重入 `acquire_write_lock` 导致自死锁
     /// ——`acquire_write_lock` 的重入跳过仅覆盖显式事务 `Some(tid)`，不覆盖 `None`。
     fn execute_insert_locked(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let rows = req.data_array();
+        let mut rows = req.data_array();
         if rows.is_empty() {
             return Ok(DsqpResponse::ok("insert", &req.table, vec![], Some(0)));
         }
@@ -49,6 +49,18 @@ impl DsqpExecutor {
                 rows.len(),
                 MAX_BULK_INSERT_ROWS
             )));
+        }
+
+        // 🔴-17.5 修复：INSERT 路径加 RLS 校验。
+        // SELECT/UPDATE/DELETE 经 extract_table_filters 自动注入 RLS 行过滤条件，
+        // 但 INSERT 从未调用 apply_rls_filters——租户 A 可 INSERT tenant_id="tenant-B"
+        // 写入其他租户数据，绕过跨租户隔离。
+        // 修复：对每一行 row data 应用 RLS——
+        //   - row 已含 tenant 列且值 ≠ 当前 principal.tenant_id → Err（拒绝越权写入）
+        //   - row 未含 tenant 列 → 注入 principal.tenant_id（自动归属）
+        //   - 表未启用 RLS / 无 principal / 超管 → 跳过（Ok(false)）
+        for row_data in &mut rows {
+            crate::auth::apply_rls_filters(row_data, &req.table, &self.rls_config)?;
         }
 
         // BUG 修复：主键去重。若用户在 data 中提供了主键值，用它作为存储 key，
@@ -216,7 +228,7 @@ impl DsqpExecutor {
         // 复用已持锁（不能调 execute_insert——自动提交下重入 acquire_write_lock 会自死锁）。
         let _upsert_write_guard =
             self.acquire_write_lock(&req.table, req.transaction_id())?;
-        let filters = self.extract_table_filters(&req.filters, &req.table);
+        let filters = self.extract_table_filters(&req.filters, &req.table)?;
 
         // 主键点查短路：避免 scan_filtered 全表扫描
         let existing = if filters.is_empty() {

@@ -21,7 +21,7 @@ impl DsqpExecutor {
     /// - 更新成功的记录列表（更新后的数据）
     pub fn execute_update(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 提取过滤条件
-        let filters = self.extract_table_filters(&req.filters, &req.table);
+        let filters = self.extract_table_filters(&req.filters, &req.table)?;
 
         // A71: 全表保护 — 空 filters 时拒绝执行（防止误更新全表）
         if filters.is_empty() && req.filters.is_empty() {
@@ -212,14 +212,33 @@ impl DsqpExecutor {
 
         // 6. 构建响应
         let total = updated.len() as u64;
-        let old_values = rows.first().map(|row| {
-            let mut map = HashMap::new();
-            for (name, val) in row.field_names.iter().zip(row.values.iter()) {
-                map.insert(name.clone(), val.to_json_value());
-            }
-            serde_json::to_value(map).unwrap_or(Value::Null)
-        });
-        let new_values = updated.first().map(|row| serde_json::to_value(row).unwrap_or(Value::Null));
+        // 🟠-17.13 修复：保存**所有**匹配行的旧值/新值用于审计（等保 Old/New Value）。
+        // 原实现只取 rows.first()/updated.first()——多行 UPDATE 只记第一行，
+        // 其余行的值变更对审计不可见。现改为收集全部行到 JSON 数组。
+        let old_values: Option<Value> = if rows.is_empty() {
+            None
+        } else {
+            let all_old: Vec<Value> = rows
+                .iter()
+                .map(|row| {
+                    let mut map = HashMap::new();
+                    for (name, val) in row.field_names.iter().zip(row.values.iter()) {
+                        map.insert(name.clone(), val.to_json_value());
+                    }
+                    serde_json::to_value(map).unwrap_or(Value::Null)
+                })
+                .collect();
+            serde_json::to_value(all_old).ok()
+        };
+        let new_values: Option<Value> = if updated.is_empty() {
+            None
+        } else {
+            let all_new: Vec<Value> = updated
+                .iter()
+                .map(|row| serde_json::to_value(row).unwrap_or(Value::Null))
+                .collect();
+            serde_json::to_value(all_new).ok()
+        };
 
         // Bug修复：当没有记录被更新时返回错误
         if updated.is_empty() {

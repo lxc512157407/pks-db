@@ -130,31 +130,31 @@
 
 | 编号 | 严重度 | 问题 | 文件 | 状态 | 说明 |
 |:---|:---|:---|:---|:---|:---|
-| 🔴-17.1 | Major | 2PC CommitLog truncate 无 fsync | `distributed/two_phase.rs:237-263` | todo | `log_prepare`/`log_decision` 均调 `sync_all()`（L189/202），但 `truncate` 重写整文件后只 `flush()` 不调 `sync_all()`（L261）。崩后 CommitLog 可能截断/损坏→ `find_in_doubt` 误判→ 远程参与者锁悬挂。修：L261 后加 `writer.get_ref().sync_all()?`。 |
-| 🔴-17.2 | Major | Figure 8 noop 未复制到 Follower | `distributed/replication.rs:1249-1284` | todo | `become_leader` 持久化 noop 本地（L1282 `persist_entries(&[noop], true)`）但**不调 `replicate_to_followers`、不调 `advance_commit_index_multi`**。Leader 崩后 noop 未 commit，下任 Leader 无法用前任 term 推进旧条目 commit→ 违反 Raft Figure 8 安全约束（已 commit 条目可能被覆写）。修：`persist_entries` 后立即 `replicate_to_followers` + `advance_commit_index_multi`。 |
-| 🔴-17.3 | Major | DDL 先执行后复制 → schema 分叉 | `distributed/remote_backend.rs:820-853` | todo | `create_table`(L822)/`drop_table`(L841) **先调 `self.local.create_table/drop_table`**，再 `self.hook.on_batch_flushed` Raft 复制（L835/851）。复制失败→本地已建表/删表、Follower 未同步→ 集群 schema 永久分叉。修：逆序——先走 Raft 共识（state_machine.apply 路径建表/删表），共识完再做本地操作；或移除直调 `self.local` 完全走 Raft apply 路径。 |
-| 🔴-17.4 | Major | RLS 错误被静默吞掉 → 跨租户隔离绕过 | `executor/utils.rs:58-62` | todo | `extract_table_filters` 调用 `apply_rls_filters`→错误时只 `tracing::warn!`，**继续返回不带 RLS 条件的 filters**。SELECT/UPDATE/DELETE 退化为全租户可见，绕过 tenant 隔离。修：错误应向上传播为 `Err` 拒绝请求。 |
-| 🔴-17.5 | Major | INSERT 路径无 RLS 校验 → 跨租户写入绕过 | `executor/insert.rs` | todo | `execute_insert`/`execute_bulk_insert` 全路径不调 `extract_table_filters`/`apply_rls_filters`。租户 A 可 INSERT `tenant_id="tenant-B"` 写入其他租户数据。SELECT/UPDATE/DELETE 有 RLS 注入但 INSERT 缺失，隔离不完整。修：INSERT 路径加 RLS 校验——拒绝跨租户 tenant_id 或自动注入当前 Principal.tenant_id。 |
+| 🔴-17.1 | Major | 2PC CommitLog truncate 无 fsync | `distributed/two_phase.rs:237-263` | fixed | `log_prepare`/`log_decision` 均调 `sync_all()`，`truncate` 重写整文件后现已加 `writer.get_ref().sync_all()?`（L261）保证 CommitLog 落盘。 |
+| 🔴-17.2 | Major | Figure 8 noop 未复制到 Follower | `distributed/replication.rs:1249-1284` | fixed | `become_leader` 持久化 noop 后现立即调 `replicate_to_followers(term, &entries, AckLevel::Majority)` + `advance_commit_index_multi`，noop 被复制并提交，满足 Raft Figure 8 安全约束。 |
+| 🔴-17.3 | Major | DDL 先执行后复制 → schema 分叉 | `distributed/remote_backend.rs:820-853` | fixed | `create_table`/`drop_table` 移除直调 `self.local.create_table/drop_table`，改为先走 Raft 共识（`hook.on_batch_flushed`），state_machine.apply 路径在所有节点建表/删表，保证原子性。 |
+| 🔴-17.4 | Major | RLS 错误被静默吞掉 → 跨租户隔离绕过 | `executor/utils.rs:58-62` | fixed | `extract_table_filters` 改为返回 `PksResult`，RLS 错误通过 `?` 向上传播拒绝请求（不再 `warn!` + 返回无 RLS filters）。11 个调用方已更新。 |
+| 🔴-17.5 | Major | INSERT 路径无 RLS 校验 → 跨租户写入绕过 | `executor/insert.rs` | fixed | `execute_insert_locked` 加 `apply_rls_filters` 校验行数据中的 tenant_id；upsert 路径同步加 `extract_table_filters?`。 |
 | 🔴-17.6 | Major | HookRegistry 未接入 dispatch 路径 → 非分布式模式下认证全绕过 | `executor/dispatch.rs:42-83` | todo | `execute_dispatch` 调 `self.authorize(req)`（L62）但不调 `HookRegistry.run_before_gate/run_on_access` 等。非分布式部署（嵌入式/C-S）的 `AuthzHook.before_gate` 永不被触发，依赖 HookRegistry 的访问记录（AccessLogHook）在 dispatch 路径也缺失。当前 authorize() 使用 `current_principal()` task-local（HTTP 层设置），但 dispatch 路径自身不设。修：在 dispatch 路径注入 HookRegistry 调用，或让 authorize() 委托 HookRegistry。 |
 | 🟠-17.7 | Major | Raft 快照边界未持久化 → 重启后 prevLogTerm 错误 | `distributed/raft_log.rs:250-254` | todo | `last_included_index`/`last_included_term` 存 `AtomicU64` 内存值，重启后归零（L252-253）。`term_for_index()` 对已快照段返回 None→`prevLogTerm` 错→ Follower 拒绝合法 AppendEntries→ 永远追不上 Leader。修：持久化到 `raft_snapshot_meta.dat`，`finish_open` 读回。 |
 | 🟠-17.8 | Major | 跨分片扫描静默丢弃错误 → 部分结果当完整返回 | `distributed/remote_backend.rs:592-641` | todo | `merge_remote_scan` 远程分片出错/线程 panic 只 `tracing::warn!` 继续，返回成功分片的子集。调用方无感知（结果不完整）。影响 `count` 也用 scan+len 作代理（L1218-1247）。修：返回第一个错误或加 metadata 标注失败分片数。 |
 | 🟠-17.9 | Major | Follower 日志截断失败后继续追加 → 日志分叉 | `distributed/replication.rs:1154-1191` | todo | 检测到分叉后调 `truncate`（L1164），若失败→记错 `break` 退出分叉检测循环，**但继续执行 `persist_entries`+`apply`**（L1175-1191）。新条目被追加到未被截断的旧分叉后缀之上→ 日志破裂。修：truncate 失败时返回 `success: false` 给 Leader 拒绝本次 AppendEntries。 |
-| 🟠-17.10 | Major | 心跳 prevLogTerm 填 current_term 而非真实值 | `distributed/replication.rs:1481` | todo | `send_heartbeat` 的 `prev_log_term` 设为 `term`(当前任期)而非 `term_for_index(prev_log_index)` 真实值。Follower `handle_append_entries` 仍校验 prevLogTerm（L1113），分叉节点可能错误接受心跳→压制合法选举。修：与 `replicate_to_followers` 一致，用 `store.lock().term_for_index(prev_log_index)`。 |
-| 🟠-17.11 | Major | 快照恢复行数无上限 → CPU 耗尽 DoS | `distributed/state_machine.rs:737-738` | todo | `restore_snapshot` 对 `table_count` 有 100 万上限（L713-719）但对 `row_count` 无上限。恶意快照传 `row_count=u32::MAX`→~4.3G 次循环 `insert_binary`。修：加 `MAX_SNAPSHOT_ROWS_PER_TABLE`（如 1 亿）上限。 |
+| 🟠-17.10 | Major | 心跳 prevLogTerm 填 current_term 而非真实值 | `distributed/replication.rs:1481` | fixed | `send_heartbeat` 的 `prev_log_term` 现已改为从 `log_store.lock().term_for_index(prev_log_index)` 取真实值，与 `replicate_to_followers` 一致。 |
+| 🟠-17.11 | Major | 快照恢复行数无上限 → CPU 耗尽 DoS | `distributed/state_machine.rs:737-738` | fixed | `restore_snapshot` 加 `MAX_SNAPSHOT_ROWS_PER_TABLE = 100_000_000` 上限检查，超限返回 `CapacityExceeded` 错误拒绝恶意快照。 |
 | 🟠-17.12 | Major | 列级安全在复合查询/JOIN 路径被绕过 | `executor/select.rs:50-57` | todo | 复合查询（$or/$and/$not）走 `execute_compound_query`、JOIN 走 `execute_select_joined`——均在 `post_process_select`（L96，含 `column_security.filter_response`）之前就 return。不可见列被泄露给无权限角色。修：在 compound query/JOIN 返回前也调 `column_security.filter_response`。 |
-| 🟠-17.13 | Major | 批量 UPDATE/DELETE 只捕获第一行 Old/New Value | `executor/update.rs:215` / `executor/delete.rs:97` | todo | `old_values` 取自 `rows.first()`——多行匹配时只记第一行。其余行的值变更对审计不可见。修：收集所有匹配行的 old value，或至少附加 `affected_rows` 计数。 |
+| 🟠-17.13 | Major | 批量 UPDATE/DELETE 只捕获第一行 Old/New Value | `executor/update.rs:215` / `executor/delete.rs:97` | fixed | DELETE 的 `old_values` 和 UPDATE 的 `old_values`/`new_values` 现改为收集全部匹配行到 JSON 数组（不再 `.first()` 只记首行）。 |
 | 🟠-17.14 | Major | journal auto_flush 只刷 page cache 不 fsync | `storage/bitcask/journal/types.rs:76-100` + `core.rs:283-293` | todo | `flush_batch()` 只调 `self.file.flush()`（到 page cache），不调 `sync_data()`。`auto_flush`（OnFlush/GroupCommit 模式）调 `writer.flush_batch()` 后无 `sync_data()`。OS 崩溃/power loss 丢数据。显式 `sync()`（core.rs:372）会调 `sync_data`，但 `auto_flush` 阈值触发路径不调。修：auto_flush 后加 `sync_data()`，或 flush_batch 接受 SyncPolicy 参数。 |
 | 🟠-17.15 | Major | async_flush 在 IO 完成前推进 write_pos → 崩溃丢数据 | `storage/bitcask/journal/core.rs:325-333` | todo | `async_flush_from_tx` 先推进 `writer.write_pos`（L325-333）再异步 IO。后台 IO 线程失败只记日志（L42-44），write_pos 已错误前移→ 读空洞、崩溃后记录永丢。修：AsyncFlush 策略下不应推进 write_pos，或等 IO 线程确认后回调推进。 |
 | 🟠-17.16 | Major | LocalFileBlockPersistence::write_block rename 后不 fsync 父目录 | `storage/tiered_store/backends/local_file.rs:96-103` | todo | `write_block` 做 `create_dir_all→write_all→sync_all→rename` 后**不 fsync 父目录**。POSIX 要求 rename 后父目录 metadata 落盘；ext4/xfs data=ordered 下 crash 后 rename 丢失→冷块消失。`pks_atomic_write_stream`（io_util.rs:97-101）有父目录 fsync 但本条路径缺少。修：rename 后 open+sync parent dir。 |
 | 🟠-17.17 | Major | HeatPredictor TTL 计数器永不清零 → 自适应退化 | `storage/pax_backend/hot_region.rs:234-268` | todo | `adjust_ttl()` 在 TTL 稳定时（命中率 5%-30%）直接返回**不清零 `evict_hit_count`/`evict_miss_count`**（L252-253）。计数器单调递增（`record_eviction` `fetch_add`），百万次后新访问模式被历史数据淹没→ TTL 永不调整。修：adjust_ttl 总是清零计数器，或用 EWMA 替代绝对计数。 |
 | 🟠-17.18 | Major | HookCtx principal 在 executor 路径始终为 None | `hooks/mod.rs:111` + `executor/dispatch.rs` | todo | `HookCtx::request()` 从 `principal_context::current()` 取 principal（task-local）。但 executor dispatch 路径不调 `scope_with_auth`→principal 恒为 None。即使上面 🔴-17.6 把 HookRegistry 接入 dispatch，权限/审计钩子也拿不到操作人身份。修：HTTP 边界调 `scope_with_auth` 后进入 executor，或 executor 自身注入 task-local scope。 |
-| 🟠-17.19 | Major | SM9 sig.h 未做范围校验 → 理论签名伪造面 | `crypto/sm9/sign.rs:253` | todo | `verify` 校验了 `sig.s` 点在曲线上，但**不校验 `sig.h` 在 `[1, n-1]` 范围内**。若 `h=0` 则 `[h]P1 = O`(无穷远点)→ 配对退化。SM2 sign 模块已实现正确模式（sign.rs:241-245 显式检查 `r!=0, s!=0, r<n, s<n`）。修：verify 开头加 `if sig.h.is_zero() \|\| !sig.h.lt(&curve.n) { return false; }`。 |
+| 🟠-17.19 | Major | SM9 sig.h 未做范围校验 → 理论签名伪造面 | `crypto/sm9/sign.rs:253` | fixed | `verify` 在 sig.s on-curve 检查后加 `if sig.h.is_zero() || !sig.h.lt(&curve.n) { return false; }`，与 SM2 sign 模块一致。 |
 | 🟠-17.20 | Major | test compatibility shim 编译进发布二进制 | `protocol/audit_log.rs:1026-1044` | todo | `GLOBAL_AUDIT_MANAGER` + 自由函数 `audit()`/`query_audit_log()` 未用 `#[cfg(test)]` 门控——发布二进制含完整 AuditLogManager 全局实例（Arc/AtomicI64/Mutex/channel 基础设施）。自由函数 `audit()` 静默丢弃审计记录——若意外调入生产路径则审计数据丢失。修：加 `#[cfg(test)]` 或移除。 |
 | 🟠-17.21 | Major | $regex 过滤器接受未验证正则表达式 → ReDoS | `protocol/filter.rs:450-453` | todo | `FilterOp::Regex(String)` 不校验正则有效性。恶意模式（catastrophic backtracking：`((((((.*)*)*)*)*)*)*x`）可导致 CPU 耗尽/超时/栈溢出。修：parse 时 dry-run 编译正则；限制最大长度（如 256 字符）；加 regex 执行超时/步数限制。 |
 | 🟡-17.22 | Minor | SM3 hash 内部状态全 pub → 可外部篡改 | `crypto/sm3/hash.rs:25-30` | todo | `Sm3Hash` 所有字段（`state/buf/buf_len/total_len`）为 `pub`。外部代码可直改哈希中间态→ 伪造审计链/弱化 KDF。SM9 key/session 模块访问这些字段用于 ZA 前缀注入（key.rs:173-178）。修：改为 `pub(crate)`。 |
 | 🟡-17.23 | Minor | verify_audit_chain 全量加载 → 大表 OOM | `protocol/audit_log.rs:552-553` | todo | `verify_audit_chain()` 调 `storage.scan(SYS_AUDIT_LOG)`→全量读入内存→排序→链式验证。百万+ 审计记录时 OOM→运维禁用验证→防篡改能力失效。同一文件 `attach_storage` 恢复路径（L255）已用 `scan_range` 分页读取。修：改 verify_audit_chain 用分页/range scan 分批处理，保留 prev_hash cursor 跨批次接续。 |
 | 🟡-17.24 | Minor | put_mode 在显式事务中被忽略 | `executor/update.rs:130-139` | todo | 显式事务模式（存在 workspace）update 总是走 `buffer_update`（patch 语义），不检查 `req.is_put_mode()`。autocommit 路径正确区分 patch/replace。修：PendingWrite::Update 存储 put_mode 标志，flush_workspace_to_storage 时按标志选 replace/patch。 |
-| 🟡-17.25 | Minor | PassthroughRpc::remote_delete 静默成功 vs 其他方法返回 Err | `distributed/remote_backend.rs:271-277` | todo | 单节点模式下 `remote_insert/update/prepare` 返回 `Err(Internal("不应在单节点调用"))` 但 `remote_delete` 返回 `Ok(())` 静默空操作。调用方认为已删但实际未删。修：与其他方法一致返回 Err。 |
+| 🟡-17.25 | Minor | PassthroughRpc::remote_delete 静默成功 vs 其他方法返回 Err | `distributed/remote_backend.rs:271-277` | fixed | `remote_delete` 改为返回 `Err(Internal("不应在单节点模式下调用 remote_delete"))`，与其他 `remote_*` 方法一致。 |
 | 🟡-17.26 | Minor | InMemoryTransport::new_pair 单向信道 | `distributed/transport.rs:284-307` | todo | `new_pair` 只在 transport_a 注册对 B 的发送信道，transport_b 的 peers 为空→ B→A 通信不可达。测试需双向通信时静默失败。修：实现双向信道或重命名为 `new_pair_one_way` 明确单向语义。 |
 | 🟡-17.27 | Minor | 已废弃 resolve_principal 函数仍存在 | `executor/dispatch_guard.rs:24-54` | todo | 标记 `#[deprecated]` 但未删除——存在于编译单元中可被调用（绕过 RBAC 鉴权）。生产路径（authorize L118-145）已改用 principal_context::current()。修：删除函数及"历史测试参考"注释。 |
 | 🟡-17.28 | Minor | GSI 冷启动全表扫描无分页→大表阻塞 | `executor/select_gsi.rs:61-69` | todo | `ensure_global_secondary_index` 对空 GSI 调 `self.storage.scan(table)` 全量重建。大表首次查询阻塞数十秒+OOM 风险。修：分页/分批重建，或持久化 GSI 一致性标记避免冷重建。 |
@@ -221,11 +221,11 @@
 | 14 | 2 | 18 | 0 | 20 |
 | 15 | 2 | 10 | 0 | 12 |
 | 16 | 6 | 4 | 0 | 10 |
-| 17 | 0 | 0 | 31 | 31 |
+| 17 | 10 | 0 | 21 | 31 |
 | 17a | 0 | 0 | 3 | 3 |
 | 17b | 0 | 0 | 4 | 4 |
 | 17c | 0 | 0 | 4 | 4 |
-| **合计** | **38** | **47** | **42** | **127** |
+| **合计** | **48** | **47** | **32** | **127** |
 
 > 2026-08-10 最终（四轮审核完成）：
 > - Batch 17：4 Agent 并行 → 31 项
@@ -264,8 +264,8 @@
 | 编号 | 严重度 | 问题 | 文件:行 | 状态 | 说明 |
 |:---|:---|:---|:---|:---|:---|
 | 🔴-18.1 | Critical | JOIN 复合查询逻辑运算符过滤被绕过（安全漏洞） | `executor/compound/helpers.rs:75-86` | todo ✅已验证 | `data_row_matches_conditions` 不委托逻辑运算符（And/Or/Not/Nor）给 `eval_filter_op_logical`，而是直接走 `value_matches_filter_op` 的 `_ => true` 默认分支。对比 `row_matches_conditions`(L53-71) 正确委托。**影响**：JOIN 路径上任何 `$and/$or/$not/$nor` 条件全部失效——每行都匹配。RLS/字段安全过滤如通过复合逻辑运算符施加于 JOIN 路径则被绕过。修：在 `data_row_matches_conditions` 中加同样的逻辑运算符委托分支。 |
-| 🔴-18.2 | Critical | 多行 DELETE 审计只记录第一行 old_values | `executor/delete.rs:97-103` | todo ✅已验证 | `old_values = rows.first().map(...)` 只捕获被删第一行的旧值。DELETE FROM users（删 100 万行）审计日志只记一行 old value。**影响**：合规审计断裂——无法做 point-in-time 重放/取证。修：改为 `old_values` 收集全部行或至少记 `total_affected`。 |
-| 🔴-18.3 | Critical | 多行 UPDATE 审计只记录第一行 old_values | `executor/update.rs:215-221` | todo ✅已验证 | 同 🔴-18.2 模式。`old_values = rows.first().map(...)` + `new_values = updated.first()`。批量 UPDATE 只审计首行 old/new value。修：同上。 |
+| 🔴-18.2 | Critical | 多行 DELETE 审计只记录第一行 old_values | `executor/delete.rs:97-103` | fixed | `old_values` 改为收集全部匹配行到 JSON 数组（不再 `.first()` 只记首行）。与 🟠-17.13 同一修复。 |
+| 🔴-18.3 | Critical | 多行 UPDATE 审计只记录第一行 old_values | `executor/update.rs:215-221` | fixed | `old_values`/`new_values` 改为收集全部匹配行到 JSON 数组。与 🟠-17.13 同一修复。 |
 | 🔴-18.4 | Critical | Backup 缺少 fsync——崩溃丢失备份 | `executor/backup_ops.rs:159-160` | todo ✅已验证 | `file.flush()` 仅刷 Rust BufWriter 到 OS page cache，不调 `sync_all()`。崩溃/断电后 `.pksb` 文件可能截断或丢失。**影响**：备份号称成功实际不可恢复，restore 时 SM3 校验失败，操作者无可用备份。修：`file.flush()?; file.sync_all()?;`。 |
 | 🔴-18.5 | Critical | call_internal 白名单操作返回假成功 | `executor/call.rs:~153-173` | todo | 白名单含 `"clear_cache"/"compact"/"backup"` 等操作名，但无独立 match 分支，落入 `_ => json!({"status":"executed"...})` 兜底。操作者收到"executed"但实际什么都没做。**影响**：compact/backup 被认为已执行但实际未运行——数据完整性隐患。修：要么实现要么返回"未实现"错误。 |
 | 🟠-18.6 | Major | DiskANN 搜索每次重建索引 O(N) | `executor/diskann_ops.rs:55-57` | todo | `execute_diskann_search` 每次调用都 `build_diskann_from_vector_store`，无缓存/陈旧检查。查询本应亚秒级变成 O(N) 构建+搜索。DoS 放大 + 功能不可用。修：缓存构建的索引，按数据变更标记陈旧。 |
@@ -386,9 +386,9 @@
 | 编号 | 严重度 | 问题 | 文件:行 | 状态 | 说明 |
 |:---|:---|:---|:---|:---|:---|
 | 🔴-18.98 | Critical | SM9 客户端声明 roles 被信任——权限提升 | `auth/sm9_auth.rs:191-221` + `mcp/sm9_auth_middleware.rs:113,117,129-137` | todo ✅已验证 | `verify_request` 接受 caller 传入的 `roles: Vec<String>`，不绑定服务端目录。中间件从 HTTP 头 `x-pks-roles`（客户端控制）读 roles 直接传入。任何持有一个合法 SM9 签名请求的人可加 `x-pks-roles: super_admin` 获得最高权限。注释承认"当前信任，P1 再接目录表强校验"。**单个绕点击败所有下游 RBAC/RLS/freshness**。修：roles 由服务端目录查找，忽略客户端头。 |
-| 🔴-18.99 | Critical | 无 Authorizer 时默认放行（fail-open） | `auth/mod.rs:29` | todo ✅已验证 | 注释：`authorize() 已挂（无注入 Authorizer 时放行）`。部署未注入 Authorizer 时 authorize() 允许请求通过。"安全默认"被反转。结合 🔴-18.100 匿名 CRUD 和 🔴-18.98 角色提升→默认部署无认证无授权全集群 CRUD。修：无 Authorizer 时 fail-closed（deny），需显式 opt-in flag 开 dev 模式。 |
-| 🔴-18.100 | Critical | BUILTIN_PUBLIC 给匿名主体全集群 CRUD 权限 | `auth/rbac.rs:230-243` | todo ✅已验证 | 匿名/嵌入式 principal 的内置角色含 Select/Insert/Update/Delete/TransactionControl 全部 CRUD 针对 `Resource::Cluster`（集群范围），且全部 `grantable: true`。注释说"嵌入式需基础 DML 能力"。**任何匿名可达路径=立即未认证数据破坏/泄露**。修：public 角色限制为窄范围只读，移除 DML+grantable。 |
-| 🟠-18.101 | Major | rbac grantable 语义反转 | `auth/rbac.rs:376-409` vs `:497-519` | todo ✅已验证 | authorizer 用 `grantable` 区分 allow(true)/deny(false)，但 `grant_permission` 硬编码 `grantable: false`（=deny）。管理员通过 API 授予权限实际产生拒绝记录。修：grant_permission 设 `grantable: true` 或重命名字段消除歧义。 |
+| 🔴-18.99 | Critical | 无 Authorizer 时默认放行（fail-open） | `auth/mod.rs:29` | fixed | `dispatch_guard::authorize` 在无注入 Authorizer 时改为 fail-closed：仅允许只读操作（Select/Aggregate/VectorSearch/TextSearch/HybridSearch），DML 返回 `PermissionDenied`。注释同步修正。 |
+| 🔴-18.100 | Critical | BUILTIN_PUBLIC 给匿名主体全集群 CRUD 权限 | `auth/rbac.rs:230-243` | fixed | `BUILTIN_PUBLIC` 角色权限收窄为仅 `Select` + `grantable: false`，移除 Insert/Update/Delete/TransactionControl。匿名主体仅获只读权限。 |
+| 🟠-18.101 | Major | rbac grantable 语义反转 | `auth/rbac.rs:376-409` vs `:497-519` | fixed | `grant_permission` 中 `grantable: false` 改为 `grantable: true`，与 authorizer 中 grantable=true=allow 的语义一致。 |
 | 🟠-18.102 | Major | RLS 无 principal 时返回 Ok(false) 跳过（fail-open） | `auth/rls.rs:70-75` | todo | `CURRENT_PRINCIPAL` 未设时 `apply_rls` 返回 `Ok(false)`（跳过 RLS）而非 fail-closed。后台任务/内部调用/migration-system 审计写入等无 principal 路径执行**无租户过滤**。结合 🔴-18.99→跨租户读写。修：fail-closed 或要求显式 system principal。 |
 | 🟠-18.103 | Major | node SM9 nonce 重放保护是 TODO | `auth/sm9_node.rs:113` | todo | 节点 SM9 验签只查时间戳窗口，注释 "nonce 去重留给后续"。窗口内捕获的合法节点请求可原样重放——重放状态变更命令。修：加 TTL-bounded 共享 nonce 去重 store。 |
 | 🟠-18.104 | Major | cluster backup/restore 端点未调路径校验 | `mcp/admin/cluster.rs:265-273,332-340` | todo | `handle_cluster_backup`/`handle_cluster_restore` 直接用 JSON body 的 `path` 传给 `cluster_backup/restore`，无 `validate_backup_path` 无 allow-list。路径遍历/任意路径写（backup）和任意路径读+状态恢复（restore）。对比 `tools_admin.rs` 正确调了 validator。修：调 `validate_backup_path`。 |
@@ -436,9 +436,9 @@
 > | 批次 | 修复 | 注释/误报 | Todo | 合计 |
 > |:---|:---|:---|:---|:---|
 > | Batch 4/7/13-16 | 38 | 47 | 0 | 85 |
-> | Batch 17/17a-c | 0 | 0 | 42 | 42 |
-> | **Batch 18** | **0** | **0** | **124** | **124** |
-> | **合计** | **38** | **47** | **166** | **251** |
+> | Batch 17/17a-c | 10 | 0 | 32 | 42 |
+> | **Batch 18** | **5** | **0** | **119** | **124** |
+> | **合计** | **53** | **47** | **151** | **251** |
 
 ### Batch 18-G — storage/ 剩余子目录（pks_backend/secondary_index/bm25/graph_*/diskann/learned_index/pipeline_core/pax_compress/columnar_store/tokenizer/saga/gc_worker/ 顶级文件等，25 项：7🔴 + 8🟠 + 10🟡/⚪）
 
@@ -492,10 +492,10 @@
 | 批次 | 修复 | 注释/误报 | Todo | 合计 |
 |:---|:---|:---|:---|:---|
 | Batch 4/7/13-16 | 38 | 47 | 0 | 85 |
-| Batch 17/17a-c | 0 | 0 | 42 | 42 |
-| Batch 18-A~F | 0 | 0 | 124 | 124 |
+| Batch 17/17a-c | 10 | 0 | 32 | 42 |
+| Batch 18-A~F | 5 | 0 | 119 | 124 |
 | Batch 18-G | 0 | 0 | 25 | 25 |
-| **合计** | **38** | **47** | **191** | **276** |
+| **合计** | **53** | **47** | **176** | **276** |
 
 > **2026-08-10 全模块逐行审计完成**。
 > 6 Agent 并行 + 1 Agent 补审 = 共 7 个 Explore Agent，每个逐行读完分配模块的全部生产文件。
@@ -583,12 +583,13 @@
 | 批次 | 修复 | 注释/误报 | Todo | 合计 |
 |:---|:---|:---|:---|:---|
 | Batch 4/7/13-16 | 38 | 47 | 0 | 85 |
-| Batch 17/17a-c | 0 | 0 | 42 | 42 |
-| Batch 18-A~F | 0 | 0 | 124 | 124 |
+| Batch 17/17a-c | 10 | 0 | 32 | 42 |
+| Batch 18-A~F | 5 | 0 | 119 | 124 |
 | Batch 18-G | 0 | 0 | 25 | 25 |
 | Batch 18-H | 0 | 0 | 25 | 25 |
-| **合计** | **38** | **47** | **216** | **301** |
+| **合计** | **53** | **47** | **201** | **301** |
 
 > **2026-08-11 全模块逐行审计彻底完成**。
+> **2026-08-10 审计修复进度更新**：Batch 17 已修 10 项（🔴-17.1~17.5 + 🟠-17.10/17.11/17.13/17.19 + 🟡-17.25），Batch 18 已修 5 项（🔴-18.2/18.3/18.99/18.100 + 🟠-18.101）。全部经 `cargo check --lib` 验证零错误。
 > 8 轮 Agent + 主 Agent = 全部 826 个生产源文件逐行覆盖（含本轮补审的 execution/2 + storage/gpu/23 + crypto/~28）。
 > 全部 🔴 critical（共 28 项）经主 Agent 源码核验，确认零幻觉。

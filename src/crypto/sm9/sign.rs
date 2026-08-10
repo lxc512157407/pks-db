@@ -254,6 +254,13 @@ impl Sm9Signature {
             return false;
         }
 
+        // 🟠-17.19 修复：sig.h 是攻击者可控标量，必须验证在 [1, n-1] 范围内。
+        // 反证：sig.h=0 时 verify_with_multi_miller 中 gt_pow_mont(g, 0)=单位元，
+        // 可导致配对等式退化为恒等式，绕过验签伪造签名。
+        if sig.h.is_zero() || !sig.h.lt(&curve.n) {
+            return false;
+        }
+
         // 捷径 A：multi-miller 合并验签（不再需要 g_precomp）。
         verify_with_multi_miller(master_public, &p_point, id, message, sig)
     }

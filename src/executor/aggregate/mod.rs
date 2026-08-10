@@ -29,7 +29,7 @@ impl DsqpExecutor {
         }
 
         // MM 快速路径：简单 COUNT(*) 无 GROUP BY 无 filter 无 HAVING → O(1)
-        let stf = self.extract_table_filters(&req.filters, &req.table);
+        let stf = self.extract_table_filters(&req.filters, &req.table)?;
         if stf.is_empty()
             && agg_spec.group_by.is_empty()
             && agg_spec.having.is_empty()

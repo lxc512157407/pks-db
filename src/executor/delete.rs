@@ -27,7 +27,7 @@ impl DsqpExecutor {
     /// - 如果提供了 filters 但解析不出条件，拒绝删除（防止误删全表）
     pub fn execute_delete(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 提取过滤条件
-        let filters = self.extract_table_filters(&req.filters, &req.table);
+        let filters = self.extract_table_filters(&req.filters, &req.table)?;
 
         // 2. 安全检查：防止误删全表（EXEC-001 修复）
         // 空过滤条件拒绝删除全表——不带 filters 的 Delete 会清空整张表，
@@ -93,14 +93,24 @@ impl DsqpExecutor {
         let table = &req.table;
         let txn_id = req.transaction_id();
         let mut deleted_keys: Vec<i64> = Vec::with_capacity(count);
-        // 保存删除前的旧值用于审计（P0-2 等保 Old/New Value）
-        let old_values = rows.first().map(|row| {
-            let mut map = std::collections::HashMap::new();
-            for (name, val) in row.field_names.iter().zip(row.values.iter()) {
-                map.insert(name.clone(), val.to_json_value());
-            }
-            serde_json::to_value(map).unwrap_or(Value::Null)
-        });
+        // 🟠-17.13 修复：保存**所有**匹配行的旧值用于审计（等保 Old/New Value）。
+        // 原实现只取 rows.first()——多行 DELETE 只记第一行，其余行的值变更对审计不可见。
+        // 现改为收集全部行的旧值到 JSON 数组。
+        let old_values: Option<Value> = if rows.is_empty() {
+            None
+        } else {
+            let all_old: Vec<Value> = rows
+                .iter()
+                .map(|row| {
+                    let mut map = std::collections::HashMap::new();
+                    for (name, val) in row.field_names.iter().zip(row.values.iter()) {
+                        map.insert(name.clone(), val.to_json_value());
+                    }
+                    serde_json::to_value(map).unwrap_or(Value::Null)
+                })
+                .collect();
+            serde_json::to_value(all_old).ok()
+        };
         for row in &rows {
             deleted_keys.push(row.key);
             if let Some(txn_id) = txn_id {

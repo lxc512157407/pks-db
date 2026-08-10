@@ -1279,8 +1279,20 @@ impl ReplicationCoordinator {
             ),
             membership: None,
         };
-        self.persist_entries(&[noop], true);
+        // 🔴-17.2 修复：noop 持久化后立即复制到 Followers + 推进 commit_index。
+        // 原 noop 仅本地持久化，不调 replicate_to_followers——若 Leader 在下一个心跳
+        // 间隔内崩溃，noop 永未复制/未 commit。虽然 advance_commit_index_multi 的
+        // term 门禁已防住 Figure 8 的 commit 越权，但缩短这个窗口可避免新 Leader
+        // 上任后长时间无法 commit 任何写入（必须等下次心跳往返）。
+        // noop 复制失败不 fatal——下个心跳会补发（noop 已在 Leader 日志里，
+        // replicate_to_followers 按 next_index 发，未 ACK 的 Follower 下次重试）。
+        let entries = vec![noop];
+        self.persist_entries(&entries, true);
         tracing::info!(term, noop_index, "新 Leader 追加 Figure 8 noop entry");
+        if let Ok(acked_count) = self.replicate_to_followers(term, &entries, AckLevel::Majority) {
+            self.update_match_index(&entries);
+            self.advance_commit_index_multi(noop_index, acked_count);
+        }
     }
 
     /// 退回 Follower（收到更高 term 的消息）
@@ -1473,12 +1485,24 @@ impl ReplicationCoordinator {
             .collect();
 
         let mut ack_count = 1; // 自己算一票
+        // 🟠-17.10 修复：prev_log_term 应从本地日志查真实值，不是填当前 term。
+        // 与 replicate_to_followers 一致：用 term_for_index(prev_log_index)。
+        // 原实现填 term（当前任期）→ Follower handle_append_entries 仍校验 prevLogTerm
+        // （L1113），分叉节点可能错误接受心跳 → 压制合法选举。
+        let prev_log_index = next_index.saturating_sub(1);
+        let prev_log_term = if prev_log_index == 0 {
+            0
+        } else if let Some(ref store) = self.log_store {
+            store.lock().term_for_index(prev_log_index).unwrap_or(term)
+        } else {
+            term // 无 log_store（纯内存模式）：回退到原简化假设
+        };
         let request = AppendEntriesRequest {
             shard_id: self.shard_id.0,
             term,
             leader_id,
-            prev_log_index: next_index.saturating_sub(1),
-            prev_log_term: term,
+            prev_log_index,
+            prev_log_term,
             entries: Vec::new(), // 空 entries = heartbeat
             leader_commit: commit_index,
             // 搭载 Leader HLC 时间戳，供 Follower 时钟对齐

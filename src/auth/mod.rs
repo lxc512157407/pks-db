@@ -26,7 +26,7 @@
 //!     `authorize()` 单点已挂入执行链；真正的客户端 SM9 验签由 HTTP/gRPC 边界调用
 //!     [`crate::auth::Sm9Authenticator::verify_request`]
 //!   - [`crate::mcp::http_security`] 的 `check_auth:82` → 待增 SM9 签名认证分支（S23.0 收尾）
-//!   - [`crate::executor::dispatch`] `:56` → `authorize` 已挂（无注入 Authorizer 时放行）
+//!   - [`crate::executor::dispatch`] `:56` → `authorize` 已挂（fail-closed：无注入 Authorizer 时仅允许只读操作）
 
 pub mod leader_dml_hooks;
 pub mod principal;

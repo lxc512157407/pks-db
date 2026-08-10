@@ -62,7 +62,7 @@ impl DsqpExecutor {
         // 4. A39 查询计划（索引选择 / region 裁剪 / JOIN 路径）
         let plan = self.build_query_plan(req);
         // 5. 解析过滤条件（OPT-7 预编译缓存）
-        let filters = self.resolve_filters(req);
+        let filters = self.resolve_filters(req)?;
         if !filters.is_empty() {
             self.ensure_global_secondary_index(&req.table)?;
         }
@@ -114,27 +114,27 @@ impl DsqpExecutor {
     }
 
     /// OPT-7: 优先从预编译缓存获取过滤条件，命中则跳过解析；否则解析并编译缓存。
-    fn resolve_filters(&self, req: &DsqpRequest) -> HashMap<String, Value> {
+    fn resolve_filters(&self, req: &DsqpRequest) -> PksResult<HashMap<String, Value>> {
         if let Some(ref fid) = req.filter_id {
             if let Some(fp) = self.cache_manager.get_filter_plan(fid) {
                 tracing::debug!(filter_id = %fid, "OPT-7: filter plan 命中缓存");
-                return fp.to_filters_map();
+                return Ok(fp.to_filters_map());
             }
             // 缓存未命中，回退到正常解析并编译缓存
-            let f = self.extract_table_filters(&req.filters, &req.table);
+            let f = self.extract_table_filters(&req.filters, &req.table)?;
             if !f.is_empty() {
                 let new_fid = self.cache_manager.prepare_filter(&f);
                 tracing::debug!(filter_id = %new_fid, "OPT-7: 缓存未命中，已编译");
             }
-            return f;
+            return Ok(f);
         }
         // 无 filter_id，正常解析并预编译缓存供后续复用
-        let f = self.extract_table_filters(&req.filters, &req.table);
+        let f = self.extract_table_filters(&req.filters, &req.table)?;
         if !f.is_empty() {
             let fid = self.cache_manager.prepare_filter(&f);
             tracing::debug!(filter_id = %fid, "OPT-7: 过滤条件已编译缓存");
         }
-        f
+        Ok(f)
     }
 
     /// A59: GSI 点查短路。命中时直接返回目标行集合，未命中返回 None。
@@ -325,7 +325,7 @@ impl DsqpExecutor {
     /// OCC 工作集：显式事务先查 pending 写入（read-your-writes），
     /// 再查 snapshot（repeatable read），最后才查存储。
     fn try_pk_short_circuit(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
-        let filters = self.extract_table_filters(&req.filters, &req.table);
+        let filters = self.extract_table_filters(&req.filters, &req.table)?;
 
         // OCC 工作集：显式事务先查 pending → snapshot
         if let Some(txn_id) = req.transaction_id() {
@@ -667,7 +667,7 @@ impl DsqpExecutor {
     ///
     /// 因此移除了 executor 层的无效 FilterOptimizer 调用，块级过滤完全由存储后端内部负责。
     fn execute_filtered_scan(&self, req: &DsqpRequest) -> PksResult<Vec<Row>> {
-        let filters = self.extract_table_filters(&req.filters, &req.table);
+        let filters = self.extract_table_filters(&req.filters, &req.table)?;
         let rows = self.storage.scan_filtered(&req.table, &filters)?;
         tracing::debug!(
             table = %req.table,

@@ -735,6 +735,16 @@ impl RaftStateMachine for PksDbStateMachine {
             snapshot_tables.push(table.clone());
 
             let row_count = read_u32(data, &mut pos)?;
+            // 🟠-17.11 修复：row_count 来自网络快照，无上限时恶意快照传 u32::MAX
+            // → ~4.3G 次循环 insert_binary 导致 CPU 耗尽 DoS。
+            // table_count 已有 100 万上限，此处对 row_count 加 1 亿/表上限。
+            const MAX_SNAPSHOT_ROWS_PER_TABLE: u32 = 100_000_000;
+            if row_count > MAX_SNAPSHOT_ROWS_PER_TABLE {
+                return Err(crate::error::PksError::CapacityExceeded(format!(
+                    "快照声明表 {} 有 {} 行，超过上限 {}（拒绝 CPU 耗尽）",
+                    table, row_count, MAX_SNAPSHOT_ROWS_PER_TABLE
+                )));
+            }
             for _ in 0..row_count {
                 let key = read_i64(data, &mut pos)?;
                 let val_len = read_u32(data, &mut pos)? as usize;

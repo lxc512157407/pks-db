@@ -76,7 +76,7 @@ impl DsqpExecutor {
 
     /// 根据过滤条件扫描主表（无过滤走全表扫描，有过滤走条件扫描）
     fn scan_main_table_filtered(&self, req: &DsqpRequest) -> PksResult<Vec<Row>> {
-        let stf = self.extract_table_filters(&req.filters, &req.table);
+        let stf = self.extract_table_filters(&req.filters, &req.table)?;
         if stf.is_empty() {
             self.storage.scan(&req.table)
         } else {
@@ -110,7 +110,7 @@ impl DsqpExecutor {
             };
             // W6: 提取目标表过滤条件，传递给 FFX 位图预过滤
             let target_filters_raw = if is_last_hop {
-                self.extract_table_filters(&req.filters, target_table)
+                self.extract_table_filters(&req.filters, target_table)?
             } else {
                 HashMap::new()
             };
@@ -143,7 +143,7 @@ impl DsqpExecutor {
         join_values: &[Value],
     ) -> PksResult<Vec<HashMap<String, Value>>> {
         let mut target_filters = if is_last_hop {
-            self.extract_table_filters(&req.filters, target_table)
+            self.extract_table_filters(&req.filters, target_table)?
         } else {
             HashMap::new()
         };

@@ -230,14 +230,12 @@ impl Role {
             Role {
                 name: BUILTIN_PUBLIC.into(),
                 // public 是所有用户的默认角色（含 anonymous）。
-                // 嵌入式/测试场景无 HTTP 边界认证，anonymous 需基础 DML 能力才能操作。
-                // 生产环境应通过 builder 注入自定义 RoleRegistry 收紧权限。
+                // 安全原则：fail-closed。匿名主体仅获得只读权限，不含 DML 和 grantable。
+                // 嵌入式场景如需 DML，应通过 builder 注入自定义 RoleRegistry 显式授予。
+                // 原设计（grantable=true + 全 CRUD）等于默认部署无认证全集群数据破坏——
+                // 这不是"便利"而是安全漏洞。
                 permissions: vec![
-                    Permission { privilege: Privilege::Select, resource: Resource::Cluster, grantable: true },
-                    Permission { privilege: Privilege::Insert, resource: Resource::Cluster, grantable: true },
-                    Permission { privilege: Privilege::Update, resource: Resource::Cluster, grantable: true },
-                    Permission { privilege: Privilege::Delete, resource: Resource::Cluster, grantable: true },
-                    Permission { privilege: Privilege::TransactionControl, resource: Resource::Cluster, grantable: true },
+                    Permission { privilege: Privilege::Select, resource: Resource::Cluster, grantable: false },
                 ],
                 is_builtin: true,
             },
@@ -509,7 +507,10 @@ impl RoleRegistry {
                 role.permissions.push(Permission {
                     privilege,
                     resource,
-                    grantable: false,
+                    // 🟠-18.101 修复：grantable=false 在本系统中表示 Deny 规则
+                    // （见 authorizer L378-380），grant_permission 应创建 Allow 规则。
+                    // 原硬编码 grantable: false = 管理员授予权限实际产生拒绝记录。
+                    grantable: true,
                 });
             } else {
                 return Err(PksError::Internal(format!("角色不存在: {}", role_name)));

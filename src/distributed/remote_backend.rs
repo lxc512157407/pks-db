@@ -274,7 +274,11 @@ impl NodeRpcClient for PassthroughRpc {
         _table: &str,
         _key: i64,
     ) -> PksResult<()> {
-        Ok(())
+        // 🟠-17.25 修复：与其他 remote_* 方法一致返回 Err——不应在单节点模式下静默成功。
+        // 原实现返回 Ok(()) → 调用方认为已删但实际未删。
+        Err(crate::error::PksError::Internal(
+            "不应在单节点模式下调用 remote_delete".into(),
+        ))
     }
 
     fn remote_prepare(
@@ -818,9 +822,12 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
-        // DDL：本地执行 + 走 Raft 日志
-        self.local.create_table(entity)?;
-        // Raft 复制（DDL 是一条特殊 WalEntry，data 字段携带 EntityDef JSON）
+        // 🔴-17.3 修复：DDL 先走 Raft 共识，共识成功后才由 state_machine.apply
+        // 在 Leader 本地建表——不再先 self.local.create_table 再复制。
+        // 原顺序（本地先建表 → 再 Raft 复制）的问题是：复制失败 → Leader 有表、
+        // Follower 无表 → 集群 schema 永久分叉。修正后：复制是前提，apply 在
+        // Leader 和 Follower 上对等执行（Leader 在 replicate_batch→apply，Follower
+        // 在 handle_append_entries→apply），天然一致。
         let entity_json = serde_json::to_vec(entity)
             .map_err(|e| PksError::Internal(format!("EntityDef 序列化失败: {e}")))?;
         let entry = crate::storage::wal::WalEntry::new(
@@ -837,8 +844,7 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn drop_table(&self, table: &str) -> PksResult<()> {
-        // DDL：本地执行 + 走 Raft 日志
-        self.local.drop_table(table)?;
+        // 🔴-17.3 修复：同 create_table——先 Raft 共识，apply 阶段才本地删表。
         let entry = crate::storage::wal::WalEntry::new(
             0,
             0,

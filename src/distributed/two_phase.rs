@@ -259,6 +259,9 @@ impl CommitLog {
             writer.write_all(entry.as_bytes())?;
         }
         writer.flush()?;
+        // 🔴-17.1 修复：flush 仅推 page cache，truncate 重写 CommitLog 后必须 sync_all 落盘。
+        // 否则断电后 CommitLog 截断/损坏 → find_in_doubt 误判 → 远程参与者锁悬挂。
+        writer.get_ref().sync_all()?;
         Ok(())
     }
 }
