@@ -183,7 +183,7 @@
 | 🟠-17b.1 | Major | TRUNCATE TABLE 返回 success:true 但实际未执行 | `sql_compat/mod.rs:208-216` | todo | `handle_ddl_statement` 对 `Statement::Truncate` 返回 `success: true` 但消息说"表清空功能待实现"。用户收到 success 响应会认为表已清空——实际上数据完好无损。与 ALTER TABLE 的诚实化错误（返回 `success: false`）不一致。修：返回 `success: false` 并明确告知"TRUNCATE 暂不支持，请用 DELETE 全表删除"。 |
 | 🟠-17b.2 | Major | CREATE INDEX 返回 success:true 但索引未创建 | `sql_compat/mod.rs:156-162` | todo | 同上模式——返回 `success: true` 但消息说"索引创建功能待实现"。用户可能依赖该索引存在做后续查询优化，实际不存在。修：返回 `success: false` 诚实化。 |
 | 🟡-17b.3 | Minor | monitoring `record_cache_hit` 忽略 `_cache_type` 参数 | `monitoring/metrics.rs:98-103` | todo | `_cache_type: &str` 前缀下划线表示有意忽略——所有缓存类型共享全局 hit/miss 计数器。无法按缓存类型（plan/result/filter）分别观测命中率。修：扩展 `PerformanceMetrics` 支持按类型计数，或文档化当前全局聚合语义。 |
-| 🟡-17b.4 | Minor | monitoring exporter 无 histogram 分桶 → Prometheus histogram_quantile 无法消费 | `monitoring/metrics.rs:383-405` | todo | `export_prometheus_metrics` 导出 latency 为 summary 格式（quantile 标签），非 histogram 格式（bucket 标签 + `_bucket` 后缀）。Prometheus 的 `histogram_quantile()` 函数需要 histogram 桶才能跨实例聚合百分位数——summary 的 quantile 不可聚合。修：加 histogram 分桶支持（如 1ms/5ms/10ms/50ms/100ms/500ms/1s/5s），或文档化 summary 的局限性。 |
+| 🟡-17b.4 | Minor | monitoring exporter 无 histogram 分桶 → Prometheus histogram_quantile 无法消费 | `monitoring/metrics.rs:383-405` | fixed | `export_prometheus_metrics` 从 summary 改为 histogram + `_bucket` 标签。`LatencyHistogram` 新增 `bucket_counts` 累计桶，`record_latency` 递增所有 `bound >= latency` 的桶。`handle_metrics` 直接输出 `text/plain; version=0.0.4`。 |
 
 ## 交叉验证记录（Batch 17 Agent 发现）
 
