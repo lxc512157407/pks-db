@@ -10,7 +10,7 @@
 
 use crate::datafusion::cache::DataFusionCache;
 use crate::datafusion::context::PksSessionContext;
-use crate::datafusion::foreign_provider::ForeignTableMeta;
+use crate::datafusion::foreign_provider::{ExternalSourceKind, ForeignTableMeta};
 use crate::engine::PksDb;
 use crate::protocol::DsqpResponse;
 use datafusion::arrow::record_batch::RecordBatch;
@@ -65,6 +65,12 @@ pub struct ForeignLocalizationInfo {
     pub row_count: i64,
     pub last_query_at: Option<String>,
     pub last_copy_at: Option<String>,
+    /// 外部源完整 JSON（供编辑预填）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind_json: Option<String>,
+    /// 脱敏连接串（密码替换为 `***`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub masked_conn_str: Option<String>,
 }
 
 /// DSQP / DataFusion 双路由器。
@@ -300,6 +306,12 @@ impl PksSqlRouter {
             .map(|(name, _)| {
                 if let Some(handle) = self.ctx.get_foreign_table_meta(&name) {
                     if let Ok(meta) = handle.read() {
+                        let kind_json = meta.kind.as_ref()
+                            .map(|k| serde_json::to_string(k).ok())
+                            .unwrap_or_default();
+                        let masked_conn_str = meta.kind.as_ref()
+                            .and_then(ExternalSourceKind::db_conn_str)
+                            .map(mask_conn_str);
                         return ForeignLocalizationInfo {
                             name: name.clone(),
                             source: meta.source_table.clone(),
@@ -308,6 +320,8 @@ impl PksSqlRouter {
                             row_count: meta.row_count,
                             last_query_at: meta.last_query_at.clone(),
                             last_copy_at: meta.last_copy_at.clone(),
+                            kind_json,
+                            masked_conn_str,
                         };
                     }
                 }
@@ -319,10 +333,45 @@ impl PksSqlRouter {
                     row_count: 0,
                     last_query_at: None,
                     last_copy_at: None,
+                    kind_json: None,
+                    masked_conn_str: None,
                 }
             })
             .collect()
+}
+
+/// 将连接串中的密码替换为 `***`，用于列表展示。
+///
+/// 输入格式：`postgres://user:password@host:port/db`
+/// 输出格式：`postgres://user:***@host:port/db`
+///
+/// 文件路径（无 `://`）原样返回。
+fn mask_conn_str(conn_str: &str) -> String {
+    // 非 URL 格式（如 SQLite 路径）直接返回
+    if !conn_str.contains("://") {
+        return conn_str.to_string();
     }
+    let scheme_end = conn_str.find("://").unwrap();
+    let scheme = &conn_str[..scheme_end + 3];
+    let rest = &conn_str[scheme_end + 3..];
+
+    // 查找 @ 分隔符（userinfo 和 host 之间）
+    if let Some(at_pos) = rest.rfind('@') {
+        let userinfo = &rest[..at_pos];
+        let host_part = &rest[at_pos..];
+
+        // 在 userinfo 中找密码分隔符
+        if let Some(colon_pos) = userinfo.find(':') {
+            let user = &userinfo[..colon_pos];
+            return format!("{}{}:***{}", scheme, user, host_part);
+        } else {
+            // 无密码（只有 user）
+            return format!("{}{}{}", scheme, userinfo, host_part);
+        }
+    }
+    // 无 @（异常格式），原样返回
+    conn_str.to_string()
+}
 
     /// 路由执行一条 SQL。
     ///
@@ -991,5 +1040,34 @@ mod foreign_table_routing_tests {
         );
         // 标准模式形如: SELECT * FROM users WHERE name = '?'
         assert_eq!(p1, "SELECT * FROM users WHERE name = '?'");
+    }
+}
+
+#[cfg(test)]
+mod mask_conn_str_tests {
+    use super::mask_conn_str;
+
+    #[test]
+    fn masks_password_in_pg_conn_str() {
+        let masked = mask_conn_str("postgres://admin:secret@db.host:5432/erp");
+        assert_eq!(masked, "postgres://admin:***@db.host:5432/erp");
+    }
+
+    #[test]
+    fn masks_password_in_mysql_conn_str() {
+        let masked = mask_conn_str("mysql://root:pass123@10.0.0.1:3306/logs");
+        assert_eq!(masked, "mysql://root:***@10.0.0.1:3306/logs");
+    }
+
+    #[test]
+    fn no_password_unchanged() {
+        let masked = mask_conn_str("postgres://admin@db.host:5432/erp");
+        assert_eq!(masked, "postgres://admin@db.host:5432/erp");
+    }
+
+    #[test]
+    fn non_url_passthrough() {
+        let path = "/data/orders.csv";
+        assert_eq!(mask_conn_str(path), path);
     }
 }

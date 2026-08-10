@@ -1201,7 +1201,7 @@ pub fn persist_foreign_table_meta(db: &PksDb, meta: &ForeignTableMeta) -> PksRes
     let kind_str = meta
         .kind
         .as_ref()
-        .map(|k| k.description())
+        .map(|k| serialize_kind(k))
         .unwrap_or_default();
 
     // source_id 的稳定哈希作为 key（SipHash，碰撞概率 ~2^-64）
@@ -1331,8 +1331,30 @@ pub fn load_foreign_tables(db: &PksDb) -> PksResult<Vec<(String, ForeignTableMet
         .collect())
 }
 
-/// 从 kind.description() 字符串反解析 ExternalSourceKind（简易实现）。
-fn parse_external_source_kind(s: &str) -> ExternalSourceKind {
+/// 把 `ExternalSourceKind` 序列化为持久化字符串。
+///
+/// 使用 JSON 格式（`serde_json::to_string`），保留完整连接信息（含 conn_str），
+/// 供编辑功能预填表单。旧格式（`description()` 如 `"PostgreSQL:public.orders"`）
+/// 仍由 [`parse_external_source_kind`] 回退解析。
+fn serialize_kind(kind: &ExternalSourceKind) -> String {
+    serde_json::to_string(kind).unwrap_or_else(|_| kind.description())
+}
+
+/// 从持久化字符串反解析 `ExternalSourceKind`。
+///
+/// 先尝试 JSON 反序列化（新格式，保留 conn_str）；
+/// 失败则回退到旧 `description()` 格式解析（兼容历史数据）。
+pub fn parse_external_source_kind(s: &str) -> ExternalSourceKind {
+    // 新格式：JSON（以 `{` 开头）
+    let trimmed = s.trim_start();
+    if trimmed.starts_with('{') {
+        if let Ok(kind) = serde_json::from_str::<ExternalSourceKind>(s) {
+            return kind;
+        }
+    }
+    // 旧格式：description() 字符串（无 conn_str，仅 type:schema.table）
+    parse_external_source_kind_legacy(s)
+}
     if let Some(rest) = s.strip_prefix("CSV:") {
         return ExternalSourceKind::Csv { path: rest.into() };
     }

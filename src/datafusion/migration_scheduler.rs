@@ -255,6 +255,41 @@ pub fn delete_schedule(db: &PksDb, rule_id: &str) -> PksResult<bool> {
     Ok(true)
 }
 
+/// 更新调度规则（全字段覆盖；保留 rule_id/last_run_at/created_at/last_sync_time）。
+///
+/// 调用方应先 `get_schedule` 拿到现有规则作为合并基础，仅修改需要变更的字段，
+/// 再传入本函数——这样不可变的追踪字段（last_run_at/last_sync_time/created_at）被保留。
+///
+/// 注意：此为 admin 低频路径的读-改-写（与 `update_last_run`/`update_schedule_last_sync` 同模式），
+/// 调度规则由管理员编辑，无高并发争用，不引入 version/CAS。
+pub fn update_schedule(db: &PksDb, rule_id: &str, rule: &ScheduleRule) -> PksResult<bool> {
+    ensure_schedules_table(db)?;
+    if get_schedule(db, rule_id)?.is_none() {
+        return Ok(false);
+    }
+    let storage = db.storage();
+    storage.insert(
+        SYS_MIGRATION_SCHEDULES,
+        stable_str_key(rule_id),
+        rule_to_values(rule),
+    )?;
+    Ok(true)
+}
+
+/// 手动按 rule_id 立即触发一次调度规则（不受 enabled / cron 限制）。
+///
+/// 返回创建的 `task_id`；规则不存在时返回 `None`。
+pub async fn trigger_schedule_by_id(db: Arc<PksDb>, rule_id: &str) -> PksResult<Option<String>> {
+    let rule = match get_schedule(db.as_ref(), rule_id)? {
+        Some(r) => r,
+        None => return Ok(None),
+    };
+    let task_id = trigger_from_schedule(Arc::clone(&db), rule).await?;
+    // 与定时 tick 行为一致：记录本次触发时间
+    let _ = update_last_run(db.as_ref(), rule_id, &Utc::now().to_rfc3339());
+    Ok(Some(task_id))
+}
+
 /// 更新 last_run_at。
 fn update_last_run(db: &PksDb, rule_id: &str, now: &str) -> PksResult<()> {
     let mut rule = match get_schedule(db, rule_id)? {
@@ -415,10 +450,10 @@ async fn tick(db: Arc<PksDb>) -> PksResult<()> {
 
         if matched {
             tracing::info!(rule_id = %rule.rule_id, cron = %rule.cron, "调度规则匹配，触发迁移任务");
-            trigger_from_schedule(Arc::clone(&db), rule.clone()).await;
+            trigger_from_schedule(Arc::clone(&db), rule.clone()).await?;
 
             // 更新 last_run_at
-            let _ = update_last_run(db.as_ref(), &rule.rule_id, &now.to_rfc3339());
+            update_last_run(db.as_ref(), &rule.rule_id, &now.to_rfc3339())?;
         }
     }
 
@@ -426,7 +461,9 @@ async fn tick(db: Arc<PksDb>) -> PksResult<()> {
 }
 
 /// 从调度规则创建迁移任务并 spawn 执行。
-async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) {
+///
+/// 返回创建的 task_id（调用方负责更新 last_run_at / 审计）。
+async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) -> PksResult<String> {
     let write_mode = match rule.write_mode.as_str() {
         "append" => crate::datafusion::WriteMode::Append,
         "upsert" => crate::datafusion::WriteMode::Upsert,
@@ -474,7 +511,7 @@ async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) {
 
     if let Err(e) = create_task(db.as_ref(), &task) {
         tracing::warn!(rule_id = %rule.rule_id, error = %e, "创建调度任务失败");
-        return;
+        return Err(e);
     }
 
     // clone Arc<PksDb> 传入 spawn（迁移执行器需要 owned Arc）
@@ -544,6 +581,8 @@ async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) {
             }
         }
     });
+
+    Ok(task.task_id.clone())
 }
 
 // ===== 辅助函数 =====

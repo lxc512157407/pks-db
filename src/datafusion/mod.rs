@@ -57,7 +57,8 @@ pub use mapping_engine::{
 pub use migration_executor::MigrationExecutor;
 pub use migration_scheduler::{
     SYS_MIGRATION_SCHEDULES, ScheduleRule, create_schedule, cron_match, delete_schedule,
-    ensure_schedules_table, get_schedule, list_schedules, start_scheduler,
+    ensure_schedules_table, get_schedule, list_schedules, start_scheduler, trigger_schedule_by_id,
+    update_schedule,
 };
 pub use migration_tasks::{
     MigrationTask, MigrationVersion, RollbackResult, SYS_MIGRATION_TASKS, SYS_MIGRATION_VERSIONS,

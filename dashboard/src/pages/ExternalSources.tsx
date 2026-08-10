@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import {
   Database,
   Loader2,
@@ -10,37 +10,110 @@ import {
   Zap,
   Search,
   CloudUpload,
+  Pencil,
+  X,
+  ShieldCheck,
+  ShieldOff,
 } from 'lucide-react'
-import { api, type ForeignLocalizationInfo } from '../lib/api'
+import { api, type ForeignLocalizationInfo, type ForeignTestResult } from '../lib/api'
 
 type SourceType = 'csv' | 'parquet' | 'json' | 'postgres' | 'mysql' | 'sqlite' | 'generic'
 
-export default function ExternalSources() {
-  // 注册表单
-  const [sourceId, setSourceId] = useState('')
-  const [sourceType, setSourceType] = useState<SourceType>('csv')
-  const [path, setPath] = useState('')
-  const [connStr, setConnStr] = useState('')
-  const [schema, setSchema] = useState('public')
-  const [table, setTable] = useState('')
+/** 表单状态（注册 + 编辑共用） */
+interface FormState {
+  sourceId: string
+  sourceType: SourceType
+  path: string
+  connStr: string
+  schema: string
+  table: string
+}
 
-  // 列表 + 操作状态
+const INITIAL_FORM: FormState = {
+  sourceId: '',
+  sourceType: 'csv',
+  path: '',
+  connStr: '',
+  schema: 'public',
+  table: '',
+}
+
+function isFileType(t: SourceType) {
+  return t === 'csv' || t === 'parquet' || t === 'json'
+}
+
+/** 从 kind_json 反解表单字段（用于编辑预填） */
+function parseKindJson(kindJson?: string): Partial<FormState> {
+  if (!kindJson) return {}
+  try {
+    const obj = JSON.parse(kindJson)
+    if (obj.Csv) return { sourceType: 'csv' as SourceType, path: obj.Csv.path || '' }
+    if (obj.Parquet) return { sourceType: 'parquet' as SourceType, path: obj.Parquet.path || '' }
+    if (obj.Json) return { sourceType: 'json' as SourceType, path: obj.Json.path || '' }
+    if (obj.Postgres)
+      return {
+        sourceType: 'postgres' as SourceType,
+        connStr: obj.Postgres.conn_str || '',
+        schema: obj.Postgres.schema || 'public',
+        table: obj.Postgres.table || '',
+      }
+    if (obj.MySql)
+      return {
+        sourceType: 'mysql' as SourceType,
+        connStr: obj.MySql.conn_str || '',
+        schema: obj.MySql.schema || 'public',
+        table: obj.MySql.table || '',
+      }
+    if (obj.Sqlite)
+      return {
+        sourceType: 'sqlite' as SourceType,
+        path: obj.Sqlite.path || '',
+        table: obj.Sqlite.table || '',
+      }
+    if (obj.Generic)
+      return {
+        sourceType: 'generic' as SourceType,
+        connStr: obj.Generic.conn_str || '',
+        table: obj.Generic.table || '',
+      }
+  } catch {
+    // 旧格式（description 字符串）无法反解，保留空表单
+  }
+  return {}
+}
+
+export default function ExternalSources() {
+  // ===== 注册表单 =====
+  const [form, setForm] = useState<FormState>(INITIAL_FORM)
+  const [registering, setRegistering] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<ForeignTestResult | null>(null)
+
+  // ===== 列表 =====
   const [tables, setTables] = useState<ForeignLocalizationInfo[]>([])
   const [loading, setLoading] = useState(false)
-  const [registering, setRegistering] = useState(false)
-  const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
 
-  // 查询/本地化
+  // ===== 编辑弹窗 =====
+  const [editing, setEditing] = useState<ForeignLocalizationInfo | null>(null)
+  const [editForm, setEditForm] = useState<FormState>(INITIAL_FORM)
+  const [updating, setUpdating] = useState(false)
+
+  // ===== 本地化 / 查询 =====
   const [querySql, setQuerySql] = useState('')
   const [localizeTable, setLocalizeTable] = useState('')
   const [localizeCondition, setLocalizeCondition] = useState('1=1')
   const [queryResult, setQueryResult] = useState<any[] | null>(null)
   const [localizeStats, setLocalizeStats] = useState<any>(null)
 
-  const isFile = sourceType === 'csv' || sourceType === 'parquet' || sourceType === 'json'
+  // ===== 全局提示 =====
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
 
-  async function loadList() {
+  const isFile = isFileType(form.sourceType)
+  const editIsFile = editing ? isFileType(editForm.sourceType) : true
+
+  // ===== 加载列表 =====
+  const loadList = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
@@ -51,34 +124,34 @@ export default function ExternalSources() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
     loadList()
-  }, [])
+  }, [loadList])
 
-  async function register() {
-    if (!sourceId.trim()) {
+  // ===== 注册 =====
+  const register = async () => {
+    if (!form.sourceId.trim()) {
       setError('source_id 不能为空')
       return
     }
     setRegistering(true)
     setError('')
     setSuccess('')
+    setTestResult(null)
     try {
       const kind: any = isFile
-        ? { type: sourceType, path }
-        : { type: sourceType, conn_str: connStr, schema, table }
+        ? { type: form.sourceType, path: form.path }
+        : { type: form.sourceType, conn_str: form.connStr, schema: form.schema, table: form.table }
       await api.foreignRegister({
-        source_id: sourceId.trim(),
-        source_table: isFile ? path : `${schema}.${table}`,
+        source_id: form.sourceId.trim(),
+        source_table: isFile ? form.path : `${form.schema}.${form.table}`,
         kind,
       })
-      setSuccess(`外部源 "${sourceId}" 注册成功`)
-      setSourceId('')
-      setPath('')
-      setConnStr('')
-      setTable('')
+      setSuccess(`外部源 "${form.sourceId}" 注册成功`)
+      setForm(INITIAL_FORM)
+      setTestResult(null)
       await loadList()
     } catch (e: any) {
       setError(e.message)
@@ -87,7 +160,32 @@ export default function ExternalSources() {
     }
   }
 
-  async function unregister(name: string) {
+  // ===== 测试连接 =====
+  const testConnection = async () => {
+    setTesting(true)
+    setError('')
+    setTestResult(null)
+    try {
+      const kind: any = isFile
+        ? { type: form.sourceType, path: form.path }
+        : { type: form.sourceType, conn_str: form.connStr, schema: form.schema, table: form.table }
+      const resp = await api.foreignTest(kind)
+      setTestResult(resp.data)
+      if (resp.data.ok) {
+        setSuccess(resp.data.message)
+      } else {
+        setError(resp.data.message)
+      }
+    } catch (e: any) {
+      setError(e.message)
+      setTestResult({ ok: false, message: e.message })
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  // ===== 注销 =====
+  const unregister = async (name: string) => {
     setError('')
     setSuccess('')
     try {
@@ -99,7 +197,52 @@ export default function ExternalSources() {
     }
   }
 
-  async function localize() {
+  // ===== 打开编辑弹窗 =====
+  const openEdit = (t: ForeignLocalizationInfo) => {
+    setEditing(t)
+    const parsed = parseKindJson(t.kind_json)
+    setEditForm({
+      sourceId: t.name,
+      sourceType: parsed.sourceType || 'csv',
+      path: parsed.path || '',
+      connStr: parsed.connStr || '',
+      schema: parsed.schema || 'public',
+      table: parsed.table || '',
+    })
+    setTestResult(null)
+    setError('')
+  }
+
+  // ===== 提交更新 =====
+  const submitUpdate = async () => {
+    if (!editForm.sourceId.trim()) {
+      setError('source_id 不能为空')
+      return
+    }
+    setUpdating(true)
+    setError('')
+    setSuccess('')
+    try {
+      const kind: any = editIsFile
+        ? { type: editForm.sourceType, path: editForm.path }
+        : { type: editForm.sourceType, conn_str: editForm.connStr, schema: editForm.schema, table: editForm.table }
+      await api.foreignUpdate({
+        source_id: editForm.sourceId.trim(),
+        source_table: editIsFile ? editForm.path : `${editForm.schema}.${editForm.table}`,
+        kind,
+      })
+      setSuccess(`外部源 "${editForm.sourceId}" 更新成功`)
+      setEditing(null)
+      await loadList()
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setUpdating(false)
+    }
+  }
+
+  // ===== 本地化 =====
+  const localize = async () => {
     if (!localizeTable.trim()) {
       setError('目标表名不能为空')
       return
@@ -121,7 +264,8 @@ export default function ExternalSources() {
     }
   }
 
-  async function runQuery() {
+  // ===== 联邦查询 =====
+  const runQuery = async () => {
     if (!querySql.trim()) return
     setError('')
     setSuccess('')
@@ -137,6 +281,85 @@ export default function ExternalSources() {
   const localizationPct = (t: ForeignLocalizationInfo) => {
     if (t.row_count <= 0) return 0
     return Math.min(100, Math.round((t.rows_copied / t.row_count) * 100))
+  }
+
+  // ===== 表单字段组件（注册 / 编辑共用）=====
+  const renderFormFields = (f: FormState, setF: (v: FormState) => void) => {
+    const fileOnly = isFileType(f.sourceType)
+    return (
+      <>
+        <div className="space-y-1">
+          <label className="text-xs text-text-secondary">数据源标识（source_id）*</label>
+          <input
+            value={f.sourceId}
+            onChange={(e) => setF({ ...f, sourceId: e.target.value })}
+            placeholder="pg_orders"
+            className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs text-text-secondary">类型</label>
+          <select
+            value={f.sourceType}
+            onChange={(e) => setF({ ...f, sourceType: e.target.value as SourceType })}
+            className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+          >
+            <option value="csv">CSV 文件</option>
+            <option value="parquet">Parquet 文件</option>
+            <option value="json">JSON 文件</option>
+            <option value="postgres">PostgreSQL</option>
+            <option value="mysql">MySQL</option>
+            <option value="sqlite">SQLite</option>
+            <option value="generic">通用（ODBC/JDBC）</option>
+          </select>
+        </div>
+
+        {fileOnly ? (
+          <div className="space-y-1">
+            <label className="text-xs text-text-secondary">文件路径（服务器路径）*</label>
+            <input
+              value={f.path}
+              onChange={(e) => setF({ ...f, path: e.target.value })}
+              placeholder="/data/orders.csv"
+              className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+            />
+          </div>
+        ) : (
+          <>
+            <div className="space-y-1">
+              <label className="text-xs text-text-secondary">连接串 *</label>
+              <input
+                value={f.connStr}
+                onChange={(e) => setF({ ...f, connStr: e.target.value })}
+                placeholder="postgres://user:pass@host:5432/db"
+                className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm font-mono focus:border-accent focus:outline-none"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="text-xs text-text-secondary">Schema</label>
+                <input
+                  value={f.schema}
+                  onChange={(e) => setF({ ...f, schema: e.target.value })}
+                  placeholder="public"
+                  className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-text-secondary">表名 *</label>
+                <input
+                  value={f.table}
+                  onChange={(e) => setF({ ...f, table: e.target.value })}
+                  placeholder="orders"
+                  className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+          </>
+        )}
+      </>
+    )
   }
 
   return (
@@ -167,81 +390,49 @@ export default function ExternalSources() {
           <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
             <Plus className="h-4 w-4 text-accent" /> 注册外部数据源
           </h2>
+          {renderFormFields(form, setForm)}
 
-          <div className="space-y-1">
-            <label className="text-xs text-text-secondary">数据源标识（source_id）*</label>
-            <input
-              value={sourceId}
-              onChange={(e) => setSourceId(e.target.value)}
-              placeholder="pg_orders"
-              className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs text-text-secondary">类型</label>
-            <select
-              value={sourceType}
-              onChange={(e) => setSourceType(e.target.value as SourceType)}
-              className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
+          {/* 测试连接按钮 */}
+          {!isFile && (
+            <button
+              onClick={testConnection}
+              disabled={testing || !form.connStr}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-accent/30 bg-accent/5 px-4 py-2 text-xs text-accent hover:bg-accent/10 disabled:opacity-40"
             >
-              <option value="csv">CSV 文件</option>
-              <option value="parquet">Parquet 文件</option>
-              <option value="json">JSON 文件</option>
-              <option value="postgres">PostgreSQL</option>
-              <option value="mysql">MySQL</option>
-              <option value="sqlite">SQLite</option>
-              <option value="generic">通用（ODBC/JDBC）</option>
-            </select>
-          </div>
+              {testing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : testResult?.ok ? (
+                <ShieldCheck className="h-3.5 w-3.5" />
+              ) : (
+                <ShieldOff className="h-3.5 w-3.5" />
+              )}
+              {testing ? '测试中...' : '测试连接'}
+            </button>
+          )}
 
-          {isFile ? (
-            <div className="space-y-1">
-              <label className="text-xs text-text-secondary">文件路径（服务器路径）*</label>
-              <input
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-                placeholder="/data/orders.csv"
-                className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
-              />
+          {testResult && (
+            <div
+              className={`rounded-lg border p-3 text-xs ${
+                testResult.ok
+                  ? 'border-success/30 bg-success/5 text-success'
+                  : 'border-danger/30 bg-danger/5 text-danger'
+              }`}
+            >
+              <div className="flex items-center gap-1 font-medium">
+                {testResult.ok ? (
+                  <CheckCircle className="h-3.5 w-3.5" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                )}
+                {testResult.ok ? '连接成功' : '连接失败'}
+              </div>
+              <div className="mt-1 text-text-muted">{testResult.message}</div>
             </div>
-          ) : (
-            <>
-              <div className="space-y-1">
-                <label className="text-xs text-text-secondary">连接串 *</label>
-                <input
-                  value={connStr}
-                  onChange={(e) => setConnStr(e.target.value)}
-                  placeholder="postgres://user:pass@host:5432/db"
-                  className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label className="text-xs text-text-secondary">Schema</label>
-                  <input
-                    value={schema}
-                    onChange={(e) => setSchema(e.target.value)}
-                    placeholder="public"
-                    className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs text-text-secondary">表名 *</label>
-                  <input
-                    value={table}
-                    onChange={(e) => setTable(e.target.value)}
-                    placeholder="orders"
-                    className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none"
-                  />
-                </div>
-              </div>
-            </>
           )}
 
           <button
             onClick={register}
-            disabled={registering || !sourceId}
+            disabled={registering || !form.sourceId}
             className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs text-white hover:bg-accent-hover disabled:opacity-40"
           >
             {registering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
@@ -329,6 +520,7 @@ export default function ExternalSources() {
                 <tr className="border-b border-border text-text-muted">
                   <th className="py-2 text-left font-medium">表名</th>
                   <th className="py-2 text-left font-medium">源</th>
+                  <th className="py-2 text-left font-medium">连接串</th>
                   <th className="py-2 text-left font-medium">状态</th>
                   <th className="py-2 text-left font-medium">本地化进度</th>
                   <th className="py-2 text-left font-medium">最后查询</th>
@@ -340,6 +532,9 @@ export default function ExternalSources() {
                   <tr key={t.name} className="border-b border-border/50">
                     <td className="py-2 text-text-primary">{t.name}</td>
                     <td className="py-2 text-text-muted font-mono">{t.source}</td>
+                    <td className="py-2 text-text-muted font-mono max-w-[260px] truncate">
+                      {t.masked_conn_str || t.source}
+                    </td>
                     <td className="py-2">
                       {t.localized ? (
                         <span className="rounded bg-success/10 px-1.5 py-0.5 text-[10px] text-success">
@@ -367,7 +562,14 @@ export default function ExternalSources() {
                     <td className="py-2 text-text-muted text-[10px]">
                       {t.last_query_at ? new Date(t.last_query_at).toLocaleString() : '-'}
                     </td>
-                    <td className="py-2">
+                    <td className="py-2 flex items-center gap-1">
+                      <button
+                        onClick={() => openEdit(t)}
+                        title="编辑"
+                        className="rounded px-1.5 py-1 text-accent hover:bg-accent/5"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
                       <button
                         onClick={() => unregister(t.name)}
                         title="注销"
@@ -441,6 +643,83 @@ export default function ExternalSources() {
           </div>
         )}
       </div>
+
+      {/* ===== 编辑弹窗 ===== */}
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-full max-w-lg rounded-xl border border-border bg-bg-card p-5 shadow-xl">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+                <Pencil className="h-4 w-4 text-accent" /> 编辑外部数据源
+              </h3>
+              <button
+                onClick={() => setEditing(null)}
+                className="rounded p-1 text-text-muted hover:text-text-primary"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {renderFormFields(editForm, setEditForm)}
+
+            {/* 编辑弹窗内测试连接 */}
+            {!editIsFile && (
+              <button
+                onClick={testConnection}
+                disabled={testing || !editForm.connStr}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-accent/30 bg-accent/5 px-4 py-2 text-xs text-accent hover:bg-accent/10 disabled:opacity-40 mt-2"
+              >
+                {testing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : testResult?.ok ? (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                ) : (
+                  <ShieldOff className="h-3.5 w-3.5" />
+                )}
+                {testing ? '测试中...' : '测试连接'}
+              </button>
+            )}
+
+            {testResult && (
+              <div
+                className={`rounded-lg border p-3 text-xs mt-2 ${
+                  testResult.ok
+                    ? 'border-success/30 bg-success/5 text-success'
+                    : 'border-danger/30 bg-danger/5 text-danger'
+                }`}
+              >
+                <div className="flex items-center gap-1 font-medium">
+                  {testResult.ok ? (
+                    <CheckCircle className="h-3.5 w-3.5" />
+                  ) : (
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                  )}
+                  {testResult.ok ? '连接成功' : '连接失败'}
+                </div>
+                <div className="mt-1 text-text-muted">{testResult.message}</div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 mt-4">
+              <button
+                onClick={() => setEditing(null)}
+                disabled={updating}
+                className="flex-1 rounded-lg border border-border px-4 py-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-40"
+              >
+                取消
+              </button>
+              <button
+                onClick={submitUpdate}
+                disabled={updating || !editForm.sourceId}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs text-white hover:bg-accent-hover disabled:opacity-40"
+              >
+                {updating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                保存更新
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

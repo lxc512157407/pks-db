@@ -32,6 +32,8 @@ import MigrationVersions from './pages/MigrationVersions'
 import Columnar from './pages/Columnar'
 import AuditLog from './pages/AuditLog'
 import PerformanceTuning from './pages/PerformanceTuning'
+import Cluster from './pages/Cluster'
+import StorageTier from './pages/StorageTier'
 
 const queryClient = new QueryClient()
 
@@ -73,7 +75,9 @@ export default function App() {
               <Route path="/migration-versions" element={<MigrationVersions />} />
               <Route path="/columnar" element={<Columnar />} />
               <Route path="/audit-log" element={<AuditLog />} />
+              <Route path="/cluster" element={<Cluster />} />
               <Route path="/performance" element={<PerformanceTuning />} />
+              <Route path="/storage-tier" element={<StorageTier />} />
             </Routes>
           </main>
         </div>

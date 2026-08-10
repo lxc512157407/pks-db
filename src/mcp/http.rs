@@ -848,6 +848,20 @@ where
             admin::migration::handle_schedule_delete(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
+        ("PUT", "/api/migration/schedules") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::migration::handle_schedule_update(req, server).await
+        }
+        #[cfg(feature = "datafusion-integration")]
+        ("POST", "/api/migration/schedules/trigger") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            admin::migration::handle_schedule_trigger(req, server).await
+        }
+        #[cfg(feature = "datafusion-integration")]
         ("GET", "/api/migration/versions") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
@@ -935,7 +949,7 @@ where
             }
             admin::import::handle_foreign_stats(req, server).await
         }
-        // 外部数据源注册/注销（Phase 3-4）
+        // 外部数据源注册/注销/测试/更新（Phase 3-4 增强）
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/foreign/register") => {
             if !check_auth(&req, api_key) {
@@ -955,6 +969,26 @@ where
                 return Ok(rate_limited_response());
             }
             admin::import::handle_foreign_unregister(req, server).await
+        }
+        #[cfg(feature = "datafusion-integration")]
+        ("POST", "/api/foreign/test") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
+            }
+            admin::import::handle_foreign_test(req, server).await
+        }
+        #[cfg(feature = "datafusion-integration")]
+        ("PUT", "/api/foreign/register") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
+            }
+            admin::import::handle_foreign_update(req, server).await
         }
         // ============================================
         // 映射模板 API（Phase 2-5，需 datafusion-integration feature）

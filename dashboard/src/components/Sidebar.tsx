@@ -68,6 +68,7 @@ const navGroups = [
   {
     title: '运维',
     items: [
+      { to: '/cluster', icon: Network, label: '集群管理' },
       { to: '/backup', icon: HardDrive, label: '备份恢复' },
       { to: '/transact', icon: GitBranch, label: '事务管理' },
       { to: '/watch', icon: Eye, label: '实时订阅' },
@@ -80,6 +81,7 @@ const navGroups = [
       { to: '/crypto', icon: Shield, label: '国密安全' },
       { to: '/config', icon: Settings, label: '配置管理' },
       { to: '/performance', icon: Gauge, label: '性能调优' },
+      { to: '/storage-tier', icon: HardDrive, label: '存储分层' },
       { to: '/settings', icon: KeyRound, label: '连接设置' },
     ],
   },

@@ -511,6 +511,224 @@ pub async fn handle_schedule_delete<B>(req: Request<B>, server: &McpServer) -> B
     }
 }
 
+/// PUT /api/migration/schedules?rule_id=xxx
+///
+/// 更新调度规则字段（含 enabled 启停 / 全字段编辑）。
+///
+/// 请求体（所有字段均可选，仅传需要变更的字段）：
+/// ```json
+/// { "enabled": false }
+/// ```
+/// 或完整字段：
+/// ```json
+/// { "name": "...", "cron": "0 2 * * *", "source": "...", "format": "csv",
+///   "target_table": "...", "write_mode": "overwrite", "incremental": false,
+///   "timestamp_field": "updated_at", "max_retries": 3, "retry_backoff_secs": 60,
+///   "notify_url": "https://...", "enabled": true }
+/// ```
+///
+/// 不可变字段被保留：`rule_id` / `created_at` / `last_run_at` / `last_sync_time`。
+pub async fn handle_schedule_update<B>(req: Request<B>, server: &McpServer) -> BoxRes
+where
+    B: BodyExt + Send + Unpin,
+{
+    let query = req.uri().query().unwrap_or_default();
+    let rule_id = query
+        .split('&')
+        .find_map(|p| {
+            let mut kv = p.splitn(2, '=');
+            if kv.next() == Some("rule_id") {
+                kv.next().map(|s| s.to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+
+    if rule_id.is_empty() {
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err("rule_id is required"),
+        ));
+    }
+
+    let body = match parse_body(req).await {
+        Ok(v) => v,
+        Err(resp) => return Ok(resp),
+    };
+
+    // 读-改-写：以现有规则作为合并基础（保留不可变追踪字段）
+    let existing = match crate::datafusion::get_schedule(&server.db, &rule_id) {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            return Ok(json_response(
+                StatusCode::NOT_FOUND,
+                &err(&format!("调度规则 '{rule_id}' 不存在")),
+            ))
+        }
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &err(&format!("get_schedule: {e}")),
+            ))
+        }
+    };
+    let mut rule = existing;
+
+    // 仅覆盖请求中出现的字段（`Some` 才覆盖，`None` 保留原值）
+    if let Some(v) = body.get("name").and_then(|v| v.as_str()) {
+        if v.is_empty() {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("name 不能为空"),
+            ));
+        }
+        rule.name = v.into();
+    }
+    if let Some(v) = body.get("source").and_then(|v| v.as_str()) {
+        if v.is_empty() {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("source 不能为空"),
+            ));
+        }
+        rule.source = v.into();
+    }
+    if let Some(v) = body.get("target_table").and_then(|v| v.as_str()) {
+        if v.is_empty() {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("target_table 不能为空"),
+            ));
+        }
+        rule.target_table = v.into();
+    }
+    if let Some(v) = body.get("cron").and_then(|v| v.as_str()) {
+        // 校验 cron 表达式
+        if let Err(e) = crate::datafusion::cron_match(v, &chrono::Utc::now()) {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("invalid cron expression: {e}")),
+            ));
+        }
+        rule.cron = v.into();
+    }
+    if let Some(v) = body.get("format").and_then(|v| v.as_str()) {
+        rule.format = v.into();
+    }
+    if let Some(v) = body.get("write_mode").and_then(|v| v.as_str()) {
+        rule.write_mode = v.into();
+    }
+    if let Some(v) = body.get("enabled").and_then(|v| v.as_bool()) {
+        rule.enabled = v;
+    }
+    if let Some(v) = body.get("incremental").and_then(|v| v.as_bool()) {
+        rule.incremental = v;
+    }
+    // timestamp_field: 空字符串视为 None（清空）
+    if let Some(v) = body.get("timestamp_field") {
+        rule.timestamp_field = v.as_str().filter(|s| !s.is_empty()).map(|s| s.to_string());
+    }
+    if let Some(v) = body.get("notify_url") {
+        rule.notify_url = v.as_str().filter(|s| !s.is_empty()).map(|s| s.to_string());
+    }
+    if let Some(v) = body.get("max_retries").and_then(|v| v.as_i64()) {
+        rule.max_retries = v as i32;
+    }
+    if let Some(v) = body.get("retry_backoff_secs").and_then(|v| v.as_i64()) {
+        rule.retry_backoff_secs = v as i32;
+    }
+
+    match crate::datafusion::update_schedule(&server.db, &rule_id, &rule) {
+        Ok(true) => {
+            audit_migration(
+                server,
+                "migration_schedule",
+                &rule.target_table,
+                &[
+                    ("action", json!("update")),
+                    ("rule_id", json!(rule_id)),
+                    ("enabled", json!(rule.enabled)),
+                ],
+                "ok",
+                0,
+            );
+            Ok(json_response(
+                StatusCode::OK,
+                &ok(json!({ "rule_id": rule_id, "updated": true })),
+            ))
+        }
+        Ok(false) => Ok(json_response(
+            StatusCode::NOT_FOUND,
+            &err(&format!("调度规则 '{rule_id}' 不存在")),
+        )),
+        Err(e) => Ok(json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &err(&format!("update_schedule: {e}")),
+        )),
+    }
+}
+
+/// POST /api/migration/schedules/trigger
+///
+/// 手动触发一次指定规则（不受 enabled / cron 限制，立即执行）。
+///
+/// 请求体：`{ "rule_id": "schedule_xxx" }`
+///
+/// 返回：`{ "triggered": true, "task_id": "task_xxx" }`
+pub async fn handle_schedule_trigger<B>(req: Request<B>, server: &McpServer) -> BoxRes
+where
+    B: BodyExt + Send + Unpin,
+{
+    let body = match parse_body(req).await {
+        Ok(v) => v,
+        Err(resp) => return Ok(resp),
+    };
+
+    let rule_id = body
+        .get("rule_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+
+    if rule_id.is_empty() {
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err("rule_id is required"),
+        ));
+    }
+
+    let db = std::sync::Arc::clone(&server.db);
+    match crate::datafusion::trigger_schedule_by_id(db, &rule_id).await {
+        Ok(Some(task_id)) => {
+            audit_migration(
+                server,
+                "migration_schedule",
+                "",
+                &[
+                    ("action", json!("trigger")),
+                    ("rule_id", json!(rule_id)),
+                    ("task_id", json!(task_id)),
+                ],
+                "ok",
+                0,
+            );
+            Ok(json_response(
+                StatusCode::OK,
+                &ok(json!({ "triggered": true, "task_id": task_id, "rule_id": rule_id })),
+            ))
+        }
+        Ok(None) => Ok(json_response(
+            StatusCode::NOT_FOUND,
+            &err(&format!("调度规则 '{rule_id}' 不存在")),
+        )),
+        Err(e) => Ok(json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &err(&format!("trigger_schedule: {e}")),
+        )),
+    }
+}
+
 /// GET /api/migration/versions?target_table=xxx
 ///
 /// 列出某表的所有迁移版本（按时间倒序）。

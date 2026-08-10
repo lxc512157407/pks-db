@@ -238,6 +238,10 @@ export interface ForeignLocalizationInfo {
   row_count: number
   last_query_at?: string
   last_copy_at?: string
+  /** 外部源完整 JSON（供编辑预填） */
+  kind_json?: string
+  /** 脱敏连接串（密码替换为 ***） */
+  masked_conn_str?: string
 }
 
 export interface ForeignLocalizeRequest {
@@ -250,6 +254,28 @@ export interface ForeignQueryRequest {
   sql: string
 }
 
+/** 外部数据源测试连接请求 */
+export interface ForeignTestRequest {
+  type: string
+  path?: string
+  conn_str?: string
+  schema?: string
+  table?: string
+}
+
+/** 外部数据源测试连接响应 */
+export interface ForeignTestResult {
+  ok: boolean
+  message: string
+}
+
+/** 外部数据源更新请求（PUT register） */
+export interface ForeignUpdateRequest {
+  source_id: string
+  source_table?: string
+  kind: ForeignTestRequest
+}
+
 export interface MappingTemplateDto {
   name: string
   source_type: string
@@ -257,6 +283,41 @@ export interface MappingTemplateDto {
   mappings: any[]
   use_count: number
   last_used?: string
+}
+
+// ─── 集群管理类型（src/mcp/admin/cluster.rs） ───
+
+export interface ClusterInfo {
+  enabled: boolean
+  role?: string
+  is_leader?: boolean
+  is_single_node?: boolean
+  current_term?: number
+  commit_index?: number
+  next_log_index?: number
+  known_leader?: string | null
+  read_mode?: string
+  peer_count?: number
+  peers?: { id: number }[]
+  message?: string
+}
+
+export interface ClusterNode {
+  node_id: number
+  rpc_addr: string
+  role: string
+  state: string
+  start_ts: number
+  request_count: number
+  last_heartbeat: number
+}
+
+export interface ClusterNodesResp {
+  serving: ClusterNode[]
+  all: ClusterNode[]
+  target_count: number
+  serving_count: number
+  message?: string
 }
 
 export const api = {
@@ -285,6 +346,41 @@ export const api = {
     request<ApiResponse<any>>('/api/crypto/sm4', { method: 'POST', body: JSON.stringify({ plaintext, key }) }),
   sm2Sign: (message: string) =>
     request<ApiResponse<any>>('/api/crypto/sm2', { method: 'POST', body: JSON.stringify({ message }) }),
+
+  // 集群管理（分布式形态）
+  // 后端源码位置：src/mcp/admin/cluster.rs（6 个端点均已存在）
+  getCluster: () => request<ApiResponse<ClusterInfo>>('/api/cluster'),
+  getClusterNodes: () => request<ApiResponse<ClusterNodesResp>>('/api/cluster/nodes'),
+  // ⚠️ scale 请求体字段为 `target`（非文档所写 target_count，按后端 cluster.rs:149 实际为准）
+  clusterScale: (target: number) =>
+    request<ApiResponse<{ target: number; message: string }>>('/api/cluster/scale', {
+      method: 'POST',
+      body: JSON.stringify({ target }),
+    }),
+  clusterDrain: (node_id: number) =>
+    request<ApiResponse<{ node_id: number; message: string }>>('/api/cluster/drain', {
+      method: 'POST',
+      body: JSON.stringify({ node_id }),
+    }),
+  clusterBackup: (path: string) =>
+    request<ApiResponse<{ path: string; message: string }>>('/api/cluster/backup', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
+  clusterRestore: (path: string) =>
+    request<ApiResponse<{ path: string; message: string }>>('/api/cluster/restore', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
+
+  // CryptoGuard 签名开关运行时切换
+  cryptoSignToggle: (enabled: boolean) =>
+    request<ApiResponse<any>>('/api/crypto/sign', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  // 加密凭据环境变量状态（只读）
+  cryptoEnvStatus: () => request<ApiResponse<any>>('/api/crypto/env'),
 
   // 数据导入（Phase 2）
   importPreview: (data: { file_path?: string; format?: string; source?: ImportSource; target_table: string }) =>
@@ -367,6 +463,16 @@ export const api = {
   foreignRegister: (data: { source_id: string; source_table: string; kind: any }) =>
     request<ApiResponse<any>>('/api/foreign/register', {
       method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  foreignTest: (data: ForeignTestRequest) =>
+    request<ApiResponse<ForeignTestResult>>('/api/foreign/test', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  foreignUpdate: (data: ForeignUpdateRequest) =>
+    request<ApiResponse<any>>('/api/foreign/register', {
+      method: 'PUT',
       body: JSON.stringify(data),
     }),
   foreignCopy: (data: { external_table: string; target_table: string; condition?: string; write_mode?: string }) =>
@@ -480,6 +586,25 @@ export const api = {
     const qs = params.toString()
     return request<ApiResponse<{ total: number; entries: any[] }>>(`/api/audit${qs ? '?' + qs : ''}`)
   },
+
+  // 冷层/存储分层（02-cold-tier-object-storage）
+  getStorageStats: () =>
+    request<ApiResponse<any>>('/api/storage/stats'),
+
+  testStorageConnection: (data: {
+    backend: string
+    endpoint?: string
+    bucket?: string
+    prefix?: string
+    region?: string
+    access_key_id?: string
+    secret_access_key?: string
+    allow_http?: boolean
+  }) =>
+    request<ApiResponse<any>>('/api/storage/test', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 }
 
 // ════════════════════════════════════════════════════════════════

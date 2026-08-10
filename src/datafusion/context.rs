@@ -607,6 +607,138 @@ impl PksSessionContext {
         Ok(())
     }
 
+    /// 更新已注册外部数据源的配置（保留本地化状态）。
+    ///
+    /// 与注销重建的区别：保留 `source_id` + 本地化进度（`localized`/`rows_copied`/
+    /// `row_count`/`last_query_at`/`last_copy_at`），仅替换连接配置。
+    ///
+    /// 流程：读旧 meta（取本地化字段）→ 注销 catalog 旧注册 → 用新 kind 重新注册 →
+    /// 恢复本地化字段 → 更新内存 DashMap + 持久化。
+    ///
+    /// 供 `PUT /api/foreign/register` 端点调用。
+    pub async fn update_external(
+        &self,
+        source_id: &str,
+        new_kind: ExternalSourceKind,
+    ) -> datafusion::common::Result<()> {
+        // 1. 读取旧 meta，提取本地化状态
+        let old_localization = self
+            .get_foreign_table_meta(source_id)
+            .and_then(|h| h.read().ok())
+            .map(|m| LocalizationState {
+                localized: m.localized,
+                rows_copied: m.rows_copied,
+                row_count: m.row_count,
+                last_query_at: m.last_query_at.clone(),
+                last_copy_at: m.last_copy_at.clone(),
+            });
+
+        // 2. 注销旧的（从 catalog + DashMap 移除）
+        let _ = self.unregister_external(source_id);
+
+        // 3. 用新 kind 构造 meta 并注册
+        let (source_table, pks_table) = match &new_kind {
+            ExternalSourceKind::Postgres { table, .. }
+            | ExternalSourceKind::MySql { table, .. }
+            | ExternalSourceKind::Sqlite { table, .. }
+            | ExternalSourceKind::Generic { table, .. } => (table.clone(), source_id.into()),
+            _ => (source_id.into(), source_id.into()),
+        };
+        let mut meta = ForeignTableMeta {
+            source_id: source_id.into(),
+            source_table,
+            pks_table,
+            kind: Some(new_kind),
+            localized: false,
+            ..Default::default()
+        };
+
+        // 4. 恢复旧本地化状态（如果有）
+        if let Some(loc) = old_localization {
+            meta.localized = loc.localized;
+            meta.rows_copied = loc.rows_copied;
+            meta.row_count = loc.row_count;
+            meta.last_query_at = loc.last_query_at;
+            meta.last_copy_at = loc.last_copy_at;
+        }
+
+        // 5. 重新注册
+        self.register_from_meta(&meta).await?;
+
+        // 6. 更新内存 DashMap 中的 meta（register_from_meta 已插入，但本地化字段可能丢失）
+        if let Some(handle) = self.get_foreign_table_meta(source_id) {
+            if let Ok(mut m) = handle.write() {
+                m.localized = meta.localized;
+                m.rows_copied = meta.rows_copied;
+                m.row_count = meta.row_count;
+                m.last_query_at = meta.last_query_at.clone();
+                m.last_copy_at = meta.last_copy_at.clone();
+            }
+        }
+
+        Ok(())
+    }
+
+    /// 测试外部数据源连接是否可达（不持久化、不注册到 catalog）。
+    ///
+    /// 供 `POST /api/foreign/test` 端点调用。
+    /// - 文件类型：检查文件是否存在且可读
+    /// - DB 类型：尝试构建连接池（5s 超时），验证可达性
+    ///
+    /// 返回 `(ok, message)`：成功时 message 含连接信息，失败时含具体错误。
+    pub async fn test_external_connection(
+        &self,
+        kind: &ExternalSourceKind,
+    ) -> (bool, String) {
+        match kind {
+            ExternalSourceKind::Csv { path }
+            | ExternalSourceKind::Parquet { path }
+            | ExternalSourceKind::Json { path }
+            | ExternalSourceKind::Arrow { path } => {
+                match std::fs::metadata(path) {
+                    Ok(m) => {
+                        let size = m.len();
+                        let type_name = match kind {
+                            ExternalSourceKind::Csv { .. } => "CSV",
+                            ExternalSourceKind::Parquet { .. } => "Parquet",
+                            ExternalSourceKind::Json { .. } => "JSON",
+                            _ => "Arrow",
+                        };
+                        (true, format!("{} 文件存在（{} 字节）", type_name, size))
+                    }
+                    Err(e) => (false, format!("文件不可达: {e}")),
+                }
+            }
+            ExternalSourceKind::Sqlite { path, .. } => match std::fs::metadata(path) {
+                Ok(_) => (true, "SQLite 文件存在".to_string()),
+                Err(e) => (false, format!("SQLite 文件不可达: {e}")),
+            },
+            #[cfg(feature = "datafusion-integration")]
+            ExternalSourceKind::Postgres { conn_str, table, .. } => {
+                test_postgres_connection(conn_str, table).await
+            }
+            #[cfg(feature = "datafusion-integration")]
+            ExternalSourceKind::MySql { conn_str, table, .. } => {
+                test_mysql_connection(conn_str, table).await
+            }
+            #[cfg(feature = "datafusion-integration")]
+            ExternalSourceKind::Generic { conn_str, table } => {
+                (
+                    false,
+                    format!(
+                        "Generic 类型暂不支持连接测试，请改用 PostgreSQL/MySQL 协议（conn_str={}, table={}）",
+                        conn_str, table
+                    ),
+                )
+            }
+            #[cfg(not(feature = "datafusion-integration"))]
+            _ => (
+                false,
+                "DB 连接测试需要 datafusion-integration feature".to_string(),
+            ),
+        }
+    }
+
     /// 测试辅助：直接用 MemTable 注册一个外部表（跳过文件/数据库连接器）。
     ///
     /// 供 QueryRouter / CopyEngine 单元测试构造外部数据源用。
@@ -761,5 +893,87 @@ mod conn_str_tests {
         assert!(p.get("user").is_none());
         assert_eq!(p.get("host").unwrap().expose_secret(), "db.host");
         assert_eq!(p.get("db").unwrap().expose_secret(), "dbname");
+    }
+}
+
+// ===== 连接测试辅助函数（供 test_external_connection 调用）=====
+
+/// 本地化状态快照（供 `update_external` 保留旧进度用）。
+struct LocalizationState {
+    localized: bool,
+    rows_copied: i64,
+    row_count: i64,
+    last_query_at: Option<String>,
+    last_copy_at: Option<String>,
+}
+
+/// 对外暴露的错误信息中，移除可能包含的明文密码片段。
+///
+/// 部分数据库驱动在连接失败的错误消息中会回显连接串（含密码），
+/// 此函数把 `user:password@` 段替换为 `user:***@`。
+fn mask_error(msg: &str) -> String {
+    if !msg.contains("://") {
+        return msg.to_string();
+    }
+    // 移除 `user:password@` 段（简单启发式：scheme:// 后到 @ 之间有冒号的替换密码）
+    let mut result = msg.to_string();
+    if let Some(scheme_end) = result.find("://") {
+        let after_scheme = &result[scheme_end + 3..];
+        if let Some(at_pos) = after_scheme.rfind('@') {
+            let userinfo = &after_scheme[..at_pos];
+            if let Some(colon_pos) = userinfo.find(':') {
+                let abs_colon = scheme_end + 3 + colon_pos;
+                let abs_at = scheme_end + 3 + at_pos;
+                result.replace_range(abs_colon + 1..abs_at, "***");
+            }
+        }
+    }
+    result
+}
+
+/// 测试 PostgreSQL 连接池能否建立（5s 超时）。
+///
+/// 连接池对象在函数返回时 `Drop`——池内的 TCP 连接会被关闭，
+/// 不会泄露资源。
+#[cfg(feature = "datafusion-integration")]
+async fn test_postgres_connection(conn_str: &str, table: &str) -> (bool, String) {
+    let params = parse_conn_str_params(conn_str);
+    let timeout_dur = std::time::Duration::from_secs(5);
+    let result = tokio::time::timeout(timeout_dur, async {
+        datafusion_table_providers::postgres::pool::PostgresConnectionPool::new(params).await
+    })
+    .await;
+    match result {
+        Ok(Ok(_pool)) => (true, format!("PostgreSQL 连接成功（目标表: {}）", table)),
+        Ok(Err(e)) => (
+            false,
+            format!("PostgreSQL 连接失败: {}", mask_error(&e.to_string())),
+        ),
+        Err(_) => (
+            false,
+            "PostgreSQL 连接超时（5s），请检查主机/端口/网络".to_string(),
+        ),
+    }
+}
+
+/// 测试 MySQL 连接池能否建立（5s 超时）。
+#[cfg(feature = "datafusion-integration")]
+async fn test_mysql_connection(conn_str: &str, table: &str) -> (bool, String) {
+    let params = parse_conn_str_params(conn_str);
+    let timeout_dur = std::time::Duration::from_secs(5);
+    let result = tokio::time::timeout(timeout_dur, async {
+        datafusion_table_providers::mysql::pool::MySQLConnectionPool::new(params).await
+    })
+    .await;
+    match result {
+        Ok(Ok(_pool)) => (true, format!("MySQL 连接成功（目标表: {}）", table)),
+        Ok(Err(e)) => (
+            false,
+            format!("MySQL 连接失败: {}", mask_error(&e.to_string())),
+        ),
+        Err(_) => (
+            false,
+            "MySQL 连接超时（5s），请检查主机/端口/网络".to_string(),
+        ),
     }
 }
