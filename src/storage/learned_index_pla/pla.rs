@@ -104,17 +104,11 @@ impl PiecewiseLinearIndex {
     ///   2. NaN/Inf 键会毒化 PAVA 单调化及所有段数学运算
     /// 修复：添加长度相等断言 + 有限值检查，训练前拒绝非法输入。
     ///
-    /// BATCH15-🟡-2.3: 审计报告认为缺少公开 `rebuild()` API。
-    /// 经源码核验：训练入口为 `train()`（全量重建），增量入口为 `update()`/`insert()`，
+    /// BATCH15-🟡-2.3: 公开 `rebuild()` API 已实现（见下方方法定义）。
+    /// 训练入口为 `train()`（全量重建），增量入口为 `update()`/`insert()`，
     /// 两者内部均调用 `rebuild_segments()` / `rebuild_with_pending_updates()`。
-    /// 独立 `rebuild()` 会暴露内部段构建逻辑，当前设计将重建封装在训练/增量路径内。
-    /// 若需外部强制重建（如配置参数变更），可添加 `pub fn rebuild(&mut self)` 委托给 `rebuild_with_pending_updates()`。
-    ///
-    /// TODO(BATCH15-2.3): 当 PiecewiseLinearIndex 支持运行时参数变更（如 max_error 调整），
-    /// 应提供公开 rebuild() API。当前 max_error 仅在 new()/train() 时生效，
-    /// 若用户需调整，只能重新 train() 全量数据。未来可添加：
-    ///   pub fn rebuild(&mut self) { self.rebuild_with_pending_updates(); }
-    /// 并文档化触发时机（如配置热加载后）。
+    /// `rebuild()` 提供外部强制重建入口：无条件用当前训练集重算段模型，
+    /// 区别于 `flush_pending_updates()`（仅当 pending buffer 非空时重建）。
     pub fn train(&mut self, keys: &[f64], positions: &[u64]) {
         assert_eq!(
             keys.len(),
@@ -276,6 +270,25 @@ impl PiecewiseLinearIndex {
     /// 手动刷新 pending_updates，适用于未达到阈值但需要立即纳入模型的在线学习场景。
     pub fn flush_pending_updates(&mut self) {
         self.rebuild_with_pending_updates();
+    }
+
+    /// 公开重建 API：无条件用当前训练数据重建分段模型。
+    ///
+    /// BATCH15-🟡-2.3（已实现）：审计报告建议提供公开 `rebuild()` API。
+    /// 触发时机：运行时配置变更（如 max_error 调整后需重新切分）、
+    /// 或调用方需要确保模型反映最新增量数据。
+    /// 语义区别：
+    /// - `flush_pending_updates()`：仅当 pending buffer 非空时并入并重建（no-op 语义）
+    /// - `rebuild()`：总是重建——pending 非空时并入增量；pending 为空时
+    ///   用现有训练集重算段（配置变更后强制刷新模型，无需重新 `train()` 全量数据）
+    pub fn rebuild(&mut self) {
+        if !self.pending_updates.is_empty() {
+            self.rebuild_with_pending_updates();
+            return;
+        }
+        let keys = self.training_keys.clone();
+        let positions = self.training_positions.clone();
+        self.rebuild_segments(&keys, &positions);
     }
 
     /// 返回 pending buffer 中尚未触发重建的增量数量。

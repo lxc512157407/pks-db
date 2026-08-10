@@ -15,6 +15,7 @@ fn crack_ivf_splits_after_query() {
         max_partitions: 8,
         split_threshold: 5,
         nprobe: 2,
+        crack_threshold: 0,
     });
 
     for i in 0..30u64 {
@@ -38,6 +39,7 @@ fn crack_ivf_adaptive_partitions_grow_with_queries() {
         max_partitions: 16,
         split_threshold: 3,
         nprobe: 4,
+        crack_threshold: 0,
     });
 
     for i in 0..20u64 {
@@ -66,6 +68,7 @@ fn crack_ivf_recall_near_query_vector() {
         max_partitions: 16,
         split_threshold: 2,
         nprobe: 4,
+        crack_threshold: 0,
     });
 
     for i in 0..100u64 {

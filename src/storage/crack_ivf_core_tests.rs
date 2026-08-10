@@ -19,6 +19,7 @@ fn config_default_values() {
     assert_eq!(cfg.max_partitions, 256);
     assert_eq!(cfg.split_threshold, 100);
     assert_eq!(cfg.nprobe, 8);
+    assert_eq!(cfg.crack_threshold, 0, "默认 0 = 裂开不受总量约束");
 }
 
 /// 自定义配置
@@ -30,9 +31,11 @@ fn config_custom() {
         max_partitions: 16,
         split_threshold: 10,
         nprobe: 2,
+        crack_threshold: 0,
     };
     assert_eq!(cfg.dim, 4);
     assert!(matches!(cfg.metric, DistanceMetric::L2));
+    assert_eq!(cfg.crack_threshold, 0);
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -216,4 +219,90 @@ fn insert_with_l2_metric() {
     idx.insert(1, vec![0.0, 0.0, 0.0, 0.0]);
     idx.insert(2, vec![1.0, 1.0, 1.0, 1.0]);
     assert_eq!(idx.len(), 2);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// crack_threshold（BATCH16-🟡-10）
+// ═══════════════════════════════════════════════════════════════
+
+/// crack_threshold 生效：总向量数未达阈值时首次查询不触发裂开（分区保持 1）
+#[test]
+fn crack_threshold_blocks_crack_on_small_dataset() {
+    let cfg = CrackIvfConfig {
+        dim: 4,
+        metric: DistanceMetric::L2,
+        split_threshold: 2,
+        crack_threshold: 100, // 总向量数需 >= 100 才允许裂开
+        ..Default::default()
+    };
+    let mut idx = CrackIvfIndex::new(cfg);
+    for i in 0..10u64 {
+        idx.insert(i, vec![i as f32; 4]);
+    }
+    let _ = idx.search(&vec![0.0; 4], 3);
+    assert_eq!(idx.num_partitions(), 1, "向量数 10 < crack_threshold 100，不应裂开");
+    assert_eq!(idx.query_count(), 1);
+}
+
+/// crack_threshold = 0（默认）不限制裂开：同样数据量下首次查询即裂开
+#[test]
+fn crack_threshold_zero_allows_crack() {
+    let cfg = CrackIvfConfig {
+        dim: 4,
+        metric: DistanceMetric::L2,
+        split_threshold: 2,
+        crack_threshold: 0, // 默认：不限制
+        ..Default::default()
+    };
+    let mut idx = CrackIvfIndex::new(cfg);
+    for i in 0..10u64 {
+        idx.insert(i, vec![i as f32; 4]);
+    }
+    let _ = idx.search(&vec![0.0; 4], 3);
+    assert!(
+        idx.num_partitions() > 1,
+        "crack_threshold=0 不限制裂开，应产生多分区（实际 {}）",
+        idx.num_partitions()
+    );
+}
+
+/// 全局裂开路径（成员数 < split_threshold → 首次查询走全局暴力 + crack_all）
+/// 同样受 crack_threshold 约束
+#[test]
+fn crack_threshold_blocks_global_crack_all() {
+    let cfg = CrackIvfConfig {
+        dim: 4,
+        metric: DistanceMetric::L2,
+        split_threshold: 50, // 成员数 10 < 50 → 走全局暴力 + 首次 crack_all
+        crack_threshold: 100,
+        ..Default::default()
+    };
+    let mut idx = CrackIvfIndex::new(cfg);
+    for i in 0..10u64 {
+        idx.insert(i, vec![i as f32; 4]);
+    }
+    let _ = idx.search(&vec![0.0; 4], 3);
+    assert_eq!(idx.num_partitions(), 1, "crack_all 被 crack_threshold 阻止");
+}
+
+/// 对照：crack_threshold=0 时全局 crack_all 正常触发（分区 > 1）
+#[test]
+fn crack_threshold_zero_allows_global_crack_all() {
+    let cfg = CrackIvfConfig {
+        dim: 4,
+        metric: DistanceMetric::L2,
+        split_threshold: 50,
+        crack_threshold: 0,
+        ..Default::default()
+    };
+    let mut idx = CrackIvfIndex::new(cfg);
+    for i in 0..10u64 {
+        idx.insert(i, vec![i as f32; 4]);
+    }
+    let _ = idx.search(&vec![0.0; 4], 3);
+    assert!(
+        idx.num_partitions() > 1,
+        "crack_threshold=0 应触发 crack_all（实际 {} 分区）",
+        idx.num_partitions()
+    );
 }

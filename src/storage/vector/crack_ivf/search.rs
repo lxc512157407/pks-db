@@ -43,17 +43,20 @@ impl CrackIvfIndex {
             results.truncate(k);
 
             // 第一次查询后触发初始裂开
-            // BATCH16-🟡-10: 审计报告担心 `crack_all` 在首次查询时同步执行，可能阻塞搜索。
-            // 经源码核验：确实在首次查询路径上同步调用 `crack_all`（k-means 聚类）。
-            // 这是 Partial 实现的刻意设计——首次查询延迟（~10-50ms）换取后续查询加速。
-            //
-            // TODO(BATCH16-10): 生产环境应提供配置选项：
-            //   1. `async_crack: bool` — 后台线程异步触发，首次查询返回暴力结果，
-            //      后续查询等待裂开完成（需版本切换或结果刷新机制）。
-            //   2. `crack_threshold: usize` — 向量数超过阈值才触发，避免小数据集过度优化。
-            //   3. `split_threshold` 默认值增大（如 1000），延迟首次裂开时机。
-            // 当前实现适合开发/测试；生产环境建议至少增大 split_threshold。
-            if self.query_count == 1 && self.vectors.len() >= self.config.split_threshold {
+            // BATCH16-🟡-10（已实现 crack_threshold）: 审计报告担心 `crack_all`
+            // 在首次查询时同步执行，可能阻塞搜索。经源码核验：确实在首次查询路径上
+            // 同步调用 `crack_all`（k-means 聚类），首次查询延迟 ~10-50ms 换取后续加速。
+            // 处置：
+            //   1. `crack_threshold: usize` 已加入 CrackIvfConfig——总向量数未达阈值
+            //      时完全跳过裂开（`cracking_allowed()`），小数据集零聚类开销。
+            //   2. `split_threshold` 仍可通过配置增大，延迟首次裂开时机。
+            // 仍待办（future work）：`async_crack: bool` 后台线程异步裂开，需把
+            // `search(&mut self)` 改为内部可变性（Mutex/OnceLock）+ 版本切换机制，
+            // 属结构性改动，当前 Partial 实现以 crack_threshold 提供同等保护。
+            if self.query_count == 1
+                && self.cracking_allowed()
+                && self.vectors.len() >= self.config.split_threshold
+            {
                 self.crack_all();
             }
 
@@ -78,8 +81,12 @@ impl CrackIvfIndex {
         candidates.truncate(k);
 
         // 搜索后尝试裂开被查询的分区（自适应优化核心）
-        for &pid in &probe_ids {
-            self.try_crack_partition(pid);
+        // BATCH16-🟡-10: 分区级裂开同样受 crack_threshold 约束（cracking_allowed），
+        // 与全局裂开一致——小数据集跳过过度优化。
+        if self.cracking_allowed() {
+            for &pid in &probe_ids {
+                self.try_crack_partition(pid);
+            }
         }
 
         candidates

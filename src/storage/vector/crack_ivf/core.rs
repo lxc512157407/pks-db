@@ -24,6 +24,13 @@ pub struct CrackIvfConfig {
     pub split_threshold: usize,
     /// 搜索时扫描的分区数
     pub nprobe: usize,
+    /// 裂开触发阈值：总向量数达到此值后才允许裂开（全局裂开 + 分区级裂开都受约束）。
+    ///
+    /// BATCH16-🟡-10（已实现）：`0` = 不限制（保持原行为，任何量级都按
+    /// `split_threshold` 自适应裂开）；`> 0` = 小数据集（向量数 < 阈值）
+    /// 完全不裂开，避免对少量数据过度 k-means 聚类优化（首次查询延迟
+    /// ~10-50ms 且无收益）。
+    pub crack_threshold: usize,
 }
 
 impl Default for CrackIvfConfig {
@@ -34,6 +41,7 @@ impl Default for CrackIvfConfig {
             max_partitions: 256,
             split_threshold: 100,
             nprobe: 8,
+            crack_threshold: 0,
         }
     }
 }
@@ -125,6 +133,14 @@ impl CrackIvfIndex {
     /// 返回总查询次数
     pub fn query_count(&self) -> usize {
         self.query_count
+    }
+
+    /// 是否允许触发裂开（全局 `crack_all` 与分区级 `try_crack_partition` 共用）。
+    ///
+    /// BATCH16-🟡-10: `crack_threshold == 0` 表示不限制（默认，保持原行为）；
+    /// `> 0` 时总向量数必须达到阈值才允许裂开，小数据集跳过自适应优化。
+    pub(super) fn cracking_allowed(&self) -> bool {
+        self.config.crack_threshold == 0 || self.vectors.len() >= self.config.crack_threshold
     }
 
     // ────────────────── 内部辅助 ──────────────────
