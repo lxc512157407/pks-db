@@ -48,8 +48,9 @@ impl PerformanceMetrics {
             cache_misses: AtomicU64::new(0),
             latency_histogram: LatencyHistogram::new(
                 "query_latency".to_string(),
-                10000,                 // 最多保存10000个样本
-                vec![0.5, 0.95, 0.99], // P50, P95, P99
+                10000,                      // 最多保存10000个样本
+                vec![0.5, 0.95, 0.99],     // P50, P95, P99
+                vec![0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 15.0], // Prometheus 桶（秒）
             ),
         }
     }
@@ -101,6 +102,11 @@ impl PerformanceMetrics {
         } else {
             self.cache_misses.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// 获取延迟直方图的 Prometheus bucket 计数（供 /metrics 导出）
+    pub fn latency_bucket_counts(&self) -> Vec<(String, u64)> {
+        self.latency_histogram.bucket_counts()
     }
 
     /// 获取性能快照
@@ -315,6 +321,11 @@ impl MonitoringSystem {
         self.performance.snapshot()
     }
 
+    /// 获取延迟直方图的 Prometheus bucket 计数（供 /metrics 导出）
+    pub fn latency_bucket_counts(&self) -> Vec<(String, u64)> {
+        self.performance.latency_bucket_counts()
+    }
+
     /// 获取系统健康状态
     pub fn health_status(&self) -> HealthStatus {
         let perf = self.performance_snapshot();
@@ -381,28 +392,14 @@ impl MonitoringSystem {
         output.push_str(&format!("pks_query_errors_total {}\n\n", perf.total_errors));
 
         output.push_str("# HELP pks_query_latency_seconds Query latency in seconds\n");
-        // 用 summary 而非 histogram：我们存储的是预计算百分位数（quantile），
-        // 不是直方图桶（bucket）。histogram 需要 `{le="..."}` + `_bucket` 后缀，
-        // summary 需要 `{quantile="0.5"}` 小数标签。原 `# TYPE ... histogram`
-        // + `{percentile="P{}"}` 两者都不是，histogram_quantile() 无法消费。
-        output.push_str("# TYPE pks_query_latency_seconds summary\n");
-        output.push_str(&format!(
-            "pks_query_latency_seconds_sum {}\n",
-            perf.total_latency_us as f64 / 1_000_000.0
-        ));
-        output.push_str(&format!(
-            "pks_query_latency_seconds_count {}\n\n",
-            perf.total_queries
-        ));
-
-        // 延迟百分位数（summary quantile 标签用小数，如 quantile="0.5"）
-        for (percentile, value) in perf.latency_percentiles.iter() {
-            let value_as_sec = (*value as f64) / 1_000_000.0;
-            output.push_str(&format!(
-                "pks_query_latency_seconds{{quantile=\"{}\"}} {}\n",
-                percentile, value_as_sec
-            ));
+        output.push_str("# TYPE pks_query_latency_seconds histogram\n");
+        let buckets = self.performance.latency_bucket_counts();
+        for (le_label, count) in buckets {
+            output.push_str(&format!("pks_query_latency_seconds_bucket{{{le}}} {count}\n", le = le_label));
         }
+        let total_latency_sec = perf.total_latency_us as f64 / 1_000_000.0;
+        output.push_str(&format!("pks_query_latency_seconds_sum {total_latency_sec}\n"));
+        output.push_str(&format!("pks_query_latency_seconds_count {}\n\n", perf.total_queries));
 
         output.push_str("# HELP pks_cache_hits_total Total cache hits\n");
         output.push_str("# TYPE pks_cache_hits_total counter\n");

@@ -62,13 +62,9 @@ pub fn handle_health(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper:
 /// GET /api/metrics — 性能指标
 ///
 /// 基于 MonitoringSystem::performance_snapshot() 返回 enriched metrics。
+/// 🔴-P1 修复：改为 Prometheus text format（histogram buckets）。
 pub fn handle_metrics(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
     let perf = server.db.executor.metrics.performance_snapshot();
-    let avg = if perf.total_queries > 0 {
-        perf.total_latency_us / perf.total_queries
-    } else {
-        0
-    };
     let cache = server.db.cache_stats();
     let total_cache = cache.total_hits + cache.entries as u64;
     let cache_hit_rate = if total_cache > 0 {
@@ -77,24 +73,46 @@ pub fn handle_metrics(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper
         0.0
     };
 
-    let p50 = perf.latency_percentiles.iter().find(|(p, _)| *p == 0.5).map(|(_, v)| *v);
-    let p95 = perf.latency_percentiles.iter().find(|(p, _)| *p == 0.95).map(|(_, v)| *v);
-    let p99 = perf.latency_percentiles.iter().find(|(p, _)| *p == 0.99).map(|(_, v)| *v);
+    let mut out = String::new();
 
-    let data = json!({
-        "query_count": perf.total_queries,
-        "error_count": perf.total_errors,
-        "total_latency_us": perf.total_latency_us,
-        "avg_latency_us": avg,
-        "p50_latency_us": p50,
-        "p95_latency_us": p95,
-        "p99_latency_us": p99,
-        "cache_entries": cache.entries,
-        "cache_total_hits": cache.total_hits,
-        "cache_hit_rate": cache_hit_rate,
-    });
+    // latency histogram (Prometheus native format)
+    out.push_str("# HELP pks_query_latency_seconds Query latency in seconds\n");
+    out.push_str("# TYPE pks_query_latency_seconds histogram\n");
+    let buckets = server.db.executor.metrics.latency_bucket_counts();
+    for (le_label, count) in buckets {
+        out.push_str(&format!("pks_query_latency_seconds_bucket{le_label} {count}\n"));
+    }
+    let total_latency_sec = perf.total_latency_us as f64 / 1_000_000.0;
+    out.push_str(&format!("pks_query_latency_seconds_sum {total_latency_sec}\n"));
+    out.push_str(&format!("pks_query_latency_seconds_count {}\n\n", perf.total_queries));
 
-    Ok(json_response(StatusCode::OK, &ok(data)))
+    // counters
+    out.push_str("# HELP pks_queries_total Total number of queries\n");
+    out.push_str("# TYPE pks_queries_total counter\n");
+    out.push_str(&format!("pks_queries_total {}\n\n", perf.total_queries));
+    out.push_str("# HELP pks_query_errors_total Total number of query errors\n");
+    out.push_str("# TYPE pks_query_errors_total counter\n");
+    out.push_str(&format!("pks_query_errors_total {}\n\n", perf.total_errors));
+
+    // cache
+    out.push_str("# HELP pks_cache_hits_total Total cache hits\n");
+    out.push_str("# TYPE pks_cache_hits_total counter\n");
+    out.push_str(&format!("pks_cache_hits_total {}\n\n", perf.cache_hits));
+    out.push_str("# HELP pks_cache_misses_total Total cache misses\n");
+    out.push_str("# TYPE pks_cache_misses_total counter\n");
+    out.push_str(&format!("pks_cache_misses_total {}\n\n", perf.cache_misses));
+    out.push_str("# HELP pks_cache_hit_rate Cache hit rate (0-1)\n");
+    out.push_str("# TYPE pks_cache_hit_rate gauge\n");
+    out.push_str(&format!("pks_cache_hit_rate {cache_hit_rate:.4}\n\n"));
+
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "text/plain; version=0.0.4")
+        .body(Full::new(Bytes::from(out)))
+        .unwrap_or_else(|_| {
+            Response::new(Full::new(Bytes::from("internal error")))
+        });
+    Ok(response)
 }
 
 /// GET /api/cache/advice — 自适应缓存策略推荐

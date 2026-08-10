@@ -145,20 +145,40 @@ pub struct LatencyHistogram {
     histogram: Histogram,
     /// 默认百分位数
     default_percentiles: Vec<f64>,
+    /// Prometheus histogram 桶上界（秒），升序排列
+    bucket_upper_bounds: Vec<f64>,
+    /// 每个桶的累计计数（仅增，clear 时归零）
+    bucket_counts: Vec<AtomicU64>,
 }
 
 impl LatencyHistogram {
     /// 创建新的延迟直方图
-    pub fn new(name: String, max_samples: usize, default_percentiles: Vec<f64>) -> Self {
+    pub fn new(
+        name: String,
+        max_samples: usize,
+        default_percentiles: Vec<f64>,
+        bucket_bounds_sec: Vec<f64>,
+    ) -> Self {
+        let bucket_counts = (0..bucket_bounds_sec.len())
+            .map(|_| AtomicU64::new(0))
+            .collect::<Vec<_>>();
         Self {
             histogram: Histogram::new(name, max_samples),
             default_percentiles,
+            bucket_upper_bounds: bucket_bounds_sec,
+            bucket_counts,
         }
     }
 
     /// 记录查询延迟
     pub fn record_latency(&self, latency: Duration) {
         self.histogram.record(latency);
+        let sec = latency.as_secs_f64();
+        for (i, bound) in self.bucket_upper_bounds.iter().enumerate() {
+            if sec <= *bound {
+                self.bucket_counts[i].fetch_add(1, Ordering::Relaxed);
+            }
+        }
     }
 
     /// 获取默认百分位数
@@ -176,6 +196,24 @@ impl LatencyHistogram {
     /// 清空数据
     pub fn clear(&self) {
         self.histogram.clear();
+        for c in &self.bucket_counts {
+            c.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// 返回 Prometheus histogram 桶：`(上界标签, 累计计数)`。
+    ///
+    /// `record_latency` 已对每次观测递增所有 `bound >= latency` 的桶，
+    /// 因此 `bucket_counts[i]` 直接就是 Prometheus 需要的 cumulative count。
+    pub fn bucket_counts(&self) -> Vec<(String, u64)> {
+        let mut result = Vec::with_capacity(self.bucket_upper_bounds.len() + 1);
+        for (bound, count) in self.bucket_upper_bounds.iter().zip(self.bucket_counts.iter()) {
+            result.push((format!("le=\"{bound}\""), count.load(Ordering::Relaxed)));
+        }
+        // +Inf 桶 = 全量样本
+        let total_count = self.histogram.sample_count();
+        result.push(("le=\"+Inf\"".to_string(), total_count));
+        result
     }
 
     /// 获取最大延迟（O(1)）
@@ -227,7 +265,7 @@ mod tests {
     #[test]
     fn test_latency_histogram() {
         let latency_hist =
-            LatencyHistogram::new("query_latency".to_string(), 10000, vec![0.5, 0.95, 0.99]);
+            LatencyHistogram::new("query_latency".to_string(), 10000, vec![0.5, 0.95, 0.99], vec![0.001, 0.01, 0.1, 1.0, 10.0]);
 
         // 记录一些延迟数据
         for i in 1..=100 {
