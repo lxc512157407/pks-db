@@ -20,6 +20,10 @@ impl RegionManager {
         }
         let next_region = region_id.saturating_add(1);
         if self.regions.read().contains_key(&next_region) {
+            // 🔴-18.28 修复：early-return seal 路径也要先 sync journal。
+            if !self.memory {
+                journal.sync()?;
+            }
             self.seal_and_activate(region_id, next_region);
             return Ok(());
         }
@@ -62,6 +66,13 @@ impl RegionManager {
         next_region: u16,
         journal: &Journal,
     ) -> std::io::Result<()> {
+        // 🔴-18.28 修复：seal 前先 sync 被 sealed 的 region journal。
+        // 原实现直接设 state=Sealed 不调 sync——sealed region 尾部可能丢失，
+        // 恢复时 recovery_scan 遇到 CRC 不匹配就停，最新写入不可达。
+        if !self.memory {
+            journal.sync()?;
+        }
+
         let (sorted_indexes, field_zone, field_zones_by_ns) = build_sorted_indexes(region_id, journal);
         let path = region_path(&self.base_path, next_region);
         let next_journal = Arc::new(Journal::open(&path, self.sync_policy)?);

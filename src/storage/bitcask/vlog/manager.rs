@@ -104,6 +104,9 @@ impl VLogManager {
             // 避免旧 segment 被 drop 后，后续读取需要重新 File::open + Mmap::map。
             // 旧 segment 的 mmap_state 已经是最终状态（segment 已满），直接 clone Arc。
             let old_segment_id = segment.id;
+            // 🔴-18.27 修复：sealed segment 在被替换（drop 文件句柄）前必须 fsync。
+            // 原实现只缓存 mmap 不 sync——region journal 持久化了但引用的 vlog 数据可能不在磁盘上。
+            let _ = segment.file.sync_data();
             let old_mmap = segment.mmap_state.load_full();
             let mut sealed = self.sealed_mmaps.lock();
             sealed.insert(old_segment_id, old_mmap);

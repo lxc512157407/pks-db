@@ -26,6 +26,13 @@ pub enum SyncPolicy {
     /// write_all + flush 由后台线程异步完成。
     /// channel 满时自动背压（前台阻塞等待磁盘）。
     /// 适合 IoT/日志高并发写入场景。
+    ///
+    /// # ⚠️ 安全约束（🔴-18.29）
+    ///
+    /// AsyncFlush 模式下 `append()` 返回的 offset 在数据实际落盘前就已生效——
+    /// SIGKILL/断电后 index 可能指向未写位置。因此 AsyncFlush **不可作为
+    /// 持久化层的唯一 WAL**，必须在下游有 `GroupCommitWal`（默认 1ms 窗口）
+    /// 保证最终持久性，或调用方在关键点显式调 `Journal::sync()` 做 flush barrier。
     AsyncFlush,
 }
 

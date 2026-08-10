@@ -118,6 +118,10 @@ impl CxlMemoryPool {
     pub fn allocate(&self, size: usize, tenant: u64) -> Option<CxlRegionId> {
         let aligned = (size + self.config.block_size - 1) / self.config.block_size
             * self.config.block_size;
+        // 🔴-18.78 修复：全局锁序约定——blocks 在 free_list 之前获取。
+        // 原实现 free_list→blocks（L121→L132），free() 是 blocks→free_list（L147→L152），
+        // 形成 AB-BA 死锁。现与 free() 一致：先 blocks 后 free_list。
+        let mut blocks = self.blocks.write();
         let mut free = self.free_list.write();
         for (i, (offset, free_size)) in free.iter_mut().enumerate() {
             if *free_size >= aligned {
@@ -129,7 +133,7 @@ impl CxlMemoryPool {
                     tenant,
                     allocated: true,
                 };
-                self.blocks.write().insert(block_id, block);
+                blocks.insert(block_id, block);
                 *offset += aligned as u64;
                 *free_size -= aligned;
                 if *free_size == 0 {

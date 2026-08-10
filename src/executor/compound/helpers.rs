@@ -71,18 +71,53 @@ impl DsqpExecutor {
     }
 
     /// 检查 HashMap<String, Value> 行是否匹配条件列表（AND 语义）
+    ///
+    /// 🔴-18.1 修复：遇到嵌套的逻辑运算符（$and/$or/$not/$nor 作为 FilterOp）时，
+    /// 委托给 eval_data_filter_op_logical 正确求值，而非走 value_matches_filter_op 的
+    /// `_ => true` 默认分支（后者跳过条件导致每行都匹配）。
     #[doc(hidden)]
     pub fn data_row_matches_conditions(
         row: &HashMap<String, Value>,
         conditions: &[(String, FilterOp)],
     ) -> bool {
         conditions.iter().all(|(field, op)| {
+            // 逻辑运算符：自身包含子条件，对整行求值
+            match op {
+                FilterOp::And(_) | FilterOp::Or(_) | FilterOp::Nor(_) | FilterOp::Not(_) => {
+                    return Self::eval_data_filter_op_logical(row, op);
+                }
+                _ => {}
+            }
             let val = match row.get(field) {
                 Some(v) => v.clone(),
                 None => return false,
             };
             Self::value_matches_filter_op(&val, op)
         })
+    }
+
+    /// 🔴-18.1：对 HashMap 行求值逻辑运算符（And/Or/Nor/Not）。
+    /// 与 pks_backend::utils::filter::eval_filter_op_logical（接收 Row）对应，
+    /// 此版本接收 HashMap<String, Value>。
+    fn eval_data_filter_op_logical(
+        row: &HashMap<String, Value>,
+        op: &FilterOp,
+    ) -> bool {
+        match op {
+            FilterOp::And(branches) => {
+                branches.iter().all(|conds| Self::data_row_matches_conditions(row, conds))
+            }
+            FilterOp::Or(branches) => {
+                branches.iter().any(|conds| Self::data_row_matches_conditions(row, conds))
+            }
+            FilterOp::Nor(branches) => {
+                !branches.iter().any(|conds| Self::data_row_matches_conditions(row, conds))
+            }
+            FilterOp::Not(conds) => {
+                !Self::data_row_matches_conditions(row, conds)
+            }
+            _ => true,
+        }
     }
 
     /// 通用 FilterOp 匹配

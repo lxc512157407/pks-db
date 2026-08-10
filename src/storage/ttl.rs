@@ -14,16 +14,9 @@
 //! ```
 
 use std::collections::HashMap as StdMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Once, RwLock};
+use std::sync::atomic::Ordering;
+use std::sync::RwLock;
 use std::time::{Duration, Instant};
-
-// STATIC_OK: 进程级单次初始化守护
-static CLEANUP_WORKER: Once = Once::new();
-
-/// H67 修复：cleanup worker 的停止信号
-// STATIC_OK: 原子关闭标志
-static SHUTDOWN_FLAG: AtomicBool = AtomicBool::new(false);
 
 /// TTL 注册表 — key: "table:key", value: 过期时间点
 pub struct TtlManager {
@@ -54,29 +47,16 @@ impl TtlManager {
         self.expiry_map.read().ok()
     }
 
-    /// 启动 cleanup worker（惰性初始化）
-    fn ensure_cleanup_worker(&self) {
-        CLEANUP_WORKER.call_once(|| {
-            std::thread::spawn(|| {
-                loop {
-                    // H67 修复：用短间隔轮询检查 shutdown 信号，实现优雅关闭
-                    // 每 60 秒执行一次 cleanup，但每 1 秒检查一次 shutdown
-                    for _ in 0..60 {
-                        if SHUTDOWN_FLAG.load(Ordering::SeqCst) {
-                            tracing::info!("TTL cleanup worker 正在优雅退出");
-                            return;
-                        }
-                        std::thread::sleep(Duration::from_secs(1));
-                    }
-                    // 这里无法访问 self，cleanup 需要通过实例方法调用
-                }
-            });
-        });
-    }
-
     /// 注册TTL
     pub fn register(&self, table: &str, key: i64, ttl_secs: u64) {
-        self.ensure_cleanup_worker();
+        // 🔴-18.117 修复：原 ensure_cleanup_worker 启动的后台线程无法访问 self，
+        // expiry_map 从不被清理。改为在 register 中 opportunistically 调用 cleanup_expired，
+        // 每 100 次注册扫一次全表，平衡清理效果与写路径开销。
+        use std::sync::atomic::AtomicUsize;
+        static CLEANUP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+        if CLEANUP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 100 == 0 {
+            self.cleanup_expired();
+        }
         if ttl_secs == 0 {
             return;
         }
@@ -97,7 +77,15 @@ impl TtlManager {
         let cache_key = format!("{}:{}", table, key);
         match self.read_map() {
             Some(map) => match map.get(&cache_key) {
-                Some(expiry) => Instant::now() < *expiry,
+                Some(expiry) => {
+                    let alive = Instant::now() < *expiry;
+                    if !alive {
+                        // 🔴-18.117 修复：发现已过期条目时惰性清理
+                        drop(map);
+                        self.cleanup_expired();
+                    }
+                    alive
+                }
                 None => false,
             },
             _ => false,
@@ -116,10 +104,16 @@ impl TtlManager {
         let cache_key = format!("{}:{}", table, key);
         match self.read_map() {
             Some(map) => {
-                match map.get(&cache_key) {
+                let expired = match map.get(&cache_key) {
                     Some(expiry) => Instant::now() >= *expiry,
                     None => false, // 没有注册 TTL → 不算过期
+                };
+                // 🔴-18.117 修复：发现过期条目时惰性清理
+                if expired {
+                    drop(map);
+                    self.cleanup_expired();
                 }
+                expired
             }
             _ => false,
         }
@@ -164,8 +158,8 @@ impl TtlManager {
     /// H67 修复：通知 cleanup worker 优雅退出
     ///
     /// 在进程关闭/数据库 close 时调用。
-    /// worker 会在最多 1 秒内检测到信号并退出。
+    /// 当前实现已移除后台 worker，此方法为 no-op 保留（API 兼容）。
     pub fn shutdown(&self) {
-        SHUTDOWN_FLAG.store(true, Ordering::SeqCst);
+        // no-op: cleanup 已改为惰性触发，无需全局 shutdown 信号
     }
 }

@@ -244,11 +244,11 @@ fn add_block_reversed_min_max() {
 
 // ────────────────────── build 校验 ──────────────────────
 
-/// build 长度不一致应 panic
+/// build 长度不一致应截断到较短长度
 #[test]
-#[should_panic(expected = "B119")]
-fn build_panics_on_mismatched_lengths() {
-    let _ = AerisFilter::build(vec![1, 2, 3], vec![10, 20]);
+fn build_truncates_on_mismatched_lengths() {
+    let f = AerisFilter::build(vec![1, 2, 3], vec![10, 20]);
+    assert_eq!(f.num_blocks(), 2);
 }
 
 /// build 空向量创建空 filter

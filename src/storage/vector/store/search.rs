@@ -2,6 +2,7 @@
 use super::SearchResult;
 use super::core::VectorStore;
 use super::search_helpers::query_features_fingerprint;
+use super::super::distance::DistanceMetric;
 
 impl VectorStore {
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
@@ -165,6 +166,7 @@ impl VectorStore {
         }
         if !self.quant_codes.is_empty()
             && let Some(ref tq) = self.turbo_quantizer
+            && self.config().metric == DistanceMetric::L2 // 🔴-18.54: turbo_quant 仅 L2，Cosine/IP 不适用
         {
             let mut scored: Vec<(u64, f32)> = self
                 .quant_codes
@@ -181,11 +183,25 @@ impl VectorStore {
             let candidates = self
                 .router
                 .search_with_ef(query, candidate_count.max(k), ef_search);
-            return candidates
+            let mut results: Vec<(u64, f32)> = candidates
                 .into_iter()
                 .filter(|(id, _)| candidate_ids.contains(id))
                 .take(k)
                 .collect();
+            // 🔴-18.54 修复：交集 <k 时 fallback HNSW 保证 top-k 契约。
+            if results.len() < k {
+                let fallback = self.router.search_with_ef(query, k, ef_search.max(Some(k * 2)));
+                for (id, dist) in fallback {
+                    if !candidate_ids.contains(&id) {
+                        results.push((id, dist));
+                        if results.len() >= k {
+                            break;
+                        }
+                    }
+                }
+            }
+            results.truncate(k);
+            return results;
         }
         self.router.search_with_ef(query, k, ef_search)
     }

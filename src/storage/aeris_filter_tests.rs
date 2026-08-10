@@ -89,14 +89,16 @@ fn build_many_blocks_with_narrow_gaps() {
 }
 
 #[test]
-#[should_panic(expected = "B119")]
-fn build_mismatched_lengths_panics() {
+fn build_mismatched_lengths_truncates() {
     // Arrange
     let mins = vec![1, 2];
     let maxs = vec![10];
 
-    // Act: 长度不一致 → panic
-    AerisFilter::build(mins, maxs);
+    // Act: 长度不一致 → 截断到较短长度（不再 panic）
+    let f = AerisFilter::build(mins, maxs);
+
+    // Assert: 截断到 1 块
+    assert_eq!(f.num_blocks(), 1);
 }
 
 #[test]

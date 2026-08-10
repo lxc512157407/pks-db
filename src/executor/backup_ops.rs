@@ -158,6 +158,10 @@ impl DsqpExecutor {
                 .map_err(|e| PksError::Internal(format!("写入校验和失败: {}", e)))?;
             file.flush()
                 .map_err(|e| PksError::Internal(format!("刷盘校验和失败: {}", e)))?;
+            // 🔴-18.4 修复：flush 仅推 page cache，不保证落盘。
+            // 崩溃/断电后 .pksb 文件可能截断或丢失→ restore 时 SM3 校验失败。
+            file.sync_all()
+                .map_err(|e| PksError::Internal(format!("同步备份文件落盘失败: {}", e)))?;
             drop(file);
 
             Ok((

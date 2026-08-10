@@ -159,7 +159,14 @@ impl HnswIndex {
         // 2. 降级到原始 neighbors 字段
         let node = self.nodes.get(node_id as usize)?.as_ref()?;
         if layer < node.neighbors.len() {
-            Some(node.neighbors[layer].clone())
+            // 🔴-18.53 修复：原始邻居 fallback 也需过滤墓碑节点。
+            // 原实现只压缩缓存路径 retain——fallback 路径返回已删节点，
+            // 导致压缩缓存缺失时搜索看到不同邻居集。
+            let mut neighbors = node.neighbors[layer].clone();
+            if !self.tombstoned_nodes.is_empty() {
+                neighbors.retain(|x| !self.tombstoned_nodes.contains(x));
+            }
+            Some(neighbors)
         } else {
             None
         }

@@ -250,7 +250,11 @@ fn load_pq_section<R: std::io::Read>(
         // 曾导致测试进程 STATUS_STACK_BUFFER_OVERRUN 崩溃、甚至间接触发系统蓝屏）。
         const MAX_PQ_ARRAY: usize = 1 << 20; // 1M 上限，远超真实 PQ 规模（pq_m≤64、centroid≤4K）
         let cfg_pq_m = store.config().pq_m;
-        if cfg_pq_m == 0 || pq_m != cfg_pq_m {
+        // 🔴-18.51 修复：原逻辑 `cfg_pq_m == 0 || pq_m != cfg_pq_m` 在 load_store 场景
+        // 永远成立（config 用 HnswConfig::default()，pq_m=0），导致 PQ codebook 死路径。
+        // 现改为：仅当配置显式启用 PQ 且与文件不匹配时才拒绝；
+        // 配置未启用 PQ（pq_m=0）但文件有 PQ 数据时，正常加载恢复 codebooks。
+        if cfg_pq_m > 0 && pq_m != cfg_pq_m {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!("PQ codebook count mismatch: file={pq_m}, config={cfg_pq_m}"),

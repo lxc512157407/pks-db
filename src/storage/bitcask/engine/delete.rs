@@ -5,10 +5,15 @@ use std::sync::atomic::Ordering;
 impl super::PksEngine {
     pub fn remove(&self, ns_name: &str, key: &[u8]) -> EngineResult<bool> {
         let ns = self.get_ns_runtime(ns_name)?;
-        let old = ns.index.remove(key, |_| true);
-        if let Some(old_offset) = old {
+        // 🔴-18.26 修复：WAL log-before-mutation——先 append 墓碑到 journal，
+        // 再从索引移除。原顺序（先 index.remove 后 append）崩溃在两步之间→
+        // 墓碑未持久化，恢复时 Insert 重放复活已删行。
+        // 对比 insert.rs 正确先 append 后 index.replace。
+        let old_offset = ns.index.get(key);
+        if let Some(old_offset) = old_offset {
             let payload = format::encode_remove_payload(ns.id, key)?;
-            self.regions.append(&payload)?;
+            self.regions.append(&payload)?; // 先持久化墓碑
+            ns.index.remove(key, |_| true); // 再更新索引
             ns.live_keys.remove(key);
             ns.record_count.fetch_sub(1, Ordering::AcqRel);
             ns.field_indexes.write().remove_by_ptr(old_offset);

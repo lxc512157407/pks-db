@@ -54,14 +54,17 @@ impl AerisFilter {
     /// 从块元数据构建
     ///
     /// B119: 校验 block_mins 和 block_maxs 长度一致性，防止索引越界 panic
-    pub fn build(block_mins: Vec<i64>, block_maxs: Vec<i64>) -> Self {
-        assert_eq!(
-            block_mins.len(),
-            block_maxs.len(),
-            "B119: block_mins.len()={} 与 block_maxs.len()={} 不一致",
-            block_mins.len(),
-            block_maxs.len()
-        );
+    pub fn build(mut block_mins: Vec<i64>, mut block_maxs: Vec<i64>) -> Self {
+        if block_mins.len() != block_maxs.len() {
+            tracing::warn!(
+                "B121: block_mins.len()={} 与 block_maxs.len()={} 不一致，截断到较短长度",
+                block_mins.len(),
+                block_maxs.len()
+            );
+            let min_len = block_mins.len().min(block_maxs.len());
+            block_mins.truncate(min_len);
+            block_maxs.truncate(min_len);
+        }
         let num = block_mins.len();
         let mut f = AerisFilter {
             segments: Vec::new(),

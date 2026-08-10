@@ -8,16 +8,13 @@
 
 use super::types::SagaStepResult;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-// B44: 全局缓存已打开的 journal 文件句柄，避免每次写日志都 open/close
-// 键为规范化路径，值为已打开的 File（以 append 模式）
-static JOURNAL_FILE_CACHE: once_cell::sync::Lazy<Mutex<HashMap<PathBuf, File>>> =
-    once_cell::sync::Lazy::new(|| Mutex::new(HashMap::new()));
+// B44: 移除全局文件句柄缓存（🔴-18.123）。
+// 原缓存按路径做 key，文件外部删除/重建后句柄指向旧 inode→写入静默丢失。
+// 改为每次写操作 open/append/sync/close，保证正确性；saga journal 非高频路径，fd 开销可接受。
 
 /// Saga 执行日志条目（用于崩溃恢复）
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,20 +85,13 @@ impl SagaExecutor {
             .map_err(|e| format!("序列化日志条目失败: {e}"))?;
         let len = encoded.len() as u32;
 
-        let mut cache = JOURNAL_FILE_CACHE
-            .lock()
-            .map_err(|e| format!("journal 缓存锁中毒: {e}"))?;
-
-        // 若路径不在缓存中，打开文件并缓存句柄
-        // AUDIT-2026-08-10 处置（🟠，未修）：缓存 key 仅为路径，
-        // 文件被外部删除后 handle stale。修复：写失败时重试重新打开。
-        let file = cache.entry(canonical).or_insert(
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(journal_path)
-                .map_err(|e| format!("打开日志文件失败: {e}"))?,
-        );
+        // 🔴-18.123 修复：每次写操作 open/append/sync/close，不使用全局句柄缓存。
+        // 避免缓存陈旧句柄指向已删除 inode 导致写入静默丢失。
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(journal_path)
+            .map_err(|e| format!("打开日志文件失败: {e}"))?;
 
         file.write_all(&len.to_le_bytes())
             .map_err(|e| format!("写入日志长度失败: {e}"))?;

@@ -1,7 +1,7 @@
 /// 请求分发模块 - 核心路由逻辑
 ///
 /// 职责：
-/// 1. 前置处理：幂等检查、缓存查询、表校验、危险操作确认
+/// 1. 前置处理：幂等检查、缓存查询、表校验、确认
 /// 2. 智能路由分发到各操作处理器
 /// 3. 后置处理委托至 dispatch_post.rs
 ///
@@ -17,6 +17,46 @@ use crate::protocol::{
 use crate::protocol::idempotency_cache::IdempotencySentinelGuard;
 #[cfg(feature = "approx-query")]
 use crate::storage::approx_query_cache;
+
+// 🔴-17.6/18.116 修复：将 DsqpOperation 映射到 WalOpType，
+// 使 HookRegistry::run_before_gate 能在 dispatch 路径正确求值。
+fn dsqp_to_wal_op(op: &DsqpOperation) -> crate::storage::wal::WalOpType {
+    use crate::storage::wal::WalOpType;
+    match op {
+        DsqpOperation::Insert
+        | DsqpOperation::Upsert
+        | DsqpOperation::BulkInsert
+        | DsqpOperation::BulkUpsert => WalOpType::Insert,
+        DsqpOperation::Update => WalOpType::Update,
+        DsqpOperation::Delete => WalOpType::Delete,
+        DsqpOperation::ColumnarCreate => WalOpType::CreateTable,
+        DsqpOperation::DropTable | DsqpOperation::DropView => WalOpType::DropTable,
+        DsqpOperation::CreateView => WalOpType::CreateTable,
+        _ => WalOpType::Insert,
+    }
+}
+
+/// 判断是否为写操作（需经过 AuthzHook.before_gate 闸门的操作）。
+///
+/// 读操作（Select/VectorSearch/...）由 `self.authorize(req)` 统一鉴权，
+/// 不经过 HookRegistry before_gate（与 distributed leader_dml 路径一致——
+/// 该路径只走写操作）。
+fn is_write_op(op: &DsqpOperation) -> bool {
+    matches!(
+        op,
+        DsqpOperation::Insert
+            | DsqpOperation::Upsert
+            | DsqpOperation::BulkInsert
+            | DsqpOperation::BulkUpsert
+            | DsqpOperation::Update
+            | DsqpOperation::Delete
+            | DsqpOperation::ColumnarCreate
+            | DsqpOperation::ColumnarInsert
+            | DsqpOperation::DropTable
+            | DsqpOperation::DropView
+            | DsqpOperation::CreateView
+    )
+}
 
 impl DsqpExecutor {
     /// 核心执行函数 - 请求预处理 → 路由分发 → 后置处理
@@ -61,6 +101,22 @@ impl DsqpExecutor {
         // Plan 23 S23.0：授权检查 — 仅当注入了 Authorizer 时生效（默认未启用，非破坏）
         self.authorize(req)?;
 
+        // 🔴-17.6/18.116 修复：HookRegistry 钩子闸门——对写操作触发 AuthzHook/FreshnessHook。
+        // 与 distributed leader_dml 路径一致（该路径只对写操作调 run_before_gate）。
+        if is_write_op(&req.operation) {
+            if let Some(reg) = self.hook_registry.as_ref() {
+                let wal_op = dsqp_to_wal_op(&req.operation);
+                let gate_ctx = crate::hooks::HookCtx::request(
+                    wal_op,
+                    &req.table,
+                    req.key.unwrap_or(0),
+                );
+                if let Some(Err(e)) = reg.run_before_gate(&gate_ctx) {
+                    return Err(e);
+                }
+            }
+        }
+
         // M2: 国密加密守卫提取为独立方法
         self.crypto_pre_check(req)?;
 
@@ -79,6 +135,25 @@ impl DsqpExecutor {
         // 后置处理
         let result = self.finalize_response(req, response, gen_before);
         _sentinel.mark_cleaned();
+
+        // 🔴-17.6/18.116 修复：HookRegistry on_access 记录最终结果（成功/失败）。
+        // 与 before_gate 配对，使 AccessLogHook 等在非分布式模式下也能生效。
+        if let Some(reg) = self.hook_registry.as_ref() {
+            let principal = crate::auth::principal_context::current();
+            let access_ctx = crate::hooks::AccessCtx {
+                method: req.operation.to_string(),
+                path: req.table.clone(),
+                agent_id: principal.as_ref().map(|p| p.id.clone()).unwrap_or_default(),
+                ip: None,
+                principal_id: principal.as_ref().map(|p| p.id.clone()),
+            };
+            let access_result = match &result {
+                Ok(_) => crate::hooks::AccessResult::Success,
+                Err(_) => crate::hooks::AccessResult::Denied,
+            };
+            reg.run_on_access(&access_ctx, access_result);
+        }
+
         result
     }
 

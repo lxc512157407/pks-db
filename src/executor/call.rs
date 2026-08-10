@@ -155,21 +155,6 @@ impl DsqpExecutor {
         func: &str,
         _params: &serde_json::Value,
     ) -> PksResult<serde_json::Value> {
-        let funcs = [
-            "ping",
-            "version",
-            "stats",
-            "health",
-            "clear_cache",
-            "compact",
-            "backup",
-        ];
-        if !funcs.contains(&func) {
-            return Err(PksError::ValidationError(format!(
-                "未知的内部函数: {}",
-                func
-            )));
-        }
         let result = match func {
             "ping" => json!("pong"),
             // M6 修复：使用 Cargo.toml 中的真实版本号，不再硬编码
@@ -182,7 +167,20 @@ impl DsqpExecutor {
                 json!({"tables": tables.len(), "records": records})
             }
             "health" => json!({"status": "healthy"}),
-            _ => json!({"status": "executed", "function": func}),
+            // 🔴-18.5 修复：clear_cache/compact/backup 原先落入 _ => "executed" 兜底——
+            // 操作者收到 "executed" 但实际什么都没做。现返回明确 "未实现" 错误。
+            "clear_cache" | "compact" | "backup" => {
+                return Err(PksError::Internal(format!(
+                    "内部函数 '{}' 尚未实现，请使用对应的管理 API（HTTP /api/* 端点）",
+                    func
+                )));
+            }
+            _ => {
+                return Err(PksError::ValidationError(format!(
+                    "未知的内部函数: {}",
+                    func
+                )));
+            }
         };
         Ok(result)
     }

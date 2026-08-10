@@ -14,6 +14,16 @@ impl IvfPqIndex {
         if !self.trained || self.total_inserted == 0 {
             return vec![];
         }
+        // 🔴-18.52 修复：维度校验——pq_distance 切片 &query[start..end]，
+        // 短 query 越界 panic。对比 tribase 版 search.rs:96 有此守卫。
+        if query.len() != self.config.dim {
+            tracing::warn!(
+                query_len = query.len(),
+                expected_dim = self.config.dim,
+                "ivf_pq search 维度不匹配，返回空结果"
+            );
+            return vec![];
+        }
 
         // Step 1: 找到最近的 nprobe 个聚类
         let probe_clusters = self.find_probe_clusters(query);

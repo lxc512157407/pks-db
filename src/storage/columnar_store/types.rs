@@ -16,6 +16,7 @@
 //! 两者并存，互不替代。删任一都会导致全链路返工或语义退化。
 
 use serde::{Deserialize, Serialize};
+use tracing::warn;
 
 // ========================================================================
 // 变长连续缓冲区（Arrow 式布局）
@@ -933,7 +934,18 @@ impl TypedColumn {
                             v.push_string(s);
                         }
                         // 二进制类型无法无损转 Str：标记 null + 空串
-                        ColumnValue::Bytes(_) | ColumnValue::Json(_) | ColumnValue::Wkb(_) => {
+                        ColumnValue::Bytes(b) => {
+                            warn!("B119: ColumnValue::Bytes 在 TargetType::Str 路径下静默置 null（长度={}）", b.len());
+                            null_bitmap[i] = true;
+                            v.push(&[]); // 空占位
+                        }
+                        ColumnValue::Json(j) => {
+                            warn!("B119: ColumnValue::Json 在 TargetType::Str 路径下静默置 null（长度={}）", j.len());
+                            null_bitmap[i] = true;
+                            v.push(&[]); // 空占位
+                        }
+                        ColumnValue::Wkb(w) => {
+                            warn!("B119: ColumnValue::Wkb 在 TargetType::Str 路径下静默置 null（长度={}）", w.len());
                             null_bitmap[i] = true;
                             v.push(&[]); // 空占位
                         }

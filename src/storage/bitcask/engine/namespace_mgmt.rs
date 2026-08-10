@@ -33,8 +33,6 @@ impl super::PksEngine {
 
     pub fn create_namespace(&self, name: &str) -> EngineResult<()> {
         let ns_id = self.allocate_namespace_id()?;
-        let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), &[])?;
-        self.regions.append(&payload)?;
 
         let rt = Arc::new(NamespaceRuntime::new(
             ns_id,
@@ -42,11 +40,16 @@ impl super::PksEngine {
             self.index_shard_count(),
         ));
 
-        // 修复并发竞态：使用写锁保护整个检查-插入操作
+        // 🔴-18.30 修复：写锁内做 check-then-append——原子化防止竞态产生重复 Namespace frame。
+        // 原顺序（先 append 后取写锁）：两线程各自 append 不同 ns_id 的同名 Namespace frame，
+        // 第二个报 NamespaceExists 但 frame 已在日志中→恢复时同名两个 runtime 共存。
         let mut names = self.namespace_names.write();
         if names.contains_key(name) {
             return Err(EngineError::NamespaceExists(name.to_string()));
         }
+
+        let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), &[])?;
+        self.regions.append(&payload)?;
 
         self.namespaces.write().insert(ns_id, rt);
         names.insert(name.to_string(), ns_id);
@@ -59,18 +62,11 @@ impl super::PksEngine {
         name: &str,
         indexed_fields: &[String],
     ) -> EngineResult<()> {
-        // BATCH11-🔴-6 修复（TOCTOU 竞态条件）：使用写锁保护整个检查-插入操作，
-        // 消除"读锁检查后释放，写锁插入前"的竞态窗口。
-        // 原实现：
-        //   let names = self.namespace_names.read();
-        //   if names.contains_key(name) { return Err(...); }
-        //   // 竞态窗口：另一线程在此插入同名 namespace
-        //   self.namespaces.write().insert(ns_id, rt);
-        //   self.namespace_names.write().insert(name, ns_id);
-        // 修复后与 create_namespace 一致：单次写锁覆盖检查+插入。
+        // BATCH11-🔴-6 + 🔴-18.30 修复（TOCTOU + WAL ordering 竞态）：
+        // 写锁内做 check-then-append——原子化防止竞态产生重复 Namespace frame。
+        // 原实现先 append 后取写锁：两线程各自 append 不同 ns_id 同名 frame，
+        // 第二个报 NamespaceExists 但 frame 已在日志中→恢复时同名两个 runtime 共存。
         let ns_id = self.allocate_namespace_id()?;
-        let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), indexed_fields)?;
-        self.regions.append(&payload)?;
 
         let rt = Arc::new(NamespaceRuntime::new_with_indexed_fields(
             ns_id,
@@ -83,6 +79,9 @@ impl super::PksEngine {
         if names.contains_key(name) {
             return Err(EngineError::NamespaceExists(name.to_string()));
         }
+
+        let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), indexed_fields)?;
+        self.regions.append(&payload)?;
 
         self.namespaces.write().insert(ns_id, rt);
         names.insert(name.to_string(), ns_id);

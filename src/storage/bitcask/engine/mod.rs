@@ -304,6 +304,12 @@ impl PksEngine {
             }
         }
 
+        // 🔴-18.31 修复：compact 结尾必须 sync 新写入的 region。
+        // 原实现开头 sync 了旧数据，reset+re-insert 后无最终 sync——
+        // crash 后刚 compact 的数据丢失。GC worker 后台调 compact。
+        self.regions.sync()?;
+        self.vlog.sync()?;
+
         tracing::info!("compact(A-44): 空间回收完成");
         Ok(())
     }

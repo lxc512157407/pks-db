@@ -611,8 +611,10 @@ impl ReplicationCoordinator {
             let new_commit = if self.is_single_node() {
                 max_index
             } else {
-                // 多节点：commit_index 保持上次值（等 Leader AppendEntries 更新）
-                inner.commit_index.max(sm_applied.index)
+                // 🔴-18.77 修复：重启后 commit_index 初始为已 apply 位置（sm_applied.index），
+                // 等 leader AppendEntries/Heartbeat 驱动推进。原实现 `inner.commit_index.max(sm_applied.index)`
+                // 可能保留上次 persisted commit_index（超前于 leader 实际 commit 位置）→ follower 提前 apply 未提交数据。
+                sm_applied.index
             };
             inner.commit_index = new_commit;
 
