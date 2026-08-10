@@ -16,8 +16,10 @@ env:
 
 jobs:
   # ── 安全审计 ──
+  # 注：security-audit.yml 已有独立的 cargo-audit --deny warnings 门禁（阻断级）。
+  # 此 job 仅做冗余二次扫描（不带 --deny），informational only。
   security-audit:
-    name: Security Audit
+    name: Security Audit (redundant — see security-audit.yml for blocking gate)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,9 +30,6 @@ jobs:
 
       - name: Audit dependencies
         run: cargo audit
-        continue-on-error: true
-        # cargo-audit 检出的漏洞记录为 warning，不阻断 PR
-        # 待 protobuf 2.28.0 等依赖升级后可改为阻断
 
   # ── 许可证合规 ──
   license-check:
@@ -72,32 +71,16 @@ jobs:
           name: sbom-cyclonedx
           path: cyclonedx*
 
-  # ── 模糊测试（SM9 签名验证往返）──
-  fuzz-sm9:
-    name: Fuzz SM9 (120s)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
-
-      - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz
-
-      - name: Fuzz SM9 sign/verify roundtrip
-        run: cargo +nightly fuzz run fuzz_sm9_sign_verify_roundtrip -- -max_total_time=120
-        continue-on-error: true
-        # fuzz 发现 crash 时记录但不阻断 PR（crash 上传为 artifact）
-
-      - name: Upload fuzz artifacts
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fuzz-artifacts
-          path: fuzz/artifacts/
+  # ── 模糊测试 ──
+  # 注：fuzz.yml 工作流已完整覆盖（setup-fuzz.sh 生成 fuzz/ 目录 + 3 个 target）。
+  # 此处旧 fuzz-sm9 job 已删除——它缺少 setup-fuzz.sh 步骤，无 fuzz/ workspace，
+  # 每次运行必失败（cargo-fuzz 找不到 fuzz/Cargo.toml）。fuzz 逻辑统一归 fuzz.yml。
 
   # ── Miri 内存安全检查（仅 Linux）──
+  # informational only：Miri 不支持 tokio/io/network，全量 `cargo miri test` 会超时。
+  # 仅对无外部依赖的模块运行（crypto 模块）。
   miri:
-    name: Miri (Linux only)
+    name: Miri (informational — scoped to unsafe-free modules)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -105,7 +88,8 @@ jobs:
         with:
           components: miri
 
-      - name: Miri test
-        run: cargo +nightly miri test
+      - name: Miri test (crypto module only)
+        run: cargo +nightly miri test --lib crypto::
         continue-on-error: true
-        # Miri 违规记录为 warning，不阻断 PR
+        env:
+          MIRIFLAGS: "-Zmiri-disable-isolation"

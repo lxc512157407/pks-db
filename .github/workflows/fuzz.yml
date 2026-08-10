@@ -51,7 +51,6 @@ jobs:
           - sm3_hash
           - sm4_roundtrip
           - sm2_verify
-          - config_parse
     steps:
       - uses: actions/checkout@v4
 

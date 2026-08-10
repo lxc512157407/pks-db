@@ -369,6 +369,13 @@ mod crack_ivf_core_tests;
 #[cfg(test)]
 mod crack_ivf_tests;
 
+// crash 注入测试：仅在 failpoints feature 下编译（cargo test --features failpoints）
+#[cfg(all(test, feature = "failpoints"))]
+mod crash_injection_tests;
+
+#[cfg(test)]
+mod crash_recovery_tests;
+
 #[cfg(test)]
 mod crdt_edge_branch_tests;
 

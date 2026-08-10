@@ -222,18 +222,19 @@ jobs:
 
       # ========== 引入第三方库提升检测准确率 ==========
 
-      # cargo-deny：依赖准入控制（顶级项目标配）
+      # cargo-deny：依赖准入控制（顶级项目标配，阻断级门禁）
       # 检测许可证兼容性、安全公告、被禁用crate、多版本依赖
-      - name: Run cargo-deny (顶级项目标配)
+      # 配合 deny.toml（sources = deny）真正阻断未知来源依赖。
+      - name: Run cargo-deny (阻断级门禁)
         if: runner.os == 'Linux'
         run: |
           cargo install cargo-deny --no-cache
           cargo deny check licenses advisories bans sources
-        continue-on-error: true
 
       # jscpd-rs：代码重复检测（顶级项目标配，替代bash脚本）
       # 检测代码重复率，阈值：总体≤10%，单文件≤15%
-      - name: Run jscpd-rs (顶级项目标配)
+      # informational only：存量重复（bitcask/WAL/executor 等）需逐步消减后再改为阻断。
+      - name: Run jscpd-rs (informational — 待存量消减后阻断)
         if: runner.os == 'Linux'
         run: |
           cargo install jscpd-rs --no-cache
@@ -251,7 +252,8 @@ jobs:
 
       # semgrep：专业安全规则扫描（替代bash+grep模式）
       # 检测信息泄露、密码学误用、并发问题等，准确率95%+ vs bash 30%
-      - name: Run semgrep security scan (第三方库)
+      # informational only：RULE severity=ERROR 结果需逐条确认后改为阻断。
+      - name: Run semgrep security scan (informational — 待 baseline 清理后阻断)
         if: runner.os == 'Linux'
         run: |
           pip install semgrep
@@ -269,7 +271,9 @@ jobs:
 
       # loom：并发模型检查（替代bash+grep模式）
       # 检测数据竞争、死锁、内存序错误，准确率95%+ vs bash 30%
-      - name: Run loom concurrency tests (第三方库)
+      # 当前状态：项目尚无 loom 测试（tests/loom/ 不存在），此步骤 informational only。
+      # 待 loom 测试编写后，移除 continue-on-error 使其阻断。
+      - name: Run loom concurrency tests (informational — 无 loom 测试时跳过)
         if: runner.os == 'Linux'
         run: |
           # loom 需要 nightly 工具链
@@ -281,7 +285,7 @@ jobs:
           if [ -d "tests/loom" ] || grep -r "#\[loom::test\]" src/ tests/; then
             cargo test --features loom -- --nocapture
           else
-            echo "未找到 loom 测试，跳过"
+            echo "::notice::项目尚无 loom 测试（tests/loom/ 不存在），跳过。待编写后改为阻断。"
           fi
         continue-on-error: true
 

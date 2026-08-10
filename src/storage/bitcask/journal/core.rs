@@ -133,6 +133,16 @@ impl Journal {
     ///
     /// Group commit 模式下：先编码到 batch_buf，达到阈值后一次性 write_all + fsync
     pub fn append(&self, payload: &[u8]) -> std::io::Result<u64> {
+        // ── 故障注入点（crash 注入测试）──
+        // failpoints feature 关闭时此宏展开为空操作，零开销。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("journal_append", |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected: append crash",
+            ))
+        });
+
         let mut writer = self.writer.lock();
 
         // WriteThrough 模式：直接 write + fsync，不缓冲
@@ -370,6 +380,16 @@ impl Journal {
     /// AsyncFlush 模式下：把前台缓冲 swap 到后台 → 发送 Sync 任务 → 等待 ACK，
     /// 确保所有 pending chunk 完成 write_all + sync_data 后才返回。
     pub fn sync(&self) -> std::io::Result<()> {
+        // ── 故障注入点（crash 注入测试）──
+        // failpoints feature 关闭时此宏展开为空操作，零开销。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("journal_sync_pre", |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected: sync_pre crash",
+            ))
+        });
+
         if matches!(self.sync_policy, SyncPolicy::AsyncFlush) {
             let aio = self.async_io.as_ref().ok_or_else(|| {
                 std::io::Error::new(
@@ -382,13 +402,23 @@ impl Journal {
             Self::async_flush_from_tx(&aio.tx, &mut writer)?;
             // 2. 发送 Sync 任务，等待后台 write_all + sync_data 完成
             Self::wait_io_task(&aio.tx, AsyncTask::Sync)?;
-            Ok(())
         } else {
             let mut writer = self.writer.lock();
             writer.flush_batch()?;
             writer.file.sync_data()?;
-            Ok(())
         }
+
+        // ── 故障注入点（crash 注入测试）──
+        // sync 成功后注入：模拟"数据已落盘但进程崩溃"场景。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("journal_sync_post", |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected: sync_post crash",
+            ))
+        });
+
+        Ok(())
     }
 
     /// 原子替换底层文件（用于 compact）
