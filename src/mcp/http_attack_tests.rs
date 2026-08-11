@@ -288,7 +288,7 @@ fn resource_deeply_nested_and_filters_no_stack_overflow() {
     }
 
     // 不应栈溢出，应正常返回翻译结果
-    let result = translate_filter_value(&json!(nested));
+    let result = translate_filter_value(&json!(nested), 0);
     assert!(result.is_object(), "deeply nested $and should return an object");
 }
 
@@ -304,7 +304,7 @@ fn resource_deeply_nested_or_filters() {
         nested = wrapper;
     }
 
-    let result = translate_filter_value(&json!(nested));
+    let result = translate_filter_value(&json!(nested), 0);
     assert!(result.is_object(), "deeply nested $or should return an object");
 }
 
@@ -321,7 +321,7 @@ fn resource_deeply_nested_not_filters() {
         nested = json!(wrapper);
     }
 
-    let result = translate_filter_value(&nested);
+    let result = translate_filter_value(&nested, 0);
     assert!(result.is_object(), "deeply nested $not should return an object");
 }
 
@@ -431,7 +431,7 @@ fn nosql_ne_with_math_operator_in_nested_and() {
         "$and".to_string(),
         json!([cond1, cond2]),
     );
-    let result = translate_filter_value(&json!(filter));
+    let result = translate_filter_value(&json!(filter), 0);
 
     // 验证 $and 中的 > 被翻译为 $gt，< 被翻译为 $lt
     if let Some(and_arr) = result.get("$and").and_then(|v| v.as_array()) {
@@ -523,7 +523,7 @@ fn nosql_nested_or_with_mixed_operators() {
             {"name": {"$ne": null}}
         ]
     });
-    let result = translate_filter_value(&filter);
+    let result = translate_filter_value(&filter, 0);
     if let Some(or_arr) = result.get("$or").and_then(|v| v.as_array()) {
         assert_eq!(or_arr.len(), 3);
         // 第一个：> → $gt
@@ -549,7 +549,7 @@ fn nosql_deeply_nested_logical_operators() {
             {"active": true}
         ]
     });
-    let result = translate_filter_value(&filter);
+    let result = translate_filter_value(&filter, 0);
     if let Some(and_arr) = result.get("$and").and_then(|v| v.as_array()) {
         assert_eq!(and_arr.len(), 2);
         let or_clause = &and_arr[0];
@@ -972,7 +972,7 @@ fn filter_nor_logical_operator() {
             {"status": "banned"}
         ]
     });
-    let result = translate_filter_value(&filter);
+    let result = translate_filter_value(&filter, 0);
     if let Some(nor_arr) = result.get("$nor").and_then(|v| v.as_array()) {
         assert_eq!(nor_arr.len(), 2);
         // < → $lt
@@ -992,7 +992,7 @@ fn filter_not_with_math_operator() {
     let filter = json!({
         "$not": {">": 100}
     });
-    let result = translate_filter_value(&filter);
+    let result = translate_filter_value(&filter, 0);
     // $not 内部：> → $gt
     assert!(
         result.get("$not").and_then(|v| v.get("$gt")).is_some(),

@@ -37,7 +37,7 @@ fn translate_filters_mixed_formats() {
 #[test]
 fn translate_filter_value_and_recursive() {
     let v = json!({"$and": [{"age": {">": 18}}, {"score": {"<=": 100}}]});
-    let result = translate_filter_value(&v);
+    let result = translate_filter_value(&v, 0);
     let map = result.as_object().expect("应为 Object");
     assert!(map.contains_key("$and"));
     let arr = map["$and"].as_array().expect("应为 Array");
@@ -51,7 +51,7 @@ fn translate_filter_value_and_recursive() {
 #[test]
 fn translate_filter_value_or_recursive() {
     let v = json!({"$or": [{"x": {"=": 1}}, {"y": {"!=": 2}}]});
-    let result = translate_filter_value(&v);
+    let result = translate_filter_value(&v, 0);
     let arr = result["$or"].as_array().expect("应为 Array");
     assert_eq!(arr[0]["x"]["$eq"], json!(1));
     assert_eq!(arr[1]["y"]["$ne"], json!(2));
@@ -61,7 +61,7 @@ fn translate_filter_value_or_recursive() {
 #[test]
 fn translate_filter_value_nor_recursive() {
     let v = json!({"$nor": [{"a": {">=": 5}}]});
-    let result = translate_filter_value(&v);
+    let result = translate_filter_value(&v, 0);
     assert_eq!(result["$nor"][0]["a"]["$gte"], json!(5));
 }
 
@@ -69,7 +69,7 @@ fn translate_filter_value_nor_recursive() {
 #[test]
 fn translate_filter_value_and_non_object_item_preserved() {
     let v = json!({"$and": [42, "str", true]});
-    let result = translate_filter_value(&v);
+    let result = translate_filter_value(&v, 0);
     let arr = result["$and"].as_array().expect("应为 Array");
     assert_eq!(arr[0], json!(42));
     assert_eq!(arr[1], json!("str"));
@@ -80,7 +80,7 @@ fn translate_filter_value_and_non_object_item_preserved() {
 #[test]
 fn translate_filter_value_not_recursive() {
     let v = json!({"$not": {">": 10}});
-    let result = translate_filter_value(&v);
+    let result = translate_filter_value(&v, 0);
     assert_eq!(result["$not"]["$gt"], json!(10));
 }
 
@@ -88,7 +88,7 @@ fn translate_filter_value_not_recursive() {
 #[test]
 fn translate_filter_value_all_math_operators() {
     let v = json!({">": 1, ">=": 2, "<": 3, "<=": 4, "=": 5, "!=": 6});
-    let result = translate_filter_value(&v);
+    let result = translate_filter_value(&v, 0);
     let map = result.as_object().expect("应为 Object");
     assert_eq!(map["$gt"], json!(1));
     assert_eq!(map["$gte"], json!(2));
@@ -102,7 +102,7 @@ fn translate_filter_value_all_math_operators() {
 #[test]
 fn translate_filter_value_math_and_non_math_mixed() {
     let v = json!({">": 1, "$exists": true, "other": "val"});
-    let result = translate_filter_value(&v);
+    let result = translate_filter_value(&v, 0);
     let map = result.as_object().expect("应为 Object");
     assert_eq!(map["$gt"], json!(1));
     assert!(map.contains_key("$exists"));
@@ -113,18 +113,18 @@ fn translate_filter_value_math_and_non_math_mixed() {
 #[test]
 fn translate_filter_value_no_math_preserved() {
     let v = json!({"$in": [1, 2, 3], "$exists": true});
-    let result = translate_filter_value(&v);
+    let result = translate_filter_value(&v, 0);
     assert_eq!(result, v);
 }
 
 /// 测试 translate_filter_value：非 Object 值（数字/字符串/数组/null）原样返回。
 #[test]
 fn translate_filter_value_non_object_passthrough() {
-    assert_eq!(translate_filter_value(&json!(42)), json!(42));
-    assert_eq!(translate_filter_value(&json!("str")), json!("str"));
-    assert_eq!(translate_filter_value(&json!([1, 2, 3])), json!([1, 2, 3]));
-    assert_eq!(translate_filter_value(&json!(null)), json!(null));
-    assert_eq!(translate_filter_value(&json!(true)), json!(true));
+    assert_eq!(translate_filter_value(&json!(42), 0), json!(42));
+    assert_eq!(translate_filter_value(&json!("str"), 0), json!("str"));
+    assert_eq!(translate_filter_value(&json!([1, 2, 3]), 0), json!([1, 2, 3]));
+    assert_eq!(translate_filter_value(&json!(null), 0), json!(null));
+    assert_eq!(translate_filter_value(&json!(true), 0), json!(true));
 }
 
 /// 测试 translate_filter_value：逻辑运算符但非数组值（不进入逻辑分支，当普通 Object 处理）。
@@ -132,7 +132,7 @@ fn translate_filter_value_non_object_passthrough() {
 fn translate_filter_value_logical_non_array_falls_through() {
     // $and 存在但值不是数组 → 不进入逻辑分支，has_math=false → 原样返回
     let v = json!({"$and": "not_array"});
-    let result = translate_filter_value(&v);
+    let result = translate_filter_value(&v, 0);
     assert_eq!(result, v);
 }
 
@@ -140,7 +140,7 @@ fn translate_filter_value_logical_non_array_falls_through() {
 #[test]
 fn translate_filter_value_logical_multi_keys_falls_through() {
     let v = json!({"$and": [1], "$or": [2]});
-    let result = translate_filter_value(&v);
+    let result = translate_filter_value(&v, 0);
     assert_eq!(result, v);
 }
 

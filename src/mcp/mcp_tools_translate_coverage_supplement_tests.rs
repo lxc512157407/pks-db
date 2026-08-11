@@ -107,7 +107,7 @@ fn test_translate_filters_non_object_passthrough() {
 /// 测试 translate_filter_value 空对象
 #[test]
 fn test_translate_filter_value_empty_object() {
-    let result = translate_filter_value(&json!({}));
+    let result = translate_filter_value(&json!({}), 0);
     assert_eq!(result, json!({}));
 }
 
@@ -120,7 +120,7 @@ fn test_translate_filter_value_nor_operator() {
             {">": 10}
         ]
     });
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     assert_eq!(
         result,
@@ -144,7 +144,7 @@ fn test_translate_filter_value_nested_not_with_math() {
             ]
         }
     });
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     // $not 应该递归翻译其内容
     assert_eq!(
@@ -178,7 +178,7 @@ fn test_translate_filter_value_deep_nesting() {
             }
         ]
     });
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     let expected = json!({
         "$and": [
@@ -203,7 +203,7 @@ fn test_translate_filter_value_deep_nesting() {
 #[test]
 fn test_translate_filter_value_array_passthrough() {
     let input = json!([1, 2, 3, {"a": 5}]);
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     // 非对象数组应该保持不变
     assert_eq!(result, input);
@@ -214,41 +214,41 @@ fn test_translate_filter_value_array_passthrough() {
 fn test_translate_filter_value_numeric_boundaries() {
     // 测试大数字
     assert_eq!(
-        translate_filter_value(&json!({">": 1000000})),
+        translate_filter_value(&json!({">": 1000000}), 0),
         json!({"$gt": 1000000})
     );
 
     // 测试负数
     assert_eq!(
-        translate_filter_value(&json!({"<": -100})),
+        translate_filter_value(&json!({"<": -100}), 0),
         json!({"$lt": -100})
     );
 
     // 测试浮点数
     assert_eq!(
-        translate_filter_value(&json!({">=": 3.14})),
+        translate_filter_value(&json!({">=": 3.14}), 0),
         json!({"$gte": 3.14})
     );
 
     // 测试零
-    assert_eq!(translate_filter_value(&json!({"=": 0})), json!({"$eq": 0}));
+    assert_eq!(translate_filter_value(&json!({"=": 0}), 0), json!({"$eq": 0}));
 }
 
 /// 测试 translate_filter_value 特殊字符串
 #[test]
 fn test_translate_filter_value_special_strings() {
     // 空字符串
-    assert_eq!(translate_filter_value(&json!("")), json!(""));
+    assert_eq!(translate_filter_value(&json!(""), 0), json!(""));
 
     // 带引号的字符串
     assert_eq!(
-        translate_filter_value(&json!("\"quoted\"")),
+        translate_filter_value(&json!("\"quoted\""), 0),
         json!("\"quoted\"")
     );
 
     // Unicode 字符串
     assert_eq!(
-        translate_filter_value(&json!("你好世界")),
+        translate_filter_value(&json!("你好世界"), 0),
         json!("你好世界")
     );
 }

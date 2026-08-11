@@ -25,9 +25,15 @@ fn make_row(key: i64, name: &str) -> Row {
     }
 }
 
-/// 打开持久化后端（临时目录，txn_journal 启用）
+/// 打开持久化后端（临时目录，txn_journal 启用），并预创建测试表 "t" 的 namespace。
+/// BitcaskEngine 要求 namespace 先创建再写入（engine.insert 不自动建表）。
 fn open_backend(dir: &TempDir) -> BitcaskBackend {
-    BitcaskBackend::open_path(dir.path()).expect("open_path 应成功")
+    let backend = BitcaskBackend::open_path(dir.path()).expect("open_path 应成功");
+    backend
+        .engine
+        .create_namespace("t")
+        .expect("create_namespace t 应成功");
+    backend
 }
 
 /// 引擎层直接读取原始字节（绕过 record_cache / schema 反序列化）

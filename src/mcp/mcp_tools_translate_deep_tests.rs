@@ -15,43 +15,43 @@ use std::collections::HashMap;
 
 #[test]
 fn translate_math_operators_basic() {
-    assert_eq!(translate_filter_value(&json!({">": 5})), json!({"$gt": 5}));
+    assert_eq!(translate_filter_value(&json!({">": 5}), 0), json!({"$gt": 5}));
     assert_eq!(
-        translate_filter_value(&json!({">=": 5})),
+        translate_filter_value(&json!({">=": 5}), 0),
         json!({"$gte": 5})
     );
-    assert_eq!(translate_filter_value(&json!({"<": 5})), json!({"$lt": 5}));
+    assert_eq!(translate_filter_value(&json!({"<": 5}), 0), json!({"$lt": 5}));
     assert_eq!(
-        translate_filter_value(&json!({"<=": 5})),
+        translate_filter_value(&json!({"<=": 5}), 0),
         json!({"$lte": 5})
     );
-    assert_eq!(translate_filter_value(&json!({"=": 5})), json!({"$eq": 5}));
-    assert_eq!(translate_filter_value(&json!({"!=": 5})), json!({"$ne": 5}));
+    assert_eq!(translate_filter_value(&json!({"=": 5}), 0), json!({"$eq": 5}));
+    assert_eq!(translate_filter_value(&json!({"!=": 5}), 0), json!({"$ne": 5}));
 }
 
 #[test]
 fn translate_non_math_operator_passthrough() {
     assert_eq!(
-        translate_filter_value(&json!({"$gt": 5})),
+        translate_filter_value(&json!({"$gt": 5}), 0),
         json!({"$gt": 5})
     );
     assert_eq!(
-        translate_filter_value(&json!({"$eq": 5})),
+        translate_filter_value(&json!({"$eq": 5}), 0),
         json!({"$eq": 5})
     );
     assert_eq!(
-        translate_filter_value(&json!({"unknown": 5})),
+        translate_filter_value(&json!({"unknown": 5}), 0),
         json!({"unknown": 5})
     );
 }
 
 #[test]
 fn translate_non_object_passthrough() {
-    assert_eq!(translate_filter_value(&json!(5)), json!(5));
-    assert_eq!(translate_filter_value(&json!("hello")), json!("hello"));
-    assert_eq!(translate_filter_value(&json!(null)), json!(null));
-    assert_eq!(translate_filter_value(&json!(true)), json!(true));
-    assert_eq!(translate_filter_value(&json!([1, 2, 3])), json!([1, 2, 3]));
+    assert_eq!(translate_filter_value(&json!(5), 0), json!(5));
+    assert_eq!(translate_filter_value(&json!("hello"), 0), json!("hello"));
+    assert_eq!(translate_filter_value(&json!(null), 0), json!(null));
+    assert_eq!(translate_filter_value(&json!(true), 0), json!(true));
+    assert_eq!(translate_filter_value(&json!([1, 2, 3]), 0), json!([1, 2, 3]));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn translate_mixed_math_and_non_math_keys_bug() {
     // BUG: 如果一个对象同时包含数学运算符和非数学运算符键
     // 代码检查 has_math=true，然后翻译所有键，但非数学键保持原样
     let input = json!({">": 5, "name": "Alice"});
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     // 实际行为：数学运算符被翻译，非数学键保持原样
     assert_eq!(result, json!({"$gt": 5, "name": "Alice"}));
@@ -75,7 +75,7 @@ fn translate_nested_and_keys_translated() {
             {"<": 10}
         ]
     });
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     assert_eq!(
         result,
@@ -98,7 +98,7 @@ fn translate_nested_or_keys_translated() {
             {"=": 10}
         ]
     });
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     assert_eq!(
         result,
@@ -117,7 +117,7 @@ fn translate_nested_not_bug() {
     let input = json!({
         "$not": {">": 5}
     });
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     assert_eq!(
         result,
@@ -136,7 +136,7 @@ fn translate_nor_keys_translated() {
             {"=": 10}
         ]
     });
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     assert_eq!(
         result,
@@ -158,7 +158,7 @@ fn translate_and_with_multiple_keys_bug() {
         "$and": [{"=": 5}],
         "extra": "value"
     });
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     // 实际行为：因为 len != 1，不会进入 $and 处理分支
     // 而是进入 has_math 检查，但没有数学运算符，所以原样返回
@@ -172,7 +172,7 @@ fn translate_not_with_multiple_keys_bug() {
         "$not": {">": 5},
         "extra": "value"
     });
-    let result = translate_filter_value(&input);
+    let result = translate_filter_value(&input, 0);
 
     assert_eq!(
         result,

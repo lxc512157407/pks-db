@@ -266,6 +266,7 @@ impl super::McpServer {
 mod tests {
     use super::*;
     use crate::engine::PksDb;
+    use crate::mcp::McpServer;
     use serde_json::json;
 
     /// 🔴-2 回归测试：saga steps 超过上限应被拒绝。

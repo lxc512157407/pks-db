@@ -11,4 +11,10 @@
 use crate::storage::bitcask::engine::PksEngine;
 
 /// 创建一个内存引擎并预创建 "test_ns" 命名空间，供边界值测试使用。
-pub 
+pub fn setup_test_engine() -> PksEngine {
+    let engine = PksEngine::open_memory().expect("open_memory 应成功");
+    engine
+        .create_namespace("test_ns")
+        .expect("create_namespace test_ns 应成功");
+    engine
+}
