@@ -39,6 +39,11 @@ path = "src/bin/bench_vector.rs"
 name = "bench_gpu_vector"
 path = "src/bin/bench_gpu_vector.rs"
 
+# Phase 2 路线图：多形态内核演示——同一份应用代码，5 种部署形态零修改运行。
+[[bin]]
+name = "demo_multi_form"
+path = "src/bin/demo_multi_form.rs"
+
 [[bin]]
 name = "sm9_benchmark"
 path = "src/bin/sm9_benchmark.rs"
