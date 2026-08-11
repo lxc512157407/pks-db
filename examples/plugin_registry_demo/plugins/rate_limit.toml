@@ -1,0 +1,7 @@
+# Plugin Registry Demo — Rate Limit
+
+name = "rate-limit"
+version = "1.0.0"
+description = "Token bucket rate limiting per principal"
+mount_points = ["before_gate", "after_gate"]
+permissions = ["network"]

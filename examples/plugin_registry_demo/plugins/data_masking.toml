@@ -1,0 +1,7 @@
+# Plugin Registry Demo — Data Masking
+
+name = "data-masking"
+version = "1.2.0"
+description = "Masks sensitive columns (email, phone, SSN) in query results"
+mount_points = ["after_node"]
+permissions = ["read:sensitive"]

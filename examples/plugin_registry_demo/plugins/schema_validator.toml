@@ -1,0 +1,7 @@
+# Plugin Registry Demo — Schema Validation
+
+name = "schema-validator"
+version = "0.2.1"
+description = "Validates incoming DML against a JSON schema before WAL"
+mount_points = ["before_gate"]
+permissions = []
