@@ -53,6 +53,11 @@ name = "demo_pitr"
 path = "src/bin/demo_pitr.rs"
 
 [[bin]]
+name = "demo_serverless_tiering"
+path = "src/bin/demo_serverless_tiering.rs"
+required-features = ["object-store"]
+
+[[bin]]
 name = "sm9_benchmark"
 path = "src/bin/sm9_benchmark.rs"
 required-features = ["crypto-gm"]
