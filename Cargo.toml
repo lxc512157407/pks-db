@@ -33,6 +33,12 @@ path = "src/bin/benchmark.rs"
 name = "bench_vector"
 path = "src/bin/bench_vector.rs"
 
+# Phase 2 路线图：GPU vs CPU vs HNSW 向量检索对比基准，输出可发布 Markdown 报告。
+# 启用 gpu feature 后会调用真实 Vulkan Compute 路径；未启用则仅测 CPU 基线。
+[[bin]]
+name = "bench_gpu_vector"
+path = "src/bin/bench_gpu_vector.rs"
+
 [[bin]]
 name = "sm9_benchmark"
 path = "src/bin/sm9_benchmark.rs"

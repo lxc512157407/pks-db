@@ -123,3 +123,6 @@ qwen7b-instruct.Modelfile
 
 # 本地工具运行时状态（ZCode/bancode cron 任务文件）
 .bancode/
+
+# Phase 2 GPU benchmark 生成的报告（每次运行动态生成）
+bench_gpu_report.md
