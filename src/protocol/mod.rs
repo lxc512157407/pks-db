@@ -10,6 +10,8 @@ pub mod filter;
 pub mod idempotency_cache;
 pub mod operation;
 mod operation_helpers;
+#[cfg(test)]
+mod protocol_fuzz_corpus_supplement_tests;
 pub mod rate_limiter;
 pub mod request;
 pub mod response;
