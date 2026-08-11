@@ -113,7 +113,10 @@ impl DsqpExecutor {
             .map(|c| (c.name.clone(), (c.col_type.clone(), c.nullable)))
             .collect();
 
-        // 4. 插入数据（带类型校验）
+        // 4. 先校验所有行，再批量插入（🟠-18.9 修复：原子性）
+        // 原实现逐行 insert_row，第 N 行类型不匹配时前 N-1 行已落盘——部分写入。
+        // 改为先全部校验通过后统一写入。
+        let mut validated_rows: Vec<HashMap<String, ColumnValue>> = Vec::with_capacity(rows_data.len());
         for row_val in rows_data {
             if let Some(map) = row_val.as_object() {
                 let mut row = HashMap::new();
@@ -149,8 +152,12 @@ impl DsqpExecutor {
                     }
                     row.insert(k.clone(), cv);
                 }
-                table.insert_row(row);
+                validated_rows.push(row);
             }
+        }
+        // 校验全通过后才写入——任一行失败则 0 行落盘
+        for row in validated_rows {
+            table.insert_row(row);
         }
 
         // 5. 构建响应

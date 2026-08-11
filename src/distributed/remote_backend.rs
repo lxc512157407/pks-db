@@ -633,10 +633,14 @@ impl RemoteShardBackend {
             match h.join() {
                 Ok(Ok(rows)) => local_rows.extend(rows),
                 Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "跨分片 scan 部分分片失败");
+                    // 🟠-17.8: 部分分片失败必须传播——返回不完整结果当完整结果是静默数据丢失。
+                    // 对齐 count 路径（L1262-1264）用 ?? 传播错误的语义。
+                    tracing::error!(error = %e, "跨分片 scan 分片失败——返回错误而非不完整结果");
+                    return Err(e);
                 }
                 Err(e) => {
                     tracing::error!(panic = ?e, "跨分片 scan 线程 panic");
+                    return Err(PksError::Internal("跨分片 scan 线程 panic".into()));
                 }
             }
         }

@@ -245,22 +245,29 @@ impl DsqpExecutor {
                         self.storage
                             .insert_with_txn(table, *key, values.clone(), Some(txn_id))?;
                     }
-                    super::write_buffer::PendingWrite::Update { values, .. } => {
-                        // PATCH 语义：合并存储中已有值
-                        let mut merged: HashMap<String, serde_json::Value> = self
-                            .storage
-                            .get(table, *key)?
-                            .map(|row| {
-                                row.iter()
-                                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        for (k, v) in values {
-                            merged.insert(k.clone(), v.clone());
+                    super::write_buffer::PendingWrite::Update { values, put_mode, .. } => {
+                        // 🟡-17.24 修复：put_mode=true 用 replace 语义（整体替换），
+                        // false 用 patch 语义（合并已有值）。
+                        if *put_mode {
+                            self.storage
+                                .replace_with_txn(table, *key, values.clone(), Some(txn_id))?;
+                        } else {
+                            // PATCH 语义：合并存储中已有值
+                            let mut merged: HashMap<String, serde_json::Value> = self
+                                .storage
+                                .get(table, *key)?
+                                .map(|row| {
+                                    row.iter()
+                                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            for (k, v) in values {
+                                merged.insert(k.clone(), v.clone());
+                            }
+                            self.storage
+                                .update_with_txn(table, *key, merged, Some(txn_id))?;
                         }
-                        self.storage
-                            .update_with_txn(table, *key, merged, Some(txn_id))?;
                     }
                     super::write_buffer::PendingWrite::Delete { .. } => {
                         self.storage.delete_with_txn(table, *key, Some(txn_id))?;

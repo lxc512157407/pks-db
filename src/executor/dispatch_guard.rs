@@ -9,49 +9,14 @@
 /// 迁移为 DsqpExecutor 实例字段（sandbox/crypto_guard/last_integrity_hash），
 /// 支持多实例隔离和测试隔离。
 use super::DsqpExecutor;
-use crate::auth::{Principal, PrincipalKind};
+use crate::auth::Principal;
 use crate::error::PksResult;
 use crate::protocol::{DsqpOperation, DsqpRequest};
-use std::collections::HashMap;
 
-/// ~~从 `req.via` 解析已验证 Principal（Plan 23 S23.0）~~
-///
-/// 🔴-auth-2 已废弃：无条件信任 `req.via["_verified_*"]` 是 authZ bypass 后门——
-/// 客户端可直接伪造这些字段冒充任意身份。已验证身份**只**经 task-local
-/// `principal_context::current()`（边界认证后 `scope_with_auth` 注入）获得。
-///
-/// 保留函数体供历史测试引用，但生产路径不再调用。
-#[deprecated(note = "via 回退路径已删除（authZ bypass），用 principal_context::current()")]
-fn resolve_principal(req: &DsqpRequest) -> Principal {
-    // 未认证或字段缺失 → 匿名
-    let Some(id) = req.via.get("_verified_principal_id") else {
-        return Principal::anonymous();
-    };
-    let kind = req
-        .via
-        .get("_verified_kind")
-        .and_then(|s| match s.as_str() {
-            "user" => Some(PrincipalKind::User),
-            "service" => Some(PrincipalKind::ServiceAccount),
-            "agent" => Some(PrincipalKind::Agent),
-            "node" => Some(PrincipalKind::Node),
-            _ => None,
-        })
-        .unwrap_or(PrincipalKind::User);
-    let roles = req
-        .via
-        .get("_verified_roles")
-        .map(|s| s.split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect())
-        .unwrap_or_default();
-    let tenant_id = req.via.get("_verified_tenant").cloned();
-    Principal {
-        id: id.clone(),
-        kind,
-        tenant_id,
-        roles,
-        enabled: true,
-    }
-}
+// 🟡-17.27：已删除 resolve_principal 函数。
+// 该函数（🔴-auth-2 遗留）无条件信任 `req.via["_verified_*"]`——authZ bypass 后门。
+// 生产路径 authorize() 已改用 `principal_context::current().unwrap_or_else(Principal::anonymous)`，
+// 全项目零调用者（已 grep 核实）。保留只会让客户端伪造身份的后门留在编译单元中。
 
 impl DsqpExecutor {
     /// A58: 获取最近一次 CryptoGuard SM3 完整性哈希
@@ -213,6 +178,7 @@ impl DsqpExecutor {
 mod tests {
     use super::*;
     use crate::auth::{rbac::RbacAuthorizer, RoleRegistry};
+    use std::collections::HashMap;
     use std::sync::Arc;
 
     /// 集成测试：anonymous 请求 + 显式 DENY 规则的 RbacAuthorizer → 应被拒绝。

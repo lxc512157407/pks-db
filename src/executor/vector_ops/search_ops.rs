@@ -135,12 +135,11 @@ impl DsqpExecutor {
         let user_algo = req.via.get("algorithm").map(|s| s.as_str());
         let metric = store.config().metric;
 
-        // 检查请求参数中是否指定 inner_product / ip 度量（MIPS 路径可用）
-        if let Some(m) = req.via.get("metric").map(|s| s.as_str()) {
-            if m == "inner_product" || m == "ip" {
-                tracing::info!("MIPS path available via store.search_mips()");
-            }
-        }
+        // 🟠-18.12 修复：删除误导性 log-only 分支。
+        // 原先检查 `via["metric"]=="inner_product"/"ip"` 只 tracing::info 不做路由——
+        // 操作者看到 "MIPS path available" 误以为生效，实际路由由 store.config().metric
+        // 在 execute_search_dispatch 内决定（见 search_ops_helpers.rs "mips"/DistanceMetric）。
+        // 如需请求级度量覆盖，应显式实现 store 配置切换；当前删除以免误导。
 
         // H4/M5: 算法选择提取为独立函数（消除主函数过长 + 算法路由分支过多）
         let algorithm = select_search_algorithm(

@@ -15,9 +15,12 @@ impl HnswIndex {
     ///
     /// BATCH16-🟡-5: 审计报告声称 compact 会丢失 PQ 码本和压缩邻居缓存。
     /// 经源码核验：`compact` 仅清空 `nodes/id_map/free_list` 等结构，
-    /// 但 `pq_codebooks`、`config.pq_m`、`compressed_neighbor_cache` 均保留。
+    /// 但 `pq_codebooks`、`config.pq_m` 均保留。
     /// 重建时 `insert` 会调用 `encode_pq` 重新编码每个节点的 PQ 码，
     /// 因此 PQ 压缩状态在 compact 后保持不变。
+    /// 🟠-18.63 修正：`compressed_neighbor_cache` 确实被清除（= None），
+    /// 原注释称"均保留"是注释谎言。compact 后搜索走 raw-neighbor fallback，
+    /// 该路径已由 🔴-18.53 修复（fallback 也 retain 过滤墓碑节点）。
     pub fn compact(&mut self) -> f64 {
         let live: Vec<_> = self.snapshot();
         let old_capacity = self.nodes.len();

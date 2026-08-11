@@ -271,6 +271,13 @@ where
             ))
         }
     };
+    // 🟠-18.104: 路径遍历防护——拒绝 .. / null / 绝对路径
+    if let Err(e) = crate::protocol::validate::validate_dir_path(path) {
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err(&format!("Invalid path: {}", e)),
+        ));
+    }
 
     #[cfg(feature = "distributed")]
     {
@@ -338,6 +345,13 @@ where
             ))
         }
     };
+    // 🟠-18.104: 路径遍历防护——拒绝 .. / null / 绝对路径
+    if let Err(e) = crate::protocol::validate::validate_dir_path(path) {
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err(&format!("Invalid path: {}", e)),
+        ));
+    }
 
     #[cfg(feature = "distributed")]
     {

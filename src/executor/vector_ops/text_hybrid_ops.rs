@@ -94,7 +94,7 @@ impl DsqpExecutor {
 
         let sparse = self.bm25_search(&req.table, query_text, k)?;
         let (query_vector, search_mode) = self.resolve_query_vector(req, query_text)?;
-        let dense = self.dense_search(&req.table, &query_vector, k)?;
+        let dense = self.dense_search(&req.table, req.vector_field.as_deref(), &query_vector, k)?;
 
         let fused = reciprocal_rank_fusion(
             &sparse,
@@ -173,6 +173,7 @@ impl DsqpExecutor {
     fn dense_search(
         &self,
         table: &str,
+        field: Option<&str>,
         query_vector: &Option<Vec<f32>>,
         k: usize,
     ) -> PksResult<Vec<(u64, f32)>> {
@@ -182,7 +183,11 @@ impl DsqpExecutor {
                     .vector_stores()
                     .read()
                     .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
-                Ok(match stores.get(table) {
+                // 🟡-18.14 修复：原用裸表名 `table` 查找 store，与 execute_vector_search
+                //（用 `vector_store_key(table, field)` 复合键）不一致——命名向量字段
+                //（field != None/$vector）对 HybridSearch 不可见，静默返回空 dense 结果。
+                let store_key = Self::vector_store_key(table, field);
+                Ok(match stores.get(&store_key) {
                     Some(store) => store
                         .lock()
                         .search(vector, k * 3)

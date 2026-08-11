@@ -48,12 +48,22 @@ impl DsqpExecutor {
         };
         // 1. 复合查询检测（$or/$and/$not）
         if self.has_compound_filters(&req.filters) {
-            return self.execute_compound_query(req);
+            let mut resp = self.execute_compound_query(req)?;
+            // 🟠-17.12: 复合查询路径也必须过列级安全过滤（与 post_process_select 一致）
+            if let Some(principal) = crate::auth::principal_context::current() {
+                self.column_security.filter_response(&mut resp, &principal);
+            }
+            return Ok(resp);
         }
         // 2. JOIN 检测（跨表关联）
         let join_tables = self.detect_join_tables(req);
         if !join_tables.is_empty() {
-            return self.execute_select_joined(req, &join_tables);
+            let mut resp = self.execute_select_joined(req, &join_tables)?;
+            // 🟠-17.12: JOIN 路径也必须过列级安全过滤（与 post_process_select 一致）
+            if let Some(principal) = crate::auth::principal_context::current() {
+                self.column_security.filter_response(&mut resp, &principal);
+            }
+            return Ok(resp);
         }
         // 3. 主键点查短路（P0 优化）
         if let Some(resp) = self.try_pk_short_circuit(req)? {
@@ -226,7 +236,10 @@ impl DsqpExecutor {
     }
 
     /// 后处理：排序 → 投影/安全过滤 → distinct 去重 → 分页 → 构建响应。
-    fn post_process_select(
+    ///
+    /// `pub(super)` 以便 dispatch.rs 的 PITR 分支（execute_pitr_select）复用同一套后处理，
+    /// 保证 PITR 查询与普通 Select 的输出格式/列级安全/分页行为完全一致。
+    pub(super) fn post_process_select(
         &self,
         rows: Vec<Row>,
         req: &DsqpRequest,

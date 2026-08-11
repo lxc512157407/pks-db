@@ -218,8 +218,8 @@ fn manager() -> &'static Mutex<GpuThresholdRLManager> {
 /// 调用时机：每次 camal_tune 完成后
 pub fn run_rl_decision(data_size: u64, write_ratio: f64) {
     if let Ok(mut mgr) = manager().lock() {
-        // 先用 workload 粗调：重负载时优先探索低阈值（GPU 更易触发）
-        // 这是"先验"——RL agent 仍可独立选择，但奖励会被 workload 缩放
+        // 🟡-18.153 修复：注释声称 workload 作为先验且奖励会被缩放，但当前实现仅记录参数。
+        // 若未来实现 workload-scaled reward，可取消下方注释并扩展 decide_and_apply 签名。
         mgr.decide_and_apply();
         tracing::debug!(
             data_size,

@@ -129,8 +129,10 @@ impl DsqpExecutor {
         // OCC 工作集：显式事务缓冲到工作集（不写存储），自动提交直接写。
         if let Some(txn_id) = txn_id {
             // 显式事务：缓冲 Update 到工作集
+            // 🟡-17.24 修复：显式事务也需区分 put_mode（replace）vs patch 语义
+            let put_mode = req.is_put_mode();
             for &key in &keys {
-                self.buffer_update(txn_id, &req.table, key, data_map.clone());
+                self.buffer_update(txn_id, &req.table, key, data_map.clone(), put_mode);
             }
         } else {
             // 自动提交：直接写存储（现有行为）

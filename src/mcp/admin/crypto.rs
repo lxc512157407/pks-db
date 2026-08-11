@@ -174,11 +174,10 @@ where
     let decrypted = cipher.decrypt_cbc(&[0u8; 16], &ct);
     let decrypt_ok = decrypted.as_deref() == Some(pt);
 
+    // 🟡-18.110: 不回显 key/plaintext/ciphertext——避免密码学 oracle + 防止敏感材料经日志/抓包泄露
     let data = json!({
         "algorithm": "SM4-CBC",
-        "key_hex": hex_encode(&key_bytes),
-        "plaintext": plaintext,
-        "ciphertext_hex": ct_hex,
+        "encrypt_ok": !ct.is_empty(),
         "decrypt_roundtrip_ok": decrypt_ok,
     });
 

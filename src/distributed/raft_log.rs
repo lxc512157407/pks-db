@@ -136,6 +136,8 @@ pub struct RaftLogStore {
     file: BufWriter<File>,
     /// 日志文件路径
     path: PathBuf,
+    /// 日志目录（用于持久化 raft_snapshot_meta.dat）
+    dir: PathBuf,
     /// 下一条要写入的 index
     next_index: u64,
     /// 最大攒批数（达到此数量立即驱动 fsync 线程）
@@ -206,10 +208,13 @@ impl RaftLogStore {
 
     /// 共用的打开逻辑（open_with_config / open_for_shard_with_config 共享）
     fn finish_open(dir: &Path, path: PathBuf, config: RaftLogConfig) -> io::Result<Self> {
-        let _ = dir;
-
         // 读取已有日志，找到最大 index + 重建 index→term 映射（🟠-3）
         let (next_index, existing) = Self::read_existing(&path)?;
+
+        // 🟠-17.7: 读取持久化的快照边界（raft_snapshot_meta.dat）。
+        // 重启后 last_included_index/term 不能丢失，否则 term_for_index 对
+        // 已截断的范围返回 None → prevLogTerm 校验失败 → Follower 永远追不上 Leader。
+        let (init_last_inc, init_last_term) = Self::read_snapshot_meta(dir).unwrap_or((0, 0));
 
         let file = OpenOptions::new()
             .create(true)
@@ -238,6 +243,7 @@ impl RaftLogStore {
         Ok(Self {
             file: BufWriter::with_capacity(config.buffer_capacity, file),
             path,
+            dir: dir.to_path_buf(),
             next_index,
             max_batch_size: config.max_batch_size,
             max_batch_wait: config.max_batch_wait,
@@ -248,9 +254,9 @@ impl RaftLogStore {
             synced_index,
             // 🟠-3: 用 read_existing 返回的映射初始化
             term_for_index: parking_lot::Mutex::new(existing),
-            // P1-2: 快照边界（初始 0 = 无快照；恢复时从 state 文件读）
-            last_included_index: AtomicU64::new(0),
-            last_included_term: AtomicU64::new(0),
+            // P1-2: 快照边界——🟠-17.7 修复：从 raft_snapshot_meta.dat 读回持久化值
+            last_included_index: AtomicU64::new(init_last_inc),
+            last_included_term: AtomicU64::new(init_last_term),
         })
     }
 
@@ -469,6 +475,32 @@ impl RaftLogStore {
     pub fn set_last_included(&self, index: u64, term: u64) {
         self.last_included_index.store(index, Ordering::Relaxed);
         self.last_included_term.store(term, Ordering::Relaxed);
+        // 🟠-17.7: 持久化到 raft_snapshot_meta.dat（16 字节小端: index + term）
+        if let Err(e) = Self::write_snapshot_meta(&self.dir, index, term) {
+            tracing::error!(error = %e, "持久化 raft_snapshot_meta.dat 失败——重启后快照边界可能丢失");
+        }
+    }
+
+    /// 🟠-17.7: 持久化快照边界到 `raft_snapshot_meta.dat`（原子写 + fsync）
+    fn write_snapshot_meta(dir: &Path, index: u64, term: u64) -> io::Result<()> {
+        use crate::storage::io_util;
+        let path = dir.join("raft_snapshot_meta.dat");
+        let mut buf = [0u8; 16];
+        buf[..8].copy_from_slice(&index.to_le_bytes());
+        buf[8..].copy_from_slice(&term.to_le_bytes());
+        io_util::pks_atomic_write(&path, &buf)
+    }
+
+    /// 🟠-17.7: 从 `raft_snapshot_meta.dat` 读回快照边界
+    fn read_snapshot_meta(dir: &Path) -> io::Result<(u64, u64)> {
+        let path = dir.join("raft_snapshot_meta.dat");
+        let mut file = std::fs::OpenOptions::new().read(true).open(&path)?;
+        let mut buf = [0u8; 16];
+        use std::io::Read;
+        file.read_exact(&mut buf)?;
+        let index = u64::from_le_bytes(buf[..8].try_into().unwrap());
+        let term = u64::from_le_bytes(buf[8..].try_into().unwrap());
+        Ok((index, term))
     }
 
     // ─── 序列化 ──────────────────────────────────────────────────────

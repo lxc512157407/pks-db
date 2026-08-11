@@ -155,13 +155,30 @@ impl VectorStore {
         }
         if let Some(ref pdx) = self.pdx_store
             && !pdx.is_empty()
+            && self.config().metric == DistanceMetric::L2 // 🟠-18.57: PDX 仅 L2，Cosine/IP 不适用
         {
             let pdx_results = pdx.search(query, k);
             if !pdx_results.is_empty() {
-                return pdx_results
+                let mut results: Vec<(u64, f32)> = pdx_results
                     .into_iter()
                     .map(|r| (r.id, r.distance))
                     .collect();
+                // 🟠-18.57 修复：PDX 结果 <k 时 fallback HNSW 保证 top-k 契约。
+                if results.len() < k {
+                    let fallback = self.router.search_with_ef(query, k, ef_search.max(Some(k * 2)));
+                    let seen: std::collections::HashSet<u64> =
+                        results.iter().map(|(id, _)| *id).collect();
+                    for (id, dist) in fallback {
+                        if !seen.contains(&id) {
+                            results.push((id, dist));
+                            if results.len() >= k {
+                                break;
+                            }
+                        }
+                    }
+                }
+                results.truncate(k);
+                return results;
             }
         }
         if !self.quant_codes.is_empty()

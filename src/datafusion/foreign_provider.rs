@@ -30,7 +30,10 @@ use std::any::Any;
 use std::sync::{Arc, RwLock};
 
 /// 外部数据源类型。
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+///
+/// 🟡-17c.4 修复：手动实现 Debug，对 `conn_str` 调用 `mask_conn_str` 遮蔽密码，
+/// 避免 `#[derive(Debug)]` 将明文连接串（含 password）写入日志。
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum ExternalSourceKind {
     /// CSV 文件（DataFusion ListingTable）。
     Csv { path: String },
@@ -56,6 +59,42 @@ pub enum ExternalSourceKind {
     Sqlite { path: String, table: String },
     /// 通用 ODBC/JDBC（达梦/金仓等国产库走 PG/MySQL 兼容协议）。
     Generic { conn_str: String, table: String },
+}
+
+impl std::fmt::Debug for ExternalSourceKind {
+    /// 🟡-17c.4：手动实现 Debug，用 `mask_conn_str` 遮蔽 conn_str 中的密码，
+    /// 避免 derive(Debug) 把明文连接串写入日志/panic 信息。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use super::router::mask_conn_str;
+        match self {
+            Self::Csv { path } => f.debug_struct("Csv").field("path", path).finish(),
+            Self::Parquet { path } => f.debug_struct("Parquet").field("path", path).finish(),
+            Self::Json { path } => f.debug_struct("Json").field("path", path).finish(),
+            Self::Arrow { path } => f.debug_struct("Arrow").field("path", path).finish(),
+            Self::Postgres { conn_str, schema, table } => f
+                .debug_struct("Postgres")
+                .field("conn_str", &mask_conn_str(conn_str))
+                .field("schema", schema)
+                .field("table", table)
+                .finish(),
+            Self::MySql { conn_str, schema, table } => f
+                .debug_struct("MySql")
+                .field("conn_str", &mask_conn_str(conn_str))
+                .field("schema", schema)
+                .field("table", table)
+                .finish(),
+            Self::Sqlite { path, table } => f
+                .debug_struct("Sqlite")
+                .field("path", path)
+                .field("table", table)
+                .finish(),
+            Self::Generic { conn_str, table } => f
+                .debug_struct("Generic")
+                .field("conn_str", &mask_conn_str(conn_str))
+                .field("table", table)
+                .finish(),
+        }
+    }
 }
 
 impl ExternalSourceKind {

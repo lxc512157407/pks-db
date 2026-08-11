@@ -115,6 +115,17 @@ impl BlockPersistence for SharedWalBlockPersistence {
             None => return Ok(None),
         };
 
+        // 🟠-18.88 修复：冷→热迁移前校验 WAL 条目的 CRC32 校验和。
+        // 原实现在写入时通过 WalEntry::new → shared_wal append 已计算 checksum，
+        // 但读取路径从不验证——静默腐败会被直接 promote 到热区覆盖好数据。
+        // verify_checksum() 在 checksum 不匹配时返回 false，映射为 Err 阻断迁移。
+        if !entry.verify_checksum() {
+            return Err(format!(
+                "冷块校验和失败：table={} block_idx={} lsn={} —— 数据可能在冷层已损坏，拒绝迁移",
+                table, block_idx, lsn
+            ));
+        }
+
         match deserialize_warm_block(&entry.data) {
             Ok(mut block) => {
                 block.last_access = Some(std::time::Instant::now());

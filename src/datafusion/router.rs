@@ -19,9 +19,9 @@ use thiserror::Error;
 
 // 重新导出辅助函数（来自兄弟模块 router_utils）
 pub use super::router_utils::{
-    InvalidationScope, collect_table, expr_has_function, expr_has_subquery, extract_where_clause,
-    is_complex_statement, leaf_name, proj_has_function, statement_table_names,
-    write_invalidation_for_stmt,
+    InvalidationScope, collect_table, expr_has_function, expr_has_subquery, extract_pitr_version,
+    extract_where_clause, is_complex_statement, leaf_name, proj_has_function,
+    statement_table_names, write_invalidation_for_stmt,
 };
 
 /// 工作项1：成本感知路由的大表阈值。
@@ -86,7 +86,7 @@ pub struct PksSqlRouter {
 /// 输出格式：`postgres://user:***@host:port/db`
 ///
 /// 文件路径（无 `://`）原样返回。
-fn mask_conn_str(conn_str: &str) -> String {
+pub(crate) fn mask_conn_str(conn_str: &str) -> String {
     // 非 URL 格式（如 SQLite 路径）直接返回
     if !conn_str.contains("://") {
         return conn_str.to_string();
@@ -646,6 +646,26 @@ impl PksSqlRouter {
                 self.spawn_background_localization(&tables, sql);
 
                 return Ok(RouteResult::DataFusion(batches));
+            }
+        }
+
+        // PITR 时间旅行（FOR SYSTEM_TIME AS OF）：sqlparser（PksDialect）把该子句解析进
+        // `TableFactor::Table.version`。DataFusion 54 的 TableProvider 不消费 version 字段，
+        // 所以在进入 DataFusion 之前拦截：从 AST 提取 version → 注入 DsqpRequest.as_of
+        // → executor 检测 as_of 走 pitr_scan_as_of 回放分支。
+        if let Some(stmt) = stmt {
+            if let Some((table, lsn)) = extract_pitr_version(stmt) {
+                // 复用 translator 转译 WHERE 等其余部分，再覆盖 table + as_of
+                let mut req = crate::sql_compat::translator::translate_statement_to_dsqp(stmt.clone())
+                    .unwrap_or_else(|_| crate::protocol::DsqpRequest {
+                        operation: crate::protocol::DsqpOperation::Select,
+                        table: table.clone(),
+                        ..Default::default()
+                    });
+                req.table = table;
+                req.as_of = Some(lsn);
+                let resp = self.db.execute_async(req).await?;
+                return Ok(RouteResult::Dsqp(resp));
             }
         }
 

@@ -549,38 +549,57 @@ impl AuditLogManager {
             Some(s) => s,
             None => return Err("审计 storage 未 attach，无法校验".into()),
         };
-        let mut rows = storage
-            .scan(SYS_AUDIT_LOG)
-            .map_err(|e| format!("审计表扫描失败: {e}"))?;
-        rows.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+        // 🟡-17.23 修复：原实现 scan() 全表加载到内存后排序，审计表增长时 OOM。
+        // 改为按 key 范围分批 scan_range（后端已按 key 有序返回），跨批维持 prev 游标，
+        // 内存占用从 O(N) 降为 O(BATCH)。链校验逻辑本身已是流式的（逐行推进 prev）。
+        const BATCH: i64 = 10_000;
         // 校验起点：head_hash（retention GC 删除头部记录后的锚点）。
         // 无 retention 时为全零（从表首条记录开始校验）。
         let mut prev: [u8; 32] = *self.head_hash.lock().unwrap();
-        for row in &rows {
-            let entry = match row_to_entry(row.clone()) {
-                Some(e) => e,
-                None => continue, // 解析失败的行跳过（不阻断校验）
-            };
-            let expected = compute_entry_hash(&prev, &entry);
-            match &entry.prev_hash {
-                None => {
-                    // 迁移期旧数据：无 hash，用它之后的链续（prev 推进为期望值）
-                    prev = expected;
-                }
-                Some(hex) => {
-                    let actual = hex_to_bytes32(hex).map_err(|_| {
-                        format!("key={} 的 prev_hash 不是合法 hex: {}", row.key, hex)
-                    })?;
-                    if actual != expected {
-                        return Err(format!(
-                            "SM3 哈希链断裂：key={} 期望={} 实际={}",
-                            row.key,
-                            bytes32_to_hex(&expected),
-                            bytes32_to_hex(&actual)
-                        ));
+        let mut cursor: i64 = i64::MIN;
+        loop {
+            let batch_end = cursor.saturating_add(BATCH);
+            let rows = storage
+                .scan_range(SYS_AUDIT_LOG, cursor, batch_end)
+                .map_err(|e| format!("审计表范围扫描失败 (cursor={}): {e}", cursor))?;
+            if rows.is_empty() {
+                break;
+            }
+            let last_key = rows.last().map(|r| r.key).unwrap_or(batch_end);
+            for row in &rows {
+                let entry = match row_to_entry(row.clone()) {
+                    Some(e) => e,
+                    None => continue, // 解析失败的行跳过（不阻断校验）
+                };
+                let expected = compute_entry_hash(&prev, &entry);
+                match &entry.prev_hash {
+                    None => {
+                        // 迁移期旧数据：无 hash，用它之后的链续（prev 推进为期望值）
+                        prev = expected;
                     }
-                    prev = actual;
+                    Some(hex) => {
+                        let actual = hex_to_bytes32(hex).map_err(|_| {
+                            format!("key={} 的 prev_hash 不是合法 hex: {}", row.key, hex)
+                        })?;
+                        if actual != expected {
+                            return Err(format!(
+                                "SM3 哈希链断裂：key={} 期望={} 实际={}",
+                                row.key,
+                                bytes32_to_hex(&expected),
+                                bytes32_to_hex(&actual)
+                            ));
+                        }
+                        prev = actual;
+                    }
                 }
+            }
+            // 本批不足 BATCH 条 → 已到表尾
+            if (rows.len() as i64) < BATCH {
+                break;
+            }
+            cursor = last_key.saturating_add(1);
+            if cursor == i64::MAX {
+                break;
             }
         }
         Ok(())
@@ -1023,22 +1042,30 @@ fn load_head_hash(archive_dir: &str) -> [u8; 32] {
 // D1：生产路径审计管理器已实例化（DsqpExecutor.audit_manager，消除多实例审计串扰）。
 // 下列全局 free fn 保留为**测试兼容 shim**（委托静态降级 AuditLogManager），仅供遗留
 // 单实例测试使用；生产代码已全部改走 `self.{executor.}audit_manager.<method>()`。
+//
+// 🟠-17.20 修复：加 `#[cfg(test)]` 门控——原先未门控，发布二进制含完整
+// AuditLogManager 全局实例（Arc/AtomicI64/Mutex/channel 基础设施），且自由函数
+// `audit()` 静默丢弃审计记录（`let _ = ...`），若意外调入生产路径则审计数据丢失。
+#[cfg(test)]
 static GLOBAL_AUDIT_MANAGER: once_cell::sync::Lazy<AuditLogManager> =
     once_cell::sync::Lazy::new(AuditLogManager::new);
 
 /// 记录审计日志（测试兼容 shim，委托全局降级实例；生产用 executor.audit_manager）。
 ///
 /// 降级模式无 storage，audit 仅打日志不落表。遗留测试若断言"查到记录"需改用真实 PksDb。
+#[cfg(test)]
 pub fn audit(agent_id: &str, input: AuditInput) {
     let _ = GLOBAL_AUDIT_MANAGER.audit(agent_id, input);
 }
 
 /// 查询审计日志（测试兼容 shim，降级模式下返回空 vec）。
+#[cfg(test)]
 pub fn query_audit_log(limit: usize, table_filter: Option<&str>) -> Vec<AuditEntry> {
     GLOBAL_AUDIT_MANAGER.query_audit_log(limit, table_filter)
 }
 
 /// 审计日志总条数（测试兼容 shim，降级模式下返回 0）。
+#[cfg(test)]
 pub fn audit_log_count() -> usize {
     GLOBAL_AUDIT_MANAGER.audit_log_count()
 }

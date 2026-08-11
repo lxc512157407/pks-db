@@ -264,12 +264,33 @@ impl TableProvider for PksTableProvider {
             return Ok(count_plan(state, 0).await?); // 行数未知，返回 0（语义上 truncate 不计行数）
         };
 
+        // 🟡-17c.2 修复：原先失败行用 `is_ok()` 静默跳过，返回 deleted 低于实际，
+        // 调用方无感知。现累计失败数并 warn，让操作者能发现部分删除失败。
         let mut deleted: u64 = 0;
+        let mut failed: u64 = 0;
         for row in &rows {
             // Row 结构自带 key: i64（主键），无需从 values 提取
-            if self.storage.delete(&self.table, row.key).is_ok() {
-                deleted += 1;
+            match self.storage.delete(&self.table, row.key) {
+                Ok(()) => deleted += 1,
+                Err(e) => {
+                    failed += 1;
+                    tracing::warn!(
+                        table = %self.table,
+                        key = row.key,
+                        error = %e,
+                        "delete_from: 单行删除失败（已跳过，继续处理剩余行）"
+                    );
+                }
             }
+        }
+        if failed > 0 {
+            tracing::error!(
+                table = %self.table,
+                deleted,
+                failed,
+                "delete_from: {} 行删除失败（部分成功）",
+                failed
+            );
         }
         Ok(count_plan(state, deleted).await?)
     }
@@ -366,9 +387,32 @@ impl PksTableProvider {
             .storage
             .scan(&self.table)
             .map_err(|e| DataFusionError::External(format!("PKS scan 失败: {e}").into()))?;
+        // 🟠-17c.1 修复：原先 `let _ = delete(...)` 静默忽略每行失败——truncate 不完整
+        // 但返回 Ok(())。现累计失败数并 error log，让操作者发现部分删除失败。
+        let mut failed: u64 = 0;
         for row in &rows {
             // Row.key 自带 i64 主键
-            let _ = self.storage.delete(&self.table, row.key);
+            match self.storage.delete(&self.table, row.key) {
+                Ok(()) => {}
+                Err(e) => {
+                    failed += 1;
+                    tracing::warn!(
+                        table = %self.table,
+                        key = row.key,
+                        error = %e,
+                        "truncate_table: 单行删除失败（已跳过，继续处理剩余行）"
+                    );
+                }
+            }
+        }
+        if failed > 0 {
+            tracing::error!(
+                table = %self.table,
+                total = rows.len(),
+                failed,
+                "truncate_table: {} 行删除失败（truncate 不完整）",
+                failed
+            );
         }
         Ok(())
     }

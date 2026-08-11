@@ -22,6 +22,51 @@ struct BufferArg {
     bytes: u64,
 }
 
+// 🟠-18.146: RAII guard 确保 pipelined_distance 错误路径不泄漏 Vulkan 资源。
+// 自包含实现创建的 fences/cmd_bufs/tmp_desc_pool/query_buf/chunk_bufs
+// 在成功路径显式消费，在错误路径由 Drop 自动清理。
+#[cfg(feature = "gpu")]
+struct PipelinedResourceGuard<'a> {
+    device: &'a ash::Device,
+    command_pool: vk::CommandPool,
+    fences: [vk::Fence; 2],
+    cmd_bufs: Vec<vk::CommandBuffer>,
+    tmp_desc_pool: vk::DescriptorPool,
+    query_buf: vk::Buffer,
+    chunk_bufs: Vec<Option<ChunkBufs>>,
+}
+
+#[cfg(feature = "gpu")]
+impl<'a> Drop for PipelinedResourceGuard<'a> {
+    fn drop(&mut self) {
+        unsafe {
+            // 销毁未消耗的 chunk buffers
+            for cbs in self.chunk_bufs.iter_mut().flatten() {
+                self.device.destroy_buffer(cbs.data_buf, None);
+                self.device.destroy_buffer(cbs.dist_buf, None);
+            }
+            // query_buf 在成功路径已 destroy_buffer，错误路径需清理
+            if self.query_buf != vk::Buffer::null() {
+                self.device.destroy_buffer(self.query_buf, None);
+            }
+            // descriptor pool 隐式释放所有 descriptor sets
+            if self.tmp_desc_pool != vk::DescriptorPool::null() {
+                self.device
+                    .destroy_descriptor_pool(self.tmp_desc_pool, None);
+            }
+            if !self.cmd_bufs.is_empty() {
+                self.device
+                    .free_command_buffers(self.command_pool, &self.cmd_bufs);
+            }
+            for &f in &self.fences {
+                if f != vk::Fence::null() {
+                    self.device.destroy_fence(f, None);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(feature = "gpu")]
 impl GpuContext {
     /// 双缓冲流水线 L2 距离计算（P1.5）
@@ -92,11 +137,23 @@ impl GpuContext {
         let mut chunk_bufs: Vec<Option<ChunkBufs>> = Vec::with_capacity(num_chunks);
         let mut results: Vec<Vec<f32>> = vec![Vec::new(); num_chunks];
 
+        // 🟠-18.146: RAII guard 确保任意 early-return（? 运算符）不泄漏 Vulkan 资源。
+        // 成功路径在排空流水线后显式消费 chunk_bufs/query_buf，Drop 见空跑。
+        let mut guard = PipelinedResourceGuard {
+            device: &self.device,
+            command_pool: self.command_pool,
+            fences,
+            cmd_bufs: cmd_bufs_vec,
+            tmp_desc_pool,
+            query_buf: vk::Buffer::null(),
+            chunk_bufs: Vec::with_capacity(num_chunks),
+        };
+
         for (chunk_idx, desc_set) in descriptor_sets.iter().enumerate().take(num_chunks) {
             let slot = chunk_idx % 2;
 
             if chunk_idx >= 2 {
-                self.wait_distance_slot(slot, &fences)?;
+                self.wait_distance_slot(slot, &guard.fences)?;
             }
 
             let chunk_buf = self.submit_distance_chunk(DistanceChunkJob {
@@ -107,17 +164,17 @@ impl GpuContext {
                 data,
                 query_buf,
                 desc_set: *desc_set,
-                cmd_buf: cmd_bufs[slot],
-                fence: fences[slot],
+                cmd_buf: guard.cmd_bufs[slot],
+                fence: guard.fences[slot],
             })?;
-            chunk_bufs.push(Some(chunk_buf));
+            guard.chunk_bufs.push(Some(chunk_buf));
         }
 
         // 排空流水线
         for chunk_idx in 0..num_chunks {
             let slot = chunk_idx % 2;
-            self.wait_distance_slot(slot, &fences)?;
-            if let Some(cbs) = chunk_bufs[chunk_idx].take() {
+            self.wait_distance_slot(slot, &guard.fences)?;
+            if let Some(cbs) = guard.chunk_bufs[chunk_idx].take() {
                 // download_buffer 已修复：检测到 dist_buf 已 bind memory 时直接 map，不再重复 bind
                 let result = self.download_buffer(cbs.dist_buf, cbs.count)?;
                 results[chunk_idx] = result;
@@ -127,24 +184,30 @@ impl GpuContext {
         }
 
         self.destroy_buffer(query_buf);
+        guard.query_buf = vk::Buffer::null(); // 成功路径已消费，Drop 跳过
 
-        // 清理自包含资源
+        // 清理自包含资源（desc_pool 隐式释放所有 descriptor sets）
         unsafe {
             self.device.destroy_descriptor_pool(tmp_desc_pool, None);
             self.device
-                .free_command_buffers(self.command_pool, &cmd_bufs_vec);
-            for &f in &fences {
+                .free_command_buffers(self.command_pool, &guard.cmd_bufs);
+            for &f in &guard.fences {
                 self.device.destroy_fence(f, None);
             }
         }
+        guard.tmp_desc_pool = vk::DescriptorPool::null();
+        guard.cmd_bufs.clear();
+        guard.fences = [vk::Fence::null(), vk::Fence::null()];
 
         Ok(results.into_iter().flatten().collect())
     }
 
     fn wait_distance_slot(&self, slot: usize, fences: &[vk::Fence; 2]) -> Result<(), String> {
         unsafe {
+            // 🟠-18.144: 原实现用 u64::MAX 无限超时，GPU hang/TDR 会永久冻结整个进程。
+            // 对齐 buffer_ops.rs BUG-GPU-01 修复：改为 5 秒有限超时。
             self.device
-                .wait_for_fences(&[fences[slot]], true, u64::MAX)
+                .wait_for_fences(&[fences[slot]], true, 5_000_000_000)
                 .map_err(|e| format!("wait fence[{}]: {}", slot, e))
         }
     }

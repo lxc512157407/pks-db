@@ -489,4 +489,77 @@ impl StorageBackend for PaxBackend {
     fn rollback(&self, txn_id: &str) -> PksResult<()> {
         self.do_rollback(txn_id)
     }
+
+    /// PITR：回放本地 WAL 到 `as_of_lsn`（含），返回 `table` 在该 LSN 时刻的状态。
+    ///
+    /// 语义（AS OF）：遍历 WAL 中 `entry.lsn <= as_of_lsn` 的记录，按 table 过滤，
+    /// 按 Insert/Update/Delete 重建内存状态。WAL 未启用或文件不存在时返回 Err。
+    ///
+    /// 注：此方法在 PaxBackend 自己的抽象边界内读自己的 WAL，不暴露 WAL 格式给查询层。
+    fn pitr_scan_as_of(&self, table: &str, as_of_lsn: u64) -> PksResult<Vec<Row>> {
+        use crate::storage::wal::reader::WalReader;
+        use crate::storage::wal::types::WalOpType;
+
+        if !self.wal_is_enabled() {
+            return Err(PksError::Internal(
+                "WAL not enabled, PITR AS OF unavailable (use PaxBackend::new_with_wal)".into(),
+            ));
+        }
+        let wal_path = self.data_dir.join("pax.wal");
+        if !wal_path.exists() {
+            // WAL 已启用但文件尚未创建（空库）：回放结果为空
+            return Ok(Vec::new());
+        }
+
+        let reader = WalReader::open(&wal_path)
+            .map_err(|e| PksError::Internal(format!("PITR: open WAL failed: {e}")))?;
+
+        // key → (field_names, values)，用 HashMap 记录最后一次写入的状态
+        let mut state: HashMap<i64, HashMap<String, Value>> = HashMap::new();
+
+        for entry in reader {
+            let entry = match entry {
+                Ok(e) => e,
+                // 尾部撕裂帧（WAL 未完整 fsync）→ 停止回放，返回已重建状态
+                Err(_) => break,
+            };
+            if entry.lsn > as_of_lsn {
+                break; // AS OF 语义：只回放到此 LSN（含），后续记录不可见
+            }
+            if entry.table != table {
+                continue;
+            }
+            match entry.op_type {
+                WalOpType::Insert | WalOpType::Update => {
+                    // PaxWalEntry::decode 还原 Insert/Update 的字段 HashMap
+                    if let Ok(pax) = PaxWalEntry::decode(&entry.data) {
+                        match pax.op {
+                            PaxWalOp::Insert(map) | PaxWalOp::Update(map) => {
+                                state.insert(entry.key, map);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                WalOpType::Delete => {
+                    state.remove(&entry.key);
+                }
+                _ => {} // Begin/Commit/DDL/ACL 不影响表数据
+            }
+        }
+
+        // 收集所有出现过的字段名（用于 Row::from_hashmap 的 field_names 参数）
+        let field_set: Vec<String> = state
+            .values()
+            .flat_map(|m| m.keys().cloned())
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        let rows = state
+            .into_iter()
+            .map(|(key, map)| Row::from_hashmap(key, map, &field_set))
+            .collect();
+        Ok(rows)
+    }
 }

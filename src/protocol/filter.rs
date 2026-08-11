@@ -407,6 +407,8 @@ fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
     // 安全防护（Bug 8）：$in/$nin/$all 数组元素上限，防止 50 万元素的
     // 巨大数组导致内存/CPU 耗尽（每个元素都要与每行做 eq_json 比较）。
     const MAX_IN_LIST_ITEMS: usize = 10_000;
+    // 🟠-17.21：$regex 模式最大长度（字符数），防止超长正则 DoS。
+    const MAX_REGEX_LEN: usize = 256;
     match op_key {
         "$in" => match op.as_array() {
             Some(arr) if arr.len() <= MAX_IN_LIST_ITEMS => FilterOp::In(arr.clone()),
@@ -448,7 +450,38 @@ fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
             None => mismatch(),
         },
         "$regex" => match op.as_str() {
-            Some(s) => FilterOp::Regex(s.to_string()),
+            // 🟠-17.21 修复：parse 时 dry-run 编译正则 + 限制最大长度，防止 ReDoS。
+            // 原先不校验：恶意模式（catastrophic backtracking 如 `((((((.*)*)*)*)*)*)*x`）
+            // 可导致 CPU 耗尽/栈溢出。eval 路径（pks_backend/utils/filter.rs）已用
+            // RegexBuilder 设 size_limit/dfa_size_limit 防编译期状态爆炸，但 parse 期
+            // 不校验意味着编译错误只在 eval 时静默返回"不匹配"（无诊断）。
+            // 现在提前 dry-run 编译：失败或超长 → 降级为 Eq(Null)（永不匹配，安全默认）。
+            Some(s) if s.len() <= MAX_REGEX_LEN => {
+                use regex::RegexBuilder;
+                match RegexBuilder::new(s)
+                    .size_limit(10 * 1024 * 1024)
+                    .dfa_size_limit(10 * 1024 * 1024)
+                    .build()
+                {
+                    Ok(_) => FilterOp::Regex(s.to_string()),
+                    Err(e) => {
+                        tracing::warn!(
+                            pattern = s,
+                            error = %e,
+                            "$regex 模式编译失败，降级为 Eq(Null)（永不匹配）"
+                        );
+                        mismatch()
+                    }
+                }
+            }
+            Some(s) => {
+                tracing::warn!(
+                    len = s.len(),
+                    "$regex 模式过长（max {} 字符），降级为 Eq(Null)（永不匹配）",
+                    MAX_REGEX_LEN
+                );
+                mismatch()
+            }
             None => mismatch(),
         },
         "$contains" => match op.as_str() {

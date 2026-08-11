@@ -269,13 +269,28 @@ impl GpuContext {
     pub(crate) fn upload_buffer_u32(&self, buf: vk::Buffer, data: &[u32]) -> Result<(), String> {
         let raw = buf.as_raw();
         let data_bytes = std::mem::size_of_val(data) as u64;
-        // 池化复用：buffer 已绑定 memory 时直接 map 写入，零分配开销
+        // 🟠-18.143: 池化复用路径用 buffer_size map（create_buffer 时已记录容量）做轻量检查，
+        // 避免 driver round-trip；首次路径仍走 get_buffer_memory_requirements。
         let existing = self.buffer_mem.read().get(&raw).copied();
         let memory = if let Some(m) = existing {
+            let cap = self.buffer_size.read().get(&raw).copied().unwrap_or(0);
+            if data_bytes > cap {
+                return Err(format!(
+                    "upload_buffer_u32 data size {} exceeds pooled buffer capacity {}",
+                    data_bytes, cap
+                ));
+            }
             m
         } else {
-            // 首次：分配并绑定 HOST_VISIBLE|HOST_COHERENT 内存
             let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+            if data_bytes > mem_reqs.size {
+                return Err(format!(
+                    "upload_buffer_u32 data size {} bytes exceeds buffer capacity {} bytes ({} elements)",
+                    data_bytes,
+                    mem_reqs.size,
+                    mem_reqs.size / std::mem::size_of::<u32>() as u64
+                ));
+            }
             let mem_type = self
                 .find_memory_type(
                     mem_reqs.memory_type_bits,

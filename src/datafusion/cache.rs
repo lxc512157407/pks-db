@@ -28,6 +28,9 @@ use sqlparser::ast::Statement;
 pub const DEFAULT_TTL_SECS: u64 = 300;
 /// 默认最大条目数。
 pub const DEFAULT_MAX_ENTRIES: u64 = 1024;
+/// 🟡-17a.3：每张表反查映射 Vec 的最大长度（防止高频查询变化下无限增长）。
+/// 超出后丢弃最旧条目（FIFO 语义，Phase 3 将改为按表失效时按需清理）。
+pub const MAX_TABLE_KEYS_PER_TABLE: usize = 50_000;
 
 /// 缓存命中/未命中统计（观测用）。
 #[derive(Debug, Default, Clone, Copy)]
@@ -96,7 +99,14 @@ impl DataFusionCache {
         self.execution.insert(sql.to_string(), batches);
         if let Ok(mut map) = self.table_keys.write() {
             for t in tables {
-                map.entry(t.clone()).or_default().push(sql.to_string());
+                // 🟡-17a.3：Vec 加上限，超出丢弃最旧（与 moka 的 LRU 语义一致，
+                // 且最旧的 SQL 大概率已从 execution 缓存淘汰，反查映射失去意义）。
+                let keys = map.entry(t.clone()).or_default();
+                keys.push(sql.to_string());
+                if keys.len() > MAX_TABLE_KEYS_PER_TABLE {
+                    let drop_n = keys.len() - MAX_TABLE_KEYS_PER_TABLE;
+                    keys.drain(0..drop_n);
+                }
             }
         }
     }

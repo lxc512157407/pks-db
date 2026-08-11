@@ -102,6 +102,9 @@ pub fn save_vectors(
     w.write_all(&usize_to_u32("vector count", vectors.len())?.to_le_bytes())?;
     write_vector_rows(&mut w, vectors)?;
     w.flush()?;
+    // 🟠-18.124: flush 后 sync_all 确保 magic+header+data 全部落盘，
+    // 避免崩溃后 .hnsw 只有部分数据（如 magic+部分头）导致恢复失败。
+    w.get_mut().sync_all()?;
     Ok(())
 }
 
@@ -120,6 +123,8 @@ pub fn save_vectors_with_config(
     w.write_all(&usize_to_u32("vector count", vectors.len())?.to_le_bytes())?;
     write_vector_rows(&mut w, vectors)?;
     w.flush()?;
+    // 🟠-18.124: flush 后 sync_all 确保 magic+config+向量数据全部落盘。
+    w.get_mut().sync_all()?;
     Ok(())
 }
 

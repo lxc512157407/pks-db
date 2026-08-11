@@ -95,13 +95,18 @@ impl PerformanceMetrics {
             .record_latency(std::time::Duration::from_micros(latency_us));
     }
 
-    /// 记录缓存访问
-    pub fn record_cache_hit(&self, _cache_type: &str, hit: bool) {
+    /// 记录缓存访问。
+    ///
+    /// 🟡-17b.3 说明：当前实现按**全局**聚合 cache hit/miss（所有缓存类型共享计数器），
+    /// 不区分 plan/result/filter 等类型。`cache_type` 参数仅用于 trace 级日志观测——
+    /// 如需按类型分别观测命中率，需扩展 `PerformanceMetrics` 增加按类型的 AtomicU64。
+    pub fn record_cache_hit(&self, cache_type: &str, hit: bool) {
         if hit {
             self.cache_hits.fetch_add(1, Ordering::Relaxed);
         } else {
             self.cache_misses.fetch_add(1, Ordering::Relaxed);
         }
+        tracing::trace!(cache_type, hit, "cache access");
     }
 
     /// 获取延迟直方图的 Prometheus bucket 计数（供 /metrics 导出）

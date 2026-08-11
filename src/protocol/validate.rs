@@ -6,9 +6,9 @@ use super::request::DsqpRequest;
 
 /// VAL1 修复：绝对上限，即使调用方误传 u64::MAX 也能限制。
 ///
-/// 单次查询返回 100 万条记录已足以覆盖所有合理场景；
-/// 超过此值几乎必然是调用方错误或恶意请求。
-pub const ABSOLUTE_MAX_LIMIT: u64 = 1_000_000;
+/// ⚪-18.109: 从 1,000,000 降到 100,000——降低单请求 DoS 放大因子。
+/// 10 万行仍覆盖合理批量场景，同时把最坏情况内存/带宽消耗降 10 倍。
+pub const ABSOLUTE_MAX_LIMIT: u64 = 100_000;
 
 /// VAL1：带默认限值的校验入口（推荐使用）。
 ///
@@ -220,6 +220,60 @@ pub(crate) fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
                 if s.starts_with('.') && s != "." && s != ".." {
                     return Err(crate::error::PksError::ValidationError(format!(
                         "backup_path contains hidden file component '{}': {}",
+                        s, path
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 🟠-18.104: 校验目录路径（backup/restore 端点用）。
+/// 拒绝 `..` / null 字节 / 绝对路径 / Windows 盘符前缀 / 隐藏文件。
+/// 与 `validate_backup_path` 区别：不强求 `.pksb` 扩展名（目录可含多文件）。
+pub(crate) fn validate_dir_path(path: &str) -> crate::error::PksResult<()> {
+    if path.is_empty() {
+        return Err(crate::error::PksError::ValidationError(
+            "dir path is empty".into(),
+        ));
+    }
+    if path.contains('\0') {
+        return Err(crate::error::PksError::ValidationError(
+            "dir path contains null byte".into(),
+        ));
+    }
+    let path_obj = std::path::Path::new(path);
+    for component in path_obj.components() {
+        use std::path::Component;
+        match component {
+            Component::ParentDir => {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "dir path contains '..' (path traversal forbidden): {}",
+                    path
+                )));
+            }
+            Component::RootDir => {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "dir path must be relative (absolute path forbidden): {}",
+                    path
+                )));
+            }
+            Component::Prefix(_) => {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "dir path contains drive prefix (forbidden): {}",
+                    path
+                )));
+            }
+            _ => {}
+        }
+    }
+    for component in path_obj.components() {
+        if let std::path::Component::Normal(os_str) = component {
+            if let Some(s) = os_str.to_str() {
+                if s.starts_with('.') && s != "." && s != ".." {
+                    return Err(crate::error::PksError::ValidationError(format!(
+                        "dir path contains hidden component '{}': {}",
                         s, path
                     )));
                 }

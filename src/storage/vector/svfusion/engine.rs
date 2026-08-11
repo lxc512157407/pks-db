@@ -135,7 +135,7 @@ impl SVFusionEngine {
         match device {
             Device::Gpu => self.batch_distance_gpu(query, candidates),
             Device::Cpu => self.batch_distance_cpu(query, candidates, metric),
-            Device::Disk => self.batch_distance_disk(query, candidates),
+            Device::Disk => self.batch_distance_disk(query, candidates, metric),
         }
     }
 
@@ -208,6 +208,7 @@ impl SVFusionEngine {
         &mut self,
         query: &[f32],
         candidates: &[VectorId],
+        metric: DistanceMetric,
     ) -> Vec<(VectorId, f32)> {
         self.data.stats.disk_prefetch_count += candidates.len();
 
@@ -228,13 +229,9 @@ impl SVFusionEngine {
                     .or_else(|| self.data.vectors.get(&id).cloned());
 
                 if let Some(v) = vector_opt {
-                    // 距离计算（L2 范数）
-                    let mut dist = 0.0f32;
-                    for (q, vv) in query.iter().zip(v.iter()) {
-                        let d = *q - *vv;
-                        dist += d * d;
-                    }
-                    results.push((id, dist.sqrt()));
+                    // 🟠-18.59 修复：原实现硬编码 L2，忽略配置的 metric。
+                    // 改用通用 distance() 调度器（与 CPU 路径一致）。
+                    results.push((id, distance(query, &v, metric)));
                 }
             }
         }
@@ -312,8 +309,18 @@ impl SVFusionEngine {
         // SVF1 修复：移除仅用于 debug 日志的 PipelineTask 创建，消除无意义的 Vec clone 开销
         let start = std::time::Instant::now();
 
-        // Stage 1: Preprocess（查询归一化）
-        let processed_query = self.preprocess(query);
+        // Stage 1: Preprocess
+        // 🟠-18.59 修复：原实现无条件 L2 归一化查询向量，但存储向量保持原始幅度——
+        // 非对称归一化破坏 L2 和 InnerProduct 距离。Cosine 本身在 distance() 中已尺度无关，
+        // 归一化查询是冗余的。移除预处理中的归一化，直接使用原始查询向量。
+        let processed_query: Vec<f32> = {
+            // 仅做 NaN/Inf 防护（与 preprocess 的健康检查对齐），不做归一化
+            if query.iter().any(|x| !x.is_finite()) {
+                vec![0.0f32; query.len()]
+            } else {
+                query.to_vec()
+            }
+        };
         tracing::debug!(
             stage = "Preprocess",
             query_dim = processed_query.len(),

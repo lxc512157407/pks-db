@@ -33,7 +33,8 @@ mod delete;
 #[cfg(feature = "vector-search")]
 mod diskann_ops;
 mod dispatch;
-// mod dispatch_optimized; // 🔴 暂时禁用：未完成的性能优化版本，有编译错误
+// 🟡-18.16：dispatch_optimized.rs 已删除（未完成性能优化版本，有编译错误 + 调试残留）。
+// mod dispatch_optimized;
 mod dispatch_guard;
 mod dispatch_post;
 mod dispatch_validate;

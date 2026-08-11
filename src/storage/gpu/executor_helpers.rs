@@ -24,7 +24,8 @@ pub(super) fn apply_column_filter_str(
         FilterOp::Ne(t) => filter_str_ne(bitmap, values, t),
         FilterOp::In(targets) => filter_str_in(bitmap, values, targets),
         _ => {
-            // 对于范围操作（Gt/Ge/Lt/Le/Range），字符串列退化为字典序比较
+            // 🟠-18.148: 字符串列的范围操作（Gt/Ge/Lt/Le/Range）使用 `filter_value_to_f64` 的哈希值进行比较。
+            // 哈希值无字典序语义，范围比较结果无意义。Eq/Ne/In 在上一分支已做精确字符串比较。
             apply_column_filter(bitmap, col, row_count);
         }
     }

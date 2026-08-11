@@ -4,6 +4,8 @@
 use super::super::format;
 use super::{EngineResult, PksEngine};
 use crate::storage::secure_record::provider_utils::clear_encrypted_tag;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tracing::warn;
 
 impl PksEngine {
     /// 零拷贝快速路径：从 slice 中解析 VLog 引用并读取值
@@ -117,6 +119,65 @@ impl PksEngine {
         Ok(Some(value))
     }
 
+    /// 读取 payload 末尾的 expires_at 字段（TTL 检查用）
+    ///
+    /// 布局：
+    ///   Insert:    [tag:1][ns_id:2][key_len:2][key][value_len:4][value][expires_at:8]
+    ///   VLogInsert: [tag:1][ns_id:2][key_len:2][key][vlog_seg:2][vlog_off:4][vlog_len:4][expires_at:8]
+    fn read_expires_at(
+        &self,
+        payload_offset: u64,
+        key_len: usize,
+        record_type: u8,
+    ) -> EngineResult<u64> {
+        let header_size = 1 + 2 + 2;
+        let expires_at_offset = if record_type == format::TAG_VLOG_INSERT {
+            payload_offset + header_size as u64 + key_len as u64 + 10
+        } else {
+            let value_len_offset = header_size + key_len;
+            let value_len_buf = self
+                .regions
+                .read_at(payload_offset + value_len_offset as u64, 4)?;
+            let value_len = u32::from_le_bytes(value_len_buf.as_slice().try_into().unwrap()) as usize;
+            payload_offset + value_len_offset as u64 + 4 + value_len as u64
+        };
+        let buf = self.regions.read_at(expires_at_offset, 8)?;
+        Ok(u64::from_le_bytes(buf.as_slice().try_into().unwrap()))
+    }
+
+    /// 🟡-18.43: 校验记录是否未过期。
+    ///
+    /// I/O 失败或 expires_at==0 视为"未过期"（当前生产均传 0）。
+    /// 明确过期返回 `Ok(false)`，调用方应将该记录视为不存在。
+    fn check_not_expired(
+        &self,
+        payload_offset: u64,
+        key_len: usize,
+        record_type: u8,
+        expected_ns: u16,
+    ) -> EngineResult<bool> {
+        let expires_at = match self.read_expires_at(payload_offset, key_len, record_type) {
+            Ok(e) => e,
+            Err(_) => return Ok(true), // I/O 失败：无法确认过期，保留 value
+        };
+        if expires_at > 0 {
+            let now_ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(u64::MAX); // 时间异常：保守视为未过期
+            if now_ts >= expires_at {
+                warn!(
+                    offset = payload_offset,
+                    ns = expected_ns,
+                    expired_at = expires_at,
+                    "read_value_*: record expired"
+                );
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// 读取指定偏移处的值（零拷贝快速路径 + 回退路径）
     #[inline]
     pub fn read_value_at(
@@ -126,6 +187,8 @@ impl PksEngine {
     ) -> EngineResult<Option<Vec<u8>>> {
         let header_size = 1 + 2 + 2;
         let initial_read = header_size + 256 + 4 + 4096;
+        // 🟡-18.43: capture record_type + key_len 供 TTL check 使用
+        let mut ttl_meta: Option<(u8, usize)> = None;
         let result = self
             .regions
             .read_zero_copy(payload_offset, initial_read, |slice| {
@@ -137,17 +200,27 @@ impl PksEngine {
                     return None;
                 }
                 let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
-                if record_type == format::TAG_VLOG_INSERT {
-                    return self.zero_copy_vlog_value(slice, header_size, key_len);
+                let raw = if record_type == format::TAG_VLOG_INSERT {
+                    self.zero_copy_vlog_value(slice, header_size, key_len)
+                } else if record_type == format::TAG_INSERT {
+                    self.zero_copy_inline_value(slice, header_size, key_len)
+                } else {
+                    None
+                };
+                if raw.is_some() {
+                    ttl_meta = Some((record_type, key_len));
                 }
-                if record_type != format::TAG_INSERT {
-                    return None;
-                }
-                self.zero_copy_inline_value(slice, header_size, key_len)
+                raw
             })
             .ok()
             .flatten();
         if let Some(value) = result {
+            // 🟡-18.43 TTL check
+            if let Some((record_type, key_len)) = ttl_meta {
+                if !self.check_not_expired(payload_offset, key_len, record_type, expected_ns)? {
+                    return Ok(None);
+                }
+            }
             return Ok(value);
         }
         self.read_value_fallback(payload_offset, header_size, expected_ns)
@@ -160,6 +233,8 @@ impl PksEngine {
     /// 与零拷贝路径保持一致：fallback 也必须校验 ns_id，否则当零拷贝因 ns_id 不匹配
     /// 返回 None 触发 fallback 时，fallback 会无视 ns 边界返回其他命名空间的数据，
     /// 构成跨命名空间数据泄露。
+    ///
+    /// 🟡-18.43 TTL：成功读取 value 后校验 expires_at，已过期返回 `Ok(None)`。
     pub(super) fn read_value_fallback(
         &self,
         payload_offset: u64,
@@ -174,12 +249,30 @@ impl PksEngine {
         let record_type = clear_encrypted_tag(header[0]);
         if record_type == format::TAG_VLOG_INSERT {
             let key_len = u16::from_le_bytes([header[3], header[4]]) as usize;
-            return self.fallback_vlog_value(payload_offset, header_size, key_len);
+            let value = self.fallback_vlog_value(payload_offset, header_size, key_len)?;
+            let value = match value {
+                Some(v) => v,
+                None => return Ok(None),
+            };
+            // 🟡-18.43 TTL check
+            if !self.check_not_expired(payload_offset, key_len, record_type, expected_ns)? {
+                return Ok(None);
+            }
+            return Ok(Some(value));
         }
         if record_type != format::TAG_INSERT {
             return Ok(None);
         }
         let key_len = u16::from_le_bytes([header[3], header[4]]) as usize;
-        self.fallback_inline_value(payload_offset, header_size, key_len)
+        let value = self.fallback_inline_value(payload_offset, header_size, key_len)?;
+        let value = match value {
+            Some(v) => v,
+            None => return Ok(None),
+        };
+        // 🟡-18.43 TTL check
+        if !self.check_not_expired(payload_offset, key_len, record_type, expected_ns)? {
+            return Ok(None);
+        }
+        Ok(Some(value))
     }
 }

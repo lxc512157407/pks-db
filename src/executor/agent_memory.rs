@@ -100,13 +100,19 @@ impl DsqpExecutor {
             .and_then(|v| v.as_f64())
             .unwrap_or(0.5) as f32;
 
-        let mem =
+        // 创建 MemoryEntry（推进全局 MEMORY_ID 计数器，用于记忆去重/身份）。
+        // 🟠-18.8: mem.id 不再用作存储 key（改用 per-table next_auto_id），
+        // 保留 create_memory 调用以维持全局计数器语义。
+        let _mem =
             agent_memory::create_memory(&content, memory_type.clone(), importance, req.data_map());
 
         // 🟡-2: per-table auto_id（替代全局 AUTO_ID）
         let key = self.next_auto_id(&req.table) as i64;
         let mut values = HashMap::new();
-        values.insert("id".into(), json!(mem.id));
+        // 🟠-18.8 修复：id 字段必须等于存储 key，否则 execute_forget 按 id 调
+        // storage.delete(table, id) 永远命中不到（原写 mem.id——全局计数器，与 per-table key 不同）。
+        // mem.id 保留在 MemoryEntry 内部用于全局记忆身份，不作为物理定位键。
+        values.insert("id".into(), json!(key));
         values.insert("content".into(), json!(content));
         values.insert(
             "memory_type".into(),

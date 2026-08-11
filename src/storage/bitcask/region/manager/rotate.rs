@@ -85,6 +85,10 @@ impl RegionManager {
             }
             regions.insert(next_region, next_journal);
         }
+        // 🟠-18.41 已知风险：regions.insert 成功后 metas.insert 在分离的 write lock scope 中。
+        // 若 panic 发生在两步之间，active_region 仍是旧 region，
+        // 但新 region 已存在于 regions map 而无对应 meta → 恢复/查询时不一致。
+        // 当前假设：rotate 极短且 production panic 极罕见；修复需重构为 prepare-then-commit。
         {
             let mut metas = self.metas.write();
             if let Some(meta) = metas.get_mut(&region_id) {

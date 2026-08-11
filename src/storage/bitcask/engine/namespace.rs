@@ -10,7 +10,7 @@ const LIVE_KEY_SHARDS: usize = 256;
 /// Shared-nothing 分片 live_keys 集合
 ///
 /// 替代原有的 `RwLock<HashSet<Vec<u8>>>` 全局锁。
-/// 按 key 哈希分配到 64 个分片，不同 key 的写入互不阻塞，
+/// 按 key 哈希分配到 256 个分片（与 LIVE_KEY_SHARDS 对齐），不同 key 的写入互不阻塞，
 /// 消除多线程写入路径的全局串行点。
 pub(crate) struct ShardedKeySet {
     shards: Vec<RwLock<HashSet<Vec<u8>>>>,

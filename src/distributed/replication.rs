@@ -1165,6 +1165,15 @@ impl ReplicationCoordinator {
                             );
                             if let Err(e) = store.lock().truncate(entry.index) {
                                 tracing::error!(error = %e, "截断分叉日志失败");
+                                // 🟠-17.9 修复：truncate 失败时拒绝本次 AppendEntries。
+                                // 原实现只 break 循环但继续 persist_entries+apply——新条目
+                                // 追加到未被截断的旧分叉后缀之上→日志破裂。
+                                return AppendEntriesResponse {
+                                    shard_id: request.shard_id,
+                                    term: self.inner.lock().current_term,
+                                    success: false,
+                                    match_index: 0,
+                                };
                             }
                             break; // truncate 已删掉该 index 及之后全部
                         }

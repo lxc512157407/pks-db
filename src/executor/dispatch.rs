@@ -120,6 +120,22 @@ impl DsqpExecutor {
         // M2: 国密加密守卫提取为独立方法
         self.crypto_pre_check(req)?;
 
+        // PITR 时间旅行：FOR SYSTEM_TIME AS OF 经 PksDialect 解析 → router 注入 as_of。
+        // 检测到 as_of 时走 WAL 回放（pitr_scan_as_of），不读当前态。仅 Select。
+        if let Some(lsn) = req.as_of {
+            if req.operation != DsqpOperation::Select {
+                return Err(crate::error::PksError::Internal(
+                    "AS OF only supports Select operation".into(),
+                ));
+            }
+            let result = self.execute_pitr_select(req, lsn);
+            // PITR 分支提前 return，须手动补 on_access（与正常路径对齐，凡到即记）。
+            // sentinel 不替换为结果（PITR 已跳过幂等缓存，见 check_idempotency_and_cache），
+            // 由 RAII guard 清理 pending 占位。
+            self.record_on_access(req, &result);
+            return result;
+        }
+
         // 缓存中毒防护（Phase 2）：Select 在读存储前捕获当前表版本号，put 缓存时
         // 校验——若期间有写提交使版本前进，则放弃缓存写入（结果可能过期，写丢失
         // 比中毒安全）。非 Select 操作无需 fencing。
@@ -138,6 +154,15 @@ impl DsqpExecutor {
 
         // 🔴-17.6/18.116 修复：HookRegistry on_access 记录最终结果（成功/失败）。
         // 与 before_gate 配对，使 AccessLogHook 等在非分布式模式下也能生效。
+        self.record_on_access(req, &result);
+
+        result
+    }
+
+    /// 🔴-17.6/18.116：on_access 钩子记录（凡到即记，含 PITR 读）。
+    /// 提取为独立方法，供 execute_dispatch 正常路径与 execute_pitr_select 共用，
+    /// 避免历史快照查询漏记访问日志（违反 AGENTS.md"凡到即记"）。
+    fn record_on_access(&self, req: &DsqpRequest, result: &PksResult<DsqpResponse>) {
         if let Some(reg) = self.hook_registry.as_ref() {
             let principal = crate::auth::principal_context::current();
             let access_ctx = crate::hooks::AccessCtx {
@@ -147,14 +172,12 @@ impl DsqpExecutor {
                 ip: None,
                 principal_id: principal.as_ref().map(|p| p.id.clone()),
             };
-            let access_result = match &result {
+            let access_result = match result {
                 Ok(_) => crate::hooks::AccessResult::Success,
                 Err(_) => crate::hooks::AccessResult::Denied,
             };
             reg.run_on_access(&access_ctx, access_result);
         }
-
-        result
     }
 
     /// Plan 10 M2：记录查询指标（成功/失败 + 延迟 + 查询类型）。
@@ -181,8 +204,31 @@ impl DsqpExecutor {
 
     // ─── 前置处理 ───
 
+    /// PITR 时间旅行 Select：WAL 回放到 `as_of` LSN，返回该时刻表状态。
+    ///
+    /// 不走当前态 scan、不取表读锁、不合并 OCC 工作集（历史快照与未提交写语义冲突——
+    /// PITR 读的是"已落盘的过去"，工作集是"未落盘的现在"）。WHERE 过滤在此显式做
+    /// （存储层 `pitr_scan_as_of` 返回全量行不过滤），后处理（排序/投影/分页）复用
+    /// [`super::select::DsqpExecutor::post_process_select`]，保证与普通 Select 输出一致。
+    fn execute_pitr_select(&self, req: &DsqpRequest, lsn: u64) -> PksResult<DsqpResponse> {
+        let rows = self.storage.pitr_scan_as_of(&req.table, lsn)?;
+        let filters = self.extract_table_filters(&req.filters, &req.table)?;
+        let rows = if filters.is_empty() {
+            rows
+        } else {
+            crate::storage::pks_backend::utils::filter::filter_rows(rows, &filters)
+        };
+        Ok(self.post_process_select(rows, req, true))
+    }
+
     /// 幂等检查 + 模式缓存检查 + 结果缓存查询
     fn check_idempotency_and_cache(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
+        // PITR 时间旅行（AS OF）：历史快照语义，绝不能命中/写入当前态缓存。
+        // fingerprint 不含 as_of，若不短路，PITR 查询会命中相同 (op=Select, table,
+        // filters, fields) 的普通 Select 缓存，错误返回当前态数据。故跳过全部缓存。
+        if req.as_of.is_some() {
+            return Ok(None);
+        }
         // 幂等检查（C1：moka IdempotencyCache，有界 + TTL + LRU）
         if let Some(ref key) = req.idempotency_key {
             // check_or_reserve 原子检查 + 预占 pending sentinel：

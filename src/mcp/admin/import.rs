@@ -86,6 +86,9 @@ where
                 .to_string()
         });
 
+    // 🟡-18.109: body 大小限制——防止 OOM/磁盘耗尽 DoS（对齐 DSQP MAX_DATA_SIZE=16MB）
+    const MAX_UPLOAD_SIZE: usize = 100 * 1024 * 1024; // 100MB
+
     // 读取原始字节
     let bytes = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
@@ -96,6 +99,16 @@ where
             ))
         }
     };
+    if bytes.len() > MAX_UPLOAD_SIZE {
+        return Ok(json_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &err(&format!(
+                "Upload size {} exceeds max {} bytes",
+                bytes.len(),
+                MAX_UPLOAD_SIZE
+            )),
+        ));
+    }
 
     // 构建临时路径：/tmp/upload_{timestamp}_{rand}.{ext}
     let ext = std::path::Path::new(&filename)
@@ -2077,7 +2090,8 @@ fn audit_import(
     filters.insert("format".into(), json!(format));
     filters.insert("write_mode".into(), json!(write_mode));
 
-    let _ = server.db.executor.audit_manager.audit(
+    // 🟡-18.112: 审计写入失败不再静默吞——对齐 dispatch_post.rs 的 error 日志模式（保持 fail-open）
+    if let Err(e) = server.db.executor.audit_manager.audit(
         "migration-system",
         AuditInput {
             operation: "import",
@@ -2091,7 +2105,12 @@ fn audit_import(
             new_value: None,
             old_value: None,
         },
-    );
+    ) {
+        tracing::error!(
+            error = %e, table = target_table, source, rows,
+            "审计日志写入失败！import 操作已执行但未被记录（合规证据丢失）"
+        );
+    }
 }
 
 /// 记录本地化操作的审计日志（post-commit，容错模式）。
@@ -2107,7 +2126,8 @@ fn audit_localize(
     let mut filters = std::collections::HashMap::new();
     filters.insert("external_table".into(), json!(external_table));
 
-    let _ = server.db.executor.audit_manager.audit(
+    // 🟡-18.112: 审计写入失败不再静默吞——对齐 dispatch_post.rs 的 error 日志模式（保持 fail-open）
+    if let Err(e) = server.db.executor.audit_manager.audit(
         "migration-system",
         AuditInput {
             operation: "localize",
@@ -2121,7 +2141,12 @@ fn audit_localize(
             new_value: None,
             old_value: None,
         },
-    );
+    ) {
+        tracing::error!(
+            error = %e, table = pks_table, rows,
+            "审计日志写入失败！localize 操作已执行但未被记录（合规证据丢失）"
+        );
+    }
 }
 
 #[cfg(feature = "datafusion-integration")]

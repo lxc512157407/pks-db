@@ -111,7 +111,9 @@ impl super::PksEngine {
                     self.deliver_value_from_slice(slice, header_size, expected_ns, &ns, &mut f);
                 });
             if res.is_err() {
-                if let Ok(Some(value)) = self.read_value_at(offset, expected_ns) {
+                // 🟠-18.39: read_zero_copy 失败后 fallback 也失败→传播错误，不静默丢行
+                let value = self.read_value_at(offset, expected_ns)?;
+                if let Some(value) = value {
                     f(&value);
                 }
             }
@@ -152,7 +154,9 @@ impl super::PksEngine {
                 });
             // 零拷贝快速路径失败时回退到普通 I/O，与 for_each_value_direct 语义一致
             if res.is_err() {
-                if let Ok(Some(value)) = self.read_value_at(offset, expected_ns) {
+                // 🟠-18.39: read_zero_copy 失败后 fallback 也失败→传播错误，不静默丢行
+                let value = self.read_value_at(offset, expected_ns)?;
+                if let Some(value) = value {
                     f(&value);
                 }
             }

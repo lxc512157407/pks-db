@@ -7,6 +7,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use tracing::warn;
 
 /// 写文件并 fsync 数据到磁盘。
 ///
@@ -59,7 +60,9 @@ pub fn pks_atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     // fsync 父目录（Windows 上 File::sync_all 对目录是 no-op, Linux 上保证 rename 持久）
     if let Some(parent) = path.parent() {
         if let Ok(dir) = File::open(parent) {
-            let _ = dir.sync_all();
+            if let Err(e) = dir.sync_all() {
+                tracing::warn!(parent = %parent.display(), error = ?e, "🟠-18.125 父目录 fsync 失败，rename 持久性在 Linux 上不受保证");
+            }
         }
     }
     Ok(())
@@ -96,7 +99,9 @@ where
     // fsync 父目录（Windows 上对目录是 no-op，Linux 上保证 rename 持久）
     if let Some(parent) = path.parent() {
         if let Ok(dir) = File::open(parent) {
-            let _ = dir.sync_all();
+            if let Err(e) = dir.sync_all() {
+                tracing::warn!(parent = %parent.display(), error = ?e, "🟠-18.125 父目录 fsync 失败，rename 持久性在 Linux 上不受保证");
+            }
         }
     }
     Ok(())

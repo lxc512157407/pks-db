@@ -89,6 +89,9 @@ impl CrackIvfIndex {
             return;
         }
 
+        // 🟠-18.62: 重新 insert 同 id 时，先从旧分区 members 移除，防止该 id
+        // 在多个分区中被重复评分 + centroid 计数虚高
+        let previous_pid = self.find_partition_of(id);
         self.vectors.insert(id, vector);
 
         if !self.initialized {
@@ -109,10 +112,24 @@ impl CrackIvfIndex {
                 None => return, // 刚插入的向量不在 HashMap 中，不应发生
             };
             let cid = self.nearest_partition(vector_ref);
+            // 🟠-18.62: 若 id 已在其他分区，先从旧分区移除
+            if let Some(old_pid) = previous_pid {
+                if old_pid != cid {
+                    self.partitions[old_pid].members.retain(|&m| m != id);
+                    self.update_centroid(old_pid);
+                }
+            }
             self.partitions[cid].members.push(id);
             // 更新中心
             self.update_centroid(cid);
         }
+    }
+
+    /// 🟠-18.62: 查找 id 当前所属的分区（用于 re-insert 时清理旧成员）
+    fn find_partition_of(&self, id: VectorId) -> Option<usize> {
+        self.partitions
+            .iter()
+            .position(|p| p.members.contains(&id))
     }
 
     /// 返回已插入向量数量

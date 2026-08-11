@@ -17,11 +17,20 @@ impl HnswIndex {
     /// 使用 Heuristic neighbor selection 提升邻居多样性。
     pub fn insert(&mut self, id: VectorId, vector: Vec<f32>) {
         if vector.len() != self.config.dim {
+            // 🟠-18.60: 维度不匹配不再静默丢弃——记 warn 让运维可感知
+            tracing::warn!(
+                id = ?id,
+                got = vector.len(),
+                expected = self.config.dim,
+                "HNSW insert 被拒：维度不匹配"
+            );
             return;
         }
         // 🔴-2 审计（已修复 46164344）：同 store/core.rs 同名修复。
         // NaN/Inf 毒化召回率，见该处注释。
         if vector.iter().any(|x| !x.is_finite()) {
+            // 🟠-18.60: NaN/Inf 不再静默丢弃——记 warn 让运维可感知
+            tracing::warn!(id = ?id, "HNSW insert 被拒：向量含 NaN/Inf");
             return;
         }
 

@@ -105,7 +105,17 @@ pub(crate) fn parse_value_to_json(
         row_to_json(&row)
     } else {
         // 回退：尝试 JSON 解析（适用于遗留 JSON 格式或原始数据）
-        serde_json::from_slice::<serde_json::Value>(value).ok()
+        // 🟡-18.45 修复：所有解码分支失败时记录 warn——原实现静默返回 None，
+        // 调用方（build_sorted_indexes）跳过 ZoneMap 更新，导致数值范围查询误剪枝→漏行。
+        let result = serde_json::from_slice::<serde_json::Value>(value).ok();
+        if result.is_none() {
+            tracing::warn!(
+                value_len = value.len(),
+                first_byte = value.first().copied(),
+                "parse_value_to_json: 所有格式解码失败，该行将从 ZoneMap 排除（范围查询可能漏行）"
+            );
+        }
+        result
     }
 }
 

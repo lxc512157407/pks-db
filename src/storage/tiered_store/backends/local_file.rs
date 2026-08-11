@@ -101,6 +101,15 @@ impl BlockPersistence for LocalFileBlockPersistence {
         f.sync_all().map_err(|e| format!("fsync: {e}"))?;
         drop(f);
         fs::rename(&tmp, &path).map_err(|e| format!("rename: {e}"))?;
+        // 🟠-17.16 修复：rename 后 fsync 父目录 metadata。
+        // POSIX（ext4/xfs data=ordered）要求 rename 后父目录 metadata 落盘，否则
+        // crash 后 rename 丢失 → 冷块消失。Windows 上 sync_all 对目录是 no-op 但无害。
+        // pks_atomic_write_stream（io_util.rs:97-101）已有此步骤，本路径原先缺失。
+        if let Some(parent) = path.parent() {
+            if let Ok(dir) = fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
+        }
 
         self.index
             .write()

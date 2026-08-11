@@ -482,6 +482,22 @@ pub trait StorageBackend: Send + Sync {
         0
     }
 
+    /// PITR 时间旅行扫描：回放 WAL 到 `as_of_lsn`（含），返回 `table` 在该 LSN 时刻的状态。
+    ///
+    /// 语义（AS OF）：只回放 `entry.lsn <= as_of_lsn` 的记录，按 Insert/Update/Delete
+    /// 重建目标表在那一刻的完整行集合。供 `SELECT ... AS OF LSN <n>` 使用。
+    ///
+    /// 默认不支持（返回 Err）；具体后端按需 override。WAL 未启用时也返回 Err。
+    fn pitr_scan_as_of(
+        &self,
+        _table: &str,
+        _as_of_lsn: u64,
+    ) -> crate::error::PksResult<Vec<Row>> {
+        Err(crate::error::PksError::Internal(
+            "PITR AS OF not supported by this backend".into(),
+        ))
+    }
+
     /// 事务操作
     fn begin(&self, txn_id: &str) -> crate::error::PksResult<Transaction>;
     fn commit(&self, txn_id: &str) -> crate::error::PksResult<()>;

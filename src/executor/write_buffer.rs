@@ -36,10 +36,13 @@ pub enum PendingWrite {
         key: i64,
         values: HashMap<String, Value>,
     },
-    /// 更新已有行（部分字段覆盖）
+    /// 更新已有行（部分字段覆盖或整体替换）
     Update {
         key: i64,
         values: HashMap<String, Value>,
+        /// 🟡-17.24: put_mode=true 时 flush 用 replace 语义（整体替换），
+        /// false 时用 patch 语义（合并已有值）。
+        put_mode: bool,
     },
     /// 删除行
     Delete { key: i64 },
@@ -52,42 +55,23 @@ pub enum PendingWrite {
 /// `snapshot`：显式事务首次读某行时存入快照。后续读同 key 直接从快照取
 /// （防不可重复读）。值为 `None` 表示读时该行不存在。
 /// `pending`：该事务对此表的所有待写入操作（key 去重，后写覆盖先写）。
-/// `scanned`：该事务是否已全表扫描过此表。首次 scan 冻结行集（防幻读）。
+/// `scanned`：该事务是否已全表扫描过此表。首次 scan 冻结行集——后续 scan
+/// 从快照固定行集读取，实现**可重复读**（Repeatable Read）。
+///
+/// 🟠-18.7 修正：`scanned` 原注释声称"防幻读"（phantom prevention），但实际只
+/// 冻结已读行集（repeatable read），无法阻止新插入行（幻影行）出现。幻读防护
+/// 需要间隙锁/predicate lock，当前架构未实现。注释已修正为 repeatable read 语义。
 #[derive(Debug, Default)]
 pub struct TableWorkspace {
     /// 已读行快照：key → 读到的行（None=读时不存在）
     pub snapshot: HashMap<i64, Option<Row>>,
     /// 待写入缓冲：key → 最新操作
     pub pending: HashMap<i64, PendingWrite>,
-    /// 是否已全表扫描（首次 scan 冻结行集 → 防幻读）
+    /// 是否已全表扫描（首次 scan 冻结行集 → 可重复读；非防幻读）
     pub scanned: bool,
 }
 
 impl TableWorkspace {
-    /// 查询某 key 的可见值（read-your-writes + 快照隔离）。
-    ///
-    /// 优先级：pending（本事务的写）> snapshot（首次读快照）> None（未读过）。
-    ///
-    /// 返回 `Some(Some(row))` = 行存在；`Some(None)` = 行已删除或读时不存在；
-    /// `None` = 该 key 未在此事务中被读过（调用方应回退到存储读 + 建快照）。
-    pub fn visible_row(&self, key: i64) -> Option<Option<Row>> {
-        // 1. 先查 pending（本事务的写优先）
-        if let Some(write) = self.pending.get(&key) {
-            return Some(match write {
-                PendingWrite::Insert { values, .. } | PendingWrite::Update { values, .. } => {
-                    // 从 pending 构造 Row（需要调用方提供 field_names，此处只返回标记）
-                    // 实际行合并由 select.rs 的 merge 逻辑处理
-                    // 这里返回 None 表示"需要从 pending 合并"的信号
-                    // → 改为直接返回哨兵值，让调用方查 pending
-                    None // placeholder，实际 read 由上层 merge_pending_row 处理
-                }
-                PendingWrite::Delete { .. } => None, // 已删除
-            });
-        }
-        // 2. 查快照
-        self.snapshot.get(&key).cloned()
-    }
-
     /// 判断某 key 是否已被本事务删除（pending 中有 Delete）。
     pub fn is_deleted(&self, key: i64) -> bool {
         matches!(self.pending.get(&key), Some(PendingWrite::Delete { .. }))
@@ -161,6 +145,7 @@ mod tests {
             PendingWrite::Update {
                 key: 1,
                 values: HashMap::from([("balance".into(), Value::from(50))]),
+                put_mode: false,
             },
         );
 

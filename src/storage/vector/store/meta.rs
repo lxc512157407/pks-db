@@ -68,19 +68,15 @@ impl VectorStore {
         let results = match strategy {
             super::super::hybrid_optimizer::HybridStrategy::Pre => {
                 // pre-filter：先过滤出通过的 ID，再搜索
-                let allowed_ids: std::collections::HashSet<u64> = self
-                    .metadata
-                    .iter()
-                    .filter(|(id, meta_bytes)| filter(**id, meta_bytes))
-                    .map(|(id, _)| *id)
-                    .collect();
-
-                if allowed_ids.is_empty() {
-                    vec![]
-                } else {
-                    let id_filter = |id: u64| allowed_ids.contains(&id);
-                    self.router.search_filtered(query, k, id_filter)
-                }
+                // 🟠-18.58: 把 metadata 查找推入 search_filtered 的闭包——无 metadata 的
+                // 向量用空 bytes 调 filter，不再被静默排除。之前只遍历 self.metadata
+                // 构建 allowed_ids 导致无 metadata 向量永远不在集合中。
+                let metadata = &self.metadata;
+                let id_filter = |id: u64| {
+                    let meta_bytes = metadata.get(&id).map(|b| b.as_slice()).unwrap_or(&[]);
+                    filter(id, meta_bytes)
+                };
+                self.router.search_filtered(query, k, id_filter)
             }
             super::super::hybrid_optimizer::HybridStrategy::Post => {
                 // post-filter：先搜索再过滤（expansion 控制过扫描倍数）

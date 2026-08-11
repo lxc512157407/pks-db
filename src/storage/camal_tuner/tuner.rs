@@ -65,6 +65,16 @@ impl CamalTuner {
         }
     }
 
+    /// 🟠-18.10 修复：更新工作负载画像与成本权重，使后续 re-tune 基于最新参数而非陈旧快照。
+    ///
+    /// 原先 camal_ops 的 `or_insert_with` 只在首次创建时用请求参数，后续 retune 调用
+    /// 丢弃新 `wl`/`weights`，复用过时工作负载——产生错误的 GPU 阈值。
+    /// 保留 best_params/history（探索记忆），仅替换画像与权重。
+    pub fn reconfigure(&mut self, workload: WorkloadProfile, weights: CostWeights) {
+        self.workload = workload;
+        self.cost_model = CostModel::new(weights);
+    }
+
     /// 获取当前最优参数
     pub fn best_params(&self) -> &BitcaskParams {
         &self.best_params

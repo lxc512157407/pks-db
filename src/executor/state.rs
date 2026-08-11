@@ -837,6 +837,7 @@ impl DsqpExecutor {
         table: &str,
         key: i64,
         values: HashMap<String, Value>,
+        put_mode: bool,
     ) {
         let mut ws = self.txn_workspace.lock();
         let tw = ws
@@ -844,7 +845,7 @@ impl DsqpExecutor {
             .or_insert_with(|| super::write_buffer::TxnWorkspace::new());
         tw.table_mut(table)
             .pending
-            .insert(key, super::write_buffer::PendingWrite::Update { key, values });
+            .insert(key, super::write_buffer::PendingWrite::Update { key, values, put_mode });
     }
 
     /// 缓冲一条 Delete 到显式事务的工作集。

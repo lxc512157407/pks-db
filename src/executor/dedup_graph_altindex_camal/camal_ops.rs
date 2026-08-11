@@ -76,9 +76,12 @@ impl DsqpExecutor {
             .camal_tuners()
             .write()
             .map_err(|e| PksError::Internal(format!("获取 CAMAL 调优器锁失败: {}", e)))?;
+        // 🟠-18.10 修复：原 or_insert_with 只首次创建用请求参数，后续 retune 复用陈旧 profile。
+        // 改为：已存在则 reconfigure 更新 workload/weights（保留探索历史），不存在则新建。
         let tuner = tuners
             .entry(req.table.clone())
-            .or_insert_with(|| CamalTuner::new(wl.clone(), weights));
+            .and_modify(|t| t.reconfigure(wl.clone(), weights.clone()))
+            .or_insert_with(|| CamalTuner::new(wl.clone(), weights.clone()));
 
         let result = tuner.auto_tune(rounds);
         let best = tuner.best_params();

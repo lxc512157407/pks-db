@@ -548,8 +548,18 @@ impl PksDb {
         if !immutable.is_empty() {
             let storage = self.storage.clone();
             for t in &immutable {
-                let entity = crate::protocol::audit_table::audit_log_entity_def();
-                let _ = storage.create_table(&entity);
+                // 🟠-17a.1: 按表名动态取 entity def，而非硬编码 audit_log_entity_def()
+                let entity = match t.as_str() {
+                    "__audit_log" => crate::protocol::audit_table::audit_log_entity_def(),
+                    other => {
+                        tracing::warn!(table = other, "clear_all_schemas: 未知不可变系统表，跳过重建");
+                        continue;
+                    }
+                };
+                // 🟡-17a.2: create_table 失败不再静默吞
+                if let Err(e) = storage.create_table(&entity) {
+                    tracing::error!(error = %e, table = %t, "clear_all_schemas: 重建不可变系统表失败");
+                }
                 crate::entity::register_entity(
                     &self.entity_graph,
                     &self.relation_graph,

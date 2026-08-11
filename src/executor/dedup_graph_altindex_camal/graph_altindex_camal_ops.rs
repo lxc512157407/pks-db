@@ -113,6 +113,8 @@ impl DsqpExecutor {
             .map_err(|e| PksError::Internal(format!("获取 ALT 索引锁失败: {}", e)))?;
         let idx = indexes.get_or_create(&req.table, config);
 
+        // 🟡-18.15: 非法条目不再静默丢弃——统计 dropped 数写进响应，调用方可感知数据丢失
+        let mut dropped: u64 = 0;
         if let Some(entries) = req.data.get("entries").and_then(|v| v.as_array()) {
             const MAX_ENTRIES: usize = 100_000;
             if entries.len() > MAX_ENTRIES {
@@ -133,8 +135,20 @@ impl DsqpExecutor {
                     let v = map.get("value").and_then(|v| v.as_u64());
                     if let (Some(k), Some(v)) = (k, v) {
                         idx.insert(k, v as usize);
+                    } else {
+                        dropped += 1;
                     }
+                } else {
+                    dropped += 1;
                 }
+            }
+
+            if dropped > 0 {
+                tracing::warn!(
+                    table = %req.table,
+                    dropped,
+                    "alt_index_build: 部分条目因 key/value 类型不匹配被丢弃"
+                );
             }
         }
 
@@ -150,6 +164,7 @@ impl DsqpExecutor {
             data: vec![HashMap::from([
                 ("segments".into(), json!(stats.num_segments)),
                 ("keys".into(), json!(stats.num_keys)),
+                ("dropped".into(), json!(dropped)),
             ])],
             total: Some(1),
             operation: "alt_index_build".into(),

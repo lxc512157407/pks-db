@@ -86,6 +86,9 @@ pub async fn handle_sql_post(sql_request: SqlRequest, db: &Arc<PksDb>) -> SqlRes
 
     // ─── 跨请求事务控制语句（BEGIN/COMMIT/ROLLBACK）──────────────────────────
     // 这些语句不走 router.execute_rows（查询路径），直接操作 TxnSessionRegistry。
+    // handle_txn_control 依赖 TxnSessionRegistry（datafusion-integration 专属），
+    // 故调用处与定义处 cfg 对齐——单独 sql-compat 下走下方 SqlCompatPlugin 退路。
+    #[cfg(feature = "datafusion-integration")]
     if let Some(kind) = classify_txn_control(&sql_request.sql) {
         return handle_txn_control(kind, &sql_request, db, start).await;
     }

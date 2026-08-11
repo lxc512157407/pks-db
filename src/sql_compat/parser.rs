@@ -6,15 +6,42 @@ use sqlparser::ast::Statement;
 use sqlparser::dialect::{Dialect, MySqlDialect, PostgreSqlDialect};
 use sqlparser::parser::Parser;
 
+/// PKS-DB 方言：PostgreSQL 语法 + 启用 `FOR SYSTEM_TIME AS OF`（PITR 时间旅行）。
+///
+/// sqlparser 的 `TableFactor::Table.version: Option<TableVersion>` 字段只有当方言
+/// override `supports_table_versioning() -> true` 时才会解析。PG/MySQL 方言默认关闭，
+/// 我们在 PG 之上开启这一个能力，其余 token 行为完全复用 PostgreSqlDialect。
+/// `SELECT ... FROM t FOR SYSTEM_TIME AS OF <expr>` 被原生解析进 AST，无需文本预处理，
+/// DataFusion/PksTableProvider 在 AST 层统一消费。
+#[derive(Debug)]
+pub struct PksDialect;
+
+impl Dialect for PksDialect {
+    /// 开启 `FOR SYSTEM_TIME AS OF` / `VERSION AS OF` 解析（PITR 入口）
+    fn supports_table_versioning(&self) -> bool {
+        true
+    }
+
+    // Dialect trait 的三个必需方法（无默认实现），行为与 PostgreSqlDialect 一致
+    fn is_delimited_identifier_start(&self, ch: char) -> bool {
+        PostgreSqlDialect {}.is_delimited_identifier_start(ch)
+    }
+    fn is_identifier_start(&self, ch: char) -> bool {
+        PostgreSqlDialect {}.is_identifier_start(ch)
+    }
+    fn is_identifier_part(&self, ch: char) -> bool {
+        PostgreSqlDialect {}.is_identifier_part(ch)
+    }
+}
+
 /// 解析 SQL 为 Vec<Statement>
 pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
-    // 自动检测 SQL 方言（简化版，默认 PostgreSQL）
-    let dialect = PostgreSqlDialect {};
+    // 用 PksDialect（PG 语法 + FOR SYSTEM_TIME AS OF 支持）
+    let dialect = PksDialect;
 
-    // 尝试用 PostgreSQL 方言解析
     match Parser::new(&dialect).try_with_sql(sql) {
         Ok(mut parser) => parser.parse_statements().map_err(|e| {
-            format!("SQL 解析失败 (PostgreSQL 方言: {})", e)
+            format!("SQL 解析失败 (PksDialect/PostgreSQL 方言: {})", e)
         }),
         Err(e) => {
             let mysql_dialect = MySqlDialect {};

@@ -15,7 +15,18 @@ impl SVFusionEngine {
     ) -> Vec<Vec<(VectorId, f32)>> {
         let start = std::time::Instant::now();
         let n = queries.len();
-        let processed: Vec<Vec<f32>> = queries.iter().map(|q| self.preprocess(q)).collect();
+        // 🟠-18.59 修复：移除 preprocess 中的 L2 归一化——非对称归一化（查询归一/存储不归一）
+        // 破坏 L2 和 InnerProduct。Cosine 本身在 distance() 中已尺度无关。仅做 NaN/Inf 防护。
+        let processed: Vec<Vec<f32>> = queries
+            .iter()
+            .map(|q| {
+                if q.iter().any(|x| !x.is_finite()) {
+                    vec![0.0f32; q.len()]
+                } else {
+                    q.clone()
+                }
+            })
+            .collect();
         let all_candidates: Vec<VectorId> = self
             .data
             .vectors
@@ -92,6 +103,8 @@ impl SVFusionEngine {
         candidates: &[VectorId],
     ) -> Vec<Vec<(VectorId, f32)>> {
         self.data.stats.disk_prefetch_count += candidates.len() * processed.len();
+        // 🟠-18.59 修复：原实现调用 disk_distance() 硬编码 L2，忽略配置的 metric。
+        let metric = self.data.config.metric;
         processed
             .iter()
             .map(|query| {
@@ -102,7 +115,7 @@ impl SVFusionEngine {
                             self.data
                                 .vectors
                                 .get(&id)
-                                .map(|v| (id, disk_distance(query, v)))
+                                .map(|v| (id, distance(query, v, metric)))
                         })
                     })
                     .collect();
@@ -136,18 +149,6 @@ fn gpu_distance(query: &[f32], vector: &[f32], q_norm_sq: f32) -> f32 {
     let dot: f32 = query.iter().zip(vector.iter()).map(|(a, b)| a * b).sum();
     let v_norm_sq: f32 = vector.iter().map(|x| x * x).sum();
     (q_norm_sq + v_norm_sq - 2.0 * dot).max(0.0).sqrt()
-}
-
-fn disk_distance(query: &[f32], vector: &[f32]) -> f32 {
-    query
-        .iter()
-        .zip(vector.iter())
-        .map(|(q, v)| {
-            let d = *q - *v;
-            d * d
-        })
-        .sum::<f32>()
-        .sqrt()
 }
 
 fn take_sorted(results: &mut [(VectorId, f32)], k: usize) -> Vec<(VectorId, f32)> {

@@ -98,6 +98,13 @@ impl crate::executor::DsqpExecutor {
         if let Ok(mut di) = self.dedup_indexes.write() {
             di.remove(table);
         }
+        // 🟡-18.18 修复：清理 built_indices 中该表的空间索引缓存。
+        // 原实现遗漏此清理——drop+recreate 后仍服务陈旧 R-Tree。
+        // key 格式为 "table::column"，清理所有以 "table::" 为前缀的条目。
+        if let Ok(mut bi) = self.built_indices.write() {
+            let prefix = format!("{}::", table);
+            bi.retain(|key, _| !key.starts_with(&prefix));
+        }
     }
 
     /// 删除表（DROP TABLE）— 带安全检查

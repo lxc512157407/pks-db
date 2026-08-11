@@ -823,9 +823,10 @@ where
     Ok(json_response(StatusCode::OK, &ok(json!(result))))
 }
 
-/// 记录迁移生命周期操作的审计日志（post-commit，容错模式 `let _ =`）。
+/// 记录迁移生命周期操作的审计日志（post-commit，容错模式）。
 ///
-/// 复用 import.rs 的 audit_import 容错模式：审计写入失败不影响业务响应。
+/// 🟡-18.112: 审计写入失败保持 fail-open（不破坏已提交业务），但对齐 dispatch_post.rs
+/// 的 error 日志模式——从裸 `let _ =` 改为 `if let Err(e) ... { tracing::error! }`。
 fn audit_migration(
     server: &McpServer,
     operation: &str,
@@ -839,7 +840,7 @@ fn audit_migration(
     for (k, v) in extra {
         filters.insert((*k).to_string(), v.clone());
     }
-    let _ = server.db.executor.audit_manager.audit(
+    if let Err(e) = server.db.executor.audit_manager.audit(
         "migration-system",
         AuditInput {
             operation,
@@ -853,5 +854,10 @@ fn audit_migration(
             new_value: None,
             old_value: None,
         },
-    );
+    ) {
+        tracing::error!(
+            error = %e, operation, table, rows,
+            "审计日志写入失败！migration 操作已执行但未被记录（合规证据丢失）"
+        );
+    }
 }

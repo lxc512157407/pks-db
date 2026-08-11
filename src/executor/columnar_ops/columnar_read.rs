@@ -153,6 +153,17 @@ impl DsqpExecutor {
             Value::Bool(b) => ColumnValue::Bool(*b),
             _ => ColumnValue::Null,
         };
+        // 🟡-18.13 修复：未知 filter_op 原先落入 `_ => false` 静默返回 0 行（status:"success"），
+        // 拼错的操作符（如 "$greated"）让调用方误以为无匹配数据。
+        // 现提前校验，拼错时返回 ValidationError 而非空结果。
+        const KNOWN_FILTER_OPS: &[&str] = &["$eq", "$ne", "$neq", "$gt", "$lt", "$gte", "$lte"];
+        if !KNOWN_FILTER_OPS.contains(&filter_op) {
+            return Err(PksError::ValidationError(format!(
+                "未知的 filter_op '{}'：支持的操作符为 {}",
+                filter_op,
+                KNOWN_FILTER_OPS.join("/")
+            )));
+        }
         // CO1: 提取公共比较逻辑，消除 $gt/$lt/$gte/$lte 4 处重复模式
         let matched = table.filter_scan(col_name, |v| match filter_op {
             "$eq" => v == &target,
@@ -173,6 +184,7 @@ impl DsqpExecutor {
                 column_value_ordering(v, &target),
                 Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
             ),
+            // 已由上方 KNOWN_FILTER_OPS 校验保证不会走到这里
             _ => false,
         });
 

@@ -174,6 +174,10 @@ pub struct DsqpRequest {
     /// 执行预算：为预算感知执行预留的节点/时间上限。
     #[serde(default)]
     pub budget: Option<RequestBudget>,
+    /// PITR 时间旅行：来自 `FOR SYSTEM_TIME AS OF <lsn>`（sqlparser PksDialect 原生解析）。
+    /// 存在时 executor 走 `pitr_scan_as_of` 回放 WAL，而非当前态 scan。
+    #[serde(default)]
+    pub as_of: Option<u64>,
 }
 
 /// DSQP 请求级执行预算。
@@ -249,6 +253,7 @@ impl Default for DsqpRequest {
             confirm: None,
             scope: None,
             budget: None,
+            as_of: None,
         }
     }
 }

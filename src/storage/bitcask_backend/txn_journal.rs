@@ -533,15 +533,19 @@ impl TxnJournal {
         // 额外 fallback (copy+remove) 收益极低，保留当前简洁实现。
         // 目录 fsync（Windows 上 no-op，Linux 上保证 rename 持久）
         if let Ok(dir) = std::fs::File::open(self.path.parent().unwrap_or(Path::new("."))) {
-            let _ = dir.sync_all();
+            // 🟡-18.47: 目录 fsync 失败不应静默吞掉，至少 warn 以便排查持久性问题。
+            if let Err(e) = dir.sync_all() {
+                tracing::warn!(error = %e, "txn_journal compact 目录 fsync 失败（rename 持久性受影响）");
+            }
         }
 
         // 重新打开追加句柄
-        self.writer = Some(
-            std::fs::OpenOptions::new()
-                .append(true)
-                .open(&self.path)?,
-        );
+        // 🟡-18.46: compact 后重开 writer 必须立即 sync_all，保证 compact 数据在首次 append 前已持久化。
+        let mut writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&self.path)?;
+        writer.sync_all()?;
+        self.writer = Some(writer);
         self.wal_size = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
 
         tracing::debug!(

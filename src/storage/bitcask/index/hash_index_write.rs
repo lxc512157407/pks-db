@@ -115,7 +115,26 @@ impl Index {
     fn remove_from_overflow(inner: &ShardInner, slot: &Slot, hash: u64, key: &[u8]) -> Option<u64> {
         let mut overflow = inner.overflow();
         if let Some(entries) = overflow.get_mut(&hash) {
-            if let Some(pos) = entries.iter().position(|(k, _)| k == key) {
+            // 🟠-18.33 修复：除精确 key 匹配外，还需处理 redistribute_slot 生成的
+            // 合成 16 字节 key（hash.to_le_bytes() ++ offset.to_le_bytes()）。
+            // get_from_overflow（hash_index.rs:138-147）已对合成 key 做特殊解码，
+            // 此处删除路径必须对齐——否则数据可读不可删，直到下次 grow/compact。
+            //
+            // 合成 key 不含真实 key 字节，无法与传入 key 直接比对；但调用方已按 hash
+            // 路由到此 bucket（remove L67-68），且 entries 的 offset 与合成 key 的嵌入
+            // offset 一致（redistribute_slot 写入时两者同源），故按 hash + offset 一致判定。
+            let pos = entries.iter().position(|(k, off)| {
+                if k == key {
+                    return true;
+                }
+                if k.len() == 16 {
+                    let embedded_hash = u64::from_le_bytes(k[..8].try_into().unwrap_or([0u8; 8]));
+                    let embedded_off = u64::from_le_bytes(k[8..16].try_into().unwrap_or([0u8; 8]));
+                    return embedded_hash == hash && embedded_off == *off;
+                }
+                false
+            });
+            if let Some(pos) = pos {
                 let old = entries[pos].1;
                 entries.remove(pos);
                 if entries.is_empty() {

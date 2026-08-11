@@ -48,10 +48,20 @@ impl BitcaskBackend {
         // Phase 4：持久化事务登记，使崩溃后该事务可被识别为「需 undo」。
         // 落盘必须在任何该事务的数据写入之前完成（ARIES WAL 规则）。
         // 失败必须传播：若 begin 持久化失败，后续 insert 的幻影数据将无法回滚。
+        //
+        // 🟠-18.37 修复：原实现 journal.begin_txn 失败时 `?` 直接返回错误，但 Transaction
+        // 已插入 self.transactions 且永不移除→孤儿事务永久阻塞 GC（oracle.active_count() > 0）。
+        // 现在失败时先回滚内存状态（移除 Transaction + 回退 timestamp_oracle）再传播错误。
         if let Ok(mut journal) = self.txn_journal.lock() {
-            journal
-                .begin_txn(txn_id)
-                .map_err(|e| PksError::StorageError(format!("持久化事务 begin 失败: {}", e)))?;
+            if let Err(e) = journal.begin_txn(txn_id) {
+                // 回滚内存：移除已插入的 Transaction，避免孤儿事务
+                txns.remove(txn_id);
+                self.timestamp_oracle.rollback(begin_ts);
+                return Err(PksError::StorageError(format!(
+                    "持久化事务 begin 失败: {}",
+                    e
+                )));
+            }
         }
 
         Ok(txn)
@@ -86,22 +96,31 @@ impl BitcaskBackend {
         let begin_ts = txn.begin_ts;
 
         // 1. 先持久化 Committed 终态（ARIES WAL：日志先于数据）
-        if let Ok(mut journal) = self.txn_journal.lock() {
-            journal
-                .mark_committed(txn_id)
-                .map_err(|e| PksError::StorageError(format!("持久化事务提交状态失败: {}", e)))?;
+        let mark_committed_result = if let Ok(mut journal) = self.txn_journal.lock() {
+            journal.mark_committed(txn_id)
         } else {
             // BATCH14-🔴-1: 锁中毒必须传播，否则 txn 从 txns 移除但 WAL 未标记 committed，
             // 重启后 recover_pending_txns 会 undo 已 flush 的数据。
             return Err(PksError::DatabaseError(
                 "txn_journal 锁中毒，无法标记事务为 Committed".into(),
             ));
-        }
+        };
 
         // 2. flush 引擎数据（bitcask journal fsync）
-        self.engine
-            .flush()
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        let flush_result = self.engine.flush();
+
+        // 🟠-18.38 修复：flush 失败时必须 mark_rolled_back 回滚 WAL commit 标记。
+        // 原实现 mark_committed 成功后 flush 失败→WAL 说 Committed 但数据未落盘。
+        // 恢复时 recover_pending_txns 跳过 undo（Committed），但数据不可见→静默丢写。
+        if flush_result.is_err() {
+            if let Ok(mut journal) = self.txn_journal.lock() {
+                if let Err(rollback_err) = journal.mark_rolled_back(txn_id) {
+                    tracing::warn!(error = %rollback_err, "🟠-18.38 flush 失败后 mark_rolled_back 也失败");
+                }
+            }
+        }
+        mark_committed_result.map_err(|e| PksError::StorageError(format!("持久化事务提交状态失败: {}", e)))?;
+        flush_result.map_err(|e| PksError::StorageError(e.to_string()))?;
 
         // 3. 更新内存状态
         self.timestamp_oracle.commit(begin_ts);

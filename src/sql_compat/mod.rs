@@ -151,13 +151,17 @@ impl SqlCompatPlugin {
         use sqlparser::ast::Statement;
 
         match statement {
-            // CREATE INDEX - 暂时简化处理
+            // CREATE INDEX - 🟠-17b.2 修复：诚实化——返回 success:false。
+            // 原先返回 success:true 但消息说"待实现"，操作者收到成功响应会依赖不存在的索引
+            // 做查询优化（如 force index），实际索引从未创建。与 ALTER TABLE 诚实化错误对齐。
             Statement::CreateIndex { .. } => {
                 let execution_time = start.elapsed().as_micros() as u64;
                 SqlResponse {
-                    success: true,
+                    success: false,
                     rows: vec![],
-                    message: Some("CREATE INDEX 操作已接收（索引创建功能待实现）".into()),
+                    message: Some(
+                        "CREATE INDEX 暂不支持：索引创建功能尚未实现。请通过内核 API 创建索引".into(),
+                    ),
                     execution_time_us: Some(execution_time),
                 }
             }
@@ -204,13 +208,17 @@ impl SqlCompatPlugin {
                 }
             }
 
-            // TRUNCATE TABLE - 暂时简化处理
+            // TRUNCATE TABLE - 🟠-17b.1 修复：诚实化——返回 success:false。
+            // 原先返回 success:true 但消息说"待实现"，操作者收到成功响应会认为表已清空——
+            // 实际数据完好无损。与 ALTER TABLE 的诚实化错误（success:false）对齐。
             Statement::Truncate { .. } => {
                 let execution_time = start.elapsed().as_micros() as u64;
                 SqlResponse {
-                    success: true,
+                    success: false,
                     rows: vec![],
-                    message: Some("TRUNCATE TABLE 操作已接收（表清空功能待实现）".into()),
+                    message: Some(
+                        "TRUNCATE TABLE 暂不支持。请用 DELETE FROM <table>（无 WHERE）全表删除".into(),
+                    ),
                     execution_time_us: Some(execution_time),
                 }
             }

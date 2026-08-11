@@ -76,6 +76,14 @@ impl GpuContext {
         if dim == 0 {
             return Err("GPU batch_distance_l2: dim must be > 0".to_string());
         }
+        // 🟠-18.147: query.len() < dim 时 GPU shader 会越界读 query_buf。
+        if query.len() < dim {
+            return Err(format!(
+                "GPU batch_distance_l2: query length {} < dim {}",
+                query.len(),
+                dim
+            ));
+        }
         let count = data.len() / dim;
         if count == 0 {
             return Ok(vec![]);
@@ -124,6 +132,14 @@ impl GpuContext {
     ) -> Result<Vec<f32>, String> {
         if dim == 0 {
             return Err("GPU batch_distance_cosine: dim must be > 0".to_string());
+        }
+        // 🟠-18.147: query.len() < dim 时 GPU shader 会越界读 query_buf。
+        if query.len() < dim {
+            return Err(format!(
+                "GPU batch_distance_cosine: query length {} < dim {}",
+                query.len(),
+                dim
+            ));
         }
         let count = data.len() / dim;
         if count == 0 {

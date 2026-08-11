@@ -250,7 +250,12 @@ impl HeatPredictor {
             // 淘汰命中率太低 → TTL 太长 → 缩短
             (current_ttl * TTL_SHRINK_DIVISOR) / TTL_SHRINK_FACTOR
         } else {
-            return; // 命中率在合理范围，不调整
+            // 🟠-17.17 修复：命中率在合理范围，不调整 TTL——但仍需清零计数器！
+            // 原先此处直接 return 不清零，计数器单调递增（record_eviction 的 fetch_add），
+            // 百万次后新访问模式被历史数据淹没 → TTL 永不调整（自适应退化）。
+            self.evict_hit_count.store(0, Ordering::Release);
+            self.evict_miss_count.store(0, Ordering::Release);
+            return;
         };
 
         let clamped = new_ttl.clamp(MIN_TTL_MS, MAX_TTL_MS);

@@ -102,8 +102,11 @@ impl CryptoGuard {
             //       div_rem 除零在数学上不可达。 defensive check 是死代码。
             // 修复方向：无需修复。
             let n_minus_1 = n.sub_mod(&U256::ONE, n);
+            // 🟠-18.71: 原用 U512::div_rem（含 early-break 数据依赖分支，非常量时间）对秘密私钥 ks 做除法。
+            // 改用 U512::mod_reduce（CT 的 Montgomery 约简路径，见 u512_div.rs:195 注释），
+            // 消除一次性 keygen 路径的时序侧信道。
             let ks_u512 = U512::from_u256(U256::ZERO, ks);
-            let (_, remainder) = ks_u512.div_rem(&n_minus_1);
+            let remainder = ks_u512.mod_reduce(&n_minus_1);
             let ks_valid = remainder.add_mod(&U256::ONE, n);
             ks_valid.to_bytes_be().to_vec()
         };

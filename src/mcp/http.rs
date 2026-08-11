@@ -911,8 +911,10 @@ where
             admin::backup::handle_restore_table(req, server).await
         }
         // ============================================
-        // 联邦查询 / 本地化 API（Phase 3，需 sql-compat feature）
-        #[cfg(feature = "sql-compat")]
+        // 联邦查询 / 本地化 API（Phase 3）
+        // admin::import 模块门控 datafusion-integration（依赖 DataFusion 外部表），
+        // 故这 4 个路由与模块 cfg 对齐；单独开 sql-compat 时这些端点不编译。
+        #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/foreign/localize") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
@@ -922,7 +924,7 @@ where
             }
             admin::import::handle_foreign_localize(req, server).await
         }
-        #[cfg(feature = "sql-compat")]
+        #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/foreign/copy") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
@@ -932,7 +934,7 @@ where
             }
             admin::import::handle_foreign_copy(req, server).await
         }
-        #[cfg(feature = "sql-compat")]
+        #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/foreign/query") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());
@@ -942,7 +944,7 @@ where
             }
             admin::import::handle_foreign_query(req, server).await
         }
-        #[cfg(feature = "sql-compat")]
+        #[cfg(feature = "datafusion-integration")]
         ("GET", "/api/foreign/stats") => {
             if !check_auth(&req, api_key) {
                 return Ok(unauthorized_response());

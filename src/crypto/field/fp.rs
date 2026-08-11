@@ -130,13 +130,20 @@ impl Fp {
     /// safegcd 比 Fermat 快约 4×，且天然常量时间（divstep 数量固定，不依赖输入值）。
     /// 若 safegcd 返回 None（a 为零或与 p 不互素），fallback 到 Fermat。
     pub fn inv(&self) -> Self {
+        // 🟡-18.68 修复：零元素的逆元不存在——原实现 fallback 到 Fermat
+        // 小定理 0^(p-2) = 0 产生"零逆元"无错误，传播到 Fp6/Fp12::inv
+        // 产生无意义结果仍"成功"。改为 panic 让调用方立即发现（与
+        // `neg()` 使用 `is_zero()` 的模式一致）。
+        if self.is_zero() {
+            panic!("Fp::inv(): 零元素不可逆——调用方应确保输入非零");
+        }
         if let Some(inv_v) = crate::crypto::safegcd::safegcd_modinv(&self.v, &self.p) {
             Self {
                 v: inv_v,
                 p: self.p,
             }
         } else {
-            // Fallback：Fermat 小定理（仅在 safegcd 失败时，如 a=0）
+            // Fallback：Fermat 小定理
             Self {
                 v: self.v.inv_mod(&self.p),
                 p: self.p,

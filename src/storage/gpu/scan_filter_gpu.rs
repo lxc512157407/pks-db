@@ -15,7 +15,12 @@ use ash::vk;
 
 /// 判断输入是否全部可走 GPU 路径（不含 Range/In 操作）
 pub fn is_gpu_eligible(columns: &[ColumnFilterInput]) -> bool {
-    columns.iter().all(|c| filter_op_to_code(&c.op).is_some())
+    if !columns.iter().all(|c| filter_op_to_code(&c.op).is_some()) {
+        return false;
+    }
+    // 🟠-18.149: 字符串列需精确比较（Eq/Ne/In），GPU 路径用 hash/encode_f64_ordered 无法保证正确性。
+    // 有 str_values 的列回退 CPU 精确比较。
+    !columns.iter().any(|c| c.str_values.is_some())
 }
 
 /// GPU scan_filter 入口（带 CPU 回退）

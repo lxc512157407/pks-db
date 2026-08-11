@@ -50,6 +50,9 @@ pub struct VectorStore {
     pub(crate) gptuner: Option<super::super::gptuner::GPTuner>,
     /// 向量水印（版权保护）
     pub(crate) watermark: Option<super::super::watermark::VectorWatermark>,
+    /// 🟠-18.55: 水印嵌入幂等锁——仅首次 insert 时嵌入一次。
+    /// 反复嵌入会漂移 parity 载体并覆写 original_neighbor_pairs，导致 verify 断裂。
+    pub(crate) watermark_embedded: bool,
     /// 图+向量融合索引（TigerVector VLDB 2025）
     pub(crate) graph_vector: Option<super::super::graph_vector::GraphVectorIndex>,
     /// IVF² 属性融合索引（ICML 2025）
@@ -103,6 +106,7 @@ impl VectorStore {
             rbac: None,
             gptuner: None,
             watermark: None,
+            watermark_embedded: false,
             graph_vector: None,
             ivf2: None,
             svfusion: None,
@@ -288,11 +292,15 @@ impl VectorStore {
     }
 
     /// A34: 向量水印嵌入 — 启用水印后在插入路径中刷新水印（版权保护）
+    /// 🟠-18.55 修复：仅在首次插入时嵌入一次（幂等锁），反复嵌入会漂移 parity
+    /// 载体并覆写 original_neighbor_pairs，导致 verify 断裂。
     fn try_embed_watermark(&mut self, id: VectorId) {
         if self.watermark.is_some()
+            && !self.watermark_embedded
             && let Ok(bits) = self.embed_watermark(super::features::WATERMARK_PAYLOAD)
         {
-            tracing::debug!(vector_id = id, watermark_bits = bits, "A34: 向量水印已嵌入");
+            self.watermark_embedded = true;
+            tracing::debug!(vector_id = id, watermark_bits = bits, "A34: 向量水印已嵌入（一次性）");
         }
     }
 
