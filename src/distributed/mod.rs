@@ -61,6 +61,13 @@ pub mod grpc_transport;
 #[cfg(feature = "distributed")]
 pub mod grpc_node_client;
 
+/// W3C Trace Context 传播（traceparent 解析/生成/线程局部上下文）。
+///
+/// P5：分布式追踪基础设施，不依赖完整 opentelemetry crate。
+/// `distributed` feature 关闭时也不编译（追踪上下文仅服务于分布式链路）。
+#[cfg(feature = "distributed")]
+pub mod w3c_trace;
+
 pub use hlc::HlcClock;
 pub use election::{ElectionManager, ElectionState, ElectionTimer};
 pub use membership::{MembershipChange, MembershipChangeKind};

@@ -731,6 +731,21 @@ impl RemoteShardBackend {
         key: i64,
         values: &[CompactValue],
     ) -> PksResult<()> {
+        // P5：在此客户端发起的 DML 入口建立根追踪上下文。
+        // `distributed` feature 关闭时该模块整体不编译——这里 cfg 门控仅为防御性，
+        // 同时保持本方法在非分布式配置下零追踪开销。
+        #[cfg(feature = "distributed")]
+        let _trace_guard = {
+            let op_name = match op_type {
+                crate::storage::wal::WalOpType::Insert => "dml.insert",
+                crate::storage::wal::WalOpType::Update => "dml.update",
+                crate::storage::wal::WalOpType::Delete => "dml.delete",
+                _ => "dml.other",
+            };
+            let span_name = format!("{}.{}.{}", op_name, table, key);
+            crate::distributed::w3c_trace::enter_trace_context(None, &span_name)
+        };
+
         // 【统一钩子体系】③ 闸门前置（before_gate，可短路：权限/限流/新鲜度）。
         // 这是 DML 的唯一前置闸门（DDL/batch 等无 Principal 的内部写路径不挂此门，
         // 旧 hook_manager 已删除，不再有 run_leader_before 回退）。

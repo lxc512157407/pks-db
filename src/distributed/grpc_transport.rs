@@ -46,6 +46,9 @@ const PATH_INSTALL_SNAPSHOT: &str = "/pksdb.raft.RaftService/InstallSnapshot";
 // gRPC 节点认证 header（P3：SM9 签名）
 const HEADER_NODE_SIGNATURE: &str = "x-pks-node-signature";
 
+// P5：W3C Trace Context 传播
+use crate::distributed::w3c_trace::{self, HEADER_TRACEPARENT};
+
 // ── gRPC 帧编解码 ───────────────────────────────────────────────────────────────
 
 /// 编码 gRPC 帧：`[压缩标志(1B, 0=无压缩)] [长度(4B, BE)] [消息体]`
@@ -189,6 +192,12 @@ impl GrpcTransport {
             let sig_bytes = postcard::to_allocvec(&signed)
                 .map_err(|e| TransportError::Other(format!("节点消息序列化失败: {}", e)))?;
             request_builder = request_builder.header(HEADER_NODE_SIGNATURE, base64::Engine::encode(&base64::engine::general_purpose::STANDARD, sig_bytes));
+        }
+
+        // P5：W3C traceparent 注入——若有活跃上下文（入站 RPC 或显式根 span 建立），
+        // 将 traceparent header 写入出站请求，实现跨节点链路传播。
+        if let Some(tp) = w3c_trace::current_outbound_traceparent() {
+            request_builder = request_builder.header(HEADER_TRACEPARENT, tp);
         }
 
         // 发送 HTTP/2 POST
@@ -491,6 +500,16 @@ async fn handle_grpc_request(
         .and_then(|_| req.headers().get(HEADER_NODE_SIGNATURE).cloned());
     #[cfg(not(feature = "crypto-gm"))]
     let _ = &node_auth;
+
+    // P5：W3C traceparent 提取（同样必须在 req.collect() 之前），建立入站追踪上下文。
+    // guard 在本函数作用域内存活，drop 时自动恢复线程上下文。
+    let traceparent_header: Option<String> = req
+        .headers()
+        .get(HEADER_TRACEPARENT)
+        .and_then(|hv| hv.to_str().ok())
+        .map(|s| s.to_string());
+    let _trace_guard =
+        w3c_trace::enter_trace_context(traceparent_header.as_deref(), &format!("rpc.in.{}", path));
 
     // 收集请求体
     let body_bytes = match req.collect().await {
