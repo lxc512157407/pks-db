@@ -58,6 +58,11 @@ path = "src/bin/demo_serverless_tiering.rs"
 required-features = ["object-store"]
 
 [[bin]]
+name = "demo_ai_vectorized"
+path = "src/bin/demo_ai_vectorized.rs"
+required-features = ["ai-native", "vector-search"]
+
+[[bin]]
 name = "sm9_benchmark"
 path = "src/bin/sm9_benchmark.rs"
 required-features = ["crypto-gm"]
