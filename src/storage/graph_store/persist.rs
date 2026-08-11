@@ -209,6 +209,16 @@ impl GraphStore {
         let edge_count = read_u64(&mut cursor)?;
         let next_edge_id = read_u64(&mut cursor)?;
         let frozen_flag = read_u8(&mut cursor)?;
+        // BATCH4-🟠-11 补充：load() 文件路径同样校验 vertex_count/edge_count 上限，
+        // 与 deserialize() 内存路径一致。每个顶点至少 9 字节、每条边至少 25 字节。
+        let remaining = cursor.get_ref().len() - cursor.position() as usize;
+        let max_vertices = remaining / 9;
+        let max_edges = remaining / 25;
+        if vertex_count as usize > max_vertices || edge_count as usize > max_edges {
+            return Err(PksError::IoError(format!(
+                "pksg: 文件声明 vertex_count={vertex_count} edge_count={edge_count} 超过剩余数据容量 (max_v={max_vertices}, max_e={max_edges})"
+            )));
+        }
 
         let mut store = GraphStore::new();
 

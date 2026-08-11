@@ -1,7 +1,9 @@
 /// GPU 双缓冲流水线 L2 距离计算
 ///
 /// 将大批量向量按 chunk 切分后在两个命令缓冲区之间轮转，
-/// 复用同一 query buffer，降低显存峰值并减少同步等待。
+/// 复用同一 query buffer，通过重叠 compute/transfer 隐藏延迟。
+/// 注意：N 个 chunk 的 buffer 同时驻留（trailing drain 才释放），
+/// 因此**不降低**显存峰值——流水线目的是延迟隐藏而非内存优化。
 use super::types::GpuContext;
 
 #[cfg(feature = "gpu")]

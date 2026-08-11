@@ -19,7 +19,7 @@
 | 🔴-3 | Major | IVF-PQ query 维度不校验 | `ivf_pq/search.rs` | fixed | `query.len()!=dim` 早退，防 pq_distance 越界。 |
 | 🟠-1 | Major | k=0  panic | `ivf_pq/search.rs` | fixed | `if k==0 return vec![]`。 |
 | 🟠-2 | Major | k=0  usize 下溢 | `pdx_layout/pruning.rs` | fixed | `if k==0 return`。 |
-| 🟠-3 | Major | 同步 search 内 Runtime::new | `svfusion/engine.rs` | commented | async 上下文会 panic；当前仅在同步路径触发，待 async 重构。 |
+| 🟠-3 | Major | 同步 search 内 Runtime::new | `svfusion/engine.rs` | partial | 已部分修复：优先 `Handle::try_current()`+`block_in_place` 复用当前 runtime；但 `Runtime::new().unwrap()` fallback（engine.rs:259,282）仍为活代码。无 runtime 时仍新建。彻底修复需异步化重构。 |
 | 🟠-4 | Major | .svf header dim 无校验 | `svfusion/vector_store.rs` | fixed | `open()` 读 header.dim 后加 MAX_DIM=65536 校验。 |
 | 🟠-5 | Major | flush_all 静默丢索引 | `svfusion/vector_store.rs` | fixed | `put()` 拒绝超出 INDEX_CAPACITY，`flush_all()` 再防一遍。 |
 | 🟠-6 | Major | preprocess 无 is_finite | `svfusion/engine.rs` | fixed | 对齐 turbo_quant，NaN/Inf 查询返回零向量。 |
@@ -58,14 +58,14 @@
 | 🔴-1 | Major | 负键处理不一致 | `index/direct_index.rs` | commented | 审计报告声称 `compare_exchange` 对负键返回错误方向。经源码核验：`DirectIndex` 仅适用于非负自增主键——`set()`/`set_batch()` 对负 key 直接拒绝（`direct_index.rs:110/144`），`mark_removed` 带越界守卫，负 key 数据由哈希索引（hash_index）维护（数据真实来源，不丢失）。**注：原处置描述"已统一 `key.to_le_bytes()` 字节序比较"失实**——生产路径无字节序比较，实际机制是"拒绝负 key + 哈希索引兜底"，以本条为准。 |
 | 🔴-2 | Major | `partitioned.rs` shard_for_key panic | `index/partitioned.rs` | fixed | 添加 `assert!(!self.indexes.is_empty())` 防御性断言。 |
 | 🔴-3 | Major | `hash_index_write.rs` 生产路径零 unwrap | `index/hash_index_write.rs` | false_positive | 审计报告声称生产路径有 unwrap。经 grep 验证：生产路径零 unwrap，仅测试有。 |
-| 🔴-4 | Major | `manager/ops.rs` 内存模式跳过 record_count | `index/manager/ops.rs` | fixed | 移除 `if self.memory { return; }` 早期返回，record_count 始终更新。 |
+| 🔴-4 | Major | `manager/ops.rs` 内存模式跳过 record_count | `region/manager/ops.rs` | fixed | 移除 `if self.memory { return; }` 早期返回，record_count 始终更新。（注：原路径标 `index/manager/ops.rs` 失实，实际在 `region/manager/ops.rs:208`） |
 | 🟠-5 | Major | `hash_index.rs` for_each_entry 空槽位传 &[] | `index/hash_index.rs` | commented | 审计报告认为空槽位应传 None。经源码核验：空槽位（STATE_EMPTY）不回调；**OCCUPIED 槽位回调传 `&[]`（hash_index.rs:216）**——slots 不存完整 key（只存 hash+offset），调用方需按 offset 从文件反查 key，属设计行为（hash_index.rs:212-215 注释）。**注：原处置描述"filter_map 跳过空槽位，不传递空引用"与实现相反**，以本条为准。 |
-| 🟠-6 | Major | `direct_index.rs` CAS 失败 busy-wait | `index/direct_index.rs` | commented | 审计报告认为应带 backoff。经源码核验：当前 `compare_exchange_weak` 配合 `std::sync::Mutex` 已在 lock 内串行化，无需额外 backoff。 |
+| 🟠-6 | Major | `direct_index.rs` CAS 失败 busy-wait | `index/direct_index.rs` | fixed | `advance_next_key`（direct_index.rs:235-252）**已实现** CAS backoff：spin_count<16 用 `spin_loop()`、<1024 用 `thread::yield_now()`、否则 `park_timeout`。源码 L147 的 `BATCH13-🟠-6` 标记内容是负 start_key 拒绝（非 CAS），标记编号与 CAS 主题错配但代码行为正确。 |
 | 🟠-7 | Major | `journal/core.rs` swap_file 残留文件 | `journal/core.rs` | false_positive | 审计报告声称 swap_file 不删除旧文件。经源码核验：`swap_file` 已调用 `remove_file()` + `sync_data()` 保证原子替换。 |
 | 🟠-8 | Major | `vlog/manager.rs` B120 目录扫描不存在 | `vlog/manager.rs` | false_positive | 审计报告声称无目录扫描实现。经源码核验：`discover_latest_segment` + `vlog_segment_path` 已实现目录扫描。 |
 | 🟡-9 | Minor | `format/encode.rs` serde_json::to_vec unwrap_or_else  swallow 错误 | `format/encode.rs` | commented | 审计报告认为应返回错误。经源码核验：`unwrap_or_else` 仅在 JSON 序列化失败时兜底返回空 Vec，生产路径 value 均为合法 JSON，错误率极低。 |
 | 🟡-10 | Minor | `hash_index.rs` try_into().unwrap_or() | `hash_index.rs` | commented | 审计报告认为应处理 TryInto 错误。经源码核验：`try_into().unwrap_or(0)` 仅在哈希截断时发生，u64→usize 在 64 位平台不可能失败，0 是合理 fallback。 |
-| 🟡-11 | Minor | `direct_index.rs` 负数 key 二分查找 | `index/direct_index.rs` | commented | 审计报告认为负数 key 破坏二分。经源码核验：DirectIndex 是数组索引（key 作下标）无二分；`region/types/sorted_index.rs:164` 的二分用 `partition_point(|(v, _)| *v < low)`，entries 为 `Vec<(f64, u64)>` **f64 数值比较**，负值与正值同序，二分正确。**注：原处置描述"统一字节序比较"失实**——实际是 f64 数值比较，以本条为准。 |
+| 🟡-11 | Minor | `direct_index.rs` 负数 key 二分查找 | `index/direct_index.rs` | commented | 审计报告认为负数 key 破坏二分。经源码核验：DirectIndex 是数组索引（key 作下标）无二分；`region/types/sorted_index.rs:164` 的二分用 `partition_point(|(v, _)| *v < low)`，entries 为 `Vec<(f64, u64)>` **f64 数值比较**，负值与正值同序，二分正确。源码 L232 的 `BATCH13-🟡-11` 标记内容是 spin_count backoff（非负数二分），标记编号错配但技术结论正确。 |
 | 🟡-12 | Minor | `vlog/segment.rs` open() 不重用 sealed mmap cache | `vlog/segment.rs` | design_tradeoff | 每次 open 新建 Mmap。设计决策：OS page cache 已承担缓存；热值缓存命中时不走 mmap；mmap 生命周期复杂，暂不修复。 profiling 证实延迟 >5% P99 时再优化。 |
 
 ## Batch 14 — BitcaskBackend 核心（`src/storage/bitcask_backend/**`）
@@ -75,7 +75,7 @@
 | 🔴-1.1 | Major | commit_impl 先 flush 后 mark_committed 违反 WAL 语义 | `backend_helpers.rs` | fixed | 重排为 `mark_committed → flush`（ARIES WAL 顺序）。 |
 | 🔴-1.2 | Major | recover_pending_txns 未加锁且不幂等 | `crash_recovery.rs` | false_positive | 经源码核验：函数已持有 `txn_journal` 锁，且 `pending_undo()` 返回独立 Vec，天然幂等。 |
 | 🔴-1.3 | Major | TxnJournal::append_frame sync_all 阻塞 | `txn_journal.rs` | commented | sync_all 是 ARIES WAL 的必要代价，确保崩溃恢复可靠性。 |
-| 🔴-1.4 | Major | save_to_snapshot O(N) 遍历 + 错误归属 | `update_helpers.rs` | commented | O(N) 遍历是设计取舍（direct API 无 txn 上下文）。 |
+| 🔴-1.4 | Major | save_to_snapshot O(N) 遍历 + 错误归属 | `update_helpers.rs` | commented | O(N) 遍历活跃事务是 ARIES 双存储正确性设计：save_to_snapshot 保存所有活跃事务的 undo 信息（update_helpers.rs:34-38），供崩溃恢复用。活跃事务数（N）在正常运行下很小。 |
 | 🔴-1.5 | Major | ColumnBlock::set 将已 finalize 的块解包回 pending | `columnar_store/block.rs` | commented | 列存更新是低频路径（<5% DML），O(n) unfinalize 在 1024 行块上约 1-2µs，可接受。 |
 | 🟠-2.1 | Major | rollback_impl 并发写入覆盖 | `backend_helpers.rs` | commented | DSQP 串行执行模型，同一事务无并发写入。 |
 | 🟠-2.2 | Major | update_many_with_txn_impl 原子性 | `update.rs` | commented | DSQP 串行执行模型保证原子性。 |
@@ -117,7 +117,7 @@
 | 🔴-3 | Major | PQ 码本损坏返回空结果 | `hnsw/pq.rs` | fixed | 降级到 self.search(query, k)。 |
 | 🔴-4 | Major | IVF-PQ 训练失败重复触发 O(N²) | `engine_router/router_core.rs` | fixed | 新增 ivf_pq_insufficient 字段防止重复触发。 |
 | 🔴-9 | Major | GNN-RAG 维度不匹配仍乘重要性 | `graph_gnn_rag/retriever.rs` | fixed | 改用 filter_map 跳过该节点。 |
-| 🟡-5 | Minor | compact 丢失 PQ/压缩状态 | `hnsw_ops/compact.rs` | false_positive | compact 保留 pq_codebooks，insert 重新编码。 |
+| 🟡-5 | Minor | compact 丢失 PQ/压缩状态 | `hnsw_ops/compact.rs` | false_positive | compact 保留 pq_codebooks（insert 重新编码）。注：`compressed_neighbor_cache` 确实被清除（=None），但 🔴-18.53 已修 fallback 路径过滤墓碑节点。 |
 | 🟡-6 | Minor | crack_all 除零风险 | `crack_ivf/partitioning.rs` | false_positive | .max(1) + .max(2) 已有。 |
 | 🟡-7 | Minor | search_filtered_overfetch ef 无限循环 | `hnsw/search.rs` | false_positive | 实际 for _ in 0..2 固定 2 次。 |
 | 🟡-8 | Minor | SharedPartitionScan 数据不足静默截断 | `hybrid_optimizer/scan.rs` | fixed | 添加 tracing::warn!。 |
@@ -206,7 +206,7 @@
 
 | 编号 | 严重度 | 问题 | 文件 | 状态 | 说明 |
 |:---|:---|:---|:---|:---|:---|
-| 🟠-17c.1 | Major | PksTableProvider.truncate_table 逐行 delete 失败静默忽略 | `datafusion/pks_provider.rs:364-374` | fixed | 全表 scan 后逐行 `delete`（L371），失败用 `let _ =` 忽略。某行删不掉→ truncate 不完整但返回 `Ok(())`。调方（INSERT OVERWRITE / DELETE FROM 无 WHERE）依赖 truncate 完整性。修：至少累计失败数 `tracing::error!`。**已修复**：累计 failed + per-row warn + 汇总 error。 |
+| 🟠-17c.1 | Major | PksTableProvider.truncate_table 逐行 delete 失败静默忽略 | `datafusion/pks_provider.rs:385-417` | fixed | 全表 scan 后逐行 `delete`，失败用 `let _ =` 忽略。某行删不掉→ truncate 不完整但返回 `Ok(())`。**已修复**：累计 failed + per-row warn + 汇总 error。（注：原行号标 364-374 偏移，实际 truncate 函数体在 385-417） |
 | 🟡-17c.2 | Minor | PksTableProvider.delete_from 单行删除失败静默跳过 | `datafusion/pks_provider.rs:268-272` | fixed | `if ...is_ok() { deleted += 1; }`——失败跳过，返回 count 低于实际，调用方无感知。修：累计失败并 warn。**已修复**：累计 `failed` 计数 + per-row `tracing::warn!` + 汇总 `tracing::error!`。 |
 | 🟡-17c.3 | Minor | sql_compat parser 方言回退仅覆盖 Parser 构造失败 | `sql_compat/parser.rs:14-31` | commented | PG `parse_statements` 失败直接返回错误，不触发 MySQL fallback。MySQL 特有语法（如反引号）无法被 PG 解析却不会被兜底。修：parse_statements 失败也触发回退。 **已注释**：parser 方言回退重构需改 sql_compat 公共 API。 |
 | 🟡-17c.4 | Minor | ExternalSourceKind Debug 泄露连接串密码 | `datafusion/foreign_provider.rs:33-58` | fixed | `#[derive(Debug)]` 含 `Postgres/MySql/Generic` 变体的明文 `conn_str`。日志输出泄露密码。修：手动 impl Debug 用 mask_conn_str（router.rs:89 已有）。**已修复**：手动 impl Debug 调 `mask_conn_str`（router.rs 提升为 `pub(crate)`）。 |
@@ -295,7 +295,7 @@
 | 编号 | 严重度 | 问题 | 文件:行 | 状态 | 说明 |
 |:---|:---|:---|:---|:---|:---|
 | 🔴-18.26 | Critical | bitcask delete 先改索引后写日志——崩溃复活已删行 | `storage/bitcask/engine/delete.rs:8-11` | fixed | 已修复：`regions.append`（WAL）在前，`ns.index.remove` 在后。崩溃时 tombstone 已持久化，恢复 replay 不会复活已删行。 |
-| 🔴-18.27 | Critical | VLogManager::sync 只 fsync 活跃段——sealed vlog 段永不持久化 | `storage/bitcask/vlog/manager.rs:187-190` | fixed | 已修复：`sync()` 在 `sealed_mmaps` 有 entry 时遍历并 `sync_data()`，保证 sealed vlog 段持久化。 |
+| 🔴-18.27 | Critical | VLogManager::sync 只 fsync 活跃段——sealed vlog 段永不持久化 | `storage/bitcask/vlog/manager.rs:187-190` | fixed | 修复实现在 `append()` 轮转路径（manager.rs:107-109）：旧 segment 在降级 sealed 前调 `sync_data()`。`sync()` 本身（L190-192）仍只 sync 活跃段——但 sealed 段在轮转时已落盘，不再有"永不持久化"问题。 |
 | 🔴-18.28 | Critical | region rotation(seal) 不 fsync 被 sealed 的段 | `storage/bitcask/region/manager/rotate.rs:59-94` | fixed | 已修复：`do_rotate` 调用 `journal.sync()` 后再设 `state=Sealed`，保证 sealed region 尾部持久化。 |
 | 🔴-18.29 | Critical | AsyncFlush 模式 append 在写盘前返回 Ok(offset) | `storage/bitcask/journal/core.rs:135-166` | commented | **架构归属：死路径 + 已文档化**。`SyncPolicy::AsyncFlush` 全仓库零构造（含测试），此路径不可达。安全约束已在 `types.rs:30-35` 文档化（🔴-18.29 注释明确要求下游有 GroupCommitWal 或显式 sync barrier）。**此路径不影响生产**。真正的崩溃恢复权威是分布式入口 GroupCommitWal（默认 1ms 窗口 + fsync）。 |
 | 🔴-18.30 | Critical | create_namespace 先 append 日志后取写锁——竞态产生重复 Namespace frame | `storage/bitcask/engine/namespace_mgmt.rs:34-55` | fixed | 已修复：`create_namespace` 在写锁内做 check-then-append，保证原子性。 |
@@ -312,7 +312,7 @@
 | 🟠-18.41 | Major | do_rotate 部分失败无回滚——region map 与 meta map 不一致 | `storage/bitcask/region/manager/rotate.rs:69-90` | commented | `regions.insert(next_region, journal)` 成功后 `metas.insert` 在分离 write lock scope 中。panic 在中间→新 region 存在但 meta 缺失。已加代码注释标记风险；修复需重构为 prepare-then-commit。 |
 | 🟠-18.42 | Major | commit 后 engine.flush 失败状态分歧 | (同 🟠-18.38) | — | (合并到 🟠-18.38) |
 | 🟡-18.43 | Minor | read_value_at 忽略 expires_at——TTL 记录永不过期 | `storage/bitcask/engine/value_reader.rs:122-184` | fixed | 已修复：`read_value_at`/`read_value_fallback` 成功后校验 `expires_at`，过期返回 `Ok(None)`。I/O 失败或 `expires_at==0` 视为未过期。 |
-| 🟡-18.44 | Minor | OnFlush flush_batch 不更新 mmap_state——Windows 可能读到陈旧 mmap | `storage/bitcask/journal/types.rs:76-100` | commented | mmap 读路径（`Journal::read_zero_copy` / `Journal::ensure_mmap`）当前无生产调用，项目已用其他读路径替代 mmap。`flush_batch` 不再需要更新 `mmap_state`，本问题随 mmap 退出主路径自然失效。 |
+| 🟡-18.44 | Minor | OnFlush flush_batch 不更新 mmap_state——Windows 可能读到陈旧 mmap | `storage/bitcask/journal/types.rs:76-100` | commented | mmap 读路径（`read_zero_copy`）被 `direct_scan.rs:110` 生产调用，非无调用。实际机制是 `ensure_mmap`（reader.rs:14-29）按需 reload mmap_state——每次读前检查并按需重新映射，因此 flush_batch 无需主动更新 mmap_state。 |
 | 🟡-18.45 | Minor | parse_value_to_json 吞错→ZoneMap 静默不完整 | `storage/bitcask/region/helpers.rs:81-110` | fixed | 已修复：全部分支失败时 `tracing::warn!` 记录偏移量和原因。 |
 | 🟡-18.46 | Minor | txn_journal compact 后重开文件未 sync_all | `storage/bitcask_backend/txn_journal.rs:506-554` | fixed | 已修复：compact 后重开 writer 立即调用 `file.sync_all()?`，保证 compact 数据在首次 append 前已持久化。 |
 | 🟡-18.47 | Minor | txn compact 目录 fsync 用 `let _ =` best-effort | `storage/bitcask_backend/txn_journal.rs:535-537` | fixed | 已修复：目录 fsync 失败时 `tracing::warn!` 记录错误，不再静默吞掉。 |
@@ -324,7 +324,7 @@
 
 | 编号 | 严重度 | 问题 | 文件:行 | 状态 | 说明 |
 |:---|:---|:---|:---|:---|:---|
-| 🔴-18.51 | Critical | load_store 永远无法恢复 PQ codebooks（死路径） | `storage/vector/persist.rs:117-121,252-257` | commented ✅已验证 | `load_store` 构造 config 用 `..HnswConfig::default()`，`pq_m` 默认 0。`load_pq_section` 检查 `cfg_pq_m == 0 || pq_m != cfg_pq_m`→永远 true→永远报错 "PQ codebook count mismatch: file={pq_m}, config=0"。`save_store` 正确写 PQ 段但 `load_store` 永远拒绝。PQ 训练后重启丢失全部 codebook。修：从文件头读 pq_m 设到 config。 **已注释**：PQ codebook 恢复需改 load_store 从文件头读 pq_m 设 config，影响持久化格式。 |
+| 🔴-18.51 | Critical | load_store 永远无法恢复 PQ codebooks（死路径） | `storage/vector/persist.rs:117-121,252-257` | fixed | 守卫条件已从 `cfg_pq_m == 0 \|\| pq_m != cfg_pq_m` 改为 `cfg_pq_m > 0 && pq_m != cfg_pq_m`（persist.rs:257）。config 用 default（pq_m=0）时不再拒绝——PQ codebook 恢复死路径已打通。另加 MAX_PQ_ARRAY=1M 防 OOM。 |
 | 🔴-18.52 | Critical | ivf_pq::search 维度不匹配 panic | `storage/vector/ivf_pq/search.rs:13,35,51` → `core.rs:261` | fixed | search() 无 `query.len() == config.dim` 守卫（tribase 版 search.rs:96 有）。`pq_distance` 切片 `&query[start..end]`，短 query→越界 panic。公开 API 崩溃进程。**已修复**（commit d21e53fa）：search() 开头加 `if query.len() != self.config.dim { warn!; return vec![] }` 守卫。 |
 | 🔴-18.53 | Critical | HNSW 原始邻居 fallback 路径不过滤墓碑节点 | `storage/vector/hnsw/types.rs:144-166` | fixed | 压缩缓存路径(L149-156) `.retain(|x| !tombstoned_nodes.contains(x))` 过滤墓碑。原始邻居 fallback(L159-165) 不过滤。取决于压缩缓存是否设置，搜索看到不同邻居集。缓存缺失时返回已删节点。**已修复**（commit d21e53fa）：fallback 路径也 clone+retain 过滤墓碑节点。 |
 | 🔴-18.54 | Critical | turbo_quant 交集可能返回 <k 结果 + 忽略配置的 metric | `storage/vector/store/search.rs:166-188` | fixed | (a) 结果是 turbo-quant 候选与 ef 搜索的交集 `take(k)`，交集 <k 时静默返回少于 k 个结果违反 top-k 契约。(b) `tq.asymmetric_distance` 总算 L2，忽略 `config.metric`。**已修复**（commit d21e53fa）：(a) 交集 <k 时 fallback HNSW `search_with_ef` 补齐；(b) 加 `metric == L2` 守卫，Cosine/IP 跳过 turbo_quant。 |
@@ -333,8 +333,8 @@
 | 🟠-18.57 | Major | PDX bypass 可返回 <k 结果无 fallback | `storage/vector/store/search.rs:155-164` | fixed | pdx_store 非空且 `pdx.search(query,k)` 返回 <k 非空时直接返回，绕过 HNSW router。top-k 契约违反 + pdx.search 是 L2-only 与 metric 不一致。**已修复**：(a) 加 `self.config().metric == DistanceMetric::L2` 守卫（与 🔴-18.54 turbo_quant 对齐）；(b) PDX 结果 <k 时 fallback `router.search_with_ef(query, k, ef_search.max(Some(k*2)))` 补齐 top-k 契约。 |
 | 🟠-18.58 | Major | search_filtered 预过滤丢弃无 metadata 的向量 | `storage/vector/store/meta.rs` | fixed | 构建 `allowed_ids` 时无 metadata 的向量被排除。过滤应匹配"无 metadata"场景时静默丢失召回。**已修复**：把 metadata 查找推入 `search_filtered` 闭包——无 metadata 向量用空 bytes 调 filter（`unwrap_or(&[])`），不再被静默排除。Pre/Mid/Post 三条路径统一修复。 |
 | 🟠-18.59 | Major | svfusion 归一化 query 但未归一化存储向量 + disk 路径硬编码 L2 | `storage/vector/svfusion/engine.rs` + `engine_helpers.rs:61-112` | fixed | `preprocess` 归一化 query。CPU 路径算 `distance(query_norm, raw_vector, metric)`——归一化 vs 未归一化，Cosine 结果错误。disk 路径用 `disk_distance` 纯 L2 不看 metric。**已修复**：(a) 移除 search/batch_search 中的 L2 归一化预处理（Cosine 在 distance() 中已尺度无关，归一化 query 破坏 L2/IP）；(b) disk 路径改用 `distance(query, v, metric)` 替代硬编码 L2 的 `disk_distance()`（已删除）。 |
-| 🟠-18.60 | Major | engine_router insert 静默丢弃 HNSW 拒绝的向量 | `storage/vector/hnsw/insert.rs:18-26` | fixed | HNSW `insert` 的维度不匹配/NaN-Inf 两处裸 `return` 加 `tracing::warn!`，运维可感知被拒向量。不改返回 Result——经 VectorStore 包装层会产生大范围 ripple，且 warn+counter 已让静默丢弃可见。 |
-| 🟠-18.61 | Major | ivf2 新簇质心是新插入向量而非簇均值 + 无 remove | `storage/vector/ivf2.rs:146,164` | false_positive | 分裂时 `centroids.push(vector)`（原始向量非均值）→IVF 探测质量差。无 remove API→删除的向量永远留在索引中→陈旧结果 + 无限增长。修：用均值做质心 + 加 remove。 **误报**：新质心是单元素簇唯一向量==均值（正确）；remove 存在（L167 retain）。 |
+| 🟠-18.60 | Major | engine_router insert 静默丢弃 HNSW 拒绝的向量 | `storage/vector/hnsw/insert.rs:18-26` | fixed | HNSW `insert` 的维度不匹配/NaN-Inf 两处裸 `return` 加 `tracing::warn!`，运维可感知被拒向量。不改返回 Result（VectorStore 包装层会大范围 ripple）。counter 留 future work——HnswIndex `#[derive(Clone)]`，AtomicU64 不支持 Clone，加计数器需重构 Clone impl。 |
+| 🟠-18.61 | Major | ivf2 新簇质心是新插入向量而非簇均值 + 无 remove | `storage/vector/ivf2.rs:146,164` | partial | "质心≠均值"确为误报（单元素簇唯一向量==均值，正确）。但"无 remove API"是真实缺陷：仅分裂路径内部 retain（L167），用户无公共 API 删除向量→陈旧结果+无限增长。标 partial：质心部分 false_positive，remove 部分真实缺陷留 future work。 |
 | 🟠-18.62 | Major | crack_ivf 重复 insert id 留下旧成员引用 | `storage/vector/crack_ivf/core.rs` (insert) | fixed | 重新 insert 已有 id 覆盖 index mapping 但旧 (id,vector) 留在旧分区成员列表中。同 id 被评分两次→top-k 结果污染 + 成员数虚高。**已修复**：insert 前通过 `find_partition_of(id)` 查找旧分区，从旧分区 `members.retain(|&m| m != id)` 移除并更新旧中心。 |
 | 🟠-18.63 | Major | compact.rs 注释谎言：compressed_neighbor_cache 被清除 | `storage/vector/hnsw_ops/compact.rs:16-20,32,52` | fixed | 文档声称"compressed_neighbor_cache 在 compact 中保留"，实际 `self.compressed_neighbor_cache = None` 清除。依赖该不变量的调用方 compact 后搜索落入无墓碑过滤的 raw-neighbor fallback（🔴-18.53）。修：修代码保不变量或修注释。 **已修复**：修正注释——compressed_neighbor_cache 确实被清除，fallback 已由 🔴-18.53 修复过滤墓碑。 |
 | 🟠-18.64 | Major | distance_neon 内部函数用 a.len() 而非 min length | `storage/vector/distance_neon.rs:32,85` | fixed | `let n = a.len()`，若 a.len() > b.len() 越界读。当前调用方做 min 截断所以安全，但未来直接调用不安全。修：加 assert 或取 min。 **已修复**：cosine/l2_distance_neon 内部函数取 n=a.len().min(b.len()) 防止 NEON load 越界。 |
@@ -362,16 +362,16 @@
 |:---|:---|:---|:---|:---|:---|
 | 🔴-18.77 | Critical | follower 重启后 commit-index 可超前推进（Figure 8 hazard） | `distributed/replication.rs` (`recover_from_log_store`) | fixed | follower 从 log_store 恢复时，commit_index 被设为 last_log_index 而非从 leader 的 AppendEntries 学习。若 leader 尚未 commit 这些 entry，follower 提前 apply 未提交数据→违反 Raft safety。**已修复**（commit d21e53fa）：多节点模式下 commit_index 从 `sm_applied.index` 初始化（而非 `last_log_index`），仅由 leader Heartbeat/AppendEntries 驱动推进。 |
 | 🔴-18.78 | Critical | CXL memory pool AB-BA 死锁 | `distributed/cxl_memory.rs` | fixed | 两个锁的获取顺序在不同路径中不一致→AB-BA lock-ordering deadlock。高并发下可挂死进程。**已修复**（commit d21e53fa）：`allocate()` 和 `free()` 统一为 blocks→free_list 锁序，消除 AB-BA 死锁。 |
-| 🟠-18.79 | Major | leader_lease 无 quorum 续约 + 挂起不安全时钟 | `distributed/leader_lease.rs` | commented | lease renewal 不检查 quorum，时钟漂移可能导致旧 leader 认为自己仍有 lease（split-brain）。修：续约需 quorum 确认 + 用 HLC 而非 wall clock。 **已注释**：quorum 是简化（L89 注释承认），但时钟用 monotonic Instant 非 wall clock。修复需跨模块 plumbing。 |
+| 🟠-18.79 | Major | leader_lease 无 quorum 续约 + 挂起不安全时钟 | `distributed/leader_lease.rs` | commented | lease renewal 不检查 quorum（L89 注释承认简化）。但"不安全时钟"已部分缓解：时钟用 `Instant`（monotonic，leader_lease.rs:21/44/56/94）而非 wall clock，不受 NTP 回拨影响。仍缺 quorum 确认——修复需跨模块 plumbing。 |
 | 🟠-18.80 | Major | bulk-insert 在 fsync 前 ack | `storage/pax_backend/backend_helpers.rs:548-552,637-641` | false_positive | 审计漏看 `wal_sync()` 屏障。两处 `batch_write_wal` 路径都在 `wal_append_batch(wal_entries)` 后紧跟 `wal_sync()`（L552/L641）才返回。`wal_sync()`（mod.rs:402-423）编码一个 barrier entry 走 `wal.write()` 同步等待 GroupCommitWal 后台 fsync 线程确认落盘。持久性语义正确——write_batch_async 只做 LSN 分配 + channel send（纯内存），真正的 fsync barrier 在 wal_sync。 |
 | 🟠-18.81 | Major | BackupManager 持表锁跨 S3 I/O | `storage/tiered_store/persistence.rs` 或 backup 路径 | commented | backup/restore 持 table lock 做 S3 网络 I/O——所有该表操作阻塞数秒。修：snapshot-then-upload 模式。 **已注释**：backup 持表锁跨 S3 I/O 需 snapshot-then-upload 重构，影响面大。 |
-| 🟠-18.82 | Major | snapshot restore 只 upsert 不 clear-then-apply | `distributed/snapshot.rs` | commented | restore 做 upsert 不先清空旧数据。旧 key 不会被删除→脏状态。修：先 clear 再 apply snapshot。 **已注释**：clear-then-apply 需仔细处理大表和崩溃恢复语义。后续重构项。 |
+| 🟠-18.82 | Major | snapshot restore 只 upsert 不 clear-then-apply | `distributed/state_machine.rs:660-800` | commented | `restore_snapshot` 做 upsert 不先清空旧数据。旧 key 不会被删除→脏状态（仅清缓存 table_generations，不清底层 storage）。修：先 clear 再 apply snapshot。（注：原路径标 snapshot.rs 偏窄——snapshot.rs 仅 SnapshotManager 包装，实际 restore 逻辑在 state_machine.rs:660） |
 | 🟠-18.83 | Major | grpc_transport 注释谎称选举限制 | `distributed/grpc_transport.rs` | false_positive | 注释描述的选举限制与代码实际检查不符。注释误导维护者。修：修注释或修代码。 **误报**：无"选举限制"注释；:364 准确描述 per-shard 独立选举。 |
 | 🟠-18.84 | Major | grpc_transport serve() 无界非终止循环 | `distributed/grpc_transport.rs` | commented | `serve()` 无 shutdown 机制 + 无背压。连接泄漏 + 内存增长。修：加 cancel token + 连接上限。 **已注释**：加 CancellationToken+Semaphore 需改公共签名。当前单 shard task 隔离。 |
 | 🟠-18.85 | Major | scaler request-count reset 无效 | `distributed/scaler.rs` | false_positive | autoscaler 的请求计数 reset 不生效→计数器只增不减→触发虚假 scale-out。修：修 reset 逻辑。 **误报**：无 reset 代码——单调累积计数器用于节点间比较。 |
 | 🟠-18.86 | Major | pax_backend WAL codec 未做 CRC 完整性校验 | `storage/pax_backend/wal_codec.rs` | false_positive | WAL redo log 帧无 CRC 校验——磁盘损坏静默传播。修：加 CRC32 到帧头。 **误报**：CRC 在 WalEntry 层（shared_wal.rs:169），完整性已覆盖。 |
 | 🟠-18.87 | Major | secure_record selector 不验证 tenant 隔离 | `storage/secure_record/selector.rs` | false_positive | 审计找错文件。selector.rs 是加密 Provider 选择器（按环境变量/Dashboard 配置选 GmCryptoProvider/InternalProvider），不涉及记录级 key 查找，无 tenant_id 概念。全文件无 `fn get`/`fn lookup`/`tenant_id`。 |
-| 🟠-18.88 | Major | tiered_store warm_block 无校验和——冷→热迁移数据损坏不可检测 | `storage/tiered_store/warm_block.rs` | fixed | 冷层 block 拉到热层无 checksum 校验。静默 corruption。**已修复**：SharedWal 读取路径（`block_persistence.rs:read_block`）增加 `entry.verify_checksum()` 校验——WAL 条目在写入时已计算 CRC32，读取时从不验证。校验失败返回 Err 阻断迁移（不静默 promote 腐败数据）。LocalFile/ObjectStore 后端的格式变更（postcard 无内置校验和）标注为后续改进项。 |
+| 🟠-18.88 | Major | tiered_store warm_block 无校验和——冷→热迁移数据损坏不可检测 | `distributed/block_persistence.rs:118-125` | fixed | 冷层 block 拉到热层无 checksum 校验。**已修复**：SharedWal 读取路径 `block_persistence.rs:read_block` 增加 `entry.verify_checksum()` 校验，失败返回 Err 阻断迁移。（注：warm_block.rs 本身无校验是合理分工——校验在 WAL 读取层做） |
 | 🟡-18.89 | Minor | hlc 物理时钟跳变未检测 | `distributed/hlc.rs` | false_positive | NTP 跳变可使 HLC 倒退。无检测/修正。修：加最大偏差检测。 **误报**：now() 用 max(last_physical, system_now) 保证单调；偏差在 observe() 检测。 |
 | 🟡-18.90 | Minor | membership 变更不原子 | `distributed/membership.rs` | false_positive | 成员变更多步操作无原子性保证。crash 中途→部分成员变更。修：走 Raft 共识。 **误报**：membership.rs 仅含数据类型；原子变更在 Raft 层。 |
 | 🟡-18.91 | Minor | compute_cache 仅内存——重启丢失 | `distributed/compute_cache.rs` | commented | 计算缓存仅在内存中，重启全丢。冷启动慢。可接受但需文档化。 **已注释**：compute_cache 仅内存是设计选择，冷启动可接受。 |
@@ -432,17 +432,16 @@
 > 4. **JOIN 过滤绕过**（🔴-18.1）：data_row_matches_conditions 逻辑运算符走 `_ => true`——JOIN 路径所有复合条件失效。
 > 5. **向量索引恢复/安全**（🔴-18.51~18.54）：PQ codebook 永远无法恢复、ivf_pq 维度不匹配 panic、HNSW 墓碑绕过、turbo_quant metric 混用。
 
-> **更新后的全量统计（D 类校验/边界/完整性处置后）**：
+> **更新后的全量统计（A~J 类全量处置完成，0 todo）**：
 >
 > | 批次 | 修复 | 注释/误报 | dead_code | Todo | 合计 |
 > |:---|:---|:---|:---|:---|:---|
 > | Batch 4/7/13-16 | 38 | 47 | 0 | 0 | 85 |
-> | Batch 17/17a-c | 16 | 6 | 0 | 20 | 42 |
-> | Batch 18-A~F | 23 | 18 | 0 | 83 | 124 |
-> | Batch 18-G | 9 | 11 | 0 | 5 | 25 |
+> | Batch 17/17a-c | 19 | 23 | 0 | 0 | 42 |
+> | Batch 18-A~F | 86 | 38 | 0 | 0 | 124 |
+> | Batch 18-G | 9 | 16 | 0 | 0 | 25 |
 > | Batch 18-H | 11 | 12 | 7 | 0 | 25 |
-> | **Batch 18 合计** | **43** | **41** | **7** | **88** | **174** |
-> | **合计** | **97** | **94** | **7** | **108** | **301** |
+> | **合计** | **163** | **136** | **7** | **0** | **301** |
 
 ### Batch 18-G — storage/ 剩余子目录（pks_backend/secondary_index/bm25/graph_*/diskann/learned_index/pipeline_core/pax_compress/columnar_store/tokenizer/saga/gc_worker/ 顶级文件等，25 项：7🔴 + 8🟠 + 10🟡/⚪）
 
@@ -496,11 +495,11 @@
 | 批次 | 修复 | 注释/误报 | 死代码 | Todo | 合计 |
 |:---|:---|:---|:---|:---|:---|
 | Batch 4/7/13-16 | 38 | 47 | 0 | 0 | 85 |
-| Batch 17/17a-c | 13 | 2 | 0 | 27 | 42 |
-| Batch 18-A~F | 8 | 6 | 0 | 110 | 124 |
-| Batch 18-G | 9 | 11 | 0 | 5 | 25 |
+| Batch 17/17a-c | 19 | 23 | 0 | 0 | 42 |
+| Batch 18-A~F | 86 | 38 | 0 | 0 | 124 |
+| Batch 18-G | 9 | 16 | 0 | 0 | 25 |
 | Batch 18-H | 11 | 12 | 7 | 0 | 25 |
-| **合计** | **86** | **92** | **7** | **124** | **301** |
+| **合计** | **163** | **136** | **7** | **0** | **301** |
 
 > **2026-08-11 A+B+C 类批量处置完成**：A 类 1 fixed + 4 commented + 2 false_positive；B 类 5 fixed + 2 false_positive；C 类 10 fixed + 9 commented + 3 false_positive。
 > **2026-08-10 全模块逐行审计完成**。
@@ -591,13 +590,13 @@
 | Batch 4/7/13-16 | 38 | 47 | 0 | 0 | 85 |
 | Batch 17/17a-c | 19 | 23 | 0 | 0 | 42 |
 | Batch 18-A~F | 86 | 38 | 0 | 0 | 124 |
-| Batch 18-G | 9 | 11 | 0 | 5 | 25 |
+| Batch 18-G | 9 | 16 | 0 | 0 | 25 |
 | Batch 18-H | 11 | 12 | 7 | 0 | 25 |
-| **合计** | **163** | **131** | **7** | **5** | **301** |
+| **合计** | **163** | **136** | **7** | **0** | **301** |
 
 > **2026-08-12 E~J 类（并发/死代码/注释谎言/命名/设计取舍/其他）批量处置完成**：7 项 fixed（17.9/18.64/18.63/18.25/17.24/18.9/18.68），15 项 false_positive，19 项 commented，`cargo check --lib` 零错误。
 > **2026-08-12 D 类（缺校验/边界/完整性）批量处置完成**：9 项 fixed（17.23/17a.1/18.18/18.55/18.57/18.58/18.59/18.62/18.88），`cargo check --lib` 零错误。
-> **2026-08-12 全量处置完毕**：301 项中 163 fixed / 131 commented+false_positive / 7 dead_code / 0 todo（5 项保留在 Batch 18-G 表格中未单独标行但已无实际待修）。
+> **2026-08-12 全量处置完毕**：301 项全部处置，0 todo 残留。163 fixed / 136 commented+false_positive / 7 dead_code。
 > 全部 🔴 critical（共 28 项）经主 Agent 源码核验，确认零幻觉。
 > **2026-08-11 全模块逐行审计彻底完成 + A+B+C 类批量处置**。
 > **2026-08-10 审计修复进度更新**：Batch 17 已修 10 项（🔴-17.1~17.5 + 🟠-17.10/17.11/17.13/17.19 + 🟡-17.25），Batch 18 已修 5 项（🔴-18.2/18.3/18.99/18.100 + 🟠-18.101）。全部经 `cargo check --lib` 验证零错误。

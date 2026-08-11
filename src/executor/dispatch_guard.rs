@@ -2,7 +2,7 @@
 ///
 /// 职责：
 /// 1. 多租户安全沙箱（A50）
-/// 2. 授权检查（Plan 23 S23.0：RBAC/ABAC 决策入口，默认未启用=放行）
+/// 2. 授权检查（Plan 23 S23.0：RBAC/ABAC 决策入口，未注入 Authorizer 时 DML fail-closed）
 /// 3. 国密 SM3 完整性哈希 + SM9 签名验证（A57/A58）
 ///
 /// S-3 instance-ize: SANDBOX/CRYPTO_GUARD/LAST_INTEGRITY_HASH 已从全局 static
@@ -68,8 +68,10 @@ impl DsqpExecutor {
 
     /// Plan 23 S23.0：授权检查（RBAC/ABAC 决策入口）
     ///
-    /// **非破坏默认**：未注入 `Authorizer`（`self.authorizer.is_none()`）时直接放行，
-    /// 仅沙箱生效——等价现有行为，嵌入式/未启用 auth 的部署零改动。
+    /// **fail-closed**：未注入 `Authorizer`（`self.authorizer.is_none()`）时仅允许只读
+    /// 操作（Select/Aggregate/VectorSearch/TextSearch/HybridSearch），DML 返回
+    /// PermissionDenied。这是 🔴-18.99 修复——原实现无条件放行 = 默认部署无认证全集群
+    /// CRUD。嵌入式场景如需 DML，注入 RbacAuthorizer 或自定义 Authorizer 显式授权。
     ///
     /// 注入了授权器时：从 task-local `principal_context::current()` 取已验证 Principal
     /// （HTTP/gRPC 边界 `scope_with_auth` 注入）；无值 → 匿名主体，由授权器决定。
