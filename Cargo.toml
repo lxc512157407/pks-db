@@ -49,6 +49,10 @@ name = "demo_crypto_gm"
 path = "src/bin/demo_crypto_gm.rs"
 
 [[bin]]
+name = "demo_pitr"
+path = "src/bin/demo_pitr.rs"
+
+[[bin]]
 name = "sm9_benchmark"
 path = "src/bin/sm9_benchmark.rs"
 required-features = ["crypto-gm"]
