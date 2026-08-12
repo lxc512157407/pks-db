@@ -23,9 +23,10 @@ fn test_wal_write_read() {
     // 写入几条记录
     for i in 0..10 {
         let entry = WalEntry::new(
-            0,
-            0,
-            0,
+            WalLsn(0),
+TxnId(0),
+WalLsn(0),
+
             WalOpType::Insert,
             "users".to_string(),
             i,
@@ -42,7 +43,7 @@ fn test_wal_write_read() {
     let mut reader = WalReader::open(&wal_path).unwrap();
     for i in 0..10 {
         let entry = reader.next().unwrap().unwrap();
-        assert_eq!(entry.lsn, i as u64 + 1);
+        assert_eq!(entry.lsn, WalLsn(i as u64 + 1));
         assert_eq!(entry.op_type, WalOpType::Insert);
         assert_eq!(entry.table, "users");
         assert_eq!(entry.key, i);
@@ -67,9 +68,10 @@ fn test_group_commit_batching() {
     let entries: Vec<_> = (0..32)
         .map(|i| {
             WalEntry::new(
-                0,
-                0,
-                0,
+                WalLsn(0),
+TxnId(0),
+WalLsn(0),
+
                 WalOpType::Insert,
                 "batch_test".to_string(),
                 i,
@@ -107,9 +109,10 @@ fn test_wal_write_async() {
     // 异步写入（不阻塞）
     for i in 0..5 {
         let entry = WalEntry::new(
-            0,
-            0,
-            0,
+            WalLsn(0),
+TxnId(0),
+WalLsn(0),
+
             WalOpType::Insert,
             "async_test".to_string(),
             i,
@@ -137,9 +140,10 @@ fn test_wal_corruption_detection() {
     let config = WalConfig::new(&wal_path);
     let wal = GroupCommitWal::new(config).unwrap();
     let entry = WalEntry::new(
-        0,
-        0,
-        0,
+        WalLsn(0),
+TxnId(0),
+WalLsn(0),
+
         WalOpType::Insert,
         "test".to_string(),
         1,

@@ -30,7 +30,7 @@ fn create_test_wal_path() -> PathBuf {
 
 fn create_test_entry(lsn: u64, op_type: WalOpType, table: &str, key: i64, data: Vec<u8>) -> WalEntry {
     WalEntry::new(
-        lsn, 0, 0,
+        WalLsn(lsn), TxnId(0), WalLsn(0), 
         op_type,
         table.to_string(),
         key,

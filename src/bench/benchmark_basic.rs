@@ -175,7 +175,7 @@ impl BenchSuite {
                 op: PaxWalOp::Insert(fields),
             };
             wal.write(WalEntry::new(
-                0, 0, 0, WalOpType::Insert,
+                WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert,
                 "bench_table".to_string(), i as i64, entry.encode(),
             )).unwrap();
         }

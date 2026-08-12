@@ -40,7 +40,7 @@ use std::sync::Arc;
 
 use super::types::AckLevel;
 use crate::error::PksResult;
-use crate::storage::wal::{WalEntry, WalOpType};
+use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
 // ────────────────────────────────────────────────────────────────────────────────
 // SharedWal trait — WAL 接口抽象
@@ -238,7 +238,7 @@ impl SharedWal for LocalSharedWal {
         }
         let reader = WalReader::open(&self.wal_path)?;
         reader
-            .filter(|r| r.as_ref().map(|e| e.lsn >= start_lsn).unwrap_or(true))
+            .filter(|r| r.as_ref().map(|e| e.lsn.0 >= start_lsn).unwrap_or(true))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| crate::error::PksError::Internal(format!("WAL 读取失败: {}", e)))
     }
@@ -427,7 +427,7 @@ impl SharedWal for PalfWal {
         for e in entries {
             let lsn = self.global_lsn.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let mut entry_clone = e.clone();
-            entry_clone.lsn = lsn;
+            entry_clone.lsn = WalLsn(lsn);
             let entry = PalfLogEntry::new(lsn, entry_clone, self.node_id, 0);
             guard.push(entry);
             lsns.push(lsn);
@@ -556,7 +556,7 @@ mod tests {
         let wal = Arc::new(GroupCommitWal::new(test_wal_config_at(path_str)).unwrap());
         let shared = LocalSharedWal::single_node(wal.clone(), path.clone());
 
-        let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "users".into(), 1, vec![1, 2, 3]);
+        let entry = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 1, vec![1, 2, 3]);
         let lsns = shared.append(&[entry], AckLevel::LeaderOnly).unwrap();
         assert_eq!(lsns.len(), 1);
         assert_eq!(lsns[0], 1); // LSN 从 1 开始（0 保留）
@@ -576,8 +576,8 @@ mod tests {
 
         assert_eq!(shared.last_lsn(), 0); // 无条目时 last = 0
 
-        let e1 = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 1, vec![]);
-        let e2 = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 2, vec![]);
+        let e1 = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![]);
+        let e2 = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![]);
         shared.append(&[e1, e2], AckLevel::LeaderOnly).unwrap();
 
         assert_eq!(shared.last_lsn(), 2); // 最后一条的 LSN（LSN 从 1 起：e1=1, e2=2）
@@ -594,9 +594,9 @@ mod tests {
         let wal = Arc::new(GroupCommitWal::new(test_wal_config_at(path_str)).unwrap());
         let shared = LocalSharedWal::single_node(wal, path.clone());
 
-        let e1 = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 1, vec![]);
-        let e2 = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 2, vec![]);
-        let e3 = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 3, vec![]);
+        let e1 = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![]);
+        let e2 = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![]);
+        let e3 = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 3, vec![]);
         shared.append(&[e1, e2, e3], AckLevel::LeaderOnly).unwrap();
 
         // truncate 不报错（物理截断由 checkpoint 机制处理）
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     fn palf_wal_leader_only_append() {
         let palf = PalfWal::new(1, true);
-        let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 42, vec![7]);
+        let entry = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 42, vec![7]);
         let lsns = palf.append(&[entry], AckLevel::LeaderOnly).unwrap();
         assert_eq!(lsns.len(), 1);
 
@@ -618,7 +618,7 @@ mod tests {
     #[test]
     fn palf_wal_follower_append_rejected() {
         let palf = PalfWal::new(2, false); // Follower
-        let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 1, vec![]);
+        let entry = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![]);
         assert!(palf.append(&[entry], AckLevel::LeaderOnly).is_err());
     }
 
@@ -626,7 +626,7 @@ mod tests {
     fn palf_wal_read_last() {
         let palf = PalfWal::new(1, true);
         for i in 0..10 {
-            let e = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), i, vec![i as u8]);
+            let e = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), i, vec![i as u8]);
             palf.append(&[e], AckLevel::LeaderOnly).unwrap();
         }
 
@@ -640,11 +640,11 @@ mod tests {
     fn palf_wal_set_leader_transitions() {
         let palf = PalfWal::new(1, false);
         // Follower 不能 append
-        assert!(palf.append(&[WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 1, vec![])], AckLevel::LeaderOnly).is_err());
+        assert!(palf.append(&[WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![])], AckLevel::LeaderOnly).is_err());
 
         // 切换为 Leader
         palf.set_leader(true);
-        let lsns = palf.append(&[WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 2, vec![])], AckLevel::LeaderOnly);
+        let lsns = palf.append(&[WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![])], AckLevel::LeaderOnly);
         assert!(lsns.is_ok());
     }
 
@@ -662,13 +662,13 @@ mod tests {
     fn palf_wal_truncate_via_trait() {
         let palf = PalfWal::new(1, true);
         for i in 0..5 {
-            let e = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), i, vec![i as u8]);
+            let e = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), i, vec![i as u8]);
             palf.append(&[e], AckLevel::LeaderOnly).unwrap();
         }
 
         palf.truncate(3).unwrap();
         let entries = palf.read_from(0).unwrap();
-        assert!(entries.iter().all(|e| e.lsn >= 3));
+        assert!(entries.iter().all(|e| e.lsn.0 >= 3));
         assert_eq!(entries.len(), 3); // LSN 3,4
     }
 }

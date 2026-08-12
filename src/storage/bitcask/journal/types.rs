@@ -9,6 +9,134 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Sender, SyncSender};
 use std::thread::JoinHandle;
 
+// ── Offset Typestate ──────────────────────────────────────────────────
+//
+// 消除 `u64` offset 的语义混淆：
+//   - `append()` 返回的 offset 仅 allocated（数据可能在 batch_buf 中，未落盘）
+//   - `sync()` / `flush_batch()` 之后的 offset 才是 durable（已 fsync）
+//   - `read_at()` / `read_zero_copy()` 只接受 durable offset
+//
+// 不可互转：`AllocatedOffset` → `DurableOffset` 只能通过 `Journal::sync()`
+// 完成（不在 newtype 上提供 `From`）。
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AllocatedOffset(u64);
+
+impl AllocatedOffset {
+    #[inline]
+    pub const fn new(v: u64) -> Self {
+        Self(v)
+    }
+    #[inline]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl std::ops::Add<u64> for AllocatedOffset {
+    type Output = Self;
+    fn add(self, rhs: u64) -> Self {
+        Self(self.0 + rhs)
+    }
+}
+
+impl std::ops::Sub<u64> for AllocatedOffset {
+    type Output = Self;
+    fn sub(self, rhs: u64) -> Self {
+        Self(self.0 - rhs)
+    }
+}
+
+impl std::fmt::Display for AllocatedOffset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::ops::Deref for AllocatedOffset {
+    type Target = u64;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl PartialEq<u64> for AllocatedOffset {
+    fn eq(&self, other: &u64) -> bool {
+        &self.0 == other
+    }
+}
+
+impl PartialOrd<u64> for AllocatedOffset {
+    fn partial_cmp(&self, other: &u64) -> Option<std::cmp::Ordering> {
+        self.0.partial_cmp(other)
+    }
+}
+
+impl From<AllocatedOffset> for u64 {
+    fn from(v: AllocatedOffset) -> Self {
+        v.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DurableOffset(u64);
+
+impl DurableOffset {
+    #[inline]
+    pub const fn new(v: u64) -> Self {
+        Self(v)
+    }
+    #[inline]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl std::ops::Add<u64> for DurableOffset {
+    type Output = Self;
+    fn add(self, rhs: u64) -> Self {
+        Self(self.0 + rhs)
+    }
+}
+
+impl std::ops::Sub<u64> for DurableOffset {
+    type Output = Self;
+    fn sub(self, rhs: u64) -> Self {
+        Self(self.0 - rhs)
+    }
+}
+
+impl std::fmt::Display for DurableOffset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::ops::Deref for DurableOffset {
+    type Target = u64;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl PartialEq<u64> for DurableOffset {
+    fn eq(&self, other: &u64) -> bool {
+        &self.0 == other
+    }
+}
+
+impl PartialOrd<u64> for DurableOffset {
+    fn partial_cmp(&self, other: &u64) -> Option<std::cmp::Ordering> {
+        self.0.partial_cmp(other)
+    }
+}
+
+impl From<DurableOffset> for u64 {
+    fn from(v: DurableOffset) -> Self {
+        v.0
+    }
+}
+
 // ── 同步策略 ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -121,7 +249,7 @@ pub struct MmapState {
 /// 批量写入结果
 pub struct BatchResult {
     /// 每个 payload 在文件中的起始偏移（payload 区域起始，不含帧头）
-    pub offsets: Vec<u64>,
+    pub offsets: Vec<AllocatedOffset>,
 }
 
 // ── 异步刷盘 ────────────────────────────────────────────────────────────

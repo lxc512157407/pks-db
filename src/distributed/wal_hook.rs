@@ -406,7 +406,7 @@ mod tests {
     use crate::distributed::transport::PassthroughTransport;
     use crate::distributed::types::ClusterConfig;
     use crate::storage::pks_backend::StorageBackend;
-    use crate::storage::wal::WalOpType;
+    use crate::storage::wal::{WalLsn, TxnId, WalOpType};
 
     // Mock storage（与 replication.rs 中相同）
     struct MockStorage;
@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn noop_hook_passthrough() {
         let hook = NoopReplicationHook;
-        let entry = WalEntry::new(1, 0, 0, WalOpType::Insert, "test".into(), 1, vec![]);
+        let entry = WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![]);
         hook.on_batch_flushed(&[entry], AckLevel::Majority).unwrap();
     }
 
@@ -534,8 +534,8 @@ mod tests {
         let hook = RaftReplicationHook::new(coord);
 
         let entries = vec![
-            WalEntry::new(1, 0, 0, WalOpType::Insert, "users".into(), 1, vec![1]),
-            WalEntry::new(2, 0, 0, WalOpType::Insert, "users".into(), 2, vec![2]),
+            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 1, vec![1]),
+            WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 2, vec![2]),
         ];
 
         // 单节点模式：hook 应该成功转发到 coordinator（passthrough）
@@ -554,7 +554,7 @@ mod tests {
         let hook = RaftReplicationHook::new(coord);
 
         // Checkpoint 信号应被过滤
-        let checkpoint = WalEntry::new(0, 0, 0, WalOpType::Checkpoint, String::new(), 0, Vec::new());
+        let checkpoint = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Checkpoint, String::new(), 0, Vec::new());
         hook.on_batch_flushed(&[checkpoint], AckLevel::Majority).unwrap();
     }
 }

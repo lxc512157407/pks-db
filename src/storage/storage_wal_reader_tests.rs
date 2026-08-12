@@ -12,7 +12,7 @@
 
 use std::io;
 
-use crate::storage::wal::{WalOpType, WalReader};
+use crate::storage::wal::{WalLsn, TxnId, WalOpType, WalReader};
 
 /// 手工编码一条完整 WAL 记录（不含外层 record_len 帧），返回 record_len 之后的 payload。
 ///
@@ -91,7 +91,7 @@ fn reader_single_record_roundtrip_exact_fields() {
     let entry = reader.next().unwrap().expect("解析失败");
 
     // Assert
-    assert_eq!(entry.lsn, 42);
+    assert_eq!(entry.lsn, WalLsn(42));
     assert_eq!(entry.op_type, WalOpType::Insert);
     assert_eq!(entry.table, "users");
     assert_eq!(entry.key, 100);
@@ -112,13 +112,13 @@ fn reader_multiple_records_iterate_in_order() {
 
     // Act + Assert
     let e1 = reader.next().unwrap().expect("记录1失败");
-    assert_eq!((e1.lsn, e1.op_type, e1.key), (1, WalOpType::Insert, 10));
+    assert_eq!((e1.lsn, e1.op_type, e1.key), (WalLsn(1), WalOpType::Insert, 10));
 
     let e2 = reader.next().unwrap().expect("记录2失败");
-    assert_eq!((e2.lsn, e2.op_type, e2.key), (2, WalOpType::Update, 20));
+    assert_eq!((e2.lsn, e2.op_type, e2.key), (WalLsn(2), WalOpType::Update, 20));
 
     let e3 = reader.next().unwrap().expect("记录3失败");
-    assert_eq!((e3.lsn, e3.op_type, e3.key), (3, WalOpType::Delete, 30));
+    assert_eq!((e3.lsn, e3.op_type, e3.key), (WalLsn(3), WalOpType::Delete, 30));
 
     assert!(reader.next().is_none());
 }
@@ -337,7 +337,7 @@ fn reader_all_op_types_parse_correctly() {
         let mut reader = WalReader::from_bytes(frame);
         let entry = reader.next().unwrap().expect("解析失败");
         assert_eq!(entry.op_type, *op);
-        assert_eq!(entry.lsn, i as u64);
+        assert_eq!(entry.lsn, WalLsn(i as u64));
     }
 }
 
@@ -355,7 +355,7 @@ fn reader_open_reads_file_successfully() {
     let entry = reader.next().unwrap().expect("解析失败");
 
     // Assert
-    assert_eq!(entry.lsn, 7);
+    assert_eq!(entry.lsn, WalLsn(7));
     assert_eq!(entry.table, "tbl");
     assert_eq!(entry.data, vec![9, 9, 9]);
 }
@@ -407,7 +407,7 @@ fn reader_error_advances_pos_to_end() {
 
     // Assert — 第二条正常解析（pos 已推进到 end）
     let e2 = reader.next().unwrap().expect("第二条应正常");
-    assert_eq!(e2.lsn, 2);
+    assert_eq!(e2.lsn, WalLsn(2));
     assert_eq!(e2.table, "t2");
 }
 
@@ -421,9 +421,10 @@ fn reader_roundtrip_with_group_commit_wal() {
         crate::storage::wal::GroupCommitWal::new(crate::storage::wal::WalConfig::new(&wal_path))
             .expect("创建 WAL 失败");
     wal.write(crate::storage::wal::WalEntry::new(
-        0,
-        0,
-        0,
+        WalLsn(0),
+TxnId(0),
+WalLsn(0),
+
         WalOpType::Insert,
         "e2e".to_string(),
         55,
@@ -437,7 +438,7 @@ fn reader_roundtrip_with_group_commit_wal() {
     let entry = reader.next().unwrap().expect("解析失败");
 
     // Assert
-    assert_eq!(entry.lsn, 1, "LSN 应由 write 分配为 1");
+    assert_eq!(entry.lsn, WalLsn(1), "LSN 应由 write 分配为 1");
     assert_eq!(entry.op_type, WalOpType::Insert);
     assert_eq!(entry.table, "e2e");
     assert_eq!(entry.key, 55);

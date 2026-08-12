@@ -393,7 +393,7 @@ impl ReplicationTransport for InMemoryTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::wal::{WalEntry, WalOpType};
+    use crate::storage::wal::{WalEntry, WalLsn, TxnId, WalOpType};
 
     #[test]
     fn passthrough_append_entries_success() {
@@ -407,7 +407,7 @@ mod tests {
             entries: vec![RaftLogEntry::new(
                 1,
                 1,
-                WalEntry::new(1, 0, 0, WalOpType::Insert, "test".into(), 1, vec![1]),
+                WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![1]),
             )],
             leader_commit: 0,
             leader_hlc_ts: 0,

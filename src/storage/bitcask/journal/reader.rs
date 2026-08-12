@@ -2,7 +2,7 @@
 //!
 //! 包含 mmap 零拷贝读取、预取、恢复扫描等读操作方法。
 
-use super::types::{Journal, MmapState};
+use super::types::{AllocatedOffset, Journal, MmapState};
 use crate::storage::bitcask::format;
 use std::fs::File;
 use std::io::BufReader;
@@ -41,7 +41,8 @@ impl Journal {
                 std::io::ErrorKind::UnexpectedEof,
                 format!(
                     "mmap read out of bounds: offset {} + len {} overflows u64",
-                    offset, len
+                    offset,
+                    len
                 ),
             )
         })?;
@@ -134,7 +135,7 @@ impl Journal {
     /// 恢复扫描：从文件头遍历所有帧，返回 (payload, payload_offset) 列表
     ///
     /// JRNL5 修复：遇到 CRC 错误时记录日志，方便排查数据损坏问题
-    pub fn recovery_scan(&self) -> std::io::Result<Vec<(Vec<u8>, u64)>> {
+    pub fn recovery_scan(&self) -> std::io::Result<Vec<(Vec<u8>, AllocatedOffset)>> {
         let file = File::open(&self.path)?;
         let mut reader = BufReader::new(file);
         let mut results = Vec::new();
@@ -143,7 +144,7 @@ impl Journal {
         loop {
             match format::read_frame(&mut reader, &mut offset) {
                 Ok(Some((payload, payload_offset))) => {
-                    results.push((payload, payload_offset));
+                    results.push((payload, AllocatedOffset::new(payload_offset)));
                 }
                 Ok(None) => break,
                 Err(e) => {

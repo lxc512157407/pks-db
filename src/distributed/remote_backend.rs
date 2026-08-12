@@ -29,6 +29,7 @@ use super::shard_router::ShardRouter;
 use super::transport::ReplicationTransport;
 use super::types::{ClusterConfig, NodeId};
 use super::wal_hook::{RaftReplicationHook, WalReplicationHook};
+use crate::storage::wal::{TxnId, WalLsn};
 use super::two_phase::TwoPhaseCoordinator;
 use crate::error::{PksError, PksResult};
 use crate::entity::EntityDef;
@@ -790,9 +791,12 @@ impl RemoteShardBackend {
 
         // 多节点模式：通过 Raft hook 复制
         let entry = crate::storage::wal::WalEntry::new(
-            0, // LSN 由 ReplicationCoordinator 分配
-            0, // txn_id = 0 表示非事务性操作
-            0, // prev_lsn = 0
+            WalLsn(0),
+TxnId(// LSN 由 ReplicationCoordinator 分配
+            0),
+WalLsn(// txn_id = 0 表示非事务性操作
+            0),
+ // prev_lsn = 0
             op_type,
             table.to_string(),
             key,
@@ -850,9 +854,11 @@ impl StorageBackend for RemoteShardBackend {
         let entity_json = serde_json::to_vec(entity)
             .map_err(|e| PksError::Internal(format!("EntityDef 序列化失败: {e}")))?;
         let entry = crate::storage::wal::WalEntry::new(
-            0, // lsn 由 ReplicationCoordinator 分配
-            0,
-            0,
+            WalLsn(0),
+TxnId(// lsn 由 ReplicationCoordinator 分配
+            0),
+WalLsn(0),
+
             crate::storage::wal::WalOpType::CreateTable,
             entity.table_name.clone(),
             0,
@@ -865,9 +871,10 @@ impl StorageBackend for RemoteShardBackend {
     fn drop_table(&self, table: &str) -> PksResult<()> {
         // 🔴-17.3 修复：同 create_table——先 Raft 共识，apply 阶段才本地删表。
         let entry = crate::storage::wal::WalEntry::new(
-            0,
-            0,
-            0,
+            WalLsn(0),
+TxnId(0),
+WalLsn(0),
+
             crate::storage::wal::WalOpType::DropTable,
             table.to_string(),
             0,
@@ -961,9 +968,10 @@ impl StorageBackend for RemoteShardBackend {
                     let field_names: Vec<String> = values.keys().cloned().collect();
                     let compact = values_to_compact(values, &field_names);
                     crate::storage::wal::WalEntry::new(
-                        0, // LSN 由 ReplicationCoordinator 分配
-                        txn_id.and_then(|s| s.parse().ok()).unwrap_or(0),
-                        0,
+                        WalLsn(0),
+                        TxnId(txn_id.and_then(|s| s.parse().ok()).unwrap_or(0)),
+                        WalLsn(0),
+
                         crate::storage::wal::WalOpType::Insert,
                         table.to_string(),
                         *key,

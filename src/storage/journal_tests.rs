@@ -69,7 +69,7 @@ fn journal_mmap_read() {
     let offset = journal.append(&payload).unwrap();
     journal.sync().unwrap();
 
-    let read_back = journal.read_at(offset, payload.len()).unwrap();
+    let read_back = journal.read_at(offset.get(), payload.len()).unwrap();
     assert_eq!(read_back, payload);
 }
 
@@ -79,7 +79,7 @@ fn journal_memory_mode() {
     let payload = format::encode_insert_payload(1, b"mem", b"test", 0, false).unwrap();
     let offset = journal.append(&payload).unwrap();
 
-    let read_back = journal.read_at(offset, payload.len()).unwrap();
+    let read_back = journal.read_at(offset.get(), payload.len()).unwrap();
     assert_eq!(read_back, payload);
 }
 
@@ -96,10 +96,10 @@ fn journal_write_through_policy() {
     let off2 = journal.append(&p2).unwrap();
     assert!(off1 < off2);
 
-    let read1 = journal.read_at(off1, p1.len()).unwrap();
+    let read1 = journal.read_at(off1.get(), p1.len()).unwrap();
     assert_eq!(read1, p1);
 
-    let read2 = journal.read_at(off2, p2.len()).unwrap();
+    let read2 = journal.read_at(off2.get(), p2.len()).unwrap();
     assert_eq!(read2, p2);
 
     let records = journal.recovery_scan().unwrap();
@@ -156,7 +156,7 @@ fn journal_read_zero_copy() {
     journal.sync().unwrap();
 
     let result = journal
-        .read_zero_copy(offset, payload.len(), |slice| {
+        .read_zero_copy(offset.get(), payload.len(), |slice| {
             assert_eq!(slice, &payload[..]);
             slice.to_vec()
         })
@@ -178,7 +178,7 @@ fn journal_write_pos_tracking() {
     let pos_after_first = journal.write_pos();
     assert_eq!(
         pos_after_first,
-        off1 + p1.len() as u64 + format::FRAME_CRC_SIZE as u64
+        off1.get() + p1.len() as u64 + format::FRAME_CRC_SIZE as u64
     );
 
     let p2 = format::encode_insert_payload(1, b"k2", b"v2", 0, false).unwrap();
@@ -189,7 +189,7 @@ fn journal_write_pos_tracking() {
     let pos_after_second = journal.write_pos();
     assert_eq!(
         pos_after_second,
-        off2 + p2.len() as u64 + format::FRAME_CRC_SIZE as u64
+        off2.get() + p2.len() as u64 + format::FRAME_CRC_SIZE as u64
     );
 }
 
@@ -652,7 +652,7 @@ fn journal_large_payload() {
     let offset = journal.append(&payload).unwrap();
     journal.sync().unwrap();
 
-    let read_back = journal.read_at(offset, payload.len()).unwrap();
+    let read_back = journal.read_at(offset.get(), payload.len()).unwrap();
     assert_eq!(read_back, payload);
     assert_eq!(read_back.len(), payload.len());
 
@@ -671,7 +671,7 @@ fn journal_load_mmap() {
     let p = format::encode_insert_payload(1, b"lm", b"data", 0, false).unwrap();
     let offset = journal.append(&p).unwrap();
     journal.sync().unwrap();
-    journal.ensure_mmap(offset + p.len() as u64).unwrap();
+    journal.ensure_mmap(offset.get() + p.len() as u64).unwrap();
 
     let mmap_state = journal.load_mmap();
     assert!(mmap_state.len > 0);
@@ -696,7 +696,7 @@ fn journal_memory_mode_multiple_appends() {
     }
 
     for (p, offset) in &payloads {
-        let read_back = journal.read_at(*offset, p.len()).unwrap();
+        let read_back = journal.read_at(offset.get(), p.len()).unwrap();
         assert_eq!(read_back, *p);
     }
 
@@ -727,7 +727,7 @@ fn journal_read_zero_copy_slow_path() {
     journal.sync().unwrap();
 
     let result = journal
-        .read_zero_copy(off2, p2.len(), |slice| slice.to_vec())
+        .read_zero_copy(off2.get(), p2.len(), |slice| slice.to_vec())
         .unwrap();
     assert_eq!(result, p2);
 
@@ -754,7 +754,7 @@ fn journal_append_only_offsets_strictly_increasing() {
             offset,
             prev_offset
         );
-        prev_offset = offset;
+        prev_offset = offset.get();
     }
     journal.sync().unwrap();
 }
@@ -780,7 +780,7 @@ fn journal_minimum_payload_single_byte() {
     let offset = journal.append(tiny).unwrap();
     journal.sync().unwrap();
 
-    let read_back = journal.read_at(offset, tiny.len()).unwrap();
+    let read_back = journal.read_at(offset.get(), tiny.len()).unwrap();
     assert_eq!(read_back, tiny);
 
     let records = journal.recovery_scan().unwrap();

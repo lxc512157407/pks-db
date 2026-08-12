@@ -397,15 +397,15 @@ impl PksDbStateMachine {
             // 重放到存储引擎
             let raft_entry = RaftLogEntry {
                 term: 0, // 重启时 term 未知，从 Leader 的 AppendEntries 学习
-                index: entry.lsn,
+                index: entry.lsn.0,
                 wal_entry: entry.clone(),
                 membership: None,
             };
 
             if self.apply(&raft_entry).is_ok() {
                 applied_count += 1;
-                if entry.lsn > max_lsn {
-                    max_lsn = entry.lsn;
+                if entry.lsn.0 > max_lsn {
+                    max_lsn = entry.lsn.0;
                 }
             }
         }
@@ -819,7 +819,7 @@ impl RaftStateMachine for PksDbStateMachine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::wal::{WalEntry, WalOpType};
+    use crate::storage::wal::{WalEntry, WalLsn, TxnId, WalOpType};
 
     // 测试用 mock 存储后端
     struct MockStorage;
@@ -954,7 +954,7 @@ mod tests {
         let entry = RaftLogEntry::new(
             1,
             1,
-            WalEntry::new(1, 0, 0, WalOpType::Insert, "test".into(), 1, vec![]),
+            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![]),
         );
         sm.apply(&entry).unwrap();
         assert_eq!(sm.last_applied().index, 1);
@@ -969,7 +969,7 @@ mod tests {
         let entry = RaftLogEntry::new(
             1,
             5,
-            WalEntry::new(1, 0, 0, WalOpType::Insert, "test".into(), 1, vec![]),
+            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![]),
         );
         sm.apply(&entry).unwrap();
         assert_eq!(sm.last_applied().index, 5);
@@ -989,7 +989,7 @@ mod tests {
             let entry = RaftLogEntry::new(
                 1,
                 i,
-                WalEntry::new(i, 0, 0, WalOpType::Insert, "test".into(), i as i64, vec![]),
+                WalEntry::new(WalLsn(i), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), i as i64, vec![]),
             );
             sm.apply(&entry).unwrap();
         }
@@ -1022,7 +1022,7 @@ mod tests {
             let entry = RaftLogEntry::new(
                 1,
                 i,
-                WalEntry::new(i, 0, 0, WalOpType::Insert, "test".into(), i as i64, vec![]),
+                WalEntry::new(WalLsn(i), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), i as i64, vec![]),
             );
             applier.submit(&entry).unwrap();
         }
@@ -1043,7 +1043,7 @@ mod tests {
 
         let e1 = RaftLogEntry::new(
             1, 1,
-            WalEntry::new(1, 0, 0, WalOpType::Insert, "test".into(), 1, vec![]),
+            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![]),
         );
         applier.submit(&e1).unwrap();
         assert_eq!(applier.applied_position().index, 1);
@@ -1052,7 +1052,7 @@ mod tests {
         // 提交 index=3（跳过 2）→ 应缓冲
         let e3 = RaftLogEntry::new(
             1, 3,
-            WalEntry::new(3, 0, 0, WalOpType::Insert, "test".into(), 3, vec![]),
+            WalEntry::new(WalLsn(3), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 3, vec![]),
         );
         applier.submit(&e3).unwrap();
         assert_eq!(applier.applied_position().index, 1); // 仍为 1
@@ -1061,7 +1061,7 @@ mod tests {
         // 提交 index=2 → 立即 Apply + drain index=3
         let e2 = RaftLogEntry::new(
             1, 2,
-            WalEntry::new(2, 0, 0, WalOpType::Insert, "test".into(), 2, vec![]),
+            WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 2, vec![]),
         );
         applier.submit(&e2).unwrap();
         assert_eq!(applier.applied_position().index, 3); // 推进到 3
@@ -1080,7 +1080,7 @@ mod tests {
 
         let e1 = RaftLogEntry::new(
             1, 1,
-            WalEntry::new(1, 0, 0, WalOpType::Insert, "test".into(), 1, vec![]),
+            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![]),
         );
         applier.submit(&e1).unwrap();
         assert_eq!(applier.applied_position().index, 1);
@@ -1103,7 +1103,7 @@ mod tests {
         for (idx, key) in &entries {
             let e = RaftLogEntry::new(
                 1, *idx,
-                WalEntry::new(*idx, 0, 0, WalOpType::Insert, "test".into(), *key, vec![]),
+                WalEntry::new(WalLsn(*idx), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), *key, vec![]),
             );
             applier.submit(&e).unwrap();
         }

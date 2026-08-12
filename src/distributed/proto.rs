@@ -18,7 +18,7 @@ use crate::distributed::transport::{
     RequestVoteRequest, RequestVoteResponse,
 };
 use crate::distributed::types::{NodeId, RaftLogEntry};
-use crate::storage::wal::{WalEntry, WalOpType};
+use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
 // ── WalEntry proto ──────────────────────────────────────────────────────────────
 
@@ -46,9 +46,9 @@ pub struct WalEntryProto {
 impl From<&WalEntry> for WalEntryProto {
     fn from(e: &WalEntry) -> Self {
         Self {
-            lsn: e.lsn,
-            txn_id: e.txn_id,
-            prev_lsn: e.prev_lsn,
+            lsn: e.lsn.0,
+            txn_id: e.txn_id.0,
+            prev_lsn: e.prev_lsn.0,
             op_type: wal_op_type_to_u32(&e.op_type),
             table: e.table.clone(),
             key: e.key,
@@ -65,9 +65,9 @@ impl TryFrom<WalEntryProto> for WalEntry {
         let op_type = u32_to_wal_op_type(p.op_type)
             .ok_or_else(|| format!("未知 WalOpType: {}", p.op_type))?;
         Ok(Self {
-            lsn: p.lsn,
-            txn_id: p.txn_id,
-            prev_lsn: p.prev_lsn,
+            lsn: WalLsn(p.lsn),
+            txn_id: TxnId(p.txn_id),
+            prev_lsn: WalLsn(p.prev_lsn),
             op_type,
             table: p.table,
             key: p.key,
@@ -408,9 +408,9 @@ mod tests {
 
     fn make_entry(lsn: u64, key: i64) -> WalEntry {
         WalEntry {
-            lsn,
-            txn_id: 100,
-            prev_lsn: lsn.saturating_sub(1),
+            lsn: WalLsn(lsn),
+            txn_id: TxnId(100),
+            prev_lsn: WalLsn(lsn.saturating_sub(1)),
             op_type: WalOpType::Insert,
             table: "users".into(),
             key,
@@ -427,8 +427,8 @@ mod tests {
         let decoded = WalEntryProto::decode(bytes.as_slice()).unwrap();
         let restored: WalEntry = decoded.try_into().unwrap();
 
-        assert_eq!(restored.lsn, 42);
-        assert_eq!(restored.txn_id, 100);
+        assert_eq!(restored.lsn, WalLsn(42));
+        assert_eq!(restored.txn_id, TxnId(100));
         assert_eq!(restored.key, 7);
         assert_eq!(restored.data, vec![1, 2, 3]);
         assert_eq!(restored.table, "users");

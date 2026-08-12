@@ -1,15 +1,90 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+// ── LSN / TxnId Newtypes ──────────────────────────────────────────────
+//
+// 这些类型的存在是为了在**编译期**区分 4 个独立的 u64 序列号空间。
+// 历史上 codebase 把它们全写成裸 u64，导致跨空间比较/赋值混用：
+//   - WalEntry.lsn 和 prev_lsn 位置参数可静默交换（破坏 ARIES Undo 链）
+//   - CDC 的 observe_lsn 被当作 WAL lsn 传入 read_from（导致拉取重复/漏取，
+//     见 group_commit.rs:36 的 post-mortem 注释）
+//   - SharedWal.global_lsn 与 GroupCommitWal.local_lsn 双分配（shared_wal.rs:417）
+//
+// 跟随 NodeId(u64) 模式：tuple struct + pub 内部 + From<u64> + Display。
+
+macro_rules! lsn_newtype {
+    ($name:ident, $doc:expr) => {
+        #[doc = $doc]
+        #[derive(
+            Debug,
+            Clone,
+            Copy,
+            PartialEq,
+            Eq,
+            Hash,
+            PartialOrd,
+            Ord,
+            serde::Serialize,
+            serde::Deserialize,
+        )]
+        #[repr(transparent)]
+        pub struct $name(pub u64);
+
+        impl $name {
+            #[inline]
+            pub const fn new(v: u64) -> Self {
+                Self(v)
+            }
+            #[inline]
+            pub const fn get(self) -> u64 {
+                self.0
+            }
+        }
+
+        impl From<u64> for $name {
+            #[inline]
+            fn from(v: u64) -> Self {
+                Self(v)
+            }
+        }
+
+        impl From<$name> for u64 {
+            #[inline]
+            fn from(v: $name) -> u64 {
+                v.0
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "{}", self.0)
+            }
+        }
+
+        impl std::ops::Add<u64> for $name {
+            type Output = Self;
+            #[inline]
+            fn add(self, rhs: u64) -> Self {
+                Self(self.0 + rhs)
+            }
+        }
+    };
+}
+
+lsn_newtype!(WalLsn, "WAL 本地 Log Sequence Number（`WalEntry.lsn` / `prev_lsn` / GroupCommitWal 分配的 LSN）。");
+lsn_newtype!(GlobalLsn, "分布式全局 LSN（`SharedWal.global_lsn`）——与 WalLsn 是**不同的编号空间**，不可互赋。");
+lsn_newtype!(ObserveLsn, "CDC / ChangeBus 观察流 LSN（`ChangeBus.lsn` / `cdc.rs` pseudo_lsn）——与 WalLsn 不同空间。");
+lsn_newtype!(TxnId, "事务 ID（`WalEntry.txn_id`，0 = 非事务系统操作）。");
+
 /// WAL 单条记录
 #[derive(Debug, Clone)]
 pub struct WalEntry {
     /// LSN (Log Sequence Number)
-    pub lsn: u64,
+    pub lsn: WalLsn,
     /// 事务 ID（0 表示系统操作，非事务性）
-    pub txn_id: u64,
+    pub txn_id: TxnId,
     /// 前一条同事务记录的 LSN（用于 Undo 链）
-    pub prev_lsn: u64,
+    pub prev_lsn: WalLsn,
     /// 操作类型
     pub op_type: WalOpType,
     /// 表名
@@ -23,11 +98,14 @@ pub struct WalEntry {
 }
 
 impl WalEntry {
-    /// 创建新的 WAL 条目（自动计算 checksum）
+    /// 创建新的 WAL 条目（自动计算 checksum）。
+    ///
+    /// **签名用 newtype 而非裸 u64**：lsn/txn_id/prev_lsn 是不同的语义空间，
+    /// 交换 lsn 与 prev_lsn 在旧签名下会静默编译通过但破坏 ARIES Undo 链。
     pub fn new(
-        lsn: u64,
-        txn_id: u64,
-        prev_lsn: u64,
+        lsn: WalLsn,
+        txn_id: TxnId,
+        prev_lsn: WalLsn,
         op_type: WalOpType,
         table: String,
         key: i64,
@@ -50,9 +128,9 @@ impl WalEntry {
     /// 计算 CRC32 校验和（覆盖除 checksum 字段外的所有字段）
     pub fn compute_checksum(&self) -> u32 {
         let mut hasher = crc32fast::Hasher::new();
-        hasher.update(&self.lsn.to_le_bytes());
-        hasher.update(&self.txn_id.to_le_bytes());
-        hasher.update(&self.prev_lsn.to_le_bytes());
+        hasher.update(&self.lsn.0.to_le_bytes());
+        hasher.update(&self.txn_id.0.to_le_bytes());
+        hasher.update(&self.prev_lsn.0.to_le_bytes());
         hasher.update(&[self.op_type as u8]);
         hasher.update(self.table.as_bytes());
         hasher.update(&self.key.to_le_bytes());

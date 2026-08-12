@@ -1,6 +1,6 @@
 use std::io;
 
-use super::types::{WalEntry, WalOpType};
+use super::types::{TxnId, WalEntry, WalLsn, WalOpType};
 
 /// CRC32 校验（STORAGE-011 修复：改用 crc32fast crate，替代手写逐字节实现）
 pub fn crc32(data: &[u8]) -> u32 {
@@ -105,9 +105,9 @@ impl WalReader {
         )?;
         self.pos = end;
         Ok(WalEntry {
-            lsn,
-            txn_id,
-            prev_lsn,
+            lsn: WalLsn(lsn),
+            txn_id: TxnId(txn_id),
+            prev_lsn: WalLsn(prev_lsn),
             op_type: op,
             table,
             key,

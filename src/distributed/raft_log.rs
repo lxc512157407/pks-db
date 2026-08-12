@@ -54,7 +54,7 @@ use std::time::Duration;
 use crossbeam_channel::{bounded, Sender};
 
 use super::types::{NodeId, RaftLogEntry};
-use crate::storage::wal::{WalEntry, WalOpType};
+use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
 /// WAL 同步写入超时（30s）
 const RAFT_LOG_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -522,9 +522,9 @@ impl RaftLogStore {
 
     /// 序列化 WalEntry
     fn encode_wal_entry(buf: &mut Vec<u8>, entry: &WalEntry) {
-        buf.extend_from_slice(&entry.lsn.to_le_bytes());
-        buf.extend_from_slice(&entry.txn_id.to_le_bytes());
-        buf.extend_from_slice(&entry.prev_lsn.to_le_bytes());
+        buf.extend_from_slice(&entry.lsn.0.to_le_bytes());
+        buf.extend_from_slice(&entry.txn_id.0.to_le_bytes());
+        buf.extend_from_slice(&entry.prev_lsn.0.to_le_bytes());
         buf.push(entry.op_type as u8);
 
         let table_bytes = entry.table.as_bytes();
@@ -588,9 +588,9 @@ impl RaftLogStore {
 
         Some((
             WalEntry {
-                lsn,
-                txn_id,
-                prev_lsn,
+                lsn: WalLsn(lsn),
+                txn_id: TxnId(txn_id),
+                prev_lsn: WalLsn(prev_lsn),
                 op_type,
                 table,
                 key,
@@ -822,14 +822,14 @@ impl RaftStateStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::wal::WalOpType;
+    use crate::storage::wal::{TxnId, WalLsn, WalOpType};
     use tempfile::TempDir;
 
     fn make_test_entry(index: u64, term: u64, table: &str, key: i64) -> RaftLogEntry {
         let wal_entry = WalEntry::new(
-            index,
-            0,         // txn_id
-            0,         // prev_lsn
+            WalLsn(index), // lsn
+            TxnId(0),      // txn_id
+            WalLsn(0),     // prev_lsn
             WalOpType::Insert,
             table.to_string(),
             key,
@@ -961,9 +961,9 @@ mod tests {
     #[test]
     fn wal_entry_roundtrip_serialization() {
         let original = WalEntry::new(
-            42,
-            100,
-            30,
+            WalLsn(42),
+            TxnId(100),
+            WalLsn(30),
             WalOpType::Update,
             "test_table".to_string(),
             -123,
@@ -976,9 +976,9 @@ mod tests {
         let (decoded, consumed) = RaftLogStore::decode_wal_entry(&buf).unwrap();
         assert_eq!(consumed, buf.len());
 
-        assert_eq!(decoded.lsn, 42);
-        assert_eq!(decoded.txn_id, 100);
-        assert_eq!(decoded.prev_lsn, 30);
+        assert_eq!(decoded.lsn, WalLsn(42));
+        assert_eq!(decoded.txn_id, TxnId(100));
+        assert_eq!(decoded.prev_lsn, WalLsn(30));
         assert_eq!(decoded.op_type, WalOpType::Update);
         assert_eq!(decoded.table, "test_table");
         assert_eq!(decoded.key, -123);

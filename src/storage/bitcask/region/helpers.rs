@@ -181,7 +181,7 @@ pub fn build_sorted_indexes(
 
     if let Ok(records) = journal.recovery_scan() {
         for (payload, offset) in records {
-            let record_ptr = pack_record_ptr(region_id, offset);
+            let record_ptr = pack_record_ptr(region_id, offset.get());
             match format::decode_record(&payload) {
                 // 收集 namespace schema（V2 解码依赖）
                 Ok(Record::Namespace {

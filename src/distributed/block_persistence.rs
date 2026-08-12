@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::distributed::shared_wal::SharedWal;
 use crate::error::PksResult;
 use crate::storage::tiered_store::{BlockHandle, BlockPersistence, WarmBlock};
-use crate::storage::wal::{WalEntry, WalOpType};
+use crate::storage::wal::{WalEntry, WalOpType, WalLsn, TxnId};
 
 /// Serialize a `WarmBlock` to bytes using postcard.
 pub fn serialize_warm_block(block: &WarmBlock) -> Result<Vec<u8>, postcard::Error> {
@@ -65,9 +65,10 @@ impl BlockPersistence for SharedWalBlockPersistence {
         // table → WalEntry.table（表名字段），block_idx → WalEntry.key（i64 定位）。
         // 这是 WalEntry 的原生字段语义，不需自定义字符串编码。
         let entry = WalEntry::new(
-            0,
-            0,
-            0,
+            WalLsn(0),
+TxnId(0),
+WalLsn(0),
+
             WalOpType::ColdBlockEviction,
             table.to_string(),
             block_idx as i64,

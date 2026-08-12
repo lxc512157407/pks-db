@@ -148,7 +148,7 @@ impl DsqpExecutor {
         // 路由分发
         let response = self.route_operation(req)?;
 
-        // 后置处理
+        // 后置处理（含写后缓存失效：handle_write_side_effects 已覆盖 invalidate_table）
         let result = self.finalize_response(req, response, gen_before);
         _sentinel.mark_cleaned();
 

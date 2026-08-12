@@ -77,7 +77,7 @@ use crate::error::{PksError, PksResult};
 use crate::storage::gpu::GpuExecutorRouter;
 use crate::storage::pax_incremental::{IncrementalCheckpoint, IncrementalStats};
 use crate::storage::bitcask_backend::BitcaskBackend;
-use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
+use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader, WalLsn, TxnId};
 use crate::storage::pks_backend::{Row, StorageBackend, Transaction};
 // wal_codec 模块在同一 crate 的 super::* 中已通过 mod wal_codec 声明，直接引用
 use parking_lot::RwLock;
@@ -363,7 +363,7 @@ impl PaxBackend {
         };
         let data = entry.encode();
         // STORAGE-005：同步写入 write()（等 fsync），保证持久化语义
-        wal.write(WalEntry::new(0, 0, 0, wal_op, table.to_string(), key, data))
+        wal.write(WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  wal_op, table.to_string(), key, data))
     }
 
     /// 批量追加 WAL 条目（1 次 LSN 分配 + 1 次 channel 交互）
@@ -390,7 +390,7 @@ impl PaxBackend {
                 wal_codec::PaxWalOp::Update(_) => WalOpType::Update,
                 wal_codec::PaxWalOp::Delete => WalOpType::Delete,
             };
-            wal_entries.push(WalEntry::new(0, 0, 0, wal_op, table, key, data));
+            wal_entries.push(WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  wal_op, table, key, data));
         }
         let lsns = wal.write_batch_async(wal_entries)?;
         Ok(lsns.last().copied().unwrap_or(0))
@@ -411,9 +411,10 @@ impl PaxBackend {
             op: wal_codec::PaxWalOp::Insert(HashMap::new()),
         };
         wal.write(WalEntry::new(
-            0,
-            0,
-            0,
+            WalLsn(0),
+TxnId(0),
+WalLsn(0),
+
             WalOpType::Insert,
             String::new(),
             0,
@@ -431,9 +432,10 @@ impl PaxBackend {
             return Ok(());
         };
         wal.write(WalEntry::new(
-            0,
-            0,
-            0,
+            WalLsn(0),
+TxnId(0),
+WalLsn(0),
+
             WalOpType::Checkpoint,
             String::new(),
             0,
@@ -495,7 +497,7 @@ impl PaxBackend {
                     tracing::warn!(
                         path = %wal_path.display(),
                         entry_index,
-                        lsn = entry.lsn,
+                        lsn = entry.lsn.0,
                         error = %e,
                         "WAL replay 解码失败，在损坏帧停止（已重放 {} 条有效记录）",
                         count

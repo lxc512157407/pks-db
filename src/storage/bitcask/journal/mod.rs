@@ -11,4 +11,4 @@ mod reader;
 mod types;
 
 // 重导出所有被外部引用的公共类型
-pub use types::{BatchResult, Journal, MmapState, SyncPolicy};
+pub use types::{AllocatedOffset, BatchResult, DurableOffset, Journal, MmapState, SyncPolicy};

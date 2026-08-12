@@ -59,7 +59,7 @@ fn test_mmap_read() {
     let offset = journal.append(&payload).unwrap();
     journal.sync().unwrap();
 
-    let read_back = journal.read_at(offset, payload.len()).unwrap();
+    let read_back = journal.read_at(offset.get(), payload.len()).unwrap();
     assert_eq!(read_back, payload);
 }
 
@@ -69,7 +69,7 @@ fn test_memory_mode() {
     let payload = format::encode_insert_payload(1, b"mem", b"test", 0, false).unwrap();
     let offset = journal.append(&payload).unwrap();
 
-    let read_back = journal.read_at(offset, payload.len()).unwrap();
+    let read_back = journal.read_at(offset.get(), payload.len()).unwrap();
     assert_eq!(read_back, payload);
 }
 
@@ -86,10 +86,10 @@ fn test_write_through_policy() {
     let off2 = journal.append(&p2).unwrap();
     assert!(off1 < off2);
 
-    let read1 = journal.read_at(off1, p1.len()).unwrap();
+    let read1 = journal.read_at(off1.get(), p1.len()).unwrap();
     assert_eq!(read1, p1);
 
-    let read2 = journal.read_at(off2, p2.len()).unwrap();
+    let read2 = journal.read_at(off2.get(), p2.len()).unwrap();
     assert_eq!(read2, p2);
 
     let records = journal.recovery_scan().unwrap();
@@ -146,7 +146,7 @@ fn test_read_zero_copy() {
     journal.sync().unwrap();
 
     let result = journal
-        .read_zero_copy(offset, payload.len(), |slice| {
+        .read_zero_copy(offset.get(), payload.len(), |slice| {
             assert_eq!(slice, &payload[..]);
             slice.to_vec()
         })
@@ -168,7 +168,7 @@ fn test_write_pos_tracking() {
     let pos_after_first = journal.write_pos();
     assert_eq!(
         pos_after_first,
-        off1 + p1.len() as u64 + format::FRAME_CRC_SIZE as u64
+        off1.get() + p1.len() as u64 + format::FRAME_CRC_SIZE as u64
     );
 
     let p2 = format::encode_insert_payload(1, b"k2", b"v2", 0, false).unwrap();
@@ -179,7 +179,7 @@ fn test_write_pos_tracking() {
     let pos_after_second = journal.write_pos();
     assert_eq!(
         pos_after_second,
-        off2 + p2.len() as u64 + format::FRAME_CRC_SIZE as u64
+        off2.get() + p2.len() as u64 + format::FRAME_CRC_SIZE as u64
     );
 }
 

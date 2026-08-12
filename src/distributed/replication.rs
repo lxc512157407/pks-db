@@ -35,7 +35,7 @@ use super::types::{
     AckLevel, ClusterConfig, NodeAddr, NodeId, NodeRole, RaftLogEntry,
 };
 use crate::error::{PksError, PksResult};
-use crate::storage::wal::WalEntry;
+use crate::storage::wal::{TxnId, WalEntry, WalLsn};
 
 /// 复制协调器
 ///
@@ -500,7 +500,7 @@ impl ReplicationCoordinator {
         let applied = self.state_machine.recover_from_wal(entries);
 
         // 更新 next_log_index
-        let max_lsn = entries.iter().map(|e| e.lsn).max().unwrap_or(0);
+        let max_lsn = entries.iter().map(|e| e.lsn.0).max().unwrap_or(0);
         if max_lsn > 0 {
             let mut inner = self.inner.lock();
             inner.next_log_index = max_lsn + 1;
@@ -568,7 +568,7 @@ impl ReplicationCoordinator {
         let mut skipped_uncommitted = 0usize;
         for entry in &entries {
             if entry.wal_entry.op_type == WalOpType::Commit {
-                committed.insert(entry.wal_entry.txn_id);
+                committed.insert(entry.wal_entry.txn_id.0);
             }
         }
 
@@ -580,7 +580,7 @@ impl ReplicationCoordinator {
             }
             // C1: 过滤未提交事务的数据变更（txn_id=0 是系统操作，不过滤）
             let op = entry.wal_entry.op_type;
-            let txn_id = entry.wal_entry.txn_id;
+            let txn_id = entry.wal_entry.txn_id.0;
             if is_data_mutation(op) && txn_id != 0 && !committed.contains(&txn_id) {
                 skipped_uncommitted += 1;
                 tracing::warn!(
@@ -1284,7 +1284,7 @@ impl ReplicationCoordinator {
             term,
             index: noop_index,
             wal_entry: crate::storage::wal::WalEntry::new(
-                0, 0, 0,
+                WalLsn(0), TxnId(0), WalLsn(0), 
                 crate::storage::wal::WalOpType::Checkpoint,
                 String::new(), 0, Vec::new(),
             ),
@@ -1666,9 +1666,9 @@ mod tests {
         assert!(coord.is_single_node());
 
         let entries = vec![
-            WalEntry::new(1, 0, 0, WalOpType::Insert, "users".into(), 1, vec![1]),
-            WalEntry::new(2, 0, 0, WalOpType::Insert, "users".into(), 2, vec![2]),
-            WalEntry::new(3, 0, 0, WalOpType::Insert, "users".into(), 3, vec![3]),
+            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 1, vec![1]),
+            WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 2, vec![2]),
+            WalEntry::new(WalLsn(3), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 3, vec![3]),
         ];
 
         let result = coord
@@ -1698,8 +1698,8 @@ mod tests {
     fn single_node_index_monotonic() {
         let coord = make_coordinator_single();
 
-        let batch1 = vec![WalEntry::new(1, 0, 0, WalOpType::Insert, "t".into(), 1, vec![])];
-        let batch2 = vec![WalEntry::new(2, 0, 0, WalOpType::Insert, "t".into(), 2, vec![])];
+        let batch1 = vec![WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![])];
+        let batch2 = vec![WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![])];
 
         let r1 = coord.replicate_batch(batch1, AckLevel::Majority).unwrap();
         let r2 = coord.replicate_batch(batch2, AckLevel::Majority).unwrap();
@@ -1738,9 +1738,10 @@ mod tests {
         // 写入 5 条 entry
         let entries: Vec<WalEntry> = (1..=5u64)
             .map(|i| WalEntry::new(
-                i,
-                0,
-                0,
+                WalLsn(i),
+TxnId(0),
+WalLsn(0),
+
                 WalOpType::Insert,
                 format!("table_{}", i),
                 (i * 100) as i64,
@@ -1797,7 +1798,7 @@ mod tests {
         // 写入 3 条
         let entries: Vec<WalEntry> = (1..=3u64)
             .map(|i| WalEntry::new(
-                i, 0, 0, WalOpType::Insert,
+                WalLsn(i), TxnId(0), WalLsn(0),  WalOpType::Insert,
                 "test_table".to_string(),
                 (i * 10) as i64,
                 vec![i as u8],
@@ -1836,11 +1837,11 @@ mod tests {
 
         // 单节点写入 2 批
         let batch1 = vec![WalEntry::new(
-            1, 0, 0, WalOpType::Insert,
+            WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert,
             "users".to_string(), 1, vec![1, 2, 3],
         )];
         let batch2 = vec![WalEntry::new(
-            2, 0, 0, WalOpType::Insert,
+            WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert,
             "orders".to_string(), 2, vec![4, 5, 6],
         )];
 
@@ -1887,16 +1888,16 @@ mod tests {
 
         let entries = vec![
             // 事务 A（txn_id=100）：已提交
-            WalEntry::new(1, 100, 0, WalOpType::Begin, "t".into(), 0, vec![]),
-            WalEntry::new(2, 100, 1, WalOpType::Insert, "t".into(), 10, vec![100]),
-            WalEntry::new(3, 100, 2, WalOpType::Commit, "t".into(), 0, vec![]),
+            WalEntry::new(WalLsn(1), TxnId(100), WalLsn(0),  WalOpType::Begin, "t".into(), 0, vec![]),
+            WalEntry::new(WalLsn(2), TxnId(100), WalLsn(1),  WalOpType::Insert, "t".into(), 10, vec![100]),
+            WalEntry::new(WalLsn(3), TxnId(100), WalLsn(2),  WalOpType::Commit, "t".into(), 0, vec![]),
             // 事务 B（txn_id=200）：未提交（崩溃前未写 Commit）
-            WalEntry::new(4, 200, 0, WalOpType::Begin, "t".into(), 0, vec![]),
-            WalEntry::new(5, 200, 4, WalOpType::Insert, "t".into(), 20, vec![200]),
+            WalEntry::new(WalLsn(4), TxnId(200), WalLsn(0),  WalOpType::Begin, "t".into(), 0, vec![]),
+            WalEntry::new(WalLsn(5), TxnId(200), WalLsn(4),  WalOpType::Insert, "t".into(), 20, vec![200]),
             // 事务 C（txn_id=300）：显式 Abort（Begin + Insert + Abort，无 Commit）
-            WalEntry::new(6, 300, 0, WalOpType::Begin, "t".into(), 0, vec![]),
-            WalEntry::new(7, 300, 6, WalOpType::Insert, "t".into(), 30, vec![30]),
-            WalEntry::new(8, 300, 7, WalOpType::Abort, "t".into(), 0, vec![]),
+            WalEntry::new(WalLsn(6), TxnId(300), WalLsn(0),  WalOpType::Begin, "t".into(), 0, vec![]),
+            WalEntry::new(WalLsn(7), TxnId(300), WalLsn(6),  WalOpType::Insert, "t".into(), 30, vec![30]),
+            WalEntry::new(WalLsn(8), TxnId(300), WalLsn(7),  WalOpType::Abort, "t".into(), 0, vec![]),
         ];
         coord1.replicate_batch(entries, AckLevel::Majority).unwrap();
         drop(coord1); // "崩溃"
@@ -1950,9 +1951,9 @@ mod tests {
 
         // 3 条系统操作（txn_id=0），无 Commit
         let entries = vec![
-            WalEntry::new(1, 0, 0, WalOpType::Insert, "t".into(), 1, vec![1]),
-            WalEntry::new(2, 0, 0, WalOpType::Insert, "t".into(), 2, vec![2]),
-            WalEntry::new(3, 0, 0, WalOpType::Insert, "t".into(), 3, vec![3]),
+            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![1]),
+            WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![2]),
+            WalEntry::new(WalLsn(3), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 3, vec![3]),
         ];
         coord1.replicate_batch(entries, AckLevel::Majority).unwrap();
         drop(coord1);

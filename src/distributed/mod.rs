@@ -58,6 +58,10 @@ pub mod proto;
 #[cfg(feature = "distributed")]
 pub mod grpc_transport;
 
+/// 消息级故障注入传输层（测试/混沌工程用）。
+/// 包装任意 `ReplicationTransport`，按 seeded RNG 注入 drop/delay/duplicate。
+pub mod faulty_transport;
+
 #[cfg(feature = "distributed")]
 pub mod grpc_node_client;
 

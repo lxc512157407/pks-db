@@ -523,7 +523,7 @@ impl StorageBackend for PaxBackend {
                 // 尾部撕裂帧（WAL 未完整 fsync）→ 停止回放，返回已重建状态
                 Err(_) => break,
             };
-            if entry.lsn > as_of_lsn {
+            if entry.lsn.0 > as_of_lsn {
                 break; // AS OF 语义：只回放到此 LSN（含），后续记录不可见
             }
             if entry.table != table {

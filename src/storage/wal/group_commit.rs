@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::reader::WalReader;
-use super::types::{WalConfig, WalEntry, WalOpType, WalWriteRequest};
+use super::types::{TxnId, WalConfig, WalEntry, WalLsn, WalOpType, WalWriteRequest};
 
 /// B38: WAL 同步写入超时（30s）—— 防止后台 fsync hang 导致调用方永久阻塞
 const WAL_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -74,7 +74,7 @@ impl GroupCommitWal {
     /// 同步写入 WAL（阻塞等待 Group Commit 完成）
     pub fn write(&self, mut entry: WalEntry) -> io::Result<u64> {
         let lsn = self.lsn.fetch_add(1, Ordering::SeqCst);
-        entry.lsn = lsn;
+        entry.lsn = WalLsn(lsn);
         entry.checksum = entry.compute_checksum();
 
         let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -104,7 +104,7 @@ impl GroupCommitWal {
     /// 异步写入 WAL（不等待 fsync，用于非关键路径）
     pub fn write_async(&self, mut entry: WalEntry) -> io::Result<u64> {
         let lsn = self.lsn.fetch_add(1, Ordering::SeqCst);
-        entry.lsn = lsn;
+        entry.lsn = WalLsn(lsn);
         entry.checksum = entry.compute_checksum();
 
         let req = WalWriteRequest {
@@ -134,7 +134,7 @@ impl GroupCommitWal {
         let start = self.lsn.fetch_add(n, Ordering::SeqCst);
         let mut lsns = Vec::with_capacity(entries.len());
         for (next_lsn, entry) in (start..).zip(entries.iter_mut()) {
-            entry.lsn = next_lsn;
+            entry.lsn = WalLsn(next_lsn);
             entry.checksum = entry.compute_checksum();
             lsns.push(next_lsn);
         }
@@ -162,7 +162,7 @@ impl GroupCommitWal {
         let start = self.lsn.fetch_add(n, Ordering::SeqCst);
         let mut lsns = Vec::with_capacity(entries.len());
         for (next_lsn, entry) in (start..).zip(entries.iter_mut()) {
-            entry.lsn = next_lsn;
+            entry.lsn = WalLsn(next_lsn);
             entry.checksum = entry.compute_checksum();
             lsns.push(next_lsn);
         }
@@ -211,9 +211,10 @@ impl Drop for GroupCommitWal {
         // 且后台 fsync 线程 hang 时 Drop 永久阻塞、进程无法退出。
         let _ = self.tx.try_send(WalWriteRequest {
             entries: vec![WalEntry::new(
-                0,
-                0,
-                0,
+                WalLsn(0),
+TxnId(0),
+WalLsn(0),
+
                 WalOpType::Checkpoint,
                 String::new(),
                 0,
@@ -249,8 +250,8 @@ fn seed_lsn_from_existing_wal(path: &Path) -> u64 {
             let mut max_lsn = 0u64;
             for entry in reader {
                 if let Ok(ref e) = entry {
-                    if e.lsn > max_lsn {
-                        max_lsn = e.lsn;
+                    if e.lsn.0 > max_lsn {
+                        max_lsn = e.lsn.0;
                     }
                 }
                 // 遇到 corrupt/truncated → 停止（尾部撕裂写入安全截断）

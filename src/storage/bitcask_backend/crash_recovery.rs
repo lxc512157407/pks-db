@@ -102,13 +102,13 @@ impl BitcaskBackend {
                 if parts[0].starts_with("insert:") {
                     // 删除幻影 insert
                     let table = &parts[0]["insert:".len()..];
-                    match parts[1].parse::<i64>() {
-                        Ok(key_val) => {
-                            if let Err(e) = self
-                                .engine
-                                .remove(table, &key_val.to_le_bytes())
-                                .map_err(|e| PksError::StorageError(e.to_string()))
-                            {
+                        match parts[1].parse::<i64>() {
+                            Ok(key_val) => {
+                                if let Err(e) = self
+                                    .engine
+                                    .remove(table, &key_val.to_le_bytes())
+                                    .map_err(|e| PksError::StorageError(e.to_string()))
+                                {
                                 tracing::warn!(
                                     txn_id = %txn_id,
                                     table = table,

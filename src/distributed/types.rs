@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use crate::storage::wal::WalEntry;
+use crate::storage::wal::{TxnId, WalEntry, WalLsn};
 
 // ────────────────────────────────────────────────────────────────────────────────
 // 节点标识
@@ -145,9 +145,11 @@ impl RaftLogEntry {
             term,
             index,
             wal_entry: WalEntry::new(
-                0, // LSN 由 ReplicationCoordinator 分配
-                0,
-                0,
+                WalLsn(0),
+TxnId(// LSN 由 ReplicationCoordinator 分配
+                0),
+WalLsn(0),
+
                 crate::storage::wal::WalOpType::Checkpoint, // 占位：状态机会跳过
                 String::new(),
                 0,

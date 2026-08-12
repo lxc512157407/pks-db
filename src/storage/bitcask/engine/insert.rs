@@ -166,9 +166,9 @@ impl super::PksEngine {
             let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
             if num_shards > 0 {
                 let shard = thread_shard_index(num_shards);
-                self.regions.append_batch_to_region(shard as u16, &payload_refs)?.offsets
+                self.regions.append_batch_to_region(shard as u16, &payload_refs)?
             } else {
-                self.regions.append_batch(&payload_refs)?.offsets
+                self.regions.append_batch(&payload_refs)?
             }
         };
 
@@ -305,9 +305,9 @@ impl super::PksEngine {
             let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
             if num_shards > 0 {
                 let shard = thread_shard_index(num_shards);
-                self.regions.append_batch_to_region(shard as u16, &payload_refs)?.offsets
+                self.regions.append_batch_to_region(shard as u16, &payload_refs)?
             } else {
-                self.regions.append_batch(&payload_refs)?.offsets
+                self.regions.append_batch(&payload_refs)?
             }
         };
 

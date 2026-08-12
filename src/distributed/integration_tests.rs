@@ -21,7 +21,7 @@ use crate::distributed::transport::{
 use crate::distributed::types::{AckLevel, ClusterConfig, NodeAddr, NodeId};
 use crate::error::PksResult;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
-use crate::storage::wal::{WalEntry, WalOpType};
+use crate::storage::wal::{WalEntry, WalLsn, TxnId, WalOpType};
 
 // ────────────────────────────────────────────────────────────────────────────────
 // DirectTransport：同进程内直接路由到目标节点的 handler
@@ -451,9 +451,9 @@ fn three_node_majority_replication() {
 
     // Leader 复制一批数据（Majority 级别）
     let entries = vec![
-        WalEntry::new(1, 0, 0, WalOpType::Insert, "users".into(), 1, vec![]),
-        WalEntry::new(2, 0, 0, WalOpType::Insert, "users".into(), 2, vec![]),
-        WalEntry::new(3, 0, 0, WalOpType::Insert, "users".into(), 3, vec![]),
+        WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 1, vec![]),
+        WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 2, vec![]),
+        WalEntry::new(WalLsn(3), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 3, vec![]),
     ];
     let result = c1.replicate_batch(entries, AckLevel::Majority).unwrap();
 
@@ -504,7 +504,7 @@ fn leader_election_after_leader_failure() {
     c1.become_leader(1);
 
     // 写入一些数据
-    let entry = WalEntry::new(1, 0, 0, WalOpType::Insert, "t".into(), 1, vec![]);
+    let entry = WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![]);
     c1.replicate_batch(vec![entry], AckLevel::Majority).unwrap();
     // Figure 8 noop 占 index 1 + 1 条数据(index 2) → commit_index=2
     assert_eq!(c1.commit_index(), 2);
@@ -537,7 +537,7 @@ fn leader_election_after_leader_failure() {
     assert!(c2.is_leader(), "Node 2 应成为新 Leader");
 
     // Node 2 作为新 Leader 可以继续写入
-    let entry2 = WalEntry::new(2, 0, 0, WalOpType::Insert, "t".into(), 2, vec![]);
+    let entry2 = WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![]);
     c2.replicate_batch(vec![entry2], AckLevel::Majority).unwrap();
     assert!(c2.commit_index() >= 1, "新 Leader 应能推进 commit_index");
 }
@@ -557,7 +557,7 @@ fn network_partition_leader_isolation() {
     c1.become_leader(1);
 
     // Leader 写入数据（Majority 已复制到多数派）
-    let entry = WalEntry::new(1, 0, 0, WalOpType::Insert, "t".into(), 1, vec![]);
+    let entry = WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![]);
     c1.replicate_batch(vec![entry], AckLevel::Majority).unwrap();
     // Figure 8 noop 占 index 1 + 1 条数据(index 2) → commit_index=2
     assert_eq!(c1.commit_index(), 2);
@@ -585,7 +585,7 @@ fn network_partition_leader_isolation() {
     assert!(c2.is_leader(), "Node 2 应成为新 Leader");
 
     // 新 Leader 写入一条新数据（分区期间）
-    let entry2 = WalEntry::new(2, 0, 0, WalOpType::Insert, "t".into(), 2, vec![]);
+    let entry2 = WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![]);
     c2.replicate_batch(vec![entry2], AckLevel::Majority).unwrap();
 
     // ─── 3. 恢复分区：旧 Leader step down ───
@@ -628,7 +628,7 @@ fn follower_apply_in_order() {
     // 写入 5 条数据
     let entries: Vec<WalEntry> = (1..=5)
         .map(|i| {
-            WalEntry::new(i as u64, 0, 0, WalOpType::Insert, "orders".into(), i as i64, vec![])
+            WalEntry::new(WalLsn(i as u64), TxnId(0), WalLsn(0),  WalOpType::Insert, "orders".into(), i as i64, vec![])
         })
         .collect();
     c1.replicate_batch(entries, AckLevel::Majority).unwrap();
@@ -665,9 +665,10 @@ fn raft_concurrent_write_read_consistency() {
             std::thread::spawn(move || {
                 let data = encode_compact_values(&[CompactValue::I64(k * 1000 + 7)]);
                 let entry = WalEntry::new(
-                    k as u64,
-                    0,
-                    0,
+                    WalLsn(k as u64),
+TxnId(0),
+WalLsn(0),
+
                     WalOpType::Insert,
                     "kv".into(),
                     k,
@@ -735,7 +736,7 @@ fn single_node_passthrough_zero_overhead() {
 
     let start = std::time::Instant::now();
     for i in 1..=1000 {
-        let entry = WalEntry::new(i as u64, 0, 0, WalOpType::Insert, "t".into(), i as i64, vec![]);
+        let entry = WalEntry::new(WalLsn(i as u64), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), i as i64, vec![]);
         coordinator
             .replicate_batch(vec![entry], AckLevel::Majority)
             .unwrap();

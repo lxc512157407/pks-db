@@ -170,11 +170,11 @@ mat-view = []
 # 关闭时（默认）宏展开为空操作，零开销、零代码体积影响。
 # 用法：cargo test --features failpoints -- storage::crash_injection_tests
 #
-# 启用步骤：
-# 1. 取消注释下方 [dependencies] 中的 fail = { version = "0.5", optional = true }
-# 2. cargo fetch（联网下载 fail crate）
-# 3. cargo test --features failpoints
-# failpoints = ["dep:fail"]  # ← 取消注释以启用
+# CI 已配 failpoints job（ci.yml）在联网 Linux runner 上跑。本地启用需先：
+#   1. 取消注释 [dependencies] 中的 fail = { version = "0.5", optional = true }
+#   2. cargo fetch（联网下载 fail crate）
+#   3. cargo test --features failpoints
+# failpoints = ["dep:fail"]  # 与 fail dep 同步取消注释
 
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
@@ -238,9 +238,12 @@ raw-cpuid = "11"
 tempfile = "3"
 # fail-rs：故障注入框架（crash 注入测试用）。仅在 --features failpoints 下生效，
 # 生产构建（不含 failpoints feature）中宏完全展开为空操作，零开销、零代码体积。
-# 注：当前环境离线（rsproxy 不可达），fail crate 未缓存。启用前需联网执行
-#     cargo update -p fail（或 cargo fetch）将 fail 0.5.x 写入 Cargo.lock。
-# fail = { version = "0.5", optional = true }  # ← 取消注释以启用 failpoints feature
+#
+# 当前环境离线（rsproxy 不可达），fail crate 未进入本地索引，故注释保持。
+# CI 已有 failpoints job（.github/workflows/ci.yml）在联网 Linux runner 上跑：
+#   cargo test --features failpoints --lib storage::crash_injection_tests
+# 待 rsproxy 可达时，取消下行注释即可本地启用：
+# fail = { version = "0.5", optional = true }
 # WAL Group Commit 无锁通道
 crossbeam-channel = "0.5"
 # 十六进制编解码（SM9 会话缓存 Key 生成等）

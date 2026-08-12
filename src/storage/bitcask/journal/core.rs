@@ -3,7 +3,7 @@
 //! 包含 Journal 的 open/append/append_batch/sync/swap_file 等核心方法，
 //! 以及 Drop 实现和简单的访问器方法。
 
-use super::types::{AsyncIoWorker, AsyncTask, BatchResult, Journal, JournalWriter, MmapState, SyncPolicy};
+use super::types::{AllocatedOffset, AsyncIoWorker, AsyncTask, BatchResult, DurableOffset, Journal, JournalWriter, MmapState, SyncPolicy};
 use crate::lock_util::lock_or_recover;
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::vlog::ScanMode;
@@ -129,10 +129,11 @@ impl Journal {
         Ok(journal)
     }
 
-    /// 追加写入单条记录，返回 payload 在文件中的偏移
+    /// 追加写入单条记录，返回 payload 在文件中的偏移（AllocatedOffset，数据可能尚未落盘）。
     ///
-    /// Group commit 模式下：先编码到 batch_buf，达到阈值后一次性 write_all + fsync
-    pub fn append(&self, payload: &[u8]) -> std::io::Result<u64> {
+    /// Group commit 模式下：先编码到 batch_buf，达到阈值后一次性 write_all + fsync。
+    /// WriteThrough 模式下：直接 write + fsync，返回的 offset 可视为 DurableOffset。
+    pub fn append(&self, payload: &[u8]) -> std::io::Result<AllocatedOffset> {
         // ── 故障注入点（crash 注入测试）──
         // failpoints feature 关闭时此宏展开为空操作，零开销。
         #[cfg(feature = "failpoints")]
@@ -172,15 +173,15 @@ impl Journal {
             Self::auto_flush(&self.sync_policy, &self.async_io, &mut writer)?;
         }
 
-        Ok(payload_offset)
+        Ok(AllocatedOffset::new(payload_offset))
     }
 
-    /// WriteThrough 模式的单条追加
+    /// WriteThrough 模式的单条追加（已 fsync，返回 AllocatedOffset，调用方在 WriteThrough 模式下可视为 DurableOffset）。
     fn append_writethrough(
         &self,
         writer: &mut JournalWriter,
         payload: &[u8],
-    ) -> std::io::Result<u64> {
+    ) -> std::io::Result<AllocatedOffset> {
         let payload_offset = writer
             .write_pos
             .checked_add(format::FRAME_HEADER_SIZE as u64)
@@ -204,10 +205,10 @@ impl Journal {
         writer.file.write_all(&frame_buf)?;
         writer.write_pos = new_write_pos;
         writer.file.sync_data()?;
-        Ok(payload_offset)
+        Ok(AllocatedOffset::new(payload_offset))
     }
 
-    /// 批量追加多条记录，返回各自的 payload 偏移
+    /// 批量追加多条记录，返回各自的 payload 偏移（AllocatedOffset，WriteThrough 下为 DurableOffset）。
     pub fn append_batch(&self, payloads: &[&[u8]]) -> std::io::Result<BatchResult> {
         if payloads.is_empty() {
             return Ok(BatchResult {
@@ -235,7 +236,7 @@ impl Journal {
                         "L29: bitcask journal payload offset overflow",
                     )
                 })?;
-            offsets.push(payload_offset);
+            offsets.push(AllocatedOffset::new(payload_offset));
             format::encode_frame(&mut writer.batch_buf, payload)?;
             writer.batch_count += 1;
         }
@@ -269,7 +270,7 @@ impl Journal {
                         "L29: bitcask journal payload offset overflow",
                     )
                 })?;
-            offsets.push(payload_offset);
+            offsets.push(AllocatedOffset::new(payload_offset));
             format::encode_frame(&mut frame_buf, payload)?;
         }
         let new_write_pos = writer

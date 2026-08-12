@@ -290,7 +290,7 @@ impl CdcStream for SharedWalCdcStream {
                     _ => ChangeEventType::Insert, // Begin/Commit 降级为 Insert
                 },
                 after: HashMap::new(), // 骨架：WAL 不存储完整行，需结合 snapshot/state_machine 重建
-                lsn: e.lsn,
+                lsn: e.lsn.0,
                 timestamp: 0,
                 source_node: NodeId::new(0), // 骨架：WAL 条目不含 source_node
             })
@@ -537,6 +537,7 @@ impl DistributedCdcManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::wal::{WalLsn, TxnId};
 
     #[test]
     fn local_cdc_stream_pull_empty() {
@@ -653,8 +654,8 @@ mod tests {
                             id: e.key,
                             change_type,
                             after: HashMap::new(),
-                            lsn: e.lsn,
-                            timestamp: e.lsn,
+                            lsn: e.lsn.0,
+                            timestamp: e.lsn.0,
                             source_node: NodeId::new(1),
                         }
                     })
@@ -664,9 +665,9 @@ mod tests {
                 }
                 let changeset = CdcChangeSet::new(
                     events,
-                    entries.first().map(|e| e.lsn).unwrap_or(0),
-                    entries.last().map(|e| e.lsn).unwrap_or(0),
-                    entries.last().map(|e| e.lsn).unwrap_or(0),
+                    entries.first().map(|e| e.lsn.0).unwrap_or(0),
+                    entries.last().map(|e| e.lsn.0).unwrap_or(0),
+                    entries.last().map(|e| e.lsn.0).unwrap_or(0),
                     NodeId::new(1),
                 );
                 mgr.fan_out_changeset(&changeset)
@@ -676,23 +677,23 @@ mod tests {
         // 构造 3 条 WalEntry（Insert/Update/Delete）+ 1 条 Checkpoint（应被过滤）
         let entries = vec![
             crate::storage::wal::WalEntry::new(
-                1, 0, 0,
+                WalLsn(1), TxnId(0), WalLsn(0), 
                 crate::storage::wal::WalOpType::Insert,
                 "users".into(), 10, vec![],
             ),
             crate::storage::wal::WalEntry::new(
-                2, 0, 0,
+                WalLsn(2), TxnId(0), WalLsn(0), 
                 crate::storage::wal::WalOpType::Update,
                 "users".into(), 10, vec![],
             ),
             crate::storage::wal::WalEntry::new(
-                3, 0, 0,
+                WalLsn(3), TxnId(0), WalLsn(0), 
                 crate::storage::wal::WalOpType::Delete,
                 "users".into(), 10, vec![],
             ),
             // Checkpoint 应被过滤掉
             crate::storage::wal::WalEntry::new(
-                4, 0, 0,
+                WalLsn(4), TxnId(0), WalLsn(0), 
                 crate::storage::wal::WalOpType::Checkpoint,
                 "".into(), 0, vec![],
             ),
@@ -731,8 +732,8 @@ mod tests {
                         id: e.key,
                         change_type: crate::protocol::event::ChangeEventType::Insert,
                         after: HashMap::new(),
-                        lsn: e.lsn,
-                        timestamp: e.lsn,
+                        lsn: e.lsn.0,
+                        timestamp: e.lsn.0,
                         source_node: NodeId::new(1),
                     })
                     .collect();
@@ -749,7 +750,7 @@ mod tests {
 
         // 仅 Checkpoint（非 DML）
         let checkpoint_only = vec![crate::storage::wal::WalEntry::new(
-            1, 0, 0,
+            WalLsn(1), TxnId(0), WalLsn(0), 
             crate::storage::wal::WalOpType::Checkpoint,
             "".into(), 0, vec![],
         )];

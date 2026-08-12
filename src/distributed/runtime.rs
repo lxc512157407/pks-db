@@ -43,7 +43,7 @@ use super::types::{AckLevel, ClusterConfig, NodeId, ReplicationConfig};
 use super::wal_hook::{NoopReplicationHook, RaftReplicationHook, WalReplicationHook};
 use crate::error::{PksError, PksResult};
 use crate::storage::pks_backend::StorageBackend;
-use crate::storage::wal::{WalEntry, WalOpType};
+use crate::storage::wal::{WalEntry, WalOpType, WalLsn, TxnId};
 
 /// 分布式运行时
 ///
@@ -885,7 +885,7 @@ impl DistributedRuntime {
         let payload = serde_json::to_vec(&(new_config, &new_map))
             .map_err(|e| PksError::Internal(format!("ShardConfigChange 序列化失败: {e}")))?;
         let entry = crate::storage::wal::WalEntry::new(
-            0, 0, 0,
+            WalLsn(0), TxnId(0), WalLsn(0), 
             crate::storage::wal::WalOpType::ShardConfigChange,
             "__shard_config__".to_string(),
             0,
@@ -1363,8 +1363,8 @@ impl DistributedRuntimeBuilder {
                                 id: e.key,
                                 change_type,
                                 after: std::collections::HashMap::new(), // WAL 不存完整行（CdcHook after_wal 补真实载荷）
-                                lsn: e.lsn,
-                                timestamp: e.lsn, // 用 LSN 做时间序号
+                                lsn: e.lsn.0,
+                                timestamp: e.lsn.0, // 用 LSN 做时间序号
                                 source_node: local_id,
                             }
                         })
@@ -1372,10 +1372,10 @@ impl DistributedRuntimeBuilder {
                     if events.is_empty() {
                         return;
                     }
-                    let end_lsn = entries.last().map(|e| e.lsn).unwrap_or(0);
+                    let end_lsn = entries.last().map(|e| e.lsn.0).unwrap_or(0);
                     let changeset = CdcChangeSet {
                         events,
-                        start_lsn: entries.first().map(|e| e.lsn).unwrap_or(0),
+                        start_lsn: entries.first().map(|e| e.lsn.0).unwrap_or(0),
                         end_lsn,
                         commit_index: end_lsn,
                         leader_id: local_id,
@@ -1471,7 +1471,7 @@ mod tests {
     use crate::distributed::transport::PassthroughTransport;
     use crate::distributed::TestStorage;
     use crate::storage::pks_backend::StorageBackend;
-    use crate::storage::wal::{WalEntry, WalOpType};
+    use crate::storage::wal::{WalEntry, WalOpType, WalLsn, TxnId};
 
     #[test]
     fn runtime_single_node_build() {
@@ -1547,9 +1547,10 @@ mod tests {
         let hook = rt.replication_hook();
         // Noop hook 对任意 batch 都返回 Ok
         let entry = crate::storage::wal::WalEntry::new(
-            1,
-            0,
-            0,
+            WalLsn(1),
+TxnId(0),
+WalLsn(0),
+
             crate::storage::wal::WalOpType::Insert,
             "test".into(),
             1,
@@ -1711,14 +1712,14 @@ mod tests {
         // 构造两个写入 entry（属于不同 shard），经 hook 提交
         let hook = rt.replication_hook();
         let e0 = WalEntry::new(
-            0, 0, 0,
+            WalLsn(0), TxnId(0), WalLsn(0), 
             WalOpType::Insert,
             distinct_shards[0].0.clone(),
             distinct_shards[0].1,
             vec![],
         );
         let e1 = WalEntry::new(
-            0, 0, 0,
+            WalLsn(0), TxnId(0), WalLsn(0), 
             WalOpType::Insert,
             distinct_shards[1].0.clone(),
             distinct_shards[1].1,
@@ -1763,7 +1764,7 @@ mod tests {
         // 提交一条写入到某个 shard
         let hook = rt.replication_hook();
         let entry = WalEntry::new(
-            0, 0, 0, WalOpType::Insert, "iso_table".into(), 1, vec![],
+            WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "iso_table".into(), 1, vec![],
         );
         hook.on_batch_flushed(&[entry], AckLevel::Majority).unwrap();
 
@@ -1806,7 +1807,7 @@ mod tests {
         let mut entries = Vec::new();
         for i in 0..8 {
             entries.push(WalEntry::new(
-                0, 0, 0, WalOpType::Insert, "shard_test".into(), i, vec![],
+                WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "shard_test".into(), i, vec![],
             ));
         }
         let hook = rt.replication_hook();
@@ -2281,7 +2282,7 @@ mod tests {
         coordinator.become_leader(1);
         for i in 0..5 {
             let entry = crate::storage::wal::WalEntry::new(
-                0, 0, 0,
+                WalLsn(0), TxnId(0), WalLsn(0), 
                 crate::storage::wal::WalOpType::Insert,
                 "d3_test".into(), i, vec![],
             );
@@ -2322,7 +2323,7 @@ mod tests {
         // 写 5 条（超过阈值 3）——经 DML 路径触发 shard_write_counts 记录
         for i in 0..5 {
             let entry = crate::storage::wal::WalEntry::new(
-                0, 0, 0,
+                WalLsn(0), TxnId(0), WalLsn(0), 
                 crate::storage::wal::WalOpType::Insert,
                 "d3_split_test".into(), i, vec![],
             );

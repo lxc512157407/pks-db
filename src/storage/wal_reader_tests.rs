@@ -3,7 +3,7 @@
 //! 覆盖 crc32 函数 + WalReader 全部公开 API
 
 use crate::storage::wal::reader::crc32;
-use crate::storage::wal::{WalEntry, WalOpType, WalReader};
+use crate::storage::wal::{WalEntry, WalOpType, WalReader, WalLsn};
 use std::io;
 
 // ═══════════════════════════════════════════════════════════════════
@@ -140,7 +140,7 @@ fn wal_reader_single_insert_entry() {
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
     assert_eq!(entries.len(), 1);
     let e = entries[0].as_ref().expect("应成功解析");
-    assert_eq!(e.lsn, 42);
+    assert_eq!(e.lsn, WalLsn(42));
     assert_eq!(e.op_type, WalOpType::Insert);
     assert_eq!(e.table, "users");
     assert_eq!(e.key, 100);
@@ -196,9 +196,9 @@ fn wal_reader_multiple_entries() {
 
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
     assert_eq!(entries.len(), 3);
-    assert_eq!(entries[0].as_ref().unwrap().lsn, 1);
-    assert_eq!(entries[1].as_ref().unwrap().lsn, 2);
-    assert_eq!(entries[2].as_ref().unwrap().lsn, 3);
+    assert_eq!(entries[0].as_ref().unwrap().lsn, WalLsn(1));
+    assert_eq!(entries[1].as_ref().unwrap().lsn, WalLsn(2));
+    assert_eq!(entries[2].as_ref().unwrap().lsn, WalLsn(3));
 }
 
 /// 带二进制 payload 的条目往返
@@ -245,7 +245,7 @@ fn wal_reader_empty_table_name() {
 fn wal_reader_max_lsn() {
     let data = simple_entry(u64::MAX, WalOpType::Insert, "max", 0);
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
-    assert_eq!(entries[0].as_ref().unwrap().lsn, u64::MAX);
+    assert_eq!(entries[0].as_ref().unwrap().lsn, WalLsn(u64::MAX));
 }
 
 /// 零 LSN
@@ -253,7 +253,7 @@ fn wal_reader_max_lsn() {
 fn wal_reader_zero_lsn() {
     let data = simple_entry(0, WalOpType::Insert, "zero", 0);
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
-    assert_eq!(entries[0].as_ref().unwrap().lsn, 0);
+    assert_eq!(entries[0].as_ref().unwrap().lsn, WalLsn(0));
 }
 
 /// 最大/最小 i64 key
@@ -386,7 +386,7 @@ fn wal_reader_first_ok_second_err() {
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
     assert_eq!(entries.len(), 2);
     assert!(entries[0].is_ok(), "第一条应成功");
-    assert_eq!(entries[0].as_ref().unwrap().lsn, 1);
+    assert_eq!(entries[0].as_ref().unwrap().lsn, WalLsn(1));
     assert!(entries[1].is_err(), "第二条应失败");
 }
 
@@ -413,7 +413,7 @@ fn wal_reader_open_valid_file() {
     let entries: Vec<io::Result<WalEntry>> = reader.collect();
     assert_eq!(entries.len(), 1);
     let e = entries[0].as_ref().expect("应成功解析");
-    assert_eq!(e.lsn, 42);
+    assert_eq!(e.lsn, WalLsn(42));
     assert_eq!(e.table, "test_table");
     assert_eq!(e.key, 123);
 }

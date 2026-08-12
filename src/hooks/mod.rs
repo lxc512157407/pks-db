@@ -124,7 +124,7 @@ impl HookCtx {
             key: entry.key,
             principal: None,
             values: None,
-            lsn: Some(entry.lsn),
+            lsn: Some(entry.lsn.0),
             is_leader: None,
             leader_addr: None,
         }

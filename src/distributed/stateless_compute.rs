@@ -296,19 +296,19 @@ impl StatelessComputeNode {
                                     if let Err(e) = r {
                                         tracing::warn!(
                                             node_id = ?self.node_id,
-                                            lsn = entry.lsn,
+                                            lsn = entry.lsn.0,
                                             table = %entry.table,
                                             error = %e,
                                             "增量重放：应用 entry 失败，跳过"
                                         );
                                     } else {
-                                        last_ok_lsn = entry.lsn;
+                                        last_ok_lsn = entry.lsn.0;
                                     }
                                 }
                                 Err(e) => {
                                     tracing::warn!(
                                         node_id = ?self.node_id,
-                                        lsn = entry.lsn,
+                                        lsn = entry.lsn.0,
                                         error = %e,
                                         "增量重放：PaxWalEntry 解码失败，跳过"
                                     );
@@ -318,7 +318,7 @@ impl StatelessComputeNode {
                         // CreateTable/DropTable/Begin/Commit/Checkpoint/CLR/Abort/ColdBlockEviction：
                         // 计算节点不持久化 schema/事务，跳过（但推进 lsn）。
                         _ => {
-                            last_ok_lsn = entry.lsn;
+                            last_ok_lsn = entry.lsn.0;
                         }
                     }
                 }
@@ -455,7 +455,7 @@ mod tests {
     use super::super::shared_wal::PalfWal;
     use crate::distributed::shard_router::{ShardConfig, ShardRouter};
     use crate::distributed::types::{NodeAddr, NodeId, AckLevel};
-    use crate::storage::wal::{WalEntry, WalOpType};
+    use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
     fn make_shard_router() -> Arc<ShardRouter> {
         let config = Arc::new(ShardConfig::default());
@@ -509,8 +509,8 @@ mod tests {
         let node = StatelessComputeNode::new(NodeId::new(1), wal.clone(), Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
 
         // 写入一些日志
-        let e1 = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 1, vec![1]);
-        let e2 = WalEntry::new(0, 0, 0, WalOpType::Insert, "t".into(), 2, vec![2]);
+        let e1 = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), 1, vec![1]);
+        let e2 = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), 2, vec![2]);
         wal.append(&[e1, e2], AckLevel::LeaderOnly).unwrap();
 
         node.start().unwrap();

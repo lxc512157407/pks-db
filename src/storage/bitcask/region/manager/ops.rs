@@ -2,7 +2,7 @@ use super::super::helpers::{pack_record_ptr, parse_value_to_json, parse_value_to
 /// RegionManager 追加/读取/同步操作
 use super::core::RegionManager;
 use crate::storage::bitcask::format;
-use crate::storage::bitcask::journal::{BatchResult, Journal};
+use crate::storage::bitcask::journal::Journal;
 use crate::storage::bitcask::vlog::ScanMode;
 use std::path::Path;
 use std::sync::Arc;
@@ -13,13 +13,13 @@ impl RegionManager {
         let region_id = self.active_region.load(Ordering::Acquire) as u16;
         let journal = self.get_region(region_id)?;
         let offset = journal.append(payload)?;
-        let record_ptr = pack_record_ptr(region_id, offset);
+        let record_ptr = pack_record_ptr(region_id, offset.get());
         self.update_region_meta(region_id, payload, journal.file_size());
         self.rotate_if_needed(region_id, &journal)?;
         Ok(record_ptr)
     }
 
-    pub fn append_batch(&self, payloads: &[&[u8]]) -> std::io::Result<BatchResult> {
+    pub fn append_batch(&self, payloads: &[&[u8]]) -> std::io::Result<Vec<u64>> {
         let region_id = self.active_region.load(Ordering::Acquire) as u16;
         self.append_batch_to_region(region_id, payloads)
     }
@@ -38,18 +38,18 @@ impl RegionManager {
         &self,
         region_id: u16,
         payloads: &[&[u8]],
-    ) -> std::io::Result<BatchResult> {
+    ) -> std::io::Result<Vec<u64>> {
         let journal = self.get_region(region_id)?;
         let batch = journal.append_batch(payloads)?;
         // 批量更新 meta：一次锁替代 N 次，内存模式跳过 zone map（封存时重建）
         self.update_region_meta_batch(region_id, payloads.len(), journal.file_size());
-        let offsets = batch
+        let offsets: Vec<u64> = batch
             .offsets
             .into_iter()
-            .map(|offset| pack_record_ptr(region_id, offset))
+            .map(|offset| pack_record_ptr(region_id, offset.get()))
             .collect();
         self.rotate_if_needed(region_id, &journal)?;
-        Ok(BatchResult { offsets })
+        Ok(offsets)
     }
 
     pub fn read_at(&self, record_ptr: u64, len: usize) -> std::io::Result<Vec<u8>> {
@@ -84,7 +84,7 @@ impl RegionManager {
         for region_id in ids {
             if let Some(journal) = regions.get(&region_id) {
                 for (payload, offset) in journal.recovery_scan()? {
-                    records.push((payload, pack_record_ptr(region_id, offset)));
+                    records.push((payload, pack_record_ptr(region_id, offset.get())));
                 }
             }
         }

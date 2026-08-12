@@ -5,7 +5,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 use super::group_commit::GroupCommitWal;
-use super::types::{WalEntry, WalOpType, WalWriteRequest};
+use super::types::{TxnId, WalEntry, WalLsn, WalOpType, WalWriteRequest};
 
 impl GroupCommitWal {
     /// 判断 entry 是否为 checkpoint 唤醒信号（空 payload，仅触发轮转）
@@ -27,7 +27,7 @@ impl GroupCommitWal {
                 if Self::is_checkpoint_signal(entry) {
                     if let Some(ref tx) = req.done_tx {
                         has_checkpoint = true;
-                        done_senders.push((tx.clone(), entry.lsn));
+                        done_senders.push((tx.clone(), entry.lsn.0));
                     }
                     continue;
                 }
@@ -41,7 +41,7 @@ impl GroupCommitWal {
 
                 if let Some(ref tx) = req.done_tx {
                     if write_ok {
-                        done_senders.push((tx.clone(), entry.lsn));
+                        done_senders.push((tx.clone(), entry.lsn.0));
                     } else {
                         let _ = tx.send(Err("WAL write failed".to_string()));
                     }
@@ -138,9 +138,9 @@ impl GroupCommitWal {
 
         let mut write_all = || -> std::io::Result<()> {
             writer.write_all(&record_len.to_le_bytes())?;
-            writer.write_all(&entry.lsn.to_le_bytes())?;
-            writer.write_all(&entry.txn_id.to_le_bytes())?; // ARIES
-            writer.write_all(&entry.prev_lsn.to_le_bytes())?; // ARIES
+            writer.write_all(&entry.lsn.0.to_le_bytes())?;
+            writer.write_all(&entry.txn_id.0.to_le_bytes())?; // ARIES
+            writer.write_all(&entry.prev_lsn.0.to_le_bytes())?; // ARIES
             writer.write_all(&[entry.op_type as u8])?;
             writer.write_all(&(table_bytes.len() as u16).to_le_bytes())?;
             writer.write_all(table_bytes)?;

@@ -129,7 +129,7 @@ fn test_large_payload() {
     let offset = journal.append(&payload).unwrap();
     journal.sync().unwrap();
 
-    let read_back = journal.read_at(offset, payload.len()).unwrap();
+    let read_back = journal.read_at(offset.get(), payload.len()).unwrap();
     assert_eq!(read_back, payload);
     assert_eq!(read_back.len(), payload.len());
 
@@ -148,7 +148,7 @@ fn test_load_mmap() {
     let p = format::encode_insert_payload(1, b"lm", b"data", 0, false).unwrap();
     let offset = journal.append(&p).unwrap();
     journal.sync().unwrap();
-    journal.ensure_mmap(offset + p.len() as u64).unwrap();
+    journal.ensure_mmap(offset.get() + p.len() as u64).unwrap();
 
     let mmap_state = journal.load_mmap();
     assert!(mmap_state.len > 0);
@@ -173,7 +173,7 @@ fn test_memory_mode_multiple_appends() {
     }
 
     for (p, offset) in &payloads {
-        let read_back = journal.read_at(*offset, p.len()).unwrap();
+        let read_back = journal.read_at(offset.get(), p.len()).unwrap();
         assert_eq!(read_back, *p);
     }
 
@@ -204,7 +204,7 @@ fn test_read_zero_copy_slow_path() {
     journal.sync().unwrap();
 
     let result = journal
-        .read_zero_copy(off2, p2.len(), |slice| slice.to_vec())
+        .read_zero_copy(off2.get(), p2.len(), |slice| slice.to_vec())
         .unwrap();
     assert_eq!(result, p2);
 
@@ -231,7 +231,7 @@ fn test_append_only_offsets_strictly_increasing() {
             offset,
             prev_offset
         );
-        prev_offset = offset;
+        prev_offset = offset.get();
     }
     journal.sync().unwrap();
 }
@@ -257,7 +257,7 @@ fn test_minimum_payload_single_byte() {
     let offset = journal.append(tiny).unwrap();
     journal.sync().unwrap();
 
-    let read_back = journal.read_at(offset, tiny.len()).unwrap();
+    let read_back = journal.read_at(offset.get(), tiny.len()).unwrap();
     assert_eq!(read_back, tiny);
 
     let records = journal.recovery_scan().unwrap();

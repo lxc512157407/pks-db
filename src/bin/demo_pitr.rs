@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use pks_db::storage::wal::group_commit::GroupCommitWal;
 use pks_db::storage::wal::reader::WalReader;
-use pks_db::storage::wal::types::{WalConfig, WalEntry, WalOpType};
+use pks_db::storage::wal::types::{TxnId, WalConfig, WalEntry, WalLsn, WalOpType};
 
 // ── 工具函数 ────────────────────────────────────────────────────────────────
 
@@ -35,7 +35,7 @@ fn print_entry(idx: usize, entry: &WalEntry) {
     println!(
         "   [{:02}] LSN={:<4} op={:<8} table={:<10} key={:<6} data={}",
         idx,
-        entry.lsn,
+        entry.lsn.0,
         format!("{:?}", entry.op_type),
         entry.table,
         entry.key,
@@ -80,7 +80,7 @@ fn write_test_wal(path: &Path) -> io::Result<Vec<u64>> {
 
     // 事务 Begin
     let begin_lsn = wal.write(WalEntry::new(
-        0, 0, 0, WalOpType::Begin, "global".into(), 0, vec![],
+        WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Begin, "global".into(), 0, vec![],
     ))?;
     lsns.push(begin_lsn);
     println!("   WAL 写入: Begin                           → LSN {}", begin_lsn);
@@ -89,7 +89,7 @@ fn write_test_wal(path: &Path) -> io::Result<Vec<u64>> {
     let records = build_records();
     for rec in records.iter().take(5) {
         let lsn = wal.write(WalEntry::new(
-            0, 0, 0, rec.op, rec.table.into(), rec.key, rec.payload.clone(),
+            WalLsn(0), TxnId(0), WalLsn(0),  rec.op, rec.table.into(), rec.key, rec.payload.clone(),
         ))?;
         lsns.push(lsn);
         println!("   WAL 写入: {:?} {}/{}                    → LSN {}", rec.op, rec.table, rec.key, lsn);
@@ -97,14 +97,14 @@ fn write_test_wal(path: &Path) -> io::Result<Vec<u64>> {
 
     // 事务 Commit
     let commit_lsn = wal.write(WalEntry::new(
-        0, 0, 0, WalOpType::Commit, "global".into(), 0, vec![],
+        WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Commit, "global".into(), 0, vec![],
     ))?;
     lsns.push(commit_lsn);
     println!("   WAL 写入: Commit                          → LSN {}", commit_lsn);
 
     // 额外插入（不在事务内，展示独立操作）
     let extra_lsn = wal.write(WalEntry::new(
-        0, 0, 0, WalOpType::Insert, "orders".into(), 101, b"item=phone;qty=2".to_vec(),
+        WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "orders".into(), 101, b"item=phone;qty=2".to_vec(),
     ))?;
     lsns.push(extra_lsn);
     println!("   WAL 写入: Insert orders/101              → LSN {}", extra_lsn);
@@ -142,7 +142,7 @@ fn replay_up_to_lsn(path: &Path, target_lsn: u64) -> io::Result<Vec<WalEntry>> {
     for entry in reader {
         match entry {
             Ok(e) => {
-                if e.lsn > target_lsn {
+                if e.lsn.0 > target_lsn {
                     break;
                 }
                 entries.push(e);

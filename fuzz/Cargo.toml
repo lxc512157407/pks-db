@@ -1,0 +1,36 @@
+[package]
+name = "pks-db-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+pks-db = { path = ".." }
+serde_json = "1"
+
+# 禁用 default features 以加速 fuzz 构建
+[dependencies.pks-db]
+path = ".."
+default-features = false
+
+[[bin]]
+name = "dsqp_json_fuzz"
+path = "fuzz_targets/dsqp_json_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "wal_decode_fuzz"
+path = "fuzz_targets/wal_decode_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "operation_fromstr_fuzz"
+path = "fuzz_targets/operation_fromstr_fuzz.rs"
+test = false
+doc = false
