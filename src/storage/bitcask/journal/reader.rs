@@ -41,8 +41,7 @@ impl Journal {
                 std::io::ErrorKind::UnexpectedEof,
                 format!(
                     "mmap read out of bounds: offset {} + len {} overflows u64",
-                    offset,
-                    len
+                    offset, len
                 ),
             )
         })?;

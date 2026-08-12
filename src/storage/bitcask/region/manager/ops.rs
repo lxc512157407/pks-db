@@ -1,12 +1,14 @@
-use super::super::helpers::{pack_record_ptr, parse_value_to_json, parse_value_to_json_with_types, unpack_record_ptr};
+use super::super::helpers::{
+    pack_record_ptr, parse_value_to_json, parse_value_to_json_with_types, unpack_record_ptr,
+};
 /// RegionManager 追加/读取/同步操作
 use super::core::RegionManager;
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::journal::Journal;
 use crate::storage::bitcask::vlog::ScanMode;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 impl RegionManager {
     pub fn append(&self, payload: &[u8]) -> std::io::Result<u64> {
@@ -168,16 +170,14 @@ impl RegionManager {
         meta.file_size = file_size;
         meta.record_count += 1;
         match format::decode_record(payload) {
-            Ok(format::Record::Insert { ns_id, key, value, .. }) => {
+            Ok(format::Record::Insert {
+                ns_id, key, value, ..
+            }) => {
                 meta.key_zone.update(key);
                 // 🟠-22：查 ns_schema 解码 V2/V3 格式
                 let schema = self.ns_schemas.read().get(&ns_id).cloned();
                 let parsed = if let Some(ref s) = schema {
-                    parse_value_to_json_with_types(
-                        value,
-                        &s.field_names,
-                        &s.field_types,
-                    )
+                    parse_value_to_json_with_types(value, &s.field_names, &s.field_types)
                 } else {
                     parse_value_to_json(value, None)
                 };

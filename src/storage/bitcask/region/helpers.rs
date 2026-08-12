@@ -128,8 +128,8 @@ pub(crate) fn parse_value_to_json_with_types(
     field_names: &[String],
     field_types: &[crate::entity::FieldType],
 ) -> Option<serde_json::Value> {
-    use crate::storage::bitcask::format::{FORMAT_BINCODE, FORMAT_V2};
     use crate::storage::binary_codec::FORMAT_V3;
+    use crate::storage::bitcask::format::{FORMAT_BINCODE, FORMAT_V2};
 
     if value.len() > 9 && value[0] == FORMAT_V3 {
         // V3 typeless 格式：需要 field_names + field_types
@@ -173,7 +173,8 @@ pub fn build_sorted_indexes(
     let mut field_values: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
     let mut field_zone = FieldZoneMap::default();
     // 🟠-22：按 ns_id 隔离的 ZoneMap
-    let mut field_zones_by_ns: std::collections::HashMap<u16, FieldZoneMap> = std::collections::HashMap::new();
+    let mut field_zones_by_ns: std::collections::HashMap<u16, FieldZoneMap> =
+        std::collections::HashMap::new();
     // A-47 延伸：收集 Namespace 记录中的 schema（字段名列表），
     // 用于解码 V2 格式的 Insert 记录。
     // Namespace 记录在 Insert 之前写入，遍历时先到先收录。
