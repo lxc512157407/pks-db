@@ -647,401 +647,357 @@ impl TypedColumn {
         // 第一遍：确定目标类型（跳过 Null）
         let target = detect_target_type(values);
 
-        // 第二遍：按目标类型填充
+        // 第二遍：按目标类型填充（分发到对应 typed 填充辅助，主函数仅 dispatch）
         let col = match target {
-            TargetType::I4 => {
-                let mut buf = Vec::with_capacity(n / 2 + 1);
-                let mut pending: Option<i8> = None;
-                for (i, v) in values.iter().enumerate() {
-                    if let ColumnValue::Null = v {
-                        null_bitmap[i] = true;
-                        // Null 用 0 占位
-                        pack_i4(&mut buf, &mut pending, 0);
-                    } else {
-                        pack_i4(&mut buf, &mut pending, v.as_i64().unwrap_or(0) as i8);
-                    }
-                }
-                if let Some(odd) = pending.take() {
-                    // 尾部奇数个：高 nibble 存值，低 nibble 0
-                    buf.push((odd << 4) as u8 & 0xF0);
-                }
-                TypedColumn::I4(I4Buffer::from_packed(buf, n))
-            }
-            TargetType::I8 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0);
-                    } else {
-                        v.push(x.as_i64().unwrap_or(0) as i8);
-                    }
-                }
-                TypedColumn::I8(v)
-            }
-            TargetType::I16 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0);
-                    } else {
-                        v.push(x.as_i64().unwrap_or(0) as i16);
-                    }
-                }
-                TypedColumn::I16(v)
-            }
-            TargetType::I32 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0);
-                    } else {
-                        v.push(x.as_i64().unwrap_or(0) as i32);
-                    }
-                }
-                TypedColumn::I32(v)
-            }
-            TargetType::I64 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0);
-                    } else {
-                        v.push(x.as_i64().unwrap_or(0));
-                    }
-                }
-                TypedColumn::I64(v)
-            }
-            TargetType::U8 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0);
-                    } else {
-                        v.push(x.as_i64().unwrap_or(0) as u8);
-                    }
-                }
-                TypedColumn::U8(v)
-            }
-            TargetType::U16 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0);
-                    } else {
-                        v.push(x.as_i64().unwrap_or(0) as u16);
-                    }
-                }
-                TypedColumn::U16(v)
-            }
-            TargetType::U32 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0);
-                    } else {
-                        v.push(x.as_i64().unwrap_or(0) as u32);
-                    }
-                }
-                TypedColumn::U32(v)
-            }
-            TargetType::U64 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0);
-                    } else if let ColumnValue::U64(u) = x {
-                        v.push(*u);
-                    } else {
-                        v.push(x.as_i64().unwrap_or(0) as u64);
-                    }
-                }
-                TypedColumn::U64(v)
-            }
-            TargetType::F32 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0.0);
-                    } else {
-                        v.push(x.as_f64().unwrap_or(0.0) as f32);
-                    }
-                }
-                TypedColumn::F32(v)
-            }
-            TargetType::F64 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0.0);
-                    } else {
-                        v.push(x.as_f64().unwrap_or(0.0));
-                    }
-                }
-                TypedColumn::F64(v)
-            }
-            TargetType::Date => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push(0);
-                        }
-                        ColumnValue::Date(d) => v.push(*d),
-                        _ => v.push(x.as_i64().unwrap_or(0) as i32),
-                    }
-                }
-                TypedColumn::Date(v)
-            }
-            TargetType::Time => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0);
-                    } else if let ColumnValue::Time(t) = x {
-                        v.push(*t);
-                    } else {
-                        v.push(x.as_i64().unwrap_or(0));
-                    }
-                }
-                TypedColumn::Time(v)
-            }
-            TargetType::Timestamp => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(0);
-                    } else if let ColumnValue::Timestamp(t) = x {
-                        v.push(*t);
-                    } else {
-                        v.push(x.as_i64().unwrap_or(0));
-                    }
-                }
-                TypedColumn::Timestamp(v)
-            }
-            TargetType::Bool => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    if let ColumnValue::Null = x {
-                        null_bitmap[i] = true;
-                        v.push(false);
-                    } else {
-                        v.push(x.as_bool().unwrap_or(false));
-                    }
-                }
-                TypedColumn::Bool(v)
-            }
-            TargetType::Decimal128 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push(0);
-                        }
-                        ColumnValue::Decimal128(d) => v.push(*d),
-                        _ => v.push(x.as_i64().unwrap_or(0) as i128),
-                    }
-                }
-                TypedColumn::Decimal128(v)
-            }
-            TargetType::Bytes => {
-                let mut v = VarLenBuffer::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push(&[]); // 空占位，保持 offsets 对齐
-                        }
-                        ColumnValue::Bytes(b) => v.push(b),
-                        ColumnValue::Json(b) => v.push(b),
-                        ColumnValue::Wkb(b) => v.push(b),
-                        _ => v.push(x.as_str().map(|s| s.as_bytes()).unwrap_or(&[])),
-                    }
-                }
-                TypedColumn::Bytes(v)
-            }
-            TargetType::Json => {
-                let mut v = VarLenBuffer::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push(&[]); // 空占位
-                        }
-                        ColumnValue::Json(b) => v.push(b),
-                        ColumnValue::Bytes(b) => v.push(b),
-                        ColumnValue::Str(s) => v.push(s.as_bytes()),
-                        _ => v.push(&[]), // 空占位
-                    }
-                }
-                TypedColumn::Json(v)
-            }
-            TargetType::Str => {
-                let mut v = VarLenBuffer::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push(&[]); // 空占位
-                        }
-                        ColumnValue::Str(s) => v.push(s.as_bytes()),
-                        ColumnValue::Xml(s) => v.push(s.as_bytes()),
-                        // 数值/时间/布尔/标识符：显式 to_string（I64+Str 混合归一化路径依赖此）
-                        ColumnValue::I4(x) => v.push_string(x.to_string()),
-                        ColumnValue::I8(x) => v.push_string(x.to_string()),
-                        ColumnValue::I16(x) => v.push_string(x.to_string()),
-                        ColumnValue::I32(x) => v.push_string(x.to_string()),
-                        ColumnValue::I64(x) => v.push_string(x.to_string()),
-                        ColumnValue::U8(x) => v.push_string(x.to_string()),
-                        ColumnValue::U16(x) => v.push_string(x.to_string()),
-                        ColumnValue::U32(x) => v.push_string(x.to_string()),
-                        ColumnValue::U64(x) => v.push_string(x.to_string()),
-                        ColumnValue::F32(x) => v.push_string(x.to_string()),
-                        ColumnValue::F64(x) => v.push_string(x.to_string()),
-                        ColumnValue::Bool(x) => v.push_string(x.to_string()),
-                        ColumnValue::Date(x) => v.push_string(x.to_string()),
-                        ColumnValue::Time(x) => v.push_string(x.to_string()),
-                        ColumnValue::Timestamp(x) => v.push_string(x.to_string()),
-                        ColumnValue::Decimal128(x) => v.push_string(x.to_string()),
-                        ColumnValue::Uuid(x) => v.push_string(x.to_string()),
-                        ColumnValue::IPv4(x) => v.push_string(x.to_string()),
-                        ColumnValue::IPv6(x) => v.push_string(x.to_string()),
-                        ColumnValue::MacAddr(x) => v.push_string(x.to_string()),
-                        // 几何：坐标逗号拼接
-                        ColumnValue::Point(a, b) => {
-                            let mut s = String::new();
-                            use std::fmt::Write;
-                            let _ = write!(s, "{a},{b}");
-                            v.push_string(s);
-                        }
-                        ColumnValue::Rect(a, b, c, d) => {
-                            let mut s = String::new();
-                            use std::fmt::Write;
-                            let _ = write!(s, "{a},{b},{c},{d}");
-                            v.push_string(s);
-                        }
-                        // 二进制类型无法无损转 Str：标记 null + 空串
-                        ColumnValue::Bytes(b) => {
-                            warn!("B119: ColumnValue::Bytes 在 TargetType::Str 路径下静默置 null（长度={}）", b.len());
-                            null_bitmap[i] = true;
-                            v.push(&[]); // 空占位
-                        }
-                        ColumnValue::Json(j) => {
-                            warn!("B119: ColumnValue::Json 在 TargetType::Str 路径下静默置 null（长度={}）", j.len());
-                            null_bitmap[i] = true;
-                            v.push(&[]); // 空占位
-                        }
-                        ColumnValue::Wkb(w) => {
-                            warn!("B119: ColumnValue::Wkb 在 TargetType::Str 路径下静默置 null（长度={}）", w.len());
-                            null_bitmap[i] = true;
-                            v.push(&[]); // 空占位
-                        }
-                    }
-                }
-                TypedColumn::Str(v)
-            }
-            TargetType::Uuid => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push(0);
-                        }
-                        ColumnValue::Uuid(u) => v.push(*u),
-                        _ => v.push(0),
-                    }
-                }
-                TypedColumn::Uuid(v)
-            }
-            TargetType::IPv4 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push(0);
-                        }
-                        ColumnValue::IPv4(ip) => v.push(*ip),
-                        _ => v.push(0),
-                    }
-                }
-                TypedColumn::IPv4(v)
-            }
-            TargetType::IPv6 => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push(0);
-                        }
-                        ColumnValue::IPv6(ip) => v.push(*ip),
-                        _ => v.push(0),
-                    }
-                }
-                TypedColumn::IPv6(v)
-            }
-            TargetType::MacAddr => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push(0);
-                        }
-                        ColumnValue::MacAddr(mac) => v.push(*mac),
-                        _ => v.push(0),
-                    }
-                }
-                TypedColumn::MacAddr(v)
-            }
-            TargetType::Point => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push([0.0, 0.0]);
-                        }
-                        ColumnValue::Point(lng, lat) => v.push([*lng, *lat]),
-                        _ => v.push([0.0, 0.0]),
-                    }
-                }
-                TypedColumn::Point(v)
-            }
-            TargetType::Rect => {
-                let mut v = Vec::with_capacity(n);
-                for (i, x) in values.iter().enumerate() {
-                    match x {
-                        ColumnValue::Null => {
-                            null_bitmap[i] = true;
-                            v.push([0.0, 0.0, 0.0, 0.0]);
-                        }
-                        ColumnValue::Rect(xmin, ymin, xmax, ymax) => {
-                            v.push([*xmin, *ymin, *xmax, *ymax]);
-                        }
-                        _ => v.push([0.0, 0.0, 0.0, 0.0]),
-                    }
-                }
-                TypedColumn::Rect(v)
-            }
+            TargetType::I4 => Self::fill_i4(values, &mut null_bitmap),
+            TargetType::I8 => TypedColumn::I8(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as i8)),
+            TargetType::I16 => TypedColumn::I16(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as i16)),
+            TargetType::I32 => TypedColumn::I32(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as i32)),
+            TargetType::I64 => TypedColumn::I64(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0))),
+            TargetType::U8 => TypedColumn::U8(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as u8)),
+            TargetType::U16 => TypedColumn::U16(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as u16)),
+            TargetType::U32 => TypedColumn::U32(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as u32)),
+            TargetType::U64 => Self::fill_u64(values, &mut null_bitmap),
+            TargetType::F32 => TypedColumn::F32(Self::fill_scalar(values, &mut null_bitmap, 0.0, |x| x.as_f64().unwrap_or(0.0) as f32)),
+            TargetType::F64 => TypedColumn::F64(Self::fill_scalar(values, &mut null_bitmap, 0.0, |x| x.as_f64().unwrap_or(0.0))),
+            TargetType::Date => Self::fill_date(values, &mut null_bitmap),
+            TargetType::Time => Self::fill_time(values, &mut null_bitmap),
+            TargetType::Timestamp => Self::fill_timestamp(values, &mut null_bitmap),
+            TargetType::Bool => TypedColumn::Bool(Self::fill_scalar(values, &mut null_bitmap, false, |x| x.as_bool().unwrap_or(false))),
+            TargetType::Decimal128 => Self::fill_decimal128(values, &mut null_bitmap),
+            TargetType::Bytes => Self::fill_bytes(values, &mut null_bitmap),
+            TargetType::Json => Self::fill_json(values, &mut null_bitmap),
+            TargetType::Str => Self::fill_str(values, &mut null_bitmap),
+            TargetType::Uuid => Self::fill_uuid(values, &mut null_bitmap),
+            TargetType::IPv4 => Self::fill_ipv4(values, &mut null_bitmap),
+            TargetType::IPv6 => Self::fill_ipv6(values, &mut null_bitmap),
+            TargetType::MacAddr => Self::fill_macaddr(values, &mut null_bitmap),
+            TargetType::Point => Self::fill_point(values, &mut null_bitmap),
+            TargetType::Rect => Self::fill_rect(values, &mut null_bitmap),
         };
 
         (col, null_bitmap)
+    }
+
+    /// from_values 辅助：通用标量填充（Null→置零并标 null，其余 conv 转换）。
+    /// 覆盖 I8/I16/I32/I64/U8/U16/U32/F32/F64/Bool 这些“统一强转”列。
+    fn fill_scalar<T: Copy>(
+        values: &[ColumnValue],
+        null_bitmap: &mut [bool],
+        zero: T,
+        conv: impl Fn(&ColumnValue) -> T,
+    ) -> Vec<T> {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            if let ColumnValue::Null = x {
+                null_bitmap[i] = true;
+                v.push(zero);
+            } else {
+                v.push(conv(x));
+            }
+        }
+        v
+    }
+
+    /// from_values 辅助：I4 nibble 打包（含尾部奇数个补齐）。
+    fn fill_i4(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let n = values.len();
+        let mut buf = Vec::with_capacity(n / 2 + 1);
+        let mut pending: Option<i8> = None;
+        for (i, v) in values.iter().enumerate() {
+            if let ColumnValue::Null = v {
+                null_bitmap[i] = true;
+                // Null 用 0 占位
+                pack_i4(&mut buf, &mut pending, 0);
+            } else {
+                pack_i4(&mut buf, &mut pending, v.as_i64().unwrap_or(0) as i8);
+            }
+        }
+        if let Some(odd) = pending.take() {
+            // 尾部奇数个：高 nibble 存值，低 nibble 0
+            buf.push((odd << 4) as u8 & 0xF0);
+        }
+        TypedColumn::I4(I4Buffer::from_packed(buf, n))
+    }
+
+    /// from_values 辅助：U64（U64 原值保留，其余强转）。
+    fn fill_u64(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            if let ColumnValue::Null = x {
+                null_bitmap[i] = true;
+                v.push(0);
+            } else if let ColumnValue::U64(u) = x {
+                v.push(*u);
+            } else {
+                v.push(x.as_i64().unwrap_or(0) as u64);
+            }
+        }
+        TypedColumn::U64(v)
+    }
+
+    /// from_values 辅助：Date（原值保留，其余强转）。
+    fn fill_date(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push(0);
+                }
+                ColumnValue::Date(d) => v.push(*d),
+                _ => v.push(x.as_i64().unwrap_or(0) as i32),
+            }
+        }
+        TypedColumn::Date(v)
+    }
+
+    /// from_values 辅助：Time（原值保留，其余强转）。
+    fn fill_time(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            if let ColumnValue::Null = x {
+                null_bitmap[i] = true;
+                v.push(0);
+            } else if let ColumnValue::Time(t) = x {
+                v.push(*t);
+            } else {
+                v.push(x.as_i64().unwrap_or(0));
+            }
+        }
+        TypedColumn::Time(v)
+    }
+
+    /// from_values 辅助：Timestamp（原值保留，其余强转）。
+    fn fill_timestamp(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            if let ColumnValue::Null = x {
+                null_bitmap[i] = true;
+                v.push(0);
+            } else if let ColumnValue::Timestamp(t) = x {
+                v.push(*t);
+            } else {
+                v.push(x.as_i64().unwrap_or(0));
+            }
+        }
+        TypedColumn::Timestamp(v)
+    }
+
+    /// from_values 辅助：Decimal128（原值保留，其余强转）。
+    fn fill_decimal128(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push(0);
+                }
+                ColumnValue::Decimal128(d) => v.push(*d),
+                _ => v.push(x.as_i64().unwrap_or(0) as i128),
+            }
+        }
+        TypedColumn::Decimal128(v)
+    }
+
+    /// from_values 辅助：Bytes（Bytes/Json/Wkb 保留，其余 str→bytes）。
+    fn fill_bytes(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = VarLenBuffer::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push(&[]); // 空占位，保持 offsets 对齐
+                }
+                ColumnValue::Bytes(b) => v.push(b),
+                ColumnValue::Json(b) => v.push(b),
+                ColumnValue::Wkb(b) => v.push(b),
+                _ => v.push(x.as_str().map(|s| s.as_bytes()).unwrap_or(&[])),
+            }
+        }
+        TypedColumn::Bytes(v)
+    }
+
+    /// from_values 辅助：Json（Json/Bytes/Str 保留，其余空占位）。
+    fn fill_json(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = VarLenBuffer::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push(&[]); // 空占位
+                }
+                ColumnValue::Json(b) => v.push(b),
+                ColumnValue::Bytes(b) => v.push(b),
+                ColumnValue::Str(s) => v.push(s.as_bytes()),
+                _ => v.push(&[]), // 空占位
+            }
+        }
+        TypedColumn::Json(v)
+    }
+
+    /// from_values 辅助：Str（数值/时间/布尔/标识符显式 to_string；二进制静默置 null）。
+    fn fill_str(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = VarLenBuffer::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push(&[]); // 空占位
+                }
+                ColumnValue::Str(s) => v.push(s.as_bytes()),
+                ColumnValue::Xml(s) => v.push(s.as_bytes()),
+                // 数值/时间/布尔/标识符：显式 to_string（I64+Str 混合归一化路径依赖此）
+                ColumnValue::I4(x) => v.push_string(x.to_string()),
+                ColumnValue::I8(x) => v.push_string(x.to_string()),
+                ColumnValue::I16(x) => v.push_string(x.to_string()),
+                ColumnValue::I32(x) => v.push_string(x.to_string()),
+                ColumnValue::I64(x) => v.push_string(x.to_string()),
+                ColumnValue::U8(x) => v.push_string(x.to_string()),
+                ColumnValue::U16(x) => v.push_string(x.to_string()),
+                ColumnValue::U32(x) => v.push_string(x.to_string()),
+                ColumnValue::U64(x) => v.push_string(x.to_string()),
+                ColumnValue::F32(x) => v.push_string(x.to_string()),
+                ColumnValue::F64(x) => v.push_string(x.to_string()),
+                ColumnValue::Bool(x) => v.push_string(x.to_string()),
+                ColumnValue::Date(x) => v.push_string(x.to_string()),
+                ColumnValue::Time(x) => v.push_string(x.to_string()),
+                ColumnValue::Timestamp(x) => v.push_string(x.to_string()),
+                ColumnValue::Decimal128(x) => v.push_string(x.to_string()),
+                ColumnValue::Uuid(x) => v.push_string(x.to_string()),
+                ColumnValue::IPv4(x) => v.push_string(x.to_string()),
+                ColumnValue::IPv6(x) => v.push_string(x.to_string()),
+                ColumnValue::MacAddr(x) => v.push_string(x.to_string()),
+                // 几何：坐标逗号拼接
+                ColumnValue::Point(a, b) => {
+                    let mut s = String::new();
+                    use std::fmt::Write;
+                    let _ = write!(s, "{a},{b}");
+                    v.push_string(s);
+                }
+                ColumnValue::Rect(a, b, c, d) => {
+                    let mut s = String::new();
+                    use std::fmt::Write;
+                    let _ = write!(s, "{a},{b},{c},{d}");
+                    v.push_string(s);
+                }
+                // 二进制类型无法无损转 Str：标记 null + 空串
+                ColumnValue::Bytes(b) => {
+                    warn!("B119: ColumnValue::Bytes 在 TargetType::Str 路径下静默置 null（长度={}）", b.len());
+                    null_bitmap[i] = true;
+                    v.push(&[]); // 空占位
+                }
+                ColumnValue::Json(j) => {
+                    warn!("B119: ColumnValue::Json 在 TargetType::Str 路径下静默置 null（长度={}）", j.len());
+                    null_bitmap[i] = true;
+                    v.push(&[]); // 空占位
+                }
+                ColumnValue::Wkb(w) => {
+                    warn!("B119: ColumnValue::Wkb 在 TargetType::Str 路径下静默置 null（长度={}）", w.len());
+                    null_bitmap[i] = true;
+                    v.push(&[]); // 空占位
+                }
+            }
+        }
+        TypedColumn::Str(v)
+    }
+
+    /// from_values 辅助：Uuid（原值保留，其余 0）。
+    fn fill_uuid(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push(0);
+                }
+                ColumnValue::Uuid(u) => v.push(*u),
+                _ => v.push(0),
+            }
+        }
+        TypedColumn::Uuid(v)
+    }
+
+    /// from_values 辅助：IPv4（原值保留，其余 0）。
+    fn fill_ipv4(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push(0);
+                }
+                ColumnValue::IPv4(ip) => v.push(*ip),
+                _ => v.push(0),
+            }
+        }
+        TypedColumn::IPv4(v)
+    }
+
+    /// from_values 辅助：IPv6（原值保留，其余 0）。
+    fn fill_ipv6(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push(0);
+                }
+                ColumnValue::IPv6(ip) => v.push(*ip),
+                _ => v.push(0),
+            }
+        }
+        TypedColumn::IPv6(v)
+    }
+
+    /// from_values 辅助：MacAddr（原值保留，其余 0）。
+    fn fill_macaddr(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push(0);
+                }
+                ColumnValue::MacAddr(mac) => v.push(*mac),
+                _ => v.push(0),
+            }
+        }
+        TypedColumn::MacAddr(v)
+    }
+
+    /// from_values 辅助：Point（原值保留，其余零坐标）。
+    fn fill_point(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push([0.0, 0.0]);
+                }
+                ColumnValue::Point(lng, lat) => v.push([*lng, *lat]),
+                _ => v.push([0.0, 0.0]),
+            }
+        }
+        TypedColumn::Point(v)
+    }
+
+    /// from_values 辅助：Rect（原值保留，其余零坐标）。
+    fn fill_rect(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
+        let mut v = Vec::with_capacity(values.len());
+        for (i, x) in values.iter().enumerate() {
+            match x {
+                ColumnValue::Null => {
+                    null_bitmap[i] = true;
+                    v.push([0.0, 0.0, 0.0, 0.0]);
+                }
+                ColumnValue::Rect(xmin, ymin, xmax, ymax) => {
+                    v.push([*xmin, *ymin, *xmax, *ymax]);
+                }
+                _ => v.push([0.0, 0.0, 0.0, 0.0]),
+            }
+        }
+        TypedColumn::Rect(v)
     }
 }
 

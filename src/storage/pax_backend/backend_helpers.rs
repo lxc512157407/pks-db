@@ -360,12 +360,39 @@ impl PaxBackend {
         let count = raw_rows.len();
 
         // 2. 分离 V2/V3 行和 fallback 行
+        let (v2_rows, v3_rows, fallback_keys) = Self::split_raw_rows_by_fmt(&raw_rows, FORMAT_V2);
+
+        // 自适应 block 大小：数据量越大 block 越大，减少 register 次数
+        let total_binary_rows = v2_rows.len() + v3_rows.len();
+        let adaptive_bs = super::pax_table_write::adaptive_block_size(total_binary_rows);
+
+        // V2/V3 行：并行构建 block + 串行 register
+        self.register_binary_blocks(table, &v2_rows, &v3_rows, adaptive_bs);
+
+        // 非 V2/V3 行走旧路径（少量自描述格式数据）
+        self.register_fallback_rows(table, &fallback_keys)?;
+
+        // 3. 异步清理 bitcask 热区（P5: rayon 线程池替代每次 thread::spawn）
+        //    A4 修复 🔴 删除竞态：跳过有活跃 reader 的 key（ref_count > 0）
+        self.spawn_hot_region_cleanup(table, &raw_rows);
+
+        Ok(count)
+    }
+
+    /// 将扫描到的原始二进制行按格式标识分离为 (V2, V3, fallback) 三组。
+    ///
+    /// V2/V3 行携带 payload 切片引用，fallback 行仅记录 key（走自描述旧路径）。
+    fn split_raw_rows_by_fmt<'a>(
+        raw_rows: &'a [(i64, u8, Vec<u8>)],
+        format_v2: u8,
+    ) -> (Vec<(i64, &'a [u8])>, Vec<(i64, &'a [u8])>, Vec<i64>) {
+        let count = raw_rows.len();
         let mut v2_rows: Vec<(i64, &[u8])> = Vec::with_capacity(count);
         let mut v3_rows: Vec<(i64, &[u8])> = Vec::new();
         let mut fallback_keys: Vec<i64> = Vec::new();
 
-        for (key, fmt, payload) in &raw_rows {
-            if *fmt == FORMAT_V2 {
+        for (key, fmt, payload) in raw_rows {
+            if *fmt == format_v2 {
                 v2_rows.push((*key, payload.as_slice()));
             } else if *fmt == crate::storage::binary_codec::FORMAT_V3 {
                 v3_rows.push((*key, payload.as_slice()));
@@ -373,98 +400,97 @@ impl PaxBackend {
                 fallback_keys.push(*key);
             }
         }
+        (v2_rows, v3_rows, fallback_keys)
+    }
 
-        // 自适应 block 大小：数据量越大 block 越大，减少 register 次数
-        let total_binary_rows = v2_rows.len() + v3_rows.len();
-        let adaptive_bs = super::pax_table_write::adaptive_block_size(total_binary_rows);
+    /// V2/V3 行并行构建 PaxBlock 并串行注册到目标表（同表写串行，构建并行）。
+    ///
+    /// clone field_names/field_types 避免 borrow 冲突（register_block 需要 &mut t）。
+    fn register_binary_blocks(
+        &self,
+        table: &str,
+        v2_rows: &[(i64, &[u8])],
+        v3_rows: &[(i64, &[u8])],
+        adaptive_bs: usize,
+    ) {
+        use rayon::prelude::*;
 
-        {
-            if let Some(table_arc) = self.tables.get(table) {
-                use rayon::prelude::*;
-                // clone field_names/field_types 避免 borrow 冲突（register_block 需要 &mut t）
-                let field_names;
-                let field_types;
-                {
-                    let t = table_arc.lock();
-                    field_names = t.field_names.clone();
-                    field_types = t.field_types.clone();
-                }
+        let Some(table_arc) = self.tables.get(table) else {
+            return;
+        };
+        // clone field_names/field_types 避免 borrow 冲突（register_block 需要 &mut t）
+        let (field_names, field_types) = {
+            let t = table_arc.lock();
+            (t.field_names.clone(), t.field_types.clone())
+        };
 
-                // P2: V3 无 tag 直解路径
-                if !v3_rows.is_empty() {
-                    let blocks: Vec<_> = v3_rows
-                        .par_chunks(adaptive_bs)
-                        .map(|chunk| {
-                            super::PaxTable::build_block_from_raw_v3(
-                                chunk, &field_names, &field_types,
-                            )
-                        })
-                        .collect();
-                    let mut t = table_arc.lock();
-                    for block in blocks {
-                        t.register_block(block);
-                    }
-                }
-
-                // V2 直解路径
-                if !v2_rows.is_empty() {
-                    let blocks: Vec<_> = v2_rows
-                        .par_chunks(adaptive_bs)
-                        .map(|chunk| {
-                            super::PaxTable::build_block_from_raw_v2(
-                                chunk, &field_names, &field_types,
-                            )
-                        })
-                        .collect();
-                    let mut t = table_arc.lock();
-                    for block in blocks {
-                        t.register_block(block);
-                    }
-                }
-            }
-        }
-
-        // 非 V2/V3 行走旧路径（少量自描述格式数据）
-        if !fallback_keys.is_empty() {
-            let hot_rows = StorageBackend::scan(&self.bitcask, table)?;
-            let batch: Vec<(i64, Vec<CompactValue>)> = hot_rows
-                .iter()
-                .filter(|r| fallback_keys.contains(&r.key))
-                .map(|r| (r.key, r.values.to_vec()))
+        // P2: V3 无 tag 直解路径
+        if !v3_rows.is_empty() {
+            let blocks: Vec<_> = v3_rows
+                .par_chunks(adaptive_bs)
+                .map(|chunk| {
+                    super::PaxTable::build_block_from_raw_v3(chunk, &field_names, &field_types)
+                })
                 .collect();
-            if !batch.is_empty() {
-                if let Some(table_arc) = self.tables.get(table) {
-                    table_arc.lock().insert_compact_batch(batch);
-                }
+            let mut t = table_arc.lock();
+            for block in blocks {
+                t.register_block(block);
             }
         }
 
-        // 3. 异步清理 bitcask 热区（P5: rayon 线程池替代每次 thread::spawn）
-        //    A4 修复 🔴 删除竞态：跳过有活跃 reader 的 key（ref_count > 0）
-        let engine = self.bitcask.engine.clone();
+        // V2 直解路径
+        if !v2_rows.is_empty() {
+            let blocks: Vec<_> = v2_rows
+                .par_chunks(adaptive_bs)
+                .map(|chunk| {
+                    super::PaxTable::build_block_from_raw_v2(chunk, &field_names, &field_types)
+                })
+                .collect();
+            let mut t = table_arc.lock();
+            for block in blocks {
+                t.register_block(block);
+            }
+        }
+    }
+
+    /// fallback 行（非 V2/V3 自描述格式）：scan 出 CompactValue 后批量插入。
+    fn register_fallback_rows(&self, table: &str, fallback_keys: &[i64]) -> PksResult<()> {
+        if fallback_keys.is_empty() {
+            return Ok(());
+        }
+        let hot_rows = StorageBackend::scan(&self.bitcask, table)?;
+        let batch: Vec<(i64, Vec<CompactValue>)> = hot_rows
+            .iter()
+            .filter(|r| fallback_keys.contains(&r.key))
+            .map(|r| (r.key, r.values.to_vec()))
+            .collect();
+        if !batch.is_empty() {
+            if let Some(table_arc) = self.tables.get(table) {
+                table_arc.lock().insert_compact_batch(batch);
+            }
+        }
+        Ok(())
+    }
+
+    /// 异步清理 bitcask 热区已旋转的 key（P5: rayon 线程池替代每次 thread::spawn）。
+    ///
+    /// A4 修复 🔴 删除竞态：跳过有活跃 reader 的 key（ref_count > 0）。
+    fn spawn_hot_region_cleanup(&self, table: &str, raw_rows: &[(i64, u8, Vec<u8>)]) {
         let table_name = table.to_string();
-        let hot_region = &self.hot_region;
+
+        // ref_count == 0 才安全删除；>0 跳过（有 reader 在用）
         let delete_keys: Vec<i64> = raw_rows
             .iter()
             .map(|(k, _, _)| *k)
-            .filter(|&k| {
-                // ref_count == 0 才安全删除；>0 跳过（有 reader 在用）
-                let safe = !hot_region.has_readers(&table_name, k);
-                if !safe {
-                    tracing::debug!(
-                        table = %table_name, key = k,
-                        "rotate 跳过有活跃 reader 的 key（ref+TTL 保护）"
-                    );
-                }
-                safe
-            })
+            .filter(|&k| self.key_safe_to_delete(&table_name, k))
             .collect();
         let key_count = delete_keys.len();
         if key_count == 0 {
             tracing::debug!("表 {table_name} 所有 key 有活跃 reader，跳过本次 rotate");
-            return Ok(0);
+            return;
         }
         tracing::debug!("异步 delete: 表 {table_name} 待清理 {key_count} keys");
+
         // 清理已旋转 key 的热区元数据
         // TOCTOU 安全：try_remove_if_no_readers 在同一个 write lock 内检查 ref_count + 删除，
         // 消除 has_readers 检查到 remove 之间的竞态窗口。
@@ -484,6 +510,7 @@ impl PaxBackend {
         //       移除元数据，若 remove 失败则 bitcask 残留孤儿数据。
         // 修复方向：当前 bitcask remove IO 错误概率极低；如需强一致，可改为同步删除
         //       或增加后台重试队列。
+        let engine = self.bitcask.engine.clone();
         rayon::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 for key in delete_keys {
@@ -494,8 +521,18 @@ impl PaxBackend {
                 tracing::error!("异步 delete 任务 panic，表 {table_name} 可能残留未清理的 keys");
             }
         });
+    }
 
-        Ok(count)
+    /// key 是否可安全删除：无活跃 reader（ref_count == 0）才安全，否则跳过并记日志。
+    fn key_safe_to_delete(&self, table_name: &str, k: i64) -> bool {
+        let safe = !self.hot_region.has_readers(table_name, k);
+        if !safe {
+            tracing::debug!(
+                table = %table_name, key = k,
+                "rotate 跳过有活跃 reader 的 key（ref+TTL 保护）"
+            );
+        }
+        safe
     }
 
     /// 旋转所有表的热区数据到列存（save 前或定时触发）

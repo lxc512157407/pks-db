@@ -272,55 +272,9 @@ impl StatelessComputeNode {
                     "重放增量日志预热本地缓存"
                 );
                 let mut last_ok_lsn = applied;
-                use crate::storage::wal::WalOpType;
                 for entry in &entries {
-                    // 只重放数据 DML（Insert/Update/Delete）；DDL/事务控制/冷块淘汰不重放。
-                    match entry.op_type {
-                        WalOpType::Insert | WalOpType::Update | WalOpType::Delete => {
-                            // data = PaxWalEntry 编码（含 table/key + op）；优先用 entry 的 table/key
-                            match crate::storage::pax_backend::wal_codec::PaxWalEntry::decode(
-                                &entry.data,
-                            ) {
-                                Ok(pe) => {
-                                    let r = match pe.op {
-                                        crate::storage::pax_backend::wal_codec::PaxWalOp::Insert(fields) => {
-                                            cache.insert(&entry.table, entry.key, fields)
-                                        }
-                                        crate::storage::pax_backend::wal_codec::PaxWalOp::Update(fields) => {
-                                            cache.update(&entry.table, entry.key, fields)
-                                        }
-                                        crate::storage::pax_backend::wal_codec::PaxWalOp::Delete => {
-                                            cache.delete(&entry.table, entry.key)
-                                        }
-                                    };
-                                    if let Err(e) = r {
-                                        tracing::warn!(
-                                            node_id = ?self.node_id,
-                                            lsn = entry.lsn.0,
-                                            table = %entry.table,
-                                            error = %e,
-                                            "增量重放：应用 entry 失败，跳过"
-                                        );
-                                    } else {
-                                        last_ok_lsn = entry.lsn.0;
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::warn!(
-                                        node_id = ?self.node_id,
-                                        lsn = entry.lsn.0,
-                                        error = %e,
-                                        "增量重放：PaxWalEntry 解码失败，跳过"
-                                    );
-                                }
-                            }
-                        }
-                        // CreateTable/DropTable/Begin/Commit/Checkpoint/CLR/Abort/ColdBlockEviction：
-                        // 计算节点不持久化 schema/事务，跳过（但推进 lsn）。
-                        _ => {
-                            last_ok_lsn = entry.lsn.0;
-                        }
-                    }
+                    let new_lsn = replay_one_entry(entry, cache, self.node_id);
+                    last_ok_lsn = new_lsn.unwrap_or(last_ok_lsn);
                 }
                 self.last_applied_lsn.store(
                     last_ok_lsn,
@@ -435,6 +389,64 @@ impl StatelessComputeNode {
         // 3. stop()
         self.stop();
         Ok(())
+    }
+}
+
+/// 增量重放单条 WalEntry 到本地缓存。
+///
+/// 返回 `Some(lsn)` 表示该条目已处理（推进 last_applied_lsn）；
+/// 返回 `None` 表示该条目应用失败（解码/应用错误），不推进 lsn。
+///
+/// 只重放数据 DML（Insert/Update/Delete）；DDL/事务控制/冷块淘汰等不重放但推进 lsn。
+fn replay_one_entry(
+    entry: &crate::storage::wal::WalEntry,
+    cache: &Arc<dyn StorageBackend>,
+    node_id: NodeId,
+) -> Option<u64> {
+    use crate::storage::wal::WalOpType;
+    match entry.op_type {
+        WalOpType::Insert | WalOpType::Update | WalOpType::Delete => {
+            // data = PaxWalEntry 编码（含 table/key + op）；优先用 entry 的 table/key
+            match crate::storage::pax_backend::wal_codec::PaxWalEntry::decode(&entry.data) {
+                Ok(pe) => {
+                    let r = match pe.op {
+                        crate::storage::pax_backend::wal_codec::PaxWalOp::Insert(fields) => {
+                            cache.insert(&entry.table, entry.key, fields)
+                        }
+                        crate::storage::pax_backend::wal_codec::PaxWalOp::Update(fields) => {
+                            cache.update(&entry.table, entry.key, fields)
+                        }
+                        crate::storage::pax_backend::wal_codec::PaxWalOp::Delete => {
+                            cache.delete(&entry.table, entry.key)
+                        }
+                    };
+                    if let Err(e) = r {
+                        tracing::warn!(
+                            node_id = ?node_id,
+                            lsn = entry.lsn.0,
+                            table = %entry.table,
+                            error = %e,
+                            "增量重放：应用 entry 失败，跳过"
+                        );
+                        None
+                    } else {
+                        Some(entry.lsn.0)
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        node_id = ?node_id,
+                        lsn = entry.lsn.0,
+                        error = %e,
+                        "增量重放：PaxWalEntry 解码失败，跳过"
+                    );
+                    None
+                }
+            }
+        }
+        // CreateTable/DropTable/Begin/Commit/Checkpoint/CLR/Abort/ColdBlockEviction：
+        // 计算节点不持久化 schema/事务，跳过（但推进 lsn）。
+        _ => Some(entry.lsn.0),
     }
 }
 

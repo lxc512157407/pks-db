@@ -224,111 +224,14 @@ impl DsqpExecutor {
 
         for (table, writes) in &pending {
             // 检测表是否有辅助索引（决定是否需要 index_rebuild_lock）
-            #[cfg(feature = "vector-search")]
-            let has_vec = self.vector_stores().read().unwrap().contains_key(table);
-            #[cfg(not(feature = "vector-search"))]
-            let has_vec = false;
-            #[cfg(feature = "fulltext")]
-            let has_text = self.text_indexes().read().unwrap().contains_key(table);
-            #[cfg(not(feature = "fulltext"))]
-            let has_text = false;
-            let has_embed = self
-                .get_entity(table)
-                .map(|e| !e.embed_fields().is_empty())
-                .unwrap_or(false);
-            let needs_index = has_vec || has_text || has_embed;
+            let needs_index = self.table_needs_aux_index(table);
 
             // 阶段1：写存储（逐条带 txn_id，走 txn_journal）
-            for (key, pw) in writes.iter() {
-                match pw {
-                    super::write_buffer::PendingWrite::Insert { values, .. } => {
-                        self.storage
-                            .insert_with_txn(table, *key, values.clone(), Some(txn_id))?;
-                    }
-                    super::write_buffer::PendingWrite::Update { values, put_mode, .. } => {
-                        // 🟡-17.24 修复：put_mode=true 用 replace 语义（整体替换），
-                        // false 用 patch 语义（合并已有值）。
-                        if *put_mode {
-                            self.storage
-                                .replace_with_txn(table, *key, values.clone(), Some(txn_id))?;
-                        } else {
-                            // PATCH 语义：合并存储中已有值
-                            let mut merged: HashMap<String, serde_json::Value> = self
-                                .storage
-                                .get(table, *key)?
-                                .map(|row| {
-                                    row.iter()
-                                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            for (k, v) in values {
-                                merged.insert(k.clone(), v.clone());
-                            }
-                            self.storage
-                                .update_with_txn(table, *key, merged, Some(txn_id))?;
-                        }
-                    }
-                    super::write_buffer::PendingWrite::Delete { .. } => {
-                        self.storage.delete_with_txn(table, *key, Some(txn_id))?;
-                    }
-                }
-            }
+            self.persist_writes(table, writes, txn_id)?;
 
             // 阶段2：更新索引（行已落盘，索引指向一致）
             if needs_index {
-                let _index_write_guard = self
-                    .index_rebuild_lock
-                    .write()
-                    .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
-                for (key, pw) in writes.iter() {
-                    match pw {
-                        super::write_buffer::PendingWrite::Delete { .. } => {
-                            self.remove_vector_index(table, *key);
-                            self.remove_text_index(table, *key);
-                            self.gsi_remove(*key);
-                        }
-                        super::write_buffer::PendingWrite::Insert { values, .. } => {
-                            // 先清旧索引值，再重建
-                            self.remove_vector_index(table, *key);
-                            self.remove_text_index(table, *key);
-                            let mut row_data = values.clone();
-                            self.rebuild_indexes(table, *key, &mut row_data)?;
-                            // GSI 从存储读取最终行更新
-                            if let Ok(Some(row)) = self.storage.get(table, *key) {
-                                self.gsi_update(&row);
-                            }
-                        }
-                        super::write_buffer::PendingWrite::Update { values, .. } => {
-                            // 先清旧索引值，再重建
-                            self.remove_vector_index(table, *key);
-                            self.remove_text_index(table, *key);
-                            // BATCH10-🔴-1 修复：Update 重建索引必须使用完整行。
-                            // 阶段1已将合并后的完整行写入存储，此处从存储读取最终行
-                            // 并叠加本次更新字段，确保向量/文本索引重建时数据完整。
-                            // 原代码直接用 values（仅含更新字段）会导致索引永久丢失：
-                            // remove_vector_index 删除了旧向量，但 row_data 不含 $vector 字段，
-                            // index_vector_if_present 无法重建向量索引；文本索引同理。
-                            let mut full_row: HashMap<String, serde_json::Value> = self
-                                .storage
-                                .get(table, *key)?
-                                .map(|row| {
-                                    row.iter()
-                                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            for (k, v) in values {
-                                full_row.insert(k.clone(), v.clone());
-                            }
-                            self.rebuild_indexes(table, *key, &mut full_row)?;
-                            // GSI 从存储读取最终行更新
-                            if let Ok(Some(row)) = self.storage.get(table, *key) {
-                                self.gsi_update(&row);
-                            }
-                        }
-                    }
-                }
+                self.rebuild_table_indexes(table, writes)?;
             }
 
             // 推进表版本号（缓存 fencing）+ 清除该表的 SELECT 结果缓存。
@@ -343,6 +246,152 @@ impl DsqpExecutor {
             self.bump_generation(table);
         }
 
+        Ok(())
+    }
+
+    /// 检测表是否有辅助索引（向量/全文/嵌入），决定是否需要 index_rebuild_lock。
+    fn table_needs_aux_index(&self, table: &str) -> bool {
+        #[cfg(feature = "vector-search")]
+        let has_vec = self.vector_stores().read().unwrap().contains_key(table);
+        #[cfg(not(feature = "vector-search"))]
+        let has_vec = false;
+        #[cfg(feature = "fulltext")]
+        let has_text = self.text_indexes().read().unwrap().contains_key(table);
+        #[cfg(not(feature = "fulltext"))]
+        let has_text = false;
+        let has_embed = self
+            .get_entity(table)
+            .map(|e| !e.embed_fields().is_empty())
+            .unwrap_or(false);
+        has_vec || has_text || has_embed
+    }
+
+    /// 阶段1：逐条写存储（带 txn_id，走 txn_journal）。
+    fn persist_writes(
+        &self,
+        table: &str,
+        writes: &[(i64, super::write_buffer::PendingWrite)],
+        txn_id: &str,
+    ) -> PksResult<()> {
+        for (key, pw) in writes.iter() {
+            match pw {
+                super::write_buffer::PendingWrite::Insert { values, .. } => {
+                    self.storage
+                        .insert_with_txn(table, *key, values.clone(), Some(txn_id))?;
+                }
+                super::write_buffer::PendingWrite::Update { values, put_mode, .. } => {
+                    self.apply_update_storage(table, *key, values, *put_mode, txn_id)?;
+                }
+                super::write_buffer::PendingWrite::Delete { .. } => {
+                    self.storage.delete_with_txn(table, *key, Some(txn_id))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 🟡-17.24 修复：put_mode=true 用 replace 语义（整体替换），
+    /// false 用 patch 语义（合并已有值）。
+    fn apply_update_storage(
+        &self,
+        table: &str,
+        key: i64,
+        values: &HashMap<String, serde_json::Value>,
+        put_mode: bool,
+        txn_id: &str,
+    ) -> PksResult<()> {
+        if put_mode {
+            self.storage
+                .replace_with_txn(table, key, values.clone(), Some(txn_id))?;
+            return Ok(());
+        }
+        // PATCH 语义：合并存储中已有值
+        let mut merged: HashMap<String, serde_json::Value> = self
+            .storage
+            .get(table, key)?
+            .map(|row| {
+                row.iter()
+                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (k, v) in values {
+            merged.insert(k.clone(), v.clone());
+        }
+        self.storage
+            .update_with_txn(table, key, merged, Some(txn_id))?;
+        Ok(())
+    }
+
+    /// 阶段2：在 index_rebuild_lock 写锁保护下重建该表辅助索引（行已落盘）。
+    fn rebuild_table_indexes(
+        &self,
+        table: &str,
+        writes: &[(i64, super::write_buffer::PendingWrite)],
+    ) -> PksResult<()> {
+        let _index_write_guard = self
+            .index_rebuild_lock
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+        for (key, pw) in writes.iter() {
+            self.rebuild_index_for_write(table, *key, pw)?;
+        }
+        Ok(())
+    }
+
+    /// 单条写操作的辅助索引更新：Delete 清索引，Insert/Update 先清旧再重建。
+    fn rebuild_index_for_write(
+        &self,
+        table: &str,
+        key: i64,
+        pw: &super::write_buffer::PendingWrite,
+    ) -> PksResult<()> {
+        match pw {
+            super::write_buffer::PendingWrite::Delete { .. } => {
+                self.remove_vector_index(table, key);
+                self.remove_text_index(table, key);
+                self.gsi_remove(key);
+            }
+            super::write_buffer::PendingWrite::Insert { values, .. } => {
+                // 先清旧索引值，再重建
+                self.remove_vector_index(table, key);
+                self.remove_text_index(table, key);
+                let mut row_data = values.clone();
+                self.rebuild_indexes(table, key, &mut row_data)?;
+                // GSI 从存储读取最终行更新
+                if let Ok(Some(row)) = self.storage.get(table, key) {
+                    self.gsi_update(&row);
+                }
+            }
+            super::write_buffer::PendingWrite::Update { values, .. } => {
+                // 先清旧索引值，再重建
+                self.remove_vector_index(table, key);
+                self.remove_text_index(table, key);
+                // BATCH10-🔴-1 修复：Update 重建索引必须使用完整行。
+                // 阶段1已将合并后的完整行写入存储，此处从存储读取最终行
+                // 并叠加本次更新字段，确保向量/文本索引重建时数据完整。
+                // 原代码直接用 values（仅含更新字段）会导致索引永久丢失：
+                // remove_vector_index 删除了旧向量，但 row_data 不含 $vector 字段，
+                // index_vector_if_present 无法重建向量索引；文本索引同理。
+                let mut full_row: HashMap<String, serde_json::Value> = self
+                    .storage
+                    .get(table, key)?
+                    .map(|row| {
+                        row.iter()
+                            .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for (k, v) in values {
+                    full_row.insert(k.clone(), v.clone());
+                }
+                self.rebuild_indexes(table, key, &mut full_row)?;
+                // GSI 从存储读取最终行更新
+                if let Ok(Some(row)) = self.storage.get(table, key) {
+                    self.gsi_update(&row);
+                }
+            }
+        }
         Ok(())
     }
 }

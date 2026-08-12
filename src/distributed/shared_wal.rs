@@ -155,6 +155,37 @@ impl LocalSharedWal {
     pub fn inner(&self) -> &Arc<crate::storage::wal::GroupCommitWal> {
         &self.wal
     }
+
+    /// 对首批条目运行钩子（如 before_batch / after_batch，只观测批次起点）。
+    /// 无 registry 或空批次时不执行。
+    fn run_hook_on_first<F>(
+        registry: &Option<Arc<crate::hooks::HookRegistry>>,
+        entries: &[WalEntry],
+        f: F,
+    ) where
+        F: Fn(&crate::hooks::HookRegistry, &crate::hooks::HookCtx),
+    {
+        let Some(reg) = registry else { return };
+        let Some(first) = entries.first() else { return };
+        let hctx = crate::hooks::HookCtx::from_entry(first);
+        f(reg, &hctx);
+    }
+
+    /// 对全部条目逐条运行钩子（如 before_wal / after_wal，每条都观测）。
+    /// 无 registry 时不执行。
+    fn run_hook_on_all<F>(
+        registry: &Option<Arc<crate::hooks::HookRegistry>>,
+        entries: &[WalEntry],
+        f: F,
+    ) where
+        F: Fn(&crate::hooks::HookRegistry, &crate::hooks::HookCtx),
+    {
+        let Some(reg) = registry else { return };
+        for e in entries {
+            let hctx = crate::hooks::HookCtx::from_entry(e);
+            f(reg, &hctx);
+        }
+    }
 }
 
 impl SharedWal for LocalSharedWal {
@@ -171,33 +202,24 @@ impl SharedWal for LocalSharedWal {
 
         // 【统一钩子体系】⑤ 攒批前 → before_batch（批量组装前的观测点/计时起点）。
         // 与 after_batch 成对：测"一批从攒批到复制完成的总耗时"。
-        if let Some(reg) = &self.hook_registry {
-            if let Some(first) = wal_entries.first() {
-                let hctx = crate::hooks::HookCtx::from_entry(first);
-                reg.run_before_batch(&hctx);
-            }
-        }
+        Self::run_hook_on_first(&self.hook_registry, &wal_entries, |reg, hctx| {
+            reg.run_before_batch(hctx);
+        });
 
         // 【统一钩子体系】④ WAL 落盘前 → before_wal（最后一个"还没落盘"的观测点）。
         // 与 after_wal 成对：要测"WAL 写入耗时"就 override before_wal + after_wal。
-        if let Some(reg) = &self.hook_registry {
-            for e in &wal_entries {
-                let hctx = crate::hooks::HookCtx::from_entry(e);
-                reg.run_before_wal(&hctx);
-            }
-        }
+        Self::run_hook_on_all(&self.hook_registry, &wal_entries, |reg, hctx| {
+            reg.run_before_wal(hctx);
+        });
 
         let lsns = self.wal.write_batch_sync(wal_entries.clone())?;
 
         // 【统一钩子体系】④ WAL 落盘后、Raft 复制前 → after_wal。
         // 热区注册、审计取值（读 Old + 组 New）挂这：此时数据还没被 apply 覆盖，
         // 读旧值的时机天然正确。不可失败（观测/注册，不阻断主路径）。
-        if let Some(reg) = &self.hook_registry {
-            for e in &wal_entries {
-                let hctx = crate::hooks::HookCtx::from_entry(e);
-                reg.run_after_wal(&hctx);
-            }
-        }
+        Self::run_hook_on_all(&self.hook_registry, &wal_entries, |reg, hctx| {
+            reg.run_after_wal(hctx);
+        });
 
         // 触发 Raft 复制（使用调用方指定的 ack_level，或回退到默认值）
         let ack = match ack_level {
@@ -214,12 +236,9 @@ impl SharedWal for LocalSharedWal {
             .map_err(|e| crate::error::PksError::Internal(format!("Raft 复制失败: {}", e)));
 
         // 【统一钩子体系】⑤ 攒批后 → after_batch（批量已发出、完成前的观测终点）。
-        if let Some(reg) = &self.hook_registry {
-            if let Some(first) = wal_entries.first() {
-                let hctx = crate::hooks::HookCtx::from_entry(first);
-                reg.run_after_batch(&hctx, &result);
-            }
-        }
+        Self::run_hook_on_first(&self.hook_registry, &wal_entries, |reg, hctx| {
+            reg.run_after_batch(hctx, &result);
+        });
 
         result?;
         Ok(lsns)

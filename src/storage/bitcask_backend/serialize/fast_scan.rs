@@ -78,65 +78,91 @@ pub fn fast_scan_values_v3(
     let mut pos = 8;
     let mut values = SmallVec::with_capacity(num_fields);
 
+    // 按 field_types 直读，无 tag
     for i in 0..num_fields {
-        let present = i < 64 && (bitmap >> i) & 1 == 1;
-        if !present {
-            values.push(CompactValue::Null);
-            continue;
-        }
-        // 按 field_types 直读，无 tag
-        let ft = field_types.get(i).cloned().unwrap_or(crate::entity::FieldType::String);
-        let cv = match ft {
-            crate::entity::FieldType::I64 => {
-                if pos + 8 <= data.len() {
-                    let val = i64::from_le_bytes(data[pos..pos + 8].try_into().ok()?);
-                    pos += 8;
-                    CompactValue::I64(val)
-                } else {
-                    CompactValue::Null
-                }
-            }
-            crate::entity::FieldType::F64 => {
-                if pos + 8 <= data.len() {
-                    let val = f64::from_le_bytes(data[pos..pos + 8].try_into().ok()?);
-                    pos += 8;
-                    CompactValue::F64(val)
-                } else {
-                    CompactValue::Null
-                }
-            }
-            crate::entity::FieldType::Bool => {
-                if pos < data.len() {
-                    let val = data[pos] != 0;
-                    pos += 1;
-                    CompactValue::Bool(val)
-                } else {
-                    CompactValue::Null
-                }
-            }
-            _ => {
-                // String / Json / other: 4B len + bytes
-                if pos + 4 <= data.len() {
-                    let len = u32::from_le_bytes(data[pos..pos + 4].try_into().ok()?) as usize;
-                    pos += 4;
-                    if pos + len <= data.len() {
-                        let s = std::str::from_utf8(&data[pos..pos + len]).ok()?;
-                        pos += len;
-                        crate::storage::pks_backend::types::SmallStr::new(s)
-                            .map(CompactValue::SmallStr)
-                            .unwrap_or_else(|| CompactValue::String(s.to_string()))
-                    } else {
-                        CompactValue::Null
-                    }
-                } else {
-                    CompactValue::Null
-                }
-            }
-        };
+        let cv = decode_v3_field(i, bitmap, data, &mut pos, field_types)?;
         values.push(cv);
     }
 
     Some(Row::with_shared_fields(key, shared_fn.clone(), values))
+}
+
+/// V3 单字段解码：bitmap 位为 0（或越界）返回 `Null`；按 `field_types` 直读裸字节。
+/// 返回 `None` 表示数据畸形，整体解码失败。
+fn decode_v3_field(
+    i: usize,
+    bitmap: u64,
+    data: &[u8],
+    pos: &mut usize,
+    field_types: &[crate::entity::FieldType],
+) -> Option<CompactValue> {
+    let present = i < 64 && (bitmap >> i) & 1 == 1;
+    if !present {
+        return Some(CompactValue::Null);
+    }
+    let ft = field_types
+        .get(i)
+        .cloned()
+        .unwrap_or(crate::entity::FieldType::String);
+    decode_v3_typed(ft, data, pos)
+}
+
+/// 按字段类型解码一个值，原地推进 `*pos`；越界字段返回 `Null`。
+fn decode_v3_typed(
+    ft: crate::entity::FieldType,
+    data: &[u8],
+    pos: &mut usize,
+) -> Option<CompactValue> {
+    let cv = match ft {
+        crate::entity::FieldType::I64 => read_8_le(data, pos)
+            .map(|b| CompactValue::I64(i64::from_le_bytes(b)))
+            .unwrap_or(CompactValue::Null),
+        crate::entity::FieldType::F64 => read_8_le(data, pos)
+            .map(|b| CompactValue::F64(f64::from_le_bytes(b)))
+            .unwrap_or(CompactValue::Null),
+        crate::entity::FieldType::Bool => {
+            if *pos < data.len() {
+                let val = data[*pos] != 0;
+                *pos += 1;
+                CompactValue::Bool(val)
+            } else {
+                CompactValue::Null
+            }
+        }
+        _ => decode_v3_string(data, pos)?,
+    };
+    Some(cv)
+}
+
+/// 读取 8 字节小端定长值；成功时推进 `*pos`，越界返回 `None`（调用方降级为 `Null`）。
+fn read_8_le(data: &[u8], pos: &mut usize) -> Option<[u8; 8]> {
+    if *pos + 8 <= data.len() {
+        let bytes = data[*pos..*pos + 8].try_into().ok()?;
+        *pos += 8;
+        Some(bytes)
+    } else {
+        None
+    }
+}
+
+/// 解码 String/Json 变长值（4B len + bytes）。长度前缀/载荷越界返回 `Null`，
+/// UTF-8 非法返回 `None` 终止整体解码（与 V3 原语义一致）。
+fn decode_v3_string(data: &[u8], pos: &mut usize) -> Option<CompactValue> {
+    if *pos + 4 > data.len() {
+        return Some(CompactValue::Null);
+    }
+    let len = u32::from_le_bytes(data[*pos..*pos + 4].try_into().ok()?) as usize;
+    *pos += 4;
+    if *pos + len > data.len() {
+        return Some(CompactValue::Null);
+    }
+    let s = std::str::from_utf8(&data[*pos..*pos + len]).ok()?;
+    *pos += len;
+    Some(
+        crate::storage::pks_backend::types::SmallStr::new(s)
+            .map(CompactValue::SmallStr)
+            .unwrap_or_else(|| CompactValue::String(s.to_string())),
+    )
 }
 
 /// V2 投影解码（data 不含格式标识和 key）

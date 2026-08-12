@@ -407,9 +407,8 @@ fn parse_inet_aton_ipv4(host: &str) -> Option<Ipv4Addr> {
     let values: Vec<u32> = parts.iter().map(|p| parse_part(p)).collect::<Option<Vec<_>>>()?;
     match values.len() {
         1 => {
-            if values[0] > u32::MAX {
-                return None;
-            }
+            // values[0] is u32 — always ≤ u32::MAX, no range check needed
+            // (sibling arms check against 0xFFFF/0xFF per their bit-width)
             Some(Ipv4Addr::from(values[0]))
         }
         2 => {

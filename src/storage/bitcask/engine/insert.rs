@@ -9,6 +9,11 @@ use std::sync::atomic::Ordering;
 // 与 PartitionedIndex 共享同一个 thread_local，确保同一线程的
 // journal 写入和 index 写入落在同一个分区。
 
+/// 将 8 字节小端 key 解释为 i64（调用方保证 `key.len() == 8`，不足补 0）。
+fn key_i64_le(key: &[u8]) -> i64 {
+    i64::from_le_bytes(key[..].try_into().unwrap_or([0u8; 8]))
+}
+
 impl super::PksEngine {
     /// 当 key 为 8 字节 i64 且 namespace 已启用 DirectIndex 时，同步刷新 offset
     ///
@@ -31,6 +36,35 @@ impl super::PksEngine {
                 let mut arr = [0u8; 8];
                 arr.copy_from_slice(key);
                 di.set(i64::from_le_bytes(arr), offset);
+            }
+        }
+    }
+
+    /// 批量刷新 DirectIndex：检测连续 i64 key → set_batch，否则逐行 set。
+    /// 与单条 [`refresh_direct_index`](Self::refresh_direct_index) 对应的批量版本。
+    fn refresh_direct_index_batch(
+        ns: &NamespaceRuntime,
+        pairs: &[(Vec<u8>, Vec<u8>)],
+        all_offsets: &[u64],
+    ) {
+        let di_guard = ns.direct_index.read();
+        let Some(ref di) = *di_guard else {
+            return;
+        };
+        // 快路径：全部 8-byte key 且连续递增 → 一次 set_batch
+        if pairs.len() >= 2 && pairs[0].0.len() == 8 {
+            let first_key = key_i64_le(&pairs[0].0);
+            // 只检查首尾是否满足 stride=1（中间由 batch 保证连续）
+            let last_key = key_i64_le(&pairs[pairs.len() - 1].0);
+            if last_key == first_key + pairs.len() as i64 - 1 {
+                di.set_batch(first_key, all_offsets);
+                return;
+            }
+        }
+        // 非连续或非 8-byte 首 key：逐行 set，但只持有一把读锁
+        for (i, offset) in all_offsets.iter().enumerate() {
+            if pairs[i].0.len() == 8 {
+                di.set(key_i64_le(&pairs[i].0), *offset);
             }
         }
     }
@@ -226,41 +260,7 @@ impl super::PksEngine {
         }
 
         // 刷新 DirectIndex：检测连续 i64 key → set_batch，否则逐行
-        {
-            let di_guard = ns.direct_index.read();
-            if let Some(ref di) = *di_guard {
-                // 快路径：全部 8-byte key 且连续递增 → 一次 set_batch
-                if pairs.len() >= 2 && pairs[0].0.len() == 8 {
-                    let first_key = i64::from_le_bytes(pairs[0].0[..].try_into().unwrap_or([0u8; 8]));
-                    // 只检查首尾是否满足 stride=1（中间由 batch 保证连续）
-                    let last_key = i64::from_le_bytes(
-                        pairs[pairs.len() - 1].0[..].try_into().unwrap_or([0u8; 8]),
-                    );
-                    if last_key == first_key + pairs.len() as i64 - 1 {
-                        di.set_batch(first_key, &all_offsets);
-                    } else {
-                        // 非连续：逐行 set，但只持有一把读锁
-                        for (i, offset) in all_offsets.iter().enumerate() {
-                            if pairs[i].0.len() == 8 {
-                                let k = i64::from_le_bytes(
-                                    pairs[i].0[..].try_into().unwrap_or([0u8; 8]),
-                                );
-                                di.set(k, *offset);
-                            }
-                        }
-                    }
-                } else {
-                    for (i, offset) in all_offsets.iter().enumerate() {
-                        if pairs[i].0.len() == 8 {
-                            let k = i64::from_le_bytes(
-                                pairs[i].0[..].try_into().unwrap_or([0u8; 8]),
-                            );
-                            di.set(k, *offset);
-                        }
-                    }
-                }
-            }
-        }
+        Self::refresh_direct_index_batch(&ns, pairs, &all_offsets);
 
         Ok(all_offsets)
     }

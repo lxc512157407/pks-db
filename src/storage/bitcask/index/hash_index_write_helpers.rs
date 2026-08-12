@@ -20,26 +20,8 @@ impl Index {
         let mut overflow: HashMap<u64, Vec<(Vec<u8>, u64)>> = HashMap::new();
         let mut live_count: usize = 0;
         for slot in inner.slots.iter() {
-            let snap = 'read: loop {
-                if let Some(s) = slot.read() {
-                    break 'read s;
-                }
-                // grow 重分布时同样需要 park 兜底：writer 崩溃不阻塞全表扩容。
-                let mut spin_count = 0u32;
-                loop {
-                    if let Some(s) = slot.read() {
-                        break 'read s;
-                    }
-                    spin_count += 1;
-                    if spin_count < 16 {
-                        std::hint::spin_loop();
-                    } else if spin_count < 1024 {
-                        std::thread::yield_now();
-                    } else {
-                        std::thread::park_timeout(std::time::Duration::from_micros(100));
-                    }
-                }
-            };
+            // grow 重分布：writer 崩溃时不阻塞全表扩容（park 兜底在 read_with_backoff 内）
+            let snap = slot.read_with_backoff();
             if snap.state == STATE_OCCUPIED || snap.state == STATE_OVERFLOW {
                 Self::redistribute_slot(&new_slots, cap, mask, &snap, &mut overflow);
                 live_count += 1;

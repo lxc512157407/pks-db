@@ -110,41 +110,20 @@ impl super::PaxTable {
 
             if block_has_deleted(block) {
                 // 有 deleted 行：必须逐行扫描
-                let block_min = scan_block_min(col, block);
-                best = pick_smaller(best, block_min);
-            } else {
+                best = pick_smaller(best, scan_block_min(col, block));
+            } else if let Some(ref zm) = col.zone_map {
                 // 快路径：zone_map 直接取 min
-                if let Some(ref zm) = col.zone_map {
-                    best = pick_smaller(best, Some(zm.min.clone()));
-                } else {
-                    // 无 zone_map，回退逐行
-                    let block_min = col.min_value();
-                    best = pick_smaller(best, block_min);
-                }
+                best = pick_smaller(best, Some(zm.min.clone()));
+            } else {
+                // 无 zone_map，回退逐行
+                best = pick_smaller(best, col.min_value());
             }
         }
 
         // buffer 行
-        for (_, vals) in &self.buffer {
-            if let Some(v) = vals.get(*col_idx) {
-                if !v.is_null() {
-                    if let Some(f) = v.as_f64() {
-                        best = pick_smaller(best, Some(ColumnValue::F64(f)));
-                    }
-                }
-            }
-        }
-
+        best = fold_value_buffer(best, *col_idx, &self.buffer, pick_smaller);
         // buffer_compact 行
-        for (_, cvs) in &self.buffer_compact {
-            if let Some(cv) = cvs.get(*col_idx) {
-                if !cv.is_null() {
-                    if let Some(f) = cv.as_f64() {
-                        best = pick_smaller(best, Some(ColumnValue::F64(f)));
-                    }
-                }
-            }
-        }
+        best = fold_compact_buffer(best, *col_idx, &self.buffer_compact, pick_smaller);
 
         best
     }
@@ -165,38 +144,18 @@ impl super::PaxTable {
             let col = &block.columns[*col_idx];
 
             if block_has_deleted(block) {
-                let block_max = scan_block_max(col, block);
-                best = pick_larger(best, block_max);
+                best = pick_larger(best, scan_block_max(col, block));
+            } else if let Some(ref zm) = col.zone_map {
+                best = pick_larger(best, Some(zm.max.clone()));
             } else {
-                if let Some(ref zm) = col.zone_map {
-                    best = pick_larger(best, Some(zm.max.clone()));
-                } else {
-                    let block_max = col.max_value();
-                    best = pick_larger(best, block_max);
-                }
+                best = pick_larger(best, col.max_value());
             }
         }
 
         // buffer 行
-        for (_, vals) in &self.buffer {
-            if let Some(v) = vals.get(*col_idx) {
-                if !v.is_null() {
-                    if let Some(f) = v.as_f64() {
-                        best = pick_larger(best, Some(ColumnValue::F64(f)));
-                    }
-                }
-            }
-        }
-
-        for (_, cvs) in &self.buffer_compact {
-            if let Some(cv) = cvs.get(*col_idx) {
-                if !cv.is_null() {
-                    if let Some(f) = cv.as_f64() {
-                        best = pick_larger(best, Some(ColumnValue::F64(f)));
-                    }
-                }
-            }
-        }
+        best = fold_value_buffer(best, *col_idx, &self.buffer, pick_larger);
+        // buffer_compact 行
+        best = fold_compact_buffer(best, *col_idx, &self.buffer_compact, pick_larger);
 
         best
     }
@@ -227,23 +186,14 @@ impl super::PaxTable {
         }
 
         // buffer
-        for (_, vals) in &self.buffer {
-            if let Some(v) = vals.get(*col_idx) {
-                if !v.is_null() {
-                    total += value_to_f64(v);
-                    count += 1;
-                }
-            }
-        }
+        let (s, c) = sum_count_value_buffer(*col_idx, &self.buffer);
+        total += s;
+        count += c;
 
-        for (_, cvs) in &self.buffer_compact {
-            if let Some(cv) = cvs.get(*col_idx) {
-                if !cv.is_null() {
-                    total += compact_to_f64(cv);
-                    count += 1;
-                }
-            }
-        }
+        // buffer_compact
+        let (s, c) = sum_count_compact_buffer(*col_idx, &self.buffer_compact);
+        total += s;
+        count += c;
 
         if count == 0 {
             None
@@ -373,4 +323,92 @@ fn value_to_f64(v: &serde_json::Value) -> f64 {
 #[inline]
 fn compact_to_f64(cv: &CompactValue) -> f64 {
     cv.as_f64().unwrap_or(0.0)
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// buffer / buffer_compact 归约辅助（MIN/MAX/AVG 共用）
+// ════════════════════════════════════════════════════════════════════════
+
+/// 归约 buffer（Vec<Value>）中的非 null 数值到 best（MIN/MAX 共用，pick 决定方向）。
+///
+/// 跳过越界行和 null 值，取 as_f64 有效值，与原内联循环语义一致。
+fn fold_value_buffer(
+    mut best: Option<ColumnValue>,
+    col_idx: usize,
+    buffer: &[(i64, Vec<serde_json::Value>)],
+    pick: fn(Option<ColumnValue>, Option<ColumnValue>) -> Option<ColumnValue>,
+) -> Option<ColumnValue> {
+    for (_, vals) in buffer {
+        let Some(v) = vals.get(col_idx) else {
+            continue;
+        };
+        if v.is_null() {
+            continue;
+        }
+        if let Some(f) = v.as_f64() {
+            best = pick(best, Some(ColumnValue::F64(f)));
+        }
+    }
+    best
+}
+
+/// 归约 buffer_compact（CompactValue）中的非 null 数值到 best（MIN/MAX 共用）。
+fn fold_compact_buffer(
+    mut best: Option<ColumnValue>,
+    col_idx: usize,
+    buffer: &[(i64, Vec<CompactValue>)],
+    pick: fn(Option<ColumnValue>, Option<ColumnValue>) -> Option<ColumnValue>,
+) -> Option<ColumnValue> {
+    for (_, cvs) in buffer {
+        let Some(cv) = cvs.get(col_idx) else {
+            continue;
+        };
+        if cv.is_null() {
+            continue;
+        }
+        if let Some(f) = cv.as_f64() {
+            best = pick(best, Some(ColumnValue::F64(f)));
+        }
+    }
+    best
+}
+
+/// 累加 buffer（Vec<Value>）中非 null 数值的 (sum, count)（AVG 用）。
+fn sum_count_value_buffer(
+    col_idx: usize,
+    buffer: &[(i64, Vec<serde_json::Value>)],
+) -> (f64, usize) {
+    let mut total = 0.0f64;
+    let mut count = 0usize;
+    for (_, vals) in buffer {
+        let Some(v) = vals.get(col_idx) else {
+            continue;
+        };
+        if v.is_null() {
+            continue;
+        }
+        total += value_to_f64(v);
+        count += 1;
+    }
+    (total, count)
+}
+
+/// 累加 buffer_compact（CompactValue）中非 null 数值的 (sum, count)（AVG 用）。
+fn sum_count_compact_buffer(
+    col_idx: usize,
+    buffer: &[(i64, Vec<CompactValue>)],
+) -> (f64, usize) {
+    let mut total = 0.0f64;
+    let mut count = 0usize;
+    for (_, cvs) in buffer {
+        let Some(cv) = cvs.get(col_idx) else {
+            continue;
+        };
+        if cv.is_null() {
+            continue;
+        }
+        total += compact_to_f64(cv);
+        count += 1;
+    }
+    (total, count)
 }

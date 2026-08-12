@@ -94,24 +94,9 @@ impl KnowledgeGraph {
 
         let mut capped = false;
         for premise in &rule.premises[1..] {
-            let mut new_bindings = Vec::new();
-            'outer: for binding in &all_bindings {
-                let concrete = self.bind_pattern(premise, binding);
-                let matches = self.query_immutable(&concrete);
-                for m in matches {
-                    let mut new_binding = binding.clone();
-                    for (k, v) in premise.bindings(&m) {
-                        new_binding.insert(k, v);
-                    }
-                    new_bindings.push(new_binding);
-                    // 嵌套循环 join 放大点截断，防止笛卡尔积 O(N^k) 资源 DoS。
-                    if new_bindings.len() >= MAX_RULE_BINDINGS {
-                        capped = true;
-                        break 'outer;
-                    }
-                }
-            }
+            let (new_bindings, hit_cap) = self.join_premise_bindings(premise, &all_bindings);
             all_bindings = new_bindings;
+            capped = hit_cap;
             if all_bindings.is_empty() {
                 return vec![];
             }
@@ -132,6 +117,33 @@ impl KnowledgeGraph {
             .iter()
             .filter_map(|binding| self.instantiate_conclusion(&rule.conclusion, binding))
             .collect()
+    }
+
+    /// 将单个前提与已有绑定集合做嵌套循环 join，返回（新绑定集合，是否触及上限）。
+    /// 嵌套循环 join 放大点截断，防止笛卡尔积 O(N^k) 资源 DoS（审计 23 🔴-1）。
+    fn join_premise_bindings(
+        &self,
+        premise: &TriplePattern,
+        all_bindings: &[HashMap<String, String>],
+    ) -> (Vec<HashMap<String, String>>, bool) {
+        let mut new_bindings = Vec::new();
+        let mut capped = false;
+        'outer: for binding in all_bindings {
+            let concrete = self.bind_pattern(premise, binding);
+            let matches = self.query_immutable(&concrete);
+            for m in matches {
+                let mut new_binding = binding.clone();
+                for (k, v) in premise.bindings(&m) {
+                    new_binding.insert(k, v);
+                }
+                new_bindings.push(new_binding);
+                if new_bindings.len() >= MAX_RULE_BINDINGS {
+                    capped = true;
+                    break 'outer;
+                }
+            }
+        }
+        (new_bindings, capped)
     }
 
     /// 用绑定值实例化模式

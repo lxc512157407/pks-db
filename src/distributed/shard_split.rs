@@ -385,6 +385,45 @@ impl MigrationExecutor {
         //
         // 按 (table, old_leader) 去重：多个 from_shard 可能映射到同一个物理 Leader
         // （3 节点 4 分片时必有一个节点同时 Leader 两个分片），逐 shard 扫描会重复计数。
+        let snapshots = self.collect_source_snapshots(&sources, &mut report);
+
+        // Phase 2: 基于快照执行迁移（写入不再影响扫描结果）
+        for (table, old_leader, rows) in snapshots {
+            for row in rows {
+                self.migrate_row(&table, old_leader, row, &new_router, &mut report, MAX_ERRORS);
+            }
+        }
+
+        tracing::info!(
+            scanned = report.rows_scanned,
+            migrated = report.rows_migrated,
+            skipped = report.rows_skipped,
+            failed = report.rows_failed,
+            sources = report.sources_processed,
+            "迁移执行完成"
+        );
+
+        // 关键正确性：搬完数据后必须切换路由表（ShardMap + ShardConfig）。
+        // 否则新写入仍走旧路由 → 数据不一致（搬到新 shard 但写入落旧 shard）。
+        // ShardManager::apply 原子更新 router 的 shard_map + config。
+        ShardManager::apply(&self.router, plan);
+
+        Ok(report)
+    }
+
+    /// Phase 1：收集所有源数据快照（迁移写入前完成全部扫描）。
+    ///
+    /// 关键正确性约束：迁移过程中 remote_insert 会修改目标节点数据，若边扫边迁，
+    /// 后扫描的节点会读到前面迁移写入的数据 → rows_scanned 虚高 + 重复迁移。
+    /// 改为两阶段：先快照所有源节点的行，再统一执行迁移。
+    ///
+    /// 按 (table, old_leader) 去重：多个 from_shard 可能映射到同一个物理 Leader
+    /// （3 节点 4 分片时必有一个节点同时 Leader 两个分片），逐 shard 扫描会重复计数。
+    fn collect_source_snapshots(
+        &self,
+        sources: &HashMap<(String, ShardId), ()>,
+        report: &mut MigrationReport,
+    ) -> Vec<(String, NodeId, Vec<Row>)> {
         let mut scanned_nodes: std::collections::HashSet<(String, NodeId)> =
             std::collections::HashSet::new();
         // (table, old_leader, rows) — 迁移前快照
@@ -421,74 +460,63 @@ impl MigrationExecutor {
             report.sources_processed += 1;
             snapshots.push((table.clone(), old_leader, rows));
         }
+        snapshots
+    }
 
-        // Phase 2: 基于快照执行迁移（写入不再影响扫描结果）
-        for (table, old_leader, rows) in snapshots {
-            for row in rows {
-                let new_route = match new_router.route(&table, row.key) {
-                    Some(route) => route,
-                    None => {
-                        report.rows_failed += 1;
-                        if report.errors.len() < MAX_ERRORS {
-                            report.errors.push(format!(
-                                "table={}, key={}: 新路由计算失败",
-                                table, row.key
-                            ));
-                        }
-                        continue;
-                    }
-                };
-
-                let (_new_shard, new_leader) = new_route;
-
-                if new_leader == old_leader {
-                    report.rows_skipped += 1;
-                    continue;
+    /// Phase 2：迁移单行。用新路由计算目标分片，新 Leader ≠ 旧 Leader 时
+    /// 插入新 Leader + 删除旧 Leader（先写后删，失败保留原数据）。
+    fn migrate_row(
+        &self,
+        table: &str,
+        old_leader: NodeId,
+        row: Row,
+        new_router: &ShardRouter,
+        report: &mut MigrationReport,
+        max_errors: usize,
+    ) {
+        let new_route = match new_router.route(table, row.key) {
+            Some(route) => route,
+            None => {
+                report.rows_failed += 1;
+                if report.errors.len() < max_errors {
+                    report.errors.push(format!(
+                        "table={}, key={}: 新路由计算失败",
+                        table, row.key
+                    ));
                 }
+                return;
+            }
+        };
 
-                match self
-                    .rpc
-                    .remote_insert(new_leader, &table, row.key, &row.values)
-                {
-                    Ok(()) => {
-                        if let Err(e) = self.rpc.remote_delete(old_leader, &table, row.key) {
-                            tracing::warn!(
-                                table = %table,
-                                key = row.key,
-                                error = %e,
-                                "迁移后删除旧数据失败（不影响正确性）"
-                            );
-                        }
-                        report.rows_migrated += 1;
-                    }
-                    Err(e) => {
-                        report.rows_failed += 1;
-                        if report.errors.len() < MAX_ERRORS {
-                            report.errors.push(format!(
-                                "table={}, key={}: 插入新 Leader {} 失败: {}",
-                                table, row.key, new_leader, e
-                            ));
-                        }
-                    }
+        let (_new_shard, new_leader) = new_route;
+
+        if new_leader == old_leader {
+            report.rows_skipped += 1;
+            return;
+        }
+
+        match self.rpc.remote_insert(new_leader, table, row.key, &row.values) {
+            Ok(()) => {
+                if let Err(e) = self.rpc.remote_delete(old_leader, table, row.key) {
+                    tracing::warn!(
+                        table = %table,
+                        key = row.key,
+                        error = %e,
+                        "迁移后删除旧数据失败（不影响正确性）"
+                    );
+                }
+                report.rows_migrated += 1;
+            }
+            Err(e) => {
+                report.rows_failed += 1;
+                if report.errors.len() < max_errors {
+                    report.errors.push(format!(
+                        "table={}, key={}: 插入新 Leader {} 失败: {}",
+                        table, row.key, new_leader, e
+                    ));
                 }
             }
         }
-
-        tracing::info!(
-            scanned = report.rows_scanned,
-            migrated = report.rows_migrated,
-            skipped = report.rows_skipped,
-            failed = report.rows_failed,
-            sources = report.sources_processed,
-            "迁移执行完成"
-        );
-
-        // 关键正确性：搬完数据后必须切换路由表（ShardMap + ShardConfig）。
-        // 否则新写入仍走旧路由 → 数据不一致（搬到新 shard 但写入落旧 shard）。
-        // ShardManager::apply 原子更新 router 的 shard_map + config。
-        ShardManager::apply(&self.router, plan);
-
-        Ok(report)
     }
 }
 

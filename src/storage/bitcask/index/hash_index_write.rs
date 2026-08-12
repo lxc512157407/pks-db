@@ -70,25 +70,7 @@ impl Index {
         let inner = shard.inner.write();
         for idx in inner.probe(h) {
             let slot = &inner.slots[idx];
-            let snap = 'read: loop {
-                if let Some(s) = slot.read() {
-                    break 'read s;
-                }
-                let mut spin_count = 0u32;
-                loop {
-                    if let Some(s) = slot.read() {
-                        break 'read s;
-                    }
-                    spin_count += 1;
-                    if spin_count < 16 {
-                        std::hint::spin_loop();
-                    } else if spin_count < 1024 {
-                        std::thread::yield_now();
-                    } else {
-                        std::thread::park_timeout(std::time::Duration::from_micros(100));
-                    }
-                }
-            };
+            let snap = slot.read_with_backoff();
             match snap.state {
                 STATE_EMPTY => return None,
                 STATE_OCCUPIED if snap.hash == h => {
@@ -168,28 +150,42 @@ impl Index {
         F: Fn(u64) -> Option<Vec<u8>>,
     {
         let h2v = h2(hash);
+        let (matched, first_tomb, first_empty) =
+            Self::probe_for_replace(inner, key, hash, h2v, offset, key_verifier);
+        if let Some(r) = matched {
+            return r;
+        }
+        match first_tomb.or(first_empty) {
+            Some(idx) => {
+                // 只有写入空槽时才增加 occupied（墓碑复用不改变非空数）
+                let used_empty = first_tomb.is_none();
+                Self::write_slot_occupied(&inner.slots[idx], hash, h2v, offset);
+                if used_empty {
+                    inner.occupied.fetch_add(1, Ordering::Relaxed);
+                }
+                ReplaceResult::Inserted
+            }
+            None => ReplaceResult::NeedGrow,
+        }
+    }
+
+    /// 探测插入位置：遍历 probe 序列，命中已存在 key 时返回其 `ReplaceResult`；
+    /// 未命中则返回 `(None, 首个墓碑槽, 首个空槽)` 供调用方写入新槽。
+    fn probe_for_replace<F>(
+        inner: &ShardInner,
+        key: &[u8],
+        hash: u64,
+        h2v: u8,
+        offset: u64,
+        key_verifier: &F,
+    ) -> (Option<ReplaceResult>, Option<usize>, Option<usize>)
+    where
+        F: Fn(u64) -> Option<Vec<u8>>,
+    {
         let (mut first_tomb, mut first_empty) = (None, None);
         for idx in inner.probe(hash) {
             let slot = &inner.slots[idx];
-            let snap = 'read: loop {
-                if let Some(s) = slot.read() {
-                    break 'read s;
-                }
-                let mut spin_count = 0u32;
-                loop {
-                    if let Some(s) = slot.read() {
-                        break 'read s;
-                    }
-                    spin_count += 1;
-                    if spin_count < 16 {
-                        std::hint::spin_loop();
-                    } else if spin_count < 1024 {
-                        std::thread::yield_now();
-                    } else {
-                        std::thread::park_timeout(std::time::Duration::from_micros(100));
-                    }
-                }
-            };
+            let snap = slot.read_with_backoff();
             match snap.state {
                 STATE_EMPTY => {
                     first_empty.get_or_insert(idx);
@@ -208,29 +204,18 @@ impl Index {
                     if let Some(r) =
                         Self::handle_occupied_match(slot, snap, inner, &probe, key_verifier)
                     {
-                        return r;
+                        return (Some(r), first_tomb, first_empty);
                     }
                 }
                 STATE_OVERFLOW if snap.hash == hash => {
                     if let Some(r) = Self::handle_overflow_match(inner, key, hash, offset) {
-                        return r;
+                        return (Some(r), first_tomb, first_empty);
                     }
                 }
                 _ => {}
             }
         }
-        match first_tomb.or(first_empty) {
-            Some(idx) => {
-                // 只有写入空槽时才增加 occupied（墓碑复用不改变非空数）
-                let used_empty = first_tomb.is_none();
-                Self::write_slot_occupied(&inner.slots[idx], hash, h2v, offset);
-                if used_empty {
-                    inner.occupied.fetch_add(1, Ordering::Relaxed);
-                }
-                ReplaceResult::Inserted
-            }
-            None => ReplaceResult::NeedGrow,
-        }
+        (None, first_tomb, first_empty)
     }
 
     fn handle_occupied_match<F>(

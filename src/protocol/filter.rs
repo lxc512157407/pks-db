@@ -292,68 +292,16 @@ fn match_object_operator(
     depth: usize,
     cond_count: &mut usize,
 ) -> FilterOp {
-    // 收集所有数值/范围运算符（$gt/$gte/$lt/$lte/$between），支持多键 AND 组合
-    let mut numeric_ops: Vec<FilterOp> = Vec::new();
-    if let Some(op) = map.get("$gt") {
-        numeric_ops.push(parse_numeric_op(op, FilterOp::Gt, "$gt"));
-    }
-    if let Some(op) = map.get("$gte") {
-        numeric_ops.push(parse_numeric_op(op, FilterOp::Gte, "$gte"));
-    }
-    if let Some(op) = map.get("$lt") {
-        numeric_ops.push(parse_numeric_op(op, FilterOp::Lt, "$lt"));
-    }
-    if let Some(op) = map.get("$lte") {
-        numeric_ops.push(parse_numeric_op(op, FilterOp::Lte, "$lte"));
-    }
-    if let Some(arr) = map.get("$between").and_then(|v| v.as_array()) {
-        numeric_ops.push(parse_between_op(arr));
-    }
-
-    // 多数值运算符处理：转换为 Between 或取第一个
-    if numeric_ops.len() == 1 {
-        return numeric_ops.remove(0);
-    }
-    if numeric_ops.len() >= 2 {
-        // $gte + $lte → Between(lo, hi) 闭区间
-        let has_gte = numeric_ops.iter().any(|op| matches!(op, FilterOp::Gte(_)));
-        let has_lte = numeric_ops.iter().any(|op| matches!(op, FilterOp::Lte(_)));
-        if has_gte && has_lte {
-            let lo = numeric_ops.iter().find_map(|op| match op {
-                FilterOp::Gte(n) => Some(*n), _ => None,
-            }).unwrap_or(f64::NEG_INFINITY);
-            let hi = numeric_ops.iter().find_map(|op| match op {
-                FilterOp::Lte(n) => Some(*n), _ => None,
-            }).unwrap_or(f64::INFINITY);
-            return FilterOp::Between(lo, hi);
-        }
-        // $gt + $lt → Between 近似（开区间→闭区间，整数列等价）
-        let has_gt = numeric_ops.iter().any(|op| matches!(op, FilterOp::Gt(_)));
-        let has_lt = numeric_ops.iter().any(|op| matches!(op, FilterOp::Lt(_)));
-        if has_gt && has_lt {
-            let lo = numeric_ops.iter().find_map(|op| match op {
-                FilterOp::Gt(n) => Some(*n), _ => None,
-            }).unwrap_or(f64::NEG_INFINITY);
-            let hi = numeric_ops.iter().find_map(|op| match op {
-                FilterOp::Lt(n) => Some(*n), _ => None,
-            }).unwrap_or(f64::INFINITY);
-            return FilterOp::Between(lo, hi);
-        }
-        // 其他多运算符组合：取第一个 + warning
-        tracing::warn!(ops = numeric_ops.len(), "filter 含多个运算符但无法转为 Between，仅用第一个");
-        return numeric_ops.remove(0);
+    // 数值/范围运算符（$gt/$gte/$lt/$lte/$between），支持多键 AND 组合
+    if let Some(op) = try_numeric_ops(map) {
+        return op;
     }
 
     // v5.0: 空间谓词
-    if let Some(arr) = map.get("$within").and_then(|v| v.as_array()) {
-        return parse_bbox_op(arr, SpatialOpKind::Within);
+    if let Some(op) = try_spatial_op(map) {
+        return op;
     }
-    if let Some(arr) = map.get("$intersects").and_then(|v| v.as_array()) {
-        return parse_bbox_op(arr, SpatialOpKind::Intersects);
-    }
-    if let Some(arr) = map.get("$near").and_then(|v| v.as_array()) {
-        return parse_near_op(arr);
-    }
+
     // 剩余算子均为「取值→构造」的简单映射，用 match 一次分发
     for (op_key, mapped) in [
         ("$in", map.get("$in")),
@@ -373,16 +321,127 @@ fn match_object_operator(
             return build_simple_op(op_key, op);
         }
     }
+
     // $nor 在 Object 分支也支持（从对象内取数组）
-    if let Some(arr) = map.get("$nor").and_then(|v| v.as_array()) {
-        let branches = parse_obj_array_of_conditions(arr, depth, cond_count);
-        if contains_eq_null(&branches) {
-            return FilterOp::Eq(Value::Null);
-        }
-        return FilterOp::Nor(branches);
+    if let Some(op) = try_nor_op(map, depth, cond_count) {
+        return op;
     }
+
     // 无任何已知算子键：整体作为等值匹配
     FilterOp::Eq(value.clone())
+}
+
+/// 收集并合并数值/范围运算符（$gt/$gte/$lt/$lte/$between）。
+/// - 单个 → 直接返回
+/// - $gte+$lte / $gt+$lt → Between 闭区间
+/// - 其他多运算符组合 → 取第一个 + warning
+/// - 无 → None（继续后续算子匹配）
+fn try_numeric_ops(map: &serde_json::Map<String, Value>) -> Option<FilterOp> {
+    let mut numeric_ops: Vec<FilterOp> = Vec::new();
+    if let Some(op) = map.get("$gt") {
+        numeric_ops.push(parse_numeric_op(op, FilterOp::Gt, "$gt"));
+    }
+    if let Some(op) = map.get("$gte") {
+        numeric_ops.push(parse_numeric_op(op, FilterOp::Gte, "$gte"));
+    }
+    if let Some(op) = map.get("$lt") {
+        numeric_ops.push(parse_numeric_op(op, FilterOp::Lt, "$lt"));
+    }
+    if let Some(op) = map.get("$lte") {
+        numeric_ops.push(parse_numeric_op(op, FilterOp::Lte, "$lte"));
+    }
+    if let Some(arr) = map.get("$between").and_then(|v| v.as_array()) {
+        numeric_ops.push(parse_between_op(arr));
+    }
+
+    if numeric_ops.is_empty() {
+        return None;
+    }
+    if numeric_ops.len() == 1 {
+        return Some(numeric_ops.remove(0));
+    }
+    if let Some(between) = numeric_to_between(&numeric_ops) {
+        return Some(between);
+    }
+    // 其他多运算符组合：取第一个 + warning
+    tracing::warn!(ops = numeric_ops.len(), "filter 含多个运算符但无法转为 Between，仅用第一个");
+    Some(numeric_ops.remove(0))
+}
+
+/// 把 ≥2 个数值运算符尝试合并为 Between 闭区间：
+/// $gte+$lte → Between(lo, hi)；$gt+$lt → Between 近似（开区间→闭区间，整数列等价）。
+/// 无法合并返回 None。
+fn numeric_to_between(numeric_ops: &[FilterOp]) -> Option<FilterOp> {
+    // $gte + $lte → Between(lo, hi) 闭区间
+    let has_gte = numeric_ops.iter().any(|op| matches!(op, FilterOp::Gte(_)));
+    let has_lte = numeric_ops.iter().any(|op| matches!(op, FilterOp::Lte(_)));
+    if has_gte && has_lte {
+        let lo = numeric_ops
+            .iter()
+            .find_map(|op| match op {
+                FilterOp::Gte(n) => Some(*n),
+                _ => None,
+            })
+            .unwrap_or(f64::NEG_INFINITY);
+        let hi = numeric_ops
+            .iter()
+            .find_map(|op| match op {
+                FilterOp::Lte(n) => Some(*n),
+                _ => None,
+            })
+            .unwrap_or(f64::INFINITY);
+        return Some(FilterOp::Between(lo, hi));
+    }
+    // $gt + $lt → Between 近似（开区间→闭区间，整数列等价）
+    let has_gt = numeric_ops.iter().any(|op| matches!(op, FilterOp::Gt(_)));
+    let has_lt = numeric_ops.iter().any(|op| matches!(op, FilterOp::Lt(_)));
+    if has_gt && has_lt {
+        let lo = numeric_ops
+            .iter()
+            .find_map(|op| match op {
+                FilterOp::Gt(n) => Some(*n),
+                _ => None,
+            })
+            .unwrap_or(f64::NEG_INFINITY);
+        let hi = numeric_ops
+            .iter()
+            .find_map(|op| match op {
+                FilterOp::Lt(n) => Some(*n),
+                _ => None,
+            })
+            .unwrap_or(f64::INFINITY);
+        return Some(FilterOp::Between(lo, hi));
+    }
+    None
+}
+
+/// v5.0: 空间谓词（$within/$intersects/$near）。命中返回对应 FilterOp，否则 None。
+fn try_spatial_op(map: &serde_json::Map<String, Value>) -> Option<FilterOp> {
+    if let Some(arr) = map.get("$within").and_then(|v| v.as_array()) {
+        return Some(parse_bbox_op(arr, SpatialOpKind::Within));
+    }
+    if let Some(arr) = map.get("$intersects").and_then(|v| v.as_array()) {
+        return Some(parse_bbox_op(arr, SpatialOpKind::Intersects));
+    }
+    if let Some(arr) = map.get("$near").and_then(|v| v.as_array()) {
+        return Some(parse_near_op(arr));
+    }
+    None
+}
+
+/// $nor 在 Object 分支也支持（从对象内取数组）。无 $nor 键返回 None。
+fn try_nor_op(
+    map: &serde_json::Map<String, Value>,
+    depth: usize,
+    cond_count: &mut usize,
+) -> Option<FilterOp> {
+    let arr = map.get("$nor").and_then(|v| v.as_array())?;
+    let branches = parse_obj_array_of_conditions(arr, depth, cond_count);
+    if contains_eq_null(&branches) {
+        Some(FilterOp::Eq(Value::Null))
+    } else {
+        Some(FilterOp::Nor(branches))
+    }
 }
 
 /// 把简单算子键+值映射为 FilterOp（无递归、无类型校验降级的那批）。

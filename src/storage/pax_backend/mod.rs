@@ -677,38 +677,56 @@ WalLsn(0),
                     .map(|entry| (entry.key().clone(), entry.value().clone()))
                     .collect();
                 for (table_name, table_arc) in tables {
-                    let mut expired = Vec::new();
-                    {
-                        let t = table_arc.lock();
-                        if let Some(ref persistence) = t.persistence {
-                            expired = t.tiered.evict_cold_expired(retention_secs);
-                        }
-                    }
-                    if expired.is_empty() {
-                        continue;
-                    }
-                    let mut t = table_arc.lock();
-                    if let Some(ref persistence) = t.persistence {
-                        for (block_idx, handle) in expired {
-                            // 把 delete_block 结果先取出来，避免 persistence 引用与 t 的可变借用重叠
-                            let delete_result = {
-                                let p = if let Some(ref persistence) = t.persistence {
-                                    Some(persistence.delete_block(&table_name, block_idx, &handle))
-                                } else {
-                                    None
-                                };
-                                p
-                            };
-                            if let Some(Err(e)) = delete_result {
-                                tracing::warn!(table = %table_name, block = block_idx, error = %e, "cold GC delete_block failed");
-                            } else if delete_result.is_some() {
-                                t.tiered.remove_cold(block_idx);
-                            }
-                        }
-                    }
+                    pax_backend.gc_cold_for_table(&table_name, &table_arc, retention_secs);
                 }
             })
             .expect("Cold GC thread spawn 失败");
+    }
+
+    /// 单表冷块 GC：evict 超期 cold block 并删除其持久化副本。
+    fn gc_cold_for_table(
+        &self,
+        table_name: &str,
+        table_arc: &Arc<parking_lot::Mutex<PaxTable>>,
+        retention_secs: u64,
+    ) {
+        // 阶段1：加锁 evict 超期条目（仅读 persistence 是否存在）
+        let expired = {
+            let t = table_arc.lock();
+            if t.persistence.is_some() {
+                t.tiered.evict_cold_expired(retention_secs)
+            } else {
+                Vec::new()
+            }
+        };
+        if expired.is_empty() {
+            return;
+        }
+        // 阶段2：逐块删除持久化副本 + 移除 cold 索引
+        let mut t = table_arc.lock();
+        for (block_idx, handle) in expired {
+            Self::delete_cold_block(&mut t, table_name, block_idx, handle);
+        }
+    }
+
+    /// 删除单个 cold block 的持久化副本，成功时同步移除 tiered 索引。
+    /// 把 delete_block 结果先取出来，避免 persistence 引用与 t 的可变借用重叠。
+    fn delete_cold_block(
+        t: &mut PaxTable,
+        table_name: &str,
+        block_idx: usize,
+        handle: crate::storage::tiered_store::BlockHandle,
+    ) {
+        let delete_result = if let Some(ref persistence) = t.persistence {
+            Some(persistence.delete_block(table_name, block_idx, &handle))
+        } else {
+            None
+        };
+        if let Some(Err(e)) = delete_result {
+            tracing::warn!(table = %table_name, block = block_idx, error = %e, "cold GC delete_block failed");
+        } else if delete_result.is_some() {
+            t.tiered.remove_cold(block_idx);
+        }
     }
 
     /// 提升 Warm 块回 Hot

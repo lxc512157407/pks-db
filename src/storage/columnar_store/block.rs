@@ -270,22 +270,7 @@ impl ColumnBlock {
         }
 
         // 编码决策（复用 try_rle + try_bitpacked 逻辑，但用已有数据零成本判断）
-        let total = self.row_count.max(1);
-        let rle_ratio = runs as f64 / total as f64;
-        let range = (max_val as u64).wrapping_sub(min_val as u64);
-        let bit_width = if range == 0 {
-            1
-        } else {
-            64 - range.leading_zeros() as u8
-        };
-
-        if rle_ratio < 0.3 {
-            self.encoding = Encoding::RLE { runs };
-        } else if bit_width < 56 {
-            self.encoding = Encoding::BitPacked { bit_width };
-        } else {
-            self.encoding = Encoding::Plain;
-        }
+        self.encoding = choose_i64_encoding(runs, min_val, max_val, self.row_count);
 
         self.zone_map = Some(ZoneMap {
             min: ColumnValue::I64(min_val),
@@ -420,17 +405,8 @@ impl ColumnBlock {
         }
 
         // 编码决策：用采样 distinct 比例推断整体
-        let sampled_distinct = sampled.len();
-        let dict_size = if sampled_distinct < 32 && non_null > 64 {
-            sampled_distinct
-        } else {
-            sampled_distinct
-        };
-        if non_null > 0 && sampled_distinct < 32 {
-            self.encoding = Encoding::Dictionary { dict_size };
-        } else {
-            self.encoding = Encoding::Plain;
-        }
+        let (enc, dict_size) = choose_str_encoding(non_null, sampled.len());
+        self.encoding = enc;
 
         let mi = min_idx.unwrap();
         let mx = max_idx.unwrap();
@@ -507,39 +483,42 @@ impl ColumnBlock {
     fn try_bitpacked_encoding(&mut self) -> bool {
         // 优先用 as_i64_slice 快速路径
         if let Some(slice) = self.data.as_i64_slice() {
-            let mut int_min = i64::MAX;
-            let mut int_max = i64::MIN;
-            let mut int_count = 0usize;
-
-            for (i, v) in slice.iter().enumerate() {
-                if self.null_bitmap.get(i).copied().unwrap_or(false) {
-                    continue;
-                }
-                int_min = int_min.min(*v);
-                int_max = int_max.max(*v);
-                int_count += 1;
+            let (int_min, int_max, int_count) =
+                scan_i64_minmax_with_nulls(slice, &self.null_bitmap);
+            if int_count == 0 {
+                return false;
             }
-
-            if int_count > 0 {
-                let range = (int_max as u64).wrapping_sub(int_min as u64);
-                let bit_width = if range == 0 {
-                    1
-                } else {
-                    64 - range.leading_zeros() as u8
-                };
-                if bit_width < 56 {
-                    self.encoding = Encoding::BitPacked { bit_width };
-                    return true;
-                }
-            }
-            return false;
+            return self.try_set_bitpacked(int_min, int_max);
         }
 
         // 回退：逐行扫描数值类型
         // BitPacked 仅对整数类型列有意义。as_i64_slice 快路径已覆盖 I64/Time/Timestamp，
         // 此处 fallback 处理其余整数列（I4~I32/U8~U64/Date）。
         // 不可用 as_i64() 宽松转换判断——F64/Bool 也会返回 Some，会把浮点列误判为可 BitPacked。
-        let is_integer_col = matches!(
+        if !self.is_integer_column() {
+            return false;
+        }
+
+        let (int_min, int_max, int_count) = self.scan_integer_minmax();
+        if int_count == 0 {
+            return false;
+        }
+        self.try_set_bitpacked(int_min, int_max)
+    }
+
+    /// 若值域足够窄（bit_width < 56），设置 BitPacked 编码并返回 true
+    fn try_set_bitpacked(&mut self, min_val: i64, max_val: i64) -> bool {
+        if let Some(enc) = bitpacked_encoding(min_val, max_val) {
+            self.encoding = enc;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 是否为可 BitPacked 的整数类型列（as_i64_slice 快路径未覆盖的整数变体）
+    fn is_integer_column(&self) -> bool {
+        matches!(
             self.data,
             TypedColumn::I4(_)
                 | TypedColumn::I8(_)
@@ -550,11 +529,11 @@ impl ColumnBlock {
                 | TypedColumn::U32(_)
                 | TypedColumn::U64(_)
                 | TypedColumn::Date(_)
-        );
-        if !is_integer_col {
-            return false;
-        }
+        )
+    }
 
+    /// 逐行扫描整数列的 (min, max, count)（fallback 路径，跳过 null）
+    fn scan_integer_minmax(&self) -> (i64, i64, usize) {
         let mut int_min = i64::MAX;
         let mut int_max = i64::MIN;
         let mut int_count = 0usize;
@@ -571,20 +550,7 @@ impl ColumnBlock {
                 }
             }
         }
-
-        if int_count > 0 {
-            let range = (int_max as u64).wrapping_sub(int_min as u64);
-            let bit_width = if range == 0 {
-                1
-            } else {
-                64 - range.leading_zeros() as u8
-            };
-            if bit_width < 56 {
-                self.encoding = Encoding::BitPacked { bit_width };
-                return true;
-            }
-        }
-        false
+        (int_min, int_max, int_count)
     }
 
     /// 获取指定行（返回 owned ColumnValue）
@@ -1260,4 +1226,72 @@ pub fn value_distinct_key(v: &ColumnValue) -> u64 {
         }
         ColumnValue::Null => u64::MAX,
     }
+}
+
+// ========================================================================
+// 编码决策辅助（融合通行 try_fused_* + BitPacked 的零成本判断）
+// ========================================================================
+
+/// 计算覆盖 [min_val, max_val] 值域所需的最小 bit 宽度（≥1）
+///
+/// range == 0（单值）时按 1 位计，与 try_fused_i64 / try_bitpacked 原逻辑一致。
+fn i64_bit_width(min_val: i64, max_val: i64) -> u8 {
+    let range = (max_val as u64).wrapping_sub(min_val as u64);
+    if range == 0 {
+        1
+    } else {
+        64 - range.leading_zeros() as u8
+    }
+}
+
+/// 若值域足够窄（bit_width < 56）适合 BitPacked，返回该编码；否则 None
+fn bitpacked_encoding(min_val: i64, max_val: i64) -> Option<Encoding> {
+    let bit_width = i64_bit_width(min_val, max_val);
+    (bit_width < 56).then_some(Encoding::BitPacked { bit_width })
+}
+
+/// I64 列编码决策：runs 比例低→RLE，否则值域窄→BitPacked，否则 Plain
+fn choose_i64_encoding(runs: usize, min_val: i64, max_val: i64, row_count: usize) -> Encoding {
+    let total = row_count.max(1);
+    if (runs as f64 / total as f64) < 0.3 {
+        Encoding::RLE { runs }
+    } else if let Some(enc) = bitpacked_encoding(min_val, max_val) {
+        enc
+    } else {
+        Encoding::Plain
+    }
+}
+
+/// Str 列编码决策：采样 distinct < 32 且有非空值→Dictionary，否则 Plain
+///
+/// 返回 (Encoding, dict_size)；dict_size 同时用于 zone_map 的 distinct_count。
+fn choose_str_encoding(non_null: usize, sampled_distinct: usize) -> (Encoding, usize) {
+    let dict_size = if sampled_distinct < 32 && non_null > 64 {
+        sampled_distinct
+    } else {
+        sampled_distinct
+    };
+    let enc = if non_null > 0 && sampled_distinct < 32 {
+        Encoding::Dictionary { dict_size }
+    } else {
+        Encoding::Plain
+    };
+    (enc, dict_size)
+}
+
+/// I64 slice 在 null_bitmap 过滤下的 (min, max, count) 扫描（BitPacked 快路径用）
+fn scan_i64_minmax_with_nulls(slice: &[i64], null_bitmap: &[bool]) -> (i64, i64, usize) {
+    let mut int_min = i64::MAX;
+    let mut int_max = i64::MIN;
+    let mut int_count = 0usize;
+
+    for (i, v) in slice.iter().enumerate() {
+        if null_bitmap.get(i).copied().unwrap_or(false) {
+            continue;
+        }
+        int_min = int_min.min(*v);
+        int_max = int_max.max(*v);
+        int_count += 1;
+    }
+    (int_min, int_max, int_count)
 }

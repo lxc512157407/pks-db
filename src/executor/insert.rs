@@ -76,59 +76,7 @@ impl DsqpExecutor {
         let mut results = Vec::with_capacity(rows.len());
         let mut batch = Vec::with_capacity(rows.len());
         for row_data in &rows {
-            // Bug 修复: 检查主键是否为NULL
-            // 如果主键字段存在但值为NULL，应该拒绝而非静默替换为AUTO_ID
-            if let Some(pk_name) = &pk_field_name {
-                if let Some(pk_value) = row_data.get(pk_name) {
-                    if pk_value.is_null() {
-                        return Err(PksError::ValidationError(format!(
-                            "Primary key '{}' cannot be NULL",
-                            pk_name
-                        )));
-                    }
-                }
-            }
-
-            // 优先使用用户提供的主键值；未提供时回退 per-table AUTO_ID
-            // 🟡-2: 改为 per-table 计数器（替代全局 AUTO_ID）。
-            // 全局唯一由 _pks_uid 承担，id 只需单表内唯一。
-            // 安全修复：只计算一次 key 并复用（原实现计算两次，浪费 ID + 检查/插入 key 不一致）。
-            let key = pk_field_name
-                .as_ref()
-                .and_then(|pk| row_data.get(pk))
-                .and_then(|v| v.as_i64())
-                .unwrap_or_else(|| self.next_auto_id(&req.table) as i64);
-
-            // 检查主键是否已存在（仅对用户提供的主键值有意义）
-            if pk_field_name.is_some()
-                && row_data.contains_key(pk_field_name.as_ref().unwrap())
-            {
-                // OCC 工作集：显式事务先查工作集（自己已 Insert 的 key 算重复），
-                // 再查存储（已提交的 PK）。两者都没重复才放行。
-                if let Some(txn_id) = req.transaction_id() {
-                    if self.workspace_has_pending_insert(txn_id, &req.table, key) {
-                        return Err(PksError::ValidationError(format!(
-                            "Duplicate primary key '{}': key {} already exists in this transaction",
-                            pk_field_name.as_ref().unwrap(),
-                            key
-                        )));
-                    }
-                }
-                if let Some(_existing_row) = self.storage.get(&req.table, key)? {
-                    return Err(PksError::ValidationError(format!(
-                        "Duplicate primary key '{}': key {} already exists",
-                        pk_field_name.as_ref().unwrap(),
-                        key
-                    )));
-                }
-            }
-            let mut values = HashMap::new();
-            values.insert("id".into(), json!(key));
-            for (field, val) in row_data {
-                values.insert(field.clone(), val.clone());
-            }
-            // Auto-embed：缺失 $vector 时自动生成（统一入口）
-            self.auto_embed_if_needed(&req.table, &mut values);
+            let (key, values) = self.prepare_row_for_insert(req, row_data, &pk_field_name)?;
             batch.push((key, values.clone()));
             results.push(values);
         }
@@ -136,89 +84,206 @@ impl DsqpExecutor {
         // K9：批量写入（单次 journal append + 批量索引/缓存更新），
         // 替代此前逐条 insert_with_txn + values.clone() 的循环。
         let batch_refs: Vec<(i64, HashMap<String, Value>)> = batch;
-
-        // OCC 工作集：显式事务缓冲到工作集（不写存储），COMMIT 时刷盘。
-        // 自动提交：直接写存储（现有行为不变）。
-        if let Some(txn_id) = req.transaction_id() {
-            for (key, values) in &batch_refs {
-                self.buffer_insert(txn_id, &req.table, *key, values.clone());
-            }
-        } else {
-            self.storage
-                .insert_many_with_txn(&req.table, &batch_refs, None)?;
-        }
+        self.persist_insert_batch(req, &batch_refs)?;
 
         // 索引/TTL/_pks_uid 处理：仅自动提交路径立即执行。
         // 显式事务的索引更新延迟到 COMMIT 刷盘后（缓冲期行不在存储，索引指向会不一致）。
-        if req.transaction_id().is_none() {
-            // 批量写入后处理索引和 TTL（仅当表有辅助索引时才获取锁）
-            #[cfg(feature = "vector-search")]
-            let has_vec = self.vector_stores().read().unwrap().contains_key(&req.table);
-            #[cfg(not(feature = "vector-search"))]
-            let has_vec = false;
-            #[cfg(feature = "fulltext")]
-            let has_text = self.text_indexes().read().unwrap().contains_key(&req.table);
-            #[cfg(not(feature = "fulltext"))]
-            let has_text = false;
-            let has_embed = self
-                .get_entity(&req.table)
-                .map(|e| !e.embed_fields().is_empty())
-                .unwrap_or(false);
-
-            // TTL 注册不需要索引锁
-            if let Some(ttl_secs) = req.ttl {
-                if ttl_secs > 0 {
-                    for (key, _) in &batch_refs {
-                        self.ttl_manager.register(&req.table, *key, ttl_secs);
-                    }
-                }
-            }
-
-            // 仅当表有辅助索引时才获取 index_rebuild_lock
-            if has_vec || has_text || has_embed {
-                let _index_write_guard = self
-                    .index_rebuild_lock
-                    .write()
-                    .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
-                for (key, values) in &batch_refs {
-                    #[cfg(feature = "vector-search")]
-                    self.index_vector_if_present(&req.table, *key, values)?;
-                    self.index_text_if_present(&req.table, *key, values);
-                    if let Some(row) = self.storage.get(&req.table, *key)? {
-                        self.gsi_update(&row);
-                    }
-                }
-            }
-        } // 显式事务索引/TTL 延迟到 COMMIT
-
-        // _pks_uid 回填：仅自动提交路径（显式事务延迟到 COMMIT 后，届时行已落盘）。
-        if req.transaction_id().is_none() {
-            let entity_has_uid = self
-                .get_entity(&req.table)
-                .map(|e| crate::executor::uid::entity_has_uid_field(&e.fields))
-                .unwrap_or(false);
-            if entity_has_uid {
-                let keys: Vec<i64> = batch_refs.iter().map(|(k, _)| *k).collect();
-                let storage = std::sync::Arc::clone(&self.storage);
-                let table = req.table.clone();
-                match tokio::runtime::Handle::try_current() {
-                    Ok(handle) => {
-                        handle.spawn_blocking(move || {
-                            crate::executor::uid::backfill_uids(storage, table, keys);
-                        });
-                    }
-                    Err(_) => {
-                        crate::executor::uid::backfill_uids(storage, table, keys);
-                    }
-                }
-            }
-        }
+        self.finalize_auto_commit_insert(req, &batch_refs)?;
 
         let total = results.len() as u64;
         let new_values = results.first().map(|row| serde_json::to_value(row).unwrap_or(Value::Null));
         let mut resp = DsqpResponse::ok("insert", &req.table, results, Some(total));
         resp.new_values = new_values;
         Ok(resp)
+    }
+
+    /// 校验主键非空并生成存储 key + 行 values（单行处理，从 [`execute_insert_locked`] 提取）。
+    ///
+    /// - 主键字段存在但值为 NULL → Err（拒绝而非静默替换为 AUTO_ID）。
+    /// - 优先使用用户提供的主键值；未提供时回退 per-table AUTO_ID。
+    /// - 用户提供了主键时校验重复（OCC 工作集 + 存储）。
+    fn prepare_row_for_insert(
+        &self,
+        req: &DsqpRequest,
+        row_data: &HashMap<String, Value>,
+        pk_field_name: &Option<String>,
+    ) -> PksResult<(i64, HashMap<String, Value>)> {
+        // Bug 修复: 检查主键是否为NULL
+        if let Some(pk_name) = pk_field_name {
+            if let Some(pk_value) = row_data.get(pk_name) {
+                if pk_value.is_null() {
+                    return Err(PksError::ValidationError(format!(
+                        "Primary key '{}' cannot be NULL",
+                        pk_name
+                    )));
+                }
+            }
+        }
+
+        // 优先使用用户提供的主键值；未提供时回退 per-table AUTO_ID
+        // 🟡-2: 改为 per-table 计数器（替代全局 AUTO_ID）。
+        // 全局唯一由 _pks_uid 承担，id 只需单表内唯一。
+        // 安全修复：只计算一次 key 并复用（原实现计算两次，浪费 ID + 检查/插入 key 不一致）。
+        let key = pk_field_name
+            .as_ref()
+            .and_then(|pk| row_data.get(pk))
+            .and_then(|v| v.as_i64())
+            .unwrap_or_else(|| self.next_auto_id(&req.table) as i64);
+
+        // 检查主键是否已存在（仅对用户提供的主键值有意义）
+        if pk_field_name
+            .as_ref()
+            .is_some_and(|pk| row_data.contains_key(pk))
+        {
+            self.ensure_pk_unique(req, pk_field_name.as_ref().unwrap(), key)?;
+        }
+
+        let mut values = HashMap::new();
+        values.insert("id".into(), json!(key));
+        for (field, val) in row_data {
+            values.insert(field.clone(), val.clone());
+        }
+        // Auto-embed：缺失 $vector 时自动生成（统一入口）
+        self.auto_embed_if_needed(&req.table, &mut values);
+        Ok((key, values))
+    }
+
+    /// 检查主键是否重复（显式事务先查工作集，再查存储）。
+    fn ensure_pk_unique(
+        &self,
+        req: &DsqpRequest,
+        pk_name: &str,
+        key: i64,
+    ) -> PksResult<()> {
+        // OCC 工作集：显式事务先查工作集（自己已 Insert 的 key 算重复），
+        // 再查存储（已提交的 PK）。两者都没重复才放行。
+        if let Some(txn_id) = req.transaction_id() {
+            if self.workspace_has_pending_insert(txn_id, &req.table, key) {
+                return Err(PksError::ValidationError(format!(
+                    "Duplicate primary key '{}': key {} already exists in this transaction",
+                    pk_name, key
+                )));
+            }
+        }
+        if let Some(_existing_row) = self.storage.get(&req.table, key)? {
+            return Err(PksError::ValidationError(format!(
+                "Duplicate primary key '{}': key {} already exists",
+                pk_name, key
+            )));
+        }
+        Ok(())
+    }
+
+    /// 写入存储：显式事务缓冲到工作集（COMMIT 时刷盘），自动提交直接写存储。
+    fn persist_insert_batch(
+        &self,
+        req: &DsqpRequest,
+        batch_refs: &[(i64, HashMap<String, Value>)],
+    ) -> PksResult<()> {
+        if let Some(txn_id) = req.transaction_id() {
+            for (key, values) in batch_refs {
+                self.buffer_insert(txn_id, &req.table, *key, values.clone());
+            }
+        } else {
+            self.storage
+                .insert_many_with_txn(&req.table, batch_refs, None)?;
+        }
+        Ok(())
+    }
+
+    /// 自动提交路径的索引/TTL/_pks_uid 收尾。显式事务整体跳过（延迟到 COMMIT 刷盘后）。
+    fn finalize_auto_commit_insert(
+        &self,
+        req: &DsqpRequest,
+        batch_refs: &[(i64, HashMap<String, Value>)],
+    ) -> PksResult<()> {
+        if req.transaction_id().is_some() {
+            return Ok(()); // 显式事务索引/TTL 延迟到 COMMIT
+        }
+
+        // TTL 注册不需要索引锁
+        if let Some(ttl_secs) = req.ttl {
+            if ttl_secs > 0 {
+                for (key, _) in batch_refs {
+                    self.ttl_manager.register(&req.table, *key, ttl_secs);
+                }
+            }
+        }
+
+        // 仅当表有辅助索引时才获取 index_rebuild_lock
+        if self.table_has_secondary_indexes(&req.table) {
+            self.rebuild_insert_secondary_indexes(req, batch_refs)?;
+        }
+
+        // _pks_uid 回填（显式事务延迟到 COMMIT 后，届时行已落盘）。
+        self.spawn_insert_uid_backfill(req, batch_refs);
+        Ok(())
+    }
+
+    /// 表是否有辅助索引（向量/全文/embed）。
+    pub(crate) fn table_has_secondary_indexes(&self, table: &str) -> bool {
+        #[cfg(feature = "vector-search")]
+        let has_vec = self.vector_stores().read().unwrap().contains_key(table);
+        #[cfg(not(feature = "vector-search"))]
+        let has_vec = false;
+        #[cfg(feature = "fulltext")]
+        let has_text = self.text_indexes().read().unwrap().contains_key(table);
+        #[cfg(not(feature = "fulltext"))]
+        let has_text = false;
+        let has_embed = self
+            .get_entity(table)
+            .map(|e| !e.embed_fields().is_empty())
+            .unwrap_or(false);
+        has_vec || has_text || has_embed
+    }
+
+    /// 持索引重建写锁，批量重建向量/全文/GSI 索引。
+    fn rebuild_insert_secondary_indexes(
+        &self,
+        req: &DsqpRequest,
+        batch_refs: &[(i64, HashMap<String, Value>)],
+    ) -> PksResult<()> {
+        let _index_write_guard = self
+            .index_rebuild_lock
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+        for (key, values) in batch_refs {
+            #[cfg(feature = "vector-search")]
+            self.index_vector_if_present(&req.table, *key, values)?;
+            self.index_text_if_present(&req.table, *key, values);
+            if let Some(row) = self.storage.get(&req.table, *key)? {
+                self.gsi_update(&row);
+            }
+        }
+        Ok(())
+    }
+
+    /// 异步回填 _pks_uid（有 tokio runtime 时 spawn_blocking，否则同步执行）。
+    fn spawn_insert_uid_backfill(
+        &self,
+        req: &DsqpRequest,
+        batch_refs: &[(i64, HashMap<String, Value>)],
+    ) {
+        let entity_has_uid = self
+            .get_entity(&req.table)
+            .map(|e| crate::executor::uid::entity_has_uid_field(&e.fields))
+            .unwrap_or(false);
+        if !entity_has_uid {
+            return;
+        }
+        let keys: Vec<i64> = batch_refs.iter().map(|(k, _)| *k).collect();
+        let storage = std::sync::Arc::clone(&self.storage);
+        let table = req.table.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn_blocking(move || {
+                    crate::executor::uid::backfill_uids(storage, table, keys);
+                });
+            }
+            Err(_) => {
+                crate::executor::uid::backfill_uids(storage, table, keys);
+            }
+        }
     }
 
     /// 执行 Upsert 操作（主键点查短路优化）

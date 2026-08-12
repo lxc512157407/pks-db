@@ -153,74 +153,85 @@ impl VectorStore {
         {
             self.router.set_runtime_nprobe(np);
         }
-        if let Some(ref pdx) = self.pdx_store
-            && !pdx.is_empty()
-            && self.config().metric == DistanceMetric::L2 // 🟠-18.57: PDX 仅 L2，Cosine/IP 不适用
-        {
-            let pdx_results = pdx.search(query, k);
-            if !pdx_results.is_empty() {
-                let mut results: Vec<(u64, f32)> = pdx_results
-                    .into_iter()
-                    .map(|r| (r.id, r.distance))
-                    .collect();
-                // 🟠-18.57 修复：PDX 结果 <k 时 fallback HNSW 保证 top-k 契约。
-                if results.len() < k {
-                    let fallback = self.router.search_with_ef(query, k, ef_search.max(Some(k * 2)));
-                    let seen: std::collections::HashSet<u64> =
-                        results.iter().map(|(id, _)| *id).collect();
-                    for (id, dist) in fallback {
-                        if !seen.contains(&id) {
-                            results.push((id, dist));
-                            if results.len() >= k {
-                                break;
-                            }
-                        }
-                    }
-                }
-                results.truncate(k);
-                return results;
-            }
+        if let Some(r) = self.search_pdx_path(query, k, ef_search) {
+            return r;
         }
-        if !self.quant_codes.is_empty()
-            && let Some(ref tq) = self.turbo_quantizer
-            && self.config().metric == DistanceMetric::L2 // 🔴-18.54: turbo_quant 仅 L2，Cosine/IP 不适用
-        {
-            let mut scored: Vec<(u64, f32)> = self
-                .quant_codes
-                .iter()
-                .map(|(&id, (codes, norm))| (id, tq.asymmetric_distance(query, codes, *norm)))
-                .collect();
-            scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            let candidate_count = (k * batch_factor).max(1);
-            let candidate_ids: std::collections::HashSet<u64> = scored
-                .iter()
-                .take(candidate_count)
-                .map(|(id, _)| *id)
-                .collect();
-            let candidates = self
-                .router
-                .search_with_ef(query, candidate_count.max(k), ef_search);
-            let mut results: Vec<(u64, f32)> = candidates
-                .into_iter()
-                .filter(|(id, _)| candidate_ids.contains(id))
-                .take(k)
-                .collect();
-            // 🔴-18.54 修复：交集 <k 时 fallback HNSW 保证 top-k 契约。
-            if results.len() < k {
-                let fallback = self.router.search_with_ef(query, k, ef_search.max(Some(k * 2)));
-                for (id, dist) in fallback {
-                    if !candidate_ids.contains(&id) {
-                        results.push((id, dist));
-                        if results.len() >= k {
-                            break;
-                        }
-                    }
-                }
-            }
-            results.truncate(k);
-            return results;
+        if let Some(r) = self.search_turbo_quant_path(query, k, ef_search, batch_factor) {
+            return r;
         }
         self.router.search_with_ef(query, k, ef_search)
+    }
+
+    /// 🟠-18.57: PDX 快路径（仅 L2）。PDX 结果 <k 时 fallback HNSW 保证 top-k 契约。
+    /// 返回 `None` 表示不走 PDX（空 / 非 L2 / 无结果），由调用方继续尝试其他路径。
+    fn search_pdx_path(
+        &mut self,
+        query: &[f32],
+        k: usize,
+        ef_search: Option<usize>,
+    ) -> Option<Vec<(u64, f32)>> {
+        let pdx = self.pdx_store.as_ref()?;
+        if pdx.is_empty() || self.config().metric != DistanceMetric::L2 {
+            return None;
+        }
+        let pdx_results = pdx.search(query, k);
+        if pdx_results.is_empty() {
+            return None;
+        }
+        let mut results: Vec<(u64, f32)> = pdx_results
+            .into_iter()
+            .map(|r| (r.id, r.distance))
+            .collect();
+        if results.len() < k {
+            let fallback = self.router.search_with_ef(query, k, ef_search.max(Some(k * 2)));
+            fill_results_to_k(&mut results, fallback, k);
+        }
+        results.truncate(k);
+        Some(results)
+    }
+
+    /// 🔴-18.54: turbo_quant 快路径（仅 L2）。量化候选与 HNSW 取交集；交集 <k 时
+    /// fallback HNSW 保证 top-k 契约。返回 `None` 表示不走该路径。
+    fn search_turbo_quant_path(
+        &mut self,
+        query: &[f32],
+        k: usize,
+        ef_search: Option<usize>,
+        batch_factor: usize,
+    ) -> Option<Vec<(u64, f32)>> {
+        if self.quant_codes.is_empty() {
+            return None;
+        }
+        let tq = self.turbo_quantizer.as_ref()?;
+        if self.config().metric != DistanceMetric::L2 {
+            return None;
+        }
+        let mut scored: Vec<(u64, f32)> = self
+            .quant_codes
+            .iter()
+            .map(|(&id, (codes, norm))| (id, tq.asymmetric_distance(query, codes, *norm)))
+            .collect();
+        scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let candidate_count = (k * batch_factor).max(1);
+        let candidate_ids: std::collections::HashSet<u64> = scored
+            .iter()
+            .take(candidate_count)
+            .map(|(id, _)| *id)
+            .collect();
+        let candidates = self
+            .router
+            .search_with_ef(query, candidate_count.max(k), ef_search);
+        let mut results: Vec<(u64, f32)> = candidates
+            .into_iter()
+            .filter(|(id, _)| candidate_ids.contains(id))
+            .take(k)
+            .collect();
+        if results.len() < k {
+            let fallback = self.router.search_with_ef(query, k, ef_search.max(Some(k * 2)));
+            fill_results_to_k_excluding(&mut results, fallback, &candidate_ids, k);
+        }
+        results.truncate(k);
+        Some(results)
     }
 
     #[doc(hidden)]
@@ -338,5 +349,35 @@ impl VectorStore {
 
     pub fn search_with_feedback(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
         self.search(query, k)
+    }
+}
+
+/// 用 fallback 结果填充 `results` 至 `k` 条（去重：跳过已存在的 id）。
+fn fill_results_to_k(results: &mut Vec<(u64, f32)>, fallback: Vec<(u64, f32)>, k: usize) {
+    let seen: std::collections::HashSet<u64> = results.iter().map(|(id, _)| *id).collect();
+    for (id, dist) in fallback {
+        if !seen.contains(&id) {
+            results.push((id, dist));
+            if results.len() >= k {
+                break;
+            }
+        }
+    }
+}
+
+/// 与 [`fill_results_to_k`] 同义，但去重集合由调用方提供（turbo_quant 已算出的候选集）。
+fn fill_results_to_k_excluding(
+    results: &mut Vec<(u64, f32)>,
+    fallback: Vec<(u64, f32)>,
+    exclude: &std::collections::HashSet<u64>,
+    k: usize,
+) {
+    for (id, dist) in fallback {
+        if !exclude.contains(&id) {
+            results.push((id, dist));
+            if results.len() >= k {
+                break;
+            }
+        }
     }
 }

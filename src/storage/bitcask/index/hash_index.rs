@@ -187,27 +187,7 @@ impl Index {
         for shard in self.shards.iter() {
             let inner = shard.inner.read();
             for slot in inner.slots.iter() {
-                let snap = 'read: loop {
-                    if let Some(s) = slot.read() {
-                        break 'read s;
-                    }
-                    // for_each_entry 遍历全表槽位，单槽 seqlock 读取同样需要 park 兜底
-                    //（writer 崩溃时避免全表扫描永久空转）。
-                    let mut spin_count = 0u32;
-                    loop {
-                        if let Some(s) = slot.read() {
-                            break 'read s;
-                        }
-                        spin_count += 1;
-                        if spin_count < 16 {
-                            std::hint::spin_loop();
-                        } else if spin_count < 1024 {
-                            std::thread::yield_now();
-                        } else {
-                            std::thread::park_timeout(std::time::Duration::from_micros(100));
-                        }
-                    }
-                };
+                let snap = slot.read_with_backoff();
                 if snap.state == STATE_OCCUPIED {
                     // BATCH13-🟠-5: slots 不存储完整 key（只存 hash+offset），此处无法提供真实 key。
                     // 回调传 &[] 是设计行为：调用方（如 build_secondary_indexes）需通过 offset

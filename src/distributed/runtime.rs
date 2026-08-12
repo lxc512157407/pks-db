@@ -130,6 +130,35 @@ pub struct BackupManifest {
     pub shards: Vec<BackupShardEntry>,
 }
 
+/// D8 cluster_restore：校验 manifest 声明的所有 shard 文件存在，缺则报错；
+/// 并做时间戳漂移检查（各 shard 快照时间差 > 60s 则 warn）。
+fn validate_manifest_shards(mf: &BackupManifest, path: &std::path::Path) -> PksResult<()> {
+    for entry in &mf.shards {
+        let file = path.join(format!("shard_{}.snap", entry.shard_id));
+        if !file.exists() {
+            return Err(crate::error::PksError::Internal(format!(
+                "D8 cluster_restore: manifest 声明 shard {} 但文件缺失: {}",
+                entry.shard_id,
+                file.display()
+            )));
+        }
+    }
+    // 时间戳漂移检查：各 shard 快照时间差 > 60s 则 warn（非同一时刻快照）。
+    if mf.shards.len() > 1 {
+        let times: Vec<u64> = mf.shards.iter().map(|s| s.timestamp).collect();
+        let (min, max) = times.iter().fold((u64::MAX, 0u64), |(mn, mx), &t| {
+            (mn.min(t), mx.max(t))
+        });
+        if max.saturating_sub(min) > 60 {
+            tracing::warn!(
+                drift_secs = max - min,
+                "D8 cluster_restore: 各 shard 快照时间差超过 60s，恢复点可能非完全一致"
+            );
+        }
+    }
+    Ok(())
+}
+
 impl DistributedRuntime {
     /// 创建构建器
     pub fn builder() -> DistributedRuntimeBuilder {
@@ -792,29 +821,7 @@ impl DistributedRuntime {
 
         // 有 manifest：校验所有 shard 文件存在，缺则报错。
         if let Some(ref mf) = manifest {
-            for entry in &mf.shards {
-                let file = path.join(format!("shard_{}.snap", entry.shard_id));
-                if !file.exists() {
-                    return Err(crate::error::PksError::Internal(format!(
-                        "D8 cluster_restore: manifest 声明 shard {} 但文件缺失: {}",
-                        entry.shard_id,
-                        file.display()
-                    )));
-                }
-            }
-            // 时间戳漂移检查：各 shard 快照时间差 > 60s 则 warn（非同一时刻快照）。
-            if mf.shards.len() > 1 {
-                let times: Vec<u64> = mf.shards.iter().map(|s| s.timestamp).collect();
-                let (min, max) = times.iter().fold((u64::MAX, 0u64), |(mn, mx), &t| {
-                    (mn.min(t), mx.max(t))
-                });
-                if max.saturating_sub(min) > 60 {
-                    tracing::warn!(
-                        drift_secs = max - min,
-                        "D8 cluster_restore: 各 shard 快照时间差超过 60s，恢复点可能非完全一致"
-                    );
-                }
-            }
+            validate_manifest_shards(mf, path)?;
         }
 
         for (sid, coord) in &shards {
@@ -1170,84 +1177,21 @@ impl DistributedRuntimeBuilder {
         // 集群级 split 协调：注册 shard_config_hook（build 时，sm 还是具体类型）。
         // apply ShardConfigChange 时：切 router + 写 shard_map.json（审查 #2）。
         // coordinator rebuild 在 run_migration 显式做（hook 只切 router + 持久化）。
-        {
-            let router_for_hook = self.shard_router.clone();
-            let raft_dir_for_hook = self.raft_dir.clone();
-            sm.set_shard_config_hook(move |config, map| {
-                if let Some(ref router) = router_for_hook {
-                    router.update_shard_map(map.clone());
-                    router.update_config(config.clone());
-                    if let Some(ref dir) = raft_dir_for_hook {
-                        let snapshot = (config.clone(), map.clone());
-                        match serde_json::to_string_pretty(&snapshot) {
-                            Ok(json) => {
-                                let path = dir.join("shard_map.json");
-                                if let Err(e) = std::fs::write(&path, json) {
-                                    tracing::warn!(error = %e, "shard_map.json 写入失败");
-                                }
-                            }
-                            Err(e) => tracing::warn!(error = %e, "shard_map.json 序列化失败"),
-                        }
-                    }
-                    tracing::info!(shard_count = config.shard_count, "ShardConfigChange apply：router 切换 + 持久化");
-                }
-            });
-        }
+        install_shard_config_hook(&sm, &self.shard_router, &self.raft_dir);
 
         // 缓存中毒修复（Phase 2）：若注入了 executor 共享的 cache_manager/generations，
         // 在状态机挂失效回调。Leader 本地 apply 与 Follower 复制 apply 都经此路径，
         // 保证 DML 在所有节点统一失效本地缓存 + 推进 generation（跨节点失效天然成立）。
-        if let (Some(cache_mgr), Some(gens), Some(inst_id)) =
-            (self.cache_manager.clone(), self.table_generations.clone(), self.instance_id)
-        {
-            let gens_for_state_machine = Arc::clone(&gens);
-            sm.set_invalidate_hook(move |table: &str| {
-                // 命名空间与 executor.cache_table_key 一致：{instance_id}::{table}
-                let cache_key = format!("{}::{}", inst_id, table);
-                cache_mgr.invalidate_table(&cache_key);
-                // 推进 generation（fetch_add 幂等，多次调用无害）
-                if let Some(g) = gens.get(table) {
-                    g.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                } else {
-                    gens.entry(table.to_string())
-                        .or_insert_with(|| Arc::new(std::sync::atomic::AtomicU64::new(0)))
-                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                }
-            });
-            // Bug 2：注入共享 generation map，使 restore_snapshot 后能清空+重初始化。
-            sm.set_table_generations(gens_for_state_machine);
-        }
+        install_invalidate_hook(
+            &sm,
+            &self.cache_manager,
+            &self.table_generations,
+            self.instance_id,
+        );
 
         // G2: 构建复制协调器。配置了 raft_dir 则打开持久化存储接通落盘；
         // 否则退回纯内存协调器（测试用）。
-        let (log_store, state_store) = match &self.raft_dir {
-            Some(dir) => {
-                let ls = match super::raft_log::RaftLogStore::open(dir) {
-                    Ok(s) => Some(s),
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e,
-                            dir = %dir.display(),
-                            "RaftLogStore 打开失败，退化为内存模式（崩溃即丢日志）"
-                        );
-                        None
-                    }
-                };
-                let ss = match super::raft_log::RaftStateStore::open(dir) {
-                    Ok(s) => Some(s),
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e,
-                            dir = %dir.display(),
-                            "RaftStateStore 打开失败，退化为内存模式（崩溃即丢任期/投票）"
-                        );
-                        None
-                    }
-                };
-                (ls, ss)
-            }
-            None => (None, None),
-        };
+        let (log_store, state_store) = open_persistence(&self.raft_dir);
 
         let coordinator = Arc::new(ReplicationCoordinator::with_persistence(
             config.clone(),
@@ -1291,36 +1235,14 @@ impl DistributedRuntimeBuilder {
                 .map(|r| r.shard_ids().len() > 1)
                 .unwrap_or(false);
         if multi_shard {
-            let router = shard_router_opt.as_ref().unwrap();
-            for shard_id in router.shard_ids() {
-                if shard_id.0 == 0 {
-                    continue; // shard 0 已有默认 coordinator
-                }
-                let (ls, ss) = match &raft_dir_owned {
-                    Some(dir) => (
-                        super::raft_log::RaftLogStore::open_for_shard(dir, shard_id).ok(),
-                        super::raft_log::RaftStateStore::open_for_shard(dir, shard_id).ok(),
-                    ),
-                    None => (None, None),
-                };
-                let sc = Arc::new(ReplicationCoordinator::with_persistence_for_shard(
-                    shard_id,
-                    config.clone(),
-                    transport.clone(),
-                    sm.clone(),
-                    hlc.clone(),
-                    ls,
-                    ss,
-                ));
-                if raft_dir_owned.is_some() {
-                    let _ = sc.recover_from_log_store();
-                }
-                shard_coord_map.insert(shard_id, sc);
-            }
-            tracing::info!(
-                shard_count = shard_coord_map.len() + 1,
-                "Multi-Raft：已为 {} 个分片建立独立 coordinator（shared-leader 模式）",
-                shard_coord_map.len()
+            build_multi_shard_coordinators(
+                shard_router_opt.as_ref().unwrap(),
+                &raft_dir_owned,
+                &config,
+                &transport,
+                &sm,
+                &hlc,
+                &mut shard_coord_map,
             );
         }
 
@@ -1338,52 +1260,8 @@ impl DistributedRuntimeBuilder {
 
         // D9: CDC 回调（如果注入了 cdc_manager，批次复制成功后 fan-out 变更事件）
         // source_node/leader_id 用本节点实际 ID（原硬编码 NodeId::new(1) 致多节点环境所有事件错误归属节点 1）
-        let local_id = config.local_id;
         let cdc_cb: Option<Arc<dyn Fn(&[WalEntry]) + Send + Sync>> =
-            self.cdc_manager.as_ref().map(|mgr| {
-                let mgr = mgr.clone();
-                Arc::new(move |entries: &[WalEntry]| {
-                    use super::cdc::{CdcChangeSet, CdcEvent};
-                    let events: Vec<CdcEvent> = entries
-                        .iter()
-                        .filter(|e| {
-                            matches!(
-                                e.op_type,
-                                WalOpType::Insert | WalOpType::Update | WalOpType::Delete
-                            )
-                        })
-                        .map(|e| {
-                            let change_type = match e.op_type {
-                                WalOpType::Insert => crate::protocol::event::ChangeEventType::Insert,
-                                WalOpType::Update => crate::protocol::event::ChangeEventType::Update,
-                                _ => crate::protocol::event::ChangeEventType::Delete,
-                            };
-                            CdcEvent {
-                                table: e.table.clone(),
-                                id: e.key,
-                                change_type,
-                                after: std::collections::HashMap::new(), // WAL 不存完整行（CdcHook after_wal 补真实载荷）
-                                lsn: e.lsn.0,
-                                timestamp: e.lsn.0, // 用 LSN 做时间序号
-                                source_node: local_id,
-                            }
-                        })
-                        .collect();
-                    if events.is_empty() {
-                        return;
-                    }
-                    let end_lsn = entries.last().map(|e| e.lsn.0).unwrap_or(0);
-                    let changeset = CdcChangeSet {
-                        events,
-                        start_lsn: entries.first().map(|e| e.lsn.0).unwrap_or(0),
-                        end_lsn,
-                        commit_index: end_lsn,
-                        leader_id: local_id,
-                    };
-                    mgr.fan_out_changeset(&changeset);
-                })
-                    as Arc<dyn Fn(&[WalEntry]) + Send + Sync>
-            });
+            build_cdc_callback(self.cdc_manager.as_ref(), config.local_id);
 
         let replication_hook: Arc<dyn WalReplicationHook> = if is_single {
             Arc::new(NoopReplicationHook)
@@ -1394,12 +1272,7 @@ impl DistributedRuntimeBuilder {
                 .with_ack_levels(per_table, default_ack)
                 .with_shard_write_callback(make_write_cb());
             // D9: 注入 CDC 回调（如果有）
-            let hook = if let Some(ref cb) = cdc_cb {
-                hook.with_cdc_callback(cb.clone())
-            } else {
-                hook
-            };
-            Arc::new(hook)
+            Arc::new(maybe_attach_cdc(hook, cdc_cb.as_ref()))
         } else {
             let hook = RaftReplicationHook::with_ack_config(
                 coordinator.clone(),
@@ -1408,12 +1281,7 @@ impl DistributedRuntimeBuilder {
             )
             .with_shard_write_callback(make_write_cb());
             // D9: 注入 CDC 回调（如果有）
-            let hook = if let Some(ref cb) = cdc_cb {
-                hook.with_cdc_callback(cb.clone())
-            } else {
-                hook
-            };
-            Arc::new(hook)
+            Arc::new(maybe_attach_cdc(hook, cdc_cb.as_ref()))
         };
 
         // 构建选举管理器
@@ -1461,6 +1329,209 @@ impl DistributedRuntimeBuilder {
             split_trigger: Arc::new(parking_lot::Mutex::new(None)),
             stop_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
+    }
+}
+
+/// 集群级 split 协调：注册 shard_config_hook（build 时，sm 还是具体类型）。
+/// apply ShardConfigChange 时：切 router + 写 shard_map.json（审查 #2）。
+/// coordinator rebuild 在 run_migration 显式做（hook 只切 router + 持久化）。
+fn install_shard_config_hook(
+    sm: &Arc<PksDbStateMachine>,
+    shard_router: &Option<Arc<super::shard_router::ShardRouter>>,
+    raft_dir: &Option<PathBuf>,
+) {
+    let router_for_hook = shard_router.clone();
+    let raft_dir_for_hook = raft_dir.clone();
+    sm.set_shard_config_hook(move |config, map| {
+        if let Some(ref router) = router_for_hook {
+            router.update_shard_map(map.clone());
+            router.update_config(config.clone());
+            if let Some(ref dir) = raft_dir_for_hook {
+                let snapshot = (config.clone(), map.clone());
+                match serde_json::to_string_pretty(&snapshot) {
+                    Ok(json) => {
+                        let path = dir.join("shard_map.json");
+                        if let Err(e) = std::fs::write(&path, json) {
+                            tracing::warn!(error = %e, "shard_map.json 写入失败");
+                        }
+                    }
+                    Err(e) => tracing::warn!(error = %e, "shard_map.json 序列化失败"),
+                }
+            }
+            tracing::info!(shard_count = config.shard_count, "ShardConfigChange apply：router 切换 + 持久化");
+        }
+    });
+}
+
+/// 缓存中毒修复（Phase 2）：若注入了 executor 共享的 cache_manager/generations，
+/// 在状态机挂失效回调。Leader 本地 apply 与 Follower 复制 apply 都经此路径，
+/// 保证 DML 在所有节点统一失效本地缓存 + 推进 generation（跨节点失效天然成立）。
+fn install_invalidate_hook(
+    sm: &Arc<PksDbStateMachine>,
+    cache_manager: &Option<Arc<crate::cache::CacheManager>>,
+    table_generations: &Option<Arc<dashmap::DashMap<String, Arc<std::sync::atomic::AtomicU64>>>>,
+    instance_id: Option<u64>,
+) {
+    let (cache_mgr, gens, inst_id) =
+        match (cache_manager.clone(), table_generations.clone(), instance_id) {
+            (Some(cm), Some(g), Some(id)) => (cm, g, id),
+            _ => return,
+        };
+    let gens_for_state_machine = Arc::clone(&gens);
+    sm.set_invalidate_hook(move |table: &str| {
+        // 命名空间与 executor.cache_table_key 一致：{instance_id}::{table}
+        let cache_key = format!("{}::{}", inst_id, table);
+        cache_mgr.invalidate_table(&cache_key);
+        // 推进 generation（fetch_add 幂等，多次调用无害）
+        if let Some(g) = gens.get(table) {
+            g.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        } else {
+            gens.entry(table.to_string())
+                .or_insert_with(|| Arc::new(std::sync::atomic::AtomicU64::new(0)))
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    // Bug 2：注入共享 generation map，使 restore_snapshot 后能清空+重初始化。
+    sm.set_table_generations(gens_for_state_machine);
+}
+
+/// G2: 打开持久化存储。配置了 raft_dir 则打开 RaftLogStore + RaftStateStore 接通落盘；
+/// 否则退回纯内存（测试用）。打开失败时退化为内存模式（崩溃即丢日志/任期/投票）。
+fn open_persistence(
+    raft_dir: &Option<PathBuf>,
+) -> (
+    Option<super::raft_log::RaftLogStore>,
+    Option<super::raft_log::RaftStateStore>,
+) {
+    let Some(dir) = raft_dir else {
+        return (None, None);
+    };
+    let ls = match super::raft_log::RaftLogStore::open(dir) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                dir = %dir.display(),
+                "RaftLogStore 打开失败，退化为内存模式（崩溃即丢日志）"
+            );
+            None
+        }
+    };
+    let ss = match super::raft_log::RaftStateStore::open(dir) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                dir = %dir.display(),
+                "RaftStateStore 打开失败，退化为内存模式（崩溃即丢任期/投票）"
+            );
+            None
+        }
+    };
+    (ls, ss)
+}
+
+/// Multi-Raft：为每个 shard（除 shard 0）建独立 coordinator，并触发崩溃恢复。
+/// 结果写入 `shard_coord_map`。shared-leader 模式（复用同一 transport + election）。
+fn build_multi_shard_coordinators(
+    router: &super::shard_router::ShardRouter,
+    raft_dir: &Option<PathBuf>,
+    config: &ClusterConfig,
+    transport: &Arc<dyn ReplicationTransport>,
+    sm: &Arc<PksDbStateMachine>,
+    hlc: &Arc<HlcClock>,
+    shard_coord_map: &mut HashMap<super::shard_router::ShardId, Arc<ReplicationCoordinator>>,
+) {
+    for shard_id in router.shard_ids() {
+        if shard_id.0 == 0 {
+            continue; // shard 0 已有默认 coordinator
+        }
+        let (ls, ss) = match raft_dir {
+            Some(dir) => (
+                super::raft_log::RaftLogStore::open_for_shard(dir, shard_id).ok(),
+                super::raft_log::RaftStateStore::open_for_shard(dir, shard_id).ok(),
+            ),
+            None => (None, None),
+        };
+        let sc = Arc::new(ReplicationCoordinator::with_persistence_for_shard(
+            shard_id,
+            config.clone(),
+            transport.clone(),
+            sm.clone(),
+            hlc.clone(),
+            ls,
+            ss,
+        ));
+        if raft_dir.is_some() {
+            let _ = sc.recover_from_log_store();
+        }
+        shard_coord_map.insert(shard_id, sc);
+    }
+    tracing::info!(
+        shard_count = shard_coord_map.len() + 1,
+        "Multi-Raft：已为 {} 个分片建立独立 coordinator（shared-leader 模式）",
+        shard_coord_map.len()
+    );
+}
+
+/// D9: 构建 CDC 回调。注入了 cdc_manager 时返回 Some(cb)，批次复制成功后 fan-out 变更事件。
+/// source_node/leader_id 用本节点实际 ID（原硬编码 NodeId::new(1) 致多节点环境所有事件错误归属节点 1）。
+fn build_cdc_callback(
+    cdc_manager: Option<&Arc<super::cdc::DistributedCdcManager>>,
+    local_id: NodeId,
+) -> Option<Arc<dyn Fn(&[WalEntry]) + Send + Sync>> {
+    let mgr = cdc_manager?;
+    let mgr = mgr.clone();
+    Some(Arc::new(move |entries: &[WalEntry]| {
+        use super::cdc::{CdcChangeSet, CdcEvent};
+        let events: Vec<CdcEvent> = entries
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.op_type,
+                    WalOpType::Insert | WalOpType::Update | WalOpType::Delete
+                )
+            })
+            .map(|e| {
+                let change_type = match e.op_type {
+                    WalOpType::Insert => crate::protocol::event::ChangeEventType::Insert,
+                    WalOpType::Update => crate::protocol::event::ChangeEventType::Update,
+                    _ => crate::protocol::event::ChangeEventType::Delete,
+                };
+                CdcEvent {
+                    table: e.table.clone(),
+                    id: e.key,
+                    change_type,
+                    after: std::collections::HashMap::new(), // WAL 不存完整行（CdcHook after_wal 补真实载荷）
+                    lsn: e.lsn.0,
+                    timestamp: e.lsn.0, // 用 LSN 做时间序号
+                    source_node: local_id,
+                }
+            })
+            .collect();
+        if events.is_empty() {
+            return;
+        }
+        let end_lsn = entries.last().map(|e| e.lsn.0).unwrap_or(0);
+        let changeset = CdcChangeSet {
+            events,
+            start_lsn: entries.first().map(|e| e.lsn.0).unwrap_or(0),
+            end_lsn,
+            commit_index: end_lsn,
+            leader_id: local_id,
+        };
+        mgr.fan_out_changeset(&changeset);
+    }) as Arc<dyn Fn(&[WalEntry]) + Send + Sync>)
+}
+
+/// 若存在 CDC 回调则附加到 replication hook，否则原样返回。
+fn maybe_attach_cdc(
+    hook: RaftReplicationHook,
+    cdc_cb: Option<&Arc<dyn Fn(&[WalEntry]) + Send + Sync>>,
+) -> RaftReplicationHook {
+    match cdc_cb {
+        Some(cb) => hook.with_cdc_callback(cb.clone()),
+        None => hook,
     }
 }
 

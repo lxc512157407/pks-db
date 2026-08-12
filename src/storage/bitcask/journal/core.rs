@@ -14,6 +14,12 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::sync::Arc;
 
+/// `io_loop` 处理单个任务后的控制信号：继续循环或退出。
+enum IoLoopControl {
+    Continue,
+    Shutdown,
+}
+
 impl AsyncIoWorker {
     /// 启动后台 IO 线程，返回工作器
     ///
@@ -34,37 +40,47 @@ impl AsyncIoWorker {
     /// 后台 IO 线程主循环
     fn io_loop(mut file: std::fs::File, rx: mpsc::Receiver<AsyncTask>) {
         while let Ok(task) = rx.recv() {
-            match task {
-                AsyncTask::Write(chunk) => {
-                    // 异步模式：前台已返回成功，这里写失败无法回滚。
-                    // WAL 在入口层已 fsync 保证持久性，此处仅记录错误日志便于排查。
-                    if let Err(e) = file.write_all(&chunk) {
-                        tracing::error!(error = %e, "AsyncFlush write_all 失败");
-                    }
-                }
-                AsyncTask::Sync(ack) => {
-                    if let Err(e) = file.flush() {
-                        tracing::error!(error = %e, "AsyncFlush flush 失败");
-                    }
-                    if let Err(e) = file.sync_data() {
-                        tracing::error!(error = %e, "AsyncFlush sync_data 失败");
-                    }
-                    let _ = ack.send(());
-                }
-                AsyncTask::UpdateFile(new_file, ack) => {
-                    // 先 sync 旧文件，再切换到新文件
-                    if let Err(e) = file.sync_all() {
-                        tracing::error!(error = %e, "AsyncFlush sync_all(旧文件) 失败");
-                    }
-                    file = new_file;
-                    let _ = ack.send(());
-                }
-                AsyncTask::Shutdown => break,
+            match Self::handle_io_task(&mut file, task) {
+                IoLoopControl::Continue => {}
+                IoLoopControl::Shutdown => break,
             }
         }
         // 线程退出前最后一次 sync，确保所有 pending 数据落盘
         if let Err(e) = file.sync_all() {
             tracing::error!(error = %e, "AsyncFlush 线程退出 sync_all 失败");
+        }
+    }
+
+    /// 处理单个后台 IO 任务，返回是否应继续循环。写盘失败仅记录日志便于排查
+    ///（异步模式：前台已返回成功，此处无法回滚；持久性由入口层 WAL 的 fsync 保证）。
+    fn handle_io_task(file: &mut std::fs::File, task: AsyncTask) -> IoLoopControl {
+        match task {
+            AsyncTask::Write(chunk) => {
+                if let Err(e) = file.write_all(&chunk) {
+                    tracing::error!(error = %e, "AsyncFlush write_all 失败");
+                }
+                IoLoopControl::Continue
+            }
+            AsyncTask::Sync(ack) => {
+                if let Err(e) = file.flush() {
+                    tracing::error!(error = %e, "AsyncFlush flush 失败");
+                }
+                if let Err(e) = file.sync_data() {
+                    tracing::error!(error = %e, "AsyncFlush sync_data 失败");
+                }
+                let _ = ack.send(());
+                IoLoopControl::Continue
+            }
+            AsyncTask::UpdateFile(new_file, ack) => {
+                // 先 sync 旧文件，再切换到新文件
+                if let Err(e) = file.sync_all() {
+                    tracing::error!(error = %e, "AsyncFlush sync_all(旧文件) 失败");
+                }
+                *file = new_file;
+                let _ = ack.send(());
+                IoLoopControl::Continue
+            }
+            AsyncTask::Shutdown => IoLoopControl::Shutdown,
         }
     }
 }

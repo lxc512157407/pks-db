@@ -173,24 +173,23 @@ impl PluginRegistry {
     /// 冲突分支无法经其触发）。
     pub fn register_core_plugins(&self, config: &crate::config::PluginConfig) {
         if config.dsqp_enabled {
-            if let Err(e) = self.register(Arc::new(crate::plugin::DsqpProtocolPlugin)) {
-                tracing::error!("核心插件 DsqpProtocolPlugin 注册失败: {:?}", e);
-            }
+            self.register_core_plugin(Arc::new(crate::plugin::DsqpProtocolPlugin), "DsqpProtocolPlugin");
         }
         if config.bitcask_enabled {
-            if let Err(e) = self.register(Arc::new(crate::plugin::BitcaskEnginePlugin)) {
-                tracing::error!("核心插件 BitcaskEnginePlugin 注册失败: {:?}", e);
-            }
+            self.register_core_plugin(Arc::new(crate::plugin::BitcaskEnginePlugin), "BitcaskEnginePlugin");
         }
         if config.pax_enabled {
-            if let Err(e) = self.register(Arc::new(crate::plugin::PaxEnginePlugin)) {
-                tracing::error!("核心插件 PaxEnginePlugin 注册失败: {:?}", e);
-            }
+            self.register_core_plugin(Arc::new(crate::plugin::PaxEnginePlugin), "PaxEnginePlugin");
         }
         if config.crypto_enabled {
-            if let Err(e) = self.register(Arc::new(crate::plugin::SmCryptoPlugin)) {
-                tracing::error!("核心插件 SmCryptoPlugin 注册失败: {:?}", e);
-            }
+            self.register_core_plugin(Arc::new(crate::plugin::SmCryptoPlugin), "SmCryptoPlugin");
+        }
+    }
+
+    /// 注册单个核心插件：失败时记录 error 但不中断后续插件注册（容错）。
+    fn register_core_plugin(&self, plugin: Arc<dyn Plugin>, name: &str) {
+        if let Err(e) = self.register(plugin) {
+            tracing::error!("核心插件 {} 注册失败: {:?}", name, e);
         }
     }
 

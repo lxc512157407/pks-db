@@ -554,18 +554,7 @@ impl ReplicationCoordinator {
         //   且非 0（0=系统操作），则跳过。Begin/Commit/Abort/Checkpoint/CLR 是事务边界
         //   标记，本身不落业务数据，必须保留重放。
         use crate::storage::wal::WalOpType;
-        let is_data_mutation = |op: WalOpType| {
-            matches!(
-                op,
-                WalOpType::Insert
-                    | WalOpType::Update
-                    | WalOpType::Delete
-                    | WalOpType::CreateTable
-                    | WalOpType::DropTable
-            )
-        };
         let mut committed: std::collections::HashSet<u64> = std::collections::HashSet::new();
-        let mut skipped_uncommitted = 0usize;
         for entry in &entries {
             if entry.wal_entry.op_type == WalOpType::Commit {
                 committed.insert(entry.wal_entry.txn_id.0);
@@ -573,35 +562,8 @@ impl ReplicationCoordinator {
         }
 
         // 重放未 Apply 的条目（index > sm_applied.index）
-        let mut applied_count = 0;
-        for entry in &entries {
-            if entry.index <= sm_applied.index {
-                continue; // 已 Apply，跳过
-            }
-            // C1: 过滤未提交事务的数据变更（txn_id=0 是系统操作，不过滤）
-            let op = entry.wal_entry.op_type;
-            let txn_id = entry.wal_entry.txn_id.0;
-            if is_data_mutation(op) && txn_id != 0 && !committed.contains(&txn_id) {
-                skipped_uncommitted += 1;
-                tracing::warn!(
-                    index = entry.index,
-                    txn_id,
-                    op = ?op,
-                    table = %entry.wal_entry.table,
-                    "崩溃恢复跳过未提交事务的数据变更（避免幻影数据）"
-                );
-                continue;
-            }
-            if let Err(e) = self.state_machine.apply(entry) {
-                tracing::warn!(
-                    error = %e,
-                    index = entry.index,
-                    "崩溃恢复 Apply 失败（跳过）"
-                );
-            } else {
-                applied_count += 1;
-            }
-        }
+        let (applied_count, skipped_uncommitted) =
+            self.replay_entries_during_recovery(&entries, sm_applied, &committed);
 
         // 恢复 Raft 状态
         {
@@ -635,6 +597,61 @@ impl ReplicationCoordinator {
         );
 
         applied_count
+    }
+
+    /// 崩溃恢复时重放日志条目的辅助方法（C1：过滤未提交事务的数据变更）。
+    ///
+    /// 返回 `(成功 Apply 数, 跳过的未提交数据变异数)`。
+    /// 语义：仅重放 `index > sm_applied.index` 的条目；数据变异（DML/DDL）若 txn_id
+    /// 不在 `committed` 集合且非 0（系统操作），则跳过以避免幻影数据。
+    fn replay_entries_during_recovery(
+        &self,
+        entries: &[RaftLogEntry],
+        sm_applied: super::state_machine::AppliedPosition,
+        committed: &std::collections::HashSet<u64>,
+    ) -> (usize, usize) {
+        use crate::storage::wal::WalOpType;
+        let is_data_mutation = |op: WalOpType| {
+            matches!(
+                op,
+                WalOpType::Insert
+                    | WalOpType::Update
+                    | WalOpType::Delete
+                    | WalOpType::CreateTable
+                    | WalOpType::DropTable
+            )
+        };
+        let mut applied_count = 0usize;
+        let mut skipped_uncommitted = 0usize;
+        for entry in entries {
+            if entry.index <= sm_applied.index {
+                continue; // 已 Apply，跳过
+            }
+            // C1: 过滤未提交事务的数据变更（txn_id=0 是系统操作，不过滤）
+            let op = entry.wal_entry.op_type;
+            let txn_id = entry.wal_entry.txn_id.0;
+            if is_data_mutation(op) && txn_id != 0 && !committed.contains(&txn_id) {
+                skipped_uncommitted += 1;
+                tracing::warn!(
+                    index = entry.index,
+                    txn_id,
+                    op = ?op,
+                    table = %entry.wal_entry.table,
+                    "崩溃恢复跳过未提交事务的数据变更（避免幻影数据）"
+                );
+                continue;
+            }
+            if let Err(e) = self.state_machine.apply(entry) {
+                tracing::warn!(
+                    error = %e,
+                    index = entry.index,
+                    "崩溃恢复 Apply 失败（跳过）"
+                );
+            } else {
+                applied_count += 1;
+            }
+        }
+        (applied_count, skipped_uncommitted)
     }
 
     /// 复制一批 WalEntry
@@ -850,7 +867,53 @@ impl ReplicationCoordinator {
             Vec::new()
         };
         // 对需要快照的 peer 发 InstallSnapshot（非并行，快照传输本身较重）
-        for &peer_id in &peers_need_snapshot {
+        self.install_snapshot_to_lagging_peers(&peers_need_snapshot, last_included);
+        // 只对不需要快照的 peer 发 AppendEntries
+        let peers_ae: Vec<NodeId> = peers
+            .iter()
+            .copied()
+            .filter(|pid| !peers_need_snapshot.contains(pid))
+            .collect();
+
+        // 并行发送给所有 Follower（带 per-peer 重试：日志不匹配时降 next_index 重发）
+        let majority = self.config.read().replication.majority();
+        let transport_ref = &self.transport;
+
+        let results: Vec<(NodeId, Result<AppendEntriesResponse, TransportError>)> =
+            std::thread::scope(|s| {
+                let handles: Vec<_> = peers_ae
+                    .iter()
+                    .map(|&peer_id| {
+                        let req_clone = request.clone();
+                        s.spawn(move || {
+                            self.replicate_to_single_peer(peer_id, &req_clone, entries, term, transport_ref)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .filter_map(|h| h.join().ok())
+                    .collect()
+            });
+
+        let _ = majority; // 暂未在并行模式下使用（已全部发出）
+
+        // 处理结果（顺序不重要，因为已经并行完成）
+        let (ack_count, matched) = Self::collect_replication_results(results, majority);
+
+        // 批量更新 match_index（来自 AppendEntriesResponse 精确值）
+        if !matched.is_empty() {
+            self.update_match_index_from_responses(matched);
+        }
+
+        Ok(ack_count)
+    }
+
+    /// 对需要快照的 peer 发 InstallSnapshot（非并行，快照传输本身较重）。
+    ///
+    /// 仅做副作用（创建快照 + 发送 + 日志），无返回值。
+    fn install_snapshot_to_lagging_peers(&self, peers_need_snapshot: &[NodeId], last_included: u64) {
+        for &peer_id in peers_need_snapshot {
             tracing::info!(
                 peer = ?peer_id,
                 last_included,
@@ -877,84 +940,78 @@ impl ReplicationCoordinator {
                 }
             }
         }
-        // 只对不需要快照的 peer 发 AppendEntries
-        let peers_ae: Vec<NodeId> = peers
-            .iter()
-            .copied()
-            .filter(|pid| !peers_need_snapshot.contains(pid))
-            .collect();
+    }
 
-        // 并行发送给所有 Follower（带 per-peer 重试：日志不匹配时降 next_index 重发）
-        let majority = self.config.read().replication.majority();
-        let transport_ref = &self.transport;
+    /// 单个 peer 的 AppendEntries 发送，带 per-peer 重试循环。
+    ///
+    /// Follower 拒绝（日志不匹配）时降 next_index 退后重发，
+    /// 直到 Follower 接受或退到 prev_log_index=0（从头重传）。
+    /// 返回 `(peer_id, 最终响应)`。
+    fn replicate_to_single_peer(
+        &self,
+        peer_id: NodeId,
+        request: &AppendEntriesRequest,
+        entries: &[RaftLogEntry],
+        term: u64,
+        transport: &Arc<dyn ReplicationTransport>,
+    ) -> (NodeId, Result<AppendEntriesResponse, TransportError>) {
+        let req_owned = request.clone();
+        let mut resp = transport.append_entries(peer_id, req_owned.clone());
+        let mut retries = 0;
+        while retries < entries.len() + 2 {
+            match &resp {
+                Ok(r) if !r.success => {
+                    // Follower 日志不匹配，降 next_index 重试
+                    let prev_idx = {
+                        let inner = self.inner.lock();
+                        let ni = inner.next_index.get(&peer_id).copied().unwrap_or(1);
+                        ni.saturating_sub(1)
+                    };
+                    // 如果已经退到 0 仍失败，放弃重试
+                    if prev_idx == 0 && retries > 0 {
+                        break;
+                    }
+                    self.decrement_next_index(peer_id);
+                    let ni = {
+                        let inner = self.inner.lock();
+                        inner.next_index.get(&peer_id).copied().unwrap_or(1)
+                    };
+                    // 构造退后后的请求：prev_log_index = ni-1
+                    let prev_log_index = ni.saturating_sub(1);
+                    let prev_log_term = if prev_log_index == 0 {
+                        0
+                    } else if let Some(ref store) = self.log_store {
+                        store.lock().term_for_index(prev_log_index).unwrap_or(term)
+                    } else {
+                        term // 内存模式回退
+                    };
+                    let retry_req = AppendEntriesRequest {
+                        shard_id: req_owned.shard_id,
+                        term: req_owned.term,
+                        leader_id: req_owned.leader_id,
+                        prev_log_index,
+                        prev_log_term,
+                        entries: entries.to_vec(),
+                        leader_commit: req_owned.leader_commit,
+                        leader_hlc_ts: req_owned.leader_hlc_ts,
+                    };
+                    resp = transport.append_entries(peer_id, retry_req);
+                    retries += 1;
+                }
+                _ => break,
+            }
+        }
+        (peer_id, resp)
+    }
 
-        let results: Vec<(NodeId, Result<AppendEntriesResponse, TransportError>)> =
-            std::thread::scope(|s| {
-                let handles: Vec<_> = peers_ae
-                    .iter()
-                    .map(|&peer_id| {
-                        let req_owned = request.clone();
-                        s.spawn(move || {
-                            // per-peer 重试循环：Follower 拒绝时降 next_index 退后重发，
-                            // 直到 Follower 接受或退到 prev_log_index=0（从头重传）。
-                            let mut resp = transport_ref.append_entries(peer_id, req_owned.clone());
-                            let mut retries = 0;
-                            while retries < entries.len() + 2 {
-                                match &resp {
-                                    Ok(r) if !r.success => {
-                                        // Follower 日志不匹配，降 next_index 重试
-                                        let prev_idx = {
-                                            let inner = self.inner.lock();
-                                            let ni = inner.next_index.get(&peer_id).copied().unwrap_or(1);
-                                            ni.saturating_sub(1)
-                                        };
-                                        // 如果已经退到 0 仍失败，放弃重试
-                                        if prev_idx == 0 && retries > 0 {
-                                            break;
-                                        }
-                                        self.decrement_next_index(peer_id);
-                                        let ni = {
-                                            let inner = self.inner.lock();
-                                            inner.next_index.get(&peer_id).copied().unwrap_or(1)
-                                        };
-                                        // 构造退后后的请求：prev_log_index = ni-1
-                                        let prev_log_index = ni.saturating_sub(1);
-                                        let prev_log_term = if prev_log_index == 0 {
-                                            0
-                                        } else if let Some(ref store) = self.log_store {
-                                            store.lock().term_for_index(prev_log_index).unwrap_or(term)
-                                        } else {
-                                            term // 内存模式回退
-                                        };
-                                        let retry_req = AppendEntriesRequest {
-                                            shard_id: req_owned.shard_id,
-                                            term: req_owned.term,
-                                            leader_id: req_owned.leader_id,
-                                            prev_log_index,
-                                            prev_log_term,
-                                            entries: entries.to_vec(),
-                                            leader_commit: req_owned.leader_commit,
-                                            leader_hlc_ts: req_owned.leader_hlc_ts,
-                                        };
-                                        resp = transport_ref.append_entries(peer_id, retry_req);
-                                        retries += 1;
-                                    }
-                                    _ => break,
-                                }
-                            }
-                            (peer_id, resp)
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .filter_map(|h| h.join().ok())
-                    .collect()
-            });
-
-        let _ = majority; // 暂未在并行模式下使用（已全部发出）
-
-        // 处理结果（顺序不重要，因为已经并行完成）
+    /// 汇总并行复制结果。
+    ///
+    /// 返回 `(ack_count, matched)`：ack_count 含 Leader 自己的一票；
+    /// matched 收集成功 ACK 的 `(peer_id, match_index)`。
+    fn collect_replication_results(
+        results: Vec<(NodeId, Result<AppendEntriesResponse, TransportError>)>,
+        majority: usize,
+    ) -> (usize, Vec<(NodeId, u64)>) {
         let mut ack_count = 1; // Leader 自己算一票
         let mut matched: Vec<(NodeId, u64)> = Vec::new();
         for (peer_id, resp) in results {
@@ -982,13 +1039,7 @@ impl ReplicationCoordinator {
             // 注：并行模式无提前返回优化（已全部发出），
             // 但若 Majority 级别，达到 majority 后即可释放等待者
         }
-
-        // 批量更新 match_index（来自 AppendEntriesResponse 精确值）
-        if !matched.is_empty() {
-            self.update_match_index_from_responses(matched);
-        }
-
-        Ok(ack_count)
+        (ack_count, matched)
     }
 
     /// 更新各 Follower 的 match_index
@@ -1106,25 +1157,13 @@ impl ReplicationCoordinator {
         // 1. prev_log_index == 0：Follower 空日志，视为匹配（Leader 从头开始重传）
         // 2. prev_log_index <= commit_index：已 commit 的条目 term 隐含匹配（Raft 保证已 commit 不可撤）
         // 3. prev_log_index > commit_index：必须查本地 term_for_index 与 request.prev_log_term 比较
-        let prev_ok = {
-            if request.prev_log_index == 0 {
-                true
-            } else if request.prev_log_index <= inner.commit_index {
-                true
-            } else if let Some(ref store) = self.log_store {
-                match store.lock().term_for_index(request.prev_log_index) {
-                    Some(local_term) => local_term == request.prev_log_term,
-                    None => false,
-                }
-            } else {
-                // 无 log_store（纯内存模式）：用 next_log_index 判定——
-                // next_log_index 是下一个预期 index，若 prev_log_index < next_log_index
-                // 说明该位置已被此前 AppendEntries 填充（内存模式按顺序 apply，
-                // 不保留 term 历史但保证 index 连续）。term 匹配性由 Leader 的
-                // current_term 保守保证（内存模式 batch 全用 current_term 构造）。
-                request.prev_log_index < inner.next_log_index
-            }
-        };
+        let prev_ok = Self::check_prev_log_match(
+            request.prev_log_index,
+            request.prev_log_term,
+            inner.commit_index,
+            inner.next_log_index,
+            &self.log_store,
+        );
 
         if term_changed {
             drop(inner);
@@ -1153,52 +1192,17 @@ impl ReplicationCoordinator {
             // P1-1: 截断分叉后缀——若本地已有相同 index 但不同 term 的条目，
             // 从该 index 起截断（Raft Log Matching Property）。
             // 不截断会导致日志分叉不被修复 + 双重 apply。
-            if let Some(ref store) = self.log_store {
-                for entry in &request.entries {
-                    if let Some(existing_term) = store.lock().term_for_index(entry.index) {
-                        if existing_term != entry.term {
-                            tracing::warn!(
-                                index = entry.index,
-                                local_term = existing_term,
-                                leader_term = entry.term,
-                                "日志分叉：截断从 index {} 开始的冲突条目", entry.index
-                            );
-                            if let Err(e) = store.lock().truncate(entry.index) {
-                                tracing::error!(error = %e, "截断分叉日志失败");
-                                // 🟠-17.9 修复：truncate 失败时拒绝本次 AppendEntries。
-                                // 原实现只 break 循环但继续 persist_entries+apply——新条目
-                                // 追加到未被截断的旧分叉后缀之上→日志破裂。
-                                return AppendEntriesResponse {
-                                    shard_id: request.shard_id,
-                                    term: self.inner.lock().current_term,
-                                    success: false,
-                                    match_index: 0,
-                                };
-                            }
-                            break; // truncate 已删掉该 index 及之后全部
-                        }
-                    }
-                }
+            // 截断失败（🟠-17.9）时拒绝本次 AppendEntries。
+            if let Some(resp) = self.truncate_divergent_entries(&request.entries, request.shard_id) {
+                return resp;
             }
 
             // Follower 先持久化完整 Raft 日志（含 WalEntry 数据），再 Apply
             // Follower 必须同步 fsync（Raft 持久化承诺）
             self.persist_entries(&request.entries, true);
 
-            for entry in &request.entries {
-                if let Err(e) = self.state_machine.apply(entry) {
-                    tracing::error!(
-                        error = %e,
-                        index = entry.index,
-                        "Follower Apply 失败"
-                    );
-                    return AppendEntriesResponse {
-                        shard_id: request.shard_id,
-                        term: self.inner.lock().current_term,
-                        success: false,
-                        match_index: 0,
-                    };
-                }
+            if let Some(resp) = self.apply_entries_on_follower(&request.entries, request.shard_id) {
+                return resp;
             }
             request.entries.last().map(|e| e.index).unwrap_or(request.prev_log_index)
         };
@@ -1222,6 +1226,106 @@ impl ReplicationCoordinator {
             term: self.inner.lock().current_term,
             success: true,
             match_index,
+        }
+    }
+
+    /// P1-1: 截断分叉后缀——若本地已有相同 index 但不同 term 的条目，
+    /// 从该 index 起截断（Raft Log Matching Property）。
+    ///
+    /// 截断失败（🟠-17.9）时返回 `Some(拒绝响应)`，调用方应直接 return；
+    /// 否则返回 `None`（继续 persist_entries + apply）。
+    fn truncate_divergent_entries(
+        &self,
+        entries: &[RaftLogEntry],
+        shard_id: u32,
+    ) -> Option<AppendEntriesResponse> {
+        let store = self.log_store.as_ref()?;
+        for entry in entries {
+            let existing_term = store.lock().term_for_index(entry.index);
+            if let Some(existing_term) = existing_term {
+                if existing_term != entry.term {
+                    tracing::warn!(
+                        index = entry.index,
+                        local_term = existing_term,
+                        leader_term = entry.term,
+                        "日志分叉：截断从 index {} 开始的冲突条目", entry.index
+                    );
+                    if let Err(e) = store.lock().truncate(entry.index) {
+                        tracing::error!(error = %e, "截断分叉日志失败");
+                        // 🟠-17.9 修复：truncate 失败时拒绝本次 AppendEntries。
+                        // 原实现只 break 循环但继续 persist_entries+apply——新条目
+                        // 追加到未被截断的旧分叉后缀之上→日志破裂。
+                        return Some(AppendEntriesResponse {
+                            shard_id,
+                            term: self.inner.lock().current_term,
+                            success: false,
+                            match_index: 0,
+                        });
+                    }
+                    break; // truncate 已删掉该 index 及之后全部
+                }
+            }
+        }
+        None
+    }
+
+    /// Follower 端顺序 Apply 一批条目。
+    ///
+    /// 任一条目 Apply 失败时返回 `Some(拒绝响应)`，调用方应直接 return；
+    /// 全部成功返回 `None`。
+    fn apply_entries_on_follower(
+        &self,
+        entries: &[RaftLogEntry],
+        shard_id: u32,
+    ) -> Option<AppendEntriesResponse> {
+        for entry in entries {
+            if let Err(e) = self.state_machine.apply(entry) {
+                tracing::error!(
+                    error = %e,
+                    index = entry.index,
+                    "Follower Apply 失败"
+                );
+                return Some(AppendEntriesResponse {
+                    shard_id,
+                    term: self.inner.lock().current_term,
+                    success: false,
+                    match_index: 0,
+                });
+            }
+        }
+        None
+    }
+
+    /// 🟠-3: prevLogIndex/prevLogTerm 一致性检查（纯函数，避免持锁嵌套）。
+    ///
+    /// 规则：
+    /// 1. prev_log_index == 0：Follower 空日志，视为匹配（Leader 从头开始重传）
+    /// 2. prev_log_index <= commit_index：已 commit 的条目 term 隐含匹配（Raft 保证已 commit 不可撤）
+    /// 3. prev_log_index > commit_index：查本地 term_for_index 与 prev_log_term 比较；
+    ///    无 log_store（纯内存模式）则用 next_log_index 判定（按顺序 apply 保证 index 连续）。
+    fn check_prev_log_match(
+        prev_log_index: u64,
+        prev_log_term: u64,
+        commit_index: u64,
+        next_log_index: u64,
+        log_store: &Option<Mutex<super::raft_log::RaftLogStore>>,
+    ) -> bool {
+        if prev_log_index == 0 {
+            true
+        } else if prev_log_index <= commit_index {
+            true
+        } else if let Some(store) = log_store {
+            match store.lock().term_for_index(prev_log_index) {
+                Some(local_term) => local_term == prev_log_term,
+                None => false,
+            }
+        } else {
+            // 无 log_store（纯内存模式）：用 next_log_index 判定——
+            // next_log_index 是下一个预期 index，若 prev_log_index < next_log_index
+            // 说明该位置已被此前 AppendEntries 填充（内存模式按顺序 apply，
+            // 不保留 term 历史但保证 index 连续）。term 匹配性由 Leader 的
+            // current_term 保守保证（内存模式 batch 全用 current_term 构造）。
+            prev_log_index < next_log_index
         }
     }
 

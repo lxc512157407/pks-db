@@ -375,48 +375,8 @@ impl<'a> CypherParser<'a> {
         self.skip_ws();
 
         match self.peek() {
-            Some('\'') | Some('"') => {
-                let quote = self.advance().unwrap();
-                let start = self.pos;
-                while let Some(ch) = self.peek() {
-                    if ch == quote {
-                        let s = self.input[start..self.pos].to_string();
-                        self.advance();
-                        return Ok(PropValue::Str(s));
-                    }
-                    self.advance();
-                }
-                Err("未闭合的字符串".to_string())
-            }
-            Some(ch) if ch.is_ascii_digit() || ch == '-' => {
-                let start = self.pos;
-                if ch == '-' {
-                    self.advance();
-                }
-                let mut has_dot = false;
-                while let Some(c) = self.peek() {
-                    if c.is_ascii_digit() {
-                        self.advance();
-                    } else if c == '.' && !has_dot {
-                        has_dot = true;
-                        self.advance();
-                    } else {
-                        break;
-                    }
-                }
-                let num_str = &self.input[start..self.pos];
-                if has_dot {
-                    let f: f64 = num_str
-                        .parse()
-                        .map_err(|_| format!("无效浮点数: {}", num_str))?;
-                    Ok(PropValue::Float(f))
-                } else {
-                    let i: i64 = num_str
-                        .parse()
-                        .map_err(|_| format!("无效整数: {}", num_str))?;
-                    Ok(PropValue::Int(i))
-                }
-            }
+            Some('\'') | Some('"') => self.parse_string_value(),
+            Some(ch) if ch.is_ascii_digit() || ch == '-' => self.parse_number_value(),
             _ => {
                 // 可能是 true/false
                 if self.match_keyword("true") {
@@ -428,6 +388,58 @@ impl<'a> CypherParser<'a> {
                 }
             }
         }
+    }
+
+    /// 解析带引号的字符串字面量（已由调用方 peek 确认首字符为引号）。
+    fn parse_string_value(&mut self) -> Result<PropValue, String> {
+        let quote = self.advance().unwrap();
+        let start = self.pos;
+        while let Some(ch) = self.peek() {
+            if ch == quote {
+                let s = self.input[start..self.pos].to_string();
+                self.advance();
+                return Ok(PropValue::Str(s));
+            }
+            self.advance();
+        }
+        Err("未闭合的字符串".to_string())
+    }
+
+    /// 解析数字字面量（整数或浮点）。调用方已确认首字符为数字或 '-'。
+    fn parse_number_value(&mut self) -> Result<PropValue, String> {
+        let start = self.pos;
+        if self.peek() == Some('-') {
+            self.advance();
+        }
+        let has_dot = self.consume_number_tail();
+        let num_str = &self.input[start..self.pos];
+        if has_dot {
+            let f: f64 = num_str
+                .parse()
+                .map_err(|_| format!("无效浮点数: {}", num_str))?;
+            Ok(PropValue::Float(f))
+        } else {
+            let i: i64 = num_str
+                .parse()
+                .map_err(|_| format!("无效整数: {}", num_str))?;
+            Ok(PropValue::Int(i))
+        }
+    }
+
+    /// 消费数字尾部的整数位与至多一个小数点，返回是否含小数点。
+    fn consume_number_tail(&mut self) -> bool {
+        let mut has_dot = false;
+        while let Some(c) = self.peek() {
+            if c.is_ascii_digit() {
+                self.advance();
+            } else if c == '.' && !has_dot {
+                has_dot = true;
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        has_dot
     }
 
     /// 解析标识符（字母/数字/下划线）

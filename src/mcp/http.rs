@@ -387,174 +387,14 @@ where
         ("GET", "/healthz") => Ok(k8s_healthz_response()),
         ("GET", "/readyz") => Ok(k8s_readyz_response(server)),
         // 三足鼎立架构：/mcp给AI Agent，/dsqp给机器，/sql给人类
-        ("OPTIONS", "/mcp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
-        ("POST", "/mcp") => {
-            // AI Agent端点 - MCP协议专用
-            if !check_auth(&req, api_key) {
-                record_access_log(
-                    &server.db.executor.audit_manager,
-                    &method,
-                    path,
-                    &agent_id,
-                    "auth_failed",
-                    client_addr,
-                );
-                return Ok(unauthorized_response());
-            }
-            record_access_log(
-                &server.db.executor.audit_manager,
-                &method,
-                path,
-                &agent_id,
-                "success",
-                client_addr,
-            );
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
-            http_mcp::handle_mcp_post(req, server, sessions).await
+        ("OPTIONS", "/mcp" | "/dsqp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
+        // 协议端点（/mcp、/dsqp、/sql、/dsqp/events/*）：鉴权+限流逻辑统一提取到下方辅助。
+        ("POST" | "GET" | "DELETE", "/mcp" | "/dsqp") => {
+            route_protocol_endpoints(req, server, sessions, api_key, limiter, client_addr, &agent_id).await
         }
-        ("OPTIONS", "/dsqp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
-        ("POST", "/dsqp") => {
-            // 机器/微服务端点 - DSQP直通
-            if !check_auth(&req, api_key) {
-                record_access_log(
-                    &server.db.executor.audit_manager,
-                    &method,
-                    path,
-                    &agent_id,
-                    "auth_failed",
-                    client_addr,
-                );
-                return Ok(unauthorized_response());
-            }
-            record_access_log(
-                &server.db.executor.audit_manager,
-                &method,
-                path,
-                &agent_id,
-                "success",
-                client_addr,
-            );
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
-            http_dsqp::handle_dsqp_post(req, server, sessions).await
-        }
-        ("GET", "/mcp") => {
-            if !check_auth(&req, api_key) {
-                record_access_log(
-                    &server.db.executor.audit_manager,
-                    &method,
-                    path,
-                    &agent_id,
-                    "auth_failed",
-                    client_addr,
-                );
-                return Ok(unauthorized_response());
-            }
-            record_access_log(
-                &server.db.executor.audit_manager,
-                &method,
-                path,
-                &agent_id,
-                "success",
-                client_addr,
-            );
-            http_mcp::handle_mcp_get_sse(req, sessions).await
-        }
-        ("DELETE", "/mcp") => {
-            if !check_auth(&req, api_key) {
-                record_access_log(
-                    &server.db.executor.audit_manager,
-                    &method,
-                    path,
-                    &agent_id,
-                    "auth_failed",
-                    client_addr,
-                );
-                return Ok(unauthorized_response());
-            }
-            record_access_log(
-                &server.db.executor.audit_manager,
-                &method,
-                path,
-                &agent_id,
-                "success",
-                client_addr,
-            );
-            http_mcp::handle_mcp_delete(req, sessions).await
-        }
-        ("GET", "/dsqp") => {
-            if !check_auth(&req, api_key) {
-                record_access_log(
-                    &server.db.executor.audit_manager,
-                    &method,
-                    path,
-                    &agent_id,
-                    "auth_failed",
-                    client_addr,
-                );
-                return Ok(unauthorized_response());
-            }
-            record_access_log(
-                &server.db.executor.audit_manager,
-                &method,
-                path,
-                &agent_id,
-                "success",
-                client_addr,
-            );
-            http_dsqp::handle_dsqp_get_sse(req, sessions).await
-        }
-        ("DELETE", "/dsqp") => {
-            if !check_auth(&req, api_key) {
-                record_access_log(
-                    &server.db.executor.audit_manager,
-                    &method,
-                    path,
-                    &agent_id,
-                    "auth_failed",
-                    client_addr,
-                );
-                return Ok(unauthorized_response());
-            }
-            record_access_log(
-                &server.db.executor.audit_manager,
-                &method,
-                path,
-                &agent_id,
-                "success",
-                client_addr,
-            );
-            http_dsqp::handle_dsqp_delete(req, sessions).await
-        }
-        // SQL 兼容插件端点（复用现有HTTP服务）
         #[cfg(feature = "sql-compat")]
         ("POST", "/sql") => {
-            if !check_auth(&req, api_key) {
-                record_access_log(
-                    &server.db.executor.audit_manager,
-                    &method,
-                    path,
-                    &agent_id,
-                    "auth_failed",
-                    client_addr,
-                );
-                return Ok(unauthorized_response());
-            }
-            record_access_log(
-                &server.db.executor.audit_manager,
-                &method,
-                path,
-                &agent_id,
-                "success",
-                client_addr,
-            );
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
-            http_sql::handle_sql_post_internal(req, server).await
+            route_protocol_endpoints(req, server, sessions, api_key, limiter, client_addr, &agent_id).await
         }
         // DSQP 规范：SSE 推送订阅端点 /dsqp/events/:subscription_id
         ("GET", path) if path.starts_with("/dsqp/events/") => {
@@ -563,351 +403,322 @@ where
             }
             http_dsqp::handle_sse_events(req, server).await
         }
-
         // ============================================
         // Admin API for Dashboard (/api/*)
         // 只暴露 DSQP 无法覆盖的聚合只读端点
         // ============================================
-        ("GET", "/api/info") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::system::handle_info(server)
-        }
-        ("GET", "/api/health") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::system::handle_health(server)
-        }
-        ("GET", "/api/metrics") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::system::handle_metrics(server)
-        }
-        ("GET", "/api/cache/advice") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::system::handle_cache_advice(server)
-        }
         ("GET", "/metrics") => {
             // Prometheus 原生抓取端口（免 auth，K8s scraper 直接访问）
             admin::system::handle_metrics(server)
         }
-        ("GET", "/api/config") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::config::handle_get_config(server)
+        ("GET" | "POST" | "PUT" | "DELETE", path) if path.starts_with("/api/") => {
+            route_admin_api(req, server, api_key, limiter, client_addr).await
         }
-        ("PUT", "/api/config") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
+
+        _ => Ok(not_found_response()),
+    }
+}
+
+/// 协议端点路由（/mcp、/dsqp、/sql）。
+///
+/// 从 [`handle_request`] 提取：这些端点共享 auth（含访问记录）+ 部分需 rate-limit 的模式，
+/// 单独成函数以控制主路由的认知复杂度。鉴权失败记录 auth_failed 并返回 401。
+/// `method`/`path` 由 `req` 在函数内重新派生（避免借用在跨 await 点存活）。
+#[allow(clippy::too_many_arguments)]
+async fn route_protocol_endpoints<B>(
+    req: Request<B>,
+    server: &McpServer,
+    sessions: &SessionManager,
+    api_key: &Option<String>,
+    limiter: &RateLimiter,
+    client_addr: &str,
+    agent_id: &str,
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: http_body_util::BodyExt + Send + Unpin,
+    B::Error: std::fmt::Display,
+{
+    // 统一鉴权（含 success/auth_failed 访问记录）
+    let method = req.method().clone();
+    let path = req.uri().path();
+    if let Some(resp) = auth_check_or_unauthorized(
+        &req, api_key, server, &method, path, agent_id, client_addr,
+    ) {
+        return Ok(resp);
+    }
+    match (method.as_str(), path) {
+        ("POST", "/mcp") => {
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
             }
-            admin::config::handle_put_config(req, server).await
+            http_mcp::handle_mcp_post(req, server, sessions).await
         }
-        ("POST", "/api/config/reload") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
+        ("POST", "/dsqp") => {
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
             }
-            admin::config::handle_reload_config(server)
+            http_dsqp::handle_dsqp_post(req, server, sessions).await
         }
+        ("GET", "/mcp") => http_mcp::handle_mcp_get_sse(req, sessions).await,
+        ("DELETE", "/mcp") => http_mcp::handle_mcp_delete(req, sessions).await,
+        ("GET", "/dsqp") => http_dsqp::handle_dsqp_get_sse(req, sessions).await,
+        ("DELETE", "/dsqp") => http_dsqp::handle_dsqp_delete(req, sessions).await,
+        // SQL 兼容插件端点（复用现有HTTP服务）
+        #[cfg(feature = "sql-compat")]
+        ("POST", "/sql") => {
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
+            }
+            http_sql::handle_sql_post_internal(req, server).await
+        }
+        _ => Ok(not_found_response()),
+    }
+}
+
+/// 协议端点（/mcp、/dsqp、/sql）的统一鉴权：失败则记录 auth_failed 并返回 401 响应。
+///
+/// 返回 `Some(401响应)` 表示拒绝（调用方直接返回）；返回 `None` 表示放行（并已记 success）。
+fn auth_check_or_unauthorized<B>(
+    req: &Request<B>,
+    api_key: &Option<String>,
+    server: &McpServer,
+    method: &Method,
+    path: &str,
+    agent_id: &str,
+    client_addr: &str,
+) -> Option<Response<Full<Bytes>>>
+where
+    B: http_body_util::BodyExt + Send + Unpin,
+{
+    if !check_auth(req, api_key) {
+        record_access_log(
+            &server.db.executor.audit_manager,
+            method,
+            path,
+            agent_id,
+            "auth_failed",
+            client_addr,
+        );
+        return Some(unauthorized_response());
+    }
+    record_access_log(
+        &server.db.executor.audit_manager,
+        method,
+        path,
+        agent_id,
+        "success",
+        client_addr,
+    );
+    None
+}
+
+/// Admin API 路由（`/api/*`）。所有端点统一要求鉴权（无免 auth 的 `/api/*` 端点）。
+///
+/// 鉴权在入口统一完成（`/api/*` 全部需要 auth）；rate-limit 仅对写密集/计算密集端点施加。
+/// `method` 与 `path` 由调用方上层 match 的 guard（`path.starts_with("/api/")`）保证，
+/// 此处从已移动的 `req` 重新派生（避免借用在跨 await 点存活）。
+async fn route_admin_api<B>(
+    req: Request<B>,
+    server: &McpServer,
+    api_key: &Option<String>,
+    limiter: &RateLimiter,
+    client_addr: &str,
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: http_body_util::BodyExt + Send + Unpin,
+    B::Error: std::fmt::Display,
+{
+    // /api/* 端点统一鉴权（无免 auth 端点；Prometheus 的免 auth /metrics 已在上层分流）
+    if !check_auth(&req, api_key) {
+        return Ok(unauthorized_response());
+    }
+
+    let method = req.method().clone();
+    let path = req.uri().path();
+    match (method.as_str(), path) {
+        ("GET", "/api/info") => admin::system::handle_info(server),
+        ("GET", "/api/health") => admin::system::handle_health(server),
+        ("GET", "/api/metrics") => admin::system::handle_metrics(server),
+        ("GET", "/api/cache/advice") => admin::system::handle_cache_advice(server),
+        ("GET", "/api/config") => admin::config::handle_get_config(server),
+        ("PUT", "/api/config") => admin::config::handle_put_config(req, server).await,
+        ("POST", "/api/config/reload") => admin::config::handle_reload_config(server),
         // GPU 加速
-        ("GET", "/api/gpu") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::gpu::handle_gpu_info()
-        }
-        ("PUT", "/api/gpu/thresholds") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::gpu::handle_set_thresholds(req).await
-        }
+        ("GET", "/api/gpu") => admin::gpu::handle_gpu_info(),
+        ("PUT", "/api/gpu/thresholds") => admin::gpu::handle_set_thresholds(req).await,
         // 国密
         ("GET", "/api/crypto") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
             #[cfg(feature = "crypto-gm")]
-            {
-                admin::crypto::handle_crypto_info()
-            }
+            { admin::crypto::handle_crypto_info() }
             #[cfg(not(feature = "crypto-gm"))]
-            {
-                Ok(not_found_response())
-            }
-        }
-        ("POST", "/api/crypto/sm3") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
-            #[cfg(feature = "crypto-gm")]
-            {
-                admin::crypto::handle_sm3(req).await
-            }
-            #[cfg(not(feature = "crypto-gm"))]
-            {
-                Ok(not_found_response())
-            }
-        }
-        ("POST", "/api/crypto/sm4") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
-            #[cfg(feature = "crypto-gm")]
-            {
-                admin::crypto::handle_sm4(req).await
-            }
-            #[cfg(not(feature = "crypto-gm"))]
-            {
-                Ok(not_found_response())
-            }
-        }
-        ("POST", "/api/crypto/sm2") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
-            #[cfg(feature = "crypto-gm")]
-            {
-                admin::crypto::handle_sm2(req).await
-            }
-            #[cfg(not(feature = "crypto-gm"))]
-            {
-                Ok(not_found_response())
-            }
+            { Ok(not_found_response()) }
         }
         ("GET", "/api/crypto/sm9") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
             #[cfg(feature = "crypto-gm")]
-            {
-                admin::crypto::handle_sm9_info()
-            }
+            { admin::crypto::handle_sm9_info() }
             #[cfg(not(feature = "crypto-gm"))]
-            {
-                Ok(not_found_response())
-            }
+            { Ok(not_found_response()) }
         }
         // ============================================
         // 集群管理 API
-        ("GET", "/api/cluster") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::cluster::handle_cluster_info(server)
-        }
-        ("GET", "/api/cluster/nodes") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::cluster::handle_cluster_nodes(server)
-        }
-        ("POST", "/api/cluster/scale") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::cluster::handle_cluster_scale(req, server).await
-        }
-        ("POST", "/api/cluster/drain") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::cluster::handle_cluster_drain(req, server).await
-        }
-        ("POST", "/api/cluster/backup") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::cluster::handle_cluster_backup(req, server).await
-        }
-        ("POST", "/api/cluster/restore") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::cluster::handle_cluster_restore(req, server).await
-        }
+        ("GET", "/api/cluster") => admin::cluster::handle_cluster_info(server),
+        ("GET", "/api/cluster/nodes") => admin::cluster::handle_cluster_nodes(server),
+        ("POST", "/api/cluster/scale") => admin::cluster::handle_cluster_scale(req, server).await,
+        ("POST", "/api/cluster/drain") => admin::cluster::handle_cluster_drain(req, server).await,
+        ("POST", "/api/cluster/backup") => admin::cluster::handle_cluster_backup(req, server).await,
+        ("POST", "/api/cluster/restore") => admin::cluster::handle_cluster_restore(req, server).await,
         // ============================================
         // 集群 / TransQL
         ("GET", "/api/transql") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
             #[cfg(feature = "vector-search")]
-            {
-                admin::transql::handle_transql_info(server)
-            }
+            { admin::transql::handle_transql_info(server) }
             #[cfg(not(feature = "vector-search"))]
-            {
-                Ok(not_found_response())
-            }
+            { Ok(not_found_response()) }
         }
+        // ============================================
+        _ => route_admin_api_ext(req, server, limiter, client_addr).await,
+    }
+}
+
+/// Admin API 的 feature-gated 扩展端点（rate-limited 国密 + datafusion/object-store 端点）。
+///
+/// 拆出以控制 [`route_admin_api`] 的认知复杂度。这些端点要么需要 rate-limit，要么由
+/// 非 default 的 feature 门控（default 构建下本函数体几乎为空）。`method`/`path`
+/// 由 `req` 在函数内重新派生（避免借用在跨 await 点存活）。
+async fn route_admin_api_ext<B>(
+    req: Request<B>,
+    server: &McpServer,
+    limiter: &RateLimiter,
+    client_addr: &str,
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: http_body_util::BodyExt + Send + Unpin,
+    B::Error: std::fmt::Display,
+{
+    // 国密 SM3/SM4/SM2（crypto-gm 开启才编译；需 rate-limit）
+    #[cfg(feature = "crypto-gm")]
+    {
+        let method = req.method().clone();
+        let path = req.uri().path();
+        match (method.as_str(), path) {
+            ("POST", "/api/crypto/sm3") => {
+                return rate_limited_or(limiter, client_addr, || admin::crypto::handle_sm3(req)).await;
+            }
+            ("POST", "/api/crypto/sm4") => {
+                return rate_limited_or(limiter, client_addr, || admin::crypto::handle_sm4(req)).await;
+            }
+            ("POST", "/api/crypto/sm2") => {
+                return rate_limited_or(limiter, client_addr, || admin::crypto::handle_sm2(req)).await;
+            }
+            _ => {}
+        }
+    }
+    // 非 crypto 的 feature-gated 端点
+    route_admin_api_feature_gated(req, server, limiter, client_addr).await
+}
+
+/// rate-limit 门控的异步端点：先检查限流（未过返回 429），通过则执行 `f`。
+async fn rate_limited_or<F, Fut>(
+    limiter: &RateLimiter,
+    client_addr: &str,
+    f: F,
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<Response<Full<Bytes>>, hyper::Error>>,
+{
+    if !limiter.check(client_addr) {
+        return Ok(rate_limited_response());
+    }
+    f().await
+}
+
+/// datafusion-integration / object-store 门控的 `/api/*` 端点。
+///
+/// 单独成函数：default 构建下整个函数体被 cfg 清空（仅剩 fallback），不贡献复杂度。
+async fn route_admin_api_feature_gated<B>(
+    req: Request<B>,
+    server: &McpServer,
+    limiter: &RateLimiter,
+    client_addr: &str,
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: http_body_util::BodyExt + Send + Unpin,
+    B::Error: std::fmt::Display,
+{
+    // rate-limit 仅对写/计算密集端点施加（限流检查在各自分支内）
+    let _ = limiter;
+    let _ = client_addr;
+    let method = req.method();
+    let path = req.uri().path();
+    match (method.as_str(), path) {
         // ============================================
         // 数据导入（Phase 2-3，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/import/upload") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_import_upload(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/import/preview") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_import_preview(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/import/execute") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_import_execute(req, server).await
         }
         // 数据导出（Phase 2，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
-        ("GET", "/api/export/table") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::export::handle_export_table(req, server).await
-        }
+        ("GET", "/api/export/table") => admin::export::handle_export_table(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("POST", "/api/export/query") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::export::handle_export_query(req, server).await
-        }
+        ("POST", "/api/export/query") => admin::export::handle_export_query(req, server).await,
         // ============================================
-        // 迁移后验证 API（Plan3 六，需 datafusion-integration feature）
+        // 迁移后验证 / 执行 / 回滚（Plan3，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/migration/verify") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::migration::handle_migration_verify(req, server).await
         }
-        // 异步迁移执行（Plan3 五，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/migration/execute") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::migration::handle_migration_execute(req, server).await
         }
         // 迁移调度规则 API（Plan3 七，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
-        ("POST", "/api/migration/schedules") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::migration::handle_schedule_create(req, server).await
-        }
+        ("POST", "/api/migration/schedules") => admin::migration::handle_schedule_create(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("GET", "/api/migration/schedules") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::migration::handle_schedule_list(req, server).await
-        }
+        ("GET", "/api/migration/schedules") => admin::migration::handle_schedule_list(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("DELETE", "/api/migration/schedules") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::migration::handle_schedule_delete(req, server).await
-        }
+        ("DELETE", "/api/migration/schedules") => admin::migration::handle_schedule_delete(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("PUT", "/api/migration/schedules") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::migration::handle_schedule_update(req, server).await
-        }
+        ("PUT", "/api/migration/schedules") => admin::migration::handle_schedule_update(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("POST", "/api/migration/schedules/trigger") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::migration::handle_schedule_trigger(req, server).await
-        }
+        ("POST", "/api/migration/schedules/trigger") => admin::migration::handle_schedule_trigger(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("GET", "/api/migration/versions") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::migration::handle_versions_list(req, server).await
-        }
+        ("GET", "/api/migration/versions") => admin::migration::handle_versions_list(req, server).await,
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/migration/versions/rollback") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::migration::handle_version_rollback(req, server).await
         }
         // ============================================
         // 冷层块备份 API（需 object-store feature）
         #[cfg(feature = "object-store")]
         ("POST", "/api/backup/table") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::backup::handle_backup_table(req, server).await
         }
         #[cfg(feature = "object-store")]
         ("POST", "/api/backup/all") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::backup::handle_backup_all(req, server).await
         }
         #[cfg(feature = "object-store")]
         ("POST", "/api/restore/table") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::backup::handle_restore_table(req, server).await
         }
         // ============================================
@@ -916,170 +727,74 @@ where
         // 故这 4 个路由与模块 cfg 对齐；单独开 sql-compat 时这些端点不编译。
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/foreign/localize") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_foreign_localize(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/foreign/copy") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_foreign_copy(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/foreign/query") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_foreign_query(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        ("GET", "/api/foreign/stats") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::import::handle_foreign_stats(req, server).await
-        }
+        ("GET", "/api/foreign/stats") => admin::import::handle_foreign_stats(req, server).await,
         // 外部数据源注册/注销/测试/更新（Phase 3-4 增强）
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/foreign/register") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_foreign_register(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/foreign/unregister") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_foreign_unregister(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/foreign/test") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_foreign_test(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
         ("PUT", "/api/foreign/register") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_foreign_update(req, server).await
         }
         // ============================================
         // 映射模板 API（Phase 2-5，需 datafusion-integration feature）
         #[cfg(feature = "datafusion-integration")]
-        ("POST", "/api/mapping/templates/save") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::import::handle_template_save(req, server).await
-        }
+        ("POST", "/api/mapping/templates/save") => admin::import::handle_template_save(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("GET", "/api/mapping/templates") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::import::handle_template_list(req, server).await
-        }
+        ("GET", "/api/mapping/templates") => admin::import::handle_template_list(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("GET", "/api/mapping/templates/load") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::import::handle_template_load(req, server).await
-        }
+        ("GET", "/api/mapping/templates/load") => admin::import::handle_template_load(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("DELETE", "/api/mapping/templates/delete") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::import::handle_template_delete(req, server).await
-        }
+        ("DELETE", "/api/mapping/templates/delete") => admin::import::handle_template_delete(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("POST", "/api/mapping/templates/use") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::import::handle_template_use(req, server).await
-        }
+        ("POST", "/api/mapping/templates/use") => admin::import::handle_template_use(req, server).await,
         // 迁移任务管理（Plan3 五）
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/migration/tasks/create") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_task_create(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        ("GET", "/api/migration/tasks") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::import::handle_task_list(req, server).await
-        }
+        ("GET", "/api/migration/tasks") => admin::import::handle_task_list(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("GET", "/api/migration/tasks/detail") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::import::handle_task_detail(req, server).await
-        }
+        ("GET", "/api/migration/tasks/detail") => admin::import::handle_task_detail(req, server).await,
         #[cfg(feature = "datafusion-integration")]
         ("POST", "/api/migration/tasks/status") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            if !limiter.check(client_addr) {
-                return Ok(rate_limited_response());
-            }
+            if !limiter.check(client_addr) { return Ok(rate_limited_response()); }
             admin::import::handle_task_status(req, server).await
         }
         #[cfg(feature = "datafusion-integration")]
-        ("DELETE", "/api/migration/tasks/delete") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::import::handle_task_delete(req, server).await
-        }
+        ("DELETE", "/api/migration/tasks/delete") => admin::import::handle_task_delete(req, server).await,
         #[cfg(feature = "datafusion-integration")]
-        ("GET", "/api/audit") => {
-            if !check_auth(&req, api_key) {
-                return Ok(unauthorized_response());
-            }
-            admin::import::handle_audit_list(req, server).await
-        }
+        ("GET", "/api/audit") => admin::import::handle_audit_list(req, server).await,
         // ============================================
-
         _ => Ok(not_found_response()),
     }
 }
@@ -1286,36 +1001,46 @@ fn handle_2pc_rpc(server: &McpServer, body_str: &str) -> Option<serde_json::Valu
     };
 
     let op = v.get("operation")?.as_str()?;
-    // 通过 PksDb.storage() 拿到顶层 StorageBackend（分布式模式下即 RemoteShardBackend），
-    // 它已委托 begin/commit/rollback 到本地 backend。
-    let storage = server.db.storage();
-
     match op {
-        "_2pc_prepare" => {
-            let txn_id = v.get("txn_id")?.as_str()?.to_string();
-            match storage.begin(&txn_id) {
-                Ok(_) => Some(json!({"vote": "ack"})),
-                Err(e) => {
-                    tracing::warn!(txn_id = %txn_id, error = %e, "2PC prepare 失败");
-                    Some(json!({"vote": "nack"}))
-                }
-            }
-        }
-        "_2pc_commit" => {
-            let txn_id = v.get("txn_id")?.as_str()?.to_string();
-            match storage.commit(&txn_id) {
-                Ok(()) => Some(json!({})),
-                Err(e) => Some(json!({"error": e.to_string()})),
-            }
-        }
-        "_2pc_rollback" => {
-            let txn_id = v.get("txn_id")?.as_str()?.to_string();
-            match storage.rollback(&txn_id) {
-                Ok(()) => Some(json!({})),
-                Err(e) => Some(json!({"error": e.to_string()})),
-            }
-        }
+        "_2pc_prepare" => two_pc_prepare(server, &v),
+        "_2pc_commit" => two_pc_commit(server, &v),
+        "_2pc_rollback" => two_pc_rollback(server, &v),
         _ => None,
+    }
+}
+
+// 通过 PksDb.storage() 拿到顶层 StorageBackend（分布式模式下即 RemoteShardBackend），
+// 它已委托 begin/commit/rollback 到本地 backend。下列三个处理器各自取一次 storage。
+#[cfg(feature = "distributed")]
+fn two_pc_prepare(server: &McpServer, v: &serde_json::Value) -> Option<serde_json::Value> {
+    let txn_id = v.get("txn_id")?.as_str()?.to_string();
+    let storage = server.db.storage();
+    match storage.begin(&txn_id) {
+        Ok(_) => Some(json!({"vote": "ack"})),
+        Err(e) => {
+            tracing::warn!(txn_id = %txn_id, error = %e, "2PC prepare 失败");
+            Some(json!({"vote": "nack"}))
+        }
+    }
+}
+
+#[cfg(feature = "distributed")]
+fn two_pc_commit(server: &McpServer, v: &serde_json::Value) -> Option<serde_json::Value> {
+    let txn_id = v.get("txn_id")?.as_str()?.to_string();
+    let storage = server.db.storage();
+    match storage.commit(&txn_id) {
+        Ok(()) => Some(json!({})),
+        Err(e) => Some(json!({"error": e.to_string()})),
+    }
+}
+
+#[cfg(feature = "distributed")]
+fn two_pc_rollback(server: &McpServer, v: &serde_json::Value) -> Option<serde_json::Value> {
+    let txn_id = v.get("txn_id")?.as_str()?.to_string();
+    let storage = server.db.storage();
+    match storage.rollback(&txn_id) {
+        Ok(()) => Some(json!({})),
+        Err(e) => Some(json!({"error": e.to_string()})),
     }
 }
 

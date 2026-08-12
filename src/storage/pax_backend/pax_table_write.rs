@@ -52,6 +52,14 @@ enum ColKind {
     Str,
 }
 
+/// 列累加器：在 build_block_from_raw 的单遍扫描中按列收集 typed buffer + min/max
+enum ColAcc {
+    I64(Vec<i64>, i64, i64),
+    F64(Vec<f64>, f64, f64),
+    Bool(Vec<bool>),
+    Str(VarLenBuffer),
+}
+
 impl ColKind {
     /// 从 schema 的 FieldType 推断（零扫描，直接 match）
     #[inline]
@@ -79,6 +87,206 @@ impl ColKind {
             _ => ColKind::I64,
         }
     }
+}
+
+// ========================================================================
+// Vec<Value> → typed buffer 列构建器（schema 驱动，零 ColumnValue 中转）
+// ========================================================================
+
+/// 单列构建分发：按 schema 推断的 ColKind 调用对应 typed 构建器（零推断一遍扫描）。
+fn build_value_column(
+    rows: &[(i64, Vec<Value>)],
+    col_idx: usize,
+    field_name: &str,
+    field_types: &[FieldType],
+    bloom: &mut FieldBloomFilters,
+    null_bitmap: &mut [bool],
+) -> TypedColumn {
+    let kind = if col_idx < field_types.len() {
+        ColKind::from_field_type(&field_types[col_idx])
+    } else {
+        ColKind::I64
+    };
+    match kind {
+        ColKind::I64 => build_i64_value_column(rows, col_idx, null_bitmap),
+        ColKind::F64 => build_f64_value_column(rows, col_idx, null_bitmap),
+        ColKind::Bool => build_bool_value_column(rows, col_idx, null_bitmap),
+        ColKind::Str => build_str_value_column(rows, col_idx, field_name, bloom, null_bitmap),
+    }
+}
+
+/// I64 列：Number→i64，String→parse，Bool→0/1，Null/缺省置 0 并标 null。
+fn build_i64_value_column(
+    rows: &[(i64, Vec<Value>)],
+    col_idx: usize,
+    null_bitmap: &mut [bool],
+) -> TypedColumn {
+    let mut buf = Vec::with_capacity(rows.len());
+    for (i, (_, values)) in rows.iter().enumerate() {
+        match values.get(col_idx) {
+            Some(Value::Number(n)) => buf.push(n.as_i64().unwrap_or(0)),
+            Some(Value::Null) | None => {
+                null_bitmap[i] = true;
+                buf.push(0);
+            }
+            Some(Value::String(s)) => buf.push(s.parse::<i64>().unwrap_or(0)),
+            Some(Value::Bool(b)) => buf.push(if *b { 1 } else { 0 }),
+            _ => buf.push(0),
+        }
+    }
+    TypedColumn::I64(buf)
+}
+
+/// F64 列：Number→f64，String→parse，Bool→0.0/1.0，Null/缺省置 0.0 并标 null。
+fn build_f64_value_column(
+    rows: &[(i64, Vec<Value>)],
+    col_idx: usize,
+    null_bitmap: &mut [bool],
+) -> TypedColumn {
+    let mut buf = Vec::with_capacity(rows.len());
+    for (i, (_, values)) in rows.iter().enumerate() {
+        match values.get(col_idx) {
+            Some(Value::Number(n)) => buf.push(n.as_f64().unwrap_or(0.0)),
+            Some(Value::Null) | None => {
+                null_bitmap[i] = true;
+                buf.push(0.0);
+            }
+            Some(Value::String(s)) => buf.push(s.parse::<f64>().unwrap_or(0.0)),
+            Some(Value::Bool(b)) => buf.push(if *b { 1.0 } else { 0.0 }),
+            _ => buf.push(0.0),
+        }
+    }
+    TypedColumn::F64(buf)
+}
+
+/// Bool 列：Bool→bool，Number→!=0，String→"true"/"1"，Null/缺省置 false 并标 null。
+fn build_bool_value_column(
+    rows: &[(i64, Vec<Value>)],
+    col_idx: usize,
+    null_bitmap: &mut [bool],
+) -> TypedColumn {
+    let mut buf = Vec::with_capacity(rows.len());
+    for (i, (_, values)) in rows.iter().enumerate() {
+        match values.get(col_idx) {
+            Some(Value::Bool(b)) => buf.push(*b),
+            Some(Value::Null) | None => {
+                null_bitmap[i] = true;
+                buf.push(false);
+            }
+            Some(Value::Number(n)) => buf.push(n.as_i64().map(|x| x != 0).unwrap_or(false)),
+            Some(Value::String(s)) => buf.push(s == "true" || s == "1"),
+            _ => buf.push(false),
+        }
+    }
+    TypedColumn::Bool(buf)
+}
+
+/// Str 列：写入 VarLenBuffer + bloom 过滤器，Null/缺省标 null 并写空字节。
+fn build_str_value_column(
+    rows: &[(i64, Vec<Value>)],
+    col_idx: usize,
+    field_name: &str,
+    bloom: &mut FieldBloomFilters,
+    null_bitmap: &mut [bool],
+) -> TypedColumn {
+    let mut buf = VarLenBuffer::with_capacity(rows.len());
+    let bf = bloom.get_or_create(field_name, rows.len() as u32);
+    for (i, (_, values)) in rows.iter().enumerate() {
+        match values.get(col_idx) {
+            Some(Value::String(s)) => {
+                bf.insert_str(s);
+                buf.push_string(s.clone());
+            }
+            Some(Value::Number(n)) => {
+                let s = n.to_string();
+                bf.insert_str(&s);
+                buf.push_string(s);
+            }
+            Some(Value::Bool(b)) => {
+                let s = b.to_string();
+                bf.insert_str(&s);
+                buf.push_string(s);
+            }
+            Some(Value::Null) | None => {
+                null_bitmap[i] = true;
+                buf.push(&[]);
+            }
+            Some(other) => {
+                let s = other.to_string();
+                bf.insert_str(&s);
+                buf.push_string(s);
+            }
+        }
+    }
+    TypedColumn::Str(buf)
+}
+
+// ========================================================================
+// TypedColumnSlice → typed buffer 列构建器（零 CompactValue，纯 memcpy + min/max）
+// ========================================================================
+
+/// I64 列 fuse 构建：memcpy + 单遍 min/max；非空时附 zone_map。
+fn build_typed_i64_column(data: &[i64]) -> (TypedColumn, Option<ZoneMap>) {
+    let mut buf = Vec::with_capacity(data.len());
+    let mut min_v = i64::MAX;
+    let mut max_v = i64::MIN;
+    for &x in data {
+        buf.push(x);
+        if x < min_v { min_v = x; }
+        if x > max_v { max_v = x; }
+    }
+    let zone_map = if data.is_empty() {
+        None
+    } else {
+        Some(ZoneMap {
+            min: ColumnValue::I64(min_v),
+            max: ColumnValue::I64(max_v),
+            null_count: 0,
+            distinct_count: 0,
+        })
+    };
+    (TypedColumn::I64(buf), zone_map)
+}
+
+/// F64 列 fuse 构建：memcpy + 单遍 min/max；非空时附 zone_map。
+fn build_typed_f64_column(data: &[f64]) -> (TypedColumn, Option<ZoneMap>) {
+    let mut buf = Vec::with_capacity(data.len());
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    for &x in data {
+        buf.push(x);
+        if x < min_v { min_v = x; }
+        if x > max_v { max_v = x; }
+    }
+    let zone_map = if data.is_empty() {
+        None
+    } else {
+        Some(ZoneMap {
+            min: ColumnValue::F64(min_v),
+            max: ColumnValue::F64(max_v),
+            null_count: 0,
+            distinct_count: 0,
+        })
+    };
+    (TypedColumn::F64(buf), zone_map)
+}
+
+/// Str 列构建：写入 VarLenBuffer + bloom 过滤器。
+fn build_typed_str_column(
+    data: &[&str],
+    field_names: &[String],
+    col_idx: usize,
+    num_rows: usize,
+    bloom: &mut FieldBloomFilters,
+) -> TypedColumn {
+    let mut buf = VarLenBuffer::with_capacity(num_rows);
+    let field_name = field_names.get(col_idx).map(|s| s.as_str()).unwrap_or("");
+    let bf = bloom.get_or_create(field_name, num_rows as u32);
+    for &s in data {
+        bf.insert_str(s);
+        buf.push(s.as_bytes());
+    }
+    TypedColumn::Str(buf)
 }
 
 impl super::PaxTable {
@@ -118,99 +326,17 @@ impl super::PaxTable {
         let mut bloom = FieldBloomFilters::new();
 
         for (col_idx, field_name) in field_names.iter().enumerate() {
+            let mut null_bitmap = vec![false; num_rows];
+            let data = build_value_column(
+                rows,
+                col_idx,
+                field_name,
+                field_types,
+                &mut bloom,
+                &mut null_bitmap,
+            );
             let col = &mut block.columns[col_idx];
             col.row_count = num_rows;
-            let mut null_bitmap = vec![false; num_rows];
-
-            let kind = if col_idx < field_types.len() {
-                ColKind::from_field_type(&field_types[col_idx])
-            } else {
-                ColKind::I64
-            };
-
-            let data = match kind {
-                ColKind::I64 => {
-                    let mut buf = Vec::with_capacity(num_rows);
-                    for (i, (_, values)) in rows.iter().enumerate() {
-                        match values.get(col_idx) {
-                            Some(Value::Number(n)) => buf.push(n.as_i64().unwrap_or(0)),
-                            Some(Value::Null) | None => {
-                                null_bitmap[i] = true;
-                                buf.push(0);
-                            }
-                            Some(Value::String(s)) => buf.push(s.parse::<i64>().unwrap_or(0)),
-                            Some(Value::Bool(b)) => buf.push(if *b { 1 } else { 0 }),
-                            _ => buf.push(0),
-                        }
-                    }
-                    TypedColumn::I64(buf)
-                }
-                ColKind::F64 => {
-                    let mut buf = Vec::with_capacity(num_rows);
-                    for (i, (_, values)) in rows.iter().enumerate() {
-                        match values.get(col_idx) {
-                            Some(Value::Number(n)) => buf.push(n.as_f64().unwrap_or(0.0)),
-                            Some(Value::Null) | None => {
-                                null_bitmap[i] = true;
-                                buf.push(0.0);
-                            }
-                            Some(Value::String(s)) => buf.push(s.parse::<f64>().unwrap_or(0.0)),
-                            Some(Value::Bool(b)) => buf.push(if *b { 1.0 } else { 0.0 }),
-                            _ => buf.push(0.0),
-                        }
-                    }
-                    TypedColumn::F64(buf)
-                }
-                ColKind::Bool => {
-                    let mut buf = Vec::with_capacity(num_rows);
-                    for (i, (_, values)) in rows.iter().enumerate() {
-                        match values.get(col_idx) {
-                            Some(Value::Bool(b)) => buf.push(*b),
-                            Some(Value::Null) | None => {
-                                null_bitmap[i] = true;
-                                buf.push(false);
-                            }
-                            Some(Value::Number(n)) => buf.push(n.as_i64().map(|x| x != 0).unwrap_or(false)),
-                            Some(Value::String(s)) => buf.push(s == "true" || s == "1"),
-                            _ => buf.push(false),
-                        }
-                    }
-                    TypedColumn::Bool(buf)
-                }
-                ColKind::Str => {
-                    let mut buf = VarLenBuffer::with_capacity(num_rows);
-                    let bf = bloom.get_or_create(field_name, num_rows as u32);
-                    for (i, (_, values)) in rows.iter().enumerate() {
-                        match values.get(col_idx) {
-                            Some(Value::String(s)) => {
-                                bf.insert_str(s);
-                                buf.push_string(s.clone());
-                            }
-                            Some(Value::Number(n)) => {
-                                let s = n.to_string();
-                                bf.insert_str(&s);
-                                buf.push_string(s);
-                            }
-                            Some(Value::Bool(b)) => {
-                                let s = b.to_string();
-                                bf.insert_str(&s);
-                                buf.push_string(s);
-                            }
-                            Some(Value::Null) | None => {
-                                null_bitmap[i] = true;
-                                buf.push(&[]);
-                            }
-                            Some(other) => {
-                                let s = other.to_string();
-                                bf.insert_str(&s);
-                                buf.push_string(s);
-                            }
-                        }
-                    }
-                    TypedColumn::Str(buf)
-                }
-            };
-
             col.data = data;
             col.null_bitmap = null_bitmap;
             col.compute_zone_map();
@@ -286,202 +412,10 @@ impl super::PaxTable {
             // B2: schema 保证 col_idx 合法，用 get_unchecked 跳过 bounds check
             let mut null_count = 0usize;
             let (data, zone_min, zone_max) = match kind {
-                ColKind::Str => {
-                    let mut buf = VarLenBuffer::with_capacity(n);
-                    let bf = bloom.get_or_create(field_name, num_rows as u32);
-                    for (i, (_, cvs)) in rows.iter().enumerate() {
-                        let slice = cvs.as_ref();
-                        let cv = if col_idx < slice.len() { unsafe { slice.get_unchecked(col_idx) } } else { &CompactValue::Null };
-                        match cv {
-                            CompactValue::String(s) => {
-                                bf.insert_str(s);
-                                buf.push(s.as_bytes());
-                            }
-                            CompactValue::SmallStr(s) => {
-                                let st = s.as_str();
-                                bf.insert_str(st);
-                                buf.push(st.as_bytes());
-                            }
-                            CompactValue::Json(val) => {
-                                let s = val.to_string();
-                                bf.insert_str(&s);
-                                buf.push(s.as_bytes());
-                            }
-                            CompactValue::Null => {
-                                null_bitmap[i] = true;
-                                null_count += 1;
-                                buf.push(&[]);
-                            }
-                            CompactValue::I64(x) => { let s = x.to_string(); buf.push(s.as_bytes()); }
-                            CompactValue::U64(x) => { let s = x.to_string(); buf.push(s.as_bytes()); }
-                            CompactValue::F64(x) => { let s = x.to_string(); buf.push(s.as_bytes()); }
-                            CompactValue::Bool(b) => { let s = b.to_string(); buf.push(s.as_bytes()); }
-                        }
-                    }
-                    (TypedColumn::Str(buf), ColumnValue::Null, ColumnValue::Null)
-                }
-                ColKind::F64 => {
-                    let mut buf = Vec::with_capacity(n);
-                    let mut min_v = f64::INFINITY;
-                    let mut max_v = f64::NEG_INFINITY;
-                    // B9 fast path: 首非Null值是 F64 则全列按 F64 提取
-                    let mut first_non_null_is_f64 = false;
-                    for (_, cvs) in rows.iter() {
-                        let s = cvs.as_ref();
-                        if col_idx < s.len() {
-                            let cv = unsafe { s.get_unchecked(col_idx) };
-                            if !matches!(cv, CompactValue::Null) {
-                                first_non_null_is_f64 = matches!(cv, CompactValue::F64(_));
-                                break;
-                            }
-                        }
-                    }
-                    if first_non_null_is_f64 {
-                        for (i, (_, cvs)) in rows.iter().enumerate() {
-                            let slice = cvs.as_ref();
-                            if col_idx < slice.len() {
-                                let cv = unsafe { slice.get_unchecked(col_idx) };
-                                if let CompactValue::F64(x) = cv {
-                                    buf.push(*x);
-                                    if *x < min_v { min_v = *x; }
-                                    if *x > max_v { max_v = *x; }
-                                } else {
-                                    null_bitmap[i] = true;
-                                    null_count += 1;
-                                    buf.push(0.0);
-                                }
-                            } else {
-                                null_bitmap[i] = true;
-                                null_count += 1;
-                                buf.push(0.0);
-                            }
-                        }
-                    } else {
-                        for (i, (_, cvs)) in rows.iter().enumerate() {
-                            let slice = cvs.as_ref();
-                            let cv = if col_idx < slice.len() { unsafe { slice.get_unchecked(col_idx) } } else { &CompactValue::Null };
-                            match cv {
-                                CompactValue::F64(x) => {
-                                    buf.push(*x);
-                                    if *x < min_v { min_v = *x; }
-                                    if *x > max_v { max_v = *x; }
-                                }
-                                CompactValue::I64(x) => {
-                                    let v = *x as f64;
-                                    buf.push(v);
-                                    if v < min_v { min_v = v; }
-                                    if v > max_v { max_v = v; }
-                                }
-                                CompactValue::U64(x) => {
-                                    let v = *x as f64;
-                                    buf.push(v);
-                                    if v < min_v { min_v = v; }
-                                    if v > max_v { max_v = v; }
-                                }
-                                CompactValue::Null => {
-                                    null_bitmap[i] = true;
-                                    null_count += 1;
-                                    buf.push(0.0);
-                                }
-                                _ => buf.push(0.0),
-                            }
-                        }
-                    }
-                    let (mn, mx) = if null_count < n {
-                        (ColumnValue::F64(min_v), ColumnValue::F64(max_v))
-                    } else {
-                        (ColumnValue::Null, ColumnValue::Null)
-                    };
-                    (TypedColumn::F64(buf), mn, mx)
-                }
-                ColKind::Bool => {
-                    let mut buf = Vec::with_capacity(n);
-                    for (i, (_, cvs)) in rows.iter().enumerate() {
-                        let slice = cvs.as_ref();
-                        let cv = if col_idx < slice.len() { unsafe { slice.get_unchecked(col_idx) } } else { &CompactValue::Null };
-                        match cv {
-                            CompactValue::Bool(b) => buf.push(*b),
-                            CompactValue::Null => {
-                                null_bitmap[i] = true;
-                                null_count += 1;
-                                buf.push(false);
-                            }
-                            _ => buf.push(false),
-                        }
-                    }
-                    (TypedColumn::Bool(buf), ColumnValue::Null, ColumnValue::Null)
-                }
-                ColKind::I64 => {
-                    let mut buf = Vec::with_capacity(n);
-                    let mut min_v = i64::MAX;
-                    let mut max_v = i64::MIN;
-                    // B9 fast path: 预扫合并——如果首非Null值是 I64，全列按 I64 提取
-                    // 遇到非 I64 值时不会出错（fallback 到通用 match）
-                    let mut first_non_null_is_i64 = false;
-                    for (_, cvs) in rows.iter() {
-                        let s = cvs.as_ref();
-                        if col_idx < s.len() {
-                            let cv = unsafe { s.get_unchecked(col_idx) };
-                            if !matches!(cv, CompactValue::Null) {
-                                first_non_null_is_i64 = matches!(cv, CompactValue::I64(_));
-                                break;
-                            }
-                        }
-                    }
-                    if first_non_null_is_i64 {
-                        // 全列按 I64 提取，不匹配的当 Null
-                        for (i, (_, cvs)) in rows.iter().enumerate() {
-                            let slice = cvs.as_ref();
-                            if col_idx < slice.len() {
-                                let cv = unsafe { slice.get_unchecked(col_idx) };
-                                if let CompactValue::I64(x) = cv {
-                                    buf.push(*x);
-                                    if *x < min_v { min_v = *x; }
-                                    if *x > max_v { max_v = *x; }
-                                } else {
-                                    null_bitmap[i] = true;
-                                    null_count += 1;
-                                    buf.push(0);
-                                }
-                            } else {
-                                null_bitmap[i] = true;
-                                null_count += 1;
-                                buf.push(0);
-                            }
-                        }
-                    } else {
-                        // 通用 fallback：U64→I64 转换等
-                        for (i, (_, cvs)) in rows.iter().enumerate() {
-                            let slice = cvs.as_ref();
-                            let cv = if col_idx < slice.len() { unsafe { slice.get_unchecked(col_idx) } } else { &CompactValue::Null };
-                            match cv {
-                                CompactValue::I64(x) => {
-                                    buf.push(*x);
-                                    if *x < min_v { min_v = *x; }
-                                    if *x > max_v { max_v = *x; }
-                                }
-                                CompactValue::U64(x) => {
-                                    let v = *x as i64;
-                                    buf.push(v);
-                                    if v < min_v { min_v = v; }
-                                    if v > max_v { max_v = v; }
-                                }
-                                CompactValue::Null => {
-                                    null_bitmap[i] = true;
-                                    null_count += 1;
-                                    buf.push(0);
-                                }
-                                _ => buf.push(0),
-                            }
-                        }
-                    }
-                    let (mn, mx) = if null_count < n {
-                        (ColumnValue::I64(min_v), ColumnValue::I64(max_v))
-                    } else {
-                        (ColumnValue::Null, ColumnValue::Null)
-                    };
-                    (TypedColumn::I64(buf), mn, mx)
-                }
+                ColKind::Str => Self::build_gen_col_str(rows, col_idx, field_name, &mut bloom, &mut null_bitmap, &mut null_count),
+                ColKind::F64 => Self::build_gen_col_f64(rows, col_idx, &mut null_bitmap, &mut null_count, n),
+                ColKind::Bool => Self::build_gen_col_bool(rows, col_idx, &mut null_bitmap, &mut null_count),
+                ColKind::I64 => Self::build_gen_col_i64(rows, col_idx, &mut null_bitmap, &mut null_count, n),
             };
 
             col.data = data;
@@ -508,6 +442,287 @@ impl super::PaxTable {
         block
     }
 
+    /// build_block_generic 辅助：Str 列构建（全类型 to_string + bloom fuse；无 zone_map）。
+    fn build_gen_col_str<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        field_name: &str,
+        bloom: &mut FieldBloomFilters,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+    ) -> (TypedColumn, ColumnValue, ColumnValue) {
+        let n = rows.len();
+        let mut buf = VarLenBuffer::with_capacity(n);
+        let bf = bloom.get_or_create(field_name, n as u32);
+        for (i, (_, cvs)) in rows.iter().enumerate() {
+            let slice = cvs.as_ref();
+            let cv = if col_idx < slice.len() { unsafe { slice.get_unchecked(col_idx) } } else { &CompactValue::Null };
+            match cv {
+                CompactValue::String(s) => {
+                    bf.insert_str(s);
+                    buf.push(s.as_bytes());
+                }
+                CompactValue::SmallStr(s) => {
+                    let st = s.as_str();
+                    bf.insert_str(st);
+                    buf.push(st.as_bytes());
+                }
+                CompactValue::Json(val) => {
+                    let s = val.to_string();
+                    bf.insert_str(&s);
+                    buf.push(s.as_bytes());
+                }
+                CompactValue::Null => {
+                    null_bitmap[i] = true;
+                    *null_count += 1;
+                    buf.push(&[]);
+                }
+                CompactValue::I64(x) => { let s = x.to_string(); buf.push(s.as_bytes()); }
+                CompactValue::U64(x) => { let s = x.to_string(); buf.push(s.as_bytes()); }
+                CompactValue::F64(x) => { let s = x.to_string(); buf.push(s.as_bytes()); }
+                CompactValue::Bool(b) => { let s = b.to_string(); buf.push(s.as_bytes()); }
+            }
+        }
+        (TypedColumn::Str(buf), ColumnValue::Null, ColumnValue::Null)
+    }
+
+    /// build_block_generic 辅助：Bool 列构建（无 zone_map）。
+    fn build_gen_col_bool<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+    ) -> (TypedColumn, ColumnValue, ColumnValue) {
+        let mut buf = Vec::with_capacity(rows.len());
+        for (i, (_, cvs)) in rows.iter().enumerate() {
+            let slice = cvs.as_ref();
+            let cv = if col_idx < slice.len() { unsafe { slice.get_unchecked(col_idx) } } else { &CompactValue::Null };
+            match cv {
+                CompactValue::Bool(b) => buf.push(*b),
+                CompactValue::Null => {
+                    null_bitmap[i] = true;
+                    *null_count += 1;
+                    buf.push(false);
+                }
+                _ => buf.push(false),
+            }
+        }
+        (TypedColumn::Bool(buf), ColumnValue::Null, ColumnValue::Null)
+    }
+
+    /// build_block_generic 辅助：F64 列构建（含 B9 fast-path：首非Null为 F64 则纯 F64 提取）。
+    fn build_gen_col_f64<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+        n: usize,
+    ) -> (TypedColumn, ColumnValue, ColumnValue) {
+        let mut buf = Vec::with_capacity(n);
+        let mut min_v = f64::INFINITY;
+        let mut max_v = f64::NEG_INFINITY;
+        // B9 fast path: 首非Null值是 F64 则全列按 F64 提取
+        let mut first_non_null_is_f64 = false;
+        for (_, cvs) in rows.iter() {
+            let s = cvs.as_ref();
+            if col_idx < s.len() {
+                let cv = unsafe { s.get_unchecked(col_idx) };
+                if !matches!(cv, CompactValue::Null) {
+                    first_non_null_is_f64 = matches!(cv, CompactValue::F64(_));
+                    break;
+                }
+            }
+        }
+        if first_non_null_is_f64 {
+            Self::build_gen_f64_fast(rows, col_idx, &mut buf, &mut min_v, &mut max_v, null_bitmap, null_count);
+        } else {
+            Self::build_gen_f64_slow(rows, col_idx, &mut buf, &mut min_v, &mut max_v, null_bitmap, null_count);
+        }
+        let (mn, mx) = if *null_count < n {
+            (ColumnValue::F64(min_v), ColumnValue::F64(max_v))
+        } else {
+            (ColumnValue::Null, ColumnValue::Null)
+        };
+        (TypedColumn::F64(buf), mn, mx)
+    }
+
+    /// build_block_generic 辅助：F64 fast-path（纯 F64 提取，不匹配当 Null）。
+    fn build_gen_f64_fast<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        buf: &mut Vec<f64>,
+        min_v: &mut f64,
+        max_v: &mut f64,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+    ) {
+        for (i, (_, cvs)) in rows.iter().enumerate() {
+            let slice = cvs.as_ref();
+            if col_idx < slice.len() {
+                let cv = unsafe { slice.get_unchecked(col_idx) };
+                if let CompactValue::F64(x) = cv {
+                    buf.push(*x);
+                    if *x < *min_v { *min_v = *x; }
+                    if *x > *max_v { *max_v = *x; }
+                } else {
+                    null_bitmap[i] = true;
+                    *null_count += 1;
+                    buf.push(0.0);
+                }
+            } else {
+                null_bitmap[i] = true;
+                *null_count += 1;
+                buf.push(0.0);
+            }
+        }
+    }
+
+    /// build_block_generic 辅助：F64 slow-path（I64/U64/F64 widen，其余当 Null）。
+    fn build_gen_f64_slow<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        buf: &mut Vec<f64>,
+        min_v: &mut f64,
+        max_v: &mut f64,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+    ) {
+        for (i, (_, cvs)) in rows.iter().enumerate() {
+            let slice = cvs.as_ref();
+            let cv = if col_idx < slice.len() { unsafe { slice.get_unchecked(col_idx) } } else { &CompactValue::Null };
+            match cv {
+                CompactValue::F64(x) => {
+                    buf.push(*x);
+                    if *x < *min_v { *min_v = *x; }
+                    if *x > *max_v { *max_v = *x; }
+                }
+                CompactValue::I64(x) => {
+                    let v = *x as f64;
+                    buf.push(v);
+                    if v < *min_v { *min_v = v; }
+                    if v > *max_v { *max_v = v; }
+                }
+                CompactValue::U64(x) => {
+                    let v = *x as f64;
+                    buf.push(v);
+                    if v < *min_v { *min_v = v; }
+                    if v > *max_v { *max_v = v; }
+                }
+                CompactValue::Null => {
+                    null_bitmap[i] = true;
+                    *null_count += 1;
+                    buf.push(0.0);
+                }
+                _ => buf.push(0.0),
+            }
+        }
+    }
+
+    /// build_block_generic 辅助：I64 列构建（含 B9 fast-path：首非Null为 I64 则纯 I64 提取）。
+    fn build_gen_col_i64<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+        n: usize,
+    ) -> (TypedColumn, ColumnValue, ColumnValue) {
+        let mut buf = Vec::with_capacity(n);
+        let mut min_v = i64::MAX;
+        let mut max_v = i64::MIN;
+        // B9 fast path: 预扫合并——如果首非Null值是 I64，全列按 I64 提取
+        // 遇到非 I64 值时不会出错（fallback 到通用 match）
+        let mut first_non_null_is_i64 = false;
+        for (_, cvs) in rows.iter() {
+            let s = cvs.as_ref();
+            if col_idx < s.len() {
+                let cv = unsafe { s.get_unchecked(col_idx) };
+                if !matches!(cv, CompactValue::Null) {
+                    first_non_null_is_i64 = matches!(cv, CompactValue::I64(_));
+                    break;
+                }
+            }
+        }
+        if first_non_null_is_i64 {
+            // 全列按 I64 提取，不匹配的当 Null
+            Self::build_gen_i64_fast(rows, col_idx, &mut buf, &mut min_v, &mut max_v, null_bitmap, null_count);
+        } else {
+            // 通用 fallback：U64→I64 转换等
+            Self::build_gen_i64_slow(rows, col_idx, &mut buf, &mut min_v, &mut max_v, null_bitmap, null_count);
+        }
+        let (mn, mx) = if *null_count < n {
+            (ColumnValue::I64(min_v), ColumnValue::I64(max_v))
+        } else {
+            (ColumnValue::Null, ColumnValue::Null)
+        };
+        (TypedColumn::I64(buf), mn, mx)
+    }
+
+    /// build_block_generic 辅助：I64 fast-path（纯 I64 提取，不匹配当 Null）。
+    fn build_gen_i64_fast<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        buf: &mut Vec<i64>,
+        min_v: &mut i64,
+        max_v: &mut i64,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+    ) {
+        for (i, (_, cvs)) in rows.iter().enumerate() {
+            let slice = cvs.as_ref();
+            if col_idx < slice.len() {
+                let cv = unsafe { slice.get_unchecked(col_idx) };
+                if let CompactValue::I64(x) = cv {
+                    buf.push(*x);
+                    if *x < *min_v { *min_v = *x; }
+                    if *x > *max_v { *max_v = *x; }
+                } else {
+                    null_bitmap[i] = true;
+                    *null_count += 1;
+                    buf.push(0);
+                }
+            } else {
+                null_bitmap[i] = true;
+                *null_count += 1;
+                buf.push(0);
+            }
+        }
+    }
+
+    /// build_block_generic 辅助：I64 slow-path（U64→I64 转换，其余当 Null）。
+    fn build_gen_i64_slow<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        buf: &mut Vec<i64>,
+        min_v: &mut i64,
+        max_v: &mut i64,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+    ) {
+        for (i, (_, cvs)) in rows.iter().enumerate() {
+            let slice = cvs.as_ref();
+            let cv = if col_idx < slice.len() { unsafe { slice.get_unchecked(col_idx) } } else { &CompactValue::Null };
+            match cv {
+                CompactValue::I64(x) => {
+                    buf.push(*x);
+                    if *x < *min_v { *min_v = *x; }
+                    if *x > *max_v { *max_v = *x; }
+                }
+                CompactValue::U64(x) => {
+                    let v = *x as i64;
+                    buf.push(v);
+                    if v < *min_v { *min_v = v; }
+                    if v > *max_v { *max_v = v; }
+                }
+                CompactValue::Null => {
+                    null_bitmap[i] = true;
+                    *null_count += 1;
+                    buf.push(0);
+                }
+                _ => buf.push(0),
+            }
+        }
+    }
+
     /// 列式 typed 构建——零 CompactValue enum，纯 memcpy + min/max
     pub(super) fn build_block_from_typed(
         keys: &[i64],
@@ -531,56 +746,21 @@ impl super::PaxTable {
 
             match col_data {
                 super::TypedColumnSlice::I64(data) => {
-                    // fuse: memcpy + min/max 单遍
-                    let mut buf = Vec::with_capacity(data.len());
-                    let mut min_v = i64::MAX;
-                    let mut max_v = i64::MIN;
-                    for &x in *data {
-                        buf.push(x);
-                        if x < min_v { min_v = x; }
-                        if x > max_v { max_v = x; }
-                    }
-                    col.data = TypedColumn::I64(buf);
-                    if !data.is_empty() {
-                        col.zone_map = Some(ZoneMap {
-                            min: ColumnValue::I64(min_v),
-                            max: ColumnValue::I64(max_v),
-                            null_count: 0,
-                            distinct_count: 0,
-                        });
-                    }
+                    // fuse: memcpy + min/max 单遍（见 build_typed_i64_column）
+                    let (col_data, zone_map) = build_typed_i64_column(*data);
+                    col.data = col_data;
+                    col.zone_map = zone_map;
                 }
                 super::TypedColumnSlice::F64(data) => {
-                    let mut buf = Vec::with_capacity(data.len());
-                    let mut min_v = f64::INFINITY;
-                    let mut max_v = f64::NEG_INFINITY;
-                    for &x in *data {
-                        buf.push(x);
-                        if x < min_v { min_v = x; }
-                        if x > max_v { max_v = x; }
-                    }
-                    col.data = TypedColumn::F64(buf);
-                    if !data.is_empty() {
-                        col.zone_map = Some(ZoneMap {
-                            min: ColumnValue::F64(min_v),
-                            max: ColumnValue::F64(max_v),
-                            null_count: 0,
-                            distinct_count: 0,
-                        });
-                    }
+                    let (col_data, zone_map) = build_typed_f64_column(*data);
+                    col.data = col_data;
+                    col.zone_map = zone_map;
                 }
                 super::TypedColumnSlice::Bool(data) => {
                     col.data = TypedColumn::Bool(data.to_vec());
                 }
                 super::TypedColumnSlice::Str(data) => {
-                    let mut buf = VarLenBuffer::with_capacity(num_rows);
-                    let field_name = field_names.get(col_idx).map(|s| s.as_str()).unwrap_or("");
-                    let bf = bloom.get_or_create(field_name, num_rows as u32);
-                    for s in *data {
-                        bf.insert_str(s);
-                        buf.push(s.as_bytes());
-                    }
-                    col.data = TypedColumn::Str(buf);
+                    col.data = build_typed_str_column(*data, field_names, col_idx, num_rows, &mut bloom);
                 }
             }
         }
@@ -629,8 +809,6 @@ impl super::PaxTable {
         field_types: &[FieldType],
         tagged: bool,
     ) -> super::pax_blocks::PaxBlock {
-        use crate::storage::binary_codec::decode_value_from_bytes;
-
         let num_rows = rows.len();
         let num_cols = field_names.len();
         let mut block = super::pax_blocks::PaxBlock::new(num_cols);
@@ -638,63 +816,20 @@ impl super::PaxTable {
         block.keys = rows.iter().map(|(k, _)| *k).collect();
         block.deleted = vec![false; num_rows];
         let mut bloom = FieldBloomFilters::new();
-        let has_schema = !field_types.is_empty();
 
-        // 确定列类型
-        let col_kinds: Vec<ColKind> = (0..num_cols)
-            .map(|i| {
-                if has_schema && i < field_types.len() {
-                    ColKind::from_field_type(&field_types[i])
-                } else {
-                    ColKind::I64
-                }
-            })
-            .collect();
-
+        let col_kinds = Self::compute_col_kinds(num_cols, field_types);
         let max_fields = num_cols.min(64);
-
-        // schema 驱动快路径预计算：
-        // 当所有列都是定长（I64/F64/Bool）且 bitmap 全 1 时，payload 布局完全确定，
-        // 跳过 tag 检查 + bounds check，用 unsafe 裸读。
-        let active_mask: u64 = if max_fields == 64 {
-            !0u64
-        } else {
-            (1u64 << max_fields) - 1
-        };
+        let active_mask: u64 = if max_fields == 64 { !0u64 } else { (1u64 << max_fields) - 1 };
         let all_fixed_type = !col_kinds.iter().any(|&k| k == ColKind::Str);
 
-        // W5: 按列实际类型分配 typed buffer（替代 5× 全类型预分配）
-        // B10: ColAcc 内联 min/max，decode 时 fuse，避免 finalize 二次扫描
         let mut null_bitmaps: Vec<Vec<bool>> =
             (0..num_cols).map(|_| vec![false; num_rows]).collect();
-        // 每列只分配一种 typed buffer，用 enum 包裹
-        enum ColAcc {
-            I64(Vec<i64>, i64, i64),
-            F64(Vec<f64>, f64, f64),
-            Bool(Vec<bool>),
-            Str(VarLenBuffer),
-        }
-        let mut accs: Vec<ColAcc> = (0..num_cols)
-            .map(|ci| match col_kinds[ci] {
-                ColKind::I64 => ColAcc::I64(Vec::with_capacity(num_rows), i64::MAX, i64::MIN),
-                ColKind::F64 => ColAcc::F64(Vec::with_capacity(num_rows), f64::INFINITY, f64::NEG_INFINITY),
-                ColKind::Bool => ColAcc::Bool(Vec::with_capacity(num_rows)),
-                ColKind::Str => ColAcc::Str(VarLenBuffer::with_capacity(num_rows)),
-            })
-            .collect();
+        let mut accs: Vec<ColAcc> = Self::alloc_accs(num_cols, num_rows, &col_kinds);
 
         // 单遍行扫描：每行只 walk 一次 payload，解出所有列值
         for (row_idx, (_, payload)) in rows.iter().enumerate() {
             if payload.len() < 8 {
-                for col_idx in 0..num_cols {
-                    null_bitmaps[col_idx][row_idx] = true;
-                    match &mut accs[col_idx] {
-                        ColAcc::I64(a, _, _) => a.push(0),
-                        ColAcc::F64(a, _, _) => a.push(0.0),
-                        ColAcc::Bool(a) => a.push(false),
-                        ColAcc::Str(a) => a.push(&[]),
-                    }
-                }
+                Self::fill_null_row(&mut accs, &mut null_bitmaps, num_cols, row_idx);
                 continue;
             }
 
@@ -702,301 +837,26 @@ impl super::PaxTable {
             let mut pos = 8usize;
 
             // ── schema 驱动快路径：全字段 present + 全定长 → unsafe 裸读 ──
-            // V2: [bitmap 8B][tag 1B + val][tag 1B + val]...  (每 field = 1B tag + value)
-            // V3: [bitmap 8B][val][val]...                    (每 field = value, 无 tag)
-            // P6a: 入口校验 payload 长度，不足则降级 slow path
-            if all_fixed_type && (bitmap & active_mask) == active_mask {
-                // tag_off: V2=1 (跳 tag), V3=0 (无 tag)
-                let tag_off = if tagged { 1 } else { 0 };
-                let expected_payload_len: usize = 8 + (0..max_fields).map(|fi| match col_kinds[fi] {
-                    ColKind::I64 => tag_off + 8,
-                    ColKind::F64 => tag_off + 8,
-                    ColKind::Bool => tag_off + 1,
-                    ColKind::Str => unreachable!(),
-                }).sum::<usize>();
-                if payload.len() < expected_payload_len {
-                    // 截断，降级 slow path
-                } else {
-                    let plen = payload.len();
-                    for field_idx in 0..max_fields {
-                        match col_kinds[field_idx] {
-                            ColKind::I64 => {
-                                let field_sz = tag_off + 8;
-                                if pos + field_sz <= plen {
-                                    let encoded = unsafe {
-                                        (payload.as_ptr().add(pos + tag_off) as *const u64)
-                                            .read_unaligned()
-                                    };
-                                    // V2: XOR 解码; V3: raw LE 直读
-                                    let val = if tagged {
-                                        (encoded ^ 0x8000000000000000) as i64
-                                    } else {
-                                        encoded as i64
-                                    };
-                                    if let ColAcc::I64(a, min_v, max_v) = &mut accs[field_idx] {
-                                        a.push(val);
-                                        if val < *min_v { *min_v = val; }
-                                        if val > *max_v { *max_v = val; }
-                                    }
-                                    pos += field_sz;
-                                } else {
-                                    null_bitmaps[field_idx][row_idx] = true;
-                                    if let ColAcc::I64(a, _, _) = &mut accs[field_idx] { a.push(0); }
-                                }
-                            }
-                            ColKind::F64 => {
-                                let field_sz = tag_off + 8;
-                                if pos + field_sz <= plen {
-                                    let raw = unsafe {
-                                        (payload.as_ptr().add(pos + tag_off) as *const u64)
-                                            .read_unaligned()
-                                    };
-                                    // V2: XOR sign-flip; V3: raw IEEE 754 bits
-                                    let val = if tagged {
-                                        let bits = raw ^ (((raw >> 63).wrapping_sub(1)) | 0x8000000000000000);
-                                        f64::from_bits(bits)
-                                    } else {
-                                        f64::from_bits(raw)
-                                    };
-                                    if let ColAcc::F64(a, min_v, max_v) = &mut accs[field_idx] {
-                                        a.push(val);
-                                        if val < *min_v { *min_v = val; }
-                                        if val > *max_v { *max_v = val; }
-                                    }
-                                    pos += field_sz;
-                                } else {
-                                    null_bitmaps[field_idx][row_idx] = true;
-                                    if let ColAcc::F64(a, _, _) = &mut accs[field_idx] { a.push(0.0); }
-                                }
-                            }
-                            ColKind::Bool => {
-                                let field_sz = tag_off + 1;
-                                if pos + field_sz <= plen {
-                                    if let ColAcc::Bool(a) = &mut accs[field_idx] {
-                                        a.push(payload[pos + tag_off] != 0);
-                                    }
-                                    pos += field_sz;
-                                } else {
-                                    null_bitmaps[field_idx][row_idx] = true;
-                                    if let ColAcc::Bool(a) = &mut accs[field_idx] { a.push(false); }
-                                }
-                            }
-                            ColKind::Str => unreachable!(),
-                        }
-                    }
-                    continue;
-                }
+            if all_fixed_type && (bitmap & active_mask) == active_mask
+                && Self::try_fast_path_decode(
+                    payload, &mut pos, &mut accs, &mut null_bitmaps, row_idx,
+                    &col_kinds, max_fields, tagged,
+                ) {
+                continue;
             }
 
             // ── 通用路径（有 null 或变长列）──
             for field_idx in 0..max_fields {
                 let kind = col_kinds[field_idx];
-
                 if bitmap & (1u64 << field_idx) == 0 {
-                    // null
                     null_bitmaps[field_idx][row_idx] = true;
-                    match &mut accs[field_idx] {
-                        ColAcc::I64(a, _, _) => a.push(0),
-                        ColAcc::F64(a, _, _) => a.push(0.0),
-                        ColAcc::Bool(a) => a.push(false),
-                        ColAcc::Str(a) => a.push(&[]),
-                    }
+                    Self::push_null(&mut accs[field_idx]);
                     continue;
                 }
-
-                // field present: decode value at pos
-                // V3: 无 tag，按 col_kinds 直读 raw LE
-                // V2: 有 tag，先检查 tag 再读 XOR 编码
-                match kind {
-                    ColKind::I64 => {
-                        let (acc, min_v, max_v) = if let ColAcc::I64(a, min_v, max_v) = &mut accs[field_idx] { (a, min_v, max_v) } else { unreachable!() };
-                        if !tagged {
-                            // V3: raw LE 直读，8B
-                            if pos + 8 <= payload.len() {
-                                let val = i64::from_le_bytes(
-                                    payload[pos..pos + 8].try_into().unwrap_or([0; 8]),
-                                );
-                                acc.push(val);
-                                if val < *min_v { *min_v = val; }
-                                if val > *max_v { *max_v = val; }
-                                pos += 8;
-                            } else {
-                                null_bitmaps[field_idx][row_idx] = true;
-                                acc.push(0);
-                            }
-                        } else if pos + 9 <= payload.len() && payload[pos] == 0x02 {
-                            let encoded = u64::from_le_bytes(
-                                payload[pos + 1..pos + 9].try_into().unwrap_or([0; 8]),
-                            );
-                            let val = (encoded ^ 0x8000000000000000) as i64;
-                            acc.push(val);
-                            if val < *min_v { *min_v = val; }
-                            if val > *max_v { *max_v = val; }
-                            pos += 9;
-                        } else if pos < payload.len() {
-                            let (cv, sz) = decode_value_from_bytes(&payload[pos..])
-                                .unwrap_or((CompactValue::Null, 0));
-                            pos += sz;
-                            match cv {
-                                CompactValue::I64(x) => {
-                                    acc.push(x);
-                                    if x < *min_v { *min_v = x; }
-                                    if x > *max_v { *max_v = x; }
-                                }
-                                CompactValue::U64(x) => {
-                                    let v = x as i64;
-                                    acc.push(v);
-                                    if v < *min_v { *min_v = v; }
-                                    if v > *max_v { *max_v = v; }
-                                }
-                                CompactValue::F64(x) => {
-                                    let v = x as i64;
-                                    acc.push(v);
-                                    if v < *min_v { *min_v = v; }
-                                    if v > *max_v { *max_v = v; }
-                                }
-                                _ => {
-                                    null_bitmaps[field_idx][row_idx] = true;
-                                    acc.push(0);
-                                }
-                            }
-                        } else {
-                            null_bitmaps[field_idx][row_idx] = true;
-                            acc.push(0);
-                        }
-                    }
-                    ColKind::F64 => {
-                        let (acc, min_v, max_v) = if let ColAcc::F64(a, min_v, max_v) = &mut accs[field_idx] { (a, min_v, max_v) } else { unreachable!() };
-                        if !tagged {
-                            // V3: raw IEEE 754 bits，8B
-                            if pos + 8 <= payload.len() {
-                                let val = f64::from_le_bytes(
-                                    payload[pos..pos + 8].try_into().unwrap_or([0; 8]),
-                                );
-                                acc.push(val);
-                                if val < *min_v { *min_v = val; }
-                                if val > *max_v { *max_v = val; }
-                                pos += 8;
-                            } else {
-                                null_bitmaps[field_idx][row_idx] = true;
-                                acc.push(0.0);
-                            }
-                        } else if pos + 9 <= payload.len() && payload[pos] == 0x04 {
-                            let signed_bits = u64::from_le_bytes(
-                                payload[pos + 1..pos + 9].try_into().unwrap_or([0; 8]),
-                            );
-                            let bits = signed_bits
-                                ^ (((signed_bits >> 63).wrapping_sub(1)) | 0x8000000000000000);
-                            let val = f64::from_bits(bits);
-                            acc.push(val);
-                            if val < *min_v { *min_v = val; }
-                            if val > *max_v { *max_v = val; }
-                            pos += 9;
-                        } else if pos < payload.len() {
-                            let (cv, sz) = decode_value_from_bytes(&payload[pos..])
-                                .unwrap_or((CompactValue::Null, 0));
-                            pos += sz;
-                            match cv {
-                                CompactValue::F64(x) => {
-                                    acc.push(x);
-                                    if x < *min_v { *min_v = x; }
-                                    if x > *max_v { *max_v = x; }
-                                }
-                                CompactValue::I64(x) => {
-                                    let v = x as f64;
-                                    acc.push(v);
-                                    if v < *min_v { *min_v = v; }
-                                    if v > *max_v { *max_v = v; }
-                                }
-                                CompactValue::U64(x) => {
-                                    let v = x as f64;
-                                    acc.push(v);
-                                    if v < *min_v { *min_v = v; }
-                                    if v > *max_v { *max_v = v; }
-                                }
-                                _ => {
-                                    null_bitmaps[field_idx][row_idx] = true;
-                                    acc.push(0.0);
-                                }
-                            }
-                        } else {
-                            null_bitmaps[field_idx][row_idx] = true;
-                            acc.push(0.0);
-                        }
-                    }
-                    ColKind::Bool => {
-                        let acc = if let ColAcc::Bool(a) = &mut accs[field_idx] { a } else { unreachable!() };
-                        if !tagged {
-                            // V3: 1B raw
-                            if pos < payload.len() {
-                                acc.push(payload[pos] != 0);
-                                pos += 1;
-                            } else {
-                                null_bitmaps[field_idx][row_idx] = true;
-                                acc.push(false);
-                            }
-                        } else if pos + 2 <= payload.len() && payload[pos] == 0x01 {
-                            acc.push(payload[pos + 1] != 0);
-                            pos += 2;
-                        } else if pos < payload.len() {
-                            let (cv, sz) = decode_value_from_bytes(&payload[pos..])
-                                .unwrap_or((CompactValue::Null, 0));
-                            pos += sz;
-                            match cv {
-                                CompactValue::Bool(b) => acc.push(b),
-                                _ => {
-                                    null_bitmaps[field_idx][row_idx] = true;
-                                    acc.push(false);
-                                }
-                            }
-                        } else {
-                            null_bitmaps[field_idx][row_idx] = true;
-                            acc.push(false);
-                        }
-                    }
-                    ColKind::Str => {
-                        let acc = if let ColAcc::Str(a) = &mut accs[field_idx] { a } else { unreachable!() };
-                        if !tagged {
-                            // V3: 4B len + raw bytes
-                            if pos + 4 <= payload.len() {
-                                let len = u32::from_le_bytes(
-                                    payload[pos..pos + 4].try_into().unwrap_or([0; 4]),
-                                ) as usize;
-                                pos += 4;
-                                if pos + len <= payload.len() {
-                                    acc.push(&payload[pos..pos + len]);
-                                    pos += len;
-                                } else {
-                                    null_bitmaps[field_idx][row_idx] = true;
-                                    acc.push(&[]);
-                                }
-                            } else {
-                                null_bitmaps[field_idx][row_idx] = true;
-                                acc.push(&[]);
-                            }
-                        } else if pos < payload.len() {
-                            let (cv, sz) = decode_value_from_bytes(&payload[pos..])
-                                .unwrap_or((CompactValue::Null, 0));
-                            pos += sz;
-                            match cv {
-                                CompactValue::String(s) => acc.push_string(s),
-                                CompactValue::SmallStr(s) => {
-                                    acc.push(s.as_str().as_bytes())
-                                }
-                                CompactValue::Json(val) => {
-                                    acc.push_string(val.to_string())
-                                }
-                                _ => {
-                                    null_bitmaps[field_idx][row_idx] = true;
-                                    acc.push(&[]);
-                                }
-                            }
-                        } else {
-                            null_bitmaps[field_idx][row_idx] = true;
-                            acc.push(&[]);
-                        }
-                    }
-                }
+                Self::decode_slow_path_field(
+                    payload, &mut pos, &mut accs, &mut null_bitmaps, row_idx,
+                    field_idx, kind, tagged,
+                );
             }
         }
 
@@ -1006,52 +866,8 @@ impl super::PaxTable {
             col.row_count = num_rows;
             col.null_bitmap = std::mem::take(&mut null_bitmaps[col_idx]);
             let field_name = field_names.get(col_idx).map(|s| s.as_str()).unwrap_or("");
-
-            match std::mem::replace(&mut accs[col_idx], ColAcc::I64(Vec::new(), i64::MAX, i64::MIN)) {
-                ColAcc::I64(v, min_v, max_v) => {
-                    // B10: min/max 已在 decode 阶段 fuse，此处只统计 null_count（不再二次扫描）
-                    let mut null_count = 0usize;
-                    for &is_null in col.null_bitmap.iter() {
-                        if is_null {
-                            null_count += 1;
-                        }
-                    }
-                    let (zmin, zmax) = if null_count < num_rows {
-                        (ColumnValue::I64(min_v), ColumnValue::I64(max_v))
-                    } else {
-                        (ColumnValue::Null, ColumnValue::Null)
-                    };
-                    col.zone_map = Some(ZoneMap { min: zmin, max: zmax, null_count, distinct_count: 0 });
-                    col.data = TypedColumn::I64(v);
-                }
-                ColAcc::F64(v, min_v, max_v) => {
-                    let mut null_count = 0usize;
-                    for &is_null in col.null_bitmap.iter() {
-                        if is_null {
-                            null_count += 1;
-                        }
-                    }
-                    let (zmin, zmax) = if null_count < num_rows {
-                        (ColumnValue::F64(min_v), ColumnValue::F64(max_v))
-                    } else {
-                        (ColumnValue::Null, ColumnValue::Null)
-                    };
-                    col.zone_map = Some(ZoneMap { min: zmin, max: zmax, null_count, distinct_count: 0 });
-                    col.data = TypedColumn::F64(v);
-                }
-                ColAcc::Bool(v) => {
-                    col.data = TypedColumn::Bool(v);
-                    // Bool 无 zone_map（语义上 min/max 无意义）
-                }
-                ColAcc::Str(buf) => {
-                    let bf = bloom.get_or_create(field_name, num_rows as u32);
-                    for s in buf.iter_str() {
-                        bf.insert_str(s);
-                    }
-                    col.data = TypedColumn::Str(buf);
-                    // Str zone_map 用 ColumnValue::Str，需遍历——保持延迟（compute_zone_map 会在首次查询时触发）
-                }
-            }
+            let acc = std::mem::replace(&mut accs[col_idx], ColAcc::I64(Vec::new(), i64::MAX, i64::MIN));
+            Self::finalize_column(col, acc, &mut bloom, field_name, num_rows);
         }
 
         block.bloom = Some(bloom);
@@ -1064,6 +880,398 @@ impl super::PaxTable {
         block.estimated_size = col_size + block.keys.len() * 8 + block.deleted.len();
         block
     }
+
+    /// 计算每列的 ColKind（build_block_from_raw 辅助）
+    fn compute_col_kinds(num_cols: usize, field_types: &[FieldType]) -> Vec<ColKind> {
+        let has_schema = !field_types.is_empty();
+        (0..num_cols)
+            .map(|i| {
+                if has_schema && i < field_types.len() {
+                    ColKind::from_field_type(&field_types[i])
+                } else {
+                    ColKind::I64
+                }
+            })
+            .collect()
+    }
+
+    /// 按列类型分配 typed buffer（build_block_from_raw 辅助）
+    fn alloc_accs(num_cols: usize, num_rows: usize, col_kinds: &[ColKind]) -> Vec<ColAcc> {
+        (0..num_cols)
+            .map(|ci| match col_kinds[ci] {
+                ColKind::I64 => ColAcc::I64(Vec::with_capacity(num_rows), i64::MAX, i64::MIN),
+                ColKind::F64 => ColAcc::F64(Vec::with_capacity(num_rows), f64::INFINITY, f64::NEG_INFINITY),
+                ColKind::Bool => ColAcc::Bool(Vec::with_capacity(num_rows)),
+                ColKind::Str => ColAcc::Str(VarLenBuffer::with_capacity(num_rows)),
+            })
+            .collect()
+    }
+
+    /// 填充一整行为 null（build_block_from_raw 辅助）
+    fn fill_null_row(accs: &mut [ColAcc], null_bitmaps: &mut [Vec<bool>], num_cols: usize, row_idx: usize) {
+        for col_idx in 0..num_cols {
+            null_bitmaps[col_idx][row_idx] = true;
+            Self::push_null(&mut accs[col_idx]);
+        }
+    }
+
+    /// 向累加器推入一个 null 占位值（build_block_from_raw 辅助）
+    fn push_null(acc: &mut ColAcc) {
+        match acc {
+            ColAcc::I64(a, _, _) => a.push(0),
+            ColAcc::F64(a, _, _) => a.push(0.0),
+            ColAcc::Bool(a) => a.push(false),
+            ColAcc::Str(a) => a.push(&[]),
+        }
+    }
+
+    /// Finalize: 将累加器写入列，fuse zone_map + bloom（build_block_from_raw 辅助）
+    fn finalize_column(
+        col: &mut crate::storage::columnar_store::ColumnBlock,
+        acc: ColAcc,
+        bloom: &mut FieldBloomFilters,
+        field_name: &str,
+        num_rows: usize,
+    ) {
+        match acc {
+            ColAcc::I64(v, min_v, max_v) => {
+                let null_count = col.null_bitmap.iter().filter(|&&n| n).count();
+                let (zmin, zmax) = if null_count < num_rows {
+                    (ColumnValue::I64(min_v), ColumnValue::I64(max_v))
+                } else {
+                    (ColumnValue::Null, ColumnValue::Null)
+                };
+                col.zone_map = Some(ZoneMap { min: zmin, max: zmax, null_count, distinct_count: 0 });
+                col.data = TypedColumn::I64(v);
+            }
+            ColAcc::F64(v, min_v, max_v) => {
+                let null_count = col.null_bitmap.iter().filter(|&&n| n).count();
+                let (zmin, zmax) = if null_count < num_rows {
+                    (ColumnValue::F64(min_v), ColumnValue::F64(max_v))
+                } else {
+                    (ColumnValue::Null, ColumnValue::Null)
+                };
+                col.zone_map = Some(ZoneMap { min: zmin, max: zmax, null_count, distinct_count: 0 });
+                col.data = TypedColumn::F64(v);
+            }
+            ColAcc::Bool(v) => {
+                col.data = TypedColumn::Bool(v);
+                // Bool 无 zone_map（语义上 min/max 无意义）
+            }
+            ColAcc::Str(buf) => {
+                let bf = bloom.get_or_create(field_name, num_rows as u32);
+                for s in buf.iter_str() {
+                    bf.insert_str(s);
+                }
+                col.data = TypedColumn::Str(buf);
+                // Str zone_map 用 ColumnValue::Str，需遍历——保持延迟（compute_zone_map 会在首次查询时触发）
+            }
+        }
+    }
+
+    /// 快路径：全字段 present + 全定长 → unsafe 裸读（build_block_from_raw 辅助）
+    /// 返回 true 表示已处理该行（调用方应 continue），false 表示降级 slow path。
+    fn try_fast_path_decode(
+        payload: &[u8],
+        pos: &mut usize,
+        accs: &mut [ColAcc],
+        null_bitmaps: &mut [Vec<bool>],
+        row_idx: usize,
+        col_kinds: &[ColKind],
+        max_fields: usize,
+        tagged: bool,
+    ) -> bool {
+        let tag_off = if tagged { 1 } else { 0 };
+        let expected_payload_len: usize = 8 + (0..max_fields).map(|fi| match col_kinds[fi] {
+            ColKind::I64 => tag_off + 8,
+            ColKind::F64 => tag_off + 8,
+            ColKind::Bool => tag_off + 1,
+            ColKind::Str => unreachable!(),
+        }).sum::<usize>();
+        if payload.len() < expected_payload_len {
+            return false; // 降级 slow path
+        }
+        let plen = payload.len();
+        for field_idx in 0..max_fields {
+            match col_kinds[field_idx] {
+                ColKind::I64 => Self::fast_decode_i64(payload, pos, accs, null_bitmaps, row_idx, field_idx, tag_off, plen),
+                ColKind::F64 => Self::fast_decode_f64(payload, pos, accs, null_bitmaps, row_idx, field_idx, tag_off, plen),
+                ColKind::Bool => Self::fast_decode_bool(payload, pos, accs, null_bitmaps, row_idx, field_idx, tag_off, plen),
+                ColKind::Str => unreachable!(),
+            }
+        }
+        true
+    }
+
+    /// 快路径 I64 解码（try_fast_path_decode 辅助）
+    /// V2(tag_off=1): [tag 0x02][8B XOR 编码] → XOR 0x8000000000000000 解码
+    /// V3(tag_off=0): [8B raw LE] → 直读
+    fn fast_decode_i64(
+        payload: &[u8], pos: &mut usize, accs: &mut [ColAcc],
+        null_bitmaps: &mut [Vec<bool>], row_idx: usize, field_idx: usize, tag_off: usize, plen: usize,
+    ) {
+        let field_sz = tag_off + 8;
+        if *pos + field_sz <= plen {
+            let encoded = unsafe {
+                (payload.as_ptr().add(*pos + tag_off) as *const u64).read_unaligned()
+            };
+            // V2: XOR 解码; V3: raw LE 直读
+            let val = if tag_off == 1 { (encoded ^ 0x8000000000000000) as i64 } else { encoded as i64 };
+            if let ColAcc::I64(a, min_v, max_v) = &mut accs[field_idx] {
+                a.push(val);
+                if val < *min_v { *min_v = val; }
+                if val > *max_v { *max_v = val; }
+            }
+            *pos += field_sz;
+        } else {
+            null_bitmaps[field_idx][row_idx] = true;
+            if let ColAcc::I64(a, _, _) = &mut accs[field_idx] { a.push(0); }
+        }
+    }
+
+    /// 快路径 F64 解码（try_fast_path_decode 辅助）
+    /// V2(tag_off=1): [tag 0x04][8B sign-flip 编码] → XOR sign-flip 解码
+    /// V3(tag_off=0): [8B raw IEEE 754] → 直读
+    fn fast_decode_f64(
+        payload: &[u8], pos: &mut usize, accs: &mut [ColAcc],
+        null_bitmaps: &mut [Vec<bool>], row_idx: usize, field_idx: usize, tag_off: usize, plen: usize,
+    ) {
+        let field_sz = tag_off + 8;
+        if *pos + field_sz <= plen {
+            let raw = unsafe {
+                (payload.as_ptr().add(*pos + tag_off) as *const u64).read_unaligned()
+            };
+            // V2: XOR sign-flip; V3: raw IEEE 754 bits
+            let val = if tag_off == 1 {
+                let bits = raw ^ (((raw >> 63).wrapping_sub(1)) | 0x8000000000000000);
+                f64::from_bits(bits)
+            } else {
+                f64::from_bits(raw)
+            };
+            if let ColAcc::F64(a, min_v, max_v) = &mut accs[field_idx] {
+                a.push(val);
+                if val < *min_v { *min_v = val; }
+                if val > *max_v { *max_v = val; }
+            }
+            *pos += field_sz;
+        } else {
+            null_bitmaps[field_idx][row_idx] = true;
+            if let ColAcc::F64(a, _, _) = &mut accs[field_idx] { a.push(0.0); }
+        }
+    }
+
+    /// 快路径 Bool 解码（try_fast_path_decode 辅助）
+    /// V2(tag_off=1): [tag 0x01][1B value] → skip tag + read 1B
+    /// V3(tag_off=0): [1B raw] → 直读
+    fn fast_decode_bool(
+        payload: &[u8], pos: &mut usize, accs: &mut [ColAcc],
+        null_bitmaps: &mut [Vec<bool>], row_idx: usize, field_idx: usize, tag_off: usize, plen: usize,
+    ) {
+        let field_sz = tag_off + 1;
+        if *pos + field_sz <= plen {
+            if let ColAcc::Bool(a) = &mut accs[field_idx] {
+                a.push(payload[*pos + tag_off] != 0);
+            }
+            *pos += field_sz;
+        } else {
+            null_bitmaps[field_idx][row_idx] = true;
+            if let ColAcc::Bool(a) = &mut accs[field_idx] { a.push(false); }
+        }
+    }
+
+    /// 慢路径：逐字段解码（有 null 或变长列），build_block_from_raw 辅助
+    fn decode_slow_path_field(
+        payload: &[u8],
+        pos: &mut usize,
+        accs: &mut [ColAcc],
+        null_bitmaps: &mut [Vec<bool>],
+        row_idx: usize,
+        field_idx: usize,
+        kind: ColKind,
+        tagged: bool,
+    ) {
+        match kind {
+            ColKind::I64 => Self::decode_slow_i64(payload, pos, accs, null_bitmaps, row_idx, field_idx, tagged),
+            ColKind::F64 => Self::decode_slow_f64(payload, pos, accs, null_bitmaps, row_idx, field_idx, tagged),
+            ColKind::Bool => Self::decode_slow_bool(payload, pos, accs, null_bitmaps, row_idx, field_idx, tagged),
+            ColKind::Str => Self::decode_slow_str(payload, pos, accs, null_bitmaps, row_idx, field_idx, tagged),
+        }
+    }
+
+    /// 慢路径 I64 解码（decode_slow_path_field 辅助）
+    /// V3(!tagged): [8B raw LE] → 直读
+    /// V2(tagged): [tag 0x02][8B XOR 编码] → XOR 0x8000000000000000 解码; 否则回退 CompactValue
+    fn decode_slow_i64(
+        payload: &[u8], pos: &mut usize, accs: &mut [ColAcc],
+        null_bitmaps: &mut [Vec<bool>], row_idx: usize, field_idx: usize, tagged: bool,
+    ) {
+        let (acc, min_v, max_v) = if let ColAcc::I64(a, min_v, max_v) = &mut accs[field_idx] { (a, min_v, max_v) } else { unreachable!() };
+        if !tagged {
+            // V3: raw LE 直读，8B
+            if *pos + 8 <= payload.len() {
+                let val = i64::from_le_bytes(payload[*pos..*pos + 8].try_into().unwrap_or([0; 8]));
+                acc.push(val);
+                if val < *min_v { *min_v = val; }
+                if val > *max_v { *max_v = val; }
+                *pos += 8;
+            } else {
+                null_bitmaps[field_idx][row_idx] = true; acc.push(0);
+            }
+        } else if *pos + 9 <= payload.len() && payload[*pos] == 0x02 {
+            // V2: tag 0x02 + 8B XOR 编码
+            let encoded = u64::from_le_bytes(payload[*pos + 1..*pos + 9].try_into().unwrap_or([0; 8]));
+            let val = (encoded ^ 0x8000000000000000) as i64;
+            acc.push(val);
+            if val < *min_v { *min_v = val; }
+            if val > *max_v { *max_v = val; }
+            *pos += 9;
+        } else if *pos < payload.len() {
+            Self::decode_i64_from_compact(payload, pos, acc, min_v, max_v, null_bitmaps, field_idx, row_idx);
+        } else {
+            null_bitmaps[field_idx][row_idx] = true; acc.push(0);
+        }
+    }
+
+    /// CompactValue 回退解码 i64（decode_slow_i64 辅助）
+    fn decode_i64_from_compact(
+        payload: &[u8], pos: &mut usize,
+        acc: &mut Vec<i64>, min_v: &mut i64, max_v: &mut i64,
+        null_bitmaps: &mut [Vec<bool>], field_idx: usize, row_idx: usize,
+    ) {
+        let (cv, sz) = crate::storage::binary_codec::decode_value_from_bytes(&payload[*pos..]).unwrap_or((CompactValue::Null, 0));
+        *pos += sz;
+        let val = match cv {
+            CompactValue::I64(x) => x,
+            CompactValue::U64(x) => x as i64,
+            CompactValue::F64(x) => x as i64,
+            _ => { null_bitmaps[field_idx][row_idx] = true; 0 }
+        };
+        acc.push(val);
+        if val < *min_v { *min_v = val; }
+        if val > *max_v { *max_v = val; }
+    }
+
+    /// 慢路径 F64 解码（decode_slow_path_field 辅助）
+    /// V3(!tagged): [8B raw IEEE 754] → 直读
+    /// V2(tagged): [tag 0x04][8B sign-flip 编码] → XOR sign-flip 解码; 否则回退 CompactValue
+    fn decode_slow_f64(
+        payload: &[u8], pos: &mut usize, accs: &mut [ColAcc],
+        null_bitmaps: &mut [Vec<bool>], row_idx: usize, field_idx: usize, tagged: bool,
+    ) {
+        let (acc, min_v, max_v) = if let ColAcc::F64(a, min_v, max_v) = &mut accs[field_idx] { (a, min_v, max_v) } else { unreachable!() };
+        if !tagged {
+            // V3: raw IEEE 754 bits，8B
+            if *pos + 8 <= payload.len() {
+                let val = f64::from_le_bytes(payload[*pos..*pos + 8].try_into().unwrap_or([0; 8]));
+                acc.push(val);
+                if val < *min_v { *min_v = val; }
+                if val > *max_v { *max_v = val; }
+                *pos += 8;
+            } else {
+                null_bitmaps[field_idx][row_idx] = true; acc.push(0.0);
+            }
+        } else if *pos + 9 <= payload.len() && payload[*pos] == 0x04 {
+            // V2: tag 0x04 + 8B sign-flip 编码
+            let signed_bits = u64::from_le_bytes(payload[*pos + 1..*pos + 9].try_into().unwrap_or([0; 8]));
+            let bits = signed_bits ^ (((signed_bits >> 63).wrapping_sub(1)) | 0x8000000000000000);
+            let val = f64::from_bits(bits);
+            acc.push(val);
+            if val < *min_v { *min_v = val; }
+            if val > *max_v { *max_v = val; }
+            *pos += 9;
+        } else if *pos < payload.len() {
+            Self::decode_f64_from_compact(payload, pos, acc, min_v, max_v, null_bitmaps, field_idx, row_idx);
+        } else {
+            null_bitmaps[field_idx][row_idx] = true; acc.push(0.0);
+        }
+    }
+
+    /// CompactValue 回退解码 f64（decode_slow_f64 辅助）
+    fn decode_f64_from_compact(
+        payload: &[u8], pos: &mut usize,
+        acc: &mut Vec<f64>, min_v: &mut f64, max_v: &mut f64,
+        null_bitmaps: &mut [Vec<bool>], field_idx: usize, row_idx: usize,
+    ) {
+        let (cv, sz) = crate::storage::binary_codec::decode_value_from_bytes(&payload[*pos..]).unwrap_or((CompactValue::Null, 0));
+        *pos += sz;
+        let val = match cv {
+            CompactValue::F64(x) => x,
+            CompactValue::I64(x) => x as f64,
+            CompactValue::U64(x) => x as f64,
+            _ => { null_bitmaps[field_idx][row_idx] = true; 0.0 }
+        };
+        acc.push(val);
+        if val < *min_v { *min_v = val; }
+        if val > *max_v { *max_v = val; }
+    }
+
+    /// 慢路径 Bool 解码（decode_slow_path_field 辅助）
+    /// V3(!tagged): [1B raw] → 直读
+    /// V2(tagged): [tag 0x01][1B value]; 否则回退 CompactValue
+    fn decode_slow_bool(
+        payload: &[u8], pos: &mut usize, accs: &mut [ColAcc],
+        null_bitmaps: &mut [Vec<bool>], row_idx: usize, field_idx: usize, tagged: bool,
+    ) {
+        use crate::storage::binary_codec::decode_value_from_bytes;
+        let acc = if let ColAcc::Bool(a) = &mut accs[field_idx] { a } else { unreachable!() };
+        if !tagged {
+            if *pos < payload.len() {
+                acc.push(payload[*pos] != 0);
+                *pos += 1;
+            } else {
+                null_bitmaps[field_idx][row_idx] = true; acc.push(false);
+            }
+        } else if *pos + 2 <= payload.len() && payload[*pos] == 0x01 {
+            acc.push(payload[*pos + 1] != 0);
+            *pos += 2;
+        } else if *pos < payload.len() {
+            let (cv, sz) = decode_value_from_bytes(&payload[*pos..]).unwrap_or((CompactValue::Null, 0));
+            *pos += sz;
+            match cv {
+                CompactValue::Bool(b) => acc.push(b),
+                _ => { null_bitmaps[field_idx][row_idx] = true; acc.push(false); }
+            }
+        } else {
+            null_bitmaps[field_idx][row_idx] = true; acc.push(false);
+        }
+    }
+
+    /// 慢路径 Str 解码（decode_slow_path_field 辅助）
+    /// V3(!tagged): [4B len][raw bytes] → 直读
+    /// V2(tagged): 回退 CompactValue（String/SmallStr/Json）
+    fn decode_slow_str(
+        payload: &[u8], pos: &mut usize, accs: &mut [ColAcc],
+        null_bitmaps: &mut [Vec<bool>], row_idx: usize, field_idx: usize, tagged: bool,
+    ) {
+        use crate::storage::binary_codec::decode_value_from_bytes;
+        let acc = if let ColAcc::Str(a) = &mut accs[field_idx] { a } else { unreachable!() };
+        if !tagged {
+            if *pos + 4 <= payload.len() {
+                let len = u32::from_le_bytes(payload[*pos..*pos + 4].try_into().unwrap_or([0; 4])) as usize;
+                *pos += 4;
+                if *pos + len <= payload.len() {
+                    acc.push(&payload[*pos..*pos + len]);
+                    *pos += len;
+                } else {
+                    null_bitmaps[field_idx][row_idx] = true; acc.push(&[]);
+                }
+            } else {
+                null_bitmaps[field_idx][row_idx] = true; acc.push(&[]);
+            }
+        } else if *pos < payload.len() {
+            let (cv, sz) = decode_value_from_bytes(&payload[*pos..]).unwrap_or((CompactValue::Null, 0));
+            *pos += sz;
+            match cv {
+                CompactValue::String(s) => acc.push_string(s),
+                CompactValue::SmallStr(s) => { acc.push(s.as_str().as_bytes()) }
+                CompactValue::Json(val) => { acc.push_string(val.to_string()) }
+                _ => { null_bitmaps[field_idx][row_idx] = true; acc.push(&[]); }
+            }
+        } else {
+            null_bitmaps[field_idx][row_idx] = true; acc.push(&[]);
+        }
+    }
+
 
     /// 注册已构建的 block 到表（join 阶段：串行，&mut self）
     ///

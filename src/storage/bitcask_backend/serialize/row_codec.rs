@@ -68,77 +68,97 @@ fn serialize_values_inner(
     schema_available: bool,
 ) -> Vec<u8> {
     if field_names.is_empty() || !schema_available || field_names.len() > 64 {
-        // 自描述格式 — W7: 直接写进 data，不经过中间 payload Vec
-        let num_fields = field_names.len().min(u32::MAX as usize) as u32;
-        // 先 push tag + key，再写 field count + names + values
-        let mut data = Vec::with_capacity(64);
-        data.push(FORMAT_BINCODE);
-        data.extend_from_slice(&key.to_le_bytes());
-        data.extend_from_slice(&num_fields.to_le_bytes());
-        for (i, name) in field_names.iter().enumerate() {
-            let name_bytes = name.as_bytes();
-            let name_len = name_bytes.len().min(u16::MAX as usize) as u16;
-            data.extend_from_slice(&name_len.to_le_bytes());
-            data.extend_from_slice(&name_bytes[..name_len as usize]);
-            let val = values.get(i).unwrap_or(&CompactValue::Null);
-            crate::storage::binary_codec::encode_value_to_bytes(val, &mut data);
-        }
-        data
+        encode_self_describing(key, field_names, values)
     } else {
-        // P2: V3 schema 驱动格式——有 schema 时省掉每 value 的 1B tag
-        // payload: [bitmap 8B][raw values in field order, type inferred from CompactValue]
-        let num_fields = field_names.len();
-        let mut bitmap: u64 = 0;
-        let mut est_val_size = 0usize;
-        for (i, val) in values.iter().enumerate() {
-            if i >= num_fields {
-                break;
-            }
-            if !val.is_null() {
-                if i < 64 {
-                    bitmap |= 1u64 << i;
-                } else {
-                    bitmap |= 1u64 << 63;
-                }
-                est_val_size += val.encoded_size_hint();
-            }
+        encode_v3(key, field_names, values)
+    }
+}
+
+/// 自描述格式（无 schema）：每个 value 带 1B tag + 字段名。W7: 直接写进 data。
+fn encode_self_describing(key: i64, field_names: &[String], values: &[CompactValue]) -> Vec<u8> {
+    let num_fields = field_names.len().min(u32::MAX as usize) as u32;
+    // 先 push tag + key，再写 field count + names + values
+    let mut data = Vec::with_capacity(64);
+    data.push(FORMAT_BINCODE);
+    data.extend_from_slice(&key.to_le_bytes());
+    data.extend_from_slice(&num_fields.to_le_bytes());
+    for (i, name) in field_names.iter().enumerate() {
+        let name_bytes = name.as_bytes();
+        let name_len = name_bytes.len().min(u16::MAX as usize) as u16;
+        data.extend_from_slice(&name_len.to_le_bytes());
+        data.extend_from_slice(&name_bytes[..name_len as usize]);
+        let val = values.get(i).unwrap_or(&CompactValue::Null);
+        crate::storage::binary_codec::encode_value_to_bytes(val, &mut data);
+    }
+    data
+}
+
+/// V3 schema 驱动格式——有 schema 时省掉每 value 的 1B tag。
+/// payload: [FORMAT_V3 1B][key 8B][bitmap 8B][raw values in field order]
+fn encode_v3(key: i64, field_names: &[String], values: &[CompactValue]) -> Vec<u8> {
+    let num_fields = field_names.len();
+    let (bitmap, est_val_size) = compute_v3_bitmap(values, num_fields);
+    let mut data = Vec::with_capacity(1 + 8 + 8 + est_val_size);
+    data.push(crate::storage::binary_codec::FORMAT_V3);
+    data.extend_from_slice(&key.to_le_bytes());
+    data.extend_from_slice(&bitmap.to_le_bytes());
+    // 按 CompactValue 运行时类型直接写裸字节（无 tag）
+    for (i, val) in values.iter().enumerate() {
+        if i >= num_fields {
+            break;
         }
-        let mut data = Vec::with_capacity(1 + 8 + 8 + est_val_size);
-        data.push(crate::storage::binary_codec::FORMAT_V3);
-        data.extend_from_slice(&key.to_le_bytes());
-        data.extend_from_slice(&bitmap.to_le_bytes());
-        // 按 CompactValue 运行时类型直接写裸字节（无 tag）
-        for (i, val) in values.iter().enumerate() {
-            if i >= num_fields {
-                break;
-            }
-            if !val.is_null() {
-                match val {
-                    CompactValue::I64(v) => data.extend_from_slice(&v.to_le_bytes()),
-                    CompactValue::U64(v) => data.extend_from_slice(&v.to_le_bytes()),
-                    CompactValue::F64(v) => data.extend_from_slice(&v.to_le_bytes()),
-                    CompactValue::Bool(v) => data.push(*v as u8),
-                    CompactValue::SmallStr(s) => {
-                        let bytes = s.as_str().as_bytes();
-                        data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-                        data.extend_from_slice(bytes);
-                    }
-                    CompactValue::String(s) => {
-                        let bytes = s.as_bytes();
-                        data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-                        data.extend_from_slice(bytes);
-                    }
-                    CompactValue::Json(v) => {
-                        let s = v.to_string();
-                        let bytes = s.as_bytes();
-                        data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-                        data.extend_from_slice(bytes);
-                    }
-                    CompactValue::Null => {}
-                }
-            }
+        if val.is_null() {
+            continue;
         }
-        data
+        encode_v3_value(val, &mut data);
+    }
+    data
+}
+
+/// 计算 V3 非空位 bitmap 与预估 value 字节大小（用于预分配容量）。
+fn compute_v3_bitmap(values: &[CompactValue], num_fields: usize) -> (u64, usize) {
+    let mut bitmap: u64 = 0;
+    let mut est_val_size = 0usize;
+    for (i, val) in values.iter().enumerate() {
+        if i >= num_fields {
+            break;
+        }
+        if !val.is_null() {
+            if i < 64 {
+                bitmap |= 1u64 << i;
+            } else {
+                bitmap |= 1u64 << 63;
+            }
+            est_val_size += val.encoded_size_hint();
+        }
+    }
+    (bitmap, est_val_size)
+}
+
+/// 按 CompactValue 运行时类型把单个非空值写成 V3 裸字节（无 tag）。
+fn encode_v3_value(val: &CompactValue, data: &mut Vec<u8>) {
+    match val {
+        CompactValue::I64(v) => data.extend_from_slice(&v.to_le_bytes()),
+        CompactValue::U64(v) => data.extend_from_slice(&v.to_le_bytes()),
+        CompactValue::F64(v) => data.extend_from_slice(&v.to_le_bytes()),
+        CompactValue::Bool(v) => data.push(*v as u8),
+        CompactValue::SmallStr(s) => {
+            let bytes = s.as_str().as_bytes();
+            data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            data.extend_from_slice(bytes);
+        }
+        CompactValue::String(s) => {
+            let bytes = s.as_bytes();
+            data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            data.extend_from_slice(bytes);
+        }
+        CompactValue::Json(v) => {
+            let s = v.to_string();
+            let bytes = s.as_bytes();
+            data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            data.extend_from_slice(bytes);
+        }
+        CompactValue::Null => {}
     }
 }
 

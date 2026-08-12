@@ -118,41 +118,10 @@ impl DsqpExecutor {
         // 改为先全部校验通过后统一写入。
         let mut validated_rows: Vec<HashMap<String, ColumnValue>> = Vec::with_capacity(rows_data.len());
         for row_val in rows_data {
-            if let Some(map) = row_val.as_object() {
-                let mut row = HashMap::new();
-                for (k, v) in map {
-                    let cv = Self::json_to_column_value(v);
-                    // 校验列类型是否匹配 schema 定义
-                    if let Some((expected_type, nullable)) = col_type_map.get(k) {
-                        let type_matches = match &cv {
-                            ColumnValue::Null => *nullable,
-                            ColumnValue::I64(_) => matches!(expected_type, ColumnType::I64),
-                            ColumnValue::F64(_) => {
-                                matches!(expected_type, ColumnType::F64)
-                            }
-                            ColumnValue::Str(_) => {
-                                matches!(expected_type, ColumnType::Str)
-                            }
-                            ColumnValue::Bool(_) => matches!(expected_type, ColumnType::Bool),
-                            _ => true,
-                        };
-                        if !type_matches {
-                            return Ok(DsqpResponse {
-                                status: "error".into(),
-                                error: Some(format!(
-                                    "列 {} 的类型不匹配: 期望 {:?}, 实际 {:?}",
-                                    k, expected_type, cv
-                                )),
-                                error_code: Some(DsqpErrorCode::InvalidType),
-                                operation: "columnar_insert".into(),
-                                table: req.table.clone(),
-                                ..Default::default()
-                            });
-                        }
-                    }
-                    row.insert(k.clone(), cv);
-                }
-                validated_rows.push(row);
+            match Self::build_validated_row(row_val, &col_type_map, &req.table) {
+                Ok(Some(row)) => validated_rows.push(row),
+                Ok(None) => {}
+                Err(resp) => return Ok(resp),
             }
         }
         // 校验全通过后才写入——任一行失败则 0 行落盘
@@ -174,6 +143,54 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         })
+    }
+
+    /// 校验并转换单行 JSON 对象为 (列名 → ColumnValue) 映射。
+    /// - 非对象行返回 `Ok(None)`（调用方跳过）。
+    /// - 列类型不匹配 schema 返回 `Err(错误响应)`。
+    fn build_validated_row(
+        row_val: &serde_json::Value,
+        col_type_map: &HashMap<String, (ColumnType, bool)>,
+        req_table: &str,
+    ) -> Result<Option<HashMap<String, ColumnValue>>, DsqpResponse> {
+        let map = match row_val.as_object() {
+            Some(m) => m,
+            None => return Ok(None),
+        };
+        let mut row = HashMap::new();
+        for (k, v) in map {
+            let cv = Self::json_to_column_value(v);
+            // 校验列类型是否匹配 schema 定义
+            if let Some((expected_type, nullable)) = col_type_map.get(k) {
+                if !Self::value_type_matches(&cv, expected_type, *nullable) {
+                    return Err(DsqpResponse {
+                        status: "error".into(),
+                        error: Some(format!(
+                            "列 {} 的类型不匹配: 期望 {:?}, 实际 {:?}",
+                            k, expected_type, cv
+                        )),
+                        error_code: Some(DsqpErrorCode::InvalidType),
+                        operation: "columnar_insert".into(),
+                        table: req_table.to_string(),
+                        ..Default::default()
+                    });
+                }
+            }
+            row.insert(k.clone(), cv);
+        }
+        Ok(Some(row))
+    }
+
+    /// 判断 ColumnValue 是否与 schema 声明的类型（含 nullable）匹配。
+    fn value_type_matches(cv: &ColumnValue, expected_type: &ColumnType, nullable: bool) -> bool {
+        match cv {
+            ColumnValue::Null => nullable,
+            ColumnValue::I64(_) => matches!(expected_type, ColumnType::I64),
+            ColumnValue::F64(_) => matches!(expected_type, ColumnType::F64),
+            ColumnValue::Str(_) => matches!(expected_type, ColumnType::Str),
+            ColumnValue::Bool(_) => matches!(expected_type, ColumnType::Bool),
+            _ => true,
+        }
     }
 
     /// JSON 转 ColumnValue

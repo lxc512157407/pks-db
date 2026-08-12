@@ -338,6 +338,52 @@ impl RbacAuthorizer {
     pub fn new(registry: Arc<RoleRegistry>) -> Self {
         Self { registry }
     }
+
+    /// 逐角色逐权限检查权限矩阵，返回授权决策（deny 优先于 allow）。
+    /// 未命中任何规则返回 None，由调用方执行 fail-closed Deny。
+    fn evaluate_permissions(
+        &self,
+        principal: &Principal,
+        ctx: &AuthorizationContext,
+        needed: Privilege,
+    ) -> Option<AuthzDecision> {
+        // 1. deny 优先（显式拒绝最高优先级）——检查所有角色的所有权限，
+        //    命中 (privilege匹配 + resource覆盖目标表 + 非 grantable) 即 Deny
+        for role_name in &principal.roles {
+            if let Some(role) = self.registry.get(role_name) {
+                for p in &role.permissions {
+                    if p.privilege == needed && p.resource.covers_table(&ctx.table) && !p.grantable {
+                        // deny: grantable=false 的权限表示"被拒绝此操作"
+                        // （约定：permission.grantable=false = deny 规则；true = allow 且可转授）
+                        tracing::warn!(
+                            principal_id = %principal.id,
+                            op = %ctx.operation,
+                            table = %ctx.table,
+                            role = %role.name,
+                            "S23.1: RBAC 显式拒绝（deny_ops）"
+                        );
+                        return Some(AuthzDecision::Deny);
+                    }
+                }
+            }
+        }
+
+        // 2. allow ——命中 (privilege匹配 + resource覆盖目标表 + grantable) 即 Allow
+        for role_name in &principal.roles {
+            if let Some(role) = self.registry.get(role_name) {
+                for p in &role.permissions {
+                    if p.privilege == needed
+                        && p.resource.covers_table(&ctx.table)
+                        && p.grantable
+                    {
+                        return Some(AuthzDecision::Allow);
+                    }
+                }
+            }
+        }
+
+        None
+    }
 }
 
 impl Authorizer for RbacAuthorizer {
@@ -367,43 +413,11 @@ impl Authorizer for RbacAuthorizer {
         };
 
         // 🔴-auth-1 修复：逐角色逐权限检查，带 resource table 过滤。
-        // 1. deny 优先（显式拒绝最高优先级）——检查所有角色的所有权限，
-        //    命中 (privilege匹配 + resource覆盖目标表 + 非 grantable) 即 Deny
-        // 2. allow ——命中 (privilege匹配 + resource覆盖目标表) 即 Allow
+        // 1. deny 优先（显式拒绝最高优先级）——命中 (privilege匹配 + 覆盖表 + 非 grantable) 即 Deny
+        // 2. allow ——命中 (privilege匹配 + 覆盖表 + grantable) 即 Allow
         // 3. 未命中 → Deny（fail-closed）
-        for role_name in &principal.roles {
-            if let Some(role) = self.registry.get(role_name) {
-                for p in &role.permissions {
-                    if p.privilege == needed && p.resource.covers_table(&ctx.table) {
-                        // deny: grantable=false 的权限表示"被拒绝此操作"
-                        // （约定：permission.grantable=false = deny 规则；true = allow 且可转授）
-                        if !p.grantable {
-                            tracing::warn!(
-                                principal_id = %principal.id,
-                                op = %ctx.operation,
-                                table = %ctx.table,
-                                role = %role.name,
-                                "S23.1: RBAC 显式拒绝（deny_ops）"
-                            );
-                            return Ok(AuthzDecision::Deny);
-                        }
-                    }
-                }
-            }
-        }
-
-        // allow: 命中 (privilege匹配 + resource覆盖目标表 + grantable) 即 Allow
-        for role_name in &principal.roles {
-            if let Some(role) = self.registry.get(role_name) {
-                for p in &role.permissions {
-                    if p.privilege == needed
-                        && p.resource.covers_table(&ctx.table)
-                        && p.grantable
-                    {
-                        return Ok(AuthzDecision::Allow);
-                    }
-                }
-            }
+        if let Some(decision) = self.evaluate_permissions(principal, ctx, needed) {
+            return Ok(decision);
         }
 
         // 3. 未命中任何允许 → Deny

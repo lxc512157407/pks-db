@@ -133,54 +133,16 @@ impl BitcaskBackend {
         let mut updated_rows: Vec<(i64, Row)> = Vec::with_capacity(keys.len());
 
         for &key in keys {
-            let key_bytes = key.to_le_bytes();
-
-            // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
-            let old_bytes = self
-                .engine
-                .get(table, &key_bytes)
-                .map_err(|e| PksError::StorageError(e.to_string()))?;
-
-            // 保存事务快照
-            if let Some(ref old) = old_bytes {
-                if txn_id.is_some() {
-                    self.save_to_snapshot(table, key, old, txn_id)?;
-                }
-            }
-
-            // 反序列化旧行
-            let mut row = if let Some(ref bytes) = old_bytes {
-                let plain = self.open_value_bytes(bytes)?;
-                deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
-                    .unwrap_or_else(|| Row {
-                        key,
-                        field_names: field_names.clone(),
-                        values: field_names.iter().map(|_| CompactValue::Null).collect(),
-                    })
-            } else {
-                let values = field_names.iter().map(|_| CompactValue::Null).collect();
-                Row {
-                    key,
-                    field_names: field_names.clone(),
-                    values,
-                }
-            };
-
-            // 应用更新
-            for (k, v) in values {
-                row.set(k, CompactValue::from_json_value(v.clone()));
-            }
-            row.key = key;
-
-            // 序列化
-            let plain = serialize_row_safe(&row, schema_available);
+            let (pair, row) = self.prepare_update_row(
+                table,
+                key,
+                values,
+                txn_id,
+                &field_names,
+                schema_available,
+            )?;
+            pairs.push(pair);
             updated_rows.push((key, row));
-
-            // 延迟 seal 到阶段2
-            // （seal_value_bytes 可能有加密/压缩开销，放在一起处理）
-            let key_vec = key_bytes.to_vec();
-            let data = self.seal_value_bytes(&plain)?;
-            pairs.push((key_vec, data, key));
         }
 
         // 阶段2：一次 engine.insert_many（批量 journal append）
@@ -193,16 +155,7 @@ impl BitcaskBackend {
             .map_err(|e| PksError::StorageError(e.to_string()))?;
 
         // 阶段3：更新 DirectIndex
-        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
-            let di_guard = ns.direct_index.read();
-            if let Some(ref di) = *di_guard {
-                for (i, &key) in keys.iter().enumerate() {
-                    if let Some(&off) = offsets.get(i) {
-                        di.set(key, off);
-                    }
-                }
-            }
-        }
+        Self::refresh_direct_index_update(&self.engine, table, keys, &offsets);
 
         // 阶段4：record_cache（仅小批量）
         if keys.len() <= 1024 {
@@ -214,6 +167,112 @@ impl BitcaskBackend {
         }
 
         Ok(())
+    }
+
+    /// 阶段1 单行处理：读取旧行 → 保存事务快照 → 反序列化 → 应用更新 → 序列化 → seal。
+    /// 返回 `((key_vec, sealed_data, key), row)`，分别用于 insert_many 与 record_cache。
+    fn prepare_update_row(
+        &self,
+        table: &str,
+        key: i64,
+        values: &HashMap<String, Value>,
+        txn_id: Option<&str>,
+        field_names: &Arc<Vec<String>>,
+        schema_available: bool,
+    ) -> PksResult<((Vec<u8>, Vec<u8>, i64), Row)> {
+        let key_bytes = key.to_le_bytes();
+
+        // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
+        let old_bytes = self
+            .engine
+            .get(table, &key_bytes)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        // 保存事务快照
+        self.maybe_save_snapshot(table, key, &old_bytes, txn_id)?;
+
+        // 反序列化旧行（无旧行则构造全 Null 行）
+        let mut row =
+            self.deserialize_or_null_row(&old_bytes, table, key, field_names);
+
+        // 应用更新
+        for (k, v) in values {
+            row.set(k, CompactValue::from_json_value(v.clone()));
+        }
+        row.key = key;
+
+        // 序列化
+        let plain = serialize_row_safe(&row, schema_available);
+        let row_for_cache = row.clone();
+
+        // 延迟 seal 到阶段2
+        // （seal_value_bytes 可能有加密/压缩开销，放在一起处理）
+        let data = self.seal_value_bytes(&plain)?;
+        Ok(((key_bytes.to_vec(), data, key), row_for_cache))
+    }
+
+    /// 保存事务快照（仅当存在旧值且指定了 txn_id）。
+    fn maybe_save_snapshot(
+        &self,
+        table: &str,
+        key: i64,
+        old_bytes: &Option<Vec<u8>>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        if let Some(old) = old_bytes {
+            if txn_id.is_some() {
+                self.save_to_snapshot(table, key, old, txn_id)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 反序列化旧行；无旧行或反序列化失败时返回全 Null 的占位行。
+    fn deserialize_or_null_row(
+        &self,
+        old_bytes: &Option<Vec<u8>>,
+        table: &str,
+        key: i64,
+        field_names: &Arc<Vec<String>>,
+    ) -> Row {
+        let Some(bytes) = old_bytes else {
+            return Self::null_row(key, field_names);
+        };
+        let plain = match self.open_value_bytes(bytes) {
+            Ok(p) => p,
+            Err(_) => return Self::null_row(key, field_names),
+        };
+        deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
+            .unwrap_or_else(|| Self::null_row(key, field_names))
+    }
+
+    /// 构造全 Null 占位行（字段名共享同一 Arc，零拷贝）。
+    fn null_row(key: i64, field_names: &Arc<Vec<String>>) -> Row {
+        Row {
+            key,
+            field_names: field_names.clone(),
+            values: field_names.iter().map(|_| CompactValue::Null).collect(),
+        }
+    }
+
+    /// 阶段3：批量刷新 DirectIndex（keys[i] → offsets[i]）。
+    fn refresh_direct_index_update(
+        engine: &crate::storage::bitcask::engine::PksEngine,
+        table: &str,
+        keys: &[i64],
+        offsets: &[u64],
+    ) {
+        let Some(ns) = engine.get_ns_runtime_arc(table) else {
+            return;
+        };
+        let di_guard = ns.direct_index.read();
+        if let Some(ref di) = *di_guard {
+            for (i, &key) in keys.iter().enumerate() {
+                if let Some(&off) = offsets.get(i) {
+                    di.set(key, off);
+                }
+            }
+        }
     }
 
     /// 二进制更新记录

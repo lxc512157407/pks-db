@@ -37,6 +37,17 @@
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::deserialize_row_with_graph;
+use crate::storage::bitcask_backend::txn_journal::UndoEntry;
+
+/// 单条 undo 回放结果（驱动 [`recover_pending_txns`] 的计数器累加）。
+enum UndoResult {
+    /// 成功还原一条（undone_count++）。
+    Undone,
+    /// 还原失败，需运维介入（failed_count++）。
+    Failed,
+    /// 既非成功也非失败（如 insert 幂等删除已不存在的行），不计 failed。
+    Skipped,
+}
 
 impl BitcaskBackend {
     /// Phase 4：重启时回放所有未提交事务的 undo。
@@ -55,23 +66,9 @@ impl BitcaskBackend {
     ///   最终日志，不影响恢复语义。
     /// 结论：报告失实，当前实现已满足崩溃恢复正确性。
     pub(crate) fn recover_pending_txns(&self) -> PksResult<()> {
-        let pending = {
-            let journal = match self.txn_journal.lock() {
-                Ok(j) => j,
-                Err(_) => {
-                    tracing::error!("txn_journal 锁中毒，跳过崩溃恢复 undo");
-                    return Ok(());
-                }
-            };
-            if !journal.enabled() {
-                return Ok(()); // 内存后端：无持久化事务，无需恢复
-            }
-            // pending_undo 返回引用，clone 出来避免长期持锁（undo 耗时不可控）
-            journal
-                .pending_undo()
-                .into_iter()
-                .map(|r| (r.txn_id.clone(), r.undo.clone()))
-                .collect::<Vec<_>>()
+        let pending = match self.collect_pending_undo() {
+            Some(p) => p,
+            None => return Ok(()),
         };
 
         if pending.is_empty() {
@@ -83,119 +80,10 @@ impl BitcaskBackend {
             "崩溃恢复：发现未提交事务，开始回放 undo"
         );
 
-        let mut undone_count = 0usize;
-        let mut failed_count = 0usize;
-        let mut txn_ids_done: Vec<String> = Vec::new();
-
-        for (txn_id, undo_entries) in pending {
-            for entry in &undo_entries {
-                let parts: Vec<&str> = entry.snapshot_key.split('\x00').collect();
-                if parts.len() < 2 {
-                    tracing::warn!(
-                        txn_id = %txn_id,
-                        key = %entry.snapshot_key,
-                        "undo 条目格式非法，跳过"
-                    );
-                    failed_count += 1;
-                    continue;
-                }
-                if parts[0].starts_with("insert:") {
-                    // 删除幻影 insert
-                    let table = &parts[0]["insert:".len()..];
-                        match parts[1].parse::<i64>() {
-                            Ok(key_val) => {
-                                if let Err(e) = self
-                                    .engine
-                                    .remove(table, &key_val.to_le_bytes())
-                                    .map_err(|e| PksError::StorageError(e.to_string()))
-                                {
-                                tracing::warn!(
-                                    txn_id = %txn_id,
-                                    table = table,
-                                    key = key_val,
-                                    error = %e,
-                                    "undo insert-remove 失败（可能行已不存在，幂等）"
-                                );
-                            } else {
-                                undone_count += 1;
-                            }
-                            // 清理 record_cache（与 rollback_impl 一致）
-                            if let Some(table_cache) = self.record_cache.write().get_mut(table) {
-                                table_cache.remove(&key_val);
-                            }
-                        }
-                        Err(_) => {
-                            tracing::warn!(key = parts[1], "undo insert key 解析失败，跳过");
-                            failed_count += 1;
-                        }
-                    }
-                } else {
-                    // 恢复被 update/delete 覆盖的旧值
-                    let table = parts[0];
-                    match parts[1].parse::<i64>() {
-                        Ok(key_val) => {
-                            if let Err(e) = self
-                                .engine
-                                .insert(table, &key_val.to_le_bytes(), &entry.old_bytes)
-                                .map_err(|e| PksError::StorageError(e.to_string()))
-                            {
-                                tracing::warn!(
-                                    txn_id = %txn_id,
-                                    table = table,
-                                    key = key_val,
-                                    error = %e,
-                                    "undo update-restore 失败"
-                                );
-                                failed_count += 1;
-                            } else {
-                                undone_count += 1;
-                                // 同步 record_cache（与 rollback_impl 一致：恢复旧值行）。
-                                // 仅在 entity_graph 包含该表 schema 时才反序列化入缓存：
-                                // BATCH14-🟠-4: recover_pending_txns 运行于 open_path 内部，
-                                // 此时 entity_graph 可能尚未被调用方注入（测试直接 open_path 场景）。
-                                // 源码已通过 `graph.contains_key(table)`  guarding（第 138 行），
-                                //  schema 缺失时跳过反序列化，仅 engine 数据还原。
-                                // report 声称"旧值无法还原"失实：engine.insert 已恢复原始字节，
-                                // record_cache 是性能优化非正确性必需，首次 get 时按正常路径
-                                // 懒加载即可。
-                                let graph = self.entity_graph_arc();
-                                if graph.contains_key(table) {
-                                    if let Ok(plain) = self.open_value_bytes(&entry.old_bytes) {
-                                        if let Some(row) = deserialize_row_with_graph(
-                                            &plain,
-                                            table,
-                                            &graph,
-                                        ) {
-                                            self.record_cache
-                                                .write()
-                                                .entry(table.to_string())
-                                                .or_default()
-                                                .insert(key_val, std::sync::Arc::new(row));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Err(_) => {
-                            tracing::warn!(key = parts[1], "undo update key 解析失败，跳过");
-                            failed_count += 1;
-                        }
-                    }
-                }
-            }
-            txn_ids_done.push(txn_id);
-        }
+        let (undone_count, failed_count, txn_ids_done) = self.replay_pending(pending);
 
         // 清理 journal 中已处理的事务记录（写回 RolledBack 终态）
-        {
-            if let Ok(mut journal) = self.txn_journal.lock() {
-                for txn_id in &txn_ids_done {
-                    if let Err(e) = journal.mark_rolled_back(txn_id) {
-                        tracing::warn!(txn_id = %txn_id, error = %e, "清理 journal 事务记录失败");
-                    }
-                }
-            }
-        }
+        self.finalize_rolled_back(&txn_ids_done);
 
         // 恢复完成后 flush 一次，确保 undo 物化到 journal 落盘（防二次崩溃）
         if let Err(e) = self.engine.flush() {
@@ -219,5 +107,177 @@ impl BitcaskBackend {
         );
 
         Ok(())
+    }
+
+    /// 读取所有待回放事务的 undo 条目；锁中毒 / journal 未启用时返回 None（跳过恢复）。
+    fn collect_pending_undo(&self) -> Option<Vec<(String, Vec<UndoEntry>)>> {
+        let journal = match self.txn_journal.lock() {
+            Ok(j) => j,
+            Err(_) => {
+                tracing::error!("txn_journal 锁中毒，跳过崩溃恢复 undo");
+                return None;
+            }
+        };
+        if !journal.enabled() {
+            return None; // 内存后端：无持久化事务，无需恢复
+        }
+        // pending_undo 返回引用，clone 出来避免长期持锁（undo 耗时不可控）
+        Some(
+            journal
+                .pending_undo()
+                .into_iter()
+                .map(|r| (r.txn_id.clone(), r.undo.clone()))
+                .collect(),
+        )
+    }
+
+    /// 逐事务、逐条目回放 undo，返回 (成功数, 失败数, 已处理事务 id 列表)。
+    fn replay_pending(
+        &self,
+        pending: Vec<(String, Vec<UndoEntry>)>,
+    ) -> (usize, usize, Vec<String>) {
+        let mut undone_count = 0usize;
+        let mut failed_count = 0usize;
+        let mut txn_ids_done: Vec<String> = Vec::new();
+
+        for (txn_id, undo_entries) in pending {
+            for entry in &undo_entries {
+                match self.replay_undo_entry(&txn_id, entry) {
+                    UndoResult::Undone => undone_count += 1,
+                    UndoResult::Failed => failed_count += 1,
+                    UndoResult::Skipped => {}
+                }
+            }
+            txn_ids_done.push(txn_id);
+        }
+
+        (undone_count, failed_count, txn_ids_done)
+    }
+
+    /// 回放单条 undo 条目：拆分 `snapshot_key` 并分派到 insert/overwrite 还原逻辑。
+    fn replay_undo_entry(&self, txn_id: &str, entry: &UndoEntry) -> UndoResult {
+        let parts: Vec<&str> = entry.snapshot_key.split('\x00').collect();
+        if parts.len() < 2 {
+            tracing::warn!(
+                txn_id = %txn_id,
+                key = %entry.snapshot_key,
+                "undo 条目格式非法，跳过"
+            );
+            return UndoResult::Failed;
+        }
+        if parts[0].starts_with("insert:") {
+            // 删除幻影 insert
+            let table = &parts[0]["insert:".len()..];
+            self.undo_insert(txn_id, table, parts[1])
+        } else {
+            // 恢复被 update/delete 覆盖的旧值
+            self.undo_overwrite(txn_id, parts[0], entry, parts[1])
+        }
+    }
+
+    /// insert undo：删除崩溃前 insert 但未提交的幻影行。
+    ///
+    /// insert-remove 失败返回 [`UndoResult::Skipped`]（可能行已不存在，幂等），不计 failed。
+    fn undo_insert(&self, txn_id: &str, table: &str, key_str: &str) -> UndoResult {
+        let key_val = match key_str.parse::<i64>() {
+            Ok(k) => k,
+            Err(_) => {
+                tracing::warn!(key = key_str, "undo insert key 解析失败，跳过");
+                return UndoResult::Failed;
+            }
+        };
+        let outcome = match self
+            .engine
+            .remove(table, &key_val.to_le_bytes())
+            .map_err(|e| PksError::StorageError(e.to_string()))
+        {
+            Err(e) => {
+                tracing::warn!(
+                    txn_id = %txn_id,
+                    table = table,
+                    key = key_val,
+                    error = %e,
+                    "undo insert-remove 失败（可能行已不存在，幂等）"
+                );
+                UndoResult::Skipped
+            }
+            Ok(_) => UndoResult::Undone,
+        };
+        // 清理 record_cache（与 rollback_impl 一致）
+        if let Some(table_cache) = self.record_cache.write().get_mut(table) {
+            table_cache.remove(&key_val);
+        }
+        outcome
+    }
+
+    /// update/delete undo：恢复崩溃前被覆盖的旧值到 engine + record_cache。
+    fn undo_overwrite(
+        &self,
+        txn_id: &str,
+        table: &str,
+        entry: &UndoEntry,
+        key_str: &str,
+    ) -> UndoResult {
+        let key_val = match key_str.parse::<i64>() {
+            Ok(k) => k,
+            Err(_) => {
+                tracing::warn!(key = key_str, "undo update key 解析失败，跳过");
+                return UndoResult::Failed;
+            }
+        };
+        if let Err(e) = self
+            .engine
+            .insert(table, &key_val.to_le_bytes(), &entry.old_bytes)
+            .map_err(|e| PksError::StorageError(e.to_string()))
+        {
+            tracing::warn!(
+                txn_id = %txn_id,
+                table = table,
+                key = key_val,
+                error = %e,
+                "undo update-restore 失败"
+            );
+            return UndoResult::Failed;
+        }
+        // 同步 record_cache（与 rollback_impl 一致：恢复旧值行）。
+        self.restore_cached_overwrite(table, key_val, &entry.old_bytes);
+        UndoResult::Undone
+    }
+
+    /// 还原 update/delete 旧值到 record_cache（性能优化，非正确性必需）。
+    ///
+    /// 仅在 entity_graph 包含该表 schema 时才反序列化入缓存：
+    /// BATCH14-🟠-4: recover_pending_txns 运行于 open_path 内部，
+    /// 此时 entity_graph 可能尚未被调用方注入（测试直接 open_path 场景）。
+    /// schema 缺失时跳过反序列化，仅 engine 数据还原。
+    /// report 声称"旧值无法还原"失实：engine.insert 已恢复原始字节，
+    /// record_cache 是性能优化非正确性必需，首次 get 时按正常路径懒加载即可。
+    fn restore_cached_overwrite(&self, table: &str, key_val: i64, old_bytes: &[u8]) {
+        let graph = self.entity_graph_arc();
+        if !graph.contains_key(table) {
+            return;
+        }
+        let Ok(plain) = self.open_value_bytes(old_bytes) else {
+            return;
+        };
+        if let Some(row) = deserialize_row_with_graph(&plain, table, &graph) {
+            self.record_cache
+                .write()
+                .entry(table.to_string())
+                .or_default()
+                .insert(key_val, std::sync::Arc::new(row));
+        }
+    }
+
+    /// 把已处理事务写回 journal RolledBack 终态（写锁内完成，防二次崩溃重复处理）。
+    fn finalize_rolled_back(&self, txn_ids: &[String]) {
+        let Ok(mut journal) = self.txn_journal.lock() else {
+            return;
+        };
+        for txn_id in txn_ids {
+            if let Err(e) = journal.mark_rolled_back(txn_id) {
+                tracing::warn!(txn_id = %txn_id, error = %e, "清理 journal 事务记录失败");
+            }
+        }
     }
 }

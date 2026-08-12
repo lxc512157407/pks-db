@@ -109,14 +109,7 @@ fn choose_i64_encoding(values: &[Option<i64>]) -> ColumnEncoding {
     }
 
     // 1. RLE：连续重复率
-    let mut run_count = 1;
-    for i in 1..non_null.len() {
-        if non_null[i] != non_null[i - 1] {
-            run_count += 1;
-        }
-    }
-    let repeat_ratio = 1.0 - (run_count as f64 / non_null.len() as f64);
-    if repeat_ratio > 0.5 {
+    if is_rle_candidate(&non_null) {
         return ColumnEncoding::Rle;
     }
 
@@ -126,35 +119,65 @@ fn choose_i64_encoding(values: &[Option<i64>]) -> ColumnEncoding {
     // 正确做法：有 Null 的列不用 Delta（避免 Null↦0 导致的差值越界）。
     let has_null = non_null.len() < values.len();
     if !has_null {
-        let mut max_delta = 0i64;
-        let mut min_delta = 0i64;
-        for i in 1..non_null.len() {
-            let delta = non_null[i] - non_null[i - 1];
-            if delta > max_delta {
-                max_delta = delta;
-            }
-            if delta < min_delta {
-                min_delta = delta;
-            }
-        }
-        if max_delta <= 127 && min_delta >= -128 {
+        if let Some(ColumnEncoding::Delta) = delta_encoding(&non_null) {
             return ColumnEncoding::Delta;
         }
     }
 
     // 3. Bit-Packing：值域范围
-    let min_val = *non_null.iter().min().unwrap();
-    let max_val = *non_null.iter().max().unwrap();
-    if min_val >= 0 {
-        if max_val <= 255 {
-            return ColumnEncoding::BitPack;
-        }
-        if max_val <= 65535 {
-            return ColumnEncoding::BitPack;
-        }
+    if let Some(ColumnEncoding::BitPack) = bitpack_encoding(&non_null) {
+        return ColumnEncoding::BitPack;
     }
 
     ColumnEncoding::Raw
+}
+
+/// RLE 候选判定：连续重复率 > 0.5 时适合 RLE。
+fn is_rle_candidate(non_null: &[i64]) -> bool {
+    let mut run_count = 1;
+    for i in 1..non_null.len() {
+        if non_null[i] != non_null[i - 1] {
+            run_count += 1;
+        }
+    }
+    let repeat_ratio = 1.0 - (run_count as f64 / non_null.len() as f64);
+    repeat_ratio > 0.5
+}
+
+/// Delta 候选判定：相邻差值全部落在 i8 范围内时适合 Delta。
+fn delta_encoding(non_null: &[i64]) -> Option<ColumnEncoding> {
+    let mut max_delta = 0i64;
+    let mut min_delta = 0i64;
+    for i in 1..non_null.len() {
+        let delta = non_null[i] - non_null[i - 1];
+        if delta > max_delta {
+            max_delta = delta;
+        }
+        if delta < min_delta {
+            min_delta = delta;
+        }
+    }
+    if max_delta <= 127 && min_delta >= -128 {
+        Some(ColumnEncoding::Delta)
+    } else {
+        None
+    }
+}
+
+/// Bit-Packing 候选判定：min ≥ 0 且 max 落在 u8/u16 范围内时适合 BitPack。
+fn bitpack_encoding(non_null: &[i64]) -> Option<ColumnEncoding> {
+    let min_val = *non_null.iter().min().unwrap();
+    if min_val < 0 {
+        return None;
+    }
+    let max_val = *non_null.iter().max().unwrap();
+    if max_val <= 255 {
+        return Some(ColumnEncoding::BitPack);
+    }
+    if max_val <= 65535 {
+        return Some(ColumnEncoding::BitPack);
+    }
+    None
 }
 
 /// 统计字符串列的唯一值数

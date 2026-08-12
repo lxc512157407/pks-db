@@ -114,6 +114,29 @@ impl Slot {
     pub(crate) fn release_write(&self, original: u64) {
         self.seq.store(original.wrapping_add(2), Ordering::Release);
     }
+
+    /// Seqlock 读 + 自旋退避兜底：读到一致快照或重试（spin → yield → park）
+    ///
+    /// 修复 clippy never_loop：原代码用外层 `'read: loop { ... loop { break 'read } }`
+    /// 双层循环，外层循环实际不会执行第二次迭代（内层只能通过 `break 'read` 退出），
+    /// 折叠为单循环后语义等价，退避策略（spin 16 → yield → park 100µs）不变。
+    #[inline]
+    pub(crate) fn read_with_backoff(&self) -> SlotSnapshot {
+        let mut spin_count = 0u32;
+        loop {
+            if let Some(s) = self.read() {
+                return s;
+            }
+            spin_count += 1;
+            if spin_count < 16 {
+                std::hint::spin_loop();
+            } else if spin_count < 1024 {
+                std::thread::yield_now();
+            } else {
+                std::thread::park_timeout(std::time::Duration::from_micros(100));
+            }
+        }
+    }
 }
 
 /// 槽位快照，包含某一时刻的完整读视图

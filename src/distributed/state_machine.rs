@@ -439,24 +439,9 @@ impl PksDbStateMachine {
 
         let mut is_dml = false;
         match entry.op_type {
-            WalOpType::Insert => {
-                // 🟠-2: create_snapshot 持有 snapshot_freeze 锁期间,此处阻塞,
-                // 保证 snapshot 逐表 scan_raw 读到全量一致视图。
-                let _freeze_guard = self.snapshot_freeze.lock();
-                let values = decode_compact_values(&entry.data);
-                self.storage.insert_binary(&entry.table, entry.key, &values)?;
+            WalOpType::Insert | WalOpType::Update | WalOpType::Delete => {
                 is_dml = true;
-            }
-            WalOpType::Update => {
-                let _freeze_guard = self.snapshot_freeze.lock();
-                let values = decode_compact_values(&entry.data);
-                self.storage.update_binary(&entry.table, entry.key, &values)?;
-                is_dml = true;
-            }
-            WalOpType::Delete => {
-                let _freeze_guard = self.snapshot_freeze.lock();
-                self.storage.delete_binary(&entry.table, entry.key)?;
-                is_dml = true;
+                self.apply_dml_entry(entry)?;
             }
             WalOpType::Commit => {
                 self.storage.commit(&entry.txn_id.to_string())?;
@@ -483,84 +468,26 @@ impl PksDbStateMachine {
             WalOpType::DropTable => {
                 // 不可变表保护（第三层防御）：分布式 WAL 回放也跳过不可变系统表，
                 // 防止某节点 DropTable 日志把审计表删掉。保护一致性的核心约束。
-                if crate::protocol::system_tables::is_immutable_table(&entry.table) {
-                    tracing::warn!(
-                        table = %entry.table,
-                        "分布式回放跳过 drop_table：目标为不可变系统表"
-                    );
-                } else {
-                    let _freeze_guard = self.snapshot_freeze.lock();
-                    self.storage.drop_table(&entry.table)?;
-                }
+                self.apply_drop_table(entry)?;
             }
             WalOpType::ColdBlockEviction => {
                 // Cold tier eviction is handled by TieredStore + BlockPersistence;
                 // the state machine does not need to replay it.
             }
             WalOpType::ShardConfigChange => {
-                // 集群级分片配置变更：反序列化 (ShardConfig, ShardMap) → 回调 runtime 切路由。
-                // data = serde_json 序列化的 (ShardConfig, ShardMap) 元组。
-                let (config, map): (
-                    super::shard_router::ShardConfig,
-                    super::shard_router::ShardMap,
-                ) = serde_json::from_slice(&entry.data).map_err(|e| {
-                    crate::error::PksError::Internal(format!(
-                        "ShardConfigChange 反序列化失败: {e}"
-                    ))
-                })?;
-                if let Some(hook) = self.shard_config_hook.lock().as_ref() {
-                    hook(&config, &map);
-                } else {
-                    tracing::warn!(
-                        "ShardConfigChange apply 但无 shard_config_hook，路由未切换（单节点？）"
-                    );
-                }
+                self.apply_shard_config_change(entry);
             }
             WalOpType::CreateRole => {
-                if let Some(registry) = self.acl_change_hook.lock().as_ref() {
-                    let role: crate::auth::rbac::Role = serde_json::from_slice(&entry.data).map_err(|e| {
-                        crate::error::PksError::Internal(format!("CreateRole 反序列化失败: {e}"))
-                    })?;
-                    registry.create_role(role)?;
-                } else {
-                    tracing::debug!("CreateRole apply 但无 acl_change_hook，跳过");
-                }
+                self.apply_create_role(entry)?;
             }
             WalOpType::DropRole => {
-                if let Some(registry) = self.acl_change_hook.lock().as_ref() {
-                    let role_name = String::from_utf8(entry.data.clone()).map_err(|e| {
-                        crate::error::PksError::Internal(format!("DropRole 解码失败: {e}"))
-                    })?;
-                    registry.drop_role(&role_name)?;
-                } else {
-                    tracing::debug!("DropRole apply 但无 acl_change_hook，跳过");
-                }
+                self.apply_drop_role(entry)?;
             }
             WalOpType::GrantPermission => {
-                if let Some(registry) = self.acl_change_hook.lock().as_ref() {
-                    let (role_name, permission): (String, crate::auth::rbac::Permission) =
-                        serde_json::from_slice(&entry.data).map_err(|e| {
-                            crate::error::PksError::Internal(format!(
-                                "GrantPermission 反序列化失败: {e}"
-                            ))
-                        })?;
-                    registry.grant_permission(&role_name, permission.privilege, permission.resource)?;
-                } else {
-                    tracing::debug!("GrantPermission apply 但无 acl_change_hook，跳过");
-                }
+                self.apply_grant_permission(entry)?;
             }
             WalOpType::RevokePermission => {
-                if let Some(registry) = self.acl_change_hook.lock().as_ref() {
-                    let (role_name, privilege, resource): (String, crate::auth::rbac::Privilege, crate::auth::rbac::Resource) =
-                        serde_json::from_slice(&entry.data).map_err(|e| {
-                            crate::error::PksError::Internal(format!(
-                                "RevokePermission 反序列化失败: {e}"
-                            ))
-                        })?;
-                    registry.revoke_permission(&role_name, privilege, &resource)?;
-                } else {
-                    tracing::debug!("RevokePermission apply 但无 acl_change_hook，跳过");
-                }
+                self.apply_revoke_permission(entry)?;
             }
         }
         // 缓存中毒修复（Phase 2 分布式）：DML apply 后失效本地缓存 + 推进 generation。
@@ -581,6 +508,123 @@ impl PksDbStateMachine {
         }
 
         result
+    }
+
+    /// Apply Insert/Update/Delete（DML）。持 snapshot_freeze 锁，保证 create_snapshot
+    /// 逐表 scan_raw 读到全量一致视图（🟠-2）。
+    fn apply_dml_entry(&self, entry: &WalEntry) -> PksResult<()> {
+        let _freeze_guard = self.snapshot_freeze.lock();
+        match entry.op_type {
+            WalOpType::Insert => {
+                let values = decode_compact_values(&entry.data);
+                self.storage.insert_binary(&entry.table, entry.key, &values)?;
+            }
+            WalOpType::Update => {
+                let values = decode_compact_values(&entry.data);
+                self.storage.update_binary(&entry.table, entry.key, &values)?;
+            }
+            WalOpType::Delete => {
+                self.storage.delete_binary(&entry.table, entry.key)?;
+            }
+            _ => unreachable!("apply_dml_entry 仅处理 Insert/Update/Delete"),
+        }
+        Ok(())
+    }
+
+    /// Apply DropTable：不可变系统表保护（第三层防御）——分布式回放跳过不可变系统表，
+    /// 防止某节点 DropTable 日志把审计表删掉。
+    fn apply_drop_table(&self, entry: &WalEntry) -> PksResult<()> {
+        if crate::protocol::system_tables::is_immutable_table(&entry.table) {
+            tracing::warn!(
+                table = %entry.table,
+                "分布式回放跳过 drop_table：目标为不可变系统表"
+            );
+            return Ok(());
+        }
+        let _freeze_guard = self.snapshot_freeze.lock();
+        self.storage.drop_table(&entry.table)?;
+        Ok(())
+    }
+
+    /// Apply ShardConfigChange：反序列化 (ShardConfig, ShardMap) → 回调 runtime 切路由。
+    /// data = serde_json 序列化的 (ShardConfig, ShardMap) 元组。
+    fn apply_shard_config_change(&self, entry: &WalEntry) {
+        let Ok((config, map)): serde_json::Result<(
+            super::shard_router::ShardConfig,
+            super::shard_router::ShardMap,
+        )> = serde_json::from_slice(&entry.data)
+        else {
+            tracing::warn!("ShardConfigChange 反序列化失败，跳过");
+            return;
+        };
+        if let Some(hook) = self.shard_config_hook.lock().as_ref() {
+            hook(&config, &map);
+        } else {
+            tracing::warn!(
+                "ShardConfigChange apply 但无 shard_config_hook，路由未切换（单节点？）"
+            );
+        }
+    }
+
+    /// Apply CreateRole：反序列化 Role → registry.create_role。
+    fn apply_create_role(&self, entry: &WalEntry) -> PksResult<()> {
+        let Some(registry) = self.acl_change_hook.lock().clone() else {
+            tracing::debug!("CreateRole apply 但无 acl_change_hook，跳过");
+            return Ok(());
+        };
+        let role: crate::auth::rbac::Role = serde_json::from_slice(&entry.data).map_err(|e| {
+            crate::error::PksError::Internal(format!("CreateRole 反序列化失败: {e}"))
+        })?;
+        registry.create_role(role)?;
+        Ok(())
+    }
+
+    /// Apply DropRole：解码 role_name → registry.drop_role。
+    fn apply_drop_role(&self, entry: &WalEntry) -> PksResult<()> {
+        let Some(registry) = self.acl_change_hook.lock().clone() else {
+            tracing::debug!("DropRole apply 但无 acl_change_hook，跳过");
+            return Ok(());
+        };
+        let role_name = String::from_utf8(entry.data.clone()).map_err(|e| {
+            crate::error::PksError::Internal(format!("DropRole 解码失败: {e}"))
+        })?;
+        registry.drop_role(&role_name)?;
+        Ok(())
+    }
+
+    /// Apply GrantPermission：反序列化 (role_name, permission) → registry.grant_permission。
+    fn apply_grant_permission(&self, entry: &WalEntry) -> PksResult<()> {
+        let Some(registry) = self.acl_change_hook.lock().clone() else {
+            tracing::debug!("GrantPermission apply 但无 acl_change_hook，跳过");
+            return Ok(());
+        };
+        let (role_name, permission): (String, crate::auth::rbac::Permission) =
+            serde_json::from_slice(&entry.data).map_err(|e| {
+                crate::error::PksError::Internal(format!(
+                    "GrantPermission 反序列化失败: {e}"
+                ))
+            })?;
+        registry.grant_permission(&role_name, permission.privilege, permission.resource)?;
+        Ok(())
+    }
+
+    /// Apply RevokePermission：反序列化 (role_name, privilege, resource) → registry.revoke_permission。
+    fn apply_revoke_permission(&self, entry: &WalEntry) -> PksResult<()> {
+        let Some(registry) = self.acl_change_hook.lock().clone() else {
+            tracing::debug!("RevokePermission apply 但无 acl_change_hook，跳过");
+            return Ok(());
+        };
+        let (role_name, privilege, resource): (
+            String,
+            crate::auth::rbac::Privilege,
+            crate::auth::rbac::Resource,
+        ) = serde_json::from_slice(&entry.data).map_err(|e| {
+            crate::error::PksError::Internal(format!(
+                "RevokePermission 反序列化失败: {e}"
+            ))
+        })?;
+        registry.revoke_permission(&role_name, privilege, &resource)?;
+        Ok(())
     }
 }
 
