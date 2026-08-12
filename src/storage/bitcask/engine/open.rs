@@ -162,7 +162,8 @@ impl PksEngine {
         let Some(ns) = self.namespaces.read().get(&ns_id).cloned() else {
             return;
         };
-        if let Some(old_offset) = ns.index.remove(key, |_| true) {
+        let remove_result = ns.index.remove(key, |_| true);
+        if let Some(old_offset) = remove_result {
             ns.field_indexes.write().remove_by_ptr(old_offset);
             ns.live_keys.remove(key);
             ns.record_count.fetch_sub(1, Ordering::AcqRel);

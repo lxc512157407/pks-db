@@ -5,10 +5,6 @@ use std::sync::atomic::Ordering;
 impl super::PksEngine {
     pub fn remove(&self, ns_name: &str, key: &[u8]) -> EngineResult<bool> {
         let ns = self.get_ns_runtime(ns_name)?;
-        // 🔴-18.26 修复：WAL log-before-mutation——先 append 墓碑到 journal，
-        // 再从索引移除。原顺序（先 index.remove 后 append）崩溃在两步之间→
-        // 墓碑未持久化，恢复时 Insert 重放复活已删行。
-        // 对比 insert.rs 正确先 append 后 index.replace。
         let old_offset = ns.index.get(key);
         if let Some(old_offset) = old_offset {
             let payload = format::encode_remove_payload(ns.id, key)?;

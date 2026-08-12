@@ -43,6 +43,14 @@ impl BitcaskBackend {
         let _key_guard = self.lock_key_for_update(table, key);
         let key_bytes = key.to_le_bytes();
 
+        // Layer 5：检查 deleted_keys tombstone，避免复活已删除的 key。
+        // backfill_uids 可能在 delete 前已从 record_cache 读到旧值，此处兜底。
+        if let Some(deleted) = self.deleted_keys.read().get(table) {
+            if deleted.contains(&key) {
+                return Ok(());
+            }
+        }
+
         // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
         let old_bytes = self
             .engine
@@ -90,6 +98,12 @@ impl BitcaskBackend {
             .entry(table.to_string())
             .or_default()
             .insert(key, Arc::new(row));
+        // Layer 5：update 覆盖旧值时清除 deleted_keys tombstone
+        self.deleted_keys
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .remove(&key);
         Ok(())
     }
 
@@ -225,6 +239,13 @@ impl BitcaskBackend {
         let _key_guard = self.lock_key_for_update(table, key);
         let key_bytes = key.to_le_bytes();
 
+        // Layer 5：检查 deleted_keys tombstone，避免复活已删除的 key
+        if let Some(deleted) = self.deleted_keys.read().get(table) {
+            if deleted.contains(&key) {
+                return Ok(());
+            }
+        }
+
         let old_bytes = self
             .engine
             .get(table, &key_bytes)
@@ -258,6 +279,12 @@ impl BitcaskBackend {
             .entry(table.to_string())
             .or_default()
             .insert(key, Arc::new(row));
+        // Layer 5：update 覆盖旧值时清除 deleted_keys tombstone
+        self.deleted_keys
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .remove(&key);
         Ok(())
     }
 
@@ -286,6 +313,13 @@ impl BitcaskBackend {
         let _guard = self.lock_key_for_update(table, key);
 
         let key_bytes = key.to_le_bytes();
+
+        // Layer 5：检查 deleted_keys tombstone，避免复活已删除的 key
+        if let Some(deleted) = self.deleted_keys.read().get(table) {
+            if deleted.contains(&key) {
+                return Ok(());
+            }
+        }
 
         // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
         let old_bytes = self
@@ -339,6 +373,12 @@ impl BitcaskBackend {
             .entry(table.to_string())
             .or_default()
             .insert(key, Arc::new(row));
+        // Layer 5：原子 update 覆盖旧值时清除 deleted_keys tombstone
+        self.deleted_keys
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .remove(&key);
         Ok(())
     }
 }

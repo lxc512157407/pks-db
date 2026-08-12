@@ -8,7 +8,7 @@ use crate::storage::pks_backend::Row;
 use crate::storage::secure_record::provider_for_test;
 use crate::storage::secure_record::{SharedCryptoProvider, provider_from_env};
 use parking_lot::RwLock as PLRwLock;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -44,6 +44,9 @@ pub struct BitcaskBackend {
     pub(crate) transactions:
         std::sync::RwLock<HashMap<String, crate::storage::pks_backend::Transaction>>,
     pub(crate) record_cache: PLRwLock<HashMap<String, HashMap<i64, Arc<Row>>>>,
+    /// Layer 5 缓存更新：delete/update 时记录被删 key，get_impl 在 engine.get 前拦截。
+    /// 避免已删 key 被 stale record_cache 或并发 insert 复活。
+    pub(crate) deleted_keys: parking_lot::RwLock<HashMap<String, HashSet<i64>>>,
     /// GC 触发阈值（运行时可被 CAMAL 调整）
     pub(crate) gc_sealed_threshold: Arc<AtomicUsize>,
     pub(crate) secure_provider: parking_lot::RwLock<Option<SharedCryptoProvider>>,
@@ -137,6 +140,7 @@ impl BitcaskBackend {
             path: None,
             transactions: std::sync::RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
+            deleted_keys: parking_lot::RwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
             secure_provider: parking_lot::RwLock::new(load_secure_provider()),
             compression_enabled: std::sync::atomic::AtomicBool::new(false),
@@ -217,6 +221,7 @@ impl BitcaskBackend {
             path: Some(path.to_path_buf()),
             transactions: std::sync::RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
+            deleted_keys: parking_lot::RwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
             secure_provider: parking_lot::RwLock::new(load_secure_provider()),
             compression_enabled: std::sync::atomic::AtomicBool::new(false),

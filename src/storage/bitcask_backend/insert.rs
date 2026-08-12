@@ -91,6 +91,12 @@ impl BitcaskBackend {
             .entry(table.to_string())
             .or_default()
             .insert(row.key, Arc::new(row.clone()));
+        // Layer 5：插入新行时清除 deleted_keys tombstone
+        self.deleted_keys
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .remove(&row.key);
         Ok(())
     }
 
@@ -146,6 +152,13 @@ impl BitcaskBackend {
             for (key, row) in rows {
                 table_cache.insert(*key, Arc::new(row.clone()));
             }
+            // Layer 5：插入新行时清除 deleted_keys tombstone，保证后续 get_impl
+            // 不因 tombstone 误判行已删除。
+            self.deleted_keys
+                .write()
+                .entry(table.to_string())
+                .or_default()
+                .clear();
         }
 
         Ok(())

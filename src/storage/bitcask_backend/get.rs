@@ -13,6 +13,14 @@ impl BitcaskBackend {
     pub(crate) fn get_impl(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
         let key_bytes = key.to_le_bytes();
 
+        // Layer 5 缓存更新：优先检查 deleted_keys tombstone，避免 stale record_cache
+        // 或并发 backfill_uids 在 delete 后复活已删 key。
+        if let Some(deleted) = self.deleted_keys.read().get(table) {
+            if deleted.contains(&key) {
+                return Ok(None);
+            }
+        }
+
         if let Some(table_cache) = self.record_cache.read().get(table) {
             if let Some(row) = table_cache.get(&key) {
                 return Ok(Some(row.clone()));
