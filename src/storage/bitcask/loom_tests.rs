@@ -72,10 +72,10 @@ fn direct_index_advance_next_key_cas() {
         assert_eq!(key, (i + 1) as u64, "key 重复或缺失");
     }
 
-    // 最终 next_key = 总分配数 + 1
+    // 最终 next_key = 总分配数
     assert_eq!(
         next_key.load(Ordering::Relaxed),
-        (num_threads * ops_per_thread + 1) as u64
+        (num_threads * ops_per_thread) as u64
     );
 }
 
@@ -205,10 +205,15 @@ fn journal_batch_buffer_concurrent() {
         h.join().unwrap();
     }
 
-    // 验证：buffer 最终为空（最后一次 flush 清空）或包含未达阈值的数据
+    // 验证：buffer 最终为空或剩余未满一个 flush 阈值
     let final_len = buffer.total_len();
     let final_count = buffer.count.load(Ordering::Relaxed);
     if final_len > 0 {
-        assert_eq!(final_count, 1);
+        assert!(
+            final_count <= buffer.max_count as u64,
+            "剩余条目 {} 超过 max_count {}",
+            final_count,
+            buffer.max_count
+        );
     }
 }

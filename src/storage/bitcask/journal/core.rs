@@ -3,8 +3,7 @@
 //! 包含 Journal 的 open/append/append_batch/sync/swap_file 等核心方法，
 //! 以及 Drop 实现和简单的访问器方法。
 
-use super::types::{AllocatedOffset, AsyncIoWorker, AsyncTask, BatchResult, DurableOffset, Journal, JournalWriter, MmapState, SyncPolicy};
-use crate::lock_util::lock_or_recover;
+use super::types::{AllocatedOffset, AsyncIoWorker, AsyncTask, BatchResult, Journal, JournalWriter, MmapState, SyncPolicy};
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::vlog::ScanMode;
 use arc_swap::ArcSwap;

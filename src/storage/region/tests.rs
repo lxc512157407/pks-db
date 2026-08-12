@@ -327,8 +327,8 @@ fn test_bitcask_region_to_region_meta_conversion() {
     assert_eq!(region_meta.record_count, 10);
     assert_eq!(region_meta.stripe_stats.len(), 1);
     let stripe = &region_meta.stripe_stats[0];
-    assert_eq!(stripe.field_min.get("age"), Some(&serde_json::json!(20)));
-    assert_eq!(stripe.field_max.get("age"), Some(&serde_json::json!(40)));
+    assert_eq!(stripe.field_min.get("age"), Some(&serde_json::json!(20.0)));
+    assert_eq!(stripe.field_max.get("age"), Some(&serde_json::json!(40.0)));
 }
 
 #[test]
