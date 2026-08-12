@@ -332,6 +332,17 @@ fn end_to_end_create_insert_select() {
     let ptr = unsafe { ffi::pks_db_execute(handle, insert_req.as_ptr(), insert_req.len()) };
     assert!(!ptr.is_null());
 
+    let ins_len = ffi::pks_db_result_len();
+    assert!(ins_len > 0, "insert 应有返回值");
+    let ins_bytes = unsafe { std::slice::from_raw_parts(ptr, ins_len) };
+    let ins_json: serde_json::Value =
+        serde_json::from_slice(ins_bytes).expect("insert 结果应是合法 JSON");
+    assert_eq!(
+        ins_json["status"], "success",
+        "insert 应返回 status=success, 实际: {:?}",
+        ins_json
+    );
+
     // 3. select
     let select_req = select_request_json("ffi_test_t");
     let ptr = unsafe { ffi::pks_db_execute(handle, select_req.as_ptr(), select_req.len()) };

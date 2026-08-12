@@ -10,6 +10,7 @@
 //! 2. 向后兼容：旧 API（dsqp_init/execute）委托到单实例 wrapper
 
 use crate::PksDb;
+use crate::auth::Principal;
 use crate::entity::EntityDef;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use once_cell::sync::Lazy;
@@ -33,9 +34,15 @@ pub type PksDbHandle = usize;
 static RESULT_BUFFER: Lazy<Mutex<Vec<u8>>> = Lazy::new(|| Mutex::new(Vec::new()));
 
 /// per-handle 条目：数据库实例 + 该 handle 专属的返回缓冲（D2：消除并发 UAF/数据串扰）。
+///
+/// FFI 是 C ABI 嵌入式接口，宿主程序已被信任。`runtime` 提供 tokio task-local 支持，
+/// 使 `execute_on_db` 能在 `principal_context::scope` 内以 super_admin 身份执行——
+/// 这是必要的，因为 `from_components` 默认注入了 `RbacAuthorizer`（fail-closed），
+/// 不设 principal 则 anonymous 被拒绝 DML。
 struct HandleEntry {
     db: Box<PksDb>,
     result: Vec<u8>,
+    runtime: tokio::runtime::Runtime,
 }
 
 // 全局句柄存储：句柄 ID → (数据库实例, 专属结果缓冲)。
@@ -99,6 +106,14 @@ pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> Pk
                 HandleEntry {
                     db: Box::new(db),
                     result: Vec::new(),
+                    runtime: tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap_or_else(|_| {
+                            tokio::runtime::Builder::new_current_thread()
+                                .build()
+                                .expect("FFI tokio runtime")
+                        }),
                 },
             );
             handle_id
@@ -143,7 +158,12 @@ pub unsafe extern "C" fn pks_db_execute(
         let mut storage = HANDLE_STORAGE.lock();
         match storage.get_mut(&handle) {
             Some(entry) => {
-                let response = execute_on_db(entry.db.as_ref(), input);
+                let response = entry.runtime.block_on(
+                    crate::auth::principal_context::scope(
+                        Some(Principal::super_admin("ffi-embedded")),
+                        async { execute_on_db(entry.db.as_ref(), input) },
+                    ),
+                );
                 entry.result = response;
                 LAST_HANDLE.store(handle, std::sync::atomic::Ordering::SeqCst);
                 entry.result.as_ptr()
