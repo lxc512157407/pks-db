@@ -11,7 +11,10 @@
 
 use std::str::FromStr;
 
-use pks_db::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
+use pks_db::protocol::{parse_filter, DsqpOperation, DsqpRequest, DsqpResponse};
+use pks_db::storage::binary_codec::decode_value_from_bytes;
+use pks_db::storage::bitcask::format::decode_record;
+use pks_db::storage::pax_backend::utils::read_pax_block_from_slice;
 use pks_db::storage::wal::reader::WalReader;
 use proptest::prelude::*;
 
@@ -139,5 +142,106 @@ fn fuzz_huge_length_wal() {
     data.extend_from_slice(&[0; 8]); // 但只有 8 字节实际数据
     for entry in WalReader::from_bytes(data) {
         let _ = entry.is_ok();
+    }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  5. bitcask 记录解码不 panic
+// ═══════════════════════════════════════════════════════════
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn fuzz_bitcask_record_no_panic(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+        let _ = decode_record(&bytes);
+    }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  6. PAX 列存块解码不 panic
+// ═══════════════════════════════════════════════════════════
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn fuzz_pax_block_no_panic(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+        for num_columns in [1usize, 2, 4, 8] {
+            let _ = read_pax_block_from_slice(&bytes, num_columns);
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  7. 过滤表达式解析不 panic
+// ═══════════════════════════════════════════════════════════
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn fuzz_filter_parse_no_panic(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            let _ = parse_filter("fuzz_key", &v);
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  8. CompactValue 二进制解码不 panic
+// ═══════════════════════════════════════════════════════════
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn fuzz_compact_value_no_panic(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+        // 单值解码——返回 None 表示畸形输入，不 panic 即可
+        let _ = decode_value_from_bytes(&bytes);
+        // 手动批量解码：从 offset 0 开始逐值跳过，验证不 panic、不无限循环
+        let mut pos = 0usize;
+        let mut count = 0u32;
+        while pos < bytes.len() {
+            count += 1;
+            prop_assert!(count <= 1000, "CompactValue 解码疑似死循环");
+            match decode_value_from_bytes(&bytes[pos..]) {
+                Some((_, consumed)) => {
+                    if consumed == 0 {
+                        break;
+                    }
+                    pos += consumed;
+                }
+                None => break,
+            }
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  9. SQL 解析不 panic（需 sql-compat feature）
+// ═══════════════════════════════════════════════════════════
+
+#[cfg(feature = "sql-compat")]
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn fuzz_sql_parse_no_panic(s in ".{0,128}") {
+        let _ = pks_db::sql_compat::parser::parse_sql(&s);
+    }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  10. SM9 密钥解码不 panic（需 crypto-gm feature）
+// ═══════════════════════════════════════════════════════════
+
+#[cfg(feature = "crypto-gm")]
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    #[test]
+    fn fuzz_sm9_key_no_panic(bytes in prop::collection::vec(any::<u8>(), 0..64)) {
+        let _ = pks_db::crypto::Sm9MasterKey::from_private_key(&bytes);
     }
 }

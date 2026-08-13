@@ -9,13 +9,13 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-pks-db = { path = ".." }
 serde_json = "1"
 
-# 禁用 default features 以加速 fuzz 构建
+# 启用所有 feature 以覆盖 SQL 解析 + SM9 密码学 fuzz target
 [dependencies.pks-db]
 path = ".."
 default-features = false
+features = ["sql-compat", "crypto-gm"]
 
 [[bin]]
 name = "dsqp_json_fuzz"
@@ -32,5 +32,47 @@ doc = false
 [[bin]]
 name = "operation_fromstr_fuzz"
 path = "fuzz_targets/operation_fromstr_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "bitcask_record_fuzz"
+path = "fuzz_targets/bitcask_record_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "pax_block_fuzz"
+path = "fuzz_targets/pax_block_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "filter_parse_fuzz"
+path = "fuzz_targets/filter_parse_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "compact_value_fuzz"
+path = "fuzz_targets/compact_value_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "v3_scan_fuzz"
+path = "fuzz_targets/v3_scan_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "sql_parse_fuzz"
+path = "fuzz_targets/sql_parse_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "sm9_key_fuzz"
+path = "fuzz_targets/sm9_key_fuzz.rs"
 test = false
 doc = false
