@@ -391,9 +391,33 @@ async fn bench_dsqp_columnar_insert_batch_inner(
 // 这是真正的列写路径：rayon 并行构建 ColumnBlock，零 JSON 解析
 // ════════════════════════════════════════════════════════════════
 
+/// 构造 N 列 schema（id I64 主键 + 其余 I64 / F64 交替）
+fn make_schema_ncol(table: &str, n_cols: usize) -> EntityDef {
+    let mut fields = vec![FieldDef {
+        name: "id".into(),
+        field_type: FieldType::I64,
+        primary_key: true,
+        ..Default::default()
+    }];
+    for i in 1..n_cols {
+        let ftype = if i % 2 == 0 { FieldType::F64 } else { FieldType::I64 };
+        fields.push(FieldDef {
+            name: format!("c{}", i),
+            field_type: ftype,
+            ..Default::default()
+        });
+    }
+    EntityDef {
+        table_name: table.into(),
+        fields,
+        ..Default::default()
+    }
+}
+
 fn bench_pax_native_columnar_insert(
     db: &PksDb,
     batch_size: usize,
+    n_cols: usize,
     table: &str,
 ) -> BenchResult {
     let (n_batches, warmup, iters) = if batch_size >= 1_000_000 {
@@ -411,24 +435,44 @@ fn bench_pax_native_columnar_insert(
         .downcast_ref::<PaxBackend>()
         .expect("需要 PaxBackend 引擎，请用 open_pax_memory()");
 
+    // 预分配列缓冲（iter 外分配，避免重复 alloc 干扰测量）
+    let n = batch_size;
+    let mut keys_buf: Vec<i64> = Vec::with_capacity(n);
+    // c1..c(n_cols-1) 的 typed 列缓冲，偶数列 F64，奇数列 I64
+    let mut i64_cols: Vec<Vec<i64>> = (0..n_cols).map(|_| Vec::with_capacity(n)).collect();
+    let mut f64_cols: Vec<Vec<f64>> = (0..n_cols).map(|_| Vec::with_capacity(n)).collect();
+
     let mut all_times = Vec::new();
     let mut global_id = 0i64;
 
     for iter in 0..(warmup + iters) {
         for _b in 0..n_batches {
-            // 构造 typed 列数组（纯 memcpy 友好的连续内存）
-            let n = batch_size;
-            let keys: Vec<i64> = (0..n).map(|_| { let k = global_id; global_id += 1; k }).collect();
-            let col_val: Vec<i64> = keys.iter().map(|k| k * 2).collect();
-            let col_score: Vec<f64> = keys.iter().map(|k| *k as f64 * 0.1).collect();
+            // 构造 typed 列数据
+            keys_buf.clear();
+            for c in &mut i64_cols { c.clear(); }
+            for c in &mut f64_cols { c.clear(); }
+            for _ in 0..n {
+                let k = global_id;
+                global_id += 1;
+                keys_buf.push(k);
+                for i in 1..n_cols {
+                    if i % 2 == 0 { f64_cols[i].push(k as f64 * 0.1); }
+                    else { i64_cols[i].push(k * 2); }
+                }
+            }
 
-            let columns = vec![
-                TypedColumnSlice::I64(&col_val),
-                TypedColumnSlice::F64(&col_score),
-            ];
+            // 组装 TypedColumnSlice
+            let mut columns: Vec<TypedColumnSlice> = Vec::with_capacity(n_cols - 1);
+            for i in 1..n_cols {
+                if i % 2 == 0 {
+                    columns.push(TypedColumnSlice::F64(&f64_cols[i]));
+                } else {
+                    columns.push(TypedColumnSlice::I64(&i64_cols[i]));
+                }
+            }
 
             let t0 = Instant::now();
-            pax.insert_many_typed(table, &keys, &columns)
+            pax.insert_many_typed(table, &keys_buf, &columns)
                 .expect("insert_many_typed");
             let elapsed = t0.elapsed().as_nanos() as f64;
             if iter >= warmup {
@@ -442,10 +486,10 @@ fn bench_pax_native_columnar_insert(
     let p99 = percentile(&mut all_times, 99.0);
 
     BenchResult {
-        label: format!("PAX 原生列写 insert_many_typed batch={}（端到端）", batch_size),
+        label: format!("PAX 列写 {}列 batch={}（端到端）", n_cols, batch_size),
         engine: "pax-native".into(),
         rows: batch_size,
-        cols: 3,
+        cols: n_cols,
         batch_size,
         median_ns: med,
         rows_per_sec: ops_per_sec(med, batch_size),
@@ -769,18 +813,22 @@ fn main() {
         results.push(r);
     }
 
-    // ── 4. PaxBackend 原生列写（insert_many_typed，真正的列存并行构建）──
-    println!("────── PAX 原生列写 insert_many_typed ──────");
-    for &batch in &[100usize, 1_000, 10_000, 100_000, 1_000_000] {
-        println!("▶ PAX 列写 batch={}...", batch);
-        let db = PksDb::open_pax_memory().expect("open_pax_memory");
-        db.create_table(make_schema_3col("bench_paxcol")).expect("create_table");
-        let r = bench_pax_native_columnar_insert(&db, batch, "bench_paxcol");
-        println!(
-            "  中位 {:.0}ns / 吞吐 {} rows/s / P99 {:.0}ns\n",
-            r.median_ns, fmt_num(r.rows_per_sec), r.p99_ns
-        );
-        results.push(r);
+    // ── 4. PaxBackend 原生列写（insert_many_typed，列数 × batch 维度）──
+    println!("────── PAX 原生列写 insert_many_typed（列数维度）──────");
+    for &n_cols in &[3usize, 10, 25, 50, 100] {
+        // 峰值 batch=1000 + 大批量 100K
+        for &batch in &[1_000, 100_000] {
+            println!("▶ PAX 列写 {}列 batch={}...", n_cols, batch);
+            let db = PksDb::open_pax_memory().expect("open_pax_memory");
+            let table_name = format!("bench_pax_{}col", n_cols);
+            db.create_table(make_schema_ncol(&table_name, n_cols)).expect("create_table");
+            let r = bench_pax_native_columnar_insert(&db, batch, n_cols, &table_name);
+            println!(
+                "  中位 {:.0}ns / 吞吐 {} rows/s / P99 {:.0}ns\n",
+                r.median_ns, fmt_num(r.rows_per_sec), r.p99_ns
+            );
+            results.push(r);
+        }
     }
 
     // ── 5. PaxBackend 引擎行写对比 ──
