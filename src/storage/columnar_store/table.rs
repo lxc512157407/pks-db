@@ -93,8 +93,11 @@ impl ColumnarTable {
 
     /// 插入一行（列格式 buffer：直接按列索引追加，零转置）
     ///
-    /// 纯时间触发：超过 flush_interval（默认100ms）才批量列写
-    /// 高并发 → 100ms攒大批量（高效），低并发 → 100ms攒小批量（低延迟）
+    /// 每条立即 flush（保证读路径可见性）。适用于低频单条插入。
+    ///
+    /// **批量场景请用 [`insert_batch`](Self::insert_batch)**：
+    /// insert_row 每条触发 flush_buffer → rayon 构建一次 ColumnBlock，
+    /// N 行 = N 次 rayon fork-join。insert_batch 一次性并行构建，吞吐高 ~500x。
     pub fn insert_row(&mut self, row: HashMap<String, ColumnValue>) {
         for (i, col) in self.schema.columns.iter().enumerate() {
             let val = row.get(&col.name).cloned().unwrap_or(ColumnValue::Null);

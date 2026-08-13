@@ -126,9 +126,10 @@ impl DsqpExecutor {
             }
         }
         // 校验全通过后才写入——任一行失败则 0 行落盘
-        for row in validated_rows {
-            table.insert_row(row);
-        }
+        // 用 insert_batch 而非逐行 insert_row：后者每行触发 flush_buffer → 每行 spawn
+        // rayon 并行构建，N 行 = N 次 rayon fork-join，吞吐从千万级暴跌到 3 万。
+        // insert_batch 一次性 rayon 并行构建所有 block，与 PaxBackend bulk_insert 对齐。
+        table.insert_batch(validated_rows);
 
         // 5. 构建响应
         Ok(DsqpResponse {
