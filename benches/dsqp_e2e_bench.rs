@@ -297,12 +297,19 @@ fn bench_dsqp_insert_batch(
     batch_size: usize,
     table: &str,
 ) -> BenchResult {
-    let n_batches = 10; // 每个 iter 跑 10 个 batch
+    // 超大批量自适应：避免内存爆炸 + 构造耗时过长
+    let (n_batches, warmup, iters) = if batch_size >= 1_000_000 {
+        (1, 0, 1) // 超大批量：单次测量（构造 Vec 本身就几十秒）
+    } else if batch_size >= 100_000 {
+        (3, 1, 2)
+    } else {
+        (10, WARMUP, ITERS)
+    };
 
     let mut all_times = Vec::new();
 
     let mut global_id = 0i64;
-    for iter in 0..(WARMUP + ITERS) {
+    for iter in 0..(warmup + iters) {
         for _b in 0..n_batches {
             // 构造 batch 数组
             let batch: Vec<Value> = (0..batch_size)
@@ -321,7 +328,7 @@ fn bench_dsqp_insert_batch(
                 ..Default::default()
             });
             let elapsed = t0.elapsed().as_nanos() as f64;
-            if iter >= WARMUP {
+            if iter >= warmup {
                 all_times.push(elapsed);
             }
         }
@@ -474,7 +481,7 @@ fn main() {
     }
 
     // ── 2. 批量 INSERT（不同 batch 大小）──
-    for &batch in &[100usize, 1_000, 10_000] {
+    for &batch in &[100usize, 1_000, 10_000, 100_000, 1_000_000, 10_000_000] {
         println!("▶ 场景 4：批量 INSERT batch={}（3列）...", batch);
         let db = PksDb::open_memory().expect("open_memory");
         db.create_table(make_schema_3col("bench_batch")).expect("create_table");
