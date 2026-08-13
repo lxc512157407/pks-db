@@ -1,16 +1,17 @@
-# PKS-DB: AI Agent 原生数据库
+# PKS-DB: 纯 Rust 多形态数据库
 
 <p align="center">
-  <strong>全球首个原生支持 DSQP 协议的嵌入式数据库</strong>
+  <strong>一套内核覆盖五种部署形态：嵌入式 / 传统 C/S / 分布式 / AI 原生 / 云原生</strong>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/language-Rust-orange" alt="Rust">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
-  <img src="https://img.shields.io/badge/protocol-DSQP%20v1-green" alt="DSQP">
-  <img src="https://img.shields.io/badge/storage-Bitcask%20(自研)-purple" alt="Bitcask">
-  <img src="https://img.shields.io/badge/cache-moka%20TinyLFU-yellow" alt="moka">
-  <img src="https://img.shields.io/badge/version-v0.8.3-blueviolet" alt="Version">
+  <img src="https://img.shields.io/badge/protocol-DSQP%20v1.5-green" alt="DSQP">
+  <img src="https://img.shields.io/badge/storage-PaxBackend%20(PAX%20%E5%88%97%E5%AD%98)-purple" alt="PaxBackend">
+  <img src="https://img.shields.io/badge/crypto-SM2%2FSM3%2FSM4%2FSM9%20%E5%9B%BD%E5%AF%86-red" alt="国密">
+  <img src="https://img.shields.io/badge/consensus-Multi--Raft-cyan" alt="Multi-Raft">
+  <img src="https://img.shields.io/badge/version-v0.9.0-blueviolet" alt="Version">
 </p>
 
 ---
@@ -18,14 +19,13 @@
 ## 📖 目录
 
 - [什么是 PKS-DB？](#什么是-pks-db)
+- [五种部署形态](#五种部署形态)
 - [核心特性](#核心特性)
-- [性能指标](#性能指标)
+- [插件优先架构](#插件优先架构)
 - [快速开始](#快速开始)
-- [DSQP 协议](#dsqp-协议)
-- [事务支持](#事务支持)
-- [架构](#架构)
+- [编译时按需打包](#编译时按需打包)
+- [CI/CD 质量保障](#cicd-质量保障)
 - [项目结构](#项目结构)
-- [技术栈](#技术栈)
 - [文档](#文档)
 - [License](#license)
 
@@ -33,93 +33,52 @@
 
 ## 什么是 PKS-DB？
 
-PKS-DB 是一款专为 AI Agent 设计的**主存储数据库**。它直接执行 **DSQP (Dynamic-Static Query Protocol)** 声明式 JSON 指令，**不经过 SQL 解析层**，零 SQL 开销。
+PKS-DB 是**纯 Rust 多形态数据库**——一套内核覆盖五种部署形态。核心是**管道 + 横切面**架构：一条二进制处理管道 + 钩子挂载点，横切能力以插件形式挂在挂载点上。
 
 ### 核心定位
 
-**PKS-DB 是主存储，不是缓存。**
-
-| 组件 | 角色 | 说明 |
+| 形态 | 场景 | 特点 |
 |------|------|------|
-| **PKS-DB** | 主存储 | 完整数据、向量索引、文本索引、事务日志 |
-| **传统数据库** | 备份 | 数据备份、未命中查询回退、数据恢复 |
+| **嵌入式** | 进程内调用，零网络开销 | DSQP JSON 直译执行，无 SQL 注入风险 |
+| **传统 C/S** | 客户端-服务器架构 | MCP Server，HTTP/SSE 协议 |
+| **分布式** | Multi-Raft + 分片 | 强一致 + rack-aware + 自动分片分裂 |
+| **AI 原生** | AI Agent 主存储 | 向量检索 + GraphRAG + AI 查询优化器 |
+| **云原生** | 存算分离 | 对象存储（S3/OSS/MinIO）+ 冷热分层 + Serverless |
 
-### 和传统数据库的区别
+### 数据流
 
 ```
-传统路径:  DSQP JSON → 生成SQL → SQL解析 → 查询规划 → 执行 → 返回
-PKS-DB:    DSQP JSON → 校验 → Bitcask直操作 → 返回
+                    ┌──── 入口层（认证/访问记录）────┐
+                    │                                │
+   DSQP JSON ──────►│  ① 认证  ② 闸门  ③ WAL  ④ 攒批 │
+   SQL (sqlparser) ►│                                │
+                    └────────────┬───────────────────┘
+                                 │
+                    ┌────────────▼───────────────────┐
+                    │     PaxBackend (PAX 列存)       │
+                    │  bitcask L0 热区行缓冲          │
+                    │  向量索引 HNSW/DiskANN          │
+                    │  空间索引 R*-Tree               │
+                    │  全文索引 BM25                  │
+                    │  图存储 GraphStore + Cypher     │
+                    └────────────────────────────────┘
 ```
-
-### 和 Redis 的区别
-
-| 维度 | Redis | PKS-DB |
-|------|-------|--------|
-| **定位** | 缓存层 | 主存储层 |
-| **持久化** | 可选 | 必须 |
-| **数据完整性** | 不保证 | 保证 |
-| **索引能力** | 无 | 向量 + 文本 |
-| **查询能力** | KV | DSQP 全功能 |
 
 ---
 
-## 核心特性
+## 五种部署形态
 
-| 特性 | 说明 |
-|---|---|
-| **零 SQL** | DSQP 协议直译执行，没有 SQL 注入风险 |
-| **纯 Rust** | 编译期内存安全，无 C/C++ 依赖链 |
-| **嵌入式** | 无需独立服务进程，进程内调用 |
-| **Bitcask 引擎** | 自研 Bitcask，mmap + hash index，读 8-25x 快于 B-tree |
-| **moka 缓存** | TinyLFU 淘汰算法，内置 TTL |
-| **事务支持** | 批量事务、条件事务、Saga 补偿（规划中） |
-| **AI 原生** | observe/subscribe/call 三大 AI Agent 专用操作 |
-| **数据迁移** | 导入/导出 + 调度器（增量同步/重试/通知）+ 版本管理 |
-
----
-
-## 性能指标
-
-| 指标 | 目标 | 说明 |
-|------|------|------|
-| **点查延迟** | <5μs | 零网络开销 |
-| **批量写入** | >100万 ops/s | insert_many 优化 |
-| **内存占用** | <30MB | Rust 零 GC |
-| **缓存命中** | >90% | TinyLFU 淘汰 |
-
----
-
-## 快速开始
-
-### 编译
-
-```bash
-cargo build --release
-# 产物: target/release/pks_db.dll (Windows) / libpks_db.so (Linux) / libpks_db.dylib (macOS)
-```
-
-### Rust 使用
+### 1. 嵌入式（默认）
 
 ```rust
 use pks_db::{PksDb, DsqpRequest, DsqpOperation};
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use serde_json::json;
 use std::collections::HashMap;
 
 let db = PksDb::open_memory()?;
 
-db.create_table(EntityDef {
-    table_name: "users".into(),
-    fields: vec![
-        FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-        FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-        FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
-    ],
-    ..Default::default()
-})?;
-
 // 插入
-let res = db.execute(&DsqpRequest {
+db.execute(&DsqpRequest {
     operation: DsqpOperation::Insert,
     table: "users".into(),
     data: HashMap::from([
@@ -129,7 +88,7 @@ let res = db.execute(&DsqpRequest {
     ..Default::default()
 })?;
 
-// 查询（v0.5 多表格式：filters key=表名，fields key=表名）
+// 查询
 let res = db.execute(&DsqpRequest {
     operation: DsqpOperation::Select,
     table: "users".into(),
@@ -139,48 +98,111 @@ let res = db.execute(&DsqpRequest {
 })?;
 ```
 
-### Python 使用（零安装，ctypes 直调 dll）
+### 2. 分布式（Multi-Raft）
+
+```bash
+# 3 节点集群，每节点 Multi-Raft per-shard 独立选举
+cargo run -- --node-id 1 --raft-port 9001 --peers 2@localhost:9002,3@localhost:9003
+```
+
+- per-shard 独立选举 + Pre-Vote 防 disruptive server
+- rack-aware 会话门 + 自动分片分裂
+- GroupCommitWal（1ms 窗口可配）+ SM9 节点 Raft 认证
+
+### 3. 国密信创
+
+```bash
+# crypto-gm feature 开启 SM2/SM3/SM4/SM9 全栈国密
+cargo build --release --features crypto-gm
+```
+
+- SM2 签名/验签 + SM3 哈希链审计日志
+- SM4-GCM 透明加密（列级/表级）
+- SM9 用户会话认证 + 节点 Raft 认证
+
+---
+
+## 核心特性
+
+| 特性 | 说明 |
+|---|---|
+| **五种部署形态** | 嵌入式 / C/S / 分布式 / AI 原生 / 云原生，一套内核 |
+| **DSQP v1.5 协议** | 声明式 JSON 查询协议，60+ 种操作，零 SQL 注入风险 |
+| **PaxBackend 列存** | PAX 格式列存 + bitcask L0 热区行缓冲 |
+| **Multi-Raft 分布式** | per-shard 独立选举 + 自动分片分裂 + gRPC 全链路 |
+| **国密全栈** | SM2/SM3/SM4/SM9（crypto-gm feature 按需打包） |
+| **插件优先架构** | PksHook 10 挂载点，横切能力全部做成插件 |
+| **空间索引** | R*-Tree 动态插入/删除 + .pksr 持久化 + KNN/窗口/半径查询 |
+| **图查询** | Cypher 子集（MATCH/WHERE/变长路径）+ GraphRAG |
+| **向量检索** | HNSW + DiskANN + GPU 加速 + BM25 全文 |
+| **PITR** | DataFusion 原生 `FOR SYSTEM_TIME AS OF` |
+| **AI 原生** | observe/subscribe/call AI Agent 专用操作 |
+| **OCC 事务** | 显式事务写缓冲 + 快照隔离 + 崩溃恢复 |
+
+---
+
+## 插件优先架构
+
+PKS-DB 的核心设计理念：**任何横切能力（权限/审计/加密/脱敏/CDC/监控/RLS…）默认做成 `PksHook` 插件，挂到挂载点上，而不是写进主路径。**
+
+```
+        ┌───────────── 钩子管道 ─────────────┐
+        │                                     │
+   请求 ──► on_access ──► before_gate ──► before_wal ──► before_batch ──► before_node ──► 执行
+                              │                  │               │              │
+                           权限闸门           WAL落盘          Raft攒批        apply
+                              │                  │               │              │
+                         after_gate ◄──── after_wal ◄──── after_batch ◄──── after_node
+```
+
+已有插件先例（`src/hooks/adapters.rs`）：
+- `AccessLogHook` (on_access) — 访问记录
+- `AuthzHook` / `FreshnessHook` (before_gate) — 权限/新鲜度
+- `HotRegionHook` / `AuditValueHook` (after_wal) — 热区/审计
+- `RaftFlowHook` (on_batch) — Raft 攒批
+
+---
+
+## 快速开始
+
+### 编译
+
+```bash
+# 默认全 feature（含分布式+国密+向量+图+空间）
+cargo build --release
+
+# 最小化裁剪（纯明文 + API Key 认证）
+cargo build --release --no-default-features
+
+# 信创场景（国密 + ARM64）
+cargo build --release --target aarch64-unknown-linux-gnu --features crypto-gm
+```
+
+### Python 使用（零安装，ctypes 直调）
 
 ```python
 from pksdb import PksDb
 
-# 加载 dll，打开内存数据库
-db = PksDb()
+db = PksDb()  # 加载 dll，打开内存数据库
 
-# 创建表
-db.create_table({
-    "table_name": "users",
-    "fields": [
-        {"name": "id", "field_type": "i64", "primary_key": True},
-        {"name": "name", "field_type": "string"},
-        {"name": "age", "field_type": "i64"},
-    ],
-    "relations": {}
-})
-
-# 插入
+# DSQP 操作
 db.execute({
     "operation": "insert",
     "table": "users",
     "data": {"name": "Alice", "age": 28}
 })
 
-# 查询（v0.5 多表格式：filters key=表名，fields key=表名）
 result = db.execute({
     "operation": "select",
     "table": "users",
     "filters": {"users": {"age": {"$gt": 25}}},
     "fields": {"users": ["name", "age"]}
 })
-print(result)
-# {"data": [{"name": "Alice", "age": 28}], "total": 1, ...}
 ```
 
-**不需要 pip install，不需要 PyO3，不需要 maturin。** `cargo build --release` 后把 dll 路径告诉 SDK 就行。
+**不需要 pip install，不需要 PyO3。** `cargo build --release` 后把 dll 路径告诉 SDK 就行。
 
----
-
-## DSQP 协议
+### DSQP 协议
 
 ```json
 {
@@ -194,83 +216,47 @@ print(result)
 }
 ```
 
-### 支持的操作
-
-| 操作 | 说明 |
-|------|------|
-| `select` | 查询数据 |
-| `insert` | 插入数据 |
-| `update` | 更新数据 |
-| `delete` | 删除数据 |
-| `observe` | 事件监听（AI Agent 专用） |
-| `actuate` | 受控行动（AI Agent 专用） |
-| `subscribe` | 长时订阅（AI Agent 专用） |
-| `call` | AI 算子调用（AI Agent 专用） |
-
-### 支持的过滤运算符
-
-`$eq` / `$ne` / `$gt` / `$gte` / `$lt` / `$lte` / `$in` / `$like`
+支持的过滤运算符：`$eq` / `$ne` / `$gt` / `$gte` / `$lt` / `$lte` / `$in` / `$like`
 
 ---
 
-## 事务支持
+## 编译时按需打包
 
-### 批量事务（已实现）
+插件优先解决"运行时按需挂载"；Feature 解决"编译时按需打包"。
 
-```json
-{
-  "transaction": [
-    { "operation": "update", "table": "accounts", "filters": {"id": 1}, "atomic_data": {"balance": {"$sub": 100}} },
-    { "operation": "update", "table": "accounts", "filters": {"id": 2}, "atomic_data": {"balance": {"$add": 100}} }
-  ]
-}
-```
+| Feature | 能力 | 关掉后 fallback |
+|---------|------|----------------|
+| `crypto-gm` | SM2/SM3/SM4/SM9 国密 | PassthroughEncryptor 明文 + API Key 认证 |
+| `distributed` | Multi-Raft + gRPC | 单机模式 |
+| `vector-search` | HNSW + DiskANN 向量检索 | 不编译 |
+| `graph` | GraphStore + Cypher + GraphRAG | 不编译 |
+| `spatial` | R*-Tree 空间索引 | 不编译 |
+| `gpu` | GPU 向量加速 | CPU 标量路径 |
+| `sql-compat` | SQL 兼容层 | 不编译 |
 
-### 条件事务（规划中）
-
-```json
-{
-  "type": "conditional",
-  "spec": {
-    "if": { "balance": { "$gte": 100 } },
-    "then": { "operation": "update", ... },
-    "else": { "operation": "insert", "table": "alerts", ... }
-  }
-}
-```
-
-### Saga 补偿事务（规划中）
-
-```json
-{
-  "type": "saga",
-  "spec": {
-    "steps": [
-      { "do": { "operation": "update", ... }, "undo": { "operation": "update", ... } }
-    ]
-  }
-}
+```bash
+# 只打包需要的能力
+cargo build --no-default-features --features "crypto-gm,distributed"
 ```
 
 ---
 
-## 架构
+## CI/CD 质量保障
 
-```
-┌──────────────────────────────────────────┐
-│              PKS-DB Engine               │
-│                                          │
-│  DSQP JSON → 校验 → 过滤/排序/投影       │
-│       ↓                                  │
-│  自研 Bitcask (纯 Rust, ACID)            │
-│       ↓                                  │
-│  moka TinyLFU 缓存                       │
-└──────────────────────────────────────────┘
-        ↕ C ABI (零拷贝)
-┌──────────────────────────────────────────┐
-│  Rust binary  │  Python ctypes  │  Go FFI │
-└──────────────────────────────────────────┘
-```
+30+ CI 门禁全部阻断（非装饰性）：
+
+| 门禁类别 | 门禁数 | 说明 |
+|----------|--------|------|
+| 跨平台矩阵 | 3 | Linux / Windows / macOS |
+| ARM64 信创 | 1 | aarch64 + crypto-gm 交叉编译验证 |
+| 安全检查 | 9 | 信息泄露/并发/密码学/持久化/供应链/密钥/许可证/备份 |
+| 代码质量 | 4 | 文件长度/测试占比/代码重复/注释密度 |
+| 第三方工具 | 4 | cargo-deny / jscpd / semgrep / typos |
+| 覆盖率 | 1 | cargo-llvm-cov 98% 门槛 + 回归检测 |
+| 时序安全 | 1 | dudect 常量时间验证（SM4/SM2/SM3） |
+| 崩溃恢复 | 1 | failpoints 故障注入测试 |
+| 防回归 | 2 | 内置角色护栏 + CLAIM 不变量 lint |
+| Fuzz | 10 | cargo-fuzz targets（bitcask/pax/filter/sql/sm9） |
 
 ---
 
@@ -278,119 +264,34 @@ print(result)
 
 ```
 pks-db/
-├── .trae/
-│   └── rules/
-│       └── pks-db-rules.md  # 项目规则
-├── docs/
-│   ├── README.md            # 文档中心门户
-│   ├── install.md           # 安装指南
-│   ├── CONTRIBUTING.md      # 贡献指南
-│   ├── CODE_OF_CONDUCT.md   # 行为准则
-│   ├── SECURITY.md          # 安全政策
-│   ├── hello-world.md       # 3 分钟快速体验
-│   ├── getting-started.md   # 完整入门教程
-│   ├── dsqp.md              # DSQP v0.5 协议规范
-│   ├── architecture.md      # 架构设计
-│   ├── roadmap.md           # 版本路线图
-│   ├── faq.md               # 常见问题
-│   ├── changelog.md         # 版本历史
-│   ├── operations/          # 60+ 种操作详解
-│   ├── storage/             # 存储引擎文档
-│   ├── search/              # 检索引擎文档
-│   ├── features/            # 高级功能文档
-│   ├── guides/              # 开发指南
-│   ├── benchmarks/          # 性能基准
-│   ├── examples/            # 场景案例
-│   ├── reference/           # API 参考
-│   └── archive/             # 历史归档
 ├── src/
-│   ├── lib.rs              # 库入口 + C ABI 导出
-│   ├── main.rs             # CLI 示例
-│   ├── protocol/           # DSQP v0.5 协议模块
-│   │   ├── filter.rs       # 协议过滤器（401行）
-│   │   └── mod.rs          # 协议模块入口
-│   ├── executor/           # DSQP 直译执行器（多跳 JOIN）
-│   │   ├── state.rs        # 执行器状态管理（502行）
-│   │   ├── pipeline/       # 流水线执行模块
-│   │   │   └── pipeline_serial.rs # 流水线序列化（444行）
-│   │   └── mod.rs          # 执行器模块入口
-│   ├── engine.rs           # PksDb 顶层 API（547行）
-│   ├── entity/             # 实体图谱 + 关系 BFS
-│   │   ├── extended_types.rs # 类型扩展（486行）
-│   │   └── mod.rs          # 实体模块入口
-│   ├── net_guard/          # SSRF 防护模块
-│   │   ├── net_guard.rs        # 网络守护主API（249行）
-│   │   ├── net_guard_core.rs   # SSRF防护核心逻辑（418行）
-│   │   └── mod.rs          # 网络守护模块入口
-│   ├── cache/              # moka TinyLFU 查询缓存
-│   │   ├── intelligent.rs      # 智能缓存管理（336行）
-│   │   ├── intelligent_config.rs # 智能缓存配置（90行）
-│   │   └── mod.rs          # 缓存模块入口
-│   ├── sql_compat/         # SQL 兼容层
-│   │   ├── functions.rs       # SQL函数主入口（106行）
-│   │   ├── date_functions.rs  # 日期时间函数（250行）
-│   │   ├── decimal_functions.rs # Decimal数学函数（167行）
-│   │   ├── array_enum_uuid_functions.rs # 数组/枚举/UUID函数（233行）
-│   │   ├── translator.rs     # SQL转译器主模块（390行）
-│   │   ├── translator_filters.rs # 过滤器提取（182行）
-│   │   └── mod.rs           # SQL兼容层入口
-│   ├── mcp/                # MCP 服务器模块
-│   │   ├── http.rs           # HTTP服务器主逻辑（504行）
-│   │   ├── http_security.rs  # 认证和CORS策略（105行）
-│   │   ├── http_dsqp.rs      # DSQP协议处理
-│   │   ├── http_mcp.rs       # MCP协议处理
-│   │   ├── http_sql.rs       # SQL兼容处理
-│   │   ├── http_sse.rs       # SSE流式响应
-│   │   └── mod.rs           # MCP模块入口
-│   ├── datafusion/         # DataFusion 集成
-│   │   ├── router.rs         # 数据路由主逻辑（418行）
-│   │   ├── router_utils.rs   # 路由辅助函数（204行）
-│   │   └── mod.rs           # DataFusion模块入口
-│   ├── error.rs            # 错误类型
-│   └── storage/
-│       ├── mod.rs
-│       ├── bitcask/        # 自研 Bitcask 存储引擎
-│       │   ├── engine.rs   # PksEngine 核心（CRUD/compact/recovery）
-│       │   ├── format.rs   # 紧凑帧格式（PKS 魔数 + 4 种 tag）
-│       │   ├── index.rs    # 64-shard seqlock 开放寻址哈希索引
-│       │   ├── journal.rs  # WAL + Group Commit
-│       │   ├── region.rs   # Region 分区管理 + Zone Map
-│       │   ├── vlog.rs     # KV 分离（WiscKey 风格）
-│       │   └── field_index.rs # 字段级 Posting List 索引
-│       ├── bitcask_backend.rs # StorageBackend trait 实现
-│       ├── pks_backend.rs  # emdb 存储后端（参考对照）
-│       ├── field_index.rs  # 字段索引（Bitmap + FieldIndex）
-│       ├── planner.rs      # 查询计划生成器
-│       ├── gc_worker.rs    # GC 后台回收
-│       ├── observe.rs      # 变更事件总线
-│       ├── region.rs       # Region 管理（对外接口）
-│       ├── sm4_encrypt.rs  # SM4-GCM 信创加密
-│       ├── storage_strategy.rs # 存储策略选择
-│       └── value_compress.rs   # 值压缩（Snappy）
-├── sdk/python/pksdb/       # Python SDK (ctypes)
-├── examples/               # 示例代码
-│   ├── basic_operations.rs # CRUD 基础操作示例
-│   ├── sm9_signature.rs    # SM9 签名验签示例
-│   ├── vector_search.rs    # 向量检索示例
-│   └── pks.toml            # 配置文件示例
-├── tests/                  # 集成测试（11 个文件）
-├── benches/                # 性能基准测试（4 个）
+│   ├── lib.rs                    # 库入口 + C ABI 导出
+│   ├── hooks/                    # PksHook 统一钩子管道（10 挂载点）
+│   │   ├── mod.rs               # HookRegistry + PksHook trait
+│   │   └── adapters.rs          # 8 个插件实现
+│   ├── protocol/                 # DSQP v1.5 协议
+│   ├── executor/                 # DSQP 直译执行器
+│   │   ├── spatial_ops/         # 空间索引操作（R-Tree）
+│   │   ├── aggregate/           # 聚合 + 近似查询
+│   │   └── transaction.rs       # OCC 事务
+│   ├── storage/
+│   │   ├── bitcask/             # 自研 Bitcask 引擎
+│   │   ├── bitcask_backend/     # StorageBackend 实现
+│   │   ├── graph_store/         # 图存储 + Cypher 解析器
+│   │   ├── rtree/               # R*-Tree 空间索引
+│   │   ├── vector/              # HNSW + DiskANN 向量索引
+│   │   └── pax/                 # PAX 列存
+│   ├── distributed/             # Multi-Raft + gRPC
+│   ├── crypto/                  # SM2/SM3/SM4/SM9 国密
+│   ├── plugin/                  # 索引插件体系
+│   └── mcp/                     # MCP Server（HTTP/SSE）
+├── fuzz/                        # cargo-fuzz targets（10 个）
+├── tests/                       # 集成测试
+├── benches/                     # 性能基准
+├── docs/                        # 完整文档
+├── .github/workflows/ci.yml    # CI/CD pipeline
 └── Cargo.toml
 ```
-
----
-
-## 技术栈
-
-| 组件 | 技术 | 版本 |
-|---|---|---|
-| 语言 | Rust (Edition 2024) | - |
-| 存储 | 自研 Bitcask 引擎（参考 emdb 设计） | v0.3 |
-| 缓存 | moka (TinyLFU) | v0.12 |
-| 序列化 | serde_json + bincode（内部存储） | v1 |
-| 并发 | DashMap + parking_lot + tokio | - |
-| 加密 | SM4-GCM（信创） | - |
-| Python 绑定 | ctypes (零依赖) | - |
 
 ---
 
@@ -400,36 +301,26 @@ pks-db/
 
 | 文档 | 说明 |
 |------|------|
-| [文档中心](docs/README.md) | 完整文档导航门户 |
 | [安装指南](INSTALL.md) | 各平台编译安装说明 |
 | [3 分钟 Hello World](QUICKSTART.md) | 最快上手指南 |
-| [快速开始](docs/getting-started.md) | 完整入门教程 |
+| [架构设计](docs/architecture.md) | 系统架构与设计决策 |
 
 ### 核心参考
 
 | 文档 | 说明 |
 |------|------|
-| [DSQP 协议规范](docs/dsqp.md) | DSQP v0.5 完整协议规范 |
-| [架构设计](docs/architecture.md) | 系统架构与设计决策 |
-| [操作总览](docs/operations/overview.md) | 全部 60+ 种操作详解 |
-| [性能基准](docs/benchmarks/index.md) | 多维度性能测试报告 |
-| [术语表](docs/glossary.md) | 核心概念与术语定义 |
-| [常见问题](docs/faq.md) | FAQ 与 troubleshooting |
-| [版本历史](docs/changelog.md) | 变更日志 |
-| [路线图](docs/roadmap.md) | 版本规划与论文研究 |
-| [全阶段审计](docs/ROADMAP1.md) | 全阶段技术审计报告 |
-| [开发状态](docs/development-status.md) | 开发进度总览 |
-| [事务设计](docs/TRANSACTION_DESIGN.md) | 四种事务模式设计 |
-| [DSQP 设计](docs/DSQP_V05_DESIGN.md) | DSQP v0.5 协议优化设计 |
-| [emdb 参考](docs/emdb.md) | emdb 技术文档（参考对照） |
+| [DSQP 协议规范](docs/dsqp.md) | DSQP v1.5 完整协议规范 |
+| [路线图](docs/roadmap.md) | 版本规划 |
+| [国密合规](docs/crypto-gm-compliance.md) | SM2/SM3/SM4/SM9 信创合规 |
+| [审计 SOP](docs/AUDIT-SOP.md) | 代码审核标准 |
 
 ### 社区 & 贡献
 
 | 文档 | 说明 |
 |------|------|
 | [贡献指南](CONTRIBUTING.md) | 开发环境、代码规范、PR 流程 |
-| [行为准则](docs/CODE_OF_CONDUCT.md) | 社区行为准则 |
-| [安全政策](docs/SECURITY.md) | 漏洞报告与安全声明 |
+| [行为准则](CODE_OF_CONDUCT.md) | 社区行为准则 |
+| [安全政策](SECURITY.md) | 漏洞报告与安全声明 |
 
 ---
 

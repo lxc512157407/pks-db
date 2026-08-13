@@ -1,5 +1,67 @@
 # PKS-DB 更新日志
 
+## v0.9.0 (2026-08-13) — 开源就绪：插件体系 + 国密 + 分布式 + 空间/图查询 + CI 加固
+
+> 本版本是开源发布前的里程碑版本。涵盖插件优先架构确立、国密 feature 化、
+> 分布式 Raft 安全修复、R-Tree/Cypher 功能补全、CI/CD 30 门禁加固、
+> ARM64 信创交叉编译验证、全代码库逐行审计闭合。
+
+### 架构与范式
+- **插件优先范式确立**：PksHook 10 挂载点 + HookRegistry 统一钩子管道。权限/审计/加密/脱敏/CDC/监控等横切能力全部做成插件，主路径零改动（AGENTS.md 强制规范）
+- **旧 HookManager 退役**：新 HookRegistry 默认接管，旧体系全删除（-526 行净删）
+- **编译时按需打包**：crypto-gm（国密整体）、distributed、vector-search、graph、spatial 等 feature 正交化，9 种 feature 组合全编译通过
+
+### 安全（国密 + RBAC + 审计）
+- **国密 feature 化**：SM2/SM3/SM4/SM9 整体 gate 为 `crypto-gm` feature，关掉=纯明文+API Key 认证
+- **SM9 双认证面**：用户会话（跳过每请求配对）vs 节点 Raft（每消息配对，默认关）
+- **RBAC 权限系统**：内置角色护栏（BUILTIN_PUBLIC/READ_ONLY 不得含写权限，CI lint 防回归）
+- **访问记录**：on_access 钩子，认证前凡到即记（含失败/拒绝）
+- **审计日志**：Old/New Value + SM3 哈希链 + 影响行 + 操作人
+- **SM3 哈希链真实实现**：替代假修复，链式 SM3(predecessor || current_value)
+
+### 分布式（Raft 安全 + Multi-Raft）
+- **Raft 安全修复**（7 项 P0/P1/P2/P3）：
+  - 🔴 replicate_batch 假成功修复（majority 未达成返回 Err）
+  - P0-1 Election Restriction + P0-2 Figure8 noop/term
+  - P1-1 截断分叉 + P1-2 Snapshot InstallSnapshot 回退
+  - P2-1 Stale Leader Read + P3 Pre-Vote
+- **Multi-Raft per-shard**：独立选举 + per-shard coordinator + Multi-Raft 分发
+- **自动分片分裂**：DML 热度记录 → 阈值触发 → split 翻倍，全链路接通
+- **线性一致性测试**：并发写不丢 + Follower 一致性 + CRUD 链路 + commit 单调
+- **gRPC 全链路**：GrpcTransport → RaftGrpcServer → CoordinatorRpcHandler 端到端验证
+
+### 存储与查询
+- **PaxBackend PAX 列存**：bitcask 是 L0 热区行缓冲（非独立 KV 引擎）
+- **WAL 唯一在分布式入口**：GroupCommitWal（默认 1ms 窗口可配），引擎层无 WAL
+- **R-Tree P1**：R* Tree 动态插入 + ChooseSubtree + Split + 惰性删除墓碑 + .pksr 持久化 + spatial_persist DSQP 操作符
+- **Cypher WHERE 扩展**：支持 `>`/`<`/`!=`/`>=`/`<=`/`OR`/`IN`/`LIKE`（FilterExpr 表达式树 + 递归下降解析器）
+- **PITR SQL**：DataFusion 原生 `FOR SYSTEM_TIME AS OF`（非 WAL 回放）
+- **OCC 事务工作区**：显式事务写缓冲 + 快照隔离
+
+### CI/CD 加固（30 门禁全阻断）
+- **全部 30 CI 门禁移除 continue-on-error**：安全脚本 9 + 质量门 4 + 第三方工具 2 等
+- **ARM64 信创交叉编译**：aarch64-unknown-linux-gnu + crypto-gm 全 feature 验证
+- **Fuzz 扩展**：cargo-fuzz 3→10 targets（bitcask/pax_block/filter/compact/v3_scan/sql_parse/sm9_key）
+- **覆盖率 98% 门槛**：cargo-llvm-cov + 回归检测（下降≤1%）
+- **dudect 时序泄露**：SM4/SM2/SM3 常量时间验证（|tau| < 0.20）
+- **failpoints 崩溃注入**：6 个 crash recovery 测试接通 CI
+- **注释谎言防回归**：CLAIM:/INVARIANT: 标记必须附带可执行 assertion（CI lint）
+
+### 审计闭合
+- **全代码库逐行审计**（826/826 文件）：301 记录，假修复/未修复清零
+- **A75 修复**（最后一个假修复）：事务 save_to_snapshot 脏读——autocommit 不污染活跃事务快照
+
+### Phase 2-3 路线图（7 个 demo）
+- **Phase 2-A** GPU vs CPU vs HNSW 向量检索对比基准
+- **Phase 2-B** 多形态内核演示（write-once-deploy-anywhere）
+- **Phase 2-C** 国密全栈演示 + 信创合规文档
+- **Phase 2-D** PksHook 插件生态（RateLimitHook + plugin_template）
+- **Phase 3-A** PITR 时间旅行查询演示
+- **Phase 3-B** Serverless 冷热分层演示
+- **Phase 3-C** AI 原生查询优化器 + 向量化执行演示
+
+---
+
 ## v0.8.4 (2026-08-03) — 迁移调度增强 + 版本管理
 
 ### Plan3 §7 调度器增强
