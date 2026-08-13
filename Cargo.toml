@@ -455,6 +455,12 @@ name = "dsqp_e2e_bench"
 harness = false
 required-features = ["manual-bench"]
 
+# TPC-H OLAP 基准（SF=0.01 子集，6/22 查询，验证 Decimal128 + DataFusion JOIN/聚合）
+[[bench]]
+name = "tpch_bench"
+harness = false
+required-features = ["manual-bench", "sql-full"]
+
 [profile.release]
 opt-level = 3
 lto = true
