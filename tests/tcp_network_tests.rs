@@ -762,7 +762,9 @@ fn tcp_network_three_node_replication() {
     ];
     let result = c1.replicate_batch(entries, AckLevel::Majority).unwrap();
     assert_eq!(result.len(), 3);
-    assert_eq!(c1.commit_index(), 3);
+    // become_leader 追加了 1 条 noop entry（Raft Figure 8 安全性保证），
+    // 所以 commit_index = noop(1) + replicated(3) = 4。
+    assert_eq!(c1.commit_index(), 4);
 
     assert_eq!(s1.count("users").unwrap(), 3);
 
