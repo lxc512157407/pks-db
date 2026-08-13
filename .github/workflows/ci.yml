@@ -350,6 +350,38 @@ jobs:
         run: cargo test --test grpc_e2e_tests ${{ matrix.cargo-flags }}
 
   # ──────────────────────────────────────────────────────────────────────
+  # ARM64 信创交叉编译验证
+  # 信创场景（鲲鹏/飞腾）使用 aarch64 架构，必须保证国密 + 核心功能可编译。
+  # 只做 cargo check（交叉跑测试需 QEMU，太慢；编译通过即验证类型正确性）。
+  # 重点：crypto-gm（SM2/SM3/SM4/SM9）在 aarch64 标量路径可编译。
+  # x86_64 SIMD（sm4-avx2/sm4-aesni）已全部 cfg(target_arch="x86_64") 门控 + 标量 fallback。
+  # aarch64 NEON 距离计算路径已存在（distance_neon.rs）。
+  # ──────────────────────────────────────────────────────────────────────
+  cross-check-arm64:
+    name: Cross-check (aarch64-unknown-linux-gnu) 信创验证
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - name: Install aarch64 cross-linker
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo check aarch64 (crypto-gm 信创验证)
+        run: >
+          cargo check --target aarch64-unknown-linux-gnu
+          --features "crypto-gm,graph,spatial,vector-search,distributed,sql-compat"
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+
+      - name: cargo check aarch64 (default features)
+        run: cargo check --target aarch64-unknown-linux-gnu
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+
+  # ──────────────────────────────────────────────────────────────────────
   # 故障注入 / 崩溃恢复测试（超一线路线图第 2 层：防回归机制）
   # 背景：fail-rs 故障注入框架（fail::fail_point! 宏）在 journal append/sync
   # 路径注入故障，验证崩溃后数据一致性。6 个测试覆盖：
