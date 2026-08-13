@@ -202,6 +202,12 @@ impl StorageBackend for PaxBackend {
             key,
             values,
         )?;
+        // 铁律 9 修复：insert_binary 也必须写 WAL，否则 save checkpoint 后崩溃的新写入
+        // 无法通过 WAL replay 恢复。与 insert() (L172) 保持一致。
+        let value_map =
+            super::backend_helpers::compact_values_to_map(table, values, &self.entity_graph_arc());
+        self.wal_append(table, key, wal_codec::PaxWalOp::Insert(value_map))
+            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         // A3: 注册热区条目
         self.hot_region.register(table, key);
         Ok(())

@@ -346,9 +346,26 @@ impl PaxBackend {
     ///
     /// 返回旋转的行数。
     pub fn rotate_hot_to_cold(&self, table: &str) -> PksResult<usize> {
+        self.rotate_hot_to_cold_inner(table, false)
+    }
+
+    /// 强制旋转：跳过 is_table_hot 守卫。
+    ///
+    /// save/save_incremental 是强制落盘语义，必须把所有 bitcask 热区数据旋转到列存再写 .pax，
+    /// 不能因为表"刚写入所以热"就跳过。否则重启后 count/zone_map 等列存只读路径读不到数据。
+    pub fn rotate_hot_to_cold_force(&self, table: &str) -> PksResult<usize> {
+        self.rotate_hot_to_cold_inner(table, true)
+    }
+
+    /// 将 bitcask 热区数据旋转成 pax 列存（内部实现）。
+    ///
+    /// `force=true` 时跳过 is_table_hot 守卫（save 强制落盘用）。
+    fn rotate_hot_to_cold_inner(&self, table: &str, force: bool) -> PksResult<usize> {
         use crate::storage::binary_codec::FORMAT_V2;
 
-        if self.is_table_hot(table) {
+        // 后台 TTL 扫描只在表"冷"了才旋转（热表留 bitcask 性能更高）。
+        // save() 强制旋转时跳过此守卫——save 语义要求所有数据落盘。
+        if !force && self.is_table_hot(table) {
             return Ok(0);
         }
 
@@ -535,13 +552,24 @@ impl PaxBackend {
         safe
     }
 
-    /// 旋转所有表的热区数据到列存（save 前或定时触发）
+    /// 旋转所有表的热区数据到列存（后台 TTL 扫描用，受 is_table_hot 守卫）
     pub fn rotate_all_hot_to_cold(&self) -> PksResult<usize> {
         let names: Vec<String> = self.tables.iter().map(|e| e.key().clone()).collect();
 
         let mut total = 0;
         for name in &names {
             total += self.rotate_hot_to_cold(name)?;
+        }
+        Ok(total)
+    }
+
+    /// 强制旋转所有表（save/save_incremental 用，跳过 is_table_hot 守卫）
+    pub fn rotate_all_hot_to_cold_force(&self) -> PksResult<usize> {
+        let names: Vec<String> = self.tables.iter().map(|e| e.key().clone()).collect();
+
+        let mut total = 0;
+        for name in &names {
+            total += self.rotate_hot_to_cold_force(name)?;
         }
         Ok(total)
     }

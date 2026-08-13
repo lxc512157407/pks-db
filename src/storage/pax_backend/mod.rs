@@ -553,7 +553,8 @@ impl PaxBackend {
         StorageBackend::flush(&self.bitcask)?;
 
         // Phase 5: save 前强制旋转所有热区数据到列存（保证磁盘只有列存）
-        self.rotate_all_hot_to_cold()?;
+        // 用 _force 版本跳过 is_table_hot 守卫——save_incremental 是强制落盘语义
+        self.rotate_all_hot_to_cold_force()?;
 
         // 每表独立加锁：不同表的持久化互不阻塞
         for entry in self.tables.iter() {
@@ -802,7 +803,9 @@ impl PaxBackend {
         StorageBackend::flush(&self.bitcask)?;
 
         // Phase 5: save 前强制旋转所有热区数据到列存（保证磁盘只有列存）
-        self.rotate_all_hot_to_cold()?;
+        // 用 _force 版本跳过 is_table_hot 守卫——save 是强制落盘语义，
+        // 即使表刚写入（"热"）也必须旋转，否则重启后列存只读路径（count/zone_map）读不到数据。
+        self.rotate_all_hot_to_cold_force()?;
 
         for entry in self.tables.iter() {
             let name = entry.key().clone();
