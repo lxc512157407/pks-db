@@ -42,7 +42,7 @@ use super::transport::{
     ReplicationTransport, RequestVoteRequest, RequestVoteResponse, TransportError, TransportStats,
 };
 use super::types::NodeId;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 
 // ═══════════════════════════════════════════════════════════
 //  配置
@@ -134,7 +134,8 @@ impl SeededRng {
 /// 故障判定由 seeded XORSHIFT RNG 驱动，保证可复现。
 pub struct FaultyTransport {
     inner: Arc<dyn ReplicationTransport>,
-    config: FaultyConfig,
+    /// 运行时可变的故障配置（chaos 测试在运行中动态调节故障率）
+    config: RwLock<FaultyConfig>,
     rng: Mutex<SeededRng>,
     /// 统计：各故障类型计数（供测试断言和诊断）
     stats: Mutex<FaultStats>,
@@ -155,7 +156,7 @@ impl FaultyTransport {
         let seed = config.seed;
         Self {
             inner,
-            config,
+            config: RwLock::new(config),
             rng: Mutex::new(SeededRng::new(seed)),
             stats: Mutex::new(FaultStats::default()),
         }
@@ -164,6 +165,21 @@ impl FaultyTransport {
     /// 获取当前故障注入统计快照
     pub fn fault_stats(&self) -> FaultStats {
         self.stats.lock().clone()
+    }
+
+    /// 运行时动态更新故障配置（不重置 RNG，保持故障序列连续性）。
+    ///
+    /// chaos 测试在运行中调用此方法逐步调节故障级别：
+    /// ```ignore
+    /// faulty.update_config(FaultyConfig { drop_rate: 0.3, ..Default::default() });
+    /// ```
+    pub fn update_config(&self, config: FaultyConfig) {
+        *self.config.write() = config;
+    }
+
+    /// 读取当前故障配置快照
+    pub fn current_config(&self) -> FaultyConfig {
+        self.config.read().clone()
     }
 
     /// 按当前 RNG 状态决定对一条发往 `target` 的消息注入什么故障。
@@ -175,26 +191,24 @@ impl FaultyTransport {
     fn decide_fault(&self, target: NodeId) -> Result<Option<u64>, TransportError> {
         let mut rng = self.rng.lock();
         let mut stats = self.stats.lock();
+        let config = self.config.read();
         stats.total_calls += 1;
 
         // 1. drop 判定（最高优先级——丢的消息不 delay/duplicate）
-        if self.config.drop_rate > 0.0 && rng.next_f64() < self.config.drop_rate {
+        if config.drop_rate > 0.0 && rng.next_f64() < config.drop_rate {
             stats.dropped += 1;
             return Err(TransportError::Unreachable(target));
         }
 
         // 2. duplicate 判定（不影响最终结果，只额外发一次）
-        if self.config.duplicate_rate > 0.0 && rng.next_f64() < self.config.duplicate_rate {
+        if config.duplicate_rate > 0.0 && rng.next_f64() < config.duplicate_rate {
             stats.duplicated += 1;
             // duplicate 不短路——继续走 delay 判定，然后内层会发两次
         }
 
         // 3. delay 判定
-        if self.config.delay_rate > 0.0
-            && self.config.delay_ms > 0
-            && rng.next_f64() < self.config.delay_rate
-        {
-            let delay = rng.next_range(self.config.delay_ms) + 1;
+        if config.delay_rate > 0.0 && config.delay_ms > 0 && rng.next_f64() < config.delay_rate {
+            let delay = rng.next_range(config.delay_ms) + 1;
             stats.delayed += 1;
             return Ok(Some(delay));
         }
