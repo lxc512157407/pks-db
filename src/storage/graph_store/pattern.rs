@@ -136,7 +136,7 @@ impl EdgePattern {
     }
 }
 
-/// WHERE 过滤条件
+/// WHERE 过滤条件（旧版，仅支持 = 相等匹配，保留做向后兼容）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PatternFilter {
     /// 节点变量名
@@ -157,6 +157,52 @@ impl PatternFilter {
     }
 }
 
+/// 比较运算符
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompareOp {
+    /// =
+    Eq,
+    /// !=
+    Ne,
+    /// >
+    Gt,
+    /// <
+    Lt,
+    /// >=
+    Ge,
+    /// <=
+    Le,
+}
+
+/// WHERE 表达式树（支持 AND/OR/比较/IN/LIKE）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum FilterExpr {
+    /// 比较运算：var.prop op value
+    Compare {
+        var: String,
+        prop: String,
+        op: CompareOp,
+        value: PropValue,
+    },
+    /// IN 运算：var.prop IN (v1, v2, ...)
+    In {
+        var: String,
+        prop: String,
+        values: Vec<PropValue>,
+    },
+    /// LIKE 运算：var.prop LIKE 'pattern'
+    /// pattern 支持 %（任意字符序列）和 _（单个字符）
+    Like {
+        var: String,
+        prop: String,
+        pattern: String,
+    },
+    /// AND 连接
+    And(Box<FilterExpr>, Box<FilterExpr>),
+    /// OR 连接
+    Or(Box<FilterExpr>, Box<FilterExpr>),
+}
+
 /// 完整图模式（Cypher 子集 AST）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GraphPattern {
@@ -164,8 +210,10 @@ pub struct GraphPattern {
     pub nodes: Vec<NodePattern>,
     /// 边连接关系
     pub edges: Vec<EdgePattern>,
-    /// WHERE 过滤条件
+    /// WHERE 过滤条件（旧版扁平列表，仅 = 相等匹配；向后兼容保留）
     pub filters: Vec<PatternFilter>,
+    /// WHERE 表达式树（新版，支持 >/</!=/OR/IN/LIKE）
+    pub where_clause: Option<FilterExpr>,
     /// RETURN 字段（格式："var" 或 "var.prop"）
     pub returns: Vec<String>,
 }
@@ -176,6 +224,7 @@ impl GraphPattern {
             nodes: Vec::new(),
             edges: Vec::new(),
             filters: Vec::new(),
+            where_clause: None,
             returns: Vec::new(),
         }
     }

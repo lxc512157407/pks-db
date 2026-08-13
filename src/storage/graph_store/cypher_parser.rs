@@ -29,7 +29,7 @@
 use std::collections::HashMap;
 
 use super::pattern::{
-    EdgeDir, EdgePattern, GraphPattern, MatchResult, NodePattern, PatternFilter, PropValue,
+    CompareOp, EdgeDir, EdgePattern, FilterExpr, GraphPattern, MatchResult, NodePattern, PropValue,
 };
 
 /// 解析 Cypher 查询字符串为 GraphPattern
@@ -463,39 +463,147 @@ impl<'a> CypherParser<'a> {
         self.input[start..self.pos].to_string()
     }
 
-    /// 解析 WHERE 子句
+    /// 解析 WHERE 子句（递归下降：OR → AND → 比较/IN/LIKE）
     fn parse_where(&mut self, pattern: &mut GraphPattern) -> Result<(), String> {
+        let expr = self.parse_or()?;
+        pattern.where_clause = Some(expr);
+        Ok(())
+    }
+
+    /// 解析 OR 层（最低优先级）
+    fn parse_or(&mut self) -> Result<FilterExpr, String> {
+        let mut left = self.parse_and()?;
         loop {
             self.skip_ws();
-            let var = self.parse_identifier();
-            if var.is_empty() {
-                break;
-            }
-            self.skip_ws();
-            self.expect_char('.')?;
-            let prop = self.parse_identifier();
-            self.skip_ws();
-
-            // = 操作符
-            if self.peek() == Some('=') {
-                self.advance();
-            } else {
-                return Err("WHERE 只支持 '=' 比较".to_string());
-            }
-
-            self.skip_ws();
-            let value = self.parse_value()?;
-            pattern.filters.push(PatternFilter::new(&var, &prop, value));
-
-            self.skip_ws();
-            // AND 连接
-            if self.match_keyword("AND") {
-                continue;
+            if self.match_keyword("OR") {
+                let right = self.parse_and()?;
+                left = FilterExpr::Or(Box::new(left), Box::new(right));
             } else {
                 break;
             }
         }
-        Ok(())
+        Ok(left)
+    }
+
+    /// 解析 AND 层
+    fn parse_and(&mut self) -> Result<FilterExpr, String> {
+        let mut left = self.parse_comparison()?;
+        loop {
+            self.skip_ws();
+            if self.match_keyword("AND") {
+                let right = self.parse_comparison()?;
+                left = FilterExpr::And(Box::new(left), Box::new(right));
+            } else {
+                break;
+            }
+        }
+        Ok(left)
+    }
+
+    /// 解析比较/IN/LIKE 基本表达式
+    fn parse_comparison(&mut self) -> Result<FilterExpr, String> {
+        self.skip_ws();
+        let var = self.parse_identifier();
+        if var.is_empty() {
+            return Err("WHERE 表达式缺少节点变量名".to_string());
+        }
+        self.skip_ws();
+        self.expect_char('.')?;
+        let prop = self.parse_identifier();
+        self.skip_ws();
+
+        // IN 运算
+        if self.match_keyword("IN") {
+            self.skip_ws();
+            self.expect_char('(')?;
+            let mut values = Vec::new();
+            loop {
+                self.skip_ws();
+                if self.peek() == Some(')') {
+                    self.advance();
+                    break;
+                }
+                let v = self.parse_value()?;
+                values.push(v);
+                self.skip_ws();
+                if self.peek() == Some(',') {
+                    self.advance();
+                } else if self.peek() == Some(')') {
+                    self.advance();
+                    break;
+                } else {
+                    return Err("IN 列表解析错误，期望 ',' 或 ')'".to_string());
+                }
+            }
+            return Ok(FilterExpr::In {
+                var,
+                prop,
+                values,
+            });
+        }
+
+        // LIKE 运算
+        if self.match_keyword("LIKE") {
+            self.skip_ws();
+            // LIKE 后面必须是一个字符串字面量
+            let pattern_val = self.parse_string_value()?;
+            match pattern_val {
+                PropValue::Str(s) => {
+                    return Ok(FilterExpr::Like {
+                        var,
+                        prop,
+                        pattern: s,
+                    });
+                }
+                _ => return Err("LIKE 模式必须是字符串".to_string()),
+            }
+        }
+
+        // 比较运算符：= != >= <= > <
+        let op = match self.peek() {
+            Some('=') => {
+                self.advance();
+                CompareOp::Eq
+            }
+            Some('!') => {
+                self.advance();
+                self.expect_char('=')?;
+                CompareOp::Ne
+            }
+            Some('>') => {
+                self.advance();
+                if self.peek() == Some('=') {
+                    self.advance();
+                    CompareOp::Ge
+                } else {
+                    CompareOp::Gt
+                }
+            }
+            Some('<') => {
+                self.advance();
+                if self.peek() == Some('=') {
+                    self.advance();
+                    CompareOp::Le
+                } else {
+                    CompareOp::Lt
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "WHERE 不支持的运算符（支持 = != > < >= <= IN LIKE）：找到 '{}'",
+                    self.peek().unwrap_or(' ')
+                ));
+            }
+        };
+
+        self.skip_ws();
+        let value = self.parse_value()?;
+        Ok(FilterExpr::Compare {
+            var,
+            prop,
+            op,
+            value,
+        })
     }
 
     /// 解析 RETURN 子句
@@ -601,7 +709,7 @@ mod tests {
         assert!(pattern.edges[0].is_variable_length());
         assert_eq!(pattern.edges[0].min_hops, 1);
         assert_eq!(pattern.edges[0].max_hops, 3);
-        assert_eq!(pattern.filters.len(), 1);
+        assert!(pattern.where_clause.is_some());
     }
 
     #[test]
@@ -682,5 +790,145 @@ mod tests {
         assert_eq!(path.len(), 2); // A → D
         assert_eq!(path[0], a);
         assert_eq!(path[1], d);
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  WHERE 运算符扩展测试（>/</!=/OR/IN/LIKE）
+    // ═══════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_where_not_equal() {
+        let pattern =
+            parse_cypher("MATCH (a:Person) WHERE a.name != 'Alice' RETURN a").unwrap();
+        assert!(pattern.where_clause.is_some());
+    }
+
+    #[test]
+    fn test_where_greater_than() {
+        let pattern =
+            parse_cypher("MATCH (a:Person) WHERE a.age > 30 RETURN a").unwrap();
+        assert!(pattern.where_clause.is_some());
+    }
+
+    #[test]
+    fn test_where_or() {
+        let pattern = parse_cypher(
+            "MATCH (a:Person) WHERE a.name = 'Alice' OR a.name = 'Bob' RETURN a",
+        )
+        .unwrap();
+        assert!(pattern.where_clause.is_some());
+    }
+
+    #[test]
+    fn test_where_and_with_comparison() {
+        let pattern = parse_cypher(
+            "MATCH (a:Person) WHERE a.age >= 18 AND a.age <= 65 RETURN a",
+        )
+        .unwrap();
+        assert!(pattern.where_clause.is_some());
+    }
+
+    #[test]
+    fn test_where_in() {
+        let pattern = parse_cypher(
+            "MATCH (a:Person) WHERE a.name IN ('Alice', 'Bob', 'Carol') RETURN a",
+        )
+        .unwrap();
+        assert!(pattern.where_clause.is_some());
+    }
+
+    #[test]
+    fn test_where_like() {
+        let pattern =
+            parse_cypher("MATCH (a:Person) WHERE a.name LIKE 'Al%' RETURN a").unwrap();
+        assert!(pattern.where_clause.is_some());
+    }
+
+    #[test]
+    fn test_where_complex_or_and() {
+        // 混合优先级：AND 优先于 OR
+        let pattern = parse_cypher(
+            "MATCH (a:Person) WHERE a.age > 30 AND a.name = 'Bob' OR a.name = 'Carol' RETURN a",
+        )
+        .unwrap();
+        assert!(pattern.where_clause.is_some());
+    }
+
+    #[test]
+    fn test_execute_where_or() {
+        let mut store = GraphStore::new();
+        let alice = store.add_vertex(0, "Alice");
+        let bob = store.add_vertex(1, "Bob");
+        let _ = store.add_edge(alice, bob, "KNOWS");
+
+        // WHERE b.name = 'Bob' OR b.name = 'Carol' → 只匹配 Bob
+        let pattern =
+            parse_cypher("MATCH (a {name:'Alice'})-[:KNOWS]->(b) WHERE b.name = 'Bob' OR b.name = 'Carol' RETURN b")
+                .unwrap();
+        let results = store.match_pattern(&pattern);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].get("b"), Some("Bob"));
+    }
+
+    #[test]
+    fn test_execute_where_not_equal() {
+        let mut store = GraphStore::new();
+        let alice = store.add_vertex(0, "Alice");
+        let bob = store.add_vertex(1, "Bob");
+        let _ = store.add_edge(alice, bob, "KNOWS");
+
+        // WHERE b.name != 'Carol' → Bob 通过
+        let pattern =
+            parse_cypher("MATCH (a {name:'Alice'})-[:KNOWS]->(b) WHERE b.name != 'Carol' RETURN b")
+                .unwrap();
+        let results = store.match_pattern(&pattern);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].get("b"), Some("Bob"));
+    }
+
+    #[test]
+    fn test_execute_where_in() {
+        let mut store = GraphStore::new();
+        let alice = store.add_vertex(0, "Alice");
+        let bob = store.add_vertex(1, "Bob");
+        let _ = store.add_edge(alice, bob, "KNOWS");
+
+        // IN 列表包含 Bob
+        let pattern = parse_cypher(
+            "MATCH (a {name:'Alice'})-[:KNOWS]->(b) WHERE b.name IN ('Bob', 'Carol') RETURN b",
+        )
+        .unwrap();
+        let results = store.match_pattern(&pattern);
+        assert_eq!(results.len(), 1);
+
+        // IN 列表不包含 Bob
+        let pattern = parse_cypher(
+            "MATCH (a {name:'Alice'})-[:KNOWS]->(b) WHERE b.name IN ('Carol', 'Dave') RETURN b",
+        )
+        .unwrap();
+        let results = store.match_pattern(&pattern);
+        assert_eq!(results.len(), 0);
+    }
+
+    #[test]
+    fn test_execute_where_like() {
+        let mut store = GraphStore::new();
+        let alice = store.add_vertex(0, "Alice");
+        let bob = store.add_vertex(1, "Bob");
+        let _ = store.add_edge(alice, bob, "KNOWS");
+
+        // LIKE 'B%' 匹配 Bob
+        let pattern =
+            parse_cypher("MATCH (a {name:'Alice'})-[:KNOWS]->(b) WHERE b.name LIKE 'B%' RETURN b")
+                .unwrap();
+        let results = store.match_pattern(&pattern);
+        assert_eq!(results.len(), 1);
+
+        // LIKE 'X%' 不匹配
+        let pattern =
+            parse_cypher("MATCH (a {name:'Alice'})-[:KNOWS]->(b) WHERE b.name LIKE 'X%' RETURN b")
+                .unwrap();
+        let results = store.match_pattern(&pattern);
+        assert_eq!(results.len(), 0);
     }
 }
