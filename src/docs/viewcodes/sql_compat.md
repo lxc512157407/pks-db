@@ -282,7 +282,7 @@ let limit_val = limit
 
 `MAX_LIMIT = 1_000_000`（`translator.rs:403`）。若客户端仅传 `OFFSET 0` 不传 `LIMIT`，DSQP 后端将尝试物化最多 100 万行。对大表存在 OOM 风险。
 
-建议：当仅提供 `OFFET` 无 `LIMIT` 时，要求后端分页 / 返回错误，而非默认全表上限。
+建议：当仅提供 `OFFSET` 无 `LIMIT` 时，要求后端分页 / 返回错误，而非默认全表上限。
 
 ### 🟡-5 `extract_expr_value` 对无法解析的数字字面量静默归零
 

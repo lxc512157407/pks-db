@@ -19,9 +19,15 @@ extend-exclude = [
     "target/",
     # 依赖目录
     "vendor/",
+    "node_modules/",
+    # 归档文档（含第三方 echarts.min.js 等，不检查拼写）
+    "docs/archive/",
+    # 旧版计划文档（历史归档，不检查拼写）
+    "plans/",
     # 自动生成的文件
     "*.pb.rs",
     "*.generated.rs",
+    "*.min.js",
     # 测试覆盖率报告
     "coverage_report/",
     # 备份文件
@@ -77,7 +83,6 @@ TOML = "TOML"        # 配置文件格式
 JSON = "JSON"        # 数据格式
 YAML = "YAML"        # 数据格式
 SQL = "SQL"          # 查询语言
-DSQP = "DSQP"        # 我们的查询语言
 
 # 网络协议
 HTTP = "HTTP"        # 网络协议
@@ -101,25 +106,88 @@ CI = "CI"            # 持续集成
 CD = "CD"            # 持续部署
 CPU = "CPU"          # 中央处理器
 GPU = "GPU"          # 图形处理器
-I/O = "IO"           # 输入输出
+"I/O" = "IO"         # 输入输出
 OS = "OS"            # 操作系统
 
 # 项目特定术语
-信创 = "信创"        # 信息技术应用创新
-国密 = "国密"        # 国产密码算法
-商用密码 = "商用密码" # 商用密码算法
+"信创" = "信创"        # 信息技术应用创新
+"国密" = "国密"        # 国产密码算法
+"商用密码" = "商用密码" # 商用密码算法
 
 # 中文术语（保持原样）
-铁律 = "铁律"
-字节序 = "字节序"
-大端序 = "大端序"
-小端序 = "小端序"
+"铁律" = "铁律"
+"字节序" = "字节序"
+"大端序" = "大端序"
+"小端序" = "小端序"
 
-[type Rust]
+# 测试代码中的短变量名/缩写（typos 假阳性）
+# 这些是测试用例中有意使用的短名/错误输入，不是拼写错误
+pn = "pn"             # probability notation
+ba = "ba"             # byte address 变量名
+Parm = "Parm"         # 参数缩写变量名
+SEH = "SEH"           # Structured Exception Handling
+seh = "seh"
+nin = "nin"           # 变量名
+Nin = "Nin"
+RTO = "RTO"           # Recovery Time Objective
+FPR = "FPR"           # False Positive Rate
+fpr = "fpr"
+ser = "ser"           # serialize 变量名
+Ser = "Ser"
+BA = "BA"
+nd = "nd"             # 变量名
+ND = "ND"
+Nd = "Nd"
+ot = "ot"             # 变量名
+OT = "OT"
+Ot = "Ot"
+fo = "fo"             # 变量名
+Fo = "Fo"
+FO = "FO"
+hel = "hel"           # 变量名
+abd = "abd"           # 变量名
+iy = "iy"             # 变量名
+Iy = "Iy"
+ue = "ue"             # 变量名
+UE = "UE"
+Ue = "Ue"
+hom = "hom"           # 变量名
+siz = "siz"           # 变量名
+tust = "tust"         # 变量名
+Sur = "Sur"           # 变量名
+Vertica = "Vertica"   # 产品名
+SME = "SME"           # Subject Memory Encryption
+Hashi = "Hashi"       # HashiCorp 缩写
+Nearset = "Nearset"   # 测试用例标识符
+nearset = "nearset"
+datas = "datas"       # data 复数（测试用）
+iif = "iif"           # if and only if
+Dum = "Dum"           # 变量名
+thr = "thr"           # 变量名
+setted = "setted"     # 测试用例
+vertexes = "vertexes" # vertex 复数（数学用法）
+UPDAT = "UPDAT"       # 测试用例标识符
+INFINIT = "INFINIT"   # 常量名
+Commiter = "Commiter" # 变量名
+anid = "anid"         # 变量名
+Ba = "Ba"             # 变量名
+
+# 测试中有意使用的错误输入（测试输入验证/容错）
+selct = "selct"       # tests/protocol_zero_tests.rs: 有意拼错的 SELECT
+protocl = "protocl"   # tests/plugin_boundary_tests.rs: 有意拼错的 protocol
+naem = "naem"         # tests/mutation_fuzz_attack_tests.rs: 有意拼错的 name
+unparseable = "unparseable"  # tests/config_env_override_tests.rs: 测试用
+checkes = "checkes"   # docs/audit-reports/: 历史文档
+delet = "delet"       # 历史文档
+inser = "inser"       # tests/bughunt_fingerprint: 有意拼错的 insert（碰撞测试）
+establishs = "establishs"  # plugin_registry_invariant_tests: 函数名
+greated = "greated"   # columnar_read: 有意拼错的 $gt（操作符校验测试）
+
+[type."Rust"]
 # Rust源码文件
 extend-glob = ["*.rs"]
 # Rust特定术语
-[type Rust.extend-words]
+[type."Rust".extend-words]
 struct = "struct"
 enum = "enum"
 impl = "impl"
@@ -157,11 +225,11 @@ RwLock = "RwLock"
 AtomicUsize = "AtomicUsize"
 AtomicBool = "AtomicBool"
 
-[type Markdown]
+[type."Markdown"]
 # Markdown文档
 extend-glob = ["*.md", "*.markdown"]
 # 文档格式术语
-[type Markdown.extend-words]
+[type."Markdown".extend-words]
 # 标记符号
 TODO = "TODO"
 FIXME = "FIXME"
@@ -171,23 +239,22 @@ IMPORTANT = "IMPORTANT"
 TIP = "TIP"
 CAUTION = "CAUTION"
 
-[type TOML]
+[type."TOML"]
 # TOML配置文件
 extend-glob = ["*.toml"]
-[type TOML.extend-words]
+[type."TOML".extend-words]
 # TOML特定术语
 serde = "serde"
 toml = "toml"
 
-[type YAML]
+[type."YAML"]
 # YAML配置文件
 extend-glob = ["*.yml", "*.yaml"]
-[type YAML.extend-words]
+[type."YAML".extend-words]
 # YAML特定术语
 workflow = "workflow"
 actions = "actions"
 
-[scripts]
 # typos可以作为pre-commit hook运行
 # 运行：typos
 # 修复：typos -w

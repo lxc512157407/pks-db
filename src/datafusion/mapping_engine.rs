@@ -1456,7 +1456,7 @@ mod tests {
     fn infer_no_risk_for_nullable_optional() {
         let engine = MappingEngine::new();
 
-        // 源只有 user_id，目标有 user_id + name（NULLable）→ 不应有风险
+        // 源只有 user_id，目标有 user_id + name（Nullable）→ 不应有风险
         let source_schema = Arc::new(Schema::new(vec![datafusion::arrow::datatypes::Field::new(
             "user_id",
             DataType::Int64,

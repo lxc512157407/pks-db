@@ -94,7 +94,7 @@ fn compress_large_span_ids_round_trips() {
 
     // Assert
     assert_eq!(decompressed.len(), 4);
-    assert_eq!(decompressd_sorted(&ids), decompressed);
+    assert_eq!(decompress_sorted(&ids), decompressed);
     assert!(decompressed.windows(2).all(|w| w[0] <= w[1]), "应升序");
 }
 
@@ -353,7 +353,7 @@ fn prefix_sum_index_get_returns_correct_values() {
     let ids = vec![100u64, 10, 50, 30, 20];
     let list = CompressedIdList::compress(&ids);
     let ps = list.build_prefix_sum().expect("应构建前缀和");
-    let sorted = decompressd_sorted(&ids);
+    let sorted = decompress_sorted(&ids);
 
     // Act + Assert — O(1) 访问每个元素
     for i in 0..sorted.len() {
@@ -395,7 +395,7 @@ fn compress_built_in_prefix_sum_enables_o1_get() {
 // ============================================================
 
 /// 返回排序后的输入（用于断言压缩往返契约）。
-fn decompressd_sorted(ids: &[u64]) -> Vec<u64> {
+fn decompress_sorted(ids: &[u64]) -> Vec<u64> {
     let mut s = ids.to_vec();
     s.sort_unstable();
     s
