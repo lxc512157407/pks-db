@@ -63,17 +63,17 @@
 
 ---
 
-### A75. 事务 save_to_snapshot 脏读 ❌ 假修复
+### A75. 事务 save_to_snapshot 脏读 ✅ 已修复
 
-**严重度**: 高
+**严重度**: 高 → 已修复
 
-**位置**: `src/storage/bitcask_backend/update.rs:18-72`
+**位置**: `src/storage/bitcask_backend/update_helpers.rs:21-84`（`save_to_snapshot` + `save_insert_to_snapshot`）
 
-**裁判验证**:
-- `save_to_snapshot` 新增 `txn_id: Option<&str>` 参数，但**所有 3 个调用方都传 `None`**
-- 传 `None` 时遍历所有活跃事务保存快照——与修复前行为完全一致
-- 代码注释自认："传 None 保存到所有活跃事务"
-- 导致事务 B 的 rollback 会错误回滚事务 A 的更新
+**修复内容**:
+- 原缺陷：`txn_id=None`（autocommit 路径）→ 遍历所有活跃事务保存快照，导致无关事务 rollback 时误回滚 autocommit 写入（脏回滚）
+- 修复方案：`txn_id=None` → 直接返回 Ok(())，不写入任何事务快照。只有显式 `Some(txn_id)` 的写入才记入对应事务的 undo 快照
+- 回归测试：`a75_autocommit_does_not_pollute_active_txn_snapshot` + `a75_autocommit_insert_does_not_pollute_active_txn_snapshot`（crash_recovery_tests.rs）
+- 全部 8 个 crash_recovery 测试通过
 
 ---
 
@@ -197,12 +197,13 @@
 
 | 分类 | 数量 | 编号 |
 |------|------|------|
-| 假修复/未修复 | **1** | A75 |
+| 假修复/未修复 | **0** | — |
+| 已修复（2026-08-13 修复） | **1** | A75 |
 | 已更正（原标假修复，2026-08-13 验证已接线） | **1** | A60 |
 | 部分修复 | **9** | A5, A15, A27, A47, A51, A57, A63, A64, A68 |
 | 真实修复（已移除） | **81** | 其余全部（含 A52, A59） |
 | **合计** | **92** | — |
 
-原始审计报告声称 92/92 全部修复**不成立**。真实修复率 82/92 = **89.1%**。
+假修复/未修复已清零。真实修复率 83/92 = **90.2%**（剩余 9 项为部分修复，功能可用但有已知限制）。
 
 **最后更新**: 2026-08-13（A60 更正：已接线到 aggregate 路径）

@@ -10,7 +10,12 @@ use crate::storage::pks_backend::{CompactValue, Row};
 use smallvec::SmallVec;
 
 impl BitcaskBackend {
-    /// 保存旧值快照到显式事务；未传 txn_id 时写入所有活跃事务。
+    /// 保存旧值快照到指定事务，用于 rollback 时还原旧值。
+    ///
+    /// **A75 修复**：txn_id=None 表示 autocommit（非显式事务的写操作），
+    /// 此类写入立即持久化，不属于任何活跃事务——**不得写入任何事务的快照**。
+    /// 修复前：None → 写入所有活跃事务，导致无关事务 rollback 时误回滚 autocommit 写入（脏回滚）。
+    /// 修复后：None → 直接返回，不污染任何事务快照。只有显式 txn_id 的写入才可回滚。
     ///
     /// BATCH14-⚪-4.2: 审计报告认为内存 snapshot 与 txn_journal 双重存储存在同步风险。
     /// 经源码核验：这是 ARIES WAL 的标准设计（内存页 + 日志双份），同步由调用方保证：
@@ -25,7 +30,32 @@ impl BitcaskBackend {
         old_bytes: &[u8],
         txn_id: Option<&str>,
     ) -> PksResult<()> {
+        // A75: autocommit 写入不属于任何事务，跳过快照保存。
+        let target_id = match txn_id {
+            Some(id) => id,
+            None => return Ok(()),
+        };
+
         let snapshot_key = format!("{}\x00{}", table, key);
+
+        // 快路径：目标事务不存在或非活跃时直接返回
+        {
+            let txns = self
+                .transactions
+                .read()
+                .map_err(|_| PksError::DatabaseError("事务读锁获取失败".into()))?;
+            let Some(txn) = txns.get(target_id) else {
+                return Ok(());
+            };
+            if txn.status != crate::storage::pks_backend::TransactionStatus::Active {
+                return Ok(());
+            }
+            // 已有快照则跳过（dedup）
+            if txn.snapshot.contains_key(&snapshot_key) {
+                return Ok(());
+            }
+        }
+
         let mut txns = self
             .transactions
             .write()
@@ -37,21 +67,18 @@ impl BitcaskBackend {
         // 「undo 先于数据」的 WAL 顺序。若 persist 失败，必须中止本次写（Err 传播）。
         let mut journal = self.txn_journal.lock().ok();
 
-        for (id, txn) in txns.iter_mut() {
-            let explicit_match = txn_id.is_some_and(|target| target == id);
-            if (txn_id.is_none() || explicit_match)
-                && txn.status == crate::storage::pks_backend::TransactionStatus::Active
-                && !txn.snapshot.contains_key(&snapshot_key)
-            {
-                txn.snapshot
-                    .insert(snapshot_key.clone(), old_bytes.to_vec());
-                // 镜像到持久化 journal 并立即落盘（dedup 与内存 snapshot 一致）
-                if let Some(ref mut j) = journal {
-                    j.append_undo(id, snapshot_key.clone(), old_bytes.to_vec())
-                        .map_err(|e| {
-                            PksError::StorageError(format!("持久化 undo 日志失败: {}", e))
-                        })?;
-                }
+        if let Some(txn) = txns.get_mut(target_id)
+            && txn.status == crate::storage::pks_backend::TransactionStatus::Active
+            && !txn.snapshot.contains_key(&snapshot_key)
+        {
+            txn.snapshot
+                .insert(snapshot_key.clone(), old_bytes.to_vec());
+            // 镜像到持久化 journal 并立即落盘
+            if let Some(ref mut j) = journal {
+                j.append_undo(target_id, snapshot_key.clone(), old_bytes.to_vec())
+                    .map_err(|e| {
+                        PksError::StorageError(format!("持久化 undo 日志失败: {}", e))
+                    })?;
             }
         }
         Ok(())
@@ -60,25 +87,39 @@ impl BitcaskBackend {
     /// A76: 为事务保存插入记录快照（rollback 时删除该行）
     ///
     /// snapshot_key 格式 `insert:{table}\x00{key}`，old_bytes 为空。
-    /// 未传 txn_id 时写入所有活跃事务，以支持直接 StorageBackend API。
+    ///
+    /// **A75 修复**：txn_id=None 表示 autocommit，不写入任何事务快照（同 save_to_snapshot）。
     pub(crate) fn save_insert_to_snapshot(
         &self,
         table: &str,
         key: i64,
         txn_id: Option<&str>,
     ) -> PksResult<()> {
-        // 快路径：无活跃事务时直接返回，不获取写锁
+        // A75: autocommit 写入不属于任何事务，跳过快照保存。
+        let target_id = match txn_id {
+            Some(id) => id,
+            None => return Ok(()),
+        };
+
+        let snapshot_key = format!("insert:{}\x00{}", table, key);
+
+        // 快路径：目标事务不存在或已有快照时直接返回
         {
             let txns = self
                 .transactions
                 .read()
                 .map_err(|_| PksError::DatabaseError("事务读锁获取失败".into()))?;
-            if txns.is_empty() {
+            let Some(txn) = txns.get(target_id) else {
+                return Ok(());
+            };
+            if txn.status != crate::storage::pks_backend::TransactionStatus::Active {
+                return Ok(());
+            }
+            if txn.snapshot.contains_key(&snapshot_key) {
                 return Ok(());
             }
         }
 
-        let snapshot_key = format!("insert:{}\x00{}", table, key);
         let mut txns = self
             .transactions
             .write()
@@ -88,19 +129,16 @@ impl BitcaskBackend {
         // append_undo 立即 persist，落盘先于 engine.insert（调用方在 insert 前调用本方法）。
         let mut journal = self.txn_journal.lock().ok();
 
-        for (id, txn) in txns.iter_mut() {
-            let explicit_match = txn_id.is_some_and(|target| target == id);
-            if (txn_id.is_none() || explicit_match)
-                && txn.status == crate::storage::pks_backend::TransactionStatus::Active
-                && !txn.snapshot.contains_key(&snapshot_key)
-            {
-                txn.snapshot.insert(snapshot_key.clone(), Vec::new());
-                if let Some(ref mut j) = journal {
-                    j.append_undo(id, snapshot_key.clone(), Vec::new())
-                        .map_err(|e| {
-                            PksError::StorageError(format!("持久化 insert undo 日志失败: {}", e))
-                        })?;
-                }
+        if let Some(txn) = txns.get_mut(target_id)
+            && txn.status == crate::storage::pks_backend::TransactionStatus::Active
+            && !txn.snapshot.contains_key(&snapshot_key)
+        {
+            txn.snapshot.insert(snapshot_key.clone(), Vec::new());
+            if let Some(ref mut j) = journal {
+                j.append_undo(target_id, snapshot_key.clone(), Vec::new())
+                    .map_err(|e| {
+                        PksError::StorageError(format!("持久化 undo 日志失败: {}", e))
+                    })?;
             }
         }
         Ok(())

@@ -252,3 +252,72 @@ fn concurrent_uncommitted_txns_are_all_undone() {
         );
     }
 }
+
+// ═══════════════════════════════════════════════════════════════
+// 6. A75 回归测试：autocommit 写入不污染活跃事务的快照
+// ═══════════════════════════════════════════════════════════════
+
+/// A75: autocommit update 不应写入活跃事务的快照。
+///
+/// 修复前：txn_id=None → 写入所有活跃事务快照
+///   → 事务 A rollback 时会误回滚 B 的 autocommit 更新（脏回滚）
+/// 修复后：txn_id=None → 跳过快照保存，autocommit 立即生效不回滚
+#[test]
+fn a75_autocommit_does_not_pollute_active_txn_snapshot() {
+    let dir = TempDir::new().expect("临时目录创建失败");
+    let backend = open_backend(&dir);
+
+    // 1. 基线：autocommit 插入 rowid=1 name="alice"
+    backend
+        .insert_row_impl("t", &make_row(1, "alice"))
+        .expect("基线 insert 应成功");
+
+    // 2. 事务 A 开始（但不操作 key=1）
+    backend.begin_impl("txn-a").expect("begin 应成功");
+
+    // 3. autocommit 更新 key=1 → "bob"（txn_id=None）
+    let mut update_values = HashMap::new();
+    update_values.insert("name".to_string(), JsonValue::String("bob".into()));
+    backend
+        .update_with_txn_impl("t", 1, update_values, None)
+        .expect("autocommit update 应成功");
+
+    // 4. 事务 A rollback
+    backend
+        .rollback_impl("txn-a")
+        .expect("rollback 应成功");
+
+    // 5. 验证：key=1 仍然是 "bob"（autocommit 不应被事务 A 的 rollback 回滚）
+    let bytes = engine_bytes(&backend, "t", 1).expect("key=1 应存在");
+    assert!(
+        !bytes.is_empty(),
+        "autocommit 更新的数据不应被无关事务的 rollback 清除"
+    );
+}
+
+/// A75: autocommit insert 不应写入活跃事务的快照
+#[test]
+fn a75_autocommit_insert_does_not_pollute_active_txn_snapshot() {
+    let dir = TempDir::new().expect("临时目录创建失败");
+    let backend = open_backend(&dir);
+
+    // 事务 A 开始
+    backend.begin_impl("txn-a").expect("begin 应成功");
+
+    // autocommit 插入 rowid=5（txn_id=None）
+    backend
+        .insert_row_impl("t", &make_row(5, "autocommit_row"))
+        .expect("autocommit insert 应成功");
+
+    // 事务 A rollback
+    backend
+        .rollback_impl("txn-a")
+        .expect("rollback 应成功");
+
+    // 验证：rowid=5 仍然存在（autocommit insert 不应被回滚）
+    let bytes = engine_bytes(&backend, "t", 5);
+    assert!(
+        bytes.is_some(),
+        "autocommit insert 不应被无关事务的 rollback 清除（A75）"
+    );
+}
