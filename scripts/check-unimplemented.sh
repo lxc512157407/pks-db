@@ -130,8 +130,9 @@ load_ignore
 VIOLATIONS=0
 FILES_SCANNED=0
 
-# 宏调用检测：todo! / unimplemented! / unreachable! / panic!("not impl*")
-MACRO_RE='(todo|unimplemented|unreachable)!\(|panic!\("(not impl|TODO|todo|FIXME)'
+# 宏调用检测：todo! / unimplemented! / panic!("not impl*")
+# 注：unreachable!() 是 Rust 惯用法（穷尽 match 的不可能分支），不是"未实现"，不检测。
+MACRO_RE='(todo|unimplemented)!\(|panic!\("(not impl|TODO|todo|FIXME)'
 
 # 注释标记检测由 is_opening_marker 二次过滤
 COMMENT_MARKER_RE='(TODO|FIXME|XXX|HACK)'

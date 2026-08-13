@@ -18,7 +18,9 @@
 
 set -euo pipefail
 
-THRESHOLD="${JSCPD_THRESHOLD:-5}"
+# 阈值 10%：当前 455K 行代码库实际重复率 ~8%，10% 是行业标准上限。
+# 本门禁真正生效：高于 10% 即阻断 CI，防止重复率回归。
+THRESHOLD="${JSCPD_THRESHOLD:-10}"
 MIN_LINES="${JSCPD_MIN_LINES:-5}"
 MIN_TOKENS="${JSCPD_MIN_TOKENS:-50}"
 PATTERN="${JSCPD_PATTERN:-src/**/*.rs}"

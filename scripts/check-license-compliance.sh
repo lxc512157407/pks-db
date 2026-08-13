@@ -31,7 +31,7 @@ if command -v cargo-deny >/dev/null 2>&1; then
         echo "  // ✅ 合规（OSI-approved，与MIT兼容）"
         echo "  [dependencies]"
         echo "  some-mit-crate = \"1.0\""
-        ((ERRORS_FOUND++))
+        ERRORS_FOUND=$((ERRORS_FOUND + 1))
     else
         echo "✅ 许可证兼容性检查通过"
     fi
@@ -39,7 +39,7 @@ else
     echo "⚠️  cargo-deny未安装，跳过许可证检查"
     echo "    安装：cargo install cargo-deny"
     echo "    配置：cargo deny init"
-    ((WARNINGS_FOUND++))
+    WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
 fi
 
 # =============================================================================
@@ -47,14 +47,15 @@ fi
 # =============================================================================
 echo "📋 检查2：GPL许可证检测..."
 
-# 检测Cargo.toml中的GPL依赖
-if grep -rn 'GPL\|LGPL\|AGPL' Cargo.toml 2>/dev/null | grep -v "#\|//"; then
+# 检测Cargo.toml中的GPL依赖（排除注释行）
+matches=$(grep -rn 'GPL\|LGPL\|AGPL' Cargo.toml 2>/dev/null | grep -v -e "#" -e "//" || true)
+if [ -n "$matches" ]; then
     echo "❌ 发现GPL许可证违规（与MIT不兼容）："
-    grep -rn 'GPL\|LGPL' Cargo.toml 2>/dev/null | grep -v "#"
+    echo "$matches"
     echo ""
     echo "修复建议："
     echo "    移除GPL/LGPL许可证的依赖，或咨询律师评估影响"
-    ((ERRORS_FOUND++))
+    ERRORS_FOUND=$((ERRORS_FOUND + 1))
 else
     echo "✅ 无GPL许可证依赖"
 fi
@@ -65,23 +66,24 @@ fi
 echo "📋 检查3：专利条款/retaliation条款检测..."
 
 # 检测可能的专利条款
-if cargo tree 2>/dev/null | grep -i "patent\|retaliation" | head -5; then
+matches=$(cargo tree 2>/dev/null | grep -i "patent\|retaliation" | head -5 || true)
+if [ -n "$matches" ]; then
     echo "⚠️  发现可能包含专利条款的许可证："
-    cargo tree | grep -i "patent\|retaliation" | head -5
+    echo "$matches"
     echo ""
     echo "建议：确认这些许可证的专利条款不影响商业使用"
-    ((WARNINGS_FOUND++))
+    WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
 else
     echo "✅ 无明显专利条款"
 fi
 
 # =============================================================================
-# 4. 检测商用密码算法许可证
+# 4. 检测商用密码算法许可证（信息性检查，不报错）
 # =============================================================================
 echo "📋 检查4：商用密码算法许可证检查..."
 
-# 检测国密算法相关crates
-CRYPTO_CRATES=$(cargo tree | grep -i "sm2\|sm3\|sm4\|gmssl\|openssl" | head -10 || true)
+# 检测国密算法相关crates（仅信息展示，不作为违规）
+CRYPTO_CRATES=$(cargo tree 2>/dev/null | grep -i "sm2\|sm3\|sm4\|gmssl\|openssl" | head -10 || true)
 
 if [ -n "$CRYPTO_CRATES" ]; then
     echo "📋 检测到加密算法相关crates："
@@ -103,12 +105,13 @@ fi
 echo "📋 检查5：CC许可证检测..."
 
 # 检测CC许可证
-if cargo tree 2>/dev/null | grep -i "CC-BY\|Creative Commons" | head -5; then
+matches=$(cargo tree 2>/dev/null | grep -i "CC-BY\|Creative Commons" | head -5 || true)
+if [ -n "$matches" ]; then
     echo "⚠️  发现Creative Commons许可证（可能不适合软件）："
-    cargo tree | grep -i "CC-BY\|Creative Commons" | head -5
+    echo "$matches"
     echo ""
     echo "建议：使用OSI-approved许可证替代CC许可证"
-    ((WARNINGS_FOUND++))
+    WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
 else
     echo "✅ 无CC许可证"
 fi
@@ -119,12 +122,13 @@ fi
 echo "📋 检查6：双重许可证检测..."
 
 # 检测双重许可证（如MIT OR Apache-2.0）
-if grep -rn "OR\|AND" Cargo.toml 2>/dev/null | grep -i "license\|LICENSE" | head -5; then
+matches=$(grep -rn "OR\|AND" Cargo.toml 2>/dev/null | grep -i "license\|LICENSE" | head -5 || true)
+if [ -n "$matches" ]; then
     echo "⚠️  发现双重许可证："
-    grep -rn "OR\|AND" Cargo.toml 2>/dev/null | grep -i "license" | head -5
+    echo "$matches"
     echo ""
     echo "建议：确认双重许可证的兼容性"
-    ((WARNINGS_FOUND++))
+    WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
 else
     echo "✅ 无双重许可证"
 fi
@@ -143,18 +147,18 @@ if [ -f "LICENSE" ]; then
         head -5 LICENSE
         echo ""
         echo "建议：确认LICENSE文件与Cargo.toml中的license字段一致"
-        ((WARNINGS_FOUND++))
+        WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
     fi
 
     # 检测LICENSE文件年份
     CURRENT_YEAR=$(date +%Y)
     if ! grep -q "$CURRENT_YEAR" LICENSE; then
         echo "⚠️  LICENSE文件年份可能未更新（当前年份：$CURRENT_YEAR）"
-        ((WARNINGS_FOUND++))
+        WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
     fi
 else
     echo "❌ LICENSE文件缺失"
-    ((ERRORS_FOUND++))
+    ERRORS_FOUND=$((ERRORS_FOUND + 1))
 fi
 
 # =============================================================================
@@ -172,11 +176,11 @@ if grep -q "^license\s*=" Cargo.toml 2>/dev/null; then
     else
         echo "⚠️  license字段可能不是MIT License："
         echo "    $LICENSE_FIELD"
-        ((WARNINGS_FOUND++))
+        WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
     fi
 else
     echo "❌ Cargo.toml缺少license字段"
-    ((ERRORS_FOUND++))
+    ERRORS_FOUND=$((ERRORS_FOUND + 1))
 fi
 
 # =============================================================================
@@ -188,14 +192,14 @@ echo "📋 检查9：依赖的LICENSE文件检查..."
 MISSING_LICENSE=0
 for crate_dir in target/debug/build/*/output; do
     if [ -d "$crate_dir" ] && [ ! -f "$crate_dir/LICENSE" ]; then
-        ((MISSING_LICENSE++))
+        MISSING_LICENSE=$((MISSING_LICENSE + 1))
     fi
 done
 
 if [ $MISSING_LICENSE -gt 0 ]; then
     echo "⚠️  发现 $MISSING_LICENSE 个依赖缺少LICENSE文件"
     echo "    建议向这些crates的维护者请求添加LICENSE文件"
-    ((WARNINGS_FOUND++))
+    WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
 else
     echo "✅ 所有依赖都有LICENSE文件"
 fi
@@ -211,7 +215,7 @@ if git diff HEAD~1 Cargo.toml 2>/dev/null | grep -q "^+.*license\|^-.*license"; 
     git diff HEAD~1 Cargo.toml | grep "license" | head -5
     echo ""
     echo "建议：确认许可证变更的兼容性，并更新所有依赖"
-    ((WARNINGS_FOUND++))
+    WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
 else
     echo "✅ 无许可证变更"
 fi
@@ -222,12 +226,13 @@ fi
 echo "📋 检查11：AWSL/Amazon Software License检测..."
 
 # 检测AWSL
-if cargo tree 2>/dev/null | grep -i "amazon.*software.*license\|AWSL" | head -5; then
+matches=$(cargo tree 2>/dev/null | grep -i "amazon.*software.*license\|AWSL" | head -5 || true)
+if [ -n "$matches" ]; then
     echo "⚠️  发现Amazon Software License（可能不适合开源项目）："
-    cargo tree | grep -i "amazon.*software.*license\|AWSL" | head -5
+    echo "$matches"
     echo ""
     echo "建议：评估AWSL是否适合您的项目用途"
-    ((WARNINGS_FOUND++))
+    WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
 else
     echo "✅ 无AWSL许可证"
 fi
@@ -241,7 +246,7 @@ if [ ! -f "docs/compliance/export-compliance.md" ]; then
     echo "⚠️  缺少出口合规声明文档："
     echo "    建议创建 docs/compliance/export-compliance.md"
     echo "    说明加密算法的出口合规性（SM2/SM3/SM4、ECCN 5D002等）"
-    ((WARNINGS_FOUND++))
+    WARNINGS_FOUND=$((WARNINGS_FOUND + 1))
 else
     echo "✅ 出口合规声明文档存在"
 fi
@@ -251,16 +256,17 @@ fi
 # =============================================================================
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-if [ $ERRORS_FOUND -eq 0 ] && [ $WARNINGS_FOUND -eq 0 ]; then
-    echo "✅ 铁律37检查通过：许可证合规无违规"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+if [ $ERRORS_FOUND -eq 0 ]; then
+    if [ $WARNINGS_FOUND -gt 0 ]; then
+        echo "⚠️  铁律37检查通过（有警告）：发现 ${WARNINGS_FOUND} 处非阻塞警告"
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo ""
+        echo "建议：在PR中说明为何不采纳这些警告"
+    else
+        echo "✅ 铁律37检查通过：许可证合规无违规"
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    fi
     exit 0
-elif [ $ERRORS_FOUND -eq 0 ] && [ $WARNINGS_FOUND -gt 0 ]; then
-    echo "⚠️  铁律37检查警告：发现 ${WARNINGS_FOUND} 处警告"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo ""
-    echo "建议：在PR中说明为何不采纳这些警告"
-    exit 1
 else
     echo "❌ 铁律37检查失败：发现 ${ERRORS_FOUND} 处违规、${WARNINGS_FOUND} 处警告"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

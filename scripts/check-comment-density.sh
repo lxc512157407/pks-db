@@ -37,27 +37,32 @@ echo ""
 # 找出所有 .rs 文件
 find "$TARGET_DIR" -name "*.rs" -type f | while read -r file; do
     # 获取文件行数
-    total_lines=$(wc -l < "$file")
-    
+    total_lines=$(wc -l < "$file" | tr -dc '0-9')
+
     # 统计注释行数（以 //、///、//!、/* 开头，或包含 */）
-    comment_lines=$(grep -cE '^\s*(//|///|//!|/\*)|.*\*/' "$file" 2>/dev/null || echo 0)
-    
+    # 用 awk 替代 grep -c 避免 grep 返回值导致 || echo 0 多行问题
+    comment_lines=$(awk '
+        /^\s*(\/\/|\/\/\/|\/\/!|\/\*)/ { count++; next }
+        /\*\// { count++ }
+        END { print count + 0 }
+    ' "$file" | tr -dc '0-9')
+    comment_lines=${comment_lines:-0}
+
     # 统计逻辑代码行数（排除空行、纯符号行）
-    # 使用 awk 来精确统计
     logic_lines=$(awk '
-        BEGIN { count = 0 }
-        /^[[:space:]]*$/ { next }  # 跳过空行
-        /^[[:space:]]*\}[[:space:]]*$/ { next }  # 跳过仅包含 } 的行
-        /^[[:space:]]*;[[:space:]]*$/ { next }  # 跳过仅包含 ; 的行
+        BEGIN { count = 0; in_test = 0 }
+        /^[[:space:]]*$/ { next }
+        /^[[:space:]]*\}[[:space:]]*$/ { next }
+        /^[[:space:]]*;[[:space:]]*$/ { next }
         /^[[:space:]]*#[[:space:]]*\[cfg\(test\)\]/ { in_test = 1; next }
-        /^[[:space:]]*#[[:space:]]*\[cfg\(test\)\]/ { in_test = 0 }
-        in_test { next }  # 跳过测试代码块
+        in_test { next }
         { count++ }
-        END { print count }
-    ' "$file")
-    
-    # 计算密度
-    if [ "$logic_lines" -gt 0 ]; then
+        END { print count + 0 }
+    ' "$file" | tr -dc '0-9')
+    logic_lines=${logic_lines:-0}
+
+    # 计算密度（确保两个变量都是纯数字）
+    if [ "$logic_lines" -gt 0 ] 2>/dev/null; then
         density=$((comment_lines * 100 / logic_lines))
     else
         density=0

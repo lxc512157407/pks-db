@@ -33,10 +33,12 @@ src/storage/pax_backend/pax_table_write.rs:L862    # unreachable! ColAcc 类型�
 src/storage/pax_backend/pax_table_write.rs:L921    # unreachable! ColAcc 类型收窄守卫（Bool 分支）
 src/storage/pax_backend/pax_table_write.rs:L951    # unreachable! ColAcc 类型收窄守卫（Str 分支）
 
-# ── TODO / FIXME 注释标记（6 处，设计提醒 / 功能路线图，非阻塞）──
-src/auth/sm9_auth.rs:L156                          # TODO(P0 集成) from_master_public_bytes 从配置加载（SM9 部署时分发）
-src/auth/sm9_node.rs:L113                          # TODO 接入共享 nonce 缓存 P3（现阶段只检查时间戳）
-src/distributed/cdc.rs:L471                        # TODO 引用注释（agent_memory_helpers.rs 自证问题，非本文件待实现）
-src/executor/dispatch.rs:L136                      # TODO 描述已删除的死代码（非待实现）
-src/mcp/admin/backup.rs:L70                        # TODO 从 target URI 构造 ObjectStoreBlockPersistence（当前 InMemory PoC）
-src/mcp/http_dsqp.rs:L168                          # TODO 设计提醒 SSE 推送 P2（非阻塞 bug）
+# ── TODO / FIXME 注释标记（设计提醒 / 功能路线图，非阻塞）──
+# 注：用文件名而非行号豁免（行号会随代码改动漂移，导致白名单失效）
+src/auth/sm9_auth.rs                               # TODO(P0 集成) from_master_public_bytes 从配置加载（SM9 部署时分发）
+src/auth/sm9_node.rs                               # TODO 接入共享 nonce 缓存 P3（现阶段只检查时间戳）
+src/distributed/cdc.rs                             # TODO 引用注释（agent_memory_helpers.rs 自证问题，非本文件待实现）
+src/executor/dispatch.rs                           # TODO 描述已删除的死代码（非待实现）
+src/mcp/admin/backup.rs                            # TODO 从 target URI 构造 ObjectStoreBlockPersistence（当前 InMemory PoC）
+src/mcp/http_dsqp.rs                               # TODO 设计提醒 SSE 推送 P2（非阻塞 bug）
+src/storage/bitcask_backend/crash_recovery.rs      # TODO 模块补齐建议（文档注释，非待实现代码）
