@@ -449,6 +449,12 @@ name = "professional_bench"
 harness = false
 required-features = ["manual-bench"]
 
+# DSQP 端到端吞吐基准（完整链路：JSON → execute() → 校验 → 存储 → 可读写）
+[[bench]]
+name = "dsqp_e2e_bench"
+harness = false
+required-features = ["manual-bench"]
+
 [profile.release]
 opt-level = 3
 lto = true
