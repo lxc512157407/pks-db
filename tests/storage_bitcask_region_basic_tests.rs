@@ -1,8 +1,6 @@
 #![allow(clippy::cognitive_complexity)]
 /// Region 基础功能测试：pack/unpack、append/read、batch、sync、metas
-use pks_db::storage::bitcask::format::{
-    Record, decode_record, encode_insert_payload,
-};
+use pks_db::storage::bitcask::format::{Record, decode_record, encode_insert_payload};
 use pks_db::storage::bitcask::journal::SyncPolicy;
 use pks_db::storage::bitcask::region::{
     OFFSET_MASK, RegionManager, RegionState, pack_record_ptr, unpack_record_ptr,

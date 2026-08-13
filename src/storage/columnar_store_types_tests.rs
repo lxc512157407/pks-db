@@ -6,10 +6,10 @@
 //! - values_equal：同类型相等 + Null/Null + 跨类型 false + Float64 NaN!=NaN
 //! - 4 个枚举的 serde 往返 + PartialEq
 
+use crate::storage::columnar_store::types::TypedColumn;
 use crate::storage::columnar_store::{
     Aggregation, ColumnBlock, ColumnType, ColumnValue, Encoding, compare_values, values_equal,
 };
-use crate::storage::columnar_store::types::TypedColumn;
 use std::cmp::Ordering;
 
 // ════════════════════════════════════════════════════════════════════════
@@ -136,10 +136,7 @@ fn compare_values_float64_orders_except_nan() {
         "NaN 与任何浮点比较应降级为 Equal"
     );
     assert_eq!(
-        compare_values(
-            &ColumnValue::F64(f64::NAN),
-            &ColumnValue::F64(f64::NAN)
-        ),
+        compare_values(&ColumnValue::F64(f64::NAN), &ColumnValue::F64(f64::NAN)),
         Ordering::Equal,
         "NaN 与 NaN 比较应降级为 Equal"
     );
@@ -149,17 +146,11 @@ fn compare_values_float64_orders_except_nan() {
 fn compare_values_string_orders_lexicographically() {
     // Assert
     assert_eq!(
-        compare_values(
-            &ColumnValue::Str("a".into()),
-            &ColumnValue::Str("b".into())
-        ),
+        compare_values(&ColumnValue::Str("a".into()), &ColumnValue::Str("b".into())),
         Ordering::Less
     );
     assert_eq!(
-        compare_values(
-            &ColumnValue::Str("b".into()),
-            &ColumnValue::Str("a".into())
-        ),
+        compare_values(&ColumnValue::Str("b".into()), &ColumnValue::Str("a".into())),
         Ordering::Greater
     );
 }
@@ -217,14 +208,8 @@ fn compare_values_cross_type_returns_equal() {
 fn values_equal_same_type_compares_by_value() {
     // Assert — 同类型按值比较
     assert!(values_equal(&ColumnValue::I64(7), &ColumnValue::I64(7)));
-    assert!(!values_equal(
-        &ColumnValue::I64(7),
-        &ColumnValue::I64(8)
-    ));
-    assert!(values_equal(
-        &ColumnValue::F64(2.0),
-        &ColumnValue::F64(2.0)
-    ));
+    assert!(!values_equal(&ColumnValue::I64(7), &ColumnValue::I64(8)));
+    assert!(values_equal(&ColumnValue::F64(2.0), &ColumnValue::F64(2.0)));
     assert!(values_equal(
         &ColumnValue::Str("a".into()),
         &ColumnValue::Str("a".into())
@@ -249,10 +234,7 @@ fn values_equal_null_null_is_true() {
 fn values_equal_float64_nan_nan_is_false() {
     // Assert — Float64 用 ==，NaN != NaN → false（与 compare_values 的 Equal 行为区分）
     assert!(
-        !values_equal(
-            &ColumnValue::F64(f64::NAN),
-            &ColumnValue::F64(f64::NAN)
-        ),
+        !values_equal(&ColumnValue::F64(f64::NAN), &ColumnValue::F64(f64::NAN)),
         "NaN != NaN，values_equal 应为 false"
     );
 }
@@ -260,10 +242,7 @@ fn values_equal_float64_nan_nan_is_false() {
 #[test]
 fn values_equal_cross_type_is_false() {
     // Assert — 不同类型（含 Null 与其他）均 false
-    assert!(!values_equal(
-        &ColumnValue::I64(1),
-        &ColumnValue::F64(1.0)
-    ));
+    assert!(!values_equal(&ColumnValue::I64(1), &ColumnValue::F64(1.0)));
     assert!(!values_equal(
         &ColumnValue::I64(1),
         &ColumnValue::Str("1".into())
@@ -456,11 +435,7 @@ fn typed_column_roundtrip_25_variants() {
         [V::I64(-123), V::I64(i64::MAX)]
     );
     // 无符号整数
-    check!(
-        vec![V::U8(200), V::U8(0)],
-        T::U8(_),
-        [V::U8(200), V::U8(0)]
-    );
+    check!(vec![V::U8(200), V::U8(0)], T::U8(_), [V::U8(200), V::U8(0)]);
     check!(
         vec![V::U16(50_000), V::U16(0)],
         T::U16(_),
@@ -483,9 +458,15 @@ fn typed_column_roundtrip_25_variants() {
         [V::F32(1.5), V::F32(-2.5)]
     );
     check!(
-        vec![V::F64(std::f64::consts::E), V::F64(-std::f64::consts::SQRT_2)],
+        vec![
+            V::F64(std::f64::consts::E),
+            V::F64(-std::f64::consts::SQRT_2)
+        ],
         T::F64(_),
-        [V::F64(std::f64::consts::E), V::F64(-std::f64::consts::SQRT_2)]
+        [
+            V::F64(std::f64::consts::E),
+            V::F64(-std::f64::consts::SQRT_2)
+        ]
     );
     // 时间
     check!(
@@ -631,7 +612,8 @@ fn boundary_integers_extremes() {
     ];
     for (name, v) in &cases {
         let json = serde_json::to_string(v).unwrap_or_else(|_| panic!("{} 序列化失败", name));
-        let back: ColumnValue = serde_json::from_str(&json).unwrap_or_else(|_| panic!("{} 反序列化失败", name));
+        let back: ColumnValue =
+            serde_json::from_str(&json).unwrap_or_else(|_| panic!("{} 反序列化失败", name));
         assert_eq!(&back, v, "{} serde 往返应保持一致", name);
     }
 }
@@ -659,7 +641,8 @@ fn boundary_floats_nan_and_infinity() {
     ];
     for (name, v) in &normal_extremes {
         let json = serde_json::to_string(v).unwrap_or_else(|_| panic!("{} 序列化失败", name));
-        let back: ColumnValue = serde_json::from_str(&json).unwrap_or_else(|_| panic!("{} 反序列化失败", name));
+        let back: ColumnValue =
+            serde_json::from_str(&json).unwrap_or_else(|_| panic!("{} 反序列化失败", name));
         // f32 → JSON(f64) → f32 无损（f64 能精确表示所有 f32 值）
         assert_eq!(&back, v, "{} serde 往返应保持一致", name);
     }
@@ -690,7 +673,8 @@ fn boundary_empty_variable_length_values() {
     ];
     for (name, v) in &cases {
         let json = serde_json::to_string(v).unwrap_or_else(|_| panic!("{} 序列化失败", name));
-        let back: ColumnValue = serde_json::from_str(&json).unwrap_or_else(|_| panic!("{} 反序列化失败", name));
+        let back: ColumnValue =
+            serde_json::from_str(&json).unwrap_or_else(|_| panic!("{} 反序列化失败", name));
         assert_eq!(&back, v, "{} serde 往返应保持一致", name);
     }
 
@@ -851,7 +835,11 @@ fn from_values_numeric_promotes_to_widest() {
 
     // I32 + I64 → I64（rank 4 → 6 提升）
     let (col, _) = T::from_values(&[V::I32(100), V::I64(i64::MAX)]);
-    assert!(matches!(col, T::I64(_)), "I32+I64 应归一化为 I64，实际 {:?}", col);
+    assert!(
+        matches!(col, T::I64(_)),
+        "I32+I64 应归一化为 I64，实际 {:?}",
+        col
+    );
     assert_eq!(col.get(0), Some(V::I64(100)));
     assert_eq!(col.get(1), Some(V::I64(i64::MAX)));
 
@@ -903,7 +891,10 @@ fn from_values_parseable_string_promotes_to_numeric() {
 
     // Str("3.14") + F64 → F64，且值必须精确保留（回归点）
     let (col, _) = T::from_values(&[V::Str("3.14".into()), V::F64(1.0)]);
-    assert!(matches!(col, T::F64(_)), "detect_target_type 应正确识别为 F64");
+    assert!(
+        matches!(col, T::F64(_)),
+        "detect_target_type 应正确识别为 F64"
+    );
     if let T::F64(ref v) = col {
         assert!(
             (v[0] - 3.14).abs() < 1e-9,
@@ -917,8 +908,16 @@ fn from_values_parseable_string_promotes_to_numeric() {
     let (col, _) = T::from_values(&[V::Str("-2.5".into()), V::Str("1e3".into()), V::F64(0.0)]);
     assert!(matches!(col, T::F64(_)));
     if let T::F64(ref v) = col {
-        assert!((v[0] - (-2.5)).abs() < 1e-9, "负浮点字符串应保留，实际 {}", v[0]);
-        assert!((v[1] - 1000.0).abs() < 1e-9, "科学计数法应保留，实际 {}", v[1]);
+        assert!(
+            (v[0] - (-2.5)).abs() < 1e-9,
+            "负浮点字符串应保留，实际 {}",
+            v[0]
+        );
+        assert!(
+            (v[1] - 1000.0).abs() < 1e-9,
+            "科学计数法应保留，实际 {}",
+            v[1]
+        );
     }
 
     // 不可 parse 字符串 + 数值 → Str（Str rank 更高）
@@ -956,14 +955,21 @@ fn from_values_time_mixed_promotes_to_higher_rank() {
     use TypedColumn as T;
     // Date + Time → Time（rank 7 胜出）
     let (col, _) = T::from_values(&[V::Date(19_000), V::Time(3_600_000_000_000)]);
-    assert!(matches!(col, T::Time(_)), "Date+Time 应归一化为 Time（rank 7），实际 {:?}", col);
+    assert!(
+        matches!(col, T::Time(_)),
+        "Date+Time 应归一化为 Time（rank 7），实际 {:?}",
+        col
+    );
     // Date 值经 as_i64 转换后填入 Time 列
     assert_eq!(col.get(0), Some(V::Time(19_000)));
     assert_eq!(col.get(1), Some(V::Time(3_600_000_000_000)));
 
     // Date + Timestamp → Timestamp（rank 8 胜出）
     let (col, _) = T::from_values(&[V::Date(19_000), V::Timestamp(1_625_097_600_000_000)]);
-    assert!(matches!(col, T::Timestamp(_)), "Date+Timestamp 应归一化为 Timestamp");
+    assert!(
+        matches!(col, T::Timestamp(_)),
+        "Date+Timestamp 应归一化为 Timestamp"
+    );
     assert_eq!(col.get(0), Some(V::Timestamp(19_000)));
 
     // Time + Timestamp → Timestamp（rank 8 > 7）
@@ -1001,7 +1007,10 @@ fn from_values_xml_to_str_wkb_to_bytes() {
     // Wkb 单独 → Bytes
     let (col, _) = T::from_values(&[V::Wkb(vec![0x01, 0x01, 0x00, 0x00, 0x00])]);
     assert!(matches!(col, T::Bytes(_)), "Wkb 应归一化为 Bytes");
-    assert_eq!(col.get(0), Some(V::Bytes(vec![0x01, 0x01, 0x00, 0x00, 0x00])));
+    assert_eq!(
+        col.get(0),
+        Some(V::Bytes(vec![0x01, 0x01, 0x00, 0x00, 0x00]))
+    );
 }
 
 /// 全 Null 或空输入默认归一化为 I64（types.rs:1119）。
@@ -1049,7 +1058,11 @@ fn from_values_bool_mixed_promotes_to_numeric() {
     use TypedColumn as T;
     // Bool + I64 → I64（rank 6 > 0）
     let (col, _) = T::from_values(&[V::Bool(true), V::I64(1)]);
-    assert!(matches!(col, T::I64(_)), "Bool+I64 应归一化为 I64（rank 6 > 0），实际 {:?}", col);
+    assert!(
+        matches!(col, T::I64(_)),
+        "Bool+I64 应归一化为 I64（rank 6 > 0），实际 {:?}",
+        col
+    );
     // Bool(true) → as_i64() → 1
     assert_eq!(col.get(0), Some(V::I64(1)));
     assert_eq!(col.get(1), Some(V::I64(1)));

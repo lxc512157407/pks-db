@@ -10,8 +10,8 @@
 //! - observe() 方法的各种边界情况
 //! - recommend_config() 的返回值边界
 
-use crate::executor::learner::{TableStatsSnapshot, UnifiedLearner, NoopUnifiedLearner};
 use crate::config::PksConfig;
+use crate::executor::learner::{NoopUnifiedLearner, TableStatsSnapshot, UnifiedLearner};
 
 #[test]
 fn bug_19_501_zero_reads_and_writes() {
@@ -287,7 +287,10 @@ fn bug_19_515_noop_learner_always_returns_none() {
 
     // NoopUnifiedLearner 应该总是返回 None
     let config = learner.recommend_config();
-    assert!(config.is_none(), "NoopUnifiedLearner should always return None");
+    assert!(
+        config.is_none(),
+        "NoopUnifiedLearner should always return None"
+    );
 }
 
 #[test]
@@ -454,7 +457,7 @@ fn bug_19_524_partial_equality_snapshot() {
     let snapshot3 = TableStatsSnapshot {
         table: "test".to_string(),
         reads: 100,
-        writes: 51,  // 不同的 writes
+        writes: 51, // 不同的 writes
     };
 
     assert_eq!(snapshot1, snapshot2);
@@ -480,7 +483,9 @@ fn bug_19_525_send_sync_trait_bounds() {
         learner.observe(snapshot);
         let config = learner.recommend_config();
         assert!(config.is_none());
-    }).join().expect("Thread should complete successfully");
+    })
+    .join()
+    .expect("Thread should complete successfully");
 }
 
 #[test]

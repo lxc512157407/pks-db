@@ -284,7 +284,11 @@ impl InMemoryTransport {
     pub fn new_pair(
         id_a: NodeId,
         id_b: NodeId,
-    ) -> (Arc<Self>, Arc<Self>, crossbeam_channel::Receiver<RpcMessage>) {
+    ) -> (
+        Arc<Self>,
+        Arc<Self>,
+        crossbeam_channel::Receiver<RpcMessage>,
+    ) {
         let (tx_b, rx_b) = crossbeam_channel::unbounded::<RpcMessage>();
         let peers_a = Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new()));
         peers_a.write().insert(id_b, PeerChannel { tx: tx_b });
@@ -332,10 +336,7 @@ impl ReplicationTransport for InMemoryTransport {
 
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         peer.tx
-            .send(RpcMessage::AppendEntries {
-                request,
-                reply_tx,
-            })
+            .send(RpcMessage::AppendEntries { request, reply_tx })
             .map_err(|_| TransportError::Unreachable(target))?;
 
         reply_rx
@@ -355,10 +356,7 @@ impl ReplicationTransport for InMemoryTransport {
 
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         peer.tx
-            .send(RpcMessage::RequestVote {
-                request,
-                reply_tx,
-            })
+            .send(RpcMessage::RequestVote { request, reply_tx })
             .map_err(|_| TransportError::Unreachable(target))?;
 
         reply_rx
@@ -378,10 +376,7 @@ impl ReplicationTransport for InMemoryTransport {
 
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         peer.tx
-            .send(RpcMessage::InstallSnapshot {
-                request,
-                reply_tx,
-            })
+            .send(RpcMessage::InstallSnapshot { request, reply_tx })
             .map_err(|_| TransportError::Unreachable(target))?;
 
         reply_rx
@@ -393,7 +388,7 @@ impl ReplicationTransport for InMemoryTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::wal::{WalEntry, WalLsn, TxnId, WalOpType};
+    use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
     #[test]
     fn passthrough_append_entries_success() {
@@ -407,14 +402,20 @@ mod tests {
             entries: vec![RaftLogEntry::new(
                 1,
                 1,
-                WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![1]),
+                WalEntry::new(
+                    WalLsn(1),
+                    TxnId(0),
+                    WalLsn(0),
+                    WalOpType::Insert,
+                    "test".into(),
+                    1,
+                    vec![1],
+                ),
             )],
             leader_commit: 0,
             leader_hlc_ts: 0,
         };
-        let resp = transport
-            .append_entries(NodeId::new(1), req)
-            .unwrap();
+        let resp = transport.append_entries(NodeId::new(1), req).unwrap();
         assert!(resp.success);
         assert_eq!(resp.match_index, 1);
     }

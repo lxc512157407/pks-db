@@ -13,7 +13,7 @@
 use crate::protocol::filter::parse_filter;
 use crate::storage::binary_codec::decoding::decode_value_from_bytes;
 use crate::storage::binary_codec::encoding::encode_value_to_bytes;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 // ── 通用语料库（与 protocol_fuzz_corpus_tests 共享设计） ─────────────────────
 
@@ -199,7 +199,10 @@ fn dsqp_parse_corpus() -> Vec<Vec<u8>> {
     corpus.push(br#"{"operation":"select","table":[]}"#.to_vec());
 
     // 超长 table 名
-    let long_table = format!(r#"{{"operation":"select","table":"{}"}}"#, "a".repeat(10_000));
+    let long_table = format!(
+        r#"{{"operation":"select","table":"{}"}}"#,
+        "a".repeat(10_000)
+    );
     corpus.push(long_table.into_bytes());
 
     // data 为极端类型
@@ -226,9 +229,7 @@ fn dsqp_parse_corpus() -> Vec<Vec<u8>> {
 
 fn exercise_dsqp_parse_harness(data: &[u8]) -> bool {
     std::panic::catch_unwind(|| {
-        if let Ok(req) =
-            serde_json::from_slice::<crate::protocol::request::DsqpRequest>(data)
-        {
+        if let Ok(req) = serde_json::from_slice::<crate::protocol::request::DsqpRequest>(data) {
             // 反序列化成功后再调 validate（可能返回 Err，但不应 panic）
             let _ = crate::protocol::validate::validate_request_default(&req);
         }
@@ -260,7 +261,6 @@ fn filter_eval_corpus() -> Vec<(&'static str, Value, Value)> {
         ("id", json!(1), json!([1, 2, 3])),
         ("id", json!(null), json!(null)),
         ("id", json!(null), json!(0)),
-
         // 比较运算符
         ("age", json!({"$gt": 18}), json!(20)),
         ("age", json!({"$gte": 18}), json!(18)),
@@ -269,32 +269,26 @@ fn filter_eval_corpus() -> Vec<(&'static str, Value, Value)> {
         ("age", json!({"$gt": "abc"}), json!(18)), // 非数值
         ("age", json!({"$gt": null}), json!(18)),
         ("age", json!({"$gt": [1, 2]}), json!(18)),
-
         // In / Nin
         ("id", json!({"$in": [1, 2, 3]}), json!(2)),
         ("id", json!({"$in": []}), json!(1)),
         ("id", json!({"$nin": [1, 2]}), json!(3)),
-
         // Between
         ("age", json!({"$between": [18, 65]}), json!(30)),
         ("age", json!({"$between": [18]}), json!(30)), // 错误参数数
         ("age", json!({"$between": "abc"}), json!(30)),
-
         // Like / Contains
         ("name", json!({"$like": "%abc%"}), json!("xabcx")),
         ("name", json!({"$contains": "abc"}), json!("xabcy")),
-
         // Regex
         ("name", json!({"$regex": "^a.*z$"}), json!("abcz")),
         ("name", json!({"$regex": "("}), json!("abc")), // 非法正则
         ("name", json!({"$regex": ""}), json!("abc")),
-
         // Type / Size
         ("data", json!({"$type": "number"}), json!(42)),
         ("data", json!({"$type": "array"}), json!([1, 2])),
         ("data", json!({"$size": 3}), json!([1, 2, 3])),
         ("data", json!({"$size": -1}), json!([1])),
-
         // 逻辑组合
         (
             "$and",
@@ -306,20 +300,14 @@ fn filter_eval_corpus() -> Vec<(&'static str, Value, Value)> {
             json!([{"id": {"$eq": 1}}, {"id": {"$eq": 2}}]),
             json!({"id": 2}),
         ),
-
         // 未知操作符
         ("id", json!({"$nonexistent": 1}), json!(1)),
-
         // 极端嵌套
         ("$and", json!([{"$or": [{"$and": [{"$eq": 1}]}]}]), json!(1)),
     ]
 }
 
-fn exercise_filter_eval_harness(
-    key: &str,
-    filter_value: &Value,
-    test_value: &Value,
-) -> bool {
+fn exercise_filter_eval_harness(key: &str, filter_value: &Value, test_value: &Value) -> bool {
     std::panic::catch_unwind(|| {
         let _op = parse_filter(key, filter_value);
         // FilterOp 构造成功即证明 parse 路径不 panic。
@@ -351,11 +339,12 @@ fn all_harnesses_on_shared_adversarial_corpus() {
             "dsqp_parse 在共享语料 #{i} 上 panic"
         );
         if let Ok(json) = serde_json::from_slice::<Value>(input)
-            && let Some(key) = json.as_object().and_then(|m| m.keys().next()) {
-                assert!(
-                    exercise_filter_eval_harness(key, &json, &json!(null)),
-                    "filter_eval 在共享语料 #{i} 上 panic"
-                );
-            }
+            && let Some(key) = json.as_object().and_then(|m| m.keys().next())
+        {
+            assert!(
+                exercise_filter_eval_harness(key, &json, &json!(null)),
+                "filter_eval 在共享语料 #{i} 上 panic"
+            );
+        }
     }
 }

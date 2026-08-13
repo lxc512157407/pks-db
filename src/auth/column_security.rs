@@ -163,7 +163,7 @@ impl ColumnSecurity {
         let mut removed = Vec::new();
         row.retain(|col, _| {
             match self.policy.allowed_roles(table, col) {
-                None => true, // 无策略 = 所有角色可见
+                None => true,     // 无策略 = 所有角色可见
                 Some([]) => true, // 空列表 = 所有角色可见
                 Some(roles) => {
                     let allowed = principal.roles.iter().any(|r| roles.contains(r));
@@ -268,8 +268,7 @@ mod tests {
 
     #[test]
     fn no_match_removes_column() {
-        let policy = ColumnSecurityPolicy::new()
-            .allow_role("t", "secret", "admin");
+        let policy = ColumnSecurityPolicy::new().allow_role("t", "secret", "admin");
         let security = ColumnSecurity::new(policy);
 
         let mut row = HashMap::new();
@@ -284,8 +283,7 @@ mod tests {
 
     #[test]
     fn filter_response_aggregates_removed() {
-        let policy = ColumnSecurityPolicy::new()
-            .allow_role("t", "ssn", "admin");
+        let policy = ColumnSecurityPolicy::new().allow_role("t", "ssn", "admin");
         let security = ColumnSecurity::new(policy);
 
         let mut response = crate::protocol::DsqpResponse {
@@ -333,8 +331,7 @@ mod tests {
     /// 🔴-1 回归：allow_role_for_columns 同样忽略空角色名。
     #[test]
     fn empty_role_name_ignored_in_batch() {
-        let policy = ColumnSecurityPolicy::new()
-            .allow_role_for_columns("t", "", &["a", "b"]);
+        let policy = ColumnSecurityPolicy::new().allow_role_for_columns("t", "", &["a", "b"]);
         assert!(
             policy.allowed_roles("t", "a").is_none(),
             "空角色批量注册应整体忽略"
@@ -359,7 +356,8 @@ mod tests {
 
         // 列安全策略：employees.salary 仅 hr 可见
         let policy = ColumnSecurityPolicy::new().allow_role("employees", "salary", "hr");
-        let executor = DsqpExecutor::new(storage.clone()).with_column_security(ColumnSecurity::new(policy));
+        let executor =
+            DsqpExecutor::new(storage.clone()).with_column_security(ColumnSecurity::new(policy));
 
         // 注册实体 + 建表
         use crate::entity::EntityDef;
@@ -381,7 +379,9 @@ mod tests {
             ],
             ..Default::default()
         };
-        executor.entity_graph.insert("employees".into(), entity.clone());
+        executor
+            .entity_graph
+            .insert("employees".into(), entity.clone());
         storage.create_table(&entity).unwrap();
 
         // 插入一行
@@ -424,7 +424,8 @@ mod tests {
         let storage = Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
 
         let policy = ColumnSecurityPolicy::new().allow_role("employees", "salary", "hr");
-        let executor = DsqpExecutor::new(storage.clone()).with_column_security(ColumnSecurity::new(policy));
+        let executor =
+            DsqpExecutor::new(storage.clone()).with_column_security(ColumnSecurity::new(policy));
 
         use crate::entity::EntityDef;
         use crate::entity::field::{FieldDef, FieldType};
@@ -445,7 +446,9 @@ mod tests {
             ],
             ..Default::default()
         };
-        executor.entity_graph.insert("employees".into(), entity.clone());
+        executor
+            .entity_graph
+            .insert("employees".into(), entity.clone());
         storage.create_table(&entity).unwrap();
 
         let insert_req = DsqpRequest {

@@ -2,6 +2,7 @@
 //!
 //! PaxTable 是一张表的 PAX 存储，包含多个 PaxBlock 和写缓冲区
 
+use super::sharded_key_index::ShardedKeyIndex;
 use crate::entity::{EntityDef, FieldType};
 use crate::storage::aeris_filter::AerisFilter;
 use crate::storage::columnar_store::BLOCK_SIZE;
@@ -9,9 +10,8 @@ use crate::storage::pax_double_buffer::DirtyBitmap;
 use crate::storage::pax_incremental::BlockDirtyMap;
 use crate::storage::pks_backend::{CompactValue, Row};
 use crate::storage::tiered_store::{BlockPersistence, TieredStore};
-use super::sharded_key_index::ShardedKeyIndex;
-use serde_json::Value;
 use rustc_hash::FxHashMap;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -58,7 +58,8 @@ impl PaxTable {
     pub fn new(entity: &EntityDef) -> Self {
         let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
         let field_names_arc = Arc::new(field_names.clone());
-        let field_types: Vec<FieldType> = entity.fields.iter().map(|f| f.field_type.clone()).collect();
+        let field_types: Vec<FieldType> =
+            entity.fields.iter().map(|f| f.field_type.clone()).collect();
         let field_index: FxHashMap<String, usize> = field_names
             .iter()
             .enumerate()
@@ -84,7 +85,10 @@ impl PaxTable {
     }
 
     /// 注入冷分层持久化后端
-    pub fn with_persistence(mut self, persistence: Arc<dyn BlockPersistence + Send + Sync>) -> Self {
+    pub fn with_persistence(
+        mut self,
+        persistence: Arc<dyn BlockPersistence + Send + Sync>,
+    ) -> Self {
         self.persistence = Some(persistence);
         self
     }
@@ -141,8 +145,10 @@ impl PaxTable {
         // JSON 缓冲区：Vec<Value> 按 schema 字段顺序，零 hash 直接 index。
         for (k, values) in self.buffer.iter().rev() {
             if *k == key {
-                let row_values: smallvec::SmallVec<[_; 8]> =
-                    values.iter().map(|v| CompactValue::from_json_value(v.clone())).collect();
+                let row_values: smallvec::SmallVec<[_; 8]> = values
+                    .iter()
+                    .map(|v| CompactValue::from_json_value(v.clone()))
+                    .collect();
                 return Some(Row {
                     key,
                     field_names: Arc::clone(&self.field_names_arc),

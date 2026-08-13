@@ -9,7 +9,7 @@
 
 use crate::engine::PksDb;
 use crate::mcp::server::McpServer;
-use crate::protocol::{parse_filter, FilterOp};
+use crate::protocol::{FilterOp, parse_filter};
 use serde_json::{Value, json};
 
 fn make_server_with_data(n: usize) -> McpServer {
@@ -67,7 +67,11 @@ fn group_by_normal_cardinality_succeeds() {
     }));
     assert!(result.is_ok(), "正常 GROUP BY 应成功");
     let parsed: Value = serde_json::from_str(&result.unwrap()).unwrap_or(json!({}));
-    let groups = parsed.get("data").and_then(|d| d.as_array()).map(|a| a.len()).unwrap_or(0);
+    let groups = parsed
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
     assert_eq!(groups, 4, "4 个 category 应产生 4 个分组");
 }
 
@@ -96,7 +100,11 @@ fn group_by_unique_column_does_not_oom() {
     }));
     assert!(result.is_ok(), "高基数 GROUP BY 小表应成功");
     let parsed: Value = serde_json::from_str(&result.unwrap()).unwrap_or(json!({}));
-    let groups = parsed.get("data").and_then(|d| d.as_array()).map(|a| a.len()).unwrap_or(0);
+    let groups = parsed
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
     assert_eq!(groups, 100, "100 个唯一 id 应产生 100 个分组");
 }
 
@@ -116,7 +124,11 @@ fn in_clause_normal_size_succeeds() {
     }));
     assert!(result.is_ok());
     let parsed: Value = serde_json::from_str(&result.unwrap()).unwrap_or(json!({}));
-    let count = parsed.get("data").and_then(|d| d.as_array()).map(|a| a.len()).unwrap_or(0);
+    let count = parsed
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
     assert_eq!(count, 10, "$in 10 个 id 应返回 10 行");
 }
 
@@ -205,7 +217,11 @@ fn negative_number_filter_correct() {
     }));
     assert!(result.is_ok());
     let parsed: Value = serde_json::from_str(&result.unwrap()).unwrap_or(json!({}));
-    let count = parsed.get("data").and_then(|d| d.as_array()).map(|a| a.len()).unwrap_or(1);
+    let count = parsed
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|a| a.len())
+        .unwrap_or(1);
     assert_eq!(count, 0, "id<0 应返回 0 行");
 }
 

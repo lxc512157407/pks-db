@@ -384,9 +384,14 @@ impl GpuContext {
     pub(crate) fn wait_fence(&self) -> Result<(), String> {
         const FENCE_TIMEOUT_NS: u64 = 5_000_000_000; // 5s
         unsafe {
-            match self.device.wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS) {
+            match self
+                .device
+                .wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS)
+            {
                 Ok(()) => Ok(()),
-                Err(vk::Result::TIMEOUT) => Err("GPU fence wait timed out (5s) — 疑似 GPU hang/TDR".into()),
+                Err(vk::Result::TIMEOUT) => {
+                    Err("GPU fence wait timed out (5s) — 疑似 GPU hang/TDR".into())
+                }
                 Err(e) => Err(format!("Failed to wait fence: {}", e)),
             }
         }
@@ -404,9 +409,14 @@ impl GpuContext {
             self.device
                 .queue_submit(self.queue, &[submit_info], self.fence)
                 .map_err(|e| format!("Failed to submit: {}", e))?;
-            match self.device.wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS) {
+            match self
+                .device
+                .wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS)
+            {
                 Ok(()) => Ok(()),
-                Err(vk::Result::TIMEOUT) => Err("GPU fence wait timed out (5s) — 疑似 GPU hang/TDR".into()),
+                Err(vk::Result::TIMEOUT) => {
+                    Err("GPU fence wait timed out (5s) — 疑似 GPU hang/TDR".into())
+                }
                 Err(e) => Err(format!("Failed to wait fence: {}", e)),
             }
         }

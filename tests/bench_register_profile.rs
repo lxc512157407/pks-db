@@ -73,7 +73,11 @@ fn profile_register_block() {
     let t0 = Instant::now();
     table.insert_compact_batch(all_rows);
     let total = t0.elapsed();
-    println!("整体 insert_compact_batch: {:.0} µs ({:.0} blocks)", dur_to_us(total), total_blocks);
+    println!(
+        "整体 insert_compact_batch: {:.0} µs ({:.0} blocks)",
+        dur_to_us(total),
+        total_blocks
+    );
     println!("每 block: {:.1} µs", dur_to_us(total) / total_blocks as f64);
     println!();
 
@@ -92,8 +96,14 @@ fn profile_register_block() {
         .map(|c| PaxTable::build_block_only(c.clone(), &field_names, &field_types))
         .collect();
     let build_only = t0.elapsed();
-    println!("只 build_block（不 register）: {:.0} µs", dur_to_us(build_only));
-    println!("每 block: {:.1} µs", dur_to_us(build_only) / total_blocks as f64);
+    println!(
+        "只 build_block（不 register）: {:.0} µs",
+        dur_to_us(build_only)
+    );
+    println!(
+        "每 block: {:.1} µs",
+        dur_to_us(build_only) / total_blocks as f64
+    );
     println!();
 
     // ============ 拆解：register_block 内部各步 ============
@@ -132,14 +142,23 @@ fn profile_register_block() {
     let with_register = t0.elapsed();
 
     let build_per_block = dur_to_us(build_only) / total_blocks as f64;
-    let register_per_block = (dur_to_us(with_register) - dur_to_us(build_only)) / total_blocks as f64;
+    let register_per_block =
+        (dur_to_us(with_register) - dur_to_us(build_only)) / total_blocks as f64;
 
     println!("=== 拆解（带 register vs 只 build）===");
-    println!("带 register (insert_compact_batch): {:.0} µs", dur_to_us(with_register));
-    println!("只 build_block:                     {:.0} µs", dur_to_us(build_only));
-    println!("register 开销:                       {:.0} µs ({:.1}%)",
+    println!(
+        "带 register (insert_compact_batch): {:.0} µs",
+        dur_to_us(with_register)
+    );
+    println!(
+        "只 build_block:                     {:.0} µs",
+        dur_to_us(build_only)
+    );
+    println!(
+        "register 开销:                       {:.0} µs ({:.1}%)",
         dur_to_us(with_register) - dur_to_us(build_only),
-        (dur_to_us(with_register) - dur_to_us(build_only)) / dur_to_us(with_register) * 100.0);
+        (dur_to_us(with_register) - dur_to_us(build_only)) / dur_to_us(with_register) * 100.0
+    );
     println!();
     println!("每 block 开销:");
     println!("  build:     {build_per_block:.1} µs");

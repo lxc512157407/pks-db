@@ -67,16 +67,8 @@ impl RTreeIndex {
     }
 
     /// 从 TypedColumn::Point 提取 MBR 并构建
-    pub fn build_from_points(
-        points: &[[f64; 2]],
-        row_ids: &[RowId],
-        config: RTreeConfig,
-    ) -> Self {
-        debug_assert_eq!(
-            points.len(),
-            row_ids.len(),
-            "points 和 row_ids 长度不匹配"
-        );
+    pub fn build_from_points(points: &[[f64; 2]], row_ids: &[RowId], config: RTreeConfig) -> Self {
+        debug_assert_eq!(points.len(), row_ids.len(), "points 和 row_ids 长度不匹配");
         let items: Vec<Item> = points
             .iter()
             .zip(row_ids.iter())
@@ -86,16 +78,8 @@ impl RTreeIndex {
     }
 
     /// 从 TypedColumn::Rect 提取 MBR 并构建
-    pub fn build_from_rects(
-        rects: &[[f64; 4]],
-        row_ids: &[RowId],
-        config: RTreeConfig,
-    ) -> Self {
-        debug_assert_eq!(
-            rects.len(),
-            row_ids.len(),
-            "rects 和 row_ids 长度不匹配"
-        );
+    pub fn build_from_rects(rects: &[[f64; 4]], row_ids: &[RowId], config: RTreeConfig) -> Self {
+        debug_assert_eq!(rects.len(), row_ids.len(), "rects 和 row_ids 长度不匹配");
         let items: Vec<Item> = rects
             .iter()
             .zip(row_ids.iter())
@@ -170,9 +154,13 @@ mod tests {
         let mut x = seed;
         let mut points = Vec::with_capacity(n);
         for _ in 0..n {
-            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let lng = ((x >> 33) as f64 / (1u64 << 31) as f64) * 360.0 - 180.0;
-            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let lat = ((x >> 33) as f64 / (1u64 << 31) as f64) * 180.0 - 90.0;
             points.push([lng, lat]);
         }
@@ -228,7 +216,10 @@ mod tests {
         // 根 MBR 应覆盖所有点
         let root_mbr = tree.root_mbr().unwrap();
         let min_x = points.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
-        let max_x = points.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+        let max_x = points
+            .iter()
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
         assert!(root_mbr.min[0] as f64 <= min_x + 0.01);
         assert!(root_mbr.max[0] as f64 >= max_x - 0.01);
     }

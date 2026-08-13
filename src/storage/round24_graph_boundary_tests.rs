@@ -9,11 +9,11 @@
 //!
 //! 铁律 29：阶段 2 边界+异常测试
 
-use crate::protocol::{DsqpOperation, DsqpRequest};
-use std::sync::Arc;
 use crate::PksDb;
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ============================================================
 // Helper function
@@ -46,8 +46,10 @@ fn test_graph_weight_negative_zero() {
     // IEEE 754: -0.0 < 0.0 is TRUE, so it should be rejected
     assert!(result.is_err(), "负零weight应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("负数") || err.to_string().contains("不能为负"),
-            "错误应该提到负数检查");
+    assert!(
+        err.to_string().contains("负数") || err.to_string().contains("不能为负"),
+        "错误应该提到负数检查"
+    );
 }
 
 #[test]
@@ -92,8 +94,10 @@ fn test_graph_weight_exceeds_max_by_one() {
 
     assert!(result.is_err(), "超过最大weight应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("超出范围") || err.to_string().contains("weight"),
-            "错误应该提到weight超限");
+    assert!(
+        err.to_string().contains("超出范围") || err.to_string().contains("weight"),
+        "错误应该提到weight超限"
+    );
 }
 
 #[test]
@@ -114,8 +118,12 @@ fn test_graph_weight_nan() {
         }
         Err(e) => {
             // Good if it's rejected
-            assert!(e.to_string().contains("负数") || e.to_string().contains("超出范围") || e.to_string().contains("weight"),
-                    "NaN应该被某种方式拒绝");
+            assert!(
+                e.to_string().contains("负数")
+                    || e.to_string().contains("超出范围")
+                    || e.to_string().contains("weight"),
+                "NaN应该被某种方式拒绝"
+            );
         }
     }
 }
@@ -131,8 +139,10 @@ fn test_graph_weight_positive_infinity() {
     // But INFINITY * 1000.0 > u64::MAX is TRUE, so it should be rejected
     assert!(result.is_err(), "INFINITYweight应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("超出范围") || err.to_string().contains("weight"),
-            "错误应该提到weight超限");
+    assert!(
+        err.to_string().contains("超出范围") || err.to_string().contains("weight"),
+        "错误应该提到weight超限"
+    );
 }
 
 #[test]
@@ -145,8 +155,10 @@ fn test_graph_weight_negative_infinity() {
     // NEG_INFINITY < 0.0 is TRUE, so it should be rejected at the negative check
     assert!(result.is_err(), "负INFINITYweight应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("负数") || err.to_string().contains("不能为负"),
-            "错误应该提到负数检查");
+    assert!(
+        err.to_string().contains("负数") || err.to_string().contains("不能为负"),
+        "错误应该提到负数检查"
+    );
 }
 
 #[test]
@@ -372,7 +384,7 @@ fn test_graph_from_as_integer_zero() {
     let db = PksDb::open_memory().unwrap();
 
     let mut data: HashMap<String, serde_json::Value> = HashMap::new();
-    data.insert("from".into(), json!(0));  // Integer 0
+    data.insert("from".into(), json!(0)); // Integer 0
     data.insert("to".into(), json!("node2"));
     data.insert("weight".into(), json!(1.0));
 
@@ -395,7 +407,7 @@ fn test_graph_from_as_large_integer() {
     let db = PksDb::open_memory().unwrap();
 
     let mut data: HashMap<String, serde_json::Value> = HashMap::new();
-    data.insert("from".into(), json!(18446744073709551615u64));  // u64::MAX
+    data.insert("from".into(), json!(18446744073709551615u64)); // u64::MAX
     data.insert("to".into(), json!("node2"));
     data.insert("weight".into(), json!(1.0));
 
@@ -415,7 +427,7 @@ fn test_graph_from_as_negative_integer() {
     let db = PksDb::open_memory().unwrap();
 
     let mut data: HashMap<String, serde_json::Value> = HashMap::new();
-    data.insert("from".into(), json!(-123));  // Negative integer
+    data.insert("from".into(), json!(-123)); // Negative integer
     data.insert("to".into(), json!("node2"));
     data.insert("weight".into(), json!(1.0));
 
@@ -439,7 +451,7 @@ fn test_graph_from_as_float_zero() {
     let db = PksDb::open_memory().unwrap();
 
     let mut data: HashMap<String, serde_json::Value> = HashMap::new();
-    data.insert("from".into(), json!(0.0));  // Float 0.0
+    data.insert("from".into(), json!(0.0)); // Float 0.0
     data.insert("to".into(), json!("node2"));
     data.insert("weight".into(), json!(1.0));
 
@@ -460,7 +472,7 @@ fn test_graph_from_as_large_float() {
     let db = PksDb::open_memory().unwrap();
 
     let mut data: HashMap<String, serde_json::Value> = HashMap::new();
-    data.insert("from".into(), json!(1.84e19));  // Large float
+    data.insert("from".into(), json!(1.84e19)); // Large float
     data.insert("to".into(), json!("node2"));
     data.insert("weight".into(), json!(1.0));
 
@@ -608,8 +620,10 @@ fn test_graph_missing_from() {
     let result = db.execute(&req);
     assert!(result.is_err(), "缺失from字段应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("from") || err.to_string().contains("不能为空"),
-            "错误应该提到from字段");
+    assert!(
+        err.to_string().contains("from") || err.to_string().contains("不能为空"),
+        "错误应该提到from字段"
+    );
 }
 
 #[test]
@@ -630,8 +644,10 @@ fn test_graph_missing_to() {
     let result = db.execute(&req);
     assert!(result.is_err(), "缺失to字段应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("to") || err.to_string().contains("不能为空"),
-            "错误应该提到to字段");
+    assert!(
+        err.to_string().contains("to") || err.to_string().contains("不能为空"),
+        "错误应该提到to字段"
+    );
 }
 
 #[test]
@@ -679,7 +695,7 @@ fn test_graph_table_with_null_byte() {
 
     let req = DsqpRequest {
         operation: DsqpOperation::GraphAddEdge,
-        table: "test\x00graph".to_string(),  // Table name with null byte
+        table: "test\x00graph".to_string(), // Table name with null byte
         data: json!(data),
         ..Default::default()
     };

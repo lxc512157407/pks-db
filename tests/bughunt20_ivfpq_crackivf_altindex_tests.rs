@@ -9,9 +9,7 @@ use pks_db::storage::alt_index::art::ArtNode;
 use pks_db::storage::alt_index::{
     AltIndex, AltIndexConfig, AltIndexManager, LinearSegment, gpl_segment,
 };
-use pks_db::storage::vector::{
-    CrackIvfConfig, CrackIvfIndex, IvfPqConfig, IvfPqIndex,
-};
+use pks_db::storage::vector::{CrackIvfConfig, CrackIvfIndex, IvfPqConfig, IvfPqIndex};
 
 // ═══════════════════════════════════════════════════════════════
 // 1. IVF-PQ 边界

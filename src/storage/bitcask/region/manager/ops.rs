@@ -7,8 +7,8 @@ use crate::storage::bitcask::format;
 use crate::storage::bitcask::journal::Journal;
 use crate::storage::bitcask::vlog::ScanMode;
 use std::path::Path;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 impl RegionManager {
     pub fn append(&self, payload: &[u8]) -> std::io::Result<u64> {
@@ -182,11 +182,12 @@ impl RegionManager {
                     parse_value_to_json(value, None)
                 };
                 if let Some(row) = parsed
-                    && let Some(obj) = row.as_object() {
-                        for (field, val) in obj {
-                            meta.update_field(ns_id, field, val);
-                        }
+                    && let Some(obj) = row.as_object()
+                {
+                    for (field, val) in obj {
+                        meta.update_field(ns_id, field, val);
                     }
+                }
             }
             Ok(_) => {}
             Err(e) => {

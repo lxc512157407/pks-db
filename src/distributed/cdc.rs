@@ -77,7 +77,13 @@ pub struct CdcChangeSet {
 }
 
 impl CdcChangeSet {
-    pub fn new(events: Vec<CdcEvent>, start_lsn: u64, end_lsn: u64, commit_index: u64, leader_id: NodeId) -> Self {
+    pub fn new(
+        events: Vec<CdcEvent>,
+        start_lsn: u64,
+        end_lsn: u64,
+        commit_index: u64,
+        leader_id: NodeId,
+    ) -> Self {
         Self {
             events,
             start_lsn,
@@ -167,7 +173,9 @@ impl LocalCdcStream {
 
     /// 将 ObserverSystem 的 ChangeEvent 转换为 CdcEvent
     fn convert_event(&self, table: &str, event: ChangeEvent) -> CdcEvent {
-        let lsn = self.next_lsn.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let lsn = self
+            .next_lsn
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         CdcEvent {
             table: table.to_string(),
             id: event.id,
@@ -211,7 +219,11 @@ impl CdcStream for LocalCdcStream {
 
         Ok(CdcChangeSet::new(
             events,
-            if min_lsn == u64::MAX { since_lsn + 1 } else { min_lsn },
+            if min_lsn == u64::MAX {
+                since_lsn + 1
+            } else {
+                min_lsn
+            },
             if max_lsn == 0 { since_lsn } else { max_lsn },
             0, // 骨架：commit_index
             self.node_id,
@@ -299,7 +311,13 @@ impl CdcStream for SharedWalCdcStream {
         let start_lsn = events.first().map(|e| e.lsn).unwrap_or(since_lsn + 1);
         let end_lsn = events.last().map(|e| e.lsn).unwrap_or(since_lsn);
 
-        Ok(CdcChangeSet::new(events, start_lsn, end_lsn, end_lsn, self.node_id))
+        Ok(CdcChangeSet::new(
+            events,
+            start_lsn,
+            end_lsn,
+            end_lsn,
+            self.node_id,
+        ))
     }
 
     fn commit(&self, position: &CdcPosition) -> PksResult<()> {
@@ -476,24 +494,31 @@ impl DistributedCdcManager {
     ///
     /// consumers 用 moka LRU 缓存（max 1000 + 1h TTL），防止不同 consumer_id
     /// 无界增长 OOM（agent_memory_helpers.rs TODO 自证问题）。
-    pub fn create_stream(&self, consumer_id: impl Into<String>) -> Arc<dyn CdcStream + Send + Sync> {
+    pub fn create_stream(
+        &self,
+        consumer_id: impl Into<String>,
+    ) -> Arc<dyn CdcStream + Send + Sync> {
         let key = consumer_id.into();
         // 先 clone 出依赖（Arc clone 廉价），使 init 闭包为 'static（moka get_with 要求）。
         let shared_wal = self.shared_wal.clone();
         // D9：优先用运行时注入的 local_observer_slot（builder 注入的真实 observer），
         // 回退到构造时的 local_observer（with_local_observer）。
-        let local_observer = self.local_observer_slot.read().clone().or(self.local_observer.clone());
+        let local_observer = self
+            .local_observer_slot
+            .read()
+            .clone()
+            .or(self.local_observer.clone());
         let node_id = self.node_id;
         self.consumers.get_with(key, move || {
             if let Some(wal) = shared_wal {
-                Arc::new(SharedWalCdcStream::new(wal, node_id))
-                    as Arc<dyn CdcStream + Send + Sync>
+                Arc::new(SharedWalCdcStream::new(wal, node_id)) as Arc<dyn CdcStream + Send + Sync>
             } else if let Some(obs) = local_observer {
-                Arc::new(LocalCdcStream::new(obs, node_id))
-                    as Arc<dyn CdcStream + Send + Sync>
+                Arc::new(LocalCdcStream::new(obs, node_id)) as Arc<dyn CdcStream + Send + Sync>
             } else {
-                Arc::new(LocalCdcStream::new(Arc::new(ObserverSystem::new()), node_id))
-                    as Arc<dyn CdcStream + Send + Sync>
+                Arc::new(LocalCdcStream::new(
+                    Arc::new(ObserverSystem::new()),
+                    node_id,
+                )) as Arc<dyn CdcStream + Send + Sync>
             }
         })
     }
@@ -526,7 +551,13 @@ impl DistributedCdcManager {
         // 按 LSN 排序（保证顺序）
         all_events.sort_by_key(|e| e.lsn);
 
-        Ok(CdcChangeSet::new(all_events, start_lsn, end_lsn, 0, self.node_id))
+        Ok(CdcChangeSet::new(
+            all_events,
+            start_lsn,
+            end_lsn,
+            0,
+            self.node_id,
+        ))
     }
 }
 
@@ -537,7 +568,7 @@ impl DistributedCdcManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::wal::{WalLsn, TxnId};
+    use crate::storage::wal::{TxnId, WalLsn};
 
     #[test]
     fn local_cdc_stream_pull_empty() {
@@ -578,8 +609,7 @@ mod tests {
             data: HashMap::new(),
         });
 
-        let manager = DistributedCdcManager::new(NodeId::new(1))
-            .with_local_observer(observer);
+        let manager = DistributedCdcManager::new(NodeId::new(1)).with_local_observer(observer);
         let changeset = manager.collect_changes(0, 100).unwrap();
         assert_eq!(changeset.len(), 1);
         assert_eq!(changeset.events[0].table, "orders");
@@ -677,25 +707,41 @@ mod tests {
         // 构造 3 条 WalEntry（Insert/Update/Delete）+ 1 条 Checkpoint（应被过滤）
         let entries = vec![
             crate::storage::wal::WalEntry::new(
-                WalLsn(1), TxnId(0), WalLsn(0), 
+                WalLsn(1),
+                TxnId(0),
+                WalLsn(0),
                 crate::storage::wal::WalOpType::Insert,
-                "users".into(), 10, vec![],
+                "users".into(),
+                10,
+                vec![],
             ),
             crate::storage::wal::WalEntry::new(
-                WalLsn(2), TxnId(0), WalLsn(0), 
+                WalLsn(2),
+                TxnId(0),
+                WalLsn(0),
                 crate::storage::wal::WalOpType::Update,
-                "users".into(), 10, vec![],
+                "users".into(),
+                10,
+                vec![],
             ),
             crate::storage::wal::WalEntry::new(
-                WalLsn(3), TxnId(0), WalLsn(0), 
+                WalLsn(3),
+                TxnId(0),
+                WalLsn(0),
                 crate::storage::wal::WalOpType::Delete,
-                "users".into(), 10, vec![],
+                "users".into(),
+                10,
+                vec![],
             ),
             // Checkpoint 应被过滤掉
             crate::storage::wal::WalEntry::new(
-                WalLsn(4), TxnId(0), WalLsn(0), 
+                WalLsn(4),
+                TxnId(0),
+                WalLsn(0),
                 crate::storage::wal::WalOpType::Checkpoint,
-                "".into(), 0, vec![],
+                "".into(),
+                0,
+                vec![],
             ),
         ];
 
@@ -750,10 +796,18 @@ mod tests {
 
         // 仅 Checkpoint（非 DML）
         let checkpoint_only = vec![crate::storage::wal::WalEntry::new(
-            WalLsn(1), TxnId(0), WalLsn(0), 
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
             crate::storage::wal::WalOpType::Checkpoint,
-            "".into(), 0, vec![],
+            "".into(),
+            0,
+            vec![],
         )];
-        assert_eq!(cdc_cb(&checkpoint_only), 0, "纯 Checkpoint 不应触发 fan_out");
+        assert_eq!(
+            cdc_cb(&checkpoint_only),
+            0,
+            "纯 Checkpoint 不应触发 fan_out"
+        );
     }
 }

@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-
 use crate::distributed::types::{ClusterConfig, NodeId};
 use crate::error::{PksError, PksResult};
 use crate::storage::pks_backend::{CompactValue, Row};
@@ -135,12 +134,7 @@ impl NodeRpcClient for GrpcNodeClient {
         Ok(())
     }
 
-    fn remote_get(
-        &self,
-        target: NodeId,
-        table: &str,
-        key: i64,
-    ) -> PksResult<Option<Arc<Row>>> {
+    fn remote_get(&self, target: NodeId, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
         let body = serde_json::json!({
             "operation": "get",
             "table": table,
@@ -149,15 +143,15 @@ impl NodeRpcClient for GrpcNodeClient {
         let resp = self.send_dsqp(target, &body.to_string())?;
 
         // 解析响应
-        let resp_json: serde_json::Value =
-            serde_json::from_str(&resp).map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+        let resp_json: serde_json::Value = serde_json::from_str(&resp)
+            .map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
 
         let data = resp_json["data"].as_array();
         match data {
             Some(arr) if !arr.is_empty() => {
-                let row_obj = arr[0].as_object().ok_or_else(|| {
-                    PksError::Internal("remote_get: data[0] 不是对象".into())
-                })?;
+                let row_obj = arr[0]
+                    .as_object()
+                    .ok_or_else(|| PksError::Internal("remote_get: data[0] 不是对象".into()))?;
 
                 // 提取字段名和值（跳过 "key" 字段，它已在 Row.key 中）
                 let mut field_names: Vec<String> = Vec::new();
@@ -196,31 +190,34 @@ impl NodeRpcClient for GrpcNodeClient {
         }
         let resp = self.send_dsqp(target, &body.to_string())?;
 
-        let resp_json: serde_json::Value =
-            serde_json::from_str(&resp).map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+        let resp_json: serde_json::Value = serde_json::from_str(&resp)
+            .map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
 
         let data = resp_json["data"].as_array();
         match data {
             Some(arr) => {
                 let rows: Vec<Row> = arr
                     .iter()
-                    .filter_map(|r| r.as_object().map(|obj| {
-                        let key = obj.get("key").and_then(|v| v.as_i64()).unwrap_or(0);
-                        let mut field_names: Vec<String> = Vec::new();
-                        let mut values: smallvec::SmallVec<[CompactValue; 8]> = smallvec::smallvec![];
-                        for (k, v) in obj {
-                            if k == "key" {
-                                continue;
+                    .filter_map(|r| {
+                        r.as_object().map(|obj| {
+                            let key = obj.get("key").and_then(|v| v.as_i64()).unwrap_or(0);
+                            let mut field_names: Vec<String> = Vec::new();
+                            let mut values: smallvec::SmallVec<[CompactValue; 8]> =
+                                smallvec::smallvec![];
+                            for (k, v) in obj {
+                                if k == "key" {
+                                    continue;
+                                }
+                                field_names.push(k.clone());
+                                values.push(CompactValue::from(v.clone()));
                             }
-                            field_names.push(k.clone());
-                            values.push(CompactValue::from(v.clone()));
-                        }
-                        Row {
-                            key,
-                            field_names: Arc::new(field_names),
-                            values,
-                        }
-                    }))
+                            Row {
+                                key,
+                                field_names: Arc::new(field_names),
+                                values,
+                            }
+                        })
+                    })
                     .collect();
                 Ok(rows)
             }
@@ -228,12 +225,7 @@ impl NodeRpcClient for GrpcNodeClient {
         }
     }
 
-    fn remote_delete(
-        &self,
-        target: NodeId,
-        table: &str,
-        key: i64,
-    ) -> PksResult<()> {
+    fn remote_delete(&self, target: NodeId, table: &str, key: i64) -> PksResult<()> {
         let body = serde_json::json!({
             "operation": "delete",
             "table": table,
@@ -273,8 +265,8 @@ impl NodeRpcClient for GrpcNodeClient {
         });
         let resp = self.send_dsqp(target, &body.to_string())?;
         // 响应 JSON: {"vote": "ack" | "nack"}
-        let resp_json: serde_json::Value =
-            serde_json::from_str(&resp).map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+        let resp_json: serde_json::Value = serde_json::from_str(&resp)
+            .map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
         Ok(resp_json["vote"].as_str() == Some("ack"))
     }
 
@@ -306,11 +298,9 @@ fn compact_value_to_json(v: &CompactValue) -> serde_json::Value {
         CompactValue::Bool(b) => serde_json::Value::Bool(*b),
         CompactValue::I64(n) => serde_json::Value::Number((*n).into()),
         CompactValue::U64(n) => serde_json::Value::Number((*n).into()),
-        CompactValue::F64(f) => {
-            serde_json::Number::from_f64(*f)
-                .map(serde_json::Value::Number)
-                .unwrap_or(serde_json::Value::Null)
-        }
+        CompactValue::F64(f) => serde_json::Number::from_f64(*f)
+            .map(serde_json::Value::Number)
+            .unwrap_or(serde_json::Value::Null),
         CompactValue::SmallStr(s) => serde_json::Value::String(s.to_string()),
         CompactValue::String(s) => serde_json::Value::String(s.clone()),
         CompactValue::Json(v) => v.clone(),
@@ -323,7 +313,10 @@ mod tests {
 
     #[test]
     fn compact_value_to_json_basic() {
-        assert_eq!(compact_value_to_json(&CompactValue::Null), serde_json::Value::Null);
+        assert_eq!(
+            compact_value_to_json(&CompactValue::Null),
+            serde_json::Value::Null
+        );
         assert_eq!(
             compact_value_to_json(&CompactValue::I64(42)),
             serde_json::Value::Number(42.into())

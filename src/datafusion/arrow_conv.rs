@@ -301,7 +301,10 @@ pub fn record_batches_to_pk_rows(
             // 组装整行
             let mut row_map: HashMap<String, serde_json::Value> = HashMap::new();
             for (j, field) in fields.iter().enumerate() {
-                row_map.insert(field.name().clone(), array_value_to_json(batch.column(j), i));
+                row_map.insert(
+                    field.name().clone(),
+                    array_value_to_json(batch.column(j), i),
+                );
             }
             out.push((pk, row_map));
         }
@@ -312,8 +315,8 @@ pub fn record_batches_to_pk_rows(
 /// 从 Arrow Array 第 `i` 行提取 `i64`（主键用）。支持 Int64/Int32/UInt32 等整数类型。
 fn extract_i64(col: &dyn Array, i: usize) -> Result<i64, String> {
     use datafusion::arrow::array::{
-        Int16Array, Int32Array, Int64Array, Int8Array, UInt16Array, UInt32Array, UInt64Array,
-        UInt8Array,
+        Int8Array, Int16Array, Int32Array, Int64Array, UInt8Array, UInt16Array, UInt32Array,
+        UInt64Array,
     };
     if col.is_null(i) {
         return Err("主键字段为 NULL".into());

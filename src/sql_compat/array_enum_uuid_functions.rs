@@ -371,7 +371,10 @@ pub fn array_get_udf() -> ScalarUDF {
 
 #[cfg(feature = "datafusion-integration")]
 pub fn array_contains_udf() -> ScalarUDF {
-    ScalarUDF::new_from_impl(udf_impl::ArrayUdf::new("array_contains", array_contains_impl))
+    ScalarUDF::new_from_impl(udf_impl::ArrayUdf::new(
+        "array_contains",
+        array_contains_impl,
+    ))
 }
 
 #[cfg(feature = "datafusion-integration")]

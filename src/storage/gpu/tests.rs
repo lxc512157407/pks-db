@@ -1,7 +1,6 @@
-
-use super::*;
 use super::executor;
 use super::types;
+use super::*;
 use crate::storage::gpu::{FilterOp, FilterValue, GpuExecutorRouter};
 
 #[test]
@@ -94,7 +93,10 @@ fn test_scan_filter_range() {
     let columns = vec![types::ColumnFilterInput {
         column: "score".to_string(),
         values: vec![60.0, 75.0, 85.0, 90.0, 55.0],
-        op: types::FilterOp::Range(types::FilterValue::Float(70.0), types::FilterValue::Float(90.0)),
+        op: types::FilterOp::Range(
+            types::FilterValue::Float(70.0),
+            types::FilterValue::Float(90.0),
+        ),
         str_values: None,
     }];
     let result = executor::scan_filter_cpu(&columns, 5);

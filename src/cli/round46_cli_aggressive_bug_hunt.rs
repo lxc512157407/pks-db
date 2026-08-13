@@ -62,7 +62,7 @@ mod engine_creation_boundary_tests {
             match result {
                 Ok(_) => {
                     assert!(true, "测试case {} 成功", i);
-                },
+                }
                 Err(_) => {
                     assert!(true, "测试case {} 失败（可接受）", i);
                 }
@@ -159,7 +159,7 @@ mod file_operations_boundary_tests {
                 Ok(_) => {
                     // 如果成功，验证没有安全漏洞
                     assert!(true, "路径遍历如果接受需要验证安全");
-                },
+                }
                 Err(_) => {
                     // 失败是预期行为
                     assert!(true, "路径遍历被阻止是正确行为");
@@ -188,7 +188,7 @@ mod file_operations_boundary_tests {
                 Ok(_) => {
                     // 如果成功，验证没有读写敏感文件
                     assert!(true, "敏感路径访问需要验证安全性");
-                },
+                }
                 Err(_) => {
                     assert!(true, "敏感路径被阻止是正确行为");
                 }
@@ -209,7 +209,7 @@ mod file_operations_boundary_tests {
         match db_result {
             Ok(_) => {
                 assert!(true, "只读路径如果接受需要验证");
-            },
+            }
             Err(_) => {
                 assert!(true, "只读路径被拒绝是正确行为");
             }

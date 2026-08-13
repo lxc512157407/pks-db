@@ -122,7 +122,10 @@ fn translate_filter_value_no_math_preserved() {
 fn translate_filter_value_non_object_passthrough() {
     assert_eq!(translate_filter_value(&json!(42), 0), json!(42));
     assert_eq!(translate_filter_value(&json!("str"), 0), json!("str"));
-    assert_eq!(translate_filter_value(&json!([1, 2, 3]), 0), json!([1, 2, 3]));
+    assert_eq!(
+        translate_filter_value(&json!([1, 2, 3]), 0),
+        json!([1, 2, 3])
+    );
     assert_eq!(translate_filter_value(&json!(null), 0), json!(null));
     assert_eq!(translate_filter_value(&json!(true), 0), json!(true));
 }

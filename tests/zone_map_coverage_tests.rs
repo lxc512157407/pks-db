@@ -96,15 +96,9 @@ fn zone_map_debug_with_long_string_truncation() {
 fn may_contain_returns_true_for_value_in_range() {
     let map = create_test_zone_map(ColumnValue::I64(10), ColumnValue::I64(100));
 
-    assert!(
-        map.may_contain(&ColumnValue::I64(50)),
-        "范围内值应返回true"
-    );
+    assert!(map.may_contain(&ColumnValue::I64(50)), "范围内值应返回true");
     assert!(map.may_contain(&ColumnValue::I64(10)), "边界值应返回true");
-    assert!(
-        map.may_contain(&ColumnValue::I64(100)),
-        "边界值应返回true"
-    );
+    assert!(map.may_contain(&ColumnValue::I64(100)), "边界值应返回true");
 }
 
 #[test]
@@ -144,10 +138,7 @@ fn may_contain_float_value_in_range() {
         map.may_contain(&ColumnValue::F64(50.0)),
         "范围内浮点值应返回true"
     );
-    assert!(
-        map.may_contain(&ColumnValue::F64(10.0)),
-        "边界值应返回true"
-    );
+    assert!(map.may_contain(&ColumnValue::F64(10.0)), "边界值应返回true");
     assert!(
         map.may_contain(&ColumnValue::F64(100.0)),
         "边界值应返回true"
@@ -274,10 +265,7 @@ fn overlaps_range_float_handles_nan_conservatively() {
 
     // BUG-13 修复: 范围包含NaN时应保守返回true
     assert!(
-        map.overlaps_range(
-            &ColumnValue::F64(f64::NAN),
-            &ColumnValue::F64(200.0)
-        ),
+        map.overlaps_range(&ColumnValue::F64(f64::NAN), &ColumnValue::F64(200.0)),
         "范围包含NaN时应保守返回true"
     );
     assert!(
@@ -342,10 +330,7 @@ fn may_contain_with_same_min_max() {
         ColumnValue::I64(50), // 相同的min和max
     );
 
-    assert!(
-        map.may_contain(&ColumnValue::I64(50)),
-        "单点范围应返回true"
-    );
+    assert!(map.may_contain(&ColumnValue::I64(50)), "单点范围应返回true");
     assert!(
         !map.may_contain(&ColumnValue::I64(51)),
         "单点范围外应返回false"

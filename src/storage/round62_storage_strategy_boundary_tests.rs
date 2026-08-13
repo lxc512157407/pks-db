@@ -53,10 +53,7 @@ fn test_storage_strategy_empty_key() {
     let engine = setup_test_engine();
     let result = engine.insert("test_ns", &[], b"value");
     // BATCH12-🔴-7 修复：恒真断言改为具体断言（空 key 在 valid ns 上应成功）
-    assert!(
-        result.is_ok(),
-        "Empty key on valid ns should be accepted"
-    );
+    assert!(result.is_ok(), "Empty key on valid ns should be accepted");
 }
 
 #[test]
@@ -232,10 +229,7 @@ fn test_storage_strategy_delete_nonexistent() {
 
     let result = engine.remove("test_ns", b"nonexistent");
     assert!(result.is_ok(), "Delete nonexistent should not error");
-    assert!(
-        !result.unwrap(),
-        "Should return false for nonexistent"
-    );
+    assert!(!result.unwrap(), "Should return false for nonexistent");
 }
 
 #[test]

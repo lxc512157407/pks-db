@@ -23,7 +23,11 @@ fn insert_returns_readable_offset() {
     let offset = engine.insert("test", key, value).unwrap();
 
     let read_back = engine.get("test", key).unwrap();
-    assert_eq!(read_back, Some(value.to_vec()), "insert 后 get() 应返回相同值");
+    assert_eq!(
+        read_back,
+        Some(value.to_vec()),
+        "insert 后 get() 应返回相同值"
+    );
     assert!(offset > 0, "offset 应为正数");
 }
 
@@ -54,7 +58,10 @@ fn insert_same_key_twice_replaces_offset_and_keeps_count() {
     let count_after_second = engine.count("test").unwrap();
 
     assert_ne!(offset1, offset2, "同一 key 两次 insert 应返回不同 offset");
-    assert_eq!(count_after_second, count_after_first, "重复 key 不应增加 record_count");
+    assert_eq!(
+        count_after_second, count_after_first,
+        "重复 key 不应增加 record_count"
+    );
 
     // 验证 get() 返回最新值
     let latest = engine.get("test", b"duplicate").unwrap();
@@ -87,7 +94,11 @@ fn insert_empty_value_is_handled() {
     let offset = engine.insert("test", b"empty_key", empty_value).unwrap();
 
     let read_back = engine.get("test", b"empty_key").unwrap();
-    assert_eq!(read_back, Some(empty_value.to_vec()), "空 value 应能正确读回");
+    assert_eq!(
+        read_back,
+        Some(empty_value.to_vec()),
+        "空 value 应能正确读回"
+    );
     assert!(offset > 0, "空 value 的 offset 仍应为正数");
 }
 
@@ -148,7 +159,7 @@ fn insert_many_with_duplicate_keys_replaces_correctly() {
     let pairs = vec![
         (b"dup".to_vec(), b"first".to_vec()),
         (b"unique".to_vec(), b"value".to_vec()),
-        (b"dup".to_vec(), b"second".to_vec()),  // 重复 key
+        (b"dup".to_vec(), b"second".to_vec()), // 重复 key
     ];
 
     let offsets = engine.insert_many("test", &pairs).unwrap();
@@ -156,7 +167,11 @@ fn insert_many_with_duplicate_keys_replaces_correctly() {
 
     // 不变量：重复 key 的最终值应为最后一次插入的值
     let final_value = engine.get("test", b"dup").unwrap();
-    assert_eq!(final_value, Some(b"second".to_vec()), "重复 key 应保留最后插入的值");
+    assert_eq!(
+        final_value,
+        Some(b"second".to_vec()),
+        "重复 key 应保留最后插入的值"
+    );
 
     // record_count 应为 2（unique + dup）
     let count = engine.count("test").unwrap();
@@ -210,7 +225,7 @@ fn insert_many_raw_with_duplicate_keys() {
 
     let pairs = vec![
         (b"new1".to_vec(), b"val1".to_vec()),
-        (b"dup".to_vec(), b"second".to_vec()),  // 重复，不算新增
+        (b"dup".to_vec(), b"second".to_vec()), // 重复，不算新增
     ];
 
     let added = engine.insert_many_raw("test", &pairs).unwrap();

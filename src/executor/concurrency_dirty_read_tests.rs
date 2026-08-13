@@ -14,8 +14,8 @@ use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::collections::HashMap;
-use std::sync::mpsc;
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 fn acct_entity() -> EntityDef {
@@ -124,25 +124,21 @@ fn test_dirty_read_blocked_until_commit() {
         .data
         .iter()
         .any(|r| r.get("id").and_then(|v| v.as_i64()) == Some(1));
-    assert!(
-        !saw_dirty,
-        "T2 不应读到 T1 未提交的数据（脏读）"
-    );
+    assert!(!saw_dirty, "T2 不应读到 T1 未提交的数据（脏读）");
 
     // T1 COMMIT → 写缓冲刷入存储 → 数据可见
     db.execute(&commit_req(&t1)).expect("T1 commit failed");
     t2_handle.join().expect("T2 线程 panic");
 
     // COMMIT 后 SELECT 应读到 committed 数据
-    let resp = db.execute(&select_req()).expect("select after commit failed");
+    let resp = db
+        .execute(&select_req())
+        .expect("select after commit failed");
     let saw_committed = resp
         .data
         .iter()
         .any(|r| r.get("id").and_then(|v| v.as_i64()) == Some(1));
-    assert!(
-        saw_committed,
-        "T1 commit 后应读到 committed 数据（id=1）"
-    );
+    assert!(saw_committed, "T1 commit 后应读到 committed 数据（id=1）");
 }
 
 #[test]
@@ -248,7 +244,10 @@ fn test_concurrent_selects_during_write_no_partial_reads() {
             .data
             .iter()
             .any(|r| r.get("id").and_then(|v| v.as_i64()) == Some(5));
-        assert!(!saw_dirty, "T1 commit 前 T2 不应读到未提交数据 id=5（脏读）");
+        assert!(
+            !saw_dirty,
+            "T1 commit 前 T2 不应读到未提交数据 id=5（脏读）"
+        );
         count += 1;
     }
     assert_eq!(count, 4, "全部 4 个并发 SELECT 应完成");
@@ -257,7 +256,9 @@ fn test_concurrent_selects_during_write_no_partial_reads() {
     db.execute(&commit_req(&t1)).expect("T1 commit failed");
 
     // COMMIT 后 SELECT 应读到 id=5
-    let resp = db.execute(&select_req()).expect("select after commit failed");
+    let resp = db
+        .execute(&select_req())
+        .expect("select after commit failed");
     let saw = resp
         .data
         .iter()

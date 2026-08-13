@@ -19,17 +19,23 @@ fn drop_req(table: &str, confirm: Option<&str>) -> DsqpRequest {
         confirm: confirm.map(String::from),
         ..Default::default()
     };
-    req.via.insert("_verified_principal_id".to_string(), "test".to_string());
-    req.via.insert("_verified_kind".to_string(), "user".to_string());
-    req.via.insert("_verified_roles".to_string(), "super_admin".to_string());
+    req.via
+        .insert("_verified_principal_id".to_string(), "test".to_string());
+    req.via
+        .insert("_verified_kind".to_string(), "user".to_string());
+    req.via
+        .insert("_verified_roles".to_string(), "super_admin".to_string());
     req
 }
 
 /// 构造带 super_admin RBAC 的通用请求。
 fn with_admin_rbac(mut req: DsqpRequest) -> DsqpRequest {
-    req.via.insert("_verified_principal_id".to_string(), "test".to_string());
-    req.via.insert("_verified_kind".to_string(), "user".to_string());
-    req.via.insert("_verified_roles".to_string(), "super_admin".to_string());
+    req.via
+        .insert("_verified_principal_id".to_string(), "test".to_string());
+    req.via
+        .insert("_verified_kind".to_string(), "user".to_string());
+    req.via
+        .insert("_verified_roles".to_string(), "super_admin".to_string());
     req
 }
 

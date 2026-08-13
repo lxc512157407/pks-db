@@ -62,11 +62,11 @@ pub(crate) fn compute_g_precomp(curve: &Sm9Curve, master_public: &EcPoint2) -> F
         && let Some(pos) = entries
             .iter()
             .position(|(cached_key, _)| *cached_key == key)
-        {
-            let (_, value) = entries.remove(pos);
-            entries.insert(0, (key, value));
-            return value;
-        }
+    {
+        let (_, value) = entries.remove(pos);
+        entries.insert(0, (key, value));
+        return value;
+    }
 
     let g1 = g1_generator(curve);
     let value = super::pairing::sm9_pairing(&g1, master_public, curve);

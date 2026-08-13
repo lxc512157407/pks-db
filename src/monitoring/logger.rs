@@ -57,10 +57,7 @@ impl LogRecord {
             serde_json::Value::String(self.message.clone()),
         );
         for (key, value) in &self.fields {
-            obj.insert(
-                key.clone(),
-                serde_json::Value::String(value.clone()),
-            );
+            obj.insert(key.clone(), serde_json::Value::String(value.clone()));
         }
         serde_json::Value::Object(obj).to_string()
     }
@@ -152,9 +149,16 @@ impl StructuredLogger {
             fields.push(("trace_id".to_string(), tid.to_string()));
         }
 
-        let level = if is_slow { LogLevel::Warn } else { LogLevel::Info };
+        let level = if is_slow {
+            LogLevel::Warn
+        } else {
+            LogLevel::Info
+        };
         let message = if is_slow {
-            format!("Slow query: {} on {} ({:.2}ms)", query_type, table, latency_ms)
+            format!(
+                "Slow query: {} on {} ({:.2}ms)",
+                query_type, table, latency_ms
+            )
         } else {
             format!("Query executed: {}", query_type)
         };

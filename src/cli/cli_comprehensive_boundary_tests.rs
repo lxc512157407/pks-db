@@ -78,7 +78,7 @@ fn test_init_path_with_trailing_slash() {
     match result {
         Ok(_) => {
             // 某些系统可能接受
-        },
+        }
         Err(_) => {
             // 或者被拒绝
         }
@@ -92,8 +92,10 @@ fn test_init_missing_path_parameter() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("参数") || msg.contains("path"),
-                   "错误消息应该提到参数缺失");
+            assert!(
+                msg.contains("参数") || msg.contains("path"),
+                "错误消息应该提到参数缺失"
+            );
         }
         _ => {
             panic!("缺少参数应该返回 Usage 错误");
@@ -113,7 +115,7 @@ fn test_init_path_with_special_chars() {
     match result {
         Ok(_) => {
             // 某些特殊字符可能被允许
-        },
+        }
         Err(CliError::Exec(msg)) => {
             // 或者被拒绝
             assert!(!msg.is_empty(), "错误消息不能为空");
@@ -135,7 +137,7 @@ fn test_init_path_with_unicode() {
     match result {
         Ok(_) => {
             // 如果成功，说明 Unicode 支持良好
-        },
+        }
         Err(CliError::Exec(msg)) => {
             // 或者被系统拒绝
             assert!(!msg.is_empty(), "错误消息不能为空");
@@ -168,8 +170,10 @@ fn test_exec_missing_path_parameter() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("参数") || msg.contains("path"),
-                   "错误消息应该提到参数缺失");
+            assert!(
+                msg.contains("参数") || msg.contains("path"),
+                "错误消息应该提到参数缺失"
+            );
         }
         _ => {
             panic!("缺少参数应该返回 Usage 错误");
@@ -184,8 +188,10 @@ fn test_exec_missing_json_parameter() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("参数") || msg.contains("json"),
-                   "错误消息应该提到 JSON 参数缺失");
+            assert!(
+                msg.contains("参数") || msg.contains("json"),
+                "错误消息应该提到 JSON 参数缺失"
+            );
         }
         _ => {
             panic!("缺少 JSON 参数应该返回 Usage 错误");
@@ -209,8 +215,10 @@ fn test_exec_nonexistent_json_file() {
 
     match result {
         Err(CliError::Exec(msg)) => {
-            assert!(msg.contains("文件") || msg.contains("读取") || msg.contains("不存在"),
-                   "错误消息应该提到文件读取问题");
+            assert!(
+                msg.contains("文件") || msg.contains("读取") || msg.contains("不存在"),
+                "错误消息应该提到文件读取问题"
+            );
         }
         _ => {
             panic!("不存在的文件应该返回错误");
@@ -235,8 +243,10 @@ fn test_exec_empty_json_file() {
 
     match result {
         Err(CliError::Exec(msg)) => {
-            assert!(msg.contains("解析") || msg.contains("JSON"),
-                   "空 JSON 应该导致解析错误");
+            assert!(
+                msg.contains("解析") || msg.contains("JSON"),
+                "空 JSON 应该导致解析错误"
+            );
         }
         _ => {
             panic!("空 JSON 不应该成功执行");
@@ -262,8 +272,10 @@ fn test_exec_invalid_json_file() {
 
     match result {
         Err(CliError::Exec(msg)) => {
-            assert!(msg.contains("解析") || msg.contains("JSON"),
-                   "无效 JSON 应该导致解析错误");
+            assert!(
+                msg.contains("解析") || msg.contains("JSON"),
+                "无效 JSON 应该导致解析错误"
+            );
         }
         _ => {
             panic!("无效 JSON 不应该成功执行");
@@ -309,7 +321,8 @@ fn test_exec_nonexistent_database() {
 
     // 创建有效的查询 JSON
     let mut file = File::create(&json_path).expect("创建文件失败");
-    file.write_all(b"{\"operation\":\"select\",\"table\":\"test\"}").expect("写入失败");
+    file.write_all(b"{\"operation\":\"select\",\"table\":\"test\"}")
+        .expect("写入失败");
 
     let result = run(&args("pks-cli", &["exec", &db_path, &json_path]));
 
@@ -318,8 +331,10 @@ fn test_exec_nonexistent_database() {
     match result {
         Err(CliError::Exec(msg)) => {
             // 可能的错误：表不存在（数据库创建成功，但查询失败）
-            assert!(!msg.contains("打开数据库失败"),
-                   "数据库应该自动创建，不应该返回打开失败错误");
+            assert!(
+                !msg.contains("打开数据库失败"),
+                "数据库应该自动创建，不应该返回打开失败错误"
+            );
         }
         Ok(_) => {
             // 或者整个执行成功（数据库已创建，table 不存在可能被忽略）
@@ -348,8 +363,10 @@ fn test_exec_json_array_format() {
     match result {
         Err(CliError::Exec(msg)) => {
             // JSON 数组应该导致解析错误（DsqpRequest 期望对象）
-            assert!(msg.contains("解析") || msg.contains("JSON"),
-                   "JSON 数组应该导致解析错误");
+            assert!(
+                msg.contains("解析") || msg.contains("JSON"),
+                "JSON 数组应该导致解析错误"
+            );
         }
         _ => {
             panic!("JSON 数组不应该成功解析为 DsqpRequest");
@@ -370,7 +387,8 @@ fn test_exec_json_with_null_bytes() {
 
     // 创建包含 NUL 字节的 JSON
     let mut file = File::create(&json_path).expect("创建文件失败");
-    file.write_all(b"{\"operation\":\x00\"select\"}").expect("写入失败");
+    file.write_all(b"{\"operation\":\x00\"select\"}")
+        .expect("写入失败");
 
     let result = run(&args("pks-cli", &["exec", &db_path, &json_path]));
 
@@ -398,7 +416,10 @@ fn test_exec_very_large_json_file() {
 
     // 创建大型 JSON (10KB)
     let large_value = "\"x\"".repeat(5120);
-    let json_str = format!("{{\"operation\":\"insert\",\"table\":\"test\",\"data\":{{\"field\":{}}}}}", large_value);
+    let json_str = format!(
+        "{{\"operation\":\"insert\",\"table\":\"test\",\"data\":{{\"field\":{}}}}}",
+        large_value
+    );
 
     let mut file = File::create(&json_path).expect("创建文件失败");
     file.write_all(json_str.as_bytes()).expect("写入失败");
@@ -408,7 +429,7 @@ fn test_exec_very_large_json_file() {
     match result {
         Ok(_) => {
             // 大型 JSON 可能成功（如果系统支持）
-        },
+        }
         Err(CliError::Exec(msg)) => {
             // 或者被拒绝（字段过长等）
             assert!(!msg.is_empty(), "错误消息不能为空");
@@ -428,8 +449,10 @@ fn test_stats_missing_path_parameter() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("参数") || msg.contains("path"),
-                   "错误消息应该提到参数缺失");
+            assert!(
+                msg.contains("参数") || msg.contains("path"),
+                "错误消息应该提到参数缺失"
+            );
         }
         _ => {
             panic!("缺少参数应该返回 Usage 错误");
@@ -491,8 +514,10 @@ fn test_unknown_subcommand() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("未知") || msg.contains("子命令"),
-                   "未知子命令应该返回 Usage 错误");
+            assert!(
+                msg.contains("未知") || msg.contains("子命令"),
+                "未知子命令应该返回 Usage 错误"
+            );
         }
         _ => {
             panic!("未知子命令应该返回 Usage 错误");
@@ -507,8 +532,10 @@ fn test_no_subcommand() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("子命令") || msg.contains("缺少"),
-                   "缺少子命令应该返回 Usage 错误");
+            assert!(
+                msg.contains("子命令") || msg.contains("缺少"),
+                "缺少子命令应该返回 Usage 错误"
+            );
         }
         _ => {
             panic!("缺少子命令应该返回 Usage 错误");
@@ -548,7 +575,7 @@ fn test_extra_parameters() {
     match result {
         Ok(_) => {
             // 某些实现可能忽略额外参数
-        },
+        }
         Err(_) => {
             // 或者拒绝额外参数
         }
@@ -565,8 +592,10 @@ fn test_case_sensitive_subcommands() {
     match result {
         Err(CliError::Usage(msg)) => {
             // 子命令应该大小写敏感
-            assert!(msg.contains("未知") || msg.contains("子命令"),
-                   "大写子命令应该被拒绝");
+            assert!(
+                msg.contains("未知") || msg.contains("子命令"),
+                "大写子命令应该被拒绝"
+            );
         }
         _ => {
             panic!("大写子命令不应该被接受");
@@ -625,7 +654,7 @@ fn test_exit_code_semantics() {
     match usage_err {
         Err(CliError::Usage(_)) => {
             // 正确：未知子命令应该是 Usage 错误
-        },
+        }
         _ => {
             panic!("未知子命令应该是 Usage 错误");
         }

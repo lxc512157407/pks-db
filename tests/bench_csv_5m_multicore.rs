@@ -10,12 +10,12 @@
 //! 预期：B 路径线性扩展，加速比接近线程数
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::storage::StorageBackend;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::CompactValue;
-use pks_db::storage::StorageBackend;
 use smallvec::SmallVec;
-use std::io::{BufRead, BufReader};
 use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::time::Instant;
 
 const CSV_PATH: &str = "F:\\datachain\\pks-db\\data_100m.txt";
@@ -96,9 +96,10 @@ fn preload_rows() -> Vec<(i64, SmallVec<[CompactValue; 32]>)> {
             break;
         }
         if let Ok(l) = line
-            && let Some((k, v)) = parse_csv_line(&l) {
-                rows.push((k, v));
-            }
+            && let Some((k, v)) = parse_csv_line(&l)
+        {
+            rows.push((k, v));
+        }
     }
     rows
 }
@@ -172,9 +173,7 @@ fn csv_5m_multicore_scalability() {
         }
         let speedup = throughput / baseline_a.max(1.0);
 
-        println!(
-            "  {n:>2}   |  {secs:>7.2}s  | {throughput:>12.0}  |  {speedup:>5.2}x"
-        );
+        println!("  {n:>2}   |  {secs:>7.2}s  | {throughput:>12.0}  |  {speedup:>5.2}x");
     }
     println!("============================================================\n");
 
@@ -187,9 +186,14 @@ fn csv_5m_multicore_scalability() {
         .iter()
         .map(|(k, v)| (*k, v.as_slice()))
         .collect();
-    db.insert_many_binary("data100m", &sample).expect("写入校验数据");
+    db.insert_many_binary("data100m", &sample)
+        .expect("写入校验数据");
     let check_key = rows[500].0;
     let read_back = db.get("data100m", check_key).expect("读取校验");
-    assert!(read_back.is_some(), "数据完整性校验失败：key {} 读不到", check_key);
+    assert!(
+        read_back.is_some(),
+        "数据完整性校验失败：key {} 读不到",
+        check_key
+    );
     println!("✓ 数据完整性校验通过\n");
 }

@@ -20,7 +20,7 @@ fn verify_actuate_bug_with_nonexistent_table() {
             "target": "rm -rf /",  // DANGEROUS
             "payload": {},
         }),
-        confirm: Some("yes".to_string()),  // bypass check_dangerous_confirm
+        confirm: Some("yes".to_string()), // bypass check_dangerous_confirm
         ..Default::default()
     };
 
@@ -35,7 +35,10 @@ fn verify_actuate_bug_with_nonexistent_table() {
                 "Should fail with security validation (table check skipped for Actuate), got: {}",
                 error_msg
             );
-            println!("GOOD: Actuate on nonexistent table correctly rejected by script validation: {}", error_msg);
+            println!(
+                "GOOD: Actuate on nonexistent table correctly rejected by script validation: {}",
+                error_msg
+            );
         }
     }
 }
@@ -55,7 +58,8 @@ fn verify_actuate_works_with_existing_table() {
             ..Default::default()
         }],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 
     // Now test actuate with the existing table and dangerous target.
     // confirm: "yes" bypasses check_dangerous_confirm.
@@ -67,7 +71,7 @@ fn verify_actuate_works_with_existing_table() {
             "target": "rm -rf /",  // DANGEROUS
             "payload": {},
         }),
-        confirm: Some("yes".to_string()),  // bypass check_dangerous_confirm
+        confirm: Some("yes".to_string()), // bypass check_dangerous_confirm
         ..Default::default()
     };
 
@@ -77,7 +81,9 @@ fn verify_actuate_works_with_existing_table() {
             let error_msg = e.to_string();
             // With existing table, validation DOES run and reject dangerous script name
             assert!(
-                error_msg.contains("非法字符") || error_msg.contains("危险") || error_msg.contains("脚本名称"),
+                error_msg.contains("非法字符")
+                    || error_msg.contains("危险")
+                    || error_msg.contains("脚本名称"),
                 "Should fail with security validation, got: {}",
                 error_msg
             );

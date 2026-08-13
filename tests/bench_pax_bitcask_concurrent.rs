@@ -13,8 +13,8 @@ use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 use std::sync::Arc;
 use std::time::Instant;
 
-const ROWS_PER_THREAD: usize = 50_000;  // 160万总数据量，避免内存压力
-const BATCH_SIZE: usize = 5_000;       // 中等 batch：兼顾批量效率和 cache 局部性
+const ROWS_PER_THREAD: usize = 50_000; // 160万总数据量，避免内存压力
+const BATCH_SIZE: usize = 5_000; // 中等 batch：兼顾批量效率和 cache 局部性
 
 fn make_entity(name: &str) -> EntityDef {
     let fields = vec![
@@ -162,7 +162,9 @@ fn bench_concurrent_insert_bitcask(num_threads: usize) -> f64 {
 
 #[test]
 fn bench_concurrent_scaling() {
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(8);
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8);
     println!("\n========================================");
     println!("多线程并发写入基准 (逻辑核数={cores})");
     println!("每线程 {ROWS_PER_THREAD} 行, batch={BATCH_SIZE}, 20列");

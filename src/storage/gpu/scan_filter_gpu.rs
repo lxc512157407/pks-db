@@ -5,9 +5,7 @@
 //!
 //! 支持 Eq/Ne/Gt/Ge/Lt/Le；Range/In 不支持（由 CPU 回退处理）。
 
-use super::order_preserving_encode::{
-    encode_f64_ordered, filter_op_to_code, split_u64,
-};
+use super::order_preserving_encode::{encode_f64_ordered, filter_op_to_code, split_u64};
 use super::types::{ColumnFilterInput, FilterOp, FilterValue, GpuContext, ScanFilterResult};
 
 #[cfg(feature = "gpu")]
@@ -129,12 +127,9 @@ impl GpuContext {
         let result_bytes = (row_count * 4) as u64;
 
         self.wait_fence()?;
-        let data_buf =
-            self.create_buffer(data_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
-        let fval_buf =
-            self.create_buffer(fval_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
-        let fops_buf =
-            self.create_buffer(fops_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let data_buf = self.create_buffer(data_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let fval_buf = self.create_buffer(fval_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let fops_buf = self.create_buffer(fops_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
         let result_buf = self.create_buffer(
             result_bytes,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
@@ -190,10 +185,7 @@ impl GpuContext {
             .map(|(i, _)| i as u32)
             .collect();
         let count = row_indices.len();
-        Ok(ScanFilterResult {
-            row_indices,
-            count,
-        })
+        Ok(ScanFilterResult { row_indices, count })
     }
 
     /// 分配并更新 scan_filter 描述符集（4 binding）

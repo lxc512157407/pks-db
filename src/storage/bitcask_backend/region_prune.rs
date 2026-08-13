@@ -6,8 +6,8 @@
 
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::pks_backend::{Row, SealedRegionMeta};
 use crate::storage::pks_backend::utils::filter::filter_rows;
+use crate::storage::pks_backend::{Row, SealedRegionMeta};
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,10 +21,7 @@ impl BitcaskBackend {
     ///
     /// 🟠-22 修复：使用 `field_zones_by_ns`（按 namespace 隔离）而非跨表聚合的 `field_zone`，
     /// 避免表 A 的 ZoneMap 被表 B 的同名字段数据污染导致误放行。
-    pub(crate) fn sealed_region_metas_impl(
-        &self,
-        table: &str,
-    ) -> PksResult<Vec<SealedRegionMeta>> {
+    pub(crate) fn sealed_region_metas_impl(&self, table: &str) -> PksResult<Vec<SealedRegionMeta>> {
         // 先查该表的 ns_id，用于按 namespace 隔离 ZoneMap
         let ns_id = match self.engine.namespace_id(table) {
             Ok(id) => id,
@@ -76,14 +73,12 @@ impl BitcaskBackend {
     }
 
     /// 只扫描指定候选 Region 内的行（不过滤）。
-    fn scan_in_regions(
-        &self,
-        table: &str,
-        candidate_region_ids: &[u32],
-    ) -> PksResult<Vec<Row>> {
+    fn scan_in_regions(&self, table: &str, candidate_region_ids: &[u32]) -> PksResult<Vec<Row>> {
         let candidates: HashSet<u16> = candidate_region_ids.iter().map(|&id| id as u16).collect();
-        let shared_fn =
-            crate::storage::bitcask_backend::utils::get_field_names(table, &self.entity_graph_arc());
+        let shared_fn = crate::storage::bitcask_backend::utils::get_field_names(
+            table,
+            &self.entity_graph_arc(),
+        );
         let mut rows: Vec<Row> = Vec::new();
 
         self.engine

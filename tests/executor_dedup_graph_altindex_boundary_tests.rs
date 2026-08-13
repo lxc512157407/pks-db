@@ -238,9 +238,10 @@ fn dedup_find_top_k_one_returns_at_most_one() {
     assert_eq!(resp.status, "success");
     // 验证结果不超过 1 个
     if let Some(data_item) = resp.data.first()
-        && let Some(results) = data_item.get("results").and_then(|v| v.as_array()) {
-            assert!(results.len() <= 1, "top_k=1 应返回最多 1 个结果");
-        }
+        && let Some(results) = data_item.get("results").and_then(|v| v.as_array())
+    {
+        assert!(results.len() <= 1, "top_k=1 应返回最多 1 个结果");
+    }
 }
 
 /// 图索引不存在：应返回错误

@@ -104,9 +104,7 @@ impl EcPoint2 {
         let ya = U256::from_bytes_be(&bytes[65..97])?;
         let yb = U256::from_bytes_be(&bytes[97..129])?;
         // Fp 元素要求 v < p
-        if !xa.lt(&curve.p) || !xb.lt(&curve.p)
-            || !ya.lt(&curve.p) || !yb.lt(&curve.p)
-        {
+        if !xa.lt(&curve.p) || !xb.lt(&curve.p) || !ya.lt(&curve.p) || !yb.lt(&curve.p) {
             return Err(PksError::ValidationError(
                 "EcPoint2 坐标超出素数域范围".into(),
             ));

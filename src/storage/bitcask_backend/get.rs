@@ -15,14 +15,16 @@ impl BitcaskBackend {
         // Layer 5 缓存更新：优先检查 deleted_keys tombstone，避免 stale record_cache
         // 或并发 backfill_uids 在 delete 后复活已删 key。
         if let Some(deleted) = self.deleted_keys.read().get(table)
-            && deleted.contains(&key) {
-                return Ok(None);
-            }
+            && deleted.contains(&key)
+        {
+            return Ok(None);
+        }
 
         if let Some(table_cache) = self.record_cache.read().get(table)
-            && let Some(row) = table_cache.get(&key) {
-                return Ok(Some(row.clone()));
-            }
+            && let Some(row) = table_cache.get(&key)
+        {
+            return Ok(Some(row.clone()));
+        }
 
         let bytes = match self
             .engine

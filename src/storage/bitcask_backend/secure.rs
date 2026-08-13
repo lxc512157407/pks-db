@@ -13,7 +13,10 @@ impl BitcaskBackend {
     ///
     /// 顺序：compress(plain) → seal(compressed)。压缩作用在明文上，保证压缩率。
     pub(crate) fn seal_value_bytes(&self, data: &[u8]) -> PksResult<Vec<u8>> {
-        let to_seal = if self.compression_enabled.load(std::sync::atomic::Ordering::Acquire) {
+        let to_seal = if self
+            .compression_enabled
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             crate::storage::value_compress::compress(data)
         } else {
             data.to_vec()
@@ -37,9 +40,11 @@ impl BitcaskBackend {
                 .map(|provider| provider as &dyn crate::storage::secure_record::CryptoProvider),
             data,
         )?;
-        if self.compression_enabled.load(std::sync::atomic::Ordering::Acquire) {
-            Ok(crate::storage::value_compress::decompress(&decrypted)
-                .unwrap_or(decrypted))
+        if self
+            .compression_enabled
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            Ok(crate::storage::value_compress::decompress(&decrypted).unwrap_or(decrypted))
         } else {
             Ok(decrypted)
         }
@@ -82,10 +87,7 @@ mod hot_toggle_tests {
         // 关闭加密后新写入是明文
         backend.set_secure_provider(None);
         let sealed_off_again = backend.seal_value_bytes(plaintext).unwrap();
-        assert_eq!(
-            sealed_off_again, plaintext,
-            "关闭加密后新写入应为明文"
-        );
+        assert_eq!(sealed_off_again, plaintext, "关闭加密后新写入应为明文");
 
         // 关键：关闭加密后，旧密文需重新开启同一 provider 才能解密。
         // open_record 对 SecureRecord 密文（magic 匹配）要求 provider，
@@ -93,7 +95,10 @@ mod hot_toggle_tests {
         // 这意味着热切换关闭加密不会损坏明文数据，但旧密文需保持同一 provider 可用。
         backend.set_secure_provider(Some(provider_clone));
         let opened_old = backend.open_value_bytes(&sealed_on).unwrap();
-        assert_eq!(opened_old, plaintext, "重新启用同一 provider 后旧密文可解密");
+        assert_eq!(
+            opened_old, plaintext,
+            "重新启用同一 provider 后旧密文可解密"
+        );
     }
 
     /// 🟠-24：验证 StorageBackend trait 的 set_encryption/get_encryption_enabled
@@ -151,16 +156,15 @@ mod hot_toggle_tests {
         values_plain.insert("name".to_string(), serde_json::json!("alice"));
         backend.insert("test_enc_scan", 1, values_plain).unwrap();
 
-        let filters_plain = vec![(
-            "name".to_string(),
-            CompactValue::from("alice"),
-        )];
+        let filters_plain = vec![("name".to_string(), CompactValue::from("alice"))];
         let rows_plain = backend
             .scan_filtered_binary_impl("test_enc_scan", &filters_plain)
             .unwrap();
         // 如果无加密时 binary scan 本身就不工作（格式不兼容），跳过加密测试
         if rows_plain.is_empty() {
-            eprintln!("注意：无加密时 scan_filtered_binary_impl 也返回空，说明 binary 格式不兼容此场景，加密测试无意义");
+            eprintln!(
+                "注意：无加密时 scan_filtered_binary_impl 也返回空，说明 binary 格式不兼容此场景，加密测试无意义"
+            );
             return;
         }
 
@@ -174,10 +178,7 @@ mod hot_toggle_tests {
         backend.insert("test_enc_scan", 2, values2).unwrap();
 
         // scan_filtered_binary_impl 查 name=bob —— 修复前会返回空
-        let filters = vec![(
-            "name".to_string(),
-            CompactValue::from("bob"),
-        )];
+        let filters = vec![("name".to_string(), CompactValue::from("bob"))];
         let rows = backend
             .scan_filtered_binary_impl("test_enc_scan", &filters)
             .unwrap();
@@ -298,10 +299,7 @@ mod hot_toggle_tests {
 
         let small = b"hello world"; // 11 bytes, 远小于 128B 阈值
         let sealed = backend.seal_value_bytes(small).unwrap();
-        assert_eq!(
-            sealed, small,
-            "小数据不应压缩，原样透传"
-        );
+        assert_eq!(sealed, small, "小数据不应压缩，原样透传");
 
         let opened = backend.open_value_bytes(&sealed).unwrap();
         assert_eq!(opened, small);

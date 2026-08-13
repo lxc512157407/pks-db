@@ -130,7 +130,9 @@ fn insert_operation_is_audited_to_table() {
 
     let entries = db.query_audit_log(100, None);
     assert!(
-        entries.iter().any(|e| e.operation == "insert" && e.table == "users"),
+        entries
+            .iter()
+            .any(|e| e.operation == "insert" && e.table == "users"),
         "应能查到 insert users 的审计记录，实际 operations: {:?}",
         entries.iter().map(|e| &e.operation).collect::<Vec<_>>()
     );
@@ -144,7 +146,10 @@ fn audit_log_count_increments_after_insert() {
     db.execute(&dsqp_insert("t", 1)).expect("插入失败");
     wait_audit_flush();
     let after = db.audit_log_count();
-    assert!(after > before, "insert 后审计条数应递增（{before} → {after}）");
+    assert!(
+        after > before,
+        "insert 后审计条数应递增（{before} → {after}）"
+    );
 }
 
 #[test]
@@ -152,8 +157,10 @@ fn query_with_table_filter_isolates_audit_table() {
     let db = PksDb::open_memory().expect("打开内存数据库失败");
     ensure_test_table(&db, "users");
     ensure_test_table(&db, "orders");
-    db.execute(&dsqp_insert("users", 1)).expect("插入 users 失败");
-    db.execute(&dsqp_insert("orders", 1)).expect("插入 orders 失败");
+    db.execute(&dsqp_insert("users", 1))
+        .expect("插入 users 失败");
+    db.execute(&dsqp_insert("orders", 1))
+        .expect("插入 orders 失败");
     wait_audit_flush();
 
     let users_audit = db.query_audit_log(100, Some("users"));
@@ -184,10 +191,7 @@ fn delete_on_audit_log_is_rejected() {
         ..Default::default()
     };
     let resp = db.execute(&req);
-    assert!(
-        resp.is_err(),
-        "DELETE __audit_log 应被拒绝（不可变表保护）"
-    );
+    assert!(resp.is_err(), "DELETE __audit_log 应被拒绝（不可变表保护）");
 }
 
 #[test]
@@ -201,10 +205,7 @@ fn update_on_audit_log_is_rejected() {
         ..Default::default()
     };
     let resp = db.execute(&req);
-    assert!(
-        resp.is_err(),
-        "UPDATE __audit_log 应被拒绝（不可变表保护）"
-    );
+    assert!(resp.is_err(), "UPDATE __audit_log 应被拒绝（不可变表保护）");
 }
 
 #[test]

@@ -116,7 +116,8 @@ impl DsqpExecutor {
         // 4. 先校验所有行，再批量插入（🟠-18.9 修复：原子性）
         // 原实现逐行 insert_row，第 N 行类型不匹配时前 N-1 行已落盘——部分写入。
         // 改为先全部校验通过后统一写入。
-        let mut validated_rows: Vec<HashMap<String, ColumnValue>> = Vec::with_capacity(rows_data.len());
+        let mut validated_rows: Vec<HashMap<String, ColumnValue>> =
+            Vec::with_capacity(rows_data.len());
         for row_val in rows_data {
             match Self::build_validated_row(row_val, &col_type_map, &req.table) {
                 Ok(Some(row)) => validated_rows.push(row),
@@ -162,19 +163,20 @@ impl DsqpExecutor {
             let cv = Self::json_to_column_value(v);
             // 校验列类型是否匹配 schema 定义
             if let Some((expected_type, nullable)) = col_type_map.get(k)
-                && !Self::value_type_matches(&cv, expected_type, *nullable) {
-                    return Err(DsqpResponse {
-                        status: "error".into(),
-                        error: Some(format!(
-                            "列 {} 的类型不匹配: 期望 {:?}, 实际 {:?}",
-                            k, expected_type, cv
-                        )),
-                        error_code: Some(DsqpErrorCode::InvalidType),
-                        operation: "columnar_insert".into(),
-                        table: req_table.to_string(),
-                        ..Default::default()
-                    });
-                }
+                && !Self::value_type_matches(&cv, expected_type, *nullable)
+            {
+                return Err(DsqpResponse {
+                    status: "error".into(),
+                    error: Some(format!(
+                        "列 {} 的类型不匹配: 期望 {:?}, 实际 {:?}",
+                        k, expected_type, cv
+                    )),
+                    error_code: Some(DsqpErrorCode::InvalidType),
+                    operation: "columnar_insert".into(),
+                    table: req_table.to_string(),
+                    ..Default::default()
+                });
+            }
             row.insert(k.clone(), cv);
         }
         Ok(Some(row))

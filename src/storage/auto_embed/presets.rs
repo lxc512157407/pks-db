@@ -253,10 +253,7 @@ impl std::fmt::Debug for EmbedServiceConfig {
         // api_key/secret_key 仅显示是否已设置，不打印明文。
         f.debug_struct("EmbedServiceConfig")
             .field("provider", &self.provider)
-            .field(
-                "api_key",
-                &self.api_key.as_ref().map(|_| "<redacted>"),
-            )
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field(
                 "secret_key",
                 &self.secret_key.as_ref().map(|_| "<redacted>"),

@@ -259,7 +259,8 @@ impl RemoteProvider {
 
         // A-76 + A4：SSRF 防护——文本校验 + DNS 解析复检（堵 DNS rebinding）
         // 🟠-1：resolve_and_validate 返回解析地址，reqwest 场景暂未 pinning。
-        let _safe_addrs = crate::net_guard::resolve_and_validate(&self.config.endpoint).map_err(|e| e.to_string())?;
+        let _safe_addrs = crate::net_guard::resolve_and_validate(&self.config.endpoint)
+            .map_err(|e| e.to_string())?;
 
         let body = json!({
             "input": text,
@@ -315,9 +316,10 @@ impl EmbeddingProvider for RemoteProvider {
 
         // 检查缓存
         if let Ok(mut cache) = self.cache.lock()
-            && let Some(cached) = cache.get(hash) {
-                return Ok(cached);
-            }
+            && let Some(cached) = cache.get(hash)
+        {
+            return Ok(cached);
+        }
 
         // 实际 HTTP 调用（需要 remote-embed feature）
         #[cfg(feature = "remote-embed")]

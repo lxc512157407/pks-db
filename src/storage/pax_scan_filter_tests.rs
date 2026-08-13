@@ -342,11 +342,7 @@ fn scan_filtered_projected_logical_path() {
     // 逻辑路径被触发 → 返回的行应正确投影裁列
     assert!(!rows.is_empty(), "逻辑路径应返回行");
     for row in &rows {
-        assert_eq!(
-            row.field_names.len(),
-            1,
-            "逻辑路径输出也应投影裁列为 1 列"
-        );
+        assert_eq!(row.field_names.len(), 1, "逻辑路径输出也应投影裁列为 1 列");
         assert_eq!(row.field_names[0], "name");
         assert_eq!(row.values.len(), 1);
     }
@@ -386,11 +382,7 @@ fn scan_filtered_projected_empty_fields_fallback() {
     // 空投影 → 退化为全列 scan_filtered
     assert!(!rows.is_empty());
     for row in &rows {
-        assert_eq!(
-            row.field_names.len(),
-            4,
-            "空投影退化为全列应返回 4 列"
-        );
+        assert_eq!(row.field_names.len(), 4, "空投影退化为全列应返回 4 列");
     }
 }
 

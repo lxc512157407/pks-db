@@ -30,11 +30,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::shard_router::{
-    build_load_aware_shard_map, AffinityGroup, ShardConfig, ShardId,
-    ShardMap, ShardRouter,
-};
 use super::remote_backend::NodeRpcClient;
+use super::shard_router::{
+    AffinityGroup, ShardConfig, ShardId, ShardMap, ShardRouter, build_load_aware_shard_map,
+};
 use super::types::{ClusterConfig, NodeId};
 use crate::error::{PksError, PksResult};
 use crate::storage::pks_backend::Row;
@@ -119,7 +118,14 @@ impl ShardManager {
             )));
         }
         // split 不读负载（纯分裂，Leader 分布应保持稳定）
-        Self::build_migration_plan(router, new_count, cluster, affinity_groups, tables, &HashMap::new())
+        Self::build_migration_plan(
+            router,
+            new_count,
+            cluster,
+            affinity_groups,
+            tables,
+            &HashMap::new(),
+        )
     }
 
     /// 计算合并计划：将 shard_count 减半
@@ -141,7 +147,14 @@ impl ShardManager {
 
         let new_count = old_count / 2;
         // merge 不读负载（纯合并，Leader 分布应保持稳定）
-        Self::build_migration_plan(router, new_count, cluster, affinity_groups, tables, &HashMap::new())
+        Self::build_migration_plan(
+            router,
+            new_count,
+            cluster,
+            affinity_groups,
+            tables,
+            &HashMap::new(),
+        )
     }
 
     /// 计算手动重平衡计划：调整到指定 shard_count。
@@ -391,7 +404,14 @@ impl MigrationExecutor {
         // Phase 2: 基于快照执行迁移（写入不再影响扫描结果）
         for (table, old_leader, rows) in snapshots {
             for row in rows {
-                self.migrate_row(&table, old_leader, row, &new_router, &mut report, MAX_ERRORS);
+                self.migrate_row(
+                    &table,
+                    old_leader,
+                    row,
+                    &new_router,
+                    &mut report,
+                    MAX_ERRORS,
+                );
             }
         }
 
@@ -480,10 +500,9 @@ impl MigrationExecutor {
             None => {
                 report.rows_failed += 1;
                 if report.errors.len() < max_errors {
-                    report.errors.push(format!(
-                        "table={}, key={}: 新路由计算失败",
-                        table, row.key
-                    ));
+                    report
+                        .errors
+                        .push(format!("table={}, key={}: 新路由计算失败", table, row.key));
                 }
                 return;
             }
@@ -496,7 +515,10 @@ impl MigrationExecutor {
             return;
         }
 
-        match self.rpc.remote_insert(new_leader, table, row.key, &row.values) {
+        match self
+            .rpc
+            .remote_insert(new_leader, table, row.key, &row.values)
+        {
             Ok(()) => {
                 if let Err(e) = self.rpc.remote_delete(old_leader, table, row.key) {
                     tracing::warn!(
@@ -523,10 +545,12 @@ impl MigrationExecutor {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::remote_backend::InMemoryRpc;
-    use super::super::shard_router::{ShardConfig, ShardPlacement, ShardRouter, build_default_shard_map};
+    use super::super::shard_router::{
+        ShardConfig, ShardPlacement, ShardRouter, build_default_shard_map,
+    };
     use super::super::types::{NodeAddr, NodeId};
+    use super::*;
     use crate::entity::EntityDef;
     use crate::error::PksResult;
     use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
@@ -572,12 +596,7 @@ mod tests {
             self.data.lock().remove(table);
             Ok(())
         }
-        fn insert_binary(
-            &self,
-            table: &str,
-            key: i64,
-            values: &[CompactValue],
-        ) -> PksResult<()> {
+        fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
             self.data
                 .lock()
                 .entry(table.to_string())
@@ -600,12 +619,7 @@ mod tests {
                 Ok(None)
             }
         }
-        fn update_binary(
-            &self,
-            table: &str,
-            key: i64,
-            updates: &[CompactValue],
-        ) -> PksResult<()> {
+        fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
             self.insert_binary(table, key, updates)
         }
         fn update(
@@ -614,8 +628,7 @@ mod tests {
             key: i64,
             values: HashMap<String, serde_json::Value>,
         ) -> PksResult<()> {
-            let compact: Vec<CompactValue> =
-                values.values().map(|v| v.clone().into()).collect();
+            let compact: Vec<CompactValue> = values.values().map(|v| v.clone().into()).collect();
             self.insert_binary(table, key, &compact)
         }
         fn update_atomic(
@@ -627,10 +640,7 @@ mod tests {
             self.update(table, key, data.clone())
         }
         fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
-            self.data
-                .lock()
-                .get_mut(table)
-                .map(|t| t.remove(&key));
+            self.data.lock().get_mut(table).map(|t| t.remove(&key));
             Ok(())
         }
         fn scan_raw(&self, _: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
@@ -688,10 +698,7 @@ mod tests {
         fn flush(&self) -> PksResult<()> {
             Ok(())
         }
-        fn begin(
-            &self,
-            _: &str,
-        ) -> PksResult<crate::storage::pks_backend::Transaction> {
+        fn begin(&self, _: &str) -> PksResult<crate::storage::pks_backend::Transaction> {
             Ok(crate::storage::pks_backend::Transaction {
                 txn_id: String::new(),
                 status: crate::storage::pks_backend::TransactionStatus::Active,
@@ -715,13 +722,7 @@ mod tests {
         let shard_map = build_default_shard_map(4, &cluster.nodes, 3);
         let router = ShardRouter::new(config, shard_map, Vec::new());
 
-        let plan = ShardManager::plan_split(
-            &router,
-            &cluster,
-            &[],
-            &["users".into()],
-        )
-        .unwrap();
+        let plan = ShardManager::plan_split(&router, &cluster, &[], &["users".into()]).unwrap();
 
         assert_eq!(plan.new_config.shard_count, 8);
         assert!(!plan.new_map.placements.is_empty());
@@ -737,13 +738,7 @@ mod tests {
         let shard_map = build_default_shard_map(8, &cluster.nodes, 3);
         let router = ShardRouter::new(config, shard_map, Vec::new());
 
-        let plan = ShardManager::plan_merge(
-            &router,
-            &cluster,
-            &[],
-            &["users".into()],
-        )
-        .unwrap();
+        let plan = ShardManager::plan_merge(&router, &cluster, &[], &["users".into()]).unwrap();
 
         assert_eq!(plan.new_config.shard_count, 4);
     }
@@ -758,12 +753,7 @@ mod tests {
         let shard_map = build_default_shard_map(1, &cluster.nodes, 1);
         let router = ShardRouter::new(config, shard_map, Vec::new());
 
-        let result = ShardManager::plan_merge(
-            &router,
-            &cluster,
-            &[],
-            &["users".into()],
-        );
+        let result = ShardManager::plan_merge(&router, &cluster, &[], &["users".into()]);
 
         assert!(result.is_err());
     }
@@ -795,13 +785,9 @@ mod tests {
         let shard_map = build_default_shard_map(4, &cluster.nodes, 3);
         let router = ShardRouter::new(config, shard_map, Vec::new());
 
-        let plan = ShardManager::plan_split(
-            &router,
-            &cluster,
-            &[],
-            &["users".into(), "orders".into()],
-        )
-        .unwrap();
+        let plan =
+            ShardManager::plan_split(&router, &cluster, &[], &["users".into(), "orders".into()])
+                .unwrap();
 
         // shard_count 翻倍后，大部分 key 的分片会变化
         assert!(plan.needs_migration());
@@ -857,7 +843,9 @@ mod tests {
     // ────────────────────────────────────────────────────────────────────────────
 
     /// 构建 3 节点测试环境：每节点独立 FullRowStorage + InMemoryRpc
-    fn build_test_env(shard_count: u32) -> (
+    fn build_test_env(
+        shard_count: u32,
+    ) -> (
         ClusterConfig,
         Arc<ShardRouter>,
         Arc<dyn NodeRpcClient>,
@@ -885,16 +873,9 @@ mod tests {
     }
 
     /// 按 shard 路由将数据预先插入到正确的 Leader 节点
-    fn populate_data(
-        router: &ShardRouter,
-        rpc: &dyn NodeRpcClient,
-        table: &str,
-        keys: &[i64],
-    ) {
+    fn populate_data(router: &ShardRouter, rpc: &dyn NodeRpcClient, table: &str, keys: &[i64]) {
         for &key in keys {
-            let (_shard, leader) = router
-                .route(table, key)
-                .expect("路由失败");
+            let (_shard, leader) = router.route(table, key).expect("路由失败");
             rpc.remote_insert(leader, table, key, &[CompactValue::I64(key * 10)])
                 .expect("插入失败");
         }
@@ -917,12 +898,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("key={} 远程读取失败: {}", key, e));
             if let Some(row) = row {
                 assert_eq!(row.key, key, "key 不匹配");
-                assert_eq!(
-                    row.values.len(),
-                    1,
-                    "key={} 值数量应为 1",
-                    key
-                );
+                assert_eq!(row.values.len(), 1, "key={} 值数量应为 1", key);
                 match &row.values[0] {
                     CompactValue::I64(v) => {
                         assert_eq!(*v, key * 10, "key={} 值不匹配", key);
@@ -963,11 +939,12 @@ mod tests {
             "split report: scanned={}, migrated={}, skipped={}, failed={}",
             report.rows_scanned, report.rows_migrated, report.rows_skipped, report.rows_failed
         );
-        assert_eq!(report.rows_failed, 0, "不应有迁移失败的行: {:?}", report.errors);
         assert_eq!(
-            report.rows_scanned, 200,
-            "应扫描所有 200 行"
+            report.rows_failed, 0,
+            "不应有迁移失败的行: {:?}",
+            report.errors
         );
+        assert_eq!(report.rows_scanned, 200, "应扫描所有 200 行");
 
         // 切换元数据
         ShardManager::apply(&router, &plan);
@@ -995,7 +972,11 @@ mod tests {
         // 执行迁移
         let executor = MigrationExecutor::from_router(rpc.clone(), router.clone());
         let report = executor.execute(&plan).expect("迁移执行失败");
-        assert_eq!(report.rows_failed, 0, "合并迁移不应有失败: {:?}", report.errors);
+        assert_eq!(
+            report.rows_failed, 0,
+            "合并迁移不应有失败: {:?}",
+            report.errors
+        );
 
         // 切换元数据
         ShardManager::apply(&router, &plan);
@@ -1061,10 +1042,7 @@ mod tests {
 
         // 迁移后检查：每个 key 只应存在于一处（无重复）
         // 统计所有节点上该 table 的 key 总数
-        let total_count: u64 = storages
-            .iter()
-            .map(|s| s.count(table).unwrap_or(0))
-            .sum();
+        let total_count: u64 = storages.iter().map(|s| s.count(table).unwrap_or(0)).sum();
         assert_eq!(total_count, 100, "迁移后总行数应为 100（无重复无丢失）");
     }
 

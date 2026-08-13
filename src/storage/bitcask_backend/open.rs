@@ -56,8 +56,7 @@ pub struct BitcaskBackend {
     /// W7: 简化 MVCC 时间戳预言机（事务 begin/commit/rollback 时调用）。
     /// Arc 共享：同一实例也供后台 GC 闭包查询 active_count（🟠-1 修复），保证 GC
     /// 在有活跃事务时不压缩（compact 会破坏快照可见性）。
-    pub(crate) timestamp_oracle:
-        std::sync::Arc<crate::storage::pks_backend::TimestampOracle>,
+    pub(crate) timestamp_oracle: std::sync::Arc<crate::storage::pks_backend::TimestampOracle>,
     /// Plan 3 S3.2：update_binary 新旧值相同跳过 insert 的累计次数（测试观测用）
     pub(crate) noop_skip_count: AtomicU64,
     /// P4.R1：实例级 entity 注册表（替代全局 ENTITY_GRAPH，消除跨实例污染）
@@ -316,9 +315,7 @@ impl BitcaskBackend {
             if indexed.is_empty() {
                 match self.engine.create_namespace(table) {
                     Ok(()) => {}
-                    Err(crate::storage::bitcask::engine::EngineError::NamespaceExists(
-                        _,
-                    )) => {
+                    Err(crate::storage::bitcask::engine::EngineError::NamespaceExists(_)) => {
                         // 并发或恢复场景：namespace 已被 recover_runtime_state / 其他线程创建，
                         // 直接使用即可，不返回错误。
                     }
@@ -327,9 +324,7 @@ impl BitcaskBackend {
             } else {
                 match self.engine.create_namespace_with_index(table, &indexed) {
                     Ok(()) => {}
-                    Err(crate::storage::bitcask::engine::EngineError::NamespaceExists(
-                        _,
-                    )) => {
+                    Err(crate::storage::bitcask::engine::EngineError::NamespaceExists(_)) => {
                         // 并发或恢复场景：namespace 已存在，直接使用。
                     }
                     Err(e) => return Err(PksError::StorageError(e.to_string())),
@@ -338,17 +333,20 @@ impl BitcaskBackend {
 
             if let Some(ent) = self.entity_graph_arc().get(table) {
                 if let Some(pk) = ent.primary_key()
-                    && pk.field_type == entity::FieldType::I64 {
-                        let cap = 65536;
-                        let _ = self.engine.enable_direct_index(table, cap);
-                    }
+                    && pk.field_type == entity::FieldType::I64
+                {
+                    let cap = 65536;
+                    let _ = self.engine.enable_direct_index(table, cap);
+                }
                 // 🟠-22：注册完整字段名+类型列表，供 append 路径解码 V2/V3 格式更新 ZoneMap
                 if let Ok(ns_id) = self.engine.namespace_id(table) {
                     let field_names: Vec<String> =
                         ent.fields.iter().map(|f| f.name.clone()).collect();
                     let field_types: Vec<crate::entity::FieldType> =
                         ent.fields.iter().map(|f| f.field_type.clone()).collect();
-                    self.engine.regions.register_ns_schema(ns_id, field_names, field_types);
+                    self.engine
+                        .regions
+                        .register_ns_schema(ns_id, field_names, field_types);
                 }
             }
         }

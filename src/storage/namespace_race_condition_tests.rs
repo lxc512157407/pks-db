@@ -23,12 +23,17 @@ fn test_bug_create_namespace_race_condition() {
     let namespace_name = "test_namespace_race";
 
     // 启动多个线程同时创建相同的命名空间
-    let handles: Vec<_> = (0..10).map(|_| {
-        let engine = Arc::clone(&engine);
-        thread::spawn(move || {
-            engine.create_namespace_with_index(namespace_name, &["field1".to_string(), "field2".to_string()])
+    let handles: Vec<_> = (0..10)
+        .map(|_| {
+            let engine = Arc::clone(&engine);
+            thread::spawn(move || {
+                engine.create_namespace_with_index(
+                    namespace_name,
+                    &["field1".to_string(), "field2".to_string()],
+                )
+            })
         })
-    }).collect();
+        .collect();
 
     // 等待所有线程完成
     let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
@@ -61,7 +66,10 @@ fn test_bug_double_write_lock_performance() {
     println!("创建100个命名空间耗时: {:?}", duration);
 
     // 性能检查：100个命名空间创建应该在合理时间内完成
-    assert!(duration.as_millis() < 5000, "命名空间创建性能过慢，可能存在锁问题");
+    assert!(
+        duration.as_millis() < 5000,
+        "命名空间创建性能过慢，可能存在锁问题"
+    );
 }
 
 #[test]
@@ -80,7 +88,8 @@ fn test_bug_namespace_id_exhaustion_safety() {
     }
 
     // 验证在ID耗尽附近的行为
-    let successful_after_max = results.iter()
+    let successful_after_max = results
+        .iter()
         .filter(|(i, _)| *i > (u16::MAX as usize))
         .filter(|(_, success)| *success)
         .count();
@@ -92,8 +101,11 @@ fn test_bug_namespace_id_exhaustion_safety() {
     println!("总命名空间数: {}", namespace_names.len());
 
     // 验证没有重复的命名空间
-    assert_eq!(namespace_names.len(), results.iter().filter(|(_, s)| *s).count(),
-              "不应该有重复的命名空间ID");
+    assert_eq!(
+        namespace_names.len(),
+        results.iter().filter(|(_, s)| *s).count(),
+        "不应该有重复的命名空间ID"
+    );
 }
 
 #[test]
@@ -103,27 +115,32 @@ fn test_bug_concurrent_namespace_operations() {
     let engine = Arc::new(PksEngine::open_memory().unwrap());
 
     // 并发创建和查询命名空间
-    let handles: Vec<_> = (0..20).map(|i| {
-        let engine = Arc::clone(&engine);
-        thread::spawn(move || {
-            let name = format!("ns_{}", i);
+    let handles: Vec<_> = (0..20)
+        .map(|i| {
+            let engine = Arc::clone(&engine);
+            thread::spawn(move || {
+                let name = format!("ns_{}", i);
 
-            // 创建命名空间
-            if engine.create_namespace(&name).is_ok() {
-                // 立即查询
-                if engine.namespace_id(&name).is_ok() {
-                    // 获取命名空间名称
-                    if engine.namespace_name(engine.namespace_id(&name).unwrap()).is_ok() {
-                        // 成功完成所有操作
+                // 创建命名空间
+                if engine.create_namespace(&name).is_ok() {
+                    // 立即查询
+                    if engine.namespace_id(&name).is_ok() {
+                        // 获取命名空间名称
+                        if engine
+                            .namespace_name(engine.namespace_id(&name).unwrap())
+                            .is_ok()
+                        {
+                            // 成功完成所有操作
+                        }
                     }
                 }
-            }
 
-            // 查询所有命名空间
-            let names = engine.namespace_names();
-            names.len()
+                // 查询所有命名空间
+                let names = engine.namespace_names();
+                names.len()
+            })
         })
-    }).collect();
+        .collect();
 
     let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
     let total_names: usize = results.iter().sum();
@@ -156,11 +173,16 @@ fn test_bug_namespace_name_collision_after_id_wrap() {
     assert!(!all_names.is_empty(), "应该有至少一个命名空间");
 
     // 验证没有名称冲突导致的ID覆盖
-    let unique_ids: std::collections::HashSet<_> = all_names.iter()
+    let unique_ids: std::collections::HashSet<_> = all_names
+        .iter()
         .filter_map(|name| engine.namespace_id(name).ok())
         .collect();
 
-    assert_eq!(unique_ids.len(), all_names.len(), "每个命名空间应该有唯一的ID");
+    assert_eq!(
+        unique_ids.len(),
+        all_names.len(),
+        "每个命名空间应该有唯一的ID"
+    );
 }
 
 #[test]
@@ -202,13 +224,13 @@ fn test_bug_concurrent_indexed_field_creation() {
     ];
 
     // 多个线程同时创建带索引的命名空间
-    let handles: Vec<_> = (0..5).map(|_| {
-        let engine = Arc::clone(&engine);
-        let fields = fields.clone();
-        thread::spawn(move || {
-            engine.create_namespace_with_index(namespace_name, &fields)
+    let handles: Vec<_> = (0..5)
+        .map(|_| {
+            let engine = Arc::clone(&engine);
+            let fields = fields.clone();
+            thread::spawn(move || engine.create_namespace_with_index(namespace_name, &fields))
         })
-    }).collect();
+        .collect();
 
     let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
 
@@ -216,7 +238,10 @@ fn test_bug_concurrent_indexed_field_creation() {
     println!("并发创建索引命名空间结果: {} 成功", successful);
 
     // 验证只有一个成功（由于竞态条件，可能都失败）
-    assert!(successful <= 1, "应该最多只有一个线程成功创建带索引的命名空间");
+    assert!(
+        successful <= 1,
+        "应该最多只有一个线程成功创建带索引的命名空间"
+    );
 
     // 验证命名空间确实被创建了
     let namespace_exists = engine.namespace_id(namespace_name).is_ok();

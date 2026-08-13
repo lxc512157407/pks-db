@@ -1,5 +1,5 @@
 use crate::storage::bitcask::field_index::FieldIndexManager;
-use crate::storage::bitcask::index::{hash_key, DirectIndex, PartitionedIndex};
+use crate::storage::bitcask::index::{DirectIndex, PartitionedIndex, hash_key};
 use parking_lot::RwLock;
 use std::collections::HashSet;
 use std::sync::atomic::AtomicU64;
@@ -68,10 +68,7 @@ impl ShardedKeySet {
 
     /// 返回 key 总数
     pub(crate) fn len(&self) -> usize {
-        self.shards
-            .iter()
-            .map(|s| s.read().len())
-            .sum()
+        self.shards.iter().map(|s| s.read().len()).sum()
     }
 
     /// 批量插入（按分片分组，每分片只加一次写锁）

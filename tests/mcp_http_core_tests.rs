@@ -49,12 +49,11 @@ fn build_test_request(
 
     if let Some(body_str) = body {
         req_builder = req_builder.header("Content-Type", "application/json");
-        
+
         req_builder
             .body(Full::new(Bytes::from(body_str.to_string())))
             .unwrap()
     } else {
-        
         req_builder.body(Full::new(Bytes::new())).unwrap()
     }
 }
@@ -72,10 +71,7 @@ where
     let sessions = std::sync::Arc::new(SessionManager::new());
 
     let limiter = pks_db::protocol::RateLimiter::new(pks_db::protocol::RateLimitConfig::default());
-    let auth_sessions = std::sync::Arc::new(pks_db::auth::session::SessionStore::new(
-        3600,
-        100,
-    ));
+    let auth_sessions = std::sync::Arc::new(pks_db::auth::session::SessionStore::new(3600, 100));
     // Sm9AuthRef 是 pub(super) 类型别名，测试中直接用 None 字面量匹配
     #[cfg(feature = "crypto-gm")]
     let sm9_auth: Option<std::sync::Arc<pks_db::auth::Sm9Authenticator>> = None;
@@ -83,14 +79,25 @@ where
     let sm9_auth: Option<()> = None;
 
     let response = pks_db::mcp::http::handle_request(
-        req, &server, &sessions, api_key, &limiter, "127.0.0.1", &auth_sessions, &sm9_auth,
+        req,
+        &server,
+        &sessions,
+        api_key,
+        &limiter,
+        "127.0.0.1",
+        &auth_sessions,
+        &sm9_auth,
     )
     .await
     .expect("handle_request should succeed in test");
 
     let status = response.status();
     let body = response.into_body();
-    let body_bytes = body.collect().await.expect("body collect should succeed in test").to_bytes();
+    let body_bytes = body
+        .collect()
+        .await
+        .expect("body collect should succeed in test")
+        .to_bytes();
     let body_json: serde_json::Value =
         serde_json::from_slice(&body_bytes).unwrap_or(json!({"parse_error": true}));
 

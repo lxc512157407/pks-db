@@ -138,7 +138,8 @@ impl PksEngine {
             let value_len_buf = self
                 .regions
                 .read_at(payload_offset + value_len_offset as u64, 4)?;
-            let value_len = u32::from_le_bytes(value_len_buf.as_slice().try_into().unwrap()) as usize;
+            let value_len =
+                u32::from_le_bytes(value_len_buf.as_slice().try_into().unwrap()) as usize;
             payload_offset + value_len_offset as u64 + 4 + value_len as u64
         };
         let buf = self.regions.read_at(expires_at_offset, 8)?;
@@ -217,9 +218,10 @@ impl PksEngine {
         if let Some(value) = result {
             // 🟡-18.43 TTL check
             if let Some((record_type, key_len)) = ttl_meta
-                && !self.check_not_expired(payload_offset, key_len, record_type, expected_ns)? {
-                    return Ok(None);
-                }
+                && !self.check_not_expired(payload_offset, key_len, record_type, expected_ns)?
+            {
+                return Ok(None);
+            }
             return Ok(value);
         }
         self.read_value_fallback(payload_offset, header_size, expected_ns)

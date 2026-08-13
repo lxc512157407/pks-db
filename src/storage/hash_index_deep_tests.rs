@@ -161,11 +161,13 @@ fn hash_key_avalanche_effect() {
 #[test]
 fn hash_key_similar_strings_different_hashes() {
     // 相似的字符串应产生不同的哈希
-    let keys = [b"hello".to_vec(),
+    let keys = [
+        b"hello".to_vec(),
         b"hellp".to_vec(),
         b"hellq".to_vec(),
         b"iello".to_vec(),
-        b"hallo".to_vec()];
+        b"hallo".to_vec(),
+    ];
 
     let hashes: Vec<u64> = keys.iter().map(|k| hash_key(k)).collect();
     let mut unique = std::collections::HashSet::new();
@@ -177,9 +179,11 @@ fn hash_key_similar_strings_different_hashes() {
 
 #[test]
 fn hash_key_unicode_strings() {
-    let keys = ["你好".as_bytes().to_vec(),
+    let keys = [
+        "你好".as_bytes().to_vec(),
         "世界".as_bytes().to_vec(),
-        "你好世界".as_bytes().to_vec()];
+        "你好世界".as_bytes().to_vec(),
+    ];
 
     let hashes: Vec<u64> = keys.iter().map(|k| hash_key(k)).collect();
     let mut unique = std::collections::HashSet::new();

@@ -240,7 +240,11 @@ fn crack_threshold_blocks_crack_on_small_dataset() {
         idx.insert(i, vec![i as f32; 4]);
     }
     let _ = idx.search(&[0.0; 4], 3);
-    assert_eq!(idx.num_partitions(), 1, "向量数 10 < crack_threshold 100，不应裂开");
+    assert_eq!(
+        idx.num_partitions(),
+        1,
+        "向量数 10 < crack_threshold 100，不应裂开"
+    );
     assert_eq!(idx.query_count(), 1);
 }
 

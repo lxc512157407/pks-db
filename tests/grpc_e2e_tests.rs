@@ -18,11 +18,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pks_db::distributed::grpc_transport::{CoordinatorRpcHandler, GrpcTransport, RaftGrpcServer};
+use pks_db::distributed::hlc::HlcClock;
 use pks_db::distributed::replication::ReplicationCoordinator;
 use pks_db::distributed::state_machine::PksDbStateMachine;
 use pks_db::distributed::transport::{AppendEntriesRequest, ReplicationTransport};
 use pks_db::distributed::types::{ClusterConfig, NodeAddr, NodeId, ReplicationConfig};
-use pks_db::distributed::hlc::HlcClock;
 use pks_db::storage::pks_backend::StorageBackend;
 
 /// 找一个空闲端口（bind 后立即释放，有 TOCTOU 风险但测试场景够用）
@@ -33,8 +33,7 @@ fn free_port() -> u16 {
 
 /// 构造一个 ReplicationCoordinator（Follower 角色），用内存 PaxBackend 做 storage
 fn make_coordinator(config: ClusterConfig) -> Arc<ReplicationCoordinator> {
-    let transport = Arc::new(GrpcTransport::new(&config))
-        as Arc<dyn ReplicationTransport>;
+    let transport = Arc::new(GrpcTransport::new(&config)) as Arc<dyn ReplicationTransport>;
     let storage: Arc<dyn StorageBackend> =
         Arc::new(pks_db::storage::pax_backend::PaxBackend::new());
     let sm = Arc::new(PksDbStateMachine::new(storage));
@@ -262,24 +261,51 @@ fn grpc_full_cluster_replication_cycle() {
     let addr3: SocketAddr = format!("127.0.0.1:{}", port3).parse().unwrap();
 
     let nodes = vec![
-        NodeAddr { id: NodeId::new(1), rpc_addr: "127.0.0.1:18001".parse().unwrap(), internal_addr: Some("127.0.0.1:18002".parse().unwrap()), rack_id: None },
-        NodeAddr { id: NodeId::new(2), rpc_addr: addr2, internal_addr: Some(addr2), rack_id: None },
-        NodeAddr { id: NodeId::new(3), rpc_addr: addr3, internal_addr: Some(addr3), rack_id: None },
+        NodeAddr {
+            id: NodeId::new(1),
+            rpc_addr: "127.0.0.1:18001".parse().unwrap(),
+            internal_addr: Some("127.0.0.1:18002".parse().unwrap()),
+            rack_id: None,
+        },
+        NodeAddr {
+            id: NodeId::new(2),
+            rpc_addr: addr2,
+            internal_addr: Some(addr2),
+            rack_id: None,
+        },
+        NodeAddr {
+            id: NodeId::new(3),
+            rpc_addr: addr3,
+            internal_addr: Some(addr3),
+            rack_id: None,
+        },
     ];
 
     let leader_config = ClusterConfig {
         local_id: NodeId::new(1),
         nodes: nodes.clone(),
-        replication: ReplicationConfig { node_count: 3, single_node: false, ..Default::default() },
+        replication: ReplicationConfig {
+            node_count: 3,
+            single_node: false,
+            ..Default::default()
+        },
     };
 
     // Follower 2 coordinator + gRPC server
-    let f2_config = ClusterConfig { local_id: NodeId::new(2), nodes: nodes.clone(), replication: leader_config.replication.clone() };
+    let f2_config = ClusterConfig {
+        local_id: NodeId::new(2),
+        nodes: nodes.clone(),
+        replication: leader_config.replication.clone(),
+    };
     let f2_coord = make_coordinator(f2_config);
     start_raft_server(f2_coord.clone(), addr2);
 
     // Follower 3 coordinator + gRPC server
-    let f3_config = ClusterConfig { local_id: NodeId::new(3), nodes: nodes.clone(), replication: leader_config.replication.clone() };
+    let f3_config = ClusterConfig {
+        local_id: NodeId::new(3),
+        nodes: nodes.clone(),
+        replication: leader_config.replication.clone(),
+    };
     let f3_coord = make_coordinator(f3_config);
     start_raft_server(f3_coord.clone(), addr3);
 
@@ -289,23 +315,50 @@ fn grpc_full_cluster_replication_cycle() {
     leader_coord.become_leader(1);
 
     // 构造一条真实 WalEntry（INSERT 表 t1 key=42）
-    let wal_entry = WalEntry::new(WalLsn::new(0), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, "t1".into(), 42, vec![1, 2, 3]);
+    let wal_entry = WalEntry::new(
+        WalLsn::new(0),
+        TxnId::new(0),
+        WalLsn::new(0),
+        WalOpType::Insert,
+        "t1".into(),
+        42,
+        vec![1, 2, 3],
+    );
 
     // Leader 通过 replicate_batch 复制到 Follower（走真实 gRPC 网络）
-    let result = leader_coord.replicate_batch(vec![wal_entry], pks_db::distributed::types::AckLevel::Majority);
+    let result = leader_coord.replicate_batch(
+        vec![wal_entry],
+        pks_db::distributed::types::AckLevel::Majority,
+    );
 
-    assert!(result.is_ok(), "3 节点 replicate_batch 应成功（Majority），实际: {:?}", result);
+    assert!(
+        result.is_ok(),
+        "3 节点 replicate_batch 应成功（Majority），实际: {:?}",
+        result
+    );
 
     // 给 Follower apply 一点时间（gRPC 异步处理）
     std::thread::sleep(Duration::from_millis(200));
 
     // 验证 Leader commit_index 推进了（majority 达成）
     let leader_commit = leader_coord.commit_index();
-    assert!(leader_commit > 0, "Leader commit_index 应推进（majority 达成），实际: {}", leader_commit);
+    assert!(
+        leader_commit > 0,
+        "Leader commit_index 应推进（majority 达成），实际: {}",
+        leader_commit
+    );
 
     // 验证 Follower 2 的 commit_index 也推进了（Leader 的 heartbeat 携带 leader_commit）
     let f2_commit = f2_coord.commit_index();
-    assert!(f2_commit > 0, "Follower 2 commit_index 应推进（收到 leader_commit），实际: {}", f2_commit);
+    assert!(
+        f2_commit > 0,
+        "Follower 2 commit_index 应推进（收到 leader_commit），实际: {}",
+        f2_commit
+    );
 
-    tracing::info!("D1 全链路测试通过: Leader commit={}, Follower2 commit={}", leader_commit, f2_commit);
+    tracing::info!(
+        "D1 全链路测试通过: Leader commit={}, Follower2 commit={}",
+        leader_commit,
+        f2_commit
+    );
 }

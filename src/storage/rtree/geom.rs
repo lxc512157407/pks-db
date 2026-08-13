@@ -104,24 +104,15 @@ impl Mbr {
     /// self 是否包含某点
     #[inline]
     pub fn contains_point(&self, p: [f32; 2]) -> bool {
-        p[0] >= self.min[0]
-            && p[0] <= self.max[0]
-            && p[1] >= self.min[1]
-            && p[1] <= self.max[1]
+        p[0] >= self.min[0] && p[0] <= self.max[0] && p[1] >= self.min[1] && p[1] <= self.max[1]
     }
 
     /// 合并两 MBR（取外并，生成包含两者的最小 MBR）
     #[inline]
     pub fn union(&self, other: &Mbr) -> Mbr {
         Mbr {
-            min: [
-                self.min[0].min(other.min[0]),
-                self.min[1].min(other.min[1]),
-            ],
-            max: [
-                self.max[0].max(other.max[0]),
-                self.max[1].max(other.max[1]),
-            ],
+            min: [self.min[0].min(other.min[0]), self.min[1].min(other.min[1])],
+            max: [self.max[0].max(other.max[0]), self.max[1].max(other.max[1])],
         }
     }
 
@@ -137,15 +128,9 @@ impl Mbr {
     /// overlap enlargement — R* 非叶节点选择关键指标
     /// 计算 self 与 siblings 的 overlap 在加入 other 前后的差值
     pub fn overlap_enlargement(&self, other: &Mbr, siblings: &[Mbr]) -> f32 {
-        let before: f32 = siblings
-            .iter()
-            .map(|s| self.overlap_area(s))
-            .sum();
+        let before: f32 = siblings.iter().map(|s| self.overlap_area(s)).sum();
         let after_mbr = self.union(other);
-        let after: f32 = siblings
-            .iter()
-            .map(|s| after_mbr.overlap_area(s))
-            .sum();
+        let after: f32 = siblings.iter().map(|s| after_mbr.overlap_area(s)).sum();
         after - before
     }
 

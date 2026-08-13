@@ -4,9 +4,9 @@
 //! 唯一变量是引擎（Bitcask vs PAX），验证两个批量优化路径都生效。
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pax_backend::PaxBackend;
 use pks_db::storage::pax_backend::TypedColumnSlice;
-use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 use std::time::Instant;
 
@@ -55,7 +55,10 @@ fn make_rows() -> Vec<(i64, Vec<CompactValue>)> {
 }
 
 /// 通用批量插入测试——对任意 StorageBackend 跑相同逻辑
-fn bench_batch_insert<B: StorageBackend>(db: &B, rows: &[(i64, Vec<CompactValue>)]) -> std::time::Duration {
+fn bench_batch_insert<B: StorageBackend>(
+    db: &B,
+    rows: &[(i64, Vec<CompactValue>)],
+) -> std::time::Duration {
     let refs: Vec<(i64, &[CompactValue])> = rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
     let start = Instant::now();
     db.insert_many_binary("bench", &refs).expect("批量插入失败");
@@ -74,7 +77,11 @@ fn pax_batch_insert_100k_completes_fast() {
     // 验证数据正确性：抽点查几个 key
     for key in [0, 42, 999, 50_000, 99_999] {
         let row = db.get("bench", key).unwrap().expect("数据应存在");
-        assert_eq!(row.values[0], CompactValue::I64(key), "key={key} 的 id 应正确");
+        assert_eq!(
+            row.values[0],
+            CompactValue::I64(key),
+            "key={key} 的 id 应正确"
+        );
     }
 
     let ms = elapsed.as_millis();
@@ -96,7 +103,11 @@ fn bitcask_batch_insert_100k_completes_fast() {
     // 验证数据正确性
     for key in [0, 42, 999, 50_000, 99_999] {
         let row = db.get("bench", key).unwrap().expect("数据应存在");
-        assert_eq!(row.values[0], CompactValue::I64(key), "key={key} 的 id 应正确");
+        assert_eq!(
+            row.values[0],
+            CompactValue::I64(key),
+            "key={key} 的 id 应正确"
+        );
     }
 
     let ms = elapsed.as_millis();
@@ -143,9 +154,22 @@ fn pax_pure_i64_compare() {
     let entity = EntityDef {
         table_name: "bench_i64".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "v1".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "v2".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "v1".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "v2".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
@@ -155,10 +179,22 @@ fn pax_pure_i64_compare() {
     let col1: Vec<i64> = (0..N1M as i64).map(|i| i * 2).collect();
     let col2: Vec<i64> = (0..N1M as i64).map(|i| i * 3).collect();
 
-    let rows_cv: Vec<(i64, Vec<CompactValue>)> = keys.iter().enumerate().map(|(i, &k)| {
-        (k, vec![CompactValue::I64(col0[i]), CompactValue::I64(col1[i]), CompactValue::I64(col2[i])])
-    }).collect();
-    let refs_cv: Vec<(i64, &[CompactValue])> = rows_cv.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+    let rows_cv: Vec<(i64, Vec<CompactValue>)> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, &k)| {
+            (
+                k,
+                vec![
+                    CompactValue::I64(col0[i]),
+                    CompactValue::I64(col1[i]),
+                    CompactValue::I64(col2[i]),
+                ],
+            )
+        })
+        .collect();
+    let refs_cv: Vec<(i64, &[CompactValue])> =
+        rows_cv.iter().map(|(k, v)| (*k, v.as_slice())).collect();
 
     let mut cv_times = Vec::new();
     let mut ty_times = Vec::new();
@@ -174,9 +210,16 @@ fn pax_pure_i64_compare() {
         let db2 = PaxBackend::new();
         db2.create_table(&entity).unwrap();
         let t = Instant::now();
-        db2.insert_many_typed("bench_i64", &keys, &[
-            TypedColumnSlice::I64(&col0), TypedColumnSlice::I64(&col1), TypedColumnSlice::I64(&col2),
-        ]).unwrap();
+        db2.insert_many_typed(
+            "bench_i64",
+            &keys,
+            &[
+                TypedColumnSlice::I64(&col0),
+                TypedColumnSlice::I64(&col1),
+                TypedColumnSlice::I64(&col2),
+            ],
+        )
+        .unwrap();
         ty_times.push(t.elapsed().as_secs_f64() * 1000.0);
     }
 
@@ -211,8 +254,7 @@ fn pax_batch_insert_1m() {
         .collect();
     let gen_ms = t_gen.elapsed().as_secs_f64() * 1000.0;
 
-    let refs: Vec<(i64, &[CompactValue])> =
-        rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+    let refs: Vec<(i64, &[CompactValue])> = rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
 
     let start = Instant::now();
     db.insert_many_binary("bench", &refs).expect("批量插入失败");
@@ -221,7 +263,11 @@ fn pax_batch_insert_1m() {
     // 正确性抽验
     for key in [0i64, 42, 99_999, 500_000, 999_999] {
         let row = db.get("bench", key).unwrap().expect("数据应存在");
-        assert_eq!(row.values[0], CompactValue::I64(key), "key={key} 的 id 应正确");
+        assert_eq!(
+            row.values[0],
+            CompactValue::I64(key),
+            "key={key} 的 id 应正确"
+        );
     }
 
     let ms = elapsed.as_millis();
@@ -244,7 +290,16 @@ fn pax_batch_insert_1m_compare() {
 
     // CompactValue 路径
     let rows: Vec<(i64, Vec<CompactValue>)> = (0..N1M as i64)
-        .map(|i| (i, vec![CompactValue::I64(i), CompactValue::String(format!("user_{i}")), CompactValue::F64(i as f64 * 1.5)]))
+        .map(|i| {
+            (
+                i,
+                vec![
+                    CompactValue::I64(i),
+                    CompactValue::String(format!("user_{i}")),
+                    CompactValue::F64(i as f64 * 1.5),
+                ],
+            )
+        })
         .collect();
     let refs: Vec<(i64, &[CompactValue])> = rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
 
@@ -262,7 +317,16 @@ fn pax_batch_insert_1m_compare() {
         let db2 = PaxBackend::new();
         db2.create_table(&make_entity()).unwrap();
         let t = Instant::now();
-        db2.insert_many_typed("bench", &keys, &[TypedColumnSlice::I64(&col0), TypedColumnSlice::Str(&col1_refs), TypedColumnSlice::F64(&col2)]).unwrap();
+        db2.insert_many_typed(
+            "bench",
+            &keys,
+            &[
+                TypedColumnSlice::I64(&col0),
+                TypedColumnSlice::Str(&col1_refs),
+                TypedColumnSlice::F64(&col2),
+            ],
+        )
+        .unwrap();
         ty_times.push(t.elapsed().as_secs_f64() * 1000.0);
     }
 
@@ -304,7 +368,11 @@ fn pax_batch_insert_1m_typed() {
     // 正确性抽验
     for key in [0i64, 42, 99_999, 500_000, 999_999] {
         let row = db.get("bench", key).unwrap().expect("数据应存在");
-        assert_eq!(row.values[0], CompactValue::I64(key), "key={key} 的 id 应正确");
+        assert_eq!(
+            row.values[0],
+            CompactValue::I64(key),
+            "key={key} 的 id 应正确"
+        );
     }
 
     let ms = elapsed.as_millis();

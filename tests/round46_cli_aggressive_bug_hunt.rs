@@ -61,10 +61,8 @@ mod engine_creation_boundary_tests {
 
             // Assert: 每种情况都应该有明确结果
             match result {
-                Ok(_) => {
-                }
-                Err(_) => {
-                }
+                Ok(_) => {}
+                Err(_) => {}
             }
         }
     }
@@ -185,8 +183,7 @@ mod file_operations_boundary_tests {
                 Ok(_) => {
                     // 如果成功，验证没有读写敏感文件
                 }
-                Err(_) => {
-                }
+                Err(_) => {}
             }
         }
     }
@@ -202,10 +199,8 @@ mod file_operations_boundary_tests {
 
         // Assert: 应该失败或优雅处理
         match db_result {
-            Ok(_) => {
-            }
-            Err(_) => {
-            }
+            Ok(_) => {}
+            Err(_) => {}
         }
     }
 }

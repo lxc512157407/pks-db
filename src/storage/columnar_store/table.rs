@@ -73,9 +73,7 @@ impl ColumnarTable {
         let n_cols = schema.columns.len();
         let mut columns = HashMap::new();
         for col in &schema.columns {
-            columns
-                .entry(col.name.clone())
-                .or_insert_with(Vec::new);
+            columns.entry(col.name.clone()).or_insert_with(Vec::new);
         }
         ColumnarTable {
             schema,
@@ -128,7 +126,9 @@ impl ColumnarTable {
         // 取走列格式 buffer（move，零 clone），重置 buffer
         let cols = std::mem::replace(
             &mut self.write_buffer_cols,
-            (0..col_defs.len()).map(|_| Vec::with_capacity(BLOCK_SIZE)).collect(),
+            (0..col_defs.len())
+                .map(|_| Vec::with_capacity(BLOCK_SIZE))
+                .collect(),
         );
         self.buffer_row_count = 0;
 
@@ -240,8 +240,9 @@ impl ColumnarTable {
             .into_par_iter()
             .map(|chunk_rows| {
                 // 局部 move 转置（1024×n_cols push，cache 友好）
-                let mut cols: Vec<Vec<ColumnValue>> =
-                    (0..n_cols).map(|_| Vec::with_capacity(chunk_rows.len())).collect();
+                let mut cols: Vec<Vec<ColumnValue>> = (0..n_cols)
+                    .map(|_| Vec::with_capacity(chunk_rows.len()))
+                    .collect();
                 for row in chunk_rows {
                     for (i, val) in row.into_iter().enumerate() {
                         if i < n_cols {
@@ -296,10 +297,11 @@ impl ColumnarTable {
         for col_def in &self.schema.columns {
             if let Some(blocks) = self.columns.get(&col_def.name)
                 && let Some(block) = blocks.get(block_idx)
-                    && let Some(value) = block.get(offset) {
-                        result.insert(col_def.name.clone(), value.clone());
-                        continue;
-                    }
+                && let Some(value) = block.get(offset)
+            {
+                result.insert(col_def.name.clone(), value.clone());
+                continue;
+            }
             result.insert(col_def.name.clone(), ColumnValue::Null);
         }
         Some(result)
@@ -337,9 +339,10 @@ impl ColumnarTable {
                 // 如需 zone map 剪枝，请使用 filter_scan_with_range。
                 for i in 0..block.row_count {
                     if let Some(val) = block.get(i)
-                        && predicate(&val) {
-                            result.push(base + i);
-                        }
+                        && predicate(&val)
+                    {
+                        result.push(base + i);
+                    }
                 }
                 base += block.row_count;
             }
@@ -365,10 +368,11 @@ impl ColumnarTable {
             for block in blocks {
                 // Zone Map 剪枝：如果块范围与查询范围无交集，跳过整个块
                 if let Some(ref zm) = block.zone_map
-                    && !zm.overlaps_range(low, high) {
-                        base += block.row_count;
-                        continue;
-                    }
+                    && !zm.overlaps_range(low, high)
+                {
+                    base += block.row_count;
+                    continue;
+                }
                 for i in 0..block.row_count {
                     if let Some(val) = block.get(i) {
                         // 逐行检查值是否在 [low, high] 范围内
@@ -445,17 +449,15 @@ impl ColumnarTable {
                 }
             }
 
-            Aggregation::Min => {
-                blocks.iter()
-                    .filter_map(|b| b.min_value())
-                    .min_by(compare_values)
-            }
+            Aggregation::Min => blocks
+                .iter()
+                .filter_map(|b| b.min_value())
+                .min_by(compare_values),
 
-            Aggregation::Max => {
-                blocks.iter()
-                    .filter_map(|b| b.max_value())
-                    .max_by(compare_values)
-            }
+            Aggregation::Max => blocks
+                .iter()
+                .filter_map(|b| b.max_value())
+                .max_by(compare_values),
 
             Aggregation::CountDistinct => {
                 use super::block::value_distinct_key;
@@ -463,9 +465,10 @@ impl ColumnarTable {
                 for block in blocks {
                     for i in 0..block.row_count {
                         if !block.null_bitmap.get(i).copied().unwrap_or(false)
-                            && let Some(v) = block.data.get(i) {
-                                distinct.insert(value_distinct_key(&v));
-                            }
+                            && let Some(v) = block.data.get(i)
+                        {
+                            distinct.insert(value_distinct_key(&v));
+                        }
                     }
                 }
                 Some(ColumnValue::I64(distinct.len() as i64))

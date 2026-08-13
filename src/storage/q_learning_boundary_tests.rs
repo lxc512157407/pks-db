@@ -5,7 +5,12 @@ use crate::storage::vector::litune::{
 };
 use proptest::prelude::*;
 
-fn make_config(learning_rate: f32, discount_factor: f32, initial_epsilon: f32, target_latency_us: f32) -> LiTuneConfig {
+fn make_config(
+    learning_rate: f32,
+    discount_factor: f32,
+    initial_epsilon: f32,
+    target_latency_us: f32,
+) -> LiTuneConfig {
     LiTuneConfig {
         learning_rate,
         discount_factor,

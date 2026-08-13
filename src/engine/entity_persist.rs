@@ -214,12 +214,13 @@ pub fn delete_entity_schema(persist_dir: &Option<std::path::PathBuf>, table: &st
     // 构造 schema 文件路径并删除（不存在则静默忽略）
     let schema_file = dir.join("schemas").join(format!("{}.json", table));
     if let Err(e) = std::fs::remove_file(&schema_file)
-        && e.kind() != std::io::ErrorKind::NotFound {
-            tracing::debug!(
-                schema_file = %schema_file.display(),
-                error = %e,
-                "删除 schema 文件失败（可能不存在）"
-            );
-        }
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::debug!(
+            schema_file = %schema_file.display(),
+            error = %e,
+            "删除 schema 文件失败（可能不存在）"
+        );
+    }
     // NotFound 不报错，因为不存在文件也算"已删除"
 }

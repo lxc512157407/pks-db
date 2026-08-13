@@ -29,7 +29,10 @@ pub fn extract_filters_from_expr(
 ) -> Result<HashMap<String, serde_json::Value>, String> {
     const MAX_EXPR_DEPTH: usize = 100;
     if expr_depth(expr) > MAX_EXPR_DEPTH {
-        return Err(format!("WHERE 表达式嵌套过深 (>{})，交 DataFusion 处理", MAX_EXPR_DEPTH));
+        return Err(format!(
+            "WHERE 表达式嵌套过深 (>{})，交 DataFusion 处理",
+            MAX_EXPR_DEPTH
+        ));
     }
     let mut filters = HashMap::new();
     translate_expr_to_filters(expr, &mut filters)?;
@@ -222,12 +225,10 @@ mod tests {
         };
         // 从 SELECT 42 提取投影里的 Expr::Value(42)
         let expr = match &*query.body {
-            sqlparser::ast::SetExpr::Select(s) => {
-                s.projection.first().and_then(|p| match p {
-                    sqlparser::ast::SelectItem::UnnamedExpr(e) => Some(e.clone()),
-                    _ => None,
-                })
-            }
+            sqlparser::ast::SetExpr::Select(s) => s.projection.first().and_then(|p| match p {
+                sqlparser::ast::SelectItem::UnnamedExpr(e) => Some(e.clone()),
+                _ => None,
+            }),
             _ => None,
         }
         .expect("should have a projection expr");

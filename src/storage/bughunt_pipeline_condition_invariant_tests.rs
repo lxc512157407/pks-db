@@ -106,15 +106,15 @@ fn eval(node: &ConditionNode, ctx: &HashMap<String, Value>) -> bool {
 /// 一组真值确定的叶子谓词（基于 fixed_ctx），用于代数律测试。
 fn leaf_pool() -> Vec<ConditionNode> {
     vec![
-        leaf("s1", "status", "equals", json!("success")),        // true
-        leaf("s1", "result_count", "equals", json!(2)),           // true (output.len)
-        leaf("s1", "rows_affected", "greaterThan", json!(5)),     // false (2>5)
-        leaf("s2", "status", "equals", json!("success")),         // false (failed)
-        leaf("s1", "name", "contains", json!("lic")),             // true
-        leaf("s2", "result_count", "equals", json!(0)),           // true
-        leaf("s1", "n", "lessThan", json!(10)),                   // true (5<10)
-        leaf("s1", "neg", "lessThan", json!(0)),                  // true (-3<0)
-        leaf("s2", "rows_affected", "greaterThan", json!(0)),     // false (0>0)
+        leaf("s1", "status", "equals", json!("success")), // true
+        leaf("s1", "result_count", "equals", json!(2)),   // true (output.len)
+        leaf("s1", "rows_affected", "greaterThan", json!(5)), // false (2>5)
+        leaf("s2", "status", "equals", json!("success")), // false (failed)
+        leaf("s1", "name", "contains", json!("lic")),     // true
+        leaf("s2", "result_count", "equals", json!(0)),   // true
+        leaf("s1", "n", "lessThan", json!(10)),           // true (5<10)
+        leaf("s1", "neg", "lessThan", json!(0)),          // true (-3<0)
+        leaf("s2", "rows_affected", "greaterThan", json!(0)), // false (0>0)
     ]
 }
 
@@ -161,7 +161,11 @@ fn double_negation_is_identity() {
     let ctx = fixed_ctx();
     for x in &leaf_pool() {
         let nn = node_not(node_not(x.clone()));
-        assert_eq!(eval(&nn, &ctx), eval(x, &ctx), "双重否定应恒等：not(not(x)) == x");
+        assert_eq!(
+            eval(&nn, &ctx),
+            eval(x, &ctx),
+            "双重否定应恒等：not(not(x)) == x"
+        );
     }
 }
 
@@ -169,10 +173,16 @@ fn double_negation_is_identity() {
 fn and_or_idempotent() {
     let ctx = fixed_ctx();
     for x in &leaf_pool() {
-        assert_eq!(eval(&node_and(vec![x.clone(), x.clone()]), &ctx), eval(x, &ctx),
-            "and 幂等：and([x,x]) == x");
-        assert_eq!(eval(&node_or(vec![x.clone(), x.clone()]), &ctx), eval(x, &ctx),
-            "or 幂等：or([x,x]) == x");
+        assert_eq!(
+            eval(&node_and(vec![x.clone(), x.clone()]), &ctx),
+            eval(x, &ctx),
+            "and 幂等：and([x,x]) == x"
+        );
+        assert_eq!(
+            eval(&node_or(vec![x.clone(), x.clone()]), &ctx),
+            eval(x, &ctx),
+            "or 幂等：or([x,x]) == x"
+        );
     }
 }
 
@@ -181,8 +191,8 @@ fn and_or_idempotent() {
 fn equals_is_complement_of_not_equals() {
     let ctx = fixed_ctx();
     let cases = [
-        ("s1", "n", json!(5)),     // 相等
-        ("s1", "n", json!(6)),     // 不等
+        ("s1", "n", json!(5)), // 相等
+        ("s1", "n", json!(6)), // 不等
         ("s1", "name", json!("alice")),
         ("s1", "name", json!("bob")),
         ("s1", "absent", json!(1)), // 字段不存在 → actual None
@@ -191,7 +201,10 @@ fn equals_is_complement_of_not_equals() {
     for (step, field, val) in cases {
         let eq = eval(&leaf(step, field, "equals", val.clone()), &ctx);
         let ne = eval(&leaf(step, field, "notEquals", val), &ctx);
-        assert_eq!(eq, !ne, "equals 应为 notEquals 的补：step={step} field={field}");
+        assert_eq!(
+            eq, !ne,
+            "equals 应为 notEquals 的补：step={step} field={field}"
+        );
     }
 }
 
@@ -219,11 +232,7 @@ fn arbitrary_json_strategy() -> impl Strategy<Value = Value> {
         // Expr 分支：任意字符串
         "[a-z]{0,10}".prop_map(Value::String),
         // Cond 分支：对象，字段全部可选 → 空对象也能反序列化
-        prop::collection::vec(
-            ("[a-z]{1,6}", leaf_value_strategy()),
-            0..6,
-        )
-        .prop_map(|kvs| {
+        prop::collection::vec(("[a-z]{1,6}", leaf_value_strategy()), 0..6,).prop_map(|kvs| {
             let mut m = serde_json::Map::new();
             for (k, v) in kvs {
                 m.insert(k, v);
@@ -258,18 +267,27 @@ fn equals_is_repr_strict_but_comparisons_are_numeric() {
     ctx.insert("s".into(), json!({"v": 5})); // actual = 整数 5
 
     // equals 5.0（浮点字面）vs actual 整数 5 → 严格 repr 不等 → false
-    assert!(!eval(&leaf("s", "v", "equals", json!(5.0)), &ctx),
-        "equals 按 repr 严格比较：actual=int 5, expected=float 5.0 → false（serde_json Number 不等）");
+    assert!(
+        !eval(&leaf("s", "v", "equals", json!(5.0)), &ctx),
+        "equals 按 repr 严格比较：actual=int 5, expected=float 5.0 → false（serde_json Number 不等）"
+    );
     // 但 >= 5.0 && <= 5.0 → 走 f64 → true
-    assert!(eval(&leaf("s", "v", "greaterThanOrEqual", json!(5.0)), &ctx),
-        ">= 走 f64 数值比较：5 >= 5.0 → true");
-    assert!(eval(&leaf("s", "v", "lessThanOrEqual", json!(5.0)), &ctx),
-        "<= 走 f64 数值比较：5 <= 5.0 → true");
+    assert!(
+        eval(&leaf("s", "v", "greaterThanOrEqual", json!(5.0)), &ctx),
+        ">= 走 f64 数值比较：5 >= 5.0 → true"
+    );
+    assert!(
+        eval(&leaf("s", "v", "lessThanOrEqual", json!(5.0)), &ctx),
+        "<= 走 f64 数值比较：5 <= 5.0 → true"
+    );
     // 即：equals(5.0) ≠ (>=5.0 && <=5.0)。文档化该不对称，供调用方知晓。
     let eq = eval(&leaf("s", "v", "equals", json!(5.0)), &ctx);
     let range = eval(&leaf("s", "v", "greaterThanOrEqual", json!(5.0)), &ctx)
         && eval(&leaf("s", "v", "lessThanOrEqual", json!(5.0)), &ctx);
-    assert_ne!(eq, range, "钉死不对称：equals(5.0) 为 false 但 [>=5.0 且 <=5.0] 为 true");
+    assert_ne!(
+        eq, range,
+        "钉死不对称：equals(5.0) 为 false 但 [>=5.0 且 <=5.0] 为 true"
+    );
 }
 
 /// `greaterThan` 等数值比较必须 repr 无关（int vs float 同值可比）。
@@ -333,10 +351,14 @@ fn legacy_does_not_resolve_direct_field() {
     let mut ctx = HashMap::new();
     ctx.insert("step".into(), json!({"custom": 42}));
     // 新格式能解析直接字段 "custom"；legacy `${step.custom}` 返回 None → false
-    assert!(!WhenCondition::Expr("${step.custom} == 42".into()).evaluate(&ctx),
-        "legacy 不解析直接字段 custom → None → false");
-    assert!(eval(&leaf("step", "custom", "equals", json!(42)), &ctx),
-        "新格式 resolve_field 解析直接字段 custom → 42 → equals true");
+    assert!(
+        !WhenCondition::Expr("${step.custom} == 42".into()).evaluate(&ctx),
+        "legacy 不解析直接字段 custom → None → false"
+    );
+    assert!(
+        eval(&leaf("step", "custom", "equals", json!(42)), &ctx),
+        "新格式 resolve_field 解析直接字段 custom → 42 → equals true"
+    );
 }
 
 /// legacy：裸 `${var}`（无算子）→ rest 空 → 返回 false（文档化）。
@@ -375,18 +397,32 @@ fn legacy_indexed_result_field() {
 #[test]
 fn is_empty_number_boundaries() {
     let mut ctx = HashMap::new();
-    ctx.insert("s".into(), json!({
-        "zero": 0,
-        "big": 9_223_372_036_854_775_807_i64, // i64::MAX，超出 f64 精确整数范围（2^53）但 as_f64 仍 Some
-        "neg": -5,
-        "one": 1,
-    }));
-    assert!(eval(&leaf("s", "zero", "isEmpty", Value::Null), &ctx), "0 → empty");
-    assert!(!eval(&leaf("s", "one", "isEmpty", Value::Null), &ctx), "1 → 非 empty");
-    assert!(!eval(&leaf("s", "neg", "isEmpty", Value::Null), &ctx), "-5 → 非 empty");
+    ctx.insert(
+        "s".into(),
+        json!({
+            "zero": 0,
+            "big": 9_223_372_036_854_775_807_i64, // i64::MAX，超出 f64 精确整数范围（2^53）但 as_f64 仍 Some
+            "neg": -5,
+            "one": 1,
+        }),
+    );
+    assert!(
+        eval(&leaf("s", "zero", "isEmpty", Value::Null), &ctx),
+        "0 → empty"
+    );
+    assert!(
+        !eval(&leaf("s", "one", "isEmpty", Value::Null), &ctx),
+        "1 → 非 empty"
+    );
+    assert!(
+        !eval(&leaf("s", "neg", "isEmpty", Value::Null), &ctx),
+        "-5 → 非 empty"
+    );
     // big: as_f64 == Some(1.8e19) != 0.0 → 非 empty（不 panic、不丢精度误判为 0）
-    assert!(!eval(&leaf("s", "big", "isEmpty", Value::Null), &ctx),
-        "大数 as_f64 仍非 0 → 非 empty");
+    assert!(
+        !eval(&leaf("s", "big", "isEmpty", Value::Null), &ctx),
+        "大数 as_f64 仍非 0 → 非 empty"
+    );
 }
 
 // ===========================================================================
@@ -398,7 +434,10 @@ fn indexed_result_non_numeric_index_returns_false_not_panic() {
     let mut ctx = HashMap::new();
     ctx.insert("s".into(), json!({"output": [{"id": 1}]}));
     // 非数字下标 "abc"：parse 失败 → resolve_field 返回 None → equals false（不 panic）
-    assert!(!eval(&leaf("s", "result[abc].id", "equals", json!(1)), &ctx));
+    assert!(!eval(
+        &leaf("s", "result[abc].id", "equals", json!(1)),
+        &ctx
+    ));
 }
 
 #[test]
@@ -435,7 +474,10 @@ fn and_takes_precedence_over_or_when_both_present() {
         operator: None,
         value: None,
     };
-    assert!(eval(&both, &ctx), "and+or 同存时 and 优先；此处 and 为 true → true");
+    assert!(
+        eval(&both, &ctx),
+        "and+or 同存时 and 优先；此处 and 为 true → true"
+    );
 }
 
 #[test]

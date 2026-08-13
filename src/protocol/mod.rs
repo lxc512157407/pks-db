@@ -3,8 +3,6 @@ pub mod audit_log;
 pub mod audit_log_helpers;
 /// 审计日志内置系统表定义（`__audit_log`）与惰性建表。
 pub mod audit_table;
-/// 系统不可变表保护机制（append-only 系统表清单 + 校验 helper）。
-pub mod system_tables;
 pub mod event;
 pub mod filter;
 pub mod idempotency_cache;
@@ -20,6 +18,8 @@ pub mod response_builders;
 pub mod response_error;
 pub mod response_error_code;
 pub mod response_warning;
+/// 系统不可变表保护机制（append-only 系统表清单 + 校验 helper）。
+pub mod system_tables;
 pub mod types;
 pub mod update_operations;
 pub mod validate;
@@ -36,14 +36,12 @@ pub use response_batch::{DsqpBatchTransaction, DsqpInteractiveTransaction};
 pub use response_error::{DsqpError, DsqpSuggestion};
 pub use response_error_code::DsqpErrorCode;
 pub use response_warning::DsqpWarning;
+pub use system_tables::{IMMUTABLE_TABLES, is_immutable_table, is_op_allowed_on_immutable};
 pub use types::{
     AggregateField, AggregateFunction, AggregateSpec, OrderBy, Pagination, SortDirection,
     UpdateOperation,
 };
 pub use validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};
-pub use system_tables::{
-    IMMUTABLE_TABLES, is_immutable_table, is_op_allowed_on_immutable,
-};
 
 #[cfg(test)]
 mod bughunt02_protocol_boundary_tests;

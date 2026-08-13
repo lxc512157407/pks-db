@@ -8,9 +8,9 @@
 //!
 //! 铁律 17 合规：AAA 三段式 + 精确断言 + 清晰命名
 
-use crate::protocol::{DsqpOperation, FilterOp, Pagination, validate_request_default};
 use crate::protocol::filter::parse_filter;
 use crate::protocol::request::DsqpRequest;
+use crate::protocol::{DsqpOperation, FilterOp, Pagination, validate_request_default};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -27,7 +27,11 @@ fn http_security_oversized_data_payload_exceeds_limit() {
         .collect();
     let large_data = json!(large_value);
     let data_size = serde_json::to_vec(&large_data).unwrap().len();
-    assert!(data_size > 16 * 1024 * 1024, "test setup: data should exceed 16MB, got {} bytes", data_size);
+    assert!(
+        data_size > 16 * 1024 * 1024,
+        "test setup: data should exceed 16MB, got {} bytes",
+        data_size
+    );
 
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
@@ -40,10 +44,7 @@ fn http_security_oversized_data_payload_exceeds_limit() {
     let result = validate_request_default(&req);
 
     // Assert -- 数据负载大小超过 16MB 限制应被拒绝
-    assert!(
-        result.is_err(),
-        "超大 data payload 应该超过数据负载限制"
-    );
+    assert!(result.is_err(), "超大 data payload 应该超过数据负载限制");
 }
 
 /// 适度大小的 fields 映射应被接受
@@ -95,10 +96,7 @@ fn http_security_deeply_nested_filters_hits_depth_limit() {
     let result = validate_request_default(&req);
 
     // Assert -- 深度超过 4 层（validate_value_depth 的限制）应被拒绝
-    assert!(
-        result.is_err(),
-        "深度嵌套 filters 应该被深度限制拦截"
-    );
+    assert!(result.is_err(), "深度嵌套 filters 应该被深度限制拦截");
 }
 
 // =========================================================================
@@ -202,10 +200,7 @@ fn http_security_recursive_depth_limit_prevents_stack_overflow() {
     let result = validate_request_default(&req);
 
     // Assert -- 深度超过限制应被拒绝
-    assert!(
-        result.is_err(),
-        "深度嵌套的 graph 查询应该被深度限制拦截"
-    );
+    assert!(result.is_err(), "深度嵌套的 graph 查询应该被深度限制拦截");
 }
 
 // =========================================================================
@@ -258,10 +253,7 @@ fn http_security_oversized_data_payload_rejected() {
     let result = validate_request_default(&req);
 
     // Assert
-    assert!(
-        result.is_err(),
-        "超过 16MB 的 data payload 应该被拒绝"
-    );
+    assert!(result.is_err(), "超过 16MB 的 data payload 应该被拒绝");
 }
 
 // =========================================================================
@@ -289,11 +281,7 @@ fn http_security_backup_path_traversal_rejected() {
         };
 
         let result = validate_request_default(&req);
-        assert!(
-            result.is_err(),
-            "路径遍历攻击应被拒绝: {}",
-            path
-        );
+        assert!(result.is_err(), "路径遍历攻击应被拒绝: {}", path);
     }
 }
 
@@ -308,10 +296,7 @@ fn http_security_backup_path_null_byte_rejected() {
     };
 
     let result = validate_request_default(&req);
-    assert!(
-        result.is_err(),
-        "包含 null 字节的路径应被拒绝"
-    );
+    assert!(result.is_err(), "包含 null 字节的路径应被拒绝");
 }
 
 // =========================================================================
@@ -453,13 +438,13 @@ fn http_security_between_rejects_non_numeric() {
 mod headers_attack_tests {
     //! Content-Length 不一致、超大 body、无效 UTF-8 等 HTTP 头部攻击
 
-    use http_body_util::Full;
-    use hyper::body::Bytes;
-    use hyper::{Request, StatusCode};
     use crate::engine::PksDb;
     use crate::mcp::http_dsqp::handle_dsqp_post;
     use crate::mcp::http_session::SessionManager;
     use crate::mcp::server::McpServer;
+    use http_body_util::Full;
+    use hyper::body::Bytes;
+    use hyper::{Request, StatusCode};
 
     /// 构造 DSQP POST 请求
     fn make_dsqp(body: &str, extra_headers: &[(&str, &str)]) -> Request<Full<Bytes>> {

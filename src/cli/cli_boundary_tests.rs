@@ -180,12 +180,7 @@ mod cli_exec_tests {
         let temp_dir = TempDir::new().unwrap();
         let db_path = temp_dir.path().join("test.db");
 
-        let args = make_args(&[
-            "pks-cli",
-            "exec",
-            db_path.to_str().unwrap(),
-            "",
-        ]);
+        let args = make_args(&["pks-cli", "exec", db_path.to_str().unwrap(), ""]);
         let result = cmd_exec(&args);
         assert!(result.is_err(), "空 JSON 文件路径必须被拒绝");
         match result.unwrap_err() {
@@ -304,8 +299,10 @@ mod cli_error_tests {
     /// 测试：CliError 枚举
     #[test]
     fn test_cli_error_variants() {
-        let errors = [CliError::Usage("test usage".to_string()),
-            CliError::Exec("test exec".to_string())];
+        let errors = [
+            CliError::Usage("test usage".to_string()),
+            CliError::Exec("test exec".to_string()),
+        ];
 
         assert_eq!(errors.len(), 2);
     }

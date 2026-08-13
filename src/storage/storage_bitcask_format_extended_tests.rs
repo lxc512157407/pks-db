@@ -4,11 +4,11 @@
 /// 二进制数据、截断 payload、加密标志等场景。
 use std::io;
 
-use crate::storage::bitcask::format::{TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_REMOVE, TAG_NAMESPACE};
 use crate::storage::bitcask::format::{
-    decode_record, encode_frame, encode_insert_payload, encode_namespace_payload,
-    encode_remove_payload, encode_vlog_insert_payload, read_frame, Record,
+    Record, decode_record, encode_frame, encode_insert_payload, encode_namespace_payload,
+    encode_remove_payload, encode_vlog_insert_payload, read_frame,
 };
+use crate::storage::bitcask::format::{TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_NAMESPACE, TAG_REMOVE};
 
 #[test]
 fn test_large_key_value_roundtrip() {

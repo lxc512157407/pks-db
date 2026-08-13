@@ -126,8 +126,12 @@ impl RegionManager {
         if let Ok(records) = journal.recovery_scan() {
             for (payload, _) in records {
                 meta.record_count += 1;
-                if let Ok(crate::storage::bitcask::format::Record::Insert { ns_id, key, value, .. }) =
-                    crate::storage::bitcask::format::decode_record(&payload)
+                if let Ok(crate::storage::bitcask::format::Record::Insert {
+                    ns_id,
+                    key,
+                    value,
+                    ..
+                }) = crate::storage::bitcask::format::decode_record(&payload)
                 {
                     meta.key_zone.update(key);
                     // A91/A-20/A-21/A-47: 统一调用公共函数处理格式字节（铁律 22）
@@ -135,11 +139,12 @@ impl RegionManager {
                     // helpers.rs / ops.rs 仅尝试 JSON 解析导致 BINCODE 失效，现统一收敛。
                     // 🟠-22：按 ns_id 隔离 ZoneMap，避免跨表污染。
                     if let Some(row) = parse_value_to_json(value, None)
-                        && let Some(obj) = row.as_object() {
-                            for (field, val) in obj {
-                                meta.update_field(ns_id, field, val);
-                            }
+                        && let Some(obj) = row.as_object()
+                    {
+                        for (field, val) in obj {
+                            meta.update_field(ns_id, field, val);
                         }
+                    }
                 }
             }
         }
@@ -153,7 +158,10 @@ impl RegionManager {
         let mut metas = HashMap::new();
         for id in 0..shard_count as u16 {
             let journal = Arc::new(Journal::open_memory()?);
-            metas.insert(id, RegionMeta::new(id, RegionState::Open, journal.file_size()));
+            metas.insert(
+                id,
+                RegionMeta::new(id, RegionState::Open, journal.file_size()),
+            );
             regions.insert(id, journal);
         }
         Ok(Self {

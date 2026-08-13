@@ -6,11 +6,19 @@
 
 use std::time::Duration;
 
-use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalLsn, TxnId, WalOpType};
+use crate::storage::wal::{GroupCommitWal, TxnId, WalConfig, WalEntry, WalLsn, WalOpType};
 
 /// 构造最小 WalEntry（lsn/checksum 由 write 内部覆盖）。
 fn make_entry(op: WalOpType, key: i64, data: Vec<u8>) -> WalEntry {
-    WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  op, "test_table".to_string(), key, data)
+    WalEntry::new(
+        WalLsn(0),
+        TxnId(0),
+        WalLsn(0),
+        op,
+        "test_table".to_string(),
+        key,
+        data,
+    )
 }
 
 /// new 创建 WAL 成功，父目录自动创建，current_lsn 初始为 1。

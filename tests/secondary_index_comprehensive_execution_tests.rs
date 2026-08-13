@@ -180,9 +180,11 @@ mod basic_index_tests {
         let storage = db.storage();
 
         // Act: 插入具有不同 email 的用户
-        let emails = ["alice@example.com",
+        let emails = [
+            "alice@example.com",
             "bob@example.com",
-            "charlie@example.com"];
+            "charlie@example.com",
+        ];
         for (i, email) in emails.iter().enumerate() {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i as i64 + 1));

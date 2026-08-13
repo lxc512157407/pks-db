@@ -39,9 +39,10 @@ fn is_ipv6_unsafe_addr(v6: &Ipv6Addr) -> bool {
     }
     // 检查 IPv4 嵌入私有地址
     if let Some(embedded) = v6.to_ipv4_mapped()
-        && is_ipv4_unsafe_addr(embedded) {
-            return true;
-        }
+        && is_ipv4_unsafe_addr(embedded)
+    {
+        return true;
+    }
     let o = v6.segments();
     // fe80::/10：前 10 位 = 1111111010（覆盖 0xfe80..=0xfebf）
     if o[0] >> 6 == 0x3fa {
@@ -144,12 +145,13 @@ pub fn ipv6_embedded_ipv4(normalized: &str) -> Option<String> {
     // 处理 IPv4-mapped 格式 (::ffff:a.b.c.d)
     if normalized.starts_with("::ffff:")
         && normalized.contains('.')
-        && let Some(ipv4_part) = normalized.strip_prefix("::ffff:") {
-            // 只返回不安全的 IPv4 地址
-            if check_ipv4(ipv4_part) == Some(true) {
-                return Some(ipv4_part.to_string());
-            }
+        && let Some(ipv4_part) = normalized.strip_prefix("::ffff:")
+    {
+        // 只返回不安全的 IPv4 地址
+        if check_ipv4(ipv4_part) == Some(true) {
+            return Some(ipv4_part.to_string());
         }
+    }
 
     let groups: Vec<&str> = normalized.split(':').collect();
 
@@ -242,16 +244,18 @@ pub fn extract_host(after_scheme: &str) -> &str {
 
     // IPv6 方括号格式：[::1]:8080 → 提取括号内部分
     if host_with_port.starts_with('[')
-        && let Some(end) = host_with_port.find(']') {
-            return &host_with_port[1..end];
-        }
+        && let Some(end) = host_with_port.find(']')
+    {
+        return &host_with_port[1..end];
+    }
 
     // IPv4 / 域名 + 端口：剥离最后一个 `:port`（仅当只有一个冒号时）
     // IPv6 无方括号的裸地址（如 ::1）含多个冒号，不会被误剥离
     if host_with_port.matches(':').count() == 1
-        && let Some(colon_pos) = host_with_port.find(':') {
-            return &host_with_port[..colon_pos];
-        }
+        && let Some(colon_pos) = host_with_port.find(':')
+    {
+        return &host_with_port[..colon_pos];
+    }
 
     host_with_port
 }
@@ -285,13 +289,15 @@ pub fn is_unsafe_host(host: &str) -> bool {
     // 当前代码已修复：`parse_inet_aton_ipv4` 覆盖单段/两段/三段/四段及混合进制，
     // 与标准库 parse 形成互补。命中受限段即返回 true。
     if let Ok(ip) = host.parse::<IpAddr>()
-        && is_ip_unsafe(ip) {
-            return true;
-        }
+        && is_ip_unsafe(ip)
+    {
+        return true;
+    }
     if let Some(ip) = parse_inet_aton_ipv4(host)
-        && is_ip_unsafe(IpAddr::V4(ip)) {
-            return true;
-        }
+        && is_ip_unsafe(IpAddr::V4(ip))
+    {
+        return true;
+    }
 
     // 点分十进制 IPv4 私有/保留段（上面 inet_aton 已覆盖 4 段，此处保留为兜底）
     if let Some(true) = check_ipv4(host) {
@@ -385,9 +391,7 @@ fn parse_inet_aton_ipv4(host: &str) -> Option<Ipv4Addr> {
         if s.is_empty() {
             return None;
         }
-        let (radix, digits) = if let Some(h) = s
-            .strip_prefix("0x")
-            .or_else(|| s.strip_prefix("0X"))
+        let (radix, digits) = if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))
         {
             (16, h)
         } else if s.len() > 1 && s.starts_with('0') {
@@ -397,7 +401,10 @@ fn parse_inet_aton_ipv4(host: &str) -> Option<Ipv4Addr> {
         };
         u32::from_str_radix(digits, radix).ok()
     };
-    let values: Vec<u32> = parts.iter().map(|p| parse_part(p)).collect::<Option<Vec<_>>>()?;
+    let values: Vec<u32> = parts
+        .iter()
+        .map(|p| parse_part(p))
+        .collect::<Option<Vec<_>>>()?;
     match values.len() {
         1 => {
             // values[0] is u32 — always ≤ u32::MAX, no range check needed
@@ -414,7 +421,9 @@ fn parse_inet_aton_ipv4(host: &str) -> Option<Ipv4Addr> {
             if values[0] > 0xFF || values[1] > 0xFF || values[2] > 0xFFFF {
                 return None;
             }
-            Some(Ipv4Addr::from((values[0] << 24) | (values[1] << 16) | values[2]))
+            Some(Ipv4Addr::from(
+                (values[0] << 24) | (values[1] << 16) | values[2],
+            ))
         }
         4 => {
             if values.iter().any(|&v| v > 0xFF) {

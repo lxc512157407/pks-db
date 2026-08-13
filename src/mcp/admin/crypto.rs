@@ -82,7 +82,12 @@ where
 {
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
-        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ));
+        }
     };
 
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
@@ -95,10 +100,7 @@ where
         }
     };
 
-    let input = body
-        .get("input")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let input = body.get("input").and_then(|v| v.as_str()).unwrap_or("");
 
     let hash = Sm3Hash::hash(input.as_bytes());
     let hex = hex_encode(&hash);
@@ -123,7 +125,12 @@ where
 {
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
-        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ));
+        }
     };
 
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
@@ -136,10 +143,7 @@ where
         }
     };
 
-    let plaintext = body
-        .get("plaintext")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let plaintext = body.get("plaintext").and_then(|v| v.as_str()).unwrap_or("");
 
     // 解析 16 字节 hex 密钥（缺省使用全 0）
     let key_bytes: [u8; 16] = match body.get("key").and_then(|v| v.as_str()) {
@@ -193,7 +197,12 @@ where
 {
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
-        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ));
+        }
     };
 
     let body: serde_json::Value = match serde_json::from_slice(&collected) {

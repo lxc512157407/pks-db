@@ -5,7 +5,7 @@
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
 //! 禁止注水测试 - 每个测试都有明确的功能验证目标
 
-use crate::config::{ConfigOverride, BitcaskConfigOverride, PksConfig};
+use crate::config::{BitcaskConfigOverride, ConfigOverride, PksConfig};
 
 #[test]
 fn test_override_default() {
@@ -99,8 +99,8 @@ fn test_override_none_vs_some_zero() {
     let mut override1 = BitcaskConfigOverride::default();
     let mut override2 = BitcaskConfigOverride::default();
 
-    override1.region_size_mb = None;  // 未设置
-    override2.region_size_mb = Some(0);  // 显式设置为0
+    override1.region_size_mb = None; // 未设置
+    override2.region_size_mb = Some(0); // 显式设置为0
 
     assert_ne!(override1.region_size_mb, override2.region_size_mb);
 }

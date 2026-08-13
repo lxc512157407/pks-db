@@ -35,7 +35,15 @@ fn make_ptr(region_id: u16, offset: u64) -> RecordPtr {
 
 /// 构造一个 WalEntry（checksum 由 WalEntry::new 自动计算，覆盖全字段）
 fn make_wal_entry(lsn: u64, op: WalOpType, table: &str, key: i64, data: Vec<u8>) -> WalEntry {
-    WalEntry::new(WalLsn::new(lsn), TxnId::new(0), WalLsn::new(0), op, table.to_string(), key, data)
+    WalEntry::new(
+        WalLsn::new(lsn),
+        TxnId::new(0),
+        WalLsn::new(0),
+        op,
+        table.to_string(),
+        key,
+        data,
+    )
 }
 
 /// 手工编码一条 WAL 记录字节流（与 write_record ARIES 格式一致）

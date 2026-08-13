@@ -4,7 +4,7 @@ use std::fs;
 use std::io::Write;
 use std::time::Instant;
 
-use super::benchmark_data::{BenchResult, TestRow, fmt_size, fmt_ops};
+use super::benchmark_data::{BenchResult, TestRow, fmt_ops, fmt_size};
 
 // ========================================================================
 // 基准测试套件
@@ -65,7 +65,8 @@ impl BenchSuite {
             f,
             "**Data**: test_data_500w.txt (5M rows, using first {} rows)",
             total_rows
-        ).unwrap();
+        )
+        .unwrap();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -78,14 +79,28 @@ impl BenchSuite {
 
     /// 写入结果表格
     fn write_table(f: &mut fs::File, results: &[BenchResult]) {
-        writeln!(f, "| # | Benchmark | Data Size | Time (ms) | Ops/sec | Details |").unwrap();
-        writeln!(f, "|---|-----------|-----------|-----------|---------|---------|").unwrap();
+        writeln!(
+            f,
+            "| # | Benchmark | Data Size | Time (ms) | Ops/sec | Details |"
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "|---|-----------|-----------|-----------|---------|---------|"
+        )
+        .unwrap();
         for (i, r) in results.iter().enumerate() {
             writeln!(
-                f, "| {} | {} | {} | {} | {} | {} |",
-                i + 1, r.name, fmt_size(r.data_size),
-                r.duration_ms, fmt_ops(r.ops_per_sec), r.extra_info
-            ).unwrap();
+                f,
+                "| {} | {} | {} | {} | {} | {} |",
+                i + 1,
+                r.name,
+                fmt_size(r.data_size),
+                r.duration_ms,
+                fmt_ops(r.ops_per_sec),
+                r.extra_info
+            )
+            .unwrap();
         }
         writeln!(f).unwrap();
     }
@@ -94,12 +109,22 @@ impl BenchSuite {
     fn write_summary(f: &mut fs::File, results: &[BenchResult]) {
         writeln!(f, "## Summary").unwrap();
         let total_time: u64 = results.iter().map(|r| r.duration_ms).sum();
-        writeln!(f, "- Total benchmark time: {}ms ({:.1}s)", total_time, total_time as f64 / 1000.0).unwrap();
+        writeln!(
+            f,
+            "- Total benchmark time: {}ms ({:.1}s)",
+            total_time,
+            total_time as f64 / 1000.0
+        )
+        .unwrap();
         writeln!(f, "- Total benchmarks: {}", results.len()).unwrap();
         if let Some(slowest) = results.iter().max_by_key(|r| r.duration_ms) {
             writeln!(f, "- Slowest: {} ({}ms)", slowest.name, slowest.duration_ms).unwrap();
         }
-        if let Some(fastest) = results.iter().filter(|r| r.duration_ms > 0).min_by_key(|r| r.duration_ms) {
+        if let Some(fastest) = results
+            .iter()
+            .filter(|r| r.duration_ms > 0)
+            .min_by_key(|r| r.duration_ms)
+        {
             writeln!(f, "- Fastest: {} ({}ms)", fastest.name, fastest.duration_ms).unwrap();
         }
         writeln!(f).unwrap();
@@ -108,7 +133,11 @@ impl BenchSuite {
     /// 写入模块覆盖范围（v3.1-v3.7）
     fn write_coverage(f: &mut fs::File) {
         writeln!(f, "## Module Coverage (v3.1-v3.7)").unwrap();
-        writeln!(f, "- [x] v3.1: WAL + LZ4 Compression + Parallel Scan + Dirty Bitmap").unwrap();
+        writeln!(
+            f,
+            "- [x] v3.1: WAL + LZ4 Compression + Parallel Scan + Dirty Bitmap"
+        )
+        .unwrap();
         writeln!(f, "- [x] v3.2: Bloom Filter Integration").unwrap();
         writeln!(f, "- [x] v3.3: HNSW Vector Persistence").unwrap();
         writeln!(f, "- [x] v3.4: Auto-Embedding (DummyProvider FNV-1a)").unwrap();

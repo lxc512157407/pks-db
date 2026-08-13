@@ -63,22 +63,20 @@ fn test_create_table_empty_name() {
     use crate::entity::{EntityDef, FieldDef, FieldType};
     let entity = EntityDef {
         table_name: "".to_string(),
-        fields: vec![
-            FieldDef {
-                name: "id".to_string(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                sensitive: false,
-                hidden: false,
-                default: None,
-                indexed: false,
-                zone_map: false,
-                embed: false,
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
             max_length: None,
             max_length: None,
-            },
-        ],
+        }],
         ..Default::default()
     };
 
@@ -98,22 +96,20 @@ fn test_create_table_very_long_name() {
     use crate::entity::{EntityDef, FieldDef, FieldType};
     let entity = EntityDef {
         table_name: long_name.clone(),
-        fields: vec![
-            FieldDef {
-                name: "id".to_string(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                sensitive: false,
-                hidden: false,
-                default: None,
-                indexed: false,
-                zone_map: false,
-                embed: false,
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
             max_length: None,
             max_length: None,
-            },
-        ],
+        }],
         ..Default::default()
     };
 
@@ -134,7 +130,7 @@ fn test_create_table_special_chars_name() {
         "test<>\"'",
         "emoji🚀table",
         "中文表",
-        "../../../etc/passwd",  // 路径遍历
+        "../../../etc/passwd",   // 路径遍历
         "C:\\Windows\\System32", // Windows 绝对路径
     ];
 
@@ -142,22 +138,20 @@ fn test_create_table_special_chars_name() {
         use crate::entity::{EntityDef, FieldDef, FieldType};
         let entity = EntityDef {
             table_name: name.to_string(),
-            fields: vec![
-                FieldDef {
-                    name: "id".to_string(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    sensitive: false,
-                    hidden: false,
-                    default: None,
-                    indexed: false,
-                    zone_map: false,
-                    embed: false,
-            max_length: None,
-            max_length: None,
-                },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                hidden: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+                embed: false,
+                max_length: None,
+                max_length: None,
+            }],
             ..Default::default()
         };
 
@@ -180,22 +174,20 @@ fn test_create_table_duplicate() {
     use crate::entity::{EntityDef, FieldDef, FieldType};
     let entity = EntityDef {
         table_name: "test".to_string(),
-        fields: vec![
-            FieldDef {
-                name: "id".to_string(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                sensitive: false,
-                hidden: false,
-                default: None,
-                indexed: false,
-                zone_map: false,
-                embed: false,
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
             max_length: None,
             max_length: None,
-            },
-        ],
+        }],
         ..Default::default()
     };
 
@@ -262,22 +254,20 @@ fn test_clear_all_schemas() {
         use crate::entity::{EntityDef, FieldDef, FieldType};
         let entity = EntityDef {
             table_name: format!("table_{}", i),
-            fields: vec![
-                FieldDef {
-                    name: "id".to_string(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    sensitive: false,
-                    hidden: false,
-                    default: None,
-                    indexed: false,
-                    zone_map: false,
-                    embed: false,
-            max_length: None,
-            max_length: None,
-                },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                hidden: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+                embed: false,
+                max_length: None,
+                max_length: None,
+            }],
             ..Default::default()
         };
         let _ = db.create_table(entity);
@@ -321,22 +311,20 @@ fn test_list_tables_after_operations() {
         use crate::entity::{EntityDef, FieldDef, FieldType};
         let entity = EntityDef {
             table_name: format!("table_{}", i),
-            fields: vec![
-                FieldDef {
-                    name: "id".to_string(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    sensitive: false,
-                    hidden: false,
-                    default: None,
-                    indexed: false,
-                    zone_map: false,
-                    embed: false,
-            max_length: None,
-            max_length: None,
-                },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                hidden: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+                embed: false,
+                max_length: None,
+                max_length: None,
+            }],
             ..Default::default()
         };
         let _ = db.create_table(entity);
@@ -369,22 +357,20 @@ fn test_get_entity_after_create() {
     use crate::entity::{EntityDef, FieldDef, FieldType};
     let entity = EntityDef {
         table_name: "test".to_string(),
-        fields: vec![
-            FieldDef {
-                name: "id".to_string(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                sensitive: false,
-                hidden: false,
-                default: None,
-                indexed: false,
-                zone_map: false,
-                embed: false,
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
             max_length: None,
             max_length: None,
-            },
-        ],
+        }],
         ..Default::default()
     };
 
@@ -400,7 +386,7 @@ fn test_execute_simple_select() {
     // BUG-34-017: 简单查询应该正确执行
     let db = PksDb::open_memory().unwrap();
 
-    use crate::protocol::{DsqpRequest, DsqpOperation};
+    use crate::protocol::{DsqpOperation, DsqpRequest};
 
     let request = DsqpRequest {
         operation: DsqpOperation::Select,
@@ -418,7 +404,7 @@ fn test_execute_empty_request() {
     // BUG-34-018: 空请求应该安全处理
     let db = PksDb::open_memory().unwrap();
 
-    use crate::protocol::{DsqpRequest, DsqpOperation};
+    use crate::protocol::{DsqpOperation, DsqpRequest};
 
     let request = DsqpRequest {
         operation: DsqpOperation::Select,
@@ -471,7 +457,7 @@ fn test_execute_batch_single() {
     // BUG-34-022: 单个批量请求应该正确执行
     let db = PksDb::open_memory().unwrap();
 
-    use crate::protocol::{DsqpRequest, DsqpOperation};
+    use crate::protocol::{DsqpOperation, DsqpRequest};
 
     let requests = vec![DsqpRequest {
         operation: DsqpOperation::Select,
@@ -488,7 +474,7 @@ fn test_execute_batch_many() {
     // BUG-34-023: 大批量请求应该安全处理
     let db = PksDb::open_memory().unwrap();
 
-    use crate::protocol::{DsqpRequest, DsqpOperation};
+    use crate::protocol::{DsqpOperation, DsqpRequest};
 
     let requests: Vec<DsqpRequest> = (0..100)
         .map(|i| DsqpRequest {
@@ -512,22 +498,20 @@ fn test_backup_restore_with_tempdir() {
         use crate::entity::{EntityDef, FieldDef, FieldType};
         let entity = EntityDef {
             table_name: format!("table_{}", i),
-            fields: vec![
-                FieldDef {
-                    name: "id".to_string(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    sensitive: false,
-                    hidden: false,
-                    default: None,
-                    indexed: false,
-                    zone_map: false,
-                    embed: false,
-            max_length: None,
-            max_length: None,
-                },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                hidden: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+                embed: false,
+                max_length: None,
+                max_length: None,
+            }],
             ..Default::default()
         };
         let _ = db.create_table(entity);
@@ -589,32 +573,26 @@ fn test_entity_persist_path_traversal_protection() {
     let db = PksDb::open_memory().unwrap();
 
     // 尝试创建包含路径遍历字符的表名
-    let dangerous_names = vec![
-        "../etc/passwd",
-        "../../../etc/passwd",
-        "test\x00table",
-    ];
+    let dangerous_names = vec!["../etc/passwd", "../../../etc/passwd", "test\x00table"];
 
     for name in dangerous_names {
         use crate::entity::{EntityDef, FieldDef, FieldType};
         let entity = EntityDef {
             table_name: name.to_string(),
-            fields: vec![
-                FieldDef {
-                    name: "id".to_string(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    sensitive: false,
-                    hidden: false,
-                    default: None,
-                    indexed: false,
-                    zone_map: false,
-                    embed: false,
-            max_length: None,
-            max_length: None,
-                },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                hidden: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+                embed: false,
+                max_length: None,
+                max_length: None,
+            }],
             ..Default::default()
         };
 
@@ -634,8 +612,8 @@ fn test_entity_persist_path_traversal_protection() {
 #[test]
 fn test_concurrent_table_operations() {
     // BUG-34-029: 并发表操作应该安全处理
-    use std::thread;
     use std::sync::{Arc, Mutex};
+    use std::thread;
 
     let db = Arc::new(PksDb::open_memory().unwrap());
     let error_count = Arc::new(Mutex::new(0));
@@ -650,22 +628,20 @@ fn test_concurrent_table_operations() {
             use crate::entity::{EntityDef, FieldDef, FieldType};
             let entity = EntityDef {
                 table_name: format!("table_{}", i),
-                fields: vec![
-                    FieldDef {
-                        name: "id".to_string(),
-                        field_type: FieldType::I64,
-                        primary_key: true,
-                        nullable: false,
-                        sensitive: false,
-                        hidden: false,
-                        default: None,
-                        indexed: false,
-                        zone_map: false,
-                        embed: false,
-            max_length: None,
-            max_length: None,
-                    },
-                ],
+                fields: vec![FieldDef {
+                    name: "id".to_string(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    sensitive: false,
+                    hidden: false,
+                    default: None,
+                    indexed: false,
+                    zone_map: false,
+                    embed: false,
+                    max_length: None,
+                    max_length: None,
+                }],
                 ..Default::default()
             };
 
@@ -698,22 +674,20 @@ fn test_database_drop_behavior() {
         use crate::entity::{EntityDef, FieldDef, FieldType};
         let entity = EntityDef {
             table_name: format!("table_{}", i),
-            fields: vec![
-                FieldDef {
-                    name: "id".to_string(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    sensitive: false,
-                    hidden: false,
-                    default: None,
-                    indexed: false,
-                    zone_map: false,
-                    embed: false,
-            max_length: None,
-            max_length: None,
-                },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                hidden: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+                embed: false,
+                max_length: None,
+                max_length: None,
+            }],
             ..Default::default()
         };
         let _ = db.create_table(entity);
@@ -730,33 +704,26 @@ fn test_unicode_table_names_operations() {
     // BUG-34-031: Unicode 表名操作应该正确处理
     let db = PksDb::open_memory().unwrap();
 
-    let unicode_names = vec![
-        "测试表",
-        "Таблица",
-        "테이블",
-        "table🚀",
-    ];
+    let unicode_names = vec!["测试表", "Таблица", "테이블", "table🚀"];
 
     for name in &unicode_names {
         use crate::entity::{EntityDef, FieldDef, FieldType};
         let entity = EntityDef {
             table_name: name.to_string(),
-            fields: vec![
-                FieldDef {
-                    name: "id".to_string(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    nullable: false,
-                    sensitive: false,
-                    hidden: false,
-                    default: None,
-                    indexed: false,
-                    zone_map: false,
-                    embed: false,
-            max_length: None,
-            max_length: None,
-                },
-            ],
+            fields: vec![FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                hidden: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+                embed: false,
+                max_length: None,
+                max_length: None,
+            }],
             ..Default::default()
         };
 

@@ -6,14 +6,14 @@
 //! Bug 6：PksDb::open_path 在 auto_id.dat 存在时，恢复后表数据与 AUTO_ID
 //!       均正确（不需全表扫描重建 auto_id）。
 
+#[cfg(feature = "distributed")]
+use pks_db::distributed::state_machine::RaftStateMachine;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::storage::pks_backend::{CompactValue, SmallStr};
 #[cfg(feature = "distributed")]
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 #[cfg(feature = "distributed")]
 use pks_db::storage::pks_backend::StorageBackend;
-#[cfg(feature = "distributed")]
-use pks_db::distributed::state_machine::RaftStateMachine;
+use pks_db::storage::pks_backend::{CompactValue, SmallStr};
 #[cfg(feature = "distributed")]
 use std::sync::Arc;
 
@@ -45,20 +45,32 @@ fn bug2_restore_snapshot_resets_table_generations() {
     let sm = pks_db::distributed::state_machine::PksDbStateMachine::new(storage);
 
     let gens = std::sync::Arc::new(dashmap::DashMap::new());
-    gens.insert("t1".to_string(), std::sync::Arc::new(std::sync::atomic::AtomicU64::new(999)));
-    gens.insert("t2".to_string(), std::sync::Arc::new(std::sync::atomic::AtomicU64::new(999)));
-    gens.insert("old_table".to_string(), std::sync::Arc::new(std::sync::atomic::AtomicU64::new(777)));
+    gens.insert(
+        "t1".to_string(),
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(999)),
+    );
+    gens.insert(
+        "t2".to_string(),
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(999)),
+    );
+    gens.insert(
+        "old_table".to_string(),
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(777)),
+    );
     sm.set_table_generations(gens.clone());
 
-    sm.restore_snapshot(&snapshot).expect("restore_snapshot 失败");
+    sm.restore_snapshot(&snapshot)
+        .expect("restore_snapshot 失败");
 
     assert_eq!(
-        gens.get("t1").map(|g| g.load(std::sync::atomic::Ordering::Relaxed)),
+        gens.get("t1")
+            .map(|g| g.load(std::sync::atomic::Ordering::Relaxed)),
         Some(1),
         "restore_snapshot 后 t1 的 generation 应为 1"
     );
     assert_eq!(
-        gens.get("t2").map(|g| g.load(std::sync::atomic::Ordering::Relaxed)),
+        gens.get("t2")
+            .map(|g| g.load(std::sync::atomic::Ordering::Relaxed)),
         Some(1),
         "restore_snapshot 后 t2 的 generation 应为 1"
     );

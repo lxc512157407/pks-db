@@ -6,10 +6,10 @@
 //! 铁16/17：集成测试放 tests/，AAA 三段式，精确断言
 //! 攻击性测试：专注于边界条件、异常值、竞态条件
 
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use crate::{PksDb, entity::EntityDef, entity::FieldDef, entity::FieldType};
-use std::sync::Arc;
-use crate::protocol::{DsqpRequest, DsqpOperation};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ============================================================================
 // 测试组 1：Engine 模块攻击性测试
@@ -510,8 +510,10 @@ mod storage_bug_hunt_tests {
 
         // 验证表不存在
         let tables = db.list_tables();
-        assert!(!tables.contains(&"immediate_drop".to_string()),
-                "删除后表不应该存在于列表中");
+        assert!(
+            !tables.contains(&"immediate_drop".to_string()),
+            "删除后表不应该存在于列表中"
+        );
     }
 }
 
@@ -708,7 +710,9 @@ mod transaction_boundary_tests {
 
         // 提取transaction_id
         let begin_response = begin_result.unwrap();
-        let txn_id = begin_response.data.get(0)
+        let txn_id = begin_response
+            .data
+            .get(0)
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .expect("Begin响应应该包含transaction_id")
@@ -768,7 +772,9 @@ mod transaction_boundary_tests {
 
         // 提取第一个事务的ID
         let begin1_response = begin1_result.unwrap();
-        let txn_id1 = begin1_response.data.get(0)
+        let txn_id1 = begin1_response
+            .data
+            .get(0)
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .expect("Begin响应应该包含transaction_id")

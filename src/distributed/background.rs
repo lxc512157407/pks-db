@@ -27,8 +27,8 @@
 //! GroupCommitWal thread  → 后台 fsync（已有，不动）
 //! ```
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::election::ElectionManager;
@@ -103,7 +103,11 @@ pub fn start_background_tasks_multi_shard(
 ///
 /// 仅 Leader 发送心跳。每个间隔发送一次 AppendEntries(entries=[])。
 /// `stop` 为 true 时退出循环。
-fn heartbeat_loop(coordinator: Arc<ReplicationCoordinator>, interval_duration: Duration, stop: StopFlag) {
+fn heartbeat_loop(
+    coordinator: Arc<ReplicationCoordinator>,
+    interval_duration: Duration,
+    stop: StopFlag,
+) {
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(interval_duration);
 
@@ -135,7 +139,11 @@ fn heartbeat_loop(coordinator: Arc<ReplicationCoordinator>, interval_duration: D
 /// - Follower: 检查 election timeout 是否过期
 /// - Candidate: 检查选举是否超时
 /// - Leader: 无需操作
-fn election_tick_loop(election_manager: Arc<ElectionManager>, interval_duration: Duration, stop: StopFlag) {
+fn election_tick_loop(
+    election_manager: Arc<ElectionManager>,
+    interval_duration: Duration,
+    stop: StopFlag,
+) {
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(interval_duration);
 
@@ -147,12 +155,12 @@ fn election_tick_loop(election_manager: Arc<ElectionManager>, interval_duration:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::distributed::TestStorage;
     use crate::distributed::hlc::HlcClock;
     use crate::distributed::replication::ReplicationCoordinator;
     use crate::distributed::state_machine::PksDbStateMachine;
     use crate::distributed::transport::{PassthroughTransport, ReplicationTransport};
     use crate::distributed::types::{ClusterConfig, NodeId};
-    use crate::distributed::TestStorage;
     use crate::storage::pks_backend::StorageBackend;
     use std::sync::Arc;
 
@@ -162,7 +170,12 @@ mod tests {
         let storage: Arc<dyn StorageBackend> = Arc::new(TestStorage::new());
         let sm = Arc::new(PksDbStateMachine::new(storage));
         let hlc = Arc::new(HlcClock::new(NodeId::new(1)));
-        let coordinator = Arc::new(ReplicationCoordinator::new(config.clone(), transport, sm, hlc));
+        let coordinator = Arc::new(ReplicationCoordinator::new(
+            config.clone(),
+            transport,
+            sm,
+            hlc,
+        ));
         (coordinator, config)
     }
 

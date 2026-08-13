@@ -1,3 +1,4 @@
+use crate::error::PksError;
 /// 覆盖率驱动测试：src/protocol/response.rs 核心方法
 ///
 /// 测试 DsqpResponse 的基础构造方法：
@@ -6,8 +7,7 @@
 /// - ok_empty: 空数据成功响应
 /// - err_simple: 简单错误响应
 /// - from_error: PksError 错误映射
-use crate::protocol::{DsqpResponse, DsqpErrorCode, DsqpError, DsqpSuggestion};
-use crate::error::PksError;
+use crate::protocol::{DsqpError, DsqpErrorCode, DsqpResponse, DsqpSuggestion};
 use proptest::prelude::*;
 use serde_json::json;
 use std::collections::HashMap;
@@ -163,13 +163,16 @@ fn err_simple_basic_usage() {
         "insert",
         "users",
         DsqpErrorCode::InvalidRequest,
-        "Missing required field: email"
+        "Missing required field: email",
     );
 
     assert_eq!(response.status, "error");
     assert_eq!(response.operation, "insert");
     assert_eq!(response.table, "users");
-    assert_eq!(response.error, Some("Missing required field: email".to_string()));
+    assert_eq!(
+        response.error,
+        Some("Missing required field: email".to_string())
+    );
     assert_eq!(response.error_code, Some(DsqpErrorCode::InvalidRequest));
     assert_eq!(response.retryable, Some(false));
     assert!(response.suggestion.is_none());
@@ -178,16 +181,18 @@ fn err_simple_basic_usage() {
 #[test]
 fn err_simple_different_error_codes() {
     // AAA: 测试不同错误代码的简单错误响应
-    let error_codes = [DsqpErrorCode::ActionNotAllowed,
+    let error_codes = [
+        DsqpErrorCode::ActionNotAllowed,
         DsqpErrorCode::OperationNotSupported,
-        DsqpErrorCode::EngineError];
+        DsqpErrorCode::EngineError,
+    ];
 
     for (i, code) in error_codes.iter().enumerate() {
         let response = DsqpResponse::err_simple(
             "select",
             "test",
             code.clone(),
-            &format!("Error message {}", i)
+            &format!("Error message {}", i),
         );
 
         assert_eq!(response.error_code, Some(code.clone()));
@@ -202,7 +207,7 @@ fn err_simple_no_suggestion() {
         "delete",
         "logs",
         DsqpErrorCode::ActionNotAllowed,
-        "Delete permission denied"
+        "Delete permission denied",
     );
 
     assert!(response.suggestion.is_none());
@@ -234,7 +239,13 @@ fn from_error_permission_denied() {
 
     assert_eq!(response.status, "error");
     assert_eq!(response.error_code, Some(DsqpErrorCode::ActionNotAllowed));
-    assert!(response.error.as_ref().unwrap().contains("Admin access required"));
+    assert!(
+        response
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("Admin access required")
+    );
 }
 
 #[test]
@@ -245,7 +256,10 @@ fn from_error_invalid_operation() {
     let response = DsqpResponse::from_error("drop_table", "schema", &pks_error);
 
     assert_eq!(response.status, "error");
-    assert_eq!(response.error_code, Some(DsqpErrorCode::OperationNotSupported));
+    assert_eq!(
+        response.error_code,
+        Some(DsqpErrorCode::OperationNotSupported)
+    );
 }
 
 #[test]
@@ -262,7 +276,10 @@ fn from_error_validation_error() {
 #[test]
 fn from_error_fallback_to_engine_error() {
     // AAA: 测试未明确映射的错误类型默认映射到 EngineError
-    let pks_error = PksError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "file not found"));
+    let pks_error = PksError::Io(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "file not found",
+    ));
 
     let response = DsqpResponse::from_error("insert", "logs", &pks_error);
 

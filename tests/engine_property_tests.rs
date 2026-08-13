@@ -14,11 +14,11 @@
 //!
 //! 运行：`cargo test --test engine_property_tests`
 
-use pks_db::auth::principal_context;
+use pks_db::PksDb;
 use pks_db::auth::Principal;
+use pks_db::auth::principal_context;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use proptest::prelude::*;
 use serde_json::json;
 use std::collections::HashMap;
@@ -126,16 +126,15 @@ fn select_all(rt: &tokio::runtime::Runtime, db: &PksDb) -> HashMap<i64, i64> {
         ..Default::default()
     };
     match exec_as_admin(rt, db, &req) {
-        Ok(r) => {
-            r.data
-                .iter()
-                .map(|row| {
-                    let id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(-1);
-                    let val = row.get("val").and_then(|v| v.as_i64()).unwrap_or(-1);
-                    (id, val)
-                })
-                .collect()
-        }
+        Ok(r) => r
+            .data
+            .iter()
+            .map(|row| {
+                let id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let val = row.get("val").and_then(|v| v.as_i64()).unwrap_or(-1);
+                (id, val)
+            })
+            .collect(),
         Err(_) => HashMap::new(),
     }
 }

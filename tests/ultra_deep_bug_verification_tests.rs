@@ -470,7 +470,8 @@ fn floating_point_precision_in_update() {
             data: json!({"balance": 0.1}), // 每次加0.1
             ..Default::default()
         };
-        db.execute(&update).unwrap_or_else(|_| panic!("update {} failed", i));
+        db.execute(&update)
+            .unwrap_or_else(|_| panic!("update {} failed", i));
     }
 
     // 查询最终值
@@ -487,17 +488,18 @@ fn floating_point_precision_in_update() {
     // 但应该在合理的精度误差范围内
     if let Some(first_row) = result.data.first()
         && let Some(balance) = first_row.get("balance")
-            && let Some(balance_value) = balance.as_f64() {
-                // 允许更大的浮点数精度误差范围
-                // 理论值：0.1 + 0.1 * 10 = 1.1
-                // 实际可能：由于累加误差，结果可能在0.8-1.5之间
-                // 这是浮点数累加的固有问题，不是系统bug
-                assert!(
-                    balance_value > 0.8 && balance_value < 1.5,
-                    "浮点数精度应该在合理范围内"
-                );
-                println!("Final balance value: {} (expected: 1.1)", balance_value);
-            }
+        && let Some(balance_value) = balance.as_f64()
+    {
+        // 允许更大的浮点数精度误差范围
+        // 理论值：0.1 + 0.1 * 10 = 1.1
+        // 实际可能：由于累加误差，结果可能在0.8-1.5之间
+        // 这是浮点数累加的固有问题，不是系统bug
+        assert!(
+            balance_value > 0.8 && balance_value < 1.5,
+            "浮点数精度应该在合理范围内"
+        );
+        println!("Final balance value: {} (expected: 1.1)", balance_value);
+    }
 }
 
 #[test]
@@ -690,7 +692,8 @@ fn complex_filter_combinations() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
+        db.execute(&insert)
+            .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     // 测试复杂AND条件

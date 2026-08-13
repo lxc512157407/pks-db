@@ -16,8 +16,8 @@
 //!
 //! 关键：node_id 分量保证不同节点不会生成相同的 txn_id。
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::hlc::HlcClock;
 use super::types::NodeId;
@@ -63,9 +63,7 @@ impl TxnIdGenerator {
                 // 编码：physical_ts(44位) | node_id(8位) | logical(12位)
                 (ts.physical_ts << 20) | ((self.node_id.0 & 0xFF) << 12) | (ts.logical & 0xFFF)
             }
-            None => {
-                self.counter.fetch_add(1, Ordering::SeqCst)
-            }
+            None => self.counter.fetch_add(1, Ordering::SeqCst),
         }
     }
 
@@ -120,6 +118,9 @@ mod tests {
         // 两个集合不应有交集（HLC 保证全局唯一）
         let set1: std::collections::HashSet<u64> = ids1.into_iter().collect();
         let set2: std::collections::HashSet<u64> = ids2.into_iter().collect();
-        assert!(set1.intersection(&set2).count() == 0, "不同节点的 txn_id 不应重复");
+        assert!(
+            set1.intersection(&set2).count() == 0,
+            "不同节点的 txn_id 不应重复"
+        );
     }
 }

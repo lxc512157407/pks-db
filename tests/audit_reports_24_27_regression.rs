@@ -126,5 +126,8 @@ fn r27_o2_approx_cache_invalidate_then_get_misses() {
     // 失效后 get 应 miss（invalidation 不再 fail-open 跳过）
     cache.invalidate_table("tbl");
     // 注：get 内部先 get_and_touch，失效后应返回 None
-    assert!(cache.get("tbl", &filters, &fields).is_none(), "失效后应 miss");
+    assert!(
+        cache.get("tbl", &filters, &fields).is_none(),
+        "失效后应 miss"
+    );
 }

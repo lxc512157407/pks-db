@@ -8,10 +8,14 @@
 #![cfg(feature = "datafusion-integration")]
 
 use pks_db::engine::PksDb;
-use pks_db::sql_compat::{handle_sql_post, SqlRequest};
+use pks_db::sql_compat::{SqlRequest, handle_sql_post};
 
 /// 辅助：发一条 SQL，返回 SqlResponse。
-async fn exec(db: &std::sync::Arc<PksDb>, sql: &str, txn_id: Option<&str>) -> pks_db::sql_compat::SqlResponse {
+async fn exec(
+    db: &std::sync::Arc<PksDb>,
+    sql: &str,
+    txn_id: Option<&str>,
+) -> pks_db::sql_compat::SqlResponse {
     handle_sql_post(
         SqlRequest {
             sql: sql.to_string(),
@@ -45,7 +49,11 @@ async fn begin_returns_txn_id_and_registers_context() {
     assert!(txn_id.starts_with("txn_sql_"), "txn_id 格式不对: {txn_id}");
 
     // 注册表里应该有 1 个条目
-    assert_eq!(db.txn_session_registry().len(), 1, "BEGIN 后注册表应有 1 条");
+    assert_eq!(
+        db.txn_session_registry().len(),
+        1,
+        "BEGIN 后注册表应有 1 条"
+    );
 }
 
 #[tokio::test]
@@ -73,7 +81,11 @@ async fn rollback_removes_context_from_registry() {
 
     let resp = exec(&db, "ROLLBACK", Some(&txn_id)).await;
     assert!(resp.success, "ROLLBACK 应成功: {:?}", resp.message);
-    assert_eq!(db.txn_session_registry().len(), 0, "ROLLBACK 后注册表应清空");
+    assert_eq!(
+        db.txn_session_registry().len(),
+        0,
+        "ROLLBACK 后注册表应清空"
+    );
 }
 
 #[tokio::test]
@@ -118,7 +130,13 @@ async fn transaction_control_statement_variants_recognized() {
     let db = std::sync::Arc::new(PksDb::open_memory().unwrap());
 
     // 各种 BEGIN 变体
-    for sql in ["BEGIN", "begin;", "BEGIN TRANSACTION", "Start Transaction", "BEGIN WORK"] {
+    for sql in [
+        "BEGIN",
+        "begin;",
+        "BEGIN TRANSACTION",
+        "Start Transaction",
+        "BEGIN WORK",
+    ] {
         let resp = exec(&db, sql, None).await;
         assert!(resp.success, "{sql} 应被识别为 BEGIN: {:?}", resp.message);
         // 清理掉这个事务（避免注册表堆积影响后续）

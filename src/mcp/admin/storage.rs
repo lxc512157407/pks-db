@@ -9,7 +9,7 @@
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::config::ObjectStoreConfig;
 use crate::mcp::http_helpers::json_response;
@@ -31,7 +31,7 @@ where
             return Err(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Body read error"),
-            ))
+            ));
         }
     };
     match serde_json::from_slice::<Value>(&collected) {
@@ -218,8 +218,8 @@ where
 
     let cfg = parse_object_store_config(&body);
 
-    use crate::storage::tiered_store::backends::ObjectStoreBlockPersistence;
     use crate::storage::tiered_store::BlockPersistence;
+    use crate::storage::tiered_store::backends::ObjectStoreBlockPersistence;
 
     let backend = match ObjectStoreBlockPersistence::from_config(&cfg) {
         Ok(b) => b.into_arc(),

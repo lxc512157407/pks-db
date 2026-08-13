@@ -68,17 +68,18 @@ impl FilterPlan {
 /// 使不同顺序产生相同指纹。其他操作符（$gte/$lte/$gt/$lt）天然顺序无关。
 fn normalize_value_for_fp(v: &Value) -> Value {
     if let Value::Object(map) = v
-        && let Some(Value::Array(items)) = map.get("$in") {
-            let mut sorted = items.clone();
-            sorted.sort_by(|a, b| {
-                serde_json::to_string(a)
-                    .unwrap_or_default()
-                    .cmp(&serde_json::to_string(b).unwrap_or_default())
-            });
-            let mut normalized = map.clone();
-            normalized.insert("$in".into(), Value::Array(sorted));
-            return Value::Object(normalized);
-        }
+        && let Some(Value::Array(items)) = map.get("$in")
+    {
+        let mut sorted = items.clone();
+        sorted.sort_by(|a, b| {
+            serde_json::to_string(a)
+                .unwrap_or_default()
+                .cmp(&serde_json::to_string(b).unwrap_or_default())
+        });
+        let mut normalized = map.clone();
+        normalized.insert("$in".into(), Value::Array(sorted));
+        return Value::Object(normalized);
+    }
     v.clone()
 }
 
@@ -172,10 +173,7 @@ mod tests {
         );
         let fp1 = compute_filter_fingerprint(&f1);
         let fp2 = compute_filter_fingerprint(&f2);
-        assert_eq!(
-            fp1, fp2,
-            "$in 集合语义：不同元素顺序必须产生相同指纹"
-        );
+        assert_eq!(fp1, fp2, "$in 集合语义：不同元素顺序必须产生相同指纹");
     }
 
     /// 🟠-3 回归测试：$in 内容不同应产生不同指纹。

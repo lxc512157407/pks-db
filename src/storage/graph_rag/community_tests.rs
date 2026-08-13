@@ -109,10 +109,7 @@ fn test_detect_communities_simple_connected_graph() {
     assert!(!communities.is_empty());
 
     // 检查所有实体都被分配到社区
-    let all_members: Vec<String> = communities
-        .iter()
-        .flat_map(|c| c.members.clone())
-        .collect();
+    let all_members: Vec<String> = communities.iter().flat_map(|c| c.members.clone()).collect();
 
     assert!(all_members.contains(&"Alice".to_string()));
     assert!(all_members.contains(&"Bob".to_string()));
@@ -175,10 +172,7 @@ fn test_detect_communities_two_components() {
     // 两个分离的组件应该形成不同的社区
     assert!(!communities.is_empty());
 
-    let all_members: Vec<String> = communities
-        .iter()
-        .flat_map(|c| c.members.clone())
-        .collect();
+    let all_members: Vec<String> = communities.iter().flat_map(|c| c.members.clone()).collect();
 
     assert!(all_members.contains(&"Alice".to_string()));
     assert!(all_members.contains(&"Bob".to_string()));
@@ -261,10 +255,7 @@ fn test_detect_communities_large_graph() {
     assert!(!communities.is_empty());
 
     // 所有实体都应该被分配到社区
-    let all_members: Vec<String> = communities
-        .iter()
-        .flat_map(|c| c.members.clone())
-        .collect();
+    let all_members: Vec<String> = communities.iter().flat_map(|c| c.members.clone()).collect();
 
     for entity in &entities {
         assert!(all_members.contains(entity));

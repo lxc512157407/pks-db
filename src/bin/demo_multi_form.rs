@@ -20,11 +20,11 @@
 //! cargo run --bin demo_multi_form --features "distributed,crypto-gm"
 //! ```
 
+use pks_db::PksDb;
 use pks_db::auth::{Principal, principal_context};
 use pks_db::engine::PksDbBuilder;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 
 // ── 应用业务逻辑（所有形态共用，零修改） ─────────────────────────────────────
 
@@ -80,7 +80,9 @@ async fn app_logic(db: &PksDb) -> Result<(), String> {
             }),
             ..Default::default()
         };
-        let resp = db.execute(&insert_req).map_err(|e| format!("插入失败: {}", e))?;
+        let resp = db
+            .execute(&insert_req)
+            .map_err(|e| format!("插入失败: {}", e))?;
         if resp.status != "success" {
             return Err(format!("插入返回非 success: {:?}", resp.error));
         }
@@ -91,7 +93,9 @@ async fn app_logic(db: &PksDb) -> Result<(), String> {
             table: "products".into(),
             ..Default::default()
         };
-        let resp = db.execute(&select_req).map_err(|e| format!("查询失败: {}", e))?;
+        let resp = db
+            .execute(&select_req)
+            .map_err(|e| format!("查询失败: {}", e))?;
         if resp.status != "success" {
             return Err(format!("查询返回非 success: {:?}", resp.error));
         }
@@ -157,7 +161,9 @@ async fn form3_distributed_single_node() -> Result<(), String> {
 
     // 用 LocalBackend 运行同一 app_logic（C/S 侧内核与嵌入式完全相同，
     // 仅外层多一层 HTTP/MCP 协议——协议层不影响 app_logic）
-    let db = PksDbBuilder::memory().build().map_err(|e| format!("build 失败: {}", e))?;
+    let db = PksDbBuilder::memory()
+        .build()
+        .map_err(|e| format!("build 失败: {}", e))?;
     app_logic(&db).await?;
     println!("│ ✅ 同一份 app_logic 在【传统 C/S】形态运行通过");
     println!("└────────────────────────────────────────────────────────────");
@@ -194,11 +200,16 @@ async fn form4_distributed_raft() -> Result<(), String> {
         },
     ];
     let cluster = ClusterConfig::three_node(1, node_addrs);
-    println!("│   ✓ ClusterConfig::three_node() 构造成功: {} 节点", cluster.nodes.len());
+    println!(
+        "│   ✓ ClusterConfig::three_node() 构造成功: {} 节点",
+        cluster.nodes.len()
+    );
 
     // 用 LocalBackend 运行同一 app_logic（完整 Raft 3 节点端到端流程
     // 需 leader 选举 + 多进程，见 tests/linear_consistency_tests.rs）
-    let db = PksDbBuilder::memory().build().map_err(|e| format!("build 失败: {}", e))?;
+    let db = PksDbBuilder::memory()
+        .build()
+        .map_err(|e| format!("build 失败: {}", e))?;
     app_logic(&db).await?;
     println!("│ ✅ 同一份 app_logic 在【分布式 Raft】形态运行通过");
     println!("│   （完整 3 节点端到端 demo 见 tests/linear_consistency_tests.rs）");

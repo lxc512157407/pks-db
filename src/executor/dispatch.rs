@@ -11,10 +11,10 @@
 use super::DsqpExecutor;
 use crate::cache;
 use crate::error::PksResult;
+use crate::protocol::idempotency_cache::IdempotencySentinelGuard;
 use crate::protocol::{
     DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion, validate_request,
 };
-use crate::protocol::idempotency_cache::IdempotencySentinelGuard;
 #[cfg(feature = "approx-query")]
 use crate::storage::approx_query_cache;
 
@@ -74,7 +74,14 @@ impl DsqpExecutor {
         let success = result.as_ref().map(|r| r.error.is_none()).unwrap_or(false);
         // P1 #4：传递 trace_id + table 给监控系统（慢查询检测 + 全链路关联）
         let trace_id = req.trace_id.as_deref();
-        self.record_metrics(is_metrics_op, started, success, &req.operation.to_string(), trace_id, &req.table);
+        self.record_metrics(
+            is_metrics_op,
+            started,
+            success,
+            &req.operation.to_string(),
+            trace_id,
+            &req.table,
+        );
         result
     }
 
@@ -87,7 +94,8 @@ impl DsqpExecutor {
             return Ok(cached);
         }
         // 错误路径 sentinel 清理守卫（P5 RAII）
-        let mut _sentinel = IdempotencySentinelGuard::new(self.idempotency_cache(), req.idempotency_key.as_deref());
+        let mut _sentinel =
+            IdempotencySentinelGuard::new(self.idempotency_cache(), req.idempotency_key.as_deref());
         if !self.verify_entity_table(req) {
             return Err(crate::error::PksError::TableNotFound(req.table.clone()));
         }
@@ -104,17 +112,14 @@ impl DsqpExecutor {
         // 🔴-17.6/18.116 修复：HookRegistry 钩子闸门——对写操作触发 AuthzHook/FreshnessHook。
         // 与 distributed leader_dml 路径一致（该路径只对写操作调 run_before_gate）。
         if is_write_op(&req.operation)
-            && let Some(reg) = self.hook_registry.as_ref() {
-                let wal_op = dsqp_to_wal_op(&req.operation);
-                let gate_ctx = crate::hooks::HookCtx::request(
-                    wal_op,
-                    &req.table,
-                    req.key.unwrap_or(0),
-                );
-                if let Some(Err(e)) = reg.run_before_gate(&gate_ctx) {
-                    return Err(e);
-                }
+            && let Some(reg) = self.hook_registry.as_ref()
+        {
+            let wal_op = dsqp_to_wal_op(&req.operation);
+            let gate_ctx = crate::hooks::HookCtx::request(wal_op, &req.table, req.key.unwrap_or(0));
+            if let Some(Err(e)) = reg.run_before_gate(&gate_ctx) {
+                return Err(e);
             }
+        }
 
         // M2: 国密加密守卫提取为独立方法
         self.crypto_pre_check(req)?;
@@ -241,7 +246,8 @@ impl DsqpExecutor {
                 }
                 crate::protocol::IdempotencyHit::Pending => {
                     return Err(crate::error::PksError::ValidationError(format!(
-                        "idempotency_key '{}' 的请求正在处理中，请稍后重试", key
+                        "idempotency_key '{}' 的请求正在处理中，请稍后重试",
+                        key
                     )));
                 }
                 crate::protocol::IdempotencyHit::Miss => {
@@ -475,13 +481,9 @@ impl DsqpExecutor {
                 super::spatial_ops::execute_spatial_build_index(self, req)?
             }
             #[cfg(feature = "spatial")]
-            DsqpOperation::SpatialSearch => {
-                super::spatial_ops::execute_spatial_search(self, req)?
-            }
+            DsqpOperation::SpatialSearch => super::spatial_ops::execute_spatial_search(self, req)?,
             #[cfg(feature = "spatial")]
-            DsqpOperation::SpatialKnn => {
-                super::spatial_ops::execute_spatial_knn(self, req)?
-            }
+            DsqpOperation::SpatialKnn => super::spatial_ops::execute_spatial_knn(self, req)?,
 
             // 图操作
             #[cfg(feature = "graph")]

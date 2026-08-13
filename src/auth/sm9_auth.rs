@@ -143,7 +143,11 @@ impl ReplayWindow {
 }
 
 fn prune_oldest(seen: &mut HashMap<String, u64>) {
-    if let Some((oldest_key, _)) = seen.iter().min_by_key(|(_, ts)| **ts).map(|(k, v)| (k.clone(), *v)) {
+    if let Some((oldest_key, _)) = seen
+        .iter()
+        .min_by_key(|(_, ts)| **ts)
+        .map(|(k, v)| (k.clone(), *v))
+    {
         seen.remove(&oldest_key);
     }
 }
@@ -426,12 +430,22 @@ mod tests {
         let sig = Sm9Signature::sign(&user_key, &canonical).expect("签名");
 
         let principal = authenticator
-            .verify_request(id, &canonical, &sig, now_secs(), "nonce-1", PrincipalKind::Agent)
+            .verify_request(
+                id,
+                &canonical,
+                &sig,
+                now_secs(),
+                "nonce-1",
+                PrincipalKind::Agent,
+            )
             .expect("已验证 Principal");
         assert_eq!(principal.id, id);
         assert_eq!(principal.kind, PrincipalKind::Agent);
         assert_eq!(principal.tenant_id.as_deref(), Some("tenant1"));
-        assert!(principal.roles.is_empty(), "🔴-18.98: verify_request 应返回空 roles");
+        assert!(
+            principal.roles.is_empty(),
+            "🔴-18.98: verify_request 应返回空 roles"
+        );
     }
 
     #[test]
@@ -460,7 +474,14 @@ mod tests {
 
         // 冒用他人身份 → 验签失败（IBC：私钥与 id 绑定）
         let err = authenticator
-            .verify_request("impostor-id", &canonical, &sig, now_secs(), "n2", PrincipalKind::Agent)
+            .verify_request(
+                "impostor-id",
+                &canonical,
+                &sig,
+                now_secs(),
+                "n2",
+                PrincipalKind::Agent,
+            )
             .unwrap_err();
         assert!(matches!(err, PksError::PermissionDenied(_)));
     }
@@ -547,9 +568,18 @@ mod tests {
 
     #[test]
     fn from_master_public_hex_rejects_garbage() {
-        assert!(Sm9Authenticator::from_master_public_hex("xyz").is_err(), "奇数长度");
-        assert!(Sm9Authenticator::from_master_public_hex("00").is_err(), "长度不对");
-        assert!(Sm9Authenticator::from_master_public_hex(&"04".repeat(65)).is_err(), "非曲线点");
+        assert!(
+            Sm9Authenticator::from_master_public_hex("xyz").is_err(),
+            "奇数长度"
+        );
+        assert!(
+            Sm9Authenticator::from_master_public_hex("00").is_err(),
+            "长度不对"
+        );
+        assert!(
+            Sm9Authenticator::from_master_public_hex(&"04".repeat(65)).is_err(),
+            "非曲线点"
+        );
     }
 
     #[test]

@@ -75,11 +75,7 @@ pub trait IndexPlugin: Plugin {
     }
 
     /// 查询
-    fn search(
-        &self,
-        _index: &dyn Any,
-        _query: &IndexQuery<'_>,
-    ) -> PksResult<Vec<IndexHit>> {
+    fn search(&self, _index: &dyn Any, _query: &IndexQuery<'_>) -> PksResult<Vec<IndexHit>> {
         Err(crate::error::PksError::NotImplemented(format!(
             "索引 '{}' 不支持 search",
             self.index_type()
@@ -87,11 +83,7 @@ pub trait IndexPlugin: Plugin {
     }
 
     /// 持久化
-    fn persist(
-        &self,
-        _index: &dyn Any,
-        _path: &std::path::Path,
-    ) -> PksResult<()> {
+    fn persist(&self, _index: &dyn Any, _path: &std::path::Path) -> PksResult<()> {
         Err(crate::error::PksError::NotImplemented(format!(
             "索引 '{}' 不支持 persist",
             self.index_type()
@@ -99,10 +91,7 @@ pub trait IndexPlugin: Plugin {
     }
 
     /// 加载
-    fn load(
-        &self,
-        _path: &std::path::Path,
-    ) -> PksResult<Box<dyn Any + Send + Sync>> {
+    fn load(&self, _path: &std::path::Path) -> PksResult<Box<dyn Any + Send + Sync>> {
         Err(crate::error::PksError::NotImplemented(format!(
             "索引 '{}' 不支持 load",
             self.index_type()

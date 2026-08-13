@@ -10,13 +10,13 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::header::HeaderValue;
 use hyper::{Request, Response, StatusCode};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::datafusion::quote_ident;
-use sqlparser::ast::Statement;
 use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;
+use sqlparser::ast::Statement;
 
 use super::{err, ok};
 
@@ -33,7 +33,7 @@ where
             return Err(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Body read error"),
-            ))
+            ));
         }
     };
     match serde_json::from_slice::<Value>(&collected) {
@@ -105,7 +105,7 @@ where
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("查询失败: {e}")),
-            ))
+            ));
         }
     };
 
@@ -126,9 +126,7 @@ where
                 safe_table,
                 file_ext(format)
             ))
-            .unwrap_or_else(|_| {
-                HeaderValue::from_static("attachment; filename=\"export.bin\"")
-            });
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"export.bin\""));
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header("Content-Type", content_type)
@@ -163,10 +161,7 @@ where
     };
 
     let sql = body.get("sql").and_then(|v| v.as_str()).unwrap_or_default();
-    let format = body
-        .get("format")
-        .and_then(|v| v.as_str())
-        .unwrap_or("csv");
+    let format = body.get("format").and_then(|v| v.as_str()).unwrap_or("csv");
     // §十 parquet 压缩 codec（默认 zstd）；对非 parquet 格式无影响。
     let compression = body
         .get("compression")
@@ -206,7 +201,7 @@ where
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("查询失败: {e}")),
-            ))
+            ));
         }
     };
 
@@ -259,7 +254,10 @@ fn export_batches(
         "parquet" => {
             export_parquet(batches, compression).map(|b| ("application/octet-stream".into(), b))
         }
-        _ => Err(format!("不支持的导出格式: {}（支持 csv/json/xlsx/parquet）", format)),
+        _ => Err(format!(
+            "不支持的导出格式: {}（支持 csv/json/xlsx/parquet）",
+            format
+        )),
     }
 }
 
@@ -305,7 +303,11 @@ fn export_xlsx(
 
     // 写入表头
     if batches.is_empty() {
-        return Ok(Bytes::from(workbook.save_to_buffer().map_err(|e| format!("Excel 写出失败: {e}"))?));
+        return Ok(Bytes::from(
+            workbook
+                .save_to_buffer()
+                .map_err(|e| format!("Excel 写出失败: {e}"))?,
+        ));
     }
 
     let schema = batches[0].schema();
@@ -368,8 +370,8 @@ fn export_parquet(
         .build();
 
     // ArrowWriter 需要 Write；Vec<u8> 满足。
-    let mut writer =
-        ArrowWriter::try_new(&mut buf, schema, Some(props)).map_err(|e| format!("Parquet writer 构造失败: {e}"))?;
+    let mut writer = ArrowWriter::try_new(&mut buf, schema, Some(props))
+        .map_err(|e| format!("Parquet writer 构造失败: {e}"))?;
     for batch in batches {
         writer
             .write(batch)
@@ -463,13 +465,7 @@ fn file_ext(format: &str) -> &'static str {
 // ===== 审计辅助函数（Plan3 九）=====
 
 /// 记录导出操作的审计日志（post-commit，容错模式）。
-fn audit_export(
-    server: &McpServer,
-    table: &str,
-    format: &str,
-    result: &str,
-    rows: u64,
-) {
+fn audit_export(server: &McpServer, table: &str, format: &str, result: &str, rows: u64) {
     use crate::protocol::audit_log::AuditInput;
     let mut filters = std::collections::HashMap::new();
     filters.insert("format".into(), json!(format));

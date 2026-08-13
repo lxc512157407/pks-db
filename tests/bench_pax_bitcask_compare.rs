@@ -166,10 +166,7 @@ fn bench_pax_vs_bitcask_compare() {
     let start = Instant::now();
     let rotated = pax_db.rotate_hot_to_cold("bench").expect("旋转失败");
     let elapsed = start.elapsed();
-    println!(
-        "  旋转 {rotated} 行  →  {:.3}s",
-        elapsed.as_secs_f64()
-    );
+    println!("  旋转 {rotated} 行  →  {:.3}s", elapsed.as_secs_f64());
 
     // 旋转后 pax 应仍可查
     let row = pax_db.get("bench", 42).expect("查询失败");

@@ -32,7 +32,11 @@ fn semantic_join_cosine_must_not_prune_by_l2_norm_difference() {
 
     let results = idx.semantic_join("a", "b", 0.001);
 
-    assert_eq!(results.len(), 1, "同方向向量 cosine 距离为 0，不能因 L2 范数差过大被剪枝");
+    assert_eq!(
+        results.len(),
+        1,
+        "同方向向量 cosine 距离为 0，不能因 L2 范数差过大被剪枝"
+    );
     assert_eq!(results[0].0, 1);
     assert_eq!(results[0].1, 2);
     assert!(results[0].2.abs() <= 0.001);
@@ -46,7 +50,11 @@ fn semantic_join_inner_product_must_not_use_l2_triangle_pruning() {
 
     let results = idx.semantic_join("query", "candidate", -9999.0);
 
-    assert_eq!(results.len(), 1, "InnerProduct 距离不是 L2 距离，不能用 L2 范数窗口剪枝");
+    assert_eq!(
+        results.len(),
+        1,
+        "InnerProduct 距离不是 L2 距离，不能用 L2 范数窗口剪枝"
+    );
     assert_eq!(results[0].0, 1);
     assert_eq!(results[0].1, 2);
     assert!(results[0].2 <= -9999.0);
@@ -70,9 +78,17 @@ fn hybrid_search_label_filter_should_not_stop_graph_expansion_at_start_node() {
         metric: DistanceMetric::L2,
     });
 
-    assert_eq!(results.len(), 1, "指定 start_node 时，结果应限制在图遍历可达的 label 节点中");
+    assert_eq!(
+        results.len(),
+        1,
+        "指定 start_node 时，结果应限制在图遍历可达的 label 节点中"
+    );
     assert_eq!(results[0].id, 2);
-    assert_eq!(results[0].path, vec![1, 2], "label_filter 不应阻断从非目标标签起点继续扩展");
+    assert_eq!(
+        results[0].path,
+        vec![1, 2],
+        "label_filter 不应阻断从非目标标签起点继续扩展"
+    );
 }
 
 #[test]
@@ -91,7 +107,10 @@ fn hybrid_search_missing_start_node_with_orphan_edge_must_not_return_reachable_t
         metric: DistanceMetric::L2,
     });
 
-    assert!(results.is_empty(), "不存在的 start_node 不应通过孤立 adjacency 返回真实节点");
+    assert!(
+        results.is_empty(),
+        "不存在的 start_node 不应通过孤立 adjacency 返回真实节点"
+    );
 }
 
 #[test]
@@ -159,7 +178,10 @@ fn vector_search_large_index_k_zero_must_not_panic() {
         idx.vector_search(&[0.0, 0.0], 0)
     }));
 
-    assert!(result.is_ok(), "大规模 LSH 回退路径 k=0 不应触发 select_nth_unstable 越界 panic");
+    assert!(
+        result.is_ok(),
+        "大规模 LSH 回退路径 k=0 不应触发 select_nth_unstable 越界 panic"
+    );
     assert!(result.unwrap().is_empty());
 }
 

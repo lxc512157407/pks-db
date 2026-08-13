@@ -46,7 +46,12 @@ fn attack_double_encoding() {
     for url in attacks {
         let result = validate_safe_url(url);
         // BATCH12-🔴-6 修复：双重编码攻击必须断言被拒绝，否则测试形同虚设。
-        assert!(result.is_err(), "应拒绝双重编码攻击: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝双重编码攻击: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -87,7 +92,12 @@ fn attack_ipv6_scope_id() {
     for url in attacks {
         let result = validate_safe_url(url);
         // BATCH12-🔴-6 修复：scope ID 攻击必须断言被拒绝。
-        assert!(result.is_err(), "应拒绝 IPv6 scope ID 攻击: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝 IPv6 scope ID 攻击: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -204,7 +214,12 @@ fn attack_path_traversal() {
     for url in attacks {
         let result = validate_safe_url(url);
         // BATCH12-🔴-6 修复：路径遍历攻击必须断言被拒绝。
-        assert!(result.is_err(), "应拒绝路径遍历攻击: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝路径遍历攻击: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -276,7 +291,12 @@ fn attack_whitespace() {
     for url in attacks {
         let result = validate_safe_url(url);
         // BATCH12-🔴-6 修复：空白字符绕过必须断言被拒绝。
-        assert!(result.is_err(), "应拒绝含空白字符的 URL: '{}'，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝含空白字符的 URL: '{}'，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 
@@ -333,7 +353,12 @@ fn attack_boundary_ips() {
     for url in attacks {
         let result = validate_safe_url(url);
         // BATCH12-🔴-6 修复：边界 IP 必须断言被拒绝（0.0.0.0/127.0.0.0 等均为受限地址）。
-        assert!(result.is_err(), "应拒绝边界 IP: {}，但返回了: {:?}", url, result);
+        assert!(
+            result.is_err(),
+            "应拒绝边界 IP: {}，但返回了: {:?}",
+            url,
+            result
+        );
     }
 }
 

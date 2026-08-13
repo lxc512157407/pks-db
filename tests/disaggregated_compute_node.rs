@@ -13,11 +13,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pks_db::distributed::remote_backend::{InMemoryRpc, NodeRpcClient};
+use pks_db::distributed::scaler::{ClusterScaler, ComputeNodeDesc};
+use pks_db::distributed::shard_router::{ShardConfig, ShardRouter, build_default_shard_map};
 use pks_db::distributed::shared_wal::{PalfWal, SharedWal};
-use pks_db::distributed::shard_router::{build_default_shard_map, ShardConfig, ShardRouter};
 use pks_db::distributed::stateless_compute::StatelessComputeNode;
 use pks_db::distributed::types::{NodeAddr, NodeId};
-use pks_db::distributed::scaler::{ClusterScaler, ComputeNodeDesc};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::pax_backend::PaxBackend;
 use pks_db::storage::pks_backend::StorageBackend;
@@ -65,8 +65,7 @@ fn compute_node_write_read_via_rpc() {
     let tmp = TempDir::new().unwrap();
 
     // ── 存储节点（NodeId(1)）：PaxBackend + 本地冷层 ──
-    let storage: Arc<dyn StorageBackend> =
-        Arc::new(PaxBackend::new_with_wal(tmp.path()).unwrap());
+    let storage: Arc<dyn StorageBackend> = Arc::new(PaxBackend::new_with_wal(tmp.path()).unwrap());
     storage.create_table(&make_entity()).unwrap();
     // 存储节点写入两条数据
     let mut vals1 = HashMap::new();
@@ -112,8 +111,7 @@ fn compute_node_write_read_via_rpc() {
 #[test]
 fn compute_node_restart_still_reads() {
     let tmp = TempDir::new().unwrap();
-    let storage: Arc<dyn StorageBackend> =
-        Arc::new(PaxBackend::new_with_wal(tmp.path()).unwrap());
+    let storage: Arc<dyn StorageBackend> = Arc::new(PaxBackend::new_with_wal(tmp.path()).unwrap());
     storage.create_table(&make_entity()).unwrap();
     let mut vals = HashMap::new();
     vals.insert("id".to_string(), serde_json::json!(100));
@@ -144,8 +142,7 @@ fn compute_node_restart_still_reads() {
 #[test]
 fn compute_node_start_replays_to_local_cache() {
     let tmp = TempDir::new().unwrap();
-    let storage: Arc<dyn StorageBackend> =
-        Arc::new(PaxBackend::new_with_wal(tmp.path()).unwrap());
+    let storage: Arc<dyn StorageBackend> = Arc::new(PaxBackend::new_with_wal(tmp.path()).unwrap());
     storage.create_table(&make_entity()).unwrap();
 
     let mut backends: HashMap<NodeId, Arc<dyn StorageBackend>> = HashMap::new();
@@ -155,19 +152,26 @@ fn compute_node_start_replays_to_local_cache() {
     // 用 SharedWal 写入一些 entries（模拟已存在的日志）
     use pks_db::distributed::shared_wal::SharedWal;
     use pks_db::distributed::types::AckLevel;
-    use pks_db::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
     use pks_db::storage::pax_backend::wal_codec::{PaxWalEntry, PaxWalOp};
+    use pks_db::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
     let wal: Arc<dyn SharedWal + Send + Sync> = Arc::new(PalfWal::new(2, true));
     let mut fields = HashMap::new();
     fields.insert("id".to_string(), serde_json::json!(42));
     fields.insert("name".to_string(), serde_json::json!("eve"));
     let entry = WalEntry::new(
-        WalLsn::new(0), TxnId::new(0), WalLsn::new(0),
+        WalLsn::new(0),
+        TxnId::new(0),
+        WalLsn::new(0),
         WalOpType::Insert,
         "users".to_string(),
         42,
-        PaxWalEntry { table: "users".to_string(), key: 42, op: PaxWalOp::Insert(fields) }.encode(),
+        PaxWalEntry {
+            table: "users".to_string(),
+            key: 42,
+            op: PaxWalOp::Insert(fields),
+        }
+        .encode(),
     );
     wal.append(&[entry], AckLevel::LeaderOnly).unwrap();
 
@@ -189,8 +193,7 @@ fn compute_node_start_replays_to_local_cache() {
 #[test]
 fn compute_node_auto_registers_with_scaler() {
     let tmp = TempDir::new().unwrap();
-    let storage: Arc<dyn StorageBackend> =
-        Arc::new(PaxBackend::new_with_wal(tmp.path()).unwrap());
+    let storage: Arc<dyn StorageBackend> = Arc::new(PaxBackend::new_with_wal(tmp.path()).unwrap());
     storage.create_table(&make_entity()).unwrap();
 
     let mut backends: HashMap<NodeId, Arc<dyn StorageBackend>> = HashMap::new();

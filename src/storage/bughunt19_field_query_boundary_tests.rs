@@ -33,7 +33,7 @@ fn bug_19_1201_zone_map_candidates_empty_field() {
 
     // 空字段名不会 panic，可能匹配所有 region
     // 实际行为：返回 1（内存引擎初始化时创建的 region 0）
-    assert!(result.len() >= 0);  // 只要不 panic 就行
+    assert!(result.len() >= 0); // 只要不 panic 就行
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn bug_19_1202_zone_map_candidates_nonexistent_field() {
 
     // 不存在的字段不会 panic，可能匹配所有 region
     // 实际行为：返回 1（内存引擎初始化时创建的 region 0）
-    assert!(result.len() >= 0);  // 只要不 panic 就行
+    assert!(result.len() >= 0); // 只要不 panic 就行
 }
 
 #[test]
@@ -76,12 +76,7 @@ fn bug_19_1204_zone_map_candidates_unicode() {
     /// 测试目标：验证系统对 Unicode 字段名的处理能力
     let engine = create_test_engine();
 
-    let unicode_fields = vec![
-        "字段_名",
-        "フィールド名",
-        "🚀field💫",
-        "表名テーブル名",
-    ];
+    let unicode_fields = vec!["字段_名", "フィールド名", "🚀field💫", "表名テーブル名"];
 
     for field in unicode_fields {
         let result = engine.zone_map_candidates(field, 42.0);
@@ -213,12 +208,7 @@ fn bug_19_1214_zone_map_candidates_with_whitespace() {
     /// 测试目标：验证系统对空白字符的处理能力
     let engine = create_test_engine();
 
-    let whitespace_fields = vec![
-        "field name",
-        "field\tname",
-        "field\nname",
-        "  field  ",
-    ];
+    let whitespace_fields = vec!["field name", "field\tname", "field\nname", "  field  "];
 
     for field in whitespace_fields {
         let result = engine.zone_map_candidates(field, 42.0);
@@ -233,12 +223,7 @@ fn bug_19_1215_zone_map_candidates_case_sensitivity() {
     /// 测试目标：验证系统对大小写的处理能力
     let engine = create_test_engine();
 
-    let case_fields = vec![
-        "FieldName",
-        "fieldname",
-        "FIELDNAME",
-        "FiElDnAmE",
-    ];
+    let case_fields = vec!["FieldName", "fieldname", "FIELDNAME", "FiElDnAmE"];
 
     for field in case_fields {
         let result = engine.zone_map_candidates(field, 42.0);
@@ -268,12 +253,7 @@ fn bug_19_1217_zone_map_candidates_with_dots() {
     /// 测试目标：验证系统对包含点的字段名的处理能力
     let engine = create_test_engine();
 
-    let dot_fields = vec![
-        "field.name",
-        ".field",
-        "field.",
-        "..",
-    ];
+    let dot_fields = vec!["field.name", ".field", "field.", ".."];
 
     for field in dot_fields {
         let result = engine.zone_map_candidates(field, 42.0);
@@ -296,7 +276,10 @@ fn bug_19_1218_for_each_value_in_regions_empty_candidates() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1218: 空 candidates 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1218: 空 candidates 对未创建的 default 命名空间应返回错误"
+    );
     assert_eq!(call_count, 0);
 }
 
@@ -337,11 +320,7 @@ fn bug_19_1221_for_each_value_in_regions_unicode_ns_name() {
     let engine = create_test_engine();
 
     let candidates: HashSet<u16> = vec![1].into_iter().collect();
-    let unicode_names = vec![
-        "命名空间",
-        "ネームスペース",
-        "😀🚀💫",
-    ];
+    let unicode_names = vec!["命名空间", "ネームスペース", "😀🚀💫"];
 
     for ns_name in unicode_names {
         let result = engine.for_each_value_in_regions(ns_name, &candidates, |_| {
@@ -359,11 +338,7 @@ fn bug_19_1222_for_each_value_in_regions_special_chars_ns_name() {
     let engine = create_test_engine();
 
     let candidates: HashSet<u16> = vec![1].into_iter().collect();
-    let special_names = vec![
-        "ns;DROP TABLE",
-        "ns/slashes",
-        "ns\\backslashes",
-    ];
+    let special_names = vec!["ns;DROP TABLE", "ns/slashes", "ns\\backslashes"];
 
     for ns_name in special_names {
         let result = engine.for_each_value_in_regions(ns_name, &candidates, |_| {
@@ -388,7 +363,10 @@ fn bug_19_1223_for_each_value_in_regions_zero_region_id() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1223: 零 region ID 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1223: 零 region ID 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -406,7 +384,10 @@ fn bug_19_1224_for_each_value_in_regions_max_region_id() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1224: u16::MAX region ID 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1224: u16::MAX region ID 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -424,7 +405,10 @@ fn bug_19_1225_for_each_value_in_regions_many_candidates() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1225: 大量 candidates 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1225: 大量 candidates 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -442,7 +426,10 @@ fn bug_19_1226_for_each_value_in_regions_duplicate_ids() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1226: 重复 region ID 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1226: 重复 region ID 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 

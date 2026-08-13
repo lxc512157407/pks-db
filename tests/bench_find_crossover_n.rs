@@ -128,8 +128,13 @@ fn bench_row_write(
     let mut k = key_base;
     while produced < TOTAL_ROWS {
         let take = batch_size.min(TOTAL_ROWS - produced);
-        let batch: Vec<(i64, Vec<CompactValue>)> =
-            (0..take).map(|_| { let key = k; k += 1; (key, mk(key)) }).collect();
+        let batch: Vec<(i64, Vec<CompactValue>)> = (0..take)
+            .map(|_| {
+                let key = k;
+                k += 1;
+                (key, mk(key))
+            })
+            .collect();
         let refs: Vec<(i64, &[CompactValue])> =
             batch.iter().map(|(k, v)| (*k, v.as_slice())).collect();
         StorageBackend::insert_many_binary(db, table, &refs).expect("行写失败");
@@ -149,8 +154,13 @@ fn bench_col_write(
     let mut k = 0i64;
     while produced < TOTAL_ROWS {
         let take = batch_size.min(TOTAL_ROWS - produced);
-        let batch: Vec<(i64, Vec<CompactValue>)> =
-            (0..take).map(|_| { let key = k; k += 1; (key, mk(key)) }).collect();
+        let batch: Vec<(i64, Vec<CompactValue>)> = (0..take)
+            .map(|_| {
+                let key = k;
+                k += 1;
+                (key, mk(key))
+            })
+            .collect();
         table.insert_compact_batch(batch);
         produced += take;
     }
@@ -187,7 +197,11 @@ fn run_schema(
         let col_rate = bench_col_write(entity, mk, bs);
         let ratio = col_rate / row_rate;
 
-        let mark = if ratio >= 1.0 { ">> 列写更快" } else { "<< 行写更快" };
+        let mark = if ratio >= 1.0 {
+            ">> 列写更快"
+        } else {
+            "<< 行写更快"
+        };
         println!(
             "{:<10}{:>13.0}    {:>13.0}    {:>8.2}x  {mark}",
             bs, row_rate, col_rate, ratio
@@ -207,7 +221,9 @@ fn run_schema(
 
 #[test]
 fn find_crossover_n() {
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(8);
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8);
     println!("\n############################################################");
     println!("# 列写 vs 行写 交叉点 N 扫描  (逻辑核数={cores}, 单线程测量)");
     println!("############################################################");
@@ -218,9 +234,27 @@ fn find_crossover_n() {
     StorageBackend::create_table(&*db, &varlen_entity("t_varlen")).expect("建表失败");
     StorageBackend::create_table(&*db, &mixed_entity("t_mixed")).expect("建表失败");
 
-    run_schema("全简单列(I64/F64/Bool)", &simple_entity("t_simple"), &mk_simple, &db, "t_simple");
-    run_schema("全变长列(String)", &varlen_entity("t_varlen"), &mk_varlen, &db, "t_varlen");
-    run_schema("混合列(10数值+10字符串)", &mixed_entity("t_mixed"), &mk_mixed, &db, "t_mixed");
+    run_schema(
+        "全简单列(I64/F64/Bool)",
+        &simple_entity("t_simple"),
+        &mk_simple,
+        &db,
+        "t_simple",
+    );
+    run_schema(
+        "全变长列(String)",
+        &varlen_entity("t_varlen"),
+        &mk_varlen,
+        &db,
+        "t_varlen",
+    );
+    run_schema(
+        "混合列(10数值+10字符串)",
+        &mixed_entity("t_mixed"),
+        &mk_mixed,
+        &db,
+        "t_mixed",
+    );
 
     println!("\n############################################################\n");
 }

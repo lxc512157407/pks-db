@@ -238,20 +238,34 @@ impl GraphStore {
             if !label.is_empty() {
                 let old_label = self.vertex_labels[vid as usize].replace(label.to_string());
                 if let Some(old) = old_label
-                    && old != label {
-                        self.label_to_vids.entry(old).or_default().retain(|&v| v != vid);
-                    }
-                self.label_to_vids.entry(label.to_string()).or_default().push(vid);
+                    && old != label
+                {
+                    self.label_to_vids
+                        .entry(old)
+                        .or_default()
+                        .retain(|&v| v != vid);
+                }
+                self.label_to_vids
+                    .entry(label.to_string())
+                    .or_default()
+                    .push(vid);
             }
             return vid;
         }
 
         let vid = self.vertex_labels.len() as VertexId;
-        self.vertex_labels.push(if label.is_empty() { None } else { Some(label.to_string()) });
+        self.vertex_labels.push(if label.is_empty() {
+            None
+        } else {
+            Some(label.to_string())
+        });
         self.vertex_rowids.push(rowid);
         self.rowid_to_vid.insert(rowid, vid);
         if !label.is_empty() {
-            self.label_to_vids.entry(label.to_string()).or_default().push(vid);
+            self.label_to_vids
+                .entry(label.to_string())
+                .or_default()
+                .push(vid);
         }
         self.vertex_count += 1;
         self.dirty = true;
@@ -274,7 +288,11 @@ impl GraphStore {
             self.edge_src.push(0);
             self.edge_dst.push(0);
         }
-        self.edge_labels[idx] = if label.is_empty() { None } else { Some(label.to_string()) };
+        self.edge_labels[idx] = if label.is_empty() {
+            None
+        } else {
+            Some(label.to_string())
+        };
         self.edge_src[idx] = src;
         self.edge_dst[idx] = dst;
 
@@ -403,9 +421,7 @@ impl GraphStore {
 
     /// 获取顶点属性
     pub fn vertex_property(&self, vid: VertexId, key: &str) -> Option<&ColumnValue> {
-        self.vertex_props
-            .get(&vid)
-            .and_then(|m| m.get(key))
+        self.vertex_props.get(&vid).and_then(|m| m.get(key))
     }
 
     /// 设置顶点属性
@@ -453,7 +469,9 @@ impl GraphStore {
         for vid in 0..self.vertex_count {
             let targets = self.out_edges.neighbors_vec(vid);
             for t in targets {
-                let label = self.edge_labels.get(t.edge_id as usize)
+                let label = self
+                    .edge_labels
+                    .get(t.edge_id as usize)
                     .and_then(|l| l.as_deref());
                 result.push((vid, t.dst, t.edge_id, label));
             }

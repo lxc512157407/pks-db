@@ -55,8 +55,9 @@ impl<'de> Deserialize<'de> for VarLenBuffer {
             offsets: Vec<u32>,
         }
         let raw = Raw::deserialize(deserializer)?;
-        VarLenBuffer::from_raw(raw.bytes, raw.offsets)
-            .ok_or_else(|| serde::de::Error::custom("VarLenBuffer offsets 不变量校验失败（非空/首0/单调/上界）"))
+        VarLenBuffer::from_raw(raw.bytes, raw.offsets).ok_or_else(|| {
+            serde::de::Error::custom("VarLenBuffer offsets 不变量校验失败（非空/首0/单调/上界）")
+        })
     }
 }
 
@@ -242,7 +243,11 @@ impl ColumnValue {
             ColumnValue::U16(v) => Some(*v as i64),
             ColumnValue::U32(v) => Some(*v as i64),
             ColumnValue::U64(v) => {
-                if *v <= i64::MAX as u64 { Some(*v as i64) } else { None }
+                if *v <= i64::MAX as u64 {
+                    Some(*v as i64)
+                } else {
+                    None
+                }
             }
             ColumnValue::Date(days) => Some(*days as i64),
             ColumnValue::Time(ns) => Some(*ns),
@@ -513,12 +518,11 @@ impl TypedColumn {
             TypedColumn::IPv4(v) => v.get(row).copied().map(ColumnValue::IPv4),
             TypedColumn::IPv6(v) => v.get(row).copied().map(ColumnValue::IPv6),
             TypedColumn::MacAddr(v) => v.get(row).copied().map(ColumnValue::MacAddr),
-            TypedColumn::Point(v) => {
-                v.get(row).copied().map(|p| ColumnValue::Point(p[0], p[1]))
-            }
-            TypedColumn::Rect(v) => v.get(row).copied().map(|r| {
-                ColumnValue::Rect(r[0], r[1], r[2], r[3])
-            }),
+            TypedColumn::Point(v) => v.get(row).copied().map(|p| ColumnValue::Point(p[0], p[1])),
+            TypedColumn::Rect(v) => v
+                .get(row)
+                .copied()
+                .map(|r| ColumnValue::Rect(r[0], r[1], r[2], r[3])),
         }
     }
 
@@ -650,20 +654,60 @@ impl TypedColumn {
         // 第二遍：按目标类型填充（分发到对应 typed 填充辅助，主函数仅 dispatch）
         let col = match target {
             TargetType::I4 => Self::fill_i4(values, &mut null_bitmap),
-            TargetType::I8 => TypedColumn::I8(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as i8)),
-            TargetType::I16 => TypedColumn::I16(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as i16)),
-            TargetType::I32 => TypedColumn::I32(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as i32)),
-            TargetType::I64 => TypedColumn::I64(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0))),
-            TargetType::U8 => TypedColumn::U8(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as u8)),
-            TargetType::U16 => TypedColumn::U16(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as u16)),
-            TargetType::U32 => TypedColumn::U32(Self::fill_scalar(values, &mut null_bitmap, 0, |x| x.as_i64().unwrap_or(0) as u32)),
+            TargetType::I8 => {
+                TypedColumn::I8(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
+                    x.as_i64().unwrap_or(0) as i8
+                }))
+            }
+            TargetType::I16 => {
+                TypedColumn::I16(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
+                    x.as_i64().unwrap_or(0) as i16
+                }))
+            }
+            TargetType::I32 => {
+                TypedColumn::I32(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
+                    x.as_i64().unwrap_or(0) as i32
+                }))
+            }
+            TargetType::I64 => {
+                TypedColumn::I64(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
+                    x.as_i64().unwrap_or(0)
+                }))
+            }
+            TargetType::U8 => {
+                TypedColumn::U8(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
+                    x.as_i64().unwrap_or(0) as u8
+                }))
+            }
+            TargetType::U16 => {
+                TypedColumn::U16(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
+                    x.as_i64().unwrap_or(0) as u16
+                }))
+            }
+            TargetType::U32 => {
+                TypedColumn::U32(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
+                    x.as_i64().unwrap_or(0) as u32
+                }))
+            }
             TargetType::U64 => Self::fill_u64(values, &mut null_bitmap),
-            TargetType::F32 => TypedColumn::F32(Self::fill_scalar(values, &mut null_bitmap, 0.0, |x| x.as_f64().unwrap_or(0.0) as f32)),
-            TargetType::F64 => TypedColumn::F64(Self::fill_scalar(values, &mut null_bitmap, 0.0, |x| x.as_f64().unwrap_or(0.0))),
+            TargetType::F32 => {
+                TypedColumn::F32(Self::fill_scalar(values, &mut null_bitmap, 0.0, |x| {
+                    x.as_f64().unwrap_or(0.0) as f32
+                }))
+            }
+            TargetType::F64 => {
+                TypedColumn::F64(Self::fill_scalar(values, &mut null_bitmap, 0.0, |x| {
+                    x.as_f64().unwrap_or(0.0)
+                }))
+            }
             TargetType::Date => Self::fill_date(values, &mut null_bitmap),
             TargetType::Time => Self::fill_time(values, &mut null_bitmap),
             TargetType::Timestamp => Self::fill_timestamp(values, &mut null_bitmap),
-            TargetType::Bool => TypedColumn::Bool(Self::fill_scalar(values, &mut null_bitmap, false, |x| x.as_bool().unwrap_or(false))),
+            TargetType::Bool => {
+                TypedColumn::Bool(Self::fill_scalar(values, &mut null_bitmap, false, |x| {
+                    x.as_bool().unwrap_or(false)
+                }))
+            }
             TargetType::Decimal128 => Self::fill_decimal128(values, &mut null_bitmap),
             TargetType::Bytes => Self::fill_bytes(values, &mut null_bitmap),
             TargetType::Json => Self::fill_json(values, &mut null_bitmap),
@@ -883,17 +927,26 @@ impl TypedColumn {
                 }
                 // 二进制类型无法无损转 Str：标记 null + 空串
                 ColumnValue::Bytes(b) => {
-                    warn!("B119: ColumnValue::Bytes 在 TargetType::Str 路径下静默置 null（长度={}）", b.len());
+                    warn!(
+                        "B119: ColumnValue::Bytes 在 TargetType::Str 路径下静默置 null（长度={}）",
+                        b.len()
+                    );
                     null_bitmap[i] = true;
                     v.push(&[]); // 空占位
                 }
                 ColumnValue::Json(j) => {
-                    warn!("B119: ColumnValue::Json 在 TargetType::Str 路径下静默置 null（长度={}）", j.len());
+                    warn!(
+                        "B119: ColumnValue::Json 在 TargetType::Str 路径下静默置 null（长度={}）",
+                        j.len()
+                    );
                     null_bitmap[i] = true;
                     v.push(&[]); // 空占位
                 }
                 ColumnValue::Wkb(w) => {
-                    warn!("B119: ColumnValue::Wkb 在 TargetType::Str 路径下静默置 null（长度={}）", w.len());
+                    warn!(
+                        "B119: ColumnValue::Wkb 在 TargetType::Str 路径下静默置 null（长度={}）",
+                        w.len()
+                    );
                     null_bitmap[i] = true;
                     v.push(&[]); // 空占位
                 }
@@ -1141,10 +1194,7 @@ fn detect_target_type(values: &[ColumnValue]) -> TargetType {
             Some(cur) => {
                 if candidate.rank() > cur.rank() {
                     // 特殊定长类型互斥：两种不同特殊类型混合 → Str 保底
-                    if is_special_type(*cur)
-                        && is_special_type(candidate)
-                        && *cur != candidate
-                    {
+                    if is_special_type(*cur) && is_special_type(candidate) && *cur != candidate {
                         *cur = TargetType::Str;
                     } else {
                         *cur = candidate;
@@ -1290,12 +1340,8 @@ pub fn compare_values(a: &ColumnValue, b: &ColumnValue) -> std::cmp::Ordering {
         (ColumnValue::U16(x), ColumnValue::U16(y)) => x.cmp(y),
         (ColumnValue::U32(x), ColumnValue::U32(y)) => x.cmp(y),
         (ColumnValue::U64(x), ColumnValue::U64(y)) => x.cmp(y),
-        (ColumnValue::F32(x), ColumnValue::F32(y)) => {
-            x.partial_cmp(y).unwrap_or(Ordering::Equal)
-        }
-        (ColumnValue::F64(x), ColumnValue::F64(y)) => {
-            x.partial_cmp(y).unwrap_or(Ordering::Equal)
-        }
+        (ColumnValue::F32(x), ColumnValue::F32(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+        (ColumnValue::F64(x), ColumnValue::F64(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
         (ColumnValue::Date(x), ColumnValue::Date(y)) => x.cmp(y),
         (ColumnValue::Time(x), ColumnValue::Time(y)) => x.cmp(y),
         (ColumnValue::Timestamp(x), ColumnValue::Timestamp(y)) => x.cmp(y),
@@ -1310,16 +1356,14 @@ pub fn compare_values(a: &ColumnValue, b: &ColumnValue) -> std::cmp::Ordering {
         (ColumnValue::IPv6(x), ColumnValue::IPv6(y)) => x.cmp(y),
         (ColumnValue::MacAddr(x), ColumnValue::MacAddr(y)) => x.cmp(y),
         // ── 几何：Point 按 lng→lat 排序，Rect 按 xmin→ymin 排序 ──
-        (ColumnValue::Point(x1, y1), ColumnValue::Point(x2, y2)) => {
-            x1.partial_cmp(x2)
-                .unwrap_or(Ordering::Equal)
-                .then(y1.partial_cmp(y2).unwrap_or(Ordering::Equal))
-        }
-        (ColumnValue::Rect(x1, y1, _, _), ColumnValue::Rect(x2, y2, _, _)) => {
-            x1.partial_cmp(x2)
-                .unwrap_or(Ordering::Equal)
-                .then(y1.partial_cmp(y2).unwrap_or(Ordering::Equal))
-        }
+        (ColumnValue::Point(x1, y1), ColumnValue::Point(x2, y2)) => x1
+            .partial_cmp(x2)
+            .unwrap_or(Ordering::Equal)
+            .then(y1.partial_cmp(y2).unwrap_or(Ordering::Equal)),
+        (ColumnValue::Rect(x1, y1, _, _), ColumnValue::Rect(x2, y2, _, _)) => x1
+            .partial_cmp(x2)
+            .unwrap_or(Ordering::Equal)
+            .then(y1.partial_cmp(y2).unwrap_or(Ordering::Equal)),
         // ── 变长语义标记 ──
         (ColumnValue::Xml(x), ColumnValue::Xml(y)) => x.cmp(y),
         (ColumnValue::Wkb(x), ColumnValue::Wkb(y)) => x.cmp(y),

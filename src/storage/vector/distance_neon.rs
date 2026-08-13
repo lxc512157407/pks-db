@@ -145,8 +145,8 @@ pub fn distance_neon(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {
     // 空向量 early-return：与 distance_simd 标量回退语义对齐
     if a.is_empty() || b.is_empty() {
         return match metric {
-            DistanceMetric::Cosine => 1.0,      // 零向量 cosine 距离定义为最大距离
-            DistanceMetric::L2 => 0.0,          // 空集 L2 距离为 0
+            DistanceMetric::Cosine => 1.0, // 零向量 cosine 距离定义为最大距离
+            DistanceMetric::L2 => 0.0,     // 空集 L2 距离为 0
             DistanceMetric::InnerProduct => 0.0, // 空集内积为 0
         };
     }

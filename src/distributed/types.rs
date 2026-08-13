@@ -20,7 +20,9 @@ use crate::storage::wal::{TxnId, WalEntry, WalLsn};
 // ────────────────────────────────────────────────────────────────────────────────
 
 /// 节点 ID（集群内唯一）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct NodeId(pub u64);
 
 impl NodeId {
@@ -146,10 +148,11 @@ impl RaftLogEntry {
             index,
             wal_entry: WalEntry::new(
                 WalLsn(0),
-TxnId(// LSN 由 ReplicationCoordinator 分配
-                0),
-WalLsn(0),
-
+                TxnId(
+                    // LSN 由 ReplicationCoordinator 分配
+                    0,
+                ),
+                WalLsn(0),
                 crate::storage::wal::WalOpType::Checkpoint, // 占位：状态机会跳过
                 String::new(),
                 0,
@@ -172,8 +175,7 @@ WalLsn(0),
 /// 复制确认级别（表级或请求级可配）
 ///
 /// 参见 [plans/分布式.md §三-3.3](file:///f:/datachain/pks-db/plans/分布式.md) 复制确认级别。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AckLevel {
     /// 等多数派确认（默认）。RPO = 0。
     /// 返回时机：本地 fsync 完成 **且** majority ACK 收到。
@@ -190,7 +192,6 @@ pub enum AckLevel {
     /// 参考：PolarFS ParallelRaft (VLDB 2018) / eBay NuRaft Parallel Log Appending。
     Parallel,
 }
-
 
 impl AckLevel {
     /// 两条 AckLevel 的"更严格"判断
@@ -345,7 +346,10 @@ impl ClusterConfig {
 
     /// 查找其他节点地址（用于 Raft 复制）
     pub fn peer_addrs(&self) -> Vec<&NodeAddr> {
-        self.nodes.iter().filter(|n| n.id != self.local_id).collect()
+        self.nodes
+            .iter()
+            .filter(|n| n.id != self.local_id)
+            .collect()
     }
 
     /// 总节点数
@@ -405,7 +409,6 @@ impl ClusterConfig {
             }
         }
     }
-
 }
 
 #[cfg(test)]

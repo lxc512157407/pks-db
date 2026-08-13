@@ -58,7 +58,9 @@ impl DsqpExecutor {
             // 逻辑运算符：委托给 eval_logical_op（操作 row 内字段，不需 field 查找）
             match op {
                 FilterOp::And(_) | FilterOp::Or(_) | FilterOp::Nor(_) | FilterOp::Not(_) => {
-                    return crate::storage::pks_backend::utils::filter::eval_filter_op_logical(row, op);
+                    return crate::storage::pks_backend::utils::filter::eval_filter_op_logical(
+                        row, op,
+                    );
                 }
                 _ => {}
             }
@@ -99,23 +101,18 @@ impl DsqpExecutor {
     /// 🔴-18.1：对 HashMap 行求值逻辑运算符（And/Or/Nor/Not）。
     /// 与 pks_backend::utils::filter::eval_filter_op_logical（接收 Row）对应，
     /// 此版本接收 HashMap<String, Value>。
-    fn eval_data_filter_op_logical(
-        row: &HashMap<String, Value>,
-        op: &FilterOp,
-    ) -> bool {
+    fn eval_data_filter_op_logical(row: &HashMap<String, Value>, op: &FilterOp) -> bool {
         match op {
-            FilterOp::And(branches) => {
-                branches.iter().all(|conds| Self::data_row_matches_conditions(row, conds))
-            }
-            FilterOp::Or(branches) => {
-                branches.iter().any(|conds| Self::data_row_matches_conditions(row, conds))
-            }
-            FilterOp::Nor(branches) => {
-                !branches.iter().any(|conds| Self::data_row_matches_conditions(row, conds))
-            }
-            FilterOp::Not(conds) => {
-                !Self::data_row_matches_conditions(row, conds)
-            }
+            FilterOp::And(branches) => branches
+                .iter()
+                .all(|conds| Self::data_row_matches_conditions(row, conds)),
+            FilterOp::Or(branches) => branches
+                .iter()
+                .any(|conds| Self::data_row_matches_conditions(row, conds)),
+            FilterOp::Nor(branches) => !branches
+                .iter()
+                .any(|conds| Self::data_row_matches_conditions(row, conds)),
+            FilterOp::Not(conds) => !Self::data_row_matches_conditions(row, conds),
             _ => true,
         }
     }
@@ -163,8 +160,10 @@ impl DsqpExecutor {
             // ReDoS 修复：使用统一的线程级 regex 缓存，避免每行重新编译
             // （compound/JOIN 路径此前未覆盖，每次 eval 都重新 Regex::new）。
             // 超长/无效模式返回 None → 视为不匹配。
-            FilterOp::Regex(pattern) => crate::storage::pks_backend::utils::filter::get_or_compile_regex(pattern)
-                .is_some_and(|re| val.as_str().is_some_and(|s| re.is_match(s))),
+            FilterOp::Regex(pattern) => {
+                crate::storage::pks_backend::utils::filter::get_or_compile_regex(pattern)
+                    .is_some_and(|re| val.as_str().is_some_and(|s| re.is_match(s)))
+            }
             FilterOp::Between(lo, hi) => val.as_f64().is_some_and(|v| v >= *lo && v <= *hi),
             FilterOp::Contains(substr) => {
                 // B15: 字符串子串匹配 + 数组元素包含

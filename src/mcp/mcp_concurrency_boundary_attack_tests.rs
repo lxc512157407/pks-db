@@ -63,16 +63,19 @@ fn auto_id_no_gaps_after_fix() {
         }));
     }
     // 查询所有行，验证 id 连续（1,2,3 而非 1,3,5）
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "test"
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "test"
+        }))
+        .unwrap();
     let parsed: Value = serde_json::from_str(&result).unwrap_or(json!({}));
     let ids: Vec<i64> = parsed
         .get("data")
         .and_then(|d| d.as_array())
         .map(|rows| {
-            let mut v: Vec<i64> = rows.iter()
+            let mut v: Vec<i64> = rows
+                .iter()
                 .filter_map(|r| r.get("id").and_then(|v| v.as_i64()))
                 .collect();
             v.sort();
@@ -80,7 +83,12 @@ fn auto_id_no_gaps_after_fix() {
         })
         .unwrap_or_default();
     // AUTO_ID 从 1 开始，3 行应为 [1, 2, 3]
-    assert_eq!(ids, vec![1, 2, 3], "AUTO_ID 序列应连续无空洞，实际: {:?}", ids);
+    assert_eq!(
+        ids,
+        vec![1, 2, 3],
+        "AUTO_ID 序列应连续无空洞，实际: {:?}",
+        ids
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -111,16 +119,20 @@ fn idempotency_key_returns_cached_result() {
     assert!(r2.is_ok(), "相同 idempotency_key 应返回缓存结果");
 
     // 验证 name 仍是 "first"（缓存了首次结果，未执行第二次）
-    let q = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "test",
-        "filters": {"id": 100}
-    })).unwrap();
+    let q = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "test",
+            "filters": {"id": 100}
+        }))
+        .unwrap();
     let parsed: Value = serde_json::from_str(&q).unwrap_or(json!({}));
     let name = parsed
-        .get("data").and_then(|d| d.as_array())
+        .get("data")
+        .and_then(|d| d.as_array())
         .and_then(|a| a.first())
-        .and_then(|r| r.get("name")).and_then(|v| v.as_str());
+        .and_then(|r| r.get("name"))
+        .and_then(|v| v.as_str());
     assert_eq!(name, Some("first"), "幂等缓存应返回首次结果");
 }
 
@@ -158,7 +170,8 @@ fn idempotency_pending_rejects_concurrent_duplicate() {
 fn duplicate_json_keys_last_wins() {
     let srv = make_server();
     // 重复 "data" 键 — serde_json last-wins，应使用第二个值
-    let _raw = r#"{"operation":"insert","table":"test","data":null,"data":{"id":300,"name":"dup"}}"#;
+    let _raw =
+        r#"{"operation":"insert","table":"test","data":null,"data":{"id":300,"name":"dup"}}"#;
     // simd_json 可能拒绝重复键或取最后一个
     // 关键：不应 panic 或部分写入
     let _ = srv.call_dsqp(&json!({
@@ -214,12 +227,18 @@ fn empty_string_distinct_from_null() {
     }));
 
     // 查询 name == "" 应只匹配 id=401
-    let r1 = srv.call_dsqp(&json!({
-        "operation": "query", "table": "test",
-        "filters": {"name": ""}
-    })).unwrap();
+    let r1 = srv
+        .call_dsqp(&json!({
+            "operation": "query", "table": "test",
+            "filters": {"name": ""}
+        }))
+        .unwrap();
     let p1: Value = serde_json::from_str(&r1).unwrap_or(json!({}));
-    let count1 = p1.get("data").and_then(|d| d.as_array()).map(|a| a.len()).unwrap_or(0);
+    let count1 = p1
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
     assert_eq!(count1, 1, "空串 filter 应只匹配空串行");
 
     // 查询 name == null 不应匹配空串行
@@ -289,18 +308,21 @@ fn unicode_field_name_normalization_security() {
     }));
 
     // 正常查询 — café (NFC) 字段应被 hidden 移除
-    let result = srv.call_dsqp(&json!({
-        "operation": "query", "table": "unicode_test",
-        "filters": {"id": 1}
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query", "table": "unicode_test",
+            "filters": {"id": 1}
+        }))
+        .unwrap();
     let parsed: Value = serde_json::from_str(&result).unwrap_or(json!({}));
     if let Some(data) = parsed.get("data").and_then(|d| d.as_array())
-        && let Some(row) = data.first() {
-            // café 字段应被隐藏（不在结果中）
-            let has_nfc = row.get("café").is_some();
-            // NFC 编码的 café 不应出现
-            assert!(!has_nfc, "hidden 字段（NFC）不应回显");
-        }
+        && let Some(row) = data.first()
+    {
+        // café 字段应被隐藏（不在结果中）
+        let has_nfc = row.get("café").is_some();
+        // NFC 编码的 café 不应出现
+        assert!(!has_nfc, "hidden 字段（NFC）不应回显");
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════

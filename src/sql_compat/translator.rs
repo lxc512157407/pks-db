@@ -13,7 +13,9 @@ use std::collections::HashMap;
 /// 存储层（FieldType 枚举 / Arrow 双向转译 / ExtendedValue 运行时值 / bitcask 写入编码）
 /// 对所有类型已实现，唯一缺口就是本转译 + CREATE TABLE 列解析。
 /// 映射规则对齐 `plans/1.数据库字段映射.md` §1.1 FieldType→Arrow 表与 §1.2 反向推断。
-pub fn sql_data_type_to_field_type(dt: &DataType) -> Result<crate::entity::field::FieldType, String> {
+pub fn sql_data_type_to_field_type(
+    dt: &DataType,
+) -> Result<crate::entity::field::FieldType, String> {
     use crate::entity::field::FieldType;
     use sqlparser::ast::DataType as Dt;
     Ok(match dt {
@@ -47,9 +49,14 @@ pub fn sql_data_type_to_field_type(dt: &DataType) -> Result<crate::entity::field
         | Dt::Real
         | Dt::DoublePrecision => FieldType::F64,
         // 无符号浮点
-        Dt::FloatUnsigned(_) | Dt::DoubleUnsigned(_) | Dt::DoublePrecisionUnsigned => FieldType::F64,
+        Dt::FloatUnsigned(_) | Dt::DoubleUnsigned(_) | Dt::DoublePrecisionUnsigned => {
+            FieldType::F64
+        }
         // Decimal/Numeric → Decimal{precision, scale}（保留精度标度，消除导入 F64 精度损失）
-        Dt::Decimal(info) | Dt::Numeric(info) | Dt::Dec(info) | Dt::BigNumeric(info)
+        Dt::Decimal(info)
+        | Dt::Numeric(info)
+        | Dt::Dec(info)
+        | Dt::BigNumeric(info)
         | Dt::BigDecimal(info) => exact_number_to_decimal(info),
         Dt::DecimalUnsigned(info) | Dt::DecUnsigned(info) => exact_number_to_decimal(info),
         // 布尔
@@ -60,12 +67,27 @@ pub fn sql_data_type_to_field_type(dt: &DataType) -> Result<crate::entity::field
             FieldType::Timestamp
         }
         // 字符串族
-        Dt::Varchar(_) | Dt::Nvarchar(_) | Dt::Char(_) | Dt::Character(_) | Dt::CharacterVarying(_)
-        | Dt::CharacterLargeObject(_) | Dt::String(_) | Dt::Text | Dt::TinyText
-        | Dt::MediumText | Dt::LongText | Dt::CharVarying(_) => FieldType::String,
+        Dt::Varchar(_)
+        | Dt::Nvarchar(_)
+        | Dt::Char(_)
+        | Dt::Character(_)
+        | Dt::CharacterVarying(_)
+        | Dt::CharacterLargeObject(_)
+        | Dt::String(_)
+        | Dt::Text
+        | Dt::TinyText
+        | Dt::MediumText
+        | Dt::LongText
+        | Dt::CharVarying(_) => FieldType::String,
         // 二进制族
-        Dt::Blob(_) | Dt::Binary(_) | Dt::Varbinary(_) | Dt::Bytea | Dt::TinyBlob
-        | Dt::MediumBlob | Dt::LongBlob | Dt::Clob(_) => FieldType::Bytes,
+        Dt::Blob(_)
+        | Dt::Binary(_)
+        | Dt::Varbinary(_)
+        | Dt::Bytea
+        | Dt::TinyBlob
+        | Dt::MediumBlob
+        | Dt::LongBlob
+        | Dt::Clob(_) => FieldType::Bytes,
         // 枚举（MySQL/ClickHouse ENUM）→ Enum{values}
         Dt::Enum(members, _) => FieldType::Enum {
             values: members
@@ -84,7 +106,7 @@ pub fn sql_data_type_to_field_type(dt: &DataType) -> Result<crate::entity::field
         _ => {
             return Err(format!(
                 "SQL 类型 '{dt}' 暂未映射到 PKS-DB FieldType，默认按 String 处理失败（请通过 DSQP schema API 指定类型）"
-            ))
+            ));
         }
     })
 }

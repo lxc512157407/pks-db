@@ -1,12 +1,16 @@
+use crate::protocol::types::{AggregateField, AggregateFunction, AggregateSpec, Pagination};
 /// 覆盖率驱动测试：src/protocol/validate.rs 剩余边界条件
 ///
 /// 专注于未覆盖的边界条件和错误路径，补充到100%覆盖率
-use crate::protocol::{DsqpRequest, DsqpOperation, validate_request, validate_request_default, ABSOLUTE_MAX_LIMIT};
-use crate::protocol::types::{Pagination, AggregateSpec, AggregateField, AggregateFunction};
+use crate::protocol::{
+    ABSOLUTE_MAX_LIMIT, DsqpOperation, DsqpRequest, validate_request, validate_request_default,
+};
 use serde_json::json;
 use std::collections::HashMap;
 
-fn map_to_hashmap(m: &serde_json::Map<String, serde_json::Value>) -> HashMap<String, serde_json::Value> {
+fn map_to_hashmap(
+    m: &serde_json::Map<String, serde_json::Value>,
+) -> HashMap<String, serde_json::Value> {
     m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
@@ -85,7 +89,10 @@ fn validate_backup_path_with_deep_relative_path() {
     };
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-    assert!(result.is_ok(), "Deep relative path without .. should be valid");
+    assert!(
+        result.is_ok(),
+        "Deep relative path without .. should be valid"
+    );
 }
 
 #[test]
@@ -175,12 +182,20 @@ fn validate_filter_key_starting_with_dollar_internal() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: internal_filters.as_object().unwrap().clone().into_iter().collect(),
+        filters: internal_filters
+            .as_object()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .collect(),
         ..Default::default()
     };
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-    assert!(result.is_ok(), "Internal keys starting with $ should be skipped");
+    assert!(
+        result.is_ok(),
+        "Internal keys starting with $ should be skipped"
+    );
 }
 
 // =========================================================================
@@ -239,13 +254,11 @@ fn validate_request_with_graph_operation() {
 fn validate_aggregate_with_valid_spec() {
     // 测试聚合操作带有效聚合规格
     let aggregate_spec = AggregateSpec {
-        aggregates: vec![
-            AggregateField {
-                field: Some("count".to_string()),
-                function: AggregateFunction::Count,
-                alias: Some("total".to_string()),
-            }
-        ],
+        aggregates: vec![AggregateField {
+            field: Some("count".to_string()),
+            function: AggregateFunction::Count,
+            alias: Some("total".to_string()),
+        }],
         group_by: vec!["category".to_string()],
         having: std::collections::HashMap::new(),
     };
@@ -265,13 +278,11 @@ fn validate_aggregate_with_valid_spec() {
 fn validate_aggregate_with_empty_group_by() {
     // 测试聚合操作带空分组字段
     let aggregate_spec = AggregateSpec {
-        aggregates: vec![
-            AggregateField {
-                field: Some("sum".to_string()),
-                function: AggregateFunction::Sum,
-                alias: None,
-            }
-        ],
+        aggregates: vec![AggregateField {
+            field: Some("sum".to_string()),
+            function: AggregateFunction::Sum,
+            alias: None,
+        }],
         group_by: vec![],
         having: std::collections::HashMap::new(),
     };
@@ -370,7 +381,10 @@ fn validate_pagination_with_offset_at_max_limit() {
     };
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-    assert!(result.is_ok(), "offset at ABSOLUTE_MAX_LIMIT should be valid");
+    assert!(
+        result.is_ok(),
+        "offset at ABSOLUTE_MAX_LIMIT should be valid"
+    );
 }
 
 #[test]
@@ -415,18 +429,18 @@ fn validate_backup_path_with_special_chars() {
         };
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-        assert!(result.is_ok(), "Path with special chars '{}' should be valid", path);
+        assert!(
+            result.is_ok(),
+            "Path with special chars '{}' should be valid",
+            path
+        );
     }
 }
 
 #[test]
 fn validate_backup_path_with_unicode_emoji() {
     // 测试包含emoji的路径
-    let emoji_paths = vec![
-        "backup/📁/data",
-        "backup/🗄️/2023",
-        "backup/💾/files",
-    ];
+    let emoji_paths = vec!["backup/📁/data", "backup/🗄️/2023", "backup/💾/files"];
 
     for path in emoji_paths {
         let req = DsqpRequest {
@@ -476,7 +490,10 @@ fn validate_request_allows_within_absolute_max() {
     };
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-    assert!(result.is_ok(), "Should allow values within ABSOLUTE_MAX_LIMIT");
+    assert!(
+        result.is_ok(),
+        "Should allow values within ABSOLUTE_MAX_LIMIT"
+    );
 }
 
 // =========================================================================

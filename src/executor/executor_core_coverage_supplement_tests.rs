@@ -8,8 +8,8 @@
 //! - dispatch.rs: 70.39% → 98%+
 //! - state.rs: 35.56% → 98%+
 
-use crate::{PksDb, DsqpRequest, DsqpOperation};
 use crate::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
+use crate::{DsqpOperation, DsqpRequest, PksDb};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -34,8 +34,8 @@ fn create_test_table(db: &PksDb, name: &str) {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
-            max_length: None,
+                max_length: None,
+                max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -48,8 +48,8 @@ fn create_test_table(db: &PksDb, name: &str) {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
-            max_length: None,
+                max_length: None,
+                max_length: None,
             },
             FieldDef {
                 name: "age".to_string(),
@@ -62,8 +62,8 @@ fn create_test_table(db: &PksDb, name: &str) {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-            max_length: None,
-            max_length: None,
+                max_length: None,
+                max_length: None,
             },
         ],
         relations: HashMap::new(),
@@ -655,7 +655,10 @@ fn test_select_specific_fields() {
         table: "users".to_string(),
         fields: {
             let mut fields = HashMap::new();
-            fields.insert("users".to_string(), vec!["id".to_string(), "name".to_string()]);
+            fields.insert(
+                "users".to_string(),
+                vec!["id".to_string(), "name".to_string()],
+            );
             fields
         },
         ..Default::default()

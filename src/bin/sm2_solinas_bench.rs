@@ -1,11 +1,26 @@
-use std::time::Instant;
 use pks_db::crypto::big_int::{U256, U512};
 use pks_db::crypto::field::sm2_fast_reduce;
+use std::time::Instant;
 
 fn main() {
-    let lo = U256::new(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF00000000, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFEFFFFFFFF);
-    let hi = U256::new(0x123456789ABCDEF0, 0x0FEDCBA987654321, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF);
-    let all_f = U256::new(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF);
+    let lo = U256::new(
+        0xFFFFFFFFFFFFFFFF,
+        0xFFFFFFFF00000000,
+        0xFFFFFFFFFFFFFFFF,
+        0xFFFFFFFEFFFFFFFF,
+    );
+    let hi = U256::new(
+        0x123456789ABCDEF0,
+        0x0FEDCBA987654321,
+        0xFFFFFFFFFFFFFFFF,
+        0xFFFFFFFFFFFFFFFF,
+    );
+    let all_f = U256::new(
+        0xFFFFFFFFFFFFFFFF,
+        0xFFFFFFFFFFFFFFFF,
+        0xFFFFFFFFFFFFFFFF,
+        0xFFFFFFFFFFFFFFFF,
+    );
 
     let inputs: Vec<U512> = vec![
         U512::from_u256(hi, lo),

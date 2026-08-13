@@ -3,7 +3,7 @@ use crate::cache::PlanCache;
 use crate::entity::{EntityDef, RelationGraph};
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use dashmap::DashMap;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -15,11 +15,7 @@ fn make_planner() -> QueryPlanner {
     )
 }
 
-fn make_request(
-    op: DsqpOperation,
-    table: &str,
-    filters: HashMap<String, Value>,
-) -> DsqpRequest {
+fn make_request(op: DsqpOperation, table: &str, filters: HashMap<String, Value>) -> DsqpRequest {
     DsqpRequest {
         operation: op,
         table: table.to_string(),

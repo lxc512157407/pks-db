@@ -2,7 +2,7 @@
 //!
 //! 铁律 16/17：精确断言验证每个错误路径
 
-use crate::cli::{run, cmd_init, cmd_exec, cmd_stats};
+use crate::cli::{cmd_exec, cmd_init, cmd_stats, run};
 use std::path::Path;
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -83,11 +83,7 @@ fn cli_init_creates_parent_directories() {
 
 #[test]
 fn cli_init_empty_path() {
-    let args: Vec<String> = vec![
-        "pks-cli".to_string(),
-        "init".to_string(),
-        "".to_string(),
-    ];
+    let args: Vec<String> = vec!["pks-cli".to_string(), "init".to_string(), "".to_string()];
     let result = run(&args);
     // 空路径应该失败
     let _ = result;
@@ -153,11 +149,7 @@ fn cli_exec_valid_json_file() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.pks");
     let json_path = dir.path().join("query.json");
-    std::fs::write(
-        &json_path,
-        r#"{"operation": "query", "table": "test"}"#,
-    )
-    .unwrap();
+    std::fs::write(&json_path, r#"{"operation": "query", "table": "test"}"#).unwrap();
     let args: Vec<String> = vec![
         "pks-cli".to_string(),
         "exec".to_string(),

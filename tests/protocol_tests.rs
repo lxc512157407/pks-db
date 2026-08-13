@@ -12,8 +12,8 @@
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{
-    AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest,
-    OrderBy, Pagination, SortDirection,
+    AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest, OrderBy,
+    Pagination, SortDirection,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -67,11 +67,13 @@ fn create_test_db_for_protocol() -> PksDb {
     db.create_table(test_entity).expect("create table failed");
 
     // 插入测试数据
-    let test_data = [("Alice", 25, 85.5, true),
+    let test_data = [
+        ("Alice", 25, 85.5, true),
         ("Bob", 30, 92.0, true),
         ("Charlie", 35, 78.5, false),
         ("David", 28, 88.0, true),
-        ("Eve", 32, 95.5, false)];
+        ("Eve", 32, 95.5, false),
+    ];
 
     for (i, (name, age, score, active)) in test_data.iter().enumerate() {
         let insert = DsqpRequest {
@@ -85,7 +87,8 @@ fn create_test_db_for_protocol() -> PksDb {
             }),
             ..Default::default()
         };
-        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
+        db.execute(&insert)
+            .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     db

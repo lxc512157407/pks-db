@@ -178,10 +178,7 @@ fn camal_tuner_tune_round_may_decrease_cost() {
     // Assert
     // 如果有建议，说明找到了更优参数
     if !suggestions.is_empty() {
-        assert!(
-            tuner.best_cost() < initial_cost,
-            "有建议时成本应下降"
-        );
+        assert!(tuner.best_cost() < initial_cost, "有建议时成本应下降");
     }
 }
 
@@ -366,10 +363,10 @@ fn camal_tuner_round_initial() {
 // ============================================================
 
 #[rstest]
-#[case(0.0, 1.0, 1024)]   // 纯读
-#[case(1.0, 0.0, 1024)]   // 纯写
-#[case(0.5, 0.5, 1024)]   // 混合
-#[case(0.1, 0.9, 1024)]   // 读多写少
+#[case(0.0, 1.0, 1024)] // 纯读
+#[case(1.0, 0.0, 1024)] // 纯写
+#[case(0.5, 0.5, 1024)] // 混合
+#[case(0.1, 0.9, 1024)] // 读多写少
 fn camal_tuner_various_workloads(
     #[case] write_ratio: f64,
     #[case] read_ratio: f64,
@@ -388,10 +385,10 @@ fn camal_tuner_various_workloads(
 }
 
 #[rstest]
-#[case(1.0, 1.0, 0.3)]   // 默认
-#[case(2.0, 1.0, 0.3)]   // 写权重高
-#[case(1.0, 2.0, 0.3)]   // 读权重高
-#[case(1.0, 1.0, 1.0)]   // 空间权重高
+#[case(1.0, 1.0, 0.3)] // 默认
+#[case(2.0, 1.0, 0.3)] // 写权重高
+#[case(1.0, 2.0, 0.3)] // 读权重高
+#[case(1.0, 1.0, 1.0)] // 空间权重高
 fn camal_tuner_various_weights(
     #[case] write_weight: f64,
     #[case] read_weight: f64,

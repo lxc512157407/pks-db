@@ -63,26 +63,26 @@ fn gen_batch(offset: usize) -> Vec<(i64, Vec<CompactValue>)> {
         rows.push((
             seq,
             vec![
-                CompactValue::I64(seq),                              // id
-                CompactValue::I64(h ^ 0xA5A5),                       // user_id
-                CompactValue::I64(h >> 8 & 0x7F),         // age (0-127)
-                CompactValue::F64((h as f64) * 0.001),               // score
-                CompactValue::F64(((h >> 16) as f64) * 0.01),        // price
-                CompactValue::I64(h & 0xFFFF),                       // balance
-                CompactValue::I64(h >> 4 & 0x3FF),        // quantity
-                CompactValue::F64(((h >> 12) as f64) * 0.1),         // rating
-                CompactValue::I64(h >> 20 & 0xFFFFF),     // weight
-                CompactValue::Bool(h & 1 == 0),                      // is_active
-                CompactValue::Bool(h & 2 == 0),                      // is_vip
-                CompactValue::String(format!("status_{}", h % 5)),   // status (5 种)
-                CompactValue::String(format!("user_{seq}")),         // name
-                CompactValue::String(format!("u{}@m.io", seq)),      // email
-                CompactValue::String(format!("city_{}", h % 50)),    // city (50 种)
-                CompactValue::String(format!("CT_{}", h % 10)),      // country
-                CompactValue::String(format!("cat_{}", h % 8)),      // category
-                CompactValue::String(format!("dev_{}", h % 3)),      // device
+                CompactValue::I64(seq),                            // id
+                CompactValue::I64(h ^ 0xA5A5),                     // user_id
+                CompactValue::I64(h >> 8 & 0x7F),                  // age (0-127)
+                CompactValue::F64((h as f64) * 0.001),             // score
+                CompactValue::F64(((h >> 16) as f64) * 0.01),      // price
+                CompactValue::I64(h & 0xFFFF),                     // balance
+                CompactValue::I64(h >> 4 & 0x3FF),                 // quantity
+                CompactValue::F64(((h >> 12) as f64) * 0.1),       // rating
+                CompactValue::I64(h >> 20 & 0xFFFFF),              // weight
+                CompactValue::Bool(h & 1 == 0),                    // is_active
+                CompactValue::Bool(h & 2 == 0),                    // is_vip
+                CompactValue::String(format!("status_{}", h % 5)), // status (5 种)
+                CompactValue::String(format!("user_{seq}")),       // name
+                CompactValue::String(format!("u{}@m.io", seq)),    // email
+                CompactValue::String(format!("city_{}", h % 50)),  // city (50 种)
+                CompactValue::String(format!("CT_{}", h % 10)),    // country
+                CompactValue::String(format!("cat_{}", h % 8)),    // category
+                CompactValue::String(format!("dev_{}", h % 3)),    // device
                 CompactValue::String(format!("2024-{:02}-{:02}", h % 12 + 1, h % 28 + 1)), // date
-                CompactValue::String(format!("sig_{:x}", h)),        // signature
+                CompactValue::String(format!("sig_{:x}", h)),      // signature
             ],
         ));
     }
@@ -101,7 +101,8 @@ fn bench_5m_insert<B: StorageBackend>(db: &B, label: &str) {
         let batch = gen_batch(offset);
         let refs: Vec<(i64, &[CompactValue])> =
             batch.iter().map(|(k, v)| (*k, v.as_slice())).collect();
-        db.insert_many_binary("data5m", &refs).expect("批量插入失败");
+        db.insert_many_binary("data5m", &refs)
+            .expect("批量插入失败");
         total += batch.len();
 
         if total >= milestone {
@@ -171,7 +172,8 @@ fn bench_5m_concurrent_insert<B: StorageBackend>(db: &B, label: &str) {
                         let batch = gen_batch(global_offset);
                         let refs: Vec<(i64, &[CompactValue])> =
                             batch.iter().map(|(k, v)| (*k, v.as_slice())).collect();
-                        db.insert_many_binary("data5m", &refs).expect("批量插入失败");
+                        db.insert_many_binary("data5m", &refs)
+                            .expect("批量插入失败");
                         local_total += batch.len();
                     }
                     local_total

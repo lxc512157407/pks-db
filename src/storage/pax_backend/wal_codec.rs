@@ -93,7 +93,12 @@ impl PaxWalEntry {
         }
         let tlen = match data[pos..pos + 2].try_into() {
             Ok(b) => u16::from_le_bytes(b) as usize,
-            Err(_) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "tlen try_into")),
+            Err(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "tlen try_into",
+                ));
+            }
         };
         pos += 2;
         if pos + tlen > data.len() {
@@ -150,10 +155,7 @@ fn encode_fields(buf: &mut Vec<u8>, fields: &HashMap<String, serde_json::Value>)
     }
 }
 
-fn decode_fields(
-    data: &[u8],
-    pos: &mut usize,
-) -> io::Result<HashMap<String, serde_json::Value>> {
+fn decode_fields(data: &[u8], pos: &mut usize) -> io::Result<HashMap<String, serde_json::Value>> {
     if *pos + 2 > data.len() {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "nfields"));
     }

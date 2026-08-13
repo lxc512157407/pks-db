@@ -64,11 +64,21 @@ fn heat_score_increases_with_hits() {
     }
     // 主模式第 1 次 hit：freq=1/6=0.167
     t.track("t", "select", true, 100);
-    let h1 = t.get_patterns().iter().find(|p| p.operation == "select").unwrap().heat_score;
+    let h1 = t
+        .get_patterns()
+        .iter()
+        .find(|p| p.operation == "select")
+        .unwrap()
+        .heat_score;
 
     // 主模式第 2 次 hit：freq=2/7=0.286（frequency 上升）
     t.track("t", "select", true, 100);
-    let h2 = t.get_patterns().iter().find(|p| p.operation == "select").unwrap().heat_score;
+    let h2 = t
+        .get_patterns()
+        .iter()
+        .find(|p| p.operation == "select")
+        .unwrap()
+        .heat_score;
 
     // hit_ratio 恒 1.0（全命中），frequency 从 0.167 → 0.286，heat_score 应增加
     assert!(h2 > h1, "heat_score 应随命中频率上升：{h1} -> {h2}");
@@ -222,7 +232,11 @@ fn heat_score_all_miss_is_zero() {
     let h = t.get_patterns()[0].heat_score;
     // hit_ratio=0, frequency>0 → 0*0.7 + f*0.3 > 0
     // 但 hit_ratio=0 → 最终仅 frequency * 0.3
-    assert!((0.0..=1.0).contains(&h), "heat_score 应在 [0,1] 内，实际 {}", h);
+    assert!(
+        (0.0..=1.0).contains(&h),
+        "heat_score 应在 [0,1] 内，实际 {}",
+        h
+    );
 }
 
 #[test]

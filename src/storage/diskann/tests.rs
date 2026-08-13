@@ -1,10 +1,10 @@
 // Tests for DiskANN module
 
-use super::pq::{kmeans, PqCodec, PqConfig};
 use super::helpers::SimpleRng;
+use super::index::{DiskAnnIndex, VectorIndexType, select_index_type};
+use super::pq::{PqCodec, PqConfig, kmeans};
 use super::vamana::{VamanaConfig, VamanaGraph};
-use super::index::{select_index_type, DiskAnnIndex, VectorIndexType};
-use crate::storage::vector::{normalize, DistanceMetric};
+use crate::storage::vector::{DistanceMetric, normalize};
 
 fn random_vector(dim: usize, rng: &mut SimpleRng) -> Vec<f32> {
     let mut v: Vec<f32> = (0..dim)
@@ -265,9 +265,11 @@ fn test_diskann_empty_search() {
         metric_code: 1,
     };
     let index = DiskAnnIndex::new_in_memory(config);
-    assert!(index
-        .search(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 5)
-        .is_empty());
+    assert!(
+        index
+            .search(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 5)
+            .is_empty()
+    );
 }
 
 #[test]
@@ -362,7 +364,10 @@ fn pq_cosine_vs_l2_produce_different_results() {
             }
         }
     }
-    assert!(differs, "Cosine 与 L2 距离表完全相同 → Cosine 误走 L2 路径（🔴-1 未修）");
+    assert!(
+        differs,
+        "Cosine 与 L2 距离表完全相同 → Cosine 误走 L2 路径（🔴-1 未修）"
+    );
 }
 
 // ============================================================================
@@ -402,7 +407,10 @@ fn diskann_save_crash_safe_no_leftover_tmp() {
 
     // 无残留临时文件（rename 成功移动了 path.tmp）
     let tmp_path = dir.path().join("crash_safe.json.tmp");
-    assert!(!tmp_path.exists(), "save 后不得残留 .tmp 文件（原子 rename 失败）");
+    assert!(
+        !tmp_path.exists(),
+        "save 后不得残留 .tmp 文件（原子 rename 失败）"
+    );
 }
 
 #[test]
@@ -417,9 +425,7 @@ fn diskann_save_overwrite_preserves_loadability() {
         metric_code: 1,
     };
     let mut index = DiskAnnIndex::new_in_memory(config);
-    let vectors: Vec<(u64, Vec<f32>)> = (0..20)
-        .map(|i| (i as u64, vec![1.0f32; dim]))
-        .collect();
+    let vectors: Vec<(u64, Vec<f32>)> = (0..20).map(|i| (i as u64, vec![1.0f32; dim])).collect();
     index.build(&vectors);
 
     let dir = tempfile::TempDir::new().unwrap();

@@ -52,10 +52,8 @@ fn test_pdx_search_approx() {
     let approx = store.search_approx(&query, 10, 32);
 
     assert_eq!(approx.len(), 10);
-    let exact_ids: std::collections::HashSet<u64> =
-        exact.iter().take(5).map(|r| r.id).collect();
-    let approx_ids: std::collections::HashSet<u64> =
-        approx.iter().take(5).map(|r| r.id).collect();
+    let exact_ids: std::collections::HashSet<u64> = exact.iter().take(5).map(|r| r.id).collect();
+    let approx_ids: std::collections::HashSet<u64> = approx.iter().take(5).map(|r| r.id).collect();
     let overlap = exact_ids.intersection(&approx_ids).count();
     assert!(overlap >= 2, "至少应有 2 个重叠，实际 {}", overlap);
 }

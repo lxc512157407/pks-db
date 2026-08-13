@@ -7,8 +7,8 @@
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
-use std::io::{BufRead, BufReader};
 use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::time::Instant;
 
 const CSV_PATH: &str = "F:\\datachain\\pks-db\\data_100m.txt";
@@ -127,9 +127,7 @@ fn csv_5m_batch_insert_stress_memory() {
             if total >= milestone {
                 let elapsed = start.elapsed().as_secs_f64();
                 let rate = total as f64 / elapsed;
-                println!(
-                    "  进度 {total:>10} 行 | {elapsed:>6.1}s | {rate:>12.0} ops/s"
-                );
+                println!("  进度 {total:>10} 行 | {elapsed:>6.1}s | {rate:>12.0} ops/s");
                 milestone += 1_000_000;
             }
         }
@@ -159,7 +157,8 @@ fn csv_5m_batch_insert_stress_memory() {
     println!("内存模式 {total} 行 CSV 流式批量插入完成");
     println!("  总耗时: {:.2}s", elapsed.as_secs_f64());
     println!("  吞吐:   {rate:.0} ops/s");
-    println!("  外推 1 亿行: {:.0}s ({:.1} 分钟)",
+    println!(
+        "  外推 1 亿行: {:.0}s ({:.1} 分钟)",
         100_000_000.0 / rate,
         100_000_000.0 / rate / 60.0
     );

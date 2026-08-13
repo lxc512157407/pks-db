@@ -783,4 +783,3 @@ fn new_quotient_bits_clamped_to_24() {
     assert!(qf.contains(b"quotient-clamp"));
     assert_eq!(qf.capacity(), 1usize << 24);
 }
-

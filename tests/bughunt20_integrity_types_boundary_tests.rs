@@ -246,7 +246,10 @@ mod compact_value_as_f64_boundary_tests {
 
     #[test]
     fn as_f64_from_f64_exact() {
-        assert_eq!(CompactValue::F64(std::f64::consts::PI).as_f64(), Some(std::f64::consts::PI));
+        assert_eq!(
+            CompactValue::F64(std::f64::consts::PI).as_f64(),
+            Some(std::f64::consts::PI)
+        );
     }
 
     #[test]
@@ -356,7 +359,10 @@ mod compact_value_partial_eq_boundary_tests {
 
     #[test]
     fn eq_same_type_f64_equal() {
-        assert_eq!(CompactValue::F64(std::f64::consts::PI), CompactValue::F64(std::f64::consts::PI));
+        assert_eq!(
+            CompactValue::F64(std::f64::consts::PI),
+            CompactValue::F64(std::f64::consts::PI)
+        );
     }
 
     #[test]

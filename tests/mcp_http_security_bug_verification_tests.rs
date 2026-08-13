@@ -528,10 +528,9 @@ fn test_bug_cors_misconfiguration() {
                     }
                 }
             }
-            "Access-Control-Allow-Headers"
-                if value == "*" => {
-                    println!("  ⚠️  风险: 允许任意headers");
-                }
+            "Access-Control-Allow-Headers" if value == "*" => {
+                println!("  ⚠️  风险: 允许任意headers");
+            }
             _ => {}
         }
     }

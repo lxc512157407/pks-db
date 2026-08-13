@@ -53,10 +53,7 @@ fn test_delete_nonexistent_key() {
 
     // Assert
     assert!(result.is_ok(), "Delete nonexistent key should not error");
-    assert!(
-        !result.unwrap(),
-        "Nonexistent key should return false"
-    );
+    assert!(!result.unwrap(), "Nonexistent key should return false");
 }
 
 #[test]
@@ -125,10 +122,7 @@ fn test_delete_key_shorter_than_8_bytes() {
 
     // Assert
     assert!(result.is_ok(), "Delete short key should succeed");
-    assert!(
-        result.unwrap(),
-        "Short key should be deleted successfully"
-    );
+    assert!(result.unwrap(), "Short key should be deleted successfully");
 }
 
 #[test]
@@ -147,10 +141,7 @@ fn test_delete_key_longer_than_8_bytes() {
 
     // Assert
     assert!(result.is_ok(), "Delete long key should succeed");
-    assert!(
-        result.unwrap(),
-        "Long key should be deleted successfully"
-    );
+    assert!(result.unwrap(), "Long key should be deleted successfully");
 }
 
 #[test]
@@ -554,10 +545,7 @@ fn test_delete_and_reinsert_same_key() {
     // Act - 删除
     let delete_result = engine.remove("test_ns", key);
     assert!(delete_result.is_ok());
-    assert!(
-        delete_result.unwrap(),
-        "First delete should return true"
-    );
+    assert!(delete_result.unwrap(), "First delete should return true");
 
     // 第二次插入（相同键）
     engine

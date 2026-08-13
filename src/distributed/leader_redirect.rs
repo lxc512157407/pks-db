@@ -78,11 +78,11 @@ pub fn is_write_operation(operation: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::distributed::TestStorage;
     use crate::distributed::hlc::HlcClock;
     use crate::distributed::state_machine::PksDbStateMachine;
     use crate::distributed::transport::{PassthroughTransport, ReplicationTransport};
     use crate::distributed::types::{ClusterConfig, NodeId};
-    use crate::distributed::TestStorage;
     use crate::storage::pks_backend::StorageBackend;
 
     fn make_guard() -> LeaderRedirectGuard {

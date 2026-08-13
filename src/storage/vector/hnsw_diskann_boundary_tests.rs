@@ -109,14 +109,8 @@ fn hnsw_insert_duplicate_id_overwrites_mapping() {
     idx.insert(1, vec![0.0, 1.0]);
 
     let result = idx.search(&[0.0, 1.0], 1);
-    assert!(
-        !result.is_empty(),
-        "重复插入后搜索仍应返回结果"
-    );
-    assert_eq!(
-        result[0].0, 1,
-        "应返回被覆盖后的 id=1"
-    );
+    assert!(!result.is_empty(), "重复插入后搜索仍应返回结果");
+    assert_eq!(result[0].0, 1, "应返回被覆盖后的 id=1");
 }
 
 /// get 获取存在的向量返回 Some，包含原始数据
@@ -126,9 +120,7 @@ fn hnsw_get_existing_id_returns_vector_reference() {
 
     idx.insert(7, vec![1.0, 2.0, 3.0]);
 
-    let v = idx
-        .get(7)
-        .expect("已插入的 id 应能通过 get 获取");
+    let v = idx.get(7).expect("已插入的 id 应能通过 get 获取");
     assert_eq!(v, &vec![1.0, 2.0, 3.0], "get 应返回原始向量");
 }
 
@@ -275,11 +267,7 @@ fn hnsw_identical_vectors_have_zero_distance() {
 
     assert!(result.len() >= 1, "应至少返回 1 个结果");
     for (_, dist) in &result {
-        assert!(
-            dist.abs() < 1e-5,
-            "相同向量距离应≈0，实际 {}",
-            dist
-        );
+        assert!(dist.abs() < 1e-5, "相同向量距离应≈0，实际 {}", dist);
     }
 }
 
@@ -297,10 +285,7 @@ fn hnsw_search_filtered_rejects_all_returns_empty() {
 
     let result = idx.search_filtered(&[5.0, 0.0], 3, |_| false);
 
-    assert!(
-        result.is_empty(),
-        "全拒绝过滤应返回空结果"
-    );
+    assert!(result.is_empty(), "全拒绝过滤应返回空结果");
 }
 
 /// 过滤条件接受全部 id 时返回与无过滤相同的数量
@@ -330,11 +315,7 @@ fn hnsw_search_filtered_partial_match_returns_only_matching() {
     let result = idx.search_filtered(&[10.0, 0.0], 5, |id| id % 2 == 0);
 
     for (id, _) in &result {
-        assert!(
-            id % 2 == 0,
-            "过滤后只应返回偶数 id，实际 {}",
-            id
-        );
+        assert!(id % 2 == 0, "过滤后只应返回偶数 id，实际 {}", id);
     }
 }
 
@@ -640,10 +621,7 @@ fn diskann_max_degree_one_builds_without_panic() {
 
     assert_eq!(index.len(), 5, "max_degree=1 应正常构建 5 个节点");
     let result = index.search(&vectors[0].1, 3);
-    assert!(
-        result.len() <= 3,
-        "max_degree=1 下搜索应返回至多 3 个结果"
-    );
+    assert!(result.len() <= 3, "max_degree=1 下搜索应返回至多 3 个结果");
 }
 
 /// alpha=0.0 时图构建不 panic（多样性约束退化为接受所有候选）
@@ -654,7 +632,7 @@ fn diskann_alpha_zero_builds_without_panic() {
     let vectors: Vec<(u64, Vec<f32>)> = (0..10u64)
         .map(|i| {
             let mut v = vec![0.0f32; 8];
-            v[(i as usize) % 8] = 1.0;  // modulo wrap to stay in bounds
+            v[(i as usize) % 8] = 1.0; // modulo wrap to stay in bounds
             (i, v)
         })
         .collect();
@@ -671,7 +649,7 @@ fn diskann_rerank_disk_mode_truncates_without_vectors() {
     let vectors: Vec<(u64, Vec<f32>)> = (0..10u64)
         .map(|i| {
             let mut v = vec![0.0f32; 8];
-            v[(i as usize) % 8] = 1.0;  // modulo wrap to stay in bounds
+            v[(i as usize) % 8] = 1.0; // modulo wrap to stay in bounds
             (i, v)
         })
         .collect();
@@ -705,10 +683,7 @@ fn diskann_prefetch_memory_mode_reranks_precisely() {
     let query = vectors[0].1.clone();
     let result = index.search_with_prefetch(&query, 5);
 
-    assert!(
-        result.len() <= 5,
-        "prefetch 应返回至多 5 个结果"
-    );
+    assert!(result.len() <= 5, "prefetch 应返回至多 5 个结果");
     // 验证结果按距离升序排列（单调性）
     for w in result.windows(2) {
         assert!(
@@ -791,10 +766,7 @@ fn diskann_layout_order_populated_after_build() {
 fn diskann_memory_usage_and_compression_positive_after_build() {
     let index = build_diskann(16, 50);
 
-    assert!(
-        index.memory_usage() > 0,
-        "已构建索引内存占用应 > 0"
-    );
+    assert!(index.memory_usage() > 0, "已构建索引内存占用应 > 0");
     assert!(
         index.compression_ratio() > 1.0,
         "压缩比应 > 1.0，实际 {}",
@@ -816,10 +788,7 @@ fn diskann_load_nonexistent_file_returns_error() {
 
     let err = result.expect_err("加载不存在的文件应返回错误");
     let msg = format!("{}", err);
-    assert!(
-        !msg.is_empty(),
-        "错误消息应非空"
-    );
+    assert!(!msg.is_empty(), "错误消息应非空");
 }
 
 /// save 后 load 能恢复索引，节点数一致
@@ -839,17 +808,11 @@ fn diskann_save_load_roundtrip_preserves_node_count() {
 
     let dir = tempfile::tempdir().expect("创建临时目录失败");
     let path = dir.path().join("roundtrip.json");
-    index
-        .save(&path)
-        .expect("保存应成功");
+    index.save(&path).expect("保存应成功");
 
     let loaded = DiskAnnIndex::load(&path).expect("加载应成功");
 
-    assert_eq!(
-        loaded.len(),
-        index.len(),
-        "load 后节点数应与 save 前一致"
-    );
+    assert_eq!(loaded.len(), index.len(), "load 后节点数应与 save 前一致");
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -865,10 +828,7 @@ fn diskann_save_load_roundtrip_preserves_node_count() {
 #[case(999_999, VectorIndexType::Hnsw)]
 #[case(1_000_000, VectorIndexType::DiskAnn)]
 #[case(10_000_000, VectorIndexType::DiskAnn)]
-fn select_index_type_threshold_boundaries(
-    #[case] num: usize,
-    #[case] expected: VectorIndexType,
-) {
+fn select_index_type_threshold_boundaries(#[case] num: usize, #[case] expected: VectorIndexType) {
     let actual = select_index_type(num);
 
     assert_eq!(
@@ -948,11 +908,7 @@ fn pq_distance_with_table_truncated_code_sums_partial() {
 
     let total = PqCodec::distance_with_table(&table, &truncated_code);
 
-    assert_eq!(
-        total, 2.0,
-        "截断码只累加 table[0][1]=2.0，实际 {}",
-        total
-    );
+    assert_eq!(total, 2.0, "截断码只累加 table[0][1]=2.0，实际 {}", total);
 }
 
 /// encode_batch 与逐个 encode 结果一致
@@ -973,11 +929,7 @@ fn pq_encode_batch_consistent_with_single() {
     let batch = codec.encode_batch(&vectors);
     let single: Vec<Vec<u8>> = vectors.iter().map(|v| codec.encode(v)).collect();
 
-    assert_eq!(
-        batch.len(),
-        single.len(),
-        "批量编码数量应与逐个编码一致"
-    );
+    assert_eq!(batch.len(), single.len(), "批量编码数量应与逐个编码一致");
     for (i, (b, s)) in batch.iter().zip(single.iter()).enumerate() {
         assert_eq!(b, s, "第 {} 个向量批量与单个编码结果应一致", i);
     }
@@ -996,7 +948,11 @@ fn pq_encode_batch_consistent_with_single() {
 fn pq_config_dimension_calculations(#[case] dim: usize, #[case] sub: usize) {
     let config = PqConfig::new(dim, sub, DistanceMetric::Cosine);
 
-    assert_eq!(config.sub_dim(), dim / sub, "sub_dim 应为 dim/num_subspaces");
+    assert_eq!(
+        config.sub_dim(),
+        dim / sub,
+        "sub_dim 应为 dim/num_subspaces"
+    );
     assert_eq!(config.code_size(), sub, "code_size 应等于 num_subspaces");
     let expected_ratio = (dim * 4) as f64 / sub as f64;
     assert!(
@@ -1070,15 +1026,10 @@ fn vamana_memory_usage_positive_after_build() {
     let config = VamanaConfig::new(dim, 4, 2, 1.2, DistanceMetric::L2);
     let pq_config = PqConfig::new(dim, 2, DistanceMetric::L2);
     let mut graph = crate::storage::diskann::VamanaGraph::new(config, PqCodec::new(pq_config));
-    let vectors: Vec<(u64, Vec<f32>)> = (0..10u64)
-        .map(|i| (i, vec![i as f32; dim]))
-        .collect();
+    let vectors: Vec<(u64, Vec<f32>)> = (0..10u64).map(|i| (i, vec![i as f32; dim])).collect();
     graph.build(&vectors);
 
-    assert!(
-        graph.memory_usage() > 0,
-        "非空图内存占用应 > 0"
-    );
+    assert!(graph.memory_usage() > 0, "非空图内存占用应 > 0");
 }
 
 // ════════════════════════════════════════════════════════════════════════

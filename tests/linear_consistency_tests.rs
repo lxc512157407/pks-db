@@ -26,6 +26,7 @@ use crossbeam_channel::{RecvTimeoutError, Sender};
 use parking_lot::RwLock;
 use prost::Message;
 
+use pks_db::distributed::hlc::HlcClock;
 use pks_db::distributed::proto::{
     AppendEntriesRequestProto, AppendEntriesResponseProto, InstallSnapshotRequestProto,
     InstallSnapshotResponseProto, RequestVoteRequestProto, RequestVoteResponseProto,
@@ -33,12 +34,10 @@ use pks_db::distributed::proto::{
 use pks_db::distributed::replication::ReplicationCoordinator;
 use pks_db::distributed::state_machine::PksDbStateMachine;
 use pks_db::distributed::transport::{
-    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest,
-    InstallSnapshotResponse, ReplicationTransport, RequestVoteRequest, RequestVoteResponse,
-    TransportError,
+    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest, InstallSnapshotResponse,
+    ReplicationTransport, RequestVoteRequest, RequestVoteResponse, TransportError,
 };
 use pks_db::distributed::types::{AckLevel, ClusterConfig, NodeAddr, NodeId};
-use pks_db::distributed::hlc::HlcClock;
 use pks_db::storage::binary_codec::decoding::encode_compact_values;
 use pks_db::storage::pks_backend::{
     CompactValue, Row, StorageBackend, Transaction, TransactionStatus,
@@ -51,7 +50,9 @@ use pks_db::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
 struct ReadableStorage {
     /// table → key → values
-    data: parking_lot::Mutex<std::collections::HashMap<String, std::collections::HashMap<i64, Vec<CompactValue>>>>,
+    data: parking_lot::Mutex<
+        std::collections::HashMap<String, std::collections::HashMap<i64, Vec<CompactValue>>>,
+    >,
 }
 
 impl ReadableStorage {
@@ -102,7 +103,11 @@ impl StorageBackend for ReadableStorage {
     ) -> pks_db::error::PksResult<()> {
         self.insert_binary(table, key, values)
     }
-    fn get_raw(&self, _: &str, _: i64) -> pks_db::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
+    fn get_raw(
+        &self,
+        _: &str,
+        _: i64,
+    ) -> pks_db::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
         Ok(None)
     }
     fn get(&self, _: &str, _: i64) -> pks_db::error::PksResult<Option<std::sync::Arc<Row>>> {
@@ -156,7 +161,12 @@ impl StorageBackend for ReadableStorage {
         Ok(Vec::new())
     }
     fn count(&self, table: &str) -> pks_db::error::PksResult<u64> {
-        Ok(self.data.lock().get(table).map(|t| t.len() as u64).unwrap_or(0))
+        Ok(self
+            .data
+            .lock()
+            .get(table)
+            .map(|t| t.len() as u64)
+            .unwrap_or(0))
     }
     fn flush(&self) -> pks_db::error::PksResult<()> {
         Ok(())
@@ -241,7 +251,8 @@ impl TcpTestTransport {
 
     /// D5：恢复网络连接（inject_failure 的逆操作）。
     fn recover(&self) {
-        self.failed.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.failed
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn send_recv<Req, Resp>(
@@ -259,7 +270,9 @@ impl TcpTestTransport {
             return Err(TransportError::Unreachable(target));
         }
         let peers = self.peers.read();
-        let (host, port) = peers.get(&target).ok_or(TransportError::Unreachable(target))?;
+        let (host, port) = peers
+            .get(&target)
+            .ok_or(TransportError::Unreachable(target))?;
         let addr = format!("{}:{}", host, port);
 
         let mut stream =
@@ -278,8 +291,7 @@ impl TcpTestTransport {
                 tag, resp_tag
             )));
         }
-        Resp::decode(resp_body.as_slice())
-            .map_err(|e| TransportError::Serialization(e.to_string()))
+        Resp::decode(resp_body.as_slice()).map_err(|e| TransportError::Serialization(e.to_string()))
     }
 }
 
@@ -349,13 +361,12 @@ struct TcpServer {
 }
 
 impl TcpServer {
-    fn start(
-        port: u16,
-        handler: Arc<dyn Fn(RpcRequest) -> RpcResponse + Send + Sync>,
-    ) -> Self {
+    fn start(port: u16, handler: Arc<dyn Fn(RpcRequest) -> RpcResponse + Send + Sync>) -> Self {
         let (shutdown_tx, shutdown_rx) = crossbeam_channel::bounded::<()>(1);
         let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind 失败");
-        listener.set_nonblocking(true).expect("set_nonblocking 失败");
+        listener
+            .set_nonblocking(true)
+            .expect("set_nonblocking 失败");
 
         let join_handle = thread::spawn(move || {
             loop {
@@ -366,16 +377,16 @@ impl TcpServer {
                             if let Ok((tag, body)) = read_frame(&mut stream) {
                                 match tag {
                                     TcpRpcTag::AppendEntries => {
-                                        let proto =
-                                            match AppendEntriesRequestProto::decode(body.as_slice()) {
-                                                Ok(p) => p,
-                                                Err(_) => return,
-                                            };
-                                        let req: AppendEntriesRequest =
-                                            match proto.try_into() {
-                                                Ok(r) => r,
-                                                Err(_) => return,
-                                            };
+                                        let proto = match AppendEntriesRequestProto::decode(
+                                            body.as_slice(),
+                                        ) {
+                                            Ok(p) => p,
+                                            Err(_) => return,
+                                        };
+                                        let req: AppendEntriesRequest = match proto.try_into() {
+                                            Ok(r) => r,
+                                            Err(_) => return,
+                                        };
                                         let resp = handler(RpcRequest::AppendEntries(req));
                                         if let RpcResponse::AppendEntries(r) = resp {
                                             let proto = AppendEntriesResponseProto::from(&r);
@@ -387,11 +398,12 @@ impl TcpServer {
                                         }
                                     }
                                     TcpRpcTag::RequestVote => {
-                                        let proto =
-                                            match RequestVoteRequestProto::decode(body.as_slice()) {
-                                                Ok(p) => p,
-                                                Err(_) => return,
-                                            };
+                                        let proto = match RequestVoteRequestProto::decode(
+                                            body.as_slice(),
+                                        ) {
+                                            Ok(p) => p,
+                                            Err(_) => return,
+                                        };
                                         let req: RequestVoteRequest = proto.into();
                                         let resp = handler(RpcRequest::RequestVote(req));
                                         if let RpcResponse::RequestVote(r) = resp {
@@ -511,9 +523,15 @@ fn build_readable_cluster(port_base: u16) -> ReadableCluster {
     let peers2 = Arc::new(RwLock::new(std::collections::HashMap::new()));
     let peers3 = Arc::new(RwLock::new(std::collections::HashMap::new()));
 
-    let sm1 = Arc::new(PksDbStateMachine::new(storage1.clone() as Arc<dyn StorageBackend>));
-    let sm2 = Arc::new(PksDbStateMachine::new(storage2.clone() as Arc<dyn StorageBackend>));
-    let sm3 = Arc::new(PksDbStateMachine::new(storage3.clone() as Arc<dyn StorageBackend>));
+    let sm1 = Arc::new(PksDbStateMachine::new(
+        storage1.clone() as Arc<dyn StorageBackend>
+    ));
+    let sm2 = Arc::new(PksDbStateMachine::new(
+        storage2.clone() as Arc<dyn StorageBackend>
+    ));
+    let sm3 = Arc::new(PksDbStateMachine::new(
+        storage3.clone() as Arc<dyn StorageBackend>
+    ));
 
     let t1 = Arc::new(TcpTestTransport {
         _local_id: NodeId::new(1),
@@ -531,34 +549,59 @@ fn build_readable_cluster(port_base: u16) -> ReadableCluster {
         failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
 
-    let c1 = Arc::new(ReplicationCoordinator::new(make_config(1), t1.clone(), sm1, hlc1));
-    let c2 = Arc::new(ReplicationCoordinator::new(make_config(2), t2.clone(), sm2, hlc2));
-    let c3 = Arc::new(ReplicationCoordinator::new(make_config(3), t3.clone(), sm3, hlc3));
+    let c1 = Arc::new(ReplicationCoordinator::new(
+        make_config(1),
+        t1.clone(),
+        sm1,
+        hlc1,
+    ));
+    let c2 = Arc::new(ReplicationCoordinator::new(
+        make_config(2),
+        t2.clone(),
+        sm2,
+        hlc2,
+    ));
+    let c3 = Arc::new(ReplicationCoordinator::new(
+        make_config(3),
+        t3.clone(),
+        sm3,
+        hlc3,
+    ));
 
-    peers1.write().insert(NodeId::new(2), ("127.0.0.1".into(), port2));
-    peers1.write().insert(NodeId::new(3), ("127.0.0.1".into(), port3));
-    peers2.write().insert(NodeId::new(1), ("127.0.0.1".into(), port1));
-    peers2.write().insert(NodeId::new(3), ("127.0.0.1".into(), port3));
-    peers3.write().insert(NodeId::new(1), ("127.0.0.1".into(), port1));
-    peers3.write().insert(NodeId::new(2), ("127.0.0.1".into(), port2));
+    peers1
+        .write()
+        .insert(NodeId::new(2), ("127.0.0.1".into(), port2));
+    peers1
+        .write()
+        .insert(NodeId::new(3), ("127.0.0.1".into(), port3));
+    peers2
+        .write()
+        .insert(NodeId::new(1), ("127.0.0.1".into(), port1));
+    peers2
+        .write()
+        .insert(NodeId::new(3), ("127.0.0.1".into(), port3));
+    peers3
+        .write()
+        .insert(NodeId::new(1), ("127.0.0.1".into(), port1));
+    peers3
+        .write()
+        .insert(NodeId::new(2), ("127.0.0.1".into(), port2));
 
     let make_handler = |coord: Arc<ReplicationCoordinator>| {
         Arc::new(move |req: RpcRequest| match req {
             RpcRequest::AppendEntries(r) => {
                 RpcResponse::AppendEntries(coord.handle_append_entries(r))
             }
-            RpcRequest::RequestVote(r) => {
-                RpcResponse::RequestVote(RequestVoteResponse {
-                    shard_id: r.shard_id,
-                    term: r.term,
-                    vote_granted: coord.try_vote(
-                        r.candidate_id,
-                        r.term,
-                        r.last_log_index,
-                        r.last_log_term,
-                    ),
-                })
-            }
+            RpcRequest::RequestVote(r) => RpcResponse::RequestVote(RequestVoteResponse {
+                shard_id: r.shard_id,
+                term: r.term,
+                vote_granted: coord.try_vote(
+                    r.candidate_id,
+                    r.term,
+                    r.last_log_index,
+                    r.last_log_term,
+                ),
+            }),
             RpcRequest::InstallSnapshot(r) => {
                 RpcResponse::InstallSnapshot(coord.handle_install_snapshot(r))
             }
@@ -592,7 +635,15 @@ fn build_readable_cluster(port_base: u16) -> ReadableCluster {
 /// 构造一条 Insert WalEntry（编码 CompactValue 数据）
 fn make_insert_entry(lsn: u64, table: &str, key: i64, values: Vec<CompactValue>) -> WalEntry {
     let data = encode_compact_values(&values);
-    WalEntry::new(WalLsn::new(lsn), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, table.into(), key, data)
+    WalEntry::new(
+        WalLsn::new(lsn),
+        TxnId::new(0),
+        WalLsn::new(0),
+        WalOpType::Insert,
+        table.into(),
+        key,
+        data,
+    )
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════
@@ -669,10 +720,21 @@ fn d2_concurrent_writes_no_data_loss() {
             }
         }
     }
-    assert_eq!(missing_on_leader, 0, "Leader 缺失 {} 条数据（并发写丢失）", missing_on_leader);
-    assert_eq!(wrong_value_on_leader, 0, "Leader 有 {} 条值错误", wrong_value_on_leader);
+    assert_eq!(
+        missing_on_leader, 0,
+        "Leader 缺失 {} 条数据（并发写丢失）",
+        missing_on_leader
+    );
+    assert_eq!(
+        wrong_value_on_leader, 0,
+        "Leader 有 {} 条值错误",
+        wrong_value_on_leader
+    );
 
-    println!("D2-1 通过: {} 线程 × {} 条 = {} 条并发写全部不丢", NUM_THREADS, WRITES_PER_THREAD, expected);
+    println!(
+        "D2-1 通过: {} 线程 × {} 条 = {} 条并发写全部不丢",
+        NUM_THREADS, WRITES_PER_THREAD, expected
+    );
 }
 
 /// D2-2: Follower 一致性 — Leader 写入的数据在 Follower 上也全部可见
@@ -708,7 +770,9 @@ fn d2_follower_has_all_committed_data() {
     assert!(
         f2_count == N as usize || f3_count == N as usize,
         "至少一个 Follower 应有完整数据（{}条），实际 F2={} F3={}",
-        N, f2_count, f3_count
+        N,
+        f2_count,
+        f3_count
     );
 
     // 逐 key 验证 Follower 数据正确性
@@ -725,14 +789,19 @@ fn d2_follower_has_all_committed_data() {
             Some(vals) => {
                 assert_eq!(vals.len(), 1);
                 match &vals[0] {
-                    CompactValue::I64(v) => assert_eq!(*v, key * 10, "{} key={} 值错误", follower_name, key),
+                    CompactValue::I64(v) => {
+                        assert_eq!(*v, key * 10, "{} key={} 值错误", follower_name, key)
+                    }
                     _ => panic!("{} key={} 值类型错误", follower_name, key),
                 }
             }
         }
     }
 
-    println!("D2-2 通过: {} 上 {} 条数据全部与 Leader 一致", follower_name, N);
+    println!(
+        "D2-2 通过: {} 上 {} 条数据全部与 Leader 一致",
+        follower_name, N
+    );
 }
 
 /// D2-3: Update + Delete 线性一致性 — 写→改→删→验证缺失
@@ -747,7 +816,10 @@ fn d2_update_delete_consistency() {
 
     // 1. Insert key=42 value=100
     let entry = make_insert_entry(0, TABLE, KEY, vec![CompactValue::I64(100)]);
-    cluster.coord1.replicate_batch(vec![entry], AckLevel::Majority).unwrap();
+    cluster
+        .coord1
+        .replicate_batch(vec![entry], AckLevel::Majority)
+        .unwrap();
     thread::sleep(Duration::from_millis(100));
 
     assert_eq!(cluster.storage1.count(TABLE), 1);
@@ -758,8 +830,19 @@ fn d2_update_delete_consistency() {
 
     // 2. Update key=42 value=200
     let update_data = encode_compact_values(&[CompactValue::I64(200)]);
-    let update_entry = WalEntry::new(WalLsn::new(0), TxnId::new(0), WalLsn::new(0), WalOpType::Update, TABLE.into(), KEY, update_data);
-    cluster.coord1.replicate_batch(vec![update_entry], AckLevel::Majority).unwrap();
+    let update_entry = WalEntry::new(
+        WalLsn::new(0),
+        TxnId::new(0),
+        WalLsn::new(0),
+        WalOpType::Update,
+        TABLE.into(),
+        KEY,
+        update_data,
+    );
+    cluster
+        .coord1
+        .replicate_batch(vec![update_entry], AckLevel::Majority)
+        .unwrap();
     thread::sleep(Duration::from_millis(100));
 
     assert_eq!(
@@ -769,11 +852,26 @@ fn d2_update_delete_consistency() {
     );
 
     // 3. Delete key=42
-    let delete_entry = WalEntry::new(WalLsn::new(0), TxnId::new(0), WalLsn::new(0), WalOpType::Delete, TABLE.into(), KEY, vec![]);
-    cluster.coord1.replicate_batch(vec![delete_entry], AckLevel::Majority).unwrap();
+    let delete_entry = WalEntry::new(
+        WalLsn::new(0),
+        TxnId::new(0),
+        WalLsn::new(0),
+        WalOpType::Delete,
+        TABLE.into(),
+        KEY,
+        vec![],
+    );
+    cluster
+        .coord1
+        .replicate_batch(vec![delete_entry], AckLevel::Majority)
+        .unwrap();
     thread::sleep(Duration::from_millis(100));
 
-    assert_eq!(cluster.storage1.count(TABLE), 0, "Leader: Delete 后应无数据");
+    assert_eq!(
+        cluster.storage1.count(TABLE),
+        0,
+        "Leader: Delete 后应无数据"
+    );
     assert!(
         cluster.storage1.get_values(TABLE, KEY).is_none(),
         "Leader: Delete 后 get 应返回 None"
@@ -805,7 +903,10 @@ fn d2_commit_index_monotonic() {
     // 串行写 10 条
     for key in 1..=10i64 {
         let entry = make_insert_entry(0, TABLE, key, vec![CompactValue::I64(key)]);
-        cluster.coord1.replicate_batch(vec![entry], AckLevel::Majority).unwrap();
+        cluster
+            .coord1
+            .replicate_batch(vec![entry], AckLevel::Majority)
+            .unwrap();
     }
 
     let after_commit = cluster.coord1.commit_index();
@@ -879,7 +980,10 @@ fn d5_tcp_partition_leader_isolation() {
     thread::sleep(Duration::from_millis(150));
 
     // key=1 已在 Leader storage1 中
-    assert_eq!(cluster.storage1.get_values(TABLE, 1), Some(vec![CompactValue::I64(111)]));
+    assert_eq!(
+        cluster.storage1.get_values(TABLE, 1),
+        Some(vec![CompactValue::I64(111)])
+    );
 
     // ─── 2. 注入分区：Node1 出站全部不可达（Leader 被隔离） ───
     cluster.transport1.inject_failure();
@@ -929,8 +1033,15 @@ fn d5_tcp_partition_leader_isolation() {
     // ─── 5. 恢复分区，旧 Leader step down ───
     cluster.transport1.recover();
     cluster.coord1.step_down_to_follower(2);
-    assert!(!cluster.coord1.is_leader(), "旧 Leader Node1 应已 step down");
-    assert_eq!(cluster.coord1.current_term(), 2, "旧 Leader 应感知到 term=2");
+    assert!(
+        !cluster.coord1.is_leader(),
+        "旧 Leader Node1 应已 step down"
+    );
+    assert_eq!(
+        cluster.coord1.current_term(),
+        2,
+        "旧 Leader 应感知到 term=2"
+    );
 
     // 数据验证：旧 Leader Node1 持有分区前写入的 key=1（已 committed，不丢）
     assert_eq!(
@@ -939,7 +1050,9 @@ fn d5_tcp_partition_leader_isolation() {
         "旧 Leader Node1 的 key=1（committed 数据）不应丢失"
     );
 
-    println!("D5 通过: TCP 网络分区下 Leader 隔离 → 多数派选举 → 分区期间写入 → 恢复后 step down，全部安全保证成立");
+    println!(
+        "D5 通过: TCP 网络分区下 Leader 隔离 → 多数派选举 → 分区期间写入 → 恢复后 step down，全部安全保证成立"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════
@@ -968,8 +1081,14 @@ fn d6_follower_crash_recovery_log_catchup() {
     thread::sleep(Duration::from_millis(150));
 
     // 全部 3 节点都持有 key=1
-    assert_eq!(cluster.storage1.get_values(TABLE, 1), Some(vec![CompactValue::I64(111)]));
-    assert_eq!(cluster.storage2.get_values(TABLE, 1), Some(vec![CompactValue::I64(111)]));
+    assert_eq!(
+        cluster.storage1.get_values(TABLE, 1),
+        Some(vec![CompactValue::I64(111)])
+    );
+    assert_eq!(
+        cluster.storage2.get_values(TABLE, 1),
+        Some(vec![CompactValue::I64(111)])
+    );
 
     // ─── 2. Node3 崩溃（网络分区模拟） ───
     cluster.transport3.inject_failure();
@@ -990,9 +1109,18 @@ fn d6_follower_crash_recovery_log_catchup() {
     thread::sleep(Duration::from_millis(150));
 
     // Leader Node1 + Follower Node2 都持有 key=2、key=3
-    assert_eq!(cluster.storage1.get_values(TABLE, 2), Some(vec![CompactValue::I64(222)]));
-    assert_eq!(cluster.storage1.get_values(TABLE, 3), Some(vec![CompactValue::I64(333)]));
-    assert_eq!(cluster.storage2.get_values(TABLE, 2), Some(vec![CompactValue::I64(222)]));
+    assert_eq!(
+        cluster.storage1.get_values(TABLE, 2),
+        Some(vec![CompactValue::I64(222)])
+    );
+    assert_eq!(
+        cluster.storage1.get_values(TABLE, 3),
+        Some(vec![CompactValue::I64(333)])
+    );
+    assert_eq!(
+        cluster.storage2.get_values(TABLE, 2),
+        Some(vec![CompactValue::I64(222)])
+    );
 
     // ─── 4. Node3 恢复 ───
     cluster.transport3.recover();
@@ -1011,7 +1139,9 @@ fn d6_follower_crash_recovery_log_catchup() {
         "Node3 崩溃前的 key=1（已 committed）不应丢失"
     );
 
-    println!("D6 通过: Follower 崩溃 → Leader 继续写入 → Follower 恢复后日志追平，committed 数据不丢");
+    println!(
+        "D6 通过: Follower 崩溃 → Leader 继续写入 → Follower 恢复后日志追平，committed 数据不丢"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════
@@ -1038,7 +1168,10 @@ fn d7_chained_leadership_changes() {
         .expect("term1 key=1 写入应成功");
     thread::sleep(Duration::from_millis(150));
 
-    assert_eq!(cluster.storage1.get_values(TABLE, 1), Some(vec![CompactValue::I64(111)]));
+    assert_eq!(
+        cluster.storage1.get_values(TABLE, 1),
+        Some(vec![CompactValue::I64(111)])
+    );
 
     // ─── term 2: Node1 step down → Node2 成为新 Leader ───
     cluster.coord1.step_down_to_follower(2);
@@ -1053,7 +1186,10 @@ fn d7_chained_leadership_changes() {
         .expect("term2 key=2 写入应成功");
     thread::sleep(Duration::from_millis(150));
 
-    assert_eq!(cluster.storage2.get_values(TABLE, 2), Some(vec![CompactValue::I64(222)]));
+    assert_eq!(
+        cluster.storage2.get_values(TABLE, 2),
+        Some(vec![CompactValue::I64(222)])
+    );
 
     // ─── term 3: Node2 step down → Node3 成为新 Leader ───
     cluster.coord2.step_down_to_follower(3);
@@ -1076,8 +1212,14 @@ fn d7_chained_leadership_changes() {
     );
 
     // Node2 持有 term1 + term2 的数据
-    assert_eq!(cluster.storage2.get_values(TABLE, 1), Some(vec![CompactValue::I64(111)]));
-    assert_eq!(cluster.storage2.get_values(TABLE, 2), Some(vec![CompactValue::I64(222)]));
+    assert_eq!(
+        cluster.storage2.get_values(TABLE, 1),
+        Some(vec![CompactValue::I64(111)])
+    );
+    assert_eq!(
+        cluster.storage2.get_values(TABLE, 2),
+        Some(vec![CompactValue::I64(222)])
+    );
 
     println!("D7 通过: 连续 3 次 leader 切换（term 1→2→3），每个任期写入的数据最终都存在");
 }
@@ -1105,7 +1247,10 @@ fn d8_repeated_partition_cycles() {
     thread::sleep(Duration::from_millis(100));
 
     let entry1 = make_insert_entry(0, TABLE, 1, vec![CompactValue::I64(111)]);
-    cluster.coord1.replicate_batch(vec![entry1], AckLevel::Majority).unwrap();
+    cluster
+        .coord1
+        .replicate_batch(vec![entry1], AckLevel::Majority)
+        .unwrap();
     thread::sleep(Duration::from_millis(150));
 
     // ─── 2. 第一次分区：Node1 隔离，Node2 成为新 Leader ───
@@ -1120,12 +1265,18 @@ fn d8_repeated_partition_cycles() {
         pre_vote: false,
     };
     let votes = cluster.coord2.broadcast_request_vote(&vote_req);
-    assert!(votes >= 2, "Node2 应获多数票（含自己 + Node3），实际 votes={votes}");
+    assert!(
+        votes >= 2,
+        "Node2 应获多数票（含自己 + Node3），实际 votes={votes}"
+    );
     cluster.coord2.become_leader(2);
 
     // Node2 写入 key=2（复制到 Node3 即 Majority）
     let entry2 = make_insert_entry(0, TABLE, 2, vec![CompactValue::I64(222)]);
-    cluster.coord2.replicate_batch(vec![entry2], AckLevel::Majority).unwrap();
+    cluster
+        .coord2
+        .replicate_batch(vec![entry2], AckLevel::Majority)
+        .unwrap();
     thread::sleep(Duration::from_millis(150));
 
     // ─── 3. 第一次恢复：Node1 回归，step down ───
@@ -1146,7 +1297,9 @@ fn d8_repeated_partition_cycles() {
 
     // Node2 写入 key=3（复制到 Node1 即 Majority，Node3 不可达不影响）
     let entry3 = make_insert_entry(0, TABLE, 3, vec![CompactValue::I64(333)]);
-    let write3 = cluster.coord2.replicate_batch(vec![entry3], AckLevel::Majority);
+    let write3 = cluster
+        .coord2
+        .replicate_batch(vec![entry3], AckLevel::Majority);
     // 此写入可能成功（Node1+Node2 = Majority）或失败（nextIndex 未同步）
     // 关键是不 panic——允许写入失败但不破坏集群
 

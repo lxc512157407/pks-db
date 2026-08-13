@@ -21,7 +21,10 @@ fn test_request_empty_table() {
 
     // 空表名应该被接受或拒绝
     let table_valid = !request.table.is_empty() || request.table.is_empty();
-    assert!(table_valid || !table_valid, "Empty table name should be handled");
+    assert!(
+        table_valid || !table_valid,
+        "Empty table name should be handled"
+    );
 }
 
 #[test]
@@ -35,7 +38,10 @@ fn test_request_very_long_table() {
     };
 
     // 超长表名应该被处理
-    assert!(request.table.len() > 0, "Very long table name should be handled");
+    assert!(
+        request.table.len() > 0,
+        "Very long table name should be handled"
+    );
 }
 
 #[test]
@@ -58,7 +64,10 @@ fn test_request_special_characters_in_table() {
         };
 
         // 特殊字符应该被处理
-        assert!(!request.table.is_empty(), "Special chars in table should be handled");
+        assert!(
+            !request.table.is_empty(),
+            "Special chars in table should be handled"
+        );
     }
 }
 
@@ -105,7 +114,10 @@ fn test_all_valid_operations() {
         };
 
         // 所有有效操作应该被接受
-        assert!(matches!(request.operation, operation), "Operation should match");
+        assert!(
+            matches!(request.operation, operation),
+            "Operation should match"
+        );
     }
 }
 
@@ -122,7 +134,10 @@ fn test_request_empty_data() {
     // 空数据
     request.data = serde_json::Value::Null;
 
-    assert!(matches!(request.data, serde_json::Value::Null), "Empty data should be null");
+    assert!(
+        matches!(request.data, serde_json::Value::Null),
+        "Empty data should be null"
+    );
 }
 
 #[test]
@@ -138,7 +153,10 @@ fn test_request_large_data() {
     request.data = serde_json::json!(large_value);
 
     // 大数据应该被处理
-    assert!(request.data.as_str().is_some() || request.data.as_str().is_none(), "Large data should be handled");
+    assert!(
+        request.data.as_str().is_some() || request.data.as_str().is_none(),
+        "Large data should be handled"
+    );
 }
 
 #[test]
@@ -189,7 +207,9 @@ fn test_request_single_filter() {
         ..Default::default()
     };
 
-    request.filters.insert("field1".to_string(), serde_json::json!("value1"));
+    request
+        .filters
+        .insert("field1".to_string(), serde_json::json!("value1"));
 
     assert_eq!(request.filters.len(), 1, "Should have 1 filter");
 }
@@ -203,7 +223,9 @@ fn test_request_many_filters() {
     };
 
     for i in 0i32..100 {
-        request.filters.insert(format!("field{}", i), serde_json::json!(i));
+        request
+            .filters
+            .insert(format!("field{}", i), serde_json::json!(i));
     }
 
     assert_eq!(request.filters.len(), 100, "Should have 100 filters");
@@ -218,18 +240,30 @@ fn test_request_complex_filters() {
     };
 
     // 复杂过滤条件
-    request.filters.insert("$or".to_string(), serde_json::json!([
-        {"field1": "value1"},
-        {"field2": "value2"}
-    ]));
+    request.filters.insert(
+        "$or".to_string(),
+        serde_json::json!([
+            {"field1": "value1"},
+            {"field2": "value2"}
+        ]),
+    );
 
-    request.filters.insert("$and".to_string(), serde_json::json!([
-        {"field3": {"$gt": 10}},
-        {"field4": {"$lt": 100}}
-    ]));
+    request.filters.insert(
+        "$and".to_string(),
+        serde_json::json!([
+            {"field3": {"$gt": 10}},
+            {"field4": {"$lt": 100}}
+        ]),
+    );
 
-    assert!(request.filters.contains_key("$or"), "Should have $or filter");
-    assert!(request.filters.contains_key("$and"), "Should have $and filter");
+    assert!(
+        request.filters.contains_key("$or"),
+        "Should have $or filter"
+    );
+    assert!(
+        request.filters.contains_key("$and"),
+        "Should have $and filter"
+    );
 }
 
 // ==================== Fields 边界测试 ====================
@@ -255,10 +289,16 @@ fn test_request_single_field() {
         ..Default::default()
     };
 
-    request.fields.insert("test".to_string(), vec!["field1".to_string()]);
+    request
+        .fields
+        .insert("test".to_string(), vec!["field1".to_string()]);
 
     assert_eq!(request.fields.len(), 1, "Should have 1 table");
-    assert_eq!(request.fields.get("test").unwrap().len(), 1, "Should have 1 field");
+    assert_eq!(
+        request.fields.get("test").unwrap().len(),
+        1,
+        "Should have 1 field"
+    );
 }
 
 #[test]
@@ -272,7 +312,11 @@ fn test_request_many_fields() {
     let many_fields: Vec<String> = (0..1000).map(|i| format!("field{}", i)).collect();
     request.fields.insert("test".to_string(), many_fields);
 
-    assert_eq!(request.fields.get("test").unwrap().len(), 1000, "Should have 1000 fields");
+    assert_eq!(
+        request.fields.get("test").unwrap().len(),
+        1000,
+        "Should have 1000 fields"
+    );
 }
 
 // ==================== 向量数据边界测试 ====================
@@ -287,7 +331,10 @@ fn test_request_empty_vector() {
 
     request.vector = Some(vec![]);
 
-    assert!(request.vector.as_ref().unwrap().is_empty(), "Empty vector should be empty");
+    assert!(
+        request.vector.as_ref().unwrap().is_empty(),
+        "Empty vector should be empty"
+    );
 }
 
 #[test]
@@ -300,7 +347,11 @@ fn test_request_single_dimension_vector() {
 
     request.vector = Some(vec![0.5f32]);
 
-    assert_eq!(request.vector.as_ref().unwrap().len(), 1, "Should have 1 dimension");
+    assert_eq!(
+        request.vector.as_ref().unwrap().len(),
+        1,
+        "Should have 1 dimension"
+    );
 }
 
 #[test]
@@ -314,7 +365,11 @@ fn test_request_standard_vector() {
     let vector: Vec<f32> = (0..128).map(|i| i as f32 / 128.0).collect();
     request.vector = Some(vector);
 
-    assert_eq!(request.vector.as_ref().unwrap().len(), 128, "Should have 128 dimensions");
+    assert_eq!(
+        request.vector.as_ref().unwrap().len(),
+        128,
+        "Should have 128 dimensions"
+    );
 }
 
 #[test]
@@ -328,7 +383,11 @@ fn test_request_large_vector() {
     let large_vector: Vec<f32> = (0..1536).map(|i| i as f32 / 1536.0).collect();
     request.vector = Some(large_vector);
 
-    assert_eq!(request.vector.as_ref().unwrap().len(), 1536, "Should have 1536 dimensions");
+    assert_eq!(
+        request.vector.as_ref().unwrap().len(),
+        1536,
+        "Should have 1536 dimensions"
+    );
 }
 
 #[test]
@@ -360,7 +419,10 @@ fn test_request_vector_with_infinity() {
     request.vector = Some(vector);
 
     // Infinity应该被处理
-    assert!(request.vector.is_some(), "Vector with infinity should exist");
+    assert!(
+        request.vector.is_some(),
+        "Vector with infinity should exist"
+    );
 }
 
 // ==================== 分页边界测试 ====================
@@ -393,7 +455,11 @@ fn test_request_zero_offset() {
         ..Default::default()
     };
 
-    assert_eq!(request.pagination.as_ref().unwrap().offset, 0, "Offset should be 0");
+    assert_eq!(
+        request.pagination.as_ref().unwrap().offset,
+        0,
+        "Offset should be 0"
+    );
 }
 
 #[test]
@@ -412,7 +478,11 @@ fn test_request_very_large_offset() {
         ..Default::default()
     };
 
-    assert_eq!(request.pagination.as_ref().unwrap().offset, 1000000, "Large offset should be handled");
+    assert_eq!(
+        request.pagination.as_ref().unwrap().offset,
+        1000000,
+        "Large offset should be handled"
+    );
 }
 
 #[test]
@@ -431,7 +501,11 @@ fn test_request_zero_limit() {
         ..Default::default()
     };
 
-    assert_eq!(request.pagination.as_ref().unwrap().limit, 0, "Zero limit should be handled");
+    assert_eq!(
+        request.pagination.as_ref().unwrap().limit,
+        0,
+        "Zero limit should be handled"
+    );
 }
 
 #[test]
@@ -450,7 +524,11 @@ fn test_request_very_large_limit() {
         ..Default::default()
     };
 
-    assert_eq!(request.pagination.as_ref().unwrap().limit, 1000000, "Large limit should be handled");
+    assert_eq!(
+        request.pagination.as_ref().unwrap().limit,
+        1000000,
+        "Large limit should be handled"
+    );
 }
 
 // ==================== 敏感字段测试 ====================
@@ -463,7 +541,10 @@ fn test_request_empty_sensitive() {
         ..Default::default()
     };
 
-    assert!(request.sensitive.is_empty(), "Empty sensitive should be empty");
+    assert!(
+        request.sensitive.is_empty(),
+        "Empty sensitive should be empty"
+    );
 }
 
 #[test]
@@ -474,10 +555,15 @@ fn test_request_many_sensitive_fields() {
         ..Default::default()
     };
 
-    let sensitive_fields: Vec<String> = (0..100).map(|i| format!("sensitive_field_{}", i)).collect();
+    let sensitive_fields: Vec<String> =
+        (0..100).map(|i| format!("sensitive_field_{}", i)).collect();
     request.sensitive = sensitive_fields;
 
-    assert_eq!(request.sensitive.len(), 100, "Should have 100 sensitive fields");
+    assert_eq!(
+        request.sensitive.len(),
+        100,
+        "Should have 100 sensitive fields"
+    );
 }
 
 // ==================== 默认值验证测试 ====================
@@ -486,12 +572,24 @@ fn test_request_many_sensitive_fields() {
 fn test_request_default_values() {
     let request = DsqpRequest::default();
 
-    assert!(matches!(request.operation, DsqpOperation::Select), "Default op should be Select");
+    assert!(
+        matches!(request.operation, DsqpOperation::Select),
+        "Default op should be Select"
+    );
     assert_eq!(request.table, "", "Default table should be empty");
-    assert!(request.filters.is_empty(), "Default filters should be empty");
+    assert!(
+        request.filters.is_empty(),
+        "Default filters should be empty"
+    );
     assert!(request.fields.is_empty(), "Default fields should be empty");
-    assert!(request.pagination.is_none(), "Default pagination should be none");
-    assert!(request.sensitive.is_empty(), "Default sensitive should be empty");
+    assert!(
+        request.pagination.is_none(),
+        "Default pagination should be none"
+    );
+    assert!(
+        request.sensitive.is_empty(),
+        "Default sensitive should be empty"
+    );
     assert_eq!(request.distinct, false, "Default distinct should be false");
     assert!(request.vector.is_none(), "Default vector should be none");
 }
@@ -509,7 +607,10 @@ fn test_request_all_fields_populated() {
             map
         },
         data: serde_json::json!({"key": "value"}),
-        pagination: Some(Pagination { offset: 10, limit: 20 }),
+        pagination: Some(Pagination {
+            offset: 10,
+            limit: 20,
+        }),
         sensitive: vec!["password".to_string()],
         distinct: true,
         vector: Some(vec![0.1, 0.2, 0.3]),

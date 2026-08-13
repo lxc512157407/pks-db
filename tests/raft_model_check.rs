@@ -71,7 +71,12 @@ struct ClusterState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum MsgType {
     /// RequestVote(term, candidate_id, last_log_index, last_log_term)
-    RequestVote { term: u64, candidate: u64, last_idx: u64, last_term: u64 },
+    RequestVote {
+        term: u64,
+        candidate: u64,
+        last_idx: u64,
+        last_term: u64,
+    },
     /// RequestVoteResponse(term, vote_granted)
     VoteResponse { term: u64, granted: bool },
     /// AppendEntries(term, leader_id, prev_idx, prev_term, entries_term, leader_commit)
@@ -84,7 +89,11 @@ enum MsgType {
         leader_commit: u64,
     },
     /// AppendEntriesResponse(term, success, match_index)
-    AppendResponse { term: u64, success: bool, match_idx: u64 },
+    AppendResponse {
+        term: u64,
+        success: bool,
+        match_idx: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -214,8 +223,8 @@ impl ClusterState {
                 let up_to_date = last_term > my_last_term
                     || (last_term == my_last_term && last_idx >= my_last_idx);
 
-                let grant = (node.voted_for.is_none() || node.voted_for == Some(candidate))
-                    && up_to_date;
+                let grant =
+                    (node.voted_for.is_none() || node.voted_for == Some(candidate)) && up_to_date;
 
                 if grant {
                     node.voted_for = Some(candidate);
@@ -293,11 +302,7 @@ impl ClusterState {
                         }
                         // 清除已统计的投票响应
                         next.pending_messages.retain(|m| {
-                            !(m.to == node.node_id
-                                && matches!(
-                                    m.msg,
-                                    MsgType::VoteResponse { .. }
-                                ))
+                            !(m.to == node.node_id && matches!(m.msg, MsgType::VoteResponse { .. }))
                         });
                     }
                 }
@@ -403,7 +408,10 @@ impl ClusterState {
         let mut votes: HashMap<u64, Vec<(u64, u64)>> = HashMap::new(); // term → [(voter, candidate)]
         for node in &self.nodes {
             if let Some(candidate) = node.voted_for {
-                votes.entry(node.term).or_default().push((node.node_id, candidate));
+                votes
+                    .entry(node.term)
+                    .or_default()
+                    .push((node.node_id, candidate));
             }
         }
         // 对每个 term：一个 candidate 不能收集超过 QUORUM 的票，除非真的有 QUORUM 个 voter
@@ -462,29 +470,38 @@ fn bfs_model_check(max_states: usize) -> Result<usize, String> {
     while let Some(state) = queue.pop_front() {
         states_explored += 1;
         if states_explored > max_states {
-            return Err(format!(
-                "状态空间爆炸：超过 {} 个状态仍未穷尽",
-                max_states
-            ));
+            return Err(format!("状态空间爆炸：超过 {} 个状态仍未穷尽", max_states));
         }
 
         // 检查所有不变量
         if !state.check_leader_uniqueness() {
             return Err(format!(
                 "LeaderUniqueness 违反！状态：{:?}",
-                state.nodes.iter().map(|n| (n.node_id, n.term, n.role)).collect::<Vec<_>>()
+                state
+                    .nodes
+                    .iter()
+                    .map(|n| (n.node_id, n.term, n.role))
+                    .collect::<Vec<_>>()
             ));
         }
         if !state.check_election_safety() {
             return Err(format!(
                 "ElectionSafety 违反！状态：{:?}",
-                state.nodes.iter().map(|n| (n.node_id, n.term, n.voted_for)).collect::<Vec<_>>()
+                state
+                    .nodes
+                    .iter()
+                    .map(|n| (n.node_id, n.term, n.voted_for))
+                    .collect::<Vec<_>>()
             ));
         }
         if !state.check_log_matching() {
             return Err(format!(
                 "LogMatching 违反！状态：{:?}",
-                state.nodes.iter().map(|n| (n.node_id, n.log.clone())).collect::<Vec<_>>()
+                state
+                    .nodes
+                    .iter()
+                    .map(|n| (n.node_id, n.log.clone()))
+                    .collect::<Vec<_>>()
             ));
         }
 

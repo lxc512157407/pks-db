@@ -33,16 +33,17 @@ use std::sync::Arc;
 
 use object_store::aws::AmazonS3Builder;
 use pks_db::storage::tiered_store::{
-    backends::ObjectStoreBlockPersistence, BlockPersistence, WarmBlock,
+    BlockPersistence, WarmBlock, backends::ObjectStoreBlockPersistence,
 };
 
 /// 读取 MinIO 连接配置；endpoint 缺失 → 跳过（非失败）。
 fn minio_env() -> Option<(String, String, String, String, String)> {
-    let endpoint = std::env::var("PKS_MINIO_ENDPOINT").ok().filter(|s| !s.is_empty())?;
+    let endpoint = std::env::var("PKS_MINIO_ENDPOINT")
+        .ok()
+        .filter(|s| !s.is_empty())?;
     let bucket = std::env::var("PKS_MINIO_BUCKET").unwrap_or_else(|_| "pks-cold".to_string());
     let key = std::env::var("PKS_MINIO_KEY").unwrap_or_else(|_| "minio".to_string());
-    let secret =
-        std::env::var("PKS_MINIO_SECRET").unwrap_or_else(|_| "minio123".to_string());
+    let secret = std::env::var("PKS_MINIO_SECRET").unwrap_or_else(|_| "minio123".to_string());
     let region = std::env::var("PKS_MINIO_REGION").unwrap_or_else(|_| "us-east-1".to_string());
     Some((endpoint, bucket, key, secret, region))
 }
@@ -52,7 +53,11 @@ fn sample_warm_block(idx: usize) -> WarmBlock {
         block_idx: idx,
         compressed_columns: vec![],
         raw_columns: vec![],
-        keys: vec![1000 * idx as i64, 1000 * idx as i64 + 1, 1000 * idx as i64 + 2],
+        keys: vec![
+            1000 * idx as i64,
+            1000 * idx as i64 + 1,
+            1000 * idx as i64 + 2,
+        ],
         deleted: vec![false, false, true],
         row_count: 3,
         original_size: 512,
@@ -89,9 +94,7 @@ async fn minio_cold_tier_roundtrip() {
         .write_block(table, 42, &block)
         .expect("write_block 应成功");
     assert!(
-        std::str::from_utf8(&handle)
-            .unwrap()
-            .ends_with("/42.blk"),
+        std::str::from_utf8(&handle).unwrap().ends_with("/42.blk"),
         "object key 布局应含 block_idx"
     );
 
@@ -110,7 +113,10 @@ async fn minio_cold_tier_roundtrip() {
         .delete_block(table, 42, &empty)
         .expect("delete_block 应成功");
     assert!(
-        persistence.read_block(table, 42, &handle).unwrap().is_none(),
+        persistence
+            .read_block(table, 42, &handle)
+            .unwrap()
+            .is_none(),
         "删除后应读不到"
     );
 }

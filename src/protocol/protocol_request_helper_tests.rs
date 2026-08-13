@@ -16,7 +16,9 @@ use serde_json::json;
 fn transaction_id_from_via() {
     // AAA: 测试从 via 字段获取事务ID（优先路径）
     let mut request = DsqpRequest::default();
-    request.via.insert("transaction_id".to_string(), "txn_12345".to_string());
+    request
+        .via
+        .insert("transaction_id".to_string(), "txn_12345".to_string());
 
     let tx_id = request.transaction_id();
 
@@ -38,7 +40,9 @@ fn transaction_id_from_data_fallback() {
 fn transaction_id_via_priority_over_data() {
     // AAA: 测试 via 优先于 data.transaction_id
     let mut request = DsqpRequest::default();
-    request.via.insert("transaction_id".to_string(), "txn_via".to_string());
+    request
+        .via
+        .insert("transaction_id".to_string(), "txn_via".to_string());
     request.data = json!({"transaction_id": "txn_data"});
 
     let tx_id = request.transaction_id();
@@ -64,7 +68,10 @@ fn transaction_id_data_non_string_value() {
 
     let tx_id = request.transaction_id();
 
-    assert!(tx_id.is_none(), "Non-string transaction_id should return None");
+    assert!(
+        tx_id.is_none(),
+        "Non-string transaction_id should return None"
+    );
 }
 
 // =========================================================================
@@ -86,7 +93,10 @@ fn data_map_from_object() {
     assert_eq!(map.len(), 3);
     assert_eq!(map.get("name").unwrap().as_str(), Some("Alice"));
     assert_eq!(map.get("age").unwrap().as_i64(), Some(30));
-    assert_eq!(map.get("email").unwrap().as_str(), Some("alice@example.com"));
+    assert_eq!(
+        map.get("email").unwrap().as_str(),
+        Some("alice@example.com")
+    );
 }
 
 #[test]
@@ -142,7 +152,7 @@ fn data_map_from_non_object_non_array() {
 fn data_map_from_empty_object() {
     // AAA: 测试空对象返回空 HashMap
     let mut request = DsqpRequest::default();
-    request.data = json!( {});
+    request.data = json!({});
 
     let map = request.data_map();
 
@@ -188,7 +198,7 @@ fn data_array_from_single_object() {
 fn data_array_from_empty_object() {
     // AAA: 测试空对象返回空 Vec
     let mut request = DsqpRequest::default();
-    request.data = json!( {});
+    request.data = json!({});
 
     let array = request.data_array();
 
@@ -281,7 +291,10 @@ fn is_bulk_true_for_empty_array() {
     let mut request = DsqpRequest::default();
     request.data = json!([]);
 
-    assert!(request.is_bulk(), "Empty array should still be considered bulk");
+    assert!(
+        request.is_bulk(),
+        "Empty array should still be considered bulk"
+    );
 }
 
 // =========================================================================
@@ -361,7 +374,9 @@ proptest! {
 fn transaction_id_empty_string() {
     // 测试空字符串事务ID
     let mut request = DsqpRequest::default();
-    request.via.insert("transaction_id".to_string(), String::new());
+    request
+        .via
+        .insert("transaction_id".to_string(), String::new());
 
     let tx_id = request.transaction_id();
 
@@ -432,7 +447,10 @@ fn data_map_preserves_original_types() {
 
     assert_eq!(map.get("string").unwrap().as_str(), Some("text"));
     assert_eq!(map.get("number").unwrap().as_i64(), Some(42));
-    assert_eq!(map.get("float").unwrap().as_f64(), Some(std::f64::consts::PI));
+    assert_eq!(
+        map.get("float").unwrap().as_f64(),
+        Some(std::f64::consts::PI)
+    );
     assert_eq!(map.get("bool").unwrap().as_bool(), Some(true));
     assert!(map.get("null").unwrap().is_null());
     assert!(map.get("array").unwrap().is_array());

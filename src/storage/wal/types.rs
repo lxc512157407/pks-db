@@ -71,9 +71,18 @@ macro_rules! lsn_newtype {
     };
 }
 
-lsn_newtype!(WalLsn, "WAL 本地 Log Sequence Number（`WalEntry.lsn` / `prev_lsn` / GroupCommitWal 分配的 LSN）。");
-lsn_newtype!(GlobalLsn, "分布式全局 LSN（`SharedWal.global_lsn`）——与 WalLsn 是**不同的编号空间**，不可互赋。");
-lsn_newtype!(ObserveLsn, "CDC / ChangeBus 观察流 LSN（`ChangeBus.lsn` / `cdc.rs` pseudo_lsn）——与 WalLsn 不同空间。");
+lsn_newtype!(
+    WalLsn,
+    "WAL 本地 Log Sequence Number（`WalEntry.lsn` / `prev_lsn` / GroupCommitWal 分配的 LSN）。"
+);
+lsn_newtype!(
+    GlobalLsn,
+    "分布式全局 LSN（`SharedWal.global_lsn`）——与 WalLsn 是**不同的编号空间**，不可互赋。"
+);
+lsn_newtype!(
+    ObserveLsn,
+    "CDC / ChangeBus 观察流 LSN（`ChangeBus.lsn` / `cdc.rs` pseudo_lsn）——与 WalLsn 不同空间。"
+);
 lsn_newtype!(TxnId, "事务 ID（`WalEntry.txn_id`，0 = 非事务系统操作）。");
 
 /// WAL 单条记录
@@ -219,10 +228,7 @@ impl WalOpType {
 
     /// 是否是更新型操作（修改数据）
     pub fn is_update(&self) -> bool {
-        matches!(
-            self,
-            Self::Insert | Self::Update | Self::Delete | Self::CLR
-        )
+        matches!(self, Self::Insert | Self::Update | Self::Delete | Self::CLR)
     }
 
     /// 是否是 DDL 操作（修改 schema）

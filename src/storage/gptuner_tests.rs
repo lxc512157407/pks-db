@@ -389,7 +389,11 @@ fn get_best_params_merges_prior_and_rl() {
     assert_eq!(best.len(), 3, "应返回 3 个可调参数");
     // 混合值应在 RL 参数范围内（LiTuneConfig EfSearch [10, 500]）
     let ef = *best.get(&TunableParam::EfSearch).unwrap_or(&0);
-    assert!((10..=500).contains(&ef), "混合 ef 应在 [10, 500]，实际 {}", ef);
+    assert!(
+        (10..=500).contains(&ef),
+        "混合 ef 应在 [10, 500]，实际 {}",
+        ef
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════

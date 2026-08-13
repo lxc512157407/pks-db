@@ -106,9 +106,10 @@ impl BlockPersistence for LocalFileBlockPersistence {
         // crash 后 rename 丢失 → 冷块消失。Windows 上 sync_all 对目录是 no-op 但无害。
         // pks_atomic_write_stream（io_util.rs:97-101）已有此步骤，本路径原先缺失。
         if let Some(parent) = path.parent()
-            && let Ok(dir) = fs::File::open(parent) {
-                let _ = dir.sync_all();
-            }
+            && let Ok(dir) = fs::File::open(parent)
+        {
+            let _ = dir.sync_all();
+        }
 
         self.index
             .write()
@@ -135,9 +136,7 @@ impl BlockPersistence for LocalFileBlockPersistence {
                 Some((dir, file)) => (dir, file),
                 None => ("", rel),
             };
-            if parsed_table != sanitize_table(table)
-                || parsed_idx != format!("{block_idx}.blk")
-            {
+            if parsed_table != sanitize_table(table) || parsed_idx != format!("{block_idx}.blk") {
                 // handle 不匹配 (table, block_idx) → 视为块不存在（隔离）
                 return Ok(None);
             }
@@ -165,10 +164,7 @@ impl BlockPersistence for LocalFileBlockPersistence {
         block_idx: usize,
         _handle: &BlockHandle,
     ) -> Result<(), String> {
-        let path = self
-            .index
-            .write()
-            .remove(&(table.to_string(), block_idx));
+        let path = self.index.write().remove(&(table.to_string(), block_idx));
         if let Some(p) = path {
             // 删除失败不致命（块已被 promote 回 Warm，残留冷文件是垃圾可后续清理）
             let _ = fs::remove_file(&p);

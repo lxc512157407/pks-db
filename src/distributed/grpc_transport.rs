@@ -123,7 +123,10 @@ impl GrpcTransport {
                     // fallback：internal_addr 未设置时从 rpc_addr 派生
                     std::net::SocketAddr::new(
                         n.rpc_addr.ip(),
-                        n.rpc_addr.port().checked_add(1).unwrap_or(n.rpc_addr.port()),
+                        n.rpc_addr
+                            .port()
+                            .checked_add(1)
+                            .unwrap_or(n.rpc_addr.port()),
                     )
                 });
                 (n.id, format!("http://{}", addr))
@@ -191,7 +194,10 @@ impl GrpcTransport {
                 .map_err(|e| TransportError::Other(format!("节点消息签名失败: {}", e)))?;
             let sig_bytes = postcard::to_allocvec(&signed)
                 .map_err(|e| TransportError::Other(format!("节点消息序列化失败: {}", e)))?;
-            request_builder = request_builder.header(HEADER_NODE_SIGNATURE, base64::Engine::encode(&base64::engine::general_purpose::STANDARD, sig_bytes));
+            request_builder = request_builder.header(
+                HEADER_NODE_SIGNATURE,
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, sig_bytes),
+            );
         }
 
         // P5：W3C traceparent 注入——若有活跃上下文（入站 RPC 或显式根 span 建立），
@@ -246,8 +252,7 @@ impl crate::distributed::transport::ReplicationTransport for GrpcTransport {
         request: RequestVoteRequest,
     ) -> Result<RequestVoteResponse, TransportError> {
         let proto = RequestVoteRequestProto::from(&request);
-        let resp: RequestVoteResponseProto =
-            self.send_unary(target, PATH_REQUEST_VOTE, &proto)?;
+        let resp: RequestVoteResponseProto = self.send_unary(target, PATH_REQUEST_VOTE, &proto)?;
         Ok(resp.into())
     }
 
@@ -297,10 +302,10 @@ impl RaftGrpcServer {
     ///
     /// P3：若 `node_auth` 存在，每个入站连接在路由到 handler 前先验签。
     pub async fn serve(self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use hyper::Request;
         use hyper::body::Incoming;
         use hyper::server::conn::http2;
         use hyper::service::service_fn;
-        use hyper::Request;
         use hyper_util::rt::TokioExecutor;
         use hyper_util::rt::TokioIo;
         use tokio::net::TcpListener;
@@ -328,9 +333,10 @@ impl RaftGrpcServer {
                 if let Err(e) = http2::Builder::new(TokioExecutor::default())
                     .serve_connection(io, svc)
                     .await
-                    && !e.to_string().contains("connection closed") {
-                        tracing::warn!(peer = %peer_addr, error = %e, "gRPC 连接错误");
-                    }
+                    && !e.to_string().contains("connection closed")
+                {
+                    tracing::warn!(peer = %peer_addr, error = %e, "gRPC 连接错误");
+                }
             });
         }
     }
@@ -363,13 +369,19 @@ impl CoordinatorRpcHandler {
 /// 各路由到自己的 coordinator，互不串扰。
 pub struct MultiShardRpcHandler {
     default_coordinator: Arc<crate::distributed::replication::ReplicationCoordinator>,
-    shard_coordinators: std::collections::HashMap<u32, Arc<crate::distributed::replication::ReplicationCoordinator>>,
+    shard_coordinators: std::collections::HashMap<
+        u32,
+        Arc<crate::distributed::replication::ReplicationCoordinator>,
+    >,
 }
 
 impl MultiShardRpcHandler {
     pub fn new(
         default_coordinator: Arc<crate::distributed::replication::ReplicationCoordinator>,
-        shard_coordinators: std::collections::HashMap<u32, Arc<crate::distributed::replication::ReplicationCoordinator>>,
+        shard_coordinators: std::collections::HashMap<
+            u32,
+            Arc<crate::distributed::replication::ReplicationCoordinator>,
+        >,
     ) -> Self {
         Self {
             default_coordinator,
@@ -377,7 +389,10 @@ impl MultiShardRpcHandler {
         }
     }
 
-    fn coord_for(&self, shard_id: u32) -> &Arc<crate::distributed::replication::ReplicationCoordinator> {
+    fn coord_for(
+        &self,
+        shard_id: u32,
+    ) -> &Arc<crate::distributed::replication::ReplicationCoordinator> {
         self.shard_coordinators
             .get(&shard_id)
             .unwrap_or(&self.default_coordinator)
@@ -385,10 +400,7 @@ impl MultiShardRpcHandler {
 }
 
 impl RpcHandler for MultiShardRpcHandler {
-    fn handle_append_entries(
-        &self,
-        req: AppendEntriesRequestProto,
-    ) -> AppendEntriesResponseProto {
+    fn handle_append_entries(&self, req: AppendEntriesRequestProto) -> AppendEntriesResponseProto {
         match AppendEntriesRequest::try_from(req) {
             Ok(req) => {
                 let coord = self.coord_for(req.shard_id);
@@ -410,7 +422,12 @@ impl RpcHandler for MultiShardRpcHandler {
     fn handle_request_vote(&self, req: RequestVoteRequestProto) -> RequestVoteResponseProto {
         let req: RequestVoteRequest = req.into();
         let coord = self.coord_for(req.shard_id);
-        let granted = coord.try_vote(req.candidate_id, req.term, req.last_log_index, req.last_log_term);
+        let granted = coord.try_vote(
+            req.candidate_id,
+            req.term,
+            req.last_log_index,
+            req.last_log_term,
+        );
         let term = coord.current_term();
         RequestVoteResponseProto {
             shard_id: req.shard_id,
@@ -431,10 +448,7 @@ impl RpcHandler for MultiShardRpcHandler {
 }
 
 impl RpcHandler for CoordinatorRpcHandler {
-    fn handle_append_entries(
-        &self,
-        req: AppendEntriesRequestProto,
-    ) -> AppendEntriesResponseProto {
+    fn handle_append_entries(&self, req: AppendEntriesRequestProto) -> AppendEntriesResponseProto {
         // AppendEntries 的 proto→transport 转换是 fallible（TryFrom，Error=String）
         match AppendEntriesRequest::try_from(req) {
             Ok(req) => {
@@ -460,7 +474,12 @@ impl RpcHandler for CoordinatorRpcHandler {
         // Election Restriction（候选者 last_log_index/last_log_term 不能比投票者旧）。
         // 出站 broadcast_request_vote 也不检查（两端对称）。
         // Election Restriction 已在 try_vote 实现（last_log_index/term 比较）
-        let granted = self.coordinator.try_vote(req.candidate_id, req.term, req.last_log_index, req.last_log_term);
+        let granted = self.coordinator.try_vote(
+            req.candidate_id,
+            req.term,
+            req.last_log_index,
+            req.last_log_term,
+        );
         let term = self.coordinator.current_term();
         RequestVoteResponseProto {
             shard_id: self.coordinator.shard_id().0,
@@ -485,8 +504,8 @@ async fn handle_grpc_request(
     node_auth: NodeAuthOpt,
     req: hyper::Request<hyper::body::Incoming>,
 ) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, hyper::Error> {
-    use hyper::{Response, StatusCode};
     use http_body_util::{BodyExt, Full};
+    use hyper::{Response, StatusCode};
 
     let path = req.uri().path().to_string();
 
@@ -515,7 +534,10 @@ async fn handle_grpc_request(
         Err(e) => {
             return Ok(Response::builder()
                 .status(StatusCode::BAD_REQUEST)
-                .body(Full::new(hyper::body::Bytes::from(format!("body read error: {}", e))))
+                .body(Full::new(hyper::body::Bytes::from(format!(
+                    "body read error: {}",
+                    e
+                ))))
                 .unwrap());
         }
     };
@@ -536,29 +558,42 @@ async fn handle_grpc_request(
     if let Some(auth) = node_auth.as_ref() {
         match node_sig_header.as_ref() {
             Some(header_val) => {
-                let sig_bytes = match base64::Engine::decode(&base64::engine::general_purpose::STANDARD, header_val.to_str().unwrap_or_default()) {
+                let sig_bytes = match base64::Engine::decode(
+                    &base64::engine::general_purpose::STANDARD,
+                    header_val.to_str().unwrap_or_default(),
+                ) {
                     Ok(b) => b,
                     Err(e) => {
                         return Ok(Response::builder()
                             .status(StatusCode::UNAUTHORIZED)
-                            .body(Full::new(hyper::body::Bytes::from(format!("base64 解码失败: {}", e))))
+                            .body(Full::new(hyper::body::Bytes::from(format!(
+                                "base64 解码失败: {}",
+                                e
+                            ))))
                             .unwrap());
                     }
                 };
-                let signed: crate::auth::sm9_node::SignedNodeMessage = match postcard::from_bytes(&sig_bytes) {
-                    Ok(m) => m,
-                    Err(e) => {
-                        return Ok(Response::builder()
-                            .status(StatusCode::UNAUTHORIZED)
-                            .body(Full::new(hyper::body::Bytes::from(format!("SignedNodeMessage 反序列化失败: {}", e))))
-                            .unwrap());
-                    }
-                };
+                let signed: crate::auth::sm9_node::SignedNodeMessage =
+                    match postcard::from_bytes(&sig_bytes) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            return Ok(Response::builder()
+                                .status(StatusCode::UNAUTHORIZED)
+                                .body(Full::new(hyper::body::Bytes::from(format!(
+                                    "SignedNodeMessage 反序列化失败: {}",
+                                    e
+                                ))))
+                                .unwrap());
+                        }
+                    };
                 if let Err(e) = auth.verify_message(&signed) {
                     tracing::warn!(error = %e, "gRPC 节点签名验证失败");
                     return Ok(Response::builder()
                         .status(StatusCode::FORBIDDEN)
-                        .body(Full::new(hyper::body::Bytes::from(format!("节点签名验证失败: {}", e))))
+                        .body(Full::new(hyper::body::Bytes::from(format!(
+                            "节点签名验证失败: {}",
+                            e
+                        ))))
                         .unwrap());
                 }
             }
@@ -566,7 +601,9 @@ async fn handle_grpc_request(
                 // 🟠-3 修复（batch 07 审计）：若配置 allow_legacy_unsigned=true，
                 // 允许未签名对端直连（滚动升级兼容）。升级完成后应恢复 false。
                 if auth.allow_legacy_unsigned() {
-                    tracing::debug!("gRPC 请求缺少节点签名 header，但 allow_legacy_unsigned=true，放行");
+                    tracing::debug!(
+                        "gRPC 请求缺少节点签名 header，但 allow_legacy_unsigned=true，放行"
+                    );
                 } else {
                     tracing::warn!("gRPC 请求缺少节点签名 header");
                     return Ok(Response::builder()
@@ -586,7 +623,10 @@ async fn handle_grpc_request(
                 Err(e) => {
                     return Ok(Response::builder()
                         .status(StatusCode::BAD_REQUEST)
-                        .body(Full::new(hyper::body::Bytes::from(format!("decode error: {}", e))))
+                        .body(Full::new(hyper::body::Bytes::from(format!(
+                            "decode error: {}",
+                            e
+                        ))))
                         .unwrap());
                 }
             };
@@ -599,7 +639,10 @@ async fn handle_grpc_request(
                 Err(e) => {
                     return Ok(Response::builder()
                         .status(StatusCode::BAD_REQUEST)
-                        .body(Full::new(hyper::body::Bytes::from(format!("decode error: {}", e))))
+                        .body(Full::new(hyper::body::Bytes::from(format!(
+                            "decode error: {}",
+                            e
+                        ))))
                         .unwrap());
                 }
             };
@@ -612,7 +655,10 @@ async fn handle_grpc_request(
                 Err(e) => {
                     return Ok(Response::builder()
                         .status(StatusCode::BAD_REQUEST)
-                        .body(Full::new(hyper::body::Bytes::from(format!("decode error: {}", e))))
+                        .body(Full::new(hyper::body::Bytes::from(format!(
+                            "decode error: {}",
+                            e
+                        ))))
                         .unwrap());
                 }
             };
@@ -622,7 +668,10 @@ async fn handle_grpc_request(
         _ => {
             return Ok(Response::builder()
                 .status(StatusCode::NOT_FOUND)
-                .body(Full::new(hyper::body::Bytes::from(format!("unknown gRPC path: {}", path))))
+                .body(Full::new(hyper::body::Bytes::from(format!(
+                    "unknown gRPC path: {}",
+                    path
+                ))))
                 .unwrap());
         }
     };
@@ -689,10 +738,7 @@ mod tests {
 
     #[test]
     fn grpc_path_constants() {
-        assert_eq!(
-            PATH_APPEND_ENTRIES,
-            "/pksdb.raft.RaftService/AppendEntries"
-        );
+        assert_eq!(PATH_APPEND_ENTRIES, "/pksdb.raft.RaftService/AppendEntries");
         assert_eq!(PATH_REQUEST_VOTE, "/pksdb.raft.RaftService/RequestVote");
         assert_eq!(
             PATH_INSTALL_SNAPSHOT,

@@ -62,9 +62,9 @@ mod ack_level_fallback {
 use crate::auth::Principal;
 #[cfg(feature = "distributed")]
 use crate::distributed::types::AckLevel;
+use crate::error::PksResult;
 #[cfg(not(feature = "distributed"))]
 use crate::hooks::ack_level_fallback::AckLevel;
-use crate::error::PksResult;
 use crate::storage::pks_backend::types::CompactValue;
 use crate::storage::wal::{WalEntry, WalOpType};
 
@@ -377,11 +377,7 @@ impl HookRegistry {
 
     /// 是否 Leader（任一钩子说是 Leader 即是）。
     pub fn is_leader(&self) -> bool {
-        self.hooks
-            .read()
-            .unwrap()
-            .iter()
-            .any(|h| h.is_leader())
+        self.hooks.read().unwrap().iter().any(|h| h.is_leader())
     }
 
     /// Leader 地址（取首个提供地址的钩子）。
@@ -416,18 +412,30 @@ mod tests {
             self.name
         }
         fn before_gate(&self, _ctx: &HookCtx) -> GateAction {
-            self.log.lock().unwrap().push(format!("{}:before_gate", self.name));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("{}:before_gate", self.name));
             GateAction::Continue
         }
         fn after_wal(&self, _ctx: &HookCtx) {
-            self.log.lock().unwrap().push(format!("{}:after_wal", self.name));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("{}:after_wal", self.name));
         }
         fn on_batch(&self, _entries: &[WalEntry], _ack: AckLevel) -> PksResult<()> {
-            self.log.lock().unwrap().push(format!("{}:on_batch", self.name));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("{}:on_batch", self.name));
             Ok(())
         }
         fn after_node(&self, _ctx: &HookCtx, _result: &PksResult<()>) {
-            self.log.lock().unwrap().push(format!("{}:after_node", self.name));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("{}:after_node", self.name));
         }
     }
 
@@ -437,7 +445,9 @@ mod tests {
             "deny"
         }
         fn before_gate(&self, _ctx: &HookCtx) -> GateAction {
-            GateAction::ShortCircuit(Err(crate::error::PksError::PermissionDenied("denied".into())))
+            GateAction::ShortCircuit(Err(crate::error::PksError::PermissionDenied(
+                "denied".into(),
+            )))
         }
     }
 
@@ -449,8 +459,14 @@ mod tests {
     fn registry_executes_in_order() {
         let log = Arc::new(Mutex::new(Vec::new()));
         let reg = HookRegistry::new()
-            .with(Arc::new(TraceHook { name: "a", log: log.clone() }))
-            .with(Arc::new(TraceHook { name: "b", log: log.clone() }));
+            .with(Arc::new(TraceHook {
+                name: "a",
+                log: log.clone(),
+            }))
+            .with(Arc::new(TraceHook {
+                name: "b",
+                log: log.clone(),
+            }));
         let c = ctx();
         reg.run_before_gate(&c);
         reg.run_after_wal(&c);
@@ -475,9 +491,15 @@ mod tests {
     fn short_circuit_stops_before_gate() {
         let log = Arc::new(Mutex::new(Vec::new()));
         let reg = HookRegistry::new()
-            .with(Arc::new(TraceHook { name: "a", log: log.clone() }))
+            .with(Arc::new(TraceHook {
+                name: "a",
+                log: log.clone(),
+            }))
             .with(Arc::new(DenyHook))
-            .with(Arc::new(TraceHook { name: "b", log: log.clone() }));
+            .with(Arc::new(TraceHook {
+                name: "b",
+                log: log.clone(),
+            }));
         let r = reg.run_before_gate(&ctx());
         assert!(matches!(r, Some(Err(_))), "应短路返回拒绝");
         // a 执行了，b 没机会执行

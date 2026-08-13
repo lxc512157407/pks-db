@@ -106,11 +106,7 @@ fn test_pk_toctou_concurrent_same_pk_only_one_wins() {
             ..Default::default()
         })
         .expect("select failed");
-    assert_eq!(
-        rows.data.len(),
-        1,
-        "存储中该主键应仅 1 行（无重复/覆盖）"
-    );
+    assert_eq!(rows.data.len(), 1, "存储中该主键应仅 1 行（无重复/覆盖）");
 }
 
 #[test]

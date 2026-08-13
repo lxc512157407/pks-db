@@ -1,10 +1,12 @@
 use super::planner_core::QueryPlanner;
 use crate::cache::PlanCache;
 use crate::entity::FieldType;
-use crate::entity::{register_entity, AccessLevel, EntityDef, FieldDef, RelationDef, RelationGraph};
+use crate::entity::{
+    AccessLevel, EntityDef, FieldDef, RelationDef, RelationGraph, register_entity,
+};
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use dashmap::DashMap;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,11 +31,7 @@ fn make_planner() -> (
     (planner, eg, rg)
 }
 
-fn make_request(
-    op: DsqpOperation,
-    table: &str,
-    filters: HashMap<String, Value>,
-) -> DsqpRequest {
+fn make_request(op: DsqpOperation, table: &str, filters: HashMap<String, Value>) -> DsqpRequest {
     DsqpRequest {
         operation: op,
         table: table.to_string(),

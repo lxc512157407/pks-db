@@ -239,9 +239,13 @@ fn async_flush_batch_threshold_auto_swap() {
     let offsets = {
         let journal =
             Journal::open(&path, SyncPolicy::AsyncFlush).expect("打开 AsyncFlush journal 失败");
-        let payloads: Vec<Vec<u8>> = (0..count).map(|i| format!("batch-item-{i}").into_bytes()).collect();
+        let payloads: Vec<Vec<u8>> = (0..count)
+            .map(|i| format!("batch-item-{i}").into_bytes())
+            .collect();
         let refs: Vec<&[u8]> = payloads.iter().map(|p| p.as_slice()).collect();
-        let result = journal.append_batch(&refs).expect("async append_batch 失败");
+        let result = journal
+            .append_batch(&refs)
+            .expect("async append_batch 失败");
         assert_eq!(result.offsets.len(), count, "offsets 数量应匹配");
         journal.sync().expect("async sync 失败");
         result.offsets
@@ -251,11 +255,7 @@ fn async_flush_batch_threshold_auto_swap() {
     let records = journal.recovery_scan().expect("recovery 失败");
     assert_eq!(records.len(), count, "应恢复出全部记录");
     // 验证首条内容
-    assert_eq!(
-        records[0].0,
-        b"batch-item-0".to_vec(),
-        "首条数据应一致"
-    );
+    assert_eq!(records[0].0, b"batch-item-0".to_vec(), "首条数据应一致");
     let _ = offsets; // offsets 合法即说明前台无阻塞完成
 }
 

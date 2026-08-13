@@ -122,10 +122,10 @@ pub use gptuner::{DatasetProfile, GPTuner, GPTunerConfig, GPTunerStats, TuningRe
 #[cfg(feature = "vector-search")]
 pub use graph_vector::{GraphEdge, GraphVectorIndex, GraphVectorNode, HybridQuery, HybridResult};
 #[cfg(feature = "vector-search")]
-pub use hnsw::{HnswConfig, HnswIndex, SearchBudget, VectorId};
-#[cfg(feature = "vector-search")]
 #[doc(hidden)]
 pub use hnsw::{FastHnswStats, RevisitingPgStats};
+#[cfg(feature = "vector-search")]
+pub use hnsw::{HnswConfig, HnswIndex, SearchBudget, VectorId};
 #[cfg(feature = "vector-search")]
 pub use ivf_pq::{IvfPqConfig, IvfPqIndex};
 #[cfg(feature = "vector-search")]

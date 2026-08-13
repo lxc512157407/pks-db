@@ -109,10 +109,11 @@ impl super::PksEngine {
     pub fn flush_interval_ms(&self) -> u64 {
         for meta in self.regions.metas() {
             if meta.state != RegionState::Sealed
-                && let Some(journal) = self.regions.get_journal(meta.id) {
-                    let writer = journal.writer.lock();
-                    return writer.flush_interval_ms;
-                }
+                && let Some(journal) = self.regions.get_journal(meta.id)
+            {
+                let writer = journal.writer.lock();
+                return writer.flush_interval_ms;
+            }
         }
         0
     }

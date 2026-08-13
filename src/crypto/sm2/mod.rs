@@ -28,10 +28,10 @@ pub use encrypt::sm2_ecdh;
 pub use encrypt::sm2_encrypt;
 /// GPU 批量验签（同公钥场景）
 pub use gpu_verify::batch_verify_same_pubkey_gpu;
-/// SM2 密钥对
-pub use key::Sm2KeyPair;
 /// SM2 默认用户标识
 pub use key::DEFAULT_ID;
+/// SM2 密钥对
+pub use key::Sm2KeyPair;
 /// 计算用户标识杂凑值 ZA
 pub use key::compute_za;
 /// SM2 PKCS#8 PEM 导入导出（sm2-pki feature）

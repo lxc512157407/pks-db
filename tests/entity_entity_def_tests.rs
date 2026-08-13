@@ -260,14 +260,14 @@ fn embed_fields_returns_only_embed_fields() {
                 name: "title".to_string(),
                 field_type: FieldType::String,
                 embed: true,
-            max_length: None,
+                max_length: None,
                 ..Default::default()
             },
             FieldDef {
                 name: "content".to_string(),
                 field_type: FieldType::String,
                 embed: true,
-            max_length: None,
+                max_length: None,
                 ..Default::default()
             },
         ],
@@ -470,7 +470,7 @@ fn entitydef_serde_roundtrip_via_json() {
                 field_type: FieldType::String,
                 nullable: false,
                 embed: true,
-            max_length: None,
+                max_length: None,
                 sensitive: true,
                 ..Default::default()
             },

@@ -26,11 +26,11 @@ use crate::storage::gpu::batch_sm2_scalar_mul;
 fn test_gpu_mod_mul_simple() {
     // SM2 素数 p
     let p = U256::from_bytes_be(&[
-        0xFF, 0xFF, 0xFF, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF,
-        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-        0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
-        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-    ]).unwrap();
+        0xFF, 0xFF, 0xFF, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF,
+    ])
+    .unwrap();
 
     // 测试用例 1: a=2, b=3
     let a = U256::new(2, 0, 0, 0);
@@ -38,7 +38,12 @@ fn test_gpu_mod_mul_simple() {
 
     // CPU 计算
     let cpu_result = a.mul_mod(&b, &p);
-    println!("CPU: {} * {} mod p = {}", a.to_hex(), b.to_hex(), cpu_result.to_hex());
+    println!(
+        "CPU: {} * {} mod p = {}",
+        a.to_hex(),
+        b.to_hex(),
+        cpu_result.to_hex()
+    );
 
     // GPU: 我们需要找到一个方法来单独测试 mod_mul
     // 暂时先跳过，直接测试完整的标量乘法
@@ -51,16 +56,13 @@ fn test_gpu_mod_mul_simple() {
 #[ignore = "SM2 GPU module refactored: internal scalar-mul diagnostic test is obsolete"]
 #[cfg(feature = "gpu")]
 fn test_gpu_scalar_mul_k2() {
-    use crate::crypto::ec::{Sm2Curve, EcPoint};
+    use crate::crypto::ec::{EcPoint, Sm2Curve};
     use crate::crypto::field::Fp;
 
     let curve = Sm2Curve::params();
 
     // 基点 G
-    let g = EcPoint::new(
-        Fp::new(curve.gx, curve.p),
-        Fp::new(curve.gy, curve.p),
-    );
+    let g = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
     // k=2
     let mut k_bytes = [0u8; 32];
@@ -105,16 +107,13 @@ fn test_gpu_scalar_mul_k2() {
 #[ignore = "SM2 GPU module refactored: internal scalar-mul diagnostic test is obsolete"]
 #[cfg(feature = "gpu")]
 fn test_gpu_scalar_mul_k3() {
-    use crate::crypto::ec::{Sm2Curve, EcPoint};
+    use crate::crypto::ec::{EcPoint, Sm2Curve};
     use crate::crypto::field::Fp;
 
     let curve = Sm2Curve::params();
 
     // 基点 G
-    let g = EcPoint::new(
-        Fp::new(curve.gx, curve.p),
-        Fp::new(curve.gy, curve.p),
-    );
+    let g = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
     // k=3
     let mut k_bytes = [0u8; 32];
@@ -159,16 +158,13 @@ fn test_gpu_scalar_mul_k3() {
 #[ignore = "SM2 GPU module refactored: internal scalar-mul diagnostic test is obsolete"]
 #[cfg(feature = "gpu")]
 fn test_gpu_scalar_mul_k4() {
-    use crate::crypto::ec::{Sm2Curve, EcPoint};
+    use crate::crypto::ec::{EcPoint, Sm2Curve};
     use crate::crypto::field::Fp;
 
     let curve = Sm2Curve::params();
 
     // 基点 G
-    let g = EcPoint::new(
-        Fp::new(curve.gx, curve.p),
-        Fp::new(curve.gy, curve.p),
-    );
+    let g = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
     // k=4
     let mut k_bytes = [0u8; 32];

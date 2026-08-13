@@ -436,9 +436,10 @@ impl ColumnBlock {
                     continue;
                 }
                 if let Some(ref p) = prev
-                    && !values_equal(&cur, p) {
-                        runs += 1;
-                    }
+                    && !values_equal(&cur, p)
+                {
+                    runs += 1;
+                }
                 prev = Some(cur);
             }
         }
@@ -542,11 +543,12 @@ impl ColumnBlock {
                 continue;
             }
             if let Some(val) = self.data.get(i)
-                && let Some(v) = val.as_i64() {
-                    int_min = int_min.min(v);
-                    int_max = int_max.max(v);
-                    int_count += 1;
-                }
+                && let Some(v) = val.as_i64()
+            {
+                int_min = int_min.min(v);
+                int_max = int_max.max(v);
+                int_count += 1;
+            }
         }
         (int_min, int_max, int_count)
     }
@@ -652,7 +654,9 @@ impl ColumnBlock {
         }
         // 如果已 finalize，解包回 pending
         if self.pending.is_empty() && self.row_count > 0 {
-            self.pending = (0..self.row_count).filter_map(|i| self.data.get(i)).collect();
+            self.pending = (0..self.row_count)
+                .filter_map(|i| self.data.get(i))
+                .collect();
         }
         if row < self.pending.len() {
             self.pending[row] = value.clone();
@@ -679,7 +683,9 @@ impl ColumnBlock {
     pub fn sum_numeric(&self) -> f64 {
         // 未 finalize：直接遍历 pending
         if !self.pending.is_empty() {
-            return self.pending.iter()
+            return self
+                .pending
+                .iter()
                 .filter(|v| !v.is_null())
                 .filter_map(|v| v.as_f64())
                 .sum();
@@ -716,23 +722,26 @@ impl ColumnBlock {
     {
         // 未 finalize：遍历 pending
         if !self.pending.is_empty() {
-            return self.pending.iter()
+            return self
+                .pending
+                .iter()
                 .filter(|v| !v.is_null())
                 .min_by(|a, b| {
-                    let (fa, fb) = (a.as_f64().unwrap_or(f64::NAN), b.as_f64().unwrap_or(f64::NAN));
+                    let (fa, fb) = (
+                        a.as_f64().unwrap_or(f64::NAN),
+                        b.as_f64().unwrap_or(f64::NAN),
+                    );
                     fa.partial_cmp(&fb).unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .cloned();
         }
         // 快路径：I64 slice（保留 I64 类型）
         if let Some(slice) = self.data.as_i64_slice() {
-            return extrema_i64(slice, &self.null_bitmap, &less)
-                .map(ColumnValue::I64);
+            return extrema_i64(slice, &self.null_bitmap, &less).map(ColumnValue::I64);
         }
         // 快路径：F64 slice（保留 F64 类型）
         if let Some(slice) = self.data.as_f64_slice() {
-            return extrema_f64(slice, &self.null_bitmap, &less)
-                .map(ColumnValue::F64);
+            return extrema_f64(slice, &self.null_bitmap, &less).map(ColumnValue::F64);
         }
         // 回退：逐行物化
         // 数值优先（as_f64 可转换的值用 f64 比较）；纯非数值列（Str/Bool/...）走 compare_values
@@ -747,8 +756,10 @@ impl ColumnBlock {
                 .into_iter()
                 .filter(|v| v.as_f64().is_some())
                 .min_by(|a, b| {
-                    let (fa, fb) =
-                        (a.as_f64().unwrap_or(f64::NAN), b.as_f64().unwrap_or(f64::NAN));
+                    let (fa, fb) = (
+                        a.as_f64().unwrap_or(f64::NAN),
+                        b.as_f64().unwrap_or(f64::NAN),
+                    );
                     if less(fa, fb) {
                         std::cmp::Ordering::Less
                     } else {
@@ -760,11 +771,7 @@ impl ColumnBlock {
         let want_min = less(0.0, 1.0);
         candidates.into_iter().min_by(|a, b| {
             let o = compare_values(a, b);
-            if want_min {
-                o
-            } else {
-                o.reverse()
-            }
+            if want_min { o } else { o.reverse() }
         })
     }
 }
@@ -956,15 +963,17 @@ unsafe fn simd_sum_i64_avx2(slice: &[i64]) -> i64 {
     let len = slice.len();
     let mut i = 0;
     while i + 4 <= len {
-        let vals =
-            unsafe { _mm256_loadu_si256(slice[i..].as_ptr() as *const __m256i) };
+        let vals = unsafe { _mm256_loadu_si256(slice[i..].as_ptr() as *const __m256i) };
         acc = _mm256_add_epi64(acc, vals);
         i += 4;
     }
     // 水平归约
     let mut buf = [0i64; 4];
     unsafe { _mm256_storeu_si256(buf.as_mut_ptr() as *mut __m256i, acc) };
-    let mut sum = buf[0].wrapping_add(buf[1]).wrapping_add(buf[2]).wrapping_add(buf[3]);
+    let mut sum = buf[0]
+        .wrapping_add(buf[1])
+        .wrapping_add(buf[2])
+        .wrapping_add(buf[3]);
     while i < len {
         sum = sum.wrapping_add(slice[i]);
         i += 1;
@@ -1031,7 +1040,6 @@ where
     }
     Some(best)
 }
-
 
 // ========================================================================
 // distinct key 计算（替代 format! + HashSet<String>）

@@ -181,27 +181,31 @@ impl super::PaxTable {
 
         // 将 FilterOp 映射到 (target_i64, SimdCmp)，非数值操作返回 None
         let (target, cmp) = match op {
-            crate::protocol::FilterOp::Eq(v) => {
-                (v.as_i64()?, SimdCmp::Eq)
-            }
-            crate::protocol::FilterOp::Ne(v) => {
-                (v.as_i64()?, SimdCmp::Ne)
-            }
+            crate::protocol::FilterOp::Eq(v) => (v.as_i64()?, SimdCmp::Eq),
+            crate::protocol::FilterOp::Ne(v) => (v.as_i64()?, SimdCmp::Ne),
             crate::protocol::FilterOp::Gt(n) => {
                 // f64 → i64，截断检查：非整数不走 SIMD
-                if n.fract() != 0.0 || !n.is_finite() { return None; }
+                if n.fract() != 0.0 || !n.is_finite() {
+                    return None;
+                }
                 (*n as i64, SimdCmp::Gt)
             }
             crate::protocol::FilterOp::Gte(n) => {
-                if n.fract() != 0.0 || !n.is_finite() { return None; }
+                if n.fract() != 0.0 || !n.is_finite() {
+                    return None;
+                }
                 (*n as i64, SimdCmp::Gte)
             }
             crate::protocol::FilterOp::Lt(n) => {
-                if n.fract() != 0.0 || !n.is_finite() { return None; }
+                if n.fract() != 0.0 || !n.is_finite() {
+                    return None;
+                }
                 (*n as i64, SimdCmp::Lt)
             }
             crate::protocol::FilterOp::Lte(n) => {
-                if n.fract() != 0.0 || !n.is_finite() { return None; }
+                if n.fract() != 0.0 || !n.is_finite() {
+                    return None;
+                }
                 (*n as i64, SimdCmp::Lte)
             }
             _ => return None, // In/Nin/Like/Like/IsNull/Exists/Regex/Between 等不支持
@@ -243,7 +247,8 @@ impl super::PaxTable {
             let matched = filter_specs.iter().all(|(col_idx, op)| {
                 if *col_idx < block.columns.len() && offset < block.columns[*col_idx].row_count {
                     // Q9: column_get_compact 直达 CompactValue，绕过 ColumnValue 28 变体 enum
-                    let cv = super::pax_blocks::column_get_compact(&block.columns[*col_idx], offset);
+                    let cv =
+                        super::pax_blocks::column_get_compact(&block.columns[*col_idx], offset);
                     crate::storage::pks_backend::utils::eval_filter_op(&cv, op)
                 } else {
                     false
@@ -292,7 +297,11 @@ impl super::PaxTable {
                     rows.push(Row {
                         key: row.key,
                         field_names: Arc::clone(out_names),
-                        values: Self::assemble_row_values_projected(block, offset, &spec.col_indices),
+                        values: Self::assemble_row_values_projected(
+                            block,
+                            offset,
+                            &spec.col_indices,
+                        ),
                     });
                 } else {
                     rows.push(row);
@@ -335,7 +344,9 @@ impl super::PaxTable {
         // SIMD 快路径：单个 Int64 条件（Eq/Ne/Gt/Gte/Lt/Lte）
         if filter_specs.len() == 1 {
             let (col_idx, op) = &filter_specs[0];
-            if let Some(rows) = Self::simd_scan_block_op(block, *col_idx, op, field_names_arc, num_fields, proj) {
+            if let Some(rows) =
+                Self::simd_scan_block_op(block, *col_idx, op, field_names_arc, num_fields, proj)
+            {
                 return rows;
             }
         }
@@ -417,10 +428,7 @@ fn project_row(row: &Row, spec: &ProjectionSpec) -> Row {
 /// 含逻辑算子时，块级 zone_map 裁剪无法正确处理（AND 语义不适用），
 /// 需切换到逐行全表达式求值路径。
 fn has_logical_ops(filters: &HashMap<String, Value>) -> bool {
-    filters.keys().any(|k| {
-        matches!(
-            k.as_str(),
-            "$or" | "$and" | "$nor" | "$not"
-        )
-    })
+    filters
+        .keys()
+        .any(|k| matches!(k.as_str(), "$or" | "$and" | "$nor" | "$not"))
 }

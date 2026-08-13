@@ -329,7 +329,9 @@ fn insert_records_audit_log_entry() {
 
     let entries = db.query_audit_log(1000, Some(table));
     assert!(
-        entries.iter().any(|e| e.operation == "insert" && e.table == table),
+        entries
+            .iter()
+            .any(|e| e.operation == "insert" && e.table == table),
         "insert must add an audit entry for its table, got: {:?}",
         entries.iter().map(|e| &e.operation).collect::<Vec<_>>()
     );
@@ -351,7 +353,9 @@ fn delete_records_audit_log_entry() {
 
     let entries = db.query_audit_log(1000, Some(table));
     assert!(
-        entries.iter().any(|e| e.operation == "delete" && e.table == table),
+        entries
+            .iter()
+            .any(|e| e.operation == "delete" && e.table == table),
         "delete must add an audit entry, got: {:?}",
         entries.iter().map(|e| &e.operation).collect::<Vec<_>>()
     );

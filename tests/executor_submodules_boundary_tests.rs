@@ -1010,7 +1010,9 @@ fn utils_extract_table_filters_preserves_boundary_json_values(#[case] value: Val
     let filters = HashMap::from([("payload".to_string(), value.clone())]);
 
     // Act
-    let extracted = exec.extract_table_filters(&filters, "utils_boundary_json").unwrap();
+    let extracted = exec
+        .extract_table_filters(&filters, "utils_boundary_json")
+        .unwrap();
 
     // Assert
     assert_eq!(extracted.get("payload"), Some(&value));
@@ -1031,7 +1033,9 @@ fn utils_extract_table_filters_excludes_table_key_when_value_is_non_object() {
     ]);
 
     // Act
-    let extracted = exec.extract_table_filters(&filters, "utils_table_key_non_object").unwrap();
+    let extracted = exec
+        .extract_table_filters(&filters, "utils_table_key_non_object")
+        .unwrap();
 
     // Assert
     assert_eq!(extracted.len(), 1);

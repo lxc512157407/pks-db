@@ -3,7 +3,7 @@
 //! 覆盖 crc32 函数 + WalReader 全部公开 API
 
 use crate::storage::wal::reader::crc32;
-use crate::storage::wal::{WalEntry, WalOpType, WalReader, WalLsn};
+use crate::storage::wal::{WalEntry, WalLsn, WalOpType, WalReader};
 use std::io;
 
 // ═══════════════════════════════════════════════════════════════════

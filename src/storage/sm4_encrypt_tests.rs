@@ -1,6 +1,6 @@
 use crate::storage::sm4_encrypt::{
-    Sm4Cipher, SM4_NONCE_SIZE, SM4_OVERHEAD, SM4_TAG_SIZE, clear_encrypted_tag,
-    is_encrypted, set_encrypted_tag,
+    SM4_NONCE_SIZE, SM4_OVERHEAD, SM4_TAG_SIZE, Sm4Cipher, clear_encrypted_tag, is_encrypted,
+    set_encrypted_tag,
 };
 
 #[test]
@@ -218,11 +218,7 @@ fn test_nonce_uniqueness_across_many_encryptions() {
     // 100 次加密的 nonce 应全部不同
     nonces.sort();
     nonces.dedup();
-    assert_eq!(
-        nonces.len(),
-        count,
-        "100 次加密中出现重复 nonce"
-    );
+    assert_eq!(nonces.len(), count, "100 次加密中出现重复 nonce");
 }
 
 #[test]
@@ -287,9 +283,9 @@ fn test_sequential_encrypt_decrypt_stress() {
 
     // 再逐个解密验证
     for (i, (plaintext, encrypted)) in encrypted_list.iter().enumerate() {
-        let decrypted = cipher.decrypt(encrypted).unwrap_or_else(|| {
-            panic!("第 {i} 条消息解密失败")
-        });
+        let decrypted = cipher
+            .decrypt(encrypted)
+            .unwrap_or_else(|| panic!("第 {i} 条消息解密失败"));
         assert_eq!(&decrypted, plaintext, "第 {i} 条消息内容不匹配");
     }
 }

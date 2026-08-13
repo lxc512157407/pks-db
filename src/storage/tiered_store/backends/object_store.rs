@@ -21,7 +21,7 @@
 
 use std::sync::Arc;
 
-use object_store::{local::LocalFileSystem, memory::InMemory, ObjectStore};
+use object_store::{ObjectStore, local::LocalFileSystem, memory::InMemory};
 use parking_lot::Mutex;
 use postcard::{from_bytes, to_allocvec};
 use tokio::runtime::Runtime;
@@ -200,10 +200,7 @@ impl BlockPersistence for ObjectStoreBlockPersistence {
         block_idx: usize,
         _handle: &BlockHandle,
     ) -> Result<(), String> {
-        let key = self
-            .index
-            .lock()
-            .remove(&(table.to_string(), block_idx));
+        let key = self.index.lock().remove(&(table.to_string(), block_idx));
         if let Some(k) = key {
             let path: object_store::path::Path = k.as_str().into();
             let store = Arc::clone(&self.store);
@@ -262,7 +259,10 @@ mod tests {
         assert_eq!(loaded.keys, vec![700, 701]);
 
         // object key 布局正确：prefix/table/idx.blk
-        assert_eq!(std::str::from_utf8(&handle).unwrap(), "pks/cold/events/7.blk");
+        assert_eq!(
+            std::str::from_utf8(&handle).unwrap(),
+            "pks/cold/events/7.blk"
+        );
 
         // 删除后读不到
         let empty: Vec<u8> = Vec::new();

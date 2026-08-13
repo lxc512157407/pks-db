@@ -118,7 +118,11 @@ impl PiecewiseLinearIndex {
             positions.len()
         );
         for &k in keys {
-            assert!(k.is_finite(), "train: keys must be finite (non-NaN, non-Inf), got {}", k);
+            assert!(
+                k.is_finite(),
+                "train: keys must be finite (non-NaN, non-Inf), got {}",
+                k
+            );
         }
         self.training_keys = keys.to_vec();
         self.training_positions = positions.to_vec();
@@ -149,8 +153,7 @@ impl PiecewiseLinearIndex {
             // 用前两个点建立初始线性模型
             let compute_model = |lo: usize, hi: usize| -> (f64, f64) {
                 let slope = if (keys[hi] - keys[lo]).abs() > 1e-15 {
-                    ((monotonic_positions[hi] - monotonic_positions[lo])
-                        / (keys[hi] - keys[lo]))
+                    ((monotonic_positions[hi] - monotonic_positions[lo]) / (keys[hi] - keys[lo]))
                         .max(0.0)
                 } else {
                     0.0

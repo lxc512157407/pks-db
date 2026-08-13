@@ -177,7 +177,8 @@ impl GroupCommitWal {
 /// Windows 上对目录句柄 sync_all 基本为 no-op，无副作用。
 fn sync_wal_parent_dir(wal_path: &Path) {
     if let Some(parent) = wal_path.parent()
-        && let Ok(dir) = File::open(parent) {
-            let _ = dir.sync_all();
-        }
+        && let Ok(dir) = File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
 }

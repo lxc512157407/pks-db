@@ -26,11 +26,11 @@
 //! 不向调用方返回错误，不阻断业务。
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::Duration;
-use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -205,9 +205,7 @@ impl AuditLogManager {
     }
 
     /// 从 AuditConfig 提取 retention 配置（retention_days > 0 时返回 Some）。
-    pub fn retention_from_config(
-        config: &crate::config::AuditConfig,
-    ) -> Option<RetentionConfig> {
+    pub fn retention_from_config(config: &crate::config::AuditConfig) -> Option<RetentionConfig> {
         if config.retention_days == 0 {
             return None;
         }
@@ -264,14 +262,16 @@ impl AuditLogManager {
         // 恢复 last_hash：取 key 最大那条的 prev_hash（若存在）。
         // 仅需最后一条，不再排序全量行。
         if max_key > 0
-            && let Ok(Some(last)) = storage.get(SYS_AUDIT_LOG, max_key) {
-                // storage.get 返回 Arc<Row>，row_to_entry 消费 Row，需解引用克隆。
-                if let Some(h) = row_to_entry((*last).clone())
-                    && let Some(hex) = &h.prev_hash
-                        && let Ok(bytes) = hex_to_bytes32(hex) {
-                            *self.last_hash.lock().unwrap() = bytes;
-                        }
+            && let Ok(Some(last)) = storage.get(SYS_AUDIT_LOG, max_key)
+        {
+            // storage.get 返回 Arc<Row>，row_to_entry 消费 Row，需解引用克隆。
+            if let Some(h) = row_to_entry((*last).clone())
+                && let Some(hex) = &h.prev_hash
+                && let Ok(bytes) = hex_to_bytes32(hex)
+            {
+                *self.last_hash.lock().unwrap() = bytes;
             }
+        }
 
         // 2b. 恢复 head_hash（retention GC 的链首锚点）
         if let Some(ref rcfg) = retention {
@@ -279,8 +279,7 @@ impl AuditLogManager {
         }
 
         // 3. 启动后台 writer 线程
-        let (tx, rx) =
-            crossbeam_channel::bounded::<AuditEntryWithKey>(AUDIT_CHANNEL_CAPACITY);
+        let (tx, rx) = crossbeam_channel::bounded::<AuditEntryWithKey>(AUDIT_CHANNEL_CAPACITY);
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_for_thread = Arc::clone(&shutdown);
         let storage_for_thread: Arc<dyn StorageBackend> = Arc::clone(&storage);
@@ -288,7 +287,12 @@ impl AuditLogManager {
         let handle = thread::Builder::new()
             .name("pks-audit-writer".to_string())
             .spawn(move || {
-                Self::writer_loop(rx, storage_for_thread, shutdown_for_thread, last_hash_for_thread);
+                Self::writer_loop(
+                    rx,
+                    storage_for_thread,
+                    shutdown_for_thread,
+                    last_hash_for_thread,
+                );
             })
             .map_err(|e| {
                 crate::error::PksError::Internal(format!("启动审计 writer 线程失败: {e}"))
@@ -608,11 +612,7 @@ impl AuditLogManager {
     ///
     /// 仅在 `retention_days > 0` 时调用。线程周期性扫描 `__audit_log`，
     /// 把超期记录归档到 WORM 文件后从热表删除，并更新 head_hash 锚点。
-    pub fn start_retention_gc(
-        &mut self,
-        cfg: RetentionConfig,
-        storage: Arc<dyn StorageBackend>,
-    ) {
+    pub fn start_retention_gc(&mut self, cfg: RetentionConfig, storage: Arc<dyn StorageBackend>) {
         let interval = Duration::from_secs(cfg.gc_interval_secs.max(60));
         let gc_shutdown = Arc::new(AtomicBool::new(false));
         let gc_shutdown_for_thread = Arc::clone(&gc_shutdown);
@@ -657,9 +657,7 @@ impl AuditLogManager {
             .storage
             .as_ref()
             .and_then(|w| w.upgrade())
-            .ok_or_else(|| {
-                crate::error::PksError::Internal("审计 storage 未 attach".into())
-            })?;
+            .ok_or_else(|| crate::error::PksError::Internal("审计 storage 未 attach".into()))?;
         Self::purge_expired(&storage, cfg, &self.head_hash)
     }
 
@@ -697,15 +695,14 @@ impl AuditLogManager {
         let mut worm_data = Vec::new();
         for row in &expired {
             if let Some(entry) = row_to_entry(row.clone())
-                && let Ok(line) = serde_json::to_string(&entry) {
-                    worm_data.extend_from_slice(line.as_bytes());
-                    worm_data.push(b'\n');
-                }
+                && let Ok(line) = serde_json::to_string(&entry)
+            {
+                worm_data.extend_from_slice(line.as_bytes());
+                worm_data.push(b'\n');
+            }
         }
         crate::storage::io_util::pks_sync_append(&archive_path, &worm_data)
-            .map_err(|e| {
-                crate::error::PksError::Internal(format!("WORM 归档写入失败: {e}"))
-            })?;
+            .map_err(|e| crate::error::PksError::Internal(format!("WORM 归档写入失败: {e}")))?;
         tracing::info!(
             archive = %archive_path.display(),
             count = expired.len(),
@@ -834,8 +831,9 @@ fn row_to_entry(row: Row) -> Option<AuditEntry> {
         .map(|v| v.to_json_value())
         .unwrap_or(Value::Null);
     let result = get(fields::RESULT)?.as_str()?.to_string();
-    let rows_affected =
-        get(fields::ROWS_AFFECTED).and_then(|v| v.as_i64()).unwrap_or(0) as u64;
+    let rows_affected = get(fields::ROWS_AFFECTED)
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0) as u64;
     let trace_id = get(fields::TRACE_ID).and_then(|v| {
         if v.is_null() {
             None
@@ -855,18 +853,24 @@ fn row_to_entry(row: Row) -> Option<AuditEntry> {
             None
         } else {
             let val = v.to_json_value();
-            if val.is_null() {
-                None
-            } else {
-                Some(val)
-            }
+            if val.is_null() { None } else { Some(val) }
         }
     });
     // 向后兼容：旧数据无 old_value/new_value 字段，默认视为 None
-    let old_value = get(fields::OLD_VALUE)
-        .and_then(|v| if v.is_null() { None } else { Some(v.to_json_value()) });
-    let new_value = get(fields::NEW_VALUE)
-        .and_then(|v| if v.is_null() { None } else { Some(v.to_json_value()) });
+    let old_value = get(fields::OLD_VALUE).and_then(|v| {
+        if v.is_null() {
+            None
+        } else {
+            Some(v.to_json_value())
+        }
+    });
+    let new_value = get(fields::NEW_VALUE).and_then(|v| {
+        if v.is_null() {
+            None
+        } else {
+            Some(v.to_json_value())
+        }
+    });
     // 向后兼容：旧数据无 record_type 字段，默认视为 "audit"
     let record_type = get(fields::RECORD_TYPE)
         .and_then(|v| v.as_str().map(|s| s.to_string()))
@@ -972,8 +976,7 @@ fn make_timestamp() -> String {
         .unwrap_or_default();
     let secs = dur.as_secs();
     let millis = dur.subsec_millis();
-    let (year, month, day, hour, minute, second) =
-        super::audit_log_helpers::unix_to_utc(secs);
+    let (year, month, day, hour, minute, second) = super::audit_log_helpers::unix_to_utc(secs);
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
         year, month, day, hour, minute, second, millis
@@ -1021,9 +1024,7 @@ fn persist_head_hash(archive_dir: &str, hash: &[u8; 32]) -> PksResult<()> {
     }
     let hex = bytes32_to_hex(hash);
     crate::storage::io_util::pks_atomic_write(&path, hex.as_bytes())
-        .map_err(|e| {
-            crate::error::PksError::Internal(format!(".chain_head 持久化失败: {e}"))
-        })
+        .map_err(|e| crate::error::PksError::Internal(format!(".chain_head 持久化失败: {e}")))
 }
 
 /// 从 `{archive_dir}/.chain_head` 恢复 head_hash（无文件返回全零）。
@@ -1160,8 +1161,7 @@ mod tests {
     // ── retention GC 测试 ──────────────────────────────────────────────
 
     /// 测试辅助：创建内存 PaxBackend + 已 attach 的 AuditLogManager。
-    fn setup_manager_with_storage(
-    ) -> (
+    fn setup_manager_with_storage() -> (
         AuditLogManager,
         Arc<dyn StorageBackend>,
         Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
@@ -1172,12 +1172,8 @@ mod tests {
         let entity_graph = Arc::new(dashmap::DashMap::new());
         let relation_graph = Arc::new(crate::entity::RelationGraph::new());
         let mut mgr = AuditLogManager::new();
-        mgr.attach_storage(
-            Arc::clone(&storage),
-            &entity_graph,
-            &relation_graph,
-        )
-        .expect("attach_storage");
+        mgr.attach_storage(Arc::clone(&storage), &entity_graph, &relation_graph)
+            .expect("attach_storage");
         // 等 writer 线程把建表落表
         std::thread::sleep(Duration::from_millis(200));
         (mgr, storage, entity_graph, relation_graph)
@@ -1212,8 +1208,7 @@ mod tests {
             let hash = compute_entry_hash(&prev, &entry);
             entry.prev_hash = Some(bytes32_to_hex(&hash));
             prev = hash;
-            let (k, values) =
-                entry_to_row_values(AuditEntryWithKey { key, entry });
+            let (k, values) = entry_to_row_values(AuditEntryWithKey { key, entry });
             storage
                 .insert_many_binary(SYS_AUDIT_LOG, &[(k, values.as_slice())])
                 .expect("insert audit row");
@@ -1228,13 +1223,19 @@ mod tests {
         // 插入 5 条超期记录（30 天前）+ 3 条新记录（未来）
         let old_ts = "2020-01-01T00:00:00.000Z";
         let new_ts = "2099-12-31T23:59:59.000Z";
-        let timestamps: Vec<&str> = (0..5).map(|_| old_ts).chain((0..3).map(|_| new_ts)).collect();
+        let timestamps: Vec<&str> = (0..5)
+            .map(|_| old_ts)
+            .chain((0..3).map(|_| new_ts))
+            .collect();
         insert_audit_rows_with_ts(&storage, &timestamps);
         std::thread::sleep(Duration::from_millis(100));
 
         let cfg = RetentionConfig {
             retention_days: 1,
-            archive_dir: std::env::temp_dir().join("pks_audit_test_purge").to_string_lossy().into_owned(),
+            archive_dir: std::env::temp_dir()
+                .join("pks_audit_test_purge")
+                .to_string_lossy()
+                .into_owned(),
             gc_interval_secs: 3600,
         };
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
@@ -1272,7 +1273,10 @@ mod tests {
 
         let cfg = RetentionConfig {
             retention_days: 1,
-            archive_dir: std::env::temp_dir().join("pks_audit_test_verify").to_string_lossy().into_owned(),
+            archive_dir: std::env::temp_dir()
+                .join("pks_audit_test_verify")
+                .to_string_lossy()
+                .into_owned(),
             gc_interval_secs: 3600,
         };
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
@@ -1302,7 +1306,10 @@ mod tests {
 
         let cfg = RetentionConfig {
             retention_days: 1,
-            archive_dir: std::env::temp_dir().join("pks_audit_test_worm_chain").to_string_lossy().into_owned(),
+            archive_dir: std::env::temp_dir()
+                .join("pks_audit_test_worm_chain")
+                .to_string_lossy()
+                .into_owned(),
             gc_interval_secs: 3600,
         };
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
@@ -1332,7 +1339,10 @@ mod tests {
         let hex0 = entries[0].prev_hash.as_ref().unwrap();
         assert_ne!(hex0, &"0".repeat(64), "WORM 第一条 prev_hash 不应全零");
         // 第二条的 prev_hash 应存在（链式）
-        assert!(entries[1].prev_hash.is_some(), "WORM 第二条也应有 prev_hash");
+        assert!(
+            entries[1].prev_hash.is_some(),
+            "WORM 第二条也应有 prev_hash"
+        );
 
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
     }
@@ -1357,13 +1367,8 @@ mod tests {
             gc_interval_secs: 3600,
         };
 
-        mgr.attach_storage_with_retention(
-            Arc::clone(&storage),
-            &eg,
-            &rg,
-            Some(cfg.clone()),
-        )
-        .expect("attach_with_retention");
+        mgr.attach_storage_with_retention(Arc::clone(&storage), &eg, &rg, Some(cfg.clone()))
+            .expect("attach_with_retention");
         std::thread::sleep(Duration::from_millis(200));
 
         let purged = mgr.purge_expired_now(&cfg).expect("purge");
@@ -1374,13 +1379,8 @@ mod tests {
         // 模拟重启：drop 旧 manager，新建 manager，attach 时应从 .chain_head 恢复 head_hash
         drop(mgr);
         let mut mgr2 = AuditLogManager::new();
-        mgr2.attach_storage_with_retention(
-            Arc::clone(&storage),
-            &eg,
-            &rg,
-            Some(cfg.clone()),
-        )
-        .expect("restart attach");
+        mgr2.attach_storage_with_retention(Arc::clone(&storage), &eg, &rg, Some(cfg.clone()))
+            .expect("restart attach");
         let head_recovered = *mgr2.head_hash.lock().unwrap();
         assert_eq!(
             head_recovered, head_after_purge,
@@ -1411,7 +1411,10 @@ mod tests {
 
         let cfg = RetentionConfig {
             retention_days: 1,
-            archive_dir: std::env::temp_dir().join("pks_audit_test_noop").to_string_lossy().into_owned(),
+            archive_dir: std::env::temp_dir()
+                .join("pks_audit_test_noop")
+                .to_string_lossy()
+                .into_owned(),
             gc_interval_secs: 3600,
         };
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);

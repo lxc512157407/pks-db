@@ -30,9 +30,7 @@ use super::state_machine::RaftStateMachine;
 use super::transport::{
     AppendEntriesRequest, AppendEntriesResponse, ReplicationTransport, TransportError,
 };
-use super::types::{
-    AckLevel, ClusterConfig, NodeId, NodeRole, RaftLogEntry,
-};
+use super::types::{AckLevel, ClusterConfig, NodeId, NodeRole, RaftLogEntry};
 use crate::error::{PksError, PksResult};
 use crate::storage::wal::{TxnId, WalEntry, WalLsn};
 
@@ -353,9 +351,10 @@ impl ReplicationCoordinator {
             return 0;
         }
         if let Some(ref store) = self.log_store
-            && let Some(term) = store.lock().term_for_index(index) {
-                return term;
-            }
+            && let Some(term) = store.lock().term_for_index(index)
+        {
+            return term;
+        }
         // 无 log_store 或查不到：回退到 current_term（保守估计）
         self.inner.lock().current_term
     }
@@ -441,7 +440,9 @@ impl ReplicationCoordinator {
             // P1-2: 更新 next_log_index + 快照边界 + 截断旧日志
             inner.next_log_index = inner.next_log_index.max(request.last_included_index + 1);
             if let Some(ref store) = self.log_store {
-                store.lock().set_last_included(request.last_included_index, request.last_included_term);
+                store
+                    .lock()
+                    .set_last_included(request.last_included_index, request.last_included_term);
                 let _ = store.lock().truncate(request.last_included_index + 1);
             }
             tracing::info!(
@@ -462,15 +463,18 @@ impl ReplicationCoordinator {
         let snapshot = self.state_machine.create_snapshot()?;
         // P1-2: 持久化快照边界到 RaftLogStore（truncate 前 set）
         if let Some(ref store) = self.log_store {
-            store.lock().set_last_included(snapshot.last_included_index, snapshot.last_included_term);
+            store
+                .lock()
+                .set_last_included(snapshot.last_included_index, snapshot.last_included_term);
         }
         // 清理快照对应的旧日志：删除 last_included_index 之后的日志
         // truncate(from_index) 保留 index < from_index 的条目
         let truncate_from = snapshot.last_included_index + 1;
         if let Some(ref store) = self.log_store
-            && let Err(e) = store.lock().truncate(truncate_from) {
-                tracing::warn!(error = %e, from_index = truncate_from, "快照后清理 Raft 日志失败");
-            }
+            && let Err(e) = store.lock().truncate(truncate_from)
+        {
+            tracing::warn!(error = %e, from_index = truncate_from, "快照后清理 Raft 日志失败");
+        }
         Ok(snapshot)
     }
 
@@ -711,10 +715,7 @@ impl ReplicationCoordinator {
             }
             let last_index = start_index + raft_entries.len() as u64 - 1;
             self.advance_commit_index_single(last_index);
-            return Ok(raft_entries
-                .iter()
-                .map(|e| (e.term, e.index))
-                .collect());
+            return Ok(raft_entries.iter().map(|e| (e.term, e.index)).collect());
         }
 
         // 多节点：fsync 与网络复制并行执行
@@ -786,7 +787,8 @@ impl ReplicationCoordinator {
                     "Raft 复制失败：Leader 本地已持久化但 commit_index 未推进，拒绝向客户端报告成功"
                 );
                 return Err(crate::error::PksError::Internal(format!(
-                    "Raft 复制失败（{}），写入未 committed，请重试", e
+                    "Raft 复制失败（{}），写入未 committed，请重试",
+                    e
                 )));
             }
         }
@@ -805,11 +807,7 @@ impl ReplicationCoordinator {
     ) -> Result<usize, TransportError> {
         let peers: Vec<NodeId> = {
             let inner = self.inner.lock();
-            inner
-                .match_index
-                .keys()
-                .copied()
-                .collect()
+            inner.match_index.keys().copied().collect()
         };
 
         if peers.is_empty() {
@@ -883,14 +881,17 @@ impl ReplicationCoordinator {
                     .map(|&peer_id| {
                         let req_clone = request.clone();
                         s.spawn(move || {
-                            self.replicate_to_single_peer(peer_id, &req_clone, entries, term, transport_ref)
+                            self.replicate_to_single_peer(
+                                peer_id,
+                                &req_clone,
+                                entries,
+                                term,
+                                transport_ref,
+                            )
                         })
                     })
                     .collect();
-                handles
-                    .into_iter()
-                    .filter_map(|h| h.join().ok())
-                    .collect()
+                handles.into_iter().filter_map(|h| h.join().ok()).collect()
             });
 
         let _ = majority; // 暂未在并行模式下使用（已全部发出）
@@ -909,7 +910,11 @@ impl ReplicationCoordinator {
     /// 对需要快照的 peer 发 InstallSnapshot（非并行，快照传输本身较重）。
     ///
     /// 仅做副作用（创建快照 + 发送 + 日志），无返回值。
-    fn install_snapshot_to_lagging_peers(&self, peers_need_snapshot: &[NodeId], last_included: u64) {
+    fn install_snapshot_to_lagging_peers(
+        &self,
+        peers_need_snapshot: &[NodeId],
+        last_included: u64,
+    ) {
         for &peer_id in peers_need_snapshot {
             tracing::info!(
                 peer = ?peer_id,
@@ -926,7 +931,7 @@ impl ReplicationCoordinator {
                         last_included_index: snapshot.last_included_index,
                         last_included_term: snapshot.last_included_term,
                         data: snapshot.data,
-                        done: true,  // 单次发送完整快照
+                        done: true, // 单次发送完整快照
                     };
                     if let Err(e) = self.install_snapshot_to_peer(peer_id, req) {
                         tracing::warn!(peer = ?peer_id, error = %e, "InstallSnapshot 失败");
@@ -1121,10 +1126,7 @@ impl ReplicationCoordinator {
     /// 处理 Leader 发来的 AppendEntries 请求
     ///
     /// Follower 节点调用此方法响应 Leader 的复制请求。
-    pub fn handle_append_entries(
-        &self,
-        request: AppendEntriesRequest,
-    ) -> AppendEntriesResponse {
+    pub fn handle_append_entries(&self, request: AppendEntriesRequest) -> AppendEntriesResponse {
         let mut inner = self.inner.lock();
 
         // 1. 检查 term
@@ -1190,7 +1192,8 @@ impl ReplicationCoordinator {
             // 从该 index 起截断（Raft Log Matching Property）。
             // 不截断会导致日志分叉不被修复 + 双重 apply。
             // 截断失败（🟠-17.9）时拒绝本次 AppendEntries。
-            if let Some(resp) = self.truncate_divergent_entries(&request.entries, request.shard_id) {
+            if let Some(resp) = self.truncate_divergent_entries(&request.entries, request.shard_id)
+            {
                 return resp;
             }
 
@@ -1201,7 +1204,11 @@ impl ReplicationCoordinator {
             if let Some(resp) = self.apply_entries_on_follower(&request.entries, request.shard_id) {
                 return resp;
             }
-            request.entries.last().map(|e| e.index).unwrap_or(request.prev_log_index)
+            request
+                .entries
+                .last()
+                .map(|e| e.index)
+                .unwrap_or(request.prev_log_index)
         };
 
         // 5. 更新 commitIndex + next_log_index
@@ -1240,27 +1247,29 @@ impl ReplicationCoordinator {
         for entry in entries {
             let existing_term = store.lock().term_for_index(entry.index);
             if let Some(existing_term) = existing_term
-                && existing_term != entry.term {
-                    tracing::warn!(
-                        index = entry.index,
-                        local_term = existing_term,
-                        leader_term = entry.term,
-                        "日志分叉：截断从 index {} 开始的冲突条目", entry.index
-                    );
-                    if let Err(e) = store.lock().truncate(entry.index) {
-                        tracing::error!(error = %e, "截断分叉日志失败");
-                        // 🟠-17.9 修复：truncate 失败时拒绝本次 AppendEntries。
-                        // 原实现只 break 循环但继续 persist_entries+apply——新条目
-                        // 追加到未被截断的旧分叉后缀之上→日志破裂。
-                        return Some(AppendEntriesResponse {
-                            shard_id,
-                            term: self.inner.lock().current_term,
-                            success: false,
-                            match_index: 0,
-                        });
-                    }
-                    break; // truncate 已删掉该 index 及之后全部
+                && existing_term != entry.term
+            {
+                tracing::warn!(
+                    index = entry.index,
+                    local_term = existing_term,
+                    leader_term = entry.term,
+                    "日志分叉：截断从 index {} 开始的冲突条目",
+                    entry.index
+                );
+                if let Err(e) = store.lock().truncate(entry.index) {
+                    tracing::error!(error = %e, "截断分叉日志失败");
+                    // 🟠-17.9 修复：truncate 失败时拒绝本次 AppendEntries。
+                    // 原实现只 break 循环但继续 persist_entries+apply——新条目
+                    // 追加到未被截断的旧分叉后缀之上→日志破裂。
+                    return Some(AppendEntriesResponse {
+                        shard_id,
+                        term: self.inner.lock().current_term,
+                        success: false,
+                        match_index: 0,
+                    });
                 }
+                break; // truncate 已删掉该 index 及之后全部
+            }
         }
         None
     }
@@ -1383,9 +1392,13 @@ impl ReplicationCoordinator {
             term,
             index: noop_index,
             wal_entry: crate::storage::wal::WalEntry::new(
-                WalLsn(0), TxnId(0), WalLsn(0), 
+                WalLsn(0),
+                TxnId(0),
+                WalLsn(0),
                 crate::storage::wal::WalOpType::Checkpoint,
-                String::new(), 0, Vec::new(),
+                String::new(),
+                0,
+                Vec::new(),
             ),
             membership: None,
         };
@@ -1499,12 +1512,7 @@ impl ReplicationCoordinator {
     /// P3 Pre-Vote: 预投票检查——只判断"会不会投"，不改任何状态（voted_for/term/role 不变）。
     /// 防止 disruptive server：被分区的节点恢复后高 term 打断正常集群。
     /// 返回 true = "如果你正式选举我会投你"。
-    pub fn pre_vote(
-        &self,
-        term: u64,
-        cand_last_index: u64,
-        cand_last_term: u64,
-    ) -> bool {
+    pub fn pre_vote(&self, term: u64, cand_last_index: u64, cand_last_term: u64) -> bool {
         let inner = self.inner.lock();
         // 条件1: term >= current_term（但不像 try_vote 那样更新 current_term）
         if term < inner.current_term {
@@ -1528,10 +1536,7 @@ impl ReplicationCoordinator {
     }
 
     /// 广播 RequestVote，返回收到的同意票数（含自己）
-    pub fn broadcast_request_vote(
-        &self,
-        request: &super::transport::RequestVoteRequest,
-    ) -> usize {
+    pub fn broadcast_request_vote(&self, request: &super::transport::RequestVoteRequest) -> usize {
         if self.is_single_node() {
             return 1; // 只有自己
         }
@@ -1650,10 +1655,10 @@ pub struct ReplicationStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::distributed::state_machine::PksDbStateMachine;
     use crate::distributed::transport::PassthroughTransport;
     use crate::storage::pks_backend::StorageBackend;
     use crate::storage::wal::WalOpType;
-    use crate::distributed::state_machine::PksDbStateMachine;
 
     fn make_coordinator_single() -> ReplicationCoordinator {
         let config = ClusterConfig::single_node();
@@ -1707,10 +1712,20 @@ mod tests {
         ) -> PksResult<()> {
             Ok(())
         }
-        fn update(&self, _: &str, _: i64, _: std::collections::HashMap<String, serde_json::Value>) -> PksResult<()> {
+        fn update(
+            &self,
+            _: &str,
+            _: i64,
+            _: std::collections::HashMap<String, serde_json::Value>,
+        ) -> PksResult<()> {
             Ok(())
         }
-        fn update_atomic(&self, _: &str, _: i64, _: &std::collections::HashMap<String, serde_json::Value>) -> PksResult<()> {
+        fn update_atomic(
+            &self,
+            _: &str,
+            _: i64,
+            _: &std::collections::HashMap<String, serde_json::Value>,
+        ) -> PksResult<()> {
             Ok(())
         }
         fn delete_binary(&self, _: &str, _: i64) -> PksResult<()> {
@@ -1722,7 +1737,11 @@ mod tests {
         fn scan(&self, _: &str) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
             Ok(Vec::new())
         }
-        fn scan_projected(&self, _: &str, _: &[String]) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
+        fn scan_projected(
+            &self,
+            _: &str,
+            _: &[String],
+        ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
             Ok(Vec::new())
         }
         fn scan_filtered(
@@ -1732,7 +1751,12 @@ mod tests {
         ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
             Ok(Vec::new())
         }
-        fn scan_range(&self, _: &str, _: i64, _: i64) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
+        fn scan_range(
+            &self,
+            _: &str,
+            _: i64,
+            _: i64,
+        ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
             Ok(Vec::new())
         }
         fn count(&self, _: &str) -> PksResult<u64> {
@@ -1765,14 +1789,36 @@ mod tests {
         assert!(coord.is_single_node());
 
         let entries = vec![
-            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 1, vec![1]),
-            WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 2, vec![2]),
-            WalEntry::new(WalLsn(3), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 3, vec![3]),
+            WalEntry::new(
+                WalLsn(1),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "users".into(),
+                1,
+                vec![1],
+            ),
+            WalEntry::new(
+                WalLsn(2),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "users".into(),
+                2,
+                vec![2],
+            ),
+            WalEntry::new(
+                WalLsn(3),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "users".into(),
+                3,
+                vec![3],
+            ),
         ];
 
-        let result = coord
-            .replicate_batch(entries, AckLevel::Majority)
-            .unwrap();
+        let result = coord.replicate_batch(entries, AckLevel::Majority).unwrap();
 
         assert_eq!(result.len(), 3);
         // index 从 1 开始连续递增
@@ -1797,8 +1843,24 @@ mod tests {
     fn single_node_index_monotonic() {
         let coord = make_coordinator_single();
 
-        let batch1 = vec![WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![])];
-        let batch2 = vec![WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![])];
+        let batch1 = vec![WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "t".into(),
+            1,
+            vec![],
+        )];
+        let batch2 = vec![WalEntry::new(
+            WalLsn(2),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "t".into(),
+            2,
+            vec![],
+        )];
 
         let r1 = coord.replicate_batch(batch1, AckLevel::Majority).unwrap();
         let r2 = coord.replicate_batch(batch2, AckLevel::Majority).unwrap();
@@ -1836,16 +1898,17 @@ mod tests {
 
         // 写入 5 条 entry
         let entries: Vec<WalEntry> = (1..=5u64)
-            .map(|i| WalEntry::new(
-                WalLsn(i),
-TxnId(0),
-WalLsn(0),
-
-                WalOpType::Insert,
-                format!("table_{}", i),
-                (i * 100) as i64,
-                vec![i as u8, (i * 2) as u8, (i * 3) as u8],
-            ))
+            .map(|i| {
+                WalEntry::new(
+                    WalLsn(i),
+                    TxnId(0),
+                    WalLsn(0),
+                    WalOpType::Insert,
+                    format!("table_{}", i),
+                    (i * 100) as i64,
+                    vec![i as u8, (i * 2) as u8, (i * 3) as u8],
+                )
+            })
             .collect();
         coord1.replicate_batch(entries, AckLevel::Majority).unwrap();
 
@@ -1871,7 +1934,11 @@ WalLsn(0),
         // 单节点模式 term 保持 0（未经过选举），日志中 term 也是 0
         assert_eq!(coord2.current_term(), 0, "单节点 term 为 0");
         assert_eq!(coord2.commit_index(), 5, "commit_index 应为 5");
-        assert_eq!(coord2.inner.lock().next_log_index, 6, "next_log_index 应为 6");
+        assert_eq!(
+            coord2.inner.lock().next_log_index,
+            6,
+            "next_log_index 应为 6"
+        );
     }
 
     /// 崩溃恢复：幂等性测试
@@ -1896,12 +1963,17 @@ WalLsn(0),
 
         // 写入 3 条
         let entries: Vec<WalEntry> = (1..=3u64)
-            .map(|i| WalEntry::new(
-                WalLsn(i), TxnId(0), WalLsn(0),  WalOpType::Insert,
-                "test_table".to_string(),
-                (i * 10) as i64,
-                vec![i as u8],
-            ))
+            .map(|i| {
+                WalEntry::new(
+                    WalLsn(i),
+                    TxnId(0),
+                    WalLsn(0),
+                    WalOpType::Insert,
+                    "test_table".to_string(),
+                    (i * 10) as i64,
+                    vec![i as u8],
+                )
+            })
             .collect();
         coord.replicate_batch(entries, AckLevel::Majority).unwrap();
 
@@ -1936,12 +2008,22 @@ WalLsn(0),
 
         // 单节点写入 2 批
         let batch1 = vec![WalEntry::new(
-            WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert,
-            "users".to_string(), 1, vec![1, 2, 3],
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "users".to_string(),
+            1,
+            vec![1, 2, 3],
         )];
         let batch2 = vec![WalEntry::new(
-            WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert,
-            "orders".to_string(), 2, vec![4, 5, 6],
+            WalLsn(2),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "orders".to_string(),
+            2,
+            vec![4, 5, 6],
         )];
 
         let r1 = coord.replicate_batch(batch1, AckLevel::Majority).unwrap();
@@ -1987,16 +2069,80 @@ WalLsn(0),
 
         let entries = vec![
             // 事务 A（txn_id=100）：已提交
-            WalEntry::new(WalLsn(1), TxnId(100), WalLsn(0),  WalOpType::Begin, "t".into(), 0, vec![]),
-            WalEntry::new(WalLsn(2), TxnId(100), WalLsn(1),  WalOpType::Insert, "t".into(), 10, vec![100]),
-            WalEntry::new(WalLsn(3), TxnId(100), WalLsn(2),  WalOpType::Commit, "t".into(), 0, vec![]),
+            WalEntry::new(
+                WalLsn(1),
+                TxnId(100),
+                WalLsn(0),
+                WalOpType::Begin,
+                "t".into(),
+                0,
+                vec![],
+            ),
+            WalEntry::new(
+                WalLsn(2),
+                TxnId(100),
+                WalLsn(1),
+                WalOpType::Insert,
+                "t".into(),
+                10,
+                vec![100],
+            ),
+            WalEntry::new(
+                WalLsn(3),
+                TxnId(100),
+                WalLsn(2),
+                WalOpType::Commit,
+                "t".into(),
+                0,
+                vec![],
+            ),
             // 事务 B（txn_id=200）：未提交（崩溃前未写 Commit）
-            WalEntry::new(WalLsn(4), TxnId(200), WalLsn(0),  WalOpType::Begin, "t".into(), 0, vec![]),
-            WalEntry::new(WalLsn(5), TxnId(200), WalLsn(4),  WalOpType::Insert, "t".into(), 20, vec![200]),
+            WalEntry::new(
+                WalLsn(4),
+                TxnId(200),
+                WalLsn(0),
+                WalOpType::Begin,
+                "t".into(),
+                0,
+                vec![],
+            ),
+            WalEntry::new(
+                WalLsn(5),
+                TxnId(200),
+                WalLsn(4),
+                WalOpType::Insert,
+                "t".into(),
+                20,
+                vec![200],
+            ),
             // 事务 C（txn_id=300）：显式 Abort（Begin + Insert + Abort，无 Commit）
-            WalEntry::new(WalLsn(6), TxnId(300), WalLsn(0),  WalOpType::Begin, "t".into(), 0, vec![]),
-            WalEntry::new(WalLsn(7), TxnId(300), WalLsn(6),  WalOpType::Insert, "t".into(), 30, vec![30]),
-            WalEntry::new(WalLsn(8), TxnId(300), WalLsn(7),  WalOpType::Abort, "t".into(), 0, vec![]),
+            WalEntry::new(
+                WalLsn(6),
+                TxnId(300),
+                WalLsn(0),
+                WalOpType::Begin,
+                "t".into(),
+                0,
+                vec![],
+            ),
+            WalEntry::new(
+                WalLsn(7),
+                TxnId(300),
+                WalLsn(6),
+                WalOpType::Insert,
+                "t".into(),
+                30,
+                vec![30],
+            ),
+            WalEntry::new(
+                WalLsn(8),
+                TxnId(300),
+                WalLsn(7),
+                WalOpType::Abort,
+                "t".into(),
+                0,
+                vec![],
+            ),
         ];
         coord1.replicate_batch(entries, AckLevel::Majority).unwrap();
         drop(coord1); // "崩溃"
@@ -2050,9 +2196,33 @@ WalLsn(0),
 
         // 3 条系统操作（txn_id=0），无 Commit
         let entries = vec![
-            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![1]),
-            WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![2]),
-            WalEntry::new(WalLsn(3), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 3, vec![3]),
+            WalEntry::new(
+                WalLsn(1),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "t".into(),
+                1,
+                vec![1],
+            ),
+            WalEntry::new(
+                WalLsn(2),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "t".into(),
+                2,
+                vec![2],
+            ),
+            WalEntry::new(
+                WalLsn(3),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "t".into(),
+                3,
+                vec![3],
+            ),
         ];
         coord1.replicate_batch(entries, AckLevel::Majority).unwrap();
         drop(coord1);

@@ -25,7 +25,11 @@ use std::sync::Arc;
 fn classify_txn_control(sql: &str) -> Option<&'static str> {
     // 去掉 `--` 单行注释和 `/* ... */` 块注释
     let no_comments = strip_sql_comments(sql);
-    let s = no_comments.trim().trim_end_matches(';').trim().to_lowercase();
+    let s = no_comments
+        .trim()
+        .trim_end_matches(';')
+        .trim()
+        .to_lowercase();
     let s = s.as_str();
     if s == "begin"
         || s == "begin transaction"
@@ -55,7 +59,9 @@ fn strip_sql_comments(sql: &str) -> String {
         if c == '-' && chars.peek() == Some(&'-') {
             // `--` 单行注释：吃到行尾或 EOF
             while let Some(ch) = chars.next() {
-                if ch == '\n' { break; }
+                if ch == '\n' {
+                    break;
+                }
             }
             out.push(' ');
         } else if c == '/' && chars.peek() == Some(&'*') {

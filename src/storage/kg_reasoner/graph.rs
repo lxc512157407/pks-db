@@ -104,10 +104,9 @@ impl KnowledgeGraph {
         let Some(&dst_vid) = self.entity_to_vid.get(&triple.object) else {
             return false;
         };
-        self.graph
-            .out_neighbors_all(src_vid)
-            .iter()
-            .any(|t| t.dst == dst_vid && self.graph.edge_label(t.edge_id) == Some(&triple.predicate))
+        self.graph.out_neighbors_all(src_vid).iter().any(|t| {
+            t.dst == dst_vid && self.graph.edge_label(t.edge_id) == Some(&triple.predicate)
+        })
     }
 
     /// 从 GraphStore 边重建 Triple
@@ -226,15 +225,31 @@ impl KnowledgeGraph {
 
         // 出边：entity 是 subject
         for target in self.graph.out_neighbors_all(vid) {
-            let p = self.graph.edge_label(target.edge_id).unwrap_or("").to_string();
-            let o = self.graph.vertex_label(target.dst).unwrap_or("").to_string();
+            let p = self
+                .graph
+                .edge_label(target.edge_id)
+                .unwrap_or("")
+                .to_string();
+            let o = self
+                .graph
+                .vertex_label(target.dst)
+                .unwrap_or("")
+                .to_string();
             result.push(Triple::new(&entity_s, &p, &o));
         }
 
         // 入边：entity 是 object
         for target in self.graph.in_neighbors_all(vid) {
-            let s = self.graph.vertex_label(target.dst).unwrap_or("").to_string();
-            let p = self.graph.edge_label(target.edge_id).unwrap_or("").to_string();
+            let s = self
+                .graph
+                .vertex_label(target.dst)
+                .unwrap_or("")
+                .to_string();
+            let p = self
+                .graph
+                .edge_label(target.edge_id)
+                .unwrap_or("")
+                .to_string();
             result.push(Triple::new(&s, &p, &entity_s));
         }
 

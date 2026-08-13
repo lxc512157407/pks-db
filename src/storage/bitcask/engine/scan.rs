@@ -180,9 +180,10 @@ impl super::PksEngine {
         let mut result = Vec::with_capacity(ptrs.len());
         for &ptr in ptrs {
             if let Some(value_bytes) = self.read_value_at(ptr, ns_id)?
-                && let Some(key) = self.key_at_offset(ptr, ns_id) {
-                    result.push((key, value_bytes));
-                }
+                && let Some(key) = self.key_at_offset(ptr, ns_id)
+            {
+                result.push((key, value_bytes));
+            }
         }
         Ok(result)
     }
@@ -269,7 +270,10 @@ impl super::PksEngine {
         let total_rows = ns.record_count.load(std::sync::atomic::Ordering::Acquire);
 
         // 批量导入后 field_indexes 可能不完整（dirty），降级为全扫描
-        if ns.field_indexes_dirty.load(std::sync::atomic::Ordering::Acquire) {
+        if ns
+            .field_indexes_dirty
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             return self.query_by_field_full_scan(&ns, field, value);
         }
 
@@ -345,9 +349,10 @@ impl super::PksEngine {
             fidx.clear();
             for key in &keys {
                 if let Some(offset) = ns.index.get(key)
-                    && let Ok(Some(value_bytes)) = self.read_value_at(offset, ns.id) {
-                        fidx.insert_record(&value_bytes, offset);
-                    }
+                    && let Ok(Some(value_bytes)) = self.read_value_at(offset, ns.id)
+                {
+                    fidx.insert_record(&value_bytes, offset);
+                }
             }
         }
         let matched_ptrs: Vec<u64> = ns

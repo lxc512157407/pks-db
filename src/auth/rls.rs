@@ -72,7 +72,7 @@ pub fn apply_rls_filters(
         // 🟠-18.102: 无 principal 上下文 → fail-closed（拒绝而非跳过 RLS）
         // 后台任务/内部调用如需访问 RLS 表，必须显式设置 system principal。
         return Err(crate::error::PksError::PermissionDenied(
-            "RLS enforced：无 principal 上下文，拒绝访问（fail-closed）".into()
+            "RLS enforced：无 principal 上下文，拒绝访问（fail-closed）".into(),
         ));
     };
     let Some(my_tenant) = &principal.tenant_id else {

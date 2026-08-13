@@ -20,8 +20,8 @@
 //!     表名校验跳过、自环边、GraphQueryEdge（含不存在表/边）→ is_ok()
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, DsqpOperation};
-use serde_json::{json, Value};
+use crate::protocol::{DsqpOperation, DsqpRequest};
+use serde_json::{Value, json};
 
 /// 创建测试用的数据库
 fn create_test_db() -> PksDb {
@@ -174,7 +174,10 @@ fn bug_19_307_very_large_weight() {
     let result = db.execute(&req);
 
     // 超大 weight 应该返回错误（weight*1000 溢出 u64），不应该 panic
-    assert!(result.is_err(), "Should handle very large weight gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle very large weight gracefully"
+    );
 }
 
 #[test]
@@ -254,7 +257,10 @@ fn bug_19_311_special_characters_in_node_names() {
     let result = db.execute(&req);
 
     // 特殊字符节点名（非空字符串）应该被接受，不应该导致注入或 panic
-    assert!(result.is_ok(), "Should handle special characters in node names safely");
+    assert!(
+        result.is_ok(),
+        "Should handle special characters in node names safely"
+    );
 }
 
 #[test]
@@ -274,7 +280,10 @@ fn bug_19_312_unicode_in_node_names() {
     let result = db.execute(&req);
 
     // Unicode 节点名（非空字符串）应该被接受
-    assert!(result.is_ok(), "Should handle Unicode in node names gracefully");
+    assert!(
+        result.is_ok(),
+        "Should handle Unicode in node names gracefully"
+    );
 }
 
 #[test]
@@ -294,7 +303,10 @@ fn bug_19_313_very_long_node_names() {
     let result = db.execute(&req);
 
     // 超长节点名（非空字符串）应该被接受
-    assert!(result.is_ok(), "Should handle very long node names gracefully");
+    assert!(
+        result.is_ok(),
+        "Should handle very long node names gracefully"
+    );
 }
 
 #[test]
@@ -353,7 +365,10 @@ fn bug_19_316_special_characters_in_table_name() {
     let result = db.execute(&req);
 
     // 特殊字符表名：表名校验被跳过（仅作 HashMap key），应被接受，不应该导致注入或 panic
-    assert!(result.is_ok(), "Should handle special characters in table name safely");
+    assert!(
+        result.is_ok(),
+        "Should handle special characters in table name safely"
+    );
 }
 
 #[test]
@@ -375,7 +390,11 @@ fn bug_19_317_query_with_nonexistent_table() {
     // 查询不存在的表应返回 Ok（total: 0），不应该 panic
     assert!(result.is_ok(), "Should handle nonexistent table gracefully");
     if let Ok(response) = result {
-        assert_eq!(response.data.len(), 0, "Nonexistent table should return empty results");
+        assert_eq!(
+            response.data.len(),
+            0,
+            "Nonexistent table should return empty results"
+        );
     }
 }
 
@@ -395,7 +414,10 @@ fn bug_19_318_query_with_empty_from() {
     let result = db.execute(&req);
 
     // 查询时空 from：query 不校验空字符串，且表无索引，应返回 Ok（空结果）
-    assert!(result.is_ok(), "Should handle empty from in query gracefully");
+    assert!(
+        result.is_ok(),
+        "Should handle empty from in query gracefully"
+    );
 }
 
 #[test]
@@ -435,7 +457,10 @@ fn bug_19_320_concurrent_add_same_edge() {
         let result = db.execute(&req);
 
         // 合法边重复添加应该成功
-        assert!(result.is_ok(), "Should handle concurrent edge adds gracefully");
+        assert!(
+            result.is_ok(),
+            "Should handle concurrent edge adds gracefully"
+        );
     }
 }
 
@@ -566,7 +591,10 @@ fn bug_19_327_mixed_type_from_to() {
     let result = db.execute(&req);
 
     // 混合类型（字符串 from + i64 to）都会被转换为字符串，应该被接受
-    assert!(result.is_ok(), "Should handle mixed type from/to gracefully");
+    assert!(
+        result.is_ok(),
+        "Should handle mixed type from/to gracefully"
+    );
 }
 
 #[test]
@@ -604,7 +632,10 @@ fn bug_19_328_query_after_add() {
     // 如果添加成功，查询应该能返回结果
     if add_result.is_ok() {
         if let Ok(response) = query_result {
-            assert!(!response.data.is_empty(), "Query should return the added edge");
+            assert!(
+                !response.data.is_empty(),
+                "Query should return the added edge"
+            );
         }
     }
 }

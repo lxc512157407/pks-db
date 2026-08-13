@@ -25,7 +25,9 @@ fn test_engine_create_namespace() {
 #[test]
 fn test_engine_create_duplicate_namespace() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("First create should succeed");
+    engine
+        .create_namespace("test_ns")
+        .expect("First create should succeed");
 
     let result = engine.create_namespace("test_ns");
     assert!(result.is_err(), "Duplicate namespace should fail");
@@ -48,7 +50,10 @@ fn test_engine_create_empty_namespace() {
     let result = engine.create_namespace("");
     // 当前实现无空名校验，空名称被接受（与 round39 一致）。
     // 若将来加入校验（应拒绝空名），此断言改为 is_err()。
-    assert!(result.is_ok(), "Empty namespace name is accepted by current implementation");
+    assert!(
+        result.is_ok(),
+        "Empty namespace name is accepted by current implementation"
+    );
 }
 
 #[test]
@@ -57,7 +62,10 @@ fn test_engine_create_long_namespace() {
     let long_name = "x".repeat(10000);
     let result = engine.create_namespace(&long_name);
     // 当前实现无名称长度限制，超长名也会成功（与 round39 一致）。
-    assert!(result.is_ok(), "Long namespace name (10000 chars) is accepted by current implementation");
+    assert!(
+        result.is_ok(),
+        "Long namespace name (10000 chars) is accepted by current implementation"
+    );
 }
 
 #[test]
@@ -73,15 +81,23 @@ fn test_engine_create_unicode_namespace() {
 #[test]
 fn test_namespace_isolation_insert() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("ns1").expect("Failed to create ns1");
-    engine.create_namespace("ns2").expect("Failed to create ns2");
+    engine
+        .create_namespace("ns1")
+        .expect("Failed to create ns1");
+    engine
+        .create_namespace("ns2")
+        .expect("Failed to create ns2");
 
     let key = b"same_key";
     let value1 = b"value_in_ns1";
     let value2 = b"value_in_ns2";
 
-    engine.insert("ns1", key, value1).expect("Insert to ns1 failed");
-    engine.insert("ns2", key, value2).expect("Insert to ns2 failed");
+    engine
+        .insert("ns1", key, value1)
+        .expect("Insert to ns1 failed");
+    engine
+        .insert("ns2", key, value2)
+        .expect("Insert to ns2 failed");
 
     let get1 = engine.get("ns1", key).unwrap();
     let get2 = engine.get("ns2", key).unwrap();
@@ -93,20 +109,31 @@ fn test_namespace_isolation_insert() {
 #[test]
 fn test_namespace_isolation_delete() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("ns1").expect("Failed to create ns1");
-    engine.create_namespace("ns2").expect("Failed to create ns2");
+    engine
+        .create_namespace("ns1")
+        .expect("Failed to create ns1");
+    engine
+        .create_namespace("ns2")
+        .expect("Failed to create ns2");
 
     let key = b"test_key";
 
-    engine.insert("ns1", key, b"value1").expect("Insert to ns1 failed");
-    engine.insert("ns2", key, b"value2").expect("Insert to ns2 failed");
+    engine
+        .insert("ns1", key, b"value1")
+        .expect("Insert to ns1 failed");
+    engine
+        .insert("ns2", key, b"value2")
+        .expect("Insert to ns2 failed");
 
     // 删除 ns1 中的键
     engine.remove("ns1", key).expect("Delete from ns1 failed");
 
     // ns2 中的键应该仍然存在
     let get2 = engine.get("ns2", key).unwrap();
-    assert!(get2.is_some(), "ns2 key should still exist after ns1 delete");
+    assert!(
+        get2.is_some(),
+        "ns2 key should still exist after ns1 delete"
+    );
     assert_eq!(get2.unwrap(), b"value2", "ns2 value should be unchanged");
 }
 
@@ -116,7 +143,10 @@ fn test_namespace_nonexistent() {
 
     let result = engine.get("nonexistent", b"key");
     // namespace_id 查不到 "nonexistent" → 返回 NamespaceNotFound 错误
-    assert!(result.is_err(), "Get from nonexistent namespace should return error");
+    assert!(
+        result.is_err(),
+        "Get from nonexistent namespace should return error"
+    );
 }
 
 // ==================== 键值边界测试 ====================
@@ -124,17 +154,24 @@ fn test_namespace_nonexistent() {
 #[test]
 fn test_insert_empty_key() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     let result = engine.insert("test_ns", &[], b"value");
     // 当前实现允许空键（与 round19 bug_19_001 一致）。
-    assert!(result.is_ok(), "Empty key is accepted by current implementation");
+    assert!(
+        result.is_ok(),
+        "Empty key is accepted by current implementation"
+    );
 }
 
 #[test]
 fn test_insert_empty_value() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     let result = engine.insert("test_ns", b"key", &[]);
     assert!(result.is_ok(), "Empty value should be accepted");
@@ -143,18 +180,25 @@ fn test_insert_empty_value() {
 #[test]
 fn test_insert_max_key() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     let max_key = vec![1u8; 65535]; // u16::MAX
     let result = engine.insert("test_ns", &max_key, b"value");
     // 当前实现允许 u16::MAX 长度键（超过的才拒绝，见下一测试）。
-    assert!(result.is_ok(), "Max key (u16::MAX) is accepted by current implementation");
+    assert!(
+        result.is_ok(),
+        "Max key (u16::MAX) is accepted by current implementation"
+    );
 }
 
 #[test]
 fn test_insert_exceeds_max_key() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     let too_large_key = vec![1u8; 65536]; // Exceeds u16::MAX
     let result = engine.insert("test_ns", &too_large_key, b"value");
@@ -164,12 +208,17 @@ fn test_insert_exceeds_max_key() {
 #[test]
 fn test_insert_large_value() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     let large_value = vec![1u8; 1048576]; // 1MB
     let result = engine.insert("test_ns", b"key", &large_value);
     // 当前实现允许 1MB 大值（VLog 分离路径）。
-    assert!(result.is_ok(), "Large value (1MB) is accepted by current implementation");
+    assert!(
+        result.is_ok(),
+        "Large value (1MB) is accepted by current implementation"
+    );
 }
 
 // ==================== 并发操作测试 ====================
@@ -185,7 +234,9 @@ fn test_insert_large_value() {
 fn test_concurrent_insert() {
     use std::sync::Arc;
     let engine = Arc::new(PksEngine::open_memory().expect("Failed to create engine"));
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     let handles: Vec<_> = (0..10)
         .map(|i| {
@@ -220,7 +271,9 @@ fn test_concurrent_insert() {
 fn test_concurrent_get() {
     use std::sync::Arc;
     let engine = Arc::new(PksEngine::open_memory().expect("Failed to create engine"));
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     // 先插入数据
     for i in 0..100 {
@@ -258,27 +311,39 @@ fn test_concurrent_get() {
 #[test]
 fn test_insert_performance() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     let start = std::time::Instant::now();
     for i in 0u64..1000 {
         let key = i.to_le_bytes();
-        engine.insert("test_ns", &key, &vec![i as u8; 8]).expect("Insert failed");
+        engine
+            .insert("test_ns", &key, &vec![i as u8; 8])
+            .expect("Insert failed");
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 10, "1000 inserts should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 10,
+        "1000 inserts should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
 fn test_get_performance() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     // 先插入
     for i in 0u64..1000 {
         let key = i.to_le_bytes();
-        engine.insert("test_ns", &key, &vec![i as u8; 8]).expect("Insert failed");
+        engine
+            .insert("test_ns", &key, &vec![i as u8; 8])
+            .expect("Insert failed");
     }
 
     let start = std::time::Instant::now();
@@ -288,18 +353,26 @@ fn test_get_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 5, "1000 gets should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 5,
+        "1000 gets should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
 fn test_delete_performance() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
-    engine.create_namespace("test_ns").expect("Failed to create ns");
+    engine
+        .create_namespace("test_ns")
+        .expect("Failed to create ns");
 
     // 先插入
     for i in 0u64..1000 {
         let key = i.to_le_bytes();
-        engine.insert("test_ns", &key, &vec![i as u8; 8]).expect("Insert failed");
+        engine
+            .insert("test_ns", &key, &vec![i as u8; 8])
+            .expect("Insert failed");
     }
 
     let start = std::time::Instant::now();
@@ -309,5 +382,9 @@ fn test_delete_performance() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 10, "1000 deletes should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 10,
+        "1000 deletes should be fast, took {:?}",
+        duration
+    );
 }

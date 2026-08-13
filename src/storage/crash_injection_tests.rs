@@ -33,8 +33,7 @@ fn injected_append_error_returns_err_not_panic() {
     let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("open 应成功");
 
     // 配置：journal_append 注入点返回 IO 错误
-    fail::cfg("journal_append", "return(error)")
-        .expect("fail::cfg 应成功");
+    fail::cfg("journal_append", "return(error)").expect("fail::cfg 应成功");
 
     let result = journal.append(b"test payload");
     assert!(
@@ -68,8 +67,7 @@ fn injected_sync_pre_error_returns_err() {
         .expect("append 应成功（未注入 append 故障）");
 
     // 注入 sync_pre 故障
-    fail::cfg("journal_sync_pre", "return(error)")
-        .expect("fail::cfg 应成功");
+    fail::cfg("journal_sync_pre", "return(error)").expect("fail::cfg 应成功");
 
     let result = journal.sync();
     assert!(
@@ -81,9 +79,7 @@ fn injected_sync_pre_error_returns_err() {
     fail::remove("journal_sync_pre");
 
     // 移除故障后 sync 应成功
-    journal
-        .sync()
-        .expect("移除注入后 sync 应成功");
+    journal.sync().expect("移除注入后 sync 应成功");
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -103,18 +99,14 @@ fn data_survives_reopen_after_sync_then_crash() {
         journal
             .append(b"persisted record B")
             .expect("append 应成功");
-        journal
-            .sync()
-            .expect("sync 应成功（数据已 fsync 落盘）");
+        journal.sync().expect("sync 应成功（数据已 fsync 落盘）");
         // journal drop：不再 sync，模拟"sync 后进程崩溃"
     }
 
     // 第二次打开：recovery_scan 应恢复已 sync 的记录
     {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("reopen 应成功");
-        let records = journal
-            .recovery_scan()
-            .expect("recovery_scan 应成功");
+        let records = journal.recovery_scan().expect("recovery_scan 应成功");
         assert_eq!(
             records.len(),
             2,
@@ -146,9 +138,7 @@ fn unsynced_data_may_be_lost_on_crash() {
     // Reopen：未 sync 的数据行为取决于 OS 缓冲。
     {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("reopen 应成功");
-        let records = journal
-            .recovery_scan()
-            .expect("recovery_scan 不应失败");
+        let records = journal.recovery_scan().expect("recovery_scan 不应失败");
         assert!(
             records.len() <= 1,
             "未 sync 的数据最多 1 条（取决于 auto_flush 阈值），实际: {}",
@@ -168,20 +158,14 @@ fn multiple_appends_sync_then_reopen_all_recovered() {
     {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("open 应成功");
         for i in 0..20u8 {
-            journal
-                .append(&[i; 64])
-                .expect("append 应成功");
+            journal.append(&[i; 64]).expect("append 应成功");
         }
-        journal
-            .sync()
-            .expect("sync 应成功");
+        journal.sync().expect("sync 应成功");
     }
 
     {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("reopen 应成功");
-        let records = journal
-            .recovery_scan()
-            .expect("recovery_scan 应成功");
+        let records = journal.recovery_scan().expect("recovery_scan 应成功");
         assert_eq!(
             records.len(),
             20,
@@ -206,8 +190,7 @@ fn sync_post_injection_still_persists_data() {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("open 应成功");
 
         // 注入 sync_post 故障：sync 完成后返回错误
-        fail::cfg("journal_sync_post", "return(error)")
-            .expect("fail::cfg 应成功");
+        fail::cfg("journal_sync_post", "return(error)").expect("fail::cfg 应成功");
 
         journal
             .append(b"will persist despite post-injection")
@@ -226,9 +209,7 @@ fn sync_post_injection_still_persists_data() {
     // Reopen：数据应完整恢复（因为故障注入在 fsync 成功之后）
     {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("reopen 应成功");
-        let records = journal
-            .recovery_scan()
-            .expect("recovery_scan 应成功");
+        let records = journal.recovery_scan().expect("recovery_scan 应成功");
         assert_eq!(
             records.len(),
             1,

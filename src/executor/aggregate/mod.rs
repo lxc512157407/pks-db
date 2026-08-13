@@ -2,12 +2,11 @@
 
 mod aggregate_helpers;
 
-use aggregate_helpers::{
-    GroupedRows, build_grouped_results, compute_agg_value_joined,
-    matches_having,
-};
 #[cfg(feature = "approx-query")]
 use aggregate_helpers::build_approx_results;
+use aggregate_helpers::{
+    GroupedRows, build_grouped_results, compute_agg_value_joined, matches_having,
+};
 
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};

@@ -19,13 +19,13 @@ pub use zone_map::{block_may_match, compute_zone_map};
 
 // 过滤
 pub use filter::{
-    apply_atomic_op, column_value_to_f64, extract_key_range, parse_filter_op, row_matches_filters,
-    simd_cmp_i64, simd_filter_i64, simd_filter_i64_eq, SimdCmp,
+    SimdCmp, apply_atomic_op, column_value_to_f64, extract_key_range, parse_filter_op,
+    row_matches_filters, simd_cmp_i64, simd_filter_i64, simd_filter_i64_eq,
 };
 
 // PAX 持久化 - 写入（write_pax_block 仅供 crate 内部使用）
-pub use pax_io::{flush_table_to_file, flush_table_to_file_with, CompressionAlgo};
 pub(crate) use pax_io::write_pax_block;
+pub use pax_io::{CompressionAlgo, flush_table_to_file, flush_table_to_file_with};
 
 // PAX 持久化 - 块级读取
 pub use pax_io_read::read_pax_block_from_slice;

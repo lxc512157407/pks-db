@@ -38,9 +38,8 @@
 use std::sync::Arc;
 
 use super::transport::{
-    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest,
-    InstallSnapshotResponse, ReplicationTransport, RequestVoteRequest, RequestVoteResponse,
-    TransportError, TransportStats,
+    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest, InstallSnapshotResponse,
+    ReplicationTransport, RequestVoteRequest, RequestVoteResponse, TransportError, TransportStats,
 };
 use super::types::NodeId;
 use parking_lot::Mutex;
@@ -191,12 +190,14 @@ impl FaultyTransport {
         }
 
         // 3. delay 判定
-        if self.config.delay_rate > 0.0 && self.config.delay_ms > 0
-            && rng.next_f64() < self.config.delay_rate {
-                let delay = rng.next_range(self.config.delay_ms) + 1;
-                stats.delayed += 1;
-                return Ok(Some(delay));
-            }
+        if self.config.delay_rate > 0.0
+            && self.config.delay_ms > 0
+            && rng.next_f64() < self.config.delay_rate
+        {
+            let delay = rng.next_range(self.config.delay_ms) + 1;
+            stats.delayed += 1;
+            return Ok(Some(delay));
+        }
 
         Ok(None)
     }
@@ -206,11 +207,7 @@ impl FaultyTransport {
     /// 泛型参数：`rpc` 是闭包，接受 () 返回 `Result<Resp, TransportError>`。
     /// 这里的 `Resp` 必须是 Clone（duplicate 需要）——但 Rust 的 RPC 返回值
     /// 通常 move，我们改为发两次取第一次结果。
-    fn rpc_with_faults<Resp, F>(
-        &self,
-        target: NodeId,
-        rpc: F,
-    ) -> Result<Resp, TransportError>
+    fn rpc_with_faults<Resp, F>(&self, target: NodeId, rpc: F) -> Result<Resp, TransportError>
     where
         F: Fn() -> Result<Resp, TransportError>,
     {
@@ -262,7 +259,9 @@ impl ReplicationTransport for FaultyTransport {
         target: NodeId,
         request: AppendEntriesRequest,
     ) -> Result<AppendEntriesResponse, TransportError> {
-        self.rpc_with_faults(target, || self.inner.append_entries(target, request.clone()))
+        self.rpc_with_faults(target, || {
+            self.inner.append_entries(target, request.clone())
+        })
     }
 
     fn request_vote(
@@ -362,8 +361,12 @@ mod tests {
 
         let mut diff = 0;
         for _ in 0..100 {
-            let r1 = t1.append_entries(NodeId::new(2), dummy_append_entries()).is_ok();
-            let r2 = t2.append_entries(NodeId::new(2), dummy_append_entries()).is_ok();
+            let r1 = t1
+                .append_entries(NodeId::new(2), dummy_append_entries())
+                .is_ok();
+            let r2 = t2
+                .append_entries(NodeId::new(2), dummy_append_entries())
+                .is_ok();
             if r1 != r2 {
                 diff += 1;
             }
@@ -406,7 +409,9 @@ mod tests {
         let n = 1000u32;
         let mut dropped = 0u32;
         for _ in 0..n {
-            if t.append_entries(NodeId::new(2), dummy_append_entries()).is_err() {
+            if t.append_entries(NodeId::new(2), dummy_append_entries())
+                .is_err()
+            {
                 dropped += 1;
             }
         }
@@ -467,7 +472,11 @@ mod tests {
         assert_eq!(fs.total_calls, 200);
         assert_eq!(fs.dropped + fs.succeeded, 200);
         assert!(fs.dropped > 50, "应有不少于 50 次丢包，实际 {}", fs.dropped);
-        assert!(fs.succeeded > 50, "应有不少于 50 次成功，实际 {}", fs.succeeded);
+        assert!(
+            fs.succeeded > 50,
+            "应有不少于 50 次成功，实际 {}",
+            fs.succeeded
+        );
     }
 
     // ── SeededRng 单元测试 ───────────────────────────────────────

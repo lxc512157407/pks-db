@@ -451,10 +451,12 @@ mod fulltext_search_scenario_tests {
         let storage = db.storage();
 
         // 插入多语言文档
-        let languages = [("English", "Hello world"),
+        let languages = [
+            ("English", "Hello world"),
             ("中文", "你好世界"),
             ("日本語", "こんにちは"),
-            ("한국어", "안녕하세요")];
+            ("한국어", "안녕하세요"),
+        ];
 
         for (i, (lang, text)) in languages.iter().enumerate() {
             let mut data_map = HashMap::new();
@@ -486,10 +488,12 @@ mod fulltext_search_scenario_tests {
         let storage = db.storage();
 
         // 插入带标签的文档
-        let tags_list = ["rust,database,storage",
+        let tags_list = [
+            "rust,database,storage",
             "javascript,web,frontend",
             "python,ml,ai",
-            "go,backend,microservices"];
+            "go,backend,microservices",
+        ];
 
         for (i, tags) in tags_list.iter().enumerate() {
             let mut data_map = HashMap::new();

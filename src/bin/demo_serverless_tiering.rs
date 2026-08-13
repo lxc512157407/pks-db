@@ -17,7 +17,6 @@
 //   cargo run --bin demo_serverless_tiering
 // ─────────────────────────────────────────────────────────────────────────────
 
-
 use pks_db::storage::tiered_store::backends::ObjectStoreBlockPersistence;
 use pks_db::storage::tiered_store::{BlockPersistence, WarmBlock};
 
@@ -118,10 +117,7 @@ fn phase_evict_to_cold(
     let cold_handle = cold
         .write_block("events", evict_idx, &block)
         .expect("cold write_block 失败");
-    println!(
-        "   ❄️  写入 cold store → handle_len={}",
-        cold_handle.len()
-    );
+    println!("   ❄️  写入 cold store → handle_len={}", cold_handle.len());
 
     // 3. 从 primary 删除（模拟 eviction）
     primary
@@ -151,7 +147,9 @@ fn phase_promote_from_cold(
     let (block_idx, cold_handle) = &cold_handles[0];
 
     // 1. 尝试从 primary 读取（预期 miss）
-    let miss = primary.read_block("events", *block_idx, cold_handle).expect("read_block 失败");
+    let miss = primary
+        .read_block("events", *block_idx, cold_handle)
+        .expect("read_block 失败");
     println!(
         "   🔍 primary miss: block_idx={} → {:?}",
         block_idx,
@@ -169,14 +167,10 @@ fn phase_promote_from_cold(
     let new_handle = primary
         .write_block("events", block.block_idx, &block)
         .expect("primary write_block 失败");
-    println!(
-        "   🚀 提升到 primary → handle_len={}",
-        new_handle.len()
-    );
+    println!("   🚀 提升到 primary → handle_len={}", new_handle.len());
 
     // 4. 从 cold 删除（可选：已提升的块不再保留冷拷贝）
-    cold
-        .delete_block("events", *block_idx, cold_handle)
+    cold.delete_block("events", *block_idx, cold_handle)
         .expect("cold delete_block 失败");
     println!("   🗑️  从 cold 删除 block_idx={}", block_idx);
 
@@ -188,16 +182,16 @@ fn phase_promote_from_cold(
 }
 
 /// 阶段 4：完整生命周期总结
-fn phase_summary(primary: &(dyn BlockPersistence + Send + Sync), cold: &(dyn BlockPersistence + Send + Sync)) {
+fn phase_summary(
+    primary: &(dyn BlockPersistence + Send + Sync),
+    cold: &(dyn BlockPersistence + Send + Sync),
+) {
     section("阶段 4：Serverless 分层生命周期总结");
 
     println!("\n   🗂️  最终存储分布：");
     let primary_list = primary.list_blocks("events").unwrap_or_default();
     let cold_list = cold.list_blocks("events").unwrap_or_default();
-    println!(
-        "      Primary (Hot/Warm): {} 块",
-        primary_list.len()
-    );
+    println!("      Primary (Hot/Warm): {} 块", primary_list.len());
     for (idx, handle) in &primary_list {
         println!(
             "         block_idx={} handle={}...",
@@ -205,10 +199,7 @@ fn phase_summary(primary: &(dyn BlockPersistence + Send + Sync), cold: &(dyn Blo
             hex::encode(&handle[..8])
         );
     }
-    println!(
-        "      Cold (S3/OSS):      {} 块",
-        cold_list.len()
-    );
+    println!("      Cold (S3/OSS):      {} 块", cold_list.len());
     for (idx, handle) in &cold_list {
         println!(
             "         block_idx={} handle={}...",

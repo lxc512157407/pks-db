@@ -371,11 +371,10 @@ fn filter_eq_and_gt_combination() {
     bloom1.insert("name", "bob", 100);
     ctx.set_block_bloom(0, bloom0);
     ctx.set_block_bloom(1, bloom1);
-    let cond =
-        FilterGroup::eq("name", ColumnValue::Str("alice".into())).and(FilterCondition::Gt {
-            field: "age".into(),
-            value: ColumnValue::I64(5),
-        });
+    let cond = FilterGroup::eq("name", ColumnValue::Str("alice".into())).and(FilterCondition::Gt {
+        field: "age".into(),
+        value: ColumnValue::I64(5),
+    });
     let (cands, _stats) = opt.filter(&cond, &ctx);
     assert_eq!(cands, vec![0]);
 }

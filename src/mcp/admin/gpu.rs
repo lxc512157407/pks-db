@@ -60,7 +60,12 @@ where
 {
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
-        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ));
+        }
     };
 
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
@@ -75,16 +80,37 @@ where
 
     // 通用阈值：distance / bm25 / scan / insert
     // set_gpu_thresholds 签名为 Option 参数，缺省不改
-    let distance = body.get("distance").and_then(|v| v.as_u64()).map(|v| v as usize);
-    let bm25 = body.get("bm25").and_then(|v| v.as_u64()).map(|v| v as usize);
-    let scan = body.get("scan").and_then(|v| v.as_u64()).map(|v| v as usize);
-    let insert = body.get("insert").and_then(|v| v.as_u64()).map(|v| v as usize);
+    let distance = body
+        .get("distance")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+    let bm25 = body
+        .get("bm25")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+    let scan = body
+        .get("scan")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+    let insert = body
+        .get("insert")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
     gpu::set_gpu_thresholds(distance, bm25, scan, insert);
 
     // 密码学阈值：sm2_verify / sm3_hash / sm9_verify
-    let sm2 = body.get("sm2_verify").and_then(|v| v.as_u64()).map(|v| v as usize);
-    let sm3 = body.get("sm3_hash").and_then(|v| v.as_u64()).map(|v| v as usize);
-    let sm9 = body.get("sm9_verify").and_then(|v| v.as_u64()).map(|v| v as usize);
+    let sm2 = body
+        .get("sm2_verify")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+    let sm3 = body
+        .get("sm3_hash")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+    let sm9 = body
+        .get("sm9_verify")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
     gpu::set_crypto_gpu_thresholds(sm2, sm3, sm9);
 
     // 回显更新后的值

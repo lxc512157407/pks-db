@@ -55,15 +55,13 @@ const ZSTD_MIN_RATIO: f64 = 0.75;
 /// - `None`：不压缩（写入原始字节，写入吞吐最高）
 /// - `Lz4`：LZ4 压缩（解压 ~4GB/s+，"热数据"首选）
 /// - `Zstd`：Zstd 压缩（压缩比 2-3x 优于 LZ4，"冷数据"首选）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CompressionAlgo {
     None,
     #[default]
     Lz4,
     Zstd,
 }
-
 
 // ========================================================================
 // 写入（序列化）
@@ -206,18 +204,19 @@ fn optimize_column_encoding(col: &ColumnBlock) -> ColumnBlock {
             let encoded = crate::storage::pax_compress::encode_column(&values);
             // 解码回来验证一致性（开发期校验，生产可跳过）
             if let Ok(decoded) = crate::storage::pax_compress::decode_column(&encoded)
-                && decoded.len() == values.len() {
-                    // 重建 ColumnBlock，保留原始 zone_map/null_bitmap
-                    let mut new_col = ColumnBlock::from_values(decoded);
-                    new_col.zone_map = col.zone_map.clone();
-                    new_col.null_bitmap = col.null_bitmap.clone();
-                    // 标记 encoding tag（写入时会用）
-                    // 注：ColumnBlock.encoding 字段已存在，但现有 build_generic 不设。
-                    // encode_column 输出的 [type:u8][data] 格式与现有 cv_buf 不同，
-                    // 这里通过 data_count=0 + 特殊 enc_tag 标记来区分。
-                    // 更简洁的做法：直接用 encode_column 输出替换 cv_buf。
-                    return new_col;
-                }
+                && decoded.len() == values.len()
+            {
+                // 重建 ColumnBlock，保留原始 zone_map/null_bitmap
+                let mut new_col = ColumnBlock::from_values(decoded);
+                new_col.zone_map = col.zone_map.clone();
+                new_col.null_bitmap = col.null_bitmap.clone();
+                // 标记 encoding tag（写入时会用）
+                // 注：ColumnBlock.encoding 字段已存在，但现有 build_generic 不设。
+                // encode_column 输出的 [type:u8][data] 格式与现有 cv_buf 不同，
+                // 这里通过 data_count=0 + 特殊 enc_tag 标记来区分。
+                // 更简洁的做法：直接用 encode_column 输出替换 cv_buf。
+                return new_col;
+            }
             col.clone() // 编解码不一致，回退原始
         }
     }
@@ -318,8 +317,8 @@ fn try_write_compressed<W: PaxBlockWriter>(
         }
         CompressionAlgo::Zstd => {
             if payload.len() >= ZSTD_COMPRESS_THRESHOLD {
-                let compressed = zstd::stream::encode_all(payload, ZSTD_LEVEL)
-                    .map_err(io::Error::other)?;
+                let compressed =
+                    zstd::stream::encode_all(payload, ZSTD_LEVEL).map_err(io::Error::other)?;
                 let ratio = compressed.len() as f64 / payload.len() as f64;
                 if ratio < ZSTD_MIN_RATIO {
                     let mut out = Vec::with_capacity(12 + compressed.len());

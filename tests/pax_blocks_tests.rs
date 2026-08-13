@@ -14,13 +14,13 @@
 //! 测试策略：每个 pub 方法覆盖正常路径 + 边界 + 错误路径，验证行旋转正确性、
 //! 列越界容错、deleted 过滤、投影裁剪、bloom 构建等不变量。
 
-use std::sync::Arc;
 use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
 use pks_db::storage::pax_backend::PaxBlock;
 use pks_db::storage::pks_backend::CompactValue;
 use pks_db::storage::pks_backend::SmallStr;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// 从字符串构造 SmallStr（测试辅助）
 fn small(s: &str) -> SmallStr {
@@ -103,8 +103,22 @@ fn rotate_from_rows_populates_keys_and_columns() {
     assert!(block.columns[0].zone_map.is_some(), "id 列应有 zone_map");
     // name 列（String）
     assert_eq!(block.columns[1].row_count, 2);
-    assert_eq!(block.columns[1].as_str_buffer().unwrap().get_str(0).unwrap(), "alice");
-    assert_eq!(block.columns[1].as_str_buffer().unwrap().get_str(1).unwrap(), "bob");
+    assert_eq!(
+        block.columns[1]
+            .as_str_buffer()
+            .unwrap()
+            .get_str(0)
+            .unwrap(),
+        "alice"
+    );
+    assert_eq!(
+        block.columns[1]
+            .as_str_buffer()
+            .unwrap()
+            .get_str(1)
+            .unwrap(),
+        "bob"
+    );
     assert!(block.columns[1].zone_map.is_some(), "name 列应有 zone_map");
     // bloom 应被构建（至少 1 个 String 列）
     assert!(block.bloom.is_some(), "rotate 后 bloom 应为 Some");
@@ -127,7 +141,14 @@ fn rotate_from_rows_missing_field_becomes_null() {
     assert_eq!(block.columns[0].null_bitmap, vec![false, true]);
     // 列 b：第 0 行 Null，第 1 行 String("x")
     assert!(block.columns[1].null_bitmap[0]);
-    assert_eq!(block.columns[1].as_str_buffer().unwrap().get_str(1).unwrap(), "x");
+    assert_eq!(
+        block.columns[1]
+            .as_str_buffer()
+            .unwrap()
+            .get_str(1)
+            .unwrap(),
+        "x"
+    );
     assert_eq!(block.columns[1].null_bitmap, vec![true, false]);
 }
 
@@ -348,8 +369,12 @@ fn get_row_valid_offset_returns_some() {
     let names = fields(&["id", "name"]);
     let block = PaxBlock::rotate_from_rows(&rows, &names);
 
-    let r0 = block.get_row(0, &Arc::new(names.clone())).expect("offset 0 应返回 Some");
-    let r1 = block.get_row(1, &Arc::new(names.clone())).expect("offset 1 应返回 Some");
+    let r0 = block
+        .get_row(0, &Arc::new(names.clone()))
+        .expect("offset 0 应返回 Some");
+    let r1 = block
+        .get_row(1, &Arc::new(names.clone()))
+        .expect("offset 1 应返回 Some");
 
     assert_eq!(r0.key, 100);
     assert_eq!(r0.values[0], CompactValue::I64(100));
@@ -371,7 +396,9 @@ fn get_row_offset_out_of_range_returns_none() {
         "offset == row_count 应为 None"
     );
     assert!(
-        block.get_row(usize::MAX, &Arc::new(names.clone())).is_none(),
+        block
+            .get_row(usize::MAX, &Arc::new(names.clone()))
+            .is_none(),
         "极大 offset 应为 None"
     );
 }
@@ -402,7 +429,9 @@ fn get_row_extra_fields_become_null() {
     let block = PaxBlock::rotate_from_rows(&rows, &names);
     let extra = fields(&["a", "b", "c"]);
 
-    let r = block.get_row(0, &Arc::new(extra.clone())).expect("应返回 Some");
+    let r = block
+        .get_row(0, &Arc::new(extra.clone()))
+        .expect("应返回 Some");
     assert_eq!(r.values.len(), 3);
     assert_eq!(r.values[0], CompactValue::I64(42));
     assert_eq!(r.values[1], CompactValue::Null);

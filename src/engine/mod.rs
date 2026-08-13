@@ -87,7 +87,8 @@ pub struct PksDb {
     pub(crate) cluster_scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>>,
     /// Phase 3: 无状态计算节点（存算分离模式下持有，build 后可 start/stop）
     #[cfg(feature = "distributed")]
-    pub(crate) compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>>,
+    pub(crate) compute_node:
+        Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>>,
     /// 统一钩子注册中心（PksHook）。入口层共享实例——HTTP/mcp（访问记录②）
     /// 和分布式层（③闸门/④WAL/节点）都经此触发。None = 走旧路径（兼容）。
     pub(crate) hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
@@ -99,11 +100,21 @@ impl PksDb {
         registry: Arc<PluginRegistry>,
         persist_dir: Option<std::path::PathBuf>,
         audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
-        #[cfg(feature = "distributed")] shared_wal: Option<Arc<dyn crate::distributed::shared_wal::SharedWal>>,
-        #[cfg(feature = "distributed")] cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
-        #[cfg(feature = "distributed")] cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
-        #[cfg(feature = "distributed")] cluster_scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>>,
-        #[cfg(feature = "distributed")] compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>>,
+        #[cfg(feature = "distributed")] shared_wal: Option<
+            Arc<dyn crate::distributed::shared_wal::SharedWal>,
+        >,
+        #[cfg(feature = "distributed")] cxl_pool: Option<
+            Arc<crate::distributed::cxl_memory::CxlMemoryPool>,
+        >,
+        #[cfg(feature = "distributed")] cdc_manager: Option<
+            Arc<crate::distributed::cdc::DistributedCdcManager>,
+        >,
+        #[cfg(feature = "distributed")] cluster_scaler: Option<
+            Arc<crate::distributed::scaler::ClusterScaler>,
+        >,
+        #[cfg(feature = "distributed")] compute_node: Option<
+            Arc<crate::distributed::stateless_compute::StatelessComputeNode>,
+        >,
         role_registry: Option<Arc<crate::auth::rbac::RoleRegistry>>,
         hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
     ) -> PksResult<Self> {
@@ -120,7 +131,9 @@ impl PksDb {
             .downcast_ref::<crate::storage::bitcask_backend::open::BitcaskBackend>()
             .map(|bb| {
                 let bitcask_metas = bb.engine.regions.region_metas();
-                Arc::new(crate::storage::region::RegionManager::from_bitcask_metas(bitcask_metas))
+                Arc::new(crate::storage::region::RegionManager::from_bitcask_metas(
+                    bitcask_metas,
+                ))
             });
         // F6: 创建唯一的实例级 CacheManager，同时注入 executor 与 PksDb，
         // 确保主执行器与衍生执行器（async/backup/restore）共享同一份结果缓存。
@@ -161,7 +174,9 @@ impl PksDb {
                 .with_table_generations(Arc::clone(&table_generations))
                 .with_saga_journal_dir_opt(persist_dir.clone())
                 // Plan 23 S23.1：注入 RBAC 授权器（fail-closed 默认，仅超管理员放行）
-                .with_authorizer(Arc::new(crate::auth::rbac::RbacAuthorizer::new(role_registry.unwrap_or_else(|| Arc::new(crate::auth::RoleRegistry::default()))))),
+                .with_authorizer(Arc::new(crate::auth::rbac::RbacAuthorizer::new(
+                    role_registry.unwrap_or_else(|| Arc::new(crate::auth::RoleRegistry::default())),
+                ))),
         );
         Ok(Self {
             storage,
@@ -219,7 +234,9 @@ impl PksDb {
     ///
     /// build 后需手动调 `.start()` 才会增量重放 SharedWal 预热缓存（若有 local_cache）。
     #[cfg(feature = "distributed")]
-    pub fn compute_node(&self) -> Option<&Arc<crate::distributed::stateless_compute::StatelessComputeNode>> {
+    pub fn compute_node(
+        &self,
+    ) -> Option<&Arc<crate::distributed::stateless_compute::StatelessComputeNode>> {
         self.compute_node.as_ref()
     }
 
@@ -235,7 +252,9 @@ impl PksDb {
     /// 需分布式模式 + 注入 rpc_client（builder.with_rpc_client）。
     #[cfg(feature = "distributed")]
     pub fn split_shards(&self, tables: &[String]) -> crate::error::PksResult<()> {
-        let rt = self.distributed.as_ref()
+        let rt = self
+            .distributed
+            .as_ref()
             .ok_or_else(|| crate::error::PksError::Internal("split_shards 需分布式模式".into()))?;
         rt.split_shards(tables)?;
         Ok(())
@@ -243,9 +262,14 @@ impl PksDb {
 
     /// 手动触发重平衡到指定 shard 数。
     #[cfg(feature = "distributed")]
-    pub fn rebalance_shards(&self, target_count: u32, tables: &[String]) -> crate::error::PksResult<()> {
-        let rt = self.distributed.as_ref()
-            .ok_or_else(|| crate::error::PksError::Internal("rebalance_shards 需分布式模式".into()))?;
+    pub fn rebalance_shards(
+        &self,
+        target_count: u32,
+        tables: &[String],
+    ) -> crate::error::PksResult<()> {
+        let rt = self.distributed.as_ref().ok_or_else(|| {
+            crate::error::PksError::Internal("rebalance_shards 需分布式模式".into())
+        })?;
         rt.rebalance_shards(target_count, tables)?;
         Ok(())
     }
@@ -253,7 +277,9 @@ impl PksDb {
     /// 手动触发分片合并（shard_count 减半）。需 shard_count >= 2。
     #[cfg(feature = "distributed")]
     pub fn merge_shards(&self, tables: &[String]) -> crate::error::PksResult<()> {
-        let rt = self.distributed.as_ref()
+        let rt = self
+            .distributed
+            .as_ref()
             .ok_or_else(|| crate::error::PksError::Internal("merge_shards 需分布式模式".into()))?;
         rt.merge_shards(tables)?;
         Ok(())
@@ -287,8 +313,13 @@ impl PksDb {
     ///
     /// 返回 `LocalCdcStream`，调用方通过 `pull(since_lsn)` 获取变更集。
     #[cfg(feature = "distributed")]
-    pub fn cdc_stream(&self, consumer_id: impl Into<String>) -> Option<Arc<dyn crate::distributed::cdc::CdcStream + Send + Sync>> {
-        self.cdc_manager.as_ref().map(|mgr| mgr.create_stream(consumer_id))
+    pub fn cdc_stream(
+        &self,
+        consumer_id: impl Into<String>,
+    ) -> Option<Arc<dyn crate::distributed::cdc::CdcStream + Send + Sync>> {
+        self.cdc_manager
+            .as_ref()
+            .map(|mgr| mgr.create_stream(consumer_id))
     }
 
     /// D9：接线 CDC 跨节点事件流——为 CDC 管理器注册集群所有 peer 节点的远程观察者。
@@ -367,16 +398,18 @@ impl PksDb {
                     operation: crate::protocol::DsqpOperation::Select,
                     table: e.table_name.clone(),
                     ..Default::default()
-                }) {
-                    let table_max = r
-                        .data
-                        .iter()
-                        .filter_map(|v| v.get("id").and_then(|x| x.as_i64()))
-                        .map(|i| i as u64)
-                        .max()
-                        .unwrap_or(0);
-                    self.executor.recover_auto_id_for_table(&e.table_name, table_max);
-                }
+                })
+            {
+                let table_max = r
+                    .data
+                    .iter()
+                    .filter_map(|v| v.get("id").and_then(|x| x.as_i64()))
+                    .map(|i| i as u64)
+                    .max()
+                    .unwrap_or(0);
+                self.executor
+                    .recover_auto_id_for_table(&e.table_name, table_max);
+            }
         }
         // 如果文件不存在，用扫描结果持久化 per-table auto_id（下次启动走快路径）
         if !auto_id_loaded {
@@ -417,10 +450,7 @@ impl PksDb {
         // 破坏 storage 层"空 field_names → 保留全部 HashMap 列"的兜底分支。
         // 详见 executor::uid。
         let mut entity = entity;
-        let has_user_fields = entity
-            .fields
-            .iter()
-            .any(|f| !f.name.starts_with("_pks_"));
+        let has_user_fields = entity.fields.iter().any(|f| !f.name.starts_with("_pks_"));
         if has_user_fields && !crate::executor::uid::entity_has_uid_field(&entity.fields) {
             entity.fields.push(crate::entity::field::FieldDef {
                 name: crate::executor::uid::UID_FIELD.into(),
@@ -551,7 +581,10 @@ impl PksDb {
                 let entity = match t.as_str() {
                     "__audit_log" => crate::protocol::audit_table::audit_log_entity_def(),
                     other => {
-                        tracing::warn!(table = other, "clear_all_schemas: 未知不可变系统表，跳过重建");
+                        tracing::warn!(
+                            table = other,
+                            "clear_all_schemas: 未知不可变系统表，跳过重建"
+                        );
                         continue;
                     }
                 };
@@ -559,11 +592,7 @@ impl PksDb {
                 if let Err(e) = storage.create_table(&entity) {
                     tracing::error!(error = %e, table = %t, "clear_all_schemas: 重建不可变系统表失败");
                 }
-                crate::entity::register_entity(
-                    &self.entity_graph,
-                    &self.relation_graph,
-                    entity,
-                );
+                crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity);
             }
         }
         self.executor.clear_plan_cache();
@@ -610,7 +639,9 @@ impl PksDb {
         limit: usize,
         table_filter: Option<&str>,
     ) -> Vec<crate::protocol::audit_log::AuditEntry> {
-        self.executor.audit_manager.query_audit_log(limit, table_filter)
+        self.executor
+            .audit_manager
+            .query_audit_log(limit, table_filter)
     }
 
     /// 审计日志总条数（= `__audit_log` 表行数）。
@@ -626,9 +657,7 @@ impl PksDb {
 
     /// 诊断用：直接访问 entity_graph（仅供测试/运维排查）。
     #[doc(hidden)]
-    pub fn entity_graph_handle(
-        &self,
-    ) -> &Arc<dashmap::DashMap<String, crate::entity::EntityDef>> {
+    pub fn entity_graph_handle(&self) -> &Arc<dashmap::DashMap<String, crate::entity::EntityDef>> {
         &self.entity_graph
     }
 

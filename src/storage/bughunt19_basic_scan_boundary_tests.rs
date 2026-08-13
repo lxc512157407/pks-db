@@ -62,11 +62,7 @@ fn bug_19_1304_ensure_namespace_unicode() {
     /// 测试目标：验证系统对 Unicode 表名的处理能力
     let backend = create_test_backend();
 
-    let unicode_tables = vec![
-        "表名",
-        "テーブル名",
-        "😀🚀💫",
-    ];
+    let unicode_tables = vec!["表名", "テーブル名", "😀🚀💫"];
 
     for table in unicode_tables {
         let result = backend.ensure_namespace(table);
@@ -122,12 +118,7 @@ fn bug_19_1308_ensure_namespace_with_whitespace() {
     /// 测试目标：验证系统对空白字符的处理能力
     let backend = create_test_backend();
 
-    let whitespace_tables = vec![
-        "table name",
-        "table\tname",
-        "table\nname",
-        "  table  ",
-    ];
+    let whitespace_tables = vec!["table name", "table\tname", "table\nname", "  table  "];
 
     for table in whitespace_tables {
         let result = backend.ensure_namespace(table);
@@ -142,12 +133,7 @@ fn bug_19_1309_ensure_namespace_case_sensitivity() {
     /// 测试目标：验证系统对大小写的处理能力
     let backend = create_test_backend();
 
-    let case_tables = vec![
-        "TableName",
-        "tablename",
-        "TABLENAME",
-        "TaBLeNaME",
-    ];
+    let case_tables = vec!["TableName", "tablename", "TABLENAME", "TaBLeNaME"];
 
     for table in case_tables {
         let result = backend.ensure_namespace(table);
@@ -162,12 +148,7 @@ fn bug_19_1310_ensure_namespace_with_dots() {
     /// 测试目标：验证系统对包含点的表名的处理能力
     let backend = create_test_backend();
 
-    let dot_tables = vec![
-        "table.name",
-        ".table",
-        "table.",
-        "..",
-    ];
+    let dot_tables = vec!["table.name", ".table", "table.", ".."];
 
     for table in dot_tables {
         let result = backend.ensure_namespace(table);
@@ -366,12 +347,7 @@ fn bug_19_1324_ensure_namespace_with_backslash() {
     /// 测试目标：验证系统对反斜杠的处理能力
     let backend = create_test_backend();
 
-    let backslash_tables = vec![
-        "table\\name",
-        "table\\\\name",
-        "\\table",
-        "table\\",
-    ];
+    let backslash_tables = vec!["table\\name", "table\\\\name", "\\table", "table\\"];
 
     for table in backslash_tables {
         let result = backend.ensure_namespace(table);
@@ -407,12 +383,7 @@ fn bug_19_1326_ensure_namespace_with_brackets() {
     /// 测试目标：验证系统对括号的处理能力
     let backend = create_test_backend();
 
-    let bracket_tables = vec![
-        "table[name]",
-        "table(name)",
-        "table{value}",
-        "[table]",
-    ];
+    let bracket_tables = vec!["table[name]", "table(name)", "table{value}", "[table]"];
 
     for table in bracket_tables {
         let result = backend.ensure_namespace(table);

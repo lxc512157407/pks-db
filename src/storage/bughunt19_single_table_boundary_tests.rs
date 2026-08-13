@@ -23,8 +23,8 @@
 // 原断言 is_ok() || is_err() 恒真，不验证任何行为；改为断言 is_err()。
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, SortDirection, Pagination, DsqpOperation};
-use serde_json::{json, Value};
+use crate::protocol::{DsqpOperation, DsqpRequest, Pagination, SortDirection};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 创建测试用的数据库
@@ -48,12 +48,16 @@ fn bug_19_101_empty_table_with_or() {
     let mut req = create_base_request();
 
     // 在不存在的表上执行 $or 查询
-    req.filters.insert("$or".to_string(), json!([{"age": 25}, {"age": 30}]));
+    req.filters
+        .insert("$or".to_string(), json!([{"age": 25}, {"age": 30}]));
 
     let result = db.execute(&req);
 
     // 不应该 panic
-    assert!(result.is_err(), "Should handle $or on empty table gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle $or on empty table gracefully"
+    );
 }
 
 #[test]
@@ -64,12 +68,16 @@ fn bug_19_102_all_rows_excluded_by_not() {
     let mut req = create_base_request();
 
     // $not 条件匹配所有行
-    req.filters.insert("$not".to_string(), json!({"age": {"$exists": true}}));
+    req.filters
+        .insert("$not".to_string(), json!({"age": {"$exists": true}}));
 
     let result = db.execute(&req);
 
     // 不应该 panic
-    assert!(result.is_err(), "Should handle all-excluding $not gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle all-excluding $not gracefully"
+    );
     // 注：原测试在 Ok 分支校验 data 为空；修复后 result 必为 Err（表不存在），该分支不可达。
 }
 
@@ -81,12 +89,16 @@ fn bug_19_103_all_rows_excluded_by_nor() {
     let mut req = create_base_request();
 
     // $nor 条件匹配所有行
-    req.filters.insert("$nor".to_string(), json!([{"age": 25}, {"age": 30}]));
+    req.filters
+        .insert("$nor".to_string(), json!([{"age": 25}, {"age": 30}]));
 
     let result = db.execute(&req);
 
     // 不应该 panic
-    assert!(result.is_err(), "Should handle all-excluding $nor gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle all-excluding $nor gracefully"
+    );
 }
 
 #[test]
@@ -113,7 +125,8 @@ fn bug_19_105_malformed_and_conditions() {
     let mut req = create_base_request();
 
     // 格式错误的 $and 条件
-    req.filters.insert("$and".to_string(), json!("not an array"));
+    req.filters
+        .insert("$and".to_string(), json!("not an array"));
 
     let result = db.execute(&req);
 
@@ -129,12 +142,16 @@ fn bug_19_106_duplicate_or_conditions() {
     let mut req = create_base_request();
 
     // 重复的 $or 条件
-    req.filters.insert("$or".to_string(), json!([{"age": 25}, {"age": 25}]));
+    req.filters
+        .insert("$or".to_string(), json!([{"age": 25}, {"age": 25}]));
 
     let result = db.execute(&req);
 
     // 重复条件不应该导致重复行
-    assert!(result.is_err(), "Should handle duplicate $or conditions gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle duplicate $or conditions gracefully"
+    );
 }
 
 #[test]
@@ -151,7 +168,10 @@ fn bug_19_107_conflicting_not_and_conditions() {
     let result = db.execute(&req);
 
     // 冲突条件应该返回空结果
-    assert!(result.is_err(), "Should handle conflicting $not/$and gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle conflicting $not/$and gracefully"
+    );
 }
 
 #[test]
@@ -170,7 +190,10 @@ fn bug_19_108_special_value_sorting() {
     let result = db.execute(&req);
 
     // 特殊值排序不应该 panic
-    assert!(result.is_err(), "Should handle special value sorting gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle special value sorting gracefully"
+    );
 }
 
 #[test]
@@ -189,7 +212,10 @@ fn bug_19_109_missing_field_sorting() {
     let result = db.execute(&req);
 
     // 缺失字段排序不应该 panic
-    assert!(result.is_err(), "Should handle missing field sorting gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle missing field sorting gracefully"
+    );
 }
 
 #[test]
@@ -208,7 +234,10 @@ fn bug_19_110_mixed_type_field_sorting() {
     let result = db.execute(&req);
 
     // 混合类型排序不应该 panic
-    assert!(result.is_err(), "Should handle mixed type field sorting gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle mixed type field sorting gracefully"
+    );
 }
 
 #[test]
@@ -245,7 +274,10 @@ fn bug_19_112_pagination_offset_beyond_data() {
     let result = db.execute(&req);
 
     // offset 超出不应该 panic
-    assert!(result.is_err(), "Should handle offset beyond data gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle offset beyond data gracefully"
+    );
     // 注：原测试在 Ok 分支校验 data 行数上限；修复后 result 必为 Err（表不存在），该分支不可达。
 }
 
@@ -257,9 +289,7 @@ fn bug_19_113_massive_or_conditions() {
     let mut req = create_base_request();
 
     // 创建 1000 个 $or 条件
-    let or_conditions: Vec<Value> = (0..1000)
-        .map(|i| json!({"id": i}))
-        .collect();
+    let or_conditions: Vec<Value> = (0..1000).map(|i| json!({"id": i})).collect();
 
     req.filters.insert("$or".to_string(), json!(or_conditions));
 
@@ -277,11 +307,10 @@ fn bug_19_114_massive_and_conditions() {
     let mut req = create_base_request();
 
     // 创建 1000 个 $and 条件
-    let and_conditions: Vec<Value> = (0..1000)
-        .map(|i| json!({"id": i}))
-        .collect();
+    let and_conditions: Vec<Value> = (0..1000).map(|i| json!({"id": i})).collect();
 
-    req.filters.insert("$and".to_string(), json!(and_conditions));
+    req.filters
+        .insert("$and".to_string(), json!(and_conditions));
 
     let result = db.execute(&req);
 
@@ -297,11 +326,10 @@ fn bug_19_115_massive_nor_conditions() {
     let mut req = create_base_request();
 
     // 创建 1000 个 $nor 条件
-    let nor_conditions: Vec<Value> = (0..1000)
-        .map(|i| json!({"id": i}))
-        .collect();
+    let nor_conditions: Vec<Value> = (0..1000).map(|i| json!({"id": i})).collect();
 
-    req.filters.insert("$nor".to_string(), json!(nor_conditions));
+    req.filters
+        .insert("$nor".to_string(), json!(nor_conditions));
 
     let result = db.execute(&req);
 
@@ -322,7 +350,10 @@ fn bug_19_116_empty_fields_projection() {
     let result = db.execute(&req);
 
     // 空字段不应该 panic
-    assert!(result.is_err(), "Should handle empty fields projection gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle empty fields projection gracefully"
+    );
 }
 
 #[test]
@@ -333,9 +364,7 @@ fn bug_19_117_massive_fields_projection() {
     let mut req = create_base_request();
 
     // 创建 1000 个字段
-    let fields: Vec<String> = (0..1000)
-        .map(|i| format!("field_{}", i))
-        .collect();
+    let fields: Vec<String> = (0..1000).map(|i| format!("field_{}", i)).collect();
 
     req.fields.insert("users".to_string(), fields);
 
@@ -353,16 +382,22 @@ fn bug_19_118_special_characters_in_field_names() {
     let mut req = create_base_request();
 
     // 特殊字符字段名
-    req.fields.insert("users".to_string(), vec![
-        "field;DROP TABLE--".to_string(),
-        "field' OR '1'='1".to_string(),
-        "field\" OR \"1\"=\"1".to_string(),
-    ]);
+    req.fields.insert(
+        "users".to_string(),
+        vec![
+            "field;DROP TABLE--".to_string(),
+            "field' OR '1'='1".to_string(),
+            "field\" OR \"1\"=\"1".to_string(),
+        ],
+    );
 
     let result = db.execute(&req);
 
     // 特殊字符字段名不应该导致 SQL 注入或 panic
-    assert!(result.is_err(), "Should handle special characters in field names safely");
+    assert!(
+        result.is_err(),
+        "Should handle special characters in field names safely"
+    );
 }
 
 #[test]
@@ -373,16 +408,22 @@ fn bug_19_119_unicode_in_field_names() {
     let mut req = create_base_request();
 
     // Unicode 字段名
-    req.fields.insert("users".to_string(), vec![
-        "字段名".to_string(),
-        "Фамилия".to_string(),
-        "名前".to_string(),
-    ]);
+    req.fields.insert(
+        "users".to_string(),
+        vec![
+            "字段名".to_string(),
+            "Фамилия".to_string(),
+            "名前".to_string(),
+        ],
+    );
 
     let result = db.execute(&req);
 
     // Unicode 字段名不应该 panic
-    assert!(result.is_err(), "Should handle Unicode in field names gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle Unicode in field names gracefully"
+    );
 }
 
 #[test]
@@ -394,12 +435,16 @@ fn bug_19_120_very_long_field_names() {
 
     // 超长字段名
     let long_field_name = "a".repeat(10000);
-    req.fields.insert("users".to_string(), vec![long_field_name]);
+    req.fields
+        .insert("users".to_string(), vec![long_field_name]);
 
     let result = db.execute(&req);
 
     // 超长字段名不应该 panic
-    assert!(result.is_err(), "Should handle very long field names gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle very long field names gracefully"
+    );
 }
 
 #[test]
@@ -410,17 +455,23 @@ fn bug_19_121_duplicate_field_names() {
     let mut req = create_base_request();
 
     // 重复字段名
-    req.fields.insert("users".to_string(), vec![
-        "name".to_string(),
-        "age".to_string(),
-        "name".to_string(),  // 重复
-        "age".to_string(),  // 重复
-    ]);
+    req.fields.insert(
+        "users".to_string(),
+        vec![
+            "name".to_string(),
+            "age".to_string(),
+            "name".to_string(), // 重复
+            "age".to_string(),  // 重复
+        ],
+    );
 
     let result = db.execute(&req);
 
     // 重复字段名不应该 panic
-    assert!(result.is_err(), "Should handle duplicate field names gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle duplicate field names gracefully"
+    );
 }
 
 #[test]
@@ -439,7 +490,10 @@ fn bug_19_122_all_compound_conditions() {
     let result = db.execute(&req);
 
     // 所有条件同时存在不应该 panic
-    assert!(result.is_err(), "Should handle all compound conditions gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle all compound conditions gracefully"
+    );
 }
 
 #[test]
@@ -450,15 +504,21 @@ fn bug_19_123_nested_or_conditions() {
     let mut req = create_base_request();
 
     // 嵌套的 $or 条件
-    req.filters.insert("$or".to_string(), json!([
-        {"$or": [{"age": 25}, {"age": 30}]},
-        {"$and": [{"name": "Alice"}, {"age": 35}]}
-    ]));
+    req.filters.insert(
+        "$or".to_string(),
+        json!([
+            {"$or": [{"age": 25}, {"age": 30}]},
+            {"$and": [{"name": "Alice"}, {"age": 35}]}
+        ]),
+    );
 
     let result = db.execute(&req);
 
     // 嵌套条件不应该 panic
-    assert!(result.is_err(), "Should handle nested compound conditions gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle nested compound conditions gracefully"
+    );
 }
 
 #[test]
@@ -490,7 +550,10 @@ fn bug_19_125_special_table_name() {
     let result = db.execute(&req);
 
     // 特殊字符不应该导致 SQL 注入或 panic
-    assert!(result.is_err(), "Should handle special characters in table name safely");
+    assert!(
+        result.is_err(),
+        "Should handle special characters in table name safely"
+    );
 }
 
 #[test]
@@ -501,12 +564,16 @@ fn bug_19_126_null_values_in_filters() {
     let mut req = create_base_request();
 
     // null 值过滤条件
-    req.filters.insert("users".to_string(), json!({"age": null}));
+    req.filters
+        .insert("users".to_string(), json!({"age": null}));
 
     let result = db.execute(&req);
 
     // null 值不应该 panic
-    assert!(result.is_err(), "Should handle null values in filters gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle null values in filters gracefully"
+    );
 }
 
 #[test]
@@ -517,12 +584,18 @@ fn bug_19_127_array_values_in_filters() {
     let mut req = create_base_request();
 
     // 数组值过滤条件
-    req.filters.insert("users".to_string(), json!({"tags": ["tag1", "tag2", "tag3"]}));
+    req.filters.insert(
+        "users".to_string(),
+        json!({"tags": ["tag1", "tag2", "tag3"]}),
+    );
 
     let result = db.execute(&req);
 
     // 数组值不应该 panic
-    assert!(result.is_err(), "Should handle array values in filters gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle array values in filters gracefully"
+    );
 }
 
 #[test]
@@ -543,7 +616,10 @@ fn bug_19_128_deeply_nested_filters() {
     let result = db.execute(&req);
 
     // 深度嵌套不应该 panic
-    assert!(result.is_err(), "Should handle deeply nested filters gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle deeply nested filters gracefully"
+    );
 }
 
 #[test]
@@ -572,7 +648,10 @@ fn bug_19_129_order_by_multiple_fields() {
     let result = db.execute(&req);
 
     // 多字段排序不应该 panic
-    assert!(result.is_err(), "Should handle multiple field sorting gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle multiple field sorting gracefully"
+    );
 }
 
 #[test]
@@ -586,7 +665,11 @@ fn bug_19_130_massive_sort_fields() {
     let order_by: Vec<crate::protocol::OrderBy> = (0..100)
         .map(|i| crate::protocol::OrderBy {
             field: format!("field_{}", i),
-            direction: if i % 2 == 0 { SortDirection::Asc } else { SortDirection::Desc },
+            direction: if i % 2 == 0 {
+                SortDirection::Asc
+            } else {
+                SortDirection::Desc
+            },
         })
         .collect();
 
@@ -595,6 +678,8 @@ fn bug_19_130_massive_sort_fields() {
     let result = db.execute(&req);
 
     // 大量排序字段不应该 panic
-    assert!(result.is_err(), "Should handle massive sort fields gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle massive sort fields gracefully"
+    );
 }
-

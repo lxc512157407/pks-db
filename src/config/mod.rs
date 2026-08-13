@@ -8,8 +8,8 @@ use std::path::Path;
 use crate::error::{PksError, PksResult};
 use crate::storage::auto_embed::EmbedGlobalConfig;
 
-pub mod env_override;
 mod cluster;
+pub mod env_override;
 mod hierarchy;
 mod merge;
 mod r#override;

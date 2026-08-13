@@ -144,7 +144,13 @@ mod build_sse_response_tests {
         let server = setup_server();
         let invalid_session = "nonexistent_session";
 
-        let result = build_sse_response("test data", false, &server, invalid_session, &SessionManager::new());
+        let result = build_sse_response(
+            "test data",
+            false,
+            &server,
+            invalid_session,
+            &SessionManager::new(),
+        );
 
         assert!(result.is_ok(), "应返回成功响应");
 

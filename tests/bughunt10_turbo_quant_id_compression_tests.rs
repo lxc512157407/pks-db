@@ -159,7 +159,11 @@ fn compress_decompress_large_ids() {
 fn get_out_of_bounds_returns_zero() {
     let compressed = CompressedIdList::compress(&[10, 20, 30]);
     assert_eq!(compressed.get(100), None, "【边界】越界 get 应返回 None");
-    assert_eq!(compressed.get(3), None, "【边界】恰好等于 len 的 get 应返回 None");
+    assert_eq!(
+        compressed.get(3),
+        None,
+        "【边界】恰好等于 len 的 get 应返回 None"
+    );
 }
 
 #[test]

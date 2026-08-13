@@ -103,11 +103,7 @@ impl PksEngine {
     #[inline]
     pub(crate) fn index_shard_count(&self) -> usize {
         let ws = self.regions.num_write_shards();
-        if ws > 0 {
-            ws
-        } else {
-            1
-        }
+        if ws > 0 { ws } else { 1 }
     }
 
     #[inline]
@@ -251,11 +247,10 @@ impl PksEngine {
 
     pub fn compact(&self) -> EngineResult<()> {
         // 🔴-2: 防止并发 compact 破坏数据
-        let _compact_guard = self.compact_lock.lock().map_err(|_| {
-            EngineError::Io(std::io::Error::other(
-                "compact lock poisoned",
-            ))
-        })?;
+        let _compact_guard = self
+            .compact_lock
+            .lock()
+            .map_err(|_| EngineError::Io(std::io::Error::other("compact lock poisoned")))?;
         self.regions.sync()?;
 
         let all_records = self.regions.recovery_scan()?;

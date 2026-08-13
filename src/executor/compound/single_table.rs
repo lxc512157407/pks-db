@@ -5,8 +5,8 @@
 
 use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
-use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
 use crate::protocol::filter::FilterOp;
+use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
 use crate::storage::pks_backend::Row;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -105,23 +105,25 @@ impl DsqpExecutor {
     /// 应用 $nor：排除满足任一条件组的行（NOR = NOT OR）
     fn apply_compound_nor(rows: &mut Vec<Row>, compound_nor: Option<&Value>, table: &str) {
         if let Some(nor_val) = compound_nor
-            && let Some(items) = nor_val.as_array() {
-                for item in items {
-                    let conditions = Self::parse_compound_conditions(item, table);
-                    rows.retain(|row| !Self::row_matches_conditions(row, &conditions));
-                }
+            && let Some(items) = nor_val.as_array()
+        {
+            for item in items {
+                let conditions = Self::parse_compound_conditions(item, table);
+                rows.retain(|row| !Self::row_matches_conditions(row, &conditions));
             }
+        }
     }
 
     /// 应用 $and：保留同时满足所有条件组的行（交集语义，逐组过滤）
     fn apply_compound_and(rows: &mut Vec<Row>, compound_and: Option<&Value>, table: &str) {
         if let Some(and_val) = compound_and
-            && let Some(items) = and_val.as_array() {
-                for item in items {
-                    let conditions = Self::parse_compound_conditions(item, table);
-                    rows.retain(|row| Self::row_matches_conditions(row, &conditions));
-                }
+            && let Some(items) = and_val.as_array()
+        {
+            for item in items {
+                let conditions = Self::parse_compound_conditions(item, table);
+                rows.retain(|row| Self::row_matches_conditions(row, &conditions));
             }
+        }
     }
 
     /// 应用 $or：并集语义 — 扫描全表，对每个条件组找匹配行，与已有结果取并集
@@ -259,9 +261,10 @@ impl DsqpExecutor {
                 row.iter()
                     .filter(|(k, _)| {
                         if let Some(fl) = field_list
-                            && !fl.iter().any(|f| f.as_str() == *k) {
-                                return false;
-                            }
+                            && !fl.iter().any(|f| f.as_str() == *k)
+                        {
+                            return false;
+                        }
                         true
                     })
                     .filter_map(|(k, v)| {

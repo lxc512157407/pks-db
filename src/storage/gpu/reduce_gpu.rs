@@ -19,11 +19,7 @@ pub enum ReduceOp {
 }
 
 /// GPU reduce 入口（带 CPU 回退）
-pub fn batch_reduce_gpu_or_fallback(
-    ctx: &GpuContext,
-    data: &[f32],
-    op: ReduceOp,
-) -> f32 {
+pub fn batch_reduce_gpu_or_fallback(ctx: &GpuContext, data: &[f32], op: ReduceOp) -> f32 {
     if data.is_empty() {
         return match op {
             ReduceOp::Sum | ReduceOp::Count => 0.0,
@@ -90,7 +86,8 @@ impl GpuContext {
             result_bytes,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
         )?;
-        let scratch_buf = self.create_buffer(scratch_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let scratch_buf =
+            self.create_buffer(scratch_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
 
         self.upload_buffer(data_buf, data)?;
         self.bind_buffer_memory_default(result_buf)?;

@@ -101,10 +101,7 @@ fn insert_then_select_returns_data() {
     let resp = result.unwrap();
     assert_eq!(resp.data.len(), 1, "应有1条记录");
     assert_eq!(resp.data[0].get("id").cloned(), Some(json!(1)));
-    assert_eq!(
-        resp.data[0].get("name").cloned(),
-        Some(json!("Alice"))
-    );
+    assert_eq!(resp.data[0].get("name").cloned(), Some(json!("Alice")));
     assert_eq!(resp.data[0].get("age").cloned(), Some(json!(30)));
 }
 
@@ -143,14 +140,8 @@ fn insert_null_values_preserved() {
     let resp = result.unwrap();
     assert_eq!(resp.data.len(), 1, "应有1条记录");
     // null值应该被保留
-    assert_eq!(
-        resp.data[0].get("name").cloned(),
-        Some(json!(null))
-    );
-    assert_eq!(
-        resp.data[0].get("age").cloned(),
-        Some(json!(null))
-    );
+    assert_eq!(resp.data[0].get("name").cloned(), Some(json!(null)));
+    assert_eq!(resp.data[0].get("age").cloned(), Some(json!(null)));
 }
 
 #[test]
@@ -182,10 +173,7 @@ fn insert_special_characters_preserved() {
     assert!(result.is_ok(), "查询应成功");
 
     let resp = result.unwrap();
-    assert_eq!(
-        resp.data[0].get("name").cloned(),
-        Some(json!(special_name))
-    );
+    assert_eq!(resp.data[0].get("name").cloned(), Some(json!(special_name)));
 }
 
 #[test]
@@ -203,10 +191,7 @@ fn insert_unicode_preserved() {
     assert!(result.is_ok(), "查询应成功");
 
     let resp = result.unwrap();
-    assert_eq!(
-        resp.data[0].get("name").cloned(),
-        Some(json!(unicode_name))
-    );
+    assert_eq!(resp.data[0].get("name").cloned(), Some(json!(unicode_name)));
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -235,10 +220,7 @@ fn update_changes_value() {
 
     let resp = result.unwrap();
     assert_eq!(resp.data.len(), 1, "应有1条记录");
-    assert_eq!(
-        resp.data[0].get("name").cloned(),
-        Some(json!("Bob"))
-    );
+    assert_eq!(resp.data[0].get("name").cloned(), Some(json!("Bob")));
     // age应该保持不变
     assert_eq!(resp.data[0].get("age").cloned(), Some(json!(30)));
 }
@@ -270,10 +252,7 @@ fn update_to_null() {
 
     let result = db.execute(&make_select("test"));
     let resp = result.unwrap();
-    assert_eq!(
-        resp.data[0].get("name").cloned(),
-        Some(json!(null))
-    );
+    assert_eq!(resp.data[0].get("name").cloned(), Some(json!(null)));
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -369,10 +348,7 @@ fn duplicate_primary_key_overwrites() {
     let result = db.execute(&make_select("test"));
     let resp = result.unwrap();
     assert_eq!(resp.data.len(), 1, "应只有1条记录");
-    assert_eq!(
-        resp.data[0].get("name").cloned(),
-        Some(json!("Alice"))
-    );
+    assert_eq!(resp.data[0].get("name").cloned(), Some(json!("Alice")));
     assert_eq!(resp.data[0].get("age").cloned(), Some(json!(30)));
 }
 
@@ -417,10 +393,7 @@ fn insert_overwrite_many_times() {
     let result = db.execute(&make_select("test"));
     let resp = result.unwrap();
     assert_eq!(resp.data.len(), 1, "应只有1条记录（首次插入保留）");
-    assert_eq!(
-        resp.data[0].get("name").cloned(),
-        Some(json!("version_0"))
-    );
+    assert_eq!(resp.data[0].get("name").cloned(), Some(json!("version_0")));
     assert_eq!(resp.data[0].get("age").cloned(), Some(json!(0)));
 }
 

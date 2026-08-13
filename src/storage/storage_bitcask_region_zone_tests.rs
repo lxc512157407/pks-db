@@ -1,6 +1,7 @@
 /// Zone Map 和排序索引测试：KeyZoneMap、FieldRange、FieldZoneMap、SortedFieldIndex
-
-use crate::storage::bitcask::region::{FieldRange, FieldZoneMap, KeyZoneMap, RegionMeta, RegionState, SortedFieldIndex};
+use crate::storage::bitcask::region::{
+    FieldRange, FieldZoneMap, KeyZoneMap, RegionMeta, RegionState, SortedFieldIndex,
+};
 
 // ── KeyZoneMap 测试 ──
 
@@ -35,55 +36,82 @@ fn test_key_zone_map_empty_default() {
 
 #[test]
 fn test_field_range_may_match_exact_overlap() {
-    let fr = FieldRange { min: Some(10.0), max: Some(20.0) };
+    let fr = FieldRange {
+        min: Some(10.0),
+        max: Some(20.0),
+    };
     assert!(fr.may_match(10.0, 20.0));
 }
 
 #[test]
 fn test_field_range_may_match_query_inside_range() {
-    let fr = FieldRange { min: Some(10.0), max: Some(20.0) };
+    let fr = FieldRange {
+        min: Some(10.0),
+        max: Some(20.0),
+    };
     assert!(fr.may_match(12.0, 18.0));
 }
 
 #[test]
 fn test_field_range_may_match_query_overlaps_left() {
-    let fr = FieldRange { min: Some(10.0), max: Some(20.0) };
+    let fr = FieldRange {
+        min: Some(10.0),
+        max: Some(20.0),
+    };
     assert!(fr.may_match(5.0, 15.0));
 }
 
 #[test]
 fn test_field_range_may_match_query_overlaps_right() {
-    let fr = FieldRange { min: Some(10.0), max: Some(20.0) };
+    let fr = FieldRange {
+        min: Some(10.0),
+        max: Some(20.0),
+    };
     assert!(fr.may_match(15.0, 25.0));
 }
 
 #[test]
 fn test_field_range_may_match_query_encloses_range() {
-    let fr = FieldRange { min: Some(10.0), max: Some(20.0) };
+    let fr = FieldRange {
+        min: Some(10.0),
+        max: Some(20.0),
+    };
     assert!(fr.may_match(0.0, 30.0));
 }
 
 #[test]
 fn test_field_range_no_match_below() {
-    let fr = FieldRange { min: Some(10.0), max: Some(20.0) };
+    let fr = FieldRange {
+        min: Some(10.0),
+        max: Some(20.0),
+    };
     assert!(!fr.may_match(0.0, 9.0));
 }
 
 #[test]
 fn test_field_range_no_match_above() {
-    let fr = FieldRange { min: Some(10.0), max: Some(20.0) };
+    let fr = FieldRange {
+        min: Some(10.0),
+        max: Some(20.0),
+    };
     assert!(!fr.may_match(21.0, 30.0));
 }
 
 #[test]
 fn test_field_range_may_match_no_stats() {
-    let fr = FieldRange { min: None, max: None };
+    let fr = FieldRange {
+        min: None,
+        max: None,
+    };
     assert!(fr.may_match(0.0, 100.0));
 }
 
 #[test]
 fn test_field_range_may_match_point_query_at_boundary() {
-    let fr = FieldRange { min: Some(5.0), max: Some(5.0) };
+    let fr = FieldRange {
+        min: Some(5.0),
+        max: Some(5.0),
+    };
     assert!(fr.may_match(5.0, 5.0));
     assert!(!fr.may_match(4.0, 4.0));
     assert!(!fr.may_match(6.0, 6.0));
@@ -99,7 +127,10 @@ fn test_field_range_update_from_none() {
 
 #[test]
 fn test_field_range_update_extends_range() {
-    let mut fr = FieldRange { min: Some(10.0), max: Some(20.0) };
+    let mut fr = FieldRange {
+        min: Some(10.0),
+        max: Some(20.0),
+    };
     fr.update(5.0);
     assert_eq!(fr.min, Some(5.0));
     assert_eq!(fr.max, Some(20.0));
@@ -168,7 +199,13 @@ fn test_field_zone_map_empty_has_no_fields() {
 
 #[test]
 fn test_sorted_field_index_find_range_basic() {
-    let idx = SortedFieldIndex::from_entries(vec![(1.0, 100), (3.0, 200), (5.0, 300), (7.0, 400), (9.0, 500)]);
+    let idx = SortedFieldIndex::from_entries(vec![
+        (1.0, 100),
+        (3.0, 200),
+        (5.0, 300),
+        (7.0, 400),
+        (9.0, 500),
+    ]);
     let result = idx.find_range(3.0, 8.0);
     assert_eq!(result, vec![200, 300, 400]);
 }

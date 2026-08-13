@@ -125,7 +125,9 @@ fn rpc_roundtrip_compute_to_storage() {
         Arc::new(LocalFileBlockPersistence::new(tmp.path()).unwrap());
 
     // 计算节点侧：Remote，经 TestRpc 转发到存储节点
-    let rpc = Arc::new(TestRpc { storage_node_backend: storage_backend });
+    let rpc = Arc::new(TestRpc {
+        storage_node_backend: storage_backend,
+    });
     let compute = RemoteBlockPersistence::new(rpc, NodeId(1));
 
     // write 经 RPC 落到存储节点的 LocalFile
@@ -142,7 +144,9 @@ fn rpc_read_missing_returns_none() {
     let tmp = TempDir::new().unwrap();
     let storage_backend: Arc<dyn BlockPersistence + Send + Sync> =
         Arc::new(LocalFileBlockPersistence::new(tmp.path()).unwrap());
-    let rpc = Arc::new(TestRpc { storage_node_backend: storage_backend });
+    let rpc = Arc::new(TestRpc {
+        storage_node_backend: storage_backend,
+    });
     let compute = RemoteBlockPersistence::new(rpc, NodeId(1));
 
     let empty: Vec<u8> = Vec::new();
@@ -155,7 +159,9 @@ fn rpc_table_isolation() {
     let tmp = TempDir::new().unwrap();
     let storage_backend: Arc<dyn BlockPersistence + Send + Sync> =
         Arc::new(LocalFileBlockPersistence::new(tmp.path()).unwrap());
-    let rpc = Arc::new(TestRpc { storage_node_backend: storage_backend });
+    let rpc = Arc::new(TestRpc {
+        storage_node_backend: storage_backend,
+    });
     let compute = RemoteBlockPersistence::new(rpc, NodeId(1));
 
     let block = sample_block(5);
@@ -163,7 +169,11 @@ fn rpc_table_isolation() {
     // 用 table_a 的 handle 读 table_b → 存储节点 serve_fetch_block 返回空
     assert!(compute.read_block("table_b", 5, &h_a).unwrap().is_none());
     assert_eq!(
-        compute.read_block("table_a", 5, &h_a).unwrap().unwrap().block_idx,
+        compute
+            .read_block("table_a", 5, &h_a)
+            .unwrap()
+            .unwrap()
+            .block_idx,
         5
     );
 }

@@ -154,18 +154,17 @@ pub unsafe extern "C" fn pks_db_execute(
     // 原实现分两阶段锁：第一阶段 get 获取 db 引用后释放锁，第二阶段 get_mut 写入结果；
     // 中间窗口 pks_db_close 可移除 entry，导致第二阶段返回 None、已计算结果被静默丢弃。
     // 修复：整段持有锁，与 pks_db_create_table 同模式。
-    
 
     {
         let mut storage = HANDLE_STORAGE.lock();
         match storage.get_mut(&handle) {
             Some(entry) => {
-                let response = entry.runtime.block_on(
-                    crate::auth::principal_context::scope(
+                let response = entry
+                    .runtime
+                    .block_on(crate::auth::principal_context::scope(
                         Some(Principal::super_admin("ffi-embedded")),
                         async { execute_on_db(entry.db.as_ref(), input) },
-                    ),
-                );
+                    ));
                 entry.result = response;
                 LAST_HANDLE.store(handle, std::sync::atomic::Ordering::SeqCst);
                 entry.result.as_ptr()

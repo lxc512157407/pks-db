@@ -9,7 +9,11 @@ impl BenchSuite {
             .flat_map(|i| {
                 format!(
                     r#"{{"id":{},"name":"user_{}","score":{}.{},"city":"city_{}"}}"#,
-                    i, i, i % 100, i % 1000, i % 1000
+                    i,
+                    i,
+                    i % 100,
+                    i % 1000,
+                    i % 1000
                 )
                 .into_bytes()
             })
@@ -37,7 +41,9 @@ impl BenchSuite {
 
         println!(
             "  [INFO] LZ4: compress={}ms, decompress={}ms, ratio={:.1}%",
-            lz4_time, lz4_decomp_time, lz4_ratio * 100.0
+            lz4_time,
+            lz4_decomp_time,
+            lz4_ratio * 100.0
         );
 
         let snappy_compress_estimate = lz4_time * 2;
@@ -95,7 +101,7 @@ impl BenchSuite {
 
         #[cfg(feature = "gpu")]
         {
-            use pks_db::storage::gpu::{is_gpu_available, GPU_DISTANCE_THRESHOLD};
+            use pks_db::storage::gpu::{GPU_DISTANCE_THRESHOLD, is_gpu_available};
 
             let gpu_available = is_gpu_available();
             if !gpu_available {
@@ -206,7 +212,11 @@ fn bench_l2_distance(
     let l2_time = start.elapsed().as_millis();
     // M29 修复：count 次操作耗时 l2_time ms，ops/s = count / (l2_time/1000) = count*1000/l2_time
     // 标注为 K ops/s 则除以 1000：count / l2_time
-    let l2_ops = if l2_time > 0 { count as f64 / l2_time as f64 } else { 0.0 };
+    let l2_ops = if l2_time > 0 {
+        count as f64 / l2_time as f64
+    } else {
+        0.0
+    };
 
     suite.record(
         "Vector L2 distance (100K x 768dim)",
@@ -231,7 +241,11 @@ fn bench_cosine_distance(
     }
     let cos_time = start.elapsed().as_millis();
     // M29 修复：与 L2 相同的正确计算方式
-    let cos_ops = if cos_time > 0 { count as f64 / cos_time as f64 } else { 0.0 };
+    let cos_ops = if cos_time > 0 {
+        count as f64 / cos_time as f64
+    } else {
+        0.0
+    };
 
     suite.record(
         "Vector Cosine distance (100K x 768dim)",
@@ -292,9 +306,7 @@ fn bench_f64_decode(f64_data: &[u8], count: usize, suite: &mut BenchSuite) {
         &format!("{:.1}M/s (SIMD optimized)", 1000.0 / f64_decode_time as f64),
     );
 
-    println!(
-        "  [INFO] Binary codec: i64 and f64 SIMD optimized decoding"
-    );
+    println!("  [INFO] Binary codec: i64 and f64 SIMD optimized decoding");
 }
 
 // Helper: decode CompactValue bytes and return decoded count

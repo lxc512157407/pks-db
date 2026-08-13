@@ -1,7 +1,7 @@
 use super::error::EngineResult;
 use super::namespace::NamespaceRuntime;
 use crate::storage::bitcask::format;
-use crate::storage::bitcask::vlog::{VLogRef, VLOG_REF_SIZE};
+use crate::storage::bitcask::vlog::{VLOG_REF_SIZE, VLogRef};
 
 impl super::PksEngine {
     /// 解码单条记录并交付 value — `for_each_value_direct` / `for_each_value_at_ptrs` / `for_each_value_in_regions` 共享

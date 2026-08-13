@@ -36,7 +36,6 @@ fn make_table_managers(
         std::collections::HashMap<String, std::sync::Arc<pks_db::storage::region::RegionManager>>,
     >,
 > {
-    
     use std::sync::Arc;
 
     Arc::new(parking_lot::RwLock::new(

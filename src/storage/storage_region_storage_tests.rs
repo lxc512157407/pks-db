@@ -60,15 +60,13 @@ fn test_region_manager_complete_seal() {
     mgr.seal_and_rotate();
 
     // 用 Stripe 统计完成封印
-    let stats = vec![
-        StripeStats {
-            stripe_id: 0,
-            record_count: 1,
-            field_min: HashMap::from([("age".into(), serde_json::json!(25))]),
-            field_max: HashMap::from([("age".into(), serde_json::json!(25))]),
-            field_null_count: HashMap::new(),
-        },
-    ];
+    let stats = vec![StripeStats {
+        stripe_id: 0,
+        record_count: 1,
+        field_min: HashMap::from([("age".into(), serde_json::json!(25))]),
+        field_max: HashMap::from([("age".into(), serde_json::json!(25))]),
+        field_null_count: HashMap::new(),
+    }];
     mgr.complete_seal(0, stats);
 
     let region = mgr.get_region(0).unwrap();
@@ -81,15 +79,13 @@ fn test_zone_map_pruning() {
     let mgr = RegionManager::with_config(100, 64);
 
     // 封印 region 0，age 范围 [20, 40]
-    let stats = vec![
-        StripeStats {
-            stripe_id: 0,
-            record_count: 10,
-            field_min: HashMap::from([("age".into(), serde_json::json!(20))]),
-            field_max: HashMap::from([("age".into(), serde_json::json!(40))]),
-            field_null_count: HashMap::new(),
-        },
-    ];
+    let stats = vec![StripeStats {
+        stripe_id: 0,
+        record_count: 10,
+        field_min: HashMap::from([("age".into(), serde_json::json!(20))]),
+        field_max: HashMap::from([("age".into(), serde_json::json!(40))]),
+        field_null_count: HashMap::new(),
+    }];
 
     // 手动设置：封印 region 0
     mgr.seal_and_rotate(); // 创建 region 1，region 0 → Sealing

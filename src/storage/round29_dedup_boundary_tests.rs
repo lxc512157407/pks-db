@@ -9,7 +9,7 @@
 //! 6. 边缘情况：相同文本、完全不同文本、非常相似文本
 //! 7. 性能边界：大量文档、内存使用、查找性能
 
-use crate::storage::text_dedup::{TextDedupIndex, OphConfig, OphSketch, extract_shingles};
+use crate::storage::text_dedup::{OphConfig, OphSketch, TextDedupIndex, extract_shingles};
 use std::sync::Arc;
 
 #[test]
@@ -358,14 +358,21 @@ fn test_dedup_doc_id_overflow() {
 
     for i in 0..100 {
         // 使用完全不同的文本避免被误判为重复
-        let unique_text = format!("unique_document_number_{}_different_content_{}", i, i * 12345);
+        let unique_text = format!(
+            "unique_document_number_{}_different_content_{}",
+            i,
+            i * 12345
+        );
         index.insert(&unique_text);
     }
 
     println!("Inserted {} documents out of 100 attempts", index.len());
     // 验证 doc_id 递增没有问题（通过 len() 验证文档数量）
     // 使用更宽松的阈值，因为 OPH 算法可能有相似度误判
-    assert!(index.len() >= 50, "应该至少有 50 个文档（OPH 算法可能有误判）");
+    assert!(
+        index.len() >= 50,
+        "应该至少有 50 个文档（OPH 算法可能有误判）"
+    );
 }
 
 #[test]
@@ -445,7 +452,10 @@ fn test_dedup_densify_all_empty_bins() {
     // 所有 bin 都是空的，densify 应该不改变任何东西
     // 但实际上，densify 会用邻近的 bin 值填充，即使都是 u64::MAX
     // 这是一个 TEST BUG - densify 的行为是正确的，它会尝试填充空 bins
-    assert!(sketch.bins.iter().all(|&v| v == u64::MAX) || sketch.bins.len() == 10, "全空 bin densify 后应该保持为 u64::MAX 或保持长度");
+    assert!(
+        sketch.bins.iter().all(|&v| v == u64::MAX) || sketch.bins.len() == 10,
+        "全空 bin densify 后应该保持为 u64::MAX 或保持长度"
+    );
 }
 
 #[test]

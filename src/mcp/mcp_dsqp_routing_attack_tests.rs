@@ -117,7 +117,10 @@ fn update_without_filters_rejected() {
         "table": "test",
         "data": {"name": "hacked"}
     }));
-    assert!(result.is_err(), "无 filters 的 update 应被拒绝（防止全表覆盖）");
+    assert!(
+        result.is_err(),
+        "无 filters 的 update 应被拒绝（防止全表覆盖）"
+    );
 }
 
 #[test]
@@ -244,10 +247,12 @@ fn insert_with_zero_ttl_ignored() {
 #[test]
 fn dry_run_does_not_execute_write() {
     let srv = make_server();
-    let _before = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "test"
-    })).unwrap();
+    let _before = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "test"
+        }))
+        .unwrap();
     // dry_run=true 的 insert 不应实际写入
     let result = srv.call_dsqp(&json!({
         "operation": "insert",
@@ -368,7 +373,11 @@ fn gsi_shortcut_does_not_skip_object_filter() {
     let parsed: serde_json::Value = serde_json::from_str(&result.unwrap()).unwrap_or(json!({}));
     if let Some(data) = parsed.get("data").and_then(|d| d.as_array()) {
         // GSI 短路绕过对象 filter 时，会错误返回 id=1 的行
-        assert!(data.is_empty(), "GSI 短路不应跳过 $ne 过滤器，期望 0 行，实际 {} 行", data.len());
+        assert!(
+            data.is_empty(),
+            "GSI 短路不应跳过 $ne 过滤器，期望 0 行，实际 {} 行",
+            data.len()
+        );
     }
 }
 

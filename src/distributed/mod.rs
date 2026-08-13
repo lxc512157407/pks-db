@@ -35,22 +35,22 @@ pub mod wal_hook;
 
 pub mod background;
 pub mod block_persistence;
+pub mod cdc;
 pub mod compute_cache;
+pub mod cxl_memory;
 pub mod leader_lease;
 pub mod leader_redirect;
+#[cfg(feature = "crypto-gm")]
+pub mod node_auth;
 pub mod raft_log;
 pub mod runtime;
+pub mod scaler;
 pub mod shard_router;
 pub mod shard_split;
 pub mod shared_wal;
-pub mod stateless_compute;
-pub mod scaler;
-pub mod cxl_memory;
-pub mod cdc;
-pub mod two_phase;
 pub mod snapshot;
-#[cfg(feature = "crypto-gm")]
-pub mod node_auth;
+pub mod stateless_compute;
+pub mod two_phase;
 
 #[cfg(feature = "distributed")]
 pub mod proto;
@@ -72,32 +72,32 @@ pub mod grpc_node_client;
 #[cfg(feature = "distributed")]
 pub mod w3c_trace;
 
-pub use hlc::HlcClock;
-pub use election::{ElectionManager, ElectionState, ElectionTimer};
-pub use membership::{MembershipChange, MembershipChangeKind};
-pub use replication::ReplicationCoordinator;
-pub use state_machine::RaftStateMachine;
-pub use transport::ReplicationTransport;
-pub use types::{
-    AckLevel, ClusterConfig, NodeId, NodeRole, RaftLogEntry, ReplicationConfig,
-};
-pub use wal_hook::{NoopReplicationHook, RaftReplicationHook, ReplicatedWal, WalReplicationHook};
-pub use remote_backend::{InMemoryRpc, NodeRpcClient, PassthroughRpc, RemoteShardBackend};
-pub use compute_cache::ComputeNodeCache;
-pub use shard_router::{
-    build_default_shard_map, AffinityGroup, ShardConfig, ShardId, ShardMap, ShardPlacement,
-    ShardRouter, ShardStrategy,
-};
-pub use txn_id::TxnIdGenerator;
-pub use shared_wal::{local_shared_wal, single_node_shared_wal, PalfLogEntry, PalfWal, SharedWal};
-pub use stateless_compute::StatelessComputeNode;
-pub use scaler::{AutoScaleAction, ClusterScaler, ClusterSummary, ComputeNodeDesc, ComputeNodeState};
-pub use cxl_memory::{CxlBlock, CxlMemoryPool, CxlPoolConfig, CxlRegionId, RemoteMemoryBackend};
+pub use block_persistence::SharedWalBlockPersistence;
 pub use cdc::{
     CdcChangeSet, CdcEvent, CdcPosition, CdcProcessor, CdcStream, DistributedCdcManager,
     LocalCdcStream,
 };
-pub use block_persistence::SharedWalBlockPersistence;
+pub use compute_cache::ComputeNodeCache;
+pub use cxl_memory::{CxlBlock, CxlMemoryPool, CxlPoolConfig, CxlRegionId, RemoteMemoryBackend};
+pub use election::{ElectionManager, ElectionState, ElectionTimer};
+pub use hlc::HlcClock;
+pub use membership::{MembershipChange, MembershipChangeKind};
+pub use remote_backend::{InMemoryRpc, NodeRpcClient, PassthroughRpc, RemoteShardBackend};
+pub use replication::ReplicationCoordinator;
+pub use scaler::{
+    AutoScaleAction, ClusterScaler, ClusterSummary, ComputeNodeDesc, ComputeNodeState,
+};
+pub use shard_router::{
+    AffinityGroup, ShardConfig, ShardId, ShardMap, ShardPlacement, ShardRouter, ShardStrategy,
+    build_default_shard_map,
+};
+pub use shared_wal::{PalfLogEntry, PalfWal, SharedWal, local_shared_wal, single_node_shared_wal};
+pub use state_machine::RaftStateMachine;
+pub use stateless_compute::StatelessComputeNode;
+pub use transport::ReplicationTransport;
+pub use txn_id::TxnIdGenerator;
+pub use types::{AckLevel, ClusterConfig, NodeId, NodeRole, RaftLogEntry, ReplicationConfig};
+pub use wal_hook::{NoopReplicationHook, RaftReplicationHook, ReplicatedWal, WalReplicationHook};
 
 #[cfg(test)]
 mod integration_tests;

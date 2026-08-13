@@ -13,14 +13,14 @@ use crate::distributed::hlc::HlcClock;
 use crate::distributed::replication::ReplicationCoordinator;
 use crate::distributed::state_machine::PksDbStateMachine;
 use crate::distributed::transport::{
-    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest,
-    InstallSnapshotResponse, PassthroughTransport, ReplicationTransport, RequestVoteRequest,
-    RequestVoteResponse, TransportError,
+    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest, InstallSnapshotResponse,
+    PassthroughTransport, ReplicationTransport, RequestVoteRequest, RequestVoteResponse,
+    TransportError,
 };
 use crate::distributed::types::{AckLevel, ClusterConfig, NodeAddr, NodeId};
 use crate::error::PksResult;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
-use crate::storage::wal::{WalEntry, WalLsn, TxnId, WalOpType};
+use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
 // ────────────────────────────────────────────────────────────────────────────────
 // DirectTransport：同进程内直接路由到目标节点的 handler
@@ -73,7 +73,8 @@ impl DirectTransport {
 
     /// 恢复节点
     fn recover(&self) {
-        self.failed.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.failed
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -87,7 +88,9 @@ impl ReplicationTransport for DirectTransport {
             return Err(TransportError::Unreachable(self.local_id));
         }
         let handlers = self.handlers.read();
-        let handler = handlers.get(&target).ok_or(TransportError::Unreachable(target))?;
+        let handler = handlers
+            .get(&target)
+            .ok_or(TransportError::Unreachable(target))?;
         match handler(RpcRequest::AppendEntries(request)) {
             RpcResponse::AppendEntries(resp) => Ok(resp),
             _ => Err(TransportError::Other("响应类型不匹配".into())),
@@ -103,7 +106,9 @@ impl ReplicationTransport for DirectTransport {
             return Err(TransportError::Unreachable(self.local_id));
         }
         let handlers = self.handlers.read();
-        let handler = handlers.get(&target).ok_or(TransportError::Unreachable(target))?;
+        let handler = handlers
+            .get(&target)
+            .ok_or(TransportError::Unreachable(target))?;
         match handler(RpcRequest::RequestVote(request)) {
             RpcResponse::RequestVote(resp) => Ok(resp),
             _ => Err(TransportError::Other("响应类型不匹配".into())),
@@ -115,7 +120,10 @@ impl ReplicationTransport for DirectTransport {
         _target: NodeId,
         _request: InstallSnapshotRequest,
     ) -> Result<InstallSnapshotResponse, TransportError> {
-        Ok(InstallSnapshotResponse { shard_id: 0, term: 0 })
+        Ok(InstallSnapshotResponse {
+            shard_id: 0,
+            term: 0,
+        })
     }
 }
 
@@ -124,7 +132,8 @@ impl ReplicationTransport for DirectTransport {
 // ────────────────────────────────────────────────────────────────────────────────
 
 pub(crate) struct TestStorage {
-    data: Mutex<std::collections::HashMap<String, std::collections::HashMap<i64, Vec<CompactValue>>>>,
+    data:
+        Mutex<std::collections::HashMap<String, std::collections::HashMap<i64, Vec<CompactValue>>>>,
 }
 
 impl TestStorage {
@@ -155,12 +164,7 @@ impl StorageBackend for TestStorage {
     fn drop_table(&self, _: &str) -> PksResult<()> {
         Ok(())
     }
-    fn insert_binary(
-        &self,
-        table: &str,
-        key: i64,
-        values: &[CompactValue],
-    ) -> PksResult<()> {
+    fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
         self.data
             .lock()
             .entry(table.to_string())
@@ -174,12 +178,7 @@ impl StorageBackend for TestStorage {
     fn get(&self, _: &str, _: i64) -> PksResult<Option<Arc<Row>>> {
         Ok(None)
     }
-    fn update_binary(
-        &self,
-        table: &str,
-        key: i64,
-        updates: &[CompactValue],
-    ) -> PksResult<()> {
+    fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
         self.insert_binary(table, key, updates)
     }
     fn update(
@@ -250,7 +249,12 @@ impl StorageBackend for TestStorage {
             .unwrap_or_default())
     }
     fn count(&self, table: &str) -> PksResult<u64> {
-        Ok(self.data.lock().get(table).map(|t| t.len() as u64).unwrap_or(0))
+        Ok(self
+            .data
+            .lock()
+            .get(table)
+            .map(|t| t.len() as u64)
+            .unwrap_or(0))
     }
     fn flush(&self) -> PksResult<()> {
         Ok(())
@@ -294,7 +298,9 @@ fn build_three_node_cluster() -> (
     Arc<DirectTransport>,
     Arc<DirectTransport>,
 ) {
-    let handlers = Arc::new(RwLock::new(std::collections::HashMap::<NodeId, NodeHandler>::new()));
+    let handlers = Arc::new(RwLock::new(
+        std::collections::HashMap::<NodeId, NodeHandler>::new(),
+    ));
 
     // 存储
     let s1 = Arc::new(TestStorage::new());
@@ -362,77 +368,87 @@ fn build_three_node_cluster() -> (
 
     // 注册 handler：每个节点的 handler 调用其 coordinator 的 handle_append_entries / handle_request_vote
     let c1_for_handler = c1.clone();
-    handlers.write().insert(NodeId::new(1), Arc::new(move |req| {
-        match req {
-            RpcRequest::AppendEntries(r) => {
-                RpcResponse::AppendEntries(c1_for_handler.handle_append_entries(r))
+    handlers.write().insert(
+        NodeId::new(1),
+        Arc::new(move |req| {
+            match req {
+                RpcRequest::AppendEntries(r) => {
+                    RpcResponse::AppendEntries(c1_for_handler.handle_append_entries(r))
+                }
+                RpcRequest::RequestVote(r) => {
+                    // 简化：直接返回投票（完整版应通过 ElectionManager）
+                    RpcResponse::RequestVote(RequestVoteResponse {
+                        shard_id: 0,
+                        term: r.term,
+                        vote_granted: c1_for_handler.try_vote(
+                            r.candidate_id,
+                            r.term,
+                            r.last_log_index,
+                            r.last_log_term,
+                        ),
+                    })
+                }
+                RpcRequest::InstallSnapshot(_) => {
+                    RpcResponse::InstallSnapshot(InstallSnapshotResponse {
+                        shard_id: 0,
+                        term: 0,
+                    })
+                }
             }
-            RpcRequest::RequestVote(r) => {
-                // 简化：直接返回投票（完整版应通过 ElectionManager）
-                RpcResponse::RequestVote(RequestVoteResponse {
-                    shard_id: 0,
-                    term: r.term,
-                    vote_granted: c1_for_handler.try_vote(
-                        r.candidate_id,
-                        r.term,
-                        r.last_log_index,
-                        r.last_log_term,
-                    ),
-                })
-            }
-            RpcRequest::InstallSnapshot(_) => {
-                RpcResponse::InstallSnapshot(InstallSnapshotResponse { shard_id: 0, term: 0 })
-            }
-        }
-    }));
+        }),
+    );
 
     let c2_for_handler = c2.clone();
-    handlers.write().insert(NodeId::new(2), Arc::new(move |req| {
-        match req {
+    handlers.write().insert(
+        NodeId::new(2),
+        Arc::new(move |req| match req {
             RpcRequest::AppendEntries(r) => {
                 RpcResponse::AppendEntries(c2_for_handler.handle_append_entries(r))
             }
-            RpcRequest::RequestVote(r) => {
-                RpcResponse::RequestVote(RequestVoteResponse {
+            RpcRequest::RequestVote(r) => RpcResponse::RequestVote(RequestVoteResponse {
+                shard_id: 0,
+                term: r.term,
+                vote_granted: c2_for_handler.try_vote(
+                    r.candidate_id,
+                    r.term,
+                    r.last_log_index,
+                    r.last_log_term,
+                ),
+            }),
+            RpcRequest::InstallSnapshot(_) => {
+                RpcResponse::InstallSnapshot(InstallSnapshotResponse {
                     shard_id: 0,
-                    term: r.term,
-                    vote_granted: c2_for_handler.try_vote(
-                        r.candidate_id,
-                        r.term,
-                        r.last_log_index,
-                        r.last_log_term,
-                    ),
+                    term: 0,
                 })
             }
-            RpcRequest::InstallSnapshot(_) => {
-                RpcResponse::InstallSnapshot(InstallSnapshotResponse { shard_id: 0, term: 0 })
-            }
-        }
-    }));
+        }),
+    );
 
     let c3_for_handler = c3.clone();
-    handlers.write().insert(NodeId::new(3), Arc::new(move |req| {
-        match req {
+    handlers.write().insert(
+        NodeId::new(3),
+        Arc::new(move |req| match req {
             RpcRequest::AppendEntries(r) => {
                 RpcResponse::AppendEntries(c3_for_handler.handle_append_entries(r))
             }
-            RpcRequest::RequestVote(r) => {
-                RpcResponse::RequestVote(RequestVoteResponse {
+            RpcRequest::RequestVote(r) => RpcResponse::RequestVote(RequestVoteResponse {
+                shard_id: 0,
+                term: r.term,
+                vote_granted: c3_for_handler.try_vote(
+                    r.candidate_id,
+                    r.term,
+                    r.last_log_index,
+                    r.last_log_term,
+                ),
+            }),
+            RpcRequest::InstallSnapshot(_) => {
+                RpcResponse::InstallSnapshot(InstallSnapshotResponse {
                     shard_id: 0,
-                    term: r.term,
-                    vote_granted: c3_for_handler.try_vote(
-                        r.candidate_id,
-                        r.term,
-                        r.last_log_index,
-                        r.last_log_term,
-                    ),
+                    term: 0,
                 })
             }
-            RpcRequest::InstallSnapshot(_) => {
-                RpcResponse::InstallSnapshot(InstallSnapshotResponse { shard_id: 0, term: 0 })
-            }
-        }
-    }));
+        }),
+    );
 
     (c1, c2, c3, s1, s2, s3, t1, t2, t3)
 }
@@ -450,9 +466,33 @@ fn three_node_majority_replication() {
 
     // Leader 复制一批数据（Majority 级别）
     let entries = vec![
-        WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 1, vec![]),
-        WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 2, vec![]),
-        WalEntry::new(WalLsn(3), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 3, vec![]),
+        WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "users".into(),
+            1,
+            vec![],
+        ),
+        WalEntry::new(
+            WalLsn(2),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "users".into(),
+            2,
+            vec![],
+        ),
+        WalEntry::new(
+            WalLsn(3),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "users".into(),
+            3,
+            vec![],
+        ),
     ];
     let result = c1.replicate_batch(entries, AckLevel::Majority).unwrap();
 
@@ -482,17 +522,26 @@ fn hlc_global_uniqueness_across_nodes() {
     let gen3 = TxnIdGenerator::distributed(hlc3);
 
     // 各生成 100 个 txn_id
-    let ids1: std::collections::HashSet<u64> =
-        (0..100).map(|_| gen1.next_id()).collect();
-    let ids2: std::collections::HashSet<u64> =
-        (0..100).map(|_| gen2.next_id()).collect();
-    let ids3: std::collections::HashSet<u64> =
-        (0..100).map(|_| gen3.next_id()).collect();
+    let ids1: std::collections::HashSet<u64> = (0..100).map(|_| gen1.next_id()).collect();
+    let ids2: std::collections::HashSet<u64> = (0..100).map(|_| gen2.next_id()).collect();
+    let ids3: std::collections::HashSet<u64> = (0..100).map(|_| gen3.next_id()).collect();
 
     // 3 组 ID 不应有交集（node_id 编码保证唯一）
-    assert_eq!(ids1.intersection(&ids2).count(), 0, "Node1 与 Node2 txn_id 重复");
-    assert_eq!(ids2.intersection(&ids3).count(), 0, "Node2 与 Node3 txn_id 重复");
-    assert_eq!(ids1.intersection(&ids3).count(), 0, "Node1 与 Node3 txn_id 重复");
+    assert_eq!(
+        ids1.intersection(&ids2).count(),
+        0,
+        "Node1 与 Node2 txn_id 重复"
+    );
+    assert_eq!(
+        ids2.intersection(&ids3).count(),
+        0,
+        "Node2 与 Node3 txn_id 重复"
+    );
+    assert_eq!(
+        ids1.intersection(&ids3).count(),
+        0,
+        "Node1 与 Node3 txn_id 重复"
+    );
 }
 
 #[test]
@@ -503,7 +552,15 @@ fn leader_election_after_leader_failure() {
     c1.become_leader(1);
 
     // 写入一些数据
-    let entry = WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![]);
+    let entry = WalEntry::new(
+        WalLsn(1),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Insert,
+        "t".into(),
+        1,
+        vec![],
+    );
     c1.replicate_batch(vec![entry], AckLevel::Majority).unwrap();
     // Figure 8 noop 占 index 1 + 1 条数据(index 2) → commit_index=2
     assert_eq!(c1.commit_index(), 2);
@@ -529,15 +586,28 @@ fn leader_election_after_leader_failure() {
 
     // 3 节点 majority = 2
     // Node 1 已故障（transport failed）→ 只有 Node 2(自己) + Node 3 投票 = 2
-    assert!(votes >= 2, "应获得至少 2 票（自己 + Node3），实际: {}", votes);
+    assert!(
+        votes >= 2,
+        "应获得至少 2 票（自己 + Node3），实际: {}",
+        votes
+    );
 
     // Node 2 当选
     c2.become_leader(2);
     assert!(c2.is_leader(), "Node 2 应成为新 Leader");
 
     // Node 2 作为新 Leader 可以继续写入
-    let entry2 = WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![]);
-    c2.replicate_batch(vec![entry2], AckLevel::Majority).unwrap();
+    let entry2 = WalEntry::new(
+        WalLsn(2),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Insert,
+        "t".into(),
+        2,
+        vec![],
+    );
+    c2.replicate_batch(vec![entry2], AckLevel::Majority)
+        .unwrap();
     assert!(c2.commit_index() >= 1, "新 Leader 应能推进 commit_index");
 }
 
@@ -556,7 +626,15 @@ fn network_partition_leader_isolation() {
     c1.become_leader(1);
 
     // Leader 写入数据（Majority 已复制到多数派）
-    let entry = WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 1, vec![]);
+    let entry = WalEntry::new(
+        WalLsn(1),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Insert,
+        "t".into(),
+        1,
+        vec![],
+    );
     c1.replicate_batch(vec![entry], AckLevel::Majority).unwrap();
     // Figure 8 noop 占 index 1 + 1 条数据(index 2) → commit_index=2
     assert_eq!(c1.commit_index(), 2);
@@ -584,33 +662,48 @@ fn network_partition_leader_isolation() {
     assert!(c2.is_leader(), "Node 2 应成为新 Leader");
 
     // 新 Leader 写入一条新数据（分区期间）
-    let entry2 = WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), 2, vec![]);
-    c2.replicate_batch(vec![entry2], AckLevel::Majority).unwrap();
+    let entry2 = WalEntry::new(
+        WalLsn(2),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Insert,
+        "t".into(),
+        2,
+        vec![],
+    );
+    c2.replicate_batch(vec![entry2], AckLevel::Majority)
+        .unwrap();
 
     // ─── 3. 恢复分区：旧 Leader step down ───
     t1.recover();
     // 旧 Leader 收到更高 term（2 > 1）的消息 → step_down_to_follower
     c1.step_down_to_follower(2);
-    assert!(!c1.is_leader(), "恢复分区后，旧 Leader 应 step down 为 Follower");
-    assert_eq!(
-        c1.current_term(),
-        2,
-        "旧 Leader 应更新到新 term=2"
+    assert!(
+        !c1.is_leader(),
+        "恢复分区后，旧 Leader 应 step down 为 Follower"
     );
+    assert_eq!(c1.current_term(), 2, "旧 Leader 应更新到新 term=2");
 
     // ─── 4. 验证数据一致 ───
     // 旧 Leader 视图：key=1（分区前写入，已 committed）
     let leader1_rows = s1.scan("t").unwrap();
-    let leader1_keys: std::collections::HashSet<i64> =
-        leader1_rows.iter().map(|r| r.key).collect();
-    assert!(leader1_keys.contains(&1), "旧 Leader 应保留分区前写入的 key=1");
+    let leader1_keys: std::collections::HashSet<i64> = leader1_rows.iter().map(|r| r.key).collect();
+    assert!(
+        leader1_keys.contains(&1),
+        "旧 Leader 应保留分区前写入的 key=1"
+    );
 
     // 新 Leader 视图：key=1（复制过来的）+ key=2（分区期间写入）
     let leader2_rows = s2.scan("t").unwrap();
-    let leader2_keys: std::collections::HashSet<i64> =
-        leader2_rows.iter().map(|r| r.key).collect();
-    assert!(leader2_keys.contains(&1), "新 Leader 应有 key=1（旧 Leader 复制过来的）");
-    assert!(leader2_keys.contains(&2), "新 Leader 应有 key=2（分区期间写入）");
+    let leader2_keys: std::collections::HashSet<i64> = leader2_rows.iter().map(|r| r.key).collect();
+    assert!(
+        leader2_keys.contains(&1),
+        "新 Leader 应有 key=1（旧 Leader 复制过来的）"
+    );
+    assert!(
+        leader2_keys.contains(&2),
+        "新 Leader 应有 key=2（分区期间写入）"
+    );
 
     // 至少一个多数派节点也持有 key=2
     let has_key2 = s2.count("t").unwrap() >= 2 || s3.count("t").unwrap() >= 2;
@@ -627,7 +720,15 @@ fn follower_apply_in_order() {
     // 写入 5 条数据
     let entries: Vec<WalEntry> = (1..=5)
         .map(|i| {
-            WalEntry::new(WalLsn(i as u64), TxnId(0), WalLsn(0),  WalOpType::Insert, "orders".into(), i as i64, vec![])
+            WalEntry::new(
+                WalLsn(i as u64),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "orders".into(),
+                i as i64,
+                vec![],
+            )
         })
         .collect();
     c1.replicate_batch(entries, AckLevel::Majority).unwrap();
@@ -665,9 +766,8 @@ fn raft_concurrent_write_read_consistency() {
                 let data = encode_compact_values(&[CompactValue::I64(k * 1000 + 7)]);
                 let entry = WalEntry::new(
                     WalLsn(k as u64),
-TxnId(0),
-WalLsn(0),
-
+                    TxnId(0),
+                    WalLsn(0),
                     WalOpType::Insert,
                     "kv".into(),
                     k,
@@ -695,8 +795,7 @@ WalLsn(0),
 
     // 逐 key 读回校验：Leader 视图
     let leader_rows = s1.scan("kv").unwrap();
-    let leader_keys: std::collections::HashSet<i64> =
-        leader_rows.iter().map(|r| r.key).collect();
+    let leader_keys: std::collections::HashSet<i64> = leader_rows.iter().map(|r| r.key).collect();
     for k in 1..=N {
         assert!(leader_keys.contains(&k), "Leader 缺失 key {}", k);
     }
@@ -706,7 +805,9 @@ WalLsn(0),
     let f3 = s3.count("kv").unwrap();
     assert!(
         f2 == N as u64 || f3 == N as u64,
-        "至少一个 Follower 应有全部 key: f2={}, f3={}", f2, f3
+        "至少一个 Follower 应有全部 key: f2={}, f3={}",
+        f2,
+        f3
     );
 
     // 值正确性：解码 Leader 的原始数据（通过 TestStorage.snapshot 拿不到值，
@@ -735,7 +836,15 @@ fn single_node_passthrough_zero_overhead() {
 
     let start = std::time::Instant::now();
     for i in 1..=1000 {
-        let entry = WalEntry::new(WalLsn(i as u64), TxnId(0), WalLsn(0),  WalOpType::Insert, "t".into(), i as i64, vec![]);
+        let entry = WalEntry::new(
+            WalLsn(i as u64),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "t".into(),
+            i as i64,
+            vec![],
+        );
         coordinator
             .replicate_batch(vec![entry], AckLevel::Majority)
             .unwrap();

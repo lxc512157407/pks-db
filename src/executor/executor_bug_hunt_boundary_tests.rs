@@ -12,7 +12,7 @@
 //! **铁律 17 合规**：AAA模式 + 精确断言 + 清晰命名
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, DsqpOperation};
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
 // ─────────────────────────────────────────────────────────────────
@@ -86,7 +86,8 @@ mod transaction_integrity_tests {
         assert!(result.is_ok(), "开始事务应该成功");
 
         let result = result.unwrap();
-        let txn_id = result.data[0].get("transaction_id")
+        let txn_id = result.data[0]
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .expect("应该返回事务ID");
 
@@ -112,7 +113,9 @@ mod transaction_integrity_tests {
         let req_via = DsqpRequest {
             operation: DsqpOperation::Commit,
             table: "test_table".to_string(),
-            via: vec![("transaction_id".to_string(), "placeholder".to_string())].into_iter().collect(),
+            via: vec![("transaction_id".to_string(), "placeholder".to_string())]
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
 
@@ -269,7 +272,7 @@ mod update_delete_boundary_tests {
         let update_req = DsqpRequest {
             operation: DsqpOperation::Update,
             table: "any_table".to_string(),
-            filters: std::collections::HashMap::new(),  // 空filters
+            filters: std::collections::HashMap::new(), // 空filters
             data: json!({"name": "test"}),
             ..Default::default()
         };
@@ -281,8 +284,10 @@ mod update_delete_boundary_tests {
 
         if let Err(e) = result {
             let error_msg = e.to_string();
-            assert!(error_msg.contains("not allowed") || error_msg.contains("empty filters"),
-                "错误信息应该说明全表保护");
+            assert!(
+                error_msg.contains("not allowed") || error_msg.contains("empty filters"),
+                "错误信息应该说明全表保护"
+            );
         }
     }
 
@@ -295,7 +300,7 @@ mod update_delete_boundary_tests {
         let delete_req = DsqpRequest {
             operation: DsqpOperation::Delete,
             table: "test_table".to_string(),
-            filters: std::collections::HashMap::new(),  // 空filters
+            filters: std::collections::HashMap::new(), // 空filters
             ..Default::default()
         };
 
@@ -306,8 +311,10 @@ mod update_delete_boundary_tests {
 
         if let Err(e) = result {
             let error_msg = e.to_string();
-            assert!(error_msg.contains("not allowed") || error_msg.contains("without filters"),
-                "错误信息应该说明全表保护");
+            assert!(
+                error_msg.contains("not allowed") || error_msg.contains("without filters"),
+                "错误信息应该说明全表保护"
+            );
         }
     }
 
@@ -320,7 +327,9 @@ mod update_delete_boundary_tests {
         let delete_req = DsqpRequest {
             operation: DsqpOperation::Delete,
             table: "test_table".to_string(),
-            filters: vec![("invalid".to_string(), json!("filter"))].into_iter().collect(),
+            filters: vec![("invalid".to_string(), json!("filter"))]
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
 

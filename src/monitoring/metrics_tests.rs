@@ -325,7 +325,10 @@ fn test_monitoring_system_health_status_warning() {
     let health = system.health_status();
 
     // 高延迟 -> 警告
-    assert!(matches!(health.status, HealthStatusValue::Warning | HealthStatusValue::Healthy));
+    assert!(matches!(
+        health.status,
+        HealthStatusValue::Warning | HealthStatusValue::Healthy
+    ));
 }
 
 #[test]

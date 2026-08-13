@@ -56,7 +56,8 @@ mod mcp_tools_boundary_tests {
             match db.execute(&begin_req) {
                 Ok(resp) => {
                     if let Some(txn_id) = resp
-                        .data.first()
+                        .data
+                        .first()
                         .and_then(|row| row.get("transaction_id"))
                         .and_then(|v| v.as_str())
                     {

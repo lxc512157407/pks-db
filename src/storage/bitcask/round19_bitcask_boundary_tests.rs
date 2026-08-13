@@ -42,7 +42,11 @@ fn bug_19_001_empty_key_insert() {
 
     // 验证可以读回
     let get_result = engine.get("test_empty_key", &[]).unwrap();
-    assert_eq!(get_result, Some(b"value".to_vec()), "空键插入后应能读回相同值");
+    assert_eq!(
+        get_result,
+        Some(b"value".to_vec()),
+        "空键插入后应能读回相同值"
+    );
 }
 
 /// BUG-19-002: 空值插入
@@ -160,7 +164,11 @@ fn bug_19_006_get_empty_key() {
     // 查询空键应成功并返回插入的值
     let result = engine.get("test_get_empty", &[]);
     assert!(result.is_ok());
-    assert_eq!(result.unwrap(), Some(b"value".to_vec()), "空键插入后应读回原值");
+    assert_eq!(
+        result.unwrap(),
+        Some(b"value".to_vec()),
+        "空键插入后应读回原值"
+    );
 }
 
 /// BUG-19-007: 查询不存在的键
@@ -206,8 +214,12 @@ fn bug_19_009_get_many_with_nonexistent() {
     engine.create_namespace("test_get_mixed").unwrap();
 
     // 插入一些数据
-    engine.insert("test_get_mixed", &b"key1"[..], &b"value1"[..]).unwrap();
-    engine.insert("test_get_mixed", &b"key2"[..], &b"value2"[..]).unwrap();
+    engine
+        .insert("test_get_mixed", &b"key1"[..], &b"value1"[..])
+        .unwrap();
+    engine
+        .insert("test_get_mixed", &b"key2"[..], &b"value2"[..])
+        .unwrap();
 
     // 批量查询，包含不存在的键
     let keys: Vec<&[u8]> = vec![&b"key1"[..], &b"nonexistent"[..], &b"key2"[..]];
@@ -271,7 +283,9 @@ fn bug_19_012_delete_twice() {
     engine.create_namespace("test_delete_twice").unwrap();
 
     // 插入一个键
-    engine.insert("test_delete_twice", &b"key"[..], &b"value"[..]).unwrap();
+    engine
+        .insert("test_delete_twice", &b"key"[..], &b"value"[..])
+        .unwrap();
 
     // 第一次删除
     let result1 = engine.remove("test_delete_twice", &b"key"[..]);
@@ -302,7 +316,9 @@ fn bug_19_013_direct_index_8_bytes_boundary() {
 
     // 测试刚好 8 字节的键（应该启用 DirectIndex）
     let key_8_bytes = [1u8, 2, 3, 4, 5, 6, 7, 8];
-    engine.insert("test_direct_index", &key_8_bytes[..], &b"value"[..]).unwrap();
+    engine
+        .insert("test_direct_index", &key_8_bytes[..], &b"value"[..])
+        .unwrap();
 
     // 查询应该成功
     let result = engine.get("test_direct_index", &key_8_bytes[..]);
@@ -310,14 +326,18 @@ fn bug_19_013_direct_index_8_bytes_boundary() {
 
     // 测试 7 字节的键（不应该启用 DirectIndex）
     let key_7_bytes = [1u8, 2, 3, 4, 5, 6, 7];
-    engine.insert("test_direct_index", &key_7_bytes[..], &b"value2"[..]).unwrap();
+    engine
+        .insert("test_direct_index", &key_7_bytes[..], &b"value2"[..])
+        .unwrap();
 
     let result2 = engine.get("test_direct_index", &key_7_bytes[..]);
     assert!(result2.is_ok());
 
     // 测试 9 字节的键（不应该启用 DirectIndex）
     let key_9_bytes = [1u8, 2, 3, 4, 5, 6, 7, 8, 9];
-    engine.insert("test_direct_index", &key_9_bytes[..], &b"value3"[..]).unwrap();
+    engine
+        .insert("test_direct_index", &key_9_bytes[..], &b"value3"[..])
+        .unwrap();
 
     let result3 = engine.get("test_direct_index", &key_9_bytes[..]);
     assert!(result3.is_ok());
@@ -335,7 +355,9 @@ fn bug_19_014_delete_8_bytes_unwrap() {
 
     // 插入 8 字节的键
     let key_8_bytes = [1u8, 2, 3, 4, 5, 6, 7, 8];
-    engine.insert("test_delete_unwrap", &key_8_bytes[..], &b"value"[..]).unwrap();
+    engine
+        .insert("test_delete_unwrap", &key_8_bytes[..], &b"value"[..])
+        .unwrap();
 
     // 删除 8 字节的键（不应该 panic）
     let result = engine.remove("test_delete_unwrap", &key_8_bytes[..]);

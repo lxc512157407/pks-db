@@ -67,7 +67,10 @@ fn ensure_mmap_offset_beyond_range_refreshes_mmap() {
     // BATCH12-🔴-7 保留：ensure_mmap(u64::MAX/2) 结果取决于平台 mmap 约束
     // （可能 Ok=刷新成功 或 Err=offset 过大）。此测试验证刷新路径不 panic，
     // 而非断言具体结果，故 is_ok()||is_err() 是刻意设计。
-    assert!(result.is_ok() || result.is_err(), "ensure_mmap 应正常执行（不 panic）");
+    assert!(
+        result.is_ok() || result.is_err(),
+        "ensure_mmap 应正常执行（不 panic）"
+    );
 }
 
 // =========================================================================

@@ -339,10 +339,14 @@ impl PksSqlRouter {
             .map(|(name, _)| {
                 if let Some(handle) = self.ctx.get_foreign_table_meta(&name) {
                     if let Ok(meta) = handle.read() {
-                        let kind_json = meta.kind.as_ref()
+                        let kind_json = meta
+                            .kind
+                            .as_ref()
                             .map(|k| serde_json::to_string(k).ok())
                             .unwrap_or_default();
-                        let masked_conn_str = meta.kind.as_ref()
+                        let masked_conn_str = meta
+                            .kind
+                            .as_ref()
                             .and_then(ExternalSourceKind::db_conn_str)
                             .map(mask_conn_str);
                         return ForeignLocalizationInfo {
@@ -371,7 +375,7 @@ impl PksSqlRouter {
                 }
             })
             .collect()
-}
+    }
 
     /// 路由执行一条 SQL。
     ///
@@ -533,7 +537,7 @@ impl PksSqlRouter {
                         Err(e) => {
                             return Err(RouterError::Dsqp(crate::error::PksError::Internal(
                                 format!("列 '{}' 类型解析失败: {e}", col.name),
-                            )))
+                            )));
                         }
                     };
                     let mut nullable = true;
@@ -656,12 +660,13 @@ impl PksSqlRouter {
         if let Some(stmt) = stmt {
             if let Some((table, lsn)) = extract_pitr_version(stmt) {
                 // 复用 translator 转译 WHERE 等其余部分，再覆盖 table + as_of
-                let mut req = crate::sql_compat::translator::translate_statement_to_dsqp(stmt.clone())
-                    .unwrap_or_else(|_| crate::protocol::DsqpRequest {
-                        operation: crate::protocol::DsqpOperation::Select,
-                        table: table.clone(),
-                        ..Default::default()
-                    });
+                let mut req =
+                    crate::sql_compat::translator::translate_statement_to_dsqp(stmt.clone())
+                        .unwrap_or_else(|_| crate::protocol::DsqpRequest {
+                            operation: crate::protocol::DsqpOperation::Select,
+                            table: table.clone(),
+                            ..Default::default()
+                        });
                 req.table = table;
                 req.as_of = Some(lsn);
                 let resp = self.db.execute_async(req).await?;

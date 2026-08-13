@@ -1,3 +1,4 @@
+use super::super::BlockHandle;
 /// TieredStore 结构定义和基础操作
 ///
 /// 论文支撑: O'Neil, E. J. et al. (1993). "The LRU-K Page Replacement Algorithm".
@@ -5,7 +6,6 @@
 /// Replacement Cache". FAST 2003.
 use super::super::config::{Tier, TieredConfig, TieredStats};
 use super::super::warm_block::WarmBlock;
-use super::super::BlockHandle;
 use std::collections::HashMap;
 
 /// 索引双向链表节点（用于 O(1) LRU）
@@ -116,7 +116,11 @@ impl IndexLru {
     /// 捕捉误用。
     #[allow(dead_code)] // used via #[cfg(test)] path in some builds; lint suppressed for consistency
     fn detach(&mut self, block_idx: usize) {
-        debug_assert!(self.nodes.contains_key(&block_idx), "detach: block_idx {} not in LRU", block_idx);
+        debug_assert!(
+            self.nodes.contains_key(&block_idx),
+            "detach: block_idx {} not in LRU",
+            block_idx
+        );
         let node = self.nodes[&block_idx].clone();
         // 更新前驱节点的 next
         if let Some(prev) = node.prev {

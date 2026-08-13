@@ -228,9 +228,9 @@ impl TableProvider for PksTableProvider {
 
         // 5. 写入（复用 CopyEngine 同款 storage.insert_many 路径）
         if !rows.is_empty() {
-            self.storage
-                .insert_many(&self.table, &rows)
-                .map_err(|e| DataFusionError::External(format!("PKS insert_many 失败: {e}").into()))?;
+            self.storage.insert_many(&self.table, &rows).map_err(|e| {
+                DataFusionError::External(format!("PKS insert_many 失败: {e}").into())
+            })?;
         }
 
         // 6. 返回单行 count plan
@@ -257,7 +257,9 @@ impl TableProvider for PksTableProvider {
         let rows = if !push_filters.is_empty() {
             self.storage
                 .scan_filtered(&self.table, &push_filters)
-                .map_err(|e| DataFusionError::External(format!("PKS scan_filtered 失败: {e}").into()))?
+                .map_err(|e| {
+                    DataFusionError::External(format!("PKS scan_filtered 失败: {e}").into())
+                })?
         } else {
             // 无 filter = DELETE FROM t（全删）
             self.truncate_table()?;
@@ -328,7 +330,9 @@ impl TableProvider for PksTableProvider {
         let rows = if !push_filters.is_empty() {
             self.storage
                 .scan_filtered(&self.table, &push_filters)
-                .map_err(|e| DataFusionError::External(format!("PKS scan_filtered 失败: {e}").into()))?
+                .map_err(|e| {
+                    DataFusionError::External(format!("PKS scan_filtered 失败: {e}").into())
+                })?
         } else {
             self.storage
                 .scan(&self.table)
@@ -433,10 +437,7 @@ async fn collect_batches(
 ///
 /// 用 MemTable 包装一个只含 count 单行的 batch，取它的 scan plan 作为返回值。
 /// async 因为 MemTable::scan 是 async。
-async fn count_plan(
-    state: &dyn Session,
-    count: u64,
-) -> Result<Arc<dyn ExecutionPlan>> {
+async fn count_plan(state: &dyn Session, count: u64) -> Result<Arc<dyn ExecutionPlan>> {
     use datafusion::arrow::datatypes::DataType;
     let schema = Arc::new(Schema::new(vec![Field::new(
         "count",
@@ -453,7 +454,9 @@ async fn count_plan(
 }
 
 /// `CompactValue` → `serde_json::Value`（UPDATE 合并原行时用）。
-fn compact_value_to_json(v: &crate::storage::pks_backend::CompactValue) -> Option<serde_json::Value> {
+fn compact_value_to_json(
+    v: &crate::storage::pks_backend::CompactValue,
+) -> Option<serde_json::Value> {
     use crate::storage::pks_backend::CompactValue;
     match v {
         CompactValue::Null => Some(serde_json::Value::Null),
@@ -494,7 +497,9 @@ fn scalar_value_to_json(s: &ScalarValue) -> serde_json::Value {
         ScalarValue::Int32(Some(n)) => serde_json::json!(n),
         ScalarValue::Float64(Some(n)) => serde_json::json!(n),
         ScalarValue::Float32(Some(n)) => serde_json::json!(n),
-        ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) | ScalarValue::Utf8View(Some(s)) => {
+        ScalarValue::Utf8(Some(s))
+        | ScalarValue::LargeUtf8(Some(s))
+        | ScalarValue::Utf8View(Some(s)) => {
             serde_json::json!(s)
         }
         ScalarValue::Boolean(Some(b)) => serde_json::json!(b),

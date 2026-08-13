@@ -22,7 +22,7 @@
 
 use std::time::Instant;
 
-use pks_db::storage::gpu::{batch_distance, is_gpu_available, GPU_DISTANCE_THRESHOLD};
+use pks_db::storage::gpu::{GPU_DISTANCE_THRESHOLD, batch_distance, is_gpu_available};
 use pks_db::storage::vector::{DistanceMetric, VectorStore, distance};
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
@@ -42,7 +42,9 @@ const K: usize = 10;
 
 /// 简单的伪随机数生成器（避免依赖 rand dev-crate）。
 fn lcg_next(state: &mut u64) -> u64 {
-    *state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
     *state
 }
 
@@ -114,7 +116,12 @@ impl BenchPoint {
 
 // ── 基准测试逻辑 ──────────────────────────────────────────────────────────────
 
-fn bench_gpu_cpu_bruteforce(query: &[f32], data: &[f32], dim: usize, n: usize) -> (Option<f64>, f64) {
+fn bench_gpu_cpu_bruteforce(
+    query: &[f32],
+    data: &[f32],
+    dim: usize,
+    n: usize,
+) -> (Option<f64>, f64) {
     // GPU（多次测量取中位数）
     let gpu_thru = if is_gpu_available() {
         let mut samples = Vec::with_capacity(REPEATS);
@@ -173,10 +180,7 @@ fn bench_hnsw_search(vectors: &[f32], dim: usize, n: usize, query: &[f32]) -> Op
     }
 
     if inserted == 0 {
-        eprintln!(
-            "    [warn] HNSW: 0 vectors inserted (dim={}, n={})",
-            dim, n
-        );
+        eprintln!("    [warn] HNSW: 0 vectors inserted (dim={}, n={})", dim, n);
         return None;
     }
 
@@ -219,13 +223,29 @@ fn write_report(points: &[BenchPoint], gpu_available: bool, quick: bool, smoke: 
 
     // 环境信息
     out.push_str("## 测试环境\n\n");
-    out.push_str(&format!("- **GPU 可用**: {}\n", if gpu_available { "✅ 是" } else { "❌ 否（仅 CPU 路径）" }));
+    out.push_str(&format!(
+        "- **GPU 可用**: {}\n",
+        if gpu_available {
+            "✅ 是"
+        } else {
+            "❌ 否（仅 CPU 路径）"
+        }
+    ));
     out.push_str(&format!(
         "- **GPU 阈值（触发 GPU 路径的最小向量数）**: {}\n",
         GPU_DISTANCE_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed)
     ));
     out.push_str(&format!("- **CPU 线程数**: {}\n", num_cpus()));
-    out.push_str(&format!("- **模式**: {}\n", if smoke { "smoke（流程验证）" } else if quick { "精简（CI 友好）" } else { "全量" }));
+    out.push_str(&format!(
+        "- **模式**: {}\n",
+        if smoke {
+            "smoke（流程验证）"
+        } else if quick {
+            "精简（CI 友好）"
+        } else {
+            "全量"
+        }
+    ));
     out.push_str(&format!("- **KNN k**: {}\n", K));
     out.push_str(&format!("- **重复测量取中位数**: {} 次\n", REPEATS));
     out.push_str("- **距离度量**: L2 (欧氏距离)\n\n");
@@ -273,7 +293,9 @@ fn write_report(points: &[BenchPoint], gpu_available: bool, quick: bool, smoke: 
         }
     }
     out.push_str("- **HNSW 优势**: 近似搜索比暴力快 1-3 个数量级，但需构建索引（本次限制 50K 插入避免超时）\n");
-    out.push_str("- **推荐**: 实时低延迟用 HNSW；批量高吞吐用 GPU；小规模用 CPU SIMD（无 GPU 启动开销）\n\n");
+    out.push_str(
+        "- **推荐**: 实时低延迟用 HNSW；批量高吞吐用 GPU；小规模用 CPU SIMD（无 GPU 启动开销）\n\n",
+    );
 
     // 方法论
     out.push_str("## 方法论\n\n");
@@ -295,7 +317,9 @@ fn write_report(points: &[BenchPoint], gpu_available: bool, quick: bool, smoke: 
 
     // 对比基线（来自公开 benchmark）
     out.push_str("## 行业对比基线（参考）\n\n");
-    out.push_str("> 以下数据来自公开论文/项目 benchmark，仅作数量级参考（硬件、参数不同不可直接比较）。\n\n");
+    out.push_str(
+        "> 以下数据来自公开论文/项目 benchmark，仅作数量级参考（硬件、参数不同不可直接比较）。\n\n",
+    );
     out.push_str("| 引擎 | 方法 | 1M × 768dim 吞吐 | 备注 |\n");
     out.push_str("|------|------|------------------|------|\n");
     out.push_str("| FAISS (Meta) | GPU IVF-PQ | ~50-100K qps | A100, recall@10 ≈ 95% |\n");
@@ -303,10 +327,14 @@ fn write_report(points: &[BenchPoint], gpu_available: bool, quick: bool, smoke: 
     out.push_str("| Annoy (Spotify) | CPU Tree | ~1-5K qps | 32-core, recall@10 ≈ 90% |\n");
     out.push_str("| Milvus | 多种 | 取决于后端 | 生产级集成 |\n");
     out.push_str("| **PKS-DB (本项目)** | **GPU Vulkan** | **见上表** | **Vulkan Compute, 无 CUDA 依赖** |\n");
-    out.push_str("| **PKS-DB (本项目)** | **HNSW** | **见上表** | **Rust 原生, 嵌入式零部署** |\n\n");
+    out.push_str(
+        "| **PKS-DB (本项目)** | **HNSW** | **见上表** | **Rust 原生, 嵌入式零部署** |\n\n",
+    );
 
     out.push_str("## PKS-DB 独特优势\n\n");
-    out.push_str("1. **Vulkan 而非 CUDA**：跨厂商（NVIDIA/AMD/Intel/Apple/ARM Mali），不依赖 NVIDIA 生态\n");
+    out.push_str(
+        "1. **Vulkan 而非 CUDA**：跨厂商（NVIDIA/AMD/Intel/Apple/ARM Mali），不依赖 NVIDIA 生态\n",
+    );
     out.push_str("2. **嵌入式集成**：`batch_distance` 是库 API，无独立服务部署开销\n");
     out.push_str("3. **自适应阈值**：低于阈值自动回退 CPU（避免 GPU 启动开销反噬小批量）\n");
     out.push_str("4. **多路径统一 API**：HNSW / 暴力 / GPU / DiskANN 同一 `VectorStore` 接口\n");
@@ -382,7 +410,13 @@ fn main() {
                 None
             };
 
-            let speedup = gpu_thru.and_then(|g| if cpu_thru > 0.0 { Some(g / cpu_thru) } else { None });
+            let speedup = gpu_thru.and_then(|g| {
+                if cpu_thru > 0.0 {
+                    Some(g / cpu_thru)
+                } else {
+                    None
+                }
+            });
 
             let p = BenchPoint {
                 dim,

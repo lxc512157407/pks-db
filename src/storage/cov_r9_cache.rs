@@ -1,5 +1,5 @@
 /// 第9轮：Cache 缓存层测试
-use crate::cache::{self, fingerprint, pattern_fingerprint, CacheManager, CacheStats};
+use crate::cache::{self, CacheManager, CacheStats, fingerprint, pattern_fingerprint};
 use crate::storage::pks_backend::types::{CompactValue, Row};
 use serde_json::json;
 use std::collections::HashMap;
@@ -115,7 +115,6 @@ fn test_cache_stats() {
     let _ = stats.entries;
     let _ = stats.total_hits;
 }
-
 
 #[test]
 fn test_cache_clear_smoke() {

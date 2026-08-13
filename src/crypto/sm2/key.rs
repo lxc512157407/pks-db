@@ -70,7 +70,7 @@ impl Sm2KeyPair {
                 return Ok(Self {
                     private_key: d,
                     public_key: pk,
-            has_private: true,
+                    has_private: true,
                     za_default: OnceLock::new(),
                     one_plus_d_inv: OnceLock::new(),
                     neg_d: OnceLock::new(),

@@ -302,10 +302,7 @@ fn test_crypto_delete_nonexistent() {
 
     let result = engine.remove("test_ns", b"nonexistent");
     assert!(result.is_ok(), "Delete nonexistent should not error");
-    assert!(
-        !result.unwrap(),
-        "Should return false for nonexistent"
-    );
+    assert!(!result.unwrap(), "Should return false for nonexistent");
 }
 
 #[test]

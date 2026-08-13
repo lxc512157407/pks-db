@@ -493,8 +493,7 @@ mod columnar_table_tests {
             table.insert_row(row);
         }
         // 全 Null 不触发 Numeric 路径 → 保守返回全部行
-        let result =
-            table.filter_scan_with_range("a", &ColumnValue::I64(0), &ColumnValue::I64(10));
+        let result = table.filter_scan_with_range("a", &ColumnValue::I64(0), &ColumnValue::I64(10));
         // 非数值类型保守处理，返回全部行
         assert_eq!(result.len(), 10);
     }

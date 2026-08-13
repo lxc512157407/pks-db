@@ -11,8 +11,8 @@
 //! 数据规模：10 万行 / 100 万行，20 列定长（I64×10 + F64×10）
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::storage::columnar_store::{BLOCK_SIZE, ColumnBlock};
 use pks_db::storage::columnar_store::types::TypedColumn;
+use pks_db::storage::columnar_store::{BLOCK_SIZE, ColumnBlock};
 use pks_db::storage::pax_backend::PaxTable;
 use pks_db::storage::pks_backend::CompactValue;
 use rayon::prelude::*;
@@ -68,7 +68,9 @@ fn transpose(rows: Vec<(i64, Vec<CompactValue>)>) -> (Vec<i64>, Vec<Vec<CompactV
     let num_rows = rows.len();
     let num_cols = 20;
     let keys: Vec<i64> = rows.iter().map(|(k, _)| *k).collect();
-    let mut cols: Vec<Vec<CompactValue>> = (0..num_cols).map(|_| Vec::with_capacity(num_rows)).collect();
+    let mut cols: Vec<Vec<CompactValue>> = (0..num_cols)
+        .map(|_| Vec::with_capacity(num_rows))
+        .collect();
     for (_, cvs) in rows.into_iter() {
         for (i, cv) in cvs.into_iter().enumerate() {
             if i < num_cols {
@@ -90,11 +92,7 @@ fn bench_serial_build(rows: &[Vec<(i64, Vec<CompactValue>)>], entity: &EntityDef
     let start = Instant::now();
     for chunk in rows {
         for block_chunk in chunk.chunks(BLOCK_SIZE) {
-            let _ = PaxTable::build_block_only(
-                block_chunk.to_vec(),
-                &field_names,
-                &field_types,
-            );
+            let _ = PaxTable::build_block_only(block_chunk.to_vec(), &field_names, &field_types);
         }
     }
     let elapsed = start.elapsed();
@@ -133,13 +131,21 @@ fn bench_column_parallel_build(rows: &[Vec<(i64, Vec<CompactValue>)>], entity: &
 }
 
 /// 单列构建（从 build_block_from_compact_values 提取）
-fn build_single_column(col_values: &[CompactValue], ft: &FieldType, num_rows: usize) -> ColumnBlock {
+fn build_single_column(
+    col_values: &[CompactValue],
+    ft: &FieldType,
+    num_rows: usize,
+) -> ColumnBlock {
     let mut col = ColumnBlock::new();
     col.row_count = num_rows;
     let n = col_values.len();
     col.null_bitmap = vec![false; n];
 
-    let kind = if matches!(ft, FieldType::F64) { 1u8 } else { 0u8 };
+    let kind = if matches!(ft, FieldType::F64) {
+        1u8
+    } else {
+        0u8
+    };
     col.data = match kind {
         1 => {
             let mut buf = Vec::with_capacity(n);
@@ -191,7 +197,11 @@ fn bench_memcpy_baseline(rows: &[Vec<(i64, Vec<CompactValue>)>]) -> f64 {
                     } else {
                         let mut buf = Vec::with_capacity(cols[col_idx].len());
                         for v in &cols[col_idx] {
-                            buf.push(if let CompactValue::F64(x) = *v { x } else { 0.0 });
+                            buf.push(if let CompactValue::F64(x) = *v {
+                                x
+                            } else {
+                                0.0
+                            });
                         }
                         (Vec::new(), buf)
                     }
@@ -232,7 +242,9 @@ fn bench_batch_column_parallel(rows: &[Vec<(i64, Vec<CompactValue>)>], entity: &
 #[test]
 fn bench_column_parallel_comparison() {
     let entity = make_entity();
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(8);
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8);
     let sep = "=".repeat(72);
 
     println!("\n{sep}");
@@ -251,15 +263,24 @@ fn bench_column_parallel_comparison() {
         println!("  A. 现状(1线程全列):   {a:>12.0} ops/s");
 
         let b = bench_column_parallel_build(&chunks, &entity);
-        println!("  B. 块内列并行(20task/block): {b:>10.0} ops/s  ({:.2}x vs A)", b / a);
+        println!(
+            "  B. 块内列并行(20task/block): {b:>10.0} ops/s  ({:.2}x vs A)",
+            b / a
+        );
 
         let c = bench_memcpy_baseline(&chunks);
-        println!("  C. 纯memcpy理论上限:  {c:>12.0} ops/s  ({:.2}x vs A)", c / a);
+        println!(
+            "  C. 纯memcpy理论上限:  {c:>12.0} ops/s  ({:.2}x vs A)",
+            c / a
+        );
 
         // 方案 D：整批作为单个 chunk 喂入
         let batch = vec![gen_rows(total_rows)];
         let d = bench_batch_column_parallel(&batch, &entity);
-        println!("  D. 批级列并行(20task/批):   {d:>10.0} ops/s  ({:.2}x vs A)", d / a);
+        println!(
+            "  D. 批级列并行(20task/批):   {d:>10.0} ops/s  ({:.2}x vs A)",
+            d / a
+        );
         println!();
     }
 

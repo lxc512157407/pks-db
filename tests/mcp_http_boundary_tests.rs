@@ -588,11 +588,13 @@ mod mcp_http_boundary_tests {
     #[test]
     fn test_path_traversal_attempts() {
         // Arrange: 路径遍历攻击尝试
-        let malicious_paths = ["/dsqp/../../../etc/passwd",
+        let malicious_paths = [
+            "/dsqp/../../../etc/passwd",
             "/dsqp/..\\..\\..\\windows\\system32\\config\\sam",
             "/dsqp/%2e%2e%2fetc%2fpasswd",
             "/dsqp/....//....//etc/passwd",
-            "/dsqp//etc/passwd"];
+            "/dsqp//etc/passwd",
+        ];
 
         // Act & Assert: 路径遍历尝试应该被安全处理
         for (i, path) in malicious_paths.iter().enumerate() {
@@ -612,11 +614,13 @@ mod mcp_http_boundary_tests {
     #[test]
     fn test_header_injection_attempts() {
         // Arrange: 头部注入攻击尝试
-        let malicious_headers = ["Value\r\nX-Injected: true",
+        let malicious_headers = [
+            "Value\r\nX-Injected: true",
             "Value\nX-Injected: true",
             "Value\rX-Injected: true",
             "Value\0X-Injected: true",
-            "Value\r\nSet-Cookie: malicious=true"];
+            "Value\r\nSet-Cookie: malicious=true",
+        ];
 
         // Act & Assert: 头部注入尝试应该被安全处理
         for (i, header) in malicious_headers.iter().enumerate() {

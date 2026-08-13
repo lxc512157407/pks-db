@@ -31,7 +31,11 @@ fn section(title: &str) {
 fn print_entry(idx: usize, entry: &WalEntry) {
     let data_hex = hex::encode(&entry.data);
     let data_str = String::from_utf8_lossy(&entry.data);
-    let preview = if data_str.len() < 40 { data_str.as_ref() } else { &data_str[..40] };
+    let preview = if data_str.len() < 40 {
+        data_str.as_ref()
+    } else {
+        &data_str[..40]
+    };
     println!(
         "   [{:02}] LSN={:<4} op={:<8} table={:<10} key={:<6} data={}",
         idx,
@@ -42,7 +46,11 @@ fn print_entry(idx: usize, entry: &WalEntry) {
         preview,
     );
     if entry.data.len() > 40 {
-        println!("         ... ({} bytes total, hex={}...)", entry.data.len(), &data_hex[..16]);
+        println!(
+            "         ... ({} bytes total, hex={}...)",
+            entry.data.len(),
+            &data_hex[..16]
+        );
     }
 }
 
@@ -62,12 +70,42 @@ struct DemoRecord<'a> {
 
 fn build_records() -> Vec<DemoRecord<'static>> {
     vec![
-        DemoRecord { table: "users", key: 1, payload: b"name=Alice;age=30".to_vec(), op: WalOpType::Insert },
-        DemoRecord { table: "users", key: 2, payload: b"name=Bob;age=25".to_vec(), op: WalOpType::Insert },
-        DemoRecord { table: "users", key: 1, payload: b"name=Alice;age=31".to_vec(), op: WalOpType::Update },
-        DemoRecord { table: "users", key: 2, payload: b"name=Bob;age=26".to_vec(), op: WalOpType::Update },
-        DemoRecord { table: "users", key: 2, payload: b"".to_vec(), op: WalOpType::Delete },
-        DemoRecord { table: "orders", key: 100, payload: b"item=laptop;qty=1".to_vec(), op: WalOpType::Insert },
+        DemoRecord {
+            table: "users",
+            key: 1,
+            payload: b"name=Alice;age=30".to_vec(),
+            op: WalOpType::Insert,
+        },
+        DemoRecord {
+            table: "users",
+            key: 2,
+            payload: b"name=Bob;age=25".to_vec(),
+            op: WalOpType::Insert,
+        },
+        DemoRecord {
+            table: "users",
+            key: 1,
+            payload: b"name=Alice;age=31".to_vec(),
+            op: WalOpType::Update,
+        },
+        DemoRecord {
+            table: "users",
+            key: 2,
+            payload: b"name=Bob;age=26".to_vec(),
+            op: WalOpType::Update,
+        },
+        DemoRecord {
+            table: "users",
+            key: 2,
+            payload: b"".to_vec(),
+            op: WalOpType::Delete,
+        },
+        DemoRecord {
+            table: "orders",
+            key: 100,
+            payload: b"item=laptop;qty=1".to_vec(),
+            op: WalOpType::Insert,
+        },
     ]
 }
 
@@ -80,34 +118,70 @@ fn write_test_wal(path: &Path) -> io::Result<Vec<u64>> {
 
     // 事务 Begin
     let begin_lsn = wal.write(WalEntry::new(
-        WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Begin, "global".into(), 0, vec![],
+        WalLsn(0),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Begin,
+        "global".into(),
+        0,
+        vec![],
     ))?;
     lsns.push(begin_lsn);
-    println!("   WAL 写入: Begin                           → LSN {}", begin_lsn);
+    println!(
+        "   WAL 写入: Begin                           → LSN {}",
+        begin_lsn
+    );
 
     // DML 操作
     let records = build_records();
     for rec in records.iter().take(5) {
         let lsn = wal.write(WalEntry::new(
-            WalLsn(0), TxnId(0), WalLsn(0),  rec.op, rec.table.into(), rec.key, rec.payload.clone(),
+            WalLsn(0),
+            TxnId(0),
+            WalLsn(0),
+            rec.op,
+            rec.table.into(),
+            rec.key,
+            rec.payload.clone(),
         ))?;
         lsns.push(lsn);
-        println!("   WAL 写入: {:?} {}/{}                    → LSN {}", rec.op, rec.table, rec.key, lsn);
+        println!(
+            "   WAL 写入: {:?} {}/{}                    → LSN {}",
+            rec.op, rec.table, rec.key, lsn
+        );
     }
 
     // 事务 Commit
     let commit_lsn = wal.write(WalEntry::new(
-        WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Commit, "global".into(), 0, vec![],
+        WalLsn(0),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Commit,
+        "global".into(),
+        0,
+        vec![],
     ))?;
     lsns.push(commit_lsn);
-    println!("   WAL 写入: Commit                          → LSN {}", commit_lsn);
+    println!(
+        "   WAL 写入: Commit                          → LSN {}",
+        commit_lsn
+    );
 
     // 额外插入（不在事务内，展示独立操作）
     let extra_lsn = wal.write(WalEntry::new(
-        WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "orders".into(), 101, b"item=phone;qty=2".to_vec(),
+        WalLsn(0),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Insert,
+        "orders".into(),
+        101,
+        b"item=phone;qty=2".to_vec(),
     ))?;
     lsns.push(extra_lsn);
-    println!("   WAL 写入: Insert orders/101              → LSN {}", extra_lsn);
+    println!(
+        "   WAL 写入: Insert orders/101              → LSN {}",
+        extra_lsn
+    );
 
     drop(wal);
     // GroupCommitWal 后台线程在 drop 时 flush 剩余条目。
@@ -195,7 +269,12 @@ fn main() {
     // 2. 写入测试事务
     section("阶段 1：写入 WAL（模拟 1 个事务 + 1 条独立操作）");
     let lsns = write_test_wal(&path).expect("WAL 写入失败");
-    println!("\n   ✅ 共写入 {} 个条目，LSN 范围: {} ~ {}", lsns.len(), lsns[0], lsns[lsns.len() - 1]);
+    println!(
+        "\n   ✅ 共写入 {} 个条目，LSN 范围: {} ~ {}",
+        lsns.len(),
+        lsns[0],
+        lsns[lsns.len() - 1]
+    );
 
     // 3. 完整回放
     section("阶段 2：完整 WAL 回放（所有条目）");
@@ -207,15 +286,25 @@ fn main() {
 
     // 4. Point-in-Time 回放 — 模拟 "AS OF LSN 4"（事务已提交，但 orders/101 尚未写入）
     let target_lsn = lsns[4]; // Commit 的 LSN
-    section(&format!("阶段 3：Point-in-Time 回放（AS OF LSN {}）", target_lsn));
+    section(&format!(
+        "阶段 3：Point-in-Time 回放（AS OF LSN {}）",
+        target_lsn
+    ));
     let pitr_entries = replay_up_to_lsn(&path, target_lsn).expect("PITR 回放失败");
-    println!("   回放 {} 个条目（LSN <= {}）：", pitr_entries.len(), target_lsn);
+    println!(
+        "   回放 {} 个条目（LSN <= {}）：",
+        pitr_entries.len(),
+        target_lsn
+    );
     for (i, entry) in pitr_entries.iter().enumerate() {
         print_entry(i, entry);
     }
 
     // 5. 重建数据库状态
-    section(&format!("阶段 4：重建 AS OF LSN {} 的数据库状态", target_lsn));
+    section(&format!(
+        "阶段 4：重建 AS OF LSN {} 的数据库状态",
+        target_lsn
+    ));
     let state = reconstruct_state(&pitr_entries);
     print_state(&format!("LSN {}（事务已提交）", target_lsn), &state);
 

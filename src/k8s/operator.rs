@@ -42,8 +42,7 @@ pub struct PksDbClusterSpec {
 }
 
 /// 集群部署模式
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[derive(Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub enum ClusterMode {
     /// 耦合模式：存储+计算在同一 Pod（传统分布式）
     #[default]
@@ -51,7 +50,6 @@ pub enum ClusterMode {
     /// 存算分离：存储 StatefulSet + 计算 Deployment
     Disaggregated,
 }
-
 
 /// 从 CRD spec 推导出的期望 K8s 资源清单
 ///

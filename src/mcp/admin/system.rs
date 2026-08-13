@@ -80,11 +80,18 @@ pub fn handle_metrics(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper
     out.push_str("# TYPE pks_query_latency_seconds histogram\n");
     let buckets = server.db.executor.metrics.latency_bucket_counts();
     for (le_label, count) in buckets {
-        out.push_str(&format!("pks_query_latency_seconds_bucket{le_label} {count}\n"));
+        out.push_str(&format!(
+            "pks_query_latency_seconds_bucket{le_label} {count}\n"
+        ));
     }
     let total_latency_sec = perf.total_latency_us as f64 / 1_000_000.0;
-    out.push_str(&format!("pks_query_latency_seconds_sum {total_latency_sec}\n"));
-    out.push_str(&format!("pks_query_latency_seconds_count {}\n\n", perf.total_queries));
+    out.push_str(&format!(
+        "pks_query_latency_seconds_sum {total_latency_sec}\n"
+    ));
+    out.push_str(&format!(
+        "pks_query_latency_seconds_count {}\n\n",
+        perf.total_queries
+    ));
 
     // counters
     out.push_str("# HELP pks_queries_total Total number of queries\n");
@@ -109,9 +116,7 @@ pub fn handle_metrics(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper
         .status(StatusCode::OK)
         .header("Content-Type", "text/plain; version=0.0.4")
         .body(Full::new(Bytes::from(out)))
-        .unwrap_or_else(|_| {
-            Response::new(Full::new(Bytes::from("internal error")))
-        });
+        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from("internal error"))));
     Ok(response)
 }
 

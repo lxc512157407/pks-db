@@ -66,7 +66,13 @@ fn month_last_day(year: i32, month: u32) -> u32 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        2 => if is_leap_year(year) { 29 } else { 28 },
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
         _ => 31,
     }
 }
@@ -503,7 +509,10 @@ mod tests {
             ScalarValue::Utf8(Some("%Y-%m-%d %H:%i:%s".to_string())),
         ];
         let result = date_format_impl(&args).unwrap();
-        assert_eq!(result, ScalarValue::Utf8(Some("2024-07-11 14:30:45".to_string())));
+        assert_eq!(
+            result,
+            ScalarValue::Utf8(Some("2024-07-11 14:30:45".to_string()))
+        );
     }
 
     #[cfg(feature = "datafusion-integration")]
@@ -515,7 +524,10 @@ mod tests {
             ScalarValue::Utf8(Some("%Y-%m-%d %H:%i:%s".to_string())),
         ];
         let result = date_format_impl(&args).unwrap();
-        assert_eq!(result, ScalarValue::Utf8(Some("2024-07-11 00:00:00".to_string())));
+        assert_eq!(
+            result,
+            ScalarValue::Utf8(Some("2024-07-11 00:00:00".to_string()))
+        );
     }
 }
 
@@ -637,7 +649,10 @@ mod date_add_udf_impl {
     impl DateAddUdf {
         pub fn new() -> Self {
             DateAddUdf {
-                signature: Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable),
+                signature: Signature::exact(
+                    vec![DataType::Utf8, DataType::Utf8],
+                    Volatility::Immutable,
+                ),
             }
         }
     }
@@ -686,7 +701,10 @@ mod date_sub_udf_impl {
     impl DateSubUdf {
         pub fn new() -> Self {
             DateSubUdf {
-                signature: Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable),
+                signature: Signature::exact(
+                    vec![DataType::Utf8, DataType::Utf8],
+                    Volatility::Immutable,
+                ),
             }
         }
     }
@@ -735,7 +753,10 @@ mod date_format_udf_impl {
     impl DateFormatUdf {
         pub fn new() -> Self {
             DateFormatUdf {
-                signature: Signature::exact(vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable),
+                signature: Signature::exact(
+                    vec![DataType::Utf8, DataType::Utf8],
+                    Volatility::Immutable,
+                ),
             }
         }
     }

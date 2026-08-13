@@ -3,7 +3,7 @@ use crate::cache::PlanCache;
 use crate::entity::{EntityDef, RelationGraph};
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use dashmap::DashMap;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -26,11 +26,7 @@ fn make_planner() -> (
     (planner, eg, rg)
 }
 
-fn make_request(
-    op: DsqpOperation,
-    table: &str,
-    filters: HashMap<String, Value>,
-) -> DsqpRequest {
+fn make_request(op: DsqpOperation, table: &str, filters: HashMap<String, Value>) -> DsqpRequest {
     DsqpRequest {
         operation: op,
         table: table.to_string(),
@@ -48,10 +44,7 @@ fn test_invalid_table_no_indexed_fields() {
     let req = make_request(
         DsqpOperation::Select,
         "nonexistent_table_xyz",
-        HashMap::from([(
-            "nonexistent_table_xyz".into(),
-            json!({"name": "test"}),
-        )]),
+        HashMap::from([("nonexistent_table_xyz".into(), json!({"name": "test"}))]),
     );
     let plan = planner.plan(&req, None);
     assert!(plan.indexed_filter_fields.is_empty());

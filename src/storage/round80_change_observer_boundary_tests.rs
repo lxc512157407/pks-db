@@ -56,10 +56,7 @@ fn test_change_observer_delete() {
 fn test_change_observer_empty_key() {
     let engine = setup_test_engine();
     let result = engine.insert("test_ns", &[], b"value");
-    assert!(
-        result.is_ok(),
-        "Empty key should be handled"
-    );
+    assert!(result.is_ok(), "Empty key should be handled");
 }
 
 #[test]
@@ -235,10 +232,7 @@ fn test_change_observer_delete_nonexistent() {
 
     let result = engine.remove("test_ns", b"nonexistent");
     assert!(result.is_ok(), "Delete nonexistent should not error");
-    assert!(
-        !result.unwrap(),
-        "Should return false for nonexistent"
-    );
+    assert!(!result.unwrap(), "Should return false for nonexistent");
 }
 
 #[test]

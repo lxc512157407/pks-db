@@ -1,3 +1,5 @@
+#[cfg(feature = "distributed")]
+use std::sync::Arc;
 /// DSQP 执行器 v0.4 - 智能适配器模式 (Smart Adapter Pattern)
 ///
 /// 设计思想:
@@ -5,8 +7,6 @@
 /// 2. 内部智能：自动路由到最优执行路径（向量/文本/图/列存）
 /// 3. 模块化：每个功能模块独立文件，保持单文件 ≤300 行
 use std::sync::atomic::Ordering;
-#[cfg(feature = "distributed")]
-use std::sync::Arc;
 
 // 引入子模块（拆分的功能模块）
 // actuate: 模块已收紧为私有，仅导出 ActionType 供边界测试使用。
@@ -76,11 +76,11 @@ mod table_lock;
 mod transaction;
 mod update;
 mod utils;
-mod write_buffer;
 #[cfg(feature = "vector-search")]
 mod vector_ops;
 #[cfg(feature = "vector-search")]
 mod vector_search;
+mod write_buffer;
 
 // 从 state.rs 导出 DsqpExecutor
 pub use state::DsqpExecutor;
@@ -145,7 +145,10 @@ pub fn load_auto_id_from_file(executor: &DsqpExecutor, persist_dir: &std::path::
 ///
 /// 格式：JSON HashMap `{"table1": current_max1, ...}`
 /// 在 create_table / drop_table 等变更操作后调用，确保重启后不丢失。
-pub fn save_auto_id_to_file(executor: &DsqpExecutor, persist_dir: &std::path::Path) -> std::io::Result<()> {
+pub fn save_auto_id_to_file(
+    executor: &DsqpExecutor,
+    persist_dir: &std::path::Path,
+) -> std::io::Result<()> {
     let path = persist_dir.join("auto_id.dat");
     let mut map: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
     for entry in executor.auto_id_table.iter() {
@@ -155,7 +158,10 @@ pub fn save_auto_id_to_file(executor: &DsqpExecutor, persist_dir: &std::path::Pa
         }
     }
     let json = serde_json::to_string_pretty(&map).map_err(|e| {
-        std::io::Error::new(std::io::ErrorKind::InvalidData, format!("序列化 auto_id 失败: {}", e))
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("序列化 auto_id 失败: {}", e),
+        )
     })?;
     crate::storage::io_util::pks_atomic_write(&path, json.as_bytes())
 }

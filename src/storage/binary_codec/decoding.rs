@@ -101,9 +101,10 @@ fn decode_string_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
     // 先尝试 SmallStr（inline 不分配），失败再走 String::from_utf8_lossy
     let raw = &bytes[5..5 + len];
     // SmallStr 装得下时，直接从 bytes 构造，零堆分配
-    if let Some(cv) = std::str::from_utf8(raw).ok().and_then(|s| {
-        SmallStr::new(s).map(CompactValue::SmallStr)
-    }) {
+    if let Some(cv) = std::str::from_utf8(raw)
+        .ok()
+        .and_then(|s| SmallStr::new(s).map(CompactValue::SmallStr))
+    {
         return Some((cv, 5 + len));
     }
     // SmallStr 装不下或非 UTF-8 → 走 lossy 转换

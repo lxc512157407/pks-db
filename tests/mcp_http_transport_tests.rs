@@ -13,10 +13,10 @@
 #![cfg(feature = "http-server")]
 
 use http_body_util::{BodyExt, Full};
-use hyper::body::Bytes;
 use hyper::Method;
 use hyper::Request;
 use hyper::StatusCode;
+use hyper::body::Bytes;
 use pks_db::engine::PksDb;
 use pks_db::mcp::http_session::SessionManager;
 use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
@@ -429,7 +429,8 @@ mod http_sse_tests {
         let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
 
         // Act
-        let response = build_sse_response(body_str, false, &server, &session_id, &sessions).unwrap();
+        let response =
+            build_sse_response(body_str, false, &server, &session_id, &sessions).unwrap();
 
         // Assert
         assert_eq!(response.status(), StatusCode::OK);
@@ -463,7 +464,14 @@ mod http_sse_tests {
         let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
 
         // Act
-        let response = build_sse_response(body_str, false, &server, fake_session_id, &SessionManager::new()).unwrap();
+        let response = build_sse_response(
+            body_str,
+            false,
+            &server,
+            fake_session_id,
+            &SessionManager::new(),
+        )
+        .unwrap();
 
         // Assert
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -504,7 +512,8 @@ mod http_sse_tests {
         let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
 
         // Act
-        let response = build_sse_response(body_str, false, &server, "", &SessionManager::new()).unwrap();
+        let response =
+            build_sse_response(body_str, false, &server, "", &SessionManager::new()).unwrap();
 
         // Assert
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -522,7 +531,6 @@ fn build_test_request(
     body: Option<&str>,
     headers: Vec<(&str, &str)>,
 ) -> Request<Full<Bytes>> {
-
     let mut req_builder = Request::builder().method(method).uri(path);
 
     for (key, value) in headers {
@@ -531,7 +539,9 @@ fn build_test_request(
 
     if let Some(body_str) = body {
         req_builder = req_builder.header("Content-Type", "application/json");
-        req_builder.body(Full::new(Bytes::from(body_str.to_string()))).unwrap()
+        req_builder
+            .body(Full::new(Bytes::from(body_str.to_string())))
+            .unwrap()
     } else {
         req_builder.body(Full::new(Bytes::new())).unwrap()
     }

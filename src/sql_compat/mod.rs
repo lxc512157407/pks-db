@@ -160,7 +160,8 @@ impl SqlCompatPlugin {
                     success: false,
                     rows: vec![],
                     message: Some(
-                        "CREATE INDEX 暂不支持：索引创建功能尚未实现。请通过内核 API 创建索引".into(),
+                        "CREATE INDEX 暂不支持：索引创建功能尚未实现。请通过内核 API 创建索引"
+                            .into(),
                     ),
                     execution_time_us: Some(execution_time),
                 }
@@ -180,7 +181,10 @@ impl SqlCompatPlugin {
                 let mut last_err: Option<String> = None;
                 for name in names {
                     let full = extract_object_name(&name);
-                    let table = full.rsplit_once('.').map(|(_, b)| b.to_string()).unwrap_or(full);
+                    let table = full
+                        .rsplit_once('.')
+                        .map(|(_, b)| b.to_string())
+                        .unwrap_or(full);
                     match self.db.drop_table(&table) {
                         Ok(()) => {}
                         // IF EXISTS：表不存在时静默跳过（SQL 语义）
@@ -217,7 +221,8 @@ impl SqlCompatPlugin {
                     success: false,
                     rows: vec![],
                     message: Some(
-                        "TRUNCATE TABLE 暂不支持。请用 DELETE FROM <table>（无 WHERE）全表删除".into(),
+                        "TRUNCATE TABLE 暂不支持。请用 DELETE FROM <table>（无 WHERE）全表删除"
+                            .into(),
                     ),
                     execution_time_us: Some(execution_time),
                 }

@@ -39,7 +39,6 @@
 use std::collections::HashMap;
 use std::time::SystemTime;
 
-
 use super::types::{NodeId, NodeRole};
 use crate::error::{PksError, PksResult};
 
@@ -113,19 +112,23 @@ impl ComputeNodeDesc {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        self.last_heartbeat_ts.store(now, std::sync::atomic::Ordering::Relaxed);
+        self.last_heartbeat_ts
+            .store(now, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn last_heartbeat(&self) -> u64 {
-        self.last_heartbeat_ts.load(std::sync::atomic::Ordering::Relaxed)
+        self.last_heartbeat_ts
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn inc_requests(&self) {
-        self.request_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.request_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn request_count(&self) -> u64 {
-        self.request_count.load(std::sync::atomic::Ordering::Relaxed)
+        self.request_count
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -139,10 +142,12 @@ impl Clone for ComputeNodeDesc {
             state: self.state,
             start_ts: self.start_ts,
             request_count: std::sync::atomic::AtomicU64::new(
-                self.request_count.load(std::sync::atomic::Ordering::Relaxed),
+                self.request_count
+                    .load(std::sync::atomic::Ordering::Relaxed),
             ),
             last_heartbeat_ts: std::sync::atomic::AtomicU64::new(
-                self.last_heartbeat_ts.load(std::sync::atomic::Ordering::Relaxed),
+                self.last_heartbeat_ts
+                    .load(std::sync::atomic::Ordering::Relaxed),
             ),
         }
     }
@@ -254,9 +259,9 @@ impl ClusterScaler {
     /// 标记节点为 draining（优雅停止）
     pub fn drain_node(&self, node_id: NodeId) -> PksResult<()> {
         let mut nodes = self.nodes.write();
-        let desc = nodes.get_mut(&node_id).ok_or_else(|| {
-            PksError::Internal(format!("节点 {} 不在集群中", node_id))
-        })?;
+        let desc = nodes
+            .get_mut(&node_id)
+            .ok_or_else(|| PksError::Internal(format!("节点 {} 不在集群中", node_id)))?;
         desc.state = ComputeNodeState::Draining;
         tracing::info!(node_id = ?node_id, "节点开始 draining");
         Ok(())
@@ -265,9 +270,9 @@ impl ClusterScaler {
     /// 标记节点为 serving
     pub fn mark_serving(&self, node_id: NodeId) -> PksResult<()> {
         let mut nodes = self.nodes.write();
-        let desc = nodes.get_mut(&node_id).ok_or_else(|| {
-            PksError::Internal(format!("节点 {} 不在集群中", node_id))
-        })?;
+        let desc = nodes
+            .get_mut(&node_id)
+            .ok_or_else(|| PksError::Internal(format!("节点 {} 不在集群中", node_id)))?;
         desc.state = ComputeNodeState::Serving;
         desc.start_ts = Some(
             std::time::SystemTime::now()
@@ -276,7 +281,8 @@ impl ClusterScaler {
                 .unwrap_or(0),
         );
         // D9：拓扑动态感知 — 新节点上线，触发即时 rebalance 吸收
-        self.force_rebalance.store(true, std::sync::atomic::Ordering::Release);
+        self.force_rebalance
+            .store(true, std::sync::atomic::Ordering::Release);
         tracing::info!(node_id = ?node_id, "节点开始 serving，已触发 rebalance 标志");
         Ok(())
     }
@@ -284,9 +290,9 @@ impl ClusterScaler {
     /// 标记节点为 failed
     pub fn mark_failed(&self, node_id: NodeId) -> PksResult<()> {
         let mut nodes = self.nodes.write();
-        let desc = nodes.get_mut(&node_id).ok_or_else(|| {
-            PksError::Internal(format!("节点 {} 不在集群中", node_id))
-        })?;
+        let desc = nodes
+            .get_mut(&node_id)
+            .ok_or_else(|| PksError::Internal(format!("节点 {} 不在集群中", node_id)))?;
         desc.state = ComputeNodeState::Failed;
         tracing::warn!(node_id = ?node_id, "节点标记为 failed");
         Ok(())
@@ -297,7 +303,10 @@ impl ClusterScaler {
     /// 根据 target_count 与实际 serving_count 的差值，返回建议操作。
     pub fn auto_scale_check(&self) -> AutoScaleAction {
         // D9：拓扑动态感知 — 优先处理新节点加入信号
-        if self.force_rebalance.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        if self
+            .force_rebalance
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
             let serving = self.serving_count();
             let mut target = self.target_count.write();
             // 自动吸收新节点：target_count 提升到 serving_count
@@ -320,7 +329,9 @@ impl ClusterScaler {
             let nodes = self.nodes.read();
             let candidates: Vec<NodeId> = nodes
                 .values()
-                .filter(|d| d.state == ComputeNodeState::Stopped || d.state == ComputeNodeState::Failed)
+                .filter(|d| {
+                    d.state == ComputeNodeState::Stopped || d.state == ComputeNodeState::Failed
+                })
                 .map(|d| d.node_id)
                 .collect();
             return AutoScaleAction::ScaleOut {
@@ -430,8 +441,14 @@ mod tests {
     #[test]
     fn scaler_register_and_serving() {
         let scaler = ClusterScaler::new();
-        scaler.register(ComputeNodeDesc::new(NodeId::new(1), "127.0.0.1:8001".parse().unwrap()));
-        scaler.register(ComputeNodeDesc::new(NodeId::new(2), "127.0.0.1:8002".parse().unwrap()));
+        scaler.register(ComputeNodeDesc::new(
+            NodeId::new(1),
+            "127.0.0.1:8001".parse().unwrap(),
+        ));
+        scaler.register(ComputeNodeDesc::new(
+            NodeId::new(2),
+            "127.0.0.1:8002".parse().unwrap(),
+        ));
 
         scaler.mark_serving(NodeId::new(1)).unwrap();
         assert_eq!(scaler.serving_count(), 1);
@@ -455,7 +472,10 @@ mod tests {
         let scaler = ClusterScaler::new();
         scaler.set_target_count(1);
 
-        scaler.register(ComputeNodeDesc::new(NodeId::new(1), "127.0.0.1:8001".parse().unwrap()));
+        scaler.register(ComputeNodeDesc::new(
+            NodeId::new(1),
+            "127.0.0.1:8001".parse().unwrap(),
+        ));
         scaler.mark_serving(NodeId::new(1)).unwrap();
         // D9：第一个节点 mark_serving 触发 force_rebalance，
         // 但 target(1) == serving(1)，不触发扩容，仅返回 rebalance 信号
@@ -466,7 +486,10 @@ mod tests {
         }
 
         // 第二个节点加入
-        scaler.register(ComputeNodeDesc::new(NodeId::new(2), "127.0.0.1:8002".parse().unwrap()));
+        scaler.register(ComputeNodeDesc::new(
+            NodeId::new(2),
+            "127.0.0.1:8002".parse().unwrap(),
+        ));
         scaler.mark_serving(NodeId::new(2)).unwrap();
         // D9：第二个节点 mark_serving 设置 force_rebalance，
         // auto_scale_check 吸收新节点（target 自动提升到 serving_count=2）
@@ -483,7 +506,10 @@ mod tests {
     #[test]
     fn scaler_drain_and_failed_states() {
         let scaler = ClusterScaler::new();
-        scaler.register(ComputeNodeDesc::new(NodeId::new(1), "127.0.0.1:8001".parse().unwrap()));
+        scaler.register(ComputeNodeDesc::new(
+            NodeId::new(1),
+            "127.0.0.1:8001".parse().unwrap(),
+        ));
 
         scaler.mark_serving(NodeId::new(1)).unwrap();
         scaler.drain_node(NodeId::new(1)).unwrap();
@@ -498,7 +524,10 @@ mod tests {
     fn scaler_summary() {
         let scaler = ClusterScaler::new();
         for i in 1..=5 {
-            scaler.register(ComputeNodeDesc::new(NodeId::new(i), format!("127.0.0.1:{}", 8000 + i).parse().unwrap()));
+            scaler.register(ComputeNodeDesc::new(
+                NodeId::new(i),
+                format!("127.0.0.1:{}", 8000 + i).parse().unwrap(),
+            ));
         }
         scaler.mark_serving(NodeId::new(1)).unwrap();
         scaler.mark_serving(NodeId::new(2)).unwrap();

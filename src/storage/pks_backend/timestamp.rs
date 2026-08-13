@@ -36,10 +36,7 @@ impl TimestampOracle {
     /// 锁中毒时通过 `into_inner()` 恢复守卫：`HashSet<u64>` 不存在危险的半完成
     /// 状态，中毒仅表示持锁线程 panic，数据本身仍可用。
     pub fn begin(&self) -> u64 {
-        let mut active = self
-            .active_txns
-            .write()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut active = self.active_txns.write().unwrap_or_else(|p| p.into_inner());
         let ts = self.counter.fetch_add(1, Ordering::SeqCst);
         active.insert(ts);
         ts
@@ -48,29 +45,20 @@ impl TimestampOracle {
     /// 提交事务：从活跃集合移除，返回 commit_ts
     pub fn commit(&self, begin_ts: u64) -> u64 {
         let commit_ts = self.counter.fetch_add(1, Ordering::SeqCst);
-        let mut active = self
-            .active_txns
-            .write()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut active = self.active_txns.write().unwrap_or_else(|p| p.into_inner());
         active.remove(&begin_ts);
         commit_ts
     }
 
     /// 回滚事务：从活跃集合移除（不分配 commit_ts）
     pub fn rollback(&self, begin_ts: u64) {
-        let mut active = self
-            .active_txns
-            .write()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut active = self.active_txns.write().unwrap_or_else(|p| p.into_inner());
         active.remove(&begin_ts);
     }
 
     /// 判断某 begin_ts 对应的事务是否仍活跃
     pub fn is_active(&self, ts: u64) -> bool {
-        let active = self
-            .active_txns
-            .read()
-            .unwrap_or_else(|p| p.into_inner());
+        let active = self.active_txns.read().unwrap_or_else(|p| p.into_inner());
         active.contains(&ts)
     }
 
@@ -80,19 +68,13 @@ impl TimestampOracle {
     /// 的语义是"无活跃事务=一切可回收"——若 GC 消费此值会回收活跃事务的版本。
     /// 改为 `into_inner()` 恢复守卫读取真实集合，避免假"全可回收"。
     pub fn min_active_ts(&self) -> u64 {
-        let active = self
-            .active_txns
-            .read()
-            .unwrap_or_else(|p| p.into_inner());
+        let active = self.active_txns.read().unwrap_or_else(|p| p.into_inner());
         active.iter().copied().min().unwrap_or(u64::MAX)
     }
 
     /// 当前活跃事务数
     pub fn active_count(&self) -> usize {
-        let active = self
-            .active_txns
-            .read()
-            .unwrap_or_else(|p| p.into_inner());
+        let active = self.active_txns.read().unwrap_or_else(|p| p.into_inner());
         active.len()
     }
 }

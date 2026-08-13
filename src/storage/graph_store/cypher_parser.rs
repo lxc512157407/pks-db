@@ -167,10 +167,11 @@ impl<'a> CypherParser<'a> {
 
         // 变量名
         if let Some(ch) = self.peek()
-            && (ch.is_alphabetic() || ch == '_') {
-                let name = self.parse_identifier();
-                node.var = name;
-            }
+            && (ch.is_alphabetic() || ch == '_')
+        {
+            let name = self.parse_identifier();
+            node.var = name;
+        }
 
         self.skip_ws();
 
@@ -319,12 +320,16 @@ impl<'a> CypherParser<'a> {
             let lo: usize = if lo_str.is_empty() {
                 1
             } else {
-                lo_str.parse().map_err(|_| format!("无效范围下界: {}", lo_str))?
+                lo_str
+                    .parse()
+                    .map_err(|_| format!("无效范围下界: {}", lo_str))?
             };
             let hi: usize = if hi_str.is_empty() {
                 lo + 5 // 默认 5 跳上限
             } else {
-                hi_str.parse().map_err(|_| format!("无效范围上界: {}", hi_str))?
+                hi_str
+                    .parse()
+                    .map_err(|_| format!("无效范围上界: {}", hi_str))?
             };
             Ok((lo, hi))
         } else {
@@ -383,7 +388,10 @@ impl<'a> CypherParser<'a> {
                 } else if self.match_keyword("false") {
                     Ok(PropValue::Bool(false))
                 } else {
-                    Err(format!("无法解析值: '{}'", self.remaining().chars().take(10).collect::<String>()))
+                    Err(format!(
+                        "无法解析值: '{}'",
+                        self.remaining().chars().take(10).collect::<String>()
+                    ))
                 }
             }
         }
@@ -501,9 +509,7 @@ impl<'a> CypherParser<'a> {
             if self.peek() == Some('.') {
                 self.advance();
                 let prop = self.parse_identifier();
-                pattern
-                    .returns
-                    .push(format!("{}.{}", field, prop));
+                pattern.returns.push(format!("{}.{}", field, prop));
             } else if !field.is_empty() {
                 pattern.returns.push(field);
             }

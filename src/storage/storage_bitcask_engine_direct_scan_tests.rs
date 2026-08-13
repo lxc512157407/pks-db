@@ -16,8 +16,11 @@
 //!
 //! 对标铁律 16（集成测试放 tests/）+ 铁律 17（AAA + 精确断言 + proptest 不变量）。
 
-use crate::storage::bitcask::format::{FRAME_HEADER_SIZE, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_REMOVE, TAG_VLOG_INSERT, TAG_NAMESPACE, MAGIC, PAYLOAD_OFFSET};
 use crate::storage::bitcask::engine::{EngineError, PksEngine};
+use crate::storage::bitcask::format::{
+    FRAME_HEADER_SIZE, MAGIC, PAYLOAD_OFFSET, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_NAMESPACE,
+    TAG_REMOVE, TAG_VLOG_INSERT,
+};
 
 // ====================================================================
 // 辅助函数

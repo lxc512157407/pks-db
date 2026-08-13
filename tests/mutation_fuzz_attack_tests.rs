@@ -286,11 +286,13 @@ fn attack_type_confusion() {
     db.create_table(entity).expect("创建表失败");
 
     // 类型混淆攻击
-    let attacks = [json!({"id": 1, "num": "not_a_number", "str": 123}),
+    let attacks = [
+        json!({"id": 1, "num": "not_a_number", "str": 123}),
         json!({"id": "not_an_id", "num": 42, "str": "test"}),
         json!({"id": 1, "num": null, "str": null}),
         json!({"id": 1, "num": [1, 2, 3], "str": {"nested": "object"}}),
-        json!({"id": 1, "num": true, "str": false})];
+        json!({"id": 1, "num": true, "str": false}),
+    ];
 
     for (i, data) in attacks.iter().enumerate() {
         let result = db.execute(&DsqpRequest {

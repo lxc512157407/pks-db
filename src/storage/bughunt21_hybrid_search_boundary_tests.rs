@@ -14,7 +14,9 @@
 //! - rrf_k 边界
 //! - oversample 边界
 
-use crate::executor::hybrid_search::{HybridSearchParams, HybridSearchResult, fuse_rrf, oversample_count};
+use crate::executor::hybrid_search::{
+    HybridSearchParams, HybridSearchResult, fuse_rrf, oversample_count,
+};
 
 #[test]
 fn bug_21_2801_hybrid_search_params_default() {
@@ -287,7 +289,7 @@ fn bug_21_2820_fuse_rrf_result_sorting() {
 
     // 验证结果按分数降序排列
     for i in 1..result.len() {
-        assert!(result[i-1].score >= result[i].score);
+        assert!(result[i - 1].score >= result[i].score);
     }
 }
 
@@ -390,18 +392,9 @@ fn bug_21_2826_fuse_rrf_with_oversample_greater_than_results() {
 fn bug_21_2827_hybrid_search_result_equality() {
     /// BUG-21-2827: HybridSearchResult 相等性验证
     /// 测试目标：验证结果项的相等性比较
-    let result1 = HybridSearchResult {
-        id: 1,
-        score: 0.9,
-    };
-    let result2 = HybridSearchResult {
-        id: 1,
-        score: 0.9,
-    };
-    let result3 = HybridSearchResult {
-        id: 1,
-        score: 0.8,
-    };
+    let result1 = HybridSearchResult { id: 1, score: 0.9 };
+    let result2 = HybridSearchResult { id: 1, score: 0.9 };
+    let result3 = HybridSearchResult { id: 1, score: 0.8 };
 
     // 相同 ID 和分数应该相等
     assert_eq!(result1, result2);

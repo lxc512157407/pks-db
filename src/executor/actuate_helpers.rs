@@ -87,9 +87,8 @@ impl DsqpExecutor {
         } else {
             // host 本身是 IP（已通过校验），或解析结果为空（IP 直连场景）
             std::net::SocketAddr::new(
-                host.parse().map_err(|_| {
-                    PksError::Internal(format!("无法解析 host 为 IP: {}", host))
-                })?,
+                host.parse()
+                    .map_err(|_| PksError::Internal(format!("无法解析 host 为 IP: {}", host)))?,
                 port,
             )
         };

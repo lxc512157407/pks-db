@@ -214,13 +214,13 @@ impl GcWorker {
     }
 }
 
-    /// 审计 AUDIT-2026-08-10-BATCH4-3.4：Drop::drop 中 join 可能阻塞
-    /// 状态：⚠️ 已确认（标准模式，非阻塞）
-    /// 原因：shutdown 设置标志并 unpark 后，drop 中 join 等待线程退出。
-    ///       若线程在 park_timeout 睡眠，最多等待 interval 时长（默认 >= 10s）。
-    ///       这是 std::thread 标准退出模式，非设计缺陷。
-    /// 修复方向：如需异步退出，可改用 tokio::task 或增加 shutdown 等待超时。
-    impl Drop for GcWorker {
+/// 审计 AUDIT-2026-08-10-BATCH4-3.4：Drop::drop 中 join 可能阻塞
+/// 状态：⚠️ 已确认（标准模式，非阻塞）
+/// 原因：shutdown 设置标志并 unpark 后，drop 中 join 等待线程退出。
+///       若线程在 park_timeout 睡眠，最多等待 interval 时长（默认 >= 10s）。
+///       这是 std::thread 标准退出模式，非设计缺陷。
+/// 修复方向：如需异步退出，可改用 tokio::task 或增加 shutdown 等待超时。
+impl Drop for GcWorker {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Relaxed);
         if let Some(handle) = self.thread.take() {

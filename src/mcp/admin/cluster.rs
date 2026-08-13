@@ -18,8 +18,8 @@ use serde_json::json;
 use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;
 
-use super::ok;
 use super::err;
+use super::ok;
 
 /// GET /api/cluster — 集群状态
 pub fn handle_cluster_info(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
@@ -65,9 +65,7 @@ pub fn handle_cluster_info(server: &McpServer) -> Result<Response<Full<Bytes>>, 
 /// GET /api/cluster/nodes — 计算节点列表
 ///
 /// 返回 serving_nodes() + all_nodes()，用于 dashboard 展示集群拓扑。
-pub fn handle_cluster_nodes(
-    server: &McpServer,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
+pub fn handle_cluster_nodes(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
     #[cfg(feature = "distributed")]
     {
         if let Some(ref scaler) = server.db.cluster_scaler {
@@ -76,28 +74,32 @@ pub fn handle_cluster_nodes(
 
             let serving_json: Vec<serde_json::Value> = serving
                 .iter()
-                .map(|d| json!({
-                    "node_id": d.node_id.0,
-                    "rpc_addr": format!("{}", d.rpc_addr),
-                    "role": format!("{:?}", d.role),
-                    "state": format!("{:?}", d.state),
-                    "start_ts": d.start_ts,
-                    "request_count": d.request_count(),
-                    "last_heartbeat": d.last_heartbeat(),
-                }))
+                .map(|d| {
+                    json!({
+                        "node_id": d.node_id.0,
+                        "rpc_addr": format!("{}", d.rpc_addr),
+                        "role": format!("{:?}", d.role),
+                        "state": format!("{:?}", d.state),
+                        "start_ts": d.start_ts,
+                        "request_count": d.request_count(),
+                        "last_heartbeat": d.last_heartbeat(),
+                    })
+                })
                 .collect();
 
             let all_json: Vec<serde_json::Value> = all
                 .iter()
-                .map(|d| json!({
-                    "node_id": d.node_id.0,
-                    "rpc_addr": format!("{}", d.rpc_addr),
-                    "role": format!("{:?}", d.role),
-                    "state": format!("{:?}", d.state),
-                    "start_ts": d.start_ts,
-                    "request_count": d.request_count(),
-                    "last_heartbeat": d.last_heartbeat(),
-                }))
+                .map(|d| {
+                    json!({
+                        "node_id": d.node_id.0,
+                        "rpc_addr": format!("{}", d.rpc_addr),
+                        "role": format!("{:?}", d.role),
+                        "state": format!("{:?}", d.state),
+                        "start_ts": d.start_ts,
+                        "request_count": d.request_count(),
+                        "last_heartbeat": d.last_heartbeat(),
+                    })
+                })
                 .collect();
 
             let data = json!({
@@ -111,13 +113,16 @@ pub fn handle_cluster_nodes(
         }
     }
 
-    Ok(json_response(StatusCode::OK, &ok(json!({
-        "serving": [],
-        "all": [],
-        "target_count": 0,
-        "serving_count": 0,
-        "message": "ClusterScaler 未启用",
-    }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "serving": [],
+            "all": [],
+            "target_count": 0,
+            "serving_count": 0,
+            "message": "ClusterScaler 未启用",
+        })),
+    ))
 }
 
 /// POST /api/cluster/scale — 调整目标计算节点数
@@ -132,7 +137,12 @@ where
 {
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
-        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ));
+        }
     };
 
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
@@ -141,7 +151,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err(&format!("Invalid JSON: {}", e)),
-            ))
+            ));
         }
     };
 
@@ -151,7 +161,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Missing or invalid 'target' field"),
-            ))
+            ));
         }
     };
 
@@ -159,17 +169,23 @@ where
     {
         if let Some(ref scaler) = server.db.cluster_scaler {
             scaler.set_target_count(target);
-            return Ok(json_response(StatusCode::OK, &ok(json!({
-                "target": target,
-                "message": format!("目标节点数已调整为 {}", target),
-            }))));
+            return Ok(json_response(
+                StatusCode::OK,
+                &ok(json!({
+                    "target": target,
+                    "message": format!("目标节点数已调整为 {}", target),
+                })),
+            ));
         }
     }
 
-    Ok(json_response(StatusCode::OK, &ok(json!({
-        "target": target,
-        "message": "ClusterScaler 未启用，配置已记录但不生效",
-    }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "target": target,
+            "message": "ClusterScaler 未启用，配置已记录但不生效",
+        })),
+    ))
 }
 
 /// POST /api/cluster/drain — 优雅停止单个计算节点
@@ -184,7 +200,12 @@ where
 {
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
-        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ));
+        }
     };
 
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
@@ -193,7 +214,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err(&format!("Invalid JSON: {}", e)),
-            ))
+            ));
         }
     };
 
@@ -203,7 +224,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Missing or invalid 'node_id' field"),
-            ))
+            ));
         }
     };
 
@@ -212,10 +233,13 @@ where
         if let Some(ref scaler) = server.db.cluster_scaler {
             match scaler.drain_node(node_id) {
                 Ok(_) => {
-                    return Ok(json_response(StatusCode::OK, &ok(json!({
-                        "node_id": node_id.0,
-                        "message": format!("节点 {} 开始 draining", node_id.0),
-                    }))));
+                    return Ok(json_response(
+                        StatusCode::OK,
+                        &ok(json!({
+                            "node_id": node_id.0,
+                            "message": format!("节点 {} 开始 draining", node_id.0),
+                        })),
+                    ));
                 }
                 Err(e) => {
                     return Ok(json_response(
@@ -227,10 +251,13 @@ where
         }
     }
 
-    Ok(json_response(StatusCode::OK, &ok(json!({
-        "node_id": node_id.0,
-        "message": "ClusterScaler 未启用",
-    }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "node_id": node_id.0,
+            "message": "ClusterScaler 未启用",
+        })),
+    ))
 }
 
 /// POST /api/cluster/backup — 集群级快照备份
@@ -248,7 +275,12 @@ where
 {
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
-        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ));
+        }
     };
 
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
@@ -257,7 +289,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err(&format!("Invalid JSON: {}", e)),
-            ))
+            ));
         }
     };
 
@@ -267,7 +299,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Missing or invalid 'path' field"),
-            ))
+            ));
         }
     };
     // 🟠-18.104: 路径遍历防护——拒绝 .. / null / 绝对路径
@@ -283,10 +315,13 @@ where
         if let Some(ref rt) = server.db.distributed {
             match rt.cluster_backup(std::path::Path::new(path)) {
                 Ok(_) => {
-                    return Ok(json_response(StatusCode::OK, &ok(json!({
-                        "path": path,
-                        "message": format!("集群备份已写入 {}", path),
-                    }))));
+                    return Ok(json_response(
+                        StatusCode::OK,
+                        &ok(json!({
+                            "path": path,
+                            "message": format!("集群备份已写入 {}", path),
+                        })),
+                    ));
                 }
                 Err(e) => {
                     return Ok(json_response(
@@ -322,7 +357,12 @@ where
 {
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
-        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ));
+        }
     };
 
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
@@ -331,7 +371,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err(&format!("Invalid JSON: {}", e)),
-            ))
+            ));
         }
     };
 
@@ -341,7 +381,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Missing or invalid 'path' field"),
-            ))
+            ));
         }
     };
     // 🟠-18.104: 路径遍历防护——拒绝 .. / null / 绝对路径
@@ -357,10 +397,13 @@ where
         if let Some(ref rt) = server.db.distributed {
             match rt.cluster_restore(std::path::Path::new(path)) {
                 Ok(_) => {
-                    return Ok(json_response(StatusCode::OK, &ok(json!({
-                        "path": path,
-                        "message": format!("集群状态已从 {} 恢复", path),
-                    }))));
+                    return Ok(json_response(
+                        StatusCode::OK,
+                        &ok(json!({
+                            "path": path,
+                            "message": format!("集群状态已从 {} 恢复", path),
+                        })),
+                    ));
                 }
                 Err(e) => {
                     return Ok(json_response(

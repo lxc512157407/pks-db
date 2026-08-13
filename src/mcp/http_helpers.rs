@@ -36,7 +36,11 @@ pub(super) fn k8s_readyz_response(server: &crate::mcp::server::McpServer) -> Res
         true
     };
     let status = if ready { "ready" } else { "not_ready" };
-    let code = if ready { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    let code = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
     json_response(code, &json!({ "status": status }))
 }
 
@@ -86,10 +90,7 @@ pub(super) fn rate_limited_response() -> Response<Full<Bytes>> {
 }
 
 /// JSON 响应（无 session）
-pub fn json_response(
-    status: StatusCode,
-    body: &serde_json::Value,
-) -> Response<Full<Bytes>> {
+pub fn json_response(status: StatusCode, body: &serde_json::Value) -> Response<Full<Bytes>> {
     let json_str = serde_json::to_string(body).unwrap_or_else(|_| "{}".to_string());
     Response::builder()
         .status(status)

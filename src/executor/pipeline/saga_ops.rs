@@ -242,21 +242,21 @@ impl DsqpExecutor {
             };
             for comp_req in comp_reqs {
                 match self.execute(&comp_req) {
-                Ok(_) => results.push(SagaStepResult {
-                    name: format!("compensate_{}", comp_name),
-                    success: true,
-                    rows_affected: 1,
-                    error: None,
-                }),
-                Err(comp_err) => {
-                    had_error = true;
-                    results.push(SagaStepResult {
+                    Ok(_) => results.push(SagaStepResult {
                         name: format!("compensate_{}", comp_name),
-                        success: false,
-                        rows_affected: 0,
-                        error: Some(comp_err.to_string()),
-                    });
-                }
+                        success: true,
+                        rows_affected: 1,
+                        error: None,
+                    }),
+                    Err(comp_err) => {
+                        had_error = true;
+                        results.push(SagaStepResult {
+                            name: format!("compensate_{}", comp_name),
+                            success: false,
+                            rows_affected: 0,
+                            error: Some(comp_err.to_string()),
+                        });
+                    }
                 }
             }
         }
@@ -293,7 +293,8 @@ impl DsqpExecutor {
                 ..Default::default()
             };
             let requests = if matches!(base.operation, DsqpOperation::Update) {
-                let pk_field = self.get_entity(&base.table)
+                let pk_field = self
+                    .get_entity(&base.table)
                     .and_then(|e| e.primary_key().map(|f| f.name.clone()));
                 Self::extract_snapshot_rows_for_update(snap, pk_field.as_deref())
                     .into_iter()

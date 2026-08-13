@@ -89,7 +89,11 @@ fn bughunt_r8_verify_pax_block_get_row_out_of_bounds() {
     // offset 越界 → None（不 panic）
     assert!(block.get_row(0, &Arc::new(field_names.clone())).is_some());
     assert!(block.get_row(1, &Arc::new(field_names.clone())).is_none());
-    assert!(block.get_row(9999, &Arc::new(field_names.clone())).is_none());
+    assert!(
+        block
+            .get_row(9999, &Arc::new(field_names.clone()))
+            .is_none()
+    );
 }
 
 // 验证 PaxBlock::scan_rows 处理空块

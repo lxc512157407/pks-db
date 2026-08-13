@@ -40,16 +40,17 @@ impl QueryPredictor {
         }
         self.window.push_back(tokens);
         if self.window.len() > self.window_size
-            && let Some(old) = self.window.pop_front() {
-                for token in &old {
-                    if let Some(count) = self.term_freq.get_mut(token) {
-                        *count = count.saturating_sub(1);
-                        if *count == 0 {
-                            self.term_freq.remove(token);
-                        }
+            && let Some(old) = self.window.pop_front()
+        {
+            for token in &old {
+                if let Some(count) = self.term_freq.get_mut(token) {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        self.term_freq.remove(token);
                     }
                 }
             }
+        }
     }
 
     /// 预测热门 term（按频率降序）

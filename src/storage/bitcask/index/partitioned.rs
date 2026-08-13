@@ -87,7 +87,10 @@ impl PartitionedIndex {
     #[inline]
     fn shard_for_key(&self, key: &[u8]) -> &Index {
         if self.indexes.len() <= 1 {
-            assert!(!self.indexes.is_empty(), "PartitionedIndex::indexes 不能为空");
+            assert!(
+                !self.indexes.is_empty(),
+                "PartitionedIndex::indexes 不能为空"
+            );
             return &self.indexes[0];
         }
         let h = self.indexes[0].hash(key);
@@ -103,8 +106,7 @@ impl PartitionedIndex {
     where
         F: Fn(u64) -> Option<Vec<u8>>,
     {
-        self.shard_for_key(key)
-            .replace(key, offset, key_verifier)
+        self.shard_for_key(key).replace(key, offset, key_verifier)
     }
 
     pub fn replace_batch<F>(
@@ -116,7 +118,10 @@ impl PartitionedIndex {
         F: Fn(u64) -> Option<Vec<u8>> + Copy,
     {
         if self.indexes.len() <= 1 {
-            assert!(!self.indexes.is_empty(), "PartitionedIndex::indexes 不能为空");
+            assert!(
+                !self.indexes.is_empty(),
+                "PartitionedIndex::indexes 不能为空"
+            );
             return self.indexes[0].replace_batch(items, key_verifier);
         }
         // 按目标分区分组，逐分区批量替换（保持 replace_batch 的批量优势）。
@@ -132,16 +137,14 @@ impl PartitionedIndex {
             groups.entry(shard).or_default().push(i);
         }
         // results[k] 对应 items[k] 的结果（与 items 顺序对齐）
-        let mut results: Vec<(usize, ReplaceResult)> =
-            Vec::with_capacity(items.len());
+        let mut results: Vec<(usize, ReplaceResult)> = Vec::with_capacity(items.len());
         results.resize(items.len(), (0, ReplaceResult::NeedGrow));
         for (shard, global_indices) in groups {
             // 构造该分区的子批次
             let batch_items: Vec<(&[u8], u64)> =
                 global_indices.iter().map(|&gi| items[gi]).collect();
             // shard_local_results 的索引是相对 batch_items 的
-            let shard_local_results =
-                self.indexes[shard].replace_batch(&batch_items, key_verifier);
+            let shard_local_results = self.indexes[shard].replace_batch(&batch_items, key_verifier);
             for (local_idx, res) in shard_local_results {
                 let global_idx = global_indices[local_idx];
                 results[global_idx] = (global_idx, res);

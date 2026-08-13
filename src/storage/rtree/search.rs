@@ -369,7 +369,10 @@ mod tests {
     #[test]
     fn test_search_empty_tree() {
         let tree = RTreeIndex::new(RTreeConfig::default());
-        assert!(tree.search_window(&Mbr::from_rect_f32([0.0, 0.0, 1.0, 1.0])).is_empty());
+        assert!(
+            tree.search_window(&Mbr::from_rect_f32([0.0, 0.0, 1.0, 1.0]))
+                .is_empty()
+        );
         assert!(tree.search_knn([0.0, 0.0], 5).is_empty());
         assert!(tree.search_radius([0.0, 0.0], 10.0).is_empty());
         assert!(tree.search_contains([0.0, 0.0]).is_empty());
@@ -382,9 +385,13 @@ mod tests {
         let mut points = Vec::new();
         let mut x = 12345u64;
         for _i in 0..n {
-            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let lng = ((x >> 33) as f64 / (1u64 << 31) as f64) * 100.0;
-            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let lat = ((x >> 33) as f64 / (1u64 << 31) as f64) * 100.0;
             points.push([lng, lat]);
         }
@@ -410,7 +417,11 @@ mod tests {
         // R-Tree 结果应包含暴力扫描的所有结果（零假阴性）
         let hit_set: std::collections::HashSet<RowId> = hits.into_iter().collect();
         for id in &brute {
-            assert!(hit_set.contains(id), "假阴性：rowid {} 在暴力扫描中但不在 R-Tree 结果中", id);
+            assert!(
+                hit_set.contains(id),
+                "假阴性：rowid {} 在暴力扫描中但不在 R-Tree 结果中",
+                id
+            );
         }
     }
 }

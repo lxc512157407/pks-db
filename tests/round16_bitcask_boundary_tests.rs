@@ -1,4 +1,8 @@
-#![allow(clippy::unnecessary_get_then_check, clippy::assertions_on_constants, clippy::const_is_empty)]
+#![allow(
+    clippy::unnecessary_get_then_check,
+    clippy::assertions_on_constants,
+    clippy::const_is_empty
+)]
 //! Bitcask 存储引擎深度边界值与异常值测试（ROUND-16）
 //!
 //! 覆盖：
@@ -358,11 +362,13 @@ fn test_field_index_null_value() {
 #[test]
 fn test_field_index_mixed_types() {
     // Arrange
-    let values = [json!(42),
+    let values = [
+        json!(42),
         json!("string"),
         json!(true),
         json!(null),
-        json!({"nested": "object"})];
+        json!({"nested": "object"}),
+    ];
 
     // Act & Assert
     assert_eq!(values.len(), 5, "应有 5 个不同类型的值");

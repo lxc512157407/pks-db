@@ -253,9 +253,10 @@ impl super::McpServer {
         }
         // B55: score_threshold 非有限值忽略
         if let Some(v) = args.get("score_threshold").and_then(|v| v.as_f64())
-            && v.is_finite() {
-                req.score_threshold = Some(v as f32);
-            }
+            && v.is_finite()
+        {
+            req.score_threshold = Some(v as f32);
+        }
 
         Ok(req)
     }
@@ -291,7 +292,11 @@ mod tests {
         let result = server.apply_transact_fields(&mut req, &args);
         assert!(result.is_err(), "saga steps 超过上限应被拒绝");
         let err = result.unwrap_err();
-        assert!(err.contains("超过上限"), "错误消息应包含'超过上限'：{}", err);
+        assert!(
+            err.contains("超过上限"),
+            "错误消息应包含'超过上限'：{}",
+            err
+        );
     }
 
     /// 🔴-2 回归测试：pipeline steps 超过上限应被拒绝。
@@ -317,7 +322,11 @@ mod tests {
         let result = server.apply_transact_fields(&mut req, &args);
         assert!(result.is_err(), "pipeline steps 超过上限应被拒绝");
         let err = result.unwrap_err();
-        assert!(err.contains("超过上限"), "错误消息应包含'超过上限'：{}", err);
+        assert!(
+            err.contains("超过上限"),
+            "错误消息应包含'超过上限'：{}",
+            err
+        );
     }
 
     /// 🔴-2 回归测试：正常数量 steps 应正常接受。
@@ -335,6 +344,10 @@ mod tests {
         ];
         let args = json!({ "steps": steps });
         let result = server.apply_transact_fields(&mut req, &args);
-        assert!(result.is_ok(), "正常 steps 数量应被接受：{}", result.unwrap_err());
+        assert!(
+            result.is_ok(),
+            "正常 steps 数量应被接受：{}",
+            result.unwrap_err()
+        );
     }
 }

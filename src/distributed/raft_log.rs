@@ -51,7 +51,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use crossbeam_channel::{bounded, Sender};
+use crossbeam_channel::{Sender, bounded};
 
 use super::types::{NodeId, RaftLogEntry};
 use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
@@ -237,7 +237,13 @@ impl RaftLogStore {
         let handle = thread::Builder::new()
             .name("pks-raft-fsync".to_string())
             .spawn(move || {
-                Self::fsync_loop(sync_file, fsync_rx, shutdown_clone, synced_clone, max_batch_wait);
+                Self::fsync_loop(
+                    sync_file,
+                    fsync_rx,
+                    shutdown_clone,
+                    synced_clone,
+                    max_batch_wait,
+                );
             })?;
 
         Ok(Self {
@@ -623,8 +629,7 @@ impl RaftLogStore {
                 Ok(()) => {
                     let index = u64::from_le_bytes(header[0..8].try_into().unwrap());
                     let term = u64::from_le_bytes(header[8..16].try_into().unwrap());
-                    let entry_len =
-                        u32::from_le_bytes(header[16..20].try_into().unwrap()) as usize;
+                    let entry_len = u32::from_le_bytes(header[16..20].try_into().unwrap()) as usize;
 
                     let mut wal_data = vec![0u8; entry_len];
                     file.read_exact(&mut wal_data)?;
@@ -706,7 +711,10 @@ impl RaftLogStore {
         drop(new_file);
 
         // 4. 重新打开为 append 模式
-        let append_file = OpenOptions::new().create(true).append(true).open(&self.path)?;
+        let append_file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
         self.file = BufWriter::with_capacity(64 * 1024, append_file);
         self.next_index = from_index;
         Ok(())
@@ -825,14 +833,16 @@ impl RaftStateStore {
         match file.read_exact(&mut buf) {
             Ok(()) => {
                 let term = u64::from_le_bytes([
-                    buf[0], buf[1], buf[2], buf[3],
-                    buf[4], buf[5], buf[6], buf[7],
+                    buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7],
                 ]);
                 let voted_id = u64::from_le_bytes([
-                    buf[8], buf[9], buf[10], buf[11],
-                    buf[12], buf[13], buf[14], buf[15],
+                    buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15],
                 ]);
-                let voted_for = if voted_id == 0 { None } else { Some(NodeId(voted_id)) };
+                let voted_for = if voted_id == 0 {
+                    None
+                } else {
+                    Some(NodeId(voted_id))
+                };
                 Ok((term, voted_for))
             }
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok((0, None)),

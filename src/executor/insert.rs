@@ -24,8 +24,7 @@ impl DsqpExecutor {
     /// 然后委托给 [`execute_insert_locked`]。显式事务下锁持久持有到 COMMIT/ROLLBACK；
     /// 自动提交下语句级释放。
     pub fn execute_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let _pk_write_guard =
-            self.acquire_write_lock(&req.table, req.transaction_id())?;
+        let _pk_write_guard = self.acquire_write_lock(&req.table, req.transaction_id())?;
         self.execute_insert_locked(req)
     }
 
@@ -91,7 +90,9 @@ impl DsqpExecutor {
         self.finalize_auto_commit_insert(req, &batch_refs)?;
 
         let total = results.len() as u64;
-        let new_values = results.first().map(|row| serde_json::to_value(row).unwrap_or(Value::Null));
+        let new_values = results
+            .first()
+            .map(|row| serde_json::to_value(row).unwrap_or(Value::Null));
         let mut resp = DsqpResponse::ok("insert", &req.table, results, Some(total));
         resp.new_values = new_values;
         Ok(resp)
@@ -111,12 +112,13 @@ impl DsqpExecutor {
         // Bug 修复: 检查主键是否为NULL
         if let Some(pk_name) = pk_field_name
             && let Some(pk_value) = row_data.get(pk_name)
-                && pk_value.is_null() {
-                    return Err(PksError::ValidationError(format!(
-                        "Primary key '{}' cannot be NULL",
-                        pk_name
-                    )));
-                }
+            && pk_value.is_null()
+        {
+            return Err(PksError::ValidationError(format!(
+                "Primary key '{}' cannot be NULL",
+                pk_name
+            )));
+        }
 
         // 优先使用用户提供的主键值；未提供时回退 per-table AUTO_ID
         // 🟡-2: 改为 per-table 计数器（替代全局 AUTO_ID）。
@@ -147,21 +149,17 @@ impl DsqpExecutor {
     }
 
     /// 检查主键是否重复（显式事务先查工作集，再查存储）。
-    fn ensure_pk_unique(
-        &self,
-        req: &DsqpRequest,
-        pk_name: &str,
-        key: i64,
-    ) -> PksResult<()> {
+    fn ensure_pk_unique(&self, req: &DsqpRequest, pk_name: &str, key: i64) -> PksResult<()> {
         // OCC 工作集：显式事务先查工作集（自己已 Insert 的 key 算重复），
         // 再查存储（已提交的 PK）。两者都没重复才放行。
         if let Some(txn_id) = req.transaction_id()
-            && self.workspace_has_pending_insert(txn_id, &req.table, key) {
-                return Err(PksError::ValidationError(format!(
-                    "Duplicate primary key '{}': key {} already exists in this transaction",
-                    pk_name, key
-                )));
-            }
+            && self.workspace_has_pending_insert(txn_id, &req.table, key)
+        {
+            return Err(PksError::ValidationError(format!(
+                "Duplicate primary key '{}': key {} already exists in this transaction",
+                pk_name, key
+            )));
+        }
         if let Some(_existing_row) = self.storage.get(&req.table, key)? {
             return Err(PksError::ValidationError(format!(
                 "Duplicate primary key '{}': key {} already exists",
@@ -200,11 +198,12 @@ impl DsqpExecutor {
 
         // TTL 注册不需要索引锁
         if let Some(ttl_secs) = req.ttl
-            && ttl_secs > 0 {
-                for (key, _) in batch_refs {
-                    self.ttl_manager.register(&req.table, *key, ttl_secs);
-                }
+            && ttl_secs > 0
+        {
+            for (key, _) in batch_refs {
+                self.ttl_manager.register(&req.table, *key, ttl_secs);
             }
+        }
 
         // 仅当表有辅助索引时才获取 index_rebuild_lock
         if self.table_has_secondary_indexes(&req.table) {
@@ -287,8 +286,7 @@ impl DsqpExecutor {
         // PK TOCTOU 修复：upsert 的 update 分支（read-existing → write）与 insert 分支
         // 都需表写锁保护。在入口取锁，覆盖两分支；insert 分支调 execute_insert_locked
         // 复用已持锁（不能调 execute_insert——自动提交下重入 acquire_write_lock 会自死锁）。
-        let _upsert_write_guard =
-            self.acquire_write_lock(&req.table, req.transaction_id())?;
+        let _upsert_write_guard = self.acquire_write_lock(&req.table, req.transaction_id())?;
         let filters = self.extract_table_filters(&req.filters, &req.table)?;
 
         // 主键点查短路：避免 scan_filtered 全表扫描
@@ -413,13 +411,14 @@ impl DsqpExecutor {
                 .or_else(|| values.get("title"));
             if let Some(text_val) = text_val
                 && let Some(text) = text_val.as_str()
-                    && !text.is_empty()
-                        && let Ok(mut indexes) = self.text_indexes.write() {
-                            let index = indexes
-                                .entry(table.to_string())
-                                .or_insert_with(TextPostingIndex::new);
-                            index.insert_doc(key as u64, text);
-                        }
+                && !text.is_empty()
+                && let Ok(mut indexes) = self.text_indexes.write()
+            {
+                let index = indexes
+                    .entry(table.to_string())
+                    .or_insert_with(TextPostingIndex::new);
+                index.insert_doc(key as u64, text);
+            }
         }
     }
 }

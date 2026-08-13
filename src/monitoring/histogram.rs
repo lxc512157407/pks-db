@@ -207,7 +207,11 @@ impl LatencyHistogram {
     /// 因此 `bucket_counts[i]` 直接就是 Prometheus 需要的 cumulative count。
     pub fn bucket_counts(&self) -> Vec<(String, u64)> {
         let mut result = Vec::with_capacity(self.bucket_upper_bounds.len() + 1);
-        for (bound, count) in self.bucket_upper_bounds.iter().zip(self.bucket_counts.iter()) {
+        for (bound, count) in self
+            .bucket_upper_bounds
+            .iter()
+            .zip(self.bucket_counts.iter())
+        {
             result.push((format!("le=\"{bound}\""), count.load(Ordering::Relaxed)));
         }
         // +Inf 桶 = 全量样本
@@ -264,8 +268,12 @@ mod tests {
 
     #[test]
     fn test_latency_histogram() {
-        let latency_hist =
-            LatencyHistogram::new("query_latency".to_string(), 10000, vec![0.5, 0.95, 0.99], vec![0.001, 0.01, 0.1, 1.0, 10.0]);
+        let latency_hist = LatencyHistogram::new(
+            "query_latency".to_string(),
+            10000,
+            vec![0.5, 0.95, 0.99],
+            vec![0.001, 0.01, 0.1, 1.0, 10.0],
+        );
 
         // 记录一些延迟数据
         for i in 1..=100 {

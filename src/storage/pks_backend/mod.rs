@@ -64,13 +64,15 @@ impl From<crate::storage::region::RegionMeta> for SealedRegionMeta {
                     .entry(field.clone())
                     .and_modify(|(cur_min, cur_max)| {
                         if let Some(new_min) = min_f64
-                            && cur_min.is_none_or(|cur| new_min < cur) {
-                                *cur_min = Some(new_min);
-                            }
+                            && cur_min.is_none_or(|cur| new_min < cur)
+                        {
+                            *cur_min = Some(new_min);
+                        }
                         if let Some(new_max) = max_f64
-                            && cur_max.is_none_or(|cur| new_max > cur) {
-                                *cur_max = Some(new_max);
-                            }
+                            && cur_max.is_none_or(|cur| new_max > cur)
+                        {
+                            *cur_max = Some(new_max);
+                        }
                     })
                     .or_insert((min_f64, max_f64));
             }
@@ -486,11 +488,7 @@ pub trait StorageBackend: Send + Sync {
     /// 重建目标表在那一刻的完整行集合。供 `SELECT ... AS OF LSN <n>` 使用。
     ///
     /// 默认不支持（返回 Err）；具体后端按需 override。WAL 未启用时也返回 Err。
-    fn pitr_scan_as_of(
-        &self,
-        _table: &str,
-        _as_of_lsn: u64,
-    ) -> crate::error::PksResult<Vec<Row>> {
+    fn pitr_scan_as_of(&self, _table: &str, _as_of_lsn: u64) -> crate::error::PksResult<Vec<Row>> {
         Err(crate::error::PksError::Internal(
             "PITR AS OF not supported by this backend".into(),
         ))
@@ -530,10 +528,7 @@ pub trait StorageBackend: Send + Sync {
     ///
     /// - 默认实现：返回 `Ok(false)`（单分片后端无需 2PC）
     /// - `RemoteShardBackend` 覆盖：查询 `TwoPhaseCoordinator::needs_two_phase()`
-    fn needs_two_phase(
-        &self,
-        _ops: &[(String, i64)],
-    ) -> crate::error::PksResult<bool> {
+    fn needs_two_phase(&self, _ops: &[(String, i64)]) -> crate::error::PksResult<bool> {
         Ok(false)
     }
 

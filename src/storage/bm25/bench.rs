@@ -6,7 +6,7 @@
 /// - 召回率对比：纯向量 vs 混合检索（见 bench_cases.rs）
 use super::hybrid::HybridSearcher;
 use super::index::TextPostingIndex;
-use super::rrf::{reciprocal_rank_fusion, RrfParams};
+use super::rrf::{RrfParams, reciprocal_rank_fusion};
 use crate::storage::vector::{DistanceMetric, HnswConfig, HnswIndex};
 
 mod bench_cases;
@@ -53,7 +53,14 @@ fn bench_random_vector(dim: usize, rng: &mut BenchRng) -> Vec<f32> {
 fn bench_random_text(rng: &mut BenchRng, topics: &[&str]) -> String {
     let num_terms = 2 + (rng.next_u64() % 4) as usize;
     let noise = [
-        "the", "and", "for", "with", "data", "model", "system", "performance",
+        "the",
+        "and",
+        "for",
+        "with",
+        "data",
+        "model",
+        "system",
+        "performance",
     ];
     let mut words = Vec::new();
     for _ in 0..num_terms {
@@ -78,8 +85,8 @@ fn test_bench_bm25_10k() {
     let mut idx = TextPostingIndex::new();
 
     let topics = [
-        "machine", "learning", "database", "index", "rust", "neural", "network", "query",
-        "search", "vector",
+        "machine", "learning", "database", "index", "rust", "neural", "network", "query", "search",
+        "vector",
     ];
 
     let start = std::time::Instant::now();
@@ -130,8 +137,8 @@ fn test_bench_hybrid_bm25_hnsw_10k() {
     let mut searcher = HybridSearcher::new(dim);
 
     let topics = [
-        "machine", "learning", "database", "index", "rust", "neural", "network", "query",
-        "search", "vector",
+        "machine", "learning", "database", "index", "rust", "neural", "network", "query", "search",
+        "vector",
     ];
 
     // 插入 10K 文档 + 向量
@@ -222,8 +229,8 @@ fn test_bench_hybrid_bm25_hnsw_50k() {
     let mut hnsw = HnswIndex::new(vector_config);
 
     let topics = [
-        "machine", "learning", "database", "index", "rust", "neural", "network", "query",
-        "search", "vector", "model", "data",
+        "machine", "learning", "database", "index", "rust", "neural", "network", "query", "search",
+        "vector", "model", "data",
     ];
 
     let start = std::time::Instant::now();

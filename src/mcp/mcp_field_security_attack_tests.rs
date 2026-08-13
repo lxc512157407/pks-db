@@ -94,7 +94,11 @@ fn make_secure_server() -> McpServer {
 /// 提取第一行数据
 fn first_row(result: &str) -> Option<Value> {
     let parsed: Value = serde_json::from_str(result).unwrap_or(json!({}));
-    parsed.get("data").and_then(|d| d.as_array()).and_then(|a| a.first()).cloned()
+    parsed
+        .get("data")
+        .and_then(|d| d.as_array())
+        .and_then(|a| a.first())
+        .cloned()
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -104,10 +108,12 @@ fn first_row(result: &str) -> Option<Value> {
 #[test]
 fn hidden_field_not_returned_in_full_scan() {
     let srv = make_secure_server();
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "accounts"
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "accounts"
+        }))
+        .unwrap();
     let row = first_row(&result).expect("应有数据");
     // password 字段不应出现在结果中
     assert!(row.get("password").is_none(), "hidden 字段不应回显");
@@ -116,11 +122,13 @@ fn hidden_field_not_returned_in_full_scan() {
 #[test]
 fn hidden_field_not_returned_via_pk_lookup() {
     let srv = make_secure_server();
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "accounts",
-        "filters": {"id": 1}
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "accounts",
+            "filters": {"id": 1}
+        }))
+        .unwrap();
     let row = first_row(&result).expect("应有数据");
     assert!(row.get("password").is_none(), "PK 点查不应泄露 hidden 字段");
 }
@@ -129,16 +137,21 @@ fn hidden_field_not_returned_via_pk_lookup() {
 fn hidden_field_not_returned_even_when_explicitly_selected() {
     let srv = make_secure_server();
     // 攻击者显式 select password — 应被移除
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "accounts",
-        "select": ["id", "password"]
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "accounts",
+            "select": ["id", "password"]
+        }))
+        .unwrap();
     // 即使投影只选了 id 和 password，password 也应被安全策略移除
     let parsed: Value = serde_json::from_str(&result).unwrap_or(json!({}));
     if let Some(data) = parsed.get("data").and_then(|d| d.as_array()) {
         for row in data {
-            assert!(row.get("password").is_none(), "显式 select hidden 字段应被拒绝");
+            assert!(
+                row.get("password").is_none(),
+                "显式 select hidden 字段应被拒绝"
+            );
         }
     }
 }
@@ -146,15 +159,20 @@ fn hidden_field_not_returned_even_when_explicitly_selected() {
 #[test]
 fn hidden_field_not_returned_in_compound_query() {
     let srv = make_secure_server();
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "accounts",
-        "filters": {"$or": [{"id": 1}, {"id": 2}]}
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "accounts",
+            "filters": {"$or": [{"id": 1}, {"id": 2}]}
+        }))
+        .unwrap();
     let parsed: Value = serde_json::from_str(&result).unwrap_or(json!({}));
     if let Some(data) = parsed.get("data").and_then(|d| d.as_array()) {
         for row in data {
-            assert!(row.get("password").is_none(), "复合查询不应泄露 hidden 字段");
+            assert!(
+                row.get("password").is_none(),
+                "复合查询不应泄露 hidden 字段"
+            );
         }
     }
 }
@@ -166,14 +184,20 @@ fn hidden_field_not_returned_in_compound_query() {
 #[test]
 fn sensitive_field_masked_in_full_scan() {
     let srv = make_secure_server();
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "accounts"
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "accounts"
+        }))
+        .unwrap();
     let row = first_row(&result).expect("应有数据");
     if let Some(phone) = row.get("phone").and_then(|v| v.as_str()) {
         // 原始值 13812345678 → 掩码 138****5678
-        assert!(phone.contains("****"), "sensitive 字段应被掩码，实际: {}", phone);
+        assert!(
+            phone.contains("****"),
+            "sensitive 字段应被掩码，实际: {}",
+            phone
+        );
         assert!(!phone.contains("1234"), "掩码不应泄露中间 4 位");
     }
 }
@@ -181,11 +205,13 @@ fn sensitive_field_masked_in_full_scan() {
 #[test]
 fn sensitive_field_masked_via_pk_lookup() {
     let srv = make_secure_server();
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "accounts",
-        "filters": {"id": 1}
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "accounts",
+            "filters": {"id": 1}
+        }))
+        .unwrap();
     let row = first_row(&result).expect("应有数据");
     if let Some(phone) = row.get("phone").and_then(|v| v.as_str()) {
         assert!(phone.contains("****"), "PK 点查的 sensitive 字段也应掩码");
@@ -195,11 +221,13 @@ fn sensitive_field_masked_via_pk_lookup() {
 #[test]
 fn sensitive_field_masked_when_explicitly_selected() {
     let srv = make_secure_server();
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "accounts",
-        "select": ["id", "phone"]
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "accounts",
+            "select": ["id", "phone"]
+        }))
+        .unwrap();
     let parsed: Value = serde_json::from_str(&result).unwrap_or(json!({}));
     if let Some(data) = parsed.get("data").and_then(|d| d.as_array()) {
         for row in data {
@@ -218,13 +246,18 @@ fn sensitive_field_masked_when_explicitly_selected() {
 fn request_level_sensitive_hides_field() {
     let srv = make_secure_server();
     // 通过 sensitive 参数动态隐藏 email（即使 schema 没标记）
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "accounts",
-        "sensitive": ["email"]
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "accounts",
+            "sensitive": ["email"]
+        }))
+        .unwrap();
     let row = first_row(&result).expect("应有数据");
-    assert!(row.get("email").is_none(), "请求层 sensitive 应隐藏指定字段");
+    assert!(
+        row.get("email").is_none(),
+        "请求层 sensitive 应隐藏指定字段"
+    );
     // password 仍隐藏（schema 级）
     assert!(row.get("password").is_none());
 }
@@ -236,15 +269,20 @@ fn request_level_sensitive_hides_field() {
 #[test]
 fn normal_fields_not_affected_by_security() {
     let srv = make_secure_server();
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "accounts",
-        "filters": {"id": 1}
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "accounts",
+            "filters": {"id": 1}
+        }))
+        .unwrap();
     let row = first_row(&result).expect("应有数据");
     assert_eq!(row.get("id").and_then(|v| v.as_i64()), Some(1));
     assert_eq!(row.get("username").and_then(|v| v.as_str()), Some("admin"));
-    assert_eq!(row.get("email").and_then(|v| v.as_str()), Some("admin@example.com"));
+    assert_eq!(
+        row.get("email").and_then(|v| v.as_str()),
+        Some("admin@example.com")
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -262,11 +300,13 @@ fn update_sensitive_field_then_query_masks_it() {
         "filters": {"id": 1}
     }));
     // 查询时仍应掩码
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "accounts",
-        "filters": {"id": 1}
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "accounts",
+            "filters": {"id": 1}
+        }))
+        .unwrap();
     let row = first_row(&result).expect("应有数据");
     if let Some(phone) = row.get("phone").and_then(|v| v.as_str()) {
         assert!(phone.contains("****"), "更新后的 sensitive 字段仍应掩码");

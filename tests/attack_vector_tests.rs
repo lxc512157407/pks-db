@@ -52,10 +52,7 @@ mod cwe22_path_traversal {
             ..Default::default()
         };
         let result = validate_request_default(&req);
-        assert!(
-            result.is_err(),
-            "CWE-22: backup_path 包含 ../ 应被拒绝"
-        );
+        assert!(result.is_err(), "CWE-22: backup_path 包含 ../ 应被拒绝");
     }
 
     /// 路径遍历：绝对路径注入
@@ -68,10 +65,7 @@ mod cwe22_path_traversal {
             ..Default::default()
         };
         let result = validate_request_default(&req);
-        assert!(
-            result.is_err(),
-            "CWE-22: 绝对路径 backup_path 应被拒绝"
-        );
+        assert!(result.is_err(), "CWE-22: 绝对路径 backup_path 应被拒绝");
     }
 
     /// 路径遍历：null 字节注入（CWE-158）
@@ -84,10 +78,7 @@ mod cwe22_path_traversal {
             ..Default::default()
         };
         let result = validate_request_default(&req);
-        assert!(
-            result.is_err(),
-            "CWE-158: null 字节注入应被拒绝"
-        );
+        assert!(result.is_err(), "CWE-158: null 字节注入应被拒绝");
     }
 
     /// Windows UNC 路径（\\attacker\share）— 可能触发 SMB 中继攻击
@@ -256,11 +247,7 @@ mod cwe78_command_injection {
                 ..Default::default()
             };
             let result = executor.execute(&req);
-            assert!(
-                result.is_err(),
-                "CWE-78: 恶意脚本名应被拒绝: {:?}",
-                name
-            );
+            assert!(result.is_err(), "CWE-78: 恶意脚本名应被拒绝: {:?}", name);
         }
     }
 }
@@ -270,7 +257,6 @@ mod cwe78_command_injection {
 // ============================================================================
 
 mod cwe918_ssrf {
-    
 
     /// SSRF 攻击：尝试通过 actuate webhook 访问内网资源
     #[test]
@@ -392,10 +378,7 @@ mod cwe787_dos_overflow {
             ..Default::default()
         };
         let result = validate_request_default(&req);
-        assert!(
-            result.is_err(),
-            "CWE-787: 超大 data payload 应被拒绝"
-        );
+        assert!(result.is_err(), "CWE-787: 超大 data payload 应被拒绝");
     }
 
     /// 深度嵌套 JSON（JSON 炸弹 / Billion Laughs 变体）
@@ -489,10 +472,7 @@ mod attck_resource_exhaustion {
         assert!(limiter.check("client-a"));
         assert!(!limiter.check("client-a"));
 
-        assert!(
-            limiter.check("client-b"),
-            "不同客户端的速率限制应独立"
-        );
+        assert!(limiter.check("client-b"), "不同客户端的速率限制应独立");
     }
 }
 
@@ -501,7 +481,6 @@ mod attck_resource_exhaustion {
 // ============================================================================
 
 mod ghsa_session_predictability {
-    
 
     /// Session ID 格式验证（mcp- 前缀 + 足够长度）
     #[test]
@@ -588,10 +567,7 @@ mod cwe639_authorization_bypass {
             ..Default::default()
         };
         let result = executor.execute(&req);
-        assert!(
-            result.is_err(),
-            "CWE-639: 危险操作缺少 confirm 应被拒绝"
-        );
+        assert!(result.is_err(), "CWE-639: 危险操作缺少 confirm 应被拒绝");
     }
 }
 

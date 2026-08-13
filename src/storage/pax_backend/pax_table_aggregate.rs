@@ -222,7 +222,9 @@ fn sum_block_skip_deleted(col: &ColumnBlock, block: &super::PaxBlock) -> f64 {
         if col.null_bitmap.get(i).copied().unwrap_or(false) {
             continue;
         }
-        total += super::pax_blocks::column_get_compact(col, i).as_f64().unwrap_or(0.0);
+        total += super::pax_blocks::column_get_compact(col, i)
+            .as_f64()
+            .unwrap_or(0.0);
     }
     total
 }
@@ -238,7 +240,9 @@ fn sum_count_block_skip_deleted(col: &ColumnBlock, block: &super::PaxBlock) -> (
         if col.null_bitmap.get(i).copied().unwrap_or(false) {
             continue;
         }
-        total += super::pax_blocks::column_get_compact(col, i).as_f64().unwrap_or(0.0);
+        total += super::pax_blocks::column_get_compact(col, i)
+            .as_f64()
+            .unwrap_or(0.0);
         count += 1;
     }
     (total, count)
@@ -258,7 +262,13 @@ fn scan_block_min(col: &ColumnBlock, block: &super::PaxBlock) -> Option<ColumnVa
         if let Some(val) = cv.as_f64() {
             best = Some(match best {
                 None => val,
-                Some(b) => if val < b { val } else { b },
+                Some(b) => {
+                    if val < b {
+                        val
+                    } else {
+                        b
+                    }
+                }
             });
         }
     }
@@ -279,7 +289,13 @@ fn scan_block_max(col: &ColumnBlock, block: &super::PaxBlock) -> Option<ColumnVa
         if let Some(val) = cv.as_f64() {
             best = Some(match best {
                 None => val,
-                Some(b) => if val > b { val } else { b },
+                Some(b) => {
+                    if val > b {
+                        val
+                    } else {
+                        b
+                    }
+                }
             });
         }
     }
@@ -294,7 +310,11 @@ fn pick_smaller(a: Option<ColumnValue>, b: Option<ColumnValue>) -> Option<Column
         (Some(x), Some(y)) => {
             let fa = x.as_f64().unwrap_or(f64::NAN);
             let fb = y.as_f64().unwrap_or(f64::NAN);
-            if fa < fb || fa.is_nan() { Some(x) } else { Some(y) }
+            if fa < fb || fa.is_nan() {
+                Some(x)
+            } else {
+                Some(y)
+            }
         }
     }
 }
@@ -307,7 +327,11 @@ fn pick_larger(a: Option<ColumnValue>, b: Option<ColumnValue>) -> Option<ColumnV
         (Some(x), Some(y)) => {
             let fa = x.as_f64().unwrap_or(f64::NAN);
             let fb = y.as_f64().unwrap_or(f64::NAN);
-            if fa > fb || fb.is_nan() { Some(x) } else { Some(y) }
+            if fa > fb || fb.is_nan() {
+                Some(x)
+            } else {
+                Some(y)
+            }
         }
     }
 }
@@ -394,10 +418,7 @@ fn sum_count_value_buffer(
 }
 
 /// 累加 buffer_compact（CompactValue）中非 null 数值的 (sum, count)（AVG 用）。
-fn sum_count_compact_buffer(
-    col_idx: usize,
-    buffer: &[(i64, Vec<CompactValue>)],
-) -> (f64, usize) {
+fn sum_count_compact_buffer(col_idx: usize, buffer: &[(i64, Vec<CompactValue>)]) -> (f64, usize) {
     let mut total = 0.0f64;
     let mut count = 0usize;
     for (_, cvs) in buffer {

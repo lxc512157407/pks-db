@@ -217,9 +217,7 @@ impl GraphStore {
             rank = new_rank;
         }
 
-        let mut result: Vec<(VertexId, f64)> = (0..n)
-            .map(|i| (i as VertexId, rank[i]))
-            .collect();
+        let mut result: Vec<(VertexId, f64)> = (0..n).map(|i| (i as VertexId, rank[i])).collect();
         result.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         result
     }
@@ -259,18 +257,18 @@ impl GraphStore {
                         .edge_label(target.edge_id)
                         .map(|l| l == el)
                         .unwrap_or(false)
-                    {
-                        continue;
-                    }
+                {
+                    continue;
+                }
                 // 终点标签过滤
                 if let Some(dl) = dst_label
                     && !self
                         .vertex_label(target.dst)
                         .map(|l| l == dl)
                         .unwrap_or(false)
-                    {
-                        continue;
-                    }
+                {
+                    continue;
+                }
                 results.push((src, target));
             }
         }
@@ -304,7 +302,14 @@ impl GraphStore {
         for &start in &starts {
             let mut visited = HashSet::new();
             visited.insert(start);
-            self.dfs_chain(start, edge_labels, 0, &mut vec![start], &mut paths, &mut visited);
+            self.dfs_chain(
+                start,
+                edge_labels,
+                0,
+                &mut vec![start],
+                &mut paths,
+                &mut visited,
+            );
         }
         paths
     }

@@ -13,7 +13,6 @@
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
-
 use crate::protocol::{DsqpError, DsqpErrorCode, DsqpSuggestion};
 use serde_json::json;
 
@@ -104,7 +103,10 @@ mod serialization_boundary_tests {
     fn deserialize_very_long_message_should_work() {
         // Arrange
         let long_message = "a".repeat(10000);
-        let json_str = format!(r#"{{"code":"INTERNAL_ERROR","message":"{}"}}"#, long_message);
+        let json_str = format!(
+            r#"{{"code":"INTERNAL_ERROR","message":"{}"}}"#,
+            long_message
+        );
 
         // Act
         let result: Result<DsqpError, _> = serde_json::from_str(&json_str);
@@ -134,8 +136,14 @@ mod serialization_boundary_tests {
         let err = result.unwrap();
         // 注意：serde_json 对 null 的处理取决于 Option 字段
         // Option::None 在序列化时会被跳过（skip_serializing_if），但反序列化 null 会得到 None
-        assert!(err.detail.is_none() || err.detail.is_some(), "detail null 处理");
-        assert!(err.suggestion.is_none() || err.suggestion.is_some(), "suggestion null 处理");
+        assert!(
+            err.detail.is_none() || err.detail.is_some(),
+            "detail null 处理"
+        );
+        assert!(
+            err.suggestion.is_none() || err.suggestion.is_some(),
+            "suggestion null 处理"
+        );
     }
 
     /// 测试反序列化包含 detail 的复杂 JSON
@@ -165,7 +173,10 @@ mod serialization_boundary_tests {
         assert!(err.detail.is_some(), "应该有 detail");
         let detail = err.detail.unwrap();
         assert!(detail.is_object(), "detail 应该是对象");
-        assert!(detail.get("filter_expression").is_some(), "应该包含 filter_expression");
+        assert!(
+            detail.get("filter_expression").is_some(),
+            "应该包含 filter_expression"
+        );
     }
 
     /// 测试序列化后反序列化的往返一致性
@@ -213,9 +224,9 @@ mod serialization_boundary_tests {
     fn deserialize_missing_required_fields_should_fail() {
         // Arrange
         let test_cases = vec![
-            r#"{"message":"测试"}"#,  // 缺少 code
-            r#"{"code":"TABLE_NOT_FOUND"}"#,  // 缺少 message
-            r#"{}"#,  // 完全空的 JSON
+            r#"{"message":"测试"}"#,         // 缺少 code
+            r#"{"code":"TABLE_NOT_FOUND"}"#, // 缺少 message
+            r#"{}"#,                         // 完全空的 JSON
         ];
 
         // Act & Assert
@@ -271,7 +282,12 @@ mod retryable_invariant_tests {
             let is_retryable = err.retryable();
 
             // 验证结果的确定性（多次调用应该返回相同结果）
-            assert_eq!(is_retryable, err.retryable(), "错误码 {:?} 的 retryable() 应该是确定性的", code);
+            assert_eq!(
+                is_retryable,
+                err.retryable(),
+                "错误码 {:?} 的 retryable() 应该是确定性的",
+                code
+            );
         }
     }
 
@@ -284,18 +300,23 @@ mod retryable_invariant_tests {
         let err3 = DsqpError::with_detail(DsqpErrorCode::ServiceUnavailable, "full", json!({}));
 
         // Act & Assert
-        assert_eq!(err1.retryable(), err2.retryable(), "相同错误码 retryable 应该一致");
-        assert_eq!(err2.retryable(), err3.retryable(), "不同构造方式的 retryable 应该一致");
+        assert_eq!(
+            err1.retryable(),
+            err2.retryable(),
+            "相同错误码 retryable 应该一致"
+        );
+        assert_eq!(
+            err2.retryable(),
+            err3.retryable(),
+            "不同构造方式的 retryable 应该一致"
+        );
     }
 
     /// 不变量：可重试错误码的验证
     #[test]
     fn retryable_errors_should_have_consistent_behavior() {
         // Arrange - 已知的可重试错误码
-        let retryable_codes = vec![
-            DsqpErrorCode::ServiceUnavailable,
-            DsqpErrorCode::Timeout,
-        ];
+        let retryable_codes = vec![DsqpErrorCode::ServiceUnavailable, DsqpErrorCode::Timeout];
 
         // Act & Assert
         for code in retryable_codes {
@@ -343,8 +364,16 @@ mod retryable_invariant_tests {
         );
 
         // Act & Assert
-        assert_eq!(err1.retryable(), err2.retryable(), "new 和 with_detail retryable 应该一致");
-        assert_eq!(err2.retryable(), err3.retryable(), "with_detail 和 with_suggestion retryable 应该一致");
+        assert_eq!(
+            err1.retryable(),
+            err2.retryable(),
+            "new 和 with_detail retryable 应该一致"
+        );
+        assert_eq!(
+            err2.retryable(),
+            err3.retryable(),
+            "with_detail 和 with_suggestion retryable 应该一致"
+        );
     }
 }
 
@@ -452,7 +481,11 @@ mod display_boundary_tests {
         for code in error_codes {
             let err = DsqpError::new(code.clone(), "测试");
             let display = format!("{}", err);
-            assert!(!display.is_empty(), "错误码 {:?} 的 Display 不应该为空", code);
+            assert!(
+                !display.is_empty(),
+                "错误码 {:?} 的 Display 不应该为空",
+                code
+            );
         }
     }
 }
@@ -497,11 +530,8 @@ mod clone_independence_tests {
             message: "修正建议".to_string(),
             corrected_query: Some(json!({"fixed": true})),
         };
-        let original = DsqpError::with_suggestion(
-            DsqpErrorCode::InvalidRequest,
-            "错误消息",
-            suggestion,
-        );
+        let original =
+            DsqpError::with_suggestion(DsqpErrorCode::InvalidRequest, "错误消息", suggestion);
 
         // Act
         let mut cloned = original.clone();
@@ -513,7 +543,10 @@ mod clone_independence_tests {
         }
 
         // 验证原始 suggestion 未受影响
-        assert!(original.suggestion.is_some(), "原始 suggestion 应该仍然存在");
+        assert!(
+            original.suggestion.is_some(),
+            "原始 suggestion 应该仍然存在"
+        );
         let orig_sug = original.suggestion.as_ref().unwrap();
         assert_eq!(orig_sug.message, "修正建议", "suggestion message 应该独立");
     }
@@ -585,7 +618,11 @@ mod adversarial_input_tests {
         // Act & Assert
         for json_str in adversarial_inputs {
             let result: Result<DsqpError, _> = serde_json::from_str(json_str);
-            assert!(result.is_ok() || result.is_err(), "恶意输入不应该导致 panic: {}", json_str);
+            assert!(
+                result.is_ok() || result.is_err(),
+                "恶意输入不应该导致 panic: {}",
+                json_str
+            );
             if let Ok(err) = result {
                 // 如果成功反序列化，message 应该被原样保留
                 assert!(!err.message.is_empty(), "message 不应该为空");
@@ -611,7 +648,10 @@ mod adversarial_input_tests {
         let result: Result<DsqpError, _> = serde_json::from_str(&json_str);
 
         // Assert - 不应该 panic
-        assert!(result.is_ok() || result.is_err(), "深度嵌套 JSON 不应该导致 panic");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "深度嵌套 JSON 不应该导致 panic"
+        );
     }
 
     /// 测试包含大量字段的 detail JSON
@@ -646,11 +686,7 @@ mod adversarial_input_tests {
         };
 
         // Act
-        let err = DsqpError::with_suggestion(
-            DsqpErrorCode::InvalidRequest,
-            "测试",
-            suggestion,
-        );
+        let err = DsqpError::with_suggestion(DsqpErrorCode::InvalidRequest, "测试", suggestion);
 
         // Assert
         assert!(err.suggestion.is_some(), "suggestion 应该存在");
@@ -687,11 +723,7 @@ mod adversarial_input_tests {
         };
 
         // Act
-        let err = DsqpError::with_suggestion(
-            DsqpErrorCode::InvalidRequest,
-            "测试",
-            suggestion,
-        );
+        let err = DsqpError::with_suggestion(DsqpErrorCode::InvalidRequest, "测试", suggestion);
 
         // Assert
         assert!(err.suggestion.is_some());
@@ -791,7 +823,11 @@ mod edge_case_combination_tests {
 
             // 每次迭代后验证数据一致性
             assert_eq!(current.code, original.code, "循环 {} code 应该一致", i);
-            assert_eq!(current.message, original.message, "循环 {} message 应该一致", i);
+            assert_eq!(
+                current.message, original.message,
+                "循环 {} message 应该一致",
+                i
+            );
         }
 
         // Assert

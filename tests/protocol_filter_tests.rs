@@ -270,11 +270,13 @@ fn total_conditions_beyond_limit_degrades_to_eq_null() {
 
     // Assert — 至少一个深处条件已降级为 Eq(Null)
     let mut saw_degraded = false;
-    let mut scan = |op: &FilterOp| if let FilterOp::And(branches) = op {
-        for branch in branches {
-            for (_, fop) in branch {
-                if matches!(fop, FilterOp::Eq(Value::Null)) {
-                    saw_degraded = true;
+    let mut scan = |op: &FilterOp| {
+        if let FilterOp::And(branches) = op {
+            for branch in branches {
+                for (_, fop) in branch {
+                    if matches!(fop, FilterOp::Eq(Value::Null)) {
+                        saw_degraded = true;
+                    }
                 }
             }
         }

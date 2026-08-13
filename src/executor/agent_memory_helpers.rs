@@ -6,9 +6,9 @@
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{ChangeEvent, ChangeEventType, DsqpRequest, DsqpResponse};
-use tracing::warn;
 use serde_json::json;
 use std::collections::HashMap;
+use tracing::warn;
 
 #[cfg(feature = "distributed")]
 use crate::distributed::cdc::CdcStream;
@@ -144,10 +144,8 @@ impl DsqpExecutor {
             }
         };
 
-        let data: Vec<HashMap<String, serde_json::Value>> = events
-            .iter()
-            .map(Self::change_event_to_row)
-            .collect();
+        let data: Vec<HashMap<String, serde_json::Value>> =
+            events.iter().map(Self::change_event_to_row).collect();
         let total = data.len() as u64;
         Ok(DsqpResponse {
             status: "success".into(),
@@ -161,9 +159,7 @@ impl DsqpExecutor {
         })
     }
 
-    fn change_event_to_row(
-        event: &ChangeEvent,
-    ) -> HashMap<String, serde_json::Value> {
+    fn change_event_to_row(event: &ChangeEvent) -> HashMap<String, serde_json::Value> {
         let mut row = HashMap::new();
         row.insert(
             "event_type".into(),
@@ -181,10 +177,7 @@ impl DsqpExecutor {
     }
 
     #[cfg(feature = "distributed")]
-    fn cdc_stream_for(
-        &self,
-        req: &DsqpRequest,
-    ) -> Option<Arc<dyn CdcStream + Send + Sync>> {
+    fn cdc_stream_for(&self, req: &DsqpRequest) -> Option<Arc<dyn CdcStream + Send + Sync>> {
         let manager = self.cdc_manager.as_ref()?;
         let consumer = req
             .filters

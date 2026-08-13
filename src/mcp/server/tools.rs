@@ -180,7 +180,15 @@ impl super::McpServer {
         let fields: HashMap<String, Vec<String>> = args
             .get("select")
             .and_then(|v| v.as_array())
-            .map(|arr| parse_select(&arr.iter().take(MAX_SELECT_FIELDS).cloned().collect::<Vec<_>>(), &table))
+            .map(|arr| {
+                parse_select(
+                    &arr.iter()
+                        .take(MAX_SELECT_FIELDS)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    &table,
+                )
+            })
             .unwrap_or_default();
 
         let data = args.get("data").cloned().unwrap_or(json!({}));
@@ -216,9 +224,10 @@ impl super::McpServer {
 
         // watch action 传递（executor 用于区分 stop）
         if op == "watch"
-            && let Some(action) = args.get("action").and_then(|v| v.as_str()) {
-                req.data = json!({ "watch_action": action });
-            }
+            && let Some(action) = args.get("action").and_then(|v| v.as_str())
+        {
+            req.data = json!({ "watch_action": action });
+        }
 
         // transact 专属字段
         if op == "transact" {
@@ -358,7 +367,9 @@ impl super::McpServer {
         if let Some(agg_arr) = args.get("aggregate").and_then(|v| v.as_array()) {
             let mut aggregates = Vec::new();
             for item in agg_arr.iter().take(MAX_AGGREGATE_FIELDS) {
-                let obj = item.as_object().ok_or("aggregate array item must be object")?;
+                let obj = item
+                    .as_object()
+                    .ok_or("aggregate array item must be object")?;
                 // func 是标准字段名，type 是旧格式兼容
                 let func_str = obj
                     .get("func")
@@ -370,13 +381,17 @@ impl super::McpServer {
                 let function = parse_agg_func(func_str)?;
                 // sum, avg, max, min 必须有 field 参数
                 match function {
-                    AggregateFunction::Sum | AggregateFunction::Avg | AggregateFunction::Max | AggregateFunction::Min
-                        if field.is_none() => {
-                            return Err(format!(
-                                "aggregate function '{}' requires a 'field' parameter",
-                                func_str
-                            ));
-                        }
+                    AggregateFunction::Sum
+                    | AggregateFunction::Avg
+                    | AggregateFunction::Max
+                    | AggregateFunction::Min
+                        if field.is_none() =>
+                    {
+                        return Err(format!(
+                            "aggregate function '{}' requires a 'field' parameter",
+                            func_str
+                        ));
+                    }
                     _ => {}
                 }
                 aggregates.push(AggregateField {
@@ -422,13 +437,17 @@ impl super::McpServer {
             let function = parse_agg_func(func_str)?;
             // sum, avg, max, min 必须有 field 参数
             match function {
-                AggregateFunction::Sum | AggregateFunction::Avg | AggregateFunction::Max | AggregateFunction::Min
-                    if field.is_none() => {
-                        return Err(format!(
-                            "aggregate function '{}' requires a 'field' parameter",
-                            func_str
-                        ));
-                    }
+                AggregateFunction::Sum
+                | AggregateFunction::Avg
+                | AggregateFunction::Max
+                | AggregateFunction::Min
+                    if field.is_none() =>
+                {
+                    return Err(format!(
+                        "aggregate function '{}' requires a 'field' parameter",
+                        func_str
+                    ));
+                }
                 _ => {}
             }
             req.aggregate = Some(AggregateSpec {

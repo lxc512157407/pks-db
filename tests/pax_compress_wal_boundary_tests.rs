@@ -13,7 +13,6 @@
 //! - 与现有 storage_pax_wal_boundary_tests.rs / pax_wal_manager_coverage_tests.rs
 //!   严格错位，避免重复（铁律 22）。
 
-
 use rstest::rstest;
 
 use pks_db::storage::columnar_store::{ColumnBlock, ColumnValue};
@@ -485,364 +484,364 @@ fn compress_stats_from_mixed_results_aggregates_bytes_correctly() {
 // ===========================================================================
 #[cfg(any())]
 mod pax_wal_tests_disabled {
-// ===========================================================================
-// pax_wal：PaxWalEntry::decode 顶层结构性错误分支（现有套件未覆盖）
-// ===========================================================================
+    // ===========================================================================
+    // pax_wal：PaxWalEntry::decode 顶层结构性错误分支（现有套件未覆盖）
+    // ===========================================================================
 
-/// decode 空输入（len<2）→ UnexpectedEof 含 "tlen"。
-#[test]
-fn pax_wal_decode_empty_input_returns_tlen_eof() {
-    let err = PaxWalEntry::decode(&[]).expect_err("空输入应返回 Err");
-
-    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(
-        err.to_string().contains("tlen"),
-        "消息应含 tlen，实际：{err}"
-    );
-}
-
-/// decode 声明表名长度但字节不足 → UnexpectedEof 含 "tbl"。
-#[test]
-fn pax_wal_decode_truncated_table_name_returns_tbl_eof() {
-    // tlen=5（LE），但无表名字节
-    let data = [0x05u8, 0x00];
-
-    let err = PaxWalEntry::decode(&data).expect_err("截断表名应返回 Err");
-
-    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(err.to_string().contains("tbl"), "消息应含 tbl，实际：{err}");
-}
-
-/// decode 表名完整但 key 字节不足 → UnexpectedEof 含 "key"。
-#[test]
-fn pax_wal_decode_truncated_key_returns_key_eof() {
-    // tlen=0（空表名），无 key 字节
-    let data = [0x00u8, 0x00];
-
-    let err = PaxWalEntry::decode(&data).expect_err("截断 key 应返回 Err");
-
-    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(err.to_string().contains("key"), "消息应含 key，实际：{err}");
-}
-
-/// decode key 完整但缺少 op 字节 → UnexpectedEof 含 "op"。
-#[test]
-fn pax_wal_decode_missing_op_byte_returns_op_eof() {
-    let mut data = vec![0x00u8, 0x00]; // tlen=0
-    data.extend_from_slice(&0i64.to_le_bytes()); // key 8 字节
-
-    let err = PaxWalEntry::decode(&data).expect_err("缺少 op 应返回 Err");
-
-    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(err.to_string().contains("op"), "消息应含 op，实际：{err}");
-}
-
-/// decode op tag 为非法值 0xFF → InvalidData 含 "bad op 255"。
-#[test]
-fn pax_wal_decode_bad_op_tag_returns_invalid_data() {
-    let mut data = vec![0x00u8, 0x00]; // tlen=0
-    data.extend_from_slice(&0i64.to_le_bytes()); // key
-    data.push(0xFF); // 非法 op tag
-
-    let err = PaxWalEntry::decode(&data).expect_err("非法 op 应返回 Err");
-
-    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    let msg = err.to_string();
-    assert!(msg.contains("bad op"), "消息应含 bad op，实际：{msg}");
-    assert!(msg.contains("255"), "消息应含 tag 值 255，实际：{msg}");
-}
-
-/// decode Insert 字段名长度声明但名字截断 → UnexpectedEof 含 "name"。
-#[test]
-fn pax_wal_decode_insert_truncated_field_name_returns_name_eof() {
-    let mut data = vec![0x00u8, 0x00]; // tlen=0
-    data.extend_from_slice(&0i64.to_le_bytes()); // key
-    data.push(0x01); // OP_INSERT
-    data.extend_from_slice(&1u16.to_le_bytes()); // num_fields=1
-    data.extend_from_slice(&10u16.to_le_bytes()); // name_len=10
-    data.push(b'x'); // 仅 1 字节（需 10）
-
-    let err = PaxWalEntry::decode(&data).expect_err("截断字段名应返回 Err");
-
-    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
-    assert!(
-        err.to_string().contains("name"),
-        "消息应含 name，实际：{err}"
-    );
-}
-
-// ── rstest 参数化：PaxWalOp 三变体 Debug/Clone 一致性（铁律 22）──
-
-/// 三个 PaxWalOp 变体均可构造，Debug 输出非空，Clone 后变体不变。
-#[rstest]
-#[case::insert(PaxWalOp::Insert(HashMap::new()))]
-#[case::update(PaxWalOp::Update(HashMap::new()))]
-#[case::delete(PaxWalOp::Delete)]
-fn pax_wal_op_variants_debug_nonempty_and_clone_preserves_variant(#[case] op: PaxWalOp) {
-    let debug_str = format!("{:?}", op);
-    assert!(!debug_str.is_empty(), "Debug 输出不应为空");
-
-    let expected_variant = match &op {
-        PaxWalOp::Insert(_) => "Insert",
-        PaxWalOp::Update(_) => "Update",
-        PaxWalOp::Delete => "Delete",
-    };
-    assert!(
-        debug_str.starts_with(expected_variant),
-        "Debug 应以变体名 {expected_variant} 开头，实际：{debug_str}"
-    );
-
-    let cloned = op.clone();
-    assert!(
-        matches!(
-            (&op, &cloned),
-            (PaxWalOp::Insert(_), PaxWalOp::Insert(_))
-                | (PaxWalOp::Update(_), PaxWalOp::Update(_))
-                | (PaxWalOp::Delete, PaxWalOp::Delete)
-        ),
-        "Clone 后变体应保持一致"
-    );
-}
-
-// ===========================================================================
-// pax_wal：PaxWalManager 边界与错误路径深断言
-// ===========================================================================
-
-/// 订阅者收集器：用于断言变更通知内容。
-struct CollectingSubscriber {
-    events: Arc<Mutex<Vec<ChangeNotification>>>,
-}
-
-impl ChangeSubscriber for CollectingSubscriber {
-    fn on_change(&self, event: &ChangeNotification) {
-        self.events.lock().expect("lock").push(event.clone());
-    }
-}
-
-/// new_in_memory：is_enabled=false，wal_append 返回 0，replay 返回 0，current_lsn=0。
-#[test]
-fn pax_wal_manager_in_memory_all_noop_paths_return_zero() {
-    let m = PaxWalManager::new_in_memory();
-
-    assert!(!m.is_enabled(), "内存模式 is_enabled 应为 false");
-    assert_eq!(m.current_lsn(), 0, "内存模式 current_lsn 应为 0");
-
-    let lsn = m
-        .wal_append("t", 1, PaxWalOp::Delete)
-        .expect("内存模式 append 不应报错");
-    assert_eq!(lsn, 0, "内存模式 wal_append 应返回 0");
-
-    let count = m
-        .wal_replay(|_, _, _| Ok(()))
-        .expect("内存模式 replay 不应报错");
-    assert_eq!(count, 0, "内存模式 replay 应返回 0");
-}
-
-/// new_with_wal：is_enabled=true，data_dir 指向给定目录。
-#[test]
-fn pax_wal_manager_with_wal_enabled_and_data_dir_set() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-
-    let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
-
-    assert!(m.is_enabled(), "WAL 模式 is_enabled 应为 true");
-    assert_eq!(m.data_dir(), tmp.path(), "data_dir 应等于传入目录");
-}
-
-/// wal_append 后等待异步落盘，wal_replay 回放全部条目且内容（table/key）逐条精确匹配。
-#[test]
-fn pax_wal_manager_append_then_replay_preserves_table_and_key_sequence() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
-
-    let mut fields = HashMap::new();
-    fields.insert("v".to_string(), json!(42));
-    m.wal_append("orders", 100, PaxWalOp::Insert(fields))
-        .expect("append insert");
-    m.wal_append("orders", 200, PaxWalOp::Delete)
-        .expect("append delete");
-
-    // 等待 GroupCommit 后台线程异步落盘（max_batch_wait=1ms，200ms 足够稳健）
-    std::thread::sleep(std::time::Duration::from_millis(200));
-
-    let mut replayed: Vec<(String, i64, String)> = Vec::new();
-    let count = m
-        .wal_replay(|table, key, op| {
-            let op_name = match op {
-                PaxWalOp::Insert(_) => "insert",
-                PaxWalOp::Update(_) => "update",
-                PaxWalOp::Delete => "delete",
-            };
-            replayed.push((table.to_string(), key, op_name.to_string()));
-            Ok(())
-        })
-        .expect("replay 应成功");
-
-    assert_eq!(count, 2, "应回放 2 条");
-    assert_eq!(
-        replayed,
-        vec![
-            ("orders".to_string(), 100, "insert".to_string()),
-            ("orders".to_string(), 200, "delete".to_string()),
-        ],
-        "回放顺序与内容应与写入一致"
-    );
-}
-
-/// wal_replay 在 apply_fn 返回 Err 时向上传播该错误（B86 错误传播行为）。
-#[test]
-fn pax_wal_manager_replay_propagates_apply_fn_error() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
-
-    m.wal_append("t", 1, PaxWalOp::Delete).expect("append");
-    std::thread::sleep(std::time::Duration::from_millis(200));
-
-    let err = m
-        .wal_replay(|_, _, _| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "apply failed",
-            ))
-        })
-        .expect_err("apply_fn 错误应向上传播");
-
-    assert!(
-        err.to_string().contains("apply failed"),
-        "传播的错误消息应保留，实际：{err}"
-    );
-}
-
-/// wal_append_batch 写入多条，replay 回放条目数与写入一致。
-#[test]
-fn pax_wal_manager_batch_append_then_replay_counts_all_entries() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
-
-    let mut f1 = HashMap::new();
-    f1.insert("a".to_string(), json!(1));
-    let entries = vec![
-        ("t".to_string(), 1, PaxWalOp::Insert(f1)),
-        ("t".to_string(), 2, PaxWalOp::Delete),
-        ("t".to_string(), 3, PaxWalOp::Delete),
-    ];
-
-    let last_lsn = m.wal_append_batch(entries).expect("batch append");
-    assert!(last_lsn > 0, "批量写入最后 LSN 应 > 0");
-
-    std::thread::sleep(std::time::Duration::from_millis(200));
-
-    let count = m.wal_replay(|_, _, _| Ok(())).expect("replay 应成功");
-
-    assert_eq!(count, 3, "应回放全部 3 条");
-}
-
-/// wal_append_batch 空向量返回 0（边界）。
-#[test]
-fn pax_wal_manager_batch_append_empty_returns_zero() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
-
-    let lsn = m.wal_append_batch(vec![]).expect("空批量不应报错");
-
-    assert_eq!(lsn, 0, "空批量应返回 0");
-}
-
-/// 订阅者在 wal_append 后异步收到含正确 table/key/lsn 的通知。
-#[test]
-fn pax_wal_manager_subscriber_receives_notification_with_correct_payload() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let mut m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
-
-    let events = Arc::new(Mutex::new(Vec::new()));
-    m.subscribe(Arc::new(CollectingSubscriber {
-        events: events.clone(),
-    }));
-
-    let lsn = m
-        .wal_append("events", 42, PaxWalOp::Delete)
-        .expect("append");
-    assert!(lsn > 0, "WAL 模式 append 应返回非零 LSN");
-
-    // notify_subscribers_async 在独立线程派发，等待其完成
-    std::thread::sleep(std::time::Duration::from_millis(100));
-
-    let received = events.lock().expect("lock").clone();
-    assert_eq!(received.len(), 1, "应收到恰好 1 条通知");
-    assert_eq!(received[0].table, "events");
-    assert_eq!(received[0].key, 42);
-    assert_eq!(received[0].lsn, lsn, "通知 LSN 应与 wal_append 返回值一致");
-    assert!(matches!(received[0].op, PaxWalOp::Delete));
-}
-
-// ===========================================================================
-// proptest 不变量（≥3 块：roundtrip / roundtrip / never-panic / never-panic）
-// ===========================================================================
-
-/// 生成任意 ColumnValue 策略（覆盖 Null/Bool/Int64/Float64/String）。
-fn arb_column_value() -> impl Strategy<Value = ColumnValue> {
-    prop_oneof![
-        Just(ColumnValue::Null),
-        any::<bool>().prop_map(ColumnValue::Bool),
-        any::<i64>().prop_map(ColumnValue::I64),
-        any::<f64>()
-            .prop_filter("过滤 NaN/Inf", |f| f.is_finite())
-            .prop_map(ColumnValue::F64),
-        "[a-z]{0,12}".prop_map(ColumnValue::Str),
-    ]
-}
-
-/// 不变量 1（roundtrip）：任意 ColumnValue 序列 serialize→deserialize 无损还原。
-proptest! {
+    /// decode 空输入（len<2）→ UnexpectedEof 含 "tlen"。
     #[test]
-    fn codec_serialize_deserialize_roundtrip_preserves_values(
-        values in prop::collection::vec(arb_column_value(), 0..32)
-    ) {
-        let col = column_of(values.clone());
+    fn pax_wal_decode_empty_input_returns_tlen_eof() {
+        let err = PaxWalEntry::decode(&[]).expect_err("空输入应返回 Err");
 
-        let encoded = serialize_column(&col);
-        let decoded = deserialize_column(&encoded).expect("合法编码必须可解码");
-
-        prop_assert_eq!(decoded, values);
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert!(
+            err.to_string().contains("tlen"),
+            "消息应含 tlen，实际：{err}"
+        );
     }
-}
 
-/// 不变量 2（roundtrip）：任意 i64 列 compress→decompress 无损还原（始终压缩配置）。
-proptest! {
+    /// decode 声明表名长度但字节不足 → UnexpectedEof 含 "tbl"。
     #[test]
-    fn compress_decompress_roundtrip_preserves_i64_column(
-        nums in prop::collection::vec(any::<i64>(), 1..64)
-    ) {
-        let col = column_of(nums.iter().map(|i| ColumnValue::I64(*i)).collect());
-        let cfg = always_compress_config();
+    fn pax_wal_decode_truncated_table_name_returns_tbl_eof() {
+        // tlen=5（LE），但无表名字节
+        let data = [0x05u8, 0x00];
 
-        let compressed = compress_column(&col, &cfg).expect("始终压缩配置下非空列应返回 Some");
-        let decoded = decompress_column(&compressed).expect("合法压缩数据应可解压");
+        let err = PaxWalEntry::decode(&data).expect_err("截断表名应返回 Err");
 
-        let expected: Vec<ColumnValue> = nums.iter().map(|i| ColumnValue::I64(*i)).collect();
-        prop_assert_eq!(decoded, expected);
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert!(err.to_string().contains("tbl"), "消息应含 tbl，实际：{err}");
     }
-}
 
-/// 不变量 3（never-panic）：deserialize_column 对任意字节序列永不 panic（返回 Ok/Err 均可）。
-proptest! {
+    /// decode 表名完整但 key 字节不足 → UnexpectedEof 含 "key"。
     #[test]
-    fn deserialize_column_never_panics_on_arbitrary_bytes(
-        bytes in prop::collection::vec(any::<u8>(), 0..64)
-    ) {
-        // 任意输入只应返回 Ok/Err，不应 panic（验证所有边界检查先于数组解包）
-        let _ = deserialize_column(&bytes);
-    }
-}
+    fn pax_wal_decode_truncated_key_returns_key_eof() {
+        // tlen=0（空表名），无 key 字节
+        let data = [0x00u8, 0x00];
 
-// 不变量 4（never-panic）：PaxWalEntry::decode 对任意字节序列永不 panic。
-proptest! {
-    #[test]
-    fn pax_wal_decode_never_panics_on_arbitrary_bytes(
-        bytes in prop::collection::vec(any::<u8>(), 0..64)
-    ) {
-        // 任意输入只应返回 Ok/Err，不应 panic（验证 try_into().unwrap_or 安全降级）
-        let _ = PaxWalEntry::decode(&bytes);
+        let err = PaxWalEntry::decode(&data).expect_err("截断 key 应返回 Err");
+
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert!(err.to_string().contains("key"), "消息应含 key，实际：{err}");
     }
-}
+
+    /// decode key 完整但缺少 op 字节 → UnexpectedEof 含 "op"。
+    #[test]
+    fn pax_wal_decode_missing_op_byte_returns_op_eof() {
+        let mut data = vec![0x00u8, 0x00]; // tlen=0
+        data.extend_from_slice(&0i64.to_le_bytes()); // key 8 字节
+
+        let err = PaxWalEntry::decode(&data).expect_err("缺少 op 应返回 Err");
+
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert!(err.to_string().contains("op"), "消息应含 op，实际：{err}");
+    }
+
+    /// decode op tag 为非法值 0xFF → InvalidData 含 "bad op 255"。
+    #[test]
+    fn pax_wal_decode_bad_op_tag_returns_invalid_data() {
+        let mut data = vec![0x00u8, 0x00]; // tlen=0
+        data.extend_from_slice(&0i64.to_le_bytes()); // key
+        data.push(0xFF); // 非法 op tag
+
+        let err = PaxWalEntry::decode(&data).expect_err("非法 op 应返回 Err");
+
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        let msg = err.to_string();
+        assert!(msg.contains("bad op"), "消息应含 bad op，实际：{msg}");
+        assert!(msg.contains("255"), "消息应含 tag 值 255，实际：{msg}");
+    }
+
+    /// decode Insert 字段名长度声明但名字截断 → UnexpectedEof 含 "name"。
+    #[test]
+    fn pax_wal_decode_insert_truncated_field_name_returns_name_eof() {
+        let mut data = vec![0x00u8, 0x00]; // tlen=0
+        data.extend_from_slice(&0i64.to_le_bytes()); // key
+        data.push(0x01); // OP_INSERT
+        data.extend_from_slice(&1u16.to_le_bytes()); // num_fields=1
+        data.extend_from_slice(&10u16.to_le_bytes()); // name_len=10
+        data.push(b'x'); // 仅 1 字节（需 10）
+
+        let err = PaxWalEntry::decode(&data).expect_err("截断字段名应返回 Err");
+
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert!(
+            err.to_string().contains("name"),
+            "消息应含 name，实际：{err}"
+        );
+    }
+
+    // ── rstest 参数化：PaxWalOp 三变体 Debug/Clone 一致性（铁律 22）──
+
+    /// 三个 PaxWalOp 变体均可构造，Debug 输出非空，Clone 后变体不变。
+    #[rstest]
+    #[case::insert(PaxWalOp::Insert(HashMap::new()))]
+    #[case::update(PaxWalOp::Update(HashMap::new()))]
+    #[case::delete(PaxWalOp::Delete)]
+    fn pax_wal_op_variants_debug_nonempty_and_clone_preserves_variant(#[case] op: PaxWalOp) {
+        let debug_str = format!("{:?}", op);
+        assert!(!debug_str.is_empty(), "Debug 输出不应为空");
+
+        let expected_variant = match &op {
+            PaxWalOp::Insert(_) => "Insert",
+            PaxWalOp::Update(_) => "Update",
+            PaxWalOp::Delete => "Delete",
+        };
+        assert!(
+            debug_str.starts_with(expected_variant),
+            "Debug 应以变体名 {expected_variant} 开头，实际：{debug_str}"
+        );
+
+        let cloned = op.clone();
+        assert!(
+            matches!(
+                (&op, &cloned),
+                (PaxWalOp::Insert(_), PaxWalOp::Insert(_))
+                    | (PaxWalOp::Update(_), PaxWalOp::Update(_))
+                    | (PaxWalOp::Delete, PaxWalOp::Delete)
+            ),
+            "Clone 后变体应保持一致"
+        );
+    }
+
+    // ===========================================================================
+    // pax_wal：PaxWalManager 边界与错误路径深断言
+    // ===========================================================================
+
+    /// 订阅者收集器：用于断言变更通知内容。
+    struct CollectingSubscriber {
+        events: Arc<Mutex<Vec<ChangeNotification>>>,
+    }
+
+    impl ChangeSubscriber for CollectingSubscriber {
+        fn on_change(&self, event: &ChangeNotification) {
+            self.events.lock().expect("lock").push(event.clone());
+        }
+    }
+
+    /// new_in_memory：is_enabled=false，wal_append 返回 0，replay 返回 0，current_lsn=0。
+    #[test]
+    fn pax_wal_manager_in_memory_all_noop_paths_return_zero() {
+        let m = PaxWalManager::new_in_memory();
+
+        assert!(!m.is_enabled(), "内存模式 is_enabled 应为 false");
+        assert_eq!(m.current_lsn(), 0, "内存模式 current_lsn 应为 0");
+
+        let lsn = m
+            .wal_append("t", 1, PaxWalOp::Delete)
+            .expect("内存模式 append 不应报错");
+        assert_eq!(lsn, 0, "内存模式 wal_append 应返回 0");
+
+        let count = m
+            .wal_replay(|_, _, _| Ok(()))
+            .expect("内存模式 replay 不应报错");
+        assert_eq!(count, 0, "内存模式 replay 应返回 0");
+    }
+
+    /// new_with_wal：is_enabled=true，data_dir 指向给定目录。
+    #[test]
+    fn pax_wal_manager_with_wal_enabled_and_data_dir_set() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+
+        assert!(m.is_enabled(), "WAL 模式 is_enabled 应为 true");
+        assert_eq!(m.data_dir(), tmp.path(), "data_dir 应等于传入目录");
+    }
+
+    /// wal_append 后等待异步落盘，wal_replay 回放全部条目且内容（table/key）逐条精确匹配。
+    #[test]
+    fn pax_wal_manager_append_then_replay_preserves_table_and_key_sequence() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+
+        let mut fields = HashMap::new();
+        fields.insert("v".to_string(), json!(42));
+        m.wal_append("orders", 100, PaxWalOp::Insert(fields))
+            .expect("append insert");
+        m.wal_append("orders", 200, PaxWalOp::Delete)
+            .expect("append delete");
+
+        // 等待 GroupCommit 后台线程异步落盘（max_batch_wait=1ms，200ms 足够稳健）
+        std::thread::sleep(std::time::Duration::from_millis(200));
+
+        let mut replayed: Vec<(String, i64, String)> = Vec::new();
+        let count = m
+            .wal_replay(|table, key, op| {
+                let op_name = match op {
+                    PaxWalOp::Insert(_) => "insert",
+                    PaxWalOp::Update(_) => "update",
+                    PaxWalOp::Delete => "delete",
+                };
+                replayed.push((table.to_string(), key, op_name.to_string()));
+                Ok(())
+            })
+            .expect("replay 应成功");
+
+        assert_eq!(count, 2, "应回放 2 条");
+        assert_eq!(
+            replayed,
+            vec![
+                ("orders".to_string(), 100, "insert".to_string()),
+                ("orders".to_string(), 200, "delete".to_string()),
+            ],
+            "回放顺序与内容应与写入一致"
+        );
+    }
+
+    /// wal_replay 在 apply_fn 返回 Err 时向上传播该错误（B86 错误传播行为）。
+    #[test]
+    fn pax_wal_manager_replay_propagates_apply_fn_error() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+
+        m.wal_append("t", 1, PaxWalOp::Delete).expect("append");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+
+        let err = m
+            .wal_replay(|_, _, _| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "apply failed",
+                ))
+            })
+            .expect_err("apply_fn 错误应向上传播");
+
+        assert!(
+            err.to_string().contains("apply failed"),
+            "传播的错误消息应保留，实际：{err}"
+        );
+    }
+
+    /// wal_append_batch 写入多条，replay 回放条目数与写入一致。
+    #[test]
+    fn pax_wal_manager_batch_append_then_replay_counts_all_entries() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+
+        let mut f1 = HashMap::new();
+        f1.insert("a".to_string(), json!(1));
+        let entries = vec![
+            ("t".to_string(), 1, PaxWalOp::Insert(f1)),
+            ("t".to_string(), 2, PaxWalOp::Delete),
+            ("t".to_string(), 3, PaxWalOp::Delete),
+        ];
+
+        let last_lsn = m.wal_append_batch(entries).expect("batch append");
+        assert!(last_lsn > 0, "批量写入最后 LSN 应 > 0");
+
+        std::thread::sleep(std::time::Duration::from_millis(200));
+
+        let count = m.wal_replay(|_, _, _| Ok(())).expect("replay 应成功");
+
+        assert_eq!(count, 3, "应回放全部 3 条");
+    }
+
+    /// wal_append_batch 空向量返回 0（边界）。
+    #[test]
+    fn pax_wal_manager_batch_append_empty_returns_zero() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+
+        let lsn = m.wal_append_batch(vec![]).expect("空批量不应报错");
+
+        assert_eq!(lsn, 0, "空批量应返回 0");
+    }
+
+    /// 订阅者在 wal_append 后异步收到含正确 table/key/lsn 的通知。
+    #[test]
+    fn pax_wal_manager_subscriber_receives_notification_with_correct_payload() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        m.subscribe(Arc::new(CollectingSubscriber {
+            events: events.clone(),
+        }));
+
+        let lsn = m
+            .wal_append("events", 42, PaxWalOp::Delete)
+            .expect("append");
+        assert!(lsn > 0, "WAL 模式 append 应返回非零 LSN");
+
+        // notify_subscribers_async 在独立线程派发，等待其完成
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        let received = events.lock().expect("lock").clone();
+        assert_eq!(received.len(), 1, "应收到恰好 1 条通知");
+        assert_eq!(received[0].table, "events");
+        assert_eq!(received[0].key, 42);
+        assert_eq!(received[0].lsn, lsn, "通知 LSN 应与 wal_append 返回值一致");
+        assert!(matches!(received[0].op, PaxWalOp::Delete));
+    }
+
+    // ===========================================================================
+    // proptest 不变量（≥3 块：roundtrip / roundtrip / never-panic / never-panic）
+    // ===========================================================================
+
+    /// 生成任意 ColumnValue 策略（覆盖 Null/Bool/Int64/Float64/String）。
+    fn arb_column_value() -> impl Strategy<Value = ColumnValue> {
+        prop_oneof![
+            Just(ColumnValue::Null),
+            any::<bool>().prop_map(ColumnValue::Bool),
+            any::<i64>().prop_map(ColumnValue::I64),
+            any::<f64>()
+                .prop_filter("过滤 NaN/Inf", |f| f.is_finite())
+                .prop_map(ColumnValue::F64),
+            "[a-z]{0,12}".prop_map(ColumnValue::Str),
+        ]
+    }
+
+    /// 不变量 1（roundtrip）：任意 ColumnValue 序列 serialize→deserialize 无损还原。
+    proptest! {
+        #[test]
+        fn codec_serialize_deserialize_roundtrip_preserves_values(
+            values in prop::collection::vec(arb_column_value(), 0..32)
+        ) {
+            let col = column_of(values.clone());
+
+            let encoded = serialize_column(&col);
+            let decoded = deserialize_column(&encoded).expect("合法编码必须可解码");
+
+            prop_assert_eq!(decoded, values);
+        }
+    }
+
+    /// 不变量 2（roundtrip）：任意 i64 列 compress→decompress 无损还原（始终压缩配置）。
+    proptest! {
+        #[test]
+        fn compress_decompress_roundtrip_preserves_i64_column(
+            nums in prop::collection::vec(any::<i64>(), 1..64)
+        ) {
+            let col = column_of(nums.iter().map(|i| ColumnValue::I64(*i)).collect());
+            let cfg = always_compress_config();
+
+            let compressed = compress_column(&col, &cfg).expect("始终压缩配置下非空列应返回 Some");
+            let decoded = decompress_column(&compressed).expect("合法压缩数据应可解压");
+
+            let expected: Vec<ColumnValue> = nums.iter().map(|i| ColumnValue::I64(*i)).collect();
+            prop_assert_eq!(decoded, expected);
+        }
+    }
+
+    /// 不变量 3（never-panic）：deserialize_column 对任意字节序列永不 panic（返回 Ok/Err 均可）。
+    proptest! {
+        #[test]
+        fn deserialize_column_never_panics_on_arbitrary_bytes(
+            bytes in prop::collection::vec(any::<u8>(), 0..64)
+        ) {
+            // 任意输入只应返回 Ok/Err，不应 panic（验证所有边界检查先于数组解包）
+            let _ = deserialize_column(&bytes);
+        }
+    }
+
+    // 不变量 4（never-panic）：PaxWalEntry::decode 对任意字节序列永不 panic。
+    proptest! {
+        #[test]
+        fn pax_wal_decode_never_panics_on_arbitrary_bytes(
+            bytes in prop::collection::vec(any::<u8>(), 0..64)
+        ) {
+            // 任意输入只应返回 Ok/Err，不应 panic（验证 try_into().unwrap_or 安全降级）
+            let _ = PaxWalEntry::decode(&bytes);
+        }
+    }
 } // end mod pax_wal_tests_disabled

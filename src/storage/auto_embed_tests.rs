@@ -25,7 +25,11 @@ fn test_dummy_provider_normalized() {
     let p = DummyProvider::new(128);
     let v = p.embed("test text");
     let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    assert!((norm - 1.0).abs() < 0.01, "vector should be normalized, norm = {}", norm);
+    assert!(
+        (norm - 1.0).abs() < 0.01,
+        "vector should be normalized, norm = {}",
+        norm
+    );
 }
 
 #[test]

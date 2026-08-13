@@ -243,12 +243,15 @@ fn in_with_single_element_behaves_like_eq() {
 #[test]
 fn and_filter_all_conditions_must_match() {
     let srv = make_indexed_server();
-    let ids = query_ids(&srv, json!({
-        "$and": [
-            {"status": "active"},
-            {"age": {">": 28}}
-        ]
-    }));
+    let ids = query_ids(
+        &srv,
+        json!({
+            "$and": [
+                {"status": "active"},
+                {"age": {">": 28}}
+            ]
+        }),
+    );
     // status=active 且 age>28 → id=2(30), id=4(40)
     assert_eq!(ids, vec![2, 4], "$and 应要求所有条件同时满足");
 }
@@ -256,12 +259,15 @@ fn and_filter_all_conditions_must_match() {
 #[test]
 fn or_filter_any_condition_matches() {
     let srv = make_indexed_server();
-    let ids = query_ids(&srv, json!({
-        "$or": [
-            {"status": "banned"},
-            {"age": {"<": 28}}
-        ]
-    }));
+    let ids = query_ids(
+        &srv,
+        json!({
+            "$or": [
+                {"status": "banned"},
+                {"age": {"<": 28}}
+            ]
+        }),
+    );
     // status=banned(id=5) 或 age<28(id=1)
     assert_eq!(ids, vec![1, 5], "$or 应任一条件满足即匹配");
 }
@@ -269,9 +275,12 @@ fn or_filter_any_condition_matches() {
 #[test]
 fn not_filter_negates_condition() {
     let srv = make_indexed_server();
-    let ids = query_ids(&srv, json!({
-        "$not": {"status": "active"}
-    }));
+    let ids = query_ids(
+        &srv,
+        json!({
+            "$not": {"status": "active"}
+        }),
+    );
     // 非 active → id=3(inactive), id=5(banned)
     assert_eq!(ids, vec![3, 5], "$not 应取反所有条件");
 }
@@ -280,12 +289,15 @@ fn not_filter_negates_condition() {
 fn complex_nested_and_or_correct() {
     // (status=active AND age>=30) OR status=banned
     let srv = make_indexed_server();
-    let ids = query_ids(&srv, json!({
-        "$or": [
-            {"$and": [{"status": "active"}, {"age": {">=": 30}}]},
-            {"status": "banned"}
-        ]
-    }));
+    let ids = query_ids(
+        &srv,
+        json!({
+            "$or": [
+                {"$and": [{"status": "active"}, {"age": {">=": 30}}]},
+                {"status": "banned"}
+            ]
+        }),
+    );
     // active+age>=30: id=2(30), id=4(40)
     // banned: id=5
     assert_eq!(ids, vec![2, 4, 5], "嵌套 $or/$and 应正确求值");

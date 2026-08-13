@@ -3,8 +3,8 @@
 use crate::storage::columnar_store::ColumnValue;
 use crate::storage::pax_backend::pax_blocks::PaxBlock;
 use crate::storage::zone_map::ZoneMap;
-use serde_json::Value;
 use rustc_hash::FxHashMap;
+use serde_json::Value;
 use std::collections::HashMap;
 
 use super::type_convert::json_to_column_value;
@@ -39,27 +39,15 @@ pub fn compute_zone_map(data: &[ColumnValue]) -> ZoneMap {
                 min = Some(v.clone());
                 max = Some(v.clone());
             }
-            (
-                Some(ColumnValue::I64(m)),
-                Some(ColumnValue::I64(mx)),
-                ColumnValue::I64(val),
-            ) => {
+            (Some(ColumnValue::I64(m)), Some(ColumnValue::I64(mx)), ColumnValue::I64(val)) => {
                 min = Some(ColumnValue::I64(m.min(*val)));
                 max = Some(ColumnValue::I64(mx.max(*val)));
             }
-            (
-                Some(ColumnValue::F64(m)),
-                Some(ColumnValue::F64(mx)),
-                ColumnValue::F64(val),
-            ) => {
+            (Some(ColumnValue::F64(m)), Some(ColumnValue::F64(mx)), ColumnValue::F64(val)) => {
                 min = Some(ColumnValue::F64(m.min(*val)));
                 max = Some(ColumnValue::F64(mx.max(*val)));
             }
-            (
-                Some(ColumnValue::Str(m)),
-                Some(ColumnValue::Str(mx)),
-                ColumnValue::Str(val),
-            ) => {
+            (Some(ColumnValue::Str(m)), Some(ColumnValue::Str(mx)), ColumnValue::Str(val)) => {
                 min = Some(if val.as_str() < m.as_str() {
                     v.clone()
                 } else {

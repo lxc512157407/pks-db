@@ -1,10 +1,10 @@
+use super::normalize::normalize_field_value;
 /// FieldIndexManager 基础 CRUD 测试 + normalize_field_value 测试
 ///
 /// 覆盖 insert_record / remove_record / remove_by_ptr / rebuild_from_records /
 /// has_field_index / indexed_fields / get_field_index / clear /
 /// 空/非对象 JSON 安全性 / normalize 边界情况
 use super::*;
-use super::normalize::normalize_field_value;
 use serde_json::json;
 use std::collections::HashSet;
 
@@ -153,7 +153,10 @@ fn test_manager_insert_non_object_json() {
 fn test_normalize_field_value_edge_cases() {
     assert_eq!(normalize_field_value(&json!(0.0)), "0");
     assert_eq!(normalize_field_value(&json!(-42)), "-42");
-    assert_eq!(normalize_field_value(&json!(-3.14)), normalize_field_value(&json!(-3.14)));
+    assert_eq!(
+        normalize_field_value(&json!(-3.14)),
+        normalize_field_value(&json!(-3.14))
+    );
     assert_eq!(normalize_field_value(&json!("")), "");
     let nested = normalize_field_value(&json!({"a": 1}));
     assert!(nested.contains("a"));

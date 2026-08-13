@@ -245,19 +245,27 @@ fn bug_27_010_sm9_wrap_key_length_boundaries() {
 
     // 边界值：1
     let result1 = sm9_wrap(&master_key.master_public, id, 1);
-    if let Ok((k, _)) = result1 { assert_eq!(k.len(), 1) }
+    if let Ok((k, _)) = result1 {
+        assert_eq!(k.len(), 1)
+    }
 
     // 边界值：32（常用）
     let result32 = sm9_wrap(&master_key.master_public, id, 32);
-    if let Ok((k, _)) = result32 { assert_eq!(k.len(), 32) }
+    if let Ok((k, _)) = result32 {
+        assert_eq!(k.len(), 32)
+    }
 
     // 边界值：256（较大）
     let result256 = sm9_wrap(&master_key.master_public, id, 256);
-    if let Ok((k, _)) = result256 { assert_eq!(k.len(), 256) }
+    if let Ok((k, _)) = result256 {
+        assert_eq!(k.len(), 256)
+    }
 
     // 边界值：1 MB（超大）
     let result1mb = sm9_wrap(&master_key.master_public, id, 1024 * 1024);
-    if let Ok((k, _)) = result1mb { assert_eq!(k.len(), 1024 * 1024) }
+    if let Ok((k, _)) = result1mb {
+        assert_eq!(k.len(), 1024 * 1024)
+    }
 }
 
 /// BUG-27-011: SM9 密钥封装 - 最大 key_length

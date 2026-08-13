@@ -15,8 +15,8 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -32,9 +32,8 @@ use pks_db::distributed::proto::{
 use pks_db::distributed::replication::ReplicationCoordinator;
 use pks_db::distributed::state_machine::PksDbStateMachine;
 use pks_db::distributed::transport::{
-    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest,
-    InstallSnapshotResponse, ReplicationTransport, RequestVoteRequest, RequestVoteResponse,
-    TransportError,
+    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest, InstallSnapshotResponse,
+    ReplicationTransport, RequestVoteRequest, RequestVoteResponse, TransportError,
 };
 use pks_db::distributed::types::{AckLevel, ClusterConfig, NodeAddr, NodeId};
 use pks_db::storage::pks_backend::{CompactValue, Row, StorageBackend};
@@ -45,7 +44,9 @@ use pks_db::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 // ═══════════════════════════════════════════════════════════════════════════════════
 
 struct TestStorage {
-    data: parking_lot::Mutex<std::collections::HashMap<String, std::collections::HashMap<i64, Vec<CompactValue>>>>,
+    data: parking_lot::Mutex<
+        std::collections::HashMap<String, std::collections::HashMap<i64, Vec<CompactValue>>>,
+    >,
 }
 
 impl TestStorage {
@@ -56,7 +57,12 @@ impl TestStorage {
     }
 
     fn count(&self, table: &str) -> pks_db::error::PksResult<u64> {
-        Ok(self.data.lock().get(table).map(|t| t.len() as u64).unwrap_or(0))
+        Ok(self
+            .data
+            .lock()
+            .get(table)
+            .map(|t| t.len() as u64)
+            .unwrap_or(0))
     }
 }
 
@@ -92,7 +98,11 @@ impl StorageBackend for TestStorage {
         // PUT 语义：覆盖已有行。Mock 用 HashMap insert 天然覆盖。
         self.insert_binary(table, key, values)
     }
-    fn get_raw(&self, _: &str, _: i64) -> pks_db::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
+    fn get_raw(
+        &self,
+        _: &str,
+        _: i64,
+    ) -> pks_db::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
         Ok(None)
     }
     fn get(&self, _: &str, _: i64) -> pks_db::error::PksResult<Option<std::sync::Arc<Row>>> {
@@ -170,12 +180,20 @@ impl StorageBackend for TestStorage {
             .unwrap_or_default())
     }
     fn count(&self, table: &str) -> pks_db::error::PksResult<u64> {
-        Ok(self.data.lock().get(table).map(|t| t.len() as u64).unwrap_or(0))
+        Ok(self
+            .data
+            .lock()
+            .get(table)
+            .map(|t| t.len() as u64)
+            .unwrap_or(0))
     }
     fn flush(&self) -> pks_db::error::PksResult<()> {
         Ok(())
     }
-    fn begin(&self, _: &str) -> pks_db::error::PksResult<pks_db::storage::pks_backend::Transaction> {
+    fn begin(
+        &self,
+        _: &str,
+    ) -> pks_db::error::PksResult<pks_db::storage::pks_backend::Transaction> {
         Ok(pks_db::storage::pks_backend::Transaction {
             txn_id: String::new(),
             status: pks_db::storage::pks_backend::TransactionStatus::Active,
@@ -231,9 +249,8 @@ fn write_frame(stream: &mut TcpStream, tag: TcpRpcTag, body: &[u8]) -> std::io::
 fn read_frame(stream: &mut TcpStream) -> std::io::Result<(TcpRpcTag, Vec<u8>)> {
     let mut tag_buf = [0u8; 1];
     stream.read_exact(&mut tag_buf)?;
-    let tag = TcpRpcTag::try_from(tag_buf[0]).map_err(|e| {
-        std::io::Error::new(std::io::ErrorKind::InvalidData, e)
-    })?;
+    let tag = TcpRpcTag::try_from(tag_buf[0])
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     let mut len_buf = [0u8; 4];
     stream.read_exact(&mut len_buf)?;
     let len = u32::from_be_bytes(len_buf) as usize;
@@ -271,15 +288,18 @@ impl TcpTestTransport {
         Resp: prost::Message + Default,
     {
         let peers = self.peers.read();
-        let (host, port) = peers.get(&target).ok_or(TransportError::Unreachable(target))?;
+        let (host, port) = peers
+            .get(&target)
+            .ok_or(TransportError::Unreachable(target))?;
         let addr = format!("{}:{}", host, port);
 
-        let mut stream = TcpStream::connect(&addr).map_err(|_| TransportError::Unreachable(target))?;
+        let mut stream =
+            TcpStream::connect(&addr).map_err(|_| TransportError::Unreachable(target))?;
         let body = req.encode_to_vec();
         write_frame(&mut stream, tag, &body).map_err(|e| TransportError::Other(e.to_string()))?;
 
-        let (resp_tag, resp_body) = read_frame(&mut stream)
-            .map_err(|e| TransportError::Other(e.to_string()))?;
+        let (resp_tag, resp_body) =
+            read_frame(&mut stream).map_err(|e| TransportError::Other(e.to_string()))?;
         if !matches!(resp_tag, TcpRpcTag::AppendEntries if matches!(tag, TcpRpcTag::AppendEntries))
             && !matches!(resp_tag, TcpRpcTag::RequestVote if matches!(tag, TcpRpcTag::RequestVote))
             && !matches!(resp_tag, TcpRpcTag::InstallSnapshot if matches!(tag, TcpRpcTag::InstallSnapshot))
@@ -300,8 +320,12 @@ impl ReplicationTransport for TcpTestTransport {
         request: AppendEntriesRequest,
     ) -> Result<AppendEntriesResponse, TransportError> {
         let proto = AppendEntriesRequestProto::from(&request);
-        self.send_recv::<AppendEntriesRequestProto, AppendEntriesResponseProto>(target, TcpRpcTag::AppendEntries, &proto)
-            .map(|p: AppendEntriesResponseProto| p.into())
+        self.send_recv::<AppendEntriesRequestProto, AppendEntriesResponseProto>(
+            target,
+            TcpRpcTag::AppendEntries,
+            &proto,
+        )
+        .map(|p: AppendEntriesResponseProto| p.into())
     }
 
     fn request_vote(
@@ -310,8 +334,12 @@ impl ReplicationTransport for TcpTestTransport {
         request: RequestVoteRequest,
     ) -> Result<RequestVoteResponse, TransportError> {
         let proto = RequestVoteRequestProto::from(&request);
-        self.send_recv::<RequestVoteRequestProto, RequestVoteResponseProto>(target, TcpRpcTag::RequestVote, &proto)
-            .map(|p: RequestVoteResponseProto| p.into())
+        self.send_recv::<RequestVoteRequestProto, RequestVoteResponseProto>(
+            target,
+            TcpRpcTag::RequestVote,
+            &proto,
+        )
+        .map(|p: RequestVoteResponseProto| p.into())
     }
 
     fn install_snapshot(
@@ -320,8 +348,12 @@ impl ReplicationTransport for TcpTestTransport {
         request: InstallSnapshotRequest,
     ) -> Result<InstallSnapshotResponse, TransportError> {
         let proto = InstallSnapshotRequestProto::from(&request);
-        self.send_recv::<InstallSnapshotRequestProto, InstallSnapshotResponseProto>(target, TcpRpcTag::InstallSnapshot, &proto)
-            .map(|p: InstallSnapshotResponseProto| p.into())
+        self.send_recv::<InstallSnapshotRequestProto, InstallSnapshotResponseProto>(
+            target,
+            TcpRpcTag::InstallSnapshot,
+            &proto,
+        )
+        .map(|p: InstallSnapshotResponseProto| p.into())
     }
 }
 
@@ -346,9 +378,11 @@ impl TcpServer {
         let handler_for_thread = handler;
         let (shutdown_tx, shutdown_rx) = crossbeam_channel::bounded::<()>(1);
 
-        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|_| panic!("节点 {} 绑定 127.0.0.1:{} 失败",
-            node_id.0, port));
-        listener.set_nonblocking(true).expect("set_nonblocking 失败");
+        let listener = TcpListener::bind(("127.0.0.1", port))
+            .unwrap_or_else(|_| panic!("节点 {} 绑定 127.0.0.1:{} 失败", node_id.0, port));
+        listener
+            .set_nonblocking(true)
+            .expect("set_nonblocking 失败");
 
         let join_handle = thread::spawn(move || {
             loop {
@@ -360,10 +394,12 @@ impl TcpServer {
                             if let Ok((tag, body)) = read_frame(&mut stream) {
                                 match tag {
                                     TcpRpcTag::AppendEntries => {
-                                        let proto: AppendEntriesRequestProto = match AppendEntriesRequestProto::decode(body.as_slice()) {
-                                            Ok(p) => p,
-                                            Err(_) => return,
-                                        };
+                                        let proto: AppendEntriesRequestProto =
+                                            match AppendEntriesRequestProto::decode(body.as_slice())
+                                            {
+                                                Ok(p) => p,
+                                                Err(_) => return,
+                                            };
                                         let req: AppendEntriesRequest = match proto.try_into() {
                                             Ok(r) => r,
                                             Err(_) => return,
@@ -375,13 +411,18 @@ impl TcpServer {
                                             }
                                             _ => return,
                                         };
-                                        let _ = write_frame(&mut stream, TcpRpcTag::AppendEntries, &proto.encode_to_vec());
+                                        let _ = write_frame(
+                                            &mut stream,
+                                            TcpRpcTag::AppendEntries,
+                                            &proto.encode_to_vec(),
+                                        );
                                     }
                                     TcpRpcTag::RequestVote => {
-                                        let proto: RequestVoteRequestProto = match RequestVoteRequestProto::decode(body.as_slice()) {
-                                            Ok(p) => p,
-                                            Err(_) => return,
-                                        };
+                                        let proto: RequestVoteRequestProto =
+                                            match RequestVoteRequestProto::decode(body.as_slice()) {
+                                                Ok(p) => p,
+                                                Err(_) => return,
+                                            };
                                         let req: RequestVoteRequest = proto.into();
                                         let resp = handler(RpcRequest::RequestVote(req));
                                         let proto = match resp {
@@ -390,13 +431,20 @@ impl TcpServer {
                                             }
                                             _ => return,
                                         };
-                                        let _ = write_frame(&mut stream, TcpRpcTag::RequestVote, &proto.encode_to_vec());
+                                        let _ = write_frame(
+                                            &mut stream,
+                                            TcpRpcTag::RequestVote,
+                                            &proto.encode_to_vec(),
+                                        );
                                     }
                                     TcpRpcTag::InstallSnapshot => {
-                                        let proto: InstallSnapshotRequestProto = match InstallSnapshotRequestProto::decode(body.as_slice()) {
-                                            Ok(p) => p,
-                                            Err(_) => return,
-                                        };
+                                        let proto: InstallSnapshotRequestProto =
+                                            match InstallSnapshotRequestProto::decode(
+                                                body.as_slice(),
+                                            ) {
+                                                Ok(p) => p,
+                                                Err(_) => return,
+                                            };
                                         let req: InstallSnapshotRequest = proto.into();
                                         let resp = handler(RpcRequest::InstallSnapshot(req));
                                         let proto = match resp {
@@ -405,7 +453,11 @@ impl TcpServer {
                                             }
                                             _ => return,
                                         };
-                                        let _ = write_frame(&mut stream, TcpRpcTag::InstallSnapshot, &proto.encode_to_vec());
+                                        let _ = write_frame(
+                                            &mut stream,
+                                            TcpRpcTag::InstallSnapshot,
+                                            &proto.encode_to_vec(),
+                                        );
                                     }
                                 };
                             }
@@ -520,9 +572,15 @@ fn build_tcp_three_node_cluster(
     let peers2 = Arc::new(RwLock::new(std::collections::HashMap::new()));
     let peers3 = Arc::new(RwLock::new(std::collections::HashMap::new()));
 
-    let sm1 = Arc::new(PksDbStateMachine::new(storage1.clone() as Arc<dyn StorageBackend>));
-    let sm2 = Arc::new(PksDbStateMachine::new(storage2.clone() as Arc<dyn StorageBackend>));
-    let sm3 = Arc::new(PksDbStateMachine::new(storage3.clone() as Arc<dyn StorageBackend>));
+    let sm1 = Arc::new(PksDbStateMachine::new(
+        storage1.clone() as Arc<dyn StorageBackend>
+    ));
+    let sm2 = Arc::new(PksDbStateMachine::new(
+        storage2.clone() as Arc<dyn StorageBackend>
+    ));
+    let sm3 = Arc::new(PksDbStateMachine::new(
+        storage3.clone() as Arc<dyn StorageBackend>
+    ));
 
     let t1 = Arc::new(TcpTestTransport::new(NodeId::new(1), peers1.clone()));
     let t2 = Arc::new(TcpTestTransport::new(NodeId::new(2), peers2.clone()));
@@ -547,69 +605,96 @@ fn build_tcp_three_node_cluster(
         hlc3,
     ));
 
-    peers1.write().insert(NodeId::new(2), ("127.0.0.1".into(), port2));
-    peers1.write().insert(NodeId::new(3), ("127.0.0.1".into(), port3));
-    peers2.write().insert(NodeId::new(1), ("127.0.0.1".into(), port1));
-    peers2.write().insert(NodeId::new(3), ("127.0.0.1".into(), port3));
-    peers3.write().insert(NodeId::new(1), ("127.0.0.1".into(), port1));
-    peers3.write().insert(NodeId::new(2), ("127.0.0.1".into(), port2));
+    peers1
+        .write()
+        .insert(NodeId::new(2), ("127.0.0.1".into(), port2));
+    peers1
+        .write()
+        .insert(NodeId::new(3), ("127.0.0.1".into(), port3));
+    peers2
+        .write()
+        .insert(NodeId::new(1), ("127.0.0.1".into(), port1));
+    peers2
+        .write()
+        .insert(NodeId::new(3), ("127.0.0.1".into(), port3));
+    peers3
+        .write()
+        .insert(NodeId::new(1), ("127.0.0.1".into(), port1));
+    peers3
+        .write()
+        .insert(NodeId::new(2), ("127.0.0.1".into(), port2));
 
     let c1_h = c1.clone();
-    let s1 = TcpServer::start(NodeId::new(1), port1, Arc::new(move |req| {
-        match req {
+    let s1 = TcpServer::start(
+        NodeId::new(1),
+        port1,
+        Arc::new(move |req| match req {
             RpcRequest::AppendEntries(r) => {
                 RpcResponse::AppendEntries(c1_h.handle_append_entries(r))
             }
-            RpcRequest::RequestVote(r) => {
-                RpcResponse::RequestVote(RequestVoteResponse {
-                    shard_id: r.shard_id,
-                    term: r.term,
-                    vote_granted: c1_h.try_vote(r.candidate_id, r.term, r.last_log_index, r.last_log_term),
-                })
-            }
+            RpcRequest::RequestVote(r) => RpcResponse::RequestVote(RequestVoteResponse {
+                shard_id: r.shard_id,
+                term: r.term,
+                vote_granted: c1_h.try_vote(
+                    r.candidate_id,
+                    r.term,
+                    r.last_log_index,
+                    r.last_log_term,
+                ),
+            }),
             RpcRequest::InstallSnapshot(r) => {
                 RpcResponse::InstallSnapshot(c1_h.handle_install_snapshot(r))
             }
-        }
-    }));
+        }),
+    );
 
     let c2_h = c2.clone();
-    let s2 = TcpServer::start(NodeId::new(2), port2, Arc::new(move |req| {
-        match req {
+    let s2 = TcpServer::start(
+        NodeId::new(2),
+        port2,
+        Arc::new(move |req| match req {
             RpcRequest::AppendEntries(r) => {
                 RpcResponse::AppendEntries(c2_h.handle_append_entries(r))
             }
-            RpcRequest::RequestVote(r) => {
-                RpcResponse::RequestVote(RequestVoteResponse {
-                    shard_id: r.shard_id,
-                    term: r.term,
-                    vote_granted: c2_h.try_vote(r.candidate_id, r.term, r.last_log_index, r.last_log_term),
-                })
-            }
+            RpcRequest::RequestVote(r) => RpcResponse::RequestVote(RequestVoteResponse {
+                shard_id: r.shard_id,
+                term: r.term,
+                vote_granted: c2_h.try_vote(
+                    r.candidate_id,
+                    r.term,
+                    r.last_log_index,
+                    r.last_log_term,
+                ),
+            }),
             RpcRequest::InstallSnapshot(r) => {
                 RpcResponse::InstallSnapshot(c2_h.handle_install_snapshot(r))
             }
-        }
-    }));
+        }),
+    );
 
     let c3_h = c3.clone();
-    let s3 = TcpServer::start(NodeId::new(3), port3, Arc::new(move |req| {
-        match req {
+    let s3 = TcpServer::start(
+        NodeId::new(3),
+        port3,
+        Arc::new(move |req| match req {
             RpcRequest::AppendEntries(r) => {
                 RpcResponse::AppendEntries(c3_h.handle_append_entries(r))
             }
-            RpcRequest::RequestVote(r) => {
-                RpcResponse::RequestVote(RequestVoteResponse {
-                    shard_id: r.shard_id,
-                    term: r.term,
-                    vote_granted: c3_h.try_vote(r.candidate_id, r.term, r.last_log_index, r.last_log_term),
-                })
-            }
+            RpcRequest::RequestVote(r) => RpcResponse::RequestVote(RequestVoteResponse {
+                shard_id: r.shard_id,
+                term: r.term,
+                vote_granted: c3_h.try_vote(
+                    r.candidate_id,
+                    r.term,
+                    r.last_log_index,
+                    r.last_log_term,
+                ),
+            }),
             RpcRequest::InstallSnapshot(r) => {
                 RpcResponse::InstallSnapshot(c3_h.handle_install_snapshot(r))
             }
-        }
-    }));
+        }),
+    );
 
     // 等待服务器就绪（最多 2 秒）
     let start = Instant::now();
@@ -630,7 +715,9 @@ fn build_tcp_three_node_cluster(
     let ac2 = s2.accept_count();
     let ac3 = s3.accept_count();
 
-    (c1, c2, c3, storage1, storage2, storage3, s1, s2, s3, ac1, ac2, ac3)
+    (
+        c1, c2, c3, storage1, storage2, storage3, s1, s2, s3, ac1, ac2, ac3,
+    )
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════
@@ -645,9 +732,33 @@ fn tcp_network_three_node_replication() {
     c1.become_leader(1);
 
     let entries = vec![
-        WalEntry::new(WalLsn::new(1), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, "users".into(), 1, vec![]),
-        WalEntry::new(WalLsn::new(2), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, "users".into(), 2, vec![]),
-        WalEntry::new(WalLsn::new(3), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, "users".into(), 3, vec![]),
+        WalEntry::new(
+            WalLsn::new(1),
+            TxnId::new(0),
+            WalLsn::new(0),
+            WalOpType::Insert,
+            "users".into(),
+            1,
+            vec![],
+        ),
+        WalEntry::new(
+            WalLsn::new(2),
+            TxnId::new(0),
+            WalLsn::new(0),
+            WalOpType::Insert,
+            "users".into(),
+            2,
+            vec![],
+        ),
+        WalEntry::new(
+            WalLsn::new(3),
+            TxnId::new(0),
+            WalLsn::new(0),
+            WalOpType::Insert,
+            "users".into(),
+            3,
+            vec![],
+        ),
     ];
     let result = c1.replicate_batch(entries, AckLevel::Majority).unwrap();
     assert_eq!(result.len(), 3);
@@ -656,11 +767,20 @@ fn tcp_network_three_node_replication() {
     assert_eq!(s1.count("users").unwrap(), 3);
 
     let follower_count = s2.count("users").unwrap().max(s3.count("users").unwrap());
-    assert!(follower_count >= 3, "至少一个 Follower 应有完整数据，实际: {}", follower_count);
+    assert!(
+        follower_count >= 3,
+        "至少一个 Follower 应有完整数据，实际: {}",
+        follower_count
+    );
 
     // 证明真实 TCP I/O：Leader (Node1) 向 Followers 发送连接
-    let total_connections = ac1.load(Ordering::Relaxed) + ac2.load(Ordering::Relaxed) + ac3.load(Ordering::Relaxed);
-    assert!(total_connections >= 2, "3 节点集群至少应建立 2 次 TCP 连接（Leader→每个 Follower），实际: {}", total_connections);
+    let total_connections =
+        ac1.load(Ordering::Relaxed) + ac2.load(Ordering::Relaxed) + ac3.load(Ordering::Relaxed);
+    assert!(
+        total_connections >= 2,
+        "3 节点集群至少应建立 2 次 TCP 连接（Leader→每个 Follower），实际: {}",
+        total_connections
+    );
 
     // Graceful shutdown：释放端口
     drop((srv1, srv2, srv3));
@@ -686,13 +806,19 @@ fn tcp_network_proto_roundtrip() {
     c1.replicate_batch(entries, AckLevel::Majority).unwrap();
 
     assert_eq!(s1.count("tcp_table").unwrap(), 1);
-    let fcount = s2.count("tcp_table").unwrap().max(s3.count("tcp_table").unwrap());
+    let fcount = s2
+        .count("tcp_table")
+        .unwrap()
+        .max(s3.count("tcp_table").unwrap());
     assert!(fcount >= 1, "TCP payload 应复制到 Follower");
 
-    let total_conns = ac1.load(Ordering::Relaxed)
-        + ac2.load(Ordering::Relaxed)
-        + ac3.load(Ordering::Relaxed);
-    assert!(total_conns >= 2, "3 节点集群至少应建立 2 次 TCP 连接（Leader→每个 Follower），实际: {}", total_conns);
+    let total_conns =
+        ac1.load(Ordering::Relaxed) + ac2.load(Ordering::Relaxed) + ac3.load(Ordering::Relaxed);
+    assert!(
+        total_conns >= 2,
+        "3 节点集群至少应建立 2 次 TCP 连接（Leader→每个 Follower），实际: {}",
+        total_conns
+    );
 
     // Graceful shutdown
     drop((srv1, srv2, srv3));

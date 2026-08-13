@@ -16,18 +16,20 @@
 //! let (shard_id, leader_node) = router.route("users", 42);
 //! ```
 
+use parking_lot::RwLock;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use parking_lot::RwLock;
 
-use super::types::{NodeId, NodeAddr};
+use super::types::{NodeAddr, NodeId};
 
 // ────────────────────────────────────────────────────────────────────────────────
 // 分片标识
 // ────────────────────────────────────────────────────────────────────────────────
 
 /// 分片 ID（集群内唯一）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct ShardId(pub u32);
 
 impl ShardId {
@@ -53,8 +55,7 @@ impl std::fmt::Display for ShardId {
 /// | **Hash**（默认） | OLTP、随机写入 | 负载均衡 | 范围查询需全分片扫描 |
 /// | **Range** | 时序数据、日志 | 范围查询高效 | 热点写入（最新分片） |
 /// | **Affinity** | 有外键关联的表组 | JOIN 零跨网络 | 需手动指定亲和组 |
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub enum ShardStrategy {
     /// 哈希分片：key % shard_count
     #[default]
@@ -62,7 +63,6 @@ pub enum ShardStrategy {
     /// 范围分片：按 key 范围分配
     Range,
 }
-
 
 // ────────────────────────────────────────────────────────────────────────────────
 // 分片配置
@@ -316,10 +316,7 @@ impl ShardRouter {
     /// 计算一组 (table, key) 涉及的分片数
     ///
     /// 返回 `1` 表示单分片事务（短路优化：无需 2PC）。
-    pub fn count_distinct_shards(
-        &self,
-        operations: &[(String, i64)],
-    ) -> Option<usize> {
+    pub fn count_distinct_shards(&self, operations: &[(String, i64)]) -> Option<usize> {
         if operations.is_empty() {
             return Some(0);
         }
@@ -421,13 +418,10 @@ pub fn build_default_shard_map(
             // rack-aware：优先选与 leader 不同 rack 的节点；同 rack 仅作回退。
             let leader_rack = nodes[leader_idx].rack_id.clone();
             // 按节点顺序排列候选，跨 rack 优先，最后补同 rack。
-            let mut candidates: Vec<usize> = (0..nodes.len())
-                .filter(|idx| *idx != leader_idx)
-                .collect();
+            let mut candidates: Vec<usize> =
+                (0..nodes.len()).filter(|idx| *idx != leader_idx).collect();
             // 稳定排序：不同 rack 排前（rack 不同 → 0，相同 → 1）
-            candidates.sort_by_key(|&idx| {
-                nodes[idx].rack_id.as_ref() == leader_rack.as_ref()
-            });
+            candidates.sort_by_key(|&idx| nodes[idx].rack_id.as_ref() == leader_rack.as_ref());
             // 轮转起点保证不同 shard 的 follower 分布有差异
             let offset = (i as usize) % candidates.len().max(1);
             let rotated: Vec<usize> = candidates
@@ -455,11 +449,7 @@ pub fn build_default_shard_map(
                 .collect()
         };
 
-        map.insert(ShardPlacement::new(
-            ShardId::new(i),
-            leader,
-            followers,
-        ));
+        map.insert(ShardPlacement::new(ShardId::new(i), leader, followers));
     }
 
     map
@@ -501,12 +491,9 @@ pub fn build_load_aware_shard_map(
 
         let followers: Vec<NodeId> = if has_rack {
             let leader_rack = nodes[leader_idx].rack_id.clone();
-            let mut candidates: Vec<usize> = (0..nodes.len())
-                .filter(|idx| *idx != leader_idx)
-                .collect();
-            candidates.sort_by_key(|&idx| {
-                nodes[idx].rack_id.as_ref() == leader_rack.as_ref()
-            });
+            let mut candidates: Vec<usize> =
+                (0..nodes.len()).filter(|idx| *idx != leader_idx).collect();
+            candidates.sort_by_key(|&idx| nodes[idx].rack_id.as_ref() == leader_rack.as_ref());
             let offset = (i as usize) % candidates.len().max(1);
             candidates
                 .iter()
@@ -529,11 +516,7 @@ pub fn build_load_aware_shard_map(
                 .collect()
         };
 
-        map.insert(ShardPlacement::new(
-            ShardId::new(i),
-            leader,
-            followers,
-        ));
+        map.insert(ShardPlacement::new(ShardId::new(i), leader, followers));
     }
 
     map
@@ -593,18 +576,27 @@ mod tests {
         // 每个 shard 的 3 个成员（leader + 2 followers）应至少跨 2 个 rack
         for p in map.placements.values() {
             let mut racks: std::collections::HashSet<&str> = std::collections::HashSet::new();
-            let leader_rack = nodes.iter().find(|n| n.id == p.leader).and_then(|n| n.rack_id.as_deref());
+            let leader_rack = nodes
+                .iter()
+                .find(|n| n.id == p.leader)
+                .and_then(|n| n.rack_id.as_deref());
             if let Some(r) = leader_rack {
                 racks.insert(r);
             }
             for fid in &p.followers {
-                if let Some(r) = nodes.iter().find(|n| &n.id == fid).and_then(|n| n.rack_id.as_deref()) {
+                if let Some(r) = nodes
+                    .iter()
+                    .find(|n| &n.id == fid)
+                    .and_then(|n| n.rack_id.as_deref())
+                {
                     racks.insert(r);
                 }
             }
             assert!(
                 racks.len() >= 2,
-                "shard {:?} 副本应跨 rack，实际 racks={:?}", p.shard_id, racks
+                "shard {:?} 副本应跨 rack，实际 racks={:?}",
+                p.shard_id,
+                racks
             );
         }
     }
@@ -677,7 +669,11 @@ mod tests {
         for (i, shard_id) in shards.iter().enumerate() {
             let placement = map.placements.get(shard_id).unwrap();
             let expected_leader = nodes[i % nodes.len()].id;
-            assert_eq!(placement.leader, expected_leader, "shard {} leader", shard_id.0);
+            assert_eq!(
+                placement.leader, expected_leader,
+                "shard {} leader",
+                shard_id.0
+            );
         }
     }
 
@@ -689,7 +685,11 @@ mod tests {
         let router = ShardRouter::new(config, shard_map, Vec::new());
 
         // 相同 key → 同一分片（hash 输入相同）
-        let ops = vec![("users".into(), 42), ("users".into(), 42), ("users".into(), 42)];
+        let ops = vec![
+            ("users".into(), 42),
+            ("users".into(), 42),
+            ("users".into(), 42),
+        ];
         assert_eq!(router.count_distinct_shards(&ops), Some(1));
     }
 
@@ -732,7 +732,8 @@ mod tests {
             assert_eq!(
                 map.leader_of(*sid),
                 default_map.leader_of(*sid),
-                "shard {:?} 的 leader 应一致", sid
+                "shard {:?} 的 leader 应一致",
+                sid
             );
         }
     }
@@ -761,7 +762,7 @@ mod tests {
     fn d6_load_aware_low_load_node_leads_more_shards() {
         let nodes = make_nodes(3);
         let mut loads = HashMap::new();
-        loads.insert(NodeId::new(1), 0u64);   // 空闲
+        loads.insert(NodeId::new(1), 0u64); // 空闲
         loads.insert(NodeId::new(2), 999u64); // 繁忙
         loads.insert(NodeId::new(3), 999u64); // 繁忙
 

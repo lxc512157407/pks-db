@@ -579,7 +579,11 @@ mod tools_translate_tests {
         let result = parse_agg_func("Count");
 
         // Assert
-        assert_eq!(result.unwrap(), AggregateFunction::Count, "应该解析为 Count");
+        assert_eq!(
+            result.unwrap(),
+            AggregateFunction::Count,
+            "应该解析为 Count"
+        );
     }
 
     /// 测试：parse_agg_func 解析 Sum 聚合函数

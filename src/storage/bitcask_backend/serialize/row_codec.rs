@@ -45,7 +45,12 @@ pub fn serialize_row_safe(row: &Row, schema_available: bool) -> Vec<u8> {
 }
 
 fn serialize_row_inner(row: &Row, schema_available: bool) -> Vec<u8> {
-    serialize_values_inner(row.key, row.field_names.as_slice(), row.values.as_slice(), schema_available)
+    serialize_values_inner(
+        row.key,
+        row.field_names.as_slice(),
+        row.values.as_slice(),
+        schema_available,
+    )
 }
 
 /// 零 clone 批量序列化：直接接受 field_names + values 引用，不构造 Row
@@ -226,9 +231,10 @@ pub fn deserialize_row_with_graph(
     if bytes[0] == crate::storage::binary_codec::FORMAT_V3 && bytes.len() > 17 {
         let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
         let shared_fn = super::super::utils::get_field_names(table, entity_graph);
-        let field_types: Vec<crate::entity::FieldType> = crate::entity::registry::get_entity(entity_graph, table)
-            .map(|e| e.fields.iter().map(|f| f.field_type.clone()).collect())
-            .unwrap_or_default();
+        let field_types: Vec<crate::entity::FieldType> =
+            crate::entity::registry::get_entity(entity_graph, table)
+                .map(|e| e.fields.iter().map(|f| f.field_type.clone()).collect())
+                .unwrap_or_default();
         return super::fast_scan::fast_scan_values_v3(key, &bytes[9..], &shared_fn, &field_types);
     }
     let shared_fn = super::super::utils::get_field_names(table, entity_graph);

@@ -34,14 +34,20 @@ fn test_hybrid_index_router_default() {
     let router = HybridIndexRouter::default();
 
     // 默认情况下，任何字段都应该返回二分搜索策略
-    assert_eq!(router.get_strategy("test_field"), IndexStrategy::BinarySearch);
+    assert_eq!(
+        router.get_strategy("test_field"),
+        IndexStrategy::BinarySearch
+    );
 }
 
 #[test]
 fn test_hybrid_index_router_new() {
     let router = HybridIndexRouter::new();
 
-    assert_eq!(router.get_strategy("unknown_field"), IndexStrategy::BinarySearch);
+    assert_eq!(
+        router.get_strategy("unknown_field"),
+        IndexStrategy::BinarySearch
+    );
 }
 
 #[test]
@@ -71,7 +77,10 @@ fn test_hybrid_index_router_train_field_binary_search() {
 
     // 验证策略被设置（具体策略取决于实现）
     let strategy = router.get_strategy("complex_field");
-    assert!(matches!(strategy, IndexStrategy::Learned | IndexStrategy::BinarySearch));
+    assert!(matches!(
+        strategy,
+        IndexStrategy::Learned | IndexStrategy::BinarySearch
+    ));
 }
 
 #[test]
@@ -89,7 +98,10 @@ fn test_hybrid_index_router_multiple_fields() {
     // 所有字段都应该有策略
     for field in &fields {
         let strategy = router.get_strategy(field);
-        assert!(matches!(strategy, IndexStrategy::Learned | IndexStrategy::BinarySearch));
+        assert!(matches!(
+            strategy,
+            IndexStrategy::Learned | IndexStrategy::BinarySearch
+        ));
     }
 }
 

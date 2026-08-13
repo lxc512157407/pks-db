@@ -10,7 +10,7 @@
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;
@@ -30,7 +30,7 @@ where
             return Err(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Body read error"),
-            ))
+            ));
         }
     };
     match serde_json::from_slice::<Value>(&collected) {
@@ -101,7 +101,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("source is required"),
-            ))
+            ));
         }
     };
 
@@ -141,7 +141,7 @@ where
                     return Ok(json_response(
                         StatusCode::BAD_REQUEST,
                         &err(&format!("invalid migration source path: {e}")),
-                    ))
+                    ));
                 }
             };
             if let Err(e) = ctx
@@ -171,8 +171,10 @@ where
         other => {
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
-                &err(&format!("Unsupported source type: {other} (use 'file' or 'table')")),
-            ))
+                &err(&format!(
+                    "Unsupported source type: {other} (use 'file' or 'table')"
+                )),
+            ));
         }
     };
 
@@ -209,7 +211,10 @@ where
         server,
         "migration_verify",
         target_table,
-        &[("source", json!(source_name)), ("status", json!(report.status))],
+        &[
+            ("source", json!(source_name)),
+            ("status", json!(report.status)),
+        ],
         "ok",
         0,
     );
@@ -257,7 +262,12 @@ where
     } else {
         match crate::datafusion::validate_import_path(file_path) {
             Ok(p) => p.display().to_string(),
-            Err(e) => return Ok(json_response(StatusCode::BAD_REQUEST, &err(&format!("invalid migration path: {e}")))),
+            Err(e) => {
+                return Ok(json_response(
+                    StatusCode::BAD_REQUEST,
+                    &err(&format!("invalid migration path: {e}")),
+                ));
+            }
         }
     };
     let format = body
@@ -382,12 +392,27 @@ where
         Err(resp) => return Ok(resp),
     };
 
-    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or_default();
-    let cron = body.get("cron").and_then(|v| v.as_str()).unwrap_or_default();
-    let source = body.get("source").and_then(|v| v.as_str()).unwrap_or_default();
+    let name = body
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let cron = body
+        .get("cron")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let source = body
+        .get("source")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     let format = body.get("format").and_then(|v| v.as_str()).unwrap_or("csv");
-    let target = body.get("target_table").and_then(|v| v.as_str()).unwrap_or_default();
-    let write_mode = body.get("write_mode").and_then(|v| v.as_str()).unwrap_or("overwrite");
+    let target = body
+        .get("target_table")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let write_mode = body
+        .get("write_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("overwrite");
 
     if name.is_empty() || cron.is_empty() || source.is_empty() || target.is_empty() {
         return Ok(json_response(
@@ -446,7 +471,10 @@ where
         0,
     );
 
-    Ok(json_response(StatusCode::OK, &ok(json!({ "rule_id": rule_id, "created": true }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "rule_id": rule_id, "created": true })),
+    ))
 }
 
 /// GET /api/migration/schedules
@@ -459,10 +487,13 @@ pub async fn handle_schedule_list<B>(_req: Request<B>, server: &McpServer) -> Bo
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("list_schedules: {e}")),
-            ))
+            ));
         }
     };
-    Ok(json_response(StatusCode::OK, &ok(json!({ "schedules": rules }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "schedules": rules })),
+    ))
 }
 
 /// DELETE /api/migration/schedules?rule_id=xxx
@@ -498,7 +529,10 @@ pub async fn handle_schedule_delete<B>(req: Request<B>, server: &McpServer) -> B
                 "ok",
                 0,
             );
-            Ok(json_response(StatusCode::OK, &ok(json!({ "deleted": true }))))
+            Ok(json_response(
+                StatusCode::OK,
+                &ok(json!({ "deleted": true })),
+            ))
         }
         Ok(false) => Ok(json_response(
             StatusCode::NOT_FOUND,
@@ -564,13 +598,13 @@ where
             return Ok(json_response(
                 StatusCode::NOT_FOUND,
                 &err(&format!("调度规则 '{rule_id}' 不存在")),
-            ))
+            ));
         }
         Err(e) => {
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("get_schedule: {e}")),
-            ))
+            ));
         }
     };
     let mut rule = existing;
@@ -738,8 +772,8 @@ pub async fn handle_versions_list<B>(req: Request<B>, server: &McpServer) -> Box
         .split('&')
         .find_map(|p| {
             let mut kv = p.splitn(2, '=');
-        if kv.next() == Some("target_table") {
-            kv.next().map(|s| s.to_string())
+            if kv.next() == Some("target_table") {
+                kv.next().map(|s| s.to_string())
             } else {
                 None
             }
@@ -759,11 +793,14 @@ pub async fn handle_versions_list<B>(req: Request<B>, server: &McpServer) -> Box
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("list_versions: {e}")),
-            ))
+            ));
         }
     };
 
-    Ok(json_response(StatusCode::OK, &ok(json!({ "versions": versions }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "versions": versions })),
+    ))
 }
 
 /// POST /api/migration/versions/rollback
@@ -802,7 +839,7 @@ where
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("rollback_version: {e}")),
-            ))
+            ));
         }
     };
 

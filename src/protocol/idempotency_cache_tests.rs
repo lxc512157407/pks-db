@@ -17,13 +17,7 @@ mod idempotency_cache_tests {
                 status: "success".to_string(),
                 data: vec![json!({"data": "first"})]
                     .into_iter()
-                    .map(|v| {
-                        v.as_object()
-                            .unwrap()
-                            .clone()
-                            .into_iter()
-                            .collect()
-                    })
+                    .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                     .collect(),
                 ..Default::default()
             }
@@ -39,13 +33,7 @@ mod idempotency_cache_tests {
                 status: "success".to_string(),
                 data: vec![json!({"data": "second"})]
                     .into_iter()
-                    .map(|v| {
-                        v.as_object()
-                            .unwrap()
-                            .clone()
-                            .into_iter()
-                            .collect()
-                    })
+                    .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                     .collect(),
                 ..Default::default()
             }
@@ -82,13 +70,7 @@ mod idempotency_cache_tests {
                 status: "success".to_string(),
                 data: vec![json!({"data": "retry_success"})]
                     .into_iter()
-                    .map(|v| {
-                        v.as_object()
-                            .unwrap()
-                            .clone()
-                            .into_iter()
-                            .collect()
-                    })
+                    .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                     .collect(),
                 ..Default::default()
             }
@@ -107,13 +89,7 @@ mod idempotency_cache_tests {
             status: "success".to_string(),
             data: vec![json!({"source": "a"})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         });
@@ -122,13 +98,7 @@ mod idempotency_cache_tests {
             status: "success".to_string(),
             data: vec![json!({"source": "b"})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         });
@@ -148,13 +118,7 @@ mod idempotency_cache_tests {
             status: "success".to_string(),
             data: vec![json!({"manual": "insert"})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         };
@@ -176,13 +140,7 @@ mod idempotency_cache_tests {
             status: "success".to_string(),
             data: vec![json!({"recomputed": true})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         });
@@ -254,13 +212,7 @@ mod idempotency_cache_tests {
             status: "success".to_string(),
             data: vec![json!({"config": "test"})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         });
@@ -272,13 +224,7 @@ mod idempotency_cache_tests {
             status: "success".to_string(),
             data: vec![json!({"config": "should_not"})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         });
@@ -299,21 +245,13 @@ mod idempotency_cache_tests {
             let cache_clone = cache.clone();
             let handle = thread::spawn(move || {
                 let key = format!("concurrent_{}", i % 3); // 使用3个不同的键
-                cache_clone.get_or_compute(&key, || {
-                    DsqpResponse {
-                        status: "success".to_string(),
-                        data: vec![json!({"thread": i})]
-                            .into_iter()
-                            .map(|v| {
-                                v.as_object()
-                                    .unwrap()
-                                    .clone()
-                                    .into_iter()
-                                    .collect()
-                            })
-                            .collect(),
-                        ..Default::default()
-                    }
+                cache_clone.get_or_compute(&key, || DsqpResponse {
+                    status: "success".to_string(),
+                    data: vec![json!({"thread": i})]
+                        .into_iter()
+                        .map(|v| v.as_object().unwrap().clone().into_iter().collect())
+                        .collect(),
+                    ..Default::default()
                 })
             });
             handles.push(handle);

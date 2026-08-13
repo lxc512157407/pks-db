@@ -39,9 +39,9 @@ use std::sync::Arc;
 
 use parking_lot::RwLock;
 
+use super::remote_backend::NodeRpcClient;
 use super::shard_router::{ShardId, ShardRouter};
 use super::types::NodeId;
-use super::remote_backend::NodeRpcClient;
 use crate::error::{PksError, PksResult};
 #[cfg(test)]
 use crate::storage::pks_backend::{CompactValue, Row};
@@ -99,14 +99,8 @@ pub enum Vote {
 /// Commit Log 条目类型
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum LogEntry {
-    Prepare {
-        txn_id: String,
-        shard: ShardId,
-    },
-    Decision {
-        txn_id: String,
-        committed: bool,
-    },
+    Prepare { txn_id: String, shard: ShardId },
+    Decision { txn_id: String, committed: bool },
 }
 
 impl LogEntry {
@@ -116,7 +110,11 @@ impl LogEntry {
                 format!("PREPARE {} {}\n", txn_id, shard.0)
             }
             LogEntry::Decision { txn_id, committed } => {
-                format!("DECISION {} {}\n", txn_id, if *committed { "COMMIT" } else { "ABORT" })
+                format!(
+                    "DECISION {} {}\n",
+                    txn_id,
+                    if *committed { "COMMIT" } else { "ABORT" }
+                )
             }
         }
     }
@@ -167,10 +165,7 @@ impl CommitLog {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
+        let file = OpenOptions::new().create(true).append(true).open(&path)?;
         Ok(Self {
             path,
             writer: RwLock::new(BufWriter::new(file)),
@@ -180,10 +175,14 @@ impl CommitLog {
     /// 追加一条 Prepare 记录
     fn log_prepare(&self, txn_id: &str, shard: ShardId) -> PksResult<()> {
         let mut writer = self.writer.write();
-        writer.write_all(LogEntry::Prepare {
-            txn_id: txn_id.to_string(),
-            shard,
-        }.encode().as_bytes())?;
+        writer.write_all(
+            LogEntry::Prepare {
+                txn_id: txn_id.to_string(),
+                shard,
+            }
+            .encode()
+            .as_bytes(),
+        )?;
         writer.flush()?;
         // 🟠-1 修复：BufWriter::flush 仅推到 page cache,需 sync_all 保证落盘。
         // CommitLog 是 2PC 唯一的崩溃恢复依据;不 fsync → 断电后 find_in_doubt 漏判 → 远程参与者锁悬挂。
@@ -194,10 +193,14 @@ impl CommitLog {
     /// 追加一条 Decision 记录
     fn log_decision(&self, txn_id: &str, committed: bool) -> PksResult<()> {
         let mut writer = self.writer.write();
-        writer.write_all(LogEntry::Decision {
-            txn_id: txn_id.to_string(),
-            committed,
-        }.encode().as_bytes())?;
+        writer.write_all(
+            LogEntry::Decision {
+                txn_id: txn_id.to_string(),
+                committed,
+            }
+            .encode()
+            .as_bytes(),
+        )?;
         writer.flush()?;
         // 🟠-1 修复：同上,Decision 落盘是 always-abort 恢复策略的前提。
         writer.get_ref().sync_all()?;
@@ -276,11 +279,7 @@ impl CommitLog {
 /// 通过此 trait 调用参与者的 Prepare / Commit / Rollback 阶段。
 pub trait RemoteBackendHandle: Send + Sync {
     /// 准备阶段：验证操作可行性 + 加写锁 + 写 undo log
-    fn prepare_commit(
-        &self,
-        txn_id: &str,
-        ops: &[TxnOp],
-    ) -> PksResult<bool>;
+    fn prepare_commit(&self, txn_id: &str, ops: &[TxnOp]) -> PksResult<bool>;
 
     /// 提交阶段：释放写锁 + 清 undo log + 使修改可见
     fn commit(&self, txn_id: &str) -> PksResult<()>;
@@ -383,17 +382,12 @@ impl TwoPhaseCoordinator {
     ///
     /// 返回按分片分组的操作（供 commit/rollback 复用）。
     /// 成功 = 所有参与者 Ack；失败（任一 Nack）→ 调用方应立即 `rollback()`。
-    pub fn prepare(
-        &self,
-        txn_id: &str,
-        ops: &[TxnOp],
-    ) -> PksResult<HashMap<ShardId, Vec<TxnOp>>> {
+    pub fn prepare(&self, txn_id: &str, ops: &[TxnOp]) -> PksResult<HashMap<ShardId, Vec<TxnOp>>> {
         let ops_by_shard = self.group_by_shard(ops)?;
 
-        self.in_flight.write().insert(
-            txn_id.to_string(),
-            TwoPhaseState::Preparing,
-        );
+        self.in_flight
+            .write()
+            .insert(txn_id.to_string(), TwoPhaseState::Preparing);
 
         let votes: HashMap<ShardId, Vote> = self.prepare_all(txn_id, &ops_by_shard)?;
 
@@ -402,10 +396,9 @@ impl TwoPhaseCoordinator {
             // 持久化 abort 决策，并立即中止（best-effort rollback）
             self.commit_log.log_decision(txn_id, false)?;
             let _ = self.abort_all(txn_id, &ops_by_shard);
-            self.in_flight.write().insert(
-                txn_id.to_string(),
-                TwoPhaseState::Aborted,
-            );
+            self.in_flight
+                .write()
+                .insert(txn_id.to_string(), TwoPhaseState::Aborted);
             return Err(PksError::TransactionError(format!(
                 "2PC 事务 {} Prepare 阶段被否决（{} 个参与者中有 {} 个投票反对或超时）",
                 txn_id,
@@ -416,13 +409,14 @@ impl TwoPhaseCoordinator {
 
         // 持久化 commit 意图（Prepare 全部 Ack → 决定提交）
         self.commit_log.log_decision(txn_id, true)?;
-        self.in_flight.write().insert(
-            txn_id.to_string(),
-            TwoPhaseState::Prepared,
-        );
+        self.in_flight
+            .write()
+            .insert(txn_id.to_string(), TwoPhaseState::Prepared);
 
         // 缓存 ops_by_shard 供后续 commit/rollback 使用（按 txn_id 索引）
-        self.ops_cache.write().insert(txn_id.to_string(), ops_by_shard.clone());
+        self.ops_cache
+            .write()
+            .insert(txn_id.to_string(), ops_by_shard.clone());
 
         Ok(ops_by_shard)
     }
@@ -436,10 +430,9 @@ impl TwoPhaseCoordinator {
             ))
         })?;
         self.commit_all(txn_id, &ops_by_shard)?;
-        self.in_flight.write().insert(
-            txn_id.to_string(),
-            TwoPhaseState::Committed,
-        );
+        self.in_flight
+            .write()
+            .insert(txn_id.to_string(), TwoPhaseState::Committed);
         tracing::info!(txn_id = %txn_id, "2PC 事务已提交");
         Ok(())
     }
@@ -449,10 +442,9 @@ impl TwoPhaseCoordinator {
         if let Some(ops_by_shard) = self.ops_cache.write().remove(txn_id) {
             let _ = self.abort_all(txn_id, &ops_by_shard);
         }
-        self.in_flight.write().insert(
-            txn_id.to_string(),
-            TwoPhaseState::Aborted,
-        );
+        self.in_flight
+            .write()
+            .insert(txn_id.to_string(), TwoPhaseState::Aborted);
         Ok(())
     }
 
@@ -521,7 +513,9 @@ impl TwoPhaseCoordinator {
         ops_by_shard: &HashMap<ShardId, Vec<TxnOp>>,
     ) -> PksResult<()> {
         let results = std::thread::scope(|s| {
-            let handlers: Vec<_> = ops_by_shard.keys().map(|shard| {
+            let handlers: Vec<_> = ops_by_shard
+                .keys()
+                .map(|shard| {
                     s.spawn(|| {
                         let shard = *shard;
                         let local_id = self.local_id;
@@ -554,9 +548,10 @@ impl TwoPhaseCoordinator {
                 Err(e) => {
                     tracing::error!(txn_id = %txn_id, panic = ?e, "2PC commit 线程 panic");
                     if first_err.is_none() {
-                        first_err = Some(PksError::Internal(
-                            format!("2PC commit 线程 panic: {:?}", e)
-                        ));
+                        first_err = Some(PksError::Internal(format!(
+                            "2PC commit 线程 panic: {:?}",
+                            e
+                        )));
                     }
                 }
             }
@@ -577,7 +572,9 @@ impl TwoPhaseCoordinator {
         ops_by_shard: &HashMap<ShardId, Vec<TxnOp>>,
     ) -> PksResult<()> {
         let results = std::thread::scope(|s| {
-            let handlers: Vec<_> = ops_by_shard.keys().map(|shard| {
+            let handlers: Vec<_> = ops_by_shard
+                .keys()
+                .map(|shard| {
                     s.spawn(|| {
                         let shard = *shard;
                         let local_id = self.local_id;
@@ -616,11 +613,15 @@ impl TwoPhaseCoordinator {
     pub fn group_by_shard(&self, ops: &[TxnOp]) -> PksResult<HashMap<ShardId, Vec<TxnOp>>> {
         let mut map: HashMap<ShardId, Vec<TxnOp>> = HashMap::new();
         for op in ops {
-            let shard = self.shard_router.compute_shard_id(&op.table, op.key)
-                .ok_or_else(|| PksError::Internal(format!(
-                    "2PC: 无法计算分片 (table={}, key={})",
-                    op.table, op.key
-                )))?;
+            let shard = self
+                .shard_router
+                .compute_shard_id(&op.table, op.key)
+                .ok_or_else(|| {
+                    PksError::Internal(format!(
+                        "2PC: 无法计算分片 (table={}, key={})",
+                        op.table, op.key
+                    ))
+                })?;
             map.entry(shard).or_default().push(op.clone());
         }
         Ok(map)
@@ -663,7 +664,7 @@ impl TwoPhaseCoordinator {
 mod tests {
     use super::*;
     use crate::distributed::shard_router::{ShardConfig, build_default_shard_map};
-    use crate::distributed::types::{NodeId, NodeAddr};
+    use crate::distributed::types::{NodeAddr, NodeId};
 
     /// 测试用后端
     struct MockHandle {
@@ -689,18 +690,22 @@ mod tests {
     impl RemoteBackendHandle for MockHandle {
         fn prepare_commit(&self, txn_id: &str, ops: &[TxnOp]) -> PksResult<bool> {
             if let Some(ref fail) = *self.fail_prepare.lock()
-                && fail == txn_id {
-                    return Ok(false);
-                }
-            self.prepared.lock().insert(txn_id.to_string(), ops.to_vec());
+                && fail == txn_id
+            {
+                return Ok(false);
+            }
+            self.prepared
+                .lock()
+                .insert(txn_id.to_string(), ops.to_vec());
             Ok(true)
         }
 
         fn commit(&self, txn_id: &str) -> PksResult<()> {
             if let Some(ref fail) = *self.fail_commit.lock()
-                && fail == txn_id {
-                    return Err(PksError::Internal("commit 模拟失败".into()));
-                }
+                && fail == txn_id
+            {
+                return Err(PksError::Internal("commit 模拟失败".into()));
+            }
             self.committed.lock().insert(txn_id.to_string(), true);
             Ok(())
         }
@@ -760,14 +765,15 @@ mod tests {
             let backends = self.remote_backends.lock();
             if let Some(backend) = backends.get(&target) {
                 // 将原始 ops 转回 TxnOp（简化处理，只保存引用）
-                let tx_ops: Vec<TxnOp> = ops.iter().map(|(table, key, values)| {
-                    TxnOp {
+                let tx_ops: Vec<TxnOp> = ops
+                    .iter()
+                    .map(|(table, key, values)| TxnOp {
                         table: table.clone(),
                         key: *key,
                         op_type: TxnOpType::Insert,
                         values: values.clone(),
-                    }
-                }).collect();
+                    })
+                    .collect();
                 backend.prepare_commit(txn_id, &tx_ops)
             } else {
                 // 没有注册的远程 backend → 模拟成功
@@ -805,7 +811,12 @@ mod tests {
             .collect()
     }
 
-    fn make_coordinator() -> (TwoPhaseCoordinator, Arc<MockHandle>, Arc<MockRpcClient>, tempfile::TempDir) {
+    fn make_coordinator() -> (
+        TwoPhaseCoordinator,
+        Arc<MockHandle>,
+        Arc<MockRpcClient>,
+        tempfile::TempDir,
+    ) {
         let dir = tempfile::TempDir::new().unwrap();
         let log_path = dir.path().join("2pc.log");
         let commit_log = Arc::new(CommitLog::open(log_path).unwrap());
@@ -825,13 +836,8 @@ mod tests {
                 rpc.register_remote(node.id, Arc::new(MockHandle::new()));
             }
         }
-        let coord = TwoPhaseCoordinator::new(
-            commit_log,
-            router,
-            local_id,
-            rpc.clone(),
-            handle.clone(),
-        );
+        let coord =
+            TwoPhaseCoordinator::new(commit_log, router, local_id, rpc.clone(), handle.clone());
         (coord, handle, rpc, dir)
     }
 
@@ -841,20 +847,14 @@ mod tests {
     fn single_shard_short_circuits() {
         let (coord, _handle, _rpc, _dir) = make_coordinator();
         // 同一 key → 同一分片 → 不需要 2PC
-        let ops = vec![
-            ("users".into(), 42),
-            ("users".into(), 42),
-        ];
+        let ops = vec![("users".into(), 42), ("users".into(), 42)];
         assert!(!coord.needs_two_phase(&ops).unwrap());
     }
 
     #[test]
     fn multi_shard_needs_two_phase() {
         let (coord, _handle, _rpc, _dir) = make_coordinator();
-        let ops = vec![
-            ("table_a".into(), 1),
-            ("table_b".into(), 2),
-        ];
+        let ops = vec![("table_a".into(), 1), ("table_b".into(), 2)];
         let _ = coord.needs_two_phase(&ops);
     }
 
@@ -885,10 +885,9 @@ mod tests {
         ];
 
         // 检查是否真的跨分片
-        let needs_2pc = coord.needs_two_phase(&[
-            ("users".into(), 1),
-            ("orders".into(), 2),
-        ]).unwrap_or(true);
+        let needs_2pc = coord
+            .needs_two_phase(&[("users".into(), 1), ("orders".into(), 2)])
+            .unwrap_or(true);
 
         if !needs_2pc {
             return;
@@ -920,10 +919,9 @@ mod tests {
             },
         ];
 
-        let needs_2pc = coord.needs_two_phase(&[
-            ("users".into(), 1),
-            ("orders".into(), 2),
-        ]).unwrap_or(true);
+        let needs_2pc = coord
+            .needs_two_phase(&[("users".into(), 1), ("orders".into(), 2)])
+            .unwrap_or(true);
         if !needs_2pc {
             return;
         }
@@ -987,13 +985,7 @@ mod tests {
         let handle = Arc::new(MockHandle::new());
         let rpc = Arc::new(MockRpcClient::new());
 
-        let coord = TwoPhaseCoordinator::new(
-            commit_log.clone(),
-            router,
-            local_id,
-            rpc,
-            handle,
-        );
+        let coord = TwoPhaseCoordinator::new(commit_log.clone(), router, local_id, rpc, handle);
         let ops = vec![
             TxnOp {
                 table: "t1".into(),
@@ -1009,7 +1001,8 @@ mod tests {
             },
         ];
 
-        let needs_2pc = coord.needs_two_phase(&[("t1".into(), 1), ("t2".into(), 2)])
+        let needs_2pc = coord
+            .needs_two_phase(&[("t1".into(), 1), ("t2".into(), 2)])
             .unwrap_or(true);
         if !needs_2pc {
             return;
@@ -1018,15 +1011,19 @@ mod tests {
         let _ = coord.execute("txn_log_test", &ops);
 
         let in_doubt = commit_log.find_in_doubt().unwrap();
-        assert!(!in_doubt.contains(&"txn_log_test".to_string()),
-            "已提交/中止事务不应出现在 in-doubt 列表中");
+        assert!(
+            !in_doubt.contains(&"txn_log_test".to_string()),
+            "已提交/中止事务不应出现在 in-doubt 列表中"
+        );
     }
 
     #[test]
     fn cleanup_removes_log() {
         let (coord, _handle, _rpc, _dir) = make_coordinator();
         let _ = coord.commit_log().log_decision("txn_cleanup", true);
-        let _ = coord.commit_log().log_prepare("txn_cleanup", ShardId::new(0));
+        let _ = coord
+            .commit_log()
+            .log_prepare("txn_cleanup", ShardId::new(0));
         let _ = coord.cleanup("txn_cleanup");
         let in_doubt = coord.commit_log().find_in_doubt().unwrap();
         assert!(!in_doubt.contains(&"txn_cleanup".to_string()));
@@ -1038,11 +1035,13 @@ mod tests {
     fn find_cross_shard_keys(router: &ShardRouter) -> (i64, i64) {
         for k1 in 0i64..500 {
             for k2 in (k1 + 1)..500 {
-                if let (Some(s1), Some(s2)) =
-                    (router.compute_shard_id("txn_t", k1), router.compute_shard_id("txn_t", k2))
-                    && s1 != s2 {
-                        return (k1, k2);
-                    }
+                if let (Some(s1), Some(s2)) = (
+                    router.compute_shard_id("txn_t", k1),
+                    router.compute_shard_id("txn_t", k2),
+                ) && s1 != s2
+                {
+                    return (k1, k2);
+                }
             }
         }
         panic!("找不到两个不同 shard 的 key");
@@ -1071,7 +1070,9 @@ mod tests {
                 values: vec![],
             },
         ];
-        coord.execute("txn_commit", &ops).expect("跨分片 commit 应成功");
+        coord
+            .execute("txn_commit", &ops)
+            .expect("跨分片 commit 应成功");
 
         // commit_log 应记录 COMMIT 决策
         let in_doubt = coord.commit_log().find_in_doubt().unwrap();
@@ -1156,8 +1157,12 @@ mod tests {
         // 第一阶段：写 prepare 记录，模拟崩溃前（不写 decision）
         {
             let commit_log = Arc::new(CommitLog::open(&log_path).unwrap());
-            commit_log.log_prepare("txn_crash", ShardId::new(1)).unwrap();
-            commit_log.log_prepare("txn_crash", ShardId::new(2)).unwrap();
+            commit_log
+                .log_prepare("txn_crash", ShardId::new(1))
+                .unwrap();
+            commit_log
+                .log_prepare("txn_crash", ShardId::new(2))
+                .unwrap();
             // 故意不 log_decision —— 模拟此处崩溃
         }
         // drop commit_log 模拟进程退出（文件句柄关闭，数据落盘）

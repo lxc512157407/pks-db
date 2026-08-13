@@ -109,7 +109,8 @@ fn tools_call_unknown_name_returns_error() {
 #[test]
 fn tools_call_empty_name_rejected() {
     let srv = make_server();
-    let raw = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"","arguments":{}}}"#;
+    let raw =
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"","arguments":{}}}"#;
     let resp = srv.handle_raw(raw);
     assert!(resp.error.is_some() || resp.result.is_some());
 }

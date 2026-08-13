@@ -27,7 +27,7 @@
 //   - 路径含 NUL 字节（"test\x00file.wal"）→ Windows 拒绝该文件名 → is_err()。
 // 原断言 is_ok() || is_err() 恒真；按上述语义改为具体断言。
 
-use crate::storage::saga::{SagaStep, SagaResult, SagaStepResult, SagaExecutor, SagaJournalEntry};
+use crate::storage::saga::{SagaExecutor, SagaJournalEntry, SagaResult, SagaStep, SagaStepResult};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -137,7 +137,10 @@ fn test_saga_step_very_large_filters() {
     // BUG-31-006: 超大 filters 应该安全处理
     let mut large_filters = HashMap::new();
     for i in 0..1000 {
-        large_filters.insert(format!("key_{}", i), serde_json::json!(format!("value_{}", i)));
+        large_filters.insert(
+            format!("key_{}", i),
+            serde_json::json!(format!("value_{}", i)),
+        );
     }
 
     let step = SagaStep {
@@ -159,7 +162,10 @@ fn test_saga_step_very_large_data() {
     // BUG-31-007: 超大 data 应该安全处理
     let mut large_data = HashMap::new();
     for i in 0..1000 {
-        large_data.insert(format!("key_{}", i), serde_json::json!(format!("value_{}", i)));
+        large_data.insert(
+            format!("key_{}", i),
+            serde_json::json!(format!("value_{}", i)),
+        );
     }
 
     let step = SagaStep {
@@ -609,14 +615,12 @@ fn test_saga_executor_failure_with_compensation() {
         },
     ];
 
-    let compensation_results = vec![
-        SagaStepResult {
-            name: "comp1".to_string(),
-            success: true,
-            rows_affected: 1,
-            error: None,
-        },
-    ];
+    let compensation_results = vec![SagaStepResult {
+        name: "comp1".to_string(),
+        success: true,
+        rows_affected: 1,
+        error: None,
+    }];
 
     let result = SagaExecutor::failure_with_compensation(
         step_results,

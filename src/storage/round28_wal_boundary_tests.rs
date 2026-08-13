@@ -21,7 +21,7 @@
 // 已构造成功的 WAL 调用 write(entry)（bare path）→ 后台线程在 cwd 创建文件 → Ok。
 // 原断言 is_ok() || is_err() 恒真；按上述语义改为 is_ok() 或 is_err()。
 
-use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalLsn, TxnId, WalOpType};
+use crate::storage::wal::{GroupCommitWal, TxnId, WalConfig, WalEntry, WalLsn, WalOpType};
 use std::fs;
 use std::time::Duration;
 
@@ -93,9 +93,8 @@ fn test_wal_entry_empty_data() {
 
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test_table".to_string(),
         1,
@@ -116,9 +115,8 @@ fn test_wal_entry_very_large_data() {
     let large_data = vec![0xAB_u8; 10_000_000]; // 10MB
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test_table".to_string(),
         1,
@@ -138,9 +136,8 @@ fn test_wal_entry_negative_key() {
 
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test_table".to_string(),
         -1,
@@ -158,7 +155,15 @@ fn test_wal_entry_empty_table_name() {
     let config = WalConfig::new("test_empty_table.wal");
     let wal = GroupCommitWal::new(config).unwrap();
 
-    let entry = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "".to_string(), 1, vec![1, 2, 3]);
+    let entry = WalEntry::new(
+        WalLsn(0),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Insert,
+        "".to_string(),
+        1,
+        vec![1, 2, 3],
+    );
 
     // 应该能写入空表名，或返回明确错误
     let result = wal.write(entry);
@@ -174,9 +179,8 @@ fn test_wal_entry_very_long_table_name() {
     let long_table_name = "a".repeat(100_000);
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         long_table_name,
         1,
@@ -197,9 +201,8 @@ fn test_wal_entry_table_name_with_null() {
     let table_name = "test\0table";
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         table_name.to_string(),
         1,
@@ -219,9 +222,8 @@ fn test_wal_write_single_entry() {
 
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test_table".to_string(),
         1,
@@ -241,9 +243,8 @@ fn test_wal_write_multiple_entries() {
     for i in 0..100 {
         let entry = WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             WalOpType::Insert,
             "test_table".to_string(),
             i,
@@ -262,9 +263,8 @@ fn test_wal_write_async() {
 
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test_table".to_string(),
         1,
@@ -293,9 +293,8 @@ fn test_wal_concurrent_writes() {
             for j in 0..10 {
                 let entry = WalEntry::new(
                     WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+                    TxnId(0),
+                    WalLsn(0),
                     WalOpType::Insert,
                     format!("table_{}", i),
                     j,
@@ -326,9 +325,8 @@ fn test_wal_channel_overflow() {
     for i in 0..15000 {
         let entry = WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             WalOpType::Insert,
             "test_table".to_string(),
             i,
@@ -360,9 +358,8 @@ fn test_wal_lsn_overflow() {
     for i in 0..10 {
         let entry = WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             WalOpType::Insert,
             "test_table".to_string(),
             i,
@@ -406,7 +403,15 @@ fn test_wal_checkpoint_entry() {
     let config = WalConfig::new("test_checkpoint.wal");
     let wal = GroupCommitWal::new(config).unwrap();
 
-    let entry = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Checkpoint, String::new(), 0, vec![]);
+    let entry = WalEntry::new(
+        WalLsn(0),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Checkpoint,
+        String::new(),
+        0,
+        vec![],
+    );
 
     let result = wal.write_async(entry);
     assert!(result.is_ok(), "Checkpoint 应该成功");
@@ -441,7 +446,15 @@ fn test_wal_op_type_variants() {
     let _ = WalOpType::Checkpoint;
 
     // 所有变体都应该可以用于 WalEntry
-    let entry = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".to_string(), 1, vec![]);
+    let entry = WalEntry::new(
+        WalLsn(0),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Insert,
+        "test".to_string(),
+        1,
+        vec![],
+    );
     assert_eq!(entry.op_type, WalOpType::Insert);
 }
 
@@ -475,9 +488,10 @@ fn test_wal_cleanup() {
 
     for file in test_files {
         if let Ok(metadata) = fs::metadata(file)
-            && metadata.is_file() {
-                let _ = fs::remove_file(file);
-            }
+            && metadata.is_file()
+        {
+            let _ = fs::remove_file(file);
+        }
     }
 
     // 验证清理成功（不要求所有文件都存在）

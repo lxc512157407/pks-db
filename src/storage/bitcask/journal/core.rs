@@ -3,7 +3,10 @@
 //! 包含 Journal 的 open/append/append_batch/sync/swap_file 等核心方法，
 //! 以及 Drop 实现和简单的访问器方法。
 
-use super::types::{AllocatedOffset, AsyncIoWorker, AsyncTask, BatchResult, Journal, JournalWriter, MmapState, SyncPolicy};
+use super::types::{
+    AllocatedOffset, AsyncIoWorker, AsyncTask, BatchResult, Journal, JournalWriter, MmapState,
+    SyncPolicy,
+};
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::vlog::ScanMode;
 use arc_swap::ArcSwap;
@@ -11,8 +14,8 @@ use memmap2::Mmap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::sync::mpsc;
 use std::sync::Arc;
+use std::sync::mpsc;
 
 /// `io_loop` 处理单个任务后的控制信号：继续循环或退出。
 enum IoLoopControl {
@@ -458,23 +461,23 @@ impl Journal {
             writer.flush_batch()?;
         }
 
-    // 2. 关闭旧文件句柄（Windows 上 rename 要求目标文件未被打开）
-    let dummy = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(self.path.with_extension("tmp_swap"))?;
-    writer.file = dummy;
-    writer.write_pos = 0;
+        // 2. 关闭旧文件句柄（Windows 上 rename 要求目标文件未被打开）
+        let dummy = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(self.path.with_extension("tmp_swap"))?;
+        writer.file = dummy;
+        writer.write_pos = 0;
 
-    // BATCH13-🟠-7: swap_file 文件残留分析。
-    // 旧 journal 文件（原 self.path 内容）在步骤 3 被 replacement_path 的 rename 原子覆盖，
-    // 不存在"旧 journal 文件残留"问题。
-    // 本步骤创建的 dummy 文件（.tmp_swap 扩展名）在步骤 6 删除。
-    // 若进程在步骤 3~6 之间崩溃，.tmp_swap 文件会被 orphan，但它是空文件（truncate(true)），
-    // 下次 swap 会覆盖重建，不构成数据丢失。真实 journal 数据始终在 replacement_path →
-    // self.path 的 rename 链上，受目录 fsync 保护。
+        // BATCH13-🟠-7: swap_file 文件残留分析。
+        // 旧 journal 文件（原 self.path 内容）在步骤 3 被 replacement_path 的 rename 原子覆盖，
+        // 不存在"旧 journal 文件残留"问题。
+        // 本步骤创建的 dummy 文件（.tmp_swap 扩展名）在步骤 6 删除。
+        // 若进程在步骤 3~6 之间崩溃，.tmp_swap 文件会被 orphan，但它是空文件（truncate(true)），
+        // 下次 swap 会覆盖重建，不构成数据丢失。真实 journal 数据始终在 replacement_path →
+        // self.path 的 rename 链上，受目录 fsync 保护。
 
         // 3. 原子 rename
         fs::rename(replacement_path, &self.path)?;
@@ -498,10 +501,11 @@ impl Journal {
 
         // 5. AsyncFlush：通知后台线程切换到新文件句柄
         if matches!(self.sync_policy, SyncPolicy::AsyncFlush)
-            && let Some(ref aio) = self.async_io {
-                let bg_clone = writer.file.try_clone()?;
-                Self::wait_io_task(&aio.tx, |ack| AsyncTask::UpdateFile(bg_clone, ack))?;
-            }
+            && let Some(ref aio) = self.async_io
+        {
+            let bg_clone = writer.file.try_clone()?;
+            Self::wait_io_task(&aio.tx, |ack| AsyncTask::UpdateFile(bg_clone, ack))?;
+        }
 
         // 6. 清理临时 swap 文件
         let _ = fs::remove_file(self.path.with_extension("tmp_swap"));
@@ -572,9 +576,10 @@ impl Drop for Journal {
             let _ = aio.tx.send(AsyncTask::Shutdown);
             // join：io_loop 退出前会 sync_all 确保所有 pending chunk 落盘
             if let Ok(mut guard) = aio.join.lock()
-                && let Some(jh) = guard.take() {
-                    let _ = jh.join();
-                }
+                && let Some(jh) = guard.take()
+            {
+                let _ = jh.join();
+            }
         } else {
             // STORAGE-001 修复：drop 时先 flush 缓冲区再 sync_data 确保数据落盘
             {

@@ -461,10 +461,7 @@ fn test_concurrent_get_different_keys() {
     // Assert - 所有读取都应该成功
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(
-            result.is_ok(),
-            "Concurrent get on valid ns should succeed"
-        );
+        assert!(result.is_ok(), "Concurrent get on valid ns should succeed");
         if let Ok(Some(_)) = result {
             // Successfully retrieved
         } else if let Ok(None) = result {
@@ -617,10 +614,7 @@ fn test_get_with_unicode_key() {
     let result = engine.get("test_ns", unicode_key.as_bytes());
 
     // Assert - 应该优雅处理
-    assert!(
-        result.is_ok(),
-        "Get unicode key on valid ns should succeed"
-    );
+    assert!(result.is_ok(), "Get unicode key on valid ns should succeed");
     if let Ok(retrieved) = result {
         assert!(retrieved.is_some(), "Unicode key should exist");
         assert_eq!(retrieved.unwrap(), value, "Value should match");

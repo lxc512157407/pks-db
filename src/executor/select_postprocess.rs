@@ -93,9 +93,10 @@ pub(super) fn row_to_map(
     row.iter()
         .filter(|(k, _)| {
             if let Some(fl) = field_list
-                && !fl.iter().any(|f| f.as_str() == *k) {
-                    return false;
-                }
+                && !fl.iter().any(|f| f.as_str() == *k)
+            {
+                return false;
+            }
             true
         })
         .filter_map(|(k, v): (&str, &CompactValue)| {

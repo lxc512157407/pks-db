@@ -19,10 +19,10 @@ use std::sync::Arc;
 
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
-use pks_db::storage::columnar_store::{
-    Aggregation, ColumnarManager, ColumnarSchema, ColumnDef, ColumnType, ColumnValue,
-};
 use pks_db::storage::BitcaskBackend;
+use pks_db::storage::columnar_store::{
+    Aggregation, ColumnDef, ColumnType, ColumnValue, ColumnarManager, ColumnarSchema,
+};
 use serde_json::json;
 
 // ── 工具函数 ────────────────────────────────────────────────────────────────
@@ -34,7 +34,12 @@ fn section(title: &str) {
 }
 
 fn print_response(label: &str, resp: &DsqpResponse) {
-    println!("\n   📨 {}: status={} total={}", label, resp.status, resp.total.unwrap_or_default());
+    println!(
+        "\n   📨 {}: status={} total={}",
+        label,
+        resp.status,
+        resp.total.unwrap_or_default()
+    );
     for (i, row) in resp.data.iter().take(3).enumerate() {
         println!("      row[{}]: {:?}", i, row);
     }
@@ -52,9 +57,21 @@ fn phase_columnar_vectorized() {
     let schema = ColumnarSchema {
         table_name: "sales".into(),
         columns: vec![
-            ColumnDef { name: "product".into(), col_type: ColumnType::Str, nullable: false },
-            ColumnDef { name: "quantity".into(), col_type: ColumnType::I64, nullable: false },
-            ColumnDef { name: "price".into(), col_type: ColumnType::F64, nullable: false },
+            ColumnDef {
+                name: "product".into(),
+                col_type: ColumnType::Str,
+                nullable: false,
+            },
+            ColumnDef {
+                name: "quantity".into(),
+                col_type: ColumnType::I64,
+                nullable: false,
+            },
+            ColumnDef {
+                name: "price".into(),
+                col_type: ColumnType::F64,
+                nullable: false,
+            },
         ],
     };
 
@@ -63,15 +80,13 @@ fn phase_columnar_vectorized() {
     println!("   ✅ 列存表 sales 创建完成，列: product/quantity/price");
 
     // 2. 批量插入（向量化加载）
-    let rows: Vec<HashMap<String, ColumnValue>> = vec![
-        {
-            let mut row = HashMap::new();
-            row.insert("product".into(), ColumnValue::Str("laptop".into()));
-            row.insert("quantity".into(), ColumnValue::I64(5));
-            row.insert("price".into(), ColumnValue::F64(5999.0));
-            row
-        }
-    ];
+    let rows: Vec<HashMap<String, ColumnValue>> = vec![{
+        let mut row = HashMap::new();
+        row.insert("product".into(), ColumnValue::Str("laptop".into()));
+        row.insert("quantity".into(), ColumnValue::I64(5));
+        row.insert("price".into(), ColumnValue::F64(5999.0));
+        row
+    }];
     let mut row2 = HashMap::new();
     row2.insert("product".into(), ColumnValue::Str("mouse".into()));
     row2.insert("quantity".into(), ColumnValue::I64(50));
@@ -113,9 +128,10 @@ fn phase_columnar_vectorized() {
     let product_iter = table.scan_column("product");
     for (prod, qty) in product_iter.iter().zip(quantities.iter()) {
         if let (ColumnValue::Str(p), ColumnValue::I64(q)) = (prod, qty)
-            && *q >= 30 {
-                filtered.push(format!("{} (qty={})", p, q));
-            }
+            && *q >= 30
+        {
+            filtered.push(format!("{} (qty={})", p, q));
+        }
     }
     println!("\n   🔬 过滤 quantity >= 30:");
     for f in &filtered {
@@ -125,7 +141,7 @@ fn phase_columnar_vectorized() {
     // 6. 通过 DsqpExecutor 执行列存操作（展示协议集成）
     let storage = Arc::new(BitcaskBackend::open_memory().expect("内存后端创建失败"));
     let executor = DsqpExecutor::new(storage);
-    
+
     // ColumnarCreate
     let create_req = DsqpRequest {
         operation: DsqpOperation::ColumnarCreate,
@@ -139,7 +155,9 @@ fn phase_columnar_vectorized() {
         }),
         ..Default::default()
     };
-    let create_resp = executor.execute_columnar_create(&create_req).expect("columnar_create 失败");
+    let create_resp = executor
+        .execute_columnar_create(&create_req)
+        .expect("columnar_create 失败");
     print_response("ColumnarCreate", &create_resp);
 
     // ColumnarScan
@@ -149,7 +167,9 @@ fn phase_columnar_vectorized() {
         column: Some("product".into()),
         ..Default::default()
     };
-    let scan_resp = executor.execute_columnar_scan(&scan_req).expect("columnar_scan 失败");
+    let scan_resp = executor
+        .execute_columnar_scan(&scan_req)
+        .expect("columnar_scan 失败");
     print_response("ColumnarScan", &scan_resp);
 }
 
@@ -165,10 +185,19 @@ fn phase_graph_rag() {
     let docs: Vec<(u64, &str)> = vec![
         (1, "PKS-DB is a pure Rust multi-form database"),
         (2, "Raft consensus provides strong consistency"),
-        (3, "SM2/SM3/SM4/SM9 are Chinese national cryptography standards"),
+        (
+            3,
+            "SM2/SM3/SM4/SM9 are Chinese national cryptography standards",
+        ),
         (4, "Columnar storage enables vectorized query execution"),
-        (5, "PksHook plugin architecture allows cross-cutting concerns"),
-        (6, "Vulkan Compute Shaders accelerate vector similarity search"),
+        (
+            5,
+            "PksHook plugin architecture allows cross-cutting concerns",
+        ),
+        (
+            6,
+            "Vulkan Compute Shaders accelerate vector similarity search",
+        ),
     ];
 
     for (doc_id, text) in &docs {
@@ -181,8 +210,18 @@ fn phase_graph_rag() {
             }),
             ..Default::default()
         };
-        let insert_resp = executor.execute_graph_rag_insert(&insert_req).expect("graph_rag_insert 失败");
-        println!("   ✅ 插入 doc_id={}: entities={}", doc_id, insert_resp.data.first().and_then(|d| d.get("entity_count")).unwrap_or(&json!(0)));
+        let insert_resp = executor
+            .execute_graph_rag_insert(&insert_req)
+            .expect("graph_rag_insert 失败");
+        println!(
+            "   ✅ 插入 doc_id={}: entities={}",
+            doc_id,
+            insert_resp
+                .data
+                .first()
+                .and_then(|d| d.get("entity_count"))
+                .unwrap_or(&json!(0))
+        );
     }
 
     // 2. 批量语义搜索（模拟 3 个并发查询）
@@ -201,9 +240,19 @@ fn phase_graph_rag() {
         }),
         ..Default::default()
     };
-    let batch_resp = executor.execute_graph_rag_batch_search(&batch_req).expect("batch_search 失败");
-    println!("\n   🔍 Graph RAG 批量语义搜索 ({} queries):", queries.len());
-    if let Some(batch_results) = batch_resp.data.first().and_then(|d| d.get("batch_results")).and_then(|v| v.as_array()) {
+    let batch_resp = executor
+        .execute_graph_rag_batch_search(&batch_req)
+        .expect("batch_search 失败");
+    println!(
+        "\n   🔍 Graph RAG 批量语义搜索 ({} queries):",
+        queries.len()
+    );
+    if let Some(batch_results) = batch_resp
+        .data
+        .first()
+        .and_then(|d| d.get("batch_results"))
+        .and_then(|v| v.as_array())
+    {
         for (i, result) in batch_results.iter().enumerate() {
             println!("      query[{}]: {:?}", i, result);
         }
@@ -215,7 +264,9 @@ fn phase_graph_rag() {
         table: "knowledge".into(),
         ..Default::default()
     };
-    let community_resp = executor.execute_graph_rag_communities(&community_req).expect("communities 失败");
+    let community_resp = executor
+        .execute_graph_rag_communities(&community_req)
+        .expect("communities 失败");
     println!("\n   🏘️  图社区摘要:");
     for (i, comm) in community_resp.data.iter().take(3).enumerate() {
         println!("      community[{}]: {:?}", i, comm);

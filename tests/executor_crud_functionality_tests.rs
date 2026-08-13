@@ -603,7 +603,8 @@ fn test_executor_begin_transaction() {
     assert_eq!(response.status, "success");
     assert!(
         response
-            .data.first()
+            .data
+            .first()
             .unwrap()
             .get("transaction_id")
             .is_some()
@@ -624,7 +625,8 @@ fn test_executor_transaction_commit() {
     };
     let begin_result = db.execute(&begin_req).unwrap();
     let txn_id = begin_result
-        .data.first()
+        .data
+        .first()
         .unwrap()
         .get("transaction_id")
         .and_then(|v| v.as_str())
@@ -663,7 +665,8 @@ fn test_executor_transaction_rollback() {
     };
     let begin_result = db.execute(&begin_req).unwrap();
     let txn_id = begin_result
-        .data.first()
+        .data
+        .first()
         .unwrap()
         .get("transaction_id")
         .and_then(|v| v.as_str())

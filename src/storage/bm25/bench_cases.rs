@@ -9,11 +9,11 @@
 use std::collections::{HashMap, HashSet};
 
 use super::index::TextPostingIndex;
-use super::rrf::{reciprocal_rank_fusion, RrfParams};
+use super::rrf::{RrfParams, reciprocal_rank_fusion};
 use crate::storage::vector::{DistanceMetric, HnswConfig, HnswIndex};
 
 // 从父模块 bench 借用公共 helper（私有项对子模块可见）
-use super::{bench_random_vector, BenchRng};
+use super::{BenchRng, bench_random_vector};
 
 // ====================================================================
 // 召回率对比：纯向量 vs 混合（BM25+HNSW+RRF）
@@ -44,8 +44,8 @@ fn test_recall_comparison_hybrid_vs_vector_only() {
     let mut doc_topics: HashMap<u64, Vec<String>> = HashMap::new();
 
     let topics = [
-        "machine", "learning", "database", "index", "rust", "neural", "network", "query",
-        "search", "vector",
+        "machine", "learning", "database", "index", "rust", "neural", "network", "query", "search",
+        "vector",
     ];
 
     for i in 0..n as u64 {

@@ -65,12 +65,8 @@ fn test_csr_neighbor_slice_after_freeze() {
 
 #[test]
 fn test_csr_out_degree() {
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, ""),
-        (0, 2, ""),
-        (0, 3, ""),
-        (1, 2, ""),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> =
+        vec![(0, 1, ""), (0, 2, ""), (0, 3, ""), (1, 2, "")];
     let store = GraphStore::build_from_edges(&edges);
 
     assert_eq!(store.out_degree(0), 3);
@@ -170,12 +166,8 @@ fn test_soft_delete_and_compact() {
 #[test]
 fn test_k_hop_1hop() {
     // 链式图：0→1→2→3→4
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, ""),
-        (1, 2, ""),
-        (2, 3, ""),
-        (3, 4, ""),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> =
+        vec![(0, 1, ""), (1, 2, ""), (2, 3, ""), (3, 4, "")];
     let store = GraphStore::build_from_edges(&edges);
 
     let one_hop = store.k_hop(0, 1, None);
@@ -186,13 +178,8 @@ fn test_k_hop_1hop() {
 #[test]
 fn test_k_hop_multi_hop() {
     // 星型图：0 连到 1,2,3；1 连到 4,5
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, ""),
-        (0, 2, ""),
-        (0, 3, ""),
-        (1, 4, ""),
-        (1, 5, ""),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> =
+        vec![(0, 1, ""), (0, 2, ""), (0, 3, ""), (1, 4, ""), (1, 5, "")];
     let store = GraphStore::build_from_edges(&edges);
 
     // 2-hop 从 0 出发应到达 {1,2,3,4,5}
@@ -226,11 +213,8 @@ fn test_k_hop_edge_filter() {
 
 #[test]
 fn test_k_hop_filtered_predicates() {
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, "authored"),
-        (1, 2, "cites"),
-        (2, 3, "cites"),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> =
+        vec![(0, 1, "authored"), (1, 2, "cites"), (2, 3, "cites")];
     let store = GraphStore::build_from_edges(&edges);
 
     // 沿 [authored, cites] 路径
@@ -245,11 +229,7 @@ fn test_k_hop_filtered_predicates() {
 
 #[test]
 fn test_shortest_path_direct() {
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, ""),
-        (1, 2, ""),
-        (2, 3, ""),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> = vec![(0, 1, ""), (1, 2, ""), (2, 3, "")];
     let store = GraphStore::build_from_edges(&edges);
 
     let path = store.shortest_path(0, 3).unwrap();
@@ -259,12 +239,8 @@ fn test_shortest_path_direct() {
 #[test]
 fn test_shortest_path_shortcut() {
     // 0→1→2→3 和 0→3（更短路径）
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, ""),
-        (1, 2, ""),
-        (2, 3, ""),
-        (0, 3, ""),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> =
+        vec![(0, 1, ""), (1, 2, ""), (2, 3, ""), (0, 3, "")];
     let store = GraphStore::build_from_edges(&edges);
 
     let path = store.shortest_path(0, 3).unwrap();
@@ -318,12 +294,8 @@ fn test_connected_components() {
 
 #[test]
 fn test_connected_components_single() {
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, ""),
-        (1, 2, ""),
-        (2, 3, ""),
-        (3, 0, ""),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> =
+        vec![(0, 1, ""), (1, 2, ""), (2, 3, ""), (3, 0, "")];
     let store = GraphStore::build_from_edges(&edges);
 
     let components = store.connected_components();
@@ -338,10 +310,7 @@ fn test_connected_components_single() {
 #[test]
 fn test_pagerank_basic() {
     // 简单链式图：0→1→2
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, ""),
-        (1, 2, ""),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> = vec![(0, 1, ""), (1, 2, "")];
     let store = GraphStore::build_from_edges(&edges);
 
     let ranks = store.pagerank(50, 0.85);
@@ -350,7 +319,10 @@ fn test_pagerank_basic() {
 
     // PageRank 值之和应接近 1
     let sum: f64 = ranks.iter().map(|(_, r)| r).sum();
-    assert!((sum - 1.0).abs() < 0.01, "PageRank 总和应接近 1.0, 实际: {sum}");
+    assert!(
+        (sum - 1.0).abs() < 0.01,
+        "PageRank 总和应接近 1.0, 实际: {sum}"
+    );
 
     // 值应按降序排列
     for i in 0..ranks.len() - 1 {
@@ -418,11 +390,7 @@ fn test_serialize_deserialize_roundtrip() {
 
 #[test]
 fn test_save_load_file() {
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, "a"),
-        (1, 2, "b"),
-        (2, 0, "c"),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> = vec![(0, 1, "a"), (1, 2, "b"), (2, 0, "c")];
     let mut store = GraphStore::build_from_edges(&edges);
 
     let tmp = std::env::temp_dir().join("pks_graph_store_test.pksg");
@@ -448,9 +416,7 @@ fn test_save_load_file() {
 fn test_build_large_graph() {
     // 构建一个环状图：0→1→2→...→N-1→0
     let n: VertexId = 10_000;
-    let edges: Vec<(VertexId, VertexId, &str)> = (0..n)
-        .map(|i| (i, (i + 1) % n, ""))
-        .collect();
+    let edges: Vec<(VertexId, VertexId, &str)> = (0..n).map(|i| (i, (i + 1) % n, "")).collect();
 
     let store = GraphStore::build_from_edges(&edges);
 
@@ -533,42 +499,26 @@ fn test_rowid_mapping() {
 
 #[test]
 fn test_match_1hop() {
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, "knows"),
-        (0, 2, "knows"),
-        (1, 2, "cites"),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> =
+        vec![(0, 1, "knows"), (0, 2, "knows"), (1, 2, "cites")];
     let mut store = GraphStore::build_from_edges(&edges);
     store.add_vertex(0, "Person");
     store.add_vertex(1, "Person");
     store.add_vertex(2, "Paper");
 
     // 查找所有 Person -knows-> ? 的边
-    let results = store.match_1hop(
-        Some("Person"),
-        Some("knows"),
-        None,
-        EdgeDir::Out,
-    );
+    let results = store.match_1hop(Some("Person"), Some("knows"), None, EdgeDir::Out);
     assert_eq!(results.len(), 2); // 0→1, 0→2
 
     // 查找 Person -knows-> Person
-    let results = store.match_1hop(
-        Some("Person"),
-        Some("knows"),
-        Some("Person"),
-        EdgeDir::Out,
-    );
+    let results = store.match_1hop(Some("Person"), Some("knows"), Some("Person"), EdgeDir::Out);
     assert_eq!(results.len(), 1); // 只有 0→1
 }
 
 #[test]
 fn test_match_chain() {
-    let edges: Vec<(VertexId, VertexId, &str)> = vec![
-        (0, 1, "authored"),
-        (1, 2, "cites"),
-        (2, 3, "cites"),
-    ];
+    let edges: Vec<(VertexId, VertexId, &str)> =
+        vec![(0, 1, "authored"), (1, 2, "cites"), (2, 3, "cites")];
     let store = GraphStore::build_from_edges(&edges);
 
     // MATCH (a)-[:authored]->(b)-[:cites]->(c)

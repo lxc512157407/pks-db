@@ -12,8 +12,8 @@
 // 这些 import 在 `--tests` 构建下是必需的，故此处显式 allow。
 #![allow(unused_imports)]
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 // ── Test 1: DirectIndex::advance_next_key CAS 竞争 ─────────────────────────
@@ -45,12 +45,7 @@ fn direct_index_advance_next_key_cas() {
                     let cur = next_key.load(Ordering::Acquire);
                     let candidate = cur + 1;
                     if next_key
-                        .compare_exchange_weak(
-                            cur,
-                            candidate,
-                            Ordering::AcqRel,
-                            Ordering::Acquire,
-                        )
+                        .compare_exchange_weak(cur, candidate, Ordering::AcqRel, Ordering::Acquire)
                         .is_ok()
                     {
                         break candidate;

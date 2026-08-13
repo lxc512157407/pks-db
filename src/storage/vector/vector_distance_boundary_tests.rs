@@ -19,7 +19,7 @@
 
 use crate::storage::vector::{DistanceMetric, distance, distance_neon, normalize};
 use proptest::prelude::*;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// f32 浮点近似比较：相对误差 < 1e-5 或两者均为 0。
 fn approx(a: f32, b: f32) -> bool {
@@ -72,10 +72,7 @@ fn distance_inner_product_empty_slices_returns_neg_zero() {
     let d = distance(&a, &b, DistanceMetric::InnerProduct);
 
     // Assert — sum 空集为 0.0，取负后为 -0.0
-    assert!(
-        d.abs() < 1e-7,
-        "空向量内积距离应为 0（-0.0），实际 {d}"
-    );
+    assert!(d.abs() < 1e-7, "空向量内积距离应为 0（-0.0），实际 {d}");
 }
 
 // =========================================================================
@@ -236,10 +233,7 @@ fn distance_l2_large_values_does_not_produce_nan_or_inf() {
     let d = distance(&a, &b, DistanceMetric::L2);
 
     // Assert — 结果有限或为 Inf，但绝不能是 NaN
-    assert!(
-        !d.is_nan(),
-        "大幅值 L2 距离不应产生 NaN，实际 {d}"
-    );
+    assert!(!d.is_nan(), "大幅值 L2 距离不应产生 NaN，实际 {d}");
 }
 
 /// distance_neon 在大幅值下与 distance 标量路径保持一致（同平台 fallback）。

@@ -150,7 +150,10 @@ mod tests {
         );
 
         assert_eq!(t.pending.len(), 1, "同 key 去重，只保留最新操作");
-        assert!(matches!(t.pending.get(&1), Some(PendingWrite::Update { .. })));
+        assert!(matches!(
+            t.pending.get(&1),
+            Some(PendingWrite::Update { .. })
+        ));
     }
 
     #[test]
@@ -183,10 +186,13 @@ mod tests {
     fn workspace_into_pending_collects_all() {
         let mut ws = TxnWorkspace::new();
         let t1 = ws.table_mut("t1");
-        t1.pending.insert(1, PendingWrite::Insert {
-            key: 1,
-            values: HashMap::new(),
-        });
+        t1.pending.insert(
+            1,
+            PendingWrite::Insert {
+                key: 1,
+                values: HashMap::new(),
+            },
+        );
         let t2 = ws.table_mut("t2");
         t2.pending.insert(2, PendingWrite::Delete { key: 2 });
 

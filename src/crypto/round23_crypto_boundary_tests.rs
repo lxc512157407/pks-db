@@ -355,9 +355,7 @@ fn bug_23_014_sm3_batch_hash_performance() {
     use std::time::Instant;
 
     // 测试批量哈希 1000 条消息的性能
-    let messages: Vec<Vec<u8>> = (0..1000)
-        .map(|_| vec![0u8; 100])
-        .collect();
+    let messages: Vec<Vec<u8>> = (0..1000).map(|_| vec![0u8; 100]).collect();
 
     let refs: Vec<&[u8]> = messages.iter().map(|v| v.as_slice()).collect();
 
@@ -495,7 +493,8 @@ fn bug_23_020_sm3_avalanche_boundary() {
         assert_ne!(digest_base, digest_modified);
 
         // 验证雪崩效应：输出位应该有约 50% 的变化
-        let diff_bits = digest_base.iter()
+        let diff_bits = digest_base
+            .iter()
             .zip(digest_modified.iter())
             .map(|(a, b)| (a ^ b).count_ones())
             .sum::<u32>();
@@ -504,7 +503,11 @@ fn bug_23_020_sm3_avalanche_boundary() {
         let changed_ratio = diff_bits as f64 / total_bits as f64;
 
         // 雪崩效应：至少 40% 的位应该变化
-        assert!(changed_ratio > 0.4, "雪崩效应不足：只改变了 {:.1}% 的位", changed_ratio * 100.0);
+        assert!(
+            changed_ratio > 0.4,
+            "雪崩效应不足：只改变了 {:.1}% 的位",
+            changed_ratio * 100.0
+        );
     }
 }
 

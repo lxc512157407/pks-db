@@ -191,10 +191,16 @@ impl From<crate::storage::bitcask::region::RegionMeta> for RegionMeta {
                     }
                     std::collections::hash_map::Entry::Occupied(mut e) => {
                         let (mut cur_min, mut cur_max) = *e.get();
-                        if range.min.is_some_and(|new_min| cur_min.is_none_or(|cur| new_min < cur)) {
+                        if range
+                            .min
+                            .is_some_and(|new_min| cur_min.is_none_or(|cur| new_min < cur))
+                        {
                             cur_min = range.min;
                         }
-                        if range.max.is_some_and(|new_max| cur_max.is_none_or(|cur| new_max > cur)) {
+                        if range
+                            .max
+                            .is_some_and(|new_max| cur_max.is_none_or(|cur| new_max > cur))
+                        {
                             cur_max = range.max;
                         }
                         e.insert((cur_min, cur_max));
@@ -210,17 +216,21 @@ impl From<crate::storage::bitcask::region::RegionMeta> for RegionMeta {
                 field.clone(),
                 min.map(|v| {
                     serde_json::Value::Number(
-                        serde_json::Number::from_f64(v).unwrap_or_else(|| serde_json::Number::from(0))
+                        serde_json::Number::from_f64(v)
+                            .unwrap_or_else(|| serde_json::Number::from(0)),
                     )
-                }).unwrap_or(serde_json::Value::Null),
+                })
+                .unwrap_or(serde_json::Value::Null),
             );
             field_max.insert(
                 field,
                 max.map(|v| {
                     serde_json::Value::Number(
-                        serde_json::Number::from_f64(v).unwrap_or_else(|| serde_json::Number::from(0))
+                        serde_json::Number::from_f64(v)
+                            .unwrap_or_else(|| serde_json::Number::from(0)),
                     )
-                }).unwrap_or(serde_json::Value::Null),
+                })
+                .unwrap_or(serde_json::Value::Null),
             );
         }
 

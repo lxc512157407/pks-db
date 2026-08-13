@@ -53,7 +53,10 @@ impl TtlManager {
         // 每 100 次注册扫一次全表，平衡清理效果与写路径开销。
         use std::sync::atomic::AtomicUsize;
         static CLEANUP_COUNTER: AtomicUsize = AtomicUsize::new(0);
-        if CLEANUP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed).is_multiple_of(100) {
+        if CLEANUP_COUNTER
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .is_multiple_of(100)
+        {
             self.cleanup_expired();
         }
         if ttl_secs == 0 {

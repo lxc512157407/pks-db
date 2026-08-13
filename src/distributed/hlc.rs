@@ -189,17 +189,16 @@ impl HlcClock {
             .max(inner.last_physical_us)
             .max(remote.physical_ts);
 
-        let new_logical = if new_physical == inner.last_physical_us
-            && new_physical == remote.physical_ts
-        {
-            inner.logical.max(remote.logical) + 1
-        } else if new_physical == inner.last_physical_us {
-            inner.logical.max(remote.logical)
-        } else if new_physical == remote.physical_ts {
-            remote.logical + 1
-        } else {
-            0
-        };
+        let new_logical =
+            if new_physical == inner.last_physical_us && new_physical == remote.physical_ts {
+                inner.logical.max(remote.logical) + 1
+            } else if new_physical == inner.last_physical_us {
+                inner.logical.max(remote.logical)
+            } else if new_physical == remote.physical_ts {
+                remote.logical + 1
+            } else {
+                0
+            };
 
         inner.last_physical_us = new_physical;
         inner.logical = new_logical;
@@ -399,7 +398,10 @@ mod tests {
             }));
         }
 
-        let all: Vec<_> = handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
+        let all: Vec<_> = handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect();
         assert_eq!(all.len(), 200);
 
         // 所有时间戳应唯一（HLC 保证严格单调）

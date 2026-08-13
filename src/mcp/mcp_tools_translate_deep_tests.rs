@@ -15,18 +15,30 @@ use std::collections::HashMap;
 
 #[test]
 fn translate_math_operators_basic() {
-    assert_eq!(translate_filter_value(&json!({">": 5}), 0), json!({"$gt": 5}));
+    assert_eq!(
+        translate_filter_value(&json!({">": 5}), 0),
+        json!({"$gt": 5})
+    );
     assert_eq!(
         translate_filter_value(&json!({">=": 5}), 0),
         json!({"$gte": 5})
     );
-    assert_eq!(translate_filter_value(&json!({"<": 5}), 0), json!({"$lt": 5}));
+    assert_eq!(
+        translate_filter_value(&json!({"<": 5}), 0),
+        json!({"$lt": 5})
+    );
     assert_eq!(
         translate_filter_value(&json!({"<=": 5}), 0),
         json!({"$lte": 5})
     );
-    assert_eq!(translate_filter_value(&json!({"=": 5}), 0), json!({"$eq": 5}));
-    assert_eq!(translate_filter_value(&json!({"!=": 5}), 0), json!({"$ne": 5}));
+    assert_eq!(
+        translate_filter_value(&json!({"=": 5}), 0),
+        json!({"$eq": 5})
+    );
+    assert_eq!(
+        translate_filter_value(&json!({"!=": 5}), 0),
+        json!({"$ne": 5})
+    );
 }
 
 #[test]
@@ -51,7 +63,10 @@ fn translate_non_object_passthrough() {
     assert_eq!(translate_filter_value(&json!("hello"), 0), json!("hello"));
     assert_eq!(translate_filter_value(&json!(null), 0), json!(null));
     assert_eq!(translate_filter_value(&json!(true), 0), json!(true));
-    assert_eq!(translate_filter_value(&json!([1, 2, 3]), 0), json!([1, 2, 3]));
+    assert_eq!(
+        translate_filter_value(&json!([1, 2, 3]), 0),
+        json!([1, 2, 3])
+    );
 }
 
 #[test]

@@ -50,8 +50,7 @@ mod gpu_bug_tests {
     /// }
     /// ```
     #[test]
-    fn verify_gpu_fix_suggestion() {
-    }
+    fn verify_gpu_fix_suggestion() {}
 }
 
 #[cfg(test)]
@@ -62,6 +61,5 @@ mod vector_storage_tests {
     fn vector_store_concurrent_access() {
         // 记录：向量存储模块使用了Arc<Mutex<V>>模式
         // 基本的并发安全是有保障的
-
     }
 }

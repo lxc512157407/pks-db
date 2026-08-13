@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::error::{PksError, PksResult};
 use crate::protocol::response_error_code::DsqpErrorCode;
@@ -154,9 +154,9 @@ impl DsqpExecutor {
         let data: Vec<HashMap<String, Value>> = reached
             .iter()
             .filter_map(|vid| {
-                store.vertex_label(*vid).map(|label| {
-                    HashMap::from([("node".into(), json!(label))])
-                })
+                store
+                    .vertex_label(*vid)
+                    .map(|label| HashMap::from([("node".into(), json!(label))]))
             })
             .collect();
 

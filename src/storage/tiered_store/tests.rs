@@ -43,8 +43,12 @@ fn test_warm_block_roundtrip() {
     ];
 
     let warm = WarmBlock::from_columns(
-        0, vec![1, 2, 3], vec![false, false, false],
-        3, &columns, &CompressConfig::default(),
+        0,
+        vec![1, 2, 3],
+        vec![false, false, false],
+        3,
+        &columns,
+        &CompressConfig::default(),
     );
     assert!(warm.original_size > 0);
     assert!(warm.compressed_size > 0);
@@ -92,9 +96,7 @@ fn test_tiered_store_demote() {
     assert!(!needs.is_empty());
     assert_eq!(needs[0], 0); // 最老的先降级
 
-    let columns = vec![
-        make_column(vec![ColumnValue::I64(1), ColumnValue::I64(2)]),
-    ];
+    let columns = vec![make_column(vec![ColumnValue::I64(1), ColumnValue::I64(2)])];
     store.demote_block(0, vec![1, 2], vec![false, false], 2, &columns);
 
     assert_eq!(store.tier_of(0), Tier::Warm);
@@ -111,13 +113,15 @@ fn test_tiered_store_promote() {
     };
     let mut store = TieredStore::new(config);
 
-    let columns = vec![
-        make_column(vec![ColumnValue::I64(42), ColumnValue::I64(99)]),
-    ];
+    let columns = vec![make_column(vec![
+        ColumnValue::I64(42),
+        ColumnValue::I64(99),
+    ])];
     store.demote_block(5, vec![1, 2], vec![false, false], 2, &columns);
     assert_eq!(store.tier_of(5), Tier::Warm);
 
-    let (decompressed, keys, _deleted, row_count): (Vec<ColumnBlock>, _, _, _) = store.promote_block(5).unwrap();
+    let (decompressed, keys, _deleted, row_count): (Vec<ColumnBlock>, _, _, _) =
+        store.promote_block(5).unwrap();
     assert_eq!(store.tier_of(5), Tier::Hot);
     assert_eq!(keys, vec![1, 2]);
     assert_eq!(row_count, 2);
@@ -134,9 +138,7 @@ fn test_tiered_store_evict() {
     };
     let mut store = TieredStore::new(config);
 
-    let columns = vec![
-        make_column(vec![ColumnValue::I64(1), ColumnValue::I64(2)]),
-    ];
+    let columns = vec![make_column(vec![ColumnValue::I64(1), ColumnValue::I64(2)])];
     store.demote_block(0, vec![1, 2], vec![false, false], 2, &columns);
     store.demote_block(1, vec![3, 4], vec![false, false], 2, &columns);
 
@@ -192,12 +194,18 @@ fn test_tiered_store_remove() {
 
 #[test]
 fn test_warm_block_memory_usage() {
-    let columns = vec![
-        make_column(vec![ColumnValue::I64(1), ColumnValue::I64(2), ColumnValue::I64(3)]),
-    ];
+    let columns = vec![make_column(vec![
+        ColumnValue::I64(1),
+        ColumnValue::I64(2),
+        ColumnValue::I64(3),
+    ])];
     let warm = WarmBlock::from_columns(
-        0, vec![1, 2, 3], vec![false, false, false],
-        3, &columns, &CompressConfig::default(),
+        0,
+        vec![1, 2, 3],
+        vec![false, false, false],
+        3,
+        &columns,
+        &CompressConfig::default(),
     );
     let usage = warm.memory_usage();
     assert!(usage > 0);

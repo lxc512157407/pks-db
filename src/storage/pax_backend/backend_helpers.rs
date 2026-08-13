@@ -55,7 +55,9 @@ pub(super) fn apply_atomic_column_update(
                 && col_idx < block.columns.len()
                 && offset < block.columns[col_idx].row_count
             {
-                let current = block.columns[col_idx].get(offset).unwrap_or(ColumnValue::Null);
+                let current = block.columns[col_idx]
+                    .get(offset)
+                    .unwrap_or(ColumnValue::Null);
                 let new_cv = utils::apply_atomic_op(&current, op_value);
                 block.columns[col_idx].set(offset, new_cv);
                 block.columns[col_idx].compute_zone_map();
@@ -189,9 +191,7 @@ impl PaxBackend {
             return Err(PksError::StorageError(format!("表 {} 不存在", table)));
         };
         let t = table_arc.lock();
-        let matched_keys: Vec<i64> = t
-            .key_index
-            .collect_keys(|k| k >= start && k <= end);
+        let matched_keys: Vec<i64> = t.key_index.collect_keys(|k| k >= start && k <= end);
         let mut rows = Vec::with_capacity(matched_keys.len());
         for key in matched_keys {
             if let Some(row) = t.get(key) {
@@ -465,9 +465,10 @@ impl PaxBackend {
             .map(|r| (r.key, r.values.to_vec()))
             .collect();
         if !batch.is_empty()
-            && let Some(table_arc) = self.tables.get(table) {
-                table_arc.lock().insert_compact_batch(batch);
-            }
+            && let Some(table_arc) = self.tables.get(table)
+        {
+            table_arc.lock().insert_compact_batch(batch);
+        }
         Ok(())
     }
 
@@ -560,7 +561,11 @@ impl PaxBackend {
                 return false;
             };
             let t = entry.value().lock();
-            (t.field_names.clone(), t.field_types.clone(), entry.value().clone())
+            (
+                t.field_names.clone(),
+                t.field_types.clone(),
+                entry.value().clone(),
+            )
         };
 
         // Phase 1.5: 批量写 WAL（write-ahead，必须在数据注册前完成）
@@ -594,9 +599,7 @@ impl PaxBackend {
         use rayon::prelude::*;
         let blocks: Vec<_> = rows
             .par_chunks(adaptive_bs)
-            .map(|chunk| {
-                super::PaxTable::build_block_generic(chunk, &field_names, &field_types)
-            })
+            .map(|chunk| super::PaxTable::build_block_generic(chunk, &field_names, &field_types))
             .collect();
 
         // Phase 3: 短写锁注册（O(blocks)，微秒级）
@@ -653,9 +656,7 @@ impl PaxBackend {
                                         .map(serde_json::Value::Number)
                                         .unwrap_or(serde_json::Value::Null)
                                 }
-                                super::TypedColumnSlice::Bool(d) => {
-                                    serde_json::Value::Bool(d[i])
-                                }
+                                super::TypedColumnSlice::Bool(d) => serde_json::Value::Bool(d[i]),
                                 super::TypedColumnSlice::Str(d) => {
                                     serde_json::Value::String(d[i].to_string())
                                 }

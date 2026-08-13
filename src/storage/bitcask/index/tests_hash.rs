@@ -28,9 +28,12 @@ fn test_hash_key_different_keys() {
     let keys: Vec<Vec<u8>> = (0..1000)
         .map(|i| format!("unique-key-{:06}", i).into_bytes())
         .collect();
-    let hashes: std::collections::HashSet<u64> =
-        keys.iter().map(|k| hash_key(k)).collect();
-    assert_eq!(hashes.len(), 1000, "different keys must produce different hashes");
+    let hashes: std::collections::HashSet<u64> = keys.iter().map(|k| hash_key(k)).collect();
+    assert_eq!(
+        hashes.len(),
+        1000,
+        "different keys must produce different hashes"
+    );
 }
 
 #[test]

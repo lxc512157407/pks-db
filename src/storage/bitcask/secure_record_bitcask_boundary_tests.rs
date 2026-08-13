@@ -15,8 +15,8 @@
 
 use crate::storage::bitcask::engine::{EngineError, PksEngine};
 use crate::storage::secure_record::{
+    ENC_SM4_GCM, EncryptedBlob, SIG_NONE, SIG_SM2, SecureRecord, SharedCryptoProvider,
     decode_record, encode_record, is_secure_record, open_record, provider_for_test, seal_record,
-    EncryptedBlob, SecureRecord, SharedCryptoProvider, ENC_SM4_GCM, SIG_NONE, SIG_SM2,
 };
 
 use pretty_assertions::assert_eq;
@@ -77,7 +77,12 @@ fn build_v2_bytes(
     hash: &[u8; 32],
 ) -> Vec<u8> {
     let mut out = Vec::with_capacity(
-        V2_HEADER_LEN + provider.len() + cipher.len() + sig.len() + wrap.len() + user.len()
+        V2_HEADER_LEN
+            + provider.len()
+            + cipher.len()
+            + sig.len()
+            + wrap.len()
+            + user.len()
             + nonce.len(),
     );
     out.extend_from_slice(MAGIC);
@@ -214,11 +219,7 @@ fn decode_record_returns_none_for_unknown_version(#[case] version: u8) {
     let result = decode_record(&data);
 
     // Assert — 版本分支不匹配 1 或 2，应返回 None
-    assert!(
-        result.is_none(),
-        "未知版本 {} 应返回 None",
-        version
-    );
+    assert!(result.is_none(), "未知版本 {} 应返回 None", version);
 }
 
 /// 非 UTF-8 的 provider_id 在 split_record 中 String::from_utf8 失败，应返回 None。
@@ -481,7 +482,10 @@ fn seal_record_produces_decodable_secure_record() {
     let sealed = seal_record(&*provider, plaintext).expect("seal_record 失败");
 
     // Assert — 格式校验
-    assert!(is_secure_record(&sealed), "sealed 数据应有 SecureRecord 魔数");
+    assert!(
+        is_secure_record(&sealed),
+        "sealed 数据应有 SecureRecord 魔数"
+    );
     let record = decode_record(&sealed).expect("sealed 数据应可解码");
     assert_eq!(record.provider_id, "internal-sm");
     assert_eq!(record.signature_alg, SIG_SM2, "seal 后签名算法应为 SIG_SM2");
@@ -529,7 +533,8 @@ fn open_record_reports_sm2_verify_failure_on_sealed_data() {
     // Assert — 验签通过且明文无损还原（加密可逆性 + 签名一致性不变量）
     let recovered = result.expect("SM2 verify roundtrip 修复后，open_record 应成功");
     assert_eq!(
-        recovered, plaintext.to_vec(),
+        recovered,
+        plaintext.to_vec(),
         "seal → open roundtrip 应无损还原明文"
     );
 }
@@ -613,9 +618,7 @@ fn get_retrieves_binary_value_with_nul_bytes() {
     let value = vec![0x00u8, 0xFF, 0x00, 0xFE, 0x00, 0x00, 0xFF];
 
     // Act
-    engine
-        .insert("ns", b"binkey", &value)
-        .expect("insert 失败");
+    engine.insert("ns", b"binkey", &value).expect("insert 失败");
     let result = engine.get("ns", b"binkey").expect("get 失败");
 
     // Assert — NUL 字节不影响二进制存储
@@ -629,7 +632,9 @@ fn insert_then_get_works_with_empty_key() {
     let engine = engine_with_ns("ns");
 
     // Act
-    engine.insert("ns", b"", b"empty-key-value").expect("insert 失败");
+    engine
+        .insert("ns", b"", b"empty-key-value")
+        .expect("insert 失败");
     let result = engine.get("ns", b"").expect("get 失败");
 
     // Assert
@@ -692,8 +697,12 @@ fn insert_same_key_twice_overwrites_value() {
     let engine = engine_with_ns("ns");
 
     // Act
-    engine.insert("ns", b"dup", b"v1").expect("第一次 insert 失败");
-    engine.insert("ns", b"dup", b"v2").expect("第二次 insert 失败");
+    engine
+        .insert("ns", b"dup", b"v1")
+        .expect("第一次 insert 失败");
+    engine
+        .insert("ns", b"dup", b"v2")
+        .expect("第二次 insert 失败");
     let result = engine.get("ns", b"dup").expect("get 失败");
 
     // Assert — 后写覆盖先写
@@ -723,9 +732,7 @@ fn insert_get_works_with_u64_max_key() {
     let key = u64::MAX.to_le_bytes();
 
     // Act
-    engine
-        .insert("ns", &key, b"max")
-        .expect("insert 失败");
+    engine.insert("ns", &key, b"max").expect("insert 失败");
     let result = engine.get("ns", &key).expect("get 失败");
 
     // Assert
@@ -914,8 +921,12 @@ fn namespace_isolation_same_key_different_values() {
     engine.create_namespace("ns_b").expect("创建 ns_b 失败");
 
     // Act — 两个命名空间用相同 key 写不同 value
-    engine.insert("ns_a", b"shared_key", b"value_a").expect("insert a");
-    engine.insert("ns_b", b"shared_key", b"value_b").expect("insert b");
+    engine
+        .insert("ns_a", b"shared_key", b"value_a")
+        .expect("insert a");
+    engine
+        .insert("ns_b", b"shared_key", b"value_b")
+        .expect("insert b");
 
     let va = engine.get("ns_a", b"shared_key").expect("get a 失败");
     let vb = engine.get("ns_b", b"shared_key").expect("get b 失败");
@@ -940,7 +951,11 @@ fn namespace_isolation_delete_does_not_cross_boundary() {
     let in_b = engine.get("ns_b", b"k").expect("get b 失败");
 
     // Assert — ns_b 的 key 不受影响
-    assert_eq!(in_b, Some(b"b".to_vec()), "ns_b 的 key 不应被 ns_a 删除影响");
+    assert_eq!(
+        in_b,
+        Some(b"b".to_vec()),
+        "ns_b 的 key 不应被 ns_a 删除影响"
+    );
 }
 
 /// 多种操作在未知命名空间上均应返回 NamespaceNotFound（集中验证，避免重复样板）。
@@ -1009,9 +1024,7 @@ fn insert_many_batch_then_get_all_roundtrips() {
         .collect();
 
     // Act
-    let offsets = engine
-        .insert_many("ns", &pairs)
-        .expect("insert_many 失败");
+    let offsets = engine.insert_many("ns", &pairs).expect("insert_many 失败");
 
     // Assert — 返回的 offset 数量与输入一致
     assert_eq!(offsets.len(), 5);
@@ -1086,17 +1099,52 @@ fn get_many_skips_nonexistent_keys() {
 /// 不变量 1：SecureRecord encode→decode 对多组边界数据是无损 roundtrip。
 #[test]
 fn codec_roundtrip_is_lossless_for_boundary_datasets() {
-    let cases: Vec<(String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, [u8; 32])> = vec![
+    let cases: Vec<(
+        String,
+        Vec<u8>,
+        Vec<u8>,
+        Vec<u8>,
+        Vec<u8>,
+        Vec<u8>,
+        [u8; 32],
+    )> = vec![
         ("".into(), vec![], vec![], vec![], vec![], vec![], [0u8; 32]),
-        ("a".into(), vec![0xFF], vec![0x01], vec![0x02], vec![0x03], vec![0x04], [0xAB; 32]),
-        ("abcdefghijklmnopqrstuvwxyz0123".into(), vec![0x00, 0xFF, 0x00], vec![0x11; 50], vec![0x22; 40], vec![0x33; 12], vec![0x44; 8], [0x99; 32]),
-        ("max".into(), vec![0xFF; 80], vec![0xFF; 80], vec![0xFF; 80], vec![0xFF; 80], vec![0xFF; 16], [0xFF; 32]),
+        (
+            "a".into(),
+            vec![0xFF],
+            vec![0x01],
+            vec![0x02],
+            vec![0x03],
+            vec![0x04],
+            [0xAB; 32],
+        ),
+        (
+            "abcdefghijklmnopqrstuvwxyz0123".into(),
+            vec![0x00, 0xFF, 0x00],
+            vec![0x11; 50],
+            vec![0x22; 40],
+            vec![0x33; 12],
+            vec![0x44; 8],
+            [0x99; 32],
+        ),
+        (
+            "max".into(),
+            vec![0xFF; 80],
+            vec![0xFF; 80],
+            vec![0xFF; 80],
+            vec![0xFF; 80],
+            vec![0xFF; 16],
+            [0xFF; 32],
+        ),
     ];
 
     for (provider, cipher, sig, wrap, user, nonce, hash) in cases {
         let record = SecureRecord {
             provider_id: provider.clone(),
-            encrypted: EncryptedBlob { alg: ENC_SM4_GCM, ciphertext: cipher.clone() },
+            encrypted: EncryptedBlob {
+                alg: ENC_SM4_GCM,
+                ciphertext: cipher.clone(),
+            },
             sm3_hash: hash,
             signature_alg: SIG_SM2,
             signature: sig.clone(),
@@ -1109,7 +1157,10 @@ fn codec_roundtrip_is_lossless_for_boundary_datasets() {
         let decoded = decode_record(&encoded).expect("合法编码必须可解码");
 
         assert_eq!(decoded.provider_id, provider, "provider_id roundtrip 失败");
-        assert_eq!(decoded.encrypted.ciphertext, cipher, "ciphertext roundtrip 失败");
+        assert_eq!(
+            decoded.encrypted.ciphertext, cipher,
+            "ciphertext roundtrip 失败"
+        );
         assert_eq!(decoded.sm3_hash, hash, "sm3_hash roundtrip 失败");
         assert_eq!(decoded.signature, sig, "signature roundtrip 失败");
         assert_eq!(decoded.sm9_user_id, user, "sm9_user_id roundtrip 失败");

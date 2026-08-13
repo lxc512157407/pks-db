@@ -382,13 +382,15 @@ fn bug_21_2415_metrics_zero_values() {
 
     // 新实例的计数器应该从 0 开始
     if let Some(count) = metrics_row.get("query_count")
-        && let Value::Number(n) = count {
-            assert_eq!(n.as_u64().unwrap_or(0), 0);
-        }
+        && let Value::Number(n) = count
+    {
+        assert_eq!(n.as_u64().unwrap_or(0), 0);
+    }
     if let Some(count) = metrics_row.get("error_count")
-        && let Value::Number(n) = count {
-            assert_eq!(n.as_u64().unwrap_or(0), 0);
-        }
+        && let Value::Number(n) = count
+    {
+        assert_eq!(n.as_u64().unwrap_or(0), 0);
+    }
 }
 
 #[test]

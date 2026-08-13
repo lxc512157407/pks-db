@@ -36,7 +36,7 @@ const EVICT_HIT_RATIO_TOO_HIGH: u32 = 30; // 30%
 const EVICT_HIT_RATIO_TOO_LOW: u32 = 5; // 5%
 
 /// TTL 调整因子
-const TTL_GROW_FACTOR: u64 = 3;   // *1.5
+const TTL_GROW_FACTOR: u64 = 3; // *1.5
 const TTL_SHRINK_FACTOR: u64 = 2; // /1.5
 const TTL_GROW_DIVISOR: u64 = 2;
 const TTL_SHRINK_DIVISOR: u64 = 3;
@@ -108,9 +108,11 @@ impl HotEntryMeta {
     /// reader 释放引用（ref_count -1）
     pub fn release(&self) {
         // saturating_sub 语义：不会下溢到 u32::MAX
-        let _ = self.ref_count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
-            Some(v.saturating_sub(1))
-        });
+        let _ = self
+            .ref_count
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+                Some(v.saturating_sub(1))
+            });
     }
 
     /// 当前引用计数
@@ -405,9 +407,10 @@ impl HotRegionManager {
         let k = Self::entry_key(table, key);
         let mut entries = self.entries.write();
         if let Some(meta) = entries.get(&k)
-            && meta.ref_count() > 0 {
-                return false; // reader 在检查期间 acquire 了，放弃删除
-            }
+            && meta.ref_count() > 0
+        {
+            return false; // reader 在检查期间 acquire 了，放弃删除
+        }
         entries.remove(&k).is_some()
     }
 
@@ -449,7 +452,10 @@ impl HotRegionManager {
     /// 获取表的动态 TTL
     fn predictor_ttl(&self, table: &str) -> u64 {
         let predictors = self.predictors.read();
-        predictors.get(table).map(|p| p.ttl_ms()).unwrap_or(DEFAULT_TTL_MS)
+        predictors
+            .get(table)
+            .map(|p| p.ttl_ms())
+            .unwrap_or(DEFAULT_TTL_MS)
     }
 
     /// 热区条目数（监控/测试用）

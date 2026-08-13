@@ -69,21 +69,21 @@ impl Default for ClusterConfigSection {
     }
 }
 
-    /// 单个节点配置项
-    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-    pub struct NodeConfigEntry {
-        pub id: u64,
-        /// `host:port`，解析为 `SocketAddr`。
-        ///
-        /// 该端口用于 MCP/DSQP 外部通信（HTTP/1 JSON）。内部 Raft gRPC 通信
-        /// 自动派生到 `rpc_addr.port() + 1`（见 `to_cluster_config`），用户无需单独配置。
-        pub rpc_addr: String,
-        /// D4：机架 ID（可选）。任一节点配了 `rack_id` 即启用 rack-aware 副本放置——
-        /// 同一分片的 Leader/Follower 优先分布到不同 rack，单 rack 整体故障不丢分片。
-        /// 全部留空（默认）→ 退化为 round-robin 轮转放置（现有行为不变）。
-        #[serde(default)]
-        pub rack_id: Option<String>,
-    }
+/// 单个节点配置项
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NodeConfigEntry {
+    pub id: u64,
+    /// `host:port`，解析为 `SocketAddr`。
+    ///
+    /// 该端口用于 MCP/DSQP 外部通信（HTTP/1 JSON）。内部 Raft gRPC 通信
+    /// 自动派生到 `rpc_addr.port() + 1`（见 `to_cluster_config`），用户无需单独配置。
+    pub rpc_addr: String,
+    /// D4：机架 ID（可选）。任一节点配了 `rack_id` 即启用 rack-aware 副本放置——
+    /// 同一分片的 Leader/Follower 优先分布到不同 rack，单 rack 整体故障不丢分片。
+    /// 全部留空（默认）→ 退化为 round-robin 轮转放置（现有行为不变）。
+    #[serde(default)]
+    pub rack_id: Option<String>,
+}
 
 impl ClusterConfigSection {
     /// 转换为运行时 `ClusterConfig`。
@@ -180,9 +180,21 @@ mod tests {
             enabled: true,
             local_id: 1,
             nodes: vec![
-                NodeConfigEntry { id: 1, rpc_addr: "127.0.0.1:8001".into(), rack_id: Some("rack-a".into()) },
-                NodeConfigEntry { id: 2, rpc_addr: "127.0.0.1:8002".into(), rack_id: Some("rack-a".into()) },
-                NodeConfigEntry { id: 3, rpc_addr: "127.0.0.1:8003".into(), rack_id: Some("rack-b".into()) },
+                NodeConfigEntry {
+                    id: 1,
+                    rpc_addr: "127.0.0.1:8001".into(),
+                    rack_id: Some("rack-a".into()),
+                },
+                NodeConfigEntry {
+                    id: 2,
+                    rpc_addr: "127.0.0.1:8002".into(),
+                    rack_id: Some("rack-a".into()),
+                },
+                NodeConfigEntry {
+                    id: 3,
+                    rpc_addr: "127.0.0.1:8003".into(),
+                    rack_id: Some("rack-b".into()),
+                },
             ],
             replication_factor: 3,
             ..Default::default()
@@ -205,8 +217,16 @@ mod tests {
             enabled: true,
             local_id: 1,
             nodes: vec![
-                NodeConfigEntry { id: 1, rpc_addr: "127.0.0.1:8001".into(), rack_id: None },
-                NodeConfigEntry { id: 2, rpc_addr: "127.0.0.1:8002".into(), rack_id: None },
+                NodeConfigEntry {
+                    id: 1,
+                    rpc_addr: "127.0.0.1:8001".into(),
+                    rack_id: None,
+                },
+                NodeConfigEntry {
+                    id: 2,
+                    rpc_addr: "127.0.0.1:8002".into(),
+                    rack_id: None,
+                },
             ],
             replication_factor: 2,
             ..Default::default()

@@ -278,7 +278,8 @@ impl Fp12Mont {
     ///
     /// 算法：从高位到低位扫描，2-bit 窗口预计算 f¹、f²、f³，每 2 bit 做 2 次
     /// cyclotomic_sqr + 至多 1 次 mul，相比朴素 square-and-multiply 约 1.5-2x 加速。
-    #[allow(clippy::cognitive_complexity)] // 密码学核心算法：指数运算包含多层条件分支（窗口预计算/循环展开/特殊值处理），拆分会破坏算法完整性
+    #[allow(clippy::cognitive_complexity)]
+    // 密码学核心算法：指数运算包含多层条件分支（窗口预计算/循环展开/特殊值处理），拆分会破坏算法完整性
     /// 🔴-1 修复（09-crypto 审计）：1-bit 固定轮次 + 常量时间选择的 cyclotomic 模幂。
     ///
     /// **前置条件**：`self` 必须落在 GT/cyclotomic subgroup（即 final_exp easy

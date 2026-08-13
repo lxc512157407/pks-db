@@ -109,9 +109,7 @@ mod tests {
     #[test]
     fn end_to_end_filter_optimizer_prunes_regions() {
         use crate::storage::columnar_store::ColumnValue;
-        use crate::storage::filter_optimizer::{
-            FilterCondition, FilterGroup, FilterOptimizer,
-        };
+        use crate::storage::filter_optimizer::{FilterCondition, FilterGroup, FilterOptimizer};
 
         let mut meta0 = RegionMeta::new(0, RegionState::Sealed, 1024);
         meta0.field_zone.fields.insert(
@@ -142,10 +140,7 @@ mod tests {
 
         let (candidates, stats) = optimizer.filter(&group, &ctx);
         assert_eq!(stats.total_blocks, 2, "应有两个 block");
-        assert!(
-            candidates.contains(&1),
-            "region 1 (age>=40) 应在候选中"
-        );
+        assert!(candidates.contains(&1), "region 1 (age>=40) 应在候选中");
         assert!(
             !candidates.contains(&0),
             "region 0 (age<=30) 应被 ZoneMap 裁剪掉"

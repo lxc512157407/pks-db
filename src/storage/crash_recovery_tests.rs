@@ -54,9 +54,7 @@ fn recover_removes_phantom_insert() {
     let dir = TempDir::new().expect("临时目录创建失败");
     let backend = open_backend(&dir);
 
-    backend
-        .begin_impl("txn-1")
-        .expect("begin 应成功");
+    backend.begin_impl("txn-1").expect("begin 应成功");
     backend
         .insert_row_with_txn_impl("t", &make_row(1, "alice"), Some("txn-1"))
         .expect("事务内 insert 应成功");

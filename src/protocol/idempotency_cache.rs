@@ -149,14 +149,15 @@ impl IdempotencyCache {
     {
         // 尝试从缓存获取
         if let Some(cached) = self.cache.get(key)
-            && let EntryState::Completed(resp) = cached.state {
-                tracing::debug!(
-                    idempotency_key = key,
-                    cache_age_secs = cached.cached_at.elapsed().as_secs(),
-                    "幂等缓存命中"
-                );
-                return resp;
-            }
+            && let EntryState::Completed(resp) = cached.state
+        {
+            tracing::debug!(
+                idempotency_key = key,
+                cache_age_secs = cached.cached_at.elapsed().as_secs(),
+                "幂等缓存命中"
+            );
+            return resp;
+        }
 
         // 缓存未命中，计算结果
         let response = f();
@@ -179,10 +180,14 @@ impl IdempotencyCache {
     /// 如果 key 仍处于 Pending 状态，则移除（错误路径清理 sentinel）。
     pub fn remove_pending(&self, key: &str) {
         if let Some(cached) = self.cache.get(key)
-            && matches!(cached.state, EntryState::Pending) {
-                self.cache.invalidate(key);
-                tracing::debug!(idempotency_key = key, "移除 pending sentinel（错误路径清理）");
-            }
+            && matches!(cached.state, EntryState::Pending)
+        {
+            self.cache.invalidate(key);
+            tracing::debug!(
+                idempotency_key = key,
+                "移除 pending sentinel（错误路径清理）"
+            );
+        }
     }
 
     /// 清空所有缓存
@@ -225,9 +230,10 @@ impl<'a> IdempotencySentinelGuard<'a> {
 impl<'a> Drop for IdempotencySentinelGuard<'a> {
     fn drop(&mut self) {
         if let Some(ref key) = self.key
-            && !self.cleaned {
-                self.cache.remove_pending(key);
-            }
+            && !self.cleaned
+        {
+            self.cache.remove_pending(key);
+        }
     }
 }
 
@@ -246,13 +252,7 @@ mod tests {
             status: "success".to_string(),
             data: vec![serde_json::json!({"result": "first"})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         });
@@ -264,20 +264,17 @@ mod tests {
             status: "success".to_string(),
             data: vec![serde_json::json!({"result": "second"})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         });
 
         // 应该返回第一次的结果
         assert_eq!(result2.data.len(), 1);
-        assert_eq!(result2.data[0].get("result").unwrap(), &serde_json::json!("first"));
+        assert_eq!(
+            result2.data[0].get("result").unwrap(),
+            &serde_json::json!("first")
+        );
     }
 
     #[test]
@@ -299,20 +296,17 @@ mod tests {
             status: "success".to_string(),
             data: vec![serde_json::json!({"result": "retry_success"})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         });
 
         // 应该返回重试后的成功结果
         assert_eq!(result2.status, "success");
-        assert_eq!(result2.data[0].get("result").unwrap(), &serde_json::json!("retry_success"));
+        assert_eq!(
+            result2.data[0].get("result").unwrap(),
+            &serde_json::json!("retry_success")
+        );
     }
 
     #[test]
@@ -325,18 +319,15 @@ mod tests {
             status: "success".to_string(),
             data: vec![serde_json::json!({"result": "original"})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         });
 
-        assert_eq!(result1.data[0].get("result").unwrap(), &serde_json::json!("original"));
+        assert_eq!(
+            result1.data[0].get("result").unwrap(),
+            &serde_json::json!("original")
+        );
 
         // 使缓存失效
         cache.invalidate(key);
@@ -346,18 +337,15 @@ mod tests {
             status: "success".to_string(),
             data: vec![serde_json::json!({"result": "new"})]
                 .into_iter()
-                .map(|v| {
-                    v.as_object()
-                        .unwrap()
-                        .clone()
-                        .into_iter()
-                        .collect()
-                })
+                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
                 .collect(),
             ..Default::default()
         });
 
-        assert_eq!(result2.data[0].get("result").unwrap(), &serde_json::json!("new"));
+        assert_eq!(
+            result2.data[0].get("result").unwrap(),
+            &serde_json::json!("new")
+        );
     }
 
     #[test]

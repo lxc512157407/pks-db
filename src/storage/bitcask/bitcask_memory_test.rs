@@ -21,7 +21,12 @@ fn test_bitcask_memory_allocation() {
 
         let get_result = core.get_raw(key.as_bytes());
         assert!(get_result.is_ok(), "get_raw should succeed for key_{}", i);
-        assert_eq!(get_result.unwrap(), Some(value), "value should match for key_{}", i);
+        assert_eq!(
+            get_result.unwrap(),
+            Some(value),
+            "value should match for key_{}",
+            i
+        );
 
         // 显式释放 core
         drop(core);

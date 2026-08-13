@@ -5,9 +5,9 @@
 //! - insert: 批量插入、自动ID生成、索引触发
 //! - select: 查询路由、主键点查短路、复合查询
 
-use pks_db::storage::bitcask::engine::PksEngine;
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::storage::bitcask::engine::PksEngine;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use serde_json::json;
 use std::sync::Arc;
@@ -30,12 +30,23 @@ fn test_basic_crud_flow() {
     engine.insert("test_table", b"key2", b"value2").unwrap();
 
     // Get
-    assert_eq!(engine.get("test_table", b"key1").unwrap(), Some(b"value1".to_vec()));
-    assert_eq!(engine.get("test_table", b"key2").unwrap(), Some(b"value2".to_vec()));
+    assert_eq!(
+        engine.get("test_table", b"key1").unwrap(),
+        Some(b"value1".to_vec())
+    );
+    assert_eq!(
+        engine.get("test_table", b"key2").unwrap(),
+        Some(b"value2".to_vec())
+    );
 
     // Update
-    engine.insert("test_table", b"key1", b"value1_updated").unwrap();
-    assert_eq!(engine.get("test_table", b"key1").unwrap(), Some(b"value1_updated".to_vec()));
+    engine
+        .insert("test_table", b"key1", b"value1_updated")
+        .unwrap();
+    assert_eq!(
+        engine.get("test_table", b"key1").unwrap(),
+        Some(b"value1_updated".to_vec())
+    );
 
     // Delete
     assert!(engine.remove("test_table", b"key2").unwrap());
@@ -52,7 +63,9 @@ fn test_batch_insert() {
     for i in 0..100 {
         let key = format!("key_{}", i);
         let value = format!("value_{}", i);
-        engine.insert("batch_test", key.as_bytes(), value.as_bytes()).unwrap();
+        engine
+            .insert("batch_test", key.as_bytes(), value.as_bytes())
+            .unwrap();
     }
 
     // 验证数量

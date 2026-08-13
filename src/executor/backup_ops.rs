@@ -241,9 +241,8 @@ impl DsqpExecutor {
         // 允许目录内放置 symlink（如 legit.pksb → /etc/shadow），restore 会把
         // 目标文件读入内存（即使后续 SM3 校验失败，读取本身已是泄露面）。
         // symlink_metadata 不解析 symlink，用 file_type().is_symlink() 检测。
-        let meta = std::fs::symlink_metadata(path).map_err(|e| {
-            PksError::Internal(format!("读取备份文件元数据失败: {}", e))
-        })?;
+        let meta = std::fs::symlink_metadata(path)
+            .map_err(|e| PksError::Internal(format!("读取备份文件元数据失败: {}", e)))?;
         if meta.file_type().is_symlink() {
             return Err(PksError::ValidationError(format!(
                 "backup_path 指向符号链接，拒绝恢复（可能的 TOCTOU/越权读取）: {}",

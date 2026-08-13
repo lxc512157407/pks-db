@@ -1,9 +1,9 @@
-/// 第7轮：Entity 实体定义测试
-use dashmap::DashMap;
 use crate::entity::graph::RelationGraph;
 use crate::entity::{
     EntityDef, FieldDef, FieldType, clear_entities, get_entity, register_entity, remove_entity,
 };
+/// 第7轮：Entity 实体定义测试
+use dashmap::DashMap;
 
 /// 构造本地 entity_graph + relation_graph 实例（Plan 4 P4.R1：实例隔离）。
 fn setup() -> (DashMap<String, EntityDef>, RelationGraph) {

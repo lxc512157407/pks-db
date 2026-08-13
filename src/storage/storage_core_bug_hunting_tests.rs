@@ -153,10 +153,7 @@ mod boundary_tests {
         let put_result = db.put_raw(control_key, b"value");
 
         // Assert - 控制字符 key 无内容校验，可正常写入
-        assert!(
-            put_result.is_ok(),
-            "控制字符不应导致 panic"
-        );
+        assert!(put_result.is_ok(), "控制字符不应导致 panic");
     }
 }
 

@@ -50,7 +50,6 @@ struct LockState {
     autocommit_readers: usize,
 }
 
-
 /// 事务感知的表级锁。一张表对应一个 `Arc<TxnTableLock>`。
 pub struct TxnTableLock {
     state: Mutex<LockState>,
@@ -279,19 +278,17 @@ mod tests {
     fn concurrent_autocommit_reads_shared() {
         // 多个自动提交读可并发（共享）
         let lock = Arc::new(TxnTableLock::new());
-        let _r1 = lock
-            .try_read_for(Duration::from_secs(1), None)
-            .unwrap();
-        let _r2 = lock
-            .try_read_for(Duration::from_secs(1), None)
-            .unwrap();
+        let _r1 = lock.try_read_for(Duration::from_secs(1), None).unwrap();
+        let _r2 = lock.try_read_for(Duration::from_secs(1), None).unwrap();
     }
 
     #[test]
     fn write_write_still_mutually_exclusive() {
         // 写写仍互斥：第一个写持锁，第二个写应超时
         let lock = Arc::new(TxnTableLock::new());
-        let _w1 = lock.try_write_for(Some("t1"), Duration::from_secs(1)).unwrap();
+        let _w1 = lock
+            .try_write_for(Some("t1"), Duration::from_secs(1))
+            .unwrap();
         let w2 = lock.try_write_for(Some("t2"), Duration::from_millis(100));
         assert!(w2.is_err(), "写写仍必须互斥（保证 RMW 串行化）");
     }

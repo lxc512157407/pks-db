@@ -1,3 +1,6 @@
+#[cfg(feature = "object-store")]
+pub mod backup;
+pub mod cluster;
 /// Admin API 模块 — 为 Dashboard 提供 RESTful 管理接口
 ///
 /// 设计原则：**DSQP/MCP 已暴露的能力不重复造轮子**。
@@ -7,19 +10,16 @@
 ///  - system:  /api/info, /api/health, /api/metrics（聚合多源数据为一次调用）
 ///  - config:  /api/config, /api/config/reload（配置管理非 DSQP 操作）
 pub mod config;
-pub mod cluster;
 #[cfg(feature = "crypto-gm")]
 pub mod crypto;
-pub mod gpu;
 #[cfg(feature = "datafusion-integration")]
 pub mod export;
+pub mod gpu;
 #[cfg(feature = "datafusion-integration")]
 pub mod import;
 #[cfg(feature = "datafusion-integration")]
 pub mod migration;
 pub mod system;
-#[cfg(feature = "object-store")]
-pub mod backup;
 #[cfg(feature = "vector-search")]
 pub mod transql;
 

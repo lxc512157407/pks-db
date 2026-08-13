@@ -236,10 +236,7 @@ fn overlaps_range_cross_type_int_bounds() {
 fn overlaps_range_non_numeric_low_falls_back_true() {
     let zm = numeric_map(10.0, 20.0);
 
-    assert!(zm.overlaps_range(
-        &ColumnValue::Str("x".into()),
-        &ColumnValue::F64(15.0)
-    ));
+    assert!(zm.overlaps_range(&ColumnValue::Str("x".into()), &ColumnValue::F64(15.0)));
 }
 
 /// high 非数值 → 保守 true

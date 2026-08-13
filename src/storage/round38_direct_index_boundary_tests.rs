@@ -53,10 +53,7 @@ fn test_direct_index_delete_8byte_key() {
 
     let delete_result = engine.remove("test_ns", &key);
     assert!(delete_result.is_ok(), "8-byte key delete should succeed");
-    assert!(
-        delete_result.unwrap(),
-        "Should return true for deleted key"
-    );
+    assert!(delete_result.unwrap(), "Should return true for deleted key");
 
     let get_result = engine.get("test_ns", &key);
     assert!(

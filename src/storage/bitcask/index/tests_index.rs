@@ -34,9 +34,16 @@ fn test_basic_insert_get() {
 fn test_index_replace() {
     let index = Index::new();
     let key = b"mykey";
-    assert!(matches!(index.replace(key, 100, |_| None), ReplaceResult::Inserted));
+    assert!(matches!(
+        index.replace(key, 100, |_| None),
+        ReplaceResult::Inserted
+    ));
     let result = index.replace(key, 200, |off| {
-        if off == 100 { Some(b"mykey".to_vec()) } else { None }
+        if off == 100 {
+            Some(b"mykey".to_vec())
+        } else {
+            None
+        }
     });
     assert!(matches!(result, ReplaceResult::Replaced(100)));
     assert_eq!(index.get(key), Some(200));
@@ -80,7 +87,11 @@ fn test_index_len() {
     assert_eq!(index.len(), 5);
     let key0 = format!("len-key-{}", 0);
     index.replace(key0.as_bytes(), 999, |off| {
-        if off == 0 { Some(format!("len-key-{}", 0).into_bytes()) } else { None }
+        if off == 0 {
+            Some(format!("len-key-{}", 0).into_bytes())
+        } else {
+            None
+        }
     });
     assert_eq!(index.len(), 5);
     index.remove(b"len-key-1", |_v| true);
@@ -197,7 +208,11 @@ fn test_index_duplicate_key_overwrite() {
     for new_offset in [20, 30, 40, 50] {
         let prev = new_offset - 10;
         let result = index.replace(key, new_offset, |off| {
-            if off == prev { Some(b"dup-key".to_vec()) } else { None }
+            if off == prev {
+                Some(b"dup-key".to_vec())
+            } else {
+                None
+            }
         });
         assert!(matches!(result, ReplaceResult::Replaced(_)));
     }

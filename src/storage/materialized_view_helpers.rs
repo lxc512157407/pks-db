@@ -93,7 +93,10 @@ fn projection_update(
     data: &HashMap<String, serde_json::Value>,
 ) {
     if let Some(id_val) = data.get(pk_field) {
-        if let Some(row) = rows.iter_mut().find(|r| row_id_matches(r, pk_field, id_val)) {
+        if let Some(row) = rows
+            .iter_mut()
+            .find(|r| row_id_matches(r, pk_field, id_val))
+        {
             update_projected_row_fields(row, fields, data);
         } else {
             // 不在视图中（可能之前字段为空），按 Insert 处理
@@ -178,7 +181,10 @@ fn replace_row_by_id(
     id_val: &serde_json::Value,
     data: &HashMap<String, serde_json::Value>,
 ) {
-    if let Some(row) = rows.iter_mut().find(|r| row_id_matches(r, pk_field, id_val)) {
+    if let Some(row) = rows
+        .iter_mut()
+        .find(|r| row_id_matches(r, pk_field, id_val))
+    {
         *row = row_from_data(data);
     }
 }
@@ -270,12 +276,20 @@ fn row_from_data(data: &HashMap<String, serde_json::Value>) -> HashMap<String, C
 // pk_field 来自 ViewDefinition.primary_key（serde default = "id"，向后兼容）。
 
 /// 按 pk 删除行（pk 不匹配的行保留）
-fn delete_row_by_id(rows: &mut Vec<HashMap<String, CompactValue>>, pk_field: &str, id_val: &serde_json::Value) {
+fn delete_row_by_id(
+    rows: &mut Vec<HashMap<String, CompactValue>>,
+    pk_field: &str,
+    id_val: &serde_json::Value,
+) {
     rows.retain(|r| !row_id_matches(r, pk_field, id_val));
 }
 
 /// 判断行的 pk 是否等于给定值
-fn row_id_matches(row: &HashMap<String, CompactValue>, pk_field: &str, id_val: &serde_json::Value) -> bool {
+fn row_id_matches(
+    row: &HashMap<String, CompactValue>,
+    pk_field: &str,
+    id_val: &serde_json::Value,
+) -> bool {
     row.get(pk_field).map(|cv| cv.to_json_value()) == Some(id_val.clone())
 }
 

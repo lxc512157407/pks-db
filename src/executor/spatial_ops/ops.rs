@@ -39,25 +39,27 @@ fn parse_column(req: &DsqpRequest) -> PksResult<&str> {
 }
 
 /// 从请求解析 [f64; N] 数组
-fn parse_f64_array(data: &serde_json::Map<String, Value>, key: &str, n: usize) -> PksResult<Vec<f64>> {
-    let arr = data
-        .get(key)
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| {
-            PksError::ValidationError(format!("data.{} 必须是长度为 {} 的数字数组", key, n))
-        })?;
+fn parse_f64_array(
+    data: &serde_json::Map<String, Value>,
+    key: &str,
+    n: usize,
+) -> PksResult<Vec<f64>> {
+    let arr = data.get(key).and_then(|v| v.as_array()).ok_or_else(|| {
+        PksError::ValidationError(format!("data.{} 必须是长度为 {} 的数字数组", key, n))
+    })?;
     if arr.len() != n {
         return Err(PksError::ValidationError(format!(
             "data.{} 必须是 {} 元素数组，实际 {}",
-            key, n, arr.len()
+            key,
+            n,
+            arr.len()
         )));
     }
     arr.iter()
         .enumerate()
         .map(|(i, v)| {
-            v.as_f64().ok_or_else(|| {
-                PksError::ValidationError(format!("data.{}[{}] 必须是数字", key, i))
-            })
+            v.as_f64()
+                .ok_or_else(|| PksError::ValidationError(format!("data.{}[{}] 必须是数字", key, i)))
         })
         .collect()
 }
@@ -137,7 +139,9 @@ pub fn execute_spatial_search(
     let key = index_key(&req.table, col_name);
 
     // 1. 解析 bbox
-    let data_obj = req.data.as_object()
+    let data_obj = req
+        .data
+        .as_object()
         .ok_or_else(|| PksError::ValidationError("data 必须是 JSON 对象".into()))?;
     let bbox = parse_f64_array(data_obj, "bbox", 4)?;
     let bbox_arr = [bbox[0], bbox[1], bbox[2], bbox[3]];
@@ -148,11 +152,9 @@ pub fn execute_spatial_search(
             .built_indices
             .read()
             .map_err(|e| PksError::Internal(format!("built_indices 读锁失败: {}", e)))?;
-        let any = built
-            .get(&key)
-            .ok_or_else(|| PksError::ValidationError(format!(
-                "索引 {} 未构建，请先调用 spatial_build_index", key
-            )))?;
+        let any = built.get(&key).ok_or_else(|| {
+            PksError::ValidationError(format!("索引 {} 未构建，请先调用 spatial_build_index", key))
+        })?;
         let tree = any
             .downcast_ref::<RTreeIndex>()
             .ok_or_else(|| PksError::Internal("索引类型不匹配，期望 RTreeIndex".into()))?;
@@ -184,7 +186,9 @@ pub fn execute_spatial_knn(
     let key = index_key(&req.table, col_name);
 
     // 1. 解析 point 和 top_k
-    let data_obj = req.data.as_object()
+    let data_obj = req
+        .data
+        .as_object()
         .ok_or_else(|| PksError::ValidationError("data 必须是 JSON 对象".into()))?;
     let point = parse_f64_array(data_obj, "point", 2)?;
     let top_k = req.top_k.unwrap_or(10).min(1000);
@@ -195,11 +199,9 @@ pub fn execute_spatial_knn(
             .built_indices
             .read()
             .map_err(|e| PksError::Internal(format!("built_indices 读锁失败: {}", e)))?;
-        let any = built
-            .get(&key)
-            .ok_or_else(|| PksError::ValidationError(format!(
-                "索引 {} 未构建，请先调用 spatial_build_index", key
-            )))?;
+        let any = built.get(&key).ok_or_else(|| {
+            PksError::ValidationError(format!("索引 {} 未构建，请先调用 spatial_build_index", key))
+        })?;
         let tree = any
             .downcast_ref::<RTreeIndex>()
             .ok_or_else(|| PksError::Internal("索引类型不匹配，期望 RTreeIndex".into()))?;
@@ -212,9 +214,10 @@ pub fn execute_spatial_knn(
     let hit_map: HashMap<u64, f64> = hits.into_iter().collect();
     for row in &mut rows {
         if let Some(rowid) = row.get("_rowid").and_then(|v| v.as_u64())
-            && let Some(dist) = hit_map.get(&rowid) {
-                row.insert("_distance".into(), json!(dist));
-            }
+            && let Some(dist) = hit_map.get(&rowid)
+        {
+            row.insert("_distance".into(), json!(dist));
+        }
     }
     let total = rows.len() as u64;
 

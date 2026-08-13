@@ -490,7 +490,9 @@ fn rapid_insert_update_delete_cycle() {
 
     let mut success_count = 0;
     for op in operations {
-        if db.execute(&op).is_ok() { success_count += 1 }
+        if db.execute(&op).is_ok() {
+            success_count += 1
+        }
     }
 
     // 快速循环操作应该被正确处理

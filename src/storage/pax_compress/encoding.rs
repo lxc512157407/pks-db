@@ -79,7 +79,10 @@ pub fn choose_encoding(values: &[ColumnValue]) -> ColumnEncoding {
     }
 
     // 检查 I64 列
-    if values.iter().all(|v| matches!(v, ColumnValue::I64(_) | ColumnValue::Null)) {
+    if values
+        .iter()
+        .all(|v| matches!(v, ColumnValue::I64(_) | ColumnValue::Null))
+    {
         let i64s: Vec<Option<i64>> = values
             .iter()
             .map(|v| match v {
@@ -91,7 +94,10 @@ pub fn choose_encoding(values: &[ColumnValue]) -> ColumnEncoding {
     }
 
     // 检查 Str 列（低基数 → Dictionary）
-    if values.iter().all(|v| matches!(v, ColumnValue::Str(_) | ColumnValue::Null)) {
+    if values
+        .iter()
+        .all(|v| matches!(v, ColumnValue::Str(_) | ColumnValue::Null))
+    {
         let unique_count = count_unique_strs(values);
         if unique_count < values.len() / 2 {
             return ColumnEncoding::Dictionary;
@@ -118,10 +124,9 @@ fn choose_i64_encoding(values: &[Option<i64>]) -> ColumnEncoding {
     // 如果列有 Null，non_null 上的 delta 范围检查不覆盖实际编码。
     // 正确做法：有 Null 的列不用 Delta（避免 Null↦0 导致的差值越界）。
     let has_null = non_null.len() < values.len();
-    if !has_null
-        && let Some(ColumnEncoding::Delta) = delta_encoding(&non_null) {
-            return ColumnEncoding::Delta;
-        }
+    if !has_null && let Some(ColumnEncoding::Delta) = delta_encoding(&non_null) {
+        return ColumnEncoding::Delta;
+    }
 
     // 3. Bit-Packing：值域范围
     if let Some(ColumnEncoding::BitPack) = bitpack_encoding(&non_null) {
@@ -228,9 +233,7 @@ pub fn decode_column(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     let payload = &data[1..];
 
     match encoding {
-        ColumnEncoding::Raw => {
-            crate::storage::pax_compress::deserialize_column(payload)
-        }
+        ColumnEncoding::Raw => crate::storage::pax_compress::deserialize_column(payload),
         ColumnEncoding::Rle => decode_rle(payload),
         ColumnEncoding::Delta => decode_delta(payload),
         ColumnEncoding::BitPack => decode_bitpack(payload),
@@ -583,14 +586,18 @@ fn decode_single_value(data: &[u8], pos: usize) -> io::Result<(ColumnValue, usiz
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "I64"));
             }
             consumed += 8;
-            ColumnValue::I64(i64::from_le_bytes(data[pos + 1..pos + 9].try_into().unwrap()))
+            ColumnValue::I64(i64::from_le_bytes(
+                data[pos + 1..pos + 9].try_into().unwrap(),
+            ))
         }
         0x02 => {
             if pos + 9 > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "F64"));
             }
             consumed += 8;
-            ColumnValue::F64(f64::from_le_bytes(data[pos + 1..pos + 9].try_into().unwrap()))
+            ColumnValue::F64(f64::from_le_bytes(
+                data[pos + 1..pos + 9].try_into().unwrap(),
+            ))
         }
         0x03 => {
             if pos + 5 > data.len() {
@@ -638,9 +645,15 @@ mod tests {
         // 非连续、小范围值 → 大 delta 不在 i8 范围 → BitPack
         // 值域 [0, 200] 但 delta 会超过 127（如 0→200 = 200 > 127）
         let values: Vec<ColumnValue> = vec![
-            ColumnValue::I64(200), ColumnValue::I64(0), ColumnValue::I64(150),
-            ColumnValue::I64(10), ColumnValue::I64(199), ColumnValue::I64(5),
-            ColumnValue::I64(180), ColumnValue::I64(20), ColumnValue::I64(170),
+            ColumnValue::I64(200),
+            ColumnValue::I64(0),
+            ColumnValue::I64(150),
+            ColumnValue::I64(10),
+            ColumnValue::I64(199),
+            ColumnValue::I64(5),
+            ColumnValue::I64(180),
+            ColumnValue::I64(20),
+            ColumnValue::I64(170),
             ColumnValue::I64(1),
         ];
         // max delta: 0-200=-200 < -128 → 不满足 Delta → 检查 BitPack
@@ -651,11 +664,16 @@ mod tests {
     #[test]
     fn choose_dictionary_for_low_cardinality_str() {
         let values: Vec<ColumnValue> = (0..100)
-            .map(|i| ColumnValue::Str(match i % 3 {
-                0 => "active",
-                1 => "inactive",
-                _ => "deleted",
-            }.into()))
+            .map(|i| {
+                ColumnValue::Str(
+                    match i % 3 {
+                        0 => "active",
+                        1 => "inactive",
+                        _ => "deleted",
+                    }
+                    .into(),
+                )
+            })
             .collect();
         assert_eq!(choose_encoding(&values), ColumnEncoding::Dictionary);
     }
@@ -663,8 +681,11 @@ mod tests {
     #[test]
     fn rle_roundtrip() {
         let values = vec![
-            ColumnValue::I64(1), ColumnValue::I64(1), ColumnValue::I64(1),
-            ColumnValue::I64(2), ColumnValue::I64(2),
+            ColumnValue::I64(1),
+            ColumnValue::I64(1),
+            ColumnValue::I64(1),
+            ColumnValue::I64(2),
+            ColumnValue::I64(2),
             ColumnValue::I64(3),
         ];
         let encoded = encode_column(&values);
@@ -683,9 +704,15 @@ mod tests {
     #[test]
     fn bitpack_roundtrip() {
         let values = vec![
-            ColumnValue::I64(5), ColumnValue::I64(3), ColumnValue::I64(7),
-            ColumnValue::I64(1), ColumnValue::I64(9), ColumnValue::I64(2),
-            ColumnValue::I64(8), ColumnValue::I64(4), ColumnValue::I64(6),
+            ColumnValue::I64(5),
+            ColumnValue::I64(3),
+            ColumnValue::I64(7),
+            ColumnValue::I64(1),
+            ColumnValue::I64(9),
+            ColumnValue::I64(2),
+            ColumnValue::I64(8),
+            ColumnValue::I64(4),
+            ColumnValue::I64(6),
         ];
         let encoded = encode_column(&values);
         let decoded = decode_column(&encoded).unwrap();
@@ -695,11 +722,16 @@ mod tests {
     #[test]
     fn dictionary_roundtrip() {
         let values: Vec<ColumnValue> = (0..50)
-            .map(|i| ColumnValue::Str(match i % 3 {
-                0 => "red",
-                1 => "green",
-                _ => "blue",
-            }.into()))
+            .map(|i| {
+                ColumnValue::Str(
+                    match i % 3 {
+                        0 => "red",
+                        1 => "green",
+                        _ => "blue",
+                    }
+                    .into(),
+                )
+            })
             .collect();
         let encoded = encode_column(&values);
         let decoded = decode_column(&encoded).unwrap();

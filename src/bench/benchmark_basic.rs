@@ -8,8 +8,8 @@ use std::time::Instant;
 use pks_db::storage::{
     bloom::FieldBloomFilters,
     columnar_store::{ColumnBlock, ColumnValue},
-    pax_compress::{compress_column, decompress_column, serialize_column, CompressConfig},
     pax_backend::wal_codec::{PaxWalEntry, PaxWalOp},
+    pax_compress::{CompressConfig, compress_column, decompress_column, serialize_column},
     wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType},
 };
 
@@ -45,13 +45,20 @@ impl BenchSuite {
         for r in &self.data {
             block.push(ColumnValue::I64(r.age));
         }
-        self.record("ColumnBlock write 1M I64 (push)", start, n, "Plain encoding");
+        self.record(
+            "ColumnBlock write 1M I64 (push)",
+            start,
+            n,
+            "Plain encoding",
+        );
 
         let start = Instant::now();
         let count = block.row_count;
         self.record(
             "ColumnBlock read 1M I64 (row_count)",
-            start, count, &format!("rows={}", count),
+            start,
+            count,
+            &format!("rows={}", count),
         );
 
         let start = Instant::now();
@@ -59,11 +66,21 @@ impl BenchSuite {
         for r in &self.data {
             name_block.push(ColumnValue::Str(r.name.clone()));
         }
-        self.record("ColumnBlock write 1M String (push)", start, n, "Plain encoding");
+        self.record(
+            "ColumnBlock write 1M String (push)",
+            start,
+            n,
+            "Plain encoding",
+        );
 
         let start = Instant::now();
         block.compute_zone_map();
-        self.record("ZoneMap compute (1M I64)", start, 1, "min/max/null_count/distinct");
+        self.record(
+            "ZoneMap compute (1M I64)",
+            start,
+            1,
+            "min/max/null_count/distinct",
+        );
     }
 }
 
@@ -82,7 +99,9 @@ impl BenchSuite {
         let start = Instant::now();
         let serialized = serialize_column(&block);
         self.record(
-            "Serialize column (1M I64)", start, self.data.len(),
+            "Serialize column (1M I64)",
+            start,
+            self.data.len(),
             &format!("{} bytes", serialized.len()),
         );
 
@@ -105,7 +124,12 @@ impl BenchSuite {
                 Ok(vals) => format!("values={}", vals.len()),
                 Err(e) => format!("error: {}", e),
             };
-            self.record("LZ4 decompress (1M I64)", start, self.data.len(), &decomp_info);
+            self.record(
+                "LZ4 decompress (1M I64)",
+                start,
+                self.data.len(),
+                &decomp_info,
+            );
         }
     }
 }
@@ -119,13 +143,23 @@ impl BenchSuite {
         println!("\n[4/10] Bloom Filter...");
         let mut bloom = FieldBloomFilters::new();
 
-        let sample: Vec<&str> = self.data.iter().take(100_000).map(|r| r.city.as_str()).collect();
+        let sample: Vec<&str> = self
+            .data
+            .iter()
+            .take(100_000)
+            .map(|r| r.city.as_str())
+            .collect();
 
         let start = Instant::now();
         for city in &sample {
             bloom.insert("city", city, 1_000_000);
         }
-        self.record("Bloom insert (100K strings)", start, sample.len(), "city field");
+        self.record(
+            "Bloom insert (100K strings)",
+            start,
+            sample.len(),
+            "city field",
+        );
 
         let start = Instant::now();
         let mut hits = 0;
@@ -134,7 +168,12 @@ impl BenchSuite {
                 hits += 1;
             }
         }
-        self.record("Bloom query (100K lookups)", start, 100_000, &format!("hits={}", hits));
+        self.record(
+            "Bloom query (100K lookups)",
+            start,
+            100_000,
+            &format!("hits={}", hits),
+        );
 
         let start = Instant::now();
         let mut false_pos = 0;
@@ -145,7 +184,9 @@ impl BenchSuite {
         }
         let fp_rate = false_pos as f64 / 100_000.0;
         self.record(
-            "Bloom false positive check (100K)", start, 100_000,
+            "Bloom false positive check (100K)",
+            start,
+            100_000,
             &format!("FPR={:.4}% false_pos={}", fp_rate * 100.0, false_pos),
         );
     }
@@ -168,18 +209,32 @@ impl BenchSuite {
         for i in 0..n {
             let mut fields = HashMap::new();
             fields.insert("age".to_string(), serde_json::json!(i % 100));
-            fields.insert("city".to_string(), serde_json::json!(format!("city_{}", i % 1000)));
+            fields.insert(
+                "city".to_string(),
+                serde_json::json!(format!("city_{}", i % 1000)),
+            );
             let entry = PaxWalEntry {
                 table: "bench_table".to_string(),
                 key: i as i64,
                 op: PaxWalOp::Insert(fields),
             };
             wal.write(WalEntry::new(
-                WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert,
-                "bench_table".to_string(), i as i64, entry.encode(),
-            )).unwrap();
+                WalLsn(0),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "bench_table".to_string(),
+                i as i64,
+                entry.encode(),
+            ))
+            .unwrap();
         }
-        self.record("WAL append (100K ops)", start, n, "serde_json serialization");
+        self.record(
+            "WAL append (100K ops)",
+            start,
+            n,
+            "serde_json serialization",
+        );
         drop(wal);
     }
 }

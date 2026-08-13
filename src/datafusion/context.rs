@@ -622,18 +622,16 @@ impl PksSessionContext {
         new_kind: ExternalSourceKind,
     ) -> datafusion::common::Result<()> {
         // 1. 读取旧 meta，提取本地化状态（克隆出数据避免持有锁引用）
-        let old_localization = self
-            .get_foreign_table_meta(source_id)
-            .and_then(|h| {
-                let guard = h.read().ok()?;
-                Some(LocalizationState {
-                    localized: guard.localized,
-                    rows_copied: guard.rows_copied,
-                    row_count: guard.row_count,
-                    last_query_at: guard.last_query_at.clone(),
-                    last_copy_at: guard.last_copy_at.clone(),
-                })
-            });
+        let old_localization = self.get_foreign_table_meta(source_id).and_then(|h| {
+            let guard = h.read().ok()?;
+            Some(LocalizationState {
+                localized: guard.localized,
+                rows_copied: guard.rows_copied,
+                row_count: guard.row_count,
+                last_query_at: guard.last_query_at.clone(),
+                last_copy_at: guard.last_copy_at.clone(),
+            })
+        });
 
         // 2. 注销旧的（从 catalog + DashMap 移除）
         let _ = self.unregister_external(source_id);
@@ -688,51 +686,44 @@ impl PksSessionContext {
     /// - DB 类型：尝试构建连接池（5s 超时），验证可达性
     ///
     /// 返回 `(ok, message)`：成功时 message 含连接信息，失败时含具体错误。
-    pub async fn test_external_connection(
-        &self,
-        kind: &ExternalSourceKind,
-    ) -> (bool, String) {
+    pub async fn test_external_connection(&self, kind: &ExternalSourceKind) -> (bool, String) {
         match kind {
             ExternalSourceKind::Csv { path }
             | ExternalSourceKind::Parquet { path }
             | ExternalSourceKind::Json { path }
-            | ExternalSourceKind::Arrow { path } => {
-                match std::fs::metadata(path) {
-                    Ok(m) => {
-                        let size = m.len();
-                        let type_name = match kind {
-                            ExternalSourceKind::Csv { .. } => "CSV",
-                            ExternalSourceKind::Parquet { .. } => "Parquet",
-                            ExternalSourceKind::Json { .. } => "JSON",
-                            _ => "Arrow",
-                        };
-                        (true, format!("{} 文件存在（{} 字节）", type_name, size))
-                    }
-                    Err(e) => (false, format!("文件不可达: {e}")),
+            | ExternalSourceKind::Arrow { path } => match std::fs::metadata(path) {
+                Ok(m) => {
+                    let size = m.len();
+                    let type_name = match kind {
+                        ExternalSourceKind::Csv { .. } => "CSV",
+                        ExternalSourceKind::Parquet { .. } => "Parquet",
+                        ExternalSourceKind::Json { .. } => "JSON",
+                        _ => "Arrow",
+                    };
+                    (true, format!("{} 文件存在（{} 字节）", type_name, size))
                 }
-            }
+                Err(e) => (false, format!("文件不可达: {e}")),
+            },
             ExternalSourceKind::Sqlite { path, .. } => match std::fs::metadata(path) {
                 Ok(_) => (true, "SQLite 文件存在".to_string()),
                 Err(e) => (false, format!("SQLite 文件不可达: {e}")),
             },
             #[cfg(feature = "datafusion-integration")]
-            ExternalSourceKind::Postgres { conn_str, table, .. } => {
-                test_postgres_connection(conn_str, table).await
-            }
+            ExternalSourceKind::Postgres {
+                conn_str, table, ..
+            } => test_postgres_connection(conn_str, table).await,
             #[cfg(feature = "datafusion-integration")]
-            ExternalSourceKind::MySql { conn_str, table, .. } => {
-                test_mysql_connection(conn_str, table).await
-            }
+            ExternalSourceKind::MySql {
+                conn_str, table, ..
+            } => test_mysql_connection(conn_str, table).await,
             #[cfg(feature = "datafusion-integration")]
-            ExternalSourceKind::Generic { conn_str, table } => {
-                (
-                    false,
-                    format!(
-                        "Generic 类型暂不支持连接测试，请改用 PostgreSQL/MySQL 协议（conn_str={}, table={}）",
-                        conn_str, table
-                    ),
-                )
-            }
+            ExternalSourceKind::Generic { conn_str, table } => (
+                false,
+                format!(
+                    "Generic 类型暂不支持连接测试，请改用 PostgreSQL/MySQL 协议（conn_str={}, table={}）",
+                    conn_str, table
+                ),
+            ),
             #[cfg(not(feature = "datafusion-integration"))]
             _ => (
                 false,

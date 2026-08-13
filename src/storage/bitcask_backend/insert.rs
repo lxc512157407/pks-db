@@ -39,25 +39,35 @@ fn estimate_record_size_from_schema(
 /// 估算单个字段值的序列化字节数（V2 紧凑格式）
 fn field_type_value_size(ft: &FieldType) -> usize {
     match ft {
-        FieldType::I64 | FieldType::F64 | FieldType::Timestamp | FieldType::Date | FieldType::Serial => 1 + 8,
+        FieldType::I64
+        | FieldType::F64
+        | FieldType::Timestamp
+        | FieldType::Date
+        | FieldType::Serial => 1 + 8,
         FieldType::Bool => 1 + 1,
         FieldType::Uuid => 1 + 16,
-        FieldType::Decimal { .. } => 1 + 16,  // tag + i128
+        FieldType::Decimal { .. } => 1 + 16, // tag + i128
         // 变长类型：tag + u32 len + 平均数据
-        FieldType::String => 1 + 4 + 24,      // 平均 24B（name/email/phone 等）
+        FieldType::String => 1 + 4 + 24, // 平均 24B（name/email/phone 等）
         FieldType::Bytes => 1 + 4 + 32,
         FieldType::Json => 1 + 4 + 64,
         FieldType::Enum { values } => {
             let avg = values.iter().map(|v| v.len()).next().unwrap_or(8);
             1 + 4 + avg
         }
-        FieldType::Array { element_type, length } => {
+        FieldType::Array {
+            element_type,
+            length,
+        } => {
             let elem = field_type_value_size(element_type);
             let count = length.unwrap_or(8);
             1 + 4 + elem * count
         }
         FieldType::Struct { fields } => {
-            let inner: usize = fields.iter().map(|f| field_type_value_size(&f.field_type)).sum();
+            let inner: usize = fields
+                .iter()
+                .map(|f| field_type_value_size(&f.field_type))
+                .sum();
             1 + inner
         }
     }
@@ -212,12 +222,8 @@ impl BitcaskBackend {
                 from_schema
             } else if !rows.is_empty() {
                 let field_names = get_field_names(table, &self.entity_graph_arc());
-                let sample = serialize_values_safe(
-                    rows[0].0,
-                    &field_names,
-                    rows[0].1,
-                    schema_available,
-                );
+                let sample =
+                    serialize_values_safe(rows[0].0, &field_names, rows[0].1, schema_available);
                 sample.len() + 8
             } else {
                 128
@@ -346,11 +352,7 @@ impl BitcaskBackend {
     }
 
     /// 直接批量写入 Row（全量替换，PUT 语义）
-    pub(crate) fn replace_many_rows_impl(
-        &self,
-        table: &str,
-        rows: &[(i64, Row)],
-    ) -> PksResult<()> {
+    pub(crate) fn replace_many_rows_impl(&self, table: &str, rows: &[(i64, Row)]) -> PksResult<()> {
         self.replace_many_rows_with_txn_impl(table, rows, None)
     }
 
@@ -429,12 +431,8 @@ impl BitcaskBackend {
             if from_schema > 0 {
                 from_schema
             } else if !rows.is_empty() {
-                let sample = serialize_values_safe(
-                    rows[0].0,
-                    &field_names,
-                    rows[0].1,
-                    schema_available,
-                );
+                let sample =
+                    serialize_values_safe(rows[0].0, &field_names, rows[0].1, schema_available);
                 sample.len() + 8
             } else {
                 128

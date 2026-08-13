@@ -5,8 +5,8 @@
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
 //! 禁止注水测试 - 每个测试都有明确的功能验证目标
 
-use crate::config::{PksConfig, BitcaskConfig};
 use crate::config::env_override::EnvReader;
+use crate::config::{BitcaskConfig, PksConfig};
 use std::collections::HashMap;
 
 /// 模拟环境变量读取器（测试用，避免污染真实环境变量）

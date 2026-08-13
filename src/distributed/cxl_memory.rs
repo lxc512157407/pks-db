@@ -97,7 +97,6 @@ pub struct CxlMemoryPool {
 impl CxlMemoryPool {
     /// 创建 CXL 内存池
     pub fn new(config: CxlPoolConfig) -> Self {
-        
         Self {
             config: config.clone(),
             blocks: RwLock::new(HashMap::new()),
@@ -116,8 +115,7 @@ impl CxlMemoryPool {
     ///
     /// 返回 `CxlRegionId`，调用方通过该 ID 读写内存。
     pub fn allocate(&self, size: usize, tenant: u64) -> Option<CxlRegionId> {
-        let aligned = size.div_ceil(self.config.block_size)
-            * self.config.block_size;
+        let aligned = size.div_ceil(self.config.block_size) * self.config.block_size;
         // 🔴-18.78 修复：全局锁序约定——blocks 在 free_list 之前获取。
         // 原实现 free_list→blocks（L121→L132），free() 是 blocks→free_list（L147→L152），
         // 形成 AB-BA 死锁。现与 free() 一致：先 blocks 后 free_list。
@@ -125,7 +123,10 @@ impl CxlMemoryPool {
         let mut free = self.free_list.write();
         for (i, (offset, free_size)) in free.iter_mut().enumerate() {
             if *free_size >= aligned {
-                let block_id = CxlRegionId(self.next_block_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+                let block_id = CxlRegionId(
+                    self.next_block_id
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                );
                 let block = CxlBlock {
                     block_id,
                     offset: *offset,
@@ -139,7 +140,8 @@ impl CxlMemoryPool {
                 if *free_size == 0 {
                     free.remove(i);
                 }
-                self.used_bytes.fetch_add(aligned as u64, std::sync::atomic::Ordering::Relaxed);
+                self.used_bytes
+                    .fetch_add(aligned as u64, std::sync::atomic::Ordering::Relaxed);
                 return Some(block_id);
             }
         }
@@ -155,7 +157,8 @@ impl CxlMemoryPool {
         };
         let mut free = self.free_list.write();
         free.push((block.offset, block.size));
-        self.used_bytes.fetch_sub(block.size as u64, std::sync::atomic::Ordering::Relaxed);
+        self.used_bytes
+            .fetch_sub(block.size as u64, std::sync::atomic::Ordering::Relaxed);
         // 简单合并：按偏移排序（生产环境应做区间合并）
         free.sort_by_key(|(offset, _)| *offset);
         true
@@ -211,8 +214,8 @@ impl CxlMemoryPool {
 // RemoteMemoryBackend — 基于 CXL 内存池的 StorageBackend（骨架）
 // ────────────────────────────────────────────────────────────────────────────────
 
-use crate::storage::pks_backend::StorageBackend;
 use crate::error::PksResult;
+use crate::storage::pks_backend::StorageBackend;
 
 /// 基于 CXL 内存池的存储后端（骨架）
 ///
@@ -240,7 +243,9 @@ impl RemoteMemoryBackend {
     pub fn promote_to_cxl(&self, table: &str) -> PksResult<()> {
         // Phase 4 完整实现：扫描本地热数据 → 写入 CXL 内存池 → 更新映射
         tracing::info!(table = table, "promote_to_cxl（骨架：仅记录元数据）");
-        self.table_blocks.write().insert(table.to_string(), Vec::new());
+        self.table_blocks
+            .write()
+            .insert(table.to_string(), Vec::new());
         Ok(())
     }
 
@@ -264,28 +269,61 @@ impl StorageBackend for RemoteMemoryBackend {
     fn drop_table(&self, table: &str) -> PksResult<()> {
         self.inner.drop_table(table)
     }
-    fn insert_binary(&self, table: &str, key: i64, data: &[crate::storage::pks_backend::CompactValue]) -> PksResult<()> {
+    fn insert_binary(
+        &self,
+        table: &str,
+        key: i64,
+        data: &[crate::storage::pks_backend::CompactValue],
+    ) -> PksResult<()> {
         self.inner.insert_binary(table, key, data)
     }
-    fn insert_many_binary(&self, table: &str, rows: &[(i64, &[crate::storage::pks_backend::CompactValue])]) -> PksResult<()> {
+    fn insert_many_binary(
+        &self,
+        table: &str,
+        rows: &[(i64, &[crate::storage::pks_backend::CompactValue])],
+    ) -> PksResult<()> {
         self.inner.insert_many_binary(table, rows)
     }
-    fn replace_binary(&self, table: &str, key: i64, data: &[crate::storage::pks_backend::CompactValue]) -> PksResult<()> {
+    fn replace_binary(
+        &self,
+        table: &str,
+        key: i64,
+        data: &[crate::storage::pks_backend::CompactValue],
+    ) -> PksResult<()> {
         self.inner.replace_binary(table, key, data)
     }
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         self.inner.get_raw(table, key)
     }
-    fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<crate::storage::pks_backend::Row>>> {
+    fn get(
+        &self,
+        table: &str,
+        key: i64,
+    ) -> PksResult<Option<Arc<crate::storage::pks_backend::Row>>> {
         self.inner.get(table, key)
     }
-    fn update_binary(&self, table: &str, key: i64, data: &[crate::storage::pks_backend::CompactValue]) -> PksResult<()> {
+    fn update_binary(
+        &self,
+        table: &str,
+        key: i64,
+        data: &[crate::storage::pks_backend::CompactValue],
+    ) -> PksResult<()> {
         self.inner.update_binary(table, key, data)
     }
-    fn update(&self, table: &str, key: i64, values: std::collections::HashMap<String, serde_json::Value>) -> PksResult<()> {
+    fn update(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+    ) -> PksResult<()> {
         self.inner.update(table, key, values)
     }
-    fn update_atomic(&self, table: &str, key: i64, values: &std::collections::HashMap<String, serde_json::Value>) -> PksResult<()> {
+    fn update_atomic(
+        &self,
+        table: &str,
+        key: i64,
+        values: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> PksResult<()> {
         self.inner.update_atomic(table, key, values)
     }
     fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
@@ -297,13 +335,26 @@ impl StorageBackend for RemoteMemoryBackend {
     fn scan(&self, table: &str) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
         self.inner.scan(table)
     }
-    fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
+    fn scan_projected(
+        &self,
+        table: &str,
+        fields: &[String],
+    ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
         self.inner.scan_projected(table, fields)
     }
-    fn scan_filtered(&self, table: &str, filter: &std::collections::HashMap<String, serde_json::Value>) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
+    fn scan_filtered(
+        &self,
+        table: &str,
+        filter: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
         self.inner.scan_filtered(table, filter)
     }
-    fn scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
+    fn scan_range(
+        &self,
+        table: &str,
+        start: i64,
+        end: i64,
+    ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
         self.inner.scan_range(table, start, end)
     }
     fn count(&self, table: &str) -> PksResult<u64> {

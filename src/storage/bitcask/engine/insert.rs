@@ -1,7 +1,7 @@
 use super::error::EngineResult;
 use super::namespace::NamespaceRuntime;
 use crate::storage::bitcask::format;
-use crate::storage::bitcask::index::{thread_shard_index, ReplaceResult};
+use crate::storage::bitcask::index::{ReplaceResult, thread_shard_index};
 use std::sync::atomic::Ordering;
 
 // === 线程亲和性 region 分配器（shared-nothing 核心组件）===
@@ -200,7 +200,8 @@ impl super::PksEngine {
             let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
             if num_shards > 0 {
                 let shard = thread_shard_index(num_shards);
-                self.regions.append_batch_to_region(shard as u16, &payload_refs)?
+                self.regions
+                    .append_batch_to_region(shard as u16, &payload_refs)?
             } else {
                 self.regions.append_batch(&payload_refs)?
             }
@@ -236,8 +237,10 @@ impl super::PksEngine {
         }
 
         if !new_key_indices.is_empty() {
-            let keys_to_insert: Vec<Vec<u8>> =
-                new_key_indices.iter().map(|&i| pairs[i].0.clone()).collect();
+            let keys_to_insert: Vec<Vec<u8>> = new_key_indices
+                .iter()
+                .map(|&i| pairs[i].0.clone())
+                .collect();
             ns.live_keys.insert_batch(keys_to_insert);
             ns.record_count
                 .fetch_add(new_key_indices.len() as u64, Ordering::AcqRel);
@@ -305,7 +308,8 @@ impl super::PksEngine {
             let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
             if num_shards > 0 {
                 let shard = thread_shard_index(num_shards);
-                self.regions.append_batch_to_region(shard as u16, &payload_refs)?
+                self.regions
+                    .append_batch_to_region(shard as u16, &payload_refs)?
             } else {
                 self.regions.append_batch(&payload_refs)?
             }
@@ -340,7 +344,8 @@ impl super::PksEngine {
         if !new_keys.is_empty() {
             let key_count = new_keys.len();
             ns.live_keys.insert_batch(new_keys);
-            ns.record_count.fetch_add(key_count as u64, Ordering::AcqRel);
+            ns.record_count
+                .fetch_add(key_count as u64, Ordering::AcqRel);
         }
 
         // 刷新 DirectIndex

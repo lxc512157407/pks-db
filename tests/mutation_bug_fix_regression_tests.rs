@@ -196,7 +196,15 @@ fn regression_wal_oversized_table_name_no_panic() {
 
     // 构造超过 u16::MAX (65535) 字节的表名
     let huge_table = "A".repeat(70000);
-    let entry = WalEntry::new(WalLsn::new(1), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, huge_table, 1, b"data".to_vec());
+    let entry = WalEntry::new(
+        WalLsn::new(1),
+        TxnId::new(0),
+        WalLsn::new(0),
+        WalOpType::Insert,
+        huge_table,
+        1,
+        b"data".to_vec(),
+    );
 
     // write_async 不应 panic（write_record 内部拒绝并返回 false）
     let result = wal.write_async(entry);

@@ -42,8 +42,15 @@ fn test_insert_empty_value() {
     // 验证可以读取空值
     let get_result = engine.get("test_ns", key);
     assert!(get_result.is_ok(), "Get after insert should succeed");
-    assert!(get_result.as_ref().unwrap().is_some(), "Empty value key should exist");
-    assert_eq!(get_result.unwrap().unwrap().len(), 0, "Retrieved value should be empty");
+    assert!(
+        get_result.as_ref().unwrap().is_some(),
+        "Empty value key should exist"
+    );
+    assert_eq!(
+        get_result.unwrap().unwrap().len(),
+        0,
+        "Retrieved value should be empty"
+    );
 }
 
 #[test]
@@ -55,7 +62,10 @@ fn test_insert_both_empty() {
     let result = engine.insert("test_ns", &[], &[]);
 
     // Assert
-    assert!(result.is_ok(), "Empty key and value on valid ns should be accepted");
+    assert!(
+        result.is_ok(),
+        "Empty key and value on valid ns should be accepted"
+    );
 }
 
 // ==================== 键长度边界测试 ====================
@@ -75,7 +85,10 @@ fn test_insert_single_byte_key() {
 
     // 验证可以读取
     let get_result = engine.get("test_ns", key);
-    assert!(get_result.as_ref().unwrap().is_some(), "Single byte key should exist");
+    assert!(
+        get_result.as_ref().unwrap().is_some(),
+        "Single byte key should exist"
+    );
 }
 
 #[test]
@@ -93,7 +106,10 @@ fn test_insert_8_byte_key_direct_index() {
 
     // 验证可以读取
     let get_result = engine.get("test_ns", &key_bytes);
-    assert!(get_result.as_ref().unwrap().is_some(), "8-byte key should exist");
+    assert!(
+        get_result.as_ref().unwrap().is_some(),
+        "8-byte key should exist"
+    );
     assert_eq!(get_result.unwrap().unwrap(), value, "Value should match");
 }
 
@@ -112,7 +128,10 @@ fn test_insert_key_shorter_than_8_bytes() {
 
     // 验证可以读取
     let get_result = engine.get("test_ns", &short_key);
-    assert!(get_result.as_ref().unwrap().is_some(), "Short key should exist");
+    assert!(
+        get_result.as_ref().unwrap().is_some(),
+        "Short key should exist"
+    );
 }
 
 #[test]
@@ -130,7 +149,10 @@ fn test_insert_key_longer_than_8_bytes() {
 
     // 验证可以读取
     let get_result = engine.get("test_ns", &long_key);
-    assert!(get_result.as_ref().unwrap().is_some(), "Long key should exist");
+    assert!(
+        get_result.as_ref().unwrap().is_some(),
+        "Long key should exist"
+    );
 }
 
 #[test]
@@ -148,7 +170,10 @@ fn test_insert_very_long_key() {
 
     // 验证可以读取
     let get_result = engine.get("test_ns", &long_key);
-    assert!(get_result.as_ref().unwrap().is_some(), "Very long key should exist");
+    assert!(
+        get_result.as_ref().unwrap().is_some(),
+        "Very long key should exist"
+    );
 }
 
 #[test]
@@ -172,8 +197,11 @@ fn test_insert_maximum_key_boundary() {
         // 如果插入失败（超过限制），验证错误信息
         let err = insert_result.unwrap_err();
         let err_msg = err.to_string();
-        assert!(err_msg.contains("key too long") || err_msg.contains("exceeds"),
-                "Expected key size error, got: {}", err_msg);
+        assert!(
+            err_msg.contains("key too long") || err_msg.contains("exceeds"),
+            "Expected key size error, got: {}",
+            err_msg
+        );
     }
 }
 
@@ -188,11 +216,17 @@ fn test_insert_exceeds_maximum_key() {
     let result = engine.insert("test_ns", &too_large_key, &value);
 
     // Assert - 应该返回错误
-    assert!(result.is_err(), "Insert with key exceeding u16::MAX should fail");
+    assert!(
+        result.is_err(),
+        "Insert with key exceeding u16::MAX should fail"
+    );
     let err = result.unwrap_err();
     let err_msg = err.to_string();
-    assert!(err_msg.contains("key too long") || err_msg.contains("exceeds") || err_msg.contains("u16"),
-            "Expected key size error, got: {}", err_msg);
+    assert!(
+        err_msg.contains("key too long") || err_msg.contains("exceeds") || err_msg.contains("u16"),
+        "Expected key size error, got: {}",
+        err_msg
+    );
 }
 
 // ==================== 值大小边界测试 ====================
@@ -212,7 +246,10 @@ fn test_insert_single_byte_value() {
 
     // 验证可以读取
     let get_result = engine.get("test_ns", key);
-    assert!(get_result.as_ref().unwrap().is_some(), "Single byte value should exist");
+    assert!(
+        get_result.as_ref().unwrap().is_some(),
+        "Single byte value should exist"
+    );
     assert_eq!(get_result.unwrap().unwrap(), value, "Value should match");
 }
 
@@ -231,7 +268,11 @@ fn test_insert_small_value() {
 
     // 验证可以读取
     let get_result = engine.get("test_ns", key);
-    assert_eq!(get_result.unwrap().unwrap(), small_value, "Value should match");
+    assert_eq!(
+        get_result.unwrap().unwrap(),
+        small_value,
+        "Value should match"
+    );
 }
 
 #[test]
@@ -249,7 +290,11 @@ fn test_insert_medium_value() {
 
     // 验证可以读取
     let get_result = engine.get("test_ns", key);
-    assert_eq!(get_result.unwrap().unwrap(), medium_value, "Value should match");
+    assert_eq!(
+        get_result.unwrap().unwrap(),
+        medium_value,
+        "Value should match"
+    );
 }
 
 #[test]
@@ -267,7 +312,11 @@ fn test_insert_large_value() {
 
     // 验证可以读取
     let get_result = engine.get("test_ns", key);
-    assert_eq!(get_result.unwrap().unwrap(), large_value, "Value should match");
+    assert_eq!(
+        get_result.unwrap().unwrap(),
+        large_value,
+        "Value should match"
+    );
 }
 
 #[test]
@@ -285,7 +334,11 @@ fn test_insert_very_large_value() {
 
     // 验证可以读取
     let get_result = engine.get("test_ns", key);
-    assert_eq!(get_result.unwrap().unwrap(), very_large_value, "Value should match");
+    assert_eq!(
+        get_result.unwrap().unwrap(),
+        very_large_value,
+        "Value should match"
+    );
 }
 
 #[test]
@@ -299,13 +352,23 @@ fn test_insert_extremely_large_value() {
     let result = engine.insert("test_ns", key, &extremely_large_value);
 
     // Assert - 应该成功或优雅处理
-    assert!(result.is_ok(), "Insert extremely large value on valid ns should succeed");
+    assert!(
+        result.is_ok(),
+        "Insert extremely large value on valid ns should succeed"
+    );
 
     if result.is_ok() {
         // 如果插入成功，验证可以读取
         let get_result = engine.get("test_ns", key);
-        assert!(get_result.as_ref().unwrap().is_some(), "Extremely large value should exist");
-        assert_eq!(get_result.unwrap().unwrap(), extremely_large_value, "Value should match");
+        assert!(
+            get_result.as_ref().unwrap().is_some(),
+            "Extremely large value should exist"
+        );
+        assert_eq!(
+            get_result.unwrap().unwrap(),
+            extremely_large_value,
+            "Value should match"
+        );
     }
 }
 
@@ -320,12 +383,21 @@ fn test_insert_overwrite_existing_key() {
     let new_value = b"new_value";
 
     // 第一次插入
-    engine.insert("test_ns", key, old_value).expect("Failed to insert old value");
+    engine
+        .insert("test_ns", key, old_value)
+        .expect("Failed to insert old value");
 
     // 验证旧值
     let get_before = engine.get("test_ns", key);
-    assert!(get_before.as_ref().unwrap().is_some(), "Key should exist before overwrite");
-    assert_eq!(get_before.unwrap().unwrap(), old_value, "Should get old value");
+    assert!(
+        get_before.as_ref().unwrap().is_some(),
+        "Key should exist before overwrite"
+    );
+    assert_eq!(
+        get_before.unwrap().unwrap(),
+        old_value,
+        "Should get old value"
+    );
 
     // Act - 第二次插入（覆盖）
     let result = engine.insert("test_ns", key, new_value);
@@ -335,8 +407,15 @@ fn test_insert_overwrite_existing_key() {
 
     // 验证新值
     let get_after = engine.get("test_ns", key);
-    assert!(get_after.as_ref().unwrap().is_some(), "Key should exist after overwrite");
-    assert_eq!(get_after.unwrap().unwrap(), new_value, "Should get new value");
+    assert!(
+        get_after.as_ref().unwrap().is_some(),
+        "Key should exist after overwrite"
+    );
+    assert_eq!(
+        get_after.unwrap().unwrap(),
+        new_value,
+        "Should get new value"
+    );
 }
 
 #[test]
@@ -354,17 +433,31 @@ fn test_insert_multiple_overwrites() {
 
     // Act - 多次覆盖
     for (i, value) in values.iter().enumerate() {
-        engine.insert("test_ns", key, value).expect("Failed to insert");
+        engine
+            .insert("test_ns", key, value)
+            .expect("Failed to insert");
 
         // 验证当前值
         let get_result = engine.get("test_ns", key);
-        assert!(get_result.as_ref().unwrap().is_some(), "Key should exist after overwrite {}", i + 1);
-        assert_eq!(get_result.unwrap().unwrap(), *value, "Should get current value");
+        assert!(
+            get_result.as_ref().unwrap().is_some(),
+            "Key should exist after overwrite {}",
+            i + 1
+        );
+        assert_eq!(
+            get_result.unwrap().unwrap(),
+            *value,
+            "Should get current value"
+        );
     }
 
     // 最终验证
     let final_get = engine.get("test_ns", key);
-    assert_eq!(final_get.unwrap().unwrap(), values[4], "Should get last value");
+    assert_eq!(
+        final_get.unwrap().unwrap(),
+        values[4],
+        "Should get last value"
+    );
 }
 
 // ==================== 命名空间隔离测试 ====================
@@ -373,8 +466,12 @@ fn test_insert_multiple_overwrites() {
 fn test_insert_namespace_isolation() {
     // Arrange
     let engine = PksEngine::open_memory().expect("Failed to open memory engine");
-    engine.create_namespace("table1").expect("Failed to create namespace1");
-    engine.create_namespace("table2").expect("Failed to create namespace2");
+    engine
+        .create_namespace("table1")
+        .expect("Failed to create namespace1");
+    engine
+        .create_namespace("table2")
+        .expect("Failed to create namespace2");
 
     let key = b"same_key";
     let value1 = b"value_in_table1";
@@ -385,17 +482,34 @@ fn test_insert_namespace_isolation() {
     let result2 = engine.insert("table2", key, value2);
 
     // Assert
-    assert!(result1.is_ok() && result2.is_ok(), "Both inserts should succeed");
+    assert!(
+        result1.is_ok() && result2.is_ok(),
+        "Both inserts should succeed"
+    );
 
     // 验证table1中的值
     let get_table1 = engine.get("table1", key);
-    assert!(get_table1.as_ref().unwrap().is_some(), "Key should exist in table1");
-    assert_eq!(get_table1.unwrap().unwrap(), value1, "Should get value from table1");
+    assert!(
+        get_table1.as_ref().unwrap().is_some(),
+        "Key should exist in table1"
+    );
+    assert_eq!(
+        get_table1.unwrap().unwrap(),
+        value1,
+        "Should get value from table1"
+    );
 
     // 验证table2中的值
     let get_table2 = engine.get("table2", key);
-    assert!(get_table2.as_ref().unwrap().is_some(), "Key should exist in table2");
-    assert_eq!(get_table2.unwrap().unwrap(), value2, "Should get value from table2");
+    assert!(
+        get_table2.as_ref().unwrap().is_some(),
+        "Key should exist in table2"
+    );
+    assert_eq!(
+        get_table2.unwrap().unwrap(),
+        value2,
+        "Should get value from table2"
+    );
 }
 
 #[test]
@@ -407,7 +521,10 @@ fn test_insert_into_nonexistent_namespace() {
     let result = engine.insert("nonexistent_namespace", b"some_key", b"some_value");
 
     // Assert - 应该返回错误或自动创建命名空间
-    assert!(result.is_err(), "Insert into nonexistent namespace should return NamespaceNotFound error");
+    assert!(
+        result.is_err(),
+        "Insert into nonexistent namespace should return NamespaceNotFound error"
+    );
 }
 
 // ==================== 并发插入测试 ====================
@@ -418,20 +535,27 @@ fn test_concurrent_insert_different_keys() {
     let engine = setup_test_engine();
 
     // Act - 并发插入不同键
-    let handles: Vec<_> = (1u8..=10).map(|i| {
-        let key = vec![i; 8];
-        let value = vec![i; 8];
-        std::thread::spawn(move || {
-            let new_engine = PksEngine::open_memory().expect("Failed to create engine");
-            new_engine.create_namespace("test_ns").expect("Failed to create ns");
-            new_engine.insert("test_ns", &key, &value)
+    let handles: Vec<_> = (1u8..=10)
+        .map(|i| {
+            let key = vec![i; 8];
+            let value = vec![i; 8];
+            std::thread::spawn(move || {
+                let new_engine = PksEngine::open_memory().expect("Failed to create engine");
+                new_engine
+                    .create_namespace("test_ns")
+                    .expect("Failed to create ns");
+                new_engine.insert("test_ns", &key, &value)
+            })
         })
-    }).collect();
+        .collect();
 
     // Assert - 所有插入都应该成功
     for handle in handles {
         let result = handle.join().unwrap();
-        assert!(result.is_ok(), "Concurrent insert on valid ns should succeed");
+        assert!(
+            result.is_ok(),
+            "Concurrent insert on valid ns should succeed"
+        );
     }
 }
 
@@ -445,7 +569,9 @@ fn test_concurrent_insert_same_key() {
         let key = key.to_vec();
         std::thread::spawn(move || {
             let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
+            engine
+                .create_namespace("test_ns")
+                .expect("Failed to create ns");
             engine.insert("test_ns", &key, b"value1")
         })
     };
@@ -454,7 +580,9 @@ fn test_concurrent_insert_same_key() {
         let key = key.to_vec();
         std::thread::spawn(move || {
             let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
+            engine
+                .create_namespace("test_ns")
+                .expect("Failed to create ns");
             engine.insert("test_ns", &key, b"value2")
         })
     };
@@ -463,7 +591,10 @@ fn test_concurrent_insert_same_key() {
     let result2 = handle2.join().unwrap();
 
     // Assert - 两个插入都应该成功（各自的引擎实例）
-    assert!(result1.is_ok() && result2.is_ok(), "Both concurrent inserts should succeed");
+    assert!(
+        result1.is_ok() && result2.is_ok(),
+        "Both concurrent inserts should succeed"
+    );
 }
 
 // ==================== 二进制数据和特殊字符测试 ====================
@@ -483,8 +614,15 @@ fn test_insert_binary_data_all_bytes() {
 
     // 验证可以读取且数据完整
     let get_result = engine.get("test_ns", key);
-    assert!(get_result.as_ref().unwrap().is_some(), "Binary data key should exist");
-    assert_eq!(get_result.unwrap().unwrap(), binary_value, "Binary data should match exactly");
+    assert!(
+        get_result.as_ref().unwrap().is_some(),
+        "Binary data key should exist"
+    );
+    assert_eq!(
+        get_result.unwrap().unwrap(),
+        binary_value,
+        "Binary data should match exactly"
+    );
 }
 
 #[test]
@@ -498,12 +636,18 @@ fn test_insert_with_null_bytes_in_key() {
     let result = engine.insert("test_ns", key_with_null, value);
 
     // Assert
-    assert!(result.is_ok(), "Key with null bytes on valid ns should be accepted");
+    assert!(
+        result.is_ok(),
+        "Key with null bytes on valid ns should be accepted"
+    );
 
     if result.is_ok() {
         // 验证可以读取
         let get_result = engine.get("test_ns", key_with_null);
-        assert!(get_result.as_ref().unwrap().is_some(), "Key with null bytes should exist");
+        assert!(
+            get_result.as_ref().unwrap().is_some(),
+            "Key with null bytes should exist"
+        );
     }
 }
 
@@ -518,12 +662,19 @@ fn test_insert_with_null_bytes_in_value() {
     let result = engine.insert("test_ns", key, value_with_null);
 
     // Assert
-    assert!(result.is_ok(), "Insert value with null bytes should succeed");
+    assert!(
+        result.is_ok(),
+        "Insert value with null bytes should succeed"
+    );
 
     // 验证可以读取且数据完整
     let get_result = engine.get("test_ns", key);
     assert!(get_result.as_ref().unwrap().is_some(), "Key should exist");
-    assert_eq!(get_result.unwrap().unwrap(), value_with_null, "Value with null bytes should match");
+    assert_eq!(
+        get_result.unwrap().unwrap(),
+        value_with_null,
+        "Value with null bytes should match"
+    );
 }
 
 #[test]
@@ -542,7 +693,10 @@ fn test_insert_unicode_key() {
     if result.is_ok() {
         // 验证可以读取
         let get_result = engine.get("test_ns", unicode_key.as_bytes());
-        assert!(get_result.as_ref().unwrap().is_some(), "Unicode key should exist");
+        assert!(
+            get_result.as_ref().unwrap().is_some(),
+            "Unicode key should exist"
+        );
     }
 }
 
@@ -562,7 +716,11 @@ fn test_insert_unicode_value() {
     // 验证可以读取且数据完整
     let get_result = engine.get("test_ns", key);
     assert!(get_result.as_ref().unwrap().is_some(), "Key should exist");
-    assert_eq!(get_result.unwrap().unwrap(), unicode_value.as_bytes(), "Unicode value should match");
+    assert_eq!(
+        get_result.unwrap().unwrap(),
+        unicode_value.as_bytes(),
+        "Unicode value should match"
+    );
 }
 
 // ==================== 性能测试 ====================
@@ -578,17 +736,26 @@ fn test_insert_performance_with_many_keys() {
     for i in 0u64..1000 {
         let key = i.to_le_bytes();
         keys.push(key);
-        engine.insert("test_ns", &key, &vec![i as u8; 8]).expect("Insert failed");
+        engine
+            .insert("test_ns", &key, &vec![i as u8; 8])
+            .expect("Insert failed");
     }
     let duration = start.elapsed();
 
     // Assert - 性能应该在合理范围内（1000次插入 < 10秒）
-    assert!(duration.as_secs() < 10, "Inserting 1000 keys should take less than 10 seconds, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 10,
+        "Inserting 1000 keys should take less than 10 seconds, took {:?}",
+        duration
+    );
 
     // 验证所有键都已插入
     for key in &keys {
         let get_result = engine.get("test_ns", key);
-        assert!(get_result.as_ref().unwrap().is_some(), "Key should be inserted");
+        assert!(
+            get_result.as_ref().unwrap().is_some(),
+            "Key should be inserted"
+        );
     }
 }
 
@@ -602,10 +769,16 @@ fn test_insert_performance_with_large_values() {
     for i in 0u8..10 {
         let key = [i; 8];
         let large_value = vec![i; 102400]; // 100KB
-        engine.insert("test_ns", &key, &large_value).expect("Insert failed");
+        engine
+            .insert("test_ns", &key, &large_value)
+            .expect("Insert failed");
     }
     let duration = start.elapsed();
 
     // Assert - 性能应该在合理范围内（10个大值插入 < 5秒）
-    assert!(duration.as_secs() < 5, "Inserting 10 large values should take less than 5 seconds, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 5,
+        "Inserting 10 large values should take less than 5 seconds, took {:?}",
+        duration
+    );
 }

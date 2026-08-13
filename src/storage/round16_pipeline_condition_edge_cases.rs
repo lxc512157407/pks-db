@@ -1,7 +1,7 @@
 //! Pipeline 条件评估边界测试 - 寻找更多 bug
 
-use std::collections::HashMap;
 use serde_json::json;
+use std::collections::HashMap;
 
 use crate::storage::pipeline_condition::WhenCondition;
 
@@ -18,11 +18,14 @@ fn test_isempty_nan_handling() {
     // NaN 被序列化为 null
     ctx.insert("step1".to_string(), json!({"score": std::f64::NAN}));
 
-    let cond = WhenCondition::Cond(serde_json::from_value(json!({
-        "step": "step1",
-        "field": "score",
-        "operator": "isEmpty"
-    })).unwrap());
+    let cond = WhenCondition::Cond(
+        serde_json::from_value(json!({
+            "step": "step1",
+            "field": "score",
+            "operator": "isEmpty"
+        }))
+        .unwrap(),
+    );
 
     let result = cond.evaluate(&ctx);
 
@@ -41,11 +44,14 @@ fn bug_isempty_negative_number() {
     let mut ctx = HashMap::new();
     ctx.insert("step1".to_string(), json!({"count": -1}));
 
-    let cond = WhenCondition::Cond(serde_json::from_value(json!({
-        "step": "step1",
-        "field": "count",
-        "operator": "isEmpty"
-    })).unwrap());
+    let cond = WhenCondition::Cond(
+        serde_json::from_value(json!({
+            "step": "step1",
+            "field": "count",
+            "operator": "isEmpty"
+        }))
+        .unwrap(),
+    );
 
     let result = cond.evaluate(&ctx);
 
@@ -63,11 +69,14 @@ fn bug_isempty_float_zero() {
     let mut ctx = HashMap::new();
     ctx.insert("step1".to_string(), json!({"score": 0.0}));
 
-    let cond = WhenCondition::Cond(serde_json::from_value(json!({
-        "step": "step1",
-        "field": "score",
-        "operator": "isEmpty"
-    })).unwrap());
+    let cond = WhenCondition::Cond(
+        serde_json::from_value(json!({
+            "step": "step1",
+            "field": "score",
+            "operator": "isEmpty"
+        }))
+        .unwrap(),
+    );
 
     let result = cond.evaluate(&ctx);
 
@@ -83,14 +92,20 @@ fn bug_isempty_float_zero() {
 #[test]
 fn bug_contains_array_not_supported() {
     let mut ctx = HashMap::new();
-    ctx.insert("step1".to_string(), json!({"tags": ["rust", "python", "go"]}));
+    ctx.insert(
+        "step1".to_string(),
+        json!({"tags": ["rust", "python", "go"]}),
+    );
 
-    let cond = WhenCondition::Cond(serde_json::from_value(json!({
-        "step": "step1",
-        "field": "tags",
-        "operator": "contains",
-        "value": "rust"
-    })).unwrap());
+    let cond = WhenCondition::Cond(
+        serde_json::from_value(json!({
+            "step": "step1",
+            "field": "tags",
+            "operator": "contains",
+            "value": "rust"
+        }))
+        .unwrap(),
+    );
 
     let result = cond.evaluate(&ctx);
 
@@ -110,12 +125,15 @@ fn bug_not_equals_null_handling() {
     let mut ctx = HashMap::new();
     ctx.insert("step1".to_string(), json!({"name": "alice"}));
 
-    let cond = WhenCondition::Cond(serde_json::from_value(json!({
-        "step": "step1",
-        "field": "nonexistent",
-        "operator": "notEquals",
-        "value": "test"
-    })).unwrap());
+    let cond = WhenCondition::Cond(
+        serde_json::from_value(json!({
+            "step": "step1",
+            "field": "nonexistent",
+            "operator": "notEquals",
+            "value": "test"
+        }))
+        .unwrap(),
+    );
 
     let result = cond.evaluate(&ctx);
 
@@ -137,12 +155,15 @@ fn bug_equals_null_value() {
     let mut ctx = HashMap::new();
     ctx.insert("step1".to_string(), json!({"value": null}));
 
-    let cond = WhenCondition::Cond(serde_json::from_value(json!({
-        "step": "step1",
-        "field": "value",
-        "operator": "equals",
-        "value": null
-    })).unwrap());
+    let cond = WhenCondition::Cond(
+        serde_json::from_value(json!({
+            "step": "step1",
+            "field": "value",
+            "operator": "equals",
+            "value": null
+        }))
+        .unwrap(),
+    );
 
     let result = cond.evaluate(&ctx);
 
@@ -164,12 +185,15 @@ fn bug_resolve_field_nested() {
     let mut ctx = HashMap::new();
     ctx.insert("step1".to_string(), json!({"data": {"name": "alice"}}));
 
-    let cond = WhenCondition::Cond(serde_json::from_value(json!({
-        "step": "step1",
-        "field": "data.name",
-        "operator": "equals",
-        "value": "alice"
-    })).unwrap());
+    let cond = WhenCondition::Cond(
+        serde_json::from_value(json!({
+            "step": "step1",
+            "field": "data.name",
+            "operator": "equals",
+            "value": "alice"
+        }))
+        .unwrap(),
+    );
 
     let result = cond.evaluate(&ctx);
 

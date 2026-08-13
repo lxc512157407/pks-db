@@ -12,8 +12,8 @@ use std::collections::HashMap;
 
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::{FieldDef, FieldType};
-use pks_db::storage::pks_backend::StorageBackend;
 use pks_db::storage::pax_backend::PaxBackend;
+use pks_db::storage::pks_backend::StorageBackend;
 use serde_json::json;
 
 /// 辅助：构造测试用 PaxBackend（带 WAL）+ 建表
@@ -79,9 +79,7 @@ fn test_pitr_scan_as_of_returns_old_state() {
     .expect("update");
 
     // PITR 回放到 insert 的 LSN：只含 insert，不含 update → age=30
-    let rows = pax
-        .pitr_scan_as_of("users", lsn_insert)
-        .expect("pitr");
+    let rows = pax.pitr_scan_as_of("users", lsn_insert).expect("pitr");
     assert_eq!(rows.len(), 1, "应返回 1 行");
     let row = &rows[0];
     let age = row.get("age").expect("age 字段存在");
@@ -122,11 +120,7 @@ fn test_pitr_scan_as_of_excludes_future_deletes() {
     let rows = pax
         .pitr_scan_as_of("products", lsn_last_insert)
         .expect("pitr");
-    assert_eq!(
-        rows.len(),
-        3,
-        "AS OF 删除前应看到 3 行（key=2 尚未删除）"
-    );
+    assert_eq!(rows.len(), 3, "AS OF 删除前应看到 3 行（key=2 尚未删除）");
 
     // 当前态应只有 2 行
     let current = pax.scan("products").expect("scan");

@@ -102,9 +102,7 @@ impl WarmBlock {
                 raw_columns.push(None);
             } else {
                 // 压缩比不够，保留原始数据（从 TypedColumn 解包为 Vec<ColumnValue>）
-                let raw: Vec<ColumnValue> = (0..col.row_count)
-                    .filter_map(|i| col.get(i))
-                    .collect();
+                let raw: Vec<ColumnValue> = (0..col.row_count).filter_map(|i| col.get(i)).collect();
                 compressed_size += raw.len() * 12; // 粗估
                 compressed_columns.push(None);
                 raw_columns.push(Some(raw));

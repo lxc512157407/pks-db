@@ -44,10 +44,9 @@ impl DsqpExecutor {
             // 修复双图漂移：从 KgManager 获取共享 KG Arc，
             // 注入 GraphRagEngine::with_shared_kg() → 两个引擎共享同一份图数据
             let shared_kg = {
-                let mut kg = self
-                    .kg_graphs()
-                    .write()
-                    .map_err(|e| crate::error::PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
+                let mut kg = self.kg_graphs().write().map_err(|e| {
+                    crate::error::PksError::Internal(format!("获取知识图谱锁失败: {}", e))
+                })?;
                 kg.shared_arc(&req.table)
             };
 

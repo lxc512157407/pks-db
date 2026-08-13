@@ -70,8 +70,6 @@ pub fn simd_cmp_i64(v: i64, target: i64, cmp: SimdCmp) -> bool {
 /// x86_64 SIMD 实现：AVX2 优先（一次 4 个 i64），回退 SSE2（一次 2 个）
 #[cfg(target_arch = "x86_64")]
 fn simd_filter_i64_slice(slice: &[i64], target: i64, cmp: SimdCmp) -> Vec<usize> {
-    
-
     let _len = slice.len();
     let mut matches = Vec::new();
 
@@ -87,12 +85,7 @@ fn simd_filter_i64_slice(slice: &[i64], target: i64, cmp: SimdCmp) -> Vec<usize>
 /// AVX2 实现：一次处理 4 个 i64
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_op_in_unsafe_fn)]
-unsafe fn simd_filter_i64_avx2(
-    slice: &[i64],
-    target: i64,
-    cmp: SimdCmp,
-    matches: &mut Vec<usize>,
-) {
+unsafe fn simd_filter_i64_avx2(slice: &[i64], target: i64, cmp: SimdCmp, matches: &mut Vec<usize>) {
     use std::arch::x86_64::*;
 
     let len = slice.len();
@@ -121,12 +114,7 @@ unsafe fn simd_filter_i64_avx2(
 /// SSE2 实现：一次处理 2 个 i64
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_op_in_unsafe_fn)]
-unsafe fn simd_filter_i64_sse2(
-    slice: &[i64],
-    target: i64,
-    cmp: SimdCmp,
-    matches: &mut Vec<usize>,
-) {
+unsafe fn simd_filter_i64_sse2(slice: &[i64], target: i64, cmp: SimdCmp, matches: &mut Vec<usize>) {
     use std::arch::x86_64::*;
 
     let len = slice.len();
@@ -157,69 +145,93 @@ unsafe fn simd_filter_i64_sse2(
 /// AVX2 比较掩码：返回低 4 位为 lane mask（bit i = lane i 命中）
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn simd_cmp_mask_avx2(vals: std::arch::x86_64::__m256i, target: std::arch::x86_64::__m256i, cmp: SimdCmp) -> u32 {
+unsafe fn simd_cmp_mask_avx2(
+    vals: std::arch::x86_64::__m256i,
+    target: std::arch::x86_64::__m256i,
+    cmp: SimdCmp,
+) -> u32 {
     #![allow(unused_unsafe)] // Edition 2024: target_feature fn body 已 unsafe，内部 unsafe 块被编译器视为冗余但 SSE intrinsics 仍需显式 unsafe 上下文
     use std::arch::x86_64::*;
     // _mm256_movemask_epi8 每 lane 8 bit，右移 0/8/16/24 取最高位
-    let mask_bytes = unsafe { match cmp {
-        SimdCmp::Eq => _mm256_movemask_epi8(_mm256_cmpeq_epi64(vals, target)),
-        SimdCmp::Gt => _mm256_movemask_epi8(_mm256_cmpgt_epi64(vals, target)),
-        SimdCmp::Lt => _mm256_movemask_epi8(_mm256_cmpgt_epi64(target, vals)),
-        SimdCmp::Ne => {
-            let eq = _mm256_cmpeq_epi64(vals, target);
-            // Ne = !Eq，取反后取低 8bit/lane
-            let not_eq = _mm256_xor_si256(eq, _mm256_set1_epi64x(-1i64));
-            _mm256_movemask_epi8(not_eq)
+    let mask_bytes = unsafe {
+        match cmp {
+            SimdCmp::Eq => _mm256_movemask_epi8(_mm256_cmpeq_epi64(vals, target)),
+            SimdCmp::Gt => _mm256_movemask_epi8(_mm256_cmpgt_epi64(vals, target)),
+            SimdCmp::Lt => _mm256_movemask_epi8(_mm256_cmpgt_epi64(target, vals)),
+            SimdCmp::Ne => {
+                let eq = _mm256_cmpeq_epi64(vals, target);
+                // Ne = !Eq，取反后取低 8bit/lane
+                let not_eq = _mm256_xor_si256(eq, _mm256_set1_epi64x(-1i64));
+                _mm256_movemask_epi8(not_eq)
+            }
+            SimdCmp::Gte => {
+                let gt = _mm256_cmpgt_epi64(vals, target);
+                let eq = _mm256_cmpeq_epi64(vals, target);
+                _mm256_movemask_epi8(_mm256_or_si256(gt, eq))
+            }
+            SimdCmp::Lte => {
+                let lt = _mm256_cmpgt_epi64(target, vals);
+                let eq = _mm256_cmpeq_epi64(vals, target);
+                _mm256_movemask_epi8(_mm256_or_si256(lt, eq))
+            }
         }
-        SimdCmp::Gte => {
-            let gt = _mm256_cmpgt_epi64(vals, target);
-            let eq = _mm256_cmpeq_epi64(vals, target);
-            _mm256_movemask_epi8(_mm256_or_si256(gt, eq))
-        }
-        SimdCmp::Lte => {
-            let lt = _mm256_cmpgt_epi64(target, vals);
-            let eq = _mm256_cmpeq_epi64(vals, target);
-            _mm256_movemask_epi8(_mm256_or_si256(lt, eq))
-        }
-    }};
+    };
     // 每个 lane 8 byte，最高位在 bit 7。检查每个 lane 是否命中
     let mut bits = 0u32;
-    if (mask_bytes as u32) & (1 << 7) != 0 { bits |= 1; }
-    if (mask_bytes as u32) & (1 << 15) != 0 { bits |= 2; }
-    if (mask_bytes as u32) & (1 << 23) != 0 { bits |= 4; }
-    if (mask_bytes as u32) & (1 << 31) != 0 { bits |= 8; }
+    if (mask_bytes as u32) & (1 << 7) != 0 {
+        bits |= 1;
+    }
+    if (mask_bytes as u32) & (1 << 15) != 0 {
+        bits |= 2;
+    }
+    if (mask_bytes as u32) & (1 << 23) != 0 {
+        bits |= 4;
+    }
+    if (mask_bytes as u32) & (1 << 31) != 0 {
+        bits |= 8;
+    }
     bits
 }
 
 /// SSE2 比较掩码：返回低 2 位为 lane mask
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
-unsafe fn simd_cmp_mask_sse2(vals: std::arch::x86_64::__m128i, target: std::arch::x86_64::__m128i, cmp: SimdCmp) -> u32 {
+unsafe fn simd_cmp_mask_sse2(
+    vals: std::arch::x86_64::__m128i,
+    target: std::arch::x86_64::__m128i,
+    cmp: SimdCmp,
+) -> u32 {
     #![allow(unused_unsafe)]
     use std::arch::x86_64::*;
-    let mask_bytes = unsafe { match cmp {
-        SimdCmp::Eq => _mm_movemask_epi8(_mm_cmpeq_epi64(vals, target)),
-        SimdCmp::Gt => _mm_movemask_epi8(_mm_cmpgt_epi64(vals, target)),
-        SimdCmp::Lt => _mm_movemask_epi8(_mm_cmpgt_epi64(target, vals)),
-        SimdCmp::Ne => {
-            let eq = _mm_cmpeq_epi64(vals, target);
-            let not_eq = _mm_xor_si128(eq, _mm_set1_epi64x(-1i64));
-            _mm_movemask_epi8(not_eq)
+    let mask_bytes = unsafe {
+        match cmp {
+            SimdCmp::Eq => _mm_movemask_epi8(_mm_cmpeq_epi64(vals, target)),
+            SimdCmp::Gt => _mm_movemask_epi8(_mm_cmpgt_epi64(vals, target)),
+            SimdCmp::Lt => _mm_movemask_epi8(_mm_cmpgt_epi64(target, vals)),
+            SimdCmp::Ne => {
+                let eq = _mm_cmpeq_epi64(vals, target);
+                let not_eq = _mm_xor_si128(eq, _mm_set1_epi64x(-1i64));
+                _mm_movemask_epi8(not_eq)
+            }
+            SimdCmp::Gte => {
+                let gt = _mm_cmpgt_epi64(vals, target);
+                let eq = _mm_cmpeq_epi64(vals, target);
+                _mm_movemask_epi8(_mm_or_si128(gt, eq))
+            }
+            SimdCmp::Lte => {
+                let lt = _mm_cmpgt_epi64(target, vals);
+                let eq = _mm_cmpeq_epi64(vals, target);
+                _mm_movemask_epi8(_mm_or_si128(lt, eq))
+            }
         }
-        SimdCmp::Gte => {
-            let gt = _mm_cmpgt_epi64(vals, target);
-            let eq = _mm_cmpeq_epi64(vals, target);
-            _mm_movemask_epi8(_mm_or_si128(gt, eq))
-        }
-        SimdCmp::Lte => {
-            let lt = _mm_cmpgt_epi64(target, vals);
-            let eq = _mm_cmpeq_epi64(vals, target);
-            _mm_movemask_epi8(_mm_or_si128(lt, eq))
-        }
-    }};
+    };
     let mut bits = 0u32;
-    if (mask_bytes as u32) & (1 << 7) != 0 { bits |= 1; }
-    if (mask_bytes as u32) & (1 << 15) != 0 { bits |= 2; }
+    if (mask_bytes as u32) & (1 << 7) != 0 {
+        bits |= 1;
+    }
+    if (mask_bytes as u32) & (1 << 15) != 0 {
+        bits |= 2;
+    }
     bits
 }
 

@@ -29,7 +29,10 @@ fn self_designing_empty_keys_positions_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[], &[]);
 
-    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(
+        idx.selected_type(),
+        crate::storage::learned_index_pla::IndexType::BinarySearch
+    );
     assert!(idx.lookup(1.0).is_none());
 }
 
@@ -39,7 +42,10 @@ fn self_designing_nonempty_keys_empty_positions_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[1.0, 2.0, 3.0], &[]);
 
-    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(
+        idx.selected_type(),
+        crate::storage::learned_index_pla::IndexType::BinarySearch
+    );
     assert!(idx.lookup(2.0).is_none());
 }
 
@@ -49,7 +55,10 @@ fn self_designing_empty_keys_nonempty_positions_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[], &[0, 10, 20]);
 
-    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(
+        idx.selected_type(),
+        crate::storage::learned_index_pla::IndexType::BinarySearch
+    );
     assert!(idx.lookup(1.0).is_none());
 }
 
@@ -95,7 +104,18 @@ fn self_designing_nan_keys_filtered_by_normalized_pairs() {
     let mut idx = SelfDesigningIndex::new();
     // 包含 NaN 和 Inf（样本数>=10，触发完整评估流程）
     idx.auto_train(
-        &[1.0, f64::NAN, 2.0, f64::INFINITY, 3.0, f64::NEG_INFINITY, 4.0, 5.0, 6.0, 7.0],
+        &[
+            1.0,
+            f64::NAN,
+            2.0,
+            f64::INFINITY,
+            3.0,
+            f64::NEG_INFINITY,
+            4.0,
+            5.0,
+            6.0,
+            7.0,
+        ],
         &[0, 10, 20, 30, 40, 50, 60, 70, 80, 90],
     );
 
@@ -124,7 +144,10 @@ fn self_designing_all_nan_keys_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[f64::NAN, f64::NAN, f64::NAN], &[0, 10, 20]);
 
-    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(
+        idx.selected_type(),
+        crate::storage::learned_index_pla::IndexType::BinarySearch
+    );
     // 所有 NaN 被过滤，binary_data 为空，查询任何 key（包括 NaN）都返回 None
     assert!(idx.lookup(f64::NAN).is_none());
     assert!(idx.lookup(1.0).is_none());
@@ -136,7 +159,10 @@ fn self_designing_all_inf_keys_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[f64::INFINITY, f64::NEG_INFINITY], &[0, 10]);
 
-    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(
+        idx.selected_type(),
+        crate::storage::learned_index_pla::IndexType::BinarySearch
+    );
 }
 
 /// 单个 key → 样本不足（<10），选择 BinarySearch
@@ -145,7 +171,10 @@ fn self_designing_single_key_selects_binary_search() {
     let mut idx = SelfDesigningIndex::new();
     idx.auto_train(&[42.0], &[100]);
 
-    assert_eq!(idx.selected_type(), crate::storage::learned_index_pla::IndexType::BinarySearch);
+    assert_eq!(
+        idx.selected_type(),
+        crate::storage::learned_index_pla::IndexType::BinarySearch
+    );
     assert_eq!(idx.lookup(42.0), Some(100));
 }
 
@@ -158,8 +187,8 @@ fn self_designing_linear_nan_inf_saturation() {
 
     // 如果选择了 Linear 索引，查询边界值不应 panic
     if idx.selected_type() == crate::storage::learned_index_pla::IndexType::Linear {
-        let _ = idx.lookup(0.0);  // 不应 panic
-        let _ = idx.lookup(2.0);  // 不应 panic
+        let _ = idx.lookup(0.0); // 不应 panic
+        let _ = idx.lookup(2.0); // 不应 panic
     }
 }
 
@@ -199,8 +228,8 @@ fn walden_empty_train_lookup_fallback_to_pla() {
     idx.train(&[], &[]);
 
     let (pos, needs_search) = idx.lookup(42.0);
-    assert_eq!(pos, 0);  // PLA 默认位置
-    assert!(needs_search);  // 需要 last-mile
+    assert_eq!(pos, 0); // PLA 默认位置
+    assert!(needs_search); // 需要 last-mile
     assert_eq!(idx.total_lookups(), 1);
 }
 
@@ -213,7 +242,7 @@ fn walden_keys_longer_than_positions_truncates_gracefully() {
 
     // 不应 panic，能查询有效范围内的 key
     let (pos, needs_search) = idx.lookup(2.0);
-    assert!(!needs_search || pos >= 0);  // 合理返回
+    assert!(!needs_search || pos >= 0); // 合理返回
 }
 
 /// positions 长度 > keys 长度 → train 截断到 min，不 panic

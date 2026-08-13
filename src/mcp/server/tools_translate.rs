@@ -45,9 +45,11 @@ pub fn translate_filter_value(v: &Value, depth: usize) -> Value {
         // 安全修复：Array 类型需递归翻译每个元素。
         // $or/$and 的值是数组 [{"age": {">": 18}}, ...]，原实现直接 clone，
         // 导致数组内的数学运算符（>/</=）未被翻译成 $gt/$lt/$eq。
-        Value::Array(arr) => {
-            Value::Array(arr.iter().map(|val| translate_filter_value(val, next_depth)).collect())
-        }
+        Value::Array(arr) => Value::Array(
+            arr.iter()
+                .map(|val| translate_filter_value(val, next_depth))
+                .collect(),
+        ),
         _ => v.clone(),
     }
 }
@@ -83,21 +85,26 @@ fn translate_object(map: &serde_json::Map<String, Value>, next_depth: usize) -> 
 
 /// $and/$or/$nor 逻辑运算符：当对象仅含单个逻辑键且其值为数组时，
 /// 对每个嵌套元素整体递归翻译（连同数学运算符键一起）。命中返回 Some，否则 None。
-fn translate_logical_array(map: &serde_json::Map<String, Value>, next_depth: usize) -> Option<Value> {
+fn translate_logical_array(
+    map: &serde_json::Map<String, Value>,
+    next_depth: usize,
+) -> Option<Value> {
     // BUG 修复：对每个嵌套元素整体递归调用 translate_filter_value，
     // 这样元素中的数学运算符键（如 ">"/"<"/"="）也会被翻译成
     // "$gt"/"$lt"/"$eq"。原先只翻译 value，漏掉了 key。
     for logical in &["$and", "$or", "$nor"] {
-        if map.len() == 1 && map.contains_key(*logical)
-            && let Some(arr) = map[*logical].as_array() {
-                let new_arr: Vec<Value> = arr
-                    .iter()
-                    .map(|val| translate_filter_value(val, next_depth))
-                    .collect();
-                let mut new_map = serde_json::Map::new();
-                new_map.insert((*logical).to_string(), Value::Array(new_arr));
-                return Some(Value::Object(new_map));
-            }
+        if map.len() == 1
+            && map.contains_key(*logical)
+            && let Some(arr) = map[*logical].as_array()
+        {
+            let new_arr: Vec<Value> = arr
+                .iter()
+                .map(|val| translate_filter_value(val, next_depth))
+                .collect();
+            let mut new_map = serde_json::Map::new();
+            new_map.insert((*logical).to_string(), Value::Array(new_arr));
+            return Some(Value::Object(new_map));
+        }
     }
     None
 }

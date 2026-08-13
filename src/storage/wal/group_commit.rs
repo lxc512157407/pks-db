@@ -212,9 +212,8 @@ impl Drop for GroupCommitWal {
         let _ = self.tx.try_send(WalWriteRequest {
             entries: vec![WalEntry::new(
                 WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+                TxnId(0),
+                WalLsn(0),
                 WalOpType::Checkpoint,
                 String::new(),
                 0,
@@ -250,9 +249,10 @@ fn seed_lsn_from_existing_wal(path: &Path) -> u64 {
             let mut max_lsn = 0u64;
             for entry in reader {
                 if let Ok(ref e) = entry
-                    && e.lsn.0 > max_lsn {
-                        max_lsn = e.lsn.0;
-                    }
+                    && e.lsn.0 > max_lsn
+                {
+                    max_lsn = e.lsn.0;
+                }
                 // 遇到 corrupt/truncated → 停止（尾部撕裂写入安全截断）
                 if entry.is_err() {
                     break;

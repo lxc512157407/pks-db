@@ -173,10 +173,16 @@ impl PluginRegistry {
     /// 冲突分支无法经其触发）。
     pub fn register_core_plugins(&self, config: &crate::config::PluginConfig) {
         if config.dsqp_enabled {
-            self.register_core_plugin(Arc::new(crate::plugin::DsqpProtocolPlugin), "DsqpProtocolPlugin");
+            self.register_core_plugin(
+                Arc::new(crate::plugin::DsqpProtocolPlugin),
+                "DsqpProtocolPlugin",
+            );
         }
         if config.bitcask_enabled {
-            self.register_core_plugin(Arc::new(crate::plugin::BitcaskEnginePlugin), "BitcaskEnginePlugin");
+            self.register_core_plugin(
+                Arc::new(crate::plugin::BitcaskEnginePlugin),
+                "BitcaskEnginePlugin",
+            );
         }
         if config.pax_enabled {
             self.register_core_plugin(Arc::new(crate::plugin::PaxEnginePlugin), "PaxEnginePlugin");
@@ -355,9 +361,10 @@ impl PluginRegistry {
         for plugin in guard.values() {
             if plugin.category() == PluginCategory::Storage
                 && let Some(se) = plugin.as_storage_engine()
-                    && se.engine_type() == engine_type {
-                        return se.create_memory_backend();
-                    }
+                && se.engine_type() == engine_type
+            {
+                return se.create_memory_backend();
+            }
         }
         Err(crate::error::PksError::DatabaseError(format!(
             "存储引擎 '{engine_type}' 未注册"
@@ -377,9 +384,10 @@ impl PluginRegistry {
         for plugin in guard.values() {
             if plugin.category() == PluginCategory::Storage
                 && let Some(se) = plugin.as_storage_engine()
-                    && se.engine_type() == engine_type {
-                        return se.create_persistent_backend(path);
-                    }
+                && se.engine_type() == engine_type
+            {
+                return se.create_persistent_backend(path);
+            }
         }
         Err(crate::error::PksError::DatabaseError(format!(
             "存储引擎 '{engine_type}' 未注册"

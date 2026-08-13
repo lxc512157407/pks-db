@@ -26,8 +26,8 @@ fn create_manager_from_plugin(
     endpoint: Option<&str>,
 ) -> Option<PksResult<AutoEmbedManager>> {
     use crate::plugin::embedding_impl::{
-        CohereEmbeddingPlugin, OllamaEmbeddingPlugin, OpenAIEmbeddingPlugin,
-        TongyiEmbeddingPlugin, VolcEngineEmbeddingPlugin, ZhipuEmbeddingPlugin,
+        CohereEmbeddingPlugin, OllamaEmbeddingPlugin, OpenAIEmbeddingPlugin, TongyiEmbeddingPlugin,
+        VolcEngineEmbeddingPlugin, ZhipuEmbeddingPlugin,
     };
     use crate::storage::auto_embed::PluginEmbeddingProvider;
 

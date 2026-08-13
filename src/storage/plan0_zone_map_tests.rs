@@ -181,10 +181,7 @@ fn overlaps_range_touching_boundary() {
 #[test]
 fn overlaps_range_non_numeric_returns_true() {
     let zm = numeric_zone(10, 20);
-    assert!(zm.overlaps_range(
-        &ColumnValue::Str("a".into()),
-        &ColumnValue::Str("z".into())
-    ));
+    assert!(zm.overlaps_range(&ColumnValue::Str("a".into()), &ColumnValue::Str("z".into())));
 }
 
 /// B6: low/high 数值但 zone min/max 非数值 → true（保守）

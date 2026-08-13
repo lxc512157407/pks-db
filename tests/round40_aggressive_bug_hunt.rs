@@ -190,7 +190,6 @@ mod type_confusion_tests {
                 // 拒绝也是合理行为
             }
         }
-
     }
 }
 
@@ -324,7 +323,6 @@ mod protocol_attack_tests {
         } else {
             // 拒绝深度嵌套也是合理行为
         }
-
     }
 
     /// 测试：超长的请求（DoS攻击）
@@ -383,7 +381,6 @@ mod protocol_attack_tests {
         } else {
             // 拒绝超大请求是合理行为
         }
-
     }
 
     /// 测试：包含特殊Unicode字符的表名（规范化攻击）
@@ -683,7 +680,6 @@ mod timing_attack_tests {
                 // 如果接受，验证TTL被正确处理
             }
         }
-
     }
 
     /// 测试：事务超时边界（TTL检查）
@@ -701,7 +697,8 @@ mod timing_attack_tests {
 
         if let Ok(begin_response) = begin_result {
             let txn_id = begin_response
-                .data.first()
+                .data
+                .first()
                 .and_then(|map| map.get("transaction_id"))
                 .and_then(|v| v.as_str())
                 .expect("Begin响应应该包含transaction_id")
@@ -734,7 +731,6 @@ mod timing_attack_tests {
             // 应该失败（事务已提交）
             assert!(commit_result2.is_err(), "重复提交应该失败");
         }
-
     }
 }
 
@@ -791,7 +787,6 @@ mod access_control_tests {
                 // 拒绝保留表名是预期行为
             }
         }
-
     }
 
     /// 测试：尝试通过过滤器的字段访问不存在的字段

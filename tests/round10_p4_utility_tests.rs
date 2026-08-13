@@ -757,10 +757,7 @@ mod tiered_store_tests {
         };
         let mut store = TieredStore::new(config);
 
-        let columns = vec![make_column(vec![
-            ColumnValue::I64(1),
-            ColumnValue::I64(2),
-        ])];
+        let columns = vec![make_column(vec![ColumnValue::I64(1), ColumnValue::I64(2)])];
         store.demote_block(0, vec![1, 2], vec![false, false], 2, &columns);
         assert!(store.warm_over_budget());
     }
@@ -906,10 +903,7 @@ mod tiered_store_tests {
         };
         let mut store = TieredStore::new(config);
 
-        let columns = vec![make_column(vec![
-            ColumnValue::I64(1),
-            ColumnValue::I64(2),
-        ])];
+        let columns = vec![make_column(vec![ColumnValue::I64(1), ColumnValue::I64(2)])];
         store.demote_block(0, vec![1, 2], vec![false, false], 2, &columns);
         store.demote_block(1, vec![3, 4], vec![false, false], 2, &columns);
 
@@ -1128,7 +1122,9 @@ mod executor_utils_tests {
         filters.insert("users".to_string(), json!({"age": {"$gt": 25}}));
         filters.insert("orders".to_string(), json!({"total": {"$gte": 100}}));
 
-        let result = make_executor().extract_table_filters(&filters, "users").unwrap();
+        let result = make_executor()
+            .extract_table_filters(&filters, "users")
+            .unwrap();
         assert_eq!(result.len(), 1);
         assert!(result.get("age").is_some());
     }
@@ -1139,7 +1135,9 @@ mod executor_utils_tests {
         filters.insert("name".to_string(), json!("Alice"));
         filters.insert("age".to_string(), json!({"$gt": 20}));
 
-        let result = make_executor().extract_table_filters(&filters, "users").unwrap();
+        let result = make_executor()
+            .extract_table_filters(&filters, "users")
+            .unwrap();
         assert_eq!(result.len(), 2, "单表格式应保留所有字段");
         assert!(result.get("name").is_some());
         assert!(result.get("age").is_some());
@@ -1151,7 +1149,9 @@ mod executor_utils_tests {
         filters.insert("name".to_string(), json!("Alice"));
         filters.insert("$or".to_string(), json!([{"age": 20}]));
 
-        let result = make_executor().extract_table_filters(&filters, "users").unwrap();
+        let result = make_executor()
+            .extract_table_filters(&filters, "users")
+            .unwrap();
         assert_eq!(result.len(), 1, "应排除 $ 操作符");
         assert!(result.get("name").is_some());
         assert!(!result.get("$or").is_some());
@@ -1163,14 +1163,18 @@ mod executor_utils_tests {
         filters.insert("users".to_string(), json!("something"));
         filters.insert("name".to_string(), json!("Alice"));
 
-        let result = make_executor().extract_table_filters(&filters, "users").unwrap();
+        let result = make_executor()
+            .extract_table_filters(&filters, "users")
+            .unwrap();
         assert!(result.get("name").is_some());
     }
 
     #[test]
     fn test_extract_table_filters_empty() {
         let filters: HashMap<String, Value> = HashMap::new();
-        let result = make_executor().extract_table_filters(&filters, "users").unwrap();
+        let result = make_executor()
+            .extract_table_filters(&filters, "users")
+            .unwrap();
         assert!(result.is_empty());
     }
 

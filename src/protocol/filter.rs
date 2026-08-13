@@ -66,7 +66,9 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
 /// 若有，说明整棵子树超出安全上限，父级也应降级。
 fn contains_eq_null(branches: &[Vec<(String, FilterOp)>]) -> bool {
     branches.iter().any(|cond_list| {
-        cond_list.iter().any(|(_, op)| matches!(op, FilterOp::Eq(v) if v.is_null()))
+        cond_list
+            .iter()
+            .any(|(_, op)| matches!(op, FilterOp::Eq(v) if v.is_null()))
     })
 }
 
@@ -364,7 +366,10 @@ fn try_numeric_ops(map: &serde_json::Map<String, Value>) -> Option<FilterOp> {
         return Some(between);
     }
     // 其他多运算符组合：取第一个 + warning
-    tracing::warn!(ops = numeric_ops.len(), "filter 含多个运算符但无法转为 Between，仅用第一个");
+    tracing::warn!(
+        ops = numeric_ops.len(),
+        "filter 含多个运算符但无法转为 Between，仅用第一个"
+    );
     Some(numeric_ops.remove(0))
 }
 
@@ -474,7 +479,8 @@ fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
             Some(arr) => {
                 tracing::warn!(
                     len = arr.len(),
-                    "$in 列表过长（max {}），降级为 Eq(Null)（永不匹配）", MAX_IN_LIST_ITEMS
+                    "$in 列表过长（max {}），降级为 Eq(Null)（永不匹配）",
+                    MAX_IN_LIST_ITEMS
                 );
                 mismatch()
             }
@@ -485,7 +491,8 @@ fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
             Some(arr) => {
                 tracing::warn!(
                     len = arr.len(),
-                    "$nin 列表过长（max {}），降级为 Eq(Null)（永不匹配）", MAX_IN_LIST_ITEMS
+                    "$nin 列表过长（max {}），降级为 Eq(Null)（永不匹配）",
+                    MAX_IN_LIST_ITEMS
                 );
                 mismatch()
             }
@@ -556,7 +563,8 @@ fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
             Some(arr) => {
                 tracing::warn!(
                     len = arr.len(),
-                    "$all 列表过长（max {}），降级为 Eq(Null)（永不匹配）", MAX_IN_LIST_ITEMS
+                    "$all 列表过长（max {}），降级为 Eq(Null)（永不匹配）",
+                    MAX_IN_LIST_ITEMS
                 );
                 mismatch()
             }

@@ -42,9 +42,13 @@ mod tests {
     #[test]
     fn test_zone_map_pruner_mismatch() {
         let mut meta = RegionMeta::new(0, RegionState::Sealed, 0);
-        meta.field_zone
-            .fields
-            .insert("age".to_string(), FieldRange { min: Some(30.0), max: Some(50.0) });
+        meta.field_zone.fields.insert(
+            "age".to_string(),
+            FieldRange {
+                min: Some(30.0),
+                max: Some(50.0),
+            },
+        );
         assert!(!meta.may_match_field("age", 10.0, 20.0));
         assert!(meta.may_match_field("age", 40.0, 60.0));
     }

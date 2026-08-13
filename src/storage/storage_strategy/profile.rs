@@ -351,7 +351,16 @@ fn detect_storage_type_windows() -> Option<StorageType> {
     let subkey = to_wide(r"SYSTEM\CurrentControlSet\Enum\SCSI");
     let mut handle: RegHandle = std::ptr::null_mut();
     // SAFETY: 打开只读注册表键，传入合法路径与出参指针。
-    if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_READ, &mut handle) } != 0 {
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            subkey.as_ptr(),
+            0,
+            KEY_READ,
+            &mut handle,
+        )
+    } != 0
+    {
         return None;
     }
     // 遍历子键名，匹配 NVMe 控制器（如 "Disk&Ven_NVMe&Prod_..."、含 "NVMe" 子串）

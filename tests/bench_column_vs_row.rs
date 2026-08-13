@@ -186,7 +186,9 @@ fn bench_bitcask_baseline(num_threads: usize) -> f64 {
 
 #[test]
 fn bench_column_vs_row_write() {
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(8);
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8);
     println!("\n========================================");
     println!("列存直写 vs 行写热区 benchmark (逻辑核数={cores})");
     println!("每线程 {ROWS_PER_THREAD} 行, batch={BATCH_SIZE}, 20列");

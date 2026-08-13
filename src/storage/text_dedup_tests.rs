@@ -23,11 +23,13 @@ fn test_oph_near_duplicate() {
     let config = OphConfig::default();
     let sketch1 = OphSketch::from_text(
         "人工智能技术在近年来取得了突破性进展，深度学习模型在自然语言处理领域表现出色",
-        &config, 1,
+        &config,
+        1,
     );
     let sketch2 = OphSketch::from_text(
         "人工智能技术在近年取得了突破性进展，深度学习模型在自然语言处理方面表现出色",
-        &config, 2,
+        &config,
+        2,
     );
     let sim = sketch1.jaccard_similarity(&sketch2);
     assert!(sim > 0.7, "近似文本相似度应高于 0.7, 实际: {}", sim);

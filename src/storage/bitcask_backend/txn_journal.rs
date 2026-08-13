@@ -246,12 +246,7 @@ impl TxnJournal {
     // ===== 内部：WAL 帧编解码 =====
 
     /// 追加一帧 + fsync。
-    fn append_frame(
-        &mut self,
-        op: WalOp,
-        txn_id: &str,
-        payload: &[u8],
-    ) -> std::io::Result<()> {
+    fn append_frame(&mut self, op: WalOp, txn_id: &str, payload: &[u8]) -> std::io::Result<()> {
         let Some(ref mut file) = self.writer else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotConnected,
@@ -326,15 +321,15 @@ impl TxnJournal {
                             if let Some(rec) = records.get_mut(&txn_id)
                                 && let Some((snapshot_key, old_bytes)) =
                                     decode_undo_payload(&payload)
-                                {
-                                    // dedup：保留首次旧值
-                                    if !rec.undo.iter().any(|e| e.snapshot_key == snapshot_key) {
-                                        rec.undo.push(UndoEntry {
-                                            snapshot_key,
-                                            old_bytes,
-                                        });
-                                    }
+                            {
+                                // dedup：保留首次旧值
+                                if !rec.undo.iter().any(|e| e.snapshot_key == snapshot_key) {
+                                    rec.undo.push(UndoEntry {
+                                        snapshot_key,
+                                        old_bytes,
+                                    });
                                 }
+                            }
                         }
                         WalOp::Commit | WalOp::Rollback => {
                             records.remove(&txn_id);
@@ -432,9 +427,12 @@ impl TxnJournal {
                     }
                 })?;
 
-                let old_bytes_len =
-                    u32::from_le_bytes([rest[sk_len], rest[sk_len + 1], rest[sk_len + 2], rest[sk_len + 3]])
-                        as usize;
+                let old_bytes_len = u32::from_le_bytes([
+                    rest[sk_len],
+                    rest[sk_len + 1],
+                    rest[sk_len + 2],
+                    rest[sk_len + 3],
+                ]) as usize;
 
                 // 读 old_bytes
                 let mut old_bytes = vec![0u8; old_bytes_len];
@@ -540,9 +538,7 @@ impl TxnJournal {
 
         // 重新打开追加句柄
         // 🟡-18.46: compact 后重开 writer 必须立即 sync_all，保证 compact 数据在首次 append 前已持久化。
-        let writer = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&self.path)?;
+        let writer = std::fs::OpenOptions::new().append(true).open(&self.path)?;
         writer.sync_all()?;
         self.writer = Some(writer);
         self.wal_size = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
@@ -585,7 +581,9 @@ impl TxnJournal {
 
         impl LegacyUndoEntry {
             fn decoded_bytes(&self) -> Vec<u8> {
-                let hex_str = self.old_bytes_hex.as_ref()
+                let hex_str = self
+                    .old_bytes_hex
+                    .as_ref()
                     .or(self.old_bytes_legacy.as_ref())
                     .map(|s| s.as_str())
                     .unwrap_or("");
@@ -613,14 +611,13 @@ impl TxnJournal {
             }
         };
 
-        let old_records: HashMap<String, LegacyTxnRecord> =
-            match serde_json::from_str(&content) {
-                Ok(r) => r,
-                Err(e) => {
-                    tracing::warn!(error = %e, "解析旧 txn_journal.dat 失败，跳过迁移");
-                    return;
-                }
-            };
+        let old_records: HashMap<String, LegacyTxnRecord> = match serde_json::from_str(&content) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "解析旧 txn_journal.dat 失败，跳过迁移");
+                return;
+            }
+        };
 
         // 写入新 WAL 格式（仅保留非终态事务——旧格式里 status=Active 才需要 undo）
         if let Ok(mut file) = std::fs::File::create(new_path) {
@@ -877,7 +874,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let mut j = TxnJournal::open(dir.path());
         j.begin_txn("t1").unwrap();
-        j.append_undo("t1", "tbl\x001".into(), vec![0xAA, 0xBB]).unwrap();
+        j.append_undo("t1", "tbl\x001".into(), vec![0xAA, 0xBB])
+            .unwrap();
         j.begin_txn("t2").unwrap();
         j.mark_committed("t2").unwrap(); // t2 终态
         j.compact().unwrap();
@@ -900,7 +898,8 @@ mod tests {
         {
             let mut j = TxnJournal::open(dir.path());
             j.begin_txn("durability").unwrap();
-            j.append_undo("durability", key.into(), old.clone()).unwrap();
+            j.append_undo("durability", key.into(), old.clone())
+                .unwrap();
             // drop 模拟崩溃（没有 explicit flush/close）
         }
         let j2 = TxnJournal::open(dir.path());

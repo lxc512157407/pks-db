@@ -347,9 +347,10 @@ impl DsqpExecutor {
 
         if let (Some(total), Some(page), Some(page_size)) =
             (response.total, response.page, response.page_size)
-            && page_size > 0 {
-                response.has_more = Some((page * page_size) < total);
-            }
+            && page_size > 0
+        {
+            response.has_more = Some((page * page_size) < total);
+        }
     }
 
     /// 幂等结果缓存（C1：moka IdempotencyCache）
@@ -436,7 +437,7 @@ impl DsqpExecutor {
         #[cfg(feature = "distributed")]
         if let Some(ref cdc_mgr) = self.cdc_manager {
             use crate::distributed::cdc::{CdcChangeSet, CdcEvent};
-            
+
             let node_id = cdc_mgr.node_id();
             let ev = CdcEvent {
                 table: req.table.clone(),

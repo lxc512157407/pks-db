@@ -49,8 +49,12 @@ pub trait BlockPersistence: Send + Sync {
 
     /// Delete a persisted block. Called when a cold block is promoted back
     /// to Warm/Hot and is no longer needed in cold storage.
-    fn delete_block(&self, table: &str, block_idx: usize, handle: &BlockHandle)
-    -> Result<(), String>;
+    fn delete_block(
+        &self,
+        table: &str,
+        block_idx: usize,
+        handle: &BlockHandle,
+    ) -> Result<(), String>;
 
     /// Look up the LSN for a previously persisted block, if known.
     /// 主要供 SharedWal 后端使用（handle = LSN）；本地盘/对象存储后端返回 None。

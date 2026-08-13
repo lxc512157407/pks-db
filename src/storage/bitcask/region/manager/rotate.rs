@@ -73,7 +73,8 @@ impl RegionManager {
             journal.sync()?;
         }
 
-        let (sorted_indexes, field_zone, field_zones_by_ns) = build_sorted_indexes(region_id, journal);
+        let (sorted_indexes, field_zone, field_zones_by_ns) =
+            build_sorted_indexes(region_id, journal);
         let path = region_path(&self.base_path, next_region);
         let next_journal = Arc::new(Journal::open(&path, self.sync_policy)?);
         let next_file_size = next_journal.file_size();

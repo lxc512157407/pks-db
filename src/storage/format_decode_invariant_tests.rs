@@ -8,7 +8,10 @@
 //! - 截断鲁棒性：任意长度截断要么 Err，要么不 panic
 //! - tag 一致性：decode 后的 record 类型与 encode 的 tag 严格对应
 
-use crate::storage::bitcask::format::{FRAME_HEADER_SIZE, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_REMOVE, TAG_VLOG_INSERT, TAG_NAMESPACE, MAGIC, PAYLOAD_OFFSET};
+use crate::storage::bitcask::format::{
+    FRAME_HEADER_SIZE, MAGIC, PAYLOAD_OFFSET, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_NAMESPACE,
+    TAG_REMOVE, TAG_VLOG_INSERT,
+};
 use crate::storage::bitcask::format::{
     Record, decode_record, encode_insert_payload, encode_namespace_payload, encode_remove_payload,
     encode_vlog_insert_payload,

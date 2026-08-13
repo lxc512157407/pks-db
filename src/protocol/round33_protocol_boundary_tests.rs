@@ -12,10 +12,10 @@
 //! 9. Optional 字段边界：所有 Option<T> 字段的 None/Some 边界
 //! 10. Unicode 字段：中文、emoji、特殊字符表名和字段名
 
+use crate::protocol::validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};
 use crate::protocol::{DsqpOperation, DsqpRequest};
-use crate::protocol::validate::{validate_request, validate_request_default, ABSOLUTE_MAX_LIMIT};
-use std::collections::HashMap;
 use serde_json::json;
+use std::collections::HashMap;
 
 #[test]
 fn test_dsqp_operation_all_variants_display() {
@@ -158,7 +158,10 @@ fn test_validate_pagination_limit_exceeds_max() {
     };
 
     let result = validate_request_default(&req);
-    assert!(result.is_err(), "limit 超过 ABSOLUTE_MAX_LIMIT 应该验证失败");
+    assert!(
+        result.is_err(),
+        "limit 超过 ABSOLUTE_MAX_LIMIT 应该验证失败"
+    );
 }
 
 #[test]
@@ -175,7 +178,10 @@ fn test_validate_pagination_offset_exceeds_max() {
     };
 
     let result = validate_request_default(&req);
-    assert!(result.is_err(), "offset 超过 ABSOLUTE_MAX_LIMIT 应该验证失败");
+    assert!(
+        result.is_err(),
+        "offset 超过 ABSOLUTE_MAX_LIMIT 应该验证失败"
+    );
 }
 
 #[test]
@@ -373,12 +379,12 @@ fn test_validate_boundary_data_size() {
 fn test_backup_restore_path_validation() {
     // BUG-33-017: Backup/Restore 路径验证应该正确处理
     let dangerous_paths = vec![
-        "",                          // 空路径
-        "../etc/passwd",            // 路径遍历
-        "../../../etc/passwd",     // 深层路径遍历
-        "/etc/passwd",             // 绝对路径
-        "C:\\Windows\\System32",   // Windows 绝对路径
-        "test\x00file",            // null 字节注入
+        "",                      // 空路径
+        "../etc/passwd",         // 路径遍历
+        "../../../etc/passwd",   // 深层路径遍历
+        "/etc/passwd",           // 绝对路径
+        "C:\\Windows\\System32", // Windows 绝对路径
+        "test\x00file",          // null 字节注入
     ];
 
     for path in &dangerous_paths {
@@ -397,7 +403,7 @@ fn test_backup_restore_path_validation() {
     let safe_paths = vec![
         "backup.json",
         "backups/2023-07-03/backup.json",
-        "../relative/backup.json",  // 相对路径（虽然包含 ..，但不是父目录遍历）
+        "../relative/backup.json", // 相对路径（虽然包含 ..，但不是父目录遍历）
         "deep/nested/path/backup.json",
     ];
 
@@ -503,12 +509,7 @@ fn test_dsqp_request_all_optional_fields_none() {
 #[test]
 fn test_dsqp_request_unicode_table_name() {
     // BUG-33-022: Unicode 表名应该正确处理
-    let unicode_names = vec![
-        "测试表",
-        "Таблица",
-        "테이블",
-        "table🚀",
-    ];
+    let unicode_names = vec!["测试表", "Таблица", "테이블", "table🚀"];
 
     for name in &unicode_names {
         let req = DsqpRequest {
@@ -639,5 +640,8 @@ fn test_dsqp_request_is_bulk() {
 
     // 注意：空数组仍然是数组，所以 is_bulk() 返回 true
     // 这是设计行为，不是 bug
-    assert!(req_empty.is_bulk(), "空数组仍然是数组类型，is_bulk 返回 true");
+    assert!(
+        req_empty.is_bulk(),
+        "空数组仍然是数组类型，is_bulk 返回 true"
+    );
 }

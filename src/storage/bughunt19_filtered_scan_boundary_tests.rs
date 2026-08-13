@@ -226,10 +226,7 @@ fn bug_19_1412_scan_filtered_object_values() {
     /// 测试目标：验证系统对对象值的处理能力
     let backend = create_test_backend();
 
-    let object_filters = [
-        ("field1", &json!({})),
-        ("field1", &json!({"key": "value"})),
-    ];
+    let object_filters = [("field1", &json!({})), ("field1", &json!({"key": "value"}))];
 
     // Test a few object filters
     let filters1 = &[object_filters[0]];
@@ -251,11 +248,8 @@ fn bug_19_1413_scan_filtered_many_filters() {
     let v2 = json!(2);
     let v3 = json!(3);
 
-    let many_filters_vec: Vec<(&str, &serde_json::Value)> = vec![
-        ("field1", &v1),
-        ("field2", &v2),
-        ("field3", &v3),
-    ];
+    let many_filters_vec: Vec<(&str, &serde_json::Value)> =
+        vec![("field1", &v1), ("field2", &v2), ("field3", &v3)];
 
     let result = backend.scan_filtered_impl("test_table", many_filters_vec.as_slice());
 
@@ -272,10 +266,7 @@ fn bug_19_1414_scan_filtered_duplicate_field_filters() {
     let v1 = json!(1);
     let v2 = json!(2);
 
-    let duplicate_filters: Vec<(&str, &serde_json::Value)> = vec![
-        ("field1", &v1),
-        ("field1", &v2),
-    ];
+    let duplicate_filters: Vec<(&str, &serde_json::Value)> = vec![("field1", &v1), ("field1", &v2)];
 
     let result = backend.scan_filtered_impl("test_table", duplicate_filters.as_slice());
 
@@ -366,7 +357,8 @@ fn bug_19_1420_scan_filtered_binary_bool_values() {
     let result1 = backend.scan_filtered_binary_impl("test_table", filters1);
     let _ = result1;
 
-    let filters2: &[(String, CompactValue)] = &[(String::from("field1"), CompactValue::Bool(false))];
+    let filters2: &[(String, CompactValue)] =
+        &[(String::from("field1"), CompactValue::Bool(false))];
     let result2 = backend.scan_filtered_binary_impl("test_table", filters2);
     let _ = result2;
 }
@@ -386,7 +378,10 @@ fn bug_19_1421_scan_filtered_binary_numeric_values() {
         (String::from("field1"), CompactValue::U64(0)),
         (String::from("field1"), CompactValue::U64(u64::MAX)),
         (String::from("field1"), CompactValue::F64(0.0)),
-        (String::from("field1"), CompactValue::F64(-std::f64::consts::PI)),
+        (
+            String::from("field1"),
+            CompactValue::F64(-std::f64::consts::PI),
+        ),
         (String::from("field1"), CompactValue::F64(f64::MAX)),
         (String::from("field1"), CompactValue::F64(f64::MIN)),
         (String::from("field1"), CompactValue::F64(f64::NAN)),
@@ -408,9 +403,18 @@ fn bug_19_1422_scan_filtered_binary_string_values() {
     let backend = create_test_backend();
 
     let string_filters = vec![
-        (String::from("field1"), CompactValue::SmallStr(SmallStr::new("").unwrap())),
-        (String::from("field1"), CompactValue::SmallStr(SmallStr::new("normal").unwrap())),
-        (String::from("field1"), CompactValue::String("表名テーブル名".to_string())),
+        (
+            String::from("field1"),
+            CompactValue::SmallStr(SmallStr::new("").unwrap()),
+        ),
+        (
+            String::from("field1"),
+            CompactValue::SmallStr(SmallStr::new("normal").unwrap()),
+        ),
+        (
+            String::from("field1"),
+            CompactValue::String("表名テーブル名".to_string()),
+        ),
     ];
 
     for filters in &[string_filters.as_slice()] {
@@ -546,7 +550,10 @@ fn bug_19_1430_scan_filtered_binary_mixed_type_filters() {
     let backend = create_test_backend();
 
     let mixed_filters: Vec<(String, CompactValue)> = vec![
-        (String::from("field1"), CompactValue::SmallStr(SmallStr::new("string").unwrap())),
+        (
+            String::from("field1"),
+            CompactValue::SmallStr(SmallStr::new("string").unwrap()),
+        ),
         (String::from("field2"), CompactValue::I64(42)),
         (String::from("field3"), CompactValue::Bool(true)),
         (String::from("field4"), CompactValue::Null),

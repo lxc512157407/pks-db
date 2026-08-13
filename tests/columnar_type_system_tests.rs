@@ -23,82 +23,134 @@ fn roundtrip_i4() {
 #[test]
 fn roundtrip_i8() {
     // I8 rank=2 < I64 rank=6，归一化到 I64
-    let vals = vec![ColumnValue::I8(-128), ColumnValue::I8(0), ColumnValue::I8(127)];
+    let vals = vec![
+        ColumnValue::I8(-128),
+        ColumnValue::I8(0),
+        ColumnValue::I8(127),
+    ];
     assert_roundtrip_widened(&vals);
 }
 
 #[test]
 fn roundtrip_i16() {
     // I16 rank=3 < I64 rank=6，归一化到 I64
-    let vals = vec![ColumnValue::I16(-32768), ColumnValue::I16(0), ColumnValue::I16(32767)];
+    let vals = vec![
+        ColumnValue::I16(-32768),
+        ColumnValue::I16(0),
+        ColumnValue::I16(32767),
+    ];
     assert_roundtrip_widened(&vals);
 }
 
 #[test]
 fn roundtrip_i32() {
     // I32 rank=4 < I64 rank=6，归一化到 I64
-    let vals = vec![ColumnValue::I32(i32::MIN), ColumnValue::I32(0), ColumnValue::I32(i32::MAX)];
+    let vals = vec![
+        ColumnValue::I32(i32::MIN),
+        ColumnValue::I32(0),
+        ColumnValue::I32(i32::MAX),
+    ];
     assert_roundtrip_widened(&vals);
 }
 
 #[test]
 fn roundtrip_i64() {
-    let vals = vec![ColumnValue::I64(i64::MIN), ColumnValue::I64(0), ColumnValue::I64(i64::MAX)];
+    let vals = vec![
+        ColumnValue::I64(i64::MIN),
+        ColumnValue::I64(0),
+        ColumnValue::I64(i64::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_u8() {
-    let vals = vec![ColumnValue::U8(0), ColumnValue::U8(128), ColumnValue::U8(255)];
+    let vals = vec![
+        ColumnValue::U8(0),
+        ColumnValue::U8(128),
+        ColumnValue::U8(255),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_u16() {
-    let vals = vec![ColumnValue::U16(0), ColumnValue::U16(u16::MAX / 2), ColumnValue::U16(u16::MAX)];
+    let vals = vec![
+        ColumnValue::U16(0),
+        ColumnValue::U16(u16::MAX / 2),
+        ColumnValue::U16(u16::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_u32() {
-    let vals = vec![ColumnValue::U32(0), ColumnValue::U32(u32::MAX / 2), ColumnValue::U32(u32::MAX)];
+    let vals = vec![
+        ColumnValue::U32(0),
+        ColumnValue::U32(u32::MAX / 2),
+        ColumnValue::U32(u32::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_u64() {
-    let vals = vec![ColumnValue::U64(0), ColumnValue::U64(u64::MAX / 2), ColumnValue::U64(u64::MAX)];
+    let vals = vec![
+        ColumnValue::U64(0),
+        ColumnValue::U64(u64::MAX / 2),
+        ColumnValue::U64(u64::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_f32() {
-    let vals = vec![ColumnValue::F32(f32::MIN_POSITIVE), ColumnValue::F32(0.0), ColumnValue::F32(f32::MAX)];
+    let vals = vec![
+        ColumnValue::F32(f32::MIN_POSITIVE),
+        ColumnValue::F32(0.0),
+        ColumnValue::F32(f32::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_f64() {
-    let vals = vec![ColumnValue::F64(f64::MIN_POSITIVE), ColumnValue::F64(0.0), ColumnValue::F64(f64::MAX)];
+    let vals = vec![
+        ColumnValue::F64(f64::MIN_POSITIVE),
+        ColumnValue::F64(0.0),
+        ColumnValue::F64(f64::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_date() {
     // Date rank=5 < I64 rank=6，归一化到 I64
-    let vals = vec![ColumnValue::Date(i32::MIN), ColumnValue::Date(0), ColumnValue::Date(i32::MAX)];
+    let vals = vec![
+        ColumnValue::Date(i32::MIN),
+        ColumnValue::Date(0),
+        ColumnValue::Date(i32::MAX),
+    ];
     assert_roundtrip_widened(&vals);
 }
 
 #[test]
 fn roundtrip_time() {
-    let vals = vec![ColumnValue::Time(0), ColumnValue::Time(86_399_999_999_999), ColumnValue::Time(i64::MAX)];
+    let vals = vec![
+        ColumnValue::Time(0),
+        ColumnValue::Time(86_399_999_999_999),
+        ColumnValue::Time(i64::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_timestamp() {
-    let vals = vec![ColumnValue::Timestamp(0), ColumnValue::Timestamp(1_700_000_000_000_000), ColumnValue::Timestamp(i64::MAX)];
+    let vals = vec![
+        ColumnValue::Timestamp(0),
+        ColumnValue::Timestamp(1_700_000_000_000_000),
+        ColumnValue::Timestamp(i64::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
@@ -111,25 +163,40 @@ fn roundtrip_bool() {
 
 #[test]
 fn roundtrip_str() {
-    let vals = vec![ColumnValue::Str(String::new()), ColumnValue::Str("hello".into()), ColumnValue::Str("中文测试".into())];
+    let vals = vec![
+        ColumnValue::Str(String::new()),
+        ColumnValue::Str("hello".into()),
+        ColumnValue::Str("中文测试".into()),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_bytes() {
-    let vals = vec![ColumnValue::Bytes(vec![]), ColumnValue::Bytes(vec![0x00, 0xFF]), ColumnValue::Bytes(vec![0xDE, 0xAD, 0xBE, 0xEF])];
+    let vals = vec![
+        ColumnValue::Bytes(vec![]),
+        ColumnValue::Bytes(vec![0x00, 0xFF]),
+        ColumnValue::Bytes(vec![0xDE, 0xAD, 0xBE, 0xEF]),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_json() {
-    let vals = vec![ColumnValue::Json(vec![]), ColumnValue::Json(b"{\"k\":1}".to_vec())];
+    let vals = vec![
+        ColumnValue::Json(vec![]),
+        ColumnValue::Json(b"{\"k\":1}".to_vec()),
+    ];
     assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_decimal128() {
-    let vals = vec![ColumnValue::Decimal128(0), ColumnValue::Decimal128(-1), ColumnValue::Decimal128(i128::MAX)];
+    let vals = vec![
+        ColumnValue::Decimal128(0),
+        ColumnValue::Decimal128(-1),
+        ColumnValue::Decimal128(i128::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
@@ -141,7 +208,11 @@ fn roundtrip_uuid() {
 
 #[test]
 fn roundtrip_ipv4() {
-    let vals = vec![ColumnValue::IPv4(0), ColumnValue::IPv4(0x7F000001), ColumnValue::IPv4(u32::MAX)];
+    let vals = vec![
+        ColumnValue::IPv4(0),
+        ColumnValue::IPv4(0x7F000001),
+        ColumnValue::IPv4(u32::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
@@ -153,7 +224,11 @@ fn roundtrip_ipv6() {
 
 #[test]
 fn roundtrip_macaddr() {
-    let vals = vec![ColumnValue::MacAddr(0), ColumnValue::MacAddr(0xAABBCCDDEEFF), ColumnValue::MacAddr(u64::MAX)];
+    let vals = vec![
+        ColumnValue::MacAddr(0),
+        ColumnValue::MacAddr(0xAABBCCDDEEFF),
+        ColumnValue::MacAddr(u64::MAX),
+    ];
     assert_roundtrip(&vals);
 }
 
@@ -180,7 +255,10 @@ fn roundtrip_rect() {
 #[test]
 fn roundtrip_xml() {
     // Xml 归一化到 Str，get 返回 Str（物理层无 Xml 变体）
-    let vals = vec![ColumnValue::Xml("<a/>".into()), ColumnValue::Xml("<root>val</root>".into())];
+    let vals = vec![
+        ColumnValue::Xml("<a/>".into()),
+        ColumnValue::Xml("<root>val</root>".into()),
+    ];
     let (col, _) = TypedColumn::from_values(&vals);
     // Xml 归一化后应为 Str 列
     assert!(matches!(col, TypedColumn::Str(_)), "Xml 应归一化到 Str");
@@ -194,7 +272,10 @@ fn roundtrip_xml() {
 #[test]
 fn roundtrip_wkb() {
     // Wkb 归一化到 Bytes，get 返回 Bytes（物理层无 Wkb 变体）
-    let vals = vec![ColumnValue::Wkb(vec![0x01, 0x01, 0x00, 0x00]), ColumnValue::Wkb(vec![])];
+    let vals = vec![
+        ColumnValue::Wkb(vec![0x01, 0x01, 0x00, 0x00]),
+        ColumnValue::Wkb(vec![]),
+    ];
     let (col, _) = TypedColumn::from_values(&vals);
     assert!(matches!(col, TypedColumn::Bytes(_)), "Wkb 应归一化到 Bytes");
     for (i, v) in vals.iter().enumerate() {
@@ -209,7 +290,10 @@ fn roundtrip_null() {
     let vals = vec![ColumnValue::Null, ColumnValue::Null];
     let (col, nulls) = TypedColumn::from_values(&vals);
     assert!(matches!(col, TypedColumn::I64(_)));
-    assert!(nulls.iter().all(|&n| n), "全 Null 列 null_bitmap 应全为 true");
+    assert!(
+        nulls.iter().all(|&n| n),
+        "全 Null 列 null_bitmap 应全为 true"
+    );
 }
 
 /// 通用 roundtrip 断言：from_values → get 每行应与输入相等
@@ -218,7 +302,11 @@ fn assert_roundtrip(vals: &[ColumnValue]) {
     assert_eq!(col.len(), vals.len(), "TypedColumn::len 与输入不一致");
     for (i, expected) in vals.iter().enumerate() {
         let got = col.get(i).expect("get 不应返回 None");
-        assert_eq!(&got, expected, "第 {} 行 roundtrip 失败: got={:?} expected={:?}", i, got, expected);
+        assert_eq!(
+            &got, expected,
+            "第 {} 行 roundtrip 失败: got={:?} expected={:?}",
+            i, got, expected
+        );
     }
 }
 
@@ -230,8 +318,12 @@ fn assert_roundtrip_widened(vals: &[ColumnValue]) {
     for (i, expected) in vals.iter().enumerate() {
         let got = col.get(i).expect("get 不应返回 None");
         assert_eq!(
-            got.as_i64(), expected.as_i64(),
-            "第 {} 行 widened roundtrip 值不一致: got={:?} expected={:?}", i, got, expected
+            got.as_i64(),
+            expected.as_i64(),
+            "第 {} 行 widened roundtrip 值不一致: got={:?} expected={:?}",
+            i,
+            got,
+            expected
         );
     }
 }
@@ -242,7 +334,11 @@ fn assert_roundtrip_widened(vals: &[ColumnValue]) {
 
 #[test]
 fn boundary_i64_min_max() {
-    let vals = vec![ColumnValue::I64(i64::MIN), ColumnValue::I64(0), ColumnValue::I64(i64::MAX)];
+    let vals = vec![
+        ColumnValue::I64(i64::MIN),
+        ColumnValue::I64(0),
+        ColumnValue::I64(i64::MAX),
+    ];
     let (col, _) = TypedColumn::from_values(&vals);
     let slice = col.as_i64_slice().expect("I64 列应有 i64 slice");
     assert_eq!(slice, &[i64::MIN, 0, i64::MAX]);
@@ -251,7 +347,12 @@ fn boundary_i64_min_max() {
 #[test]
 fn boundary_f64_nan_inf() {
     // NaN 不等于自身，需特殊处理
-    let vals = vec![ColumnValue::F64(f64::NAN), ColumnValue::F64(f64::INFINITY), ColumnValue::F64(f64::NEG_INFINITY), ColumnValue::F64(0.0)];
+    let vals = vec![
+        ColumnValue::F64(f64::NAN),
+        ColumnValue::F64(f64::INFINITY),
+        ColumnValue::F64(f64::NEG_INFINITY),
+        ColumnValue::F64(0.0),
+    ];
     let (col, _) = TypedColumn::from_values(&vals);
     let slice = col.as_f64_slice().expect("F64 列应有 f64 slice");
     assert!(slice[0].is_nan(), "NaN 应保留");
@@ -262,7 +363,10 @@ fn boundary_f64_nan_inf() {
 
 #[test]
 fn boundary_empty_str() {
-    let vals = vec![ColumnValue::Str(String::new()), ColumnValue::Str("x".into())];
+    let vals = vec![
+        ColumnValue::Str(String::new()),
+        ColumnValue::Str("x".into()),
+    ];
     let (col, _) = TypedColumn::from_values(&vals);
     assert_eq!(col.get(0).unwrap(), ColumnValue::Str(String::new()));
     assert_eq!(col.get(1).unwrap(), ColumnValue::Str("x".into()));
@@ -281,7 +385,10 @@ fn boundary_u64_max_not_truncated() {
     // U64::MAX 超过 i64::MAX，as_i64 返回 None，from_values 应走 U64 路径而非 I64
     let vals = vec![ColumnValue::U64(u64::MAX)];
     let (col, _) = TypedColumn::from_values(&vals);
-    assert!(matches!(col, TypedColumn::U64(_)), "U64::MAX 应归一化为 U64 列，不应降级");
+    assert!(
+        matches!(col, TypedColumn::U64(_)),
+        "U64::MAX 应归一化为 U64 列，不应降级"
+    );
     assert_eq!(col.get(0).unwrap(), ColumnValue::U64(u64::MAX));
 }
 
@@ -373,7 +480,10 @@ fn normalize_i32_i64_to_i64() {
     // I32 + I64 混合 → I64（widen）
     let vals = vec![ColumnValue::I32(100), ColumnValue::I64(i64::MAX)];
     let (col, _) = TypedColumn::from_values(&vals);
-    assert!(matches!(col, TypedColumn::I64(_)), "I32+I64 混合应归一化为 I64");
+    assert!(
+        matches!(col, TypedColumn::I64(_)),
+        "I32+I64 混合应归一化为 I64"
+    );
     assert_eq!(col.get(0).unwrap(), ColumnValue::I64(100));
     assert_eq!(col.get(1).unwrap(), ColumnValue::I64(i64::MAX));
 }
@@ -383,7 +493,10 @@ fn normalize_i8_i16_i32_to_i64() {
     // I8+I16+I32 混合，所有 rank < I64(6)，归一化到默认 I64
     let vals = vec![ColumnValue::I8(1), ColumnValue::I16(2), ColumnValue::I32(3)];
     let (col, _) = TypedColumn::from_values(&vals);
-    assert!(matches!(col, TypedColumn::I64(_)), "I8+I16+I32 混合应归一化为 I64（默认最宽）");
+    assert!(
+        matches!(col, TypedColumn::I64(_)),
+        "I8+I16+I32 混合应归一化为 I64（默认最宽）"
+    );
     assert_eq!(col.get(0).unwrap().as_i64(), Some(1));
     assert_eq!(col.get(1).unwrap().as_i64(), Some(2));
     assert_eq!(col.get(2).unwrap().as_i64(), Some(3));
@@ -394,7 +507,10 @@ fn normalize_int_float_to_f64() {
     // I64 + F64 混合 → F64
     let vals = vec![ColumnValue::I64(1), ColumnValue::F64(2.5)];
     let (col, _) = TypedColumn::from_values(&vals);
-    assert!(matches!(col, TypedColumn::F64(_)), "I64+F64 混合应归一化为 F64");
+    assert!(
+        matches!(col, TypedColumn::F64(_)),
+        "I64+F64 混合应归一化为 F64"
+    );
 }
 
 #[test]
@@ -402,7 +518,10 @@ fn normalize_i64_str_numeric_to_i64() {
     // 数值字符串 parse 成功 → 保持 I64
     let vals = vec![ColumnValue::I64(1), ColumnValue::Str("42".into())];
     let (col, _) = TypedColumn::from_values(&vals);
-    assert!(matches!(col, TypedColumn::I64(_)), "I64 + 数值字符串应归一化为 I64");
+    assert!(
+        matches!(col, TypedColumn::I64(_)),
+        "I64 + 数值字符串应归一化为 I64"
+    );
     assert_eq!(col.get(1).unwrap(), ColumnValue::I64(42));
 }
 
@@ -411,7 +530,10 @@ fn normalize_i64_str_nonnumeric_to_str() {
     // I64 + 非数值字符串 → Str（保底）
     let vals = vec![ColumnValue::I64(1), ColumnValue::Str("hello".into())];
     let (col, _) = TypedColumn::from_values(&vals);
-    assert!(matches!(col, TypedColumn::Str(_)), "I64 + 非数值字符串应归一化为 Str");
+    assert!(
+        matches!(col, TypedColumn::Str(_)),
+        "I64 + 非数值字符串应归一化为 Str"
+    );
 }
 
 #[test]
@@ -419,7 +541,10 @@ fn normalize_special_types_mutually_exclusive_to_str() {
     // 两种不同特殊类型（Uuid + IPv4）混合 → Str（保底）
     let vals = vec![ColumnValue::Uuid(1), ColumnValue::IPv4(0x7F000001)];
     let (col, _) = TypedColumn::from_values(&vals);
-    assert!(matches!(col, TypedColumn::Str(_)), "Uuid+IPv4 混合应归一化为 Str");
+    assert!(
+        matches!(col, TypedColumn::Str(_)),
+        "Uuid+IPv4 混合应归一化为 Str"
+    );
 }
 
 #[test]
@@ -443,7 +568,10 @@ fn normalize_i4_packing() {
     // I4 rank=1 < I64 rank=6，单类型 I4 列归一化到 I64（值语义保留）
     let vals = vec![ColumnValue::I4(-8), ColumnValue::I4(7), ColumnValue::I4(0)];
     let (col, _) = TypedColumn::from_values(&vals);
-    assert!(matches!(col, TypedColumn::I64(_)), "I4 单类型列归一化到 I64");
+    assert!(
+        matches!(col, TypedColumn::I64(_)),
+        "I4 单类型列归一化到 I64"
+    );
     assert_eq!(col.len(), 3);
     // 值语义保留
     assert_eq!(col.get(0).unwrap().as_i64(), Some(-8));
@@ -454,7 +582,12 @@ fn normalize_i4_packing() {
 #[test]
 fn normalize_i4_even_packing() {
     // I4 偶数个值，同样归一化到 I64
-    let vals = vec![ColumnValue::I4(-8), ColumnValue::I4(7), ColumnValue::I4(-1), ColumnValue::I4(3)];
+    let vals = vec![
+        ColumnValue::I4(-8),
+        ColumnValue::I4(7),
+        ColumnValue::I4(-1),
+        ColumnValue::I4(3),
+    ];
     let (col, _) = TypedColumn::from_values(&vals);
     assert!(matches!(col, TypedColumn::I64(_)));
     assert_eq!(col.len(), 4);

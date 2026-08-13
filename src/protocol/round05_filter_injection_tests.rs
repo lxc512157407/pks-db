@@ -7,7 +7,6 @@
 /// - 深度嵌套：栈溢出防护验证
 ///
 /// 铁律 17 合规：AAA 三段式 + 精确断言 + 清晰命名
-
 use crate::protocol::FilterOp;
 use crate::protocol::parse_filter;
 use serde_json::{Value, json};
@@ -55,7 +54,10 @@ fn filter_injection_ne_null_matches_non_null_values() {
     // Assert -- $ne: null 应该匹配非 null 值，但不匹配 null
     assert!(matches_string, "$ne: null 应该匹配字符串值");
     assert!(matches_number, "$ne: null 应该匹配数字值");
-    assert!(!matches_null, "$ne: null 不应该匹配 null 值（null != null -> false）");
+    assert!(
+        !matches_null,
+        "$ne: null 不应该匹配 null 值（null != null -> false）"
+    );
 }
 
 /// $ne: null 在复合 AND 条件中不应泄露数据
@@ -173,10 +175,10 @@ fn filter_injection_redos_alternation_completes_quickly() {
 fn filter_injection_redos_invalid_regex_no_panic() {
     // Arrange -- 各种无效正则
     let invalid_patterns = vec![
-        "(?<invalid",    // 未闭合的命名组
-        "[unclosed",     // 未闭合的字符类
-        "\\",            // 末尾反斜杠
-        "(?=a",          // 未闭合的向前断言
+        "(?<invalid", // 未闭合的命名组
+        "[unclosed",  // 未闭合的字符类
+        "\\",         // 末尾反斜杠
+        "(?=a",       // 未闭合的向前断言
     ];
 
     for pattern in invalid_patterns {
@@ -467,7 +469,11 @@ fn filter_injection_regex_in_compound_and_evaluates_safely() {
             assert_eq!(branches.len(), 2);
             // 第一个分支应包含 Regex 条件
             let email_branch = &branches[0];
-            assert!(email_branch.iter().any(|(_, fop)| matches!(fop, FilterOp::Regex(_))));
+            assert!(
+                email_branch
+                    .iter()
+                    .any(|(_, fop)| matches!(fop, FilterOp::Regex(_)))
+            );
         }
         other => panic!("期望 And，实际为 {:?}", other),
     }

@@ -1,5 +1,5 @@
 // 测试退出码的实际行为
-use crate::cli::{run, CliError};
+use crate::cli::{CliError, run};
 use std::path::Path;
 
 fn args(cmd: &str, subargs: &[&str]) -> Vec<String> {

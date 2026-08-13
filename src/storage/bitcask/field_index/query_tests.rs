@@ -161,11 +161,20 @@ fn test_empty_index_query() {
 
     assert!(mgr.query_eq("status", &json!("active")).is_empty());
     assert!(mgr.query_eq("city", &json!("beijing")).is_empty());
-    assert!(mgr.query_and(&[("status", &json!("active")), ("city", &json!("beijing"))]).is_empty());
-    assert!(mgr.query_or(&[("status", &json!("active")), ("city", &json!("beijing"))]).is_empty());
+    assert!(
+        mgr.query_and(&[("status", &json!("active")), ("city", &json!("beijing"))])
+            .is_empty()
+    );
+    assert!(
+        mgr.query_or(&[("status", &json!("active")), ("city", &json!("beijing"))])
+            .is_empty()
+    );
 
     let all_ptrs: HashSet<u64> = HashSet::from([1, 2, 3]);
-    assert_eq!(mgr.query_not("status", &json!("active"), &all_ptrs), all_ptrs);
+    assert_eq!(
+        mgr.query_not("status", &json!("active"), &all_ptrs),
+        all_ptrs
+    );
 
     assert!(mgr.get_field_index("status").is_none());
     assert!(!mgr.has_field_index("status"));

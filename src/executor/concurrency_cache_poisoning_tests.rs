@@ -70,7 +70,8 @@ fn test_cache_hit_after_fp_fix() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(counter_entity()).expect("create table failed");
+    db.create_table(counter_entity())
+        .expect("create table failed");
     db.execute(&insert_req(1, 100)).expect("insert failed");
 
     let r1 = db.execute(&select_all()).expect("select1 failed");
@@ -95,7 +96,8 @@ fn test_write_invalidates_cache_and_fresh_data_visible() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(counter_entity()).expect("create table failed");
+    db.create_table(counter_entity())
+        .expect("create table failed");
     db.execute(&insert_req(1, 100)).expect("insert failed");
 
     // 第一次 SELECT 填充缓存（val=100）
@@ -122,15 +124,12 @@ fn test_generation_bumped_on_write() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(counter_entity()).expect("create table failed");
+    db.create_table(counter_entity())
+        .expect("create table failed");
 
-    let gen0 = db
-        .executor
-        .read_generation("counter");
+    let gen0 = db.executor.read_generation("counter");
     db.execute(&insert_req(1, 1)).expect("insert failed");
-    let gen1 = db
-        .executor
-        .read_generation("counter");
+    let gen1 = db.executor.read_generation("counter");
     assert_eq!(
         gen1,
         gen0 + 1,
@@ -138,9 +137,7 @@ fn test_generation_bumped_on_write() {
     );
 
     db.execute(&update_req(1, 2)).expect("update failed");
-    let gen2 = db
-        .executor
-        .read_generation("counter");
+    let gen2 = db.executor.read_generation("counter");
     assert_eq!(gen2, gen1 + 1, "再次写应再次推进 generation");
 }
 
@@ -155,7 +152,8 @@ fn test_concurrent_select_during_write_no_stale_cache() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(counter_entity()).expect("create table failed");
+    db.create_table(counter_entity())
+        .expect("create table failed");
     db.execute(&insert_req(1, 50)).expect("insert failed");
 
     // 记录当前 generation（模拟 SELECT 读存储时刻的 gen_before）

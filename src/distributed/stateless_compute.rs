@@ -40,10 +40,10 @@
 
 use std::sync::Arc;
 
+use super::scaler::ClusterScaler;
 use super::shared_wal::SharedWal;
 use super::types::{ClusterConfig, NodeId, ReplicationConfig};
-use super::scaler::ClusterScaler;
-use crate::distributed::remote_backend::{RemoteShardBackend, NodeRpcClient};
+use crate::distributed::remote_backend::{NodeRpcClient, RemoteShardBackend};
 use crate::distributed::shard_router::ShardRouter;
 use crate::error::PksResult;
 use crate::storage::pks_backend::StorageBackend;
@@ -71,28 +71,61 @@ impl crate::storage::pks_backend::StorageBackend for EmptyStorageBackend {
     fn drop_table(&self, _: &str) -> crate::error::PksResult<()> {
         Ok(())
     }
-    fn insert_binary(&self, _: &str, _: i64, _: &[crate::storage::pks_backend::CompactValue]) -> crate::error::PksResult<()> {
+    fn insert_binary(
+        &self,
+        _: &str,
+        _: i64,
+        _: &[crate::storage::pks_backend::CompactValue],
+    ) -> crate::error::PksResult<()> {
         Ok(())
     }
-    fn insert_many_binary(&self, _: &str, _: &[(i64, &[crate::storage::pks_backend::CompactValue])]) -> crate::error::PksResult<()> {
+    fn insert_many_binary(
+        &self,
+        _: &str,
+        _: &[(i64, &[crate::storage::pks_backend::CompactValue])],
+    ) -> crate::error::PksResult<()> {
         Ok(())
     }
-    fn replace_binary(&self, _: &str, _: i64, _: &[crate::storage::pks_backend::CompactValue]) -> crate::error::PksResult<()> {
+    fn replace_binary(
+        &self,
+        _: &str,
+        _: i64,
+        _: &[crate::storage::pks_backend::CompactValue],
+    ) -> crate::error::PksResult<()> {
         Ok(())
     }
     fn get_raw(&self, _: &str, _: i64) -> crate::error::PksResult<Option<std::sync::Arc<Vec<u8>>>> {
         Ok(None)
     }
-    fn get(&self, _: &str, _: i64) -> crate::error::PksResult<Option<std::sync::Arc<crate::storage::pks_backend::Row>>> {
+    fn get(
+        &self,
+        _: &str,
+        _: i64,
+    ) -> crate::error::PksResult<Option<std::sync::Arc<crate::storage::pks_backend::Row>>> {
         Ok(None)
     }
-    fn update_binary(&self, _: &str, _: i64, _: &[crate::storage::pks_backend::CompactValue]) -> crate::error::PksResult<()> {
+    fn update_binary(
+        &self,
+        _: &str,
+        _: i64,
+        _: &[crate::storage::pks_backend::CompactValue],
+    ) -> crate::error::PksResult<()> {
         Ok(())
     }
-    fn update(&self, _: &str, _: i64, _: std::collections::HashMap<String, serde_json::Value>) -> crate::error::PksResult<()> {
+    fn update(
+        &self,
+        _: &str,
+        _: i64,
+        _: std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()> {
         Ok(())
     }
-    fn update_atomic(&self, _: &str, _: i64, _: &std::collections::HashMap<String, serde_json::Value>) -> crate::error::PksResult<()> {
+    fn update_atomic(
+        &self,
+        _: &str,
+        _: i64,
+        _: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()> {
         Ok(())
     }
     fn delete_binary(&self, _: &str, _: i64) -> crate::error::PksResult<()> {
@@ -104,13 +137,26 @@ impl crate::storage::pks_backend::StorageBackend for EmptyStorageBackend {
     fn scan(&self, _: &str) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
         Ok(Vec::new())
     }
-    fn scan_projected(&self, _: &str, _: &[String]) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+    fn scan_projected(
+        &self,
+        _: &str,
+        _: &[String],
+    ) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
         Ok(Vec::new())
     }
-    fn scan_filtered(&self, _: &str, _: &std::collections::HashMap<String, serde_json::Value>) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+    fn scan_filtered(
+        &self,
+        _: &str,
+        _: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
         Ok(Vec::new())
     }
-    fn scan_range(&self, _: &str, _: i64, _: i64) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
+    fn scan_range(
+        &self,
+        _: &str,
+        _: i64,
+        _: i64,
+    ) -> crate::error::PksResult<Vec<crate::storage::pks_backend::Row>> {
         Ok(Vec::new())
     }
     fn count(&self, _: &str) -> crate::error::PksResult<u64> {
@@ -264,23 +310,22 @@ impl StatelessComputeNode {
 
         // 增量重放（预热本地缓存）。无 local_cache 时跳过（纯无状态计算节点无需重放）。
         if applied < wal_last
-            && let Some(ref cache) = self.local_cache {
-                let entries = self.shared_wal.read_from(applied + 1)?;
-                tracing::info!(
-                    node_id = ?self.node_id,
-                    entries = entries.len(),
-                    "重放增量日志预热本地缓存"
-                );
-                let mut last_ok_lsn = applied;
-                for entry in &entries {
-                    let new_lsn = replay_one_entry(entry, cache, self.node_id);
-                    last_ok_lsn = new_lsn.unwrap_or(last_ok_lsn);
-                }
-                self.last_applied_lsn.store(
-                    last_ok_lsn,
-                    std::sync::atomic::Ordering::Release,
-                );
+            && let Some(ref cache) = self.local_cache
+        {
+            let entries = self.shared_wal.read_from(applied + 1)?;
+            tracing::info!(
+                node_id = ?self.node_id,
+                entries = entries.len(),
+                "重放增量日志预热本地缓存"
+            );
+            let mut last_ok_lsn = applied;
+            for entry in &entries {
+                let new_lsn = replay_one_entry(entry, cache, self.node_id);
+                last_ok_lsn = new_lsn.unwrap_or(last_ok_lsn);
             }
+            self.last_applied_lsn
+                .store(last_ok_lsn, std::sync::atomic::Ordering::Release);
+        }
 
         // Phase 2a: 启动成功后注册到 ClusterScaler + 后台心跳线程
         if let Some(ref scaler) = self.cluster_scaler {
@@ -322,7 +367,8 @@ impl StatelessComputeNode {
         if let Some(ref scaler) = self.cluster_scaler {
             let _ = scaler.unregister(self.node_id);
         }
-        self.running.store(false, std::sync::atomic::Ordering::Release);
+        self.running
+            .store(false, std::sync::atomic::Ordering::Release);
         tracing::info!(node_id = ?self.node_id, "StatelessComputeNode 已停止");
     }
 
@@ -462,10 +508,10 @@ fn replay_one_entry(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::shared_wal::PalfWal;
+    use super::*;
     use crate::distributed::shard_router::{ShardConfig, ShardRouter};
-    use crate::distributed::types::{NodeAddr, NodeId, AckLevel};
+    use crate::distributed::types::{AckLevel, NodeAddr, NodeId};
     use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
     fn make_shard_router() -> Arc<ShardRouter> {
@@ -484,7 +530,12 @@ mod tests {
     fn stateless_node_creation() {
         let wal = Arc::new(PalfWal::new(1, true));
         let router = make_shard_router();
-        let node = StatelessComputeNode::new(NodeId::new(1), wal, Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
+        let node = StatelessComputeNode::new(
+            NodeId::new(1),
+            wal,
+            Arc::new(crate::distributed::remote_backend::PassthroughRpc),
+            router,
+        );
 
         assert_eq!(node.node_id(), NodeId::new(1));
         assert!(!node.is_running());
@@ -494,7 +545,12 @@ mod tests {
     fn stateless_node_start_stop() {
         let wal = Arc::new(PalfWal::new(1, true));
         let router = make_shard_router();
-        let node = StatelessComputeNode::new(NodeId::new(1), wal, Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
+        let node = StatelessComputeNode::new(
+            NodeId::new(1),
+            wal,
+            Arc::new(crate::distributed::remote_backend::PassthroughRpc),
+            router,
+        );
 
         node.start().unwrap();
         assert!(node.is_running());
@@ -507,7 +563,12 @@ mod tests {
     fn stateless_node_double_start_fails() {
         let wal = Arc::new(PalfWal::new(1, true));
         let router = make_shard_router();
-        let node = StatelessComputeNode::new(NodeId::new(1), wal, Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
+        let node = StatelessComputeNode::new(
+            NodeId::new(1),
+            wal,
+            Arc::new(crate::distributed::remote_backend::PassthroughRpc),
+            router,
+        );
 
         node.start().unwrap();
         assert!(node.start().is_err());
@@ -517,11 +578,32 @@ mod tests {
     fn stateless_node_last_lsn_tracking() {
         let wal = Arc::new(PalfWal::new(1, true));
         let router = make_shard_router();
-        let node = StatelessComputeNode::new(NodeId::new(1), wal.clone(), Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
+        let node = StatelessComputeNode::new(
+            NodeId::new(1),
+            wal.clone(),
+            Arc::new(crate::distributed::remote_backend::PassthroughRpc),
+            router,
+        );
 
         // 写入一些日志
-        let e1 = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), 1, vec![1]);
-        let e2 = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), 2, vec![2]);
+        let e1 = WalEntry::new(
+            WalLsn(0),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "t".into(),
+            1,
+            vec![1],
+        );
+        let e2 = WalEntry::new(
+            WalLsn(0),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "t".into(),
+            2,
+            vec![2],
+        );
         wal.append(&[e1, e2], AckLevel::LeaderOnly).unwrap();
 
         node.start().unwrap();
@@ -533,7 +615,12 @@ mod tests {
     fn palf_wal_is_leader_reflects_set_leader() {
         let wal = Arc::new(PalfWal::new(1, false));
         let router = make_shard_router();
-        let node = StatelessComputeNode::new(NodeId::new(1), wal.clone(), Arc::new(crate::distributed::remote_backend::PassthroughRpc), router);
+        let node = StatelessComputeNode::new(
+            NodeId::new(1),
+            wal.clone(),
+            Arc::new(crate::distributed::remote_backend::PassthroughRpc),
+            router,
+        );
 
         assert!(!node.is_log_leader());
 

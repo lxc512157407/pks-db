@@ -79,19 +79,21 @@ impl AltIndex {
                 if key >= seg.start_key && key <= seg.end_key {
                     let predicted = seg.predict(key);
                     if let Some(&actual) = self.data.data.get(&key)
-                        && predicted == actual {
-                            self.data.learned_hits += 1;
-                            return Some(actual);
-                        }
+                        && predicted == actual
+                    {
+                        self.data.learned_hits += 1;
+                        return Some(actual);
+                    }
                     break;
                 }
             }
             if self.data.config.use_art_fallback
                 && let Some(value) = self.data.active_art.lookup(key, 0)
-                    && self.data.data.get(&key).copied() == Some(value) {
-                        self.data.art_hits += 1;
-                        return Some(value);
-                    }
+                && self.data.data.get(&key).copied() == Some(value)
+            {
+                self.data.art_hits += 1;
+                return Some(value);
+            }
         }
         // BTreeMap 兜底：dirty 状态下直接走此路径
         self.data.data.get(&key).copied()

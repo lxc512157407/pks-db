@@ -8,10 +8,10 @@
 use crate::engine::PksDb;
 use crate::mcp::http_security::check_auth;
 use crate::mcp::http_session::SessionManager;
+use crate::mcp::server::McpServer;
 use crate::mcp::server::tools_translate::{
     parse_select, translate_filter_value, translate_filters,
 };
-use crate::mcp::server::McpServer;
 use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::{Method, Request};
@@ -53,9 +53,7 @@ fn make_server() -> McpServer {
 }
 
 /// 构造一个带指定 headers 的 Request（body 为空，check_auth 只读 headers）
-fn make_request_with_headers(
-    headers: &[(&str, &str)],
-) -> Request<Full<Bytes>> {
+fn make_request_with_headers(headers: &[(&str, &str)]) -> Request<Full<Bytes>> {
     let mut builder = Request::builder().method(Method::POST).uri("/mcp");
     for (k, v) in headers {
         builder = builder.header(*k, *v);
@@ -196,10 +194,7 @@ fn session_forged_uuid_not_found() {
     let sm = SessionManager::new();
     // 伪造一个看起来合法但未注册的 UUID
     let forged = "mcp-00000000-00000000-00000000-00000001";
-    assert!(
-        !sm.has(forged),
-        "forged session ID should not be found"
-    );
+    assert!(!sm.has(forged), "forged session ID should not be found");
 }
 
 #[test]
@@ -225,8 +220,14 @@ fn session_random_garbage_not_found() {
 fn session_created_session_is_valid() {
     let sm = SessionManager::new();
     let id = sm.create();
-    assert!(!id.is_empty(), "newly created session should have non-empty ID");
-    assert!(sm.has(&id), "newly created session should be found by has()");
+    assert!(
+        !id.is_empty(),
+        "newly created session should have non-empty ID"
+    );
+    assert!(
+        sm.has(&id),
+        "newly created session should be found by has()"
+    );
 }
 
 #[test]
@@ -249,25 +250,34 @@ fn session_removed_session_not_found() {
     let id = sm.create();
     assert!(sm.has(&id));
     sm.remove(&id);
-    assert!(
-        !sm.has(&id),
-        "removed session should not be found"
-    );
+    assert!(!sm.has(&id), "removed session should not be found");
 }
 
 #[test]
 fn session_path_traversal_in_id() {
     let sm = SessionManager::new();
     // 路径遍历攻击：session ID 中包含 ../ 或 ..\\
-    assert!(!sm.has("mcp-../../etc/passwd"), "path traversal in session ID should be rejected");
-    assert!(!sm.has("mcp-..\\..\\windows\\system32"), "windows path traversal in session ID should be rejected");
+    assert!(
+        !sm.has("mcp-../../etc/passwd"),
+        "path traversal in session ID should be rejected"
+    );
+    assert!(
+        !sm.has("mcp-..\\..\\windows\\system32"),
+        "windows path traversal in session ID should be rejected"
+    );
 }
 
 #[test]
 fn session_sql_keywords_in_id() {
     let sm = SessionManager::new();
-    assert!(!sm.has("mcp-DROP TABLE users"), "SQL keyword in session ID should not be valid");
-    assert!(!sm.has("mcp-'; DELETE FROM *; --"), "SQL injection in session ID should not be valid");
+    assert!(
+        !sm.has("mcp-DROP TABLE users"),
+        "SQL keyword in session ID should not be valid"
+    );
+    assert!(
+        !sm.has("mcp-'; DELETE FROM *; --"),
+        "SQL injection in session ID should not be valid"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -289,7 +299,10 @@ fn resource_deeply_nested_and_filters_no_stack_overflow() {
 
     // 不应栈溢出，应正常返回翻译结果
     let result = translate_filter_value(&json!(nested), 0);
-    assert!(result.is_object(), "deeply nested $and should return an object");
+    assert!(
+        result.is_object(),
+        "deeply nested $and should return an object"
+    );
 }
 
 #[test]
@@ -305,7 +318,10 @@ fn resource_deeply_nested_or_filters() {
     }
 
     let result = translate_filter_value(&json!(nested), 0);
-    assert!(result.is_object(), "deeply nested $or should return an object");
+    assert!(
+        result.is_object(),
+        "deeply nested $or should return an object"
+    );
 }
 
 #[test]
@@ -322,15 +338,16 @@ fn resource_deeply_nested_not_filters() {
     }
 
     let result = translate_filter_value(&nested, 0);
-    assert!(result.is_object(), "deeply nested $not should return an object");
+    assert!(
+        result.is_object(),
+        "deeply nested $not should return an object"
+    );
 }
 
 #[test]
 fn resource_large_select_array_no_panic() {
     // 10000 个字段的 select 数组
-    let fields: Vec<Value> = (0..10000)
-        .map(|i| json!(format!("field_{}", i)))
-        .collect();
+    let fields: Vec<Value> = (0..10000).map(|i| json!(format!("field_{}", i))).collect();
     let result = parse_select(&fields, "main_table");
     assert_eq!(result.len(), 1, "all non-dot fields go to main_table");
     assert_eq!(result.get("main_table").unwrap().len(), 10000);
@@ -427,10 +444,7 @@ fn nosql_ne_with_math_operator_in_nested_and() {
     let mut cond2 = HashMap::new();
     cond2.insert("<".to_string(), json!(65));
 
-    filter.insert(
-        "$and".to_string(),
-        json!([cond1, cond2]),
-    );
+    filter.insert("$and".to_string(), json!([cond1, cond2]));
     let result = translate_filter_value(&json!(filter), 0);
 
     // 验证 $and 中的 > 被翻译为 $gt，< 被翻译为 $lt
@@ -458,10 +472,7 @@ fn nosql_where_injection_rejected_at_translate() {
     // $where 不是数学运算符，也不是逻辑运算符
     // translate_filters 不应翻译它（应原样保留，由执行层拒绝）
     let mut filters = HashMap::new();
-    filters.insert(
-        "$where".to_string(),
-        json!("this.password == 'known_hash'"),
-    );
+    filters.insert("$where".to_string(), json!("this.password == 'known_hash'"));
     let result = translate_filters(&filters);
     // $where 应被保留为原始值（执行层负责拒绝）
     assert!(
@@ -492,7 +503,11 @@ fn nosql_constructor_prototype_pollution() {
     inner.insert("admin".to_string(), json!(true));
     filters.insert("constructor".to_string(), json!(inner));
     let result = translate_filters(&filters);
-    assert_eq!(result.len(), 1, "constructor should be treated as normal key");
+    assert_eq!(
+        result.len(),
+        1,
+        "constructor should be treated as normal key"
+    );
 }
 
 #[test]
@@ -575,7 +590,11 @@ fn nosql_injection_via_alternate_field_name() {
 
     let result = translate_filters(&filters);
     // translate 不做语义判断，只做格式翻译
-    assert_eq!(result.len(), 3, "all keys preserved for executor validation");
+    assert_eq!(
+        result.len(),
+        3,
+        "all keys preserved for executor validation"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -629,10 +648,7 @@ fn encoding_right_to_left_override_in_filter() {
     // Right-to-Left Override (U+202E) — 可用于视觉混淆攻击
     let mut filters = HashMap::new();
     filters.insert("id".to_string(), json!(1));
-    filters.insert(
-        "name\u{202E}eq_admin".to_string(),
-        json!("value"),
-    );
+    filters.insert("name\u{202E}eq_admin".to_string(), json!("value"));
     let result = translate_filters(&filters);
     // RLO 字符嵌入在键中，翻译层应原样保留
     assert_eq!(result.len(), 2);
@@ -671,10 +687,7 @@ fn parse_select_dot_syntax_multiple_tables() {
         &[json!("id"), json!("orders.amount"), json!("orders.date")],
         "users",
     );
-    assert_eq!(
-        result.get("users"),
-        Some(&vec!["id".to_string()])
-    );
+    assert_eq!(result.get("users"), Some(&vec!["id".to_string()]));
     assert_eq!(
         result.get("orders"),
         Some(&vec!["amount".to_string(), "date".to_string()])
@@ -712,22 +725,20 @@ fn parse_select_only_dot() {
 fn parse_select_multiple_dots() {
     // "a.b.c" — split_at(first_dot) → table="a", field="b.c"
     let result = parse_select(&[json!("a.b.c")], "main");
-    assert_eq!(
-        result.get("a"),
-        Some(&vec!["b.c".to_string()])
-    );
+    assert_eq!(result.get("a"), Some(&vec!["b.c".to_string()]));
 }
 
 #[test]
 fn parse_select_duplicate_fields() {
     // 重复字段应累积
-    let result = parse_select(
-        &[json!("id"), json!("id"), json!("name")],
-        "users",
-    );
+    let result = parse_select(&[json!("id"), json!("id"), json!("name")], "users");
     assert_eq!(
         result.get("users"),
-        Some(&vec!["id".to_string(), "id".to_string(), "name".to_string()])
+        Some(&vec![
+            "id".to_string(),
+            "id".to_string(),
+            "name".to_string()
+        ])
     );
 }
 
@@ -957,11 +968,31 @@ fn filter_mixed_dollar_and_math_operators() {
 
     let result = translate_filters(&filters);
     // age: 已是 $ 格式，保留
-    assert_eq!(result.get("age").and_then(|v| v.get("$gt").and_then(|v| v.as_i64())), Some(18));
-    assert_eq!(result.get("age").and_then(|v| v.get("$lt").and_then(|v| v.as_i64())), Some(65));
+    assert_eq!(
+        result
+            .get("age")
+            .and_then(|v| v.get("$gt").and_then(|v| v.as_i64())),
+        Some(18)
+    );
+    assert_eq!(
+        result
+            .get("age")
+            .and_then(|v| v.get("$lt").and_then(|v| v.as_i64())),
+        Some(65)
+    );
     // score: 数学运算符 → $ 格式
-    assert_eq!(result.get("score").and_then(|v| v.get("$gte").and_then(|v| v.as_i64())), Some(90));
-    assert_eq!(result.get("score").and_then(|v| v.get("$lte").and_then(|v| v.as_i64())), Some(100));
+    assert_eq!(
+        result
+            .get("score")
+            .and_then(|v| v.get("$gte").and_then(|v| v.as_i64())),
+        Some(90)
+    );
+    assert_eq!(
+        result
+            .get("score")
+            .and_then(|v| v.get("$lte").and_then(|v| v.as_i64())),
+        Some(100)
+    );
 }
 
 #[test]

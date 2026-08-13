@@ -14,9 +14,9 @@
 //! 导致 DashMap 无限增长（内存泄漏）。现合并为单一 `Cache<String, ClientRecord>`，
 //! 让 moka 直接管理完整记录，彻底消除双数据结构不一致。
 
-use std::time::{Duration, Instant};
-use std::num::NonZeroUsize;
 use moka::sync::Cache;
+use std::num::NonZeroUsize;
+use std::time::{Duration, Instant};
 
 /// 速率限制器配置
 #[derive(Debug, Clone)]
@@ -158,7 +158,10 @@ impl RateLimiter {
             if need_reset {
                 self.clients.insert(
                     client.to_string(),
-                    ClientRecord { count: 0, last_reset: now },
+                    ClientRecord {
+                        count: 0,
+                        last_reset: now,
+                    },
                 );
             }
             self.config.max_requests.saturating_sub(count)

@@ -53,15 +53,16 @@ impl BitcaskBackend {
         // 已插入 self.transactions 且永不移除→孤儿事务永久阻塞 GC（oracle.active_count() > 0）。
         // 现在失败时先回滚内存状态（移除 Transaction + 回退 timestamp_oracle）再传播错误。
         if let Ok(mut journal) = self.txn_journal.lock()
-            && let Err(e) = journal.begin_txn(txn_id) {
-                // 回滚内存：移除已插入的 Transaction，避免孤儿事务
-                txns.remove(txn_id);
-                self.timestamp_oracle.rollback(begin_ts);
-                return Err(PksError::StorageError(format!(
-                    "持久化事务 begin 失败: {}",
-                    e
-                )));
-            }
+            && let Err(e) = journal.begin_txn(txn_id)
+        {
+            // 回滚内存：移除已插入的 Transaction，避免孤儿事务
+            txns.remove(txn_id);
+            self.timestamp_oracle.rollback(begin_ts);
+            return Err(PksError::StorageError(format!(
+                "持久化事务 begin 失败: {}",
+                e
+            )));
+        }
 
         Ok(txn)
     }
@@ -113,10 +114,12 @@ impl BitcaskBackend {
         // 恢复时 recover_pending_txns 跳过 undo（Committed），但数据不可见→静默丢写。
         if flush_result.is_err()
             && let Ok(mut journal) = self.txn_journal.lock()
-                && let Err(rollback_err) = journal.mark_rolled_back(txn_id) {
-                    tracing::warn!(error = %rollback_err, "🟠-18.38 flush 失败后 mark_rolled_back 也失败");
-                }
-        mark_committed_result.map_err(|e| PksError::StorageError(format!("持久化事务提交状态失败: {}", e)))?;
+            && let Err(rollback_err) = journal.mark_rolled_back(txn_id)
+        {
+            tracing::warn!(error = %rollback_err, "🟠-18.38 flush 失败后 mark_rolled_back 也失败");
+        }
+        mark_committed_result
+            .map_err(|e| PksError::StorageError(format!("持久化事务提交状态失败: {}", e)))?;
         flush_result.map_err(|e| PksError::StorageError(e.to_string()))?;
 
         // 3. 更新内存状态
@@ -186,13 +189,13 @@ impl BitcaskBackend {
                     if let Ok(plain) = self.open_value_bytes(bytes)
                         && let Some(row) =
                             deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
-                        {
-                            self.record_cache
-                                .write()
-                                .entry(table.to_string())
-                                .or_default()
-                                .insert(key_val, Arc::new(row));
-                        }
+                    {
+                        self.record_cache
+                            .write()
+                            .entry(table.to_string())
+                            .or_default()
+                            .insert(key_val, Arc::new(row));
+                    }
                 }
             }
         }

@@ -166,7 +166,10 @@ fn ivfpq_search_short_query_returns_empty_not_panic() {
     }
     // dim=16，传 8 维 query → 修复前 OOB panic，修复后空 Vec
     let results = index.search(&[0.5f32; 8], 5);
-    assert!(results.is_empty(), "短 query（len<dim）必须返回空而非 panic");
+    assert!(
+        results.is_empty(),
+        "短 query（len<dim）必须返回空而非 panic"
+    );
 }
 
 /// 空 query 不得 panic
@@ -186,7 +189,10 @@ fn ivfpq_search_long_query_returns_empty_not_panic() {
     index.train(&make_training_data());
     index.insert(0, vec![1.0f32; 16]);
     let results = index.search(&[0.5f32; 32], 5);
-    assert!(results.is_empty(), "长 query（len>dim）必须返回空而非 panic");
+    assert!(
+        results.is_empty(),
+        "长 query（len>dim）必须返回空而非 panic"
+    );
 }
 
 /// 正确维度 query 仍可搜索（守卫不误杀）

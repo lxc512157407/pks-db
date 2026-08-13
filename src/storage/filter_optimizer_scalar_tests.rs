@@ -139,10 +139,7 @@ fn evaluate_gt_false_when_value_non_numeric() {
         value: ColumnValue::I64(40),
     };
 
-    assert!(!evaluate_condition(
-        &ColumnValue::Str("big".into()),
-        &cond
-    ));
+    assert!(!evaluate_condition(&ColumnValue::Str("big".into()), &cond));
 }
 
 /// Gt：阈值为非数值 → target.as_f64 None → false
@@ -383,10 +380,7 @@ fn evaluate_between_false_when_value_non_numeric() {
         high: ColumnValue::I64(50),
     };
 
-    assert!(!evaluate_condition(
-        &ColumnValue::Str("45".into()),
-        &cond
-    ));
+    assert!(!evaluate_condition(&ColumnValue::Str("45".into()), &cond));
 }
 
 /// Between：下界非数值 → low.as_f64 None → false

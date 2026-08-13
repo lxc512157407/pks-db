@@ -1509,7 +1509,10 @@ fn mask_value_non_string_returns_unchanged() {
     assert_eq!(mask_value(&json!(42)), json!(42));
     assert_eq!(mask_value(&json!(true)), json!(true));
     assert_eq!(mask_value(&json!(null)), json!(null));
-    assert_eq!(mask_value(&json!(std::f64::consts::PI)), json!(std::f64::consts::PI));
+    assert_eq!(
+        mask_value(&json!(std::f64::consts::PI)),
+        json!(std::f64::consts::PI)
+    );
 }
 
 /// 验证手机号掩码格式

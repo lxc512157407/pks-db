@@ -865,12 +865,14 @@ fn test_serialize_entity_empty_fields() {
 #[test]
 fn test_serialize_entity_various_field_types() {
     // 测试所有字段类型的序列化
-    let field_types = [FieldType::I64,
+    let field_types = [
+        FieldType::I64,
         FieldType::F64,
         FieldType::String,
         FieldType::Bool,
         FieldType::Json,
-        FieldType::Bytes];
+        FieldType::Bytes,
+    ];
 
     for (i, field_type) in field_types.iter().enumerate() {
         let entity_def = EntityDef {

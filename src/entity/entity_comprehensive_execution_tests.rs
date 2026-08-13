@@ -13,10 +13,9 @@
 //! 铁29 阶段 1：补充执行测试覆盖
 
 use crate::entity::{
-    EntityDef, FieldDef, FieldType,
-    RelationGraph,
-    register_entity, remove_entity, get_entity, list_entities, clear_entities,
-    find_join_path, find_join_paths, serialize_entity, deserialize_entity,
+    EntityDef, FieldDef, FieldType, RelationGraph, clear_entities, deserialize_entity,
+    find_join_path, find_join_paths, get_entity, list_entities, register_entity, remove_entity,
+    serialize_entity,
 };
 use dashmap::DashMap;
 
@@ -98,7 +97,10 @@ mod entity_def_tests {
 
         // Assert: 验证所有字段都被正确设置
         assert!(!entity.fields.is_empty(), "实体应该有字段");
-        assert!(entity.fields.iter().any(|f| f.primary_key), "应该有主键字段");
+        assert!(
+            entity.fields.iter().any(|f| f.primary_key),
+            "应该有主键字段"
+        );
     }
 
     /// 测试：EntityDef 克隆
@@ -290,7 +292,11 @@ mod registry_tests {
         // Arrange
         let (entity_graph, relation_graph) = setup_test_graphs();
         register_entity(&entity_graph, &relation_graph, create_test_entity("users"));
-        register_entity(&entity_graph, &relation_graph, create_test_entity("products"));
+        register_entity(
+            &entity_graph,
+            &relation_graph,
+            create_test_entity("products"),
+        );
         register_entity(&entity_graph, &relation_graph, create_test_entity("orders"));
 
         // Act
@@ -331,7 +337,10 @@ mod registry_tests {
         remove_entity(&entity_graph, &relation_graph, "temp_table");
 
         // Assert
-        assert!(get_entity(&entity_graph, "temp_table").is_none(), "删除的实体不应该能被查询到");
+        assert!(
+            get_entity(&entity_graph, "temp_table").is_none(),
+            "删除的实体不应该能被查询到"
+        );
     }
 
     /// 测试：remove_entity 删除不存在的实体
@@ -353,7 +362,11 @@ mod registry_tests {
         // Arrange
         let (entity_graph, relation_graph) = setup_test_graphs();
         register_entity(&entity_graph, &relation_graph, create_test_entity("users"));
-        register_entity(&entity_graph, &relation_graph, create_test_entity("products"));
+        register_entity(
+            &entity_graph,
+            &relation_graph,
+            create_test_entity("products"),
+        );
         assert_eq!(list_entities(&entity_graph).len(), 2);
 
         // Act
@@ -427,7 +440,11 @@ mod join_query_tests {
         let relation_graph = RelationGraph::new();
         let (entity_graph, _) = setup_test_graphs();
         register_entity(&entity_graph, &relation_graph, create_test_entity("users"));
-        register_entity(&entity_graph, &relation_graph, create_test_entity("products"));
+        register_entity(
+            &entity_graph,
+            &relation_graph,
+            create_test_entity("products"),
+        );
 
         // Act: 查询从 users 到 products 的路径
         let targets = vec!["products".to_string()];
@@ -514,9 +531,17 @@ mod multi_entity_tests {
 
         // Act: 注册多个不同类型的表
         register_entity(&entity_graph, &relation_graph, create_test_entity("users"));
-        register_entity(&entity_graph, &relation_graph, create_test_entity("products"));
+        register_entity(
+            &entity_graph,
+            &relation_graph,
+            create_test_entity("products"),
+        );
         register_entity(&entity_graph, &relation_graph, create_test_entity("orders"));
-        register_entity(&entity_graph, &relation_graph, create_test_entity("invoices"));
+        register_entity(
+            &entity_graph,
+            &relation_graph,
+            create_test_entity("invoices"),
+        );
 
         // Assert
         let list = list_entities(&entity_graph);
@@ -524,7 +549,11 @@ mod multi_entity_tests {
 
         // 验证每个实体都能被独立查询
         for table_name in &["users", "products", "orders", "invoices"] {
-            assert!(get_entity(&entity_graph, table_name).is_some(), "{} 应该存在", table_name);
+            assert!(
+                get_entity(&entity_graph, table_name).is_some(),
+                "{} 应该存在",
+                table_name
+            );
         }
     }
 
@@ -534,14 +563,24 @@ mod multi_entity_tests {
         // Arrange
         let (entity_graph, relation_graph) = setup_test_graphs();
         register_entity(&entity_graph, &relation_graph, create_test_entity("users"));
-        register_entity(&entity_graph, &relation_graph, create_test_entity("products"));
+        register_entity(
+            &entity_graph,
+            &relation_graph,
+            create_test_entity("products"),
+        );
 
         // Act: 删除一个实体
         remove_entity(&entity_graph, &relation_graph, "users");
 
         // Assert
-        assert!(get_entity(&entity_graph, "users").is_none(), "users 应该被删除");
-        assert!(get_entity(&entity_graph, "products").is_some(), "products 应该仍然存在");
+        assert!(
+            get_entity(&entity_graph, "users").is_none(),
+            "users 应该被删除"
+        );
+        assert!(
+            get_entity(&entity_graph, "products").is_some(),
+            "products 应该仍然存在"
+        );
     }
 }
 
@@ -680,17 +719,15 @@ mod performance_tests {
         for i in 0..100 {
             let entity = EntityDef {
                 table_name: format!("table_{}", i),
-                fields: vec![
-                    FieldDef {
-                        name: "id".to_string(),
-                        field_type: FieldType::I64,
-                        primary_key: true,
-                        nullable: false,
-                        indexed: false,
-                        zone_map: false,
-                        ..Default::default()
-                    },
-                ],
+                fields: vec![FieldDef {
+                    name: "id".to_string(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    indexed: false,
+                    zone_map: false,
+                    ..Default::default()
+                }],
                 ..Default::default()
             };
             register_entity(&entity_graph, &relation_graph, entity);

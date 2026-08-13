@@ -274,17 +274,19 @@ impl DsqpRequest {
         // 1. 从 filters 提取
         for key in ["id", "key"] {
             if let Some(Value::Number(n)) = self.filters.get(key)
-                && let Some(v) = n.as_i64() {
-                    return v;
-                }
+                && let Some(v) = n.as_i64()
+            {
+                return v;
+            }
         }
         // 2. 从 data 提取（单条操作）
         if let Value::Object(map) = &self.data {
             for key in ["id", "key"] {
                 if let Some(Value::Number(n)) = map.get(key)
-                    && let Some(v) = n.as_i64() {
-                        return v;
-                    }
+                    && let Some(v) = n.as_i64()
+                {
+                    return v;
+                }
             }
             // 3. 回退：JSON 序列化的哈希（保证确定性）
             if let Ok(json) = serde_json::to_string(&self.data) {

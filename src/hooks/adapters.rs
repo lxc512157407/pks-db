@@ -41,7 +41,9 @@ fn freshness_now_secs() -> u64 {
 /// WalOpType → DsqpOperation 映射（授权检查需要 DsqpOperation）。
 ///
 /// CreateTable 无对应 DSQP 操作（建表走 API），系统权限检查待 P1。
-fn map_wal_op_to_dsqp(op: &crate::storage::wal::WalOpType) -> Option<crate::protocol::DsqpOperation> {
+fn map_wal_op_to_dsqp(
+    op: &crate::storage::wal::WalOpType,
+) -> Option<crate::protocol::DsqpOperation> {
     use crate::protocol::DsqpOperation;
     use crate::storage::wal::WalOpType;
     match op {
@@ -464,7 +466,9 @@ fn row_to_json_value(row: &crate::storage::pks_backend::Row) -> serde_json::Valu
 }
 
 /// &[CompactValue] → serde_json::Value（按 entity_graph 字段名映射；无 schema 时用 index_0, index_1...）。
-fn values_to_json_value(values: &[crate::storage::pks_backend::types::CompactValue]) -> serde_json::Value {
+fn values_to_json_value(
+    values: &[crate::storage::pks_backend::types::CompactValue],
+) -> serde_json::Value {
     let mut map = serde_json::Map::new();
     for (i, val) in values.iter().enumerate() {
         map.insert(format!("col_{}", i), val.to_json_value());
@@ -498,10 +502,7 @@ impl PksHook for AccessLogHook {
     }
     fn on_access(&self, ctx: &super::AccessCtx, result: super::AccessResult) {
         // 主体优先用已验证的 principal_id（success 时有），否则用未验签的 agent_id（追溯用）。
-        let who = ctx
-            .principal_id
-            .as_deref()
-            .unwrap_or(&ctx.agent_id);
+        let who = ctx.principal_id.as_deref().unwrap_or(&ctx.agent_id);
         let _ = self.audit_manager.record_access(
             &ctx.method,
             &ctx.path,
@@ -559,17 +560,17 @@ impl PksHook for CdcHook {
         // D9：复用公共捕获——拿真实 New Value 作 after 载荷（WAL 路径拿不到的）。
         // Delete 的 after 用 Old Value（被删行），便于消费者知道删了什么。
         let (old_value, new_value) = capture_old_new(ctx, &self.storage);
-        let data: std::collections::HashMap<String, serde_json::Value> =
-            new_value.or(old_value)
-                .map(|v| match v {
-                    serde_json::Value::Object(map) => map.into_iter().collect(),
-                    other => {
-                        let mut m = std::collections::HashMap::new();
-                        m.insert("value".to_string(), other);
-                        m
-                    }
-                })
-                .unwrap_or_default();
+        let data: std::collections::HashMap<String, serde_json::Value> = new_value
+            .or(old_value)
+            .map(|v| match v {
+                serde_json::Value::Object(map) => map.into_iter().collect(),
+                other => {
+                    let mut m = std::collections::HashMap::new();
+                    m.insert("value".to_string(), other);
+                    m
+                }
+            })
+            .unwrap_or_default();
         let event = ChangeEvent {
             event_type: change_type,
             table: ctx.table.clone(),
@@ -602,10 +603,7 @@ mod tests {
         let hook = AuthzHook::new(Arc::new(crate::auth::DenyAllAuthorizer));
         let mut ctx = HookCtx::request(WalOpType::Insert, "t", 1);
         ctx.principal = Some(Arc::new(Principal::super_admin("admin")));
-        assert!(matches!(
-            hook.before_gate(&ctx),
-            GateAction::Continue
-        ));
+        assert!(matches!(hook.before_gate(&ctx), GateAction::Continue));
     }
 
     #[test]
@@ -634,8 +632,8 @@ mod tests {
     /// 通过 `current_auth()` 同步读取。
     #[tokio::test]
     async fn freshness_hook_blocks_stale_write() {
-        use crate::auth::{scope_with_auth, AuthSnapshot};
         use crate::auth::session::{OpSensitivity, SessionPolicy};
+        use crate::auth::{AuthSnapshot, scope_with_auth};
 
         let hook = FreshnessHook::new();
 
@@ -643,7 +641,7 @@ mod tests {
         let now = freshness_now_secs();
         let fresh_snapshot = AuthSnapshot {
             session_id: "sess-fresh".into(),
-            last_auth: now, // 刚验签
+            last_auth: now,                   // 刚验签
             policy: SessionPolicy::default(), // Write 窗口 = 30min
         };
         let ctx_write = HookCtx::request(WalOpType::Insert, "t", 1);
@@ -675,7 +673,10 @@ mod tests {
                     msg
                 );
             }
-            other => panic!("超窗 Write 应 ShortCircuit(PermissionDenied)，实际: {:?}", other),
+            other => panic!(
+                "超窗 Write 应 ShortCircuit(PermissionDenied)，实际: {:?}",
+                other
+            ),
         }
 
         // ─── 场景 3：Read 不受新鲜度约束（read_window_secs=None → 永远 Fresh） ───

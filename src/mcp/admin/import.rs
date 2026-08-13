@@ -10,7 +10,7 @@
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::mcp::http_helpers::json_response;
@@ -33,7 +33,7 @@ where
             return Err(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Body read error"),
-            ))
+            ));
         }
     };
     match serde_json::from_slice::<Value>(&collected) {
@@ -96,7 +96,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Body read error"),
-            ))
+            ));
         }
     };
     if bytes.len() > MAX_UPLOAD_SIZE {
@@ -140,11 +140,14 @@ where
         ));
     }
 
-    Ok(json_response(StatusCode::OK, &ok(json!({
-        "path": tmp_path.to_string_lossy(),
-        "format": format,
-        "size": bytes.len(),
-    }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "path": tmp_path.to_string_lossy(),
+            "format": format,
+            "size": bytes.len(),
+        })),
+    ))
 }
 
 /// POST /api/import/preview
@@ -164,14 +167,8 @@ where
         Err(resp) => return Ok(resp),
     };
 
-    let file_path = body
-        .get("file_path")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let format = body
-        .get("format")
-        .and_then(|v| v.as_str())
-        .unwrap_or("csv");
+    let file_path = body.get("file_path").and_then(|v| v.as_str()).unwrap_or("");
+    let format = body.get("format").and_then(|v| v.as_str()).unwrap_or("csv");
     let target_table = body
         .get("target_table")
         .and_then(|v| v.as_str())
@@ -190,7 +187,12 @@ where
     } else {
         match crate::datafusion::validate_import_path(file_path) {
             Ok(p) => p.display().to_string(),
-            Err(e) => return Ok(json_response(StatusCode::BAD_REQUEST, &err(&format!("invalid import path: {e}")))),
+            Err(e) => {
+                return Ok(json_response(
+                    StatusCode::BAD_REQUEST,
+                    &err(&format!("invalid import path: {e}")),
+                ));
+            }
         }
     };
 
@@ -297,34 +299,34 @@ where
 
         let _ = ctx.unregister_external(temp_name);
 
-        preview_schema = batches.first().map(|b| b.schema()).unwrap_or_else(|| {
-            Arc::new(datafusion::arrow::datatypes::Schema::empty())
-        });
+        preview_schema = batches
+            .first()
+            .map(|b| b.schema())
+            .unwrap_or_else(|| Arc::new(datafusion::arrow::datatypes::Schema::empty()));
         preview_batches = batches;
         total_rows = 0;
     } else {
         // --- 文件预览（原有逻辑）---
-        let preview = match crate::datafusion::file_reader::preview_file(&ctx, &safe_file_path, format, 10)
-            .await
-        {
-            Ok(p) => p,
-            Err(e) => {
-                return Ok(json_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    &err(&format!("preview_file: {e}")),
-                ))
-            }
-        };
+        let preview =
+            match crate::datafusion::file_reader::preview_file(&ctx, &safe_file_path, format, 10)
+                .await
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    return Ok(json_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &err(&format!("preview_file: {e}")),
+                    ));
+                }
+            };
         preview_schema = preview.schema;
         preview_batches = preview.preview_rows;
         total_rows = preview.total_rows;
     }
 
     // 3. 自动推断映射
-    let source_entity = crate::datafusion::arrow_conv::arrow_schema_to_entity(
-        &preview_schema,
-        target_table,
-    );
+    let source_entity =
+        crate::datafusion::arrow_conv::arrow_schema_to_entity(&preview_schema, target_table);
 
     // 如果目标表已存在，用它作为映射目标；否则用源 schema 自身（列名直通）
     let target_entity = server
@@ -335,7 +337,8 @@ where
         .unwrap_or_else(|| source_entity.clone());
 
     let engine = crate::datafusion::MappingEngine::new();
-    let mapping_result = engine.infer_with_samples(&preview_schema, &target_entity, &preview_batches);
+    let mapping_result =
+        engine.infer_with_samples(&preview_schema, &target_entity, &preview_batches);
 
     // 4. 序列化
     let source_fields: Vec<Value> = source_entity
@@ -417,14 +420,8 @@ where
         Err(resp) => return Ok(resp),
     };
 
-    let file_path = body
-        .get("file_path")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let format = body
-        .get("format")
-        .and_then(|v| v.as_str())
-        .unwrap_or("csv");
+    let file_path = body.get("file_path").and_then(|v| v.as_str()).unwrap_or("");
+    let format = body.get("format").and_then(|v| v.as_str()).unwrap_or("csv");
     let target_table = body
         .get("target_table")
         .and_then(|v| v.as_str())
@@ -459,7 +456,7 @@ where
                 return Ok(json_response(
                     StatusCode::BAD_REQUEST,
                     &err(&format!("invalid import path: {e}")),
-                ))
+                ));
             }
         }
     };
@@ -623,12 +620,24 @@ where
         let result = if is_db {
             // 数据库直连：复用 handler 已注册外部表的 context（跨 context 会找不到表）
             executor
-                .execute_copy_with_ctx(&ctx_spawn, &task_id_spawn, &external_table_spawn, &target_spawn, mode_spawn)
+                .execute_copy_with_ctx(
+                    &ctx_spawn,
+                    &task_id_spawn,
+                    &external_table_spawn,
+                    &target_spawn,
+                    mode_spawn,
+                )
                 .await
         } else {
             // 文件模式：execute_import 内部自行注册文件
             executor
-                .execute_import(&task_id_spawn, &external_table_spawn, "csv", &target_spawn, mode_spawn)
+                .execute_import(
+                    &task_id_spawn,
+                    &external_table_spawn,
+                    "csv",
+                    &target_spawn,
+                    mode_spawn,
+                )
                 .await
         };
         let _ = result;
@@ -720,7 +729,10 @@ where
         .with_encryption(perf.enable_encryption)
         .with_checksum(perf.enable_checksum);
 
-    match engine.copy(external_table, target_table, condition, mode).await {
+    match engine
+        .copy(external_table, target_table, condition, mode)
+        .await
+    {
         Ok(stats) => Ok(json_response(
             StatusCode::OK,
             &ok(json!({
@@ -738,9 +750,7 @@ where
 }
 
 /// 把 RecordBatch 列表转为 JSON 行数组（最多 N 行，用于前端预览）。
-fn batches_to_json_rows(
-    batches: &[datafusion::arrow::record_batch::RecordBatch],
-) -> Vec<Value> {
+fn batches_to_json_rows(batches: &[datafusion::arrow::record_batch::RecordBatch]) -> Vec<Value> {
     use datafusion::arrow::array::Array;
 
     let mut rows = Vec::new();
@@ -777,13 +787,11 @@ fn format_array_value(array: &dyn Array, i: usize) -> String {
     use datafusion::arrow::datatypes::DataType;
 
     match array.data_type() {
-        DataType::Boolean => {
-            array
-                .as_any()
-                .downcast_ref::<BooleanArray>()
-                .map(|a| a.value(i).to_string())
-                .unwrap_or_default()
-        }
+        DataType::Boolean => array
+            .as_any()
+            .downcast_ref::<BooleanArray>()
+            .map(|a| a.value(i).to_string())
+            .unwrap_or_default(),
         DataType::Int64 => array
             .as_any()
             .downcast_ref::<Int64Array>()
@@ -840,10 +848,7 @@ where
         .get("external_table")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let pks_table = body
-        .get("pks_table")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let pks_table = body.get("pks_table").and_then(|v| v.as_str()).unwrap_or("");
     let condition = body
         .get("condition")
         .and_then(|v| v.as_str())
@@ -868,7 +873,7 @@ where
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("localize_external_table: {e}")),
-            ))
+            ));
         }
     };
 
@@ -910,10 +915,7 @@ where
         Err(resp) => return Ok(resp),
     };
 
-    let sql = body
-        .get("sql")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let sql = body.get("sql").and_then(|v| v.as_str()).unwrap_or("");
 
     if sql.is_empty() {
         return Ok(json_response(
@@ -929,7 +931,7 @@ where
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("query_foreign: {e}")),
-            ))
+            ));
         }
     };
 
@@ -946,7 +948,10 @@ where
 {
     let router = crate::datafusion::PksSqlRouter::new(std::sync::Arc::clone(&server.db));
     let stats = router.localization_stats();
-    Ok(json_response(StatusCode::OK, &ok(json!({ "tables": stats }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "tables": stats })),
+    ))
 }
 
 // ===== Phase 3-4: 外部数据源注册/注销 API =====
@@ -975,8 +980,14 @@ where
         Err(resp) => return Ok(resp),
     };
 
-    let source_id = body.get("source_id").and_then(|v| v.as_str()).unwrap_or_default();
-    let source_table = body.get("source_table").and_then(|v| v.as_str()).unwrap_or_default();
+    let source_id = body
+        .get("source_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let source_table = body
+        .get("source_table")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     let kind_json = body.get("kind");
 
     if source_id.is_empty() {
@@ -1026,7 +1037,10 @@ where
         tracing::warn!(error = %e, "持久化外部表元数据失败");
     }
 
-    Ok(json_response(StatusCode::OK, &ok(json!({ "registered": true, "source_id": source_id }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "registered": true, "source_id": source_id })),
+    ))
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -1047,7 +1061,10 @@ where
         Err(resp) => return Ok(resp),
     };
 
-    let source_id = body.get("source_id").and_then(|v| v.as_str()).unwrap_or_default();
+    let source_id = body
+        .get("source_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     if source_id.is_empty() {
         return Ok(json_response(
             StatusCode::BAD_REQUEST,
@@ -1065,11 +1082,15 @@ where
 
     // 同步删除持久化的 __foreign_tables 元数据行（此前仅清内存 DashMap，
     // 重启后 load_foreign_tables 会把已注销的表重新加载回来）
-    if let Err(e) = crate::datafusion::copy_engine::delete_foreign_table_meta(&server.db, source_id) {
+    if let Err(e) = crate::datafusion::copy_engine::delete_foreign_table_meta(&server.db, source_id)
+    {
         tracing::warn!(source_id = %source_id, error = %e, "删除持久化外部表元数据失败");
     }
 
-    Ok(json_response(StatusCode::OK, &ok(json!({ "unregistered": true }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "unregistered": true })),
+    ))
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -1164,8 +1185,14 @@ where
         Err(resp) => return Ok(resp),
     };
 
-    let source_id = body.get("source_id").and_then(|v| v.as_str()).unwrap_or_default();
-    let source_table = body.get("source_table").and_then(|v| v.as_str()).unwrap_or_default();
+    let source_id = body
+        .get("source_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let source_table = body
+        .get("source_table")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     let kind_json = body.get("kind");
 
     if source_id.is_empty() {
@@ -1281,8 +1308,14 @@ fn parse_external_source_kind_json(v: &Value) -> Option<crate::datafusion::Exter
                 schema: schema.into(),
                 table: table.into(),
             },
-            "sqlite" => ExternalSourceKind::Sqlite { path: path.into(), table: table.into() },
-            _ => ExternalSourceKind::Generic { conn_str: conn_str.into(), table: table.into() },
+            "sqlite" => ExternalSourceKind::Sqlite {
+                path: path.into(),
+                table: table.into(),
+            },
+            _ => ExternalSourceKind::Generic {
+                conn_str: conn_str.into(),
+                table: table.into(),
+            },
         });
     }
     None
@@ -1364,7 +1397,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("mappings is required"),
-            ))
+            ));
         }
     };
 
@@ -1398,7 +1431,7 @@ pub async fn handle_template_list<B>(_req: Request<B>, server: &McpServer) -> Bo
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("list_templates: {e}")),
-            ))
+            ));
         }
     };
 
@@ -1416,7 +1449,10 @@ pub async fn handle_template_list<B>(_req: Request<B>, server: &McpServer) -> Bo
         })
         .collect();
 
-    Ok(json_response(StatusCode::OK, &ok(json!({ "templates": json_templates }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "templates": json_templates })),
+    ))
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -1444,7 +1480,7 @@ where
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("load_template: {e}")),
-            ))
+            ));
         }
     };
 
@@ -1487,7 +1523,10 @@ where
     }
 
     match crate::datafusion::delete_template(&server.db, name) {
-        Ok(true) => Ok(json_response(StatusCode::OK, &ok(json!({ "deleted": true })))),
+        Ok(true) => Ok(json_response(
+            StatusCode::OK,
+            &ok(json!({ "deleted": true })),
+        )),
         Ok(false) => Ok(json_response(
             StatusCode::NOT_FOUND,
             &err(&format!("模板 '{name}' 不存在")),
@@ -1529,7 +1568,10 @@ where
         ));
     }
 
-    Ok(json_response(StatusCode::OK, &ok(json!({ "recorded": true }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "recorded": true })),
+    ))
 }
 
 /// 把前端传来的 mappings JSON 解析为 FieldMapping 列表。
@@ -1547,11 +1589,22 @@ fn parse_field_mappings_from_json(val: &Value) -> Vec<crate::datafusion::FieldMa
         .filter_map(|m| {
             let source_field = m.get("source_field")?.as_str()?.to_string();
             let target_field = m.get("target_field")?.as_str()?.to_string();
-            let source_type = m.get("source_type").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let target_type_str = m.get("target_type").and_then(|v| v.as_str()).unwrap_or("String");
+            let source_type = m
+                .get("source_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let target_type_str = m
+                .get("target_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("String");
             let target_type = parse_field_type_str(target_type_str);
 
-            let transform = match m.get("transform").and_then(|v| v.as_str()).unwrap_or("direct") {
+            let transform = match m
+                .get("transform")
+                .and_then(|v| v.as_str())
+                .unwrap_or("direct")
+            {
                 "direct" => TransformRule::Direct,
                 "to_string" => TransformRule::ToString,
                 "parse_int" => TransformRule::ParseInt,
@@ -1559,11 +1612,17 @@ fn parse_field_mappings_from_json(val: &Value) -> Vec<crate::datafusion::FieldMa
                 "to_millis" => TransformRule::ToMillis,
                 "enum_to_string" => TransformRule::EnumToString,
                 "round" => {
-                    let d = m.get("round_decimals").and_then(|v| v.as_u64()).unwrap_or(2) as u8;
+                    let d = m
+                        .get("round_decimals")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(2) as u8;
                     TransformRule::Round(d)
                 }
                 "truncate" => {
-                    let l = m.get("truncate_len").and_then(|v| v.as_u64()).unwrap_or(100) as usize;
+                    let l = m
+                        .get("truncate_len")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(100) as usize;
                     TransformRule::Truncate(l)
                 }
                 "default" => {
@@ -1575,17 +1634,30 @@ fn parse_field_mappings_from_json(val: &Value) -> Vec<crate::datafusion::FieldMa
 
             let risk = m.get("risk").map(|r| {
                 let typ = r.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                let detail = r.get("detail").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let detail = r
+                    .get("detail")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 match typ {
                     "TypeNarrowing" => crate::datafusion::RiskLevel::TypeNarrowing { detail },
                     "PrecisionLoss" => crate::datafusion::RiskLevel::PrecisionLoss { detail },
                     "LengthTruncation" => {
-                        let source_len = r.get("source_len").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                        let target_len = r.get("target_len").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                        crate::datafusion::RiskLevel::LengthTruncation { source_len, target_len }
+                        let source_len =
+                            r.get("source_len").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        let target_len =
+                            r.get("target_len").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        crate::datafusion::RiskLevel::LengthTruncation {
+                            source_len,
+                            target_len,
+                        }
                     }
                     "MissingRequired" => {
-                        let target_field = r.get("target_field").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let target_field = r
+                            .get("target_field")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
                         crate::datafusion::RiskLevel::MissingRequired { target_field }
                     }
                     _ => crate::datafusion::RiskLevel::TypeNarrowing { detail },
@@ -1616,10 +1688,16 @@ fn parse_field_type_str(s: &str) -> crate::entity::FieldType {
         "Date" => FieldType::Date,
         "Timestamp" => FieldType::Timestamp,
         "Json" => FieldType::Json,
-        "Decimal" => FieldType::Decimal { precision: 18, scale: 0 },
+        "Decimal" => FieldType::Decimal {
+            precision: 18,
+            scale: 0,
+        },
         "Uuid" => FieldType::Uuid,
         "Serial" => FieldType::Serial,
-        s if s.starts_with("Decimal") => FieldType::Decimal { precision: 18, scale: 0 },
+        s if s.starts_with("Decimal") => FieldType::Decimal {
+            precision: 18,
+            scale: 0,
+        },
         _ => FieldType::String,
     }
 }
@@ -1639,11 +1717,26 @@ where
         Err(resp) => return Ok(resp),
     };
 
-    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or_default();
-    let source = body.get("source").and_then(|v| v.as_str()).unwrap_or_default();
-    let target = body.get("target").and_then(|v| v.as_str()).unwrap_or_default();
-    let write_mode = body.get("write_mode").and_then(|v| v.as_str()).unwrap_or("append");
-    let condition = body.get("condition").and_then(|v| v.as_str()).unwrap_or("1=1");
+    let name = body
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let source = body
+        .get("source")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let target = body
+        .get("target")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let write_mode = body
+        .get("write_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("append");
+    let condition = body
+        .get("condition")
+        .and_then(|v| v.as_str())
+        .unwrap_or("1=1");
     let total_rows = body.get("total_rows").and_then(|v| v.as_i64()).unwrap_or(0);
 
     if name.is_empty() || source.is_empty() || target.is_empty() {
@@ -1692,7 +1785,10 @@ where
         ));
     }
 
-    Ok(json_response(StatusCode::OK, &ok(json!({ "task_id": task_id, "created": true }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "task_id": task_id, "created": true })),
+    ))
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -1706,10 +1802,13 @@ pub async fn handle_task_list<B>(_req: Request<B>, server: &McpServer) -> BoxRes
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("list_tasks: {e}")),
-            ))
+            ));
         }
     };
-    Ok(json_response(StatusCode::OK, &ok(json!({ "tasks": tasks }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "tasks": tasks })),
+    ))
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -1719,10 +1818,16 @@ pub async fn handle_task_list<B>(_req: Request<B>, server: &McpServer) -> BoxRes
 pub async fn handle_task_detail<B>(req: Request<B>, server: &McpServer) -> BoxRes {
     let query = req.uri().query().unwrap_or_default();
     let params = parse_query_params(query);
-    let task_id = params.get("task_id").map(|v| v.as_str()).unwrap_or_default();
+    let task_id = params
+        .get("task_id")
+        .map(|v| v.as_str())
+        .unwrap_or_default();
 
     if task_id.is_empty() {
-        return Ok(json_response(StatusCode::BAD_REQUEST, &err("task_id is required")));
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err("task_id is required"),
+        ));
     }
 
     match crate::datafusion::get_task(&server.db, task_id) {
@@ -1758,7 +1863,10 @@ pub async fn handle_task_detail<B>(req: Request<B>, server: &McpServer) -> BoxRe
 pub async fn handle_task_progress_sse(
     req: Request<hyper::body::Incoming>,
     server: &McpServer,
-) -> Result<Response<http_body_util::combinators::BoxBody<Bytes, std::convert::Infallible>>, hyper::Error> {
+) -> Result<
+    Response<http_body_util::combinators::BoxBody<Bytes, std::convert::Infallible>>,
+    hyper::Error,
+> {
     use http_body_util::StreamBody;
     use hyper::body::Frame;
     use std::convert::Infallible;
@@ -1820,8 +1928,7 @@ pub async fn handle_task_progress_sse(
                     ("error", payload, true)
                 }
                 Err(e) => {
-                    let payload =
-                        serde_json::json!({ "error": format!("get_task: {e}") });
+                    let payload = serde_json::json!({ "error": format!("get_task: {e}") });
                     ("error", payload, true)
                 }
             };
@@ -1860,7 +1967,7 @@ pub async fn handle_task_progress_sse(
 /// - **数据库模式**：连接凭据不落盘（安全），无法静默重建外部表注册——
 ///   返回 409，提示用户重新发起导入（`execute_import` 会用现有 `last_offset` 续传）。
 async fn resume_migration_task(task_id: &str, server: &McpServer) -> BoxRes {
-    use crate::datafusion::{get_task, update_task_status, TaskStatus};
+    use crate::datafusion::{TaskStatus, get_task, update_task_status};
 
     let task = match get_task(&server.db, task_id) {
         Ok(Some(t)) => t,
@@ -1868,13 +1975,13 @@ async fn resume_migration_task(task_id: &str, server: &McpServer) -> BoxRes {
             return Ok(json_response(
                 StatusCode::NOT_FOUND,
                 &err(&format!("任务 '{task_id}' 不存在")),
-            ))
+            ));
         }
         Err(e) => {
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &err(&format!("get_task: {e}")),
-            ))
+            ));
         }
     };
 
@@ -1935,7 +2042,13 @@ async fn resume_migration_task(task_id: &str, server: &McpServer) -> BoxRes {
     tokio::spawn(async move {
         let executor = crate::datafusion::MigrationExecutor::new(db);
         let result = executor
-            .execute_import(&task_id_owned, &file_path_owned, &format, &target, write_mode)
+            .execute_import(
+                &task_id_owned,
+                &file_path_owned,
+                &format,
+                &target,
+                write_mode,
+            )
             .await;
         if let Err(e) = result {
             tracing::error!(error = %e, "恢复任务执行失败");
@@ -1968,12 +2081,21 @@ where
         Err(resp) => return Ok(resp),
     };
 
-    let task_id = body.get("task_id").and_then(|v| v.as_str()).unwrap_or_default();
-    let action = body.get("action").and_then(|v| v.as_str()).unwrap_or_default();
+    let task_id = body
+        .get("task_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let action = body
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     let error_msg = body.get("error").and_then(|v| v.as_str());
 
     if task_id.is_empty() {
-        return Ok(json_response(StatusCode::BAD_REQUEST, &err("task_id is required")));
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err("task_id is required"),
+        ));
     }
 
     use crate::datafusion::TaskStatus;
@@ -1991,19 +2113,26 @@ where
         "cancel" => TaskStatus::Cancelled,
         "complete" => TaskStatus::Completed,
         "fail" => {
-            if let Err(e) = crate::datafusion::fail_task(&server.db, task_id, error_msg.unwrap_or("unknown error")) {
+            if let Err(e) = crate::datafusion::fail_task(
+                &server.db,
+                task_id,
+                error_msg.unwrap_or("unknown error"),
+            ) {
                 return Ok(json_response(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     &err(&format!("fail_task: {e}")),
                 ));
             }
-            return Ok(json_response(StatusCode::OK, &ok(json!({ "updated": true }))));
+            return Ok(json_response(
+                StatusCode::OK,
+                &ok(json!({ "updated": true })),
+            ));
         }
         _ => {
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("action must be start|pause|resume|cancel|complete|fail"),
-            ))
+            ));
         }
     };
 
@@ -2043,7 +2172,10 @@ where
         );
     }
 
-    Ok(json_response(StatusCode::OK, &ok(json!({ "updated": true }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({ "updated": true })),
+    ))
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -2053,14 +2185,23 @@ where
 pub async fn handle_task_delete<B>(req: Request<B>, server: &McpServer) -> BoxRes {
     let query = req.uri().query().unwrap_or_default();
     let params = parse_query_params(query);
-    let task_id = params.get("task_id").map(|v| v.as_str()).unwrap_or_default();
+    let task_id = params
+        .get("task_id")
+        .map(|v| v.as_str())
+        .unwrap_or_default();
 
     if task_id.is_empty() {
-        return Ok(json_response(StatusCode::BAD_REQUEST, &err("task_id is required")));
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err("task_id is required"),
+        ));
     }
 
     match crate::datafusion::delete_task(&server.db, task_id) {
-        Ok(true) => Ok(json_response(StatusCode::OK, &ok(json!({ "deleted": true })))),
+        Ok(true) => Ok(json_response(
+            StatusCode::OK,
+            &ok(json!({ "deleted": true })),
+        )),
         Ok(false) => Ok(json_response(
             StatusCode::NOT_FOUND,
             &err(&format!("任务 '{task_id}' 不存在")),

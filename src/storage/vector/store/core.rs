@@ -300,7 +300,11 @@ impl VectorStore {
             && let Ok(bits) = self.embed_watermark(super::features::WATERMARK_PAYLOAD)
         {
             self.watermark_embedded = true;
-            tracing::debug!(vector_id = id, watermark_bits = bits, "A34: 向量水印已嵌入（一次性）");
+            tracing::debug!(
+                vector_id = id,
+                watermark_bits = bits,
+                "A34: 向量水印已嵌入（一次性）"
+            );
         }
     }
 

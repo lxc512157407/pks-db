@@ -1,8 +1,8 @@
 //! 向量搜索操作（核心） — F6: 扩展方法已拆到 search_extra.rs
+use super::super::distance::DistanceMetric;
 use super::SearchResult;
 use super::core::VectorStore;
 use super::search_helpers::query_features_fingerprint;
-use super::super::distance::DistanceMetric;
 
 impl VectorStore {
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
@@ -183,7 +183,9 @@ impl VectorStore {
             .map(|r| (r.id, r.distance))
             .collect();
         if results.len() < k {
-            let fallback = self.router.search_with_ef(query, k, ef_search.max(Some(k * 2)));
+            let fallback = self
+                .router
+                .search_with_ef(query, k, ef_search.max(Some(k * 2)));
             fill_results_to_k(&mut results, fallback, k);
         }
         results.truncate(k);
@@ -227,7 +229,9 @@ impl VectorStore {
             .take(k)
             .collect();
         if results.len() < k {
-            let fallback = self.router.search_with_ef(query, k, ef_search.max(Some(k * 2)));
+            let fallback = self
+                .router
+                .search_with_ef(query, k, ef_search.max(Some(k * 2)));
             fill_results_to_k_excluding(&mut results, fallback, &candidate_ids, k);
         }
         results.truncate(k);

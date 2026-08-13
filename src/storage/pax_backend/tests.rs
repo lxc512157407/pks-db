@@ -86,20 +86,21 @@ fn bench_v2_direct_decode_100k() {
     for start in (0..n).step_by(batch_size) {
         let end = (start + batch_size as i64).min(n);
         let rows: Vec<(i64, Vec<CompactValue>)> = (start..end)
-            .map(|i| (
-                i,
-                vec![
-                    CompactValue::I64(i),
-                    CompactValue::String(format!("user_{i}")),
-                    CompactValue::I64(25 + i % 50),
-                    CompactValue::F64(50000.0 + i as f64 * 100.0),
-                    CompactValue::String("active".into()),
-                ],
-            ))
+            .map(|i| {
+                (
+                    i,
+                    vec![
+                        CompactValue::I64(i),
+                        CompactValue::String(format!("user_{i}")),
+                        CompactValue::I64(25 + i % 50),
+                        CompactValue::F64(50000.0 + i as f64 * 100.0),
+                        CompactValue::String("active".into()),
+                    ],
+                )
+            })
             .collect();
-        let refs: Vec<(i64, &[CompactValue])> = rows.iter()
-            .map(|(k, v)| (*k, v.as_slice()))
-            .collect();
+        let refs: Vec<(i64, &[CompactValue])> =
+            rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
         backend.insert_many_binary("users", &refs).unwrap();
     }
     let write_us = t0.elapsed().as_micros();
@@ -148,20 +149,21 @@ fn bench_rotate_stages_100k() {
     for start in (0..n).step_by(batch_size) {
         let end = (start + batch_size as i64).min(n);
         let rows: Vec<(i64, Vec<CompactValue>)> = (start..end)
-            .map(|i| (
-                i,
-                vec![
-                    CompactValue::I64(i),
-                    CompactValue::String(format!("user_{i}")),
-                    CompactValue::I64(25 + i % 50),
-                    CompactValue::F64(50000.0 + i as f64 * 100.0),
-                    CompactValue::String("active".into()),
-                ],
-            ))
+            .map(|i| {
+                (
+                    i,
+                    vec![
+                        CompactValue::I64(i),
+                        CompactValue::String(format!("user_{i}")),
+                        CompactValue::I64(25 + i % 50),
+                        CompactValue::F64(50000.0 + i as f64 * 100.0),
+                        CompactValue::String("active".into()),
+                    ],
+                )
+            })
             .collect();
-        let refs: Vec<(i64, &[CompactValue])> = rows.iter()
-            .map(|(k, v)| (*k, v.as_slice()))
-            .collect();
+        let refs: Vec<(i64, &[CompactValue])> =
+            rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
         backend.insert_many_binary("users", &refs).unwrap();
     }
 
@@ -184,9 +186,13 @@ fn bench_rotate_stages_100k() {
     use rayon::prelude::*;
     let blocks: Vec<_> = v2_rows
         .par_chunks(BLOCK_SIZE)
-        .map(|chunk| crate::storage::pax_backend::PaxTable::build_block_from_raw_v2(
-            chunk, &t.field_names, &t.field_types,
-        ))
+        .map(|chunk| {
+            crate::storage::pax_backend::PaxTable::build_block_from_raw_v2(
+                chunk,
+                &t.field_names,
+                &t.field_types,
+            )
+        })
         .collect();
     drop(t);
     let build_ms = t_build.elapsed().as_secs_f64() * 1000.0;
@@ -214,9 +220,12 @@ fn bench_rotate_stages_100k() {
     eprintln!(
         "\n===== rotate 阶段分解 ({} rows) =====\n  scan (含 to_vec):  {:>7.1} ms  ({:.0}%)\n  build (par_chunks): {:>7.1} ms  ({:.0}%)\n  register:           {:>7.1} ms  ({:.0}%)\n  --- 以上为生产同步路径: {:.1} ms ---\n  delete (异步,参考):  {:>7.1} ms\n",
         n,
-        scan_ms, scan_ms / sync_ms * 100.0,
-        build_ms, build_ms / sync_ms * 100.0,
-        reg_ms, reg_ms / sync_ms * 100.0,
+        scan_ms,
+        scan_ms / sync_ms * 100.0,
+        build_ms,
+        build_ms / sync_ms * 100.0,
+        reg_ms,
+        reg_ms / sync_ms * 100.0,
         sync_ms,
         del_ms,
     );
@@ -242,20 +251,27 @@ fn bench_write_stages_1m() {
 
     // 准备所有行数据
     let all_rows: Vec<(i64, Vec<CompactValue>)> = (0..n)
-        .map(|i| (
-            i,
-            vec![
-                CompactValue::I64(i),
-                CompactValue::String(format!("user_{i}")),
-                CompactValue::I64(25 + i % 50),
-                CompactValue::F64(50000.0 + i as f64 * 100.0),
-                CompactValue::String("active".into()),
-            ],
-        ))
+        .map(|i| {
+            (
+                i,
+                vec![
+                    CompactValue::I64(i),
+                    CompactValue::String(format!("user_{i}")),
+                    CompactValue::I64(25 + i % 50),
+                    CompactValue::F64(50000.0 + i as f64 * 100.0),
+                    CompactValue::String("active".into()),
+                ],
+            )
+        })
         .collect();
 
-    let field_names: Vec<String> = backend.tables.get("users")
-        .map(|e| { let t = e.value().lock(); t.field_names.clone() })
+    let field_names: Vec<String> = backend
+        .tables
+        .get("users")
+        .map(|e| {
+            let t = e.value().lock();
+            t.field_names.clone()
+        })
         .unwrap_or_default();
     let schema_available = true;
 
@@ -271,7 +287,8 @@ fn bench_write_stages_1m() {
     // --- 阶段 2: 纯 WAL append（engine.insert_many）---
     // 准备 sealed pairs
     let t_seal = std::time::Instant::now();
-    let pairs: Vec<(Vec<u8>, Vec<u8>)> = all_payloads.iter()
+    let pairs: Vec<(Vec<u8>, Vec<u8>)> = all_payloads
+        .iter()
         .zip(all_rows.iter())
         .map(|(data, (key, _))| {
             let sealed = backend.bitcask.seal_value_bytes(data).unwrap();
@@ -289,9 +306,12 @@ fn bench_write_stages_1m() {
     eprintln!(
         "\n===== 写入热区分解 ({} rows) =====\n  serialize (CompactValue→V2): {:>7.1} ms  ({:.0}%)\n  seal (加密/封装):            {:>7.1} ms  ({:.0}%)\n  WAL append (insert_many):    {:>7.1} ms  ({:.0}%)\n  总计:                        {:>7.1} ms\n",
         n,
-        ser_ms, ser_ms / (ser_ms + seal_ms + wal_ms) * 100.0,
-        seal_ms, seal_ms / (ser_ms + seal_ms + wal_ms) * 100.0,
-        wal_ms, wal_ms / (ser_ms + seal_ms + wal_ms) * 100.0,
+        ser_ms,
+        ser_ms / (ser_ms + seal_ms + wal_ms) * 100.0,
+        seal_ms,
+        seal_ms / (ser_ms + seal_ms + wal_ms) * 100.0,
+        wal_ms,
+        wal_ms / (ser_ms + seal_ms + wal_ms) * 100.0,
         ser_ms + seal_ms + wal_ms,
     );
 }

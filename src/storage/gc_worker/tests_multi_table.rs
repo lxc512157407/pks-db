@@ -5,8 +5,8 @@ use crate::storage::region::StripeStats;
 use crate::storage::storage_strategy::global_config;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 // ── Multiple sealed regions in one table ────────────────────────
@@ -19,24 +19,45 @@ fn test_gc_multi_sealed_regions_all_need_gc() {
     }
     let compacted_tables = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let ct = compacted_tables.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |table: &str| { ct.lock().push(table.to_string()); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |table: &str| {
+        ct.lock().push(table.to_string());
+    });
     let mgr = Arc::new(RegionManager::with_config(5, 64));
-    for _ in 0..5 { mgr.record_write(100); }
+    for _ in 0..5 {
+        mgr.record_write(100);
+    }
     mgr.seal_and_rotate();
     let _meta0 = mgr.get_region(0).unwrap();
-    mgr.complete_seal(0, vec![StripeStats {
-        stripe_id: 0, record_count: 5,
-        field_min: HashMap::new(), field_max: HashMap::new(), field_null_count: HashMap::new(),
-    }]);
-    for _ in 0..4 { mgr.record_dead(0); }
-    for _ in 0..5 { mgr.record_write(100); }
+    mgr.complete_seal(
+        0,
+        vec![StripeStats {
+            stripe_id: 0,
+            record_count: 5,
+            field_min: HashMap::new(),
+            field_max: HashMap::new(),
+            field_null_count: HashMap::new(),
+        }],
+    );
+    for _ in 0..4 {
+        mgr.record_dead(0);
+    }
+    for _ in 0..5 {
+        mgr.record_write(100);
+    }
     mgr.seal_and_rotate();
-    mgr.complete_seal(1, vec![StripeStats {
-        stripe_id: 0, record_count: 5,
-        field_min: HashMap::new(), field_max: HashMap::new(), field_null_count: HashMap::new(),
-    }]);
-    for _ in 0..4 { mgr.record_dead(1); }
+    mgr.complete_seal(
+        1,
+        vec![StripeStats {
+            stripe_id: 0,
+            record_count: 5,
+            field_min: HashMap::new(),
+            field_max: HashMap::new(),
+            field_null_count: HashMap::new(),
+        }],
+    );
+    for _ in 0..4 {
+        mgr.record_dead(1);
+    }
     let needing = mgr.regions_needing_gc();
     assert_eq!(needing.len(), 2);
     assert!(needing.contains(&0));
@@ -59,14 +80,18 @@ fn test_gc_compact_fn_receives_correct_table_name() {
     }
     let received_tables = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let rt = received_tables.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |table: &str| { rt.lock().push(table.to_string()); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |table: &str| {
+        rt.lock().push(table.to_string());
+    });
     let mgr = make_sealed_mgr(0.8);
     let managers = make_table_managers(vec![("my_table", mgr)]);
     let worker = GcWorker::start(managers, compact_fn).unwrap();
     std::thread::sleep(gc_cycle_wait());
     let tables = received_tables.lock().clone();
-    assert!(tables.iter().all(|t| t == "my_table"), "compact_fn should only receive 'my_table'");
+    assert!(
+        tables.iter().all(|t| t == "my_table"),
+        "compact_fn should only receive 'my_table'"
+    );
     assert!(!tables.is_empty());
     drop(worker);
 }
@@ -81,8 +106,9 @@ fn test_gc_multi_table_partial_gc() {
     }
     let compacted_tables = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let ct = compacted_tables.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |table: &str| { ct.lock().push(table.to_string()); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |table: &str| {
+        ct.lock().push(table.to_string());
+    });
     let mgr_high = make_sealed_mgr(0.8);
     let mgr_low = make_sealed_mgr(0.3);
     assert!(!mgr_high.regions_needing_gc().is_empty());
@@ -91,8 +117,14 @@ fn test_gc_multi_table_partial_gc() {
     let worker = GcWorker::start(managers, compact_fn).unwrap();
     std::thread::sleep(gc_cycle_wait());
     let tables: Vec<String> = compacted_tables.lock().clone();
-    assert!(tables.contains(&"hot".to_string()), "hot table should be compacted");
-    assert!(!tables.contains(&"cold".to_string()), "cold table should NOT be compacted");
+    assert!(
+        tables.contains(&"hot".to_string()),
+        "hot table should be compacted"
+    );
+    assert!(
+        !tables.contains(&"cold".to_string()),
+        "cold table should NOT be compacted"
+    );
     drop(worker);
 }
 
@@ -106,8 +138,9 @@ fn test_gc_multi_table_compaction_triggered() {
     }
     let compacted_tables = Arc::new(parking_lot::Mutex::new(HashSet::new()));
     let ct = compacted_tables.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |table: &str| { ct.lock().insert(table.to_string()); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |table: &str| {
+        ct.lock().insert(table.to_string());
+    });
     let mgr1 = make_sealed_mgr(0.9);
     let mgr2 = make_sealed_mgr(0.7);
     let managers = make_table_managers(vec![("t1", mgr1), ("t2", mgr2)]);
@@ -129,14 +162,13 @@ fn test_gc_concurrent_compaction_of_multiple_tables() {
     }
     let compacted = Arc::new(parking_lot::Mutex::new(HashSet::new()));
     let ct = compacted.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |table: &str| { ct.lock().insert(table.to_string()); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |table: &str| {
+        ct.lock().insert(table.to_string());
+    });
     let mgr_a = make_sealed_mgr(0.9);
     let mgr_b = make_sealed_mgr(0.8);
     let mgr_c = make_sealed_mgr(0.7);
-    let managers = make_table_managers(vec![
-        ("alpha", mgr_a), ("beta", mgr_b), ("gamma", mgr_c),
-    ]);
+    let managers = make_table_managers(vec![("alpha", mgr_a), ("beta", mgr_b), ("gamma", mgr_c)]);
     let worker = GcWorker::start(managers, compact_fn).unwrap();
     std::thread::sleep(gc_cycle_wait());
     let tables = compacted.lock().clone();
@@ -157,8 +189,9 @@ fn test_gc_worker_multiple_cycles() {
     }
     let compact_count = Arc::new(AtomicU32::new(0));
     let cc = compact_count.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |_: &str| { cc.fetch_add(1, Ordering::Relaxed); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |_: &str| {
+        cc.fetch_add(1, Ordering::Relaxed);
+    });
     let mgr = make_sealed_mgr(0.9);
     let managers = make_table_managers(vec![("tbl", mgr)]);
     let worker = GcWorker::start(managers, compact_fn).unwrap();
@@ -179,8 +212,9 @@ fn test_gc_concurrent_dynamic_table_addition() {
     }
     let compacted_tables = Arc::new(parking_lot::Mutex::new(HashSet::new()));
     let ct = compacted_tables.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |table: &str| { ct.lock().insert(table.to_string()); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |table: &str| {
+        ct.lock().insert(table.to_string());
+    });
     let managers = make_table_managers(vec![]);
     let worker = GcWorker::start(managers.clone(), compact_fn).unwrap();
     std::thread::sleep(Duration::from_millis(500));
@@ -191,7 +225,10 @@ fn test_gc_concurrent_dynamic_table_addition() {
     }
     std::thread::sleep(gc_cycle_wait());
     let tables = compacted_tables.lock().clone();
-    assert!(tables.contains("dynamic_table"), "dynamically added table should be GC'd");
+    assert!(
+        tables.contains("dynamic_table"),
+        "dynamically added table should be GC'd"
+    );
     drop(worker);
 }
 
@@ -205,18 +242,21 @@ fn test_gc_statistics_compact_fn_invocation_count() {
     }
     let invocation_count = Arc::new(AtomicU32::new(0));
     let ic = invocation_count.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |_: &str| { ic.fetch_add(1, Ordering::Relaxed); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |_: &str| {
+        ic.fetch_add(1, Ordering::Relaxed);
+    });
     let mgr1 = make_sealed_mgr(0.8);
     let mgr2 = make_sealed_mgr(0.9);
     let mgr3 = make_sealed_mgr(0.7);
-    let managers = make_table_managers(vec![
-        ("a", mgr1), ("b", mgr2), ("c", mgr3),
-    ]);
+    let managers = make_table_managers(vec![("a", mgr1), ("b", mgr2), ("c", mgr3)]);
     let worker = GcWorker::start(managers, compact_fn).unwrap();
     std::thread::sleep(gc_cycle_wait());
     let count = invocation_count.load(Ordering::Relaxed);
-    assert!(count >= 3, "expected >=3 compact_fn invocations, got {}", count);
+    assert!(
+        count >= 3,
+        "expected >=3 compact_fn invocations, got {}",
+        count
+    );
     drop(worker);
 }
 
@@ -255,8 +295,9 @@ fn test_gc_pressure_mixed_table_states() {
     }
     let compacted_tables = Arc::new(parking_lot::Mutex::new(HashSet::new()));
     let ct = compacted_tables.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |table: &str| { ct.lock().insert(table.to_string()); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |table: &str| {
+        ct.lock().insert(table.to_string());
+    });
     let mut entries: Vec<(String, Arc<RegionManager>)> = Vec::new();
     for i in 0..5 {
         let mgr = make_sealed_mgr(0.8);
@@ -267,16 +308,27 @@ fn test_gc_pressure_mixed_table_states() {
         entries.push((format!("clean_table_{}", i), mgr));
     }
     let managers = Arc::new(parking_lot::RwLock::new(
-        entries.into_iter().map(|(k, v)| (k, v)).collect::<HashMap<_, _>>(),
+        entries
+            .into_iter()
+            .map(|(k, v)| (k, v))
+            .collect::<HashMap<_, _>>(),
     ));
     let worker = GcWorker::start(managers, compact_fn).unwrap();
     std::thread::sleep(gc_cycle_wait());
     let tables = compacted_tables.lock().clone();
     for i in 0..5 {
-        assert!(tables.contains(&format!("gc_table_{}", i)), "gc_table_{} should be compacted", i);
+        assert!(
+            tables.contains(&format!("gc_table_{}", i)),
+            "gc_table_{} should be compacted",
+            i
+        );
     }
     for i in 0..5 {
-        assert!(!tables.contains(&format!("clean_table_{}", i)), "clean_table_{} should NOT be compacted", i);
+        assert!(
+            !tables.contains(&format!("clean_table_{}", i)),
+            "clean_table_{} should NOT be compacted",
+            i
+        );
     }
     drop(worker);
 }
@@ -291,17 +343,26 @@ fn test_gc_stress_many_small_regions() {
     }
     let compact_count = Arc::new(AtomicU32::new(0));
     let cc = compact_count.clone();
-    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> =
-        Arc::new(move |_: &str| { cc.fetch_add(1, Ordering::Relaxed); });
+    let compact_fn: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |_: &str| {
+        cc.fetch_add(1, Ordering::Relaxed);
+    });
     let mgr = Arc::new(RegionManager::with_config(3, 64));
     for _ in 0..20 {
-        for _ in 0..3 { mgr.record_write(50); }
+        for _ in 0..3 {
+            mgr.record_write(50);
+        }
         let new_id = mgr.seal_and_rotate();
         let rid = new_id - 1;
-        mgr.complete_seal(rid, vec![StripeStats {
-            stripe_id: 0, record_count: 3,
-            field_min: HashMap::new(), field_max: HashMap::new(), field_null_count: HashMap::new(),
-        }]);
+        mgr.complete_seal(
+            rid,
+            vec![StripeStats {
+                stripe_id: 0,
+                record_count: 3,
+                field_min: HashMap::new(),
+                field_max: HashMap::new(),
+                field_null_count: HashMap::new(),
+            }],
+        );
         mgr.record_dead(rid);
         mgr.record_dead(rid);
     }
@@ -310,6 +371,10 @@ fn test_gc_stress_many_small_regions() {
     let worker = GcWorker::start(managers, compact_fn).unwrap();
     std::thread::sleep(gc_cycle_wait());
     let count = compact_count.load(Ordering::Relaxed);
-    assert!(count >= 1, "expected compaction for stress_tbl, got {}", count);
+    assert!(
+        count >= 1,
+        "expected compaction for stress_tbl, got {}",
+        count
+    );
     drop(worker);
 }

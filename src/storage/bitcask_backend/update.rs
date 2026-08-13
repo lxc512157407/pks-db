@@ -8,9 +8,7 @@
 use crate::error::{PksError, PksResult};
 use crate::protocol::parse_update_operation;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::{
-    deserialize_row_with_graph, serialize_row_safe,
-};
+use crate::storage::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row_safe};
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::{CompactValue, Row, apply_update_operation_to_value};
 use serde_json::Value;
@@ -46,9 +44,10 @@ impl BitcaskBackend {
         // Layer 5：检查 deleted_keys tombstone，避免复活已删除的 key。
         // backfill_uids 可能在 delete 前已从 record_cache 读到旧值，此处兜底。
         if let Some(deleted) = self.deleted_keys.read().get(table)
-            && deleted.contains(&key) {
-                return Ok(());
-            }
+            && deleted.contains(&key)
+        {
+            return Ok(());
+        }
 
         // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
         let old_bytes = self
@@ -145,8 +144,10 @@ impl BitcaskBackend {
         }
 
         // 阶段2：一次 engine.insert_many（批量 journal append）
-        let pairs_ref: Vec<(Vec<u8>, Vec<u8>)> =
-            pairs.iter().map(|(k, d, _)| (k.clone(), d.clone())).collect();
+        let pairs_ref: Vec<(Vec<u8>, Vec<u8>)> = pairs
+            .iter()
+            .map(|(k, d, _)| (k.clone(), d.clone()))
+            .collect();
 
         let offsets = self
             .engine
@@ -191,8 +192,7 @@ impl BitcaskBackend {
         self.maybe_save_snapshot(table, key, &old_bytes, txn_id)?;
 
         // 反序列化旧行（无旧行则构造全 Null 行）
-        let mut row =
-            self.deserialize_or_null_row(&old_bytes, table, key, field_names);
+        let mut row = self.deserialize_or_null_row(&old_bytes, table, key, field_names);
 
         // 应用更新
         for (k, v) in values {
@@ -219,9 +219,10 @@ impl BitcaskBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         if let Some(old) = old_bytes
-            && txn_id.is_some() {
-                self.save_to_snapshot(table, key, old, txn_id)?;
-            }
+            && txn_id.is_some()
+        {
+            self.save_to_snapshot(table, key, old, txn_id)?;
+        }
         Ok(())
     }
 
@@ -298,9 +299,10 @@ impl BitcaskBackend {
 
         // Layer 5：检查 deleted_keys tombstone，避免复活已删除的 key
         if let Some(deleted) = self.deleted_keys.read().get(table)
-            && deleted.contains(&key) {
-                return Ok(());
-            }
+            && deleted.contains(&key)
+        {
+            return Ok(());
+        }
 
         let old_bytes = self
             .engine
@@ -372,9 +374,10 @@ impl BitcaskBackend {
 
         // Layer 5：检查 deleted_keys tombstone，避免复活已删除的 key
         if let Some(deleted) = self.deleted_keys.read().get(table)
-            && deleted.contains(&key) {
-                return Ok(());
-            }
+            && deleted.contains(&key)
+        {
+            return Ok(());
+        }
 
         // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
         let old_bytes = self

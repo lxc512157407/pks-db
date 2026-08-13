@@ -572,7 +572,10 @@ fn type_filter_matches_by_type_name_all_variants() {
         "Type(number) 对 I64 应为 true"
     );
     assert!(
-        eval_filter_op(&CompactValue::F64(std::f64::consts::E), &FilterOp::Type("number".into())),
+        eval_filter_op(
+            &CompactValue::F64(std::f64::consts::E),
+            &FilterOp::Type("number".into())
+        ),
         "Type(number) 对 F64 应为 true"
     );
     // bool

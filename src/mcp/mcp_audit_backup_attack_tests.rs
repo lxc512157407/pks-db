@@ -78,8 +78,14 @@ fn backup_path_rejects_system_files() {
     // 常见系统文件名 + .pksb 后缀（攻击者可能用此绕过扩展名检查）
     // 但文件名本身不以 . 开头 → 应被接受（扩展名检查通过）
     // 这个测试验证非隐藏但危险的文件名（攻击者无法绕过 .pksb 要求）
-    assert!(validate_backup_path("Cargo.toml").is_err(), "无 .pksb 后缀应拒绝");
-    assert!(validate_backup_path("Cargo.toml.pksb").is_ok(), "有 .pksb 后缀应接受");
+    assert!(
+        validate_backup_path("Cargo.toml").is_err(),
+        "无 .pksb 后缀应拒绝"
+    );
+    assert!(
+        validate_backup_path("Cargo.toml.pksb").is_ok(),
+        "有 .pksb 后缀应接受"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -97,7 +103,9 @@ fn insert_operation_is_audited() {
 
     // 通过 pks://audit 资源或直接查询审计日志验证
     wait_audit_flush();
-    let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#);
+    let resp = srv.handle_raw(
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#,
+    );
     assert!(resp.result.is_some());
     let result_str = serde_json::to_string(&resp.result.unwrap()).unwrap_or_default();
     // 审计日志应包含 insert 操作记录
@@ -119,7 +127,9 @@ fn delete_operation_is_audited() {
     }));
 
     wait_audit_flush();
-    let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#);
+    let resp = srv.handle_raw(
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#,
+    );
     let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
     // 审计日志应包含 delete 操作记录
     assert!(result_str.contains("delete"), "审计日志应记录 delete 操作");
@@ -141,7 +151,9 @@ fn update_operation_is_audited() {
     }));
 
     wait_audit_flush();
-    let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#);
+    let resp = srv.handle_raw(
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#,
+    );
     let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
     assert!(result_str.contains("update"), "审计日志应记录 update 操作");
 }
@@ -156,7 +168,9 @@ fn audit_log_records_table_name() {
     }));
 
     wait_audit_flush();
-    let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#);
+    let resp = srv.handle_raw(
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#,
+    );
     let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
     // 审计日志应包含表名
     assert!(result_str.contains("test"), "审计日志应记录操作的表名");
@@ -179,11 +193,15 @@ fn audit_log_records_success_and_error() {
     }));
 
     wait_audit_flush();
-    let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#);
+    let resp = srv.handle_raw(
+        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#,
+    );
     let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
     // 审计日志应同时记录成功和失败
-    assert!(result_str.contains("success") || result_str.contains("error"),
-           "审计日志应记录操作结果状态");
+    assert!(
+        result_str.contains("success") || result_str.contains("error"),
+        "审计日志应记录操作结果状态"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -195,11 +213,13 @@ fn saga_with_excessive_steps_rejected() {
     let srv = make_server();
     // 构造 25 个 saga 步骤（超过 MAX_BATCH_STEPS = 20）
     let steps: Vec<Value> = (0..25)
-        .map(|i| json!({
-            "operation": "insert",
-            "table": "test",
-            "data": {"id": i, "name": format!("user{}", i)}
-        }))
+        .map(|i| {
+            json!({
+                "operation": "insert",
+                "table": "test",
+                "data": {"id": i, "name": format!("user{}", i)}
+            })
+        })
         .collect();
     let result = srv.call_dsqp(&json!({
         "operation": "transact",
@@ -210,8 +230,11 @@ fn saga_with_excessive_steps_rejected() {
     if let Ok(resp) = result {
         let parsed: Value = serde_json::from_str(&resp).unwrap_or(json!({}));
         let status = parsed.get("status").and_then(|s| s.as_str()).unwrap_or("");
-        assert!(status == "error" || status.is_empty(),
-               "超过上限的 saga 应返回 error，实际: {}", status);
+        assert!(
+            status == "error" || status.is_empty(),
+            "超过上限的 saga 应返回 error，实际: {}",
+            status
+        );
     }
 }
 

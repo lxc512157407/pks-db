@@ -29,7 +29,11 @@ impl super::PaxTable {
 
         // 扫描缓冲区（Vec<Value> 按 schema 序，零 hash）
         for (key, values) in &self.buffer {
-            rows.push(super::utils::vec_values_to_row(*key, values, &self.field_names));
+            rows.push(super::utils::vec_values_to_row(
+                *key,
+                values,
+                &self.field_names,
+            ));
         }
 
         // 扫描 buffer_compact（CompactValue 二进制路径，DSQP 协议写入未旋转的行）
@@ -78,7 +82,8 @@ impl super::PaxTable {
             let mut values = smallvec::smallvec![];
             for f in fields {
                 let cv = match self.field_index.get(f) {
-                    Some(&idx) => vals.get(idx)
+                    Some(&idx) => vals
+                        .get(idx)
                         .map(|v| CompactValue::from_json_value(v.clone()))
                         .unwrap_or(CompactValue::Null),
                     None => CompactValue::Null,
@@ -155,7 +160,14 @@ impl super::PaxTable {
         let threshold = adaptive_threshold();
         let mut rows = if candidates.len() >= threshold {
             parallel_scan_filtered_blocks(&candidates, |i| {
-                self.scan_single_block(i, &filter_specs, filters, &field_names_arc, num_fields, proj)
+                self.scan_single_block(
+                    i,
+                    &filter_specs,
+                    filters,
+                    &field_names_arc,
+                    num_fields,
+                    proj,
+                )
             })
         } else {
             let mut r = Vec::new();

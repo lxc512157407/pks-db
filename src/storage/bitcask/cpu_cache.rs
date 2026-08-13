@@ -22,8 +22,8 @@ pub struct CacheInfo {
 impl CacheInfo {
     /// 默认值（无法探测时的回退）
     const DEFAULT: Self = Self {
-        l1_bytes: 64 * 1024,      // 64KB
-        l2_bytes: 1024 * 1024,    // 1MB
+        l1_bytes: 64 * 1024,        // 64KB
+        l2_bytes: 1024 * 1024,      // 1MB
         l3_bytes: 32 * 1024 * 1024, // 32MB
     };
 }
@@ -57,9 +57,21 @@ fn detect_cache() -> CacheInfo {
         }
 
         CacheInfo {
-            l1_bytes: if l1 > 0 { l1 } else { CacheInfo::DEFAULT.l1_bytes },
-            l2_bytes: if l2 > 0 { l2 } else { CacheInfo::DEFAULT.l2_bytes },
-            l3_bytes: if l3 > 0 { l3 } else { CacheInfo::DEFAULT.l3_bytes },
+            l1_bytes: if l1 > 0 {
+                l1
+            } else {
+                CacheInfo::DEFAULT.l1_bytes
+            },
+            l2_bytes: if l2 > 0 {
+                l2
+            } else {
+                CacheInfo::DEFAULT.l2_bytes
+            },
+            l3_bytes: if l3 > 0 {
+                l3
+            } else {
+                CacheInfo::DEFAULT.l3_bytes
+            },
         }
     }
 

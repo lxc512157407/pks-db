@@ -75,7 +75,10 @@ fn diag_batch_grow() {
     for (key, values) in &data100k[10_000..] {
         db.insert_binary("bench", *key, values).unwrap();
     }
-    println!("[A3] insert_binary x90000 (累计10万key): {:?}", t2.elapsed());
+    println!(
+        "[A3] insert_binary x90000 (累计10万key): {:?}",
+        t2.elapsed()
+    );
 
     println!("[A] 单条总计: 10万条不同key");
 

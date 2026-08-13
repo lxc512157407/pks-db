@@ -1,17 +1,35 @@
 /// 列存存储引擎测试
-
 use std::collections::HashMap;
 
-use crate::storage::columnar_store::{ColumnValue, ColumnType, Aggregation, Encoding, ColumnBlock, BLOCK_SIZE, ColumnarSchema, ColumnDef, ColumnarTable, BlockStats, ColumnarManager, ZoneMap};
+use crate::storage::columnar_store::{
+    Aggregation, BLOCK_SIZE, BlockStats, ColumnBlock, ColumnDef, ColumnType, ColumnValue,
+    ColumnarManager, ColumnarSchema, ColumnarTable, Encoding, ZoneMap,
+};
 
 fn make_schema(table: &str) -> ColumnarSchema {
     ColumnarSchema {
         table_name: table.into(),
         columns: vec![
-            ColumnDef { name: "id".into(), col_type: ColumnType::I64, nullable: false },
-            ColumnDef { name: "name".into(), col_type: ColumnType::Str, nullable: true },
-            ColumnDef { name: "score".into(), col_type: ColumnType::F64, nullable: true },
-            ColumnDef { name: "active".into(), col_type: ColumnType::Bool, nullable: true },
+            ColumnDef {
+                name: "id".into(),
+                col_type: ColumnType::I64,
+                nullable: false,
+            },
+            ColumnDef {
+                name: "name".into(),
+                col_type: ColumnType::Str,
+                nullable: true,
+            },
+            ColumnDef {
+                name: "score".into(),
+                col_type: ColumnType::F64,
+                nullable: true,
+            },
+            ColumnDef {
+                name: "active".into(),
+                col_type: ColumnType::Bool,
+                nullable: true,
+            },
         ],
     }
 }
@@ -73,7 +91,11 @@ fn test_filter_scan() {
     insert_test_data(&mut table, 100);
 
     let filtered = table.filter_scan("id", |v| {
-        if let Some(n) = v.as_i64() { n >= 50 } else { false }
+        if let Some(n) = v.as_i64() {
+            n >= 50
+        } else {
+            false
+        }
     });
     assert_eq!(filtered.len(), 50);
     assert_eq!(filtered[0], 50);
@@ -123,7 +145,9 @@ fn test_aggregate_count_distinct() {
     let mut table = ColumnarTable::new(make_schema("test"));
     insert_test_data(&mut table, 10);
 
-    let distinct = table.aggregate("active", &Aggregation::CountDistinct).unwrap();
+    let distinct = table
+        .aggregate("active", &Aggregation::CountDistinct)
+        .unwrap();
     assert_eq!(distinct.as_i64(), Some(2)); // true + false
 }
 
@@ -186,7 +210,10 @@ fn test_auto_encoding_plain() {
         block.push(ColumnValue::I64(i));
     }
     block.auto_encode();
-    assert!(matches!(block.encoding, Encoding::Plain | Encoding::BitPacked { .. }));
+    assert!(matches!(
+        block.encoding,
+        Encoding::Plain | Encoding::BitPacked { .. }
+    ));
 }
 
 #[test]
@@ -211,7 +238,10 @@ fn test_multi_block_data() {
 
     // 验证跨块读取
     let row = table.get_row(BLOCK_SIZE + 50).unwrap();
-    assert_eq!(row.get("id").unwrap().as_i64(), Some((BLOCK_SIZE + 50) as i64));
+    assert_eq!(
+        row.get("id").unwrap().as_i64(),
+        Some((BLOCK_SIZE + 50) as i64)
+    );
 }
 
 #[test]
@@ -243,9 +273,11 @@ fn test_columnar_manager() {
 fn test_null_handling() {
     let mut table = ColumnarTable::new(ColumnarSchema {
         table_name: "nullable".into(),
-        columns: vec![
-            ColumnDef { name: "val".into(), col_type: ColumnType::I64, nullable: true },
-        ],
+        columns: vec![ColumnDef {
+            name: "val".into(),
+            col_type: ColumnType::I64,
+            nullable: true,
+        }],
     });
     table.insert_row(HashMap::from([("val".into(), ColumnValue::I64(10))]));
     table.insert_row(HashMap::from([("val".into(), ColumnValue::Null)]));
@@ -260,23 +292,23 @@ fn test_filter_bool_column() {
     let mut table = ColumnarTable::new(make_schema("test"));
     insert_test_data(&mut table, 10);
 
-    let active_rows = table.filter_scan("active", |v| {
-        v.as_bool().unwrap_or(false)
-    });
+    let active_rows = table.filter_scan("active", |v| v.as_bool().unwrap_or(false));
     assert_eq!(active_rows.len(), 5); // 0, 2, 4, 6, 8
 }
 
 #[test]
 fn test_batch_insert() {
     let mut table = ColumnarTable::new(make_schema("test"));
-    let rows: Vec<HashMap<String, ColumnValue>> = (0..50).map(|i| {
-        HashMap::from([
-            ("id".into(), ColumnValue::I64(i)),
-            ("name".into(), ColumnValue::Str(format!("batch_{}", i))),
-            ("score".into(), ColumnValue::F64(i as f64)),
-            ("active".into(), ColumnValue::Bool(true)),
-        ])
-    }).collect();
+    let rows: Vec<HashMap<String, ColumnValue>> = (0..50)
+        .map(|i| {
+            HashMap::from([
+                ("id".into(), ColumnValue::I64(i)),
+                ("name".into(), ColumnValue::Str(format!("batch_{}", i))),
+                ("score".into(), ColumnValue::F64(i as f64)),
+                ("active".into(), ColumnValue::Bool(true)),
+            ])
+        })
+        .collect();
     table.insert_batch(rows);
     assert_eq!(table.row_count(), 50);
 }

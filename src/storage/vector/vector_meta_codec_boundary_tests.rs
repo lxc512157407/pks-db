@@ -1,7 +1,7 @@
-use crate::storage::vector::{meta_lookup, VectorStore};
+use crate::storage::vector::{VectorStore, meta_lookup};
 use proptest::prelude::*;
-use serde_json::{json, Value};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use serde_json::{Value, json};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn kv(key: &[u8], value: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -102,7 +102,9 @@ fn oversized_key_and_value_entries_are_skipped_without_poisoning_valid_entries()
 
     let decoded = metadata_value(&store, 10);
     assert_eq!(decoded, json!({"valid": "kept"}));
-    let raw = store.get_metadata_raw(10).expect("valid entry should be stored");
+    let raw = store
+        .get_metadata_raw(10)
+        .expect("valid entry should be stored");
     assert_eq!(meta_lookup(raw, b"valid"), Some(b"\"kept\"".as_slice()));
     assert_eq!(meta_lookup(raw, b"too_long"), None);
 }

@@ -8,9 +8,7 @@
 //!
 //! 注：表写入/查询的端到端测试在 tests/ 集成测试中（需真实 PksDb + storage）。
 
-use crate::protocol::audit_log::{
-    AuditEntry, AuditInput, audit, audit_log_count, query_audit_log,
-};
+use crate::protocol::audit_log::{AuditEntry, AuditInput, audit, audit_log_count, query_audit_log};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 

@@ -22,8 +22,12 @@ fn simple_debug() {
         ..Default::default()
     };
     match db.execute(&req) {
-        Ok(r) => println!("Empty target: status={}, error={:?}, data={:?}",
-            r.status, r.error, r.data.get(0)),
+        Ok(r) => println!(
+            "Empty target: status={}, error={:?}, data={:?}",
+            r.status,
+            r.error,
+            r.data.get(0)
+        ),
         Err(e) => println!("Empty target error: '{}'", e.to_string()),
     }
 
@@ -40,8 +44,7 @@ fn simple_debug() {
         ..Default::default()
     };
     match db.execute(&req) {
-        Ok(r) => println!("Semicolon target: status={}, error={:?}",
-            r.status, r.error),
+        Ok(r) => println!("Semicolon target: status={}, error={:?}", r.status, r.error),
         Err(e) => println!("Semicolon error: '{}'", e.to_string()),
     }
 
@@ -58,8 +61,10 @@ fn simple_debug() {
         ..Default::default()
     };
     match db.execute(&req) {
-        Ok(r) => println!("Localhost webhook: status={}, error={:?}",
-            r.status, r.error),
+        Ok(r) => println!(
+            "Localhost webhook: status={}, error={:?}",
+            r.status, r.error
+        ),
         Err(e) => println!("Localhost error: '{}'", e.to_string()),
     }
 
@@ -76,8 +81,7 @@ fn simple_debug() {
         ..Default::default()
     };
     match db.execute(&req) {
-        Ok(r) => println!("Dangerous 'rm': status={}, error={:?}",
-            r.status, r.error),
+        Ok(r) => println!("Dangerous 'rm': status={}, error={:?}", r.status, r.error),
         Err(e) => println!("'rm' error: '{}'", e.to_string()),
     }
 }

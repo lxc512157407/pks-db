@@ -42,7 +42,10 @@ impl KgManager {
     }
 
     /// 获取图谱的写锁 guard
-    pub fn get_mut(&mut self, name: &str) -> Option<std::sync::RwLockWriteGuard<'_, KnowledgeGraph>> {
+    pub fn get_mut(
+        &mut self,
+        name: &str,
+    ) -> Option<std::sync::RwLockWriteGuard<'_, KnowledgeGraph>> {
         self.graphs.get(name).map(|arc| arc.write().unwrap())
     }
 

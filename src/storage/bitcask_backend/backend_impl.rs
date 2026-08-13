@@ -44,7 +44,9 @@ impl StorageBackend for BitcaskBackend {
             let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
             let field_types: Vec<crate::entity::FieldType> =
                 entity.fields.iter().map(|f| f.field_type.clone()).collect();
-            self.engine.regions.register_ns_schema(ns_id, field_names, field_types);
+            self.engine
+                .regions
+                .register_ns_schema(ns_id, field_names, field_types);
         }
 
         Ok(())
@@ -242,11 +244,7 @@ impl StorageBackend for BitcaskBackend {
         BitcaskBackend::replace_row_impl(self, table, &row)
     }
 
-    fn replace_many_binary(
-        &self,
-        table: &str,
-        rows: &[(i64, &[CompactValue])],
-    ) -> PksResult<()> {
+    fn replace_many_binary(&self, table: &str, rows: &[(i64, &[CompactValue])]) -> PksResult<()> {
         self.ensure_namespace(table)?;
         if rows.is_empty() {
             return Ok(());
@@ -401,8 +399,7 @@ impl StorageBackend for BitcaskBackend {
 
     /// 🟠-24：热切换加密开关——从配置创建 provider 并替换 secure_provider。
     fn set_encryption(&self, enable: bool, provider_name: &str) -> PksResult<()> {
-        let provider =
-            crate::storage::secure_record::provider_from_config(enable, provider_name);
+        let provider = crate::storage::secure_record::provider_from_config(enable, provider_name);
         *self.secure_provider.write() = provider;
         Ok(())
     }

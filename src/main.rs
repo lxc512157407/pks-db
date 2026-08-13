@@ -56,11 +56,12 @@ fn run_mcp_mode(args: &[String]) -> bool {
 /// 5. serve_http（与存储节点同一 HTTP API，但读写经 RPC 透明转发）
 #[cfg(feature = "http-server")]
 fn run_compute_node_mode(args: &[String]) -> bool {
-    
-
     let explicit = args.iter().any(|a| a == "--compute-node");
     let data_dir = parse_data_dir(args).or_else(|| std::env::var("PKS_DATA_DIR").ok());
-    let server_arg = args.iter().find(|a| a.starts_with("--server")).map(|s| s.as_str());
+    let server_arg = args
+        .iter()
+        .find(|a| a.starts_with("--server"))
+        .map(|s| s.as_str());
     let addr_str: String = server_arg
         .and_then(|s| parse_http_addr(s, args).map(|x| x.to_string()))
         .or_else(|| std::env::var("PKS_SERVER_HOST").ok())
@@ -77,7 +78,9 @@ fn run_compute_node_mode(args: &[String]) -> bool {
         .map(|d| d.join("pks.toml"))
         .or_else(|| {
             // 无 data_dir 时尝试当前目录 / PKS_CONFIG_PATH
-            std::env::var("PKS_CONFIG_PATH").ok().map(std::path::PathBuf::from)
+            std::env::var("PKS_CONFIG_PATH")
+                .ok()
+                .map(std::path::PathBuf::from)
         });
 
     let cluster_cfg = match cfg_path.as_ref().filter(|p| p.exists()) {
@@ -101,8 +104,8 @@ fn run_compute_node_mode(args: &[String]) -> bool {
     #[cfg(feature = "distributed")]
     {
         use pks_db::config::ClusterMode;
-        let is_compute = explicit
-            || (cluster_cfg.mode == ClusterMode::Disaggregated && data_dir.is_none());
+        let is_compute =
+            explicit || (cluster_cfg.mode == ClusterMode::Disaggregated && data_dir.is_none());
         if !is_compute {
             return false;
         }
@@ -154,9 +157,7 @@ fn run_distributed_compute_node(
         ));
 
     // 构造分片路由器（按 [cluster].nodes 建默认 shard map）
-    use pks_db::distributed::shard_router::{
-        build_default_shard_map, ShardConfig, ShardRouter,
-    };
+    use pks_db::distributed::shard_router::{ShardConfig, ShardRouter, build_default_shard_map};
     let shard_nodes: Vec<pks_db::distributed::types::NodeAddr> = runtime_cluster
         .nodes
         .iter()
@@ -167,7 +168,8 @@ fn run_distributed_compute_node(
             rack_id: None,
         })
         .collect();
-    let shard_map = build_default_shard_map(4, &shard_nodes, runtime_cluster.replication.node_count);
+    let shard_map =
+        build_default_shard_map(4, &shard_nodes, runtime_cluster.replication.node_count);
     let router = std::sync::Arc::new(ShardRouter::new(
         std::sync::Arc::new(ShardConfig::default()),
         shard_map,
@@ -199,9 +201,10 @@ fn run_distributed_compute_node(
 
     // 启动计算节点（增量重放预热缓存，若有 local_cache）
     if let Some(cn) = db.compute_node()
-        && let Err(e) = cn.start() {
-            tracing::warn!(error = %e, "计算节点 start 失败（继续服务，无缓存预热）");
-        }
+        && let Err(e) = cn.start()
+    {
+        tracing::warn!(error = %e, "计算节点 start 失败（继续服务，无缓存预热）");
+    }
 
     eprintln!(
         "PKS-DB v{} — Compute Node (stateless, forwards to storage nodes)",
@@ -284,19 +287,20 @@ fn run_server_mode(args: &[String]) -> bool {
         #[cfg(feature = "distributed")]
         {
             if db.is_distributed()
-                && let Some(dist_rt) = db.distributed() {
-                    // D6: 安装 rebalance 触发器（后台线程检测到不均衡时回调）
-                    dist_rt.install_rebalance_trigger();
-                    // 启动后台任务（heartbeat + election tick + snapshot compaction）
-                    // 内部 spawn 专用 std::thread，立即返回，不阻塞 tokio runtime
-                    dist_rt.start_background_tasks();
+                && let Some(dist_rt) = db.distributed()
+            {
+                // D6: 安装 rebalance 触发器（后台线程检测到不均衡时回调）
+                dist_rt.install_rebalance_trigger();
+                // 启动后台任务（heartbeat + election tick + snapshot compaction）
+                // 内部 spawn 专用 std::thread，立即返回，不阻塞 tokio runtime
+                dist_rt.start_background_tasks();
 
-                    // 多节点模式：启动 Raft gRPC 服务端（接收 AppendEntries/RequestVote）
-                    // 单节点模式跳过（无 peer 需要通信）
-                    if !dist_rt.config().replication.is_single_node() {
-                        dist_rt.start_raft_server();
-                    }
+                // 多节点模式：启动 Raft gRPC 服务端（接收 AppendEntries/RequestVote）
+                // 单节点模式跳过（无 peer 需要通信）
+                if !dist_rt.config().replication.is_single_node() {
+                    dist_rt.start_raft_server();
                 }
+            }
         }
         pks_db::mcp::http::serve_http(db, addr)
             .await

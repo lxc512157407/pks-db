@@ -66,10 +66,7 @@ fn bughunt_compare_int64_vs_string_should_not_be_equal() {
 
 #[test]
 fn bughunt_compare_string_vs_bool_should_not_be_equal() {
-    let result = compare_values(
-        &ColumnValue::Str("a".to_string()),
-        &ColumnValue::Bool(true),
-    );
+    let result = compare_values(&ColumnValue::Str("a".to_string()), &ColumnValue::Bool(true));
     assert_ne!(result, Ordering::Equal, "String vs Bool 不应返回 Equal");
 }
 
@@ -237,10 +234,7 @@ fn bughunt_max_aggregation_mixed_types_bug() {
 
 #[test]
 fn bughunt_values_equal_cross_type_false() {
-    assert!(!values_equal(
-        &ColumnValue::I64(1),
-        &ColumnValue::F64(1.0)
-    ));
+    assert!(!values_equal(&ColumnValue::I64(1), &ColumnValue::F64(1.0)));
     assert!(!values_equal(
         &ColumnValue::I64(1),
         &ColumnValue::Str("1".to_string())
@@ -254,14 +248,8 @@ fn bughunt_values_equal_cross_type_false() {
 
 #[test]
 fn bughunt_values_equal_same_type() {
-    assert!(values_equal(
-        &ColumnValue::I64(42),
-        &ColumnValue::I64(42)
-    ));
-    assert!(!values_equal(
-        &ColumnValue::I64(42),
-        &ColumnValue::I64(43)
-    ));
+    assert!(values_equal(&ColumnValue::I64(42), &ColumnValue::I64(42)));
+    assert!(!values_equal(&ColumnValue::I64(42), &ColumnValue::I64(43)));
     assert!(values_equal(&ColumnValue::Null, &ColumnValue::Null));
     assert!(values_equal(
         &ColumnValue::Str("abc".to_string()),
@@ -297,7 +285,10 @@ fn bughunt_as_f64_from_int64() {
 
 #[test]
 fn bughunt_as_f64_from_float64() {
-    assert_eq!(ColumnValue::F64(std::f64::consts::PI).as_f64(), Some(std::f64::consts::PI));
+    assert_eq!(
+        ColumnValue::F64(std::f64::consts::PI).as_f64(),
+        Some(std::f64::consts::PI)
+    );
 }
 
 #[test]
@@ -610,11 +601,8 @@ fn bughunt_filter_scan_with_range_empty_table() {
 fn bughunt_filter_scan_with_range_nonexistent_column() {
     let schema = make_schema("t", &[("a", ColumnType::I64)]);
     let table = ColumnarTable::new(schema);
-    let result = table.filter_scan_with_range(
-        "nonexistent",
-        &ColumnValue::I64(0),
-        &ColumnValue::I64(10),
-    );
+    let result =
+        table.filter_scan_with_range("nonexistent", &ColumnValue::I64(0), &ColumnValue::I64(10));
     assert!(result.is_empty());
 }
 

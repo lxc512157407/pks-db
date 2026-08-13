@@ -84,23 +84,17 @@ impl Privilege {
         use DsqpOperation::*;
         match op {
             // 读 / 检索类 → SELECT（含向量/文本/混合/空间/DiskANN/图/列存/KG 读）
-            Select | Aggregate
-            | ColumnarScan | ColumnarAggregate | ColumnarFilter
-            | VectorSearch | TextSearch | HybridSearch
-            | SpatialSearch | SpatialKnn
-            | DiskAnnSearch | VectorRangeSearch | BatchVectorSearch
-            | GraphRagSearch | GraphRagBatchSearch | GraphRagCommunities
-            | GraphMatch | GraphKhop | GraphShortestPath
-            | GraphQueryEdge | GraphQueryDegree | GraphTopNodes
-            | AltIndexLookup | AltIndexStats
-            | KgQuery | KgPathQuery | KgTransitiveClosure | KgForwardReason | KgStats
-            | VectorStats | QueryView => Some(Privilege::Select),
+            Select | Aggregate | ColumnarScan | ColumnarAggregate | ColumnarFilter
+            | VectorSearch | TextSearch | HybridSearch | SpatialSearch | SpatialKnn
+            | DiskAnnSearch | VectorRangeSearch | BatchVectorSearch | GraphRagSearch
+            | GraphRagBatchSearch | GraphRagCommunities | GraphMatch | GraphKhop
+            | GraphShortestPath | GraphQueryEdge | GraphQueryDegree | GraphTopNodes
+            | AltIndexLookup | AltIndexStats | KgQuery | KgPathQuery | KgTransitiveClosure
+            | KgForwardReason | KgStats | VectorStats | QueryView => Some(Privilege::Select),
 
             // 写入类 → INSERT
-            Insert | BulkInsert | Upsert | BulkUpsert
-            | ColumnarInsert | GraphRagInsert | KgAddTriple | GraphAddEdge => {
-                Some(Privilege::Insert)
-            }
+            Insert | BulkInsert | Upsert | BulkUpsert | ColumnarInsert | GraphRagInsert
+            | KgAddTriple | GraphAddEdge => Some(Privilege::Insert),
 
             // 更新 / 修改类 → UPDATE
             Update | AutoEmbed => Some(Privilege::Update),
@@ -234,9 +228,11 @@ impl Role {
                 // 嵌入式场景如需 DML，应通过 builder 注入自定义 RoleRegistry 显式授予。
                 // 原设计（grantable=true + 全 CRUD）等于默认部署无认证全集群数据破坏——
                 // 这不是"便利"而是安全漏洞。
-                permissions: vec![
-                    Permission { privilege: Privilege::Select, resource: Resource::Cluster, grantable: false },
-                ],
+                permissions: vec![Permission {
+                    privilege: Privilege::Select,
+                    resource: Resource::Cluster,
+                    grantable: false,
+                }],
                 is_builtin: true,
             },
             // agent_scoped / vector_search 的 permissions 来自运行时沙箱/向量 RBAC，
@@ -297,7 +293,11 @@ pub struct AuthorizationContext {
 /// - 插件链（P4）：聚合多 `Authorizer` 决策
 pub trait Authorizer: Send + Sync {
     /// 检查 principal 是否可对 ctx 执行操作
-    fn authorize(&self, principal: &Principal, ctx: &AuthorizationContext) -> PksResult<AuthzDecision>;
+    fn authorize(
+        &self,
+        principal: &Principal,
+        ctx: &AuthorizationContext,
+    ) -> PksResult<AuthzDecision>;
 }
 
 /// fail-closed 占位授权器
@@ -307,7 +307,11 @@ pub trait Authorizer: Send + Sync {
 pub struct DenyAllAuthorizer;
 
 impl Authorizer for DenyAllAuthorizer {
-    fn authorize(&self, principal: &Principal, _ctx: &AuthorizationContext) -> PksResult<AuthzDecision> {
+    fn authorize(
+        &self,
+        principal: &Principal,
+        _ctx: &AuthorizationContext,
+    ) -> PksResult<AuthzDecision> {
         // 🟠-auth-3: 禁用主体即时拒绝
         if !principal.enabled {
             return Ok(AuthzDecision::Deny);
@@ -352,7 +356,8 @@ impl RbacAuthorizer {
         for role_name in &principal.roles {
             if let Some(role) = self.registry.get(role_name) {
                 for p in &role.permissions {
-                    if p.privilege == needed && p.resource.covers_table(&ctx.table) && !p.grantable {
+                    if p.privilege == needed && p.resource.covers_table(&ctx.table) && !p.grantable
+                    {
                         // deny: grantable=false 的权限表示"被拒绝此操作"
                         // （约定：permission.grantable=false = deny 规则；true = allow 且可转授）
                         tracing::warn!(
@@ -372,10 +377,7 @@ impl RbacAuthorizer {
         for role_name in &principal.roles {
             if let Some(role) = self.registry.get(role_name) {
                 for p in &role.permissions {
-                    if p.privilege == needed
-                        && p.resource.covers_table(&ctx.table)
-                        && p.grantable
-                    {
+                    if p.privilege == needed && p.resource.covers_table(&ctx.table) && p.grantable {
                         return Some(AuthzDecision::Allow);
                     }
                 }
@@ -387,7 +389,11 @@ impl RbacAuthorizer {
 }
 
 impl Authorizer for RbacAuthorizer {
-    fn authorize(&self, principal: &Principal, ctx: &AuthorizationContext) -> PksResult<AuthzDecision> {
+    fn authorize(
+        &self,
+        principal: &Principal,
+        ctx: &AuthorizationContext,
+    ) -> PksResult<AuthzDecision> {
         // 🟠-auth-3: 禁用主体即时拒绝（不论角色权限，enabled=false 一律 Deny）
         if !principal.enabled {
             return Ok(AuthzDecision::Deny);
@@ -498,9 +504,10 @@ impl RoleRegistry {
             )));
         }
         if let Ok(mut roles) = self.roles.write()
-            && roles.remove(name).is_none() {
-                tracing::debug!(role = %name, "DropRole 幂等跳过");
-            }
+            && roles.remove(name).is_none()
+        {
+            tracing::debug!(role = %name, "DropRole 幂等跳过");
+        }
         Ok(())
     }
 
@@ -513,7 +520,11 @@ impl RoleRegistry {
     ) -> PksResult<()> {
         if let Ok(mut roles) = self.roles.write() {
             if let Some(role) = roles.get_mut(role_name) {
-                if role.permissions.iter().any(|p| p.privilege == privilege && p.resource == resource) {
+                if role
+                    .permissions
+                    .iter()
+                    .any(|p| p.privilege == privilege && p.resource == resource)
+                {
                     tracing::debug!(role = %role_name, "GrantPermission 幂等跳过");
                     return Ok(());
                 }
@@ -542,7 +553,8 @@ impl RoleRegistry {
         if let Ok(mut roles) = self.roles.write() {
             if let Some(role) = roles.get_mut(role_name) {
                 let before = role.permissions.len();
-                role.permissions.retain(|p| !(p.privilege == privilege && &p.resource == resource));
+                role.permissions
+                    .retain(|p| !(p.privilege == privilege && &p.resource == resource));
                 if role.permissions.len() == before {
                     tracing::debug!(role = %role_name, "RevokePermission 幂等跳过");
                 }
@@ -608,7 +620,9 @@ mod tests {
         };
         // 超管放行
         assert_eq!(
-            authz.authorize(&Principal::super_admin("root"), &ctx).unwrap(),
+            authz
+                .authorize(&Principal::super_admin("root"), &ctx)
+                .unwrap(),
             AuthzDecision::Allow
         );
         // 非超管 fail-closed

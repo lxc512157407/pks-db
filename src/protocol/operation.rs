@@ -213,7 +213,12 @@ mod operation_coverage_tests {
         // Verify all names are lowercase snake_case or special formats
         for name in &names {
             assert!(!name.is_empty(), "Operation name should not be empty");
-            assert!(name.len() <= 25, "Operation name should be reasonable length, got '{}' (len {})", name, name.len());
+            assert!(
+                name.len() <= 25,
+                "Operation name should be reasonable length, got '{}' (len {})",
+                name,
+                name.len()
+            );
         }
     }
 
@@ -316,8 +321,15 @@ mod operation_coverage_tests {
         // Verify Display works for all operations
         for op in operations {
             let display_str = op.to_string();
-            assert!(!display_str.is_empty(), "Display should not return empty string for {:?}", op);
-            assert!(display_str.len() <= 25, "Display output should be reasonable length");
+            assert!(
+                !display_str.is_empty(),
+                "Display should not return empty string for {:?}",
+                op
+            );
+            assert!(
+                display_str.len() <= 25,
+                "Display output should be reasonable length"
+            );
         }
     }
 
@@ -406,8 +418,12 @@ mod operation_coverage_tests {
         for op in operations {
             let display_str = op.to_string();
             let display_str_ref: &str = display_str.as_ref();
-            assert!(names.contains(&display_str_ref),
-                "Display output '{}' not found in all_operation_names() for {:?}", display_str, op);
+            assert!(
+                names.contains(&display_str_ref),
+                "Display output '{}' not found in all_operation_names() for {:?}",
+                display_str,
+                op
+            );
         }
     }
 
@@ -448,13 +464,21 @@ mod operation_coverage_tests {
         ];
 
         for (op, expected) in requires_table {
-            assert_eq!(op.requires_table(), expected,
-                "requires_table() failed for {:?}", op);
+            assert_eq!(
+                op.requires_table(),
+                expected,
+                "requires_table() failed for {:?}",
+                op
+            );
         }
 
         for (op, expected) in no_table_required {
-            assert_eq!(op.requires_table(), expected,
-                "requires_table() failed for {:?}", op);
+            assert_eq!(
+                op.requires_table(),
+                expected,
+                "requires_table() failed for {:?}",
+                op
+            );
         }
     }
 
@@ -475,8 +499,13 @@ mod operation_coverage_tests {
 
             // Verify deserialization works with both forms
             let display_name = op.to_string();
-            let deserialized_from_display: DsqpOperation = serde_json::from_str(&format!("\"{}\"", display_name)).unwrap();
-            assert_eq!(deserialized_from_display, op, "Deserialization from display name failed for {:?}", op);
+            let deserialized_from_display: DsqpOperation =
+                serde_json::from_str(&format!("\"{}\"", display_name)).unwrap();
+            assert_eq!(
+                deserialized_from_display, op,
+                "Deserialization from display name failed for {:?}",
+                op
+            );
         }
     }
 
@@ -495,9 +524,13 @@ mod operation_coverage_tests {
         ];
 
         for (alias_str, expected_op) in alias_tests {
-            let deserialized: DsqpOperation = serde_json::from_str(&format!("\"{}\"", alias_str)).unwrap();
-            assert_eq!(deserialized, expected_op,
-                "Alias '{}' should deserialize to {:?}", alias_str, expected_op);
+            let deserialized: DsqpOperation =
+                serde_json::from_str(&format!("\"{}\"", alias_str)).unwrap();
+            assert_eq!(
+                deserialized, expected_op,
+                "Alias '{}' should deserialize to {:?}",
+                alias_str, expected_op
+            );
         }
     }
 
@@ -512,8 +545,12 @@ mod operation_coverage_tests {
         ];
 
         for (op, expected) in special_formats {
-            assert_eq!(op.to_string(), expected,
-                "Display format inconsistent for {:?}", op);
+            assert_eq!(
+                op.to_string(),
+                expected,
+                "Display format inconsistent for {:?}",
+                op
+            );
         }
 
         // Verify snake_case format for most operations
@@ -543,8 +580,15 @@ mod operation_coverage_tests {
 
         for op in snake_case_ops {
             let display = op.to_string();
-            assert!(display.contains('_') || display.chars().all(|c| c.is_lowercase() || c.is_ascii_digit()),
-                "Display output should be snake_case: got '{}' for {:?}", display, op);
+            assert!(
+                display.contains('_')
+                    || display
+                        .chars()
+                        .all(|c| c.is_lowercase() || c.is_ascii_digit()),
+                "Display output should be snake_case: got '{}' for {:?}",
+                display,
+                op
+            );
         }
     }
 
@@ -587,7 +631,11 @@ mod operation_coverage_tests {
         for op in operations {
             let serialized = serde_json::to_string(&op).unwrap();
             let deserialized: DsqpOperation = serde_json::from_str(&serialized).unwrap();
-            assert_eq!(op, deserialized, "Roundtrip serialization failed for {:?}", op);
+            assert_eq!(
+                op, deserialized,
+                "Roundtrip serialization failed for {:?}",
+                op
+            );
         }
     }
 

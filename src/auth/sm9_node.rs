@@ -115,7 +115,13 @@ impl SignedNodeMessage {
 
         // 3. 还原 Sm9Signature 并验签（用 from.ibe_id 作为 SM9 标识）
         let sig = Sm9Signature::from_bytes(&self.signature)?;
-        let message = canonical_request(NODE_METHOD, NODE_PATH, self.timestamp, &self.nonce, &self.body);
+        let message = canonical_request(
+            NODE_METHOD,
+            NODE_PATH,
+            self.timestamp,
+            &self.nonce,
+            &self.body,
+        );
         let ok = Sm9Signature::verify(master_public, self.from.ibe_id.as_bytes(), &message, &sig);
         if !ok {
             return Err(PksError::PermissionDenied(format!(
@@ -147,9 +153,8 @@ mod tests {
         // 生成签名消息
         let body = b"append_entries payload".to_vec();
         let now = crate::auth::sm9_auth::now_secs();
-        let msg =
-            SignedNodeMessage::sign(identity.clone(), body.clone(), &user_key, now)
-                .expect("签名失败");
+        let msg = SignedNodeMessage::sign(identity.clone(), body.clone(), &user_key, now)
+            .expect("签名失败");
 
         // 验签
         let result = msg.verify(&master.master_public, 3_600);

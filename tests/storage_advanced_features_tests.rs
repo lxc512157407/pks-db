@@ -81,7 +81,8 @@ fn wal_persistence_after_insert() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
+        db.execute(&insert)
+            .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     // 验证数据是否持久化
@@ -154,7 +155,8 @@ fn wal_persistence_after_delete() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
+        db.execute(&insert)
+            .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     // 删除部分数据
@@ -291,7 +293,8 @@ fn zonemap_with_range_queries() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
+        db.execute(&insert)
+            .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     // 执行范围查询
@@ -325,7 +328,8 @@ fn zonemap_with_min_max_values() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
+        db.execute(&insert)
+            .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     // 查询最小值
@@ -349,10 +353,12 @@ fn encrypted_record_with_sensitive_data() {
     // 测试敏感数据的加密存储
     let db = create_test_db_with_storage_features();
 
-    let sensitive_data = ["password_secret",
+    let sensitive_data = [
+        "password_secret",
         "api_key_12345",
         "credit_card_1234567890",
-        "ssn_987654321"];
+        "ssn_987654321",
+    ];
 
     for (i, sensitive) in sensitive_data.iter().enumerate() {
         let insert = DsqpRequest {
@@ -365,7 +371,8 @@ fn encrypted_record_with_sensitive_data() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
+        db.execute(&insert)
+            .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     // 验证加密数据存储
@@ -384,11 +391,13 @@ fn encrypted_record_with_unicode() {
     // 测试Unicode数据的加密存储
     let db = create_test_db_with_storage_features();
 
-    let unicode_data = ["密码密码",
+    let unicode_data = [
+        "密码密码",
         "パスワード",
         "비밀번호",
         "_mot_de_passe_",
-        "пароль"];
+        "пароль",
+    ];
 
     for (i, unicode) in unicode_data.iter().enumerate() {
         let insert = DsqpRequest {
@@ -436,7 +445,8 @@ fn concurrent_insert_operations() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
+        db.execute(&insert)
+            .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     // 验证并发插入结果

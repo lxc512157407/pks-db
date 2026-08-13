@@ -346,7 +346,8 @@ impl<'a> CopyEngine<'a> {
         let sql = format!(
             "SELECT * FROM {} WHERE {}{}",
             quote_col(external_table),
-            condition, order_clause
+            condition,
+            order_clause
         );
 
         // 2a. 查询源行数（填充 rows_in_source）。断点续传场景下源行数仍是全量计数。
@@ -1423,7 +1424,11 @@ mod kind_roundtrip_tests {
         assert!(s.starts_with('{'), "should be JSON: {}", s);
         let back = parse_external_source_kind(&s);
         match back {
-            ExternalSourceKind::Postgres { conn_str, schema, table } => {
+            ExternalSourceKind::Postgres {
+                conn_str,
+                schema,
+                table,
+            } => {
                 assert_eq!(conn_str, "postgres://user:pass@host:5432/db");
                 assert_eq!(schema, "public");
                 assert_eq!(table, "orders");
@@ -1446,7 +1451,9 @@ mod kind_roundtrip_tests {
 
     #[test]
     fn csv_json_roundtrip() {
-        let csv = ExternalSourceKind::Csv { path: "/data/x.csv".into() };
+        let csv = ExternalSourceKind::Csv {
+            path: "/data/x.csv".into(),
+        };
         let s = serialize_kind(&csv);
         let back = parse_external_source_kind(&s);
         match back {

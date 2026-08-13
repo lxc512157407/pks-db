@@ -65,10 +65,7 @@ impl StorageBackend for PaxBackend {
             if !tables_ref.contains_key(table)
                 && let Some(entity) = entity_graph.get(table)
             {
-                tables_ref.insert(
-                    table.to_string(),
-                    Arc::new(self.create_pax_table(&entity)),
-                );
+                tables_ref.insert(table.to_string(), Arc::new(self.create_pax_table(&entity)));
             }
             if let Some(table_arc) = tables_ref.get(table) {
                 let mut t = table_arc.lock();
@@ -99,8 +96,10 @@ impl StorageBackend for PaxBackend {
         // 同步在 bitcask 热区创建 namespace（insert/get/scan 需要）
         crate::storage::pks_backend::StorageBackend::create_table(&self.bitcask, entity)?;
 
-        self.tables
-            .insert(entity.table_name.clone(), Arc::new(self.create_pax_table(entity)));
+        self.tables.insert(
+            entity.table_name.clone(),
+            Arc::new(self.create_pax_table(entity)),
+        );
         // 注册到 entity_graph（PAX backend 层也需要维护 entity 注册表）
         // F7: 改用写锁，与 bitcask 后端一致，消除并发 create_table 的 TOCTOU 覆盖。
         let eg = self.entity_graph.write();
@@ -197,14 +196,24 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
-        crate::storage::pks_backend::StorageBackend::insert_binary(&self.bitcask, table, key, values)?;
+        crate::storage::pks_backend::StorageBackend::insert_binary(
+            &self.bitcask,
+            table,
+            key,
+            values,
+        )?;
         // A3: 注册热区条目
         self.hot_region.register(table, key);
         Ok(())
     }
 
     fn replace_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
-        crate::storage::pks_backend::StorageBackend::replace_binary(&self.bitcask, table, key, values)?;
+        crate::storage::pks_backend::StorageBackend::replace_binary(
+            &self.bitcask,
+            table,
+            key,
+            values,
+        )?;
         // A3: 注册热区条目（ref+TTL 追踪）
         self.hot_region.register(table, key);
         Ok(())
@@ -213,17 +222,11 @@ impl StorageBackend for PaxBackend {
     /// 批量二进制写入——P0 阈值分流：
     /// - 大批量 (≥8192 行) 且无活跃事务：直接构建列存 PaxBlock 并 register，跳过 bitcask 全链路
     /// - 小批量或有活跃事务：走 bitcask 行存热区（低延迟点查友好 + 事务安全）
-    fn insert_many_binary(
-        &self,
-        table: &str,
-        rows: &[(i64, &[CompactValue])],
-    ) -> PksResult<()> {
+    fn insert_many_binary(&self, table: &str, rows: &[(i64, &[CompactValue])]) -> PksResult<()> {
         const BULK_THRESHOLD: usize = 8192;
         // 事务安全：有活跃事务时降级走 bitcask（直接列写不记快照，无法回滚）
         let has_active_txn = !self.transactions.read().is_empty();
-        if !has_active_txn
-            && rows.len() >= BULK_THRESHOLD
-            && self.bulk_insert_columnar(table, rows)
+        if !has_active_txn && rows.len() >= BULK_THRESHOLD && self.bulk_insert_columnar(table, rows)
         {
             return Ok(());
         }
@@ -232,7 +235,9 @@ impl StorageBackend for PaxBackend {
 
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         // 先查 bitcask 热区
-        if let Some(v) = crate::storage::pks_backend::StorageBackend::get_raw(&self.bitcask, table, key)? {
+        if let Some(v) =
+            crate::storage::pks_backend::StorageBackend::get_raw(&self.bitcask, table, key)?
+        {
             // ref+TTL: touch 学习率（EWMA 频率更新 + TTL 刷新）
             self.hot_region.touch(table, key);
             self.touch_heat(table);

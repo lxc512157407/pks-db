@@ -14,8 +14,8 @@
 //! 铁29 阶段 1：提升覆盖率到 85%+
 
 use crate::config::PksConfig;
-use tempfile::TempDir;
 use std::io::Write;
+use tempfile::TempDir;
 
 // ============================================================================
 // 测试辅助函数
@@ -55,7 +55,8 @@ key_zeroize = true
 
 [plugins]
 dsqp_enabled = true
-"#.to_string()
+"#
+    .to_string()
 }
 
 // ============================================================================
@@ -617,7 +618,10 @@ mod config_serialization_tests {
         assert!(serialized.is_ok(), "配置应该可以被序列化");
         let toml_string = serialized.unwrap();
         assert!(toml_string.contains("version"), "序列化结果应该包含版本号");
-        assert!(toml_string.contains("[bitcask]"), "序列化结果应该包含 bitcask 部分");
+        assert!(
+            toml_string.contains("[bitcask]"),
+            "序列化结果应该包含 bitcask 部分"
+        );
     }
 
     /// 测试：PksConfig 反序列化

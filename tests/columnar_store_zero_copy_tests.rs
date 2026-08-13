@@ -34,13 +34,10 @@ fn homogeneous_i64_all_int64_is_true() {
 #[test]
 fn homogeneous_i64_false_when_contains_non_int64() {
     // Arrange — 含 Float64 / Null / String 均破坏同质性
-    assert!(
-        !block_from(vec![ColumnValue::I64(1), ColumnValue::F64(2.0)]).is_homogeneous_i64()
-    );
+    assert!(!block_from(vec![ColumnValue::I64(1), ColumnValue::F64(2.0)]).is_homogeneous_i64());
     assert!(!block_from(vec![ColumnValue::I64(1), ColumnValue::Null]).is_homogeneous_i64());
     assert!(
-        !block_from(vec![ColumnValue::I64(1), ColumnValue::Str("x".into())])
-            .is_homogeneous_i64()
+        !block_from(vec![ColumnValue::I64(1), ColumnValue::Str("x".into())]).is_homogeneous_i64()
     );
 }
 
@@ -64,9 +61,7 @@ fn homogeneous_f64_all_float64_is_true() {
 
 #[test]
 fn homogeneous_f64_false_when_contains_non_float64() {
-    assert!(
-        !block_from(vec![ColumnValue::F64(1.0), ColumnValue::I64(2)]).is_homogeneous_f64()
-    );
+    assert!(!block_from(vec![ColumnValue::F64(1.0), ColumnValue::I64(2)]).is_homogeneous_f64());
     assert!(!block_from(vec![ColumnValue::F64(1.0), ColumnValue::Null]).is_homogeneous_f64());
 }
 

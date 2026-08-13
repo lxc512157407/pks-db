@@ -9,7 +9,7 @@
 use crate::crypto::big_int::U256;
 use crate::crypto::ec::Sm2Curve;
 use crate::crypto::rng;
-use crate::crypto::sm2::{Sm2KeyPair, Sm2Signature, compute_za, DEFAULT_ID};
+use crate::crypto::sm2::{DEFAULT_ID, Sm2KeyPair, Sm2Signature, compute_za};
 use crate::crypto::sm3::Sm3Hash;
 use crate::crypto::sm9::{Sm9MasterKey, sm9_wrap};
 use crate::error::PksResult;

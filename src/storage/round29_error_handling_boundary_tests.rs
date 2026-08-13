@@ -19,13 +19,22 @@ fn test_error_nonexistent_namespace() {
     // BATCH12-🔴-7 修复：恒真断言改为具体断言
     // 尝试在不存在的命名空间中操作
     let get_result = engine.get("nonexistent_ns", b"some_key");
-    assert!(get_result.is_err(), "Get from nonexistent ns should return NamespaceNotFound error");
+    assert!(
+        get_result.is_err(),
+        "Get from nonexistent ns should return NamespaceNotFound error"
+    );
 
     let insert_result = engine.insert("nonexistent_ns", b"some_key", b"some_value");
-    assert!(insert_result.is_err(), "Insert to nonexistent ns should return NamespaceNotFound error");
+    assert!(
+        insert_result.is_err(),
+        "Insert to nonexistent ns should return NamespaceNotFound error"
+    );
 
     let remove_result = engine.remove("nonexistent_ns", b"some_key");
-    assert!(remove_result.is_err(), "Remove from nonexistent ns should return NamespaceNotFound error");
+    assert!(
+        remove_result.is_err(),
+        "Remove from nonexistent ns should return NamespaceNotFound error"
+    );
 }
 
 #[test]
@@ -34,10 +43,16 @@ fn test_error_empty_namespace() {
 
     // 尝试使用空命名空间名
     let get_result = engine.get("", b"some_key");
-    assert!(get_result.is_err(), "Get with empty ns should return NamespaceNotFound error");
+    assert!(
+        get_result.is_err(),
+        "Get with empty ns should return NamespaceNotFound error"
+    );
 
     let insert_result = engine.insert("", b"some_key", b"some_value");
-    assert!(insert_result.is_err(), "Insert with empty ns should return NamespaceNotFound error");
+    assert!(
+        insert_result.is_err(),
+        "Insert with empty ns should return NamespaceNotFound error"
+    );
 }
 
 #[test]
@@ -49,7 +64,10 @@ fn test_error_invalid_namespace_characters() {
 
     for ns_name in invalid_names {
         let get_result = engine.get(ns_name, b"some_key");
-        assert!(get_result.is_err(), "Get with invalid ns name should return NamespaceNotFound error");
+        assert!(
+            get_result.is_err(),
+            "Get with invalid ns name should return NamespaceNotFound error"
+        );
     }
 }
 
@@ -61,11 +79,19 @@ fn test_error_very_long_key() {
     let too_long_key = vec![1u8; 100000]; // 100KB
 
     let result = engine.insert("test_ns", &too_long_key, b"value");
-    assert!(result.is_ok(), "Very long key on valid ns should be accepted");
+    assert!(
+        result.is_ok(),
+        "Very long key on valid ns should be accepted"
+    );
     if let Err(e) = result {
         let err_msg = e.to_string();
-        assert!(err_msg.contains("key too long") || err_msg.contains("exceeds") || err_msg.contains("too large"),
-                "Expected key size error, got: {}", err_msg);
+        assert!(
+            err_msg.contains("key too long")
+                || err_msg.contains("exceeds")
+                || err_msg.contains("too large"),
+            "Expected key size error, got: {}",
+            err_msg
+        );
     }
 }
 
@@ -76,7 +102,10 @@ fn test_error_key_with_invalid_encoding() {
     let key = vec![0xFF, 0xFE, 0xFD];
 
     let result = engine.insert("test_ns", &key, b"value");
-    assert!(result.is_ok(), "Key with special bytes on valid ns should be accepted");
+    assert!(
+        result.is_ok(),
+        "Key with special bytes on valid ns should be accepted"
+    );
 }
 
 // ==================== 内存限制错误测试 ====================
@@ -87,7 +116,10 @@ fn test_error_very_large_value() {
     let extremely_large_value = vec![1u8; 10485760]; // 10MB
 
     let result = engine.insert("test_ns", b"large_key", &extremely_large_value);
-    assert!(result.is_ok(), "Very large value on valid ns should be accepted");
+    assert!(
+        result.is_ok(),
+        "Very large value on valid ns should be accepted"
+    );
 }
 
 #[test]
@@ -98,7 +130,10 @@ fn test_error_multiple_large_values() {
     for i in 0u32..10 {
         let large_value = vec![i as u8; 102400]; // 100KB each
         let result = engine.insert("test_ns", format!("key_{}", i).as_bytes(), &large_value);
-        assert!(result.is_ok(), "Multiple large values on valid ns should be accepted");
+        assert!(
+            result.is_ok(),
+            "Multiple large values on valid ns should be accepted"
+        );
     }
 }
 
@@ -106,26 +141,33 @@ fn test_error_multiple_large_values() {
 
 #[test]
 fn test_concurrent_operations_with_errors() {
-    let handles: Vec<_> = (0..5).map(|i| {
-        std::thread::spawn(move || {
-            let engine = PksEngine::open_memory().expect("Failed to create engine");
-            engine.create_namespace("test_ns").expect("Failed to create ns");
+    let handles: Vec<_> = (0..5)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let engine = PksEngine::open_memory().expect("Failed to create engine");
+                engine
+                    .create_namespace("test_ns")
+                    .expect("Failed to create ns");
 
-            // 混合有效和无效操作
-            let valid_key = format!("valid_{}", i);
-            let invalid_key = format!("invalid_{}", i);
+                // 混合有效和无效操作
+                let valid_key = format!("valid_{}", i);
+                let invalid_key = format!("invalid_{}", i);
 
-            let valid_result = engine.insert("test_ns", valid_key.as_bytes(), b"value");
-            let invalid_result = engine.insert("test_ns", b"", b"value"); // empty key
+                let valid_result = engine.insert("test_ns", valid_key.as_bytes(), b"value");
+                let invalid_result = engine.insert("test_ns", b"", b"value"); // empty key
 
-            (valid_result.is_ok(), invalid_result.is_ok())
+                (valid_result.is_ok(), invalid_result.is_ok())
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         let (valid_ok, invalid_handled) = handle.join().unwrap();
         assert!(valid_ok, "Valid operation should succeed");
-        assert!(invalid_handled, "Empty key insert on valid ns should succeed");
+        assert!(
+            invalid_handled,
+            "Empty key insert on valid ns should succeed"
+        );
     }
 }
 
@@ -134,13 +176,19 @@ fn test_error_isolation_between_threads() {
     let engine1 = PksEngine::open_memory().expect("Failed to create engine");
     let engine2 = PksEngine::open_memory().expect("Failed to create engine");
 
-    engine1.create_namespace("ns1").expect("Failed to create ns");
-    engine2.create_namespace("ns2").expect("Failed to create ns");
+    engine1
+        .create_namespace("ns1")
+        .expect("Failed to create ns");
+    engine2
+        .create_namespace("ns2")
+        .expect("Failed to create ns");
 
     // 一个线程中的错误不应影响另一个
     let handle1 = std::thread::spawn(move || {
         // 有效操作
-        engine1.insert("ns1", b"key1", b"value1").expect("Insert failed");
+        engine1
+            .insert("ns1", b"key1", b"value1")
+            .expect("Insert failed");
         // 无效操作
         let _ = engine1.insert("ns1", &[], b"empty_key");
         // 后续操作仍应成功
@@ -155,8 +203,14 @@ fn test_error_isolation_between_threads() {
     let result1 = handle1.join().unwrap();
     let result2 = handle2.join().unwrap();
 
-    assert!(result1.is_ok(), "First thread insert on valid ns should succeed");
-    assert!(result2.is_ok(), "Second thread should succeed independently");
+    assert!(
+        result1.is_ok(),
+        "First thread insert on valid ns should succeed"
+    );
+    assert!(
+        result2.is_ok(),
+        "Second thread should succeed independently"
+    );
 }
 
 // ==================== 级联操作错误测试 ====================
@@ -184,7 +238,10 @@ fn test_error_in_sequence() {
     // Step 4: Get (should not exist)
     let get_result = engine.get("test_ns", key);
     assert!(get_result.is_ok(), "Get should not error");
-    assert!(get_result.unwrap().is_none(), "Deleted key should not exist");
+    assert!(
+        get_result.unwrap().is_none(),
+        "Deleted key should not exist"
+    );
 }
 
 #[test]
@@ -193,11 +250,17 @@ fn test_error_recovery_after_failure() {
 
     // 尝试无效操作
     let invalid_result = engine.insert("test_ns", b"", b"value");
-    assert!(invalid_result.is_ok(), "Empty key insert on valid ns should succeed");
+    assert!(
+        invalid_result.is_ok(),
+        "Empty key insert on valid ns should succeed"
+    );
 
     // 后续有效操作应仍能成功
     let valid_result = engine.insert("test_ns", b"valid_key", b"valid_value");
-    assert!(valid_result.is_ok(), "Valid operation after failure should succeed");
+    assert!(
+        valid_result.is_ok(),
+        "Valid operation after failure should succeed"
+    );
 }
 
 // ==================== 边界值组合错误测试 ====================
@@ -207,7 +270,10 @@ fn test_error_combination_empty_ns_empty_key() {
     let engine = PksEngine::open_memory().expect("Failed to create engine");
 
     let result = engine.insert("", &[], b"value");
-    assert!(result.is_err(), "Empty ns + empty key should return NamespaceNotFound error");
+    assert!(
+        result.is_err(),
+        "Empty ns + empty key should return NamespaceNotFound error"
+    );
 }
 
 #[test]
@@ -215,7 +281,10 @@ fn test_error_combination_invalid_ns_valid_key() {
     let engine = PksEngine::open_memory().expect("Failed to create engine");
 
     let result = engine.insert("nonexistent", b"valid_key", b"value");
-    assert!(result.is_err(), "Invalid ns + valid key should return NamespaceNotFound error");
+    assert!(
+        result.is_err(),
+        "Invalid ns + valid key should return NamespaceNotFound error"
+    );
 }
 
 #[test]
@@ -236,7 +305,9 @@ fn test_error_under_load() {
     // 先插入大量有效数据
     for i in 0u64..1000 {
         let key = i.to_le_bytes();
-        engine.insert("test_ns", &key, &vec![i as u8; 8]).expect("Insert failed");
+        engine
+            .insert("test_ns", &key, &vec![i as u8; 8])
+            .expect("Insert failed");
     }
 
     // 在高负载下执行错误操作
@@ -244,11 +315,18 @@ fn test_error_under_load() {
     for i in 1000u64..1010 {
         let invalid_key = vec![0xFF; 1000];
         let result = engine.insert("test_ns", &invalid_key, b"value");
-        assert!(result.is_ok(), "Insert under load on valid ns should succeed");
+        assert!(
+            result.is_ok(),
+            "Insert under load on valid ns should succeed"
+        );
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 5, "Error handling under load should be fast, took {:?}", duration);
+    assert!(
+        duration.as_secs() < 5,
+        "Error handling under load should be fast, took {:?}",
+        duration
+    );
 }
 
 #[test]
@@ -259,7 +337,10 @@ fn test_error_memory_pressure() {
     for i in 0u32..100 {
         let large_value = vec![i as u8; 102400]; // 100KB
         let result = engine.insert("test_ns", format!("key_{}", i).as_bytes(), &large_value);
-        assert!(result.is_ok(), "Insert under memory pressure on valid ns should succeed");
+        assert!(
+            result.is_ok(),
+            "Insert under memory pressure on valid ns should succeed"
+        );
     }
 }
 
@@ -275,8 +356,14 @@ fn test_error_message_validity() {
     if let Err(e) = result {
         let error_message = e.to_string();
         // 错误消息不应为空
-        assert!(!error_message.is_empty(), "Error message should not be empty");
+        assert!(
+            !error_message.is_empty(),
+            "Error message should not be empty"
+        );
         // 错误消息应包含有用信息
-        assert!(error_message.len() > 5, "Error message should be descriptive");
+        assert!(
+            error_message.len() > 5,
+            "Error message should be descriptive"
+        );
     }
 }

@@ -117,8 +117,12 @@ fn cp_abe_different_master_keys_isolated() {
     let attr = "dept_security".to_string();
 
     // 用 master1 加密，用 master2 的用户密钥解密 → 应失败
-    let key1 = master1.keygen(std::slice::from_ref(&attr)).expect("keygen 1");
-    let key2 = master2.keygen(std::slice::from_ref(&attr)).expect("keygen 2");
+    let key1 = master1
+        .keygen(std::slice::from_ref(&attr))
+        .expect("keygen 1");
+    let key2 = master2
+        .keygen(std::slice::from_ref(&attr))
+        .expect("keygen 2");
 
     let policy = vec![attr];
     let (enc_key, ct) = cp_abe_encrypt(&pk1, &policy, 32).expect("encrypt");

@@ -17,7 +17,10 @@ fn as_str_all_client_error_codes() {
     let client_errors = vec![
         (DsqpErrorCode::TableNotFound, "TABLE_NOT_FOUND"),
         (DsqpErrorCode::FieldNotFound, "FIELD_NOT_FOUND"),
-        (DsqpErrorCode::OperationNotSupported, "OPERATION_NOT_SUPPORTED"),
+        (
+            DsqpErrorCode::OperationNotSupported,
+            "OPERATION_NOT_SUPPORTED",
+        ),
         (DsqpErrorCode::InvalidFilter, "INVALID_FILTER"),
         (DsqpErrorCode::InvalidType, "INVALID_TYPE"),
         (DsqpErrorCode::MissingRequired, "MISSING_REQUIRED"),
@@ -41,7 +44,12 @@ fn as_str_all_client_error_codes() {
     ];
 
     for (code, expected_str) in client_errors {
-        assert_eq!(code.as_str(), expected_str, "as_str() failed for {:?}", code);
+        assert_eq!(
+            code.as_str(),
+            expected_str,
+            "as_str() failed for {:?}",
+            code
+        );
     }
 }
 
@@ -57,7 +65,12 @@ fn as_str_all_server_error_codes() {
     ];
 
     for (code, expected_str) in server_errors {
-        assert_eq!(code.as_str(), expected_str, "as_str() failed for {:?}", code);
+        assert_eq!(
+            code.as_str(),
+            expected_str,
+            "as_str() failed for {:?}",
+            code
+        );
     }
 }
 
@@ -129,7 +142,10 @@ fn retryable_false_for_non_retryable_errors() {
 fn retryable_unknown_error() {
     // 测试 Unknown 变体默认不可重试
     let unknown_error = DsqpErrorCode::Unknown("UNKNOWN_ERROR".to_string());
-    assert!(!unknown_error.retryable(), "Unknown errors should not be retryable");
+    assert!(
+        !unknown_error.retryable(),
+        "Unknown errors should not be retryable"
+    );
 }
 
 // =========================================================================
@@ -172,8 +188,14 @@ fn serialize_all_error_codes() {
 
     for code in all_codes {
         let serialized = serde_json::to_string(&code).unwrap();
-        assert!(serialized.starts_with("\""), "Serialized value should be a string");
-        assert!(serialized.ends_with("\""), "Serialized value should be a string");
+        assert!(
+            serialized.starts_with("\""),
+            "Serialized value should be a string"
+        );
+        assert!(
+            serialized.ends_with("\""),
+            "Serialized value should be a string"
+        );
     }
 }
 
@@ -183,7 +205,10 @@ fn deserialize_canonical_error_codes() {
     let canonical_codes = vec![
         ("TABLE_NOT_FOUND", DsqpErrorCode::TableNotFound),
         ("FIELD_NOT_FOUND", DsqpErrorCode::FieldNotFound),
-        ("OPERATION_NOT_SUPPORTED", DsqpErrorCode::OperationNotSupported),
+        (
+            "OPERATION_NOT_SUPPORTED",
+            DsqpErrorCode::OperationNotSupported,
+        ),
         ("INVALID_FILTER", DsqpErrorCode::InvalidFilter),
         ("INVALID_TYPE", DsqpErrorCode::InvalidType),
         ("MISSING_REQUIRED", DsqpErrorCode::MissingRequired),
@@ -212,7 +237,8 @@ fn deserialize_canonical_error_codes() {
     ];
 
     for (str_code, expected) in canonical_codes {
-        let deserialized: DsqpErrorCode = serde_json::from_str(&format!("\"{}\"", str_code)).unwrap();
+        let deserialized: DsqpErrorCode =
+            serde_json::from_str(&format!("\"{}\"", str_code)).unwrap();
         assert_eq!(deserialized, expected, "Failed to deserialize {}", str_code);
     }
 }
@@ -260,8 +286,13 @@ fn deserialize_backward_compatible_aliases() {
     ];
 
     for (alias_str, expected) in alias_mappings {
-        let deserialized: DsqpErrorCode = serde_json::from_str(&format!("\"{}\"", alias_str)).unwrap();
-        assert_eq!(deserialized, expected, "Failed to deserialize alias {}", alias_str);
+        let deserialized: DsqpErrorCode =
+            serde_json::from_str(&format!("\"{}\"", alias_str)).unwrap();
+        assert_eq!(
+            deserialized, expected,
+            "Failed to deserialize alias {}",
+            alias_str
+        );
     }
 }
 
@@ -276,10 +307,14 @@ fn deserialize_unknown_error_codes() {
     ];
 
     for unknown_str in unknown_codes {
-        let deserialized: DsqpErrorCode = serde_json::from_str(&format!("\"{}\"", unknown_str)).unwrap();
+        let deserialized: DsqpErrorCode =
+            serde_json::from_str(&format!("\"{}\"", unknown_str)).unwrap();
         match deserialized {
             DsqpErrorCode::Unknown(s) => {
-                assert_eq!(s, unknown_str, "Unknown error should preserve original string");
+                assert_eq!(
+                    s, unknown_str,
+                    "Unknown error should preserve original string"
+                );
             }
             _ => panic!("Expected Unknown variant for {}", unknown_str),
         }
@@ -332,7 +367,11 @@ fn roundtrip_all_error_codes() {
     for original_code in all_codes {
         let serialized = serde_json::to_string(&original_code).unwrap();
         let deserialized: DsqpErrorCode = serde_json::from_str(&serialized).unwrap();
-        assert_eq!(deserialized, original_code, "Roundtrip failed for {:?}", original_code);
+        assert_eq!(
+            deserialized, original_code,
+            "Roundtrip failed for {:?}",
+            original_code
+        );
     }
 }
 
@@ -355,8 +394,14 @@ fn roundtrip_unknown_error_codes() {
 fn roundtrip_backward_compatible_aliases() {
     // 测试别名映射的往返一致性
     let aliases = vec![
-        "table_not_found", "TableNotFound", "invalid_filter", "InvalidFilter",
-        "type_mismatch", "TypeMismatch", "storage_error", "StorageError"
+        "table_not_found",
+        "TableNotFound",
+        "invalid_filter",
+        "InvalidFilter",
+        "type_mismatch",
+        "TypeMismatch",
+        "storage_error",
+        "StorageError",
     ];
 
     for alias in aliases {
@@ -429,7 +474,8 @@ fn deserialize_error_with_special_chars() {
     ];
 
     for special_error in special_errors {
-        let deserialized: DsqpErrorCode = serde_json::from_str(&format!("\"{}\"", special_error)).unwrap();
+        let deserialized: DsqpErrorCode =
+            serde_json::from_str(&format!("\"{}\"", special_error)).unwrap();
         match deserialized {
             DsqpErrorCode::Unknown(s) => {
                 assert_eq!(s, special_error);
@@ -446,7 +492,10 @@ fn deserialize_lowercase_standard_errors() {
         ("table_not_found", DsqpErrorCode::TableNotFound),
         ("field_not_found", DsqpErrorCode::FieldNotFound),
         ("invalid_filter", DsqpErrorCode::InvalidFilter),
-        ("operation_not_supported", DsqpErrorCode::OperationNotSupported),
+        (
+            "operation_not_supported",
+            DsqpErrorCode::OperationNotSupported,
+        ),
         ("invalid_type", DsqpErrorCode::InvalidType),
         ("missing_required", DsqpErrorCode::MissingRequired),
         ("duplicate_key", DsqpErrorCode::DuplicateKey),
@@ -474,8 +523,13 @@ fn deserialize_lowercase_standard_errors() {
     ];
 
     for (lowercase_str, expected) in lowercase_mappings {
-        let deserialized: DsqpErrorCode = serde_json::from_str(&format!("\"{}\"", lowercase_str)).unwrap();
-        assert_eq!(deserialized, expected, "Failed to deserialize lowercase {}", lowercase_str);
+        let deserialized: DsqpErrorCode =
+            serde_json::from_str(&format!("\"{}\"", lowercase_str)).unwrap();
+        assert_eq!(
+            deserialized, expected,
+            "Failed to deserialize lowercase {}",
+            lowercase_str
+        );
     }
 }
 

@@ -24,8 +24,8 @@ use parking_lot::Mutex;
 use super::types::RaftLogEntry;
 use crate::error::PksResult;
 use crate::storage::binary_codec::decoding::decode_compact_values;
-use crate::storage::wal::{WalEntry, WalOpType};
 use crate::storage::pks_backend::StorageBackend;
+use crate::storage::wal::{WalEntry, WalOpType};
 
 /// 已应用的 Raft 日志位置（term, index）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -264,9 +264,9 @@ impl RaftStateMachine for ParallelApplier {
 ///
 /// 将 Raft 已提交的 `WalEntry` 应用到 `StorageBackend`。
 ///
-    /// **注意**：当前为简化版——直接调用 `StorageBackend` 方法。
-    /// 完整版需接入 `GroupCommitWal`（Follower 收到 AppendEntries 后写本地 WAL 再 Apply）。
-    pub struct PksDbStateMachine {
+/// **注意**：当前为简化版——直接调用 `StorageBackend` 方法。
+/// 完整版需接入 `GroupCommitWal`（Follower 收到 AppendEntries 后写本地 WAL 再 Apply）。
+pub struct PksDbStateMachine {
     /// 本地存储后端
     storage: Arc<dyn StorageBackend>,
     /// 已应用的 term（原子，用于并发读取）
@@ -291,13 +291,18 @@ impl RaftStateMachine for ParallelApplier {
     /// ShardConfigChange 回调：apply 分片配置变更时，通知 runtime 切路由 + rebuild coordinator。
     /// None 时跳过（单节点/未注入）。回调收到 (ShardConfig, ShardMap) 的反序列化结果。
     shard_config_hook: parking_lot::Mutex<
-        Option<Box<dyn Fn(&super::shard_router::ShardConfig, &super::shard_router::ShardMap) + Send + Sync>>,
+        Option<
+            Box<
+                dyn Fn(&super::shard_router::ShardConfig, &super::shard_router::ShardMap)
+                    + Send
+                    + Sync,
+            >,
+        >,
     >,
     /// 共享表版本号 map（Phase 2 / Bug 2 补全）。restore_snapshot 后清空+重初始化，
     /// 防止 Snapshot 前的旧缓存条目通过 generation 校验（防 Snapshot 后缓存中毒）。
     /// 由 executor 共享注入；None 时跳过（分布式未启用 / 单节点）。
-    table_generations:
-        parking_lot::Mutex<Option<Arc<dashmap::DashMap<String, Arc<AtomicU64>>>>>,
+    table_generations: parking_lot::Mutex<Option<Arc<dashmap::DashMap<String, Arc<AtomicU64>>>>>,
     /// 🟠-2 修复：快照生成写冻结锁。
     ///
     /// `create_snapshot` 持有期间阻止 `apply_wal_entry` 修改 storage，
@@ -341,16 +346,16 @@ impl PksDbStateMachine {
     /// 注入分片配置变更回调（apply ShardConfigChange 时触发，runtime 切路由 + rebuild）。
     pub fn set_shard_config_hook<F>(&self, hook: F)
     where
-        F: Fn(&super::shard_router::ShardConfig, &super::shard_router::ShardMap) + Send + Sync + 'static,
+        F: Fn(&super::shard_router::ShardConfig, &super::shard_router::ShardMap)
+            + Send
+            + Sync
+            + 'static,
     {
         *self.shard_config_hook.lock() = Some(Box::new(hook));
     }
 
     /// 注入共享表版本号 map（Bug 2：snapshot 恢复后清空+重初始化所需）。
-    pub fn set_table_generations(
-        &self,
-        gens: Arc<dashmap::DashMap<String, Arc<AtomicU64>>>,
-    ) {
+    pub fn set_table_generations(&self, gens: Arc<dashmap::DashMap<String, Arc<AtomicU64>>>) {
         *self.table_generations.lock() = Some(gens);
     }
 
@@ -418,11 +423,7 @@ impl PksDbStateMachine {
             });
         }
 
-        tracing::info!(
-            applied_count,
-            max_lsn,
-            "从 WAL 重放恢复完成"
-        );
+        tracing::info!(applied_count, max_lsn, "从 WAL 重放恢复完成");
 
         applied_count
     }
@@ -460,9 +461,11 @@ impl PksDbStateMachine {
                 // 窗口期发生表结构变更导致跨表快照不一致。
                 let _freeze_guard = self.snapshot_freeze.lock();
                 let entity: crate::entity::EntityDef = serde_json::from_slice(&entry.data)
-                    .map_err(|e| crate::error::PksError::Internal(
-                        format!("CreateTable 反序列化 EntityDef 失败: {e}")
-                    ))?;
+                    .map_err(|e| {
+                        crate::error::PksError::Internal(format!(
+                            "CreateTable 反序列化 EntityDef 失败: {e}"
+                        ))
+                    })?;
                 self.storage.create_table(&entity)?;
             }
             WalOpType::DropTable => {
@@ -492,10 +495,9 @@ impl PksDbStateMachine {
         }
         // 缓存中毒修复（Phase 2 分布式）：DML apply 后失效本地缓存 + 推进 generation。
         // Leader 本地 apply 与 Follower 复制 apply 都经此路径，跨节点失效天然成立。
-        if is_dml
-            && let Some(hook) = self.invalidate_hook.lock().as_ref() {
-                hook(&entry.table);
-            }
+        if is_dml && let Some(hook) = self.invalidate_hook.lock().as_ref() {
+            hook(&entry.table);
+        }
 
         let result = Ok(());
 
@@ -516,11 +518,13 @@ impl PksDbStateMachine {
         match entry.op_type {
             WalOpType::Insert => {
                 let values = decode_compact_values(&entry.data);
-                self.storage.insert_binary(&entry.table, entry.key, &values)?;
+                self.storage
+                    .insert_binary(&entry.table, entry.key, &values)?;
             }
             WalOpType::Update => {
                 let values = decode_compact_values(&entry.data);
-                self.storage.update_binary(&entry.table, entry.key, &values)?;
+                self.storage
+                    .update_binary(&entry.table, entry.key, &values)?;
             }
             WalOpType::Delete => {
                 self.storage.delete_binary(&entry.table, entry.key)?;
@@ -551,8 +555,7 @@ impl PksDbStateMachine {
         let Ok((config, map)): serde_json::Result<(
             super::shard_router::ShardConfig,
             super::shard_router::ShardMap,
-        )> = serde_json::from_slice(&entry.data)
-        else {
+        )> = serde_json::from_slice(&entry.data) else {
             tracing::warn!("ShardConfigChange 反序列化失败，跳过");
             return;
         };
@@ -584,9 +587,8 @@ impl PksDbStateMachine {
             tracing::debug!("DropRole apply 但无 acl_change_hook，跳过");
             return Ok(());
         };
-        let role_name = String::from_utf8(entry.data.clone()).map_err(|e| {
-            crate::error::PksError::Internal(format!("DropRole 解码失败: {e}"))
-        })?;
+        let role_name = String::from_utf8(entry.data.clone())
+            .map_err(|e| crate::error::PksError::Internal(format!("DropRole 解码失败: {e}")))?;
         registry.drop_role(&role_name)?;
         Ok(())
     }
@@ -599,9 +601,7 @@ impl PksDbStateMachine {
         };
         let (role_name, permission): (String, crate::auth::rbac::Permission) =
             serde_json::from_slice(&entry.data).map_err(|e| {
-                crate::error::PksError::Internal(format!(
-                    "GrantPermission 反序列化失败: {e}"
-                ))
+                crate::error::PksError::Internal(format!("GrantPermission 反序列化失败: {e}"))
             })?;
         registry.grant_permission(&role_name, permission.privilege, permission.resource)?;
         Ok(())
@@ -618,9 +618,7 @@ impl PksDbStateMachine {
             crate::auth::rbac::Privilege,
             crate::auth::rbac::Resource,
         ) = serde_json::from_slice(&entry.data).map_err(|e| {
-            crate::error::PksError::Internal(format!(
-                "RevokePermission 反序列化失败: {e}"
-            ))
+            crate::error::PksError::Internal(format!("RevokePermission 反序列化失败: {e}"))
         })?;
         registry.revoke_permission(&role_name, privilege, &resource)?;
         Ok(())
@@ -638,10 +636,7 @@ impl RaftStateMachine for PksDbStateMachine {
         {
             let mut applied = self.applied_indices.lock();
             if !applied.insert(entry.index) {
-                tracing::debug!(
-                    index = entry.index,
-                    "跳过已 Apply 的日志条目（幂等保护）"
-                );
+                tracing::debug!(index = entry.index, "跳过已 Apply 的日志条目（幂等保护）");
                 return Ok(());
             }
         }
@@ -715,25 +710,17 @@ impl RaftStateMachine for PksDbStateMachine {
 
         fn read_u32(data: &[u8], pos: &mut usize) -> PksResult<u32> {
             if *pos + 4 > data.len() {
-                return Err(crate::error::PksError::Internal(
-                    "快照数据截断: u32".into(),
-                ));
+                return Err(crate::error::PksError::Internal("快照数据截断: u32".into()));
             }
-            let v = u32::from_le_bytes([
-                data[*pos],
-                data[*pos + 1],
-                data[*pos + 2],
-                data[*pos + 3],
-            ]);
+            let v =
+                u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]]);
             *pos += 4;
             Ok(v)
         }
 
         fn read_i64(data: &[u8], pos: &mut usize) -> PksResult<i64> {
             if *pos + 8 > data.len() {
-                return Err(crate::error::PksError::Internal(
-                    "快照数据截断: i64".into(),
-                ));
+                return Err(crate::error::PksError::Internal("快照数据截断: i64".into()));
             }
             let v = i64::from_le_bytes([
                 data[*pos],
@@ -862,7 +849,7 @@ impl RaftStateMachine for PksDbStateMachine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::wal::{WalEntry, WalLsn, TxnId, WalOpType};
+    use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
     // 测试用 mock 存储后端
     struct MockStorage;
@@ -874,10 +861,7 @@ mod tests {
         fn open(&self, _path: &std::path::Path) -> PksResult<()> {
             Ok(())
         }
-        fn create_table(
-            &self,
-            _entity: &crate::entity::EntityDef,
-        ) -> PksResult<()> {
+        fn create_table(&self, _entity: &crate::entity::EntityDef) -> PksResult<()> {
             Ok(())
         }
         fn drop_table(&self, _table: &str) -> PksResult<()> {
@@ -891,11 +875,7 @@ mod tests {
         ) -> PksResult<()> {
             Ok(())
         }
-        fn get_raw(
-            &self,
-            _table: &str,
-            _key: i64,
-        ) -> PksResult<Option<std::sync::Arc<Vec<u8>>>> {
+        fn get_raw(&self, _table: &str, _key: i64) -> PksResult<Option<std::sync::Arc<Vec<u8>>>> {
             Ok(None)
         }
         fn get(
@@ -935,10 +915,7 @@ mod tests {
         fn scan_raw(&self, _table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
             Ok(Vec::new())
         }
-        fn scan(
-            &self,
-            _table: &str,
-        ) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
+        fn scan(&self, _table: &str) -> PksResult<Vec<crate::storage::pks_backend::Row>> {
             Ok(Vec::new())
         }
         fn scan_projected(
@@ -969,10 +946,7 @@ mod tests {
         fn flush(&self) -> PksResult<()> {
             Ok(())
         }
-        fn begin(
-            &self,
-            _txn_id: &str,
-        ) -> PksResult<crate::storage::pks_backend::Transaction> {
+        fn begin(&self, _txn_id: &str) -> PksResult<crate::storage::pks_backend::Transaction> {
             Ok(crate::storage::pks_backend::Transaction {
                 txn_id: _txn_id.to_string(),
                 status: crate::storage::pks_backend::TransactionStatus::Active,
@@ -997,7 +971,15 @@ mod tests {
         let entry = RaftLogEntry::new(
             1,
             1,
-            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![]),
+            WalEntry::new(
+                WalLsn(1),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "test".into(),
+                1,
+                vec![],
+            ),
         );
         sm.apply(&entry).unwrap();
         assert_eq!(sm.last_applied().index, 1);
@@ -1012,7 +994,15 @@ mod tests {
         let entry = RaftLogEntry::new(
             1,
             5,
-            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![]),
+            WalEntry::new(
+                WalLsn(1),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "test".into(),
+                1,
+                vec![],
+            ),
         );
         sm.apply(&entry).unwrap();
         assert_eq!(sm.last_applied().index, 5);
@@ -1032,7 +1022,15 @@ mod tests {
             let entry = RaftLogEntry::new(
                 1,
                 i,
-                WalEntry::new(WalLsn(i), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), i as i64, vec![]),
+                WalEntry::new(
+                    WalLsn(i),
+                    TxnId(0),
+                    WalLsn(0),
+                    WalOpType::Insert,
+                    "test".into(),
+                    i as i64,
+                    vec![],
+                ),
             );
             sm.apply(&entry).unwrap();
         }
@@ -1051,8 +1049,7 @@ mod tests {
 
     fn make_parallel_applier() -> ParallelApplier {
         let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
-        let inner: Arc<dyn RaftStateMachine> =
-            Arc::new(PksDbStateMachine::new(storage));
+        let inner: Arc<dyn RaftStateMachine> = Arc::new(PksDbStateMachine::new(storage));
         ParallelApplier::new(inner)
     }
 
@@ -1065,7 +1062,15 @@ mod tests {
             let entry = RaftLogEntry::new(
                 1,
                 i,
-                WalEntry::new(WalLsn(i), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), i as i64, vec![]),
+                WalEntry::new(
+                    WalLsn(i),
+                    TxnId(0),
+                    WalLsn(0),
+                    WalOpType::Insert,
+                    "test".into(),
+                    i as i64,
+                    vec![],
+                ),
             );
             applier.submit(&entry).unwrap();
         }
@@ -1085,8 +1090,17 @@ mod tests {
         let applier = make_parallel_applier();
 
         let e1 = RaftLogEntry::new(
-            1, 1,
-            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![]),
+            1,
+            1,
+            WalEntry::new(
+                WalLsn(1),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "test".into(),
+                1,
+                vec![],
+            ),
         );
         applier.submit(&e1).unwrap();
         assert_eq!(applier.applied_position().index, 1);
@@ -1094,8 +1108,17 @@ mod tests {
 
         // 提交 index=3（跳过 2）→ 应缓冲
         let e3 = RaftLogEntry::new(
-            1, 3,
-            WalEntry::new(WalLsn(3), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 3, vec![]),
+            1,
+            3,
+            WalEntry::new(
+                WalLsn(3),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "test".into(),
+                3,
+                vec![],
+            ),
         );
         applier.submit(&e3).unwrap();
         assert_eq!(applier.applied_position().index, 1); // 仍为 1
@@ -1103,8 +1126,17 @@ mod tests {
 
         // 提交 index=2 → 立即 Apply + drain index=3
         let e2 = RaftLogEntry::new(
-            1, 2,
-            WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 2, vec![]),
+            1,
+            2,
+            WalEntry::new(
+                WalLsn(2),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "test".into(),
+                2,
+                vec![],
+            ),
         );
         applier.submit(&e2).unwrap();
         assert_eq!(applier.applied_position().index, 3); // 推进到 3
@@ -1112,8 +1144,8 @@ mod tests {
 
         let (immediate, buffered, drained) = applier.stats();
         assert_eq!(immediate, 2); // index=1, 2 立即 Apply
-        assert_eq!(buffered, 1);  // index=3 缓冲
-        assert_eq!(drained, 1);   // index=3 从 pending drain
+        assert_eq!(buffered, 1); // index=3 缓冲
+        assert_eq!(drained, 1); // index=3 从 pending drain
     }
 
     #[test]
@@ -1122,8 +1154,17 @@ mod tests {
         let applier = make_parallel_applier();
 
         let e1 = RaftLogEntry::new(
-            1, 1,
-            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![]),
+            1,
+            1,
+            WalEntry::new(
+                WalLsn(1),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "test".into(),
+                1,
+                vec![],
+            ),
         );
         applier.submit(&e1).unwrap();
         assert_eq!(applier.applied_position().index, 1);
@@ -1145,8 +1186,17 @@ mod tests {
 
         for (idx, key) in &entries {
             let e = RaftLogEntry::new(
-                1, *idx,
-                WalEntry::new(WalLsn(*idx), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), *key, vec![]),
+                1,
+                *idx,
+                WalEntry::new(
+                    WalLsn(*idx),
+                    TxnId(0),
+                    WalLsn(0),
+                    WalOpType::Insert,
+                    "test".into(),
+                    *key,
+                    vec![],
+                ),
             );
             applier.submit(&e).unwrap();
         }

@@ -32,7 +32,8 @@ fn test_manager_large_number_of_records() {
 
 #[test]
 fn test_exact_match_different_value_types() {
-    let mut mgr = FieldIndexManager::new(&["name".into(), "age".into(), "active".into(), "score".into()]);
+    let mut mgr =
+        FieldIndexManager::new(&["name".into(), "age".into(), "active".into(), "score".into()]);
 
     let row = json!({"name": "alice", "age": 25, "active": true, "score": 99.5});
     mgr.insert_record(&serde_json::to_vec(&row).unwrap(), 1);
@@ -121,11 +122,23 @@ fn test_bool_and_null_indexing() {
         mgr.insert_record(&serde_json::to_vec(row).unwrap(), *ptr);
     }
 
-    assert_eq!(mgr.query_eq("verified", &json!(true)), HashSet::from([1, 3]));
-    assert_eq!(mgr.query_eq("verified", &json!(false)), HashSet::from([2, 4]));
+    assert_eq!(
+        mgr.query_eq("verified", &json!(true)),
+        HashSet::from([1, 3])
+    );
+    assert_eq!(
+        mgr.query_eq("verified", &json!(false)),
+        HashSet::from([2, 4])
+    );
 
-    assert_eq!(mgr.query_eq("deleted_at", &json!(null)), HashSet::from([1, 2, 4]));
-    assert_eq!(mgr.query_eq("deleted_at", &json!("2024-01-01")), HashSet::from([3]));
+    assert_eq!(
+        mgr.query_eq("deleted_at", &json!(null)),
+        HashSet::from([1, 2, 4])
+    );
+    assert_eq!(
+        mgr.query_eq("deleted_at", &json!("2024-01-01")),
+        HashSet::from([3])
+    );
 }
 
 #[test]
@@ -149,9 +162,6 @@ fn test_manager_many_fields_stress() {
         assert_eq!(idx.values().len(), 5);
     }
 
-    let result = mgr.query_and(&[
-        ("field_0", &json!("val_0")),
-        ("field_1", &json!("val_0")),
-    ]);
+    let result = mgr.query_and(&[("field_0", &json!("val_0")), ("field_1", &json!("val_0"))]);
     assert_eq!(result.len(), 40);
 }

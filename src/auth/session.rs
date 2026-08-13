@@ -33,8 +33,8 @@
 use std::collections::HashMap;
 use std::time::SystemTime;
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use parking_lot::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Principal;
 #[cfg(feature = "crypto-gm")]
@@ -517,12 +517,7 @@ mod tests {
 
     /// 测试辅助：直接把会话的 last_auth 设为指定时间（模拟"很久前验签过"）。
     fn set_last_auth(store: &SessionStore, session_id: &str, last_auth: u64) {
-        store
-            .inner
-            .write()
-            .get_mut(session_id)
-            .unwrap()
-            .last_auth = last_auth;
+        store.inner.write().get_mut(session_id).unwrap().last_auth = last_auth;
     }
 
     #[test]

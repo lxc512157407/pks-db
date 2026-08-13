@@ -107,23 +107,25 @@ fn test_bug_deadlock_nested_locking() {
     }
 
     // 并发执行：put（可能触发invalidate） + invalidate_table
-    let handles: Vec<_> = (0..10).map(|i| {
-        thread::spawn(move || {
-            if i % 2 == 0 {
-                // put 操作可能触发 invalidate_table
-                let fp = format!("table_b_query_{}", i);
-                let response = DsqpResponse {
-                    table: "table_b".to_string(),
-                    operation: "select".to_string(),
-                    ..Default::default()
-                };
-                put(fp, response, None, "table_b");
-            } else {
-                // 直接的 invalidate_table 操作
-                invalidate_table("table_a");
-            }
+    let handles: Vec<_> = (0..10)
+        .map(|i| {
+            thread::spawn(move || {
+                if i % 2 == 0 {
+                    // put 操作可能触发 invalidate_table
+                    let fp = format!("table_b_query_{}", i);
+                    let response = DsqpResponse {
+                        table: "table_b".to_string(),
+                        operation: "select".to_string(),
+                        ..Default::default()
+                    };
+                    put(fp, response, None, "table_b");
+                } else {
+                    // 直接的 invalidate_table 操作
+                    invalidate_table("table_a");
+                }
+            })
         })
-    }).collect();
+        .collect();
 
     // 等待所有线程完成
     for handle in handles {
@@ -164,7 +166,12 @@ fn test_bug_recursive_cache_eviction() {
         operation: "select".to_string(),
         ..Default::default()
     };
-    put("trigger_query".to_string(), trigger_response, None, "trigger_table");
+    put(
+        "trigger_query".to_string(),
+        trigger_response,
+        None,
+        "trigger_table",
+    );
 
     let after_stats = stats();
     println!("触发淘汰后缓存条目数: {}", after_stats.entries);
@@ -248,22 +255,24 @@ fn test_bug_race_condition_cache_miss() {
     // 测试缓存未命中时的竞态条件
 
     let fp = "race_test_query".to_string();
-    let handles: Vec<_> = (0..100).map(|i| {
-        let fp = fp.clone();
-        thread::spawn(move || {
-            let response = DsqpResponse {
-                table: "race_table".to_string(),
-                operation: "select".to_string(),
-                ..Default::default()
-            };
+    let handles: Vec<_> = (0..100)
+        .map(|i| {
+            let fp = fp.clone();
+            thread::spawn(move || {
+                let response = DsqpResponse {
+                    table: "race_table".to_string(),
+                    operation: "select".to_string(),
+                    ..Default::default()
+                };
 
-            // 所有线程同时尝试put同一个key
-            put(fp.clone(), response, None, "race_table");
+                // 所有线程同时尝试put同一个key
+                put(fp.clone(), response, None, "race_table");
 
-            // 然后尝试get
-            get(&fp)
+                // 然后尝试get
+                get(&fp)
+            })
         })
-    }).collect();
+        .collect();
 
     let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
 
@@ -291,7 +300,12 @@ fn test_bug_ttl_edge_cases() {
         ..Default::default()
     };
 
-    put(fp.clone(), response.clone(), Some(Duration::from_secs(0)), "ttl_table");
+    put(
+        fp.clone(),
+        response.clone(),
+        Some(Duration::from_secs(0)),
+        "ttl_table",
+    );
 
     // 立即检查是否存在
     let immediate = get(&fp);
@@ -310,7 +324,12 @@ fn test_bug_ttl_edge_cases() {
         ..Default::default()
     };
 
-    put(long_fp.clone(), long_response, Some(Duration::from_secs(3600 * 24 * 365)), "long_ttl_table");
+    put(
+        long_fp.clone(),
+        long_response,
+        Some(Duration::from_secs(3600 * 24 * 365)),
+        "long_ttl_table",
+    );
     let long_cached = get(&long_fp);
     println!("长TTL缓存: {:?}", long_cached.is_some());
 }
@@ -370,22 +389,24 @@ fn test_bug_concurrent_clear() {
         put(fp, response, None, "clear_table");
     }
 
-    let handles: Vec<_> = (0..10).map(|_| {
-        thread::spawn(|| {
-            // 同时执行多个clear操作
-            clear();
-            thread::sleep(Duration::from_millis(1));
+    let handles: Vec<_> = (0..10)
+        .map(|_| {
+            thread::spawn(|| {
+                // 同时执行多个clear操作
+                clear();
+                thread::sleep(Duration::from_millis(1));
 
-            // clear后立即添加新数据
-            let fp = "after_clear".to_string();
-            let response = DsqpResponse {
-                table: "new_table".to_string(),
-                operation: "select".to_string(),
-                ..Default::default()
-            };
-            put(fp, response, None, "new_table");
+                // clear后立即添加新数据
+                let fp = "after_clear".to_string();
+                let response = DsqpResponse {
+                    table: "new_table".to_string(),
+                    operation: "select".to_string(),
+                    ..Default::default()
+                };
+                put(fp, response, None, "new_table");
+            })
         })
-    }).collect();
+        .collect();
 
     for handle in handles {
         handle.join().unwrap();
@@ -428,7 +449,11 @@ fn test_bug_key_collisions_and_special_chars() {
         // 尝试获取
         let retrieved = get(&key);
 
-        println!("特殊键 {} : {:?}", key.chars().take(20).collect::<String>(), retrieved.is_some());
+        println!(
+            "特殊键 {} : {:?}",
+            key.chars().take(20).collect::<String>(),
+            retrieved.is_some()
+        );
 
         // 某些特殊键可能不被支持
         if !key.contains('\x00') && !key.contains('\n') && key.len() < 1000 {
@@ -445,29 +470,31 @@ fn test_bug_key_collisions_and_special_chars() {
 fn test_bug_stats_race_condition() {
     // 测试统计信息获取的竞态条件
 
-    let handles: Vec<_> = (0..100).map(|i| {
-        thread::spawn(move || {
-            if i % 3 == 0 {
-                // 缓存操作
-                let fp = format!("stats_test_{}", i);
-                let response = DsqpResponse {
-                    table: "stats_table".to_string(),
-                    operation: "select".to_string(),
-                    ..Default::default()
-                };
-                put(fp, response, None, "stats_table");
-                None
-            } else if i % 3 == 1 {
-                // get操作（递增计数器）
-                let fp = "stats_test_0".to_string();
-                get(&fp);
-                None
-            } else {
-                // 获取统计信息
-                Some(stats())
-            }
+    let handles: Vec<_> = (0..100)
+        .map(|i| {
+            thread::spawn(move || {
+                if i % 3 == 0 {
+                    // 缓存操作
+                    let fp = format!("stats_test_{}", i);
+                    let response = DsqpResponse {
+                        table: "stats_table".to_string(),
+                        operation: "select".to_string(),
+                        ..Default::default()
+                    };
+                    put(fp, response, None, "stats_table");
+                    None
+                } else if i % 3 == 1 {
+                    // get操作（递增计数器）
+                    let fp = "stats_test_0".to_string();
+                    get(&fp);
+                    None
+                } else {
+                    // 获取统计信息
+                    Some(stats())
+                }
+            })
         })
-    }).collect();
+        .collect();
 
     let mut final_stats = None;
     for handle in handles {

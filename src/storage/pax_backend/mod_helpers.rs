@@ -94,7 +94,8 @@ impl PaxBackend {
         let mut values = smallvec::SmallVec::with_capacity(num_fields);
         for ci in 0..num_fields {
             let cv = if ci < block.columns.len() && offset < block.columns[ci].row_count {
-                block.columns[ci].get(offset)
+                block.columns[ci]
+                    .get(offset)
                     .map(|v| utils::column_value_to_compact(&v))
                     .unwrap_or(CompactValue::Null)
             } else {

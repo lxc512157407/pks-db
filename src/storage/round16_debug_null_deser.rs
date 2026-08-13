@@ -12,7 +12,8 @@ fn debug_null_deserialization() {
         "field": "value",
         "operator": "equals",
         "value": null
-    })).unwrap();
+    }))
+    .unwrap();
 
     println!("node1.value: {:?}", node1.value);
     println!("node1.value is Some: {}", node1.value.is_some());
@@ -22,7 +23,8 @@ fn debug_null_deserialization() {
         "step": "step1",
         "field": "value",
         "operator": "equals"
-    })).unwrap();
+    }))
+    .unwrap();
 
     println!("node2.value: {:?}", node2.value);
     println!("node2.value is Some: {}", node2.value.is_some());
@@ -33,7 +35,8 @@ fn debug_null_deserialization() {
         "field": "value",
         "operator": "equals",
         "value": "test"
-    })).unwrap();
+    }))
+    .unwrap();
 
     println!("node3.value: {:?}", node3.value);
     println!("node3.value is Some: {}", node3.value.is_some());

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::distributed::shared_wal::SharedWal;
 use crate::storage::tiered_store::{BlockHandle, BlockPersistence, WarmBlock};
-use crate::storage::wal::{WalEntry, WalOpType, WalLsn, TxnId};
+use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
 /// Serialize a `WarmBlock` to bytes using postcard.
 pub fn serialize_warm_block(block: &WarmBlock) -> Result<Vec<u8>, postcard::Error> {
@@ -65,9 +65,8 @@ impl BlockPersistence for SharedWalBlockPersistence {
         // 这是 WalEntry 的原生字段语义，不需自定义字符串编码。
         let entry = WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             WalOpType::ColdBlockEviction,
             table.to_string(),
             block_idx as i64,
@@ -78,7 +77,9 @@ WalLsn(0),
             .append(&[entry], crate::distributed::types::AckLevel::LeaderOnly)
             .map_err(|e| format!("wal append: {e}"))?;
         let lsn = lsns.into_iter().next().unwrap_or(0);
-        self.index.write().insert((table.to_string(), block_idx), lsn);
+        self.index
+            .write()
+            .insert((table.to_string(), block_idx), lsn);
         Ok(lsn.to_le_bytes().to_vec())
     }
 
@@ -225,7 +226,9 @@ mod tests {
         let wal: Arc<dyn SharedWal + Send + Sync> = Arc::new(PalfWal::new(1, true));
         let persistence = SharedWalBlockPersistence::new(wal);
         let empty_handle: Vec<u8> = Vec::new();
-        let result = persistence.read_block("test_table", 99, &empty_handle).unwrap();
+        let result = persistence
+            .read_block("test_table", 99, &empty_handle)
+            .unwrap();
         assert!(result.is_none());
     }
 }

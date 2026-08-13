@@ -314,7 +314,6 @@ fn update_primary_key_field() {
 
         // 验证：不应该出现两个ID都能查到同一行的索引不一致bug
         if let (Ok(old_data), Ok(new_data)) = (old_result, new_result) {
-
             // 检查是否都查到了数据（索引不一致bug）
             let old_has_data = old_data.total.unwrap_or(0) > 0;
             let new_has_data = new_data.total.unwrap_or(0) > 0;

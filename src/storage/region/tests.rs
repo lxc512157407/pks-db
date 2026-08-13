@@ -1,4 +1,3 @@
-
 use crate::storage::{RegionManager, RegionMeta, RegionState, StripeStats, ZoneMapCondition};
 use std::collections::HashMap;
 
@@ -60,15 +59,13 @@ fn test_region_manager_complete_seal() {
     mgr.seal_and_rotate();
 
     // 用 Stripe 统计完成封印
-    let stats = vec![
-        StripeStats {
-            stripe_id: 0,
-            record_count: 1,
-            field_min: HashMap::from([("age".into(), serde_json::json!(25))]),
-            field_max: HashMap::from([("age".into(), serde_json::json!(25))]),
-            field_null_count: HashMap::new(),
-        },
-    ];
+    let stats = vec![StripeStats {
+        stripe_id: 0,
+        record_count: 1,
+        field_min: HashMap::from([("age".into(), serde_json::json!(25))]),
+        field_max: HashMap::from([("age".into(), serde_json::json!(25))]),
+        field_null_count: HashMap::new(),
+    }];
     mgr.complete_seal(0, stats);
 
     let region = mgr.get_region(0).unwrap();
@@ -81,15 +78,13 @@ fn test_zone_map_pruning() {
     let mgr = RegionManager::with_config(100, 64);
 
     // 封印 region 0，age 范围 [20, 40]
-    let stats = vec![
-        StripeStats {
-            stripe_id: 0,
-            record_count: 10,
-            field_min: HashMap::from([("age".into(), serde_json::json!(20))]),
-            field_max: HashMap::from([("age".into(), serde_json::json!(40))]),
-            field_null_count: HashMap::new(),
-        },
-    ];
+    let stats = vec![StripeStats {
+        stripe_id: 0,
+        record_count: 10,
+        field_min: HashMap::from([("age".into(), serde_json::json!(20))]),
+        field_max: HashMap::from([("age".into(), serde_json::json!(40))]),
+        field_null_count: HashMap::new(),
+    }];
 
     // 手动设置：封印 region 0
     mgr.seal_and_rotate(); // 创建 region 1，region 0 → Sealing
@@ -297,15 +292,20 @@ fn test_bloom_filter_serde_roundtrip() {
 
 #[test]
 fn test_bitcask_region_to_region_meta_conversion() {
-    use crate::storage::bitcask::region::types::{FieldZoneMap, RegionMeta as BitcaskRegionMeta, RegionState as BitcaskState};
+    use crate::storage::bitcask::region::types::{
+        FieldZoneMap, RegionMeta as BitcaskRegionMeta, RegionState as BitcaskState,
+    };
 
     // 直接构造 bitcask::RegionMeta（字段全 pub，可任意构造）
     let mut field_zones_by_ns = HashMap::new();
     let mut zone0 = FieldZoneMap::default();
-    zone0.fields.insert("age".into(), crate::storage::bitcask::region::types::FieldRange {
-        min: Some(20.0),
-        max: Some(40.0),
-    });
+    zone0.fields.insert(
+        "age".into(),
+        crate::storage::bitcask::region::types::FieldRange {
+            min: Some(20.0),
+            max: Some(40.0),
+        },
+    );
     field_zones_by_ns.insert(0, zone0);
 
     let bitcask_meta = BitcaskRegionMeta {
@@ -332,7 +332,9 @@ fn test_bitcask_region_to_region_meta_conversion() {
 
 #[test]
 fn test_bitcask_region_to_sealed_region_meta() {
-    use crate::storage::bitcask::region::types::{FieldZoneMap, RegionMeta as BitcaskRegionMeta, RegionState as BitcaskState};
+    use crate::storage::bitcask::region::types::{
+        FieldZoneMap, RegionMeta as BitcaskRegionMeta, RegionState as BitcaskState,
+    };
 
     let mut field_zones_by_ns = HashMap::new();
     let mut zone0 = FieldZoneMap::default();
@@ -360,6 +362,12 @@ fn test_bitcask_region_to_sealed_region_meta() {
     let region_meta: RegionMeta = bitcask_meta.into();
     let backend_meta: crate::storage::pks_backend::SealedRegionMeta = region_meta.into();
     assert_eq!(backend_meta.region_id, 0);
-    assert_eq!(backend_meta.field_ranges.get("age"), Some(&(Some(18.0), Some(25.0))));
-    assert_eq!(backend_meta.field_ranges.get("score"), Some(&(Some(60.5), Some(99.0))));
+    assert_eq!(
+        backend_meta.field_ranges.get("age"),
+        Some(&(Some(18.0), Some(25.0)))
+    );
+    assert_eq!(
+        backend_meta.field_ranges.get("score"),
+        Some(&(Some(60.5), Some(99.0)))
+    );
 }

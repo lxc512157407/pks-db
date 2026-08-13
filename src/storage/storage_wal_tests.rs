@@ -24,9 +24,8 @@ fn test_wal_write_read() {
     for i in 0..10 {
         let entry = WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             WalOpType::Insert,
             "users".to_string(),
             i,
@@ -69,9 +68,8 @@ fn test_group_commit_batching() {
         .map(|i| {
             WalEntry::new(
                 WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+                TxnId(0),
+                WalLsn(0),
                 WalOpType::Insert,
                 "batch_test".to_string(),
                 i,
@@ -110,9 +108,8 @@ fn test_wal_write_async() {
     for i in 0..5 {
         let entry = WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             WalOpType::Insert,
             "async_test".to_string(),
             i,
@@ -141,9 +138,8 @@ fn test_wal_corruption_detection() {
     let wal = GroupCommitWal::new(config).unwrap();
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test".to_string(),
         1,

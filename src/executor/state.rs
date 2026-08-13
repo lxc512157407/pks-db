@@ -129,8 +129,7 @@ pub struct DsqpExecutor {
     pub(crate) txn_start_times: RwLock<HashMap<String, std::time::Instant>>,
     /// DiskANN indices mapped by table name — S-3: instance-ized from global static
     #[cfg(feature = "vector-search")]
-    pub(crate) diskann_indices:
-        RwLock<HashMap<String, crate::storage::diskann::DiskAnnIndex>>,
+    pub(crate) diskann_indices: RwLock<HashMap<String, crate::storage::diskann::DiskAnnIndex>>,
     #[cfg(not(feature = "vector-search"))]
     pub(crate) diskann_indices: (),
     /// 实例级学习状态（Plan 4 Phase 3：TransQL 引擎 + WorkloadTuner）
@@ -237,11 +236,9 @@ pub struct DsqpExecutor {
     /// 经 StorageBackend::set_camal_cache 注入到 bitcask PksEngine/RegionManager，与存储层共享同一份。
     pub(crate) camal_cache: Arc<crate::storage::camal_tuner::CamalParamsCache>,
     /// v5.0：统一索引插件入口（R-Tree 走这里；HNSW/DiskANN 后续迁移）
-    pub(crate) index_plugins:
-        RwLock<HashMap<String, Arc<dyn crate::plugin::IndexPlugin>>>,
+    pub(crate) index_plugins: RwLock<HashMap<String, Arc<dyn crate::plugin::IndexPlugin>>>,
     /// v5.0：已构建的索引实例（key = "table::field", value = 类型擦除的索引）
-    pub(crate) built_indices:
-        RwLock<HashMap<String, Box<dyn std::any::Any + Send + Sync>>>,
+    pub(crate) built_indices: RwLock<HashMap<String, Box<dyn std::any::Any + Send + Sync>>>,
     /// 并发隔离基础设施：per-table 事务感知写锁（PK TOCTOU + 脏读 2PL 复用）。
     ///
     /// 由 PksDb 持有共享 `Arc<DashMap>`，所有衍生执行器（async/backup/restore）
@@ -303,69 +300,109 @@ impl DsqpExecutor {
             max_scan_rows: 1_000_000,
             vector_stores: {
                 #[cfg(feature = "vector-search")]
-                { RwLock::new(HashMap::new()) }
+                {
+                    RwLock::new(HashMap::new())
+                }
                 #[cfg(not(feature = "vector-search"))]
-                { () }
+                {
+                    ()
+                }
             },
             text_indexes: {
                 #[cfg(feature = "fulltext")]
-                { RwLock::new(HashMap::new()) }
+                {
+                    RwLock::new(HashMap::new())
+                }
                 #[cfg(not(feature = "fulltext"))]
-                { () }
+                {
+                    ()
+                }
             },
             dedup_indexes: RwLock::new(HashMap::new()),
             graph_indexes: {
                 #[cfg(feature = "graph")]
-                { RwLock::new(HashMap::new()) }
+                {
+                    RwLock::new(HashMap::new())
+                }
                 #[cfg(not(feature = "graph"))]
-                { () }
+                {
+                    ()
+                }
             },
             alt_indexes: {
                 #[cfg(feature = "learned-index")]
-                { RwLock::new(AltIndexManager::new()) }
+                {
+                    RwLock::new(AltIndexManager::new())
+                }
                 #[cfg(not(feature = "learned-index"))]
-                { () }
+                {
+                    ()
+                }
             },
             camal_tuners: RwLock::new(HashMap::new()),
             idempotency_cache: Arc::new(crate::protocol::IdempotencyCache::with_defaults()),
             index_rebuild_lock: RwLock::new(()),
             kg_graphs: {
                 #[cfg(feature = "graph")]
-                { RwLock::new(KgManager::new()) }
+                {
+                    RwLock::new(KgManager::new())
+                }
                 #[cfg(not(feature = "graph"))]
-                { () }
+                {
+                    ()
+                }
             },
             graph_rag_engines: {
                 #[cfg(feature = "graph")]
-                { RwLock::new(HashMap::new()) }
+                {
+                    RwLock::new(HashMap::new())
+                }
                 #[cfg(not(feature = "graph"))]
-                { () }
+                {
+                    ()
+                }
             },
             columnar_tables: RwLock::new(ColumnarManager::new()),
             embed_manager: {
                 #[cfg(feature = "ai-native")]
-                { RwLock::new(crate::storage::auto_embed::AutoEmbedManager::new_dummy(256)) }
+                {
+                    RwLock::new(crate::storage::auto_embed::AutoEmbedManager::new_dummy(256))
+                }
                 #[cfg(not(feature = "ai-native"))]
-                { () }
+                {
+                    ()
+                }
             },
             embed_config: {
                 #[cfg(feature = "ai-native")]
-                { RwLock::new(crate::storage::auto_embed::EmbedConfig::default()) }
+                {
+                    RwLock::new(crate::storage::auto_embed::EmbedConfig::default())
+                }
                 #[cfg(not(feature = "ai-native"))]
-                { () }
+                {
+                    ()
+                }
             },
             txn_start_times: RwLock::new(HashMap::new()),
             diskann_indices: {
                 #[cfg(feature = "vector-search")]
-                { RwLock::new(HashMap::new()) }
+                {
+                    RwLock::new(HashMap::new())
+                }
                 #[cfg(not(feature = "vector-search"))]
-                { () }
+                {
+                    ()
+                }
             },
             learning_state: {
                 #[cfg(feature = "vector-search")]
-                { super::learning::TableLearningState::new() }
+                {
+                    super::learning::TableLearningState::new()
+                }
                 #[cfg(not(feature = "vector-search"))]
-                { () }
+                {
+                    ()
+                }
             },
             metrics: crate::monitoring::MonitoringSystem::new(
                 crate::monitoring::MonitoringConfig {
@@ -384,16 +421,24 @@ impl DsqpExecutor {
             observers: Arc::new(crate::storage::observer::ObserverSystem::new()),
             adaptive_router: {
                 #[cfg(feature = "learned-index")]
-                { RwLock::new(AdaptiveRouter::new()) }
+                {
+                    RwLock::new(AdaptiveRouter::new())
+                }
                 #[cfg(not(feature = "learned-index"))]
-                { () }
+                {
+                    ()
+                }
             },
             change_bus: ChangeBus::new(),
             approx_cache: {
                 #[cfg(feature = "approx-query")]
-                { ApproxQueryCache::new() }
+                {
+                    ApproxQueryCache::new()
+                }
                 #[cfg(not(feature = "approx-query"))]
-                { () }
+                {
+                    ()
+                }
             },
             zset_view: RwLock::new(ZSetView::new()),
             saga_journal_dir: None,
@@ -428,9 +473,13 @@ impl DsqpExecutor {
             // D3：默认独立 MaterializedViewManager；PksDb 通过 with_view_manager 注入共享实例
             view_manager: {
                 #[cfg(feature = "mat-view")]
-                { Arc::new(crate::storage::materialized_view::MaterializedViewManager::new()) }
+                {
+                    Arc::new(crate::storage::materialized_view::MaterializedViewManager::new())
+                }
                 #[cfg(not(feature = "mat-view"))]
-                { () }
+                {
+                    ()
+                }
             },
             // D3：默认独立 CamalParamsCache；PksDb 通过 with_camal_cache 注入并同步到存储层
             camal_cache: Arc::new(crate::storage::camal_tuner::CamalParamsCache::new()),
@@ -446,15 +495,23 @@ impl DsqpExecutor {
             txn_workspace: parking_lot::Mutex::new(HashMap::new()),
             cdc_manager: {
                 #[cfg(feature = "distributed")]
-                { None }
+                {
+                    None
+                }
                 #[cfg(not(feature = "distributed"))]
-                { () }
+                {
+                    ()
+                }
             },
             cluster_scaler: {
                 #[cfg(feature = "distributed")]
-                { None }
+                {
+                    None
+                }
                 #[cfg(not(feature = "distributed"))]
-                { () }
+                {
+                    ()
+                }
             },
             // 🟡-2: per-table auto_id 计数器初始化为空（首次使用时按需创建）
             auto_id_table: Arc::new(DashMap::new()),
@@ -680,9 +737,10 @@ impl DsqpExecutor {
     ) -> Result<Option<super::table_lock::TableWriteGuard>, PksError> {
         // 重入检查：显式事务已持此表写锁则跳过
         if let Some(tid) = txn_id
-            && self.holds_write_lock(tid, table) {
-                return Ok(None);
-            }
+            && self.holds_write_lock(tid, table)
+        {
+            return Ok(None);
+        }
         let lock = self
             .table_locks
             .entry(table.to_string())
@@ -709,9 +767,10 @@ impl DsqpExecutor {
     ) -> Result<Option<super::table_lock::TableReadGuard>, PksError> {
         // 自跳过：本事务已持写锁，无需再取读锁（write-through 天然 read-your-writes）
         if let Some(tid) = txn_id
-            && self.holds_write_lock(tid, table) {
-                return Ok(None);
-            }
+            && self.holds_write_lock(tid, table)
+        {
+            return Ok(None);
+        }
         let lock = self
             .table_locks
             .entry(table.to_string())
@@ -820,12 +879,11 @@ impl DsqpExecutor {
         values: HashMap<String, Value>,
     ) {
         let mut ws = self.txn_workspace.lock();
-        let tw = ws
-            .entry(txn_id.to_string())
-            .or_default();
-        tw.table_mut(table)
-            .pending
-            .insert(key, super::write_buffer::PendingWrite::Insert { key, values });
+        let tw = ws.entry(txn_id.to_string()).or_default();
+        tw.table_mut(table).pending.insert(
+            key,
+            super::write_buffer::PendingWrite::Insert { key, values },
+        );
     }
 
     /// 缓冲一条 Update 到显式事务的工作集。
@@ -838,20 +896,21 @@ impl DsqpExecutor {
         put_mode: bool,
     ) {
         let mut ws = self.txn_workspace.lock();
-        let tw = ws
-            .entry(txn_id.to_string())
-            .or_default();
-        tw.table_mut(table)
-            .pending
-            .insert(key, super::write_buffer::PendingWrite::Update { key, values, put_mode });
+        let tw = ws.entry(txn_id.to_string()).or_default();
+        tw.table_mut(table).pending.insert(
+            key,
+            super::write_buffer::PendingWrite::Update {
+                key,
+                values,
+                put_mode,
+            },
+        );
     }
 
     /// 缓冲一条 Delete 到显式事务的工作集。
     pub(crate) fn buffer_delete(&self, txn_id: &str, table: &str, key: i64) {
         let mut ws = self.txn_workspace.lock();
-        let tw = ws
-            .entry(txn_id.to_string())
-            .or_default();
+        let tw = ws.entry(txn_id.to_string()).or_default();
         tw.table_mut(table)
             .pending
             .insert(key, super::write_buffer::PendingWrite::Delete { key });
@@ -859,12 +918,7 @@ impl DsqpExecutor {
 
     /// 检查某 key 是否已被本事务的工作集标记为已存在（pending Insert/Update）。
     /// 用于 PK 重复检查：如果该事务自己已经 Insert 了这个 key，再 Insert 是重复。
-    pub(crate) fn workspace_has_pending_insert(
-        &self,
-        txn_id: &str,
-        table: &str,
-        key: i64,
-    ) -> bool {
+    pub(crate) fn workspace_has_pending_insert(&self, txn_id: &str, table: &str, key: i64) -> bool {
         let ws = self.txn_workspace.lock();
         ws.get(txn_id)
             .and_then(|t| t.table(table))
@@ -878,12 +932,7 @@ impl DsqpExecutor {
     }
 
     /// 检查某 key 是否已被本事务删除（pending Delete）。
-    pub(crate) fn workspace_is_deleted(
-        &self,
-        txn_id: &str,
-        table: &str,
-        key: i64,
-    ) -> bool {
+    pub(crate) fn workspace_is_deleted(&self, txn_id: &str, table: &str, key: i64) -> bool {
         let ws = self.txn_workspace.lock();
         ws.get(txn_id)
             .and_then(|t| t.table(table))
@@ -892,10 +941,7 @@ impl DsqpExecutor {
     }
 
     /// 取出某事务的完整工作集（COMMIT 刷盘用），从 executor 移除。
-    pub(crate) fn take_workspace(
-        &self,
-        txn_id: &str,
-    ) -> Option<super::write_buffer::TxnWorkspace> {
+    pub(crate) fn take_workspace(&self, txn_id: &str) -> Option<super::write_buffer::TxnWorkspace> {
         self.txn_workspace.lock().remove(txn_id)
     }
 

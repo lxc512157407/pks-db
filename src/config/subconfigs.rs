@@ -367,7 +367,6 @@ pub struct RpcStorageConfig {
     pub target_node: u64,
 }
 
-
 /// 存储后端总配置（`[storage]` 段）。
 ///
 /// 控制冷层持久化后端选择。热层（bitcask）和入口 WAL 不受此配置影响——
@@ -383,4 +382,3 @@ pub struct StorageConfig {
     /// `[storage.rpc]` 段（仅 cold_tier = "rpc" 时生效）
     pub rpc: RpcStorageConfig,
 }
-

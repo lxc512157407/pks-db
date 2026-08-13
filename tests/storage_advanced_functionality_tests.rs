@@ -130,7 +130,10 @@ fn test_storage_insert_various_numeric_types() {
 
     // 验证数值精度
     let row = backend.get(&table_name, 42).unwrap().unwrap();
-    assert_eq!(row.get("score"), Some(&CompactValue::F64(std::f64::consts::PI)));
+    assert_eq!(
+        row.get("score"),
+        Some(&CompactValue::F64(std::f64::consts::PI))
+    );
 }
 
 // ============================================================================
@@ -332,12 +335,14 @@ fn test_storage_special_characters_in_data() {
     let (backend, table_name) = setup_storage_with_table("special_test");
 
     // Arrange: 包含特殊字符的数据
-    let special_strings = ["Hello\nWorld",
+    let special_strings = [
+        "Hello\nWorld",
         "Tab\tSeparated",
         "Quote\"Test",
         "Back\\Slash",
         "Unicode中文",
-        "Emoji🎉"];
+        "Emoji🎉",
+    ];
 
     for (i, text) in special_strings.iter().enumerate() {
         let mut data = std::collections::HashMap::new();

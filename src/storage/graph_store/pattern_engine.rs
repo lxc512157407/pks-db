@@ -56,11 +56,13 @@ impl GraphStore {
             // 遍历所有顶点
             for vid in 0..self.vertex_count() {
                 if let Some(label) = self.vertex_label(vid)
-                    && node.matches_label(label) && self.matches_props(node, vid, label) {
-                        let mut mr = MatchResult::new();
-                        mr.bind(&node.var, label);
-                        results.push(mr);
-                    }
+                    && node.matches_label(label)
+                    && self.matches_props(node, vid, label)
+                {
+                    let mut mr = MatchResult::new();
+                    mr.bind(&node.var, label);
+                    results.push(mr);
+                }
             }
         }
         results
@@ -133,9 +135,10 @@ impl GraphStore {
                     // 标签过滤
                     if let Some(to_node) = pattern.find_node(&edge.to)
                         && let Some(label) = self.vertex_label(reached_vid)
-                            && !to_node.matches_label(label) {
-                                continue;
-                            }
+                        && !to_node.matches_label(label)
+                    {
+                        continue;
+                    }
 
                     let mut new_binding = binding.clone();
                     new_binding.insert(edge.to.clone(), reached_vid);
@@ -322,11 +325,10 @@ impl GraphStore {
                 let label = self.vertex_label(vid).unwrap_or("");
 
                 // 当前只支持 name 属性过滤
-                if filter.prop == "name"
-                    && filter.value.as_str() != Some(label) {
-                        pass = false;
-                        break;
-                    }
+                if filter.prop == "name" && filter.value.as_str() != Some(label) {
+                    pass = false;
+                    break;
+                }
             }
 
             if pass {

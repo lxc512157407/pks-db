@@ -365,16 +365,10 @@ mod tests {
 
     #[test]
     fn election_timer_random_timeout() {
-        let timer = ElectionTimer::new(
-            Duration::from_millis(150),
-            Duration::from_millis(300),
-        );
+        let timer = ElectionTimer::new(Duration::from_millis(150), Duration::from_millis(300));
         let t1 = timer.current_timeout();
         let t2 = {
-            let timer2 = ElectionTimer::new(
-                Duration::from_millis(150),
-                Duration::from_millis(300),
-            );
+            let timer2 = ElectionTimer::new(Duration::from_millis(150), Duration::from_millis(300));
             timer2.current_timeout()
         };
 
@@ -388,20 +382,14 @@ mod tests {
 
     #[test]
     fn election_timer_initial_should_elect() {
-        let timer = ElectionTimer::new(
-            Duration::from_millis(10),
-            Duration::from_millis(20),
-        );
+        let timer = ElectionTimer::new(Duration::from_millis(10), Duration::from_millis(20));
         // 初始无 heartbeat → 应该发起选举
         assert!(timer.should_start_election());
     }
 
     #[test]
     fn election_timer_resets_on_heartbeat() {
-        let timer = ElectionTimer::new(
-            Duration::from_millis(100),
-            Duration::from_millis(200),
-        );
+        let timer = ElectionTimer::new(Duration::from_millis(100), Duration::from_millis(200));
         timer.record_heartbeat();
         // 刚收到 heartbeat → 不应该发起选举
         assert!(!timer.should_start_election());

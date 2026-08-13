@@ -247,7 +247,6 @@ fn wal_layer_wal_returns_reference() {
 
     // Act
 
-
     // Assert
     assert_eq!(wal.current_seq(), 0);
 }

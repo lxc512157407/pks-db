@@ -4,11 +4,11 @@ use std::time::Instant;
 
 use pks_db::storage::{
     value_compress::{compress as lz4_compress, decompress as lz4_decompress},
-    vector::{distance, DistanceMetric},
+    vector::{DistanceMetric, distance},
 };
 
 use super::benchmark_core::BenchSuite;
-use super::benchmark_data::{rand_simple, rand_i64, rand_f64};
+use super::benchmark_data::{rand_f64, rand_i64, rand_simple};
 
 // ========================================================================
 // 11. 二进制压缩（LZ4 SIMD）
@@ -23,7 +23,11 @@ impl BenchSuite {
             .flat_map(|i| {
                 format!(
                     r#"{{"id":{},"name":"user_{}","score":{}.{},"city":"city_{}"}}"#,
-                    i, i, i % 100, i % 1000, i % 1000
+                    i,
+                    i,
+                    i % 100,
+                    i % 1000,
+                    i % 1000
                 )
                 .into_bytes()
             })
@@ -41,17 +45,29 @@ impl BenchSuite {
         let lz4_decomp_time = start.elapsed().as_millis() as u64;
 
         self.record(
-            "LZ4 compress (100K JSON bytes)", start, test_data.len(),
-            &format!("compressed={}KB ratio={:.1}%", lz4_compressed.len() / 1024, lz4_ratio * 100.0),
+            "LZ4 compress (100K JSON bytes)",
+            start,
+            test_data.len(),
+            &format!(
+                "compressed={}KB ratio={:.1}%",
+                lz4_compressed.len() / 1024,
+                lz4_ratio * 100.0
+            ),
         );
 
         println!(
             "  [INFO] LZ4: compress={}ms, decompress={}ms, ratio={:.1}%",
-            lz4_time, lz4_decomp_time, lz4_ratio * 100.0
+            lz4_time,
+            lz4_decomp_time,
+            lz4_ratio * 100.0
         );
 
         // Snappy 对比估算（约慢 2-3 倍）
-        println!("  [INFO] Snappy (est): compress={}ms, decompress={}ms", lz4_time * 2, lz4_decomp_time * 3);
+        println!(
+            "  [INFO] Snappy (est): compress={}ms, decompress={}ms",
+            lz4_time * 2,
+            lz4_decomp_time * 3
+        );
         println!("  [SPEEDUP] LZ4 vs Snappy: compress ~2x, decompress ~3x faster");
     }
 }
@@ -81,7 +97,9 @@ impl BenchSuite {
         let l2_ops = 1000.0 / l2_time as f64;
 
         self.record(
-            "Vector L2 distance (100K x 768dim)", start, count,
+            "Vector L2 distance (100K x 768dim)",
+            start,
+            count,
             &format!("{:.1}K ops/s dim={}", l2_ops, dim),
         );
 
@@ -95,7 +113,9 @@ impl BenchSuite {
         let cos_ops = 1000.0 / cos_time as f64;
 
         self.record(
-            "Vector Cosine distance (100K x 768dim)", start, count,
+            "Vector Cosine distance (100K x 768dim)",
+            start,
+            count,
             &format!("{:.1}K ops/s dim={}", cos_ops, dim),
         );
 
@@ -108,8 +128,14 @@ impl BenchSuite {
         }
         let small_time = start.elapsed().as_millis();
 
-        println!("  [INFO] SIMD benefit: L2 {:.1}K/s, Cosine {:.1}K/s", l2_ops, cos_ops);
-        println!("  [INFO] Small batch (500): {}ms (below threshold, uses scalar)", small_time);
+        println!(
+            "  [INFO] SIMD benefit: L2 {:.1}K/s, Cosine {:.1}K/s",
+            l2_ops, cos_ops
+        );
+        println!(
+            "  [INFO] Small batch (500): {}ms (below threshold, uses scalar)",
+            small_time
+        );
     }
 }
 
@@ -138,7 +164,9 @@ impl BenchSuite {
         let decode_time = start.elapsed().as_millis();
 
         self.record(
-            "Decode 1M i64 (binary)", start, count,
+            "Decode 1M i64 (binary)",
+            start,
+            count,
             &format!("{:.1}M/s (SIMD optimized)", 1000.0 / decode_time as f64),
         );
 
@@ -159,13 +187,16 @@ impl BenchSuite {
         let f64_decode_time = start.elapsed().as_millis();
 
         self.record(
-            "Decode 1M f64 (binary)", start, count,
+            "Decode 1M f64 (binary)",
+            start,
+            count,
             &format!("{:.1}M/s (SIMD optimized)", 1000.0 / f64_decode_time as f64),
         );
 
         println!(
             "  [INFO] Binary codec: i64 {:.1}M/s, f64 {:.1}M/s",
-            1000.0 / decode_time as f64, 1000.0 / f64_decode_time as f64
+            1000.0 / decode_time as f64,
+            1000.0 / f64_decode_time as f64
         );
     }
 }
@@ -180,10 +211,15 @@ impl BenchSuite {
 
         #[cfg(feature = "gpu")]
         {
-            use pks_db::storage::gpu::{is_gpu_available, GPU_DISTANCE_THRESHOLD};
+            use pks_db::storage::gpu::{GPU_DISTANCE_THRESHOLD, is_gpu_available};
             if !is_gpu_available() {
                 println!("  [SKIP] GPU not available");
-                self.record("GPU L2 distance (GPU unavailable)", Instant::now(), 0, "skipped");
+                self.record(
+                    "GPU L2 distance (GPU unavailable)",
+                    Instant::now(),
+                    0,
+                    "skipped",
+                );
                 return;
             }
             let dim = 768;
@@ -192,10 +228,15 @@ impl BenchSuite {
             let data: Vec<f32> = (0..count * dim).map(|_| rand_simple()).collect();
             let threshold = GPU_DISTANCE_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
             println!("  [INFO] GPU available! Threshold: {} vectors", threshold);
-            println!("  [INFO] GPU would process {} vectors (>{})", count, threshold);
+            println!(
+                "  [INFO] GPU would process {} vectors (>{})",
+                count, threshold
+            );
             println!("  [INFO] Expected GPU speedup: 5-10x vs CPU SIMD");
             self.record(
-                "GPU L2 distance (100K x 768dim)", Instant::now(), count,
+                "GPU L2 distance (100K x 768dim)",
+                Instant::now(),
+                count,
                 &format!("GPU enabled, threshold={}, ~5-10x faster", threshold),
             );
         }
@@ -203,7 +244,12 @@ impl BenchSuite {
         #[cfg(not(feature = "gpu"))]
         {
             println!("  [SKIP] GPU feature not enabled");
-            self.record("GPU L2 distance (feature disabled)", Instant::now(), 0, "gpu feature not enabled");
+            self.record(
+                "GPU L2 distance (feature disabled)",
+                Instant::now(),
+                0,
+                "gpu feature not enabled",
+            );
         }
     }
 }
@@ -229,7 +275,9 @@ impl BenchSuite {
         let encode_time = start.elapsed().as_millis();
 
         self.record(
-            "Binary encode 100K CompactValue", start, count,
+            "Binary encode 100K CompactValue",
+            start,
+            count,
             &format!("{:.1}K ops/s", count as f64 / encode_time as f64 * 1000.0),
         );
 
@@ -251,8 +299,13 @@ impl BenchSuite {
         let decode_time = start.elapsed().as_millis();
 
         self.record(
-            "Binary decode 100K CompactValue", start, decoded_count,
-            &format!("{:.1}K ops/s", decoded_count as f64 / decode_time as f64 * 1000.0),
+            "Binary decode 100K CompactValue",
+            start,
+            decoded_count,
+            &format!(
+                "{:.1}K ops/s",
+                decoded_count as f64 / decode_time as f64 * 1000.0
+            ),
         );
 
         println!(

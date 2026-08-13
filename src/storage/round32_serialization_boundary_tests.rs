@@ -17,8 +17,8 @@
 // 原断言 is_ok() || is_err() 恒真；按上述语义改为具体断言。
 
 use crate::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
-use std::sync::Arc;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ==================== JSON 序列化边界测试 ====================
 
@@ -65,7 +65,10 @@ fn test_serialize_full_request() {
         filters,
         data: serde_json::json!({"key": "value"}),
         fields,
-        pagination: Some(Pagination { offset: 10, limit: 20 }),
+        pagination: Some(Pagination {
+            offset: 10,
+            limit: 20,
+        }),
         sensitive: vec!["password".to_string()],
         distinct: true,
         vector: Some(vec![0.1, 0.2, 0.3]),
@@ -167,7 +170,10 @@ fn test_serialize_request_with_special_characters() {
     assert!(serialized.is_ok(), "Special characters should serialize");
 
     let deserialized: Result<DsqpRequest, _> = serde_json::from_str(&serialized.unwrap());
-    assert!(deserialized.is_ok(), "Special characters should deserialize");
+    assert!(
+        deserialized.is_ok(),
+        "Special characters should deserialize"
+    );
 }
 
 #[test]
@@ -202,7 +208,11 @@ fn test_serialize_request_with_large_vector() {
 
     let deserialized: Result<DsqpRequest, _> = serde_json::from_str(&serialized.unwrap());
     assert!(deserialized.is_ok(), "Large vector should deserialize");
-    assert_eq!(deserialized.unwrap().vector.unwrap().len(), 10000, "Vector size should match");
+    assert_eq!(
+        deserialized.unwrap().vector.unwrap().len(),
+        10000,
+        "Vector size should match"
+    );
 }
 
 #[test]
@@ -220,7 +230,10 @@ fn test_serialize_request_with_empty_vector() {
 
     let deserialized: Result<DsqpRequest, _> = serde_json::from_str(&serialized.unwrap());
     assert!(deserialized.is_ok(), "Empty vector should deserialize");
-    assert!(deserialized.unwrap().vector.unwrap().is_empty(), "Vector should be empty");
+    assert!(
+        deserialized.unwrap().vector.unwrap().is_empty(),
+        "Vector should be empty"
+    );
 }
 
 #[test]
@@ -264,7 +277,10 @@ fn test_deserialize_invalid_json() {
     let invalid_json = "{invalid json}";
 
     let deserialized: Result<DsqpRequest, _> = serde_json::from_str(invalid_json);
-    assert!(deserialized.is_err(), "Invalid JSON should fail to deserialize");
+    assert!(
+        deserialized.is_err(),
+        "Invalid JSON should fail to deserialize"
+    );
 }
 
 #[test]
@@ -274,7 +290,10 @@ fn test_deserialize_empty_json() {
 
     let deserialized: Result<DsqpRequest, _> = serde_json::from_str(empty_json);
     // This should fail because operation is required
-    assert!(deserialized.is_err(), "Empty JSON should fail (operation required)");
+    assert!(
+        deserialized.is_err(),
+        "Empty JSON should fail (operation required)"
+    );
 }
 
 #[test]
@@ -325,7 +344,10 @@ fn test_serialize_performance_small() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 1, "Serializing 1000 small requests should be fast");
+    assert!(
+        duration.as_secs() < 1,
+        "Serializing 1000 small requests should be fast"
+    );
 }
 
 #[test]
@@ -344,7 +366,10 @@ fn test_deserialize_performance_small() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 1, "Deserializing 1000 small requests should be fast");
+    assert!(
+        duration.as_secs() < 1,
+        "Deserializing 1000 small requests should be fast"
+    );
 }
 
 #[test]
@@ -365,7 +390,10 @@ fn test_serialize_performance_large() {
     }
     let duration = start.elapsed();
 
-    assert!(duration.as_secs() < 5, "Serializing 100 large requests should be fast");
+    assert!(
+        duration.as_secs() < 5,
+        "Serializing 100 large requests should be fast"
+    );
 }
 
 #[test]
@@ -374,7 +402,10 @@ fn test_roundtrip_consistency() {
     filters.insert("field1".to_string(), serde_json::json!("value1"));
 
     let mut fields = HashMap::new();
-    fields.insert("test".to_string(), vec!["field1".to_string(), "field2".to_string()]);
+    fields.insert(
+        "test".to_string(),
+        vec!["field1".to_string(), "field2".to_string()],
+    );
 
     let original = DsqpRequest {
         operation: DsqpOperation::Update,
@@ -402,7 +433,10 @@ fn test_roundtrip_consistency() {
     assert_eq!(deserialized.fields.len(), original.fields.len());
     assert_eq!(deserialized.sensitive.len(), original.sensitive.len());
     assert_eq!(deserialized.distinct, original.distinct);
-    assert_eq!(deserialized.vector.unwrap().len(), original.vector.unwrap().len());
+    assert_eq!(
+        deserialized.vector.unwrap().len(),
+        original.vector.unwrap().len()
+    );
 }
 
 #[test]
@@ -423,10 +457,22 @@ fn test_serialize_all_operations() {
         };
 
         let serialized = serde_json::to_string(&request);
-        assert!(serialized.is_ok(), "Operation {:?} should serialize", operation);
+        assert!(
+            serialized.is_ok(),
+            "Operation {:?} should serialize",
+            operation
+        );
 
         let deserialized: Result<DsqpRequest, _> = serde_json::from_str(&serialized.unwrap());
-        assert!(deserialized.is_ok(), "Operation {:?} should deserialize", operation);
-        assert_eq!(deserialized.unwrap().operation, operation, "Operation should match after roundtrip");
+        assert!(
+            deserialized.is_ok(),
+            "Operation {:?} should deserialize",
+            operation
+        );
+        assert_eq!(
+            deserialized.unwrap().operation,
+            operation,
+            "Operation should match after roundtrip"
+        );
     }
 }

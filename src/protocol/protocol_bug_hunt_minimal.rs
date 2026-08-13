@@ -87,7 +87,10 @@ fn bug_hunt_nan_infinity_scores() {
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         if result.is_ok() {
-            println!("POTENTIAL BUG: {} score_threshold accepted - may cause comparison issues", name);
+            println!(
+                "POTENTIAL BUG: {} score_threshold accepted - may cause comparison issues",
+                name
+            );
         }
     }
 }
@@ -99,12 +102,7 @@ fn bug_hunt_nan_infinity_scores() {
 #[test]
 fn bug_hunt_path_traversal_basic() {
     // BUG搜索：基础路径遍历攻击
-    let traversal_attempts = vec![
-        "../backup",
-        "..\\backup",
-        "....//backup",
-        "./../backup",
-    ];
+    let traversal_attempts = vec!["../backup", "..\\backup", "....//backup", "./../backup"];
 
     for path in traversal_attempts {
         let req = DsqpRequest {
@@ -148,11 +146,7 @@ fn bug_hunt_absolute_path_bypass() {
 #[test]
 fn bug_hunt_null_byte_injection() {
     // BUG搜索：null字节注入
-    let null_byte_strings = vec![
-        "backup\0data",
-        "\0backup",
-        "back\0up",
-    ];
+    let null_byte_strings = vec!["backup\0data", "\0backup", "back\0up"];
 
     for path in null_byte_strings {
         let req = DsqpRequest {
@@ -192,7 +186,10 @@ fn bug_hunt_control_character_injection() {
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         if result.is_ok() {
-            println!("Control chars in filters accepted: {:?}", test_str.escape_debug());
+            println!(
+                "Control chars in filters accepted: {:?}",
+                test_str.escape_debug()
+            );
         }
     }
 }
@@ -217,7 +214,9 @@ fn bug_hunt_deep_nesting_stack_overflow() {
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
     if result.is_ok() {
-        println!("POTENTIAL BUG: Very deep nesting (6+ levels) accepted - may cause stack overflow");
+        println!(
+            "POTENTIAL BUG: Very deep nesting (6+ levels) accepted - may cause stack overflow"
+        );
     }
 }
 
@@ -238,7 +237,9 @@ fn bug_hunt_wide_structure_cpu_exhaustion() {
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
     if result.is_ok() {
-        println!("POTENTIAL BUG: Very wide structure (50K keys) accepted - may cause CPU exhaustion");
+        println!(
+            "POTENTIAL BUG: Very wide structure (50K keys) accepted - may cause CPU exhaustion"
+        );
     }
 }
 
@@ -246,10 +247,10 @@ fn bug_hunt_wide_structure_cpu_exhaustion() {
 fn bug_hunt_zero_width_unicode_injection() {
     // BUG搜索：零宽字符可能绕过安全检查
     let zero_width_strings = vec![
-        "field\u{200B}name",     // 零宽空格
-        "field\u{200C}name",     // 零宽非连接符
-        "field\u{200D}name",     // 零宽连接符
-        "field\u{FEFF}name",     // BOM
+        "field\u{200B}name", // 零宽空格
+        "field\u{200C}name", // 零宽非连接符
+        "field\u{200D}name", // 零宽连接符
+        "field\u{FEFF}name", // BOM
     ];
 
     for test_str in zero_width_strings {
@@ -293,7 +294,10 @@ fn bug_hunt_empty_table_required_operations() {
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         if result.is_ok() {
-            println!("POTENTIAL BUG: {:?} accepted with empty table name", operation);
+            println!(
+                "POTENTIAL BUG: {:?} accepted with empty table name",
+                operation
+            );
         }
     }
 }
@@ -317,7 +321,10 @@ fn bug_hunt_operations_without_table() {
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         if result.is_err() {
-            println!("POTENTIAL BUG: {:?} rejected with empty table (should be allowed)", operation);
+            println!(
+                "POTENTIAL BUG: {:?} rejected with empty table (should be allowed)",
+                operation
+            );
         }
     }
 }
@@ -342,7 +349,10 @@ fn bug_hunt_vector_search_requirements() {
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         if result.is_ok() {
-            println!("POTENTIAL BUG: VectorSearch accepted for case: {}", case_name);
+            println!(
+                "POTENTIAL BUG: VectorSearch accepted for case: {}",
+                case_name
+            );
         }
     }
 }
@@ -352,11 +362,14 @@ fn bug_hunt_aggregate_validation() {
     // BUG搜索：聚合操作是否验证必需字段
     let invalid_aggregates = vec![
         (None, "no_aggregate_spec"),
-        (Some(types::AggregateSpec {
-            aggregates: vec![],
-            group_by: vec![],
-            having: std::collections::HashMap::new(),
-        }), "empty_aggregate_spec"),
+        (
+            Some(types::AggregateSpec {
+                aggregates: vec![],
+                group_by: vec![],
+                having: std::collections::HashMap::new(),
+            }),
+            "empty_aggregate_spec",
+        ),
     ];
 
     for (aggregate_spec, case_name) in invalid_aggregates {
@@ -390,8 +403,10 @@ fn bug_hunt_unknown_operation_deserialization() {
     for json_str in unknown_ops {
         let result: Result<DsqpRequest, _> = serde_json::from_str(json_str);
         match result {
-            Ok(req) => println!("POTENTIAL BUG: Unknown operation deserialized: {:?} from: {}",
-                                 req.operation, json_str),
+            Ok(req) => println!(
+                "POTENTIAL BUG: Unknown operation deserialized: {:?} from: {}",
+                req.operation, json_str
+            ),
             Err(e) => println!("Unknown operation rejected: {}", e),
         }
     }
@@ -408,19 +423,17 @@ fn bug_hunt_unknown_error_code_preservation() {
     for json_str in unknown_errors {
         let result: Result<DsqpResponse, _> = serde_json::from_str(json_str);
         match result {
-            Ok(resp) => {
-                match &resp.error_code {
-                    Some(DsqpErrorCode::Unknown(s)) => {
-                        println!("Unknown error code preserved: {}", s);
-                    }
-                    Some(other) => {
-                        println!("Unknown error code became: {:?}", other);
-                    }
-                    None => {
-                        println!("POTENTIAL BUG: Unknown error code lost");
-                    }
+            Ok(resp) => match &resp.error_code {
+                Some(DsqpErrorCode::Unknown(s)) => {
+                    println!("Unknown error code preserved: {}", s);
                 }
-            }
+                Some(other) => {
+                    println!("Unknown error code became: {:?}", other);
+                }
+                None => {
+                    println!("POTENTIAL BUG: Unknown error code lost");
+                }
+            },
             Err(e) => println!("Unknown error code rejected: {}", e),
         }
     }
@@ -460,7 +473,10 @@ fn bug_hunt_float_serialization_roundtrip() {
                 println!("{} preserved as number: {} -> {}", name, original, restored);
             }
             (serde_json::Value::Number(_), _) => {
-                println!("POTENTIAL BUG: {} changed from {} to {}", name, original, restored);
+                println!(
+                    "POTENTIAL BUG: {} changed from {} to {}",
+                    name, original, restored
+                );
             }
             _ => {}
         }
@@ -491,8 +507,11 @@ fn bug_hunt_concurrent_warnings_handling() {
     );
 
     if response.warnings.len() != many_warnings.len() {
-        println!("POTENTIAL BUG: Warning count mismatch - expected {}, got {}",
-                 many_warnings.len(), response.warnings.len());
+        println!(
+            "POTENTIAL BUG: Warning count mismatch - expected {}, got {}",
+            many_warnings.len(),
+            response.warnings.len()
+        );
     } else {
         println!("SAFE: All {} warnings preserved", response.warnings.len());
     }
@@ -520,8 +539,11 @@ fn bug_hunt_very_long_error_messages() {
             println!("SAFE: Long error message ({} chars) preserved", msg.len());
         }
         Some(msg) => {
-            println!("POTENTIAL BUG: Error message truncated - expected {}, got {}",
-                     very_long_message.len(), msg.len());
+            println!(
+                "POTENTIAL BUG: Error message truncated - expected {}, got {}",
+                very_long_message.len(),
+                msg.len()
+            );
         }
         None => {
             println!("POTENTIAL BUG: Error message lost");
@@ -536,9 +558,7 @@ fn bug_hunt_very_long_error_messages() {
 #[test]
 fn bug_hunt_large_vector_memory() {
     // BUG搜索：大向量是否被正确限制
-    let large_vector: Vec<f32> = (0..1_000_000)
-        .map(|i| (i as f32) / 1_000_000.0)
-        .collect();
+    let large_vector: Vec<f32> = (0..1_000_000).map(|i| (i as f32) / 1_000_000.0).collect();
 
     let req = DsqpRequest {
         operation: DsqpOperation::VectorSearch,
@@ -573,7 +593,9 @@ fn bug_hunt_deep_array_nesting() {
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
     if result.is_ok() {
-        println!("POTENTIAL BUG: Deep array nesting (100 levels) accepted - may cause stack overflow");
+        println!(
+            "POTENTIAL BUG: Deep array nesting (100 levels) accepted - may cause stack overflow"
+        );
     } else {
         println!("SAFE: Deep array nesting rejected");
     }
@@ -619,7 +641,7 @@ fn bug_hunt_pagination_boundary_combinations() {
         (u64::MAX, 0, "max_zero"),
         (0, u64::MAX, "zero_max"),
         (u64::MAX, u64::MAX, "max_max"),
-        (u64::MAX/2, u64::MAX/2, "half_half"),
+        (u64::MAX / 2, u64::MAX / 2, "half_half"),
         (ABSOLUTE_MAX_LIMIT, ABSOLUTE_MAX_LIMIT, "absolute_max"),
     ];
 
@@ -632,23 +654,20 @@ fn bug_hunt_pagination_boundary_combinations() {
         };
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-        println!("Pagination {} (limit={}, offset={}): {:?}",
-                 case_name, limit, offset, result.is_ok());
+        println!(
+            "Pagination {} (limit={}, offset={}): {:?}",
+            case_name,
+            limit,
+            offset,
+            result.is_ok()
+        );
     }
 }
 
 #[test]
 fn bug_hunt_ttl_boundary_values() {
     // BUG搜索：TTL边界值
-    let ttl_boundaries = vec![
-        0u64,
-        1u64,
-        60u64,
-        3600u64,
-        86400u64,
-        31536000u64,
-        u64::MAX,
-    ];
+    let ttl_boundaries = vec![0u64, 1u64, 60u64, 3600u64, 86400u64, 31536000u64, u64::MAX];
 
     for ttl in ttl_boundaries {
         let req = DsqpRequest {
@@ -667,17 +686,7 @@ fn bug_hunt_ttl_boundary_values() {
 fn bug_hunt_score_threshold_boundary() {
     // BUG搜索：score_threshold边界值
     let boundary_scores = vec![
-        -1000.0,
-        -1.0,
-        -0.001,
-        0.0,
-        0.001,
-        0.5,
-        0.999,
-        1.0,
-        1.001,
-        2.0,
-        1000.0,
+        -1000.0, -1.0, -0.001, 0.0, 0.001, 0.5, 0.999, 1.0, 1.001, 2.0, 1000.0,
     ];
 
     for score in boundary_scores {
@@ -787,25 +796,34 @@ fn bug_hunt_idempotency_key_special_chars() {
 fn bug_hunt_response_consistency_check() {
     // BUG搜索：响应一致性检查
     let contradictory_cases = vec![
-        ("success_with_error", DsqpResponse {
-            status: "success".to_string(),
-            error: Some("error occurred".to_string()),
-            ..Default::default()
-        }),
-        ("error_with_data", DsqpResponse {
-            status: "error".to_string(),
-            data: vec![{
-                let mut map = std::collections::HashMap::new();
-                map.insert("id".to_string(), json!(1));
-                map
-            }],
-            ..Default::default()
-        }),
-        ("success_with_retryable_true", DsqpResponse {
-            status: "success".to_string(),
-            retryable: Some(true),
-            ..Default::default()
-        }),
+        (
+            "success_with_error",
+            DsqpResponse {
+                status: "success".to_string(),
+                error: Some("error occurred".to_string()),
+                ..Default::default()
+            },
+        ),
+        (
+            "error_with_data",
+            DsqpResponse {
+                status: "error".to_string(),
+                data: vec![{
+                    let mut map = std::collections::HashMap::new();
+                    map.insert("id".to_string(), json!(1));
+                    map
+                }],
+                ..Default::default()
+            },
+        ),
+        (
+            "success_with_retryable_true",
+            DsqpResponse {
+                status: "success".to_string(),
+                retryable: Some(true),
+                ..Default::default()
+            },
+        ),
     ];
 
     for (case_name, response) in contradictory_cases {
@@ -826,11 +844,13 @@ fn bug_hunt_response_consistency_check() {
 fn bug_hunt_aggregate_depth_complexity() {
     // BUG搜索：聚合操作深度和复杂度
     let complex_aggregate = types::AggregateSpec {
-        aggregates: (0..1000).map(|i| types::AggregateField {
-            field: Some(format!("field_{}", i)),
-            function: types::AggregateFunction::Sum,
-            alias: Some(format!("alias_{}", i)),
-        }).collect(),
+        aggregates: (0..1000)
+            .map(|i| types::AggregateField {
+                field: Some(format!("field_{}", i)),
+                function: types::AggregateFunction::Sum,
+                alias: Some(format!("alias_{}", i)),
+            })
+            .collect(),
         group_by: (0..100).map(|i| format!("group_{}", i)).collect(),
         having: std::collections::HashMap::new(),
     };

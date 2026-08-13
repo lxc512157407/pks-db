@@ -175,14 +175,14 @@ fn collect_column_f64_gathers_all_values() {
 // 修复前：handle 被 maybe_rebalance 丢弃 + cold recovery 只认 lsn_for →
 //         LocalFile/ObjectStore 后端块"写出去读不回来"。
 
-use crate::storage::tiered_store::{TieredConfig, TieredStore, backends::LocalFileBlockPersistence};
+use crate::storage::tiered_store::{
+    TieredConfig, TieredStore, backends::LocalFileBlockPersistence,
+};
 
 /// 构造带 LocalFile 冷层后端 + 极小 warm budget 的 PaxTable，用于触发 evict。
 fn table_with_local_cold() -> (PaxTable, tempfile::TempDir) {
     let tmp = tempfile::TempDir::new().unwrap();
-    let persistence = std::sync::Arc::new(
-        LocalFileBlockPersistence::new(tmp.path()).unwrap(),
-    );
+    let persistence = std::sync::Arc::new(LocalFileBlockPersistence::new(tmp.path()).unwrap());
     let entity = EntityDef {
         table_name: "cold_test".to_string(),
         fields: vec![FieldDef {
@@ -214,8 +214,14 @@ fn cold_recovery_localfile_roundtrip() {
 
     // 构造一个 block（2 行）并注册进 Hot 层。
     let rows: Vec<(i64, HashMap<String, Value>)> = vec![
-        (100, [(String::from("v"), json!(1000))].into_iter().collect()),
-        (200, [(String::from("v"), json!(2000))].into_iter().collect()),
+        (
+            100,
+            [(String::from("v"), json!(1000))].into_iter().collect(),
+        ),
+        (
+            200,
+            [(String::from("v"), json!(2000))].into_iter().collect(),
+        ),
     ];
     let mut block = PaxBlock::rotate_from_rows(&rows, &["v".to_string()]);
     block.estimated_size = 512;
@@ -228,7 +234,9 @@ fn cold_recovery_localfile_roundtrip() {
     let deleted = std::mem::take(&mut table.blocks[0].deleted);
     let row_count = table.blocks[0].row_count;
     let columns = std::mem::take(&mut table.blocks[0].columns);
-    table.tiered.demote_block(0, keys, deleted, row_count, &columns);
+    table
+        .tiered
+        .demote_block(0, keys, deleted, row_count, &columns);
     table.blocks[0].evicted = true;
     table.blocks[0].columns = columns;
     table.blocks[0].columns.clear();
@@ -243,7 +251,10 @@ fn cold_recovery_localfile_roundtrip() {
     );
     // 验证 handle 被记录（非空）—— 这是 P0 修复的核心。
     let (handle, _ts) = table.tiered.get_cold_handle(0).expect("cold handle 应存在");
-    assert!(!handle.is_empty(), "handle 不应为空（P0：真实 handle 已记录）");
+    assert!(
+        !handle.is_empty(),
+        "handle 不应为空（P0：真实 handle 已记录）"
+    );
 
     // 确认 Warm 层已无 block 0（evict 已移除）
     assert!(
@@ -266,9 +277,8 @@ fn cold_recovery_localfile_roundtrip() {
 #[test]
 fn cold_recovery_removes_from_cold_index() {
     let (mut table, _tmp) = table_with_local_cold();
-    let rows: Vec<(i64, HashMap<String, Value>)> = vec![
-        (1, [(String::from("v"), json!(10))].into_iter().collect()),
-    ];
+    let rows: Vec<(i64, HashMap<String, Value>)> =
+        vec![(1, [(String::from("v"), json!(10))].into_iter().collect())];
     let mut block = PaxBlock::rotate_from_rows(&rows, &["v".to_string()]);
     block.estimated_size = 256;
     table.blocks.push(block);
@@ -279,7 +289,9 @@ fn cold_recovery_removes_from_cold_index() {
     let deleted = std::mem::take(&mut table.blocks[0].deleted);
     let row_count = table.blocks[0].row_count;
     let columns = std::mem::take(&mut table.blocks[0].columns);
-    table.tiered.demote_block(0, keys, deleted, row_count, &columns);
+    table
+        .tiered
+        .demote_block(0, keys, deleted, row_count, &columns);
     table.blocks[0].evicted = true;
     table.blocks[0].columns = columns;
     table.blocks[0].columns.clear();
@@ -301,8 +313,9 @@ fn cold_recovery_removes_from_cold_index() {
 #[cfg(feature = "object-store")]
 fn table_with_object_store_cold() -> PaxTable {
     use crate::storage::tiered_store::backends::ObjectStoreBlockPersistence;
-    let persistence: std::sync::Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync> =
-        ObjectStoreBlockPersistence::in_memory("pks/cold").into_arc();
+    let persistence: std::sync::Arc<
+        dyn crate::storage::tiered_store::BlockPersistence + Send + Sync,
+    > = ObjectStoreBlockPersistence::in_memory("pks/cold").into_arc();
     let entity = EntityDef {
         table_name: "os_cold_test".to_string(),
         fields: vec![FieldDef {
@@ -346,7 +359,9 @@ fn cold_recovery_object_store_roundtrip() {
     let deleted = std::mem::take(&mut table.blocks[0].deleted);
     let row_count = table.blocks[0].row_count;
     let columns = std::mem::take(&mut table.blocks[0].columns);
-    table.tiered.demote_block(0, keys, deleted, row_count, &columns);
+    table
+        .tiered
+        .demote_block(0, keys, deleted, row_count, &columns);
     table.blocks[0].evicted = true;
     table.blocks[0].columns = columns;
     table.blocks[0].columns.clear();
@@ -354,10 +369,7 @@ fn cold_recovery_object_store_roundtrip() {
     // Warm → Cold（maybe_rebalance 内部 evict_over_budget + write_block 存 handle）
     table.maybe_rebalance();
     assert!(table.tiered.is_cold(0), "块应淘汰到对象存储冷层");
-    let (handle, _ts) = table
-        .tiered
-        .get_cold_handle(0)
-        .expect("cold handle 应存在");
+    let (handle, _ts) = table.tiered.get_cold_handle(0).expect("cold handle 应存在");
     assert!(!handle.is_empty(), "P0：真实 handle 应被记录");
     // object key 布局 = prefix/table/idx.blk
     assert_eq!(
@@ -371,4 +383,3 @@ fn cold_recovery_object_store_roundtrip() {
     assert_eq!(table.blocks[0].keys, vec![10, 20, 30]);
     assert_eq!(table.blocks[0].row_count, 3);
 }
-

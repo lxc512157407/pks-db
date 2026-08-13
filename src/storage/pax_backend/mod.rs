@@ -11,6 +11,8 @@
 
 mod backend_helpers;
 mod backend_impl;
+/// 冷层块备份管理器（对象存储灾备）
+pub mod backup;
 pub mod core;
 /// 热区 ref+TTL 核心机制 + 学习率预测
 pub mod hot_region;
@@ -28,17 +30,15 @@ mod tests;
 pub mod utils;
 /// WAL entry 编解码（替代已删除的 `pax_wal` 模块）
 pub mod wal_codec;
-/// 冷层块备份管理器（对象存储灾备）
-pub mod backup;
 /// 重导出：供外部（benchmark 等）直接使用 PaxWalEntry/PaxWalOp 类型
 pub use wal_codec::{PaxWalEntry, PaxWalOp};
 
 pub use pax_blocks::PaxBlock;
 pub use pax_table::PaxTable;
 pub use pax_table_aggregate::AggResult;
+pub use utils::CompressionAlgo;
 pub use utils::compute_zone_map;
 pub use utils::flush_table_to_file_with;
-pub use utils::CompressionAlgo;
 
 /// 列式 typed 数据切片——schema 驱动，零 CompactValue enum 开销
 ///
@@ -78,11 +78,13 @@ impl<'a> TypedColumnSlice<'a> {
 }
 
 use crate::error::{PksError, PksResult};
+use crate::storage::bitcask_backend::BitcaskBackend;
 use crate::storage::gpu::GpuExecutorRouter;
 use crate::storage::pax_incremental::{IncrementalCheckpoint, IncrementalStats};
-use crate::storage::bitcask_backend::BitcaskBackend;
-use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader, WalLsn, TxnId};
 use crate::storage::pks_backend::{Row, StorageBackend, Transaction};
+use crate::storage::wal::{
+    GroupCommitWal, TxnId, WalConfig, WalEntry, WalLsn, WalOpType, WalReader,
+};
 // wal_codec 模块在同一 crate 的 super::* 中已通过 mod wal_codec 声明，直接引用
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -192,7 +194,9 @@ pub struct PaxBackend {
     ///
     /// 当 Warm 层超预算淘汰块时，将 `WarmBlock` 序列化写入 SharedWal，
     /// 避免数据丢失（冷分层不再是"垃圾桶"）。
-    block_persistence: parking_lot::RwLock<Option<Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>>>,
+    block_persistence: parking_lot::RwLock<
+        Option<Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>>,
+    >,
 }
 
 impl PaxBackend {
@@ -224,8 +228,7 @@ impl PaxBackend {
         // 直接构造 GroupCommitWal（不再经 PaxWalManager 薄包装层）。
         // 攒批 + fsync 在此入口统一完成，单机/分布式走同一套逻辑。
         let wal = GroupCommitWal::new(WalConfig::new(dir.join("pax.wal")))?;
-        let bitcask = BitcaskBackend::open_path(&dir)
-            .map_err(std::io::Error::other)?;
+        let bitcask = BitcaskBackend::open_path(&dir).map_err(std::io::Error::other)?;
         let backend = PaxBackend {
             tables: dashmap::DashMap::new(),
             gpu_router: GpuExecutorRouter::new(),
@@ -317,7 +320,10 @@ impl PaxBackend {
     }
 
     /// 创建 PaxTable 并自动注入 block persistence（如果已配置）。
-    pub(crate) fn create_pax_table(&self, entity: &crate::entity::EntityDef) -> parking_lot::Mutex<PaxTable> {
+    pub(crate) fn create_pax_table(
+        &self,
+        entity: &crate::entity::EntityDef,
+    ) -> parking_lot::Mutex<PaxTable> {
         let mut table = PaxTable::new(entity);
         if let Some(ref p) = *self.block_persistence.read() {
             table.persistence = Some(Arc::clone(p));
@@ -367,7 +373,15 @@ impl PaxBackend {
         };
         let data = entry.encode();
         // STORAGE-005：同步写入 write()（等 fsync），保证持久化语义
-        wal.write(WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  wal_op, table.to_string(), key, data))
+        wal.write(WalEntry::new(
+            WalLsn(0),
+            TxnId(0),
+            WalLsn(0),
+            wal_op,
+            table.to_string(),
+            key,
+            data,
+        ))
     }
 
     /// 批量追加 WAL 条目（1 次 LSN 分配 + 1 次 channel 交互）
@@ -394,7 +408,15 @@ impl PaxBackend {
                 wal_codec::PaxWalOp::Update(_) => WalOpType::Update,
                 wal_codec::PaxWalOp::Delete => WalOpType::Delete,
             };
-            wal_entries.push(WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  wal_op, table, key, data));
+            wal_entries.push(WalEntry::new(
+                WalLsn(0),
+                TxnId(0),
+                WalLsn(0),
+                wal_op,
+                table,
+                key,
+                data,
+            ));
         }
         let lsns = wal.write_batch_async(wal_entries)?;
         Ok(lsns.last().copied().unwrap_or(0))
@@ -416,9 +438,8 @@ impl PaxBackend {
         };
         wal.write(WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             WalOpType::Insert,
             String::new(),
             0,
@@ -437,9 +458,8 @@ WalLsn(0),
         };
         wal.write(WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             WalOpType::Checkpoint,
             String::new(),
             0,
@@ -605,44 +625,46 @@ WalLsn(0),
         let weak = Arc::downgrade(self);
         std::thread::Builder::new()
             .name("pks-ttl-scanner".into())
-            .spawn(move || loop {
-                std::thread::sleep(interval);
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(interval);
 
-                let Some(backend) = weak.upgrade() else {
-                    tracing::debug!("PaxBackend 已释放，TTL 扫描线程退出");
-                    return;
-                };
+                    let Some(backend) = weak.upgrade() else {
+                        tracing::debug!("PaxBackend 已释放，TTL 扫描线程退出");
+                        return;
+                    };
 
-                // 收集可淘汰的 key
-                let evictable = backend.hot_region.collect_evictable();
-                if evictable.is_empty() {
-                    continue;
-                }
+                    // 收集可淘汰的 key
+                    let evictable = backend.hot_region.collect_evictable();
+                    if evictable.is_empty() {
+                        continue;
+                    }
 
-                // 按 table 分组，批量 rotate
-                let mut by_table: HashMap<String, Vec<i64>> = HashMap::new();
-                for (table, key) in evictable {
-                    by_table.entry(table).or_default().push(key);
-                }
+                    // 按 table 分组，批量 rotate
+                    let mut by_table: HashMap<String, Vec<i64>> = HashMap::new();
+                    for (table, key) in evictable {
+                        by_table.entry(table).or_default().push(key);
+                    }
 
-                for (table, keys) in by_table {
-                    let total = keys.len();
-                    // rotate_hot_to_cold 会重新扫描整表，这里只做触发
-                    // （收集到的 key 是提示，实际 rotate 会处理所有可旋转的）
-                    match backend.rotate_hot_to_cold(&table) {
-                        Ok(rotated) => {
-                            tracing::debug!(
-                                table = %table,
-                                evictable = total,
-                                rotated,
-                                "TTL 扫描触发 rotate 完成"
-                            );
-                            // 记录淘汰事件（反馈学习率）
-                            // 暂无法精确判断 was_reaccessed，保守记 miss
-                            backend.hot_region.record_eviction(&table, false);
-                        }
-                        Err(e) => {
-                            tracing::warn!(table = %table, error = %e, "TTL 扫描 rotate 失败");
+                    for (table, keys) in by_table {
+                        let total = keys.len();
+                        // rotate_hot_to_cold 会重新扫描整表，这里只做触发
+                        // （收集到的 key 是提示，实际 rotate 会处理所有可旋转的）
+                        match backend.rotate_hot_to_cold(&table) {
+                            Ok(rotated) => {
+                                tracing::debug!(
+                                    table = %table,
+                                    evictable = total,
+                                    rotated,
+                                    "TTL 扫描触发 rotate 完成"
+                                );
+                                // 记录淘汰事件（反馈学习率）
+                                // 暂无法精确判断 was_reaccessed，保守记 miss
+                                backend.hot_region.record_eviction(&table, false);
+                            }
+                            Err(e) => {
+                                tracing::warn!(table = %table, error = %e, "TTL 扫描 rotate 失败");
+                            }
                         }
                     }
                 }
@@ -664,24 +686,26 @@ WalLsn(0),
         let weak = Arc::downgrade(&storage);
         std::thread::Builder::new()
             .name("pks-cold-gc".into())
-            .spawn(move || loop {
-                std::thread::sleep(interval);
-                let Some(storage_arc) = weak.upgrade() else {
-                    tracing::debug!("PaxBackend 已释放，Cold GC 线程退出");
-                    return;
-                };
-                let pax_backend = storage_arc
-                    .as_any()
-                    .downcast_ref::<PaxBackend>()
-                    .expect("start_cold_gc: storage is not PaxBackend");
-                // 快照表名 + Arc，避免遍历 DashMap 时持有闭包跨 sleep
-                let tables: Vec<(String, Arc<parking_lot::Mutex<PaxTable>>)> = pax_backend
-                    .tables
-                    .iter()
-                    .map(|entry| (entry.key().clone(), entry.value().clone()))
-                    .collect();
-                for (table_name, table_arc) in tables {
-                    pax_backend.gc_cold_for_table(&table_name, &table_arc, retention_secs);
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(interval);
+                    let Some(storage_arc) = weak.upgrade() else {
+                        tracing::debug!("PaxBackend 已释放，Cold GC 线程退出");
+                        return;
+                    };
+                    let pax_backend = storage_arc
+                        .as_any()
+                        .downcast_ref::<PaxBackend>()
+                        .expect("start_cold_gc: storage is not PaxBackend");
+                    // 快照表名 + Arc，避免遍历 DashMap 时持有闭包跨 sleep
+                    let tables: Vec<(String, Arc<parking_lot::Mutex<PaxTable>>)> = pax_backend
+                        .tables
+                        .iter()
+                        .map(|entry| (entry.key().clone(), entry.value().clone()))
+                        .collect();
+                    for (table_name, table_arc) in tables {
+                        pax_backend.gc_cold_for_table(&table_name, &table_arc, retention_secs);
+                    }
                 }
             })
             .expect("Cold GC thread spawn 失败");
@@ -721,7 +745,10 @@ WalLsn(0),
         block_idx: usize,
         handle: crate::storage::tiered_store::BlockHandle,
     ) {
-        let delete_result = t.persistence.as_ref().map(|persistence| persistence.delete_block(table_name, block_idx, &handle));
+        let delete_result = t
+            .persistence
+            .as_ref()
+            .map(|persistence| persistence.delete_block(table_name, block_idx, &handle));
         if let Some(Err(e)) = delete_result {
             tracing::warn!(table = %table_name, block = block_idx, error = %e, "cold GC delete_block failed");
         } else if delete_result.is_some() {
@@ -820,10 +847,18 @@ WalLsn(0),
                     let vals: Vec<_> = columns
                         .iter()
                         .map(|c| match c {
-                            TypedColumnSlice::I64(d) => crate::storage::pks_backend::CompactValue::I64(d[i]),
-                            TypedColumnSlice::F64(d) => crate::storage::pks_backend::CompactValue::F64(d[i]),
-                            TypedColumnSlice::Bool(d) => crate::storage::pks_backend::CompactValue::Bool(d[i]),
-                            TypedColumnSlice::Str(d) => crate::storage::pks_backend::CompactValue::String(d[i].to_string()),
+                            TypedColumnSlice::I64(d) => {
+                                crate::storage::pks_backend::CompactValue::I64(d[i])
+                            }
+                            TypedColumnSlice::F64(d) => {
+                                crate::storage::pks_backend::CompactValue::F64(d[i])
+                            }
+                            TypedColumnSlice::Bool(d) => {
+                                crate::storage::pks_backend::CompactValue::Bool(d[i])
+                            }
+                            TypedColumnSlice::Str(d) => {
+                                crate::storage::pks_backend::CompactValue::String(d[i].to_string())
+                            }
                         })
                         .collect();
                     (k, vals)
@@ -832,7 +867,9 @@ WalLsn(0),
             let refs: Vec<(i64, &[crate::storage::pks_backend::CompactValue])> =
                 rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
             return crate::storage::pks_backend::StorageBackend::insert_many_binary(
-                &self.bitcask, table, &refs,
+                &self.bitcask,
+                table,
+                &refs,
             );
         }
         if self.bulk_insert_typed(table, keys, columns) {

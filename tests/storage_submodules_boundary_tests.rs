@@ -15,7 +15,6 @@
 //! 无法从集成测试直接调用，统一通过 `GroupCommitWal` 的 public API（write / write_async）
 //! 间接验证攒批、CRC、轮转、原子写入语义（铁律 17：优先通过 public API 间接测试）。
 
-
 use proptest::prelude::*;
 use rstest::rstest;
 use tempfile::tempdir;

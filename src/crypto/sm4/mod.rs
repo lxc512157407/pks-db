@@ -52,11 +52,11 @@ pub mod sbox_avx2_ct;
 mod padding;
 
 // BugHunt-18: 暴露 padding 供 tests/ 集成测试验证边界行为
+use crate::error::{PksError, PksResult};
 #[doc(hidden)]
 pub use padding::{pkcs7_pad, pkcs7_unpad};
-use zeroize::{Zeroize, ZeroizeOnDrop};
 use std::sync::atomic::{AtomicU64, Ordering};
-use crate::error::{PksError, PksResult};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// 系统参数 FK
 const FK: [u32; 4] = [0xA3B1BAC6, 0x56AA3350, 0x677D9197, 0xB27022DC];
@@ -175,7 +175,11 @@ impl Sm4Cipher {
             rk_rev[i] = rk[31 - i];
         }
 
-        Self { rk, rk_rev, gcm_nonce_count: AtomicU64::new(0) }
+        Self {
+            rk,
+            rk_rev,
+            gcm_nonce_count: AtomicU64::new(0),
+        }
     }
 
     /// 🟠-6：GCM nonce 使用计数（per-key 96-bit nonce ≤ 2^32 次调用）。

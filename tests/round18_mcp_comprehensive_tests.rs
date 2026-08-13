@@ -727,18 +727,30 @@ fn test_translate_filter_value_converts_single_operator() {
 #[test]
 fn test_translate_filter_value_converts_all_math_operators() {
     // Arrange & Act & Assert
-    assert_eq!(translate_filter_value(&json!({">": 1}), 0), json!({"$gt": 1}));
+    assert_eq!(
+        translate_filter_value(&json!({">": 1}), 0),
+        json!({"$gt": 1})
+    );
     assert_eq!(
         translate_filter_value(&json!({">=": 2}), 0),
         json!({"$gte": 2})
     );
-    assert_eq!(translate_filter_value(&json!({"<": 3}), 0), json!({"$lt": 3}));
+    assert_eq!(
+        translate_filter_value(&json!({"<": 3}), 0),
+        json!({"$lt": 3})
+    );
     assert_eq!(
         translate_filter_value(&json!({"<=": 4}), 0),
         json!({"$lte": 4})
     );
-    assert_eq!(translate_filter_value(&json!({"=": 5}), 0), json!({"$eq": 5}));
-    assert_eq!(translate_filter_value(&json!({"!=": 6}), 0), json!({"$ne": 6}));
+    assert_eq!(
+        translate_filter_value(&json!({"=": 5}), 0),
+        json!({"$eq": 5})
+    );
+    assert_eq!(
+        translate_filter_value(&json!({"!=": 6}), 0),
+        json!({"$ne": 6})
+    );
 }
 
 // ============================================================================

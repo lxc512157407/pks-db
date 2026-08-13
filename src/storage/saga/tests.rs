@@ -1,4 +1,4 @@
-﻿//! saga 模块测试
+//! saga 模块测试
 
 use super::*;
 use serde_json::json;
@@ -49,8 +49,18 @@ fn test_saga_step_optional_fields() {
 #[test]
 fn test_saga_success_result() {
     let results = vec![
-        SagaStepResult { name: "step1".into(), success: true, rows_affected: 1, error: None },
-        SagaStepResult { name: "step2".into(), success: true, rows_affected: 1, error: None },
+        SagaStepResult {
+            name: "step1".into(),
+            success: true,
+            rows_affected: 1,
+            error: None,
+        },
+        SagaStepResult {
+            name: "step2".into(),
+            success: true,
+            rows_affected: 1,
+            error: None,
+        },
     ];
     let result = SagaExecutor::success(results);
     assert_eq!(result.total_steps, 2);
@@ -62,14 +72,30 @@ fn test_saga_success_result() {
 #[test]
 fn test_saga_failure_result() {
     let step_results = vec![
-        SagaStepResult { name: "step1".into(), success: true, rows_affected: 1, error: None },
-        SagaStepResult { name: "step2".into(), success: false, rows_affected: 0, error: Some("constraint violation".into()) },
+        SagaStepResult {
+            name: "step1".into(),
+            success: true,
+            rows_affected: 1,
+            error: None,
+        },
+        SagaStepResult {
+            name: "step2".into(),
+            success: false,
+            rows_affected: 0,
+            error: Some("constraint violation".into()),
+        },
     ];
     let compensation_results = vec![SagaStepResult {
-        name: "compensate_step1".into(), success: true, rows_affected: 1, error: None,
+        name: "compensate_step1".into(),
+        success: true,
+        rows_affected: 1,
+        error: None,
     }];
     let result = SagaExecutor::failure_with_compensation(
-        step_results, "step2".into(), "constraint violation".into(), compensation_results,
+        step_results,
+        "step2".into(),
+        "constraint violation".into(),
+        compensation_results,
     );
     assert_eq!(result.total_steps, 3);
     assert_eq!(result.completed_steps, 1);
@@ -80,8 +106,12 @@ fn test_saga_failure_result() {
 #[test]
 fn test_saga_result_serialize() {
     let result = SagaResult {
-        total_steps: 2, completed_steps: 2, failed_step: None,
-        error: None, compensated: false, step_results: vec![],
+        total_steps: 2,
+        completed_steps: 2,
+        failed_step: None,
+        error: None,
+        compensated: false,
+        step_results: vec![],
     };
     let json_str = serde_json::to_string(&result).unwrap();
     assert!(json_str.contains("\"total_steps\":2"));
@@ -103,12 +133,17 @@ fn test_multiple_saga_steps() {
 #[test]
 fn test_saga_failure_no_compensation() {
     let step_results = vec![SagaStepResult {
-        name: "step1".into(), success: false, rows_affected: 0,
+        name: "step1".into(),
+        success: false,
+        rows_affected: 0,
         error: Some("table not found".into()),
     }];
     let compensation_results = vec![];
     let result = SagaExecutor::failure_with_compensation(
-        step_results, "step1".into(), "table not found".into(), compensation_results,
+        step_results,
+        "step1".into(),
+        "table not found".into(),
+        compensation_results,
     );
     assert_eq!(result.completed_steps, 0);
     assert!(!result.compensated);

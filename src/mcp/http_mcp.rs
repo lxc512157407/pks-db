@@ -37,16 +37,17 @@ where
     // 检查 Content-Length
     if let Some(content_len) = req.headers().get("content-length")
         && let Ok(len_str) = content_len.to_str()
-            && let Ok(len) = len_str.parse::<usize>()
-                && len > MAX_BODY_SIZE {
-                    return Ok(json_response(
-                        StatusCode::BAD_REQUEST,
-                        &json!({
-                            "jsonrpc": "2.0", "id": null,
-                            "error": { "code": -32700, "message": format!("Body too large: {} bytes (max {})", len, MAX_BODY_SIZE) }
-                        }),
-                    ));
-                }
+        && let Ok(len) = len_str.parse::<usize>()
+        && len > MAX_BODY_SIZE
+    {
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({
+                "jsonrpc": "2.0", "id": null,
+                "error": { "code": -32700, "message": format!("Body too large: {} bytes (max {})", len, MAX_BODY_SIZE) }
+            }),
+        ));
+    }
 
     let session_id = crate::mcp::http::extract_or_create_session(&req, sessions);
 

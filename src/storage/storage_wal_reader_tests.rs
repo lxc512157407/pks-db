@@ -12,7 +12,7 @@
 
 use std::io;
 
-use crate::storage::wal::{WalLsn, TxnId, WalOpType, WalReader};
+use crate::storage::wal::{TxnId, WalLsn, WalOpType, WalReader};
 
 /// 手工编码一条完整 WAL 记录（不含外层 record_len 帧），返回 record_len 之后的 payload。
 ///
@@ -112,13 +112,22 @@ fn reader_multiple_records_iterate_in_order() {
 
     // Act + Assert
     let e1 = reader.next().unwrap().expect("记录1失败");
-    assert_eq!((e1.lsn, e1.op_type, e1.key), (WalLsn(1), WalOpType::Insert, 10));
+    assert_eq!(
+        (e1.lsn, e1.op_type, e1.key),
+        (WalLsn(1), WalOpType::Insert, 10)
+    );
 
     let e2 = reader.next().unwrap().expect("记录2失败");
-    assert_eq!((e2.lsn, e2.op_type, e2.key), (WalLsn(2), WalOpType::Update, 20));
+    assert_eq!(
+        (e2.lsn, e2.op_type, e2.key),
+        (WalLsn(2), WalOpType::Update, 20)
+    );
 
     let e3 = reader.next().unwrap().expect("记录3失败");
-    assert_eq!((e3.lsn, e3.op_type, e3.key), (WalLsn(3), WalOpType::Delete, 30));
+    assert_eq!(
+        (e3.lsn, e3.op_type, e3.key),
+        (WalLsn(3), WalOpType::Delete, 30)
+    );
 
     assert!(reader.next().is_none());
 }
@@ -422,9 +431,8 @@ fn reader_roundtrip_with_group_commit_wal() {
             .expect("创建 WAL 失败");
     wal.write(crate::storage::wal::WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "e2e".to_string(),
         55,

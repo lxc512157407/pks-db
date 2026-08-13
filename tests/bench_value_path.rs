@@ -5,7 +5,7 @@
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use pks_db::storage::pax_backend::PaxTable;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -81,7 +81,8 @@ fn bench_value_path_throughput() {
         let rows: Vec<(i64, Vec<Value>)> = (0..batch_size)
             .map(|seq| {
                 let hm = make_row(seq);
-                let vec: Vec<Value> = field_names.iter()
+                let vec: Vec<Value> = field_names
+                    .iter()
                     .map(|fname| hm.get(fname).cloned().unwrap_or(Value::Null))
                     .collect();
                 (seq, vec)

@@ -72,12 +72,7 @@ fn bug_19_1104_has_sorted_index_unicode() {
     /// 测试目标：验证系统对 Unicode 字段名的处理能力
     let engine = create_test_engine();
 
-    let unicode_fields = vec![
-        "字段_名",
-        "フィールド名",
-        "🚀field💫",
-        "表名テーブル名",
-    ];
+    let unicode_fields = vec!["字段_名", "フィールド名", "🚀field💫", "表名テーブル名"];
 
     for field in unicode_fields {
         let result = engine.has_sorted_index(field);
@@ -135,12 +130,7 @@ fn bug_19_1108_has_sorted_index_with_whitespace() {
     /// 测试目标：验证系统对空白字符的处理能力
     let engine = create_test_engine();
 
-    let whitespace_fields = vec![
-        "field name",
-        "field\tname",
-        "field\nname",
-        "  field  ",
-    ];
+    let whitespace_fields = vec!["field name", "field\tname", "field\nname", "  field  "];
 
     for field in whitespace_fields {
         let result = engine.has_sorted_index(field);
@@ -163,7 +153,10 @@ fn bug_19_1109_for_each_value_at_ptrs_empty_offsets() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1109: 空 offsets 列表对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1109: 空 offsets 列表对未创建的 default 命名空间应返回错误"
+    );
     assert_eq!(call_count, 0);
 }
 
@@ -181,7 +174,10 @@ fn bug_19_1110_for_each_value_at_ptrs_single_offset() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1110: 单个 offset 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1110: 单个 offset 对未创建的 default 命名空间应返回错误"
+    );
     // 由于没有数据，可能不会调用回调
     let _ = call_count;
 }
@@ -200,7 +196,10 @@ fn bug_19_1111_for_each_value_at_ptrs_max_offset() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1111: u64::MAX offset 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1111: u64::MAX offset 对未创建的 default 命名空间应返回错误"
+    );
     // 由于 offset 无效，可能不会调用回调
     let _ = call_count;
 }
@@ -219,7 +218,10 @@ fn bug_19_1112_for_each_value_at_ptrs_min_offset() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1112: offset 0 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1112: offset 0 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -237,7 +239,10 @@ fn bug_19_1113_for_each_value_at_ptrs_duplicate_offsets() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1113: 重复 offsets 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1113: 重复 offsets 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -255,7 +260,10 @@ fn bug_19_1114_for_each_value_at_ptrs_very_large_list() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1114: 超大 offsets 列表对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1114: 超大 offsets 列表对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -296,11 +304,7 @@ fn bug_19_1117_for_each_value_at_ptrs_unicode_ns_name() {
     let engine = create_test_engine();
 
     let offsets = vec![100];
-    let unicode_names = vec![
-        "命名空间",
-        "ネームスペース",
-        "😀🚀💫",
-    ];
+    let unicode_names = vec!["命名空间", "ネームスペース", "😀🚀💫"];
 
     for ns_name in unicode_names {
         let result = engine.for_each_value_at_ptrs(ns_name, &offsets, |_| {
@@ -318,11 +322,7 @@ fn bug_19_1118_for_each_value_at_ptrs_special_chars_ns_name() {
     let engine = create_test_engine();
 
     let offsets = vec![100];
-    let special_names = vec![
-        "ns;DROP TABLE",
-        "ns/slashes",
-        "ns\\backslashes",
-    ];
+    let special_names = vec!["ns;DROP TABLE", "ns/slashes", "ns\\backslashes"];
 
     for ns_name in special_names {
         let result = engine.for_each_value_at_ptrs(ns_name, &offsets, |_| {
@@ -347,7 +347,10 @@ fn bug_19_1119_for_each_value_at_ptrs_ordered_offsets() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1119: 有序 offsets 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1119: 有序 offsets 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -365,7 +368,10 @@ fn bug_19_1120_for_each_value_at_ptrs_reverse_ordered_offsets() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1120: 逆序 offsets 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1120: 逆序 offsets 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -383,7 +389,10 @@ fn bug_19_1121_for_each_value_at_ptrs_random_offsets() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1121: 随机顺序 offsets 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1121: 随机顺序 offsets 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -393,7 +402,7 @@ fn bug_19_1122_for_each_value_at_ptrs_same_offset_many_times() {
     /// 测试目标：验证系统对重复同一 offset 的处理能力
     let engine = create_test_engine();
 
-    let offsets = vec![1000; 100];  // 100 个相同的 offset
+    let offsets = vec![1000; 100]; // 100 个相同的 offset
     let mut call_count = 0;
 
     let result = engine.for_each_value_at_ptrs("default", &offsets, |_| {
@@ -401,7 +410,10 @@ fn bug_19_1122_for_each_value_at_ptrs_same_offset_many_times() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1122: 同一 offset 多次对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1122: 同一 offset 多次对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -419,7 +431,10 @@ fn bug_19_1123_for_each_value_at_ptrs_monotonic_increasing() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1123: 单调递增 offsets 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1123: 单调递增 offsets 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -437,7 +452,10 @@ fn bug_19_1124_for_each_value_at_ptrs_with_gaps() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1124: 有间隙 offsets 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1124: 有间隙 offsets 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -460,7 +478,10 @@ fn bug_19_1125_for_each_value_at_puts_callback_never_panics() {
     // result 是 catch_unwind 的结果：回调正常未 panic（Ok），内部 for_each_value_at_ptrs
     // 对未创建的 default 命名空间优雅返回 Err(NamespaceNotFound)，故 result = Ok(Err(...))。
     // 注意：此处不能用 result.is_err()（那检查的是是否 panic），需解包检查内部结果。
-    assert!(result.unwrap().is_err(), "BUG-19-1125: default 命名空间未创建，内部应返回 NamespaceNotFound");
+    assert!(
+        result.unwrap().is_err(),
+        "BUG-19-1125: default 命名空间未创建，内部应返回 NamespaceNotFound"
+    );
 }
 
 #[test]
@@ -477,7 +498,10 @@ fn bug_19_1126_for_each_value_at_ptrs_extreme_value_gap() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1126: 极端值间隙 offsets 对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1126: 极端值间隙 offsets 对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }
 
@@ -502,12 +526,7 @@ fn bug_19_1128_has_sorted_index_with_dots() {
     /// 测试目标：验证系统对包含点的字段名的处理能力
     let engine = create_test_engine();
 
-    let dot_fields = vec![
-        "field.name",
-        ".field",
-        "field.",
-        "..",
-    ];
+    let dot_fields = vec!["field.name", ".field", "field.", ".."];
 
     for field in dot_fields {
         let result = engine.has_sorted_index(field);
@@ -522,12 +541,7 @@ fn bug_19_1129_has_sorted_index_case_sensitivity() {
     /// 测试目标：验证系统对大小写的处理能力
     let engine = create_test_engine();
 
-    let case_fields = vec![
-        "FieldName",
-        "fieldname",
-        "FIELDNAME",
-        "FiElDnAmE",
-    ];
+    let case_fields = vec!["FieldName", "fieldname", "FIELDNAME", "FiElDnAmE"];
 
     for field in case_fields {
         let result = engine.has_sorted_index(field);
@@ -551,6 +565,9 @@ fn bug_19_1130_for_each_value_at_ptrs_with_all_same_value() {
     });
 
     // default 命名空间未创建，必然返回 NamespaceNotFound
-    assert!(result.is_err(), "BUG-19-1130: 所有 offset 相同对未创建的 default 命名空间应返回错误");
+    assert!(
+        result.is_err(),
+        "BUG-19-1130: 所有 offset 相同对未创建的 default 命名空间应返回错误"
+    );
     let _ = call_count;
 }

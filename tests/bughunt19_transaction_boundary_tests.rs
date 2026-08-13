@@ -557,9 +557,9 @@ fn bug_19_722_concurrent_commits_different_transactions() {
             && let Some(id) = response.data[0]
                 .get("transaction_id")
                 .and_then(|v| v.as_str())
-            {
-                txn_ids.push(id.to_string());
-            }
+        {
+            txn_ids.push(id.to_string());
+        }
     }
 
     // 顺序 commit
@@ -586,9 +586,9 @@ fn bug_19_723_concurrent_rollbacks_different_transactions() {
             && let Some(id) = response.data[0]
                 .get("transaction_id")
                 .and_then(|v| v.as_str())
-            {
-                txn_ids.push(id.to_string());
-            }
+        {
+            txn_ids.push(id.to_string());
+        }
     }
 
     // 顺序 rollback
@@ -658,9 +658,9 @@ fn bug_19_726_massive_transaction_ids() {
             && let Some(id) = response.data[0]
                 .get("transaction_id")
                 .and_then(|v| v.as_str())
-            {
-                txn_ids.push(id.to_string());
-            }
+        {
+            txn_ids.push(id.to_string());
+        }
     }
 
     // 应该成功生成 1000 个唯一的事务 ID

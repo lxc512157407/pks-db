@@ -95,18 +95,10 @@ impl IndexPlugin for RTreeIndexPlugin {
         Ok(Box::new(tree))
     }
 
-    fn search(
-        &self,
-        index: &dyn Any,
-        query: &IndexQuery<'_>,
-    ) -> PksResult<Vec<IndexHit>> {
-        let tree = index
-            .downcast_ref::<RTreeIndex>()
-            .ok_or_else(|| {
-                crate::error::PksError::StorageError(
-                    "索引类型不匹配，期望 RTreeIndex".into(),
-                )
-            })?;
+    fn search(&self, index: &dyn Any, query: &IndexQuery<'_>) -> PksResult<Vec<IndexHit>> {
+        let tree = index.downcast_ref::<RTreeIndex>().ok_or_else(|| {
+            crate::error::PksError::StorageError("索引类型不匹配，期望 RTreeIndex".into())
+        })?;
 
         // 按查询类型分派
         if let Some(rect) = query.query_mbr {
@@ -133,8 +125,7 @@ impl IndexPlugin for RTreeIndexPlugin {
                     .collect())
             } else if let Some(r) = query.radius {
                 // 半径查询
-                let hits =
-                    tree.search_radius([point[0] as f32, point[1] as f32], r);
+                let hits = tree.search_radius([point[0] as f32, point[1] as f32], r);
                 Ok(hits
                     .into_iter()
                     .map(|(id, score)| IndexHit {
@@ -195,13 +186,7 @@ mod tests {
         let plugin = RTreeIndexPlugin::new_default();
 
         // 构建测试数据
-        let points = vec![
-            [0.0, 0.0],
-            [1.0, 1.0],
-            [2.0, 2.0],
-            [3.0, 3.0],
-            [5.0, 5.0],
-        ];
+        let points = vec![[0.0, 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [5.0, 5.0]];
         let row_ids: Vec<u64> = vec![0, 1, 2, 3, 4];
         let column = TypedColumn::Point(points.clone());
 
@@ -216,7 +201,9 @@ mod tests {
             top_k: None,
             radius: None,
         };
-        let hits = plugin.search(index.as_ref(), &query).expect("search 应成功");
+        let hits = plugin
+            .search(index.as_ref(), &query)
+            .expect("search 应成功");
         assert_eq!(hits.len(), 3); // (0,0)(1,1)(2,2)
     }
 

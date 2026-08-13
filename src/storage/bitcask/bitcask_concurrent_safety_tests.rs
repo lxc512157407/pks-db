@@ -36,7 +36,10 @@ fn test_concurrent_write_same_key_data_consistency() {
     }
 
     // 验证最终值是某个线程最后一次写入的值
-    let final_value = core.get_raw(key).expect("get should succeed").expect("value should exist");
+    let final_value = core
+        .get_raw(key)
+        .expect("get should succeed")
+        .expect("value should exist");
     let final_str = String::from_utf8(final_value).expect("should be valid UTF-8");
 
     // 验证值格式正确（应该是某个线程的最后一次写入）
@@ -68,7 +71,8 @@ fn test_concurrent_read_write_data_integrity() {
     for i in 0..num_keys {
         let key = format!("key_{}", i);
         let value = format!("initial_value_{}", i);
-        core.put_raw(key.as_bytes(), value.as_bytes()).expect("initial put should succeed");
+        core.put_raw(key.as_bytes(), value.as_bytes())
+            .expect("initial put should succeed");
     }
 
     let mut handles = vec![];
@@ -105,16 +109,24 @@ fn test_concurrent_read_write_data_integrity() {
                             match value_str {
                                 Ok(s) => {
                                     // 验证值不是空的
-                                    assert!(!s.is_empty(), "Value should not be empty for key {}", key);
+                                    assert!(
+                                        !s.is_empty(),
+                                        "Value should not be empty for key {}",
+                                        key
+                                    );
                                     // 验证值包含有效的前缀
                                     assert!(
                                         s.starts_with("initial_value_") || s.starts_with("thread_"),
                                         "Value should have valid prefix for key {}, got: {}",
-                                        key, s
+                                        key,
+                                        s
                                     );
                                 }
                                 Err(e) => {
-                                    panic!("Invalid UTF-8 in value for key {}: {:?}, raw bytes: {:?}", key, e, value);
+                                    panic!(
+                                        "Invalid UTF-8 in value for key {}: {:?}, raw bytes: {:?}",
+                                        key, e, value
+                                    );
                                 }
                             }
                         }
@@ -149,7 +161,8 @@ fn test_concurrent_delete_consistency() {
     for i in 0..num_keys {
         let key = format!("delete_key_{}", i);
         let value = format!("delete_value_{}", i);
-        core.put_raw(key.as_bytes(), value.as_bytes()).expect("initial put should succeed");
+        core.put_raw(key.as_bytes(), value.as_bytes())
+            .expect("initial put should succeed");
     }
 
     let mut handles = vec![];
@@ -162,7 +175,13 @@ fn test_concurrent_delete_consistency() {
                 let key = format!("delete_key_{}", i);
                 let result = core_clone.delete_raw(key.as_bytes());
                 // 删除应该总是成功（即使key已经被其他线程删除）
-                assert!(result.is_ok(), "Thread {} delete failed for key {}: {:?}", thread_id, key, result);
+                assert!(
+                    result.is_ok(),
+                    "Thread {} delete failed for key {}: {:?}",
+                    thread_id,
+                    key,
+                    result
+                );
             }
         });
         handles.push(handle);
@@ -176,7 +195,13 @@ fn test_concurrent_delete_consistency() {
                 let key = format!("delete_key_{}", i);
                 let result = core_clone.get_raw(key.as_bytes());
                 // 读取应该成功，但值可能不存在（如果已经被删除）
-                assert!(result.is_ok(), "Thread {} read failed for key {}: {:?}", thread_id, key, result);
+                assert!(
+                    result.is_ok(),
+                    "Thread {} read failed for key {}: {:?}",
+                    thread_id,
+                    key,
+                    result
+                );
             }
         });
         handles.push(handle);
@@ -213,7 +238,13 @@ fn test_concurrent_exists_put_consistency() {
                 let key = format!("exists_key_{}", i);
                 let value = format!("exists_value_{}_{}", thread_id, i);
                 let result = core_clone.put_raw(key.as_bytes(), value.as_bytes());
-                assert!(result.is_ok(), "Thread {} put failed for key {}: {:?}", thread_id, key, result);
+                assert!(
+                    result.is_ok(),
+                    "Thread {} put failed for key {}: {:?}",
+                    thread_id,
+                    key,
+                    result
+                );
             }
         });
         handles.push(handle);
@@ -228,7 +259,13 @@ fn test_concurrent_exists_put_consistency() {
 
                 // 检查exists
                 let exists_result = core_clone.exists_raw(key.as_bytes());
-                assert!(exists_result.is_ok(), "Thread {} exists failed for key {}: {:?}", thread_id, key, exists_result);
+                assert!(
+                    exists_result.is_ok(),
+                    "Thread {} exists failed for key {}: {:?}",
+                    thread_id,
+                    key,
+                    exists_result
+                );
 
                 // 如果exists返回true，get应该返回值
                 if exists_result.unwrap() {
@@ -239,7 +276,10 @@ fn test_concurrent_exists_put_consistency() {
                         }
                         Ok(None) => {
                             // 这是一个bug！exists返回true但get返回None
-                            panic!("BUG: exists returned true but get returned None for key {}", key);
+                            panic!(
+                                "BUG: exists returned true but get returned None for key {}",
+                                key
+                            );
                         }
                         Err(e) => {
                             panic!("Thread {} get failed for key {}: {:?}", thread_id, key, e);
@@ -275,12 +315,22 @@ fn test_concurrent_flush_consistency() {
                 let key = format!("flush_key_{}_{}", thread_id, i);
                 let value = format!("flush_value_{}_{}", thread_id, i);
                 let result = core_clone.put_raw(key.as_bytes(), value.as_bytes());
-                assert!(result.is_ok(), "Thread {} put failed: {:?}", thread_id, result);
+                assert!(
+                    result.is_ok(),
+                    "Thread {} put failed: {:?}",
+                    thread_id,
+                    result
+                );
 
                 // 每10次写入后flush
                 if i % 10 == 0 {
                     let flush_result = core_clone.flush();
-                    assert!(flush_result.is_ok(), "Thread {} flush failed: {:?}", thread_id, flush_result);
+                    assert!(
+                        flush_result.is_ok(),
+                        "Thread {} flush failed: {:?}",
+                        thread_id,
+                        flush_result
+                    );
                 }
             }
         });
@@ -295,7 +345,12 @@ fn test_concurrent_flush_consistency() {
                 let key = format!("flush_key_{}_{}", thread_id, i);
                 let result = core_clone.get_raw(key.as_bytes());
                 // 读取应该成功（如果key存在）
-                assert!(result.is_ok(), "Thread {} get failed: {:?}", thread_id, result);
+                assert!(
+                    result.is_ok(),
+                    "Thread {} get failed: {:?}",
+                    thread_id,
+                    result
+                );
             }
         });
         handles.push(handle);
@@ -345,7 +400,13 @@ fn test_concurrent_large_data_write_consistency() {
             for i in 0..writes_per_thread {
                 let key = format!("large_key_{}_{}", thread_id, i);
                 let result = core_clone.put_raw(key.as_bytes(), &value_clone);
-                assert!(result.is_ok(), "Thread {} put failed for key {}: {:?}", thread_id, key, result);
+                assert!(
+                    result.is_ok(),
+                    "Thread {} put failed for key {}: {:?}",
+                    thread_id,
+                    key,
+                    result
+                );
             }
         });
         handles.push(handle);
@@ -371,8 +432,7 @@ fn test_concurrent_large_data_write_consistency() {
                 key
             );
             assert_eq!(
-                retrieved_value,
-                large_value,
+                retrieved_value, large_value,
                 "Value content mismatch for key {}",
                 key
             );
@@ -401,7 +461,12 @@ fn test_concurrent_boundary_conditions() {
                 // 空key应该被允许或拒绝，但应该一致
                 if result.is_ok() {
                     let get_result = core_clone.get_raw(key);
-                    assert!(get_result.is_ok(), "Thread {} get failed for empty key: {:?}", thread_id, get_result);
+                    assert!(
+                        get_result.is_ok(),
+                        "Thread {} get failed for empty key: {:?}",
+                        thread_id,
+                        get_result
+                    );
                 }
             }
         });
@@ -417,10 +482,20 @@ fn test_concurrent_boundary_conditions() {
                 let value = b"";
                 let result = core_clone.put_raw(key.as_bytes(), value);
                 // 空value应该被允许
-                assert!(result.is_ok(), "Thread {} put failed for empty value: {:?}", thread_id, result);
+                assert!(
+                    result.is_ok(),
+                    "Thread {} put failed for empty value: {:?}",
+                    thread_id,
+                    result
+                );
 
                 let get_result = core_clone.get_raw(key.as_bytes());
-                assert!(get_result.is_ok(), "Thread {} get failed for empty value: {:?}", thread_id, get_result);
+                assert!(
+                    get_result.is_ok(),
+                    "Thread {} get failed for empty value: {:?}",
+                    thread_id,
+                    get_result
+                );
 
                 if let Ok(Some(retrieved)) = get_result {
                     assert_eq!(retrieved, value, "Empty value mismatch for key {}", key);
@@ -439,10 +514,20 @@ fn test_concurrent_boundary_conditions() {
                 let value = format!("special_value_{}_{}", thread_id, i);
                 let result = core_clone.put_raw(key.as_bytes(), value.as_bytes());
                 // 特殊字符key应该被允许
-                assert!(result.is_ok(), "Thread {} put failed for special key: {:?}", thread_id, result);
+                assert!(
+                    result.is_ok(),
+                    "Thread {} put failed for special key: {:?}",
+                    thread_id,
+                    result
+                );
 
                 let get_result = core_clone.get_raw(key.as_bytes());
-                assert!(get_result.is_ok(), "Thread {} get failed for special key: {:?}", thread_id, get_result);
+                assert!(
+                    get_result.is_ok(),
+                    "Thread {} get failed for special key: {:?}",
+                    thread_id,
+                    get_result
+                );
 
                 if let Ok(Some(retrieved)) = get_result {
                     assert_eq!(

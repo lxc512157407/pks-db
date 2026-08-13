@@ -48,8 +48,8 @@ impl PerformanceMetrics {
             cache_misses: AtomicU64::new(0),
             latency_histogram: LatencyHistogram::new(
                 "query_latency".to_string(),
-                10000,                      // 最多保存10000个样本
-                vec![0.5, 0.95, 0.99],     // P50, P95, P99
+                10000,                                                    // 最多保存10000个样本
+                vec![0.5, 0.95, 0.99],                                    // P50, P95, P99
                 vec![0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 15.0], // Prometheus 桶（秒）
             ),
         }
@@ -290,14 +290,7 @@ impl MonitoringSystem {
         // enable_logging=true + enable_performance=false 时查询日志静默丢失。
         if let Some(ref logger) = self.logger {
             let is_slow = latency_us >= self.config.slow_query_threshold_ms * 1000;
-            logger.log_query_with_trace(
-                query_type,
-                success,
-                latency_us,
-                trace_id,
-                table,
-                is_slow,
-            );
+            logger.log_query_with_trace(query_type, success, latency_us, trace_id, table, is_slow);
         }
     }
 
@@ -400,11 +393,19 @@ impl MonitoringSystem {
         output.push_str("# TYPE pks_query_latency_seconds histogram\n");
         let buckets = self.performance.latency_bucket_counts();
         for (le_label, count) in buckets {
-            output.push_str(&format!("pks_query_latency_seconds_bucket{{{le}}} {count}\n", le = le_label));
+            output.push_str(&format!(
+                "pks_query_latency_seconds_bucket{{{le}}} {count}\n",
+                le = le_label
+            ));
         }
         let total_latency_sec = perf.total_latency_us as f64 / 1_000_000.0;
-        output.push_str(&format!("pks_query_latency_seconds_sum {total_latency_sec}\n"));
-        output.push_str(&format!("pks_query_latency_seconds_count {}\n\n", perf.total_queries));
+        output.push_str(&format!(
+            "pks_query_latency_seconds_sum {total_latency_sec}\n"
+        ));
+        output.push_str(&format!(
+            "pks_query_latency_seconds_count {}\n\n",
+            perf.total_queries
+        ));
 
         output.push_str("# HELP pks_cache_hits_total Total cache hits\n");
         output.push_str("# TYPE pks_cache_hits_total counter\n");

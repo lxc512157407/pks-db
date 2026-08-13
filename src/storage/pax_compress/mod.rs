@@ -20,7 +20,7 @@ pub use codec::{deserialize_column, serialize_column};
 pub use compress::{
     compress_column, compress_columns, decompress_column, decompress_column_with_config,
 };
-pub use encoding::{choose_encoding, decode_column, encode_column, ColumnEncoding};
+pub use encoding::{ColumnEncoding, choose_encoding, decode_column, encode_column};
 pub use types::{CompressConfig, CompressStats, CompressedColumn, MAX_DECOMPRESS_SIZE};
 
 /// 序列化 &[ColumnValue] 为字节流（供 encoding.rs 的 Raw 路径使用）

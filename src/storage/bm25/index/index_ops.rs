@@ -28,7 +28,9 @@ impl TextPostingIndex {
                 .map(|(i, c)| i + c.len_utf8())
                 .unwrap_or(Self::MAX_INDEXABLE_TEXT);
             tracing::warn!(
-                doc_id, len = text.len(), cut,
+                doc_id,
+                len = text.len(),
+                cut,
                 "文本超过索引上限，截断后索引"
             );
             &text[..cut]

@@ -1,7 +1,9 @@
 //! crypto 深度 bug 猎杀测试
 
-use crate::storage::pipeline_core::crypto::{CryptoLayer, Encryptor, PassthroughEncryptor, Sm4CbcEncryptor};
 use crate::storage::core::StorageCore;
+use crate::storage::pipeline_core::crypto::{
+    CryptoLayer, Encryptor, PassthroughEncryptor, Sm4CbcEncryptor,
+};
 
 fn make_memory_core() -> Box<dyn StorageCore> {
     struct MemoryCore {
@@ -12,7 +14,10 @@ fn make_memory_core() -> Box<dyn StorageCore> {
             Ok(self.data.lock().unwrap().get(key).cloned())
         }
         fn put_raw(&self, key: &[u8], value: &[u8]) -> crate::error::PksResult<()> {
-            self.data.lock().unwrap().insert(key.to_vec(), value.to_vec());
+            self.data
+                .lock()
+                .unwrap()
+                .insert(key.to_vec(), value.to_vec());
             Ok(())
         }
         fn delete_raw(&self, key: &[u8]) -> crate::error::PksResult<()> {
@@ -22,10 +27,16 @@ fn make_memory_core() -> Box<dyn StorageCore> {
         fn exists_raw(&self, key: &[u8]) -> crate::error::PksResult<bool> {
             Ok(self.data.lock().unwrap().contains_key(key))
         }
-        fn flush(&self) -> crate::error::PksResult<()> { Ok(()) }
-        fn engine_name(&self) -> &str { "memory" }
+        fn flush(&self) -> crate::error::PksResult<()> {
+            Ok(())
+        }
+        fn engine_name(&self) -> &str {
+            "memory"
+        }
     }
-    Box::new(MemoryCore { data: std::sync::Mutex::new(std::collections::HashMap::new()) })
+    Box::new(MemoryCore {
+        data: std::sync::Mutex::new(std::collections::HashMap::new()),
+    })
 }
 
 /// BUG: SM4 解密损坏的密文

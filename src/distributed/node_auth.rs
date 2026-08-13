@@ -128,12 +128,7 @@ impl NodeAuthenticator {
                 "本节点未配置 SM9 用户私钥，无法对出站消息签名".into(),
             )
         })?;
-        SignedNodeMessage::sign(
-            self.config.local_identity.clone(),
-            body,
-            key,
-            now_secs,
-        )
+        SignedNodeMessage::sign(self.config.local_identity.clone(), body, key, now_secs)
     }
 
     /// 接收方：验签 + 校验发送方身份是否在允许列表中

@@ -20,9 +20,9 @@ use crate::auth::session::{SessionPolicy, SessionStore};
 #[cfg(test)]
 use crate::auth::sm9_auth::{self, Sm9Credential};
 use crate::auth::sm9_auth::{
-    build_sm9_credential, canonical_request, parse_sm9_scheme, HEADER_SESSION_ID,
-    HEADER_SM9_NONCE, HEADER_SM9_ROLES, HEADER_SM9_SIGNATURE, HEADER_SM9_TIMESTAMP,
-    Sm9Authenticator,
+    HEADER_SESSION_ID, HEADER_SM9_NONCE, HEADER_SM9_ROLES, HEADER_SM9_SIGNATURE,
+    HEADER_SM9_TIMESTAMP, Sm9Authenticator, build_sm9_credential, canonical_request,
+    parse_sm9_scheme,
 };
 use crate::auth::{Principal, PrincipalKind};
 use crate::error::{PksError, PksResult};
@@ -359,7 +359,8 @@ mod tests {
         let id = "agent@t1";
         let body = br#"{"operation":"select"}"#;
         let now = sm9_auth::now_secs();
-        let (req, _cred) = make_signed_request(&auth, &master, id, body, "POST", "/dsqp", now, "n1");
+        let (req, _cred) =
+            make_signed_request(&auth, &master, id, body, "POST", "/dsqp", now, "n1");
 
         let outcome = authenticate(req, &Some(Arc::new(auth)), &store).await;
         match outcome {
@@ -374,7 +375,10 @@ mod tests {
                 assert!(!session_id.is_empty());
                 assert!(store.get(&session_id).is_some(), "会话应已存入 store");
             }
-            other => panic!("合法 SM9 请求应认证成功，实际 {:?}", other.map(|_| "").err()),
+            other => panic!(
+                "合法 SM9 请求应认证成功，实际 {:?}",
+                other.map(|_| "").err()
+            ),
         }
     }
 
@@ -398,10 +402,7 @@ mod tests {
         // 篡改 body
         *req.body_mut() = Full::new(Bytes::from_static(br#"{"operation":"delete"}"#));
         let outcome = authenticate(req, &Some(Arc::new(auth)), &store).await;
-        assert!(
-            outcome.is_err(),
-            "篡改 body 后应验签失败 → 401"
-        );
+        assert!(outcome.is_err(), "篡改 body 后应验签失败 → 401");
     }
 
     #[tokio::test]
@@ -448,8 +449,7 @@ mod tests {
         let now = sm9_auth::now_secs();
 
         // 第一次：issue 一个会话
-        let (req1, _) =
-            make_signed_request(&auth1, &master, id, body, "POST", "/dsqp", now, "na");
+        let (req1, _) = make_signed_request(&auth1, &master, id, body, "POST", "/dsqp", now, "na");
         let o1 = authenticate(req1, &Some(Arc::new(auth1)), &store)
             .await
             .unwrap();

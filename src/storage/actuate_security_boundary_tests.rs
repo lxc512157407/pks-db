@@ -9,8 +9,8 @@
 //!
 //! 铁律 29：阶段 2 边界+异常测试
 
-use crate::protocol::{DsqpOperation, DsqpRequest};
 use crate::PksDb;
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
 #[test]
@@ -29,7 +29,10 @@ fn debug_actual_error_messages() {
         ..Default::default()
     };
     match db.execute(&req) {
-        Ok(r) => println!("Empty target succeeded: status={:?}, error={:?}", r.status, r.error),
+        Ok(r) => println!(
+            "Empty target succeeded: status={:?}, error={:?}",
+            r.status, r.error
+        ),
         Err(e) => println!("Empty target error: '{}'", e.to_string()),
     }
 
@@ -109,8 +112,10 @@ fn test_validate_actuate_target_empty_string() {
 
     assert!(result.is_err(), "空 target 应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("target") || err.to_string().contains("空"),
-            "错误信息应该提到 target 或空");
+    assert!(
+        err.to_string().contains("target") || err.to_string().contains("空"),
+        "错误信息应该提到 target 或空"
+    );
 }
 
 #[test]
@@ -122,8 +127,10 @@ fn test_validate_actuate_target_with_semicolon() {
 
     assert!(result.is_err(), "包含分号的 target 应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("非法字符") || err.to_string().contains(";"),
-            "错误信息应该提到非法字符或分号");
+    assert!(
+        err.to_string().contains("非法字符") || err.to_string().contains(";"),
+        "错误信息应该提到非法字符或分号"
+    );
 }
 
 #[test]
@@ -205,8 +212,10 @@ fn test_validate_actuate_target_with_dot_dot_slash() {
 
     assert!(result.is_err(), "包含 ../ 的 target 应该被拒绝（路径遍历）");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("..") || err.to_string().contains("路径"),
-            "错误信息应该提到 .. 或路径遍历");
+    assert!(
+        err.to_string().contains("..") || err.to_string().contains("路径"),
+        "错误信息应该提到 .. 或路径遍历"
+    );
 }
 
 #[test]
@@ -216,7 +225,10 @@ fn test_validate_actuate_target_with_dot_dot_backslash() {
     let req = create_test_request("script", "..\\malicious", json!({}));
     let result = db.execute(&req);
 
-    assert!(result.is_err(), "包含 ..\\ 的 target 应该被拒绝（Windows 路径遍历）");
+    assert!(
+        result.is_err(),
+        "包含 ..\\ 的 target 应该被拒绝（Windows 路径遍历）"
+    );
 }
 
 #[test]
@@ -245,7 +257,11 @@ fn test_validate_actuate_target_url_encoded_dot_dot() {
 fn test_validate_actuate_target_with_double_encoded_dot_dot() {
     let db = PksDb::open_memory().unwrap();
     // 双重 URL 编码：.. → %2e%2e → %252e%252e
-    let req = create_test_request("webhook", "http://example.com/%252e%252e/%252e%252e", json!({}));
+    let req = create_test_request(
+        "webhook",
+        "http://example.com/%252e%252e/%252e%252e",
+        json!({}),
+    );
     let result = db.execute(&req);
 
     assert!(result.is_err(), "双重 URL 编码的路径遍历应该被拒绝");
@@ -260,25 +276,27 @@ fn test_execute_script_empty_name() {
 
     assert!(result.is_err(), "空脚本名应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("脚本名称") || err.to_string().contains("空"),
-            "错误信息应该提到脚本名称或空");
+    assert!(
+        err.to_string().contains("脚本名称") || err.to_string().contains("空"),
+        "错误信息应该提到脚本名称或空"
+    );
 }
 
 #[test]
 fn test_execute_script_with_dangerous_names() {
-    let dangerous_names = vec![
-        "rm", "del", "format", "shutdown", "reboot", "kill", "halt"
-    ];
+    let dangerous_names = vec!["rm", "del", "format", "shutdown", "reboot", "kill", "halt"];
 
     for name in dangerous_names {
         let db = PksDb::open_memory().unwrap();
-            let req = create_test_request("script", name, json!({}));
+        let req = create_test_request("script", name, json!({}));
         let result = db.execute(&req);
 
         assert!(result.is_err(), "危险脚本名 '{}' 应该被拒绝", name);
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("危险") || err.to_string().contains("禁止"),
-                "错误信息应该提到危险或禁止");
+        assert!(
+            err.to_string().contains("危险") || err.to_string().contains("禁止"),
+            "错误信息应该提到危险或禁止"
+        );
     }
 }
 
@@ -291,7 +309,10 @@ fn test_execute_script_with_dangerous_name_uppercase() {
 
     // 潜在 bug：危险名称检查是否大小写敏感？
     // 如果只检查小写，那么 "RM" 可以绕过
-    assert!(result.is_err(), "大写危险脚本名 'RM' 也应该被拒绝（大小写绕过测试）");
+    assert!(
+        result.is_err(),
+        "大写危险脚本名 'RM' 也应该被拒绝（大小写绕过测试）"
+    );
 }
 
 #[test]
@@ -301,7 +322,10 @@ fn test_execute_script_with_dangerous_name_mixed_case() {
     let req = create_test_request("script", "ShUtDoWn", json!({}));
     let result = db.execute(&req);
 
-    assert!(result.is_err(), "混合大小写危险脚本名 'ShUtDoWn' 也应该被拒绝");
+    assert!(
+        result.is_err(),
+        "混合大小写危险脚本名 'ShUtDoWn' 也应该被拒绝"
+    );
 }
 
 #[test]
@@ -331,21 +355,21 @@ fn test_execute_script_with_dangerous_name_with_prefix() {
 #[test]
 fn test_execute_script_with_special_characters() {
     let special_cases = vec![
-        ("script with spaces", false),      // 空格应该在白名单检查时被拒绝
-        ("script/with/slashes", false),      // 斜杠应该被拒绝
+        ("script with spaces", false),        // 空格应该在白名单检查时被拒绝
+        ("script/with/slashes", false),       // 斜杠应该被拒绝
         ("script\\with\\backslashes", false), // 反斜杠应该被拒绝
-        ("script.with.dots", true),          // 点号应该被允许（在白名单检查中）
-        ("script-with-dashes", true),        // 连字符应该被允许
-        ("script_with_underscores", true),   // 下划线应该被允许
-        ("script123with456numbers", true),   // 数字应该被允许
-        ("script@with@at", false),           // @ 符号应该被拒绝
-        ("script#with#hash", false),         // # 符号应该被拒绝
-        ("script!with!exclaim", false),      // ! 符号应该被拒绝
+        ("script.with.dots", true),           // 点号应该被允许（在白名单检查中）
+        ("script-with-dashes", true),         // 连字符应该被允许
+        ("script_with_underscores", true),    // 下划线应该被允许
+        ("script123with456numbers", true),    // 数字应该被允许
+        ("script@with@at", false),            // @ 符号应该被拒绝
+        ("script#with#hash", false),          // # 符号应该被拒绝
+        ("script!with!exclaim", false),       // ! 符号应该被拒绝
     ];
 
     for (name, should_succeed) in special_cases {
         let db = PksDb::open_memory().unwrap();
-            let req = create_test_request("script", name, json!({}));
+        let req = create_test_request("script", name, json!({}));
         let result = db.execute(&req);
 
         if should_succeed {
@@ -354,14 +378,23 @@ fn test_execute_script_with_special_characters() {
             if result.is_err() {
                 let err = result.unwrap_err();
                 // 应该是权限错误，不是验证错误
-                assert!(err.to_string().contains("沙箱") || err.to_string().contains("权限"),
-                        "合法脚本名 '{}' 应该通过白名单检查（失败原因应该是权限）", name);
+                assert!(
+                    err.to_string().contains("沙箱") || err.to_string().contains("权限"),
+                    "合法脚本名 '{}' 应该通过白名单检查（失败原因应该是权限）",
+                    name
+                );
             }
         } else {
-            assert!(result.is_err(), "包含特殊字符的脚本名 '{}' 应该被拒绝", name);
+            assert!(
+                result.is_err(),
+                "包含特殊字符的脚本名 '{}' 应该被拒绝",
+                name
+            );
             let err = result.unwrap_err();
-            assert!(err.to_string().contains("非法字符") || err.to_string().contains("字符"),
-                    "错误信息应该提到非法字符");
+            assert!(
+                err.to_string().contains("非法字符") || err.to_string().contains("字符"),
+                "错误信息应该提到非法字符"
+            );
         }
     }
 }
@@ -373,10 +406,15 @@ fn test_execute_script_with_unicode_characters() {
     let req = create_test_request("script", "script_脚本", json!({}));
     let result = db.execute(&req);
 
-    assert!(result.is_err(), "包含非 ASCII Unicode 字符的脚本名应该被拒绝");
+    assert!(
+        result.is_err(),
+        "包含非 ASCII Unicode 字符的脚本名应该被拒绝"
+    );
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("非法字符") || err.to_string().contains("字符"),
-            "错误信息应该提到非法字符");
+    assert!(
+        err.to_string().contains("非法字符") || err.to_string().contains("字符"),
+        "错误信息应该提到非法字符"
+    );
 }
 
 #[test]
@@ -395,7 +433,7 @@ fn test_execute_notify_valid_channels() {
 
     for channel in valid_channels {
         let db = PksDb::open_memory().unwrap();
-            let mut payload = json!({});
+        let mut payload = json!({});
         payload["message"] = json!("test message");
         payload["recipient"] = json!("test@example.com");
 
@@ -411,19 +449,19 @@ fn test_execute_notify_valid_channels() {
 #[test]
 fn test_execute_notify_invalid_channels() {
     let invalid_channels = vec![
-        "EMAIL",        // 大写
-        "Email",        // 混合大小写
-        "webhook",      // 不支持的渠道
-        "telegram",     // 不支持的渠道
-        "discord",      // 不支持的渠道
-        "",             // 空字符串
-        "sms ",         // 带空格
-        " email",       // 前导空格
+        "EMAIL",    // 大写
+        "Email",    // 混合大小写
+        "webhook",  // 不支持的渠道
+        "telegram", // 不支持的渠道
+        "discord",  // 不支持的渠道
+        "",         // 空字符串
+        "sms ",     // 带空格
+        " email",   // 前导空格
     ];
 
     for channel in invalid_channels {
         let db = PksDb::open_memory().unwrap();
-            let mut payload = json!({});
+        let mut payload = json!({});
         payload["message"] = json!("test message");
 
         let req = create_test_request("notify", channel, payload);
@@ -431,8 +469,10 @@ fn test_execute_notify_invalid_channels() {
 
         assert!(result.is_err(), "无效通知渠道 '{}' 应该被拒绝", channel);
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("不支持") || err.to_string().contains("渠道"),
-                "错误信息应该提到不支持或渠道");
+        assert!(
+            err.to_string().contains("不支持") || err.to_string().contains("渠道"),
+            "错误信息应该提到不支持或渠道"
+        );
     }
 }
 
@@ -470,8 +510,10 @@ fn test_execute_trigger_empty_name() {
 
     assert!(result.is_err(), "空触发器名应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("触发器") || err.to_string().contains("空"),
-            "错误信息应该提到触发器或空");
+    assert!(
+        err.to_string().contains("触发器") || err.to_string().contains("空"),
+        "错误信息应该提到触发器或空"
+    );
 }
 
 #[test]
@@ -488,7 +530,7 @@ fn test_action_type_case_sensitivity() {
 
     for (action_type, desc) in cases {
         let db = PksDb::open_memory().unwrap();
-            let req = create_test_request(action_type, "test_target", json!({}));
+        let req = create_test_request(action_type, "test_target", json!({}));
         let result = db.execute(&req);
 
         // ActionType::from_str 使用 to_lowercase()，所以大小写不应该影响
@@ -496,8 +538,11 @@ fn test_action_type_case_sensitivity() {
         if result.is_err() {
             let err = result.unwrap_err();
             // 错误不应该是关于 action_type 的
-            assert!(!err.to_string().contains("action_type"),
-                    "{}: action_type 大小写不应该影响解析", desc);
+            assert!(
+                !err.to_string().contains("action_type"),
+                "{}: action_type 大小写不应该影响解析",
+                desc
+            );
         }
     }
 }
@@ -531,7 +576,10 @@ fn test_missing_action_type() {
     let result = db.execute(&req);
 
     // 应该成功，因为缺失 action_type 默认为 "trigger"
-    assert!(result.is_ok(), "缺失 action_type 应该默认为 'trigger' 并执行");
+    assert!(
+        result.is_ok(),
+        "缺失 action_type 应该默认为 'trigger' 并执行"
+    );
 }
 
 #[test]
@@ -552,8 +600,10 @@ fn test_missing_target() {
 
     assert!(result.is_err(), "缺失 target 字段应该被拒绝");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("target"),
-            "错误信息应该提到 target");
+    assert!(
+        err.to_string().contains("target"),
+        "错误信息应该提到 target"
+    );
 }
 
 #[test]
@@ -585,9 +635,13 @@ fn test_webhook_ssrf_localhost() {
 
     assert!(result.is_err(), "SSRF 防护应该拒绝 localhost 地址");
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("SSRF") || err.to_string().contains("内网") ||
-            err.to_string().contains("回环") || err.to_string().contains("安全"),
-            "错误信息应该提到 SSRF/内网/回环/安全");
+    assert!(
+        err.to_string().contains("SSRF")
+            || err.to_string().contains("内网")
+            || err.to_string().contains("回环")
+            || err.to_string().contains("安全"),
+        "错误信息应该提到 SSRF/内网/回环/安全"
+    );
 }
 
 #[test]
@@ -654,10 +708,17 @@ fn test_webhook_ssrf_private_network_172_16() {
 fn test_webhook_ssrf_metadata_aws() {
     let db = PksDb::open_memory().unwrap();
 
-    let req = create_test_request("webhook", "http://169.254.169.254/latest/meta-data/", json!({}));
+    let req = create_test_request(
+        "webhook",
+        "http://169.254.169.254/latest/meta-data/",
+        json!({}),
+    );
     let result = db.execute(&req);
 
-    assert!(result.is_err(), "SSRF 防护应该拒绝 AWS 元数据服务地址 169.254.169.254");
+    assert!(
+        result.is_err(),
+        "SSRF 防护应该拒绝 AWS 元数据服务地址 169.254.169.254"
+    );
 }
 
 #[test]
@@ -701,10 +762,14 @@ fn test_webhook_ssrf_ipv6_loopback_variants() {
 
     for url in ipv6_loopback_variants {
         let db = PksDb::open_memory().unwrap();
-            let req = create_test_request("webhook", url, json!({}));
+        let req = create_test_request("webhook", url, json!({}));
         let result = db.execute(&req);
 
-        assert!(result.is_err(), "SSRF 防护应该拒绝 IPv6 回环地址变体: {}", url);
+        assert!(
+            result.is_err(),
+            "SSRF 防护应该拒绝 IPv6 回环地址变体: {}",
+            url
+        );
     }
 }
 
@@ -735,7 +800,10 @@ fn test_webhook_ssrf_ipv4_mapped_ipv6() {
     let req = create_test_request("webhook", "http://[::ffff:127.0.0.1]/admin", json!({}));
     let result = db.execute(&req);
 
-    assert!(result.is_err(), "SSRF 防护应该拒绝 IPv4 映射的 IPv6 回环地址");
+    assert!(
+        result.is_err(),
+        "SSRF 防护应该拒绝 IPv4 映射的 IPv6 回环地址"
+    );
 }
 
 #[test]
@@ -794,12 +862,17 @@ fn test_webhook_domain_with_leading_zeros() {
     if result.is_ok() {
         // 如果成功，确保不是访问了内网地址
         let resp = result.unwrap();
-        assert!(resp.data.iter().all(|row| {
-            row.get("http_status").and_then(|v| v.as_str()).map_or(true, |s| {
-                // 应该是连接失败，而不是成功的 2xx/3xx 响应
-                !s.starts_with('2') && !s.starts_with('3')
-            })
-        }), "前导零域名不应该成功连接到内网地址");
+        assert!(
+            resp.data.iter().all(|row| {
+                row.get("http_status")
+                    .and_then(|v| v.as_str())
+                    .map_or(true, |s| {
+                        // 应该是连接失败，而不是成功的 2xx/3xx 响应
+                        !s.starts_with('2') && !s.starts_with('3')
+                    })
+            }),
+            "前导零域名不应该成功连接到内网地址"
+        );
     }
 }
 
@@ -807,7 +880,11 @@ fn test_webhook_domain_with_leading_zeros() {
 fn test_webhook_url_with_credentials() {
     let db = PksDb::open_memory().unwrap();
     // URL with credentials: http://user:pass@example.com
-    let req = create_test_request("webhook", "http://user:password@example.com/admin", json!({}));
+    let req = create_test_request(
+        "webhook",
+        "http://user:password@example.com/admin",
+        json!({}),
+    );
     let result = db.execute(&req);
 
     // 凭据可能被安全检查拒绝，或者 URL 解析失败
@@ -816,9 +893,12 @@ fn test_webhook_url_with_credentials() {
     if result.is_err() {
         let err = result.unwrap_err();
         // 应该是 URL 解析错误或 SSRF 错误
-        assert!(err.to_string().contains("URL") || err.to_string().contains("解析") ||
-                err.to_string().contains("安全"),
-                "带凭据的 URL 应该解析失败或被安全检查拒绝");
+        assert!(
+            err.to_string().contains("URL")
+                || err.to_string().contains("解析")
+                || err.to_string().contains("安全"),
+            "带凭据的 URL 应该解析失败或被安全检查拒绝"
+        );
     }
 }
 
@@ -836,8 +916,10 @@ fn test_webhook_url_with_fragment() {
         let err = result.unwrap_err();
         // 如果失败，应该是 SSRF 拒绝（如果 example.com 被解析为内网）或其他可预期错误
         // 不应该因为 fragment 而解析失败
-        assert!(!err.to_string().contains("fragment") && !err.to_string().contains("#"),
-                "Fragment 不应该导致 URL 解析失败");
+        assert!(
+            !err.to_string().contains("fragment") && !err.to_string().contains("#"),
+            "Fragment 不应该导致 URL 解析失败"
+        );
     }
 }
 
@@ -857,14 +939,17 @@ fn test_webhook_malformed_url() {
 
     for url in malformed_urls {
         let db = PksDb::open_memory().unwrap();
-            let req = create_test_request("webhook", url, json!({}));
+        let req = create_test_request("webhook", url, json!({}));
         let result = db.execute(&req);
 
         assert!(result.is_err(), "畸形 URL '{}' 应该被拒绝", url);
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("URL") || err.to_string().contains("解析") ||
-                err.to_string().contains("无效"),
-                "畸形 URL 错误信息应该提到 URL/解析/无效");
+        assert!(
+            err.to_string().contains("URL")
+                || err.to_string().contains("解析")
+                || err.to_string().contains("无效"),
+            "畸形 URL 错误信息应该提到 URL/解析/无效"
+        );
     }
 }
 
@@ -877,7 +962,10 @@ fn test_webhook_url_with_at_sign_without_credentials() {
 
     // @ 符号在 target 验证中可能被拒绝（如果检查特殊字符）
     // 或者在 URL 解析中失败
-    assert!(result.is_err(), "包含 @ 但无凭据的 URL 应该被拒绝或解析失败");
+    assert!(
+        result.is_err(),
+        "包含 @ 但无凭据的 URL 应该被拒绝或解析失败"
+    );
 }
 
 #[test]
@@ -917,8 +1005,10 @@ fn test_webhook_url_with_unicode_host() {
     if result.is_err() {
         let err = result.unwrap_err();
         // 应该是 URL 解析错误或连接错误，不是 panic
-        assert!(!err.to_string().contains("panic") && !err.to_string().contains("unwrap"),
-                "Unicode 域名不应该导致 panic");
+        assert!(
+            !err.to_string().contains("panic") && !err.to_string().contains("unwrap"),
+            "Unicode 域名不应该导致 panic"
+        );
     }
 }
 
@@ -933,8 +1023,10 @@ fn test_webhook_url_with_emoji_host() {
     // 如果不支持，应该失败而不是 panic
     if result.is_err() {
         let err = result.unwrap_err();
-        assert!(!err.to_string().contains("panic") && !err.to_string().contains("unwrap"),
-                "Emoji 域名不应该导致 panic");
+        assert!(
+            !err.to_string().contains("panic") && !err.to_string().contains("unwrap"),
+            "Emoji 域名不应该导致 panic"
+        );
     }
 }
 
@@ -951,15 +1043,18 @@ fn test_script_with_leading_trailing_hyphen() {
 
     for name in cases {
         let db = PksDb::open_memory().unwrap();
-            let req = create_test_request("script", name, json!({}));
+        let req = create_test_request("script", name, json!({}));
         let result = db.execute(&req);
 
         // 白名单允许连字符，所以这些应该通过白名单检查
         // 失败应该是权限错误，不是验证错误
         if result.is_err() {
             let err = result.unwrap_err();
-            assert!(err.to_string().contains("沙箱") || err.to_string().contains("权限"),
-                    "脚本名 '{}' 连字符应该被允许，失败原因应该是权限", name);
+            assert!(
+                err.to_string().contains("沙箱") || err.to_string().contains("权限"),
+                "脚本名 '{}' 连字符应该被允许，失败原因应该是权限",
+                name
+            );
         }
     }
 }
@@ -968,23 +1063,26 @@ fn test_script_with_leading_trailing_hyphen() {
 fn test_script_with_leading_trailing_underscore() {
     let db = PksDb::open_memory().unwrap();
     let cases = vec![
-        "_script",   // 前导下划线
-        "script_",   // 尾随下划线
-        "__script",  // 多个前导下划线
-        "script__",  // 多个尾随下划线
+        "_script",    // 前导下划线
+        "script_",    // 尾随下划线
+        "__script",   // 多个前导下划线
+        "script__",   // 多个尾随下划线
         "-_-_script", // 混合
     ];
 
     for name in cases {
         let db = PksDb::open_memory().unwrap();
-            let req = create_test_request("script", name, json!({}));
+        let req = create_test_request("script", name, json!({}));
         let result = db.execute(&req);
 
         // 白名单允许下划线，所以这些应该通过白名单检查
         if result.is_err() {
             let err = result.unwrap_err();
-            assert!(err.to_string().contains("沙箱") || err.to_string().contains("权限"),
-                    "脚本名 '{}' 下划线应该被允许，失败原因应该是权限", name);
+            assert!(
+                err.to_string().contains("沙箱") || err.to_string().contains("权限"),
+                "脚本名 '{}' 下划线应该被允许，失败原因应该是权限",
+                name
+            );
         }
     }
 }
@@ -993,15 +1091,15 @@ fn test_script_with_leading_trailing_underscore() {
 fn test_script_with_only_special_chars() {
     let db = PksDb::open_memory().unwrap();
     let cases = vec![
-        "---",      // 只有连字符
-        "___",      // 只有下划线
-        "-_-",      // 混合
-        "123",      // 只有数字
+        "---", // 只有连字符
+        "___", // 只有下划线
+        "-_-", // 混合
+        "123", // 只有数字
     ];
 
     for name in cases {
         let db = PksDb::open_memory().unwrap();
-            let req = create_test_request("script", name, json!({}));
+        let req = create_test_request("script", name, json!({}));
         let result = db.execute(&req);
 
         // 这些应该通过白名单检查（都是合法字符）
@@ -1009,8 +1107,11 @@ fn test_script_with_only_special_chars() {
         if result.is_err() {
             let err = result.unwrap_err();
             // 不应该报告非法字符
-            assert!(!err.to_string().contains("非法字符"),
-                    "脚本名 '{}' 只有合法字符，不应该报告非法字符", name);
+            assert!(
+                !err.to_string().contains("非法字符"),
+                "脚本名 '{}' 只有合法字符，不应该报告非法字符",
+                name
+            );
         }
     }
 }
@@ -1027,8 +1128,10 @@ fn test_trigger_very_long_name() {
     // 这个测试确保没有缓冲区溢出或 panic
     if result.is_err() {
         let err = result.unwrap_err();
-        assert!(!err.to_string().contains("panic") && !err.to_string().contains("overflow"),
-                "超长触发器名不应该导致 panic 或溢出");
+        assert!(
+            !err.to_string().contains("panic") && !err.to_string().contains("overflow"),
+            "超长触发器名不应该导致 panic 或溢出"
+        );
     }
 }
 
@@ -1046,7 +1149,10 @@ fn test_notify_with_very_long_message() {
     // 超大 payload 应该成功或因资源限制失败，不应该 panic
     if result.is_err() {
         let err = result.unwrap_err();
-        assert!(!err.to_string().contains("panic"), "超大消息不应该导致 panic");
+        assert!(
+            !err.to_string().contains("panic"),
+            "超大消息不应该导致 panic"
+        );
     }
 }
 
@@ -1061,7 +1167,10 @@ fn test_webhook_with_huge_payload() {
     // 超大 payload 应该成功（序列化后发送）或因资源限制失败，不应该 panic
     if result.is_err() {
         let err = result.unwrap_err();
-        assert!(!err.to_string().contains("panic"), "超大 webhook payload 不应该导致 panic");
+        assert!(
+            !err.to_string().contains("panic"),
+            "超大 webhook payload 不应该导致 panic"
+        );
     }
 }
 
@@ -1080,8 +1189,10 @@ fn test_payload_with_deep_nesting() {
     // 深度嵌套应该成功或因栈限制失败，不应该无限递归导致栈溢出
     if result.is_err() {
         let err = result.unwrap_err();
-        assert!(!err.to_string().contains("stack overflow"),
-                "深度嵌套不应该导致栈溢出");
+        assert!(
+            !err.to_string().contains("stack overflow"),
+            "深度嵌套不应该导致栈溢出"
+        );
     }
 }
 
@@ -1099,7 +1210,9 @@ fn test_webhook_with_invalid_utf8_in_payload() {
     // 这个测试主要是确保序列化不会 panic
     if result.is_err() {
         let err = result.unwrap_err();
-        assert!(!err.to_string().contains("panic"),
-                "包含特殊字节的 payload 不应该导致 panic");
+        assert!(
+            !err.to_string().contains("panic"),
+            "包含特殊字节的 payload 不应该导致 panic"
+        );
     }
 }

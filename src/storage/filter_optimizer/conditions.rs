@@ -2,7 +2,6 @@
 //!
 //! 包含 FilterCondition 枚举和 FilterGroup 条件组。
 
-
 use serde::{Deserialize, Serialize};
 
 use crate::storage::columnar_store::ColumnValue;

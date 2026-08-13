@@ -1,8 +1,11 @@
 /// GraphRAG 模块单元测试
-
 use std::collections::{HashMap, HashSet};
 
-use crate::storage::graph_rag::{EntityExtractor, Community, detect_communities, RerankConfig, graph_rerank, GraphRagResult, ScoreBreakdown, GraphRagEngine, RippleConfig, build_graph_rag_search_response, build_communities_response};
+use crate::storage::graph_rag::{
+    Community, EntityExtractor, GraphRagEngine, GraphRagResult, RerankConfig, RippleConfig,
+    ScoreBreakdown, build_communities_response, build_graph_rag_search_response,
+    detect_communities, graph_rerank,
+};
 use crate::storage::kg_reasoner::{KnowledgeGraph, Triple};
 
 #[test]
@@ -11,7 +14,10 @@ fn test_entity_extractor_basic() {
     let triples = extractor.extract("machine learning uses neural networks", None);
     assert!(!triples.is_empty(), "should extract some triples");
 
-    let co_occurs: Vec<_> = triples.iter().filter(|t| t.predicate == "co_occurs_with").collect();
+    let co_occurs: Vec<_> = triples
+        .iter()
+        .filter(|t| t.predicate == "co_occurs_with")
+        .collect();
     assert!(!co_occurs.is_empty(), "should have co-occurrence triples");
 }
 
@@ -36,7 +42,10 @@ fn test_entity_extractor_batch() {
     let triples = extractor.extract_batch(&docs);
     assert!(!triples.is_empty());
 
-    let doc1_triples: Vec<_> = triples.iter().filter(|t| t.source_doc_id == Some(1)).collect();
+    let doc1_triples: Vec<_> = triples
+        .iter()
+        .filter(|t| t.source_doc_id == Some(1))
+        .collect();
     assert!(!doc1_triples.is_empty());
 }
 
@@ -100,7 +109,11 @@ fn test_community_detection_basic() {
 
     let communities = detect_communities(&kg);
     assert!(!communities.is_empty(), "should detect communities");
-    assert!(communities.len() >= 2, "should have at least 2 communities, got {}", communities.len());
+    assert!(
+        communities.len() >= 2,
+        "should have at least 2 communities, got {}",
+        communities.len()
+    );
 }
 
 #[test]
@@ -110,7 +123,10 @@ fn test_community_detection_single() {
 
     let communities = detect_communities(&kg);
     assert!(!communities.is_empty());
-    assert_eq!(communities.iter().map(|c| c.members.len()).sum::<usize>(), 2);
+    assert_eq!(
+        communities.iter().map(|c| c.members.len()).sum::<usize>(),
+        2
+    );
 }
 
 #[test]
@@ -140,8 +156,10 @@ fn test_graph_rerank() {
     kg.add_triple(Triple::new("rust", "has", "ownership"));
 
     let communities = vec![Community {
-        id: 0, members: vec!["rust".into(), "language".into(), "ownership".into()],
-        modularity: 0.5, summary_entity: "rust".into(),
+        id: 0,
+        members: vec!["rust".into(), "language".into(), "ownership".into()],
+        modularity: 0.5,
+        summary_entity: "rust".into(),
     }];
 
     let mut doc_entity_map = HashMap::new();
@@ -149,11 +167,31 @@ fn test_graph_rerank() {
     doc_entity_map.insert(2u64, vec!["python".into()]);
 
     let results = vec![(1u64, 1.0), (2u64, 0.9)];
-    let reranked = graph_rerank(&results, &kg, &communities, &["rust".to_string()], &doc_entity_map, &RerankConfig::default());
+    let reranked = graph_rerank(
+        &results,
+        &kg,
+        &communities,
+        &["rust".to_string()],
+        &doc_entity_map,
+        &RerankConfig::default(),
+    );
 
-    let doc1_score = reranked.iter().find(|(id, _)| *id == 1).map(|&(_, s)| s).unwrap_or(0.0);
-    let doc2_score = reranked.iter().find(|(id, _)| *id == 2).map(|&(_, s)| s).unwrap_or(0.0);
-    assert!(doc1_score > doc2_score, "doc 1 should be boosted: {} vs {}", doc1_score, doc2_score);
+    let doc1_score = reranked
+        .iter()
+        .find(|(id, _)| *id == 1)
+        .map(|&(_, s)| s)
+        .unwrap_or(0.0);
+    let doc2_score = reranked
+        .iter()
+        .find(|(id, _)| *id == 2)
+        .map(|&(_, s)| s)
+        .unwrap_or(0.0);
+    assert!(
+        doc1_score > doc2_score,
+        "doc 1 should be boosted: {} vs {}",
+        doc1_score,
+        doc2_score
+    );
 }
 
 #[test]
@@ -166,14 +204,22 @@ fn test_graph_rag_engine_insert_and_search() {
     engine.insert_doc(5, "deep learning is part of machine learning");
 
     assert!(engine.doc_count() >= 5);
-    assert!(engine.kg_stats().num_triples > 0, "should have extracted triples");
+    assert!(
+        engine.kg_stats().num_triples > 0,
+        "should have extracted triples"
+    );
 
-    let results = engine.search("machine learning neural networks", 3).unwrap();
+    let results = engine
+        .search("machine learning neural networks", 3)
+        .unwrap();
     assert!(!results.is_empty(), "should return results");
 
     let found_ids: Vec<u64> = results.iter().map(|r| r.doc_id).collect();
-    assert!(found_ids.contains(&1) || found_ids.contains(&4) || found_ids.contains(&5),
-        "relevant docs should be in results: {:?}", found_ids);
+    assert!(
+        found_ids.contains(&1) || found_ids.contains(&4) || found_ids.contains(&5),
+        "relevant docs should be in results: {:?}",
+        found_ids
+    );
 }
 
 #[test]
@@ -214,17 +260,27 @@ fn test_graph_rag_result_score_breakdown() {
 #[test]
 fn test_build_responses() {
     let result = GraphRagResult {
-        doc_id: 1, score: 0.95,
+        doc_id: 1,
+        score: 0.95,
         entities: vec!["rust".into(), "language".into()],
         communities: vec![0],
-        score_breakdown: ScoreBreakdown { rrf_score: 0.8, graph_boost: 0.15, ripple_boost: 0.0 },
+        score_breakdown: ScoreBreakdown {
+            rrf_score: 0.8,
+            graph_boost: 0.15,
+            ripple_boost: 0.0,
+        },
     };
 
     let resp = build_graph_rag_search_response(&[result]);
     assert_eq!(resp["action"], "graph_rag_search");
     assert_eq!(resp["count"], 1);
 
-    let comm = Community { id: 0, members: vec!["rust".into()], modularity: 0.5, summary_entity: "rust".into() };
+    let comm = Community {
+        id: 0,
+        members: vec!["rust".into()],
+        modularity: 0.5,
+        summary_entity: "rust".into(),
+    };
     let comm_resp = build_communities_response(&[comm]);
     assert_eq!(comm_resp["action"], "graph_rag_communities");
     assert_eq!(comm_resp["count"], 1);
@@ -236,7 +292,13 @@ fn test_ripple_search_api() {
     engine.insert_doc(1, "alpha connects to beta");
     engine.insert_doc(2, "beta connects to gamma");
 
-    let ripple = engine.ripple_search(&["alpha".to_string()], &RippleConfig { max_hops: 3, ..Default::default() });
+    let ripple = engine.ripple_search(
+        &["alpha".to_string()],
+        &RippleConfig {
+            max_hops: 3,
+            ..Default::default()
+        },
+    );
     assert!(!ripple.is_empty());
 }
 

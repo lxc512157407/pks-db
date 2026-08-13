@@ -3,7 +3,7 @@
 //! 运行：cargo run --release --features gpu,manual-bench --bin stage_timer
 use std::time::Instant;
 
-use pks_db::storage::columnar_store::block::{ColumnBlock, BLOCK_SIZE};
+use pks_db::storage::columnar_store::block::{BLOCK_SIZE, ColumnBlock};
 use pks_db::storage::columnar_store::table::{ColumnDef, ColumnarSchema, ColumnarTable};
 use pks_db::storage::columnar_store::types::{ColumnType, ColumnValue};
 
@@ -26,18 +26,30 @@ fn main() {
 
     // 25 列混合类型
     let real_cols: Vec<(&str, ColumnType)> = vec![
-        ("id", ColumnType::I64), ("user_id", ColumnType::I64),
-        ("amount", ColumnType::F64), ("price", ColumnType::F64),
-        ("status", ColumnType::I32), ("category", ColumnType::Str),
-        ("name", ColumnType::Str), ("ts", ColumnType::Timestamp),
-        ("duration", ColumnType::I64), ("count", ColumnType::I32),
-        ("rate", ColumnType::F32), ("score", ColumnType::F64),
-        ("tag", ColumnType::Str), ("region", ColumnType::Str),
-        ("flag", ColumnType::I64), ("volume", ColumnType::I64),
-        ("weight", ColumnType::F64), ("latitude", ColumnType::F64),
-        ("longitude", ColumnType::F64), ("version", ColumnType::I32),
-        ("priority", ColumnType::I32), ("amount2", ColumnType::F64),
-        ("city", ColumnType::Str), ("device", ColumnType::Str),
+        ("id", ColumnType::I64),
+        ("user_id", ColumnType::I64),
+        ("amount", ColumnType::F64),
+        ("price", ColumnType::F64),
+        ("status", ColumnType::I32),
+        ("category", ColumnType::Str),
+        ("name", ColumnType::Str),
+        ("ts", ColumnType::Timestamp),
+        ("duration", ColumnType::I64),
+        ("count", ColumnType::I32),
+        ("rate", ColumnType::F32),
+        ("score", ColumnType::F64),
+        ("tag", ColumnType::Str),
+        ("region", ColumnType::Str),
+        ("flag", ColumnType::I64),
+        ("volume", ColumnType::I64),
+        ("weight", ColumnType::F64),
+        ("latitude", ColumnType::F64),
+        ("longitude", ColumnType::F64),
+        ("version", ColumnType::I32),
+        ("priority", ColumnType::I32),
+        ("amount2", ColumnType::F64),
+        ("city", ColumnType::Str),
+        ("device", ColumnType::Str),
         ("seq", ColumnType::I64),
     ];
     let schema = make_schema("stage", &real_cols);
@@ -46,33 +58,35 @@ fn main() {
     // 预生成行数据
     let gen_start = Instant::now();
     let rows: Vec<Vec<ColumnValue>> = (0..n)
-        .map(|i| vec![
-            ColumnValue::I64(i as i64),
-            ColumnValue::I64((i as i64).wrapping_mul(3)),
-            ColumnValue::F64(i as f64 * 1.1),
-            ColumnValue::F64(i as f64 * 2.2),
-            ColumnValue::I32((i % 1000) as i32),
-            ColumnValue::Str(format!("cat_{}", i % 50)),
-            ColumnValue::Str(format!("name_{}", i)),
-            ColumnValue::Timestamp(i as i64 * 1000),
-            ColumnValue::I64((i % 3600) as i64),
-            ColumnValue::I32((i % 100) as i32),
-            ColumnValue::F32(i as f32 * 0.1),
-            ColumnValue::F64(i as f64 * 0.5),
-            ColumnValue::Str(format!("tag_{}", i % 20)),
-            ColumnValue::Str(format!("region_{}", i % 10)),
-            ColumnValue::I64((i % 2) as i64),
-            ColumnValue::I64(i as i64 * 100),
-            ColumnValue::F64(i as f64 * 0.01),
-            ColumnValue::F64(39.0 + (i % 10) as f64),
-            ColumnValue::F64(116.0 + (i % 10) as f64),
-            ColumnValue::I32((i % 5) as i32),
-            ColumnValue::I32((i % 3) as i32),
-            ColumnValue::F64(i as f64 * 3.3),
-            ColumnValue::Str(format!("city_{}", i % 100)),
-            ColumnValue::Str(format!("dev_{}", i % 30)),
-            ColumnValue::I64(i as i64),
-        ])
+        .map(|i| {
+            vec![
+                ColumnValue::I64(i as i64),
+                ColumnValue::I64((i as i64).wrapping_mul(3)),
+                ColumnValue::F64(i as f64 * 1.1),
+                ColumnValue::F64(i as f64 * 2.2),
+                ColumnValue::I32((i % 1000) as i32),
+                ColumnValue::Str(format!("cat_{}", i % 50)),
+                ColumnValue::Str(format!("name_{}", i)),
+                ColumnValue::Timestamp(i as i64 * 1000),
+                ColumnValue::I64((i % 3600) as i64),
+                ColumnValue::I32((i % 100) as i32),
+                ColumnValue::F32(i as f32 * 0.1),
+                ColumnValue::F64(i as f64 * 0.5),
+                ColumnValue::Str(format!("tag_{}", i % 20)),
+                ColumnValue::Str(format!("region_{}", i % 10)),
+                ColumnValue::I64((i % 2) as i64),
+                ColumnValue::I64(i as i64 * 100),
+                ColumnValue::F64(i as f64 * 0.01),
+                ColumnValue::F64(39.0 + (i % 10) as f64),
+                ColumnValue::F64(116.0 + (i % 10) as f64),
+                ColumnValue::I32((i % 5) as i32),
+                ColumnValue::I32((i % 3) as i32),
+                ColumnValue::F64(i as f64 * 3.3),
+                ColumnValue::Str(format!("city_{}", i % 100)),
+                ColumnValue::Str(format!("dev_{}", i % 30)),
+                ColumnValue::I64(i as i64),
+            ]
+        })
         .collect();
     let gen_ms = gen_start.elapsed().as_millis();
     println!("数据生成: {}ms ({}行×{}列)", gen_ms, n, n_cols);
@@ -119,11 +133,26 @@ fn main() {
     let total_ms = total_us as f64 / 1000.0;
 
     println!("\n=== 分阶段耗时 (25列×200k行) ===");
-    println!("阶段1 按列提取(clone):   {:>8.1}ms  ({:>5.1}%)", t1_us as f64 / 1000.0, t1_us as f64 / total_us as f64 * 100.0);
-    println!("阶段2 from_values:       {:>8.1}ms  ({:>5.1}%)", t2_us as f64 / 1000.0, t2_us as f64 / total_us as f64 * 100.0);
-    println!("阶段3 zone_map+encode:   {:>8.1}ms  ({:>5.1}%)", t3_us as f64 / 1000.0, t3_us as f64 / total_us as f64 * 100.0);
+    println!(
+        "阶段1 按列提取(clone):   {:>8.1}ms  ({:>5.1}%)",
+        t1_us as f64 / 1000.0,
+        t1_us as f64 / total_us as f64 * 100.0
+    );
+    println!(
+        "阶段2 from_values:       {:>8.1}ms  ({:>5.1}%)",
+        t2_us as f64 / 1000.0,
+        t2_us as f64 / total_us as f64 * 100.0
+    );
+    println!(
+        "阶段3 zone_map+encode:   {:>8.1}ms  ({:>5.1}%)",
+        t3_us as f64 / 1000.0,
+        t3_us as f64 / total_us as f64 * 100.0
+    );
     println!("总计:                    {:>8.1}ms", total_ms);
-    println!("吞吐:                    {:>8.0} rows/s", n as f64 / total_ms * 1000.0);
+    println!(
+        "吞吐:                    {:>8.0} rows/s",
+        n as f64 / total_ms * 1000.0
+    );
 
     // ── 对比：整体 insert_batch_compact ──
     let t_full = Instant::now();
@@ -144,5 +173,9 @@ fn main() {
         .collect();
     let str_us = t_str.elapsed().as_micros();
     println!("\n=== 单列 Str clone 成本 ===");
-    println!("1列Str clone: {:.1}ms (×12 Str列 ≈ {:.1}ms)", str_us as f64 / 1000.0, str_us as f64 / 1000.0 * 12.0);
+    println!(
+        "1列Str clone: {:.1}ms (×12 Str列 ≈ {:.1}ms)",
+        str_us as f64 / 1000.0,
+        str_us as f64 / 1000.0 * 12.0
+    );
 }

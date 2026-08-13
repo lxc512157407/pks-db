@@ -63,10 +63,7 @@ pub fn extract_pitr_version(stmt: &Statement) -> Option<(String, u64)> {
 
 /// 从单个 TableFactor 提取 PITR version（table 名 + LSN）。
 fn table_factor_pitr(tf: &TableFactor) -> Option<(String, u64)> {
-    let TableFactor::Table {
-        name, version, ..
-    } = tf
-    else {
+    let TableFactor::Table { name, version, .. } = tf else {
         return None;
     };
     let tv = version.as_ref()?;

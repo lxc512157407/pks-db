@@ -40,7 +40,10 @@ fn local_file_multi_block_roundtrip() {
     for (idx, h) in &handles {
         let b = p.read_block("orders", *idx, h).unwrap().unwrap();
         assert_eq!(b.block_idx, *idx);
-        assert_eq!(b.keys, (0..5).map(|i| *idx as i64 * 100 + i).collect::<Vec<_>>());
+        assert_eq!(
+            b.keys,
+            (0..5).map(|i| *idx as i64 * 100 + i).collect::<Vec<_>>()
+        );
     }
     // 删中间块
     let empty: Vec<u8> = Vec::new();
@@ -82,5 +85,8 @@ fn local_file_table_isolation_end_to_end() {
     let h_b: Vec<u8> = "table_b/7.blk".bytes().collect();
     assert!(p.read_block("table_b", 7, &h_b).unwrap().is_none());
     // table_a 正常
-    assert_eq!(p.read_block("table_a", 7, &h).unwrap().unwrap().block_idx, 7);
+    assert_eq!(
+        p.read_block("table_a", 7, &h).unwrap().unwrap().block_idx,
+        7
+    );
 }

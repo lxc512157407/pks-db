@@ -34,11 +34,7 @@ pub trait WalReplicationHook: Send + Sync {
     /// 处理一批已 fsync 的 WalEntries
     ///
     /// `ack_level` 决定是否阻塞等待 majority ACK。
-    fn on_batch_flushed(
-        &self,
-        entries: &[WalEntry],
-        ack_level: AckLevel,
-    ) -> PksResult<()>;
+    fn on_batch_flushed(&self, entries: &[WalEntry], ack_level: AckLevel) -> PksResult<()>;
 
     /// 当前节点是否是 Leader（P1-4 接入 LeaderRedirect 使用）
     ///
@@ -111,10 +107,7 @@ impl RaftReplicationHook {
     }
 
     /// D9: 注入 CDC 事件回调（每次批次复制成功后调用，供 cdc_manager fan-out）
-    pub fn with_cdc_callback(
-        mut self,
-        cb: Arc<dyn Fn(&[WalEntry]) + Send + Sync>,
-    ) -> Self {
+    pub fn with_cdc_callback(mut self, cb: Arc<dyn Fn(&[WalEntry]) + Send + Sync>) -> Self {
         self.cdc_cb = Some(cb);
         self
     }
@@ -197,11 +190,7 @@ impl RaftReplicationHook {
 }
 
 impl WalReplicationHook for RaftReplicationHook {
-    fn on_batch_flushed(
-        &self,
-        entries: &[WalEntry],
-        ack_level: AckLevel,
-    ) -> PksResult<()> {
+    fn on_batch_flushed(&self, entries: &[WalEntry], ack_level: AckLevel) -> PksResult<()> {
         if entries.is_empty() {
             return Ok(());
         }
@@ -223,8 +212,7 @@ impl WalReplicationHook for RaftReplicationHook {
         let effective_ack = self.resolve_ack_level(&replicatable, ack_level);
 
         // C3: Multi-Raft 分发 — 按 shard 分组，各自转发到对应 coordinator
-        if let (Some(shard_map), Some(router)) = (&self.shard_coordinators, &self.shard_router)
-        {
+        if let (Some(shard_map), Some(router)) = (&self.shard_coordinators, &self.shard_router) {
             // D9: 批次复制前触发 CDC fan-out（Multi-Raft 路径）——先于消费 replicatable
             if let Some(ref cdc_cb) = self.cdc_cb {
                 cdc_cb(&replicatable);
@@ -241,9 +229,7 @@ impl WalReplicationHook for RaftReplicationHook {
 
             // 每个 shard 独立 replicate（不同 shard 的写入走不同 Raft 日志，互不阻塞）
             for (shard_id, shard_entries) in by_shard {
-                let coordinator = shard_map
-                    .get(&shard_id)
-                    .unwrap_or(&self.coordinator);
+                let coordinator = shard_map.get(&shard_id).unwrap_or(&self.coordinator);
                 coordinator.replicate_batch(shard_entries, effective_ack)?;
                 // D3: 复制成功后记录 shard 写入热度
                 if let Some(ref cb) = self.shard_write_cb {
@@ -282,11 +268,7 @@ impl WalReplicationHook for RaftReplicationHook {
 pub struct NoopReplicationHook;
 
 impl WalReplicationHook for NoopReplicationHook {
-    fn on_batch_flushed(
-        &self,
-        _entries: &[WalEntry],
-        _ack_level: AckLevel,
-    ) -> PksResult<()> {
+    fn on_batch_flushed(&self, _entries: &[WalEntry], _ack_level: AckLevel) -> PksResult<()> {
         Ok(())
     }
 }
@@ -347,11 +329,7 @@ impl ReplicatedWal {
         // Hook 只负责将 batch 转发给 Raft 层
         self.hook
             .on_batch_flushed(&[entry], self.default_ack_level)
-            .map_err(|e| {
-                std::io::Error::other(
-                    format!("Raft 复制失败: {}", e),
-                )
-            })?;
+            .map_err(|e| std::io::Error::other(format!("Raft 复制失败: {}", e)))?;
 
         Ok(lsn)
     }
@@ -362,9 +340,7 @@ impl ReplicatedWal {
     pub fn write_async(&self, entry: WalEntry) -> std::io::Result<u64> {
         let lsn = self.wal.write_async(entry.clone())?;
         // 异步复制：不等待 ACK
-        let _ = self
-            .hook
-            .on_batch_flushed(&[entry], AckLevel::LeaderOnly);
+        let _ = self.hook.on_batch_flushed(&[entry], AckLevel::LeaderOnly);
         Ok(lsn)
     }
 
@@ -405,7 +381,7 @@ mod tests {
     use crate::distributed::transport::PassthroughTransport;
     use crate::distributed::types::ClusterConfig;
     use crate::storage::pks_backend::StorageBackend;
-    use crate::storage::wal::{WalLsn, TxnId, WalOpType};
+    use crate::storage::wal::{TxnId, WalLsn, WalOpType};
 
     // Mock storage（与 replication.rs 中相同）
     struct MockStorage;
@@ -517,24 +493,50 @@ mod tests {
     #[test]
     fn noop_hook_passthrough() {
         let hook = NoopReplicationHook;
-        let entry = WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".into(), 1, vec![]);
+        let entry = WalEntry::new(
+            WalLsn(1),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "test".into(),
+            1,
+            vec![],
+        );
         hook.on_batch_flushed(&[entry], AckLevel::Majority).unwrap();
     }
 
     #[test]
     fn raft_hook_single_node() {
         let config = ClusterConfig::single_node();
-        let transport = Arc::new(PassthroughTransport) as Arc<dyn super::super::transport::ReplicationTransport>;
+        let transport = Arc::new(PassthroughTransport)
+            as Arc<dyn super::super::transport::ReplicationTransport>;
         let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
-        let sm = Arc::new(PksDbStateMachine::new(storage)) as Arc<dyn super::super::state_machine::RaftStateMachine>;
+        let sm = Arc::new(PksDbStateMachine::new(storage))
+            as Arc<dyn super::super::state_machine::RaftStateMachine>;
         let hlc = Arc::new(HlcClock::new(super::super::types::NodeId::new(1)));
 
         let coord = Arc::new(ReplicationCoordinator::new(config, transport, sm, hlc));
         let hook = RaftReplicationHook::new(coord);
 
         let entries = vec![
-            WalEntry::new(WalLsn(1), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 1, vec![1]),
-            WalEntry::new(WalLsn(2), TxnId(0), WalLsn(0),  WalOpType::Insert, "users".into(), 2, vec![2]),
+            WalEntry::new(
+                WalLsn(1),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "users".into(),
+                1,
+                vec![1],
+            ),
+            WalEntry::new(
+                WalLsn(2),
+                TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "users".into(),
+                2,
+                vec![2],
+            ),
         ];
 
         // 单节点模式：hook 应该成功转发到 coordinator（passthrough）
@@ -544,16 +546,27 @@ mod tests {
     #[test]
     fn raft_hook_filters_checkpoint() {
         let config = ClusterConfig::single_node();
-        let transport = Arc::new(PassthroughTransport) as Arc<dyn super::super::transport::ReplicationTransport>;
+        let transport = Arc::new(PassthroughTransport)
+            as Arc<dyn super::super::transport::ReplicationTransport>;
         let storage: Arc<dyn StorageBackend> = Arc::new(MockStorage);
-        let sm = Arc::new(PksDbStateMachine::new(storage)) as Arc<dyn super::super::state_machine::RaftStateMachine>;
+        let sm = Arc::new(PksDbStateMachine::new(storage))
+            as Arc<dyn super::super::state_machine::RaftStateMachine>;
         let hlc = Arc::new(HlcClock::new(super::super::types::NodeId::new(1)));
 
         let coord = Arc::new(ReplicationCoordinator::new(config, transport, sm, hlc));
         let hook = RaftReplicationHook::new(coord);
 
         // Checkpoint 信号应被过滤
-        let checkpoint = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Checkpoint, String::new(), 0, Vec::new());
-        hook.on_batch_flushed(&[checkpoint], AckLevel::Majority).unwrap();
+        let checkpoint = WalEntry::new(
+            WalLsn(0),
+            TxnId(0),
+            WalLsn(0),
+            WalOpType::Checkpoint,
+            String::new(),
+            0,
+            Vec::new(),
+        );
+        hook.on_batch_flushed(&[checkpoint], AckLevel::Majority)
+            .unwrap();
     }
 }

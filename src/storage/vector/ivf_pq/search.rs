@@ -119,7 +119,8 @@ impl IvfPqIndex {
             // 🟡-1 审计（已修复）：cluster_radius 原计算但未用于剪枝。
             // 三角不等式：对簇内任意向量 v，`dist(q,v) >= q_to_centroid - radius`。
             // 若该下界已超过当前 top-k 最差距离 ×1.1，则整簇不可能贡献候选，提前跳过。
-            if top_k_worst_first.len() == k && *q_to_centroid - radius > top_k_worst_first[0] * 1.1 {
+            if top_k_worst_first.len() == k && *q_to_centroid - radius > top_k_worst_first[0] * 1.1
+            {
                 continue;
             }
 

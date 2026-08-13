@@ -348,10 +348,10 @@ fn zone_map_debug_truncates_long_string() {
 // ============================================================
 
 #[rstest]
-#[case(10, 100, 50, true)]   // 范围内
-#[case(10, 100, 10, true)]   // 最小值
-#[case(10, 100, 100, true)]  // 最大值
-#[case(10, 100, 5, false)]   // 低于范围
+#[case(10, 100, 50, true)] // 范围内
+#[case(10, 100, 10, true)] // 最小值
+#[case(10, 100, 100, true)] // 最大值
+#[case(10, 100, 5, false)] // 低于范围
 #[case(10, 100, 200, false)] // 高于范围
 fn may_contain_int_parameterized(
     #[case] min: i64,
@@ -367,10 +367,10 @@ fn may_contain_int_parameterized(
 }
 
 #[rstest]
-#[case(10, 100, 0, 200, true)]    // 完全重叠
-#[case(10, 100, 50, 150, true)]   // 部分重叠
+#[case(10, 100, 0, 200, true)] // 完全重叠
+#[case(10, 100, 50, 150, true)] // 部分重叠
 #[case(10, 100, 200, 300, false)] // 无重叠
-#[case(10, 100, 100, 200, true)]  // 边界接触
+#[case(10, 100, 100, 200, true)] // 边界接触
 fn overlaps_range_int_parameterized(
     #[case] min: i64,
     #[case] max: i64,

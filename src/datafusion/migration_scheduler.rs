@@ -592,7 +592,9 @@ async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) -> PksResult<
 /// **不要用于新代码**：字节求和易碰撞（"ab"=="ba"）。新写入一律用 `stable_str_key`（SipHash）。
 /// 此函数保留是为了删除旧数据残留的 key（`delete_schedule` 先尝试新 key，失败回退此函数）。
 /// 待确认所有部署的 SYS_MIGRATION_SCHEDULES 已迁移到新 key 后，可删除此函数及其调用。
-#[deprecated(note = "use stable_str_key for new keys; retained only for legacy data compat in delete_schedule")]
+#[deprecated(
+    note = "use stable_str_key for new keys; retained only for legacy data compat in delete_schedule"
+)]
 fn hash_key(s: &str) -> i64 {
     s.bytes()
         .map(|b| b as i64)

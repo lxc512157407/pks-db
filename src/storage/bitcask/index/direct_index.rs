@@ -61,11 +61,7 @@ impl DirectIndex {
             return None;
         }
         let off = cur[idx].load(Ordering::Acquire);
-        if off == DIRECT_EMPTY {
-            None
-        } else {
-            Some(off)
-        }
+        if off == DIRECT_EMPTY { None } else { Some(off) }
     }
 
     /// 追加插入：key 由内部自增分配，返回分配的 key

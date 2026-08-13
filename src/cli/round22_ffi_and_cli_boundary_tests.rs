@@ -7,8 +7,10 @@
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA 三段式，精确断言
 
-use crate::ffi::{pks_db_open, pks_db_execute, pks_db_create_table, pks_db_close, pks_db_result_len};
 use crate::cli::{self, CliError};
+use crate::ffi::{
+    pks_db_close, pks_db_create_table, pks_db_execute, pks_db_open, pks_db_result_len,
+};
 use std::ptr;
 
 // ============================================================================

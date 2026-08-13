@@ -11,8 +11,8 @@
 //! - 重复删除、重复插入
 //! - 不存在键的操作
 
-use crate::storage::pax_backend::core::PaxCore;
 use crate::storage::core::StorageCore;
+use crate::storage::pax_backend::core::PaxCore;
 
 /// 创建测试用的 PaxCore
 fn create_test_core() -> PaxCore {
@@ -50,11 +50,19 @@ fn bug_19_802_empty_key() {
     let result = core.put_raw(key, value);
     // BATCH12-🔴-1 修复：原断言 `result.is_ok() || result.is_err()` 恒真，不验证任何行为。
     // 空键是否可写取决于 PksEngine 契约，此处明确断言：应成功（允许空键作为合法值）。
-    assert!(result.is_ok(), "Empty key put should succeed, got: {:?}", result);
+    assert!(
+        result.is_ok(),
+        "Empty key put should succeed, got: {:?}",
+        result
+    );
 
     // Get empty key
     let get_result = core.get_raw(key);
-    assert!(get_result.is_ok(), "Empty key get should succeed, got: {:?}", get_result);
+    assert!(
+        get_result.is_ok(),
+        "Empty key get should succeed, got: {:?}",
+        get_result
+    );
 
     if let Ok(Some(retrieved)) = get_result {
         assert_eq!(retrieved, value.to_vec());
@@ -91,11 +99,19 @@ fn bug_19_804_both_empty() {
     // Put with both empty
     let put_result = core.put_raw(key, value);
     // BATCH12-🔴-1 修复：空键+空值应成功写入，断言明确语义。
-    assert!(put_result.is_ok(), "Empty key+value put should succeed, got: {:?}", put_result);
+    assert!(
+        put_result.is_ok(),
+        "Empty key+value put should succeed, got: {:?}",
+        put_result
+    );
 
     // Get
     let get_result = core.get_raw(key);
-    assert!(get_result.is_ok(), "Empty key get should succeed, got: {:?}", get_result);
+    assert!(
+        get_result.is_ok(),
+        "Empty key get should succeed, got: {:?}",
+        get_result
+    );
 }
 
 #[test]
@@ -110,11 +126,19 @@ fn bug_19_805_very_large_key() {
     // Put with large key
     let result = core.put_raw(&key, value);
     // BATCH12-🔴-1 修复：超大键（10000 字节）应成功写入。
-    assert!(result.is_ok(), "Large key put should succeed, got: {:?}", result);
+    assert!(
+        result.is_ok(),
+        "Large key put should succeed, got: {:?}",
+        result
+    );
 
     // Get large key
     let get_result = core.get_raw(&key);
-    assert!(get_result.is_ok(), "Large key get should succeed, got: {:?}", get_result);
+    assert!(
+        get_result.is_ok(),
+        "Large key get should succeed, got: {:?}",
+        get_result
+    );
 
     if let Ok(Some(retrieved)) = get_result {
         assert_eq!(retrieved, value.to_vec());
@@ -151,11 +175,19 @@ fn bug_19_807_both_very_large() {
     // Put with both large
     let result = core.put_raw(&key, &value);
     // BATCH12-🔴-1 修复：超大键值对（10KB+10KB）应成功写入。
-    assert!(result.is_ok(), "Large key+value put should succeed, got: {:?}", result);
+    assert!(
+        result.is_ok(),
+        "Large key+value put should succeed, got: {:?}",
+        result
+    );
 
     // Get
     let get_result = core.get_raw(&key);
-    assert!(get_result.is_ok(), "Large key get should succeed, got: {:?}", get_result);
+    assert!(
+        get_result.is_ok(),
+        "Large key get should succeed, got: {:?}",
+        get_result
+    );
 }
 
 #[test]
@@ -209,9 +241,12 @@ fn bug_19_810_special_chars_in_key() {
 
     for (key, description) in test_cases {
         let value = b"value";
-        core.put_raw(key, value).expect(&format!("Put failed: {}", description));
+        core.put_raw(key, value)
+            .expect(&format!("Put failed: {}", description));
 
-        let result = core.get_raw(key).expect(&format!("Get failed: {}", description));
+        let result = core
+            .get_raw(key)
+            .expect(&format!("Get failed: {}", description));
         assert_eq!(result, Some(value.to_vec()));
     }
 }
@@ -262,7 +297,11 @@ fn bug_19_813_delete_nonexistent_key() {
     let result = core.delete_raw(key);
 
     // BATCH12-🔴-1 修复：删除不存在的键应返回 Ok（幂等），不应 panic。
-    assert!(result.is_ok(), "Delete nonexistent key should succeed (idempotent), got: {:?}", result);
+    assert!(
+        result.is_ok(),
+        "Delete nonexistent key should succeed (idempotent), got: {:?}",
+        result
+    );
 }
 
 #[test]

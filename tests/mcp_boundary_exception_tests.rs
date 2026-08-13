@@ -498,11 +498,7 @@ fn parse_agg_func_unknown_returns_err(#[case] case: &str) {
     let result = parse_agg_func(case);
 
     // Assert — A-83-3：未知函数现在返回 Err
-    assert!(
-        result.is_err(),
-        "未知函数 {:?} 应返回 Err",
-        case
-    );
+    assert!(result.is_err(), "未知函数 {:?} 应返回 Err", case);
 }
 
 /// parse_agg_func 对已知函数名正确解析（含大小写别名）。
@@ -521,7 +517,12 @@ fn parse_agg_func_known_functions(#[case] case: &str, #[case] expected: Aggregat
     let result = parse_agg_func(case);
 
     // Assert
-    assert_eq!(result.unwrap(), expected, "函数 {:?} 应解析为正确变体", case);
+    assert_eq!(
+        result.unwrap(),
+        expected,
+        "函数 {:?} 应解析为正确变体",
+        case
+    );
 }
 
 // ============================================================================

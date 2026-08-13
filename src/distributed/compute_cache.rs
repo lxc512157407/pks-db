@@ -84,11 +84,7 @@ impl ComputeNodeCache {
 
     /// 失效整表（DDL 时调用）。
     pub fn invalidate_table(&self, table: &str) {
-        let keys: Vec<(String, i64)> = self
-            .table_keys
-            .write()
-            .remove(table)
-            .unwrap_or_default();
+        let keys: Vec<(String, i64)> = self.table_keys.write().remove(table).unwrap_or_default();
         for (t, k) in keys {
             self.cache.invalidate(&(t, k));
         }
@@ -112,7 +108,10 @@ mod tests {
         Arc::new(Row {
             key,
             field_names: Arc::new(vec!["id".to_string(), "name".to_string()]),
-            values: smallvec![CompactValue::I64(key), CompactValue::String(format!("user_{}", key))],
+            values: smallvec![
+                CompactValue::I64(key),
+                CompactValue::String(format!("user_{}", key))
+            ],
         })
     }
 

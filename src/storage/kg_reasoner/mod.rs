@@ -20,9 +20,9 @@ pub mod reasoning;
 pub mod types;
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod kg_reasoner_manager_tests;
+#[cfg(test)]
+mod tests;
 
 // 重导出所有公共类型，保持外部 API 不变
 pub use batch::{BatchOp, OpBatchProcessor, ScheduleMode};

@@ -300,17 +300,27 @@ mod tests {
     #[test]
     fn reject_invalid_traceparent() {
         // 全零 trace-id
-        assert!(parse_traceparent("00-00000000000000000000000000000000-b7ad6b7169203331-01").is_none());
+        assert!(
+            parse_traceparent("00-00000000000000000000000000000000-b7ad6b7169203331-01").is_none()
+        );
         // 全零 span-id
-        assert!(parse_traceparent("00-0af7651916cd43dd8448eb211c80319c-0000000000000000-01").is_none());
+        assert!(
+            parse_traceparent("00-0af7651916cd43dd8448eb211c80319c-0000000000000000-01").is_none()
+        );
         // 长度错误
         assert!(parse_traceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b716920-01").is_none());
         // 版本非 00
-        assert!(parse_traceparent("01-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01").is_none());
+        assert!(
+            parse_traceparent("01-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01").is_none()
+        );
         // 部分数错误
-        assert!(parse_traceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331").is_none());
+        assert!(
+            parse_traceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331").is_none()
+        );
         // 非法 hex
-        assert!(parse_traceparent("00-0af7651916cd43dd8448eb211c80319g-b7ad6b7169203331-01").is_none());
+        assert!(
+            parse_traceparent("00-0af7651916cd43dd8448eb211c80319g-b7ad6b7169203331-01").is_none()
+        );
     }
 
     #[test]
@@ -373,10 +383,7 @@ mod tests {
 
         // 退出第二层后应恢复第一层
         let restored = current_outbound_traceparent().unwrap();
-        assert_eq!(
-            restored, outer_tp,
-            "guard drop 后应恢复外层上下文"
-        );
+        assert_eq!(restored, outer_tp, "guard drop 后应恢复外层上下文");
     }
 
     #[test]

@@ -793,7 +793,8 @@ mod transaction_tests {
         assert!(result.is_ok());
         let resp = result.unwrap();
         assert!(
-            resp.data.first()
+            resp.data
+                .first()
                 .and_then(|map| map.get("transaction_id"))
                 .is_some()
         );
@@ -851,7 +852,8 @@ mod transaction_tests {
         };
         let begin_result = db.execute(&begin_req).unwrap();
         let _txn_id = begin_result
-            .data.first()
+            .data
+            .first()
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .unwrap();
@@ -875,7 +877,8 @@ mod transaction_tests {
         };
         let begin_result = db.execute(&begin_req).unwrap();
         let txn_id = begin_result
-            .data.first()
+            .data
+            .first()
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .unwrap()
@@ -917,7 +920,8 @@ mod transaction_tests {
         };
         let begin_result = db.execute(&begin_req).unwrap();
         let txn_id = begin_result
-            .data.first()
+            .data
+            .first()
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .unwrap()
@@ -959,7 +963,8 @@ mod transaction_tests {
         };
         let begin_result = db.execute(&begin_req).unwrap();
         let txn_id = begin_result
-            .data.first()
+            .data
+            .first()
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .unwrap()

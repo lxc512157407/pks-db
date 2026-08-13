@@ -47,7 +47,12 @@ fn pagination_offset_plus_limit_overflow_check() {
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
     // 如果接受，下游计算 offset + limit 时会溢出
-    println!("Overflow test: limit={} offset={} -> {:?}", limit_value, offset_value, result.is_ok());
+    println!(
+        "Overflow test: limit={} offset={} -> {:?}",
+        limit_value,
+        offset_value,
+        result.is_ok()
+    );
 }
 
 #[test]
@@ -234,9 +239,9 @@ fn empty_string_everywhere() {
 fn unicode_homoglyph_characters() {
     // 测试Unicode同形字符
     let homoglyphs = vec![
-        "ｆield", // 全角
+        "ｆield",        // 全角
         "fie\u{200B}ld", // 零宽空格
-        "ﬁeld",  // ligature
+        "ﬁeld",          // ligature
     ];
 
     for field_name in homoglyphs {
@@ -284,12 +289,12 @@ fn control_characters_in_strings() {
 fn emoji_and_unicode_strings() {
     // 测试各种Unicode字符
     let unicode_strings = vec![
-        "🎉🎊🎈",       // emoji
-        "∑∂ƒ©",          // 数学符号
-        "مرحبا",         // 阿拉伯文
-        "你好",           // 中文
-        "こんにちは",    // 日文
-        "Привет",       // 俄文
+        "🎉🎊🎈",     // emoji
+        "∑∂ƒ©",       // 数学符号
+        "مرحبا",      // 阿拉伯文
+        "你好",       // 中文
+        "こんにちは", // 日文
+        "Привет",     // 俄文
     ];
 
     for unicode_str in unicode_strings {
@@ -330,7 +335,10 @@ fn path_traversal_attack_variations() {
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         if result.is_ok() {
-            println!("POTENTIAL BUG: Path traversal not detected: {}", malicious_path);
+            println!(
+                "POTENTIAL BUG: Path traversal not detected: {}",
+                malicious_path
+            );
         }
     }
 }
@@ -375,7 +383,12 @@ fn operation_table_mismatch() {
         };
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-        println!("Operation {:?} with table '{}': {:?}", operation, table, result.is_ok());
+        println!(
+            "Operation {:?} with table '{}': {:?}",
+            operation,
+            table,
+            result.is_ok()
+        );
     }
 }
 
@@ -421,8 +434,18 @@ fn graph_operations_missing_required_fields() {
     // 测试图操作缺少必需字段
     let test_cases = vec![
         (DsqpOperation::GraphAddEdge, None, None, None),
-        (DsqpOperation::GraphQueryEdge, Some("node1".to_string()), None, None),
-        (DsqpOperation::GraphQueryDegree, Some("node1".to_string()), None, None),
+        (
+            DsqpOperation::GraphQueryEdge,
+            Some("node1".to_string()),
+            None,
+            None,
+        ),
+        (
+            DsqpOperation::GraphQueryDegree,
+            Some("node1".to_string()),
+            None,
+            None,
+        ),
     ];
 
     for (operation, src, dst, weight) in test_cases {
@@ -437,7 +460,10 @@ fn graph_operations_missing_required_fields() {
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         if result.is_ok() {
-            println!("Graph operation {:?} accepted without required fields", operation);
+            println!(
+                "Graph operation {:?} accepted without required fields",
+                operation
+            );
         }
     }
 }
@@ -461,7 +487,8 @@ fn deserialize_unknown_operation() {
 #[test]
 fn deserialize_unknown_error_code() {
     // 测试未知错误码的反序列化
-    let unknown_error = r#"{"status": "error", "error_code": "UNKNOWN_ERROR_xyz", "error": "test"}"#;
+    let unknown_error =
+        r#"{"status": "error", "error_code": "UNKNOWN_ERROR_xyz", "error": "test"}"#;
 
     let result: Result<DsqpResponse, _> = serde_json::from_str(unknown_error);
     match result {
@@ -526,7 +553,11 @@ fn very_long_field_name() {
     };
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-    println!("Field name length {}: {:?}", long_name.len(), result.is_ok());
+    println!(
+        "Field name length {}: {:?}",
+        long_name.len(),
+        result.is_ok()
+    );
 }
 
 #[test]
@@ -541,15 +572,17 @@ fn very_long_table_name() {
     };
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-    println!("Table name length {}: {:?}", long_table.len(), result.is_ok());
+    println!(
+        "Table name length {}: {:?}",
+        long_table.len(),
+        result.is_ok()
+    );
 }
 
 #[test]
 fn massive_fields_array() {
     // 测试超大fields数组
-    let massive_fields_vec: Vec<String> = (0..10_000)
-        .map(|i| format!("field_{}", i))
-        .collect();
+    let massive_fields_vec: Vec<String> = (0..10_000).map(|i| format!("field_{}", i)).collect();
 
     let mut massive_fields = std::collections::HashMap::new();
     massive_fields.insert("table".to_string(), massive_fields_vec);
@@ -588,7 +621,11 @@ fn zero_width_joiner_injection() {
         };
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-        println!("Zero-width string test: {} -> {:?}", test_str, result.is_ok());
+        println!(
+            "Zero-width string test: {} -> {:?}",
+            test_str,
+            result.is_ok()
+        );
     }
 }
 
@@ -607,13 +644,8 @@ fn response_with_many_warnings() {
         })
         .collect();
 
-    let response = DsqpResponse::ok_with_warnings(
-        "select",
-        "test",
-        vec![],
-        Some(1000),
-        many_warnings.clone(),
-    );
+    let response =
+        DsqpResponse::ok_with_warnings("select", "test", vec![], Some(1000), many_warnings.clone());
 
     assert_eq!(response.warnings.len(), many_warnings.len());
 }
@@ -634,7 +666,10 @@ fn error_with_very_long_message() {
     };
 
     let response = DsqpResponse::err("select", "test", error);
-    println!("Long error message length: {}", response.error.unwrap().len());
+    println!(
+        "Long error message length: {}",
+        response.error.unwrap().len()
+    );
 }
 
 #[test]
@@ -667,14 +702,7 @@ fn idempotency_key_special_characters() {
 #[test]
 fn ttl_extreme_values() {
     // 测试TTL极值
-    let ttl_extremes = vec![
-        0u64,
-        1u64,
-        3600u64,
-        86400u64,
-        31536000u64,
-        u64::MAX,
-    ];
+    let ttl_extremes = vec![0u64, 1u64, 3600u64, 86400u64, 31536000u64, u64::MAX];
 
     for ttl in ttl_extremes {
         let req = DsqpRequest {
@@ -692,15 +720,7 @@ fn ttl_extreme_values() {
 #[test]
 fn score_threshold_extreme_floats() {
     // 测试score_threshold极值
-    let extreme_scores = vec![
-        -1.0,
-        0.0,
-        0.5,
-        1.0,
-        1.5,
-        100.0,
-        -100.0,
-    ];
+    let extreme_scores = vec![-1.0, 0.0, 0.5, 1.0, 1.5, 100.0, -100.0];
 
     for score in extreme_scores {
         let req = DsqpRequest {
@@ -740,7 +760,12 @@ fn pagination_arithmetic_boundaries() {
         };
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-        println!("Pagination offset={} limit={}: {:?}", offset, limit, result.is_ok());
+        println!(
+            "Pagination offset={} limit={}: {:?}",
+            offset,
+            limit,
+            result.is_ok()
+        );
     }
 }
 
@@ -751,9 +776,7 @@ fn pagination_arithmetic_boundaries() {
 #[test]
 fn huge_vector_search() {
     // 测试大向量（100K元素）
-    let huge_vector: Vec<f32> = (0..100_000)
-        .map(|i| (i as f32) / 100_000.0)
-        .collect();
+    let huge_vector: Vec<f32> = (0..100_000).map(|i| (i as f32) / 100_000.0).collect();
 
     let req = DsqpRequest {
         operation: DsqpOperation::VectorSearch,
@@ -868,8 +891,12 @@ fn transaction_operations_table_semantics() {
         let result_with = validate_request(&req_with_table, ABSOLUTE_MAX_LIMIT);
         let result_without = validate_request(&req_without_table, ABSOLUTE_MAX_LIMIT);
 
-        println!("{:?} with table: {:?}, without table: {:?}",
-                 operation, result_with.is_ok(), result_without.is_ok());
+        println!(
+            "{:?} with table: {:?}, without table: {:?}",
+            operation,
+            result_with.is_ok(),
+            result_without.is_ok()
+        );
     }
 }
 
@@ -897,8 +924,10 @@ fn backup_restore_path_validation() {
         let is_valid = result.is_ok();
 
         if is_valid != should_be_valid {
-            println!("Path '{}' validation mismatch: expected {}, got {:?}",
-                     path, should_be_valid, is_valid);
+            println!(
+                "Path '{}' validation mismatch: expected {}, got {:?}",
+                path, should_be_valid, is_valid
+            );
         }
     }
 }

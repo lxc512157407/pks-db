@@ -154,11 +154,11 @@ impl FollowerReadDecider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::distributed::TestStorage;
     use crate::distributed::hlc::HlcClock;
     use crate::distributed::state_machine::PksDbStateMachine;
     use crate::distributed::transport::{PassthroughTransport, ReplicationTransport};
     use crate::distributed::types::ClusterConfig;
-    use crate::distributed::TestStorage;
     use crate::storage::pks_backend::StorageBackend;
 
     fn make_decider() -> FollowerReadDecider {

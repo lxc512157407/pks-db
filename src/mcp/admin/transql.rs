@@ -24,7 +24,7 @@ pub fn handle_transql_info(server: &McpServer) -> Result<Response<Full<Bytes>>, 
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &super::err("TransQL 引擎锁已中毒"),
-            ))
+            ));
         }
     };
 
@@ -34,9 +34,7 @@ pub fn handle_transql_info(server: &McpServer) -> Result<Response<Full<Bytes>>, 
     let classifier: serde_json::Map<String, serde_json::Value> = stats
         .classifier_stats
         .iter()
-        .map(|(intent, count)| {
-            (format!("{:?}", intent), json!(count))
-        })
+        .map(|(intent, count)| (format!("{:?}", intent), json!(count)))
         .collect();
 
     let data = json!({

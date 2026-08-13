@@ -350,7 +350,7 @@ pub async fn preview_file(
                 Err(e) => {
                     return Err(crate::error::PksError::StorageError(format!(
                         "读取文件元数据失败: {e}"
-                    )))
+                    )));
                 }
             };
             if file_size > EXCEL_PREVIEW_MAX_BYTES {

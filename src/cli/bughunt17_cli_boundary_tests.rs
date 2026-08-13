@@ -30,7 +30,10 @@ impl TempDb {
     fn new() -> Self {
         let tmp = tempfile::tempdir().expect("创建临时目录失败");
         let db_path = tmp.path().join("testdb");
-        Self { dir: tmp, path: db_path }
+        Self {
+            dir: tmp,
+            path: db_path,
+        }
     }
 
     fn init_db(&self) -> Result<(), CliError> {
@@ -77,7 +80,11 @@ fn test_init_with_extremely_long_path() {
 
     // 创建一个接近 Windows MAX_PATH (260) 长度的路径
     let long_name = "a".repeat(200);
-    let db_path = tmp.path().join(&long_name).join(&long_name).join(&long_name);
+    let db_path = tmp
+        .path()
+        .join(&long_name)
+        .join(&long_name)
+        .join(&long_name);
 
     let result = run(&args("pks-cli", &["init", db_path.to_str().unwrap()]));
 
@@ -89,8 +96,11 @@ fn test_init_with_extremely_long_path() {
         Err(CliError::Exec(msg)) => {
             // 期望：应该给出路径过长的明确错误
             // 实际：可能只是 "路径不存在" 或其他模糊错误
-            assert!(msg.contains("路径") || msg.contains("path") || msg.contains("过长"),
-                   "超长路径应该有明确的错误消息，实际: {}", msg);
+            assert!(
+                msg.contains("路径") || msg.contains("path") || msg.contains("过长"),
+                "超长路径应该有明确的错误消息，实际: {}",
+                msg
+            );
         }
         Ok(_) => {
             // 如果成功，那可能是路径其实不够长，或者系统支持长路径
@@ -107,14 +117,14 @@ fn test_init_with_unicode_and_special_chars() {
 
     // 测试各种特殊字符和 Unicode
     let test_cases = vec![
-        "test中文🎯.db",                     // Unicode emoji
-        "test with spaces.db",              // 空格
-        "test'with'quotes.db",              // 引号
-        "test;with;semicolons.db",          // 分号
-        "test\"with\"double\"quotes.db",    // 双引号
-        "test|with|pipes.db",               // 管道符
-        "test<with>brackets.db",            // 尖括号
-        "test&with&ampersands.db",          // & 符号
+        "test中文🎯.db",                 // Unicode emoji
+        "test with spaces.db",           // 空格
+        "test'with'quotes.db",           // 引号
+        "test;with;semicolons.db",       // 分号
+        "test\"with\"double\"quotes.db", // 双引号
+        "test|with|pipes.db",            // 管道符
+        "test<with>brackets.db",         // 尖括号
+        "test&with&ampersands.db",       // & 符号
     ];
 
     for test_name in test_cases {
@@ -128,8 +138,11 @@ fn test_init_with_unicode_and_special_chars() {
         match result {
             Ok(_) => {
                 // 成功创建，验证数据库可以打开
-                assert!(db_path.exists() || db_path.parent().unwrap().exists(),
-                       "路径或其父目录应该存在: {}", test_name);
+                assert!(
+                    db_path.exists() || db_path.parent().unwrap().exists(),
+                    "路径或其父目录应该存在: {}",
+                    test_name
+                );
             }
             Err(CliError::Exec(msg)) => {
                 // 失败也可以，但错误消息应该清晰
@@ -156,8 +169,11 @@ fn test_init_with_windows_unc_path() {
     match result {
         Err(CliError::Exec(msg)) => {
             // UNC 路径在大多数环境下应该失败
-            assert!(msg.contains("路径") || msg.contains("无法") || msg.contains("网络"),
-                   "UNC 路径失败应该有相关错误消息: {}", msg);
+            assert!(
+                msg.contains("路径") || msg.contains("无法") || msg.contains("网络"),
+                "UNC 路径失败应该有相关错误消息: {}",
+                msg
+            );
         }
         Ok(_) => {
             // 如果在支持 UNC 的环境下成功，需要验证
@@ -206,8 +222,11 @@ fn test_init_with_empty_string_path() {
     match result {
         Err(CliError::Exec(msg)) => {
             // 空路径应该有明确错误
-            assert!(msg.contains("路径") || msg.contains("path"),
-                   "空路径应该有相关错误消息: {}", msg);
+            assert!(
+                msg.contains("路径") || msg.contains("path"),
+                "空路径应该有相关错误消息: {}",
+                msg
+            );
         }
         Ok(_) => {
             panic!("空路径不应该成功");
@@ -245,32 +264,37 @@ fn test_exec_with_extra_arguments() {
 
     // 创建一个有效的 JSON 文件
     let json_path = tmp.path().join("req.json");
-    std::fs::write(
-        &json_path,
-        r#"{"operation": "metrics"}"#
-    ).expect("写入 JSON 失败");
+    std::fs::write(&json_path, r#"{"operation": "metrics"}"#).expect("写入 JSON 失败");
 
     // **潜在 BUG-8**: cmd_exec 只读 args[2](path) 与 args[3](json_file)，多余参数被忽略。
     // 核心不变量：多余参数不应改变 exec 的行为——带与不带多余参数应产生相同结果。
     // （Exec 错误可能来自 metrics 操作本身，与多余参数无关；故用「行为一致性」判定。）
-    let with_extra = run(&args("pks-cli", &[
-        "exec",
-        db_path.to_str().unwrap(),
-        json_path.to_str().unwrap(),
-        "extra_arg",
-        "another_extra"
-    ]));
-    let without_extra = run(&args("pks-cli", &[
-        "exec",
-        db_path.to_str().unwrap(),
-        json_path.to_str().unwrap(),
-    ]));
+    let with_extra = run(&args(
+        "pks-cli",
+        &[
+            "exec",
+            db_path.to_str().unwrap(),
+            json_path.to_str().unwrap(),
+            "extra_arg",
+            "another_extra",
+        ],
+    ));
+    let without_extra = run(&args(
+        "pks-cli",
+        &[
+            "exec",
+            db_path.to_str().unwrap(),
+            json_path.to_str().unwrap(),
+        ],
+    ));
 
     // 多余参数被忽略 → 两次调用的 Ok/Err 变体必须一致
     assert_eq!(
-        with_extra.is_ok(), without_extra.is_ok(),
+        with_extra.is_ok(),
+        without_extra.is_ok(),
         "多余参数应被忽略（两次 exec 的成功/失败应一致）：with={}, without={}",
-        with_extra.is_ok(), without_extra.is_ok()
+        with_extra.is_ok(),
+        without_extra.is_ok()
     );
 }
 
@@ -284,24 +308,24 @@ fn test_exec_command_injection() {
     // 如果路径或 JSON 文件名包含特殊字符，可能被解析为命令
 
     let malicious_names = vec![
-        "req.json; rm -rf /",           // Shell 命令注入
-        "req.json && echo hacked",     // 命令链接
-        "req.json`whoami`",            // 命令替换
-        "req.json$(echo hack)",        // 命令替换
+        "req.json; rm -rf /",      // Shell 命令注入
+        "req.json && echo hacked", // 命令链接
+        "req.json`whoami`",        // 命令替换
+        "req.json$(echo hack)",    // 命令替换
     ];
 
     for bad_name in malicious_names {
         let json_path = tmp.path().join(bad_name);
-        std::fs::write(
-            &json_path,
-            r#"{"operation": "metrics"}"#
-        ).expect("写入 JSON 失败");
+        std::fs::write(&json_path, r#"{"operation": "metrics"}"#).expect("写入 JSON 失败");
 
-        let result = run(&args("pks-cli", &[
-            "exec",
-            db_path.to_str().unwrap(),
-            json_path.to_str().unwrap()
-        ]));
+        let result = run(&args(
+            "pks-cli",
+            &[
+                "exec",
+                db_path.to_str().unwrap(),
+                json_path.to_str().unwrap(),
+            ],
+        ));
 
         // 所有这些都应该安全处理：
         // 1. 要么成功（特殊字符被正确处理为文件名）
@@ -330,17 +354,23 @@ fn test_exec_with_empty_json_file() {
     std::fs::write(&json_path, "").expect("写入失败");
 
     // **潜在 BUG-10**: 空文件处理
-    let result = run(&args("pks-cli", &[
-        "exec",
-        db_path.to_str().unwrap(),
-        json_path.to_str().unwrap()
-    ]));
+    let result = run(&args(
+        "pks-cli",
+        &[
+            "exec",
+            db_path.to_str().unwrap(),
+            json_path.to_str().unwrap(),
+        ],
+    ));
 
     match result {
         Err(CliError::Exec(msg)) => {
             // 空文件应该给出明确的 JSON 解析错误
-            assert!(msg.contains("JSON") || msg.contains("解析") || msg.contains("空"),
-                   "空文件应该有 JSON 解析错误: {}", msg);
+            assert!(
+                msg.contains("JSON") || msg.contains("解析") || msg.contains("空"),
+                "空文件应该有 JSON 解析错误: {}",
+                msg
+            );
         }
         Ok(_) => {
             panic!("空 JSON 文件不应该成功执行");
@@ -359,34 +389,41 @@ fn test_exec_with_malformed_json() {
 
     // 各种格式错误的 JSON
     let malformed_cases = vec![
-        "{",                     // 不完整的对象
-        "}",                     // 只有闭合括号
-        "[",                     // 不完整的数组
-        "null",                  // 只是 null
-        "true",                  // 只是 true
-        "12345",                 // 只是数字
-        "\"quoted string\"",     // 只是字符串
+        "{",                    // 不完整的对象
+        "}",                    // 只有闭合括号
+        "[",                    // 不完整的数组
+        "null",                 // 只是 null
+        "true",                 // 只是 true
+        "12345",                // 只是数字
+        "\"quoted string\"",    // 只是字符串
         "{{{{",                 // 多个开括号
         "}}}}",                 // 多个闭括号
-        "{\"incomplete\":}",     // 缺少值
-        "{\"key\": undefined}",  // JavaScript 的 undefined（不是有效的 JSON）
+        "{\"incomplete\":}",    // 缺少值
+        "{\"key\": undefined}", // JavaScript 的 undefined（不是有效的 JSON）
     ];
 
     for (i, malformed_json) in malformed_cases.iter().enumerate() {
         let json_path = tmp.path().join(format!("bad{}.json", i));
         std::fs::write(&json_path, malformed_json).expect("写入失败");
 
-        let result = run(&args("pks-cli", &[
-            "exec",
-            db_path.to_str().unwrap(),
-            json_path.to_str().unwrap()
-        ]));
+        let result = run(&args(
+            "pks-cli",
+            &[
+                "exec",
+                db_path.to_str().unwrap(),
+                json_path.to_str().unwrap(),
+            ],
+        ));
 
         match result {
             Err(CliError::Exec(msg)) => {
                 // 所有格式错误的 JSON 都应该报错
-                assert!(msg.contains("JSON") || msg.contains("解析") || msg.contains("parse"),
-                       "格式错误的 JSON 应该有解析错误: {} - 错误: {}", malformed_json, msg);
+                assert!(
+                    msg.contains("JSON") || msg.contains("解析") || msg.contains("parse"),
+                    "格式错误的 JSON 应该有解析错误: {} - 错误: {}",
+                    malformed_json,
+                    msg
+                );
             }
             Ok(_) => {
                 panic!("格式错误的 JSON 不应该成功: {}", malformed_json);
@@ -409,17 +446,26 @@ fn test_exec_with_invalid_utf8_file() {
     std::fs::write(&json_path, b"\xFF\xFE\xFD\xFC").expect("写入失败");
 
     // **潜在 BUG-11**: 无效 UTF-8 处理
-    let result = run(&args("pks-cli", &[
-        "exec",
-        db_path.to_str().unwrap(),
-        json_path.to_str().unwrap()
-    ]));
+    let result = run(&args(
+        "pks-cli",
+        &[
+            "exec",
+            db_path.to_str().unwrap(),
+            json_path.to_str().unwrap(),
+        ],
+    ));
 
     match result {
         Err(CliError::Exec(msg)) => {
             // 无效 UTF-8 应该给出明确的错误
-            assert!(msg.contains("UTF") || msg.contains("编码") || msg.contains("读取") || msg.contains("valid"),
-                   "无效 UTF-8 应该有编码错误: {}", msg);
+            assert!(
+                msg.contains("UTF")
+                    || msg.contains("编码")
+                    || msg.contains("读取")
+                    || msg.contains("valid"),
+                "无效 UTF-8 应该有编码错误: {}",
+                msg
+            );
         }
         Ok(_) => {
             panic!("无效 UTF-8 文件不应该成功");
@@ -464,7 +510,11 @@ fn test_stats_with_empty_metrics_response() {
 
     // 这个应该成功（即使 metrics 为空）
     // 但如果代码假设 metrics_resp.data 非空，可能会 panic
-    assert!(result.is_ok(), "空数据库的 stats 应该成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "空数据库的 stats 应该成功: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -510,20 +560,29 @@ fn test_init_read_only_directory() {
 
     // 尝试设置父目录只读（可能在某些环境下失败）
     #[cfg(unix)]
-    let _ = std::fs::set_permissions(&parent_dir, std::os::unix::fs::PermissionsExt::from_mode(0o444));
+    let _ = std::fs::set_permissions(
+        &parent_dir,
+        std::os::unix::fs::PermissionsExt::from_mode(0o444),
+    );
 
     // **潜在 BUG-15**: 只读目录处理
     let result = run(&args("pks-cli", &["init", db_path.to_str().unwrap()]));
 
     // 恢复权限以便清理
     #[cfg(unix)]
-    let _ = std::fs::set_permissions(&parent_dir, std::os::unix::fs::PermissionsExt::from_mode(0o755));
+    let _ = std::fs::set_permissions(
+        &parent_dir,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    );
 
     match result {
         Err(CliError::Exec(msg)) => {
             // 只读目录应该给出权限错误
-            assert!(msg.contains("权限") || msg.contains("Permission") || msg.contains("写入"),
-                   "只读目录应该有权限错误: {}", msg);
+            assert!(
+                msg.contains("权限") || msg.contains("Permission") || msg.contains("写入"),
+                "只读目录应该有权限错误: {}",
+                msg
+            );
         }
         Ok(_) => {
             // 某些环境下可能仍然成功
@@ -551,8 +610,11 @@ fn test_error_messages_do_not_leak_paths() {
             panic!("错误消息不应该暴露敏感路径: {}", msg);
         }
         // 错误消息应该使用友好描述，而不是直接显示路径
-        assert!(msg.contains("无法") || msg.contains("失败") || msg.contains("路径"),
-               "错误消息应该是用户友好的: {}", msg);
+        assert!(
+            msg.contains("无法") || msg.contains("失败") || msg.contains("路径"),
+            "错误消息应该是用户友好的: {}",
+            msg
+        );
     }
 }
 
@@ -567,9 +629,7 @@ fn test_concurrent_init_same_path() {
     let handles: Vec<_> = (0..5)
         .map(|_| {
             let path = db_path.clone();
-            std::thread::spawn(move || {
-                run(&args("pks-cli", &["init", path.to_str().unwrap()]))
-            })
+            std::thread::spawn(move || run(&args("pks-cli", &["init", path.to_str().unwrap()])))
         })
         .collect();
 

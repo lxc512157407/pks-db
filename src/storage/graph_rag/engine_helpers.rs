@@ -40,7 +40,12 @@ impl GraphRagEngine {
         &self,
         seeds: &[String],
     ) -> (Vec<RippleEntity>, Vec<String>, HashMap<String, f64>) {
-        let ripple = semantic_ripple(&self.kg.read().unwrap(), &self.sketch, seeds, &RippleConfig::default());
+        let ripple = semantic_ripple(
+            &self.kg.read().unwrap(),
+            &self.sketch,
+            seeds,
+            &RippleConfig::default(),
+        );
         // BATCH4-🔴-5 修复：同 extract_seed_entities，用 HashSet 去重。
         let mut seen: std::collections::HashSet<&str> = seeds.iter().map(|s| s.as_str()).collect();
         let mut expanded = seeds.to_vec();

@@ -42,7 +42,8 @@ impl Sm2Signature {
         // d=0 时 s = k mod n 直接泄漏 nonce k（两个方程两个未知数 d,k → 私钥恢复）。
         if keypair.private_key.is_zero() {
             return Err(crate::error::PksError::CryptoError(
-                "SM2 签名失败：密钥对不含有效私钥（SPKI 导入的 public-only keypair 不可签名）".into(),
+                "SM2 签名失败：密钥对不含有效私钥（SPKI 导入的 public-only keypair 不可签名）"
+                    .into(),
             ));
         }
 

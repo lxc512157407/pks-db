@@ -69,25 +69,22 @@ fn write_string_opt(buf: &mut Vec<u8>, s: &Option<String>) {
 
 fn read_u32<R: Read>(r: &mut R) -> PksResult<u32> {
     let mut buf = [0u8; 4];
-    r.read_exact(&mut buf).map_err(|e| {
-        PksError::IoError(format!("pksg: 读取 u32 失败: {e}"))
-    })?;
+    r.read_exact(&mut buf)
+        .map_err(|e| PksError::IoError(format!("pksg: 读取 u32 失败: {e}")))?;
     Ok(u32::from_le_bytes(buf))
 }
 
 fn read_u64<R: Read>(r: &mut R) -> PksResult<u64> {
     let mut buf = [0u8; 8];
-    r.read_exact(&mut buf).map_err(|e| {
-        PksError::IoError(format!("pksg: 读取 u64 失败: {e}"))
-    })?;
+    r.read_exact(&mut buf)
+        .map_err(|e| PksError::IoError(format!("pksg: 读取 u64 失败: {e}")))?;
     Ok(u64::from_le_bytes(buf))
 }
 
 fn read_u8<R: Read>(r: &mut R) -> PksResult<u8> {
     let mut buf = [0u8; 1];
-    r.read_exact(&mut buf).map_err(|e| {
-        PksError::IoError(format!("pksg: 读取 u8 失败: {e}"))
-    })?;
+    r.read_exact(&mut buf)
+        .map_err(|e| PksError::IoError(format!("pksg: 读取 u8 失败: {e}")))?;
     Ok(buf[0])
 }
 
@@ -97,9 +94,8 @@ fn read_string_opt<R: Read>(r: &mut R) -> PksResult<Option<String>> {
         return Ok(None);
     }
     let mut bytes = vec![0u8; len];
-    r.read_exact(&mut bytes).map_err(|e| {
-        PksError::IoError(format!("pksg: 读取字符串失败: {e}"))
-    })?;
+    r.read_exact(&mut bytes)
+        .map_err(|e| PksError::IoError(format!("pksg: 读取字符串失败: {e}")))?;
     Ok(Some(String::from_utf8(bytes).map_err(|e| {
         PksError::StorageError(format!("pksg: 无效 UTF-8: {e}"))
     })?))
@@ -148,25 +144,22 @@ impl GraphStore {
         // 写文件
         let parent = path.parent();
         if let Some(p) = parent
-            && !p.as_os_str().is_empty() {
-                std::fs::create_dir_all(p).map_err(|e| {
-                    PksError::IoError(format!("pksg: 创建目录失败: {e}"))
-                })?;
-            }
+            && !p.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(p)
+                .map_err(|e| PksError::IoError(format!("pksg: 创建目录失败: {e}")))?;
+        }
 
         // BATCH13-🔴-1 修复：原子写（temp + fsync + rename），防止崩溃损坏 .pksg 文件
         let tmp_path = format!("{}.tmp", path.display());
         {
             use std::io::Write;
-            let mut f = std::fs::File::create(&tmp_path).map_err(|e| {
-                PksError::IoError(format!("pksg: 创建临时文件失败: {e}"))
-            })?;
-            f.write_all(&buf).map_err(|e| {
-                PksError::IoError(format!("pksg: 写临时文件失败: {e}"))
-            })?;
-            f.sync_all().map_err(|e| {
-                PksError::IoError(format!("pksg: fsync 失败: {e}"))
-            })?;
+            let mut f = std::fs::File::create(&tmp_path)
+                .map_err(|e| PksError::IoError(format!("pksg: 创建临时文件失败: {e}")))?;
+            f.write_all(&buf)
+                .map_err(|e| PksError::IoError(format!("pksg: 写临时文件失败: {e}")))?;
+            f.sync_all()
+                .map_err(|e| PksError::IoError(format!("pksg: fsync 失败: {e}")))?;
         }
         std::fs::rename(&tmp_path, path).map_err(|e| {
             // 清理临时文件
@@ -180,9 +173,8 @@ impl GraphStore {
 
     /// 从 .pksg 文件加载
     pub fn load(path: &Path) -> PksResult<Self> {
-        let data = std::fs::read(path).map_err(|e| {
-            PksError::IoError(format!("pksg: 读文件失败: {e}"))
-        })?;
+        let data =
+            std::fs::read(path).map_err(|e| PksError::IoError(format!("pksg: 读文件失败: {e}")))?;
 
         let mut cursor = std::io::Cursor::new(data);
 
@@ -251,8 +243,11 @@ impl GraphStore {
                 store.edge_src.push(0);
                 store.edge_dst.push(0);
             }
-            store.edge_labels[idx] =
-                if label_str.is_empty() { None } else { Some(label_str.to_string()) };
+            store.edge_labels[idx] = if label_str.is_empty() {
+                None
+            } else {
+                Some(label_str.to_string())
+            };
             store.edge_src[idx] = src;
             store.edge_dst[idx] = dst;
             store.edge_count += 1;
@@ -367,8 +362,11 @@ impl GraphStore {
                 store.edge_src.push(0);
                 store.edge_dst.push(0);
             }
-            store.edge_labels[idx] =
-                if label_str.is_empty() { None } else { Some(label_str.to_string()) };
+            store.edge_labels[idx] = if label_str.is_empty() {
+                None
+            } else {
+                Some(label_str.to_string())
+            };
             store.edge_src[idx] = src;
             store.edge_dst[idx] = dst;
             store.edge_count += 1;

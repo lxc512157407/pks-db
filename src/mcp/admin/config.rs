@@ -81,7 +81,12 @@ where
 {
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
-        Err(_) => return Ok(json_response(StatusCode::BAD_REQUEST, &err("Body read error"))),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ));
+        }
     };
 
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
@@ -98,7 +103,9 @@ where
     let (cfg_value, persist) = match body.get("config") {
         Some(c) => (
             c.clone(),
-            body.get("persist").and_then(|v| v.as_bool()).unwrap_or(false),
+            body.get("persist")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         ),
         None => (body, false),
     };

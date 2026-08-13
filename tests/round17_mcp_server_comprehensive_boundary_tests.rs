@@ -295,7 +295,11 @@ fn test_parse_agg_func_sum() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result.unwrap(), AggregateFunction::Sum, "Should parse sum function");
+    assert_eq!(
+        result.unwrap(),
+        AggregateFunction::Sum,
+        "Should parse sum function"
+    );
 }
 
 #[test]
@@ -307,7 +311,11 @@ fn test_parse_agg_func_avg() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result.unwrap(), AggregateFunction::Avg, "Should parse avg function");
+    assert_eq!(
+        result.unwrap(),
+        AggregateFunction::Avg,
+        "Should parse avg function"
+    );
 }
 
 #[test]
@@ -319,7 +327,11 @@ fn test_parse_agg_func_min() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result.unwrap(), AggregateFunction::Min, "Should parse min function");
+    assert_eq!(
+        result.unwrap(),
+        AggregateFunction::Min,
+        "Should parse min function"
+    );
 }
 
 #[test]
@@ -331,7 +343,11 @@ fn test_parse_agg_func_max() {
     let result = parse_agg_func(func_str);
 
     // Assert
-    assert_eq!(result.unwrap(), AggregateFunction::Max, "Should parse max function");
+    assert_eq!(
+        result.unwrap(),
+        AggregateFunction::Max,
+        "Should parse max function"
+    );
 }
 
 #[test]

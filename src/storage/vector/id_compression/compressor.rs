@@ -255,9 +255,7 @@ pub struct PrefixSumIndex {
 impl PrefixSumIndex {
     /// O(1) 随机访问第 index 个 ID
     pub fn get(&self, index: usize) -> Option<u64> {
-        self.prefix_sums
-            .get(index)
-            .map(|&ps| self.base + ps)
+        self.prefix_sums.get(index).map(|&ps| self.base + ps)
     }
 
     /// 返回元素数量

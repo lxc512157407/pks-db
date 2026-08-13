@@ -96,10 +96,7 @@ impl ApproxQueryCache {
 
     /// 缓存统计 → (entries, total_hits)。
     pub fn stats(&self) -> (usize, u64) {
-        self.cache
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .stats()
+        self.cache.read().unwrap_or_else(|p| p.into_inner()).stats()
     }
 
     /// 配置缓存参数。

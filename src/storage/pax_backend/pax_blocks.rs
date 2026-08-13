@@ -20,12 +20,7 @@ pub fn column_get_compact(col: &ColumnBlock, offset: usize) -> CompactValue {
         return CompactValue::Null;
     }
     // null 标记优先
-    if col
-        .null_bitmap
-        .get(offset)
-        .copied()
-        .unwrap_or(false)
-    {
+    if col.null_bitmap.get(offset).copied().unwrap_or(false) {
         return CompactValue::Null;
     }
     // 未 finalize 的边缘路径：回退
@@ -63,24 +58,72 @@ fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
             };
             CompactValue::I64(signed as i64)
         }
-        TypedColumn::I8(v) => v.get(row).map(|&x| CompactValue::I64(x as i64)).unwrap_or(CompactValue::Null),
-        TypedColumn::I16(v) => v.get(row).map(|&x| CompactValue::I64(x as i64)).unwrap_or(CompactValue::Null),
-        TypedColumn::I32(v) => v.get(row).map(|&x| CompactValue::I64(x as i64)).unwrap_or(CompactValue::Null),
-        TypedColumn::I64(v) => v.get(row).copied().map(CompactValue::I64).unwrap_or(CompactValue::Null),
+        TypedColumn::I8(v) => v
+            .get(row)
+            .map(|&x| CompactValue::I64(x as i64))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::I16(v) => v
+            .get(row)
+            .map(|&x| CompactValue::I64(x as i64))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::I32(v) => v
+            .get(row)
+            .map(|&x| CompactValue::I64(x as i64))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::I64(v) => v
+            .get(row)
+            .copied()
+            .map(CompactValue::I64)
+            .unwrap_or(CompactValue::Null),
         // 整数（无符号）→ U64
-        TypedColumn::U8(v) => v.get(row).map(|&x| CompactValue::U64(x as u64)).unwrap_or(CompactValue::Null),
-        TypedColumn::U16(v) => v.get(row).map(|&x| CompactValue::U64(x as u64)).unwrap_or(CompactValue::Null),
-        TypedColumn::U32(v) => v.get(row).map(|&x| CompactValue::U64(x as u64)).unwrap_or(CompactValue::Null),
-        TypedColumn::U64(v) => v.get(row).copied().map(CompactValue::U64).unwrap_or(CompactValue::Null),
+        TypedColumn::U8(v) => v
+            .get(row)
+            .map(|&x| CompactValue::U64(x as u64))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::U16(v) => v
+            .get(row)
+            .map(|&x| CompactValue::U64(x as u64))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::U32(v) => v
+            .get(row)
+            .map(|&x| CompactValue::U64(x as u64))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::U64(v) => v
+            .get(row)
+            .copied()
+            .map(CompactValue::U64)
+            .unwrap_or(CompactValue::Null),
         // 浮点 → F64（F32 widen）
-        TypedColumn::F32(v) => v.get(row).map(|&x| CompactValue::F64(x as f64)).unwrap_or(CompactValue::Null),
-        TypedColumn::F64(v) => v.get(row).copied().map(CompactValue::F64).unwrap_or(CompactValue::Null),
+        TypedColumn::F32(v) => v
+            .get(row)
+            .map(|&x| CompactValue::F64(x as f64))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::F64(v) => v
+            .get(row)
+            .copied()
+            .map(CompactValue::F64)
+            .unwrap_or(CompactValue::Null),
         // 时间（物理整数）→ I64
-        TypedColumn::Date(v) => v.get(row).map(|&x| CompactValue::I64(x as i64)).unwrap_or(CompactValue::Null),
-        TypedColumn::Time(v) => v.get(row).copied().map(CompactValue::I64).unwrap_or(CompactValue::Null),
-        TypedColumn::Timestamp(v) => v.get(row).copied().map(CompactValue::I64).unwrap_or(CompactValue::Null),
+        TypedColumn::Date(v) => v
+            .get(row)
+            .map(|&x| CompactValue::I64(x as i64))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::Time(v) => v
+            .get(row)
+            .copied()
+            .map(CompactValue::I64)
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::Timestamp(v) => v
+            .get(row)
+            .copied()
+            .map(CompactValue::I64)
+            .unwrap_or(CompactValue::Null),
         // Bool
-        TypedColumn::Bool(v) => v.get(row).copied().map(CompactValue::Bool).unwrap_or(CompactValue::Null),
+        TypedColumn::Bool(v) => v
+            .get(row)
+            .copied()
+            .map(CompactValue::Bool)
+            .unwrap_or(CompactValue::Null),
         // Str → SmallStr/String（复用现有优化逻辑）
         TypedColumn::Str(v) => match v.get_str(row) {
             Some(s) => str_to_compact(s),
@@ -99,12 +142,27 @@ fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
             None => CompactValue::Null,
         },
         // 定点数 → I64（损失高位，一般够用）
-        TypedColumn::Decimal128(v) => v.get(row).map(|&x| CompactValue::I64(x as i64)).unwrap_or(CompactValue::Null),
+        TypedColumn::Decimal128(v) => v
+            .get(row)
+            .map(|&x| CompactValue::I64(x as i64))
+            .unwrap_or(CompactValue::Null),
         // 标识符 / 网络 → String
-        TypedColumn::Uuid(v) => v.get(row).map(|&x| str_to_compact(&format!("{:032x}", x))).unwrap_or(CompactValue::Null),
-        TypedColumn::IPv4(v) => v.get(row).map(|&x| str_to_compact(&format!("{}", x))).unwrap_or(CompactValue::Null),
-        TypedColumn::IPv6(v) => v.get(row).map(|&x| str_to_compact(&format!("{:032x}", x))).unwrap_or(CompactValue::Null),
-        TypedColumn::MacAddr(v) => v.get(row).map(|&x| str_to_compact(&format!("{:012x}", x))).unwrap_or(CompactValue::Null),
+        TypedColumn::Uuid(v) => v
+            .get(row)
+            .map(|&x| str_to_compact(&format!("{:032x}", x)))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::IPv4(v) => v
+            .get(row)
+            .map(|&x| str_to_compact(&format!("{}", x)))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::IPv6(v) => v
+            .get(row)
+            .map(|&x| str_to_compact(&format!("{:032x}", x)))
+            .unwrap_or(CompactValue::Null),
+        TypedColumn::MacAddr(v) => v
+            .get(row)
+            .map(|&x| str_to_compact(&format!("{:012x}", x)))
+            .unwrap_or(CompactValue::Null),
         // 几何 → String
         TypedColumn::Point(v) => v
             .get(row)

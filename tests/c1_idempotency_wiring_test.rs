@@ -11,8 +11,8 @@
 use pks_db::protocol::{IdempotencyCache, IdempotencyCacheConfig, IdempotencyHit};
 
 fn make_response(status: &str, msg: &str) -> pks_db::protocol::DsqpResponse {
-    use std::collections::HashMap;
     use pks_db::protocol::DsqpResponse;
+    use std::collections::HashMap;
     let mut data = HashMap::new();
     data.insert("msg".to_string(), serde_json::json!(msg));
     DsqpResponse {
@@ -126,11 +126,17 @@ fn c1_different_keys_independent() {
     let cache = IdempotencyCache::with_defaults();
 
     // key-a finalize
-    assert!(matches!(cache.check_or_reserve("key-a"), IdempotencyHit::Miss));
+    assert!(matches!(
+        cache.check_or_reserve("key-a"),
+        IdempotencyHit::Miss
+    ));
     cache.finalize("key-a", &make_response("success", "a"));
 
     // key-b 仍为 Miss（不受 key-a 影响）
-    assert!(matches!(cache.check_or_reserve("key-b"), IdempotencyHit::Miss));
+    assert!(matches!(
+        cache.check_or_reserve("key-b"),
+        IdempotencyHit::Miss
+    ));
 
     // key-a 仍为 Hit
     assert!(matches!(

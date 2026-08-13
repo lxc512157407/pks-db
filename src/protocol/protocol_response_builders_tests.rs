@@ -5,7 +5,7 @@
 /// - ok_with_warnings: 警告响应构造
 /// - dry_run_result: 校验结果响应（含错误详情截断逻辑）
 /// - explain_result: 执行计划响应
-use crate::protocol::{DsqpResponse, DsqpWarning, DsqpErrorCode};
+use crate::protocol::{DsqpErrorCode, DsqpResponse, DsqpWarning};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -38,8 +38,8 @@ fn ok_with_pagination_basic_scenario() {
         "users",
         data.clone(),
         Some(100), // total records
-        1,          // current page
-        10,         // page size
+        1,         // current page
+        10,        // page size
     );
 
     // Assert: 验证分页信息正确设置
@@ -58,14 +58,7 @@ fn ok_with_pagination_empty_results() {
     // AAA: 测试空结果集分页（真实场景）
     let empty_data: Vec<HashMap<String, serde_json::Value>> = vec![];
 
-    let response = DsqpResponse::ok_with_pagination(
-        "select",
-        "users",
-        empty_data,
-        Some(0),
-        1,
-        10,
-    );
+    let response = DsqpResponse::ok_with_pagination("select", "users", empty_data, Some(0), 1, 10);
 
     assert_eq!(response.data.len(), 0);
     assert_eq!(response.total, Some(0));
@@ -86,21 +79,13 @@ fn ok_with_warnings_deprecated_field_warning() {
     row.insert("result".into(), json!(42));
     data.push(row);
 
-    let warnings = vec![
-        DsqpWarning {
-            code: "DEPRECATED_FIELD".to_string(),
-            message: "Field 'old_field' is deprecated, use 'new_field' instead".to_string(),
-            fields: Some(vec!["old_field".to_string()]),
-        }
-    ];
+    let warnings = vec![DsqpWarning {
+        code: "DEPRECATED_FIELD".to_string(),
+        message: "Field 'old_field' is deprecated, use 'new_field' instead".to_string(),
+        fields: Some(vec!["old_field".to_string()]),
+    }];
 
-    let response = DsqpResponse::ok_with_warnings(
-        "select",
-        "users",
-        data,
-        Some(1),
-        warnings,
-    );
+    let response = DsqpResponse::ok_with_warnings("select", "users", data, Some(1), warnings);
 
     assert_eq!(response.status, "success");
     assert_eq!(response.warnings.len(), 1);
@@ -124,13 +109,8 @@ fn ok_with_warnings_multiple_warnings() {
         },
     ];
 
-    let response = DsqpResponse::ok_with_warnings(
-        "select",
-        "users",
-        data,
-        Some(0),
-        warnings.clone(),
-    );
+    let response =
+        DsqpResponse::ok_with_warnings("select", "users", data, Some(0), warnings.clone());
 
     assert_eq!(response.status, "success");
     assert_eq!(response.warnings.len(), 2);
@@ -191,15 +171,18 @@ fn dry_run_result_invalid_with_multiple_errors_no_truncation() {
     assert!(error_msg.contains("Error 1"));
     assert!(error_msg.contains("Error 2"));
     assert!(error_msg.contains("Error 3"));
-    assert!(!error_msg.contains("…+"), "Should not show truncation for ≤5 errors");
+    assert!(
+        !error_msg.contains("…+"),
+        "Should not show truncation for ≤5 errors"
+    );
 }
 
 #[test]
 fn dry_run_result_invalid_with_many_errors_truncation() {
     // AAA: 测试大量错误时的截断逻辑（>5个，真实场景）
-    let errors = (0..10).map(|i| {
-        json!({"issue": format!("Validation issue {}", i)})
-    }).collect::<Vec<_>>();
+    let errors = (0..10)
+        .map(|i| json!({"issue": format!("Validation issue {}", i)}))
+        .collect::<Vec<_>>();
 
     let response = DsqpResponse::dry_run_result(false, errors, vec![], "test_table");
 
@@ -209,7 +192,10 @@ fn dry_run_result_invalid_with_many_errors_truncation() {
     assert!(error_msg.contains("Validation issue 0")); // first 5 shown
     assert!(error_msg.contains("Validation issue 4"));
     assert!(!error_msg.contains("Validation issue 6")); // after truncation
-    assert!(error_msg.contains("…+5 more"), "Should show truncation indicator");
+    assert!(
+        error_msg.contains("…+5 more"),
+        "Should show truncation indicator"
+    );
 }
 
 #[test]
@@ -226,13 +212,11 @@ fn dry_run_result_invalid_empty_errors_generic_message() {
 #[test]
 fn dry_run_result_with_warnings_included() {
     // AAA: 测试警告在校验结果中正确传递
-    let warnings = vec![
-        DsqpWarning {
-            code: "PERFORMANCE_HINT".to_string(),
-            message: "Query may be slow".to_string(),
-            fields: None,
-        },
-    ];
+    let warnings = vec![DsqpWarning {
+        code: "PERFORMANCE_HINT".to_string(),
+        message: "Query may be slow".to_string(),
+        fields: None,
+    }];
 
     let response = DsqpResponse::dry_run_result(true, vec![], warnings.clone(), "test_table");
 
@@ -255,11 +239,7 @@ fn explain_result_basic_plan() {
         "estimated_rows": 1000
     });
 
-    let response = DsqpResponse::explain_result(
-        "select",
-        "users",
-        plan.clone(),
-    );
+    let response = DsqpResponse::explain_result("select", "users", plan.clone());
 
     assert_eq!(response.status, "success");
     assert_eq!(response.operation, "select");
@@ -340,9 +320,7 @@ proptest! {
 #[test]
 fn pagination_boundary_max_page_size() {
     // 测试分页边界：最大页面大小
-    let response = DsqpResponse::ok_with_pagination(
-        "select", "test", vec![], Some(0), 1, u64::MAX
-    );
+    let response = DsqpResponse::ok_with_pagination("select", "test", vec![], Some(0), 1, u64::MAX);
 
     assert_eq!(response.page_size, Some(u64::MAX));
 }
@@ -350,9 +328,7 @@ fn pagination_boundary_max_page_size() {
 #[test]
 fn pagination_boundary_zero_page() {
     // 测试分页边界：第0页（可能被视为无效输入）
-    let response = DsqpResponse::ok_with_pagination(
-        "select", "test", vec![], Some(0), 0, 10
-    );
+    let response = DsqpResponse::ok_with_pagination("select", "test", vec![], Some(0), 0, 10);
 
     assert_eq!(response.page, Some(0));
 }
@@ -371,9 +347,14 @@ fn dry_run_boundary_single_issue_plural_handling() {
 #[test]
 fn dry_run_boundary_exact_five_errors_no_truncation() {
     // 测试边界：正好5个错误时不截断
-    let errors = (0..5).map(|i| json!({"issue": format!("error {}", i)})).collect();
+    let errors = (0..5)
+        .map(|i| json!({"issue": format!("error {}", i)}))
+        .collect();
     let response = DsqpResponse::dry_run_result(false, errors, vec![], "test_table");
 
     let error_msg = response.error.unwrap();
-    assert!(!error_msg.contains("…+"), "Exactly 5 errors should not trigger truncation");
+    assert!(
+        !error_msg.contains("…+"),
+        "Exactly 5 errors should not trigger truncation"
+    );
 }

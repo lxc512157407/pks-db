@@ -30,9 +30,7 @@ mod ipv6_normalization_tests {
         let url = "http://[1:2:3:4:5:6:7:8:9::]/";
 
         // 验证是否能正常处理（不应该 panic 或 OOM）
-        let result = std::panic::catch_unwind(|| {
-            validate_safe_url(url)
-        });
+        let result = std::panic::catch_unwind(|| validate_safe_url(url));
 
         // 修复后应该能正常处理
         assert!(result.is_ok(), "normalize_ipv6 应该能正常处理超长 IPv6 段");
@@ -43,9 +41,7 @@ mod ipv6_normalization_tests {
     fn test_ipv6_too_many_right_segments() {
         let url = "http://[::1:2:3:4:5:6:7:8:9]/";
 
-        let result = std::panic::catch_unwind(|| {
-            validate_safe_url(url)
-        });
+        let result = std::panic::catch_unwind(|| validate_safe_url(url));
 
         assert!(result.is_ok(), "normalize_ipv6 应该能正常处理超长右侧段");
     }
@@ -55,9 +51,7 @@ mod ipv6_normalization_tests {
     fn test_ipv6_both_sides_too_long() {
         let url = "http://[1:2:3:4:5:6:7:8:9::a:b:c:d:e:f:g:h]/";
 
-        let result = std::panic::catch_unwind(|| {
-            validate_safe_url(url)
-        });
+        let result = std::panic::catch_unwind(|| validate_safe_url(url));
 
         assert!(result.is_ok(), "normalize_ipv6 应该能正常处理双侧超长段");
     }

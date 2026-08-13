@@ -20,11 +20,11 @@
 //! 运行：`cargo test --test db_stress`
 //! proptest 默认 256 cases，CI 可通过 PROPTEST_CASES 环境变量调大。
 
-use pks_db::auth::principal_context;
+use pks_db::PksDb;
 use pks_db::auth::Principal;
+use pks_db::auth::principal_context;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use proptest::prelude::*;
 use serde_json::json;
 use std::collections::HashMap;
@@ -53,11 +53,22 @@ const TABLE: &str = "kv_stress";
 /// 单条 CRUD 操作。key ∈ [0, KEY_SPACE)，val ∈ [0, VAL_MAX)。
 #[derive(Debug, Clone, Copy)]
 enum Op {
-    Insert { id: i64, val: i64 },
-    Upsert { id: i64, val: i64 },
+    Insert {
+        id: i64,
+        val: i64,
+    },
+    Upsert {
+        id: i64,
+        val: i64,
+    },
     #[allow(dead_code)]
-    Update { id: i64, val: i64 },
-    Delete { id: i64 },
+    Update {
+        id: i64,
+        val: i64,
+    },
+    Delete {
+        id: i64,
+    },
 }
 
 impl Op {
@@ -239,14 +250,8 @@ fn select_all(rt: &tokio::runtime::Runtime, db: &PksDb) -> Vec<(i64, i64)> {
     resp.data
         .iter()
         .map(|row| {
-            let id = row
-                .get("id")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(-1);
-            let val = row
-                .get("val")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(-1);
+            let id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let val = row.get("val").and_then(|v| v.as_i64()).unwrap_or(-1);
             (id, val)
         })
         .collect()
@@ -268,9 +273,7 @@ fn select_by_id(rt: &tokio::runtime::Runtime, db: &PksDb, id: i64) -> Option<i64
     if resp.data.is_empty() {
         None
     } else {
-        resp.data[0]
-            .get("val")
-            .and_then(|v| v.as_i64())
+        resp.data[0].get("val").and_then(|v| v.as_i64())
     }
 }
 

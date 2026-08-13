@@ -27,9 +27,9 @@ pub mod pipeline;
 mod pipelined_distance;
 mod public_api;
 #[cfg(feature = "gpu")]
-mod scan_filter_gpu;
-#[cfg(feature = "gpu")]
 mod reduce_gpu;
+#[cfg(feature = "gpu")]
+mod scan_filter_gpu;
 #[cfg(feature = "gpu")]
 mod sm3_gpu;
 #[cfg(feature = "gpu")]

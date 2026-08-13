@@ -33,13 +33,13 @@ pub mod aeris_filter;
 #[cfg(feature = "ai-native")]
 pub mod agent_memory;
 // auto_embed 始终编译：EmbedGlobalConfig/EmbedConfig 是 PksConfig 字段类型（纯数据结构，~1120行）
-pub mod auto_embed;
 #[cfg(feature = "learned-index")]
 pub mod alt_index;
 #[cfg(feature = "approx-query")]
 pub mod approx_query_cache;
 #[cfg(feature = "approx-query")]
 pub mod approximate_query;
+pub mod auto_embed;
 pub mod binary_codec;
 pub mod bitcask;
 pub mod bitcask_backend;
@@ -64,9 +64,9 @@ pub mod gpu;
 #[cfg(feature = "graph")]
 pub mod graph_rag;
 #[cfg(feature = "graph")]
-pub mod graph_stream;
-#[cfg(feature = "graph")]
 pub mod graph_store;
+#[cfg(feature = "graph")]
+pub mod graph_stream;
 #[cfg(feature = "vector-search")]
 pub mod hnsw_persist;
 #[cfg(feature = "graph")]
@@ -110,11 +110,11 @@ pub mod ttl;
 pub mod value_compress;
 // vector 始终编译（distance 模块供 config DistanceMetric 使用），
 // 但内部重子模块在 vector/mod.rs 内按 vector-search feature 门控
+pub mod io_util;
 pub mod vector;
 pub mod wal;
 pub mod zone_map;
 pub mod zset_view;
-pub mod io_util;
 
 // auto_embed 重导出始终可用（config 层依赖 EmbedGlobalConfig/EmbedConfig）
 pub use auto_embed::{

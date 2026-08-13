@@ -22,10 +22,7 @@ impl Index {
         if items.is_empty() {
             return Vec::new();
         }
-        let hashes: Vec<u64> = items
-            .iter()
-            .map(|(key, _)| self.hash(key))
-            .collect();
+        let hashes: Vec<u64> = items.iter().map(|(key, _)| self.hash(key)).collect();
         let mut shard_groups: Vec<Vec<usize>> = vec![Vec::new(); NUM_SHARDS];
         for (i, h) in hashes.iter().enumerate() {
             shard_groups[self.shard_index(*h)].push(i);
@@ -111,7 +108,13 @@ impl Index {
             loop {
                 let still_need_grow = need_retry.iter().any(|&i| {
                     matches!(
-                        Self::replace_attempt(&inner, items[i].0, hashes[i], items[i].1, &key_verifier),
+                        Self::replace_attempt(
+                            &inner,
+                            items[i].0,
+                            hashes[i],
+                            items[i].1,
+                            &key_verifier
+                        ),
                         ReplaceResult::NeedGrow
                     )
                 });

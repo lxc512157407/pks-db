@@ -24,7 +24,8 @@ pub async fn handle_sql_post_internal<B>(
     server: &McpServer,
 ) -> Result<Response<Full<Bytes>>, hyper::Error>
 where
-    B: http_body_util::BodyExt + Send + Unpin, {
+    B: http_body_util::BodyExt + Send + Unpin,
+{
     // A3 修复：照搬 /dsqp 的 body 上限保护（Content-Length 预检 + collect 总大小校验）。
     if let Some(content_len) = req.headers().get("content-length") {
         if let Ok(len_str) = content_len.to_str()
@@ -60,8 +61,7 @@ where
             SqlResponse::error(format!("Body too large: exceeds {} bytes", MAX_BODY_SIZE));
         return Ok(json_response(
             StatusCode::BAD_REQUEST,
-            &serde_json::to_value(&error_resp)
-                .unwrap_or_else(|_| json!({"error": "序列化失败"})),
+            &serde_json::to_value(&error_resp).unwrap_or_else(|_| json!({"error": "序列化失败"})),
         ));
     }
     let mut buf = body_bytes.to_vec();

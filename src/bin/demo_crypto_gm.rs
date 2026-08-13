@@ -14,10 +14,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 use pks_db::crypto::constant_time::constant_time_eq;
-use pks_db::crypto::sm2::{sm2_decrypt, sm2_encrypt, Sm2KeyPair, Sm2Signature};
-use pks_db::crypto::sm3::{hmac_sm3, Sm3Hash};
+use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature, sm2_decrypt, sm2_encrypt};
+use pks_db::crypto::sm3::{Sm3Hash, hmac_sm3};
 use pks_db::crypto::sm4::Sm4Cipher;
-use pks_db::crypto::sm9::{sm9_unwrap, Sm9MasterKey};
+use pks_db::crypto::sm9::{Sm9MasterKey, sm9_unwrap};
 
 // ── 工具函数 ─────────────────────────────────────────────────────────────────
 
@@ -121,19 +121,21 @@ fn demo_sm4() {
     section("SM4 对称加密 CBC 模式（GB/T 32907）");
 
     let key = [
-        0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
-        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32,
+        0x10,
     ];
     let iv = [
-        0x12, 0x34, 0x56, 0x78, 0x90, 0xAB, 0xCD, 0xEF,
-        0x12, 0x34, 0x56, 0x78, 0x90, 0xAB, 0xCD, 0xEF,
+        0x12, 0x34, 0x56, 0x78, 0x90, 0xAB, 0xCD, 0xEF, 0x12, 0x34, 0x56, 0x78, 0x90, 0xAB, 0xCD,
+        0xEF,
     ];
 
     let cipher = Sm4Cipher::new(&key);
 
     // 1. 空串加密
     let empty_ct = cipher.encrypt_cbc(&iv, b"");
-    let empty_pt = cipher.decrypt_cbc(&iv, &empty_ct).expect("SM4 空串解密失败");
+    let empty_pt = cipher
+        .decrypt_cbc(&iv, &empty_ct)
+        .expect("SM4 空串解密失败");
     assert_eq_msg(&empty_pt, b"", "SM4 CBC 空串往返");
 
     // 2. 16 字节整块
@@ -145,7 +147,10 @@ fn demo_sm4() {
     // 3. PKCS7 填充边界（17 字节 → 2 块）
     let seventeen = b"0123456789ABCDEFG"; // 17 字节
     let ct17 = cipher.encrypt_cbc(&iv, seventeen);
-    println!("   🔒 SM4 17 字节明文 → {} 字节密文（2 块，含 PKCS7 填充）", ct17.len());
+    println!(
+        "   🔒 SM4 17 字节明文 → {} 字节密文（2 块，含 PKCS7 填充）",
+        ct17.len()
+    );
     let pt17 = cipher.decrypt_cbc(&iv, &ct17).expect("SM4 17 字节解密失败");
     assert_eq_msg(&pt17, seventeen, "SM4 CBC PKCS7 填充边界");
 
@@ -153,7 +158,9 @@ fn demo_sm4() {
     let long = b"The quick brown fox jumps over the lazy dog. \
                  1234567890!@#$%^&*()_+-=[]{}|;:',.<>?/~`";
     let ct_long = cipher.encrypt_cbc(&iv, long);
-    let pt_long = cipher.decrypt_cbc(&iv, &ct_long).expect("SM4 长明文解密失败");
+    let pt_long = cipher
+        .decrypt_cbc(&iv, &ct_long)
+        .expect("SM4 长明文解密失败");
     assert_eq_msg(&pt_long, long, "SM4 CBC 长明文往返");
 }
 
@@ -182,22 +189,15 @@ fn demo_sm9() {
     println!("   👤 SM9 用户私钥生成完成 — id=alice@example.com");
 
     // 3. 密钥封装 / 解封往返
-    let (encapsulation, wrapped_key) = master
-        .wrap_key(user_id, 32)
-        .expect("SM9 密钥封装失败");
+    let (encapsulation, wrapped_key) = master.wrap_key(user_id, 32).expect("SM9 密钥封装失败");
     println!(
         "   🔒 SM9 密钥封装完成 — encapsulation {} 字节, key {} 字节",
         encapsulation.len(),
         wrapped_key.len()
     );
 
-    let recovered = sm9_unwrap(
-        &master.master_public,
-        &encapsulation,
-        32,
-        user_id,
-    )
-    .expect("SM9 密钥解封失败");
+    let recovered =
+        sm9_unwrap(&master.master_public, &encapsulation, 32, user_id).expect("SM9 密钥解封失败");
 
     assert_eq_msg(&recovered, &wrapped_key, "SM9 密钥封装/解封往返");
 
@@ -225,7 +225,10 @@ fn demo_constant_time() {
     println!("   ✅ 不同 32 字节数组正确拒绝");
 
     // 不同长度
-    assert!(!constant_time_eq(&a, &a[..31]), "常量时间比较失败：长度不同");
+    assert!(
+        !constant_time_eq(&a, &a[..31]),
+        "常量时间比较失败：长度不同"
+    );
     println!("   ✅ 长度差异正确拒绝");
 }
 

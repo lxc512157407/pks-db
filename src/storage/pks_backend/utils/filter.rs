@@ -124,10 +124,9 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
         // ReDoS 修复：使用线程级缓存替代每行重新编译。
         // 超长模式被 get_or_compile_regex 拒绝（返回 None），
         // 编译失败的模式同样视为不匹配。
-        FilterOp::Regex(pattern) => v.as_str().is_some_and(|s| {
-            get_or_compile_regex(pattern)
-                .is_some_and(|re| re.is_match(s))
-        }),
+        FilterOp::Regex(pattern) => v
+            .as_str()
+            .is_some_and(|s| get_or_compile_regex(pattern).is_some_and(|re| re.is_match(s))),
         FilterOp::Between(lo, hi) => v.as_f64().is_some_and(|n| n >= *lo && n <= *hi),
         FilterOp::Contains(substr) => v.as_str().is_some_and(|s| s.contains(substr.as_str())),
         FilterOp::Nor(_) => false,
@@ -169,9 +168,7 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
 /// CompactValue 中空间数据以 Json(Value::Array) 形式存储。
 fn extract_coords(v: &CompactValue) -> Option<Vec<f64>> {
     match v {
-        CompactValue::Json(Value::Array(arr)) => {
-            arr.iter().map(|x| x.as_f64()).collect()
-        }
+        CompactValue::Json(Value::Array(arr)) => arr.iter().map(|x| x.as_f64()).collect(),
         _ => None,
     }
 }
@@ -303,8 +300,7 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                             }
                         }
                         FilterOp::Regex(ref pattern) => row_val.as_str().is_some_and(|s| {
-                            get_or_compile_regex(pattern)
-                                .is_some_and(|re| re.is_match(s))
+                            get_or_compile_regex(pattern).is_some_and(|re| re.is_match(s))
                         }),
                         FilterOp::Between(lo, hi) => {
                             row_val.as_f64().is_some_and(|v| v >= lo && v <= hi)
@@ -516,4 +512,3 @@ mod tests {
         assert!(cache.map.len() <= REGEX_CACHE_MAX);
     }
 }
-

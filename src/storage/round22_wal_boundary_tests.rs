@@ -13,9 +13,9 @@
 //! 8. LSN 边界
 
 use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType};
-use std::sync::Arc;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 // ============================================================
@@ -28,9 +28,17 @@ fn create_test_wal_path() -> PathBuf {
     temp_dir.join(format!("wal-{}.log", std::process::id()))
 }
 
-fn create_test_entry(lsn: u64, op_type: WalOpType, table: &str, key: i64, data: Vec<u8>) -> WalEntry {
+fn create_test_entry(
+    lsn: u64,
+    op_type: WalOpType,
+    table: &str,
+    key: i64,
+    data: Vec<u8>,
+) -> WalEntry {
     WalEntry::new(
-        WalLsn(lsn), TxnId(0), WalLsn(0), 
+        WalLsn(lsn),
+        TxnId(0),
+        WalLsn(0),
         op_type,
         table.to_string(),
         key,
@@ -121,13 +129,7 @@ fn bug_22_002_wal_config_extreme_values() {
 /// 测试空表名的 WAL 条目
 #[test]
 fn bug_22_003_empty_table_name() {
-    let entry = create_test_entry(
-        1,
-        WalOpType::Insert,
-        "",
-        42,
-        vec![1, 2, 3],
-    );
+    let entry = create_test_entry(1, WalOpType::Insert, "", 42, vec![1, 2, 3]);
 
     assert_eq!(entry.table, "");
     assert_eq!(entry.key, 42);
@@ -140,13 +142,7 @@ fn bug_22_003_empty_table_name() {
 #[test]
 fn bug_22_004_oversized_table_name() {
     let long_name = "a".repeat(100000);
-    let entry = create_test_entry(
-        1,
-        WalOpType::Insert,
-        &long_name,
-        42,
-        vec![1, 2, 3],
-    );
+    let entry = create_test_entry(1, WalOpType::Insert, &long_name, 42, vec![1, 2, 3]);
 
     assert_eq!(entry.table.len(), 100000);
 }
@@ -156,13 +152,7 @@ fn bug_22_004_oversized_table_name() {
 /// 测试空数据的 WAL 条目
 #[test]
 fn bug_22_005_empty_data() {
-    let entry = create_test_entry(
-        1,
-        WalOpType::Insert,
-        "test_table",
-        42,
-        vec![],
-    );
+    let entry = create_test_entry(1, WalOpType::Insert, "test_table", 42, vec![]);
 
     assert_eq!(entry.data.len(), 0);
 }
@@ -173,13 +163,7 @@ fn bug_22_005_empty_data() {
 #[test]
 fn bug_22_006_oversized_data() {
     let large_data = vec![0u8; 10 * 1024 * 1024]; // 10 MB
-    let entry = create_test_entry(
-        1,
-        WalOpType::Insert,
-        "test_table",
-        42,
-        large_data,
-    );
+    let entry = create_test_entry(1, WalOpType::Insert, "test_table", 42, large_data);
 
     assert_eq!(entry.data.len(), 10 * 1024 * 1024);
 }
@@ -200,13 +184,7 @@ fn bug_22_007_special_chars_table_name() {
     ];
 
     for name in special_names {
-        let entry = create_test_entry(
-            1,
-            WalOpType::Insert,
-            name,
-            42,
-            vec![1, 2, 3],
-        );
+        let entry = create_test_entry(1, WalOpType::Insert, name, 42, vec![1, 2, 3]);
 
         assert_eq!(entry.table, name);
     }
@@ -342,13 +320,7 @@ fn bug_22_013_write_oversized_data() -> io::Result<()> {
 
     // 测试写入 10 MB 数据
     let large_data = vec![0u8; 10 * 1024 * 1024];
-    let entry = create_test_entry(
-        1,
-        WalOpType::Insert,
-        "test_table",
-        42,
-        large_data,
-    );
+    let entry = create_test_entry(1, WalOpType::Insert, "test_table", 42, large_data);
 
     let result = wal.write(entry);
 
@@ -378,26 +350,14 @@ fn bug_22_014_async_write_boundaries() -> io::Result<()> {
     let wal = GroupCommitWal::new(config)?;
 
     // 测试异步写入空数据
-    let entry1 = create_test_entry(
-        1,
-        WalOpType::Insert,
-        "test_table",
-        42,
-        vec![],
-    );
+    let entry1 = create_test_entry(1, WalOpType::Insert, "test_table", 42, vec![]);
 
     let result1 = wal.write_async(entry1);
     assert!(result1.is_ok());
 
     // 测试异步写入超大数据
     let large_data = vec![0u8; 1024 * 1024];
-    let entry2 = create_test_entry(
-        2,
-        WalOpType::Update,
-        "test_table",
-        43,
-        large_data,
-    );
+    let entry2 = create_test_entry(2, WalOpType::Update, "test_table", 43, large_data);
 
     let result2 = wal.write_async(entry2);
     assert!(result2.is_ok());
@@ -465,13 +425,7 @@ fn bug_22_016_timeout_boundary() -> io::Result<()> {
 
     let wal = GroupCommitWal::new(config)?;
 
-    let entry = create_test_entry(
-        1,
-        WalOpType::Insert,
-        "test_table",
-        42,
-        vec![1, 2, 3],
-    );
+    let entry = create_test_entry(1, WalOpType::Insert, "test_table", 42, vec![1, 2, 3]);
 
     // 写入应该成功（即使超时为 0）
     let result = wal.write(entry);
@@ -601,13 +555,7 @@ fn bug_22_020_lsn_boundaries() -> io::Result<()> {
     assert_eq!(initial_lsn, 1); // LSN 从 1 开始
 
     // 测试写入后的 LSN
-    let entry1 = create_test_entry(
-        1,
-        WalOpType::Insert,
-        "test_table",
-        42,
-        vec![1, 2, 3],
-    );
+    let entry1 = create_test_entry(1, WalOpType::Insert, "test_table", 42, vec![1, 2, 3]);
 
     let lsn1 = wal.write(entry1)?;
     assert!(lsn1 >= 1);
@@ -633,13 +581,7 @@ fn bug_22_021_wal_drop_behavior() -> io::Result<()> {
         let wal = GroupCommitWal::new(config)?;
 
         // 写入一些数据
-        let entry = create_test_entry(
-            1,
-            WalOpType::Insert,
-            "test_table",
-            42,
-            vec![1, 2, 3],
-        );
+        let entry = create_test_entry(1, WalOpType::Insert, "test_table", 42, vec![1, 2, 3]);
 
         let _ = wal.write(entry);
 

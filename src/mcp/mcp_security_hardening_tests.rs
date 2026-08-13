@@ -270,9 +270,7 @@ fn select_huge_array_does_not_exhaust() {
         "data": {"id": 1, "name": "a"}
     }));
     // 10000 个重复字段名，应被截断为 MAX_SELECT_FIELDS（256）
-    let huge_select: Vec<serde_json::Value> = (0..10_000)
-        .map(|_| json!("id"))
-        .collect();
+    let huge_select: Vec<serde_json::Value> = (0..10_000).map(|_| json!("id")).collect();
     let result = srv.call_dsqp(&json!({
         "operation": "query",
         "table": "test",
@@ -289,9 +287,7 @@ fn aggregate_huge_array_does_not_exhaust() {
         "table": "test",
         "data": {"id": 1, "name": "a"}
     }));
-    let huge_agg: Vec<serde_json::Value> = (0..10_000)
-        .map(|_| json!({"func": "count"}))
-        .collect();
+    let huge_agg: Vec<serde_json::Value> = (0..10_000).map(|_| json!({"func": "count"})).collect();
     let result = srv.call_dsqp(&json!({
         "operation": "query",
         "table": "test",

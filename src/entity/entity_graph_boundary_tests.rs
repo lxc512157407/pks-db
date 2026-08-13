@@ -21,8 +21,8 @@ use std::collections::HashMap;
 use proptest::prelude::*;
 use rstest::rstest;
 
-use crate::entity::{EntityDef, FieldDef, FieldType, RelationDef, AccessLevel};
 use crate::entity::graph::{RelationGraph, find_join_path, find_join_paths};
+use crate::entity::{AccessLevel, EntityDef, FieldDef, FieldType, RelationDef};
 
 // ============================================================================
 // Test Fixtures
@@ -32,24 +32,19 @@ use crate::entity::graph::{RelationGraph, find_join_path, find_join_paths};
 fn make_entity(table_name: &str) -> EntityDef {
     EntityDef {
         table_name: table_name.to_string(),
-        fields: vec![
-            FieldDef {
-                name: "id".to_string(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                ..Default::default()
-            },
-        ],
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            ..Default::default()
+        }],
         ..Default::default()
     }
 }
 
 /// 创建带关系的实体
-fn make_entity_with_relations(
-    table_name: &str,
-    relations: Vec<(&str, &str, &str)>,
-) -> EntityDef {
+fn make_entity_with_relations(table_name: &str, relations: Vec<(&str, &str, &str)>) -> EntityDef {
     let mut entity = make_entity(table_name);
     entity.relations = relations
         .into_iter()
@@ -86,10 +81,7 @@ fn graph_new_creates_empty_graph() {
 fn graph_register_entity_adds_edges() {
     // Arrange
     let graph = RelationGraph::new();
-    let entity = make_entity_with_relations(
-        "users",
-        vec![("orders", "user_id", "id")],
-    );
+    let entity = make_entity_with_relations("users", vec![("orders", "user_id", "id")]);
 
     // Act
     graph.load_entity(&entity);
@@ -110,10 +102,7 @@ fn graph_register_multiple_entities() {
     // Arrange
     let graph = RelationGraph::new();
     let users = make_entity_with_relations("users", vec![("orders", "user_id", "id")]);
-    let orders = make_entity_with_relations(
-        "orders",
-        vec![("order_items", "order_id", "id")],
-    );
+    let orders = make_entity_with_relations("orders", vec![("order_items", "order_id", "id")]);
 
     // Act
     graph.load_entity(&users);
@@ -130,10 +119,7 @@ fn graph_register_multiple_entities() {
 fn graph_load_entity_same_as_register() {
     // Arrange
     let graph = RelationGraph::new();
-    let entity = make_entity_with_relations(
-        "users",
-        vec![("orders", "user_id", "id")],
-    );
+    let entity = make_entity_with_relations("users", vec![("orders", "user_id", "id")]);
 
     // Act
     graph.load_entity(&entity);
@@ -238,8 +224,7 @@ fn find_path_two_hops_via_intermediate() {
     // Arrange
     let graph = RelationGraph::new();
     let users = make_entity_with_relations("users", vec![("orders", "user_id", "id")]);
-    let orders =
-        make_entity_with_relations("orders", vec![("order_items", "order_id", "id")]);
+    let orders = make_entity_with_relations("orders", vec![("order_items", "order_id", "id")]);
     let items = make_entity("order_items");
     graph.load_entity(&users);
     graph.load_entity(&orders);
@@ -362,8 +347,7 @@ fn find_paths_all_reachable() {
     // Arrange
     let graph = RelationGraph::new();
     let users = make_entity_with_relations("users", vec![("orders", "user_id", "id")]);
-    let orders =
-        make_entity_with_relations("orders", vec![("order_items", "order_id", "id")]);
+    let orders = make_entity_with_relations("orders", vec![("order_items", "order_id", "id")]);
     let items = make_entity("order_items");
     graph.load_entity(&users);
     graph.load_entity(&orders);
@@ -404,8 +388,10 @@ fn find_paths_skips_source_in_targets() {
 fn graph_with_special_table_names() {
     // Arrange
     let graph = RelationGraph::new();
-    let entity1 =
-        make_entity_with_relations("table-with-dash", vec![("table_with_underscore", "id", "id")]);
+    let entity1 = make_entity_with_relations(
+        "table-with-dash",
+        vec![("table_with_underscore", "id", "id")],
+    );
     let entity2 = make_entity("table_with_underscore");
 
     // Act
@@ -551,14 +537,12 @@ fn test_graph_strategy() -> impl Strategy<Value = TestGraphData> {
     // 生成1-5个表的图，每个表的关系使用HashSet确保目标表不重复
     prop::collection::hash_map(
         "[a-z]{1,5}",
-        prop::collection::hash_set(
-            "[a-z]{1,5}",
-            0..3,
-        ).prop_map(|targets| {
+        prop::collection::hash_set("[a-z]{1,5}", 0..3).prop_map(|targets| {
             // 为每个目标生成关系
-            targets.into_iter().map(|t| {
-                (t.clone(), format!("key_{}", t), format!("target_key_{}", t))
-            }).collect::<Vec<_>>()
+            targets
+                .into_iter()
+                .map(|t| (t.clone(), format!("key_{}", t), format!("target_key_{}", t)))
+                .collect::<Vec<_>>()
         }),
         1..5,
     )
@@ -707,6 +691,9 @@ fn test_find_path_with_via_no_matching_edge() {
 
     // Assert（Bug修复后）：via只是优先级提示，key不存在时应fallback到可达边
     // 修复前返回 None（bug），修复后返回 Some（正确行为）
-    assert!(path.is_some(), "via不匹配时应fallback到可达边（修复后行为）");
+    assert!(
+        path.is_some(),
+        "via不匹配时应fallback到可达边（修复后行为）"
+    );
     assert_eq!(path.unwrap().len(), 1, "单跳路径");
 }

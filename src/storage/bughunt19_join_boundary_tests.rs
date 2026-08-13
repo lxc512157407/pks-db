@@ -12,8 +12,8 @@
 //! - 去重边界（重复行、全相同、全不同）
 
 use crate::PksDb;
-use crate::protocol::{DsqpRequest, SortDirection, Pagination, DsqpOperation};
-use serde_json::{json, Value};
+use crate::protocol::{DsqpOperation, DsqpRequest, Pagination, SortDirection};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 创建测试用的数据库
@@ -118,7 +118,8 @@ fn bug_19_006_malformed_or_condition() {
     let mut req = create_base_request();
 
     // 格式错误的 $or 条件（字符串代替数组）
-    req.filters.insert("$or".to_string(), json!("this is a string not an array"));
+    req.filters
+        .insert("$or".to_string(), json!("this is a string not an array"));
 
     let result = db.execute(&req);
 
@@ -134,7 +135,8 @@ fn bug_19_007_malformed_and_condition() {
     let mut req = create_base_request();
 
     // 格式错误的 $and 条件（字符串代替数组）
-    req.filters.insert("$and".to_string(), json!("this is a string not an array"));
+    req.filters
+        .insert("$and".to_string(), json!("this is a string not an array"));
 
     let result = db.execute(&req);
 
@@ -150,7 +152,8 @@ fn bug_19_008_malformed_not_condition() {
     let mut req = create_base_request();
 
     // 格式错误的 $not 条件（数组代替对象）
-    req.filters.insert("$not".to_string(), json!(["not an object"]));
+    req.filters
+        .insert("$not".to_string(), json!(["not an object"]));
 
     let result = db.execute(&req);
 
@@ -166,7 +169,8 @@ fn bug_19_009_malformed_nor_condition() {
     let mut req = create_base_request();
 
     // 格式错误的 $nor 条件（字符串代替数组）
-    req.filters.insert("$nor".to_string(), json!("this is a string not an array"));
+    req.filters
+        .insert("$nor".to_string(), json!("this is a string not an array"));
 
     let result = db.execute(&req);
 
@@ -193,7 +197,10 @@ fn bug_19_010_pagination_zero_offset_limit() {
 
     if let Ok(response) = result {
         // 验证返回的数据数量
-        assert!(response.data.len() <= 0, "limit=0 should return at most 0 results");
+        assert!(
+            response.data.len() <= 0,
+            "limit=0 should return at most 0 results"
+        );
     }
 }
 
@@ -212,11 +219,17 @@ fn bug_19_011_pagination_overflow() {
     let result = db.execute(&req);
 
     // 超大 offset/limit 不应该 panic（u64::MAX > ABSOLUTE_MAX_LIMIT → Err(CapacityExceeded)）
-    assert!(result.is_err(), "Should handle overflow pagination gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle overflow pagination gracefully"
+    );
 
     if let Ok(response) = result {
         // 验证返回的数据数量（应该为空或很小的数量）
-        assert!(response.data.len() <= 1000, "Overflow pagination should return limited results");
+        assert!(
+            response.data.len() <= 1000,
+            "Overflow pagination should return limited results"
+        );
     }
 }
 
@@ -235,11 +248,17 @@ fn bug_19_012_pagination_beyond_data_size() {
     let result = db.execute(&req);
 
     // offset 超过数据量不应该 panic，应该返回成功结果（表 users 未注册 → Err(TableNotFound)）
-    assert!(result.is_err(), "Should handle offset beyond data size gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle offset beyond data size gracefully"
+    );
 
     if let Ok(response) = result {
         // 验证返回的数据数量（应该为空）
-        assert!(response.data.len() <= 10, "Offset beyond data size should return at most limit results");
+        assert!(
+            response.data.len() <= 10,
+            "Offset beyond data size should return at most limit results"
+        );
     }
 }
 
@@ -251,9 +270,7 @@ fn bug_19_013_massive_or_conditions() {
     let mut req = create_base_request();
 
     // 创建 1000 个 $or 条件
-    let or_conditions: Vec<Value> = (0..1000)
-        .map(|i| json!({"id": i}))
-        .collect();
+    let or_conditions: Vec<Value> = (0..1000).map(|i| json!({"id": i})).collect();
 
     req.filters.insert("$or".to_string(), json!(or_conditions));
 
@@ -271,11 +288,10 @@ fn bug_19_014_massive_and_conditions() {
     let mut req = create_base_request();
 
     // 创建 1000 个 $and 条件
-    let and_conditions: Vec<Value> = (0..1000)
-        .map(|i| json!({"id": i}))
-        .collect();
+    let and_conditions: Vec<Value> = (0..1000).map(|i| json!({"id": i})).collect();
 
-    req.filters.insert("$and".to_string(), json!(and_conditions));
+    req.filters
+        .insert("$and".to_string(), json!(and_conditions));
 
     let result = db.execute(&req);
 
@@ -291,11 +307,10 @@ fn bug_19_015_massive_nor_conditions() {
     let mut req = create_base_request();
 
     // 创建 1000 个 $nor 条件
-    let nor_conditions: Vec<Value> = (0..1000)
-        .map(|i| json!({"id": i}))
-        .collect();
+    let nor_conditions: Vec<Value> = (0..1000).map(|i| json!({"id": i})).collect();
 
-    req.filters.insert("$nor".to_string(), json!(nor_conditions));
+    req.filters
+        .insert("$nor".to_string(), json!(nor_conditions));
 
     let result = db.execute(&req);
 
@@ -357,7 +372,10 @@ fn bug_19_018_numeric_sorting_boundary() {
     let result = db.execute(&req);
 
     // 特殊数值排序不应该 panic（表 users 未注册 → Err(TableNotFound)）
-    assert!(result.is_err(), "Should handle numeric sorting with special values");
+    assert!(
+        result.is_err(),
+        "Should handle numeric sorting with special values"
+    );
 }
 
 #[test]
@@ -424,7 +442,10 @@ fn bug_19_022_unicode_in_table_name() {
     let result = db.execute(&req);
 
     // Unicode 字符不应该导致 panic（表 "用户表" 未注册 → Err(TableNotFound)）
-    assert!(result.is_err(), "Should handle Unicode characters gracefully");
+    assert!(
+        result.is_err(),
+        "Should handle Unicode characters gracefully"
+    );
 }
 
 #[test]
@@ -451,7 +472,8 @@ fn bug_19_024_null_in_filter_values() {
     let mut req = create_base_request();
 
     // 过滤条件中包含 null 值
-    req.filters.insert("users".to_string(), json!({"age": null}));
+    req.filters
+        .insert("users".to_string(), json!({"age": null}));
 
     let result = db.execute(&req);
 
@@ -467,7 +489,8 @@ fn bug_19_025_nested_object_filters() {
     let mut req = create_base_request();
 
     // 嵌套对象过滤条件
-    req.filters.insert("users".to_string(), json!({"address": {"city": "Beijing"}}));
+    req.filters
+        .insert("users".to_string(), json!({"address": {"city": "Beijing"}}));
 
     let result = db.execute(&req);
 
@@ -483,7 +506,10 @@ fn bug_19_026_array_in_filter_values() {
     let mut req = create_base_request();
 
     // 过滤条件中包含数组值
-    req.filters.insert("users".to_string(), json!({"tags": ["tag1", "tag2", "tag3"]}));
+    req.filters.insert(
+        "users".to_string(),
+        json!({"tags": ["tag1", "tag2", "tag3"]}),
+    );
 
     let result = db.execute(&req);
 

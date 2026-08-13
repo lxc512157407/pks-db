@@ -230,7 +230,11 @@ impl VectorStore {
         if self.index.len() >= INDEX_CAPACITY {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                format!("SVFUSION: index capacity exceeded ({} >= {})", self.index.len(), INDEX_CAPACITY),
+                format!(
+                    "SVFUSION: index capacity exceeded ({} >= {})",
+                    self.index.len(),
+                    INDEX_CAPACITY
+                ),
             ));
         }
 
@@ -328,7 +332,11 @@ impl VectorStore {
             if self.index.len() > INDEX_CAPACITY {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("SVFUSION: index size {} exceeds capacity {}", self.index.len(), INDEX_CAPACITY),
+                    format!(
+                        "SVFUSION: index size {} exceeds capacity {}",
+                        self.index.len(),
+                        INDEX_CAPACITY
+                    ),
                 ));
             }
 

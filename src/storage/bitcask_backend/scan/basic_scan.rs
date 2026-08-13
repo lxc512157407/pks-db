@@ -33,9 +33,11 @@ impl BitcaskBackend {
         self.engine
             .for_each_value(table, |value_bytes| {
                 if let Ok(plain) = self.open_value_bytes(value_bytes)
-                    && let Some(row) = deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()) {
-                        rows.push(row);
-                    }
+                    && let Some(row) =
+                        deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
+                {
+                    rows.push(row);
+                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         rows.sort_unstable_by_key(|r| r.key);
@@ -79,9 +81,10 @@ impl BitcaskBackend {
         self.engine
             .for_each_value(table, |value_bytes| {
                 if let Ok(plain) = self.open_value_bytes(value_bytes)
-                    && let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
-                        rows.push(row);
-                    }
+                    && let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf)
+                {
+                    rows.push(row);
+                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         rows.sort_unstable_by_key(|r| r.key);
@@ -90,9 +93,10 @@ impl BitcaskBackend {
 
     pub(crate) fn scan_raw_impl(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
         if self.secure_provider.read().is_none()
-            && let Ok(result) = self.engine.scan_raw_direct(table) {
-                return Ok(result);
-            }
+            && let Ok(result) = self.engine.scan_raw_direct(table)
+        {
+            return Ok(result);
+        }
         let mut result: Vec<(i64, Vec<u8>)> = Vec::new();
         self.engine
             .for_each_value(table, |value_bytes| {
@@ -124,9 +128,10 @@ impl BitcaskBackend {
                     }
                 } else if !value_bytes.is_empty()
                     && let Ok(val) = serde_json::from_slice::<serde_json::Value>(value_bytes)
-                        && let Some(key) = val.get("key").and_then(|k| k.as_i64()) {
-                            result.push((key, value_bytes.to_vec()));
-                        }
+                    && let Some(key) = val.get("key").and_then(|k| k.as_i64())
+                {
+                    result.push((key, value_bytes.to_vec()));
+                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         result.sort_unstable_by_key(|(k, _)| *k);
@@ -140,9 +145,10 @@ impl BitcaskBackend {
         // rotate 专用路径：key_index 是 HashMap，block 内 key 不需要排序。
         // 去掉 sort 省 O(N log N)，10 万行约省 15-30ms。
         if self.secure_provider.read().is_none()
-            && let Ok(result) = self.engine.scan_raw_fmt_direct(table) {
-                return Ok(result);
-            }
+            && let Ok(result) = self.engine.scan_raw_fmt_direct(table)
+        {
+            return Ok(result);
+        }
         let mut result: Vec<(i64, u8, Vec<u8>)> = Vec::new();
         self.engine
             .for_each_value(table, |value_bytes| {
@@ -152,12 +158,13 @@ impl BitcaskBackend {
                     && (value_bytes[0] == crate::storage::bitcask::format::FORMAT_BINCODE
                         || value_bytes[0] == crate::storage::bitcask::format::FORMAT_V2)
                     && value_bytes.len() > 9
-                    && let Ok(key_bytes) = value_bytes[1..9].try_into() {
-                        let key = i64::from_le_bytes(key_bytes);
-                        let fmt = value_bytes[0];
-                        let raw = value_bytes[9..].to_vec();
-                        result.push((key, fmt, raw));
-                    }
+                    && let Ok(key_bytes) = value_bytes[1..9].try_into()
+                {
+                    let key = i64::from_le_bytes(key_bytes);
+                    let fmt = value_bytes[0];
+                    let raw = value_bytes[9..].to_vec();
+                    result.push((key, fmt, raw));
+                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         Ok(result)

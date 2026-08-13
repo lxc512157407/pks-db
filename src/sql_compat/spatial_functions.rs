@@ -23,8 +23,10 @@
 //! ## BOX 字符串格式（PostGIS box2d 文本表示）
 //! `BOX(xmin ymin, xmax ymax)` —— 逗号分隔两个角点，空格分隔 x/y。
 
-use serde_json::{json, Value};
-use sqlparser::ast::{BinaryOperator, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments};
+use serde_json::{Value, json};
+use sqlparser::ast::{
+    BinaryOperator, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments,
+};
 use std::collections::HashMap;
 
 use super::translator_filters::{extract_column_name, extract_expr_value};
@@ -105,12 +107,7 @@ fn parse_col_bbox_args(
 ) -> Result<(String, [f64; 4]), String> {
     let arg_list = match args {
         FunctionArguments::List(list) => &list.args,
-        _ => {
-            return Err(format!(
-                "ST_{} 参数格式不支持（需 List 形式）",
-                st_name
-            ))
-        }
+        _ => return Err(format!("ST_{} 参数格式不支持（需 List 形式）", st_name)),
     };
     if arg_list.len() != 5 {
         return Err(format!(
@@ -130,9 +127,8 @@ fn parse_col_bbox_args(
     // 后 4 个参数必须是数字
     let mut coords = [0.0f64; 4];
     for (i, slot) in coords.iter_mut().enumerate() {
-        let arg_expr = function_arg_expr(&arg_list[i + 1]).ok_or_else(|| {
-            format!("ST_{} 参数 {} 必须是数字表达式", st_name, i + 2)
-        })?;
+        let arg_expr = function_arg_expr(&arg_list[i + 1])
+            .ok_or_else(|| format!("ST_{} 参数 {} 必须是数字表达式", st_name, i + 2))?;
         let val = extract_expr_value(arg_expr)
             .map_err(|e| format!("ST_{} 参数 {} 解析失败: {}", st_name, i + 2, e))?
             .ok_or_else(|| format!("ST_{} 参数 {} 必须是常量", st_name, i + 2))?;
@@ -144,9 +140,7 @@ fn parse_col_bbox_args(
 }
 
 /// ST_DWithin(col, x, y, radius) 参数解析。
-fn parse_dwithin_args(
-    args: &FunctionArguments,
-) -> Result<(String, f64, f64, f64), String> {
+fn parse_dwithin_args(args: &FunctionArguments) -> Result<(String, f64, f64, f64), String> {
     let arg_list = match args {
         FunctionArguments::List(list) => &list.args,
         _ => return Err("ST_DWithin 参数格式不支持".into()),
@@ -216,8 +210,7 @@ fn parse_bbox_from_expr(expr: &Expr) -> Result<[f64; 4], String> {
         return parse_box_string(&s);
     }
     // 尝试作为裸数字表达式
-    let val = extract_expr_value(expr)?
-        .ok_or("bbox 参数必须是字符串字面量或常量")?;
+    let val = extract_expr_value(expr)?.ok_or("bbox 参数必须是字符串字面量或常量")?;
     // 单个数字？不支持
     if let Some(n) = val.as_f64() {
         return Err(format!(
@@ -252,7 +245,10 @@ fn parse_box_string(s: &str) -> Result<[f64; 4], String> {
         .and_then(|s| s.strip_suffix(')'))
     {
         stripped
-    } else if let Some(stripped) = trimmed.strip_prefix("box(").and_then(|s| s.strip_suffix(')')) {
+    } else if let Some(stripped) = trimmed
+        .strip_prefix("box(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
         stripped
     } else {
         // 不是 BOX 格式，尝试当作 "xmin ymin xmax ymax" 裸数字
@@ -350,8 +346,7 @@ mod tests {
 
     #[test]
     fn pg_overlap_operator_with_box_string() {
-        let expr =
-            parse_where("SELECT * FROM t WHERE loc && 'BOX(116.3 39.8,116.5 40.0)'::box2d");
+        let expr = parse_where("SELECT * FROM t WHERE loc && 'BOX(116.3 39.8,116.5 40.0)'::box2d");
         let mut filters = HashMap::new();
         assert!(try_translate_spatial_expr(&expr, &mut filters).unwrap());
         assert_eq!(

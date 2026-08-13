@@ -7,8 +7,8 @@
 /// - 错误路径和异常输入
 /// - 竞争条件和内存边界
 use crate::protocol::*;
-use serde_json::json;
 use proptest::prelude::*;
+use serde_json::json;
 
 // =========================================================================
 // 数值边界测试 - 寻找溢出和计算错误
@@ -90,11 +90,7 @@ fn vector_search_with_top_k_u64_max() {
 #[test]
 fn score_threshold_nan_infinity() {
     // 测试：浮点数特殊值 NaN 和 Infinity
-    let invalid_scores: Vec<f32> = vec![
-        f32::NAN,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-    ];
+    let invalid_scores: Vec<f32> = vec![f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
 
     for score_threshold in invalid_scores {
         let req = DsqpRequest {
@@ -108,7 +104,10 @@ fn score_threshold_nan_infinity() {
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         // Bug检查：应该拒绝NaN和Infinity
         if result.is_ok() {
-            println!("POTENTIAL BUG: score_threshold={} should be rejected", score_threshold);
+            println!(
+                "POTENTIAL BUG: score_threshold={} should be rejected",
+                score_threshold
+            );
         }
     }
 }
@@ -133,7 +132,12 @@ fn filters_with_deep_nesting_exactly_at_limit() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: exactly_4_levels.as_object().unwrap().iter().map(|(k,v)| (k.clone(), v.clone())).collect(),
+        filters: exactly_4_levels
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
         ..Default::default()
     };
 
@@ -159,7 +163,12 @@ fn filters_with_deep_nesting_exceeds_by_one() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: exceeds_by_1.as_object().unwrap().iter().map(|(k,v)| (k.clone(), v.clone())).collect(),
+        filters: exceeds_by_1
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
         ..Default::default()
     };
 
@@ -248,17 +257,20 @@ fn empty_string_fields_everywhere() {
 fn field_names_with_unicode_homoglyphs() {
     // 测试：unicode同形字符（看起来像ASCII但不是）
     let homoglyph_names = vec![
-        "\u{FF46}ield", // 全角字符 ｆ
+        "\u{FF46}ield",  // 全角字符 ｆ
         "fie\u{200B}ld", // 零宽字符 (zero-width space)
         "fi\u{200D}eld", // 零宽连接符 (zero-width joiner)
-        "\u{FB01}eld",  // ligature ﬁ
+        "\u{FB01}eld",   // ligature ﬁ
     ];
 
     for field_name in homoglyph_names {
         let req = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "test".to_string(),
-            fields: std::collections::HashMap::from([("test".to_string(), vec![field_name.to_string()])]),
+            fields: std::collections::HashMap::from([(
+                "test".to_string(),
+                vec![field_name.to_string()],
+            )]),
             ..Default::default()
         };
 
@@ -294,7 +306,10 @@ fn control_characters_in_strings() {
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         // Bug检查：控制字符应该被清理或拒绝
         if result.is_err() {
-            println!("Control characters rejected: {:?}", control_str.escape_debug());
+            println!(
+                "Control characters rejected: {:?}",
+                control_str.escape_debug()
+            );
         }
     }
 }
@@ -304,13 +319,13 @@ fn emoji_and_special_unicode() {
     // 测试：emoji和特殊unicode字符
     let special_unicode = vec![
         "🎉🎊🎈",       // emoji
-        "∑∂ƒ©",          // 数学符号
-        "مرحبا",         // 阿拉伯文
-        "你好",           // 中文
-        "こんにちは",    // 日文
+        "∑∂ƒ©",         // 数学符号
+        "مرحبا",        // 阿拉伯文
+        "你好",         // 中文
+        "こんにちは",   // 日文
         "Привет",       // 俄文
-        "שָׁלוֹם",        // 希伯来文
-        "😀😃😄😁😆😅",  // 多个emoji
+        "שָׁלוֹם",         // 希伯来文
+        "😀😃😄😁😆😅", // 多个emoji
     ];
 
     for unicode_str in special_unicode {
@@ -339,10 +354,10 @@ fn path_traversal_variations() {
         "....//backup",
         "..\\backup",
         "..././../backup",
-        "%2e%2e/backup",     // URL编码
-        "..%252fbackup",     // 双重编码
+        "%2e%2e/backup", // URL编码
+        "..%252fbackup", // 双重编码
         "....////backup",
-        "..\\/backup",        // 混合分隔符
+        "..\\/backup", // 混合分隔符
     ];
 
     for malicious_path in path_traversal_attempts {
@@ -356,7 +371,10 @@ fn path_traversal_variations() {
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         // Bug检查：所有路径遍历变体都应被拒绝
         if result.is_ok() {
-            println!("POTENTIAL BUG: Path traversal not detected: {}", malicious_path);
+            println!(
+                "POTENTIAL BUG: Path traversal not detected: {}",
+                malicious_path
+            );
         }
     }
 }
@@ -389,9 +407,9 @@ fn response_with_mixed_success_error_fields() {
 fn operation_with_wrong_table_semantics() {
     // 测试：操作类型与表名使用不匹配
     let mismatched_requests = vec![
-        (DsqpOperation::Backup, "users".to_string()),      // Backup不应该有表名
+        (DsqpOperation::Backup, "users".to_string()), // Backup不应该有表名
         (DsqpOperation::Begin, "transactions".to_string()), // Begin不应该有表名
-        (DsqpOperation::Metrics, "system".to_string()),    // Metrics不应该有表名
+        (DsqpOperation::Metrics, "system".to_string()), // Metrics不应该有表名
     ];
 
     for (operation, table) in mismatched_requests {
@@ -416,11 +434,14 @@ fn aggregate_with_missing_required_fields() {
         // 缺少aggregate spec
         (DsqpOperation::Aggregate, None),
         // 空aggregates列表但需要聚合
-        (DsqpOperation::Aggregate, Some(types::AggregateSpec {
-            aggregates: vec![],
-            group_by: vec![],
-            having: std::collections::HashMap::new(),
-        })),
+        (
+            DsqpOperation::Aggregate,
+            Some(types::AggregateSpec {
+                aggregates: vec![],
+                group_by: vec![],
+                having: std::collections::HashMap::new(),
+            }),
+        ),
     ];
 
     for (operation, aggregate_spec) in invalid_aggregates {
@@ -462,8 +483,18 @@ fn graph_operations_without_required_fields() {
     // 测试：图操作缺少必需的节点字段
     let graph_ops_missing_fields = vec![
         (DsqpOperation::GraphAddEdge, None, None, None),
-        (DsqpOperation::GraphQueryEdge, Some("node1".to_string()), None, None),
-        (DsqpOperation::GraphQueryDegree, Some("node1".to_string()), None, None),
+        (
+            DsqpOperation::GraphQueryEdge,
+            Some("node1".to_string()),
+            None,
+            None,
+        ),
+        (
+            DsqpOperation::GraphQueryDegree,
+            Some("node1".to_string()),
+            None,
+            None,
+        ),
     ];
 
     for (operation, src, dst, weight) in graph_ops_missing_fields {
@@ -479,7 +510,10 @@ fn graph_operations_without_required_fields() {
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         // Bug检查：图操作应该检查必需字段
         if result.is_ok() {
-            println!("Graph operation {:?} accepted without required fields", operation);
+            println!(
+                "Graph operation {:?} accepted without required fields",
+                operation
+            );
         }
     }
 }
@@ -504,7 +538,8 @@ fn deserialize_operation_with_unknown_value() {
 #[test]
 fn deserialize_error_code_with_unknown_value() {
     // 测试：反序列化未知的错误码
-    let unknown_error_json = r#"{"status": "error", "error_code": "UNKNOWN_ERROR_CODExyz", "error": "test"}"#;
+    let unknown_error_json =
+        r#"{"status": "error", "error_code": "UNKNOWN_ERROR_CODExyz", "error": "test"}"#;
 
     let result: Result<DsqpResponse, _> = serde_json::from_str(unknown_error_json);
     // Bug检查：未知错误码应该被保留为Unknown变体
@@ -563,16 +598,25 @@ fn very_long_field_names() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        fields: std::collections::HashMap::from([("test".to_string(), vec![long_field_name.clone()])]),
+        fields: std::collections::HashMap::from([(
+            "test".to_string(),
+            vec![long_field_name.clone()],
+        )]),
         ..Default::default()
     };
 
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
     // Bug检查：超长字段名应该被限制
     if result.is_ok() {
-        println!("Field name length: {} characters - accepted", long_field_name.len());
+        println!(
+            "Field name length: {} characters - accepted",
+            long_field_name.len()
+        );
     } else {
-        println!("Field name length: {} characters - rejected", long_field_name.len());
+        println!(
+            "Field name length: {} characters - rejected",
+            long_field_name.len()
+        );
     }
 }
 
@@ -590,9 +634,15 @@ fn very_long_table_name() {
     let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
     // Bug检查：超长表名应该被限制
     if result.is_ok() {
-        println!("Table name length: {} characters - accepted", long_table_name.len());
+        println!(
+            "Table name length: {} characters - accepted",
+            long_table_name.len()
+        );
     } else {
-        println!("Table name length: {} characters - rejected", long_table_name.len());
+        println!(
+            "Table name length: {} characters - rejected",
+            long_table_name.len()
+        );
     }
 }
 
@@ -621,9 +671,7 @@ fn very_deep_array_nesting() {
 #[test]
 fn massive_fields_array() {
     // 测试：超大的fields数组（10000个字段）
-    let massive_fields: Vec<String> = (0..10_000)
-        .map(|i| format!("field_{}", i))
-        .collect();
+    let massive_fields: Vec<String> = (0..10_000).map(|i| format!("field_{}", i)).collect();
 
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
@@ -643,10 +691,10 @@ fn massive_fields_array() {
 fn zero_width_joiner_injection() {
     // 测试：零宽连接符注入攻击
     let zero_width_strings = vec![
-        "field\u{200B}name",     // 零宽空格
-        "field\u{200C}name",     // 零宽非连接符
-        "field\u{200D}name",     // 零宽连接符
-        "field\u{FEFF}name",     // 零宽不换行空格 (BOM)
+        "field\u{200B}name", // 零宽空格
+        "field\u{200C}name", // 零宽非连接符
+        "field\u{200D}name", // 零宽连接符
+        "field\u{FEFF}name", // 零宽不换行空格 (BOM)
     ];
 
     for zero_width_str in zero_width_strings {
@@ -656,14 +704,20 @@ fn zero_width_joiner_injection() {
         let req = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "test".to_string(),
-            fields: std::collections::HashMap::from([("".to_string(), vec![zero_width_str.to_string()])]),
+            fields: std::collections::HashMap::from([(
+                "".to_string(),
+                vec![zero_width_str.to_string()],
+            )]),
             ..Default::default()
         };
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         // Bug检查：零宽字符可能绕过安全检查
-        println!("Zero-width string test: {} - {:?}",
-                 zero_width_str, result.is_ok());
+        println!(
+            "Zero-width string test: {} - {:?}",
+            zero_width_str,
+            result.is_ok()
+        );
     }
 }
 
@@ -803,13 +857,8 @@ fn response_builder_with_concurrent_warnings() {
         })
         .collect();
 
-    let response = DsqpResponse::ok_with_warnings(
-        "select",
-        "test",
-        vec![],
-        Some(1000),
-        many_warnings.clone(),
-    );
+    let response =
+        DsqpResponse::ok_with_warnings("select", "test", vec![], Some(1000), many_warnings.clone());
 
     // Bug检查：大量警告应该被正确处理
     assert_eq!(response.warnings.len(), many_warnings.len());
@@ -890,12 +939,12 @@ fn idempotency_key_with_special_characters() {
 fn ttl_value_boundaries() {
     // 测试：TTL值的数学边界
     let ttl_boundaries = vec![
-        0u64,           // 最小值
-        1u64,           // 最小正数
-        3600u64,        // 1小时
-        86400u64,       // 1天
-        31536000u64,    // 1年
-        u64::MAX,       // 最大值
+        0u64,        // 最小值
+        1u64,        // 最小正数
+        3600u64,     // 1小时
+        86400u64,    // 1天
+        31536000u64, // 1年
+        u64::MAX,    // 最大值
     ];
 
     for ttl in ttl_boundaries {
@@ -916,16 +965,16 @@ fn ttl_value_boundaries() {
 fn score_threshold_extreme_values() {
     // 测试：score_threshold的极端浮点值
     let extreme_scores: Vec<f32> = vec![
-        -1.0,           // 负值
-        0.0,            // 零
-        0.5,            // 中间值
-        1.0,            // 一
-        1.5,            // 超过一
-        100.0,          // 大值
-        -100.0,         // 大负值
+        -1.0,              // 负值
+        0.0,               // 零
+        0.5,               // 中间值
+        1.0,               // 一
+        1.5,               // 超过一
+        100.0,             // 大值
+        -100.0,            // 大负值
         f32::MIN_POSITIVE, // 最小正浮点数
-        f32::MAX,       // 最大浮点数
-        f32::EPSILON,   // 机器精度
+        f32::MAX,          // 最大浮点数
+        f32::EPSILON,      // 机器精度
     ];
 
     for score in extreme_scores {
@@ -949,14 +998,14 @@ fn score_threshold_extreme_values() {
 fn offset_limit_arithmetic_boundary() {
     // 测试：offset和limit的算术关系
     let arithmetic_cases = vec![
-        (0u64, 0u64),           // 都为零
-        (0u64, 1u64),           // offset=0, limit=1
-        (1u64, 0u64),           // offset=1, limit=0
-        (100u64, 0u64),         // 大offset，limit=0
-        (0u64, 100u64),         // offset=0，大limit
-        (u64::MAX, 0u64),       // 最大offset，limit=0
-        (0u64, u64::MAX),       // offset=0，最大limit
-        (u64::MAX/2, u64::MAX/2), // 正好一半
+        (0u64, 0u64),                 // 都为零
+        (0u64, 1u64),                 // offset=0, limit=1
+        (1u64, 0u64),                 // offset=1, limit=0
+        (100u64, 0u64),               // 大offset，limit=0
+        (0u64, 100u64),               // offset=0，大limit
+        (u64::MAX, 0u64),             // 最大offset，limit=0
+        (0u64, u64::MAX),             // offset=0，最大limit
+        (u64::MAX / 2, u64::MAX / 2), // 正好一半
     ];
 
     for (offset, limit) in arithmetic_cases {
@@ -969,7 +1018,12 @@ fn offset_limit_arithmetic_boundary() {
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         // Bug检查：offset和limit的组合应该被正确处理
-        println!("Pagination offset={} limit={} - {:?}", offset, limit, result.is_ok());
+        println!(
+            "Pagination offset={} limit={} - {:?}",
+            offset,
+            limit,
+            result.is_ok()
+        );
     }
 }
 
@@ -980,9 +1034,7 @@ fn offset_limit_arithmetic_boundary() {
 #[test]
 fn memory_intensive_vector_operations() {
     // 测试：内存密集型的向量操作
-    let huge_vector: Vec<f32> = (0..100_000)
-        .map(|i| (i as f32) / 100_000.0)
-        .collect();
+    let huge_vector: Vec<f32> = (0..100_000).map(|i| (i as f32) / 100_000.0).collect();
 
     let req = DsqpRequest {
         operation: DsqpOperation::VectorSearch,
@@ -1018,8 +1070,8 @@ fn data_size_exactly_16mb() {
 fn memory_allocation_stress_test() {
     // 测试：内存分配压力测试
     let stress_allocation = vec![
-        json!("a".repeat(1_000_000)),  // 1MB字符串
-        json!(vec![0u8; 5_000_000]),   // 5MB二进制
+        json!("a".repeat(1_000_000)), // 1MB字符串
+        json!(vec![0u8; 5_000_000]),  // 5MB二进制
         json!({
             "large_array": (0..100_000).map(|i| json!({"id": i, "data": "test"})).collect::<Vec<_>>()
         }),

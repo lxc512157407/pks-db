@@ -43,8 +43,7 @@ impl DsqpExecutor {
         // 脏读修复（Phase 3 表级 2PL）：取表写锁，覆盖 read-matching-rows → write
         // 的完整 RMW。与 SELECT 读锁互斥，消除并发 UPDATE 与 SELECT 间的脏读。
         // 显式事务下持久持有到 COMMIT/ROLLBACK；自动提交下语句级释放。
-        let _update_write_guard =
-            self.acquire_write_lock(&req.table, req.transaction_id())?;
+        let _update_write_guard = self.acquire_write_lock(&req.table, req.transaction_id())?;
 
         // 2. 查找匹配的记录（含 TTL 过滤）
         let rows = self.scan_matching_rows(req, &filters)?;
@@ -85,7 +84,8 @@ impl DsqpExecutor {
 
         // ── 收集更新后的数据（无锁）──
         // 自动提交：从存储读更新后的行。显式事务：从匹配行 + data_map 构造（行在缓冲里，存储读不到）。
-        let updated = self.collect_updated_rows(req, &keys, &rows, &data_map, txn_id, needs_index_rebuild)?;
+        let updated =
+            self.collect_updated_rows(req, &keys, &rows, &data_map, txn_id, needs_index_rebuild)?;
 
         // 6. 构建响应
         let total = updated.len() as u64;
@@ -124,7 +124,11 @@ impl DsqpExecutor {
     }
 
     /// 查找匹配的记录并过滤掉 TTL 已过期数据。
-    fn scan_matching_rows(&self, req: &DsqpRequest, filters: &HashMap<String, Value>) -> PksResult<Vec<Row>> {
+    fn scan_matching_rows(
+        &self,
+        req: &DsqpRequest,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Vec<Row>> {
         // 2. 查找匹配的记录
         let rows = if filters.is_empty() {
             self.storage.scan(&req.table)?
@@ -294,20 +298,19 @@ impl DsqpExecutor {
     ) -> Vec<HashMap<String, Value>> {
         let mut updated = Vec::new();
         for key in keys {
-            let row_data: HashMap<String, Value> = if let Some(old_row) =
-                rows.iter().find(|r| r.key == *key)
-            {
-                let mut data: HashMap<String, Value> = old_row
-                    .iter()
-                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
-                    .collect();
-                for (k, v) in data_map {
-                    data.insert(k.clone(), v.clone());
-                }
-                data
-            } else {
-                data_map.clone()
-            };
+            let row_data: HashMap<String, Value> =
+                if let Some(old_row) = rows.iter().find(|r| r.key == *key) {
+                    let mut data: HashMap<String, Value> = old_row
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                        .collect();
+                    for (k, v) in data_map {
+                        data.insert(k.clone(), v.clone());
+                    }
+                    data
+                } else {
+                    data_map.clone()
+                };
             updated.push(row_data);
         }
         updated

@@ -3,13 +3,13 @@
 /// 提供 PksDb::open_with_config 和 export_config，将 PksConfig 与引擎实例关联。
 use std::sync::Arc;
 
+use crate::auth::RoleRegistry;
+use crate::auth::rbac::RbacAuthorizer;
 use crate::config::PksConfig;
 use crate::error::PksResult;
 use crate::plugin::PluginRegistry;
 #[cfg(feature = "ai-native")]
 use crate::storage::auto_embed::{AutoEmbedManager, EmbedPreset};
-use crate::auth::RoleRegistry;
-use crate::auth::rbac::RbacAuthorizer;
 
 use super::PksDb;
 #[cfg(feature = "ai-native")]
@@ -82,9 +82,8 @@ impl PksDb {
         // v2：审计日志管理器绑定 storage + 启动后台 writer 线程，审计记录异步写入
         // 内置表 __audit_log（不再使用独立 JSONL 文件持久化）。
         // attach 失败 fail-open：降级为纯日志模式（审计不落表但不阻断启动）。
-        let mut audit_manager = crate::protocol::audit_log::AuditLogManager::from_config(
-            &config.audit,
-        )?;
+        let mut audit_manager =
+            crate::protocol::audit_log::AuditLogManager::from_config(&config.audit)?;
         // 提取 retention 配置（retention_days > 0 时启用 GC 线程 + head_hash 恢复）
         let retention_cfg =
             crate::protocol::audit_log::AuditLogManager::retention_from_config(&config.audit);
@@ -120,7 +119,9 @@ impl PksDb {
             .with_table_locks(Arc::clone(&table_locks))
             .with_table_generations(Arc::clone(&table_generations))
             // Plan 23 S23.1：注入 RBAC 授权器（fail-closed 默认，仅超管理员放行）
-            .with_authorizer(Arc::new(RbacAuthorizer::new(Arc::new(RoleRegistry::default()))));
+            .with_authorizer(Arc::new(RbacAuthorizer::new(Arc::new(
+                RoleRegistry::default(),
+            ))));
 
         // 从配置初始化 AutoEmbed
         #[cfg(feature = "ai-native")]
@@ -140,11 +141,16 @@ impl PksDb {
             registry,
             persist_dir,
             audit_manager,
-            #[cfg(feature = "distributed")] None,
-            #[cfg(feature = "distributed")] None,
-            #[cfg(feature = "distributed")] None,
-            #[cfg(feature = "distributed")] None,
-            #[cfg(feature = "distributed")] None,
+            #[cfg(feature = "distributed")]
+            None,
+            #[cfg(feature = "distributed")]
+            None,
+            #[cfg(feature = "distributed")]
+            None,
+            #[cfg(feature = "distributed")]
+            None,
+            #[cfg(feature = "distributed")]
+            None,
             None,
             None,
         )?;
@@ -220,10 +226,13 @@ impl PksDb {
         self.storage
             .set_gc_threshold(config.bitcask.gc_threshold_regions)?;
         // 🟠-24：热切换加密开关（Dashboard 配置驱动，替代 PKSDB_SECURE_RECORD 环境变量）
-        self.storage
-            .set_encryption(config.bitcask.enable_encryption, &config.bitcask.crypto_provider)?;
+        self.storage.set_encryption(
+            config.bitcask.enable_encryption,
+            &config.bitcask.crypto_provider,
+        )?;
         // 压缩开关
-        self.storage.set_compression(config.bitcask.enable_compression)?;
+        self.storage
+            .set_compression(config.bitcask.enable_compression)?;
 
         // 对未消费的配置段输出警告，提醒用户这些配置当前不会生效
         let mut unapplied = Vec::new();

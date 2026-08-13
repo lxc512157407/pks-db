@@ -71,13 +71,21 @@ impl std::fmt::Debug for ExternalSourceKind {
             Self::Parquet { path } => f.debug_struct("Parquet").field("path", path).finish(),
             Self::Json { path } => f.debug_struct("Json").field("path", path).finish(),
             Self::Arrow { path } => f.debug_struct("Arrow").field("path", path).finish(),
-            Self::Postgres { conn_str, schema, table } => f
+            Self::Postgres {
+                conn_str,
+                schema,
+                table,
+            } => f
                 .debug_struct("Postgres")
                 .field("conn_str", &mask_conn_str(conn_str))
                 .field("schema", schema)
                 .field("table", table)
                 .finish(),
-            Self::MySql { conn_str, schema, table } => f
+            Self::MySql {
+                conn_str,
+                schema,
+                table,
+            } => f
                 .debug_struct("MySql")
                 .field("conn_str", &mask_conn_str(conn_str))
                 .field("schema", schema)

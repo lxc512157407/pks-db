@@ -1,5 +1,5 @@
 //! Debug filter parsing
-use crate::protocol::filter::{parse_filter, FilterOp};
+use crate::protocol::filter::{FilterOp, parse_filter};
 use serde_json::json;
 
 fn main() {
@@ -22,7 +22,10 @@ fn main() {
             println!("Parsed as Eq (unexpected)");
         }
         _ => {
-            println!("Parsed as something else: {:?}", std::mem::discriminant(&result));
+            println!(
+                "Parsed as something else: {:?}",
+                std::mem::discriminant(&result)
+            );
         }
     }
 }

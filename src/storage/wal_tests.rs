@@ -2,7 +2,7 @@
 //!
 //! 覆盖 WAL 日志的核心功能：写入、读取、操作类型、配置等
 
-use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalLsn, TxnId, WalOpType};
+use crate::storage::wal::{GroupCommitWal, TxnId, WalConfig, WalEntry, WalLsn, WalOpType};
 use std::time::Duration;
 
 // ============================================================================
@@ -27,9 +27,8 @@ fn test_wal_basic_write() {
 
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test_table".to_string(),
         1,
@@ -60,9 +59,8 @@ fn test_wal_multiple_op_types() {
     for (i, op_type) in op_types.into_iter().enumerate() {
         let entry = WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             op_type,
             "test_table".to_string(),
             i as i64,
@@ -83,9 +81,8 @@ fn test_wal_lsn_increment() {
 
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test".to_string(),
         1,
@@ -109,7 +106,15 @@ fn test_wal_empty_data() {
     let config = WalConfig::new(&path);
     let wal = GroupCommitWal::new(config).unwrap();
 
-    let entry = WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0),  WalOpType::Insert, "test".to_string(), 1, vec![]);
+    let entry = WalEntry::new(
+        WalLsn(0),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Insert,
+        "test".to_string(),
+        1,
+        vec![],
+    );
 
     let result = wal.write(entry);
     assert!(result.is_ok());
@@ -126,9 +131,8 @@ fn test_wal_large_data() {
     let large_data = vec![0u8; 1024 * 1024]; // 1MB
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test".to_string(),
         1,
@@ -150,9 +154,8 @@ fn test_wal_long_table_name() {
     let long_table_name = "a".repeat(1000);
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         long_table_name,
         1,
@@ -173,9 +176,8 @@ fn test_wal_negative_key() {
 
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Delete,
         "test".to_string(),
         -1,
@@ -196,9 +198,8 @@ fn test_wal_zero_key() {
 
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test".to_string(),
         0,
@@ -223,9 +224,8 @@ fn test_wal_write_async() {
 
     let entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "test".to_string(),
         1,
@@ -247,9 +247,8 @@ fn test_wal_batch_write() {
     for i in 0..100 {
         let entry = WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             WalOpType::Insert,
             format!("table_{}", i % 10),
             i,
@@ -303,9 +302,8 @@ fn test_wal_concurrent_write() {
             for j in 0..10 {
                 let entry = WalEntry::new(
                     WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+                    TxnId(0),
+                    WalLsn(0),
                     WalOpType::Insert,
                     format!("table_{}", i),
                     i * 100 + j,
@@ -342,9 +340,8 @@ fn test_wal_concurrent_async_write() {
             for j in 0..20 {
                 let entry = WalEntry::new(
                     WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+                    TxnId(0),
+                    WalLsn(0),
                     WalOpType::Insert,
                     "async_test".to_string(),
                     i * 100 + j,
@@ -380,9 +377,8 @@ fn test_wal_full_workflow() {
     // BEGIN
     let begin_entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Checkpoint,
         "transaction".to_string(),
         tx_id,
@@ -393,9 +389,8 @@ WalLsn(0),
     // INSERT
     let insert_entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Insert,
         "users".to_string(),
         tx_id,
@@ -406,9 +401,8 @@ WalLsn(0),
     // UPDATE
     let update_entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Update,
         "users".to_string(),
         tx_id,
@@ -419,9 +413,8 @@ WalLsn(0),
     // COMMIT
     let commit_entry = WalEntry::new(
         WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+        TxnId(0),
+        WalLsn(0),
         WalOpType::Commit,
         "transaction".to_string(),
         tx_id,
@@ -445,9 +438,8 @@ fn test_wal_multi_table_operations() {
         for i in 0..10 {
             let entry = WalEntry::new(
                 WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+                TxnId(0),
+                WalLsn(0),
                 WalOpType::Insert,
                 table.to_string(),
                 i,
@@ -478,9 +470,8 @@ fn test_wal_continuous_write() {
         };
         let entry = WalEntry::new(
             WalLsn(0),
-TxnId(0),
-WalLsn(0),
-
+            TxnId(0),
+            WalLsn(0),
             op,
             "continuous_test".to_string(),
             i,

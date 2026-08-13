@@ -3,9 +3,7 @@
 //! 只作用于 .pax 文件里的列块字节，不改变内存中的 ColumnBlock 结构，避免破坏列裁剪和向量化扫描。
 
 use crate::error::{PksError, PksResult};
-use crate::storage::secure_record::{
-    CryptoProvider, open_record, provider_from_env, seal_record,
-};
+use crate::storage::secure_record::{CryptoProvider, open_record, provider_from_env, seal_record};
 use std::io;
 use std::sync::OnceLock;
 
@@ -27,9 +25,7 @@ static PAX_PROVIDER: OnceLock<Option<crate::storage::secure_record::SharedCrypto
     OnceLock::new();
 
 fn cached_pax_provider() -> Option<crate::storage::secure_record::SharedCryptoProvider> {
-    PAX_PROVIDER
-        .get_or_init(provider_from_env)
-        .clone()
+    PAX_PROVIDER.get_or_init(provider_from_env).clone()
 }
 
 /// 判断是否为 ColumnChunkSecureRecord。

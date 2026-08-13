@@ -11,9 +11,18 @@ use crate::plugin::registry::{Plugin, PluginCategory};
 /// 审计 12 🟠-3：原 starts_with 前缀匹配可被 localhost.evil.com / 127.0.0.1@evil.com 绕过，
 /// 改为精确提取 URL authority host（剥离 scheme/path/userinfo/port）后比对。
 fn is_local_loopback_endpoint(endpoint: &str) -> bool {
-    let after_scheme = endpoint.split_once("://").map(|(_, r)| r).unwrap_or(endpoint);
-    let authority = after_scheme.split_once('/').map(|(a, _)| a).unwrap_or(after_scheme);
-    let host = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    let after_scheme = endpoint
+        .split_once("://")
+        .map(|(_, r)| r)
+        .unwrap_or(endpoint);
+    let authority = after_scheme
+        .split_once('/')
+        .map(|(a, _)| a)
+        .unwrap_or(after_scheme);
+    let host = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
     let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
     host == "localhost" || host == "127.0.0.1"
 }

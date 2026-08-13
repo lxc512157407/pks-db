@@ -237,24 +237,27 @@ impl VLogManager {
         // 只保留新的活跃 segment 文件
         if !self.memory
             && let Some(parent) = self.base_path.parent()
-                && let Some(file_stem) = self.base_path.file_name().and_then(|n| n.to_str()) {
-                    let prefix = format!("{}.v", file_stem);
-                    if let Ok(entries) = fs::read_dir(parent) {
-                        for entry in entries.flatten() {
-                            if let Some(name) = entry.file_name().to_str()
-                                && name.starts_with(&prefix) && name.ends_with(".vlog") {
-                                    // 不删除新的活跃 segment 文件
-                                    let is_new_segment = {
-                                        let suffix = &name[prefix.len()..name.len() - ".vlog".len()];
-                                        suffix.parse::<u16>() == Ok(new_segment_id)
-                                    };
-                                    if !is_new_segment {
-                                        let _ = fs::remove_file(entry.path());
-                                    }
-                                }
+            && let Some(file_stem) = self.base_path.file_name().and_then(|n| n.to_str())
+        {
+            let prefix = format!("{}.v", file_stem);
+            if let Ok(entries) = fs::read_dir(parent) {
+                for entry in entries.flatten() {
+                    if let Some(name) = entry.file_name().to_str()
+                        && name.starts_with(&prefix)
+                        && name.ends_with(".vlog")
+                    {
+                        // 不删除新的活跃 segment 文件
+                        let is_new_segment = {
+                            let suffix = &name[prefix.len()..name.len() - ".vlog".len()];
+                            suffix.parse::<u16>() == Ok(new_segment_id)
+                        };
+                        if !is_new_segment {
+                            let _ = fs::remove_file(entry.path());
                         }
                     }
                 }
+            }
+        }
         self.sealed_mmaps.lock().clear();
         self.hot_cache.invalidate_all();
         Ok(())
@@ -265,14 +268,17 @@ impl Drop for VLogManager {
     fn drop(&mut self) {
         if self.memory
             && let Some(parent) = self.base_path.parent()
-                && let Some(prefix) = self.base_path.file_name().and_then(|n| n.to_str())
-                    && let Ok(entries) = fs::read_dir(parent) {
-                        for entry in entries.flatten() {
-                            if let Some(name) = entry.file_name().to_str()
-                                && name.starts_with(prefix) && name.ends_with(".vlog") {
-                                    let _ = fs::remove_file(entry.path());
-                                }
-                        }
-                    }
+            && let Some(prefix) = self.base_path.file_name().and_then(|n| n.to_str())
+            && let Ok(entries) = fs::read_dir(parent)
+        {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str()
+                    && name.starts_with(prefix)
+                    && name.ends_with(".vlog")
+                {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
     }
 }

@@ -249,7 +249,11 @@ fn build_auto_loads_pks_toml_with_bitcask() {
 
     // Assert — pks.toml 成功加载且 bitcask 接受预存目录
     // （bitcask 现在支持预存目录，自动复用已有数据）
-    assert!(result.is_ok(), "pks.toml auto-load + bitcask 预存目录应成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "pks.toml auto-load + bitcask 预存目录应成功: {:?}",
+        result.err()
+    );
 }
 
 /// build() 目录不存在也不应 panic

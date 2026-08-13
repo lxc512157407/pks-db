@@ -194,14 +194,15 @@ impl DsqpExecutor {
             }
         };
         if let Some(elapsed) = elapsed
-            && elapsed.as_secs() > TXN_TTL_SECS {
-                return Err(PksError::InvalidOperation(format!(
-                    "事务 {} 已超时（{}s > TTL {}s），拒绝提交/回滚；请重新开启事务",
-                    txn_id,
-                    elapsed.as_secs(),
-                    TXN_TTL_SECS
-                )));
-            }
+            && elapsed.as_secs() > TXN_TTL_SECS
+        {
+            return Err(PksError::InvalidOperation(format!(
+                "事务 {} 已超时（{}s > TTL {}s），拒绝提交/回滚；请重新开启事务",
+                txn_id,
+                elapsed.as_secs(),
+                TXN_TTL_SECS
+            )));
+        }
         Ok(())
     }
 
@@ -277,7 +278,9 @@ impl DsqpExecutor {
                     self.storage
                         .insert_with_txn(table, *key, values.clone(), Some(txn_id))?;
                 }
-                super::write_buffer::PendingWrite::Update { values, put_mode, .. } => {
+                super::write_buffer::PendingWrite::Update {
+                    values, put_mode, ..
+                } => {
                     self.apply_update_storage(table, *key, values, *put_mode, txn_id)?;
                 }
                 super::write_buffer::PendingWrite::Delete { .. } => {

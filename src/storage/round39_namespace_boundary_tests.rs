@@ -77,10 +77,7 @@ fn test_namespace_unicode() {
     let engine = PksEngine::open_memory().expect("Failed to open engine");
     let unicode_name = "表名_🎉_测试";
     let result = engine.create_namespace(unicode_name);
-    assert!(
-        result.is_ok(),
-        "Unicode namespace name should be accepted"
-    );
+    assert!(result.is_ok(), "Unicode namespace name should be accepted");
     // 验证 Unicode 名能正确回查
     assert!(engine.namespace_id(unicode_name).is_ok());
 }
@@ -198,7 +195,10 @@ fn test_namespace_concurrent_create() {
         }
     }
     // 10 个不同名的 namespace 并发创建应全部成功
-    assert_eq!(ok_count, 10, "All 10 concurrent namespace creations should succeed");
+    assert_eq!(
+        ok_count, 10,
+        "All 10 concurrent namespace creations should succeed"
+    );
 
     // 验证所有 namespace 都已注册
     for i in 0..10 {

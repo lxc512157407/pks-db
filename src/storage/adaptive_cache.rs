@@ -92,18 +92,26 @@ impl QueryTracker {
     /// 再考虑换数据结构。
     pub fn track(&mut self, table: &str, operation: &str, cache_hit: bool, response_size: u64) {
         let key = format!("{}:{}", table, operation);
-        if !self.patterns.contains_key(&key)
-            && self.patterns.len() >= self.max_patterns
-        {
+        if !self.patterns.contains_key(&key) && self.patterns.len() >= self.max_patterns {
             // NaN 安全驱逐：NaN 的 partial_cmp 返回 None → 用 f32::MAX 权重使其成为
             // 最高优先驱逐候选（NaN 模式不应留在追踪集中）
             if let Some(evict_key) = self
                 .patterns
                 .iter()
                 .min_by(|a, b| {
-                    let a_score = if a.1.heat_score.is_nan() { f32::MAX } else { a.1.heat_score };
-                    let b_score = if b.1.heat_score.is_nan() { f32::MAX } else { b.1.heat_score };
-                    a_score.partial_cmp(&b_score).unwrap_or(std::cmp::Ordering::Equal)
+                    let a_score = if a.1.heat_score.is_nan() {
+                        f32::MAX
+                    } else {
+                        a.1.heat_score
+                    };
+                    let b_score = if b.1.heat_score.is_nan() {
+                        f32::MAX
+                    } else {
+                        b.1.heat_score
+                    };
+                    a_score
+                        .partial_cmp(&b_score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(k, _)| k.clone())
             {

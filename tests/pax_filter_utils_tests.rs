@@ -117,7 +117,7 @@ fn simd_filter_i64_eq_min_target_sentinel_quirk_in_simd_path() {
     // Arrange — 长度 3：[0,1] 走 SIMD 双元组，[2] 走标量尾部
     let column = ColumnBlock::from_values(vec![
         ColumnValue::Str("x".into()), // SIMD 路径：非 Int64 → MIN 哨兵
-        ColumnValue::I64(i64::MIN),    // 真实 MIN
+        ColumnValue::I64(i64::MIN),   // 真实 MIN
         ColumnValue::Str("y".into()), // 标量路径：严格不匹配
     ]);
 

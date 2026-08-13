@@ -65,11 +65,13 @@ fn aggregate_count_on_normal_table_succeeds() {
 #[test]
 fn aggregate_count_returns_correct_result() {
     let srv = make_server_with_data(500);
-    let result = srv.call_dsqp(&json!({
-        "operation": "query",
-        "table": "bench",
-        "aggregate": [{"func": "count"}]
-    })).unwrap();
+    let result = srv
+        .call_dsqp(&json!({
+            "operation": "query",
+            "table": "bench",
+            "aggregate": [{"func": "count"}]
+        }))
+        .unwrap();
     let parsed: Value = serde_json::from_str(&result).unwrap_or(json!({}));
     // count 结果应在 data 中
     assert!(parsed.get("data").is_some(), "聚合应返回数据");
@@ -106,7 +108,8 @@ fn regex_alternation_pattern_does_not_exhaust() {
     // 应在 1 秒内完成
     assert!(
         elapsed < std::time::Duration::from_secs(1),
-        "regex 编译应在 size_limit 保护下快速完成，实际: {:?}", elapsed
+        "regex 编译应在 size_limit 保护下快速完成，实际: {:?}",
+        elapsed
     );
     let _ = result;
 }
@@ -150,10 +153,12 @@ fn vector_search_with_non_finite_query_filtered() {
 fn normal_transaction_succeeds() {
     // 正常大小的事务（100 行）应成功
     let srv = make_server_with_data(0);
-    let resp = srv.call_dsqp(&json!({
-        "operation": "transact",
-        "mode": "begin"
-    })).unwrap();
+    let resp = srv
+        .call_dsqp(&json!({
+            "operation": "transact",
+            "mode": "begin"
+        }))
+        .unwrap();
     let parsed: Value = serde_json::from_str(&resp).unwrap_or(json!({}));
     let txn_id = parsed
         .pointer("/data/0/transaction_id")

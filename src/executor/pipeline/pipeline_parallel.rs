@@ -95,9 +95,7 @@ impl DsqpExecutor {
                     let step_req = DsqpRequest {
                         operation,
                         table: step.table.clone(),
-                        data: serde_json::Value::Object(
-                            step.data.clone().into_iter().collect(),
-                        ),
+                        data: serde_json::Value::Object(step.data.clone().into_iter().collect()),
                         filters: step.filters.clone(),
                         ..Default::default()
                     };

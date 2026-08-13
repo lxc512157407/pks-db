@@ -760,10 +760,7 @@ fn bughunt_zone_map_overlaps_range_nan() {
     // BUG-13 修复：NaN 比较全部返回 false 会导致假阴性（漏剪枝 → 数据丢失），
     // 修复后语义：检测到 NaN 保守返回 true（宁可多扫描，不可漏数据）。
     // 故 NaN 查询区间与任意 ZoneMap 视为有交集（保守不剪枝）。
-    assert!(zm.overlaps_range(
-        &ColumnValue::F64(f64::NAN),
-        &ColumnValue::F64(f64::NAN)
-    ));
+    assert!(zm.overlaps_range(&ColumnValue::F64(f64::NAN), &ColumnValue::F64(f64::NAN)));
 }
 
 #[test]

@@ -174,10 +174,7 @@ fn overlaps_range_before_min() {
 #[test]
 fn overlaps_range_non_numeric() {
     let map = zm(ColumnValue::I64(10), ColumnValue::I64(100));
-    assert!(map.overlaps_range(
-        &ColumnValue::Str("a".into()),
-        &ColumnValue::Str("z".into())
-    ));
+    assert!(map.overlaps_range(&ColumnValue::Str("a".into()), &ColumnValue::Str("z".into())));
 }
 
 // ====================================================================

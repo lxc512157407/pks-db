@@ -111,8 +111,8 @@ impl DsqpExecutor {
             }
         };
         // 已验证身份只从 task-local 取（边界认证后注入）；无值=未认证=匿名
-        let principal = crate::auth::principal_context::current()
-            .unwrap_or_else(Principal::anonymous);
+        let principal =
+            crate::auth::principal_context::current().unwrap_or_else(Principal::anonymous);
         let ctx = crate::auth::AuthorizationContext {
             operation: req.operation.clone(),
             table: req.table.clone(),
@@ -179,7 +179,7 @@ impl DsqpExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::{rbac::RbacAuthorizer, RoleRegistry};
+    use crate::auth::{RoleRegistry, rbac::RbacAuthorizer};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -191,7 +191,7 @@ mod tests {
     /// 本测试验证该收紧路径：DENY 规则优先于默认 DML 允许，拒绝 anonymous。
     #[test]
     fn authorize_denies_anonymous_with_rbac() {
-        use crate::auth::rbac::{Permission, Privilege, Resource, Role, BUILTIN_PUBLIC};
+        use crate::auth::rbac::{BUILTIN_PUBLIC, Permission, Privilege, Resource, Role};
         let storage = Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
         // 构造收紧 registry：PUBLIC 角色显式 DENY 所有 DML（grantable=false = deny 规则）
         let strict_registry = Arc::new(RoleRegistry::default());
@@ -222,8 +222,9 @@ mod tests {
     #[test]
     fn authorize_allows_super_admin_with_rbac() {
         let storage = Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
-        let executor = DsqpExecutor::new(storage)
-            .with_authorizer(Arc::new(RbacAuthorizer::new(Arc::new(RoleRegistry::default()))));
+        let executor = DsqpExecutor::new(storage).with_authorizer(Arc::new(RbacAuthorizer::new(
+            Arc::new(RoleRegistry::default()),
+        )));
 
         let mut via = HashMap::new();
         via.insert("_verified_principal_id".into(), "root".into());

@@ -814,15 +814,16 @@ fn mcp_translate_filter_value_translates_math_inside_not() {
 #[case::count_upper("COUNT", AggregateFunction::Count)]
 #[case::average_alias("average", AggregateFunction::Avg)]
 #[case::mean_alias("mean", AggregateFunction::Avg)]
-fn mcp_parse_agg_func_handles_aliases(
-    #[case] raw: &str,
-    #[case] expected: AggregateFunction,
-) {
+fn mcp_parse_agg_func_handles_aliases(#[case] raw: &str, #[case] expected: AggregateFunction) {
     // Arrange + Act
     let actual = pks_db::mcp::server::tools_translate::parse_agg_func(raw);
 
     // Assert
-    assert_eq!(actual.unwrap(), expected, "聚合函数字符串 {raw} 映射不符合预期");
+    assert_eq!(
+        actual.unwrap(),
+        expected,
+        "聚合函数字符串 {raw} 映射不符合预期"
+    );
 }
 
 /// parse_agg_func 对未知聚合函数名返回 Err（A-83-3：不再静默回退默认 Count）。

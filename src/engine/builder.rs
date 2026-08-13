@@ -74,7 +74,8 @@ pub struct PksDbBuilder {
     ///
     /// 默认：本地有 path 时自动用 LocalFileBlockPersistence（消除原 None 死路径）。
     /// 分布式模式下由 with_block_persistence 注入 SharedWalBlockPersistence。
-    block_persistence: Option<Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>>,
+    block_persistence:
+        Option<Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>>,
     /// `[storage]` 段配置（冷层后端选择），从 pks.toml 加载
     storage_config: crate::config::StorageConfig,
     /// CDC 变更数据捕获管理器
@@ -200,7 +201,10 @@ impl PksDbBuilder {
 
     /// 注入自定义传输层（不指定时：单节点用 Passthrough，多节点用 GrpcTransport）
     #[cfg(feature = "distributed")]
-    pub fn with_transport(mut self, transport: Arc<dyn crate::distributed::transport::ReplicationTransport>) -> Self {
+    pub fn with_transport(
+        mut self,
+        transport: Arc<dyn crate::distributed::transport::ReplicationTransport>,
+    ) -> Self {
         self.transport = Some(transport);
         self
     }
@@ -220,7 +224,10 @@ impl PksDbBuilder {
 
     /// 注入自定义 RPC 客户端（不指定时：单节点用 PassthroughRpc，多节点用 GrpcNodeClient）
     #[cfg(feature = "distributed")]
-    pub fn with_rpc_client(mut self, client: Arc<dyn crate::distributed::remote_backend::NodeRpcClient>) -> Self {
+    pub fn with_rpc_client(
+        mut self,
+        client: Arc<dyn crate::distributed::remote_backend::NodeRpcClient>,
+    ) -> Self {
         self.rpc_client = Some(client);
         self
     }
@@ -231,7 +238,10 @@ impl PksDbBuilder {
     /// 无状态模式——存储节点也用 SharedWal（Raft 共识）但它有持久化本地存储。
     /// 要进无状态计算节点模式，需显式调 `with_stateless_compute`。
     #[cfg(feature = "distributed")]
-    pub fn with_shared_wal(mut self, wal: Arc<dyn crate::distributed::shared_wal::SharedWal>) -> Self {
+    pub fn with_shared_wal(
+        mut self,
+        wal: Arc<dyn crate::distributed::shared_wal::SharedWal>,
+    ) -> Self {
         self.shared_wal = Some(wal);
         self
     }
@@ -296,7 +306,10 @@ impl PksDbBuilder {
 
     /// Phase 2a: 注入集群扩缩容管理器（用于计算节点自动注册 + 心跳 + 服务发现）。
     #[cfg(feature = "distributed")]
-    pub fn with_cluster_scaler(mut self, scaler: Arc<crate::distributed::scaler::ClusterScaler>) -> Self {
+    pub fn with_cluster_scaler(
+        mut self,
+        scaler: Arc<crate::distributed::scaler::ClusterScaler>,
+    ) -> Self {
         self.cluster_scaler = Some(scaler);
         self
     }
@@ -306,7 +319,10 @@ impl PksDbBuilder {
     /// 传入 `CxlMemoryPool` 后，热数据块可提升到 CXL 远程内存。
     /// 需同时启用 `distributed` + `experimental-cxl` feature。
     #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
-    pub fn with_cxl_pool(mut self, pool: Arc<crate::distributed::cxl_memory::CxlMemoryPool>) -> Self {
+    pub fn with_cxl_pool(
+        mut self,
+        pool: Arc<crate::distributed::cxl_memory::CxlMemoryPool>,
+    ) -> Self {
         self.cxl_pool = Some(pool);
         self
     }
@@ -327,14 +343,20 @@ impl PksDbBuilder {
     ///
     /// 传入 `DistributedCdcManager` 后，可通过 `PksDb.cdc_stream()` 拉取变更流。
     #[cfg(feature = "distributed")]
-    pub fn with_cdc_manager(mut self, manager: Arc<crate::distributed::cdc::DistributedCdcManager>) -> Self {
+    pub fn with_cdc_manager(
+        mut self,
+        manager: Arc<crate::distributed::cdc::DistributedCdcManager>,
+    ) -> Self {
         self.cdc_manager = Some(manager);
         self
     }
 
     /// P3：注入节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
     #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
-    pub fn with_node_auth(mut self, config: Arc<crate::distributed::node_auth::NodeAuthConfig>) -> Self {
+    pub fn with_node_auth(
+        mut self,
+        config: Arc<crate::distributed::node_auth::NodeAuthConfig>,
+    ) -> Self {
         self.node_auth_config = Some(config);
         self
     }
@@ -394,7 +416,10 @@ impl PksDbBuilder {
         // Phase 4: CXL 内存池化（包装存储后端）
         #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
         let local_storage: Arc<dyn StorageBackend> = if let Some(ref pool) = self.cxl_pool {
-            Arc::new(crate::distributed::cxl_memory::RemoteMemoryBackend::new(local_storage, Arc::clone(pool)))
+            Arc::new(crate::distributed::cxl_memory::RemoteMemoryBackend::new(
+                local_storage,
+                Arc::clone(pool),
+            ))
         } else {
             local_storage
         };
@@ -431,17 +456,18 @@ impl PksDbBuilder {
 
         // Phase 3: 无状态计算节点模式 → 构造 StatelessComputeNode，其 storage_backend() 作 PksDb.storage
         #[cfg(feature = "distributed")]
-        let compute_node: Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>> =
-            if self.stateless_mode {
-                // 用 StatelessComputeNode 的 storage_backend()（RemoteShardBackend）覆盖 local_storage
-                let node = self.build_compute_node();
-                if node.is_some() {
-                    let _ = local_storage; // 原 EmptyStorageBackend 已在 node 内部重建
-                }
-                node
-            } else {
-                None
-            };
+        let compute_node: Option<
+            Arc<crate::distributed::stateless_compute::StatelessComputeNode>,
+        > = if self.stateless_mode {
+            // 用 StatelessComputeNode 的 storage_backend()（RemoteShardBackend）覆盖 local_storage
+            let node = self.build_compute_node();
+            if node.is_some() {
+                let _ = local_storage; // 原 EmptyStorageBackend 已在 node 内部重建
+            }
+            node
+        } else {
+            None
+        };
 
         // stateless 模式：storage 取自 StatelessComputeNode.storage_backend()
         #[cfg(feature = "distributed")]
@@ -481,7 +507,14 @@ impl PksDbBuilder {
             hook_registry,
         )?;
         #[cfg(not(feature = "distributed"))]
-        let mut db = PksDb::from_components(final_storage, self.registry, self.path, audit_manager.clone(), None, None)?;
+        let mut db = PksDb::from_components(
+            final_storage,
+            self.registry,
+            self.path,
+            audit_manager.clone(),
+            None,
+            None,
+        )?;
 
         #[cfg(feature = "distributed")]
         Self::wire_distributed_post_build(&mut db, runtime_opt, &role_registry)?;
@@ -491,7 +524,9 @@ impl PksDbBuilder {
 
     /// build 辅助：把已注入的 block_persistence 接线到 PaxBackend（含补注入已存在表 + 冷块 GC）。
     fn inject_persistence_into_pax(&self, local_storage: &Arc<dyn StorageBackend>) {
-        let Some(ref persistence) = self.block_persistence else { return };
+        let Some(ref persistence) = self.block_persistence else {
+            return;
+        };
         let Some(pax_backend) = local_storage
             .as_any()
             .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
@@ -529,7 +564,10 @@ impl PksDbBuilder {
         // 这里把它注入 StateMachine（节点前/后挂载点）和 LocalSharedWal（after_wal）。
         if let (Some(reg), Some(rt)) = (&db.hook_registry, &db.distributed) {
             let sm = rt.coordinator.state_machine();
-            if let Some(pks_sm) = sm.as_any().downcast_ref::<crate::distributed::state_machine::PksDbStateMachine>() {
+            if let Some(pks_sm) = sm
+                .as_any()
+                .downcast_ref::<crate::distributed::state_machine::PksDbStateMachine>()
+            {
                 pks_sm.set_apply_hook_registry(Arc::clone(reg));
             }
         }
@@ -547,7 +585,10 @@ impl PksDbBuilder {
         // P3-4：把共享 RoleRegistry 注入 state_machine（ACL 变更经 Raft apply 后即时生效）
         if let Some(ref rt) = db.distributed {
             let sm = rt.coordinator.state_machine();
-            if let Some(pks_sm) = sm.as_any().downcast_ref::<crate::distributed::state_machine::PksDbStateMachine>() {
+            if let Some(pks_sm) = sm
+                .as_any()
+                .downcast_ref::<crate::distributed::state_machine::PksDbStateMachine>()
+            {
                 pks_sm.set_role_registry(Arc::clone(role_registry));
             }
         }
@@ -557,7 +598,9 @@ impl PksDbBuilder {
     /// build 辅助：构造无状态计算节点（stateless 模式）。
     /// 缺 rpc/shard_router 时记 warn 并返回 None（回退非计算节点模式）。
     #[cfg(feature = "distributed")]
-    fn build_compute_node(&mut self) -> Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>> {
+    fn build_compute_node(
+        &mut self,
+    ) -> Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>> {
         let (rpc, router) = match (self.rpc_client.take(), self.shard_router.take()) {
             (Some(rpc), Some(router)) => (rpc, router),
             _ => {
@@ -573,19 +616,21 @@ impl PksDbBuilder {
         });
         // 计算节点用 SharedWal（如注入）做增量重放预热；无 SharedWal 时用本地 PalfWal 占位
         let wal = self.shared_wal.take().unwrap_or_else(|| {
-            Arc::new(crate::distributed::shared_wal::PalfWal::new(node_id.0 as u32, true))
+            Arc::new(crate::distributed::shared_wal::PalfWal::new(
+                node_id.0 as u32,
+                true,
+            ))
         });
         let mut node = crate::distributed::stateless_compute::StatelessComputeNode::new(
             node_id, wal, rpc, router,
         );
         // Phase 1b: 按 builder 配置注入 ComputeNodeCache（capacity=0 时禁用）
         if self.compute_cache_capacity > 0 {
-            node = node.with_compute_cache(
-                crate::distributed::compute_cache::ComputeNodeCache::new(
+            node =
+                node.with_compute_cache(crate::distributed::compute_cache::ComputeNodeCache::new(
                     self.compute_cache_capacity as u64,
                     self.compute_cache_ttl,
-                ),
-            );
+                ));
         }
         // Phase 1b: 注入本地缓存（如有）
         if let Some(ref cache) = self.compute_local_cache {
@@ -621,7 +666,8 @@ impl PksDbBuilder {
                 AccessLogHook, AuditLeaderHook, AuditNodeHook, AuthzHook, FreshnessHook,
             };
             let attached = audit_manager.clone();
-            let logger: Arc<dyn WriteLogger> = Arc::new(AuditLogManagerLogger::new(attached.clone()));
+            let logger: Arc<dyn WriteLogger> =
+                Arc::new(AuditLogManagerLogger::new(attached.clone()));
             // 前置链顺序：权限（拒绝未授权）→ 新鲜度（SM9 会话敏感操作窗口）。
             //   权限拒绝比新鲜度陈旧更优先短路，避免向未授权主体泄露新鲜度状态。
             //   DenyAllAuthorizer 作为安全默认（fail-closed），生产环境应通过 builder 注入 RbacAuthorizer。
@@ -637,7 +683,10 @@ impl PksDbBuilder {
             // 统一走 PksHook 管道，替代原 WAL 转换旁路（after 恒空的问题）。
             if let Some(ref cdc) = self.cdc_manager {
                 use crate::hooks::adapters::CdcHook;
-                reg = reg.with(Arc::new(CdcHook::new(Arc::clone(cdc), Arc::clone(final_storage))));
+                reg = reg.with(Arc::new(CdcHook::new(
+                    Arc::clone(cdc),
+                    Arc::clone(final_storage),
+                )));
             }
             Some(Arc::new(reg))
         }
@@ -654,18 +703,30 @@ impl PksDbBuilder {
         // 热区注册钩子：从 PaxBackend 取 shared_hot_region 句柄（非 PaxBackend 跳过）
         #[cfg(feature = "crypto-gm")]
         {
-            if let Some(pax) = final_storage.as_any().downcast_ref::<crate::storage::pax_backend::PaxBackend>() {
+            if let Some(pax) = final_storage
+                .as_any()
+                .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+            {
                 use crate::hooks::adapters::HotRegionHook;
                 reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
             }
             use crate::hooks::adapters::AuditValueHook;
-            reg = reg.with(Arc::new(AuditValueHook::new(attached.clone(), Arc::clone(final_storage))));
+            reg = reg.with(Arc::new(AuditValueHook::new(
+                attached.clone(),
+                Arc::clone(final_storage),
+            )));
         }
         #[cfg(not(feature = "crypto-gm"))]
         {
             use crate::hooks::adapters::AuditValueHook;
-            reg = reg.with(Arc::new(AuditValueHook::new(attached.clone(), Arc::clone(final_storage))));
-            if let Some(pax) = final_storage.as_any().downcast_ref::<crate::storage::pax_backend::PaxBackend>() {
+            reg = reg.with(Arc::new(AuditValueHook::new(
+                attached.clone(),
+                Arc::clone(final_storage),
+            )));
+            if let Some(pax) = final_storage
+                .as_any()
+                .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+            {
                 use crate::hooks::adapters::HotRegionHook;
                 reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
             }
@@ -827,7 +888,9 @@ impl PksDbBuilder {
         }
         // D9: 配置驱动构造 cdc_manager（用户未注入时，cdc_enabled=true 自动构造）
         if self.cdc_manager.is_none() && self.cdc_enabled {
-            let mgr = Arc::new(crate::distributed::cdc::DistributedCdcManager::new(cluster_config.local_id));
+            let mgr = Arc::new(crate::distributed::cdc::DistributedCdcManager::new(
+                cluster_config.local_id,
+            ));
             tracing::info!("D9: cdc_enabled=true，已自动构造 DistributedCdcManager");
             self.cdc_manager = Some(mgr);
         }
@@ -837,7 +900,8 @@ impl PksDbBuilder {
             .auto_split(self.auto_split_enabled)
             .auto_split_threshold(self.auto_split_threshold);
         if let Some(ref scaler) = *cluster_scaler {
-            rt_builder = rt_builder.with_cluster_scaler(Arc::clone(scaler), self.auto_scale_enabled);
+            rt_builder =
+                rt_builder.with_cluster_scaler(Arc::clone(scaler), self.auto_scale_enabled);
         }
         if let Some(ref mgr) = self.cdc_manager {
             rt_builder = rt_builder.with_cdc_manager(Arc::clone(mgr));
@@ -849,7 +913,13 @@ impl PksDbBuilder {
 
         // 5. 用 RemoteShardBackend 包装原始 storage（单节点跳过 2PC；多节点注入路由 + 2PC）
         let remote_backend = self.build_remote_backend(
-            cluster_config, local_storage, &rpc, hook, &runtime.read_decider, local_id, is_single,
+            cluster_config,
+            local_storage,
+            &rpc,
+            hook,
+            &runtime.read_decider,
+            local_id,
+            is_single,
         )?;
 
         tracing::info!(
@@ -885,7 +955,9 @@ impl PksDbBuilder {
         let mut gt = GrpcTransport::new(cluster_config);
         #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
         if let Some(ref cfg) = self.node_auth_config {
-            gt = gt.with_auth(Arc::new(crate::distributed::node_auth::NodeAuthenticator::new(Arc::clone(cfg))));
+            gt = gt.with_auth(Arc::new(
+                crate::distributed::node_auth::NodeAuthenticator::new(Arc::clone(cfg)),
+            ));
         }
         Arc::new(gt) as Arc<dyn crate::distributed::transport::ReplicationTransport>
     }
@@ -927,7 +999,7 @@ impl PksDbBuilder {
         rt_builder: crate::distributed::runtime::DistributedRuntimeBuilder,
         cluster_config: &crate::distributed::types::ClusterConfig,
     ) -> crate::distributed::runtime::DistributedRuntimeBuilder {
-        use crate::distributed::shard_router::{build_default_shard_map, ShardConfig, ShardRouter};
+        use crate::distributed::shard_router::{ShardConfig, ShardRouter, build_default_shard_map};
         let shard_nodes: Vec<crate::distributed::types::NodeAddr> = cluster_config.nodes.clone();
         let shard_map =
             build_default_shard_map(4, &shard_nodes, cluster_config.replication.node_count);
@@ -1002,7 +1074,7 @@ impl PksDbBuilder {
             return Ok(Arc::new(backend) as Arc<dyn StorageBackend>);
         }
         // 多节点：构造默认分片路由（round-robin Leader 分配）+ 跨分片 2PC
-        use crate::distributed::shard_router::{build_default_shard_map, ShardConfig, ShardRouter};
+        use crate::distributed::shard_router::{ShardConfig, ShardRouter, build_default_shard_map};
         let shard_config = Arc::new(ShardConfig {
             replication_factor: cluster_config.replication.node_count,
             ..ShardConfig::default()
@@ -1035,20 +1107,17 @@ impl PksDbBuilder {
                     std::env::temp_dir().join(format!("pks-2pc-{}.log", std::process::id())),
                 )
             })?);
-        let local_handle = Arc::new(
-            crate::distributed::remote_backend::LocalBackendHandle::new(
-                Arc::clone(local_storage),
-            ),
-        ) as Arc<dyn crate::distributed::two_phase::RemoteBackendHandle>;
-        let two_phase = Arc::new(
-            crate::distributed::two_phase::TwoPhaseCoordinator::new(
-                commit_log,
-                Arc::clone(&shard_router),
-                local_id,
-                Arc::clone(rpc),
-                local_handle,
-            ),
-        );
+        let local_handle = Arc::new(crate::distributed::remote_backend::LocalBackendHandle::new(
+            Arc::clone(local_storage),
+        ))
+            as Arc<dyn crate::distributed::two_phase::RemoteBackendHandle>;
+        let two_phase = Arc::new(crate::distributed::two_phase::TwoPhaseCoordinator::new(
+            commit_log,
+            Arc::clone(&shard_router),
+            local_id,
+            Arc::clone(rpc),
+            local_handle,
+        ));
 
         let backend = crate::distributed::remote_backend::RemoteShardBackend::new(
             Arc::clone(local_storage),

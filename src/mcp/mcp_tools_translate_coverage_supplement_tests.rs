@@ -231,7 +231,10 @@ fn test_translate_filter_value_numeric_boundaries() {
     );
 
     // 测试零
-    assert_eq!(translate_filter_value(&json!({"=": 0}), 0), json!({"$eq": 0}));
+    assert_eq!(
+        translate_filter_value(&json!({"=": 0}), 0),
+        json!({"$eq": 0})
+    );
 }
 
 /// 测试 translate_filter_value 特殊字符串

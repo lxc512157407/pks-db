@@ -122,19 +122,21 @@ impl ChangeBus {
             // 也移除订阅者，导致活但慢的消费者被永久剪枝。
             // 现在仅移除 Disconnected（订阅者真正离开）；Full 时保留订阅者，
             // 本次事件被丢弃但后续事件仍能送达。
-            inner.subscribers.retain(|tx| match tx.try_send(event.clone()) {
-                Ok(()) => true,
-                Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                    // channel 满但订阅者仍活着：保留，本次事件丢失
-                    tracing::warn!(
-                        table = %table,
-                        "ChangeBus 订阅者 channel 满，丢弃事件 (lsn={})",
-                        lsn
-                    );
-                    true
-                }
-                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
-            });
+            inner
+                .subscribers
+                .retain(|tx| match tx.try_send(event.clone()) {
+                    Ok(()) => true,
+                    Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                        // channel 满但订阅者仍活着：保留，本次事件丢失
+                        tracing::warn!(
+                            table = %table,
+                            "ChangeBus 订阅者 channel 满，丢弃事件 (lsn={})",
+                            lsn
+                        );
+                        true
+                    }
+                    Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
+                });
 
             // 广播给表级订阅者（同样区分 Full / Disconnected）
             inner.table_subscribers.retain(|(t, tx)| {

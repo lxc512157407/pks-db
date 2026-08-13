@@ -343,11 +343,10 @@ impl DsqpExecutor {
         // OCC 工作集：显式事务先查 pending → snapshot
         if let Some(txn_id) = req.transaction_id()
             && let Some(key) = self.extract_pk_key(&req.table, &filters)
-                && let Some(resp) =
-                    self.workspace_pk_resolve(txn_id, &req.table, key, req, &filters)?
-                {
-                    return Ok(Some(resp));
-                }
+            && let Some(resp) = self.workspace_pk_resolve(txn_id, &req.table, key, req, &filters)?
+        {
+            return Ok(Some(resp));
+        }
 
         if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
             // 安全修复：PK 命中后，用 filter_rows 二次校验所有过滤条件
@@ -402,10 +401,11 @@ impl DsqpExecutor {
     ) -> PksResult<Option<std::sync::Arc<Row>>> {
         if let Some(entity) = self.get_entity(table)
             && let Some(pk) = entity.primary_key()
-                && let Some(pk_val) = filters.get(&pk.name)
-                    && let Some(key) = pk_val.as_i64() {
-                        return self.storage.get(table, key);
-                    }
+            && let Some(pk_val) = filters.get(&pk.name)
+            && let Some(key) = pk_val.as_i64()
+        {
+            return self.storage.get(table, key);
+        }
         Ok(None)
     }
 
@@ -433,9 +433,9 @@ impl DsqpExecutor {
     ) -> PksResult<Option<DsqpResponse>> {
         // 提取 pending/snapshot 中的数据后立即释放锁，避免 &self 调用与锁冲突。
         enum ResolveResult {
-            NotFound,          // 工作集无此 key，回退存储
-            Deleted,           // pending Delete
-            Rows(Vec<Row>),    // pending Insert/Update 或 snapshot 命中
+            NotFound,       // 工作集无此 key，回退存储
+            Deleted,        // pending Delete
+            Rows(Vec<Row>), // pending Insert/Update 或 snapshot 命中
         }
 
         let result = {
@@ -490,11 +490,10 @@ impl DsqpExecutor {
         let row_opt = self.storage.get(table, key)?;
         // 建快照（首次读固定行内容）
         let mut ws_guard = self.txn_workspace.lock();
-        let ws = ws_guard
-            .entry(txn_id.to_string())
-            .or_default();
+        let ws = ws_guard.entry(txn_id.to_string()).or_default();
         let tw = ws.table_mut(table);
-        tw.snapshot.insert(key, row_opt.as_ref().map(|r| (**r).clone()));
+        tw.snapshot
+            .insert(key, row_opt.as_ref().map(|r| (**r).clone()));
         drop(ws_guard);
 
         match row_opt {
@@ -545,19 +544,19 @@ impl DsqpExecutor {
                 }
                 super::write_buffer::PendingWrite::Update { values, .. } => {
                     if let Some(pos) = storage_rows.iter().position(|r| r.key == *key) {
-                        storage_rows[pos] =
-                            self.build_row_from_values(table, *key, values.clone());
+                        storage_rows[pos] = self.build_row_from_values(table, *key, values.clone());
                     }
                     // 不在存储结果里：可能是匹配条件从"不匹配"变为"匹配"
                     // 的 Update。用快照 / 存储值 + 更新值构造后补入。
                     if !storage_rows.iter().any(|r| r.key == *key)
-                        && let Some(Some(snap_row)) = tw.snapshot.get(key) {
-                            let mut merged = snap_row.clone();
-                            Self::merge_values_into_row(&mut merged, values);
-                            if Self::row_matches(&merged, filters) {
-                                storage_rows.push(merged);
-                            }
+                        && let Some(Some(snap_row)) = tw.snapshot.get(key)
+                    {
+                        let mut merged = snap_row.clone();
+                        Self::merge_values_into_row(&mut merged, values);
+                        if Self::row_matches(&merged, filters) {
+                            storage_rows.push(merged);
                         }
+                    }
                 }
                 super::write_buffer::PendingWrite::Insert { values, .. } => {
                     // Insert 的新行不在存储结果里 → 补入
@@ -575,12 +574,7 @@ impl DsqpExecutor {
     }
 
     /// 从 HashMap<String, Value> 构造 Row（用 entity 字段序，缺失字段填 Null）。
-    fn build_row_from_values(
-        &self,
-        table: &str,
-        key: i64,
-        values: HashMap<String, Value>,
-    ) -> Row {
+    fn build_row_from_values(&self, table: &str, key: i64, values: HashMap<String, Value>) -> Row {
         let field_names: Vec<String> = self
             .get_entity(table)
             .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
@@ -626,8 +620,7 @@ impl DsqpExecutor {
     }
 
     fn row_to_resp(&self, _table: &str, rows: Vec<Row>, req: &DsqpRequest) -> DsqpResponse {
-        let security =
-            FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
+        let security = FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
         let data: Vec<HashMap<String, Value>> = rows
             .into_iter()
             .map(|r| self.row_to_json(&r, req, &security))
@@ -793,7 +786,6 @@ fn build_region_filter_context(
 fn dsqp_filters_to_filter_group(
     filters: &HashMap<String, Value>,
 ) -> Option<crate::storage::filter_optimizer::FilterGroup> {
-    
     use crate::storage::filter_optimizer::{FilterCondition, FilterGroup};
 
     let mut conditions = Vec::new();
@@ -845,9 +837,7 @@ fn dsqp_filters_to_filter_group(
 fn value_to_column_value(v: &Value) -> Option<crate::storage::columnar_store::ColumnValue> {
     use crate::storage::columnar_store::ColumnValue;
     match v {
-        Value::Number(n) => {
-            n.as_f64().map(ColumnValue::F64)
-        }
+        Value::Number(n) => n.as_f64().map(ColumnValue::F64),
         Value::String(s) => Some(ColumnValue::Str(s.clone())),
         Value::Bool(b) => Some(ColumnValue::Bool(*b)),
         _ => None,
@@ -862,10 +852,7 @@ mod filter_optimizer_wiring_tests {
     #[test]
     fn dsqp_filters_to_filter_group_extracts_range() {
         let mut filters = HashMap::new();
-        filters.insert(
-            "age".to_string(),
-            serde_json::json!({"$gt": 25}),
-        );
+        filters.insert("age".to_string(), serde_json::json!({"$gt": 25}));
         let group = dsqp_filters_to_filter_group(&filters).expect("应提取出条件");
         assert_eq!(group.conditions.len(), 1);
         assert!(group.conditions[0].is_range());
@@ -927,8 +914,7 @@ mod filter_optimizer_wiring_tests {
         let ctx = build_region_filter_context(&sealed);
         let mut filters = HashMap::new();
         filters.insert("age".to_string(), serde_json::json!({"$gt": 35}));
-        let group =
-            dsqp_filters_to_filter_group(&filters).expect("应提取出范围条件");
+        let group = dsqp_filters_to_filter_group(&filters).expect("应提取出范围条件");
 
         let mut optimizer = crate::storage::filter_optimizer::FilterOptimizer::new();
         let (candidates, stats) = optimizer.filter(&group, &ctx);

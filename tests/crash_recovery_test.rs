@@ -58,14 +58,15 @@ fn row_values(id: i64, name: &str) -> HashMap<String, serde_json::Value> {
 
 /// 读取某 table 中 key=id 的行（用 get 接口）
 fn get_row(backend: &BitcaskBackend, table: &str, id: i64) -> Option<Row> {
-    backend.get(table, id).ok().flatten().map(|arc| (*arc).clone())
+    backend
+        .get(table, id)
+        .ok()
+        .flatten()
+        .map(|arc| (*arc).clone())
 }
 
 /// 首次会话：打开后端（空 graph）+ 注册 schema。
-fn open_and_create_table(
-    path: &std::path::Path,
-    tables: &[&str],
-) -> PksResult<BitcaskBackend> {
+fn open_and_create_table(path: &std::path::Path, tables: &[&str]) -> PksResult<BitcaskBackend> {
     let backend = BitcaskBackend::open_path(path)?;
     for &t in tables {
         backend.create_table(&test_entity(t))?;
@@ -74,18 +75,12 @@ fn open_and_create_table(
 }
 
 /// 重启后会话：打开后端 + 注入 schema（用于 deserialize），不调用 create_table。
-fn open_after_crash(
-    path: &std::path::Path,
-    tables: &[&str],
-) -> PksResult<BitcaskBackend> {
+fn open_after_crash(path: &std::path::Path, tables: &[&str]) -> PksResult<BitcaskBackend> {
     open_with_graph(path, tables)
 }
 
 /// 打开持久化后端并注入 entity_graph（不调用 create_table）。
-fn open_with_graph(
-    path: &std::path::Path,
-    tables: &[&str],
-) -> PksResult<BitcaskBackend> {
+fn open_with_graph(path: &std::path::Path, tables: &[&str]) -> PksResult<BitcaskBackend> {
     let backend = BitcaskBackend::open_path(path)?;
     let graph = Arc::new(DashMap::new());
     for &t in tables {
@@ -247,10 +242,19 @@ fn uncommitted_update_restores_old_value_on_restart() {
         .map(|(v, _)| v.clone());
     match name {
         Some(CompactValue::String(s)) => {
-            assert_eq!(s, "original", "未提交 update 崩溃后应恢复旧值 original，实际: {}", s);
+            assert_eq!(
+                s, "original",
+                "未提交 update 崩溃后应恢复旧值 original，实际: {}",
+                s
+            );
         }
         Some(CompactValue::SmallStr(s)) => {
-            assert_eq!(s.as_str(), "original", "未提交 update 崩溃后应恢复旧值 original，实际: {}", s.as_str());
+            assert_eq!(
+                s.as_str(),
+                "original",
+                "未提交 update 崩溃后应恢复旧值 original，实际: {}",
+                s.as_str()
+            );
         }
         other => panic!("name 字段值异常: {:?}", other),
     }
@@ -274,7 +278,10 @@ fn double_restart_is_idempotent() {
 
     // 第一次重启：undo phantom
     let b1 = open_after_crash(&db_path, &["t"]).expect("reopen 1");
-    assert!(get_row(&b1, "t", 1).is_none(), "第 1 次重启后 phantom 应被 undo");
+    assert!(
+        get_row(&b1, "t", 1).is_none(),
+        "第 1 次重启后 phantom 应被 undo"
+    );
     drop(b1);
 
     // 第二次重启：不应有 pending（已 RolledBack），且 phantom 仍不存在
@@ -310,6 +317,12 @@ fn multi_table_multi_txn_recovery() {
     }
 
     let backend = open_after_crash(&db_path, &["t1", "t2"]).expect("reopen");
-    assert!(get_row(&backend, "t1", 1).is_some(), "committed t1/1 应保留");
-    assert!(get_row(&backend, "t2", 2).is_none(), "未提交 t2/2 应被 undo");
+    assert!(
+        get_row(&backend, "t1", 1).is_some(),
+        "committed t1/1 应保留"
+    );
+    assert!(
+        get_row(&backend, "t2", 2).is_none(),
+        "未提交 t2/2 应被 undo"
+    );
 }

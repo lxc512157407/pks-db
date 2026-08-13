@@ -108,13 +108,21 @@ fn test_eval_legacy_var_not_found() {
 #[test]
 fn test_eval_structured_and() {
     let mut ctx = HashMap::new();
-    ctx.insert("查用户".into(), json!({"success": true, "output": [{"level": "premium"}]}));
-    let cond = WhenCondition::Cond(serde_json::from_str(r#"{
+    ctx.insert(
+        "查用户".into(),
+        json!({"success": true, "output": [{"level": "premium"}]}),
+    );
+    let cond = WhenCondition::Cond(
+        serde_json::from_str(
+            r#"{
         "and": [
             {"step": "查用户", "field": "status", "operator": "equals", "value": "success"},
             {"step": "查用户", "field": "result_count", "operator": "greaterThan", "value": 0}
         ]
-    }"#).unwrap());
+    }"#,
+        )
+        .unwrap(),
+    );
     assert!(PipelineExecutor::evaluate_condition(&cond, &ctx));
 }
 
@@ -122,12 +130,17 @@ fn test_eval_structured_and() {
 fn test_eval_structured_or() {
     let mut ctx = HashMap::new();
     ctx.insert("s1".into(), json!({"success": true, "output": []}));
-    let cond = WhenCondition::Cond(serde_json::from_str(r#"{
+    let cond = WhenCondition::Cond(
+        serde_json::from_str(
+            r#"{
         "or": [
             {"step": "s1", "field": "result_count", "operator": "greaterThan", "value": 0},
             {"step": "s1", "field": "status", "operator": "equals", "value": "success"}
         ]
-    }"#).unwrap());
+    }"#,
+        )
+        .unwrap(),
+    );
     assert!(PipelineExecutor::evaluate_condition(&cond, &ctx));
 }
 
@@ -135,11 +148,16 @@ fn test_eval_structured_or() {
 fn test_eval_structured_not() {
     let mut ctx = HashMap::new();
     ctx.insert("s1".into(), json!({"output": [{"level": "basic"}]}));
-    let cond = WhenCondition::Cond(serde_json::from_str(r#"{
+    let cond = WhenCondition::Cond(
+        serde_json::from_str(
+            r#"{
         "not": {
             "step": "s1", "field": "result[0].level", "operator": "equals", "value": "premium"
         }
-    }"#).unwrap());
+    }"#,
+        )
+        .unwrap(),
+    );
     assert!(PipelineExecutor::evaluate_condition(&cond, &ctx));
 }
 
@@ -147,9 +165,14 @@ fn test_eval_structured_not() {
 fn test_eval_structured_contains() {
     let mut ctx = HashMap::new();
     ctx.insert("s1".into(), json!({"output": [{"name": "张三"}]}));
-    let cond = WhenCondition::Cond(serde_json::from_str(r#"{
+    let cond = WhenCondition::Cond(
+        serde_json::from_str(
+            r#"{
         "step": "s1", "field": "result[0].name", "operator": "contains", "value": "张"
-    }"#).unwrap());
+    }"#,
+        )
+        .unwrap(),
+    );
     assert!(PipelineExecutor::evaluate_condition(&cond, &ctx));
 }
 
@@ -157,9 +180,14 @@ fn test_eval_structured_contains() {
 fn test_eval_structured_is_empty() {
     let mut ctx = HashMap::new();
     ctx.insert("s1".into(), json!({"output": []}));
-    let cond = WhenCondition::Cond(serde_json::from_str(r#"{
+    let cond = WhenCondition::Cond(
+        serde_json::from_str(
+            r#"{
         "step": "s1", "field": "result_count", "operator": "isEmpty"
-    }"#).unwrap());
+    }"#,
+        )
+        .unwrap(),
+    );
     assert!(PipelineExecutor::evaluate_condition(&cond, &ctx));
 }
 
@@ -168,8 +196,24 @@ fn test_eval_structured_is_empty() {
 #[test]
 fn test_pipeline_success_result() {
     let results = vec![
-        PipelineStepResult { name: "s1".into(), success: true, skipped: false, rows_affected: 1, attempts: 1, error: None, output: vec![] },
-        PipelineStepResult { name: "s2".into(), success: true, skipped: false, rows_affected: 1, attempts: 1, error: None, output: vec![] },
+        PipelineStepResult {
+            name: "s1".into(),
+            success: true,
+            skipped: false,
+            rows_affected: 1,
+            attempts: 1,
+            error: None,
+            output: vec![],
+        },
+        PipelineStepResult {
+            name: "s2".into(),
+            success: true,
+            skipped: false,
+            rows_affected: 1,
+            attempts: 1,
+            error: None,
+            output: vec![],
+        },
     ];
     let result = PipelineExecutor::success(results);
     assert_eq!(result.status, PipelineStatus::Completed);
@@ -179,8 +223,24 @@ fn test_pipeline_success_result() {
 #[test]
 fn test_pipeline_failure_result() {
     let step_results = vec![
-        PipelineStepResult { name: "s1".into(), success: true, skipped: false, rows_affected: 1, attempts: 1, error: None, output: vec![] },
-        PipelineStepResult { name: "s2".into(), success: false, skipped: false, rows_affected: 0, attempts: 1, error: Some("err".into()), output: vec![] },
+        PipelineStepResult {
+            name: "s1".into(),
+            success: true,
+            skipped: false,
+            rows_affected: 1,
+            attempts: 1,
+            error: None,
+            output: vec![],
+        },
+        PipelineStepResult {
+            name: "s2".into(),
+            success: false,
+            skipped: false,
+            rows_affected: 0,
+            attempts: 1,
+            error: Some("err".into()),
+            output: vec![],
+        },
     ];
     let result = PipelineExecutor::failure(step_results, "s2".into(), "err".into(), false);
     assert_eq!(result.status, PipelineStatus::PartiallyCompleted);
@@ -189,9 +249,15 @@ fn test_pipeline_failure_result() {
 
 #[test]
 fn test_pipeline_all_failed() {
-    let step_results = vec![
-        PipelineStepResult { name: "s1".into(), success: false, skipped: false, rows_affected: 0, attempts: 1, error: Some("err".into()), output: vec![] },
-    ];
+    let step_results = vec![PipelineStepResult {
+        name: "s1".into(),
+        success: false,
+        skipped: false,
+        rows_affected: 0,
+        attempts: 1,
+        error: Some("err".into()),
+        output: vec![],
+    }];
     let result = PipelineExecutor::failure(step_results, "s1".into(), "err".into(), false);
     assert_eq!(result.status, PipelineStatus::Failed);
 }

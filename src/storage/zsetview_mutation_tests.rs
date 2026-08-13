@@ -1,6 +1,6 @@
 //! ZSetView 变异测试
 
-use crate::storage::zset_view::{ZSet, ZSetView, Weight};
+use crate::storage::zset_view::{Weight, ZSet, ZSetView};
 
 /// 变异：连续 insert 同一 key
 #[test]

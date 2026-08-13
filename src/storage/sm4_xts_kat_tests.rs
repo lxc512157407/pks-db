@@ -136,8 +136,12 @@ fn kat_key_separation() {
     let key_a = [0x01u8; 32];
     let key_b = [0x02u8; 32];
 
-    let ca = Sm4Xts::new(&key_a).unwrap().encrypt_sector(&plaintext, sector_num);
-    let cb = Sm4Xts::new(&key_b).unwrap().encrypt_sector(&plaintext, sector_num);
+    let ca = Sm4Xts::new(&key_a)
+        .unwrap()
+        .encrypt_sector(&plaintext, sector_num);
+    let cb = Sm4Xts::new(&key_b)
+        .unwrap()
+        .encrypt_sector(&plaintext, sector_num);
 
     assert_ne!(ca, cb, "Different keys must produce different ciphertext");
 }

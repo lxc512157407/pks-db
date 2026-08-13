@@ -58,7 +58,10 @@ impl BlockPersistence for RemoteBlockPersistence {
         block_idx: usize,
         handle: &BlockHandle,
     ) -> Result<Option<WarmBlock>, String> {
-        match self.rpc.remote_fetch_block(self.target, table, block_idx, handle) {
+        match self
+            .rpc
+            .remote_fetch_block(self.target, table, block_idx, handle)
+        {
             Ok(bytes) => {
                 if bytes.is_empty() {
                     return Ok(None);

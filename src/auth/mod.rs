@@ -28,36 +28,36 @@
 //!   - [`crate::mcp::http_security`] 的 `check_auth:82` → 待增 SM9 签名认证分支（S23.0 收尾）
 //!   - [`crate::executor::dispatch`] `:56` → `authorize` 已挂（fail-closed：无注入 Authorizer 时仅允许只读操作）
 
+pub mod column_security;
 pub mod leader_dml_hooks;
 pub mod principal;
 pub mod principal_context;
 pub mod rbac;
 pub mod rls;
-pub mod column_security;
 pub mod session;
 #[cfg(feature = "crypto-gm")]
 pub mod sm9_auth;
 #[cfg(feature = "crypto-gm")]
 pub mod sm9_node;
 
+/// 列级安全（Column-Level Security）：按角色控制可见列。
+pub use column_security::{ColumnSecurity, ColumnSecurityPolicy};
 pub use leader_dml_hooks::{
     AuditLogManagerLogger, LogContext, NoopWriteLogger, WriteLogger, map_wal_op_to_sensitivity,
 };
 pub use principal::{Credential, CredentialKind, Principal, PrincipalKind};
 pub use principal_context::{
-    current as current_principal, current_auth, scope as scope_principal, scope_with_auth,
-    AuthSnapshot,
+    AuthSnapshot, current as current_principal, current_auth, scope as scope_principal,
+    scope_with_auth,
 };
 pub use rbac::{
-    AuthzDecision, AuthorizationContext, Authorizer, DenyAllAuthorizer, Permission, Privilege,
+    AuthorizationContext, Authorizer, AuthzDecision, DenyAllAuthorizer, Permission, Privilege,
     RbacAuthorizer, Resource, Role, RoleRegistry,
 };
+/// 行级安全（RLS）：多租户行过滤 + 越权拒绝。
+pub use rls::{RlsConfig, apply_rls_filters, is_rls_active};
 pub use session::{DEFAULT_SESSION_TTL_SECS, Session, SessionStore};
 #[cfg(feature = "crypto-gm")]
 pub use sm9_auth::{ReplayWindow, Sm9Authenticator, canonical_request, sm3_hash};
 #[cfg(feature = "crypto-gm")]
 pub use sm9_node::{NodeIdentity, SignedNodeMessage};
-/// 行级安全（RLS）：多租户行过滤 + 越权拒绝。
-pub use rls::{RlsConfig, apply_rls_filters, is_rls_active};
-/// 列级安全（Column-Level Security）：按角色控制可见列。
-pub use column_security::{ColumnSecurity, ColumnSecurityPolicy};
