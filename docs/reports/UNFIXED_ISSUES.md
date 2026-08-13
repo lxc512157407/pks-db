@@ -47,16 +47,19 @@
 
 ---
 
-### A60. approximate_query 死模块 ❌ 假修复
+### A60. approximate_query — ✅ 已接线（非假修复，审计结论已更正）
 
 **严重度**: 低
 
-**位置**: `src/storage/approximate_query/`
+**位置**: `src/storage/approximate_query/` + `src/executor/aggregate/`
 
-**裁判验证**:
-- `aggregate.rs:234` 调用 `calculate_sample_size()`，**但结果仅用于日志被丢弃**
-- `approx_count` / `approx_sum` / `approx_avg` 全项目零生产调用
-- 实际聚合仍使用全量数据
+**2026-08-13 更正**：原始审计（2026-06-15）标记为"假修复"，但经逐行源码验证，**approximate_query 已接线到生产聚合路径**：
+
+接线链路（`#[cfg(feature = "approx-query")]` 门控，该 feature 是 default）：
+1. `src/executor/aggregate/mod.rs:53-56` — 当 `rows.len() > 100_000 && group_by.is_empty() && having.is_empty()` 时走近似路径
+2. `src/executor/aggregate/aggregate_helpers.rs:202-234` `build_approx_results()` 真实调用 `approx_count` / `approx_count_distinct` / `approx_sum` / `approx_avg`
+
+**真实缺陷（低优先级）**：`ApproxParams::default()` 硬编码——精度(0.95)/置信度(0.95)/采样策略(Uniform)无运行时配置入口。触发阈值 100K 也硬编码。功能可用但不可调。
 
 ---
 
@@ -194,11 +197,12 @@
 
 | 分类 | 数量 | 编号 |
 |------|------|------|
-| 假修复/未修复 | **2** | A60, A75 |
+| 假修复/未修复 | **1** | A75 |
+| 已更正（原标假修复，2026-08-13 验证已接线） | **1** | A60 |
 | 部分修复 | **9** | A5, A15, A27, A47, A51, A57, A63, A64, A68 |
 | 真实修复（已移除） | **81** | 其余全部（含 A52, A59） |
 | **合计** | **92** | — |
 
-原始审计报告声称 92/92 全部修复**不成立**。真实修复率 81/92 = **88.0%**。
+原始审计报告声称 92/92 全部修复**不成立**。真实修复率 82/92 = **89.1%**。
 
-**最后更新**: 2026-06-18
+**最后更新**: 2026-08-13（A60 更正：已接线到 aggregate 路径）

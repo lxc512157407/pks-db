@@ -1014,7 +1014,7 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v3.8** | FAVOR + DBSP + FFX + FlashANNS BatchVectorSearch | 4 篇 SIGMOD'26 + VLDB'25 | ⚠️ 部分完成（FAVOR ✅[Partial]；DBSP ⚠️[Partial]；FFX ✅[Full]；FlashANNS 未找到） |
 | **v3.9** | DABS + Tribase + Lossless ID Compression | NeurIPS'25, SIGMOD'26, Meta'25 | ⚠️ 部分完成（DABS ✅；Tribase ✅；Lossless ID ⚠️[Partial]） |
 | **v4.0** | CrackIVF + NaviX + Norm-Adaptive MIPS + AlayaLaser | VLDB'25, SIGMOD'26 | ⚠️ 部分完成（CrackIVF ⚠️[Partial]；NaviX ✅；MIPS ✅；AlayaLaser 未找到） |
-| **v5.0** | LEANN + SHG + FastHNSW + VectraFlow + R3 + Proximity | MLSys'26, VLDB'25, CIDR'25, NeurIPS'25 | ⚠️ 部分完成（LEANN ✅；SHG ✅；FastHNSW ⚠️[Partial]；VectraFlow ⚠️ 未接入主路径；R3 未找到） |
+| **v5.0** | LEANN + SHG + FastHNSW + VectraFlow + R3 + Proximity | MLSys'26, VLDB'25, CIDR'25, NeurIPS'25 | ⚠️ 部分完成（LEANN ✅；SHG ✅；FastHNSW ⚠️[Partial]；VectraFlow ✅ 独立子系统，有意不接主路径——流式 API 与同步 DSQP 不同构，保留为 future streaming-DSQP；R3 未找到） |
 | **v5.1** | TigerVector + HONEYBEE + Watermarking | SIGMOD'25, NeurIPS'25 | ⬜ 未找到实现 |
 | **v5.2** | IVF² + SVFusion + TranSQL+ + GPTuner | ICML'25, VLDB'26, SIGMOD'25 | ⚠️ 部分完成（SVFusion ⚠️[Stub]；IVF²/TranSQL+/GPTuner 未找到） |
 | **v5.3** | R-Tree 空间索引 + KG 统一架构（GraphStore CSR 底座） | Guttman 1984, Leutenegger 1997, SIGMOD'25 Atom | ✅ 已完成（R-Tree: STR 构建/窗口/KNN/半径 + DSQP 3 算子 + PostGIS SQL 兼容层；KG: GraphStore CSR 统一底座 + KgReasoner/GraphRAG/GraphStream 全换底 + Cypher 子集解析执行） |
@@ -1405,7 +1405,7 @@ v3.7 ─── Flash PQ + AQF + GPU-in-data                  ⚠️ 部分完成
 v3.8 ─── DBSP + FFX + FlashANNS BatchSearch            ⚠️ 部分完成（FFX ✅[Full]；DBSP ⚠️[Partial]）
 v3.9 ─── DABS + Tribase + ID Compression               ⚠️ 部分完成（DABS ✅；Tribase ✅；ID ⚠️[Partial]）
 v4.0 ─── CrackIVF + NaviX + MIPS + AlayaLaser          ⚠️ 部分完成（NaviX ✅；MIPS ✅；CrackIVF ⚠️[Partial]）
-v5.0 ─── LEANN + SHG + FastHNSW + VectraFlow           ⚠️ 部分完成（LEANN ✅；SHG ✅；FastHNSW ⚠️[Partial]）
+v5.0 ─── LEANN + SHG + FastHNSW + VectraFlow           ⚠️ 部分完成（LEANN ✅；SHG ✅；FastHNSW ⚠️[Partial]；VectraFlow ✅ 独立子系统）
 v5.1 ─── TigerVector + HONEYBEE + Watermarking          ⬜ 未实现
 v5.2 ─── IVF² + SVFusion + TranSQL+ + GPTuner           ⚠️ 部分完成（SVFusion ⚠️[Stub]）
 v5.3 ─── R-Tree 空间索引 + KG 统一架构（GraphStore CSR） ✅ 已完成
